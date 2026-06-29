@@ -116,7 +116,7 @@ test.describe('admin_rapid 任务尝试轨迹', () => {
       .locator('.rapid-task-card', { hasText: 'Failed.mkv' })
       .getByRole('button', { name: '详情', exact: true })
       .click()
-    const drawer = page.locator('.dedup-drawer.open')
+    const drawer = page.locator('.drawer')
     await expect(drawer).toBeVisible()
 
     await expect(drawer.getByText('尝试轨迹')).toBeVisible({ timeout: 5_000 })
@@ -184,7 +184,7 @@ test.describe('admin_rapid 任务尝试轨迹', () => {
       .locator('.rapid-task-card', { hasText: 'Failed.mkv' })
       .getByRole('button', { name: '详情', exact: true })
       .click()
-    const drawer = page.locator('.dedup-drawer.open')
+    const drawer = page.locator('.drawer')
     await expect(drawer).toContainText('target_rapid_init')
 
     await drawer.getByRole('button', { name: '重试任务', exact: true }).click()
@@ -245,7 +245,7 @@ test.describe('admin_rapid 任务尝试轨迹', () => {
       .locator('.rapid-task-card', { hasText: 'Running.mkv' })
       .getByRole('button', { name: '详情', exact: true })
       .click()
-    const drawer = page.locator('.dedup-drawer.open')
+    const drawer = page.locator('.drawer')
     await expect(drawer).toContainText('target_rapid_init')
 
     await drawer.getByRole('button', { name: '取消任务', exact: true }).click()

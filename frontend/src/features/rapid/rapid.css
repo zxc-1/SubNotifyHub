@@ -146,6 +146,25 @@
 }
 
 /* ============ 详情抽屉内容 ============ */
+/* 摘要块（原 dedup-drawer-summary，drawer.css 删除后内联到 rapid 私有层） */
+.rapid-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 14px;
+  background: rgba(255, 255, 255, 0.03);
+  border-radius: var(--radius-sm);
+  margin-bottom: 14px;
+  font-size: var(--fs-base);
+  color: var(--muted);
+}
+:root[data-theme='light'] .rapid-summary {
+  background: rgba(15, 23, 42, 0.03);
+}
+.rapid-summary b {
+  color: var(--text);
+  font-weight: 600;
+}
 .rapid-detail-rows {
   display: flex;
   flex-direction: column;

@@ -38,6 +38,46 @@ async def _read_json_object(request: Request) -> Dict[str, Any]:
     return body
 
 
+def _first_hotlist_cover_url(item: dict[str, Any]) -> str:
+    for key in ("cover", "poster", "poster_url", "cover_url"):
+        value = str(item.get(key) or "").strip()
+        if value:
+            return value
+    return ""
+
+
+async def _cache_snapshot_covers_for_ui(request: Request, snapshot: Any) -> Any:
+    """Rewrite hotlist item covers to local /poster_cache URLs for browser UI."""
+
+    if not isinstance(snapshot, dict):
+        return snapshot
+    items = snapshot.get("last_items")
+    if not isinstance(items, list) or not items:
+        return snapshot
+
+    cache = getattr(getattr(request.app, "state", None), "poster_cache", None)
+    cache_remote_url = getattr(cache, "cache_remote_url", None)
+    if not callable(cache_remote_url):
+        return snapshot
+
+    async def _rewrite(item: Any) -> None:
+        if not isinstance(item, dict):
+            return
+        raw_url = _first_hotlist_cover_url(item)
+        if not raw_url or raw_url.startswith(("/poster_cache/", "data:", "blob:")):
+            return
+        try:
+            cached = await cache_remote_url(raw_url)
+        except Exception as e:
+            logger.warn_once("热榜：海报缓存失败，已保留原始封面 URL，不影响展示。", key="hotlist_poster_cache_failed", exc=e)
+            return
+        if cached:
+            item["cover"] = str(cached)
+
+    await asyncio.gather(*(_rewrite(item) for item in items))
+    return snapshot
+
+
 def _body_chat_id(body: Dict[str, Any]) -> int:
     try:
         return int(body.get("chat_id") or 0)
@@ -98,7 +138,8 @@ async def admin_hotlist_json(
             lk = str(s.get("list_key") or "")
             if not lk:
                 continue
-            snaps[lk] = await asyncio.to_thread(get_snapshot, list_key=lk)
+            snapshot = await asyncio.to_thread(get_snapshot, list_key=lk)
+            snaps[lk] = await _cache_snapshot_covers_for_ui(request, snapshot)
         pairs = [
             (int(s.get("chat_id") or 0), str(s.get("list_key") or "").strip())
             for s in subs

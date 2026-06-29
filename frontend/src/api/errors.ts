@@ -46,6 +46,19 @@ export class AbortError extends Error {
   }
 }
 
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null
+}
+
+function text(v: unknown): string | undefined {
+  return typeof v === 'string' && v ? v : undefined
+}
+
+function messageFromObject(v: unknown): string | undefined {
+  if (!isRecord(v)) return undefined
+  return text(v.message) ?? text(v.detail) ?? text(v.error)
+}
+
 export async function parseErrorResponse(res: Response): Promise<ApiError> {
   let body: unknown = null
   try {
@@ -53,13 +66,19 @@ export async function parseErrorResponse(res: Response): Promise<ApiError> {
   } catch {
     /* not json */
   }
+  const obj = isRecord(body) ? body : null
+  const envelopeError = isRecord(obj?.error) ? obj.error : null
   const msg =
-    (body as { message?: string; detail?: string; error?: string } | null)?.message ??
-    (body as { detail?: string } | null)?.detail ??
-    (body as { error?: string } | null)?.error ??
+    text(envelopeError?.message) ??
+    text(obj?.message) ??
+    text(obj?.detail) ??
+    text(obj?.error) ??
+    messageFromObject(obj?.detail) ??
     res.statusText ??
     `HTTP ${res.status}`
+  const code = text(envelopeError?.code)
+  const details = envelopeError && 'details' in envelopeError ? envelopeError.details : body
 
   if (res.status === 401) return new UnauthorizedError(msg)
-  return new ApiError(msg, res.status, undefined, body)
+  return new ApiError(msg, res.status, code, details)
 }

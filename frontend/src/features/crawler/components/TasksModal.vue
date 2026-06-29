@@ -6,7 +6,7 @@ import { computed, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useToast } from '@/composables/useToast'
 import { useConfirm } from '@/composables/useConfirm'
-import { useDialogA11y } from '@/composables/useDialogA11y'
+import Modal from '@/components/Modal.vue'
 import { useCrawlerStore } from '../store'
 import type { SourceMeta, Task, TaskFreq } from '../api'
 
@@ -16,13 +16,6 @@ interface Props {
 }
 const props = defineProps<Props>()
 const emit = defineEmits<{ close: []; saved: [] }>()
-
-const dialogRef = ref<HTMLElement | null>(null)
-useDialogA11y({
-  isOpen: () => props.open,
-  container: dialogRef,
-  onClose: () => emit('close'),
-})
 
 const store = useCrawlerStore()
 const toast = useToast()
@@ -228,134 +221,124 @@ async function onDelete(): Promise<void> {
 </script>
 
 <template>
-  <div v-if="open" class="modal-overlay open" id="taskModal" @click.self="emit('close')">
-    <div
-      ref="dialogRef"
-      class="modal modal-md"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="taskModalTitle"
-      tabindex="-1"
-    >
-      <div class="modal-header">
-        <h3 id="taskModalTitle">{{ task ? '编辑任务' : '新建任务' }}</h3>
-        <button class="modal-close" type="button" aria-label="关闭" @click="emit('close')">
-          ×
-        </button>
+  <Modal
+    :open="open"
+    id="taskModal"
+    feature="crawler"
+    :title="task ? '编辑任务' : '新建任务'"
+    @close="emit('close')"
+  >
+    <div class="form-group">
+      <label class="form-label" for="taskName">任务名称</label>
+      <input
+        v-model="form.name"
+        class="form-input"
+        id="taskName"
+        type="text"
+        placeholder="例如：日常抓取国产新片"
+      />
+    </div>
+
+    <div class="form-group">
+      <label class="form-label">来源</label>
+      <div class="chip-group" id="taskSources">
+        <label v-for="s in sourcesList" :key="s.id" class="chip-check">
+          <input
+            type="checkbox"
+            :value="s.id"
+            :checked="form.sources.includes(s.id)"
+            @change="toggleSource(s.id)"
+          />
+          <span>{{ s.label }}</span>
+        </label>
       </div>
+    </div>
 
-      <div class="modal-body">
-        <div class="form-group">
-          <label class="form-label" for="taskName">任务名称</label>
-          <input
-            v-model="form.name"
-            class="form-input"
-            id="taskName"
-            type="text"
-            placeholder="例如：日常抓取国产新片"
-          />
-        </div>
-
-        <div class="form-group">
-          <label class="form-label">来源</label>
-          <div class="chip-group" id="taskSources">
-            <label v-for="s in sourcesList" :key="s.id" class="chip-check">
-              <input
-                type="checkbox"
-                :value="s.id"
-                :checked="form.sources.includes(s.id)"
-                @change="toggleSource(s.id)"
-              />
-              <span>{{ s.label }}</span>
-            </label>
-          </div>
-        </div>
-
-        <div class="form-group">
-          <label class="form-label">板块</label>
-          <div class="chip-group" id="taskSections">
-            <div v-if="!form.sources.length" class="form-hint">请先选择来源</div>
-            <template v-else>
-              <div
-                v-for="(sections, src) in sectionsByCurrentSources"
-                :key="src"
-                class="source-section-block"
-                :data-source="src"
-              >
-                <div class="form-label">{{ sourceLabel(String(src)) }}</div>
-                <div v-if="!sections.length" class="form-hint">当前来源暂无可选板块</div>
-                <div v-else class="chip-group">
-                  <label v-for="sec in sections" :key="sec" class="chip-check">
-                    <input
-                      type="checkbox"
-                      :value="sec"
-                      :data-source="src"
-                      :checked="isSectionChecked(String(src), sec)"
-                      @change="toggleSection(String(src), sec)"
-                    />
-                    <span>{{ sec }}</span>
-                  </label>
-                </div>
-              </div>
-            </template>
-          </div>
-        </div>
-
-        <div class="form-group">
-          <label class="form-label" for="taskPageLimit">抓取页数</label>
-          <input
-            v-model.number="form.page_limit"
-            class="form-input"
-            id="taskPageLimit"
-            type="number"
-            min="1"
-            :max="pageLimitMeta.max"
-            step="1"
-            :disabled="!pageLimitMeta.supports"
-          />
-          <div class="form-hint" id="taskPageLimitHint">{{ pageLimitHint }}</div>
-        </div>
-
-        <div class="form-group">
-          <label class="form-label" for="kwInput">关键词（可选）</label>
-          <div class="kw-input-wrap">
-            <div class="kw-tags" id="kwTags">
-              <span v-for="k in form.keywords" :key="k" class="kw-tag">
-                #{{ k }}
-                <button
-                  type="button"
-                  class="kw-tag-x"
-                  :data-kw="k"
-                  :aria-label="`移除关键词 ${k}`"
-                  @click="removeKeyword(k)"
-                >
-                  ×
-                </button>
-              </span>
+    <div class="form-group">
+      <label class="form-label">板块</label>
+      <div class="chip-group" id="taskSections">
+        <div v-if="!form.sources.length" class="form-hint">请先选择来源</div>
+        <template v-else>
+          <div
+            v-for="(sections, src) in sectionsByCurrentSources"
+            :key="src"
+            class="source-section-block"
+            :data-source="src"
+          >
+            <div class="form-label">{{ sourceLabel(String(src)) }}</div>
+            <div v-if="!sections.length" class="form-hint">当前来源暂无可选板块</div>
+            <div v-else class="chip-group">
+              <label v-for="sec in sections" :key="sec" class="chip-check">
+                <input
+                  type="checkbox"
+                  :value="sec"
+                  :data-source="src"
+                  :checked="isSectionChecked(String(src), sec)"
+                  @change="toggleSection(String(src), sec)"
+                />
+                <span>{{ sec }}</span>
+              </label>
             </div>
-            <input
-              v-model="kwInput"
-              class="form-input kw-input"
-              id="kwInput"
-              type="text"
-              placeholder="输入关键词后按回车"
-              @keydown="onKwKeydown"
-            />
           </div>
-        </div>
-
-        <div class="form-group">
-          <label class="form-label">运行频率</label>
-          <div class="radio-group">
-            <label v-for="f in FREQ_OPTIONS" :key="f.value" class="radio-option">
-              <input type="radio" name="freq" :value="f.value" v-model="form.freq" />
-              <span>{{ f.label }}</span>
-            </label>
-          </div>
-        </div>
+        </template>
       </div>
+    </div>
 
-      <div class="modal-footer modal-footer-spread">
+    <div class="form-group">
+      <label class="form-label" for="taskPageLimit">抓取页数</label>
+      <input
+        v-model.number="form.page_limit"
+        class="form-input"
+        id="taskPageLimit"
+        type="number"
+        min="1"
+        :max="pageLimitMeta.max"
+        step="1"
+        :disabled="!pageLimitMeta.supports"
+      />
+      <div class="form-hint" id="taskPageLimitHint">{{ pageLimitHint }}</div>
+    </div>
+
+    <div class="form-group">
+      <label class="form-label" for="kwInput">关键词（可选）</label>
+      <div class="kw-input-wrap">
+        <div class="kw-tags" id="kwTags">
+          <span v-for="k in form.keywords" :key="k" class="kw-tag">
+            #{{ k }}
+            <button
+              type="button"
+              class="kw-tag-x"
+              :data-kw="k"
+              :aria-label="`移除关键词 ${k}`"
+              @click="removeKeyword(k)"
+            >
+              ×
+            </button>
+          </span>
+        </div>
+        <input
+          v-model="kwInput"
+          class="form-input kw-input"
+          id="kwInput"
+          type="text"
+          placeholder="输入关键词后按回车"
+          @keydown="onKwKeydown"
+        />
+      </div>
+    </div>
+
+    <div class="form-group">
+      <label class="form-label">运行频率</label>
+      <div class="radio-group">
+        <label v-for="f in FREQ_OPTIONS" :key="f.value" class="radio-option">
+          <input type="radio" name="freq" :value="f.value" v-model="form.freq" />
+          <span>{{ f.label }}</span>
+        </label>
+      </div>
+    </div>
+
+    <template #footer>
+      <div class="modal-footer-spread">
         <button
           v-if="task"
           class="btn btn-danger-ghost"
@@ -379,8 +362,8 @@ async function onDelete(): Promise<void> {
           </button>
         </div>
       </div>
-    </div>
-  </div>
+    </template>
+  </Modal>
 </template>
 
 <style scoped>
@@ -465,8 +448,13 @@ async function onDelete(): Promise<void> {
   outline-offset: 1px;
   opacity: 1;
 }
+/* footer 插槽内的两端对齐布局：左删除、右取消/保存。基座 .modal-footer 默认右对齐，
+   这里用一个铺满宽度的 flex 行覆盖。 */
 .modal-footer-spread {
+  display: flex;
+  width: 100%;
   justify-content: space-between;
+  align-items: center;
 }
 .modal-footer-right {
   display: flex;

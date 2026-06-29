@@ -624,7 +624,7 @@ def _tracked_python_files() -> list[str]:
     )
     if result.returncode != 0:
         return []
-    return [path.decode("utf-8") for path in result.stdout.split(b"\0") if path]
+    return [decoded for path in result.stdout.split(b"\0") if path and (decoded := path.decode("utf-8")) and Path(decoded).is_file()]
 
 
 def _iter_chunks(items: Sequence[str], *, size: int) -> Iterable[Sequence[str]]:

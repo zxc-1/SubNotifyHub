@@ -16,7 +16,7 @@ def test_enabled_targets_from_cfg_parses_string_false() -> None:
 @pytest.mark.asyncio
 async def test_enqueue_delivery_parses_string_false_notify_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
     import crawler.config as crawler_config
-    import crawler.subscriptions.store as store
+    import crawler.queue.enqueue as delivery_enqueue
 
     captured: dict[str, object] = {}
 
@@ -34,7 +34,7 @@ async def test_enqueue_delivery_parses_string_false_notify_enabled(monkeypatch: 
             deliver_notify_enabled="false",
         ),
     )
-    monkeypatch.setattr(store, "enqueue_delivery_for_article", _enqueue_delivery_for_article)
+    monkeypatch.setattr(delivery_enqueue, "enqueue_delivery_for_article", _enqueue_delivery_for_article)
 
     ok, _message = await handlers._enqueue_delivery(
         object(),

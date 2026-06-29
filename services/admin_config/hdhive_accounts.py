@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from core.cache.persist_cache import kv_cache_get_json
+from core.cache.persist_cache import kv_cache_get_json, kv_cache_get_json_async
 from core.logging import get_trace_id
 from core.logging.admin_ops import logger
 
@@ -74,11 +74,36 @@ def hdhive_accounts_for_ui(settings: Any) -> list[dict[str, Any]]:
             "remark": remark,
             "has_password": bool(password),
         }
-        try:
-            last_checkin = kv_cache_get_json(f"hdhive:checkin:last:{username}")
-        except Exception as exc:
-            logger.detail(f"读取 HDHive 最近签到缓存失败（按未签到处理） - 用户名={username}, 原因={type(exc).__name__}")
-            last_checkin = None
+        last_checkin = kv_cache_get_json(f"hdhive:checkin:last:{username}")
+        if isinstance(last_checkin, dict) and last_checkin:
+            ui_item["last_checkin"] = last_checkin
+        out.append(ui_item)
+    return out
+
+
+async def hdhive_accounts_for_ui_async(settings: Any) -> list[dict[str, Any]]:
+    raw = str(getattr(settings, "HDHIVE_ACCOUNTS", "") or "")
+    items = parse_hdhive_accounts_raw(raw)
+    out: list[dict[str, Any]] = []
+    for item in items:
+        username = str(item.get("username") or item.get("user") or "").strip()
+        if not username:
+            logger.warn_once(
+                "⚠️ HDHive 多账号解析：发现缺少用户名的账号条目，已跳过。建议：每个条目必须包含 username 字段。",
+                key="admin:hdhive_accounts_missing_username_ui",
+                配置项="HDHIVE_ACCOUNTS",
+                trace_id=get_trace_id(),
+            )
+            continue
+
+        remark = str(item.get("remark") or item.get("note") or "").strip()
+        password = str(item.get("password") or item.get("pass") or "").strip()
+        ui_item: dict[str, Any] = {
+            "username": username,
+            "remark": remark,
+            "has_password": bool(password),
+        }
+        last_checkin = await kv_cache_get_json_async(f"hdhive:checkin:last:{username}")
         if isinstance(last_checkin, dict) and last_checkin:
             ui_item["last_checkin"] = last_checkin
         out.append(ui_item)
@@ -199,6 +224,7 @@ def merge_hdhive_accounts(*, old_raw: str, incoming: Any, user: str = "") -> str
 
 __all__ = [
     "hdhive_accounts_for_ui",
+    "hdhive_accounts_for_ui_async",
     "merge_hdhive_accounts",
     "parse_hdhive_accounts_raw",
 ]

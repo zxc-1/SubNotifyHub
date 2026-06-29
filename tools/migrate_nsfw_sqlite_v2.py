@@ -48,8 +48,8 @@ def migrate_nsfw_sqlite_v2(
     *,
     nsfw_db: str | Path,
     public_db: str | Path,
-    crawler_db: str | Path,
     backup_dir: str | Path,
+    crawler_db: str | Path | None = None,
     dry_run: bool = False,
     apply: bool = False,
 ) -> MigrationReport:
@@ -58,7 +58,6 @@ def migrate_nsfw_sqlite_v2(
 
     nsfw_path = Path(nsfw_db)
     public_path = Path(public_db)
-    crawler_path = Path(crawler_db)
     backup_path = Path(backup_dir)
     if not nsfw_path.exists():
         raise FileNotFoundError(f"nsfw_db not found: {nsfw_path}")
@@ -69,34 +68,25 @@ def migrate_nsfw_sqlite_v2(
     timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     if apply:
         public_next = public_path.with_name(f"{public_path.name}.next")
-        crawler_next = crawler_path.with_name(f"{crawler_path.name}.next")
     else:
         backup_path.mkdir(parents=True, exist_ok=True)
         public_next = backup_path / f"{timestamp}-public.dry-run.next.db"
-        crawler_next = backup_path / f"{timestamp}-crawler.dry-run.next.db"
 
     _remove_sqlite_files(public_next)
-    _remove_sqlite_files(crawler_next)
     public_next.parent.mkdir(parents=True, exist_ok=True)
-    crawler_next.parent.mkdir(parents=True, exist_ok=True)
 
     report = _build_next_databases(
         rows=rows,
         public_next=public_next,
-        crawler_next=crawler_next,
         duplicate_source_magnet_groups=duplicate_source_magnet_groups,
     )
 
     if apply:
         backup_path.mkdir(parents=True, exist_ok=True)
         _backup_sqlite_file(public_path, backup_path, timestamp, "public")
-        _backup_sqlite_file(crawler_path, backup_path, timestamp, "crawler")
         public_path.parent.mkdir(parents=True, exist_ok=True)
-        crawler_path.parent.mkdir(parents=True, exist_ok=True)
         os.replace(public_next, public_path)
-        os.replace(crawler_next, crawler_path)
         _remove_sqlite_sidecars(public_next)
-        _remove_sqlite_sidecars(crawler_next)
         report.applied = True
 
     return report
@@ -117,18 +107,7 @@ def _read_source_rows(path: Path) -> list[dict[str, Any]]:
         missing = sorted(NSFW_COLUMNS - columns)
         if missing:
             raise ValueError(f"missing_source_columns:{','.join(missing)}")
-        return [
-            dict(row)
-            for row in conn.execute(
-                """
-                SELECT tid, number, title, publish_date, magnet, preview_images,
-                       detail_url, size, section, category, website, create_time,
-                       update_time, sub_type, emby
-                FROM nsfw
-                ORDER BY rowid
-                """
-            ).fetchall()
-        ]
+        return [dict(row) for row in conn.execute("SELECT * FROM nsfw ORDER BY rowid").fetchall()]
 
 
 def _validate_source_rows(rows: list[dict[str, Any]]) -> int:
@@ -170,16 +149,14 @@ def _build_next_databases(
     *,
     rows: list[dict[str, Any]],
     public_next: Path,
-    crawler_next: Path,
     duplicate_source_magnet_groups: int,
 ) -> MigrationReport:
     conn = sqlite3.connect(":memory:")
     conn.row_factory = sqlite3.Row
     try:
         conn.execute("PRAGMA foreign_keys=ON")
-        conn.execute("ATTACH DATABASE ? AS crawler", (str(crawler_next),))
         conn.execute("ATTACH DATABASE ? AS public", (str(public_next),))
-        conn.executescript(DDL_PATH.read_text(encoding="utf-8"))
+        conn.executescript(_public_schema_sql())
 
         for row in rows:
             article_id = _insert_article(conn, row)
@@ -202,7 +179,7 @@ def _build_next_databases(
         article_flags_rows=counts["article_flags"],
         duplicate_source_magnet_groups=duplicate_source_magnet_groups,
         public_next_db=str(public_next),
-        crawler_next_db=str(crawler_next),
+        crawler_next_db="",
         applied=False,
     )
 
@@ -245,11 +222,7 @@ def _insert_article(conn: sqlite3.Connection, row: dict[str, Any]) -> int:
 
 
 def _insert_article_meta(conn: sqlite3.Connection, article_id: int, row: dict[str, Any]) -> None:
-    raw = {
-        "legacy_tid": _coerce_int(row.get("tid")),
-        "legacy_website": _clean_text(row.get("website")),
-        "emby": _coerce_int(row.get("emby")) or 0,
-    }
+    raw = _extra_meta_fields(row)
     conn.execute(
         """
         INSERT INTO public.article_meta (article_id, raw, updated_at)
@@ -307,10 +280,32 @@ def _validate_next_databases(conn: sqlite3.Connection, *, expected_rows: int) ->
         raise ValueError(f"article_flags_count_mismatch:{counts['article_flags']}!={expected_rows}")
 
     public_fk = conn.execute("PRAGMA public.foreign_key_check").fetchall()
-    crawler_fk = conn.execute("PRAGMA crawler.foreign_key_check").fetchall()
-    if public_fk or crawler_fk:
+    if public_fk:
         raise ValueError("foreign_key_check_failed")
     return counts
+
+
+def _public_schema_sql() -> str:
+    ddl = DDL_PATH.read_text(encoding="utf-8")
+    marker = "\nCREATE TABLE IF NOT EXISTS crawler."
+    if marker not in ddl:
+        raise ValueError("crawler_schema_marker_not_found")
+    return ddl.split(marker, 1)[0]
+
+
+def _extra_meta_fields(row: dict[str, Any]) -> dict[str, Any]:
+    raw: dict[str, Any] = {}
+    for key, value in row.items():
+        if key in NSFW_COLUMNS or key.startswith("__"):
+            continue
+        if value is None:
+            continue
+        if isinstance(value, str):
+            value = value.strip()
+            if not value:
+                continue
+        raw[str(key)] = value
+    return raw
 
 
 def _count(conn: sqlite3.Connection, table: str) -> int:
@@ -389,10 +384,10 @@ def _remove_sqlite_sidecars(path: Path) -> None:
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Migrate legacy nsfw.db rows into SQLite V2 public/crawler databases.")
+    parser = argparse.ArgumentParser(description="Migrate legacy nsfw.db rows into SQLite V2 public database.")
     parser.add_argument("--nsfw-db", required=True, type=Path)
     parser.add_argument("--public-db", required=True, type=Path)
-    parser.add_argument("--crawler-db", required=True, type=Path)
+    parser.add_argument("--crawler-db", required=False, type=Path, help="Deprecated; accepted for old commands but not modified.")
     parser.add_argument("--backup-dir", required=True, type=Path)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--dry-run", action="store_true")

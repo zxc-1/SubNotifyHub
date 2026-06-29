@@ -66,7 +66,6 @@ describe('useWebSocket', () => {
     vi.useFakeTimers()
     MockWebSocket.reset()
     vi.stubGlobal('WebSocket', MockWebSocket as unknown as typeof WebSocket)
-    vi.stubGlobal('window', { location: { protocol: 'http:', host: 'localhost:18001' } })
   })
   afterEach(() => {
     vi.useRealTimers()

@@ -67,6 +67,7 @@ _NO_SCHEMA_ROUTES = {
     ("POST", "/api/dedup/clean/batch"),
     ("POST", "/api/dedup/select/preview"),
     ("GET", "/api/dedup/export/csv"),
+    ("GET", "/api/dedup/poster"),
 }
 _SSE_ROUTE = ("GET", "/api/dedup/scan/{task_id}/sse")
 
@@ -164,9 +165,9 @@ def test_dedup_route_inventory_and_response_model_contract() -> None:
     routes = _dedup_api_routes()
     route_keys = {_route_key(route) for route in routes}
 
-    assert len(routes) == 64
-    assert sum(isinstance(route, DedupAPIRoute) for route in routes) == 64
-    assert _count_explicit_response_model_decorators() == 60
+    assert len(routes) == 65
+    assert sum(isinstance(route, DedupAPIRoute) for route in routes) == 65
+    assert _count_explicit_response_model_decorators() == 61
 
     assert _SSE_ROUTE in route_keys
     assert _NO_SCHEMA_ROUTES <= route_keys

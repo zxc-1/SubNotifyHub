@@ -121,7 +121,7 @@ async def dashboard_home(request: Request, user: str = Depends(get_admin_user)) 
     """
     log_fetch(logger, "获取仪表盘 home 面板数据")
     from ports.settings_provider import get_settings
-    from services.pages.view_models import DashboardContext, build_dashboard_context
+    from services.pages.view_models import DashboardContext, build_dashboard_home_context
 
     cur_settings = get_settings()
     ctx_state = getattr(request.app.state, "ctx", None)
@@ -136,12 +136,11 @@ async def dashboard_home(request: Request, user: str = Depends(get_admin_user)) 
             recent_total = 0
 
     try:
-        dash_ctx = await build_dashboard_context(
+        dash_ctx = await build_dashboard_home_context(
             is_authed=True,
             app=request.app,
             cur_settings=cur_settings,
             store=store,
-            runtime_mediahelp=getattr(request.app.state, "runtime_mediahelp", None),
             recent_total=recent_total,
         )
     except Exception:

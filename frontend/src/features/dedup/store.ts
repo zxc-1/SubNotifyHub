@@ -1,5 +1,5 @@
 // features/dedup/store.ts —— Dedup 全局状态
-// 分区：scan / groups / drawer / monitor / settings(templates|schedule|notify|whitelist|operations|pending) / kpi。
+// 分区：scan / groups / drawer / monitor / settings(templates) / kpi。
 
 import { defineStore } from 'pinia'
 import { ref, reactive, computed } from 'vue'
@@ -12,15 +12,10 @@ import {
   type GroupDetail,
   type MonitorConfig,
   type MonitorLog,
-  type NotifyConfig,
-  type OperationItem,
-  type PendingItem,
   type ScanStartInput,
   type ScanStatus,
-  type ScheduleConfig,
   type ScanTarget,
   type TemplateItem,
-  type WhitelistItem,
 } from './api'
 import { isTerminalScan } from './utils'
 
@@ -42,6 +37,7 @@ interface ScanState {
 
 interface GroupsState {
   items: GroupListItem[]
+  task_id: string | null
   page: number
   page_size: number
   total: number
@@ -74,23 +70,9 @@ interface MonitorState {
   error: string | null
 }
 
-interface PagedSection<T> {
-  items: T[]
-  total: number
-  page: number
-  page_size: number
-  loading: boolean
-}
-
 interface SettingsState {
   templates: TemplateItem[]
   active_template: string | null
-  schedule: ScheduleConfig | null
-  notify: NotifyConfig | null
-  whitelist: PagedSection<WhitelistItem>
-  operations: PagedSection<OperationItem>
-  pending: PagedSection<PendingItem>
-  pendingSelected: Set<string>
 }
 
 interface KpiState {
@@ -106,10 +88,6 @@ function isAbort(err: unknown): boolean {
 function describeError(err: unknown): string {
   if (err instanceof Error) return err.message
   return String(err)
-}
-
-function emptyPaged<T>(pageSize = 20): PagedSection<T> {
-  return { items: [], total: 0, page: 1, page_size: pageSize, loading: false }
 }
 
 export const useDedupStore = defineStore('dedup', () => {
@@ -139,6 +117,7 @@ export const useDedupStore = defineStore('dedup', () => {
 
   const groups = reactive<GroupsState>({
     items: [],
+    task_id: null,
     page: 1,
     page_size: 50,
     total: 0,
@@ -170,12 +149,6 @@ export const useDedupStore = defineStore('dedup', () => {
   const settings = reactive<SettingsState>({
     templates: [],
     active_template: null,
-    schedule: null,
-    notify: null,
-    whitelist: emptyPaged<WhitelistItem>(),
-    operations: emptyPaged<OperationItem>(),
-    pending: emptyPaged<PendingItem>(),
-    pendingSelected: new Set(),
   })
 
   const kpi = reactive<KpiState>({ groups: 0, files: 0, reclaimable: 0, last_scan_at: 0 })
@@ -328,6 +301,7 @@ export const useDedupStore = defineStore('dedup', () => {
   async function loadGroups(): Promise<void> {
     groups.loading = true
     groups.error = null
+    const taskId = scan.task_id
     try {
       const r = await api.groups.list({
         page: groups.page,
@@ -336,8 +310,10 @@ export const useDedupStore = defineStore('dedup', () => {
         media_type: groups.filters.media_type || undefined,
         match_type: groups.filters.match_type || undefined,
         path_filter: groups.filters.path_filter || undefined,
+        task_id: taskId || undefined,
       })
       groups.items = r.items
+      groups.task_id = r.task_id ?? taskId
       groups.total = r.total
       kpi.groups = r.total
       kpi.files = r.items.reduce((acc, g) => acc + (g.file_count ?? 0), 0)
@@ -377,7 +353,7 @@ export const useDedupStore = defineStore('dedup', () => {
     drawer.loading = true
     drawer.error = null
     try {
-      drawer.detail = await api.groups.detail(groupId)
+      drawer.detail = await api.groups.detail(groupId, groups.task_id || scan.task_id)
     } catch (err) {
       if (!isAbort(err)) drawer.error = describeError(err)
     } finally {
@@ -457,7 +433,7 @@ export const useDedupStore = defineStore('dedup', () => {
     }
   }
 
-  // ----- settings: templates / schedule / notify -----
+  // ----- settings: templates -----
   async function loadTemplates(): Promise<void> {
     try {
       const r = await api.templates.list()
@@ -466,85 +442,6 @@ export const useDedupStore = defineStore('dedup', () => {
     } catch (err) {
       if (!isAbort(err)) console.warn('loadTemplates:', err)
     }
-  }
-  async function loadSchedule(): Promise<void> {
-    try {
-      settings.schedule = await api.schedule.config()
-    } catch (err) {
-      if (!isAbort(err)) console.warn('loadSchedule:', err)
-    }
-  }
-  async function saveSchedule(cfg: ScheduleConfig): Promise<{ ok: boolean; detail?: string }> {
-    try {
-      settings.schedule = await api.schedule.saveConfig(cfg)
-      return { ok: true }
-    } catch (err) {
-      return { ok: false, detail: describeError(err) }
-    }
-  }
-  async function loadNotify(): Promise<void> {
-    try {
-      settings.notify = await api.notify.config()
-    } catch (err) {
-      if (!isAbort(err)) console.warn('loadNotify:', err)
-    }
-  }
-  async function saveNotify(cfg: NotifyConfig): Promise<{ ok: boolean; detail?: string }> {
-    try {
-      settings.notify = await api.notify.saveConfig(cfg)
-      return { ok: true }
-    } catch (err) {
-      return { ok: false, detail: describeError(err) }
-    }
-  }
-
-  // ----- settings: paged lists -----
-  async function loadWhitelist(): Promise<void> {
-    settings.whitelist.loading = true
-    try {
-      const r = await api.whitelist.list({
-        page: settings.whitelist.page,
-        page_size: settings.whitelist.page_size,
-      })
-      settings.whitelist.items = r.items
-      settings.whitelist.total = r.total
-    } finally {
-      settings.whitelist.loading = false
-    }
-  }
-  async function loadOperations(): Promise<void> {
-    settings.operations.loading = true
-    try {
-      const r = await api.operations.list({
-        page: settings.operations.page,
-        page_size: settings.operations.page_size,
-      })
-      settings.operations.items = r.items
-      settings.operations.total = r.total
-    } finally {
-      settings.operations.loading = false
-    }
-  }
-  async function loadPending(): Promise<void> {
-    settings.pending.loading = true
-    try {
-      const r = await api.pending.list({
-        page: settings.pending.page,
-        page_size: settings.pending.page_size,
-      })
-      settings.pending.items = r.items
-      settings.pending.total = r.total
-    } finally {
-      settings.pending.loading = false
-    }
-  }
-  function togglePendingSelect(id: string): void {
-    if (settings.pendingSelected.has(id)) settings.pendingSelected.delete(id)
-    else settings.pendingSelected.add(id)
-    settings.pendingSelected = new Set(settings.pendingSelected)
-  }
-  function clearPendingSelect(): void {
-    settings.pendingSelected = new Set()
   }
 
   // ----- composite refresh -----
@@ -555,8 +452,6 @@ export const useDedupStore = defineStore('dedup', () => {
       loadMonitorConfig(),
       loadMonitorLogs(),
       loadTemplates(),
-      loadSchedule(),
-      loadNotify(),
     ])
   }
 
@@ -606,15 +501,6 @@ export const useDedupStore = defineStore('dedup', () => {
     applyMonitorAction,
     // settings
     loadTemplates,
-    loadSchedule,
-    saveSchedule,
-    loadNotify,
-    saveNotify,
-    loadWhitelist,
-    loadOperations,
-    loadPending,
-    togglePendingSelect,
-    clearPendingSelect,
     // composite
     refreshAll,
     dispose,

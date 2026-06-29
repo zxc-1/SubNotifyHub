@@ -358,7 +358,6 @@ def test_frontend_calls_only_existing_routes() -> None:
         "/admin/config",
         "/admin/dedup",
         "/admin/dedup/monitor",
-        "/admin/dedup/settings",
         "/admin/crawler",
         "/admin/crawler/tasks",
         "/admin/rapid",

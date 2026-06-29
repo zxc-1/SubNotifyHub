@@ -110,6 +110,26 @@ async def test_cd2_client_aclose_closes_grpc_channel_once() -> None:
     assert client._grpc_channel is None
 
 
+def test_cloud115_client_supports_legacy_p115client_constructor(monkeypatch: pytest.MonkeyPatch) -> None:
+    from integrations.cloud115 import client as cloud115_client
+
+    seen: dict[str, Any] = {}
+    warnings: list[str] = []
+
+    class LegacyP115Client:
+        def __init__(self, cookies: str) -> None:
+            seen["cookies"] = cookies
+
+    monkeypatch.setattr(cloud115_client, "P115Client", LegacyP115Client)
+    monkeypatch.setattr(cloud115_client.logger, "warn_once", lambda message, **_kwargs: warnings.append(str(message)))
+
+    client = cloud115_client.Cloud115Client(" UID=1; CID=2; SEID=3 ")
+
+    assert seen == {"cookies": "UID=1;CID=2;SEID=3"}
+    assert isinstance(client._sdk, LegacyP115Client)
+    assert warnings == []
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("module_name", "func_name", "method_name", "args", "kwargs"),
@@ -167,6 +187,101 @@ async def test_cloud115_client_transport_wrapper_delegates(monkeypatch: pytest.M
     assert result is marker
     assert seen["args"] == (client, coro)
     assert seen["action"] == "demo"
+
+
+@pytest.mark.asyncio
+async def test_cloud115_transport_downpath_calls_modern_sdk_without_positional_base_url(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from integrations import cloud115_transport
+    from integrations.cloud115 import client as cloud115_client
+
+    client = _make_cloud115_client()
+    marker = {"state": True, "data": []}
+    seen: dict[str, Any] = {}
+
+    class ModernSdk:
+        def offline_download_path(self, **kwargs: Any) -> dict[str, Any]:
+            seen["kwargs"] = kwargs
+            return marker
+
+    async def _fake_await(coro: Any, *, action: str) -> object:
+        seen["await"] = action
+        return coro
+
+    monkeypatch.setattr(cloud115_client, "check_response", lambda resp: resp)
+    client._sdk = ModernSdk()
+    client._await_with_timeout = _fake_await  # type: ignore[method-assign]
+
+    result = await cloud115_transport.offline_download_path(client)
+
+    assert result is marker
+    assert seen["kwargs"] == {"async_": True}
+    assert seen["await"] == "downpath"
+
+
+@pytest.mark.asyncio
+async def test_cloud115_transport_downpath_supports_legacy_clouddownload_sdk(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from integrations import cloud115_transport
+    from integrations.cloud115 import client as cloud115_client
+
+    client = _make_cloud115_client()
+    marker = {"state": True, "data": []}
+    seen: dict[str, Any] = {}
+
+    class LegacySdk:
+        def clouddownload_downpath(self, **kwargs: Any) -> dict[str, Any]:
+            seen["kwargs"] = kwargs
+            return marker
+
+    async def _fake_await(coro: Any, *, action: str) -> object:
+        seen["await"] = action
+        return coro
+
+    monkeypatch.setattr(cloud115_client, "check_response", lambda resp: resp)
+    client._sdk = LegacySdk()
+    client._await_with_timeout = _fake_await  # type: ignore[method-assign]
+
+    result = await cloud115_transport.offline_download_path(client)
+
+    assert result is marker
+    assert seen["kwargs"] == {"async_": True}
+    assert seen["await"] == "downpath"
+
+
+@pytest.mark.asyncio
+async def test_cloud115_transport_offline_list_supports_legacy_clouddownload_task_list(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from integrations import cloud115_transport
+    from integrations.cloud115 import client as cloud115_client
+
+    client = _make_cloud115_client()
+    marker = {"state": True, "tasks": []}
+    seen: dict[str, Any] = {}
+
+    class LegacySdk:
+        def clouddownload_task_list(self, page: int, **kwargs: Any) -> dict[str, Any]:
+            seen["page"] = page
+            seen["kwargs"] = kwargs
+            return marker
+
+    async def _fake_await(coro: Any, *, action: str) -> object:
+        seen["await"] = action
+        return coro
+
+    monkeypatch.setattr(cloud115_client, "check_response", lambda resp: resp)
+    client._sdk = LegacySdk()
+    client._await_with_timeout = _fake_await  # type: ignore[method-assign]
+
+    result = await cloud115_transport.offline_list(client, 2)
+
+    assert result is marker
+    assert seen["page"] == 2
+    assert seen["kwargs"] == {"async_": True}
+    assert seen["await"] == "task_list"
 
 
 @pytest.mark.asyncio

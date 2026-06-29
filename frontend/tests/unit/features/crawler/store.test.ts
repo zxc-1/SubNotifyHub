@@ -192,6 +192,13 @@ describe('useCrawlerStore', () => {
     })
   })
 
+  describe('dash defaults', () => {
+    it('defaults dashboard trend to month so migrated historical data is visible first', () => {
+      const store = useCrawlerStore()
+      expect(store.dash.range).toBe('month')
+    })
+  })
+
   describe('loadDashboard', () => {
     it('正常加载仪表盘数据', async () => {
       mockApi.dash.get.mockResolvedValue({

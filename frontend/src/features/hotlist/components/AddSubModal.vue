@@ -3,8 +3,8 @@
 // 旧版蓝本：templates/pages/admin_hotlist.html #addSubModal + static/admin_hotlist/src/pages/builtins/addSubModal.js
 // 区块：modal-overlay > modal.modal-md > modal-header/body/footer; form-group / form-input / form-error / form-fieldset / radio-option
 
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { useDialogA11y } from '@/composables/useDialogA11y'
+import { computed, ref, watch } from 'vue'
+import Modal from '@/components/Modal.vue'
 import type { AddSubscriptionInput, AutoRules, SubscriptionFilters } from '../api'
 import type { DeliveryPrefs } from '../utils'
 
@@ -21,14 +21,6 @@ const emit = defineEmits<{
   close: []
   submit: [input: AddSubscriptionInput]
 }>()
-
-const dialogRef = ref<HTMLElement | null>(null)
-useDialogA11y({
-  isOpen: () => props.open,
-  container: dialogRef,
-  onClose: () => emit('close'),
-  lockScroll: false,
-})
 
 const URL_RE = /^https?:\/\/\S+$/i
 const KEY_RE = /^[a-z0-9][a-z0-9_-]{2,63}$/i
@@ -51,9 +43,6 @@ function validateUrl(v: string): string {
 watch(
   () => props.open,
   (v) => {
-    if (typeof document !== 'undefined') {
-      document.body.classList.toggle('modal-open', v)
-    }
     if (!v) return
     chatId.value = props.prefChatId ? String(props.prefChatId) : ''
     url.value = ''
@@ -64,10 +53,6 @@ watch(
   },
 )
 
-onBeforeUnmount(() => {
-  if (typeof document !== 'undefined') document.body.classList.remove('modal-open')
-})
-
 function onUrlBlur(): void {
   const msg = validateUrl(url.value)
   if (msg) urlError.value = msg
@@ -77,10 +62,6 @@ function onUrlInput(): void {
     const msg = validateUrl(url.value)
     if (!msg) urlError.value = ''
   }
-}
-
-function onBackdrop(e: MouseEvent): void {
-  if (e.target === e.currentTarget) emit('close')
 }
 
 function onSubmit(): void {
@@ -126,118 +107,93 @@ const submitLabel = computed(() => (props.submitting ? '添加中…' : '添加'
 </script>
 
 <template>
-  <Teleport to="body">
-    <div v-if="open" class="legacy-page legacy-page-hotlist">
-      <div
-        class="modal-overlay open"
-        id="addSubModal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="addSubTitle"
-        @click="onBackdrop"
-      >
-        <div ref="dialogRef" class="modal modal-md" tabindex="-1">
-          <div class="modal-header">
-            <h2 id="addSubTitle">添加订阅</h2>
-            <button type="button" class="modal-close" aria-label="关闭" @click="emit('close')">
-              &times;
-            </button>
-          </div>
-          <div class="modal-body">
-            <div class="form-group" style="margin-bottom: 14px">
-              <label class="form-label" for="addSubChatId">
-                目标 Chat ID <span class="form-required" aria-hidden="true">*</span>
-              </label>
-              <input
-                type="text"
-                id="addSubChatId"
-                class="form-input"
-                :class="{ 'is-invalid': chatIdError }"
-                v-model="chatId"
-                inputmode="numeric"
-                autocomplete="off"
-                placeholder="例如 123456789"
-                aria-required="true"
-                aria-describedby="addSubChatIdError"
-                :aria-invalid="chatIdError ? 'true' : undefined"
-              />
-              <div
-                class="form-error"
-                id="addSubChatIdError"
-                role="alert"
-                aria-live="polite"
-                :hidden="!chatIdError"
-              >
-                {{ chatIdError }}
-              </div>
-            </div>
-            <div class="form-group" style="margin-bottom: 14px">
-              <label class="form-label" for="addSubUrl">
-                榜单链接 / Key <span class="form-required" aria-hidden="true">*</span>
-              </label>
-              <input
-                type="url"
-                id="addSubUrl"
-                class="form-input"
-                :class="{ 'is-invalid': urlError }"
-                v-model="url"
-                placeholder="https://m.douban.com/subject_collection/..."
-                autocomplete="off"
-                inputmode="url"
-                aria-required="true"
-                aria-describedby="addSubUrlError"
-                :aria-invalid="urlError ? 'true' : undefined"
-                @blur="onUrlBlur"
-                @input="onUrlInput"
-              />
-              <div
-                class="form-error"
-                id="addSubUrlError"
-                role="alert"
-                aria-live="polite"
-                :hidden="!urlError"
-              >
-                {{ urlError }}
-              </div>
-            </div>
-            <fieldset class="form-fieldset" style="margin-bottom: 14px">
-              <legend class="form-label">订阅策略</legend>
-              <div class="radio-group">
-                <label class="radio-option">
-                  <input type="radio" name="addPolicy" value="new_only" v-model="policy" />
-                  <span>仅新增</span>
-                </label>
-                <label class="radio-option">
-                  <input type="radio" name="addPolicy" value="paged" v-model="policy" />
-                  <span>分页回溯</span>
-                </label>
-              </div>
-            </fieldset>
-            <div class="form-group">
-              <label class="radio-option" style="display: inline-flex">
-                <input type="checkbox" id="addSubUseDefaultRules" v-model="useDefaults" />
-                <span>继承全局默认规则</span>
-              </label>
-            </div>
-          </div>
-          <div class="modal-footer">
-            <button type="button" class="btn btn-secondary" @click="emit('close')">取消</button>
-            <button
-              type="button"
-              class="btn btn-primary"
-              :class="{ 'is-loading': submitting }"
-              :disabled="submitting"
-              :aria-busy="submitting ? 'true' : undefined"
-              @click="onSubmit"
-            >
-              <span v-if="submitting" class="btn-spinner" aria-hidden="true" />
-              {{ submitLabel }}
-            </button>
-          </div>
-        </div>
+  <Modal
+    :open="open"
+    id="addSubModal"
+    feature="hotlist"
+    title="添加订阅"
+    :lock-scroll="false"
+    @close="emit('close')"
+  >
+    <div class="form-group" style="margin-bottom: 14px">
+      <label class="form-label" for="addSubChatId">
+        目标 Chat ID <span class="form-required" aria-hidden="true">*</span>
+      </label>
+      <input
+        type="text"
+        id="addSubChatId"
+        class="form-input"
+        :class="{ 'is-invalid': chatIdError }"
+        v-model="chatId"
+        inputmode="numeric"
+        autocomplete="off"
+        placeholder="例如 123456789"
+        aria-required="true"
+        aria-describedby="addSubChatIdError"
+        :aria-invalid="chatIdError ? 'true' : undefined"
+      />
+      <div class="form-error" id="addSubChatIdError" role="alert" aria-live="polite" :hidden="!chatIdError">
+        {{ chatIdError }}
       </div>
     </div>
-  </Teleport>
+    <div class="form-group" style="margin-bottom: 14px">
+      <label class="form-label" for="addSubUrl">
+        榜单链接 / Key <span class="form-required" aria-hidden="true">*</span>
+      </label>
+      <input
+        type="url"
+        id="addSubUrl"
+        class="form-input"
+        :class="{ 'is-invalid': urlError }"
+        v-model="url"
+        placeholder="https://m.douban.com/subject_collection/..."
+        autocomplete="off"
+        inputmode="url"
+        aria-required="true"
+        aria-describedby="addSubUrlError"
+        :aria-invalid="urlError ? 'true' : undefined"
+        @blur="onUrlBlur"
+        @input="onUrlInput"
+      />
+      <div class="form-error" id="addSubUrlError" role="alert" aria-live="polite" :hidden="!urlError">
+        {{ urlError }}
+      </div>
+    </div>
+    <fieldset class="form-fieldset" style="margin-bottom: 14px">
+      <legend class="form-label">订阅策略</legend>
+      <div class="radio-group">
+        <label class="radio-option">
+          <input type="radio" name="addPolicy" value="new_only" v-model="policy" />
+          <span>仅新增</span>
+        </label>
+        <label class="radio-option">
+          <input type="radio" name="addPolicy" value="paged" v-model="policy" />
+          <span>分页回溯</span>
+        </label>
+      </div>
+    </fieldset>
+    <div class="form-group">
+      <label class="radio-option" style="display: inline-flex">
+        <input type="checkbox" id="addSubUseDefaultRules" v-model="useDefaults" />
+        <span>继承全局默认规则</span>
+      </label>
+    </div>
+
+    <template #footer>
+      <button type="button" class="btn btn-secondary" @click="emit('close')">取消</button>
+      <button
+        type="button"
+        class="btn btn-primary"
+        :class="{ 'is-loading': submitting }"
+        :disabled="submitting"
+        :aria-busy="submitting ? 'true' : undefined"
+        @click="onSubmit"
+      >
+        <span v-if="submitting" class="btn-spinner" aria-hidden="true" />
+        {{ submitLabel }}
+      </button>
+    </template>
+  </Modal>
 </template>
 
 <style scoped>

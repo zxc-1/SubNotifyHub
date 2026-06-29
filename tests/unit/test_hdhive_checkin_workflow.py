@@ -255,3 +255,63 @@ async def test_hdhive_executor_skips_notify_for_clean_run_when_notify_always_dis
     assert result.results == [{"ok": True, "username": "dala"}]
     assert len(marked) == 1
     assert notified == []
+
+
+def test_hdhive_checkin_account_group_stays_info_when_recovered_warnings_exist(caplog, monkeypatch) -> None:
+    runner_module = _load_module(
+        "services.hdhive.checkin_runner",
+        hint="缺少 services.hdhive.checkin_runner，无法验证 HDHive 自动签到日志汇总",
+    )
+    feature_module = _load_module(
+        "tg_bot.features.hdhive.checkin",
+        hint="缺少 tg_bot.features.hdhive.checkin，无法验证 HDHive 自动签到日志汇总",
+    )
+
+    account = feature_module.HDHiveAccount(username="dala", password="pw", remark="主号")
+    monkeypatch.setattr(feature_module, "_parse_accounts_from_settings", lambda: [account])
+    monkeypatch.setattr(feature_module, "_record_last_checkin", lambda _username, _result: "2026-06-28T14:30:00")
+
+    def _checkin_account(*, username: str, password: str):
+        assert (username, password) == ("dala", "pw")
+        feature_module.biz.warn("⚠️ HDHive 登录预热失败：后续已自动恢复。")
+        return {"ok": True, "kind": "already", "message": "already_checked_in"}
+
+    monkeypatch.setattr(feature_module, "checkin_account", _checkin_account)
+
+    caplog.set_level("INFO")
+    result = runner_module.checkin_all_accounts()
+
+    assert result[0]["ok"] is True
+    finish_records = [r for r in caplog.records if "HDHive 自动签到" in r.getMessage() and "完成" in r.getMessage()]
+    assert finish_records, "应输出 HDHive 自动签到完成汇总"
+    assert all(r.levelname != "WARNING" for r in finish_records)
+    assert any("✅ 完成（含跳过） HDHive 自动签到" in r.getMessage() for r in finish_records)
+    assert not any("⚠️ 完成（含跳过） HDHive 自动签到" in r.getMessage() for r in finish_records)
+
+
+@pytest.mark.asyncio
+async def test_hdhive_scheduled_group_stays_info_when_checkin_recovers_from_warnings(caplog, monkeypatch) -> None:
+    service_module = _load_module(
+        "core.services.hdhive_checkin",
+        hint="缺少 core.services.hdhive_checkin，无法验证 HDHive 定时签到日志汇总",
+    )
+    runner_module = _load_module(
+        "services.hdhive.checkin_runner",
+        hint="缺少 services.hdhive.checkin_runner，无法验证 HDHive 定时签到日志汇总",
+    )
+
+    def _checkin_all_accounts():
+        service_module.biz.warn("⚠️ HDHive 登录未获取到 token：后续已换指纹成功。")
+        return [{"ok": True, "kind": "already", "username": "dala"}]
+
+    monkeypatch.setattr(runner_module, "checkin_all_accounts", _checkin_all_accounts)
+
+    caplog.set_level("INFO")
+    results = await service_module._run_hdhive_checkin_in_thread("random")
+
+    assert results == [{"ok": True, "kind": "already", "username": "dala"}]
+    finish_records = [r for r in caplog.records if "HDHive 自动签到(定时)" in r.getMessage() and "完成" in r.getMessage()]
+    assert finish_records, "应输出 HDHive 定时签到完成汇总"
+    assert all(r.levelname != "WARNING" for r in finish_records)
+    assert any("✅ 完成（含跳过） HDHive 自动签到(定时)" in r.getMessage() for r in finish_records)
+    assert not any("⚠️ 完成（含跳过） HDHive 自动签到(定时)" in r.getMessage() for r in finish_records)

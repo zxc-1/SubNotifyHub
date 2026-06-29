@@ -45,7 +45,6 @@
   --hl-rating-high: #22c55e;
   --hl-rating-mid: #f59e0b;
   --hl-rating-low: #ef4444;
-  --hl-drawer-w: 520px;
   --hl-dock-w: 320px;
   --hl-hero-h: 148px;
   --hl-card-w-min: 320px;
@@ -550,9 +549,8 @@ body.scrolled .topbar {
    （.defaults-workspace / .defaults-rail 全家 / main / header / grid / impact + ≥1024px workspace、rail 覆盖）。 */
 
 /* ===== hotlist/drawer.css ===== */
-/* drawer.css —— 右侧抽屉私有样式已迁入 ItemsDrawer.vue scoped（.hl-drawer* / .hl-item* +
-   responsive ≥768px 右侧抽屉布局）。玻璃态横切层（backdrop-filter / prefers-reduced-transparency）
-   仍由本文件 responsive 段全局提供（与 topbar / modal-overlay 耦合）。 */
+/* drawer.css —— 抽屉外壳已统一到 @/components/Drawer.vue（含玻璃态 / reduced-transparency 自降级）；
+   条目列表私有内容（.hl-item* / .hl-drawer-meta）已迁入 ItemsDrawer.vue scoped。本文件不再保留抽屉规则。 */
 
 /* ===== hotlist/dock.css ===== */
 /* dock.css —— 默认规则页右下未保存浮岛私有样式已迁入 DefaultsPage.vue scoped
@@ -640,10 +638,6 @@ body.scrolled .topbar {
     backdrop-filter: blur(8px);
     -webkit-backdrop-filter: blur(8px);
   }
-  .legacy-page-hotlist .hl-drawer {
-    backdrop-filter: blur(16px);
-    -webkit-backdrop-filter: blur(16px);
-  }
   .legacy-page-hotlist .hl-dirty-dock {
     backdrop-filter: blur(16px);
     -webkit-backdrop-filter: blur(16px);
@@ -671,7 +665,6 @@ body.scrolled .topbar {
   }
   .legacy-page-hotlist .topbar,
   .legacy-page-hotlist .modal-overlay,
-  .legacy-page-hotlist .hl-drawer,
   .legacy-page-hotlist .hl-dirty-dock {
     backdrop-filter: none;
     -webkit-backdrop-filter: none;

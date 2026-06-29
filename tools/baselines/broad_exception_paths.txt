@@ -100,7 +100,6 @@ crawler/db/sqlite.py::_row_to_dict
 crawler/db/sqlite.py::transaction
 services/admin_auth/usecases.py::change_password
 services/admin_auth/usecases.py::session_probe
-services/admin_config/hdhive_accounts.py::hdhive_accounts_for_ui
 services/admin_config/usecases.py::_apply_runtime_changes
 services/admin_config/usecases.py::_load_old_env_snapshot
 services/admin_config/usecases.py::_persist_env_changes

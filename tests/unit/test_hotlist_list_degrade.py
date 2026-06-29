@@ -73,3 +73,46 @@ def test_hotlist_list_passes_pairs_to_count_ignores_bulk(client: TestClient, mon
     assert calls["pairs"] == [(1001, "movie_top250"), (1002, "tv_global_best_weekly")]
     assert data.get("ignores", {}).get("1001::movie_top250") == 1
     assert data.get("ignores", {}).get("1002::tv_global_best_weekly") == 2
+
+
+def test_hotlist_list_rewrites_snapshot_covers_through_poster_cache(client: TestClient, monkeypatch):
+    class PosterCache:
+        def __init__(self) -> None:
+            self.urls: list[str] = []
+
+        async def cache_remote_url(self, url: str) -> str:
+            self.urls.append(url)
+            return f"/poster_cache/hotlist-{len(self.urls)}.jpg"
+
+    cache = PosterCache()
+    client.app.state.poster_cache = cache
+
+    monkeypatch.setattr(
+        hotlist_store,
+        "list_subscriptions",
+        lambda *, chat_id=None: [{"chat_id": 1001, "list_key": "movie_real_time_hotest"}],
+    )
+    monkeypatch.setattr(
+        hotlist_store,
+        "get_snapshot",
+        lambda *, list_key: {
+            "list_key": list_key,
+            "last_items": [
+                {
+                    "title": "抓特务",
+                    "cover": "https://img3.doubanio.com/view/photo/m_ratio_poster/public/p2933198755.jpg",
+                    "url": "https://www.douban.com/doubanapp/dispatch/movie/36812879",
+                }
+            ],
+        },
+    )
+    monkeypatch.setattr(hotlist_store, "count_ignores_bulk", lambda *, pairs: {})
+    monkeypatch.setattr(hotlist_builtins, "get_builtin_lists", lambda: [])
+
+    resp = client.get("/admin/api/hotlist/list")
+    assert resp.status_code == 200
+
+    data = _unwrap_data(resp.json())
+    item = data["snapshots"]["movie_real_time_hotest"]["last_items"][0]
+    assert cache.urls == ["https://img3.doubanio.com/view/photo/m_ratio_poster/public/p2933198755.jpg"]
+    assert item["cover"] == "/poster_cache/hotlist-1.jpg"

@@ -17,7 +17,6 @@ import RapidCreateTaskModal from './components/RapidCreateTaskModal.vue'
 import MediaHero from '../dedup/components/MediaHero.vue'
 
 import '@/styles/shared-base.css'
-import './drawer.css'
 import './rapid.css'
 
 const store = useRapidStore()

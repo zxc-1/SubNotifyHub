@@ -43,6 +43,17 @@ class HDHiveCheckinWorkflowResult:
     results: list[dict[str, Any]]
 
 
+async def _run_hdhive_checkin_in_thread(mode: str) -> list[dict[str, Any]]:
+    from services.hdhive.checkin_runner import _success_result_message, checkin_all_accounts
+
+    with biz.entry(domain="HDHive", action="自动签到(定时)", mode=mode):
+        results = await asyncio.to_thread(checkin_all_accounts)
+        result_msg = _success_result_message(results)
+        if result_msg:
+            biz.set_result("ok", result_msg)
+        return results
+
+
 async def run_hdhive_checkin_workflow(
     *,
     planner: Any,
@@ -462,10 +473,7 @@ async def run_hdhive_checkin_loop(
         return await kv_cache_set_json_if_absent_async(lock_key, payload, ttl_sec=36 * 3600)
 
     async def _run_checkin(mode: str) -> list[dict[str, Any]]:
-        from services.hdhive.checkin_runner import checkin_all_accounts
-
-        with biz.entry(domain="HDHive", action="自动签到(定时)", mode=mode):
-            return await asyncio.to_thread(checkin_all_accounts)
+        return await _run_hdhive_checkin_in_thread(mode)
 
     planner = HDHiveCheckinPlanner(
         stop_evt=stop_evt,

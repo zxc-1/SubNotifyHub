@@ -2,15 +2,14 @@
 // features/dedup/components/GroupDrawer.vue —— 重复组详情抽屉
 // 旧版蓝本：static/admin_dedup/src/pages/duplicates/groupDrawer.js
 //
-// 视觉用 legacy CSS：.dedup-drawer + .dedup-drawer-backdrop + .dedup-drawer-header/body/footer + .dedup-file-row。
-// 自己 Teleport 到 body，外包 .legacy-page-dedup 让命名空间 CSS 命中。
+// 抽屉外壳复用通用 Drawer 基座，本组件仅注入重复组私有内容（汇总块 / 文件行 / 操作栏）。
+// 文件行等私有样式留在本组件 scoped 里（slot 内容保留本组件 data-v）。
 
 import { computed, ref } from 'vue'
 import { storeToRefs } from 'pinia'
-import Icon from '@/components/Icon.vue'
+import Drawer from '@/components/Drawer.vue'
 import { useToast } from '@/composables/useToast'
 import { useConfirm } from '@/composables/useConfirm'
-import { useDialogA11y } from '@/composables/useDialogA11y'
 import { useDedupStore } from '../store'
 import type { GroupFile } from '../api'
 import { formatBytes, formatNumber } from '../utils'
@@ -20,14 +19,11 @@ const toast = useToast()
 const { confirm } = useConfirm()
 const { drawer } = storeToRefs(store)
 
-const drawerRef = ref<HTMLElement | null>(null)
-useDialogA11y({
-  isOpen: () => drawer.value.open,
-  container: drawerRef,
-  onClose: () => {
-    if (!busy.value) store.closeDrawer()
-  },
-})
+const drawerTitle = computed(
+  () =>
+    detail.value?.representative_title ||
+    (drawer.value.groupId ? `重复组 ${drawer.value.groupId.slice(0, 8)}` : '详情'),
+)
 
 const detail = computed(() => drawer.value.detail)
 const files = computed<GroupFile[]>(() => (detail.value?.files ?? []) as GroupFile[])
@@ -61,13 +57,6 @@ function fileMetaParts(f: GroupFile): string[] {
 
 function onToggle(fid: string): void {
   store.toggleSelect(fid)
-}
-
-async function onClose(): Promise<void> {
-  store.closeDrawer()
-}
-function onBackdropClick(): void {
-  if (!busy.value) store.closeDrawer()
 }
 
 async function reloadCurrent(): Promise<void> {
@@ -210,247 +199,148 @@ async function onCleanRecommended(): Promise<void> {
 </script>
 
 <template>
-  <Teleport to="body">
-    <div class="legacy-page legacy-page-dedup">
-      <div class="dedup-drawer-backdrop" :class="{ open: drawer.open }" @click="onBackdropClick" />
-      <aside
-        ref="drawerRef"
-        id="groupDrawer"
-        class="dedup-drawer"
-        :class="{ open: drawer.open }"
-        :aria-hidden="drawer.open ? 'false' : 'true'"
-        role="dialog"
-        aria-modal="true"
-        tabindex="-1"
+  <Drawer
+    :open="drawer.open"
+    :title="drawerTitle"
+    mobile="fullscreen"
+    :dismissible="!busy"
+    @close="store.closeDrawer()"
+  >
+    <template v-if="drawer.loading">
+      <div class="empty-state"><p>加载中…</p></div>
+    </template>
+    <template v-else-if="drawer.error">
+      <div class="empty-state">
+        <h3>加载失败</h3>
+        <p>{{ drawer.error }}</p>
+      </div>
+    </template>
+    <template v-else-if="detail">
+      <div class="dedup-drawer-summary">
+        <div>
+          <b>{{ detail.representative_title || '(未命名)' }}</b>
+        </div>
+        <div>
+          共 <b>{{ formatNumber(detail.file_count || 0) }}</b> 个文件 · 总
+          <b>{{ formatBytes(detail.total_size) }}</b> · 可释
+          <b>{{ formatBytes(reclaimable) }}</b>
+        </div>
+        <div v-if="detail.match_type">匹配方式：<b>{{ detail.match_type }}</b></div>
+      </div>
+
+      <div
+        v-for="f in files"
+        :key="f.file_id"
+        class="dedup-file-row"
+        :class="{ recommended: isRecommended(f) }"
+        :data-file-id="f.file_id"
       >
-        <div class="dedup-drawer-header">
-          <div class="dedup-drawer-title">
-            {{
-              detail?.representative_title ||
-              (drawer.groupId ? `重复组 ${drawer.groupId.slice(0, 8)}` : '详情')
-            }}
+        <label class="form-check" style="margin-top: 2px">
+          <input
+            type="checkbox"
+            class="file-check"
+            :checked="isSelected(f.file_id)"
+            @change="onToggle(f.file_id)"
+          />
+        </label>
+        <div class="file-main">
+          <div class="file-name">
+            <span v-if="isRecommended(f)" class="chip accent" style="margin-right: 6px">
+              ★ 推荐保留
+            </span>
+            {{ f.title || f.path || f.file_id }}
           </div>
-          <button class="icon-btn" type="button" aria-label="关闭" @click="onClose">
-            <Icon name="x" :size="16" />
+          <div class="file-path">{{ f.path || '' }}</div>
+          <div class="file-meta">
+            <span>{{ formatBytes(f.size) }}</span>
+            <template v-if="f.quality_score != null">
+              <span class="pip">·</span>
+              <span>评分 <b>{{ f.quality_score }}</b></span>
+            </template>
+            <template v-for="(m, i) in fileMetaParts(f)" :key="`m-${f.file_id}-${i}`">
+              <span class="pip">·</span>
+              <span>{{ m }}</span>
+            </template>
+            <template v-if="f.source">
+              <span class="pip">·</span>
+              <span>{{ f.source }}</span>
+            </template>
+          </div>
+        </div>
+        <div class="file-actions">
+          <button
+            v-if="!isRecommended(f)"
+            type="button"
+            class="btn btn-secondary btn-xs"
+            :disabled="busy"
+            @click="onRecommend(f.file_id)"
+          >
+            设为推荐
+          </button>
+          <button
+            type="button"
+            class="btn btn-ghost btn-xs"
+            :disabled="busy"
+            @click="onWhitelist(f.file_id)"
+          >
+            加白
+          </button>
+          <button
+            v-if="!isRecommended(f)"
+            type="button"
+            class="btn btn-danger btn-xs"
+            :disabled="busy"
+            @click="onCleanFile(f.file_id)"
+          >
+            清理
           </button>
         </div>
+      </div>
+    </template>
+    <template v-else>
+      <div class="empty-state"><p>无数据</p></div>
+    </template>
 
-        <div class="dedup-drawer-body">
-          <template v-if="drawer.loading">
-            <div class="empty-state"><p>加载中…</p></div>
-          </template>
-          <template v-else-if="drawer.error">
-            <div class="empty-state">
-              <h3>加载失败</h3>
-              <p>{{ drawer.error }}</p>
-            </div>
-          </template>
-          <template v-else-if="detail">
-            <div class="dedup-drawer-summary">
-              <div>
-                <b>{{ detail.representative_title || '(未命名)' }}</b>
-              </div>
-              <div>
-                共 <b>{{ formatNumber(detail.file_count || 0) }}</b> 个文件 · 总
-                <b>{{ formatBytes(detail.total_size) }}</b> · 可释
-                <b>{{ formatBytes(reclaimable) }}</b>
-              </div>
-              <div v-if="detail.match_type">
-                匹配方式：<b>{{ detail.match_type }}</b>
-              </div>
-            </div>
-
-            <div
-              v-for="f in files"
-              :key="f.file_id"
-              class="dedup-file-row"
-              :class="{ recommended: isRecommended(f) }"
-              :data-file-id="f.file_id"
-            >
-              <label class="form-check" style="margin-top: 2px">
-                <input
-                  type="checkbox"
-                  class="file-check"
-                  :checked="isSelected(f.file_id)"
-                  @change="onToggle(f.file_id)"
-                />
-              </label>
-              <div class="file-main">
-                <div class="file-name">
-                  <span v-if="isRecommended(f)" class="chip accent" style="margin-right: 6px">
-                    ★ 推荐保留
-                  </span>
-                  {{ f.title || f.path || f.file_id }}
-                </div>
-                <div class="file-path">{{ f.path || '' }}</div>
-                <div class="file-meta">
-                  <span>{{ formatBytes(f.size) }}</span>
-                  <template v-if="f.quality_score != null">
-                    <span class="pip">·</span>
-                    <span
-                      >评分 <b>{{ f.quality_score }}</b></span
-                    >
-                  </template>
-                  <template v-for="(m, i) in fileMetaParts(f)" :key="`m-${f.file_id}-${i}`">
-                    <span class="pip">·</span>
-                    <span>{{ m }}</span>
-                  </template>
-                  <template v-if="f.source">
-                    <span class="pip">·</span>
-                    <span>{{ f.source }}</span>
-                  </template>
-                </div>
-              </div>
-              <div class="file-actions">
-                <button
-                  v-if="!isRecommended(f)"
-                  type="button"
-                  class="btn btn-secondary btn-xs"
-                  :disabled="busy"
-                  @click="onRecommend(f.file_id)"
-                >
-                  设为推荐
-                </button>
-                <button
-                  type="button"
-                  class="btn btn-ghost btn-xs"
-                  :disabled="busy"
-                  @click="onWhitelist(f.file_id)"
-                >
-                  加白
-                </button>
-                <button
-                  v-if="!isRecommended(f)"
-                  type="button"
-                  class="btn btn-danger btn-xs"
-                  :disabled="busy"
-                  @click="onCleanFile(f.file_id)"
-                >
-                  清理
-                </button>
-              </div>
-            </div>
-          </template>
-          <template v-else>
-            <div class="empty-state"><p>无数据</p></div>
-          </template>
+    <template #footer>
+      <div class="dedup-drawer-action-bar">
+        <div class="row">
+          <button type="button" class="btn btn-secondary btn-sm" :disabled="busy" @click="onExport">
+            导出
+          </button>
+          <button
+            type="button"
+            class="btn btn-secondary btn-sm"
+            :disabled="busy || !selectedCount"
+            @click="onBatchWhitelist"
+          >
+            白名单选中
+          </button>
+          <button
+            type="button"
+            class="btn btn-danger btn-sm"
+            :disabled="busy || !selectedCount"
+            @click="onCleanSelected"
+          >
+            清理选中
+          </button>
+          <button
+            type="button"
+            class="btn btn-primary btn-sm"
+            :disabled="busy"
+            @click="onCleanRecommended"
+          >
+            按推荐清理
+          </button>
         </div>
-
-        <div class="dedup-drawer-footer">
-          <div class="dedup-drawer-action-bar">
-            <div class="row">
-              <button
-                type="button"
-                class="btn btn-secondary btn-sm"
-                :disabled="busy"
-                @click="onExport"
-              >
-                导出
-              </button>
-              <button
-                type="button"
-                class="btn btn-secondary btn-sm"
-                :disabled="busy || !selectedCount"
-                @click="onBatchWhitelist"
-              >
-                白名单选中
-              </button>
-              <button
-                type="button"
-                class="btn btn-danger btn-sm"
-                :disabled="busy || !selectedCount"
-                @click="onCleanSelected"
-              >
-                清理选中
-              </button>
-              <button
-                type="button"
-                class="btn btn-primary btn-sm"
-                :disabled="busy"
-                @click="onCleanRecommended"
-              >
-                按推荐清理
-              </button>
-            </div>
-          </div>
-        </div>
-      </aside>
-    </div>
-  </Teleport>
+      </div>
+    </template>
+  </Drawer>
 </template>
 
 <style scoped>
-/* 通用右侧抽屉（原 dedup.css drawer 段 + duplicates 段内 drawer 内容迁入，去 .legacy-page-dedup 前缀）。
-   经 Teleport 到 body 但自带 .legacy-page-dedup 根,--dedup-drawer-w 等变量继承正常;
-   reduced-transparency 降级横切层保留在 dedup.css 全局层。 */
-.dedup-drawer {
-  position: fixed;
-  top: 0;
-  right: 0;
-  height: 100dvh;
-  width: var(--dedup-drawer-w);
-  max-width: 92vw;
-  background: var(--glass-bg-strong);
-  border-left: 1px solid var(--border-strong);
-  box-shadow: var(--shadow-lg);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  z-index: var(--z-drawer);
-  transform: translateX(100%);
-  transition: transform 260ms var(--easing);
-  display: flex;
-  flex-direction: column;
-}
-.dedup-drawer.open {
-  transform: translateX(0);
-}
-.dedup-drawer-backdrop {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.45);
-  backdrop-filter: blur(2px);
-  -webkit-backdrop-filter: blur(2px);
-  z-index: calc(var(--z-drawer) - 1);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 220ms var(--easing);
-}
-.dedup-drawer-backdrop.open {
-  opacity: 1;
-  pointer-events: auto;
-}
-.dedup-drawer-header {
-  padding: 18px 22px;
-  border-bottom: 1px solid var(--border);
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-  flex-shrink: 0;
-}
-.dedup-drawer-title {
-  font-size: var(--fs-lg);
-  font-weight: 600;
-  color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  flex: 1;
-  min-width: 0;
-}
-.dedup-drawer-body {
-  flex: 1;
-  overflow-y: auto;
-  padding: 20px 22px;
-}
-.dedup-drawer-footer {
-  padding: 14px 22px;
-  border-top: 1px solid var(--border);
-  display: flex;
-  gap: 10px;
-  justify-content: flex-end;
-  flex-shrink: 0;
-}
+/* 抽屉外壳（滑入/遮罩/头尾/a11y）已统一到 @/components/Drawer.vue；
+   这里只留 dedup 私有内容样式：组摘要块、文件行、底部操作栏。
+   slot 内容保留本组件 data-v，样式命中正常。 */
 .dedup-drawer-summary {
   display: flex;
   flex-direction: column;
@@ -533,10 +423,5 @@ async function onCleanRecommended(): Promise<void> {
   gap: 8px;
   flex-wrap: wrap;
   justify-content: flex-end;
-}
-@media (max-width: 768px) {
-  .dedup-drawer {
-    width: 92vw;
-  }
 }
 </style>

@@ -48,6 +48,7 @@ describe('useDedupApi', () => {
         total_count: 1,
         page: 2,
         page_size: 10,
+        task_id: 'scan-from-response',
       },
     })
     const dedupApi = withApiClient({ get }, () => useDedupApi())
@@ -77,7 +78,110 @@ describe('useDedupApi', () => {
       total: 1,
       page: 2,
       page_size: 10,
+      task_id: 'scan-from-response',
     })
+  })
+
+  it('groups.list 解码 MediaHelp shareVideoPlayUrl 的 fileName 作为可读标题', async () => {
+    const get = vi.fn().mockResolvedValue({
+      success: true,
+      data: {
+        groups: [
+          {
+            group_id: 'g1',
+            file_count: 2,
+            total_size: 100,
+            reclaimable_size: 40,
+            media_title:
+              'shareVideoPlayUrl?shareCode=swz6gml3fwo&fileId=2783753637317312296&fileName=%E7%BD%97%E5%B0%8F%E9%BB%91%E6%88%98%E8%AE%B0%20%282019%29%20-%201080p',
+          },
+        ],
+        total_count: 1,
+        page: 1,
+        page_size: 50,
+      },
+    })
+    const dedupApi = withApiClient({ get }, () => useDedupApi())
+
+    const result = await dedupApi.groups.list({ page: 1, page_size: 50 })
+
+    expect(result.items[0].representative_title).toBe('罗小黑战记 (2019) - 1080p')
+  })
+
+  it('groups.detail 解码详情标题和文件名里的 MediaHelp fileName', async () => {
+    const get = vi.fn().mockResolvedValue({
+      success: true,
+      data: {
+        group_id: 'g1',
+        file_count: 2,
+        total_size: 100,
+        reclaimable_size: 40,
+        media_title:
+          'shareVideoPlayUrl?shareCode=swz6gml3fwo&fileId=2783753637317312296&fileName=%E7%BD%97%E5%B0%8F%E9%BB%91%E6%88%98%E8%AE%B0%20%282019%29%20-%201080p',
+        files: [
+          {
+            file_id: 'f1',
+            path: 'https://mh.dalax.de/shareVideoPlayUrl?shareCode=swz6gml3fwo&fileName=%E7%BD%97%E5%B0%8F%E9%BB%91%E6%88%98%E8%AE%B0%20%282019%29%20-%201080p',
+            name: 'shareVideoPlayUrl?shareCode=swz6gml3fwo&fileName=%E7%BD%97%E5%B0%8F%E9%BB%91%E6%88%98%E8%AE%B0%20%282019%29%20-%201080p',
+            size: 100,
+          },
+        ],
+      },
+    })
+    const dedupApi = withApiClient({ get }, () => useDedupApi())
+
+    const result = await dedupApi.groups.detail('g1')
+
+    expect(result.representative_title).toBe('罗小黑战记 (2019) - 1080p')
+    expect(result.files[0].title).toBe('罗小黑战记 (2019) - 1080p')
+  })
+
+  it('groups.list/detail 透传 task_id，避免列表与详情落到不同扫描快照', async () => {
+    const get = vi
+      .fn()
+      .mockResolvedValueOnce({
+        success: true,
+        data: {
+          groups: [],
+          total_count: 0,
+          page: 1,
+          page_size: 50,
+        },
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        data: {
+          group_id: 'g1',
+          file_count: 2,
+          total_size: 100,
+          reclaimable_size: 40,
+          media_title: '片名',
+          files: [],
+        },
+      })
+    const dedupApi = withApiClient({ get }, () => useDedupApi())
+
+    await dedupApi.groups.list({ page: 1, page_size: 50, task_id: 'scan-1' })
+    await dedupApi.groups.detail('g1', 'scan-1')
+
+    expect(get).toHaveBeenNthCalledWith(
+      1,
+      '/admin/api/dedup/groups',
+      {
+        page: 1,
+        page_size: 50,
+        task_id: 'scan-1',
+      },
+      undefined,
+    )
+    expect(get).toHaveBeenNthCalledWith(
+      2,
+      '/admin/api/dedup/groups/g1',
+      {
+        task_id: 'scan-1',
+      },
+      undefined,
+    )
   })
 
   it('error envelope 转为 ApiError 并保留 code/details', async () => {

@@ -6,6 +6,7 @@ from fastapi import HTTPException, status
 
 from core.logging.admin_ops import log_fetch, log_ok, log_run, logger
 from douban_hotlist import store as hotlist_store
+from douban_hotlist.utils import canonical_list_url, extract_list_key
 
 
 class HotlistUsecase:
@@ -23,8 +24,11 @@ class HotlistUsecase:
         log_run("▶️ 热榜订阅：新增订阅")
         if not str(list_url or "").strip():
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="missing list_url")
+        raw = str(list_url or "").strip()
+        list_key = extract_list_key(raw) or raw
+        normalized_url = canonical_list_url(list_key) or raw
         try:
-            hotlist_store.upsert_subscription(chat_id=chat_id, list_key=list_url, list_url=list_url, mode=mode, filters=filters)
+            hotlist_store.upsert_subscription(chat_id=chat_id, list_key=list_key, list_url=normalized_url, mode=mode, filters=filters)
         except Exception as e:
             logger.warn_once("热榜订阅：新增订阅失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
             raise HTTPException(status_code=500, detail="failed to add subscription") from e

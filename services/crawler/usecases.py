@@ -204,11 +204,6 @@ class CrawlerAdminUsecase:
             **self._run_query_handler_deps().as_kwargs(),
         )
 
-    async def test_115(self, cookie: str) -> dict[str, Any]:
-        from services.crawler import run_handlers
-
-        return await run_handlers.test_115(run_service=self._service_factory().run_service(), cookie=cookie)
-
     async def test_cd2(self, cfg: dict[str, Any] | None = None) -> dict[str, Any]:
         from services.crawler import run_handlers
 

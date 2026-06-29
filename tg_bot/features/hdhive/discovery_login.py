@@ -13,6 +13,7 @@ from .constants import HDHIVE_BASE_URL
 from .discovery_chunks import (
     extend_chunks_with_manifest,
     extract_build_id,
+    extract_manifest_chunk_paths,
     extract_static_js_urls,
     extract_strong_action_ids,
     fallback_hex_candidates,
@@ -116,8 +117,11 @@ def _fetch_login_page(url: str) -> tuple[str, str | None] | None:
 
 
 def _load_login_chunks(*, html: str, build_id: str | None) -> set[str]:
+    chunks = extract_static_js_urls(html)
+    for path in extract_manifest_chunk_paths(html):
+        chunks.add("/_next/" + path.lstrip("/"))
     return extend_chunks_with_manifest(
-        chunks=extract_static_js_urls(html),
+        chunks=chunks,
         build_id=build_id,
         user_agent=HTML_HEADERS["User-Agent"],
         warn_message="⚠️ 获取 build manifest 失败：将继续仅基于登录页脚本进行识别（可能降低成功率）。建议：检查网络/代理/站点可达性后重试。",
@@ -170,7 +174,11 @@ def _collect_login_candidates(to_scan: list[str]) -> tuple[dict[str, int], dict[
             strong.update(strong_ids)
             for action_id in strong_ids:
                 freq[action_id] = freq.get(action_id, 0) + 1
-                best[action_id] = max(best.get(action_id, 0), 50)
+                idx = js.find(action_id)
+                score = 10
+                if idx >= 0:
+                    score += score_login_context(js[max(0, idx - 800) : min(len(js), idx + 800)])
+                best[action_id] = max(best.get(action_id, 0), score)
             continue
 
         ids = iter_candidates_from_js(js) or fallback_hex_candidates(js, limit=200)

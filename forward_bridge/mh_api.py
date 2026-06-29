@@ -7,6 +7,7 @@ Business logic (cache refresh, subscription ops) should live in sub_cache/sub_op
 from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
+from urllib.parse import quote
 
 from core.logging import get_biz_logger
 from settings.timeouts import TimeoutCategory, get_timeout
@@ -55,6 +56,10 @@ def _url_cloud_accounts() -> str:
     return _mh_url("/api/v1/cloud-accounts")
 
 
+def _url_cloud_account_detail(external_id: str) -> str:
+    return _mh_url(f"/api/v1/cloud-accounts/{quote(str(external_id or '').strip(), safe='')}")
+
+
 def _extract_cloud_accounts(root: Any) -> list[dict[str, Any]]:
     """从 envelope 中取出云账号列表，兼容 data.accounts / data(list) / 顶层 accounts。"""
     if not isinstance(root, dict):
@@ -69,16 +74,39 @@ def _extract_cloud_accounts(root: Any) -> list[dict[str, Any]]:
     return [it for it in items if isinstance(it, dict)] if isinstance(items, list) else []
 
 
-def _select_drive115_account(accounts: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """挑选 115 账号：要求 cloud_type==drive115、is_active、cookie 非空；优先 is_default。"""
-    candidates = [
-        acc
-        for acc in accounts
-        if str(acc.get("cloud_type") or "").strip() == "drive115" and bool(acc.get("is_active")) and str(acc.get("cookie") or "").strip()
-    ]
-    if not candidates:
-        return None
-    return next((acc for acc in candidates if bool(acc.get("is_default"))), candidates[0])
+def _drive115_account_candidates(accounts: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """挑选 115 账号候选：要求 cloud_type==drive115、is_active；优先 is_default。"""
+    candidates = [acc for acc in accounts if str(acc.get("cloud_type") or "").strip() == "drive115" and bool(acc.get("is_active"))]
+    return sorted(candidates, key=lambda acc: 0 if bool(acc.get("is_default")) else 1)
+
+
+def _extract_cloud_account_cookie(account: dict[str, Any]) -> str:
+    cookie = str(account.get("cookie") or "").strip()
+    if cookie:
+        return cookie
+    session = account.get("session")
+    if isinstance(session, dict):
+        return str(session.get("cookie") or "").strip()
+    return ""
+
+
+async def _fetch_cloud_account_detail(external_id: str) -> dict[str, Any]:
+    if not str(external_id or "").strip():
+        return {}
+    status_code, root, err, text_snip = await mh_request_json(
+        "GET",
+        _url_cloud_account_detail(external_id),
+        ctx="cloud-accounts/detail",
+        default={},
+        timeout=int(get_timeout(TimeoutCategory.MH_API)),
+    )
+    if status_code != 200:
+        log(f"❌ cloud-account detail 拉取失败: {status_code} {text_snip}")
+        return {}
+    if err or not isinstance(root, dict):
+        return {}
+    data = root.get("data")
+    return data if isinstance(data, dict) else root
 
 
 async def mh_fetch_default_115_cookie() -> Dict[str, Any]:
@@ -105,16 +133,25 @@ async def mh_fetch_default_115_cookie() -> Dict[str, Any]:
         return {"ok": False, "detail": str(err)}
 
     accounts = _extract_cloud_accounts(root)
-    selected = _select_drive115_account(accounts)
-    if selected is None:
+    candidates = _drive115_account_candidates(accounts)
+    if not candidates:
         return {"ok": False, "detail": "MediaHelp 中未找到可用的 115 账号"}
 
-    return {
-        "ok": True,
-        "cookie": str(selected.get("cookie") or "").strip(),
-        "external_id": str(selected.get("external_id") or ""),
-        "account_name": str(selected.get("name") or ""),
-    }
+    for selected in candidates:
+        cookie = _extract_cloud_account_cookie(selected)
+        external_id = str(selected.get("external_id") or "").strip()
+        if not cookie:
+            detail = await _fetch_cloud_account_detail(external_id)
+            cookie = _extract_cloud_account_cookie(detail)
+        if cookie:
+            return {
+                "ok": True,
+                "cookie": cookie,
+                "external_id": external_id,
+                "account_name": str(selected.get("name") or ""),
+            }
+
+    return {"ok": False, "detail": "MediaHelp 中未找到带 cookie 的可用 115 账号"}
 
 
 def _first_non_empty_str(*values: Optional[str]) -> Optional[str]:

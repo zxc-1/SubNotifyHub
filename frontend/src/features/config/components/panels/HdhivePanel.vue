@@ -2,11 +2,11 @@
 // features/config/components/panels/HdhivePanel.vue —— HDHive
 // 旧版蓝本：static/admin_config/src/pages/hdhive.js render() + renderAccountModal()
 
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { useToast } from '@/composables/useToast'
 import { useConfirm } from '@/composables/useConfirm'
-import { useDialogA11y } from '@/composables/useDialogA11y'
+import Modal from '@/components/Modal.vue'
 import FieldInput from '../FieldInput.vue'
 import FieldSecret from '../FieldSecret.vue'
 import FieldCheckbox from '../FieldCheckbox.vue'
@@ -133,24 +133,6 @@ const modalPassword = ref('')
 const modalRemark = ref('')
 const modalHint = ref('')
 const editingUsername = ref<string | null>(null)
-const modalRef = ref<HTMLElement | null>(null)
-useDialogA11y({
-  isOpen: () => modalOpen.value,
-  container: modalRef,
-  onClose: () => {
-    modalOpen.value = false
-  },
-  lockScroll: false,
-})
-
-watch(modalOpen, (open) => {
-  if (typeof document === 'undefined') return
-  document.body.classList.toggle('modal-open', open)
-})
-
-onBeforeUnmount(() => {
-  if (typeof document !== 'undefined') document.body.classList.remove('modal-open')
-})
 
 function closeModal(): void {
   modalOpen.value = false
@@ -534,72 +516,58 @@ async function runCheckinOne(username: string): Promise<void> {
       </div>
     </div>
 
-    <Teleport to="body">
-      <div class="legacy-page legacy-page-config">
-        <div
-          id="hdhiveAccountModal"
-          class="modal-overlay"
-          :class="{ open: modalOpen }"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="hdhiveAccountModalTitle"
-          @click.self="closeModal"
-        >
-          <div ref="modalRef" class="modal modal-md" tabindex="-1">
-            <div class="modal-header">
-              <h3 id="hdhiveAccountModalTitle">{{ modalTitle }}</h3>
-              <button class="modal-close" type="button" aria-label="关闭" @click="closeModal">
-                ×
-              </button>
-            </div>
-            <div class="modal-body">
-              <div class="form-group">
-                <label class="form-label" for="hdhiveAccountUsername">用户名</label>
-                <input
-                  id="hdhiveAccountUsername"
-                  v-model="modalUsername"
-                  type="text"
-                  class="form-input"
-                  placeholder="用户名/邮箱"
-                  :disabled="editingUsername !== null"
-                  autocomplete="off"
-                  autocapitalize="off"
-                  autocorrect="off"
-                  spellcheck="false"
-                />
-              </div>
-              <FieldSecret
-                id="hdhiveAccountPassword"
-                v-model="modalPassword"
-                label="密码"
-                placeholder="新增必填；编辑时留空=不改密码"
-                hint="密码不会回显；编辑时不填密码表示保持原密码不变"
-                :allow-copy="false"
-                standalone
-              />
-              <div class="form-group">
-                <label class="form-label" for="hdhiveAccountRemark">备注/昵称（可选）</label>
-                <input
-                  id="hdhiveAccountRemark"
-                  v-model="modalRemark"
-                  type="text"
-                  class="form-input"
-                  placeholder="例如：主号"
-                  autocomplete="off"
-                />
-              </div>
-              <div v-if="modalHint" class="form-hint" id="hdhiveAccountModalHint">
-                {{ modalHint }}
-              </div>
-            </div>
-            <div class="modal-footer">
-              <button class="btn btn-secondary" type="button" @click="closeModal">取消</button>
-              <button class="btn btn-primary" type="button" @click="saveAccountModal">保存</button>
-            </div>
-          </div>
-        </div>
+    <Modal
+      :open="modalOpen"
+      id="hdhiveAccountModal"
+      feature="config"
+      :title="modalTitle"
+      :lock-scroll="false"
+      @close="closeModal"
+    >
+      <div class="form-group">
+        <label class="form-label" for="hdhiveAccountUsername">用户名</label>
+        <input
+          id="hdhiveAccountUsername"
+          v-model="modalUsername"
+          type="text"
+          class="form-input"
+          placeholder="用户名/邮箱"
+          :disabled="editingUsername !== null"
+          autocomplete="off"
+          autocapitalize="off"
+          autocorrect="off"
+          spellcheck="false"
+        />
       </div>
-    </Teleport>
+      <FieldSecret
+        id="hdhiveAccountPassword"
+        v-model="modalPassword"
+        label="密码"
+        placeholder="新增必填；编辑时留空=不改密码"
+        hint="密码不会回显；编辑时不填密码表示保持原密码不变"
+        :allow-copy="false"
+        standalone
+      />
+      <div class="form-group">
+        <label class="form-label" for="hdhiveAccountRemark">备注/昵称（可选）</label>
+        <input
+          id="hdhiveAccountRemark"
+          v-model="modalRemark"
+          type="text"
+          class="form-input"
+          placeholder="例如：主号"
+          autocomplete="off"
+        />
+      </div>
+      <div v-if="modalHint" class="form-hint" id="hdhiveAccountModalHint">
+        {{ modalHint }}
+      </div>
+
+      <template #footer>
+        <button class="btn btn-secondary" type="button" @click="closeModal">取消</button>
+        <button class="btn btn-primary" type="button" @click="saveAccountModal">保存</button>
+      </template>
+    </Modal>
   </article>
 </template>
 

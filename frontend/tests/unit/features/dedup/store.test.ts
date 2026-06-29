@@ -347,6 +347,48 @@ describe('useDedupStore', () => {
       expect(store.kpi.files).toBe(8)
       expect(store.kpi.reclaimable).toBe(3000)
     })
+
+    it('加载列表和打开详情使用同一个扫描 task_id，避免并发扫描后 group_id 漂移', async () => {
+      const items = [makeGroupItem({ group_id: 'g-from-scan-1' })]
+      currentMockApi.mocks.groupsList.mockResolvedValue({ items, total: 1, page: 1, page_size: 50 })
+      currentMockApi.mocks.groupsDetail.mockResolvedValue(
+        makeGroupDetail({ group_id: 'g-from-scan-1' }),
+      )
+
+      const store = useDedupStore()
+      store.scan.task_id = 'scan-1'
+      await store.loadGroups()
+
+      // 模拟列表展示后另一个扫描变成当前任务；详情仍应使用列表自己的快照。
+      store.scan.task_id = 'scan-2'
+      await store.openGroup('g-from-scan-1')
+
+      expect(currentMockApi.mocks.groupsList).toHaveBeenCalledWith(
+        expect.objectContaining({ task_id: 'scan-1' }),
+      )
+      expect(currentMockApi.mocks.groupsDetail).toHaveBeenCalledWith('g-from-scan-1', 'scan-1')
+    })
+
+    it('没有活动扫描时使用列表响应的 task_id 打开详情', async () => {
+      const items = [makeGroupItem({ group_id: 'g-from-latest' })]
+      currentMockApi.mocks.groupsList.mockResolvedValue({
+        items,
+        total: 1,
+        page: 1,
+        page_size: 50,
+        task_id: 'latest-scan',
+      })
+      currentMockApi.mocks.groupsDetail.mockResolvedValue(makeGroupDetail({ group_id: 'g-from-latest' }))
+
+      const store = useDedupStore()
+      await store.loadGroups()
+      await store.openGroup('g-from-latest')
+
+      expect(currentMockApi.mocks.groupsList).toHaveBeenCalledWith(
+        expect.objectContaining({ task_id: undefined }),
+      )
+      expect(currentMockApi.mocks.groupsDetail).toHaveBeenCalledWith('g-from-latest', 'latest-scan')
+    })
   })
 
   // ============ startScan / cancelScan ============

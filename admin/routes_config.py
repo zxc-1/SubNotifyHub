@@ -24,7 +24,7 @@ from services.admin_config.field_registry import (
     resolve_restart_required_keys,
 )
 from services.admin_config.hdhive_accounts import merge_hdhive_accounts
-from services.admin_config.schema import build_default_projection_overrides
+from services.admin_config.schema import build_default_async_projection_overrides
 from services.admin_config.usecases import AdminConfigUsecase
 from services.cloud115 import usecases as cloud115_uc
 from services.dedup import bootstrap as dedup_bootstrap
@@ -95,7 +95,7 @@ def _build_admin_config_usecase() -> AdminConfigUsecase:
         reload_settings_fn=reload_settings,
         runtime_applicator=_apply_runtime_settings,
         post_apply_hook=_post_apply_config_hook,
-        config_projection_overrides=build_default_projection_overrides(),
+        async_config_projection_overrides=build_default_async_projection_overrides(),
         config_key_mapping=_field_env_key_mapping,
         codec=_env_codec,
         inline_hint_checker=_is_ui_inline_hint_text,
@@ -212,6 +212,11 @@ def _emby_json_or_502(response: Any, *, label: str) -> Any:
         raise _routes_base.HTTPException(status_code=502, detail=f"Emby {label}响应不是有效 JSON") from e
 
 
+def _is_masked_secret_value(value: str) -> bool:
+    s = str(value or "").strip()
+    return s == "__SECRET_UNCHANGED__" or "*" in s
+
+
 @router.post("/admin/api/config/test/emby", response_class=JSONResponse)
 async def test_emby_connection(request: Request, user: str = Depends(get_admin_user)) -> Dict[str, Any]:
     try:
@@ -223,6 +228,13 @@ async def test_emby_connection(request: Request, user: str = Depends(get_admin_u
     body = payload
     url = str(body.get("url") or "").strip().rstrip("/")
     key = str(body.get("key") or "").strip()
+    settings = get_settings()
+    if not url:
+        url = str(getattr(settings, "EMBY_BASE_URL", "") or "").strip().rstrip("/")
+    if _is_masked_secret_value(key):
+        key = ""
+    if not key:
+        key = str(getattr(settings, "EMBY_API_KEY", "") or "").strip()
     if not url or not key:
         raise _routes_base.HTTPException(status_code=400, detail="缺少参数: url/key")
 
@@ -285,6 +297,17 @@ async def config_test_cloud115(user: str = Depends(get_admin_user)) -> Dict[str,
 @router.get("/admin/api/config/test/mediahelp", response_class=JSONResponse)
 async def config_test_mediahelp(user: str = Depends(get_admin_user)) -> Dict[str, Any]:
     return await mediahelp_uc.test()
+
+
+@router.post("/admin/api/config/test/mediahelp", response_class=JSONResponse)
+async def config_test_mediahelp_with_payload(request: Request, user: str = Depends(get_admin_user)) -> Dict[str, Any]:
+    try:
+        parsed = await request.json()
+    except ValueError as exc:
+        raise _routes_base.HTTPException(status_code=400, detail="请求体必须是 JSON 对象") from exc
+    if not isinstance(parsed, dict):
+        raise _routes_base.HTTPException(status_code=400, detail="请求体必须是 JSON 对象")
+    return await mediahelp_uc.test(parsed)
 
 
 @router.post("/admin/api/config/test/telegram", response_class=JSONResponse)

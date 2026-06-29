@@ -144,6 +144,26 @@ def test_compile_stage_compiles_tracked_python_files_only(monkeypatch) -> None:
     ]
 
 
+def test_tracked_python_files_skips_deleted_worktree_paths(tmp_path, monkeypatch) -> None:
+    existing = tmp_path / "admin" / "routes.py"
+    deleted = tmp_path / "tests" / "unit" / "deleted_test.py"
+    existing.parent.mkdir(parents=True)
+    existing.write_text("pass\n", encoding="utf-8")
+
+    def fake_run(command, *, check=False, stdout=None):  # type: ignore[no-untyped-def]
+        assert command == ["git", "ls-files", "-z", "*.py"]
+        assert check is False
+        assert stdout is subprocess.PIPE
+        payload = b"admin/routes.py\0tests/unit/deleted_test.py\0"
+        return subprocess.CompletedProcess(command, 0, stdout=payload)
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(guardrail_targets.subprocess, "run", fake_run)
+
+    assert guardrail_targets._tracked_python_files() == ["admin/routes.py"]
+    assert not deleted.exists()
+
+
 def test_pr_gate_unit_strict_turns_unhandled_thread_warning_into_error(monkeypatch) -> None:
     commands: list[list[str]] = []
 

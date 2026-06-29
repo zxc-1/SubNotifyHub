@@ -4,7 +4,20 @@ import json
 from typing import Any, Dict, Optional
 
 from .store_shared import _db, _now, biz, init_db
-from .utils import canonical_list_url, normalize_mode
+from .utils import canonical_list_url, extract_list_key, normalize_mode
+
+
+def _normalize_lookup_key(value: str) -> str:
+    raw = str(value or "").strip()
+    return extract_list_key(raw) or raw
+
+
+def _normalize_identity(list_key: str, list_url: Optional[str] = None) -> tuple[str, str]:
+    raw_key = str(list_key or "").strip()
+    raw_url = str(list_url or "").strip()
+    key = extract_list_key(raw_key) or extract_list_key(raw_url) or raw_key
+    url = canonical_list_url(key) or raw_url
+    return key, url
 
 
 def upsert_subscription(
@@ -21,10 +34,9 @@ def upsert_subscription(
     Use `filters={}` to explicitly clear filters.
     """
     init_db()
-    lk = str(list_key or "").strip()
+    lk, lu = _normalize_identity(list_key, list_url)
     if not lk:
         return
-    lu = str(list_url or "") or canonical_list_url(lk)
     m = normalize_mode(mode)
 
     eff_filters: Dict[str, Any]
@@ -72,7 +84,7 @@ def upsert_subscription(
 def patch_subscription_filters(*, chat_id: int, list_key: str, patch: Dict[str, Any]) -> None:
     """Merge a patch dict into existing filters_json."""
     init_db()
-    lk = str(list_key or "").strip()
+    lk = _normalize_lookup_key(list_key)
     if not lk:
         return
 
@@ -114,7 +126,7 @@ def delete_subscription(*, chat_id: int, list_key: str, cleanup: bool = True) ->
     If after deletion the list_key has no subscribers, its snapshot is removed too.
     """
     init_db()
-    lk = str(list_key or "").strip()
+    lk = _normalize_lookup_key(list_key)
     if not lk:
         return
 
@@ -143,7 +155,7 @@ def delete_subscription(*, chat_id: int, list_key: str, cleanup: bool = True) ->
 
 def get_subscription(*, chat_id: int, list_key: str) -> Optional[Dict[str, Any]]:
     init_db()
-    lk = str(list_key or "").strip()
+    lk = _normalize_lookup_key(list_key)
     if not lk:
         return None
 
@@ -241,7 +253,7 @@ def list_distinct_list_keys() -> list[str]:
 
 def list_subscribers(list_key: str) -> list[Dict[str, Any]]:
     init_db()
-    lk = str(list_key or "").strip()
+    lk = _normalize_lookup_key(list_key)
     if not lk:
         return []
 

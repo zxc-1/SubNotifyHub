@@ -6,7 +6,11 @@ const PHANTOM_VALUES = new Set(['***', '__SECRET_UNCHANGED__'])
 
 /** 判断字段是否为 phantom（后端返回的"已设置但不展示"占位符） */
 export function isPhantom(v: unknown): boolean {
-  return typeof v === 'string' && PHANTOM_VALUES.has(v)
+  if (typeof v !== 'string') return false
+  const s = v.trim()
+  if (PHANTOM_VALUES.has(s)) return true
+  if (/^\*+$/.test(s)) return true
+  return /^[^\s*]+\*{4,}[^\s*]*$/.test(s)
 }
 
 /** 比较两份配置，返回有变化的 key 列表（用于 dirty 计数） */
@@ -17,8 +21,9 @@ export function diffKeys(a: Record<string, unknown>, b: Record<string, unknown>)
     const av = a?.[k]
     const bv = b?.[k]
     if (av === bv) continue
-    if (isPhantom(bv) && av != null) continue
-    if (isPhantom(av) && bv != null) continue
+    // 当前值仍是后端返回的脱敏占位符时，视为“未改密钥”；
+    // 但原始值是脱敏串、当前值是用户新输入的明文时，必须判定为 dirty。
+    if (isPhantom(bv) && av != null && (!isPhantom(av) || av === bv)) continue
     if (Array.isArray(av) && Array.isArray(bv) && av.length === bv.length) {
       let same = true
       for (let i = 0; i < av.length; i++) {

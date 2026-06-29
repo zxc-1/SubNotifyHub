@@ -191,40 +191,39 @@ async function onKeydown(e: KeyboardEvent): Promise<void> {
 </script>
 
 <template>
-  <aside
-    ref="railRef"
-    class="service-rail"
-    role="tablist"
-    aria-label="服务列表"
-    @keydown="onKeydown"
-  >
-    <template v-for="(row, i) in rows" :key="i">
-      <hr v-if="row.kind === 'divider'" class="rail-divider" :data-label="row.label" />
-      <button
-        v-else-if="row.service"
-        type="button"
-        class="service-card"
-        :class="{
-          active: row.service.id === activeService,
-          'is-dirty': isDirtyOf(row.service.id),
-        }"
-        :data-service="row.service.id"
-        :data-status="statusOf(row.service.id)"
-        role="tab"
-        :aria-selected="row.service.id === activeService ? 'true' : 'false'"
-        :title="`${row.service.name} · ${metaText(row.service)}`"
-        @click="onPick(row.service.id)"
-      >
-        <span class="svc-icon" v-html="row.service.icon" />
-        <span class="svc-text">
-          <span class="svc-name">{{ row.service.name }}</span>
-          <span class="svc-meta">{{ row.service.subtitle }}</span>
-        </span>
-        <span class="svc-trail">
-          <span class="svc-dirty-dot" aria-hidden="true"></span>
-        </span>
-      </button>
-    </template>
+  <aside ref="railRef" class="service-rail" aria-label="服务配置">
+    <div v-if="$slots.toolbar" class="rail-toolbar">
+      <slot name="toolbar" />
+    </div>
+    <div class="rail-list" role="tablist" aria-label="服务列表" @keydown="onKeydown">
+      <template v-for="(row, i) in rows" :key="i">
+        <hr v-if="row.kind === 'divider'" class="rail-divider" :data-label="row.label" />
+        <button
+          v-else-if="row.service"
+          type="button"
+          class="service-card"
+          :class="{
+            active: row.service.id === activeService,
+            'is-dirty': isDirtyOf(row.service.id),
+          }"
+          :data-service="row.service.id"
+          :data-status="statusOf(row.service.id)"
+          role="tab"
+          :aria-selected="row.service.id === activeService ? 'true' : 'false'"
+          :title="`${row.service.name} · ${metaText(row.service)}`"
+          @click="onPick(row.service.id)"
+        >
+          <span class="svc-icon" v-html="row.service.icon" />
+          <span class="svc-text">
+            <span class="svc-name">{{ row.service.name }}</span>
+            <span class="svc-meta">{{ row.service.subtitle }}</span>
+          </span>
+          <span class="svc-trail">
+            <span class="svc-dirty-dot" aria-hidden="true"></span>
+          </span>
+        </button>
+      </template>
+    </div>
   </aside>
 </template>
 
@@ -237,7 +236,7 @@ async function onKeydown(e: KeyboardEvent): Promise<void> {
   z-index: var(--z-rail);
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 10px;
   padding: 12px;
   background: var(--glass-bg);
   backdrop-filter: blur(16px) saturate(1.4);
@@ -247,7 +246,21 @@ async function onKeydown(e: KeyboardEvent): Promise<void> {
   box-shadow: var(--shadow-sm);
   max-height: calc(100dvh - 100px);
   overflow-y: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior-y: auto;
+  scrollbar-gutter: stable;
+}
+/* 顶部全局动作工具条（重载 / 导入 / 导出）；与服务列表用细分隔线分隔。 */
+.rail-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+.rail-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 .rail-divider {
   border: none;
@@ -387,12 +400,17 @@ async function onKeydown(e: KeyboardEvent): Promise<void> {
 @media (max-width: 920px) {
   .service-rail {
     position: static;
-    flex-direction: row;
     max-height: none;
+    overflow: visible;
+    gap: 8px;
+    padding: 8px;
+  }
+  .rail-list {
+    flex-direction: row;
     overflow-x: auto;
     overflow-y: hidden;
     gap: 8px;
-    padding: 8px;
+    padding-bottom: 2px;
   }
   .rail-divider {
     display: none;

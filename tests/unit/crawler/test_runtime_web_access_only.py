@@ -13,10 +13,6 @@ async def test_run_once_stays_on_web_access_only_path(monkeypatch: pytest.Monkey
         del app_state
         return object()
 
-    async def fake_planner_tick(pool, cfg):  # type: ignore[no-untyped-def]
-        del pool, cfg
-        return 0
-
     async def fake_pick_one_job(pool, queue, worker_id):  # type: ignore[no-untyped-def]
         del pool, queue, worker_id
         return None
@@ -28,7 +24,6 @@ async def test_run_once_stays_on_web_access_only_path(monkeypatch: pytest.Monkey
         raise AssertionError("HTTP-only runtime path must not execute a stealth backend")
 
     monkeypatch.setattr(crawler_runtime, "ensure_pool", fake_ensure_pool)
-    monkeypatch.setattr(crawler_runtime, "planner_tick", fake_planner_tick)
     monkeypatch.setattr(crawler_runtime, "pick_one_job", fake_pick_one_job)
     monkeypatch.setattr("web_access.executors.manager.build_stealth_backend", fail_build_stealth_backend)
     monkeypatch.setattr("web_access.executors.stealth_executor.StealthExecutor.run", fail_stealth_run)

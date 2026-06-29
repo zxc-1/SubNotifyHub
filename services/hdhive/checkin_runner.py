@@ -4,6 +4,14 @@ import time
 from typing import Any
 
 
+def _success_result_message(results: list[dict[str, Any]]) -> str:
+    if not results or not all(r.get("ok") is True for r in results):
+        return ""
+    if any(str(r.get("kind") or "") == "already" for r in results):
+        return "完成（含跳过）"
+    return "完成"
+
+
 def checkin_all_accounts() -> list[dict[str, Any]]:
     from tg_bot.features.hdhive import checkin as feature_checkin
 
@@ -38,6 +46,9 @@ def checkin_all_accounts() -> list[dict[str, Any]]:
                     exc=exc,
                 )
                 result = {"ok": False, "kind": "failed", "message": type(exc).__name__}
+            result_msg = _success_result_message([result])
+            if result_msg:
+                feature_checkin.biz.set_result("ok", result_msg)
 
         try:
             ts = feature_checkin._record_last_checkin(acc.username, result)

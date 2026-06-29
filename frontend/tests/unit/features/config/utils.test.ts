@@ -13,6 +13,8 @@ describe('isPhantom', () => {
   it('detects phantom values', () => {
     expect(isPhantom('***')).toBe(true)
     expect(isPhantom('__SECRET_UNCHANGED__')).toBe(true)
+    expect(isPhantom('abcd****wxyz')).toBe(true)
+    expect(isPhantom('********')).toBe(true)
   })
   it('non-phantom strings / non-strings', () => {
     expect(isPhantom('foo')).toBe(false)
@@ -31,9 +33,30 @@ describe('diffKeys', () => {
     expect(diffKeys({ a: 1, b: 2 }, { a: 1, b: 3 })).toEqual(['b'])
   })
 
-  it('treats phantom ↔ persisted as unchanged', () => {
-    expect(diffKeys({ token: 'real_secret' }, { token: '***' })).toEqual([])
-    expect(diffKeys({ token: '***' }, { token: 'real_secret' })).toEqual([])
+  it('treats untouched masked sensitive fields as unchanged', () => {
+    expect(diffKeys({ settings_emby_api_key: 'abcd****wxyz' }, { settings_emby_api_key: 'abcd****wxyz' })).toEqual([])
+    expect(diffKeys({ settings_emby_api_key: 'real_secret' }, { settings_emby_api_key: '****' })).toEqual([])
+  })
+
+  it('flags masked sensitive fields when user enters a new value or clears it', () => {
+    expect(diffKeys({ settings_emby_api_key: 'abcd****wxyz' }, { settings_emby_api_key: 'new_secret' })).toEqual([
+      'settings_emby_api_key',
+    ])
+    expect(diffKeys({ settings_emby_api_key: 'abcd****wxyz' }, { settings_emby_api_key: '' })).toEqual([
+      'settings_emby_api_key',
+    ])
+  })
+
+  it('flags masked sensitive fields when the visible masked text itself was edited', () => {
+    expect(
+      diffKeys(
+        { settings_emby_api_key: 'abcd****wxyz' },
+        { settings_emby_api_key: 'abcd****wxyz1' },
+      ),
+    ).toEqual(['settings_emby_api_key'])
+    expect(diffKeys({ settings_emby_api_key: 'abcd****wxyz' }, { settings_emby_api_key: '****' })).toEqual([
+      'settings_emby_api_key',
+    ])
   })
 
   it('flags phantom ↔ null as changed', () => {

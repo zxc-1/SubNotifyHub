@@ -1,0 +1,245 @@
+"""Resolve MediaHelp playback URLs back to local ``.strm`` files."""
+
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Iterable
+from urllib.parse import parse_qs, quote, urlsplit
+
+_IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".webp")
+
+
+@dataclass(frozen=True)
+class StrmMatch:
+    """A local ``.strm`` file and its optional poster."""
+
+    strm_path: str
+    poster_path: str | None = None
+
+
+class StrmResolver:
+    """Build a short-lived filename index from playback URL to local ``.strm`` path."""
+
+    def __init__(self, roots: Iterable[str | Path] | None = None, ttl_seconds: int = 300) -> None:
+        self._roots = tuple(Path(root) for root in (roots or _default_roots()))
+        self._ttl_seconds = ttl_seconds
+        self._indexed_at = 0.0
+        self._index: dict[str, list[StrmMatch]] = {}
+        self._loose_index: dict[str, list[StrmMatch]] = {}
+        self._candidates: list[tuple[str, StrmMatch]] = []
+        self._loose_candidates: list[tuple[str, StrmMatch]] = []
+
+    @property
+    def roots(self) -> tuple[Path, ...]:
+        return self._roots
+
+    def resolve(self, playback_url: str) -> StrmMatch | None:
+        key = _lookup_key_from_playback_url(playback_url)
+        if not key:
+            return None
+        loose_key = _loose_media_name_key_from_playback_url(playback_url)
+        self._ensure_index()
+        exact = self._index.get(key)
+        if exact:
+            return _with_poster(_prefer_path_match(exact))
+        if loose_key:
+            loose = self._loose_index.get(loose_key)
+            if loose:
+                return _with_poster(_prefer_path_match(loose))
+        fuzzy = [match for candidate_key, match in self._candidates if key in candidate_key or candidate_key in key]
+        if fuzzy:
+            return _with_poster(_prefer_path_match(fuzzy))
+        if loose_key:
+            loose_fuzzy = [match for candidate_key, match in self._loose_candidates if loose_key in candidate_key or candidate_key in loose_key]
+            if loose_fuzzy:
+                return _with_poster(_prefer_path_match(loose_fuzzy))
+        return None
+
+    def is_allowed_poster_path(self, poster_path: str) -> bool:
+        try:
+            resolved = Path(poster_path).resolve(strict=True)
+        except OSError:
+            return False
+        if resolved.suffix.lower() not in _IMAGE_EXTS:
+            return False
+        for root in self._roots:
+            try:
+                resolved.relative_to(root.resolve(strict=True))
+                return True
+            except (OSError, ValueError):
+                continue
+        return False
+
+    def _ensure_index(self) -> None:
+        now = time.monotonic()
+        if self._index and now - self._indexed_at < self._ttl_seconds:
+            return
+        self._index = self._build_index()
+        self._indexed_at = now
+
+    def _build_index(self) -> dict[str, list[StrmMatch]]:
+        index: dict[str, list[StrmMatch]] = {}
+        loose_index: dict[str, list[StrmMatch]] = {}
+        candidates: list[tuple[str, StrmMatch]] = []
+        loose_candidates: list[tuple[str, StrmMatch]] = []
+        for root in self._roots:
+            if not root.exists():
+                continue
+            for strm_path in _iter_strm_paths(root):
+                raw_name = strm_path.name.removesuffix(".strm")
+                key = _media_name_key(raw_name)
+                if not key:
+                    continue
+                match = StrmMatch(strm_path=str(strm_path))
+                index.setdefault(key, []).append(match)
+                candidates.append((key, match))
+                loose_key = _loose_media_name_key(raw_name)
+                if loose_key:
+                    loose_index.setdefault(loose_key, []).append(match)
+                    loose_candidates.append((loose_key, match))
+        self._candidates = candidates
+        self._loose_index = loose_index
+        self._loose_candidates = loose_candidates
+        return index
+
+
+_default_resolver: StrmResolver | None = None
+
+
+def get_default_strm_resolver() -> StrmResolver:
+    global _default_resolver
+    roots = tuple(_default_roots())
+    if _default_resolver is None or _default_resolver.roots != roots:
+        _default_resolver = StrmResolver(roots=roots)
+    return _default_resolver
+
+
+def poster_url_for_path(poster_path: str, *, api_prefix: str = "/admin/api/dedup") -> str:
+    return f"{api_prefix}/poster?path={quote(poster_path, safe='')}"
+
+
+def _default_roots() -> tuple[Path, ...]:
+    raw = os.getenv("DEDUP_STRM_ROOTS") or os.getenv("DEDUP_STRM_ROOT") or "/media"
+    parts = [part.strip() for chunk in raw.split(os.pathsep) for part in chunk.split(",")]
+    return tuple(Path(part) for part in parts if part)
+
+
+def _lookup_key_from_playback_url(value: str) -> str:
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    try:
+        split = urlsplit(raw)
+    except ValueError:
+        return _media_name_key(raw)
+    if split.query:
+        try:
+            file_name = parse_qs(split.query).get("fileName", [""])[0]
+        except ValueError:
+            file_name = ""
+        key = _media_name_key(file_name)
+        if key:
+            return key
+    return _media_name_key(Path(split.path or raw).name)
+
+
+def _loose_media_name_key_from_playback_url(value: str) -> str:
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    try:
+        split = urlsplit(raw)
+    except ValueError:
+        return _loose_media_name_key(raw)
+    if split.query:
+        try:
+            file_name = parse_qs(split.query).get("fileName", [""])[0]
+        except ValueError:
+            file_name = ""
+        key = _loose_media_name_key(file_name)
+        if key:
+            return key
+    return _loose_media_name_key(Path(split.path or raw).name)
+
+
+def _media_name_key(value: str) -> str:
+    name = str(value or "").strip().lower()
+    name = name.removesuffix(".strm")
+    name = re.sub(r"\.(?:mkv|mp4|avi|wmv|mov|flv|m4v|ts|m2ts|webm|rmvb|rm|iso|bdmv)$", "", name, flags=re.IGNORECASE)
+    return re.sub(r"[^0-9a-z\u4e00-\u9fff]+", "", name)
+
+
+def _loose_media_name_key(value: str) -> str:
+    name = str(value or "").strip().lower()
+    name = name.removesuffix(".strm")
+    name = re.sub(r"\.(?:mkv|mp4|avi|wmv|mov|flv|m4v|ts|m2ts|webm|rmvb|rm|iso|bdmv)$", "", name, flags=re.IGNORECASE)
+    year_match = re.search(r"(?:19|20)\d{2}", name)
+    year = year_match.group(0) if year_match else ""
+    prefix = name[: year_match.start()] if year_match else name
+    cjk_title = "".join(re.findall(r"[\u4e00-\u9fff]+", prefix))
+    if not cjk_title and year_match:
+        suffix = name[year_match.end() :]
+        suffix_parts = re.findall(r"[\u4e00-\u9fff]+", suffix)
+        cjk_title = suffix_parts[0] if suffix_parts else ""
+    if cjk_title and year:
+        return f"{cjk_title}{year}"
+    if cjk_title:
+        return cjk_title
+    return _media_name_key(name)
+
+
+def _iter_strm_paths(root: Path) -> list[Path]:
+    try:
+        result = subprocess.run(
+            ["find", str(root), "-type", "f", "-name", "*.strm"],
+            check=False,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=20,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return list(root.rglob("*.strm"))
+    if result.returncode != 0:
+        return list(root.rglob("*.strm"))
+    return [Path(line) for line in result.stdout.splitlines() if line.strip()]
+
+
+def _prefer_path_match(matches: list[StrmMatch]) -> StrmMatch:
+    return sorted(matches, key=lambda match: len(match.strm_path))[0]
+
+
+def _with_poster(match: StrmMatch) -> StrmMatch:
+    if match.poster_path is not None:
+        return match
+    return StrmMatch(strm_path=match.strm_path, poster_path=_find_poster(Path(match.strm_path)))
+
+
+def _find_poster(strm_path: Path) -> str | None:
+    directory = strm_path.parent
+    for ext in _IMAGE_EXTS:
+        candidate = directory / f"poster{ext}"
+        if candidate.exists():
+            return str(candidate)
+    for ext in _IMAGE_EXTS:
+        candidate = directory / f"{strm_path.stem}-poster{ext}"
+        if candidate.exists():
+            return str(candidate)
+    for pattern in ("*-poster.*", "folder.*", "cover.*"):
+        for candidate in sorted(directory.glob(pattern)):
+            if candidate.suffix.lower() in _IMAGE_EXTS:
+                return str(candidate)
+    return None
+
+
+__all__ = [
+    "StrmMatch",
+    "StrmResolver",
+    "get_default_strm_resolver",
+    "poster_url_for_path",
+]

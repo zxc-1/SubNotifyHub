@@ -120,14 +120,13 @@ async def _enqueue_delivery(
     cfg_global_deliver_notify: bool,
     resp_err: Any,
 ) -> tuple[dict[str, Any] | None, dict[str, Any]]:
-    from crawler.subscriptions.store import enqueue_delivery_for_article
+    from crawler.queue.enqueue import enqueue_delivery_for_article
 
     biz.step("写入投递任务并入队（后台将异步执行）", item_id=str(row.get("id")), deliver_to=deliver_to)
     try:
         inserted = await enqueue_delivery_for_article(
             pool,
             article_id=str(row["id"]),
-            subscription_id=None,
             deliver_to=deliver_to,
             magnet=str(row.get("magnet") or ""),
             save_path=save_path,
@@ -171,7 +170,7 @@ async def _enqueue_delivery(
     status = str((existing or {}).get("status") or "").strip().lower()
     task_id = str((existing or {}).get("id") or "")
     if status == "failed" and task_id:
-        from crawler.subscriptions.store import retry_delivery_task
+        from crawler.queue.enqueue import retry_delivery_task
 
         await retry_delivery_task(pool, task_id)
         return None, {"queued": True, "requeued": True, "already": True, "task_id": task_id}

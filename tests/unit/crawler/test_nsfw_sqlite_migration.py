@@ -113,12 +113,11 @@ def test_migration_preserves_legacy_tid_and_generates_article_id(tmp_path: Path)
 
     meta = conn.execute("SELECT raw FROM article_meta WHERE article_id=1").fetchone()["raw"]
     meta_obj = json.loads(meta)
-    assert meta_obj == {
-        "emby": 1,
-        "legacy_tid": 100,
-        "legacy_website": "sehuatang",
-    }
+    assert meta_obj == {}
     assert "source_db" not in meta_obj
+    assert "legacy_tid" not in meta_obj
+    assert "legacy_website" not in meta_obj
+    assert "emby" not in meta_obj
     assert "magnet" not in meta_obj
     assert "preview_images" not in meta_obj
     assert "title" not in meta_obj
@@ -228,3 +227,56 @@ def test_migration_allows_duplicate_source_magnet(tmp_path: Path) -> None:
     )
     assert report.source_rows == 2
     assert report.duplicate_source_magnet_groups == 1
+
+
+def test_apply_migrates_only_public_db_and_preserves_existing_crawler_db(tmp_path: Path) -> None:
+    nsfw = tmp_path / "nsfw.db"
+    public = tmp_path / "public.db"
+    crawler = tmp_path / "crawler.db"
+    backup_dir = tmp_path / "backups"
+    _create_nsfw_db(
+        nsfw,
+        [
+            (
+                1,
+                "N1",
+                "A",
+                "2026-01-01",
+                "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567",
+                "",
+                "https://a",
+                1,
+                "S",
+                "C",
+                "sehuatang",
+                "2026-01-01",
+                "2026-01-01",
+                "movie",
+                0,
+            )
+        ],
+    )
+    existing = sqlite3.connect(crawler)
+    existing.execute("CREATE TABLE sentinel (id INTEGER PRIMARY KEY, value TEXT NOT NULL)")
+    existing.execute("INSERT INTO sentinel (id, value) VALUES (1, 'keep-me')")
+    existing.commit()
+    existing.close()
+
+    report = migrate_nsfw_sqlite_v2(
+        nsfw_db=nsfw,
+        public_db=public,
+        crawler_db=crawler,
+        backup_dir=backup_dir,
+        apply=True,
+    )
+
+    assert report.applied is True
+    assert report.crawler_next_db == ""
+    assert not crawler.with_name(f"{crawler.name}.next").exists()
+    assert not list(backup_dir.glob("*crawler*.db"))
+
+    kept = sqlite3.connect(crawler)
+    try:
+        assert kept.execute("SELECT value FROM sentinel WHERE id=1").fetchone()[0] == "keep-me"
+    finally:
+        kept.close()

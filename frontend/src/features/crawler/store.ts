@@ -108,7 +108,7 @@ export const useCrawlerStore = defineStore('crawler', () => {
   })
 
   const dash = reactive<DashState>({
-    range: 'day',
+    range: 'month',
     view: 'sections',
     data: null,
     dbSource: 'sht',

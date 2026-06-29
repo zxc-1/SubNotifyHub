@@ -38,6 +38,28 @@ function unwrap<T>(raw: unknown): T {
   throw new ApiError(err?.message ?? '操作失败', 400, err?.code, err?.details)
 }
 
+function extractMediaHelpFileName(value: unknown): string | null {
+  const raw = String(value ?? '').trim()
+  if (!raw || !raw.includes('fileName=')) return null
+  const query = raw.includes('?') ? raw.slice(raw.indexOf('?') + 1) : raw
+  try {
+    const fileName = new URLSearchParams(query).get('fileName')?.trim()
+    return fileName || null
+  } catch {
+    return null
+  }
+}
+
+function stripVideoExtension(value: string): string {
+  return value.replace(/\.(mkv|mp4|avi|wmv|mov|flv|m4v|ts|m2ts|webm|rmvb|rm|iso)$/i, '')
+}
+
+function displayTitle(value: unknown): string | undefined {
+  const decoded = extractMediaHelpFileName(value)
+  const raw = decoded ?? String(value ?? '').trim()
+  return raw ? stripVideoExtension(raw) : undefined
+}
+
 // ============ 领域类型（核心） ============
 
 export type ScanTarget = '115' | 'emby' | 'all'
@@ -98,6 +120,7 @@ export interface GroupListResponse {
   total: number
   page: number
   page_size: number
+  task_id?: string | null
 }
 
 export interface GroupDetail extends GroupListItem {
@@ -152,47 +175,9 @@ export interface MonitorLog {
   [key: string]: unknown
 }
 
-export interface NotifyConfig {
-  enabled?: boolean
-  telegram_chat_id?: string | number
-  webhook_url?: string
-  events?: string[]
-  [key: string]: unknown
-}
-
-export interface ScheduleConfig {
-  enabled: boolean
-  cron?: string
-  target?: ScanTarget
-  options?: ScanStartInput
-  next_run?: number
-  last_run?: number
-  [key: string]: unknown
-}
-
-export interface PendingItem {
-  item_id: string
-  ts: number
-  group_id?: string
-  title?: string
-  path?: string
-  reason?: string
-  [key: string]: unknown
-}
-
 export interface PageQuery extends Record<string, unknown> {
   page?: number
   page_size?: number
-}
-
-export interface OperationItem {
-  op_id: string
-  ts: number
-  kind: string
-  target_count?: number
-  status?: 'success' | 'failed' | 'partial'
-  undoable?: boolean
-  [key: string]: unknown
 }
 
 export interface WhitelistItem {
@@ -294,34 +279,38 @@ export function useDedupApi() {
         media_type?: string
         match_type?: string
         path_filter?: string
+        task_id?: string
       }): Promise<GroupListResponse> {
         const r = await G<{
           groups?: GroupListItem[]
           total_count?: number
           page?: number
           page_size?: number
+          task_id?: string | null
         }>('/groups', params)
         return {
           items: (r.groups ?? []).map((g) => ({
             ...g,
-            representative_title: g.media_title ?? g.representative_title,
+            representative_title: displayTitle(g.media_title ?? g.representative_title),
           })),
           total: r.total_count ?? 0,
           page: r.page ?? params.page ?? 1,
           page_size: r.page_size ?? params.page_size ?? 50,
+          task_id: r.task_id ?? params.task_id ?? null,
         }
       },
       // detail：media_title → representative_title；files[].name → title。
-      async detail(groupId: string): Promise<GroupDetail> {
+      async detail(groupId: string, taskId?: string | null): Promise<GroupDetail> {
         const r = await G<GroupDetail & { media_title?: string; files?: GroupFile[] }>(
           `/groups/${encodeURIComponent(groupId)}`,
+          taskId ? { task_id: taskId } : undefined,
         )
         return {
           ...r,
-          representative_title: r.media_title ?? r.representative_title,
+          representative_title: displayTitle(r.media_title ?? r.representative_title),
           files: (r.files ?? []).map((f) => ({
             ...f,
-            title: f.title ?? (f as { name?: string }).name,
+            title: displayTitle(f.title ?? (f as { name?: string }).name ?? f.path),
           })),
         }
       },
@@ -399,68 +388,6 @@ export function useDedupApi() {
       },
     },
 
-    // ===== notify =====
-    notify: {
-      config() {
-        return G<NotifyConfig>('/notify/config')
-      },
-      saveConfig(cfg: NotifyConfig) {
-        return PUT<NotifyConfig>('/notify/config', cfg)
-      },
-    },
-
-    // ===== operations =====
-    operations: {
-      // 后端返回 { logs, total_count }；归一为 { items, total }。
-      async list(params: PageQuery) {
-        const r = await G<{ logs?: OperationItem[]; total_count?: number }>('/operations', params)
-        return { items: r.logs ?? [], total: r.total_count ?? 0 }
-      },
-      detail(opId: string) {
-        return G<OperationItem>(`/operations/${encodeURIComponent(opId)}`)
-      },
-      undo(opId: string) {
-        return P<{ ok?: boolean }>(`/operations/${encodeURIComponent(opId)}/undo`)
-      },
-    },
-
-    // ===== pending =====
-    pending: {
-      // 后端返回 { items, total_count }；归一 total 字段名。
-      async list(params: PageQuery) {
-        const r = await G<{ items?: PendingItem[]; total_count?: number }>('/pending', params)
-        return { items: r.items ?? [], total: r.total_count ?? 0 }
-      },
-      approve(itemId: string) {
-        return P<{ ok?: boolean }>(`/pending/${encodeURIComponent(itemId)}/approve`)
-      },
-      reject(itemId: string) {
-        return P<{ ok?: boolean }>(`/pending/${encodeURIComponent(itemId)}/reject`)
-      },
-      batchApprove(body: { item_ids: string[] }) {
-        return P<{ ok?: boolean }>('/pending/batch/approve', body)
-      },
-      batchReject(body: { item_ids: string[] }) {
-        return P<{ ok?: boolean }>('/pending/batch/reject', body)
-      },
-    },
-
-    // ===== schedule =====
-    schedule: {
-      config() {
-        return G<ScheduleConfig>('/schedule/config')
-      },
-      saveConfig(cfg: ScheduleConfig) {
-        return PUT<ScheduleConfig>('/schedule/config', cfg)
-      },
-      status() {
-        return G<{ enabled: boolean; next_run?: number; last_run?: number }>('/schedule/status')
-      },
-      trigger() {
-        return P<{ ok?: boolean; task_id?: string }>('/schedule/trigger')
-      },
-    },
-
     // ===== sources =====
     sources: {
       cloud115Folders(parent?: string) {
@@ -500,27 +427,6 @@ export function useDedupApi() {
       },
       remove(name: string) {
         return DEL<{ ok?: boolean }>(`/templates/${encodeURIComponent(name)}`)
-      },
-    },
-
-    // ===== whitelist =====
-    whitelist: {
-      // 后端返回 { items, total_count, ... }；归一 total 字段名。
-      async list(params: PageQuery) {
-        const r = await G<{ items?: WhitelistItem[]; total_count?: number }>('/whitelist', params)
-        return { items: r.items ?? [], total: r.total_count ?? 0 }
-      },
-      addFile(value: string, reason?: string) {
-        return P<WhitelistItem>('/whitelist/file', reason ? { value, reason } : { value })
-      },
-      addDirectory(value: string, reason?: string) {
-        return P<WhitelistItem>('/whitelist/directory', reason ? { value, reason } : { value })
-      },
-      addBatch(body: { kind: 'file' | 'directory'; values: string[] }) {
-        return P<{ ok?: boolean }>('/files/whitelist/batch', body)
-      },
-      remove(itemId: string) {
-        return DEL<{ ok?: boolean }>(`/whitelist/${encodeURIComponent(itemId)}`)
       },
     },
 

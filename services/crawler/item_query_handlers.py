@@ -140,7 +140,6 @@ def _build_tasks_sql(has_tasks: bool) -> tuple[str, str]:
             """
             FALSE AS delivered,
             FALSE AS failed,
-            FALSE AS sub_hit,
             0 AS tasks_count,
             '' AS last_task_status,
             NULL AS last_task_at
@@ -151,7 +150,6 @@ def _build_tasks_sql(has_tasks: bool) -> tuple[str, str]:
         """
         COALESCE(dt.delivered, 0) AS delivered,
         COALESCE(dt.failed, 0) AS failed,
-        COALESCE(dt.sub_hit, 0) AS sub_hit,
         COALESCE(dt.tasks_count, 0) AS tasks_count,
         COALESCE(dt.last_status, '') AS last_task_status,
         dt.last_task_at AS last_task_at
@@ -180,7 +178,6 @@ def _build_tasks_sql(has_tasks: bool) -> tuple[str, str]:
                     ), '')) = 'failed'
                     THEN 1 ELSE 0
                 END AS failed,
-                MAX(CASE WHEN t.subscription_id IS NOT NULL THEN 1 ELSE 0 END) AS sub_hit,
                 COUNT(*) AS tasks_count,
                 (
                     SELECT t2.status

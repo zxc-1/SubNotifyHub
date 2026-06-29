@@ -8,12 +8,12 @@ from pathlib import Path
 from crawler.cover_cache import get_or_build_cover
 from crawler.db.sqlite import create_sqlite_pool, run_ddl
 from crawler.queue.delivery import mark_delivery_failed
-from crawler.subscriptions.store import enqueue_delivery_for_article, find_items_for_rule
+from crawler.queue.enqueue import enqueue_delivery_for_article
 
 DDL = Path("crawler/db/ddl_sqlite.sql")
 
 
-def test_subscription_delivery_and_cover_use_article_id(monkeypatch, tmp_path: Path) -> None:
+def test_manual_delivery_and_cover_use_article_id(monkeypatch, tmp_path: Path) -> None:
     async def scenario() -> None:
         pool = await create_sqlite_pool(str(tmp_path / "crawler.db"))
         await run_ddl(pool, DDL)
@@ -32,23 +32,25 @@ def test_subscription_delivery_and_cover_use_article_id(monkeypatch, tmp_path: P
             """
         )
 
-        rows = await find_items_for_rule(
-            pool,
-            source="sehuatang",
-            section="Section",
-            keywords=["Article"],
-            updated_after=None,
-            limit=10,
+        row = await pool.fetchone(
+            """
+            SELECT id, tid, magnet
+            FROM public.article
+            WHERE source=$1 AND section=$2 AND title LIKE $3
+            """,
+            "sehuatang",
+            "Section",
+            "%Article%",
         )
-        assert [str(row["id"]) for row in rows] == ["1"]
-        assert [int(row["tid"]) for row in rows] == [9001]
+        assert row is not None
+        assert str(row["id"]) == "1"
+        assert int(row["tid"]) == 9001
 
         inserted = await enqueue_delivery_for_article(
             pool,
             article_id="1",
-            subscription_id=None,
             deliver_to="cd2",
-            magnet=str(rows[0]["magnet"]),
+            magnet=str(row["magnet"]),
             save_path="/downloads",
         )
         assert inserted is True
@@ -368,7 +370,6 @@ def test_enqueue_delivery_for_article_parses_false_string_notify_enabled(tmp_pat
         inserted = await enqueue_delivery_for_article(
             pool,
             article_id="1",
-            subscription_id=None,
             deliver_to="cd2",
             magnet="magnet:?xt=urn:btih:abcdefabcdefabcdefabcdefabcdefabcdefabcd",
             save_path="/downloads",

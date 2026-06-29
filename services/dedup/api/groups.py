@@ -8,10 +8,13 @@ Endpoints:
 
 from __future__ import annotations
 
+import copy
+import re
+from pathlib import Path
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, Query, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 
 from ._schemas import (
     GetGroupDetailResponse,
@@ -59,6 +62,136 @@ def _match_type_filter_values(match_type: Optional[str]) -> set[str]:
     return {normalized}
 
 
+def _api_prefix_from_request(request: Request) -> str:
+    path = request.url.path
+    if path.startswith("/api/dedup"):
+        return "/api/dedup"
+    return "/admin/api/dedup"
+
+
+def _strm_match_for_path(path: str) -> Any:
+    from services.dedup.services.strm_resolver import get_default_strm_resolver
+
+    return get_default_strm_resolver().resolve(path)
+
+
+def _display_path_for_file(file_obj: Any) -> str:
+    match = _strm_match_for_path(str(getattr(file_obj, "path", "") or ""))
+    if match and match.strm_path:
+        return match.strm_path
+    return file_obj.path
+
+
+def _poster_url_for_group(group: Any, *, api_prefix: str) -> Optional[str]:
+    from services.dedup.services.strm_resolver import poster_url_for_path
+
+    files = list(getattr(group, "files", []) or [])
+    recommended_id = str(getattr(group, "recommended_file_id", "") or "")
+    ordered_files = sorted(files, key=lambda f: 0 if recommended_id and getattr(f, "file_id", "") == recommended_id else 1)
+    for file_obj in ordered_files:
+        match = _strm_match_for_path(str(getattr(file_obj, "path", "") or ""))
+        if match and match.poster_path:
+            return poster_url_for_path(match.poster_path, api_prefix=api_prefix)
+    return None
+
+
+def _resolved_media_id_for_file(file_obj: Any) -> str:
+    media_id = str(getattr(file_obj, "media_id", "") or "").strip()
+    if media_id:
+        return media_id
+    match = _strm_match_for_path(str(getattr(file_obj, "path", "") or ""))
+    if not match:
+        return ""
+    tmdb_match = re.search(r"\[tmdbid=(\d+)\]", match.strm_path)
+    if not tmdb_match:
+        return ""
+    return f"tmdb:{tmdb_match.group(1)}"
+
+
+def _resolved_media_id_for_group(group: Any) -> str:
+    media_id = str(getattr(group, "media_id", "") or "").strip()
+    if media_id:
+        return media_id
+    for file_obj in getattr(group, "files", []) or []:
+        file_media_id = _resolved_media_id_for_file(file_obj)
+        if file_media_id:
+            return file_media_id
+    return ""
+
+
+def _coalesce_groups_by_resolved_media_id(groups: Any) -> list[Any]:
+    from services.dedup.models import DuplicateGroup
+
+    buckets: dict[str, list[Any]] = {}
+    passthrough: list[Any] = []
+    for group in copy.deepcopy(list(groups or [])):
+        media_id = _resolved_media_id_for_group(group)
+        if media_id:
+            buckets.setdefault(media_id, []).append(group)
+        else:
+            passthrough.append(group)
+
+    merged: list[Any] = []
+    for media_id, bucket in buckets.items():
+        if len(bucket) == 1:
+            group = bucket[0]
+            group.media_id = group.media_id or media_id
+            merged.append(group)
+            continue
+        merged.append(_merge_duplicate_group_bucket(media_id, bucket, DuplicateGroup))
+    return passthrough + merged
+
+
+def _merge_duplicate_group_bucket(media_id: str, groups: list[Any], group_cls: Any) -> Any:
+    files_by_key: dict[str, Any] = {}
+    for group in groups:
+        for file_obj in getattr(group, "files", []) or []:
+            key = str(getattr(file_obj, "file_id", "") or getattr(file_obj, "path", "") or id(file_obj))
+            files_by_key.setdefault(key, file_obj)
+
+    files = list(files_by_key.values())
+    recommended = max(files, key=lambda f: (float(getattr(f, "quality_score", 0.0) or 0.0), int(getattr(f, "size", 0) or 0)), default=None)
+    recommended_file_id = str(getattr(recommended, "file_id", "") or "") if recommended else ""
+    for file_obj in files:
+        file_obj.media_id = getattr(file_obj, "media_id", None) or media_id
+        file_obj.is_recommended = bool(recommended_file_id and getattr(file_obj, "file_id", "") == recommended_file_id)
+
+    total_size = sum(int(getattr(file_obj, "size", 0) or 0) for file_obj in files)
+    recommended_size = int(getattr(recommended, "size", 0) or 0) if recommended else 0
+    scores = [float(getattr(file_obj, "quality_score", 0.0) or 0.0) for file_obj in files]
+    first = groups[0]
+    return group_cls(
+        group_id=f"merged-{media_id.replace(':', '-')}",
+        media_title=getattr(first, "media_title", "") or "未知",
+        media_id=media_id,
+        media_type="adult" if any(bool(getattr(group, "media_type", "") == "adult") for group in groups) else getattr(first, "media_type", "movie"),
+        match_type="media_id",
+        file_count=len(files),
+        total_size=total_size,
+        reclaimable_size=max(0, total_size - recommended_size),
+        files=files,
+        recommended_file_id=recommended_file_id,
+        best_score=max(scores) if scores else 0.0,
+        worst_score=min(scores) if scores else 0.0,
+        is_exact_duplicate=False,
+    )
+
+
+async def _load_groups_snapshot(scanner: Any, task_id: Optional[str]) -> tuple[Any, Optional[str]]:
+    loader = getattr(scanner, "get_duplicate_groups_with_task_id", None)
+    if callable(loader):
+        return await loader(task_id)
+
+    groups = await scanner.get_duplicate_groups(task_id)
+    if task_id is not None:
+        return groups, task_id
+
+    latest_task_id_loader = getattr(scanner, "get_latest_completed_task_id", None)
+    if callable(latest_task_id_loader):
+        return groups, await latest_task_id_loader()
+    return groups, None
+
+
 @router.get("/groups", response_class=JSONResponse, response_model=GetGroupsListResponse)
 async def get_duplicate_groups(
     request: Request,
@@ -92,7 +225,7 @@ async def get_duplicate_groups(
 
     # Get groups from scanner (uses latest task if task_id not specified)
     try:
-        groups = await scanner.get_duplicate_groups(normalized_task_id)
+        groups, _effective_task_id = await _load_groups_snapshot(scanner, normalized_task_id)
     except Exception:
         return _groups_load_failed_response()
 
@@ -115,7 +248,7 @@ async def get_duplicate_groups(
         )
 
     # Apply filters
-    filtered_groups = groups
+    filtered_groups = _coalesce_groups_by_resolved_media_id(groups)
 
     # Filter by media type (movie, series, adult)
     normalized_media_type = _normalize_media_type_filter(media_type)
@@ -154,6 +287,8 @@ async def get_duplicate_groups(
     end_idx = start_idx + page_size
     page_groups = filtered_groups[start_idx:end_idx]
 
+    api_prefix = _api_prefix_from_request(request)
+
     # Convert to dict
     groups_data = []
     for g in page_groups:
@@ -171,6 +306,7 @@ async def get_duplicate_groups(
                 "best_score": g.best_score,
                 "worst_score": g.worst_score,
                 "is_exact_duplicate": g.is_exact_duplicate,
+                "poster_url": _poster_url_for_group(g, api_prefix=api_prefix),
             }
         )
 
@@ -216,6 +352,8 @@ async def get_duplicate_group_detail(
     if groups is None:
         return JSONResponse(status_code=404, content=_error_response("dedup.groups.no_scan_result", "没有扫描结果"))
 
+    groups = _coalesce_groups_by_resolved_media_id(groups)
+
     # Find the group
     group = None
     for g in groups:
@@ -226,12 +364,14 @@ async def get_duplicate_group_detail(
     if group is None:
         return JSONResponse(status_code=404, content=_error_response("dedup.groups.not_found", f"重复组 {group_id} 不存在"))
 
+    api_prefix = _api_prefix_from_request(request)
+
     # Convert files to dict with score breakdown
     files_data = []
     for f in group.files:
         file_data = {
             "file_id": f.file_id,
-            "path": f.path,
+            "path": _display_path_for_file(f),
             "name": f.name,
             "size": f.size,
             "sha1": f.sha1,
@@ -278,6 +418,23 @@ async def get_duplicate_group_detail(
             "best_score": group.best_score,
             "worst_score": group.worst_score,
             "is_exact_duplicate": group.is_exact_duplicate,
+            "poster_url": _poster_url_for_group(group, api_prefix=api_prefix),
             "files": files_data,
         }
     )
+
+
+@router.get("/poster", response_class=FileResponse, response_model=None)
+async def get_dedup_poster(
+    request: Request,
+    path: str = Query(..., description="Local poster path resolved from a .strm file"),
+    user: str = Depends(get_admin_user),
+) -> Any:
+    """Serve a local poster resolved from a ``.strm`` directory."""
+    del request, user
+    from services.dedup.services.strm_resolver import get_default_strm_resolver
+
+    resolver = get_default_strm_resolver()
+    if not resolver.is_allowed_poster_path(path):
+        return JSONResponse(status_code=404, content=_error_response("dedup.poster.not_found", "海报不存在"))
+    return FileResponse(Path(path))

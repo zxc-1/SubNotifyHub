@@ -214,7 +214,7 @@ def _update_service(state: Dict[str, Any], name: str, *, ok: bool, err: str, lat
     }
 
 
-async def run_once(app: Any) -> Dict[str, Any]:
+async def run_once(app: Any, *, emit_ws: bool = True) -> Dict[str, Any]:
     _init_state(app)
     state = getattr(app.state, "dashboard_health", {"services": {}})
 
@@ -251,27 +251,29 @@ async def run_once(app: Any) -> Dict[str, Any]:
         )
         pass
 
-    # 推送健康状态变化到 WebSocket
-    try:
-        from core.websocket import emit, get_event_bus
-        from core.websocket.channels import DASHBOARD_HEALTH
+    if emit_ws:
+        # 推送后台健康状态变化到 WebSocket。HTTP refresh 调用会关闭该广播，避免
+        # 「/dashboard/services?refresh=1 → run_once → WS → 前端再 refresh」自激循环。
+        try:
+            from core.websocket import emit, get_event_bus
+            from core.websocket.channels import DASHBOARD_HEALTH
 
-        bus = get_event_bus()
-        if bus.is_active:
-            try:
-                emit(
-                    DASHBOARD_HEALTH,
-                    "health.updated",
-                    {
-                        "services": state.get("services", {}),
-                        "updated_at": state.get("updated_at", ""),
-                    },
-                )
-            except Exception as push_err:
-                suppress(site="dashboard_health:run_once:websocket_push", exc=push_err, logger=None, fallback=None)
-    except Exception as e:
-        # 外层异常：导入失败、事件总线未初始化等，静默忽略（WebSocket 推送是非阻塞增强功能）
-        suppress(site="dashboard_health:websocket_outer", exc=e, logger=None, fallback=None)
+            bus = get_event_bus()
+            if bus.is_active:
+                try:
+                    emit(
+                        DASHBOARD_HEALTH,
+                        "health.updated",
+                        {
+                            "services": state.get("services", {}),
+                            "updated_at": state.get("updated_at", ""),
+                        },
+                    )
+                except Exception as push_err:
+                    suppress(site="dashboard_health:run_once:websocket_push", exc=push_err, logger=None, fallback=None)
+        except Exception as e:
+            # 外层异常：导入失败、事件总线未初始化等，静默忽略（WebSocket 推送是非阻塞增强功能）
+            suppress(site="dashboard_health:websocket_outer", exc=e, logger=None, fallback=None)
 
     return state
 

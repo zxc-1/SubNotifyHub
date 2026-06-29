@@ -55,8 +55,9 @@ let accentTimer: ReturnType<typeof setInterval> | undefined
 
 onMounted(() => {
   document.body.classList.add('dashboard-home-frame')
-  void store.loadAll()
-  isReady.value = true
+  void store.loadAll().finally(() => {
+    isReady.value = true
+  })
   // 尊重 prefers-reduced-motion：不自动轮换 accent 配色（JS 驱动的周期变色，全局 CSS 压不住）
   const reduceMotion =
     typeof window !== 'undefined' &&
@@ -203,7 +204,7 @@ onBeforeUnmount(() => {
                   </svg>
                   最近入库
                 </h2>
-                <RouterLink class="view-all" id="recentViewAllLink" to="/admin/dedup"
+                <RouterLink class="view-all" id="recentViewAllLink" to="/admin/dedup/monitor"
                   >查看全部 →</RouterLink
                 >
               </div>

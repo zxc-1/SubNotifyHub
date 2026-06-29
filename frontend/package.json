@@ -1,7 +1,7 @@
 {
   "name": "subnotifyhub-frontend",
   "private": true,
-  "version": "0.0.0",
+  "version": "2.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -11,7 +11,7 @@
     "lint": "eslint . --max-warnings 0",
     "lint:fix": "eslint . --fix",
     "format": "prettier --write \"src/**/*.{ts,vue,css}\"",
-    "test:unit": "vitest run",
+    "test:unit": "node scripts/vitest-run.mjs",
     "test:e2e": "playwright test",
     "dump:openapi": "node scripts/dump-openapi.mjs",
     "generate-types": "openapi-typescript ./openapi.json -o src/types/api.ts"

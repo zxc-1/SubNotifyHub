@@ -14,11 +14,20 @@ const toast = useToast()
 
 const FORWARD_ICON = `<svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 17 20 12 15 7"/><path d="M4 18v-2a4 4 0 0 1 4-4h12"/></svg>`
 
+function fieldText(id: string): string {
+  const value = store.current[id]
+  return value == null ? '' : String(value).trim()
+}
+
 async function onTest(): Promise<void> {
   store.setServiceState('forward', { status: 'loading' })
   const t0 = performance.now()
   try {
-    await store.api.tests.mediahelp()
+    await store.api.tests.mediahelp({
+      base: fieldText('forward_mediahelp_base'),
+      username: fieldText('forward_mediahelp_username'),
+      password: fieldText('forward_mediahelp_password'),
+    })
     store.setServiceState('forward', { status: 'ok', latency_ms: performance.now() - t0 })
     toast.success('MediaHelp 连接成功')
   } catch (err) {

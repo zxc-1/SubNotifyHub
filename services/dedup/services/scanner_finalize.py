@@ -20,17 +20,54 @@ def _scanner_grouping_module():
 
 
 async def get_results(scanner: Any, task_id: str) -> Any:
-    return await scanner._task_store.get_results(task_id)
+    groups = await scanner._task_store.get_results(task_id)
+    if groups is not None:
+        return groups
+    history_result = await _load_history_result(task_id)
+    return history_result.groups if history_result is not None else None
 
 
 async def get_duplicate_groups(scanner: Any, task_id: str | None = None) -> Any:
+    groups, _effective_task_id = await get_duplicate_groups_with_task_id(scanner, task_id)
+    return groups
+
+
+async def _load_history_result(task_id: str) -> Any:
+    from services.dedup import get_scan_store
+
+    return await get_scan_store().load(task_id)
+
+
+async def _load_latest_history_result() -> Any:
+    from services.dedup import get_scan_store
+
+    store = get_scan_store()
+    entries, _total = await store.list_history(page=1, page_size=1, status="completed")
+    if not entries:
+        return None
+    return await store.load(entries[0].task_id)
+
+
+async def _groups_from_history_result(result: Any) -> tuple[Any, str | None]:
+    if result is None:
+        return None, None
+    return result.groups, result.task_id
+
+
+async def get_duplicate_groups_with_task_id(scanner: Any, task_id: str | None = None) -> tuple[Any, str | None]:
     if task_id:
-        return await scanner._task_store.get_results(task_id)
+        groups = await scanner._task_store.get_results(task_id)
+        if groups is not None:
+            return groups, task_id
+        return await _groups_from_history_result(await _load_history_result(task_id))
 
     latest_task = await scanner._task_store.get_latest_completed_task()
     if latest_task:
-        return await scanner._task_store.get_results(latest_task.task_id)
-    return None
+        groups = await scanner._task_store.get_results(latest_task.task_id)
+        if groups is not None:
+            return groups, latest_task.task_id
+        return await _groups_from_history_result(await _load_history_result(latest_task.task_id))
+    return await _groups_from_history_result(await _load_latest_history_result())
 
 
 def _summarize_groups(groups: list[Any]) -> tuple[int, int, int]:

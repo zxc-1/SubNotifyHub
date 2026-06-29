@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import inspect
 import time
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple, Union
@@ -294,6 +295,13 @@ def cookie_cache_key(cookie_str: str) -> str:
     return _cookie_cache_key(cookie_str)
 
 
+def _create_p115_sdk(cookie_str: str) -> Any:
+    signature = inspect.signature(P115Client)
+    if "check_for_relogin" in signature.parameters:
+        return P115Client(cookie_str, check_for_relogin=False)
+    return P115Client(cookie_str)
+
+
 class Cloud115Client:
     """115 客户端（SDK 版）
 
@@ -309,7 +317,7 @@ class Cloud115Client:
 
         # p115client 内部自带请求实现（httpcore），支持 async_ 参数
         # check_for_relogin=False：不在服务端/容器里做交互式登录（由 UI 的扫码登录负责刷新 cookie）
-        self._sdk = P115Client(self.cookie_str, check_for_relogin=False)
+        self._sdk = _create_p115_sdk(self.cookie_str)
 
         # 115 Web API 的分页字段在不同版本/端可能有差异；仅在首次 files 列表请求时打印一次样本便于排障。
         self._logged_files_paging = False

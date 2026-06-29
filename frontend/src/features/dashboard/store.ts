@@ -15,6 +15,7 @@ import {
   type DashboardChart,
   type DashboardHome,
   type ChartRange,
+  type ServiceState,
 } from './api'
 import { AbortError } from '@/api/errors'
 
@@ -53,6 +54,58 @@ function isAbort(err: unknown): boolean {
 function describeError(err: unknown): string {
   if (err instanceof Error) return err.message
   return String(err)
+}
+
+function healthString(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+function healthLatency(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.round(value)) : undefined
+}
+
+function healthServiceToUi(raw: unknown, notConfiguredLabel = '未配置'): ServiceState {
+  const service = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
+  const configured = Boolean(service.configured)
+  const ok = Boolean(service.ok)
+  const error = healthString(service.error)
+  const latency = healthLatency(service.latency_ms)
+
+  if (!configured) {
+    return { ...service, configured: false, status: 'offline', detail: notConfiguredLabel }
+  }
+  if (ok) {
+    return {
+      ...service,
+      configured: true,
+      status: 'online',
+      detail: latency != null && latency > 0 ? `OK ${latency}ms` : 'OK',
+      ...(latency != null ? { latency_ms: latency } : {}),
+    }
+  }
+  if (healthString(service.status) === 'unknown') {
+    return { ...service, configured: true, status: 'warning', detail: '待检测' }
+  }
+  if (error === 'token_missing' || error === 'need_login' || error === 'login_required') {
+    return { ...service, configured: true, status: 'warning', detail: '待授权' }
+  }
+  return { ...service, configured: true, status: 'offline', detail: error || '离线' }
+}
+
+function healthEventToServices(data: Record<string, unknown>): DashboardServices | null {
+  const rawServices = data.services
+  if (!rawServices || typeof rawServices !== 'object') return null
+  const services = rawServices as Record<string, unknown>
+  return {
+    emby: healthServiceToUi(services.emby),
+    telegram: {
+      ...healthServiceToUi(services.telegram),
+      mode: healthString(services.telegram && typeof services.telegram === 'object' ? (services.telegram as Record<string, unknown>).mode : ''),
+    },
+    cloud115: healthServiceToUi(services.cloud115, '未配置'),
+    mediahelp: healthServiceToUi(services.mediahelp),
+    updated_at: healthString(data.updated_at) || null,
+  }
 }
 
 export const useDashboardStore = defineStore('dashboard', () => {
@@ -200,9 +253,26 @@ export const useDashboardStore = defineStore('dashboard', () => {
     void refreshHotlist({ refresh: true })
   }
 
-  function _onHealthEvent(_evt: WSEvent): void {
-    // Dashboard 健康状态更新：刷新 services section
-    void refreshServices({ refresh: true })
+  function _onHealthEvent(evt: WSEvent): void {
+    const data = healthEventToServices(evt.data)
+    if (data == null) return
+    const degraded = Object.entries(data)
+      .filter(([name, value]) => {
+        if (name === 'updated_at' || !value || typeof value !== 'object') return false
+        const service = value as ServiceState
+        return Boolean(service.configured) && service.status !== 'online'
+      })
+      .map(([name]) => name)
+
+    services.value = {
+      data,
+      loading: false,
+      error: null,
+      ts: evt.ts ? Number(evt.ts) : Date.now(),
+      partial: degraded.length > 0,
+      degradedComponents: degraded,
+      traceId: null,
+    }
   }
 
   function setChartRange(range: ChartRange): void {

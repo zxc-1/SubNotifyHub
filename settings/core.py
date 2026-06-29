@@ -61,6 +61,7 @@ class BaseSettingsCore(BaseSettings):
     HDHIVE_USERNAME: Optional[str] = None
     HDHIVE_PASSWORD: Optional[str] = None
     HDHIVE_ACCOUNTS: Optional[str] = None
+    HDHIVE_TOKEN_COOKIE_NAME: str = "token"
     HDHIVE_LOGIN_DISCOVERY_ENABLED: bool = True
     HDHIVE_LOGIN_ACTION_ID_OVERRIDE: Optional[str] = None
     HDHIVE_LOGIN_DISCOVERY_TTL_SEC: int = 30 * 86400

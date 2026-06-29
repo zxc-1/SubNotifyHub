@@ -58,6 +58,36 @@ describe('ApiClient', () => {
     }
   })
 
+  it('对非 2xx 的标准 error envelope 使用 error.message 而不是显示 [object Object]', async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(
+        {
+          success: false,
+          error: {
+            code: 'HTTP_ERROR',
+            message: 'Emby 不可达: ConnectError',
+            details: { trace_id: 'trace-1' },
+          },
+          trace_id: 'trace-1',
+        },
+        502,
+      ),
+    )
+    const api = new ApiClient()
+
+    try {
+      await api.post('/admin/api/config/test/emby', { url: 'http://emby:8096', key: 'k' })
+      throw new Error('should have thrown')
+    } catch (e) {
+      expect(e).toBeInstanceOf(ApiError)
+      const err = e as ApiError
+      expect(err.status).toBe(502)
+      expect(err.code).toBe('HTTP_ERROR')
+      expect(err.message).toBe('Emby 不可达: ConnectError')
+      expect(err.details).toEqual({ trace_id: 'trace-1' })
+    }
+  })
+
   it('网络异常包装为 NetworkError', async () => {
     fetchMock.mockRejectedValueOnce(new TypeError('fetch failed'))
     const api = new ApiClient()

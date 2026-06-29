@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from services.admin_config.hdhive_accounts import hdhive_accounts_for_ui
+from services.admin_config.hdhive_accounts import hdhive_accounts_for_ui, hdhive_accounts_for_ui_async
 
 DEFAULT_PUBLIC_CONFIG_FIELDS: dict[str, tuple[str, ...]] = {
     "settings": (
@@ -130,7 +130,12 @@ def build_default_projection_overrides() -> dict[str, dict[str, Any]]:
     return {"hdhive": {"hdhive_accounts": hdhive_accounts_for_ui}}
 
 
+def build_default_async_projection_overrides() -> dict[str, dict[str, Any]]:
+    return {"hdhive": {"hdhive_accounts": hdhive_accounts_for_ui_async}}
+
+
 __all__ = [
     "DEFAULT_PUBLIC_CONFIG_FIELDS",
+    "build_default_async_projection_overrides",
     "build_default_projection_overrides",
 ]

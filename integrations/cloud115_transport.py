@@ -37,7 +37,10 @@ async def sdk_request(
 
 
 async def offline_download_path(client: Any) -> dict[str, Any]:
-    resp = await client._await_with_timeout(client._sdk.offline_download_path(0, async_=True), action="downpath")
+    func = getattr(client._sdk, "offline_download_path", None)
+    if func is None:
+        func = client._sdk.clouddownload_downpath
+    resp = await client._await_with_timeout(func(async_=True), action="downpath")
     return core.check_response(resp)  # type: ignore[misc]
 
 
@@ -47,5 +50,8 @@ async def offline_add_url(client: Any, payload: dict[str, Any]) -> dict[str, Any
 
 
 async def offline_list(client: Any, page: int) -> dict[str, Any]:
-    resp = await client._await_with_timeout(client._sdk.offline_list(page, async_=True), action="task_list")
+    func = getattr(client._sdk, "offline_list", None)
+    if func is None:
+        func = client._sdk.clouddownload_task_list
+    resp = await client._await_with_timeout(func(page, async_=True), action="task_list")
     return core.check_response(resp)  # type: ignore[misc]

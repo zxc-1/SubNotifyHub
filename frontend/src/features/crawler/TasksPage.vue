@@ -4,12 +4,10 @@
 
 import '@/styles/shared-base.css'
 import './crawler.css'
-import './crawler-subnav.css'
 
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
-import CrawlerTabSeg from './components/CrawlerTabSeg.vue'
 import Icon from '@/components/Icon.vue'
 import CrawlerSettingsModal from './components/CrawlerSettingsModal.vue'
 import TasksDashboard from './components/TasksDashboard.vue'
@@ -79,41 +77,38 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="legacy-page-crawler">
-    <CrawlerTabSeg>
-      <template #actions>
-        <button
-          type="button"
-          class="icon-btn"
-          title="刷新任务数据"
-          aria-label="刷新任务数据"
-          @click="refreshAll"
-        >
-          <svg
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            viewBox="0 0 24 24"
-            aria-hidden="true"
-          >
-            <path d="M21 12a9 9 0 1 1-2.64-6.36" />
-            <polyline points="21 3 21 9 15 9" />
-          </svg>
-        </button>
-        <button
-          type="button"
-          class="icon-btn"
-          title="设置"
-          aria-label="设置"
-          @click="settingsOpen = true"
-        >
-          <Icon name="settings" />
-        </button>
-      </template>
-    </CrawlerTabSeg>
     <main class="page" id="page-tasks">
       <div class="page-inner">
+        <div class="page-header">
+          <div class="page-header-text">
+            <h1 class="page-title">任务</h1>
+          </div>
+          <div class="page-header-actions">
+            <router-link to="/admin/crawler" class="btn btn-secondary" id="btnGotoWall">
+              <Icon name="layers" />
+              海报墙
+            </router-link>
+            <button
+              type="button"
+              class="btn btn-secondary"
+              title="刷新任务数据"
+              aria-label="刷新任务数据"
+              @click="refreshAll"
+            >
+              <Icon name="refresh" />
+              刷新
+            </button>
+            <button
+              type="button"
+              class="icon-btn"
+              title="设置"
+              aria-label="设置"
+              @click="settingsOpen = true"
+            >
+              <Icon name="settings" />
+            </button>
+          </div>
+        </div>
         <TasksDashboard />
         <TasksTable @new="onNew" @edit="onEdit" />
       </div>

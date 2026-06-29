@@ -29,6 +29,12 @@
   --z-filter-bar: 50;
   --z-filter-chip-open: 60;
   --z-popover: 200;
+
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.legacy-page-crawler::-webkit-scrollbar {
+  display: none;
 } /* —— 主题变量：light 覆盖 dark 的默认 :root */
 :root[data-theme='light'] .legacy-page-crawler {
   --faint: #5a6675;
@@ -498,7 +504,7 @@ body.header-compact .page-meta-row {
     justify-content: center;
   }
 }
-/* .pager-btn(+::after|hover|disabled|active)/.pager-ellipsis 私有样式已迁入 WallPage.vue scoped；.pager/.pager-info 容器留全局（DataTable/GroupGrid 共享）。 */
+/* .pager-btn(+::after|hover|disabled|active)/.pager-ellipsis 私有样式已迁入 WallPage.vue scoped；.pager/.pager-info 容器留全局（WallPage 分页复用）。 */
 .legacy-page-crawler .pager-info {
   margin-left: 12px;
   color: var(--muted);

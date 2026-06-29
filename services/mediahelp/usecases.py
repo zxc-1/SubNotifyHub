@@ -12,16 +12,57 @@ from forward_bridge.notifications import notify_mediahelp
 from ports.settings_provider import get_settings, reload_settings
 
 
+def _payload_dict(payload: Dict[str, Any] | None) -> Dict[str, Any]:
+    return payload if isinstance(payload, dict) else {}
+
+
+def _clean_text(value: Any) -> str:
+    return str(value or "").strip()
+
+
+def _payload_text(body: Dict[str, Any], *keys: str) -> str:
+    for key in keys:
+        value = _clean_text(body.get(key))
+        if value:
+            return value
+    return ""
+
+
+def _looks_like_masked_secret(value: Any) -> bool:
+    text = _clean_text(value)
+    return bool(text) and (set(text) == {"*"} or "****" in text)
+
+
+def _resolve_mediahelp_base(body: Dict[str, Any]) -> str:
+    base = _payload_text(body, "base", "mediahelp_base", "url")
+    if not base:
+        base = get_mediahelp_base()
+    return base.rstrip("/")
+
+
+def _resolve_login_fields(body: Dict[str, Any]) -> tuple[str, str]:
+    settings = get_settings()
+    username = _payload_text(body, "username", "mediahelp_username")
+    if not username:
+        username = _clean_text(getattr(settings, "MEDIAHELP_LOGIN_USERNAME", ""))
+
+    password = _payload_text(body, "password", "mediahelp_password")
+    if _looks_like_masked_secret(password):
+        password = ""
+    if not password:
+        password = _clean_text(getattr(settings, "MEDIAHELP_LOGIN_PASSWORD", ""))
+    return username, password
+
+
 async def login(payload: Dict[str, Any] | None) -> Dict[str, Any]:  # noqa: C901  # modularity: ignore
     """Login MediaHelp and persist MEDIAHELP_TOKEN."""
-    base = get_mediahelp_base()
+    body = _payload_dict(payload)
+    base = _resolve_mediahelp_base(body)
     if not base:
         logger.warn("⚠️ MediaHelp 登录已拒绝：未配置 MEDIAHELP_BASE，无法访问 MediaHelp 服务。建议在设置中配置 MEDIAHELP_BASE 后重试。", trace_id=get_trace_id())
         return {"ok": False, "detail": "MEDIAHELP_BASE missing"}
 
-    body = payload or {}
-    username = str(body.get("username") or "").strip()
-    password = str(body.get("password") or "").strip()
+    username, password = _resolve_login_fields(body)
     if not username or not password:
         logger.warn("⚠️ MediaHelp 登录已拒绝：缺少用户名或密码。建议在登录表单填写完整信息后重试。", trace_id=get_trace_id())
         return {"ok": False, "detail": "username/password missing"}
@@ -129,14 +170,20 @@ async def login(payload: Dict[str, Any] | None) -> Dict[str, Any]:  # noqa: C901
     return {"ok": True}
 
 
-async def test() -> Dict[str, Any]:
-    base = get_mediahelp_base()
+async def test(payload: Dict[str, Any] | None = None) -> Dict[str, Any]:
+    body = _payload_dict(payload)
+    base = _resolve_mediahelp_base(body)
     if not base:
         logger.warn("⚠️ MediaHelp 连通性测试已拒绝：未配置 MEDIAHELP_BASE。建议先配置后重试。", trace_id=get_trace_id())
         return {"ok": False, "detail": "MEDIAHELP_BASE missing"}
     if not have_token() and not str(getattr(get_settings(), "MEDIAHELP_TOKEN", "") or "").strip():
-        logger.warn("⚠️ MediaHelp 连通性测试已拒绝：未配置 MEDIAHELP_TOKEN。建议先登录或配置 token 后重试。", trace_id=get_trace_id())
-        return {"ok": False, "detail": "MEDIAHELP_TOKEN missing"}
+        username, password = _resolve_login_fields(body)
+        if not username or not password:
+            logger.warn("⚠️ MediaHelp 连通性测试已拒绝：未配置 MEDIAHELP_TOKEN。建议先登录或配置 token 后重试。", trace_id=get_trace_id())
+            return {"ok": False, "detail": "MEDIAHELP_TOKEN missing"}
+        login_result = await login(payload)
+        if not bool(login_result.get("ok")):
+            return login_result
 
     try:
         url = f"{base}/api/v1/subscription/list"

@@ -60,38 +60,4 @@ test.describe('admin_dedup 业务流程', () => {
     // 刷新只重新拉 logs（不重拉 config）
     await expect.poll(() => counts.logs - before.logs, { timeout: 5_000 }).toBeGreaterThanOrEqual(1)
   })
-
-  test('设置页保存：修改 enabled → 点保存配置 → PUT /dedup/schedule/config 拦截校验 body', async ({
-    page,
-  }) => {
-    await authAndMock(page)
-
-    let savedPayload: unknown = null
-    await page.route('**/dedup/schedule/config', async (route) => {
-      if (route.request().method() === 'PUT') {
-        savedPayload = JSON.parse(route.request().postData() ?? '{}')
-        return route.fulfill({
-          status: 200,
-          contentType: 'application/json',
-          body: JSON.stringify({ success: true, data: { ok: true } }),
-        })
-      }
-      return route.fallback()
-    })
-
-    await page.goto('/admin/dedup/settings', { waitUntil: 'domcontentloaded' })
-    await expect(page.locator('.mod-title-btn')).toBeVisible({ timeout: 10_000 })
-
-    // ScheduleCard 区块标题 = 定时任务，找到该卡片的 "启用定时扫描" checkbox
-    const scheduleCard = page.locator('.schedule-card')
-    await scheduleCard.locator('#sc-enabled').check()
-
-    // 保存按钮触发 PUT
-    await scheduleCard.getByRole('button', { name: '保存配置' }).click()
-
-    await expect.poll(() => savedPayload, { timeout: 5_000 }).not.toBeNull()
-    expect(savedPayload).toMatchObject({ enabled: true })
-
-    await expect(page.getByText('定时配置已保存')).toBeVisible({ timeout: 5_000 })
-  })
 })

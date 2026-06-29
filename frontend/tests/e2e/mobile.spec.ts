@@ -18,12 +18,10 @@ test.describe('mobile viewport smoke', () => {
 
     await expect(page).toHaveURL(/\/admin\/config/)
     await expect(nav).not.toHaveClass(/open/)
-    await expect(page.getByRole('heading', { level: 1, name: '集成总线' })).toBeVisible({
-      timeout: 10_000,
-    })
+    await expect(page.getByRole('complementary', { name: '服务配置' })).toBeVisible({ timeout: 10_000 })
   })
 
-  test('Rapid task list and Dedup settings remain operable on narrow screens', async ({ page }) => {
+  test('Rapid task list and Dedup duplicates page remain operable on narrow screens', async ({ page }) => {
     await authAndMock(page)
     await page.route('**/api/netdisk-rapid/tasks**', async (route) => {
       if (route.request().method() !== 'GET') return route.fallback()
@@ -69,19 +67,17 @@ test.describe('mobile viewport smoke', () => {
     expect(renderedCards).toBeGreaterThan(0)
     expect(renderedCards).toBeLessThan(40)
 
-    await page.goto('/admin/dedup/settings', { waitUntil: 'domcontentloaded' })
+    await page.goto('/admin/dedup', { waitUntil: 'domcontentloaded' })
     await expect(page.locator('.mod-title-btn')).toBeVisible({ timeout: 10_000 })
-    await expect(page.locator('#ops-wrap')).toBeVisible()
-    await expect(page.locator('#pd-wrap')).toBeVisible()
+    await expect(page.locator('#filterBar')).toBeVisible()
+    await expect(page.locator('[data-act="open-rules"]')).toBeVisible()
   })
 
   test('Config rail and form remain reachable on narrow screens', async ({ page }) => {
     await authAndMock(page)
     await page.goto('/admin/config', { waitUntil: 'domcontentloaded' })
 
-    await expect(page.getByRole('heading', { level: 1, name: '集成总线' })).toBeVisible({
-      timeout: 10_000,
-    })
+    await expect(page.getByRole('complementary', { name: '服务配置' })).toBeVisible({ timeout: 10_000 })
 
     await expect(page.locator('.service-rail')).toBeVisible()
     await expect(page.locator('#workspace')).toBeVisible()

@@ -55,17 +55,11 @@ class _FakeCrawlerPorts:
     heartbeat_calls: list[tuple[str, int, int]] = field(default_factory=list)
     failed_records: list[dict[str, Any]] = field(default_factory=list)
     done_records: list[dict[str, Any]] = field(default_factory=list)
-    planner_calls: int = 0
     backoff_inputs: list[int] = field(default_factory=list)
 
     async def ensure_pool(self, app_state: Any | None = None) -> object:
         del app_state
         return object()
-
-    async def planner_tick(self, pool: object, cfg: Any) -> int:
-        del pool, cfg
-        self.planner_calls += 1
-        return 1
 
     async def pick_one_job(self, pool: object, queue: str, worker_id: str):  # type: ignore[no-untyped-def]
         del pool, worker_id
@@ -136,7 +130,6 @@ async def test_crawler_run_once_uses_default_budget_when_env_values_are_invalid(
     monkeypatch.setenv("CRAWLER_RUN_ONCE_MAX_SECONDS", "not-a-float")
     monkeypatch.setattr(crawler_runtime, "load_crawler_config", _build_runtime_cfg)
     monkeypatch.setattr(crawler_runtime, "ensure_pool", fake_ports.ensure_pool)
-    monkeypatch.setattr(crawler_runtime, "planner_tick", fake_ports.planner_tick)
 
     summary = await crawler_runtime.run_once(
         runtime_dependencies={
@@ -161,7 +154,6 @@ async def test_crawler_main_loop_processes_job_through_public_loop(monkeypatch: 
 
     monkeypatch.setattr(crawler_runtime, "load_crawler_config", _build_runtime_cfg)
     monkeypatch.setattr(crawler_runtime, "ensure_pool", fake_ports.ensure_pool)
-    monkeypatch.setattr(crawler_runtime, "planner_tick", fake_ports.planner_tick)
 
     summary = await crawler_runtime.run_once(
         runtime_dependencies={
@@ -177,7 +169,6 @@ async def test_crawler_main_loop_processes_job_through_public_loop(monkeypatch: 
     assert summary["processed"] == 1
     assert summary["failed"] == 0
     assert summary["stop_reason"] == "queue_empty"
-    assert fake_ports.planner_calls == 1
     assert fake_ports.stage_events == ["pick_job", "run_job", "mark_done", "pick_job"]
     assert fake_ports.heartbeat_calls == [("job-1", 0, 0)]
     assert fake_ports.done_records == [{"job_id": "job-1", "result": {"ok": True, "job_id": "job-1"}}]
@@ -193,7 +184,6 @@ async def test_crawler_main_loop_marks_failed_and_schedules_retry_on_runtime_err
 
     monkeypatch.setattr(crawler_runtime, "load_crawler_config", _build_runtime_cfg)
     monkeypatch.setattr(crawler_runtime, "ensure_pool", fake_ports.ensure_pool)
-    monkeypatch.setattr(crawler_runtime, "planner_tick", fake_ports.planner_tick)
 
     summary = await crawler_runtime.run_once(
         runtime_dependencies={
@@ -209,7 +199,6 @@ async def test_crawler_main_loop_marks_failed_and_schedules_retry_on_runtime_err
     assert summary["processed"] == 0
     assert summary["failed"] == 1
     assert summary["stop_reason"] in {"job_failed", "retry_scheduled", "queue_empty"}
-    assert fake_ports.planner_calls == 1
     assert fake_ports.stage_events == ["pick_job", "run_job", "mark_failed", "schedule_retry", "pick_job"]
     assert fake_ports.heartbeat_calls == [("job-2", 0, 0)]
     assert fake_ports.backoff_inputs == [2]

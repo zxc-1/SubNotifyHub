@@ -49,7 +49,6 @@ async def test_run_once_defaults_corrupt_budget_env(monkeypatch: pytest.MonkeyPa
     monkeypatch.setenv("CRAWLER_RUN_ONCE_MAX_SECONDS", "bad")
     monkeypatch.setattr(crawler_runtime, "load_crawler_config", _cfg)
     monkeypatch.setattr(crawler_runtime, "ensure_pool", lambda app_state=None: _async_value(object()))
-    monkeypatch.setattr(crawler_runtime, "planner_tick", lambda pool, cfg: _async_value(0))
 
     async def _pick_one_job(pool, queue, worker_id):  # noqa: ANN001
         return None

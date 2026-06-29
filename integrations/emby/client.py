@@ -89,50 +89,60 @@ class EmbyClient:
                 suppress(site="emby_client:item_counts_warn", exc=exc, logger=self._logger, fallback=None)
             return {}
 
+    def _recent_items_params(self, cfg: EmbyConfig, *, limit: int) -> dict[str, Any]:
+        return {
+            "SortBy": "DateCreated",
+            "SortOrder": "Descending",
+            "Limit": int(limit),
+            "Fields": "DateCreated,Type,ParentId,SeriesName,SeasonName,ProviderIds,ImageTags",
+            "IncludeItemTypes": "Movie,Episode,Series",
+            "Recursive": "true",
+            "Filters": "IsNotFolder",
+            "api_key": cfg.api_key,
+        }
+
+    async def _fetch_recent_items(self, http: Any, url: str, params: dict[str, Any]) -> list[dict[str, Any]]:
+        r = await http.get(url, params=params, timeout=12.0)
+        if int(getattr(r, "status_code", 500)) >= 400:
+            return []
+        data = r.json() or {}
+        items = data.get("Items") if isinstance(data, dict) else []
+        return items if isinstance(items, list) else []
+
+    @staticmethod
+    def _filter_recent_items_by_cutoff(items: list[Any], *, days: int) -> List[Dict[str, Any]]:
+        cutoff = utc_now().replace(tzinfo=None) - timedelta(days=int(days))
+        out: List[Dict[str, Any]] = []
+        for it in items:
+            if not isinstance(it, dict):
+                continue
+            dt = parse_iso_datetime_utc(it.get("DateCreated")) if it.get("DateCreated") else None
+            if dt is None:
+                continue
+            if dt < cutoff:
+                break
+            out.append(it)
+        return out
+
     async def recent_items(self, cfg: EmbyConfig, *, days: int, limit: int = 2000) -> List[Dict[str, Any]]:
         """Return recent Movie/Episode/Series items created within `days` days."""
         if not cfg.configured:
             return []
         uid = await self.first_user_id(cfg)
-        if not uid:
-            return []
         try:
             http = await self._http()
-            params = {
-                "SortBy": "DateCreated",
-                "SortOrder": "Descending",
-                "Limit": int(limit),
-                "Fields": "DateCreated,Type,ParentId,SeriesName,SeasonName,ProviderIds,ImageTags",
-                "IncludeItemTypes": "Movie,Episode,Series",
-                "Recursive": "true",
-                "Filters": "IsNotFolder",
-                "api_key": cfg.api_key,
-            }
-            r = await http.get(f"{cfg.base_url}/Users/{uid}/Items", params=params, timeout=12.0)
-            if int(getattr(r, "status_code", 500)) >= 400:
-                return []
-            data = r.json() or {}
-            items = data.get("Items") if isinstance(data, dict) else []
-            if not isinstance(items, list):
-                return []
-            cutoff = utc_now().replace(tzinfo=None) - timedelta(days=int(days))  # naive UTC, 与 parse_iso_datetime_utc 对齐
-            out: List[Dict[str, Any]] = []
-            for it in items:
-                if not isinstance(it, dict):
-                    continue
-                dc = it.get("DateCreated")
-                if not dc:
-                    continue
-                dt = parse_iso_datetime_utc(dc)
-                if dt is None:
-                    continue
-                if dt < cutoff:
-                    break
-                out.append(it)
-            return out
+            params = self._recent_items_params(cfg, limit=limit)
+            items: list[dict[str, Any]] = []
+            if uid:
+                items = await self._fetch_recent_items(http, f"{cfg.base_url}/Users/{uid}/Items", params)
+            if not items:
+                # Some Emby instances expose the first user returned by /Users
+                # without library access. The API key can still read the global
+                # /Items endpoint, which is the correct dashboard fallback.
+                items = await self._fetch_recent_items(http, f"{cfg.base_url}/Items", params)
+            return self._filter_recent_items_by_cutoff(items, days=days) if items else []
         except Exception as e:
             try:
-                # best-effort：返回空，但必须可观测（避免本周入库=0 等问题无法排查）
                 self._logger.warn_once(
                     "Emby：获取最近入库列表失败，将降级为空（本周入库/最近入库可能显示为 0 或旧数据）。"
                     "建议：检查 Emby 用户 Items 接口、DateCreated 字段格式、以及系统时间是否正确。",

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import sys
 from types import SimpleNamespace
 from typing import Any
 
@@ -232,6 +233,46 @@ async def test_qrcode_poll_tolerates_non_numeric_cached_status(monkeypatch: pyte
     result = await cloud115_usecases.qrcode_poll(qtoken=cloud115_usecases._cloud115_qr_pack_token(token))
 
     assert result == {"ok": True, "status": 0, "detail": "cached"}
+
+
+@pytest.mark.asyncio
+async def test_qrcode_start_uses_selected_app_for_token_and_qr_image(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[str, Any]] = []
+
+    class _FakeP115Client:
+        @staticmethod
+        async def login_qrcode_token(*, app: str, async_: bool) -> dict[str, Any]:
+            calls.append(("token", app, async_))
+            return {"data": {"uid": "uid-1", "time": "time-1", "sign": "sign-1"}}
+
+        @staticmethod
+        async def login_qrcode(uid: str, *, app: str = "web", async_: bool) -> bytes:
+            calls.append(("qrcode", uid, app, async_))
+            return b"png"
+
+    fake_p115client = SimpleNamespace(P115Client=_FakeP115Client, check_response=lambda response: response)
+    monkeypatch.setitem(sys.modules, "p115client", fake_p115client)
+    monkeypatch.setattr(cloud115_usecases, "get_settings", lambda: SimpleNamespace(CLOUD115_QR_APP="web"))
+    monkeypatch.setattr(cloud115_usecases, "_cloud115_qr_gc", lambda: None)
+
+    async def _write_state(*args, **kwargs) -> None:  # type: ignore[no-untyped-def]
+        return None
+
+    monkeypatch.setattr(cloud115_usecases, "_cloud115_qr_write_state_async", _write_state)
+    monkeypatch.setattr(cloud115_usecases, "_cloud115_qr_ensure_poller", lambda *args, **kwargs: None)
+
+    import core.storage as storage
+
+    monkeypatch.setattr(storage, "update_env_file", lambda *args, **kwargs: True)
+
+    result = await cloud115_usecases.qrcode_start({"app": "android"})
+
+    assert result["ok"] is True
+    assert result["app"] == "android"
+    assert calls[:2] == [
+        ("token", "android", True),
+        ("qrcode", "uid-1", "android", True),
+    ]
 
 
 @pytest.mark.asyncio

@@ -8,7 +8,7 @@ const { state, answer } = useConfirm()
 </script>
 
 <template>
-  <Modal :open="state.open" :title="state.title ?? '请确认'" size="sm" @close="answer(false)">
+  <Modal :open="state.open" :title="state.title ?? '请确认'" size="sm" elevated @close="answer(false)">
     <p class="confirm-message">{{ state.message }}</p>
     <template #footer>
       <Button variant="secondary" @click="answer(false)">

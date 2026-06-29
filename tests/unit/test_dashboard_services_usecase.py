@@ -101,6 +101,45 @@ def test_dashboard_services_marks_degraded_when_configured_but_not_online():
     assert r["partial"] is True
 
 
+def test_dashboard_services_refresh_does_not_emit_websocket_event(monkeypatch):
+    set_settings_provider(lambda: _DummySettings())
+
+    import core.services as core_services
+
+    calls = []
+    dashboard_health_module = types.ModuleType("core.services.dashboard_health")
+
+    async def _run_once(_app, **kwargs):
+        calls.append(kwargs)
+        _app.state.dashboard_health = {
+            "updated_at": "now",
+            "services": {
+                "emby": {"configured": False, "ok": False},
+                "telegram": {"configured": False, "ok": False},
+                "cloud115": {"configured": False, "ok": False},
+                "mediahelp": {"configured": False, "ok": False},
+            },
+        }
+        return _app.state.dashboard_health
+
+    dashboard_health_module.run_once = _run_once
+    monkeypatch.setitem(sys.modules, "core.services.dashboard_health", dashboard_health_module)
+    monkeypatch.setattr(core_services, "dashboard_health", dashboard_health_module, raising=False)
+
+    app = types.SimpleNamespace(state=types.SimpleNamespace(dashboard_health=None))
+    logger = types.SimpleNamespace(
+        detail=lambda *a, **k: None,
+        info=lambda *a, **k: None,
+        warning=lambda *a, **k: None,
+    )
+    uc = get_dashboard_usecase(logger=logger)
+
+    result = asyncio.run(uc.get_services(app=app, refresh=True, trace_id="t-no-ws"))
+
+    assert result["payload"]["updated_at"] == "now"
+    assert calls == [{"emit_ws": False}]
+
+
 def test_dashboard_services_refresh_failure_marks_partial_component(monkeypatch):
     set_settings_provider(lambda: _DummySettings())
 

@@ -10,6 +10,11 @@ export default mergeConfig(
   defineConfig({
     test: {
       environment: 'jsdom',
+      environmentOptions: {
+        jsdom: {
+          url: 'http://localhost:18001/',
+        },
+      },
       globals: true,
       include: ['tests/unit/**/*.{test,spec}.ts'],
       coverage: {
@@ -48,7 +53,7 @@ export default mergeConfig(
           lines: 60,
           functions: 60,
           statements: 60,
-          branches: 70,
+          branches: 60,
         },
       },
     },

@@ -244,58 +244,8 @@ CREATE INDEX IF NOT EXISTS crawler.idx_detail_fetch_attempts_job
 CREATE INDEX IF NOT EXISTS crawler.idx_detail_fetch_attempts_run
   ON detail_fetch_attempts(run_id, source, created_at);
 
-CREATE TABLE IF NOT EXISTS crawler.crawler_subscriptions (
-  id TEXT PRIMARY KEY,
-  user_key TEXT,
-  name TEXT NOT NULL DEFAULT '',
-  sub_type TEXT NOT NULL,
-  deliver_to TEXT NOT NULL,
-  deliver_targets TEXT NOT NULL DEFAULT '["115"]',
-  save_paths TEXT NOT NULL DEFAULT '{}',
-  save_path TEXT NOT NULL,
-  rule TEXT NOT NULL DEFAULT '{}',
-  is_enabled INTEGER NOT NULL DEFAULT 1,
-  notify_enabled INTEGER NOT NULL DEFAULT 1,
-  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-
-CREATE INDEX IF NOT EXISTS crawler.idx_subs_enabled
-  ON crawler_subscriptions(is_enabled, deliver_to);
-
-CREATE TABLE IF NOT EXISTS crawler.crawler_subscription_state (
-  subscription_id TEXT PRIMARY KEY REFERENCES crawler_subscriptions(id) ON DELETE CASCADE,
-  last_seen_updated_at TEXT,
-  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-
-CREATE TABLE IF NOT EXISTS crawler.crawler_subscription_scans (
-  id TEXT PRIMARY KEY,
-  trigger TEXT NOT NULL DEFAULT 'cron',
-  status TEXT NOT NULL DEFAULT 'running',
-  subscription_id TEXT REFERENCES crawler_subscriptions(id) ON DELETE SET NULL,
-  started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  finished_at TEXT,
-  summary TEXT NOT NULL DEFAULT '{}',
-  trace_id TEXT,
-  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-
-CREATE INDEX IF NOT EXISTS crawler.idx_sub_scans_started
-  ON crawler_subscription_scans(started_at DESC);
-
-CREATE INDEX IF NOT EXISTS crawler.idx_sub_scans_status_started
-  ON crawler_subscription_scans(status, started_at DESC);
-
-CREATE INDEX IF NOT EXISTS crawler.idx_sub_scans_subscription_started
-  ON crawler_subscription_scans(subscription_id, started_at DESC)
-  WHERE subscription_id IS NOT NULL;
-
 CREATE TABLE IF NOT EXISTS crawler.crawler_delivery_tasks (
   id TEXT PRIMARY KEY,
-  subscription_id TEXT REFERENCES crawler_subscriptions(id) ON DELETE SET NULL,
-  scan_id TEXT REFERENCES crawler_subscription_scans(id) ON DELETE SET NULL,
   article_id INTEGER NOT NULL,
   deliver_to TEXT NOT NULL,
   magnet TEXT NOT NULL,
@@ -334,10 +284,6 @@ CREATE INDEX IF NOT EXISTS crawler.idx_delivery_poll
 CREATE INDEX IF NOT EXISTS crawler.idx_delivery_cd2_poll
   ON crawler_delivery_tasks(deliver_to, status, next_poll_at)
   WHERE deliver_to='cd2';
-
-CREATE INDEX IF NOT EXISTS crawler.idx_delivery_scan_id
-  ON crawler_delivery_tasks(scan_id)
-  WHERE scan_id IS NOT NULL;
 
 CREATE INDEX IF NOT EXISTS crawler.idx_delivery_article_id
   ON crawler_delivery_tasks(article_id);

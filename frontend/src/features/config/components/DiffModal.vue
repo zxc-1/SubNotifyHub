@@ -4,24 +4,16 @@
 // 区块：modal-overlay.open > modal.modal-lg > modal-header/body/footer; body 用 .diff-list > .diff-group(.diff-group-head + .diff-row * N)
 // 按服务分组展示 dirtyKeys 的 before → after，敏感字段值被 mask。
 
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useConfigStore } from '../store'
 import Icon from '@/components/Icon.vue'
-import { useDialogA11y } from '@/composables/useDialogA11y'
+import Modal from '@/components/Modal.vue'
 import { FIELD_REGISTRY } from '../fieldRegistry'
 import type { ServiceId } from '../api'
 
 const props = defineProps<{ open: boolean; saving?: boolean }>()
 const emit = defineEmits<{ close: []; confirm: [] }>()
-
-const dialogRef = ref<HTMLElement | null>(null)
-useDialogA11y({
-  isOpen: () => props.open,
-  container: dialogRef,
-  onClose: () => emit('close'),
-  lockScroll: false,
-})
 
 const store = useConfigStore()
 const { original, current, dirtyKeys } = storeToRefs(store)
@@ -82,89 +74,56 @@ const groups = computed(() => {
 })
 
 const totalCount = computed(() => dirtyKeys.value.length)
-
-function onBackdrop(e: MouseEvent): void {
-  if (e.target === e.currentTarget) emit('close')
-}
-
-watch(
-  () => props.open,
-  (v) => {
-    if (typeof document !== 'undefined') {
-      document.body.classList.toggle('modal-open', !!v)
-    }
-  },
-)
-
-onBeforeUnmount(() => {
-  if (typeof document !== 'undefined') document.body.classList.remove('modal-open')
-})
 </script>
 
 <template>
-  <Teleport to="body">
-    <div v-if="props.open" class="legacy-page legacy-page-config">
-      <div
-        class="modal-overlay open"
-        id="diffModal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="diffModalTitle"
-        @click="onBackdrop"
-      >
-        <div ref="dialogRef" class="modal modal-lg" tabindex="-1">
-          <div class="modal-header">
-            <h3 id="diffModalTitle">未保存的变更</h3>
-            <button class="modal-close" type="button" aria-label="关闭" @click="emit('close')">
-              &times;
-            </button>
-          </div>
-          <div class="modal-body" id="diffModalBody">
-            <div v-if="totalCount === 0" class="cmd-empty">没有未保存的更改</div>
-            <div v-else class="diff-list">
-              <div v-for="g in groups" :key="g.service" class="diff-group">
-                <div class="diff-group-head">{{ g.title }}</div>
-                <div v-for="row in g.rows" :key="row.id" class="diff-row">
-                  <span class="diff-key">{{ row.label }}</span>
-                  <span class="diff-arrow">→</span>
-                  <div>
-                    <div class="diff-val old">{{ maskValue(row.before, row.sensitive) }}</div>
-                    <div class="diff-val new">{{ maskValue(row.after, row.sensitive) }}</div>
-                  </div>
-                </div>
-              </div>
+  <Modal
+    :open="props.open"
+    id="diffModal"
+    feature="config"
+    title="未保存的变更"
+    max-width="760px"
+    :lock-scroll="false"
+    @close="emit('close')"
+  >
+    <div id="diffModalBody">
+      <div v-if="totalCount === 0" class="cmd-empty">没有未保存的更改</div>
+      <div v-else class="diff-list">
+        <div v-for="g in groups" :key="g.service" class="diff-group">
+          <div class="diff-group-head">{{ g.title }}</div>
+          <div v-for="row in g.rows" :key="row.id" class="diff-row">
+            <span class="diff-key">{{ row.label }}</span>
+            <span class="diff-arrow">→</span>
+            <div>
+              <div class="diff-val old">{{ maskValue(row.before, row.sensitive) }}</div>
+              <div class="diff-val new">{{ maskValue(row.after, row.sensitive) }}</div>
             </div>
-          </div>
-          <div class="modal-footer">
-            <button
-              class="btn btn-secondary"
-              type="button"
-              :disabled="props.saving"
-              @click="emit('close')"
-            >
-              关闭
-            </button>
-            <button
-              class="btn btn-primary"
-              type="button"
-              id="btnDiffApply"
-              :disabled="props.saving || totalCount === 0"
-              @click="emit('confirm')"
-            >
-              <Icon name="check" />
-              {{ props.saving ? '保存中…' : `应用全部 (${totalCount})` }}
-            </button>
           </div>
         </div>
       </div>
     </div>
-  </Teleport>
+
+    <template #footer>
+      <button class="btn btn-secondary" type="button" :disabled="props.saving" @click="emit('close')">
+        关闭
+      </button>
+      <button
+        class="btn btn-primary"
+        type="button"
+        id="btnDiffApply"
+        :disabled="props.saving || totalCount === 0"
+        @click="emit('confirm')"
+      >
+        <Icon name="check" />
+        {{ props.saving ? '保存中…' : `应用全部 (${totalCount})` }}
+      </button>
+    </template>
+  </Modal>
 </template>
 
 <style scoped>
-/* Diff Modal 内部样式（原 config.css modals 段 diff 部分迁入，去 .legacy-page-config 前缀）。
-   .cmd-empty 空状态 / .modal* 容器属共享 shell,保留在 config.css 全局层。
-   本组件经 Teleport 到 body 但自带 .legacy-page-config 根,CSS 变量继承正常。 */
+/* Diff Modal 内部样式（原 config.css modals 段 diff 部分迁入）。modal 外框/遮罩由共享
+   Modal.vue 提供；以下是 slot 内容私有样式（保留本组件 data-v，CSS 变量由 Modal 根 .legacy-page 继承）。 */
 .diff-list {
   display: flex;
   flex-direction: column;
@@ -225,9 +184,5 @@ onBeforeUnmount(() => {
   .diff-row > .diff-arrow {
     display: none;
   }
-}
-/* .modal-lg 宽度变体私有样式（从 config.css 迁入）；.modal/.modal-header 容器留全局（多 modal 共享）。 */
-.modal-lg {
-  max-width: 760px;
 }
 </style>

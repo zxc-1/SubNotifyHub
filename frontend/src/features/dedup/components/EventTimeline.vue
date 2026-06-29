@@ -224,8 +224,8 @@ async function onAction(
 .evt-mid {
   min-width: 0;
 }
-/* .evt-title / .evt-path / .evt-meta / .evt-meta .pip 由 EventTimeline 与 PendingTable
-   共享，留在全局 dedup.css evt-shared 段（不可迁 scoped，否则 PendingTable 丢样式）。 */
+/* .evt-title / .evt-path / .evt-meta / .evt-meta .pip 留在全局 dedup.css evt-shared 段
+   （原与已删的 PendingTable 跨组件共享，现仅 EventTimeline 使用，暂留全局层不迁 scoped）。 */
 .evt-meta code {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: var(--fs-xs);

@@ -201,7 +201,7 @@ function next(): void {
         >
           <div class="dedup-group-poster">
             <span class="placeholder">{{ placeholder(g.representative_title) }}</span>
-            <img v-if="posterFor(g)" :data-src="posterFor(g)" alt="" loading="lazy" />
+            <img v-if="posterFor(g)" :src="posterFor(g)" alt="" loading="lazy" />
             <div class="dedup-group-badge">{{ g.file_count }} 文件</div>
             <div class="dedup-group-tag-strip">
               <span class="chip" :class="matchTag(g).cls">{{ matchTag(g).label }}</span>
@@ -246,7 +246,7 @@ function next(): void {
 
 <style scoped>
 /* 重复组卡片网格私有样式（原 dedup.css duplicates 段 .dedup-group-* 全家 + compact density 迁入，去 .legacy-page-dedup 前缀）。
-   .chip / .empty-state 为共享原子，.dedup-pager / .pager-info 由 DataTable 共享组件复用故留全局。 */
+   .chip / .empty-state 为共享原子；.dedup-pager / .pager-info 为本页分页器，定义留 dedup.css 全局层。 */
 .dedup-group-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(var(--dedup-thumb-w), 1fr));
@@ -257,6 +257,11 @@ function next(): void {
 }
 .dedup-group-grid-scroll {
   width: 100%;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.dedup-group-grid-scroll::-webkit-scrollbar {
+  display: none;
 }
 .dedup-group-grid-window {
   display: grid;
@@ -293,11 +298,17 @@ function next(): void {
   justify-content: center;
 }
 .dedup-group-poster img {
+  position: absolute;
+  inset: 0;
+  display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
+  z-index: 1;
 }
 .dedup-group-poster .placeholder {
+  position: relative;
+  z-index: 0;
   font-size: 36px;
   font-weight: 700;
   color: var(--faint);
@@ -306,6 +317,7 @@ function next(): void {
 }
 .dedup-group-badge {
   position: absolute;
+  z-index: 2;
   top: 8px;
   right: 8px;
   padding: 3px 8px;
@@ -319,6 +331,7 @@ function next(): void {
 }
 .dedup-group-tag-strip {
   position: absolute;
+  z-index: 2;
   left: 8px;
   bottom: 8px;
   display: flex;

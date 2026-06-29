@@ -27,7 +27,10 @@ def test_storage_migration_registry_points_to_domain_owners() -> None:
         "tg_bot.storage.migrations.offline",
         "tg_bot.storage.migrations.offline",
     )
-    assert modules_by_domain["hotlist"] == ("tg_bot.storage.migrations.hotlist",)
+    assert modules_by_domain["hotlist"] == (
+        "tg_bot.storage.migrations.hotlist",
+        "tg_bot.storage.migrations.hotlist",
+    )
     assert modules_by_domain["failed_updates"] == ("tg_bot.storage.migrations.failed_updates",)
 
 

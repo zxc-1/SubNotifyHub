@@ -5,6 +5,7 @@ import argparse
 import json
 import re
 import shlex
+import socket
 import subprocess
 import sys
 import tempfile
@@ -13,6 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit, urlunsplit
 from urllib.request import Request, urlopen
 
 import yaml
@@ -110,6 +112,53 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _port_from_base_url(base_url: str) -> int:
+    parsed = urlsplit(base_url)
+    if parsed.port is None:
+        raise BaselineFailure("validate_base_url", f"base-url 必须包含端口，实际收到：{base_url!r}")
+    return int(parsed.port)
+
+
+def _base_url_with_port(base_url: str, port: int) -> str:
+    parsed = urlsplit(base_url)
+    host = parsed.hostname or "127.0.0.1"
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    netloc = f"{host}:{int(port)}"
+    return urlunsplit((parsed.scheme or "http", netloc, parsed.path.rstrip("/"), parsed.query, parsed.fragment)).rstrip("/")
+
+
+def _can_bind_host_port(port: int) -> bool:
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.bind(("0.0.0.0", int(port)))
+            return True
+    except OSError:
+        return False
+
+
+def _pick_runtime_host_port(preferred: int) -> int:
+    if _can_bind_host_port(preferred):
+        return preferred
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("0.0.0.0", 0))
+        return int(sock.getsockname()[1])
+
+
+def _rewrite_runtime_ports(ports: list[Any], *, host_port: int) -> list[Any]:
+    rewritten: list[Any] = []
+    replaced = False
+    for entry in ports:
+        if isinstance(entry, str) and entry.endswith(":8000"):
+            rewritten.append(f"{int(host_port)}:8000")
+            replaced = True
+            continue
+        rewritten.append(entry)
+    if not replaced:
+        rewritten.append(f"{int(host_port)}:8000")
+    return rewritten
+
+
 def resolve_report_path(raw: str) -> Path:
     if raw.strip():
         path = Path(raw.strip()).expanduser().resolve()
@@ -122,7 +171,7 @@ def resolve_report_path(raw: str) -> Path:
     return default_report_path()
 
 
-def build_runtime_compose(project_name: str) -> tuple[Path, dict[str, Any]]:
+def build_runtime_compose(project_name: str, *, host_port: int = DEFAULT_HOST_PORT) -> tuple[Path, dict[str, Any]]:
     compose = yaml.safe_load(SOURCE_COMPOSE_FILE.read_text(encoding="utf-8"))
     services = compose.get("services") or {}
     service = dict(services.get(DEFAULT_SERVICE_NAME) or {})
@@ -133,6 +182,7 @@ def build_runtime_compose(project_name: str) -> tuple[Path, dict[str, Any]]:
     environment = dict(service.get("environment") or {})
     environment.update(RUNTIME_ENV_OVERRIDES)
     service["environment"] = environment
+    service["ports"] = _rewrite_runtime_ports(list(service.get("ports") or []), host_port=host_port)
 
     media_dir = (PROJECT_ROOT / "data" / "runtime-baseline" / "media").resolve()
     media_dir.mkdir(parents=True, exist_ok=True)
@@ -167,6 +217,7 @@ def build_runtime_compose(project_name: str) -> tuple[Path, dict[str, Any]]:
         "service": DEFAULT_SERVICE_NAME,
         "env_overrides": dict(RUNTIME_ENV_OVERRIDES),
         "media_mount": str(media_dir),
+        "host_port": int(host_port),
     }
 
 
@@ -254,6 +305,7 @@ def build_compose_summary(config_stdout: str, metadata: dict[str, Any]) -> dict[
             "runtime_compose_file": metadata["runtime_compose_file"],
             "build_target": build.get("target"),
             "ports": ports,
+            "host_port": metadata.get("host_port"),
             "app_role": environment.get("APP_ROLE"),
             "env_overrides": {key: environment.get(key) for key in RUNTIME_ENV_OVERRIDES},
             "media_mount": metadata["media_mount"],
@@ -478,7 +530,7 @@ def _execute_runtime_baseline(
     restart_recovery: dict[str, Any],
     report: dict[str, Any],
 ) -> tuple[Path | None, dict[str, Any], dict[str, Any]]:
-    compose_file, compose_metadata = build_runtime_compose(project_name)
+    compose_file, compose_metadata = build_runtime_compose(project_name, host_port=_port_from_base_url(args.base_url))
     report["coverage"]["compose_source"] = compose_metadata["source_file"]
     report["coverage"]["runtime_compose_file"] = compose_metadata["runtime_compose_file"]
 
@@ -606,6 +658,9 @@ def _finalize_runtime_baseline(
 
 def main() -> int:
     args = build_parser().parse_args()
+    if args.base_url == DEFAULT_BASE_URL:
+        host_port = _pick_runtime_host_port(DEFAULT_HOST_PORT)
+        args.base_url = _base_url_with_port(DEFAULT_BASE_URL, host_port)
     try:
         report_file = resolve_report_path(args.report_file)
     except BaselineFailure as exc:

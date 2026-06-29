@@ -45,3 +45,48 @@ async def test_recent_json_api_payload_still_honors_limit() -> None:
     assert result["items"] == [{"display_title": "片源 A"}, {"display_title": "片源 B"}]
     assert result["count"] == 2
     assert result["total"] == 3
+
+
+async def test_recent_json_emby_posters_are_cached_for_browser(monkeypatch: pytest.MonkeyPatch) -> None:
+    import services.pages.usecases as usecases
+
+    class Settings:
+        EMBY_BASE_URL = "http://emby:8096"
+        EMBY_API_KEY = "secret-token"
+
+    class FakeEmbyClient:
+        def __init__(self, *, logger):
+            self.logger = logger
+
+        async def recent_items(self, _cfg, *, days: int, limit: int):
+            assert days == 3650
+            assert limit == 1
+            return [
+                {
+                    "Id": "item-1",
+                    "Name": "最近电影",
+                    "Type": "Movie",
+                    "DateCreated": "2026-06-26T10:00:00Z",
+                    "ImageTags": {"Primary": "tag-1"},
+                }
+            ]
+
+    class PosterCache:
+        async def cache_remote_url(self, url: str) -> str:
+            assert "secret-token" in url
+            return "/poster_cache/item-1.jpg"
+
+    monkeypatch.setattr(usecases, "get_settings", lambda: Settings())
+    monkeypatch.setattr(usecases, "EmbyClient", FakeEmbyClient)
+
+    request = SimpleNamespace(
+        app=SimpleNamespace(state=SimpleNamespace(poster_cache=PosterCache(), recent_store=None)),
+        state=SimpleNamespace(trace_id="trace-emby"),
+    )
+
+    result = await PagesUsecase().get_recent_json(request=request, limit=1)
+
+    assert result["source"] == "emby"
+    assert result["items"][0]["poster_url"] == "/poster_cache/item-1.jpg"
+    assert result["items"][0]["web_cover_url"] == "/poster_cache/item-1.jpg"
+    assert "secret-token" not in str(result["items"][0])
