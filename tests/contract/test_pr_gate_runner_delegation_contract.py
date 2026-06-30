@@ -29,6 +29,11 @@ def _step_run(job_name: str, step_name: str) -> str:
     return _named_step(_job(_load_yaml(CI_WORKFLOW), job_name), step_name)["run"]
 
 
+def _step_names(job_name: str) -> list[str]:
+    job = _job(_load_yaml(CI_WORKFLOW), job_name)
+    return [step.get("name", "") for step in job["steps"]]
+
+
 def _assert_pr_gate_lint_stage(step_name: str, stage: str) -> None:
     run_script = _step_run("lint", step_name)
 
@@ -55,17 +60,9 @@ def test_pr_gate_test_jobs_delegate_to_guardrail_targets_runner() -> None:
     expected = {
         (
             "tests_fast",
-            "Run fast unit tests (PR gate)",
-        ): "python -m tools.guardrail_targets pr-gate-unit-fast --stage unit",
-        (
-            "tests_fast",
             "Run fast unit tests (STRICT safe_context + STRICT logs)",
         ): "python -m tools.guardrail_targets pr-gate-unit-fast --stage unit-strict",
         ("tests_fast", "Run contract guardrail tests (PR gate)"): "python -m tools.guardrail_targets pr-gate-contract",
-        (
-            "tests_targeted_integration",
-            "Run integration tests",
-        ): "python -m tools.guardrail_targets pr-gate-targeted-integration --stage integration",
         (
             "tests_targeted_integration",
             "Run integration tests (STRICT safe_context + STRICT logs)",
@@ -74,6 +71,19 @@ def test_pr_gate_test_jobs_delegate_to_guardrail_targets_runner() -> None:
 
     for (job_name, step_name), command in expected.items():
         assert command in _step_run(job_name, step_name)
+
+
+def test_pr_gate_test_jobs_drop_redundant_non_strict_runs() -> None:
+    """strict 是普通 env 的真超集,PR gate 删除普通跑只保留 strict,避免同套测试跑两遍。"""
+    assert "Run fast unit tests (PR gate)" not in _step_names("tests_fast")
+    assert "Run integration tests" not in _step_names("tests_targeted_integration")
+
+    fast_runs = " ".join(step["run"] for step in _job(_load_yaml(CI_WORKFLOW), "tests_fast")["steps"] if "run" in step)
+    integration_runs = " ".join(step["run"] for step in _job(_load_yaml(CI_WORKFLOW), "tests_targeted_integration")["steps"] if "run" in step)
+    assert "pr-gate-unit-fast --stage unit\n" not in fast_runs
+    assert "--stage unit " not in fast_runs and not fast_runs.rstrip().endswith("--stage unit")
+    assert "pr-gate-targeted-integration --stage integration\n" not in integration_runs
+    assert not any(line.strip().endswith("--stage integration") for line in integration_runs.splitlines())
 
 
 def test_pr_gate_contract_step_uses_manifest_without_retired_docs_contracts() -> None:
