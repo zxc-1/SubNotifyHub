@@ -80,17 +80,15 @@ def test_dedup_api_package_follows_live_exports(monkeypatch) -> None:
         "config",
         "whitelist",
         "operations",
-        "pending",
-        "schedule",
         "templates",
-        "notify",
         "history",
         "batch",
         "files",
         "export",
         "sources",
     ]
-    for route_name in route_names:
+    removed_route_names = ["pending", "schedule", "notify"]
+    for route_name in [*route_names, *removed_route_names]:
         route_module = ModuleType(f"services.dedup.api.{route_name}")
         route_module.router = object()
         route_modules[route_name] = route_module
@@ -123,6 +121,7 @@ def test_dedup_api_package_follows_live_exports(monkeypatch) -> None:
     assert api_init.router.prefix == "/api/dedup"
     assert api_init.router.tags == ["dedup"]
     assert api_init.router.included == [route_modules[name].router for name in route_names]
+    assert all(route_modules[name].router not in api_init.router.included for name in removed_route_names)
 
 
 def test_dedup_api_package_source_does_not_keep_static_re_exports() -> None:

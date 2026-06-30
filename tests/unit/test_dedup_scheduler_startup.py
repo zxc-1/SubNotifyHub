@@ -198,26 +198,6 @@ def test_global_scheduler_uses_default_callbacks_when_created_without_arguments(
     _run(_go())
 
 
-def test_lifecycle_stop_resets_global_scheduler_singleton() -> None:
-    async def _go() -> None:
-        from bootstrap.lifecycle_hooks import _stop_dedup_scheduler
-        from services.dedup.services import scheduler as scheduler_module
-
-        scheduler_module.reset_scheduler()
-        scheduler = scheduler_module.get_scheduler()
-
-        try:
-            await _stop_dedup_scheduler(None, None)
-
-            assert scheduler_module._scheduler is None
-            assert scheduler_module.get_scheduler() is not scheduler
-        finally:
-            await scheduler.stop()
-            scheduler_module.reset_scheduler()
-
-    _run(_go())
-
-
 def test_default_clean_callback_forwards_move_target_dir_from_dedup_config(
     monkeypatch,
     tmp_path: Path,

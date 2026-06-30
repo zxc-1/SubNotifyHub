@@ -126,18 +126,6 @@ export async function authAndMock(page: Page) {
       if (url.includes('/dedup/monitor/logs')) {
         return reply({ success: true, data: { items: [], total: 0 } })
       }
-      if (url.includes('/dedup/schedule/config')) {
-        return reply({
-          success: true,
-          data: {
-            enabled: false,
-            cron: '0 3 * * *',
-            scan_cron: '0 3 * * *',
-            clean_enabled: false,
-            use_incremental: true,
-          },
-        })
-      }
       if (url.includes('/dedup/templates')) {
         return reply({ success: true, data: [] })
       }
@@ -145,9 +133,6 @@ export async function authAndMock(page: Page) {
         return reply({ success: true, data: { items: [], total: 0 } })
       }
       if (url.includes('/dedup/operations')) {
-        return reply({ success: true, data: { items: [], total: 0 } })
-      }
-      if (url.includes('/dedup/pending')) {
         return reply({ success: true, data: { items: [], total: 0 } })
       }
       if (url.includes('/hotlist/list')) {

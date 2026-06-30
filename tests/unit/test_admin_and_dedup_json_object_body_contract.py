@@ -183,42 +183,6 @@ def test_dedup_whitelist_file_rejects_non_string_path(monkeypatch: pytest.Monkey
     assert payload["error"]["message"] == "path 必须是非空字符串"
 
 
-def test_dedup_schedule_endpoints_reject_non_object_json_body(monkeypatch: pytest.MonkeyPatch) -> None:
-    class _Scheduler:
-        async def get_config(self):
-            return type(
-                "_Cfg",
-                (),
-                {
-                    "enabled": False,
-                    "cron_expression": "0 3 * * *",
-                    "auto_clean": False,
-                    "use_incremental": True,
-                    "interval_hours": 24,
-                    "scan_target": "all",
-                    "clean_mode": "trash",
-                    "notify_on_complete": True,
-                },
-            )()
-
-        async def update_config(self, _config):
-            raise AssertionError("non-object JSON must not reach scheduler.update_config")
-
-        async def trigger_now(self):
-            raise AssertionError("non-object JSON must not reach scheduler.trigger_now")
-
-    monkeypatch.setattr(dedup_module, "get_scheduler", lambda: _Scheduler())
-
-    with _make_client() as client:
-        response_config = client.put("/admin/api/dedup/schedule/config", json=[])
-        response_trigger = client.post("/admin/api/dedup/schedule/trigger", json=[])
-
-    for response in (response_config, response_trigger):
-        assert response.status_code == 400
-        payload = response.json()
-        assert payload["error"]["message"] == "JSON_OBJECT_REQUIRED"
-
-
 def test_dedup_config_endpoint_rejects_non_object_scoring_config(monkeypatch: pytest.MonkeyPatch) -> None:
     class _Store:
         async def save_config(self, _config):
@@ -275,75 +239,6 @@ def test_dedup_config_endpoint_rejects_non_numeric_scoring_weight(monkeypatch: p
     assert response.status_code == 400
     payload = response.json()
     assert payload["error"]["message"] == "scoring_config.normal_weights.resolution 必须是数字"
-
-
-def test_dedup_schedule_config_parses_false_string_booleans(monkeypatch: pytest.MonkeyPatch) -> None:
-    seen: dict[str, Any] = {}
-
-    class _Scheduler:
-        async def get_config(self):
-            return type(
-                "_Cfg",
-                (),
-                {
-                    "enabled": True,
-                    "cron_expression": "0 3 * * *",
-                    "auto_clean": True,
-                    "use_incremental": True,
-                    "interval_hours": 24,
-                    "scan_target": "all",
-                    "clean_mode": "trash",
-                    "notify_on_complete": True,
-                },
-            )()
-
-        async def update_config(self, config):
-            seen["config"] = config
-            return True
-
-    monkeypatch.setattr(dedup_module, "get_scheduler", lambda: _Scheduler())
-
-    with _make_client() as client:
-        response = client.put(
-            "/admin/api/dedup/schedule/config",
-            json={"enabled": "false", "clean_enabled": "false", "use_incremental": "false"},
-        )
-
-    assert response.status_code == 200
-    config = seen["config"]
-    assert config.enabled is False
-    assert config.auto_clean is False
-    assert config.use_incremental is False
-
-
-def test_dedup_notify_config_parses_false_string_booleans(monkeypatch: pytest.MonkeyPatch) -> None:
-    seen: dict[str, Any] = {}
-
-    class _Notifier:
-        async def update_config(self, config):
-            seen["config"] = config
-
-    monkeypatch.setattr(dedup_module, "get_dedup_notifier", lambda: _Notifier())
-
-    with _make_client() as client:
-        response = client.put(
-            "/admin/api/dedup/notify/config",
-            json={
-                "enabled": "false",
-                "on_scan_complete": "false",
-                "on_clean_complete": "false",
-                "on_duplicate_found": "false",
-                "on_error": "false",
-            },
-        )
-
-    assert response.status_code == 200
-    config = seen["config"]
-    assert config.enabled is False
-    assert config.on_scan_complete is False
-    assert config.on_clean_complete is False
-    assert config.on_duplicate_detected is False
-    assert config.on_error is False
 
 
 def test_dedup_monitor_config_parses_false_string_enabled(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -39,7 +39,6 @@ from __future__ import annotations
 
 import ast
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any, Dict
 
 import pytest
@@ -165,16 +164,16 @@ def test_dedup_route_inventory_and_response_model_contract() -> None:
     routes = _dedup_api_routes()
     route_keys = {_route_key(route) for route in routes}
 
-    assert len(routes) == 65
-    assert sum(isinstance(route, DedupAPIRoute) for route in routes) == 65
-    assert _count_explicit_response_model_decorators() == 61
+    assert len(routes) == 54
+    assert sum(isinstance(route, DedupAPIRoute) for route in routes) == 54
+    assert _count_explicit_response_model_decorators() == 50
 
     assert _SSE_ROUTE in route_keys
     assert _NO_SCHEMA_ROUTES <= route_keys
 
     no_schema_routes = {_route_key(route) for route in routes if route.response_model is None}
     assert no_schema_routes == _NO_SCHEMA_ROUTES
-    assert sum(route.response_model is not None for route in routes) == 61
+    assert sum(route.response_model is not None for route in routes) == 50
 
     sse_route = next(route for route in routes if _route_key(route) == _SSE_ROUTE)
     assert sse_route.response_model is Any
@@ -230,50 +229,7 @@ def test_scan_status_not_found_error_envelope_baseline(monkeypatch: pytest.Monke
 
 
 # ============================================================================
-# 3. /schedule/config — 直接读 ConfigStore 持久化的 ScheduleConfig
-# ============================================================================
-
-
-def test_schedule_config_envelope_baseline() -> None:
-    """``/schedule/config`` 返回 5 个固定 UI 字段, 不允许多/少。"""
-    with _make_client() as client:
-        response = client.get("/admin/api/dedup/schedule/config")
-    assert response.status_code == 200
-    payload = response.json()
-    _assert_success_envelope(payload)
-    _assert_data_keys(
-        payload,
-        {"enabled", "scan_cron", "clean_enabled", "clean_cron", "use_incremental"},
-    )
-
-
-# ============================================================================
-# 4. /schedule/status — 6 个固定 UI 字段
-# ============================================================================
-
-
-def test_schedule_status_envelope_baseline() -> None:
-    """``/schedule/status`` 返回 6 个固定 UI 字段。"""
-    with _make_client() as client:
-        response = client.get("/admin/api/dedup/schedule/status")
-    assert response.status_code == 200
-    payload = response.json()
-    _assert_success_envelope(payload)
-    _assert_data_keys(
-        payload,
-        {
-            "running",
-            "last_scan_time",
-            "last_clean_time",
-            "next_scan_time",
-            "next_clean_time",
-            "current_task_id",
-        },
-    )
-
-
-# ============================================================================
-# 5. /monitor/config — 3 个固定字段 (enabled / strategy / score_threshold)
+# 3. /monitor/config — 3 个固定字段 (enabled / strategy / score_threshold)
 # ============================================================================
 
 
@@ -381,96 +337,7 @@ def test_groups_no_result_envelope_baseline(monkeypatch: pytest.MonkeyPatch) -> 
 
 
 # ============================================================================
-# 8. /pending — 空队列 (PendingQueue 默认状态)
-# ============================================================================
-
-
-def test_pending_queue_empty_envelope_baseline(monkeypatch: pytest.MonkeyPatch) -> None:
-    """``/pending`` 空队列时返回固定 5 个分页字段。"""
-
-    class _Queue:
-        async def list_pending(self, page: int, page_size: int, status: Any = None) -> Any:  # noqa: ARG002
-            return [], 0
-
-    monkeypatch.setattr(dedup_module, "get_pending_queue", lambda: _Queue())
-
-    with _make_client() as client:
-        response = client.get("/admin/api/dedup/pending?page=1&page_size=20")
-    assert response.status_code == 200
-    payload = response.json()
-    _assert_success_envelope(payload)
-    _assert_data_keys(
-        payload,
-        {"items", "total_count", "page", "page_size", "total_pages"},
-    )
-
-
-def test_pending_single_actions_accept_empty_body_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
-    """UI 单条确认/拒绝可以不传显式选项; API 必须使用默认值而不是空体 500。"""
-
-    calls: list[tuple[str, str, Any]] = []
-
-    class _Queue:
-        async def approve(self, item_id: str, action: str) -> Any:
-            calls.append(("approve", item_id, action))
-            return SimpleNamespace(
-                item_id=item_id,
-                status="resolved",
-                resolved_action=action,
-                resolved_at="2026-05-05T00:00:00+00:00",
-            )
-
-        async def reject(self, item_id: str, add_to_whitelist: bool) -> Any:
-            calls.append(("reject", item_id, add_to_whitelist))
-            return SimpleNamespace(
-                item_id=item_id,
-                status="rejected",
-                resolved_action="reject",
-                resolved_at="2026-05-05T00:00:00+00:00",
-            )
-
-    monkeypatch.setattr(dedup_module, "get_pending_queue", lambda: _Queue())
-
-    with _make_client() as client:
-        approve = client.post("/admin/api/dedup/pending/item-1/approve")
-        reject = client.post("/admin/api/dedup/pending/item-2/reject")
-
-    assert approve.status_code == 200, approve.text
-    assert reject.status_code == 200, reject.text
-    assert calls == [("approve", "item-1", "keep_new"), ("reject", "item-2", False)]
-    assert approve.json()["data"]["resolved_action"] == "keep_new"
-    assert reject.json()["data"]["resolved_action"] == "reject"
-
-
-def test_pending_batch_routes_are_not_shadowed_by_item_routes(monkeypatch: pytest.MonkeyPatch) -> None:
-    """``/pending/batch/*`` 必须命中批量 handler, 不能被 ``/{item_id}`` 动态路由抢走。"""
-
-    calls: list[tuple[str, list[str], Any]] = []
-
-    class _Queue:
-        async def batch_approve(self, item_ids: list[str], action: str) -> dict[str, Any]:
-            calls.append(("batch_approve", item_ids, action))
-            return {"total": len(item_ids), "success_count": len(item_ids), "failed_count": 0, "failed_ids": []}
-
-        async def batch_reject(self, item_ids: list[str], add_to_whitelist: bool) -> dict[str, Any]:
-            calls.append(("batch_reject", item_ids, add_to_whitelist))
-            return {"total": len(item_ids), "success_count": len(item_ids), "failed_count": 0, "failed_ids": []}
-
-    monkeypatch.setattr(dedup_module, "get_pending_queue", lambda: _Queue())
-
-    with _make_client() as client:
-        approve = client.post("/admin/api/dedup/pending/batch/approve", json={"item_ids": ["a", "b"]})
-        reject = client.post("/admin/api/dedup/pending/batch/reject", json={"item_ids": ["c"]})
-
-    assert approve.status_code == 200, approve.text
-    assert reject.status_code == 200, reject.text
-    assert calls == [("batch_approve", ["a", "b"], "keep_new"), ("batch_reject", ["c"], False)]
-    assert approve.json()["data"]["total"] == 2
-    assert reject.json()["data"]["total"] == 1
-
-
-# ============================================================================
-# 9. /templates — 模板列表 (内置模板, 不需 stub)
+# 8. /templates — 模板列表 (内置模板, 不需 stub)
 # ============================================================================
 
 

@@ -591,9 +591,8 @@ body.scrolled .topbar {
 }
 
 /* ===== dedup/hero.css ===== */
-/* hero.css —— 媒体管理 Hero 横条私有样式已迁入 MediaHero.vue scoped
-   （.live-indicator / .hero-cta 全家 / popover 覆盖 / target-row；.hero-left 为死代码已删；
-   两处 @media .media-hero 覆盖与 scoped 重复/no-op 已删）。
+/* hero.css —— 旧「去重 ▾」模块下拉 MediaHero 已删，模块切换并入统一 MediaNav.vue。
+   扫描 CTA（.hero-cta 全家 / popover 覆盖 / target-row）已迁入 FilterBar.vue scoped。
    此处仅保留 @keyframes livePulse —— monitor 段 .msh-live .live-dot（约 1030 行）亦引用。 */
 @keyframes livePulse {
   0%,
@@ -606,9 +605,8 @@ body.scrolled .topbar {
 }
 
 /* ===== dedup/tabs.css ===== */
-/* tabs.css —— DedupTabSeg 的 .tab-seg / .tab-seg-wrap / .tab-seg-btn 样式由
-   src/styles/shared-base.css 跨 5 feature 统一提供（dedup 无特定覆盖）；
-   原 dedup.css 副本为逐字重复，.tab-seg-btn .badge 为死代码（模板无此元素），已删。 */
+/* tabs.css —— 子页导航已并入统一的 MediaNav.vue（一级 tab + 热榜二级 seg，自带 scoped 样式）。
+   RapidStatusTabs 仍复用 shared-base.css 的 .tab-seg/.tab-seg-btn（rapid 挂 .legacy-page-dedup 壳）。 */
 
 /* ===== dedup/duplicates.css ===== */
 /* duplicates.css —— Tab1 重复清理私有样式已迁入各 scoped SFC：

@@ -5,8 +5,8 @@ const MAIN_ROUTES: Array<{ path: string; title: string | RegExp; name: string; s
   { path: '/dashboard', title: /你的.*私人.*影视库/, name: 'dashboard' },
   { path: '/admin/config', title: '集成总线', name: 'config', selector: '.service-rail' },
   { path: '/admin/crawler', title: '海报墙', name: 'crawler' },
-  { path: '/admin/dedup', title: '去重', name: 'dedup', selector: '.mod-title-btn' },
-  { path: '/admin/hotlist', title: '热榜', name: 'hotlist', selector: '.mod-title-btn' },
+  { path: '/admin/dedup', title: '去重', name: 'dedup', selector: '.media-tabs-primary' },
+  { path: '/admin/hotlist', title: '热榜', name: 'hotlist', selector: '.media-tabs-primary' },
 ]
 
 for (const route of MAIN_ROUTES) {

@@ -97,20 +97,10 @@ def _build_fake_modules() -> dict[str, ModuleType]:
             OperationLogEntry=object(),
             UndoResult=object(),
         ),
-        "services.dedup.models.pending": _make_module(
-            "services.dedup.models.pending",
-            PendingItem=object(),
-            PendingList=object(),
-        ),
         "services.dedup.models.scan": _make_module(
             "services.dedup.models.scan",
             ScanOptions=object(),
             ScanTaskStatus=object(),
-        ),
-        "services.dedup.models.schedule": _make_module(
-            "services.dedup.models.schedule",
-            ScheduleConfig=object(),
-            ScheduleStatus=object(),
         ),
         "services.dedup.models.scoring": _make_module(
             "services.dedup.models.scoring",

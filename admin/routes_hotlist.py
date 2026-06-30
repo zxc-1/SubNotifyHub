@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any, Dict, Optional
 
+from fastapi import BackgroundTasks
 from fastapi.responses import HTMLResponse
 
 from douban_hotlist.default_rules_store import load_default_rules, save_default_rules
@@ -78,6 +79,147 @@ async def _cache_snapshot_covers_for_ui(request: Request, snapshot: Any) -> Any:
     return snapshot
 
 
+# 发现榜单冷启动：从未轮询的内置榜单无快照→无封面。
+# 首屏不等待抓取：登记后台任务抓取+落库，落库经 WebSocket 把封面推给前端（异步浮现），
+# 同时落库后下次访问直接命中。整体不阻塞响应。
+_BUILTIN_ONDEMAND_FETCH_COUNT = 20
+
+# 后台抓取去重：避免快速刷新页面时对同一榜单重复发起抓取。
+_ondemand_inflight: set[str] = set()
+
+
+def _snapshot_has_cover(snapshot: Any) -> bool:
+    if not isinstance(snapshot, dict):
+        return False
+    items = snapshot.get("last_items")
+    if not isinstance(items, list):
+        return False
+    return any(isinstance(it, dict) and _first_hotlist_cover_url(it) for it in items)
+
+
+async def _fetch_builtin_snapshot_on_demand(request: Request, list_key: str, list_url: str) -> None:
+    """Cold-start helper: fetch + persist a snapshot for a builtin that has none (best-effort).
+
+    Persisting triggers the snapshot WebSocket push, so the browser fills in covers
+    asynchronously without blocking the initial /list response. Covers are warmed into
+    /poster_cache before persisting, so both the push and later reads carry cached URLs.
+    """
+    try:
+        from douban_hotlist.parser import compute_items_hash
+        from douban_hotlist.poll_fetch import fetch_and_parse_page
+        from douban_hotlist.store import update_snapshot_success
+    except Exception:
+        return
+
+    try:
+        result = await fetch_and_parse_page(list_key=list_key, list_url=list_url, count=_BUILTIN_ONDEMAND_FETCH_COUNT)
+    except Exception as e:
+        logger.warn_once(
+            "热榜：内置榜单按需抓取失败，已跳过（不影响页面，下次访问将自动重试）。",
+            key=f"hotlist_ondemand_fetch_failed:{list_key}",
+            exc=e,
+        )
+        return
+
+    items = list(getattr(result, "items", None) or []) if result else []
+    if not items:
+        return
+
+    try:
+        items_hash = compute_items_hash(items)
+    except Exception:
+        items_hash = ""
+    list_title = str(getattr(result, "list_title", "") or "")
+
+    # 落库前先把封面暖到 /poster_cache，并把改写后的 URL 写回 item，
+    # 使 WS 推送与后续读取都携带缓存 URL（_cache_snapshot_covers_for_ui 原地改写 item["cover"]）。
+    item_dicts = [it.to_dict() for it in items]
+    await _cache_snapshot_covers_for_ui(request, {"last_items": item_dicts})
+    for it, d in zip(items, item_dicts, strict=True):
+        cover = d.get("cover")
+        if cover:
+            it.cover = str(cover)
+
+    try:
+        await asyncio.to_thread(
+            update_snapshot_success,
+            list_key=list_key,
+            list_title=list_title,
+            items=items,
+            items_hash=items_hash,
+        )
+    except Exception as e:
+        logger.warn_once(
+            "热榜：内置榜单快照落库失败，本次仍可展示但未缓存（不影响页面）。",
+            key=f"hotlist_ondemand_persist_failed:{list_key}",
+            exc=e,
+        )
+
+
+async def _fill_builtin_snapshots_on_demand(
+    request: Request,
+    targets: list[tuple[str, str]],
+) -> None:
+    """Background task: concurrently fetch missing builtin snapshots (best-effort, non-blocking).
+
+    Runs after the response is sent (FastAPI BackgroundTasks). Each successful persist emits a
+    snapshot WebSocket event, so the browser fills covers in asynchronously. Dedups in-flight
+    keys so rapid page refreshes don't re-fetch the same lists.
+    """
+    fresh = [(lk, lu) for lk, lu in targets if lk not in _ondemand_inflight]
+    if not fresh:
+        return
+    for lk, _lu in fresh:
+        _ondemand_inflight.add(lk)
+    try:
+        await asyncio.gather(
+            *(_fetch_builtin_snapshot_on_demand(request, lk, lu) for lk, lu in fresh),
+            return_exceptions=True,
+        )
+    finally:
+        for lk, _lu in fresh:
+            _ondemand_inflight.discard(lk)
+
+
+async def _build_hotlist_snapshots(
+    request: Request,
+    *,
+    subs: list[dict[str, Any]],
+    builtin_lists: list[dict[str, Any]],
+    get_snapshot: Any,
+) -> tuple[Dict[str, Any], list[tuple[str, str]]]:
+    """Collect snapshots for subscribed + builtin lists.
+
+    Returns (snaps, ondemand) where ondemand lists builtins missing a cover that should be
+    fetched in the background (caller schedules them).
+    """
+    snaps: Dict[str, Any] = {}
+    for s in subs:
+        lk = str(s.get("list_key") or "")
+        if not lk:
+            continue
+        snapshot = await asyncio.to_thread(get_snapshot, list_key=lk)
+        snaps[lk] = await _cache_snapshot_covers_for_ui(request, snapshot)
+
+    # 发现榜单页也要展示海报：补齐内置榜单快照。
+    # 已有带封面的快照直接用；缺快照或无封面的登记后台抓取（best-effort）。
+    ondemand: list[tuple[str, str]] = []
+    for b in builtin_lists:
+        lk = str(b.get("key") or "").strip()
+        if not lk or lk in snaps:
+            continue
+        snapshot = await asyncio.to_thread(get_snapshot, list_key=lk)
+        if snapshot and _snapshot_has_cover(snapshot):
+            snaps[lk] = await _cache_snapshot_covers_for_ui(request, snapshot)
+            continue
+        lu = str(b.get("url") or "").strip()
+        if lu:
+            ondemand.append((lk, lu))
+        elif snapshot:
+            snaps[lk] = await _cache_snapshot_covers_for_ui(request, snapshot)
+    return snaps, ondemand
+
+
 def _body_chat_id(body: Dict[str, Any]) -> int:
     try:
         return int(body.get("chat_id") or 0)
@@ -99,6 +241,7 @@ for _path in ("/admin/hotlist", "/admin/hotlist/builtins", "/admin/hotlist/defau
 @router.get("/admin/api/hotlist/list", response_class=JSONResponse)
 async def admin_hotlist_json(
     request: Request,
+    background_tasks: BackgroundTasks,
     user: str = Depends(get_admin_user),
     chat_id: Optional[int] = None,
 ) -> Dict[str, Any]:
@@ -131,15 +274,15 @@ async def admin_hotlist_json(
             exc=e,
         )
 
+    builtin_lists = get_builtin_lists()
+
     snaps: Dict[str, Any] = {}
     ignores: Dict[str, int] = {}
     try:
-        for s in subs:
-            lk = str(s.get("list_key") or "")
-            if not lk:
-                continue
-            snapshot = await asyncio.to_thread(get_snapshot, list_key=lk)
-            snaps[lk] = await _cache_snapshot_covers_for_ui(request, snapshot)
+        snaps, ondemand = await _build_hotlist_snapshots(request, subs=subs, builtin_lists=builtin_lists, get_snapshot=get_snapshot)
+        if ondemand:
+            # 首屏不等待：登记后台任务抓取+落库，落库经 WebSocket 把封面推给前端（异步浮现）。
+            background_tasks.add_task(_fill_builtin_snapshots_on_demand, request, ondemand)
         pairs = [
             (int(s.get("chat_id") or 0), str(s.get("list_key") or "").strip())
             for s in subs
@@ -155,7 +298,7 @@ async def admin_hotlist_json(
 
     log_ok(logger, "获取热榜订阅列表成功")
     payload: Dict[str, Any] = {
-        "builtins": get_builtin_lists(),
+        "builtins": builtin_lists,
         "subscriptions": subs,
         "snapshots": snaps,
         "ignores": ignores,

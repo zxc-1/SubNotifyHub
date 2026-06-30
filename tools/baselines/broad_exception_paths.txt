@@ -163,7 +163,6 @@ services/dedup/api/scan.py::get_active_scan
 services/dedup/api/scan.py::get_scan_status
 services/dedup/api/scan.py::pause_scan
 services/dedup/api/scan.py::resume_scan
-services/dedup/api/schedule.py::trigger_scheduled_task
 services/dedup/api/sources.py::_pick_cid
 services/dedup/api/sources.py::list_115_downpaths
 services/dedup/api/sources.py::list_115_folders
@@ -247,7 +246,6 @@ services/dedup/stores/monitor_log_store.py::list_known_files
 services/dedup/stores/operation_log.py::_connection
 services/dedup/stores/operation_log.py::_restore_file
 services/dedup/stores/operation_log.py::undo_operation
-services/dedup/stores/pending_queue.py::reject
 services/dedup/stores/task_store.py::_on_task_change
 services/dedup/stores/task_store.py::_wire_realtime_push
 services/dedup/stores/template_store.py::create_template

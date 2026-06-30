@@ -11,8 +11,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Admin Page */
-        get: operations["admin_page__get"];
+        /** H */
+        get: operations["_h__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -28,8 +28,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Admin Page */
-        get: operations["admin_page_admin_get"];
+        /** H */
+        get: operations["_h_admin_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -89,6 +89,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/api/config/cloud115/sync-from-mediahelp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Admin Cloud115 Sync From Mediahelp */
+        post: operations["admin_cloud115_sync_from_mediahelp_admin_api_config_cloud115_sync_from_mediahelp_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/api/config/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Export Admin Config
+         * @description 导出配置。
+         *
+         *     body: {"include_secrets": bool, "passphrase"?: str}
+         *     - include_secrets=true 时返回明文密钥（高危，前端需二次确认）。
+         *     - 提供 passphrase 时用 AES-256-GCM 口令加密整个信封后返回（encrypted=true）。
+         */
+        post: operations["export_admin_config_admin_api_config_export_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/api/config/get": {
         parameters: {
             query?: never;
@@ -103,6 +144,30 @@ export interface paths {
         get: operations["admin_config_all_admin_api_config_get_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/api/config/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import Admin Config
+         * @description 导入配置并落库热重载。
+         *
+         *     body: {"file": <信封或加密信封>, "passphrase"?: str}
+         *     - file 为 AES-256-GCM 加密信封时，用 passphrase 解密后再导入。
+         *     - file 为明文信封时直接导入（需 meta.kind=config-export）。
+         */
+        post: operations["import_admin_config_admin_api_config_import_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -173,7 +238,8 @@ export interface paths {
         /** Config Test Mediahelp */
         get: operations["config_test_mediahelp_admin_api_config_test_mediahelp_get"];
         put?: never;
-        post?: never;
+        /** Config Test Mediahelp With Payload */
+        post: operations["config_test_mediahelp_with_payload_admin_api_config_test_mediahelp_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -258,6 +324,29 @@ export interface paths {
         };
         /** Dashboard Chart */
         get: operations["dashboard_chart_admin_api_dashboard_chart_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/api/dashboard/home": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Dashboard Home
+         * @description SPA 首页 hero 面板数据（今日精选/即将更新/正在追剧/推送记录/海报墙）。
+         *
+         *     复用 services.pages.view_models.build_dashboard_context()，仅取 home 相关字段，
+         *     保持与旧版 SSR 模板一致的数据契约。
+         */
+        get: operations["dashboard_home_admin_api_dashboard_home_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -499,28 +588,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/admin/api/dedup/files/whitelist/batch": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Add Files To Whitelist Batch
-         * @description Batch add multiple files to whitelist.
-         *
-         *     Body: ``{"file_ids": ["..."], "task_id": "..." (optional)}``
-         */
-        post: operations["add_files_to_whitelist_batch_admin_api_dedup_files_whitelist_batch_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/admin/api/dedup/files/{file_id}": {
         parameters: {
             query?: never;
@@ -631,6 +698,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/api/dedup/files/whitelist/batch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Files To Whitelist Batch
+         * @description Batch add multiple files to whitelist.
+         *
+         *     Body: ``{"file_ids": ["..."], "task_id": "..." (optional)}``
+         */
+        post: operations["add_files_to_whitelist_batch_admin_api_dedup_files_whitelist_batch_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/api/dedup/groups": {
         parameters: {
             query?: never;
@@ -714,50 +803,6 @@ export interface paths {
          * @description Get ingest monitor logs.
          */
         get: operations["get_monitor_logs_admin_api_dedup_monitor_logs_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/api/dedup/monitor/logs/batch": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Batch Process Monitor Logs
-         * @description Batch process monitor logs.
-         *
-         *     Requirements: 24.6
-         */
-        post: operations["batch_process_monitor_logs_admin_api_dedup_monitor_logs_batch_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/api/dedup/monitor/logs/pending": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Pending Monitor Logs
-         * @description Get pending monitor logs.
-         *
-         *     Requirements: 24.5
-         */
-        get: operations["get_pending_monitor_logs_admin_api_dedup_monitor_logs_pending_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -876,7 +921,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/admin/api/dedup/notify/config": {
+    "/admin/api/dedup/monitor/logs/batch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Batch Process Monitor Logs
+         * @description Batch process monitor logs.
+         *
+         *     Requirements: 24.6
+         */
+        post: operations["batch_process_monitor_logs_admin_api_dedup_monitor_logs_batch_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/api/dedup/monitor/logs/pending": {
         parameters: {
             query?: never;
             header?: never;
@@ -884,15 +951,13 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Get Notify Config
-         * @description Get notification configuration.
+         * Get Pending Monitor Logs
+         * @description Get pending monitor logs.
+         *
+         *     Requirements: 24.5
          */
-        get: operations["get_notify_config_admin_api_dedup_notify_config_get"];
-        /**
-         * Update Notify Config
-         * @description Update notification configuration.
-         */
-        put: operations["update_notify_config_admin_api_dedup_notify_config_put"];
+        get: operations["get_pending_monitor_logs_admin_api_dedup_monitor_logs_pending_get"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -960,7 +1025,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/admin/api/dedup/pending": {
+    "/admin/api/dedup/poster": {
         parameters: {
             query?: never;
             header?: never;
@@ -968,180 +1033,12 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Get Pending Queue
-         * @description Get pending queue items.
+         * Get Dedup Poster
+         * @description Serve a local poster resolved from a ``.strm`` directory.
          */
-        get: operations["get_pending_queue_admin_api_dedup_pending_get"];
+        get: operations["get_dedup_poster_admin_api_dedup_poster_get"];
         put?: never;
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/api/dedup/pending/batch/approve": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Batch Approve Pending
-         * @description Batch approve pending items.
-         */
-        post: operations["batch_approve_pending_admin_api_dedup_pending_batch_approve_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/api/dedup/pending/batch/reject": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Batch Reject Pending
-         * @description Batch reject pending items.
-         */
-        post: operations["batch_reject_pending_admin_api_dedup_pending_batch_reject_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/api/dedup/pending/{item_id}/approve": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Approve Pending Item
-         * @description Approve a pending item.
-         */
-        post: operations["approve_pending_item_admin_api_dedup_pending__item_id__approve_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/api/dedup/pending/{item_id}/reject": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Reject Pending Item
-         * @description Reject a pending item.
-         */
-        post: operations["reject_pending_item_admin_api_dedup_pending__item_id__reject_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/api/dedup/scan/active": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Active Scan
-         * @description Get the latest active scan task, if any.
-         *
-         *     Used by frontend to restore scan progress after page reload.
-         */
-        get: operations["get_active_scan_admin_api_dedup_scan_active_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/api/dedup/scan/history": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Scan History
-         * @description Get scan history.
-         */
-        get: operations["get_scan_history_admin_api_dedup_scan_history_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/api/dedup/scan/history/{task_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Load Scan History
-         * @description Load scan history result.
-         */
-        get: operations["load_scan_history_admin_api_dedup_scan_history__task_id__get"];
-        put?: never;
-        post?: never;
-        /**
-         * Delete Scan History
-         * @description Delete scan history record.
-         */
-        delete: operations["delete_scan_history_admin_api_dedup_scan_history__task_id__delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/api/dedup/scan/start": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Start Scan
-         * @description Start a new scan task.
-         *
-         *     Returns task_id for tracking progress.
-         */
-        post: operations["start_scan_admin_api_dedup_scan_start_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1248,7 +1145,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/admin/api/dedup/schedule/config": {
+    "/admin/api/dedup/scan/active": {
         parameters: {
             query?: never;
             header?: never;
@@ -1256,34 +1153,12 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Get Schedule Config
-         * @description Get schedule configuration.
+         * Get Active Scan
+         * @description Get the latest active scan task, if any.
+         *
+         *     Used by frontend to restore scan progress after page reload.
          */
-        get: operations["get_schedule_config_admin_api_dedup_schedule_config_get"];
-        /**
-         * Update Schedule Config
-         * @description Update schedule configuration.
-         */
-        put: operations["update_schedule_config_admin_api_dedup_schedule_config_put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/api/dedup/schedule/status": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Schedule Status
-         * @description Get schedule status.
-         */
-        get: operations["get_schedule_status_admin_api_dedup_schedule_status_get"];
+        get: operations["get_active_scan_admin_api_dedup_scan_active_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1292,7 +1167,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/admin/api/dedup/schedule/trigger": {
+    "/admin/api/dedup/scan/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Scan History
+         * @description Get scan history.
+         */
+        get: operations["get_scan_history_admin_api_dedup_scan_history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/api/dedup/scan/history/{task_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Load Scan History
+         * @description Load scan history result.
+         */
+        get: operations["load_scan_history_admin_api_dedup_scan_history__task_id__get"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete Scan History
+         * @description Delete scan history record.
+         */
+        delete: operations["delete_scan_history_admin_api_dedup_scan_history__task_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/api/dedup/scan/start": {
         parameters: {
             query?: never;
             header?: never;
@@ -1302,13 +1221,12 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Trigger Scheduled Task
-         * @description Manually trigger a scheduled task.
+         * Start Scan
+         * @description Start a new scan task.
          *
-         *     The current scheduler supports trigger_now() which triggers a scan(+optional clean).
-         *     We accept task_type for UI compatibility.
+         *     Returns task_id for tracking progress.
          */
-        post: operations["trigger_scheduled_task_admin_api_dedup_schedule_trigger_post"];
+        post: operations["start_scan_admin_api_dedup_scan_start_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1423,26 +1341,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/admin/api/dedup/templates/active": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /**
-         * Set Active Template
-         * @description Set active template.
-         */
-        put: operations["set_active_template_admin_api_dedup_templates_active_put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/admin/api/dedup/templates/{name}": {
         parameters: {
             query?: never;
@@ -1467,6 +1365,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/api/dedup/templates/active": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Active Template
+         * @description Set active template.
+         */
+        put: operations["set_active_template_admin_api_dedup_templates_active_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/api/dedup/whitelist": {
         parameters: {
             query?: never;
@@ -1482,6 +1400,26 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/api/dedup/whitelist/{item_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove From Whitelist
+         * @description Remove an item from whitelist.
+         */
+        delete: operations["remove_from_whitelist_admin_api_dedup_whitelist__item_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1522,26 +1460,6 @@ export interface paths {
          */
         post: operations["add_file_to_whitelist_admin_api_dedup_whitelist_file_post"];
         delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/api/dedup/whitelist/{item_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /**
-         * Remove From Whitelist
-         * @description Remove an item from whitelist.
-         */
-        delete: operations["remove_from_whitelist_admin_api_dedup_whitelist__item_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1683,10 +1601,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Admin Bot Page
-         * @description Legacy Bot page (migrated).
-         */
+        /** Admin Bot Page */
         get: operations["admin_bot_page_admin_bot_get"];
         put?: never;
         post?: never;
@@ -1726,11 +1641,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Admin Config Page
-         * @description 统一配置页面 - 合并 Settings/TG Bot/Forward 配置
-         */
-        get: operations["admin_config_page_admin_config_get"];
+        /** H */
+        get: operations["_h_admin_config_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1748,7 +1660,7 @@ export interface paths {
         };
         /**
          * Admin Crawler Page
-         * @description NSFW 管理页面。
+         * @description 海报墙入口 — Vue Router 接管渲染 WallPage / TasksPage.
          */
         get: operations["admin_crawler_page_admin_crawler_get"];
         put?: never;
@@ -1788,6 +1700,40 @@ export interface paths {
          * @description 海报列表：UI ``Posters.list()`` 不传分页参数，BFF 默认拉一大页。
          */
         get: operations["list_posters_admin_crawler_api_posters_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/crawler/api/posters/{item_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Poster Detail */
+        get: operations["poster_detail_admin_crawler_api_posters__item_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/crawler/api/posters/{item_id}/cover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Poster Cover */
+        get: operations["poster_cover_admin_crawler_api_posters__item_id__cover_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1836,40 +1782,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/admin/crawler/api/posters/{item_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Poster Detail */
-        get: operations["poster_detail_admin_crawler_api_posters__item_id__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/crawler/api/posters/{item_id}/cover": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Poster Cover */
-        get: operations["poster_cover_admin_crawler_api_posters__item_id__cover_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/admin/crawler/api/settings": {
         parameters: {
             query?: never;
@@ -1882,23 +1794,6 @@ export interface paths {
         put?: never;
         /** Settings Update */
         post: operations["settings_update_admin_crawler_api_settings_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/crawler/api/settings/test-115": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Settings Test 115 */
-        post: operations["settings_test_115_admin_crawler_api_settings_test_115_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2041,6 +1936,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/crawler/tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Admin Crawler Tasks Page
+         * @description 任务页入口 — Vue Router 接管渲染 TasksPage.
+         */
+        get: operations["admin_crawler_tasks_page_admin_crawler_tasks_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/dashboard-home": {
         parameters: {
             query?: never;
@@ -2048,8 +1963,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Admin Dashboard Home Page */
-        get: operations["admin_dashboard_home_page_admin_dashboard_home_get"];
+        /** H */
+        get: operations["_h_admin_dashboard_home_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2065,8 +1980,31 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Admin Dedup Page */
-        get: operations["admin_dedup_page_admin_dedup_get"];
+        /**
+         * Admin Dedup Spa Page
+         * @description Dedup 入口 — Vue Router 接管，渲染 DuplicatesPage / MonitorPage.
+         */
+        get: operations["_admin_dedup_spa_page_admin_dedup_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/dedup/monitor": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Admin Dedup Spa Page
+         * @description Dedup 入口 — Vue Router 接管，渲染 DuplicatesPage / MonitorPage.
+         */
+        get: operations["_admin_dedup_spa_page_admin_dedup_monitor_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2116,10 +2054,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Admin Forward Page
-         * @description Legacy Forward page (migrated).
-         */
+        /** Admin Forward Page */
         get: operations["admin_forward_page_admin_forward_get"];
         put?: never;
         post?: never;
@@ -2138,9 +2073,49 @@ export interface paths {
         };
         /**
          * Admin Hotlist Page
-         * @description 热榜管理页。?legacy=1 渲染上一版模板，便于回滚 (重构上线后保留 1 周)。
+         * @description 订阅热榜入口 — Vue Router 接管渲染 MySubsPage / BuiltinsPage / DefaultsPage.
          */
         get: operations["admin_hotlist_page_admin_hotlist_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/hotlist/builtins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Admin Hotlist Page
+         * @description 订阅热榜入口 — Vue Router 接管渲染 MySubsPage / BuiltinsPage / DefaultsPage.
+         */
+        get: operations["admin_hotlist_page_admin_hotlist_builtins_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/hotlist/defaults": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Admin Hotlist Page
+         * @description 订阅热榜入口 — Vue Router 接管渲染 MySubsPage / BuiltinsPage / DefaultsPage.
+         */
+        get: operations["admin_hotlist_page_admin_hotlist_defaults_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2156,11 +2131,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Admin Login Page
-         * @description Render admin login page.
-         */
-        get: operations["admin_login_page_admin_login_get"];
+        /** Login Page */
+        get: operations["_login_page_admin_login_get"];
         put?: never;
         /** Admin Login */
         post: operations["admin_login_admin_login_post"];
@@ -2177,11 +2149,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Admin Logout Page
-         * @description Logout and redirect to login.
-         */
-        get: operations["admin_logout_page_admin_logout_get"];
+        /** Logout Page */
+        get: operations["_logout_page_admin_logout_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2197,11 +2166,25 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Admin Password Page
-         * @description Render change password page.
-         */
-        get: operations["admin_password_page_admin_password_get"];
+        /** H */
+        get: operations["_h_admin_password_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/rapid": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** H */
+        get: operations["_h_admin_rapid_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2251,13 +2234,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Admin Settings Page
-         * @description Legacy Settings page (migrated).
-         *
-         *     We intentionally consolidate admin configuration into /admin/config.
-         *     Keeping this route as a redirect avoids maintaining multiple drifting pages.
-         */
+        /** Admin Settings Page */
         get: operations["admin_settings_page_admin_settings_get"];
         put?: never;
         post?: never;
@@ -2427,10 +2404,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Admin Tgbot Page
-         * @description Legacy TG Bot page (migrated).
-         */
+        /** Admin Tgbot Page */
         get: operations["admin_tgbot_page_admin_tgbot_get"];
         put?: never;
         post?: never;
@@ -2605,28 +2579,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/dedup/files/whitelist/batch": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Add Files To Whitelist Batch
-         * @description Batch add multiple files to whitelist.
-         *
-         *     Body: ``{"file_ids": ["..."], "task_id": "..." (optional)}``
-         */
-        post: operations["add_files_to_whitelist_batch_api_dedup_files_whitelist_batch_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/dedup/files/{file_id}": {
         parameters: {
             query?: never;
@@ -2737,6 +2689,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/dedup/files/whitelist/batch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Files To Whitelist Batch
+         * @description Batch add multiple files to whitelist.
+         *
+         *     Body: ``{"file_ids": ["..."], "task_id": "..." (optional)}``
+         */
+        post: operations["add_files_to_whitelist_batch_api_dedup_files_whitelist_batch_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/dedup/groups": {
         parameters: {
             query?: never;
@@ -2820,50 +2794,6 @@ export interface paths {
          * @description Get ingest monitor logs.
          */
         get: operations["get_monitor_logs_api_dedup_monitor_logs_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/dedup/monitor/logs/batch": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Batch Process Monitor Logs
-         * @description Batch process monitor logs.
-         *
-         *     Requirements: 24.6
-         */
-        post: operations["batch_process_monitor_logs_api_dedup_monitor_logs_batch_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/dedup/monitor/logs/pending": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Pending Monitor Logs
-         * @description Get pending monitor logs.
-         *
-         *     Requirements: 24.5
-         */
-        get: operations["get_pending_monitor_logs_api_dedup_monitor_logs_pending_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2982,7 +2912,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/dedup/notify/config": {
+    "/api/dedup/monitor/logs/batch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Batch Process Monitor Logs
+         * @description Batch process monitor logs.
+         *
+         *     Requirements: 24.6
+         */
+        post: operations["batch_process_monitor_logs_api_dedup_monitor_logs_batch_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/dedup/monitor/logs/pending": {
         parameters: {
             query?: never;
             header?: never;
@@ -2990,15 +2942,13 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Get Notify Config
-         * @description Get notification configuration.
+         * Get Pending Monitor Logs
+         * @description Get pending monitor logs.
+         *
+         *     Requirements: 24.5
          */
-        get: operations["get_notify_config_api_dedup_notify_config_get"];
-        /**
-         * Update Notify Config
-         * @description Update notification configuration.
-         */
-        put: operations["update_notify_config_api_dedup_notify_config_put"];
+        get: operations["get_pending_monitor_logs_api_dedup_monitor_logs_pending_get"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -3066,7 +3016,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/dedup/pending": {
+    "/api/dedup/poster": {
         parameters: {
             query?: never;
             header?: never;
@@ -3074,180 +3024,12 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Get Pending Queue
-         * @description Get pending queue items.
+         * Get Dedup Poster
+         * @description Serve a local poster resolved from a ``.strm`` directory.
          */
-        get: operations["get_pending_queue_api_dedup_pending_get"];
+        get: operations["get_dedup_poster_api_dedup_poster_get"];
         put?: never;
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/dedup/pending/batch/approve": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Batch Approve Pending
-         * @description Batch approve pending items.
-         */
-        post: operations["batch_approve_pending_api_dedup_pending_batch_approve_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/dedup/pending/batch/reject": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Batch Reject Pending
-         * @description Batch reject pending items.
-         */
-        post: operations["batch_reject_pending_api_dedup_pending_batch_reject_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/dedup/pending/{item_id}/approve": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Approve Pending Item
-         * @description Approve a pending item.
-         */
-        post: operations["approve_pending_item_api_dedup_pending__item_id__approve_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/dedup/pending/{item_id}/reject": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Reject Pending Item
-         * @description Reject a pending item.
-         */
-        post: operations["reject_pending_item_api_dedup_pending__item_id__reject_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/dedup/scan/active": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Active Scan
-         * @description Get the latest active scan task, if any.
-         *
-         *     Used by frontend to restore scan progress after page reload.
-         */
-        get: operations["get_active_scan_api_dedup_scan_active_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/dedup/scan/history": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Scan History
-         * @description Get scan history.
-         */
-        get: operations["get_scan_history_api_dedup_scan_history_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/dedup/scan/history/{task_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Load Scan History
-         * @description Load scan history result.
-         */
-        get: operations["load_scan_history_api_dedup_scan_history__task_id__get"];
-        put?: never;
-        post?: never;
-        /**
-         * Delete Scan History
-         * @description Delete scan history record.
-         */
-        delete: operations["delete_scan_history_api_dedup_scan_history__task_id__delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/dedup/scan/start": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Start Scan
-         * @description Start a new scan task.
-         *
-         *     Returns task_id for tracking progress.
-         */
-        post: operations["start_scan_api_dedup_scan_start_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3354,7 +3136,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/dedup/schedule/config": {
+    "/api/dedup/scan/active": {
         parameters: {
             query?: never;
             header?: never;
@@ -3362,34 +3144,12 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Get Schedule Config
-         * @description Get schedule configuration.
+         * Get Active Scan
+         * @description Get the latest active scan task, if any.
+         *
+         *     Used by frontend to restore scan progress after page reload.
          */
-        get: operations["get_schedule_config_api_dedup_schedule_config_get"];
-        /**
-         * Update Schedule Config
-         * @description Update schedule configuration.
-         */
-        put: operations["update_schedule_config_api_dedup_schedule_config_put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/dedup/schedule/status": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Schedule Status
-         * @description Get schedule status.
-         */
-        get: operations["get_schedule_status_api_dedup_schedule_status_get"];
+        get: operations["get_active_scan_api_dedup_scan_active_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3398,7 +3158,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/dedup/schedule/trigger": {
+    "/api/dedup/scan/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Scan History
+         * @description Get scan history.
+         */
+        get: operations["get_scan_history_api_dedup_scan_history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/dedup/scan/history/{task_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Load Scan History
+         * @description Load scan history result.
+         */
+        get: operations["load_scan_history_api_dedup_scan_history__task_id__get"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete Scan History
+         * @description Delete scan history record.
+         */
+        delete: operations["delete_scan_history_api_dedup_scan_history__task_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/dedup/scan/start": {
         parameters: {
             query?: never;
             header?: never;
@@ -3408,13 +3212,12 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Trigger Scheduled Task
-         * @description Manually trigger a scheduled task.
+         * Start Scan
+         * @description Start a new scan task.
          *
-         *     The current scheduler supports trigger_now() which triggers a scan(+optional clean).
-         *     We accept task_type for UI compatibility.
+         *     Returns task_id for tracking progress.
          */
-        post: operations["trigger_scheduled_task_api_dedup_schedule_trigger_post"];
+        post: operations["start_scan_api_dedup_scan_start_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3529,26 +3332,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/dedup/templates/active": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /**
-         * Set Active Template
-         * @description Set active template.
-         */
-        put: operations["set_active_template_api_dedup_templates_active_put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/dedup/templates/{name}": {
         parameters: {
             query?: never;
@@ -3573,6 +3356,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/dedup/templates/active": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Active Template
+         * @description Set active template.
+         */
+        put: operations["set_active_template_api_dedup_templates_active_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/dedup/whitelist": {
         parameters: {
             query?: never;
@@ -3588,6 +3391,26 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/dedup/whitelist/{item_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove From Whitelist
+         * @description Remove an item from whitelist.
+         */
+        delete: operations["remove_from_whitelist_api_dedup_whitelist__item_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -3628,26 +3451,6 @@ export interface paths {
          */
         post: operations["add_file_to_whitelist_api_dedup_whitelist_file_post"];
         delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/dedup/whitelist/{item_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /**
-         * Remove From Whitelist
-         * @description Remove an item from whitelist.
-         */
-        delete: operations["remove_from_whitelist_api_dedup_whitelist__item_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -3739,6 +3542,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/netdisk-rapid/tasks/{task_id}/attempts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Task Attempts */
+        get: operations["list_task_attempts_api_netdisk_rapid_tasks__task_id__attempts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/netdisk-rapid/tasks/{task_id}/cancel": {
         parameters: {
             query?: never;
@@ -3773,6 +3593,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/netdisk-rapid/tasks/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Stream Tasks
+         * @description SSE 端点：推送运行中任务的状态更新
+         */
+        get: operations["stream_tasks_api_netdisk_rapid_tasks_stream_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ui_prefs": {
         parameters: {
             query?: never;
@@ -3791,6 +3631,164 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/cd2/task": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cd2 Task Webhook
+         * @description CD2 task status webhook (optional).
+         *
+         *     This endpoint is safe to leave enabled even if CD2 doesn't support callbacks.
+         *     If you configure a secret, you can require it via header `X-CD2-Token` or query `token`.
+         *     Payload best-effort supports:
+         *       {task_id|id, status|state, progress, error|message, result_paths}
+         */
+        post: operations["cd2_task_webhook_cd2_task_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dashboard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** H */
+        get: operations["_h_dashboard_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/debug/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Debug Config
+         * @description Dump effective settings with redaction + origin (ENV/DOTENV/DEFAULT).
+         */
+        get: operations["debug_config_debug_config_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/debug/deadletter": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Debug Deadletter
+         * @description List deadletter files and show last records summary.
+         */
+        get: operations["debug_deadletter_debug_deadletter_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/debug/last-notifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Debug Last Notifications */
+        get: operations["debug_last_notifications_debug_last_notifications_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/debug/plugins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Debug Plugins
+         * @description Show loaded plugins and what they contributed.
+         *
+         *     This endpoint is intentionally behind DEBUG_ENABLE_DEBUG_API.
+         */
+        get: operations["debug_plugins_debug_plugins_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/debug/render": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Debug Render */
+        post: operations["debug_render_debug_render_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/emby/webhook": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Emby Webhook
+         * @description Emby webhook endpoint: validate + enqueue into worker.
+         */
+        post: operations["emby_webhook_emby_webhook_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/favicon.ico": {
         parameters: {
             query?: never;
@@ -3798,10 +3796,254 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Favicon Redirect */
-        get: operations["favicon_redirect_favicon_ico_get"];
+        /** Favicon */
+        get: operations["_favicon_favicon_ico_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Health
+         * @description 共享 runtime contract 的兼容健康检查。
+         */
+        get: operations["health_health_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/livez": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Livez */
+        get: operations["livez_livez_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Login Page */
+        get: operations["_login_page_login_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/metrics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Metrics Endpoint
+         * @description Prometheus 格式指标端点，保持原格式不变。
+         */
+        get: operations["metrics_endpoint_metrics_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/metrics/db-pools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Db Pool Metrics Endpoint
+         * @description 获取数据库连接池指标。
+         *
+         *     Returns:
+         *         包含所有连接池统计信息的 JSON 响应，包括：
+         *         - sync_pools: 同步连接池统计
+         *         - async_pools: 异步连接池统计
+         *         - summary: 汇总信息（总池数、总活跃连接、总空闲连接）
+         *
+         *     Requirements: 7.2
+         */
+        get: operations["db_pool_metrics_endpoint_metrics_db_pools_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/metrics/exceptions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Exception Metrics Endpoint
+         * @description 获取异常指标摘要。
+         *
+         *     Returns:
+         *         包含异常计数和摘要信息的 JSON 响应
+         *
+         *     Requirements: 6.2
+         */
+        get: operations["exception_metrics_endpoint_metrics_exceptions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/metrics/exceptions/counts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Exception Counts Endpoint
+         * @description 获取异常计数详情。
+         *
+         *     Returns:
+         *         嵌套字典，结构为 {category: {module: count}}
+         *
+         *     Requirements: 6.2
+         */
+        get: operations["exception_counts_endpoint_metrics_exceptions_counts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/notify/mediahelp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Notify Mediahelp Route */
+        post: operations["notify_mediahelp_route_notify_mediahelp_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** H */
+        get: operations["_h_password_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/readyz": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Readyz */
+        get: operations["readyz_readyz_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/startupz": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Startupz */
+        get: operations["startupz_startupz_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tg/webhook/{secret}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Tg Webhook
+         * @description Telegram inbound webhook.
+         *
+         *     Note:
+         *       - When polling mode is enabled, webhook is intentionally disabled.
+         *       - On handler failures we default to returning 200 to avoid Telegram retry storms.
+         */
+        post: operations["tg_webhook_tg_webhook__secret__post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4063,6 +4305,18 @@ export interface components {
             /** Timestamp */
             timestamp: string;
         };
+        /** DedupSuccessEnvelope[FilesWhitelistBatchData] */
+        DedupSuccessEnvelope_FilesWhitelistBatchData_: {
+            data: components["schemas"]["FilesWhitelistBatchData"];
+            /**
+             * Success
+             * @default true
+             * @constant
+             */
+            success: true;
+            /** Timestamp */
+            timestamp: string;
+        };
         /** DedupSuccessEnvelope[FileThumbnailData] */
         DedupSuccessEnvelope_FileThumbnailData_: {
             data: components["schemas"]["FileThumbnailData"];
@@ -4078,18 +4332,6 @@ export interface components {
         /** DedupSuccessEnvelope[FileWhitelistAddedData] */
         DedupSuccessEnvelope_FileWhitelistAddedData_: {
             data: components["schemas"]["FileWhitelistAddedData"];
-            /**
-             * Success
-             * @default true
-             * @constant
-             */
-            success: true;
-            /** Timestamp */
-            timestamp: string;
-        };
-        /** DedupSuccessEnvelope[FilesWhitelistBatchData] */
-        DedupSuccessEnvelope_FilesWhitelistBatchData_: {
-            data: components["schemas"]["FilesWhitelistBatchData"];
             /**
              * Success
              * @default true
@@ -4207,30 +4449,6 @@ export interface components {
             /** Timestamp */
             timestamp: string;
         };
-        /** DedupSuccessEnvelope[NotifyConfigData] */
-        DedupSuccessEnvelope_NotifyConfigData_: {
-            data: components["schemas"]["NotifyConfigData"];
-            /**
-             * Success
-             * @default true
-             * @constant
-             */
-            success: true;
-            /** Timestamp */
-            timestamp: string;
-        };
-        /** DedupSuccessEnvelope[NotifyConfigUpdateData] */
-        DedupSuccessEnvelope_NotifyConfigUpdateData_: {
-            data: components["schemas"]["NotifyConfigUpdateData"];
-            /**
-             * Success
-             * @default true
-             * @constant
-             */
-            success: true;
-            /** Timestamp */
-            timestamp: string;
-        };
         /** DedupSuccessEnvelope[OperationDetailData] */
         DedupSuccessEnvelope_OperationDetailData_: {
             data: components["schemas"]["OperationDetailData"];
@@ -4258,42 +4476,6 @@ export interface components {
         /** DedupSuccessEnvelope[OperationUndoData] */
         DedupSuccessEnvelope_OperationUndoData_: {
             data: components["schemas"]["OperationUndoData"];
-            /**
-             * Success
-             * @default true
-             * @constant
-             */
-            success: true;
-            /** Timestamp */
-            timestamp: string;
-        };
-        /** DedupSuccessEnvelope[PendingBatchActionData] */
-        DedupSuccessEnvelope_PendingBatchActionData_: {
-            data: components["schemas"]["PendingBatchActionData"];
-            /**
-             * Success
-             * @default true
-             * @constant
-             */
-            success: true;
-            /** Timestamp */
-            timestamp: string;
-        };
-        /** DedupSuccessEnvelope[PendingItemActionData] */
-        DedupSuccessEnvelope_PendingItemActionData_: {
-            data: components["schemas"]["PendingItemActionData"];
-            /**
-             * Success
-             * @default true
-             * @constant
-             */
-            success: true;
-            /** Timestamp */
-            timestamp: string;
-        };
-        /** DedupSuccessEnvelope[PendingListData] */
-        DedupSuccessEnvelope_PendingListData_: {
-            data: components["schemas"]["PendingListData"];
             /**
              * Success
              * @default true
@@ -4390,54 +4572,6 @@ export interface components {
         /** DedupSuccessEnvelope[ScanStatusData] */
         DedupSuccessEnvelope_ScanStatusData_: {
             data: components["schemas"]["ScanStatusData"];
-            /**
-             * Success
-             * @default true
-             * @constant
-             */
-            success: true;
-            /** Timestamp */
-            timestamp: string;
-        };
-        /** DedupSuccessEnvelope[ScheduleConfigData] */
-        DedupSuccessEnvelope_ScheduleConfigData_: {
-            data: components["schemas"]["ScheduleConfigData"];
-            /**
-             * Success
-             * @default true
-             * @constant
-             */
-            success: true;
-            /** Timestamp */
-            timestamp: string;
-        };
-        /** DedupSuccessEnvelope[ScheduleConfigUpdateData] */
-        DedupSuccessEnvelope_ScheduleConfigUpdateData_: {
-            data: components["schemas"]["ScheduleConfigUpdateData"];
-            /**
-             * Success
-             * @default true
-             * @constant
-             */
-            success: true;
-            /** Timestamp */
-            timestamp: string;
-        };
-        /** DedupSuccessEnvelope[ScheduleStatusData] */
-        DedupSuccessEnvelope_ScheduleStatusData_: {
-            data: components["schemas"]["ScheduleStatusData"];
-            /**
-             * Success
-             * @default true
-             * @constant
-             */
-            success: true;
-            /** Timestamp */
-            timestamp: string;
-        };
-        /** DedupSuccessEnvelope[ScheduleTriggerData] */
-        DedupSuccessEnvelope_ScheduleTriggerData_: {
-            data: components["schemas"]["ScheduleTriggerData"];
             /**
              * Success
              * @default true
@@ -4726,6 +4860,20 @@ export interface components {
             old_recommended_id?: string | null;
         };
         /**
+         * FilesWhitelistBatchData
+         * @description ``POST /files/whitelist/batch`` 的 ``data`` 子结构。
+         */
+        FilesWhitelistBatchData: {
+            /** Failed Count */
+            failed_count: number;
+            /** Failed Ids */
+            failed_ids: string[];
+            /** Message */
+            message: string;
+            /** Success Count */
+            success_count: number;
+        };
+        /**
          * FileThumbnailData
          * @description ``GET /files/{file_id}/thumbnail`` 的 ``data`` 子结构。
          */
@@ -4746,20 +4894,6 @@ export interface components {
             file_id: string;
             /** Message */
             message: string;
-        };
-        /**
-         * FilesWhitelistBatchData
-         * @description ``POST /files/whitelist/batch`` 的 ``data`` 子结构。
-         */
-        FilesWhitelistBatchData: {
-            /** Failed Count */
-            failed_count: number;
-            /** Failed Ids */
-            failed_ids: string[];
-            /** Message */
-            message: string;
-            /** Success Count */
-            success_count: number;
         };
         /**
          * GetScanActiveResponse
@@ -4803,6 +4937,8 @@ export interface components {
             media_title: string;
             /** Media Type */
             media_type: string;
+            /** Poster Url */
+            poster_url?: string | null;
             /** Reclaimable Size */
             reclaimable_size: number;
             /** Recommended File Id */
@@ -4890,7 +5026,7 @@ export interface components {
         };
         /**
          * GroupListData
-         * @description ``GET /groups`` 的 ``data`` 子结构 (8 顶层字段, 修 handler 一致后)。
+         * @description ``GET /groups`` 的 ``data`` 子结构。
          */
         GroupListData: {
             filters: components["schemas"]["GroupFiltersItem"];
@@ -4930,6 +5066,8 @@ export interface components {
             media_title: string;
             /** Media Type */
             media_type: string;
+            /** Poster Url */
+            poster_url?: string | null;
             /** Reclaimable Size */
             reclaimable_size: number;
             /** Recommended File Id */
@@ -4955,69 +5093,6 @@ export interface components {
             connected: boolean;
             /** Message */
             message: string;
-        };
-        /**
-         * MediaFileItem
-         * @description ``MediaFile.to_dict()`` 输出 (27 字段)。
-         *
-         *     asdict-driven, 字段集合跟 ``MediaFile`` dataclass 一一对应:
-         *     file_id/path/name/size + sha1/pick_code/mtime/file_status + 视频元信息 +
-         *     成人元信息 + special_tags + 评分 + 状态 + media_id/is_adult/data_source/is_directory。
-         */
-        MediaFileItem: {
-            /** Audio Format */
-            audio_format?: string | null;
-            /** Codec */
-            codec?: string | null;
-            /** Data Source */
-            data_source: string;
-            /** File Id */
-            file_id: string;
-            /** File Status */
-            file_status: string;
-            /** Has Chinese Sub */
-            has_chinese_sub: boolean;
-            /** Hdr Type */
-            hdr_type?: string | null;
-            /** Is Adult */
-            is_adult: boolean;
-            /** Is Directory */
-            is_directory: boolean;
-            /** Is Recommended */
-            is_recommended: boolean;
-            /** Is Uncensored */
-            is_uncensored: boolean;
-            /** Media Id */
-            media_id?: string | null;
-            /** Mosaic Status */
-            mosaic_status?: string | null;
-            /** Mtime */
-            mtime?: string | null;
-            /** Name */
-            name: string;
-            /** Path */
-            path: string;
-            /** Pick Code */
-            pick_code?: string | null;
-            /** Quality Score */
-            quality_score: number;
-            /** Release Group */
-            release_group?: string | null;
-            /** Resolution */
-            resolution?: string | null;
-            score_breakdown?: components["schemas"]["ScoreBreakdownItem"] | null;
-            /** Sha1 */
-            sha1?: string | null;
-            /** Size */
-            size: number;
-            /** Source */
-            source?: string | null;
-            /** Special Tags */
-            special_tags: string[];
-            /** Studio */
-            studio?: string | null;
-            /** Subtitle Type */
-            subtitle_type?: string | null;
         };
         /**
          * MonitorConfigData
@@ -5209,36 +5284,6 @@ export interface components {
             source: number;
         };
         /**
-         * NotifyConfigData
-         * @description ``GET /notify/config`` 的 ``data`` 子结构。
-         */
-        NotifyConfigData: {
-            /** Enabled */
-            enabled: boolean;
-            /** On Clean Complete */
-            on_clean_complete: boolean;
-            /** On Duplicate Found */
-            on_duplicate_found: boolean;
-            /** On Scan Complete */
-            on_scan_complete: boolean;
-        };
-        /**
-         * NotifyConfigUpdateData
-         * @description ``PUT /notify/config`` 的 ``data`` 子结构 (额外带 message)。
-         */
-        NotifyConfigUpdateData: {
-            /** Enabled */
-            enabled: boolean;
-            /** Message */
-            message: string;
-            /** On Clean Complete */
-            on_clean_complete: boolean;
-            /** On Duplicate Found */
-            on_duplicate_found: boolean;
-            /** On Scan Complete */
-            on_scan_complete: boolean;
-        };
-        /**
          * OperationDetailData
          * @description ``GET /operations/{op_id}`` 的 ``data`` 子结构。
          */
@@ -5336,73 +5381,17 @@ export interface components {
             /** Success */
             success: boolean;
         };
-        /**
-         * PendingBatchActionData
-         * @description ``POST /pending/batch/{approve|reject}`` 的 ``data`` 子结构。
-         */
-        PendingBatchActionData: {
-            /** Failed Count */
-            failed_count: number;
-            /** Failed Ids */
-            failed_ids: string[];
-            /** Success Count */
-            success_count: number;
-            /** Total */
-            total: number;
-        };
-        /**
-         * PendingItemActionData
-         * @description ``POST /pending/{item_id}/{approve|reject}`` 的 ``data`` 子结构。
-         */
-        PendingItemActionData: {
-            /** Item Id */
-            item_id: string;
-            /** Message */
-            message: string;
-            /** Resolved Action */
-            resolved_action?: string | null;
-            /** Resolved At */
-            resolved_at?: string | null;
-            /** Status */
-            status: string;
-        };
-        /**
-         * PendingListData
-         * @description ``GET /pending`` 的 ``data`` 子结构。
-         */
-        PendingListData: {
-            /** Items */
-            items: components["schemas"]["PendingListItem"][];
-            /** Page */
-            page: number;
-            /** Page Size */
-            page_size: number;
-            /** Total Count */
-            total_count: number;
-            /** Total Pages */
-            total_pages: number;
-        };
-        /**
-         * PendingListItem
-         * @description ``GET /pending`` ``items[]`` 元素 (handler 显式返 7 字段)。
-         *
-         *     注: handler 丢弃了 ``PendingItem.to_dict()`` 里的 ``resolved_at`` 与
-         *     ``resolved_action`` (返回体只提供 7 字段而不是完整 9 字段)。
-         */
-        PendingListItem: {
-            /** Created At */
-            created_at: string;
-            /** Existing Files */
-            existing_files: components["schemas"]["MediaFileItem"][];
-            /** Item Id */
-            item_id: string;
-            /** Match Type */
-            match_type: string;
-            new_file: components["schemas"]["MediaFileItem"];
-            /** Similarity Score */
-            similarity_score: number;
-            /** Status */
-            status: string;
+        /** RapidTargetInput */
+        RapidTargetInput: {
+            /** Label */
+            label?: string | null;
+            /** Target Cid */
+            target_cid: string;
+            /**
+             * Target Type
+             * @enum {string}
+             */
+            target_type: "115_normal" | "115_open";
         };
         /** RapidTaskCreateRequest */
         RapidTaskCreateRequest: {
@@ -5447,6 +5436,8 @@ export interface components {
              * @enum {string}
              */
             target_type: "115_normal" | "115_open";
+            /** Targets */
+            targets?: components["schemas"]["RapidTargetInput"][] | null;
             /** Upload Fallback Max Bytes */
             upload_fallback_max_bytes?: number | null;
         };
@@ -5756,73 +5747,6 @@ export interface components {
             total_scanned: number;
         };
         /**
-         * ScheduleConfigData
-         * @description ``GET /schedule/config`` 的 ``data`` 子结构。
-         */
-        ScheduleConfigData: {
-            /** Clean Cron */
-            clean_cron: string;
-            /** Clean Enabled */
-            clean_enabled: boolean;
-            /** Enabled */
-            enabled: boolean;
-            /** Scan Cron */
-            scan_cron: string;
-            /** Use Incremental */
-            use_incremental: boolean;
-        };
-        /**
-         * ScheduleConfigUpdateData
-         * @description ``PUT /schedule/config`` 的 ``data`` 子结构 (额外带 message)。
-         */
-        ScheduleConfigUpdateData: {
-            /** Clean Cron */
-            clean_cron: string;
-            /** Clean Enabled */
-            clean_enabled: boolean;
-            /** Enabled */
-            enabled: boolean;
-            /** Message */
-            message: string;
-            /** Scan Cron */
-            scan_cron: string;
-            /** Use Incremental */
-            use_incremental: boolean;
-        };
-        /**
-         * ScheduleStatusData
-         * @description ``GET /schedule/status`` 的 ``data`` 子结构。
-         *
-         *     时间字段持久化时是 ISO str, 未运行时是 ``None``。
-         *     ``current_task_id`` 同样 nullable。
-         */
-        ScheduleStatusData: {
-            /** Current Task Id */
-            current_task_id?: string | null;
-            /** Last Clean Time */
-            last_clean_time?: string | null;
-            /** Last Scan Time */
-            last_scan_time?: string | null;
-            /** Next Clean Time */
-            next_clean_time?: string | null;
-            /** Next Scan Time */
-            next_scan_time?: string | null;
-            /** Running */
-            running: boolean;
-        };
-        /**
-         * ScheduleTriggerData
-         * @description ``POST /schedule/trigger`` 的 ``data`` 子结构。
-         */
-        ScheduleTriggerData: {
-            /** Message */
-            message: string;
-            /** Task Id */
-            task_id: string;
-            /** Task Type */
-            task_type: string;
-        };
-        /**
          * ScoreBreakdownItem
          * @description ``MediaFile.score_breakdown`` 子结构 (12 字段, ``ScoreBreakdown.to_dict()``)。
          */
@@ -6017,7 +5941,7 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
-    admin_page__get: {
+    _h__get: {
         parameters: {
             query?: never;
             header?: never;
@@ -6037,7 +5961,7 @@ export interface operations {
             };
         };
     };
-    admin_page_admin_get: {
+    _h_admin_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -6135,7 +6059,73 @@ export interface operations {
             };
         };
     };
+    admin_cloud115_sync_from_mediahelp_admin_api_config_cloud115_sync_from_mediahelp_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    export_admin_config_admin_api_config_export_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
     admin_config_all_admin_api_config_get_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    import_admin_config_admin_api_config_import_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -6224,6 +6214,28 @@ export interface operations {
         };
     };
     config_test_mediahelp_admin_api_config_test_mediahelp_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    config_test_mediahelp_with_payload_admin_api_config_test_mediahelp_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -6340,6 +6352,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    dashboard_home_admin_api_dashboard_home_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
         };
@@ -6666,26 +6700,6 @@ export interface operations {
             };
         };
     };
-    add_files_to_whitelist_batch_admin_api_dedup_files_whitelist_batch_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DedupSuccessEnvelope_FilesWhitelistBatchData_"];
-                };
-            };
-        };
-    };
     get_file_detail_admin_api_dedup_files__file_id__get: {
         parameters: {
             query?: {
@@ -6853,6 +6867,26 @@ export interface operations {
             };
         };
     };
+    add_files_to_whitelist_batch_admin_api_dedup_files_whitelist_batch_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DedupSuccessEnvelope_FilesWhitelistBatchData_"];
+                };
+            };
+        };
+    };
     get_duplicate_groups_admin_api_dedup_groups_get: {
         parameters: {
             query?: {
@@ -6992,58 +7026,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DedupSuccessEnvelope_MonitorLogsData_"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    batch_process_monitor_logs_admin_api_dedup_monitor_logs_batch_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DedupSuccessEnvelope_MonitorLogBatchData_"];
-                };
-            };
-        };
-    };
-    get_pending_monitor_logs_admin_api_dedup_monitor_logs_pending_get: {
-        parameters: {
-            query?: {
-                /** @description 返回数量限制 */
-                limit?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DedupSuccessEnvelope_MonitorLogsPendingData_"];
                 };
             };
             /** @description Validation Error */
@@ -7212,7 +7194,7 @@ export interface operations {
             };
         };
     };
-    get_notify_config_admin_api_dedup_notify_config_get: {
+    batch_process_monitor_logs_admin_api_dedup_monitor_logs_batch_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -7227,14 +7209,17 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DedupSuccessEnvelope_NotifyConfigData_"];
+                    "application/json": components["schemas"]["DedupSuccessEnvelope_MonitorLogBatchData_"];
                 };
             };
         };
     };
-    update_notify_config_admin_api_dedup_notify_config_put: {
+    get_pending_monitor_logs_admin_api_dedup_monitor_logs_pending_get: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 返回数量限制 */
+                limit?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -7247,7 +7232,16 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DedupSuccessEnvelope_NotifyConfigUpdateData_"];
+                    "application/json": components["schemas"]["DedupSuccessEnvelope_MonitorLogsPendingData_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -7350,15 +7344,11 @@ export interface operations {
             };
         };
     };
-    get_pending_queue_admin_api_dedup_pending_get: {
+    get_dedup_poster_admin_api_dedup_poster_get: {
         parameters: {
-            query?: {
-                /** @description Page number */
-                page?: number;
-                /** @description Items per page */
-                page_size?: number;
-                /** @description Filter by status */
-                status?: string | null;
+            query: {
+                /** @description Local poster path resolved from a .strm file */
+                path: string;
             };
             header?: never;
             path?: never;
@@ -7371,262 +7361,7 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": components["schemas"]["DedupSuccessEnvelope_PendingListData_"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    batch_approve_pending_admin_api_dedup_pending_batch_approve_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DedupSuccessEnvelope_PendingBatchActionData_"];
-                };
-            };
-        };
-    };
-    batch_reject_pending_admin_api_dedup_pending_batch_reject_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DedupSuccessEnvelope_PendingBatchActionData_"];
-                };
-            };
-        };
-    };
-    approve_pending_item_admin_api_dedup_pending__item_id__approve_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                item_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DedupSuccessEnvelope_PendingItemActionData_"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    reject_pending_item_admin_api_dedup_pending__item_id__reject_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                item_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DedupSuccessEnvelope_PendingItemActionData_"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_active_scan_admin_api_dedup_scan_active_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["GetScanActiveResponse"];
-                };
-            };
-        };
-    };
-    get_scan_history_admin_api_dedup_scan_history_get: {
-        parameters: {
-            query?: {
-                /** @description Page number */
-                page?: number;
-                /** @description Items per page */
-                page_size?: number;
-                /** @description Filter by status */
-                status?: string | null;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DedupSuccessEnvelope_ScanHistoryListData_"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    load_scan_history_admin_api_dedup_scan_history__task_id__get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                task_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DedupSuccessEnvelope_ScanHistoryLoadData_"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    delete_scan_history_admin_api_dedup_scan_history__task_id__delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                task_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DedupSuccessEnvelope_ScanHistoryDeletedData_"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    start_scan_admin_api_dedup_scan_start_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ScanStartRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DedupSuccessEnvelope_ScanStartData_"];
-                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -7794,7 +7529,7 @@ export interface operations {
             };
         };
     };
-    get_schedule_config_admin_api_dedup_schedule_config_get: {
+    get_active_scan_admin_api_dedup_scan_active_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -7809,14 +7544,21 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DedupSuccessEnvelope_ScheduleConfigData_"];
+                    "application/json": components["schemas"]["GetScanActiveResponse"];
                 };
             };
         };
     };
-    update_schedule_config_admin_api_dedup_schedule_config_put: {
+    get_scan_history_admin_api_dedup_scan_history_get: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Page number */
+                page?: number;
+                /** @description Items per page */
+                page_size?: number;
+                /** @description Filter by status */
+                status?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -7829,16 +7571,27 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DedupSuccessEnvelope_ScheduleConfigUpdateData_"];
+                    "application/json": components["schemas"]["DedupSuccessEnvelope_ScanHistoryListData_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
     };
-    get_schedule_status_admin_api_dedup_schedule_status_get: {
+    load_scan_history_admin_api_dedup_scan_history__task_id__get: {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                task_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -7849,16 +7602,27 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DedupSuccessEnvelope_ScheduleStatusData_"];
+                    "application/json": components["schemas"]["DedupSuccessEnvelope_ScanHistoryLoadData_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
     };
-    trigger_scheduled_task_admin_api_dedup_schedule_trigger_post: {
+    delete_scan_history_admin_api_dedup_scan_history__task_id__delete: {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                task_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -7869,7 +7633,49 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DedupSuccessEnvelope_ScheduleTriggerData_"];
+                    "application/json": components["schemas"]["DedupSuccessEnvelope_ScanHistoryDeletedData_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_scan_admin_api_dedup_scan_start_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScanStartRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DedupSuccessEnvelope_ScanStartData_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -8010,26 +7816,6 @@ export interface operations {
             };
         };
     };
-    set_active_template_admin_api_dedup_templates_active_put: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DedupSuccessEnvelope_TemplateActivatedData_"];
-                };
-            };
-        };
-    };
     get_template_detail_admin_api_dedup_templates__name__get: {
         parameters: {
             query?: never;
@@ -8092,6 +7878,26 @@ export interface operations {
             };
         };
     };
+    set_active_template_admin_api_dedup_templates_active_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DedupSuccessEnvelope_TemplateActivatedData_"];
+                };
+            };
+        };
+    };
     get_whitelist_admin_api_dedup_whitelist_get: {
         parameters: {
             query?: {
@@ -8113,6 +7919,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DedupSuccessEnvelope_WhitelistListData_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_from_whitelist_admin_api_dedup_whitelist__item_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DedupSuccessEnvelope_WhitelistRemovedData_"];
                 };
             };
             /** @description Validation Error */
@@ -8162,37 +7999,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DedupSuccessEnvelope_WhitelistAddedData_"];
-                };
-            };
-        };
-    };
-    remove_from_whitelist_admin_api_dedup_whitelist__item_id__delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                item_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DedupSuccessEnvelope_WhitelistRemovedData_"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -8424,7 +8230,7 @@ export interface operations {
             };
         };
     };
-    admin_config_page_admin_config_get: {
+    _h_admin_config_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -8526,62 +8332,6 @@ export interface operations {
             };
         };
     };
-    deliver_poster_admin_crawler_api_posters_deliver_post: {
-        parameters: {
-            query: {
-                /** @description article tid */
-                id: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    refresh_posters_admin_crawler_api_posters_refresh_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-        };
-    };
     poster_detail_admin_crawler_api_posters__item_id__get: {
         parameters: {
             query?: never;
@@ -8646,42 +8396,17 @@ export interface operations {
             };
         };
     };
-    settings_get_admin_crawler_api_settings_get: {
+    deliver_poster_admin_crawler_api_posters_deliver_post: {
         parameters: {
-            query?: never;
+            query: {
+                /** @description article tid */
+                id: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;
         };
         requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-        };
-    };
-    settings_update_admin_crawler_api_settings_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: {
-            content: {
-                "application/json": {
-                    [key: string]: unknown;
-                };
-            };
-        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -8705,7 +8430,51 @@ export interface operations {
             };
         };
     };
-    settings_test_115_admin_crawler_api_settings_test_115_post: {
+    refresh_posters_admin_crawler_api_posters_refresh_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    settings_get_admin_crawler_api_settings_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    settings_update_admin_crawler_api_settings_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -9004,7 +8773,27 @@ export interface operations {
             };
         };
     };
-    admin_dashboard_home_page_admin_dashboard_home_get: {
+    admin_crawler_tasks_page_admin_crawler_tasks_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                };
+            };
+        };
+    };
+    _h_admin_dashboard_home_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -9024,7 +8813,27 @@ export interface operations {
             };
         };
     };
-    admin_dedup_page_admin_dedup_get: {
+    _admin_dedup_spa_page_admin_dedup_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    _admin_dedup_spa_page_admin_dedup_monitor_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -9146,7 +8955,47 @@ export interface operations {
             };
         };
     };
-    admin_login_page_admin_login_get: {
+    admin_hotlist_page_admin_hotlist_builtins_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                };
+            };
+        };
+    };
+    admin_hotlist_page_admin_hotlist_defaults_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                };
+            };
+        };
+    };
+    _login_page_admin_login_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -9186,7 +9035,7 @@ export interface operations {
             };
         };
     };
-    admin_logout_page_admin_logout_get: {
+    _logout_page_admin_logout_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -9206,7 +9055,27 @@ export interface operations {
             };
         };
     };
-    admin_password_page_admin_password_get: {
+    _h_admin_password_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    _h_admin_rapid_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -9700,26 +9569,6 @@ export interface operations {
             };
         };
     };
-    add_files_to_whitelist_batch_api_dedup_files_whitelist_batch_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DedupSuccessEnvelope_FilesWhitelistBatchData_"];
-                };
-            };
-        };
-    };
     get_file_detail_api_dedup_files__file_id__get: {
         parameters: {
             query?: {
@@ -9887,6 +9736,26 @@ export interface operations {
             };
         };
     };
+    add_files_to_whitelist_batch_api_dedup_files_whitelist_batch_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DedupSuccessEnvelope_FilesWhitelistBatchData_"];
+                };
+            };
+        };
+    };
     get_duplicate_groups_api_dedup_groups_get: {
         parameters: {
             query?: {
@@ -10026,58 +9895,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DedupSuccessEnvelope_MonitorLogsData_"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    batch_process_monitor_logs_api_dedup_monitor_logs_batch_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DedupSuccessEnvelope_MonitorLogBatchData_"];
-                };
-            };
-        };
-    };
-    get_pending_monitor_logs_api_dedup_monitor_logs_pending_get: {
-        parameters: {
-            query?: {
-                /** @description 返回数量限制 */
-                limit?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DedupSuccessEnvelope_MonitorLogsPendingData_"];
                 };
             };
             /** @description Validation Error */
@@ -10246,7 +10063,7 @@ export interface operations {
             };
         };
     };
-    get_notify_config_api_dedup_notify_config_get: {
+    batch_process_monitor_logs_api_dedup_monitor_logs_batch_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -10261,14 +10078,17 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DedupSuccessEnvelope_NotifyConfigData_"];
+                    "application/json": components["schemas"]["DedupSuccessEnvelope_MonitorLogBatchData_"];
                 };
             };
         };
     };
-    update_notify_config_api_dedup_notify_config_put: {
+    get_pending_monitor_logs_api_dedup_monitor_logs_pending_get: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 返回数量限制 */
+                limit?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -10281,7 +10101,16 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DedupSuccessEnvelope_NotifyConfigUpdateData_"];
+                    "application/json": components["schemas"]["DedupSuccessEnvelope_MonitorLogsPendingData_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -10384,15 +10213,11 @@ export interface operations {
             };
         };
     };
-    get_pending_queue_api_dedup_pending_get: {
+    get_dedup_poster_api_dedup_poster_get: {
         parameters: {
-            query?: {
-                /** @description Page number */
-                page?: number;
-                /** @description Items per page */
-                page_size?: number;
-                /** @description Filter by status */
-                status?: string | null;
+            query: {
+                /** @description Local poster path resolved from a .strm file */
+                path: string;
             };
             header?: never;
             path?: never;
@@ -10405,262 +10230,7 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": components["schemas"]["DedupSuccessEnvelope_PendingListData_"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    batch_approve_pending_api_dedup_pending_batch_approve_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DedupSuccessEnvelope_PendingBatchActionData_"];
-                };
-            };
-        };
-    };
-    batch_reject_pending_api_dedup_pending_batch_reject_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DedupSuccessEnvelope_PendingBatchActionData_"];
-                };
-            };
-        };
-    };
-    approve_pending_item_api_dedup_pending__item_id__approve_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                item_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DedupSuccessEnvelope_PendingItemActionData_"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    reject_pending_item_api_dedup_pending__item_id__reject_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                item_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DedupSuccessEnvelope_PendingItemActionData_"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_active_scan_api_dedup_scan_active_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["GetScanActiveResponse"];
-                };
-            };
-        };
-    };
-    get_scan_history_api_dedup_scan_history_get: {
-        parameters: {
-            query?: {
-                /** @description Page number */
-                page?: number;
-                /** @description Items per page */
-                page_size?: number;
-                /** @description Filter by status */
-                status?: string | null;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DedupSuccessEnvelope_ScanHistoryListData_"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    load_scan_history_api_dedup_scan_history__task_id__get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                task_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DedupSuccessEnvelope_ScanHistoryLoadData_"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    delete_scan_history_api_dedup_scan_history__task_id__delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                task_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DedupSuccessEnvelope_ScanHistoryDeletedData_"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    start_scan_api_dedup_scan_start_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ScanStartRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DedupSuccessEnvelope_ScanStartData_"];
-                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -10828,7 +10398,7 @@ export interface operations {
             };
         };
     };
-    get_schedule_config_api_dedup_schedule_config_get: {
+    get_active_scan_api_dedup_scan_active_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -10843,14 +10413,21 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DedupSuccessEnvelope_ScheduleConfigData_"];
+                    "application/json": components["schemas"]["GetScanActiveResponse"];
                 };
             };
         };
     };
-    update_schedule_config_api_dedup_schedule_config_put: {
+    get_scan_history_api_dedup_scan_history_get: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Page number */
+                page?: number;
+                /** @description Items per page */
+                page_size?: number;
+                /** @description Filter by status */
+                status?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -10863,16 +10440,27 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DedupSuccessEnvelope_ScheduleConfigUpdateData_"];
+                    "application/json": components["schemas"]["DedupSuccessEnvelope_ScanHistoryListData_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
     };
-    get_schedule_status_api_dedup_schedule_status_get: {
+    load_scan_history_api_dedup_scan_history__task_id__get: {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                task_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -10883,16 +10471,27 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DedupSuccessEnvelope_ScheduleStatusData_"];
+                    "application/json": components["schemas"]["DedupSuccessEnvelope_ScanHistoryLoadData_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
     };
-    trigger_scheduled_task_api_dedup_schedule_trigger_post: {
+    delete_scan_history_api_dedup_scan_history__task_id__delete: {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                task_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -10903,7 +10502,49 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DedupSuccessEnvelope_ScheduleTriggerData_"];
+                    "application/json": components["schemas"]["DedupSuccessEnvelope_ScanHistoryDeletedData_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_scan_api_dedup_scan_start_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScanStartRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DedupSuccessEnvelope_ScanStartData_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -11044,26 +10685,6 @@ export interface operations {
             };
         };
     };
-    set_active_template_api_dedup_templates_active_put: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DedupSuccessEnvelope_TemplateActivatedData_"];
-                };
-            };
-        };
-    };
     get_template_detail_api_dedup_templates__name__get: {
         parameters: {
             query?: never;
@@ -11126,6 +10747,26 @@ export interface operations {
             };
         };
     };
+    set_active_template_api_dedup_templates_active_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DedupSuccessEnvelope_TemplateActivatedData_"];
+                };
+            };
+        };
+    };
     get_whitelist_api_dedup_whitelist_get: {
         parameters: {
             query?: {
@@ -11147,6 +10788,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DedupSuccessEnvelope_WhitelistListData_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_from_whitelist_api_dedup_whitelist__item_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DedupSuccessEnvelope_WhitelistRemovedData_"];
                 };
             };
             /** @description Validation Error */
@@ -11196,37 +10868,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DedupSuccessEnvelope_WhitelistAddedData_"];
-                };
-            };
-        };
-    };
-    remove_from_whitelist_api_dedup_whitelist__item_id__delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                item_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DedupSuccessEnvelope_WhitelistRemovedData_"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -11421,6 +11062,37 @@ export interface operations {
             };
         };
     };
+    list_task_attempts_api_netdisk_rapid_tasks__task_id__attempts_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     cancel_task_api_netdisk_rapid_tasks__task_id__cancel_post: {
         parameters: {
             query?: never;
@@ -11483,6 +11155,26 @@ export interface operations {
             };
         };
     };
+    stream_tasks_api_netdisk_rapid_tasks_stream_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
     api_get_ui_prefs_api_ui_prefs_get: {
         parameters: {
             query?: never;
@@ -11523,7 +11215,7 @@ export interface operations {
             };
         };
     };
-    favicon_redirect_favicon_ico_get: {
+    cd2_task_webhook_cd2_task_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -11539,6 +11231,441 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+        };
+    };
+    _h_dashboard_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    debug_config_debug_config_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    debug_deadletter_debug_deadletter_get: {
+        parameters: {
+            query?: {
+                file?: string | null;
+                tail?: number;
+                limit_files?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    debug_last_notifications_debug_last_notifications_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    debug_plugins_debug_plugins_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    debug_render_debug_render_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    emby_webhook_emby_webhook_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    _favicon_favicon_ico_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    health_health_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    livez_livez_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    _login_page_login_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    metrics_endpoint_metrics_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+        };
+    };
+    db_pool_metrics_endpoint_metrics_db_pools_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    exception_metrics_endpoint_metrics_exceptions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    exception_counts_endpoint_metrics_exceptions_counts_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    notify_mediahelp_route_notify_mediahelp_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    _h_password_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    readyz_readyz_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    startupz_startupz_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    tg_webhook_tg_webhook__secret__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                secret: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

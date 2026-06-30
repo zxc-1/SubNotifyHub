@@ -518,19 +518,14 @@ body.scrolled .topbar {
 }
 
 /* ===== hotlist/hero.css ===== */
-/* hero.css —— Hero 横条已统一为 MediaHero（dedup/components/MediaHero.vue）。
+/* hero.css —— Hero 横条已统一为 MediaNav（dedup/components/MediaNav.vue）。
    原 .live-indicator / .live-indicator .live-dot 私有规则与 @keyframes livePulse 在 hotlist
    内已无任何引用（live 指示灯走 shell.css 全局 .live-dot + @keyframes livePulse）。死代码已删。 */
 
 /* ===== hotlist/tabs.css ===== */
-/* tabs.css —— tab-seg / tab-seg-wrap / tab-seg-btn 基样式（含 :hover、light hover、
-   aria-selected、≤768px 横滚）由 shared-base.css 共享层统一提供（多页 .legacy-page-* 选择器，含 hotlist）；
-   button 透明底 / 无边框由 shared-base.css 全局 button reset 提供。
-   此处仅保留 hotlist 私有 override：移动端 44px 触控高度 + padding 0 16px（≥768px responsive 段回落 36px / 0 18px）。 */
-.legacy-page-hotlist .tab-seg-btn {
-  height: 44px;
-  padding: 0 16px;
-}
+/* tabs.css —— 热榜子页导航已并入统一的 MediaNav（dedup/components/MediaNav.vue），
+   原 .tab-seg / .tab-seg-wrap / .tab-seg-btn 私有 override 随旧 HotlistChrome 标记一同移除。 */
+
 /* ===== hotlist/subCard.css ===== */
 /* subCard.css —— 我的订阅卡片 (Tab1) 私有样式已全部迁入 scoped SFC：
    .sub-grid（+ ≥768px auto-fill 网格）→ MySubsPage.vue；
@@ -597,10 +592,6 @@ body.scrolled .topbar {
     height: 40px;
   }
   /* .btn-icon ≤767px 尺寸覆盖已迁入 SubCard.vue scoped */
-  .legacy-page-hotlist .tab-seg-btn {
-    height: 36px;
-    padding: 0 18px;
-  }
   .legacy-page-hotlist .modal-close {
     width: 36px;
     height: 36px;

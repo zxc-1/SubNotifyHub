@@ -12,7 +12,6 @@ from core.exceptions.base import ConfigurationError
 from services.dedup.stores.config_store import get_default_config_path
 from services.dedup.stores.monitor_log_store import MonitorLogStore
 from services.dedup.stores.operation_log import OperationLogStore
-from services.dedup.stores.pending_queue import PendingQueue
 from services.dedup.stores.scan_store import ScanStore
 from services.dedup.stores.template_store import TemplateStore
 
@@ -80,13 +79,11 @@ def test_dedup_store_defaults_resolve_under_debug_root(
     fallback_root: Path,
 ) -> None:
     op_store = OperationLogStore()
-    pending_queue = PendingQueue()
     scan_store = ScanStore()
     monitor_store = MonitorLogStore()
     template_store = TemplateStore()
 
     assert Path(op_store._db_path) == fallback_root / "dedup/operations.db"
-    assert Path(pending_queue._db_path) == fallback_root / "dedup/pending_queue.db"
     assert Path(scan_store._db_path) == fallback_root / "dedup/scan_history.db"
     assert Path(monitor_store._db_path) == fallback_root / "dedup/monitor.db"
     assert template_store._storage_path == fallback_root / "dedup/templates.json"

@@ -363,11 +363,6 @@ export function useDedupApi() {
         const r = await G<{ logs?: MonitorLog[]; total_count?: number }>('/monitor/logs', params)
         return { items: r.logs ?? [], total: r.total_count ?? 0 }
       },
-      // 后端返回 { items, total_count }；归一 total 字段名。
-      async logsPending() {
-        const r = await G<{ items?: MonitorLog[]; total_count?: number }>('/monitor/logs/pending')
-        return { items: r.items ?? [], total: r.total_count ?? 0 }
-      },
       logDetail(logId: string) {
         return G<MonitorLog>(`/monitor/logs/${encodeURIComponent(logId)}`)
       },

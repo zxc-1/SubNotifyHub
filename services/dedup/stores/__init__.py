@@ -36,10 +36,6 @@ if TYPE_CHECKING:
     ScanStoreError: _Any
     get_scan_store: _Any
     reset_scan_store: _Any
-    PendingQueue: _Any
-    PendingQueueError: _Any
-    get_pending_queue: _Any
-    reset_pending_queue: _Any
     MonitorLogStore: _Any
     get_monitor_log_store: _Any
     reset_monitor_log_store: _Any
@@ -70,10 +66,6 @@ __all__ = [
     "ScanStoreError",
     "get_scan_store",
     "reset_scan_store",
-    "PendingQueue",
-    "PendingQueueError",
-    "get_pending_queue",
-    "reset_pending_queue",
     "MonitorLogStore",
     "get_monitor_log_store",
     "reset_monitor_log_store",
@@ -105,10 +97,6 @@ _EXPORT_MAP = {
     "ScanStoreError": ".scan_store",
     "get_scan_store": ".scan_store",
     "reset_scan_store": ".scan_store",
-    "PendingQueue": ".pending_queue",
-    "PendingQueueError": ".pending_queue",
-    "get_pending_queue": ".pending_queue",
-    "reset_pending_queue": ".pending_queue",
     "MonitorLogStore": ".monitor_log_store",
     "get_monitor_log_store": ".monitor_log_store",
     "reset_monitor_log_store": ".monitor_log_store",

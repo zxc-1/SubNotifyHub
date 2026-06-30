@@ -1,6 +1,7 @@
 <script setup lang="ts">
-// components/PosterStrip.vue —— 订阅卡顶部 3 张缩略海报
-// 旧版 DOM: .sub-card-posters > .sub-card-poster (img) / .sub-card-poster-empty
+// components/PosterStrip.vue —— 订阅/榜单卡顶部海报（错落堆叠 · 杂志感）
+// 三张海报以中心为基准错落张开（中间正、两侧旋转缩小），hover 单张回正放大浮起；
+// 不足 3 张自适应（1 张居中 / 2 张对称张开）。右下角「共 N 部」利用快照条目总数。
 import { computed } from 'vue'
 import type { SnapshotItem } from '../api'
 
@@ -11,26 +12,59 @@ interface Props {
 
 const props = withDefaults(defineProps<Props>(), { count: 3, items: () => [] })
 
-const visible = computed(() =>
-  (props.items ?? []).filter((x) => x && x.cover).slice(0, props.count),
-)
-const placeholders = computed(() => Math.max(0, props.count - visible.value.length))
+interface StackPoster {
+  item: SnapshotItem
+  style: Record<string, string>
+}
+
+// 取前 count 张有封面的，按距中心的偏移算出错落 transform（写入 CSS 变量供 hover 覆盖）。
+const visible = computed<StackPoster[]>(() => {
+  const picked = (props.items ?? []).filter((x) => x && x.cover).slice(0, props.count)
+  const center = (picked.length - 1) / 2
+  return picked.map((item, i) => {
+    const offset = i - center
+    const abs = Math.abs(offset)
+    return {
+      item,
+      style: {
+        '--tx': `${offset * 58}%`,
+        '--rot': `${offset * 8}deg`,
+        '--sc': `${(1 - abs * 0.08).toFixed(3)}`,
+        '--z': `${10 - Math.round(abs * 2)}`,
+      },
+    }
+  })
+})
+
+// 「共 N 部」用快照原始条目总数（含无封面的），更贴近榜单真实规模。
+const totalCount = computed(() => (props.items ?? []).length)
 
 function onImgError(e: Event): void {
   const img = e.target as HTMLImageElement
-  const wrap = img.closest('.sub-card-poster')
+  const wrap = img.closest('.poster-card')
   if (wrap) wrap.classList.add('is-empty')
   img.style.display = 'none'
 }
 </script>
 
 <template>
-  <div v-if="visible.length" class="sub-card-posters">
-    <div v-for="(item, idx) in visible" :key="`p-${idx}`" class="sub-card-poster">
-      <a v-if="item.url" :href="item.url" target="_blank" rel="noopener noreferrer" tabindex="-1">
+  <div v-if="visible.length" class="poster-stack">
+    <div
+      v-for="(p, idx) in visible"
+      :key="`p-${idx}`"
+      class="poster-card"
+      :style="p.style"
+    >
+      <a
+        v-if="p.item.url"
+        :href="p.item.url"
+        target="_blank"
+        rel="noopener noreferrer"
+        tabindex="-1"
+      >
         <img
-          :src="item.cover"
-          alt=""
+          :src="p.item.cover"
+          :alt="p.item.title || ''"
           referrerpolicy="no-referrer"
           loading="lazy"
           @error="onImgError"
@@ -38,49 +72,68 @@ function onImgError(e: Event): void {
       </a>
       <img
         v-else
-        :src="item.cover"
-        alt=""
+        :src="p.item.cover"
+        :alt="p.item.title || ''"
         referrerpolicy="no-referrer"
         loading="lazy"
         @error="onImgError"
       />
     </div>
-    <div v-for="i in placeholders" :key="`ph-${i}`" class="sub-card-poster-empty">—</div>
+    <span v-if="totalCount" class="poster-count">共 {{ totalCount }} 部</span>
   </div>
 </template>
 
 <style scoped>
-/* 海报条私有样式（原 hotlist.css subCard 段 Poster strip 迁入，去 .legacy-page-hotlist 前缀）。
-   .sub-card-posters / .sub-card-poster(+ img / :hover / .is-empty / ::after) / .sub-card-poster-empty
-   均在本组件模板内，scoped data-v 可命中；全局 token（--accent/--accent-2/--radius-sm/--faint/--easing）继承正常。
-   img 既可直挂 .sub-card-poster 也可经 <a> 包裹，descendant 选择器两者皆中。 */
-.sub-card-posters {
-  display: flex;
-  gap: 6px;
-  overflow: hidden;
-}
-.sub-card-poster {
-  flex: 1;
-  aspect-ratio: 2/3;
-  border-radius: var(--radius-sm);
-  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 8%, transparent), color-mix(in srgb, var(--accent-2) 4%, transparent));
-  overflow: hidden;
+/* 错落堆叠海报区私有样式（替代旧横排 .sub-card-posters）。
+   全局 token（--accent/--accent-2/--radius-sm/--faint/--easing/--shadow-*）继承正常。
+   每张 .poster-card 经 inline CSS 变量（--tx/--rot/--sc/--z）定位，hover 覆盖 transform/z-index。 */
+.poster-stack {
   position: relative;
+  height: 128px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 2px 0;
+  padding: 0 18px;
 }
-.sub-card-poster img {
+.poster-card {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  height: 100%;
+  aspect-ratio: 2 / 3;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 8%, transparent), color-mix(in srgb, var(--accent-2) 4%, transparent));
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.32);
+  z-index: var(--z);
+  transform: translate(-50%, -50%) translateX(var(--tx)) rotate(var(--rot)) scale(var(--sc));
+  transform-origin: center;
+  transition:
+    transform 280ms var(--easing),
+    box-shadow 220ms var(--easing);
+}
+.poster-card img {
   width: 100%;
   height: 100%;
   object-fit: cover;
   display: block;
-  transition: transform 220ms var(--easing);
 }
-.sub-card-poster:hover img {
-  transform: scale(1.04);
+.poster-card a {
+  display: block;
+  width: 100%;
+  height: 100%;
 }
-.sub-card-poster.is-empty {
+/* hover 单张：回正、放大、浮到最前 */
+.poster-card:hover {
+  transform: translate(-50%, -50%) translateX(var(--tx)) rotate(0deg) scale(1.12);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45);
+  z-index: 20;
+}
+.poster-card.is-empty {
   background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 5%, transparent), color-mix(in srgb, var(--accent-2) 3%, transparent));
 }
-.sub-card-poster.is-empty::after {
+.poster-card.is-empty::after {
   content: '—';
   position: absolute;
   inset: 0;
@@ -90,14 +143,22 @@ function onImgError(e: Event): void {
   color: var(--faint);
   font-size: var(--fs-sm);
 }
-.sub-card-poster-empty {
-  aspect-ratio: 2/3;
-  border-radius: var(--radius-sm);
-  background: linear-gradient(135deg, rgba(255, 255, 255, 0.04), rgba(255, 255, 255, 0.02));
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--faint);
+/* 右下角「共 N 部」角标 */
+.poster-count {
+  position: absolute;
+  right: 4px;
+  bottom: 2px;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--surface-1) 78%, transparent);
+  border: 1px solid var(--border);
+  color: var(--muted);
   font-size: var(--fs-xs);
+  font-weight: 600;
+  line-height: 1.4;
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  z-index: 25;
+  pointer-events: none;
 }
 </style>

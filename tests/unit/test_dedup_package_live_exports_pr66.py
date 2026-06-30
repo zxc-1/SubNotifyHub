@@ -135,13 +135,6 @@ def _build_store_modules() -> dict[str, ModuleType]:
             OperationLogStore=object(),
             get_operation_log_store=object(),
         ),
-        "services.dedup.stores.pending_queue": _make_module(
-            "services.dedup.stores.pending_queue",
-            PendingQueue=object(),
-            PendingQueueError=object(),
-            get_pending_queue=object(),
-            reset_pending_queue=object(),
-        ),
         "services.dedup.stores.scan_store": _make_module(
             "services.dedup.stores.scan_store",
             ScanHistoryEntry=object(),
@@ -223,20 +216,10 @@ def _build_model_modules() -> dict[str, ModuleType]:
             OperationLogEntry=object(),
             UndoResult=object(),
         ),
-        "services.dedup.models.pending": _make_module(
-            "services.dedup.models.pending",
-            PendingItem=object(),
-            PendingList=object(),
-        ),
         "services.dedup.models.scan": _make_module(
             "services.dedup.models.scan",
             ScanOptions=object(),
             ScanTaskStatus=object(),
-        ),
-        "services.dedup.models.schedule": _make_module(
-            "services.dedup.models.schedule",
-            ScheduleConfig=object(),
-            ScheduleStatus=object(),
         ),
         "services.dedup.models.scoring": _make_module(
             "services.dedup.models.scoring",
