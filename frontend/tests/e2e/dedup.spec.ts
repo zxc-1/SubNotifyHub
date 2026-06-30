@@ -22,7 +22,7 @@ test.describe('admin_dedup 业务流程', () => {
     })
 
     await page.goto('/admin/dedup', { waitUntil: 'domcontentloaded' })
-    await expect(page.locator('.mod-title-btn')).toBeVisible({ timeout: 10_000 })
+    await expect(page.locator('.media-tabs-primary')).toBeVisible({ timeout: 10_000 })
 
     // 打开 hero-cta 的 popover（split 按钮），选择 115 目标行即触发 startScan('115')
     await page.locator('.hero-cta-split').click()
@@ -46,7 +46,7 @@ test.describe('admin_dedup 业务流程', () => {
     })
 
     await page.goto('/admin/dedup/monitor', { waitUntil: 'domcontentloaded' })
-    await expect(page.locator('.mod-title-btn')).toBeVisible({ timeout: 10_000 })
+    await expect(page.locator('.media-tabs-primary')).toBeVisible({ timeout: 10_000 })
 
     // 等到初次加载完成（config + logs 各至少 1 次）
     await expect

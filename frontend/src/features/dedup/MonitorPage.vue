@@ -8,8 +8,7 @@ import ErrorCard from '@/components/ErrorCard.vue'
 import LoadingCard from '@/components/LoadingCard.vue'
 import CardShell from '@/components/CardShell.vue'
 
-import MediaHero from './components/MediaHero.vue'
-import DedupTabSeg from './components/DedupTabSeg.vue'
+import MediaNav from './components/MediaNav.vue'
 import ProgressDock from './components/ProgressDock.vue'
 import StatusHero from './components/StatusHero.vue'
 import ConfigForm from './components/ConfigForm.vue'
@@ -37,8 +36,7 @@ onMounted(() => {
     <main class="dedup-page">
       <div class="dedup-inner">
         <div class="page-head">
-          <MediaHero />
-          <DedupTabSeg />
+          <MediaNav />
         </div>
         <section id="page-monitor" class="dedup-tab-panel" role="tabpanel">
           <ErrorCard v-if="monitor.error" :message="monitor.error" :retry="reload" />

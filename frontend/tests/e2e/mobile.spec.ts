@@ -68,7 +68,7 @@ test.describe('mobile viewport smoke', () => {
     expect(renderedCards).toBeLessThan(40)
 
     await page.goto('/admin/dedup', { waitUntil: 'domcontentloaded' })
-    await expect(page.locator('.mod-title-btn')).toBeVisible({ timeout: 10_000 })
+    await expect(page.locator('.media-tabs-primary')).toBeVisible({ timeout: 10_000 })
     await expect(page.locator('#filterBar')).toBeVisible()
     await expect(page.locator('[data-act="open-rules"]')).toBeVisible()
   })
@@ -193,7 +193,7 @@ test.describe('mobile ultra-narrow & landscape', () => {
 
     await page.setViewportSize(ULTRA_NARROW)
     await page.goto('/admin/hotlist', { waitUntil: 'domcontentloaded' })
-    await expect(page.locator('.mod-title-btn')).toBeVisible({ timeout: 10_000 })
+    await expect(page.locator('.media-tabs-primary')).toBeVisible({ timeout: 10_000 })
     await expect.poll(() => horizontalOverflow(page), { timeout: 5_000 }).toBeLessThanOrEqual(1)
 
     await page.setViewportSize(LANDSCAPE)
