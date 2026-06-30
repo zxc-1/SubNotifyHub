@@ -3,14 +3,14 @@
 // 旧版蓝本：templates/pages/admin_hotlist.html section#page-builtins + static/admin_hotlist/src/pages/builtins.js
 // 区块：HotlistChrome > builtins-grid(builtin-card * N) + AddSubModal
 
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useToast } from '@/composables/useToast'
 import { useConfirm } from '@/composables/useConfirm'
-import { useVirtualList } from '@/composables/useVirtualList'
 
 import HotlistChrome from './components/HotlistChrome.vue'
 import AddSubModal from './components/AddSubModal.vue'
+import PosterStrip from './components/PosterStrip.vue'
 import Icon from '@/components/Icon.vue'
 
 import { useHotlistStore } from './store'
@@ -41,43 +41,6 @@ const decorated = computed<Decorated[]>(() => {
     return { ...b, subscribed: sk.has(b.key), type: meta.type, icon: meta.icon }
   })
 })
-const builtinColumns = ref(1)
-const {
-  containerRef: virtualBuiltinsContainerRef,
-  containerStyle: virtualBuiltinsContainerStyle,
-  wrapperStyle: virtualBuiltinsWrapperStyle,
-  visibleItems: virtualBuiltins,
-} = useVirtualList<Decorated>({
-  items: decorated,
-  itemHeight: 140,
-  itemGap: 14,
-  itemsPerRow: builtinColumns,
-  overscan: 6,
-})
-let builtinsResizeObserver: ResizeObserver | null = null
-
-function updateBuiltinColumns(el = virtualBuiltinsContainerRef.value): void {
-  if (!el) {
-    builtinColumns.value = 1
-    return
-  }
-  const minWidth = 280
-  const gap = 14
-  const width = el.clientWidth || 0
-  builtinColumns.value = Math.max(1, Math.floor((width + gap) / (minWidth + gap)))
-}
-
-function bindBuiltinsResizeObserver(el: HTMLElement | null): void {
-  builtinsResizeObserver?.disconnect()
-  builtinsResizeObserver = null
-  if (!el || typeof ResizeObserver === 'undefined') {
-    updateBuiltinColumns(el)
-    return
-  }
-  updateBuiltinColumns(el)
-  builtinsResizeObserver = new ResizeObserver(() => updateBuiltinColumns(el))
-  builtinsResizeObserver.observe(el)
-}
 
 async function onQuickSubscribe(item: Decorated): Promise<void> {
   const chatId = store.prefChatId
@@ -150,11 +113,8 @@ onMounted(() => {
   void store.loadList()
 })
 onBeforeUnmount(() => {
-  builtinsResizeObserver?.disconnect()
-  builtinsResizeObserver = null
   store.dispose()
 })
-watch(virtualBuiltinsContainerRef, bindBuiltinsResizeObserver, { flush: 'post' })
 </script>
 
 <template>
@@ -172,20 +132,13 @@ watch(virtualBuiltinsContainerRef, bindBuiltinsResizeObserver, { flush: 'post' }
         <h2>暂无内置榜单</h2>
         <p>后端 builtins 暂未返回数据</p>
       </div>
-      <div
-        v-else
-        id="builtinsGrid"
-        ref="virtualBuiltinsContainerRef"
-        class="builtins-grid builtins-grid-virtual"
-        :style="virtualBuiltinsContainerStyle"
-      >
-        <div :style="virtualBuiltinsWrapperStyle">
-          <article
-            v-for="{ data: item } in virtualBuiltins"
-            :key="item.key"
-            class="builtin-card"
-            :class="{ subscribed: item.subscribed }"
-          >
+      <div v-else id="builtinsGrid" class="builtins-grid">
+        <article
+          v-for="item in decorated"
+          :key="item.key"
+          class="builtin-card"
+          :class="{ subscribed: item.subscribed }"
+        >
             <div class="builtin-card-header">
               <div class="builtin-icon" aria-hidden="true">
                 <svg
@@ -251,6 +204,7 @@ watch(virtualBuiltinsContainerRef, bindBuiltinsResizeObserver, { flush: 'post' }
               <span v-if="item.subscribed" class="builtin-badge subscribed">已订阅</span>
               <span v-else class="builtin-badge available">{{ item.type }}</span>
             </div>
+            <PosterStrip :items="store.snapshotFor(item.key)?.last_items ?? []" />
             <div class="builtin-actions">
               <button
                 v-if="item.subscribed"
@@ -291,8 +245,7 @@ watch(virtualBuiltinsContainerRef, bindBuiltinsResizeObserver, { flush: 'post' }
                 查看豆瓣
               </a>
             </div>
-          </article>
-        </div>
+        </article>
       </div>
     </section>
 
@@ -311,20 +264,10 @@ watch(virtualBuiltinsContainerRef, bindBuiltinsResizeObserver, { flush: 'post' }
 <style scoped>
 /* 发现榜单卡私有样式（原 hotlist.css builtins 段 .builtins-grid* / .builtin-* 迁入，去 .legacy-page-hotlist 前缀）。
    .btn* / .empty-state / .chip 为共享原子留全局；--hl-builtin-min 为全局 token。
-   .builtins-grid-virtual > div 命中本模板直接渲染的 wrapper div，scoped data-v 可命中，无需 :deep()。 */
+   仅 10 个内置榜单，无需虚拟滚动，普通 CSS grid 渲染。 */
 .builtins-grid {
   display: grid;
   grid-template-columns: 1fr;
-  gap: 14px;
-}
-/* 虚拟滚动容器 */
-.builtins-grid-virtual {
-  display: block;
-  width: 100%;
-}
-.builtins-grid-virtual > div {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(var(--hl-builtin-min), 1fr));
   gap: 14px;
 }
 .builtin-card {
