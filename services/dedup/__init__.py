@@ -52,8 +52,6 @@ if TYPE_CHECKING:
     ScanResult: _Any
     ScanStore: _Any
     get_scan_store: _Any
-    PendingQueue: _Any
-    get_pending_queue: _Any
     MediaScanner: _Any
     get_media_scanner: _Any
     Cleaner: _Any
@@ -134,9 +132,6 @@ __all__ = [
     "ScanResult",
     "ScanStore",
     "get_scan_store",
-    # 待确认队列
-    "PendingQueue",
-    "get_pending_queue",
     # Services
     "MediaScanner",
     "get_media_scanner",
@@ -226,8 +221,6 @@ _EXPORT_MAP = {
     "ScanResult": ".stores",
     "ScanStore": ".stores",
     "get_scan_store": ".stores",
-    "PendingQueue": ".stores",
-    "get_pending_queue": ".stores",
     # services
     "MediaScanner": ".services",
     "get_media_scanner": ".services",

@@ -527,6 +527,29 @@
         "title": "DedupSuccessEnvelope[FileRecommendData]",
         "type": "object"
       },
+      "DedupSuccessEnvelope_FilesWhitelistBatchData_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/FilesWhitelistBatchData"
+          },
+          "success": {
+            "const": true,
+            "default": true,
+            "title": "Success",
+            "type": "boolean"
+          },
+          "timestamp": {
+            "title": "Timestamp",
+            "type": "string"
+          }
+        },
+        "required": [
+          "data",
+          "timestamp"
+        ],
+        "title": "DedupSuccessEnvelope[FilesWhitelistBatchData]",
+        "type": "object"
+      },
       "DedupSuccessEnvelope_FileThumbnailData_": {
         "properties": {
           "data": {
@@ -571,29 +594,6 @@
           "timestamp"
         ],
         "title": "DedupSuccessEnvelope[FileWhitelistAddedData]",
-        "type": "object"
-      },
-      "DedupSuccessEnvelope_FilesWhitelistBatchData_": {
-        "properties": {
-          "data": {
-            "$ref": "#/components/schemas/FilesWhitelistBatchData"
-          },
-          "success": {
-            "const": true,
-            "default": true,
-            "title": "Success",
-            "type": "boolean"
-          },
-          "timestamp": {
-            "title": "Timestamp",
-            "type": "string"
-          }
-        },
-        "required": [
-          "data",
-          "timestamp"
-        ],
-        "title": "DedupSuccessEnvelope[FilesWhitelistBatchData]",
         "type": "object"
       },
       "DedupSuccessEnvelope_GroupDetailData_": {
@@ -803,52 +803,6 @@
         "title": "DedupSuccessEnvelope[MonitorLogsPendingData]",
         "type": "object"
       },
-      "DedupSuccessEnvelope_NotifyConfigData_": {
-        "properties": {
-          "data": {
-            "$ref": "#/components/schemas/NotifyConfigData"
-          },
-          "success": {
-            "const": true,
-            "default": true,
-            "title": "Success",
-            "type": "boolean"
-          },
-          "timestamp": {
-            "title": "Timestamp",
-            "type": "string"
-          }
-        },
-        "required": [
-          "data",
-          "timestamp"
-        ],
-        "title": "DedupSuccessEnvelope[NotifyConfigData]",
-        "type": "object"
-      },
-      "DedupSuccessEnvelope_NotifyConfigUpdateData_": {
-        "properties": {
-          "data": {
-            "$ref": "#/components/schemas/NotifyConfigUpdateData"
-          },
-          "success": {
-            "const": true,
-            "default": true,
-            "title": "Success",
-            "type": "boolean"
-          },
-          "timestamp": {
-            "title": "Timestamp",
-            "type": "string"
-          }
-        },
-        "required": [
-          "data",
-          "timestamp"
-        ],
-        "title": "DedupSuccessEnvelope[NotifyConfigUpdateData]",
-        "type": "object"
-      },
       "DedupSuccessEnvelope_OperationDetailData_": {
         "properties": {
           "data": {
@@ -916,75 +870,6 @@
           "timestamp"
         ],
         "title": "DedupSuccessEnvelope[OperationUndoData]",
-        "type": "object"
-      },
-      "DedupSuccessEnvelope_PendingBatchActionData_": {
-        "properties": {
-          "data": {
-            "$ref": "#/components/schemas/PendingBatchActionData"
-          },
-          "success": {
-            "const": true,
-            "default": true,
-            "title": "Success",
-            "type": "boolean"
-          },
-          "timestamp": {
-            "title": "Timestamp",
-            "type": "string"
-          }
-        },
-        "required": [
-          "data",
-          "timestamp"
-        ],
-        "title": "DedupSuccessEnvelope[PendingBatchActionData]",
-        "type": "object"
-      },
-      "DedupSuccessEnvelope_PendingItemActionData_": {
-        "properties": {
-          "data": {
-            "$ref": "#/components/schemas/PendingItemActionData"
-          },
-          "success": {
-            "const": true,
-            "default": true,
-            "title": "Success",
-            "type": "boolean"
-          },
-          "timestamp": {
-            "title": "Timestamp",
-            "type": "string"
-          }
-        },
-        "required": [
-          "data",
-          "timestamp"
-        ],
-        "title": "DedupSuccessEnvelope[PendingItemActionData]",
-        "type": "object"
-      },
-      "DedupSuccessEnvelope_PendingListData_": {
-        "properties": {
-          "data": {
-            "$ref": "#/components/schemas/PendingListData"
-          },
-          "success": {
-            "const": true,
-            "default": true,
-            "title": "Success",
-            "type": "boolean"
-          },
-          "timestamp": {
-            "title": "Timestamp",
-            "type": "string"
-          }
-        },
-        "required": [
-          "data",
-          "timestamp"
-        ],
-        "title": "DedupSuccessEnvelope[PendingListData]",
         "type": "object"
       },
       "DedupSuccessEnvelope_ScanCancelData_": {
@@ -1169,98 +1054,6 @@
           "timestamp"
         ],
         "title": "DedupSuccessEnvelope[ScanStatusData]",
-        "type": "object"
-      },
-      "DedupSuccessEnvelope_ScheduleConfigData_": {
-        "properties": {
-          "data": {
-            "$ref": "#/components/schemas/ScheduleConfigData"
-          },
-          "success": {
-            "const": true,
-            "default": true,
-            "title": "Success",
-            "type": "boolean"
-          },
-          "timestamp": {
-            "title": "Timestamp",
-            "type": "string"
-          }
-        },
-        "required": [
-          "data",
-          "timestamp"
-        ],
-        "title": "DedupSuccessEnvelope[ScheduleConfigData]",
-        "type": "object"
-      },
-      "DedupSuccessEnvelope_ScheduleConfigUpdateData_": {
-        "properties": {
-          "data": {
-            "$ref": "#/components/schemas/ScheduleConfigUpdateData"
-          },
-          "success": {
-            "const": true,
-            "default": true,
-            "title": "Success",
-            "type": "boolean"
-          },
-          "timestamp": {
-            "title": "Timestamp",
-            "type": "string"
-          }
-        },
-        "required": [
-          "data",
-          "timestamp"
-        ],
-        "title": "DedupSuccessEnvelope[ScheduleConfigUpdateData]",
-        "type": "object"
-      },
-      "DedupSuccessEnvelope_ScheduleStatusData_": {
-        "properties": {
-          "data": {
-            "$ref": "#/components/schemas/ScheduleStatusData"
-          },
-          "success": {
-            "const": true,
-            "default": true,
-            "title": "Success",
-            "type": "boolean"
-          },
-          "timestamp": {
-            "title": "Timestamp",
-            "type": "string"
-          }
-        },
-        "required": [
-          "data",
-          "timestamp"
-        ],
-        "title": "DedupSuccessEnvelope[ScheduleStatusData]",
-        "type": "object"
-      },
-      "DedupSuccessEnvelope_ScheduleTriggerData_": {
-        "properties": {
-          "data": {
-            "$ref": "#/components/schemas/ScheduleTriggerData"
-          },
-          "success": {
-            "const": true,
-            "default": true,
-            "title": "Success",
-            "type": "boolean"
-          },
-          "timestamp": {
-            "title": "Timestamp",
-            "type": "string"
-          }
-        },
-        "required": [
-          "data",
-          "timestamp"
-        ],
-        "title": "DedupSuccessEnvelope[ScheduleTriggerData]",
         "type": "object"
       },
       "DedupSuccessEnvelope_TemplateActivatedData_": {
@@ -2025,6 +1818,39 @@
         "title": "FileRecommendData",
         "type": "object"
       },
+      "FilesWhitelistBatchData": {
+        "additionalProperties": false,
+        "description": "``POST /files/whitelist/batch`` 的 ``data`` 子结构。",
+        "properties": {
+          "failed_count": {
+            "title": "Failed Count",
+            "type": "integer"
+          },
+          "failed_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Failed Ids",
+            "type": "array"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "success_count": {
+            "title": "Success Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "success_count",
+          "failed_count",
+          "failed_ids",
+          "message"
+        ],
+        "title": "FilesWhitelistBatchData",
+        "type": "object"
+      },
       "FileThumbnailData": {
         "additionalProperties": false,
         "description": "``GET /files/{file_id}/thumbnail`` 的 ``data`` 子结构。",
@@ -2074,39 +1900,6 @@
           "message"
         ],
         "title": "FileWhitelistAddedData",
-        "type": "object"
-      },
-      "FilesWhitelistBatchData": {
-        "additionalProperties": false,
-        "description": "``POST /files/whitelist/batch`` 的 ``data`` 子结构。",
-        "properties": {
-          "failed_count": {
-            "title": "Failed Count",
-            "type": "integer"
-          },
-          "failed_ids": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Failed Ids",
-            "type": "array"
-          },
-          "message": {
-            "title": "Message",
-            "type": "string"
-          },
-          "success_count": {
-            "title": "Success Count",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "success_count",
-          "failed_count",
-          "failed_ids",
-          "message"
-        ],
-        "title": "FilesWhitelistBatchData",
         "type": "object"
       },
       "GetScanActiveResponse": {
@@ -2205,6 +1998,17 @@
           "media_type": {
             "title": "Media Type",
             "type": "string"
+          },
+          "poster_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Poster Url"
           },
           "reclaimable_size": {
             "title": "Reclaimable Size",
@@ -2492,7 +2296,7 @@
       },
       "GroupListData": {
         "additionalProperties": false,
-        "description": "``GET /groups`` 的 ``data`` 子结构 (8 顶层字段, 修 handler 一致后)。",
+        "description": "``GET /groups`` 的 ``data`` 子结构。",
         "properties": {
           "filters": {
             "$ref": "#/components/schemas/GroupFiltersItem"
@@ -2592,6 +2396,17 @@
             "title": "Media Type",
             "type": "string"
           },
+          "poster_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Poster Url"
+          },
           "reclaimable_size": {
             "title": "Reclaimable Size",
             "type": "integer"
@@ -2666,237 +2481,6 @@
           "message"
         ],
         "title": "IntegrationItem",
-        "type": "object"
-      },
-      "MediaFileItem": {
-        "additionalProperties": false,
-        "description": "``MediaFile.to_dict()`` 输出 (27 字段)。\n\nasdict-driven, 字段集合跟 ``MediaFile`` dataclass 一一对应:\nfile_id/path/name/size + sha1/pick_code/mtime/file_status + 视频元信息 +\n成人元信息 + special_tags + 评分 + 状态 + media_id/is_adult/data_source/is_directory。",
-        "properties": {
-          "audio_format": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Audio Format"
-          },
-          "codec": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Codec"
-          },
-          "data_source": {
-            "title": "Data Source",
-            "type": "string"
-          },
-          "file_id": {
-            "title": "File Id",
-            "type": "string"
-          },
-          "file_status": {
-            "title": "File Status",
-            "type": "string"
-          },
-          "has_chinese_sub": {
-            "title": "Has Chinese Sub",
-            "type": "boolean"
-          },
-          "hdr_type": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Hdr Type"
-          },
-          "is_adult": {
-            "title": "Is Adult",
-            "type": "boolean"
-          },
-          "is_directory": {
-            "title": "Is Directory",
-            "type": "boolean"
-          },
-          "is_recommended": {
-            "title": "Is Recommended",
-            "type": "boolean"
-          },
-          "is_uncensored": {
-            "title": "Is Uncensored",
-            "type": "boolean"
-          },
-          "media_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Media Id"
-          },
-          "mosaic_status": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Mosaic Status"
-          },
-          "mtime": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Mtime"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "path": {
-            "title": "Path",
-            "type": "string"
-          },
-          "pick_code": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Pick Code"
-          },
-          "quality_score": {
-            "title": "Quality Score",
-            "type": "number"
-          },
-          "release_group": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Release Group"
-          },
-          "resolution": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Resolution"
-          },
-          "score_breakdown": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ScoreBreakdownItem"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "sha1": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Sha1"
-          },
-          "size": {
-            "title": "Size",
-            "type": "integer"
-          },
-          "source": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Source"
-          },
-          "special_tags": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Special Tags",
-            "type": "array"
-          },
-          "studio": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Studio"
-          },
-          "subtitle_type": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Subtitle Type"
-          }
-        },
-        "required": [
-          "file_id",
-          "path",
-          "name",
-          "size",
-          "file_status",
-          "special_tags",
-          "has_chinese_sub",
-          "is_uncensored",
-          "quality_score",
-          "is_recommended",
-          "is_adult",
-          "data_source",
-          "is_directory"
-        ],
-        "title": "MediaFileItem",
         "type": "object"
       },
       "MonitorConfigData": {
@@ -3439,71 +3023,6 @@
         "title": "NormalScoringWeightsItem",
         "type": "object"
       },
-      "NotifyConfigData": {
-        "additionalProperties": false,
-        "description": "``GET /notify/config`` 的 ``data`` 子结构。",
-        "properties": {
-          "enabled": {
-            "title": "Enabled",
-            "type": "boolean"
-          },
-          "on_clean_complete": {
-            "title": "On Clean Complete",
-            "type": "boolean"
-          },
-          "on_duplicate_found": {
-            "title": "On Duplicate Found",
-            "type": "boolean"
-          },
-          "on_scan_complete": {
-            "title": "On Scan Complete",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "enabled",
-          "on_scan_complete",
-          "on_clean_complete",
-          "on_duplicate_found"
-        ],
-        "title": "NotifyConfigData",
-        "type": "object"
-      },
-      "NotifyConfigUpdateData": {
-        "additionalProperties": false,
-        "description": "``PUT /notify/config`` 的 ``data`` 子结构 (额外带 message)。",
-        "properties": {
-          "enabled": {
-            "title": "Enabled",
-            "type": "boolean"
-          },
-          "message": {
-            "title": "Message",
-            "type": "string"
-          },
-          "on_clean_complete": {
-            "title": "On Clean Complete",
-            "type": "boolean"
-          },
-          "on_duplicate_found": {
-            "title": "On Duplicate Found",
-            "type": "boolean"
-          },
-          "on_scan_complete": {
-            "title": "On Scan Complete",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "enabled",
-          "on_scan_complete",
-          "on_clean_complete",
-          "on_duplicate_found",
-          "message"
-        ],
-        "title": "NotifyConfigUpdateData",
-        "type": "object"
-      },
       "OperationDetailData": {
         "additionalProperties": false,
         "description": "``GET /operations/{op_id}`` 的 ``data`` 子结构。",
@@ -3750,52 +3269,9 @@
         "title": "OperationUndoData",
         "type": "object"
       },
-      "PendingBatchActionData": {
-        "additionalProperties": false,
-        "description": "``POST /pending/batch/{approve|reject}`` 的 ``data`` 子结构。",
+      "RapidTargetInput": {
         "properties": {
-          "failed_count": {
-            "title": "Failed Count",
-            "type": "integer"
-          },
-          "failed_ids": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Failed Ids",
-            "type": "array"
-          },
-          "success_count": {
-            "title": "Success Count",
-            "type": "integer"
-          },
-          "total": {
-            "title": "Total",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "total",
-          "success_count",
-          "failed_count",
-          "failed_ids"
-        ],
-        "title": "PendingBatchActionData",
-        "type": "object"
-      },
-      "PendingItemActionData": {
-        "additionalProperties": false,
-        "description": "``POST /pending/{item_id}/{approve|reject}`` 的 ``data`` 子结构。",
-        "properties": {
-          "item_id": {
-            "title": "Item Id",
-            "type": "string"
-          },
-          "message": {
-            "title": "Message",
-            "type": "string"
-          },
-          "resolved_action": {
+          "label": {
             "anyOf": [
               {
                 "type": "string"
@@ -3804,115 +3280,27 @@
                 "type": "null"
               }
             ],
-            "title": "Resolved Action"
+            "title": "Label"
           },
-          "resolved_at": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+          "target_cid": {
+            "minLength": 1,
+            "title": "Target Cid",
+            "type": "string"
+          },
+          "target_type": {
+            "enum": [
+              "115_normal",
+              "115_open"
             ],
-            "title": "Resolved At"
-          },
-          "status": {
-            "title": "Status",
+            "title": "Target Type",
             "type": "string"
           }
         },
         "required": [
-          "item_id",
-          "status",
-          "message"
+          "target_type",
+          "target_cid"
         ],
-        "title": "PendingItemActionData",
-        "type": "object"
-      },
-      "PendingListData": {
-        "additionalProperties": false,
-        "description": "``GET /pending`` 的 ``data`` 子结构。",
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/PendingListItem"
-            },
-            "title": "Items",
-            "type": "array"
-          },
-          "page": {
-            "title": "Page",
-            "type": "integer"
-          },
-          "page_size": {
-            "title": "Page Size",
-            "type": "integer"
-          },
-          "total_count": {
-            "title": "Total Count",
-            "type": "integer"
-          },
-          "total_pages": {
-            "title": "Total Pages",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "items",
-          "total_count",
-          "page",
-          "page_size",
-          "total_pages"
-        ],
-        "title": "PendingListData",
-        "type": "object"
-      },
-      "PendingListItem": {
-        "additionalProperties": false,
-        "description": "``GET /pending`` ``items[]`` 元素 (handler 显式返 7 字段)。\n\n注: handler 丢弃了 ``PendingItem.to_dict()`` 里的 ``resolved_at`` 与\n``resolved_action`` (返回体只提供 7 字段而不是完整 9 字段)。",
-        "properties": {
-          "created_at": {
-            "title": "Created At",
-            "type": "string"
-          },
-          "existing_files": {
-            "items": {
-              "$ref": "#/components/schemas/MediaFileItem"
-            },
-            "title": "Existing Files",
-            "type": "array"
-          },
-          "item_id": {
-            "title": "Item Id",
-            "type": "string"
-          },
-          "match_type": {
-            "title": "Match Type",
-            "type": "string"
-          },
-          "new_file": {
-            "$ref": "#/components/schemas/MediaFileItem"
-          },
-          "similarity_score": {
-            "title": "Similarity Score",
-            "type": "number"
-          },
-          "status": {
-            "title": "Status",
-            "type": "string"
-          }
-        },
-        "required": [
-          "item_id",
-          "new_file",
-          "existing_files",
-          "match_type",
-          "similarity_score",
-          "status",
-          "created_at"
-        ],
-        "title": "PendingListItem",
+        "title": "RapidTargetInput",
         "type": "object"
       },
       "RapidTaskCreateRequest": {
@@ -3930,8 +3318,8 @@
           "concurrency": {
             "anyOf": [
               {
-                "maximum": 8.0,
-                "minimum": 1.0,
+                "maximum": 8,
+                "minimum": 1,
                 "type": "integer"
               },
               {
@@ -3954,7 +3342,7 @@
           "hybrid_max_bytes": {
             "anyOf": [
               {
-                "minimum": 0.0,
+                "minimum": 0,
                 "type": "integer"
               },
               {
@@ -4035,10 +3423,24 @@
             "title": "Target Type",
             "type": "string"
           },
+          "targets": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/RapidTargetInput"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Targets"
+          },
           "upload_fallback_max_bytes": {
             "anyOf": [
               {
-                "minimum": 0.0,
+                "minimum": 0,
                 "type": "integer"
               },
               {
@@ -4785,176 +4187,6 @@
         "title": "ScanSummaryItem",
         "type": "object"
       },
-      "ScheduleConfigData": {
-        "additionalProperties": false,
-        "description": "``GET /schedule/config`` 的 ``data`` 子结构。",
-        "properties": {
-          "clean_cron": {
-            "title": "Clean Cron",
-            "type": "string"
-          },
-          "clean_enabled": {
-            "title": "Clean Enabled",
-            "type": "boolean"
-          },
-          "enabled": {
-            "title": "Enabled",
-            "type": "boolean"
-          },
-          "scan_cron": {
-            "title": "Scan Cron",
-            "type": "string"
-          },
-          "use_incremental": {
-            "title": "Use Incremental",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "enabled",
-          "scan_cron",
-          "clean_enabled",
-          "clean_cron",
-          "use_incremental"
-        ],
-        "title": "ScheduleConfigData",
-        "type": "object"
-      },
-      "ScheduleConfigUpdateData": {
-        "additionalProperties": false,
-        "description": "``PUT /schedule/config`` 的 ``data`` 子结构 (额外带 message)。",
-        "properties": {
-          "clean_cron": {
-            "title": "Clean Cron",
-            "type": "string"
-          },
-          "clean_enabled": {
-            "title": "Clean Enabled",
-            "type": "boolean"
-          },
-          "enabled": {
-            "title": "Enabled",
-            "type": "boolean"
-          },
-          "message": {
-            "title": "Message",
-            "type": "string"
-          },
-          "scan_cron": {
-            "title": "Scan Cron",
-            "type": "string"
-          },
-          "use_incremental": {
-            "title": "Use Incremental",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "enabled",
-          "scan_cron",
-          "clean_enabled",
-          "clean_cron",
-          "use_incremental",
-          "message"
-        ],
-        "title": "ScheduleConfigUpdateData",
-        "type": "object"
-      },
-      "ScheduleStatusData": {
-        "additionalProperties": false,
-        "description": "``GET /schedule/status`` 的 ``data`` 子结构。\n\n时间字段持久化时是 ISO str, 未运行时是 ``None``。\n``current_task_id`` 同样 nullable。",
-        "properties": {
-          "current_task_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Current Task Id"
-          },
-          "last_clean_time": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Last Clean Time"
-          },
-          "last_scan_time": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Last Scan Time"
-          },
-          "next_clean_time": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Next Clean Time"
-          },
-          "next_scan_time": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Next Scan Time"
-          },
-          "running": {
-            "title": "Running",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "running"
-        ],
-        "title": "ScheduleStatusData",
-        "type": "object"
-      },
-      "ScheduleTriggerData": {
-        "additionalProperties": false,
-        "description": "``POST /schedule/trigger`` 的 ``data`` 子结构。",
-        "properties": {
-          "message": {
-            "title": "Message",
-            "type": "string"
-          },
-          "task_id": {
-            "title": "Task Id",
-            "type": "string"
-          },
-          "task_type": {
-            "title": "Task Type",
-            "type": "string"
-          }
-        },
-        "required": [
-          "task_type",
-          "task_id",
-          "message"
-        ],
-        "title": "ScheduleTriggerData",
-        "type": "object"
-      },
       "ScoreBreakdownItem": {
         "additionalProperties": false,
         "description": "``MediaFile.score_breakdown`` 子结构 (12 字段, ``ScoreBreakdown.to_dict()``)。",
@@ -5414,14 +4646,14 @@
     }
   },
   "info": {
-    "title": "SubNotifyHub Admin",
-    "version": "dev"
+    "title": "SubNotifyHub",
+    "version": "2.0.0"
   },
   "openapi": "3.1.0",
   "paths": {
     "/": {
       "get": {
-        "operationId": "admin_page__get",
+        "operationId": "_h__get",
         "responses": {
           "200": {
             "content": {
@@ -5432,12 +4664,12 @@
             "description": "Successful Response"
           }
         },
-        "summary": "Admin Page"
+        "summary": " H"
       }
     },
     "/admin": {
       "get": {
-        "operationId": "admin_page_admin_get",
+        "operationId": "_h_admin_get",
         "responses": {
           "200": {
             "content": {
@@ -5448,7 +4680,7 @@
             "description": "Successful Response"
           }
         },
-        "summary": "Admin Page"
+        "summary": " H"
       }
     },
     "/admin/api/config/cloud115/downpath": {
@@ -5543,6 +4775,47 @@
         "summary": "Admin Cloud115 Qrcode Start"
       }
     },
+    "/admin/api/config/cloud115/sync-from-mediahelp": {
+      "post": {
+        "operationId": "admin_cloud115_sync_from_mediahelp_admin_api_config_cloud115_sync_from_mediahelp_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Admin Cloud115 Sync From Mediahelp Admin Api Config Cloud115 Sync From Mediahelp Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Admin Cloud115 Sync From Mediahelp"
+      }
+    },
+    "/admin/api/config/export": {
+      "post": {
+        "description": "导出配置。\n\nbody: {\"include_secrets\": bool, \"passphrase\"?: str}\n- include_secrets=true 时返回明文密钥（高危，前端需二次确认）。\n- 提供 passphrase 时用 AES-256-GCM 口令加密整个信封后返回（encrypted=true）。",
+        "operationId": "export_admin_config_admin_api_config_export_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Export Admin Config Admin Api Config Export Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Export Admin Config"
+      }
+    },
     "/admin/api/config/get": {
       "get": {
         "description": "Return all configuration data in a unified response.",
@@ -5562,6 +4835,27 @@
           }
         },
         "summary": "Admin Config All"
+      }
+    },
+    "/admin/api/config/import": {
+      "post": {
+        "description": "导入配置并落库热重载。\n\nbody: {\"file\": <信封或加密信封>, \"passphrase\"?: str}\n- file 为 AES-256-GCM 加密信封时，用 passphrase 解密后再导入。\n- file 为明文信封时直接导入（需 meta.kind=config-export）。",
+        "operationId": "import_admin_config_admin_api_config_import_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Import Admin Config Admin Api Config Import Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Import Admin Config"
       }
     },
     "/admin/api/config/save": {
@@ -5643,6 +4937,24 @@
           }
         },
         "summary": "Config Test Mediahelp"
+      },
+      "post": {
+        "operationId": "config_test_mediahelp_with_payload_admin_api_config_test_mediahelp_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Config Test Mediahelp With Payload Admin Api Config Test Mediahelp Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Config Test Mediahelp With Payload"
       }
     },
     "/admin/api/config/test/notifier": {
@@ -5748,6 +5060,30 @@
           }
         },
         "summary": "Dashboard Chart",
+        "tags": [
+          "dashboard"
+        ]
+      }
+    },
+    "/admin/api/dashboard/home": {
+      "get": {
+        "description": "SPA 首页 hero 面板数据（今日精选/即将更新/正在追剧/推送记录/海报墙）。\n\n复用 services.pages.view_models.build_dashboard_context()，仅取 home 相关字段，\n保持与旧版 SSR 模板一致的数据契约。",
+        "operationId": "dashboard_home_admin_api_dashboard_home_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Dashboard Home Admin Api Dashboard Home Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Dashboard Home",
         "tags": [
           "dashboard"
         ]
@@ -6199,29 +5535,6 @@
         ]
       }
     },
-    "/admin/api/dedup/files/whitelist/batch": {
-      "post": {
-        "description": "Batch add multiple files to whitelist.\n\nBody: ``{\"file_ids\": [\"...\"], \"task_id\": \"...\" (optional)}``",
-        "operationId": "add_files_to_whitelist_batch_admin_api_dedup_files_whitelist_batch_post",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DedupSuccessEnvelope_FilesWhitelistBatchData_"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Add Files To Whitelist Batch",
-        "tags": [
-          "dedup",
-          "files"
-        ]
-      }
-    },
     "/admin/api/dedup/files/{file_id}": {
       "get": {
         "description": "Get file detail with score breakdown.\n\nRequirements: 23.4",
@@ -6508,6 +5821,29 @@
           }
         },
         "summary": "Add File To Whitelist By Id",
+        "tags": [
+          "dedup",
+          "files"
+        ]
+      }
+    },
+    "/admin/api/dedup/files/whitelist/batch": {
+      "post": {
+        "description": "Batch add multiple files to whitelist.\n\nBody: ``{\"file_ids\": [\"...\"], \"task_id\": \"...\" (optional)}``",
+        "operationId": "add_files_to_whitelist_batch_admin_api_dedup_files_whitelist_batch_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DedupSuccessEnvelope_FilesWhitelistBatchData_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Add Files To Whitelist Batch",
         "tags": [
           "dedup",
           "files"
@@ -6827,78 +6163,6 @@
         ]
       }
     },
-    "/admin/api/dedup/monitor/logs/batch": {
-      "post": {
-        "description": "Batch process monitor logs.\n\nRequirements: 24.6",
-        "operationId": "batch_process_monitor_logs_admin_api_dedup_monitor_logs_batch_post",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DedupSuccessEnvelope_MonitorLogBatchData_"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Batch Process Monitor Logs",
-        "tags": [
-          "dedup",
-          "monitor"
-        ]
-      }
-    },
-    "/admin/api/dedup/monitor/logs/pending": {
-      "get": {
-        "description": "Get pending monitor logs.\n\nRequirements: 24.5",
-        "operationId": "get_pending_monitor_logs_admin_api_dedup_monitor_logs_pending_get",
-        "parameters": [
-          {
-            "description": "返回数量限制",
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "default": 50,
-              "description": "返回数量限制",
-              "maximum": 200,
-              "minimum": 1,
-              "title": "Limit",
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DedupSuccessEnvelope_MonitorLogsPendingData_"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Get Pending Monitor Logs",
-        "tags": [
-          "dedup",
-          "monitor"
-        ]
-      }
-    },
     "/admin/api/dedup/monitor/logs/{log_id}": {
       "get": {
         "description": "Get single monitor log detail.\n\nRequirements: 24.5",
@@ -7119,47 +6383,75 @@
         ]
       }
     },
-    "/admin/api/dedup/notify/config": {
-      "get": {
-        "description": "Get notification configuration.",
-        "operationId": "get_notify_config_admin_api_dedup_notify_config_get",
+    "/admin/api/dedup/monitor/logs/batch": {
+      "post": {
+        "description": "Batch process monitor logs.\n\nRequirements: 24.6",
+        "operationId": "batch_process_monitor_logs_admin_api_dedup_monitor_logs_batch_post",
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DedupSuccessEnvelope_NotifyConfigData_"
+                  "$ref": "#/components/schemas/DedupSuccessEnvelope_MonitorLogBatchData_"
                 }
               }
             },
             "description": "Successful Response"
           }
         },
-        "summary": "Get Notify Config",
+        "summary": "Batch Process Monitor Logs",
         "tags": [
           "dedup",
-          "notify"
+          "monitor"
         ]
-      },
-      "put": {
-        "description": "Update notification configuration.",
-        "operationId": "update_notify_config_admin_api_dedup_notify_config_put",
+      }
+    },
+    "/admin/api/dedup/monitor/logs/pending": {
+      "get": {
+        "description": "Get pending monitor logs.\n\nRequirements: 24.5",
+        "operationId": "get_pending_monitor_logs_admin_api_dedup_monitor_logs_pending_get",
+        "parameters": [
+          {
+            "description": "返回数量限制",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "返回数量限制",
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DedupSuccessEnvelope_NotifyConfigUpdateData_"
+                  "$ref": "#/components/schemas/DedupSuccessEnvelope_MonitorLogsPendingData_"
                 }
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
-        "summary": "Update Notify Config",
+        "summary": "Get Pending Monitor Logs",
         "tags": [
           "dedup",
-          "notify"
+          "monitor"
         ]
       }
     },
@@ -7331,66 +6623,25 @@
         ]
       }
     },
-    "/admin/api/dedup/pending": {
+    "/admin/api/dedup/poster": {
       "get": {
-        "description": "Get pending queue items.",
-        "operationId": "get_pending_queue_admin_api_dedup_pending_get",
+        "description": "Serve a local poster resolved from a ``.strm`` directory.",
+        "operationId": "get_dedup_poster_admin_api_dedup_poster_get",
         "parameters": [
           {
-            "description": "Page number",
+            "description": "Local poster path resolved from a .strm file",
             "in": "query",
-            "name": "page",
-            "required": false,
+            "name": "path",
+            "required": true,
             "schema": {
-              "default": 1,
-              "description": "Page number",
-              "minimum": 1,
-              "title": "Page",
-              "type": "integer"
-            }
-          },
-          {
-            "description": "Items per page",
-            "in": "query",
-            "name": "page_size",
-            "required": false,
-            "schema": {
-              "default": 20,
-              "description": "Items per page",
-              "maximum": 100,
-              "minimum": 1,
-              "title": "Page Size",
-              "type": "integer"
-            }
-          },
-          {
-            "description": "Filter by status",
-            "in": "query",
-            "name": "status",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Filter by status",
-              "title": "Status"
+              "description": "Local poster path resolved from a .strm file",
+              "title": "Path",
+              "type": "string"
             }
           }
         ],
         "responses": {
           "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DedupSuccessEnvelope_PendingListData_"
-                }
-              }
-            },
             "description": "Successful Response"
           },
           "422": {
@@ -7404,70 +6655,24 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Get Pending Queue",
+        "summary": "Get Dedup Poster",
         "tags": [
           "dedup",
-          "pending"
+          "groups"
         ]
       }
     },
-    "/admin/api/dedup/pending/batch/approve": {
-      "post": {
-        "description": "Batch approve pending items.",
-        "operationId": "batch_approve_pending_admin_api_dedup_pending_batch_approve_post",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DedupSuccessEnvelope_PendingBatchActionData_"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Batch Approve Pending",
-        "tags": [
-          "dedup",
-          "pending"
-        ]
-      }
-    },
-    "/admin/api/dedup/pending/batch/reject": {
-      "post": {
-        "description": "Batch reject pending items.",
-        "operationId": "batch_reject_pending_admin_api_dedup_pending_batch_reject_post",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DedupSuccessEnvelope_PendingBatchActionData_"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Batch Reject Pending",
-        "tags": [
-          "dedup",
-          "pending"
-        ]
-      }
-    },
-    "/admin/api/dedup/pending/{item_id}/approve": {
-      "post": {
-        "description": "Approve a pending item.",
-        "operationId": "approve_pending_item_admin_api_dedup_pending__item_id__approve_post",
+    "/admin/api/dedup/scan/{task_id}": {
+      "get": {
+        "description": "Get scan task status.",
+        "operationId": "get_scan_status_admin_api_dedup_scan__task_id__get",
         "parameters": [
           {
             "in": "path",
-            "name": "item_id",
+            "name": "task_id",
             "required": true,
             "schema": {
-              "title": "Item Id",
+              "title": "Task Id",
               "type": "string"
             }
           }
@@ -7477,7 +6682,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DedupSuccessEnvelope_PendingItemActionData_"
+                  "$ref": "#/components/schemas/DedupSuccessEnvelope_ScanStatusData_"
                 }
               }
             },
@@ -7494,24 +6699,24 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Approve Pending Item",
+        "summary": "Get Scan Status",
         "tags": [
           "dedup",
-          "pending"
+          "scan"
         ]
       }
     },
-    "/admin/api/dedup/pending/{item_id}/reject": {
+    "/admin/api/dedup/scan/{task_id}/cancel": {
       "post": {
-        "description": "Reject a pending item.",
-        "operationId": "reject_pending_item_admin_api_dedup_pending__item_id__reject_post",
+        "description": "Cancel a running scan task.",
+        "operationId": "cancel_scan_admin_api_dedup_scan__task_id__cancel_post",
         "parameters": [
           {
             "in": "path",
-            "name": "item_id",
+            "name": "task_id",
             "required": true,
             "schema": {
-              "title": "Item Id",
+              "title": "Task Id",
               "type": "string"
             }
           }
@@ -7521,7 +6726,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DedupSuccessEnvelope_PendingItemActionData_"
+                  "$ref": "#/components/schemas/DedupSuccessEnvelope_ScanCancelData_"
                 }
               }
             },
@@ -7538,10 +6743,142 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Reject Pending Item",
+        "summary": "Cancel Scan",
         "tags": [
           "dedup",
-          "pending"
+          "scan"
+        ]
+      }
+    },
+    "/admin/api/dedup/scan/{task_id}/pause": {
+      "post": {
+        "description": "Pause a running scan task.",
+        "operationId": "pause_scan_admin_api_dedup_scan__task_id__pause_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DedupSuccessEnvelope_ScanPauseData_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Pause Scan",
+        "tags": [
+          "dedup",
+          "scan"
+        ]
+      }
+    },
+    "/admin/api/dedup/scan/{task_id}/resume": {
+      "post": {
+        "description": "Resume a paused scan task.",
+        "operationId": "resume_scan_admin_api_dedup_scan__task_id__resume_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DedupSuccessEnvelope_ScanResumeData_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resume Scan",
+        "tags": [
+          "dedup",
+          "scan"
+        ]
+      }
+    },
+    "/admin/api/dedup/scan/{task_id}/sse": {
+      "get": {
+        "description": "SSE endpoint for real-time scan progress updates.",
+        "operationId": "scan_progress_sse_admin_api_dedup_scan__task_id__sse_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Scan Progress Sse Admin Api Dedup Scan  Task Id  Sse Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Scan Progress Sse",
+        "tags": [
+          "dedup",
+          "scan"
         ]
       }
     },
@@ -7777,316 +7114,6 @@
         ]
       }
     },
-    "/admin/api/dedup/scan/{task_id}": {
-      "get": {
-        "description": "Get scan task status.",
-        "operationId": "get_scan_status_admin_api_dedup_scan__task_id__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "task_id",
-            "required": true,
-            "schema": {
-              "title": "Task Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DedupSuccessEnvelope_ScanStatusData_"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Get Scan Status",
-        "tags": [
-          "dedup",
-          "scan"
-        ]
-      }
-    },
-    "/admin/api/dedup/scan/{task_id}/cancel": {
-      "post": {
-        "description": "Cancel a running scan task.",
-        "operationId": "cancel_scan_admin_api_dedup_scan__task_id__cancel_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "task_id",
-            "required": true,
-            "schema": {
-              "title": "Task Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DedupSuccessEnvelope_ScanCancelData_"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Cancel Scan",
-        "tags": [
-          "dedup",
-          "scan"
-        ]
-      }
-    },
-    "/admin/api/dedup/scan/{task_id}/pause": {
-      "post": {
-        "description": "Pause a running scan task.",
-        "operationId": "pause_scan_admin_api_dedup_scan__task_id__pause_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "task_id",
-            "required": true,
-            "schema": {
-              "title": "Task Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DedupSuccessEnvelope_ScanPauseData_"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Pause Scan",
-        "tags": [
-          "dedup",
-          "scan"
-        ]
-      }
-    },
-    "/admin/api/dedup/scan/{task_id}/resume": {
-      "post": {
-        "description": "Resume a paused scan task.",
-        "operationId": "resume_scan_admin_api_dedup_scan__task_id__resume_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "task_id",
-            "required": true,
-            "schema": {
-              "title": "Task Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DedupSuccessEnvelope_ScanResumeData_"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Resume Scan",
-        "tags": [
-          "dedup",
-          "scan"
-        ]
-      }
-    },
-    "/admin/api/dedup/scan/{task_id}/sse": {
-      "get": {
-        "description": "SSE endpoint for real-time scan progress updates.",
-        "operationId": "scan_progress_sse_admin_api_dedup_scan__task_id__sse_get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "task_id",
-            "required": true,
-            "schema": {
-              "title": "Task Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "title": "Response Scan Progress Sse Admin Api Dedup Scan  Task Id  Sse Get"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Scan Progress Sse",
-        "tags": [
-          "dedup",
-          "scan"
-        ]
-      }
-    },
-    "/admin/api/dedup/schedule/config": {
-      "get": {
-        "description": "Get schedule configuration.",
-        "operationId": "get_schedule_config_admin_api_dedup_schedule_config_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DedupSuccessEnvelope_ScheduleConfigData_"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Get Schedule Config",
-        "tags": [
-          "dedup",
-          "schedule"
-        ]
-      },
-      "put": {
-        "description": "Update schedule configuration.",
-        "operationId": "update_schedule_config_admin_api_dedup_schedule_config_put",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DedupSuccessEnvelope_ScheduleConfigUpdateData_"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Update Schedule Config",
-        "tags": [
-          "dedup",
-          "schedule"
-        ]
-      }
-    },
-    "/admin/api/dedup/schedule/status": {
-      "get": {
-        "description": "Get schedule status.",
-        "operationId": "get_schedule_status_admin_api_dedup_schedule_status_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DedupSuccessEnvelope_ScheduleStatusData_"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Get Schedule Status",
-        "tags": [
-          "dedup",
-          "schedule"
-        ]
-      }
-    },
-    "/admin/api/dedup/schedule/trigger": {
-      "post": {
-        "description": "Manually trigger a scheduled task.\n\nThe current scheduler supports trigger_now() which triggers a scan(+optional clean).\nWe accept task_type for UI compatibility.",
-        "operationId": "trigger_scheduled_task_admin_api_dedup_schedule_trigger_post",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DedupSuccessEnvelope_ScheduleTriggerData_"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Trigger Scheduled Task",
-        "tags": [
-          "dedup",
-          "schedule"
-        ]
-      }
-    },
     "/admin/api/dedup/select/preview": {
       "post": {
         "operationId": "batch_select_preview_admin_api_dedup_select_preview_post",
@@ -8143,6 +7170,7 @@
             "schema": {
               "default": 0,
               "description": "Parent folder cid (0 for root)",
+              "minimum": 0,
               "title": "Cid",
               "type": "integer"
             }
@@ -8271,29 +7299,6 @@
         ]
       }
     },
-    "/admin/api/dedup/templates/active": {
-      "put": {
-        "description": "Set active template.",
-        "operationId": "set_active_template_admin_api_dedup_templates_active_put",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DedupSuccessEnvelope_TemplateActivatedData_"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Set Active Template",
-        "tags": [
-          "dedup",
-          "templates"
-        ]
-      }
-    },
     "/admin/api/dedup/templates/{name}": {
       "delete": {
         "description": "Delete a custom template.",
@@ -8380,6 +7385,29 @@
         ]
       }
     },
+    "/admin/api/dedup/templates/active": {
+      "put": {
+        "description": "Set active template.",
+        "operationId": "set_active_template_admin_api_dedup_templates_active_put",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DedupSuccessEnvelope_TemplateActivatedData_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Set Active Template",
+        "tags": [
+          "dedup",
+          "templates"
+        ]
+      }
+    },
     "/admin/api/dedup/whitelist": {
       "get": {
         "description": "Get whitelist items.",
@@ -8442,6 +7470,50 @@
         ]
       }
     },
+    "/admin/api/dedup/whitelist/{item_id}": {
+      "delete": {
+        "description": "Remove an item from whitelist.",
+        "operationId": "remove_from_whitelist_admin_api_dedup_whitelist__item_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DedupSuccessEnvelope_WhitelistRemovedData_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove From Whitelist",
+        "tags": [
+          "dedup",
+          "whitelist"
+        ]
+      }
+    },
     "/admin/api/dedup/whitelist/directory": {
       "post": {
         "description": "Add a directory to whitelist.",
@@ -8482,50 +7554,6 @@
           }
         },
         "summary": "Add File To Whitelist",
-        "tags": [
-          "dedup",
-          "whitelist"
-        ]
-      }
-    },
-    "/admin/api/dedup/whitelist/{item_id}": {
-      "delete": {
-        "description": "Remove an item from whitelist.",
-        "operationId": "remove_from_whitelist_admin_api_dedup_whitelist__item_id__delete",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "item_id",
-            "required": true,
-            "schema": {
-              "title": "Item Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DedupSuccessEnvelope_WhitelistRemovedData_"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Remove From Whitelist",
         "tags": [
           "dedup",
           "whitelist"
@@ -8723,7 +7751,6 @@
     },
     "/admin/bot": {
       "get": {
-        "description": "Legacy Bot page (migrated).",
         "operationId": "admin_bot_page_admin_bot_get",
         "responses": {
           "200": {
@@ -8757,8 +7784,7 @@
     },
     "/admin/config": {
       "get": {
-        "description": "统一配置页面 - 合并 Settings/TG Bot/Forward 配置",
-        "operationId": "admin_config_page_admin_config_get",
+        "operationId": "_h_admin_config_get",
         "responses": {
           "200": {
             "content": {
@@ -8769,12 +7795,12 @@
             "description": "Successful Response"
           }
         },
-        "summary": "Admin Config Page"
+        "summary": " H"
       }
     },
     "/admin/crawler": {
       "get": {
-        "description": "NSFW 管理页面。",
+        "description": "海报墙入口 — Vue Router 接管渲染 WallPage / TasksPage.",
         "operationId": "admin_crawler_page_admin_crawler_get",
         "responses": {
           "200": {
@@ -8933,77 +7959,6 @@
         ]
       }
     },
-    "/admin/crawler/api/posters/deliver": {
-      "post": {
-        "description": "投递海报：UI 端只传 id（query），BFF 注入默认 deliver_to / save_path。",
-        "operationId": "deliver_poster_admin_crawler_api_posters_deliver_post",
-        "parameters": [
-          {
-            "description": "article tid",
-            "in": "query",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "description": "article tid",
-              "title": "Id",
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Deliver Poster Admin Crawler Api Posters Deliver Post",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Deliver Poster",
-        "tags": [
-          "crawler"
-        ]
-      }
-    },
-    "/admin/crawler/api/posters/refresh": {
-      "post": {
-        "description": "与 ``GET /posters`` 同语义，纯重新拉取最新一页。",
-        "operationId": "refresh_posters_admin_crawler_api_posters_refresh_post",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Refresh Posters Admin Crawler Api Posters Refresh Post",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Refresh Posters",
-        "tags": [
-          "crawler"
-        ]
-      }
-    },
     "/admin/crawler/api/posters/{item_id}": {
       "get": {
         "operationId": "poster_detail_admin_crawler_api_posters__item_id__get",
@@ -9088,6 +8043,77 @@
         ]
       }
     },
+    "/admin/crawler/api/posters/deliver": {
+      "post": {
+        "description": "投递海报：UI 端只传 id（query），BFF 注入默认 deliver_to / save_path。",
+        "operationId": "deliver_poster_admin_crawler_api_posters_deliver_post",
+        "parameters": [
+          {
+            "description": "article tid",
+            "in": "query",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "article tid",
+              "title": "Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Deliver Poster Admin Crawler Api Posters Deliver Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Deliver Poster",
+        "tags": [
+          "crawler"
+        ]
+      }
+    },
+    "/admin/crawler/api/posters/refresh": {
+      "post": {
+        "description": "与 ``GET /posters`` 同语义，纯重新拉取最新一页。",
+        "operationId": "refresh_posters_admin_crawler_api_posters_refresh_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Refresh Posters Admin Crawler Api Posters Refresh Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Refresh Posters",
+        "tags": [
+          "crawler"
+        ]
+      }
+    },
     "/admin/crawler/api/settings": {
       "get": {
         "operationId": "settings_get_admin_crawler_api_settings_get",
@@ -9148,50 +8174,6 @@
           }
         },
         "summary": "Settings Update",
-        "tags": [
-          "crawler"
-        ]
-      }
-    },
-    "/admin/crawler/api/settings/test-115": {
-      "post": {
-        "operationId": "settings_test_115_admin_crawler_api_settings_test_115_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "additionalProperties": true,
-                "title": "Body",
-                "type": "object"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Settings Test 115 Admin Crawler Api Settings Test 115 Post",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Settings Test 115",
         "tags": [
           "crawler"
         ]
@@ -9539,9 +8521,31 @@
         ]
       }
     },
+    "/admin/crawler/tasks": {
+      "get": {
+        "description": "任务页入口 — Vue Router 接管渲染 TasksPage.",
+        "operationId": "admin_crawler_tasks_page_admin_crawler_tasks_get",
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Admin Crawler Tasks Page",
+        "tags": [
+          "crawler"
+        ]
+      }
+    },
     "/admin/dashboard-home": {
       "get": {
-        "operationId": "admin_dashboard_home_page_admin_dashboard_home_get",
+        "operationId": "_h_admin_dashboard_home_get",
         "responses": {
           "200": {
             "content": {
@@ -9552,12 +8556,13 @@
             "description": "Successful Response"
           }
         },
-        "summary": "Admin Dashboard Home Page"
+        "summary": " H"
       }
     },
     "/admin/dedup": {
       "get": {
-        "operationId": "admin_dedup_page_admin_dedup_get",
+        "description": "Dedup 入口 — Vue Router 接管，渲染 DuplicatesPage / MonitorPage.",
+        "operationId": "_admin_dedup_spa_page_admin_dedup_get",
         "responses": {
           "200": {
             "content": {
@@ -9568,7 +8573,27 @@
             "description": "Successful Response"
           }
         },
-        "summary": "Admin Dedup Page",
+        "summary": " Admin Dedup Spa Page",
+        "tags": [
+          "dedup"
+        ]
+      }
+    },
+    "/admin/dedup/monitor": {
+      "get": {
+        "description": "Dedup 入口 — Vue Router 接管，渲染 DuplicatesPage / MonitorPage.",
+        "operationId": "_admin_dedup_spa_page_admin_dedup_monitor_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": " Admin Dedup Spa Page",
         "tags": [
           "dedup"
         ]
@@ -9651,7 +8676,6 @@
     },
     "/admin/forward": {
       "get": {
-        "description": "Legacy Forward page (migrated).",
         "operationId": "admin_forward_page_admin_forward_get",
         "responses": {
           "200": {
@@ -9668,8 +8692,46 @@
     },
     "/admin/hotlist": {
       "get": {
-        "description": "热榜管理页。?legacy=1 渲染上一版模板，便于回滚 (重构上线后保留 1 周)。",
+        "description": "订阅热榜入口 — Vue Router 接管渲染 MySubsPage / BuiltinsPage / DefaultsPage.",
         "operationId": "admin_hotlist_page_admin_hotlist_get",
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Admin Hotlist Page"
+      }
+    },
+    "/admin/hotlist/builtins": {
+      "get": {
+        "description": "订阅热榜入口 — Vue Router 接管渲染 MySubsPage / BuiltinsPage / DefaultsPage.",
+        "operationId": "admin_hotlist_page_admin_hotlist_builtins_get",
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Admin Hotlist Page"
+      }
+    },
+    "/admin/hotlist/defaults": {
+      "get": {
+        "description": "订阅热榜入口 — Vue Router 接管渲染 MySubsPage / BuiltinsPage / DefaultsPage.",
+        "operationId": "admin_hotlist_page_admin_hotlist_defaults_get",
         "responses": {
           "200": {
             "content": {
@@ -9687,8 +8749,7 @@
     },
     "/admin/login": {
       "get": {
-        "description": "Render admin login page.",
-        "operationId": "admin_login_page_admin_login_get",
+        "operationId": "_login_page_admin_login_get",
         "responses": {
           "200": {
             "content": {
@@ -9699,7 +8760,7 @@
             "description": "Successful Response"
           }
         },
-        "summary": "Admin Login Page"
+        "summary": " Login Page"
       },
       "post": {
         "operationId": "admin_login_admin_login_post",
@@ -9718,8 +8779,7 @@
     },
     "/admin/logout": {
       "get": {
-        "description": "Logout and redirect to login.",
-        "operationId": "admin_logout_page_admin_logout_get",
+        "operationId": "_logout_page_admin_logout_get",
         "responses": {
           "200": {
             "content": {
@@ -9730,13 +8790,12 @@
             "description": "Successful Response"
           }
         },
-        "summary": "Admin Logout Page"
+        "summary": " Logout Page"
       }
     },
     "/admin/password": {
       "get": {
-        "description": "Render change password page.",
-        "operationId": "admin_password_page_admin_password_get",
+        "operationId": "_h_admin_password_get",
         "responses": {
           "200": {
             "content": {
@@ -9747,7 +8806,23 @@
             "description": "Successful Response"
           }
         },
-        "summary": "Admin Password Page"
+        "summary": " H"
+      }
+    },
+    "/admin/rapid": {
+      "get": {
+        "operationId": "_h_admin_rapid_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": " H"
       }
     },
     "/admin/reset-password": {
@@ -9784,7 +8859,6 @@
     },
     "/admin/settings": {
       "get": {
-        "description": "Legacy Settings page (migrated).\n\nWe intentionally consolidate admin configuration into /admin/config.\nKeeping this route as a redirect avoids maintaining multiple drifting pages.",
         "operationId": "admin_settings_page_admin_settings_get",
         "responses": {
           "200": {
@@ -9949,7 +9023,6 @@
     },
     "/admin/tgbot": {
       "get": {
-        "description": "Legacy TG Bot page (migrated).",
         "operationId": "admin_tgbot_page_admin_tgbot_get",
         "responses": {
           "200": {
@@ -10272,29 +9345,6 @@
         ]
       }
     },
-    "/api/dedup/files/whitelist/batch": {
-      "post": {
-        "description": "Batch add multiple files to whitelist.\n\nBody: ``{\"file_ids\": [\"...\"], \"task_id\": \"...\" (optional)}``",
-        "operationId": "add_files_to_whitelist_batch_api_dedup_files_whitelist_batch_post",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DedupSuccessEnvelope_FilesWhitelistBatchData_"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Add Files To Whitelist Batch",
-        "tags": [
-          "dedup",
-          "files"
-        ]
-      }
-    },
     "/api/dedup/files/{file_id}": {
       "get": {
         "description": "Get file detail with score breakdown.\n\nRequirements: 23.4",
@@ -10581,6 +9631,29 @@
           }
         },
         "summary": "Add File To Whitelist By Id",
+        "tags": [
+          "dedup",
+          "files"
+        ]
+      }
+    },
+    "/api/dedup/files/whitelist/batch": {
+      "post": {
+        "description": "Batch add multiple files to whitelist.\n\nBody: ``{\"file_ids\": [\"...\"], \"task_id\": \"...\" (optional)}``",
+        "operationId": "add_files_to_whitelist_batch_api_dedup_files_whitelist_batch_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DedupSuccessEnvelope_FilesWhitelistBatchData_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Add Files To Whitelist Batch",
         "tags": [
           "dedup",
           "files"
@@ -10900,78 +9973,6 @@
         ]
       }
     },
-    "/api/dedup/monitor/logs/batch": {
-      "post": {
-        "description": "Batch process monitor logs.\n\nRequirements: 24.6",
-        "operationId": "batch_process_monitor_logs_api_dedup_monitor_logs_batch_post",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DedupSuccessEnvelope_MonitorLogBatchData_"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Batch Process Monitor Logs",
-        "tags": [
-          "dedup",
-          "monitor"
-        ]
-      }
-    },
-    "/api/dedup/monitor/logs/pending": {
-      "get": {
-        "description": "Get pending monitor logs.\n\nRequirements: 24.5",
-        "operationId": "get_pending_monitor_logs_api_dedup_monitor_logs_pending_get",
-        "parameters": [
-          {
-            "description": "返回数量限制",
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "default": 50,
-              "description": "返回数量限制",
-              "maximum": 200,
-              "minimum": 1,
-              "title": "Limit",
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DedupSuccessEnvelope_MonitorLogsPendingData_"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Get Pending Monitor Logs",
-        "tags": [
-          "dedup",
-          "monitor"
-        ]
-      }
-    },
     "/api/dedup/monitor/logs/{log_id}": {
       "get": {
         "description": "Get single monitor log detail.\n\nRequirements: 24.5",
@@ -11192,47 +10193,75 @@
         ]
       }
     },
-    "/api/dedup/notify/config": {
-      "get": {
-        "description": "Get notification configuration.",
-        "operationId": "get_notify_config_api_dedup_notify_config_get",
+    "/api/dedup/monitor/logs/batch": {
+      "post": {
+        "description": "Batch process monitor logs.\n\nRequirements: 24.6",
+        "operationId": "batch_process_monitor_logs_api_dedup_monitor_logs_batch_post",
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DedupSuccessEnvelope_NotifyConfigData_"
+                  "$ref": "#/components/schemas/DedupSuccessEnvelope_MonitorLogBatchData_"
                 }
               }
             },
             "description": "Successful Response"
           }
         },
-        "summary": "Get Notify Config",
+        "summary": "Batch Process Monitor Logs",
         "tags": [
           "dedup",
-          "notify"
+          "monitor"
         ]
-      },
-      "put": {
-        "description": "Update notification configuration.",
-        "operationId": "update_notify_config_api_dedup_notify_config_put",
+      }
+    },
+    "/api/dedup/monitor/logs/pending": {
+      "get": {
+        "description": "Get pending monitor logs.\n\nRequirements: 24.5",
+        "operationId": "get_pending_monitor_logs_api_dedup_monitor_logs_pending_get",
+        "parameters": [
+          {
+            "description": "返回数量限制",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "返回数量限制",
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DedupSuccessEnvelope_NotifyConfigUpdateData_"
+                  "$ref": "#/components/schemas/DedupSuccessEnvelope_MonitorLogsPendingData_"
                 }
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
-        "summary": "Update Notify Config",
+        "summary": "Get Pending Monitor Logs",
         "tags": [
           "dedup",
-          "notify"
+          "monitor"
         ]
       }
     },
@@ -11404,66 +10433,25 @@
         ]
       }
     },
-    "/api/dedup/pending": {
+    "/api/dedup/poster": {
       "get": {
-        "description": "Get pending queue items.",
-        "operationId": "get_pending_queue_api_dedup_pending_get",
+        "description": "Serve a local poster resolved from a ``.strm`` directory.",
+        "operationId": "get_dedup_poster_api_dedup_poster_get",
         "parameters": [
           {
-            "description": "Page number",
+            "description": "Local poster path resolved from a .strm file",
             "in": "query",
-            "name": "page",
-            "required": false,
+            "name": "path",
+            "required": true,
             "schema": {
-              "default": 1,
-              "description": "Page number",
-              "minimum": 1,
-              "title": "Page",
-              "type": "integer"
-            }
-          },
-          {
-            "description": "Items per page",
-            "in": "query",
-            "name": "page_size",
-            "required": false,
-            "schema": {
-              "default": 20,
-              "description": "Items per page",
-              "maximum": 100,
-              "minimum": 1,
-              "title": "Page Size",
-              "type": "integer"
-            }
-          },
-          {
-            "description": "Filter by status",
-            "in": "query",
-            "name": "status",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Filter by status",
-              "title": "Status"
+              "description": "Local poster path resolved from a .strm file",
+              "title": "Path",
+              "type": "string"
             }
           }
         ],
         "responses": {
           "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DedupSuccessEnvelope_PendingListData_"
-                }
-              }
-            },
             "description": "Successful Response"
           },
           "422": {
@@ -11477,70 +10465,24 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Get Pending Queue",
+        "summary": "Get Dedup Poster",
         "tags": [
           "dedup",
-          "pending"
+          "groups"
         ]
       }
     },
-    "/api/dedup/pending/batch/approve": {
-      "post": {
-        "description": "Batch approve pending items.",
-        "operationId": "batch_approve_pending_api_dedup_pending_batch_approve_post",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DedupSuccessEnvelope_PendingBatchActionData_"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Batch Approve Pending",
-        "tags": [
-          "dedup",
-          "pending"
-        ]
-      }
-    },
-    "/api/dedup/pending/batch/reject": {
-      "post": {
-        "description": "Batch reject pending items.",
-        "operationId": "batch_reject_pending_api_dedup_pending_batch_reject_post",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DedupSuccessEnvelope_PendingBatchActionData_"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Batch Reject Pending",
-        "tags": [
-          "dedup",
-          "pending"
-        ]
-      }
-    },
-    "/api/dedup/pending/{item_id}/approve": {
-      "post": {
-        "description": "Approve a pending item.",
-        "operationId": "approve_pending_item_api_dedup_pending__item_id__approve_post",
+    "/api/dedup/scan/{task_id}": {
+      "get": {
+        "description": "Get scan task status.",
+        "operationId": "get_scan_status_api_dedup_scan__task_id__get",
         "parameters": [
           {
             "in": "path",
-            "name": "item_id",
+            "name": "task_id",
             "required": true,
             "schema": {
-              "title": "Item Id",
+              "title": "Task Id",
               "type": "string"
             }
           }
@@ -11550,7 +10492,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DedupSuccessEnvelope_PendingItemActionData_"
+                  "$ref": "#/components/schemas/DedupSuccessEnvelope_ScanStatusData_"
                 }
               }
             },
@@ -11567,24 +10509,24 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Approve Pending Item",
+        "summary": "Get Scan Status",
         "tags": [
           "dedup",
-          "pending"
+          "scan"
         ]
       }
     },
-    "/api/dedup/pending/{item_id}/reject": {
+    "/api/dedup/scan/{task_id}/cancel": {
       "post": {
-        "description": "Reject a pending item.",
-        "operationId": "reject_pending_item_api_dedup_pending__item_id__reject_post",
+        "description": "Cancel a running scan task.",
+        "operationId": "cancel_scan_api_dedup_scan__task_id__cancel_post",
         "parameters": [
           {
             "in": "path",
-            "name": "item_id",
+            "name": "task_id",
             "required": true,
             "schema": {
-              "title": "Item Id",
+              "title": "Task Id",
               "type": "string"
             }
           }
@@ -11594,7 +10536,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DedupSuccessEnvelope_PendingItemActionData_"
+                  "$ref": "#/components/schemas/DedupSuccessEnvelope_ScanCancelData_"
                 }
               }
             },
@@ -11611,10 +10553,142 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Reject Pending Item",
+        "summary": "Cancel Scan",
         "tags": [
           "dedup",
-          "pending"
+          "scan"
+        ]
+      }
+    },
+    "/api/dedup/scan/{task_id}/pause": {
+      "post": {
+        "description": "Pause a running scan task.",
+        "operationId": "pause_scan_api_dedup_scan__task_id__pause_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DedupSuccessEnvelope_ScanPauseData_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Pause Scan",
+        "tags": [
+          "dedup",
+          "scan"
+        ]
+      }
+    },
+    "/api/dedup/scan/{task_id}/resume": {
+      "post": {
+        "description": "Resume a paused scan task.",
+        "operationId": "resume_scan_api_dedup_scan__task_id__resume_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DedupSuccessEnvelope_ScanResumeData_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resume Scan",
+        "tags": [
+          "dedup",
+          "scan"
+        ]
+      }
+    },
+    "/api/dedup/scan/{task_id}/sse": {
+      "get": {
+        "description": "SSE endpoint for real-time scan progress updates.",
+        "operationId": "scan_progress_sse_api_dedup_scan__task_id__sse_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Scan Progress Sse Api Dedup Scan  Task Id  Sse Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Scan Progress Sse",
+        "tags": [
+          "dedup",
+          "scan"
         ]
       }
     },
@@ -11850,316 +10924,6 @@
         ]
       }
     },
-    "/api/dedup/scan/{task_id}": {
-      "get": {
-        "description": "Get scan task status.",
-        "operationId": "get_scan_status_api_dedup_scan__task_id__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "task_id",
-            "required": true,
-            "schema": {
-              "title": "Task Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DedupSuccessEnvelope_ScanStatusData_"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Get Scan Status",
-        "tags": [
-          "dedup",
-          "scan"
-        ]
-      }
-    },
-    "/api/dedup/scan/{task_id}/cancel": {
-      "post": {
-        "description": "Cancel a running scan task.",
-        "operationId": "cancel_scan_api_dedup_scan__task_id__cancel_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "task_id",
-            "required": true,
-            "schema": {
-              "title": "Task Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DedupSuccessEnvelope_ScanCancelData_"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Cancel Scan",
-        "tags": [
-          "dedup",
-          "scan"
-        ]
-      }
-    },
-    "/api/dedup/scan/{task_id}/pause": {
-      "post": {
-        "description": "Pause a running scan task.",
-        "operationId": "pause_scan_api_dedup_scan__task_id__pause_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "task_id",
-            "required": true,
-            "schema": {
-              "title": "Task Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DedupSuccessEnvelope_ScanPauseData_"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Pause Scan",
-        "tags": [
-          "dedup",
-          "scan"
-        ]
-      }
-    },
-    "/api/dedup/scan/{task_id}/resume": {
-      "post": {
-        "description": "Resume a paused scan task.",
-        "operationId": "resume_scan_api_dedup_scan__task_id__resume_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "task_id",
-            "required": true,
-            "schema": {
-              "title": "Task Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DedupSuccessEnvelope_ScanResumeData_"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Resume Scan",
-        "tags": [
-          "dedup",
-          "scan"
-        ]
-      }
-    },
-    "/api/dedup/scan/{task_id}/sse": {
-      "get": {
-        "description": "SSE endpoint for real-time scan progress updates.",
-        "operationId": "scan_progress_sse_api_dedup_scan__task_id__sse_get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "task_id",
-            "required": true,
-            "schema": {
-              "title": "Task Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "title": "Response Scan Progress Sse Api Dedup Scan  Task Id  Sse Get"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Scan Progress Sse",
-        "tags": [
-          "dedup",
-          "scan"
-        ]
-      }
-    },
-    "/api/dedup/schedule/config": {
-      "get": {
-        "description": "Get schedule configuration.",
-        "operationId": "get_schedule_config_api_dedup_schedule_config_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DedupSuccessEnvelope_ScheduleConfigData_"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Get Schedule Config",
-        "tags": [
-          "dedup",
-          "schedule"
-        ]
-      },
-      "put": {
-        "description": "Update schedule configuration.",
-        "operationId": "update_schedule_config_api_dedup_schedule_config_put",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DedupSuccessEnvelope_ScheduleConfigUpdateData_"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Update Schedule Config",
-        "tags": [
-          "dedup",
-          "schedule"
-        ]
-      }
-    },
-    "/api/dedup/schedule/status": {
-      "get": {
-        "description": "Get schedule status.",
-        "operationId": "get_schedule_status_api_dedup_schedule_status_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DedupSuccessEnvelope_ScheduleStatusData_"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Get Schedule Status",
-        "tags": [
-          "dedup",
-          "schedule"
-        ]
-      }
-    },
-    "/api/dedup/schedule/trigger": {
-      "post": {
-        "description": "Manually trigger a scheduled task.\n\nThe current scheduler supports trigger_now() which triggers a scan(+optional clean).\nWe accept task_type for UI compatibility.",
-        "operationId": "trigger_scheduled_task_api_dedup_schedule_trigger_post",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DedupSuccessEnvelope_ScheduleTriggerData_"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Trigger Scheduled Task",
-        "tags": [
-          "dedup",
-          "schedule"
-        ]
-      }
-    },
     "/api/dedup/select/preview": {
       "post": {
         "operationId": "batch_select_preview_api_dedup_select_preview_post",
@@ -12216,6 +10980,7 @@
             "schema": {
               "default": 0,
               "description": "Parent folder cid (0 for root)",
+              "minimum": 0,
               "title": "Cid",
               "type": "integer"
             }
@@ -12344,29 +11109,6 @@
         ]
       }
     },
-    "/api/dedup/templates/active": {
-      "put": {
-        "description": "Set active template.",
-        "operationId": "set_active_template_api_dedup_templates_active_put",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DedupSuccessEnvelope_TemplateActivatedData_"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Set Active Template",
-        "tags": [
-          "dedup",
-          "templates"
-        ]
-      }
-    },
     "/api/dedup/templates/{name}": {
       "delete": {
         "description": "Delete a custom template.",
@@ -12453,6 +11195,29 @@
         ]
       }
     },
+    "/api/dedup/templates/active": {
+      "put": {
+        "description": "Set active template.",
+        "operationId": "set_active_template_api_dedup_templates_active_put",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DedupSuccessEnvelope_TemplateActivatedData_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Set Active Template",
+        "tags": [
+          "dedup",
+          "templates"
+        ]
+      }
+    },
     "/api/dedup/whitelist": {
       "get": {
         "description": "Get whitelist items.",
@@ -12515,6 +11280,50 @@
         ]
       }
     },
+    "/api/dedup/whitelist/{item_id}": {
+      "delete": {
+        "description": "Remove an item from whitelist.",
+        "operationId": "remove_from_whitelist_api_dedup_whitelist__item_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DedupSuccessEnvelope_WhitelistRemovedData_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove From Whitelist",
+        "tags": [
+          "dedup",
+          "whitelist"
+        ]
+      }
+    },
     "/api/dedup/whitelist/directory": {
       "post": {
         "description": "Add a directory to whitelist.",
@@ -12555,50 +11364,6 @@
           }
         },
         "summary": "Add File To Whitelist",
-        "tags": [
-          "dedup",
-          "whitelist"
-        ]
-      }
-    },
-    "/api/dedup/whitelist/{item_id}": {
-      "delete": {
-        "description": "Remove an item from whitelist.",
-        "operationId": "remove_from_whitelist_api_dedup_whitelist__item_id__delete",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "item_id",
-            "required": true,
-            "schema": {
-              "title": "Item Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DedupSuccessEnvelope_WhitelistRemovedData_"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Remove From Whitelist",
         "tags": [
           "dedup",
           "whitelist"
@@ -12857,6 +11622,43 @@
         "summary": "Get Task"
       }
     },
+    "/api/netdisk-rapid/tasks/{task_id}/attempts": {
+      "get": {
+        "operationId": "list_task_attempts_api_netdisk_rapid_tasks__task_id__attempts_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Task Attempts"
+      }
+    },
     "/api/netdisk-rapid/tasks/{task_id}/cancel": {
       "post": {
         "operationId": "cancel_task_api_netdisk_rapid_tasks__task_id__cancel_post",
@@ -12931,6 +11733,23 @@
         "summary": "Retry Task"
       }
     },
+    "/api/netdisk-rapid/tasks/stream": {
+      "get": {
+        "description": "SSE 端点：推送运行中任务的状态更新",
+        "operationId": "stream_tasks_api_netdisk_rapid_tasks_stream_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Stream Tasks"
+      }
+    },
     "/api/ui_prefs": {
       "get": {
         "operationId": "api_get_ui_prefs_api_ui_prefs_get",
@@ -12961,9 +11780,10 @@
         "summary": "Api Save Ui Prefs"
       }
     },
-    "/favicon.ico": {
-      "get": {
-        "operationId": "favicon_redirect_favicon_ico_get",
+    "/cd2/task": {
+      "post": {
+        "description": "CD2 task status webhook (optional).\n\nThis endpoint is safe to leave enabled even if CD2 doesn't support callbacks.\nIf you configure a secret, you can require it via header `X-CD2-Token` or query `token`.\nPayload best-effort supports:\n  {task_id|id, status|state, progress, error|message, result_paths}",
+        "operationId": "cd2_task_webhook_cd2_task_post",
         "responses": {
           "200": {
             "content": {
@@ -12974,7 +11794,430 @@
             "description": "Successful Response"
           }
         },
-        "summary": "Favicon Redirect"
+        "summary": "Cd2 Task Webhook"
+      }
+    },
+    "/dashboard": {
+      "get": {
+        "operationId": "_h_dashboard_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": " H"
+      }
+    },
+    "/debug/config": {
+      "get": {
+        "description": "Dump effective settings with redaction + origin (ENV/DOTENV/DEFAULT).",
+        "operationId": "debug_config_debug_config_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Debug Config"
+      }
+    },
+    "/debug/deadletter": {
+      "get": {
+        "description": "List deadletter files and show last records summary.",
+        "operationId": "debug_deadletter_debug_deadletter_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "file",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "File"
+            }
+          },
+          {
+            "in": "query",
+            "name": "tail",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "title": "Tail",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit_files",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "title": "Limit Files",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Debug Deadletter"
+      }
+    },
+    "/debug/last-notifications": {
+      "get": {
+        "operationId": "debug_last_notifications_debug_last_notifications_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Debug Last Notifications"
+      }
+    },
+    "/debug/plugins": {
+      "get": {
+        "description": "Show loaded plugins and what they contributed.\n\nThis endpoint is intentionally behind DEBUG_ENABLE_DEBUG_API.",
+        "operationId": "debug_plugins_debug_plugins_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Debug Plugins"
+      }
+    },
+    "/debug/render": {
+      "post": {
+        "operationId": "debug_render_debug_render_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Debug Render"
+      }
+    },
+    "/emby/webhook": {
+      "post": {
+        "description": "Emby webhook endpoint: validate + enqueue into worker.",
+        "operationId": "emby_webhook_emby_webhook_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Emby Webhook"
+      }
+    },
+    "/favicon.ico": {
+      "get": {
+        "operationId": "_favicon_favicon_ico_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": " Favicon"
+      }
+    },
+    "/health": {
+      "get": {
+        "description": "共享 runtime contract 的兼容健康检查。",
+        "operationId": "health_health_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Health"
+      }
+    },
+    "/livez": {
+      "get": {
+        "operationId": "livez_livez_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Livez"
+      }
+    },
+    "/login": {
+      "get": {
+        "operationId": "_login_page_login_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": " Login Page"
+      }
+    },
+    "/metrics": {
+      "get": {
+        "description": "Prometheus 格式指标端点，保持原格式不变。",
+        "operationId": "metrics_endpoint_metrics_get",
+        "responses": {
+          "200": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Metrics Endpoint"
+      }
+    },
+    "/metrics/db-pools": {
+      "get": {
+        "description": "获取数据库连接池指标。\n\nReturns:\n    包含所有连接池统计信息的 JSON 响应，包括：\n    - sync_pools: 同步连接池统计\n    - async_pools: 异步连接池统计\n    - summary: 汇总信息（总池数、总活跃连接、总空闲连接）\n\nRequirements: 7.2",
+        "operationId": "db_pool_metrics_endpoint_metrics_db_pools_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Db Pool Metrics Endpoint"
+      }
+    },
+    "/metrics/exceptions": {
+      "get": {
+        "description": "获取异常指标摘要。\n\nReturns:\n    包含异常计数和摘要信息的 JSON 响应\n\nRequirements: 6.2",
+        "operationId": "exception_metrics_endpoint_metrics_exceptions_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Exception Metrics Endpoint"
+      }
+    },
+    "/metrics/exceptions/counts": {
+      "get": {
+        "description": "获取异常计数详情。\n\nReturns:\n    嵌套字典，结构为 {category: {module: count}}\n\nRequirements: 6.2",
+        "operationId": "exception_counts_endpoint_metrics_exceptions_counts_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Exception Counts Endpoint"
+      }
+    },
+    "/notify/mediahelp": {
+      "post": {
+        "operationId": "notify_mediahelp_route_notify_mediahelp_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Notify Mediahelp Route"
+      }
+    },
+    "/password": {
+      "get": {
+        "operationId": "_h_password_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": " H"
+      }
+    },
+    "/readyz": {
+      "get": {
+        "operationId": "readyz_readyz_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Readyz"
+      }
+    },
+    "/startupz": {
+      "get": {
+        "operationId": "startupz_startupz_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Startupz"
+      }
+    },
+    "/tg/webhook/{secret}": {
+      "post": {
+        "description": "Telegram inbound webhook.\n\nNote:\n  - When polling mode is enabled, webhook is intentionally disabled.\n  - On handler failures we default to returning 200 to avoid Telegram retry storms.",
+        "operationId": "tg_webhook_tg_webhook__secret__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "secret",
+            "required": true,
+            "schema": {
+              "title": "Secret",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Tg Webhook"
       }
     }
   }

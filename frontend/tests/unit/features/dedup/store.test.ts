@@ -99,7 +99,6 @@ function createMockApi() {
       config: mocks.monitorConfig,
       saveConfig: mocks.monitorSaveConfig,
       logs: mocks.monitorLogs,
-      logsPending: vi.fn(),
       logDetail: vi.fn(),
       keepNew: vi.fn(),
       keepOld: vi.fn(),

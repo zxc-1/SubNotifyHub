@@ -4,8 +4,8 @@
 包结构 (一个 module 一个文件, 便于导航与 PR 局部变更):
 
 - ``_envelope.py`` — 通用泛型 envelope ``DedupSuccessEnvelope[T]`` (handler 返回的 3 键内层)
-- ``monitor.py`` / ``schedule.py`` / ``scan.py`` / ``pending.py`` / ``templates.py``
-- ``history.py`` / ``operations.py`` / ``whitelist.py`` / ``notify.py`` / ``files.py``
+- ``monitor.py`` / ``scan.py`` / ``templates.py``
+- ``history.py`` / ``operations.py`` / ``whitelist.py`` / ``files.py``
 - ``config.py`` / ``clean.py`` / ``sources.py``
 
 本 ``__init__.py`` 把所有 schema 名字汇聚为一个 flat 命名空间, 调用方
@@ -92,12 +92,6 @@ from .monitor import (
     MonitorLogsPendingData,
     UpdateMonitorConfigResponse,
 )
-from .notify import (
-    GetNotifyConfigResponse,
-    NotifyConfigData,
-    NotifyConfigUpdateData,
-    UpdateNotifyConfigResponse,
-)
 from .operations import (
     GetOperationDetailResponse,
     GetOperationsResponse,
@@ -107,15 +101,6 @@ from .operations import (
     OperationLogsListData,
     OperationUndoData,
     UndoOperationResponse,
-)
-from .pending import (
-    GetPendingListResponse,
-    PendingBatchActionData,
-    PendingBatchActionResponse,
-    PendingItemActionData,
-    PendingItemActionResponse,
-    PendingListData,
-    PendingListItem,
 )
 from .scan import (
     CancelScanResponse,
@@ -132,16 +117,6 @@ from .scan import (
     ScanStartData,
     ScanStatusData,
     StartScanResponse,
-)
-from .schedule import (
-    GetScheduleConfigResponse,
-    GetScheduleStatusResponse,
-    ScheduleConfigData,
-    ScheduleConfigUpdateData,
-    ScheduleStatusData,
-    ScheduleTriggerData,
-    TriggerScheduleResponse,
-    UpdateScheduleConfigResponse,
 )
 from .sources import (
     Cloud115DownpathItem,
@@ -201,15 +176,6 @@ __all__ = [
     "GetMonitorLogDetailResponse",
     "MonitorLogActionResponse",
     "MonitorLogBatchResponse",
-    # schedule
-    "ScheduleConfigData",
-    "ScheduleConfigUpdateData",
-    "ScheduleStatusData",
-    "ScheduleTriggerData",
-    "GetScheduleConfigResponse",
-    "UpdateScheduleConfigResponse",
-    "GetScheduleStatusResponse",
-    "TriggerScheduleResponse",
     # scan
     "ScanStartData",
     "ScanActiveNoTaskData",
@@ -225,14 +191,6 @@ __all__ = [
     "CancelScanResponse",
     "PauseScanResponse",
     "ResumeScanResponse",
-    # pending
-    "PendingListItem",
-    "PendingListData",
-    "PendingItemActionData",
-    "PendingBatchActionData",
-    "GetPendingListResponse",
-    "PendingItemActionResponse",
-    "PendingBatchActionResponse",
     # templates
     "TemplateListItem",
     "TemplatesListData",
@@ -273,11 +231,6 @@ __all__ = [
     "GetWhitelistResponse",
     "AddWhitelistResponse",
     "RemoveWhitelistResponse",
-    # notify
-    "NotifyConfigData",
-    "NotifyConfigUpdateData",
-    "GetNotifyConfigResponse",
-    "UpdateNotifyConfigResponse",
     # files
     "FileDetailData",
     "FileRecommendData",
