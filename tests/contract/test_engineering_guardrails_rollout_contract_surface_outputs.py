@@ -222,17 +222,12 @@ def test_ci_full_routes_tests_only_changes_to_the_correct_suite(
 
     assert plan_result.returncode == 0, plan_result.stderr or plan_result.stdout
     assert "cmd" in plan_outputs, plan_outputs
-    assert "cmd_strict" in plan_outputs, plan_outputs
+    # main 去重后只生成单一 strict 命令，不再有 cmd_strict
+    assert "cmd_strict" not in plan_outputs, plan_outputs
 
     cmd_targets = _pytest_targets_from_command(plan_outputs["cmd"])
-    strict_targets = _pytest_targets_from_command(plan_outputs["cmd_strict"])
 
     assert cmd_targets == expected_targets, (cmd_targets, expected_targets, plan_outputs["cmd"])
-    assert strict_targets == expected_targets, (
-        strict_targets,
-        expected_targets,
-        plan_outputs["cmd_strict"],
-    )
 
 
 @pytest.mark.parametrize(
@@ -252,10 +247,10 @@ def test_ci_full_build_command_handles_mixed_and_helper_root_level_files(
         assert outputs[key] == expected, (key, expected, outputs)
 
     assert plan_result.returncode == 0, plan_result.stderr or plan_result.stdout
+    assert "cmd_strict" not in plan_outputs, plan_outputs
 
-    for command_key in ("cmd", "cmd_strict"):
-        command = plan_outputs[command_key]
-        targets = _pytest_targets_from_command(command)
-        assert targets == expected_targets, (command_key, targets, expected_targets, command)
-        for forbidden in forbidden_targets:
-            assert forbidden not in targets, (command_key, forbidden, targets, command)
+    command = plan_outputs["cmd"]
+    targets = _pytest_targets_from_command(command)
+    assert targets == expected_targets, (targets, expected_targets, command)
+    for forbidden in forbidden_targets:
+        assert forbidden not in targets, (forbidden, targets, command)

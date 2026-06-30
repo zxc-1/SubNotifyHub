@@ -137,8 +137,7 @@ jobs:
           # workflow_dispatch override
           force_full="${FORCE_FULL}"
           if [[ "$force_full" == "true" ]]; then
-            echo "cmd=pytest -ra --durations=20 --junitxml=artifacts/junit-main-full.xml" >> "$GITHUB_OUTPUT"
-            echo "cmd_strict=pytest -ra --durations=20 --junitxml=artifacts/junit-main-full-strict.xml" >> "$GITHUB_OUTPUT"
+            echo "cmd=pytest -ra --durations=20 --junitxml=artifacts/junit-main-full-strict.xml" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -168,25 +167,13 @@ jobs:
 
           if [[ ${#targets[@]} -eq 0 ]]; then
             echo "cmd=echo 'No tests selected by change detector.'" >> "$GITHUB_OUTPUT"
-            echo "cmd_strict=echo 'No tests selected by change detector.'" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
           args+=("${targets[@]}")
-          args+=(--junitxml=artifacts/junit-main-targeted.xml)
+          args+=(--junitxml=artifacts/junit-main-targeted-strict.xml)
           printf -v cmd '%q ' "${args[@]}"
           echo "cmd=${cmd}" >> "$GITHUB_OUTPUT"
-
-          # Strict variant (same targets, different junit output)
-          args_strict=(pytest -ra --durations=20)
-          args_strict+=("${targets[@]}")
-          args_strict+=(--junitxml=artifacts/junit-main-targeted-strict.xml)
-          printf -v cmd_strict '%q ' "${args_strict[@]}"
-          echo "cmd_strict=${cmd_strict}" >> "$GITHUB_OUTPUT"
-
-      - name: Run selected tests
-        shell: bash
-        run: ${{ steps.plan.outputs.cmd }}
 
       - name: Run selected tests (STRICT safe_context + STRICT logs)
         if: needs.changes.outputs.docs_only != 'true'
@@ -194,7 +181,7 @@ jobs:
           SAFE_CONTEXT_STRICT: "1"
           CI_LOG_STRICT: "1"
         shell: bash
-        run: ${{ steps.plan.outputs.cmd_strict }}
+        run: ${{ steps.plan.outputs.cmd }}
 
       - name: Upload test artifacts on failure
         if: failure()
