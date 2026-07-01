@@ -211,6 +211,12 @@ def test_ci_full_force_full_command_runs_with_xdist() -> None:
     assert "cmd=pytest -ra --durations=20 -n auto --junitxml=artifacts/junit-main-full-strict.xml" in run_script
 
 
+def test_pytest_target_parser_ignores_options_with_separate_values() -> None:
+    command = "pytest -ra --durations 20 -n auto --maxfail 1 tests/unit --junitxml artifacts/unit.xml"
+
+    assert _pytest_targets_from_command(command) == ["tests/unit"]
+
+
 @pytest.mark.parametrize(
     ("file_changes", "expected_outputs", "expected_targets"),
     CI_FULL_TESTS_ONLY_ROUTING_CASES,

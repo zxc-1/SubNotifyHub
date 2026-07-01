@@ -68,8 +68,8 @@ except ImportError:
 
 # All config keys
 ALL_DB_KEYS = list(DBConfig)
-INT_DB_KEYS = list(_INT_KEYS)
-BOOL_DB_KEYS = list(_BOOL_KEYS)
+INT_DB_KEYS = sorted(_INT_KEYS, key=lambda item: item.value)
+BOOL_DB_KEYS = sorted(_BOOL_KEYS, key=lambda item: item.value)
 
 # Invalid values for testing
 INVALID_INT_VALUES = [
