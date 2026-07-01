@@ -119,10 +119,6 @@ jobs:
           python-version: "3.12"
           requirements-file: "requirements/requirements-dev.txt"
 
-      - name: Run fast unit tests (PR gate)
-        run: |
-          PYTHONPATH=. python -m tools.guardrail_targets pr-gate-unit-fast --stage unit
-
       - name: Run fast unit tests (STRICT safe_context + STRICT logs)
         run: |
           PYTHONPATH=. python -m tools.guardrail_targets pr-gate-unit-fast --stage unit-strict
@@ -155,10 +151,6 @@ jobs:
         with:
           python-version: "3.12"
           requirements-file: "requirements/requirements-dev.txt"
-
-      - name: Run integration tests
-        run: |
-          PYTHONPATH=. python -m tools.guardrail_targets pr-gate-targeted-integration --stage integration
 
       - name: Run integration tests (STRICT safe_context + STRICT logs)
         run: |
