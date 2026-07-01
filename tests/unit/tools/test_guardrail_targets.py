@@ -201,6 +201,25 @@ def test_pr_gate_unit_stage_runs_in_parallel_with_xdist(monkeypatch) -> None:
     assert cmd[cmd.index("-n") + 1] == "auto", cmd
 
 
+def test_pr_gate_integration_stage_runs_in_parallel_with_xdist(monkeypatch) -> None:
+    """integration 套件同样 wait-bound，PR gate runner 应通过 xdist 并行执行。"""
+    commands: list[list[str]] = []
+
+    def fake_run_command(command, *, env=None):  # type: ignore[no-untyped-def]
+        commands.append(list(command))
+        return 0
+
+    monkeypatch.setattr(guardrail_targets, "_run_command", fake_run_command)
+    monkeypatch.setattr(guardrail_targets, "_integration_targets_for_pr_gate", lambda: ["tests/integration/demo"])
+
+    assert guardrail_targets.run_pr_gate_targeted_integration(stage="integration") == 0
+
+    assert commands
+    cmd = commands[0]
+    assert "-n" in cmd, cmd
+    assert cmd[cmd.index("-n") + 1] == "auto", cmd
+
+
 def test_guardrail_targets_main_dispatches_pr_gate(monkeypatch) -> None:
     calls: list[str] = []
 

@@ -96,6 +96,9 @@ def _isolate_state(request):
     # 动态获取 tmp_path 和 monkeypatch fixtures
     tmp_path = request.getfixturevalue("tmp_path")
     monkeypatch = request.getfixturevalue("monkeypatch")
+    from ports.settings_provider import clear_settings_provider
+
+    clear_settings_provider()
     monkeypatch.setenv("RECENT_STORE_PATH", str(tmp_path / "recent_store.json"))
     monkeypatch.setenv("POSTER_CACHE_DIR", str(tmp_path / "poster_cache"))
     monkeypatch.setenv("ENV_PATH", str(tmp_path / ".env"))
@@ -111,7 +114,10 @@ def _isolate_state(request):
 
     reload_settings()
 
-    yield
+    try:
+        yield
+    finally:
+        clear_settings_provider()
 
 
 _CI_LOG_WATCH_PREFIXES = (

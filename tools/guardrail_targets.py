@@ -772,7 +772,7 @@ def _run_integration_stage(*, strict: bool, junit_name: str) -> int:
         env.update(SAFE_CONTEXT_STRICT="1", CI_LOG_STRICT="1")
     targets = _integration_targets_for_pr_gate()
     return _run_command(
-        _python_cmd("-m", "pytest", "-q", *targets, f"--junitxml=artifacts/{junit_name}"),
+        _python_cmd("-m", "pytest", "-q", "-n", "auto", *targets, f"--junitxml=artifacts/{junit_name}"),
         env=env,
     )
 
