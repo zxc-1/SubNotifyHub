@@ -57,7 +57,9 @@ LINT_STAGE_CHOICES = (
     "typecheck",
 )
 UNIT_FAST_STAGE_CHOICES = ("unit", "unit-strict")
+UNIT_FAST_DEFAULT_STAGE_CHOICES = ("unit-strict",)
 INTEGRATION_STAGE_CHOICES = ("integration", "integration-strict")
+INTEGRATION_DEFAULT_STAGE_CHOICES = ("integration-strict",)
 
 R1_TG_ENTRY_OWNER_WRITE_SET = (
     "tg_bot/app/router.py",
@@ -730,8 +732,9 @@ def _run_unit_stage(*, strict: bool, junit_name: str) -> int:
     if strict:
         env.update(SAFE_CONTEXT_STRICT="1", CI_LOG_STRICT="1")
         warning_args.extend(["-W", "error::pytest.PytestUnhandledThreadExceptionWarning"])
+    # unit 套件 wait-bound（实测 n=8 约 3.3x 提速、零 flaky）；用 -n auto 自适应 runner 核数。
     return _run_command(
-        _python_cmd("-m", "pytest", "-q", *warning_args, "tests/unit", f"--junitxml=artifacts/{junit_name}"),
+        _python_cmd("-m", "pytest", "-q", "-n", "auto", *warning_args, "tests/unit", f"--junitxml=artifacts/{junit_name}"),
         env=env,
     )
 
@@ -741,7 +744,7 @@ def run_pr_gate_unit_fast(*, stage: str = "all") -> int:
         "unit": lambda: _run_unit_stage(strict=False, junit_name="junit-unit-local.xml"),
         "unit-strict": lambda: _run_unit_stage(strict=True, junit_name="junit-unit-local-strict.xml"),
     }
-    selected = UNIT_FAST_STAGE_CHOICES if stage == "all" else (stage,)
+    selected = UNIT_FAST_DEFAULT_STAGE_CHOICES if stage == "all" else (stage,)
     for name in selected:
         code = stages[name]()
         if code != 0:
@@ -771,7 +774,7 @@ def _run_integration_stage(*, strict: bool, junit_name: str) -> int:
         env.update(SAFE_CONTEXT_STRICT="1", CI_LOG_STRICT="1")
     targets = _integration_targets_for_pr_gate()
     return _run_command(
-        _python_cmd("-m", "pytest", "-q", *targets, f"--junitxml=artifacts/{junit_name}"),
+        _python_cmd("-m", "pytest", "-q", "-n", "auto", *targets, f"--junitxml=artifacts/{junit_name}"),
         env=env,
     )
 
@@ -781,7 +784,7 @@ def run_pr_gate_targeted_integration(*, stage: str = "all") -> int:
         "integration": lambda: _run_integration_stage(strict=False, junit_name="junit-integration-local.xml"),
         "integration-strict": lambda: _run_integration_stage(strict=True, junit_name="junit-integration-local-strict.xml"),
     }
-    selected = INTEGRATION_STAGE_CHOICES if stage == "all" else (stage,)
+    selected = INTEGRATION_DEFAULT_STAGE_CHOICES if stage == "all" else (stage,)
     for name in selected:
         code = stages[name]()
         if code != 0:

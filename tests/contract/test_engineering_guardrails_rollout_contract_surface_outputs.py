@@ -12,6 +12,7 @@ from tests.contract.test_engineering_guardrails_rollout_contract import (
     REQUIRED_GUARDRAIL_SURFACE_OUTPUTS,
     REQUIRED_GUARDRAIL_SURFACE_PATTERNS,
     RUN_GUARDRAILS,
+    _ci_full_build_command_run_script,
     _ci_full_detect_run_script,
     _detect_run_script,
     _job,
@@ -204,6 +205,18 @@ def test_package_json_exposes_single_local_pr_gate_entry() -> None:
     assert "npm run clean" in scripts["pr:gate:clean"]
 
 
+def test_ci_full_force_full_command_runs_with_xdist() -> None:
+    run_script = _ci_full_build_command_run_script()
+
+    assert "cmd=pytest -ra --durations=20 -n auto --junitxml=artifacts/junit-main-full-strict.xml" in run_script
+
+
+def test_pytest_target_parser_ignores_options_with_separate_values() -> None:
+    command = "pytest -ra --durations 20 -n auto --maxfail 1 tests/unit --junitxml artifacts/unit.xml"
+
+    assert _pytest_targets_from_command(command) == ["tests/unit"]
+
+
 @pytest.mark.parametrize(
     ("file_changes", "expected_outputs", "expected_targets"),
     CI_FULL_TESTS_ONLY_ROUTING_CASES,
@@ -227,6 +240,7 @@ def test_ci_full_routes_tests_only_changes_to_the_correct_suite(
 
     cmd_targets = _pytest_targets_from_command(plan_outputs["cmd"])
 
+    assert " -n auto " in f" {plan_outputs['cmd']} ", plan_outputs["cmd"]
     assert cmd_targets == expected_targets, (cmd_targets, expected_targets, plan_outputs["cmd"])
 
 
@@ -250,6 +264,7 @@ def test_ci_full_build_command_handles_mixed_and_helper_root_level_files(
     assert "cmd_strict" not in plan_outputs, plan_outputs
 
     command = plan_outputs["cmd"]
+    assert " -n auto " in f" {command} ", command
     targets = _pytest_targets_from_command(command)
     assert targets == expected_targets, (targets, expected_targets, command)
     for forbidden in forbidden_targets:

@@ -137,11 +137,11 @@ jobs:
           # workflow_dispatch override
           force_full="${FORCE_FULL}"
           if [[ "$force_full" == "true" ]]; then
-            echo "cmd=pytest -ra --durations=20 --junitxml=artifacts/junit-main-full-strict.xml" >> "$GITHUB_OUTPUT"
+            echo "cmd=pytest -ra --durations=20 -n auto --junitxml=artifacts/junit-main-full-strict.xml" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
-          args=(pytest -ra --durations=20)
+          args=(pytest -ra --durations=20 -n auto)
           targets=()
 
           append_targets() {

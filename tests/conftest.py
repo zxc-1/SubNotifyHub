@@ -96,18 +96,28 @@ def _isolate_state(request):
     # 动态获取 tmp_path 和 monkeypatch fixtures
     tmp_path = request.getfixturevalue("tmp_path")
     monkeypatch = request.getfixturevalue("monkeypatch")
+    from ports.settings_provider import clear_settings_provider
+
+    clear_settings_provider()
     monkeypatch.setenv("RECENT_STORE_PATH", str(tmp_path / "recent_store.json"))
     monkeypatch.setenv("POSTER_CACHE_DIR", str(tmp_path / "poster_cache"))
     monkeypatch.setenv("ENV_PATH", str(tmp_path / ".env"))
     monkeypatch.setenv("ADMIN_SESSION_SECRET_PATH", str(tmp_path / ".admin_session_secret"))
     monkeypatch.setenv("ADMIN_PASSWORD_FILE", str(tmp_path / "admin_password.txt"))
 
+    # xdist 隔离：清除可能被同 worker 前序测试泄漏的服务配置 env
+    monkeypatch.delenv("EMBY_BASE_URL", raising=False)
+    monkeypatch.delenv("EMBY_API_KEY", raising=False)
+
     # Ensure settings singleton picks up the patched env.
     from settings.runtime import reload_settings
 
     reload_settings()
 
-    yield
+    try:
+        yield
+    finally:
+        clear_settings_provider()
 
 
 _CI_LOG_WATCH_PREFIXES = (
