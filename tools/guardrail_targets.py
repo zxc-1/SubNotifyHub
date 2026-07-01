@@ -57,7 +57,9 @@ LINT_STAGE_CHOICES = (
     "typecheck",
 )
 UNIT_FAST_STAGE_CHOICES = ("unit", "unit-strict")
+UNIT_FAST_DEFAULT_STAGE_CHOICES = ("unit-strict",)
 INTEGRATION_STAGE_CHOICES = ("integration", "integration-strict")
+INTEGRATION_DEFAULT_STAGE_CHOICES = ("integration-strict",)
 
 R1_TG_ENTRY_OWNER_WRITE_SET = (
     "tg_bot/app/router.py",
@@ -742,7 +744,7 @@ def run_pr_gate_unit_fast(*, stage: str = "all") -> int:
         "unit": lambda: _run_unit_stage(strict=False, junit_name="junit-unit-local.xml"),
         "unit-strict": lambda: _run_unit_stage(strict=True, junit_name="junit-unit-local-strict.xml"),
     }
-    selected = UNIT_FAST_STAGE_CHOICES if stage == "all" else (stage,)
+    selected = UNIT_FAST_DEFAULT_STAGE_CHOICES if stage == "all" else (stage,)
     for name in selected:
         code = stages[name]()
         if code != 0:
@@ -782,7 +784,7 @@ def run_pr_gate_targeted_integration(*, stage: str = "all") -> int:
         "integration": lambda: _run_integration_stage(strict=False, junit_name="junit-integration-local.xml"),
         "integration-strict": lambda: _run_integration_stage(strict=True, junit_name="junit-integration-local-strict.xml"),
     }
-    selected = INTEGRATION_STAGE_CHOICES if stage == "all" else (stage,)
+    selected = INTEGRATION_DEFAULT_STAGE_CHOICES if stage == "all" else (stage,)
     for name in selected:
         code = stages[name]()
         if code != 0:

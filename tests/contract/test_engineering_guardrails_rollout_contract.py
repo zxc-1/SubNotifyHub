@@ -568,7 +568,19 @@ def _run_ci_full_detect_and_build_steps_for_changed_files(
 
 
 def _pytest_targets_from_command(command: str) -> list[str]:
-    return [token for token in shlex.split(command) if token == "pytest" or not token.startswith("-")][1:]
+    tokens = shlex.split(command)
+    targets: list[str] = []
+    skip_next = False
+    for token in tokens:
+        if skip_next:
+            skip_next = False
+            continue
+        if token == "-n":
+            skip_next = True
+            continue
+        if token == "pytest" or not token.startswith("-"):
+            targets.append(token)
+    return targets[1:]
 
 
 CI_FULL_TESTS_ONLY_ROUTING_CASES = [

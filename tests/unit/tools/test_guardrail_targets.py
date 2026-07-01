@@ -201,6 +201,20 @@ def test_pr_gate_unit_stage_runs_in_parallel_with_xdist(monkeypatch) -> None:
     assert cmd[cmd.index("-n") + 1] == "auto", cmd
 
 
+def test_pr_gate_unit_fast_all_runs_only_strict_stage(monkeypatch) -> None:
+    calls: list[bool] = []
+
+    def fake_run_unit_stage(*, strict: bool, junit_name: str) -> int:
+        calls.append(strict)
+        return 0
+
+    monkeypatch.setattr(guardrail_targets, "_run_unit_stage", fake_run_unit_stage)
+
+    assert guardrail_targets.run_pr_gate_unit_fast(stage="all") == 0
+
+    assert calls == [True]
+
+
 def test_pr_gate_integration_stage_runs_in_parallel_with_xdist(monkeypatch) -> None:
     """integration 套件同样 wait-bound，PR gate runner 应通过 xdist 并行执行。"""
     commands: list[list[str]] = []
@@ -218,6 +232,20 @@ def test_pr_gate_integration_stage_runs_in_parallel_with_xdist(monkeypatch) -> N
     cmd = commands[0]
     assert "-n" in cmd, cmd
     assert cmd[cmd.index("-n") + 1] == "auto", cmd
+
+
+def test_pr_gate_targeted_integration_all_runs_only_strict_stage(monkeypatch) -> None:
+    calls: list[bool] = []
+
+    def fake_run_integration_stage(*, strict: bool, junit_name: str) -> int:
+        calls.append(strict)
+        return 0
+
+    monkeypatch.setattr(guardrail_targets, "_run_integration_stage", fake_run_integration_stage)
+
+    assert guardrail_targets.run_pr_gate_targeted_integration(stage="all") == 0
+
+    assert calls == [True]
 
 
 def test_guardrail_targets_main_dispatches_pr_gate(monkeypatch) -> None:
