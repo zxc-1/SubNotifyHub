@@ -296,6 +296,8 @@ def cookie_cache_key(cookie_str: str) -> str:
 
 
 def _create_p115_sdk(cookie_str: str) -> Any:
+    if P115Client is None:  # pragma: no cover
+        raise ConfigurationError(f"p115client 未安装或导入失败：{_p115_import_error!r}")
     signature = inspect.signature(P115Client)
     if "check_for_relogin" in signature.parameters:
         return P115Client(cookie_str, check_for_relogin=False)
