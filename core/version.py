@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from core.env_utils import env_str
 
-__version__ = "2.0.0"
+__version__ = "2.0.2"
 
 
 def get_version() -> str:
