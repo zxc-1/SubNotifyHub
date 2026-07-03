@@ -15,6 +15,13 @@ export default defineConfig({
   esbuild: {
     supported: { destructuring: true },
   },
+  // dev 的依赖预打包（optimizeDeps）走独立的一套 esbuild，不继承上面的顶层 esbuild
+  // override，同样会撞上 safari14 降级 destructuring「尚未实现」的坑，故这里再声明一次。
+  optimizeDeps: {
+    esbuildOptions: {
+      supported: { destructuring: true },
+    },
+  },
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),
