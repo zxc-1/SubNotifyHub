@@ -3,18 +3,15 @@
 背景 (根治 H1/M?):
     在 ``task_id`` 贯通修复之前, ``/clean``, ``/clean/preview``, ``/clean/execute``
     三个端点都没有读取 body 中的 ``task_id``, 也没有把它传入 ``CleanRequest`` 与
-    ``Cleaner``. 导致:
-
-        1. Cleaner 的 ``_file_cache`` / ``_group_cache`` 长期为空, 白名单检查因
-           ``file_info = None`` 而被跳过 → **白名单绕过漏洞**.
-        2. ``CleanResult.released_size / path / name`` 由于 cache 丢失而全部为 0/空,
-           前端 toast 显示 "释放 0 B", 用户无法感知真实释放空间.
+    ``Cleaner``. 导致 Cleaner 的 ``_file_cache`` / ``_group_cache`` 长期为空,
+    ``CleanResult.released_size / path / name`` 由于 cache 丢失而全部为 0/空,
+    前端 toast 显示 "释放 0 B", 用户无法感知真实释放空间.
 
 本文件覆盖:
     - 3 个 clean endpoint 都能从 body 取 ``task_id`` 并原样透传到 ``CleanRequest``.
     - Files.clean_file 继续通过 body 收 ``task_id`` (老契约保持).
     - Cleaner.clean_files / preview_clean 会调用 ``_hydrate_cache_from_task``
-      使得白名单/大小上报恢复正常.
+      使得大小上报恢复正常.
 """
 
 from __future__ import annotations
@@ -97,7 +94,7 @@ def test_clean_endpoint_propagates_task_id_into_clean_request(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """``POST /clean`` body 中的 ``task_id`` 必须透传到 cleaner 的 CleanRequest.
-    这是根治 /clean 空缓存绕过白名单的契约前提."""
+    这是根治 /clean 空缓存导致释放空间上报为 0 的契约前提."""
 
     captured: dict[str, Any] = {}
     task_store_mod = importlib.import_module("services.dedup.stores.task_store")
@@ -133,8 +130,8 @@ def test_clean_endpoint_propagates_task_id_into_clean_request(
 
 
 def test_clean_preview_alias_propagates_task_id(monkeypatch: pytest.MonkeyPatch) -> None:
-    """``POST /clean/preview`` 必须透传 task_id. 否则 dry_run 预览时白名单
-    仍会因 cache 空而被绕过."""
+    """``POST /clean/preview`` 必须透传 task_id. 否则 dry_run 预览时
+    cache 为空, 释放空间/路径上报会失真."""
 
     captured: dict[str, Any] = {}
     task_store_mod = importlib.import_module("services.dedup.stores.task_store")
@@ -461,7 +458,7 @@ def test_cleaner_hydrates_cache_from_task_store_when_task_id_is_set(
 ) -> None:
     """Cleaner.clean_files 调用前必须从 TaskStore 水合缓存.
 
-    这是根治 /clean/* 空缓存绕过白名单的核心行为契约. 本测试使用最小的
+    这是保证 released_size / path / name 正确上报的核心行为契约. 本测试使用最小的
     fake TaskStore 替换 get_task_store, 验证 hydrate 会调用 get_results 并
     填充 cleaner 的 _file_cache / _group_cache.
     """

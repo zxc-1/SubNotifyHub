@@ -20,8 +20,6 @@ if TYPE_CHECKING:
     get_ingest_monitor: _Any
     LogActionResult: _Any
     BatchLogActionResult: _Any
-    WhitelistManager: _Any
-    get_whitelist_manager: _Any
     DedupNotifier: _Any
     NotifyConfig: _Any
     get_dedup_notifier: _Any
@@ -52,8 +50,6 @@ __all__ = [
     "get_ingest_monitor",
     "LogActionResult",
     "BatchLogActionResult",
-    "WhitelistManager",
-    "get_whitelist_manager",
     "DedupNotifier",
     "NotifyConfig",
     "get_dedup_notifier",
@@ -104,8 +100,6 @@ _EXPORT_MAP = {
     "ScheduleConfig": ".scheduler",
     "ScheduleStatus": ".scheduler",
     "get_scheduler": ".scheduler",
-    "WhitelistManager": ".whitelist",
-    "get_whitelist_manager": ".whitelist",
 }
 
 

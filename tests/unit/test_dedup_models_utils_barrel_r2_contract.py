@@ -116,11 +116,6 @@ def _build_fake_modules() -> dict[str, ModuleType]:
             TemplateWeights=object(),
             get_builtin_template=object(),
         ),
-        "services.dedup.models.whitelist": _make_module(
-            "services.dedup.models.whitelist",
-            WhitelistData=object(),
-            WhitelistItem=object(),
-        ),
         "services.dedup.utils": _make_package("services.dedup.utils"),
         "services.dedup.utils.export": _make_module(
             "services.dedup.utils.export",

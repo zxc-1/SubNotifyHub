@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 from importlib import import_module
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from core.logging import get_biz_logger_adapter
 
@@ -22,9 +22,6 @@ from ..models import (
 )
 from .delete_policy import permanent_delete_unsupported_message
 from .errors import OperationLogPersistenceError
-
-if TYPE_CHECKING:
-    from .whitelist import WhitelistManager
 
 logger = get_biz_logger_adapter(__name__)
 
@@ -53,34 +50,22 @@ class Cleaner:
     - 容错处理：单个文件失败不影响其他文件
     - 支持 dry_run 模式预览清理结果
     - 支持导出重复文件列表为 JSON
-    - 支持白名单保护
     """
 
     def __init__(
         self,
         cloud115_ops: Optional[Any] = None,
-        whitelist_manager: Optional["WhitelistManager"] = None,
         operation_log_store: Optional[Any] = None,
     ) -> None:
         """初始化清理服务
 
         Args:
             cloud115_ops: 115 网盘文件操作客户端（可选，用于实际执行清理）
-            whitelist_manager: 白名单管理器（可选，用于检查文件保护状态）
         """
         self._cloud115_ops = cloud115_ops
-        self._whitelist_manager = whitelist_manager
         self._operation_log_store = operation_log_store
         self._file_cache: Dict[str, MediaFile] = {}
         self._group_cache: Dict[str, DuplicateGroup] = {}
-
-    def set_whitelist_manager(self, manager: "WhitelistManager") -> None:
-        """设置白名单管理器
-
-        Args:
-            manager: 白名单管理器
-        """
-        self._whitelist_manager = manager
 
     def set_file_cache(self, files: List[MediaFile]) -> None:
         """设置文件缓存，用于获取文件大小等信息
@@ -110,10 +95,9 @@ class Cleaner:
         与 FileOpsService._find_file 行为对齐：
         - task_id 非空时拉取该任务的扫描结果；
         - task_id 为 None 时回退到最近一次完成的扫描任务；
-        - 缺失结果时保持既有缓存不变（不抛异常，让后续白名单/大小上报按空缓存降级）。
+        - 缺失结果时保持既有缓存不变（不抛异常，让后续大小上报按空缓存降级）。
 
-        这是 /clean/* 端点修复空缓存绕过白名单漏洞的核心入口；
-        调用方必须先调用本方法再进入清理主流程。
+        调用方必须先调用本方法再进入清理主流程，确保按真实扫描结果核算大小。
 
         Args:
             task_id: 任务 ID，可选
@@ -142,7 +126,7 @@ class Cleaner:
                 self._group_cache = {}
                 self._file_cache = {}
             logger.warn(
-                "⚠️ 清理缓存水合失败：无法从 TaskStore 读取扫描结果，将继续执行但白名单/大小上报可能降级。建议检查 TaskStore 可用性。",
+                "⚠️ 清理缓存水合失败：无法从 TaskStore 读取扫描结果，将继续执行但大小上报可能降级。建议检查 TaskStore 可用性。",
                 错误=type(exc).__name__,
                 task_id=str(task_id) if task_id else "",
                 exc_info=True,
@@ -166,7 +150,7 @@ class Cleaner:
             return await self.preview_clean(request, file_cache=file_cache)
 
         # 先从任务 store 水合缓存（task_id 非空时使用特定任务，否则回退到最近完成任务）；
-        # 这是 /clean/* 端点修复空缓存绕过白名单漏洞的关键步骤。
+        # 这一步保证清理只作用于真实扫描结果，避免空缓存下对未知文件执行操作。
         await self._hydrate_cache_from_task(request.task_id)
         if file_cache:
             self._file_cache.update(file_cache)
@@ -174,35 +158,10 @@ class Cleaner:
         result = CleanResult()
         affected_groups: Set[str] = set()
 
-        # 先检查白名单
-        protected_file_ids: Set[str] = set()
-        if self._whitelist_manager is not None:
-            for file_id in request.file_ids:
-                file_info = self._file_cache.get(file_id)
-                if file_info:
-                    is_protected = await self._whitelist_manager.is_path_protected(file_info.path)
-                    if is_protected:
-                        protected_file_ids.add(file_id)
-
         for file_id in request.file_ids:
             # 获取文件信息
             file_info = self._file_cache.get(file_id)
             file_size = file_info.size if file_info else 0
-
-            # 检查白名单
-            if file_id in protected_file_ids:
-                result.skipped_count += 1
-                result.file_details.append(
-                    CleanFileDetail(
-                        file_id=file_id,
-                        path=file_info.path if file_info else "",
-                        name=file_info.name if file_info else "",
-                        size=file_size,
-                        status="skipped",
-                        reason="白名单保护",
-                    )
-                )
-                continue
 
             if request.action == "delete":
                 reason = permanent_delete_unsupported_message()
@@ -356,7 +315,6 @@ class Cleaner:
         - 将删除的文件列表
         - 将释放的空间
         - 受影响的重复组
-        - 白名单文件标记为"跳过"
 
         Args:
             request: 清理请求
@@ -367,47 +325,23 @@ class Cleaner:
         result = CleanResult(is_dry_run=True)
         affected_groups: Set[str] = set()
 
-        # 先检查白名单
-        protected_file_ids: Set[str] = set()
-        if self._whitelist_manager is not None:
-            for file_id in request.file_ids:
-                file_info = self._file_cache.get(file_id)
-                if file_info:
-                    is_protected = await self._whitelist_manager.is_path_protected(file_info.path)
-                    if is_protected:
-                        protected_file_ids.add(file_id)
-
         for file_id in request.file_ids:
             file_info = self._file_cache.get(file_id)
 
             if file_info:
-                # 检查白名单
-                if file_id in protected_file_ids:
-                    result.skipped_count += 1
-                    result.file_details.append(
-                        CleanFileDetail(
-                            file_id=file_id,
-                            path=file_info.path,
-                            name=file_info.name,
-                            size=file_info.size,
-                            status="skipped",
-                            reason="白名单保护",
-                        )
+                result.success_count += 1
+                result.released_size += file_info.size
+                result.file_details.append(
+                    CleanFileDetail(
+                        file_id=file_id,
+                        path=file_info.path,
+                        name=file_info.name,
+                        size=file_info.size,
+                        status="pending",
                     )
-                else:
-                    result.success_count += 1
-                    result.released_size += file_info.size
-                    result.file_details.append(
-                        CleanFileDetail(
-                            file_id=file_id,
-                            path=file_info.path,
-                            name=file_info.name,
-                            size=file_info.size,
-                            status="pending",
-                        )
-                    )
-                    # 追踪受影响的组
-                    self._track_affected_group(file_id, affected_groups)
+                )
+                # 追踪受影响的组
+                self._track_affected_group(file_id, affected_groups)
             else:
                 # 文件不在缓存中，标记为跳过
                 result.skipped_count += 1

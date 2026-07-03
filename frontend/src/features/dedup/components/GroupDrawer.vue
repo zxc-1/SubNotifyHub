@@ -79,19 +79,6 @@ async function onRecommend(fid: string): Promise<void> {
   }
 }
 
-async function onWhitelist(fid: string): Promise<void> {
-  busy.value = true
-  try {
-    await store.api.files.whitelist(fid)
-    toast.success('已加入白名单')
-    await reloadCurrent()
-  } catch (err) {
-    toast.error(err instanceof Error ? err.message : '操作失败')
-  } finally {
-    busy.value = false
-  }
-}
-
 async function onCleanFile(fid: string): Promise<void> {
   const ok = await confirm({
     title: '清理该文件？',
@@ -114,35 +101,6 @@ async function onCleanFile(fid: string): Promise<void> {
 
 async function onExport(): Promise<void> {
   toast.info('导出功能正在迁移中')
-}
-
-async function onBatchWhitelist(): Promise<void> {
-  const ids = Array.from(drawer.value.selected)
-  if (!ids.length) {
-    toast.info('请先勾选文件')
-    return
-  }
-  busy.value = true
-  try {
-    let ok = 0
-    let fail = 0
-    for (const fid of ids) {
-      try {
-        await store.api.files.whitelist(fid)
-        ok += 1
-      } catch {
-        fail += 1
-      }
-    }
-    if (fail) {
-      toast.info(`已加白 ${formatNumber(ok)} 个 · 失败 ${formatNumber(fail)} 个`)
-    } else {
-      toast.success(`已加白 ${formatNumber(ok)} 个`)
-    }
-    await reloadCurrent()
-  } finally {
-    busy.value = false
-  }
 }
 
 async function onCleanSelected(): Promise<void> {
@@ -278,14 +236,6 @@ async function onCleanRecommended(): Promise<void> {
             设为推荐
           </button>
           <button
-            type="button"
-            class="btn btn-ghost btn-xs"
-            :disabled="busy"
-            @click="onWhitelist(f.file_id)"
-          >
-            加白
-          </button>
-          <button
             v-if="!isRecommended(f)"
             type="button"
             class="btn btn-danger btn-xs"
@@ -306,14 +256,6 @@ async function onCleanRecommended(): Promise<void> {
         <div class="row">
           <button type="button" class="btn btn-secondary btn-sm" :disabled="busy" @click="onExport">
             导出
-          </button>
-          <button
-            type="button"
-            class="btn btn-secondary btn-sm"
-            :disabled="busy || !selectedCount"
-            @click="onBatchWhitelist"
-          >
-            白名单选中
           </button>
           <button
             type="button"

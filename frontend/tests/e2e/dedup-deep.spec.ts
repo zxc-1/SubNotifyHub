@@ -40,7 +40,6 @@ test.describe('admin_dedup 深度交互', () => {
     await authAndMock(page)
 
     const recommended: string[] = []
-    const whitelisted: string[] = []
     const cleanPayloads: unknown[] = []
     let activeTemplate: string | null = null
     const templateItems = [
@@ -74,7 +73,7 @@ test.describe('admin_dedup 深度交互', () => {
     await page.route('**/admin/api/dedup/files/**', async (route) => {
       const req = route.request()
       const url = req.url()
-      const match = url.match(/\/files\/([^/]+)\/(recommend|whitelist|clean)$/)
+      const match = url.match(/\/files\/([^/]+)\/(recommend|clean)$/)
       if (!match) return route.fallback()
       const [, fileId, action] = match
       if (action === 'recommend' && req.method() === 'GET') {
@@ -86,7 +85,6 @@ test.describe('admin_dedup 深度交互', () => {
         })
       }
       if (req.method() !== 'POST') return route.fallback()
-      if (action === 'whitelist') whitelisted.push(fileId)
       if (action === 'clean') cleanPayloads.push({ file_id: fileId })
       return route.fulfill({
         status: 200,
@@ -158,11 +156,6 @@ test.describe('admin_dedup 深度交互', () => {
       .getByRole('button', { name: '设为推荐' })
       .click()
     await expect.poll(() => recommended, { timeout: 5_000 }).toContain('file-drop')
-    await drawer
-      .locator('.dedup-file-row[data-file-id="file-drop"]')
-      .getByRole('button', { name: '加白' })
-      .click()
-    await expect.poll(() => whitelisted, { timeout: 5_000 }).toContain('file-drop')
     await drawer.locator('.dedup-file-row[data-file-id="file-drop"] .file-check').click()
     await expect(drawer.getByRole('button', { name: '清理选中' })).toBeEnabled()
     await drawer.getByRole('button', { name: '清理选中' }).click()

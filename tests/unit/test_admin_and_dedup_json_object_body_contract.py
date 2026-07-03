@@ -139,50 +139,6 @@ def test_dedup_clean_endpoint_still_accepts_json_object_body(monkeypatch: pytest
     assert payload["data"]["success_count"] == 1
 
 
-def test_dedup_whitelist_directory_rejects_non_string_path(monkeypatch: pytest.MonkeyPatch) -> None:
-    class _Whitelist:
-        async def add_directory(self, path: str, reason: str = ""):
-            raise AssertionError("non-string path must not reach whitelist manager")
-
-    monkeypatch.setattr(dedup_module, "get_whitelist_manager", lambda: _Whitelist())
-
-    app = create_app()
-
-    def _admin_user():
-        return "admin"
-
-    app.dependency_overrides[get_admin_user] = _admin_user
-    app.dependency_overrides[get_dedup_admin_user] = _admin_user
-    with TestClient(app, raise_server_exceptions=False) as client:
-        response = client.post("/admin/api/dedup/whitelist/directory", json={"path": ["/media/protected"]})
-
-    assert response.status_code == 400
-    payload = response.json()
-    assert payload["error"]["message"] == "path 必须是非空字符串"
-
-
-def test_dedup_whitelist_file_rejects_non_string_path(monkeypatch: pytest.MonkeyPatch) -> None:
-    class _Whitelist:
-        async def add_file(self, file_id: str, path: str, reason: str = ""):
-            raise AssertionError("non-string path must not reach whitelist manager")
-
-    monkeypatch.setattr(dedup_module, "get_whitelist_manager", lambda: _Whitelist())
-
-    app = create_app()
-
-    def _admin_user():
-        return "admin"
-
-    app.dependency_overrides[get_admin_user] = _admin_user
-    app.dependency_overrides[get_dedup_admin_user] = _admin_user
-    with TestClient(app, raise_server_exceptions=False) as client:
-        response = client.post("/admin/api/dedup/whitelist/file", json={"file_id": "file-1", "path": ["/media/protected.mkv"]})
-
-    assert response.status_code == 400
-    payload = response.json()
-    assert payload["error"]["message"] == "path 必须是非空字符串"
-
-
 def test_dedup_config_endpoint_rejects_non_object_scoring_config(monkeypatch: pytest.MonkeyPatch) -> None:
     class _Store:
         async def save_config(self, _config):

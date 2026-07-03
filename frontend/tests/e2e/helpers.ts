@@ -129,9 +129,6 @@ export async function authAndMock(page: Page) {
       if (url.includes('/dedup/templates')) {
         return reply({ success: true, data: [] })
       }
-      if (url.includes('/dedup/whitelist')) {
-        return reply({ success: true, data: { items: [], total: 0 } })
-      }
       if (url.includes('/dedup/operations')) {
         return reply({ success: true, data: { items: [], total: 0 } })
       }

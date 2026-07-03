@@ -34,19 +34,16 @@ async def test_preview_clean_hydrates_cache_from_task_id(monkeypatch: pytest.Mon
         async def get_latest_completed_task(self) -> Any:
             raise AssertionError("task_id should avoid latest-task fallback")
 
-    class _Whitelist:
-        async def is_path_protected(self, path: str) -> bool:
-            return path == "/movies/a.mkv"
-
     monkeypatch.setattr(task_store_module, "get_task_store", lambda: _FakeStore())
 
-    cleaner = Cleaner(whitelist_manager=_Whitelist())
+    cleaner = Cleaner()
     result = await cleaner.preview_clean(
         CleanRequest(file_ids=["f1"], action="trash", task_id="scan-1"),
     )
 
-    assert result.skipped_count == 1
-    assert result.file_details[0].reason == "白名单保护"
+    # 水合成功后文件带出正确大小并进入待清理 (pending)，而不是"文件信息不存在"跳过。
+    assert result.success_count == 1
+    assert result.file_details[0].status == "pending"
     assert result.file_details[0].size == 1024
 
 

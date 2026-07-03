@@ -78,7 +78,6 @@ def test_dedup_api_package_follows_live_exports(monkeypatch) -> None:
         "clean",
         "monitor",
         "config",
-        "whitelist",
         "operations",
         "templates",
         "history",

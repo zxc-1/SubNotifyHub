@@ -49,7 +49,6 @@ _ROUTE_MODULES = [
     ".clean",
     ".monitor",
     ".config",
-    ".whitelist",
     ".operations",
     ".templates",
     ".history",

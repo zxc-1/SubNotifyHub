@@ -12,12 +12,11 @@ def _reset_dedup_singletons(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setenv("DATA_FALLBACK_ROOT", str(tmp_path / "fallback"))
 
     from core.data_paths import clear_data_path_cache
-    from services.dedup.services import notifier, whitelist
+    from services.dedup.services import notifier
     from services.dedup.stores import config_store, incremental_store
 
     clear_data_path_cache()
     config_store._config_store = None
-    whitelist._whitelist_manager = None
     notifier._notifier = None
     incremental_store._incremental_store = None
 
@@ -27,29 +26,6 @@ def _isolate_dedup_singletons(monkeypatch, tmp_path: Path):
     _reset_dedup_singletons(monkeypatch, tmp_path)
     yield
     _reset_dedup_singletons(monkeypatch, tmp_path)
-
-
-def test_default_whitelist_manager_persists_to_dedup_data_dir(monkeypatch, tmp_path: Path) -> None:
-    from services.dedup.services import whitelist
-    from services.dedup.stores import config_store
-
-    async def _exercise() -> None:
-        manager = whitelist.get_whitelist_manager()
-        item = await manager.add_file("file-1", "/tmp/movie-a.mkv", "unit")
-        assert item.path == "/tmp/movie-a.mkv"
-
-        whitelist._whitelist_manager = None
-        config_store._config_store = None
-        reloaded = whitelist.get_whitelist_manager()
-        data = await reloaded.list_all()
-        assert [entry.path for entry in data.items] == ["/tmp/movie-a.mkv"]
-
-    asyncio.run(_exercise())
-
-    stored = tmp_path / "dedup" / "dedup_whitelist.json"
-    assert stored.exists()
-    payload = json.loads(stored.read_text(encoding="utf-8"))
-    assert payload["items"][0]["path"] == "/tmp/movie-a.mkv"
 
 
 def test_default_dedup_notifier_persists_to_dedup_data_dir(monkeypatch, tmp_path: Path) -> None:
@@ -211,26 +187,6 @@ def test_incremental_store_rejects_corrupt_persisted_state_and_can_retry(tmp_pat
         )
 
         assert await store.get_last_scan_time("115") == scan_time
-
-    asyncio.run(_exercise())
-
-
-def test_whitelist_manager_reports_persistence_failure() -> None:
-    from services.dedup.services.whitelist import WhitelistManager
-
-    class BrokenStore:
-        async def get_raw(self, _key: str) -> None:
-            return None
-
-        async def set_raw(self, _key: str, _value: str) -> None:
-            raise OSError("disk full")
-
-    async def _exercise() -> None:
-        manager = WhitelistManager(BrokenStore())
-        with pytest.raises(OSError, match="disk full"):
-            await manager.add_file("file-1", "/tmp/movie-a.mkv", "unit")
-        data = await manager.list_all()
-        assert data.items == []
 
     asyncio.run(_exercise())
 

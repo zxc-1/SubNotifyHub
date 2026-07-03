@@ -29,7 +29,3 @@ class NotifyConfigLoadError(RuntimeError):
 
 class OperationLogPersistenceError(RuntimeError):
     """Raised when a completed clean mutation cannot be recorded in the operation log."""
-
-
-class WhitelistPersistenceError(RuntimeError):
-    """Raised when whitelist data cannot be loaded or persisted safely."""
