@@ -1,10 +1,8 @@
 name: Release / Docker Image
 
-# 合并到 main 或手动触发时，构建多架构镜像并推送到 Docker Hub。
+# 仅手动触发时，构建多架构镜像并推送到 Docker Hub（已关闭 push main 自动发布）。
 # 目标 target 为全量 runtime（含浏览器运行库），平台 linux/amd64 + linux/arm64。
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
     inputs:
       tag:
