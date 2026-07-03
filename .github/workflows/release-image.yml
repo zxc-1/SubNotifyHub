@@ -1,0 +1,72 @@
+name: Release / Docker Image
+
+# 合并到 main 或手动触发时，构建多架构镜像并推送到 Docker Hub。
+# 目标 target 为全量 runtime（含浏览器运行库），平台 linux/amd64 + linux/arm64。
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "额外附加的镜像 tag（可选，例如 v1.2.3）"
+        type: string
+        required: false
+
+concurrency:
+  group: release-image-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build-push:
+    name: build & push (multi-arch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Set up QEMU (for cross-arch build)
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Compute image tags
+        id: tags
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="${{ secrets.DOCKERHUB_USERNAME }}/emby_notifier"
+          short_sha="${GITHUB_SHA::7}"
+          # 始终发布 latest 与 sha 短哈希两个 tag
+          tags="${image}:latest"
+          tags="${tags},${image}:sha-${short_sha}"
+          # 手动触发时若提供了 tag 输入，追加该 tag
+          extra="${{ github.event.inputs.tag }}"
+          if [[ -n "${extra}" ]]; then
+            tags="${tags},${image}:${extra}"
+          fi
+          echo "tags=${tags}" >> "$GITHUB_OUTPUT"
+          echo "构建镜像 tags: ${tags}"
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          target: runtime
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.tags.outputs.tags }}
+          provenance: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
