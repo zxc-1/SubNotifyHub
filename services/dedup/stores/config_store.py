@@ -23,10 +23,11 @@ from services.dedup.models import DedupConfig, MonitorConfig, ScoringConfig
 # config.json from previous runs, which can make the default config
 # non-deterministic (e.g. clean_mode becomes "trash").
 #
-# To make default behaviour stable, prefer a project-local data directory
-# (data/dedup/config.json) unless the caller explicitly overrides via
-# DEDUP_DATA_DIR or storage_path.
-DEFAULT_CONFIG_PATH = "data/dedup/config.json"
+# To make default behaviour stable, the default lives under the mounted data
+# volume (/data/dedup/config.json) unless the caller explicitly overrides via
+# DEDUP_DATA_DIR or storage_path. When running from the project repo,
+# resolve_file_with_data_fallback still redirects to a local /tmp sandbox.
+DEFAULT_CONFIG_PATH = "/data/dedup/config.json"
 
 
 def get_default_config_path() -> Path:

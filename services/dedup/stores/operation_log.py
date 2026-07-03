@@ -46,7 +46,7 @@ except ModuleNotFoundError:  # pragma: no cover
 logger = get_biz_logger_adapter(__name__)
 
 # 默认数据库路径
-DEFAULT_DB_PATH = "data/dedup/operations.db"
+DEFAULT_DB_PATH = "/data/dedup/operations.db"
 
 
 def _default_db_path() -> str:

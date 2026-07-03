@@ -241,7 +241,7 @@ async def download_cover_if_needed(ctx: dict[str, Any], item: Item) -> None:
     if not ctx.get("cover_download_enabled"):
         return
 
-    default_cover_dir = resolve_file_with_data_fallback("data/crawler/covers", fallback_name="crawler/covers", managed_prefix="/data")[0]
+    default_cover_dir = resolve_file_with_data_fallback("/data/crawler/covers", fallback_name="crawler/covers", managed_prefix="/data")[0]
     cover_dir = Path(ctx.get("cover_dir") or default_cover_dir)
     cover_dir.mkdir(parents=True, exist_ok=True)
 

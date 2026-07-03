@@ -253,10 +253,10 @@ class TemplateStore:
         """初始化模板存储
 
         Args:
-            storage_path: 存储路径，默认为 data/dedup/templates.json
+            storage_path: 存储路径，默认为 /data/dedup/templates.json
         """
         if storage_path is None:
-            resolved, _used_fallback = resolve_file_with_data_fallback("data/dedup/templates.json", fallback_name="dedup/templates.json")
+            resolved, _used_fallback = resolve_file_with_data_fallback("/data/dedup/templates.json", fallback_name="dedup/templates.json")
             storage_path = resolved
         self._storage_path = storage_path
         self._custom_templates: Dict[str, RuleTemplate] = {}
