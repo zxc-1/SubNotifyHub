@@ -50,7 +50,7 @@ class PersistentNetdiskRapidStore(AsyncInMemoryNetdiskRapidStore):
         super().__init__()
         if db_path is None:
             resolved, _used_fallback = resolve_file_with_data_fallback(
-                "data/netdisk_rapid/runtime.db",
+                "/data/netdisk_rapid/runtime.db",
                 fallback_name="netdisk_rapid/runtime.db",
             )
             self._db_path = resolved
