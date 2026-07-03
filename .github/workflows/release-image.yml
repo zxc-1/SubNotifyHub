@@ -46,10 +46,15 @@ jobs:
         run: |
           set -euo pipefail
           image="${{ secrets.DOCKERHUB_USERNAME }}/emby_notifier"
-          short_sha="${GITHUB_SHA::7}"
-          # 始终发布 latest 与 sha 短哈希两个 tag
+          # 从 core/version.py 读版本号（single source of truth）
+          version="$(sed -n 's/^__version__ = "\(.*\)"/\1/p' core/version.py | head -n1)"
+          if [[ -z "${version}" ]]; then
+            echo "无法从 core/version.py 解析 __version__" >&2
+            exit 1
+          fi
+          # 始终发布 latest 与版本号两个 tag
           tags="${image}:latest"
-          tags="${tags},${image}:sha-${short_sha}"
+          tags="${tags},${image}:${version}"
           # 手动触发时若提供了 tag 输入，追加该 tag
           extra="${{ github.event.inputs.tag }}"
           if [[ -n "${extra}" ]]; then

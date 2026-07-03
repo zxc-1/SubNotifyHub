@@ -40,7 +40,7 @@ _LOG_JOB_DONE = "✅ NSFW 任务执行完成"
 
 
 def _default_cover_dir() -> str:
-    resolved, _used_fallback = resolve_file_with_data_fallback("data/crawler/covers", fallback_name="crawler/covers", managed_prefix="/data")
+    resolved, _used_fallback = resolve_file_with_data_fallback("/data/crawler/covers", fallback_name="crawler/covers", managed_prefix="/data")
     return str(resolved)
 
 

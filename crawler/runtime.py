@@ -208,7 +208,7 @@ async def _ensure_pool(app_state: Any) -> SQLitePool:
 
 
 def _default_cover_dir() -> str:
-    resolved, _used_fallback = resolve_file_with_data_fallback("data/crawler/covers", fallback_name="crawler/covers", managed_prefix="/data")
+    resolved, _used_fallback = resolve_file_with_data_fallback("/data/crawler/covers", fallback_name="crawler/covers", managed_prefix="/data")
     return str(resolved)
 
 

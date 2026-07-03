@@ -82,8 +82,16 @@ def test_stats_preserves_payload_and_all_degraded_components_when_emby_and_store
     async def _fail_snapshot():
         raise RuntimeError("store snapshot failed")
 
+    def _fail_list_subscriptions(status=None):
+        del status
+        raise RuntimeError("hotlist store failed")
+
     monkeypatch.setattr(uc._emby, "item_counts", _fail_counts)
     monkeypatch.setattr(uc._emby, "recent_items", _fail_recent)
+    # hotlist 也是 get_stats 读取的数据源之一；本用例意在验证 emby+store 全失败时
+    # payload 归零且各组件降级，因此必须让 hotlist 也走失败路径，否则会读到宿主机
+    # 真实订阅数据导致断言随环境漂移（测试隔离缺陷）。
+    monkeypatch.setattr("douban_hotlist.store.list_subscriptions", _fail_list_subscriptions)
 
     app = SimpleNamespace(
         state=SimpleNamespace(
@@ -109,6 +117,7 @@ def test_stats_preserves_payload_and_all_degraded_components_when_emby_and_store
         "emby.recent_7d",
         "recent_store.total_count",
         "recent_store.weekly",
+        "hotlist",
     }.issubset(set(result["degraded_components"]))
 
 

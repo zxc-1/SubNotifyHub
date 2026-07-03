@@ -20,7 +20,7 @@ from core.logging import get_biz_logger
 
 biz = get_biz_logger(__name__)
 
-DEFAULT_INCREMENTAL_PATH = "data/dedup/incremental.json"
+DEFAULT_INCREMENTAL_PATH = "/data/dedup/incremental.json"
 
 
 def get_default_incremental_path() -> Path:
