@@ -8,7 +8,6 @@
 - clean: 清理操作模型
 - monitor: 入库监控模型
 - config: 配置模型
-- whitelist: 白名单模型
 - operation: 操作日志模型
 - template: 规则模板模型
 - chart: 图表数据模型
@@ -28,7 +27,6 @@ from .operation import OperationFile, OperationLogEntry, UndoResult
 from .scan import ScanOptions, ScanTaskStatus
 from .scoring import AdultScoringWeights, NormalScoringWeights, ScoreBreakdown, ScoringConfig
 from .template import BUILTIN_TEMPLATES, RuleTemplate, TemplateWeights, get_builtin_template
-from .whitelist import WhitelistData, WhitelistItem
 
 __all__ = [
     # constants
@@ -56,9 +54,6 @@ __all__ = [
     "DuplicateMatch",
     # config
     "DedupConfig",
-    # whitelist
-    "WhitelistItem",
-    "WhitelistData",
     # operation
     "OperationFile",
     "OperationLogEntry",

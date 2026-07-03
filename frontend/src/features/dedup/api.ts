@@ -180,14 +180,6 @@ export interface PageQuery extends Record<string, unknown> {
   page_size?: number
 }
 
-export interface WhitelistItem {
-  item_id: string
-  kind: 'file' | 'directory'
-  value: string
-  added_at?: number
-  [key: string]: unknown
-}
-
 export interface TemplateItem {
   name: string
   display_name?: string
@@ -325,9 +317,6 @@ export function useDedupApi() {
         return G<{ recommend: string; reason?: string }>(
           `/files/${encodeURIComponent(fileId)}/recommend`,
         )
-      },
-      whitelist(fileId: string) {
-        return P<WhitelistItem>(`/files/${encodeURIComponent(fileId)}/whitelist`)
       },
       clean(fileId: string) {
         return P<{ ok?: boolean }>(`/files/${encodeURIComponent(fileId)}/clean`)

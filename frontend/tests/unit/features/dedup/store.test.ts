@@ -86,7 +86,6 @@ function createMockApi() {
     files: {
       detail: vi.fn(),
       recommend: vi.fn(),
-      whitelist: vi.fn(),
       clean: vi.fn(),
       thumbnailUrl: vi.fn(),
     },
@@ -138,13 +137,6 @@ function createMockApi() {
       active: vi.fn(),
       setActive: vi.fn(),
       save: vi.fn(),
-      remove: vi.fn(),
-    },
-    whitelist: {
-      list: vi.fn(),
-      addFile: vi.fn(),
-      addDirectory: vi.fn(),
-      addBatch: vi.fn(),
       remove: vi.fn(),
     },
     config: {

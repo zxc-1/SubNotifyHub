@@ -61,8 +61,6 @@ if TYPE_CHECKING:
     get_ingest_monitor: _Any
     LogActionResult: _Any
     BatchLogActionResult: _Any
-    WhitelistManager: _Any
-    get_whitelist_manager: _Any
     DedupNotifier: _Any
     NotifyConfig: _Any
     get_dedup_notifier: _Any
@@ -142,8 +140,6 @@ __all__ = [
     "get_ingest_monitor",
     "LogActionResult",
     "BatchLogActionResult",
-    "WhitelistManager",
-    "get_whitelist_manager",
     "DedupNotifier",
     "NotifyConfig",
     "get_dedup_notifier",
@@ -231,8 +227,6 @@ _EXPORT_MAP = {
     "get_ingest_monitor": ".services",
     "LogActionResult": ".services",
     "BatchLogActionResult": ".services",
-    "WhitelistManager": ".services",
-    "get_whitelist_manager": ".services",
     "DedupNotifier": ".services",
     "NotifyConfig": ".services",
     "get_dedup_notifier": ".services",

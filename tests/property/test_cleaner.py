@@ -23,7 +23,6 @@ from services.dedup.models import (
     MediaFile,
 )
 from services.dedup.services.cleaner import Cleaner, get_cleaner
-from services.dedup.services.whitelist import WhitelistManager
 
 # ============================================================================
 # Strategies
@@ -630,60 +629,6 @@ class TestProperty31DryRunConsistency:
 
         asyncio.run(_test())
 
-    def test_dry_run_marks_whitelist_files_as_skipped(self):
-        """dry_run 应将白名单文件标记为跳过
-
-        **Validates: Requirements 13.2**
-        """
-
-        async def _test():
-            whitelist_manager = WhitelistManager()
-            cleaner = Cleaner(whitelist_manager=whitelist_manager)
-
-            # 创建文件
-            files = [
-                make_media_file(
-                    path="/media/protected.mkv",
-                    name="protected.mkv",
-                    size=1024 * 1024 * 100,
-                ),
-                make_media_file(
-                    path="/media/normal.mkv",
-                    name="normal.mkv",
-                    size=1024 * 1024 * 200,
-                ),
-            ]
-            cleaner.set_file_cache(files)
-
-            # 将第一个文件添加到白名单
-            await whitelist_manager.add_file(
-                file_id=files[0].file_id,
-                path=files[0].path,
-                reason="测试保护",
-            )
-
-            request = CleanRequest(
-                file_ids=[f.file_id for f in files],
-                action="delete",
-                dry_run=True,
-            )
-
-            result = await cleaner.clean_files(request)
-
-            # 验证白名单文件被跳过
-            assert result.skipped_count == 1
-            assert result.success_count == 1
-
-            # 验证详情中的状态
-            protected_detail = next(d for d in result.file_details if d.path == "/media/protected.mkv")
-            assert protected_detail.status == "skipped"
-            assert "白名单" in protected_detail.reason
-
-            normal_detail = next(d for d in result.file_details if d.path == "/media/normal.mkv")
-            assert normal_detail.status == "pending"
-
-        asyncio.run(_test())
-
     def test_dry_run_tracks_affected_groups(self):
         """dry_run 应追踪受影响的重复组
 
@@ -807,62 +752,5 @@ class TestProperty31DryRunConsistency:
 
             # 验证实际调用了回收站删除
             assert len(delete_calls) == 3
-
-        asyncio.run(_test())
-
-    def test_whitelist_protection_in_actual_clean(self):
-        """实际清理也应跳过白名单文件
-
-        **Validates: Requirements 13.2**
-        """
-
-        async def _test():
-            delete_calls = []
-
-            class MockCloud115Ops:
-                async def delete_file(self, file_id: str, to_recycle: bool = True) -> bool:
-                    delete_calls.append(file_id)
-                    return True
-
-            whitelist_manager = WhitelistManager()
-            cleaner = Cleaner(
-                cloud115_ops=MockCloud115Ops(),
-                whitelist_manager=whitelist_manager,
-            )
-
-            # 创建文件
-            protected_file = make_media_file(
-                path="/media/protected.mkv",
-                name="protected.mkv",
-            )
-            normal_file = make_media_file(
-                path="/media/normal.mkv",
-                name="normal.mkv",
-            )
-            cleaner.set_file_cache([protected_file, normal_file])
-
-            # 将第一个文件添加到白名单
-            await whitelist_manager.add_file(
-                file_id=protected_file.file_id,
-                path=protected_file.path,
-                reason="测试保护",
-            )
-
-            request = CleanRequest(
-                file_ids=[protected_file.file_id, normal_file.file_id],
-                action="trash",
-                dry_run=False,
-            )
-
-            result = await cleaner.clean_files(request)
-
-            # 验证只删除了非白名单文件
-            assert len(delete_calls) == 1
-            assert normal_file.file_id in delete_calls
-            assert protected_file.file_id not in delete_calls
-
-            # 验证结果
-            assert result.success_count == 1
-            assert result.skipped_count == 1
 
         asyncio.run(_test())

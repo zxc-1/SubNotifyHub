@@ -20,7 +20,7 @@ from core.logging import get_biz_logger_adapter
 from ..core.quality_scorer import QualityScorer, get_scorer
 from ..models import DuplicateGroup, MediaFile, OperationFile
 from ..stores.task_store import TaskStore, get_task_store
-from .errors import OperationLogPersistenceError, WhitelistPersistenceError
+from .errors import OperationLogPersistenceError
 
 logger = get_biz_logger_adapter(__name__)
 
@@ -404,96 +404,6 @@ class FileOpsService:
                 exc_info=True,
             )
             raise OperationLogPersistenceError("operation log was not persisted") from exc
-
-    async def add_to_whitelist(
-        self,
-        file_id: str,
-        task_id: Optional[str] = None,
-    ) -> bool:
-        """将文件加入白名单
-
-        Args:
-            file_id: 文件 ID
-            task_id: 任务 ID，可选
-
-        Returns:
-            是否成功
-
-        Validates: Requirements 23.3
-        """
-        # 查找文件
-        file, _ = await self._find_file(file_id, task_id)
-        if file is None:
-            return False
-
-        # 调用白名单服务
-        from .whitelist import get_whitelist_manager
-
-        whitelist = get_whitelist_manager()
-        try:
-            await whitelist.add_file(file.file_id, file.path, reason=f"手动添加: {file.name}")
-        except Exception as exc:
-            logger.warn("⚠️ 单文件加白失败：文件加入白名单时发生异常，已停止并返回稳定错误。", file_id=file_id, exc_info=True)
-            raise WhitelistPersistenceError("whitelist data could not be persisted") from exc
-
-        logger.ok("✅ 白名单更新成功：文件已加入白名单，后续去重清理将跳过该文件。无需操作。", file_id=file_id, 路径=str(getattr(file, "path", "") or ""))
-
-        return True
-
-    async def add_files_to_whitelist_batch(
-        self,
-        file_ids: list[str],
-        task_id: Optional[str] = None,
-    ) -> dict[str, Any]:
-        """批量将文件加入白名单
-
-        相比循环调用 ``add_to_whitelist``，本方法只解析一次 task / 扫描结果，
-        减少重复的全局 lookup 与日志噪声；前端的"批量加白"按钮专用入口。
-
-        Args:
-            file_ids: 文件 ID 列表
-            task_id: 任务 ID，可选
-
-        Returns:
-            ``{"success_count": int, "failed_count": int, "failed_ids": [str]}``
-        """
-        from .whitelist import get_whitelist_manager
-
-        whitelist = get_whitelist_manager()
-        success: list[str] = []
-        failed: list[str] = []
-        file_by_id = await self._get_file_lookup(task_id)
-
-        for file_id in file_ids:
-            file = file_by_id.get(file_id)
-            if file is None:
-                failed.append(file_id)
-                continue
-            try:
-                await whitelist.add_file(file.file_id, file.path, reason=f"手动添加: {file.name}")
-                success.append(file_id)
-            except Exception as exc:
-                logger.warn("⚠️ 批量加白失败：单个文件加入白名单时发生异常，已跳过该项继续。", file_id=file_id, exc_info=True)
-                raise WhitelistPersistenceError("whitelist data could not be persisted") from exc
-
-        if success:
-            logger.ok(
-                "✅ 批量加白完成：选中文件已加入白名单，后续去重清理将跳过这些文件。",
-                成功数=len(success),
-                失败数=len(failed),
-            )
-
-        return {
-            "success_count": len(success),
-            "failed_count": len(failed),
-            "failed_ids": failed,
-        }
-
-    async def _get_file_lookup(self, task_id: Optional[str] = None) -> dict[str, MediaFile]:
-        groups = await self._get_groups(task_id)
-        if not groups:
-            return {}
-        return {file.file_id: file for group in groups for file in group.files}
 
     def _get_thumbnail_url(self, file: MediaFile) -> Optional[str]:
         """获取文件缩略图 URL

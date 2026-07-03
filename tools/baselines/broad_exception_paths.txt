@@ -167,10 +167,6 @@ services/dedup/api/sources.py::_pick_cid
 services/dedup/api/sources.py::list_115_downpaths
 services/dedup/api/sources.py::list_115_folders
 services/dedup/api/sources.py::list_emby_libraries
-services/dedup/api/whitelist.py::add_directory_to_whitelist
-services/dedup/api/whitelist.py::add_file_to_whitelist
-services/dedup/api/whitelist.py::get_whitelist
-services/dedup/api/whitelist.py::remove_from_whitelist
 services/dedup/bootstrap.py::reset_clients
 services/dedup/client_registry.py::reset
 services/dedup/cloud115_gateway.py::build_cloud115_client
@@ -196,8 +192,6 @@ services/dedup/services/cleaner.py::_log_clean_operation
 services/dedup/services/cleaner.py::clean_files
 services/dedup/services/cleaner.py::get_cleaner
 services/dedup/services/file_ops.py::_log_clean_file_operation
-services/dedup/services/file_ops.py::add_files_to_whitelist_batch
-services/dedup/services/file_ops.py::add_to_whitelist
 services/dedup/services/file_ops.py::clean_file
 services/dedup/services/ingest_monitor.py::_ensure_loaded
 services/dedup/services/ingest_monitor.py::_extract_file_from_event
@@ -229,9 +223,6 @@ services/dedup/services/scheduler.py::_load_from_store
 services/dedup/services/scheduler.py::_persist_state
 services/dedup/services/scheduler.py::_scheduler_loop
 services/dedup/services/scheduler.py::get_scheduler
-services/dedup/services/whitelist.py::_load_data
-services/dedup/services/whitelist.py::_save_data
-services/dedup/services/whitelist.py::get_whitelist_manager
 services/dedup/stores/config_store.py::_load_config
 services/dedup/stores/config_store.py::get_raw
 services/dedup/stores/incremental_store.py::_load

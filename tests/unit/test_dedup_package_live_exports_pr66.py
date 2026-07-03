@@ -105,11 +105,6 @@ def _build_service_modules() -> dict[str, ModuleType]:
             ScheduleStatus=object(),
             get_scheduler=object(),
         ),
-        "services.dedup.services.whitelist": _make_module(
-            "services.dedup.services.whitelist",
-            WhitelistManager=object(),
-            get_whitelist_manager=object(),
-        ),
     }
 
 
@@ -234,11 +229,6 @@ def _build_model_modules() -> dict[str, ModuleType]:
             RuleTemplate=object(),
             TemplateWeights=object(),
             get_builtin_template=object(),
-        ),
-        "services.dedup.models.whitelist": _make_module(
-            "services.dedup.models.whitelist",
-            WhitelistData=object(),
-            WhitelistItem=object(),
         ),
     }
 

@@ -5,7 +5,6 @@ Endpoints:
 - GET /files/{file_id} - Get file detail with score breakdown
 - POST /files/{file_id}/recommend - Set file as recommended version
 - POST /files/{file_id}/clean - Clean a single file
-- POST /files/{file_id}/whitelist - Add file to whitelist by file ID
 - GET /files/{file_id}/thumbnail - Get file thumbnail URL
 """
 
@@ -16,11 +15,9 @@ from typing import Any, Dict, Optional
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 
-from services.dedup.services.errors import OperationLogPersistenceError, WhitelistPersistenceError
+from services.dedup.services.errors import OperationLogPersistenceError
 
 from ._schemas import (
-    AddFileToWhitelistResponse,
-    BatchAddFilesToWhitelistResponse,
     CleanFileResponse,
     GetFileDetailResponse,
     GetFileThumbnailResponse,
@@ -80,33 +77,10 @@ def _score_breakdown_payload(score_breakdown: Any, *, total: Optional[float]) ->
     return payload
 
 
-def _clean_file_ids(values: Any) -> list[str] | None:
-    if not isinstance(values, list):
-        return None
-    if not values:
-        return []
-    cleaned: list[str] = []
-    for value in values:
-        if not isinstance(value, str):
-            return None
-        file_id = value.strip()
-        if not file_id:
-            return None
-        cleaned.append(file_id)
-    return cleaned
-
-
 def _files_operation_log_failed_response() -> JSONResponse:
     return JSONResponse(
         status_code=500,
         content=_error_response("dedup.files.operation_log_failed", "文件已清理，但操作日志未保存，请检查操作日志存储状态"),
-    )
-
-
-def _files_whitelist_failed_response() -> JSONResponse:
-    return JSONResponse(
-        status_code=500,
-        content=_error_response("dedup.files.whitelist_failed", "白名单保存失败，请检查白名单存储状态"),
     )
 
 
@@ -147,22 +121,6 @@ def _clean_single_file_failed_response(file_id: str, result: Any) -> JSONRespons
     if getattr(result, "error_code", "") == "invalid_target_dir" or message == "target_dir 必须是目录 cid（整数）":
         return JSONResponse(status_code=400, content=_error_response("dedup.files.invalid_target_dir", message))
     return JSONResponse(status_code=400, content=_error_response("dedup.files.clean_failed", message))
-
-
-async def _read_optional_body_task_id(request: Request) -> tuple[Optional[str], JSONResponse | None]:
-    """Read legacy JSON body task_id for single-file whitelist compatibility."""
-    content_type = request.headers.get("content-type", "")
-    if "application/json" not in content_type:
-        return None, None
-    raw_body = await request.body()
-    if raw_body == b"":
-        return None, None
-    body = await _json_object_or_error(request)
-    invalid_task_id_response = _validate_optional_task_id(body.get("task_id"), present="task_id" in body)
-    if invalid_task_id_response is not None:
-        return None, invalid_task_id_response
-    value = body.get("task_id")
-    return _normalize_optional_task_id(value if isinstance(value, str) else None), None
 
 
 @router.get("/files/{file_id}", response_class=JSONResponse, response_model=GetFileDetailResponse)
@@ -298,89 +256,6 @@ async def clean_single_file(
             "released_size": result.released_size,
             "target_path": result.target_path,
             "message": "文件已清理",
-        }
-    )
-
-
-@router.post("/files/{file_id}/whitelist", response_class=JSONResponse, response_model=AddFileToWhitelistResponse)
-async def add_file_to_whitelist_by_id(
-    request: Request,
-    file_id: str,
-    task_id: Optional[str] = Query(None, description="Task ID"),
-    user: str = Depends(get_admin_user),
-) -> Dict[str, Any] | JSONResponse:
-    """Add file to whitelist by file ID.
-
-    Requirements: 23.3
-    """
-    log_fetch(logger, f"将文件加入白名单 - file_id={file_id}")
-
-    from services.dedup import get_file_ops_service
-
-    invalid_task_id_response = _validate_optional_task_id(task_id, present=task_id is not None)
-    if invalid_task_id_response is not None:
-        return invalid_task_id_response
-    body_task_id, invalid_task_id_response = await _read_optional_body_task_id(request)
-    if invalid_task_id_response is not None:
-        return invalid_task_id_response
-    resolved_task_id = _normalize_optional_task_id(task_id) or body_task_id
-    service = get_file_ops_service()
-    try:
-        success = await service.add_to_whitelist(file_id, resolved_task_id)
-    except WhitelistPersistenceError:
-        return _files_whitelist_failed_response()
-
-    if not success:
-        return JSONResponse(status_code=404, content=_error_response("dedup.files.not_found", f"文件 {file_id} 不存在"))
-
-    return _success_response(
-        {
-            "file_id": file_id,
-            "added": True,
-            "message": "文件已加入白名单",
-        }
-    )
-
-
-@router.post("/files/whitelist/batch", response_class=JSONResponse, response_model=BatchAddFilesToWhitelistResponse)
-async def add_files_to_whitelist_batch(
-    request: Request,
-    user: str = Depends(get_admin_user),
-) -> Dict[str, Any] | JSONResponse:
-    """Batch add multiple files to whitelist.
-
-    Body: ``{"file_ids": ["..."], "task_id": "..." (optional)}``
-    """
-    log_fetch(logger, "批量将文件加入白名单")
-
-    body = await _json_object_or_error(request)
-    file_ids = _clean_file_ids(body.get("file_ids", []))
-    task_id = body.get("task_id")
-    invalid_task_id_response = _validate_optional_task_id(task_id, present="task_id" in body)
-    if invalid_task_id_response is not None:
-        return invalid_task_id_response
-    normalized_task_id = _normalize_optional_task_id(task_id if isinstance(task_id, str) else None)
-
-    if file_ids is None:
-        return JSONResponse(status_code=400, content=_error_response("dedup.files.invalid_file_ids", "file_ids 必须是非空字符串列表"))
-
-    if not file_ids:
-        return JSONResponse(status_code=400, content=_error_response("dedup.files.no_files", "未指定要加白的文件"))
-
-    from services.dedup import get_file_ops_service
-
-    service = get_file_ops_service()
-    try:
-        result = await service.add_files_to_whitelist_batch(file_ids, normalized_task_id)
-    except WhitelistPersistenceError:
-        return _files_whitelist_failed_response()
-
-    return _success_response(
-        {
-            "success_count": result["success_count"],
-            "failed_count": result["failed_count"],
-            "failed_ids": result["failed_ids"],
-            "message": f"已加白 {result['success_count']}/{len(file_ids)} 个",
         }
     )
 

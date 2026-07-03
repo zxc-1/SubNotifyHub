@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
-"""Files module response schemas: detail / recommend / clean / whitelist / batch-whitelist / thumbnail."""
+"""Files module response schemas: detail / recommend / clean / thumbnail."""
 
 from __future__ import annotations
 
-from typing import List, Optional
+from typing import Optional
 
 from ._envelope import DedupSuccessEnvelope, _StrictData
 from ._shared import ScoreBreakdownItem
@@ -60,23 +60,6 @@ class FileCleanData(_StrictData):
     message: str
 
 
-class FileWhitelistAddedData(_StrictData):
-    """``POST /files/{file_id}/whitelist`` 的 ``data`` 子结构。"""
-
-    file_id: str
-    added: bool
-    message: str
-
-
-class FilesWhitelistBatchData(_StrictData):
-    """``POST /files/whitelist/batch`` 的 ``data`` 子结构。"""
-
-    success_count: int
-    failed_count: int
-    failed_ids: List[str]
-    message: str
-
-
 class FileThumbnailData(_StrictData):
     """``GET /files/{file_id}/thumbnail`` 的 ``data`` 子结构。"""
 
@@ -87,8 +70,6 @@ class FileThumbnailData(_StrictData):
 GetFileDetailResponse = DedupSuccessEnvelope[FileDetailData]
 SetFileRecommendedResponse = DedupSuccessEnvelope[FileRecommendData]
 CleanFileResponse = DedupSuccessEnvelope[FileCleanData]
-AddFileToWhitelistResponse = DedupSuccessEnvelope[FileWhitelistAddedData]
-BatchAddFilesToWhitelistResponse = DedupSuccessEnvelope[FilesWhitelistBatchData]
 GetFileThumbnailResponse = DedupSuccessEnvelope[FileThumbnailData]
 
 
@@ -96,13 +77,9 @@ __all__ = [
     "FileDetailData",
     "FileRecommendData",
     "FileCleanData",
-    "FileWhitelistAddedData",
-    "FilesWhitelistBatchData",
     "FileThumbnailData",
     "GetFileDetailResponse",
     "SetFileRecommendedResponse",
     "CleanFileResponse",
-    "AddFileToWhitelistResponse",
-    "BatchAddFilesToWhitelistResponse",
     "GetFileThumbnailResponse",
 ]

@@ -676,50 +676,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/admin/api/dedup/files/{file_id}/whitelist": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Add File To Whitelist By Id
-         * @description Add file to whitelist by file ID.
-         *
-         *     Requirements: 23.3
-         */
-        post: operations["add_file_to_whitelist_by_id_admin_api_dedup_files__file_id__whitelist_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/api/dedup/files/whitelist/batch": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Add Files To Whitelist Batch
-         * @description Batch add multiple files to whitelist.
-         *
-         *     Body: ``{"file_ids": ["..."], "task_id": "..." (optional)}``
-         */
-        post: operations["add_files_to_whitelist_batch_admin_api_dedup_files_whitelist_batch_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/admin/api/dedup/groups": {
         parameters: {
             query?: never;
@@ -1379,86 +1335,6 @@ export interface paths {
          */
         put: operations["set_active_template_admin_api_dedup_templates_active_put"];
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/api/dedup/whitelist": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Whitelist
-         * @description Get whitelist items.
-         */
-        get: operations["get_whitelist_admin_api_dedup_whitelist_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/api/dedup/whitelist/{item_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /**
-         * Remove From Whitelist
-         * @description Remove an item from whitelist.
-         */
-        delete: operations["remove_from_whitelist_admin_api_dedup_whitelist__item_id__delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/api/dedup/whitelist/directory": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Add Directory To Whitelist
-         * @description Add a directory to whitelist.
-         */
-        post: operations["add_directory_to_whitelist_admin_api_dedup_whitelist_directory_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/api/dedup/whitelist/file": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Add File To Whitelist
-         * @description Add a file to whitelist.
-         */
-        post: operations["add_file_to_whitelist_admin_api_dedup_whitelist_file_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2667,50 +2543,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/dedup/files/{file_id}/whitelist": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Add File To Whitelist By Id
-         * @description Add file to whitelist by file ID.
-         *
-         *     Requirements: 23.3
-         */
-        post: operations["add_file_to_whitelist_by_id_api_dedup_files__file_id__whitelist_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/dedup/files/whitelist/batch": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Add Files To Whitelist Batch
-         * @description Batch add multiple files to whitelist.
-         *
-         *     Body: ``{"file_ids": ["..."], "task_id": "..." (optional)}``
-         */
-        post: operations["add_files_to_whitelist_batch_api_dedup_files_whitelist_batch_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/dedup/groups": {
         parameters: {
             query?: never;
@@ -3370,86 +3202,6 @@ export interface paths {
          */
         put: operations["set_active_template_api_dedup_templates_active_put"];
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/dedup/whitelist": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Whitelist
-         * @description Get whitelist items.
-         */
-        get: operations["get_whitelist_api_dedup_whitelist_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/dedup/whitelist/{item_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /**
-         * Remove From Whitelist
-         * @description Remove an item from whitelist.
-         */
-        delete: operations["remove_from_whitelist_api_dedup_whitelist__item_id__delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/dedup/whitelist/directory": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Add Directory To Whitelist
-         * @description Add a directory to whitelist.
-         */
-        post: operations["add_directory_to_whitelist_api_dedup_whitelist_directory_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/dedup/whitelist/file": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Add File To Whitelist
-         * @description Add a file to whitelist.
-         */
-        post: operations["add_file_to_whitelist_api_dedup_whitelist_file_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4305,33 +4057,9 @@ export interface components {
             /** Timestamp */
             timestamp: string;
         };
-        /** DedupSuccessEnvelope[FilesWhitelistBatchData] */
-        DedupSuccessEnvelope_FilesWhitelistBatchData_: {
-            data: components["schemas"]["FilesWhitelistBatchData"];
-            /**
-             * Success
-             * @default true
-             * @constant
-             */
-            success: true;
-            /** Timestamp */
-            timestamp: string;
-        };
         /** DedupSuccessEnvelope[FileThumbnailData] */
         DedupSuccessEnvelope_FileThumbnailData_: {
             data: components["schemas"]["FileThumbnailData"];
-            /**
-             * Success
-             * @default true
-             * @constant
-             */
-            success: true;
-            /** Timestamp */
-            timestamp: string;
-        };
-        /** DedupSuccessEnvelope[FileWhitelistAddedData] */
-        DedupSuccessEnvelope_FileWhitelistAddedData_: {
-            data: components["schemas"]["FileWhitelistAddedData"];
             /**
              * Success
              * @default true
@@ -4641,42 +4369,6 @@ export interface components {
             /** Timestamp */
             timestamp: string;
         };
-        /** DedupSuccessEnvelope[WhitelistAddedData] */
-        DedupSuccessEnvelope_WhitelistAddedData_: {
-            data: components["schemas"]["WhitelistAddedData"];
-            /**
-             * Success
-             * @default true
-             * @constant
-             */
-            success: true;
-            /** Timestamp */
-            timestamp: string;
-        };
-        /** DedupSuccessEnvelope[WhitelistListData] */
-        DedupSuccessEnvelope_WhitelistListData_: {
-            data: components["schemas"]["WhitelistListData"];
-            /**
-             * Success
-             * @default true
-             * @constant
-             */
-            success: true;
-            /** Timestamp */
-            timestamp: string;
-        };
-        /** DedupSuccessEnvelope[WhitelistRemovedData] */
-        DedupSuccessEnvelope_WhitelistRemovedData_: {
-            data: components["schemas"]["WhitelistRemovedData"];
-            /**
-             * Success
-             * @default true
-             * @constant
-             */
-            success: true;
-            /** Timestamp */
-            timestamp: string;
-        };
         /**
          * EmbyLibrariesData
          * @description ``GET /sources/emby/libraries`` 的 ``data`` 子结构。
@@ -4860,20 +4552,6 @@ export interface components {
             old_recommended_id?: string | null;
         };
         /**
-         * FilesWhitelistBatchData
-         * @description ``POST /files/whitelist/batch`` 的 ``data`` 子结构。
-         */
-        FilesWhitelistBatchData: {
-            /** Failed Count */
-            failed_count: number;
-            /** Failed Ids */
-            failed_ids: string[];
-            /** Message */
-            message: string;
-            /** Success Count */
-            success_count: number;
-        };
-        /**
          * FileThumbnailData
          * @description ``GET /files/{file_id}/thumbnail`` 的 ``data`` 子结构。
          */
@@ -4882,18 +4560,6 @@ export interface components {
             file_id: string;
             /** Thumbnail Url */
             thumbnail_url?: string | null;
-        };
-        /**
-         * FileWhitelistAddedData
-         * @description ``POST /files/{file_id}/whitelist`` 的 ``data`` 子结构。
-         */
-        FileWhitelistAddedData: {
-            /** Added */
-            added: boolean;
-            /** File Id */
-            file_id: string;
-            /** Message */
-            message: string;
         };
         /**
          * GetScanActiveResponse
@@ -5872,66 +5538,6 @@ export interface components {
             /** Error Type */
             type: string;
         };
-        /**
-         * WhitelistAddedData
-         * @description ``POST /whitelist/file`` 与 ``/whitelist/directory`` 的 ``data`` 子结构。
-         */
-        WhitelistAddedData: {
-            /** Added At */
-            added_at?: string | null;
-            /** Item Id */
-            item_id: string;
-            /** Item Type */
-            item_type: string;
-            /** Message */
-            message: string;
-            /** Path */
-            path: string;
-        };
-        /**
-         * WhitelistItem
-         * @description 白名单单项 (列表 + add-* 共用)。
-         */
-        WhitelistItem: {
-            /** Added At */
-            added_at?: string | null;
-            /** Item Id */
-            item_id: string;
-            /** Item Type */
-            item_type: string;
-            /** Path */
-            path: string;
-            /** Reason */
-            reason?: string | null;
-        };
-        /**
-         * WhitelistListData
-         * @description ``GET /whitelist`` 的 ``data`` 子结构。
-         */
-        WhitelistListData: {
-            /** Items */
-            items: components["schemas"]["WhitelistItem"][];
-            /** Page */
-            page: number;
-            /** Page Size */
-            page_size: number;
-            /** Total Count */
-            total_count: number;
-            /** Total Pages */
-            total_pages: number;
-        };
-        /**
-         * WhitelistRemovedData
-         * @description ``DELETE /whitelist/{item_id}`` 的 ``data`` 子结构。
-         */
-        WhitelistRemovedData: {
-            /** Item Id */
-            item_id: string;
-            /** Message */
-            message: string;
-            /** Removed */
-            removed: boolean;
-        };
     };
     responses: never;
     parameters: never;
@@ -6829,60 +6435,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    add_file_to_whitelist_by_id_admin_api_dedup_files__file_id__whitelist_post: {
-        parameters: {
-            query?: {
-                /** @description Task ID */
-                task_id?: string | null;
-            };
-            header?: never;
-            path: {
-                file_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DedupSuccessEnvelope_FileWhitelistAddedData_"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    add_files_to_whitelist_batch_admin_api_dedup_files_whitelist_batch_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DedupSuccessEnvelope_FilesWhitelistBatchData_"];
                 };
             };
         };
@@ -7894,111 +7446,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DedupSuccessEnvelope_TemplateActivatedData_"];
-                };
-            };
-        };
-    };
-    get_whitelist_admin_api_dedup_whitelist_get: {
-        parameters: {
-            query?: {
-                /** @description Page number */
-                page?: number;
-                /** @description Items per page */
-                page_size?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DedupSuccessEnvelope_WhitelistListData_"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    remove_from_whitelist_admin_api_dedup_whitelist__item_id__delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                item_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DedupSuccessEnvelope_WhitelistRemovedData_"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    add_directory_to_whitelist_admin_api_dedup_whitelist_directory_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DedupSuccessEnvelope_WhitelistAddedData_"];
-                };
-            };
-        };
-    };
-    add_file_to_whitelist_admin_api_dedup_whitelist_file_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DedupSuccessEnvelope_WhitelistAddedData_"];
                 };
             };
         };
@@ -9702,60 +9149,6 @@ export interface operations {
             };
         };
     };
-    add_file_to_whitelist_by_id_api_dedup_files__file_id__whitelist_post: {
-        parameters: {
-            query?: {
-                /** @description Task ID */
-                task_id?: string | null;
-            };
-            header?: never;
-            path: {
-                file_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DedupSuccessEnvelope_FileWhitelistAddedData_"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    add_files_to_whitelist_batch_api_dedup_files_whitelist_batch_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DedupSuccessEnvelope_FilesWhitelistBatchData_"];
-                };
-            };
-        };
-    };
     get_duplicate_groups_api_dedup_groups_get: {
         parameters: {
             query?: {
@@ -10763,111 +10156,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DedupSuccessEnvelope_TemplateActivatedData_"];
-                };
-            };
-        };
-    };
-    get_whitelist_api_dedup_whitelist_get: {
-        parameters: {
-            query?: {
-                /** @description Page number */
-                page?: number;
-                /** @description Items per page */
-                page_size?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DedupSuccessEnvelope_WhitelistListData_"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    remove_from_whitelist_api_dedup_whitelist__item_id__delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                item_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DedupSuccessEnvelope_WhitelistRemovedData_"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    add_directory_to_whitelist_api_dedup_whitelist_directory_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DedupSuccessEnvelope_WhitelistAddedData_"];
-                };
-            };
-        };
-    };
-    add_file_to_whitelist_api_dedup_whitelist_file_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DedupSuccessEnvelope_WhitelistAddedData_"];
                 };
             };
         };

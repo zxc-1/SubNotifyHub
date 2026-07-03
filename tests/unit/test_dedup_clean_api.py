@@ -346,8 +346,8 @@ def test_clean_endpoints_reject_non_numeric_move_target_dir(monkeypatch: pytest.
     assert payload["error"]["code"] == "dedup.clean.invalid_target_dir"
 
 
-def test_clean_api_returns_all_skipped_when_every_file_is_protected(monkeypatch: pytest.MonkeyPatch) -> None:
-    """所有目标都被白名单跳过时, 后端返回 dedup.clean.all_skipped 而不是 success.
+def test_clean_api_returns_all_skipped_when_every_file_is_skipped(monkeypatch: pytest.MonkeyPatch) -> None:
+    """所有目标都被跳过时, 后端返回 dedup.clean.all_skipped 而不是 success.
 
     根治 M7: groupDrawer 不再做 preview-then-execute 双调用,
     依赖后端在 ALL_SKIPPED 场景返回 4xx 让前端 catch (err) 显示原因。
@@ -377,7 +377,7 @@ def test_clean_api_returns_all_skipped_when_every_file_is_protected(monkeypatch:
     assert "2 个文件被跳过" in payload["error"]["message"]
 
 
-def test_clean_execute_alias_returns_all_skipped_for_full_whitelist_match(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_clean_execute_alias_returns_all_skipped_for_full_skip(monkeypatch: pytest.MonkeyPatch) -> None:
     """`/clean/execute` alias 也覆盖 ALL_SKIPPED 路径。"""
 
     class _Cleaner:
@@ -431,49 +431,6 @@ def test_clean_api_exposes_skipped_count_in_success_payload(monkeypatch: pytest.
     assert payload["data"]["failed_count"] == 0
     assert payload["data"]["skipped_count"] == 1
     assert payload["data"]["released_size"] == 4096
-
-
-def test_clean_api_fails_closed_when_whitelist_store_read_fails(monkeypatch: pytest.MonkeyPatch) -> None:
-    from services.dedup.models import MediaFile
-    from services.dedup.services.cleaner import Cleaner
-    from services.dedup.services.whitelist import WhitelistManager
-
-    delete_calls: list[tuple[str, bool]] = []
-
-    class _BrokenWhitelistStore:
-        async def get_raw(self, _key: str) -> str:
-            raise OSError("whitelist store unavailable")
-
-    class _CloudOps:
-        async def delete_file(self, file_id: str, *, to_recycle: bool) -> bool:
-            delete_calls.append((file_id, to_recycle))
-            return True
-
-    cleaner = Cleaner(cloud115_ops=_CloudOps(), whitelist_manager=WhitelistManager(_BrokenWhitelistStore()))
-    cleaner.set_file_cache(
-        [
-            MediaFile(
-                file_id="file-protected",
-                path="/media/protected.mkv",
-                name="protected.mkv",
-                size=1024,
-            )
-        ]
-    )
-    monkeypatch.setattr(dedup_module, "get_cleaner", lambda: cleaner)
-
-    with _make_client() as client:
-        response = client.post(
-            "/admin/api/dedup/clean",
-            json={"file_ids": ["file-protected"], "action": "trash", "dry_run": False},
-        )
-
-    assert response.status_code == 503
-    payload = response.json()
-    assert payload["success"] is False
-    assert payload["error"]["code"] == "dedup.clean.whitelist_failed"
-    assert "白名单读取失败" in payload["error"]["message"]
-    assert delete_calls == []
 
 
 @pytest.mark.asyncio

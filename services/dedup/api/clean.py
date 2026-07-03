@@ -17,7 +17,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 
 from core.bool_flags import parse_bool_flag
-from services.dedup.services.errors import OperationLogPersistenceError, WhitelistPersistenceError
+from services.dedup.services.errors import OperationLogPersistenceError
 
 from ._schemas import CleanResponse, ExportDuplicatesResponse
 from .base import _error_response, _json_object_or_error, _success_response, get_admin_user, log_fetch, logger
@@ -113,8 +113,6 @@ async def _ensure_explicit_task_results(task_id: str | None) -> JSONResponse | N
 def _clean_error_response(exc: Exception) -> JSONResponse | None:
     if isinstance(exc, OperationLogPersistenceError):
         return JSONResponse(status_code=500, content=_error_response("dedup.clean.operation_log_failed", "操作日志未保存，清理结果未提交"))
-    if isinstance(exc, WhitelistPersistenceError):
-        return JSONResponse(status_code=503, content=_error_response("dedup.clean.whitelist_failed", "白名单读取失败，已拒绝清理以保护文件"))
     return None
 
 
@@ -124,13 +122,13 @@ def _clean_failed_response(result: Any) -> JSONResponse:
 
 
 def _clean_all_skipped_response(result: Any) -> JSONResponse:
-    """所有目标都被跳过 (典型场景: 全部命中白名单), 没有任何文件被清理。
+    """所有目标都被跳过 (例如文件信息缺失), 没有任何文件被清理。
 
-    与 ALL_FAILED 不同, ALL_SKIPPED 不是"清理失败", 而是"清理操作被业务规则拒绝",
-    UI 应当提示"白名单保护"而不是"清理失败"。
+    与 ALL_FAILED 不同, ALL_SKIPPED 不是"清理失败", 而是"没有可清理的目标",
+    UI 应当提示"未清理任何文件"而不是"清理失败"。
     """
     skipped = getattr(result, "skipped_count", 0)
-    message = f"{skipped} 个文件被跳过 (例如白名单保护), 未清理任何文件"
+    message = f"{skipped} 个文件被跳过, 未清理任何文件"
     return JSONResponse(status_code=400, content=_error_response("dedup.clean.all_skipped", message))
 
 
@@ -174,7 +172,7 @@ async def clean_preview(request: Request, user: str = Depends(get_admin_user)) -
     cleaner = get_cleaner()
     try:
         result = await cleaner.preview_clean(CleanRequest(file_ids=file_ids, action=action, target_dir=target_dir, task_id=task_id))
-    except (OperationLogPersistenceError, WhitelistPersistenceError) as exc:
+    except OperationLogPersistenceError as exc:
         return _clean_error_response(exc) or JSONResponse(status_code=500, content=_error_response("dedup.clean.unhandled", str(exc)))
     return _success_response(_clean_result_payload(result, dry_run=True))
 
@@ -203,7 +201,7 @@ async def clean_execute(request: Request, user: str = Depends(get_admin_user)) -
     cleaner = get_cleaner()
     try:
         result = await cleaner.clean_files(CleanRequest(file_ids=file_ids, action=action, target_dir=target_dir, task_id=task_id))
-    except (OperationLogPersistenceError, WhitelistPersistenceError) as exc:
+    except OperationLogPersistenceError as exc:
         return _clean_error_response(exc) or JSONResponse(status_code=500, content=_error_response("dedup.clean.unhandled", str(exc)))
     if _is_all_skipped(result):
         return _clean_all_skipped_response(result)
@@ -258,7 +256,7 @@ async def clean_files(
             result = await cleaner.preview_clean(clean_request)
         else:
             result = await cleaner.clean_files(clean_request)
-    except (OperationLogPersistenceError, WhitelistPersistenceError) as exc:
+    except OperationLogPersistenceError as exc:
         return _clean_error_response(exc) or JSONResponse(status_code=500, content=_error_response("dedup.clean.unhandled", str(exc)))
 
     if not dry_run:

@@ -5,7 +5,7 @@
 
 - ``_envelope.py`` — 通用泛型 envelope ``DedupSuccessEnvelope[T]`` (handler 返回的 3 键内层)
 - ``monitor.py`` / ``scan.py`` / ``templates.py``
-- ``history.py`` / ``operations.py`` / ``whitelist.py`` / ``files.py``
+- ``history.py`` / ``operations.py`` / ``files.py``
 - ``config.py`` / ``clean.py`` / ``sources.py``
 
 本 ``__init__.py`` 把所有 schema 名字汇聚为一个 flat 命名空间, 调用方
@@ -38,15 +38,11 @@ from .config import (
     UpdateDedupConfigResponse,
 )
 from .files import (
-    AddFileToWhitelistResponse,
-    BatchAddFilesToWhitelistResponse,
     CleanFileResponse,
     FileCleanData,
     FileDetailData,
     FileRecommendData,
-    FilesWhitelistBatchData,
     FileThumbnailData,
-    FileWhitelistAddedData,
     GetFileDetailResponse,
     GetFileThumbnailResponse,
     SetFileRecommendedResponse,
@@ -142,15 +138,6 @@ from .templates import (
     TemplateListItem,
     TemplatesListData,
 )
-from .whitelist import (
-    AddWhitelistResponse,
-    GetWhitelistResponse,
-    RemoveWhitelistResponse,
-    WhitelistAddedData,
-    WhitelistItem,
-    WhitelistListData,
-    WhitelistRemovedData,
-)
 
 __all__ = [
     # envelope
@@ -223,26 +210,14 @@ __all__ = [
     "GetOperationsResponse",
     "GetOperationDetailResponse",
     "UndoOperationResponse",
-    # whitelist
-    "WhitelistItem",
-    "WhitelistListData",
-    "WhitelistAddedData",
-    "WhitelistRemovedData",
-    "GetWhitelistResponse",
-    "AddWhitelistResponse",
-    "RemoveWhitelistResponse",
     # files
     "FileDetailData",
     "FileRecommendData",
     "FileCleanData",
-    "FileWhitelistAddedData",
-    "FilesWhitelistBatchData",
     "FileThumbnailData",
     "GetFileDetailResponse",
     "SetFileRecommendedResponse",
     "CleanFileResponse",
-    "AddFileToWhitelistResponse",
-    "BatchAddFilesToWhitelistResponse",
     "GetFileThumbnailResponse",
     # groups
     "GroupSummaryItem",

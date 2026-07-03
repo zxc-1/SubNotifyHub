@@ -150,7 +150,6 @@ class BatchCleanRequest:
     action: Literal["move", "trash", "delete"] = "trash"  # 清理方式
     target_dir: str = ""  # 目标目录 (move 操作)
     dry_run: bool = False  # 模拟运行
-    skip_whitelist: bool = True  # 跳过白名单文件
 
     def to_dict(self) -> dict:
         return {
@@ -158,7 +157,6 @@ class BatchCleanRequest:
             "action": self.action,
             "target_dir": self.target_dir,
             "dry_run": self.dry_run,
-            "skip_whitelist": self.skip_whitelist,
         }
 
     @classmethod
@@ -168,7 +166,6 @@ class BatchCleanRequest:
             action=d.get("action", "trash"),
             target_dir=d.get("target_dir", ""),
             dry_run=d.get("dry_run", False),
-            skip_whitelist=d.get("skip_whitelist", True),
         )
 
     def to_json(self) -> str:
