@@ -164,16 +164,17 @@ def test_dedup_route_inventory_and_response_model_contract() -> None:
     routes = _dedup_api_routes()
     route_keys = {_route_key(route) for route in routes}
 
-    assert len(routes) == 54
-    assert sum(isinstance(route, DedupAPIRoute) for route in routes) == 54
-    assert _count_explicit_response_model_decorators() == 50
+    # baseline: whitelist(#210) 删除后现存 48 条 dedup 路由, 其中 44 条带显式 response_model
+    assert len(routes) == 48
+    assert sum(isinstance(route, DedupAPIRoute) for route in routes) == 48
+    assert _count_explicit_response_model_decorators() == 44
 
     assert _SSE_ROUTE in route_keys
     assert _NO_SCHEMA_ROUTES <= route_keys
 
     no_schema_routes = {_route_key(route) for route in routes if route.response_model is None}
     assert no_schema_routes == _NO_SCHEMA_ROUTES
-    assert sum(route.response_model is not None for route in routes) == 50
+    assert sum(route.response_model is not None for route in routes) == 44
 
     sse_route = next(route for route in routes if _route_key(route) == _SSE_ROUTE)
     assert sse_route.response_model is Any
