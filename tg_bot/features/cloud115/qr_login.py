@@ -8,6 +8,7 @@ IMPORTANT: Keep callback_data formats, session scopes, and TTL behavior unchange
 from __future__ import annotations
 
 import base64
+import hashlib
 import uuid
 from importlib import import_module
 from typing import Any, Dict, List, Optional
@@ -474,6 +475,27 @@ async def _verify_effective_cookie(cookie: str) -> tuple[bool, str]:
     return await _persistence_module().verify_cloud115_cookie_async(cookie)
 
 
+def _cookie_fingerprint(cookie: str) -> str:
+    """脱敏指纹：绝不回显 cookie 原文（含 UID 账号标识）。
+
+    仅暴露长度与 sha1 前 8 位，便于对比两份 cookie 是否一致，同时避免
+    把登录凭据材料写进 TG 聊天记录。
+    """
+    s = str(cookie or "")
+    if not s:
+        return "(空)"
+    return f"len={len(s)},h={hashlib.sha1(s.encode('utf-8')).hexdigest()[:8]}"
+
+
+def _build_cookie_mismatch_message(normalized_cookie: str, effective_cookie: str) -> str:
+    return (
+        "✅ 已写入 /data/.env，但当前运行态仍在使用另一份 cookie（可能被环境变量覆盖）。\n"
+        f"- 期望指纹：{_cookie_fingerprint(normalized_cookie)}\n"
+        f"- 实际指纹：{_cookie_fingerprint(effective_cookie)}\n"
+        "请检查：docker-compose 环境变量 / 反代注入的 ENV。"
+    )
+
+
 async def _handle_qr_cookie_success(chat_id: int, message_id: int, uid: str, cookie: str) -> None:
     tg_api = _tg_bot_api_module()
     had_hard_env = bool((env_str("CLOUD115_COOKIE", "") or "").strip()) and (env_str("SNH_RUNTIME_ENV_PATCHED", "") or "") != "1"
@@ -497,12 +519,7 @@ async def _handle_qr_cookie_success(chat_id: int, message_id: int, uid: str, coo
             "建议：从 docker-compose/环境变量里移除 CLOUD115_COOKIE，统一用 /data/.env 管理。"
         )
     if normalized_cookie and effective_cookie and effective_cookie != normalized_cookie:
-        msg = (
-            "✅ 已写入 /data/.env，但当前运行态仍在使用另一份 cookie（可能被环境变量覆盖）。\n"
-            f"- 期望：{normalized_cookie[:60]}\n"
-            f"- 实际：{effective_cookie[:60]}\n"
-            "请检查：docker-compose 环境变量 / 反代注入的 ENV。"
-        )
+        msg = _build_cookie_mismatch_message(normalized_cookie, effective_cookie)
         await tg_api.tg_edit_message_caption_kb(chat_id, message_id, msg + "".join(warn_lines), reply_markup={"inline_keyboard": []})
         SESSION_MANAGER.pop(QR_META_SCOPE, uid)
         return

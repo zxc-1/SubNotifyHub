@@ -61,6 +61,7 @@ def test_tg_bot_storage_package_follows_live_exports(monkeypatch) -> None:
     offline.offline_dedup_mark_if_new = object()
     offline.offline_dedup_purge = object()
     offline.offline_seen_bump = object()
+    offline.offline_seen_decr = object()
 
     pending_choice = ModuleType("tg_bot.storage.tables.pending_choice")
     pending_choice.cleanup_pending = object()

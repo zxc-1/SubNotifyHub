@@ -10,6 +10,7 @@ from .offline_submit_dedup import (
     _apply_window_dedup,
     _build_persistent_early_msgs,
     _window_early_msgs,
+    rollback_failed_seen_counts,
 )
 
 
@@ -78,4 +79,4 @@ async def apply_dedup(
     )
 
 
-__all__ = ["apply_dedup"]
+__all__ = ["apply_dedup", "rollback_failed_seen_counts"]
