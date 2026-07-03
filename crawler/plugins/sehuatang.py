@@ -142,7 +142,7 @@ class SehuatangPlugin:
         self.page_limit = _int_or_default(ctx.get("sehuatang_page_limit") or env_str("CRAWLER_SEHUATANG_PAGE_LIMIT", "9"), 9)
         self.discover_mode_default = str(ctx.get("sehuatang_discover_mode") or env_str("CRAWLER_SEHUATANG_DISCOVER_MODE", "stop_tid")).strip() or "stop_tid"
 
-        default_cover_dir = resolve_file_with_data_fallback("data/crawler/covers", fallback_name="crawler/covers", managed_prefix="/data")[0]
+        default_cover_dir = resolve_file_with_data_fallback("/data/crawler/covers", fallback_name="crawler/covers", managed_prefix="/data")[0]
         self.cover_dir = Path(env_str("CRAWLER_COVER_DIR", str(default_cover_dir)))
         self.cover_dir.mkdir(parents=True, exist_ok=True)
 
