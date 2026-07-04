@@ -97,3 +97,28 @@ async def test_proof_builder_rejects_short_reader_response_before_caching():
     assert exc_info.value.code == "SOURCE_RANGE_LENGTH_MISMATCH"
     assert reader.calls == [(0, 3)]
     assert store.get_proof("A" * 40, 6, "bytes=0-2") is None
+
+
+async def test_proof_builder_reads_large_range_in_chunks_with_same_digest():
+    import hashlib
+
+    reader = FakeReader()
+    store = InMemoryNetdiskRapidStore()
+    # chunk_size=2 强制把 6 字节 range 拆成 3 次子 range 读，增量算 sha1，避免整块入内存。
+    builder = ProofBuilder(store=store, resolver=ProofRangeResolver(), chunk_size=2)
+
+    value = await builder.sign_val("A" * 40, 6, "bytes=0-5", reader)
+
+    assert reader.calls == [(0, 2), (2, 2), (4, 2)]
+    assert value == hashlib.sha1(b"abcdef").hexdigest()
+
+
+async def test_proof_builder_small_range_stays_single_read():
+    reader = FakeReader()
+    store = InMemoryNetdiskRapidStore()
+    # range 不超过 chunk_size 时保持单次读，零请求放大（不破坏既有小 range 行为）。
+    builder = ProofBuilder(store=store, resolver=ProofRangeResolver(), chunk_size=1024)
+
+    await builder.sign_val("A" * 40, 6, "bytes=1-3", reader)
+
+    assert reader.calls == [(1, 3)]
