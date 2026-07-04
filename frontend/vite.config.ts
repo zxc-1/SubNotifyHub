@@ -32,10 +32,12 @@ export default defineConfig({
     proxy: {
       '/api': { target: BACKEND, changeOrigin: true },
       '/admin/api': { target: BACKEND, changeOrigin: true },
+      '/admin/session': { target: BACKEND, changeOrigin: true },
       '/admin/login': { target: BACKEND, changeOrigin: true },
       '/admin/logout': { target: BACKEND, changeOrigin: true },
       '/admin/change-password': { target: BACKEND, changeOrigin: true },
       '/admin/reset-password': { target: BACKEND, changeOrigin: true },
+      '/poster_cache': { target: BACKEND, changeOrigin: true },
       '/static': { target: BACKEND, changeOrigin: true },
       '/openapi.json': { target: BACKEND, changeOrigin: true },
     },

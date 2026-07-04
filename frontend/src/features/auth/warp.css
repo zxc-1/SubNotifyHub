@@ -171,6 +171,17 @@
   opacity: 1;
   pointer-events: auto;
 }
+/* SPA 内 login↔password 跳转（开场已看过）：直接定格，不重播场景入场 stagger */
+.warp-auth .scene.instant {
+  transition: none;
+}
+.warp-auth .scene.instant.in .hero-badge,
+.warp-auth .scene.instant.in .title,
+.warp-auth .scene.instant.in .tag,
+.warp-auth .scene.instant.in .panel,
+.warp-auth .scene.instant.in .bar {
+  animation: none;
+}
 .warp-auth .field-canvas {
   position: absolute;
   inset: 0;

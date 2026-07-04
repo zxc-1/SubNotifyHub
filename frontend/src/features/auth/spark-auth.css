@@ -467,6 +467,14 @@
   }
 }
 
+/* 本会话已看过开场(login↔password 内跳转):直接定格显示，不重播入场 stagger */
+.spark-auth .scene.instant .hero-badge,
+.spark-auth .scene.instant .title,
+.spark-auth .scene.instant .tag,
+.spark-auth .scene.instant .panel {
+  animation: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .spark-auth .scene {
     opacity: 1 !important;
