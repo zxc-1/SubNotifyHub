@@ -37,6 +37,22 @@ from services.netdisk_rapid.usecase import NetdiskRapidUsecase
 pytestmark = pytest.mark.asyncio
 
 
+@pytest.fixture(autouse=True)
+def _stub_source_host_resolution(monkeypatch: pytest.MonkeyPatch) -> None:
+    # FakeOpenListApi 使用的 download.invalid 在部分环境会被 DNS 兜底解析到 198.18/15，
+    # 从而触发 SSRF 拦截。仅把该假主机钉到公网 IP，避免集成测试依赖本机 DNS。
+    import socket as _socket
+
+    original = _socket.getaddrinfo
+
+    def _fake_getaddrinfo(host, port=None, *args, **kwargs):
+        if str(host).rstrip(".").lower() == "download.invalid":
+            return [(_socket.AF_INET, _socket.SOCK_STREAM, 6, "", ("93.184.216.34", port or 443))]
+        return original(host, port, *args, **kwargs)
+
+    monkeypatch.setattr("services.netdisk_rapid.range_reader.socket.getaddrinfo", _fake_getaddrinfo)
+
+
 class FakeResponse:
     def __init__(self, payload: dict[str, object], status_code: int = 200, content: bytes = b"") -> None:
         self._payload = payload

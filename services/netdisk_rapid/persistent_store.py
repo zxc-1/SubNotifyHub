@@ -59,6 +59,8 @@ class PersistentNetdiskRapidStore(AsyncInMemoryNetdiskRapidStore):
             self._db_path = Path(db_path)
         # 实体级锁：串行化同一 task/batch 的 read-modify-write，避免跨 await 的丢更新竞态（懒创建）。
         self._entity_locks: dict[str, asyncio.Lock] = {}
+        self._connection_init_lock = asyncio.Lock()
+        self._connection_initialized = False
 
     def _lock_for(self, key: str) -> asyncio.Lock:
         lock = self._entity_locks.get(key)
@@ -360,28 +362,45 @@ class PersistentNetdiskRapidStore(AsyncInMemoryNetdiskRapidStore):
     async def _connection(self) -> AsyncIterator[Any]:
         if aiosqlite is None:  # pragma: no cover
             raise RuntimeError("aiosqlite is required for PersistentNetdiskRapidStore")
+        await self._ensure_connection_initialized()
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
         conn = await aiosqlite.connect(self._db_path)
         try:
             conn.row_factory = aiosqlite.Row
-            # WAL 允许读写并发、减少写锁争用；busy_timeout 让并发写者等待而非立即抛 database is locked。
-            await conn.execute("PRAGMA journal_mode=WAL")
             await conn.execute("PRAGMA busy_timeout=5000")
-            await conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS netdisk_rapid_kv (
-                    kind TEXT NOT NULL,
-                    key TEXT NOT NULL,
-                    payload TEXT NOT NULL,
-                    PRIMARY KEY(kind, key)
-                )
-                """
-            )
-            await conn.execute("CREATE INDEX IF NOT EXISTS idx_netdisk_rapid_kv_kind ON netdisk_rapid_kv(kind)")
-            await conn.commit()
             yield conn
         finally:
             await close_aiosqlite_connection(conn)
+
+    async def _ensure_connection_initialized(self) -> None:
+        if self._connection_initialized:
+            return
+        async with self._connection_init_lock:
+            if self._connection_initialized:
+                return
+            self._db_path.parent.mkdir(parents=True, exist_ok=True)
+            conn = await aiosqlite.connect(self._db_path)
+            try:
+                conn.row_factory = aiosqlite.Row
+                # 先设置 busy_timeout，确保并发首次连接在切换 WAL/建表期间等待而非立即抛 database is locked。
+                await conn.execute("PRAGMA busy_timeout=5000")
+                # WAL 允许读写并发、减少写锁争用；只在初始化阶段切换，避免后续并发连接重复抢独占锁。
+                await conn.execute("PRAGMA journal_mode=WAL")
+                await conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS netdisk_rapid_kv (
+                        kind TEXT NOT NULL,
+                        key TEXT NOT NULL,
+                        payload TEXT NOT NULL,
+                        PRIMARY KEY(kind, key)
+                    )
+                    """
+                )
+                await conn.execute("CREATE INDEX IF NOT EXISTS idx_netdisk_rapid_kv_kind ON netdisk_rapid_kv(kind)")
+                await conn.commit()
+                self._connection_initialized = True
+            finally:
+                await close_aiosqlite_connection(conn)
 
 
 def _encode(value: Any) -> Any:

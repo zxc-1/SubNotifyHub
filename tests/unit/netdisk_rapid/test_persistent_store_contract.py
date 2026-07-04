@@ -822,6 +822,39 @@ async def test_persistent_store_enables_wal_and_busy_timeout(tmp_path):
     assert int(busy_row[0]) >= 5000
 
 
+async def test_persistent_store_sets_busy_timeout_before_wal(tmp_path, monkeypatch):
+    statements: list[str] = []
+
+    class FakeConnection:
+        row_factory = None
+
+        async def execute(self, sql: str, *_args, **_kwargs):
+            statements.append(sql.strip())
+
+        async def commit(self):
+            return None
+
+        async def close(self):
+            return None
+
+        def is_alive(self) -> bool:
+            return False
+
+    async def _fake_connect(_path):
+        return FakeConnection()
+
+    monkeypatch.setattr("services.netdisk_rapid.persistent_store.aiosqlite.connect", _fake_connect)
+    store = PersistentNetdiskRapidStore(tmp_path / "runtime.db")
+
+    async with store._connection():
+        pass
+    async with store._connection():
+        pass
+
+    assert statements[:2] == ["PRAGMA busy_timeout=5000", "PRAGMA journal_mode=WAL"]
+    assert statements.count("PRAGMA journal_mode=WAL") == 1
+
+
 async def test_concurrent_update_task_does_not_lose_updates(tmp_path):
     # run_no 是经典 read-modify-write 累积：N 个并发 increment_run_no 更新，无锁时协程各读旧基线、
     # 后写的 _put 覆盖前写结果 → 最终 run_no < N（丢更新）。加锁串行化后应恰好等于 N。
