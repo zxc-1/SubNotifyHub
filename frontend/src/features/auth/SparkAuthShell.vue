@@ -73,7 +73,7 @@ onBeforeUnmount(() => {
     <SparkField mode="background" align="left" />
 
     <!-- 登录/改密场景 -->
-    <div class="scene" :class="{ in: sceneIn }">
+    <div class="scene" :class="{ in: sceneIn, instant: skipIntro }">
       <div class="paper-veil" aria-hidden="true" />
 
       <div class="bar">

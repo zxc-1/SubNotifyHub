@@ -125,42 +125,29 @@ onBeforeUnmount(() => document.removeEventListener('click', onDocClick))
 
 <template>
   <div class="dedup-filter-bar" id="filterBar">
-    <span class="dedup-filter-meta" id="filterCount">
-      <Icon name="layers" :size="14" />
-      <b>{{ formatNumber(store.kpi.groups) }}</b> 组 ·
-      <b>{{ formatNumber(store.kpi.files) }}</b> 文件 ·
-      <b>{{ formatBytes(store.kpi.reclaimable) }}</b> 可释
-    </span>
-    <div class="dedup-filter-spacer" />
-    <input
-      v-model="pathFilterInput"
-      class="form-input dedup-filter-search"
-      type="search"
-      placeholder="按路径筛选"
-      aria-label="按路径筛选重复组"
-      @change="flushPathFilter"
-      @keydown.enter.prevent="flushPathFilter"
-    />
-    <div class="filter-chip-host" id="chipHost">
-      <FilterChip v-model="mediaType" label="媒体类型" :options="MEDIA_OPTIONS" />
-      <FilterChip v-model="matchType" label="匹配方式" :options="MATCH_OPTIONS" />
-      <FilterChip v-model="sort" label="排序" :options="SORT_OPTIONS" />
-      <FilterChip v-model="density" label="密度" :options="DENSITY_OPTIONS" />
-    </div>
+    <!-- 第一行：当前状态（KPI）+ 主操作（规则 / 扫描 CTA） -->
+    <div class="filter-row filter-row-top">
+      <span class="dedup-filter-meta" id="filterCount">
+        <Icon name="layers" :size="14" />
+        <b>{{ formatNumber(store.kpi.groups) }}</b> 组 ·
+        <b>{{ formatNumber(store.kpi.files) }}</b> 文件 ·
+        <b>{{ formatBytes(store.kpi.reclaimable) }}</b> 可释
+      </span>
 
-    <!-- 规则模板：打开弹窗管理去重判定规则 -->
-    <button
-      type="button"
-      class="btn btn-secondary btn-sm dedup-rules-btn"
-      data-act="open-rules"
-      @click="rulesModalOpen = true"
-    >
-      <Icon name="layers" :size="14" />
-      <span>规则</span>
-    </button>
+      <div class="filter-row-actions">
+        <!-- 规则模板：打开弹窗管理去重判定规则 -->
+        <button
+          type="button"
+          class="btn btn-secondary btn-sm dedup-rules-btn"
+          data-act="open-rules"
+          @click="rulesModalOpen = true"
+        >
+          <Icon name="layers" :size="14" />
+          <span>规则</span>
+        </button>
 
-    <!-- 扫描 CTA：归属于重复清理工具栏 -->
-    <div ref="ctaRef" class="hero-cta" :class="{ open: popoverOpen }">
+        <!-- 扫描 CTA：归属于重复清理工具栏 -->
+        <div ref="ctaRef" class="hero-cta" :class="{ open: popoverOpen }">
       <button type="button" class="btn btn-primary scan-btn" @click="startScan(scan?.target ?? 'all')">
         <svg
           width="16" height="16" viewBox="0 0 24 24" fill="none"
@@ -184,17 +171,42 @@ onBeforeUnmount(() => document.removeEventListener('click', onDocClick))
           <polyline points="6 9 12 15 18 9" />
         </svg>
       </button>
-      <div class="popover" role="menu">
-        <button
-          v-for="t in TARGETS"
-          :key="t.id"
-          type="button"
-          class="hero-cta-target-row"
-          :data-target="t.id"
-          @click="startScan(t.id)"
-        >
-          <span class="hero-cta-target-label">{{ t.label }}</span>
-        </button>
+          <div class="popover" role="menu">
+            <button
+              v-for="t in TARGETS"
+              :key="t.id"
+              type="button"
+              class="hero-cta-target-row"
+              :data-target="t.id"
+              @click="startScan(t.id)"
+            >
+              <span class="hero-cta-target-label">{{ t.label }}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 第二行：搜索（撑满）+ 筛选 chip -->
+    <div class="filter-row filter-row-bottom">
+      <div class="filter-search">
+        <Icon name="search" :size="16" />
+        <input
+          v-model="pathFilterInput"
+          type="text"
+          placeholder="按路径筛选"
+          aria-label="按路径筛选重复组"
+          autocomplete="off"
+          spellcheck="false"
+          @change="flushPathFilter"
+          @keydown.enter.prevent="flushPathFilter"
+        />
+      </div>
+      <div class="filter-chip-host" id="chipHost">
+        <FilterChip v-model="mediaType" label="媒体类型" :options="MEDIA_OPTIONS" />
+        <FilterChip v-model="matchType" label="匹配方式" :options="MATCH_OPTIONS" />
+        <FilterChip v-model="sort" label="排序" :options="SORT_OPTIONS" />
+        <FilterChip v-model="density" label="密度" :options="DENSITY_OPTIONS" />
       </div>
     </div>
 
@@ -210,18 +222,26 @@ onBeforeUnmount(() => document.removeEventListener('click', onDocClick))
   top: 88px;
   z-index: var(--z-filter-bar);
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 14px;
-  background: var(--surface-1);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-sm);
+  flex-direction: column;
+  gap: 10px;
   margin-bottom: 18px;
 }
-.dedup-filter-spacer {
-  flex: 1;
+/* 两行分组：第一行状态+主操作，第二行搜索+筛选 */
+.filter-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+/* 第一行：KPI 靠左、操作靠右 */
+.filter-row-top {
+  justify-content: space-between;
+}
+.filter-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
 }
 .dedup-filter-meta {
   display: inline-flex;
@@ -234,11 +254,67 @@ onBeforeUnmount(() => document.removeEventListener('click', onDocClick))
   color: var(--text);
   font-weight: 600;
 }
-.dedup-filter-search {
-  width: min(260px, 100%);
-  min-height: 32px;
-  padding: 6px 10px;
+
+/* 搜索胶囊：镜像 crawler .filter-search，flex:1 撑满整行 */
+.filter-search {
+  flex: 1;
+  min-width: 260px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 42px;
+  padding: 0 12px 0 14px;
+  background: var(--glass-bg);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  transition: border-color var(--motion-fast) var(--easing);
+}
+.filter-search:focus-within {
+  border-color: var(--accent);
+}
+.filter-search :deep(svg) {
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+.filter-search input {
+  flex: 1;
+  height: 100%;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: var(--text);
+  font-size: var(--fs-md);
+}
+.filter-search input::placeholder {
+  color: var(--faint);
+}
+
+/* chip 组：拉成 42px 胶囊，对齐 crawler 视觉（FilterChip 为共享组件，用 :deep 穿透 scoped） */
+.filter-chip-host {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.filter-chip-host :deep(.chip-btn) {
+  height: 42px;
+  padding: 0 14px;
+  border-radius: var(--radius-pill);
+  background: var(--glass-bg);
   font-size: var(--fs-base);
+}
+.filter-chip-host :deep(.chip-btn:hover),
+.filter-chip-host :deep(.is-open .chip-btn) {
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  background: var(--glass-bg);
+}
+.filter-chip-host :deep(.has-value .chip-btn) {
+  border-color: var(--accent);
+  color: var(--accent-text);
 }
 
 /* —— 扫描 CTA（从旧 MediaHero scoped 迁入）—— */
@@ -246,18 +322,22 @@ onBeforeUnmount(() => document.removeEventListener('click', onDocClick))
   position: relative;
   display: inline-flex;
   align-items: stretch;
-  margin-left: auto;
 }
 .hero-cta .scan-btn {
+  min-height: 42px;
   padding-right: 14px;
   border-top-right-radius: 0;
   border-bottom-right-radius: 0;
+}
+/* 规则按钮抬到 42px，与搜索/chip/扫描 CTA 一行看齐 */
+.dedup-rules-btn {
+  min-height: 42px;
 }
 .hero-cta-split {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 40px;
+  height: 42px;
   width: 38px;
   border: none;
   background: linear-gradient(135deg, var(--accent), var(--accent2));

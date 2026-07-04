@@ -333,7 +333,7 @@ onBeforeUnmount(() => {
     </button>
 
     <!-- 登录/重置场景 -->
-    <div class="scene" :class="{ in: sceneIn }">
+    <div class="scene" :class="{ in: sceneIn, instant: skipIntro }">
       <canvas ref="fieldRef" class="field-canvas" aria-hidden="true" />
       <div class="amb" aria-hidden="true" />
       <div class="vig" aria-hidden="true" />

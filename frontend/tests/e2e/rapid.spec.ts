@@ -147,7 +147,7 @@ test.describe('admin_rapid 业务流程', () => {
     })
 
     await page.goto('/admin/rapid', { waitUntil: 'domcontentloaded' })
-    await expect(page.getByRole('heading', { level: 2, name: '秒传任务' })).toBeVisible({
+    await expect(page.getByRole('button', { name: '新建转存任务' })).toBeVisible({
       timeout: 10_000,
     })
     await expect(page.locator('.rapid-task-card')).toHaveCount(3, { timeout: 5_000 })

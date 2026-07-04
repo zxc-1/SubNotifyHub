@@ -6,6 +6,7 @@ import { router } from './router'
 import { ApiClient } from './api/client'
 import { API_KEY } from './composables/useApi'
 import { useAuthStore } from './stores/auth'
+import { useAuthApi } from './features/auth/api'
 
 // 全局样式：tokens 必须最先，否则后续 base/utilities 引用变量未定义
 import './design/tokens.css'
@@ -48,4 +49,24 @@ router.beforeEach(() => {
   api.abortInflight('route-change')
 })
 
-app.mount('#app')
+// 启动探活：登录态唯一来源是后端注入的 window.__APP_CONFIG__.user（见 _spa_html.py）。
+// dev 下 vite 吐静态 index.html 无此注入，且整页刷新会清空内存态 → 若不恢复，守卫直接踢回 /login。
+// 后端 httpOnly session cookie 仍在，故未注入 user 时探一次 /admin/session 恢复登录态；
+// 已注入（生产）则跳过，避免多余请求。mount 前 await，让首个路由守卫看到恢复后的状态。
+async function bootstrap(): Promise<void> {
+  const auth = useAuthStore()
+  if (!auth.isLoggedIn) {
+    try {
+      const s = await useAuthApi().session()
+      if (s.ok && s.user) {
+        auth.setUser({ name: s.user })
+        auth.setMustChangePassword(s.must_change_password === true)
+      }
+    } catch {
+      /* 未登录 / 网络异常：保持登出态，守卫会跳 /login */
+    }
+  }
+  app.mount('#app')
+}
+
+void bootstrap()
