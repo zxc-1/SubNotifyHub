@@ -7,6 +7,7 @@ from core.bool_flags import parse_bool_flag
 from core.logging import get_biz_logger
 from ports.tg_bot_api import tg_answer_callback, tg_edit_message_kb, tg_send_message, tg_send_message_ret
 from tg_bot.common.callback_codec import pack, unpack
+from tg_bot.common.callback_guard import CALLBACK_GUARD
 
 biz = get_biz_logger(__name__)
 
@@ -609,52 +610,65 @@ async def _crawler_item(ctx: dict[str, Any], params: Dict[str, Any]) -> None:
 
 async def _crawler_deliver(ctx: dict[str, Any], params: Dict[str, Any]) -> None:
     item_id = str(params.get("id") or "")
+    to = str(params.get("to") or "auto")
     q, page, recent_hours = _nav_params(params)
-    pool = await _get_pool()
-    item = await _get_item(pool, item_id)
-    if not item:
-        await tg_send_message(ctx["chat_id"], f"⚠️ 未找到条目：id={item_id}")
-        return
-    ok, msg2 = await _enqueue_delivery(pool, item=item, deliver_to=str(params.get("to") or "auto"))
-    await tg_send_message(ctx["chat_id"], ("✅ " if ok else "❌ ") + msg2)
-    await _show_item(
-        chat_id=ctx["chat_id"],
-        user_id=ctx["user_id"],
-        chat_type=ctx["chat_type"],
-        item_id=item_id,
-        message_id=ctx["message_id"],
-        back_q=q,
-        back_page=page,
-        recent_hours=recent_hours,
-    )
+    # H7: 投递是写操作，连点/并发投递会产生重复投递任务。用幂等锁串行化同一条目的投递。
+    guard_key = f"crawler_deliver:{ctx['chat_id']}:{ctx['message_id']}:{item_id}:{to}"
+    async with CALLBACK_GUARD.guard(guard_key, ttl_sec=120.0) as ok_guard:
+        if not ok_guard:
+            await _answer_processing(ctx["cb_id"])
+            return
+        pool = await _get_pool()
+        item = await _get_item(pool, item_id)
+        if not item:
+            await tg_send_message(ctx["chat_id"], f"⚠️ 未找到条目：id={item_id}")
+            return
+        ok, msg2 = await _enqueue_delivery(pool, item=item, deliver_to=to)
+        await tg_send_message(ctx["chat_id"], ("✅ " if ok else "❌ ") + msg2)
+        await _show_item(
+            chat_id=ctx["chat_id"],
+            user_id=ctx["user_id"],
+            chat_type=ctx["chat_type"],
+            item_id=item_id,
+            message_id=ctx["message_id"],
+            back_q=q,
+            back_page=page,
+            recent_hours=recent_hours,
+        )
 
 
 async def _crawler_run(ctx: dict[str, Any]) -> None:
-    running_kb = _kb([[{"text": "（执行中）", "callback_data": pack("tgc:", "noop", {})}]])
-    await tg_edit_message_kb(ctx["chat_id"], ctx["message_id"], "⏱️ 正在执行【立即执行】…\n（运行中会产生详细业务日志）", reply_markup=running_kb)
-    from crawler.runtime import run_once
+    # H7: 立即执行是重活写操作，连点会重复触发采集。用幂等锁串行化同一面板的执行。
+    guard_key = f"crawler_run:{ctx['chat_id']}:{ctx['message_id']}"
+    async with CALLBACK_GUARD.guard(guard_key, ttl_sec=300.0) as ok_guard:
+        if not ok_guard:
+            await _answer_processing(ctx["cb_id"])
+            return
+        running_kb = _kb([[{"text": "（执行中）", "callback_data": pack("tgc:", "noop", {})}]])
+        await tg_edit_message_kb(ctx["chat_id"], ctx["message_id"], "⏱️ 正在执行【立即执行】…\n（运行中会产生详细业务日志）", reply_markup=running_kb)
+        from crawler.runtime import run_once
 
-    summary = await run_once(None)
-    text2 = (
-        "✅ 立即执行完成\n"
-        f"- 生成任务：{summary.get('planned')}\n"
-        f"- 执行任务：{summary.get('processed')}\n"
-        f"- 失败：{summary.get('failed')}\n"
-        f"- 耗时：{summary.get('duration_s')}s\n"
-        f"- 结束原因：{summary.get('stop_reason')}\n\n"
-        "你可以继续：查看最近入库内容 / 搜索 / 投递"
-    )
-    await tg_edit_message_kb(
-        ctx["chat_id"],
-        ctx["message_id"],
-        text2,
-        reply_markup=_kb(
-            [
-                [{"text": "🆕 最近 24h", "callback_data": pack("tgc:", "search", {"q": "", "p": "0", "rh": "24"})}],
-                [{"text": "返回面板", "callback_data": pack("tgc:", "panel", {})}],
-            ]
-        ),
-    )
+        summary = await run_once(None)
+        text2 = (
+            "✅ 立即执行完成\n"
+            f"- 生成任务：{summary.get('planned')}\n"
+            f"- 执行任务：{summary.get('processed')}\n"
+            f"- 失败：{summary.get('failed')}\n"
+            f"- 耗时：{summary.get('duration_s')}s\n"
+            f"- 结束原因：{summary.get('stop_reason')}\n\n"
+            "你可以继续：查看最近入库内容 / 搜索 / 投递"
+        )
+        await tg_edit_message_kb(
+            ctx["chat_id"],
+            ctx["message_id"],
+            text2,
+            reply_markup=_kb(
+                [
+                    [{"text": "🆕 最近 24h", "callback_data": pack("tgc:", "search", {"q": "", "p": "0", "rh": "24"})}],
+                    [{"text": "返回面板", "callback_data": pack("tgc:", "panel", {})}],
+                ]
+            ),
+        )
 
 
 async def _dispatch_crawler_callback(ctx: dict[str, Any], op: str, params: Dict[str, Any]) -> None:

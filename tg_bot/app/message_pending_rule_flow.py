@@ -271,6 +271,10 @@ async def handle_pending_rule_input(*, text: str, chat_id: int, user_id: int, ch
     pending = deps.load_pending_rule_input(chat_id=chat_id, user_id=user_id)
     if not pending:
         return False
+    # H3: 命令永远优先。存在 pending 时用户仍可能改主意去发 /命令，
+    # 此处不消费、交回命令分发，避免把命令误当作规则关键词写入并静默吞掉。
+    if str(text or "").strip().startswith("/"):
+        return False
     if not is_hotlist_enabled():
         deps.delete_pending_rule_input_best_effort(chat_id=chat_id, user_id=user_id)
         await deps.tg_send_message(chat_id, HOTLIST_DISABLED_MESSAGE)

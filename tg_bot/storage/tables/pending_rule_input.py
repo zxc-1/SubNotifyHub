@@ -62,9 +62,15 @@ def upsert_pending_rule_input(
     _with_retry(_work)
 
 
-def get_pending_rule_input(*, chat_id: int, user_id: int) -> Optional[Dict[str, Any]]:
-    """Get the pending input record for (chat_id, user_id)."""
+def get_pending_rule_input(*, chat_id: int, user_id: int, max_age_seconds: int = 30 * 60) -> Optional[Dict[str, Any]]:
+    """Get the pending input record for (chat_id, user_id).
+
+    Read-time TTL (H4): 过期回收不能只依赖外部 cleanup 任务。若记录早于
+    max_age_seconds，则视为不存在并顺手删除，避免陈旧的 pending 状态吞掉用户后续消息。
+    """
     init_db()
+    ttl = int(max_age_seconds or 0)
+    cutoff = int(time.time()) - ttl if ttl > 0 else None
 
     def _work(c) -> Optional[Dict[str, Any]]:
         cur = c.execute(
@@ -77,6 +83,13 @@ def get_pending_rule_input(*, chat_id: int, user_id: int) -> Optional[Dict[str, 
         )
         row = cur.fetchone()
         if not row:
+            return None
+        if cutoff is not None and int(row[10] or 0) < cutoff:
+            # Expired: proactively delete so it cannot linger and consume a later message.
+            c.execute(
+                "DELETE FROM pending_rule_input WHERE chat_id=? AND user_id=?",
+                (int(chat_id), int(user_id)),
+            )
             return None
         # sqlite3 default row is tuple; map by index
         return {

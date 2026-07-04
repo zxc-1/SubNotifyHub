@@ -79,6 +79,16 @@ def _is_authorized(*, user_id: int, chat_type: str, chat_id: int) -> tuple[bool,
       1) TG_BOT_INBOUND_ENABLED must be true
       2) user_id must be in TG_BOT_ALLOWED_USER_IDS
       3) For non-private chats, enforce chat_id allowlist only if TG_BOT_ALLOWED_CHAT_IDS is configured.
+
+    IMPORTANT (owner recheck — M1):
+      This gate ONLY proves "the actor is an allowed user". It does NOT prove the
+      actor is the owner of the specific message/session the button belongs to.
+      By default (no TG_BOT_ALLOWED_CHAT_IDS) any allowed user sharing a group can
+      click another user's inline buttons. Therefore EVERY write-capable callback
+      handler (cancel / submit / deliver / run / unlock / commit …) MUST re-check the
+      payload/session owner (chat_id AND user_id) before mutating state, and MUST be
+      idempotent (CALLBACK_GUARD). A new write handler that skips owner recheck is a
+      security bug, not a style nit. Read-only navigation (paging/menus) is exempt.
     """
     s = get_settings()
     if not parse_bool_flag(getattr(s, "TG_BOT_INBOUND_ENABLED", False), default=False):
