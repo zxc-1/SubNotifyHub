@@ -17,6 +17,9 @@ import RapidCreateTaskModal from './components/RapidCreateTaskModal.vue'
 import MediaNav from '../dedup/components/MediaNav.vue'
 
 import '@/styles/shared-base.css'
+// 秒传页复用媒体管理页的容器体系（.legacy-page-dedup / .dedup-page / .dedup-inner），
+// 这些规则住在 dedup.css，须显式 import；否则仅在先访问过 dedup 页时靠残留样式生效。
+import '../dedup/dedup.css'
 import './rapid.css'
 
 const store = useRapidStore()
@@ -112,7 +115,6 @@ onBeforeUnmount(() => {
         </div>
         <section id="page-rapid" class="dedup-tab-panel" role="tabpanel">
           <div class="rapid-header">
-            <h2 class="rapid-title">秒传任务</h2>
             <div class="rapid-header-actions">
               <button type="button" class="btn btn-primary btn-sm" @click="createOpen = true">
                 <Icon name="plus" :size="14" />

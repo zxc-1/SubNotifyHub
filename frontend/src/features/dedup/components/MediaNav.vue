@@ -21,8 +21,8 @@ const PRIMARY: TabDef[] = [
     label: '入库监控',
     match: (p) => p.startsWith('/admin/dedup/monitor'),
   },
-  { to: '/admin/hotlist', label: '热榜', match: (p) => p.startsWith('/admin/hotlist') },
-  { to: '/admin/rapid', label: '秒传', match: (p) => p.startsWith('/admin/rapid') },
+  { to: '/admin/hotlist', label: '热榜订阅', match: (p) => p.startsWith('/admin/hotlist') },
+  { to: '/admin/rapid', label: '秒传任务', match: (p) => p.startsWith('/admin/rapid') },
 ]
 
 const HOTLIST_SUB: TabDef[] = [
@@ -121,7 +121,7 @@ function isActive(t: TabDef): boolean {
   color: var(--muted);
   padding: 6px 4px;
   margin: 0 8px;
-  font-weight: 700;
+  font-weight: 600;
   letter-spacing: -0.2px;
   transition: color var(--motion-fast) var(--easing);
 }
@@ -146,12 +146,41 @@ function isActive(t: TabDef): boolean {
   background: var(--accent);
 }
 
-/* 一级标题大、二级 seg 略小，形成层级 */
+/* 一级 tab 收紧到 15px：视觉重量贴近顶栏 NSFW pill，与二级 seg 拉开层级 */
 .media-tabs-primary .media-tab {
-  font-size: 20px;
+  font-size: 15px;
 }
-.media-tabs-sub .media-tab {
-  font-size: var(--fs-md);
-  font-weight: 600;
+
+/* 二级 seg 换分段胶囊形态（pill 容器 + 选中高亮块），
+   与一级「文字 + 下划线」彻底区分，避免两行文字糊成一片 */
+.media-tabs-sub {
+  gap: 2px;
+  align-self: flex-start;
+  padding: 3px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+}
+.media-tab-sub {
+  min-height: 28px;
+  padding: 0 14px;
+  margin: 0;
+  font-size: var(--fs-base);
+  font-weight: 500;
+  border-radius: var(--radius-pill);
+  transition:
+    color var(--motion-fast) var(--easing),
+    background var(--motion-fast) var(--easing);
+}
+/* 分段胶囊不用下划线，改用填充高亮 */
+.media-tab-sub::after {
+  display: none;
+}
+.media-tab-sub:hover {
+  background: var(--surface-3);
+}
+.media-tab-sub.on {
+  color: var(--text-on-accent);
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
 }
 </style>

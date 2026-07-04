@@ -106,9 +106,9 @@ def _can_cancel_job(job: Dict[str, Any] | None, *, chat_id: int, actor_id: int) 
     if not isinstance(job, dict):
         return False
     job_chat_id = int(job.get("chat_id") or 0)
-    if job_chat_id and chat_id != job_chat_id:
-        return False
     job_user_id = int(job.get("user_id") or 0)
-    if job_user_id and actor_id != job_user_id:
+    # fail-closed（P0）：owner 未知（chat_id/user_id 缺失或为 0）一律拒绝，避免群聊中
+    # 任一授权用户取消他人/历史任务。任务持久化时必须写全 owner。
+    if job_chat_id <= 0 or job_user_id <= 0:
         return False
-    return True
+    return chat_id == job_chat_id and actor_id == job_user_id

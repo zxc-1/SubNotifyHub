@@ -247,7 +247,13 @@ async function onKeydown(e: KeyboardEvent): Promise<void> {
   max-height: calc(100dvh - 100px);
   overflow-y: auto;
   overscroll-behavior-y: auto;
-  scrollbar-gutter: stable;
+  /* 隐藏滚动条本体，保留滚动能力 */
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.service-rail::-webkit-scrollbar {
+  width: 0;
+  height: 0;
 }
 /* 顶部全局动作工具条（重载 / 导入 / 导出）；与服务列表用细分隔线分隔。 */
 .rail-toolbar {

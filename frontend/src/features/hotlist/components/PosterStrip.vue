@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // components/PosterStrip.vue —— 订阅/榜单卡顶部海报（错落堆叠 · 杂志感）
-// 三张海报以中心为基准错落张开（中间正、两侧旋转缩小），hover 单张回正放大浮起；
-// 不足 3 张自适应（1 张居中 / 2 张对称张开）。右下角「共 N 部」利用快照条目总数。
+// 最多 6 张海报以中心为基准错落张开（中间正、两侧旋转缩小），hover 单张回正放大浮起；
+// 张数越多横向步长/旋转越收敛，铺满卡片左右不溢出。右下角「共 N 部」利用快照条目总数。
 import { computed } from 'vue'
 import type { SnapshotItem } from '../api'
 
@@ -10,7 +10,7 @@ interface Props {
   count?: number
 }
 
-const props = withDefaults(defineProps<Props>(), { count: 3, items: () => [] })
+const props = withDefaults(defineProps<Props>(), { count: 6, items: () => [] })
 
 interface StackPoster {
   item: SnapshotItem
@@ -18,19 +18,24 @@ interface StackPoster {
 }
 
 // 取前 count 张有封面的，按距中心的偏移算出错落 transform（写入 CSS 变量供 hover 覆盖）。
+// 张数多时密集小偏移铺满卡片左右：偏移/旋转随张数收敛，避免边缘转飞或缩没。
 const visible = computed<StackPoster[]>(() => {
   const picked = (props.items ?? []).filter((x) => x && x.cover).slice(0, props.count)
-  const center = (picked.length - 1) / 2
+  const n = picked.length
+  const center = (n - 1) / 2
+  // 张数越多，单张横向步长越小（整体跨度收敛在卡片内，形成部分重叠的扇形铺陈）。
+  const step = n <= 3 ? 52 : n <= 4 ? 46 : n <= 5 ? 42 : 38
+  const rotStep = n <= 3 ? 7 : n <= 4 ? 5 : 4
   return picked.map((item, i) => {
     const offset = i - center
     const abs = Math.abs(offset)
     return {
       item,
       style: {
-        '--tx': `${offset * 58}%`,
-        '--rot': `${offset * 8}deg`,
-        '--sc': `${(1 - abs * 0.08).toFixed(3)}`,
-        '--z': `${10 - Math.round(abs * 2)}`,
+        '--tx': `${offset * step}%`,
+        '--rot': `${offset * rotStep}deg`,
+        '--sc': `${(1 - abs * 0.045).toFixed(3)}`,
+        '--z': `${20 - Math.round(abs * 2)}`,
       },
     }
   })
