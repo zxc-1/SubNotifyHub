@@ -260,7 +260,11 @@ async def _handle_share_route(*, chat_id: int, user_id: int, route_ctx: _RouteCo
     # H9: 单条分享时工作流复用这条进度消息（把 pm.message_id 透传下去），由工作流负责
     # 从"解析中"编辑到最终结果，router 不再新起心跳/不再 done_ok，避免出现两条进度条 +
     # 空壳"完成"。多条分享时每条各自独立发消息，router 保留心跳 + done_ok 作为队列进度。
-    single = len([u for u in (route_ctx.share_urls or []) if str(u or "").strip()]) == 1
+    # 注意：用过滤空串后的 clean_urls 同时决定 single 与下传给 run_share_urls 的列表，
+    # 与 handlers_share._single_share_edit_message_id 的判定口径保持一致，避免"router 判单条
+    # 但工作流按多条另发消息"导致 pm 空壳残留。
+    clean_urls = [u for u in (route_ctx.share_urls or []) if str(u or "").strip()]
+    single = len(clean_urls) == 1
     reuse_mid = int(pm.message_id) if (single and pm.message_id) else None
 
     async def _job() -> None:
@@ -275,7 +279,7 @@ async def _handle_share_route(*, chat_id: int, user_id: int, route_ctx: _RouteCo
             await run_share_urls(
                 chat_id=chat_id,
                 user_id=user_id,
-                share_urls=list(route_ctx.share_urls),
+                share_urls=list(clean_urls),
                 tmdb_id=route_ctx.tmdb_id,
                 season=route_ctx.season,
                 hint_text=route_ctx.hint_text,

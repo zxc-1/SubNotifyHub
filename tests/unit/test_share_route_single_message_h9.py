@@ -101,3 +101,17 @@ async def test_multi_share_keeps_queue_progress(monkeypatch) -> None:
     assert ("run_share_urls", None) in seen
     assert any(k == "hb" for k, *_ in seen), f"multi link should keep queue heartbeat: {seen}"
     assert any(k == "done_ok" for k, *_ in seen), f"multi link should keep queue done_ok: {seen}"
+
+
+@pytest.mark.asyncio
+async def test_single_share_with_blank_entries_still_treated_as_single(monkeypatch) -> None:
+    """H9 边界：share_urls 含空串时，router 的 single 判定与传给 run_share_urls 的列表
+    必须口径一致（都用过滤空串后的 clean_urls），否则会退回双消息死路。"""
+    seen = _install_fakes(monkeypatch, pm_message_id=4321)
+
+    await router._handle_share_route(chat_id=10, user_id=20, route_ctx=_ctx(["", "https://115.com/s/only", "   "]))
+
+    # Only one real link -> reuse pm message, no heartbeat, no shell done_ok.
+    assert ("run_share_urls", 4321) in seen
+    assert not any(k == "hb" for k, *_ in seen), f"blank+single must not start heartbeat: {seen}"
+    assert not any(k == "done_ok" for k, *_ in seen), f"blank+single must not emit done_ok: {seen}"
