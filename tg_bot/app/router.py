@@ -257,11 +257,20 @@ async def _handle_share_route(*, chat_id: int, user_id: int, route_ctx: _RouteCo
     )
     await pm.step(1, 2, "已收到分享链接", ok=True)
 
+    # H9: 单条分享时工作流复用这条进度消息（把 pm.message_id 透传下去），由工作流负责
+    # 从"解析中"编辑到最终结果，router 不再新起心跳/不再 done_ok，避免出现两条进度条 +
+    # 空壳"完成"。多条分享时每条各自独立发消息，router 保留心跳 + done_ok 作为队列进度。
+    single = len([u for u in (route_ctx.share_urls or []) if str(u or "").strip()]) == 1
+    reuse_mid = int(pm.message_id) if (single and pm.message_id) else None
+
     async def _job() -> None:
         st = StageTimer()
-        hb_task, hb_stop = pm.start_heartbeat(hint="正在解析分享链接并匹配 TMDB/创建订阅…")
+        hb_task = hb_stop = None
+        if not single:
+            hb_task, hb_stop = pm.start_heartbeat(hint="正在解析分享链接并匹配 TMDB/创建订阅…")
         try:
-            await pm.step(2, 2, "正在后台处理（重活不阻塞 update）")
+            if not single:
+                await pm.step(2, 2, "正在后台处理（重活不阻塞 update）")
             t1 = time.perf_counter()
             await run_share_urls(
                 chat_id=chat_id,
@@ -271,10 +280,12 @@ async def _handle_share_route(*, chat_id: int, user_id: int, route_ctx: _RouteCo
                 season=route_ctx.season,
                 hint_text=route_ctx.hint_text,
                 hint_text_raw=route_ctx.hint_text_raw,
-                edit_message_id=None,
+                edit_message_id=reuse_mid,
             )
             st.mark("share_flow", t1)
-            await pm.done_ok("后台处理完成：结果已通过聊天消息发送（如有候选选择，请在新消息中操作）。")
+            # 单条：工作流已把最终态写进同一条消息，router 不再补空壳"完成"。
+            if not single:
+                await pm.done_ok("后台处理完成：结果已通过聊天消息发送（如有候选选择，请在新消息中操作）。")
             biz.ok(
                 "✅ [URL路由]分享后台任务完成",
                 stage="url_route",
@@ -299,7 +310,8 @@ async def _handle_share_route(*, chat_id: int, user_id: int, route_ctx: _RouteCo
                 reason = reason[:158] + "…"
             await pm.done_fail(f"后台处理失败：{reason}（已记录日志）。建议：请稍后重试；如需排查请联系管理员并提供发生时间与截图。")
         finally:
-            _stop_heartbeat(hb_task, hb_stop)
+            if hb_task is not None or hb_stop is not None:
+                _stop_heartbeat(hb_task, hb_stop)
 
     await spawn_bg_task(
         _job(),
