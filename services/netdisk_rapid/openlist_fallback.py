@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from services.netdisk_rapid.async_utils import maybe_await
@@ -12,6 +13,7 @@ from services.netdisk_rapid.models import DetectedShare, RangeReader, SourceObje
 class OpenListFallbackResult:
     source: SourceObject
     range_reader: RangeReader | None
+    release: Callable[[], Awaitable[None]] | None = None
 
 
 class OpenListFallbackResolver:
@@ -26,8 +28,15 @@ class OpenListFallbackResolver:
 
     async def resolve_dynamic_share(self, detected: DetectedShare, *, owner_id: str | None = None) -> OpenListFallbackResult:
         if self.dynamic_manager is not None:
-            lease = await maybe_await(self.dynamic_manager.acquire(detected, owner_id=owner_id or f"{detected.provider}:{detected.share_id}"))
-            return OpenListFallbackResult(source=lease.source, range_reader=lease.range_reader)
+            effective_owner_id = owner_id or f"{detected.provider}:{detected.share_id}"
+            lease = await maybe_await(self.dynamic_manager.acquire(detected, owner_id=effective_owner_id))
+            resource_id = lease.temporary.resource_id
+            manager = self.dynamic_manager
+
+            async def _release() -> None:
+                await maybe_await(manager.release(resource_id, effective_owner_id))
+
+            return OpenListFallbackResult(source=lease.source, range_reader=lease.range_reader, release=_release)
         if self.template_registry is None:
             raise NetdiskRapidError("OPENLIST_FALLBACK_UNAVAILABLE", "OpenList dynamic template registry is not configured")
         if not self.template_registry.supports(detected.provider):
