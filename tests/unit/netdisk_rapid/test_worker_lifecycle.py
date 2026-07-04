@@ -89,3 +89,19 @@ async def test_worker_continues_after_unhandled_task_exception():
 
     assert seen == ["task-2"]
     assert "task-1" in worker.last_errors
+
+
+async def test_worker_clears_cancel_token_after_task_completes():
+    # request_cancel 后任务仍正常跑完时，完成收尾应清理取消标记，避免 _cancel_requested 无限增长。
+    class Usecase:
+        async def run_task(self, task_id: str, context):
+            del context
+
+    worker = NetdiskRapidWorker(usecase=Usecase())
+    worker.request_cancel("task-1")
+    await worker.start()
+    await worker.enqueue_task("task-1")
+    await asyncio.wait_for(worker.join(), timeout=1)
+    await worker.drain_or_cancel()
+
+    assert worker.is_cancel_requested("task-1") is False
