@@ -270,7 +270,7 @@ def test_dedup_115_folders_rejects_negative_cid() -> None:
     assert response.status_code == 422
     payload = response.json()
     assert payload["success"] is False
-    assert payload["error"]["code"] == "HTTP_ERROR"
+    assert payload["error"]["code"] == "VALIDATION_ERROR"
 
 
 def test_dedup_115_folders_reports_client_failure_when_cookie_is_configured(monkeypatch) -> None:
