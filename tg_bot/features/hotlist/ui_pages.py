@@ -572,6 +572,13 @@ async def show_hotlist_preview(
 
     list_key = extract_list_key(url)
     if not list_key:
+        # M11: 链接通过豆瓣榜单判定但无法提取 list_key（畸形/不完整）时给可见提示，
+        # 而非静默 return 让用户以为 bot 没反应。
+        tip = "⚠️ 无法识别该豆瓣榜单链接，请确认链接完整（需包含 subject_collection / doulist 标识）。"
+        if message_id:
+            await tg_edit_message_kb(chat_id, int(message_id), tip, reply_markup={"inline_keyboard": []})
+        else:
+            await tg_send_message_ret(chat_id, tip)
         return
 
     list_url = canonical_list_url(list_key)
