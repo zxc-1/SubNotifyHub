@@ -29,6 +29,7 @@ from .tables.offline import (
     offline_dedup_mark_if_new,
     offline_dedup_purge,
     offline_seen_bump,
+    offline_seen_decr,
 )
 from .tables.pending_choice import cleanup_pending, create_pending_choice, delete_pending_choice, get_pending_choice
 from .tables.pending_rule_input import (
@@ -88,6 +89,7 @@ if TYPE_CHECKING:
     offline_dedup_mark_if_new = _offline.offline_dedup_mark_if_new
     offline_dedup_filter_new = _offline.offline_dedup_filter_new
     offline_seen_bump = _offline.offline_seen_bump
+    offline_seen_decr = _offline.offline_seen_decr
     create_pending_offline_dup = _offline.create_pending_offline_dup
     get_pending_offline_dup = _offline.get_pending_offline_dup
     delete_pending_offline_dup = _offline.delete_pending_offline_dup
@@ -135,6 +137,7 @@ __all__ = [
     "offline_dedup_mark_if_new",
     "offline_dedup_filter_new",
     "offline_seen_bump",
+    "offline_seen_decr",
     "create_pending_offline_dup",
     "get_pending_offline_dup",
     "delete_pending_offline_dup",

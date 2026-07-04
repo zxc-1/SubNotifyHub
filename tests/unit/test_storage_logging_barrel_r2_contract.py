@@ -33,6 +33,7 @@ EXPECTED_STORAGE_ALL = {
     "offline_dedup_mark_if_new",
     "offline_dedup_filter_new",
     "offline_seen_bump",
+    "offline_seen_decr",
     "create_pending_offline_dup",
     "get_pending_offline_dup",
     "delete_pending_offline_dup",
@@ -170,6 +171,7 @@ def _build_storage_modules() -> dict[str, ModuleType]:
     offline.offline_dedup_mark_if_new = object()
     offline.offline_dedup_purge = object()
     offline.offline_seen_bump = object()
+    offline.offline_seen_decr = object()
 
     pending_choice = ModuleType("tg_bot.storage.tables.pending_choice")
     pending_choice.cleanup_pending = object()

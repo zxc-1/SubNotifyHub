@@ -82,6 +82,11 @@ async def handle_cloud115_offline(
         client = Cloud115Client(state.cookie)
         await resolve_target_directory(client, command=command, state=state)
         await submit_filtered_urls(client, command=command, state=state)
+        # H5: 持久化去重会在过滤阶段提前 bump seen 计数；对提交失败的链接必须回退，
+        # 否则用户重发会被误判为“已提交过”而静默跳过（任务从未进 115 队列却被丢弃）。
+        if state.dup_persistent and state.failed:
+            failed_urls = [str(url or "") for (url, _reason) in state.failed]
+            await _offline_dedup_flow_module().rollback_failed_seen_counts(failed_urls)
         await maybe_poll_submit_confirmation(client, state=state)
         return build_offline_receipts(command, state)
     finally:

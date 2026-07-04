@@ -57,7 +57,7 @@ def _load_job_callbacks_with_fake_prefix_modules(monkeypatch):
 
     cancel_requests: list[str] = []
     jobs_module = ModuleType("tg_bot.storage.tables.jobs")
-    jobs_module.get_job = lambda job_id: {"job_id": job_id, "chat_id": 1, "user_id": 0}
+    jobs_module.get_job = lambda job_id: {"job_id": job_id, "chat_id": 1, "user_id": 7}
     jobs_module.request_cancel = lambda job_id: cancel_requests.append(job_id)
 
     module = ModuleType("tg_bot.common.job_callbacks")
@@ -103,6 +103,7 @@ def test_job_callbacks_gate_follows_live_prefix_module(monkeypatch) -> None:
             {
                 "data": "job:cancel:old-1",
                 "id": "cb-old",
+                "from": {"id": 7},
                 "message": {"chat": {"id": 1}, "message_id": 2, "text": "old"},
             }
         )
@@ -112,6 +113,7 @@ def test_job_callbacks_gate_follows_live_prefix_module(monkeypatch) -> None:
             {
                 "data": "job_new:cancel:new-1",
                 "id": "cb-new",
+                "from": {"id": 7},
                 "message": {"chat": {"id": 1}, "message_id": 2, "text": "new"},
             }
         )
@@ -140,6 +142,68 @@ def test_job_callbacks_rejects_foreign_user_cancel(monkeypatch) -> None:
     assert cancel_requests == []
     assert answers == ["无权取消该任务"]
     assert edits == []
+
+
+def test_job_callbacks_rejects_cancel_when_job_missing_owner_fields(monkeypatch) -> None:
+    """Fail-closed: a job without owner (chat_id/user_id) must not be cancelable by anyone."""
+    module, _prefixes_module, answers, edits, cancel_requests = _load_job_callbacks_with_fake_prefix_modules(monkeypatch)
+    module.jobs_tbl.get_job = lambda job_id: {"job_id": job_id, "chat_id": 0, "user_id": 0}
+
+    asyncio.run(
+        module.on_job_callback(
+            {
+                "data": "job:cancel:orphan-1",
+                "id": "cb-orphan",
+                "from": {"id": 7},
+                "message": {"chat": {"id": 1}, "message_id": 9, "text": "job"},
+            }
+        )
+    )
+
+    assert cancel_requests == []
+    assert answers == ["无权取消该任务"]
+    assert edits == []
+
+
+def test_job_callbacks_rejects_cancel_when_job_missing_user_id(monkeypatch) -> None:
+    """Fail-closed: partial owner (chat only, no user) must also be rejected."""
+    module, _prefixes_module, answers, edits, cancel_requests = _load_job_callbacks_with_fake_prefix_modules(monkeypatch)
+    module.jobs_tbl.get_job = lambda job_id: {"job_id": job_id, "chat_id": 1, "user_id": 0}
+
+    asyncio.run(
+        module.on_job_callback(
+            {
+                "data": "job:cancel:orphan-2",
+                "id": "cb-orphan2",
+                "from": {"id": 7},
+                "message": {"chat": {"id": 1}, "message_id": 9, "text": "job"},
+            }
+        )
+    )
+
+    assert cancel_requests == []
+    assert answers == ["无权取消该任务"]
+    assert edits == []
+
+
+def test_job_callbacks_allows_cancel_when_owner_matches(monkeypatch) -> None:
+    """Full owner match (chat_id + user_id) is still allowed."""
+    module, _prefixes_module, answers, edits, cancel_requests = _load_job_callbacks_with_fake_prefix_modules(monkeypatch)
+    module.jobs_tbl.get_job = lambda job_id: {"job_id": job_id, "chat_id": 1, "user_id": 7}
+
+    asyncio.run(
+        module.on_job_callback(
+            {
+                "data": "job:cancel:owned-1",
+                "id": "cb-owned",
+                "from": {"id": 7},
+                "message": {"chat": {"id": 1}, "message_id": 9, "text": "job"},
+            }
+        )
+    )
+
+    assert cancel_requests == ["owned-1"]
+    assert answers == ["已请求取消，稍后生效"]
 
 
 def test_job_callbacks_lookup_failure_returns_retryable_error(monkeypatch) -> None:

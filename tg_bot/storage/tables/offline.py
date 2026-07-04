@@ -296,6 +296,47 @@ def offline_seen_bump(keys: List[str], *, now: float) -> List[int]:
         return [1] * len(keys)
 
 
+def offline_seen_decr(keys: List[str], *, now: float) -> None:
+    """Roll back a previously-bumped seen counter (best-effort).
+
+    Used when a submit that already bumped the counter fails: without this,
+    a failed link's count stays inflated and its retry gets wrongly skipped
+    as a duplicate. Decrement never goes below zero; a row reaching 0 is
+    deleted so a fresh retry is treated as a first submit.
+    """
+    if not keys:
+        return
+
+    uniq = _normalize_unique_keys(keys)
+    if not uniq:
+        return
+
+    def _work(c: sqlite3.Connection) -> None:
+        existing = _load_seen_counts(c, uniq)
+        to_update: list[tuple] = []
+        to_delete: list[tuple] = []
+        for key in uniq:
+            old = int(existing.get(key) or 0)
+            if old <= 0:
+                continue
+            new = old - 1
+            if new <= 0:
+                to_delete.append((key,))
+            else:
+                to_update.append((new, float(now), key))
+        _write_seen_updates(c, to_update)
+        if to_delete:
+            c.executemany("DELETE FROM offline_seen WHERE k=?", to_delete)
+
+    try:
+        _with_retry(_work)
+    except Exception:
+        biz.detail(
+            "ℹ️ 离线计数回退失败：无法回退失败链接的提交计数。可能原因：数据库锁定或磁盘 I/O 错误。影响：该失败链接的重试可能被误判为重复并跳过，可稍后重发",
+            exc_info=True,
+        )
+
+
 def create_pending_offline_dup(
     *,
     chat_id: int,

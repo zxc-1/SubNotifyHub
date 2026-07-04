@@ -12,6 +12,7 @@ from core.logging import get_biz_logger
 from core.stage_timer import StageTimer
 from ports.tg_bot_api import tg_answer_callback, tg_edit_message_kb
 from tg_bot.common.bg_tasks import spawn_bg_task
+from tg_bot.common.callback_guard import CALLBACK_GUARD
 from tg_bot.common.progress import TgProgressMessage
 from tg_bot.common.session_manager import SESSION_MANAGER
 
@@ -252,19 +253,13 @@ async def process_hdhive_callback(cb: Dict[str, Any]) -> None:  # noqa: C901  # 
     action = parts[0] if parts else ""
     tok = parts[1] if len(parts) >= 2 else ""
 
-    # ACK ASAP (Plan-1): stop TG spinner.
-    try:
-        await tg_answer_callback(cbid, "已收到")
-    except Exception:
-        biz.warn_once(
-            "⚠️ 回调 ACK 失败：已忽略（不影响后续处理）。建议：检查 Telegram API/网络连通性。",
-            key=f"hdhive:ack:{chat_id}:{user_id}:{message_id}",
-            exc_info=True,
-        )
-
-    # Validate session (avoid double answerCallbackQuery).
+    # Validate session BEFORE ACK so a single answerCallbackQuery carries the
+    # real result (owner mismatch / expired). Telegram only honors the first
+    # answer per callback_query.id — see M4: a second "无权限" answer used to be
+    # silently dropped after an early "已收到".
     if not tok:
         try:
+            await tg_answer_callback(cbid, "会话参数缺失，请重新发送链接")
             await tg_edit_message_kb(chat_id, message_id, "⏳ 会话参数缺失，请重新发送链接", reply_markup=None)
         except Exception:
             biz.warn_once(
@@ -277,6 +272,7 @@ async def process_hdhive_callback(cb: Dict[str, Any]) -> None:  # noqa: C901  # 
     it = SESSION_MANAGER.get_item(HDHIVE_SCOPE, tok, touch=True)
     if not it:
         try:
+            await tg_answer_callback(cbid, "会话已过期，请重新发送链接")
             await tg_edit_message_kb(chat_id, message_id, "⏳ 会话已过期，请重新发送链接", reply_markup=None)
         except Exception:
             biz.warn_once(
@@ -295,6 +291,16 @@ async def process_hdhive_callback(cb: Dict[str, Any]) -> None:  # noqa: C901  # 
                 exc_info=True,
             )
         return
+
+    # Owner validated → ACK to stop the spinner for the legitimate user.
+    try:
+        await tg_answer_callback(cbid, "已收到")
+    except Exception:
+        biz.warn_once(
+            "⚠️ 回调 ACK 失败：已忽略（不影响后续处理）。建议：检查 Telegram API/网络连通性。",
+            key=f"hdhive:ack:{chat_id}:{user_id}:{message_id}",
+            exc_info=True,
+        )
 
     meta = it.data
 
@@ -339,35 +345,41 @@ async def process_hdhive_callback(cb: Dict[str, Any]) -> None:  # noqa: C901  # 
         is_free = points is None or points == 0 or is_unlocked
 
         if is_free:
-            jid = _new_job_id()
-            pm = await TgProgressMessage.ensure(
-                chat_id=chat_id,
-                message_id=message_id,
-                job_id=jid,
-                title="⏳ 获取资源链接中",
-                initial="已进入后台获取流程，稍后会更新结果。",
-            )
-            await spawn_bg_task(
-                _hdhive_fetch_job(
-                    pm=pm,
+            # 幂等保护：防止慢网络下重复点击/并发投递重复拉起 fetch job。
+            guard_key = f"hdhive_fetch:{chat_id}:{message_id}:{tok}:{pan_type}:{slug}"
+            async with CALLBACK_GUARD.guard(guard_key, ttl_sec=300.0) as ok:
+                if not ok:
+                    await tg_answer_callback(cbid, "正在处理中，请勿重复点击")
+                    return
+                jid = _new_job_id()
+                pm = await TgProgressMessage.ensure(
+                    chat_id=chat_id,
+                    message_id=message_id,
+                    job_id=jid,
+                    title="⏳ 获取资源链接中",
+                    initial="已进入后台获取流程，稍后会更新结果。",
+                )
+                await spawn_bg_task(
+                    _hdhive_fetch_job(
+                        pm=pm,
+                        chat_id=chat_id,
+                        user_id=user_id,
+                        message_id=message_id,
+                        tok=tok,
+                        pan_type=pan_type,
+                        slug=str(slug or ""),
+                        res_info=dict(res or {}),
+                        media_info=dict(media_info or {}),
+                        do_unlock=False,
+                        job_id=jid,
+                    ),
+                    name=f"hdhive_fetch:{jid}",
+                    domain="TG/Hdhive",
+                    action="fetch",
+                    job_id=jid,
                     chat_id=chat_id,
                     user_id=user_id,
-                    message_id=message_id,
-                    tok=tok,
-                    pan_type=pan_type,
-                    slug=str(slug or ""),
-                    res_info=dict(res or {}),
-                    media_info=dict(media_info or {}),
-                    do_unlock=False,
-                    job_id=jid,
-                ),
-                name=f"hdhive_fetch:{jid}",
-                domain="TG/Hdhive",
-                action="fetch",
-                job_id=jid,
-                chat_id=chat_id,
-                user_id=user_id,
-            )
+                )
         else:
             # 付费资源 → 显示确认页
             text, kb = views.build_unlock_confirm(tok, res, pan_type)
@@ -383,43 +395,50 @@ async def process_hdhive_callback(cb: Dict[str, Any]) -> None:  # noqa: C901  # 
             await tg_answer_callback(cbid, "解锁信息丢失")
             return
 
-        jid = _new_job_id()
-        pm = await TgProgressMessage.ensure(
-            chat_id=chat_id,
-            message_id=message_id,
-            job_id=jid,
-            title="⏳ 解锁并获取链接中",
-            initial="已进入后台解锁流程，稍后会更新结果。",
-        )
+        # Idempotency guard: 付费解锁会扣积分，必须防止连点/并发投递重复扣费。
+        guard_key = f"hdhive_unlock:{chat_id}:{message_id}:{tok}:{slug}"
+        async with CALLBACK_GUARD.guard(guard_key, ttl_sec=300.0) as ok:
+            if not ok:
+                await tg_answer_callback(cbid, "正在处理中，请勿重复点击")
+                return
 
-        # 找到对应资源信息
-        res_info = None
-        for r in group_data.get(pan_type, []):
-            if r.get("slug") == slug:
-                res_info = r
-                break
+            jid = _new_job_id()
+            pm = await TgProgressMessage.ensure(
+                chat_id=chat_id,
+                message_id=message_id,
+                job_id=jid,
+                title="⏳ 解锁并获取链接中",
+                initial="已进入后台解锁流程，稍后会更新结果。",
+            )
 
-        await spawn_bg_task(
-            _hdhive_fetch_job(
-                pm=pm,
+            # 找到对应资源信息
+            res_info = None
+            for r in group_data.get(pan_type, []):
+                if r.get("slug") == slug:
+                    res_info = r
+                    break
+
+            await spawn_bg_task(
+                _hdhive_fetch_job(
+                    pm=pm,
+                    chat_id=chat_id,
+                    user_id=user_id,
+                    message_id=message_id,
+                    tok=tok,
+                    pan_type=pan_type,
+                    slug=str(slug or ""),
+                    res_info=dict(res_info or {}),
+                    media_info=dict(media_info or {}),
+                    do_unlock=True,
+                    job_id=jid,
+                ),
+                name=f"hdhive_unlock:{jid}",
+                domain="TG/Hdhive",
+                action="unlock",
+                job_id=jid,
                 chat_id=chat_id,
                 user_id=user_id,
-                message_id=message_id,
-                tok=tok,
-                pan_type=pan_type,
-                slug=str(slug or ""),
-                res_info=dict(res_info or {}),
-                media_info=dict(media_info or {}),
-                do_unlock=True,
-                job_id=jid,
-            ),
-            name=f"hdhive_unlock:{jid}",
-            domain="TG/Hdhive",
-            action="unlock",
-            job_id=jid,
-            chat_id=chat_id,
-            user_id=user_id,
-        )
+            )
         return
 
     await tg_answer_callback(cbid, "未知操作")

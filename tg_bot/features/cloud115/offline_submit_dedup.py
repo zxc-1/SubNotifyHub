@@ -61,6 +61,24 @@ def _offline_seen_bump(keys: List[str], *, now: float) -> List[int]:
     return list(_offline_storage_module().offline_seen_bump(keys, now=now))
 
 
+def _offline_seen_decr(keys: List[str], *, now: float) -> None:
+    _offline_storage_module().offline_seen_decr(keys, now=now)
+
+
+async def rollback_failed_seen_counts(failed_urls: List[str]) -> None:
+    """Roll back the persistent seen-count bumped during dedup for URLs that failed to submit.
+
+    去重阶段会对每条链接提前 bump seen 计数（见 _apply_persistent_dedup）。若提交实际失败，
+    该计数不应保留，否则用户重发同一链接会被误判为“第 2 次=已提交过”而静默跳过（H5 数据丢失）。
+    这里对失败链接按与去重一致的 key 归一（_offline_key）后回退计数，使其可正常重试。
+    仅在持久化去重（dup_persistent）路径调用；窗口去重不使用 seen 计数。
+    """
+    keys = [_offline_key(str(url or "")) for url in (failed_urls or []) if str(url or "").strip()]
+    if not keys:
+        return
+    await asyncio.to_thread(_offline_seen_decr, keys, now=time.time())
+
+
 @dataclass
 class DedupResult:
     filtered: List[str]
