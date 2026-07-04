@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 from contextlib import asynccontextmanager
 from dataclasses import asdict, replace
@@ -56,6 +57,15 @@ class PersistentNetdiskRapidStore(AsyncInMemoryNetdiskRapidStore):
             self._db_path = resolved
         else:
             self._db_path = Path(db_path)
+        # 实体级锁：串行化同一 task/batch 的 read-modify-write，避免跨 await 的丢更新竞态（懒创建）。
+        self._entity_locks: dict[str, asyncio.Lock] = {}
+
+    def _lock_for(self, key: str) -> asyncio.Lock:
+        lock = self._entity_locks.get(key)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._entity_locks[key] = lock
+        return lock
 
     async def create_task(self, record: TransferTaskRecord) -> TransferTaskRecord:
         stored = await super().create_task(record)
@@ -77,13 +87,14 @@ class PersistentNetdiskRapidStore(AsyncInMemoryNetdiskRapidStore):
         return decoded
 
     async def update_task(self, task_id: str, patch: TransferTaskPatch) -> TransferTaskRecord:
-        current = await self.get_task(task_id)
-        if current is None:
-            raise KeyError(task_id)
-        self._tasks[task_id] = current
-        updated = await super().update_task(task_id, patch)
-        await self._put("task", task_id, _task_without_plain_secret(updated))
-        return updated
+        async with self._lock_for(f"task:{task_id}"):
+            current = await self.get_task(task_id)
+            if current is None:
+                raise KeyError(task_id)
+            self._tasks[task_id] = current
+            updated = await super().update_task(task_id, patch)
+            await self._put("task", task_id, _task_without_plain_secret(updated))
+            return updated
 
     async def list_tasks(self, *, limit: int, cursor: str | None, status: str | None) -> tuple[tuple[TransferTaskRecord, ...], str | None]:
         in_memory = dict(self._tasks)
@@ -102,13 +113,14 @@ class PersistentNetdiskRapidStore(AsyncInMemoryNetdiskRapidStore):
         return await super().list_tasks(limit=limit, cursor=cursor, status=status)
 
     async def append_attempt(self, task_id: str, attempt: TransferAttemptRecord) -> TransferAttemptRecord:
-        task = await self.get_task(task_id)
-        if task is None:
-            raise KeyError(task_id)
-        self._tasks[task_id] = task
-        stored = await super().append_attempt(task_id, attempt)
-        await self._append_attempt_payload(task_id, stored)
-        return stored
+        async with self._lock_for(f"task:{task_id}"):
+            task = await self.get_task(task_id)
+            if task is None:
+                raise KeyError(task_id)
+            self._tasks[task_id] = task
+            stored = await super().append_attempt(task_id, attempt)
+            await self._append_attempt_payload(task_id, stored)
+            return stored
 
     async def list_attempts(self, task_id: str) -> tuple[TransferAttemptRecord, ...]:
         return tuple(_decode_attempt(payload) for _key, payload in await self._list_kind(f"attempt:{task_id}"))
@@ -137,64 +149,68 @@ class PersistentNetdiskRapidStore(AsyncInMemoryNetdiskRapidStore):
         return _decode_batch(row) if row is not None else None
 
     async def update_batch(self, batch_id: str, patch) -> BatchTaskRecord:
-        current = await self.get_batch(batch_id)
-        if current is None:
-            raise KeyError(batch_id)
-        self._batches[batch_id] = current
-        updated = await super().update_batch(batch_id, patch)
-        await self._put("batch", batch_id, updated)
-        return updated
+        async with self._lock_for(f"batch:{batch_id}"):
+            current = await self.get_batch(batch_id)
+            if current is None:
+                raise KeyError(batch_id)
+            self._batches[batch_id] = current
+            updated = await super().update_batch(batch_id, patch)
+            await self._put("batch", batch_id, updated)
+            return updated
 
     async def upsert_batch_item(self, record: BatchItemRecord) -> BatchItemRecord:
-        await self._load_batch_items(record.batch_id)
-        stored = await super().upsert_batch_item(record)
-        await self._put("batch_item", _batch_item_key_text(stored.batch_id, stored.source_identity, stored.target_type, stored.target_cid), stored)
-        return stored
+        async with self._lock_for(f"batch:{record.batch_id}"):
+            await self._load_batch_items(record.batch_id)
+            stored = await super().upsert_batch_item(record)
+            await self._put("batch_item", _batch_item_key_text(stored.batch_id, stored.source_identity, stored.target_type, stored.target_cid), stored)
+            return stored
 
     async def list_batch_items(self, batch_id: str) -> tuple[BatchItemRecord, ...]:
         await self._load_batch_items(batch_id)
         return await super().list_batch_items(batch_id)
 
     async def recompute_batch_counters(self, batch_id: str) -> BatchTaskRecord:
-        batch = await self.get_batch(batch_id)
-        if batch is None:
-            raise KeyError(batch_id)
-        self._batches[batch_id] = batch
-        await self._load_batch_items(batch_id)
-        updated = await super().recompute_batch_counters(batch_id)
-        await self._put("batch", batch_id, updated)
-        return updated
+        async with self._lock_for(f"batch:{batch_id}"):
+            batch = await self.get_batch(batch_id)
+            if batch is None:
+                raise KeyError(batch_id)
+            self._batches[batch_id] = batch
+            await self._load_batch_items(batch_id)
+            updated = await super().recompute_batch_counters(batch_id)
+            await self._put("batch", batch_id, updated)
+            return updated
 
     async def reset_retryable_batch_children(self, batch_id: str) -> tuple[BatchItemRecord, ...]:
-        batch = await self.get_batch(batch_id)
-        if batch is None:
-            raise KeyError(batch_id)
-        self._batches[batch_id] = batch
-        await self._load_batch_items(batch_id)
-        changed: list[BatchItemRecord] = []
-        for key, item in list(self._batch_items.items()):
-            if key[0] != batch_id or item.status not in {TaskStatus.FAILED, TaskStatus.CANCELLED}:
-                continue
-            updated = BatchItemRecord(
-                item.batch_id,
-                item.source_identity,
-                item.target_type,
-                item.target_cid,
-                item.source_path,
-                TaskStatus.PENDING,
-                item.created_at,
-                datetime.now(UTC),
-                task_id=item.task_id,
-                size=item.size,
-            )
-            self._batch_items[key] = updated
-            await self._put("batch_item", _batch_item_key_text(updated.batch_id, updated.source_identity, updated.target_type, updated.target_cid), updated)
-            changed.append(updated)
-        await super().recompute_batch_counters(batch_id)
-        batch = self._batches.get(batch_id)
-        if batch is not None:
-            await self._put("batch", batch_id, batch)
-        return tuple(changed)
+        async with self._lock_for(f"batch:{batch_id}"):
+            batch = await self.get_batch(batch_id)
+            if batch is None:
+                raise KeyError(batch_id)
+            self._batches[batch_id] = batch
+            await self._load_batch_items(batch_id)
+            changed: list[BatchItemRecord] = []
+            for key, item in list(self._batch_items.items()):
+                if key[0] != batch_id or item.status not in {TaskStatus.FAILED, TaskStatus.CANCELLED}:
+                    continue
+                updated = BatchItemRecord(
+                    item.batch_id,
+                    item.source_identity,
+                    item.target_type,
+                    item.target_cid,
+                    item.source_path,
+                    TaskStatus.PENDING,
+                    item.created_at,
+                    datetime.now(UTC),
+                    task_id=item.task_id,
+                    size=item.size,
+                )
+                self._batch_items[key] = updated
+                await self._put("batch_item", _batch_item_key_text(updated.batch_id, updated.source_identity, updated.target_type, updated.target_cid), updated)
+                changed.append(updated)
+            await super().recompute_batch_counters(batch_id)
+            batch = self._batches.get(batch_id)
+            if batch is not None:
+                await self._put("batch", batch_id, batch)
+            return tuple(changed)
 
     async def save_material_record(self, record: MaterialCacheRecord) -> MaterialCacheRecord:
         await super().save_material_record(record)

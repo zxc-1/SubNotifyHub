@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import sqlite3
 from datetime import UTC, datetime, timedelta
@@ -819,3 +820,32 @@ async def test_persistent_store_enables_wal_and_busy_timeout(tmp_path):
 
     assert str(journal_row[0]).lower() == "wal"
     assert int(busy_row[0]) >= 5000
+
+
+async def test_concurrent_update_task_does_not_lose_updates(tmp_path):
+    # run_no 是经典 read-modify-write 累积：N 个并发 increment_run_no 更新，无锁时协程各读旧基线、
+    # 后写的 _put 覆盖前写结果 → 最终 run_no < N（丢更新）。加锁串行化后应恰好等于 N。
+    db_path = tmp_path / "runtime.db"
+    store = PersistentNetdiskRapidStore(db_path)
+    created = await store.create_task(make_task("task-1"))
+
+    bumps = 12
+    await asyncio.gather(*(store.update_task("task-1", TransferTaskPatch(increment_run_no=True)) for _ in range(bumps)))
+
+    reopened = await PersistentNetdiskRapidStore(db_path).get_task("task-1")
+    assert reopened.run_no == created.run_no + bumps
+
+
+async def test_concurrent_append_attempt_keeps_all_attempts(tmp_path):
+    # 并发 append_attempt：无锁 RMW 下 attempt 可能互相覆盖或漏写，断言全部保留。
+    db_path = tmp_path / "runtime.db"
+    store = PersistentNetdiskRapidStore(db_path)
+    await store.create_task(make_task("task-1"))
+
+    def _attempt(run_no: int) -> TransferAttemptRecord:
+        return TransferAttemptRecord(TransferMode.REJECT, "ERR", "boom", phase="retry", run_no=run_no)
+
+    await asyncio.gather(*(store.append_attempt("task-1", _attempt(run_no)) for run_no in range(8)))
+
+    attempts = await PersistentNetdiskRapidStore(db_path).list_attempts("task-1")
+    assert sorted(item.run_no for item in attempts) == list(range(8))
