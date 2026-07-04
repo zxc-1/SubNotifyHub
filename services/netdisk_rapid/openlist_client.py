@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -136,7 +137,9 @@ class OpenListHttpApiClient:
         if isinstance(resource_obj, str):
             resource_obj = resource_obj.strip()
         if resource_obj is None or resource_obj == "":
-            resource_id = f"openlist-dynamic:{detected.provider}:{detected.share_id}"
+            # 兜底 resource_id 用 share_id 的 sha256 前缀，避免内嵌明文 share_id（对齐 dynamic_storage.resource_id_for）。
+            share_id_hash = hashlib.sha256(detected.share_id.encode("utf-8")).hexdigest()[:24]
+            resource_id = f"openlist-dynamic:{detected.provider}:{share_id_hash}"
         elif isinstance(resource_obj, str):
             resource_id = resource_obj
         else:

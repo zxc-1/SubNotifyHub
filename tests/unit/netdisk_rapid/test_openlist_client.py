@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -847,7 +848,9 @@ async def test_openlist_create_temporary_storage_treats_blank_id_as_missing() ->
 
     temporary = await client.create_temporary_storage(detected)
 
-    assert temporary.resource_id == "openlist-dynamic:quark_share:qid"
+    expected_hash = hashlib.sha256(b"qid").hexdigest()[:24]
+    assert temporary.resource_id == f"openlist-dynamic:quark_share:{expected_hash}"
+    assert "qid" not in temporary.resource_id
 
 
 async def test_openlist_create_temporary_storage_ignores_boolean_mount_path_and_uses_mount() -> None:
