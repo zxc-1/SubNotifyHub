@@ -15,6 +15,7 @@ from core.logging import get_biz_logger
 from integrations.cloud115.client import Cloud115Client
 from ports.settings_provider import get_settings
 from ports.tg_bot_api import tg_send_message
+from tg_bot.common.outmsg import user_error_text
 
 biz = get_biz_logger(__name__)
 
@@ -67,7 +68,8 @@ async def show_queue_overview(chat_id: int, *, cookie: Optional[str] = None) -> 
     try:
         resp = await cl.fetch_task_list(page=1)
     except Exception as e:
-        await tg_send_message(chat_id, f"❌ 获取离线任务失败：{e}")
+        biz.warn("⚠️ 获取离线任务列表失败：无法从 115 拉取任务列表。建议检查 cookie 有效性与网络连通性。", 错误=str(e), exc_info=True)
+        await tg_send_message(chat_id, user_error_text("获取离线任务", e))
         return
     finally:
         try:

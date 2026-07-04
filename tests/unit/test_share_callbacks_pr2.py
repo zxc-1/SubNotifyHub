@@ -215,23 +215,29 @@ async def test_process_pick_callback_commit_enqueues_background_job(monkeypatch:
 
 
 @pytest.mark.asyncio
-async def test_process_pick_callback_commit_clears_keyboard_when_pending_missing(monkeypatch: pytest.MonkeyPatch) -> None:
-    cleared: list[tuple[int, int]] = []
+async def test_process_pick_callback_commit_shows_visible_feedback_when_pending_missing(monkeypatch: pytest.MonkeyPatch) -> None:
+    # H8: pending 缺失（过期/已处理）时不再静默清键盘，而是编辑出可见提示 + 清空键盘，
+    # 让用户知道该选择已失效，而非点了没反应的死路。
+    edits: list[tuple[int, int, str, Any]] = []
     guard = _GuardFactory()
 
-    async def fake_clear(chat_id: int, message_id: int) -> None:
-        cleared.append((chat_id, message_id))
+    async def fake_edit(chat_id: int, message_id: int, text: str, reply_markup: Any = None) -> None:
+        edits.append((chat_id, message_id, text, reply_markup))
 
     monkeypatch.setattr(callbacks, "CALLBACK_GUARD", guard)
     monkeypatch.setattr(callbacks.asyncio, "to_thread", _run_to_thread)
     monkeypatch.setattr(callbacks._deps(), "init_db", lambda: None, raising=False)
     monkeypatch.setattr(callbacks._deps(), "get_pending_choice", lambda tok: None, raising=False)
-    monkeypatch.setattr(callbacks._deps(), "tg_clear_keyboard", fake_clear, raising=False)
+    monkeypatch.setattr(callbacks._deps(), "tg_edit_message_kb", fake_edit, raising=False)
     monkeypatch.setattr(callbacks._deps(), "tg_answer_callback", lambda cbid, text: asyncio.sleep(0), raising=False)
 
     await callbacks.process_pick_callback(_make_callback(f"{pick_ui.CB_PREFIX}tok:0"))
 
-    assert cleared == [(42, 11)]
+    assert len(edits) == 1
+    chat_id, message_id, text, reply_markup = edits[0]
+    assert (chat_id, message_id) == (42, 11)
+    assert "过期" in text or "已处理" in text
+    assert reply_markup == {"inline_keyboard": []}
 
 
 @pytest.mark.asyncio

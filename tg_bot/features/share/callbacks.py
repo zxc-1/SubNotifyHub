@@ -242,9 +242,15 @@ async def _with_pending_choice(
                 message_id=ctx.message_id,
                 token_hash=_hash10(ctx.token),
             )
+            # H8: 过期/已处理时给用户可见反馈，而非静默清键盘（点了没反应的死路）。
             await _await_best_effort(
-                _deps().tg_clear_keyboard(ctx.chat_id, ctx.message_id),
-                site=f"tg_bot/share_callbacks:{action_name}_missing_pending:clear_keyboard",
+                _deps().tg_edit_message_kb(
+                    ctx.chat_id,
+                    ctx.message_id,
+                    "⏱️ 该选择已过期或已处理，请重新发送分享链接再识别后选择。",
+                    reply_markup={"inline_keyboard": []},
+                ),
+                site=f"tg_bot/share_callbacks:{action_name}_missing_pending:edit",
             )
             return None
 

@@ -77,16 +77,15 @@ def test_router_share_branch_uses_owner_module_common_helper_names(monkeypatch) 
         )
     )
 
+    # H9: 单条分享复用同一条进度消息——router 不再启心跳/step(2,2)/done_ok，
+    # 由工作流独占该消息编辑到最终态。
     assert seen == [
         ("prepare_share_urls", ["share-v2"]),
         ("ensure_cls", _ProgressV2),
         ("ensure_title", "⏳ 115 分享处理中"),
         ("step", ((1, 2, "已收到分享链接"), {"ok": True})),
         ("spawn_action", "share"),
-        ("heartbeat", "正在解析分享链接并匹配 TMDB/创建订阅…"),
-        ("step", ((2, 2, "正在后台处理（重活不阻塞 update）"), {})),
         ("run_share_urls", ["share-v2"]),
-        ("done_ok", "后台处理完成：结果已通过聊天消息发送（如有候选选择，请在新消息中操作）。"),
     ]
 
 

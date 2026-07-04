@@ -33,6 +33,7 @@ from ports.tg_bot_api import (
     tg_send_message,
     tg_send_message_ret,
 )
+from tg_bot.common.outmsg import user_error_text
 from tg_bot.common.session_manager import SESSION_MANAGER
 from tg_bot.common.settings_flags import settings_bool
 
@@ -932,7 +933,7 @@ async def _run_h_offline_job(job_id: str) -> None:  # noqa: C901  # modularity: 
             )
             pass
         try:
-            await tg_edit_message_clear_kb(chat_id, message_id, f"❌ 处理失败: {e}")
+            await tg_edit_message_clear_kb(chat_id, message_id, user_error_text("处理", e))
         except (RuntimeError, ValueError) as e2:
             _warn_http_other(
                 "⚠️ HTTP 其他离线任务失败消息编辑失败：已忽略本次 UI 更新失败。建议：检查 Telegram 消息编辑权限。",

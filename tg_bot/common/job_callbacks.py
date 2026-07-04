@@ -9,6 +9,10 @@ from tg_bot.storage.tables import jobs as jobs_tbl
 
 biz = get_biz_logger(__name__)
 
+_WARN_GENERIC = "⚠️ 操作异常。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。"
+_WARN_READ_FAILED = "任务读取失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。"
+_WARN_WRITE_FAILED = "任务取消写入失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。"
+
 
 def _job_prefix() -> str:
     return str(import_module("tg_bot.callbacks.prefixes").CBPrefix.JOB)
@@ -24,15 +28,16 @@ def __dir__() -> list[str]:
     return sorted(set(globals()) | {"JOB_PREFIX"})
 
 
-async def _answer_best_effort(cb_id: str, text: str) -> None:
+async def _answer_best_effort(cb_id: str, text: str, *, key: str) -> None:
+    """Best-effort callback answer; failure is logged with a unique key, never raised."""
     try:
         await tg_answer_callback(cb_id, text)
     except Exception as e:
-        biz.warn_once("⚠️ 操作异常。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
+        biz.warn_once(_WARN_GENERIC, key=key, exc=e)
 
 
 async def _clear_cancel_keyboard(chat_id: int, message_id: int, msg: Dict[str, Any]) -> None:
-    # Best-effort: clear keyboard to avoid repeated clicks
+    """Best-effort: append a hint and clear the inline keyboard to avoid repeated clicks."""
     try:
         current_text = str(msg.get("text") or "")
         if current_text:
@@ -41,29 +46,30 @@ async def _clear_cancel_keyboard(chat_id: int, message_id: int, msg: Dict[str, A
             current_text = "⏳ 取消请求已提交…"
         await tg_edit_message_kb(chat_id, message_id, current_text, reply_markup={"inline_keyboard": []})
     except Exception as e:
-        biz.warn_once("⚠️ 操作异常。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
+        biz.warn_once(_WARN_GENERIC, key="job_callbacks:clear_keyboard_failed", exc=e)
 
 
 async def _handle_cancel_job(*, cb_id: str, job_id: str, chat_id: int, actor_id: int, message_id: int, msg: Dict[str, Any]) -> None:
+    """Handle the job:cancel:<job_id> action with fail-closed ownership check."""
     try:
         job = jobs_tbl.get_job(job_id)
     except Exception as e:
-        biz.warn_once("任务读取失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
-        await _answer_best_effort(cb_id, "取消失败，请稍后重试")
+        biz.warn_once(_WARN_READ_FAILED, key="job_callbacks:get_job_failed", exc=e)
+        await _answer_best_effort(cb_id, "取消失败，请稍后重试", key="job_callbacks:answer_cancel_failed_after_get_job")
         return
 
     if not _can_cancel_job(job, chat_id=chat_id, actor_id=actor_id):
-        await _answer_best_effort(cb_id, "无权取消该任务")
+        await _answer_best_effort(cb_id, "无权取消该任务", key="job_callbacks:answer_no_auth_failed")
         return
 
     try:
         jobs_tbl.request_cancel(job_id)
     except Exception as e:
-        biz.warn_once("任务取消写入失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
-        await _answer_best_effort(cb_id, "取消失败，请稍后重试")
+        biz.warn_once(_WARN_WRITE_FAILED, key="job_callbacks:request_cancel_failed", exc=e)
+        await _answer_best_effort(cb_id, "取消失败，请稍后重试", key="job_callbacks:answer_cancel_failed_after_request")
         return
 
-    await _answer_best_effort(cb_id, "已请求取消，稍后生效")
+    await _answer_best_effort(cb_id, "已请求取消，稍后生效", key="job_callbacks:answer_cancel_ok_failed")
     await _clear_cancel_keyboard(chat_id, message_id, msg)
 
 
@@ -93,7 +99,7 @@ async def on_job_callback(cb: Dict[str, Any]) -> None:
         await _handle_cancel_job(cb_id=cb_id, job_id=job_id, chat_id=chat_id, actor_id=actor_id, message_id=message_id, msg=msg)
         return
 
-    await _answer_best_effort(cb_id, "未知操作")
+    await _answer_best_effort(cb_id, "未知操作", key="job_callbacks:answer_unknown_failed")
 
 
 def _can_cancel_job(job: Dict[str, Any] | None, *, chat_id: int, actor_id: int) -> bool:
@@ -101,7 +107,7 @@ def _can_cancel_job(job: Dict[str, Any] | None, *, chat_id: int, actor_id: int) 
         return False
     job_chat_id = int(job.get("chat_id") or 0)
     job_user_id = int(job.get("user_id") or 0)
-    # fail-closed：owner 未知（chat_id/user_id 缺失或为 0）一律拒绝，避免群聊中
+    # fail-closed（P0）：owner 未知（chat_id/user_id 缺失或为 0）一律拒绝，避免群聊中
     # 任一授权用户取消他人/历史任务。任务持久化时必须写全 owner。
     if job_chat_id <= 0 or job_user_id <= 0:
         return False

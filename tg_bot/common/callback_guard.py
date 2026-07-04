@@ -4,6 +4,12 @@ Users can click inline buttons repeatedly and Telegram may deliver callbacks
 concurrently. For commit/submit actions, this may cause double submits.
 
 This module provides a per-key async lock with a simple TTL cleanup.
+
+M5 部署边界（重要）：本 guard 仅在单进程内有效（内存 per-event-loop 锁）。
+当前部署为 Docker 单容器（见 CLAUDE.md），单进程前提成立，够用。
+若未来横向扩容到多副本/多进程，此 guard 不再能防跨进程双提交，需改为
+基于 sqlite（或外部存储）的幂等表；同时 callback token（callback_codec）
+也应绑定 owner(chat_id,user_id) 并支持一次性消费，作为纵深防御。
 """
 
 from __future__ import annotations
@@ -17,6 +23,8 @@ from typing import AsyncIterator, Dict, Tuple
 from core.logging import get_biz_logger
 
 biz = get_biz_logger(__name__)
+
+_WARN_GENERIC = "⚠️ 操作异常。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。"
 
 
 class CallbackGuard:
@@ -90,7 +98,7 @@ class CallbackGuard:
             try:
                 lk.release()
             except Exception as e:
-                biz.warn_once("⚠️ 操作异常。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
+                biz.warn_once(_WARN_GENERIC, key="callback_guard:lock_release_failed", exc=e)
                 pass
 
 

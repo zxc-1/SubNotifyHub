@@ -389,7 +389,26 @@ async def _ack_type_hub_callback(ctx: _TypeHubCallbackContext) -> None:
         )
 
 
+async def _answer_type_hub_used(ctx: _TypeHubCallbackContext) -> None:
+    try:
+        await tg_answer_callback(ctx.cbid, "该卡片已使用过，请重新发送链接后再选择")
+    except Exception:
+        biz.warn_once(
+            "⚠️ 回调 ACK(已使用)失败：已忽略。建议：检查 Telegram API/网络连通性。",
+            key=f"type_hub:ack_used:{ctx.chat_id}:{ctx.user_id}:{ctx.tok}",
+            exc_info=True,
+        )
+
+
 async def _show_type_hub_expired(ctx: _TypeHubCallbackContext) -> None:
+    try:
+        await tg_answer_callback(ctx.cbid, "会话已过期，请重新发送链接")
+    except Exception:
+        biz.warn_once(
+            "⚠️ 回调 ACK(过期)失败：已忽略。建议：检查 Telegram API/网络连通性。",
+            key=f"type_hub:ack_expired:{ctx.chat_id}:{ctx.user_id}:{ctx.tok}",
+            exc_info=True,
+        )
     try:
         await tg_clear_keyboard(ctx.chat_id, ctx.message_id)
     except Exception:
@@ -421,6 +440,14 @@ async def _load_type_hub_session(ctx: _TypeHubCallbackContext):
         return item
 
     try:
+        await tg_answer_callback(ctx.cbid, "无权限：该按钮只允许原发送者操作")
+    except Exception:
+        biz.warn_once(
+            "⚠️ 回调 ACK(无权限)失败：已忽略。建议：检查 Telegram API/网络连通性。",
+            key=f"type_hub:ack_forbid:{ctx.chat_id}:{ctx.user_id}:{ctx.tok}",
+            exc_info=True,
+        )
+    try:
         await tg_edit_message_clear_kb(ctx.chat_id, ctx.message_id, "❌ 无权限：该按钮只允许原发送者操作")
     except Exception:
         biz.warn_once(
@@ -435,6 +462,15 @@ async def _handle_type_hub_close(ctx: _TypeHubCallbackContext) -> bool:
     if ctx.action != "close":
         return False
 
+    # M3: close 用明确的"已取消"应答，而非误导性的"后台处理中"。
+    try:
+        await tg_answer_callback(ctx.cbid, "已取消")
+    except Exception:
+        biz.warn_once(
+            "⚠️ 回调 ACK(已取消)失败：已忽略。建议：检查 Telegram API/网络连通性。",
+            key=f"type_hub:ack_close:{ctx.chat_id}:{ctx.user_id}:{ctx.tok}",
+            exc_info=True,
+        )
     SESSION_MANAGER.pop(_SCOPE, ctx.tok)
     try:
         await tg_edit_message_clear_kb(ctx.chat_id, ctx.message_id, "❌ 已取消")
@@ -537,15 +573,22 @@ async def process_type_hub_callback(cb: Dict[str, Any]) -> None:
         await tg_answer_callback(ctx.cbid, "已忽略")
         return
 
-    await _ack_type_hub_callback(ctx)
+    # M3: 先判会话状态，再决定 ACK，避免"处理中"与"已过期/已使用"自相矛盾。
+    # 权衡：合法首次点击的"处理中"ACK 因此延后到会话读取之后。当前 SESSION_MANAGER
+    # 为进程内内存操作，延迟可忽略；若日后 session 后端改为远程存储，这里会退化为
+    # "按钮转圈到读取完成"，届时应把即时 ACK 拆回到状态判定之前。
     item = await _load_type_hub_session(ctx)
     if not item:
+        # 过期/无权限已在 _load_type_hub_session 内 answer + 更新卡片。
         return
 
     meta = item.data
     if bool(meta.get("done")) and ctx.action != "close":
+        await _answer_type_hub_used(ctx)
         return
     if await _handle_type_hub_close(ctx):
         return
 
+    # 合法且首次操作：此时才 ACK"处理中"并入队。
+    await _ack_type_hub_callback(ctx)
     await _guard_and_spawn_type_hub_action(ctx, meta)
