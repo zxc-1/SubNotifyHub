@@ -348,6 +348,9 @@ class PersistentNetdiskRapidStore(AsyncInMemoryNetdiskRapidStore):
         conn = await aiosqlite.connect(self._db_path)
         try:
             conn.row_factory = aiosqlite.Row
+            # WAL 允许读写并发、减少写锁争用；busy_timeout 让并发写者等待而非立即抛 database is locked。
+            await conn.execute("PRAGMA journal_mode=WAL")
+            await conn.execute("PRAGMA busy_timeout=5000")
             await conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS netdisk_rapid_kv (

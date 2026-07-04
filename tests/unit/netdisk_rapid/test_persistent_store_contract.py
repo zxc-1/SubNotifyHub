@@ -805,3 +805,17 @@ async def test_persistent_temporary_marker_filters_expired_marks(tmp_path):
     assert await reopened.is_marked("rapid_temp_file", "guangya", "fresh", now=now_at) is True
     assert await reopened.is_marked("rapid_temp_file", "guangya", "expired", now=now_at) is False
     assert await reopened.get_temporary_mark("rapid_temp_file", "guangya", "expired") is None
+
+
+async def test_persistent_store_enables_wal_and_busy_timeout(tmp_path):
+    store = PersistentNetdiskRapidStore(tmp_path / "runtime.db")
+    await store.create_task(make_task())
+
+    async with store._connection() as conn:
+        journal_cursor = await conn.execute("PRAGMA journal_mode")
+        journal_row = await journal_cursor.fetchone()
+        busy_cursor = await conn.execute("PRAGMA busy_timeout")
+        busy_row = await busy_cursor.fetchone()
+
+    assert str(journal_row[0]).lower() == "wal"
+    assert int(busy_row[0]) >= 5000
