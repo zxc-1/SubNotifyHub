@@ -18,6 +18,7 @@ This module does *not* enforce a single format; it just provides helpers.
 
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass
 from typing import Dict, Tuple
 from urllib.parse import parse_qs, urlencode
@@ -29,25 +30,31 @@ from ..storage.tables import callback_tokens
 
 biz = get_biz_logger(__name__)
 
+_WARN_GENERIC = "⚠️ 操作异常。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。"
+
 
 # In-memory fallback token store (used when sqlite is unavailable/read-only).
 _MEM_TOKENS: Dict[str, Tuple[float, dict]] = {}  # token -> (exp_ts, payload)
 _MEM_MAX = 5000
+# M5: guard all compound read/modify sequences on _MEM_TOKENS. Re-entrant because
+# _put_payload/_get_payload call _mem_cleanup while already holding the lock.
+_MEM_LOCK = threading.RLock()
 
 
 def _mem_cleanup(now: float) -> None:
     try:
-        # remove expired
-        expired = [k for k, (exp, _) in _MEM_TOKENS.items() if exp and exp <= now]
-        for k in expired[:2000]:
-            _MEM_TOKENS.pop(k, None)
-        # cap size (drop oldest by exp_ts)
-        if len(_MEM_TOKENS) > _MEM_MAX:
-            items = sorted(_MEM_TOKENS.items(), key=lambda kv: kv[1][0])
-            for k, _ in items[: max(0, len(_MEM_TOKENS) - _MEM_MAX)]:
+        with _MEM_LOCK:
+            # remove expired
+            expired = [k for k, (exp, _) in _MEM_TOKENS.items() if exp and exp <= now]
+            for k in expired[:2000]:
                 _MEM_TOKENS.pop(k, None)
+            # cap size (drop oldest by exp_ts)
+            if len(_MEM_TOKENS) > _MEM_MAX:
+                items = sorted(_MEM_TOKENS.items(), key=lambda kv: kv[1][0])
+                for k, _ in items[: max(0, len(_MEM_TOKENS) - _MEM_MAX)]:
+                    _MEM_TOKENS.pop(k, None)
     except Exception as e:
-        biz.warn_once("⚠️ 操作异常。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
+        biz.warn_once(_WARN_GENERIC, key="callback_codec:mem_cleanup_failed", exc=e)
         pass
 
 
@@ -55,7 +62,7 @@ def _token_ttl_sec() -> int:
     try:
         return int(get_settings().TG_CALLBACK_TOKEN_TTL_SEC)
     except Exception as e:
-        biz.warn_once("⚠️ 操作异常。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
+        biz.warn_once(_WARN_GENERIC, key="callback_codec:token_ttl_failed", exc=e)
         return 3600
 
 
@@ -65,14 +72,15 @@ def _put_payload(payload: dict) -> str:
         return callback_tokens.put_payload(payload, ttl_sec=ttl)
     except Exception as e:
         # sqlite unavailable -> fallback to in-memory token
-        biz.warn_once("⚠️ 操作异常。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
+        biz.warn_once(_WARN_GENERIC, key="callback_codec:put_payload_failed", exc=e)
         import time
         import uuid
 
         now = time.time()
-        _mem_cleanup(now)
-        tok = uuid.uuid4().hex[:10]
-        _MEM_TOKENS[tok] = (now + float(ttl), payload)
+        with _MEM_LOCK:
+            _mem_cleanup(now)
+            tok = uuid.uuid4().hex[:10]
+            _MEM_TOKENS[tok] = (now + float(ttl), payload)
         return tok
 
 
@@ -82,24 +90,25 @@ def _get_payload(tok: str) -> dict | None:
         if isinstance(d, dict):
             return d
     except Exception as e:
-        biz.warn_once("⚠️ 操作异常。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
+        biz.warn_once(_WARN_GENERIC, key="callback_codec:get_payload_failed", exc=e)
         pass
     # fallback in-memory
     try:
         import time
 
         now = time.time()
-        _mem_cleanup(now)
-        row = _MEM_TOKENS.get(str(tok))
-        if not row:
-            return None
-        exp, payload = row
-        if exp and exp <= now:
-            _MEM_TOKENS.pop(str(tok), None)
-            return None
-        return payload if isinstance(payload, dict) else None
+        with _MEM_LOCK:
+            _mem_cleanup(now)
+            row = _MEM_TOKENS.get(str(tok))
+            if not row:
+                return None
+            exp, payload = row
+            if exp and exp <= now:
+                _MEM_TOKENS.pop(str(tok), None)
+                return None
+            return payload if isinstance(payload, dict) else None
     except Exception as e:
-        biz.warn_once("⚠️ 操作异常。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
+        biz.warn_once(_WARN_GENERIC, key="callback_codec:get_payload_mem_failed", exc=e)
         return None
 
 
@@ -137,7 +146,7 @@ def pack(prefix: str, op: str, params: Dict[str, str] | None = None, *, sep: str
     try:
         max_len = int(get_settings().TG_CALLBACK_MAX_LEN)
     except Exception as e:
-        biz.warn_once("⚠️ 操作异常。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
+        biz.warn_once(_WARN_GENERIC, key="callback_codec:pack_failed", exc=e)
         max_len = 60
 
     if len(raw) <= max_len:
@@ -151,7 +160,7 @@ def pack(prefix: str, op: str, params: Dict[str, str] | None = None, *, sep: str
         return f"{pfx}{operation}{sep}{tiny_qs}"
     except Exception as e:
         # last resort: truncate (still better than crashing)
-        biz.warn_once("⚠️ 操作异常。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
+        biz.warn_once(_WARN_GENERIC, key="callback_codec:pack_tokenize_failed", exc=e)
         return raw[: max(1, max_len)]
 
 
@@ -173,7 +182,7 @@ def unpack(raw: str) -> Decoded:
             q = parse_qs(right, keep_blank_values=True)
             params = {k: (v[0] if isinstance(v, list) and v else "") for k, v in (q or {}).items()}
         except Exception as e:
-            biz.warn_once("⚠️ 操作异常。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
+            biz.warn_once(_WARN_GENERIC, key="callback_codec:unpack_failed", exc=e)
             params = {}
 
         tok = str(params.get("tok") or "").strip()
@@ -187,7 +196,7 @@ def unpack(raw: str) -> Decoded:
                     if isinstance(p2, dict):
                         params = {k: str(v) for k, v in p2.items()}
             except Exception as e:
-                biz.warn_once("⚠️ 操作异常。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
+                biz.warn_once(_WARN_GENERIC, key="callback_codec:unpack_inner_failed", exc=e)
                 pass
 
         return Decoded(raw=s, prefix=prefix, op=op, params=params)
