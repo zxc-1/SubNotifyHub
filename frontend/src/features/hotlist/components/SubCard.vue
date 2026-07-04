@@ -175,7 +175,7 @@ const stats = computed(() => {
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-sm);
-  padding: 16px 16px 14px 22px;
+  padding: 16px 16px 18px 22px;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -288,6 +288,7 @@ const stats = computed(() => {
   display: flex;
   gap: 6px;
   padding-top: 4px;
+  margin-top: auto;
 }
 /* btn-icon 图标按钮私有样式（从 hotlist.css 迁入，去 .legacy-page-hotlist 前缀；hotlist 内仅 SubCard 渲染）。 */
 .btn-icon {
