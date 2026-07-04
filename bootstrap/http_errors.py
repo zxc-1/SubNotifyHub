@@ -261,7 +261,10 @@ def _make_unhandled_exception_handler(settings: Any):
 
 def register_exception_handlers(*, app: FastAPI, settings: Any) -> None:
     """Register all exception handlers on *app*."""
+    from bootstrap.http_errors_validation import register_validation_exception_handler
+
     app.add_exception_handler(ValidationError, _domain_validation_handler)
+    register_validation_exception_handler(app=app, settings=settings)
     app.add_exception_handler(NotFoundError, _domain_not_found_handler)
     app.add_exception_handler(ConflictError, _domain_conflict_handler)
     app.add_exception_handler(AppException, _app_exception_handler)

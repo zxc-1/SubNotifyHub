@@ -64,24 +64,19 @@ class NetdiskRapidTaskRunner:
         )
         try:
             result = await self._execute(current)
+            for attempt in result.attempts:
+                await maybe_await(self.store.append_attempt(task_id, replace(attempt, run_no=current.run_no)))
+            if self._cancel_requested(context):
+                await self._cancel(current)
+                return
+            updated = await maybe_await(self.store.update_task(task_id, self._patch_from_result(result)))
+            await self._sync_batch_child(updated)
         except NetdiskRapidError as exc:
             await self._fail(current, exc.code, exc.message)
-            return
         except (OSError, RuntimeError, TypeError, ValueError) as exc:
             await self._fail(current, "NETDISK_RAPID_TASK_FAILED", redact_sensitive_text(exc))
-            return
         except Exception as exc:
             await self._fail(current, "NETDISK_RAPID_TASK_FAILED", redact_sensitive_text(exc))
-            return
-
-        for attempt in result.attempts:
-            await maybe_await(self.store.append_attempt(task_id, replace(attempt, run_no=current.run_no)))
-
-        if self._cancel_requested(context):
-            await self._cancel(current)
-            return
-        updated = await maybe_await(self.store.update_task(task_id, self._patch_from_result(result)))
-        await self._sync_batch_child(updated)
 
     async def _execute(self, record: TransferTaskRecord) -> TransferUsecaseResult:
         if record.source_type == "share_url":

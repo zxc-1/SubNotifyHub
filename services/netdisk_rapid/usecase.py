@@ -243,7 +243,14 @@ class NetdiskRapidUsecase:
                 error_message=str(exc),
             )
             return TransferUsecaseResult(False, TransferMode.REJECT, tuple(attempts), exc.code, str(exc))
-        return await self._from_source(fallback.source, fallback.range_reader, target_cid, target_type, attempts, source_type="dynamic_share", options=options)
+        release = getattr(fallback, "release", None)
+        try:
+            return await self._from_source(
+                fallback.source, fallback.range_reader, target_cid, target_type, attempts, source_type="dynamic_share", options=options
+            )
+        finally:
+            if release is not None:
+                await maybe_await(release())
 
     async def transfer_openlist(
         self,

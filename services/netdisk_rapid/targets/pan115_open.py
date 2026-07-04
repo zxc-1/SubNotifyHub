@@ -119,6 +119,8 @@ class Pan115OpenRapidStrategy:
             return RapidUploadResult(False, None, status_code or error_number, False, "TARGET_AUTH_FAILED", self._message(payload))
         if status_code == 429 or error_number == 429:
             return RapidUploadResult(False, None, status_code or error_number, False, "TARGET_RATE_LIMITED", self._message(payload))
+        if status_code >= 500 or error_number >= 500:
+            return RapidUploadResult(False, None, status_code or error_number, False, "TARGET_RAPID_UPSTREAM_FAILED", self._message(payload))
         return RapidUploadResult(False, None, status_code, False, "TARGET_RAPID_MISS", "target rapid miss")
 
     def _success_result(self, payload: dict[str, object], *, status_default: int) -> RapidUploadResult:

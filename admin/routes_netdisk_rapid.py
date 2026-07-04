@@ -11,6 +11,7 @@ from fastapi.responses import StreamingResponse
 from api.responses import error_response, success_response
 from services.netdisk_rapid.api_schemas import RapidTaskCreateRequest
 from services.netdisk_rapid.errors import NetdiskRapidError
+from services.netdisk_rapid.models import TaskStatus
 from services.netdisk_rapid.sanitization import redact_sensitive_text
 from settings.runtime import get_settings
 
@@ -112,6 +113,8 @@ async def submit_task(request: Request, payload: RapidTaskCreateRequest):
 
 @router.get("/tasks")
 async def list_tasks(request: Request, limit: int = 50, cursor: str | None = None, status: str | None = None):
+    if status is not None and status not in _TASK_STATUS_VALUES:
+        return error_response("VALIDATION_ERROR", f"unknown task status: {status}", status_code=400)
     try:
         facade = _facade(request)
         items, next_cursor = await facade.list_task_page(limit=max(1, min(limit, 100)), cursor=cursor, status=status)
@@ -124,14 +127,23 @@ async def list_tasks(request: Request, limit: int = 50, cursor: str | None = Non
 
 TERMINAL_STATES = {"success", "failed", "skipped", "cancelled", "cleaned"}
 
+# 合法 task status 值集合，用于 list 查询参数校验（非法值返回 VALIDATION_ERROR 而非静默空集）。
+_TASK_STATUS_VALUES = frozenset(status.value for status in TaskStatus)
+
 
 @router.get("/tasks/stream")
 async def stream_tasks(request: Request):
     """SSE 端点：推送运行中任务的状态更新"""
-    facade = _facade(request)
 
     async def _event_generator():
         try:
+            try:
+                facade = _facade(request)
+            except NetdiskRapidError as exc:
+                # runtime 未就绪：发一次性 error 事件优雅降级，避免 EventSource 直接连接失败。
+                payload = {"code": exc.code, "message": redact_sensitive_text(exc.message)}
+                yield f"event: error\ndata: {json.dumps(payload)}\n\n"
+                return
             while True:
                 # 检查客户端是否断开
                 if await request.is_disconnected():
@@ -149,8 +161,8 @@ async def stream_tasks(request: Request):
                     else:
                         # 无运行中任务时发送心跳
                         yield "event: heartbeat\ndata: {}\n\n"
-                except NetdiskRapidError:
-                    # 静默忽略单次查询失败，避免断开连接
+                except Exception:
+                    # 单次拉取失败（含 store OperationalError 等非领域异常）不中断整条流，发心跳保活。
                     yield "event: heartbeat\ndata: {}\n\n"
 
                 await asyncio.sleep(2)
@@ -193,7 +205,7 @@ async def retry_task(request: Request, task_id: str):
     try:
         return success_response(_data(await _facade(request).retry_task(task_id)), status_code=202)
     except NetdiskRapidError as exc:
-        return _error(exc)
+        return _error(exc, status_code=404 if exc.code == "TASK_NOT_FOUND" else 400)
 
 
 @router.post("/tasks/{task_id}/cancel")
@@ -201,7 +213,7 @@ async def cancel_task(request: Request, task_id: str):
     try:
         return success_response(_data(await _facade(request).cancel_task(task_id)))
     except NetdiskRapidError as exc:
-        return _error(exc)
+        return _error(exc, status_code=404 if exc.code == "TASK_NOT_FOUND" else 400)
 
 
 @router.get("/batches/{batch_id}")
@@ -219,7 +231,7 @@ async def retry_batch(request: Request, batch_id: str):
     try:
         return success_response(_data(await _facade(request).retry_batch(batch_id)), status_code=202)
     except NetdiskRapidError as exc:
-        return _error(exc)
+        return _error(exc, status_code=404 if exc.code == "BATCH_NOT_FOUND" else 400)
 
 
 @router.post("/batches/{batch_id}/cancel")
@@ -227,4 +239,4 @@ async def cancel_batch(request: Request, batch_id: str):
     try:
         return success_response(_data(await _facade(request).cancel_batch(batch_id)))
     except NetdiskRapidError as exc:
-        return _error(exc)
+        return _error(exc, status_code=404 if exc.code == "BATCH_NOT_FOUND" else 400)

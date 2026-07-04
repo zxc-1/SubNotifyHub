@@ -45,6 +45,9 @@ class NetdiskRapidWorker:
     def clear_cancel(self, task_id: str) -> None:
         self._cancel_requested.discard(task_id)
 
+    def is_cancel_requested(self, task_id: str) -> bool:
+        return task_id in self._cancel_requested
+
     async def join(self) -> None:
         await self._queue.join()
 
@@ -82,3 +85,6 @@ class NetdiskRapidWorker:
                 await maybe_await(run_task(task_id, context))
             except Exception as exc:
                 self.last_errors[task_id] = redact_sensitive_text(exc)
+            finally:
+                # 任务进终态后清理取消标记，避免 _cancel_requested 随长运行单调增长。
+                self._cancel_requested.discard(task_id)

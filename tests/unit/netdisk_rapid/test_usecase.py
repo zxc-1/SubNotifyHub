@@ -19,6 +19,7 @@ from services.netdisk_rapid.models import (
     SourceStage,
     TransferMode,
 )
+from services.netdisk_rapid.openlist_fallback import OpenListFallbackResult
 from services.netdisk_rapid.options import EffectiveRapidOptions
 from services.netdisk_rapid.range_reader import PreflightResult
 from services.netdisk_rapid.task_store import InMemoryNetdiskRapidStore
@@ -693,3 +694,41 @@ async def test_dynamic_fallback_error_records_reject_attempt():
     assert result.attempts[-1].material_mode is MaterialMode.REJECT
     assert result.attempts[-1].source_stage is SourceStage.NONE
     assert app.store.list_tasks()[-1].error_code == "OPENLIST_FALLBACK_UNAVAILABLE"
+
+
+class ReleasingDynamicFallback(FakeFallback):
+    def __init__(self, src, reader):
+        super().__init__(src, reader)
+        self.released = 0
+
+    def resolve_dynamic_share(self, detected):
+        self.called = True
+
+        async def _release():
+            self.released += 1
+
+        return OpenListFallbackResult(source=self.source, range_reader=self.reader, release=_release)
+
+
+async def test_dynamic_share_releases_lease_after_success():
+    native = FakeNativeRegistry(NativeProbeResult(error_code="NATIVE_PROBE_INSUFFICIENT"))
+    fallback = ReleasingDynamicFallback(source(), FakeReader())
+    target = FakeTarget()
+    app = usecase(native, fallback, {"115_normal": target, "115_open": FakeTarget()})
+
+    result = await app.transfer_share(ShareInput("https://pan.quark.cn/s/qid"), target_cid="0", target_type="115_normal")
+
+    assert result.success is True
+    assert fallback.released == 1
+
+
+async def test_dynamic_share_releases_lease_after_failure():
+    native = FakeNativeRegistry(NativeProbeResult(error_code="NATIVE_PROBE_INSUFFICIENT"))
+    fallback = ReleasingDynamicFallback(source(), FakeReader())
+    target = FakeTarget(success=False)
+    app = usecase(native, fallback, {"115_normal": target, "115_open": FakeTarget()})
+
+    result = await app.transfer_share(ShareInput("https://pan.quark.cn/s/qid"), target_cid="0", target_type="115_normal")
+
+    assert result.success is False
+    assert fallback.released == 1

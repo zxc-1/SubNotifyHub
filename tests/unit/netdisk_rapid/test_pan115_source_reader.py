@@ -1,6 +1,18 @@
+import socket
+
 import pytest
 
 from services.netdisk_rapid.source_readers.pan115 import Pan115PickcodeRangeReader
+
+
+@pytest.fixture(autouse=True)
+def _stub_public_dns(monkeypatch: pytest.MonkeyPatch) -> None:
+    """默认把主机名解析成公网 IP，让范围读取测试不依赖真实 DNS。"""
+
+    def _fake_getaddrinfo(host, *_args, **_kwargs):
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 80))]
+
+    monkeypatch.setattr("services.netdisk_rapid.range_reader.socket.getaddrinfo", _fake_getaddrinfo)
 
 
 @pytest.mark.asyncio
