@@ -54,6 +54,9 @@ async def _ack_account_callback(cbid: str) -> None:
 
 
 async def _emit_account_failure(chat_id: int, msg_id: int) -> None:
+    # M2: reply_markup=None 表示"保留原有按钮不动"（而非清空），让用户失败后仍能就地
+    # 点原按钮重试；这与 H8/M3 的"过期即清键盘"是两种语义——那里是死路需清空，这里是
+    # 可重试故障需保留入口。故意不传 {"inline_keyboard": []}。
     try:
         await _tg_api_module().tg_edit_message_kb(chat_id, msg_id, "⚠️ 加载失败，请稍后重试", reply_markup=None)
     except Exception:

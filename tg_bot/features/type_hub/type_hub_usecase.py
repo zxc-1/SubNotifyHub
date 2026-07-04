@@ -574,6 +574,9 @@ async def process_type_hub_callback(cb: Dict[str, Any]) -> None:
         return
 
     # M3: 先判会话状态，再决定 ACK，避免"处理中"与"已过期/已使用"自相矛盾。
+    # 权衡：合法首次点击的"处理中"ACK 因此延后到会话读取之后。当前 SESSION_MANAGER
+    # 为进程内内存操作，延迟可忽略；若日后 session 后端改为远程存储，这里会退化为
+    # "按钮转圈到读取完成"，届时应把即时 ACK 拆回到状态判定之前。
     item = await _load_type_hub_session(ctx)
     if not item:
         # 过期/无权限已在 _load_type_hub_session 内 answer + 更新卡片。
