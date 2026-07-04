@@ -231,3 +231,24 @@ async def test_runner_updates_batch_child_item_and_batch_aggregate() -> None:
     batch = await store.get_batch("batch-1")
     assert batch.status is BatchStatus.SUCCESS
     assert batch.success_count == 1
+
+
+class _TerminalCommitFailingStore(AsyncInMemoryNetdiskRapidStore):
+    """建模持久化瞬时故障：提交成功终态失败，但仍能落库失败终态。"""
+
+    async def update_task(self, task_id, patch):
+        if patch.status is TaskStatus.SUCCESS:
+            raise RuntimeError("transient store failure while committing success")
+        return await super().update_task(task_id, patch)
+
+
+async def test_runner_moves_task_to_terminal_state_when_post_execute_commit_fails() -> None:
+    store = _TerminalCommitFailingStore()
+    await store.create_task(make_task())
+    runner = NetdiskRapidTaskRunner(store=store, usecase=FakeUsecase(), target_configured={"115_normal": True})
+
+    await runner.run_task("task-1", SimpleNamespace(cancel_requested=lambda: False))
+
+    task = await store.get_task("task-1")
+    assert task.status is TaskStatus.FAILED
+    assert task.error_code == "NETDISK_RAPID_TASK_FAILED"
