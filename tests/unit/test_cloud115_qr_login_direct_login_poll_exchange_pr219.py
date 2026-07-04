@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
@@ -61,6 +62,15 @@ def _load_qr_login_with_live_login_status(monkeypatch) -> tuple[ModuleType, list
     session_manager = _FakeSessionManager()
     session_manager_module = ModuleType("tg_bot.common.session_manager")
     session_manager_module.SESSION_MANAGER = session_manager
+
+    class _PassThroughGuard:
+        @asynccontextmanager
+        async def guard(self, key, *, ttl_sec=90.0):
+            del key, ttl_sec
+            yield True
+
+    guard_module = ModuleType("tg_bot.common.callback_guard")
+    guard_module.CALLBACK_GUARD = _PassThroughGuard()
 
     stale_service = ModuleType("stale_service")
     stale_service._QR_META_SCOPE = "stale-qr-scope"
@@ -147,6 +157,7 @@ def _load_qr_login_with_live_login_status(monkeypatch) -> tuple[ModuleType, list
         "tg_bot": tg_bot_pkg,
         "tg_bot.common": common_pkg,
         "tg_bot.common.session_manager": session_manager_module,
+        "tg_bot.common.callback_guard": guard_module,
         "tg_bot.features": features_pkg,
         "tg_bot.features.cloud115": cloud115_pkg,
         "tg_bot.features.cloud115.service": live_service,

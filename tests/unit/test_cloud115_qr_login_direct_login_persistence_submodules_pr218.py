@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
@@ -76,6 +77,12 @@ def _build_dependency_modules(
     session_manager: _FakeSessionManager,
 ) -> tuple[dict[str, ModuleType], ModuleType]:
     tg_bot_api_module = _make_tg_bot_api_module(events)
+    class _PassThroughGuard:
+        @asynccontextmanager
+        async def guard(self, key, *, ttl_sec: float = 90.0):
+            del key, ttl_sec
+            yield True
+
     modules = {
         "core.env_utils": _make_module(
             "core.env_utils",
@@ -90,6 +97,10 @@ def _build_dependency_modules(
         "tg_bot.callbacks.prefixes": _make_module(
             "tg_bot.callbacks.prefixes",
             CBPrefix=SimpleNamespace(C115_QR="live-qr:", C115_QRSEL="live-qrsel:"),
+        ),
+        "tg_bot.common.callback_guard": _make_module(
+            "tg_bot.common.callback_guard",
+            CALLBACK_GUARD=_PassThroughGuard(),
         ),
     }
     return modules, tg_bot_api_module

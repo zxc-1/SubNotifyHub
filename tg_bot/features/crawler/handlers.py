@@ -8,6 +8,7 @@ from core.logging import get_biz_logger
 from ports.tg_bot_api import tg_answer_callback, tg_edit_message_kb, tg_send_message, tg_send_message_ret
 from tg_bot.common.callback_codec import pack, unpack
 from tg_bot.common.callback_guard import CALLBACK_GUARD
+from tg_bot.common.outmsg import user_error_text
 
 biz = get_biz_logger(__name__)
 
@@ -487,7 +488,7 @@ async def handle_cmd_crun(chat_id: int, user_id: int, chat_type: str, text: str)
         await tg_send_message(chat_id, msg)
     except Exception as e:
         biz.warn("⚠️ 采集投递执行失败：运行一次投递任务时发生异常。建议检查数据库连接、任务表初始化以及网络/队列状态。", 错误=str(e), exc_info=True)
-        await tg_send_message(chat_id, f"❌ 立即执行失败：{e}")
+        await tg_send_message(chat_id, user_error_text("立即执行", e))
 
 
 async def handle_cmd_cdeliver(chat_id: int, user_id: int, chat_type: str, text: str) -> None:
@@ -510,7 +511,7 @@ async def handle_cmd_cdeliver(chat_id: int, user_id: int, chat_type: str, text: 
         await tg_send_message(chat_id, ("✅ " if ok else "❌ ") + msg)
     except Exception as e:
         biz.warn("⚠️ 投递任务提交失败：无法创建投递任务或入队。建议检查队列、权限与投递配置。", 错误=str(e), exc_info=True)
-        await tg_send_message(chat_id, f"❌ 投递失败：{e}")
+        await tg_send_message(chat_id, user_error_text("投递", e))
 
 
 def _callback_context(cb: Dict[str, Any]) -> dict[str, Any]:
@@ -702,6 +703,6 @@ async def process_crawler_callback(cb: Dict[str, Any]) -> None:
     except Exception as exc:
         biz.warn("⚠️ 采集回调处理失败：处理按钮回调时发生异常，操作已中止。建议检查回调参数与服务端日志。", 操作=op, 错误=str(exc), exc_info=True)
         try:
-            await tg_send_message(ctx["chat_id"], f"❌ 操作失败：{exc}")
+            await tg_send_message(ctx["chat_id"], user_error_text("操作", exc))
         except Exception:
             biz.warn_once("⚠️ 向用户发送失败提示消息失败：已忽略（不影响主流程）。", key="tgc:send_fail_msg", chat_id=ctx["chat_id"], exc_info=True)

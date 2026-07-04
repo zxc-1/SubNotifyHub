@@ -7,6 +7,7 @@ from typing import Any, Dict, List, Optional
 
 from core.logging import get_biz_logger
 from tg_bot.common.callback_guard import CALLBACK_GUARD
+from tg_bot.common.outmsg import user_error_text
 from tg_bot.common.session_manager import SESSION_MANAGER
 
 from .browser_flow import build_path_text, cache_visible_folder_names, fetch_child_folders
@@ -152,7 +153,8 @@ async def _render_dir_browser(chat_id: int, user_id: int, message_id: int, token
     try:
         folders, total = await fetch_child_folders(cookie=cookie, current_cid=current_cid, offset=offset, page=page)
     except Exception as e:
-        await tg_api.tg_edit_message_kb(chat_id, message_id, f"❌ 获取目录失败：{e}")
+        biz.warn("⚠️ 获取 115 目录失败：拉取子目录列表时发生异常。建议检查 cookie 与网络连通性。", 错误=str(e), exc_info=True)
+        await tg_api.tg_edit_message_kb(chat_id, message_id, user_error_text("获取目录", e))
         return
     cache_visible_folder_names(meta, folders)
     await tg_api.tg_edit_message_kb(

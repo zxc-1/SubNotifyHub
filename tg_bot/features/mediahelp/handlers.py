@@ -18,6 +18,7 @@ from forward_bridge.subscriptions import (
 from integrations.tmdb_match import fetch_tmdb_detail, search_candidates_via_tmdb
 from ports.tg_bot_api import tg_answer_callback, tg_edit_message_kb, tg_send_message
 from settings.timeouts import TimeoutCategory, get_timeout
+from tg_bot.common.outmsg import user_error_text
 
 from ...common.pick_ui import build_pick_keyboard, format_candidate_line
 from ...storage import create_pending_choice, init_db, toggle_lixian_dir_pick_mode
@@ -681,7 +682,8 @@ async def handle_cmd_run(chat_id: int, args: List[str]) -> None:
         await mh_execute_subscription(uuid)
         await tg_send_message(chat_id, "✅ 已触发执行")
     except Exception as e:
-        await tg_send_message(chat_id, f"⚠️ 执行失败：{e}")
+        biz.warn("⚠️ 媒体订阅执行失败：触发订阅执行时发生异常。建议检查订阅状态与后端服务连通性。", 错误=str(e), exc_info=True)
+        await tg_send_message(chat_id, user_error_text("执行", e))
 
 
 async def handle_cmd_search(chat_id: int, user_id: int, query: str, *, do_subscribe: bool = True) -> None:
