@@ -23,9 +23,7 @@ def _cb(tok: str, action: str = "offline") -> dict:
 
 def test_expired_session_answers_expired_not_processing(monkeypatch) -> None:
     """M3: 会话过期时必须直接告知'已过期'，不得先弹'已收到，后台处理中…'造成反馈矛盾。"""
-    usecase, _prefixes, answers, _sent, _cleared, edited, _popped, session_items = _load_type_hub_usecase_with_fake_prefix_modules(
-        monkeypatch
-    )
+    usecase, _prefixes, answers, _sent, _cleared, edited, _popped, session_items = _load_type_hub_usecase_with_fake_prefix_modules(monkeypatch)
     # No session seeded for the token -> expired path.
     asyncio.run(usecase.process_type_hub_callback(_cb("MISSING")))
 
@@ -36,9 +34,7 @@ def test_expired_session_answers_expired_not_processing(monkeypatch) -> None:
 
 def test_done_card_second_click_answers_used_not_processing(monkeypatch) -> None:
     """M3: 卡片已使用(done)后再点非 close 类型，必须明确提示'已使用过'，不得静默或弹'处理中'。"""
-    usecase, _prefixes, answers, _sent, _cleared, _edited, _popped, session_items = _load_type_hub_usecase_with_fake_prefix_modules(
-        monkeypatch
-    )
+    usecase, _prefixes, answers, _sent, _cleared, _edited, _popped, session_items = _load_type_hub_usecase_with_fake_prefix_modules(monkeypatch)
     session_items["TOK1"] = SimpleNamespace(chat_id=1, user_id=2, message_id=5, data={"done": True})
 
     asyncio.run(usecase.process_type_hub_callback(_cb("TOK1", action="offline")))

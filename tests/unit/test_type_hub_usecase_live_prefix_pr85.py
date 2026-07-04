@@ -272,7 +272,7 @@ def test_type_hub_usecase_gate_follows_live_prefix_module(monkeypatch) -> None:
         )
     )
 
-    assert answers == ["已忽略", "已收到，后台处理中…"]
+    assert answers == ["已忽略", "已取消"]
     assert edited[-1] == (1, 2, "❌ 已取消")
     assert popped_tokens == ["tok-new"]
 

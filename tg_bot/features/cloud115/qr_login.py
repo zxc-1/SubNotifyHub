@@ -14,7 +14,6 @@ from typing import Any, Dict, List, Optional
 
 from core.env_utils import env_str
 from core.logging import get_biz_logger, log_ok, log_run
-from tg_bot.common.outmsg import user_error_text
 from tg_bot.common.session_manager import SESSION_MANAGER
 
 biz = get_biz_logger(__name__)
@@ -48,6 +47,10 @@ def _prefixes_module():
 
 def _tg_bot_api_module():
     return import_module("ports.tg_bot_api")
+
+
+def _user_error_text(action: str, exc: BaseException | None = None) -> str:
+    return import_module("tg_bot.common.outmsg").user_error_text(action, exc)
 
 
 def _callback_guard():
@@ -151,7 +154,7 @@ async def _send_cloud115_qrcode(chat_id: int, user_id: int, *, app: Optional[str
         log_ok(_COMPAT_SERVICE_LOGGER, "tg115_login", chat_id=chat_id, user_id=user_id, uid=uid, app=app2)
     except Exception as e:
         biz.warn_once("115 二维码登录失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
-        await _tg_bot_api_module().tg_send_message(chat_id, user_error_text("生成二维码", e))
+        await _tg_bot_api_module().tg_send_message(chat_id, _user_error_text("生成二维码", e))
 
 
 async def handle_cloud115_qrcode_login(chat_id: int, user_id: int, *, edit_message_id: Optional[int] = None) -> None:
@@ -582,7 +585,7 @@ async def _handle_qr_poll_locked(chat_id: int, message_id: int, qid: str, uid: s
         result = await _login_module().poll_qrcode_status(uid)
     except Exception as e:
         biz.warn_once("⚠️ 查询 115 扫码状态失败：无法轮询二维码状态（已记录日志）。", key="qr_login:poll_status_failed", exc=e)
-        await tg_api.tg_answer_callback(qid, user_error_text("查询", e))
+        await tg_api.tg_answer_callback(qid, _user_error_text("查询", e))
         return
     phase = str(result.get("phase") or "").strip().lower()
     status = str((result.get("status") if phase else (result.get("status") or result.get("state"))) or "").strip().lower()
@@ -602,7 +605,7 @@ async def _handle_qr_poll_locked(chat_id: int, message_id: int, qid: str, uid: s
             await _mark_qr_expired(chat_id, message_id, uid, answer_qid=qid)
             return
         biz.warn_once("⚠️ 换取 115 Cookie 失败：确认登录后交换 cookie 时发生异常（已记录日志）。", key="qr_login:exchange_cookie_failed", exc=e)
-        await tg_api.tg_answer_callback(qid, user_error_text("获取 Cookie", e))
+        await tg_api.tg_answer_callback(qid, _user_error_text("获取 Cookie", e))
         return
     if cookie and await _persistence_module().persist_cloud115_cookie_async(cookie):
         await _handle_qr_cookie_success(chat_id, message_id, uid, cookie)

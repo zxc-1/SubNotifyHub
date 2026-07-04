@@ -77,6 +77,7 @@ def _build_dependency_modules(
     session_manager: _FakeSessionManager,
 ) -> tuple[dict[str, ModuleType], ModuleType]:
     tg_bot_api_module = _make_tg_bot_api_module(events)
+
     class _PassThroughGuard:
         @asynccontextmanager
         async def guard(self, key, *, ttl_sec: float = 90.0):
