@@ -164,6 +164,28 @@ async def test_115_rapid_strategies_treat_boolean_status_as_invalid_miss_status(
     assert open_result.status_code == 0
 
 
+async def test_normal_strategy_maps_http_5xx_to_retryable_upstream_failed_not_miss():
+    client = FakeHttpClient()
+    client.payloads = [{"_http_status": 500, "message": "internal error"}]
+    strategy = Pan115NormalRapidStrategy(cookie="UID=secret", http_client=client, proof_builder=proof_builder())
+
+    result = await strategy.rapid_upload(request(), FakeReader())
+
+    assert result.success is False
+    assert result.error_code == "TARGET_RAPID_UPSTREAM_FAILED"
+
+
+async def test_open_strategy_maps_http_5xx_to_retryable_upstream_failed_not_miss():
+    client = FakeHttpClient()
+    client.payloads = [{"_http_status": 502, "message": "bad gateway"}]
+    strategy = Pan115OpenRapidStrategy(access_token="access", refresh_token="refresh", http_client=client, proof_builder=proof_builder())
+
+    result = await strategy.rapid_upload(request(), FakeReader())
+
+    assert result.success is False
+    assert result.error_code == "TARGET_RAPID_UPSTREAM_FAILED"
+
+
 async def test_normal_upload_strategy_rejects_boolean_complete_file_id_as_missing():
     client = FakeUploadHttpClient({"file_id": True})
     strategy = Pan115NormalUploadStrategy(cookie="UID=secret", http_client=client)

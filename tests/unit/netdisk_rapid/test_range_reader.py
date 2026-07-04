@@ -8,6 +8,20 @@ from services.netdisk_rapid.range_reader import HttpRangeReader, PreflightDownlo
 pytestmark = pytest.mark.asyncio
 
 
+@pytest.fixture(autouse=True)
+def _stub_public_dns(monkeypatch: pytest.MonkeyPatch) -> None:
+    """默认把主机名解析到公网 IP，让范围行为测试不依赖真实 DNS。
+
+    SSRF 专项测试可在函数体内再次 monkeypatch 覆盖为私网/元数据地址。
+    """
+    import socket as _socket
+
+    def _fake_getaddrinfo(host, *_args, **_kwargs):
+        return [(_socket.AF_INET, _socket.SOCK_STREAM, 6, "", ("93.184.216.34", 80))]
+
+    monkeypatch.setattr("services.netdisk_rapid.range_reader.socket.getaddrinfo", _fake_getaddrinfo)
+
+
 class FakeResponse:
     def __init__(self, status_code: int, content: bytes, headers: dict[str, str] | None = None) -> None:
         self.status_code = status_code
@@ -111,6 +125,38 @@ async def test_http_range_reader_blocks_unsafe_redirect_location() -> None:
         await reader.read_range(0, 1)
 
     assert exc_info.value.code == "SOURCE_URL_BLOCKED"
+
+
+async def test_http_range_reader_blocks_hostname_resolving_to_private_ip(monkeypatch: pytest.MonkeyPatch) -> None:
+    import socket as _socket
+
+    def _fake_getaddrinfo(host, *_args, **_kwargs):
+        assert host == "evil.example"
+        return [(_socket.AF_INET, _socket.SOCK_STREAM, 6, "", ("169.254.169.254", 80))]
+
+    monkeypatch.setattr("services.netdisk_rapid.range_reader.socket.getaddrinfo", _fake_getaddrinfo)
+    client = RaisingClient()
+    reader = HttpRangeReader("http://evil.example/latest/meta-data", {}, client=client)
+
+    with pytest.raises(NetdiskRapidError) as exc_info:
+        await reader.read_range(0, 1)
+
+    assert exc_info.value.code == "SOURCE_URL_BLOCKED"
+    assert client.requests == []
+
+
+async def test_http_range_reader_allows_hostname_resolving_to_public_ip(monkeypatch: pytest.MonkeyPatch) -> None:
+    import socket as _socket
+
+    def _fake_getaddrinfo(host, *_args, **_kwargs):
+        return [(_socket.AF_INET, _socket.SOCK_STREAM, 6, "", ("93.184.216.34", 80))]
+
+    monkeypatch.setattr("services.netdisk_rapid.range_reader.socket.getaddrinfo", _fake_getaddrinfo)
+    client = FakeClient(FakeResponse(206, b"a", {"Content-Range": "bytes 0-0/20", "Content-Length": "1"}))
+    reader = HttpRangeReader("https://good.example/file", {}, client=client)
+
+    assert await reader.read_range(0, 1) == b"a"
+    assert client.requests[0][0] == "https://good.example/file"
 
 
 async def test_http_range_reader_rejects_content_range_end_beyond_total_size() -> None:

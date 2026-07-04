@@ -178,3 +178,25 @@ def test_redact_sensitive_text_removes_tokens_cookies_and_links():
     assert "openlist-token" not in redacted
     assert "https://download.example" not in redacted
     assert "[REDACTED" in redacted
+
+
+def test_redact_sensitive_text_removes_json_colon_form_tokens():
+    raw = '{"access_token":"SECRETACCESS","refresh_token": "SECRETREFRESH", "token":"SECRETBARE"}'
+    redacted = redact_sensitive_text(raw)
+    assert "SECRETACCESS" not in redacted
+    assert "SECRETREFRESH" not in redacted
+    assert "SECRETBARE" not in redacted
+    assert "[REDACTED_TOKEN]" in redacted
+
+
+def test_redact_sensitive_text_removes_json_colon_form_cookie():
+    raw = '{"cookie":"UID=abc123"}'
+    redacted = redact_sensitive_text(raw)
+    assert "UID=abc123" not in redacted
+
+
+def test_redact_sensitive_text_keeps_non_sensitive_json_fields():
+    raw = '{"name":"movie.mkv","size":"12345"}'
+    redacted = redact_sensitive_text(raw)
+    assert "movie.mkv" in redacted
+    assert "12345" in redacted

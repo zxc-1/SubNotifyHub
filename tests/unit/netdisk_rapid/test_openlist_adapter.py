@@ -13,6 +13,20 @@ from services.netdisk_rapid.temp_resources import InMemoryTemporaryResourceRegis
 pytestmark = pytest.mark.asyncio
 
 
+@pytest.fixture(autouse=True)
+def _stub_dns_to_public_ip(monkeypatch: pytest.MonkeyPatch) -> None:
+    """默认把主机名解析成公网 IP，让范围读取行为测试不依赖真实 DNS。
+
+    SSRF 拦截逻辑（域名解析到私网/元数据地址应被拒）由 test_range_reader.py 专项覆盖。
+    """
+    import socket as _socket
+
+    def _fake_getaddrinfo(host, *_args, **_kwargs):
+        return [(_socket.AF_INET, _socket.SOCK_STREAM, 6, "", ("93.184.216.34", 80))]
+
+    monkeypatch.setattr("services.netdisk_rapid.range_reader.socket.getaddrinfo", _fake_getaddrinfo)
+
+
 class FakeResponse:
     def __init__(self, status_code: int, content: bytes, headers=None):
         self.status_code = status_code

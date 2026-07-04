@@ -124,12 +124,41 @@ def _validate_safe_source_url(url: str) -> None:
     lowered = host.rstrip(".").lower()
     if lowered == "localhost" or lowered.endswith(".localhost"):
         raise NetdiskRapidError("SOURCE_URL_BLOCKED", "source URL host is not allowed")
+    literal = _parse_literal_ip(lowered)
+    if literal is not None:
+        _reject_unsafe_address(literal)
+        return
+    for address in _resolve_host_addresses(lowered):
+        _reject_unsafe_address(address)
+
+
+def _parse_literal_ip(host: str) -> ipaddress._BaseAddress | None:
     try:
-        address = ipaddress.ip_address(lowered)
+        return ipaddress.ip_address(host)
     except ValueError:
         try:
-            address = ipaddress.ip_address(socket.inet_aton(lowered))
+            return ipaddress.ip_address(socket.inet_aton(host))
         except OSError:
-            return
+            return None
+
+
+def _resolve_host_addresses(host: str) -> tuple[ipaddress._BaseAddress, ...]:
+    try:
+        infos = socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)
+    except OSError:
+        return ()
+    addresses: list[ipaddress._BaseAddress] = []
+    for info in infos:
+        sockaddr = info[4]
+        if not sockaddr:
+            continue
+        try:
+            addresses.append(ipaddress.ip_address(sockaddr[0]))
+        except ValueError:
+            continue
+    return tuple(addresses)
+
+
+def _reject_unsafe_address(address: ipaddress._BaseAddress) -> None:
     if address.is_private or address.is_loopback or address.is_link_local or address.is_unspecified or address.is_multicast or address.is_reserved:
         raise NetdiskRapidError("SOURCE_URL_BLOCKED", "source URL host is not allowed")
