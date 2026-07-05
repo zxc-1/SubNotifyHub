@@ -23,6 +23,9 @@ class CBPrefix(StrEnum):
     # HTTP-other flow
     HTTP_OTHER = "tgh:"
 
+    # Netdisk Rapid
+    RAPID = "rapid:"
+
     # TypeHub (multi-type disambiguation)
     TYPE_HUB = "tghub:"
 

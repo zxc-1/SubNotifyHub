@@ -54,7 +54,7 @@ def _is_hotlist_enabled() -> bool:
 
 
 def _help_text() -> str:
-    commands = ["/start", "/help", "/account", "/lixian", "/link", "/crawler"]
+    commands = ["/start", "/help", "/account", "/lixian", "/link", "/crawler", "/rapid"]
     if _is_hotlist_enabled():
         commands.append("/hotlist")
     commands.append("/115login")
@@ -108,6 +108,7 @@ def _kb_main() -> Dict[str, Any]:
         [{"text": "📥 /lixian 离线下载", "callback_data": f"{prefix}go:lixian"}],
         [{"text": "🔗 /link 分享链接", "callback_data": f"{prefix}go:link"}],
         [{"text": "🕷 /crawler 采集投递", "callback_data": f"{prefix}go:crawler"}],
+        [{"text": "⚡ /rapid 秒传任务", "callback_data": f"{prefix}go:rapid"}],
     ]
     if _is_hotlist_enabled():
         rows.append([{"text": "🔥 /hotlist 热榜订阅", "callback_data": f"{prefix}go:hotlist"}])
@@ -168,7 +169,10 @@ def _kb_help() -> Dict[str, Any]:
                 {"text": "📥 /lixian", "callback_data": f"{prefix}go:lixian"},
                 {"text": "🔗 /link", "callback_data": f"{prefix}go:link"},
             ],
-            [{"text": "🕷 /crawler", "callback_data": f"{prefix}go:crawler"}],
+            [
+                {"text": "🕷 /crawler", "callback_data": f"{prefix}go:crawler"},
+                {"text": "⚡ /rapid", "callback_data": f"{prefix}go:rapid"},
+            ],
             [{"text": "⬅️ 返回", "callback_data": f"{prefix}go:main"}],
         ]
     }
@@ -181,6 +185,7 @@ async def _send_main_menu(chat_id: int, user_id: int, *, edit_message_id: Option
         "- /lixian：115 离线 / 登录 / 目录 / 队列",
         "- /link：分享链接订阅 / 绑定 / 执行",
         "- /crawler：采集投递 / 计划 / 入库条目",
+        "- /rapid：网盘分享秒传到 115",
     ]
     if _is_hotlist_enabled():
         lines.append("- /hotlist：热榜订阅（豆瓣榜单）")

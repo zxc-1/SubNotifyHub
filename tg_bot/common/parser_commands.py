@@ -49,6 +49,7 @@ KNOWN_COMMANDS = {
     "me",
     "menu",
     "queue",
+    "rapid",
     "run",
     "s",
     "search",

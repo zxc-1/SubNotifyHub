@@ -102,6 +102,10 @@ def _share_views_module() -> ModuleType:
     return import_module("tg_bot.features.share.views")
 
 
+def _rapid_handlers_module() -> ModuleType:
+    return import_module("tg_bot.features.rapid.handlers")
+
+
 async def send_account_panel(*args, **kwargs):
     return await _account_handlers_module().send_account_panel(*args, **kwargs)
 
@@ -275,6 +279,8 @@ async def _handle_menu_go(ctx: _MenuCallbackContext) -> None:
             text="",
             edit_message_id=ctx.message_id,
         )
+    elif ctx.act == "rapid":
+        await _rapid_handlers_module().send_rapid_menu(ctx.chat_id, ctx.user_id, edit_message_id=ctx.message_id)
     elif ctx.act == "hotlist":
         await _hotlist_ui_pages_module().show_hotlist_root(
             chat_id=ctx.chat_id,
