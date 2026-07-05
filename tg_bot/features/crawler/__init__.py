@@ -3,7 +3,7 @@
 Provides interactive access to the Admin crawler subsystem:
 - Search items
 - Quick deliver (115 / CD2)
-- Trigger run-once crawl
+- Manage crawler entry points
 
 This feature is intentionally lightweight and relies on the same SQLite backend
 used by the crawler/admin pages.
@@ -22,7 +22,6 @@ if TYPE_CHECKING:
 
     handle_cmd_cdeliver = _handlers.handle_cmd_cdeliver
     handle_cmd_crawler = _handlers.handle_cmd_crawler
-    handle_cmd_crun = _handlers.handle_cmd_crun
     handle_cmd_csearch = _handlers.handle_cmd_csearch
     process_crawler_callback = _handlers.process_crawler_callback
     CB_PREFIX = _prefixes.CBPrefix.CRAWLER
@@ -48,10 +47,6 @@ async def handle_cmd_crawler(chat_id: int, user_id: int, chat_type: str, text: s
     return await _handlers_module().handle_cmd_crawler(chat_id, user_id, chat_type, text)
 
 
-async def handle_cmd_crun(chat_id: int, user_id: int, chat_type: str, text: str) -> None:
-    return await _handlers_module().handle_cmd_crun(chat_id, user_id, chat_type, text)
-
-
 async def handle_cmd_csearch(chat_id: int, user_id: int, chat_type: str, text: str) -> None:
     return await _handlers_module().handle_cmd_csearch(chat_id, user_id, chat_type, text)
 
@@ -64,7 +59,6 @@ __all__ = [
     "CB_PREFIX",
     "handle_cmd_cdeliver",
     "handle_cmd_crawler",
-    "handle_cmd_crun",
     "handle_cmd_csearch",
     "process_crawler_callback",
 ]
@@ -98,4 +92,3 @@ def register_commands(
     reg.add(["crawler"], lambda: handle_cmd_crawler(chat_id, user_id, chat_type, arg_text))
     reg.add(["csearch"], lambda: handle_cmd_csearch(chat_id, user_id, chat_type, arg_text))
     reg.add(["cdeliver"], lambda: handle_cmd_cdeliver(chat_id, user_id, chat_type, arg_text))
-    reg.add(["crun"], lambda: handle_cmd_crun(chat_id, user_id, chat_type, arg_text))

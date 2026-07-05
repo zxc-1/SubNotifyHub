@@ -69,19 +69,23 @@ async def test_deliver_double_click_enqueues_once(monkeypatch: pytest.MonkeyPatc
 
 
 @pytest.mark.asyncio
-async def test_run_double_click_runs_once(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_stale_run_button_does_not_call_run_once(monkeypatch: pytest.MonkeyPatch) -> None:
     deliver_calls: list[str] = []
     run_calls: list[int] = []
+    edits: list[str] = []
     _install_common(monkeypatch, deliver_calls=deliver_calls, run_calls=run_calls)
+
+    async def _capture_edit(chat_id, message_id, text, reply_markup=None):
+        edits.append(str(text))
 
     import crawler.runtime as crawler_runtime
 
     async def _fake_run_once(_arg):
         run_calls.append(1)
-        await asyncio.sleep(0.05)
-        return {"planned": 0, "processed": 0, "failed": 0, "duration_s": 0, "stop_reason": "done"}
+        raise AssertionError("历史 tgc:run 按钮不得再触发 run_once(None)")
 
     monkeypatch.setattr(crawler_runtime, "run_once", _fake_run_once)
+    monkeypatch.setattr(handlers, "tg_edit_message_kb", _capture_edit)
 
     data = pack("tgc:", "run", {})
     await asyncio.gather(
@@ -89,4 +93,8 @@ async def test_run_double_click_runs_once(monkeypatch: pytest.MonkeyPatch) -> No
         handlers.process_crawler_callback(_build_callback(data, cb_id="cb-4")),
     )
 
-    assert run_calls == [1]
+    assert run_calls == []
+    assert edits == [
+        "⚠️ 操作已失效，请重新打开 /crawler",
+        "⚠️ 操作已失效，请重新打开 /crawler",
+    ]

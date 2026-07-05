@@ -91,6 +91,17 @@ def test_menu_keyboards_follow_live_prefix_module(monkeypatch) -> None:
     assert help_kb["inline_keyboard"][0][0]["callback_data"].startswith("menu_new:")
 
 
+def test_main_menu_and_help_include_crawler_entry(monkeypatch) -> None:
+    menu_module, _prefixes_module = _load_menu_with_fake_prefix_modules(monkeypatch)
+
+    main_kb = menu_module._kb_main()
+    buttons = [button for row in main_kb["inline_keyboard"] for button in row]
+
+    assert {"text": "🕷 /crawler 采集投递", "callback_data": "menu:go:crawler"} in buttons
+    assert "/crawler" in menu_module._help_text()
+    assert "/crun" not in menu_module._help_text()
+
+
 def test_menu_hides_hotlist_entries_when_hotlist_disabled(monkeypatch) -> None:
     menu_module, _prefixes_module = _load_menu_with_fake_prefix_modules(monkeypatch)
 

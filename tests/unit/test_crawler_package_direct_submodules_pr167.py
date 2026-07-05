@@ -40,10 +40,6 @@ def _load_crawler_package_with_stale_handlers_alias(monkeypatch) -> tuple[Module
         seen.append("stale-crawler")
         return "stale-crawler"
 
-    async def _stale_crun(*_args):  # type: ignore[no-untyped-def]
-        seen.append("stale-crun")
-        return "stale-crun"
-
     async def _stale_csearch(*_args):  # type: ignore[no-untyped-def]
         seen.append("stale-csearch")
         return "stale-csearch"
@@ -54,7 +50,6 @@ def _load_crawler_package_with_stale_handlers_alias(monkeypatch) -> tuple[Module
 
     stale_handlers.handle_cmd_cdeliver = _stale_cdeliver
     stale_handlers.handle_cmd_crawler = _stale_crawler
-    stale_handlers.handle_cmd_crun = _stale_crun
     stale_handlers.handle_cmd_csearch = _stale_csearch
     stale_handlers.process_crawler_callback = _stale_callback
 
@@ -68,10 +63,6 @@ def _load_crawler_package_with_stale_handlers_alias(monkeypatch) -> tuple[Module
         seen.append(f"crawler:{chat_id}:{user_id}:{chat_type}:{text}")
         return "live-crawler"
 
-    async def _live_crun(chat_id, user_id, chat_type, text):  # type: ignore[no-untyped-def]
-        seen.append(f"crun:{chat_id}:{user_id}:{chat_type}:{text}")
-        return "live-crun"
-
     async def _live_csearch(chat_id, user_id, chat_type, text):  # type: ignore[no-untyped-def]
         seen.append(f"csearch:{chat_id}:{user_id}:{chat_type}:{text}")
         return "live-csearch"
@@ -82,7 +73,6 @@ def _load_crawler_package_with_stale_handlers_alias(monkeypatch) -> tuple[Module
 
     live_handlers.handle_cmd_cdeliver = _live_cdeliver
     live_handlers.handle_cmd_crawler = _live_crawler
-    live_handlers.handle_cmd_crun = _live_crun
     live_handlers.handle_cmd_csearch = _live_csearch
     live_handlers.process_crawler_callback = _live_callback
 
@@ -114,7 +104,6 @@ def test_crawler_package_command_and_callback_wrappers_use_direct_live_handlers_
 
     assert asyncio.run(package_module.handle_cmd_cdeliver(1, 2, "private", "a")) == "live-cdeliver"
     assert asyncio.run(package_module.handle_cmd_crawler(3, 4, "group", "b")) == "live-crawler"
-    assert asyncio.run(package_module.handle_cmd_crun(5, 6, "supergroup", "c")) == "live-crun"
     assert asyncio.run(package_module.handle_cmd_csearch(7, 8, "channel", "d")) == "live-csearch"
     assert asyncio.run(package_module.process_crawler_callback({"data": "crawler:detail:9"})) == (
         "live-callback",
@@ -123,10 +112,10 @@ def test_crawler_package_command_and_callback_wrappers_use_direct_live_handlers_
     assert seen == [
         "cdeliver:1:2:private:a",
         "crawler:3:4:group:b",
-        "crun:5:6:supergroup:c",
         "csearch:7:8:channel:d",
         "callback:crawler:detail:9",
     ]
+    assert not hasattr(package_module, "handle_cmd_crun")
 
 
 def test_crawler_package_source_uses_direct_handlers_submodule_helper() -> None:
@@ -136,6 +125,6 @@ def test_crawler_package_source_uses_direct_handlers_submodule_helper() -> None:
     assert 'import_module("tg_bot.features.crawler.handlers")' in source
     assert "return await _handlers_module().handle_cmd_cdeliver(chat_id, user_id, chat_type, text)" in source
     assert "return await _handlers_module().handle_cmd_crawler(chat_id, user_id, chat_type, text)" in source
-    assert "return await _handlers_module().handle_cmd_crun(chat_id, user_id, chat_type, text)" in source
     assert "return await _handlers_module().handle_cmd_csearch(chat_id, user_id, chat_type, text)" in source
     assert "return await _handlers_module().process_crawler_callback(cb)" in source
+    assert "handle_cmd_crun" not in source

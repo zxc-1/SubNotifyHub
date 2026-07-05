@@ -1,11 +1,14 @@
 """Process role helpers.
 
-We support split deployment (recommended):
+DELIVERY INVARIANT: this project ships ONLY as single-container ``APP_ROLE=all``.
+Startup preflight (``bootstrap._enforce_role_all_guard``) rejects any other role, so
+api/worker split is a dead scenario — a split process refuses to boot. Treat every
+``app.state.*`` runtime as a process-wide singleton; there is no cross-process state.
+
+The api/worker roles below remain as historical capability only, NOT a delivery target:
 - api   : serve admin + public API routes; **no** background loops.
 - worker: run background loops (tg polling / hotlist / health); minimal HTTP surface.
-- all   : legacy single-process mode.
-
-This prevents duplicated background tasks under multi-worker ASGI deployments.
+- all   : the only delivered mode (single process).
 """
 
 from __future__ import annotations

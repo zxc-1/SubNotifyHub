@@ -88,6 +88,24 @@ CASES = [
         expected_kind="url_sets",
         expected_http_other_urls=("https://evil115.com/s/abcd?password=1234",),
     ),
+    ParserCorpusCase(
+        name="rapid-quark-share-stays-http-other",
+        text="https://pan.quark.cn/s/qid dir=12345",
+        expected_kind="url_sets",
+        expected_http_other_urls=("https://pan.quark.cn/s/qid",),
+    ),
+    ParserCorpusCase(
+        name="rapid-uc-share-stays-http-other",
+        text="https://drive.uc.cn/s/uid",
+        expected_kind="url_sets",
+        expected_http_other_urls=("https://drive.uc.cn/s/uid",),
+    ),
+    ParserCorpusCase(
+        name="rapid-baidu-share-stays-http-other",
+        text="https://pan.baidu.com/s/1abc",
+        expected_kind="url_sets",
+        expected_http_other_urls=("https://pan.baidu.com/s/1abc",),
+    ),
 ]
 
 EXPECTED_URL_SETS_KEYS = {

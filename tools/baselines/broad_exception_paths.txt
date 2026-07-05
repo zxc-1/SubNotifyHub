@@ -127,6 +127,7 @@ services/crawler/item_query_handlers.py::_parse_preview_images
 services/crawler/item_query_handlers.py::parse_items_query
 services/crawler/query_service.py::item_detail
 services/crawler/run_handlers.py::_close_client_best_effort
+services/crawler/run_handlers.py::_notify_crawl_run_finished_best_effort
 services/crawler/run_handlers.py::run_plan_once
 services/crawler/run_handlers.py::test_cd2
 services/crawler/run_query_handlers.py::list_runs

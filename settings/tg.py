@@ -111,6 +111,7 @@ class TgSettings:
             "tg_bot.features.share",
             "tg_bot.features.type_hub",
             "tg_bot.features.http_other",
+            "tg_bot.features.rapid",
             "tg_bot.features.crawler",
             "tg_bot.features.hdhive",
         ]

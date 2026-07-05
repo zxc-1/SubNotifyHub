@@ -226,12 +226,17 @@ async def _plugin_startup_hooks(app: FastAPI, bag: Any) -> None:
 
 async def _init_netdisk_rapid_runtime(app: FastAPI, bag: Any) -> None:
     from services.netdisk_rapid.runtime_factory import NetdiskRapidRuntimeFactory
+    from tg_bot.features.rapid.service import set_rapid_facade_provider
 
     factory = getattr(bag, "netdisk_rapid_factory", None)
     if factory is None:
         factory = NetdiskRapidRuntimeFactory(settings=bag.settings)
         bag.netdisk_rapid_factory = factory
-    await factory.startup(app, task_registry=getattr(bag, "task_registry", None))
+    runtime = await factory.startup(app, task_registry=getattr(bag, "task_registry", None))
+    if runtime is None:
+        set_rapid_facade_provider(None)
+    else:
+        set_rapid_facade_provider(lambda: getattr(app.state, "netdisk_rapid", None))
 
 
 async def _set_forward_bridge_enqueue(app: FastAPI, bag: Any) -> None:
@@ -450,12 +455,17 @@ async def _stop_worker(app: FastAPI, bag: Any) -> None:
 
 
 async def _shutdown_netdisk_rapid_runtime(app: FastAPI, bag: Any) -> None:
+    from tg_bot.features.rapid.service import set_rapid_facade_provider
+
     factory = getattr(bag, "netdisk_rapid_factory", None)
     runtime = getattr(app.state, "netdisk_rapid", None)
-    if factory is not None:
-        await factory.shutdown(app)
-    elif runtime is not None:
-        await runtime.shutdown()
+    try:
+        if factory is not None:
+            await factory.shutdown(app)
+        elif runtime is not None:
+            await runtime.shutdown()
+    finally:
+        set_rapid_facade_provider(None)
 
 
 async def _shutdown_task_registry(app: FastAPI, bag: Any) -> None:

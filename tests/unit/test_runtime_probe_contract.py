@@ -271,6 +271,11 @@ def test_single_container_formal_probes_canonicalize_free_text_reasons(monkeypat
     assert _normalize_reasons(startup_payload) == ["bootstrap_failed"]
 
 
+@pytest.mark.skip(
+    reason="交付形态不变量：本项目只以单容器 APP_ROLE=all 交付，preflight 会拒绝 APP_ROLE=api 启动"
+    "（见 bootstrap/bootstrap_preflight.py 的 _enforce_role_all_guard）。"
+    "api-only probe 面契约保留但休眠；若将来恢复 split 部署需先移除该 guard 再解除 skip。"
+)
 def test_api_role_does_not_expose_formal_runtime_probes(monkeypatch: pytest.MonkeyPatch) -> None:
     with _make_api_only_client(monkeypatch) as client:
         responses = {path: client.get(path) for path in [*FORMAL_PROBE_PATHS, *COMPAT_PROBE_PATHS]}

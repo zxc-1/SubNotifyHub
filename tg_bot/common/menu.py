@@ -54,7 +54,7 @@ def _is_hotlist_enabled() -> bool:
 
 
 def _help_text() -> str:
-    commands = ["/start", "/help", "/account", "/lixian", "/link"]
+    commands = ["/start", "/help", "/account", "/lixian", "/link", "/crawler", "/rapid"]
     if _is_hotlist_enabled():
         commands.append("/hotlist")
     commands.append("/115login")
@@ -79,6 +79,11 @@ def _help_text() -> str:
         "• /s <片名/年份/季>：搜索 TMDB 并一键创建订阅（例：/s 咽喉 2024 或 /s 咽喉 S01）\n"
         "• /search <关键词>：只搜索 TMDB（不订阅）\n"
         "\n"
+        "🕷 采集投递\n"
+        "• /crawler：打开采集投递面板\n"
+        "• /csearch <关键词|ID>：搜索入库条目\n"
+        "• /cdeliver <ID> [115|cd2]：投递条目\n"
+        "\n"
         "🧩 隐藏命令（不在命令菜单里，但可以手动输入）\n"
         "• /subs：订阅列表\n"
         "• /run <编号/关键词>：执行订阅（按提示选择）\n"
@@ -102,6 +107,8 @@ def _kb_main() -> Dict[str, Any]:
     rows = [
         [{"text": "📥 /lixian 离线下载", "callback_data": f"{prefix}go:lixian"}],
         [{"text": "🔗 /link 分享链接", "callback_data": f"{prefix}go:link"}],
+        [{"text": "🕷 /crawler 采集投递", "callback_data": f"{prefix}go:crawler"}],
+        [{"text": "⚡ /rapid 秒传任务", "callback_data": f"{prefix}go:rapid"}],
     ]
     if _is_hotlist_enabled():
         rows.append([{"text": "🔥 /hotlist 热榜订阅", "callback_data": f"{prefix}go:hotlist"}])
@@ -162,6 +169,10 @@ def _kb_help() -> Dict[str, Any]:
                 {"text": "📥 /lixian", "callback_data": f"{prefix}go:lixian"},
                 {"text": "🔗 /link", "callback_data": f"{prefix}go:link"},
             ],
+            [
+                {"text": "🕷 /crawler", "callback_data": f"{prefix}go:crawler"},
+                {"text": "⚡ /rapid", "callback_data": f"{prefix}go:rapid"},
+            ],
             [{"text": "⬅️ 返回", "callback_data": f"{prefix}go:main"}],
         ]
     }
@@ -173,6 +184,8 @@ async def _send_main_menu(chat_id: int, user_id: int, *, edit_message_id: Option
         "👋 主菜单",
         "- /lixian：115 离线 / 登录 / 目录 / 队列",
         "- /link：分享链接订阅 / 绑定 / 执行",
+        "- /crawler：采集投递 / 计划 / 入库条目",
+        "- /rapid：网盘分享秒传到 115",
     ]
     if _is_hotlist_enabled():
         lines.append("- /hotlist：热榜订阅（豆瓣榜单）")

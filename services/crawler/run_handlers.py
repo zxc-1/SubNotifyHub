@@ -76,6 +76,72 @@ async def _close_client_best_effort(client: Any) -> None:
         return
 
 
+def _join_values(values: Any, *, empty: str = "") -> str:
+    out = [str(x).strip() for x in (values or []) if str(x).strip()]
+    return ", ".join(out) if out else empty
+
+
+def _int_value(value: Any, *, default: int = 0) -> int:
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError, OverflowError):
+        return int(default)
+
+
+async def _get_plan_for_run_notification(app_state: Any, plan_id: str) -> dict[str, Any] | None:
+    from crawler import runtime as crawler_runtime
+    from crawler.plans.store import get_plan
+
+    pool = await crawler_runtime.ensure_pool(app_state)
+    return await get_plan(pool, plan_id=str(plan_id))
+
+
+def _format_crawl_notification_summary(result: dict[str, Any], plan: dict[str, Any] | None) -> dict[str, Any]:
+    plan = plan or {}
+    sources = [str(x).strip() for x in (plan.get("sources") or []) if str(x).strip()]
+    sections = plan.get("sections") if isinstance(plan.get("sections"), dict) else {}
+    section_lines: list[str] = []
+    for source in sources:
+        values = sections.get(source) if isinstance(sections, dict) else []
+        section_lines.append(f"- {source}：{_join_values(values, empty='默认')}")
+
+    run_id = str(result.get("run_id") or "").strip()
+    stop_reason = str(result.get("stop_reason") or "").strip()
+    plan_name = str(plan.get("name") or "").strip()
+    tail_parts = [
+        f"plan={plan_name}" if plan_name else "",
+        f"run_id={run_id}" if run_id else "",
+        f"stop={stop_reason}" if stop_reason else "",
+    ]
+
+    return {
+        "sources": _join_values(sources),
+        "duration": result.get("duration_s", result.get("duration", 0)),
+        "new": _int_value(result.get("new", result.get("processed", 0))),
+        "updated": _int_value(result.get("updated", 0)),
+        "skipped": _int_value(result.get("skipped", 0)),
+        "failed": _int_value(result.get("failed", 0)),
+        "section_rows": "\n".join(section_lines) if section_lines else "暂无板块统计",
+        "tail_hint": " / ".join(x for x in tail_parts if x),
+    }
+
+
+async def _notify_crawl_run_finished_best_effort(app_state: Any, result: dict[str, Any]) -> None:
+    try:
+        from crawler import notify as crawler_notify
+
+        plan_id = str(result.get("plan_id") or "").strip()
+        plan = await _get_plan_for_run_notification(app_state, plan_id) if plan_id else None
+        text = crawler_notify.format_crawl_message(_format_crawl_notification_summary(result, plan))
+        await crawler_notify.send_tg(text)
+    except Exception as exc:
+        biz.warn(
+            "⚠️ 采集完成通知发送失败：已忽略，不影响本次 run 成功结果。",
+            exc=exc,
+            exc_info=True,
+        )
+
+
 @dataclass(slots=True)
 class CrawlerRunService:
     # 当前由本模块收口 run 行为；handler 仅保留薄包装，避免继续传 function bag。
@@ -94,6 +160,7 @@ class CrawlerRunService:
                 biz.step("收到请求：对单个计划立即执行一次(PR2)")
                 result = await crawler_runtime.run_plan_once(request.app.state, plan_id=str(plan_id))
                 biz.ok("✅ 已完成：计划已执行一次(PR2)", plan_id=str(plan_id), run_id=str(result.get("run_id") or ""))
+                await _notify_crawl_run_finished_best_effort(request.app.state, result)
                 return self.context.resp_ok(result)
             except HTTPException:
                 raise

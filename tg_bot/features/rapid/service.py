@@ -1,0 +1,569 @@
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+from urllib.parse import parse_qs, urlparse
+
+from ports.settings_provider import get_settings
+from ports.tg_bot_api import tg_send_message
+from services.netdisk_rapid.errors import NetdiskRapidError
+from services.netdisk_rapid.options import RapidOptions
+from services.netdisk_rapid.sanitization import redact_sensitive_text
+from tg_bot.common.bg_tasks import spawn_bg_task
+
+_PROVIDER_BY_HOST = {
+    "pan.quark.cn": "quark_share",
+    "drive.uc.cn": "uc_share",
+    "pan.baidu.com": "baidu_share",
+    "123pan.com": "123_share",
+    "www.123pan.com": "123_share",
+    "cloud.189.cn": "189_share",
+    "pan.xunlei.com": "thunder_share",
+    "mypikpak.com": "pikpak_share",
+    "www.mypikpak.com": "pikpak_share",
+}
+_115_HOSTS = {"115.com", "www.115.com", "115cdn.com", "www.115cdn.com"}
+_URL_RE = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
+_DIR_RE = re.compile(r"(?:^|\s)dir\s*[:=]\s*(\d{1,12})(?:\s|$)", re.IGNORECASE)
+_PASSWORD_RE = re.compile(r"(?:提取码|提取碼|取码|密[码碼]|password|pwd)\s*[:：=\-]?\s*([0-9A-Za-z]{3,16})", re.IGNORECASE)
+_RUNNING_STATUSES = frozenset(
+    {
+        "pending",
+        "detecting",
+        "probing_native",
+        "receiving",
+        "resolving_openlist",
+        "preflighting",
+        "hashing",
+        "rapiding",
+        "uploading",
+    }
+)
+_RUNTIME_UNAVAILABLE_MESSAGE = "秒传运行时未就绪，请检查 Rapid 配置和启动状态"
+_TERMINAL_STATUSES = frozenset({"success", "failed", "cancelled", "skipped", "cleaned"})
+_LOGGER = logging.getLogger(__name__)
+
+RapidFacadeProvider = Callable[[], Any | None]
+_rapid_facade_provider: RapidFacadeProvider | None = None
+
+
+@dataclass(frozen=True)
+class RapidInput:
+    url: str
+    provider: str
+    target_cid_override: str | None = None
+    password: str | None = None
+
+
+@dataclass(frozen=True)
+class RapidTargetDir:
+    cid: str
+    label: str
+
+
+@dataclass(frozen=True)
+class RapidSubmitOutcome:
+    ok: bool
+    provider: str | None = None
+    target_cid: str | None = None
+    target_label: str | None = None
+    task_id: str | None = None
+    status: str | None = None
+    error_code: str | None = None
+    error_message: str | None = None
+
+
+@dataclass(frozen=True)
+class RapidTaskNotificationContext:
+    chat_id: int
+    task_id: str
+    provider: str | None = None
+    target_label: str | None = None
+
+
+def set_rapid_facade_provider(provider: RapidFacadeProvider | None) -> None:
+    global _rapid_facade_provider
+    _rapid_facade_provider = provider
+
+
+def get_rapid_facade() -> Any | None:
+    if _rapid_facade_provider is None:
+        return None
+    try:
+        runtime_or_facade = _rapid_facade_provider()
+    except Exception:
+        return None
+    return _coerce_facade(runtime_or_facade)
+
+
+def _coerce_facade(value: Any | None) -> Any | None:
+    if value is None:
+        return None
+    facade = getattr(value, "facade", None)
+    return facade if facade is not None else value
+
+
+def detect_supported_provider(url: str, *, explicit: bool = False) -> str | None:
+    host = _host(url)
+    if not host:
+        return None
+    for configured_host, provider in _PROVIDER_BY_HOST.items():
+        if host == configured_host or host.endswith(f".{configured_host}"):
+            return provider
+    if explicit and host in _115_HOSTS:
+        return "115_share"
+    return None
+
+
+def is_supported_rapid_share_url(url: str, *, explicit: bool = False) -> bool:
+    return detect_supported_provider(url, explicit=explicit) is not None
+
+
+def parse_rapid_input(text: str, *, explicit: bool = True) -> RapidInput | None:
+    raw = str(text or "")
+    target_override = _extract_dir_override(raw)
+    text_password = _extract_password(raw)
+    for match in _URL_RE.finditer(raw):
+        url = match.group(0).rstrip("，。；;、)")
+        provider = detect_supported_provider(url, explicit=explicit)
+        if provider:
+            return RapidInput(
+                url=url,
+                provider=provider,
+                target_cid_override=target_override,
+                password=text_password or _extract_password_from_url(url),
+            )
+    return None
+
+
+def resolve_target_dir(override_cid: str | int | None = None) -> RapidTargetDir:
+    cid_override = _normalize_positive_cid(override_cid)
+    if cid_override is not None:
+        return RapidTargetDir(cid=cid_override, label=f"单次指定目录 (cid={cid_override})")
+
+    try:
+        settings = get_settings()
+        mode = str(getattr(settings, "CLOUD115_DIR_MODE", "default") or "default").strip().lower()
+        cid = _normalize_positive_cid(getattr(settings, "CLOUD115_TARGET_WP_PATH_ID", None))
+        if mode == "custom" and cid is not None:
+            name = str(getattr(settings, "CLOUD115_TARGET_WP_PATH_NAME", "") or "").strip()
+            label = f"自定义：{name} (cid={cid})" if name else f"自定义（cid={cid}）"
+            return RapidTargetDir(cid=cid, label=label)
+    except Exception as exc:
+        _LOGGER.debug(
+            "Failed to resolve Rapid target directory settings, falling back to default 115 directory: %s",
+            exc,
+            exc_info=True,
+        )
+    return RapidTargetDir(cid="0", label="115 默认目录")
+
+
+def redact_rapid_text(value: object) -> str:
+    return redact_sensitive_text(value)
+
+
+async def submit_rapid_share(
+    raw_url: str,
+    *,
+    facade: Any | None = None,
+    target_cid: str | int | None = None,
+    password: str | None = None,
+) -> RapidSubmitOutcome:
+    provider = detect_supported_provider(raw_url, explicit=True)
+    if provider is None:
+        return RapidSubmitOutcome(
+            ok=False,
+            error_code="SOURCE_UNSUPPORTED_PROVIDER",
+            error_message="不支持的网盘来源",
+        )
+
+    target = resolve_target_dir(target_cid)
+    resolved_facade = _coerce_facade(facade) or get_rapid_facade()
+    if resolved_facade is None:
+        return RapidSubmitOutcome(
+            ok=False,
+            provider=provider,
+            target_cid=target.cid,
+            target_label=target.label,
+            error_code="NETDISK_RAPID_RUNTIME_UNAVAILABLE",
+            error_message=redact_rapid_text("秒传运行时未就绪，请检查 Rapid 配置和启动状态"),
+        )
+
+    try:
+        receipt = await resolved_facade.submit_share(
+            raw_url=str(raw_url or "").strip(),
+            password=_normalize_password(password),
+            target_cid=target.cid,
+            target_type="115_normal",
+            options=RapidOptions(allow_hybrid_hash=False, allow_upload_fallback=False),
+        )
+    except NetdiskRapidError as exc:
+        return RapidSubmitOutcome(
+            ok=False,
+            provider=provider,
+            target_cid=target.cid,
+            target_label=target.label,
+            error_code=exc.code,
+            error_message=redact_rapid_text(exc.message),
+        )
+    except Exception as exc:
+        return RapidSubmitOutcome(
+            ok=False,
+            provider=provider,
+            target_cid=target.cid,
+            target_label=target.label,
+            error_code="NETDISK_RAPID_TASK_FAILED",
+            error_message=redact_rapid_text(exc),
+        )
+
+    return RapidSubmitOutcome(
+        ok=True,
+        provider=provider,
+        target_cid=target.cid,
+        target_label=target.label,
+        task_id=str(getattr(receipt, "task_id", "") or ""),
+        status=str(getattr(receipt, "status", "") or "pending"),
+    )
+
+
+async def schedule_rapid_task_terminal_notification(chat_id: int, outcome: RapidSubmitOutcome) -> None:
+    if not outcome.ok or not outcome.task_id:
+        return
+    ctx = RapidTaskNotificationContext(
+        chat_id=int(chat_id),
+        task_id=str(outcome.task_id),
+        provider=outcome.provider,
+        target_label=outcome.target_label or outcome.target_cid,
+    )
+    await spawn_bg_task(
+        watch_rapid_task_terminal_state(ctx),
+        name=f"tg_rapid_watch:{ctx.task_id}",
+        domain="tg_rapid",
+        action="watch_terminal",
+        task_id=ctx.task_id,
+        chat_id=ctx.chat_id,
+    )
+
+
+async def watch_rapid_task_terminal_state(
+    ctx: RapidTaskNotificationContext,
+    *,
+    facade: Any | None = None,
+    poll_interval: float = 3.0,
+    timeout_seconds: float = 1800.0,
+) -> None:
+    if not ctx.task_id or timeout_seconds <= 0:
+        return
+    resolved_facade = _coerce_facade(facade) or get_rapid_facade()
+    if resolved_facade is None:
+        return
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + max(float(timeout_seconds), 0.0)
+    interval = max(float(poll_interval), 0.0)
+    while loop.time() < deadline:
+        task = await resolved_facade.get_task(ctx.task_id)
+        status = str(getattr(task, "status", "") or "").strip().lower()
+        if status in _TERMINAL_STATUSES:
+            await tg_send_message(ctx.chat_id, _format_terminal_notification(ctx, task, status=status))
+            return
+        await asyncio.sleep(interval)
+
+
+def _format_terminal_notification(ctx: RapidTaskNotificationContext, task: Any, *, status: str) -> str:
+    provider = str(getattr(task, "provider", "") or ctx.provider or "-")
+    target_label = ctx.target_label or "-"
+    task_id = str(getattr(task, "task_id", "") or ctx.task_id)
+    if status == "success":
+        return redact_rapid_text(
+            "\n".join(
+                [
+                    "✅ 秒传成功",
+                    f"来源：{provider}",
+                    f"目标：{target_label}",
+                    f"任务：{task_id}",
+                ]
+            )
+        )
+    if status == "failed":
+        error_code = str(getattr(task, "error_code", "") or "NETDISK_RAPID_TASK_FAILED")
+        error_message = redact_rapid_text(getattr(task, "error_message", "") or "请在 /rapid → 失败任务 中查看详情")
+        return redact_rapid_text(
+            "\n".join(
+                [
+                    "❌ 秒传失败",
+                    f"来源：{provider}",
+                    f"目标：{target_label}",
+                    f"任务：{task_id}",
+                    f"错误码：{error_code}",
+                    f"原因：{error_message}",
+                ]
+            )
+        )
+    return redact_rapid_text(
+        "\n".join(
+            [
+                "⚠️ 秒传任务已结束",
+                f"状态：{status}",
+                f"来源：{provider}",
+                f"目标：{target_label}",
+                f"任务：{task_id}",
+            ]
+        )
+    )
+
+
+def _host(url: str) -> str:
+    try:
+        return str(urlparse(str(url or "")).netloc or "").split("@")[-1].split(":", 1)[0].lower().strip()
+    except Exception:
+        return ""
+
+
+def _extract_dir_override(text: str) -> str | None:
+    match = _DIR_RE.search(str(text or ""))
+    if not match:
+        return None
+    return _normalize_positive_cid(match.group(1))
+
+
+def _extract_password(text: str) -> str | None:
+    match = _PASSWORD_RE.search(str(text or ""))
+    if not match:
+        return None
+    return _normalize_password(match.group(1))
+
+
+def _extract_password_from_url(url: str) -> str | None:
+    try:
+        query = parse_qs(urlparse(str(url or "")).query)
+    except Exception:
+        return None
+    for key in ("pwd", "password", "pass"):
+        values = query.get(key) or []
+        if values:
+            return _normalize_password(values[0])
+    return None
+
+
+def _normalize_password(value: str | None) -> str | None:
+    text = str(value or "").strip()
+    return text or None
+
+
+def _normalize_positive_cid(value: str | int | None) -> str | None:
+    if value is None:
+        return None
+    try:
+        cid = int(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+    if cid > 0:
+        return str(cid)
+    return None
+
+
+@dataclass(frozen=True)
+class RapidTaskSummary:
+    task_id: str
+    provider: str
+    status: str
+    updated_at: str
+    error_code: str | None = None
+    error_message: str | None = None
+
+
+@dataclass(frozen=True)
+class RapidTaskPage:
+    tasks: tuple[RapidTaskSummary, ...]
+    next_cursor: str | None = None
+    error_code: str | None = None
+    error_message: str | None = None
+
+
+@dataclass(frozen=True)
+class RapidOperationOutcome:
+    ok: bool
+    task_id: str | None = None
+    status: str | None = None
+    error_code: str | None = None
+    error_message: str | None = None
+
+
+async def list_rapid_tasks(
+    *,
+    status: str | None = None,
+    facade: Any | None = None,
+    limit: int = 8,
+    cursor: str | None = None,
+) -> RapidTaskPage:
+    resolved_facade = _coerce_facade(facade) or get_rapid_facade()
+    if resolved_facade is None:
+        return RapidTaskPage(
+            tasks=(),
+            error_code="NETDISK_RAPID_RUNTIME_UNAVAILABLE",
+            error_message=_RUNTIME_UNAVAILABLE_MESSAGE,
+        )
+    if status == "running":
+        return await _list_running_tasks(resolved_facade, limit=limit, cursor=cursor)
+
+    query_status = status
+    try:
+        raw_tasks, next_cursor = await resolved_facade.list_task_page(limit=limit, cursor=cursor, status=query_status)
+    except NetdiskRapidError as exc:
+        return RapidTaskPage(tasks=(), error_code=exc.code, error_message=redact_rapid_text(exc.message))
+    except Exception as exc:
+        return RapidTaskPage(tasks=(), error_code="NETDISK_RAPID_TASK_FAILED", error_message=redact_rapid_text(exc))
+    tasks = tuple(_task_summary(item) for item in (raw_tasks or ()))
+    return RapidTaskPage(
+        tasks=tasks,
+        next_cursor=(str(next_cursor) if next_cursor else None),
+    )
+
+
+async def _list_running_tasks(resolved_facade: Any, *, limit: int, cursor: str | None) -> RapidTaskPage:
+    collected: list[RapidTaskSummary] = []
+    next_cursor = cursor
+    seen_cursors: set[str] = set()
+    try:
+        while len(collected) < limit:
+            raw_tasks, page_cursor = await resolved_facade.list_task_page(limit=limit, cursor=next_cursor, status=None)
+            page_tasks = tuple(_task_summary(item) for item in (raw_tasks or ()))
+            collected.extend(item for item in page_tasks if item.status in _RUNNING_STATUSES)
+            if not page_cursor:
+                next_cursor = None
+                break
+            next_cursor = str(page_cursor)
+            if next_cursor in seen_cursors:
+                break
+            seen_cursors.add(next_cursor)
+    except NetdiskRapidError as exc:
+        return RapidTaskPage(tasks=(), error_code=exc.code, error_message=redact_rapid_text(exc.message))
+    except Exception as exc:
+        return RapidTaskPage(tasks=(), error_code="NETDISK_RAPID_TASK_FAILED", error_message=redact_rapid_text(exc))
+    return RapidTaskPage(tasks=tuple(collected[:limit]), next_cursor=next_cursor)
+
+
+async def retry_rapid_task(task_id: str, *, facade: Any | None = None) -> RapidOperationOutcome:
+    return await _operate_rapid_task("retry", task_id, facade=facade)
+
+
+async def cancel_rapid_task(task_id: str, *, facade: Any | None = None) -> RapidOperationOutcome:
+    return await _operate_rapid_task("cancel", task_id, facade=facade)
+
+
+async def _operate_rapid_task(action: str, task_id: str, *, facade: Any | None = None) -> RapidOperationOutcome:
+    resolved_facade = _coerce_facade(facade) or get_rapid_facade()
+    if resolved_facade is None:
+        return RapidOperationOutcome(
+            ok=False,
+            task_id=task_id,
+            error_code="NETDISK_RAPID_RUNTIME_UNAVAILABLE",
+            error_message="秒传运行时未就绪",
+        )
+    try:
+        if action == "retry":
+            result = await resolved_facade.retry_task(task_id)
+        else:
+            result = await resolved_facade.cancel_task(task_id)
+    except NetdiskRapidError as exc:
+        return RapidOperationOutcome(ok=False, task_id=task_id, error_code=exc.code, error_message=redact_rapid_text(exc.message))
+    except Exception as exc:
+        return RapidOperationOutcome(ok=False, task_id=task_id, error_code="NETDISK_RAPID_TASK_FAILED", error_message=redact_rapid_text(exc))
+    return RapidOperationOutcome(
+        ok=True,
+        task_id=str(getattr(result, "task_id", task_id) or task_id),
+        status=str(getattr(result, "status", "") or "pending"),
+    )
+
+
+def build_config_check_text() -> str:
+    settings = get_settings()
+    providers = list(getattr(settings, "NETDISK_RAPID_DYNAMIC_OPENLIST_PROVIDERS", []) or [])
+    provider_text = ", ".join(str(item).strip() for item in providers if str(item).strip()) or "未配置"
+    target = resolve_target_dir(None)
+    cloud115_open_token = getattr(settings, "CLOUD115_OPEN_ACCESS_TOKEN", None)
+    lines = [
+        "🔎 秒传配置检查",
+        "",
+        f"Rapid：{_enabled_text(getattr(settings, 'NETDISK_RAPID_ENABLED', True))}",
+        (
+            "OpenList："
+            f"{_configured_label(getattr(settings, 'NETDISK_RAPID_OPENLIST_BASE_URL', None), 'Base URL')} / "
+            f"{_configured_label(getattr(settings, 'NETDISK_RAPID_OPENLIST_TOKEN', None), 'Token')}"
+        ),
+        f"115 普通通道：{_configured_label(getattr(settings, 'CLOUD115_COOKIE', None), 'Cookie')}",
+        f"115 Open 通道：{_configured_text(cloud115_open_token)} {_configured_word(cloud115_open_token)}",
+        f"动态来源：{provider_text}",
+        (
+            "Hybrid Hash："
+            f"{_enabled_text(getattr(settings, 'NETDISK_RAPID_ALLOW_HYBRID_HASH', False))}"
+            f"（上限 {_format_bytes(getattr(settings, 'NETDISK_RAPID_HYBRID_MAX_BYTES', 0))}）"
+        ),
+        (
+            "Upload Fallback："
+            f"{_enabled_text(getattr(settings, 'NETDISK_RAPID_UPLOAD_FALLBACK_ENABLED', False))}"
+            f"（上限 {_format_bytes(getattr(settings, 'NETDISK_RAPID_UPLOAD_FALLBACK_MAX_BYTES', 0))}，真实上传会产生流量）"
+        ),
+        f"批量并发：{getattr(settings, 'NETDISK_RAPID_BATCH_MAX_CONCURRENCY', 2)}",
+        f"临时资源 TTL：{getattr(settings, 'NETDISK_RAPID_TEMP_RESOURCE_TTL_SECONDS', 3600)} 秒",
+        f"清理批大小：{getattr(settings, 'NETDISK_RAPID_CLEANUP_BATCH_SIZE', 20)}",
+        f"默认目标目录：{target.label}",
+    ]
+    return "\n".join(lines)
+
+
+def _task_summary(item: Any) -> RapidTaskSummary:
+    return RapidTaskSummary(
+        task_id=str(getattr(item, "task_id", "") or ""),
+        provider=str(getattr(item, "provider", "") or "-"),
+        status=str(getattr(item, "status", "") or "-"),
+        updated_at=_format_time(getattr(item, "updated_at", None)),
+        error_code=(str(getattr(item, "error_code", "") or "") or None),
+        error_message=(redact_rapid_text(getattr(item, "error_message", "") or "") or None),
+    )
+
+
+def _format_time(value: Any) -> str:
+    if value is None:
+        return "-"
+    try:
+        return value.strftime("%Y-%m-%d %H:%M:%S")
+    except Exception:
+        return str(value)
+
+
+def _enabled_text(value: Any) -> str:
+    return "✅ 已启用" if bool(value) else "❌ 未启用"
+
+
+def _configured_text(value: Any) -> str:
+    return "✅" if str(value or "").strip() else "❌"
+
+
+def _configured_word(value: Any) -> str:
+    return "已配置" if str(value or "").strip() else "未配置"
+
+
+def _configured_label(value: Any, label: str) -> str:
+    return f"{_configured_text(value)} {label} {_configured_word(value)}"
+
+
+def _format_bytes(value: Any) -> str:
+    try:
+        size = int(value or 0)
+    except (TypeError, ValueError):
+        size = 0
+    if size <= 0:
+        return "0 B"
+    units = ["B", "KB", "MB", "GB", "TB"]
+    amount = float(size)
+    unit = units[0]
+    for unit in units:
+        if amount < 1024 or unit == units[-1]:
+            break
+        amount /= 1024
+    return f"{amount:.1f} {unit}" if unit != "B" else f"{int(amount)} B"
