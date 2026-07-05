@@ -181,10 +181,10 @@ class TgProgressMessage:
             self._last_text = text0
             self._last_reply_markup_key = reply_markup_key
 
-    async def step(self, idx: int, total: int, desc: str, *, ok: bool | None = None) -> None:
+    async def step(self, idx: int, total: int, desc: str, *, ok: bool | None = None, throttle_ms: int = 900) -> None:
         mark = "✅" if ok is True else ("❌" if ok is False else "⏳")
         body = f"第{int(idx)}/{int(total)}步：{str(desc).strip()} {mark}\n已耗时：{self._elapsed_s()}s"
-        await self.set(body)
+        await self.set(body, throttle_ms=throttle_ms)
 
     async def info(self, desc: str) -> None:
         body = f"{str(desc).strip()}\n已耗时：{self._elapsed_s()}s"

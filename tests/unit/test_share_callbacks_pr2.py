@@ -49,7 +49,7 @@ class _FakeProgress:
         self.heartbeat_stop = asyncio.Event()
         self.heartbeat_hint = ""
 
-    async def step(self, idx: int, total: int, desc: str, *, ok: bool | None = None) -> None:
+    async def step(self, idx: int, total: int, desc: str, *, ok: bool | None = None, throttle_ms: int = 900) -> None:
         self.steps.append((idx, total, desc, ok))
 
     async def info(self, desc: str) -> None:
@@ -482,7 +482,6 @@ async def test_handle_cancel_action_delegates_to_action_flow(monkeypatch: pytest
         assert set(kwargs) == {
             "with_pending_choice",
             "delete_pending_choice",
-            "clear_keyboard",
             "edit_message",
         }
 
