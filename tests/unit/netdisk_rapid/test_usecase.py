@@ -164,21 +164,6 @@ def source(name="a.mkv", sha1="B" * 40):
     )
 
 
-def directory_source(name="subdir"):
-    return SourceObject(
-        "openlist",
-        f"source:{name}",
-        f"/{name}",
-        name,
-        0,
-        True,
-        HashBundle(provenance="openlist"),
-        SourceCapability(can_list=True),
-        None,
-        {},
-    )
-
-
 def receive_candidate():
     return SameProviderReceiveCandidate("115_share", "swn123", "abcd", "snap", "0", "fid", "a.mkv", 6)
 
@@ -328,29 +313,6 @@ async def test_preflight_refreshes_link_before_resolving_material():
     assert cached_link["url"] == "[REDACTED_URL]"
     assert cached_link["url_hash"]
     assert len(normal_target.requests) == 1
-
-
-async def test_directory_batch_transfers_files_and_skips_child_directories():
-    sources = [source("a.mkv", "A" * 40), directory_source("subdir")]
-    target = FakeTarget()
-    app = NetdiskRapidUsecase(
-        FakeDetector(),
-        FakeNativeRegistry(NativeProbeResult()),
-        FakeReceiver(SameProviderReceiveResult(False, None)),
-        FakeFallback(None, FakeReader()),
-        FakeOpenListAdapter(sources),
-        FakeResolver(),
-        {"115_normal": target, "115_open": FakeTarget()},
-    )
-
-    result = await app.transfer_openlist_directory("/movies", target_cid="0", target_type="115_normal")
-
-    assert result.total == 2
-    assert result.success_count == 1
-    assert result.skipped_count == 1
-    assert result.failed_count == 0
-    assert [request.file_name for request, _reader in target.requests] == ["a.mkv"]
-    assert app.store.list_tasks()[-1].error_code == "SOURCE_IS_DIRECTORY"
 
 
 async def test_rapid_then_upload_runs_only_for_miss_with_policy_size_allowed():

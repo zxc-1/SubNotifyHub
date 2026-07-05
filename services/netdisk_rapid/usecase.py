@@ -45,15 +45,6 @@ class TransferUsecaseResult:
 
 
 @dataclass(frozen=True)
-class BatchTransferResult:
-    total: int
-    success_count: int
-    failed_count: int
-    skipped_count: int
-    results: tuple[TransferUsecaseResult, ...]
-
-
-@dataclass(frozen=True)
 class _PreflightFailure:
     source: SourceObject | None
     error_code: str
@@ -264,31 +255,6 @@ class NetdiskRapidUsecase:
         fallback = await maybe_await(self.openlist_fallback.resolve_source(source))
         source_type: SourceType = "openlist_share" if source_input.kind == "share" else "openlist_path"
         return await self._from_source(fallback.source, fallback.range_reader, target_cid, target_type, [], source_type=source_type, options=options)
-
-    async def transfer_openlist_directory(self, path: str, *, target_cid: str, target_type: TargetType) -> BatchTransferResult:
-        results: list[TransferUsecaseResult] = []
-        for source in await maybe_await(self.openlist_adapter.list_directory(path)):
-            fallback = await maybe_await(self.openlist_fallback.resolve_source(source))
-            results.append(
-                await self._from_source(
-                    source,
-                    fallback.range_reader,
-                    target_cid,
-                    target_type,
-                    [],
-                    source_type="openlist_path",
-                )
-            )
-        tuple_results = tuple(results)
-        success_count = sum(1 for result in tuple_results if result.success)
-        skipped_count = sum(1 for result in tuple_results if result.error_code == "SOURCE_IS_DIRECTORY")
-        return BatchTransferResult(
-            total=len(tuple_results),
-            success_count=success_count,
-            failed_count=len(tuple_results) - success_count - skipped_count,
-            skipped_count=skipped_count,
-            results=tuple_results,
-        )
 
     async def _from_source(
         self,

@@ -211,6 +211,56 @@ async def test_runner_skips_terminal_cancelled_task_without_execute() -> None:
     assert await store.list_attempts("task-1") == ()
 
 
+class CancelAfterSuccessContext:
+    """cancel_requested is False before execute, True after — models a task that
+    physically succeeded on 115 just as the user requested cancellation."""
+
+    def __init__(self) -> None:
+        self._calls = 0
+
+    def cancel_requested(self) -> bool:
+        self._calls += 1
+        return self._calls > 1
+
+
+async def test_runner_cancel_after_success_keeps_cancelled_but_records_transfer_mode() -> None:
+    store = AsyncInMemoryNetdiskRapidStore()
+    await store.create_task(make_task())
+    runner = NetdiskRapidTaskRunner(store=store, usecase=FakeUsecase(), target_configured={"115_normal": True})
+
+    await runner.run_task("task-1", CancelAfterSuccessContext())
+
+    task = await store.get_task("task-1")
+    assert task.status is TaskStatus.CANCELLED
+
+    # The cancel attempt must stay observable: it preserves the real transfer mode
+    # that actually succeeded plus a marker, instead of a bare REJECT that hides it.
+    attempts = await store.list_attempts("task-1")
+    cancel_attempts = [a for a in attempts if a.phase == "cancel"]
+    assert len(cancel_attempts) == 1
+    cancel = cancel_attempts[0]
+    assert cancel.transfer_mode is TransferMode.TARGET_HASH_RAPID
+    assert cancel.reason == "cancelled_after_success"
+
+
+async def test_runner_cancel_before_execute_records_plain_reject() -> None:
+    store = AsyncInMemoryNetdiskRapidStore()
+    await store.create_task(make_task())
+    usecase = FakeUsecase()
+    runner = NetdiskRapidTaskRunner(store=store, usecase=usecase, target_configured={"115_normal": True})
+
+    await runner.run_task("task-1", SimpleNamespace(cancel_requested=lambda: True))
+
+    task = await store.get_task("task-1")
+    assert task.status is TaskStatus.CANCELLED
+    # Cancelled before any execute: no result to preserve, stays a plain REJECT with no success marker.
+    assert usecase.calls == []
+    cancel_attempts = [a for a in await store.list_attempts("task-1") if a.phase == "cancel"]
+    assert len(cancel_attempts) == 1
+    assert cancel_attempts[0].transfer_mode is TransferMode.REJECT
+    assert cancel_attempts[0].reason is None
+
+
 async def test_runner_updates_batch_child_item_and_batch_aggregate() -> None:
     store = AsyncInMemoryNetdiskRapidStore()
     now = datetime.now(UTC)
