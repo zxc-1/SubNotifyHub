@@ -108,7 +108,7 @@ def test_plugin_loader_failure_only_degrades_when_optional(monkeypatch) -> None:
     def boom(*args, **kwargs):
         raise RuntimeError("plugin loader exploded")
 
-    monkeypatch.setenv("APP_ROLE", "worker")
+    monkeypatch.setenv("APP_ROLE", "all")
     monkeypatch.setenv("PLUGINS", "tests.fake_required_plugin")
     monkeypatch.delenv("OPTIONAL_PLUGINS", raising=False)
     monkeypatch.setattr(app_factory_module, "load_plugins", boom)
@@ -136,7 +136,7 @@ def test_required_plugin_failure_still_fails_fast_when_global_config_not_strict(
         calls.append((modules, strict))
         raise RuntimeError("required plugin exploded")
 
-    monkeypatch.setenv("APP_ROLE", "worker")
+    monkeypatch.setenv("APP_ROLE", "all")
     monkeypatch.setenv("CONFIG_STRICT", "0")
     monkeypatch.setenv("PLUGINS", "tests.fake_required_plugin")
     monkeypatch.delenv("OPTIONAL_PLUGINS", raising=False)
@@ -173,7 +173,7 @@ def test_required_plugin_router_include_failure_fails_fast(monkeypatch) -> None:
             raise RuntimeError("required router exploded")
         return real_include_router(self, router, *args, **kwargs)
 
-    monkeypatch.setenv("APP_ROLE", "worker")
+    monkeypatch.setenv("APP_ROLE", "all")
     monkeypatch.setenv("PLUGINS", "")
     monkeypatch.delenv("OPTIONAL_PLUGINS", raising=False)
     monkeypatch.setattr(app_factory_module, "load_plugins", fake_load_plugins)
@@ -269,7 +269,7 @@ def test_optional_plugin_router_include_failure_stays_degrade_with_log(monkeypat
             raise RuntimeError("optional router exploded")
         return original_include_router(self, router, *args, **kwargs)
 
-    monkeypatch.setenv("APP_ROLE", "worker")
+    monkeypatch.setenv("APP_ROLE", "all")
     monkeypatch.setenv("PLUGINS", "tests.fake_optional_router_plugin")
     monkeypatch.setenv("OPTIONAL_PLUGINS", "tests.fake_optional_router_plugin")
     monkeypatch.setattr(plugin_loader_module.importlib, "import_module", fake_import_module)
@@ -299,7 +299,7 @@ def test_optional_plugin_partial_registration_rolls_back_registry(monkeypatch) -
             return plugin_module
         return original_import_module(name)
 
-    monkeypatch.setenv("APP_ROLE", "worker")
+    monkeypatch.setenv("APP_ROLE", "all")
     monkeypatch.setenv("PLUGINS", "tests.fake_partial_optional_plugin")
     monkeypatch.setenv("OPTIONAL_PLUGINS", "tests.fake_partial_optional_plugin")
     monkeypatch.setattr(plugin_loader_module.importlib, "import_module", fake_import_module)
@@ -330,7 +330,7 @@ def test_required_plugin_startup_hook_failure_fails_fast(monkeypatch) -> None:
             return plugin_module
         return original_import_module(name, package)
 
-    monkeypatch.setenv("APP_ROLE", "worker")
+    monkeypatch.setenv("APP_ROLE", "all")
     monkeypatch.setenv("PLUGINS", "tests.fake_required_startup_plugin")
     monkeypatch.delenv("OPTIONAL_PLUGINS", raising=False)
     monkeypatch.setattr(plugin_loader_module.importlib, "import_module", fake_import_module)
@@ -362,7 +362,7 @@ def test_optional_plugin_startup_hook_failure_stays_degrade_with_log(monkeypatch
             return plugin_module
         return original_import_module(name, package)
 
-    monkeypatch.setenv("APP_ROLE", "worker")
+    monkeypatch.setenv("APP_ROLE", "all")
     monkeypatch.setenv("PLUGINS", "tests.fake_optional_startup_plugin")
     monkeypatch.setenv("OPTIONAL_PLUGINS", "tests.fake_optional_startup_plugin")
     monkeypatch.setattr(plugin_loader_module.importlib, "import_module", fake_import_module)

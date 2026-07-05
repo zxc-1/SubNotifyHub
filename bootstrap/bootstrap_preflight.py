@@ -268,6 +268,31 @@ def _check_storage_targets(preflight: Dict[str, Any], warnings: list[str], guard
         _check_path_writable_collect(preflight, warnings, label, path, is_dir=label in {"deadletter_dir", "poster_cache_dir"})
 
 
+def _enforce_role_all_guard(settings: Any) -> None:
+    """Delivery invariant: this project ships ONLY as single-container APP_ROLE=all.
+
+    The api/worker split roles remain in the codebase as historical capability but are
+    not a delivery target. Rejecting non-all at startup makes "split deployment" a dead
+    scenario: any process-split state divergence (e.g. per-process app.state.* singletons)
+    cannot occur because such a process refuses to boot. There is intentionally NO bypass
+    env — flipping to split requires a code change, which is the whole point.
+    """
+    role = str(getattr(settings, "APP_ROLE", "all") or "all").strip().lower()
+    if role == "all":
+        return
+    msg = (
+        f"unsupported APP_ROLE={role!r}: this project is delivered ONLY as single-container APP_ROLE=all. "
+        "The api/worker split roles are historical capability, not a delivery target. "
+        "Set APP_ROLE=all (see docker-compose.yaml). There is no bypass env by design."
+    )
+    biz.fail(
+        f"❌ 不支持的 APP_ROLE={role!r}：本项目只以单容器 APP_ROLE=all 交付，不支持 api/worker 拆分部署。请设置 APP_ROLE=all。",
+        stage="preflight_role_all",
+        app_role=role,
+    )
+    raise ConfigurationError(msg)
+
+
 def _enforce_multi_worker_guard(settings: Any, warnings: list[str]) -> None:
     workers = _detect_configured_workers()
     allow_multi = allow_multi_worker()
@@ -311,6 +336,7 @@ def run_preflight_checks(
     """Populate app.state.preflight + app.state.health_warnings."""
 
     preflight, warnings = _init_preflight_state()
+    _enforce_role_all_guard(settings)
     _check_optional_guessit(preflight, warnings)
     _validate_pipeline_preflight()
     _enforce_config_schema(settings, warnings)

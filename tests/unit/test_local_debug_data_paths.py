@@ -111,7 +111,7 @@ def test_preflight_rejects_repo_data_paths_when_local_runtime(
     settings = SimpleNamespace(
         CONFIG_SCHEMA_VERSION=1,
         CONFIG_STRICT=True,
-        APP_ROLE="api",
+        APP_ROLE="all",
         ADMIN_PASSWORD_FILE=str(repo_root / "data" / "emby_notifier_admin.json"),
         NOTIFIER_DEADLETTER_DIR=str(repo_root / "data" / "deadletter"),
         TG_BOT_DB_PATH=str(repo_root / "data" / "tg_bot.db"),
@@ -146,7 +146,7 @@ def test_preflight_allows_repo_data_paths_when_explicitly_opted_in(
     settings = SimpleNamespace(
         CONFIG_SCHEMA_VERSION=1,
         CONFIG_STRICT=True,
-        APP_ROLE="api",
+        APP_ROLE="all",
         ADMIN_PASSWORD_FILE=str(repo_root / "data" / "emby_notifier_admin.json"),
         NOTIFIER_DEADLETTER_DIR=str(repo_root / "data" / "deadletter"),
         TG_BOT_DB_PATH=str(repo_root / "data" / "tg_bot.db"),

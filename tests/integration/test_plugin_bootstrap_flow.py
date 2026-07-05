@@ -61,7 +61,7 @@ def test_plugin_bootstrap_flow_runs_register_router_startup_and_shutdown(monkeyp
             return plugin_module
         return original_import_module(name, package)
 
-    monkeypatch.setenv("APP_ROLE", "worker")
+    monkeypatch.setenv("APP_ROLE", "all")
     monkeypatch.setenv("PLUGINS", "tests.fake_integration_plugin_bootstrap")
     monkeypatch.delenv("OPTIONAL_PLUGINS", raising=False)
     monkeypatch.setattr(plugin_loader_module.importlib, "import_module", fake_import_module)
@@ -96,7 +96,7 @@ def test_plugin_bootstrap_flow_required_plugin_failure_exposes_runtime_policy_fi
             raise RuntimeError("required plugin exploded")
         return original_import_module(name, package)
 
-    monkeypatch.setenv("APP_ROLE", "worker")
+    monkeypatch.setenv("APP_ROLE", "all")
     monkeypatch.setenv("PLUGINS", "tests.fake_required_plugin_bootstrap_failure")
     monkeypatch.delenv("OPTIONAL_PLUGINS", raising=False)
     monkeypatch.setattr(plugin_loader_module.importlib, "import_module", fake_import_module)
