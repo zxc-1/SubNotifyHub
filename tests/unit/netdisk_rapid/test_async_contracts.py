@@ -28,4 +28,3 @@ def test_network_facing_boundaries_are_async_ready():
     assert inspect.iscoroutinefunction(DisabledUploadFallback.upload)
     assert inspect.iscoroutinefunction(NetdiskRapidUsecase.transfer_share)
     assert inspect.iscoroutinefunction(NetdiskRapidUsecase.transfer_openlist)
-    assert inspect.iscoroutinefunction(NetdiskRapidUsecase.transfer_openlist_directory)

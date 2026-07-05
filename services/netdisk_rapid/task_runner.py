@@ -67,7 +67,7 @@ class NetdiskRapidTaskRunner:
             for attempt in result.attempts:
                 await maybe_await(self.store.append_attempt(task_id, replace(attempt, run_no=current.run_no)))
             if self._cancel_requested(context):
-                await self._cancel(current)
+                await self._cancel(current, result=result)
                 return
             updated = await maybe_await(self.store.update_task(task_id, self._patch_from_result(result)))
             await self._sync_batch_child(updated)
@@ -159,8 +159,15 @@ class NetdiskRapidTaskRunner:
         )
         await self._sync_batch_child(updated)
 
-    async def _cancel(self, record: TransferTaskRecord) -> None:
-        await maybe_await(self.store.append_attempt(record.task_id, TransferAttemptRecord(TransferMode.REJECT, phase="cancel", run_no=record.run_no)))
+    async def _cancel(self, record: TransferTaskRecord, *, result: TransferUsecaseResult | None = None) -> None:
+        # When a task physically succeeded on 115 just as cancellation arrived, keep the
+        # externally visible status CANCELLED but preserve the real transfer_mode plus a marker,
+        # so the discarded success stays observable in the attempt log (L2).
+        if result is not None and result.success:
+            cancel_attempt = TransferAttemptRecord(result.transfer_mode, phase="cancel", reason="cancelled_after_success", run_no=record.run_no)
+        else:
+            cancel_attempt = TransferAttemptRecord(TransferMode.REJECT, phase="cancel", run_no=record.run_no)
+        await maybe_await(self.store.append_attempt(record.task_id, cancel_attempt))
         updated = await maybe_await(self.store.update_task(record.task_id, TransferTaskPatch(status=TaskStatus.CANCELLED)))
         await self._sync_batch_child(updated)
 
