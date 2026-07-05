@@ -87,6 +87,9 @@ def test_offdir_picker_run_submit_result_uses_live_offline_submit_submodule(monk
 
     async def _tg_edit_message_kb(chat_id: int, message_id: int, text: str, *, reply_markup):  # type: ignore[no-untyped-def]
         events.append(("edit-kb", (chat_id, message_id, text, reply_markup)))
+
+    async def _tg_edit_message(chat_id: int, message_id: int, text: str):  # type: ignore[no-untyped-def]
+        events.append(("edit", (chat_id, message_id, text)))
         return None
 
     async def _tg_send_message_ret(chat_id: int, text: str, *, reply_markup=None):  # type: ignore[no-untyped-def]
@@ -104,6 +107,7 @@ def test_offdir_picker_run_submit_result_uses_live_offline_submit_submodule(monk
     tg_bot_api = ModuleType("ports.tg_bot_api")
     tg_bot_api.tg_clear_keyboard = _tg_clear_keyboard
     tg_bot_api.tg_edit_message_kb = _tg_edit_message_kb
+    tg_bot_api.tg_edit_message = _tg_edit_message
     tg_bot_api.tg_send_message_ret = _tg_send_message_ret
 
     live_offline_submit = ModuleType("tg_bot.features.cloud115.offline_submit")
@@ -156,11 +160,13 @@ def test_offdir_picker_run_submit_result_uses_live_offline_submit_submodule(monk
         )
     )
 
+    # 首条回执（无键盘）覆盖占位消息，复用同一条，不再遗留"正在提交…"气泡；
+    # 其余回执（带键盘）才新发。
     assert events == [
         ("clear", (100, 200)),
         ("edit-kb", (100, 200, "📥 已选择目录，正在提交…", {"inline_keyboard": []})),
         ("offline-submit", (100, ["u1", "u2"], 400, 300)),
-        ("send", (100, "回执一", None)),
+        ("edit", (100, 200, "回执一")),
         ("send", (100, "回执二", {"k": 1})),
     ]
 

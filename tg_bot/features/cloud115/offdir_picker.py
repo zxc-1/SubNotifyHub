@@ -250,6 +250,7 @@ async def _run_submit_result(chat_id: int, message_id: int, text: str, urls: Lis
             message_id=message_id,
             原因=type(e).__name__,
         )
+    # 先把占位消息更新为"正在提交…"作为即时反馈。
     await tg_api.tg_edit_message_kb(chat_id, message_id, text, reply_markup={"inline_keyboard": []})
     msgs = await _offline_submit_module().handle_cloud115_offline(
         chat_id,
@@ -257,7 +258,15 @@ async def _run_submit_result(chat_id: int, message_id: int, text: str, urls: Lis
         wp_path_id_override=wp_path_id_override,
         user_id=user_id,
     )
-    for msg in msgs:
+    # 首条回执覆盖占位消息（复用同一条），其余才新发，避免遗留一条"正在提交…"气泡 + 回执卡片的双消息。
+    pending = list(msgs or [])
+    if message_id and pending:
+        first, pending = pending[0], pending[1:]
+        if first.reply_markup:
+            await tg_api.tg_edit_message_kb(chat_id, message_id, first.text, reply_markup=first.reply_markup)
+        else:
+            await tg_api.tg_edit_message(chat_id, message_id, first.text)
+    for msg in pending:
         await tg_api.tg_send_message_ret(chat_id, msg.text, reply_markup=msg.reply_markup)
 
 

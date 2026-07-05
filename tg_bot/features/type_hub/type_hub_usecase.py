@@ -187,6 +187,23 @@ def _new_job_id() -> str:
     return uuid.uuid4().hex[:12]
 
 
+def _quiesce_heartbeat(hb_stop: Any, hb_task: Any) -> None:
+    """停止进度卡心跳：在把进度卡交给子流程复用前调用，避免心跳与子流程编辑同一条消息竞态。
+
+    仅设置停止事件并取消心跳任务；finally 块仍会再次设置/取消，重复调用安全。
+    """
+    try:
+        if hb_stop is not None:
+            hb_stop.set()
+    except Exception as exc:
+        suppress(site="type_hub:quiesce_heartbeat_stop", exc=exc, logger=biz, fallback=None)
+    try:
+        if hb_task is not None:
+            hb_task.cancel()
+    except Exception as exc:
+        suppress(site="type_hub:quiesce_heartbeat_cancel", exc=exc, logger=biz, fallback=None)
+
+
 async def _run_action_job(
     *,
     action: str,
@@ -221,23 +238,29 @@ async def _run_action_job(
         if action == "hdhive":
             t1 = time.perf_counter()
             await pm.step(2, 3, "正在解析 HDHive（可能需要网络请求）")
-            # Prefer sending new messages for HDHive results to keep the progress card clean.
+            # 复用进度卡承载首个结果，避免"进度卡定格一条 + 结果另起一条"的双消息。
+            # 交接前先静默心跳，防止心跳与子流程编辑同一条消息竞态覆盖。
+            _quiesce_heartbeat(hb_stop, hb_task)
+            first_mid: Optional[int] = int(pm.message_id) if pm.message_id else None
             for u in list(hdhive_urls or [])[:8]:
                 await handle_hdhive_link(
                     chat_id=chat_id,
                     user_id=user_id,
                     chat_type=chat_type,
                     url=str(u or ""),
-                    edit_message_id=None,
+                    edit_message_id=first_mid,
                 )
+                first_mid = None  # 仅首条复用进度卡，其余新发，避免互相覆盖。
             st.mark("hdhive", t1)
-            await pm.done_ok("Hdhive 解析已结束：结果已通过聊天消息发送（如有 115 链接会继续进入分享识别）。")
+            # 结果已落在进度卡（或后续新消息），不再追加冗余的"已结束"收尾提示。
 
         elif action == "share":
             t1 = time.perf_counter()
             await pm.step(2, 3, "正在处理分享链接（识别/匹配/订阅在后台执行）")
-            # For consistent UX, do not reuse the progress message as the share session message.
-            # The share flow may need to show pick UIs; keep it in separate messages.
+            # 复用进度卡承载分享结果，避免双消息。批量或需要候选选择 UI 时，
+            # run_share_urls 内部只对单链接复用该消息、其余自动新发。
+            # 交接前静默心跳，防止心跳覆盖子流程写入的结果。
+            _quiesce_heartbeat(hb_stop, hb_task)
             await _run_share_flow(
                 chat_id=chat_id,
                 user_id=user_id,
@@ -246,10 +269,10 @@ async def _run_action_job(
                 season=(int(season) if season is not None else None),
                 hint_text=(str(hint_text) if hint_text else None),
                 hint_text_raw=(str(hint_text_raw) if hint_text_raw else None),
-                edit_message_id=None,
+                edit_message_id=(int(pm.message_id) if pm.message_id else None),
             )
             st.mark("share", t1)
-            await pm.done_ok("分享处理已结束：结果已通过聊天消息发送（如需选择候选，请在新消息中操作）。")
+            # 结果已落在进度卡（或候选选择新消息），不再追加冗余的"已结束"收尾提示。
 
         elif action == "offline":
             t1 = time.perf_counter()

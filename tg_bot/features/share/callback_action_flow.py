@@ -8,7 +8,6 @@ async def run_cancel_action(
     *,
     with_pending_choice: Callable[..., Awaitable[Any]],
     delete_pending_choice: Callable[[str], Awaitable[None]],
-    clear_keyboard: Callable[[int, int], Awaitable[Any]],
     edit_message: Callable[[int, int, str, dict[str, Any] | None], Awaitable[Any]],
 ) -> None:
     async def _delete_pending(_item: dict[str, Any]) -> bool:
@@ -24,7 +23,8 @@ async def run_cancel_action(
     if not deleted:
         return
 
-    await clear_keyboard(ctx.chat_id, ctx.message_id)
+    # M1: 下面这次 edit 已带空键盘（清掉键盘），无需再单独 clear_keyboard；
+    # 保留一次编辑即可，避免对同一条消息发两次 API 请求（多一次 429 暴露/闪烁）。
     await edit_message(
         ctx.chat_id,
         ctx.message_id,

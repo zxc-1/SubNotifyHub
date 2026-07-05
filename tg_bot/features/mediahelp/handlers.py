@@ -286,7 +286,7 @@ async def _handle_menu_sub_detail(ctx: _MenuCallbackContext) -> None:
 
 async def _handle_menu_run(ctx: _MenuCallbackContext) -> None:
     await tg_answer_callback(ctx.cbid, "执行中…")
-    await handle_cmd_run(ctx.chat_id, [ctx.act])
+    await handle_cmd_run(ctx.chat_id, [ctx.act], edit_message_id=ctx.message_id)
 
 
 async def _handle_dirreset_action(ctx: _MenuCallbackContext) -> None:
@@ -300,9 +300,10 @@ async def _handle_dirreset_action(ctx: _MenuCallbackContext) -> None:
 
 async def _handle_dirpick_action(ctx: _MenuCallbackContext) -> None:
     mode = await asyncio.to_thread(toggle_lixian_dir_pick_mode, ctx.user_id)
-    await _send_lixian_menu(ctx.chat_id, ctx.user_id, edit_message_id=ctx.message_id)
+    # 状态提示走 toast，避免在原地刷新菜单之外再新发一条独立聊天消息。
     tip = "🧭 已开启：提交前弹出目录选择" if mode == "ask" else "🧭 已关闭：使用默认目录直接提交"
-    await tg_send_message(ctx.chat_id, tip)
+    await tg_answer_callback(ctx.cbid, tip)
+    await _send_lixian_menu(ctx.chat_id, ctx.user_id, edit_message_id=ctx.message_id)
 
 
 async def _handle_paged_sub_action(ctx: _MenuCallbackContext) -> None:
@@ -653,9 +654,17 @@ async def _send_run_menu(chat_id: int, user_id: int, *, page: int = 1, edit_mess
     await send_run_menu(chat_id, user_id, page=page, edit_message_id=edit_message_id)
 
 
-async def handle_cmd_run(chat_id: int, args: List[str]) -> None:
+async def handle_cmd_run(chat_id: int, args: List[str], *, edit_message_id: Optional[int] = None) -> None:
+    # edit_message_id 存在时（按钮路径）原地编辑同一条消息，避免"正在执行"+"已触发"发成两条独立聊天消息。
+    # 命令路径（/run）无原消息可编辑，edit_message_id=None 时保持发送新消息。
+    async def _reply(text: str) -> None:
+        if edit_message_id:
+            await tg_edit_message_kb(chat_id, int(edit_message_id), text, reply_markup=None)
+        else:
+            await tg_send_message(chat_id, text)
+
     if not args:
-        await tg_send_message(chat_id, "用法：/run <tmdb_id>")
+        await _reply("用法：/run <tmdb_id>")
         return
     try:
         tid = int(re.findall(r"\d+", args[0])[0])
@@ -663,27 +672,27 @@ async def handle_cmd_run(chat_id: int, args: List[str]) -> None:
         biz.detail("ℹ️ 解析 tmdb_id 失败：无法从命令参数中提取 TMDB ID。可能原因：参数格式不正确或不包含数字。影响：将返回参数错误提示")
         tid = 0
     if tid <= 0:
-        await tg_send_message(chat_id, "❌ 参数错误：tmdb_id")
+        await _reply("❌ 参数错误：tmdb_id")
         return
 
     if not have_token():
-        await tg_send_message(chat_id, mediahelp_need_config_or_relogin_msg())
+        await _reply(mediahelp_need_config_or_relogin_msg())
         return
 
     await refresh_sub_cache(force=False)
     ent = SUB_CACHE.get(tid)
     uuid = str((ent or {}).get("uuid") or "").strip()
     if not uuid:
-        await tg_send_message(chat_id, f"❌ 找不到订阅：{tid}")
+        await _reply(f"❌ 找不到订阅：{tid}")
         return
 
-    await tg_send_message(chat_id, f"▶️ 正在执行：{tid} …")
+    await _reply(f"▶️ 正在执行：{tid} …")
     try:
         await mh_execute_subscription(uuid)
-        await tg_send_message(chat_id, "✅ 已触发执行")
+        await _reply("✅ 已触发执行")
     except Exception as e:
         biz.warn("⚠️ 媒体订阅执行失败：触发订阅执行时发生异常。建议检查订阅状态与后端服务连通性。", 错误=str(e), exc_info=True)
-        await tg_send_message(chat_id, user_error_text("执行", e))
+        await _reply(user_error_text("执行", e))
 
 
 async def handle_cmd_search(chat_id: int, user_id: int, query: str, *, do_subscribe: bool = True) -> None:

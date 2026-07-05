@@ -170,7 +170,8 @@ async def parse_and_authorize_callback(cb: Dict[str, Any]) -> SharePickCallbackC
     prefix = _deps().cb_prefix()
 
     if not data.startswith(prefix):
-        await _deps().tg_answer_callback(callback_id, "已忽略")
+        # L1: 上游 dispatcher 已按前缀路由到本 handler，非本前缀不可达；
+        # 且非匹配回调的 ACK 由 dispatcher 统一负责，owner 不再重复 ACK。
         return None
 
     try:
@@ -205,8 +206,12 @@ async def parse_and_authorize_callback(cb: Dict[str, Any]) -> SharePickCallbackC
         )
         return None
 
+    # M2: cancel(x)/correction(e) 是瞬时操作，随后消息即被编辑成结果，
+    # 早 ACK 只需停 spinner（空文案不弹 toast），不再误报“处理中…”；
+    # commit 是长耗时后台任务，保留“已收到，处理中…”提示。
+    ack_text = "已收到，处理中…" if ctx.action not in ("x", "e") else ""
     try:
-        await _deps().tg_answer_callback(ctx.callback_id, "已收到，处理中…")
+        await _deps().tg_answer_callback(ctx.callback_id, ack_text)
     except Exception:
         biz.detail(
             "ℹ️ [选择项]ACK 失败：无法及时响应 Telegram 回调（按钮可能转圈）。"
@@ -294,12 +299,6 @@ async def handle_cancel_action(ctx: SharePickCallbackContext) -> None:
     async def _delete_pending(token: str) -> None:
         await asyncio.to_thread(_deps().delete_pending_choice, token)
 
-    async def _clear_keyboard(chat_id: int, message_id: int) -> None:
-        await _await_best_effort(
-            _deps().tg_clear_keyboard(chat_id, message_id),
-            site="tg_bot/share_callbacks:cancel_done:clear_keyboard",
-        )
-
     async def _edit_message(chat_id: int, message_id: int, text: str, reply_markup: dict[str, Any] | None) -> None:
         await _await_best_effort(
             _deps().tg_edit_message_kb(chat_id, message_id, text, reply_markup=reply_markup),
@@ -310,7 +309,6 @@ async def handle_cancel_action(ctx: SharePickCallbackContext) -> None:
         ctx,
         with_pending_choice=_with_pending_choice,
         delete_pending_choice=_delete_pending,
-        clear_keyboard=_clear_keyboard,
         edit_message=_edit_message,
     )
 
@@ -399,7 +397,9 @@ async def _ensure_commit_progress(
         title="⏳ 处理中",
         initial=initial,
     )
-    await pm.step(1, 5, "已收到选择，开始处理", ok=True)
+    # L2: ensure() 刚编辑过消息，默认 throttle(900ms) 会吞掉这一步，
+    # 用户将看不到「第1/5步」。首步以 throttle_ms=0 强制渲染，保证 1→5 连续可见。
+    await pm.step(1, 5, "已收到选择，开始处理", ok=True, throttle_ms=0)
     return pm
 
 

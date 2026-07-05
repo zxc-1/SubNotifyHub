@@ -31,7 +31,7 @@ class _FakeProgress:
         self.heartbeat_task = SimpleNamespace(cancel=lambda: None)
         self.set_with_kb_calls: list[tuple[str, dict[str, Any] | None, int]] = []
 
-    async def step(self, idx: int, total: int, desc: str, *, ok: bool | None = None) -> None:
+    async def step(self, idx: int, total: int, desc: str, *, ok: bool | None = None, throttle_ms: int = 900) -> None:
         self.steps.append((idx, total, desc, ok))
 
     async def info(self, _desc: str) -> None:
@@ -65,15 +65,15 @@ def _make_callback(data: str, *, user_id: int = 7) -> dict[str, Any]:
 
 @pytest.mark.asyncio
 async def test_ack_failure_is_best_effort_and_still_routes_cancel(monkeypatch: pytest.MonkeyPatch) -> None:
-    cleared: list[tuple[int, int]] = []
+    edits: list[tuple[int, int, str]] = []
     seen_answers: list[tuple[str, str]] = []
 
     async def _answer(callback_id: str, text: str) -> None:
         seen_answers.append((callback_id, text))
         raise RuntimeError("tg ack down")
 
-    async def _clear_keyboard(chat_id: int, message_id: int) -> None:
-        cleared.append((chat_id, message_id))
+    async def _edit(chat_id: int, message_id: int, text: str, **_kwargs: object) -> None:
+        edits.append((chat_id, message_id, text))
 
     monkeypatch.setattr(callbacks, "CALLBACK_GUARD", _GuardFactory())
     monkeypatch.setattr(callbacks.asyncio, "to_thread", _run_to_thread)
@@ -81,13 +81,14 @@ async def test_ack_failure_is_best_effort_and_still_routes_cancel(monkeypatch: p
     monkeypatch.setattr(callbacks._deps(), "get_pending_choice", lambda tok: {"chat_id": 42, "user_id": 7}, raising=False)
     monkeypatch.setattr(callbacks._deps(), "delete_pending_choice", lambda tok: None, raising=False)
     monkeypatch.setattr(callbacks._deps(), "tg_answer_callback", _answer, raising=False)
-    monkeypatch.setattr(callbacks._deps(), "tg_clear_keyboard", _clear_keyboard, raising=False)
-    monkeypatch.setattr(callbacks._deps(), "tg_edit_message_kb", lambda *args, **kwargs: asyncio.sleep(0), raising=False)
+    monkeypatch.setattr(callbacks._deps(), "tg_edit_message_kb", _edit, raising=False)
 
     await callbacks.process_pick_callback(_make_callback(f"{pick_ui.CB_PREFIX}tok:x"))
 
-    assert seen_answers == [("cb-1", "已收到，处理中…")]
-    assert cleared == [(42, 11)]
+    # M2: cancel 为瞬时操作，早 ACK 改为静默停 spinner（空文案）。
+    # 即便 ACK 抛错（best-effort），cancel 仍需走通并把消息编辑成「已取消」。
+    assert seen_answers == [("cb-1", "")]
+    assert edits == [(42, 11, "❌ 已取消")]
 
 
 @pytest.mark.asyncio
