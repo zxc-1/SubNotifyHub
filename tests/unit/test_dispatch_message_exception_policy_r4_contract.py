@@ -98,6 +98,7 @@ def test_dispatch_message_exception_policy_declares_allowed_broad_boundaries() -
         "_load_pending_rule_modules_or_none",
         "_render_pending_rule_panel_best_effort",
         "_handle_pending_rule_input",
+        "_handle_crawler_plan_draft_input",
         "dispatch_message_payload",
         "process_message_update",
     }

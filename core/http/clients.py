@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import sys
 import weakref
+from inspect import isawaitable
 
 import httpx
 
@@ -21,6 +23,33 @@ _retired_close_tasks: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, set[
 _locks: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock]" = weakref.WeakKeyDictionary()
 _client_versions: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, tuple[int, float]]" = weakref.WeakKeyDictionary()
 _HTTP_CLIENT_RETIRE_GRACE_SEC = 30.0
+
+
+class _DetachedDefaultPool:
+    """Safe replacement for urllib3 module-global pools after shutdown."""
+
+    def clear(self) -> None:
+        return None
+
+    def request(self, *args: object, **kwargs: object) -> None:
+        raise RuntimeError("urllib3 default pool has been detached after HTTP client shutdown")
+
+
+class _DetachedDefaultAsyncPool:
+    """Safe replacement for urllib3_future_request module-global async pool."""
+
+    async def clear(self) -> None:
+        return None
+
+    def close(self) -> None:
+        return None
+
+    async def request(self, *args: object, **kwargs: object) -> None:
+        raise RuntimeError("urllib3 async default pool has been detached after HTTP client shutdown")
+
+
+def _noop_pool_manager_del(self: object) -> None:
+    return None
 
 
 def _loop() -> asyncio.AbstractEventLoop:
@@ -230,3 +259,75 @@ async def close_http_client() -> None:
         # lock can also be dropped to prevent unbounded growth when tools spawn
         # multiple short-lived loops.
         _locks.pop(loop, None)
+
+
+async def close_all_http_clients() -> None:
+    """Close every tracked shared HTTP client.
+
+    Test suites and short-lived tools can create shared clients on many event
+    loops. Some of those loops are already gone by process shutdown, so closing
+    only "the current loop" is not enough to prevent late transport cleanup from
+    running during interpreter teardown.
+    """
+    clients = list(_clients.values())
+    for retired in list(_retired_clients.values()):
+        clients.extend(list(retired or []))
+
+    for loop in list(_retired_close_tasks.keys()):
+        _cancel_retired_close_tasks(loop)
+
+    _clients.clear()
+    _retired_clients.clear()
+    _client_versions.clear()
+    _locks.clear()
+
+    seen: set[int] = set()
+    for client in clients:
+        if id(client) in seen:
+            continue
+        seen.add(id(client))
+        await _close_client_best_effort(client)
+
+    await _clear_urllib3_default_pools()
+
+
+async def _clear_urllib3_default_pools() -> None:
+    for module_name, pool_names in {
+        "urllib3": {"_DEFAULT_POOL": _DetachedDefaultPool},
+        "urllib3_future": {"_DEFAULT_POOL": _DetachedDefaultPool},
+        "urllib3_future_request": {
+            "_DEFAULT_POOL": _DetachedDefaultPool,
+            "_DEFAULT_ASYNC_POOL": _DetachedDefaultAsyncPool,
+        },
+    }.items():
+        try:
+            module = sys.modules.get(module_name)
+            if module is None:
+                continue
+            for pool_name, replacement_factory in pool_names.items():
+                default_pool = getattr(module, pool_name, None)
+                clear = getattr(default_pool, "clear", None)
+                if callable(clear):
+                    result = clear()
+                    if isawaitable(result):
+                        await result
+                setattr(module, pool_name, replacement_factory())
+        except Exception as exc:
+            biz.warn_once(f"⚠️ 非关键异常已忽略：{module_name} 默认连接池关闭失败（已忽略）：{type(exc).__name__}。建议：请检查相关依赖版本；通常不影响主流程。")
+    _neutralize_urllib3_future_poolmanager_destructor()
+
+
+def _neutralize_urllib3_future_poolmanager_destructor() -> None:
+    try:
+        poolmanager = sys.modules.get("urllib3_future.poolmanager")
+        if poolmanager is None:
+            return
+        pool_manager_class = getattr(poolmanager, "PoolManager", None)
+        if pool_manager_class is None:
+            return
+        if getattr(pool_manager_class, "__del__", None) is getattr(pool_manager_class, "clear", None):
+            pool_manager_class.__del__ = _noop_pool_manager_del
+    except Exception as exc:
+        biz.warn_once(
+            f"⚠️ 非关键异常已忽略：urllib3_future PoolManager 析构保护失败（已忽略）：{type(exc).__name__}。建议：请检查相关依赖版本；通常不影响主流程。"
+        )

@@ -266,7 +266,7 @@ def _build_commands_private() -> List[Dict[str, str]]:
     return [
         {"command": "start", "description": "打开主菜单"},
         {"command": "help", "description": "帮助与用法"},
-        {"command": "crawler", "description": "NSFW：搜索/投递/立即执行"},
+        {"command": "crawler", "description": "采集投递"},
         {"command": "account", "description": "账号信息（MediaHelp/115 登录态）"},
         {"command": "lixian", "description": "离线下载菜单（magnet/115）"},
         {"command": "link", "description": "分享链接/绑定菜单"},

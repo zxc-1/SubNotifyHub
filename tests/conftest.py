@@ -1,3 +1,4 @@
+import asyncio
 import os
 import re
 import sys
@@ -16,6 +17,16 @@ def pytest_configure(config):  # type: ignore[override]
         "markers",
         "no_state_isolation: 跳过 tests.conftest 中依赖 settings.runtime 的全局状态隔离夹具",
     )
+
+
+def pytest_sessionfinish(session, exitstatus):  # type: ignore[override]
+    del session, exitstatus
+    try:
+        from core.http import close_all_http_clients
+
+        asyncio.run(close_all_http_clients())
+    except Exception as exc:
+        logger.warning("测试会话结束时关闭共享 HTTP 客户端失败：%s", type(exc).__name__)
 
 
 # 配置 hypothesis（可选：dev 依赖）

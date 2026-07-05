@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from . import retry as _retry
 
     close_http_client = _clients.close_http_client
+    close_all_http_clients = _clients.close_all_http_clients
     create_http_client = _clients.create_http_client
     get_http_client = _clients.get_http_client
     NON_RETRYABLE_HTTP_EXCEPTIONS = _exception_handler.NON_RETRYABLE_HTTP_EXCEPTIONS
@@ -45,6 +46,7 @@ __all__ = [
     "get_http_client",
     "create_http_client",
     "close_http_client",
+    "close_all_http_clients",
     # retry
     "async_request_with_retry",
     "async_request_with_retry_json",
@@ -71,6 +73,7 @@ _EXPORT_MAP = {
     "get_http_client": ".clients",
     "create_http_client": ".clients",
     "close_http_client": ".clients",
+    "close_all_http_clients": ".clients",
     "async_request_with_retry": ".retry",
     "async_request_with_retry_json": ".retry",
     "async_request_with_retry_text": ".retry",

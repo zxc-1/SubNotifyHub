@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
 
 import tg_bot.features.mediahelp as mediahelp
 import tg_bot.features.mediahelp.handlers as handlers
@@ -37,3 +38,47 @@ def test_mediahelp_sub_command_passes_registered_user_id(monkeypatch) -> None:
     asyncio.run(reg.routes["sub"]())
 
     assert calls == [(1001, 2002)]
+
+
+def test_menu_go_crawler_delegates_to_crawler_panel(monkeypatch) -> None:
+    calls: list[dict[str, object]] = []
+    answers: list[tuple[str, str]] = []
+
+    async def _answer(cbid: str, text: str) -> None:
+        answers.append((cbid, text))
+
+    async def _crawler_panel(**kwargs):  # type: ignore[no-untyped-def]
+        calls.append(dict(kwargs))
+
+    monkeypatch.setattr(handlers, "tg_answer_callback", _answer)
+    monkeypatch.setattr(
+        handlers,
+        "_crawler_handlers_module",
+        lambda: SimpleNamespace(handle_cmd_crawler=_crawler_panel),
+        raising=False,
+    )
+
+    ctx = handlers._MenuCallbackContext(
+        data="tgm:go:crawler",
+        cbid="cb-1",
+        chat_id=10,
+        user_id=20,
+        chat_type="private",
+        message_id=30,
+        kind="go",
+        act="crawler",
+        arg="",
+    )
+
+    asyncio.run(handlers._handle_menu_go(ctx))
+
+    assert answers == [("cb-1", "")]
+    assert calls == [
+        {
+            "chat_id": 10,
+            "user_id": 20,
+            "chat_type": "private",
+            "text": "",
+            "edit_message_id": 30,
+        }
+    ]

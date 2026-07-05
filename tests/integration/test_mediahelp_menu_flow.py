@@ -130,5 +130,9 @@ async def test_mediahelp_menu_flow_matches_workflow_trace(monkeypatch: pytest.Mo
         ("cb-run", "执行中…"),
         ("cb-dir", ""),
     ]
-    assert sent_messages[-2]["text"] == "▶️ 正在执行：101 …"
-    assert sent_messages[-1]["text"] == "✅ 已触发执行"
+    assert sent_messages == []
+    assert [msg["text"] for msg in edited_messages[-2:]] == [
+        "▶️ 正在执行：101 …",
+        "✅ 已触发执行",
+    ]
+    assert {msg["message_id"] for msg in edited_messages[-2:]} == {501}

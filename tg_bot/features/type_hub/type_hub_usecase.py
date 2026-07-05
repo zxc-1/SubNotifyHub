@@ -546,31 +546,36 @@ async def _create_type_hub_progress(ctx: _TypeHubCallbackContext, job_id: str) -
 async def _spawn_type_hub_action_job(ctx: _TypeHubCallbackContext, payload: Dict[str, Any]) -> None:
     jid = _new_job_id()
     pm = await _create_type_hub_progress(ctx, jid)
-    await spawn_bg_task(
-        _run_action_job(
-            action=ctx.action,
-            pm=pm,
-            chat_id=ctx.chat_id,
-            user_id=ctx.user_id,
-            chat_type=payload["chat_type"],
-            share_urls=payload["share_urls"],
-            offline_urls=payload["offline_urls"],
-            hdhive_urls=payload["hdhive_urls"],
-            wp_path_id=(int(payload["wp_path_id"]) if payload["wp_path_id"] is not None else None),
-            tmdb_id=(int(payload["tmdb_id"]) if payload["tmdb_id"] is not None else None),
-            season=(int(payload["season"]) if payload["season"] is not None else None),
-            hint_text=(str(payload["hint_text"]) if payload["hint_text"] else None),
-            hint_text_raw=(str(payload["hint_text_raw"]) if payload["hint_text_raw"] else None),
-            job_id=jid,
-            tok=ctx.tok,
-        ),
-        name=f"type_hub:{ctx.action}:{jid}",
-        domain="TG类型汇总",
-        action=str(ctx.action),
-        job_id=jid,
+    job_coro = _run_action_job(
+        action=ctx.action,
+        pm=pm,
         chat_id=ctx.chat_id,
         user_id=ctx.user_id,
+        chat_type=payload["chat_type"],
+        share_urls=payload["share_urls"],
+        offline_urls=payload["offline_urls"],
+        hdhive_urls=payload["hdhive_urls"],
+        wp_path_id=(int(payload["wp_path_id"]) if payload["wp_path_id"] is not None else None),
+        tmdb_id=(int(payload["tmdb_id"]) if payload["tmdb_id"] is not None else None),
+        season=(int(payload["season"]) if payload["season"] is not None else None),
+        hint_text=(str(payload["hint_text"]) if payload["hint_text"] else None),
+        hint_text_raw=(str(payload["hint_text_raw"]) if payload["hint_text_raw"] else None),
+        job_id=jid,
+        tok=ctx.tok,
     )
+    try:
+        await spawn_bg_task(
+            job_coro,
+            name=f"type_hub:{ctx.action}:{jid}",
+            domain="TG类型汇总",
+            action=str(ctx.action),
+            job_id=jid,
+            chat_id=ctx.chat_id,
+            user_id=ctx.user_id,
+        )
+    except Exception:
+        job_coro.close()
+        raise
 
 
 async def _guard_and_spawn_type_hub_action(ctx: _TypeHubCallbackContext, meta: Dict[str, Any]) -> None:

@@ -46,6 +46,10 @@ def _hotlist_ui_pages_module() -> ModuleType:
     return import_module("tg_bot.features.hotlist.ui_pages")
 
 
+def _crawler_handlers_module() -> ModuleType:
+    return import_module("tg_bot.features.crawler.handlers")
+
+
 def _menu_cb_prefix() -> str:
     return str(_menu_module()._MENU_CB_PREFIX)
 
@@ -263,6 +267,14 @@ async def _handle_menu_go(ctx: _MenuCallbackContext) -> None:
         await _send_lixian_menu(ctx.chat_id, ctx.user_id, edit_message_id=ctx.message_id)
     elif ctx.act == "link":
         await _send_link_menu(ctx.chat_id, ctx.user_id, edit_message_id=ctx.message_id)
+    elif ctx.act == "crawler":
+        await _crawler_handlers_module().handle_cmd_crawler(
+            chat_id=ctx.chat_id,
+            user_id=ctx.user_id,
+            chat_type=ctx.chat_type,
+            text="",
+            edit_message_id=ctx.message_id,
+        )
     elif ctx.act == "hotlist":
         await _hotlist_ui_pages_module().show_hotlist_root(
             chat_id=ctx.chat_id,

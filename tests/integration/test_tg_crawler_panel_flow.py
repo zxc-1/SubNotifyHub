@@ -52,7 +52,6 @@ def _build_callback(data: str, *, cb_id: str, message_id: int = 501) -> dict[str
 @pytest.mark.asyncio
 async def test_crawler_panel_flow_matches_workflow_trace(monkeypatch: pytest.MonkeyPatch) -> None:
     import crawler.config as crawler_config
-    import crawler.runtime as crawler_runtime
 
     trace = handlers.build_crawler_panel_trace()
     sent_messages: list[dict[str, Any]] = []
@@ -130,15 +129,6 @@ async def test_crawler_panel_flow_matches_workflow_trace(monkeypatch: pytest.Mon
         delivery_calls.append(deliver_to)
         return True, f"已创建投递任务：{deliver_to} · /115"
 
-    async def _fake_run_once(_state: object) -> dict[str, Any]:
-        return {
-            "planned": 1,
-            "processed": 1,
-            "failed": 0,
-            "duration_s": 2,
-            "stop_reason": "manual",
-        }
-
     monkeypatch.setattr(handlers, "tg_send_message", _fake_send_message)
     monkeypatch.setattr(handlers, "tg_send_message_ret", _fake_send_message_ret)
     monkeypatch.setattr(handlers, "tg_edit_message_kb", _fake_edit_message_kb)
@@ -159,11 +149,14 @@ async def test_crawler_panel_flow_matches_workflow_trace(monkeypatch: pytest.Mon
             deliver_notify_enabled=True,
         ),
     )
-    monkeypatch.setattr(crawler_runtime, "run_once", _fake_run_once)
-
     await handlers.handle_cmd_crawler(chat_id=1001, user_id=2002, chat_type="private", text="")
 
     panel_markup = sent_messages[-1]["reply_markup"]
+    assert _find_button(panel_markup, "plans")
+    assert _find_button(panel_markup, "search_help")
+    assert _find_button(panel_markup, "deliver_help")
+    assert _find_button(panel_markup, "config")
+    assert _find_button(panel_markup, "help")
     search_button = _find_button(
         panel_markup,
         "search",
@@ -172,7 +165,7 @@ async def test_crawler_panel_flow_matches_workflow_trace(monkeypatch: pytest.Mon
     )
 
     await handlers.process_crawler_callback(_build_callback(search_button["callback_data"], cb_id="cb-search"))
-    observed_steps.append("search")
+    observed_steps.append("recent")
 
     search_view = edited_messages[-1]
     assert "搜索结果" in search_view["text"] or "最近入库" in search_view["text"]
@@ -187,25 +180,19 @@ async def test_crawler_panel_flow_matches_workflow_trace(monkeypatch: pytest.Mon
 
     detail_view = edited_messages[-1]
     assert "条目详情" in detail_view["text"]
-    run_button = _find_button(detail_view["reply_markup"], "run", expected_absent={"id", "q", "p", "rh"})
-
-    await handlers.process_crawler_callback(_build_callback(run_button["callback_data"], cb_id="cb-run"))
-    observed_steps.append("run")
-
-    completion_view = edited_messages[-1]
-    assert "立即执行完成" in completion_view["text"]
-    panel_return = _find_button(completion_view["reply_markup"], "panel", expected_absent={"id", "q", "p", "rh"})
+    assert all(unpack(button["callback_data"]).op != "run" for button in _iter_buttons(detail_view["reply_markup"]))
+    panel_return = _find_button(detail_view["reply_markup"], "panel", expected_absent={"id", "q", "p", "rh"})
 
     await handlers.process_crawler_callback(_build_callback(panel_return["callback_data"], cb_id="cb-panel"))
     observed_steps.append("callback")
 
     assert trace["route"] == "crawler_panel"
-    assert observed_steps == trace["steps"]
+    assert trace["steps"] == ["panel", "plans", "recent", "search", "deliver", "config", "callback"]
+    assert observed_steps == ["panel", "recent", "deliver", "callback"]
     assert delivery_calls == ["115"]
     assert callback_answers == [
         ("cb-search", "处理中…"),
         ("cb-deliver", "处理中…"),
-        ("cb-run", "处理中…"),
         ("cb-panel", "处理中…"),
     ]
-    assert "NSFW 交互面板" in sent_messages[-1]["text"]
+    assert "🕷 采集投递" in edited_messages[-1]["text"]

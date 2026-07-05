@@ -7,6 +7,17 @@ import pytest
 from tg_bot.services import tg_polling_service
 
 
+def test_private_command_menu_describes_crawler_without_queue_run() -> None:
+    from tg_bot.infra import polling
+
+    commands = polling._build_commands_private()
+    crawler = next(command for command in commands if command["command"] == "crawler")
+
+    assert crawler["description"] == "采集投递"
+    assert "立即执行" not in crawler["description"]
+    assert all(command["command"] != "crun" for command in commands)
+
+
 @pytest.mark.asyncio
 async def test_stop_forced_cancel_swallows_cancelled_error_and_clears_state(monkeypatch: pytest.MonkeyPatch) -> None:
     service = tg_polling_service.TgPollingService(registry=object())  # type: ignore[arg-type]

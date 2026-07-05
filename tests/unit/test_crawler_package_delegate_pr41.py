@@ -35,10 +35,6 @@ def test_crawler_package_exports_use_dynamic_module_delegates() -> None:
         "tg_bot/features/crawler/__init__.py",
         "handle_cmd_crawler",
     )
-    crun_source = _get_function_source(
-        "tg_bot/features/crawler/__init__.py",
-        "handle_cmd_crun",
-    )
     csearch_source = _get_function_source(
         "tg_bot/features/crawler/__init__.py",
         "handle_cmd_csearch",
@@ -53,8 +49,37 @@ def test_crawler_package_exports_use_dynamic_module_delegates() -> None:
 
     assert "return await _handlers_module().handle_cmd_crawler(chat_id, user_id, chat_type, text)" in crawler_source
 
-    assert "return await _handlers_module().handle_cmd_crun(chat_id, user_id, chat_type, text)" in crun_source
-
     assert "return await _handlers_module().handle_cmd_csearch(chat_id, user_id, chat_type, text)" in csearch_source
 
     assert "return await _handlers_module().process_crawler_callback(cb)" in callback_source
+    assert "handle_cmd_crun" not in source
+
+
+def test_crawler_package_register_commands_does_not_register_crun() -> None:
+    import tg_bot.features.crawler as crawler_feature
+
+    calls: list[list[str]] = []
+
+    class Registry:
+        def add(self, names, fn):  # type: ignore[no-untyped-def]
+            del fn
+            calls.append([str(name) for name in names])
+
+    crawler_feature.register_commands(
+        Registry(),  # type: ignore[arg-type]
+        chat_id=1,
+        user_id=2,
+        chat_type="private",
+        args=[],
+        arg_text="",
+    )
+
+    flat = [name for names in calls for name in names]
+    assert flat == ["crawler", "csearch", "cdeliver"]
+    assert "crun" not in flat
+
+
+def test_crawler_package_type_stub_does_not_export_crun() -> None:
+    stub_source = _read_source("tg_bot/features/crawler/__init__.pyi")
+
+    assert "handle_cmd_crun" not in stub_source

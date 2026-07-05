@@ -23,7 +23,7 @@ def _routes_module():
 def _log_forward_payload(routes_module: Any, payload: ForwardSubscribePayload, *, title: str, warn_text: str) -> None:
     routes_module.log(title)
     try:
-        routes_module.log("  payload = " + routes_module.json.dumps(payload.model_dump(), ensure_ascii=False))
+        routes_module.log("  payload = " + routes_module.json.dumps(dict(payload), ensure_ascii=False))
     except (ValueError, TypeError) as e:
         routes_module.biz.warn(warn_text, type(e).__name__, reason=type(e).__name__)
         routes_module.log("  payload = <print failed>")

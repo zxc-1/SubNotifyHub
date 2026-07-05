@@ -9,9 +9,6 @@ from .handlers import (
     handle_cmd_crawler as handle_cmd_crawler,
 )
 from .handlers import (
-    handle_cmd_crun as handle_cmd_crun,
-)
-from .handlers import (
     handle_cmd_csearch as handle_cmd_csearch,
 )
 from .handlers import (

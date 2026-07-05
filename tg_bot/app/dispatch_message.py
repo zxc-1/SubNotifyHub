@@ -513,6 +513,27 @@ async def _handle_pending_rule_input(*, text: str, chat_id: int, user_id: int, c
     )
 
 
+async def _handle_crawler_plan_draft_input(*, text: str, chat_id: int, user_id: int, chat_type: str) -> bool:
+    del chat_type
+    raw = str(text or "").strip()
+    command = raw.split(maxsplit=1)[0].lower() if raw.startswith("/") else ""
+    if command and command != "/cancel":
+        return False
+    try:
+        from tg_bot.features.crawler.handlers import handle_plan_draft_text
+
+        return await handle_plan_draft_text(chat_id=chat_id, user_id=user_id, text=raw)
+    except Exception as exc:
+        _warn_dispatch_message(
+            "⚠️ Crawler 计划草稿文本处理失败：已降级继续其它消息流程。",
+            site="tg_bot.app.dispatch_message._handle_crawler_plan_draft_input",
+            reason="crawler_plan_draft_input_failed",
+            exception_policy="degrade-with-log",
+            exc=exc,
+        )
+        return False
+
+
 async def dispatch_message_payload(*, msg: dict[str, Any], text: str, chat_id: int, user_id: int, chat_type: str, update_id: str) -> None:
     parsed = parse_incoming_message(text)
     kind = _parsed_get(parsed, "kind")
@@ -646,6 +667,8 @@ async def process_message_update(*, update: dict[str, Any], ctx: UpdateContext) 
         return
 
     if await _handle_document_message(msg=msg, text=text, chat_id=chat_id, user_id=user_id, settings=settings):
+        return
+    if await _handle_crawler_plan_draft_input(text=text, chat_id=chat_id, user_id=user_id, chat_type=chat_type):
         return
     if await _handle_pending_rule_input(text=text, chat_id=chat_id, user_id=user_id, chat_type=chat_type):
         return

@@ -25,7 +25,10 @@ def _extract_valid_share_urls(*args, **kwargs):
 
 KNOWN_COMMANDS = {
     "account",
+    "cdeliver",
     "chatid",
+    "crawler",
+    "csearch",
     "dir",
     "dirreset",
     "dirset",

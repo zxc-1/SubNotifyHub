@@ -501,7 +501,21 @@ async def _handle_hdhive_route(*, chat_id: int, user_id: int, chat_type: str, ro
 
 
 async def handle_plain_text(*, chat_id: int, user_id: int, text: str) -> None:
-    # Plain text currently only supports the pending-password assist.
+    try:
+        from tg_bot.features.crawler.handlers import handle_plan_draft_text
+
+        if await handle_plan_draft_text(chat_id=chat_id, user_id=user_id, text=text):
+            return
+    except Exception:
+        biz.warn_once(
+            "⚠️ Crawler 计划草稿文本处理失败：将继续尝试其它文本处理流程。",
+            key="tg_router:crawler_plan_draft_text_failed",
+            chat_id=chat_id,
+            user_id=user_id,
+            exc_info=True,
+        )
+
+    # Plain text currently falls back to the pending-password assist.
     await handle_plain_text_pending_password(chat_id=chat_id, user_id=user_id, text=text)
 
 

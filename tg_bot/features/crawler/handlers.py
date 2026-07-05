@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime as _dt
+from importlib import import_module
 from typing import Any, Dict, List, Optional, Tuple
 
 from core.bool_flags import parse_bool_flag
@@ -9,23 +10,101 @@ from ports.tg_bot_api import tg_answer_callback, tg_edit_message_kb, tg_send_mes
 from tg_bot.common.callback_codec import pack, unpack
 from tg_bot.common.callback_guard import CALLBACK_GUARD
 from tg_bot.common.outmsg import user_error_text
+from tg_bot.features.crawler import plan_draft as _plan_draft
 
 biz = get_biz_logger(__name__)
 
 
 _PAGE_SIZE = 5
 
+_get_active_plan_draft_for_tg = _plan_draft._get_active_plan_draft_for_tg
+_create_plan_for_tg = _plan_draft._create_plan_for_tg
+_update_plan_for_tg = _plan_draft._update_plan_for_tg
+_run_plan_once_for_tg = _plan_draft._run_plan_once_for_tg
+_format_run_summary_for_tg = _plan_draft._format_run_summary_for_tg
+handle_plan_draft_text = _plan_draft.handle_plan_draft_text
+
 
 def build_crawler_panel_trace() -> dict[str, object]:
     return {
         "route": "crawler_panel",
-        # workflow trace 锁定高层语义，不暴露 run 完成后返回面板的具体 callback op。
-        "steps": ["panel", "search", "deliver", "run", "callback"],
+        "steps": ["panel", "plans", "recent", "search", "deliver", "config", "callback"],
     }
 
 
 def _kb(rows: List[List[Dict[str, Any]]]) -> Dict[str, Any]:
     return {"inline_keyboard": rows}
+
+
+def _menu_cb_prefix() -> str:
+    return str(import_module("tg_bot.callbacks.prefixes").CBPrefix.MENU)
+
+
+def _status(v: Any, *, default: bool = False) -> str:
+    return "✅启用" if parse_bool_flag(v, default=default) else "❌未启用"
+
+
+def _back_panel_kb() -> Dict[str, Any]:
+    return _kb([[{"text": "⬅️ 返回面板", "callback_data": pack("tgc:", "panel", {})}]])
+
+
+def _join_values(values: Any, *, empty: str = "-") -> str:
+    out = [str(x).strip() for x in (values or []) if str(x).strip()]
+    return ", ".join(out) if out else empty
+
+
+def _plan_freq(plan: Dict[str, Any]) -> str:
+    explicit = str(plan.get("freq") or "").strip()
+    if explicit:
+        return explicit
+    if not parse_bool_flag(plan.get("cron_enabled", False), default=False):
+        return "manual"
+    expr = str(plan.get("cron_expr") or "").strip()
+    return {
+        "0 * * * *": "hourly",
+        "0 3 * * *": "daily",
+        "0 3 * * 0": "weekly",
+    }.get(expr, expr or "manual")
+
+
+def _sections_lines(plan: Dict[str, Any]) -> list[str]:
+    sections = plan.get("sections")
+    if not isinstance(sections, dict):
+        sections = plan.get("sections_by_source") if isinstance(plan.get("sections_by_source"), dict) else {}
+    sources = [str(x).strip() for x in (plan.get("sources") or []) if str(x).strip()]
+    lines: list[str] = []
+    for source in sources:
+        values = sections.get(source) if isinstance(sections, dict) else None
+        lines.append(f"- {source}：{_join_values(values, empty='默认')}")
+    return lines
+
+
+async def _list_plans_for_tg() -> list[dict[str, Any]]:
+    from crawler.plans.store import list_plans
+
+    pool = await _get_pool()
+    return await list_plans(pool)
+
+
+async def _get_plan_for_tg(plan_id: str) -> Optional[dict[str, Any]]:
+    from crawler.plans.store import get_plan
+
+    pool = await _get_pool()
+    return await get_plan(pool, plan_id)
+
+
+async def _set_plan_enabled_for_tg(plan_id: str, enabled: bool) -> None:
+    from crawler.plans.store import update_plan
+
+    pool = await _get_pool()
+    await update_plan(pool, plan_id, {"enabled": bool(enabled)})
+
+
+async def _delete_plan_for_tg(plan_id: str) -> None:
+    from crawler.plans.store import delete_plan
+
+    pool = await _get_pool()
+    await delete_plan(pool, plan_id)
 
 
 def _short(s: str, n: int) -> str:
@@ -299,7 +378,7 @@ def _build_search_kb(q: str, items: List[Dict[str, Any]], *, page: int, recent_h
 
     rows.append(
         [
-            {"text": "⏱️ 立即执行", "callback_data": pack("tgc:", "run", {})},
+            {"text": "⬅️ 返回面板", "callback_data": pack("tgc:", "panel", {})},
             {"text": "❓ 用法", "callback_data": pack("tgc:", "help", {})},
         ]
     )
@@ -411,14 +490,14 @@ async def _show_item(
     btns.append(
         [
             {"text": "⬅️ 返回列表", "callback_data": pack("tgc:", "search", {"q": back_q, "p": str(back_page), "rh": str(recent_hours or "")})},
-            {"text": "⏱️ 立即执行", "callback_data": pack("tgc:", "run", {})},
+            {"text": "⬅️ 返回面板", "callback_data": pack("tgc:", "panel", {})},
         ]
     )
 
     await tg_edit_message_kb(chat_id, message_id, text, reply_markup=_kb(btns))
 
 
-async def handle_cmd_crawler(chat_id: int, user_id: int, chat_type: str, text: str) -> None:
+async def handle_cmd_crawler(chat_id: int, user_id: int, chat_type: str, text: str, *, edit_message_id: Optional[int] = None) -> None:
     """Root entry for crawler feature."""
     from crawler.config import load_crawler_config
 
@@ -427,33 +506,34 @@ async def handle_cmd_crawler(chat_id: int, user_id: int, chat_type: str, text: s
     p115, pcd2 = _default_paths_from_cfg(cfg)
 
     lines: List[str] = []
-    lines.append("🔞 NSFW 交互面板")
+    lines.append("🕷 采集投递")
     lines.append("")
-    lines.append("可用功能：")
-    lines.append("- 🔎 搜索：按标题关键词 / TID")
-    lines.append("- 🚀 投递：投递到 115 / CD2")
-    lines.append("- ⏱️ 立即执行：立即触发一次采集任务（仅入库，不投递）")
+    lines.append("这里可以管理采集计划、执行指定计划、查看入库条目，并投递到 115 / CD2。")
     lines.append("")
     lines.append("当前投递配置：")
     lines.append(f"- 115：{'✅已启用' if e115 else '❌未启用'} · 默认路径={p115 or '(未设置)'}")
     lines.append(f"- CD2：{'✅已启用' if ecd2 else '❌未启用'} · 默认路径={pcd2 or '(未设置)'}")
     lines.append("")
-    lines.append("命令：")
-    lines.append("- /csearch <关键词|TID>")
-    lines.append("- /cdeliver <TID> [115|cd2]")
-    lines.append("- /crun")
+    lines.append("请选择：")
 
     kb = _kb(
         [
             [
-                {"text": "🆕 最近 24h", "callback_data": pack("tgc:", "search", {"q": "", "p": "0", "rh": "24"})},
-                {"text": "🔎 搜索", "callback_data": pack("tgc:", "help", {})},
+                {"text": "📋 采集计划", "callback_data": pack("tgc:", "plans", {})},
+                {"text": "🆕 最近入库", "callback_data": pack("tgc:", "search", {"q": "", "p": "0", "rh": "24"})},
             ],
             [
-                {"text": "⏱️ 立即执行", "callback_data": pack("tgc:", "run", {})},
+                {"text": "🔎 搜索条目", "callback_data": pack("tgc:", "search_help", {})},
+                {"text": "🚀 投递条目", "callback_data": pack("tgc:", "deliver_help", {})},
             ],
+            [{"text": "🔎 配置检查", "callback_data": pack("tgc:", "config", {})}],
+            [{"text": "❓ 使用说明", "callback_data": pack("tgc:", "help", {})}],
+            [{"text": "⬅️ 返回主菜单", "callback_data": f"{_menu_cb_prefix()}go:main"}],
         ]
     )
+    if edit_message_id:
+        await tg_edit_message_kb(chat_id, edit_message_id, "\n".join(lines), reply_markup=kb)
+        return
     await tg_send_message(chat_id, "\n".join(lines), reply_markup=kb)
 
 
@@ -465,30 +545,10 @@ async def handle_cmd_csearch(chat_id: int, user_id: int, chat_type: str, text: s
     else:
         kw = q
     if not kw:
-        await tg_send_message(chat_id, "用法：/csearch <关键词|TID>\n例：/csearch 中文字幕\n例：/csearch 123456")
+        await tg_send_message(chat_id, "用法：/csearch <关键词|ID>\n例：/csearch 中文字幕\n例：/csearch 123456")
         return
 
     await _show_search(chat_id=chat_id, user_id=user_id, chat_type=chat_type, q=kw, page=0, message_id=None)
-
-
-async def handle_cmd_crun(chat_id: int, user_id: int, chat_type: str, text: str) -> None:
-    await tg_send_message(chat_id, "⏱️ 已开始执行【立即执行】…（运行中会产生详细业务日志）")
-    try:
-        from crawler.runtime import run_once
-
-        summary = await run_once(None)
-        msg = (
-            "✅ 立即执行完成\n"
-            f"- 生成任务：{summary.get('planned')}\n"
-            f"- 执行任务：{summary.get('processed')}\n"
-            f"- 失败：{summary.get('failed')}\n"
-            f"- 耗时：{summary.get('duration_s')}s\n"
-            f"- 结束原因：{summary.get('stop_reason')}\n"
-        )
-        await tg_send_message(chat_id, msg)
-    except Exception as e:
-        biz.warn("⚠️ 采集投递执行失败：运行一次投递任务时发生异常。建议检查数据库连接、任务表初始化以及网络/队列状态。", 错误=str(e), exc_info=True)
-        await tg_send_message(chat_id, user_error_text("立即执行", e))
 
 
 async def handle_cmd_cdeliver(chat_id: int, user_id: int, chat_type: str, text: str) -> None:
@@ -565,21 +625,227 @@ async def _crawler_help(ctx: dict[str, Any]) -> None:
     await tg_edit_message_kb(
         ctx["chat_id"],
         ctx["message_id"],
-        "🔞 NSFW 用法\n\n"
-        "- /csearch <关键词|TID>：搜索条目\n"
-        "- /cdeliver <TID> [115|cd2]：投递条目\n"
-        "- /crun：立即执行\n\n"
+        "🕷 采集投递\n\n"
+        "- /crawler：打开采集投递面板\n"
+        "- /csearch <关键词|ID>：搜索入库条目\n"
+        "- /cdeliver <ID> [115|cd2]：投递条目\n\n"
         "也可以使用下方按钮：查看最近入库 / 点击详情后投递",
         reply_markup=_kb(
             [
                 [
-                    {"text": "🆕 最近 24h", "callback_data": pack("tgc:", "search", {"q": "", "p": "0", "rh": "24"})},
-                    {"text": "⏱️ 立即执行", "callback_data": pack("tgc:", "run", {})},
+                    {"text": "🆕 最近入库", "callback_data": pack("tgc:", "search", {"q": "", "p": "0", "rh": "24"})},
+                    {"text": "🚀 投递条目", "callback_data": pack("tgc:", "deliver_help", {})},
                 ],
                 [{"text": "返回面板", "callback_data": pack("tgc:", "panel", {})}],
             ]
         ),
     )
+
+
+def _build_plan_list_text(plans: list[dict[str, Any]], *, page: int) -> str:
+    lines = ["📋 采集计划", ""]
+    if not plans:
+        lines.append("（暂无采集计划）")
+        return "\n".join(lines)
+
+    for idx, plan in enumerate(plans, start=page * _PAGE_SIZE + 1):
+        enabled = "✅" if parse_bool_flag(plan.get("enabled", False), default=False) else "⏸️"
+        lines.append(f"{idx}. {str(plan.get('name') or '未命名计划')} {enabled}")
+        lines.append(f"   来源：{_join_values(plan.get('sources'))}")
+        lines.append(f"   关键词：{_join_values(plan.get('keywords'))}")
+        lines.append(f"   频率：{_plan_freq(plan)}")
+        lines.append(f"   最近执行：{_fmt_ts(plan.get('last_run_at'))}")
+        lines.append("")
+    return "\n".join(lines).rstrip()
+
+
+def _build_plan_list_kb(plans: list[dict[str, Any]], *, page: int) -> Dict[str, Any]:
+    rows: list[list[dict[str, Any]]] = []
+    for plan in plans:
+        plan_id = str(plan.get("id") or "")
+        if not plan_id:
+            continue
+        rows.append(
+            [
+                {
+                    "text": f"📄 {_short(str(plan.get('name') or '未命名计划'), 28)}",
+                    "callback_data": pack("tgc:", "plan", {"id": plan_id}),
+                }
+            ]
+        )
+    nav: list[dict[str, Any]] = []
+    if page > 0:
+        nav.append({"text": "⬅️ 上一页", "callback_data": pack("tgc:", "plans", {"p": str(page - 1)})})
+    if len(plans) >= _PAGE_SIZE:
+        nav.append({"text": "➡️ 下一页", "callback_data": pack("tgc:", "plans", {"p": str(page + 1)})})
+    if nav:
+        rows.append(nav)
+    rows.append([{"text": "➕ 新建计划", "callback_data": pack("tgc:", "plan_new", {})}])
+    rows.append([{"text": "⬅️ 返回", "callback_data": pack("tgc:", "panel", {})}])
+    return _kb(rows)
+
+
+async def _crawler_plans(ctx: dict[str, Any], params: Dict[str, Any] | None = None) -> None:
+    page = _int_param(params or {}, "p", 0)
+    all_plans = await _list_plans_for_tg()
+    start = max(0, page) * _PAGE_SIZE
+    plans = all_plans[start : start + _PAGE_SIZE]
+    await tg_edit_message_kb(
+        ctx["chat_id"],
+        ctx["message_id"],
+        _build_plan_list_text(plans, page=page),
+        reply_markup=_build_plan_list_kb(plans, page=page),
+    )
+
+
+def _plan_result_line(plan: Dict[str, Any]) -> str:
+    summary = plan.get("last_run_summary") if isinstance(plan.get("last_run_summary"), dict) else {}
+    saved = int(summary.get("saved") or summary.get("new") or 0)
+    failed = int(summary.get("jobs_failed") or summary.get("failed") or summary.get("errors") or 0)
+    status = "failed" if failed else "success"
+    return f"{status} · {saved} 条"
+
+
+def _build_plan_detail_text(plan: Dict[str, Any]) -> str:
+    enabled = parse_bool_flag(plan.get("enabled", False), default=False)
+    lines = [
+        f"📄 {str(plan.get('name') or '未命名计划')}",
+        "",
+        f"状态：{'✅启用' if enabled else '⏸️暂停'}",
+        f"来源：{_join_values(plan.get('sources'))}",
+        "板块：",
+    ]
+    lines.extend(_sections_lines(plan) or ["- 默认"])
+    lines.extend(
+        [
+            f"关键词：{_join_values(plan.get('keywords'))}",
+            f"页数：{int(plan.get('page_limit') or 9)}",
+            f"频率：{_plan_freq(plan)}",
+            f"最近执行：{_fmt_ts(plan.get('last_run_at'))}",
+            f"最近结果：{_plan_result_line(plan)}",
+        ]
+    )
+    return "\n".join(lines)
+
+
+def _build_plan_detail_kb(plan: Dict[str, Any]) -> Dict[str, Any]:
+    plan_id = str(plan.get("id") or "")
+    enabled = parse_bool_flag(plan.get("enabled", False), default=False)
+    toggle_text = "⏸️ 暂停" if enabled else "✅ 启用"
+    toggle_to = "false" if enabled else "true"
+    return _kb(
+        [
+            [{"text": "▶️ 执行", "callback_data": pack("tgc:", "plan_run_confirm", {"id": plan_id})}],
+            [{"text": "✏️ 编辑", "callback_data": pack("tgc:", "plan_edit", {"id": plan_id})}],
+            [{"text": toggle_text, "callback_data": pack("tgc:", "plan_toggle", {"id": plan_id, "enabled": toggle_to})}],
+            [{"text": "🗑️ 删除", "callback_data": pack("tgc:", "plan_delete_confirm", {"id": plan_id})}],
+            [{"text": "⬅️ 返回列表", "callback_data": pack("tgc:", "plans", {})}],
+        ]
+    )
+
+
+async def _crawler_plan_detail(ctx: dict[str, Any], plan_id: str) -> None:
+    plan = await _get_plan_for_tg(plan_id)
+    if not plan:
+        await tg_edit_message_kb(
+            ctx["chat_id"],
+            ctx["message_id"],
+            "⚠️ 计划不存在或已删除",
+            reply_markup=_kb([[{"text": "📋 返回列表", "callback_data": pack("tgc:", "plans", {})}]]),
+        )
+        return
+    await tg_edit_message_kb(
+        ctx["chat_id"],
+        ctx["message_id"],
+        _build_plan_detail_text(plan),
+        reply_markup=_build_plan_detail_kb(plan),
+    )
+
+
+async def _crawler_plan_toggle(ctx: dict[str, Any], params: Dict[str, Any]) -> None:
+    plan_id = str(params.get("id") or "").strip()
+    enabled = parse_bool_flag(params.get("enabled"), default=True)
+    await _set_plan_enabled_for_tg(plan_id, enabled)
+    await _crawler_plan_detail(ctx, plan_id)
+
+
+async def _crawler_plan_delete_confirm(ctx: dict[str, Any], plan_id: str) -> None:
+    plan = await _get_plan_for_tg(plan_id)
+    if not plan:
+        await _crawler_plan_detail(ctx, plan_id)
+        return
+    await tg_edit_message_kb(
+        ctx["chat_id"],
+        ctx["message_id"],
+        f"确认删除采集计划？\n\n计划：{str(plan.get('name') or '未命名计划')}\n\n删除后无法从 TG 恢复。\n已有入库条目和历史运行记录不会在 TG 删除流程中清理。",
+        reply_markup=_kb(
+            [
+                [{"text": "🗑️ 确认删除", "callback_data": pack("tgc:", "plan_delete", {"id": plan_id})}],
+                [{"text": "⬅️ 取消", "callback_data": pack("tgc:", "plan", {"id": plan_id})}],
+            ]
+        ),
+    )
+
+
+async def _crawler_plan_delete(ctx: dict[str, Any], plan_id: str) -> None:
+    await _delete_plan_for_tg(plan_id)
+    await _crawler_plans(ctx, {})
+
+
+async def _crawler_search_help(ctx: dict[str, Any]) -> None:
+    await tg_edit_message_kb(
+        ctx["chat_id"],
+        ctx["message_id"],
+        "🔎 搜索条目\n\n请发送：\n/csearch <关键词|ID>\n\n例：\n/csearch 中文字幕\n/csearch 123456",
+        reply_markup=_back_panel_kb(),
+    )
+
+
+async def _crawler_deliver_help(ctx: dict[str, Any]) -> None:
+    await tg_edit_message_kb(
+        ctx["chat_id"],
+        ctx["message_id"],
+        "🚀 投递条目\n\n"
+        "方式一：\n"
+        "进入“最近入库”或“搜索条目”，打开条目详情后点击投递按钮。\n\n"
+        "方式二：\n"
+        "直接发送：\n"
+        "/cdeliver <ID> [115|cd2]\n\n"
+        "例：\n"
+        "/cdeliver 123456 115\n"
+        "/cdeliver 123456 cd2",
+        reply_markup=_back_panel_kb(),
+    )
+
+
+async def _crawler_config_check(ctx: dict[str, Any]) -> None:
+    from crawler.config import load_crawler_config
+
+    cfg = load_crawler_config()
+    e115, ecd2 = _enabled_targets_from_cfg(cfg)
+    p115, pcd2 = _default_paths_from_cfg(cfg)
+    cd2_url_configured = bool(str(getattr(cfg, "deliver_cd2_base_url", "") or "").strip() or str(getattr(cfg, "deliver_cd2_url", "") or "").strip())
+    sources = [str(x).strip() for x in (getattr(cfg, "sources", ()) or ()) if str(x).strip()]
+    if not sources:
+        sources = ["sehuatang", "t66y", "x1080x"]
+    source_lines = "\n".join(f"- {src}：可用" for src in sources)
+    text = (
+        "🔎 Crawler 配置检查\n\n"
+        f"Crawler：{_status(getattr(cfg, 'enabled', True), default=True)}\n"
+        f"Planner：{_status(getattr(cfg, 'planner_enabled', False), default=False)}\n"
+        f"Web Access：{_status(getattr(cfg, 'web_access_enabled', True), default=True)}\n"
+        f"浏览器：{str(getattr(cfg, 'browser_engine', '') or 'chromium').strip() or 'chromium'}\n\n"
+        "投递：\n"
+        f"- 115：{'✅启用' if e115 else '❌未启用'} · save_path={p115 or '(未设置)'}\n"
+        f"- CD2：{'✅启用' if ecd2 else '❌未启用'} · url={'已配置' if cd2_url_configured else '未配置'} · save_path={pcd2 or '(未设置)'}\n\n"
+        "通知：\n"
+        f"- 投递通知：{'✅' if parse_bool_flag(getattr(cfg, 'deliver_notify_enabled', True), default=True) else '❌'}\n"
+        f"- 成功通知：{'✅' if parse_bool_flag(getattr(cfg, 'deliver_notify_success', True), default=True) else '❌'}\n"
+        f"- 失败通知：{'✅' if parse_bool_flag(getattr(cfg, 'deliver_notify_failed', True), default=True) else '❌'}\n\n"
+        "来源：\n"
+        f"{source_lines}"
+    )
+    await tg_edit_message_kb(ctx["chat_id"], ctx["message_id"], text, reply_markup=_back_panel_kb())
 
 
 async def _crawler_search(ctx: dict[str, Any], params: Dict[str, Any]) -> None:
@@ -638,55 +904,109 @@ async def _crawler_deliver(ctx: dict[str, Any], params: Dict[str, Any]) -> None:
         )
 
 
-async def _crawler_run(ctx: dict[str, Any]) -> None:
-    # H7: 立即执行是重活写操作，连点会重复触发采集。用幂等锁串行化同一面板的执行。
-    guard_key = f"crawler_run:{ctx['chat_id']}:{ctx['message_id']}"
-    async with CALLBACK_GUARD.guard(guard_key, ttl_sec=300.0) as ok_guard:
-        if not ok_guard:
-            await _answer_processing(ctx["cb_id"])
-            return
-        running_kb = _kb([[{"text": "（执行中）", "callback_data": pack("tgc:", "noop", {})}]])
-        await tg_edit_message_kb(ctx["chat_id"], ctx["message_id"], "⏱️ 正在执行【立即执行】…\n（运行中会产生详细业务日志）", reply_markup=running_kb)
-        from crawler.runtime import run_once
+async def _crawler_stale_run(ctx: dict[str, Any]) -> None:
+    await tg_edit_message_kb(
+        ctx["chat_id"],
+        ctx["message_id"],
+        "⚠️ 操作已失效，请重新打开 /crawler",
+        reply_markup=_kb([[{"text": "打开 /crawler", "callback_data": pack("tgc:", "panel", {})}]]),
+    )
 
-        summary = await run_once(None)
-        text2 = (
-            "✅ 立即执行完成\n"
-            f"- 生成任务：{summary.get('planned')}\n"
-            f"- 执行任务：{summary.get('processed')}\n"
-            f"- 失败：{summary.get('failed')}\n"
-            f"- 耗时：{summary.get('duration_s')}s\n"
-            f"- 结束原因：{summary.get('stop_reason')}\n\n"
-            "你可以继续：查看最近入库内容 / 搜索 / 投递"
-        )
-        await tg_edit_message_kb(
-            ctx["chat_id"],
-            ctx["message_id"],
-            text2,
-            reply_markup=_kb(
-                [
-                    [{"text": "🆕 最近 24h", "callback_data": pack("tgc:", "search", {"q": "", "p": "0", "rh": "24"})}],
-                    [{"text": "返回面板", "callback_data": pack("tgc:", "panel", {})}],
-                ]
-            ),
-        )
+
+async def _dispatch_help(ctx: dict[str, Any], params: Dict[str, Any]) -> None:
+    del params
+    await _crawler_help(ctx)
+
+
+async def _dispatch_plans(ctx: dict[str, Any], params: Dict[str, Any]) -> None:
+    await _crawler_plans(ctx, params)
+
+
+async def _dispatch_plan_detail(ctx: dict[str, Any], params: Dict[str, Any]) -> None:
+    await _crawler_plan_detail(ctx, str(params.get("id") or ""))
+
+
+async def _dispatch_plan_toggle(ctx: dict[str, Any], params: Dict[str, Any]) -> None:
+    await _crawler_plan_toggle(ctx, params)
+
+
+async def _dispatch_plan_delete_confirm(ctx: dict[str, Any], params: Dict[str, Any]) -> None:
+    await _crawler_plan_delete_confirm(ctx, str(params.get("id") or ""))
+
+
+async def _dispatch_plan_delete(ctx: dict[str, Any], params: Dict[str, Any]) -> None:
+    await _crawler_plan_delete(ctx, str(params.get("id") or ""))
+
+
+async def _dispatch_panel(ctx: dict[str, Any], params: Dict[str, Any]) -> None:
+    del params
+    await handle_cmd_crawler(
+        chat_id=ctx["chat_id"],
+        user_id=ctx["user_id"],
+        chat_type=ctx["chat_type"],
+        text="",
+        edit_message_id=ctx["message_id"],
+    )
+
+
+async def _dispatch_search(ctx: dict[str, Any], params: Dict[str, Any]) -> None:
+    await _crawler_search(ctx, params)
+
+
+async def _dispatch_search_help(ctx: dict[str, Any], params: Dict[str, Any]) -> None:
+    del params
+    await _crawler_search_help(ctx)
+
+
+async def _dispatch_item(ctx: dict[str, Any], params: Dict[str, Any]) -> None:
+    await _crawler_item(ctx, params)
+
+
+async def _dispatch_deliver_help(ctx: dict[str, Any], params: Dict[str, Any]) -> None:
+    del params
+    await _crawler_deliver_help(ctx)
+
+
+async def _dispatch_deliver(ctx: dict[str, Any], params: Dict[str, Any]) -> None:
+    await _crawler_deliver(ctx, params)
+
+
+async def _dispatch_config(ctx: dict[str, Any], params: Dict[str, Any]) -> None:
+    del params
+    await _crawler_config_check(ctx)
+
+
+async def _dispatch_stale_run(ctx: dict[str, Any], params: Dict[str, Any]) -> None:
+    del params
+    await _crawler_stale_run(ctx)
+
+
+_CALLBACK_DISPATCHERS = {
+    "help": _dispatch_help,
+    "plans": _dispatch_plans,
+    "plan": _dispatch_plan_detail,
+    "plan_toggle": _dispatch_plan_toggle,
+    "plan_delete_confirm": _dispatch_plan_delete_confirm,
+    "plan_delete": _dispatch_plan_delete,
+    "panel": _dispatch_panel,
+    "search": _dispatch_search,
+    "search_help": _dispatch_search_help,
+    "item": _dispatch_item,
+    "deliver_help": _dispatch_deliver_help,
+    "deliver": _dispatch_deliver,
+    "config": _dispatch_config,
+    "run": _dispatch_stale_run,
+}
 
 
 async def _dispatch_crawler_callback(ctx: dict[str, Any], op: str, params: Dict[str, Any]) -> None:
-    if op == "help":
-        await _crawler_help(ctx)
-    elif op == "panel":
-        await handle_cmd_crawler(chat_id=ctx["chat_id"], user_id=ctx["user_id"], chat_type=ctx["chat_type"], text="")
-    elif op == "search":
-        await _crawler_search(ctx, params)
-    elif op == "item":
-        await _crawler_item(ctx, params)
-    elif op == "deliver":
-        await _crawler_deliver(ctx, params)
-    elif op == "run":
-        await _crawler_run(ctx)
-    else:
+    if await _plan_draft.dispatch_plan_callback(ctx, op, params):
+        return
+    handler = _CALLBACK_DISPATCHERS.get(op)
+    if handler is None:
         await tg_answer_callback(ctx["cb_id"], "OK")
+        return
+    await handler(ctx, params)
 
 
 async def process_crawler_callback(cb: Dict[str, Any]) -> None:

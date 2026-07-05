@@ -165,3 +165,98 @@ async def test_run_plan_once_maps_unexpected_errors_to_500(monkeypatch: pytest.M
     assert exc_info.value.status_code == 500
     assert exc_info.value.detail["error"] == "plan_run_once_failed"
     assert exc_info.value.detail["message"] == "unexpected boom"
+
+
+@pytest.mark.asyncio
+async def test_run_plan_once_sends_formatted_crawl_notification_after_success(monkeypatch: pytest.MonkeyPatch) -> None:
+    import crawler.notify as crawler_notify
+    import crawler.runtime as crawler_runtime
+
+    payload = {
+        "run_id": "run-notify-1",
+        "plan_id": "plan-notify-1",
+        "planned": 3,
+        "processed": 2,
+        "failed": 1,
+        "duration_s": 1.25,
+        "stop_reason": "queue_empty",
+    }
+    formatted_inputs: list[dict[str, Any]] = []
+    sent: list[str] = []
+
+    async def _fake_run_plan_once(app_state: Any, *, plan_id: str) -> dict[str, Any]:
+        return payload
+
+    async def _fake_plan_for_notification(app_state: Any, plan_id: str) -> dict[str, Any]:
+        assert plan_id == "plan-notify-1"
+        return {
+            "id": plan_id,
+            "name": "通知计划",
+            "sources": ["sehuatang", "t66y"],
+            "sections": {"sehuatang": ["亚洲无码"], "t66y": []},
+        }
+
+    def _fake_format(summary: dict[str, Any]) -> str:
+        formatted_inputs.append(summary)
+        return f"formatted:{summary['tail_hint']}"
+
+    async def _fake_send_tg(text: str) -> None:
+        sent.append(text)
+
+    monkeypatch.setattr(crawler_runtime, "run_plan_once", _fake_run_plan_once)
+    monkeypatch.setattr(run_handlers, "_get_plan_for_run_notification", _fake_plan_for_notification, raising=False)
+    monkeypatch.setattr(crawler_notify, "format_crawl_message", _fake_format)
+    monkeypatch.setattr(crawler_notify, "send_tg", _fake_send_tg)
+
+    request = _make_request()
+    resp = await run_handlers.run_plan_once(
+        run_service=_build_run_service(request=request, resp_ok=_resp_ok),
+        plan_id="plan-notify-1",
+    )
+
+    assert resp == _resp_ok(payload)
+    assert formatted_inputs == [
+        {
+            "sources": "sehuatang, t66y",
+            "duration": 1.25,
+            "new": 2,
+            "updated": 0,
+            "skipped": 0,
+            "failed": 1,
+            "section_rows": "- sehuatang：亚洲无码\n- t66y：默认",
+            "tail_hint": "plan=通知计划 / run_id=run-notify-1 / stop=queue_empty",
+        }
+    ]
+    assert sent == ["formatted:plan=通知计划 / run_id=run-notify-1 / stop=queue_empty"]
+
+
+@pytest.mark.asyncio
+async def test_run_plan_once_notification_failure_is_best_effort(monkeypatch: pytest.MonkeyPatch) -> None:
+    import crawler.notify as crawler_notify
+    import crawler.runtime as crawler_runtime
+
+    payload = {"run_id": "run-notify-fail", "plan_id": "plan-1", "planned": 1, "processed": 1, "failed": 0, "duration_s": 0.1}
+
+    async def _fake_run_plan_once(app_state: Any, *, plan_id: str) -> dict[str, Any]:
+        return payload
+
+    async def _fake_plan_for_notification(app_state: Any, plan_id: str) -> dict[str, Any]:
+        return {"id": plan_id, "name": "通知失败计划", "sources": ["sehuatang"], "sections": {}}
+
+    def _fake_format(summary: dict[str, Any]) -> str:
+        return "formatted"
+
+    async def _fake_send_tg(text: str) -> None:
+        raise RuntimeError("telegram down")
+
+    monkeypatch.setattr(crawler_runtime, "run_plan_once", _fake_run_plan_once)
+    monkeypatch.setattr(run_handlers, "_get_plan_for_run_notification", _fake_plan_for_notification, raising=False)
+    monkeypatch.setattr(crawler_notify, "format_crawl_message", _fake_format)
+    monkeypatch.setattr(crawler_notify, "send_tg", _fake_send_tg)
+
+    resp = await run_handlers.run_plan_once(
+        run_service=_build_run_service(request=_make_request(), resp_ok=_resp_ok),
+        plan_id="plan-1",
+    )
+
+    assert resp == _resp_ok(payload)
