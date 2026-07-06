@@ -446,6 +446,7 @@ onBeforeUnmount(() => {
       :detail="wall.detail"
       @close="onClose"
       @deliver="onDeliverFromModal"
+      @refresh="onRefreshExternalMeta"
     />
   </div>
 </template>

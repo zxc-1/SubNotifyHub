@@ -73,6 +73,13 @@ describe('PosterMetaList external metadata (Task 8)', () => {
     expect(wrapper.find('button[data-test="external-meta-refresh"]').exists()).toBe(false)
   })
 
+  it('does not render the external metadata row before the backend returns externalMeta', () => {
+    const wrapper = mount(PosterMetaList, {
+      props: { detail: { ...sampleDetail, externalMeta: undefined } },
+    })
+    expect(wrapper.find('[data-test="external-meta"]').exists()).toBe(false)
+  })
+
   it('emits refresh with detail id when 补全 clicked', async () => {
     const wrapper = mount(PosterMetaList, {
       props: { detail: { ...sampleDetail, externalMeta: { status: 'missing' } } },
