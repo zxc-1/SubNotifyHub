@@ -100,4 +100,101 @@ describe('PosterDetailModal', () => {
     expect(wrapper.emitted('refresh')).toBeTruthy()
     expect(wrapper.emitted('refresh')?.[0]).toEqual(['1'])
   })
+
+  // ---- P1-A 样片预览 ----
+
+  it('renders a sample video when externalMeta.sampleVideoUrl is present', () => {
+    const wrapper = mountModal({
+      ...sampleDetail,
+      externalMeta: { status: 'fresh', sampleVideoUrl: 'https://cdn.example.test/sample.mp4' },
+    })
+    const video = wrapper.get('video')
+    expect(video.attributes('src')).toBe('https://cdn.example.test/sample.mp4')
+    expect(video.attributes('poster')).toBe(sampleDetail.cover)
+  })
+
+  it('does not render a sample video without sampleVideoUrl', () => {
+    const wrapper = mountModal({ ...sampleDetail, externalMeta: { status: 'missing' } })
+    expect(wrapper.find('video').exists()).toBe(false)
+  })
+
+  it('keeps the original link when a sample video is present', () => {
+    const wrapper = mountModal({
+      ...sampleDetail,
+      externalMeta: { status: 'fresh', sampleVideoUrl: 'https://cdn.example.test/sample.mp4' },
+    })
+    expect(wrapper.find('a[href="https://example.test/t/1"]').exists()).toBe(true)
+  })
+
+  it('keeps the deliver button when a sample video is present', () => {
+    const wrapper = mountModal({
+      ...sampleDetail,
+      externalMeta: { status: 'fresh', sampleVideoUrl: 'https://cdn.example.test/sample.mp4' },
+    })
+    expect(wrapper.find('button[data-test="poster-deliver"]').exists()).toBe(true)
+  })
+
+  it('does not render a clickable original link for a javascript: url', () => {
+    const wrapper = mountModal({ ...sampleDetail, link: 'javascript:alert(1)' })
+    expect(wrapper.findAll('a').every((a) => a.attributes('href') !== 'javascript:alert(1)')).toBe(
+      true,
+    )
+  })
+
+  it('does not render a clickable original link for a data: url', () => {
+    const wrapper = mountModal({ ...sampleDetail, link: 'data:text/html,<x>' })
+    expect(wrapper.findAll('a').some((a) => String(a.attributes('href')).startsWith('data:'))).toBe(
+      false,
+    )
+  })
+
+  it('enables the deliver button for new/failed status', () => {
+    for (const status of ['new', 'failed'] as const) {
+      const wrapper = mountModal({ ...sampleDetail, status })
+      expect(
+        wrapper.get('button[data-test="poster-deliver"]').attributes('disabled'),
+      ).toBeUndefined()
+    }
+  })
+
+  it('disables the deliver button for queued/delivered status', () => {
+    for (const status of ['queued', 'delivered'] as const) {
+      const wrapper = mountModal({ ...sampleDetail, status })
+      expect(
+        wrapper.get('button[data-test="poster-deliver"]').attributes('disabled'),
+      ).toBeDefined()
+    }
+  })
+
+  // ---- P1-B 搜索 provider 透传 ----
+
+  it('forwards searchProviders down to the search links', () => {
+    const wrapper = mount(PosterDetailModal, {
+      props: {
+        open: true,
+        loading: false,
+        detail: sampleDetail,
+        searchProviders: [{ name: 'CustomSite', url: 'https://custom.test/find/%s' }],
+      },
+      global: { stubs: { teleport: true } },
+    })
+    const link = wrapper.get('a.poster-search-chip')
+    expect(link.text()).toContain('CustomSite')
+    expect(link.attributes('href')).toBe(
+      'https://custom.test/find/' + encodeURIComponent('SSIS-001'),
+    )
+  })
+
+  it('renders no search links when searchProviders is an explicit empty array', () => {
+    const wrapper = mount(PosterDetailModal, {
+      props: {
+        open: true,
+        loading: false,
+        detail: sampleDetail,
+        searchProviders: [],
+      },
+      global: { stubs: { teleport: true } },
+    })
+    expect(wrapper.find('a.poster-search-chip').exists()).toBe(false)
+  })
 })

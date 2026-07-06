@@ -164,7 +164,9 @@ async function onRefreshExternalMeta(id: Poster['id']): Promise<void> {
 }
 
 onMounted(() => {
+  // 海报与设置并行加载：搜索 provider 不依赖用户先打开设置弹窗。
   void store.loadPosters()
+  void store.loadSettings()
   document.addEventListener('click', onDocClick)
 })
 onBeforeUnmount(() => {
@@ -444,6 +446,7 @@ onBeforeUnmount(() => {
       :open="wall.detailOpen"
       :loading="wall.detailLoading"
       :detail="wall.detail"
+      :search-providers="store.searchProviders"
       @close="onClose"
       @deliver="onDeliverFromModal"
       @refresh="onRefreshExternalMeta"

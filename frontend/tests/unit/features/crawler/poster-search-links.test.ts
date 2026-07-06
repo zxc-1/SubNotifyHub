@@ -40,4 +40,50 @@ describe('PosterSearchLinks', () => {
     expect(links.every((a) => a.attributes('target') === '_blank')).toBe(true)
     expect(links.every((a) => String(a.attributes('rel')).includes('noopener'))).toBe(true)
   })
+
+  it('uses provided providers instead of defaults', () => {
+    const wrapper = mount(PosterSearchLinks, {
+      props: {
+        number: 'SSIS-001',
+        title: '',
+        providers: [{ name: 'Custom', url: 'https://custom.test/find/%s' }],
+      },
+    })
+    const links = wrapper.findAll('a')
+    expect(links).toHaveLength(1)
+    expect(links[0].text()).toContain('Custom')
+    expect(links[0].attributes('href')).toBe(
+      'https://custom.test/find/' + encodeURIComponent('SSIS-001'),
+    )
+  })
+
+  it('falls back to default providers when providers prop is missing', () => {
+    const wrapper = mount(PosterSearchLinks, {
+      props: { number: 'SSIS-001', title: '' },
+    })
+    expect(wrapper.findAll('a').length).toBeGreaterThan(1)
+  })
+
+  it('renders nothing when providers prop is an empty array', () => {
+    const wrapper = mount(PosterSearchLinks, {
+      props: { number: 'SSIS-001', title: '', providers: [] },
+    })
+    expect(wrapper.findAll('a')).toHaveLength(0)
+  })
+
+  it('drops a provider whose built url is unsafe', () => {
+    const wrapper = mount(PosterSearchLinks, {
+      props: {
+        number: 'SSIS-001',
+        title: '',
+        providers: [
+          { name: 'Bad', url: 'javascript:alert(%s)' },
+          { name: 'Good', url: 'https://good.test/%s' },
+        ],
+      },
+    })
+    const links = wrapper.findAll('a')
+    expect(links).toHaveLength(1)
+    expect(links[0].text()).toContain('Good')
+  })
 })
