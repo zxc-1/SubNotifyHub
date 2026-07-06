@@ -15,6 +15,7 @@ from crawler.utils.anti_bot import extract_magnets
 from crawler.utils.host_rate_limiter import HostRateLimiter, HostRatePolicy
 from crawler.utils.media import choose_cover_and_gallery
 from crawler.utils.time_parse import parse_date_only
+from services.crawler.numbering import extract_number
 from web_access.models import PageRequest
 from web_access.service import get_or_create_page_service
 
@@ -799,6 +800,7 @@ class X1080xPlugin:
             source=self.name,
             external_id=tid,
             title=title,
+            number=extract_number(title),
             publish_date=publish_date or None,
             detail_url=detail_url,
             magnet=magnet,

@@ -15,6 +15,7 @@ from crawler.utils.anti_bot import extract_magnets
 from crawler.utils.host_rate_limiter import HostRateLimiter, HostRatePolicy
 from crawler.utils.page_signals import has_t66y_positive_signal
 from crawler.utils.web_access_assets import fetch_asset_bytes, page_session_key
+from services.crawler.numbering import extract_number
 from web_access.models import PageRequest
 from web_access.service import get_or_create_page_service
 
@@ -661,6 +662,7 @@ class T66yPlugin:
             source=self.name,
             external_id=external_id,
             title=title,
+            number=extract_number(title),
             publish_date=str(m.get("publish_date") or "") or None,
             detail_url=detail_url,
             magnet=magnet,

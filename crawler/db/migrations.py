@@ -214,9 +214,43 @@ async def _migrate_detail_fetch_attempts(pool: SQLitePool) -> None:
     await pool.execute("CREATE INDEX IF NOT EXISTS crawler.idx_detail_fetch_attempts_run ON detail_fetch_attempts(run_id, source, created_at)")
 
 
+async def _ensure_external_metadata_cache(pool: SQLitePool) -> None:
+    await pool.execute(
+        """
+        CREATE TABLE IF NOT EXISTS crawler.external_metadata_cache (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          provider TEXT NOT NULL,
+          number TEXT NOT NULL,
+          provider_url TEXT,
+          title TEXT,
+          release_date TEXT,
+          studio TEXT,
+          actors_json TEXT NOT NULL DEFAULT '[]',
+          tags_json TEXT NOT NULL DEFAULT '[]',
+          cover_url TEXT,
+          preview_urls_json TEXT NOT NULL DEFAULT '[]',
+          summary TEXT,
+          rating REAL,
+          raw_json TEXT NOT NULL DEFAULT '{}',
+          status TEXT NOT NULL DEFAULT 'failed' CHECK (status IN ('success', 'failed', 'refreshing')),
+          error_message TEXT,
+          last_failed_at TEXT,
+          fetched_at TEXT,
+          expires_at TEXT,
+          created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+    await pool.execute("CREATE UNIQUE INDEX IF NOT EXISTS crawler.uq_external_metadata_provider_number ON external_metadata_cache(provider, number)")
+    await pool.execute("CREATE INDEX IF NOT EXISTS crawler.idx_external_metadata_expires_at ON external_metadata_cache(expires_at)")
+    await pool.execute("CREATE INDEX IF NOT EXISTS crawler.idx_external_metadata_status_last_failed_at ON external_metadata_cache(status, last_failed_at)")
+
+
 _MIGRATIONS: tuple[Migration, ...] = (
     Migration("20260509_01_crawler_plans_keywords", ensure_crawler_plan_keywords_column),
     Migration("20260509_02_detail_fetch_attempts", _migrate_detail_fetch_attempts),
+    Migration("20260706_01_external_metadata_cache", _ensure_external_metadata_cache),
 )
 
 

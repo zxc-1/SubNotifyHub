@@ -1,9 +1,16 @@
 from __future__ import annotations
 
+import asyncio
 import json
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
 
 from fastapi.testclient import TestClient
 
+from admin import routes_crawler_api as crawler_api
+from crawler.db.sqlite import create_sqlite_pool, run_ddl
+from services.crawler.query_service import build_crawler_query_service
 from tests.integration.test_admin_crawler_api import StubUsecase, _ok_data
 from tests.integration.test_admin_crawler_api import client as client_fixture
 from tests.integration.test_admin_crawler_api import stub_uc as stub_uc_fixture
@@ -197,3 +204,122 @@ def test_poster_detail_prefers_article_cover_url_over_preview_images(client: Tes
     assert resp.status_code == 200, resp.text
     poster = _ok_data(resp.json())
     assert poster["cover"] == "/admin/crawler/api/posters/100125/cover"
+
+
+def test_poster_detail_rank_runs_against_real_sqlite_pool(
+    client: TestClient,
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    async def scenario() -> Any:
+        pool = await create_sqlite_pool(str(tmp_path / "rank.sqlite3"))
+        await run_ddl(pool, Path("crawler/db/ddl_sqlite.sql"))
+        await pool.execute(
+            """
+            INSERT INTO public.article
+              (id, tid, source, title, publish_date, magnet, preview_images, detail_url, size, section, number)
+            VALUES
+              (1, 1001, 'sht', 'SSIS-001 720p', '2026-07-05',
+               'magnet:?xt=urn:btih:1111111111111111111111111111111111111111', '[]',
+               'https://example.test/t/1', 700, '高清', 'SSIS-001'),
+              (2, 1002, 'sht', 'SSIS-001 中文字幕 1080p', '2026-07-05',
+               'magnet:?xt=urn:btih:2222222222222222222222222222222222222222', '[]',
+               'https://example.test/t/2', 2048, '高清中文字幕', 'SSIS-001')
+            """,
+        )
+        await pool.execute(
+            "INSERT INTO public.article_flags (article_id, emby) VALUES ($1, $2)",
+            1,
+            1,
+        )
+
+        async def _get_pool(_request: Any) -> Any:
+            return pool
+
+        async def _delivery_tasks_table_exists(_pool: Any) -> bool:
+            return True
+
+        query_service = build_crawler_query_service(
+            request=None,
+            get_pool=_get_pool,
+            resp_err=lambda code, message, details=None: {"ok": False, "error": {"code": code, "message": message, "details": details or {}}},
+            resp_ok=lambda data=None, meta=None: {"ok": True, "data": data, "meta": meta or {}, "error": None},
+            delivery_tasks_table_exists=_delivery_tasks_table_exists,
+            utc_now=lambda: datetime.now(timezone.utc),
+            parse_item_id=lambda value: int(str(value)),
+        )
+
+        class RealUsecase:
+            def __init__(self, request: Any) -> None:
+                self.request = request
+
+            async def item_detail(self, *, item_id: int | str) -> dict[str, Any]:
+                return await query_service.item_detail(request=self.request, item_id=item_id)
+
+        monkeypatch.setattr(crawler_api, "_uc", lambda request: RealUsecase(request))
+        try:
+            resp = client.get("/admin/crawler/api/posters/1")
+            assert resp.status_code == 200, resp.text
+            data = _ok_data(resp.json())
+            assert data["emby"] is True
+            assert data["rank"]["candidates"]
+            assert data["rank"]["bestArticleId"] == "2"
+        finally:
+            await pool.close()
+
+    asyncio.run(scenario())
+
+
+def test_list_posters_query_matches_normalized_number_against_real_sqlite(
+    client: TestClient,
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    async def scenario() -> Any:
+        pool = await create_sqlite_pool(str(tmp_path / "list-number-query.sqlite3"))
+        await run_ddl(pool, Path("crawler/db/ddl_sqlite.sql"))
+        await pool.execute(
+            """
+            INSERT INTO public.article
+              (id, tid, source, title, publish_date, magnet, preview_images, detail_url, size, section, number)
+            VALUES (
+              1, 1001, 'sht', '完全不含番号的标题', '2026-07-05',
+              'magnet:?xt=urn:btih:1111111111111111111111111111111111111111', '[]',
+              'https://example.test/t/1', 700, '高清', 'SSIS-001'
+            )
+            """,
+        )
+
+        async def _get_pool(_request: Any) -> Any:
+            return pool
+
+        async def _delivery_tasks_table_exists(_pool: Any) -> bool:
+            return True
+
+        query_service = build_crawler_query_service(
+            request=None,
+            get_pool=_get_pool,
+            resp_err=lambda code, message, details=None: {"ok": False, "error": {"code": code, "message": message, "details": details or {}}},
+            resp_ok=lambda data=None, meta=None: {"ok": True, "data": data, "meta": meta or {}, "error": None},
+            delivery_tasks_table_exists=_delivery_tasks_table_exists,
+            utc_now=lambda: datetime.now(timezone.utc),
+            parse_item_id=lambda value: int(str(value)),
+        )
+
+        class RealUsecase:
+            def __init__(self, request: Any) -> None:
+                self.request = request
+
+            async def items(self, **kwargs: Any) -> dict[str, Any]:
+                return await query_service.items(request=self.request, **kwargs)
+
+        monkeypatch.setattr(crawler_api, "_uc", lambda request: RealUsecase(request))
+        try:
+            resp = client.get("/admin/crawler/api/posters?q=ssis001")
+            assert resp.status_code == 200, resp.text
+            data = _ok_data(resp.json())
+            assert [poster["number"] for poster in data] == ["SSIS-001"]
+        finally:
+            await pool.close()
+
+    asyncio.run(scenario())

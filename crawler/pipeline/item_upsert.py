@@ -9,6 +9,7 @@ from core.logging import get_biz_logger
 from crawler.db.sqlite import SQLitePool
 from crawler.models.types import Item
 from crawler.pipeline.article_identity import build_article_identity
+from services.crawler.numbering import extract_number
 
 biz = get_biz_logger(__name__)
 
@@ -70,7 +71,9 @@ def _normalize_number(value: Any) -> str | None:
     if value is None:
         return None
     text = str(value).strip()
-    return text or None
+    if not text:
+        return None
+    return extract_number(text) or text
 
 
 def _build_article_meta_payload(item: Item, *, publish_time: Any) -> dict[str, Any]:
@@ -147,7 +150,9 @@ def _normalize_item_input(item: Item) -> dict[str, Any]:
         "source": source,
         "size": _normalize_size_mb(item),
         "sub_type": sub_type,
-        "number": _normalize_number(getattr(item, "number", None)),
+        "number": (
+            _normalize_number(getattr(item, "number", None)) or _normalize_number(getattr(item, "code", None)) or _normalize_number(extract_number(title))
+        ),
         "meta": meta,
     }
 

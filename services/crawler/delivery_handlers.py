@@ -120,24 +120,54 @@ async def _enqueue_delivery(
     cfg_global_deliver_notify: bool,
     resp_err: Any,
 ) -> tuple[dict[str, Any] | None, dict[str, Any]]:
-    from crawler.queue.enqueue import enqueue_delivery_for_article
+    from services.crawler.delivery_enqueue import enqueue_ranked_delivery
 
     biz.step("写入投递任务并入队（后台将异步执行）", item_id=str(row.get("id")), deliver_to=deliver_to)
     try:
-        inserted = await enqueue_delivery_for_article(
+        result = await enqueue_ranked_delivery(
             pool,
-            article_id=str(row["id"]),
-            deliver_to=deliver_to,
-            magnet=str(row.get("magnet") or ""),
-            save_path=save_path,
+            str(row["id"]),
+            deliver_to,
+            save_path,
             notify_enabled=(cfg_global_deliver_notify if notify_enabled is None else (bool(notify_enabled) and cfg_global_deliver_notify)),
         )
     except Exception as e:
         biz.fail(
+            "❌ 投递任务入队失败：详情见字段。建议：请检查数据库迁移是否完成、是否有写权限，并确认 crawler.crawler_delivery_tasks 存在。",
+            item_id=str(row.get("id")),
+            deliver_to=deliver_to,
+            save_path=save_path,
+            exc=e,
+        )
+        return (
+            resp_err(
+                "ENQUEUE_FAILED",
+                "deliver_enqueue_failed",
+                meta={"hint": _DELIVERY_TASKS_HINT},
+                details=type(e).__name__,
+            ),
+            {},
+        )
+    if result.error_code:
+        if result.error_code == "NO_DELIVERABLE_CANDIDATE":
+            biz.fail(
+                "❌ 投递失败：该条目及同番号候选均没有可投递磁力链接。建议：请换一个同番号候选，或等待爬虫补齐磁力链接后重试。",
+                item_id=str(row.get("id")),
+                deliver_to=deliver_to,
+                save_path=save_path,
+            )
+            return (
+                resp_err(
+                    "NO_DELIVERABLE_CANDIDATE",
+                    "no_deliverable_candidate",
+                    meta={"group_key": result.group_key},
+                ),
+                {},
+            )
+        biz.fail(
             "❌ 投递任务入队失败。：详情见字段。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。"
             "可能原因：数据库 schema/权限异常，或投递任务表/索引缺失。"
             "建议：检查数据库迁移是否完成、是否有写权限，并确认 crawler.crawler_delivery_tasks 存在。",
-            exc=e,
             item_id=str(row.get("id")),
             deliver_to=deliver_to,
             save_path=save_path,
@@ -147,38 +177,12 @@ async def _enqueue_delivery(
                 "ENQUEUE_FAILED",
                 "deliver_enqueue_failed",
                 meta={"hint": _DELIVERY_TASKS_HINT},
-                details=str(e),
+                details=result.status,
             ),
             {},
         )
 
-    if inserted:
-        return None, {"queued": True, "requeued": False, "already": False}
-
-    existing = await pool.fetchone_optional(
-        """
-        SELECT id, status
-        FROM crawler.crawler_delivery_tasks
-        WHERE article_id=$1 AND deliver_to=$2 AND save_path=$3
-        ORDER BY COALESCE(updated_at, created_at) DESC, created_at DESC
-        LIMIT 1
-        """,
-        int(row["id"]),
-        deliver_to,
-        save_path,
-    )
-    status = str((existing or {}).get("status") or "").strip().lower()
-    task_id = str((existing or {}).get("id") or "")
-    if status == "failed" and task_id:
-        from crawler.queue.enqueue import retry_delivery_task
-
-        await retry_delivery_task(pool, task_id)
-        return None, {"queued": True, "requeued": True, "already": True, "task_id": task_id}
-    if status in {"pending", "running", "submitted"}:
-        return None, {"queued": True, "requeued": False, "already": True, "task_id": task_id, "status": status}
-    if status == "success":
-        return None, {"queued": False, "requeued": False, "already": True, "task_id": task_id, "status": status}
-    return None, {"queued": False, "requeued": False, "already": True, "task_id": task_id, "status": status or "duplicate"}
+    return None, result.to_response()
 
 
 @dataclass(slots=True)

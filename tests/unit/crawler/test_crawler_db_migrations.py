@@ -7,7 +7,7 @@ import pytest
 
 import crawler.db.migrations as migrations_mod
 from crawler.db.migrations import Migration, ensure_crawler_plan_keywords_column, run_crawler_migrations
-from crawler.db.sqlite import create_sqlite_pool
+from crawler.db.sqlite import create_sqlite_pool, run_ddl
 
 
 def _norm_sql(sql: str) -> str:
@@ -72,6 +72,7 @@ def test_crawler_migrations_repair_partial_trace_table_and_record_registry(tmp_p
         assert [row["id"] for row in applied] == [
             "20260509_01_crawler_plans_keywords",
             "20260509_02_detail_fetch_attempts",
+            "20260706_01_external_metadata_cache",
         ]
 
         await pool.close()
@@ -244,3 +245,59 @@ async def test_run_crawler_migrations_does_not_record_registry_when_apply_fails(
     insert_sqls = [sql for sql in pool.executed if sql.startswith("INSERT") and "crawler.schema_migrations" in sql]
 
     assert insert_sqls == []
+
+
+def test_sqlite_ddl_creates_external_metadata_cache_for_new_db(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        pool = await create_sqlite_pool(str(tmp_path / "new.db"))
+        await run_ddl(pool, Path("crawler/db/ddl_sqlite.sql"))
+
+        cols = {row["name"] for row in await pool.fetchall("PRAGMA crawler.table_info('external_metadata_cache')")}
+        assert {"provider", "number", "actors_json", "preview_urls_json", "status", "error_message", "expires_at"}.issubset(cols)
+
+        indexes = {row["name"] for row in await pool.fetchall("PRAGMA crawler.index_list('external_metadata_cache')")}
+        assert {
+            "uq_external_metadata_provider_number",
+            "idx_external_metadata_expires_at",
+            "idx_external_metadata_status_last_failed_at",
+        }.issubset(indexes)
+
+        await pool.close()
+
+    asyncio.run(scenario())
+
+
+def test_run_crawler_migrations_creates_external_metadata_cache_for_existing_db(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        pool = await create_sqlite_pool(str(tmp_path / "existing.db"))
+        await pool.execute(
+            """
+            CREATE TABLE crawler.crawler_plans (
+              id TEXT PRIMARY KEY,
+              name TEXT NOT NULL,
+              enabled INTEGER NOT NULL DEFAULT 1,
+              sources TEXT NOT NULL DEFAULT '[]',
+              sections TEXT NOT NULL DEFAULT '{}',
+              discover_mode TEXT NOT NULL DEFAULT 'stop_tid',
+              page_limit INTEGER NOT NULL DEFAULT 9,
+              cron_enabled INTEGER NOT NULL DEFAULT 0,
+              cron_expr TEXT NOT NULL DEFAULT '0 3 * * *',
+              last_run_at TEXT,
+              last_run_summary TEXT NOT NULL DEFAULT '{}',
+              created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+              updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+
+        await run_crawler_migrations(pool)
+
+        cols = {row["name"] for row in await pool.fetchall("PRAGMA crawler.table_info('external_metadata_cache')")}
+        assert {"provider", "number", "raw_json", "status", "last_failed_at", "updated_at"}.issubset(cols)
+
+        applied = {row["id"] for row in await pool.fetchall("SELECT id FROM crawler.schema_migrations")}
+        assert "20260706_01_external_metadata_cache" in applied
+
+        await pool.close()
+
+    asyncio.run(scenario())

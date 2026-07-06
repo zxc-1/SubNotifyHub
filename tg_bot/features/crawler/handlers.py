@@ -194,7 +194,7 @@ def _fmt_tasks_brief(tasks: List[Dict[str, Any]]) -> str:
 
 async def _enqueue_delivery(pool, *, item: Dict[str, Any], deliver_to: str) -> Tuple[bool, str]:
     from crawler.config import load_crawler_config
-    from crawler.queue.enqueue import enqueue_delivery_for_article
+    from services.crawler.delivery_enqueue import enqueue_ranked_delivery
 
     cfg = load_crawler_config()
     e115, ecd2 = _enabled_targets_from_cfg(cfg)
@@ -216,19 +216,24 @@ async def _enqueue_delivery(pool, *, item: Dict[str, Any], deliver_to: str) -> T
     if not str(save_path or "").strip():
         return False, f"未配置保存路径：{deliver_to} 的 save_path 为空（请在管理页设置默认路径）"
 
-    magnet = str(item.get("magnet") or "").strip()
-    if not magnet:
-        return False, "该条目没有磁力链接，无法投递"
-
     notify_enabled = parse_bool_flag(getattr(cfg, "deliver_notify_enabled", True), default=True)
-    await enqueue_delivery_for_article(
+    result = await enqueue_ranked_delivery(
         pool,
-        article_id=str(item.get("article_id") or item.get("item_id") or ""),
-        magnet=magnet,
+        str(item.get("article_id") or item.get("item_id") or ""),
         deliver_to=deliver_to,
         save_path=str(save_path),
         notify_enabled=notify_enabled,
     )
+    if result.error_code:
+        if result.error_code == "NO_DELIVERABLE_CANDIDATE":
+            return False, "该条目及同番号候选均没有可投递磁力链接"
+        return False, "投递任务入队失败：deliver_enqueue_failed"
+    if result.already and result.requeued:
+        return True, f"已重新排队投递任务：{deliver_to} · {save_path}"
+    if result.already and result.queued:
+        return True, f"投递任务已在队列中：{deliver_to} · {save_path}"
+    if result.already and not result.queued:
+        return True, f"投递任务已完成或已存在：{deliver_to} · {save_path}"
     return True, f"已创建投递任务：{deliver_to} · {save_path}"
 
 

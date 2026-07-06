@@ -4,6 +4,8 @@ import json
 from datetime import datetime
 from typing import Any, Callable
 
+from services.crawler.numbering import extract_number
+
 # Step 5 decision: item_query_handlers 继续复用为 owner module，收口列表查询与
 # shape helper；usecases 只保留 facade，不再重新拼接 function bag。
 
@@ -198,11 +200,17 @@ def _build_item_filters(query: dict[str, Any], *, has_tasks: bool) -> tuple[list
     where_clauses: list[str] = []
     params: list[Any] = []
     if query["q"]:
-        pattern = f"%{query['q']}%"
+        q_text = str(query["q"])
+        pattern = f"%{q_text}%"
         params.extend([pattern, pattern])
         title_idx = len(params) - 1
         tid_idx = len(params)
-        where_clauses.append(f"(a.title ILIKE ${title_idx} OR CAST(a.tid AS TEXT) LIKE ${tid_idx})")
+        number = extract_number(q_text)
+        number_clause = ""
+        if number:
+            params.append(number)
+            number_clause = f" OR COALESCE(a.number,'') = ${len(params)}"
+        where_clauses.append(f"(a.title ILIKE ${title_idx} OR COALESCE(a.number,'') ILIKE ${title_idx}{number_clause} OR CAST(a.tid AS TEXT) LIKE ${tid_idx})")
     if query["source"]:
         params.append(query["source"])
         where_clauses.append(f"a.source = ${len(params)}")
@@ -255,8 +263,10 @@ def _build_items_sql(*, has_tasks: bool, query: dict[str, Any]) -> tuple[str, li
         a.updated_at             AS updated_at,
         a.sub_type               AS sub_type,
         a.number                 AS number,
+        COALESCE(f.emby, 0)      AS emby,
         {tasks_cols}
     FROM public.article a
+    LEFT JOIN public.article_flags f ON f.article_id = a.id
     {tasks_join}
     """
     where_sql = ("WHERE " + " AND ".join(where_clauses)) if where_clauses else ""

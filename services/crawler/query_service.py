@@ -7,6 +7,8 @@ from typing import Any, Callable
 from core.logging import get_biz_logger
 from crawler.config import load_crawler_config
 from crawler.plugins.source_metadata import build_sources_meta_from_config
+from services.crawler.candidate_ranker import DeliveryRanking, rank_candidates_for_delivery
+from services.crawler.external_metadata import get_external_meta
 from services.crawler.handler_context import CrawlerHandlerContext
 from services.crawler.item_query_handlers import (
     ItemsQueryError,
@@ -42,6 +44,16 @@ def _resolve_request(*, request: Any | None, fallback: Any | None) -> Any:
     if request_obj is None:
         raise TypeError("request is required")
     return request_obj
+
+
+def _ranking_to_detail_dict(ranking: DeliveryRanking | None) -> dict[str, Any]:
+    if ranking is None:
+        return {"group_key": "", "best_article_id": "", "candidates": []}
+    return {
+        "group_key": ranking.group_key,
+        "best_article_id": str(ranking.best.article_id if ranking.best else ""),
+        "candidates": [candidate.to_meta() for candidate in ranking.candidates],
+    }
 
 
 @dataclass(slots=True)
@@ -138,9 +150,12 @@ class CrawlerQueryService:
                 a.source                 AS source,
                 a.created_at             AS created_at,
                 a.updated_at             AS updated_at,
+                a.number                 AS number,
+                COALESCE(f.emby, 0)      AS emby,
                 COALESCE(m.raw, '{}'::jsonb) AS raw
             FROM public.article a
             LEFT JOIN public.article_meta m ON m.article_id = a.id
+            LEFT JOIN public.article_flags f ON f.article_id = a.id
             WHERE a.id=$1::bigint
             """,
             item_id_int,
@@ -152,6 +167,25 @@ class CrawlerQueryService:
         cover_url, preview_urls = _pick_cover_url(out.get("cover_url"), out.get("preview_images"))
         out["cover_url"] = cover_url
         out["preview_urls"] = preview_urls
+        try:
+            out["rank"] = _ranking_to_detail_dict(await rank_candidates_for_delivery(pool, item_id_int, limit=12))
+        except Exception as e:
+            self.logger.warn(
+                "⚠️ crawler 文章详情候选评分失败：已降级为空 rank。",
+                item_id=str(item_id_int),
+                exc=e,
+            )
+            out["rank"] = _ranking_to_detail_dict(None)
+        number = str(out.get("number") or "").strip()
+        try:
+            out["external_meta"] = await get_external_meta(pool, number) if number else {"status": "missing", "provider": "javdb"}
+        except Exception as e:
+            self.logger.warn(
+                "⚠️ crawler 文章详情第三方资料读取失败：已降级为 missing。",
+                item_id=str(item_id_int),
+                exc=e,
+            )
+            out["external_meta"] = {"status": "missing", "provider": "javdb"}
 
         delivered = False
         failed = False
