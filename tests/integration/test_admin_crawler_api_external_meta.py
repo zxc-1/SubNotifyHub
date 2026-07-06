@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from datetime import datetime, timezone
 from typing import Any
 
@@ -317,5 +318,329 @@ def test_poster_external_meta_refresh_success_returns_fresh_external_meta(
         assert external_meta["actors"] == ["演员A"]
         assert external_meta["providerUrl"] == "https://javdb.example/v/ssis001"
         assert external_meta["sampleVideoUrl"] == "https://video.example/sample.mp4"
+    finally:
+        asyncio.run(pool.close())
+
+
+def test_poster_external_meta_unknown_provider_is_guarded_without_fetcher(
+    client: TestClient,
+    stub_uc: StubUsecase,
+    tmp_path: Any,
+) -> None:
+    async def setup_pool():
+        pool = await create_sqlite_pool(str(tmp_path / "external-meta-unknown-provider.db"))
+        await run_ddl(pool, "crawler/db/ddl_sqlite.sql")
+        return pool
+
+    pool = asyncio.run(setup_pool())
+    client.app.state.crawler_db_pool = pool
+    stub_uc._set(
+        "item_detail",
+        {
+            "ok": True,
+            "data": {
+                "id": "123",
+                "tid": "123",
+                "title": "SSIS-001",
+                "source": "sht",
+                "status": "undelivered",
+                "number": "SSIS-001",
+            },
+            "meta": {},
+            "error": None,
+        },
+    )
+
+    try:
+        resp = client.post("/admin/crawler/api/posters/123/external-meta/refresh?provider=bogus")
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["success"] is True
+        external_meta = body["data"]["externalMeta"]
+        assert external_meta["status"] == "failed"
+        assert external_meta["errorMessage"] == "UNSUPPORTED_EXTERNAL_META_PROVIDER"
+        row = asyncio.run(pool.fetchone_optional("SELECT * FROM crawler.external_metadata_cache WHERE provider=$1 AND number=$2", "bogus", "SSIS-001"))
+        assert row is None
+    finally:
+        asyncio.run(pool.close())
+
+
+def test_settings_get_and_update_external_metadata_contract(client: TestClient, stub_uc: StubUsecase) -> None:
+    stub_uc._set(
+        "config_get",
+        {
+            "ok": True,
+            "data": {},
+            "meta": {},
+            "error": None,
+        },
+    )
+    stub_uc._set(
+        "config_update",
+        {
+            "ok": True,
+            "data": {
+                "external_metadata": {
+                    "enabled": True,
+                    "default_provider": "javdb",
+                    "enabled_providers": ["javdb"],
+                    "ttl_seconds": 2592000,
+                    "failure_cooldown_seconds": 300,
+                    "rate_limit_window_seconds": 60,
+                    "rate_limit_max_requests": 100,
+                }
+            },
+            "meta": {},
+            "error": None,
+        },
+    )
+
+    resp = client.get("/admin/crawler/api/settings")
+    assert resp.status_code == 200, resp.text
+    data = _ok_data(resp.json())
+    assert data["externalMetadata"] == {
+        "enabled": True,
+        "defaultProvider": "javdb",
+        "enabledProviders": ["javdb"],
+        "ttlSeconds": 604800,
+        "failureCooldownSeconds": 43200,
+        "rateLimitWindowSeconds": 300,
+        "rateLimitMaxRequests": 10,
+    }
+
+    resp = client.post(
+        "/admin/crawler/api/settings",
+        json={
+            "externalMetadata": {
+                "enabled": True,
+                "defaultProvider": "bogus",
+                "enabledProviders": ["bogus"],
+                "ttlSeconds": 99999999,
+                "failureCooldownSeconds": 1,
+                "rateLimitWindowSeconds": 1,
+                "rateLimitMaxRequests": 999,
+            }
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    data = _ok_data(resp.json())
+    assert data["externalMetadata"] == {
+        "enabled": True,
+        "defaultProvider": "javdb",
+        "enabledProviders": ["javdb"],
+        "ttlSeconds": 2592000,
+        "failureCooldownSeconds": 300,
+        "rateLimitWindowSeconds": 60,
+        "rateLimitMaxRequests": 100,
+    }
+    update_calls = [c for c in stub_uc.calls if c[0] == "config_update"]
+    assert update_calls, "config_update was not called"
+    _name, kwargs = update_calls[-1]
+    assert kwargs["patch"] == {
+        "external_metadata": {
+            "enabled": True,
+            "default_provider": "javdb",
+            "enabled_providers": ["javdb"],
+            "ttl_seconds": 2592000,
+            "failure_cooldown_seconds": 300,
+            "rate_limit_window_seconds": 60,
+            "rate_limit_max_requests": 100,
+        }
+    }
+    forbidden = {"deliver_defaults", "deliver_115", "deliver_cd2", "browser", "deliver"}
+    assert forbidden.isdisjoint(kwargs["patch"])
+
+
+def test_poster_external_meta_refresh_without_provider_uses_context_chain(
+    client: TestClient,
+    stub_uc: StubUsecase,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Any,
+) -> None:
+    async def setup_pool():
+        pool = await create_sqlite_pool(str(tmp_path / "external-meta-route-fallback.db"))
+        await run_ddl(pool, "crawler/db/ddl_sqlite.sql")
+        return pool
+
+    pool = asyncio.run(setup_pool())
+    client.app.state.crawler_db_pool = pool
+    stub_uc._set(
+        "item_detail",
+        {
+            "ok": True,
+            "data": {
+                "id": "123",
+                "tid": "123",
+                "title": "SSIS-001 中文字幕",
+                "source": "sht",
+                "section": "高清中文字幕",
+                "status": "undelivered",
+                "number": "SSIS-001",
+            },
+            "meta": {},
+            "error": None,
+        },
+    )
+    monkeypatch.setattr(
+        crawler_api,
+        "build_ui_config",
+        lambda: {
+            "external_metadata": {
+                "enabled": True,
+                "default_provider": "javdb",
+                "enabled_providers": ["javbus", "javdb"],
+                "ttl_seconds": 604800,
+                "failure_cooldown_seconds": 43200,
+                "rate_limit_window_seconds": 300,
+                "rate_limit_max_requests": 10,
+            }
+        },
+        raising=False,
+    )
+    calls: list[str] = []
+
+    async def javbus_fetcher(_number: str, provider: str = "javbus") -> Any:
+        calls.append(provider)
+        raise RuntimeError("javbus not found")
+
+    async def javdb_fetcher(number: str, provider: str = "javdb") -> Any:
+        calls.append(provider)
+        return {"number": number, "provider": provider, "title": "javdb fallback title"}
+
+    monkeypatch.setattr(
+        crawler_api,
+        "_external_meta_fetcher_for",
+        lambda provider: {"javbus": javbus_fetcher, "javdb": javdb_fetcher}[provider],
+        raising=False,
+    )
+    try:
+        resp = client.post("/admin/crawler/api/posters/123/external-meta/refresh")
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["success"] is True
+        assert calls == ["javbus", "javdb"]
+        assert body["data"]["externalMeta"]["provider"] == "javdb"
+        assert body["data"]["externalMeta"]["title"] == "javdb fallback title"
+    finally:
+        asyncio.run(pool.close())
+
+
+def test_poster_external_meta_disabled_provider_is_guarded_without_fetch_call(
+    client: TestClient,
+    stub_uc: StubUsecase,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Any,
+) -> None:
+    async def setup_pool():
+        pool = await create_sqlite_pool(str(tmp_path / "external-meta-disabled-provider.db"))
+        await run_ddl(pool, "crawler/db/ddl_sqlite.sql")
+        return pool
+
+    pool = asyncio.run(setup_pool())
+    client.app.state.crawler_db_pool = pool
+    stub_uc._set(
+        "item_detail",
+        {
+            "ok": True,
+            "data": {
+                "id": "123",
+                "tid": "123",
+                "title": "SSIS-001",
+                "source": "sht",
+                "status": "undelivered",
+                "number": "SSIS-001",
+            },
+            "meta": {},
+            "error": None,
+        },
+    )
+    monkeypatch.setattr(
+        crawler_api,
+        "build_ui_config",
+        lambda: {"external_metadata": {"enabled": True, "default_provider": "javdb", "enabled_providers": ["javdb"]}},
+        raising=False,
+    )
+    calls: list[str] = []
+
+    async def disabled_fetcher(_number: str, provider: str = "javbus") -> Any:
+        calls.append(provider)
+        raise AssertionError("disabled provider fetcher must not run")
+
+    monkeypatch.setattr(crawler_api, "_external_meta_fetcher_for", lambda _provider: disabled_fetcher, raising=False)
+    try:
+        resp = client.post("/admin/crawler/api/posters/123/external-meta/refresh?provider=javbus")
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["success"] is True
+        assert calls == []
+        assert body["data"]["externalMeta"]["status"] == "failed"
+        assert body["data"]["externalMeta"]["errorMessage"] == "DISABLED_EXTERNAL_META_PROVIDER"
+        row = asyncio.run(pool.fetchone_optional("SELECT * FROM crawler.external_metadata_cache WHERE provider=$1 AND number=$2", "javbus", "SSIS-001"))
+        assert row is None
+    finally:
+        asyncio.run(pool.close())
+
+
+def test_poster_external_meta_refresh_persists_and_returns_sample_video_url_from_provider(
+    client: TestClient,
+    stub_uc: StubUsecase,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Any,
+) -> None:
+    async def setup_pool():
+        pool = await create_sqlite_pool(str(tmp_path / "external-meta-sample-video.db"))
+        await run_ddl(pool, "crawler/db/ddl_sqlite.sql")
+        return pool
+
+    pool = asyncio.run(setup_pool())
+    client.app.state.crawler_db_pool = pool
+    stub_uc._set(
+        "item_detail",
+        {
+            "ok": True,
+            "data": {
+                "id": "123",
+                "tid": "123",
+                "title": "SSIS-001 中文字幕",
+                "source": "sht",
+                "section": "高清中文字幕",
+                "status": "undelivered",
+                "number": "SSIS-001",
+            },
+            "meta": {},
+            "error": None,
+        },
+    )
+    monkeypatch.setattr(
+        crawler_api,
+        "build_ui_config",
+        lambda: {"external_metadata": {"enabled": True, "default_provider": "javdb", "enabled_providers": ["javbus", "javdb"]}},
+        raising=False,
+    )
+
+    async def sample_fetcher(number: str, provider: str = "javbus") -> Any:
+        return {
+            "number": number,
+            "provider": provider,
+            "title": "javbus sample title",
+            "sampleVideoUrl": "https://video.example/sample.mp4",
+        }
+
+    monkeypatch.setattr(crawler_api, "_external_meta_fetcher_for", lambda _provider: sample_fetcher, raising=False)
+    try:
+        resp = client.post("/admin/crawler/api/posters/123/external-meta/refresh")
+        assert resp.status_code == 200, resp.text
+        external_meta = resp.json()["data"]["externalMeta"]
+        assert external_meta["provider"] == "javbus"
+        assert external_meta["sampleVideoUrl"] == "https://video.example/sample.mp4"
+        row = asyncio.run(
+            pool.fetchone_optional(
+                "SELECT raw_json FROM crawler.external_metadata_cache WHERE provider=$1 AND number=$2",
+                "javbus",
+                "SSIS-001",
+            )
+        )
+        raw_json = json.loads(row["raw_json"]) if isinstance(row["raw_json"], str) else row["raw_json"]
+        assert raw_json["sample_video_url"] == "https://video.example/sample.mp4"
     finally:
         asyncio.run(pool.close())
