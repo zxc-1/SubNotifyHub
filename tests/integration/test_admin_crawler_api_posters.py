@@ -323,3 +323,85 @@ def test_list_posters_query_matches_normalized_number_against_real_sqlite(
             await pool.close()
 
     asyncio.run(scenario())
+
+
+def test_poster_detail_reads_successful_provider_from_external_meta_chain(
+    client: TestClient,
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    async def scenario() -> None:
+        from services.crawler import query_service as query_service_module
+        from services.crawler.external_metadata import ExternalMetadata, _write_success
+
+        monkeypatch.setattr(
+            query_service_module,
+            "build_ui_config",
+            lambda: {
+                "external_metadata": {
+                    "enabled": True,
+                    "default_provider": "javdb",
+                    "enabled_providers": ["javbus", "javdb"],
+                    "ttl_seconds": 604800,
+                    "failure_cooldown_seconds": 43200,
+                    "rate_limit_window_seconds": 300,
+                    "rate_limit_max_requests": 10,
+                }
+            },
+            raising=False,
+        )
+
+        pool = await create_sqlite_pool(str(tmp_path / "detail-external-chain.sqlite3"))
+        await run_ddl(pool, Path("crawler/db/ddl_sqlite.sql"))
+        await pool.execute(
+            """
+            INSERT INTO public.article
+              (id, tid, source, title, publish_date, magnet, preview_images, detail_url, size, section, number)
+            VALUES (
+              1, 1001, 'sht', 'SSIS-001 720p', '2026-07-05',
+              'magnet:?xt=urn:btih:1111111111111111111111111111111111111111', '[]',
+              'https://example.test/t/1', 700, '高清', 'SSIS-001'
+            )
+            """,
+        )
+        await _write_success(
+            pool,
+            ExternalMetadata(number="SSIS-001", provider="javbus", title="javbus 成功资料"),
+            fetched_at=datetime(2026, 7, 6, tzinfo=timezone.utc),
+            expires_at=datetime(2026, 7, 7, tzinfo=timezone.utc),
+        )
+
+        async def _get_pool(_request: Any) -> Any:
+            return pool
+
+        async def _delivery_tasks_table_exists(_pool: Any) -> bool:
+            return False
+
+        query_service = build_crawler_query_service(
+            request=None,
+            get_pool=_get_pool,
+            resp_err=lambda code, message, details=None: {"ok": False, "error": {"code": code, "message": message, "details": details or {}}},
+            resp_ok=lambda data=None, meta=None: {"ok": True, "data": data, "meta": meta or {}, "error": None},
+            delivery_tasks_table_exists=_delivery_tasks_table_exists,
+            utc_now=lambda: datetime(2026, 7, 6, 1, tzinfo=timezone.utc),
+            parse_item_id=lambda value: int(str(value)),
+        )
+
+        class RealUsecase:
+            def __init__(self, request: Any) -> None:
+                self.request = request
+
+            async def item_detail(self, *, item_id: int | str) -> dict[str, Any]:
+                return await query_service.item_detail(request=self.request, item_id=item_id)
+
+        monkeypatch.setattr(crawler_api, "_uc", lambda request: RealUsecase(request))
+        try:
+            resp = client.get("/admin/crawler/api/posters/1")
+            assert resp.status_code == 200, resp.text
+            data = _ok_data(resp.json())
+            assert data["externalMeta"]["provider"] == "javbus"
+            assert data["externalMeta"]["title"] == "javbus 成功资料"
+        finally:
+            await pool.close()
+
+    asyncio.run(scenario())
