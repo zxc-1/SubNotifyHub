@@ -3,6 +3,7 @@
 // 结构：.poster-card > skeleton-cover + img + poster-badge + poster-quick + poster-info-overlay
 
 import { computed } from 'vue'
+import PosterImage from './PosterImage.vue'
 import type { Poster } from '../api'
 import { canDeliver, deliverLabel, formatTime } from '../utils'
 
@@ -35,13 +36,6 @@ function onKey(e: KeyboardEvent): void {
     if (canQuickDeliver.value) emit('deliver', props.poster.id)
   }
 }
-
-function onImgLoad(e: Event): void {
-  const img = e.target as HTMLImageElement
-  img.classList.add('loaded')
-  const sk = img.previousElementSibling as HTMLElement | null
-  if (sk) sk.style.display = 'none'
-}
 </script>
 
 <template>
@@ -54,14 +48,7 @@ function onImgLoad(e: Event): void {
     @click="emit('open', poster.id)"
     @keydown="onKey"
   >
-    <div class="skeleton-cover"></div>
-    <img
-      :src="poster.cover"
-      :alt="poster.title"
-      loading="lazy"
-      decoding="async"
-      @load="onImgLoad"
-    />
+    <PosterImage class="poster-card-cover" :src="poster.cover" :alt="poster.title" />
     <span
       v-if="poster.status && STATUS_LABEL[String(poster.status)]"
       class="poster-badge"
@@ -93,6 +80,14 @@ function onImgLoad(e: Event): void {
     <div class="poster-info-overlay">
       <div class="poster-title">{{ poster.title }}</div>
       <div class="poster-meta">
+        <template v-if="poster.number">
+          <span class="poster-number">{{ poster.number }}</span>
+          <span class="dot"></span>
+        </template>
+        <template v-if="poster.emby">
+          <span class="emby-mini">Emby</span>
+          <span class="dot"></span>
+        </template>
         <span>{{ poster.source }}</span>
         <template v-if="poster.section">
           <span class="dot"></span>
@@ -149,20 +144,29 @@ function onImgLoad(e: Event): void {
     background-position: -200% 0;
   }
 }
-.poster-card img {
+.poster-card-cover {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.poster-card-cover :deep(img) {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  opacity: 0;
-  transition:
-    opacity var(--motion) var(--easing),
-    transform var(--motion) var(--easing);
+  transition: transform var(--motion) var(--easing);
 }
-.poster-card img.loaded {
-  opacity: 1;
-}
-.poster-card:hover img.loaded {
+.poster-card:hover .poster-card-cover :deep(img) {
   transform: scale(1.06);
+}
+.poster-number {
+  font-family: 'SF Mono', ui-monospace, monospace;
+  font-weight: 700;
+  color: #fff;
+}
+.emby-mini {
+  color: #86efac;
+  font-weight: 700;
 }
 /* 信息 overlay 浮在图上 */
 .poster-info-overlay {

@@ -41,6 +41,61 @@ function unwrap<T>(raw: unknown): T {
 
 export type PosterStatus = 'new' | 'delivered' | 'queued' | 'failed' | string
 
+/** 第三方资料补全状态（派生值，前端只见派生值） */
+export type ExternalMetaStatus = 'fresh' | 'stale' | 'missing' | 'failed' | 'refreshing' | string
+
+/** 同番号候选评分项（BFF 内部键保持 snake_case） */
+export interface RankedPosterCandidate {
+  article_id?: string
+  item_id?: string
+  score: number
+  title: string
+  number?: string
+  source?: string
+  size?: number | null
+  emby?: boolean
+  status?: string
+  reasons?: string[]
+  [key: string]: unknown
+}
+
+/** 详情候选评分聚合 */
+export interface PosterRankInfo {
+  groupKey: string
+  bestArticleId: string
+  candidates: RankedPosterCandidate[]
+  [key: string]: unknown
+}
+
+/** 第三方影片资料（补全本地缺失字段，camelCase 合同） */
+export interface ExternalMeta {
+  status: ExternalMetaStatus
+  provider?: string
+  title?: string
+  releaseDate?: string
+  studio?: string
+  actors?: string[]
+  tags?: string[]
+  coverUrl?: string
+  previewUrls?: string[]
+  providerUrl?: string
+  summary?: string
+  rating?: number | null
+  fetchedAt?: string
+  expiresAt?: string
+  errorMessage?: string
+  lastRefreshError?: string
+  sampleVideoUrl?: string
+  [key: string]: unknown
+}
+
+/** 刷新第三方资料的返回：至少带最新 externalMeta（后端 envelope 已 unwrap） */
+export interface ExternalMetaRefreshResult {
+  externalMeta?: ExternalMeta
+  status?: ExternalMetaStatus
+  [key: string]: unknown
+}
+
 export interface Poster {
   id: number | string
   tid?: number | string
@@ -53,6 +108,10 @@ export interface Poster {
   ts: number
   desc?: string
   tags?: string[]
+  number?: string
+  emby?: boolean
+  rank?: PosterRankInfo
+  externalMetaStatus?: ExternalMetaStatus
   [key: string]: unknown
 }
 
@@ -60,6 +119,8 @@ export interface PosterDetail extends Poster {
   desc?: string
   tags?: string[]
   link?: string
+  previewUrls?: string[]
+  externalMeta?: ExternalMeta
 }
 
 export interface DeliverResult {
@@ -191,6 +252,11 @@ export function useCrawlerApi() {
       },
       detail(id: number | string) {
         return G<PosterDetail>(`/posters/${encodeURIComponent(String(id))}`)
+      },
+      refreshExternalMeta(id: number | string) {
+        return P<ExternalMetaRefreshResult>(
+          `/posters/${encodeURIComponent(String(id))}/external-meta/refresh`,
+        )
       },
       coverUrl(id: number | string): string {
         return `${PREFIX}/posters/${encodeURIComponent(String(id))}/cover`

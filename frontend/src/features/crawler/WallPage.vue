@@ -12,10 +12,10 @@ import { useDebouncedSync } from '@/composables/useDebouncedSync'
 
 import Icon from '@/components/Icon.vue'
 import CrawlerSettingsModal from './components/CrawlerSettingsModal.vue'
-import Modal from '@/components/Modal.vue'
+import PosterDetailModal from './components/PosterDetailModal.vue'
 import PosterGrid from './components/PosterGrid.vue'
 import { useCrawlerStore } from './store'
-import { canDeliver, deliverLabel, formatTime, paginate } from './utils'
+import { paginate } from './utils'
 import type { Poster } from './api'
 
 const store = useCrawlerStore()
@@ -37,8 +37,18 @@ const SORT_OPTIONS = [
   { value: 'newest', label: '最新' },
   { value: 'oldest', label: '最旧' },
 ]
+const EMBY_OPTIONS = [
+  { value: 'all', label: '全部' },
+  { value: 'in', label: '已入库' },
+  { value: 'out', label: '未入库' },
+]
+const NUMBER_OPTIONS = [
+  { value: 'all', label: '全部' },
+  { value: 'has', label: '有番号' },
+  { value: 'missing', label: '无番号' },
+]
 
-const openChip = ref<'source' | 'time' | 'sort' | null>(null)
+const openChip = ref<'source' | 'time' | 'sort' | 'emby' | 'number' | null>(null)
 
 const sourceLabel = computed(
   () => SOURCE_OPTIONS.find((o) => o.value === wall.value.filters.source)?.label ?? '全部',
@@ -49,8 +59,14 @@ const timeLabel = computed(
 const sortLabel = computed(
   () => SORT_OPTIONS.find((o) => o.value === String(wall.value.filters.sort))?.label ?? '最新',
 )
+const embyLabel = computed(
+  () => EMBY_OPTIONS.find((o) => o.value === String(wall.value.filters.emby))?.label ?? '全部',
+)
+const numberLabel = computed(
+  () => NUMBER_OPTIONS.find((o) => o.value === String(wall.value.filters.number))?.label ?? '全部',
+)
 
-function toggleChip(key: 'source' | 'time' | 'sort'): void {
+function toggleChip(key: 'source' | 'time' | 'sort' | 'emby' | 'number'): void {
   openChip.value = openChip.value === key ? null : key
 }
 function pickSource(v: string): void {
@@ -63,6 +79,14 @@ function pickTime(v: string): void {
 }
 function pickSort(v: string): void {
   store.setWallFilter('sort', v as 'newest' | 'oldest')
+  openChip.value = null
+}
+function pickEmby(v: string): void {
+  store.setWallFilter('emby', v as 'all' | 'in' | 'out')
+  openChip.value = null
+}
+function pickNumber(v: string): void {
+  store.setWallFilter('number', v as 'all' | 'has' | 'missing')
   openChip.value = null
 }
 
@@ -134,6 +158,11 @@ async function onDeliverFromModal(): Promise<void> {
   store.closePosterDetail()
 }
 
+async function onRefreshExternalMeta(id: Poster['id']): Promise<void> {
+  const r = await store.refreshPosterExternalMeta(id)
+  if (!r.ok) toast.error(`补全第三方资料失败：${r.detail ?? '未知错误'}`)
+}
+
 onMounted(() => {
   void store.loadPosters()
   document.addEventListener('click', onDocClick)
@@ -193,8 +222,8 @@ onBeforeUnmount(() => {
               v-model="queryModel"
               id="searchInput"
               type="text"
-              aria-label="搜索海报（标题或 TID）"
-              placeholder="搜索标题 / TID..."
+              aria-label="搜索海报（标题 / 番号 / TID）"
+              placeholder="搜索标题 / 番号 / TID..."
               autocomplete="off"
               spellcheck="false"
               @change="flushQuery"
@@ -286,6 +315,63 @@ onBeforeUnmount(() => {
               </button>
             </div>
           </div>
+
+          <div
+            class="filter-chip"
+            data-filter="emby"
+            tabindex="0"
+            role="button"
+            :class="{ open: openChip === 'emby', 'has-value': String(wall.filters.emby) !== 'all' }"
+            @click="toggleChip('emby')"
+            @keydown.enter.prevent="toggleChip('emby')"
+            @keydown.space.prevent="toggleChip('emby')"
+          >
+            <span data-label>Emby：{{ embyLabel }}</span>
+            <Icon name="caret" class="caret" />
+            <div class="popover" data-popover>
+              <button
+                v-for="opt in EMBY_OPTIONS"
+                :key="opt.value"
+                class="popover-item"
+                :class="{ active: String(wall.filters.emby) === opt.value }"
+                :data-value="opt.value"
+                type="button"
+                @click.stop="pickEmby(opt.value)"
+              >
+                {{ opt.label }}
+              </button>
+            </div>
+          </div>
+
+          <div
+            class="filter-chip"
+            data-filter="number"
+            tabindex="0"
+            role="button"
+            :class="{
+              open: openChip === 'number',
+              'has-value': String(wall.filters.number) !== 'all',
+            }"
+            @click="toggleChip('number')"
+            @keydown.enter.prevent="toggleChip('number')"
+            @keydown.space.prevent="toggleChip('number')"
+          >
+            <span data-label>番号：{{ numberLabel }}</span>
+            <Icon name="caret" class="caret" />
+            <div class="popover" data-popover>
+              <button
+                v-for="opt in NUMBER_OPTIONS"
+                :key="opt.value"
+                class="popover-item"
+                :class="{ active: String(wall.filters.number) === opt.value }"
+                :data-value="opt.value"
+                type="button"
+                @click.stop="pickNumber(opt.value)"
+              >
+                {{ opt.label }}
+              </button>
+            </div>
+          </div>
         </div>
 
         <PosterGrid v-if="filteredPosters.length > 0" @open="onOpen" @deliver="onDeliver" />
@@ -354,91 +440,13 @@ onBeforeUnmount(() => {
 
     <CrawlerSettingsModal :open="settingsOpen" @close="closeSettings" />
 
-    <Modal
+    <PosterDetailModal
       :open="wall.detailOpen"
-      id="posterModal"
-      feature="crawler"
-      max-width="960px"
-      hide-header
-      flush
+      :loading="wall.detailLoading"
+      :detail="wall.detail"
       @close="onClose"
-    >
-      <button class="modal-close poster-modal-close" type="button" aria-label="关闭" @click="onClose">×</button>
-      <div class="poster-modal-body">
-        <div class="poster-modal-img">
-          <img v-if="wall.detail" id="modalImg" :src="wall.detail.cover" :alt="wall.detail.title" />
-        </div>
-        <div class="poster-modal-info">
-          <div class="poster-modal-meta">
-            <span class="chip chip-accent" id="modalSource">{{ wall.detail?.source }}</span>
-            <span v-if="wall.detail?.section" class="chip" id="modalSection">{{
-              wall.detail.section
-            }}</span>
-          </div>
-          <h2 class="poster-modal-title" id="modalTitle">{{ wall.detail?.title }}</h2>
-          <div class="poster-modal-desc" id="modalDesc">
-            <template v-if="wall.detail?.desc">{{ wall.detail.desc }}</template>
-            <template v-else-if="wall.detailLoading">加载详情中…</template>
-            <template v-else>暂无详情摘要</template>
-          </div>
-          <div class="poster-modal-tags" id="modalTags">
-            <span v-for="t in wall.detail?.tags || []" :key="t" class="chip">{{ t }}</span>
-          </div>
-          <div class="poster-modal-info-row">
-            <span class="meta-k">TID</span>
-            <span class="meta-v" id="modalTid">{{ wall.detail?.tid || '—' }}</span>
-          </div>
-          <div class="poster-modal-info-row">
-            <span class="meta-k">采集时间</span>
-            <span class="meta-v" id="modalTime">{{
-              wall.detail ? formatTime(wall.detail.ts) : '—'
-            }}</span>
-          </div>
-          <div class="poster-modal-actions">
-            <a
-              v-if="wall.detail?.link"
-              class="btn btn-secondary"
-              id="modalLink"
-              :href="wall.detail.link"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              <svg
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                viewBox="0 0 24 24"
-                aria-hidden="true"
-              >
-                <path d="M10 13a5 5 0 007.54.54l3-3a5 5 0 00-7.07-7.07l-1.72 1.71" />
-                <path d="M14 11a5 5 0 00-7.54-.54l-3 3a5 5 0 007.07 7.07l1.71-1.71" />
-              </svg>
-              原帖
-            </a>
-            <button
-              v-if="wall.detail && canDeliver(wall.detail)"
-              class="btn btn-primary"
-              id="modalDeliver"
-              type="button"
-              @click="onDeliverFromModal"
-            >
-              <svg
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                viewBox="0 0 24 24"
-                aria-hidden="true"
-              >
-                <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4" />
-                <path d="M7 10l5 5 5-5" />
-                <path d="M12 15V3" />
-              </svg>
-              {{ deliverLabel(wall.detail) }}
-            </button>
-          </div>
-        </div>
-      </div>
-    </Modal>
+      @deliver="onDeliverFromModal"
+    />
   </div>
 </template>
 

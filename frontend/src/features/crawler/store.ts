@@ -12,6 +12,7 @@ import {
   type CrawlerSettings,
   type DashRange,
   type DashboardData,
+  type ExternalMeta,
   type Poster,
   type PosterDetail,
   type SectionStockItem,
@@ -25,6 +26,8 @@ interface WallState {
     time: 'all' | '24h' | '7d'
     sort: 'newest' | 'oldest'
     query: string
+    emby: 'all' | 'in' | 'out'
+    number: 'all' | 'has' | 'missing'
   }
   page: number
   pageSize: number
@@ -85,7 +88,7 @@ export const useCrawlerStore = defineStore('crawler', () => {
 
   const wall = reactive<WallState>({
     posters: [],
-    filters: { source: '', time: 'all', sort: 'newest', query: '' },
+    filters: { source: '', time: 'all', sort: 'newest', query: '', emby: 'all', number: 'all' },
     page: 1,
     pageSize: 25,
     loading: false,
@@ -121,14 +124,21 @@ export const useCrawlerStore = defineStore('crawler', () => {
 
   const filteredPosters = computed<Poster[]>(() => {
     const q = wall.filters.query.trim().toLowerCase()
-    const { source, time, sort } = wall.filters
+    const { source, time, sort, emby, number } = wall.filters
     let list = wall.posters.slice()
     if (q) {
       list = list.filter(
-        (p) => (p.title ?? '').toLowerCase().includes(q) || String(p.tid ?? '').includes(q),
+        (p) =>
+          (p.title ?? '').toLowerCase().includes(q) ||
+          String(p.number ?? '').toLowerCase().includes(q) ||
+          String(p.tid ?? '').includes(q),
       )
     }
     if (source) list = list.filter((p) => p.source === source)
+    if (emby === 'in') list = list.filter((p) => p.emby === true)
+    else if (emby === 'out') list = list.filter((p) => p.emby !== true)
+    if (number === 'has') list = list.filter((p) => Boolean(p.number))
+    else if (number === 'missing') list = list.filter((p) => !p.number)
     const now = Date.now()
     if (time === '24h') list = list.filter((p) => now - p.ts < 86_400_000)
     else if (time === '7d') list = list.filter((p) => now - p.ts < 7 * 86_400_000)
@@ -201,6 +211,33 @@ export const useCrawlerStore = defineStore('crawler', () => {
       const p = wall.posters.find((x) => String(x.id) === String(id))
       if (p && res.queued) p.status = 'queued'
       return { ok: true, queued: !!res.queued, deliverTo: res.deliver_to }
+    } catch (err) {
+      return { ok: false, detail: describeError(err) }
+    }
+  }
+
+  // 刷新/补全第三方资料：写回详情 externalMeta 与列表项 externalMetaStatus。
+  // provider 失败属“刷新结果”（envelope success:true），旧资料仍保留，此处不抛错。
+  async function refreshPosterExternalMeta(
+    id: number | string,
+  ): Promise<{ ok: boolean; detail?: string }> {
+    if (wall.detail && String(wall.detail.id) === String(id)) {
+      wall.detail = {
+        ...wall.detail,
+        externalMeta: { ...wall.detail.externalMeta, status: 'refreshing' } as ExternalMeta,
+      }
+    }
+    try {
+      const res = await api.posters.refreshExternalMeta(id)
+      const meta = res?.externalMeta ?? null
+      if (meta && wall.detail && String(wall.detail.id) === String(id)) {
+        wall.detail = { ...wall.detail, externalMeta: meta }
+      }
+      const idx = wall.posters.findIndex((x) => String(x.id) === String(id))
+      if (idx >= 0 && meta?.status) {
+        wall.posters[idx] = { ...wall.posters[idx], externalMetaStatus: meta.status }
+      }
+      return { ok: true }
     } catch (err) {
       return { ok: false, detail: describeError(err) }
     }
@@ -489,6 +526,7 @@ export const useCrawlerStore = defineStore('crawler', () => {
     openPosterDetail,
     closePosterDetail,
     deliverPoster,
+    refreshPosterExternalMeta,
     // tasks
     loadTasks,
     loadMeta,
