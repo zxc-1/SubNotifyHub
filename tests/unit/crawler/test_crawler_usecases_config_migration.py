@@ -97,6 +97,24 @@ def test_default_ui_config_exposes_global_deliver_notify_without_cd2_alias(monke
     assert "notify_failed" not in cfg["deliver_cd2"]
 
 
+def test_runtime_snapshot_sanitizes_external_search_to_canonical_storage_key() -> None:
+    cfg = crawler_admin_runtime_snapshot.sanitize_ui_config_tree(
+        {
+            "searchProviders": [{"name": "Camel", "url": "https://camel.example/%s"}],
+            "external_search": {
+                "providers": [
+                    {"name": " JavDB ", "url": " https://javdb.com/search?q=%s&f=all "},
+                    {"name": "Bad", "url": "javascript:alert(1)"},
+                    {"name": "javdb", "url": "https://duplicate.example/%s"},
+                ]
+            },
+        }
+    )
+
+    assert "searchProviders" not in cfg
+    assert cfg["external_search"]["providers"] == [{"name": "JavDB", "url": "https://javdb.com/search?q=%s&f=all"}]
+
+
 def test_default_ui_config_fallback_keeps_crawler_config_defaults(monkeypatch) -> None:
     def _fail_load_config():
         raise RuntimeError("config unavailable")

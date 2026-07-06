@@ -7,8 +7,11 @@ from typing import Any, Callable
 from core.logging import get_biz_logger
 from crawler.config import load_crawler_config
 from crawler.plugins.source_metadata import build_sources_meta_from_config
+from services.crawler.admin_runtime_snapshot import build_ui_config
 from services.crawler.candidate_ranker import DeliveryRanking, rank_candidates_for_delivery
-from services.crawler.external_metadata import get_external_meta
+from services.crawler.external_metadata import get_external_meta_for_chain
+from services.crawler.external_metadata_config import external_metadata_config_from_storage
+from services.crawler.external_metadata_registry import ProviderChainContext, chain_for_context, registered_provider_names
 from services.crawler.handler_context import CrawlerHandlerContext
 from services.crawler.item_query_handlers import (
     ItemsQueryError,
@@ -54,6 +57,26 @@ def _ranking_to_detail_dict(ranking: DeliveryRanking | None) -> dict[str, Any]:
         "best_article_id": str(ranking.best.article_id if ranking.best else ""),
         "candidates": [candidate.to_meta() for candidate in ranking.candidates],
     }
+
+
+def _provider_chain_context_from_row(row: dict[str, Any]) -> ProviderChainContext:
+    raw_tags = row.get("tags")
+    tags = tuple(str(item) for item in raw_tags) if isinstance(raw_tags, list | tuple) else ()
+    return ProviderChainContext(
+        number=str(row.get("number") or ""),
+        title=str(row.get("title") or ""),
+        source=str(row.get("source") or ""),
+        section=str(row.get("section") or row.get("category") or ""),
+        tags=tags,
+    )
+
+
+def _provider_chain_for_row(row: dict[str, Any]) -> tuple[str, ...]:
+    try:
+        config = external_metadata_config_from_storage(build_ui_config(), known_providers=registered_provider_names())
+    except (OSError, TypeError, ValueError):
+        config = external_metadata_config_from_storage({}, known_providers=registered_provider_names())
+    return chain_for_context(_provider_chain_context_from_row(row), config)
 
 
 @dataclass(slots=True)
@@ -178,7 +201,9 @@ class CrawlerQueryService:
             out["rank"] = _ranking_to_detail_dict(None)
         number = str(out.get("number") or "").strip()
         try:
-            out["external_meta"] = await get_external_meta(pool, number) if number else {"status": "missing", "provider": "javdb"}
+            out["external_meta"] = (
+                await get_external_meta_for_chain(pool, number, _provider_chain_for_row(out)) if number else {"status": "missing", "provider": "javdb"}
+            )
         except Exception as e:
             self.logger.warn(
                 "⚠️ crawler 文章详情第三方资料读取失败：已降级为 missing。",

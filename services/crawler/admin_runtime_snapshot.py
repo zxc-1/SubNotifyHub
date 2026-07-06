@@ -8,6 +8,12 @@ from typing import Any, Callable
 from core.data_paths import resolve_file_with_data_fallback
 from core.env_utils import env_bool, env_float, env_int, env_str
 from core.logging import get_biz_logger
+from services.crawler.external_metadata_config import (
+    ExternalMetadataConfig,
+    external_metadata_config_from_storage,
+    external_metadata_config_to_storage,
+)
+from services.crawler.external_search_config import DEFAULT_SEARCH_PROVIDERS, normalize_search_providers
 
 biz = get_biz_logger(__name__)
 
@@ -99,6 +105,12 @@ def _sanitize_ui_config_tree(cfg: dict[str, Any]) -> dict[str, Any]:
         sanitized_browser.pop("backend", None)
         sanitized_browser["type"] = _normalize_browser_type(sanitized_browser.get("type"))
         data["browser"] = sanitized_browser
+    data["external_metadata"] = external_metadata_config_to_storage(external_metadata_config_from_storage(data))
+    data.pop("searchProviders", None)
+    external_search = data.get("external_search")
+    if isinstance(external_search, dict):
+        providers, _had_invalid = normalize_search_providers(external_search.get("providers", []))
+        data["external_search"] = {"providers": providers}
     return data
 
 
@@ -240,6 +252,10 @@ def _default_config_from_env() -> dict[str, Any]:
             "default_save_path": "",
             "save_path_115": d115_path,
             "save_path_cd2": cd2_path,
+        },
+        "external_metadata": external_metadata_config_to_storage(ExternalMetadataConfig()),
+        "external_search": {
+            "providers": [dict(item) for item in DEFAULT_SEARCH_PROVIDERS],
         },
         "storage": {
             "items_keep_days": env_int("CRAWLER_ITEMS_KEEP_DAYS", 30, min_value=0),

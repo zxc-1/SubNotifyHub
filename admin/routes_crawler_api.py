@@ -63,14 +63,33 @@ from core.bool_flags import parse_bool_flag
 from crawler.plans.store import _norm_keywords as _store_norm_keywords
 from crawler.plugins.source_metadata import build_sources_meta_from_config, clamp_page_limit_for_sources
 from crawler.runtime import ensure_pool
+from services.crawler.admin_runtime_snapshot import build_ui_config
 from services.crawler.admin_usecase_factory import build_crawler_admin_usecase
-from services.crawler.external_metadata import refresh_external_meta
-from services.crawler.external_metadata_providers import fetch_javdb_metadata
+from services.crawler.external_metadata import refresh_with_fallback
+from services.crawler.external_metadata_config import (
+    InMemoryExternalMetadataRateLimiter,
+    external_metadata_config_from_api,
+    external_metadata_config_from_storage,
+    external_metadata_config_to_api,
+    external_metadata_config_to_storage,
+)
+from services.crawler.external_metadata_registry import (
+    ExternalMetadataProviderError,
+    ProviderChainContext,
+    chain_for_context,
+    get_external_metadata_fetcher,
+    registered_provider_names,
+)
+from services.crawler.external_search_config import normalize_search_providers, search_providers_from_storage, search_providers_to_storage
 from services.crawler.run_view_service import build_task_run_view
 
 from .routes_base import get_admin_user
 
 router = APIRouter(prefix="/admin/crawler/api", tags=["crawler"])
+
+# P0 首版使用进程内 limiter，依赖单容器 + APP_ROLE=all +
+# uvicorn --workers 1 + 当前进程单实例；多 worker/多副本必须迁 DB/KV。
+_EXTERNAL_METADATA_RATE_LIMITER = InMemoryExternalMetadataRateLimiter()
 
 # NOTE: ruff(B008) - avoid calling Body() in argument defaults.
 _TASK_UPSERT_BODY = Body(default_factory=dict)
@@ -740,10 +759,14 @@ async def poster_detail(
 
 
 def _external_meta_fetcher_for(provider: str):
-    provider0 = str(provider or "javdb").strip().lower() or "javdb"
-    if provider0 == "javdb":
-        return fetch_javdb_metadata
-    return fetch_javdb_metadata
+    return get_external_metadata_fetcher(provider)
+
+
+def _external_metadata_config_from_runtime() -> Any:
+    try:
+        return external_metadata_config_from_storage(build_ui_config(), known_providers=registered_provider_names())
+    except Exception:
+        return external_metadata_config_from_storage({}, known_providers=registered_provider_names())
 
 
 async def _crawler_pool_for_request(request: Request) -> Any:
@@ -757,7 +780,7 @@ async def _crawler_pool_for_request(request: Request) -> Any:
 async def refresh_poster_external_meta(
     request: Request,
     item_id: int,
-    provider: str = Query("javdb"),
+    provider: str | None = Query(None),
     _user: str = Depends(get_admin_user),
 ) -> dict[str, Any]:
     resp = await _uc(request).item_detail(item_id=item_id)
@@ -770,12 +793,30 @@ async def refresh_poster_external_meta(
         return err_envelope("MISSING_NUMBER", "missing_number")
 
     pool = await _crawler_pool_for_request(request)
-    meta = await refresh_external_meta(
+    config = _external_metadata_config_from_runtime()
+    requested_provider = str(provider).strip().lower() if provider is not None and str(provider).strip() else None
+    ctx = ProviderChainContext(
+        number=number,
+        title=str(row.get("title") or ""),
+        source=str(row.get("source") or ""),
+        section=str(row.get("section") or ""),
+        tags=tuple(str(item) for item in row.get("tags") or []) if isinstance(row.get("tags"), list | tuple) else (),
+    )
+    providers = (requested_provider,) if requested_provider else chain_for_context(ctx, config)
+    provider_fetchers = {}
+    for provider_name in providers:
+        try:
+            provider_fetchers[provider_name] = _external_meta_fetcher_for(provider_name)
+        except ExternalMetadataProviderError:
+            continue
+    meta = await refresh_with_fallback(
         pool,
-        number,
-        _external_meta_fetcher_for(provider),
-        provider=str(provider or "javdb").strip() or "javdb",
+        ctx,
+        config,
+        requested_provider=requested_provider,
         force=True,
+        rate_limiter=_EXTERNAL_METADATA_RATE_LIMITER,
+        provider_fetchers=provider_fetchers,
     )
     return ok_envelope({"externalMeta": _external_meta_to_bff(meta, number=number)})
 
@@ -997,6 +1038,7 @@ def _settings_from_config(data: dict[str, Any]) -> dict[str, Any]:
         else:
             save_path = str(deliver_115.get("save_path") or "").strip()
 
+    external_metadata = external_metadata_config_from_storage(config, known_providers=registered_provider_names())
     return {
         "defaults": {
             "target": target,
@@ -1009,6 +1051,8 @@ def _settings_from_config(data: dict[str, Any]) -> dict[str, Any]:
         "deliver_115_enabled": parse_bool_flag(deliver_115.get("enabled", False), default=False),
         "deliver_cd2_enabled": parse_bool_flag(deliver_cd2.get("enabled", False), default=False),
         "cd2_url": str(deliver_cd2.get("url") or deliver_cd2.get("base_url") or "").strip(),
+        "externalMetadata": external_metadata_config_to_api(external_metadata),
+        "searchProviders": search_providers_from_storage(config),
     }
 
 
@@ -1044,28 +1088,36 @@ async def settings_update(
     body: dict[str, Any] = _SETTINGS_BODY,
     _user: str = Depends(get_admin_user),
 ) -> dict[str, Any]:
-    target = str(body.get("target") or "115").strip().lower()
-    save_path = str(body.get("save_path") or "").strip()
-    save_path_115 = str(body.get("save_path_115") or "").strip()
-    browser_type = str(body.get("browser_type") or "chromium").strip().lower() or "chromium"
-    notify_enabled = parse_bool_flag(body.get("notify_enabled", True), default=True)
+    patch: dict[str, Any] = {}
+    if "notify_enabled" in body:
+        patch["deliver"] = {"notify_enabled": parse_bool_flag(body.get("notify_enabled", True), default=True)}
+    if "browser_type" in body:
+        browser_type = str(body.get("browser_type") or "chromium").strip().lower() or "chromium"
+        patch["browser"] = {"type": browser_type}
+    if any(key in body for key in {"target", "save_path", "save_path_115"}):
+        target = str(body.get("target") or "115").strip().lower()
+        save_path = str(body.get("save_path") or "").strip()
+        save_path_115 = str(body.get("save_path_115") or "").strip()
+        if target == "115" and not save_path_115:
+            save_path_115 = save_path
 
-    if target == "115" and not save_path_115:
-        save_path_115 = save_path
-
-    # cd2 投递配置（连接参数 + 保存路径）已迁移到统一配置中心（.env + pydantic
-    # Settings），由配置页 cd2 面板统一管理。/settings 不再写入 deliver_cd2 块或
-    # deliver_defaults.save_path_cd2，避免两套来源打架、老弹窗改 cd2 静默失效。
-    patch = {
-        "deliver": {"notify_enabled": notify_enabled},
-        "browser": {"type": browser_type},
-        "deliver_defaults": {
+        # cd2 投递配置（连接参数 + 保存路径）已迁移到统一配置中心（.env + pydantic
+        # Settings），由配置页 cd2 面板统一管理。/settings 不再写入 deliver_cd2 块或
+        # deliver_defaults.save_path_cd2，避免两套来源打架、老弹窗改 cd2 静默失效。
+        patch["deliver_defaults"] = {
             "target": target,
             "default_save_path": save_path,
             "save_path_115": save_path_115,
-        },
-        "deliver_115": {"save_path": save_path_115},
-    }
+        }
+        patch["deliver_115"] = {"save_path": save_path_115}
+    if "externalMetadata" in body:
+        external_metadata = external_metadata_config_from_api(body.get("externalMetadata"), known_providers=registered_provider_names())
+        patch["external_metadata"] = external_metadata_config_to_storage(external_metadata)
+    if "searchProviders" in body:
+        providers, had_invalid = normalize_search_providers(body.get("searchProviders"))
+        if had_invalid:
+            return err_envelope("INVALID_SEARCH_PROVIDERS", "invalid_search_providers")
+        patch["external_search"] = search_providers_to_storage(providers)
     resp = await _uc(request).config_update(patch=patch)
     ok, data, error = _unwrap_uc(resp)
     if not ok:
