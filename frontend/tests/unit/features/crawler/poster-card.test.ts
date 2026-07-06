@@ -1,0 +1,42 @@
+// tests/unit/features/crawler/poster-card.test.ts — 海报卡番号 + Emby 徽章 + 图片兜底
+
+import { describe, expect, it } from 'vitest'
+import { mount } from '@vue/test-utils'
+
+import PosterCard from '@/features/crawler/components/PosterCard.vue'
+import type { Poster } from '@/features/crawler/api'
+
+const basePoster: Poster = {
+  id: '1',
+  tid: '103190',
+  title: '本地采集标题',
+  cover: '/admin/crawler/api/posters/1/cover',
+  source: 'sht',
+  section: '高清中文字幕',
+  status: 'new',
+  ts: 1_780_000_000_000,
+  number: 'SSIS-001',
+  emby: true,
+}
+
+describe('PosterCard', () => {
+  it('shows the number on the card', () => {
+    const wrapper = mount(PosterCard, { props: { poster: basePoster } })
+    expect(wrapper.text()).toContain('SSIS-001')
+  })
+
+  it('shows an Emby badge when emby is true', () => {
+    const wrapper = mount(PosterCard, { props: { poster: basePoster } })
+    expect(wrapper.text()).toContain('Emby')
+  })
+
+  it('does not show Emby badge when emby is false', () => {
+    const wrapper = mount(PosterCard, { props: { poster: { ...basePoster, emby: false } } })
+    expect(wrapper.text()).not.toContain('Emby')
+  })
+
+  it('uses PosterImage (referrerpolicy no-referrer) for the cover', () => {
+    const wrapper = mount(PosterCard, { props: { poster: basePoster } })
+    expect(wrapper.get('img').attributes('referrerpolicy')).toBe('no-referrer')
+  })
+})

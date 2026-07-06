@@ -4,6 +4,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { reactive } from 'vue'
+import type { PosterDetail } from '@/features/crawler/api'
 
 // Mock useApi
 vi.mock('@/composables/useApi', () => ({
@@ -67,6 +68,7 @@ const mockApi = {
     list: vi.fn(),
     detail: vi.fn(),
     deliver: vi.fn(),
+    refreshExternalMeta: vi.fn(),
   },
   tasks: {
     list: vi.fn(),
@@ -140,6 +142,43 @@ describe('useCrawlerStore', () => {
       const store = useCrawlerStore()
       await store.loadPosters()
       expect(store.wall.error).toBeNull()
+    })
+  })
+
+  describe('openPosterDetail', () => {
+    it('merges poster detail number/emby/rank and preview urls into local poster', async () => {
+      mockApi.posters.detail.mockResolvedValue({
+        id: '1',
+        tid: '1',
+        title: 'SSIS-001',
+        cover: '/cover.jpg',
+        source: 'sht',
+        section: '高清中文字幕',
+        link: 'https://example.test/t/1',
+        status: 'new',
+        ts: 1000,
+        number: 'SSIS-001',
+        emby: false,
+        previewUrls: ['https://img.example/1.jpg'],
+        rank: {
+          groupKey: 'n:ssis-001',
+          bestArticleId: '2',
+          candidates: [
+            { article_id: '2', score: 86, title: 'SSIS-001 中文字幕 1080p', reasons: ['subtitle'] },
+          ],
+        },
+      })
+      const store = useCrawlerStore()
+      store.wall.posters = [
+        { id: '1', title: 'SSIS-001', cover: '/cover.jpg', source: 'sht', status: 'new', ts: 1000 },
+      ]
+
+      await store.openPosterDetail('1')
+
+      expect(store.wall.detail?.number).toBe('SSIS-001')
+      expect(store.wall.detail?.previewUrls).toEqual(['https://img.example/1.jpg'])
+      expect(store.wall.detail?.rank?.bestArticleId).toBe('2')
+      expect(store.wall.posters[0].rank?.candidates?.[0]?.score).toBe(86)
     })
   })
 
@@ -312,6 +351,91 @@ describe('useCrawlerStore', () => {
       store.setTasksPage(3)
       store.setTasksSearch('Task1')
       expect(store.tasks.page).toBe(1)
+    })
+  })
+
+  describe('wall local filters (Task 6)', () => {
+    function seedPosters(store: ReturnType<typeof useCrawlerStore>) {
+      store.wall.posters = [
+        {
+          id: '1',
+          tid: '1031190',
+          title: '本地标题',
+          cover: '/1.jpg',
+          source: 'sht',
+          ts: 1000,
+          number: 'SSIS-001',
+          emby: true,
+        },
+        {
+          id: '2',
+          tid: '2000',
+          title: '无码标题',
+          cover: '/2.jpg',
+          source: 'sht',
+          ts: 1000,
+          number: '',
+          emby: false,
+        },
+      ] as any // eslint-disable-line @typescript-eslint/no-explicit-any
+    }
+
+    it('filters current loaded posters by emby state', () => {
+      const store = useCrawlerStore()
+      seedPosters(store)
+      store.setWallFilter('emby', 'in')
+      expect(store.filteredPosters.map((p) => p.id)).toEqual(['1'])
+      store.setWallFilter('emby', 'out')
+      expect(store.filteredPosters.map((p) => p.id)).toEqual(['2'])
+      store.setWallFilter('emby', 'all')
+      expect(store.filteredPosters.map((p) => p.id)).toEqual(['1', '2'])
+    })
+
+    it('filters current loaded posters by number presence', () => {
+      const store = useCrawlerStore()
+      seedPosters(store)
+      store.setWallFilter('number', 'has')
+      expect(store.filteredPosters.map((p) => p.id)).toEqual(['1'])
+      store.setWallFilter('number', 'missing')
+      expect(store.filteredPosters.map((p) => p.id)).toEqual(['2'])
+    })
+
+    it('searches title, number and tid within current loaded posters', () => {
+      const store = useCrawlerStore()
+      seedPosters(store)
+      store.setWallFilter('query', 'ssis-001')
+      expect(store.filteredPosters.map((p) => p.id)).toEqual(['1'])
+      store.setWallFilter('query', '1031190')
+      expect(store.filteredPosters.map((p) => p.id)).toEqual(['1'])
+      store.setWallFilter('query', '无码')
+      expect(store.filteredPosters.map((p) => p.id)).toEqual(['2'])
+    })
+  })
+
+  describe('external metadata refresh (Task 8)', () => {
+    it('calls refresh endpoint and patches detail externalMeta', async () => {
+      const store = useCrawlerStore()
+      store.wall.detail = {
+        id: '1',
+        tid: '1',
+        title: 'SSIS-001',
+        cover: '/cover.jpg',
+        source: 'sht',
+        status: 'new',
+        ts: 1000,
+        number: 'SSIS-001',
+        emby: false,
+        externalMeta: { status: 'missing' },
+      } as PosterDetail
+      mockApi.posters.refreshExternalMeta.mockResolvedValue({
+        externalMeta: { status: 'fresh', provider: 'javdb', studio: '片商' },
+      })
+
+      await store.refreshPosterExternalMeta('1')
+
+      expect(mockApi.posters.refreshExternalMeta).toHaveBeenCalledWith('1')
+      expect(store.wall.detail?.externalMeta?.status).toBe('fresh')
+      expect(store.wall.detail?.externalMeta?.studio).toBe('片商')
     })
   })
 

@@ -113,6 +113,92 @@ test.describe('admin_crawler 业务流程', () => {
     await expect(page.locator('.poster-card')).toHaveCount(2, { timeout: 3_000 })
   })
 
+  test('详情弹层：番号 / Emby / 画廊 / rank / 第三方补全（后端真实合同形状）', async ({ page }) => {
+    await authAndMock(page)
+
+    // 列表 mock：一条带 number/emby 的海报
+    await page.route('**/crawler/api/posters', async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback()
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          success: true,
+          data: [
+            {
+              id: 'p1',
+              tid: '1031190',
+              title: 'SSIS-001 中文字幕 1080p',
+              cover: '',
+              source: 'sht',
+              section: '高清中文字幕',
+              status: 'new',
+              ts: Date.now(),
+              tags: [],
+              number: 'SSIS-001',
+              emby: false,
+            },
+          ],
+        }),
+      })
+    })
+
+    // 详情 mock：按后端 poster_detail() BFF 真实字段形状
+    await page.route(/\/crawler\/api\/posters\/[^/]+$/, async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback()
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          success: true,
+          data: {
+            id: 'p1',
+            tid: '1031190',
+            title: 'SSIS-001 中文字幕 1080p',
+            source: 'sht',
+            section: '高清中文字幕',
+            cover: '/admin/crawler/api/posters/p1/cover',
+            link: 'https://example.test/t/1',
+            status: 'new',
+            ts: Date.now(),
+            desc: '本地摘要',
+            tags: ['中文字幕'],
+            previewUrls: ['https://picsum.photos/seed/g1/300/200'],
+            number: 'SSIS-001',
+            emby: false,
+            rank: {
+              groupKey: 'n:ssis-001',
+              bestArticleId: '2',
+              candidates: [
+                { article_id: '2', score: 86, title: 'SSIS-001 中文字幕 1080p', reasons: ['subtitle', '1080p'] },
+              ],
+            },
+            externalMeta: { status: 'missing', provider: 'javdb' },
+          },
+          error: null,
+        }),
+      })
+    })
+
+    await page.goto('/admin/crawler', { waitUntil: 'domcontentloaded' })
+    await expect(page.getByRole('heading', { level: 1, name: '海报墙' })).toBeVisible({
+      timeout: 10_000,
+    })
+    await expect(page.locator('.poster-card')).toHaveCount(1, { timeout: 5_000 })
+
+    // 打开详情弹层
+    await page.locator('.poster-card').first().click()
+    const modal = page.locator('#posterModal')
+    await expect(modal).toBeVisible({ timeout: 5_000 })
+
+    // 番号 + Emby 状态 + rank 分数 + 第三方补全按钮（number 存在时可点）
+    await expect(modal).toContainText('SSIS-001')
+    await expect(modal).toContainText('未入库')
+    await expect(modal).toContainText('86')
+    await expect(modal.getByText('第三方资料未补全')).toBeVisible()
+    await expect(modal.locator('[data-test="external-meta-refresh"]')).toBeVisible()
+  })
+
   test('跳转到任务面板：URL 进入 TasksPage 渲染 hero-status + tasks-table', async ({ page }) => {
     await authAndMock(page)
     await page.goto('/admin/crawler', { waitUntil: 'domcontentloaded' })
