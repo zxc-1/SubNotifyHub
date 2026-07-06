@@ -32,6 +32,14 @@ _PROVIDERS: dict[str, ExternalMetadataProviderRegistration] = {
 }
 
 ProviderCategory = Literal["normal", "fc2", "amateur", "uncensored", "unknown"]
+_UNCENSORED_PREFIXES = (
+    "HEYZO",
+    "CARIB",
+    "CARIBBEANCOM",
+    "1PONDO",
+    "TOKYOHOT",
+    "PACOPACOMAMA",
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,6 +110,8 @@ def resolve_provider_category(ctx: ProviderChainContext) -> ProviderCategory:
     if "fc2" in text or re.match(r"^FC2(?:PPV)?\d{3,}$", compact):
         return "fc2"
     if "无码" in text or "uncensored" in text:
+        return "uncensored"
+    if any(compact.startswith(prefix) for prefix in _UNCENSORED_PREFIXES):
         return "uncensored"
     if "素人" in text or "amateur" in text:
         return "amateur"

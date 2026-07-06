@@ -324,10 +324,8 @@ async def _write_failure(
     provider: str,
     error_message: str,
     failed_at: datetime,
-    preserve_success: bool,
     failure_cooldown_seconds: int = 12 * 3600,
 ) -> None:
-    del preserve_success
     sanitized_error = sanitize_external_meta_error(error_message)
     expires_at = failed_at + timedelta(seconds=int(failure_cooldown_seconds or 12 * 3600))
     await pool.execute(
@@ -389,7 +387,7 @@ def _has_metadata_content(meta: ExternalMetadata) -> bool:
     )
 
 
-def _config_or_default(config: ExternalMetadataConfig | None, *, ttl_seconds: int) -> ExternalMetadataConfig:
+def _config_or_default(config: ExternalMetadataConfig | None) -> ExternalMetadataConfig:
     if config is not None:
         return config
     return ExternalMetadataConfig()
@@ -440,14 +438,12 @@ async def _rate_limited_external_meta_response(
     now: datetime,
     config: ExternalMetadataConfig,
 ) -> dict[str, Any]:
-    existing = await get_external_meta(pool, number, provider, now=now)
     await _write_failure(
         pool,
         number=number,
         provider=provider,
         error_message="rate_limited",
         failed_at=now,
-        preserve_success=existing.get("status") in {"fresh", "stale"},
         failure_cooldown_seconds=config.failure_cooldown_seconds,
     )
     refreshed = await get_external_meta(pool, number, provider, now=now)
@@ -463,15 +459,12 @@ async def _write_provider_exception(
     now: datetime,
     config: ExternalMetadataConfig,
 ) -> dict[str, Any]:
-    existing = await _load_row(pool, number=number, provider=provider)
-    preserve_success = str((existing or {}).get("status") or "").strip().lower() == "success"
     await _write_failure(
         pool,
         number=number,
         provider=provider,
         error_message="not_found" if isinstance(exc, LookupError) else _message(exc),
         failed_at=now,
-        preserve_success=preserve_success,
         failure_cooldown_seconds=config.failure_cooldown_seconds,
     )
     return await get_external_meta(pool, number, provider, now=now)
@@ -492,7 +485,7 @@ async def refresh_external_meta(
     now0 = now or _utc_now()
     normalized = _normalize_number(number)
     provider0 = _normalize_provider(provider)
-    config0 = _config_or_default(config, ttl_seconds=ttl_seconds)
+    config0 = _config_or_default(config)
     success_ttl_seconds = config0.ttl_seconds if config is not None else int(ttl_seconds or DEFAULT_TTL_SECONDS)
     if not normalized:
         return _empty_meta(status="missing", provider=provider0)
