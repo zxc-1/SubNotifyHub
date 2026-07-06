@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, NoReturn
@@ -432,7 +433,6 @@ def test_external_meta_failure_write_cannot_overwrite_existing_success(tmp_path:
             provider="javdb",
             error_message="timeout after stale read",
             failed_at=NOW + timedelta(seconds=1),
-            preserve_success=False,
             failure_cooldown_seconds=600,
         )
         meta = await get_external_meta(pool, "SSIS-001", now=NOW + timedelta(seconds=2))
@@ -445,12 +445,20 @@ def test_external_meta_failure_write_cannot_overwrite_existing_success(tmp_path:
     asyncio.run(scenario())
 
 
+def test_external_meta_internal_cleanup_signatures_do_not_keep_dead_parameters() -> None:
+    from services.crawler.external_metadata import _config_or_default, _write_failure
+
+    assert "preserve_success" not in inspect.signature(_write_failure).parameters
+    assert "ttl_seconds" not in inspect.signature(_config_or_default).parameters
+
+
 def test_provider_chain_context_category_matrix() -> None:
     config = ExternalMetadataConfig(default_provider="javdb", enabled_providers=("fc2", "javbus", "javdb"))
 
     fc2 = ProviderChainContext(number="FC2-PPV-1234567", title="")
     normal = ProviderChainContext(number="SSIS-001", title="SSIS-001 中文字幕")
     uncensored = ProviderChainContext(number="HEYZO-1234", section="无码中文字幕")
+    uncensored_by_brand = ProviderChainContext(number="HEYZO-1234")
     amateur = ProviderChainContext(number="SIRO-1234", tags=("素人",))
     unknown = ProviderChainContext(number="", title="没有番号")
 
@@ -460,6 +468,8 @@ def test_provider_chain_context_category_matrix() -> None:
     assert chain_for_context(normal, config) == ("javbus", "javdb")
     assert resolve_provider_category(uncensored) == "uncensored"
     assert chain_for_context(uncensored, config) == ("javdb",)
+    assert resolve_provider_category(uncensored_by_brand) == "uncensored"
+    assert chain_for_context(uncensored_by_brand, config) == ("javdb",)
     assert resolve_provider_category(amateur) == "amateur"
     assert chain_for_context(amateur, config) == ("javdb",)
     assert resolve_provider_category(unknown) == "unknown"
@@ -495,7 +505,6 @@ def test_get_external_meta_for_chain_prefers_fresh_then_stale_then_failed(tmp_pa
             provider="javbus",
             error_message="not_found",
             failed_at=NOW,
-            preserve_success=False,
             failure_cooldown_seconds=600,
         )
         failed = await get_external_meta_for_chain(pool, "SSIS-002", ("javbus", "javdb"), now=NOW)
