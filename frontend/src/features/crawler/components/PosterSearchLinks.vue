@@ -4,21 +4,40 @@
 // 安全渲染：<a target=_blank rel=noopener noreferrer>，绝不 innerHTML 拼外链。
 
 import { computed } from 'vue'
-import { SEARCH_PROVIDERS, buildSearchUrl } from '../searchProviders'
+import {
+  DEFAULT_SEARCH_PROVIDERS,
+  buildSearchUrl,
+  normalizeSearchProviders,
+  safeExternalUrl,
+  type SearchProvider,
+} from '../searchProviders'
 
 interface Props {
   number?: string
   title?: string
+  /** 可配置搜索站点；未传（undefined）回退默认，显式空数组视为清空、不渲染。 */
+  providers?: SearchProvider[]
 }
 const props = withDefaults(defineProps<Props>(), { number: '', title: '' })
 
 const term = computed(() => (props.number || '').trim() || (props.title || '').trim())
 
-const links = computed(() =>
-  term.value
-    ? SEARCH_PROVIDERS.map((p) => ({ name: p.name, href: buildSearchUrl(p.url, term.value) }))
-    : [],
+// providers 缺失（undefined）回退默认；显式空数组保持空（用户清空，隐藏搜索块）。
+const effectiveProviders = computed<SearchProvider[]>(() =>
+  props.providers === undefined
+    ? [...DEFAULT_SEARCH_PROVIDERS]
+    : normalizeSearchProviders(props.providers),
 )
+
+const links = computed(() => {
+  if (!term.value) return []
+  const out: Array<{ name: string; href: string }> = []
+  for (const p of effectiveProviders.value) {
+    const href = safeExternalUrl(buildSearchUrl(p.url, term.value))
+    if (href) out.push({ name: p.name, href })
+  }
+  return out
+})
 </script>
 
 <template>

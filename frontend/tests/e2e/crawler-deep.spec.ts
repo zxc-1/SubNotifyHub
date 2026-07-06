@@ -211,7 +211,9 @@ test.describe('admin_crawler 深度交互', () => {
     // cd2 的连接配置与保存路径已迁移到配置页：选中 cd2 时保存路径只读并给出提示。
     await page.locator('#settingsModal .radio-option', { hasText: 'CloudDrive2' }).click()
     await expect(page.locator('#settingsSavePath')).toHaveAttribute('readonly', '')
-    await expect(page.locator('#settingsModal .form-hint')).toContainText('配置页')
+    await expect(
+      page.locator('#settingsModal .form-hint').filter({ hasText: '配置页' }),
+    ).toContainText('配置页')
     // 切回 115，弹窗只管 115 保存路径 / 浏览器 / 通知偏好。
     await page.locator('#settingsModal .radio-option', { hasText: '115 网盘' }).click()
     await page.locator('#settingsSavePath').fill('/new-115')

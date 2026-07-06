@@ -1,13 +1,20 @@
 <script setup lang="ts">
 // features/crawler/components/CrawlerSettingsModal.vue —— 设置 modal
-// 字段：默认投递目标、保存路径、浏览器类型、通知开关
+// 字段：默认投递目标、保存路径、浏览器类型、通知开关、外部搜索站点（P1-B）。
 // 注意：115 凭据测试与 cd2 连接配置已迁移到「配置页」统一管理（115 面板 / cd2 面板）。
-// 本弹窗只保留快速投递相关的偏好（投递目标、115 保存路径、浏览器、通知）。
+// 本弹窗只保留快速投递相关的偏好（投递目标、115 保存路径、浏览器、通知）+ 全局搜索站点。
 // target=cd2 时保存路径仅作只读回填展示，cd2 的保存路径由配置页统一管理。
+// settings 单一来源在 store：开时 store.loadSettings，保存走 store.saveSettingsPatch，
+// 成功后 store 立即 applySettings，让已打开的详情页立即用新 provider，无需整页刷新。
 import { ref, watch } from 'vue'
-import { useCrawlerApi } from '../api'
+import { useCrawlerStore } from '../store'
 import { useToast } from '@/composables/useToast'
 import Modal from '@/components/Modal.vue'
+import {
+  DEFAULT_SEARCH_PROVIDERS,
+  normalizeSearchProviders,
+  type SearchProvider,
+} from '../searchProviders'
 
 interface Props {
   open: boolean
@@ -15,7 +22,7 @@ interface Props {
 const props = defineProps<Props>()
 const emit = defineEmits<{ (e: 'close'): void }>()
 
-const api = useCrawlerApi()
+const store = useCrawlerStore()
 const toast = useToast()
 
 const target = ref<'115' | 'cd2'>('115')
@@ -27,6 +34,8 @@ const savePath115 = ref('')
 const savePathCd2 = ref('')
 const browserType = ref<'chromium' | 'firefox'>('chromium')
 const notifyEnabled = ref(true)
+// 外部搜索站点行（可编辑草稿，保存前 normalize）。
+const providerRows = ref<SearchProvider[]>([])
 const loading = ref(false)
 const saving = ref(false)
 
@@ -42,7 +51,8 @@ interface SettingsView {
   [key: string]: unknown
 }
 
-function fillForm(s: SettingsView): void {
+function fillForm(): void {
+  const s = (store.settings ?? {}) as SettingsView
   const defaults = s.defaults ?? {}
   target.value = String(defaults.target ?? '115') === 'cd2' ? 'cd2' : '115'
   savePath115.value = String(defaults.save_path_115 ?? '')
@@ -50,13 +60,15 @@ function fillForm(s: SettingsView): void {
   savePath.value = String(defaults.save_path ?? '')
   browserType.value = String(s.browser_type ?? 'chromium') === 'firefox' ? 'firefox' : 'chromium'
   notifyEnabled.value = s.notify_enabled !== false
+  // 搜索站点用 store 已归一化的 searchProviders 做草稿初值（深拷贝，避免直接改 store）。
+  providerRows.value = store.searchProviders.map((p) => ({ name: p.name, url: p.url }))
 }
 
 async function loadSettings(): Promise<void> {
   loading.value = true
   try {
-    const s = (await api.settings.load()) as SettingsView
-    fillForm(s)
+    await store.loadSettings()
+    fillForm()
   } catch (err) {
     toast.error(`加载设置失败：${err instanceof Error ? err.message : String(err)}`)
   } finally {
@@ -69,7 +81,20 @@ watch(
   (v) => {
     if (v) void loadSettings()
   },
+  { immediate: true },
 )
+
+function addProviderRow(): void {
+  providerRows.value = [...providerRows.value, { name: '', url: '' }]
+}
+
+function removeProviderRow(index: number): void {
+  providerRows.value = providerRows.value.filter((_, i) => i !== index)
+}
+
+function restoreDefaultProviders(): void {
+  providerRows.value = DEFAULT_SEARCH_PROVIDERS.map((p) => ({ name: p.name, url: p.url }))
+}
 
 async function onSave(): Promise<void> {
   if (saving.value) return
@@ -80,18 +105,23 @@ async function onSave(): Promise<void> {
     // cd2 的保存路径由配置页统一管理，这里不回传（后端也已忽略）。
     const path = savePath.value.trim()
     const path115 = target.value === '115' ? path : savePath115.value
-    const saved = (await api.settings.save({
+    // 搜索站点保存前前端 normalize（镜像后端强校验），非法行丢弃；后端仍做最终强校验。
+    const searchProviders = normalizeSearchProviders(providerRows.value)
+    const res = await store.saveSettingsPatch({
       target: target.value,
       save_path: path,
       save_path_115: path115,
       browser_type: browserType.value,
       notify_enabled: notifyEnabled.value,
-    })) as SettingsView
-    fillForm(saved)
+      searchProviders,
+    })
+    if (!res.ok) {
+      toast.error(`保存失败：${res.detail ?? '未知错误'}`)
+      return
+    }
+    fillForm()
     toast.success('设置已保存')
     emit('close')
-  } catch (err) {
-    toast.error(`保存失败：${err instanceof Error ? err.message : String(err)}`)
   } finally {
     saving.value = false
   }
@@ -148,6 +178,61 @@ async function onSave(): Promise<void> {
       </label>
     </div>
 
+    <div class="form-divider">外部搜索站点</div>
+    <div class="form-group">
+      <p class="form-hint">
+        详情页外部搜索按钮使用的站点。URL 模板须含且仅含一个 %s 作为搜索词占位。改动全局生效。
+      </p>
+      <div
+        v-for="(row, i) in providerRows"
+        :key="i"
+        class="search-provider-row"
+        data-test="search-provider-row"
+      >
+        <input
+          v-model="row.name"
+          class="form-input search-provider-name"
+          type="text"
+          placeholder="名称"
+          data-test="search-provider-name"
+        />
+        <input
+          v-model="row.url"
+          class="form-input search-provider-url"
+          type="text"
+          placeholder="https://example.com/search/%s"
+          data-test="search-provider-url"
+        />
+        <button
+          class="btn btn-secondary search-provider-remove"
+          type="button"
+          aria-label="删除站点"
+          data-test="search-provider-remove"
+          @click="removeProviderRow(i)"
+        >
+          删除
+        </button>
+      </div>
+      <div class="search-provider-actions">
+        <button
+          class="btn btn-secondary"
+          type="button"
+          data-test="search-provider-add"
+          @click="addProviderRow"
+        >
+          + 添加站点
+        </button>
+        <button
+          class="btn btn-secondary"
+          type="button"
+          data-test="search-provider-restore"
+          @click="restoreDefaultProviders"
+        >
+          恢复默认
+        </button>
+      </div>
+    </div>
+
     <template #footer>
       <button class="btn btn-secondary" type="button" @click="emit('close')">取消</button>
       <button class="btn btn-primary" type="button" :disabled="saving" @click="onSave">
@@ -172,5 +257,24 @@ async function onSave(): Promise<void> {
 }
 .form-divider:first-child {
   margin-top: 0;
+}
+.search-provider-row {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 8px;
+  align-items: center;
+}
+.search-provider-name {
+  flex: 0 0 30%;
+}
+.search-provider-url {
+  flex: 1 1 auto;
+}
+.search-provider-remove {
+  flex: 0 0 auto;
+}
+.search-provider-actions {
+  display: flex;
+  gap: 8px;
 }
 </style>

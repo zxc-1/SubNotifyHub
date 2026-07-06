@@ -439,6 +439,82 @@ describe('useCrawlerStore', () => {
     })
   })
 
+  describe('settings + searchProviders (P1-B)', () => {
+    it('searchProviders falls back to defaults before settings load', () => {
+      const store = useCrawlerStore()
+      expect(store.searchProviders.length).toBeGreaterThan(1)
+    })
+
+    it('loadSettings stores settings and exposes normalized searchProviders', async () => {
+      mockApi.settings.load.mockResolvedValue({
+        searchProviders: [{ name: 'Only', url: 'https://only.test/%s' }],
+      })
+      const store = useCrawlerStore()
+      await store.loadSettings()
+      expect(mockApi.settings.load).toHaveBeenCalled()
+      expect(store.searchProviders).toEqual([{ name: 'Only', url: 'https://only.test/%s' }])
+    })
+
+    it('normalizes providers coming back from the backend', async () => {
+      mockApi.settings.load.mockResolvedValue({
+        searchProviders: [
+          { name: '  Trim  ', url: '  https://x.test/%s  ' },
+          { name: 'Bad', url: 'no-placeholder' },
+        ],
+      })
+      const store = useCrawlerStore()
+      await store.loadSettings()
+      expect(store.searchProviders).toEqual([{ name: 'Trim', url: 'https://x.test/%s' }])
+    })
+
+    it('treats a loaded empty array as an explicit clear (hide search links)', async () => {
+      mockApi.settings.load.mockResolvedValue({ searchProviders: [] })
+      const store = useCrawlerStore()
+      await store.loadSettings()
+      expect(store.searchProviders).toEqual([])
+    })
+
+    it('falls back to defaults when loadSettings fails', async () => {
+      mockApi.settings.load.mockRejectedValue(new Error('boom'))
+      const store = useCrawlerStore()
+      await store.loadSettings()
+      expect(store.searchProviders.length).toBeGreaterThan(1)
+    })
+
+    it('saveSettingsPatch sends the patch and applies the saved result immediately', async () => {
+      mockApi.settings.save.mockResolvedValue({
+        searchProviders: [{ name: 'Saved', url: 'https://saved.test/%s' }],
+      })
+      const store = useCrawlerStore()
+      const res = await store.saveSettingsPatch({
+        searchProviders: [{ name: 'Saved', url: 'https://saved.test/%s' }],
+      })
+      expect(res.ok).toBe(true)
+      expect(mockApi.settings.save).toHaveBeenCalledWith({
+        searchProviders: [{ name: 'Saved', url: 'https://saved.test/%s' }],
+      })
+      expect(store.searchProviders).toEqual([{ name: 'Saved', url: 'https://saved.test/%s' }])
+    })
+
+    it('applySettings updates the searchProviders computed for already-open detail views', () => {
+      const store = useCrawlerStore()
+      store.applySettings({ searchProviders: [{ name: 'Fresh', url: 'https://fresh.test/%s' }] })
+      expect(store.searchProviders).toEqual([{ name: 'Fresh', url: 'https://fresh.test/%s' }])
+    })
+
+    it('saveSettingsPatch returns ok:false and keeps prior settings on failure', async () => {
+      mockApi.settings.load.mockResolvedValue({
+        searchProviders: [{ name: 'Kept', url: 'https://kept.test/%s' }],
+      })
+      const store = useCrawlerStore()
+      await store.loadSettings()
+      mockApi.settings.save.mockRejectedValue(new Error('save failed'))
+      const res = await store.saveSettingsPatch({ searchProviders: [] })
+      expect(res.ok).toBe(false)
+      expect(store.searchProviders).toEqual([{ name: 'Kept', url: 'https://kept.test/%s' }])
+    })
+  })
+
   describe('dispose', () => {
     it('调用 offRefresh', () => {
       const store = useCrawlerStore()

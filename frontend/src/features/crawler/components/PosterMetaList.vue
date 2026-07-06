@@ -7,9 +7,11 @@ import { computed } from 'vue'
 import type { ExternalMeta, PosterDetail } from '../api'
 import { formatTime } from '../utils'
 import PosterSearchLinks from './PosterSearchLinks.vue'
+import type { SearchProvider } from '../searchProviders'
 
 interface Props {
   detail: PosterDetail | null
+  searchProviders?: SearchProvider[]
 }
 const props = defineProps<Props>()
 
@@ -58,6 +60,19 @@ const extStatus = computed(() => String(ext.value?.status || '').trim())
 // 番号缺失时不提供刷新入口，只提示无法补全
 const canRefresh = computed(() => hasNumber.value && !!ext.value)
 
+// P0 错误码 → 用户友好文案（不新增 status 枚举，只映射 errorMessage/lastRefreshError）。
+// failed 主状态行：已知错误码给专属文案，未知码回退通用「补全失败：<码>」。
+const FAILED_ERROR_TEXT: Record<string, string> = {
+  rate_limited: '补全暂被限流，请稍后重试',
+  failure_cooldown: '补全仍在冷却中，请稍后重试',
+  external_meta_disabled: '第三方资料补全已关闭',
+}
+// fresh/stale 非阻塞提示行：限流/冷却给专属文案，其它已知失败回退「最近刷新失败：<码>」。
+const LAST_REFRESH_HINT: Record<string, string> = {
+  rate_limited: '最近刷新被限流，展示的是缓存资料',
+  failure_cooldown: '最近刷新仍在冷却中，展示的是缓存资料',
+}
+
 const extStatusText = computed(() => {
   const e = ext.value
   if (!e) return ''
@@ -70,8 +85,10 @@ const extStatusText = computed(() => {
       return `资料来源：${src} · 已过期`
     case 'refreshing':
       return '补全中…'
-    case 'failed':
-      return `补全失败：${e.errorMessage || '请稍后重试'}`
+    case 'failed': {
+      const code = String(e.errorMessage || '').trim()
+      return FAILED_ERROR_TEXT[code] ?? `补全失败：${code || '请稍后重试'}`
+    }
     case 'missing':
     default:
       return '第三方资料未补全'
@@ -88,11 +105,23 @@ const refreshLabel = computed(() => {
 
 const refreshing = computed(() => extStatus.value === 'refreshing')
 
-// provider 失败但仍有旧成功资料时展示的非阻塞提示
+// 第三方资料补全已关闭：不调用 provider，禁用按钮。
+const extDisabled = computed(
+  () => extStatus.value === 'failed' && String(ext.value?.errorMessage || '').trim() === 'external_meta_disabled',
+)
+// 按钮禁用：刷新中或补全已关闭。
+const refreshDisabled = computed(() => refreshing.value || extDisabled.value)
+
+// provider 失败但仍有旧成功资料时展示的非阻塞提示（限流/冷却给友好文案）。
 const lastRefreshError = computed(() => String(ext.value?.lastRefreshError || '').trim())
+const lastRefreshHint = computed(() => {
+  const code = lastRefreshError.value
+  if (!code) return ''
+  return LAST_REFRESH_HINT[code] ?? `最近刷新失败：${code}`
+})
 
 function onRefresh(): void {
-  if (props.detail && canRefresh.value && !refreshing.value) emit('refresh', props.detail.id)
+  if (props.detail && canRefresh.value && !refreshDisabled.value) emit('refresh', props.detail.id)
 }
 
 const rankCandidates = computed(() => (props.detail?.rank?.candidates ?? []).slice(0, 3))
@@ -129,25 +158,29 @@ function isBest(c: Record<string, unknown>): boolean {
     <div v-if="ext" class="poster-meta-external" data-test="external-meta">
       <span class="poster-meta-external-line">{{ extStatusText }}</span>
       <span
-        v-if="lastRefreshError && (extStatus === 'fresh' || extStatus === 'stale')"
+        v-if="lastRefreshHint && (extStatus === 'fresh' || extStatus === 'stale')"
         class="poster-meta-external-warn"
       >
-        最近刷新失败：{{ lastRefreshError }}
+        {{ lastRefreshHint }}
       </span>
       <button
         v-if="canRefresh"
         type="button"
         class="poster-meta-external-btn"
         data-test="external-meta-refresh"
-        :disabled="refreshing"
+        :disabled="refreshDisabled"
         @click="onRefresh"
       >
-        {{ refreshLabel }}
+        {{ refreshing ? '补全中…' : refreshLabel }}
       </button>
     </div>
 
     <!-- 外部站搜索：番号优先、缺则标题，都无则整行不渲染 -->
-    <PosterSearchLinks :number="numberText" :title="String(detail?.title ?? '')" />
+    <PosterSearchLinks
+      :number="numberText"
+      :title="String(detail?.title ?? '')"
+      :providers="searchProviders"
+    />
 
     <!-- 推荐投递候选（rank） -->
     <div v-if="rankCandidates.length" class="rank-panel">

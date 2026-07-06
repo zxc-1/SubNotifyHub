@@ -109,4 +109,57 @@ describe('WallPage poster detail integration', () => {
 
     expect(mockApi.posters.refreshExternalMeta).toHaveBeenCalledWith('1')
   })
+
+  it('loads settings on mount without waiting for the settings modal to open', async () => {
+    mockApi.settings.load.mockResolvedValue({
+      searchProviders: [{ name: 'Only', url: 'https://only.test/%s' }],
+    })
+    mount(WallPage, {
+      global: {
+        plugins: [createPinia()],
+        stubs: {
+          RouterLink: RouterLinkStub,
+          Icon: true,
+          CrawlerSettingsModal: true,
+          PosterGrid: true,
+          PosterDetailModal: PosterDetailModalStub,
+        },
+      },
+    })
+    await flushPromises()
+
+    expect(mockApi.settings.load).toHaveBeenCalled()
+  })
+
+  it('passes the store searchProviders down to PosterDetailModal', async () => {
+    mockApi.settings.load.mockResolvedValue({
+      searchProviders: [{ name: 'Only', url: 'https://only.test/%s' }],
+    })
+    let captured: unknown = 'unset'
+    const CaptureModal = defineComponent({
+      props: { searchProviders: { type: Array, default: undefined } },
+      setup(props) {
+        // 在 render 中捕获，反映 settings 异步加载后的最新 prop 值。
+        return () => {
+          captured = props.searchProviders
+          return null
+        }
+      },
+    })
+    mount(WallPage, {
+      global: {
+        plugins: [createPinia()],
+        stubs: {
+          RouterLink: RouterLinkStub,
+          Icon: true,
+          CrawlerSettingsModal: true,
+          PosterGrid: true,
+          PosterDetailModal: CaptureModal,
+        },
+      },
+    })
+    await flushPromises()
+
+    expect(captured).toEqual([{ name: 'Only', url: 'https://only.test/%s' }])
+  })
 })

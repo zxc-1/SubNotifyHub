@@ -6,6 +6,7 @@ import { computed, reactive, ref } from 'vue'
 import { useAppStore } from '@/stores/app'
 import { AbortError } from '@/api/errors'
 import { useWebSocket, type WSEvent } from '@/composables/useWebSocket'
+import { DEFAULT_SEARCH_PROVIDERS, normalizeSearchProviders, type SearchProvider } from './searchProviders'
 import {
   useCrawlerApi,
   type CrawlerMeta,
@@ -80,6 +81,42 @@ export const useCrawlerStore = defineStore('crawler', () => {
   const ready = ref(false)
   const meta = ref<CrawlerMeta>({ sources: [], sections_by_source: {} })
   const settings = ref<CrawlerSettings | null>(null)
+  // settings 是否已成功加载：未加载/失败回退默认 provider；加载后按存值（含空数组=显式清空）。
+  const settingsLoaded = ref(false)
+
+  // 外部搜索 provider：单一来源。未加载 → 默认；已加载 → normalize 后存值（空数组隐藏搜索块）。
+  const searchProviders = computed<SearchProvider[]>(() => {
+    if (!settingsLoaded.value) return [...DEFAULT_SEARCH_PROVIDERS]
+    return normalizeSearchProviders(settings.value?.searchProviders)
+  })
+
+  // 把已保存/已加载的 settings 应用到 store，让已打开的详情页立即用新 provider。
+  function applySettings(saved: CrawlerSettings | null): void {
+    settings.value = saved
+    settingsLoaded.value = true
+  }
+
+  async function loadSettings(): Promise<void> {
+    try {
+      applySettings(await api.settings.load())
+    } catch (err) {
+      // 加载失败保持未加载态，searchProviders 回退默认。
+      if (!isAbort(err)) console.warn('loadSettings failed:', err)
+    }
+  }
+
+  // 字段感知 patch 保存：成功后立即 applySettings(saved)，失败保留旧 settings。
+  async function saveSettingsPatch(
+    patch: Partial<CrawlerSettings>,
+  ): Promise<{ ok: boolean; detail?: string }> {
+    try {
+      const saved = await api.settings.save(patch as CrawlerSettings)
+      applySettings(saved)
+      return { ok: true }
+    } catch (err) {
+      return { ok: false, detail: describeError(err) }
+    }
+  }
 
   let _wsOff: (() => void) | null = null
   let _wsDegradedOff: (() => void) | null = null
@@ -508,6 +545,10 @@ export const useCrawlerStore = defineStore('crawler', () => {
     ready,
     meta,
     settings,
+    searchProviders,
+    loadSettings,
+    saveSettingsPatch,
+    applySettings,
     wall,
     tasks,
     dash,

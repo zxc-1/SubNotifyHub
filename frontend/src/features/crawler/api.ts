@@ -4,6 +4,7 @@
 
 import { useApi } from '@/composables/useApi'
 import { ApiError } from '@/api/errors'
+import type { SearchProvider } from './searchProviders'
 
 const PREFIX = '/admin/crawler/api'
 const POSTER_WALL_CACHE_TTL_MS = 5 * 60 * 1000
@@ -208,6 +209,8 @@ export interface SectionStockItem {
 }
 
 export interface CrawlerSettings {
+  /** 外部站搜索 provider 列表（可配置化，见 searchProviders.ts 单一来源） */
+  searchProviders?: SearchProvider[]
   [key: string]: unknown
 }
 

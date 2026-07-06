@@ -7,14 +7,24 @@ import { computed } from 'vue'
 import Modal from '@/components/Modal.vue'
 import PosterImage from './PosterImage.vue'
 import PosterGallery from './PosterGallery.vue'
+import PosterPreviewVideo from './PosterPreviewVideo.vue'
 import PosterMetaList from './PosterMetaList.vue'
 import type { PosterDetail } from '../api'
 import { canDeliver, deliverLabel } from '../utils'
+import { safeExternalUrl, type SearchProvider } from '../searchProviders'
+
+// P1-A 样片预览本地默认：本轮不在设置弹窗暴露开关/音量，仅用本地常量。
+const DEFAULT_PREVIEW_VIDEO_SETTINGS = {
+  sampleVideoEnabled: true,
+  videoVolume: 0.2,
+} as const
 
 interface Props {
   open: boolean
   detail: PosterDetail | null
   loading?: boolean
+  // 外部搜索 provider：由页面从 store 透传；undefined 时下游回退默认，空数组视为显式清空。
+  searchProviders?: SearchProvider[]
 }
 const props = withDefaults(defineProps<Props>(), { loading: false })
 
@@ -29,6 +39,8 @@ const previewUrls = computed(() =>
 )
 const deliverable = computed(() => (props.detail ? canDeliver(props.detail) : false))
 const deliverText = computed(() => (props.detail ? deliverLabel(props.detail) : '一键投递'))
+// 原帖链接渲染前复核：危险协议（javascript:/data: 等）返回空串，不渲染可点击 <a>。
+const safeLink = computed(() => safeExternalUrl(props.detail?.link))
 
 function onDeliver(): void {
   if (props.detail) emit('deliver', props.detail.id)
@@ -76,11 +88,21 @@ function onClose(): void {
           <PosterImage v-if="detail" :src="detail.cover" :alt="detail.title" />
         </div>
         <PosterGallery v-if="previewUrls.length" :images="previewUrls" />
+        <PosterPreviewVideo
+          :src="detail?.externalMeta?.sampleVideoUrl"
+          :poster="detail?.cover"
+          :enabled="DEFAULT_PREVIEW_VIDEO_SETTINGS.sampleVideoEnabled"
+          :volume="DEFAULT_PREVIEW_VIDEO_SETTINGS.videoVolume"
+        />
       </div>
 
       <!-- 右列：影片资料 + rank -->
       <div class="poster-detail-info">
-        <PosterMetaList :detail="detail" @refresh="emit('refresh', $event)" />
+        <PosterMetaList
+          :detail="detail"
+          :search-providers="searchProviders"
+          @refresh="emit('refresh', $event)"
+        />
         <div v-if="loading && !detail?.desc" class="poster-detail-loading">加载详情中…</div>
       </div>
     </div>
@@ -88,9 +110,9 @@ function onClose(): void {
     <!-- 底部动作区（跨两列） -->
     <div class="poster-detail-actions">
       <a
-        v-if="detail?.link"
+        v-if="safeLink"
         class="btn btn-secondary"
-        :href="detail.link"
+        :href="safeLink"
         target="_blank"
         rel="noopener noreferrer"
       >
