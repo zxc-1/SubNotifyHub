@@ -19,6 +19,7 @@ from crawler.utils.anti_bot import extract_magnets
 from crawler.utils.media import choose_cover_and_gallery
 from crawler.utils.page_signals import assess_sehuatang_detail_page
 from crawler.utils.time_parse import parse_date_only
+from services.crawler.numbering import extract_number
 from web_access.asset_service import get_or_create_asset_service
 from web_access.models import AssetRequest, PageRequest
 from web_access.service import get_or_create_page_service
@@ -725,6 +726,7 @@ class SehuatangPlugin:
             source=self.name,
             external_id=cand.external_id,
             title=title,
+            number=extract_number(title),
             publish_date=cand.meta.get("publish_date") or None,
             detail_url=cand.detail_url,
             magnet=magnet or None,

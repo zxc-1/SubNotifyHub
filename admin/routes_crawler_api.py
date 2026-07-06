@@ -6,7 +6,9 @@ UI 项目位于 ``static/admin_crawler/``，期望的 API 与现有 ``/admin/cra
 约定
 ----
 - 路径前缀：``/admin/crawler/api`` 全部 ``Depends(get_admin_user)``
-- 数据来源：统一走 ``_uc(request) = build_crawler_admin_usecase(request)``，禁止直连 DB
+- 数据来源：统一走 ``_uc(request) = build_crawler_admin_usecase(request)``，禁止直连 DB。
+  例外：``POST /posters/{id}/external-meta/refresh`` 需要写第三方资料缓存，
+  当前作为 BFF 手动刷新门面直接调用 ``services.crawler.external_metadata``。
 - 入参形态（来自 ``static/admin_crawler/src/api/client.js`` 的 ``post(path, params, body)``）：
     * ``deliver / remove / toggle / run`` 均为 **query 参数**
     * ``upsert`` 为 **JSON body**
@@ -60,7 +62,10 @@ from fastapi.responses import FileResponse
 from core.bool_flags import parse_bool_flag
 from crawler.plans.store import _norm_keywords as _store_norm_keywords
 from crawler.plugins.source_metadata import build_sources_meta_from_config, clamp_page_limit_for_sources
+from crawler.runtime import ensure_pool
 from services.crawler.admin_usecase_factory import build_crawler_admin_usecase
+from services.crawler.external_metadata import refresh_external_meta
+from services.crawler.external_metadata_providers import fetch_javdb_metadata
 from services.crawler.run_view_service import build_task_run_view
 
 from .routes_base import get_admin_user
@@ -181,6 +186,10 @@ def _normalize_status(raw: Any) -> str:
     return s
 
 
+def _to_bool_flag(value: Any) -> bool:
+    return parse_bool_flag(value, default=False)
+
+
 def _as_dict(value: Any) -> dict[str, Any]:
     if isinstance(value, str):
         try:
@@ -298,7 +307,57 @@ def _to_poster(row: dict[str, Any]) -> dict[str, Any]:
         "ts": _to_ms_ts(row.get("created_at")),
         "desc": _detail_desc(row),
         "tags": _extract_tags(title),
+        "number": str(row.get("number") or ""),
+        "emby": _to_bool_flag(row.get("emby")),
     }
+
+
+def _rank_to_bff(value: Any) -> dict[str, Any]:
+    rank = _as_dict(value)
+    candidates = rank.get("candidates")
+    if not isinstance(candidates, list):
+        candidates = []
+    best_article_id = rank.get("best_article_id")
+    if best_article_id is None:
+        best_article_id = rank.get("bestArticleId")
+    group_key = rank.get("group_key")
+    if group_key is None:
+        group_key = rank.get("groupKey")
+    return {
+        "groupKey": str(group_key or ""),
+        "bestArticleId": str(best_article_id or ""),
+        "candidates": candidates,
+    }
+
+
+def _external_meta_to_bff(value: Any, *, number: str = "") -> dict[str, Any]:
+    meta = _as_dict(value)
+    status = str(meta.get("status") or "missing").strip() or "missing"
+    provider = str(meta.get("provider") or "javdb").strip() or "javdb"
+    out = {
+        "status": status,
+        "provider": provider,
+        "title": str(meta.get("title") or ""),
+        "releaseDate": str(meta.get("releaseDate") or meta.get("release_date") or ""),
+        "studio": str(meta.get("studio") or ""),
+        "actors": list(meta.get("actors") or []),
+        "tags": list(meta.get("tags") or []),
+        "coverUrl": str(meta.get("coverUrl") or meta.get("cover_url") or ""),
+        "summary": str(meta.get("summary") or ""),
+        "rating": meta.get("rating"),
+        "previewUrls": list(meta.get("previewUrls") or meta.get("preview_urls") or []),
+        "providerUrl": str(meta.get("providerUrl") or meta.get("provider_url") or ""),
+        "fetchedAt": str(meta.get("fetchedAt") or meta.get("fetched_at") or ""),
+        "expiresAt": str(meta.get("expiresAt") or meta.get("expires_at") or ""),
+        "errorMessage": str(meta.get("errorMessage") or meta.get("error_message") or ""),
+        "lastRefreshError": str(meta.get("lastRefreshError") or meta.get("last_refresh_error") or ""),
+    }
+    sample_video_url = str(meta.get("sampleVideoUrl") or meta.get("sample_video_url") or "")
+    if sample_video_url:
+        out["sampleVideoUrl"] = sample_video_url
+    if not number and status == "missing":
+        out["errorMessage"] = out["errorMessage"] or ""
+    return out
 
 
 def _clean_desc_text(value: Any, *, title: str = "") -> str:
@@ -672,9 +731,53 @@ async def poster_detail(
             "desc": _detail_desc(row),
             "tags": _extract_tags(title),
             "previewUrls": list(row.get("preview_urls") or []),
-            "deliveryTasks": list(row.get("delivery_tasks") or []),
+            "number": str(row.get("number") or ""),
+            "emby": _to_bool_flag(row.get("emby")),
+            "rank": _rank_to_bff(row.get("rank")),
+            "externalMeta": _external_meta_to_bff(row.get("external_meta"), number=str(row.get("number") or "")),
         }
     )
+
+
+def _external_meta_fetcher_for(provider: str):
+    provider0 = str(provider or "javdb").strip().lower() or "javdb"
+    if provider0 == "javdb":
+        return fetch_javdb_metadata
+    return fetch_javdb_metadata
+
+
+async def _crawler_pool_for_request(request: Request) -> Any:
+    pool = getattr(request.app.state, "crawler_db_pool", None)
+    if pool is not None:
+        return pool
+    return await ensure_pool(getattr(request.app, "state", None))
+
+
+@router.post("/posters/{item_id}/external-meta/refresh")
+async def refresh_poster_external_meta(
+    request: Request,
+    item_id: int,
+    provider: str = Query("javdb"),
+    _user: str = Depends(get_admin_user),
+) -> dict[str, Any]:
+    resp = await _uc(request).item_detail(item_id=item_id)
+    ok, data, error = _unwrap_uc(resp)
+    if not ok:
+        return {"success": False, "data": None, "error": error}
+    row = dict(data or {})
+    number = str(row.get("number") or "").strip()
+    if not number:
+        return err_envelope("MISSING_NUMBER", "missing_number")
+
+    pool = await _crawler_pool_for_request(request)
+    meta = await refresh_external_meta(
+        pool,
+        number,
+        _external_meta_fetcher_for(provider),
+        provider=str(provider or "javdb").strip() or "javdb",
+        force=True,
+    )
+    return ok_envelope({"externalMeta": _external_meta_to_bff(meta, number=number)})
 
 
 @router.get("/posters/{item_id}/cover")

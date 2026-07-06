@@ -291,6 +291,39 @@ CREATE INDEX IF NOT EXISTS crawler.idx_delivery_article_id
 CREATE UNIQUE INDEX IF NOT EXISTS crawler.uq_delivery_article_target_path
   ON crawler_delivery_tasks(article_id, deliver_to, save_path);
 
+CREATE TABLE IF NOT EXISTS crawler.external_metadata_cache (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  provider TEXT NOT NULL,
+  number TEXT NOT NULL,
+  provider_url TEXT,
+  title TEXT,
+  release_date TEXT,
+  studio TEXT,
+  actors_json TEXT NOT NULL DEFAULT '[]',
+  tags_json TEXT NOT NULL DEFAULT '[]',
+  cover_url TEXT,
+  preview_urls_json TEXT NOT NULL DEFAULT '[]',
+  summary TEXT,
+  rating REAL,
+  raw_json TEXT NOT NULL DEFAULT '{}',
+  status TEXT NOT NULL DEFAULT 'failed' CHECK (status IN ('success', 'failed', 'refreshing')),
+  error_message TEXT,
+  last_failed_at TEXT,
+  fetched_at TEXT,
+  expires_at TEXT,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS crawler.uq_external_metadata_provider_number
+  ON external_metadata_cache(provider, number);
+
+CREATE INDEX IF NOT EXISTS crawler.idx_external_metadata_expires_at
+  ON external_metadata_cache(expires_at);
+
+CREATE INDEX IF NOT EXISTS crawler.idx_external_metadata_status_last_failed_at
+  ON external_metadata_cache(status, last_failed_at);
+
 CREATE TABLE IF NOT EXISTS crawler.discovered_items (
   key TEXT PRIMARY KEY,
   detail_url TEXT,

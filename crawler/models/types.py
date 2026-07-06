@@ -54,6 +54,7 @@ class Item:
     resolution: str = ""
     duration_sec: Optional[int] = None
     code: str = ""
+    number: str = ""
     actors: list[str] = field(default_factory=list)
     actors_text: str = ""  # optional pre-joined actor names for fuzzy search
     studio: str = ""

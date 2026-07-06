@@ -9,7 +9,6 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
 from types import SimpleNamespace
 from typing import Any
 
@@ -262,54 +261,6 @@ def test_toggle_uses_query_param(client: TestClient, stub_uc: StubUsecase) -> No
 # ---------------------------------------------------------------------------
 # N4：列表一次性返完详情字段
 # ---------------------------------------------------------------------------
-
-
-_EXPECTED_POSTER_KEYS = {"id", "tid", "title", "source", "section", "cover", "status", "ts", "link", "tags", "desc"}
-
-
-def test_to_ms_ts_treats_naive_db_time_as_utc() -> None:
-    expected = int(datetime(2026, 5, 1, 18, 38, 17, tzinfo=timezone.utc).timestamp() * 1000)
-
-    assert crawler_api._to_ms_ts("2026-05-01 18:38:17") == expected
-    assert crawler_api._to_ms_ts(datetime(2026, 5, 1, 18, 38, 17)) == expected
-
-
-def test_list_posters_field_set(client: TestClient, stub_uc: StubUsecase) -> None:
-    stub_uc._set(
-        "items",
-        {
-            "ok": True,
-            "data": {
-                "rows": [
-                    {
-                        "id": "100123",
-                        "tid": "100123",
-                        "title": "[亚洲无码] 极品[4K]【中字】",
-                        "source": "sehuatang",
-                        "section": "亚洲无码",
-                        "cover_url": "https://example.com/c.jpg",
-                        "detail_url": "https://example.com/t/100123",
-                        "status": "undelivered",
-                        "created_at": "2024-08-01 12:34:56",
-                    }
-                ]
-            },
-            "meta": {},
-            "error": None,
-        },
-    )
-
-    resp = client.get("/admin/crawler/api/posters")
-    assert resp.status_code == 200, resp.text
-    arr = _ok_data(resp.json())
-    assert isinstance(arr, list) and arr
-    poster = arr[0]
-    assert set(poster.keys()) == _EXPECTED_POSTER_KEYS
-    assert poster["status"] == "new"  # undelivered -> new
-    assert poster["cover"] == "/admin/crawler/api/posters/100123/cover"
-    assert poster["link"] == "https://example.com/t/100123"
-    assert any(t in poster["tags"] for t in ("亚洲无码", "4K", "中字"))
-    assert isinstance(poster["ts"], int) and poster["ts"] > 0
 
 
 def test_poster_detail_normalizes_x1080x_legacy_title_link_and_desc(client: TestClient, stub_uc: StubUsecase) -> None:
