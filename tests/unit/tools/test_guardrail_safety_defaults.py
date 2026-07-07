@@ -48,6 +48,35 @@ def test_check_tree_clean_fix_keeps_patch_recovery_files(tmp_path: Path) -> None
     assert not pyc.exists()
 
 
+def test_check_tree_clean_fix_removes_frontend_and_local_generated_artifacts(tmp_path: Path) -> None:
+    from tools import check_tree_clean
+
+    generated_dirs = [
+        tmp_path / "frontend" / "dist",
+        tmp_path / "frontend" / "coverage",
+        tmp_path / "frontend" / "test-results",
+        tmp_path / "frontend" / "playwright-report",
+        tmp_path / ".tmp",
+        tmp_path / ".playwright-mcp",
+        tmp_path / "artifacts" / "local-ci",
+    ]
+    for directory in generated_dirs:
+        directory.mkdir(parents=True)
+        (directory / "generated.txt").write_text("generated\n", encoding="utf-8")
+    junit = tmp_path / "artifacts" / "junit-unit-local.xml"
+    junit.parent.mkdir(parents=True, exist_ok=True)
+    junit.write_text("<testsuite />\n", encoding="utf-8")
+    keep = tmp_path / "artifacts" / "manual-note.txt"
+    keep.write_text("keep\n", encoding="utf-8")
+
+    check_tree_clean.clean_transients(tmp_path)
+
+    for directory in generated_dirs:
+        assert not directory.exists()
+    assert not junit.exists()
+    assert keep.exists()
+
+
 def test_fix_swallowed_exceptions_defaults_to_dry_run(tmp_path: Path) -> None:
     from tools import fix_swallowed_exceptions
 
