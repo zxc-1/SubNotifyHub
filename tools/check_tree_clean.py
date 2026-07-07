@@ -76,6 +76,18 @@ CLEANABLE_SUFFIXES = {
     ".pyo",
 }
 
+GENERATED_DIRS = (
+    Path("frontend/dist"),
+    Path("frontend/coverage"),
+    Path("frontend/test-results"),
+    Path("frontend/playwright-report"),
+    Path(".tmp"),
+    Path(".playwright-mcp"),
+    Path("artifacts/local-ci"),
+)
+
+GENERATED_FILE_GLOBS = ("artifacts/junit-*.xml",)
+
 
 @dataclass
 class TreeCleanResult:
@@ -214,6 +226,14 @@ def _best_effort_clean_self(repo_root: Path) -> None:
 
 def clean_transients(repo_root: Path) -> None:
     """Remove local generated files that tests and linters commonly create."""
+    for rel in GENERATED_DIRS:
+        _safe_rmtree(repo_root / rel)
+
+    for pattern in GENERATED_FILE_GLOBS:
+        for path in repo_root.glob(pattern):
+            if path.is_file():
+                _safe_unlink(path)
+
     for dname in ("__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".hypothesis", ".tmp_e2e"):
         for path in repo_root.rglob(dname):
             if ".git" in path.parts or ".venv" in path.parts:
