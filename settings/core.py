@@ -29,6 +29,8 @@ class BaseSettingsCore(BaseSettings):
     LOG_LEVEL: str = "INFO"
     KV_STORE_BACKEND: str = "sqlite"
     BLOB_STORE_DIR: str = "/data/blob_store"
+    CRAWLER_IMPORT_TMP_DIR: str = ""
+    NSFW_IMPORT_MAX_BYTES: int = Field(default=1024 * 1024 * 1024, ge=1)
     APP_ROLE: str = "all"
     CONFIG_STRICT: bool = True
     CONFIG_SCHEMA_VERSION: int = 1

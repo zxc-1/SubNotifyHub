@@ -53,6 +53,7 @@ def build_bag(
         forward_bridge_enqueue=None,
         task_registry=None,
         service_manager=None,
+        crawler_import=None,
     )
 
 
@@ -239,6 +240,13 @@ async def _init_netdisk_rapid_runtime(app: FastAPI, bag: Any) -> None:
         set_rapid_facade_provider(lambda: getattr(app.state, "netdisk_rapid", None))
 
 
+async def _init_crawler_import_runtime(app: FastAPI, bag: Any) -> None:
+    from services.crawler.import_runtime import build_crawler_import_runtime
+
+    runtime = await build_crawler_import_runtime(app, settings=bag.settings)
+    bag.crawler_import = runtime
+
+
 async def _set_forward_bridge_enqueue(app: FastAPI, bag: Any) -> None:
     from notifier.mediahelp_notify import set_enqueue_func
 
@@ -395,6 +403,7 @@ def startup_hooks() -> List[Hook]:
         Hook("deduper: init", _init_deduper, critical=True, title="初始化去重器"),
         Hook("core_context: wire", _wire_core_context, critical=True, title="装配核心上下文"),
         Hook("netdisk_rapid: startup", _init_netdisk_rapid_runtime, critical=True, title="初始化网盘秒传运行时"),
+        Hook("crawler_import: startup", _init_crawler_import_runtime, critical=True, title="初始化爬虫导入运行时"),
         Hook("plugins: startup", _plugin_startup_hooks, critical=True, title="启动插件"),
         Hook("forward_bridge: enqueue", _set_forward_bridge_enqueue, critical=False, title="启用转发桥"),
         Hook("services: register", _register_services, critical=True, title="注册服务"),
@@ -466,6 +475,15 @@ async def _shutdown_netdisk_rapid_runtime(app: FastAPI, bag: Any) -> None:
             await runtime.shutdown()
     finally:
         set_rapid_facade_provider(None)
+
+
+async def _shutdown_crawler_import_runtime(app: FastAPI, bag: Any) -> None:
+    runtime = getattr(app.state, "crawler_import", None) or getattr(bag, "crawler_import", None)
+    if runtime is not None:
+        await runtime.shutdown()
+    if getattr(app.state, "crawler_import", None) is runtime:
+        delattr(app.state, "crawler_import")
+    bag.crawler_import = None
 
 
 async def _shutdown_task_registry(app: FastAPI, bag: Any) -> None:
@@ -549,6 +567,7 @@ def shutdown_hooks() -> List[Hook]:
         Hook("recent_store: stop_accepting", _recent_store_stop_accepting, critical=False),
         Hook("worker: stop", _stop_worker, critical=False),
         Hook("netdisk_rapid: shutdown", _shutdown_netdisk_rapid_runtime, critical=False, title="停止网盘秒传运行时"),
+        Hook("crawler_import: shutdown", _shutdown_crawler_import_runtime, critical=False, title="停止爬虫导入运行时"),
         Hook("task_registry: shutdown", _shutdown_task_registry, critical=False),
         Hook("recent_store: close", _close_recent_store, critical=False),
         Hook("http_client: close", _close_http, critical=False),

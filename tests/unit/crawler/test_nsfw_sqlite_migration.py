@@ -113,7 +113,13 @@ def test_migration_preserves_legacy_tid_and_generates_article_id(tmp_path: Path)
 
     meta = conn.execute("SELECT raw FROM article_meta WHERE article_id=1").fetchone()["raw"]
     meta_obj = json.loads(meta)
-    assert meta_obj == {}
+    assert meta_obj == {
+        "article_identity": {
+            "canonical_detail_url": "https://example/forum.php?mod=viewthread&tid=100",
+            "legacy_detail_url": "https://example/a",
+            "source_tid_candidates": [100],
+        }
+    }
     assert "source_db" not in meta_obj
     assert "legacy_tid" not in meta_obj
     assert "legacy_website" not in meta_obj
@@ -227,6 +233,156 @@ def test_migration_allows_duplicate_source_magnet(tmp_path: Path) -> None:
     )
     assert report.source_rows == 2
     assert report.duplicate_source_magnet_groups == 1
+
+
+def test_migration_reuses_import_source_alias_canonicalization(tmp_path: Path) -> None:
+    nsfw = tmp_path / "nsfw.db"
+    public = tmp_path / "public.db"
+    _create_nsfw_db(
+        nsfw,
+        [
+            (
+                3366044,
+                "N1",
+                "A",
+                "2026-01-01",
+                "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567",
+                "",
+                "https://www.sehuatang.org/forum.php?mod=viewthread&tid=3366044",
+                1,
+                "S",
+                "C",
+                " SHT ",
+                "2026-01-01",
+                "2026-01-01",
+                "movie",
+                0,
+            )
+        ],
+    )
+
+    migrate_nsfw_sqlite_v2(
+        nsfw_db=nsfw,
+        public_db=public,
+        crawler_db=tmp_path / "crawler.db",
+        backup_dir=tmp_path / "backups",
+        apply=True,
+    )
+
+    conn = sqlite3.connect(public)
+    try:
+        assert conn.execute("SELECT source FROM article").fetchone()[0] == "sehuatang"
+    finally:
+        conn.close()
+
+
+def test_migration_reuses_import_identity_for_x1080x_legacy_tid_alias(tmp_path: Path) -> None:
+    nsfw = tmp_path / "nsfw.db"
+    public = tmp_path / "public.db"
+    raw_detail_url = "https://x1080x.example/forum.php?mod=viewthread&tid=1040669&extra=page%3D1"
+    _create_nsfw_db(
+        nsfw,
+        [
+            (
+                10406690000,
+                "X-001",
+                "X1080X Title",
+                "2026-01-01",
+                "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567",
+                "",
+                raw_detail_url,
+                1,
+                "S",
+                "C",
+                "x1080",
+                "2026-01-01",
+                "2026-01-01",
+                "movie",
+                0,
+            )
+        ],
+    )
+
+    migrate_nsfw_sqlite_v2(
+        nsfw_db=nsfw,
+        public_db=public,
+        crawler_db=tmp_path / "crawler.db",
+        backup_dir=tmp_path / "backups",
+        apply=True,
+    )
+
+    conn = sqlite3.connect(public)
+    try:
+        row = conn.execute(
+            """
+            SELECT a.source, a.tid, a.detail_url, m.raw
+            FROM article a
+            JOIN article_meta m ON m.article_id = a.id
+            """
+        ).fetchone()
+        assert row[0] == "x1080x"
+        assert row[1] == 10406690000
+        assert row[2] == raw_detail_url
+        raw = json.loads(row[3])
+        assert raw["article_identity"] == {
+            "canonical_detail_url": "https://x1080x.example/forum.php?mod=viewthread&tid=1040669",
+            "legacy_detail_url": raw_detail_url,
+            "source_tid_candidates": [1040669, 10406690000],
+        }
+    finally:
+        conn.close()
+
+
+def test_migration_rejects_duplicate_x1080x_tid_alias_candidates(tmp_path: Path) -> None:
+    nsfw = tmp_path / "nsfw.db"
+    _create_nsfw_db(
+        nsfw,
+        [
+            (
+                1040669,
+                "X-001",
+                "X1080X Title A",
+                "2026-01-01",
+                "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567",
+                "",
+                "",
+                1,
+                "S",
+                "C",
+                "x1080x",
+                "2026-01-01",
+                "2026-01-01",
+                "movie",
+                0,
+            ),
+            (
+                10406690000,
+                "X-002",
+                "X1080X Title B",
+                "2026-01-01",
+                "magnet:?xt=urn:btih:fedcba9876543210fedcba9876543210fedcba98",
+                "",
+                "",
+                1,
+                "S",
+                "C",
+                "x1080",
+                "2026-01-01",
+                "2026-01-01",
+                "movie",
+                0,
+            ),
+        ],
+    )
+
+    with pytest.raises(ValueError, match="duplicate_source_tid"):
+        migrate_nsfw_sqlite_v2(
+            nsfw_db=nsfw,
+            public_db=tmp_path / "public.db",
+            crawler_db=tmp_path / "crawler.db",
+            backup_dir=tmp_path / "backups",
+            dry_run=True,
+        )
 
 
 def test_apply_migrates_only_public_db_and_preserves_existing_crawler_db(tmp_path: Path) -> None:
