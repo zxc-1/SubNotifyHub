@@ -50,6 +50,7 @@ const mockApi = {
     detail: vi.fn(),
     deliver: vi.fn(),
     refreshExternalMeta: vi.fn(),
+    clearCache: vi.fn(),
   },
   tasks: {
     list: vi.fn(),
@@ -58,6 +59,11 @@ const mockApi = {
     toggle: vi.fn(),
     run: vi.fn(),
   },
+  imports: {
+    preview: vi.fn(),
+    apply: vi.fn(),
+    jobStatus: vi.fn(),
+  },
   dash: { get: vi.fn() },
   stats: { sectionStock: vi.fn() },
   settings: { load: vi.fn(), save: vi.fn() },
@@ -65,6 +71,19 @@ const mockApi = {
 
 vi.mock('@/features/crawler/api', () => ({
   useCrawlerApi: () => mockApi,
+  IMPORT_TIMEOUT_MS: 15 * 60 * 1000,
+}))
+
+// 捕获 onBeforeRouteLeave 注册的 guard，供活跃导入导航保护测试直接调用。
+let capturedRouteGuard: ((to: unknown, from: unknown) => unknown) | null = null
+vi.mock('vue-router', () => ({
+  onBeforeRouteLeave: (guard: (to: unknown, from: unknown) => unknown) => {
+    capturedRouteGuard = guard
+  },
+  RouterLink: {
+    props: { to: { type: [String, Object], required: true } },
+    template: '<a><slot /></a>',
+  },
 }))
 
 const RouterLinkStub = defineComponent({
@@ -161,5 +180,131 @@ describe('WallPage poster detail integration', () => {
     await flushPromises()
 
     expect(captured).toEqual([{ name: 'Only', url: 'https://only.test/%s' }])
+  })
+})
+
+// 导入向导入口 stub：可从测试触发 imported / busy-change 事件。
+const ImportModalStub = defineComponent({
+  props: { open: { type: Boolean, default: false } },
+  emits: ['close', 'imported', 'busy-change'],
+  template: `<div v-if="open" data-test="import-modal">
+    <button data-test="emit-imported" @click="$emit('imported')">done</button>
+    <button data-test="emit-busy-on" @click="$emit('busy-change', true)">busy-on</button>
+    <button data-test="emit-busy-off" @click="$emit('busy-change', false)">busy-off</button>
+  </div>`,
+})
+
+function mountWall(extraStubs: Record<string, unknown> = {}) {
+  return mount(WallPage, {
+    global: {
+      plugins: [createPinia()],
+      stubs: {
+        RouterLink: RouterLinkStub,
+        Icon: true,
+        CrawlerSettingsModal: true,
+        PosterGrid: true,
+        PosterDetailModal: PosterDetailModalStub,
+        CrawlerImportModal: ImportModalStub,
+        ...extraStubs,
+      },
+    },
+  })
+}
+
+describe('WallPage 导入数据入口', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+    capturedRouteGuard = null
+    mockApi.posters.list.mockResolvedValue([])
+    mockApi.posters.refresh.mockResolvedValue([])
+    mockApi.settings.load.mockResolvedValue({})
+  })
+
+  it('渲染「导入数据」按钮', async () => {
+    const wrapper = mountWall()
+    await flushPromises()
+    expect(wrapper.get('[data-test="crawler-import-open"]')).toBeTruthy()
+  })
+
+  it('点击按钮打开导入 modal', async () => {
+    const wrapper = mountWall()
+    await flushPromises()
+    expect(wrapper.find('[data-test="import-modal"]').exists()).toBe(false)
+    await wrapper.get('[data-test="crawler-import-open"]').trigger('click')
+    expect(wrapper.get('[data-test="import-modal"]')).toBeTruthy()
+  })
+
+  it('imported 事件清 poster 缓存并强制刷新', async () => {
+    const wrapper = mountWall()
+    await flushPromises()
+    await wrapper.get('[data-test="crawler-import-open"]').trigger('click')
+
+    mockApi.posters.refresh.mockClear()
+    await wrapper.get('[data-test="emit-imported"]').trigger('click')
+    await flushPromises()
+
+    expect(mockApi.posters.clearCache).toHaveBeenCalledTimes(1)
+    expect(mockApi.posters.refresh).toHaveBeenCalledTimes(1)
+  })
+
+  it('busy 期间 route leave guard 阻止普通离开', async () => {
+    const wrapper = mountWall()
+    await flushPromises()
+    await wrapper.get('[data-test="crawler-import-open"]').trigger('click')
+    await wrapper.get('[data-test="emit-busy-on"]').trigger('click')
+
+    expect(capturedRouteGuard).toBeTruthy()
+    const result = capturedRouteGuard!({ path: '/admin/crawler/tasks' }, { path: '/admin/crawler' })
+    expect(result).toBe(false)
+  })
+
+  it('busy 期间放行登录跳转 /login', async () => {
+    const wrapper = mountWall()
+    await flushPromises()
+    await wrapper.get('[data-test="crawler-import-open"]').trigger('click')
+    await wrapper.get('[data-test="emit-busy-on"]').trigger('click')
+
+    const result = capturedRouteGuard!({ path: '/login' }, { path: '/admin/crawler' })
+    expect(result).not.toBe(false)
+  })
+
+  it('busy 期间放行 public meta 路由，避免认证跳转被拦截', async () => {
+    const wrapper = mountWall()
+    await flushPromises()
+    await wrapper.get('[data-test="crawler-import-open"]').trigger('click')
+    await wrapper.get('[data-test="emit-busy-on"]').trigger('click')
+
+    const result = capturedRouteGuard!(
+      { path: '/public-auth', meta: { public: true } },
+      { path: '/admin/crawler' },
+    )
+    expect(result).not.toBe(false)
+  })
+
+  it('非 busy 时 route leave guard 放行普通离开', async () => {
+    const wrapper = mountWall()
+    await flushPromises()
+    await wrapper.get('[data-test="crawler-import-open"]').trigger('click')
+    await wrapper.get('[data-test="emit-busy-on"]').trigger('click')
+    await wrapper.get('[data-test="emit-busy-off"]').trigger('click')
+
+    const result = capturedRouteGuard!({ path: '/admin/crawler/tasks' }, { path: '/admin/crawler' })
+    expect(result).not.toBe(false)
+  })
+
+  it('SHT 筛选命中 source=sehuatang 的海报', async () => {
+    const posters = [
+      { id: 1, title: 'A', cover: '', source: 'sehuatang', ts: Date.now() },
+      { id: 2, title: 'B', cover: '', source: 'x1080x', ts: Date.now() },
+    ]
+    mockApi.posters.list.mockResolvedValue(posters)
+    const wrapper = mountWall()
+    await flushPromises()
+
+    // 选择 SHT 来源筛选项（value 为 canonical sehuatang）
+    const shtOption = wrapper.findAll('[data-popover] .popover-item').find((b) => b.text() === 'SHT')
+    expect(shtOption).toBeTruthy()
+    expect(shtOption!.attributes('data-value')).toBe('sehuatang')
   })
 })

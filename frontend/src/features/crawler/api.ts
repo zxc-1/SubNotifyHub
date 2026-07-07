@@ -9,6 +9,9 @@ import type { SearchProvider } from './searchProviders'
 const PREFIX = '/admin/crawler/api'
 const POSTER_WALL_CACHE_TTL_MS = 5 * 60 * 1000
 
+/** 大文件导入上传专用长超时：40 万行 + 一致性备份耗时以分钟计。 */
+export const IMPORT_TIMEOUT_MS = 15 * 60 * 1000
+
 // ============ envelope ============
 
 interface SuccessEnvelope<T> {
@@ -214,6 +217,80 @@ export interface CrawlerSettings {
   [key: string]: unknown
 }
 
+// ============ 导入向导（NSFW 数据导入）合同 ============
+// 字段名保持后端 snake_case，避免与 externalMeta 的 camelCase 混用。
+
+export interface ImportIssue {
+  row?: number
+  code: string
+  message: string
+  field?: string
+  source?: string
+  tid?: string | number
+}
+
+export interface ImportPreview {
+  import_id: string
+  file_name: string
+  file_type: 'sqlite' | 'csv'
+  file_size: number
+  file_sha256: string
+  expires_at: string
+  source_rows: number
+  valid_rows: number
+  invalid_rows: number
+  insert_rows: number
+  update_rows: number
+  skip_rows: number
+  stale_rows: number
+  conflict_rows: number
+  duplicate_identity_rows: number
+  duplicate_source_magnet_groups: number
+  current_article_rows: number
+  sources: Record<string, number>
+  warnings: ImportIssue[]
+  errors: ImportIssue[]
+  truncated_errors: boolean
+}
+
+export interface ImportApplyResult {
+  applied: true
+  import_id: string
+  source_rows: number
+  insert_rows: number
+  update_rows: number
+  skip_rows: number
+  stale_rows: number
+  conflict_rows: number
+  invalid_rows: number
+  duplicate_identity_rows: number
+  backup_id: string
+  backup_name: string
+  sources: Record<string, number>
+  warnings: ImportIssue[]
+}
+
+export type ImportJobStatus = 'queued' | 'running' | 'succeeded' | 'failed'
+export type ImportJobPhase = 'reading' | 'backup' | 'committing' | 'done' | 'failed' | null
+
+export interface ImportJob {
+  job_id: string
+  import_id: string
+  status: ImportJobStatus
+  phase: ImportJobPhase
+  progress_rows: number
+  total_rows: number | null
+  started_at: string | null
+  finished_at: string | null
+  result: ImportApplyResult | null
+  error: ImportIssue | null
+}
+
+export interface ImportPreviewOptions {
+  onProgress?: (loaded: number, total: number | null) => void
+  signal?: AbortSignal
+}
+
 // ============ 主 API 工厂 ============
 
 export function useCrawlerApi() {
@@ -264,6 +341,10 @@ export function useCrawlerApi() {
       coverUrl(id: number | string): string {
         return `${PREFIX}/posters/${encodeURIComponent(String(id))}/cover`
       },
+      // 导入成功后清理海报墙 GET 缓存，避免后续普通 loadPosters() 在 TTL 内回退旧列表。
+      clearCache() {
+        api.clearCache(`${PREFIX}/posters`)
+      },
     },
     tasks: {
       list() {
@@ -288,7 +369,7 @@ export function useCrawlerApi() {
       },
     },
     stats: {
-      sectionStock(source = 'sht') {
+      sectionStock(source = 'sehuatang') {
         return G<SectionStockItem[]>('/stats/section-stock', { source }, { cacheMs: 60000 })
       },
     },
@@ -301,6 +382,27 @@ export function useCrawlerApi() {
       },
       testCd2(payload: Record<string, unknown> = {}) {
         return P<{ ok?: boolean; message?: string }>('/settings/test-cd2', payload)
+      },
+    },
+    imports: {
+      // 大文件上传：底层走 ApiClient 受控 XHR helper，保留 CSRF/401/错误类型语义并暴露上传进度。
+      // helper 已返回 unwrap 后的 data，故此处不再 unwrap。
+      preview(file: File, options?: ImportPreviewOptions): Promise<ImportPreview> {
+        const form = new FormData()
+        form.append('file', file, file.name)
+        return api.uploadFormWithProgress<ImportPreview>(`${PREFIX}/import/preview`, form, {
+          timeoutMs: IMPORT_TIMEOUT_MS,
+          onProgress: options?.onProgress,
+          signal: options?.signal,
+        })
+      },
+      // apply 只提交 import_id + confirm（短请求），立即返回完整 queued ImportJob，不二次上传文件。
+      apply(input: { import_id: string; confirm: true }): Promise<ImportJob> {
+        return P<ImportJob>('/import/apply', input)
+      },
+      // 轮询 job 状态，前端用 setInterval 定时调用直到 status 进终态。
+      jobStatus(jobId: string): Promise<ImportJob> {
+        return G<ImportJob>(`/import/jobs/${encodeURIComponent(jobId)}`)
       },
     },
   }

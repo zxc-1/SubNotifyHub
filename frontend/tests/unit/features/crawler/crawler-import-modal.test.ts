@@ -1,0 +1,448 @@
+// tests/unit/features/crawler/crawler-import-modal.test.ts — 导入向导状态机
+// 覆盖状态：idle -> previewing -> previewReady/previewBlocked/previewError
+//          -> submitting -> polling -> done/applyError
+// 以及轮询：setInterval 拉 jobStatus、终态停轮询、传输错误重试阈值、401、job not found、abort 上传。
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import { AbortError, ApiError, NetworkError } from '@/api/errors'
+
+const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn() }
+vi.mock('@/composables/useToast', () => ({ useToast: () => toast }))
+
+// 受控 mock crawler api：imports.preview/apply/jobStatus + posters.clearCache。
+const imports = {
+  preview: vi.fn(),
+  apply: vi.fn(),
+  jobStatus: vi.fn(),
+}
+const posters = { clearCache: vi.fn() }
+vi.mock('@/features/crawler/api', () => ({
+  useCrawlerApi: () => ({ imports, posters }),
+  IMPORT_TIMEOUT_MS: 15 * 60 * 1000,
+}))
+
+const CrawlerImportModal = (
+  await import('@/features/crawler/components/CrawlerImportModal.vue')
+).default
+
+function mountModal() {
+  return mount(CrawlerImportModal, {
+    props: { open: true },
+    global: { stubs: { teleport: true } },
+  })
+}
+
+function makeFile(name = 'nsfw.db'): File {
+  return new File(['x'], name, { type: 'application/octet-stream' })
+}
+
+// 通过组件内 file input 选择文件。
+async function selectFile(wrapper: ReturnType<typeof mountModal>, file = makeFile()) {
+  const input = wrapper.get('[data-test="import-file"]')
+  Object.defineProperty(input.element, 'files', { value: [file], configurable: true })
+  await input.trigger('change')
+  await flushPromises()
+}
+
+function previewFixture(over: Record<string, unknown> = {}) {
+  return {
+    import_id: 'imp_1',
+    file_name: 'nsfw.db',
+    file_type: 'sqlite',
+    file_size: 100,
+    file_sha256: 'sha',
+    expires_at: '2026-07-06T16:30:00Z',
+    source_rows: 10,
+    valid_rows: 10,
+    invalid_rows: 0,
+    insert_rows: 10,
+    update_rows: 0,
+    skip_rows: 0,
+    stale_rows: 0,
+    conflict_rows: 0,
+    duplicate_identity_rows: 0,
+    duplicate_source_magnet_groups: 0,
+    current_article_rows: 0,
+    sources: { sehuatang: 10 },
+    warnings: [],
+    errors: [],
+    truncated_errors: false,
+    ...over,
+  }
+}
+
+function jobFixture(over: Record<string, unknown> = {}) {
+  return {
+    job_id: 'job_1',
+    import_id: 'imp_1',
+    status: 'queued',
+    phase: null,
+    progress_rows: 0,
+    total_rows: null,
+    started_at: null,
+    finished_at: null,
+    result: null,
+    error: null,
+    ...over,
+  }
+}
+
+describe('CrawlerImportModal 状态机', () => {
+  beforeEach(() => {
+    // mockReset 同时清调用记录与实现，避免上一个用例的 mockResolvedValue/mockRejectedValue
+    // 泄漏到后续用例（clearAllMocks 只清调用记录，不清持久实现）。
+    imports.preview.mockReset()
+    imports.apply.mockReset()
+    imports.jobStatus.mockReset()
+    posters.clearCache.mockReset()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('idle 选择文件后进入 previewing 并调用 preview', async () => {
+    let resolvePreview!: (v: unknown) => void
+    imports.preview.mockReturnValueOnce(new Promise((r) => (resolvePreview = r)))
+    const wrapper = mountModal()
+
+    await selectFile(wrapper)
+
+    expect(imports.preview).toHaveBeenCalledTimes(1)
+    expect(wrapper.get('[data-test="import-state"]').text()).toContain('previewing')
+
+    resolvePreview(previewFixture())
+    await flushPromises()
+  })
+
+  it('preview 成功进入 previewReady 并展示统计', async () => {
+    imports.preview.mockResolvedValueOnce(
+      previewFixture({ insert_rows: 3, update_rows: 1, skip_rows: 5, stale_rows: 2, conflict_rows: 0 }),
+    )
+    const wrapper = mountModal()
+    await selectFile(wrapper)
+
+    expect(wrapper.get('[data-test="import-state"]').text()).toContain('previewReady')
+    const text = wrapper.text()
+    expect(text).toContain('3')
+    expect(text).toContain('5')
+  })
+
+  it('preview 返回 errors 进入 previewBlocked，确认按钮禁用', async () => {
+    imports.preview.mockResolvedValueOnce(
+      previewFixture({ errors: [{ code: 'INVALID_IMPORT_SOURCE', message: '未知来源' }] }),
+    )
+    const wrapper = mountModal()
+    await selectFile(wrapper)
+
+    expect(wrapper.get('[data-test="import-state"]').text()).toContain('previewBlocked')
+    expect(wrapper.get('[data-test="import-confirm"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.text()).toContain('未知来源')
+  })
+
+  it('preview 请求失败（非 abort）进入 previewError', async () => {
+    imports.preview.mockRejectedValueOnce(new NetworkError('网络异常'))
+    const wrapper = mountModal()
+    await selectFile(wrapper)
+
+    expect(wrapper.get('[data-test="import-state"]').text()).toContain('previewError')
+  })
+
+  it('previewing 时关闭会 abort 上传且不进入 previewError', async () => {
+    let rejectPreview!: (e: unknown) => void
+    imports.preview.mockReturnValueOnce(new Promise((_r, rej) => (rejectPreview = rej)))
+    const wrapper = mountModal()
+    await selectFile(wrapper)
+
+    // 关闭触发 abort：模拟 helper 抛 AbortError
+    await wrapper.setProps({ open: false })
+    rejectPreview(new AbortError('上传已取消'))
+    await flushPromises()
+
+    // abort 是正常取消路径：重开后状态回到 idle，而非 previewError
+    await wrapper.setProps({ open: true })
+    await flushPromises()
+    const state = wrapper.get('[data-test="import-state"]').text()
+    expect(state).not.toContain('previewError')
+    expect(state).toContain('idle')
+  })
+
+  it('确认导入进入 submitting 再进入 polling 展示 phase 与进度', async () => {
+    vi.useFakeTimers()
+    imports.preview.mockResolvedValueOnce(previewFixture())
+    const wrapper = mountModal()
+    // fake timers 下 preview 是立即 resolve 的 promise
+    await selectFile(wrapper)
+    await flushPromises()
+
+    imports.apply.mockResolvedValueOnce(jobFixture({ status: 'queued' }))
+    imports.jobStatus.mockResolvedValue(
+      jobFixture({ status: 'running', phase: 'reading', progress_rows: 5, total_rows: 10 }),
+    )
+
+    await wrapper.get('[data-test="import-confirm"]').trigger('click')
+    await flushPromises()
+
+    // 触发一次轮询
+    await vi.advanceTimersByTimeAsync(2000)
+    await flushPromises()
+
+    const text = wrapper.get('[data-test="import-state"]').text()
+    expect(text).toContain('polling')
+    expect(imports.jobStatus).toHaveBeenCalledWith('job_1')
+  })
+
+  it('job succeeded 进入 done、停轮询并 emit imported（缓存清理由父页面处理）', async () => {
+    vi.useFakeTimers()
+    imports.preview.mockResolvedValueOnce(previewFixture())
+    const wrapper = mountModal()
+    await selectFile(wrapper)
+    await flushPromises()
+
+    imports.apply.mockResolvedValueOnce(jobFixture({ status: 'queued' }))
+    imports.jobStatus.mockResolvedValueOnce(
+      jobFixture({ status: 'succeeded', phase: 'done', result: { applied: true, insert_rows: 10 } }),
+    )
+
+    await wrapper.get('[data-test="import-confirm"]').trigger('click')
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(2000)
+    await flushPromises()
+
+    expect(wrapper.get('[data-test="import-state"]').text()).toContain('done')
+    expect(posters.clearCache).not.toHaveBeenCalled()
+    expect(wrapper.emitted('imported')).toBeTruthy()
+
+    // 停轮询：再推进不再调用 jobStatus
+    const calls = imports.jobStatus.mock.calls.length
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(imports.jobStatus.mock.calls.length).toBe(calls)
+  })
+
+  it('job failed 进入 applyError 展示 error', async () => {
+    vi.useFakeTimers()
+    imports.preview.mockResolvedValueOnce(previewFixture())
+    const wrapper = mountModal()
+    await selectFile(wrapper)
+    await flushPromises()
+
+    imports.apply.mockResolvedValueOnce(jobFixture({ status: 'queued' }))
+    imports.jobStatus.mockResolvedValueOnce(
+      jobFixture({ status: 'failed', phase: 'failed', error: { code: 'IMPORT_BACKUP_FAILED', message: '备份失败' } }),
+    )
+
+    await wrapper.get('[data-test="import-confirm"]').trigger('click')
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(2000)
+    await flushPromises()
+
+    expect(wrapper.get('[data-test="import-state"]').text()).toContain('applyError')
+    expect(wrapper.text()).toContain('备份失败')
+  })
+
+  it('轮询单次 NetworkError 保持 polling 并继续重试', async () => {
+    vi.useFakeTimers()
+    imports.preview.mockResolvedValueOnce(previewFixture())
+    const wrapper = mountModal()
+    await selectFile(wrapper)
+    await flushPromises()
+
+    imports.apply.mockResolvedValueOnce(jobFixture({ status: 'queued' }))
+    imports.jobStatus
+      .mockRejectedValueOnce(new NetworkError('网络异常'))
+      .mockResolvedValueOnce(jobFixture({ status: 'running', phase: 'reading' }))
+
+    await wrapper.get('[data-test="import-confirm"]').trigger('click')
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(2000)
+    await flushPromises()
+
+    // 单次失败仍保持 polling
+    expect(wrapper.get('[data-test="import-state"]').text()).toContain('polling')
+
+    await vi.advanceTimersByTimeAsync(2000)
+    await flushPromises()
+    expect(wrapper.get('[data-test="import-state"]').text()).toContain('polling')
+  })
+
+  it('连续第 5 次传输失败进入可恢复 applyError', async () => {
+    vi.useFakeTimers()
+    imports.preview.mockResolvedValueOnce(previewFixture())
+    const wrapper = mountModal()
+    await selectFile(wrapper)
+    await flushPromises()
+
+    imports.apply.mockResolvedValueOnce(jobFixture({ status: 'queued' }))
+    imports.jobStatus.mockRejectedValue(new NetworkError('网络异常'))
+
+    await wrapper.get('[data-test="import-confirm"]').trigger('click')
+    await flushPromises()
+
+    for (let i = 0; i < 5; i++) {
+      await vi.advanceTimersByTimeAsync(2000)
+      await flushPromises()
+    }
+
+    expect(wrapper.get('[data-test="import-state"]').text()).toContain('applyError')
+  })
+
+  it('轮询命中 IMPORT_JOB_NOT_FOUND 立即进入 applyError 并停轮询', async () => {
+    vi.useFakeTimers()
+    imports.preview.mockResolvedValueOnce(previewFixture())
+    const wrapper = mountModal()
+    await selectFile(wrapper)
+    await flushPromises()
+
+    imports.apply.mockResolvedValueOnce(jobFixture({ status: 'queued' }))
+    imports.jobStatus.mockRejectedValueOnce(
+      new ApiError('job 不存在', 404, 'IMPORT_JOB_NOT_FOUND'),
+    )
+
+    await wrapper.get('[data-test="import-confirm"]').trigger('click')
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(2000)
+    await flushPromises()
+
+    expect(wrapper.get('[data-test="import-state"]').text()).toContain('applyError')
+    const calls = imports.jobStatus.mock.calls.length
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(imports.jobStatus.mock.calls.length).toBe(calls)
+  })
+
+  it('重新选择文件清空旧 preview 与 import_id', async () => {
+    imports.preview
+      .mockResolvedValueOnce(previewFixture({ import_id: 'imp_old', insert_rows: 1 }))
+      .mockResolvedValueOnce(previewFixture({ import_id: 'imp_new', insert_rows: 99 }))
+    const wrapper = mountModal()
+    await selectFile(wrapper)
+    expect(wrapper.text()).toContain('1')
+
+    await selectFile(wrapper, makeFile('other.csv'))
+    expect(wrapper.get('[data-test="import-state"]').text()).toContain('previewReady')
+    expect(wrapper.text()).toContain('99')
+  })
+
+  it('submitting/polling 期间 emit busy-change(true)，终态 emit false', async () => {
+    vi.useFakeTimers()
+    imports.preview.mockResolvedValueOnce(previewFixture())
+    const wrapper = mountModal()
+    await selectFile(wrapper)
+    await flushPromises()
+
+    imports.apply.mockResolvedValueOnce(jobFixture({ status: 'queued' }))
+    imports.jobStatus.mockResolvedValueOnce(jobFixture({ status: 'succeeded', phase: 'done', result: {} }))
+
+    await wrapper.get('[data-test="import-confirm"]').trigger('click')
+    await flushPromises()
+
+    const busy = wrapper.emitted('busy-change') as boolean[][]
+    expect(busy).toBeTruthy()
+    expect(busy[0][0]).toBe(true)
+
+    await vi.advanceTimersByTimeAsync(2000)
+    await flushPromises()
+    const busyAfter = wrapper.emitted('busy-change') as boolean[][]
+    expect(busyAfter[busyAfter.length - 1][0]).toBe(false)
+  })
+
+  it('可恢复 applyError 点「重试导入」重新提交 apply 并回到 polling', async () => {
+    vi.useFakeTimers()
+    imports.preview.mockResolvedValueOnce(previewFixture())
+    const wrapper = mountModal()
+    await selectFile(wrapper)
+    await flushPromises()
+
+    // 首次 apply -> job failed（可恢复）
+    imports.apply.mockResolvedValueOnce(jobFixture({ status: 'queued' }))
+    imports.jobStatus.mockResolvedValueOnce(
+      jobFixture({ status: 'failed', phase: 'failed', error: { code: 'IMPORT_BACKUP_FAILED', message: '备份失败' } }),
+    )
+    await wrapper.get('[data-test="import-confirm"]').trigger('click')
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(2000)
+    await flushPromises()
+    expect(wrapper.get('[data-test="import-state"]').text()).toContain('applyError')
+
+    // 重试：再次 apply -> running
+    imports.apply.mockClear()
+    imports.apply.mockResolvedValueOnce(jobFixture({ status: 'queued', job_id: 'job_2' }))
+    imports.jobStatus.mockResolvedValue(jobFixture({ status: 'running', phase: 'reading', job_id: 'job_2' }))
+
+    await wrapper.get('[data-test="import-retry"]').trigger('click')
+    await flushPromises()
+
+    // 重试必须真正重新调用 apply（复用同一 import_id）
+    expect(imports.apply).toHaveBeenCalledTimes(1)
+    expect(imports.apply).toHaveBeenCalledWith({ import_id: 'imp_1', confirm: true })
+
+    await vi.advanceTimersByTimeAsync(2000)
+    await flushPromises()
+    expect(wrapper.get('[data-test="import-state"]').text()).toContain('polling')
+  })
+
+  it('IMPORT_JOB_NOT_FOUND 不显示「重试导入」，改为「重新选择文件」', async () => {
+    vi.useFakeTimers()
+    imports.preview.mockResolvedValueOnce(previewFixture())
+    const wrapper = mountModal()
+    await selectFile(wrapper)
+    await flushPromises()
+
+    imports.apply.mockResolvedValueOnce(jobFixture({ status: 'queued' }))
+    imports.jobStatus.mockRejectedValueOnce(new ApiError('job 不存在', 404, 'IMPORT_JOB_NOT_FOUND'))
+
+    await wrapper.get('[data-test="import-confirm"]').trigger('click')
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(2000)
+    await flushPromises()
+
+    expect(wrapper.get('[data-test="import-state"]').text()).toContain('applyError')
+    // 会话丢失不可重试：无「重试导入」按钮，提供「重新选择文件」
+    expect(wrapper.find('[data-test="import-retry"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="import-reselect"]').exists()).toBe(true)
+  })
+
+  it('apply 提交阶段 IMPORT_PREVIEW_EXPIRED 不显示「重试导入」，要求重新选择文件', async () => {
+    imports.preview.mockResolvedValueOnce(previewFixture())
+    const wrapper = mountModal()
+    await selectFile(wrapper)
+    await flushPromises()
+
+    imports.apply.mockRejectedValueOnce(new ApiError('预检已过期', 410, 'IMPORT_PREVIEW_EXPIRED'))
+
+    await wrapper.get('[data-test="import-confirm"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get('[data-test="import-state"]').text()).toContain('applyError')
+    expect(wrapper.text()).toContain('预检已过期')
+    expect(wrapper.find('[data-test="import-retry"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="import-reselect"]').exists()).toBe(true)
+  })
+
+  it('轮询单次传输失败展示「正在重试」提示', async () => {
+    vi.useFakeTimers()
+    imports.preview.mockResolvedValueOnce(previewFixture())
+    const wrapper = mountModal()
+    await selectFile(wrapper)
+    await flushPromises()
+
+    imports.apply.mockResolvedValueOnce(jobFixture({ status: 'queued' }))
+    imports.jobStatus
+      .mockRejectedValueOnce(new NetworkError('网络异常'))
+      .mockResolvedValue(jobFixture({ status: 'running', phase: 'reading' }))
+
+    await wrapper.get('[data-test="import-confirm"]').trigger('click')
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(2000)
+    await flushPromises()
+
+    // 仍在 polling，且展示可见重试提示
+    expect(wrapper.get('[data-test="import-state"]').text()).toContain('polling')
+    expect(wrapper.text()).toContain('正在重试')
+
+    // 下次成功后提示消失
+    await vi.advanceTimersByTimeAsync(2000)
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('正在重试')
+  })
+})

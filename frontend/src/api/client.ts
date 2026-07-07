@@ -1,7 +1,14 @@
 // api/client.ts —— ApiClient 基类
 // 职责：URL 拼接、JSON 序列化、错误归一化、超时、可选缓存、401 派发
 
-import { AbortError, ApiError, NetworkError, TimeoutError, parseErrorResponse } from './errors'
+import {
+  AbortError,
+  ApiError,
+  NetworkError,
+  TimeoutError,
+  UnauthorizedError,
+  parseErrorResponse,
+} from './errors'
 import { cacheGet, cacheSet, cacheKey, cacheTimestamp, cacheClear } from './cache'
 
 export interface ApiClientOptions {
@@ -18,6 +25,16 @@ export interface RequestOptions {
   /** 跳过缓存强制刷新 */
   noCache?: boolean
   headers?: HeadersInit
+  timeoutMs?: number
+}
+
+/** 受控上传选项：在标准超时/取消之外额外暴露上传进度回调。 */
+export interface UploadRequestOptions {
+  /** 上传进度回调：total 不可计算时为 null。 */
+  onProgress?: (loaded: number, total: number | null) => void
+  /** 外部取消信号；abort 时抛 AbortError。 */
+  signal?: AbortSignal
+  /** 上传专用超时（大文件建议远大于默认 15s）。 */
   timeoutMs?: number
 }
 
@@ -227,6 +244,105 @@ export class ApiClient {
     }
     return await res.text()
   }
+
+  /**
+   * 受控 XHR 上传（大文件专用）：fetch 无上传进度事件，故走 XMLHttpRequest。
+   * 复用 ApiClient 的动态 headers（含 CSRF）、401 处理、envelope 解包与错误类型语义，
+   * 额外暴露上传进度回调、长超时与 AbortSignal 取消。返回已 unwrap 的 data。
+   */
+  uploadFormWithProgress<T = unknown>(
+    path: string,
+    form: FormData,
+    opts: UploadRequestOptions = {},
+  ): Promise<T> {
+    const url = joinUrl(this.base, path)
+    const timeoutMs = opts.timeoutMs ?? this.opts.timeoutMs ?? 15000
+    return new Promise<T>((resolve, reject) => {
+      const xhr = new XMLHttpRequest()
+      xhr.open('POST', url)
+      xhr.withCredentials = true
+      xhr.timeout = timeoutMs
+
+      // 动态 headers（含 X-CSRF-Token）逐个注入；不手动设置 Content-Type，
+      // 让浏览器为 FormData 自动带上 multipart boundary。
+      const headers = new Headers(this.opts.headers?.() ?? {})
+      headers.forEach((v, k) => {
+        if (k.toLowerCase() === 'content-type') return
+        xhr.setRequestHeader(k, v)
+      })
+      if (!headers.has('Accept')) xhr.setRequestHeader('Accept', 'application/json')
+
+      if (opts.onProgress) {
+        xhr.upload.onprogress = (e: ProgressEvent) => {
+          opts.onProgress?.(e.loaded, e.lengthComputable ? e.total : null)
+        }
+      }
+
+      const abortXhr = () => {
+        try {
+          xhr.abort()
+        } catch {
+          /* ignore */
+        }
+      }
+      const cleanup = () => {
+        opts.signal?.removeEventListener('abort', abortXhr)
+      }
+
+      xhr.onload = () => {
+        cleanup()
+        let parsed: unknown = null
+        const raw = xhr.responseText
+        const ct = xhr.getResponseHeader('content-type') ?? ''
+        if (ct.includes('application/json') && raw) {
+          try {
+            parsed = JSON.parse(raw)
+          } catch {
+            parsed = null
+          }
+        } else {
+          parsed = raw || null
+        }
+
+        if (xhr.status >= 200 && xhr.status < 300) {
+          try {
+            resolve(unwrapEnvelope<T>(parsed))
+          } catch (e) {
+            reject(e)
+          }
+          return
+        }
+
+        if (xhr.status === 401) this.opts.onUnauthorized?.()
+        reject(errorFromXhr(xhr.status, parsed))
+      }
+
+      xhr.onerror = () => {
+        cleanup()
+        reject(new NetworkError('网络异常'))
+      }
+      xhr.ontimeout = () => {
+        cleanup()
+        reject(new TimeoutError())
+      }
+      xhr.onabort = () => {
+        cleanup()
+        reject(new AbortError('上传已取消', String(opts.signal?.reason ?? '')))
+      }
+
+      if (opts.signal) {
+        if (opts.signal.aborted) {
+          abortXhr()
+          cleanup()
+          reject(new AbortError('上传已取消', String(opts.signal.reason ?? '')))
+          return
+        }
+        opts.signal.addEventListener('abort', abortXhr)
+      }
+
+      xhr.send(form)
+    })
+  }
 }
 
 function isEnvelope(raw: unknown): raw is ApiEnvelope<unknown> {
@@ -256,6 +372,17 @@ function normalizeEnvelope<T>(raw: unknown): ApiEnvelope<T> {
     throw new ApiError(err?.message ?? '操作失败', 400, err?.code, err?.details)
   }
   return raw as ApiEnvelope<T>
+}
+
+/** 从 XHR 非 2xx 响应构造归一化错误，复用 envelope error.code/message/details 语义。 */
+function errorFromXhr(status: number, parsed: unknown): ApiError {
+  const envelopeError =
+    isEnvelope(parsed) && !parsed.success ? (parsed.error ?? null) : null
+  const msg = envelopeError?.message ?? `HTTP ${status}`
+  const code = envelopeError?.code
+  const details = envelopeError && 'details' in envelopeError ? envelopeError.details : parsed
+  if (status === 401) return new UnauthorizedError(msg)
+  return new ApiError(msg, status, code, details)
 }
 
 export { ApiError, AbortError, NetworkError, TimeoutError } from './errors'

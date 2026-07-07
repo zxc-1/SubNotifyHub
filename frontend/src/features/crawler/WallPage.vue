@@ -7,27 +7,28 @@ import './crawler.css'
 
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { storeToRefs } from 'pinia'
+import { onBeforeRouteLeave } from 'vue-router'
 import { useToast } from '@/composables/useToast'
 import { useDebouncedSync } from '@/composables/useDebouncedSync'
 
 import Icon from '@/components/Icon.vue'
 import CrawlerSettingsModal from './components/CrawlerSettingsModal.vue'
+import CrawlerImportModal from './components/CrawlerImportModal.vue'
 import PosterDetailModal from './components/PosterDetailModal.vue'
 import PosterGrid from './components/PosterGrid.vue'
 import { useCrawlerStore } from './store'
+import { useCrawlerApi } from './api'
 import { paginate } from './utils'
+import { SOURCE_FILTER_OPTIONS } from './sourceMap'
 import type { Poster } from './api'
 
 const store = useCrawlerStore()
+const api = useCrawlerApi()
 const toast = useToast()
 const { wall, filteredPosters, totalPages } = storeToRefs(store)
 
-const SOURCE_OPTIONS = [
-  { value: '', label: '全部' },
-  { value: 'sht', label: 'SHT' },
-  { value: 't66y', label: 'T66Y' },
-  { value: 'x1080x', label: 'X1080X' },
-]
+// 来源筛选项使用 canonical id（SHT 项 value 为 sehuatang），集中维护于 sourceMap。
+const SOURCE_OPTIONS = SOURCE_FILTER_OPTIONS
 const TIME_OPTIONS = [
   { value: '24h', label: '24 小时' },
   { value: '7d', label: '7 天' },
@@ -136,6 +137,39 @@ function closeSettings(): void {
   settingsOpen.value = false
 }
 
+// ----- 数据导入向导 -----
+const importOpen = ref(false)
+const isImportBusy = ref(false)
+function openImport(): void {
+  importOpen.value = true
+}
+function closeImport(): void {
+  importOpen.value = false
+}
+function onImportBusyChange(busy: boolean): void {
+  isImportBusy.value = busy
+}
+async function onImported(): Promise<void> {
+  // 清理 posters GET 缓存，避免后续普通 loadPosters 命中旧列表；再强制刷新。
+  api.posters.clearCache()
+  await store.loadPosters(true)
+  toast.success('数据导入完成，海报墙已刷新')
+}
+
+// submitting/polling 期间阻止 SPA 导航，避免 route-change abort apply 或让后台 job 变 orphan。
+// 但强制认证跳转（/login 或已登出）必须放行，避免与 401 登录跳转互锁。
+onBeforeRouteLeave((to) => {
+  if (!isImportBusy.value) return true
+  const path = (to as { path?: string })?.path ?? ''
+  const isPublicRoute = (to as { meta?: { public?: boolean } })?.meta?.public === true
+  if (path === '/login' || isPublicRoute) {
+    isImportBusy.value = false
+    return true
+  }
+  toast.info('导入进行中，完成后再离开')
+  return false
+})
+
 async function onDeliver(id: Poster['id']): Promise<void> {
   const p = wall.value.posters.find((x) => String(x.id) === String(id))
   if (p) toast.info(`正在投递「${p.title.slice(0, 20)}…」`)
@@ -204,6 +238,16 @@ onBeforeUnmount(() => {
             <button class="btn btn-secondary" id="btnRefresh" type="button" @click="onRefresh">
               <Icon name="refresh" />
               刷新
+            </button>
+            <button
+              class="btn btn-secondary"
+              type="button"
+              data-test="crawler-import-open"
+              aria-label="导入 NSFW 数据"
+              @click="openImport"
+            >
+              <Icon name="export" />
+              导入数据
             </button>
             <button
               type="button"
@@ -441,6 +485,13 @@ onBeforeUnmount(() => {
     </main>
 
     <CrawlerSettingsModal :open="settingsOpen" @close="closeSettings" />
+
+    <CrawlerImportModal
+      :open="importOpen"
+      @close="closeImport"
+      @imported="onImported"
+      @busy-change="onImportBusyChange"
+    />
 
     <PosterDetailModal
       :open="wall.detailOpen"

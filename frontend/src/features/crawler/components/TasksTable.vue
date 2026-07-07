@@ -10,6 +10,7 @@ import Icon from '@/components/Icon.vue'
 import { useDebouncedSync } from '@/composables/useDebouncedSync'
 import { useCrawlerStore } from '../store'
 import { fmtFreq, formatTime, nextRunStr, paginate } from '../utils'
+import { sourceLabel } from '../sourceMap'
 import type { Task } from '../api'
 
 const store = useCrawlerStore()
@@ -391,7 +392,7 @@ async function onBulk(op: 'enable' | 'disable' | 'run' | 'delete'): Promise<void
             </span>
           </div>
           <div class="tasks-td col-source" role="cell">
-            <span class="row-sources">{{ (t.sources || []).join(' · ') || '—' }}</span>
+            <span class="row-sources">{{ (t.sources || []).map(sourceLabel).join(' · ') || '—' }}</span>
             <span class="row-sections">{{ (t.sections || []).join(' / ') || '—' }}</span>
           </div>
           <div class="tasks-td col-spark" role="cell">

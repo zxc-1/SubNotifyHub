@@ -8,6 +8,7 @@ import type { ExternalMeta, PosterDetail } from '../api'
 import { formatTime } from '../utils'
 import PosterSearchLinks from './PosterSearchLinks.vue'
 import type { SearchProvider } from '../searchProviders'
+import { sourceLabel } from '../sourceMap'
 
 interface Props {
   detail: PosterDetail | null
@@ -47,7 +48,7 @@ const rows = computed(() => {
   const mergedTags = d.tags?.length ? d.tags : (e?.tags ?? [])
   if (mergedTags.length) out.push({ k: '标签', v: mergedTags.join(' · ') })
   if (typeof e?.rating === 'number') out.push({ k: '评分', v: String(e.rating) })
-  if (d.source) out.push({ k: '来源', v: String(d.source) })
+  if (d.source) out.push({ k: '来源', v: sourceLabel(String(d.source)) })
   if (d.section) out.push({ k: '板块', v: String(d.section) })
   if (d.tid) out.push({ k: 'TID', v: String(d.tid) })
   if (d.ts) out.push({ k: '采集时间', v: formatTime(d.ts) })

@@ -6,6 +6,7 @@ import { computed } from 'vue'
 import PosterImage from './PosterImage.vue'
 import type { Poster } from '../api'
 import { canDeliver, deliverLabel, formatTime } from '../utils'
+import { sourceLabel } from '../sourceMap'
 
 interface Props {
   poster: Poster
@@ -19,6 +20,8 @@ const emit = defineEmits<{
 
 const canQuickDeliver = computed(() => canDeliver(props.poster))
 const ctaTitle = computed(() => deliverLabel(props.poster))
+// 用户可见来源统一走集中 sourceLabel，避免卡片/aria 裸显示 canonical id。
+const sourceText = computed(() => sourceLabel(String(props.poster.source ?? '')))
 
 const STATUS_LABEL: Record<string, string> = {
   new: '新',
@@ -44,7 +47,7 @@ function onKey(e: KeyboardEvent): void {
     :data-id="poster.id"
     tabindex="0"
     role="button"
-    :aria-label="`${poster.title}（${poster.source}）`"
+    :aria-label="`${poster.title}（${sourceText}）`"
     @click="emit('open', poster.id)"
     @keydown="onKey"
   >
@@ -88,7 +91,7 @@ function onKey(e: KeyboardEvent): void {
           <span class="emby-mini">Emby</span>
           <span class="dot"></span>
         </template>
-        <span>{{ poster.source }}</span>
+        <span>{{ sourceText }}</span>
         <template v-if="poster.section">
           <span class="dot"></span>
           <span>{{ poster.section }}</span>

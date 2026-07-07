@@ -52,6 +52,15 @@ describe('PosterMetaList external metadata (Task 8)', () => {
     expect(wrapper.text()).toContain('JavDB')
   })
 
+  it('renders the source row using the centralized sourceLabel (SHT), not raw sehuatang', () => {
+    const wrapper = mount(PosterMetaList, {
+      props: { detail: { ...sampleDetail, source: 'sehuatang' } },
+    })
+    // 来源行展示集中 label，不裸显示 canonical id。
+    expect(wrapper.text()).toContain('SHT')
+    expect(wrapper.text()).not.toContain('sehuatang')
+  })
+
   it('keeps stale cached metadata visible with lastRefreshError', () => {
     const wrapper = mount(PosterMetaList, {
       props: {
