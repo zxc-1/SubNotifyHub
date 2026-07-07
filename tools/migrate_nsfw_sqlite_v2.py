@@ -11,6 +11,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterable
 
+from services.crawler.import_mapper import build_import_identity, canonicalize_import_source
+from services.crawler.import_models import LegacyNsfwRow
+
 BTIH_RE = re.compile(r"btih:([a-fA-F0-9]{40})")
 DDL_PATH = Path(__file__).resolve().parents[1] / "crawler" / "db" / "ddl_sqlite.sql"
 NSFW_COLUMNS = {
@@ -118,20 +121,25 @@ def _validate_source_rows(rows: list[dict[str, Any]]) -> int:
     for index, row in enumerate(rows, start=1):
         title = _clean_text(row.get("title"))
         magnet = _clean_text(row.get("magnet"))
-        source = _clean_text(row.get("website"))
+        source_raw = _clean_text(row.get("website"))
         if not title:
             raise ValueError(f"empty_required:title:row={index}")
         if not magnet:
             raise ValueError(f"empty_required:magnet:row={index}")
-        if not source:
+        if not source_raw:
             raise ValueError(f"empty_required:website:row={index}")
+        try:
+            source = canonicalize_import_source(source_raw)
+        except Exception as exc:
+            raise ValueError(f"invalid_import_source:row={index}") from exc
+
+        identity = build_import_identity(_legacy_import_row(row))
 
         detail_url = _clean_text(row.get("detail_url"))
         if detail_url:
             detail_urls[detail_url] = detail_urls.get(detail_url, 0) + 1
 
-        tid = _coerce_int(row.get("tid"))
-        if tid is not None:
+        for tid in identity.source_tid_candidates:
             key = (source, tid)
             source_tids[key] = source_tids.get(key, 0) + 1
 
@@ -200,7 +208,7 @@ def _insert_article(conn: sqlite3.Connection, row: dict[str, Any]) -> int:
         """,
         (
             _coerce_int(row.get("tid")),
-            _clean_text(row.get("website")),
+            _legacy_source(row),
             _clean_text(row.get("title")),
             _clean_text(row.get("publish_date")) or None,
             _clean_text(row.get("magnet")),
@@ -223,6 +231,7 @@ def _insert_article(conn: sqlite3.Connection, row: dict[str, Any]) -> int:
 
 def _insert_article_meta(conn: sqlite3.Connection, article_id: int, row: dict[str, Any]) -> None:
     raw = _extra_meta_fields(row)
+    raw["article_identity"] = _article_identity_meta(row)
     conn.execute(
         """
         INSERT INTO public.article_meta (article_id, raw, updated_at)
@@ -252,7 +261,7 @@ def _insert_article_flags(conn: sqlite3.Connection, article_id: int, row: dict[s
 
 
 def _touch_section(conn: sqlite3.Connection, row: dict[str, Any]) -> None:
-    source = _clean_text(row.get("website"))
+    source = _legacy_source(row)
     section = _clean_text(row.get("section"))
     if not source or not section:
         return
@@ -308,6 +317,38 @@ def _extra_meta_fields(row: dict[str, Any]) -> dict[str, Any]:
     return raw
 
 
+def _article_identity_meta(row: dict[str, Any]) -> dict[str, object]:
+    identity = build_import_identity(_legacy_import_row(row))
+    return {
+        "canonical_detail_url": identity.identity_canonical_detail_url,
+        "legacy_detail_url": identity.stored_detail_url,
+        "source_tid_candidates": identity.source_tid_candidates,
+    }
+
+
+def _legacy_import_row(row: dict[str, Any]) -> LegacyNsfwRow:
+    return LegacyNsfwRow(
+        row_number=int(row.get("__row_number") or 0),
+        original_filename="nsfw.db",
+        tid=_coerce_int(row.get("tid")),
+        number=_clean_text(row.get("number")) or None,
+        title=_clean_text(row.get("title")) or None,
+        publish_date=_clean_text(row.get("publish_date")) or None,
+        magnet=_clean_text(row.get("magnet")) or None,
+        preview_images=_clean_text(row.get("preview_images")) or None,
+        detail_url=_clean_text(row.get("detail_url")) or None,
+        size=_coerce_int(row.get("size")),
+        section=_clean_text(row.get("section")) or None,
+        category=_clean_text(row.get("category")) or None,
+        website=_clean_text(row.get("website")) or None,
+        create_time=_clean_text(row.get("create_time")) or None,
+        update_time=_clean_text(row.get("update_time")) or None,
+        sub_type=_clean_text(row.get("sub_type")) or None,
+        emby=_coerce_int(row.get("emby")),
+        extra=_extra_meta_fields(row),
+    )
+
+
 def _count(conn: sqlite3.Connection, table: str) -> int:
     return int(conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
 
@@ -339,6 +380,10 @@ def _json_list(values: Iterable[Any]) -> str:
 def _extract_btih(value: Any) -> str | None:
     match = BTIH_RE.search(str(value or ""))
     return match.group(1).lower() if match else None
+
+
+def _legacy_source(row: dict[str, Any]) -> str:
+    return canonicalize_import_source(_clean_text(row.get("website")))
 
 
 def _clean_text(value: Any) -> str:

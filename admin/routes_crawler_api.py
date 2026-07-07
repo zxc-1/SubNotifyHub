@@ -56,7 +56,7 @@ import re
 from datetime import datetime, timezone
 from typing import Any
 
-from fastapi import APIRouter, Body, Depends, Query, Request
+from fastapi import APIRouter, Body, Depends, File, Query, Request, UploadFile
 from fastapi.responses import FileResponse
 
 from core.bool_flags import parse_bool_flag
@@ -94,6 +94,8 @@ _EXTERNAL_METADATA_RATE_LIMITER = InMemoryExternalMetadataRateLimiter()
 # NOTE: ruff(B008) - avoid calling Body() in argument defaults.
 _TASK_UPSERT_BODY = Body(default_factory=dict)
 _SETTINGS_BODY = Body(default_factory=dict)
+_IMPORT_APPLY_BODY = Body(default_factory=dict)
+_IMPORT_PREVIEW_FILE = File(...)
 
 
 def _uc(request: Request):
@@ -139,7 +141,10 @@ def _unwrap_uc(resp: dict[str, Any] | None) -> tuple[bool, Any, dict[str, Any]]:
         err = resp.get("error") if isinstance(resp.get("error"), dict) else {}
         code = str(resp.get("code") or err.get("code") or "ERROR")
         message = str(resp.get("message") or err.get("message") or "操作失败")
-        return False, None, {"code": code, "message": message}
+        out = {"code": code, "message": message}
+        if err.get("details") is not None:
+            out["details"] = err.get("details")
+        return False, None, out
     data = resp.get("data") if "data" in resp else resp
     return True, data, {}
 
@@ -986,6 +991,50 @@ async def task_dashboard(
     payload = dict(data or {})
     payload.setdefault("live_run", None)
     return ok_envelope(payload)
+
+
+# ---------------------------------------------------------------------------
+# Import
+# ---------------------------------------------------------------------------
+
+
+@router.post("/import/preview")
+async def import_preview(
+    request: Request,
+    file: UploadFile = _IMPORT_PREVIEW_FILE,
+    _user: str = Depends(get_admin_user),
+) -> dict[str, Any]:
+    resp = await _uc(request).import_preview(file)
+    ok, data, error = _unwrap_uc(resp)
+    if not ok:
+        return {"success": False, "data": None, "error": error}
+    return ok_envelope(data or {})
+
+
+@router.post("/import/apply")
+async def import_apply(
+    request: Request,
+    body: dict[str, Any] = _IMPORT_APPLY_BODY,
+    _user: str = Depends(get_admin_user),
+) -> dict[str, Any]:
+    resp = await _uc(request).import_apply(import_id=str(body.get("import_id") or ""), confirm=bool(body.get("confirm") is True))
+    ok, data, error = _unwrap_uc(resp)
+    if not ok:
+        return {"success": False, "data": None, "error": error}
+    return ok_envelope(data or {})
+
+
+@router.get("/import/jobs/{job_id}")
+async def import_job_status(
+    request: Request,
+    job_id: str,
+    _user: str = Depends(get_admin_user),
+) -> dict[str, Any]:
+    resp = await _uc(request).import_job_status(job_id=job_id)
+    ok, data, error = _unwrap_uc(resp)
+    if not ok:
+        return {"success": False, "data": None, "error": error}
+    return ok_envelope(data or {})
 
 
 _UI_TO_DB_SOURCE = {

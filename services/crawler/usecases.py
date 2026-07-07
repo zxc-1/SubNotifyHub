@@ -32,6 +32,35 @@ def _now_ts() -> float:
     return utc_now().timestamp()
 
 
+def _encode_import_contract(value: Any) -> Any:
+    from fastapi.encoders import jsonable_encoder
+
+    return _map_import_issue_contract(jsonable_encoder(value))
+
+
+def _map_import_issue_contract(value: Any) -> Any:
+    if isinstance(value, list):
+        return [_map_import_issue_contract(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    mapped = {key: _map_import_issue_contract(item) for key, item in value.items()}
+    if "code" in mapped and "message" in mapped and ("row_number" in mapped or "details" in mapped):
+        details = mapped.get("details") if isinstance(mapped.get("details"), dict) else {}
+        issue: dict[str, Any] = {
+            "code": mapped.get("code"),
+            "message": mapped.get("message"),
+        }
+        row = mapped.get("row_number", details.get("row_number"))
+        if row is not None:
+            issue["row"] = row
+        for field in ("field", "source", "tid"):
+            value_for_field = details.get(field)
+            if value_for_field is not None:
+                issue[field] = value_for_field
+        return issue
+    return mapped
+
+
 async def _pool_table_exists(pool: Any, *, schema: str, table: str) -> bool:
     schema_name = str(schema or "").strip() or "crawler"
     table_name = str(table or "").strip()
@@ -188,6 +217,38 @@ class CrawlerAdminUsecase:
 
         svc = CrawlerDashboardService(context=self._handler_context())
         return await svc.task_dashboard(range=range)
+
+    async def import_preview(self, upload_file: Any) -> dict[str, Any]:
+        from services.crawler import import_service
+        from services.crawler.import_models import ImportValidationError
+
+        try:
+            preview = await import_service.create_preview_session(self.request, upload_file)
+        except ImportValidationError as exc:
+            return _resp_err(exc.code, exc.message, details=exc.details or None)
+        return _resp_ok(data=_encode_import_contract(preview))
+
+    async def import_apply(self, *, import_id: str, confirm: bool) -> dict[str, Any]:
+        from services.crawler import import_service
+        from services.crawler.import_models import ImportValidationError
+
+        runtime = getattr(getattr(self.request, "app", None).state, "crawler_import", None) if getattr(self.request, "app", None) else None
+        try:
+            job = await import_service.submit_apply_job(runtime, import_id, confirm=confirm)
+        except ImportValidationError as exc:
+            return _resp_err(exc.code, exc.message, details=exc.details or None)
+        return _resp_ok(data=_encode_import_contract(job))
+
+    async def import_job_status(self, *, job_id: str) -> dict[str, Any]:
+        from services.crawler import import_service
+        from services.crawler.import_models import ImportValidationError
+
+        runtime = getattr(getattr(self.request, "app", None).state, "crawler_import", None) if getattr(self.request, "app", None) else None
+        try:
+            job = await import_service.get_import_job(runtime, job_id)
+        except ImportValidationError as exc:
+            return _resp_err(exc.code, exc.message, details=exc.details or None)
+        return _resp_ok(data=_encode_import_contract(job))
 
     async def run_plan_once(self, *, plan_id: str) -> dict[str, Any]:
         from services.crawler import run_handlers
