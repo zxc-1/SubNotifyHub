@@ -151,7 +151,7 @@ export const useCrawlerStore = defineStore('crawler', () => {
     range: 'month',
     view: 'sections',
     data: null,
-    dbSource: 'sht',
+    dbSource: 'sehuatang',
     dbStock: [],
     loading: false,
     error: null,

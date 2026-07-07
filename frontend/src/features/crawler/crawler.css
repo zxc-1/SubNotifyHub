@@ -769,6 +769,14 @@ body.header-compact .page-meta-row {
     flex-direction: column;
     align-items: flex-start;
   }
+  .legacy-page-crawler .page-header-actions {
+    flex-wrap: wrap;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .legacy-page-crawler .page-header-actions .btn {
+    min-width: 0;
+  }
   .legacy-page-crawler .filter-search {
     min-width: 100%;
   }

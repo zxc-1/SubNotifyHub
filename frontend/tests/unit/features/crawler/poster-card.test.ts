@@ -39,4 +39,22 @@ describe('PosterCard', () => {
     const wrapper = mount(PosterCard, { props: { poster: basePoster } })
     expect(wrapper.get('img').attributes('referrerpolicy')).toBe('no-referrer')
   })
+
+  it('renders the canonical source via sourceLabel (SHT, not raw sehuatang)', () => {
+    const wrapper = mount(PosterCard, {
+      props: { poster: { ...basePoster, source: 'sehuatang' } },
+    })
+    const overlay = wrapper.get('.poster-info-overlay').text()
+    expect(overlay).toContain('SHT')
+    expect(overlay).not.toContain('sehuatang')
+  })
+
+  it('uses the source label in the accessible aria-label, not the raw id', () => {
+    const wrapper = mount(PosterCard, {
+      props: { poster: { ...basePoster, source: 'sehuatang' } },
+    })
+    const aria = wrapper.get('.poster-card').attributes('aria-label')
+    expect(aria).toContain('SHT')
+    expect(aria).not.toContain('sehuatang')
+  })
 })

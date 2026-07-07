@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createApp } from 'vue'
 import type { ApiClient } from '@/api/client'
+import { AbortError } from '@/api/errors'
 import { API_KEY } from '@/composables/useApi'
-import { useCrawlerApi } from '@/features/crawler/api'
+import { IMPORT_TIMEOUT_MS, useCrawlerApi } from '@/features/crawler/api'
 
 function withApiClient<T>(api: Partial<ApiClient>, fn: () => T): T {
   const app = createApp({})
@@ -18,5 +19,120 @@ describe('useCrawlerApi', () => {
     await crawlerApi.posters.list()
 
     expect(get).toHaveBeenCalledWith('/admin/crawler/api/posters', undefined, { cacheMs: 5 * 60 * 1000 })
+  })
+
+  it('stats.sectionStock 默认 source 锁定为 canonical sehuatang', async () => {
+    const get = vi.fn().mockResolvedValue({ success: true, data: [] })
+    const crawlerApi = withApiClient({ get, post: vi.fn() }, () => useCrawlerApi())
+
+    await crawlerApi.stats.sectionStock()
+
+    const [path] = get.mock.calls[0]
+    expect(path).toBe('/admin/crawler/api/stats/section-stock?source=sehuatang')
+  })
+})
+
+describe('useCrawlerApi.imports', () => {
+  function makeFile(): File {
+    return new File(['x'], 'nsfw.db', { type: 'application/octet-stream' })
+  }
+
+  it('preview 走受控 XHR 上传 helper，携带 file、长超时与进度/signal', async () => {
+    const uploadFormWithProgress = vi
+      .fn()
+      .mockResolvedValue({ import_id: 'imp_1', file_type: 'sqlite' })
+    const onProgress = vi.fn()
+    const controller = new AbortController()
+    const crawlerApi = withApiClient({ uploadFormWithProgress }, () => useCrawlerApi())
+
+    const res = await crawlerApi.imports.preview(makeFile(), {
+      onProgress,
+      signal: controller.signal,
+    })
+
+    expect(res.import_id).toBe('imp_1')
+    const [path, form, opts] = uploadFormWithProgress.mock.calls[0]
+    expect(path).toBe('/admin/crawler/api/import/preview')
+    expect(form).toBeInstanceOf(FormData)
+    expect((form as FormData).get('file')).toBeInstanceOf(File)
+    expect(opts.timeoutMs).toBe(IMPORT_TIMEOUT_MS)
+    expect(opts.onProgress).toBe(onProgress)
+    expect(opts.signal).toBe(controller.signal)
+  })
+
+  it('preview abort 时向上抛 AbortError（视为用户取消，不吞掉）', async () => {
+    const uploadFormWithProgress = vi.fn().mockRejectedValue(new AbortError('上传已取消'))
+    const crawlerApi = withApiClient({ uploadFormWithProgress }, () => useCrawlerApi())
+
+    await expect(crawlerApi.imports.preview(makeFile())).rejects.toBeInstanceOf(AbortError)
+  })
+
+  it('apply 走 api.post JSON body，返回完整 queued ImportJob', async () => {
+    const post = vi
+      .fn()
+      .mockResolvedValue({ success: true, data: { job_id: 'job_1', status: 'queued' } })
+    const crawlerApi = withApiClient({ post }, () => useCrawlerApi())
+
+    const job = await crawlerApi.imports.apply({ import_id: 'imp_1', confirm: true })
+
+    expect(job.job_id).toBe('job_1')
+    expect(job.status).toBe('queued')
+    const [path, body] = post.mock.calls[0]
+    expect(path).toBe('/admin/crawler/api/import/apply')
+    expect(body).toEqual({ import_id: 'imp_1', confirm: true })
+  })
+
+  it('jobStatus 走 api.get，返回 ImportJob', async () => {
+    const get = vi
+      .fn()
+      .mockResolvedValue({ success: true, data: { job_id: 'job_1', status: 'running', phase: 'reading' } })
+    const crawlerApi = withApiClient({ get }, () => useCrawlerApi())
+
+    const job = await crawlerApi.imports.jobStatus('job_1')
+
+    expect(job.status).toBe('running')
+    expect(job.phase).toBe('reading')
+    const [path] = get.mock.calls[0]
+    expect(path).toBe('/admin/crawler/api/import/jobs/job_1')
+  })
+
+  it('jobStatus succeeded 时保留最终 ImportApplyResult result', async () => {
+    const get = vi.fn().mockResolvedValue({
+      success: true,
+      data: {
+        job_id: 'job_1',
+        import_id: 'imp_1',
+        status: 'succeeded',
+        phase: 'done',
+        progress_rows: 10,
+        total_rows: 10,
+        result: {
+          applied: true,
+          import_id: 'imp_1',
+          insert_rows: 3,
+          update_rows: 1,
+          skip_rows: 6,
+          backup_id: 'bak_1',
+          backup_name: '20260706-153500-public.db',
+        },
+        error: null,
+      },
+    })
+    const crawlerApi = withApiClient({ get }, () => useCrawlerApi())
+
+    const job = await crawlerApi.imports.jobStatus('job_1')
+
+    expect(job.status).toBe('succeeded')
+    expect(job.result?.applied).toBe(true)
+    expect(job.result?.backup_name).toBe('20260706-153500-public.db')
+  })
+
+  it('posters.clearCache 清理 posters GET 缓存，避免导入后回退旧列表', () => {
+    const clearCache = vi.fn()
+    const crawlerApi = withApiClient({ clearCache }, () => useCrawlerApi())
+
+    crawlerApi.posters.clearCache()
+
+    expect(clearCache).toHaveBeenCalledWith('/admin/crawler/api/posters')
   })
 })

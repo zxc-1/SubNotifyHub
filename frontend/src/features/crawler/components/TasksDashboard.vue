@@ -7,6 +7,7 @@ import { storeToRefs } from 'pinia'
 import AreaChart from '../charts/AreaChart.vue'
 import { useCrawlerStore } from '../store'
 import type { DashRange, Task } from '../api'
+import { sourceLabel } from '../sourceMap'
 
 const store = useCrawlerStore()
 const { dash, tasks } = storeToRefs(store)
@@ -99,10 +100,12 @@ const VIEW_OPTIONS = [
   { value: 'sections', label: '按板块' },
   { value: 'sources', label: '按来源' },
 ]
+// value 用 canonical source（与 store.dash.dbSource 默认 sehuatang 一致，active 严格相等才命中）；
+// section-stock 后端对 canonical 入参兼容。label 走集中 sourceLabel。
 const DB_SOURCE_OPTIONS = [
-  { value: 'sht', label: 'sht' },
-  { value: 't66y', label: 't66y' },
-  { value: 'x1080x', label: 'x1080x' },
+  { value: 'sehuatang', label: sourceLabel('sehuatang') },
+  { value: 't66y', label: sourceLabel('t66y') },
+  { value: 'x1080x', label: sourceLabel('x1080x') },
   { value: 'all', label: '全部' },
 ]
 
@@ -344,13 +347,13 @@ onMounted(() => {
         :style="{ display: dash.view === 'sources' ? '' : 'none' }"
       >
         <span class="lg-item" data-key="sht"
-          ><span class="dot" style="background: #ff6b35"></span>sehuatang</span
+          ><span class="dot" style="background: #ff6b35"></span>{{ sourceLabel('sht') }}</span
         >
         <span class="lg-item" data-key="t66y"
-          ><span class="dot" style="background: #ffba08"></span>t66y</span
+          ><span class="dot" style="background: #ffba08"></span>{{ sourceLabel('t66y') }}</span
         >
         <span class="lg-item" data-key="x1080x"
-          ><span class="dot" style="background: #a855f7"></span>x1080x</span
+          ><span class="dot" style="background: #a855f7"></span>{{ sourceLabel('x1080x') }}</span
         >
       </div>
     </div>
@@ -407,7 +410,7 @@ onMounted(() => {
       <div class="aside-section">
         <div class="aside-head">
           <h3>数据库板块库存</h3>
-          <div class="range-switch range-switch-sm" id="dbSourceSwitch" aria-label="来源切换">
+          <div class="range-switch range-switch-sm" id="dbSourceSwitch" data-test="db-source-switch" aria-label="来源切换">
             <button
               v-for="opt in DB_SOURCE_OPTIONS"
               :key="opt.value"

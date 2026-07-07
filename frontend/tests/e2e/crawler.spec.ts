@@ -215,3 +215,245 @@ test.describe('admin_crawler 业务流程', () => {
     await expect(page.locator('#btnNewTask')).toBeVisible()
   })
 })
+
+test.describe('admin_crawler 数据导入向导', () => {
+  const PREVIEW_OK = {
+    import_id: 'imp_e2e_1',
+    file_name: 'nsfw.db',
+    file_type: 'sqlite',
+    file_size: 100,
+    file_sha256: 'sha-e2e',
+    expires_at: '2026-07-06T16:30:00Z',
+    source_rows: 10,
+    valid_rows: 10,
+    invalid_rows: 0,
+    insert_rows: 8,
+    update_rows: 1,
+    skip_rows: 1,
+    stale_rows: 0,
+    conflict_rows: 0,
+    duplicate_identity_rows: 0,
+    duplicate_source_magnet_groups: 0,
+    current_article_rows: 0,
+    sources: { sehuatang: 10 },
+    warnings: [],
+    errors: [],
+    truncated_errors: false,
+  }
+
+  async function openImportModal(page: import('@playwright/test').Page) {
+    await page.goto('/admin/crawler', { waitUntil: 'domcontentloaded' })
+    await expect(page.getByRole('heading', { level: 1, name: '海报墙' })).toBeVisible({
+      timeout: 10_000,
+    })
+    await page.locator('[data-test="crawler-import-open"]').click()
+    await expect(page.locator('#crawlerImportModal')).toBeVisible({ timeout: 5_000 })
+  }
+
+  async function selectImportFile(page: import('@playwright/test').Page, name = 'nsfw.db') {
+    await page.locator('[data-test="import-file"]').setInputFiles({
+      name,
+      mimeType: 'application/octet-stream',
+      buffer: Buffer.from([0x53,0x51,0x4c,0x69,0x74,0x65,0x20,0x66,0x6f,0x72,0x6d,0x61,0x74,0x20,0x33,0x00,0x6d,0x6f,0x63,0x6b]),
+    })
+  }
+
+  test('preview 走 multipart（带 CSRF/Accept，不手动设 Content-Type），确认后 apply 再轮询到 succeeded', async ({
+    page,
+  }) => {
+    await authAndMock(page)
+
+    let previewContentType = ''
+    let previewCsrf = ''
+    let previewAccept = ''
+    await page.route('**/crawler/api/import/preview', async (route) => {
+      const headers = route.request().headers()
+      previewContentType = headers['content-type'] ?? ''
+      previewCsrf = headers['x-csrf-token'] ?? ''
+      previewAccept = headers['accept'] ?? ''
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ success: true, data: PREVIEW_OK }),
+      })
+    })
+
+    let applyBody: Record<string, unknown> = {}
+    await page.route('**/crawler/api/import/apply', async (route) => {
+      applyBody = route.request().postDataJSON()
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          success: true,
+          data: { job_id: 'job_e2e_1', import_id: 'imp_e2e_1', status: 'queued', phase: null, progress_rows: 0, total_rows: null, started_at: null, finished_at: null, result: null, error: null },
+        }),
+      })
+    })
+
+    let jobPoll = 0
+    await page.route('**/crawler/api/import/jobs/job_e2e_1', async (route) => {
+      jobPoll += 1
+      const running = {
+        job_id: 'job_e2e_1', import_id: 'imp_e2e_1', status: 'running', phase: 'reading',
+        progress_rows: 5, total_rows: 10, started_at: '2026-07-06T15:30:02Z', finished_at: null, result: null, error: null,
+      }
+      const succeeded = {
+        job_id: 'job_e2e_1', import_id: 'imp_e2e_1', status: 'succeeded', phase: 'done',
+        progress_rows: 10, total_rows: 10, started_at: '2026-07-06T15:30:02Z', finished_at: '2026-07-06T15:31:00Z',
+        result: { applied: true, import_id: 'imp_e2e_1', insert_rows: 8, update_rows: 1, skip_rows: 1, stale_rows: 0, conflict_rows: 0, invalid_rows: 0, duplicate_identity_rows: 0, backup_id: 'bak_1', backup_name: '20260706-public.db', sources: { sehuatang: 10 }, warnings: [] },
+        error: null,
+      }
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ success: true, data: jobPoll >= 2 ? succeeded : running }),
+      })
+    })
+
+    await openImportModal(page)
+    await selectImportFile(page)
+
+    // preview 成功 → previewReady，展示统计
+    await expect(page.locator('[data-test="import-state"]')).toHaveText('previewReady', { timeout: 5_000 })
+    await expect(page.locator('.import-stats')).toContainText('新增 8')
+
+    // multipart 断言：带 CSRF + Accept，boundary 自动生成，未被手动改写为 application/json
+    expect(previewContentType).toContain('multipart/form-data')
+    expect(previewContentType).toContain('boundary=')
+    expect(previewCsrf).toBe('test-csrf')
+    expect(previewAccept).toContain('application/json')
+
+    // 确认导入 → apply → polling
+    await page.locator('[data-test="import-confirm"]').click()
+    await expect(page.locator('[data-test="import-state"]')).toHaveText('polling', { timeout: 5_000 })
+    // apply body 用 import_id + confirm，不二次上传文件
+    expect(applyBody).toMatchObject({ import_id: 'imp_e2e_1', confirm: true })
+    // 轮询进度展示
+    await expect(page.locator('#crawlerImportModal')).toContainText('正在读取')
+
+    // 轮询到 succeeded → done
+    await expect(page.locator('[data-test="import-state"]')).toHaveText('done', { timeout: 5_000 })
+    await expect(page.locator('#crawlerImportModal')).toContainText('导入完成')
+  })
+
+  test('preview 返回 errors 时进入 previewBlocked，确认按钮禁用且不发起 apply', async ({ page }) => {
+    await authAndMock(page)
+
+    await page.route('**/crawler/api/import/preview', async (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          success: true,
+          data: { ...PREVIEW_OK, errors: [{ code: 'INVALID_IMPORT_SOURCE', message: '未知来源 foobar' }] },
+        }),
+      }),
+    )
+
+    let applyCalled = false
+    await page.route('**/crawler/api/import/apply', async (route) => {
+      applyCalled = true
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: {} }) })
+    })
+
+    await openImportModal(page)
+    await selectImportFile(page)
+
+    await expect(page.locator('[data-test="import-state"]')).toHaveText('previewBlocked', { timeout: 5_000 })
+    await expect(page.locator('.import-errors')).toContainText('未知来源 foobar')
+    await expect(page.locator('[data-test="import-confirm"]')).toBeDisabled()
+
+    // 确认按钮禁用，点击不发起 apply
+    await page.locator('[data-test="import-confirm"]').click({ force: true }).catch(() => {})
+    expect(applyCalled).toBe(false)
+  })
+
+  test('polling 期间点击顶部任务导航被拦截并提示导入进行中', async ({ page }) => {
+    await authAndMock(page)
+
+    await page.route('**/crawler/api/import/preview', async (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: PREVIEW_OK }) }),
+    )
+    await page.route('**/crawler/api/import/apply', async (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ success: true, data: { job_id: 'job_e2e_2', import_id: 'imp_e2e_1', status: 'queued', phase: null, progress_rows: 0, total_rows: null, started_at: null, finished_at: null, result: null, error: null } }),
+      }),
+    )
+    // job 长期 running，保持 polling
+    await page.route('**/crawler/api/import/jobs/job_e2e_2', async (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ success: true, data: { job_id: 'job_e2e_2', import_id: 'imp_e2e_1', status: 'running', phase: 'reading', progress_rows: 3, total_rows: 10, started_at: '2026-07-06T15:30:02Z', finished_at: null, result: null, error: null } }),
+      }),
+    )
+
+    await openImportModal(page)
+    await selectImportFile(page)
+    await expect(page.locator('[data-test="import-state"]')).toHaveText('previewReady', { timeout: 5_000 })
+    await page.locator('[data-test="import-confirm"]').click()
+    await expect(page.locator('[data-test="import-state"]')).toHaveText('polling', { timeout: 5_000 })
+
+    // 点击顶部任务链接被 route guard 拦截，仍停留海报墙。
+    // dispatchEvent 直接在 link 元素上派发 click，绕过 modal overlay 的命中测试，
+    // 触发 router-link 的 SPA 导航处理，从而验证 route guard 本身拦截导航（而非仅靠 overlay 物理遮挡）。
+    await page.locator('#btnGotoTasks').dispatchEvent('click')
+    await expect(page).toHaveURL(/\/admin\/crawler$/)
+    await expect(page.locator('.toast, [role="status"], [role="alert"]').filter({ hasText: '导入进行中' }).first()).toBeVisible({ timeout: 3_000 })
+  })
+
+  test('连续导入两份文件：done 后继续导入下一份可回到 previewReady', async ({ page }) => {
+    await authAndMock(page)
+
+    await page.route('**/crawler/api/import/preview', async (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: PREVIEW_OK }) }),
+    )
+    await page.route('**/crawler/api/import/apply', async (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ success: true, data: { job_id: 'job_e2e_1', import_id: 'imp_e2e_1', status: 'queued', phase: null, progress_rows: 0, total_rows: null, started_at: null, finished_at: null, result: null, error: null } }),
+      }),
+    )
+    await page.route(/\/crawler\/api\/import\/jobs\/job_e2e_1$/, async (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          success: true,
+          data: {
+            job_id: 'job_e2e_1',
+            import_id: 'imp_e2e_1',
+            status: 'succeeded',
+            phase: 'done',
+            progress_rows: 10,
+            total_rows: 10,
+            started_at: '2026-07-06T15:30:02Z',
+            finished_at: '2026-07-06T15:31:00Z',
+            result: { applied: true, import_id: 'imp_e2e_1', insert_rows: 8, update_rows: 1, skip_rows: 1, stale_rows: 0, conflict_rows: 0, invalid_rows: 0, duplicate_identity_rows: 0, backup_id: 'bak_1', backup_name: '20260706-public.db', sources: { sehuatang: 10 }, warnings: [] },
+            error: null,
+          },
+        }),
+      }),
+    )
+
+    await openImportModal(page)
+
+    // 第一份：预检 -> 确认 -> 轮询到 done
+    await selectImportFile(page, 'sehuatang.csv')
+    await expect(page.locator('[data-test="import-state"]')).toHaveText('previewReady', { timeout: 5_000 })
+    await page.locator('[data-test="import-confirm"]').click()
+    await expect(page.locator('[data-test="import-state"]')).toHaveText('done', { timeout: 5_000 })
+
+    // done 后「继续导入下一份」回到 idle
+    await page.locator('[data-test="import-next"]').click()
+    await expect(page.locator('[data-test="import-state"]')).toHaveText('idle', { timeout: 5_000 })
+
+    // 第二份：再次预检可回到 previewReady
+    await selectImportFile(page, 'x1080x.csv')
+    await expect(page.locator('[data-test="import-state"]')).toHaveText('previewReady', { timeout: 5_000 })
+  })
+})

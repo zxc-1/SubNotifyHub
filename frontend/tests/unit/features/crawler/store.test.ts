@@ -515,6 +515,20 @@ describe('useCrawlerStore', () => {
     })
   })
 
+  describe('dbSource 默认锁定 canonical', () => {
+    it('默认 dash.dbSource 为 canonical sehuatang（不是旧 alias sht）', () => {
+      const store = useCrawlerStore()
+      expect(store.dash.dbSource).toBe('sehuatang')
+    })
+
+    it('loadDbStock 用 canonical source 调用 sectionStock', async () => {
+      mockApi.stats.sectionStock.mockResolvedValue([])
+      const store = useCrawlerStore()
+      await store.loadDbStock()
+      expect(mockApi.stats.sectionStock).toHaveBeenCalledWith('sehuatang')
+    })
+  })
+
   describe('dispose', () => {
     it('调用 offRefresh', () => {
       const store = useCrawlerStore()
