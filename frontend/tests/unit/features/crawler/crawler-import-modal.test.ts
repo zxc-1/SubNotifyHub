@@ -102,6 +102,14 @@ describe('CrawlerImportModal 状态机', () => {
     vi.useRealTimers()
   })
 
+  it('说明导入入口支持当前 public.db、旧 nsfw.db 和 CSV', () => {
+    const wrapper = mountModal()
+
+    expect(wrapper.text()).toContain('public.db')
+    expect(wrapper.text()).toContain('nsfw.db')
+    expect(wrapper.text()).toContain('CSV')
+  })
+
   it('idle 选择文件后进入 previewing 并调用 preview', async () => {
     let resolvePreview!: (v: unknown) => void
     imports.preview.mockReturnValueOnce(new Promise((r) => (resolvePreview = r)))

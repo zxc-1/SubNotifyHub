@@ -28,11 +28,11 @@ NSFW_COLUMNS = [
 ]
 
 
-def _create_nsfw_db(path: Path) -> None:
+def _create_nsfw_db(path: Path, *, table_name: str = "nsfw") -> None:
     conn = sqlite3.connect(path)
     conn.execute(
-        """
-        CREATE TABLE nsfw (
+        f"""
+        CREATE TABLE {table_name} (
           tid INTEGER,
           number TEXT,
           title TEXT,
@@ -52,8 +52,8 @@ def _create_nsfw_db(path: Path) -> None:
         """
     )
     conn.execute(
-        """
-        INSERT INTO nsfw (
+        f"""
+        INSERT INTO {table_name} (
           tid, number, title, publish_date, magnet, preview_images, detail_url,
           size, section, category, website, create_time, update_time, sub_type, emby
         ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
@@ -80,6 +80,71 @@ def _create_nsfw_db(path: Path) -> None:
     conn.close()
 
 
+def _create_public_article_db(path: Path) -> None:
+    conn = sqlite3.connect(path)
+    conn.execute(
+        """
+        CREATE TABLE article (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          tid INTEGER,
+          source TEXT NOT NULL,
+          title TEXT NOT NULL,
+          publish_date TEXT,
+          magnet TEXT NOT NULL,
+          magnet_hash TEXT,
+          preview_images TEXT NOT NULL DEFAULT '[]',
+          cover_url TEXT,
+          detail_url TEXT,
+          size INTEGER,
+          section TEXT,
+          category TEXT,
+          sub_type TEXT,
+          number TEXT,
+          status TEXT NOT NULL DEFAULT 'active',
+          first_seen_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          last_seen_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE article_flags (
+          article_id INTEGER PRIMARY KEY,
+          emby INTEGER NOT NULL DEFAULT 0
+        )
+        """
+    )
+    conn.execute(
+        """
+        INSERT INTO article (
+          tid, source, title, publish_date, magnet, preview_images, detail_url,
+          size, section, category, sub_type, number, created_at, updated_at
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        """,
+        (
+            3366044,
+            "sehuatang",
+            "当前库数据",
+            "2026-07-01",
+            "magnet:?xt=urn:btih:fedcba9876543210fedcba9876543210fedcba98",
+            '["https://img/a.jpg"]',
+            "https://www.sehuatang.org/thread-3366044-1-1.html",
+            2048,
+            "亚洲有码",
+            "中文字幕",
+            "movie",
+            "ABC-002",
+            "2026-07-02 03:04:05",
+            "2026-07-03 03:04:05",
+        ),
+    )
+    conn.execute("INSERT INTO article_flags (article_id, emby) VALUES (1, 1)")
+    conn.commit()
+    conn.close()
+
+
 def test_sqlite_reader_streams_legacy_nsfw_rows(tmp_path: Path) -> None:
     nsfw = tmp_path / "nsfw.db"
     _create_nsfw_db(nsfw)
@@ -95,6 +160,47 @@ def test_sqlite_reader_streams_legacy_nsfw_rows(tmp_path: Path) -> None:
     assert rows[0].tid == 10406690000
     assert rows[0].website == "x1080x"
     assert rows[0].sub_type == "movie"
+
+
+def test_sqlite_reader_accepts_case_variant_nsfw_table_name(tmp_path: Path) -> None:
+    nsfw = tmp_path / "NSFW.DB"
+    _create_nsfw_db(nsfw, table_name="NSFW")
+
+    result = read_legacy_nsfw_sqlite(nsfw, original_filename="NSFW.DB")
+    rows = list(result.rows)
+
+    assert len(rows) == 1
+    assert rows[0].original_filename == "NSFW.DB"
+    assert rows[0].title == "Title A"
+
+
+def test_sqlite_reader_detects_compatible_nsfw_table_by_columns(tmp_path: Path) -> None:
+    nsfw = tmp_path / "legacy-data.db"
+    _create_nsfw_db(nsfw, table_name="legacy_rows")
+
+    result = read_legacy_nsfw_sqlite(nsfw, original_filename="legacy-data.db")
+    rows = list(result.rows)
+
+    assert len(rows) == 1
+    assert rows[0].website == "x1080x"
+    assert rows[0].title == "Title A"
+
+
+def test_sqlite_reader_imports_current_public_article_database(tmp_path: Path) -> None:
+    public_db = tmp_path / "public.db"
+    _create_public_article_db(public_db)
+
+    result = read_legacy_nsfw_sqlite(public_db, original_filename="public.db")
+    rows = list(result.rows)
+
+    assert len(rows) == 1
+    assert rows[0].tid == 3366044
+    assert rows[0].website == "sehuatang"
+    assert rows[0].title == "当前库数据"
+    assert rows[0].preview_images == '["https://img/a.jpg"]'
+    assert rows[0].create_time == "2026-07-02 03:04:05"
+    assert rows[0].update_time == "2026-07-03 03:04:05"
+    assert rows[0].emby == 1
 
 
 def test_csv_reader_accepts_unordered_columns(tmp_path: Path) -> None:

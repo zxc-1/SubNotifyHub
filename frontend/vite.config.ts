@@ -32,6 +32,7 @@ export default defineConfig({
     proxy: {
       '/api': { target: BACKEND, changeOrigin: true },
       '/admin/api': { target: BACKEND, changeOrigin: true },
+      '/admin/crawler/api': { target: BACKEND, changeOrigin: true },
       '/admin/session': { target: BACKEND, changeOrigin: true },
       '/admin/login': { target: BACKEND, changeOrigin: true },
       '/admin/logout': { target: BACKEND, changeOrigin: true },

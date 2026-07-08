@@ -27,6 +27,8 @@ NSFW_COLUMNS = {
 
 CSV_REQUIRED_COLUMNS = {"website", "title", "magnet"}
 
+PUBLIC_ARTICLE_REQUIRED_COLUMNS = {"source", "title", "magnet"}
+
 
 def read_legacy_nsfw_sqlite(path: str | Path, *, original_filename: str) -> LegacyReadResult:
     db_path = Path(path)
@@ -36,14 +38,13 @@ def read_legacy_nsfw_sqlite(path: str | Path, *, original_filename: str) -> Lega
     conn = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
     try:
-        table = conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='nsfw'").fetchone()
-        if not table:
-            raise ImportValidationError("INVALID_IMPORT_FILE", "missing nsfw table", details={"table": "nsfw"})
-        columns = {str(row["name"]) for row in conn.execute("PRAGMA table_info('nsfw')").fetchall()}
-        missing = sorted(NSFW_COLUMNS - columns)
-        if missing:
-            raise ImportValidationError("INVALID_IMPORT_FILE", "missing nsfw columns", details={"missing_columns": missing})
-        return LegacyReadResult(rows=_iter_sqlite_rows(db_path, original_filename=original_filename))
+        table_name, missing = _detect_legacy_nsfw_table(conn)
+        if table_name:
+            return LegacyReadResult(rows=_iter_legacy_sqlite_rows(db_path, original_filename=original_filename, table_name=table_name))
+        article_table = _detect_public_article_table(conn)
+        if article_table:
+            return LegacyReadResult(rows=_iter_public_article_rows(db_path, original_filename=original_filename, table_name=article_table))
+        raise ImportValidationError("INVALID_IMPORT_FILE", "missing importable data table", details={"missing_columns": missing})
     finally:
         conn.close()
 
@@ -81,14 +82,110 @@ def _detect_csv_encoding(path: Path) -> str:
     raise ImportValidationError("INVALID_IMPORT_FILE", "cannot decode csv file")
 
 
-def _iter_sqlite_rows(path: Path, *, original_filename: str):
+def _detect_legacy_nsfw_table(conn: sqlite3.Connection) -> tuple[str | None, list[str]]:
+    rows = conn.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY CASE WHEN lower(name)='nsfw' THEN 0 ELSE 1 END, name").fetchall()
+    closest_missing = sorted(NSFW_COLUMNS)
+    for row in rows:
+        table_name = str(row["name"] or "")
+        if not table_name:
+            continue
+        columns = {str(column["name"]) for column in conn.execute(f"PRAGMA table_info({_quote_sqlite_identifier(table_name)})").fetchall()}
+        missing = sorted(NSFW_COLUMNS - columns)
+        if not missing:
+            return table_name, []
+        if len(missing) < len(closest_missing):
+            closest_missing = missing
+    return None, closest_missing
+
+
+def _detect_public_article_table(conn: sqlite3.Connection) -> str | None:
+    for table_name in _table_names(conn):
+        columns = _table_columns(conn, table_name)
+        if table_name.lower() == "article" and PUBLIC_ARTICLE_REQUIRED_COLUMNS <= columns:
+            return table_name
+    for table_name in _table_names(conn):
+        columns = _table_columns(conn, table_name)
+        if PUBLIC_ARTICLE_REQUIRED_COLUMNS <= columns and {"tid", "detail_url", "preview_images"} & columns:
+            return table_name
+    return None
+
+
+def _table_names(conn: sqlite3.Connection) -> list[str]:
+    rows = conn.execute(
+        """
+        SELECT name
+        FROM sqlite_master
+        WHERE type='table'
+        ORDER BY CASE
+          WHEN lower(name)='nsfw' THEN 0
+          WHEN lower(name)='article' THEN 1
+          ELSE 2
+        END, name
+        """
+    ).fetchall()
+    return [str(row["name"] or "") for row in rows if str(row["name"] or "")]
+
+
+def _table_columns(conn: sqlite3.Connection, table_name: str) -> set[str]:
+    return {str(column["name"]) for column in conn.execute(f"PRAGMA table_info({_quote_sqlite_identifier(table_name)})").fetchall()}
+
+
+def _quote_sqlite_identifier(identifier: str) -> str:
+    return '"' + identifier.replace('"', '""') + '"'
+
+
+def _iter_legacy_sqlite_rows(path: Path, *, original_filename: str, table_name: str):
     conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
     try:
-        for index, row in enumerate(conn.execute("SELECT * FROM nsfw ORDER BY rowid"), start=1):
+        for index, row in enumerate(conn.execute(f"SELECT * FROM {_quote_sqlite_identifier(table_name)} ORDER BY rowid"), start=1):
             yield _row_from_mapping(dict(row), row_number=index, original_filename=original_filename)
     finally:
         conn.close()
+
+
+def _iter_public_article_rows(path: Path, *, original_filename: str, table_name: str):
+    conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
+    conn.row_factory = sqlite3.Row
+    article = _quote_sqlite_identifier(table_name)
+    has_flags = _table_exists(conn, "article_flags")
+    emby_expr = "f.emby" if has_flags else "NULL"
+    join_flags = "LEFT JOIN article_flags f ON f.article_id = a.id" if has_flags else ""
+    try:
+        sql = f"""
+            SELECT
+              a.tid,
+              a.number,
+              a.title,
+              a.publish_date,
+              a.magnet,
+              a.preview_images,
+              a.detail_url,
+              a.size,
+              a.section,
+              a.category,
+              a.source AS website,
+              a.created_at AS create_time,
+              a.updated_at AS update_time,
+              a.sub_type,
+              {emby_expr} AS emby,
+              a.cover_url,
+              a.status,
+              a.first_seen_at,
+              a.last_seen_at
+            FROM {article} a
+            {join_flags}
+            ORDER BY a.id
+        """
+        for index, row in enumerate(conn.execute(sql), start=1):
+            yield _row_from_mapping(dict(row), row_number=index, original_filename=original_filename)
+    finally:
+        conn.close()
+
+
+def _table_exists(conn: sqlite3.Connection, table_name: str) -> bool:
+    row = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND lower(name)=lower(?) LIMIT 1", (table_name,)).fetchone()
+    return bool(row)
 
 
 def _iter_csv_rows(path: Path, *, original_filename: str, encoding: str):
