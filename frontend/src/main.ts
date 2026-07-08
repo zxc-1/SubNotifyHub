@@ -55,7 +55,8 @@ router.beforeEach(() => {
 // 已注入（生产）则跳过，避免多余请求。mount 前 await，让首个路由守卫看到恢复后的状态。
 async function bootstrap(): Promise<void> {
   const auth = useAuthStore()
-  if (!auth.isLoggedIn) {
+  const here = window.location.pathname
+  if (!auth.isLoggedIn && here !== '/login') {
     try {
       const s = await useAuthApi().session()
       if (s.ok && s.user) {
