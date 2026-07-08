@@ -196,7 +196,7 @@ export const useDedupStore = defineStore('dedup', () => {
 
   function startScanPolling(): void {
     if (!scan.task_id) return
-    // WebSocket 实时推送（主），失败降级时走轮询。
+    // WebSocket 实时推送（主）+ HTTP 轮询校准（兜住 WS 已连接但 scan.updated 静默丢失）。
     _startScanRealtime(scan.task_id)
   }
 
@@ -209,8 +209,9 @@ export const useDedupStore = defineStore('dedup', () => {
         _startPollFallback()
       }
     })
-    // WS 已降级：直接起轮询兜底。
-    if (ws.state.degraded) _startPollFallback()
+    // 即使 WS 连接正常，也保留轻量轮询校准：后端事件总线是 best-effort，
+    // /ws 握手成功不代表 dedup.scan.<taskId> 一定持续送达。
+    _startPollFallback()
   }
 
   function _onScanWsEvent(evt: WSEvent): void {

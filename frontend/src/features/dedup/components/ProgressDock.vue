@@ -6,15 +6,18 @@ import { computed } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useDedupStore } from '../store'
 import { useToast } from '@/composables/useToast'
-import { formatNumber, scanProgress } from '../utils'
+import { formatNumber, isScanIndeterminate, scanProgress } from '../utils'
 
 const store = useDedupStore()
 const toast = useToast()
 const { scan } = storeToRefs(store)
 
-const running = computed(() => scan.value.status === 'running' || scan.value.status === 'queued')
+const ACTIVE_SCAN_STATES = new Set(['pending', 'queued', 'running', 'paused'])
+
+const running = computed(() => ACTIVE_SCAN_STATES.has(String(scan.value.status)))
+const indeterminate = computed(() => isScanIndeterminate(scan.value as never))
 const progress = computed(() => scanProgress(scan.value as never))
-const progressLabel = computed(() => `${progress.value.toFixed(1)}%`)
+const progressLabel = computed(() => (indeterminate.value ? '采集中…' : `${progress.value.toFixed(1)}%`))
 const showDock = computed(() => running.value)
 
 async function onCancel(): Promise<void> {
@@ -40,7 +43,7 @@ async function onCancel(): Promise<void> {
         <div class="progress-dock-header">
           <div class="progress-dock-title">
             <span class="dot" />
-            <span class="title-text">扫描中</span>
+            <span class="title-text">{{ indeterminate ? '采集中' : '扫描中' }}</span>
           </div>
         </div>
         <div class="progress-dock-body">
@@ -48,8 +51,8 @@ async function onCancel(): Promise<void> {
             <span class="left">已扫 {{ formatNumber(scan.scanned) }}</span>
             <span class="right">{{ progressLabel }}</span>
           </div>
-          <div class="progress-dock-bar">
-            <i :style="{ transform: `scaleX(${progress / 100})` }" />
+          <div class="progress-dock-bar" :class="{ indeterminate }">
+            <i :style="indeterminate ? undefined : { transform: `scaleX(${progress / 100})` }" />
           </div>
           <div class="progress-dock-meta" :title="scan.current_path">
             {{ scan.current_path || '准备中…' }}
@@ -139,6 +142,11 @@ async function onCancel(): Promise<void> {
   background: linear-gradient(90deg, var(--accent), var(--accent2));
   transition: transform 320ms var(--easing);
 }
+.progress-dock-bar.indeterminate > i {
+  width: 42%;
+  transform: translateX(-110%);
+  animation: dockIndeterminate 1.35s ease-in-out infinite;
+}
 .progress-dock-meta {
   margin-top: 10px;
   font-size: var(--fs-sm);
@@ -158,6 +166,23 @@ async function onCancel(): Promise<void> {
     right: 12px;
     bottom: 12px;
     width: calc(100vw - 24px);
+  }
+}
+@keyframes dockIndeterminate {
+  0% {
+    transform: translateX(-110%);
+  }
+  55% {
+    transform: translateX(170%);
+  }
+  100% {
+    transform: translateX(170%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .progress-dock-bar.indeterminate > i {
+    transform: translateX(0);
+    animation: none;
   }
 }
 </style>

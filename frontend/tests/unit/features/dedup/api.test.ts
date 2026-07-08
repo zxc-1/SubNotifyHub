@@ -32,6 +32,62 @@ describe('useDedupApi', () => {
     expect(result.task_id).toBe('scan-1')
   })
 
+  it('scan.active 归一 has_active 和后端计数字段，恢复活动扫描', async () => {
+    const get = vi.fn().mockResolvedValue({
+      success: true,
+      data: {
+        has_active: true,
+        task_id: 'scan-1',
+        status: 'running',
+        total_count: 100,
+        scanned_count: 20,
+        duplicate_groups: 3,
+        current_path: '/media/a.strm',
+      },
+    })
+    const dedupApi = withApiClient({ get }, () => useDedupApi())
+
+    const result = await dedupApi.scan.active()
+
+    expect(get).toHaveBeenCalledWith('/admin/api/dedup/scan/active', undefined, undefined)
+    expect(result).toEqual({
+      active: true,
+      task_id: 'scan-1',
+      status: {
+        task_id: 'scan-1',
+        status: 'running',
+        total: 100,
+        scanned: 20,
+        found_groups: 3,
+        current_path: '/media/a.strm',
+      },
+    })
+  })
+
+  it('scan.status 归一后端计数字段，轮询时进度数字持续更新', async () => {
+    const get = vi.fn().mockResolvedValue({
+      success: true,
+      data: {
+        task_id: 'scan-1',
+        status: 'pending',
+        total_count: 0,
+        scanned_count: 42_200,
+        duplicate_groups: 8,
+      },
+    })
+    const dedupApi = withApiClient({ get }, () => useDedupApi())
+
+    const result = await dedupApi.scan.status('scan-1')
+
+    expect(result).toMatchObject({
+      task_id: 'scan-1',
+      status: 'pending',
+      total: 0,
+      scanned: 42_200,
+      found_groups: 8,
+    })
+  })
+
   it('groups.list 归一后端字段名和 representative_title', async () => {
     const get = vi.fn().mockResolvedValue({
       success: true,

@@ -60,6 +60,48 @@ function displayTitle(value: unknown): string | undefined {
   return raw ? stripVideoExtension(raw) : undefined
 }
 
+function normalizeScanStatus(raw: ScanStatus | Record<string, unknown> | null | undefined): ScanStatus {
+  const r = (raw ?? {}) as Record<string, unknown>
+  const {
+    active: _active,
+    has_active: _hasActive,
+    total_count: _totalCount,
+    scanned_count: _scannedCount,
+    duplicate_groups: _duplicateGroups,
+    ...rest
+  } = r
+  const normalized: ScanStatus = {
+    ...rest,
+    status: String(r.status ?? 'unknown'),
+  }
+  if (r.task_id != null) normalized.task_id = String(r.task_id)
+  if (r.total != null || r.total_count != null) normalized.total = Number(r.total ?? r.total_count)
+  if (r.scanned != null || r.scanned_count != null)
+    normalized.scanned = Number(r.scanned ?? r.scanned_count)
+  if (r.found_groups != null || r.duplicate_groups != null)
+    normalized.found_groups = Number(r.found_groups ?? r.duplicate_groups)
+  if (r.current_path != null) normalized.current_path = String(r.current_path)
+  if (r.started_at != null) normalized.started_at = Number(r.started_at)
+  if (r.finished_at != null) normalized.finished_at = Number(r.finished_at)
+  if (r.error != null) normalized.error = String(r.error)
+  return normalized
+}
+
+function normalizeActiveScan(raw: ActiveScan | Record<string, unknown> | null | undefined): ActiveScan {
+  const r = (raw ?? {}) as Record<string, unknown>
+  const active = Boolean(r.active ?? r.has_active)
+  if (!active) return { active: false }
+  const status =
+    typeof r.status === 'object' && r.status !== null
+      ? normalizeScanStatus(r.status as ScanStatus)
+      : normalizeScanStatus(r)
+  return {
+    active: true,
+    task_id: status.task_id ?? (r.task_id != null ? String(r.task_id) : undefined),
+    status,
+  }
+}
+
 // ============ 领域类型（核心） ============
 
 export type ScanTarget = '115' | 'emby' | 'all'
@@ -234,8 +276,8 @@ export function useDedupApi() {
   return {
     // ===== scan =====
     scan: {
-      start(input: ScanStartInput) {
-        return P<ScanStatus>('/scan/start', {
+      async start(input: ScanStartInput) {
+        const r = await P<ScanStatus | Record<string, unknown>>('/scan/start', {
           target: input.target ?? 'all',
           video_only: input.video_only !== false,
           recursive: input.recursive !== false,
@@ -243,12 +285,15 @@ export function useDedupApi() {
           scope_cid: input.scope_cid ?? null,
           emby_library: input.emby_library ?? null,
         })
+        return normalizeScanStatus(r)
       },
-      active() {
-        return G<ActiveScan>('/scan/active')
+      async active() {
+        return normalizeActiveScan(await G<ActiveScan | Record<string, unknown>>('/scan/active'))
       },
-      status(taskId: string) {
-        return G<ScanStatus>(`/scan/${encodeURIComponent(taskId)}`)
+      async status(taskId: string) {
+        return normalizeScanStatus(
+          await G<ScanStatus | Record<string, unknown>>(`/scan/${encodeURIComponent(taskId)}`),
+        )
       },
       cancel(taskId: string) {
         return P<{ ok?: boolean }>(`/scan/${encodeURIComponent(taskId)}/cancel`)
