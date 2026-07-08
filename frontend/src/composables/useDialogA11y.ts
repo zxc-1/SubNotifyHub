@@ -89,7 +89,10 @@ export function useDialogA11y(opts: DialogA11yOptions): void {
     () => opts.isOpen(),
     async (open) => {
       if (typeof document === 'undefined') return
-      if (lockScroll) document.body.classList.toggle('modal-open', open)
+      if (lockScroll) {
+        document.documentElement.classList.toggle('modal-open', open)
+        document.body.classList.toggle('modal-open', open)
+      }
       if (open) {
         previouslyFocused =
           document.activeElement instanceof HTMLElement ? document.activeElement : null
@@ -123,7 +126,10 @@ export function useDialogA11y(opts: DialogA11yOptions): void {
   onBeforeUnmount(() => {
     if (typeof document === 'undefined') return
     document.removeEventListener('keydown', onKeydown, true)
-    if (lockScroll) document.body.classList.remove('modal-open')
+    if (lockScroll) {
+      document.documentElement.classList.remove('modal-open')
+      document.body.classList.remove('modal-open')
+    }
     restoreFocus()
   })
 }

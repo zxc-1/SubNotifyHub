@@ -131,6 +131,15 @@ function onBackdrop(): void {
   flex: 1;
   overflow-y: auto;
   padding: 20px 22px;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.drawer-body::-webkit-scrollbar {
+  display: none;
+}
+:global(html.modal-open) {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
 }
 .drawer-footer {
   padding: 14px 22px;
