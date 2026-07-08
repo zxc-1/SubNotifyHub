@@ -177,9 +177,11 @@ html {
 html:has(body .legacy-page-config),
 html:has(body .legacy-page-crawler),
 html:has(body .legacy-page-dedup),
+html:has(body .legacy-page-hotlist),
 body:has(.legacy-page-config),
 body:has(.legacy-page-crawler),
-body:has(.legacy-page-dedup) {
+body:has(.legacy-page-dedup),
+body:has(.legacy-page-hotlist) {
   scrollbar-width: none;
   -ms-overflow-style: none;
 }
@@ -187,9 +189,11 @@ body:has(.legacy-page-dedup) {
 html:has(body .legacy-page-config)::-webkit-scrollbar,
 html:has(body .legacy-page-crawler)::-webkit-scrollbar,
 html:has(body .legacy-page-dedup)::-webkit-scrollbar,
+html:has(body .legacy-page-hotlist)::-webkit-scrollbar,
 body:has(.legacy-page-config)::-webkit-scrollbar,
 body:has(.legacy-page-crawler)::-webkit-scrollbar,
-body:has(.legacy-page-dedup)::-webkit-scrollbar {
+body:has(.legacy-page-dedup)::-webkit-scrollbar,
+body:has(.legacy-page-hotlist)::-webkit-scrollbar {
   display: none;
 }
 

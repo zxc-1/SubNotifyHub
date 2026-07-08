@@ -12,7 +12,7 @@ import { useToast } from '@/composables/useToast'
 import { useConfirm } from '@/composables/useConfirm'
 import { useDedupStore } from '../store'
 import type { GroupFile } from '../api'
-import { formatBytes, formatNumber } from '../utils'
+import { formatBytes, formatNumber, matchTypeLabel } from '../utils'
 
 const store = useDedupStore()
 const toast = useToast()
@@ -183,7 +183,7 @@ async function onCleanRecommended(): Promise<void> {
           <b>{{ formatBytes(detail.total_size) }}</b> · 可释
           <b>{{ formatBytes(reclaimable) }}</b>
         </div>
-        <div v-if="detail.match_type">匹配方式：<b>{{ detail.match_type }}</b></div>
+        <div v-if="detail.match_type">匹配方式：<b>{{ matchTypeLabel(detail.match_type) }}</b></div>
       </div>
 
       <div

@@ -69,6 +69,18 @@ export function scanProgress(status: ScanStatus | null | undefined): number {
   return Math.max(0, Math.min(100, ratio * 100))
 }
 
+export function isScanIndeterminate(status: ScanStatus | null | undefined): boolean {
+  if (!status || isTerminalScan(status)) return false
+  return !status.total || status.total <= 0
+}
+
+export function matchTypeLabel(matchType: string | null | undefined): string {
+  if (matchType === 'exact') return '完全相同'
+  if (matchType === 'media_id') return '同一作品'
+  if (matchType === 'similarity') return '相似'
+  return matchType ? String(matchType) : ''
+}
+
 // ============ cron parser ============
 
 interface FieldRange {

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 from typing import Any, Dict, Optional
+from urllib.parse import unquote, urlsplit
 
 from fastapi import BackgroundTasks
 from fastapi.responses import HTMLResponse
@@ -47,6 +49,40 @@ def _first_hotlist_cover_url(item: dict[str, Any]) -> str:
     return ""
 
 
+def _poster_cache_file_exists(request: Request, web_url: str) -> bool:
+    """Return whether a /poster_cache URL still points to a mounted cache file."""
+
+    try:
+        parsed = urlsplit(str(web_url))
+    except Exception:
+        return False
+    path = unquote(parsed.path or "")
+    if not path.startswith("/poster_cache/"):
+        return False
+    name = Path(path).name
+    if not name:
+        return False
+    cache = getattr(getattr(request.app, "state", None), "poster_cache", None)
+    cache_dir = getattr(cache, "cache_dir", None)
+    if not cache_dir:
+        return False
+    try:
+        return (Path(cache_dir) / name).is_file()
+    except OSError:
+        return False
+
+
+def _clear_missing_poster_cache_cover(request: Request, item: dict[str, Any], raw_url: str) -> bool:
+    if not raw_url.startswith("/poster_cache/"):
+        return False
+    if _poster_cache_file_exists(request, raw_url):
+        return True
+    for key in ("cover", "poster", "poster_url", "cover_url"):
+        if str(item.get(key) or "").strip() == raw_url:
+            item[key] = ""
+    return True
+
+
 async def _cache_snapshot_covers_for_ui(request: Request, snapshot: Any) -> Any:
     """Rewrite hotlist item covers to local /poster_cache URLs for browser UI."""
 
@@ -65,7 +101,11 @@ async def _cache_snapshot_covers_for_ui(request: Request, snapshot: Any) -> Any:
         if not isinstance(item, dict):
             return
         raw_url = _first_hotlist_cover_url(item)
-        if not raw_url or raw_url.startswith(("/poster_cache/", "data:", "blob:")):
+        if not raw_url:
+            return
+        if _clear_missing_poster_cache_cover(request, item, raw_url):
+            return
+        if raw_url.startswith(("data:", "blob:")):
             return
         try:
             cached = await cache_remote_url(raw_url)
@@ -88,13 +128,18 @@ _BUILTIN_ONDEMAND_FETCH_COUNT = 20
 _ondemand_inflight: set[str] = set()
 
 
-def _snapshot_has_cover(snapshot: Any) -> bool:
+def _snapshot_has_enough_covers(snapshot: Any) -> bool:
     if not isinstance(snapshot, dict):
         return False
     items = snapshot.get("last_items")
-    if not isinstance(items, list):
+    if not isinstance(items, list) or not items:
         return False
-    return any(isinstance(it, dict) and _first_hotlist_cover_url(it) for it in items)
+    dict_items = [it for it in items if isinstance(it, dict)]
+    required = min(3, len(dict_items))
+    if required <= 0:
+        return False
+    cover_count = sum(1 for it in dict_items if _first_hotlist_cover_url(it))
+    return cover_count >= required
 
 
 async def _fetch_builtin_snapshot_on_demand(request: Request, list_key: str, list_url: str) -> None:
@@ -209,14 +254,16 @@ async def _build_hotlist_snapshots(
         if not lk or lk in snaps:
             continue
         snapshot = await asyncio.to_thread(get_snapshot, list_key=lk)
-        if snapshot and _snapshot_has_cover(snapshot):
-            snaps[lk] = await _cache_snapshot_covers_for_ui(request, snapshot)
+        if snapshot:
+            snapshot = await _cache_snapshot_covers_for_ui(request, snapshot)
+        if snapshot and _snapshot_has_enough_covers(snapshot):
+            snaps[lk] = snapshot
             continue
         lu = str(b.get("url") or "").strip()
         if lu:
             ondemand.append((lk, lu))
         elif snapshot:
-            snaps[lk] = await _cache_snapshot_covers_for_ui(request, snapshot)
+            snaps[lk] = snapshot
     return snaps, ondemand
 
 

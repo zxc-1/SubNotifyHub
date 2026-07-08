@@ -468,6 +468,26 @@ describe('useDedupStore', () => {
       store.stopScanPolling()
     })
 
+    it('WebSocket 连接但扫描事件静默时仍用轮询刷新已扫数字', async () => {
+      currentMockApi.mocks.scanStart.mockResolvedValue(
+        makeScanStatus({ task_id: 'scan-1', status: 'running', scanned: 23_600 }),
+      )
+      currentMockApi.mocks.scanStatus.mockResolvedValue(makeScanStatus({ scanned: 24_000 }))
+
+      const store = useDedupStore()
+      await store.startScan('all')
+
+      expect(_wsState.degraded).toBe(false)
+      expect(_wsSubscriptions.has('dedup.scan.scan-1')).toBe(true)
+
+      await vi.advanceTimersByTimeAsync(1500)
+
+      expect(currentMockApi.mocks.scanStatus).toHaveBeenCalledWith('scan-1')
+      expect(store.scan.scanned).toBe(24_000)
+
+      store.stopScanPolling()
+    })
+
     it('扫描完成后自动停止轮询', async () => {
       currentMockApi.mocks.scanStart.mockResolvedValue(
         makeScanStatus({ task_id: 'scan-1', status: 'running' }),

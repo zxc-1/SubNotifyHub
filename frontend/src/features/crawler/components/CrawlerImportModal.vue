@@ -263,7 +263,7 @@ onBeforeUnmount(() => {
       <div data-test="import-state" class="import-state" aria-hidden="true">{{ state }}</div>
 
       <div v-if="state === 'idle' || state === 'previewReady' || state === 'previewBlocked' || state === 'previewError'" class="import-file-group">
-        <label class="form-label" for="importFileInput">选择要导入的文件（nsfw.db 或 CSV）</label>
+        <label class="form-label" for="importFileInput">选择要导入的文件（public.db / nsfw.db / CSV）</label>
         <input
           id="importFileInput"
           data-test="import-file"

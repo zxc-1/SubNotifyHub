@@ -8,7 +8,7 @@ import EmptyState from '@/components/EmptyState.vue'
 import { useVirtualList } from '@/composables/useVirtualList'
 import { useDedupStore } from '../store'
 import type { GroupListItem } from '../api'
-import { formatBytes, formatNumber } from '../utils'
+import { formatBytes, formatNumber, matchTypeLabel } from '../utils'
 
 const store = useDedupStore()
 const { groups } = storeToRefs(store)
@@ -73,9 +73,10 @@ function placeholder(title: string | undefined): string {
 }
 
 function matchTag(g: GroupListItem): { cls: string; label: string } {
-  if (g.match_type === 'exact') return { cls: 'success', label: '完全相同' }
-  if (g.match_type === 'media_id') return { cls: 'info', label: '同一作品' }
-  return { cls: '', label: '相似' }
+  const label = matchTypeLabel(g.match_type) || '相似'
+  if (g.match_type === 'exact') return { cls: 'success', label }
+  if (g.match_type === 'media_id') return { cls: 'info', label }
+  return { cls: '', label }
 }
 
 function thumbUrl(fileId: string): string {
