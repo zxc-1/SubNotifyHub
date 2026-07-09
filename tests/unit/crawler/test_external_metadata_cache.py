@@ -645,6 +645,47 @@ def test_refresh_with_fallback_returns_successful_provider_and_next_chain_read_u
     asyncio.run(scenario())
 
 
+def test_refresh_with_fallback_force_false_uses_later_fresh_chain_cache_without_calling_earlier_provider(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        pool = await create_sqlite_pool(str(tmp_path / "fallback-chain-fresh-cache.db"))
+        await run_ddl(pool, Path("crawler/db/ddl_sqlite.sql"))
+        config = ExternalMetadataConfig(default_provider="javdb", enabled_providers=("javbus", "javdb"), ttl_seconds=3600)
+
+        async def seed_fetcher(number: str, provider: str = "javdb") -> ExternalMetadata:
+            return ExternalMetadata(number=number, provider=provider, title="JavDB 缓存片名", studio="JavDB 片商")
+
+        seeded = await refresh_external_meta(pool, "SSIS-001", seed_fetcher, provider="javdb", now=NOW, config=config)
+        assert seeded["status"] == "fresh"
+
+        javbus_calls = 0
+
+        async def javbus_fetcher(_number: str, provider: str = "javbus") -> NoReturn:
+            nonlocal javbus_calls
+            javbus_calls += 1
+            raise RuntimeError(f"{provider} should not be called when chain has clean fresh cache")
+
+        async def javdb_fetcher(_number: str, provider: str = "javdb") -> NoReturn:
+            raise RuntimeError(f"{provider} fetcher should not be called for fresh cache")
+
+        meta = await refresh_with_fallback(
+            pool,
+            ProviderChainContext(number="SSIS-001", title="SSIS-001 中文字幕"),
+            config,
+            force=False,
+            now=NOW,
+            provider_fetchers={"javbus": javbus_fetcher, "javdb": javdb_fetcher},
+        )
+
+        assert javbus_calls == 0
+        assert meta["status"] == "fresh"
+        assert meta["provider"] == "javdb"
+        assert meta["title"] == "JavDB 缓存片名"
+        assert meta["lastRefreshError"] == ""
+        await pool.close()
+
+    asyncio.run(scenario())
+
+
 def test_refresh_with_fallback_skips_javbus_age_verification_page(tmp_path: Path) -> None:
     async def scenario() -> None:
         pool = await create_sqlite_pool(str(tmp_path / "fallback-weak-success.db"))

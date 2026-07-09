@@ -653,3 +653,99 @@ def test_poster_external_meta_refresh_persists_and_returns_sample_video_url_from
         assert raw_json["sample_video_url"] == "https://video.example/sample.mp4"
     finally:
         asyncio.run(pool.close())
+
+
+def test_external_meta_refresh_default_is_force_true(
+    client: TestClient,
+    stub_uc: StubUsecase,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Any,
+) -> None:
+    async def setup_pool():
+        pool = await create_sqlite_pool(str(tmp_path / "external-meta-force-default.db"))
+        await run_ddl(pool, "crawler/db/ddl_sqlite.sql")
+        return pool
+
+    pool = asyncio.run(setup_pool())
+    client.app.state.crawler_db_pool = pool
+    stub_uc._set(
+        "item_detail",
+        {
+            "ok": True,
+            "data": {
+                "id": "123",
+                "tid": "123",
+                "title": "SSIS-001 中文字幕",
+                "source": "sht",
+                "section": "高清中文字幕",
+                "status": "undelivered",
+                "number": "SSIS-001",
+            },
+            "meta": {},
+            "error": None,
+        },
+    )
+    seen: dict[str, Any] = {}
+
+    async def fake_refresh_with_fallback(pool_arg: Any, ctx: Any, config: Any, **kwargs: Any) -> dict[str, Any]:
+        seen["force"] = kwargs.get("force")
+        return {"status": "fresh", "provider": "javdb", "number": ctx.number, "title": "fresh title"}
+
+    monkeypatch.setattr(crawler_api, "refresh_with_fallback", fake_refresh_with_fallback, raising=False)
+    try:
+        resp = client.post("/admin/crawler/api/posters/123/external-meta/refresh")
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["success"] is True
+        assert seen["force"] is True
+        assert body["data"]["externalMeta"]["status"] == "fresh"
+    finally:
+        asyncio.run(pool.close())
+
+
+def test_external_meta_refresh_force_false_for_automatic_detail_open(
+    client: TestClient,
+    stub_uc: StubUsecase,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Any,
+) -> None:
+    async def setup_pool():
+        pool = await create_sqlite_pool(str(tmp_path / "external-meta-force-false.db"))
+        await run_ddl(pool, "crawler/db/ddl_sqlite.sql")
+        return pool
+
+    pool = asyncio.run(setup_pool())
+    client.app.state.crawler_db_pool = pool
+    stub_uc._set(
+        "item_detail",
+        {
+            "ok": True,
+            "data": {
+                "id": "123",
+                "tid": "123",
+                "title": "SSIS-001 中文字幕",
+                "source": "sht",
+                "section": "高清中文字幕",
+                "status": "undelivered",
+                "number": "SSIS-001",
+            },
+            "meta": {},
+            "error": None,
+        },
+    )
+    seen: dict[str, Any] = {}
+
+    async def fake_refresh_with_fallback(pool_arg: Any, ctx: Any, config: Any, **kwargs: Any) -> dict[str, Any]:
+        seen["force"] = kwargs.get("force")
+        return {"status": "fresh", "provider": "javdb", "number": ctx.number, "studio": "自动补全片商"}
+
+    monkeypatch.setattr(crawler_api, "refresh_with_fallback", fake_refresh_with_fallback, raising=False)
+    try:
+        resp = client.post("/admin/crawler/api/posters/123/external-meta/refresh?force=false")
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["success"] is True
+        assert seen["force"] is False
+        assert body["data"]["externalMeta"]["studio"] == "自动补全片商"
+    finally:
+        asyncio.run(pool.close())

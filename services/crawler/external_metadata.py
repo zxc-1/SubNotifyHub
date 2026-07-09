@@ -640,6 +640,10 @@ def _is_preserved_success(meta: dict[str, Any]) -> bool:
     return meta.get("status") in {"fresh", "stale"} and bool(str(meta.get("lastRefreshError") or ""))
 
 
+def _is_clean_chain_cache_hit(meta: Mapping[str, Any]) -> bool:
+    return meta.get("status") == "fresh" and not str(meta.get("lastRefreshError") or "").strip()
+
+
 def _is_lookup_miss_failure(meta: Mapping[str, Any]) -> bool:
     if meta.get("status") != "failed":
         return False
@@ -749,6 +753,11 @@ async def refresh_with_fallback(
 
     aliases = _number_aliases(normalized)
     providers = _fallback_providers(ctx, config, requested_provider)
+    if not force and requested_provider is None:
+        chain_cached = await get_external_meta_for_chain(pool, normalized, providers, now=now0)
+        if _is_clean_chain_cache_hit(chain_cached):
+            return chain_cached
+
     fallback_success: dict[str, Any] | None = None
     failures: list[dict[str, Any]] = []
     for provider in providers:
