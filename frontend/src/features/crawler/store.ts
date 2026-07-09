@@ -311,7 +311,7 @@ export const useCrawlerStore = defineStore('crawler', () => {
     const previousExternalMeta = sameOpenDetail ? wall.detail?.externalMeta : undefined
     if (sameOpenDetail) {
       wall.detail = {
-        ...wall.detail,
+        ...wall.detail!,
         // refreshing 态：保留已有字段。ExternalMetaStatus 含 string 且其余字段可选，故无需强断；
         // 首次补全时 externalMeta 原为 undefined，展开得合法 { status } 对象。
         externalMeta: {
