@@ -75,6 +75,7 @@ export interface PosterRankInfo {
 export interface ExternalMeta {
   status: ExternalMetaStatus
   provider?: string
+  refreshSource?: 'auto' | 'manual'
   title?: string
   releaseDate?: string
   runtime?: string
@@ -102,6 +103,11 @@ export interface ExternalMetaRefreshResult {
   externalMeta?: ExternalMeta
   status?: ExternalMetaStatus
   [key: string]: unknown
+}
+
+export interface ExternalMetaRefreshOptions {
+  force?: boolean
+  provider?: string
 }
 
 export interface Poster {
@@ -337,9 +343,15 @@ export function useCrawlerApi() {
       detail(id: number | string) {
         return G<PosterDetail>(`/posters/${encodeURIComponent(String(id))}`)
       },
-      refreshExternalMeta(id: number | string) {
+      refreshExternalMeta(id: number | string, options: ExternalMetaRefreshOptions = {}) {
+        const params: Record<string, unknown> = {}
+        if (typeof options.force === 'boolean') params.force = options.force
+        const provider = String(options.provider ?? '').trim()
+        if (provider) params.provider = provider
         return P<ExternalMetaRefreshResult>(
           `/posters/${encodeURIComponent(String(id))}/external-meta/refresh`,
+          undefined,
+          params,
         )
       },
       coverUrl(id: number | string): string {
