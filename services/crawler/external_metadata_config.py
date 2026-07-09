@@ -8,7 +8,10 @@ from dataclasses import dataclass
 from typing import Any
 
 DEFAULT_EXTERNAL_METADATA_PROVIDER = "javdb"
-DEFAULT_EXTERNAL_METADATA_ENABLED_PROVIDERS = (DEFAULT_EXTERNAL_METADATA_PROVIDER,)
+# 默认启用 javbus/fc2/javdb 三家：javdb 站点常被 Cloudflare 挡（403），
+# 必须默认带上无盾的 javbus（及 fc2 番号专用源）作为兜底，否则 _filter_enabled
+# 会把它们过滤掉，链路塌成 ("javdb",) → 永远 403。
+DEFAULT_EXTERNAL_METADATA_ENABLED_PROVIDERS = ("avwiki", "javbus", "fc2", DEFAULT_EXTERNAL_METADATA_PROVIDER)
 DEFAULT_EXTERNAL_METADATA_TTL_SECONDS = 7 * 24 * 3600
 DEFAULT_EXTERNAL_METADATA_FAILURE_COOLDOWN_SECONDS = 12 * 3600
 DEFAULT_EXTERNAL_METADATA_RATE_LIMIT_WINDOW_SECONDS = 300
@@ -122,13 +125,42 @@ def _normalize_enabled_providers(value: Any, *, known_providers: Sequence[str] |
         if provider and provider in known and provider not in out:
             out.append(provider)
     if not out:
-        out = [DEFAULT_EXTERNAL_METADATA_PROVIDER if DEFAULT_EXTERNAL_METADATA_PROVIDER in known else sorted(known)[0]]
+        # 未配置时回落到完整默认启用列表（与已知 provider 求交、保持顺序），
+        # 而非只留 javdb——否则无盾的 javbus 兜底永远进不了链路。
+        out = [p for p in DEFAULT_EXTERNAL_METADATA_ENABLED_PROVIDERS if p in known]
+        if not out:
+            out = [DEFAULT_EXTERNAL_METADATA_PROVIDER if DEFAULT_EXTERNAL_METADATA_PROVIDER in known else sorted(known)[0]]
     return tuple(out)
+
+
+def _is_legacy_javdb_only_default_storage(raw: dict[str, Any], enabled_providers: tuple[str, ...]) -> bool:
+    if enabled_providers != (DEFAULT_EXTERNAL_METADATA_PROVIDER,):
+        return False
+    if _normalize_provider_name(raw.get("default_provider")) != DEFAULT_EXTERNAL_METADATA_PROVIDER:
+        return False
+    if not _coerce_bool(raw.get("enabled"), default=True):
+        return False
+    expected_ints = {
+        "ttl_seconds": DEFAULT_EXTERNAL_METADATA_TTL_SECONDS,
+        "failure_cooldown_seconds": DEFAULT_EXTERNAL_METADATA_FAILURE_COOLDOWN_SECONDS,
+        "rate_limit_window_seconds": DEFAULT_EXTERNAL_METADATA_RATE_LIMIT_WINDOW_SECONDS,
+        "rate_limit_max_requests": DEFAULT_EXTERNAL_METADATA_RATE_LIMIT_MAX_REQUESTS,
+    }
+    for key, expected in expected_ints.items():
+        try:
+            value = int(raw[key])
+        except (KeyError, TypeError, ValueError):
+            return False
+        if value != expected:
+            return False
+    return True
 
 
 def external_metadata_config_from_storage(data: dict[str, Any] | None, *, known_providers: Sequence[str] | None = None) -> ExternalMetadataConfig:
     raw = dict((data or {}).get("external_metadata") or {})
     enabled_providers = _normalize_enabled_providers(raw.get("enabled_providers"), known_providers=known_providers)
+    if _is_legacy_javdb_only_default_storage(raw, enabled_providers):
+        enabled_providers = _normalize_enabled_providers([], known_providers=known_providers)
     default_provider = _normalize_provider_name(raw.get("default_provider")) or DEFAULT_EXTERNAL_METADATA_PROVIDER
     if default_provider not in enabled_providers:
         default_provider = DEFAULT_EXTERNAL_METADATA_PROVIDER if DEFAULT_EXTERNAL_METADATA_PROVIDER in enabled_providers else enabled_providers[0]

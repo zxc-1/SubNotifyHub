@@ -1,8 +1,8 @@
 // tests/unit/features/crawler/poster-detail-modal.test.ts —— 详情弹层双列影片视图
 // 覆盖：预览图画廊、原帖链接、投递动作、番号/Emby、rank 候选、窄屏塌陷。
 
-import { describe, expect, it } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { mount, type VueWrapper } from '@vue/test-utils'
 
 import PosterDetailModal from '@/features/crawler/components/PosterDetailModal.vue'
 import type { PosterDetail } from '@/features/crawler/api'
@@ -36,12 +36,27 @@ const sampleDetail: PosterDetail = {
   },
 }
 
-function mountModal(detail: PosterDetail = sampleDetail) {
-  return mount(PosterDetailModal, {
-    props: { open: true, loading: false, detail },
-    global: { stubs: { teleport: true } },
-  })
+// 追踪所有挂载的 wrapper，afterEach 统一 unmount：PosterPreviewVideo 的 flush:'post'
+// watcher / nextTick 会在测试环境 teardown 后触发，访问已销毁的 document，导致 unhandled error。
+const mounted: VueWrapper[] = []
+
+function track<T extends VueWrapper>(wrapper: T): T {
+  mounted.push(wrapper)
+  return wrapper
 }
+
+function mountModal(detail: PosterDetail = sampleDetail) {
+  return track(
+    mount(PosterDetailModal, {
+      props: { open: true, loading: false, detail },
+      global: { stubs: { teleport: true } },
+    }),
+  )
+}
+
+afterEach(() => {
+  while (mounted.length) mounted.pop()?.unmount()
+})
 
 describe('PosterDetailModal', () => {
   it('renders number, title and emby state', () => {
@@ -57,6 +72,38 @@ describe('PosterDetailModal', () => {
     const srcs = imgs.map((i) => i.attributes('src'))
     expect(srcs).toContain('https://img.example/1.jpg')
     expect(srcs).toContain('https://img.example/2.jpg')
+  })
+
+  it('supplements the preview gallery with externalMeta previewUrls', () => {
+    const wrapper = mountModal({
+      ...sampleDetail,
+      previewUrls: ['https://img.example/local.jpg'],
+      externalMeta: {
+        status: 'fresh',
+        previewUrls: ['https://img.example/local.jpg', 'https://img.example/external-1.jpg'],
+      },
+    })
+    const srcs = wrapper.findAll('img').map((i) => i.attributes('src'))
+    expect(srcs).toContain('https://img.example/local.jpg')
+    expect(srcs).toContain('https://img.example/external-1.jpg')
+  })
+
+  // 封面统一走本地 cover 代理（/posters/{id}/cover）：竖封由后端代理透明返回（认
+  // external_metadata_cache 竖封并带 provider referer 绕防盗链）。前端不直连站外 coverUrl，
+  // 否则 JavDB 防盗链会 403。故即便 externalMeta.coverUrl 存在，封面 src 仍是代理 URL。
+  it('always uses the local cover proxy as the detail cover src, even with externalMeta.coverUrl', () => {
+    const wrapper = mountModal({
+      ...sampleDetail,
+      externalMeta: { status: 'fresh', coverUrl: 'https://img.example/portrait.jpg' },
+    })
+    const coverImg = wrapper.get('.poster-detail-cover img')
+    expect(coverImg.attributes('src')).toBe(sampleDetail.cover)
+  })
+
+  it('uses the local cover proxy when externalMeta.coverUrl is absent', () => {
+    const wrapper = mountModal({ ...sampleDetail, externalMeta: { status: 'missing' } })
+    const coverImg = wrapper.get('.poster-detail-cover img')
+    expect(coverImg.attributes('src')).toBe(sampleDetail.cover)
   })
 
   it('keeps original link with safe target/rel', () => {
@@ -196,5 +243,35 @@ describe('PosterDetailModal', () => {
       global: { stubs: { teleport: true } },
     })
     expect(wrapper.find('a.poster-search-chip').exists()).toBe(false)
+  })
+
+  // ---- 修正方案 Task A：番号唯一化 + click-to-copy ----
+
+  it('番号只在详情弹层出现一次（顶部身份区），右列不再重复番号徽章', () => {
+    const wrapper = mountModal()
+    expect(wrapper.get('[data-test="poster-detail-number"]').text()).toContain('SSIS-001')
+    // 右列 PosterMetaList 不再有 .poster-meta-number 徽章
+    expect(wrapper.findAll('.poster-meta-number')).toHaveLength(0)
+    // 右列资料行 <dl> 不再含「番号」行
+    expect(wrapper.get('.poster-meta-rows').text()).not.toContain('番号')
+  })
+
+  it('Emby 状态只在右列本地状态行出现，顶部身份区不再有 Emby 徽章', () => {
+    const wrapper = mountModal()
+    expect(wrapper.findAll('.poster-detail-emby')).toHaveLength(0)
+    expect(wrapper.get('[data-test="poster-local-status"]').text()).toContain('未入库')
+  })
+
+  it('点击番号复制按钮写入剪贴板', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.assign(navigator, { clipboard: { writeText } })
+    const wrapper = mountModal()
+    await wrapper.get('[data-test="poster-copy-number"]').trigger('click')
+    expect(writeText).toHaveBeenCalledWith('SSIS-001')
+  })
+
+  it('番号为空时不渲染复制按钮', () => {
+    const wrapper = mountModal({ ...sampleDetail, number: '' })
+    expect(wrapper.find('[data-test="poster-copy-number"]').exists()).toBe(false)
   })
 })

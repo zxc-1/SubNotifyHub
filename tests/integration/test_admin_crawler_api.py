@@ -309,6 +309,36 @@ def test_poster_detail_normalizes_x1080x_legacy_title_link_and_desc(client: Test
     assert data["previewUrls"] == ["https://img.example/1.jpg"]
 
 
+def test_poster_detail_canonicalizes_x1080x_archiver_detail_url(client: TestClient, stub_uc: StubUsecase) -> None:
+    stub_uc._set(
+        "item_detail",
+        {
+            "ok": True,
+            "data": {
+                "id": "1028511",
+                "tid": "1028511",
+                "title": "FC2-PPV-4885918 示例标题",
+                "source": "x1080x",
+                "section": "亚洲有码",
+                "detail_url": "https://agaghhh.cc/forum.php?mod=viewthread&tid=1028511&archiver=1",
+                "status": "undelivered",
+                "created_at": "2026-05-16 13:14:15",
+                "preview_urls": [],
+                "delivery_tasks": [],
+                "raw": "{}",
+            },
+            "meta": {},
+            "error": None,
+        },
+    )
+
+    resp = client.get("/admin/crawler/api/posters/1028511")
+
+    assert resp.status_code == 200, resp.text
+    data = _ok_data(resp.json())
+    assert data["link"] == "https://agaghhh.cc/forum.php?mod=viewthread&tid=1028511"
+
+
 def test_list_posters_strips_discuz_archiver_suffix_and_forum_breadcrumb_desc(client: TestClient, stub_uc: StubUsecase) -> None:
     detail_url = "https://agaghhh.cc/forum.php?mod=viewthread&tid=1032299"
     stub_uc._set(

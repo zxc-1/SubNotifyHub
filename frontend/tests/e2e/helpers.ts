@@ -1,6 +1,6 @@
-import type { Page } from '@playwright/test'
+import type { Page, Route } from '@playwright/test'
 
-// 注入登录态 + mock 所有 /admin/api/* 的最小可用响应。
+// 注入登录态 + mock 所有 /admin/api/* 与 /admin/crawler/api/* 的最小可用响应。
 //
 // 路由匹配遵循 Playwright "最后注册者最先匹配"——具体 spec 可在 authAndMock 之后
 // 调用 page.route() 覆盖某个 endpoint 的响应（例如断言请求 body 或返回错误）。
@@ -15,7 +15,18 @@ export async function authAndMock(page: Page) {
     }
   })
 
-  await page.route('**/admin/api/**', async (route) => {
+  await page.route('**/admin/session', async (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        success: true,
+        data: { user: 'admin', must_change_password: false },
+      }),
+    }),
+  )
+
+  const handleMockedApi = async (route: Route) => {
     const url = route.request().url()
     const method = route.request().method()
     const reply = (body: unknown) =>
@@ -175,7 +186,27 @@ export async function authAndMock(page: Page) {
       }
     }
 
+    if (method === 'POST' && url.includes('/crawler/api/posters/refresh')) {
+      return reply({
+        success: true,
+        data: [
+          {
+            id: 'p1',
+            title: 'Sample Movie',
+            cover: '',
+            source: 'sht',
+            status: 'pending',
+            ts: Date.now(),
+            tags: [],
+          },
+        ],
+      })
+    }
+
     // 默认成功 envelope（未细化的 POST/PUT/DELETE）
     return reply({ success: true, data: {} })
-  })
+  }
+
+  await page.route('**/admin/api/**', handleMockedApi)
+  await page.route('**/admin/crawler/api/**', handleMockedApi)
 }

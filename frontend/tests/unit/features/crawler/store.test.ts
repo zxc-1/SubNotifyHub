@@ -437,6 +437,63 @@ describe('useCrawlerStore', () => {
       expect(store.wall.detail?.externalMeta?.status).toBe('fresh')
       expect(store.wall.detail?.externalMeta?.studio).toBe('片商')
     })
+
+    it('busts the cover proxy cache when refresh yields a portrait coverUrl', async () => {
+      // 补全竖封后 cover 代理内容变了但 URL 不变（代理带 immutable 头），
+      // 需给 detail.cover 追加稳定 cache-bust 参数，逼浏览器重取竖封，否则详情页仍显示旧横图。
+      const store = useCrawlerStore()
+      store.wall.detail = {
+        id: '1',
+        tid: '1',
+        title: 'SSIS-001',
+        cover: '/admin/crawler/api/posters/1/cover',
+        source: 'sht',
+        status: 'new',
+        ts: 1000,
+        number: 'SSIS-001',
+        emby: false,
+        externalMeta: { status: 'missing' },
+      } as PosterDetail
+      mockApi.posters.refreshExternalMeta.mockResolvedValue({
+        externalMeta: {
+          status: 'fresh',
+          provider: 'javdb',
+          coverUrl: 'https://jdb.example/portrait.jpg',
+          fetchedAt: '2026-07-09T00:00:00Z',
+        },
+      })
+
+      await store.refreshPosterExternalMeta('1')
+
+      const cover = String(store.wall.detail?.cover ?? '')
+      expect(cover.startsWith('/admin/crawler/api/posters/1/cover')).toBe(true)
+      expect(cover).toContain('?')
+      // 同一次补全结果内幂等：再次以相同 meta patch 不应叠加多个 query 段
+      expect(cover.split('?').length).toBe(2)
+    })
+
+    it('does not touch cover when refresh yields no portrait coverUrl', async () => {
+      const store = useCrawlerStore()
+      store.wall.detail = {
+        id: '1',
+        tid: '1',
+        title: 'SSIS-001',
+        cover: '/admin/crawler/api/posters/1/cover',
+        source: 'sht',
+        status: 'new',
+        ts: 1000,
+        number: 'SSIS-001',
+        emby: false,
+        externalMeta: { status: 'missing' },
+      } as PosterDetail
+      mockApi.posters.refreshExternalMeta.mockResolvedValue({
+        externalMeta: { status: 'fresh', provider: 'javdb' },
+      })
+
+      await store.refreshPosterExternalMeta('1')
+
+      expect(store.wall.detail?.cover).toBe('/admin/crawler/api/posters/1/cover')
+    })
   })
 
   describe('settings + searchProviders (P1-B)', () => {

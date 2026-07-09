@@ -169,6 +169,7 @@ async function submitApply(): Promise<void> {
 function startPolling(jobId: string): void {
   stopPolling()
   pollTimer = setInterval(() => void pollOnce(jobId), POLL_INTERVAL_MS)
+  void pollOnce(jobId)
 }
 
 async function pollOnce(jobId: string): Promise<void> {

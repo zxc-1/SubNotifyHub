@@ -11,7 +11,7 @@ from crawler.db.sqlite import create_sqlite_pool, run_ddl
 from services.crawler import admin_runtime_snapshot as crawler_admin_runtime_snapshot
 from services.crawler import usecases as crawler_usecases
 from services.crawler.handler_context import CrawlerHandlerContext
-from services.crawler.item_query_handlers import map_item_row, parse_items_query
+from services.crawler.item_query_handlers import map_item_row, parse_items_query, pick_cover_url
 from services.crawler.plan_service import CrawlerPlanService
 from services.crawler.query_service import CrawlerQueryService
 
@@ -150,6 +150,28 @@ def test_map_item_row_prefers_explicit_cover_url_over_preview_images() -> None:
     )
 
     assert row["cover_url"] == "https://www.hxmmdd.com/pics/off/explicit.jpg"
+
+
+def test_pick_cover_url_drops_cover_from_gallery_when_no_explicit_cover() -> None:
+    # 无显式 cover_url 时，第 0 张被当封面，画廊须剔除它，避免封面与画廊主图重复同一张。
+    cover, gallery = pick_cover_url(
+        None,
+        '["https://img.example/a.jpg","https://img.example/b.jpg","https://img.example/c.jpg"]',
+    )
+
+    assert cover == "https://img.example/a.jpg"
+    assert gallery == ["https://img.example/b.jpg", "https://img.example/c.jpg"]
+
+
+def test_pick_cover_url_keeps_full_gallery_when_explicit_cover_differs() -> None:
+    # 有显式封面且不在预览列表里：画廊保留全部预览图（无一张与封面重复）。
+    cover, gallery = pick_cover_url(
+        "https://img.example/cover.jpg",
+        '["https://img.example/a.jpg","https://img.example/b.jpg"]',
+    )
+
+    assert cover == "https://img.example/cover.jpg"
+    assert gallery == ["https://img.example/a.jpg", "https://img.example/b.jpg"]
 
 
 def _build_query_service(*, request: Any, parse_item_id=lambda value: int(value), delivery_tasks_table_exists=None) -> CrawlerQueryService:

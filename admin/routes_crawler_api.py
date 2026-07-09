@@ -55,6 +55,7 @@ import json
 import re
 from datetime import datetime, timezone
 from typing import Any
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from fastapi import APIRouter, Body, Depends, File, Query, Request, UploadFile
 from fastapi.responses import FileResponse
@@ -240,6 +241,10 @@ def _normalize_link_text(value: Any) -> str:
         return ""
     lowered = text.lower()
     if "archiver=1" in lowered and "viewthread" in lowered:
+        parts = urlsplit(text)
+        query_items = [(key, val) for key, val in parse_qsl(parts.query, keep_blank_values=True) if key.lower() != "archiver"]
+        if query_items:
+            return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query_items, doseq=True), parts.fragment))
         return ""
     return text
 
@@ -363,7 +368,11 @@ def _external_meta_to_bff(value: Any, *, number: str = "") -> dict[str, Any]:
         "provider": provider,
         "title": str(meta.get("title") or ""),
         "releaseDate": str(meta.get("releaseDate") or meta.get("release_date") or ""),
+        "runtime": str(meta.get("runtime") or ""),
+        "director": str(meta.get("director") or ""),
         "studio": str(meta.get("studio") or ""),
+        "label": str(meta.get("label") or ""),
+        "series": str(meta.get("series") or ""),
         "actors": list(meta.get("actors") or []),
         "tags": list(meta.get("tags") or []),
         "coverUrl": str(meta.get("coverUrl") or meta.get("cover_url") or ""),
@@ -666,10 +675,12 @@ def _resolve_default_deliver_target() -> tuple[str, str] | None:
         default_path = str(defaults.get("default_save_path") or "").strip()
         if target == "115":
             path = d115_path or default_path
-            return ("115", path) if path else None
+            if path:
+                return ("115", path)
         if target == "cd2":
             path = cd2_path or default_path
-            return ("cd2", path) if path else None
+            if path:
+                return ("cd2", path)
 
     try:
         from crawler.config import load_crawler_config

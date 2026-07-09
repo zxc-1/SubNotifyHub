@@ -38,7 +38,11 @@ describe('PosterMetaList external metadata (Task 8)', () => {
             status: 'fresh',
             provider: 'javdb',
             releaseDate: '2024-01-01',
+            runtime: '171分鐘',
+            director: '导演A',
             studio: '示例片商',
+            label: '发行商A',
+            series: '系列A',
             actors: ['演员A', '演员B'],
             tags: ['高清'],
             fetchedAt: '2026-07-05T10:00:00Z',
@@ -47,9 +51,78 @@ describe('PosterMetaList external metadata (Task 8)', () => {
       },
     })
     expect(wrapper.text()).toContain('2024-01-01')
+    expect(wrapper.text()).toContain('171分鐘')
+    expect(wrapper.text()).toContain('导演A')
     expect(wrapper.text()).toContain('示例片商')
+    expect(wrapper.text()).toContain('发行商A')
+    expect(wrapper.text()).toContain('系列A')
     expect(wrapper.text()).toContain('演员A')
     expect(wrapper.text()).toContain('JavDB')
+  })
+
+  it('merges external tags even when local tags already exist', () => {
+    const wrapper = mount(PosterMetaList, {
+      props: {
+        detail: {
+          ...sampleDetail,
+          tags: ['BT'],
+          externalMeta: {
+            status: 'fresh',
+            provider: 'javbus',
+            tags: ['SM', '連褲襪'],
+          },
+        },
+      },
+    })
+    expect(wrapper.get('.poster-meta-rows').text()).toContain('BT')
+    expect(wrapper.get('.poster-meta-rows').text()).toContain('SM')
+    expect(wrapper.get('.poster-meta-rows').text()).toContain('連褲襪')
+  })
+
+  it('renders external summary and provider detail link when present', () => {
+    const wrapper = mount(PosterMetaList, {
+      props: {
+        detail: {
+          ...sampleDetail,
+          externalMeta: {
+            status: 'fresh',
+            provider: 'javbus',
+            summary: '第三方简介内容',
+            providerUrl: 'https://www.javbus.com/SSIS-001',
+          },
+        },
+      },
+    })
+    expect(wrapper.get('.poster-meta-rows').text()).toContain('简介')
+    expect(wrapper.get('.poster-meta-rows').text()).toContain('第三方简介内容')
+    const link = wrapper.get('a[href="https://www.javbus.com/SSIS-001"]')
+    expect(link.text()).toContain('JavBus')
+  })
+
+  it('renders avwiki provider as AV-Wiki', () => {
+    const wrapper = mount(PosterMetaList, {
+      props: {
+        detail: {
+          ...sampleDetail,
+          externalMeta: { status: 'fresh', provider: 'avwiki' },
+        },
+      },
+    })
+    expect(wrapper.text()).toContain('AV-Wiki')
+    expect(wrapper.text()).not.toContain('avwiki')
+  })
+
+  it('renders fc2 provider as FC2', () => {
+    const wrapper = mount(PosterMetaList, {
+      props: {
+        detail: {
+          ...sampleDetail,
+          externalMeta: { status: 'fresh', provider: 'fc2' },
+        },
+      },
+    })
+    expect(wrapper.text()).toContain('FC2')
+    expect(wrapper.text()).not.toContain('fc2')
   })
 
   it('renders the source row using the centralized sourceLabel (SHT), not raw sehuatang', () => {
@@ -160,6 +233,19 @@ describe('PosterMetaList external metadata (Task 8)', () => {
     const btn = wrapper.get('button[data-test="external-meta-refresh"]')
     expect(btn.text()).toContain('重试')
     expect(btn.attributes('disabled')).toBeUndefined()
+  })
+
+  it('maps a provider_blocked failure to a friendly retry message', () => {
+    const wrapper = mount(PosterMetaList, {
+      props: {
+        detail: {
+          ...sampleDetail,
+          externalMeta: { status: 'failed', errorMessage: 'provider_blocked' },
+        },
+      },
+    })
+    expect(wrapper.text()).toContain('第三方站点暂时拦截，已尝试其它来源')
+    expect(wrapper.text()).not.toContain('provider_blocked')
   })
 
   it('maps a failure_cooldown failure to a friendly retry message', () => {

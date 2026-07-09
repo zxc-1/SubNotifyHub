@@ -144,7 +144,11 @@ def test_poster_detail_maps_external_meta_to_camel_case(client: TestClient, stub
                     "provider": "javdb",
                     "title": "第三方标题",
                     "release_date": "2024-01-01",
+                    "runtime": "171分鐘",
+                    "director": "导演A",
                     "studio": "片商",
+                    "label": "发行商A",
+                    "series": "系列A",
                     "actors": ["演员A"],
                     "tags": ["高清"],
                     "cover_url": "https://img.example/cover.jpg",
@@ -172,7 +176,11 @@ def test_poster_detail_maps_external_meta_to_camel_case(client: TestClient, stub
         "provider": "javdb",
         "title": "第三方标题",
         "releaseDate": "2024-01-01",
+        "runtime": "171分鐘",
+        "director": "导演A",
         "studio": "片商",
+        "label": "发行商A",
+        "series": "系列A",
         "actors": ["演员A"],
         "tags": ["高清"],
         "coverUrl": "https://img.example/cover.jpg",
@@ -312,7 +320,8 @@ def test_poster_external_meta_refresh_success_returns_fresh_external_meta(
         external_meta = body["data"]["externalMeta"]
         assert body["success"] is True
         assert external_meta["status"] == "fresh"
-        assert external_meta["provider"] == "javdb"
+        # 默认链路现为 (javbus, javdb)：无盾的 javbus 优先且先成功，故 provider=javbus。
+        assert external_meta["provider"] == "javbus"
         assert external_meta["title"] == "第三方刷新标题"
         assert external_meta["releaseDate"] == "2024-01-02"
         assert external_meta["actors"] == ["演员A"]
@@ -401,7 +410,7 @@ def test_settings_get_and_update_external_metadata_contract(client: TestClient, 
     assert data["externalMetadata"] == {
         "enabled": True,
         "defaultProvider": "javdb",
-        "enabledProviders": ["javdb"],
+        "enabledProviders": ["avwiki", "javbus", "fc2", "javdb"],
         "ttlSeconds": 604800,
         "failureCooldownSeconds": 43200,
         "rateLimitWindowSeconds": 300,
@@ -440,7 +449,7 @@ def test_settings_get_and_update_external_metadata_contract(client: TestClient, 
         "external_metadata": {
             "enabled": True,
             "default_provider": "javdb",
-            "enabled_providers": ["javdb"],
+            "enabled_providers": ["avwiki", "javbus", "fc2", "javdb"],
             "ttl_seconds": 2592000,
             "failure_cooldown_seconds": 300,
             "rate_limit_window_seconds": 60,

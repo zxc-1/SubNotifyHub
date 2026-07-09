@@ -135,5 +135,6 @@ router.beforeEach((to: RouteLocationNormalized) => {
     return true
   }
   if (to.path === '/login') return true
-  return { path: '/login', query: { redirect: to.fullPath } }
+  const redirect = to.path === '/' ? '/dashboard' : to.fullPath
+  return { path: '/login', query: { redirect } }
 })

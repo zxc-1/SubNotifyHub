@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -39,7 +40,11 @@ class ExternalMetadata:
     provider_url: str = ""
     title: str = ""
     release_date: str = ""
+    runtime: str = ""
+    director: str = ""
     studio: str = ""
+    label: str = ""
+    series: str = ""
     actors: list[str] = field(default_factory=list)
     tags: list[str] = field(default_factory=list)
     cover_url: str = ""
@@ -110,6 +115,18 @@ def _normalize_number(number: Any) -> str:
     return str(number or "").strip().upper()
 
 
+def _number_aliases(number: Any) -> tuple[str, ...]:
+    normalized = _normalize_number(number)
+    if not normalized:
+        return ()
+    out: list[str] = []
+    for part in re.split(r"[,，、/|;；]+", normalized):
+        alias = part.strip()
+        if alias and alias not in out:
+            out.append(alias)
+    return tuple(out) or (normalized,)
+
+
 def _normalize_provider(provider: Any) -> str:
     return str(provider or DEFAULT_PROVIDER).strip().lower() or DEFAULT_PROVIDER
 
@@ -127,7 +144,11 @@ def _coerce_metadata(value: ExternalMetadata | dict[str, Any], *, number: str, p
             provider_url=str(raw.get("provider_url") or raw.get("providerUrl") or ""),
             title=str(raw.get("title") or ""),
             release_date=str(raw.get("release_date") or raw.get("releaseDate") or ""),
+            runtime=str(raw.get("runtime") or ""),
+            director=str(raw.get("director") or ""),
             studio=str(raw.get("studio") or ""),
+            label=str(raw.get("label") or ""),
+            series=str(raw.get("series") or ""),
             actors=list(raw.get("actors") or []),
             tags=list(raw.get("tags") or []),
             cover_url=str(raw.get("cover_url") or raw.get("coverUrl") or ""),
@@ -146,7 +167,11 @@ def _empty_meta(*, status: str, provider: str, error_message: str = "") -> dict[
         "provider": provider,
         "title": "",
         "releaseDate": "",
+        "runtime": "",
+        "director": "",
         "studio": "",
+        "label": "",
+        "series": "",
         "actors": [],
         "tags": [],
         "coverUrl": "",
@@ -202,6 +227,10 @@ def _row_to_meta(row: dict[str, Any] | None, *, provider: str, now: datetime) ->
     sample_video_url = str(raw.get("sample_video_url") or raw.get("sampleVideoUrl") or "")
     if sample_video_url:
         out["sampleVideoUrl"] = sample_video_url
+    for key in ("runtime", "director", "label", "series"):
+        out[key] = str(raw.get(key) or "")
+    if _is_provider_block_page_dict(out) or not _has_metadata_content_dict(out):
+        return _empty_meta(status="missing", provider=str(out.get("provider") or provider))
     return out
 
 
@@ -248,15 +277,19 @@ async def get_external_meta_for_chain(
     if not normalized:
         return _empty_meta(status="missing", provider=providers[0])
 
-    metas = [await get_external_meta(pool, normalized, provider, now=now0) for provider in providers]
-    for meta in metas:
+    aliases = _number_aliases(normalized)
+    metas = [await get_external_meta(pool, alias, provider, now=now0) for provider in providers for alias in aliases]
+    valid_metas = [meta for meta in metas if not _is_provider_block_page_dict(meta)]
+    for meta in valid_metas:
         if meta.get("status") == "fresh":
             return meta
-    for meta in metas:
+    for meta in valid_metas:
         if meta.get("status") == "stale":
             return meta
-    failures = [meta for meta in metas if meta.get("status") == "failed"]
+    failures = [meta for meta in valid_metas if meta.get("status") == "failed"]
     if failures:
+        if len(failures) == len(valid_metas) and all(_is_lookup_miss_failure(meta) for meta in failures):
+            return _missing_for_unresolved_chain(providers)
         return failures[0]
     return _empty_meta(status="missing", provider=providers[0])
 
@@ -272,6 +305,10 @@ async def _write_success(
     raw = dict(meta.raw or {})
     if meta.sample_video_url:
         raw["sample_video_url"] = meta.sample_video_url
+    for key in ("runtime", "director", "label", "series"):
+        value = str(getattr(meta, key, "") or "").strip()
+        if value:
+            raw[key] = value
     await pool.execute(
         """
         INSERT INTO crawler.external_metadata_cache (
@@ -370,10 +407,11 @@ def _with_refresh_error(meta: dict[str, Any], error_message: str) -> dict[str, A
 
 
 def _has_metadata_content(meta: ExternalMetadata) -> bool:
+    if _is_provider_block_page_meta(meta):
+        return False
     return any(
         (
             meta.title,
-            meta.provider_url,
             meta.cover_url,
             meta.preview_urls,
             meta.summary,
@@ -381,10 +419,60 @@ def _has_metadata_content(meta: ExternalMetadata) -> bool:
             meta.tags,
             meta.sample_video_url,
             meta.release_date,
+            meta.runtime,
+            meta.director,
             meta.studio,
+            meta.label,
+            meta.series,
             meta.rating is not None,
         )
     )
+
+
+def _has_metadata_content_dict(meta: Mapping[str, Any]) -> bool:
+    return any(
+        (
+            meta.get("title"),
+            meta.get("coverUrl") or meta.get("cover_url"),
+            meta.get("previewUrls") or meta.get("preview_urls"),
+            meta.get("summary"),
+            meta.get("actors"),
+            meta.get("tags"),
+            meta.get("sampleVideoUrl") or meta.get("sample_video_url"),
+            meta.get("releaseDate") or meta.get("release_date"),
+            meta.get("runtime"),
+            meta.get("director"),
+            meta.get("studio"),
+            meta.get("label"),
+            meta.get("series"),
+            meta.get("rating") is not None,
+        )
+    )
+
+
+def _is_provider_block_page_meta(meta: ExternalMetadata) -> bool:
+    return _is_provider_block_page(
+        provider=getattr(meta, "provider", ""),
+        title=getattr(meta, "title", ""),
+        provider_url=getattr(meta, "provider_url", ""),
+    )
+
+
+def _is_provider_block_page_dict(meta: Mapping[str, Any]) -> bool:
+    return _is_provider_block_page(
+        provider=meta.get("provider"),
+        title=meta.get("title"),
+        provider_url=meta.get("providerUrl") or meta.get("provider_url"),
+    )
+
+
+def _is_provider_block_page(*, provider: Any, title: Any, provider_url: Any) -> bool:
+    provider = str(provider or "").strip().lower()
+    title = str(title or "").strip().lower()
+    provider_url = str(provider_url or "").strip().lower()
+    if provider == "javbus" and ("driver-verify" in provider_url or "age verification javbus" in title):
+        return True
+    return False
 
 
 def _config_or_default(config: ExternalMetadataConfig | None) -> ExternalMetadataConfig:
@@ -419,6 +507,8 @@ async def _cached_meta_if_refresh_not_needed(
     config: ExternalMetadataConfig,
 ) -> dict[str, Any] | None:
     cached = await get_external_meta(pool, number, provider, now=now)
+    if _is_provider_block_page_dict(cached):
+        return None
     if cached.get("status") == "fresh":
         return cached
     row = await _load_row(pool, number=number, provider=provider)
@@ -550,6 +640,18 @@ def _is_preserved_success(meta: dict[str, Any]) -> bool:
     return meta.get("status") in {"fresh", "stale"} and bool(str(meta.get("lastRefreshError") or ""))
 
 
+def _is_lookup_miss_failure(meta: Mapping[str, Any]) -> bool:
+    if meta.get("status") != "failed":
+        return False
+    code = sanitize_external_meta_error(str(meta.get("errorMessage") or meta.get("error_message") or ""))
+    return code in {"not_found", "provider_blocked"}
+
+
+def _missing_for_unresolved_chain(providers: tuple[str, ...]) -> dict[str, Any]:
+    provider = providers[0] if providers else DEFAULT_PROVIDER
+    return _empty_meta(status="missing", provider=provider)
+
+
 async def _refresh_provider_for_fallback(
     pool: Any,
     *,
@@ -574,6 +676,38 @@ async def _refresh_provider_for_fallback(
     )
 
 
+async def _refresh_provider_aliases_for_fallback(
+    pool: Any,
+    *,
+    aliases: tuple[str, ...],
+    provider: str,
+    config: ExternalMetadataConfig,
+    force: bool,
+    now: datetime,
+    rate_limiter: Any | None,
+    provider_fetchers: Mapping[str, ProviderFetcher] | None,
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    failures: list[dict[str, Any]] = []
+    last_meta: dict[str, Any] | None = None
+    for alias in aliases:
+        meta = await _refresh_provider_for_fallback(
+            pool,
+            provider=provider,
+            number=alias,
+            config=config,
+            force=force,
+            now=now,
+            rate_limiter=rate_limiter,
+            provider_fetchers=provider_fetchers,
+        )
+        last_meta = meta
+        if _is_clean_success(meta) or _is_preserved_success(meta):
+            return meta, failures
+        if meta.get("status") == "failed":
+            failures.append(meta)
+    return last_meta or _empty_meta(status="missing", provider=provider), failures
+
+
 async def _final_fallback_result(
     pool: Any,
     *,
@@ -590,6 +724,8 @@ async def _final_fallback_result(
     if chain_meta.get("status") in {"fresh", "stale"}:
         return chain_meta
     if failures:
+        if not requested_provider and all(_is_lookup_miss_failure(meta) for meta in failures):
+            return _missing_for_unresolved_chain(providers)
         return failures[0] if requested_provider else failures[-1]
     return chain_meta
 
@@ -611,6 +747,7 @@ async def refresh_with_fallback(
         provider = _normalize_provider(requested_provider or config.default_provider)
         return _empty_meta(status="missing", provider=provider)
 
+    aliases = _number_aliases(normalized)
     providers = _fallback_providers(ctx, config, requested_provider)
     fallback_success: dict[str, Any] | None = None
     failures: list[dict[str, Any]] = []
@@ -623,16 +760,17 @@ async def refresh_with_fallback(
                 return failure
             continue
 
-        meta = await _refresh_provider_for_fallback(
+        meta, alias_failures = await _refresh_provider_aliases_for_fallback(
             pool,
             provider=provider0,
-            number=normalized,
+            aliases=aliases,
             config=config,
             force=force,
             now=now0,
             rate_limiter=rate_limiter,
             provider_fetchers=provider_fetchers,
         )
+        failures.extend(alias_failures)
         if _is_clean_success(meta):
             return meta
         if _is_preserved_success(meta):

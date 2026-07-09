@@ -666,6 +666,11 @@ def load_crawler_config() -> CrawlerConfig:
     ):
         if isinstance(overrides.get(key), dict) and isinstance(cfg.get(key), dict):
             cfg[key].update(overrides[key])
+    # 显式环境变量应保持最高运行时优先级。override JSON 可能保留管理页旧值；
+    # 测试和容器部署仍需要 CRAWLER_BROWSER_TYPE 可确定地覆盖它。
+    browser_type_env = _env_str("CRAWLER_BROWSER_TYPE", "")
+    if browser_type_env:
+        cfg.setdefault("browser", {})["type"] = browser_type_env
     cfg = normalize_scalar_fields(cfg)
     cfg = normalize_source_lists(cfg)
     return build_config(cfg, raw_sources=raw_sources)

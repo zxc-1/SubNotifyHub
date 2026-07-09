@@ -20,7 +20,14 @@ interface Props {
 }
 const props = withDefaults(defineProps<Props>(), { number: '', title: '' })
 
-const term = computed(() => (props.number || '').trim() || (props.title || '').trim())
+function firstNumberAlias(value: string): string {
+  return value
+    .split(/[,，、\/|;；]+/)
+    .map((part) => part.trim())
+    .find((part) => part.length > 0) ?? ''
+}
+
+const term = computed(() => firstNumberAlias(props.number || '') || (props.title || '').trim())
 
 // providers 缺失（undefined）回退默认；显式空数组保持空（用户清空，隐藏搜索块）。
 const effectiveProviders = computed<SearchProvider[]>(() =>

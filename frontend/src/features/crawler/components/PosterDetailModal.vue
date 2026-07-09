@@ -12,6 +12,7 @@ import PosterMetaList from './PosterMetaList.vue'
 import type { PosterDetail } from '../api'
 import { canDeliver, deliverLabel } from '../utils'
 import { safeExternalUrl, type SearchProvider } from '../searchProviders'
+import { useToast } from '@/composables/useToast'
 
 // P1-A 样片预览本地默认：本轮不在设置弹窗暴露开关/音量，仅用本地常量。
 const DEFAULT_PREVIEW_VIDEO_SETTINGS = {
@@ -34,9 +35,37 @@ const emit = defineEmits<{
   refresh: [id: PosterDetail['id']]
 }>()
 
-const previewUrls = computed(() =>
-  Array.isArray(props.detail?.previewUrls) ? (props.detail?.previewUrls as string[]) : [],
-)
+const toast = useToast()
+
+// 番号 click-to-copy：走 navigator.clipboard（同 FieldSecret 模式），非安全上下文明确提示失败，不静默吞。
+async function onCopyNumber(): Promise<void> {
+  const num = String(props.detail?.number ?? '').trim()
+  if (!num) return
+  try {
+    if (!navigator.clipboard?.writeText) throw new Error('clipboard unavailable')
+    await navigator.clipboard.writeText(num)
+    toast.success('已复制番号')
+  } catch {
+    toast.error('复制失败，请手动选择番号')
+  }
+}
+
+const previewUrls = computed(() => {
+  const out: string[] = []
+  const add = (value: unknown): void => {
+    const url = safeExternalUrl(typeof value === 'string' ? value : '')
+    if (url && !out.includes(url)) out.push(url)
+  }
+  if (Array.isArray(props.detail?.previewUrls)) props.detail.previewUrls.forEach(add)
+  if (Array.isArray(props.detail?.externalMeta?.previewUrls)) {
+    props.detail.externalMeta.previewUrls.forEach(add)
+  }
+  return out
+})
+// 详情封面统一走本地 cover 代理（detail.cover）：竖封（externalMeta.coverUrl，如 JavDB）
+// 由后端代理透明返回——JavDB 等站外原图有防盗链，前端直连必 403，必须服务端带 referer 下载。
+// 代理内部按番号优先竖封、失败回退横图，前端无需感知竖/横差异。
+const coverSrc = computed(() => String(props.detail?.cover ?? ''))
 const deliverable = computed(() => (props.detail ? canDeliver(props.detail) : false))
 const deliverText = computed(() => (props.detail ? deliverLabel(props.detail) : '一键投递'))
 // 原帖链接渲染前复核：危险协议（javascript:/data: 等）返回空串，不渲染可点击 <a>。
@@ -70,13 +99,22 @@ function onClose(): void {
       ×
     </button>
 
-    <!-- 顶部身份区（跨两列） -->
+    <!-- 顶部身份区（跨两列）：番号唯一展示处 + click-to-copy；Emby 归右列本地状态行 -->
     <div class="poster-detail-head">
       <div class="poster-detail-identity">
-        <span class="poster-detail-number">{{ detail?.number || '番号未知' }}</span>
-        <span class="poster-detail-emby" :class="{ 'is-in': detail?.emby }">
-          {{ detail?.emby ? '已入 Emby' : '未入库' }}
+        <span class="poster-detail-number" data-test="poster-detail-number">
+          {{ detail?.number || '番号未知' }}
         </span>
+        <button
+          v-if="detail?.number"
+          type="button"
+          class="poster-copy-btn"
+          data-test="poster-copy-number"
+          aria-label="复制番号"
+          @click="onCopyNumber"
+        >
+          复制
+        </button>
       </div>
       <h2 class="poster-detail-title">{{ detail?.title }}</h2>
     </div>
@@ -85,7 +123,7 @@ function onClose(): void {
       <!-- 左列：视觉 -->
       <div class="poster-detail-visual">
         <div class="poster-detail-cover">
-          <PosterImage v-if="detail" :src="detail.cover" :alt="detail.title" />
+          <PosterImage v-if="detail" :src="coverSrc" :alt="detail.title" />
         </div>
         <PosterGallery v-if="previewUrls.length" :images="previewUrls" />
         <PosterPreviewVideo
@@ -150,17 +188,19 @@ function onClose(): void {
   font-size: var(--fs-md);
   color: var(--text);
 }
-.poster-detail-emby {
-  font-size: var(--fs-xs);
-  font-weight: 600;
-  padding: 2px 8px;
+.poster-copy-btn {
+  padding: 2px 10px;
+  border: 1px solid var(--border);
   border-radius: var(--radius-pill, 999px);
   background: rgba(255, 255, 255, 0.06);
-  color: var(--muted);
+  color: var(--text);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease;
 }
-.poster-detail-emby.is-in {
-  background: rgba(34, 197, 94, 0.18);
-  color: #86efac;
+.poster-copy-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
 }
 .poster-detail-title {
   font-size: 20px;
@@ -185,6 +225,7 @@ function onClose(): void {
   overflow: hidden;
   aspect-ratio: 2 / 3;
   border-radius: var(--radius-md, 8px);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
 }
 .poster-detail-info {
   display: flex;

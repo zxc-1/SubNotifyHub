@@ -105,7 +105,8 @@ def pick_cover_url(explicit_cover_url: Any, preview_images_raw: Any) -> tuple[st
     if explicit:
         gallery = [url for url in preview_urls if url != explicit]
         return explicit, gallery
-    return preview_cover, preview_urls
+    # 无显式封面：第 0 张被当封面，画廊须剔除它，避免封面与画廊主图重复同一张。
+    return preview_cover, preview_urls[1:]
 
 
 def derive_delivery_state(*, delivered: Any, failed: Any, last_task_status: Any) -> dict[str, Any]:

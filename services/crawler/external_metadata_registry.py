@@ -26,6 +26,7 @@ class ExternalMetadataProviderRegistration:
 
 
 _PROVIDERS: dict[str, ExternalMetadataProviderRegistration] = {
+    "avwiki": ExternalMetadataProviderRegistration(name="avwiki", fetcher=lambda number, provider="avwiki": _fetch_avwiki_metadata(number, provider)),
     "fc2": ExternalMetadataProviderRegistration(name="fc2", fetcher=lambda number, provider="fc2": _fetch_fc2_metadata(number, provider)),
     "javbus": ExternalMetadataProviderRegistration(name="javbus", fetcher=lambda number, provider="javbus": _fetch_javbus_metadata(number, provider)),
     "javdb": ExternalMetadataProviderRegistration(name="javdb", fetcher=lambda number, provider="javdb": _fetch_javdb_metadata(number, provider)),
@@ -55,6 +56,12 @@ async def _fetch_javdb_metadata(number: str, provider: str = "javdb") -> Any:
     from services.crawler.external_metadata_providers import fetch_javdb_metadata
 
     return await fetch_javdb_metadata(number, provider)
+
+
+async def _fetch_avwiki_metadata(number: str, provider: str = "avwiki") -> Any:
+    from services.crawler.external_metadata_providers import fetch_avwiki_metadata
+
+    return await fetch_avwiki_metadata(number, provider)
 
 
 async def _fetch_javbus_metadata(number: str, provider: str = "javbus") -> Any:
@@ -120,6 +127,12 @@ def resolve_provider_category(ctx: ProviderChainContext) -> ProviderCategory:
     return "unknown"
 
 
+def _looks_like_mgs_numeric_prefix(ctx: ProviderChainContext) -> bool:
+    number = str(ctx.number or "").strip().upper()
+    text = _context_text(ctx)
+    return bool(re.match(r"^\d{2,4}[A-Z]{2,10}-?\d{2,6}$", number)) or "mgs" in text
+
+
 def _filter_enabled(chain: tuple[str, ...], config: ExternalMetadataConfig) -> tuple[str, ...]:
     enabled = set(config.enabled_providers)
     out = tuple(provider for provider in chain if provider in enabled and provider in _PROVIDERS)
@@ -138,8 +151,11 @@ def chain_for_context(ctx: ProviderChainContext, config: ExternalMetadataConfig)
     category = resolve_provider_category(ctx)
     if category == "fc2":
         return _filter_enabled(("fc2", "javdb"), config)
+    if _looks_like_mgs_numeric_prefix(ctx):
+        return _filter_enabled(("avwiki", "javbus", "javdb"), config)
     if category == "normal":
         return _filter_enabled(("javbus", "javdb"), config)
     if category in {"amateur", "uncensored"}:
         return _filter_enabled(("javdb",), config)
-    return _filter_enabled((normalize_provider_name(config.default_provider),), config)
+    # unknown（含以数字开头的 MGS/素人番号如 336KNB-409）：优先无盾的 javbus，再回落 javdb。
+    return _filter_enabled(("javbus", "javdb"), config)
