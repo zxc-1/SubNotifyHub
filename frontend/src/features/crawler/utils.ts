@@ -93,6 +93,43 @@ export function deliverLabel(p: Poster): string {
   return '一键投递'
 }
 
+// rank 评分码 → 用户可见中文文案。后端 candidate_ranker 吐裸码，前端展示需中文化。
+const RANK_REASON_LABELS: Readonly<Record<string, string>> = {
+  '4k': '4K 画质',
+  '1080p': '1080P 高清',
+  '720p': '720P',
+  subtitle: '中文字幕',
+  uncensored: '无码',
+  size: '体积占优',
+  emby: '已入库',
+  missing_magnet: '缺磁力',
+}
+
+// delivery_status:<code> 的 code → 文案。
+const DELIVERY_STATUS_LABELS: Readonly<Record<string, string>> = {
+  delivered: '已投递',
+  queued: '投递中',
+  failed: '投递失败',
+}
+
+/** 单个 reason 码 → 中文文案；未知码原样返回，不臆造也不丢弃。 */
+function rankReasonLabel(code: string): string {
+  const c = code.trim()
+  if (!c) return ''
+  if (c.startsWith('delivery_status:')) {
+    const sub = c.slice('delivery_status:'.length).toLowerCase()
+    return DELIVERY_STATUS_LABELS[sub] ?? `投递状态：${sub}`
+  }
+  return RANK_REASON_LABELS[c.toLowerCase()] ?? c
+}
+
+/** rank 候选 reasons 数组 → 展示串；空/非数组回退「基础候选」。 */
+export function rankReasonsText(reasons: string[] | undefined): string {
+  if (!Array.isArray(reasons) || reasons.length === 0) return '基础候选'
+  const parts = reasons.map(rankReasonLabel).filter(Boolean)
+  return parts.length ? parts.join(' · ') : '基础候选'
+}
+
 /** 简单分页器：返回当前页的页号数组（含 '…' 占位符） */
 export function paginate(current: number, total: number): Array<number | '…'> {
   if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1)

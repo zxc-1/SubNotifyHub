@@ -20,6 +20,18 @@ import {
   type Task,
 } from './api'
 
+// 补全竖封后 cover 代理 URL 不变但内容已换（代理带 immutable 缓存头），浏览器会用旧横图。
+// 仅当补全返回竖封（meta.coverUrl）且 cover 是本地代理路径时，追加基于 fetchedAt 的稳定
+// cache-bust 参数强制重取；幂等替换已有 query，不给站外原图或空 cover 加参数。
+function bustedCover(cover: string | undefined, meta: ExternalMeta | null): string {
+  const url = String(cover ?? '')
+  if (!meta || !String(meta.coverUrl ?? '').trim()) return url
+  if (!url.startsWith('/admin/crawler/api/')) return url
+  const base = url.split('?')[0]
+  const token = String(meta.fetchedAt ?? '').trim() || String(meta.status ?? 'fresh')
+  return `${base}?v=${encodeURIComponent(token)}`
+}
+
 interface WallState {
   posters: Poster[]
   filters: {
@@ -261,14 +273,16 @@ export const useCrawlerStore = defineStore('crawler', () => {
     if (wall.detail && String(wall.detail.id) === String(id)) {
       wall.detail = {
         ...wall.detail,
-        externalMeta: { ...wall.detail.externalMeta, status: 'refreshing' } as ExternalMeta,
+        // refreshing 态：保留已有字段。ExternalMetaStatus 含 string 且其余字段可选，故无需强断；
+        // 首次补全时 externalMeta 原为 undefined，展开得合法 { status } 对象。
+        externalMeta: { ...wall.detail.externalMeta, status: 'refreshing' as const },
       }
     }
     try {
       const res = await api.posters.refreshExternalMeta(id)
       const meta = res?.externalMeta ?? null
       if (meta && wall.detail && String(wall.detail.id) === String(id)) {
-        wall.detail = { ...wall.detail, externalMeta: meta }
+        wall.detail = { ...wall.detail, externalMeta: meta, cover: bustedCover(wall.detail.cover, meta) }
       }
       const idx = wall.posters.findIndex((x) => String(x.id) === String(id))
       if (idx >= 0 && meta?.status) {

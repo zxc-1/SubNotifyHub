@@ -5,12 +5,165 @@ import base64
 import json
 from pathlib import Path
 
+from crawler import cover_cache
 from crawler.cover_cache import get_or_build_cover
 from crawler.db.sqlite import create_sqlite_pool, run_ddl
 from crawler.queue.delivery import mark_delivery_failed
 from crawler.queue.enqueue import enqueue_delivery_for_article
 
 DDL = Path("crawler/db/ddl_sqlite.sql")
+
+# 1x1 透明 PNG，供 monkeypatch 的 download_image 返回可被 PIL 打开的合法图像字节。
+_TINY_PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
+
+
+async def _insert_article_with_number(pool, *, tid: int, number: str, preview_images: str, detail_url: str) -> None:
+    await pool.execute(
+        """
+        INSERT INTO public.article (
+          tid, source, title, publish_date, magnet, preview_images, cover_url, detail_url,
+          section, category, number, created_at, updated_at
+        )
+        VALUES ($1, 'x1080x', 'Cover Article', '2026-01-01', 'magnet:x', $2, '', $3, 'S', 'C', $4, now(), now())
+        """,
+        tid,
+        preview_images,
+        detail_url,
+        number,
+    )
+
+
+async def _insert_external_cover(pool, *, number: str, cover_url: str, provider_url: str) -> None:
+    await pool.execute(
+        """
+        INSERT INTO crawler.external_metadata_cache (
+          provider, number, provider_url, cover_url, status, fetched_at, expires_at
+        )
+        VALUES ('javdb', $1, $2, $3, 'success', now(), '2999-01-01T00:00:00')
+        """,
+        number,
+        provider_url,
+        cover_url,
+    )
+
+
+def test_cover_prefers_external_vertical_cover_with_provider_referer(monkeypatch, tmp_path: Path) -> None:
+    # 有 external_metadata_cache 竖封（status=success）时，代理应优先下载竖封，
+    # 且带 JavDB provider_url 作 referer（绕防盗链），而非本地横版拼图。
+    async def scenario() -> None:
+        pool = await create_sqlite_pool(str(tmp_path / "crawler.db"))
+        await run_ddl(pool, DDL)
+        await _insert_article_with_number(
+            pool,
+            tid=9101,
+            number="SSIS-101",
+            preview_images='["https://local.example/wide.jpg"]',
+            detail_url="https://sht.example/detail/9101",
+        )
+        await _insert_external_cover(
+            pool,
+            number="SSIS-101",
+            cover_url="https://jdbimgs.example/covers/ssis-101.jpg",
+            provider_url="https://javdb.com/v/abcde",
+        )
+
+        calls: list[tuple[str, str | None]] = []
+
+        async def fake_download(url: str, referer=None):  # type: ignore[no-untyped-def]
+            calls.append((url, referer))
+            return _TINY_PNG
+
+        monkeypatch.setattr(cover_cache, "download_image", fake_download)
+        monkeypatch.setenv("COVER_CACHE_DIR", str(tmp_path / "cover_cache"))
+
+        cover = await get_or_build_cover(pool=pool, item_id=1, w=360, h=540, static_dir=Path("static"))
+
+        assert calls, "应至少尝试下载一次封面"
+        first_url, first_referer = calls[0]
+        assert first_url == "https://jdbimgs.example/covers/ssis-101.jpg"
+        assert first_referer == "https://javdb.com/v/abcde"
+        assert cover.path.name != "poster_placeholder.svg"
+        await pool.close()
+
+    asyncio.run(scenario())
+
+
+def test_cover_without_external_meta_keeps_local_candidate(monkeypatch, tmp_path: Path) -> None:
+    # 无竖封缓存时，候选与现状等价：下载本地 preview_images，referer 为 detail_url。
+    async def scenario() -> None:
+        pool = await create_sqlite_pool(str(tmp_path / "crawler.db"))
+        await run_ddl(pool, DDL)
+        await _insert_article_with_number(
+            pool,
+            tid=9102,
+            number="SSIS-102",
+            preview_images='["https://local.example/wide.jpg"]',
+            detail_url="https://sht.example/detail/9102",
+        )
+
+        calls: list[tuple[str, str | None]] = []
+
+        async def fake_download(url: str, referer=None):  # type: ignore[no-untyped-def]
+            calls.append((url, referer))
+            return _TINY_PNG
+
+        monkeypatch.setattr(cover_cache, "download_image", fake_download)
+        monkeypatch.setenv("COVER_CACHE_DIR", str(tmp_path / "cover_cache"))
+
+        await get_or_build_cover(pool=pool, item_id=1, w=360, h=540, static_dir=Path("static"))
+
+        assert calls, "应至少尝试下载一次封面"
+        first_url, first_referer = calls[0]
+        assert first_url == "https://local.example/wide.jpg"
+        assert first_referer == "https://sht.example/detail/9102"
+        await pool.close()
+
+    asyncio.run(scenario())
+
+
+def test_cover_refetches_when_external_portrait_appears_after_local_cache(monkeypatch, tmp_path: Path) -> None:
+    # 先缓存本地横图，之后补全竖封：第二次请求须下载竖封，而非命中旧横图缓存。
+    async def scenario() -> None:
+        pool = await create_sqlite_pool(str(tmp_path / "crawler.db"))
+        await run_ddl(pool, DDL)
+        await _insert_article_with_number(
+            pool,
+            tid=9103,
+            number="SSIS-103",
+            preview_images='["https://local.example/wide.jpg"]',
+            detail_url="https://sht.example/detail/9103",
+        )
+
+        calls: list[tuple[str, str | None]] = []
+
+        async def fake_download(url: str, referer=None):  # type: ignore[no-untyped-def]
+            calls.append((url, referer))
+            return _TINY_PNG
+
+        monkeypatch.setattr(cover_cache, "download_image", fake_download)
+        monkeypatch.setenv("COVER_CACHE_DIR", str(tmp_path / "cover_cache"))
+
+        # 首次：无竖封，缓存本地横图。
+        await get_or_build_cover(pool=pool, item_id=1, w=360, h=540, static_dir=Path("static"))
+        assert calls[-1][0] == "https://local.example/wide.jpg"
+
+        # 补全竖封后再次请求：应下载竖封，不复用横图缓存。
+        await _insert_external_cover(
+            pool,
+            number="SSIS-103",
+            cover_url="https://jdbimgs.example/covers/ssis-103.jpg",
+            provider_url="https://javdb.com/v/ssis103",
+        )
+        calls.clear()
+        cover = await get_or_build_cover(pool=pool, item_id=1, w=360, h=540, static_dir=Path("static"))
+
+        assert calls, "补全竖封后应重新下载，而非命中旧横图缓存"
+        assert calls[0][0] == "https://jdbimgs.example/covers/ssis-103.jpg"
+        assert calls[0][1] == "https://javdb.com/v/ssis103"
+        assert cover.path.name != "poster_placeholder.svg"
+        await pool.close()
+
+    asyncio.run(scenario())
 
 
 def test_manual_delivery_and_cover_use_article_id(monkeypatch, tmp_path: Path) -> None:

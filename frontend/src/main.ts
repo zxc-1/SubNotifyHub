@@ -19,6 +19,15 @@ import './styles/shell.css'
 const app = createApp(App)
 
 app.use(createPinia())
+
+// router 安装会触发初始导航守卫；在此之前先把后端/测试注入的
+// window.__APP_CONFIG__.user 同步进 Pinia，避免首屏被误踢到 /login。
+const initialAuth = useAuthStore()
+if (window.__APP_CONFIG__?.user) {
+  initialAuth.setUser(window.__APP_CONFIG__.user)
+  initialAuth.setMustChangePassword(window.__APP_CONFIG__.must_change_password === true)
+}
+
 app.use(router)
 
 // 注入 ApiClient（模块级 singleton，让 router 守卫等非组件代码也能拿到）

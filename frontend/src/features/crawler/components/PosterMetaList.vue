@@ -5,9 +5,9 @@
 
 import { computed } from 'vue'
 import type { ExternalMeta, PosterDetail } from '../api'
-import { formatTime } from '../utils'
+import { formatTime, rankReasonsText } from '../utils'
 import PosterSearchLinks from './PosterSearchLinks.vue'
-import type { SearchProvider } from '../searchProviders'
+import { safeExternalUrl, type SearchProvider } from '../searchProviders'
 import { sourceLabel } from '../sourceMap'
 
 interface Props {
@@ -23,36 +23,66 @@ const emit = defineEmits<{
 const numberText = computed(() => String(props.detail?.number || '').trim())
 const embyIn = computed(() => Boolean(props.detail?.emby))
 const ext = computed<ExternalMeta | null>(() => props.detail?.externalMeta ?? null)
+type MetaRow = { k: string; v: string; href?: string }
 
 // provider 展示名：javdb → JavDB
 const providerLabel = computed(() => {
   const p = String(ext.value?.provider || '').trim()
   if (!p) return ''
+  if (p.toLowerCase() === 'avwiki') return 'AV-Wiki'
+  if (p.toLowerCase() === 'fc2') return 'FC2'
   if (p.toLowerCase() === 'javdb') return 'JavDB'
   if (p.toLowerCase() === 'javbus') return 'JavBus'
   return p
 })
+const providerHref = computed(() => safeExternalUrl(String(ext.value?.providerUrl || '').trim()))
+
+function mergeTextList(...lists: Array<unknown[] | undefined>): string[] {
+  const out: string[] = []
+  for (const list of lists) {
+    if (!Array.isArray(list)) continue
+    for (const item of list) {
+      const text = String(item || '').trim()
+      if (text && !out.includes(text)) out.push(text)
+    }
+  }
+  return out
+}
 
 // 有值才显示的资料行：本地字段 + 第三方补全（只补空，不覆盖本地已有）
 const rows = computed(() => {
   const d = props.detail
-  if (!d) return [] as Array<{ k: string; v: string }>
+  if (!d) return [] as MetaRow[]
   const e = ext.value
-  const out: Array<{ k: string; v: string }> = []
-  if (numberText.value) out.push({ k: '番号', v: numberText.value })
-  if (d.title) out.push({ k: '标题', v: String(d.title) })
+  const out: MetaRow[] = []
+  // 标题不在此重复：顶部大标题已完整展示（避免长番号标题占半屏冗余）。
   // 第三方补全字段（本地采集通常缺失）：有值才显示
   if (e?.releaseDate) out.push({ k: '发行', v: String(e.releaseDate) })
+  if (e?.runtime) out.push({ k: '时长', v: String(e.runtime) })
+  if (e?.director) out.push({ k: '导演', v: String(e.director) })
   if (e?.studio) out.push({ k: '片商', v: String(e.studio) })
+  if (e?.label) out.push({ k: '发行商', v: String(e.label) })
+  if (e?.series) out.push({ k: '系列', v: String(e.series) })
   if (e?.actors?.length) out.push({ k: '演员', v: e.actors.join('、') })
-  const mergedTags = d.tags?.length ? d.tags : (e?.tags ?? [])
+  const mergedTags = mergeTextList(d.tags, e?.tags)
   if (mergedTags.length) out.push({ k: '标签', v: mergedTags.join(' · ') })
   if (typeof e?.rating === 'number') out.push({ k: '评分', v: String(e.rating) })
-  if (d.source) out.push({ k: '来源', v: sourceLabel(String(d.source)) })
-  if (d.section) out.push({ k: '板块', v: String(d.section) })
-  if (d.tid) out.push({ k: 'TID', v: String(d.tid) })
-  if (d.ts) out.push({ k: '采集时间', v: formatTime(d.ts) })
+  if (e?.summary) out.push({ k: '简介', v: String(e.summary) })
+  if (providerHref.value) out.push({ k: '资料页', v: `${providerLabel.value || '第三方'} 详情页`, href: providerHref.value })
   return out
+})
+
+// 本地采集状态行：Emby / 来源 / 板块 / 采集时间 / TID（有值才拼），弱化于影片元数据，
+// 与影片元数据分层（spec:578）。番号已归顶部身份区，不在此重复。
+const localStatusParts = computed(() => {
+  const d = props.detail
+  if (!d) return [] as string[]
+  const parts: string[] = []
+  if (d.source) parts.push(sourceLabel(String(d.source)))
+  if (d.section) parts.push(String(d.section))
+  if (d.ts) parts.push(formatTime(d.ts))
+  if (d.tid) parts.push(`TID ${d.tid}`)
+  return parts
 })
 
 // 第三方资料补全状态行（无 externalMeta 则不显示该行）
@@ -67,6 +97,8 @@ const FAILED_ERROR_TEXT: Record<string, string> = {
   rate_limited: '补全暂被限流，请稍后重试',
   failure_cooldown: '补全仍在冷却中，请稍后重试',
   external_meta_disabled: '第三方资料补全已关闭',
+  provider_blocked: '第三方站点暂时拦截，已尝试其它来源',
+  not_found: '第三方资料未找到，请稍后重试',
 }
 // fresh/stale 非阻塞提示行：限流/冷却给专属文案，其它已知失败回退「最近刷新失败：<码>」。
 const LAST_REFRESH_HINT: Record<string, string> = {
@@ -125,7 +157,24 @@ function onRefresh(): void {
   if (props.detail && canRefresh.value && !refreshDisabled.value) emit('refresh', props.detail.id)
 }
 
-const rankCandidates = computed(() => (props.detail?.rank?.candidates ?? []).slice(0, 3))
+const selfId = computed(() => String(props.detail?.id ?? ''))
+const selfTitle = computed(() => String(props.detail?.title ?? '').trim())
+// rank 是"同番号其它候选"的弱提示（spec:631）：排除当前影片自身；再排除与当前影片
+// 同标题的重复采集候选（同番号库里常有一条重复文章，展示出来只是同一部片，像投递面板）。
+// 过滤后为空则整块不渲染，避免把详情页变成投递面板。
+const rankCandidates = computed(() => {
+  const all = props.detail?.rank?.candidates ?? []
+  return all
+    .filter((c) => {
+      const rec = c as Record<string, unknown>
+      const id = String(rec.article_id ?? rec.item_id ?? '')
+      if (id !== '' && id === selfId.value) return false
+      const title = String(rec.title ?? '').trim()
+      if (title !== '' && title === selfTitle.value) return false
+      return true
+    })
+    .slice(0, 3)
+})
 const bestId = computed(() => String(props.detail?.rank?.bestArticleId ?? ''))
 
 function candidateKey(c: Record<string, unknown>): string {
@@ -139,21 +188,34 @@ function isBest(c: Record<string, unknown>): boolean {
 
 <template>
   <div class="poster-meta-list">
-    <!-- 番号 / Emby 顶部状态 -->
-    <div class="poster-meta-badges">
-      <span class="poster-meta-number">{{ numberText || '番号未知' }}</span>
-      <span class="poster-meta-emby" :class="{ 'is-in': embyIn }">
-        {{ embyIn ? '已入 Emby' : '未入库' }}
-      </span>
-    </div>
-
-    <!-- 影片资料行：有值才显示（本地 + 第三方补全并入，只补空不覆盖本地） -->
+    <!-- 影片资料行：有值才显示（本地 + 第三方补全并入，只补空不覆盖本地）。番号归顶部身份区。 -->
     <dl class="poster-meta-rows">
       <div v-for="row in rows" :key="row.k" class="poster-meta-row">
         <dt class="meta-k">{{ row.k }}</dt>
-        <dd class="meta-v">{{ row.v }}</dd>
+        <dd class="meta-v">
+          <a
+            v-if="row.href"
+            class="meta-link"
+            :href="row.href"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            {{ row.v }}
+          </a>
+          <template v-else>{{ row.v }}</template>
+        </dd>
       </div>
     </dl>
+
+    <!-- 本地采集状态行：Emby 徽章（唯一展示处）+ 来源/板块/采集时间/TID，弱化于影片元数据 -->
+    <div class="poster-local-status" data-test="poster-local-status">
+      <span class="poster-meta-emby" :class="{ 'is-in': embyIn }">
+        {{ embyIn ? '已入 Emby' : '未入库' }}
+      </span>
+      <span v-if="localStatusParts.length" class="poster-local-status-text">
+        {{ localStatusParts.join(' · ') }}
+      </span>
+    </div>
 
     <!-- 第三方资料补全状态行 + 刷新动作（无 externalMeta 不渲染整块） -->
     <div v-if="ext" class="poster-meta-external" data-test="external-meta">
@@ -183,9 +245,9 @@ function isBest(c: Record<string, unknown>): boolean {
       :providers="searchProviders"
     />
 
-    <!-- 推荐投递候选（rank） -->
+    <!-- 同番号其它候选（rank 弱提示，spec:631）：排除自身后有候选才展示 -->
     <div v-if="rankCandidates.length" class="rank-panel">
-      <div class="rank-title">推荐投递候选</div>
+      <div class="rank-title">同番号其它候选</div>
       <div
         v-for="c in rankCandidates"
         :key="candidateKey(c)"
@@ -197,7 +259,7 @@ function isBest(c: Record<string, unknown>): boolean {
           <span class="rank-candidate-title">{{ c.title }}</span>
         </div>
         <div class="rank-reasons">
-          {{ (Array.isArray(c.reasons) ? c.reasons : []).join(' · ') || '基础候选' }}
+          {{ rankReasonsText(Array.isArray(c.reasons) ? (c.reasons as string[]) : undefined) }}
         </div>
       </div>
     </div>
@@ -210,17 +272,16 @@ function isBest(c: Record<string, unknown>): boolean {
   flex-direction: column;
   gap: 14px;
 }
-.poster-meta-badges {
+.poster-local-status {
   display: flex;
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
+  font-size: var(--fs-sm);
+  color: var(--muted);
 }
-.poster-meta-number {
-  font-family: 'SF Mono', ui-monospace, monospace;
-  font-weight: 700;
-  font-size: var(--fs-md);
-  color: var(--text);
+.poster-local-status-text {
+  overflow-wrap: anywhere;
 }
 .poster-meta-emby {
   font-size: var(--fs-xs);
@@ -235,25 +296,82 @@ function isBest(c: Record<string, unknown>): boolean {
   color: #86efac;
 }
 .poster-meta-rows {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  column-gap: 20px;
+  row-gap: 2px;
   margin: 0;
 }
 .poster-meta-row {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 8px 0;
+  display: grid;
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
+  align-items: baseline;
+  padding: 9px 0;
   border-top: 1px solid var(--border);
-  font-size: var(--fs-base);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.poster-meta-row:first-child {
+  border-top: none;
 }
 .meta-k {
   color: var(--muted);
+  font-size: 12px;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
 }
 .meta-v {
   color: var(--text);
-  text-align: right;
   overflow-wrap: anywhere;
+}
+.meta-link {
+  color: var(--accent);
+  text-decoration: none;
+}
+.meta-link:hover {
+  text-decoration: underline;
+}
+.poster-meta-external {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md, 8px);
+  background: rgba(255, 255, 255, 0.03);
+  font-size: var(--fs-sm);
+}
+.poster-meta-external-line {
+  flex: 1;
+  min-width: 0;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.poster-meta-external-warn {
+  flex-basis: 100%;
+  color: var(--warn, #fbbf24);
+  font-size: var(--fs-xs);
+}
+.poster-meta-external-btn {
+  flex-shrink: 0;
+  padding: 4px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill, 999px);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+.poster-meta-external-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.12);
+}
+.poster-meta-external-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 .rank-panel {
   display: flex;

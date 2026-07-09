@@ -178,12 +178,15 @@ def _safe_ext(fmt: str) -> str:
     return fmt
 
 
-def _make_cache_relpath(item_id: int | str, w: int, h: int, fmt: str) -> str:
+def _make_cache_relpath(item_id: int | str, w: int, h: int, fmt: str, variant: str = "") -> str:
     # shard by id to avoid huge single directory
     sid = str(item_id or "").replace("-", "")
     shard1 = sid[:2] or "xx"
     shard2 = sid[2:4] or "yy"
-    return f"covers/{w}x{h}/{shard1}/{shard2}/{item_id}.{_safe_ext(fmt)}"
+    # variant 命名空间：竖封（外部元数据）与本地横图缓存隔离，避免补全竖封后命中旧横图缓存。
+    # variant 为空时路径与竖封引入前逐字节等价，不影响存量缓存。
+    name = f"{item_id}.{variant}" if variant else str(item_id)
+    return f"covers/{w}x{h}/{shard1}/{shard2}/{name}.{_safe_ext(fmt)}"
 
 
 def _abs_from_rel(rel: str) -> Path:
@@ -322,6 +325,34 @@ def _resolve_cover_candidates(*, cover_url: str, preview_images: str) -> list[st
     return preview_urls
 
 
+def _resolve_cover_candidate_pairs(
+    *,
+    external_cover_url: str,
+    external_referer: str,
+    cover_url: str,
+    preview_images: str,
+    referer: str,
+) -> list[tuple[str, str | None]]:
+    """按优先级组装 (url, referer) 候选：外部竖封（带 provider_url referer 绕防盗链）在前，
+    本地封面/预览图（带 detail_url referer）在后，去重保留首次出现。
+    无竖封时退化为纯本地候选，行为与竖封引入前逐项等价。"""
+    local_referer = referer or None
+    pairs: list[tuple[str, str | None]] = []
+    external = str(external_cover_url or "").strip()
+    if external:
+        pairs.append((external, (external_referer or "").strip() or None))
+    for url in _resolve_cover_candidates(cover_url=cover_url, preview_images=preview_images):
+        pairs.append((url, local_referer))
+    seen: set[str] = set()
+    deduped: list[tuple[str, str | None]] = []
+    for url, ref in pairs:
+        if url in seen:
+            continue
+        seen.add(url)
+        deduped.append((url, ref))
+    return deduped
+
+
 def _raw_image_format(data: bytes, source_url: str) -> str:
     if data.startswith(b"\xff\xd8\xff"):
         return "jpeg"
@@ -344,10 +375,10 @@ def _raw_image_format(data: bytes, source_url: str) -> str:
     return "jpeg"
 
 
-def _find_existing_cache(item_id: int | str, w: int, h: int, preferred_fmt: str) -> tuple[Path, str] | None:
+def _find_existing_cache(item_id: int | str, w: int, h: int, preferred_fmt: str, variant: str = "") -> tuple[Path, str] | None:
     seen: set[Path] = set()
     for fmt in (preferred_fmt, "webp", "jpeg", "png", "gif"):
-        rel = _make_cache_relpath(item_id, w, h, fmt)
+        rel = _make_cache_relpath(item_id, w, h, fmt, variant)
         path = _abs_from_rel(rel)
         if path in seen:
             continue
@@ -357,9 +388,9 @@ def _find_existing_cache(item_id: int | str, w: int, h: int, preferred_fmt: str)
     return None
 
 
-def _store_raw_cover(*, item_id: int | str, w: int, h: int, source_url: str, data: bytes) -> CoverResult:
+def _store_raw_cover(*, item_id: int | str, w: int, h: int, source_url: str, data: bytes, variant: str = "") -> CoverResult:
     fmt = _raw_image_format(data, source_url)
-    rel = _make_cache_relpath(item_id, w, h, fmt)
+    rel = _make_cache_relpath(item_id, w, h, fmt, variant)
     path = _abs_from_rel(rel)
     _ensure_parent(path)
     tmp = path.with_suffix(path.suffix + ".tmp")
@@ -383,7 +414,7 @@ def _normalize_cover_request(*, item_id: int | str, w: int, h: int) -> tuple[int
 async def _load_cover_row(pool, article_id: int) -> dict[str, str] | None:
     row = await pool.fetchrow(
         """
-        SELECT detail_url, preview_images, cover_url
+        SELECT detail_url, preview_images, cover_url, number
         FROM public.article
         WHERE id = $1::bigint
         """,
@@ -391,11 +422,38 @@ async def _load_cover_row(pool, article_id: int) -> dict[str, str] | None:
     )
     if not row:
         return None
+    external_cover, external_referer = await _load_external_cover(pool, str(row.get("number") or "").strip())
     return {
         "preview_images": str(row.get("preview_images") or "").strip(),
         "cover_url": str(row.get("cover_url") or "").strip(),
         "referer": str(row.get("detail_url") or "").strip(),
+        "external_cover_url": external_cover,
+        "external_referer": external_referer,
     }
+
+
+async def _load_external_cover(pool, number: str) -> tuple[str, str]:
+    """按番号取 external_metadata_cache 里成功补全的竖封 cover_url 及其 provider_url（作 referer）。
+    无番号 / 无成功记录 / 查询异常时返回空串对，调用方据此完全走本地封面逻辑。"""
+    if not number:
+        return "", ""
+    try:
+        row = await pool.fetchrow(
+            """
+            SELECT cover_url, provider_url
+            FROM crawler.external_metadata_cache
+            WHERE number = $1 AND status = 'success' AND COALESCE(cover_url, '') <> ''
+            ORDER BY COALESCE(fetched_at, updated_at) DESC
+            LIMIT 1
+            """,
+            number,
+        )
+    except Exception as e:
+        suppress(site="crawler/cover_cache:load_external_cover", exc=e, fallback=None)
+        return "", ""
+    if not row:
+        return "", ""
+    return str(row.get("cover_url") or "").strip(), str(row.get("provider_url") or "").strip()
 
 
 def _placeholder_result(static_dir: Path) -> CoverResult:
@@ -403,27 +461,28 @@ def _placeholder_result(static_dir: Path) -> CoverResult:
     return CoverResult(path=path, relpath="", mime=mime_for_path(path))
 
 
-async def _download_cover_bytes(*, cover_urls: list[str], referer: str | None) -> tuple[str, bytes | None]:
+async def _download_cover_bytes(*, cover_pairs: list[tuple[str, str | None]]) -> tuple[str, bytes | None]:
+    """按候选顺序逐个下载，每个候选带自己的 referer（竖封用 provider_url，本地用 detail_url）。"""
     selected_url = ""
     data: bytes | None = None
-    for candidate in cover_urls:
+    for candidate, candidate_referer in cover_pairs:
         selected_url = candidate
         if _in_cooldown(candidate) and Image is not None:
             continue
-        data = await download_image(candidate, referer=referer)
+        data = await download_image(candidate, referer=candidate_referer)
         if data:
             break
         _mark_failed(candidate)
     return selected_url, data
 
 
-def _store_processed_cover(*, item_id: int | str, w: int, h: int, data: bytes, source_url: str) -> CoverResult:
+def _store_processed_cover(*, item_id: int | str, w: int, h: int, data: bytes, source_url: str, variant: str = "") -> CoverResult:
     if Image is None:
-        return _store_raw_cover(item_id=item_id, w=w, h=h, source_url=source_url, data=data)
+        return _store_raw_cover(item_id=item_id, w=w, h=h, source_url=source_url, data=data, variant=variant)
 
     _require_pil()
     fmt = img_format()
-    desired_rel = _make_cache_relpath(item_id, w, h, fmt)
+    desired_rel = _make_cache_relpath(item_id, w, h, fmt, variant)
     desired_abs = _abs_from_rel(desired_rel)
     img = Image.open(BytesIO(data))
     img = _resize_cover(img, w, h)
@@ -466,27 +525,38 @@ async def get_or_build_cover(
 
     preview_images = row["preview_images"]
     cover_url = row["cover_url"]
-    referer = row["referer"] or None
+    referer = row["referer"] or ""
 
-    cover_urls = _resolve_cover_candidates(cover_url=cover_url, preview_images=preview_images)
+    external_cover = str(row.get("external_cover_url", "") or "").strip()
+    cover_pairs = _resolve_cover_candidate_pairs(
+        external_cover_url=external_cover,
+        external_referer=row.get("external_referer", ""),
+        cover_url=cover_url,
+        preview_images=preview_images,
+        referer=referer,
+    )
+
+    # variant 命名空间：有竖封时用 "p"，与旧横图缓存（variant="")隔离，
+    # 避免补全竖封后仍命中先前缓存的横图；无竖封时逐字节等价现状。
+    variant = "p" if external_cover else ""
 
     fmt = img_format()
-    existing = _find_existing_cache(item_id, w, h, fmt)
+    existing = _find_existing_cache(item_id, w, h, fmt, variant)
     if existing is not None:
         desired_abs, desired_rel = existing
         _touch(desired_abs)
         ensure_cache_limits()
         return CoverResult(path=desired_abs, relpath=desired_rel, mime=mime_for_path(desired_abs))
 
-    if cover_urls and all(_in_cooldown(url) for url in cover_urls) and Image is not None:
+    if cover_pairs and all(_in_cooldown(url) for url, _ in cover_pairs) and Image is not None:
         return _placeholder_result(static_dir)
 
-    selected_url, data = await _download_cover_bytes(cover_urls=cover_urls, referer=referer)
+    selected_url, data = await _download_cover_bytes(cover_pairs=cover_pairs)
     if not data:
         return _placeholder_result(static_dir)
 
     try:
-        return _store_processed_cover(item_id=item_id, w=w, h=h, data=data, source_url=selected_url)
+        return _store_processed_cover(item_id=item_id, w=w, h=h, data=data, source_url=selected_url, variant=variant)
     except Exception as e:
         suppress(site="crawler/cover_cache:download_or_process", exc=e, fallback=None)
         _mark_failed(selected_url)

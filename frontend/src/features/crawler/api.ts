@@ -77,7 +77,11 @@ export interface ExternalMeta {
   provider?: string
   title?: string
   releaseDate?: string
+  runtime?: string
+  director?: string
   studio?: string
+  label?: string
+  series?: string
   actors?: string[]
   tags?: string[]
   coverUrl?: string

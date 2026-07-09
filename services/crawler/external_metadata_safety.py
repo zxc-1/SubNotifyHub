@@ -41,6 +41,11 @@ def sanitize_external_meta_error(exc_or_text: Any) -> str:
     if not text:
         text = fallback
     text = _strip_controls(text)
+    lowered = text.lower()
+    if "403 forbidden" in lowered or "status/403" in lowered:
+        return "provider_blocked"
+    if "404 not found" in lowered or "status/404" in lowered:
+        return "not_found"
     if _HTML_RE.search(text):
         return "provider_error"
     for pattern in _SECRET_PATTERNS:

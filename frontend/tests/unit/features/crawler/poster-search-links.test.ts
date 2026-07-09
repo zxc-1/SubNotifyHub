@@ -16,6 +16,17 @@ describe('PosterSearchLinks', () => {
     expect(links[0].attributes('href')).toContain(encodeURIComponent('SSIS-001'))
   })
 
+  it('uses the first clean number alias for comma-separated numbers', () => {
+    const wrapper = mount(PosterSearchLinks, {
+      props: { number: 'DASS-926,DASS-00926', title: 'fallback title' },
+    })
+    const hrefs = wrapper.findAll('a').map((a) => String(a.attributes('href') || ''))
+    expect(hrefs.length).toBeGreaterThan(1)
+    expect(hrefs.every((href) => href.includes('DASS-926'))).toBe(true)
+    expect(hrefs.some((href) => href.includes('%2C') || href.includes(','))).toBe(false)
+    expect(hrefs.some((href) => href.includes('DASS-00926'))).toBe(false)
+  })
+
   it('falls back to title when number is empty', () => {
     const wrapper = mount(PosterSearchLinks, {
       props: { number: '', title: '影片标题' },

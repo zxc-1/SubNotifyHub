@@ -170,7 +170,7 @@ test.describe('admin_crawler 业务流程', () => {
               groupKey: 'n:ssis-001',
               bestArticleId: '2',
               candidates: [
-                { article_id: '2', score: 86, title: 'SSIS-001 中文字幕 1080p', reasons: ['subtitle', '1080p'] },
+                { article_id: '2', score: 86, title: 'SSIS-001 中文字幕 4K', reasons: ['subtitle', '1080p'] },
               ],
             },
             externalMeta: { status: 'missing', provider: 'javdb' },
@@ -292,7 +292,7 @@ test.describe('admin_crawler 数据导入向导', () => {
     })
 
     let jobPoll = 0
-    await page.route('**/crawler/api/import/jobs/job_e2e_1', async (route) => {
+    await page.route('**/crawler/api/import/jobs/**', async (route) => {
       jobPoll += 1
       const running = {
         job_id: 'job_e2e_1', import_id: 'imp_e2e_1', status: 'running', phase: 'reading',
@@ -383,13 +383,13 @@ test.describe('admin_crawler 数据导入向导', () => {
       }),
     )
     // job 长期 running，保持 polling
-    await page.route('**/crawler/api/import/jobs/job_e2e_2', async (route) =>
-      route.fulfill({
+    await page.route('**/crawler/api/import/jobs/**', async (route) => {
+      return route.fulfill({
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify({ success: true, data: { job_id: 'job_e2e_2', import_id: 'imp_e2e_1', status: 'running', phase: 'reading', progress_rows: 3, total_rows: 10, started_at: '2026-07-06T15:30:02Z', finished_at: null, result: null, error: null } }),
-      }),
-    )
+      })
+    })
 
     await openImportModal(page)
     await selectImportFile(page)
@@ -418,8 +418,8 @@ test.describe('admin_crawler 数据导入向导', () => {
         body: JSON.stringify({ success: true, data: { job_id: 'job_e2e_1', import_id: 'imp_e2e_1', status: 'queued', phase: null, progress_rows: 0, total_rows: null, started_at: null, finished_at: null, result: null, error: null } }),
       }),
     )
-    await page.route(/\/crawler\/api\/import\/jobs\/job_e2e_1$/, async (route) =>
-      route.fulfill({
+    await page.route('**/crawler/api/import/jobs/**', async (route) => {
+      return route.fulfill({
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify({
@@ -437,8 +437,8 @@ test.describe('admin_crawler 数据导入向导', () => {
             error: null,
           },
         }),
-      }),
-    )
+      })
+    })
 
     await openImportModal(page)
 
