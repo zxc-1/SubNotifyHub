@@ -33,10 +33,14 @@ const props = withDefaults(
     hideHeader?: boolean
     /** 去掉 body 内边距，让内容铺满（如海报详情这类边到边网格布局） */
     flush?: boolean
+    /** 让盒子贴合内容高度（height:fit-content），max-height 仍封顶后 body 内滚动。
+     *  用于内部含 aspect-ratio 等会撑高 min-content 的布局（如海报画廊），
+     *  否则盒子会卡在 max-height(90dvh) 而内容不足时底部留大片空白。 */
+    fitContent?: boolean
     /** 抬高层级，置于普通 modal 之上（确认 / 输入弹窗用，保证从另一个 modal 里唤起时压在其上） */
     elevated?: boolean
   }>(),
-  { size: 'md', dismissible: true, lockScroll: true, hideHeader: false, flush: false, elevated: false },
+  { size: 'md', dismissible: true, lockScroll: true, hideHeader: false, flush: false, elevated: false, fitContent: false },
 )
 const emit = defineEmits<{ close: [] }>()
 
@@ -64,7 +68,7 @@ function onBackdrop(e: MouseEvent): void {
         <div
           ref="dialogRef"
           class="modal legacy-page"
-          :class="[`modal-${size}`, feature ? `legacy-page-${feature}` : null, { 'modal-flush': flush }]"
+          :class="[`modal-${size}`, feature ? `legacy-page-${feature}` : null, { 'modal-flush': flush, 'modal-fit': fitContent }]"
           :style="maxWidth ? { '--modal-w': maxWidth } : undefined"
           role="dialog"
           aria-modal="true"
@@ -145,6 +149,11 @@ function onBackdrop(e: MouseEvent): void {
 /* flush：内容边到边（海报详情等自带网格/图片布局），由内容自管内边距 */
 .modal-flush .modal-body {
   padding: 0;
+}
+/* fitContent：盒子贴合内容高度，避免内部 aspect-ratio 撑高 min-content 后盒子卡在
+   max-height(90dvh) 而内容不足时底部留白。max-height 仍封顶，超高时 body 内滚动。 */
+.modal-fit {
+  height: fit-content;
 }
 .modal-footer {
   display: flex;

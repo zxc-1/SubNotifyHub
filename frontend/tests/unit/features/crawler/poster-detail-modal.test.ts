@@ -91,19 +91,20 @@ describe('PosterDetailModal', () => {
   // 封面统一走本地 cover 代理（/posters/{id}/cover）：竖封由后端代理透明返回（认
   // external_metadata_cache 竖封并带 provider referer 绕防盗链）。前端不直连站外 coverUrl，
   // 否则 JavDB 防盗链会 403。故即便 externalMeta.coverUrl 存在，封面 src 仍是代理 URL。
-  it('always uses the local cover proxy as the detail cover src, even with externalMeta.coverUrl', () => {
+  it('always uses the local cover proxy as the gallery stage cover, even with externalMeta.coverUrl', () => {
     const wrapper = mountModal({
       ...sampleDetail,
       externalMeta: { status: 'fresh', coverUrl: 'https://img.example/portrait.jpg' },
     })
-    const coverImg = wrapper.get('.poster-detail-cover img')
-    expect(coverImg.attributes('src')).toBe(sampleDetail.cover)
+    // 封面进画廊舞台首格：不直连站外 coverUrl，仍是本地代理 URL
+    const stageImg = wrapper.get('.poster-gallery-stage img')
+    expect(stageImg.attributes('src')).toBe(sampleDetail.cover)
   })
 
   it('uses the local cover proxy when externalMeta.coverUrl is absent', () => {
     const wrapper = mountModal({ ...sampleDetail, externalMeta: { status: 'missing' } })
-    const coverImg = wrapper.get('.poster-detail-cover img')
-    expect(coverImg.attributes('src')).toBe(sampleDetail.cover)
+    const stageImg = wrapper.get('.poster-gallery-stage img')
+    expect(stageImg.attributes('src')).toBe(sampleDetail.cover)
   })
 
   it('keeps original link with safe target/rel', () => {

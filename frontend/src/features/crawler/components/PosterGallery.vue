@@ -1,97 +1,89 @@
 <script setup lang="ts">
-// features/crawler/components/PosterGallery.vue —— 预览图画廊（方案1：无独立大图）
-// 缩略图网格：lead 插槽（如样片视频）作首格 + 每张预览图一个缩略图；点缩略图开 lightbox 放大。
-// 图统一走 PosterImage 兜底，单张破图不影响其余；无 previewUrls 且无 lead 插槽时整块不渲染。
-// lightbox 内联渲染（不 teleport）：显示原图、可关闭、前后切换并回环。
+// features/crawler/components/PosterGallery.vue —— 预览图画廊（主图 + 单行缩略图切换）
+// 主图舞台默认显示封面（有样片视频时首格为视频）；缩略图单行横向排列，点击替换主图并高亮。
+// 图统一走 PosterImage 兜底，单张破图不影响其余；无封面/预览/视频时整块不渲染；只有单格时隐藏缩略条。
+// 不再有独立 lightbox：放大即在原地舞台内切换，整页无需滚动。
 
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import PosterImage from './PosterImage.vue'
+import PosterPreviewVideo from './PosterPreviewVideo.vue'
+import { safeExternalUrl } from '../searchProviders'
 
 interface Props {
-  images: string[]
+  cover?: string
+  images?: string[]
+  videoSrc?: string
+  videoPoster?: string
+  videoVolume?: number
 }
-const props = withDefaults(defineProps<Props>(), { images: () => [] })
+const props = withDefaults(defineProps<Props>(), {
+  cover: '',
+  images: () => [],
+  videoVolume: 0.2,
+})
 
-const list = computed(() => props.images.filter((u) => typeof u === 'string' && u.length > 0))
+type GalleryItem = { type: 'video' | 'image'; src: string; poster?: string }
 
-// lightbox 状态：null 表示关闭，否则为当前查看的图片下标。
-const activeIndex = ref<number | null>(null)
-const isOpen = computed(() => activeIndex.value !== null)
-const activeSrc = computed(() =>
-  activeIndex.value === null ? '' : (list.value[activeIndex.value] ?? ''),
-)
+// 舞台条目：样片视频（若安全）→ 封面 → 每张预览图；图统一去空、去重，避免缩略条出现空格/重复。
+const items = computed<GalleryItem[]>(() => {
+  const out: GalleryItem[] = []
+  const video = safeExternalUrl(props.videoSrc)
+  if (video) out.push({ type: 'video', src: video, poster: props.videoPoster || undefined })
+  const seen = new Set<string>()
+  const addImage = (value: unknown): void => {
+    const url = typeof value === 'string' ? value.trim() : ''
+    if (!url || seen.has(url)) return
+    seen.add(url)
+    out.push({ type: 'image', src: url })
+  }
+  addImage(props.cover)
+  props.images.forEach(addImage)
+  return out
+})
 
-function open(i: number): void {
+const activeIndex = ref(0)
+const activeItem = computed<GalleryItem | null>(() => items.value[activeIndex.value] ?? null)
+
+// items 变化（切换影片）时重置到首格，避免下标越界停留在旧片的位置。
+watch(items, () => {
+  activeIndex.value = 0
+})
+
+function select(i: number): void {
   activeIndex.value = i
-}
-function close(): void {
-  activeIndex.value = null
-}
-function next(): void {
-  if (activeIndex.value === null || list.value.length === 0) return
-  activeIndex.value = (activeIndex.value + 1) % list.value.length
-}
-function prev(): void {
-  if (activeIndex.value === null || list.value.length === 0) return
-  activeIndex.value = (activeIndex.value - 1 + list.value.length) % list.value.length
 }
 </script>
 
 <template>
-  <div v-if="list.length > 0 || $slots.lead" class="poster-gallery">
-    <div class="poster-gallery-thumbs" role="listbox" aria-label="预览图">
-      <div v-if="$slots.lead" class="poster-gallery-lead">
-        <slot name="lead" />
-      </div>
-      <button
-        v-for="(url, i) in list"
-        :key="url + i"
-        type="button"
-        class="poster-gallery-thumb"
-        role="option"
-        :aria-selected="i === activeIndex"
-        @click="open(i)"
-      >
-        <PosterImage :src="url" alt="预览缩略图" />
-      </button>
+  <div v-if="items.length > 0" class="poster-gallery">
+    <div class="poster-gallery-stage">
+      <PosterPreviewVideo
+        v-if="activeItem?.type === 'video'"
+        :src="activeItem.src"
+        :poster="activeItem.poster"
+        :volume="videoVolume"
+      />
+      <PosterImage v-else-if="activeItem" :src="activeItem.src" alt="预览图" />
     </div>
 
     <div
-      v-if="isOpen"
-      class="poster-lightbox"
-      role="dialog"
-      aria-modal="true"
-      aria-label="预览图查看器"
-      @click.self="close"
+      v-if="items.length > 1"
+      class="poster-gallery-strip"
+      role="listbox"
+      aria-label="预览图"
     >
       <button
-        class="poster-lightbox-close"
+        v-for="(item, i) in items"
+        :key="item.type + item.src + i"
         type="button"
-        aria-label="关闭"
-        @click="close"
+        class="poster-gallery-thumb"
+        :class="{ active: i === activeIndex }"
+        role="option"
+        :aria-selected="i === activeIndex"
+        @click="select(i)"
       >
-        ×
-      </button>
-      <button
-        v-if="list.length > 1"
-        class="poster-lightbox-prev"
-        type="button"
-        aria-label="上一张"
-        @click="prev"
-      >
-        ‹
-      </button>
-      <div class="poster-lightbox-stage">
-        <PosterImage :src="activeSrc" alt="预览图" />
-      </div>
-      <button
-        v-if="list.length > 1"
-        class="poster-lightbox-next"
-        type="button"
-        aria-label="下一张"
-        @click="next"
-      >
-        ›
+        <PosterImage :src="item.type === 'video' ? (item.poster ?? '') : item.src" alt="预览缩略图" />
+        <span v-if="item.type === 'video'" class="poster-gallery-thumb-play" aria-hidden="true">▶</span>
       </button>
     </div>
   </div>
@@ -103,22 +95,54 @@ function prev(): void {
   flex-direction: column;
   gap: 8px;
 }
-.poster-gallery-thumbs {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
+/* 主图舞台：竖封优先，用竖版画幅（3:4）让主封面撑满左列，避免宽框里横向留大片黑边。
+   宽度由左列决定，高度按画幅推导并以 dvh 兜底封顶；图在框内 contain 居中，切竖封/横图框不跳动。 */
+.poster-gallery-stage {
+  background: #000;
+  border-radius: var(--radius-md, 8px);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  flex: 0 0 auto;
+  aspect-ratio: 3 / 4;
+  max-height: 66dvh;
 }
-.poster-gallery-lead {
-  grid-column: 1 / -1;
+.poster-gallery-stage :deep(.poster-image),
+.poster-gallery-stage :deep(.poster-preview-video) {
+  width: 100%;
+  height: 100%;
+  background: transparent;
+}
+.poster-gallery-stage :deep(img) {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.poster-gallery-stage :deep(video) {
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  object-fit: contain;
+}
+/* 缩略图网格：多列自适应、自然流式排列（不 flex 拉伸、不撑高整体）。
+   数量多时多排铺开，点击替换主图（交互不变）。 */
+.poster-gallery-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+  gap: 8px;
+  padding-bottom: 2px;
 }
 .poster-gallery-thumb {
+  position: relative;
   aspect-ratio: 16 / 9;
   border-radius: var(--radius-sm, 6px);
   overflow: hidden;
   border: 1px solid var(--border);
   padding: 0;
   cursor: pointer;
-  opacity: 0.85;
+  opacity: 0.75;
   transition:
     border-color var(--motion-fast, 0.15s) var(--easing, ease),
     opacity var(--motion-fast, 0.15s) var(--easing, ease);
@@ -127,62 +151,21 @@ function prev(): void {
   opacity: 1;
   border-color: var(--accent);
 }
-
-.poster-lightbox {
-  position: fixed;
-  inset: 0;
-  z-index: 60;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  padding: 24px;
-  background: rgba(0, 0, 0, 0.86);
+.poster-gallery-thumb.active {
+  opacity: 1;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
 }
-.poster-lightbox-stage {
-  max-width: min(90vw, 1200px);
-  max-height: 90dvh;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.poster-lightbox-stage :deep(img) {
-  max-width: 100%;
-  max-height: 90dvh;
-  object-fit: contain;
-}
-.poster-lightbox-close,
-.poster-lightbox-prev,
-.poster-lightbox-next {
-  border: 1px solid rgba(255, 255, 255, 0.24);
-  background: rgba(0, 0, 0, 0.4);
-  color: #fff;
-  cursor: pointer;
-  border-radius: var(--radius-pill, 999px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.poster-lightbox-close {
+.poster-gallery-thumb-play {
   position: absolute;
-  top: 16px;
-  right: 16px;
-  width: 40px;
-  height: 40px;
-  font-size: 22px;
-  line-height: 1;
-}
-.poster-lightbox-prev,
-.poster-lightbox-next {
-  width: 48px;
-  height: 48px;
-  font-size: 28px;
-  line-height: 1;
-  flex: none;
-}
-.poster-lightbox-close:hover,
-.poster-lightbox-prev:hover,
-.poster-lightbox-next:hover {
-  background: rgba(255, 255, 255, 0.16);
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 18px;
+  color: #fff;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8);
+  background: rgba(0, 0, 0, 0.25);
+  pointer-events: none;
 }
 </style>
