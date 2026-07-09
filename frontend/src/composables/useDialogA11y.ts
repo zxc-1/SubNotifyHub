@@ -104,6 +104,7 @@ export function useDialogA11y(opts: DialogA11yOptions): void {
         const focusFirst = (): void => {
           const root = opts.container.value
           if (!root || !opts.isOpen()) return
+          if (typeof document === 'undefined') return
           if (root.contains(document.activeElement)) return
           const items = focusableWithin(root)
           ;(items[0] ?? root).focus()
