@@ -66,6 +66,13 @@ const previewUrls = computed(() => {
 // 由后端代理透明返回——JavDB 等站外原图有防盗链，前端直连必 403，必须服务端带 referer 下载。
 // 代理内部按番号优先竖封、失败回退横图，前端无需感知竖/横差异。
 const coverSrc = computed(() => String(props.detail?.cover ?? ''))
+// 样片是否可放入画廊首格：仅当 URL 通过 safe 复核且预览开关开启；否则不提供 lead 插槽，
+// 避免画廊网格留一个空的首格。
+const hasSampleVideo = computed(
+  () =>
+    DEFAULT_PREVIEW_VIDEO_SETTINGS.sampleVideoEnabled &&
+    !!safeExternalUrl(props.detail?.externalMeta?.sampleVideoUrl),
+)
 const deliverable = computed(() => (props.detail ? canDeliver(props.detail) : false))
 const deliverText = computed(() => (props.detail ? deliverLabel(props.detail) : '一键投递'))
 // 原帖链接渲染前复核：危险协议（javascript:/data: 等）返回空串，不渲染可点击 <a>。
@@ -125,13 +132,16 @@ function onClose(): void {
         <div class="poster-detail-cover">
           <PosterImage v-if="detail" :src="coverSrc" :alt="detail.title" />
         </div>
-        <PosterGallery v-if="previewUrls.length" :images="previewUrls" />
-        <PosterPreviewVideo
-          :src="detail?.externalMeta?.sampleVideoUrl"
-          :poster="detail?.cover"
-          :enabled="DEFAULT_PREVIEW_VIDEO_SETTINGS.sampleVideoEnabled"
-          :volume="DEFAULT_PREVIEW_VIDEO_SETTINGS.videoVolume"
-        />
+        <PosterGallery :images="previewUrls">
+          <template v-if="hasSampleVideo" #lead>
+            <PosterPreviewVideo
+              :src="detail?.externalMeta?.sampleVideoUrl"
+              :poster="detail?.cover"
+              :enabled="DEFAULT_PREVIEW_VIDEO_SETTINGS.sampleVideoEnabled"
+              :volume="DEFAULT_PREVIEW_VIDEO_SETTINGS.videoVolume"
+            />
+          </template>
+        </PosterGallery>
       </div>
 
       <!-- 右列：影片资料 + rank -->
