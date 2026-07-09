@@ -5,9 +5,7 @@
 
 import { computed } from 'vue'
 import Modal from '@/components/Modal.vue'
-import PosterImage from './PosterImage.vue'
 import PosterGallery from './PosterGallery.vue'
-import PosterPreviewVideo from './PosterPreviewVideo.vue'
 import PosterMetaList from './PosterMetaList.vue'
 import type { PosterDetail } from '../api'
 import { canDeliver, deliverLabel } from '../utils'
@@ -66,6 +64,12 @@ const previewUrls = computed(() => {
 // 由后端代理透明返回——JavDB 等站外原图有防盗链，前端直连必 403，必须服务端带 referer 下载。
 // 代理内部按番号优先竖封、失败回退横图，前端无需感知竖/横差异。
 const coverSrc = computed(() => String(props.detail?.cover ?? ''))
+// 样片 URL：预览开关开启且通过 safe 复核才交给画廊作首格；否则空串，画廊不显示视频格。
+const sampleVideoSrc = computed(() =>
+  DEFAULT_PREVIEW_VIDEO_SETTINGS.sampleVideoEnabled
+    ? safeExternalUrl(props.detail?.externalMeta?.sampleVideoUrl)
+    : '',
+)
 const deliverable = computed(() => (props.detail ? canDeliver(props.detail) : false))
 const deliverText = computed(() => (props.detail ? deliverLabel(props.detail) : '一键投递'))
 // 原帖链接渲染前复核：危险协议（javascript:/data: 等）返回空串，不渲染可点击 <a>。
@@ -87,6 +91,7 @@ function onClose(): void {
     max-width="960px"
     hide-header
     flush
+    fit-content
     @close="onClose"
   >
     <button
@@ -99,79 +104,76 @@ function onClose(): void {
       ×
     </button>
 
-    <!-- 顶部身份区（跨两列）：番号唯一展示处 + click-to-copy；Emby 归右列本地状态行 -->
-    <div class="poster-detail-head">
-      <div class="poster-detail-identity">
-        <span class="poster-detail-number" data-test="poster-detail-number">
-          {{ detail?.number || '番号未知' }}
-        </span>
-        <button
-          v-if="detail?.number"
-          type="button"
-          class="poster-copy-btn"
-          data-test="poster-copy-number"
-          aria-label="复制番号"
-          @click="onCopyNumber"
-        >
-          复制
-        </button>
-      </div>
-      <h2 class="poster-detail-title">{{ detail?.title }}</h2>
-    </div>
-
     <div class="poster-detail-body">
-      <!-- 左列：视觉 -->
+      <!-- 左列：视觉 —— 主图舞台 + 单行缩略图切换（封面/样片/预览共用同一舞台，整页不滚动） -->
       <div class="poster-detail-visual">
-        <div class="poster-detail-cover">
-          <PosterImage v-if="detail" :src="coverSrc" :alt="detail.title" />
-        </div>
-        <PosterGallery v-if="previewUrls.length" :images="previewUrls" />
-        <PosterPreviewVideo
-          :src="detail?.externalMeta?.sampleVideoUrl"
-          :poster="detail?.cover"
-          :enabled="DEFAULT_PREVIEW_VIDEO_SETTINGS.sampleVideoEnabled"
-          :volume="DEFAULT_PREVIEW_VIDEO_SETTINGS.videoVolume"
+        <PosterGallery
+          :cover="coverSrc"
+          :images="previewUrls"
+          :video-src="sampleVideoSrc"
+          :video-poster="coverSrc"
+          :video-volume="DEFAULT_PREVIEW_VIDEO_SETTINGS.videoVolume"
         />
       </div>
 
-      <!-- 右列：影片资料 + rank -->
+      <!-- 右列：身份区（番号 + 标题）在顶部，其下影片资料 + rank -->
       <div class="poster-detail-info">
+        <!-- 身份区：番号唯一展示处 + click-to-copy；Emby 归右列本地状态行 -->
+        <div class="poster-detail-head">
+          <div class="poster-detail-identity">
+            <span class="poster-detail-number" data-test="poster-detail-number">
+              {{ detail?.number || '番号未知' }}
+            </span>
+            <button
+              v-if="detail?.number"
+              type="button"
+              class="poster-copy-btn"
+              data-test="poster-copy-number"
+              aria-label="复制番号"
+              @click="onCopyNumber"
+            >
+              复制
+            </button>
+          </div>
+          <h2 class="poster-detail-title">{{ detail?.title }}</h2>
+        </div>
+
         <PosterMetaList
           :detail="detail"
           :search-providers="searchProviders"
           @refresh="emit('refresh', $event)"
         />
         <div v-if="loading && !detail?.desc" class="poster-detail-loading">加载详情中…</div>
-      </div>
-    </div>
 
-    <!-- 底部动作区（跨两列） -->
-    <div class="poster-detail-actions">
-      <a
-        v-if="safeLink"
-        class="btn btn-secondary"
-        :href="safeLink"
-        target="_blank"
-        rel="noopener noreferrer"
-      >
-        原帖
-      </a>
-      <button
-        class="btn btn-primary"
-        type="button"
-        data-test="poster-deliver"
-        :disabled="!deliverable"
-        @click="onDeliver"
-      >
-        {{ deliverText }}
-      </button>
+        <!-- 动作区归右列底部：margin-top:auto 把它顶到列底，与左列大封面底边对齐；
+             资料稀疏（刚导入未补全）时右列被拉伸到封面高度，动作贴底而非在竖封旁留大片空白。 -->
+        <div class="poster-detail-actions">
+          <a
+            v-if="safeLink"
+            class="btn btn-secondary"
+            :href="safeLink"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            原帖
+          </a>
+          <button
+            class="btn btn-primary"
+            type="button"
+            data-test="poster-deliver"
+            :disabled="!deliverable"
+            @click="onDeliver"
+          >
+            {{ deliverText }}
+          </button>
+        </div>
+      </div>
     </div>
   </Modal>
 </template>
 
 <style scoped>
 .poster-detail-head {
-  padding: 20px 24px 12px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -208,43 +210,40 @@ function onClose(): void {
   line-height: 1.35;
   color: var(--text);
 }
+/* 两列等高（stretch）：右列拉到与竖封海报同高，动作区借此贴到列底与海报底边对齐，
+   避免竖封高而右列资料少时右侧留大片空白。整体滚动交给 Modal 的 .modal-body（90dvh 封顶）。
+   左列取竖封画幅宽度（360px），右列占剩余空间。 */
 .poster-detail-body {
   display: grid;
   grid-template-columns: 360px 1fr;
   gap: 24px;
-  padding: 0 24px;
-  align-items: start;
+  padding: 20px 24px 20px;
+  align-items: stretch;
 }
 .poster-detail-visual {
   display: flex;
   flex-direction: column;
   gap: 12px;
 }
-.poster-detail-cover {
-  background: #000;
-  overflow: hidden;
-  aspect-ratio: 2 / 3;
-  border-radius: var(--radius-md, 8px);
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
-}
+/* 右列按内容自然收缩，不再自建滚动框：滚动交给 Modal 的 .modal-body（overflow-y:auto + 90dvh 封顶）
+   整体滚动，避免右列锁死 62dvh 而左列小图下方留大片黑边。 */
 .poster-detail-info {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  overflow-y: auto;
+  min-width: 0;
 }
 .poster-detail-loading {
   font-size: var(--fs-base);
   color: var(--muted);
 }
+/* 动作区归右列底部：margin-top:auto 把它推到列底，与左列竖封海报底边对齐；
+   资料少时上方留白由此吸收，不再在右侧堆黑边。窄屏（单列）时回归常规底部间距。 */
 .poster-detail-actions {
-  margin-top: 12px;
-  padding: 16px 24px 20px;
+  margin-top: auto;
+  padding-top: 16px;
   display: flex;
   gap: 10px;
-  position: sticky;
-  bottom: 0;
-  background: linear-gradient(to top, var(--glass-bg-strong) 70%, transparent);
 }
 .poster-detail-actions .btn {
   flex: 1;
