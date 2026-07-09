@@ -441,14 +441,12 @@ describe('CrawlerImportModal 状态机', () => {
 
     await wrapper.get('[data-test="import-confirm"]').trigger('click')
     await flushPromises()
-    await vi.advanceTimersByTimeAsync(2000)
-    await flushPromises()
 
-    // 仍在 polling，且展示可见重试提示
+    // startPolling 会立即 pollOnce：首轮传输失败后仍在 polling，且展示可见重试提示。
     expect(wrapper.get('[data-test="import-state"]').text()).toContain('polling')
     expect(wrapper.text()).toContain('正在重试')
 
-    // 下次成功后提示消失
+    // 下次 interval 成功后提示消失。
     await vi.advanceTimersByTimeAsync(2000)
     await flushPromises()
     expect(wrapper.text()).not.toContain('正在重试')
