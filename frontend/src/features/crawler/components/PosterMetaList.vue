@@ -90,6 +90,9 @@ const hasNumber = computed(() => numberText.value.length > 0)
 const extStatus = computed(() => String(ext.value?.status || '').trim())
 // 番号缺失时不提供刷新入口，只提示无法补全
 const canRefresh = computed(() => hasNumber.value && !!ext.value)
+const isAutoRefreshing = computed(() => {
+  return extStatus.value === 'refreshing' && String(ext.value?.refreshSource ?? '') === 'auto'
+})
 
 // P0 错误码 → 用户友好文案（不新增 status 枚举，只映射 errorMessage/lastRefreshError）。
 // failed 主状态行：已知错误码给专属文案，未知码回退通用「补全失败：<码>」。
@@ -117,7 +120,7 @@ const extStatusText = computed(() => {
     case 'stale':
       return `资料来源：${src} · 已过期`
     case 'refreshing':
-      return '补全中…'
+      return isAutoRefreshing.value ? '正在自动补全第三方资料…' : '正在刷新第三方资料…'
     case 'failed': {
       const code = String(e.errorMessage || '').trim()
       return FAILED_ERROR_TEXT[code] ?? `补全失败：${code || '请稍后重试'}`
