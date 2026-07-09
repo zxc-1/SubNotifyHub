@@ -271,6 +271,23 @@ export const useCrawlerStore = defineStore('crawler', () => {
     }
   }
 
+  function isSameDetail(id: number | string): boolean {
+    return !!wall.detail && String(wall.detail.id) === String(id)
+  }
+
+  function isCurrentOpenDetail(id: number | string): boolean {
+    return wall.detailOpen && isSameDetail(id)
+  }
+
+  function restoreIgnoredRefreshState(id: number | string, previous: ExternalMeta | undefined): void {
+    if (!isSameDetail(id)) return
+    if (String(wall.detail?.externalMeta?.status ?? '') !== 'refreshing') return
+    wall.detail = {
+      ...wall.detail!,
+      externalMeta: previous ?? { status: 'missing' },
+    }
+  }
+
   async function deliverPoster(
     id: number | string,
   ): Promise<{ ok: boolean; queued?: boolean; deliverTo?: string; detail?: string }> {
@@ -290,7 +307,7 @@ export const useCrawlerStore = defineStore('crawler', () => {
     id: number | string,
     options: { force?: boolean; automatic?: boolean } = {},
   ): Promise<{ ok: boolean; detail?: string }> {
-    const sameOpenDetail = wall.detail && String(wall.detail.id) === String(id)
+    const sameOpenDetail = isCurrentOpenDetail(id)
     const previousExternalMeta = sameOpenDetail ? wall.detail?.externalMeta : undefined
     if (sameOpenDetail) {
       wall.detail = {
@@ -307,8 +324,10 @@ export const useCrawlerStore = defineStore('crawler', () => {
     try {
       const res = await api.posters.refreshExternalMeta(id, { force: options.force ?? true })
       const meta = res?.externalMeta ?? null
-      if (meta && wall.detail && String(wall.detail.id) === String(id)) {
-        wall.detail = { ...wall.detail, externalMeta: meta, cover: bustedCover(wall.detail.cover, meta) }
+      if (meta && isCurrentOpenDetail(id)) {
+        wall.detail = { ...wall.detail!, externalMeta: meta, cover: bustedCover(wall.detail!.cover, meta) }
+      } else {
+        restoreIgnoredRefreshState(id, previousExternalMeta)
       }
       const idx = wall.posters.findIndex((x) => String(x.id) === String(id))
       if (idx >= 0 && meta?.status) {
@@ -316,11 +335,13 @@ export const useCrawlerStore = defineStore('crawler', () => {
       }
       return { ok: true }
     } catch (err) {
-      if (wall.detail && String(wall.detail.id) === String(id)) {
+      if (isCurrentOpenDetail(id)) {
         wall.detail = {
-          ...wall.detail,
-          externalMeta: previousExternalMeta ?? failedExternalMetaFromError(err, wall.detail.externalMeta),
+          ...wall.detail!,
+          externalMeta: previousExternalMeta ?? failedExternalMetaFromError(err, wall.detail!.externalMeta),
         }
+      } else {
+        restoreIgnoredRefreshState(id, previousExternalMeta)
       }
       return { ok: false, detail: describeError(err) }
     }

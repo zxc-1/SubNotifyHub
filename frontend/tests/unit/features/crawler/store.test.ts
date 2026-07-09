@@ -368,6 +368,68 @@ describe('useCrawlerStore', () => {
       expect(store.wall.detail?.externalMeta?.status).toBe('failed')
       expect(store.wall.detail?.externalMeta?.errorMessage).toBe('network down')
     })
+
+    it('deduplicates automatic external metadata refresh for the same poster while in flight', async () => {
+      let resolveRefresh!: (value: unknown) => void
+      mockApi.posters.detail.mockResolvedValue({
+        id: '1',
+        tid: '1',
+        title: 'SSIS-001',
+        cover: '/cover.jpg',
+        source: 'sht',
+        status: 'new',
+        ts: 1000,
+        number: 'SSIS-001',
+        externalMeta: { status: 'missing', provider: 'javdb' },
+      })
+      mockApi.posters.refreshExternalMeta.mockReturnValue(
+        new Promise((resolve) => {
+          resolveRefresh = resolve
+        }),
+      )
+      const store = useCrawlerStore()
+
+      await store.openPosterDetail('1')
+      await store.openPosterDetail('1')
+      await flushPromises()
+
+      expect(mockApi.posters.refreshExternalMeta).toHaveBeenCalledTimes(1)
+      resolveRefresh({ externalMeta: { status: 'fresh', provider: 'javdb', studio: '片商' } })
+      await flushPromises()
+    })
+
+    it('does not write fetched metadata into a closed detail after automatic refresh resolves', async () => {
+      let resolveRefresh!: (value: unknown) => void
+      mockApi.posters.detail.mockResolvedValue({
+        id: '1',
+        tid: '1',
+        title: 'SSIS-001',
+        cover: '/cover.jpg',
+        source: 'sht',
+        status: 'new',
+        ts: 1000,
+        number: 'SSIS-001',
+        externalMeta: { status: 'missing', provider: 'javdb' },
+      })
+      mockApi.posters.refreshExternalMeta.mockReturnValue(
+        new Promise((resolve) => {
+          resolveRefresh = resolve
+        }),
+      )
+      const store = useCrawlerStore()
+
+      await store.openPosterDetail('1')
+      await flushPromises()
+      expect(store.wall.detail?.externalMeta?.status).toBe('refreshing')
+
+      store.closePosterDetail()
+      resolveRefresh({ externalMeta: { status: 'fresh', provider: 'javdb', studio: '不应写入隐藏详情' } })
+      await flushPromises()
+
+      expect(store.wall.detailOpen).toBe(false)
+      expect(store.wall.detail?.externalMeta?.status).toBe('missing')
+      expect(store.wall.detail?.externalMeta?.studio).toBeUndefined()
+    })
   })
 
   describe('loadTasks', () => {
@@ -615,13 +677,14 @@ describe('useCrawlerStore', () => {
         emby: false,
         externalMeta: { status: 'missing' },
       } as PosterDetail
+      store.wall.detailOpen = true
       mockApi.posters.refreshExternalMeta.mockResolvedValue({
         externalMeta: { status: 'fresh', provider: 'javdb', studio: '片商' },
       })
 
       await store.refreshPosterExternalMeta('1')
 
-      expect(mockApi.posters.refreshExternalMeta).toHaveBeenCalledWith('1')
+      expect(mockApi.posters.refreshExternalMeta).toHaveBeenCalledWith('1', { force: true })
       expect(store.wall.detail?.externalMeta?.status).toBe('fresh')
       expect(store.wall.detail?.externalMeta?.studio).toBe('片商')
     })
@@ -642,6 +705,7 @@ describe('useCrawlerStore', () => {
         emby: false,
         externalMeta: { status: 'missing' },
       } as PosterDetail
+      store.wall.detailOpen = true
       mockApi.posters.refreshExternalMeta.mockResolvedValue({
         externalMeta: {
           status: 'fresh',
@@ -674,6 +738,7 @@ describe('useCrawlerStore', () => {
         emby: false,
         externalMeta: { status: 'missing' },
       } as PosterDetail
+      store.wall.detailOpen = true
       mockApi.posters.refreshExternalMeta.mockResolvedValue({
         externalMeta: { status: 'fresh', provider: 'javdb' },
       })
