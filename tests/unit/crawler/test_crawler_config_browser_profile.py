@@ -5,6 +5,7 @@ from crawler.config import load_crawler_config
 
 
 def test_load_crawler_config_reads_browser_profile_fields(monkeypatch):
+    monkeypatch.setattr(crawler_config, "read_override_file", lambda: {})
     monkeypatch.setenv("CRAWLER_BROWSER_LOCALE", "en-US")
     monkeypatch.setenv("CRAWLER_BROWSER_TIMEZONE", "UTC")
     monkeypatch.setenv("CRAWLER_BROWSER_TYPE", "firefox")

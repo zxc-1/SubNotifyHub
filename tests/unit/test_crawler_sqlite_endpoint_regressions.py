@@ -228,6 +228,7 @@ def test_admin_deliver_requeues_failed_sqlite_task(tmp_path, monkeypatch) -> Non
             },
         )(),
     )
+    monkeypatch.setattr("services.crawler.admin_runtime_snapshot.build_ui_config", lambda: {})
 
     pool = _run(_setup())
     app = create_app()

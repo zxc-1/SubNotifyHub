@@ -213,7 +213,7 @@ if HAS_HYPOTHESIS:
         lambda x: x.strip() == x and len(x) > 0
     )
 
-    _RESERVED_KV_KEYS = {"kind", "kv", "exc", "count", "i", "total", "msg", "level"}
+    _RESERVED_KV_KEYS = {"kind", "kv", "exc", "count", "i", "total", "msg", "level", "domain", "action", "group_title"}
 
     valid_kv_strategy = st.dictionaries(
         keys=st.text(min_size=1, max_size=20).filter(lambda x: x.isidentifier() and x not in _RESERVED_KV_KEYS),
@@ -226,3 +226,6 @@ if HAS_HYPOTHESIS:
         ),
         max_size=5,
     )
+
+    def test_valid_kv_strategy_excludes_context_manager_signature_keys():
+        assert {"domain", "action", "group_title"}.issubset(_RESERVED_KV_KEYS)
