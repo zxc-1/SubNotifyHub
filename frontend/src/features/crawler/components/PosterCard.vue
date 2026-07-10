@@ -5,7 +5,7 @@
 import { computed } from 'vue'
 import PosterImage from './PosterImage.vue'
 import type { Poster } from '../api'
-import { canDeliver, deliverLabel, formatTime } from '../utils'
+import { canDeliver, deliverLabel, displayTitle, formatTime, primaryNumber } from '../utils'
 import { sourceLabel } from '../sourceMap'
 
 interface Props {
@@ -22,6 +22,10 @@ const canQuickDeliver = computed(() => canDeliver(props.poster))
 const ctaTitle = computed(() => deliverLabel(props.poster))
 // 用户可见来源统一走集中 sourceLabel，避免卡片/aria 裸显示 canonical id。
 const sourceText = computed(() => sourceLabel(String(props.poster.source ?? '')))
+// 标题剥离开头冗余的 番号/[BT]/(来源) 噪声，番号与来源已由 chip 单独承载。
+const titleText = computed(() => displayTitle(props.poster.title, props.poster.number))
+// chip 只展示收敛后的主番号（去逗号双写法/过量前导零），完整番号留详情页。
+const numberText = computed(() => primaryNumber(props.poster.number))
 
 const STATUS_LABEL: Record<string, string> = {
   new: '新',
@@ -81,23 +85,12 @@ function onKey(e: KeyboardEvent): void {
       </svg>
     </button>
     <div class="poster-info-overlay">
-      <div class="poster-title">{{ poster.title }}</div>
-      <div class="poster-meta">
-        <template v-if="poster.number">
-          <span class="poster-number">{{ poster.number }}</span>
-          <span class="dot"></span>
-        </template>
-        <template v-if="poster.emby">
-          <span class="emby-mini">Emby</span>
-          <span class="dot"></span>
-        </template>
-        <span>{{ sourceText }}</span>
-        <template v-if="poster.section">
-          <span class="dot"></span>
-          <span>{{ poster.section }}</span>
-        </template>
-        <span class="dot"></span>
-        <span>{{ formatTime(poster.ts) }}</span>
+      <div v-if="titleText" class="poster-title">{{ titleText }}</div>
+      <div class="poster-chips">
+        <span v-if="numberText" class="chip chip-number">{{ numberText }}</span>
+        <span v-if="poster.emby" class="chip chip-emby">Emby</span>
+        <span class="chip chip-source">{{ sourceText }}</span>
+        <span class="chip-time">{{ formatTime(poster.ts) }}</span>
       </div>
     </div>
   </div>
@@ -162,55 +155,68 @@ function onKey(e: KeyboardEvent): void {
 .poster-card:hover .poster-card-cover :deep(img) {
   transform: scale(1.06);
 }
-.poster-number {
-  font-family: 'SF Mono', ui-monospace, monospace;
-  font-weight: 700;
-  color: #fff;
-}
-.emby-mini {
-  color: #86efac;
-  font-weight: 700;
-}
-/* 信息 overlay 浮在图上 */
+/* 信息 overlay 浮在图上：渐变收薄，尽量少挡人物主体 */
 .poster-info-overlay {
   position: absolute;
   left: 0;
   right: 0;
   bottom: 0;
-  padding: 50px 12px 12px;
+  padding: 34px 10px 10px;
   background: linear-gradient(
     to top,
-    rgba(0, 0, 0, 0.92) 0%,
-    rgba(0, 0, 0, 0.55) 60%,
+    rgba(0, 0, 0, 0.86) 0%,
+    rgba(0, 0, 0, 0.4) 55%,
     transparent 100%
   );
   pointer-events: none;
 }
 .poster-info-overlay .poster-title {
-  font-size: var(--fs-md);
+  font-size: var(--fs-sm);
   font-weight: 600;
-  line-height: 1.35;
+  line-height: 1.4;
   color: #fff;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
-  margin-bottom: 6px;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+  margin-bottom: 8px;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
 }
-.poster-info-overlay .poster-meta {
+/* 番号/来源/Emby 统一胶囊 chip，时间贴右 */
+.poster-chips {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  font-size: var(--fs-xs);
-  color: rgba(255, 255, 255, 0.78);
+  gap: 5px;
 }
-.poster-info-overlay .poster-meta .dot {
-  width: 3px;
-  height: 3px;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.4);
+.poster-chips .chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  line-height: 1.5;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.14);
+  color: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+.poster-chips .chip-number {
+  font-family: 'SF Mono', ui-monospace, monospace;
+  letter-spacing: 0.02em;
+  color: #fff;
+}
+.poster-chips .chip-emby {
+  background: rgba(34, 197, 94, 0.22);
+  color: #86efac;
+}
+.poster-chips .chip-time {
+  margin-left: auto;
+  font-size: var(--fs-xs);
+  color: rgba(255, 255, 255, 0.6);
+  white-space: nowrap;
 }
 /* 状态徽章：统一胶囊风格（颜色编码状态） */
 .poster-badge {

@@ -32,9 +32,11 @@ describe('PosterMetaList layout (Task B)', () => {
       },
     })
     const rows = wrapper.get('.poster-meta-rows').text()
-    // 影片元数据留在 <dl>
+    // 影片元数据（长尾）留在 <dl>
     expect(rows).toContain('片商')
-    expect(rows).toContain('演员')
+    // 演员改以 chip 呈现（电影级详情页），不再是 dl 行
+    expect(rows).not.toContain('演员')
+    expect(wrapper.findAll('.poster-actor-chip').map((c) => c.text())).toContain('演员A')
     // 本地/运维字段移出 <dl>
     expect(rows).not.toContain('番号')
     expect(rows).not.toContain('来源')

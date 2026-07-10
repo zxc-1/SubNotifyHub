@@ -93,6 +93,73 @@ export function deliverLabel(p: Poster): string {
   return '一键投递'
 }
 
+// 第三方 provider 展示名：canonical id → 品牌大小写（javdb → JavDB）。
+// 番号眉标（详情弹层）与右列来源行共用，避免各自维护一份映射。未知 provider 原样返回。
+const PROVIDER_LABELS: Record<string, string> = {
+  avwiki: 'AV-Wiki',
+  fc2: 'FC2',
+  javdb: 'JavDB',
+  javbus: 'JavBus',
+}
+export function providerDisplayLabel(provider: string | null | undefined): string {
+  const p = String(provider ?? '').trim()
+  if (!p) return ''
+  return PROVIDER_LABELS[p.toLowerCase()] ?? p
+}
+
+// 番号形态：字母数字段 + 至少一节 `-字母数字`（如 FC2-PPV-4886228 / SIRO-5646）。
+// 要求至少一个连字符段，避免误吞正文里的纯词（如 AKAI）。
+const NUMBER_LIKE = /^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)+/
+const LEADING_BRACKET = /^\[[^\]]*\]/
+const LEADING_PAREN = /^\([^)]*\)/
+
+/**
+ * 海报卡标题清洗：卡片已独立展示 number/source chip，标题开头的
+ * `番号 [BT](来源)(番号)` 属冗余噪声。只从开头连续剥离标记块（番号 / [..] / (..)），
+ * 一旦遇到真实正文即停，绝不误删正文中的括号（如 AKAI(22)）。
+ * 剥离后为空则回退原始标题，避免把仅由标记构成的标题清成空串。
+ */
+export function displayTitle(title: string | null | undefined, number?: string): string {
+  const raw = (title ?? '').trim()
+  if (!raw) return ''
+  const num = (number ?? '').trim().toLowerCase()
+  let rest = raw
+  // 循环剥离开头标记块；每轮至多命中一种，命中即消费并去掉前导空白后重试。
+  for (;;) {
+    let matched = ''
+    if (num && rest.toLowerCase().startsWith(num)) {
+      matched = rest.slice(0, num.length)
+    } else {
+      const m = LEADING_BRACKET.exec(rest) ?? LEADING_PAREN.exec(rest) ?? NUMBER_LIKE.exec(rest)
+      if (m) matched = m[0]
+    }
+    if (!matched) break
+    rest = rest.slice(matched.length).replace(/^[\s·・、,，-]+/, '')
+  }
+  return rest || raw
+}
+
+// 标准番号形态：字母前缀 + 数字段（SIRO-5646 / DASS-00914）。FC2 长 ID 另行放过。
+const STANDARD_NUMBER = /^([A-Za-z]{2,8})[\s_-]*(\d{2,6})$/
+const NUMBER_SEPARATORS = /[,，、/|;；]+/
+
+/**
+ * 番号 chip 收敛：number 字段可能是逗号双写法（DASS-914, DASS-00914）或过量前导零
+ * （x1080x 五位补零）。取首个番号并做前导零归一（去零后保底三位），镜像后端
+ * numbering._normalize_digits，让卡片只显示一个干净主番号。
+ * 非标准番号 / FC2 长 ID / 无法解析的串原样返回；空输入回退空串。
+ */
+export function primaryNumber(value: string | null | undefined): string {
+  const raw = String(value ?? '').trim()
+  if (!raw) return ''
+  const first = raw.split(NUMBER_SEPARATORS)[0]?.trim() ?? ''
+  if (!first) return ''
+  const m = STANDARD_NUMBER.exec(first)
+  if (!m) return first
+  const digits = String(Number.parseInt(m[2], 10)).padStart(3, '0')
+  return `${m[1].toUpperCase()}-${digits}`
+}
+
 // rank 评分码 → 用户可见中文文案。后端 candidate_ranker 吐裸码，前端展示需中文化。
 const RANK_REASON_LABELS: Readonly<Record<string, string>> = {
   '4k': '4K 画质',

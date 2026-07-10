@@ -8,7 +8,7 @@ import Modal from '@/components/Modal.vue'
 import PosterGallery from './PosterGallery.vue'
 import PosterMetaList from './PosterMetaList.vue'
 import type { PosterDetail } from '../api'
-import { canDeliver, deliverLabel } from '../utils'
+import { canDeliver, deliverLabel, providerDisplayLabel } from '../utils'
 import { safeExternalUrl, type SearchProvider } from '../searchProviders'
 import { useToast } from '@/composables/useToast'
 
@@ -64,6 +64,8 @@ const previewUrls = computed(() => {
 // 由后端代理透明返回——JavDB 等站外原图有防盗链，前端直连必 403，必须服务端带 referer 下载。
 // 代理内部按番号优先竖封、失败回退横图，前端无需感知竖/横差异。
 const coverSrc = computed(() => String(props.detail?.cover ?? ''))
+// 番号眉标旁的 provider 展示名（javdb → JavDB）：有第三方来源才显示。
+const providerLabel = computed(() => providerDisplayLabel(props.detail?.externalMeta?.provider))
 // 样片 URL：预览开关开启且通过 safe 复核才交给画廊作首格；否则空串，画廊不显示视频格。
 const sampleVideoSrc = computed(() =>
   DEFAULT_PREVIEW_VIDEO_SETTINGS.sampleVideoEnabled
@@ -94,6 +96,12 @@ function onClose(): void {
     fit-content
     @close="onClose"
   >
+    <!-- 氛围背景层：主封面（本地同源代理）模糊放大压暗铺满弹层，营造景深；
+         无封面则不渲染，降透明偏好下由 CSS 隐藏，回退纯玻璃底。 -->
+    <div v-if="coverSrc" class="poster-detail-backdrop" aria-hidden="true">
+      <img class="poster-detail-backdrop-img" :src="coverSrc" alt="" referrerpolicy="no-referrer" />
+    </div>
+
     <button
       class="modal-close poster-modal-close"
       type="button"
@@ -118,12 +126,13 @@ function onClose(): void {
 
       <!-- 右列：身份区（番号 + 标题）在顶部，其下影片资料 + rank -->
       <div class="poster-detail-info">
-        <!-- 身份区：番号唯一展示处 + click-to-copy；Emby 归右列本地状态行 -->
+        <!-- 身份区：番号 accent 眉标（+ provider）+ click-to-copy，其下 hero 标题；Emby 归右列本地状态行 -->
         <div class="poster-detail-head">
-          <div class="poster-detail-identity">
+          <div class="poster-detail-kicker">
             <span class="poster-detail-number" data-test="poster-detail-number">
               {{ detail?.number || '番号未知' }}
             </span>
+            <span v-if="providerLabel" class="poster-detail-provider">{{ providerLabel }}</span>
             <button
               v-if="detail?.number"
               type="button"
@@ -173,12 +182,44 @@ function onClose(): void {
 </template>
 
 <style scoped>
+/* 氛围背景层：主封面模糊放大压暗铺满弹层，营造景深。absolute 到 .modal（relative + overflow:hidden），
+   随内容滚动固定不动；圆角继承弹层。降透明偏好下整层隐藏，回退纯玻璃底。 */
+.poster-detail-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+}
+.poster-detail-backdrop-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: blur(44px) saturate(1.25) brightness(0.55);
+  transform: scale(1.18);
+}
+/* 压暗遮罩：底部更沉，让右列文字始终可读；accent 微染增强氛围一致性 */
+.poster-detail-backdrop::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(120% 90% at 20% 0%, transparent 0%, rgba(13, 14, 18, 0.55) 70%),
+    linear-gradient(180deg, rgba(13, 14, 18, 0.45), rgba(13, 14, 18, 0.82));
+}
+@media (prefers-reduced-transparency: reduce) {
+  .poster-detail-backdrop {
+    display: none;
+  }
+}
 .poster-detail-head {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
-.poster-detail-identity {
+/* 番号 accent 眉标（kicker）：等宽字 + accent 色，其旁 provider 徽标与复制钮 */
+.poster-detail-kicker {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -188,7 +229,17 @@ function onClose(): void {
   font-family: 'SF Mono', ui-monospace, monospace;
   font-weight: 700;
   font-size: var(--fs-md);
-  color: var(--text);
+  letter-spacing: 0.04em;
+  color: var(--accent-text);
+}
+.poster-detail-provider {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill, 999px);
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--muted);
 }
 .poster-copy-btn {
   padding: 2px 10px;
@@ -205,19 +256,22 @@ function onClose(): void {
   background: rgba(255, 255, 255, 0.12);
 }
 .poster-detail-title {
-  font-size: 20px;
-  font-weight: 600;
-  line-height: 1.35;
-  color: var(--text);
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.28;
+  letter-spacing: -0.01em;
+  color: var(--text-strong);
 }
 /* 两列等高（stretch）：右列拉到与竖封海报同高，动作区借此贴到列底与海报底边对齐，
    避免竖封高而右列资料少时右侧留大片空白。整体滚动交给 Modal 的 .modal-body（90dvh 封顶）。
    左列取竖封画幅宽度（360px），右列占剩余空间。 */
 .poster-detail-body {
+  position: relative;
+  z-index: 1;
   display: grid;
   grid-template-columns: 360px 1fr;
   gap: 24px;
-  padding: 20px 24px 20px;
+  padding: 24px 24px 20px;
   align-items: stretch;
 }
 .poster-detail-visual {
@@ -248,11 +302,37 @@ function onClose(): void {
 .poster-detail-actions .btn {
   flex: 1;
 }
+/* 主 CTA（投递）辉光：与幽灵态原帖钮拉开主次；禁用/降动效兜底 */
+.poster-detail-actions .btn-primary:not(:disabled) {
+  box-shadow: var(--shadow-accent);
+}
+/* 圆形玻璃关闭钮（对齐 wall 卡片视觉语言），浮在氛围层之上 */
 .poster-modal-close {
   position: absolute;
-  top: 12px;
-  right: 12px;
+  top: 14px;
+  right: 14px;
   z-index: 4;
+  width: 34px;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 20px;
+  line-height: 1;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(0, 0, 0, 0.42);
+  color: #fff;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  cursor: pointer;
+  transition:
+    background var(--motion-fast, 0.15s) var(--easing, ease),
+    transform var(--motion-fast, 0.15s) var(--easing, ease);
+}
+.poster-modal-close:hover {
+  background: rgba(0, 0, 0, 0.62);
+  transform: scale(1.06);
 }
 @media (max-width: 640px) {
   .poster-detail-body {
