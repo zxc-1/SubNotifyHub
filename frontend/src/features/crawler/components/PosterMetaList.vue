@@ -43,16 +43,21 @@ function mergeTextList(...lists: Array<unknown[] | undefined>): string[] {
 
 // 核心数据条：评分/发行/时长/演员数——高端媒体详情页的「一眼扫重点」横条。
 // 发行展示完整 releaseDate（含年月日）；演员取名字条数。任一有值才收入，全空整条不渲染。
-type Stat = { label: string; value: string; accent?: boolean }
+type Stat = { label: string; value: string }
 const stats = computed<Stat[]>(() => {
   const e = ext.value
   if (!e) return []
   const out: Stat[] = []
-  if (typeof e.rating === 'number') out.push({ label: '评分', value: String(e.rating), accent: true })
   if (e.releaseDate) out.push({ label: '发行', value: String(e.releaseDate) })
   if (e.runtime) out.push({ label: '时长', value: String(e.runtime) })
   if (e.actors?.length) out.push({ label: '演员', value: String(e.actors.length) })
   return out
+})
+
+// 评分：独立 accent 徽章（★ + 数值），比数据条格更醒目。仅数字型评分显示。
+const ratingText = computed(() => {
+  const r = ext.value?.rating
+  return typeof r === 'number' ? String(r) : ''
 })
 
 // 标签 chip：本地 + 第三方合并去重（本地在前，第三方只补空不覆盖顺序）。
@@ -202,13 +207,18 @@ function isBest(c: Record<string, unknown>): boolean {
 
 <template>
   <div class="poster-meta-list">
-    <!-- 核心数据条：评分/发行/时长/演员数，一眼扫重点（无第三方元数据则不渲染） -->
-    <div v-if="stats.length" class="poster-stat-band" data-test="poster-stat-band">
-      <div v-for="stat in stats" :key="stat.label" class="poster-stat">
-        <div class="poster-stat-value" :class="{ accent: stat.accent }">
-          <span v-if="stat.accent" class="poster-stat-star" aria-hidden="true">★</span>{{ stat.value }}
+    <!-- 评分独立 accent 徽章 + 核心数据条（发行/时长/演员数），一眼扫重点。
+         两者任一有值即渲染外层，都无则整块不显示。 -->
+    <div v-if="ratingText || stats.length" class="poster-highlight-row">
+      <div v-if="ratingText" class="poster-rating-badge" data-test="poster-rating-badge">
+        <span class="poster-rating-star" aria-hidden="true">★</span>
+        <span class="poster-rating-value">{{ ratingText }}</span>
+      </div>
+      <div v-if="stats.length" class="poster-stat-band" data-test="poster-stat-band">
+        <div v-for="stat in stats" :key="stat.label" class="poster-stat">
+          <div class="poster-stat-value">{{ stat.value }}</div>
+          <div class="poster-stat-label">{{ stat.label }}</div>
         </div>
-        <div class="poster-stat-label">{{ stat.label }}</div>
       </div>
     </div>
 
@@ -311,8 +321,40 @@ function isBest(c: Record<string, unknown>): boolean {
   flex-direction: column;
   gap: 14px;
 }
-/* 核心数据条：等分格 + 竖分隔线，大数字 + 小标签，评分带 accent 星标 */
+/* 评分徽章 + 数据条同行：评分抢眼(accent 实底)，数据条占剩余宽 */
+.poster-highlight-row {
+  display: flex;
+  align-items: stretch;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+/* 评分 accent 徽章：★ + 大数值，实底强调，详情页最抢眼的单点信息 */
+.poster-rating-badge {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 66px;
+  padding: 8px 14px;
+  border-radius: var(--radius-md);
+  background: linear-gradient(135deg, var(--accent), var(--accent2));
+  color: var(--text-on-accent);
+  box-shadow: 0 6px 18px var(--accent-glow);
+}
+.poster-rating-star {
+  font-size: 13px;
+  line-height: 1;
+}
+.poster-rating-value {
+  font-size: 20px;
+  font-weight: 800;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+/* 核心数据条：等分格 + 竖分隔线，大数字 + 小标签 */
 .poster-stat-band {
+  flex: 1 1 auto;
   display: flex;
   flex-wrap: wrap;
   padding: 12px 2px;
@@ -335,21 +377,11 @@ function isBest(c: Record<string, unknown>): boolean {
   border-left: none;
 }
 .poster-stat-value {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 3px;
   font-size: 16px;
   font-weight: 700;
   line-height: 1.15;
   color: var(--text-strong);
   font-variant-numeric: tabular-nums;
-}
-.poster-stat-value.accent {
-  color: var(--accent-text);
-}
-.poster-stat-star {
-  font-size: 13px;
-  color: var(--accent);
 }
 .poster-stat-label {
   font-size: var(--fs-xs);

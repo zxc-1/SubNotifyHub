@@ -302,9 +302,18 @@ function onClose(): void {
 .poster-detail-actions .btn {
   flex: 1;
 }
-/* 主 CTA（投递）辉光：与幽灵态原帖钮拉开主次；禁用/降动效兜底 */
+/* 主 CTA（投递）辉光 + hover 微抬：与幽灵态原帖钮拉开主次 */
 .poster-detail-actions .btn-primary:not(:disabled) {
   box-shadow: var(--shadow-accent);
+  transition:
+    transform var(--motion-fast, 0.15s) var(--easing, ease),
+    box-shadow var(--motion-fast, 0.15s) var(--easing, ease);
+}
+.poster-detail-actions .btn-primary:not(:disabled):hover {
+  transform: translateY(-1px);
+  box-shadow:
+    var(--shadow-accent),
+    0 10px 24px var(--accent-glow);
 }
 /* 圆形玻璃关闭钮（对齐 wall 卡片视觉语言），浮在氛围层之上 */
 .poster-modal-close {
@@ -337,6 +346,22 @@ function onClose(): void {
 @media (max-width: 640px) {
   .poster-detail-body {
     grid-template-columns: 1fr;
+  }
+}
+/* 降动效兜底：关掉背景放大、hover 位移/缩放等非必要动效，仅保留状态色变化 */
+@media (prefers-reduced-motion: reduce) {
+  .poster-detail-backdrop-img {
+    transform: none;
+  }
+  .poster-detail-actions .btn-primary:not(:disabled),
+  .poster-modal-close {
+    transition: none;
+  }
+  .poster-detail-actions .btn-primary:not(:disabled):hover {
+    transform: none;
+  }
+  .poster-modal-close:hover {
+    transform: none;
   }
 }
 </style>
