@@ -95,14 +95,13 @@ describe('cinematic detail — 番号眉标', () => {
 })
 
 describe('cinematic detail — 核心数据条', () => {
-  it('展示评分/发行/时长/演员四项', () => {
+  it('数据条展示发行/时长/演员三项（评分归独立徽章，不在条内）', () => {
     const band = mountMeta().get('.poster-stat-band')
     const labels = band.findAll('.poster-stat-label').map((e) => e.text())
-    expect(labels).toContain('评分')
     expect(labels).toContain('发行')
     expect(labels).toContain('时长')
     expect(labels).toContain('演员')
-    expect(band.text()).toContain('8.5')
+    expect(labels).not.toContain('评分')
     expect(band.text()).toContain('2024')
     expect(band.text()).toContain('120分钟')
   })
@@ -113,6 +112,20 @@ describe('cinematic detail — 核心数据条', () => {
       .findAll('.poster-stat')
       .find((s) => s.get('.poster-stat-label').text() === '演员')
     expect(actorStat?.get('.poster-stat-value').text()).toBe('3')
+  })
+
+  it('评分渲染为独立 accent 徽章（★ + 数值）', () => {
+    const badge = mountMeta().get('.poster-rating-badge')
+    expect(badge.text()).toContain('8.5')
+    expect(badge.text()).toContain('★')
+  })
+
+  it('无评分时不渲染评分徽章', () => {
+    const wrapper = mountMeta({
+      ...richDetail,
+      externalMeta: { ...richDetail.externalMeta, status: 'fresh', rating: undefined },
+    })
+    expect(wrapper.find('.poster-rating-badge').exists()).toBe(false)
   })
 
   it('无第三方元数据时不渲染数据条', () => {
