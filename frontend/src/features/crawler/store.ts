@@ -205,6 +205,8 @@ export const useCrawlerStore = defineStore('crawler', () => {
     Math.max(1, Math.ceil(filteredPosters.value.length / Math.max(1, wall.pageSize))),
   )
 
+  let detailOpenRequestSeq = 0
+
   async function loadPosters(refresh = false): Promise<void> {
     wall.loading = true
     wall.error = null
@@ -232,25 +234,29 @@ export const useCrawlerStore = defineStore('crawler', () => {
   }
 
   async function openPosterDetail(id: number | string): Promise<void> {
+    const requestSeq = ++detailOpenRequestSeq
     const local = wall.posters.find((x) => String(x.id) === String(id))
     wall.detail = (local as PosterDetail) ?? null
     wall.detailOpen = true
     wall.detailLoading = true
     try {
       const d = await api.posters.detail(id)
+      if (requestSeq !== detailOpenRequestSeq || !wall.detailOpen) return
       wall.detail = d
       const idx = wall.posters.findIndex((x) => String(x.id) === String(id))
       if (idx >= 0) wall.posters[idx] = { ...wall.posters[idx], ...d }
       void autoRefreshExternalMetaIfNeeded(id, d)
     } catch (err) {
-      if (!isAbort(err)) console.warn('openPosterDetail failed:', err)
+      if (requestSeq === detailOpenRequestSeq && !isAbort(err)) console.warn('openPosterDetail failed:', err)
     } finally {
-      wall.detailLoading = false
+      if (requestSeq === detailOpenRequestSeq) wall.detailLoading = false
     }
   }
 
   function closePosterDetail(): void {
+    detailOpenRequestSeq += 1
     wall.detailOpen = false
+    wall.detailLoading = false
   }
 
   const autoExternalMetaRefreshInFlight = new Set<string>()

@@ -686,6 +686,86 @@ def test_refresh_with_fallback_force_false_uses_later_fresh_chain_cache_without_
     asyncio.run(scenario())
 
 
+def test_refresh_with_fallback_force_false_reports_disabled_for_fresh_chain_cache(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        pool = await create_sqlite_pool(str(tmp_path / "fallback-chain-disabled-cache.db"))
+        await run_ddl(pool, Path("crawler/db/ddl_sqlite.sql"))
+        enabled_config = ExternalMetadataConfig(default_provider="javdb", enabled_providers=("javbus", "javdb"), ttl_seconds=3600)
+
+        async def seed_fetcher(number: str, provider: str = "javdb") -> ExternalMetadata:
+            return ExternalMetadata(number=number, provider=provider, title="JavDB 缓存片名")
+
+        seeded = await refresh_external_meta(pool, "SSIS-001", seed_fetcher, provider="javdb", now=NOW, config=enabled_config)
+        assert seeded["status"] == "fresh"
+
+        async def fetcher(_number: str, provider: str = "javbus") -> NoReturn:
+            raise RuntimeError(f"{provider} should not be called when external metadata is disabled")
+
+        disabled_config = ExternalMetadataConfig(
+            enabled=False,
+            default_provider="javdb",
+            enabled_providers=("javbus", "javdb"),
+            ttl_seconds=3600,
+        )
+        meta = await refresh_with_fallback(
+            pool,
+            ProviderChainContext(number="SSIS-001", title="SSIS-001 中文字幕"),
+            disabled_config,
+            force=False,
+            now=NOW,
+            provider_fetchers={"javbus": fetcher, "javdb": fetcher},
+        )
+
+        assert meta["status"] == "fresh"
+        assert meta["provider"] == "javdb"
+        assert meta["title"] == "JavDB 缓存片名"
+        assert meta["lastRefreshError"] == "external_meta_disabled"
+        await pool.close()
+
+    asyncio.run(scenario())
+
+
+def test_refresh_with_fallback_force_false_refreshes_stale_chain_cache(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        pool = await create_sqlite_pool(str(tmp_path / "fallback-chain-stale-cache.db"))
+        await run_ddl(pool, Path("crawler/db/ddl_sqlite.sql"))
+        config = ExternalMetadataConfig(default_provider="javdb", enabled_providers=("javbus", "javdb"), ttl_seconds=1)
+
+        async def seed_fetcher(number: str, provider: str = "javdb") -> ExternalMetadata:
+            return ExternalMetadata(number=number, provider=provider, title="JavDB 过期片名")
+
+        seeded = await refresh_external_meta(pool, "SSIS-001", seed_fetcher, provider="javdb", now=NOW, config=config)
+        assert seeded["status"] == "fresh"
+        stale_now = NOW + timedelta(seconds=config.ttl_seconds + 1)
+        assert (await get_external_meta_for_chain(pool, "SSIS-001", ("javbus", "javdb"), now=stale_now))["status"] == "stale"
+        calls: list[str] = []
+
+        async def javbus_fetcher(_number: str, provider: str = "javbus") -> NoReturn:
+            calls.append(provider)
+            raise RuntimeError("javbus not found")
+
+        async def javdb_fetcher(number: str, provider: str = "javdb") -> ExternalMetadata:
+            calls.append(provider)
+            return ExternalMetadata(number=number, provider=provider, title="JavDB 刷新片名")
+
+        meta = await refresh_with_fallback(
+            pool,
+            ProviderChainContext(number="SSIS-001", title="SSIS-001 中文字幕"),
+            config,
+            force=False,
+            now=stale_now,
+            provider_fetchers={"javbus": javbus_fetcher, "javdb": javdb_fetcher},
+        )
+
+        assert calls == ["javbus", "javdb"]
+        assert meta["status"] == "fresh"
+        assert meta["provider"] == "javdb"
+        assert meta["title"] == "JavDB 刷新片名"
+        await pool.close()
+
+    asyncio.run(scenario())
+
+
 def test_refresh_with_fallback_skips_javbus_age_verification_page(tmp_path: Path) -> None:
     async def scenario() -> None:
         pool = await create_sqlite_pool(str(tmp_path / "fallback-weak-success.db"))

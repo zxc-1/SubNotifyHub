@@ -430,6 +430,60 @@ describe('useCrawlerStore', () => {
       expect(store.wall.detail?.externalMeta?.status).toBe('missing')
       expect(store.wall.detail?.externalMeta?.studio).toBeUndefined()
     })
+
+    it('ignores stale detail responses after switching to another poster', async () => {
+      let resolveFirst!: (value: PosterDetail) => void
+      let resolveSecond!: (value: PosterDetail) => void
+      const first = new Promise<PosterDetail>((resolve) => {
+        resolveFirst = resolve
+      })
+      const second = new Promise<PosterDetail>((resolve) => {
+        resolveSecond = resolve
+      })
+      mockApi.posters.detail.mockImplementation((id: string) => (id === '1' ? first : second))
+      mockApi.posters.refreshExternalMeta.mockResolvedValue({
+        externalMeta: { status: 'fresh', provider: 'javdb', studio: '不应触发旧请求补全' },
+      })
+      const store = useCrawlerStore()
+
+      const firstOpen = store.openPosterDetail('1')
+      await flushPromises()
+      const secondOpen = store.openPosterDetail('2')
+      resolveSecond({
+        id: '2',
+        tid: '2',
+        title: 'SSIS-002',
+        cover: '/cover-2.jpg',
+        source: 'sht',
+        status: 'new',
+        ts: 2000,
+        number: 'SSIS-002',
+        externalMeta: { status: 'fresh', provider: 'javdb', studio: 'B片商' },
+      } as PosterDetail)
+      await secondOpen
+      await flushPromises()
+
+      expect(store.wall.detail?.id).toBe('2')
+      expect(store.wall.detail?.externalMeta?.studio).toBe('B片商')
+
+      resolveFirst({
+        id: '1',
+        tid: '1',
+        title: 'SSIS-001',
+        cover: '/cover-1.jpg',
+        source: 'sht',
+        status: 'new',
+        ts: 1000,
+        number: 'SSIS-001',
+        externalMeta: { status: 'missing', provider: 'javdb' },
+      } as PosterDetail)
+      await firstOpen
+      await flushPromises()
+
+      expect(store.wall.detail?.id).toBe('2')
+      expect(store.wall.detail?.externalMeta?.studio).toBe('B片商')
+      expect(mockApi.posters.refreshExternalMeta).not.toHaveBeenCalled()
+    })
   })
 
   describe('loadTasks', () => {
