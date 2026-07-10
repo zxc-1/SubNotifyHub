@@ -74,9 +74,11 @@ describe('PosterMetaList external metadata (Task 8)', () => {
         },
       },
     })
-    expect(wrapper.get('.poster-meta-rows').text()).toContain('BT')
-    expect(wrapper.get('.poster-meta-rows').text()).toContain('SM')
-    expect(wrapper.get('.poster-meta-rows').text()).toContain('連褲襪')
+    // 标签改以 chip 呈现（电影级详情页），本地 + 第三方合并去重
+    const tags = wrapper.findAll('.poster-tag-chip').map((c) => c.text())
+    expect(tags).toContain('BT')
+    expect(tags).toContain('SM')
+    expect(tags).toContain('連褲襪')
   })
 
   it('renders external summary and provider detail link when present', () => {
@@ -93,8 +95,8 @@ describe('PosterMetaList external metadata (Task 8)', () => {
         },
       },
     })
-    expect(wrapper.get('.poster-meta-rows').text()).toContain('简介')
-    expect(wrapper.get('.poster-meta-rows').text()).toContain('第三方简介内容')
+    // 简介改以独立段落呈现，不再是 dl 行
+    expect(wrapper.get('.poster-summary').text()).toContain('第三方简介内容')
     const link = wrapper.get('a[href="https://www.javbus.com/SSIS-001"]')
     expect(link.text()).toContain('JavBus')
   })

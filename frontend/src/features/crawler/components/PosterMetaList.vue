@@ -5,7 +5,7 @@
 
 import { computed } from 'vue'
 import type { ExternalMeta, PosterDetail } from '../api'
-import { formatTime, rankReasonsText } from '../utils'
+import { formatTime, providerDisplayLabel, rankReasonsText } from '../utils'
 import PosterSearchLinks from './PosterSearchLinks.vue'
 import { safeExternalUrl, type SearchProvider } from '../searchProviders'
 import { sourceLabel } from '../sourceMap'
@@ -25,16 +25,8 @@ const embyIn = computed(() => Boolean(props.detail?.emby))
 const ext = computed<ExternalMeta | null>(() => props.detail?.externalMeta ?? null)
 type MetaRow = { k: string; v: string; href?: string }
 
-// provider 展示名：javdb → JavDB
-const providerLabel = computed(() => {
-  const p = String(ext.value?.provider || '').trim()
-  if (!p) return ''
-  if (p.toLowerCase() === 'avwiki') return 'AV-Wiki'
-  if (p.toLowerCase() === 'fc2') return 'FC2'
-  if (p.toLowerCase() === 'javdb') return 'JavDB'
-  if (p.toLowerCase() === 'javbus') return 'JavBus'
-  return p
-})
+// provider 展示名：javdb → JavDB（映射集中在 utils，眉标与来源行共用）
+const providerLabel = computed(() => providerDisplayLabel(ext.value?.provider))
 const providerHref = computed(() => safeExternalUrl(String(ext.value?.providerUrl || '').trim()))
 
 function mergeTextList(...lists: Array<unknown[] | undefined>): string[] {
@@ -49,25 +41,44 @@ function mergeTextList(...lists: Array<unknown[] | undefined>): string[] {
   return out
 }
 
-// 有值才显示的资料行：本地字段 + 第三方补全（只补空，不覆盖本地已有）
+// 核心数据条：评分/发行/时长/演员数——高端媒体详情页的「一眼扫重点」横条。
+// 发行展示完整 releaseDate（含年月日）；演员取名字条数。任一有值才收入，全空整条不渲染。
+type Stat = { label: string; value: string; accent?: boolean }
+const stats = computed<Stat[]>(() => {
+  const e = ext.value
+  if (!e) return []
+  const out: Stat[] = []
+  if (typeof e.rating === 'number') out.push({ label: '评分', value: String(e.rating), accent: true })
+  if (e.releaseDate) out.push({ label: '发行', value: String(e.releaseDate) })
+  if (e.runtime) out.push({ label: '时长', value: String(e.runtime) })
+  if (e.actors?.length) out.push({ label: '演员', value: String(e.actors.length) })
+  return out
+})
+
+// 标签 chip：本地 + 第三方合并去重（本地在前，第三方只补空不覆盖顺序）。
+const tagChips = computed(() => mergeTextList(props.detail?.tags, ext.value?.tags))
+
+// 演员 chip：第三方补全的演员名（本地采集通常无演员字段）；去空去空白。
+const actorChips = computed(() => {
+  const list = ext.value?.actors
+  if (!Array.isArray(list)) return [] as string[]
+  return list.map((a) => String(a || '').trim()).filter((a) => a.length > 0)
+})
+
+// 简介：独立段落展示，不再挤进 dl 行。
+const summaryText = computed(() => String(ext.value?.summary || '').trim())
+
+// 长尾资料行：导演/片商/发行商/系列/资料页——次级信息，重点已由数据条 + chip 承载。
+// 发行/时长/评分归数据条，演员/标签归 chip，简介归独立段落，故不在此重复。
 const rows = computed(() => {
   const d = props.detail
   if (!d) return [] as MetaRow[]
   const e = ext.value
   const out: MetaRow[] = []
-  // 标题不在此重复：顶部大标题已完整展示（避免长番号标题占半屏冗余）。
-  // 第三方补全字段（本地采集通常缺失）：有值才显示
-  if (e?.releaseDate) out.push({ k: '发行', v: String(e.releaseDate) })
-  if (e?.runtime) out.push({ k: '时长', v: String(e.runtime) })
   if (e?.director) out.push({ k: '导演', v: String(e.director) })
   if (e?.studio) out.push({ k: '片商', v: String(e.studio) })
   if (e?.label) out.push({ k: '发行商', v: String(e.label) })
   if (e?.series) out.push({ k: '系列', v: String(e.series) })
-  if (e?.actors?.length) out.push({ k: '演员', v: e.actors.join('、') })
-  const mergedTags = mergeTextList(d.tags, e?.tags)
-  if (mergedTags.length) out.push({ k: '标签', v: mergedTags.join(' · ') })
-  if (typeof e?.rating === 'number') out.push({ k: '评分', v: String(e.rating) })
-  if (e?.summary) out.push({ k: '简介', v: String(e.summary) })
   if (providerHref.value) out.push({ k: '资料页', v: `${providerLabel.value || '第三方'} 详情页`, href: providerHref.value })
   return out
 })
@@ -188,7 +199,32 @@ function isBest(c: Record<string, unknown>): boolean {
 
 <template>
   <div class="poster-meta-list">
-    <!-- 影片资料行：有值才显示（本地 + 第三方补全并入，只补空不覆盖本地）。番号归顶部身份区。 -->
+    <!-- 核心数据条：评分/发行/时长/演员数，一眼扫重点（无第三方元数据则不渲染） -->
+    <div v-if="stats.length" class="poster-stat-band" data-test="poster-stat-band">
+      <div v-for="stat in stats" :key="stat.label" class="poster-stat">
+        <div class="poster-stat-value" :class="{ accent: stat.accent }">
+          <span v-if="stat.accent" class="poster-stat-star" aria-hidden="true">★</span>{{ stat.value }}
+        </div>
+        <div class="poster-stat-label">{{ stat.label }}</div>
+      </div>
+    </div>
+
+    <!-- 简介：独立段落（第三方补全，有才显示） -->
+    <p v-if="summaryText" class="poster-summary">{{ summaryText }}</p>
+
+    <!-- 演员 chip：cast 高价值信息，accent 淡底强调 -->
+    <div v-if="actorChips.length" class="poster-chip-group poster-actors">
+      <span class="poster-chip-label">演员</span>
+      <span v-for="a in actorChips" :key="a" class="poster-actor-chip">{{ a }}</span>
+    </div>
+
+    <!-- 标签 chip：本地 + 第三方合并去重，中性底 -->
+    <div v-if="tagChips.length" class="poster-chip-group poster-tags">
+      <span class="poster-chip-label">标签</span>
+      <span v-for="t in tagChips" :key="t" class="poster-tag-chip">{{ t }}</span>
+    </div>
+
+    <!-- 长尾资料行：导演/片商/发行商/系列/资料页（有值才显示）。番号归顶部身份区。 -->
     <dl class="poster-meta-rows">
       <div v-for="row in rows" :key="row.k" class="poster-meta-row">
         <dt class="meta-k">{{ row.k }}</dt>
@@ -271,6 +307,90 @@ function isBest(c: Record<string, unknown>): boolean {
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+/* 核心数据条：等分格 + 竖分隔线，大数字 + 小标签，评分带 accent 星标 */
+.poster-stat-band {
+  display: flex;
+  flex-wrap: wrap;
+  padding: 12px 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.055), rgba(255, 255, 255, 0.02));
+}
+.poster-stat {
+  flex: 1 1 auto;
+  min-width: 68px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 14px;
+  text-align: center;
+  border-left: 1px solid var(--divider);
+}
+.poster-stat:first-child {
+  border-left: none;
+}
+.poster-stat-value {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.15;
+  color: var(--text-strong);
+  font-variant-numeric: tabular-nums;
+}
+.poster-stat-value.accent {
+  color: var(--accent-text);
+}
+.poster-stat-star {
+  font-size: 13px;
+  color: var(--accent);
+}
+.poster-stat-label {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  letter-spacing: 0.04em;
+}
+/* 简介：独立段落，弱化正文色 */
+.poster-summary {
+  margin: 0;
+  font-size: var(--fs-md);
+  line-height: 1.6;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+/* 演员 / 标签 chip 组 */
+.poster-chip-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.poster-chip-label {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  margin-right: 2px;
+}
+.poster-actor-chip,
+.poster-tag-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  line-height: 1.5;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text);
+}
+/* 演员 chip：accent 淡底强调（cast 是详情页高价值信息） */
+.poster-actor-chip {
+  border-color: var(--accent-ring);
+  background: var(--accent-soft);
+  color: var(--accent-text);
 }
 .poster-local-status {
   display: flex;

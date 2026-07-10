@@ -25,6 +25,14 @@ describe('PosterCard', () => {
     expect(wrapper.text()).toContain('SSIS-001')
   })
 
+  it('collapses a comma-joined / zero-padded number chip to one clean primary number', () => {
+    const wrapper = mount(PosterCard, {
+      props: { poster: { ...basePoster, number: 'DASS-914, DASS-00914' } },
+    })
+    expect(wrapper.get('.chip-number').text()).toBe('DASS-914')
+    expect(wrapper.text()).not.toContain('DASS-00914')
+  })
+
   it('shows an Emby badge when emby is true', () => {
     const wrapper = mount(PosterCard, { props: { poster: basePoster } })
     expect(wrapper.text()).toContain('Emby')

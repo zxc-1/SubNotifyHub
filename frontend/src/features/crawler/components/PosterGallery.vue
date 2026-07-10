@@ -97,8 +97,11 @@ function select(i: number): void {
 }
 /* 主图舞台：竖封优先，用竖版画幅（3:4）让主封面撑满左列，避免宽框里横向留大片黑边。
    宽度由左列决定，高度按画幅推导并以 dvh 兜底封顶；图在框内 contain 居中，切竖封/横图框不跳动。 */
+/* 悬浮封面框：细描边 + 大投影 + 微 accent 辉光，让竖封「浮」在氛围底上，去掉硬黑框感。
+   底仍用近黑（图 contain 时的留边），但整体靠投影/描边与背景分离。 */
 .poster-gallery-stage {
-  background: #000;
+  background: rgba(0, 0, 0, 0.55);
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius-md, 8px);
   overflow: hidden;
   display: flex;
@@ -108,6 +111,10 @@ function select(i: number): void {
   flex: 0 0 auto;
   aspect-ratio: 3 / 4;
   max-height: 66dvh;
+  box-shadow:
+    var(--shadow-lg),
+    0 0 0 1px rgba(255, 255, 255, 0.04),
+    0 8px 30px var(--accent-glow);
 }
 .poster-gallery-stage :deep(.poster-image),
 .poster-gallery-stage :deep(.poster-preview-video) {
