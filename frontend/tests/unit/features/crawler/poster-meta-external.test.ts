@@ -289,6 +289,32 @@ describe('PosterMetaList external metadata (Task 8)', () => {
     expect(btn.attributes('disabled')).toBeDefined()
   })
 
+  it('shows automatic refresh copy while external metadata is auto refreshing', () => {
+    const wrapper = mount(PosterMetaList, {
+      props: {
+        detail: {
+          ...sampleDetail,
+          externalMeta: { status: 'refreshing', provider: 'javdb', refreshSource: 'auto' },
+        },
+      },
+    })
+
+    expect(wrapper.text()).toContain('正在自动补全第三方资料')
+  })
+
+  it('keeps manual refresh copy while external metadata is manually refreshing', () => {
+    const wrapper = mount(PosterMetaList, {
+      props: {
+        detail: {
+          ...sampleDetail,
+          externalMeta: { status: 'refreshing', provider: 'javdb', refreshSource: 'manual' },
+        },
+      },
+    })
+
+    expect(wrapper.text()).toContain('正在刷新第三方资料')
+  })
+
   it('does not surface disabled hint for fresh status when there is no lastRefreshError', () => {
     const wrapper = mount(PosterMetaList, {
       props: {

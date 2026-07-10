@@ -173,7 +173,17 @@ test.describe('admin_crawler 业务流程', () => {
                 { article_id: '2', score: 86, title: 'SSIS-001 中文字幕 4K', reasons: ['subtitle', '1080p'] },
               ],
             },
-            externalMeta: { status: 'missing', provider: 'javdb' },
+            externalMeta: {
+              status: 'fresh',
+              provider: 'javdb',
+              runtime: '120 分钟',
+              director: '导演A',
+              studio: '片商A',
+              label: '发行商A',
+              series: '系列A',
+              actors: ['演员A'],
+              fetchedAt: '2026-07-09T00:00:00Z',
+            },
           },
           error: null,
         }),
@@ -195,8 +205,107 @@ test.describe('admin_crawler 业务流程', () => {
     await expect(modal).toContainText('SSIS-001')
     await expect(modal).toContainText('未入库')
     await expect(modal).toContainText('86')
-    await expect(modal.getByText('第三方资料未补全')).toBeVisible()
+    await expect(modal).toContainText('120 分钟')
+    await expect(modal).toContainText('导演A')
+    await expect(modal).toContainText('发行商A')
+    await expect(modal).toContainText('系列A')
     await expect(modal.locator('[data-test="external-meta-refresh"]')).toBeVisible()
+  })
+
+  test('详情打开后自动补全第三方字段，无需点击补全按钮', async ({ page }) => {
+    await authAndMock(page)
+
+    await page.route('**/crawler/api/posters', async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback()
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          success: true,
+          data: [
+            {
+              id: 'p-auto',
+              tid: '1031190',
+              title: 'SSIS-001 中文字幕 1080p',
+              cover: '',
+              source: 'sht',
+              section: '高清中文字幕',
+              status: 'new',
+              ts: Date.now(),
+              tags: [],
+              number: 'SSIS-001',
+              emby: false,
+            },
+          ],
+        }),
+      })
+    })
+
+    await page.route(/\/crawler\/api\/posters\/p-auto$/, async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback()
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          success: true,
+          data: {
+            id: 'p-auto',
+            tid: '1031190',
+            title: 'SSIS-001 中文字幕 1080p',
+            source: 'sht',
+            section: '高清中文字幕',
+            cover: '/admin/crawler/api/posters/p-auto/cover',
+            link: 'https://example.test/t/1',
+            status: 'new',
+            ts: Date.now(),
+            desc: '本地摘要',
+            tags: ['中文字幕'],
+            previewUrls: [],
+            number: 'SSIS-001',
+            emby: false,
+            externalMeta: { status: 'missing', provider: 'javdb' },
+          },
+        }),
+      })
+    })
+
+    let refreshUrl = ''
+    await page.route('**/crawler/api/posters/p-auto/external-meta/refresh**', async (route) => {
+      refreshUrl = route.request().url()
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          success: true,
+          data: {
+            externalMeta: {
+              status: 'fresh',
+              provider: 'javdb',
+              runtime: '120 分钟',
+              director: '导演A',
+              studio: '片商A',
+              label: '发行商A',
+              series: '系列A',
+              actors: ['演员A'],
+              previewUrls: ['https://picsum.photos/seed/auto-1/300/200'],
+              fetchedAt: '2026-07-09T00:00:00Z',
+            },
+          },
+        }),
+      })
+    })
+
+    await page.goto('/admin/crawler', { waitUntil: 'domcontentloaded' })
+    await expect(page.getByRole('heading', { level: 1, name: '海报墙' })).toBeVisible({ timeout: 10_000 })
+    await page.locator('.poster-card').first().click()
+
+    const modal = page.locator('#posterModal')
+    await expect(modal).toBeVisible({ timeout: 5_000 })
+    await expect(modal).toContainText('120 分钟', { timeout: 5_000 })
+    await expect(modal).toContainText('导演A')
+    await expect(modal).toContainText('发行商A')
+    await expect(modal).toContainText('系列A')
+    expect(refreshUrl).toContain('force=false')
   })
 
   test('跳转到任务面板：URL 进入 TasksPage 渲染 hero-status + tasks-table', async ({ page }) => {

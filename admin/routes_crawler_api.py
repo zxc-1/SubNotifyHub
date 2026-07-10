@@ -797,6 +797,7 @@ async def refresh_poster_external_meta(
     request: Request,
     item_id: int,
     provider: str | None = Query(None),
+    force: bool = Query(True),
     _user: str = Depends(get_admin_user),
 ) -> dict[str, Any]:
     resp = await _uc(request).item_detail(item_id=item_id)
@@ -830,7 +831,7 @@ async def refresh_poster_external_meta(
         ctx,
         config,
         requested_provider=requested_provider,
-        force=True,
+        force=force,
         rate_limiter=_EXTERNAL_METADATA_RATE_LIMITER,
         provider_fetchers=provider_fetchers,
     )

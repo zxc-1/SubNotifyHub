@@ -4,6 +4,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { reactive } from 'vue'
+import { flushPromises } from '@vue/test-utils'
 import type { PosterDetail } from '@/features/crawler/api'
 
 // Mock useApi
@@ -179,6 +180,309 @@ describe('useCrawlerStore', () => {
       expect(store.wall.detail?.previewUrls).toEqual(['https://img.example/1.jpg'])
       expect(store.wall.detail?.rank?.bestArticleId).toBe('2')
       expect(store.wall.posters[0].rank?.candidates?.[0]?.score).toBe(86)
+    })
+
+    it('auto refreshes missing external metadata after opening detail', async () => {
+      mockApi.posters.detail.mockResolvedValue({
+        id: '1',
+        tid: '1',
+        title: 'SSIS-001',
+        cover: '/cover.jpg',
+        source: 'sht',
+        status: 'new',
+        ts: 1000,
+        number: 'SSIS-001',
+        externalMeta: { status: 'missing', provider: 'javdb' },
+      })
+      mockApi.posters.refreshExternalMeta.mockResolvedValue({
+        externalMeta: { status: 'fresh', provider: 'javdb', studio: '自动补全片商' },
+      })
+      const store = useCrawlerStore()
+
+      await store.openPosterDetail('1')
+      await flushPromises()
+
+      expect(mockApi.posters.refreshExternalMeta).toHaveBeenCalledWith('1', { force: false })
+      expect(store.wall.detail?.externalMeta?.status).toBe('fresh')
+      expect(store.wall.detail?.externalMeta?.studio).toBe('自动补全片商')
+    })
+
+    it('auto refreshes stale external metadata while keeping old fields visible', async () => {
+      let resolveRefresh!: (value: unknown) => void
+      mockApi.posters.detail.mockResolvedValue({
+        id: '1',
+        tid: '1',
+        title: 'SSIS-001',
+        cover: '/cover.jpg',
+        source: 'sht',
+        status: 'new',
+        ts: 1000,
+        number: 'SSIS-001',
+        externalMeta: { status: 'stale', provider: 'javdb', studio: '旧片商' },
+      })
+      mockApi.posters.refreshExternalMeta.mockReturnValue(
+        new Promise((resolve) => {
+          resolveRefresh = resolve
+        }),
+      )
+      const store = useCrawlerStore()
+
+      await store.openPosterDetail('1')
+      await flushPromises()
+
+      expect(mockApi.posters.refreshExternalMeta).toHaveBeenCalledWith('1', { force: false })
+      expect(store.wall.detail?.externalMeta?.status).toBe('refreshing')
+      expect(store.wall.detail?.externalMeta?.studio).toBe('旧片商')
+      resolveRefresh({ externalMeta: { status: 'fresh', provider: 'javdb', studio: '新片商' } })
+      await flushPromises()
+      expect(store.wall.detail?.externalMeta?.studio).toBe('新片商')
+    })
+
+    it('auto refreshes when externalMeta is absent', async () => {
+      mockApi.posters.detail.mockResolvedValue({
+        id: '1',
+        tid: '1',
+        title: 'SSIS-001',
+        cover: '/cover.jpg',
+        source: 'sht',
+        status: 'new',
+        ts: 1000,
+        number: 'SSIS-001',
+      })
+      mockApi.posters.refreshExternalMeta.mockResolvedValue({
+        externalMeta: { status: 'fresh', provider: 'javdb', director: '导演A' },
+      })
+      const store = useCrawlerStore()
+
+      await store.openPosterDetail('1')
+      await flushPromises()
+
+      expect(mockApi.posters.refreshExternalMeta).toHaveBeenCalledWith('1', { force: false })
+      expect(store.wall.detail?.externalMeta?.director).toBe('导演A')
+    })
+
+    it('auto refreshes failed external metadata', async () => {
+      mockApi.posters.detail.mockResolvedValue({
+        id: '1',
+        tid: '1',
+        title: 'SSIS-001',
+        cover: '/cover.jpg',
+        source: 'sht',
+        status: 'new',
+        ts: 1000,
+        number: 'SSIS-001',
+        externalMeta: { status: 'failed', provider: 'javdb', errorMessage: 'provider_blocked' },
+      })
+      mockApi.posters.refreshExternalMeta.mockResolvedValue({
+        externalMeta: { status: 'fresh', provider: 'javdb', label: '发行商A' },
+      })
+      const store = useCrawlerStore()
+
+      await store.openPosterDetail('1')
+      await flushPromises()
+
+      expect(mockApi.posters.refreshExternalMeta).toHaveBeenCalledWith('1', { force: false })
+      expect(store.wall.detail?.externalMeta?.label).toBe('发行商A')
+    })
+
+    it('does not auto refresh fresh external metadata after opening detail', async () => {
+      mockApi.posters.detail.mockResolvedValue({
+        id: '1',
+        tid: '1',
+        title: 'SSIS-001',
+        cover: '/cover.jpg',
+        source: 'sht',
+        status: 'new',
+        ts: 1000,
+        number: 'SSIS-001',
+        externalMeta: { status: 'fresh', provider: 'javdb', studio: '已有片商' },
+      })
+      const store = useCrawlerStore()
+
+      await store.openPosterDetail('1')
+      await flushPromises()
+
+      expect(mockApi.posters.refreshExternalMeta).not.toHaveBeenCalled()
+      expect(store.wall.detail?.externalMeta?.studio).toBe('已有片商')
+    })
+
+    it('does not auto refresh when detail number is blank after trim', async () => {
+      mockApi.posters.detail.mockResolvedValue({
+        id: '1',
+        tid: '1',
+        title: '无番号标题',
+        cover: '/cover.jpg',
+        source: 'sht',
+        status: 'new',
+        ts: 1000,
+        number: '   ',
+        externalMeta: { status: 'missing', provider: 'javdb' },
+      })
+      const store = useCrawlerStore()
+
+      await store.openPosterDetail('1')
+      await flushPromises()
+
+      expect(mockApi.posters.refreshExternalMeta).not.toHaveBeenCalled()
+    })
+
+    it('restores previous external metadata when automatic refresh rejects', async () => {
+      mockApi.posters.detail.mockResolvedValue({
+        id: '1',
+        tid: '1',
+        title: 'SSIS-001',
+        cover: '/cover.jpg',
+        source: 'sht',
+        status: 'new',
+        ts: 1000,
+        number: 'SSIS-001',
+        externalMeta: { status: 'stale', provider: 'javdb', studio: '旧片商' },
+      })
+      mockApi.posters.refreshExternalMeta.mockRejectedValue(new Error('network down'))
+      const store = useCrawlerStore()
+
+      await store.openPosterDetail('1')
+      await flushPromises()
+
+      expect(store.wall.detail?.externalMeta?.status).toBe('stale')
+      expect(store.wall.detail?.externalMeta?.studio).toBe('旧片商')
+    })
+
+    it('leaves failed metadata instead of stuck refreshing when automatic refresh rejects without previous metadata', async () => {
+      mockApi.posters.detail.mockResolvedValue({
+        id: '1',
+        tid: '1',
+        title: 'SSIS-001',
+        cover: '/cover.jpg',
+        source: 'sht',
+        status: 'new',
+        ts: 1000,
+        number: 'SSIS-001',
+      })
+      mockApi.posters.refreshExternalMeta.mockRejectedValue(new Error('network down'))
+      const store = useCrawlerStore()
+
+      await store.openPosterDetail('1')
+      await flushPromises()
+
+      expect(store.wall.detail?.externalMeta?.status).toBe('failed')
+      expect(store.wall.detail?.externalMeta?.errorMessage).toBe('network down')
+    })
+
+    it('deduplicates automatic external metadata refresh for the same poster while in flight', async () => {
+      let resolveRefresh!: (value: unknown) => void
+      mockApi.posters.detail.mockResolvedValue({
+        id: '1',
+        tid: '1',
+        title: 'SSIS-001',
+        cover: '/cover.jpg',
+        source: 'sht',
+        status: 'new',
+        ts: 1000,
+        number: 'SSIS-001',
+        externalMeta: { status: 'missing', provider: 'javdb' },
+      })
+      mockApi.posters.refreshExternalMeta.mockReturnValue(
+        new Promise((resolve) => {
+          resolveRefresh = resolve
+        }),
+      )
+      const store = useCrawlerStore()
+
+      await store.openPosterDetail('1')
+      await store.openPosterDetail('1')
+      await flushPromises()
+
+      expect(mockApi.posters.refreshExternalMeta).toHaveBeenCalledTimes(1)
+      resolveRefresh({ externalMeta: { status: 'fresh', provider: 'javdb', studio: '片商' } })
+      await flushPromises()
+    })
+
+    it('does not write fetched metadata into a closed detail after automatic refresh resolves', async () => {
+      let resolveRefresh!: (value: unknown) => void
+      mockApi.posters.detail.mockResolvedValue({
+        id: '1',
+        tid: '1',
+        title: 'SSIS-001',
+        cover: '/cover.jpg',
+        source: 'sht',
+        status: 'new',
+        ts: 1000,
+        number: 'SSIS-001',
+        externalMeta: { status: 'missing', provider: 'javdb' },
+      })
+      mockApi.posters.refreshExternalMeta.mockReturnValue(
+        new Promise((resolve) => {
+          resolveRefresh = resolve
+        }),
+      )
+      const store = useCrawlerStore()
+
+      await store.openPosterDetail('1')
+      await flushPromises()
+      expect(store.wall.detail?.externalMeta?.status).toBe('refreshing')
+
+      store.closePosterDetail()
+      resolveRefresh({ externalMeta: { status: 'fresh', provider: 'javdb', studio: '不应写入隐藏详情' } })
+      await flushPromises()
+
+      expect(store.wall.detailOpen).toBe(false)
+      expect(store.wall.detail?.externalMeta?.status).toBe('missing')
+      expect(store.wall.detail?.externalMeta?.studio).toBeUndefined()
+    })
+
+    it('ignores stale detail responses after switching to another poster', async () => {
+      let resolveFirst!: (value: PosterDetail) => void
+      let resolveSecond!: (value: PosterDetail) => void
+      const first = new Promise<PosterDetail>((resolve) => {
+        resolveFirst = resolve
+      })
+      const second = new Promise<PosterDetail>((resolve) => {
+        resolveSecond = resolve
+      })
+      mockApi.posters.detail.mockImplementation((id: string) => (id === '1' ? first : second))
+      mockApi.posters.refreshExternalMeta.mockResolvedValue({
+        externalMeta: { status: 'fresh', provider: 'javdb', studio: '不应触发旧请求补全' },
+      })
+      const store = useCrawlerStore()
+
+      const firstOpen = store.openPosterDetail('1')
+      await flushPromises()
+      const secondOpen = store.openPosterDetail('2')
+      resolveSecond({
+        id: '2',
+        tid: '2',
+        title: 'SSIS-002',
+        cover: '/cover-2.jpg',
+        source: 'sht',
+        status: 'new',
+        ts: 2000,
+        number: 'SSIS-002',
+        externalMeta: { status: 'fresh', provider: 'javdb', studio: 'B片商' },
+      } as PosterDetail)
+      await secondOpen
+      await flushPromises()
+
+      expect(store.wall.detail?.id).toBe('2')
+      expect(store.wall.detail?.externalMeta?.studio).toBe('B片商')
+
+      resolveFirst({
+        id: '1',
+        tid: '1',
+        title: 'SSIS-001',
+        cover: '/cover-1.jpg',
+        source: 'sht',
+        status: 'new',
+        ts: 1000,
+        number: 'SSIS-001',
+        externalMeta: { status: 'missing', provider: 'javdb' },
+      } as PosterDetail)
+      await firstOpen
+      await flushPromises()
+
+      expect(store.wall.detail?.id).toBe('2')
+      expect(store.wall.detail?.externalMeta?.studio).toBe('B片商')
+      expect(mockApi.posters.refreshExternalMeta).not.toHaveBeenCalled()
     })
   })
 
@@ -427,13 +731,14 @@ describe('useCrawlerStore', () => {
         emby: false,
         externalMeta: { status: 'missing' },
       } as PosterDetail
+      store.wall.detailOpen = true
       mockApi.posters.refreshExternalMeta.mockResolvedValue({
         externalMeta: { status: 'fresh', provider: 'javdb', studio: '片商' },
       })
 
       await store.refreshPosterExternalMeta('1')
 
-      expect(mockApi.posters.refreshExternalMeta).toHaveBeenCalledWith('1')
+      expect(mockApi.posters.refreshExternalMeta).toHaveBeenCalledWith('1', { force: true })
       expect(store.wall.detail?.externalMeta?.status).toBe('fresh')
       expect(store.wall.detail?.externalMeta?.studio).toBe('片商')
     })
@@ -454,6 +759,7 @@ describe('useCrawlerStore', () => {
         emby: false,
         externalMeta: { status: 'missing' },
       } as PosterDetail
+      store.wall.detailOpen = true
       mockApi.posters.refreshExternalMeta.mockResolvedValue({
         externalMeta: {
           status: 'fresh',
@@ -486,6 +792,7 @@ describe('useCrawlerStore', () => {
         emby: false,
         externalMeta: { status: 'missing' },
       } as PosterDetail
+      store.wall.detailOpen = true
       mockApi.posters.refreshExternalMeta.mockResolvedValue({
         externalMeta: { status: 'fresh', provider: 'javdb' },
       })

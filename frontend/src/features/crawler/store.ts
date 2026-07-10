@@ -205,6 +205,8 @@ export const useCrawlerStore = defineStore('crawler', () => {
     Math.max(1, Math.ceil(filteredPosters.value.length / Math.max(1, wall.pageSize))),
   )
 
+  let detailOpenRequestSeq = 0
+
   async function loadPosters(refresh = false): Promise<void> {
     wall.loading = true
     wall.error = null
@@ -232,24 +234,64 @@ export const useCrawlerStore = defineStore('crawler', () => {
   }
 
   async function openPosterDetail(id: number | string): Promise<void> {
+    const requestSeq = ++detailOpenRequestSeq
     const local = wall.posters.find((x) => String(x.id) === String(id))
     wall.detail = (local as PosterDetail) ?? null
     wall.detailOpen = true
     wall.detailLoading = true
     try {
       const d = await api.posters.detail(id)
+      if (requestSeq !== detailOpenRequestSeq || !wall.detailOpen) return
       wall.detail = d
       const idx = wall.posters.findIndex((x) => String(x.id) === String(id))
       if (idx >= 0) wall.posters[idx] = { ...wall.posters[idx], ...d }
+      void autoRefreshExternalMetaIfNeeded(id, d)
     } catch (err) {
-      if (!isAbort(err)) console.warn('openPosterDetail failed:', err)
+      if (requestSeq === detailOpenRequestSeq && !isAbort(err)) console.warn('openPosterDetail failed:', err)
     } finally {
-      wall.detailLoading = false
+      if (requestSeq === detailOpenRequestSeq) wall.detailLoading = false
     }
   }
 
   function closePosterDetail(): void {
+    detailOpenRequestSeq += 1
     wall.detailOpen = false
+    wall.detailLoading = false
+  }
+
+  const autoExternalMetaRefreshInFlight = new Set<string>()
+
+  function shouldAutoRefreshExternalMeta(detail: PosterDetail | null): boolean {
+    const number = String(detail?.number ?? '').trim()
+    if (!number) return false
+    if (!detail?.externalMeta) return true
+    const status = String(detail.externalMeta.status ?? '').trim().toLowerCase()
+    return status === 'missing' || status === 'failed' || status === 'stale'
+  }
+
+  function failedExternalMetaFromError(err: unknown, previous: ExternalMeta | undefined): ExternalMeta {
+    return {
+      ...previous,
+      status: 'failed',
+      errorMessage: describeError(err),
+    }
+  }
+
+  function isSameDetail(id: number | string): boolean {
+    return !!wall.detail && String(wall.detail.id) === String(id)
+  }
+
+  function isCurrentOpenDetail(id: number | string): boolean {
+    return wall.detailOpen && isSameDetail(id)
+  }
+
+  function restoreIgnoredRefreshState(id: number | string, previous: ExternalMeta | undefined): void {
+    if (!isSameDetail(id)) return
+    if (String(wall.detail?.externalMeta?.status ?? '') !== 'refreshing') return
+    wall.detail = {
+      ...wall.detail!,
+      externalMeta: previous ?? { status: 'missing' },
+    }
   }
 
   async function deliverPoster(
@@ -269,20 +311,29 @@ export const useCrawlerStore = defineStore('crawler', () => {
   // provider 失败属“刷新结果”（envelope success:true），旧资料仍保留，此处不抛错。
   async function refreshPosterExternalMeta(
     id: number | string,
+    options: { force?: boolean; automatic?: boolean } = {},
   ): Promise<{ ok: boolean; detail?: string }> {
-    if (wall.detail && String(wall.detail.id) === String(id)) {
+    const sameOpenDetail = isCurrentOpenDetail(id)
+    const previousExternalMeta = sameOpenDetail ? wall.detail?.externalMeta : undefined
+    if (sameOpenDetail) {
       wall.detail = {
-        ...wall.detail,
+        ...wall.detail!,
         // refreshing 态：保留已有字段。ExternalMetaStatus 含 string 且其余字段可选，故无需强断；
         // 首次补全时 externalMeta 原为 undefined，展开得合法 { status } 对象。
-        externalMeta: { ...wall.detail.externalMeta, status: 'refreshing' as const },
+        externalMeta: {
+          ...previousExternalMeta,
+          status: 'refreshing' as const,
+          refreshSource: options.automatic ? 'auto' : 'manual',
+        },
       }
     }
     try {
-      const res = await api.posters.refreshExternalMeta(id)
+      const res = await api.posters.refreshExternalMeta(id, { force: options.force ?? true })
       const meta = res?.externalMeta ?? null
-      if (meta && wall.detail && String(wall.detail.id) === String(id)) {
-        wall.detail = { ...wall.detail, externalMeta: meta, cover: bustedCover(wall.detail.cover, meta) }
+      if (meta && isCurrentOpenDetail(id)) {
+        wall.detail = { ...wall.detail!, externalMeta: meta, cover: bustedCover(wall.detail!.cover, meta) }
+      } else {
+        restoreIgnoredRefreshState(id, previousExternalMeta)
       }
       const idx = wall.posters.findIndex((x) => String(x.id) === String(id))
       if (idx >= 0 && meta?.status) {
@@ -290,7 +341,27 @@ export const useCrawlerStore = defineStore('crawler', () => {
       }
       return { ok: true }
     } catch (err) {
+      if (isCurrentOpenDetail(id)) {
+        wall.detail = {
+          ...wall.detail!,
+          externalMeta: previousExternalMeta ?? failedExternalMetaFromError(err, wall.detail!.externalMeta),
+        }
+      } else {
+        restoreIgnoredRefreshState(id, previousExternalMeta)
+      }
       return { ok: false, detail: describeError(err) }
+    }
+  }
+
+  async function autoRefreshExternalMetaIfNeeded(id: number | string, detail: PosterDetail): Promise<void> {
+    const key = String(id)
+    if (!shouldAutoRefreshExternalMeta(detail)) return
+    if (autoExternalMetaRefreshInFlight.has(key)) return
+    autoExternalMetaRefreshInFlight.add(key)
+    try {
+      await refreshPosterExternalMeta(id, { force: false, automatic: true })
+    } finally {
+      autoExternalMetaRefreshInFlight.delete(key)
     }
   }
 

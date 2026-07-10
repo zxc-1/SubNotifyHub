@@ -126,7 +126,7 @@ describe('WallPage poster detail integration', () => {
 
     await wrapper.get('[data-test="emit-external-refresh"]').trigger('click')
 
-    expect(mockApi.posters.refreshExternalMeta).toHaveBeenCalledWith('1')
+    expect(mockApi.posters.refreshExternalMeta).toHaveBeenCalledWith('1', { force: true })
   })
 
   it('loads settings on mount without waiting for the settings modal to open', async () => {

@@ -640,6 +640,10 @@ def _is_preserved_success(meta: dict[str, Any]) -> bool:
     return meta.get("status") in {"fresh", "stale"} and bool(str(meta.get("lastRefreshError") or ""))
 
 
+def _is_clean_chain_cache_hit(meta: Mapping[str, Any]) -> bool:
+    return meta.get("status") == "fresh" and not str(meta.get("lastRefreshError") or "").strip()
+
+
 def _is_lookup_miss_failure(meta: Mapping[str, Any]) -> bool:
     if meta.get("status") != "failed":
         return False
@@ -650,6 +654,22 @@ def _is_lookup_miss_failure(meta: Mapping[str, Any]) -> bool:
 def _missing_for_unresolved_chain(providers: tuple[str, ...]) -> dict[str, Any]:
     provider = providers[0] if providers else DEFAULT_PROVIDER
     return _empty_meta(status="missing", provider=provider)
+
+
+async def _disabled_fallback_response(
+    pool: Any,
+    *,
+    number: str,
+    providers: tuple[str, ...],
+    now: datetime,
+    requested_provider: str | None,
+    config: ExternalMetadataConfig,
+) -> dict[str, Any]:
+    chain_cached = await get_external_meta_for_chain(pool, number, providers, now=now)
+    if chain_cached.get("status") in {"fresh", "stale"}:
+        return _with_refresh_error(chain_cached, "external_meta_disabled")
+    provider = normalize_provider_name(providers[0] if providers else requested_provider or config.default_provider)
+    return _empty_meta(status="failed", provider=provider, error_message="external_meta_disabled")
 
 
 async def _refresh_provider_for_fallback(
@@ -749,6 +769,21 @@ async def refresh_with_fallback(
 
     aliases = _number_aliases(normalized)
     providers = _fallback_providers(ctx, config, requested_provider)
+    if not config.enabled:
+        return await _disabled_fallback_response(
+            pool,
+            number=normalized,
+            providers=providers,
+            now=now0,
+            requested_provider=requested_provider,
+            config=config,
+        )
+
+    if not force and requested_provider is None:
+        chain_cached = await get_external_meta_for_chain(pool, normalized, providers, now=now0)
+        if _is_clean_chain_cache_hit(chain_cached):
+            return chain_cached
+
     fallback_success: dict[str, Any] | None = None
     failures: list[dict[str, Any]] = []
     for provider in providers:

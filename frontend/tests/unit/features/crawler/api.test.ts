@@ -30,6 +30,36 @@ describe('useCrawlerApi', () => {
     const [path] = get.mock.calls[0]
     expect(path).toBe('/admin/crawler/api/stats/section-stock?source=sehuatang')
   })
+
+  it('posters.refreshExternalMeta sends force=false for automatic refresh', async () => {
+    const post = vi.fn().mockResolvedValue({
+      success: true,
+      data: { externalMeta: { status: 'fresh', provider: 'javdb' } },
+    })
+    const crawlerApi = withApiClient({ post }, () => useCrawlerApi())
+
+    await crawlerApi.posters.refreshExternalMeta('123', { force: false })
+
+    expect(post).toHaveBeenCalledWith(
+      '/admin/crawler/api/posters/123/external-meta/refresh?force=false',
+      undefined,
+    )
+  })
+
+  it('posters.refreshExternalMeta sends provider query for manual provider selection', async () => {
+    const post = vi.fn().mockResolvedValue({
+      success: true,
+      data: { externalMeta: { status: 'fresh', provider: 'javbus' } },
+    })
+    const crawlerApi = withApiClient({ post }, () => useCrawlerApi())
+
+    await crawlerApi.posters.refreshExternalMeta('123', { force: true, provider: ' javbus ' })
+
+    expect(post).toHaveBeenCalledWith(
+      '/admin/crawler/api/posters/123/external-meta/refresh?force=true&provider=javbus',
+      undefined,
+    )
+  })
 })
 
 describe('useCrawlerApi.imports', () => {
