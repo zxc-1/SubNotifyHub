@@ -275,4 +275,22 @@ describe('PosterDetailModal', () => {
     const wrapper = mountModal({ ...sampleDetail, number: '' })
     expect(wrapper.find('[data-test="poster-copy-number"]').exists()).toBe(false)
   })
+
+  // ---- 番号显示收敛：存量数据仍是逗号双写（HMN-831,HMN-00831），详情页需归一展示 ----
+
+  it('番号眉标对逗号双写做前导零归一，只显示一个干净主番号', () => {
+    const wrapper = mountModal({ ...sampleDetail, number: 'HMN-831,HMN-00831' })
+    const num = wrapper.get('[data-test="poster-detail-number"]').text()
+    expect(num).toContain('HMN-831')
+    expect(num).not.toContain('HMN-00831')
+    expect(num).not.toContain(',')
+  })
+
+  it('复制番号复制的是归一后的主番号（供外部站搜索），不带逗号别名', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.assign(navigator, { clipboard: { writeText } })
+    const wrapper = mountModal({ ...sampleDetail, number: 'HMN-831,HMN-00831' })
+    await wrapper.get('[data-test="poster-copy-number"]').trigger('click')
+    expect(writeText).toHaveBeenCalledWith('HMN-831')
+  })
 })

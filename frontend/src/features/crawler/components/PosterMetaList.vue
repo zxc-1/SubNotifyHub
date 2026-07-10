@@ -5,7 +5,7 @@
 
 import { computed } from 'vue'
 import type { ExternalMeta, PosterDetail } from '../api'
-import { formatTime, providerDisplayLabel, rankReasonsText } from '../utils'
+import { formatTime, primaryNumber, providerDisplayLabel, rankReasonsText } from '../utils'
 import PosterSearchLinks from './PosterSearchLinks.vue'
 import { safeExternalUrl, type SearchProvider } from '../searchProviders'
 import { sourceLabel } from '../sourceMap'
@@ -20,7 +20,9 @@ const emit = defineEmits<{
   refresh: [id: PosterDetail['id']]
 }>()
 
-const numberText = computed(() => String(props.detail?.number || '').trim())
+// 外部站搜索用的番号：收敛为干净主番号（HMN-831,HMN-00831 → HMN-831），
+// 逗号双写/过量前导零直接粘到 JavBus 等搜索框搜不出结果，故与详情眉标一致归一。
+const numberText = computed(() => primaryNumber(props.detail?.number))
 const embyIn = computed(() => Boolean(props.detail?.emby))
 const ext = computed<ExternalMeta | null>(() => props.detail?.externalMeta ?? null)
 type MetaRow = { k: string; v: string; href?: string }
