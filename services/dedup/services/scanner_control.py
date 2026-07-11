@@ -12,7 +12,43 @@ def _scanner_finalize_module():
     return import_module("services.dedup.services.scanner_finalize")
 
 
+def _find_active_task_id(scanner: Any) -> Optional[str]:
+    """返回一个仍在运行（未 done）的扫描任务 id；无则 None。
+
+    双击“扫描”会近乎同时发两个 POST，各自新建任务并发扫同一库；这里用内存态
+    _running_tasks 作为活跃信号（扫描结束时 _cleanup_runtime_state 会将其 pop），
+    命中则复用而非新建。"""
+    running_tasks = getattr(scanner, "_running_tasks", None)
+    if not running_tasks:
+        return None
+    for existing_id, async_task in running_tasks.items():
+        done = getattr(async_task, "done", None)
+        if callable(done) and not done():
+            return existing_id
+    return None
+
+
 async def start_scan(
+    scanner: Any,
+    options: Any,
+    progress_callback: Optional[Callable[[Any], None]] = None,
+) -> str:
+    # 检查活跃任务 → 创建 必须在锁内原子完成，否则双击的两个请求会各查到“无活跃任务”
+    # 再各自创建（TOCTOU 竞态）。锁用 getattr 兜底：契约测试构造的替身 scanner 无此属性时
+    # 退化为单次调用无需串行化，不改变行为。
+    lock = getattr(scanner, "_start_lock", None) or asyncio.Lock()
+    async with lock:
+        active_id = _find_active_task_id(scanner)
+        if active_id is not None:
+            core.logger.fetch(
+                "ℹ️ 已有扫描任务在运行：本次启动请求复用现有任务，未新建。建议等待当前扫描完成。",
+                任务ID=active_id,
+            )
+            return active_id
+        return await _start_scan_locked(scanner, options, progress_callback)
+
+
+async def _start_scan_locked(
     scanner: Any,
     options: Any,
     progress_callback: Optional[Callable[[Any], None]] = None,

@@ -339,6 +339,29 @@ function next(): void {
   gap: 4px;
   flex-wrap: wrap;
 }
+/* 徽章压在明亮海报上：全局 .chip 的半透明白底 + 灰字会糊成一片。
+   叠一层深色底衬 + 提亮文字/描边，与右上角「N 文件」角标一致可读。 */
+.dedup-group-tag-strip .chip {
+  height: 22px;
+  padding: 0 8px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.62);
+  border-color: rgba(255, 255, 255, 0.22);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+.dedup-group-tag-strip .chip.success {
+  color: #fff;
+  background: color-mix(in srgb, var(--state-success) 72%, rgba(0, 0, 0, 0.62));
+  border-color: color-mix(in srgb, var(--state-success) 55%, transparent);
+}
+.dedup-group-tag-strip .chip.info {
+  color: #fff;
+  background: color-mix(in srgb, var(--state-info) 72%, rgba(0, 0, 0, 0.62));
+  border-color: color-mix(in srgb, var(--state-info) 55%, transparent);
+}
 .dedup-group-info {
   padding: 10px 12px 12px;
   display: flex;

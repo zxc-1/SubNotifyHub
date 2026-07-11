@@ -11,6 +11,30 @@ def _scanner_sources_helpers_module():
     return import_module("services.dedup.services.scanner_sources")
 
 
+def _emby_path_key(media_file: Any) -> str:
+    """规整化 Emby 文件路径去重键：统一分隔符/大小写。单源内同一物理路径不该出现多次。"""
+    path = str(getattr(media_file, "path", "") or "").strip()
+    return path.replace("\\", "/").rstrip("/").lower()
+
+
+def _dedupe_emby_files_by_path(files: List[Any]) -> List[Any]:
+    """折叠单次 Emby 扫描内的同路径重复（重复 item / 重复 MediaSource / 跨分页重复）。
+    保留首次出现的一条以维持稳定顺序；不折叠会让重复组出现两条完全相同的行、可释空间翻倍。"""
+    seen: set[str] = set()
+    deduped: List[Any] = []
+    for media_file in files:
+        key = _emby_path_key(media_file)
+        if not key:
+            # 无路径的条目无法安全判重，原样保留。
+            deduped.append(media_file)
+            continue
+        if key in seen:
+            continue
+        seen.add(key)
+        deduped.append(media_file)
+    return deduped
+
+
 async def scan_emby_source(
     scanner: Any,
     task_id: str,
@@ -35,7 +59,8 @@ async def scan_emby_source(
 
         core.logger.run("▶️ 开始扫描 Emby：将从 Emby 获取媒体库条目用于去重。失败将自动记录原因。", 任务ID=task_id)
         start = 0
-        limit = 200
+        # 每页 1000（对齐 115 网盘分页大小）：整库翻页请求次数降到 1/5，串行 RTT 是主要瓶颈。
+        limit = 1000
         scanned = 0
 
         while True:
@@ -88,6 +113,10 @@ async def scan_emby_source(
             if len(items) < limit:
                 break
 
+        # 单次 Emby 扫描内同一物理路径可能出现多次（同一文件被索引成多个 item、
+        # 单 item 多个重复 MediaSource、或分页边界重叠）；折叠后再返回，
+        # 否则重复组会出现两条完全相同的行、可释空间翻倍。
+        files = _dedupe_emby_files_by_path(files)
         core.logger.ok("✅ Emby 扫描完成：已收集媒体文件列表。无需操作。", 任务ID=task_id, 文件数=len(files))
     except Exception as e:
         core.logger.fail(
