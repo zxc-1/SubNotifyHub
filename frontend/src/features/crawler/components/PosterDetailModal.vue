@@ -8,7 +8,7 @@ import Modal from '@/components/Modal.vue'
 import PosterGallery from './PosterGallery.vue'
 import PosterMetaList from './PosterMetaList.vue'
 import type { PosterDetail } from '../api'
-import { canDeliver, deliverLabel, providerDisplayLabel } from '../utils'
+import { canDeliver, deliverLabel, primaryNumber, providerDisplayLabel } from '../utils'
 import { safeExternalUrl, type SearchProvider } from '../searchProviders'
 import { useToast } from '@/composables/useToast'
 
@@ -36,8 +36,9 @@ const emit = defineEmits<{
 const toast = useToast()
 
 // 番号 click-to-copy：走 navigator.clipboard（同 FieldSecret 模式），非安全上下文明确提示失败，不静默吞。
+// 复制归一后的主番号（与眉标显示一致）：逗号双写串粘到外部站搜不出，用户要的是单个干净番号。
 async function onCopyNumber(): Promise<void> {
-  const num = String(props.detail?.number ?? '').trim()
+  const num = primaryNumber(props.detail?.number)
   if (!num) return
   try {
     if (!navigator.clipboard?.writeText) throw new Error('clipboard unavailable')
@@ -66,6 +67,10 @@ const previewUrls = computed(() => {
 const coverSrc = computed(() => String(props.detail?.cover ?? ''))
 // 番号眉标旁的 provider 展示名（javdb → JavDB）：有第三方来源才显示。
 const providerLabel = computed(() => providerDisplayLabel(props.detail?.externalMeta?.provider))
+// 番号眉标收敛显示：number 可能是逗号双写（HMN-831,HMN-00831）或过量前导零，
+// 取首个并做前导零归一（镜像后端 numbering），只展示一个干净主番号。
+// 复制也走同一归一主番号，保证显示与复制一致。
+const displayNumber = computed(() => primaryNumber(props.detail?.number))
 // 样片 URL：预览开关开启且通过 safe 复核才交给画廊作首格；否则空串，画廊不显示视频格。
 const sampleVideoSrc = computed(() =>
   DEFAULT_PREVIEW_VIDEO_SETTINGS.sampleVideoEnabled
@@ -130,7 +135,7 @@ function onClose(): void {
         <div class="poster-detail-head">
           <div class="poster-detail-kicker">
             <span class="poster-detail-number" data-test="poster-detail-number">
-              {{ detail?.number || '番号未知' }}
+              {{ displayNumber || '番号未知' }}
             </span>
             <span v-if="providerLabel" class="poster-detail-provider">{{ providerLabel }}</span>
             <button

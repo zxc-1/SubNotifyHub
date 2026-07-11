@@ -20,15 +20,13 @@ const app = createApp(App)
 
 app.use(createPinia())
 
-// router 安装会触发初始导航守卫；在此之前先把后端/测试注入的
-// window.__APP_CONFIG__.user 同步进 Pinia，避免首屏被误踢到 /login。
+// 在初始导航前把后端/测试注入的 window.__APP_CONFIG__.user 同步进 Pinia，
+// 避免首屏被误踢到 /login。
 const initialAuth = useAuthStore()
 if (window.__APP_CONFIG__?.user) {
   initialAuth.setUser(window.__APP_CONFIG__.user)
   initialAuth.setMustChangePassword(window.__APP_CONFIG__.must_change_password === true)
 }
-
-app.use(router)
 
 // 注入 ApiClient（模块级 singleton，让 router 守卫等非组件代码也能拿到）
 // base 留空：feature 层使用完整绝对路径（如 /admin/api/dashboard/...、/admin/crawler/api/...）
@@ -61,7 +59,8 @@ router.beforeEach(() => {
 // 启动探活：登录态唯一来源是后端注入的 window.__APP_CONFIG__.user（见 _spa_html.py）。
 // dev 下 vite 吐静态 index.html 无此注入，且整页刷新会清空内存态 → 若不恢复，守卫直接踢回 /login。
 // 后端 httpOnly session cookie 仍在，故未注入 user 时探一次 /admin/session 恢复登录态；
-// 已注入（生产）则跳过，避免多余请求。mount 前 await，让首个路由守卫看到恢复后的状态。
+// 已注入（生产）则跳过，避免多余请求。session 恢复后再安装 router，让首个守卫看到最终状态；
+// mount 前等待初始导航结束，避免未解析路由短暂挂载受保护布局并触发 401 跳转竞争。
 async function bootstrap(): Promise<void> {
   const auth = useAuthStore()
   const here = window.location.pathname
@@ -76,6 +75,8 @@ async function bootstrap(): Promise<void> {
       /* 未登录 / 网络异常：保持登出态，守卫会跳 /login */
     }
   }
+  app.use(router)
+  await router.isReady()
   app.mount('#app')
 }
 
