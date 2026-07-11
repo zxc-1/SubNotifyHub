@@ -5,16 +5,37 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { reactive } from 'vue'
 import { AbortError, ApiError, NetworkError } from '@/api/errors'
 
 const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn() }
 vi.mock('@/composables/useToast', () => ({ useToast: () => toast }))
 
-// 受控 mock crawler api：imports.preview/apply/jobStatus + posters.clearCache。
+// 状态机/轮询已上移到 crawler store，modal 是其瘦身视图。测试改为经 store 驱动同一 api mock：
+// 断言口径（data-test/emit/轮询行为）完全不变，仅需补 Pinia + store 依赖（appStore/useWebSocket）。
+const mockMarkSynced = vi.fn()
+const mockOnRefresh = vi.fn(() => vi.fn())
+vi.mock('@/stores/app', () => ({
+  useAppStore: () => ({ markSynced: mockMarkSynced, onRefresh: mockOnRefresh }),
+}))
+const wsState = reactive({ connected: true, degraded: false })
+vi.mock('@/composables/useWebSocket', () => ({
+  useWebSocket: () => ({
+    state: wsState,
+    subscribe: vi.fn(() => vi.fn()),
+    unsubscribe: vi.fn(),
+    onDegradedChange: vi.fn(() => vi.fn()),
+  }),
+}))
+
+// 受控 mock crawler api：imports.preview/apply/jobStatus/active + posters.clearCache。
+// active 供 store rehydrate（本套用例不触发，给默认 inactive 兜底）。
 const imports = {
   preview: vi.fn(),
   apply: vi.fn(),
   jobStatus: vi.fn(),
+  active: vi.fn().mockResolvedValue({ active: false, job: null }),
 }
 const posters = { clearCache: vi.fn() }
 vi.mock('@/features/crawler/api', () => ({
@@ -27,6 +48,7 @@ const CrawlerImportModal = (
 ).default
 
 function mountModal() {
+  setActivePinia(createPinia())
   return mount(CrawlerImportModal, {
     props: { open: true },
     global: { stubs: { teleport: true } },

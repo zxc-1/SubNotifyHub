@@ -250,6 +250,18 @@ class CrawlerAdminUsecase:
             return _resp_err(exc.code, exc.message, details=exc.details or None)
         return _resp_ok(data=_encode_import_contract(job))
 
+    async def import_active_job(self) -> dict[str, Any]:
+        """当前进行中的导入 job（queued/running），无则返回 {"active": False}。
+
+        供前端切页返回/刷新后 rehydrate：无需持有 job_id 也能重新接上进度。"""
+        from services.crawler import import_service
+
+        runtime = getattr(getattr(self.request, "app", None).state, "crawler_import", None) if getattr(self.request, "app", None) else None
+        job = await import_service.get_active_import_job(runtime)
+        if job is None:
+            return _resp_ok(data={"active": False, "job": None})
+        return _resp_ok(data={"active": True, "job": _encode_import_contract(job)})
+
     async def run_plan_once(self, *, plan_id: str) -> dict[str, Any]:
         from services.crawler import run_handlers
 

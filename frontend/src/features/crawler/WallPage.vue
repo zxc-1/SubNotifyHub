@@ -201,6 +201,8 @@ onMounted(() => {
   // 海报与设置并行加载：搜索 provider 不依赖用户先打开设置弹窗。
   void store.loadPosters()
   void store.loadSettings()
+  // 切页返回/刷新后 rehydrate 正在进行的导入：丢了 job_id 也能重新接上进度（ImportDock 全局常驻）。
+  void store.refreshActiveImport()
   document.addEventListener('click', onDocClick)
 })
 onBeforeUnmount(() => {
