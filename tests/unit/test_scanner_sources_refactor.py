@@ -391,10 +391,10 @@ async def test_scan_emby_source_uses_live_scanner_sources_helpers(monkeypatch: p
         result = await adapter_module.scan_emby_source(scanner, "task-emby", options)
 
     assert result == [sentinel_media_file]
-    assert seen["build_args"] == ("api-key", 0, 200, None)
+    assert seen["build_args"] == ("api-key", 0, 1000, None)
     assert seen["media_file_args"] == ("emby-item-1", "/library/demo.mkv", 321)
     assert seen["url"] == "http://emby.local/Items"
-    assert seen["params"] == {"api_key": "api-key", "StartIndex": 0, "Limit": 200}
+    assert seen["params"] == {"api_key": "api-key", "StartIndex": 0, "Limit": 1000}
     assert seen["timeout"] == 60.0
 
 
