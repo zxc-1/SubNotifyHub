@@ -2,7 +2,7 @@
 // features/dedup/MonitorPage.vue —— 入库监控（dedup tab 2）
 // 旧版蓝本：static/admin_dedup/src/pages/monitor.js + templates/pages/admin_dedup.html #page-monitor
 
-import { onMounted } from 'vue'
+import { onBeforeUnmount, onMounted } from 'vue'
 import { storeToRefs } from 'pinia'
 import ErrorCard from '@/components/ErrorCard.vue'
 import LoadingCard from '@/components/LoadingCard.vue'
@@ -27,6 +27,11 @@ async function reload(): Promise<void> {
 
 onMounted(() => {
   void reload()
+  // 本页也挂了 ProgressDock，需与 DuplicatesPage 一致恢复活跃扫描的实时更新。
+  void store.refreshActiveScan()
+})
+onBeforeUnmount(() => {
+  store.stopScanPolling()
 })
 </script>
 

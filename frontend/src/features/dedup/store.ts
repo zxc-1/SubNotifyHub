@@ -161,8 +161,14 @@ export const useDedupStore = defineStore('dedup', () => {
   async function refreshActiveScan(): Promise<void> {
     try {
       const r = await api.scan.active()
-      if (r.active && r.status) applyScanStatus(r.status)
-      else if (!r.active) {
+      if (r.active && r.status) {
+        applyScanStatus(r.status)
+        // 切页返回/刷新后 store 常驻但 WS 订阅与轮询已在卸载时清除；
+        // 若恢复出的扫描仍是非终态，需重建实时更新，否则进度会永远停在此刻数字。
+        if (scan.task_id && !isTerminalScan(r.status) && _scanPoll == null && _wsOff == null) {
+          startScanPolling()
+        }
+      } else if (!r.active) {
         scan.status = scan.status === 'running' ? 'idle' : scan.status
         scan.task_id = null
       }
