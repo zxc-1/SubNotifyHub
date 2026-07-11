@@ -200,6 +200,34 @@ describe('CrawlerImportModal 状态机', () => {
     expect(wrapper.get('[data-test="import-state"]').text()).toContain('previewError')
   })
 
+  it('导入 done 后关闭再打开回到干净 idle（文件选择区块可见）', async () => {
+    // 回归：store 常驻，done 是非忙终态；关闭 modal 必须重置回 idle，否则重开时
+    // 状态卡在 done，文件选择区块因 v-if 不含 done 而不渲染，表现为「点选择文件没反应」。
+    vi.useFakeTimers()
+    const wrapper = mountModal()
+    await selectFileWithPreview(wrapper, previewFixture())
+
+    imports.apply.mockResolvedValueOnce(jobFixture({ status: 'queued' }))
+    imports.jobStatus.mockResolvedValueOnce(
+      jobFixture({ status: 'succeeded', phase: 'done', result: { applied: true, insert_rows: 10 } }),
+    )
+    await wrapper.get('[data-test="import-confirm"]').trigger('click')
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(2000)
+    await flushPromises()
+    expect(wrapper.get('[data-test="import-state"]').text()).toContain('done')
+
+    // 关闭 → 重开
+    await wrapper.setProps({ open: false })
+    await flushPromises()
+    await wrapper.setProps({ open: true })
+    await flushPromises()
+
+    // 必须回到 idle，且文件选择 input 存在可选
+    expect(wrapper.get('[data-test="import-state"]').text()).toContain('idle')
+    expect(wrapper.find('[data-test="import-file"]').exists()).toBe(true)
+  })
+
   it('previewing 时关闭会 abort 上传且不进入 previewError', async () => {
     let rejectPreview!: (e: unknown) => void
     imports.preview.mockReturnValueOnce(new Promise((_r, rej) => (rejectPreview = rej)))
@@ -308,7 +336,10 @@ describe('CrawlerImportModal 状态机', () => {
     expect(wrapper.get('[data-test="import-state"]').text()).toContain('polling')
   })
 
-  it('连续第 5 次传输失败进入可恢复 applyError', async () => {
+  it('apply 期间传输失败永不误判 applyError（后端 job 仍在跑，只保持 polling+重试）', async () => {
+    // 根因：大文件 committing 期间后端大 SQL 长时间占 GIL，饿死事件循环，前端轮询连续超时。
+    // 旧逻辑第 5 次失败就判 applyError，但后端 job 其实健康——UI 谎报失败。改为：传输抖动
+    // 一律保持 polling，只有权威终态（status=failed / job not found / 401 / 业务 4xx）才判死。
     vi.useFakeTimers()
     const wrapper = mountModal()
     await selectFileWithPreview(wrapper, previewFixture())
@@ -319,12 +350,41 @@ describe('CrawlerImportModal 状态机', () => {
     await wrapper.get('[data-test="import-confirm"]').trigger('click')
     await flushPromises()
 
-    for (let i = 0; i < 5; i++) {
+    // 连续 10 次传输失败（远超旧阈值 5），仍必须保持 polling，绝不误判 applyError。
+    for (let i = 0; i < 10; i++) {
+      await vi.advanceTimersByTimeAsync(2000)
+      await flushPromises()
+    }
+
+    expect(wrapper.get('[data-test="import-state"]').text()).toContain('polling')
+    expect(wrapper.get('[data-test="import-state"]').text()).not.toContain('applyError')
+    // 展示可见「正在重试」提示，让用户知道在等后端。
+    expect(wrapper.text()).toContain('正在重试')
+  })
+
+  it('apply 期间传输抖动后拿到 status=failed 才判 applyError', async () => {
+    // 传输失败不判死，但后端权威 failed 必须如实反映。
+    vi.useFakeTimers()
+    const wrapper = mountModal()
+    await selectFileWithPreview(wrapper, previewFixture())
+
+    imports.apply.mockResolvedValueOnce(jobFixture({ status: 'queued' }))
+    imports.jobStatus
+      .mockRejectedValueOnce(new NetworkError('网络异常'))
+      .mockRejectedValueOnce(new NetworkError('网络异常'))
+      .mockResolvedValueOnce(
+        jobFixture({ status: 'failed', phase: 'failed', error: { code: 'IMPORT_BACKUP_FAILED', message: '备份失败' } }),
+      )
+
+    await wrapper.get('[data-test="import-confirm"]').trigger('click')
+    await flushPromises()
+    for (let i = 0; i < 3; i++) {
       await vi.advanceTimersByTimeAsync(2000)
       await flushPromises()
     }
 
     expect(wrapper.get('[data-test="import-state"]').text()).toContain('applyError')
+    expect(wrapper.text()).toContain('备份失败')
   })
 
   it('轮询命中 IMPORT_JOB_NOT_FOUND 立即进入 applyError 并停轮询', async () => {

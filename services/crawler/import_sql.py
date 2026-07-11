@@ -167,15 +167,7 @@ PREPARE_IMPORT_WORK_TABLES_SQL = """
         FROM import_work;
 """
 
-# apply 写入按 row_number 分批执行（真百分比根治点）：committing 阶段原为单条批量 SQL，
-# SQLite 执行期间无法回调逐行进度，进度条卡在 100% 却继续跑。改为在同一写事务内按 row_number
-# 窗口分批 INSERT/UPDATE，批间 mark_running 推进 progress。原子性不变（仍是一次 commit，
-# 失败整体回滚）；批窗口取自 import_work 排序后 row_number 的连续切片，互不相交且全覆盖，
-# 各批效果之并集 == 原单条 SQL 效果（match_count 在 PREPARE 阶段针对原 public.article 一次算定，
-# 不受批间新插入影响；identity 去重保证跨批不会命中同一 detail_url/(source,tid)）。
-# lo/hi 是受控整数（来自本进程排序的 row_number），f-string 插值无注入风险。
-
-_APPLY_IMPORT_INSERT_TEMPLATE = """
+APPLY_IMPORT_INSERT_SQL = """
         INSERT INTO public.article (
           tid, source, title, publish_date, magnet, magnet_hash, preview_images,
           detail_url, size, section, category, sub_type, number, first_seen_at,
@@ -200,12 +192,10 @@ _APPLY_IMPORT_INSERT_TEMPLATE = """
           COALESCE(create_time, CURRENT_TIMESTAMP),
           COALESCE(update_time, create_time, CURRENT_TIMESTAMP)
         FROM import_work
-        WHERE match_count = 0 AND row_number BETWEEN {lo} AND {hi};
+        WHERE match_count = 0;
 """
 
-_APPLY_IMPORT_REST_TEMPLATE = """
-        DROP TABLE IF EXISTS temp.import_inserted_map;
-        DROP TABLE IF EXISTS temp.import_targets;
+APPLY_IMPORT_REST_SQL = """
 
         CREATE TEMP TABLE import_inserted_map AS
         SELECT w.row_number, MIN(a.id) AS article_id
@@ -220,13 +210,12 @@ _APPLY_IMPORT_REST_TEMPLATE = """
            )
            OR (a.source = w.source AND a.tid = w.tid)
          )
-        WHERE w.row_number BETWEEN {lo} AND {hi}
         GROUP BY w.row_number;
 
         CREATE TEMP TABLE import_targets AS
         SELECT row_number, target_article_id AS article_id
         FROM import_work
-        WHERE match_count = 1 AND row_number BETWEEN {lo} AND {hi}
+        WHERE match_count = 1
         UNION ALL
         SELECT row_number, article_id
         FROM import_inserted_map;
@@ -319,24 +308,14 @@ _APPLY_IMPORT_REST_TEMPLATE = """
         WHERE id IN (
           SELECT target_article_id
           FROM import_work
-          WHERE match_count = 1 AND article_changed AND row_number BETWEEN {lo} AND {hi}
+          WHERE match_count = 1 AND article_changed
         );
 
         INSERT INTO public.article_meta (article_id, raw, updated_at)
         SELECT target_article_id, extra_raw_json, CURRENT_TIMESTAMP
         FROM import_work
-        WHERE match_count = 1 AND raw_changed AND row_number BETWEEN {lo} AND {hi}
+        WHERE match_count = 1 AND raw_changed
         ON CONFLICT(article_id) DO UPDATE SET
           raw = json_patch(public.article_meta.raw, excluded.raw),
           updated_at = CURRENT_TIMESTAMP;
 """
-
-
-def build_apply_import_insert_sql(*, lo: int, hi: int) -> str:
-    """按 row_number 窗口 [lo, hi] 生成本批 INSERT SQL。lo/hi 为受控整数，无注入风险。"""
-    return _APPLY_IMPORT_INSERT_TEMPLATE.format(lo=int(lo), hi=int(hi))
-
-
-def build_apply_import_rest_sql(*, lo: int, hi: int) -> str:
-    """按 row_number 窗口 [lo, hi] 生成本批 meta/flags/UPDATE SQL。"""
-    return _APPLY_IMPORT_REST_TEMPLATE.format(lo=int(lo), hi=int(hi))
