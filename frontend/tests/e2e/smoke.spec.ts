@@ -2,15 +2,32 @@ import { test, expect } from '@playwright/test'
 
 test.describe('SPA smoke', () => {
   test('root path redirects unauthenticated users to /login', async ({ page }) => {
-    const responses: string[] = []
-    page.on('response', (res) => {
-      if (res.url().includes('/admin/api/')) responses.push(res.url())
+    let protectedBackgroundRequests = 0
+    await page.route('**/admin/session', (route) =>
+      route.fulfill({
+        status: 401,
+        contentType: 'application/json',
+        body: JSON.stringify({ success: false, error: { message: 'login_required' } }),
+      }),
+    )
+    await page.route('**/admin/api/dashboard/home', (route) => {
+      protectedBackgroundRequests += 1
+      return route.fulfill({
+        status: 401,
+        contentType: 'application/json',
+        body: JSON.stringify({ success: false, error: { message: 'login_required' } }),
+      })
+    })
+    await page.route(/\/assets\/LoginPage-[^/]+\.js$/, async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 250))
+      await route.continue()
     })
 
     await page.goto('/', { waitUntil: 'domcontentloaded' })
 
     await expect(page).toHaveURL(/\/login\?redirect=%?2?[fF]?\/?dashboard/)
     await expect(page).toHaveTitle('SubNotifyHub')
+    expect(protectedBackgroundRequests).toBe(0)
   })
 
   test('login page renders core form elements', async ({ page }) => {

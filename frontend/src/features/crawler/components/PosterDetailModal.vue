@@ -69,7 +69,7 @@ const coverSrc = computed(() => String(props.detail?.cover ?? ''))
 const providerLabel = computed(() => providerDisplayLabel(props.detail?.externalMeta?.provider))
 // 番号眉标收敛显示：number 可能是逗号双写（HMN-831,HMN-00831）或过量前导零，
 // 取首个并做前导零归一（镜像后端 numbering），只展示一个干净主番号。
-// 复制仍走原始 detail.number（保留别名供外部匹配），显示与复制解耦。
+// 复制也走同一归一主番号，保证显示与复制一致。
 const displayNumber = computed(() => primaryNumber(props.detail?.number))
 // 样片 URL：预览开关开启且通过 safe 复核才交给画廊作首格；否则空串，画廊不显示视频格。
 const sampleVideoSrc = computed(() =>
