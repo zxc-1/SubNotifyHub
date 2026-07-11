@@ -13,9 +13,10 @@ from typing import Any
 from uuid import uuid4
 
 from services.crawler.import_job_models import ImportApplyResult, ImportJob, ImportJobPhase
-from services.crawler.import_models import ImportIssue, ImportValidationError
+from services.crawler.import_models import ImportIssue, ImportPreview, ImportValidationError
 
 ApplyRunner = Callable[["ImportRuntime", str], Awaitable[ImportApplyResult]]
+PreviewRunner = Callable[["ImportRuntime", str], Awaitable[ImportPreview]]
 
 
 @dataclass(slots=True)
@@ -51,6 +52,7 @@ class ImportSessionStore:
         expires_at: datetime | str | None = None,
         blocked: bool = False,
         errors: list[ImportIssue] | None = None,
+        status: str = "previewed",
     ) -> ImportSession:
         session = ImportSession(
             import_id=import_id,
@@ -63,6 +65,7 @@ class ImportSessionStore:
             file_sha256=file_sha256,
             blocked=blocked,
             errors=list(errors or []),
+            status=status,
         )
         self._sessions[import_id] = session
         return session
@@ -83,6 +86,16 @@ class ImportSessionStore:
         session = self.get(import_id)
         _cleanup_session_files(session)
         session.status = "succeeded_used"
+
+    def mark_preview_succeeded(self, import_id: str, *, total_rows: int | None = None, blocked: bool = False, errors: list[ImportIssue] | None = None) -> None:
+        # preview job 成功：保留源文件（apply 仍需用），session 回到 previewed 供 apply 门禁放行。
+        session = self.get(import_id)
+        session.status = "previewed"
+        if total_rows is not None:
+            session.total_rows = total_rows
+        session.blocked = blocked
+        if errors is not None:
+            session.errors = list(errors)
 
     def mark_failed_retryable(self, import_id: str) -> None:
         self.get(import_id).status = "failed_retryable"
@@ -108,7 +121,7 @@ class ImportJobStore:
         self._jobs: dict[str, ImportJob] = {}
         self._history: dict[str, list[ImportJob]] = {}
 
-    def create(self, *, import_id: str, total_rows: int | None) -> ImportJob:
+    def create(self, *, import_id: str, total_rows: int | None, kind: str = "apply") -> ImportJob:
         job = ImportJob(
             job_id=f"job_{uuid4().hex}",
             import_id=import_id,
@@ -118,6 +131,7 @@ class ImportJobStore:
             total_rows=total_rows,
             started_at=None,
             finished_at=None,
+            kind=kind,  # type: ignore[arg-type]
         )
         self._jobs[job.job_id] = job
         self._record(job)
@@ -132,8 +146,9 @@ class ImportJobStore:
     def history(self, job_id: str) -> list[ImportJob]:
         return deepcopy(self._history.get(job_id, []))
 
-    def has_active(self) -> bool:
-        return any(job.status in {"queued", "running"} for job in self._jobs.values())
+    def has_active(self, *, kind: str | None = None) -> bool:
+        # kind=None 时看全量 active job；传 kind 时只看该类型（A1：preview 与 apply 分别计数、互不阻塞）。
+        return any(job.status in {"queued", "running"} and (kind is None or job.kind == kind) for job in self._jobs.values())
 
     async def mark_running(self, job_id: str, *, phase: ImportJobPhase, progress_rows: int, total_rows: int | None) -> ImportJob:
         job = self._existing(job_id)
@@ -151,6 +166,19 @@ class ImportJobStore:
         job.status = "succeeded"
         job.phase = "done"
         job.result = result
+        job.error = None
+        job.finished_at = _now_iso()
+        if job.started_at is None:
+            job.started_at = job.finished_at
+        self._record(job)
+        return deepcopy(job)
+
+    async def mark_preview_succeeded(self, job_id: str, preview: ImportPreview) -> ImportJob:
+        job = self._existing(job_id)
+        job.status = "succeeded"
+        job.phase = "done"
+        job.preview = preview
+        job.result = None
         job.error = None
         job.finished_at = _now_iso()
         if job.started_at is None:
@@ -227,6 +255,7 @@ class ImportRuntime:
         self,
         *,
         apply_runner: ApplyRunner | None = None,
+        preview_runner: "PreviewRunner | None" = None,
         pool: Any | None = None,
         tmp_dir: str | Path | None = None,
         max_bytes: int = 1024 * 1024 * 1024,
@@ -238,6 +267,7 @@ class ImportRuntime:
         self.sessions = ImportSessionStore()
         self.worker = ImportWorker(self)
         self._apply_runner = apply_runner or _default_apply_runner
+        self._preview_runner = preview_runner or _default_preview_runner
         self._apply_lock = asyncio.Lock()
 
     async def start(self) -> None:
@@ -251,7 +281,8 @@ class ImportRuntime:
         if confirm is not True:
             raise ImportValidationError("IMPORT_CONFIRM_REQUIRED", "confirm must be true")
         async with self._apply_lock:
-            if self.jobs.has_active():
+            # A1：apply 只与其它 apply job 互斥；preview 只读，不阻塞 apply。
+            if self.jobs.has_active(kind="apply"):
                 raise ImportValidationError("IMPORT_IN_PROGRESS", "another import job is already active")
             session = self.sessions.get(import_id)
             if session.status not in {"previewed", "failed_retryable"}:
@@ -281,11 +312,40 @@ class ImportRuntime:
                 ) from exc
             return job
 
+    async def submit_preview_job(self, import_id: str) -> ImportJob:
+        async with self._apply_lock:
+            # A1：preview 只与其它 preview job 互斥；不阻塞 apply（apply 只读同 gate 的 apply 分量）。
+            if self.jobs.has_active(kind="preview"):
+                raise ImportValidationError("IMPORT_IN_PROGRESS", "another import job is already active")
+            session = self.sessions.get(import_id)
+            if session.status not in {"uploaded", "failed_retryable"}:
+                raise ImportValidationError("IMPORT_SESSION_NOT_READY", "import session is not ready", details={"status": session.status})
+            if session.expires_at is not None and session.expires_at <= datetime.now(UTC):
+                self.sessions.mark_expired(import_id)
+                raise ImportValidationError("IMPORT_PREVIEW_EXPIRED", "import preview session expired", details={"import_id": import_id})
+            self.sessions.mark_queued(import_id)
+            job = self.jobs.create(import_id=import_id, total_rows=session.total_rows, kind="preview")
+            try:
+                await self.worker.enqueue(job.job_id)
+            except (RuntimeError, OSError, ValueError, sqlite3.Error) as exc:
+                self.sessions.mark_failed_retryable(import_id)
+                await self.jobs.mark_failed(
+                    job.job_id,
+                    ImportIssue(code="IMPORT_RUNTIME_NOT_READY", message="import worker is not accepting jobs"),
+                )
+                raise ImportValidationError(
+                    "IMPORT_RUNTIME_NOT_READY",
+                    "crawler import worker is not accepting jobs",
+                    details={"import_id": import_id},
+                ) from exc
+            return job
+
     async def _run_job(self, job_id: str) -> None:
         job = self.jobs.get(job_id)
         self.sessions.mark_running(job.import_id)
+        runner = self._preview_runner if job.kind == "preview" else self._apply_runner
         try:
-            result = await self._apply_runner(self, job_id)
+            result = await runner(self, job_id)
         except asyncio.CancelledError:
             self.sessions.mark_failed_retryable(job.import_id)
             await self.jobs.mark_failed(
@@ -303,8 +363,17 @@ class ImportRuntime:
             self.sessions.mark_failed_retryable(job.import_id)
             await self.jobs.mark_failed(job_id, ImportIssue(code="IMPORT_JOB_FAILED", message=str(exc) or type(exc).__name__))
         else:
-            self.sessions.mark_succeeded(job.import_id)
-            await self.jobs.mark_succeeded(job_id, result)
+            if job.kind == "preview":
+                self.sessions.mark_preview_succeeded(
+                    job.import_id,
+                    total_rows=getattr(result, "source_rows", None),
+                    blocked=bool(getattr(result, "blocked", False)),
+                    errors=list(getattr(result, "errors", None) or []),
+                )
+                await self.jobs.mark_preview_succeeded(job_id, result)
+            else:
+                self.sessions.mark_succeeded(job.import_id)
+                await self.jobs.mark_succeeded(job_id, result)
 
     async def _mark_job_shutdown_cancelled(self, job_id: str) -> None:
         job = self.jobs.get(job_id)
@@ -376,6 +445,12 @@ async def _default_apply_runner(runtime: ImportRuntime, job_id: str) -> ImportAp
     from services.crawler.import_service import run_import_job
 
     return await run_import_job(runtime, job_id)
+
+
+async def _default_preview_runner(runtime: ImportRuntime, job_id: str) -> ImportPreview:
+    from services.crawler.import_service import run_preview_job
+
+    return await run_preview_job(runtime, job_id)
 
 
 async def build_crawler_import_runtime(app: Any, *, settings: Any, pool: Any | None = None) -> ImportRuntime:

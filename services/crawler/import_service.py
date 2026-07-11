@@ -1,10 +1,11 @@
 from __future__ import annotations
 
-import csv
+import contextlib
 import hashlib
 import json
 import shutil
 import sqlite3
+import tempfile
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -21,9 +22,32 @@ biz = get_biz_logger(__name__)
 
 
 async def preview_legacy_rows(pool, rows: Iterable[LegacyNsfwRow]) -> ImportPreview:
+    """预检统计。
+
+    分两段，语义与旧逐行实现完全一致：
+    1) 纯 Python 一次遍历（不查库）：normalize/identity、源文件内部稳定 identity 去重与
+       不等价冲突、magnet 组、非法行、sources 分布。存活行落成 staging.db 一行。
+    2) 批量 SQL（O(1) 次 DB 连接）：attach staging，复用 apply 同一套 import_sql
+       (`PREPARE_IMPORT_WORK_TABLES_SQL`) 只读算出 insert/update/skip/stale 与库内 identity 冲突，
+       不执行任何写入。取代旧的逐行 `_match_article_ids`（O(N) 连接，30 万行外推数百分钟）。
+    """
+    preview, staging_payloads = _preview_pure_pass(rows)
+    if staging_payloads:
+        await _classify_staging_into_preview(pool, preview, staging_payloads)
+    return preview
+
+
+def _preview_pure_pass(rows: Iterable[LegacyNsfwRow]) -> tuple[ImportPreview, list[dict[str, object]]]:
+    """预检第一段：纯 Python 一次遍历，不查库。
+
+    产出 preview 的 total/valid/invalid/sources/duplicate 计数与源文件内部冲突，
+    以及存活行的 staging payload 列表。apply 的 reading 阶段只需这一段（blocked/
+    source_rows/dup/sources/warnings），insert/update/skip/stale 由 commit 阶段的
+    批量 SQL 重算，无需触发 preview 的 DB 分类，避免 apply 重复建 staging。"""
     preview = ImportPreview(import_id=str(uuid4()))
     source_identities: dict[tuple[object, ...], tuple[int, str]] = {}
     source_magnets: dict[tuple[str, str], int] = {}
+    staging_payloads: list[dict[str, object]] = []
     for row in rows:
         preview.total_rows += 1
         try:
@@ -68,34 +92,45 @@ async def preview_legacy_rows(pool, rows: Iterable[LegacyNsfwRow]) -> ImportPrev
             continue
         for identity_key in identity_keys:
             source_identities[identity_key] = (row.row_number, payload_key)
-        matched_ids = await _match_article_ids(pool, source=normalized.source, identity=identity)
-        if len(matched_ids) > 1:
-            preview.conflict_rows += 1
-            preview.blocked = True
-            preview.errors.append(
-                ImportIssue(
-                    code="IMPORT_IDENTITY_CONFLICT",
-                    message="import identity matched different articles",
-                    row_number=row.row_number,
-                    details={"row_number": row.row_number, "matched_article_ids": matched_ids},
-                )
-            )
-            continue
-        if not matched_ids:
-            preview.insert_rows += 1
-            continue
-        existing = await _fetch_article_for_preview(pool, matched_ids[0])
-        classification = _classify_existing_article(existing, normalized, identity)
-        if classification == "update":
-            preview.update_rows += 1
-        elif classification == "stale":
-            preview.stale_rows += 1
-        else:
-            preview.skip_rows += 1
+        staging_payloads.append(_staging_row_payload(row.row_number, normalized, identity))
+
     preview.source_rows = preview.total_rows
     preview.valid_rows = preview.total_rows - preview.invalid_rows
     preview.duplicate_source_magnet_groups = sum(1 for count in source_magnets.values() if count > 1)
-    return preview
+    return preview, staging_payloads
+
+
+async def _classify_staging_into_preview(pool, preview: ImportPreview, staging_payloads: list[dict[str, object]]) -> None:
+    """把存活行落成临时 staging.db，只读跑批量分类 SQL，回填 preview 的
+    insert/update/skip/stale 与库内 identity 冲突。全程 O(1) 次 DB 连接、不写库。"""
+    staging_dir = Path(tempfile.mkdtemp(prefix="import-preview-"))
+    staging_path = staging_dir / "preview-stage.db"
+    try:
+        create_import_staging(staging_path, staging_payloads)
+        stats = await _classify_staged_rows(pool, staging_path)
+    finally:
+        staging_path.unlink(missing_ok=True)
+        with contextlib.suppress(OSError):
+            staging_dir.rmdir()
+    conflicts = stats.get("conflicts") or []
+    for conflict in conflicts:
+        preview.conflict_rows += 1
+        preview.blocked = True
+        row_number = int(conflict.get("row_number") or 0)
+        # GROUP_CONCAT 返回 "1,2" 字符串；还原成排序 int 列表，与旧逐行实现的 details 合同一致。
+        matched = sorted(int(x) for x in str(conflict.get("matched_article_ids") or "").split(",") if x.strip())
+        preview.errors.append(
+            ImportIssue(
+                code="IMPORT_IDENTITY_CONFLICT",
+                message="import identity matched different articles",
+                row_number=row_number,
+                details={"row_number": row_number, "matched_article_ids": matched},
+            )
+        )
+    preview.insert_rows += stats["insert_rows"]
+    preview.update_rows += stats["update_rows"]
+    preview.skip_rows += stats["skip_rows"]
+    preview.stale_rows += stats["stale_rows"]
 
 
 async def _fetch_article_for_preview(pool, article_id: int) -> dict[str, object]:
@@ -228,7 +263,11 @@ def _normalized_payload_key(row, identity) -> str:
     )
 
 
-async def create_preview_session(request, upload_file) -> ImportPreview:
+async def submit_preview_upload(request, upload_file) -> ImportJob:
+    """快速上传路径：校验 + 落盘 + 建 uploaded session + 入队 preview job，立即返回 queued job。
+
+    不在此同步跑分类（30-40s），分类交给 worker 的 run_preview_job（边跑边推进 reading 进度）。
+    取代旧的 create_preview_session（上传即同步分类，导致前端卡在 100%）。"""
     runtime = getattr(getattr(request, "app", None).state, "crawler_import", None) if getattr(request, "app", None) else None
     if runtime is None:
         raise ImportValidationError("IMPORT_RUNTIME_NOT_READY", "crawler import runtime is not ready")
@@ -250,36 +289,54 @@ async def create_preview_session(request, upload_file) -> ImportPreview:
     source_path = tmp_dir / f"{import_id}{suffix}"
     size, sha256 = await _write_upload_file(upload_file, source_path, max_bytes=int(getattr(runtime, "max_bytes", 1024 * 1024 * 1024)))
     try:
-        read_result = (
-            read_legacy_nsfw_csv(source_path, original_filename=original_filename)
-            if file_type == "csv"
-            else read_legacy_nsfw_sqlite(source_path, original_filename=original_filename)
-        )
-        preview = await preview_legacy_rows(runtime.pool, read_result.rows)
-        preview.import_id = import_id
-        preview.file_name = original_filename
-        preview.file_type = file_type
-        preview.file_size = size
-        preview.file_sha256 = sha256
-        preview.expires_at = (datetime.now(UTC) + timedelta(hours=1)).isoformat()
-        preview.warnings.extend(read_result.warnings)
-        preview.current_article_rows = await _count_current_articles(runtime.pool)
         runtime.sessions.create_preview(
             import_id=import_id,
-            total_rows=preview.source_rows,
+            total_rows=None,
             source_path=source_path,
             original_filename=original_filename,
             file_type=file_type,
             file_size=size,
             file_sha256=sha256,
-            expires_at=preview.expires_at,
-            blocked=preview.blocked,
-            errors=preview.errors,
+            expires_at=(datetime.now(UTC) + timedelta(hours=1)).isoformat(),
+            status="uploaded",
         )
-        return preview
-    except (ImportValidationError, OSError, sqlite3.Error, UnicodeError, ValueError, csv.Error):
+        return await runtime.submit_preview_job(import_id)
+    except (ImportValidationError, OSError, sqlite3.Error):
         source_path.unlink(missing_ok=True)
         raise
+
+
+async def run_preview_job(runtime, job_id: str) -> ImportPreview:
+    """worker 侧 preview 分类：读 session 源文件 → 跑批量分类 → 存统计到 job.preview。
+
+    分类逻辑与旧 create_preview_session 一致，只是搬进后台 job，边跑边推进 reading 进度。
+    分类完成后回填 session 的 total_rows/blocked/errors，供后续 apply 门禁判定。"""
+    job = runtime.jobs.get(job_id)
+    session = runtime.sessions.get(job.import_id)
+    if session.source_path is None:
+        raise ImportValidationError("IMPORT_SESSION_NOT_READY", "import session has no source file")
+    await runtime.jobs.mark_running(job_id, phase="reading", progress_rows=0, total_rows=session.total_rows)
+    read_result = (
+        read_legacy_nsfw_csv(session.source_path, original_filename=session.original_filename)
+        if session.file_type == "csv"
+        else read_legacy_nsfw_sqlite(session.source_path, original_filename=session.original_filename)
+    )
+    # reading：纯 Python 一次遍历（normalize/identity/源内冲突/非法行），产出存活行 staging payload。
+    preview, staging_payloads = _preview_pure_pass(read_result.rows)
+    await runtime.jobs.mark_running(job_id, phase="reading", progress_rows=preview.source_rows, total_rows=preview.source_rows)
+    # analyzing：attach staging + 一条批量 JOIN 只读分类，回填 insert/update/skip/stale 与库内 identity 冲突。
+    if staging_payloads:
+        await runtime.jobs.mark_running(job_id, phase="analyzing", progress_rows=preview.source_rows, total_rows=preview.source_rows)
+        await _classify_staging_into_preview(runtime.pool, preview, staging_payloads)
+    preview.import_id = job.import_id
+    preview.file_name = session.original_filename
+    preview.file_type = session.file_type
+    preview.file_size = session.file_size
+    preview.file_sha256 = session.file_sha256
+    preview.expires_at = session.expires_at.isoformat() if session.expires_at else ""
+    preview.warnings.extend(read_result.warnings)
+    preview.current_article_rows = await _count_current_articles(runtime.pool)
+    return preview
 
 
 async def submit_apply_job(runtime, import_id: str, *, confirm: bool) -> ImportJob:
@@ -300,7 +357,10 @@ async def run_import_job(runtime, job_id: str) -> ImportApplyResult:
     await _ensure_public_import_schema(runtime.pool)
     await runtime.jobs.mark_running(job_id, phase="reading", progress_rows=0, total_rows=session.total_rows)
     read_result = _read_session_result(session)
-    preview = await preview_legacy_rows(runtime.pool, read_result.rows)
+    # reading 阶段只需纯 Python 段（blocked/source_rows/dup/sources）；insert/update/skip/stale
+    # 由 committing 的 _commit_staged_rows 在写事务内重算，无需触发 preview 的只读 DB 分类，
+    # 避免 apply 重复建 staging。库内 identity 冲突由 commit 阶段的 _fetch_import_identity_conflicts 兜底。
+    preview, _ = _preview_pure_pass(read_result.rows)
     if preview.blocked:
         raise ImportValidationError("IMPORT_PREVIEW_BLOCKED", "import preview has blocking errors")
     source_rows = preview.source_rows
@@ -456,38 +516,46 @@ def _staging_rows(rows: Iterable[LegacyNsfwRow]) -> Iterable[dict[str, object]]:
     for row in rows:
         normalized = normalize_legacy_row(row)
         identity = build_import_identity(row)
-        yield {
-            "row_number": row.row_number,
-            "source": normalized.source,
-            "identity_key": _json_semantic_key(_source_identity_key(source=normalized.source, identity=identity)),
-            "identity_canonical_detail_url": identity.identity_canonical_detail_url,
-            "stored_detail_url": identity.stored_detail_url,
-            "source_tid_candidates": identity.source_tid_candidates,
-            "payload_json": json.dumps(
-                {
-                    "tid": normalized.tid,
-                    "source": normalized.source,
-                    "number": normalized.number,
-                    "title": normalized.title,
-                    "publish_date": normalized.publish_date,
-                    "magnet": normalized.magnet,
-                    "detail_url": normalized.detail_url,
-                    "magnet_hash": identity.magnet_hash,
-                    "preview_images": normalized.preview_images,
-                    "size": normalized.size,
-                    "section": normalized.section,
-                    "category": normalized.category,
-                    "sub_type": normalized.sub_type,
-                    "create_time": normalized.create_time,
-                    "update_time": normalized.update_time,
-                    "emby": normalized.emby,
-                    "extra_raw": _extra_raw(normalized),
-                    "insert_raw": _insert_raw_payload(identity, normalized),
-                },
-                ensure_ascii=False,
-                sort_keys=True,
-            ),
-        }
+        yield _staging_row_payload(row.row_number, normalized, identity)
+
+
+def _staging_row_payload(row_number: int, normalized, identity) -> dict[str, object]:
+    """把已规范化的行 + identity 落成 staging.db 一行的 payload。
+
+    抽出单行构造，供 apply(_staging_rows) 与 preview(纯 Python 存活行) 共用，
+    避免 preview 为了建 staging 再 normalize/identity 一遍。"""
+    return {
+        "row_number": row_number,
+        "source": normalized.source,
+        "identity_key": _json_semantic_key(_source_identity_key(source=normalized.source, identity=identity)),
+        "identity_canonical_detail_url": identity.identity_canonical_detail_url,
+        "stored_detail_url": identity.stored_detail_url,
+        "source_tid_candidates": identity.source_tid_candidates,
+        "payload_json": json.dumps(
+            {
+                "tid": normalized.tid,
+                "source": normalized.source,
+                "number": normalized.number,
+                "title": normalized.title,
+                "publish_date": normalized.publish_date,
+                "magnet": normalized.magnet,
+                "detail_url": normalized.detail_url,
+                "magnet_hash": identity.magnet_hash,
+                "preview_images": normalized.preview_images,
+                "size": normalized.size,
+                "section": normalized.section,
+                "category": normalized.category,
+                "sub_type": normalized.sub_type,
+                "create_time": normalized.create_time,
+                "update_time": normalized.update_time,
+                "emby": normalized.emby,
+                "extra_raw": _extra_raw(normalized),
+                "insert_raw": _insert_raw_payload(identity, normalized),
+            },
+            ensure_ascii=False,
+            sort_keys=True,
+        ),
+    }
 
 
 async def _commit_staged_rows(pool, staging_path: str | Path) -> dict[str, int]:
@@ -529,6 +597,42 @@ async def _commit_staged_rows(pool, staging_path: str | Path) -> dict[str, int]:
             except sqlite3.Error as exc:
                 biz.warn_once("⚠️ 导入 staging 连接清理失败：事务结果已确定，建议：检查 SQLite 连接状态与导入临时库文件。", exc=exc)
     return {"insert_rows": insert_rows, "update_rows": update_rows, "skip_rows": skip_rows, "stale_rows": stale_rows}
+
+
+async def _classify_staged_rows(pool, staging_path: str | Path) -> dict[str, object]:
+    """只读跑 staging 分类：复用 apply 的批量 JOIN SQL 算 insert/update/skip/stale 与 DB identity 冲突。
+
+    与 _commit_staged_rows 共用 import_sql.py 单一事实源，但不执行 apply 写 SQL、不 commit，
+    确保 preview 只读、不持写锁、不改业务表。preview 的 O(N) 逐行匹配根治点。"""
+    staging = Path(staging_path)
+    async with pool.pool.acquire() as conn:
+        raw = conn._raw
+        if getattr(raw, "in_transaction", False):
+            await raw.commit()
+        # 只读分类也放进显式事务：跑完 rollback 重置语句/事务状态，DETACH 才不会撞
+        # "database is locked"（_commit_staged_rows 靠结尾 commit 达到同样效果）。
+        await raw.execute("ATTACH DATABASE ? AS import_stage", (str(staging),))
+        try:
+            await raw.execute("BEGIN")
+            try:
+                await _prepare_import_work_tables(raw)
+                conflicts = await _fetch_import_identity_conflicts(raw)
+                stat_row = await (await raw.execute("SELECT insert_rows, update_rows, skip_rows, stale_rows FROM temp.import_stats")).fetchone()
+                stats = {
+                    "insert_rows": int((stat_row["insert_rows"] if stat_row else 0) or 0),
+                    "update_rows": int((stat_row["update_rows"] if stat_row else 0) or 0),
+                    "skip_rows": int((stat_row["skip_rows"] if stat_row else 0) or 0),
+                    "stale_rows": int((stat_row["stale_rows"] if stat_row else 0) or 0),
+                    "conflicts": conflicts,
+                }
+            finally:
+                await raw.rollback()
+            return stats
+        finally:
+            try:
+                await raw.execute("DETACH DATABASE import_stage")
+            except sqlite3.Error as exc:
+                biz.warn_once("⚠️ 导入 staging 连接清理失败：预检结果已确定，建议：检查 SQLite 连接状态与导入临时库文件。", exc=exc)
 
 
 async def _prepare_import_work_tables(raw) -> None:

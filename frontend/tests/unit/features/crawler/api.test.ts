@@ -67,10 +67,11 @@ describe('useCrawlerApi.imports', () => {
     return new File(['x'], 'nsfw.db', { type: 'application/octet-stream' })
   }
 
-  it('preview 走受控 XHR 上传 helper，携带 file、长超时与进度/signal', async () => {
+  it('preview 走受控 XHR 上传 helper，返回 queued preview job（不再同步返回 ImportPreview）', async () => {
+    // preview 现在走后台 job：上传完立即返回 queued preview job，统计在后续轮询的 job.preview。
     const uploadFormWithProgress = vi
       .fn()
-      .mockResolvedValue({ import_id: 'imp_1', file_type: 'sqlite' })
+      .mockResolvedValue({ job_id: 'job_1', import_id: 'imp_1', status: 'queued', kind: 'preview' })
     const onProgress = vi.fn()
     const controller = new AbortController()
     const crawlerApi = withApiClient({ uploadFormWithProgress }, () => useCrawlerApi())
@@ -80,7 +81,8 @@ describe('useCrawlerApi.imports', () => {
       signal: controller.signal,
     })
 
-    expect(res.import_id).toBe('imp_1')
+    expect(res.job_id).toBe('job_1')
+    expect(res.status).toBe('queued')
     const [path, form, opts] = uploadFormWithProgress.mock.calls[0]
     expect(path).toBe('/admin/crawler/api/import/preview')
     expect(form).toBeInstanceOf(FormData)

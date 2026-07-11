@@ -88,6 +88,27 @@ function jobFixture(over: Record<string, unknown> = {}) {
   }
 }
 
+// preview 后台 job：上传返回 queued preview job（kind=preview），轮询 succeeded 时统计在 job.preview。
+function previewJobFixture(over: Record<string, unknown> = {}) {
+  return { ...jobFixture({ job_id: 'pjob_1' }), kind: 'preview', preview: null, ...over }
+}
+
+// 选文件 + 驱动 preview 后台 job 到终态：mock 上传返回 queued preview job、首轮轮询即 succeeded 带 preview 载荷。
+// startPolling 的首次 pollOnce 是微任务（非定时器），flushPromises 即可驱动到 previewReady/previewBlocked，
+// 无需推进 fake timers。apply 阶段的 jobStatus mock 由各用例在此之后追加（mockResolvedValueOnce 按序消费）。
+async function selectFileWithPreview(
+  wrapper: ReturnType<typeof mountModal>,
+  previewData: Record<string, unknown>,
+  file = makeFile(),
+) {
+  imports.preview.mockResolvedValueOnce(previewJobFixture({ status: 'queued' }))
+  imports.jobStatus.mockResolvedValueOnce(
+    previewJobFixture({ status: 'succeeded', phase: 'done', preview: previewData }),
+  )
+  await selectFile(wrapper, file)
+  await flushPromises()
+}
+
 describe('CrawlerImportModal 状态机', () => {
   beforeEach(() => {
     // mockReset 同时清调用记录与实现，避免上一个用例的 mockResolvedValue/mockRejectedValue
@@ -125,11 +146,11 @@ describe('CrawlerImportModal 状态机', () => {
   })
 
   it('preview 成功进入 previewReady 并展示统计', async () => {
-    imports.preview.mockResolvedValueOnce(
+    const wrapper = mountModal()
+    await selectFileWithPreview(
+      wrapper,
       previewFixture({ insert_rows: 3, update_rows: 1, skip_rows: 5, stale_rows: 2, conflict_rows: 0 }),
     )
-    const wrapper = mountModal()
-    await selectFile(wrapper)
 
     expect(wrapper.get('[data-test="import-state"]').text()).toContain('previewReady')
     const text = wrapper.text()
@@ -138,11 +159,11 @@ describe('CrawlerImportModal 状态机', () => {
   })
 
   it('preview 返回 errors 进入 previewBlocked，确认按钮禁用', async () => {
-    imports.preview.mockResolvedValueOnce(
+    const wrapper = mountModal()
+    await selectFileWithPreview(
+      wrapper,
       previewFixture({ errors: [{ code: 'INVALID_IMPORT_SOURCE', message: '未知来源' }] }),
     )
-    const wrapper = mountModal()
-    await selectFile(wrapper)
 
     expect(wrapper.get('[data-test="import-state"]').text()).toContain('previewBlocked')
     expect(wrapper.get('[data-test="import-confirm"]').attributes('disabled')).toBeDefined()
@@ -178,11 +199,8 @@ describe('CrawlerImportModal 状态机', () => {
 
   it('确认导入进入 submitting 再进入 polling 展示 phase 与进度', async () => {
     vi.useFakeTimers()
-    imports.preview.mockResolvedValueOnce(previewFixture())
     const wrapper = mountModal()
-    // fake timers 下 preview 是立即 resolve 的 promise
-    await selectFile(wrapper)
-    await flushPromises()
+    await selectFileWithPreview(wrapper, previewFixture())
 
     imports.apply.mockResolvedValueOnce(jobFixture({ status: 'queued' }))
     imports.jobStatus.mockResolvedValue(
@@ -203,10 +221,8 @@ describe('CrawlerImportModal 状态机', () => {
 
   it('job succeeded 进入 done、停轮询并 emit imported（缓存清理由父页面处理）', async () => {
     vi.useFakeTimers()
-    imports.preview.mockResolvedValueOnce(previewFixture())
     const wrapper = mountModal()
-    await selectFile(wrapper)
-    await flushPromises()
+    await selectFileWithPreview(wrapper, previewFixture())
 
     imports.apply.mockResolvedValueOnce(jobFixture({ status: 'queued' }))
     imports.jobStatus.mockResolvedValueOnce(
@@ -230,10 +246,8 @@ describe('CrawlerImportModal 状态机', () => {
 
   it('job failed 进入 applyError 展示 error', async () => {
     vi.useFakeTimers()
-    imports.preview.mockResolvedValueOnce(previewFixture())
     const wrapper = mountModal()
-    await selectFile(wrapper)
-    await flushPromises()
+    await selectFileWithPreview(wrapper, previewFixture())
 
     imports.apply.mockResolvedValueOnce(jobFixture({ status: 'queued' }))
     imports.jobStatus.mockResolvedValueOnce(
@@ -251,10 +265,8 @@ describe('CrawlerImportModal 状态机', () => {
 
   it('轮询单次 NetworkError 保持 polling 并继续重试', async () => {
     vi.useFakeTimers()
-    imports.preview.mockResolvedValueOnce(previewFixture())
     const wrapper = mountModal()
-    await selectFile(wrapper)
-    await flushPromises()
+    await selectFileWithPreview(wrapper, previewFixture())
 
     imports.apply.mockResolvedValueOnce(jobFixture({ status: 'queued' }))
     imports.jobStatus
@@ -276,10 +288,8 @@ describe('CrawlerImportModal 状态机', () => {
 
   it('连续第 5 次传输失败进入可恢复 applyError', async () => {
     vi.useFakeTimers()
-    imports.preview.mockResolvedValueOnce(previewFixture())
     const wrapper = mountModal()
-    await selectFile(wrapper)
-    await flushPromises()
+    await selectFileWithPreview(wrapper, previewFixture())
 
     imports.apply.mockResolvedValueOnce(jobFixture({ status: 'queued' }))
     imports.jobStatus.mockRejectedValue(new NetworkError('网络异常'))
@@ -297,10 +307,8 @@ describe('CrawlerImportModal 状态机', () => {
 
   it('轮询命中 IMPORT_JOB_NOT_FOUND 立即进入 applyError 并停轮询', async () => {
     vi.useFakeTimers()
-    imports.preview.mockResolvedValueOnce(previewFixture())
     const wrapper = mountModal()
-    await selectFile(wrapper)
-    await flushPromises()
+    await selectFileWithPreview(wrapper, previewFixture())
 
     imports.apply.mockResolvedValueOnce(jobFixture({ status: 'queued' }))
     imports.jobStatus.mockRejectedValueOnce(
@@ -319,24 +327,23 @@ describe('CrawlerImportModal 状态机', () => {
   })
 
   it('重新选择文件清空旧 preview 与 import_id', async () => {
-    imports.preview
-      .mockResolvedValueOnce(previewFixture({ import_id: 'imp_old', insert_rows: 1 }))
-      .mockResolvedValueOnce(previewFixture({ import_id: 'imp_new', insert_rows: 99 }))
     const wrapper = mountModal()
-    await selectFile(wrapper)
+    await selectFileWithPreview(wrapper, previewFixture({ import_id: 'imp_old', insert_rows: 1 }))
     expect(wrapper.text()).toContain('1')
 
-    await selectFile(wrapper, makeFile('other.csv'))
+    await selectFileWithPreview(
+      wrapper,
+      previewFixture({ import_id: 'imp_new', insert_rows: 99 }),
+      makeFile('other.csv'),
+    )
     expect(wrapper.get('[data-test="import-state"]').text()).toContain('previewReady')
     expect(wrapper.text()).toContain('99')
   })
 
   it('submitting/polling 期间 emit busy-change(true)，终态 emit false', async () => {
     vi.useFakeTimers()
-    imports.preview.mockResolvedValueOnce(previewFixture())
     const wrapper = mountModal()
-    await selectFile(wrapper)
-    await flushPromises()
+    await selectFileWithPreview(wrapper, previewFixture())
 
     imports.apply.mockResolvedValueOnce(jobFixture({ status: 'queued' }))
     imports.jobStatus.mockResolvedValueOnce(jobFixture({ status: 'succeeded', phase: 'done', result: {} }))
@@ -356,10 +363,8 @@ describe('CrawlerImportModal 状态机', () => {
 
   it('可恢复 applyError 点「重试导入」重新提交 apply 并回到 polling', async () => {
     vi.useFakeTimers()
-    imports.preview.mockResolvedValueOnce(previewFixture())
     const wrapper = mountModal()
-    await selectFile(wrapper)
-    await flushPromises()
+    await selectFileWithPreview(wrapper, previewFixture())
 
     // 首次 apply -> job failed（可恢复）
     imports.apply.mockResolvedValueOnce(jobFixture({ status: 'queued' }))
@@ -391,10 +396,8 @@ describe('CrawlerImportModal 状态机', () => {
 
   it('IMPORT_JOB_NOT_FOUND 不显示「重试导入」，改为「重新选择文件」', async () => {
     vi.useFakeTimers()
-    imports.preview.mockResolvedValueOnce(previewFixture())
     const wrapper = mountModal()
-    await selectFile(wrapper)
-    await flushPromises()
+    await selectFileWithPreview(wrapper, previewFixture())
 
     imports.apply.mockResolvedValueOnce(jobFixture({ status: 'queued' }))
     imports.jobStatus.mockRejectedValueOnce(new ApiError('job 不存在', 404, 'IMPORT_JOB_NOT_FOUND'))
@@ -411,10 +414,8 @@ describe('CrawlerImportModal 状态机', () => {
   })
 
   it('apply 提交阶段 IMPORT_PREVIEW_EXPIRED 不显示「重试导入」，要求重新选择文件', async () => {
-    imports.preview.mockResolvedValueOnce(previewFixture())
     const wrapper = mountModal()
-    await selectFile(wrapper)
-    await flushPromises()
+    await selectFileWithPreview(wrapper, previewFixture())
 
     imports.apply.mockRejectedValueOnce(new ApiError('预检已过期', 410, 'IMPORT_PREVIEW_EXPIRED'))
 
@@ -429,10 +430,8 @@ describe('CrawlerImportModal 状态机', () => {
 
   it('轮询单次传输失败展示「正在重试」提示', async () => {
     vi.useFakeTimers()
-    imports.preview.mockResolvedValueOnce(previewFixture())
     const wrapper = mountModal()
-    await selectFile(wrapper)
-    await flushPromises()
+    await selectFileWithPreview(wrapper, previewFixture())
 
     imports.apply.mockResolvedValueOnce(jobFixture({ status: 'queued' }))
     imports.jobStatus
