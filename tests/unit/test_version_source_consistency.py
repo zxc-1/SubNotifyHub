@@ -6,7 +6,7 @@ from pathlib import Path
 
 from core.version import get_version
 
-EXPECTED_RELEASE_VERSION = "2.0.2"
+EXPECTED_RELEASE_VERSION = "2.0.3"
 
 
 def test_core_version_matches_pyproject_version(monkeypatch) -> None:
