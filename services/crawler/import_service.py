@@ -6,7 +6,7 @@ import json
 import shutil
 import sqlite3
 import tempfile
-from collections.abc import Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
@@ -16,9 +16,14 @@ from services.crawler.import_job_models import ImportApplyResult, ImportJob
 from services.crawler.import_mapper import build_import_identity, extra_meta_fields, normalize_legacy_row
 from services.crawler.import_models import ImportIssue, ImportPreview, ImportValidationError, LegacyNsfwRow
 from services.crawler.import_readers import read_legacy_nsfw_csv, read_legacy_nsfw_sqlite
-from services.crawler.import_sql import APPLY_IMPORT_INSERT_SQL, APPLY_IMPORT_REST_SQL, PREPARE_IMPORT_WORK_TABLES_SQL
+from services.crawler.import_sql import PREPARE_IMPORT_WORK_TABLES_SQL, build_apply_import_insert_sql, build_apply_import_rest_sql
 
 biz = get_biz_logger(__name__)
+
+# apply 写入分批大小：committing 阶段按 row_number 窗口切片，批间回调推进进度。
+# 取值权衡：太小则回调/语句往返开销放大，太大则进度更新粒度粗。5000 行/批在 30-40 万行库上
+# 约给出几十次进度更新，兼顾开销与观感。测试用 monkeypatch 调小以放大分批信号。
+_COMMIT_BATCH_SIZE = 5000
 
 
 async def preview_legacy_rows(pool, rows: Iterable[LegacyNsfwRow]) -> ImportPreview:
@@ -351,6 +356,16 @@ async def get_import_job(runtime, job_id: str) -> ImportJob:
     return runtime.jobs.get(job_id)
 
 
+async def get_active_import_job(runtime) -> ImportJob | None:
+    """当前进行中的导入 job（queued/running），无则返回 None。
+
+    供前端切页返回/刷新后 rehydrate：丢了 job_id 也能重新接上正在跑的导入进度。
+    runtime 未就绪时视作"无活跃 job"（返回 None）而非报错，避免刚启动时噪音。"""
+    if runtime is None:
+        return None
+    return runtime.jobs.get_active()
+
+
 async def run_import_job(runtime, job_id: str) -> ImportApplyResult:
     job = runtime.jobs.get(job_id)
     session = runtime.sessions.get(job.import_id)
@@ -381,8 +396,14 @@ async def run_import_job(runtime, job_id: str) -> ImportApplyResult:
             details={"import_id": job.import_id},
         ) from exc
 
-    await runtime.jobs.mark_running(job_id, phase="committing", progress_rows=source_rows, total_rows=source_rows)
-    stats = await _commit_staged_rows(runtime.pool, staging_path)
+    await runtime.jobs.mark_running(job_id, phase="committing", progress_rows=0, total_rows=source_rows)
+
+    async def _report_commit_progress(written: int, total_write: int) -> None:
+        # committing 分批推进：progress_rows 报已写入行数，total_rows 用待写入行数（insert+update），
+        # 让进度条在真正耗时的写入阶段有细粒度百分比，而非卡在 100%。total_write 为 0（全 skip）时不回调。
+        await runtime.jobs.mark_running(job_id, phase="committing", progress_rows=written, total_rows=max(total_write, 1))
+
+    stats = await _commit_staged_rows(runtime.pool, staging_path, progress_callback=_report_commit_progress)
     return ImportApplyResult(
         applied=True,
         import_id=job.import_id,
@@ -558,7 +579,13 @@ def _staging_row_payload(row_number: int, normalized, identity) -> dict[str, obj
     }
 
 
-async def _commit_staged_rows(pool, staging_path: str | Path) -> dict[str, int]:
+async def _commit_staged_rows(pool, staging_path: str | Path, *, progress_callback: "Callable[[int, int], Awaitable[None]] | None" = None) -> dict[str, int]:
+    """apply 写入：单事务内按 row_number 分批 INSERT/UPDATE，批间回调推进进度（真百分比根治点）。
+
+    原子性不变——仍是一次 BEGIN IMMEDIATE … commit，任一批失败即整体 rollback。分批只把原来
+    的单条批量 SQL 切成受控 row_number 窗口顺序执行：PREPARE 阶段针对原始 public.article 一次
+    算定 match_count/*_changed，不受批间新插入影响；identity 去重保证跨批不会命中同一目标，故各批
+    效果之并集恒等于原单条 SQL。progress_callback(written, total_write) 报"已写入/待写入"行数。"""
     staging = Path(staging_path)
     insert_rows = 0
     update_rows = 0
@@ -585,7 +612,7 @@ async def _commit_staged_rows(pool, staging_path: str | Path) -> dict[str, int]:
                 update_rows = int(stat_row["update_rows"] or 0)
                 skip_rows = int(stat_row["skip_rows"] or 0)
                 stale_rows = int(stat_row["stale_rows"] or 0)
-                await _apply_import_work_tables(raw)
+                await _apply_import_work_in_batches(raw, total_write=insert_rows + update_rows, progress_callback=progress_callback)
             except BaseException:
                 await raw.rollback()
                 raise
@@ -654,10 +681,39 @@ async def _fetch_import_identity_conflicts(raw) -> list[dict[str, object]]:
     return [{"row_number": int(row["row_number"]), "matched_article_ids": str(row["matched_article_ids"] or "")} for row in rows or []]
 
 
-async def _apply_import_work_tables(raw) -> None:
-    await _execute_sql_script(raw, APPLY_IMPORT_INSERT_SQL)
-    await _before_commit_meta_sql(raw)
-    await _execute_sql_script(raw, APPLY_IMPORT_REST_SQL)
+async def _apply_import_work_in_batches(raw, *, total_write: int, progress_callback: "Callable[[int, int], Awaitable[None]] | None" = None) -> None:
+    """在当前写事务内按 row_number 窗口分批执行 apply 写入，批间回调推进进度。
+
+    import_work 的 row_number 排序后切成 _COMMIT_BATCH_SIZE 大小的连续片，每片取首尾作
+    [lo, hi] 窗口——连续切片保证各窗口互不相交且全覆盖，故各批写入之并集恒等于原单条 SQL。
+    progress_callback(written, total_write) 报"已写入行数 / 待写入行数"，written 只计
+    实际发生 INSERT/UPDATE 的行（match_count==0 或 match_count==1 且 article/raw 变更）。"""
+    row_numbers = [int(r["row_number"]) for r in await (await raw.execute("SELECT row_number FROM import_work ORDER BY row_number")).fetchall()]
+    if not row_numbers:
+        if progress_callback is not None:
+            await progress_callback(0, total_write)
+        return
+    written = 0
+    for start in range(0, len(row_numbers), _COMMIT_BATCH_SIZE):
+        chunk = row_numbers[start : start + _COMMIT_BATCH_SIZE]
+        lo, hi = chunk[0], chunk[-1]
+        await _execute_sql_script(raw, build_apply_import_insert_sql(lo=lo, hi=hi))
+        await _before_commit_meta_sql(raw)
+        await _execute_sql_script(raw, build_apply_import_rest_sql(lo=lo, hi=hi))
+        cur = await raw.execute(
+            """
+            SELECT
+              SUM(CASE WHEN match_count = 0 THEN 1 ELSE 0 END)
+              + SUM(CASE WHEN match_count = 1 AND (article_changed OR raw_changed) THEN 1 ELSE 0 END) AS written
+            FROM import_work
+            WHERE row_number BETWEEN ? AND ?
+            """,
+            (lo, hi),
+        )
+        batch_row = await cur.fetchone()
+        written += int((batch_row["written"] if batch_row else 0) or 0)
+        if progress_callback is not None:
+            await progress_callback(written, total_write)
 
 
 async def _before_commit_meta_sql(raw) -> None:

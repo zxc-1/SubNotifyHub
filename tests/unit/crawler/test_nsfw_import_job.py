@@ -329,7 +329,7 @@ async def test_default_apply_runner_passes_staging_iterable_without_materializin
         assert len(consumed) == 1
         Path(path).write_text("staging", encoding="utf-8")
 
-    async def _fake_commit(_pool_arg: object, _staging_path: Path) -> dict[str, int]:
+    async def _fake_commit(_pool_arg: object, _staging_path: Path, **_kwargs: object) -> dict[str, int]:
         return {"insert_rows": 1, "update_rows": 0, "skip_rows": 0, "stale_rows": 0}
 
     monkeypatch.setattr(import_service, "create_import_staging", _fake_create_import_staging)
@@ -700,6 +700,63 @@ async def test_default_apply_runner_commits_from_staging_sql_without_python_row_
     assert done.result.insert_rows == 1
     article = await pool.fetchone("SELECT title FROM public.article WHERE tid=$1", 3366044)
     assert article["title"] == "Staged SQL Title"
+    await runtime.shutdown()
+
+
+async def test_default_apply_runner_reports_incremental_committing_progress(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """真百分比契约：committing 阶段必须分批推进 progress_rows，而非 0→100 一次性跳变。
+
+    根治点：大库 apply 是单条批量 SQL，SQLite 执行期间无法回调逐行进度，导致进度条卡在
+    100%（total_rows==progress_rows）却继续跑。改为单事务内按 row_number 分批写入，批间
+    mark_running 推进 progress。此测试用小 batch_size 造多批，断言 committing 期间观测到
+    多个严格递增的 progress 快照。"""
+    from services.crawler import import_service
+
+    pool = await create_sqlite_pool(str(tmp_path / "crawler.db"))
+    await run_ddl(pool, Path("crawler/db/ddl_sqlite.sql"))
+    runtime = ImportRuntime(pool=pool, tmp_dir=tmp_path / "imports", max_bytes=1024 * 1024)
+    await runtime.start()
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(crawler_import=runtime)))
+
+    header = b"website,title,tid,magnet,detail_url,sub_type\n"
+    lines = b"".join(
+        b"sehuatang,Title %d,%d,magnet:?xt=urn:btih:%040x,https://www.sehuatang.org/forum.php?mod=viewthread&tid=%d,movie\n" % (i, 3366000 + i, i, 3366000 + i)
+        for i in range(1, 26)
+    )
+    upload = UploadFile(filename="legacy.csv", file=BytesIO(header + lines))
+    preview = await _preview_via_job(request, upload)
+    assert preview.insert_rows == 25
+
+    # 小 batch_size 强制多批，放大分批推进信号。
+    monkeypatch.setattr(import_service, "_COMMIT_BATCH_SIZE", 5)
+
+    committing_progress: list[int] = []
+    original_mark_running = runtime.jobs.mark_running
+
+    async def _spy_mark_running(job_id: str, *, phase, progress_rows, total_rows):
+        if phase == "committing":
+            committing_progress.append(progress_rows)
+        return await original_mark_running(job_id, phase=phase, progress_rows=progress_rows, total_rows=total_rows)
+
+    monkeypatch.setattr(runtime.jobs, "mark_running", _spy_mark_running)
+
+    job = await runtime.submit_apply_job(preview.import_id, confirm=True)
+    await runtime.worker.join()
+
+    done = runtime.jobs.get(job.job_id)
+    assert done.status == "succeeded"
+    assert done.result is not None
+    assert done.result.insert_rows == 25
+    count = await pool.fetchone("SELECT COUNT(*) AS count FROM public.article")
+    assert int(count["count"]) == 25
+    # committing 至少出现多个进度快照，且严格单调递增，终值等于写入行数。
+    assert len(committing_progress) >= 3, f"committing 未分批推进，快照={committing_progress}"
+    assert committing_progress == sorted(committing_progress)
+    assert committing_progress[-1] == 25
+    assert committing_progress[0] < committing_progress[-1]
     await runtime.shutdown()
 
 
