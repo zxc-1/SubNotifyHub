@@ -13,7 +13,7 @@ from starlette.datastructures import Headers
 from crawler.db.sqlite import create_sqlite_pool, run_ddl
 from services.crawler.import_models import ImportPreview, ImportValidationError, LegacyNsfwRow, LegacyReadResult
 from services.crawler.import_runtime import ImportRuntime
-from services.crawler.import_service import create_preview_session, preview_legacy_rows
+from services.crawler.import_service import preview_legacy_rows, submit_preview_upload
 
 pytestmark = pytest.mark.asyncio
 
@@ -22,6 +22,22 @@ async def _pool(tmp_path: Path):
     pool = await create_sqlite_pool(str(tmp_path / "crawler.db"))
     await run_ddl(pool, Path("crawler/db/ddl_sqlite.sql"))
     return pool
+
+
+async def _preview_via_job(request, upload: UploadFile) -> ImportPreview:
+    """走 preview 后台 job 的完整路径：submit_preview_upload 入队 → worker 跑分类 → 取 job.preview。
+
+    与生产同一 seam：preview 不再同步返回 ImportPreview，而是先建 uploaded session + 入队 preview job，
+    worker 跑完把 ImportPreview 存进 job.preview。沿用旧的 `preview = await ...` 断言口径，
+    只是取值来源从同步返回值换成 job 终态载荷（不弱化任何断言）。"""
+    runtime: ImportRuntime = request.app.state.crawler_import
+    job = await submit_preview_upload(request, upload)
+    await runtime.worker.join()
+    done = runtime.jobs.get(job.job_id)
+    if done.status != "succeeded":
+        raise AssertionError(f"preview job did not succeed: status={done.status} error={done.error}")
+    assert done.preview is not None
+    return done.preview
 
 
 def _row(**overrides: object) -> LegacyNsfwRow:
@@ -100,6 +116,104 @@ async def test_preview_empty_database_counts_all_rows_as_insert(tmp_path: Path) 
     assert preview.update_rows == 0
     assert preview.conflict_rows == 0
     assert preview.blocked is False
+
+
+async def test_preview_db_matching_does_not_scale_connections_per_row(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """性能契约：preview 的 DB 匹配开销必须与行数无关（批量 SQL），不是逐行往返。
+
+    现状 preview_legacy_rows 对每行调 _match_article_ids 逐行查库，连接数随行数线性增长（O(N)），
+    在真实 30 万行库上外推数百分钟。根治后应改用 staging + 一条批量 JOIN，连接开销 O(1)。
+    """
+    import crawler.db.sqlite as sqlite_mod
+
+    pool = await _pool(tmp_path)
+
+    opens = 0
+    original_open = sqlite_mod._open_connection
+
+    async def _counting_open(db_path: str, public_db_path: str):
+        nonlocal opens
+        opens += 1
+        return await original_open(db_path, public_db_path)
+
+    monkeypatch.setattr(sqlite_mod, "_open_connection", _counting_open)
+
+    rows = [
+        _row(
+            row_number=i,
+            tid=3366000 + i,
+            detail_url=f"https://www.sehuatang.org/forum.php?mod=viewthread&tid={3366000 + i}&extra=page%3D1",
+        )
+        for i in range(1, 61)
+    ]
+
+    preview = await preview_legacy_rows(pool, rows)
+
+    assert preview.insert_rows == 60
+    # O(1) 连接开销：与 60 行无关，给足量宽松上限（建 staging + attach + 分类）。
+    assert opens <= 12, f"preview 对 60 行开了 {opens} 个连接，说明仍在逐行查库（O(N)）"
+
+
+async def test_preview_classification_does_not_emit_detach_warning(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """只读分类路径跑完必须干净 DETACH，不刷 staging 清理警告。
+
+    只读路径无 commit/rollback，若 stats SELECT 的游标未关，SQLite 视语句活跃，
+    DETACH 撞 'database is locked'，每次 preview 都刷警告。此测试钉住无噪音。"""
+    import logging
+
+    pool = await _pool(tmp_path)
+    # 造命中行：库里已有 article，导入同一 identity 触发 DB 分类（skip/update），走 attach+DETACH。
+    await _insert_article(pool, tid=3366044, source="sehuatang", detail_url="https://www.sehuatang.org/forum.php?mod=viewthread&tid=3366044")
+
+    with caplog.at_level(logging.WARNING):
+        preview = await preview_legacy_rows(pool, [_row()])
+
+    assert preview.total_rows == 1
+    detach_warnings = [rec for rec in caplog.records if "staging" in rec.getMessage() and "清理失败" in rec.getMessage()]
+    assert not detach_warnings, f"preview 分类不应产生 DETACH 清理警告，实际 {[r.getMessage() for r in detach_warnings]}"
+
+
+async def test_import_matches_detail_url_join_uses_index_not_full_scan(tmp_path: Path) -> None:
+    """性能契约：分类 SQL 的 detail_url 匹配 JOIN 必须走 uq_article_detail_url 索引，不得全表扫描。
+
+    profiling 显示两条 detail_url 匹配 JOIN 占 preview 88% 墙钟（各 ~1.4s / 4000 行），因为
+    uq_article_detail_url 是带 WHERE 的部分唯一索引，JOIN 未带同样谓词时规划器用不上它，
+    对 42 万行 article 逐行全表扫描。加 `a.detail_url IS NOT NULL AND a.detail_url <> ''`
+    谓词后规划器可用索引。本测试对匹配语句跑 EXPLAIN QUERY PLAN，断言不含 SCAN。"""
+    import aiosqlite
+
+    pool = await _pool(tmp_path)
+    await _insert_article(pool, tid=3366044, source="sehuatang", detail_url="https://www.sehuatang.org/forum.php?mod=viewthread&tid=3366044")
+
+    # 直接对 public.article 的 canonical detail_url 匹配形态跑 EXPLAIN，验证走索引而非 SCAN。
+    async with pool.pool.acquire() as conn:
+        raw = conn._raw
+        plan = await (
+            await raw.execute(
+                "EXPLAIN QUERY PLAN SELECT a.id FROM public.article a WHERE a.detail_url IS NOT NULL AND a.detail_url <> '' AND a.detail_url = ?",
+                ("https://www.sehuatang.org/forum.php?mod=viewthread&tid=3366044",),
+            )
+        ).fetchall()
+    detail = " ".join(str(row["detail"]) for row in plan)
+    assert "USING" in detail and "INDEX" in detail and "SCAN" not in detail, f"detail_url 匹配未走索引，EXPLAIN: {detail}"
+    _ = aiosqlite
+
+
+async def test_preview_matches_via_index_predicate_does_not_regress_classification(tmp_path: Path) -> None:
+    """加索引谓词后，命中 detail_url 的行分类结果不变（仍能匹配上已有 article）。"""
+    pool = await _pool(tmp_path)
+    await _insert_article(
+        pool,
+        tid=3366044,
+        source="sehuatang",
+        detail_url="https://www.sehuatang.org/forum.php?mod=viewthread&tid=3366044&extra=page%3D1",
+        raw={},
+    )
+
+    preview = await preview_legacy_rows(pool, [_row()])
+
+    assert preview.skip_rows == 1
+    assert preview.insert_rows == 0
 
 
 async def test_preview_existing_legacy_raw_empty_is_skip_without_meta_backfill(tmp_path: Path) -> None:
@@ -336,7 +450,7 @@ async def test_create_preview_session_streams_csv_to_runtime_tmp_and_registers_s
         ),
     )
 
-    preview = await create_preview_session(request, upload)
+    preview = await _preview_via_job(request, upload)
 
     assert preview.file_name == "legacy.csv"
     assert preview.file_type == "csv"
@@ -351,6 +465,7 @@ async def test_create_preview_session_streams_csv_to_runtime_tmp_and_registers_s
     assert session.source_path is not None
     assert session.source_path.exists()
     assert session.file_sha256 == preview.file_sha256
+    await runtime.shutdown()
 
 
 async def test_create_preview_session_passes_reader_iterable_to_preview_without_materializing(
@@ -381,12 +496,13 @@ async def test_create_preview_session_passes_reader_iterable_to_preview_without_
     monkeypatch.setattr(import_service, "read_legacy_nsfw_csv", _fake_reader)
     monkeypatch.setattr(import_service, "preview_legacy_rows", _fake_preview)
 
-    preview = await create_preview_session(
+    preview = await _preview_via_job(
         request,
         UploadFile(filename="legacy.csv", file=BytesIO(b"website,title,tid,magnet,detail_url,sub_type\n")),
     )
 
     assert preview.source_rows == 1
+    await runtime.shutdown()
 
 
 async def test_create_preview_session_rejects_oversized_upload_and_removes_partial_file(tmp_path: Path) -> None:
@@ -396,7 +512,7 @@ async def test_create_preview_session_rejects_oversized_upload_and_removes_parti
     upload = UploadFile(filename="legacy.csv", file=BytesIO(b"website,title,tid,magnet,detail_url\n" + (b"x" * 64)))
 
     with pytest.raises(ImportValidationError) as excinfo:
-        await create_preview_session(request, upload)
+        await submit_preview_upload(request, upload)
 
     assert excinfo.value.code == "IMPORT_FILE_TOO_LARGE"
     assert not any((tmp_path / "imports").glob("*"))
@@ -413,7 +529,7 @@ async def test_create_preview_session_rejects_content_length_over_limit_before_s
     )
 
     with pytest.raises(ImportValidationError) as excinfo:
-        await create_preview_session(request, upload)
+        await submit_preview_upload(request, upload)
 
     assert excinfo.value.code == "IMPORT_FILE_TOO_LARGE"
     assert excinfo.value.details == {"max_bytes": 10}
@@ -435,7 +551,7 @@ async def test_create_preview_session_rejects_content_length_mismatch_after_stre
     )
 
     with pytest.raises(ImportValidationError) as excinfo:
-        await create_preview_session(request, upload)
+        await submit_preview_upload(request, upload)
 
     assert excinfo.value.code == "INVALID_IMPORT_FILE"
     assert excinfo.value.details["content_length"] == 10
@@ -450,7 +566,7 @@ async def test_create_preview_session_rejects_unsupported_extension_with_frozen_
     upload = UploadFile(filename="legacy.txt", file=BytesIO(b"not a supported import file"))
 
     with pytest.raises(ImportValidationError) as excinfo:
-        await create_preview_session(request, upload)
+        await submit_preview_upload(request, upload)
 
     assert excinfo.value.code == "UNSUPPORTED_IMPORT_FILE_TYPE"
     assert excinfo.value.details == {"extension": ".txt"}
@@ -476,7 +592,7 @@ async def test_create_preview_session_rejects_low_disk_space_before_writing_uplo
     monkeypatch.setattr(shutil, "disk_usage", lambda _path: shutil._ntuple_diskusage(total=1024, used=1023, free=1))
 
     with pytest.raises(ImportValidationError) as excinfo:
-        await create_preview_session(request, upload)
+        await submit_preview_upload(request, upload)
 
     assert excinfo.value.code == "IMPORT_DISK_SPACE_LOW"
     assert not any((tmp_path / "imports").glob("*"))

@@ -281,7 +281,12 @@ export interface ImportApplyResult {
 }
 
 export type ImportJobStatus = 'queued' | 'running' | 'succeeded' | 'failed'
-export type ImportJobPhase = 'reading' | 'backup' | 'committing' | 'done' | 'failed' | null
+// analyzing：preview job 读完源文件后跑批量分类 SQL 的阶段（apply job 不会出现）。
+export type ImportJobPhase = 'reading' | 'analyzing' | 'backup' | 'committing' | 'done' | 'failed' | null
+
+// preview job 与 apply job 共用同一 ImportJob 与轮询端点，靠 kind 区分终态载荷：
+// preview -> job.preview（分类统计），apply -> job.result（写入结果）。
+export type ImportJobKind = 'preview' | 'apply'
 
 export interface ImportJob {
   job_id: string
@@ -292,7 +297,10 @@ export interface ImportJob {
   total_rows: number | null
   started_at: string | null
   finished_at: string | null
+  kind?: ImportJobKind
   result: ImportApplyResult | null
+  // preview-kind job 成功时的分类统计终态；apply-kind job 恒为 null。
+  preview?: ImportPreview | null
   error: ImportIssue | null
 }
 
@@ -403,10 +411,12 @@ export function useCrawlerApi() {
     imports: {
       // 大文件上传：底层走 ApiClient 受控 XHR helper，保留 CSRF/401/错误类型语义并暴露上传进度。
       // helper 已返回 unwrap 后的 data，故此处不再 unwrap。
-      preview(file: File, options?: ImportPreviewOptions): Promise<ImportPreview> {
+      // 上传完成不再同步返回 ImportPreview：后端落盘 + 入队 preview job，立即返回 queued ImportJob；
+      // 分类统计在 job succeeded 后的 job.preview，前端复用 jobStatus 轮询。
+      preview(file: File, options?: ImportPreviewOptions): Promise<ImportJob> {
         const form = new FormData()
         form.append('file', file, file.name)
-        return api.uploadFormWithProgress<ImportPreview>(`${PREFIX}/import/preview`, form, {
+        return api.uploadFormWithProgress<ImportJob>(`${PREFIX}/import/preview`, form, {
           timeoutMs: IMPORT_TIMEOUT_MS,
           onProgress: options?.onProgress,
           signal: options?.signal,

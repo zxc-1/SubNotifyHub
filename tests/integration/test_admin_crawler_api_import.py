@@ -170,7 +170,22 @@ def real_client(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> TestClient:
         yield c
 
 
+def _poll_job_terminal(client: TestClient, job_id: str) -> dict[str, Any]:
+    """轮询 job 状态直到终态（succeeded/failed），返回终态 job data。"""
+    for _ in range(40):
+        status_resp = client.get(f"/admin/crawler/api/import/jobs/{job_id}")
+        assert status_resp.status_code == 200
+        status_body = status_resp.json()
+        assert status_body["success"] is True
+        terminal = status_body["data"]
+        if terminal["status"] in {"succeeded", "failed"}:
+            return terminal
+        time.sleep(0.05)
+    raise AssertionError(f"import job {job_id} did not reach terminal state")
+
+
 def test_real_import_preview_apply_and_job_status_flow(real_client: TestClient) -> None:
+    # preview 现在走后台 job：POST 立即返回 queued preview job，统计在 job 成功后的 preview 字段。
     preview_resp = real_client.post(
         "/admin/crawler/api/import/preview",
         files={
@@ -186,11 +201,18 @@ def test_real_import_preview_apply_and_job_status_flow(real_client: TestClient) 
     assert preview_resp.status_code == 200
     preview_body = preview_resp.json()
     assert preview_body["success"] is True
-    preview = preview_body["data"]
-    assert preview["insert_rows"] == 1
-    assert preview["import_id"].startswith("imp_")
+    preview_job = preview_body["data"]
+    assert preview_job["status"] == "queued"
+    assert preview_job["phase"] is None
+    assert preview_job["import_id"].startswith("imp_")
 
-    apply_resp = real_client.post("/admin/crawler/api/import/apply", json={"import_id": preview["import_id"], "confirm": True})
+    preview_terminal = _poll_job_terminal(real_client, preview_job["job_id"])
+    assert preview_terminal["status"] == "succeeded"
+    preview = preview_terminal["preview"]
+    assert preview["insert_rows"] == 1
+    assert preview["import_id"] == preview_job["import_id"]
+
+    apply_resp = real_client.post("/admin/crawler/api/import/apply", json={"import_id": preview_job["import_id"], "confirm": True})
     assert apply_resp.status_code == 200
     apply_body = apply_resp.json()
     assert apply_body["success"] is True
@@ -198,18 +220,7 @@ def test_real_import_preview_apply_and_job_status_flow(real_client: TestClient) 
     assert job["status"] == "queued"
     assert job["phase"] is None
 
-    terminal = None
-    for _ in range(20):
-        status_resp = real_client.get(f"/admin/crawler/api/import/jobs/{job['job_id']}")
-        assert status_resp.status_code == 200
-        status_body = status_resp.json()
-        assert status_body["success"] is True
-        terminal = status_body["data"]
-        if terminal["status"] in {"succeeded", "failed"}:
-            break
-        time.sleep(0.05)
-
-    assert terminal is not None
+    terminal = _poll_job_terminal(real_client, job["job_id"])
     assert terminal["status"] == "succeeded"
     assert terminal["phase"] == "done"
     assert terminal["result"]["insert_rows"] == 1
@@ -232,7 +243,13 @@ def test_real_import_preview_errors_use_frozen_issue_shape(real_client: TestClie
     assert response.status_code == 200
     body = response.json()
     assert body["success"] is True
-    issue = body["data"]["errors"][0]
+    preview_job = body["data"]
+    assert preview_job["status"] == "queued"
+
+    # preview 分类跑完（含 blocking 校验错误）仍是 succeeded；错误落在 preview 字段。
+    terminal = _poll_job_terminal(real_client, preview_job["job_id"])
+    assert terminal["status"] == "succeeded"
+    issue = terminal["preview"]["errors"][0]
     assert issue["row"] == 1
     assert issue["code"] == "INVALID_IMPORT_SOURCE"
     assert issue["source"] == "unknown"

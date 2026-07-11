@@ -223,10 +223,10 @@ class CrawlerAdminUsecase:
         from services.crawler.import_models import ImportValidationError
 
         try:
-            preview = await import_service.create_preview_session(self.request, upload_file)
+            job = await import_service.submit_preview_upload(self.request, upload_file)
         except ImportValidationError as exc:
             return _resp_err(exc.code, exc.message, details=exc.details or None)
-        return _resp_ok(data=_encode_import_contract(preview))
+        return _resp_ok(data=_encode_import_contract(job))
 
     async def import_apply(self, *, import_id: str, confirm: bool) -> dict[str, Any]:
         from services.crawler import import_service

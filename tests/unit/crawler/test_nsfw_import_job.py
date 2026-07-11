@@ -14,11 +14,27 @@ from fastapi import UploadFile
 
 from crawler.db.sqlite import create_sqlite_pool, run_ddl
 from services.crawler.import_job_models import ImportApplyResult
-from services.crawler.import_models import ImportValidationError
+from services.crawler.import_models import ImportPreview, ImportValidationError
 from services.crawler.import_runtime import ImportRuntime
-from services.crawler.import_service import create_import_staging, create_preview_session, get_import_job, submit_apply_job
+from services.crawler.import_service import create_import_staging, get_import_job, submit_apply_job, submit_preview_upload
 
 pytestmark = pytest.mark.asyncio
+
+
+async def _preview_via_job(request, upload: UploadFile) -> ImportPreview:
+    """走 preview 后台 job 的完整路径：submit_preview_upload 入队 → worker 跑分类 → 取 job.preview。
+
+    与生产同一 seam：preview 不再同步返回 ImportPreview，而是先建 uploaded session + 入队 preview job，
+    worker 跑完把 ImportPreview 存进 job.preview。测试沿用旧的 `preview = await ...` 断言口径，
+    只是取值来源从同步返回值换成 job 终态载荷（不弱化任何断言）。"""
+    runtime: ImportRuntime = request.app.state.crawler_import
+    job = await submit_preview_upload(request, upload)
+    await runtime.worker.join()
+    done = runtime.jobs.get(job.job_id)
+    if done.status != "succeeded":
+        raise AssertionError(f"preview job did not succeed: status={done.status} error={done.error}")
+    assert done.preview is not None
+    return done.preview
 
 
 async def _successful_runner(runtime: ImportRuntime, job_id: str) -> ImportApplyResult:
@@ -189,7 +205,7 @@ async def test_default_apply_runner_inserts_rows_creates_backup_and_updates_fts(
             b"https://www.sehuatang.org/forum.php?mod=viewthread&tid=3366044,movie\n"
         ),
     )
-    preview = await create_preview_session(request, upload)
+    preview = await _preview_via_job(request, upload)
     session_before = runtime.sessions.get(preview.import_id)
     assert session_before.source_path is not None
     source_path = session_before.source_path
@@ -266,7 +282,7 @@ async def test_default_apply_runner_reports_backup_failed_with_stable_error_code
             b"https://www.sehuatang.org/forum.php?mod=viewthread&tid=3366044,movie\n"
         ),
     )
-    preview = await create_preview_session(request, upload)
+    preview = await _preview_via_job(request, upload)
 
     from services.crawler import import_service
 
@@ -303,7 +319,7 @@ async def test_default_apply_runner_passes_staging_iterable_without_materializin
             b"https://www.sehuatang.org/forum.php?mod=viewthread&tid=3366044,movie\n"
         ),
     )
-    preview = await create_preview_session(request, upload)
+    preview = await _preview_via_job(request, upload)
 
     from services.crawler import import_service
 
@@ -346,7 +362,7 @@ async def test_default_apply_runner_reports_duplicate_identity_rows_and_skips_bu
             b"https://www.sehuatang.org/forum.php?mod=viewthread&tid=3366044,movie\n"
         ),
     )
-    preview = await create_preview_session(request, upload)
+    preview = await _preview_via_job(request, upload)
     assert preview.duplicate_identity_rows == 1
 
     job = await runtime.submit_apply_job(preview.import_id, confirm=True)
@@ -393,7 +409,7 @@ async def test_default_apply_runner_fills_missing_existing_field_and_counts_upda
             b"https://www.sehuatang.org/forum.php?mod=viewthread&tid=3366044,movie\n"
         ),
     )
-    preview = await create_preview_session(request, upload)
+    preview = await _preview_via_job(request, upload)
     assert preview.update_rows == 1
 
     job = await runtime.submit_apply_job(preview.import_id, confirm=True)
@@ -439,7 +455,7 @@ async def test_default_apply_runner_updates_newer_nonempty_fields(tmp_path: Path
             b"https://www.sehuatang.org/forum.php?mod=viewthread&tid=3366044,New Section,New Category,2026-01-03 00:00:00,movie\n"
         ),
     )
-    preview = await create_preview_session(request, upload)
+    preview = await _preview_via_job(request, upload)
     assert preview.update_rows == 1
 
     job = await runtime.submit_apply_job(preview.import_id, confirm=True)
@@ -485,7 +501,7 @@ async def test_default_apply_runner_counts_stale_without_rolling_back_existing_f
             b"https://www.sehuatang.org/forum.php?mod=viewthread&tid=3366044,movie,2026-01-01 00:00:00\n"
         ),
     )
-    preview = await create_preview_session(request, upload)
+    preview = await _preview_via_job(request, upload)
     assert preview.stale_rows == 1
 
     job = await runtime.submit_apply_job(preview.import_id, confirm=True)
@@ -534,7 +550,7 @@ async def test_default_apply_runner_creates_missing_flags_without_overwriting_ex
         ),
     )
 
-    preview = await create_preview_session(request, upload)
+    preview = await _preview_via_job(request, upload)
     assert preview.skip_rows == 1
     job = await runtime.submit_apply_job(preview.import_id, confirm=True)
     await runtime.worker.join()
@@ -583,7 +599,7 @@ async def test_default_apply_runner_preserves_existing_flags_when_import_has_dif
         ),
     )
 
-    preview = await create_preview_session(request, upload)
+    preview = await _preview_via_job(request, upload)
     assert preview.skip_rows == 1
     job = await runtime.submit_apply_job(preview.import_id, confirm=True)
     await runtime.worker.join()
@@ -633,7 +649,7 @@ async def test_default_apply_runner_merges_extra_csv_fields_into_existing_raw_wi
         ),
     )
 
-    preview = await create_preview_session(request, upload)
+    preview = await _preview_via_job(request, upload)
     assert preview.update_rows == 1
 
     job = await runtime.submit_apply_job(preview.import_id, confirm=True)
@@ -666,7 +682,7 @@ async def test_default_apply_runner_commits_from_staging_sql_without_python_row_
             b"https://www.sehuatang.org/forum.php?mod=viewthread&tid=3366044,movie\n"
         ),
     )
-    preview = await create_preview_session(request, upload)
+    preview = await _preview_via_job(request, upload)
 
     from services.crawler import import_service
 
@@ -704,7 +720,7 @@ async def test_default_apply_runner_rolls_back_business_writes_on_cancelled_erro
             b"https://www.sehuatang.org/forum.php?mod=viewthread&tid=3366044,movie\n"
         ),
     )
-    preview = await create_preview_session(request, upload)
+    preview = await _preview_via_job(request, upload)
 
     from services.crawler import import_service
 
@@ -740,7 +756,7 @@ async def test_apply_rejects_blocked_preview_session_without_enqueuing_job(tmp_p
             b"https://example.invalid/detail,movie\n"
         ),
     )
-    preview = await create_preview_session(request, upload)
+    preview = await _preview_via_job(request, upload)
     assert preview.blocked is True
 
     with pytest.raises(ImportValidationError) as excinfo:
@@ -834,7 +850,7 @@ async def test_apply_rejects_changed_preview_file_without_enqueuing_job(tmp_path
             b"https://www.sehuatang.org/forum.php?mod=viewthread&tid=3366044,movie\n"
         ),
     )
-    preview = await create_preview_session(request, upload)
+    preview = await _preview_via_job(request, upload)
     session = runtime.sessions.get(preview.import_id)
     assert session.source_path is not None
     session.source_path.write_bytes(
@@ -866,7 +882,7 @@ async def test_apply_rejects_low_disk_space_without_enqueuing_job(tmp_path: Path
             b"https://www.sehuatang.org/forum.php?mod=viewthread&tid=3366044,movie\n"
         ),
     )
-    preview = await create_preview_session(request, upload)
+    preview = await _preview_via_job(request, upload)
     monkeypatch.setattr(shutil, "disk_usage", lambda _path: shutil._ntuple_diskusage(total=1024, used=1023, free=1))
 
     with pytest.raises(ImportValidationError) as excinfo:
@@ -950,3 +966,141 @@ async def test_file_based_staging_schema_is_attachable_and_indexes_tid_candidate
         assert [(row["source"], row["tid_candidate"]) for row in candidates] == [("x1080x", 1040669), ("x1080x", 10406690000)]
     finally:
         conn.close()
+
+
+# ---------------------------------------------------------------------------
+# Preview background job (phase 3): preview 也走后台 job + 同一轮询端点
+# ---------------------------------------------------------------------------
+
+
+async def _successful_preview_runner(runtime: ImportRuntime, job_id: str):
+    """注入式 preview runner：模拟 reading 阶段推进 + 产出 ImportPreview 终态。"""
+    from services.crawler.import_models import ImportPreview
+
+    await runtime.jobs.mark_running(job_id, phase="reading", progress_rows=2, total_rows=2)
+    return ImportPreview(
+        import_id=runtime.jobs.get(job_id).import_id,
+        file_name="legacy.csv",
+        file_type="csv",
+        source_rows=2,
+        total_rows=2,
+        valid_rows=2,
+        insert_rows=2,
+    )
+
+
+async def test_submit_preview_job_returns_queued_preview_kind_job_and_worker_produces_preview() -> None:
+    runtime = ImportRuntime(preview_runner=_successful_preview_runner)
+    await runtime.start()
+    runtime.sessions.create_preview(import_id="imp-p1", total_rows=2, status="uploaded")
+
+    job = await runtime.submit_preview_job("imp-p1")
+
+    assert job.job_id.startswith("job_")
+    assert job.import_id == "imp-p1"
+    assert job.kind == "preview"
+    assert job.status == "queued"
+    assert job.phase is None
+    assert job.result is None
+    assert job.preview is None
+
+    await runtime.worker.join()
+    done = runtime.jobs.get(job.job_id)
+    assert done.kind == "preview"
+    assert done.status == "succeeded"
+    assert done.preview is not None
+    assert done.preview.insert_rows == 2
+    # preview job 不产出 apply 结果
+    assert done.result is None
+
+    await runtime.shutdown()
+
+
+async def test_active_preview_does_not_block_apply_submission() -> None:
+    """决策点 A1：preview 只读，不占用 apply 门禁。preview 运行时 apply 仍可提交（单 worker 串行入队）。"""
+    blocker = asyncio.Event()
+
+    async def slow_preview(runtime: ImportRuntime, job_id: str):
+        from services.crawler.import_models import ImportPreview
+
+        await runtime.jobs.mark_running(job_id, phase="reading", progress_rows=0, total_rows=1)
+        await blocker.wait()
+        return ImportPreview(import_id=runtime.jobs.get(job_id).import_id, insert_rows=1)
+
+    runtime = ImportRuntime(preview_runner=slow_preview, apply_runner=_successful_runner)
+    await runtime.start()
+    runtime.sessions.create_preview(import_id="imp-a", total_rows=1, status="uploaded")
+    runtime.sessions.create_preview(import_id="imp-b", total_rows=1)
+
+    await runtime.submit_preview_job("imp-a")
+    await asyncio.sleep(0)
+
+    # A1：active preview 不阻塞 apply，apply 门禁只看 active apply。
+    apply_job = await runtime.submit_apply_job("imp-b", confirm=True)
+    assert apply_job.status == "queued"
+
+    blocker.set()
+    await runtime.worker.join()
+    assert runtime.jobs.get(apply_job.job_id).status == "succeeded"
+    await runtime.shutdown()
+
+
+async def test_active_apply_does_not_block_preview_submission() -> None:
+    """决策点 A1：apply 门禁只作用于 apply。apply 运行时 preview 仍可提交（串行入队）。"""
+    blocker = asyncio.Event()
+
+    async def slow_apply(runtime: ImportRuntime, job_id: str) -> ImportApplyResult:
+        await runtime.jobs.mark_running(job_id, phase="reading", progress_rows=0, total_rows=1)
+        await blocker.wait()
+        return ImportApplyResult(applied=True, import_id=runtime.jobs.get(job_id).import_id, source_rows=1, backup_id="b", backup_name="b.db")
+
+    async def quick_preview(runtime: ImportRuntime, job_id: str):
+        from services.crawler.import_models import ImportPreview
+
+        return ImportPreview(import_id=runtime.jobs.get(job_id).import_id, insert_rows=1)
+
+    runtime = ImportRuntime(apply_runner=slow_apply, preview_runner=quick_preview)
+    await runtime.start()
+    runtime.sessions.create_preview(import_id="imp-apply", total_rows=1)
+    runtime.sessions.create_preview(import_id="imp-preview", total_rows=1, status="uploaded")
+
+    await runtime.submit_apply_job("imp-apply", confirm=True)
+    await asyncio.sleep(0)
+
+    # A1：active apply 不阻塞 preview 提交。
+    preview_job = await runtime.submit_preview_job("imp-preview")
+    assert preview_job.status == "queued"
+
+    blocker.set()
+    await runtime.worker.join()
+    assert runtime.jobs.get(preview_job.job_id).status == "succeeded"
+    await runtime.shutdown()
+
+
+async def test_preview_job_reports_reading_then_analyzing_phase(tmp_path: Path) -> None:
+    """phase：preview job 分类阶段用独立 analyzing phase 反馈进度（reading → analyzing → done）。"""
+    pool = await create_sqlite_pool(str(tmp_path / "crawler.db"))
+    await run_ddl(pool, Path("crawler/db/ddl_sqlite.sql"))
+    runtime = ImportRuntime(pool=pool, tmp_dir=tmp_path / "imports", max_bytes=1024 * 1024)
+    await runtime.start()
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(crawler_import=runtime)))
+    upload = UploadFile(
+        filename="legacy.csv",
+        file=BytesIO(
+            b"website,title,tid,magnet,detail_url,sub_type\n"
+            b"sehuatang,Phase Title,3366044,magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567,"
+            b"https://www.sehuatang.org/forum.php?mod=viewthread&tid=3366044,movie\n"
+        ),
+    )
+
+    job = await submit_preview_upload(request, upload)
+    await runtime.worker.join()
+
+    done = runtime.jobs.get(job.job_id)
+    assert done.status == "succeeded"
+    phases = [entry.phase for entry in runtime.jobs.history(job.job_id)]
+    assert "reading" in phases
+    assert "analyzing" in phases
+    assert phases.index("analyzing") > phases.index("reading")
+    assert phases[-1] == "done"
+    await runtime.shutdown()

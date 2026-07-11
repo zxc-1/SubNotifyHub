@@ -50,7 +50,9 @@ PREPARE_IMPORT_WORK_TABLES_SQL = """
         SELECT s.row_number, a.id
         FROM import_source_rows s
         JOIN public.article a
-          ON s.identity_canonical_detail_url IS NOT NULL
+          ON a.detail_url IS NOT NULL
+         AND a.detail_url <> ''
+         AND s.identity_canonical_detail_url IS NOT NULL
          AND s.identity_canonical_detail_url <> ''
          AND a.detail_url = s.identity_canonical_detail_url;
 
@@ -58,7 +60,9 @@ PREPARE_IMPORT_WORK_TABLES_SQL = """
         SELECT s.row_number, a.id
         FROM import_source_rows s
         JOIN public.article a
-          ON s.stored_detail_url IS NOT NULL
+          ON a.detail_url IS NOT NULL
+         AND a.detail_url <> ''
+         AND s.stored_detail_url IS NOT NULL
          AND s.stored_detail_url <> ''
          AND a.detail_url = s.stored_detail_url;
 

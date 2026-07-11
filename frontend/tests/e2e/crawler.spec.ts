@@ -350,6 +350,22 @@ test.describe('admin_crawler 数据导入向导', () => {
     truncated_errors: false,
   }
 
+  // preview 现在走后台 job：上传返回 queued preview job（kind=preview），轮询 jobs/** 到 succeeded 时统计在 job.preview。
+  // preview job 与 apply job 共用 jobs/** 端点，靠 URL 里的 job_id 区分（preview -> pjob_*，apply -> job_*）。
+  const PREVIEW_JOB_QUEUED = {
+    job_id: 'pjob_e2e_1', import_id: 'imp_e2e_1', status: 'queued', kind: 'preview',
+    phase: null, progress_rows: 0, total_rows: null, started_at: null, finished_at: null,
+    result: null, preview: null, error: null,
+  }
+  function previewJobSucceeded(preview: Record<string, unknown> = PREVIEW_OK) {
+    return {
+      job_id: 'pjob_e2e_1', import_id: 'imp_e2e_1', status: 'succeeded', kind: 'preview',
+      phase: 'done', progress_rows: 10, total_rows: 10,
+      started_at: '2026-07-06T15:30:02Z', finished_at: '2026-07-06T15:30:05Z',
+      result: null, preview, error: null,
+    }
+  }
+
   async function openImportModal(page: import('@playwright/test').Page) {
     await page.goto('/admin/crawler', { waitUntil: 'domcontentloaded' })
     await expect(page.getByRole('heading', { level: 1, name: '海报墙' })).toBeVisible({
@@ -383,7 +399,7 @@ test.describe('admin_crawler 数据导入向导', () => {
       return route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify({ success: true, data: PREVIEW_OK }),
+        body: JSON.stringify({ success: true, data: PREVIEW_JOB_QUEUED }),
       })
     })
 
@@ -395,28 +411,38 @@ test.describe('admin_crawler 数据导入向导', () => {
         contentType: 'application/json',
         body: JSON.stringify({
           success: true,
-          data: { job_id: 'job_e2e_1', import_id: 'imp_e2e_1', status: 'queued', phase: null, progress_rows: 0, total_rows: null, started_at: null, finished_at: null, result: null, error: null },
+          data: { job_id: 'job_e2e_1', import_id: 'imp_e2e_1', status: 'queued', kind: 'apply', phase: null, progress_rows: 0, total_rows: null, started_at: null, finished_at: null, result: null, preview: null, error: null },
         }),
       })
     })
 
-    let jobPoll = 0
+    // jobs/** 同时服务 preview job（pjob_*）与 apply job（job_*）：靠 URL 里的 job_id 分派。
+    // preview job 首次轮询即 succeeded 带 preview；apply job 首轮 running、次轮 succeeded 带 result。
+    let applyPoll = 0
     await page.route('**/crawler/api/import/jobs/**', async (route) => {
-      jobPoll += 1
+      const url = route.request().url()
+      if (url.includes('pjob_e2e_1')) {
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ success: true, data: previewJobSucceeded() }),
+        })
+      }
+      applyPoll += 1
       const running = {
-        job_id: 'job_e2e_1', import_id: 'imp_e2e_1', status: 'running', phase: 'reading',
-        progress_rows: 5, total_rows: 10, started_at: '2026-07-06T15:30:02Z', finished_at: null, result: null, error: null,
+        job_id: 'job_e2e_1', import_id: 'imp_e2e_1', status: 'running', kind: 'apply', phase: 'reading',
+        progress_rows: 5, total_rows: 10, started_at: '2026-07-06T15:30:02Z', finished_at: null, result: null, preview: null, error: null,
       }
       const succeeded = {
-        job_id: 'job_e2e_1', import_id: 'imp_e2e_1', status: 'succeeded', phase: 'done',
+        job_id: 'job_e2e_1', import_id: 'imp_e2e_1', status: 'succeeded', kind: 'apply', phase: 'done',
         progress_rows: 10, total_rows: 10, started_at: '2026-07-06T15:30:02Z', finished_at: '2026-07-06T15:31:00Z',
         result: { applied: true, import_id: 'imp_e2e_1', insert_rows: 8, update_rows: 1, skip_rows: 1, stale_rows: 0, conflict_rows: 0, invalid_rows: 0, duplicate_identity_rows: 0, backup_id: 'bak_1', backup_name: '20260706-public.db', sources: { sehuatang: 10 }, warnings: [] },
-        error: null,
+        preview: null, error: null,
       }
       return route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify({ success: true, data: jobPoll >= 2 ? succeeded : running }),
+        body: JSON.stringify({ success: true, data: applyPoll >= 2 ? succeeded : running }),
       })
     })
 
@@ -425,7 +451,8 @@ test.describe('admin_crawler 数据导入向导', () => {
 
     // preview 成功 → previewReady，展示统计
     await expect(page.locator('[data-test="import-state"]')).toHaveText('previewReady', { timeout: 5_000 })
-    await expect(page.locator('.import-stats')).toContainText('新增 8')
+    // 统计卡结构为「值 + 标签」两 span，渲染文本是「8新增」（值在前）。
+    await expect(page.locator('.import-stats')).toContainText('8新增')
 
     // multipart 断言：带 CSRF + Accept，boundary 自动生成，未被手动改写为 application/json
     expect(previewContentType).toContain('multipart/form-data')
@@ -449,13 +476,21 @@ test.describe('admin_crawler 数据导入向导', () => {
   test('preview 返回 errors 时进入 previewBlocked，确认按钮禁用且不发起 apply', async ({ page }) => {
     await authAndMock(page)
 
+    // preview job succeeded，但 job.preview 带 blocking errors → previewBlocked。
     await page.route('**/crawler/api/import/preview', async (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ success: true, data: PREVIEW_JOB_QUEUED }),
+      }),
+    )
+    await page.route('**/crawler/api/import/jobs/**', async (route) =>
       route.fulfill({
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify({
           success: true,
-          data: { ...PREVIEW_OK, errors: [{ code: 'INVALID_IMPORT_SOURCE', message: '未知来源 foobar' }] },
+          data: previewJobSucceeded({ ...PREVIEW_OK, errors: [{ code: 'INVALID_IMPORT_SOURCE', message: '未知来源 foobar' }] }),
         }),
       }),
     )
@@ -470,7 +505,7 @@ test.describe('admin_crawler 数据导入向导', () => {
     await selectImportFile(page)
 
     await expect(page.locator('[data-test="import-state"]')).toHaveText('previewBlocked', { timeout: 5_000 })
-    await expect(page.locator('.import-errors')).toContainText('未知来源 foobar')
+    await expect(page.locator('.import-notes-error')).toContainText('未知来源 foobar')
     await expect(page.locator('[data-test="import-confirm"]')).toBeDisabled()
 
     // 确认按钮禁用，点击不发起 apply
@@ -482,21 +517,24 @@ test.describe('admin_crawler 数据导入向导', () => {
     await authAndMock(page)
 
     await page.route('**/crawler/api/import/preview', async (route) =>
-      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: PREVIEW_OK }) }),
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: PREVIEW_JOB_QUEUED }) }),
     )
     await page.route('**/crawler/api/import/apply', async (route) =>
       route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify({ success: true, data: { job_id: 'job_e2e_2', import_id: 'imp_e2e_1', status: 'queued', phase: null, progress_rows: 0, total_rows: null, started_at: null, finished_at: null, result: null, error: null } }),
+        body: JSON.stringify({ success: true, data: { job_id: 'job_e2e_2', import_id: 'imp_e2e_1', status: 'queued', kind: 'apply', phase: null, progress_rows: 0, total_rows: null, started_at: null, finished_at: null, result: null, preview: null, error: null } }),
       }),
     )
-    // job 长期 running，保持 polling
+    // jobs/** 分派：preview job（pjob_*）首轮即 succeeded；apply job（job_*）长期 running，保持 polling。
     await page.route('**/crawler/api/import/jobs/**', async (route) => {
+      if (route.request().url().includes('pjob_e2e_1')) {
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: previewJobSucceeded() }) })
+      }
       return route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify({ success: true, data: { job_id: 'job_e2e_2', import_id: 'imp_e2e_1', status: 'running', phase: 'reading', progress_rows: 3, total_rows: 10, started_at: '2026-07-06T15:30:02Z', finished_at: null, result: null, error: null } }),
+        body: JSON.stringify({ success: true, data: { job_id: 'job_e2e_2', import_id: 'imp_e2e_1', status: 'running', kind: 'apply', phase: 'reading', progress_rows: 3, total_rows: 10, started_at: '2026-07-06T15:30:02Z', finished_at: null, result: null, preview: null, error: null } }),
       })
     })
 
@@ -518,16 +556,20 @@ test.describe('admin_crawler 数据导入向导', () => {
     await authAndMock(page)
 
     await page.route('**/crawler/api/import/preview', async (route) =>
-      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: PREVIEW_OK }) }),
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: PREVIEW_JOB_QUEUED }) }),
     )
     await page.route('**/crawler/api/import/apply', async (route) =>
       route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify({ success: true, data: { job_id: 'job_e2e_1', import_id: 'imp_e2e_1', status: 'queued', phase: null, progress_rows: 0, total_rows: null, started_at: null, finished_at: null, result: null, error: null } }),
+        body: JSON.stringify({ success: true, data: { job_id: 'job_e2e_1', import_id: 'imp_e2e_1', status: 'queued', kind: 'apply', phase: null, progress_rows: 0, total_rows: null, started_at: null, finished_at: null, result: null, preview: null, error: null } }),
       }),
     )
+    // jobs/** 分派：两份文件的 preview job（pjob_*）都首轮 succeeded；apply job（job_*）直接 succeeded。
     await page.route('**/crawler/api/import/jobs/**', async (route) => {
+      if (route.request().url().includes('pjob_e2e_1')) {
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: previewJobSucceeded() }) })
+      }
       return route.fulfill({
         status: 200,
         contentType: 'application/json',
@@ -537,12 +579,14 @@ test.describe('admin_crawler 数据导入向导', () => {
             job_id: 'job_e2e_1',
             import_id: 'imp_e2e_1',
             status: 'succeeded',
+            kind: 'apply',
             phase: 'done',
             progress_rows: 10,
             total_rows: 10,
             started_at: '2026-07-06T15:30:02Z',
             finished_at: '2026-07-06T15:31:00Z',
             result: { applied: true, import_id: 'imp_e2e_1', insert_rows: 8, update_rows: 1, skip_rows: 1, stale_rows: 0, conflict_rows: 0, invalid_rows: 0, duplicate_identity_rows: 0, backup_id: 'bak_1', backup_name: '20260706-public.db', sources: { sehuatang: 10 }, warnings: [] },
+            preview: null,
             error: null,
           },
         }),
