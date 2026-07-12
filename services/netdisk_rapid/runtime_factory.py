@@ -196,6 +196,8 @@ class NetdiskRapidRuntimeFactory:
                 reader_factory=lambda url, headers: HttpRangeReader(url, headers, client=http_client),
             )
         }
+        # The legacy usecase owns a synchronous internal audit store. Runtime
+        # task persistence remains on the async store used by the runner.
         usecase = NetdiskRapidUsecase(
             ShareProviderDetector(),
             NativeProbeRegistry(native_probes),
@@ -204,7 +206,6 @@ class NetdiskRapidRuntimeFactory:
             openlist_adapter,
             RapidMaterialResolver(allow_hybrid_hash=config.allow_hybrid_hash, hybrid_max_bytes=config.hybrid_max_bytes),
             targets,
-            store=store,
             uploader=uploader,
         )
         return _RuntimeComponents(
