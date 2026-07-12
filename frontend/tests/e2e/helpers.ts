@@ -91,20 +91,28 @@ export async function authAndMock(page: Page) {
           data: { labels: ['Mon', 'Tue'], values: [1, 2], range: 'week', total: 3 },
         })
       }
+      if (url.includes('/crawler/api/posters/sections')) {
+        return reply({ success: true, data: [] })
+      }
       if (url.includes('/crawler/api/posters')) {
         return reply({
           success: true,
-          data: [
-            {
-              id: 'p1',
-              title: 'Sample Movie',
-              cover: '',
-              source: 'sht',
-              status: 'pending',
-              ts: Date.now(),
-              tags: [],
-            },
-          ],
+          data: {
+            items: [
+              {
+                id: 'p1',
+                title: 'Sample Movie',
+                cover: '',
+                source: 'sht',
+                status: 'pending',
+                ts: Date.now(),
+                tags: [],
+              },
+            ],
+            total: 1,
+            offset: 0,
+            limit: 25,
+          },
         })
       }
       if (url.includes('/crawler/api/tasks')) {
@@ -189,17 +197,22 @@ export async function authAndMock(page: Page) {
     if (method === 'POST' && url.includes('/crawler/api/posters/refresh')) {
       return reply({
         success: true,
-        data: [
-          {
-            id: 'p1',
-            title: 'Sample Movie',
-            cover: '',
-            source: 'sht',
-            status: 'pending',
-            ts: Date.now(),
-            tags: [],
-          },
-        ],
+        data: {
+          items: [
+            {
+              id: 'p1',
+              title: 'Sample Movie',
+              cover: '',
+              source: 'sht',
+              status: 'pending',
+              ts: Date.now(),
+              tags: [],
+            },
+          ],
+          total: 1,
+          offset: 0,
+          limit: 25,
+        },
       })
     }
 
