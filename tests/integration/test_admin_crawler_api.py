@@ -126,6 +126,15 @@ def _ok_data(body: dict[str, Any]) -> Any:
     return body.get("data")
 
 
+def _ok_posters(body: dict[str, Any]) -> list[dict[str, Any]]:
+    """GET /posters 现返回 data={items, total}；取出 items 列表。"""
+
+    data = _ok_data(body)
+    if isinstance(data, dict):
+        return list(data.get("items") or [])
+    return list(data or [])
+
+
 def _err_obj(body: dict[str, Any]) -> dict[str, Any]:
     assert isinstance(body, dict)
     assert body.get("success") is False, f"expected success=False, got {body!r}"
@@ -375,7 +384,7 @@ def test_list_posters_strips_discuz_archiver_suffix_and_forum_breadcrumb_desc(cl
 
     resp = client.get("/admin/crawler/api/posters")
     assert resp.status_code == 200, resp.text
-    poster = _ok_data(resp.json())[0]
+    poster = _ok_posters(resp.json())[0]
     assert poster["title"] == "MIDA-619 [中文字幕](HD1080P) 示例标题"
     assert poster["desc"] == "配信開始日：2026-04-30"
 
@@ -434,7 +443,7 @@ def test_list_posters_backfills_t66y_desc_from_detail_when_list_row_has_no_raw(c
 
     resp = client.get("/admin/crawler/api/posters")
     assert resp.status_code == 200, resp.text
-    poster = _ok_data(resp.json())[0]
+    poster = _ok_posters(resp.json())[0]
     assert poster["desc"] == "【格式類型】：MP4"
 
 

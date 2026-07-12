@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Awaitable, Callable
 
+from crawler.db.section_aliases import SECTION_ALIAS_SEED
 from crawler.db.sqlite import SQLitePool
 
 MigrationFn = Callable[[SQLitePool], Awaitable[None]]
@@ -247,10 +248,40 @@ async def _ensure_external_metadata_cache(pool: SQLitePool) -> None:
     await pool.execute("CREATE INDEX IF NOT EXISTS crawler.idx_external_metadata_status_last_failed_at ON external_metadata_cache(status, last_failed_at)")
 
 
+async def _seed_section_aliases(pool: SQLitePool) -> None:
+    """把 section 别名种子写入 crawler_section_alias（抓取侧名 → 库内规范名）。
+
+    别名映射是运行时数据、存 DB（唯一存放处），此处仅为“重建库不丢种子”兜底。
+    用 INSERT OR IGNORE：绝不覆盖用户后来手工调整过的别名，只补空缺。
+    """
+
+    await pool.execute(
+        """
+        CREATE TABLE IF NOT EXISTS public.crawler_section_alias (
+          source TEXT NOT NULL DEFAULT '',
+          alias_name TEXT NOT NULL,
+          canonical_name TEXT NOT NULL,
+          PRIMARY KEY (source, alias_name)
+        )
+        """
+    )
+    for source, alias_name, canonical_name in SECTION_ALIAS_SEED:
+        await pool.execute(
+            """
+            INSERT OR IGNORE INTO public.crawler_section_alias (source, alias_name, canonical_name)
+            VALUES ($1, $2, $3)
+            """,
+            source,
+            alias_name,
+            canonical_name,
+        )
+
+
 _MIGRATIONS: tuple[Migration, ...] = (
     Migration("20260509_01_crawler_plans_keywords", ensure_crawler_plan_keywords_column),
     Migration("20260509_02_detail_fetch_attempts", _migrate_detail_fetch_attempts),
     Migration("20260706_01_external_metadata_cache", _ensure_external_metadata_cache),
+    Migration("20260712_01_section_alias_seed", _seed_section_aliases),
 )
 
 

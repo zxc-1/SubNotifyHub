@@ -3,7 +3,7 @@
 // DOM 蓝本：commit 9c97165e templates/pages/admin_dashboard.html
 // 区块：hero-bg poster-wall / hero 左 3 stat + 右双面板 / section flex-grid (chart+recent + services+pie)
 
-import { onMounted, onBeforeUnmount, computed, ref } from 'vue'
+import { onMounted, onBeforeUnmount, computed } from 'vue'
 import '@/styles/shared-base.css'
 import './dashboard.css'
 
@@ -29,10 +29,25 @@ const breakdown = computed(() => stats.value?.weekly_breakdown ?? null)
 const home = computed(() => store.home.data)
 const posterWallUrls = computed(() => home.value?.poster_wall_urls ?? [])
 void posterWallUrls.value // 保留供 auth 页 fetchDashboardHomePosters 复用，GlobalBackground 独立拉取
-const featuredPick = computed(() => home.value?.featured_pick ?? null)
-const upcomingItems = computed(() => home.value?.upcoming_items ?? [])
-const watchingItems = computed(() => home.value?.watching_items ?? [])
-const pushItems = computed(() => home.value?.push_items ?? [])
+
+function visibleText(value: unknown): string {
+  const text = String(value || '').trim()
+  return text && text !== '--' ? text : ''
+}
+
+const featuredPick = computed(() => {
+  const current = home.value?.featured_pick
+  return visibleText(current?.name) ? current : null
+})
+const upcomingItems = computed(() =>
+  (home.value?.upcoming_items ?? []).filter((item) => visibleText(item.name)),
+)
+const watchingItems = computed(() =>
+  (home.value?.watching_items ?? []).filter((item) => visibleText(item.name)),
+)
+const pushItems = computed(() =>
+  (home.value?.push_items ?? []).filter((item) => visibleText(item.text)),
+)
 
 // Forward 状态固定为运行中（不接 services API）；用 ServiceCard 渲染以复用其 scoped .service-poster 样式，消除原 template 硬编码
 const forwardState: ServiceState = { status: 'online', detail: '运行中' }
@@ -45,19 +60,13 @@ function refreshServicesAction(): void {
   void store.refreshServices({ refresh: true })
 }
 
-// 页面根节点挂载 `.is-ready`，用于沿用的 dashboard.css 首屏显隐规则。
-// 隐藏未就绪的页面；旧版 ESM 在 mount 后给 body 加 is-ready，这里改在 wrapper 上同步切换
-const isReady = ref(false)
-
 // `body.dashboard-home-frame { ... }` 在 base.css/responsive.css 控制首页全屏背景与海报墙
 // 高度，build-legacy-css 保留 body.X 选择器，所以这里也对齐旧版把 marker 写到真实 body。
 let accentTimer: ReturnType<typeof setInterval> | undefined
 
 onMounted(() => {
   document.body.classList.add('dashboard-home-frame')
-  void store.loadAll().finally(() => {
-    isReady.value = true
-  })
+  void store.loadAll()
   // 尊重 prefers-reduced-motion：不自动轮换 accent 配色（JS 驱动的周期变色，全局 CSS 压不住）
   const reduceMotion =
     typeof window !== 'undefined' &&
@@ -74,7 +83,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="legacy-page legacy-page-dashboard" :class="{ 'is-ready': isReady }">
+  <div class="legacy-page legacy-page-dashboard is-ready">
     <div class="hero-overlay"></div>
 
     <div class="content admin-dashboard-content">
@@ -108,7 +117,7 @@ onBeforeUnmount(() => {
             <div class="hero-right-panel">
               <div class="hero-panel-section">
                 <div class="panel-title">今日精选</div>
-                <div class="featured-pick">
+                <div v-if="featuredPick" class="featured-pick">
                   <div class="pick-badge">TOP 1</div>
                   <div class="pick-name">{{ featuredPick?.name ?? '—' }}</div>
                   <div class="pick-desc">{{ featuredPick?.desc ?? '' }}</div>

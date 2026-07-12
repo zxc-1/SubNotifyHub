@@ -137,6 +137,9 @@ class SehuatangPlugin:
                     "4K原版": 151,
                     "VR视频区": 160,
                     "欧美无码": 38,
+                    "动漫原创": 39,
+                    "三级写真": 107,
+                    "韩国主播": 152,
                 }
             self.section_map = mp
 

@@ -17,7 +17,7 @@ import json
 import threading
 import time
 from dataclasses import dataclass
-from typing import Optional, Tuple
+from typing import Any, Optional, Tuple
 
 import httpx
 
@@ -81,6 +81,13 @@ def _safe_preview(text: str, *, limit: int = 120) -> str:
     return t
 
 
+def _safe_login_response_preview(response_text: str, *, bind_token: str) -> str:
+    redacted = (response_text or "").replace(bind_token, "[REDACTED]") if bind_token else (response_text or "")
+    if "bindSecret" in redacted:
+        return "HDHive login response contained bindSecret: [REDACTED]"
+    return _safe_preview(redacted)
+
+
 def _extract_set_cookie_keys(resp: httpx.Response) -> list[str]:
     try:
         vals = resp.headers.get_list("set-cookie")
@@ -142,6 +149,47 @@ def _get_credentials() -> Tuple[Optional[str], Optional[str]]:
     return (None, None)
 
 
+def _decode_flight_value(raw: str) -> Any:
+    value: Any = raw
+    for _ in range(2):
+        if not isinstance(value, str):
+            break
+        try:
+            value = json.loads(value)
+        except (TypeError, json.JSONDecodeError):
+            break
+    return value
+
+
+def _find_login_bind_token(value: Any) -> str:
+    if isinstance(value, dict):
+        bind_token = value.get("bindSecret")
+        if isinstance(bind_token, str) and bind_token:
+            return bind_token
+        for nested in value.values():
+            found = _find_login_bind_token(nested)
+            if found:
+                return found
+    elif isinstance(value, list):
+        for nested in value:
+            found = _find_login_bind_token(nested)
+            if found:
+                return found
+    return ""
+
+
+def _extract_login_bind_token(response_text: str) -> str:
+    for line in (response_text or "").splitlines():
+        _segment, separator, raw = line.strip().partition(":")
+        if not separator:
+            continue
+        value = _decode_flight_value(raw.strip())
+        bind_token = _find_login_bind_token(value)
+        if bind_token:
+            return bind_token
+    return ""
+
+
 def _parse_jwt_exp(token: str) -> float:
     try:
         payload_b64 = token.split(".")[1]
@@ -155,7 +203,7 @@ def _parse_jwt_exp(token: str) -> float:
         return time.time() + 3600
 
 
-def _do_login_once(
+def _do_login_once_with_bind_token(
     *,
     username: str,
     password: str,
@@ -165,8 +213,8 @@ def _do_login_once(
     ua_kind: str,
     redirect_path: str,
     timeout_sec: float,
-) -> tuple[Optional[str], dict[str, str], _LoginDiag]:
-    """Execute one login attempt and return (token, cookies, diag)."""
+) -> tuple[Optional[str], dict[str, str], str, _LoginDiag]:
+    """Execute one login attempt and return token, cookies, bind token, and diagnostics."""
 
     ua = UA_DESKTOP if ua_kind == "desktop" else UA_MOBILE
     tree = build_router_state_tree_for_login_variant(router_tree_kind)
@@ -229,6 +277,7 @@ def _do_login_once(
             cookies_out = {}
 
     token = cookies_out.get(token_cookie) or None
+    bind_token = _extract_login_bind_token(resp.text)
     diag = _LoginDiag(
         ok=bool(token),
         status_code=int(resp.status_code) if hasattr(resp, "status_code") else None,
@@ -240,9 +289,35 @@ def _do_login_once(
         router_tree_kind=str(router_tree_kind),
         ua_kind=str(ua_kind),
         redirect_path=str(redirect_path),
-        response_preview=_safe_preview(resp.text),
+        response_preview=_safe_login_response_preview(resp.text, bind_token=bind_token),
     )
-    return token, cookies_out, diag
+    return token, cookies_out, bind_token, diag
+
+
+def _do_login_once(
+    *,
+    username: str,
+    password: str,
+    action_id: str,
+    action_id_source: str,
+    router_tree_kind: str,
+    ua_kind: str,
+    redirect_path: str,
+    timeout_sec: float,
+) -> tuple[Optional[str], dict[str, str], _LoginDiag]:
+    """Backward-compatible login attempt without secure-session metadata."""
+
+    token, cookies, _bind_token, diag = _do_login_once_with_bind_token(
+        username=username,
+        password=password,
+        action_id=action_id,
+        action_id_source=action_id_source,
+        router_tree_kind=router_tree_kind,
+        ua_kind=ua_kind,
+        redirect_path=redirect_path,
+        timeout_sec=timeout_sec,
+    )
+    return token, cookies, diag
 
 
 def _build_login_strategies(*, prefer_fp: Optional[dict], redirect_path: str) -> list[dict]:
@@ -291,10 +366,15 @@ def _build_login_strategies(*, prefer_fp: Optional[dict], redirect_path: str) ->
     return uniq
 
 
-def _do_login(username: str, password: str, *, redirect_path: str = "/user/dashboard") -> tuple[Optional[str], dict[str, str]]:
+def _do_login_with_bind_token(
+    username: str,
+    password: str,
+    *,
+    redirect_path: str = "/user/dashboard",
+) -> tuple[Optional[str], dict[str, str], str]:
     """Robust login with self-heal and multiple fingerprints.
 
-    Returns (token, cookies). Token may be None.
+    Returns (token, cookies, bind_token). Token may be None.
     """
 
     s = get_settings()
@@ -315,7 +395,7 @@ def _do_login(username: str, password: str, *, redirect_path: str = "/user/dashb
 
         strategies = _build_login_strategies(prefer_fp=prefer_fp, redirect_path=redirect_path)
         for idx, st in enumerate(strategies, start=1):
-            token, cookies, diag = _do_login_once(
+            token, cookies, bind_token, diag = _do_login_once_with_bind_token(
                 username=username,
                 password=password,
                 action_id=action_id,
@@ -346,7 +426,7 @@ def _do_login(username: str, password: str, *, redirect_path: str = "/user/dashb
                     指纹=f"{diag.router_tree_kind}/{diag.ua_kind}",
                     redirect=diag.redirect_path,
                 )
-                return token, cookies
+                return token, cookies, bind_token
 
             # Token missing: if this looks like "action changed", invalidate and allow next round.
             biz.warn(
@@ -394,7 +474,18 @@ def _do_login(username: str, password: str, *, redirect_path: str = "/user/dashb
             "❌ HDHive 登录失败：未执行任何有效尝试，无法建立会话。建议：检查配置与网络后重试。",
             用户=username,
         )
-    return None, {}
+    return None, {}, ""
+
+
+def _do_login(username: str, password: str, *, redirect_path: str = "/user/dashboard") -> tuple[Optional[str], dict[str, str]]:
+    """Backward-compatible login API without secure-session metadata."""
+
+    token, cookies, _bind_token = _do_login_with_bind_token(
+        username,
+        password,
+        redirect_path=redirect_path,
+    )
+    return token, cookies
 
 
 def get_token(*, force_refresh: bool = False) -> Optional[str]:

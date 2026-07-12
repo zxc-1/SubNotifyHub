@@ -38,14 +38,17 @@ function bustedCover(cover: string | undefined, meta: ExternalMeta | null): stri
 }
 
 interface WallState {
+  // 仅当前页（服务端分页，翻页/筛选重新拉取）。
   posters: Poster[]
+  // 当前筛选条件下的全库命中数，供计算总页数。
+  total: number
+  // 全库 DISTINCT 板块（服务端派生，非配置硬编码），供板块筛选下拉使用。
+  sections: string[]
   filters: {
-    source: string
     time: 'all' | '24h' | '7d'
-    sort: 'newest' | 'oldest'
     query: string
     emby: 'all' | 'in' | 'out'
-    number: 'all' | 'has' | 'missing'
+    section: string
   }
   page: number
   pageSize: number
@@ -173,7 +176,9 @@ export const useCrawlerStore = defineStore('crawler', () => {
 
   const wall = reactive<WallState>({
     posters: [],
-    filters: { source: '', time: 'all', sort: 'newest', query: '', emby: 'all', number: 'all' },
+    total: 0,
+    sections: [],
+    filters: { time: 'all', query: '', emby: 'all', section: '' },
     page: 1,
     pageSize: 25,
     loading: false,
@@ -207,53 +212,71 @@ export const useCrawlerStore = defineStore('crawler', () => {
 
   // ----- wall -----
 
-  const filteredPosters = computed<Poster[]>(() => {
-    const q = wall.filters.query.trim().toLowerCase()
-    const { source, time, sort, emby, number } = wall.filters
-    let list = wall.posters.slice()
-    if (q) {
-      list = list.filter(
-        (p) =>
-          (p.title ?? '').toLowerCase().includes(q) ||
-          String(p.number ?? '').toLowerCase().includes(q) ||
-          String(p.tid ?? '').includes(q),
-      )
-    }
-    if (source) list = list.filter((p) => p.source === source)
-    if (emby === 'in') list = list.filter((p) => p.emby === true)
-    else if (emby === 'out') list = list.filter((p) => p.emby !== true)
-    if (number === 'has') list = list.filter((p) => Boolean(p.number))
-    else if (number === 'missing') list = list.filter((p) => !p.number)
-    const now = Date.now()
-    if (time === '24h') list = list.filter((p) => now - p.ts < 86_400_000)
-    else if (time === '7d') list = list.filter((p) => now - p.ts < 7 * 86_400_000)
-    if (sort === 'oldest') list.sort((a, b) => a.ts - b.ts)
-    else list.sort((a, b) => b.ts - a.ts)
-    return list
-  })
-
-  const pagedPosters = computed<Poster[]>(() => {
-    const start = (wall.page - 1) * wall.pageSize
-    return filteredPosters.value.slice(start, start + wall.pageSize)
-  })
+  // 服务端分页：wall.posters 只存“当前页”，全部筛选（q/section/emby/time）与翻页
+  // 都走服务端（见 loadPosters）。墙不再一次拉一大页做客户端过滤，因此任意板块/条件
+  // 都能一直翻页到底，且筛选命中的是全库而非当前页。
+  const pagedPosters = computed<Poster[]>(() => wall.posters)
+  // 兼容旧模板：filteredPosters 现等价于“当前页”（筛选已服务端化）。
+  const filteredPosters = pagedPosters
 
   const totalPages = computed(() =>
-    Math.max(1, Math.ceil(filteredPosters.value.length / Math.max(1, wall.pageSize))),
+    Math.max(1, Math.ceil(Math.max(0, wall.total) / Math.max(1, wall.pageSize))),
+  )
+
+  // 板块筛选项：全库 DISTINCT section（服务端派生，非配置硬编码，也非仅当前页）。
+  // 后端 /posters/sections 已归一（section→category COALESCE）并去空，此处按中文排序展示。
+  const wallSections = computed<string[]>(() =>
+    wall.sections.slice().sort((a, b) => a.localeCompare(b, 'zh-Hans-CN')),
   )
 
   let detailOpenRequestSeq = 0
+  // 请求序号：快速切筛选/防抖搜索会连发多次 loadPosters，只接受最新一次的结果，
+  // 避免旧响应后到覆盖新页（竞态）。
+  let wallLoadSeq = 0
+
+  async function loadSections(): Promise<void> {
+    try {
+      wall.sections = await api.posters.sections()
+    } catch (err) {
+      if (!isAbort(err)) console.warn('loadSections failed:', err)
+    }
+  }
+
+  function currentPosterQuery(): {
+    offset: number
+    limit: number
+    q: string
+    section: string
+    emby: 'all' | 'in' | 'out'
+    range: 'all' | '24h' | '7d'
+  } {
+    return {
+      offset: Math.max(0, (wall.page - 1) * wall.pageSize),
+      limit: wall.pageSize,
+      q: wall.filters.query.trim(),
+      section: wall.filters.section,
+      emby: wall.filters.emby,
+      range: wall.filters.time,
+    }
+  }
 
   async function loadPosters(refresh = false): Promise<void> {
+    const seq = ++wallLoadSeq
     wall.loading = true
     wall.error = null
     try {
-      wall.posters = refresh ? await api.posters.refresh() : await api.posters.list()
+      const query = currentPosterQuery()
+      const page = refresh ? await api.posters.refresh(query) : await api.posters.list(query)
+      // 丢弃过期响应：只有最新一次请求才允许写回状态。
+      if (seq !== wallLoadSeq) return
+      wall.posters = page.items
+      wall.total = page.total
       ready.value = true
       appStore.markSynced()
     } catch (err) {
-      if (!isAbort(err)) wall.error = describeError(err)
+      if (seq === wallLoadSeq && !isAbort(err)) wall.error = describeError(err)
     } finally {
-      wall.loading = false
+      if (seq === wallLoadSeq) wall.loading = false
     }
   }
 
@@ -261,12 +284,20 @@ export const useCrawlerStore = defineStore('crawler', () => {
     key: K,
     value: WallState['filters'][K],
   ): void {
+    const changed = wall.filters[key] !== value
     wall.filters[key] = value
+    if (!changed) return
+    // 任一筛选变更都回到第 1 页并重新向服务端取数（全部筛选服务端化）。
     wall.page = 1
+    void loadPosters()
   }
 
   function setWallPage(p: number): void {
-    wall.page = Math.max(1, Math.min(totalPages.value, p))
+    const next = Math.max(1, Math.min(totalPages.value, p))
+    if (next === wall.page) return
+    wall.page = next
+    // 翻页走服务端：取对应 offset 的一页。
+    void loadPosters()
   }
 
   async function openPosterDetail(id: number | string): Promise<void> {
@@ -943,6 +974,7 @@ export const useCrawlerStore = defineStore('crawler', () => {
   async function refreshAll(): Promise<void> {
     await Promise.allSettled([
       loadPosters(),
+      loadSections(),
       loadTasks(),
       loadMeta(),
       loadDashboard(),
@@ -975,6 +1007,7 @@ export const useCrawlerStore = defineStore('crawler', () => {
     filteredPosters,
     pagedPosters,
     totalPages,
+    wallSections,
     filteredTasks,
     pagedTasks,
     tasksTotalPages,
@@ -982,6 +1015,7 @@ export const useCrawlerStore = defineStore('crawler', () => {
     setTasksSearch,
     // wall
     loadPosters,
+    loadSections,
     setWallFilter,
     setWallPage,
     openPosterDetail,

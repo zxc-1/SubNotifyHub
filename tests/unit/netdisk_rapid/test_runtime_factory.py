@@ -147,6 +147,39 @@ async def test_runtime_factory_default_enabled_without_openlist_starts_and_openl
     await factory.shutdown(app)
 
 
+async def test_runtime_factory_quark_probe_failure_reaches_openlist_fallback(tmp_path):
+    app = FastAPI()
+    settings = SimpleNamespace(
+        NETDISK_RAPID_ENABLED=True,
+        CLOUD115_COOKIE="cookie",
+    )
+    factory = NetdiskRapidRuntimeFactory(settings=settings, store=PersistentNetdiskRapidStore(tmp_path / "runtime.db"))
+
+    runtime = await factory.startup(app)
+    try:
+        receipt = await runtime.facade.submit_share(
+            raw_url="https://pan.quark.cn/s/qid",
+            password=None,
+            target_cid="0",
+            target_type="115_normal",
+            options=RapidOptions(),
+        )
+        await runtime.worker.join()
+
+        task = await runtime.store.get_task(receipt.task_id)
+        attempts = await runtime.store.list_attempts(receipt.task_id)
+
+        assert task is not None
+        assert task.status.value == "failed"
+        assert task.error_code == "OPENLIST_FALLBACK_UNAVAILABLE"
+        assert [attempt.error_code for attempt in attempts if attempt.error_code is not None] == [
+            "NATIVE_PROBE_UNIMPLEMENTED",
+            "OPENLIST_FALLBACK_UNAVAILABLE",
+        ]
+    finally:
+        await factory.shutdown(app)
+
+
 async def test_runtime_factory_treats_boolean_target_credentials_as_missing():
     app = FastAPI()
     settings = SimpleNamespace(

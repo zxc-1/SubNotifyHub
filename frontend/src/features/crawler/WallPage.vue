@@ -19,75 +19,47 @@ import PosterGrid from './components/PosterGrid.vue'
 import { useCrawlerStore } from './store'
 import { useCrawlerApi } from './api'
 import { paginate } from './utils'
-import { SOURCE_FILTER_OPTIONS } from './sourceMap'
 import type { Poster } from './api'
 
 const store = useCrawlerStore()
 const api = useCrawlerApi()
 const toast = useToast()
-const { wall, filteredPosters, totalPages } = storeToRefs(store)
+const { wall, filteredPosters, totalPages, wallSections } = storeToRefs(store)
 
-// 来源筛选项使用 canonical id（SHT 项 value 为 sehuatang），集中维护于 sourceMap。
-const SOURCE_OPTIONS = SOURCE_FILTER_OPTIONS
 const TIME_OPTIONS = [
   { value: '24h', label: '24 小时' },
   { value: '7d', label: '7 天' },
   { value: 'all', label: '全部' },
-]
-const SORT_OPTIONS = [
-  { value: 'newest', label: '最新' },
-  { value: 'oldest', label: '最旧' },
 ]
 const EMBY_OPTIONS = [
   { value: 'all', label: '全部' },
   { value: 'in', label: '已入库' },
   { value: 'out', label: '未入库' },
 ]
-const NUMBER_OPTIONS = [
-  { value: 'all', label: '全部' },
-  { value: 'has', label: '有番号' },
-  { value: 'missing', label: '无番号' },
-]
 
-const openChip = ref<'source' | 'time' | 'sort' | 'emby' | 'number' | null>(null)
+const openChip = ref<'time' | 'emby' | 'section' | null>(null)
 
-const sourceLabel = computed(
-  () => SOURCE_OPTIONS.find((o) => o.value === wall.value.filters.source)?.label ?? '全部',
-)
 const timeLabel = computed(
   () => TIME_OPTIONS.find((o) => o.value === String(wall.value.filters.time))?.label ?? '全部',
-)
-const sortLabel = computed(
-  () => SORT_OPTIONS.find((o) => o.value === String(wall.value.filters.sort))?.label ?? '最新',
 )
 const embyLabel = computed(
   () => EMBY_OPTIONS.find((o) => o.value === String(wall.value.filters.emby))?.label ?? '全部',
 )
-const numberLabel = computed(
-  () => NUMBER_OPTIONS.find((o) => o.value === String(wall.value.filters.number))?.label ?? '全部',
-)
+const sectionLabel = computed(() => wall.value.filters.section || '全部')
 
-function toggleChip(key: 'source' | 'time' | 'sort' | 'emby' | 'number'): void {
+function toggleChip(key: 'time' | 'emby' | 'section'): void {
   openChip.value = openChip.value === key ? null : key
-}
-function pickSource(v: string): void {
-  store.setWallFilter('source', v)
-  openChip.value = null
 }
 function pickTime(v: string): void {
   store.setWallFilter('time', v as 'all' | '24h' | '7d')
-  openChip.value = null
-}
-function pickSort(v: string): void {
-  store.setWallFilter('sort', v as 'newest' | 'oldest')
   openChip.value = null
 }
 function pickEmby(v: string): void {
   store.setWallFilter('emby', v as 'all' | 'in' | 'out')
   openChip.value = null
 }
-function pickNumber(v: string): void {
-  store.setWallFilter('number', v as 'all' | 'has' | 'missing')
+function pickSection(v: string): void {
+  store.setWallFilter('section', v)
   openChip.value = null
 }
 
@@ -105,13 +77,16 @@ const { model: queryModel, flush: flushQuery } = useDebouncedSync(
   300,
 )
 
-const kpiTotal = computed(() => wall.value.posters.length)
+// 服务端分页后 wall.posters 只含当前页，故总数用服务端返回的全库命中数 wall.total。
+const kpiTotal = computed(() => wall.value.total)
+// 注意：24h 新增 / 已投递为“当前页内”的统计（服务端分页下无法从一页精确得出全局值）。
+// 如需全局精确值，应由后端统计接口提供；此处保持轻量、仅反映当前页。
 const kpiNew24h = computed(() => {
   const now = Date.now()
-  return wall.value.posters.filter((p) => now - p.ts < 86_400_000).length
+  return (wall.value.posters ?? []).filter((p) => now - p.ts < 86_400_000).length
 })
 const kpiDelivered = computed(
-  () => wall.value.posters.filter((p) => p.status === 'delivered').length,
+  () => (wall.value.posters ?? []).filter((p) => p.status === 'delivered').length,
 )
 
 const pageList = computed<Array<number | '…'>>(() => paginate(wall.value.page, totalPages.value))
@@ -200,6 +175,7 @@ async function onRefreshExternalMeta(id: Poster['id']): Promise<void> {
 onMounted(() => {
   // 海报与设置并行加载：搜索 provider 不依赖用户先打开设置弹窗。
   void store.loadPosters()
+  void store.loadSections()
   void store.loadSettings()
   document.addEventListener('click', onDocClick)
 })
@@ -280,33 +256,6 @@ onBeforeUnmount(() => {
 
           <div
             class="filter-chip"
-            data-filter="source"
-            tabindex="0"
-            role="button"
-            :class="{ open: openChip === 'source', 'has-value': wall.filters.source !== '' }"
-            @click="toggleChip('source')"
-            @keydown.enter.prevent="toggleChip('source')"
-            @keydown.space.prevent="toggleChip('source')"
-          >
-            <span data-label>来源：{{ sourceLabel }}</span>
-            <Icon name="caret" class="caret" />
-            <div class="popover" data-popover>
-              <button
-                v-for="opt in SOURCE_OPTIONS"
-                :key="opt.value"
-                class="popover-item"
-                :class="{ active: wall.filters.source === opt.value }"
-                :data-value="opt.value"
-                type="button"
-                @click.stop="pickSource(opt.value)"
-              >
-                {{ opt.label }}
-              </button>
-            </div>
-          </div>
-
-          <div
-            class="filter-chip"
             data-filter="time"
             tabindex="0"
             role="button"
@@ -326,36 +275,6 @@ onBeforeUnmount(() => {
                 :data-value="opt.value"
                 type="button"
                 @click.stop="pickTime(opt.value)"
-              >
-                {{ opt.label }}
-              </button>
-            </div>
-          </div>
-
-          <div
-            class="filter-chip"
-            data-filter="sort"
-            tabindex="0"
-            role="button"
-            :class="{
-              open: openChip === 'sort',
-              'has-value': String(wall.filters.sort) !== 'newest',
-            }"
-            @click="toggleChip('sort')"
-            @keydown.enter.prevent="toggleChip('sort')"
-            @keydown.space.prevent="toggleChip('sort')"
-          >
-            <span data-label>排序：{{ sortLabel }}</span>
-            <Icon name="caret" class="caret" />
-            <div class="popover" data-popover>
-              <button
-                v-for="opt in SORT_OPTIONS"
-                :key="opt.value"
-                class="popover-item"
-                :class="{ active: String(wall.filters.sort) === opt.value }"
-                :data-value="opt.value"
-                type="button"
-                @click.stop="pickSort(opt.value)"
               >
                 {{ opt.label }}
               </button>
@@ -391,30 +310,36 @@ onBeforeUnmount(() => {
 
           <div
             class="filter-chip"
-            data-filter="number"
+            data-filter="section"
             tabindex="0"
             role="button"
-            :class="{
-              open: openChip === 'number',
-              'has-value': String(wall.filters.number) !== 'all',
-            }"
-            @click="toggleChip('number')"
-            @keydown.enter.prevent="toggleChip('number')"
-            @keydown.space.prevent="toggleChip('number')"
+            :class="{ open: openChip === 'section', 'has-value': wall.filters.section !== '' }"
+            @click="toggleChip('section')"
+            @keydown.enter.prevent="toggleChip('section')"
+            @keydown.space.prevent="toggleChip('section')"
           >
-            <span data-label>番号：{{ numberLabel }}</span>
+            <span data-label>板块：{{ sectionLabel }}</span>
             <Icon name="caret" class="caret" />
             <div class="popover" data-popover>
               <button
-                v-for="opt in NUMBER_OPTIONS"
-                :key="opt.value"
                 class="popover-item"
-                :class="{ active: String(wall.filters.number) === opt.value }"
-                :data-value="opt.value"
+                :class="{ active: wall.filters.section === '' }"
+                data-value=""
                 type="button"
-                @click.stop="pickNumber(opt.value)"
+                @click.stop="pickSection('')"
               >
-                {{ opt.label }}
+                全部
+              </button>
+              <button
+                v-for="opt in wallSections"
+                :key="opt"
+                class="popover-item"
+                :class="{ active: wall.filters.section === opt }"
+                :data-value="opt"
+                type="button"
+                @click.stop="pickSection(opt)"
+              >
+                {{ opt }}
               </button>
             </div>
           </div>
@@ -435,7 +360,7 @@ onBeforeUnmount(() => {
             <path d="M21 15l-5-5L5 21" />
           </svg>
           <h3>暂无内容</h3>
-          <p>{{ wall.error || '试试切换时间范围、来源，或新建一条抓取任务' }}</p>
+          <p>{{ wall.error || '试试切换时间范围、板块，或新建一条抓取任务' }}</p>
           <router-link
             v-if="!wall.error"
             :to="{ path: '/admin/crawler/tasks', query: { new: '1' } }"
@@ -448,7 +373,7 @@ onBeforeUnmount(() => {
           </router-link>
         </div>
 
-        <div v-if="filteredPosters.length > 0 && totalPages > 1" class="pager" id="pager">
+        <div v-if="wall.total > 0 && totalPages > 1" class="pager" id="pager">
           <button
             class="pager-btn"
             type="button"
@@ -479,7 +404,7 @@ onBeforeUnmount(() => {
           >
             ›
           </button>
-          <span class="pager-info">共 {{ filteredPosters.length }} 条 · {{ totalPages }} 页</span>
+          <span class="pager-info">共 {{ wall.total }} 条 · {{ totalPages }} 页</span>
         </div>
       </div>
     </main>

@@ -1,6 +1,7 @@
 import { mount, flushPromises } from '@vue/test-utils'
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { nextTick } from 'vue'
+import type { DashboardHome, DashboardRecent } from '@/features/dashboard/api'
 
 let resolveLoadAll: (() => void) | null = null
 
@@ -8,9 +9,9 @@ const mockStore = {
   stats: { data: null, loading: true },
   services: { data: null, loading: true },
   hotlist: { data: null, loading: true },
-  recent: { data: null, loading: true },
+  recent: { data: null as DashboardRecent | null, loading: true },
   chart: { data: null, loading: true },
-  home: { data: null, loading: true },
+  home: { data: null as DashboardHome | null, loading: true },
   chartRange: 'week',
   loadAll: vi.fn(
     () =>
@@ -43,9 +44,11 @@ describe('DashboardPage ready state', () => {
           resolveLoadAll = resolve
         }),
     )
+    mockStore.recent.data = null
+    mockStore.home.data = null
   })
 
-  it('does not reveal empty zero dashboard before the first loadAll finishes', async () => {
+  it('reveals the dashboard immediately while loadAll continues in background', async () => {
     const DashboardPage = (await import('@/features/dashboard/DashboardPage.vue')).default
 
     const wrapper = mount(DashboardPage, {
@@ -62,7 +65,7 @@ describe('DashboardPage ready state', () => {
 
     await nextTick()
 
-    expect(wrapper.classes()).not.toContain('is-ready')
+    expect(wrapper.classes()).toContain('is-ready')
 
     resolveLoadAll?.()
     await flushPromises()
@@ -89,6 +92,51 @@ describe('DashboardPage ready state', () => {
     await nextTick()
 
     expect(wrapper.get('#recentViewAllLink').attributes('href')).toBe('/admin/dedup/monitor')
+  })
+
+  it('never fills discovery or watching panels from recent items or placeholder rows', async () => {
+    mockStore.recent.data = {
+      ok: true,
+      source: 'emby',
+      items: [
+        {
+          id: 'series-1',
+          display_title: '凡人修仙传',
+          episode_label: 'S01E01-S01E17 / S01E182',
+          media_type: 'episode',
+          added_at: new Date().toISOString(),
+        },
+      ],
+    }
+    mockStore.home.data = {
+      featured_pick: { name: '--', desc: '' },
+      upcoming_items: [{ name: '--', time_label: '--', is_today: false }],
+      watching_items: [{ name: '--', progress: 0, ep_label: '' }],
+      push_items: [{ text: '真实推送记录', ago: '刚刚' }],
+      poster_wall_urls: [],
+    }
+    const DashboardPage = (await import('@/features/dashboard/DashboardPage.vue')).default
+
+    const wrapper = mount(DashboardPage, {
+      global: {
+        stubs: {
+          RouterLink: true,
+          ServiceCard: true,
+          HotlistMini: true,
+          RecentList: true,
+          TrendBar: true,
+          LibraryDonut: true,
+        },
+      },
+    })
+
+    await nextTick()
+
+    expect(wrapper.find('.featured-pick').exists()).toBe(false)
+    expect(wrapper.findAll('.upcoming-row')).toHaveLength(0)
+    expect(wrapper.findAll('.watching-row')).toHaveLength(0)
+    expect(wrapper.text()).not.toContain('凡人修仙传')
+    expect(wrapper.text()).not.toContain('--')
   })
 
 })

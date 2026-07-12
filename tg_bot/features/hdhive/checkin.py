@@ -43,6 +43,12 @@ class HDHiveAccount:
     remark: str = ""
 
 
+class _HDHiveSessionCookies(dict[str, str]):
+    def __init__(self, cookies: dict[str, str], *, bind_token: str) -> None:
+        super().__init__(cookies)
+        self.bind_token = bind_token
+
+
 def _parse_accounts_from_settings() -> List[HDHiveAccount]:
     """Return accounts list from HDHIVE_ACCOUNTS (multi-account only).
 
@@ -363,7 +369,7 @@ def _normalize_checkin_payload(payload: dict[str, Any]) -> dict[str, Any]:
             return {
                 "ok": True,
                 "kind": "already",
-                "message": msg or "already_checked_in",
+                "message": "already_checked_in",
                 "description": desc,
                 "code": code,
                 "points": pts,
@@ -404,7 +410,7 @@ def _normalize_checkin_payload(payload: dict[str, Any]) -> dict[str, Any]:
             return {
                 "ok": True,
                 "kind": "already",
-                "message": msg or "already_checked_in",
+                "message": "already_checked_in",
                 "description": desc,
                 "code": code,
                 "points": pts,
@@ -428,9 +434,9 @@ def _login_get_cookies(*, username: str, password: str) -> dict[str, str] | None
 
     # NOTE: For robustness and to avoid code drift, we reuse the same login
     # pipeline by temporarily overriding credentials via direct call.
-    from .auth import _do_login  # local import to avoid circular import
+    from .auth import _do_login_with_bind_token  # local import to avoid circular import
 
-    token, cookies = _do_login(username, password, redirect_path="/")
+    token, cookies, bind_token = _do_login_with_bind_token(username, password, redirect_path="/")
     if not token:
         biz.fail(
             "❌ HDHive 登录失败：未获取到 token，无法继续签到。建议："
@@ -440,7 +446,7 @@ def _login_get_cookies(*, username: str, password: str) -> dict[str, str] | None
         )
         return None
 
-    return cookies
+    return _HDHiveSessionCookies(cookies, bind_token=bind_token)
 
 
 def _user_id_from_cookies(cookies: dict[str, str]) -> str:
@@ -495,7 +501,12 @@ def _checkin_via_signed_api(*, cookies: dict[str, str]) -> dict[str, Any] | None
 
     try:
         with httpx.Client(headers=headers, cookies=cookies, timeout=20.0, follow_redirects=False) as client:
-            session = handshake_secure_session(client=client, user_agent=user_agent, accept_language=accept_language)
+            session = handshake_secure_session(
+                client=client,
+                user_agent=user_agent,
+                accept_language=accept_language,
+                bind_token=str(getattr(cookies, "bind_token", "") or ""),
+            )
             signed_headers = signed_request_headers(
                 session=session,
                 method="POST",
@@ -514,6 +525,13 @@ def _checkin_via_signed_api(*, cookies: dict[str, str]) -> dict[str, Any] | None
 
     if isinstance(payload, dict):
         norm = _normalize_checkin_payload(payload)
+        if response.status_code >= 400 and norm.get("kind") != "already":
+            norm.update(
+                ok=False,
+                kind="failed",
+                message=str(payload.get("message") or f"http_{response.status_code}"),
+                code=str(payload.get("code") or response.status_code),
+            )
         norm.setdefault("http_status", response.status_code)
         return norm
     return {"ok": False, "kind": "failed", "message": "invalid_checkin_response", "http_status": response.status_code, "raw": payload}
