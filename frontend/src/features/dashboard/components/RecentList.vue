@@ -19,6 +19,7 @@ interface PosterVM {
   poster: string
   meta: string
   tag: string
+  episodeLabel: string
   isAdult: boolean
   url: string
 }
@@ -55,6 +56,7 @@ const cards = computed<PosterVM[]>(() =>
         props.placeholder,
       meta: String(it.display_meta_line ?? it.meta ?? ''),
       tag,
+      episodeLabel: String(it.episode_label || ''),
       isAdult: !!it.is_adult,
       url: detailUrl,
     }
@@ -87,13 +89,16 @@ function open(card: PosterVM): void {
     >
       <div class="poster-thumb" :style="{ backgroundImage: `url('${card.poster}')` }" />
       <div class="poster-info">
-        <div class="poster-name">
+        <div class="poster-name" :title="card.title">
           <span v-if="card.isAdult" class="adult-badge" aria-label="成人内容">18+</span>
           {{ card.title }}
         </div>
         <div v-if="card.meta" class="poster-meta">{{ card.meta }}</div>
         <div class="poster-tags">
           <span v-if="card.tag" class="poster-tag">{{ card.tag }}</span>
+          <span v-if="card.episodeLabel" class="poster-tag episode-tag" data-test="episode-label">
+            {{ card.episodeLabel }}
+          </span>
         </div>
       </div>
     </div>
@@ -117,6 +122,10 @@ function open(card: PosterVM): void {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
+}
+.episode-tag {
+  color: var(--accent-text);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
 }
 .poster-tag,
 .adult-badge {

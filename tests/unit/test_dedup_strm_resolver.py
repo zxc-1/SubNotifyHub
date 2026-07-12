@@ -152,6 +152,55 @@ def test_strm_resolver_does_not_collapse_different_episodes_to_one_strm(tmp_path
         assert match.strm_path == str(strm_path), f"{ep} 被错误解析到 {match.strm_path}"
 
 
+def test_strm_resolver_uses_content_identity_to_distinguish_episode_qualities(tmp_path) -> None:
+    """Loose key 相同的普通版/1080p 必须按 .strm 内 fileId 各自返回正确路径。"""
+    season_dir = tmp_path / "shareEmby" / "欧美剧" / "小谢尔顿 (2017) [tmdbid=71728]" / "Season 03"
+    season_dir.mkdir(parents=True)
+    regular_url = "https://mh.example/shareVideoPlayUrl?shareCode=series&fileId=regular&fileName=%E5%B0%8F%E8%B0%A2%E5%B0%94%E9%A1%BF%20%282017%29%20-%20S03E19%20-%20%E7%AC%AC%2019%20%E9%9B%86.mkv"
+    hd_url = "https://mh.example/shareVideoPlayUrl?shareCode=series&fileId=hd&fileName=%E5%B0%8F%E8%B0%A2%E5%B0%94%E9%A1%BF%20%282017%29%20-%20S03E19%20-%20%E7%AC%AC%2019%20%E9%9B%86-1080p.mkv"
+    regular = season_dir / "小谢尔顿.2017.S03E19.mkv.strm"
+    hd = season_dir / "小谢尔顿.2017.S03E19.1080p.mkv.strm"
+    regular.write_text(regular_url, encoding="utf-8")
+    hd.write_text(hd_url, encoding="utf-8")
+
+    resolver = StrmResolver(roots=[tmp_path], ttl_seconds=60)
+
+    assert resolver.resolve(regular_url).strm_path == str(regular)  # type: ignore[union-attr]
+    assert resolver.resolve(hd_url).strm_path == str(hd)  # type: ignore[union-attr]
+
+
+def test_strm_resolver_content_identity_wins_when_playback_episode_metadata_is_wrong(tmp_path) -> None:
+    """playback fileName 集号写错时，仍应按 .strm 内的 shareCode+fileId 反查本地路径。"""
+    season_dir = tmp_path / "shareEmby" / "欧美剧" / "9号秘事 (2014) [tmdbid=61746]" / "Season 01"
+    season_dir.mkdir(parents=True)
+    playback_url = "https://mh.example/shareVideoPlayUrl?shareCode=series&fileId=episode-2&fileName=9%E5%8F%B7%E7%A7%98%E4%BA%8B%20%282014%29%20-%20S00E02%20-%20%E7%AC%AC%202%20%E9%9B%86.mkv"
+    strm_path = season_dir / "9号秘事.2014.S01E02.mkv.strm"
+    strm_path.write_text(playback_url, encoding="utf-8")
+
+    resolver = StrmResolver(roots=[tmp_path], ttl_seconds=60)
+
+    match = resolver.resolve(playback_url)
+    assert match is not None
+    assert match.strm_path == str(strm_path)
+
+
+def test_strm_resolver_finds_series_poster_above_season_directory(tmp_path) -> None:
+    series_dir = tmp_path / "shareEmby" / "欧美剧" / "小谢尔顿 (2017) [tmdbid=71728]"
+    season_dir = series_dir / "Season 03"
+    season_dir.mkdir(parents=True)
+    playback_url = "https://mh.example/shareVideoPlayUrl?shareCode=series&fileId=poster&fileName=%E5%B0%8F%E8%B0%A2%E5%B0%94%E9%A1%BF.S03E19.mkv"
+    strm_path = season_dir / "小谢尔顿.2017.S03E19.mkv.strm"
+    strm_path.write_text(playback_url, encoding="utf-8")
+    poster = series_dir / "poster.jpg"
+    poster.write_bytes(b"poster")
+
+    resolver = StrmResolver(roots=[tmp_path], ttl_seconds=60)
+
+    match = resolver.resolve(playback_url)
+    assert match is not None
+    assert match.poster_path == str(poster)
+
+
 def test_strm_resolver_handles_year_prefix_before_chinese_title(tmp_path) -> None:
     playback_url = "https://mh.dalax.de/shareVideoPlayUrl?fileName=%E3%80%901999%E3%80%91%E5%AE%9D%E8%8E%B2%E7%81%AF%20Lotus%20Lantern.mkv"
     media_dir = tmp_path / "shareEmby" / "动画" / "动画电影" / "宝莲灯 (1999) [tmdbid=331253]"

@@ -338,6 +338,13 @@ export const useDedupStore = defineStore('dedup', () => {
     groups.page = Math.max(1, page)
     void loadGroups()
   }
+  function setGroupsPageSize(pageSize: number): void {
+    const normalized = Math.max(1, Math.min(100, Math.floor(pageSize)))
+    if (groups.page_size === normalized) return
+    groups.page_size = normalized
+    groups.page = 1
+    void loadGroups()
+  }
   function setGroupsSort(sort: string): void {
     groups.sort = sort
     void loadGroups()
@@ -493,6 +500,7 @@ export const useDedupStore = defineStore('dedup', () => {
     // groups
     loadGroups,
     setGroupsPage,
+    setGroupsPageSize,
     setGroupsSort,
     setGroupsFilter,
     // drawer

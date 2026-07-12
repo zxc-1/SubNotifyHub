@@ -77,6 +77,10 @@ def _strip_video_extension(value: str) -> str:
     return re.sub(r"\.(?:mkv|mp4|avi|wmv|mov|flv|m4v|ts|m2ts|webm|rmvb|rm|iso|bdmv)$", "", str(value or "").strip(), flags=re.IGNORECASE)
 
 
+def _contains_episode_marker(files: List[Any]) -> bool:
+    return any(re.search(r"s\d{1,3}[\s._-]*e\d{1,4}", _similarity_raw_name(file_obj), flags=re.IGNORECASE) for file_obj in files)
+
+
 def _similarity_raw_name(file_obj: Any) -> str:
     """取用于相似度归一化的原始文件名（basename）。
     Emby 路径常是 MediaHelp 代理 URL（?...&fileName=真实名.mkv），带唯一 shareCode/fileId。
@@ -127,7 +131,7 @@ def create_duplicate_group(
     reclaimable_size = total_size - recommended.size
     media_title = extract_media_title(scanner, scored_files)
     media_id = scored_files[0].media_id or core.extract_media_id_from_path(scored_files[0].path) or ""
-    media_type = "adult" if scored_files[0].is_adult else "movie"
+    media_type = "adult" if scored_files[0].is_adult else ("tv" if _contains_episode_marker(scored_files) else "movie")
     best_score, worst_score = _score_bounds(scored_files)
 
     return core.DuplicateGroup(

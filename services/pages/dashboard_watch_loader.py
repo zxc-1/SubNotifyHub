@@ -87,7 +87,8 @@ async def load_dashboard_watch_context(*, app: Any, cur_settings: Any, recent_co
         for item in recent_items:
             title = _recent_title(item)
             if title:
-                watching.append(WatchingItemVM(name=title, progress=0, ep_label=""))
+                ep_label = str(getattr(item, "episode_label", "") or "").strip()
+                watching.append(WatchingItemVM(name=title, progress=0, ep_label=ep_label))
             if len(watching) >= 2:
                 break
     while len(watching) < 2:

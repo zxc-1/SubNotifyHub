@@ -107,9 +107,9 @@ async def load_dashboard_recent_context(
     cur_settings: Any = None,
     limit: int = 12,
 ) -> dict[str, Any]:
-    recent_items = await _load_recent_items(store=store)
+    recent_items = await load_emby_recent_items(app=app, cur_settings=cur_settings, limit=limit)
     if not recent_items:
-        recent_items = await load_emby_recent_items(app=app, cur_settings=cur_settings, limit=limit)
+        recent_items = await _load_recent_items(store=store)
     try:
         recent_count = int(recent_total or 0)
     except Exception:

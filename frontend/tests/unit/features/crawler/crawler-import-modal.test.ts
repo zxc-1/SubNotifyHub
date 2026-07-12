@@ -443,6 +443,56 @@ describe('CrawlerImportModal 状态机', () => {
     expect(busyAfter[busyAfter.length - 1][0]).toBe(false)
   })
 
+  it('polling(busy) 期间 modal 可关闭：关闭按钮不禁用、点击 emit close（进度交给全局 dock）', async () => {
+    // 回归：ImportDock 全局悬浮窗的设计初衷是「关掉 modal，进度交给右下角 dock 继续」。
+    // 但 modal 曾在 busy（submitting/polling/preview-job）时把关闭按钮 disabled、handleClose 直接 return、
+    // dismissible=false 焊死遮罩/ESC/X，导入要跑 40+ 秒全程点什么都没反应——与设计自相矛盾。
+    vi.useFakeTimers()
+    const wrapper = mountModal()
+    await selectFileWithPreview(wrapper, previewFixture())
+
+    imports.apply.mockResolvedValueOnce(jobFixture({ status: 'queued' }))
+    imports.jobStatus.mockResolvedValue(
+      jobFixture({ status: 'running', phase: 'committing', progress_rows: 5, total_rows: 10 }),
+    )
+    await wrapper.get('[data-test="import-confirm"]').trigger('click')
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(2000)
+    await flushPromises()
+    expect(wrapper.get('[data-test="import-state"]').text()).toContain('polling')
+
+    // footer「关闭」按钮不再禁用
+    const footerClose = wrapper.findAll('.modal-footer button').find((b) => b.text().includes('关闭'))
+    expect(footerClose).toBeTruthy()
+    expect(footerClose!.attributes('disabled')).toBeUndefined()
+
+    // 点击「关闭」emit close（进度由全局 dock 接管，轮询不停）
+    await footerClose!.trigger('click')
+    expect(wrapper.emitted('close')).toBeTruthy()
+  })
+
+  it('polling(busy) 期间 modal 头部 X 关闭可用（dismissible 不再随 busy 焊死）', async () => {
+    vi.useFakeTimers()
+    const wrapper = mountModal()
+    await selectFileWithPreview(wrapper, previewFixture())
+
+    imports.apply.mockResolvedValueOnce(jobFixture({ status: 'queued' }))
+    imports.jobStatus.mockResolvedValue(
+      jobFixture({ status: 'running', phase: 'committing', progress_rows: 5, total_rows: 10 }),
+    )
+    await wrapper.get('[data-test="import-confirm"]').trigger('click')
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(2000)
+    await flushPromises()
+    expect(wrapper.get('[data-test="import-state"]').text()).toContain('polling')
+
+    // busy 期间头部 X（IconButton aria-label 关闭）仍渲染，点击 emit close
+    const headerX = wrapper.find('.modal-header button[aria-label="关闭"]')
+    expect(headerX.exists()).toBe(true)
+    await headerX.trigger('click')
+    expect(wrapper.emitted('close')).toBeTruthy()
+  })
+
   it('可恢复 applyError 点「重试导入」重新提交 apply 并回到 polling', async () => {
     vi.useFakeTimers()
     const wrapper = mountModal()

@@ -208,7 +208,7 @@ async function onCleanRecommended(): Promise<void> {
             </span>
             {{ f.title || f.path || f.file_id }}
           </div>
-          <div class="file-path">{{ f.path || '' }}</div>
+          <div class="file-path" :title="f.path || ''">{{ f.path || '' }}</div>
           <div class="file-meta">
             <span>{{ formatBytes(f.size) }}</span>
             <template v-if="f.quality_score != null">
@@ -336,9 +336,8 @@ async function onCleanRecommended(): Promise<void> {
   font-size: var(--fs-sm);
   color: var(--faint);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
   margin-top: 2px;
 }
 .dedup-file-row .file-meta {

@@ -70,6 +70,7 @@ const mockApi = {
     detail: vi.fn(),
     deliver: vi.fn(),
     refreshExternalMeta: vi.fn(),
+    clearCache: vi.fn(),
   },
   tasks: {
     list: vi.fn(),
@@ -81,11 +82,23 @@ const mockApi = {
   dash: { get: vi.fn() },
   stats: { sectionStock: vi.fn() },
   settings: { load: vi.fn(), save: vi.fn() },
+  imports: {
+    preview: vi.fn(),
+    apply: vi.fn(),
+    jobStatus: vi.fn(),
+    active: vi.fn().mockResolvedValue({ active: false, job: null }),
+  },
 }
 
 vi.mock('@/features/crawler/api', () => ({
   useCrawlerApi: () => mockApi,
+  IMPORT_TIMEOUT_MS: 15 * 60 * 1000,
 }))
+
+// 全局完成提示：导入终态由 store（全局单一真源，ImportDock 常驻 App.vue）触发 toast，
+// 不再依赖停留在 WallPage。断言 store 在 apply done/failed 时调用 toast。
+const mockToast = { success: vi.fn(), error: vi.fn(), info: vi.fn(), warn: vi.fn(), dismiss: vi.fn() }
+vi.mock('@/composables/useToast', () => ({ useToast: () => mockToast }))
 
 // AbortError mock
 class MockAbortError extends Error {
@@ -899,6 +912,131 @@ describe('useCrawlerStore', () => {
       store.dispose()
       // dispose 内部调用了 offRefresh()
       expect(mockOnRefresh).toHaveBeenCalled()
+    })
+  })
+
+  // 导入可观测性：终态不再瞬时消失 + 全局完成提示 + 起止计时。
+  // 蓝本痛点：committing 完成后 dock 直接消失，用户很懵；跑动时信息太少。
+  describe('import 可观测性（终态常驻 + 全局提示 + 计时）', () => {
+    function importJob(over: Record<string, unknown> = {}) {
+      return {
+        job_id: 'job_1',
+        import_id: 'imp_1',
+        status: 'queued',
+        phase: null,
+        progress_rows: 0,
+        total_rows: null,
+        started_at: null,
+        finished_at: null,
+        result: null,
+        error: null,
+        ...over,
+      }
+    }
+
+    // 驱动 apply 到 polling：preview 已 ready → submitImportApply → apply 返回 queued job。
+    async function driveToApplyPolling(store: ReturnType<typeof useCrawlerStore>) {
+      store.importState.preview = { import_id: 'imp_1' } as never
+      store.importState.status = 'previewReady'
+      mockApi.imports.apply.mockResolvedValueOnce(importJob({ status: 'queued' }))
+      // 首个 pollOnce 返回 running，避免立即终态
+      mockApi.imports.jobStatus.mockResolvedValue(
+        importJob({ status: 'running', phase: 'committing' }),
+      )
+      await store.submitImportApply()
+      await flushPromises()
+    }
+
+    beforeEach(() => {
+      mockApi.imports.apply.mockReset()
+      mockApi.imports.jobStatus.mockReset()
+      mockApi.posters.clearCache.mockReset()
+      mockApi.posters.list.mockResolvedValue([])
+      mockToast.success.mockReset()
+      mockToast.error.mockReset()
+    })
+
+    it('apply 成功进入 done 后 dock 仍展示（importActive 保持 true），不瞬时消失', async () => {
+      vi.useFakeTimers()
+      const store = useCrawlerStore()
+      await driveToApplyPolling(store)
+
+      mockApi.imports.jobStatus.mockResolvedValue(
+        importJob({ status: 'succeeded', phase: 'done', result: { applied: true, insert_rows: 3, update_rows: 1, skip_rows: 2 } }),
+      )
+      await vi.advanceTimersByTimeAsync(2000)
+      await flushPromises()
+
+      expect(store.importState.status).toBe('done')
+      // 关键回归：终态仍算 active，dock 不消失，用户能看到结果并手动关闭。
+      expect(store.importActive).toBe(true)
+      vi.useRealTimers()
+    })
+
+    it('apply done 触发全局成功 toast（不依赖停留在 WallPage）', async () => {
+      vi.useFakeTimers()
+      const store = useCrawlerStore()
+      await driveToApplyPolling(store)
+
+      mockApi.imports.jobStatus.mockResolvedValue(
+        importJob({ status: 'succeeded', phase: 'done', result: { applied: true, insert_rows: 5, update_rows: 0, skip_rows: 0 } }),
+      )
+      await vi.advanceTimersByTimeAsync(2000)
+      await flushPromises()
+
+      expect(mockToast.success).toHaveBeenCalledTimes(1)
+      vi.useRealTimers()
+    })
+
+    it('apply failed 触发全局错误 toast 且 dock 仍展示', async () => {
+      vi.useFakeTimers()
+      const store = useCrawlerStore()
+      await driveToApplyPolling(store)
+
+      mockApi.imports.jobStatus.mockResolvedValue(
+        importJob({ status: 'failed', phase: 'failed', error: { code: 'IMPORT_BACKUP_FAILED', message: '备份失败' } }),
+      )
+      await vi.advanceTimersByTimeAsync(2000)
+      await flushPromises()
+
+      expect(store.importState.status).toBe('applyError')
+      expect(store.importActive).toBe(true)
+      expect(mockToast.error).toHaveBeenCalledTimes(1)
+      vi.useRealTimers()
+    })
+
+    it('dismissImportDock 在终态收起 dock 并重置回 idle', async () => {
+      vi.useFakeTimers()
+      const store = useCrawlerStore()
+      await driveToApplyPolling(store)
+      mockApi.imports.jobStatus.mockResolvedValue(
+        importJob({ status: 'succeeded', phase: 'done', result: { applied: true, insert_rows: 1 } }),
+      )
+      await vi.advanceTimersByTimeAsync(2000)
+      await flushPromises()
+      expect(store.importActive).toBe(true)
+
+      store.dismissImportDock()
+      expect(store.importActive).toBe(false)
+      expect(store.importState.status).toBe('idle')
+      vi.useRealTimers()
+    })
+
+    it('apply 提交时记录 startedAt，终态记录 endedAt，供 dock 显示已用时', async () => {
+      vi.useFakeTimers()
+      const store = useCrawlerStore()
+      await driveToApplyPolling(store)
+      expect(store.importState.startedAt).toBeTypeOf('number')
+      expect(store.importState.endedAt).toBeNull()
+
+      mockApi.imports.jobStatus.mockResolvedValue(
+        importJob({ status: 'succeeded', phase: 'done', result: { applied: true, insert_rows: 1 } }),
+      )
+      await vi.advanceTimersByTimeAsync(2000)
+      await flushPromises()
+
+      expect(store.importState.endedAt).toBeTypeOf('number')
+      vi.useRealTimers()
     })
   })
 })

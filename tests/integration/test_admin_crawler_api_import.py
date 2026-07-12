@@ -33,6 +33,9 @@ class ImportStubUsecase:
     async def import_job_status(self, *, job_id: str) -> Any:
         return self._record("import_job_status", job_id=job_id)
 
+    async def import_active_job(self) -> Any:
+        return self._record("import_active_job")
+
 
 @pytest.fixture()
 def stub_uc(monkeypatch: pytest.MonkeyPatch) -> ImportStubUsecase:
@@ -149,6 +152,16 @@ def test_import_job_route_preserves_error_details(client: TestClient, stub_uc: I
     assert stub_uc.calls == [("import_job_status", {"job_id": "missing"})]
 
 
+def test_import_active_job_route_uses_dedicated_usecase(client: TestClient, stub_uc: ImportStubUsecase) -> None:
+    stub_uc._set("import_active_job", {"ok": True, "data": {"active": False, "job": None}, "error": None})
+
+    response = client.get("/admin/crawler/api/import/jobs/active")
+
+    assert response.status_code == 200
+    assert response.json()["data"] == {"active": False, "job": None}
+    assert stub_uc.calls == [("import_active_job", {})]
+
+
 @pytest.fixture()
 def real_client(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> TestClient:
     monkeypatch.setenv("CRAWLER_DB_PATH", str(tmp_path / "crawler.db"))
@@ -224,6 +237,41 @@ def test_real_import_preview_apply_and_job_status_flow(real_client: TestClient) 
     assert terminal["status"] == "succeeded"
     assert terminal["phase"] == "done"
     assert terminal["result"]["insert_rows"] == 1
+
+
+def test_real_import_active_job_returns_stable_envelope(real_client: TestClient) -> None:
+    response = real_client.get("/admin/crawler/api/import/jobs/active")
+
+    assert response.status_code == 200
+    assert response.json()["success"] is True
+    assert response.json()["data"] == {"active": False, "job": None}
+
+
+def test_real_import_active_job_returns_newest_queued_job(real_client: TestClient) -> None:
+    runtime = real_client.app.state.crawler_import
+    queued = runtime.jobs.create(import_id="imp-active", total_rows=3, kind="preview")
+
+    response = real_client.get("/admin/crawler/api/import/jobs/active")
+
+    assert response.status_code == 200
+    assert response.json()["success"] is True
+    assert response.json()["data"] == {
+        "active": True,
+        "job": {
+            "job_id": queued.job_id,
+            "import_id": "imp-active",
+            "kind": "preview",
+            "status": "queued",
+            "phase": None,
+            "progress_rows": 0,
+            "total_rows": 3,
+            "started_at": None,
+            "finished_at": None,
+            "result": None,
+            "preview": None,
+            "error": None,
+        },
+    }
 
 
 def test_real_import_preview_errors_use_frozen_issue_shape(real_client: TestClient) -> None:

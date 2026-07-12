@@ -85,6 +85,24 @@ async def test_group_duplicates_does_not_group_distinct_years_or_episodes() -> N
 
 
 @pytest.mark.asyncio
+async def test_group_duplicates_marks_episode_quality_variants_as_tv() -> None:
+    files = [
+        _movie("episode-hd", "Demo.Show.S01E02.1080p.mkv", size=100),
+        _movie("episode-sd", "Demo.Show.S01E02.720p.mkv", size=50),
+    ]
+
+    groups = await scanner_grouping.group_duplicates(
+        _scanner(),
+        task_id="task-tv",
+        files=files,
+        options=SimpleNamespace(),
+    )
+
+    assert len(groups) == 1
+    assert groups[0].media_type == "tv"
+
+
+@pytest.mark.asyncio
 async def test_group_duplicates_does_not_group_codec_only_matches() -> None:
     files = [
         _movie("alpha", "Alpha.1080p.x264.mkv"),

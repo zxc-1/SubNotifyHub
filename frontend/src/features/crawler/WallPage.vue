@@ -151,9 +151,9 @@ function onImportBusyChange(busy: boolean): void {
 }
 async function onImported(): Promise<void> {
   // 清理 posters GET 缓存，避免后续普通 loadPosters 命中旧列表；再强制刷新。
+  // 完成 toast 由 store 全局发出（切页后也可见），此处只负责刷墙，避免 WallPage 上重复弹提示。
   api.posters.clearCache()
   await store.loadPosters(true)
-  toast.success('数据导入完成，海报墙已刷新')
 }
 
 // submitting/polling 期间阻止 SPA 导航，避免 route-change abort apply 或让后台 job 变 orphan。
@@ -201,8 +201,6 @@ onMounted(() => {
   // 海报与设置并行加载：搜索 provider 不依赖用户先打开设置弹窗。
   void store.loadPosters()
   void store.loadSettings()
-  // 切页返回/刷新后 rehydrate 正在进行的导入：丢了 job_id 也能重新接上进度（ImportDock 全局常驻）。
-  void store.refreshActiveImport()
   document.addEventListener('click', onDocClick)
 })
 onBeforeUnmount(() => {

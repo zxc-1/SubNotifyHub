@@ -29,7 +29,10 @@ const applyRetryable = computed(() => importState.value.applyRetryable)
 const pollRetrying = computed(() => importState.value.pollRetrying)
 
 const busy = computed(() => store.importBusy)
-const dismissible = computed(() => !busy.value)
+// 关闭 modal 不再随 busy 焊死：ImportDock 全局悬浮窗的设计初衷就是「关掉 modal，进度交给
+// 右下角 dock 继续」（store.onImportModalClosed 在 busy 时保留状态、不停轮询；上传中 job 未建
+// 则 abort）。故关闭路径（遮罩/ESC/X/footer 关闭）恒可用，导入进行中也能关，不再表现为卡死。
+const dismissible = computed(() => true)
 const canConfirm = computed(() => state.value === 'previewReady')
 const uploadPct = computed(() => store.importUploadPct)
 const jobPct = computed(() => store.importJobPct)
@@ -108,8 +111,9 @@ function chooseAnother(): void {
   store.resetImportToIdle()
 }
 
+// 关闭恒放行：busy（上传/提交/轮询）时交给 store.onImportModalClosed 决定——上传中 job 未建则
+// abort，job 已建则保留状态由全局 ImportDock 继续跑。不再吞掉关闭点击导致「点什么都没反应」。
 function handleClose(): void {
-  if (busy.value) return
   emit('close')
 }
 
@@ -272,7 +276,7 @@ onBeforeUnmount(() => {
     </div>
 
     <template #footer>
-      <button type="button" class="btn" :disabled="busy" @click="handleClose">关闭</button>
+      <button type="button" class="btn" @click="handleClose">关闭</button>
       <button
         type="button"
         class="btn btn-primary"

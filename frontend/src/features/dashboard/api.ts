@@ -74,6 +74,8 @@ export interface RecentItem {
   added_at?: string
   id?: string | number
   tmdb_id?: string | number
+  episode_label?: string
+  episode_count?: number
   [key: string]: unknown
 }
 

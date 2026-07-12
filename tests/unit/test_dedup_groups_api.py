@@ -361,7 +361,8 @@ def test_groups_api_resolves_mediahelp_url_to_local_strm_path_and_poster(monkeyp
     detail = detail_resp.json()["data"]
     assert detail["poster_url"] == list_group["poster_url"]
     assert detail["files"][0]["path"] == str(strm_path)
-    assert detail["files"][1]["path"] == unmatched_url
+    # fileName 元数据可能错误，但相同 shareCode + fileId 仍表示同一个真实文件。
+    assert detail["files"][1]["path"] == str(strm_path)
 
 
 def test_groups_api_coalesces_multiple_groups_with_same_resolved_tmdbid(monkeypatch, tmp_path) -> None:

@@ -355,6 +355,13 @@ async def get_import_job(runtime, job_id: str) -> ImportJob:
     return runtime.jobs.get(job_id)
 
 
+async def get_active_import_job(runtime) -> ImportJob | None:
+    """Return the newest queued/running import job for UI rehydration."""
+    if runtime is None:
+        return None
+    return runtime.jobs.get_active()
+
+
 async def run_import_job(runtime, job_id: str) -> ImportApplyResult:
     job = runtime.jobs.get(job_id)
     session = runtime.sessions.get(job.import_id)

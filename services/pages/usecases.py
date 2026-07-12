@@ -21,6 +21,59 @@ ADMIN_PAGE_RECENT_TIMEOUT_SEC = 1.5
 ADMIN_PAGE_ADMIN_RECORD_TIMEOUT_SEC = 1.0
 
 
+def _format_dashboard_episode_label(keys: list[tuple[int, int]]) -> str:
+    by_season: dict[int, list[int]] = {}
+    for season, episode in sorted(set(keys)):
+        by_season.setdefault(int(season), []).append(int(episode))
+    labels: list[str] = []
+    for season, episodes in by_season.items():
+        start = previous = episodes[0]
+        for episode in (*episodes[1:], None):
+            if episode is not None and episode == previous + 1:
+                previous = episode
+                continue
+            if start == previous:
+                labels.append(f"S{season:02d}E{start:02d}")
+            else:
+                labels.append(f"S{season:02d}E{start:02d}-S{season:02d}E{previous:02d}")
+            if episode is not None:
+                start = previous = episode
+    return " / ".join(labels)
+
+
+def _compact_emby_recent_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    episode_groups: dict[str, dict[str, Any]] = {}
+    output: list[dict[str, Any]] = []
+    for raw in rows:
+        if not isinstance(raw, dict):
+            continue
+        media_type = str(raw.get("Type") or raw.get("type") or "").strip().lower()
+        series_name = str(raw.get("SeriesName") or raw.get("seriesName") or "").strip()
+        season = raw.get("ParentIndexNumber")
+        episode = raw.get("IndexNumber")
+        if media_type != "episode" or not series_name or not isinstance(season, int) or not isinstance(episode, int):
+            output.append(dict(raw))
+            continue
+
+        key = " ".join(series_name.casefold().split())
+        group = episode_groups.get(key)
+        if group is None:
+            base = dict(raw)
+            base["_episode_keys"] = [(season, episode)]
+            base["_series_identity"] = f"series:{key}"
+            episode_groups[key] = base
+            output.append(base)
+        else:
+            group["_episode_keys"].append((season, episode))
+
+    for item in output:
+        episode_keys = item.pop("_episode_keys", None)
+        if episode_keys:
+            item["_episode_label"] = _format_dashboard_episode_label(episode_keys)
+            item["_episode_count"] = len(set(episode_keys))
+    return output
+
+
 class PagesUsecase:
     """Usecases for rendering admin UI pages and lightweight UI APIs."""
 
@@ -162,7 +215,8 @@ class PagesUsecase:
                 # silently falling back to stale recent_store data.
                 client = EmbyClient(logger=logger)
 
-                raw_items = await client.recent_items(cfg, days=3650, limit=lim)
+                raw_items = await client.recent_items(cfg, days=3650, limit=max(50, lim * 5))
+                compacted_items = _compact_emby_recent_rows(list(raw_items or []))[:lim]
 
                 def _primary_url(item: dict) -> str:
                     item_id = str(item.get("Id") or item.get("id") or "").strip()
@@ -206,22 +260,26 @@ class PagesUsecase:
                     return f"{cfg.base_url}/web/index.html#!/item?id={item_id}"
 
                 items: list[dict] = []
-                for it in (raw_items or [])[:lim]:
+                for it in compacted_items:
                     if not isinstance(it, dict):
                         continue
                     name = str(it.get("Name") or it.get("name") or "").strip()
                     media_type = str(it.get("Type") or it.get("type") or "").strip().lower()
                     series_name = str(it.get("SeriesName") or it.get("seriesName") or "").strip()
                     season_name = str(it.get("SeasonName") or it.get("seasonName") or "").strip()
+                    episode_label = str(it.get("_episode_label") or "").strip()
+                    episode_count = int(it.get("_episode_count") or 0)
 
                     display_title = name
-                    if media_type == "episode" and series_name and name:
-                        display_title = f"{series_name} · {name}"
+                    if media_type == "episode" and series_name:
+                        display_title = series_name
                     elif series_name and not name:
                         display_title = series_name
 
                     meta_parts: list[str] = []
-                    if media_type in ("episode", "season") and season_name:
+                    if media_type == "episode" and episode_count:
+                        meta_parts.append(f"本次入库 {episode_count} 集")
+                    elif media_type in ("episode", "season") and season_name:
                         meta_parts.append(season_name)
                     elif media_type == "series":
                         meta_parts.append("剧集")
@@ -239,8 +297,11 @@ class PagesUsecase:
                     items.append(
                         {
                             "media_type": media_type,
+                            "id": str(it.get("_series_identity") or it.get("Id") or ""),
                             "display_title": display_title or "未知",
                             "display_meta_line": " · ".join([p for p in meta_parts if p]),
+                            "episode_label": episode_label,
+                            "episode_count": episode_count,
                             "poster_url": poster_url,
                             "web_cover_url": web_cover_url or poster_url,
                             "detail_url": _detail_url(it),

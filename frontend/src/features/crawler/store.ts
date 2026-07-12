@@ -6,6 +6,7 @@ import { computed, reactive, ref } from 'vue'
 import { useAppStore } from '@/stores/app'
 import { AbortError, ApiError } from '@/api/errors'
 import { useWebSocket, type WSEvent } from '@/composables/useWebSocket'
+import { useToast } from '@/composables/useToast'
 import { DEFAULT_SEARCH_PROVIDERS, normalizeSearchProviders, type SearchProvider } from './searchProviders'
 import {
   useCrawlerApi,
@@ -14,6 +15,7 @@ import {
   type DashRange,
   type DashboardData,
   type ExternalMeta,
+  type ImportApplyResult,
   type ImportJob,
   type ImportPreview,
   type ImportPreviewOptions,
@@ -107,6 +109,11 @@ interface ImportStoreState {
   uploadTotal: number | null
   applyRetryable: boolean
   pollRetrying: boolean
+  // 计时（可观测性）：apply 提交(submitting)记 startedAt；进终态记 endedAt。dock 据此显示已用时。
+  startedAt: number | null
+  endedAt: number | null
+  // apply 成功结果快照：终态 dock 展示新增/更新/跳过统计，不随 job 载荷清空。
+  applyResult: ImportApplyResult | null
 }
 
 // Crawler 任务状态变更频道（与后端 core/websocket/channels.py 的 CRAWLER_TASKS 对齐）
@@ -117,6 +124,7 @@ export const useCrawlerStore = defineStore('crawler', () => {
   const api = useCrawlerApi()
   const appStore = useAppStore()
   const ws = useWebSocket()
+  const toast = useToast()
 
   const ready = ref(false)
   const meta = ref<CrawlerMeta>({ sources: [], sections_by_source: {} })
@@ -650,6 +658,9 @@ export const useCrawlerStore = defineStore('crawler', () => {
     uploadTotal: null,
     applyRetryable: false,
     pollRetrying: false,
+    startedAt: null,
+    endedAt: null,
+    applyResult: null,
   })
 
   let _importPollTimer: ReturnType<typeof setInterval> | null = null
@@ -677,13 +688,22 @@ export const useCrawlerStore = defineStore('crawler', () => {
     return Math.min(100, Math.round((j.progress_rows / j.total_rows) * 100))
   })
 
-  // dock 显隐：进行中（previewing/submitting/polling）即展示，与 dedup ProgressDock 一致。
+  // dock 显隐：进行中（previewing/submitting/polling）即展示；apply 终态（done/applyError）也
+  // 保持展示——committing 完成后 dock 直接消失会让人很懵，终态需常驻显示结果+统计，由用户手动收起
+  // （dismissImportDock）或重开导入时重置。preview 终态（previewReady/...）归 modal，不进 dock。
   const importActive = computed(
     () =>
       importState.status === 'previewing' ||
       importState.status === 'submitting' ||
-      importState.status === 'polling',
+      importState.status === 'polling' ||
+      importState.status === 'done' ||
+      importState.status === 'applyError',
   )
+
+  // 终态收起 dock：用户看完结果后手动关闭浮岛，重置回干净 idle（清计时/结果/job）。
+  function dismissImportDock(): void {
+    resetImportToIdle()
+  }
 
   function _stopImportPolling(): void {
     if (_importPollTimer) {
@@ -709,6 +729,9 @@ export const useCrawlerStore = defineStore('crawler', () => {
     importState.uploadTotal = null
     importState.applyRetryable = false
     importState.pollRetrying = false
+    importState.startedAt = null
+    importState.endedAt = null
+    importState.applyResult = null
   }
 
   function resetImportToIdle(): void {
@@ -747,6 +770,10 @@ export const useCrawlerStore = defineStore('crawler', () => {
     if (!importState.preview) return
     importState.status = 'submitting'
     importState.pollRetrying = false
+    // 计时起点：提交即开始，供 dock 显示已用时（committing 是最长阶段，用户需要「还在跑」的确定感）。
+    importState.startedAt = Date.now()
+    importState.endedAt = null
+    importState.applyResult = null
     try {
       const queued = await api.imports.apply({ import_id: importState.preview.import_id, confirm: true })
       importState.job = queued
@@ -762,7 +789,24 @@ export const useCrawlerStore = defineStore('crawler', () => {
         // 网络/超时可恢复：允许复用 import_id 重试。
         importState.applyRetryable = true
       }
+      _finalizeImportApply('error')
+    }
+  }
+
+  // apply 终态收尾（成功/失败共用）：记 endedAt、快照结果、发全局 toast。
+  // 全局 toast 不依赖用户停留在 WallPage——切页后导入完成也要有可见反馈。
+  function _finalizeImportApply(outcome: 'done' | 'error'): void {
+    importState.endedAt = Date.now()
+    if (outcome === 'done') {
+      const r = importState.job?.result ?? null
+      importState.applyResult = r
+      importState.status = 'done'
+      const ins = r?.insert_rows ?? 0
+      const upd = r?.update_rows ?? 0
+      toast.success(`数据导入完成：新增 ${ins} · 更新 ${upd}`)
+    } else {
       importState.status = 'applyError'
+      toast.error(`数据导入失败：${importState.errorMessage || '未知错误'}`)
     }
   }
 
@@ -784,7 +828,7 @@ export const useCrawlerStore = defineStore('crawler', () => {
       if (j.status === 'succeeded') {
         _stopImportPolling()
         if (mode === 'preview') _onImportPreviewSucceeded(j)
-        else importState.status = 'done'
+        else _finalizeImportApply('done')
       } else if (j.status === 'failed') {
         _stopImportPolling()
         if (mode === 'preview') {
@@ -793,7 +837,7 @@ export const useCrawlerStore = defineStore('crawler', () => {
         } else {
           importState.errorMessage = j.error?.message ?? '导入失败'
           importState.applyRetryable = true
-          importState.status = 'applyError'
+          _finalizeImportApply('error')
         }
       }
     } catch (err) {
@@ -970,6 +1014,7 @@ export const useCrawlerStore = defineStore('crawler', () => {
     resetImportToIdle,
     onImportModalClosed,
     refreshActiveImport,
+    dismissImportDock,
     // composite
     refreshAll,
     dispose,

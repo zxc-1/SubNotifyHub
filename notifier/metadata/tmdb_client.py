@@ -168,6 +168,31 @@ async def _tmdb_search(
         return None
 
 
+async def fetch_tmdb_poster_by_id(media_type: str, tmdb_id: int | str) -> Optional[str]:
+    """Resolve one poster URL by TMDB id, sharing the normal metadata cache."""
+    normalized_type = "movie" if str(media_type or "").lower() == "movie" else "tv"
+    normalized_id = str(tmdb_id or "").strip()
+    if not normalized_id:
+        return None
+
+    s = get_settings()
+    lang = str(getattr(s, "TMDB_LANGUAGE", "") or "").strip()
+    region = str(getattr(s, "TMDB_REGION", "") or "").strip()
+    cache_ns = f"{lang}:{region}" if (lang or region) else "default"
+    key: CacheKey = ("id", f"{cache_ns}:{normalized_type}:{normalized_id}")
+    cache = _get_tmdb_cache()
+    cached = cache.get(key)
+    if cached:
+        return str(cached.get("poster_url") or "") or None
+
+    data = await _tmdb_fetch_detail(normalized_type, normalized_id)
+    if not data:
+        return None
+    meta = _to_tmdb_meta(data, normalized_type)
+    cache.set(key, meta.model_dump())
+    return meta.poster_url
+
+
 def _media_type_from_item(item: EmbyItem) -> str:
     try:
         t = str(getattr(item, "Type", "") or "").lower()

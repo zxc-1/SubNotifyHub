@@ -147,8 +147,9 @@ onBeforeUnmount(() => {
                 <div class="panel-title">推送记录</div>
                 <div class="push-mini">
                   <div v-for="(it, i) in pushItems" :key="i" class="push-row">
-                    <span class="push-dot-mini"></span>{{ it.text
-                    }}<span class="push-ago">{{ it.ago }}</span>
+                    <span class="push-dot-mini"></span>
+                    <span class="push-text" :title="it.text">{{ it.text }}</span>
+                    <span class="push-ago">{{ it.ago }}</span>
                   </div>
                 </div>
               </div>
@@ -345,6 +346,13 @@ onBeforeUnmount(() => {
   border-bottom: 1px solid var(--border);
   font-size: var(--fs-md);
 }
+.push-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .push-row:last-child {
   padding-bottom: 0;
   border-bottom: 0;
@@ -357,9 +365,11 @@ onBeforeUnmount(() => {
   background: var(--accent);
 }
 .push-ago {
+  flex: 0 0 auto;
   font-size: var(--fs-base);
   color: var(--muted);
   margin-left: auto;
+  white-space: nowrap;
 }
 .upcoming-dot {
   width: 8px;
@@ -379,13 +389,16 @@ onBeforeUnmount(() => {
   font-weight: 500;
 }
 .watching-name {
-  width: 84px;
-  flex: 0 0 auto;
+  flex: 1;
+  min-width: 0;
   font-size: var(--fs-md);
   font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .watching-progress {
-  flex: 1;
+  flex: 0 0 84px;
   height: 6px;
   border-radius: 999px;
   overflow: hidden;
