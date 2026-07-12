@@ -1,14 +1,14 @@
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 
 from services.netdisk_rapid.errors import NetdiskRapidError
-from services.netdisk_rapid.models import DetectedShare, OpenListInput, TemporaryResourceRecord
+from services.netdisk_rapid.models import DetectedShare, HashBundle, OpenListInput, SourceCapability, SourceObject, TemporaryResourceRecord
 from services.netdisk_rapid.openlist_adapter import OpenListAdapter
 from services.netdisk_rapid.openlist_client import OpenListPage
-from services.netdisk_rapid.openlist_fallback import OpenListDynamicTemplateRegistry, OpenListFallbackResolver
+from services.netdisk_rapid.openlist_fallback import OpenListFallbackResolver
 from services.netdisk_rapid.range_reader import HttpRangeReader, PreflightDownload
-from services.netdisk_rapid.temp_resources import InMemoryTemporaryResourceRegistry
 
 pytestmark = pytest.mark.asyncio
 
@@ -690,120 +690,89 @@ async def test_openlist_list_directory_rejects_non_mapping_items() -> None:
     assert exc_info.value.code == "OPENLIST_RESPONSE_INVALID"
 
 
-async def test_dynamic_share_registers_temporary_storage_before_returning_source():
-    adapter = OpenListAdapter(base_url="http://openlist.local", token="secret", api_client=FakeOpenListApi())
-    registry = InMemoryTemporaryResourceRegistry()
-    resolver = OpenListFallbackResolver(
-        adapter=adapter,
-        temp_registry=registry,
-        template_registry=OpenListDynamicTemplateRegistry(frozenset({"quark_share"})),
+def _dynamic_source(path: str = "/tmp/qid/a.mkv") -> SourceObject:
+    return SourceObject(
+        provider="openlist",
+        identity=f"openlist:{path}",
+        path=path,
+        name=path.rsplit("/", 1)[-1],
+        size=6,
+        is_dir=False,
+        hashes=HashBundle(sha1="A" * 40, provenance="openlist"),
+        capability=SourceCapability(can_read_range=True),
+        link_url="https://example.invalid/a.mkv",
+        link_headers={},
     )
+
+
+class FakeDynamicManager:
+    def __init__(self, *, error: NetdiskRapidError | None = None, expose_temporary: bool = True) -> None:
+        self.error = error
+        self.expose_temporary = expose_temporary
+        self.acquired: list[tuple[DetectedShare, str]] = []
+        self.released: list[tuple[str, str]] = []
+
+    async def acquire(self, detected: DetectedShare, *, owner_id: str):
+        self.acquired.append((detected, owner_id))
+        if self.error is not None:
+            raise self.error
+        lease = SimpleNamespace(source=_dynamic_source(), range_reader=None)
+        if self.expose_temporary:
+            lease.temporary = TemporaryResourceRecord(
+                resource_id="openlist-dynamic:quark_share:abc123",
+                resource_type="openlist_storage",
+                provider=detected.provider,
+                mount_path="/tmp/qid",
+                file_id="upstream-1",
+                source_identity="quark_share:openlist-dynamic:quark_share:abc123",
+                expires_at=datetime.now(UTC) + timedelta(hours=1),
+                cleanup_status="pending",
+            )
+        return lease
+
+    async def release(self, resource_id: str, owner_id: str) -> None:
+        self.released.append((resource_id, owner_id))
+
+
+async def test_dynamic_share_delegates_to_manager_and_returns_source() -> None:
+    manager = FakeDynamicManager()
+    resolver = OpenListFallbackResolver(adapter=object(), dynamic_manager=manager)
     detected = DetectedShare("quark_share", "qid", None, "https://pan.quark.cn/s/qid", "high")
 
-    result = await resolver.resolve_dynamic_share(detected)
+    result = await resolver.resolve_dynamic_share(detected, owner_id="task-1")
 
     assert result.source.path == "/tmp/qid/a.mkv"
-    assert registry.get("tmp-1").cleanup_status == "pending"
+    assert manager.acquired == [(detected, "task-1")]
+    assert result.release is not None
+    await result.release()
+    assert manager.released == [("openlist-dynamic:quark_share:abc123", "task-1")]
 
 
-async def test_dynamic_share_fallback_ignores_boolean_item_path() -> None:
-    class BooleanDynamicPathApi(FakeOpenListApi):
-        def get_dynamic_share_item(self, temporary):
-            return item(path=f"{temporary.mount_path}/a.mkv") | {"path": True}
+async def test_dynamic_share_uses_detected_identity_as_default_owner() -> None:
+    manager = FakeDynamicManager()
+    resolver = OpenListFallbackResolver(adapter=object(), dynamic_manager=manager)
+    detected = DetectedShare("quark_share", "qid", None, "https://pan.quark.cn/s/qid", "high")
 
-    adapter = OpenListAdapter(base_url="http://openlist.local", token="secret", api_client=BooleanDynamicPathApi())
-    resolver = OpenListFallbackResolver(
-        adapter=adapter,
-        temp_registry=InMemoryTemporaryResourceRegistry(),
-        template_registry=OpenListDynamicTemplateRegistry(frozenset({"quark_share"})),
-    )
+    await resolver.resolve_dynamic_share(detected)
 
-    result = await resolver.resolve_dynamic_share(DetectedShare("quark_share", "qid", None, "https://pan.quark.cn/s/qid", "high"))
-
-    assert result.source.path == "/tmp/qid"
+    assert manager.acquired == [(detected, "quark_share:qid")]
 
 
-async def test_dynamic_share_fallback_ignores_nonstring_item_path() -> None:
-    class StructuredDynamicPathApi(FakeOpenListApi):
-        def get_dynamic_share_item(self, temporary):
-            return item(path=f"{temporary.mount_path}/a.mkv") | {"path": ["bad"]}
-
-    adapter = OpenListAdapter(base_url="http://openlist.local", token="secret", api_client=StructuredDynamicPathApi())
-    resolver = OpenListFallbackResolver(
-        adapter=adapter,
-        temp_registry=InMemoryTemporaryResourceRegistry(),
-        template_registry=OpenListDynamicTemplateRegistry(frozenset({"quark_share"})),
-    )
+async def test_dynamic_share_without_temporary_has_no_release_callback() -> None:
+    manager = FakeDynamicManager(expose_temporary=False)
+    resolver = OpenListFallbackResolver(adapter=object(), dynamic_manager=manager)
 
     result = await resolver.resolve_dynamic_share(DetectedShare("quark_share", "qid", None, "https://pan.quark.cn/s/qid", "high"))
 
-    assert result.source.path == "/tmp/qid"
+    assert result.source.path == "/tmp/qid/a.mkv"
+    assert result.release is None
 
 
-async def test_dynamic_share_fallback_ignores_blank_item_path() -> None:
-    class BlankDynamicPathApi(FakeOpenListApi):
-        def get_dynamic_share_item(self, temporary):
-            return item(path=f"{temporary.mount_path}/a.mkv") | {"path": "   "}
-
-    adapter = OpenListAdapter(base_url="http://openlist.local", token="secret", api_client=BlankDynamicPathApi())
-    resolver = OpenListFallbackResolver(
-        adapter=adapter,
-        temp_registry=InMemoryTemporaryResourceRegistry(),
-        template_registry=OpenListDynamicTemplateRegistry(frozenset({"quark_share"})),
-    )
-
-    result = await resolver.resolve_dynamic_share(DetectedShare("quark_share", "qid", None, "https://pan.quark.cn/s/qid", "high"))
-
-    assert result.source.path == "/tmp/qid"
-
-
-async def test_dynamic_share_rejects_unverified_provider_template():
-    adapter = OpenListAdapter(base_url="http://openlist.local", token="secret", api_client=FakeOpenListApi())
-    registry = InMemoryTemporaryResourceRegistry()
-    resolver = OpenListFallbackResolver(
-        adapter=adapter,
-        temp_registry=registry,
-        template_registry=OpenListDynamicTemplateRegistry(frozenset({"quark_share"})),
-    )
-    detected = DetectedShare("baidu_share", "sid", None, "https://pan.baidu.com/s/sid", "high")
-
-    try:
-        await resolver.resolve_dynamic_share(detected)
-    except Exception as exc:
-        assert getattr(exc, "code", None) == "OPENLIST_FALLBACK_UNAVAILABLE"
-    else:
-        raise AssertionError("expected OPENLIST_FALLBACK_UNAVAILABLE")
-
-
-async def test_dynamic_share_rejects_missing_template_registry_with_domain_error() -> None:
-    adapter = OpenListAdapter(base_url="http://openlist.local", token="secret", api_client=FakeOpenListApi())
-    resolver = OpenListFallbackResolver(adapter=adapter, temp_registry=InMemoryTemporaryResourceRegistry(), template_registry=None)
+async def test_dynamic_share_propagates_manager_domain_errors() -> None:
+    manager = FakeDynamicManager(error=NetdiskRapidError("OPENLIST_PROVIDER_NOT_CONFIGURED", "请在 OpenList 配置夸克驱动"))
+    resolver = OpenListFallbackResolver(adapter=object(), dynamic_manager=manager)
 
     with pytest.raises(NetdiskRapidError) as exc_info:
         await resolver.resolve_dynamic_share(DetectedShare("quark_share", "qid", None, "https://pan.quark.cn/s/qid", "high"))
 
-    assert exc_info.value.code == "OPENLIST_FALLBACK_UNAVAILABLE"
-
-
-async def test_dynamic_share_rejects_missing_temp_registry_before_create() -> None:
-    class CountingOpenListApi(FakeOpenListApi):
-        def __init__(self) -> None:
-            self.create_calls = 0
-
-        def create_temporary_storage(self, detected):
-            self.create_calls += 1
-            return super().create_temporary_storage(detected)
-
-    api = CountingOpenListApi()
-    adapter = OpenListAdapter(base_url="http://openlist.local", token="secret", api_client=api)
-    resolver = OpenListFallbackResolver(
-        adapter=adapter,
-        temp_registry=None,
-        template_registry=OpenListDynamicTemplateRegistry(frozenset({"quark_share"})),
-    )
-
-    with pytest.raises(NetdiskRapidError) as exc_info:
-        await resolver.resolve_dynamic_share(DetectedShare("quark_share", "qid", None, "https://pan.quark.cn/s/qid", "high"))
-
-    assert exc_info.value.code == "OPENLIST_FALLBACK_UNAVAILABLE"
-    assert api.create_calls == 0
+    assert exc_info.value.code == "OPENLIST_PROVIDER_NOT_CONFIGURED"
