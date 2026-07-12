@@ -12,21 +12,10 @@ from ports.settings_provider import get_settings
 from ports.tg_bot_api import tg_send_message
 from services.netdisk_rapid.errors import NetdiskRapidError
 from services.netdisk_rapid.options import RapidOptions
+from services.netdisk_rapid.provider_registry import provider_for_host
 from services.netdisk_rapid.sanitization import redact_sensitive_text
 from tg_bot.common.bg_tasks import spawn_bg_task
 
-_PROVIDER_BY_HOST = {
-    "pan.quark.cn": "quark_share",
-    "drive.uc.cn": "uc_share",
-    "pan.baidu.com": "baidu_share",
-    "123pan.com": "123_share",
-    "www.123pan.com": "123_share",
-    "cloud.189.cn": "189_share",
-    "pan.xunlei.com": "thunder_share",
-    "mypikpak.com": "pikpak_share",
-    "www.mypikpak.com": "pikpak_share",
-}
-_115_HOSTS = {"115.com", "www.115.com", "115cdn.com", "www.115cdn.com"}
 _URL_RE = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
 _DIR_RE = re.compile(r"(?:^|\s)dir\s*[:=]\s*(\d{1,12})(?:\s|$)", re.IGNORECASE)
 _PASSWORD_RE = re.compile(r"(?:提取码|提取碼|取码|密[码碼]|password|pwd)\s*[:：=\-]?\s*([0-9A-Za-z]{3,16})", re.IGNORECASE)
@@ -111,12 +100,13 @@ def detect_supported_provider(url: str, *, explicit: bool = False) -> str | None
     host = _host(url)
     if not host:
         return None
-    for configured_host, provider in _PROVIDER_BY_HOST.items():
-        if host == configured_host or host.endswith(f".{configured_host}"):
-            return provider
-    if explicit and host in _115_HOSTS:
-        return "115_share"
-    return None
+    try:
+        provider = provider_for_host(host)
+    except NetdiskRapidError:
+        return None
+    if provider == "115_share" and not explicit:
+        return None
+    return provider
 
 
 def is_supported_rapid_share_url(url: str, *, explicit: bool = False) -> bool:

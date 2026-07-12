@@ -37,6 +37,16 @@ def test_provider_hint_still_uses_provider_specific_share_id_parser():
     assert detected.confidence == "medium"
 
 
+def test_provider_hint_must_still_exist_in_fixed_registry() -> None:
+    detector = ShareProviderDetector()
+    share = ShareInput("https://pan.quark.cn/s/qid", None, "forged_provider")
+
+    with pytest.raises(NetdiskRapidError) as exc:
+        detector.detect(share)
+
+    assert exc.value.code == "SOURCE_UNSUPPORTED_PROVIDER"
+
+
 def test_rejects_malformed_url():
     with pytest.raises(NetdiskRapidError) as exc:
         ShareProviderDetector().detect(ShareInput("not a url", None))
