@@ -9,6 +9,20 @@ import type { SearchProvider } from './searchProviders'
 const PREFIX = '/admin/crawler/api'
 const POSTER_WALL_CACHE_TTL_MS = 5 * 60 * 1000
 
+/** PosterQuery → 请求参数（省略默认值：offset=0/limit 缺省/all 类空筛选不发）。 */
+function buildPosterParams(query: PosterQuery): Record<string, unknown> {
+  const params: Record<string, unknown> = {}
+  if (query.offset) params.offset = query.offset
+  if (query.limit) params.limit = query.limit
+  const q = (query.q ?? '').trim()
+  if (q) params.q = q
+  const section = (query.section ?? '').trim()
+  if (section) params.section = section
+  if (query.emby && query.emby !== 'all') params.emby = query.emby
+  if (query.range && query.range !== 'all') params.range = query.range
+  return params
+}
+
 /** 大文件导入上传专用长超时：40 万行 + 一致性备份耗时以分钟计。 */
 export const IMPORT_TIMEOUT_MS = 15 * 60 * 1000
 
@@ -127,6 +141,24 @@ export interface Poster {
   rank?: PosterRankInfo
   externalMetaStatus?: ExternalMetaStatus
   [key: string]: unknown
+}
+
+/** 海报墙服务端筛选/分页入参（全部服务端，翻页只取一页）。 */
+export interface PosterQuery {
+  offset?: number
+  limit?: number
+  q?: string
+  section?: string
+  emby?: 'all' | 'in' | 'out'
+  range?: 'all' | '24h' | '7d'
+}
+
+/** 海报墙一页结果：items 是当前页，total 是当前筛选下的全库命中数。 */
+export interface PosterPage {
+  items: Poster[]
+  total: number
+  offset: number
+  limit: number
 }
 
 export interface PosterDetail extends Poster {
@@ -339,13 +371,13 @@ export function useCrawlerApi() {
       return G<CrawlerMeta>('/meta', undefined, { cacheMs: 300000 })
     },
     posters: {
-      list(section = '') {
-        const params = section ? { section } : undefined
-        return G<Poster[]>('/posters', params, { cacheMs: POSTER_WALL_CACHE_TTL_MS })
+      list(query: PosterQuery = {}) {
+        const params = buildPosterParams(query)
+        return G<PosterPage>('/posters', params, { cacheMs: POSTER_WALL_CACHE_TTL_MS })
       },
-      refresh(section = '') {
-        const params = section ? { section } : undefined
-        return P<Poster[]>('/posters/refresh', null, params)
+      refresh(query: PosterQuery = {}) {
+        const params = buildPosterParams(query)
+        return P<PosterPage>('/posters/refresh', null, params)
       },
       // 全库 DISTINCT 板块（动态派生，非配置硬编码），供板块筛选下拉使用。
       sections() {

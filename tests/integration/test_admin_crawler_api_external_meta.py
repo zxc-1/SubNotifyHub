@@ -70,7 +70,8 @@ def test_list_posters_field_set(client: TestClient, stub_uc: StubUsecase) -> Non
 
     resp = client.get("/admin/crawler/api/posters")
     assert resp.status_code == 200, resp.text
-    arr = _ok_data(resp.json())
+    data = _ok_data(resp.json())
+    arr = data.get("items") if isinstance(data, dict) else data
     assert isinstance(arr, list) and arr
     poster = arr[0]
     assert set(poster.keys()) == _EXPECTED_POSTER_KEYS

@@ -107,6 +107,7 @@ async def items(
     source: str = "",
     section: str = "",
     status: str = "",
+    emby: str = "",
     range: str = "all",
     sort: str = "newest",
     query_service: Any,
@@ -120,6 +121,7 @@ async def items(
         source=source,
         section=section,
         status=status,
+        emby=emby,
         range=range,
         sort=sort,
     )

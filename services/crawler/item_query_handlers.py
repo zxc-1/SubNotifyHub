@@ -28,6 +28,7 @@ def parse_items_query(
     source: str = "",
     section: str = "",
     status: str = "",
+    emby: str = "",
     range: str = "all",
     sort: str = "newest",
 ) -> dict[str, Any]:
@@ -48,6 +49,10 @@ def parse_items_query(
     status0 = (status or "").strip().lower()
     if status0 and status0 not in {"undelivered", "queued", "delivered", "failed"}:
         raise ItemsQueryError("status must be one of undelivered/queued/delivered/failed", field="status", value=status0)
+
+    emby0 = (emby or "").strip().lower()
+    if emby0 and emby0 not in {"in", "out"}:
+        raise ItemsQueryError("emby must be one of in/out", field="emby", value=emby0)
 
     cursor_time: datetime | None = None
     cursor_id: int | None = None
@@ -70,6 +75,7 @@ def parse_items_query(
         "source": (source or "").strip(),
         "section": (section or "").strip(),
         "status": status0,
+        "emby": emby0,
         "range": range0,
         "sort": sort0,
     }
@@ -197,7 +203,7 @@ def _build_tasks_sql(has_tasks: bool) -> tuple[str, str]:
     )
 
 
-def _build_item_filters(query: dict[str, Any], *, has_tasks: bool) -> tuple[list[str], list[Any]]:
+def _build_item_filters(query: dict[str, Any], *, has_tasks: bool, include_cursor: bool = True) -> tuple[list[str], list[Any]]:
     where_clauses: list[str] = []
     params: list[Any] = []
     if query["q"]:
@@ -222,6 +228,10 @@ def _build_item_filters(query: dict[str, Any], *, has_tasks: bool) -> tuple[list
         where_clauses.append("a.created_at >= datetime('now', '-24 hours')")
     elif query["range"] == "7d":
         where_clauses.append("a.created_at >= datetime('now', '-7 days')")
+    if query.get("emby") == "in":
+        where_clauses.append("COALESCE(f.emby, 0) = 1")
+    elif query.get("emby") == "out":
+        where_clauses.append("COALESCE(f.emby, 0) = 0")
 
     if has_tasks and query["status"]:
         queued_last_status_sql = "LOWER(COALESCE(dt.last_status, '')) IN ('pending', 'running', 'submitted')"
@@ -233,7 +243,7 @@ def _build_item_filters(query: dict[str, Any], *, has_tasks: bool) -> tuple[list
         }
         where_clauses.append(status_filters[query["status"]])
 
-    if query["cursor_time"] is not None and query["cursor_id"] is not None:
+    if include_cursor and query["cursor_time"] is not None and query["cursor_id"] is not None:
         params.extend([query["cursor_time"], query["cursor_id"]])
         operator = "<" if query["sort"] == "newest" else ">"
         where_clauses.append(f"(a.created_at, a.id) {operator} (${len(params) - 1}, ${len(params)})")
@@ -286,6 +296,26 @@ async def _fetch_page_rows(pool: Any, *, query: dict[str, Any], has_tasks: bool)
     return await pool.fetchall(f"{sql} LIMIT ${len(params) - 1} OFFSET ${len(params)}", *params)
 
 
+async def _fetch_total_count(pool: Any, *, query: dict[str, Any], has_tasks: bool) -> int:
+    """匹配当前筛选（不含 cursor/分页）的总条数，供前端算总页数。
+
+    复用与列表页同一套 WHERE + JOIN，保证 count 与实际可翻页的结果一致。
+    """
+    _tasks_cols, tasks_join = _build_tasks_sql(has_tasks)
+    where_clauses, params = _build_item_filters(query, has_tasks=has_tasks, include_cursor=False)
+    where_sql = ("WHERE " + " AND ".join(where_clauses)) if where_clauses else ""
+    sql = f"""
+    SELECT COUNT(*) AS total
+    FROM public.article a
+    LEFT JOIN public.article_flags f ON f.article_id = a.id
+    {tasks_join}
+    {where_sql}
+    """
+    rows = await pool.fetchall(sql, *params)
+    first = (rows or [{}])[0] if rows else {}
+    return int((first or {}).get("total") or 0)
+
+
 async def _fetch_distinct_filters(pool: Any) -> tuple[list[str], list[str]]:
     try:
         src_rows = await pool.fetchall("SELECT DISTINCT source FROM public.article WHERE source IS NOT NULL AND source<>'' ORDER BY source")
@@ -316,9 +346,11 @@ def _build_next_cursor(rows: list[dict[str, Any]]) -> str:
 
 async def query_items_page(pool: Any, *, query: dict[str, Any], has_tasks: bool) -> dict[str, Any]:
     rows = await _fetch_page_rows(pool, query=query, has_tasks=has_tasks)
+    total = await _fetch_total_count(pool, query=query, has_tasks=has_tasks)
     sources, sections = await _fetch_distinct_filters(pool)
     return {
         "rows": [dict(row) for row in (rows or [])],
+        "total": total,
         "sources": sources,
         "sections": sections,
         "next_cursor": _build_next_cursor(rows),
@@ -334,6 +366,7 @@ def build_items_response(
     return resp_ok(
         page["rows"],
         meta={
+            "total": page.get("total", 0),
             "sources": page["sources"],
             "sections": page["sections"],
             "next_cursor": page["next_cursor"],

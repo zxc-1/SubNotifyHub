@@ -103,6 +103,7 @@ class CrawlerQueryService:
         source: str = "",
         section: str = "",
         status: str = "",
+        emby: str = "",
         range: str = "all",
         sort: str = "newest",
     ) -> dict[str, Any]:
@@ -115,6 +116,7 @@ class CrawlerQueryService:
                 source=source,
                 section=section,
                 status=status,
+                emby=emby,
                 range=range,
                 sort=sort,
             )

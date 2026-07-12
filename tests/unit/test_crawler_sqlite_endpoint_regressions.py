@@ -28,6 +28,14 @@ def _unwrap_success(obj: Any) -> dict[str, Any]:
     return data
 
 
+def _posters_rows(body: Any) -> list[dict[str, Any]]:
+    """GET /posters 现返回 data={items, total}；取出 items 列表。"""
+    data = (body or {}).get("data") if isinstance(body, dict) else None
+    if isinstance(data, dict):
+        return list(data.get("items") or [])
+    return list(data or [])
+
+
 def _admin_user(_request: Request) -> str:
     return "admin"
 
@@ -132,7 +140,7 @@ def test_sqlite_home_and_items_endpoints_regression(tmp_path) -> None:
             assert r.status_code == 200
             body = r.json()
             assert body.get("success") is True, body
-            rows = body.get("data") or []
+            rows = _posters_rows(body)
             assert len(rows) >= 1
             row101 = next((x for x in rows if str(x.get("tid")) == "101"), None)
             assert row101 is not None
@@ -145,7 +153,7 @@ def test_sqlite_home_and_items_endpoints_regression(tmp_path) -> None:
             assert r.status_code == 200
             body = r.json()
             assert body.get("success") is True, body
-            rows = body.get("data") or []
+            rows = _posters_rows(body)
             row102 = next((x for x in rows if str(x.get("tid")) == "102"), None)
             assert row102 is not None
             assert str(row102.get("status")) == "queued"
@@ -154,7 +162,7 @@ def test_sqlite_home_and_items_endpoints_regression(tmp_path) -> None:
             assert r.status_code == 200
             body = r.json()
             assert body.get("success") is True, body
-            rows = body.get("data") or []
+            rows = _posters_rows(body)
             row101_by_tid = next((x for x in rows if str(x.get("tid")) == "101"), None)
             assert row101_by_tid is not None
             assert str(row101_by_tid.get("title")) == "片源 A"
@@ -163,7 +171,7 @@ def test_sqlite_home_and_items_endpoints_regression(tmp_path) -> None:
             assert r.status_code == 200
             body = r.json()
             assert body.get("success") is True, body
-            rows = body.get("data") or []
+            rows = _posters_rows(body)
             row102_by_title = next((x for x in rows if str(x.get("tid")) == "102"), None)
             assert row102_by_title is not None
             assert str(row102_by_title.get("title")) == "片源 B"
@@ -247,7 +255,7 @@ def test_admin_deliver_requeues_failed_sqlite_task(tmp_path, monkeypatch) -> Non
 
             r = client.get("/admin/crawler/api/posters")
             assert r.status_code == 200
-            rows = r.json().get("data") or []
+            rows = _posters_rows(r.json())
             row = next(x for x in rows if str(x.get("tid")) == "201")
             assert row["status"] == "queued"
 
@@ -335,12 +343,12 @@ def test_posters_failed_filter_excludes_articles_whose_effective_status_is_queue
 
             failed_resp = client.get("/admin/crawler/api/posters?status=failed")
             assert failed_resp.status_code == 200
-            failed_rows = failed_resp.json().get("data") or []
+            failed_rows = _posters_rows(failed_resp.json())
             assert not any(str(row.get("tid")) == "301" for row in failed_rows)
 
             queued_resp = client.get("/admin/crawler/api/posters?status=queued")
             assert queued_resp.status_code == 200
-            queued_rows = queued_resp.json().get("data") or []
+            queued_rows = _posters_rows(queued_resp.json())
             queued_row = next(row for row in queued_rows if str(row.get("tid")) == "301")
             assert queued_row["status"] == "queued"
     finally:
@@ -412,12 +420,12 @@ def test_posters_delivered_filter_excludes_articles_whose_latest_status_is_queue
 
             delivered_resp = client.get("/admin/crawler/api/posters?status=delivered")
             assert delivered_resp.status_code == 200
-            delivered_rows = delivered_resp.json().get("data") or []
+            delivered_rows = _posters_rows(delivered_resp.json())
             assert not any(str(row.get("tid")) == "302" for row in delivered_rows)
 
             queued_resp = client.get("/admin/crawler/api/posters?status=queued")
             assert queued_resp.status_code == 200
-            queued_rows = queued_resp.json().get("data") or []
+            queued_rows = _posters_rows(queued_resp.json())
             queued_row = next(row for row in queued_rows if str(row.get("tid")) == "302")
             assert queued_row["status"] == "queued"
     finally:
@@ -493,7 +501,7 @@ def test_list_posters_filters_only_queued_rows(tmp_path) -> None:
 
             resp = client.get("/admin/crawler/api/posters?status=queued")
             assert resp.status_code == 200
-            rows = resp.json().get("data") or []
+            rows = _posters_rows(resp.json())
             assert {str(row.get("tid")) for row in rows} == {"401"}
             assert all(row.get("status") == "queued" for row in rows)
     finally:

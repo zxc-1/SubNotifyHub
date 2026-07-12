@@ -103,8 +103,8 @@ describe('WallPage poster detail integration', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
-    mockApi.posters.list.mockResolvedValue([])
-    mockApi.posters.refresh.mockResolvedValue([])
+    mockApi.posters.list.mockResolvedValue({ items: [], total: 0, offset: 0, limit: 25 })
+    mockApi.posters.refresh.mockResolvedValue({ items: [], total: 0, offset: 0, limit: 25 })
     mockApi.posters.sections.mockResolvedValue([])
     mockApi.posters.refreshExternalMeta.mockResolvedValue({
       externalMeta: { status: 'fresh', provider: 'javdb' },
@@ -218,8 +218,8 @@ describe('WallPage 导入数据入口', () => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
     capturedRouteGuard = null
-    mockApi.posters.list.mockResolvedValue([])
-    mockApi.posters.refresh.mockResolvedValue([])
+    mockApi.posters.list.mockResolvedValue({ items: [], total: 0, offset: 0, limit: 25 })
+    mockApi.posters.refresh.mockResolvedValue({ items: [], total: 0, offset: 0, limit: 25 })
     mockApi.settings.load.mockResolvedValue({})
   })
 
@@ -297,9 +297,12 @@ describe('WallPage 导入数据入口', () => {
 
   it('板块筛选项来自全库端点（非仅当前页派生）', async () => {
     // 端点返回全库板块，即使当前页海报里没有这些板块也应完整列出。
-    mockApi.posters.list.mockResolvedValue([
-      { id: 1, title: 'A', cover: '', source: 'sehuatang', section: '亚洲', ts: Date.now() },
-    ])
+    mockApi.posters.list.mockResolvedValue({
+      items: [{ id: 1, title: 'A', cover: '', source: 'sehuatang', section: '亚洲', ts: Date.now() }],
+      total: 1,
+      offset: 0,
+      limit: 25,
+    })
     mockApi.posters.sections.mockResolvedValue(['亚洲', '欧美', '动漫原创'])
     const wrapper = mountWall()
     await flushPromises()
