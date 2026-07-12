@@ -47,6 +47,29 @@ git pull origin main
 git branch -d fix/issue-description
 ```
 
+### After Squash Merge: Never Reuse the Branch (CRITICAL)
+
+Default merge method here is **squash** (see #246/#244/#242/#241). Squash creates a
+**brand-new single commit** on `main` with a different SHA than the branch's original
+commits. Git never treats the squashed commit as equal to those originals, so the
+branch's commits stay "unmerged" forever in git's view.
+
+**Rule: once a PR is squash-merged, abandon that branch. Never add commits to it and
+open a second PR.** Doing so drags every already-merged commit back into the new PR's
+diff → guaranteed conflict against `main` (this caused the #247 mess).
+
+```bash
+# After a PR is squash-merged, ALWAYS start the next work from a fresh branch:
+git checkout main && git pull origin main
+git branch -D fix/old-merged-branch      # delete the merged branch
+git checkout -b feat/next-thing          # new work = new branch off latest main
+```
+
+Before opening any PR, verify the branch isn't sitting on top of an already-merged
+(squashed) branch: `git log --oneline origin/main..HEAD` should show ONLY the commits
+you intend to ship. If it lists commits whose work is already in `main`, rebase them
+off first: `git rebase --onto origin/main <last-already-merged-sha>`.
+
 ### Exception: Direct Push to Main
 
 Only when user explicitly says:
@@ -102,6 +125,11 @@ pnpm lint           # eslint (--max-warnings 0)
 pnpm test:unit      # vitest
 pnpm test:e2e       # playwright
 ```
+
+**Before running e2e locally**: kill any stale preview/vite process on ports 4173/5173 first
+(`lsof -ti :4173 :5173 | xargs kill 2>/dev/null`). A leftover preview server serves a **stale
+build**, so Playwright reuses it and asserts against outdated code — producing false failures
+that don't reproduce in CI (CI always spins up a fresh webServer).
 
 ### Running the App
 
