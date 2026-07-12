@@ -210,7 +210,7 @@ services/dedup/services/notifier.py::_load_config
 services/dedup/services/notifier.py::_save_config
 services/dedup/services/notifier.py::_send_telegram
 services/dedup/services/scanner_collect.py::_notify_collect_progress
-services/dedup/services/scanner_control.py::start_scan
+services/dedup/services/scanner_control.py::_start_scan_locked
 services/dedup/services/scanner_finalize.py::_notify_completion
 services/dedup/services/scanner_finalize.py::run_scan
 services/dedup/services/scanner_grouping.py::_notify_grouping_progress

@@ -64,6 +64,29 @@ def test_lifecycle_hooks_start_and_stop_crawler_import_before_db_close() -> None
     assert shutdown_names.index("crawler_import: shutdown") < shutdown_names.index("db_pools: close")
 
 
+@pytest.mark.asyncio
+async def test_shutdown_clears_process_global_crawler_pool(monkeypatch: pytest.MonkeyPatch) -> None:
+    import crawler.runtime as crawler_runtime
+
+    closed: list[bool] = []
+
+    class FakePool:
+        async def close(self) -> None:
+            closed.append(True)
+
+    pool = FakePool()
+    monkeypatch.setattr(crawler_runtime, "_GLOBAL_POOL", pool)
+    app = FastAPI()
+    app.state.crawler_db_pool = pool
+    hook = next(hook for hook in lifecycle_hooks.shutdown_hooks() if hook.name == "crawler_db_pool: close")
+
+    await hook.fn(app, SimpleNamespace())
+
+    assert closed == [True]
+    assert crawler_runtime._GLOBAL_POOL is None
+    assert not hasattr(app.state, "crawler_db_pool")
+
+
 def test_import_worker_module_exports_runtime_worker_class() -> None:
     from services.crawler.import_runtime import ImportWorker as RuntimeImportWorker
     from services.crawler.import_worker import ImportWorker

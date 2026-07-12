@@ -207,6 +207,19 @@ async def _ensure_pool(app_state: Any) -> SQLitePool:
     return await ensure_pool(app_state)
 
 
+async def close_global_pool(app_state: Any | None = None) -> None:
+    """Close and forget the process-global crawler pool during app shutdown."""
+
+    global _GLOBAL_POOL
+
+    pool = _GLOBAL_POOL
+    _GLOBAL_POOL = None
+    if app_state is not None and getattr(app_state, "crawler_db_pool", None) is pool:
+        delattr(app_state, "crawler_db_pool")
+    if pool is not None:
+        await pool.close()
+
+
 def _default_cover_dir() -> str:
     resolved, _used_fallback = resolve_file_with_data_fallback("/data/crawler/covers", fallback_name="crawler/covers", managed_prefix="/data")
     return str(resolved)
