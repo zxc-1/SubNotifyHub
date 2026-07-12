@@ -33,17 +33,29 @@ class StrmResolver:
         self._loose_index: dict[str, list[StrmMatch]] = {}
         self._candidates: list[tuple[str, StrmMatch]] = []
         self._loose_candidates: list[tuple[str, StrmMatch]] = []
+        # playback_url -> 解析结果缓存。/groups 对每组都调 resolve（索引查找/模糊扫描/海报文件探测，
+        # 实测整批 ~250ms），两次扫描之间输入不变；随索引重建一起失效以免指向过期 .strm。
+        self._resolve_cache: dict[str, StrmMatch | None] = {}
 
     @property
     def roots(self) -> tuple[Path, ...]:
         return self._roots
 
     def resolve(self, playback_url: str) -> StrmMatch | None:
+        # 索引可能因 TTL 过期而重建，重建时清空本缓存（见 _ensure_index），故先确保索引再查缓存。
+        self._ensure_index()
+        cache_key = str(playback_url or "")
+        if cache_key in self._resolve_cache:
+            return self._resolve_cache[cache_key]
+        match = self._resolve_uncached(playback_url)
+        self._resolve_cache[cache_key] = match
+        return match
+
+    def _resolve_uncached(self, playback_url: str) -> StrmMatch | None:
         key = _lookup_key_from_playback_url(playback_url)
         if not key:
             return None
         loose_key = _loose_media_name_key_from_playback_url(playback_url)
-        self._ensure_index()
         exact = self._index.get(key)
         if exact:
             return _with_poster(_prefer_path_match(exact))
@@ -81,6 +93,8 @@ class StrmResolver:
             return
         self._index = self._build_index()
         self._indexed_at = now
+        # 索引重建后 .strm 集合可能已变，旧解析结果可能指向过期路径，一并失效。
+        self._resolve_cache = {}
 
     def _build_index(self) -> dict[str, list[StrmMatch]]:
         index: dict[str, list[StrmMatch]] = {}
@@ -186,11 +200,21 @@ def _loose_media_name_key(value: str) -> str:
         suffix = name[year_match.end() :]
         suffix_parts = re.findall(r"[\u4e00-\u9fff]+", suffix)
         cjk_title = suffix_parts[0] if suffix_parts else ""
+    episode = _episode_marker(name)
     if cjk_title and year:
-        return f"{cjk_title}{year}"
+        return f"{cjk_title}{year}{episode}"
     if cjk_title:
-        return cjk_title
+        return f"{cjk_title}{episode}" if episode else cjk_title
     return _media_name_key(name)
+
+
+def _episode_marker(value: str) -> str:
+    """提取 SxxExx 集号（小写规整）。剧集整部共用剧名+年份，loose key 不带集号会把
+    整部剧所有集塌到同一个 strm（_prefer_path_match 取最短路径），故必须并入集号。"""
+    match = re.search(r"s(\d{1,3})[\s._-]*e(\d{1,4})", str(value or ""), flags=re.IGNORECASE)
+    if not match:
+        return ""
+    return f"s{int(match.group(1)):02d}e{int(match.group(2)):02d}"
 
 
 def _iter_strm_paths(root: Path) -> list[Path]:

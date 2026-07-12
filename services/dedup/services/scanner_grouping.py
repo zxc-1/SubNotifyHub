@@ -77,9 +77,27 @@ def _strip_video_extension(value: str) -> str:
     return re.sub(r"\.(?:mkv|mp4|avi|wmv|mov|flv|m4v|ts|m2ts|webm|rmvb|rm|iso|bdmv)$", "", str(value or "").strip(), flags=re.IGNORECASE)
 
 
+def _similarity_raw_name(file_obj: Any) -> str:
+    """取用于相似度归一化的原始文件名（basename）。
+    Emby 路径常是 MediaHelp 代理 URL（?...&fileName=真实名.mkv），带唯一 shareCode/fileId。
+    不先解码出真实文件名，取 basename 会得到整段 query，每条各自成组、永远凑不成重复组。"""
+    raw_name = str(getattr(file_obj, "name", "") or "")
+    raw_path = str(getattr(file_obj, "path", "") or "")
+    decoded = _extract_mediahelp_file_name(raw_name) or _extract_mediahelp_file_name(raw_path)
+    raw = decoded or raw_name or raw_path
+    return raw.rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
+
+
+def _extract_similarity_year(file_obj: Any) -> str:
+    """提取作品年份（1900-2099）。同名不同年份是不同作品（翻拍/重映/不同季），
+    必须并入分组键，否则《悲惨世界(1998)/(2012)/(1958)》会被当成同一部误并成假重复组。
+    分辨率 2160p/1080p/720p 等不会误匹配（21/10/72 均非 19|20 前缀）。"""
+    match = re.search(r"(?:19|20)\d{2}", _similarity_raw_name(file_obj))
+    return match.group(0) if match else ""
+
+
 def _normalize_similarity_name(file_obj: Any) -> str:
-    raw = str(getattr(file_obj, "name", "") or getattr(file_obj, "path", "") or "")
-    name = raw.rsplit("/", 1)[-1].rsplit("\\", 1)[-1].lower()
+    name = _similarity_raw_name(file_obj).lower()
     name = re.sub(r"\.(?:mkv|mp4|avi|wmv|mov|flv|m4v|ts|m2ts|webm|rmvb|rm|iso|bdmv)$", "", name, flags=re.IGNORECASE)
     for pattern in (r"\[.*?\]", r"\(.*?\)", r"\{.*?\}"):
         name = re.sub(pattern, " ", name)
@@ -169,11 +187,31 @@ def _apply_media_id_groups(scanner: Any, media_id_groups: dict[str, List[Any]], 
 
 
 def _split_similarity_groups(files: List[Any]) -> dict[str, List[Any]]:
+    """按 归一化标题|年份 分组。同名不同年份是不同作品，不能合并。
+    无年份文件先暂存，最后兜底并入同名唯一年份组（仅当该标题只有一个年份，避免歧义归属）。"""
     similarity_groups: dict[str, List[Any]] = {}
+    years_by_title: dict[str, set[str]] = {}
+    pending_no_year: dict[str, List[Any]] = {}
     for media_file in files:
         normalized = _normalize_similarity_name(media_file)
-        if normalized:
-            similarity_groups.setdefault(normalized, []).append(media_file)
+        if not normalized:
+            continue
+        year = _extract_similarity_year(media_file)
+        if year:
+            similarity_groups.setdefault(f"{normalized}|{year}", []).append(media_file)
+            years_by_title.setdefault(normalized, set()).add(year)
+        else:
+            pending_no_year.setdefault(normalized, []).append(media_file)
+
+    for normalized, no_year_files in pending_no_year.items():
+        years = years_by_title.get(normalized)
+        if years and len(years) == 1:
+            # 同名只有唯一年份：无年份文件很可能是同片，兜底并入。
+            only_year = next(iter(years))
+            similarity_groups[f"{normalized}|{only_year}"].extend(no_year_files)
+        else:
+            # 无同名年份组，或存在多个年份无法判定归属：无年份文件自成一组（同名无年份彼此仍可成重复）。
+            similarity_groups.setdefault(f"{normalized}|", []).extend(no_year_files)
     return similarity_groups
 
 

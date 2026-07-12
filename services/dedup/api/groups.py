@@ -95,17 +95,34 @@ def _poster_url_for_group(group: Any, *, api_prefix: str) -> Optional[str]:
     return None
 
 
-def _resolved_media_id_for_file(file_obj: Any) -> str:
-    media_id = str(getattr(file_obj, "media_id", "") or "").strip()
-    if media_id:
-        return media_id
-    match = _strm_match_for_path(str(getattr(file_obj, "path", "") or ""))
+def _episode_marker_from_path(path: str) -> str:
+    """从路径提取 SxxExx 集号标记（大写规整）。剧集整部共用一个 tmdbid，
+    合并键必须带上集号，否则不同集数会被当成同一作品错误合并成假重复组。"""
+    match = re.search(r"[Ss](\d{1,3})[\s._-]*[Ee](\d{1,4})", str(path or ""))
     if not match:
         return ""
-    tmdb_match = re.search(r"\[tmdbid=(\d+)\]", match.strm_path)
-    if not tmdb_match:
-        return ""
-    return f"tmdb:{tmdb_match.group(1)}"
+    return f"S{int(match.group(1)):02d}E{int(match.group(2)):02d}"
+
+
+def _resolved_media_id_for_file(file_obj: Any) -> str:
+    media_id = str(getattr(file_obj, "media_id", "") or "").strip()
+    match = _strm_match_for_path(str(getattr(file_obj, "path", "") or ""))
+    if media_id:
+        base_id = media_id
+        marker_source = match.strm_path if match else str(getattr(file_obj, "path", "") or "")
+    else:
+        if not match:
+            return ""
+        tmdb_match = re.search(r"\[tmdbid=(\d+)\]", match.strm_path)
+        if not tmdb_match:
+            return ""
+        base_id = f"tmdb:{tmdb_match.group(1)}"
+        marker_source = match.strm_path
+    # 仅在剧集（路径含 SxxExx）时按集号细分；电影无集号，合并键保持不变。
+    episode = _episode_marker_from_path(marker_source)
+    if episode:
+        return f"{base_id}|{episode}"
+    return base_id
 
 
 def _resolved_media_id_for_group(group: Any) -> str:

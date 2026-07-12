@@ -95,6 +95,7 @@ async def scan_emby_source(
             if not items:
                 break
 
+            total_count = int(payload.get("TotalRecordCount") or 0)
             scanned = await source_helpers._consume_emby_items(
                 scanner,
                 task_id,
@@ -105,9 +106,9 @@ async def scan_emby_source(
                 files,
                 scanned,
                 progress_callback,
+                total_count,
             )
             start += len(items)
-            total_count = int(payload.get("TotalRecordCount") or 0)
             if total_count and start >= total_count:
                 break
             if len(items) < limit:

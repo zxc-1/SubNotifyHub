@@ -442,3 +442,78 @@ def test_groups_api_coalesces_multiple_groups_with_same_resolved_tmdbid(monkeypa
     assert detail["group_id"] == merged["group_id"]
     assert [item["file_id"] for item in detail["files"]] == ["f1", "f2", "f3", "f4"]
     assert detail["files"][2]["is_recommended"] is True
+
+
+def test_groups_api_does_not_merge_different_episodes_sharing_series_tmdbid(monkeypatch, tmp_path) -> None:
+    """剧集的 tmdbid 是整部剧共用的。不同集数（S03E08 / S02E17 / S04E01）虽然解析到
+    同一个 [tmdbid=NNN] 目录，绝不能被 coalesce 合并成一个假重复组——否则点清理会删掉
+    不同的正片集数（数据丢失）。合并键必须带上 SxxExx，只有同一集不同画质才算重复。"""
+    app = create_app()
+
+    def _admin_user(_request: Request) -> str:
+        return "admin"
+
+    app.dependency_overrides[get_admin_user] = _admin_user
+    app.dependency_overrides[get_dedup_admin_user] = _admin_user
+    monkeypatch.setenv("DEDUP_STRM_ROOTS", str(tmp_path))
+
+    series_dir = tmp_path / "shareEmby" / "欧美剧" / "小谢尔顿 (2017) [tmdbid=71728]" / "Season 03"
+    series_dir.mkdir(parents=True)
+    s03e08_hd_url = "https://mh.dalax.de/shareVideoPlayUrl?fileName=%E5%B0%8F%E8%B0%A2%E5%B0%94%E9%A1%BF.2017.S03E08.1080p.mkv"
+    s03e08_sd_url = "https://mh.dalax.de/shareVideoPlayUrl?fileName=%E5%B0%8F%E8%B0%A2%E5%B0%94%E9%A1%BF.2017.S03E08.mkv"
+    s02e17_url = "https://mh.dalax.de/shareVideoPlayUrl?fileName=%E5%B0%8F%E8%B0%A2%E5%B0%94%E9%A1%BF.2017.S02E17.1080p.mkv"
+    (series_dir / "小谢尔顿.2017.S03E08.1080p.mkv.strm").write_text(s03e08_hd_url, encoding="utf-8")
+    (series_dir / "小谢尔顿.2017.S03E08.mkv.strm").write_text(s03e08_sd_url, encoding="utf-8")
+    (series_dir / "小谢尔顿.2017.S02E17.1080p.mkv.strm").write_text(s02e17_url, encoding="utf-8")
+
+    groups = [
+        DuplicateGroup(
+            group_id="s03e08-hd",
+            media_title="小谢尔顿 (2017) - S03E08",
+            media_id="",
+            media_type="tv",
+            match_type="similarity",
+            file_count=2,
+            total_size=300,
+            reclaimable_size=100,
+            recommended_file_id="a1",
+            files=[
+                MediaFile(file_id="a1", path=s03e08_hd_url, name="a", size=200, quality_score=80, is_recommended=True),
+                MediaFile(file_id="a2", path=s03e08_sd_url, name="b", size=100, quality_score=60),
+            ],
+        ),
+        DuplicateGroup(
+            group_id="s02e17",
+            media_title="小谢尔顿 (2017) - S02E17",
+            media_id="",
+            media_type="tv",
+            match_type="similarity",
+            file_count=1,
+            total_size=100,
+            reclaimable_size=0,
+            recommended_file_id="b1",
+            files=[
+                MediaFile(file_id="b1", path=s02e17_url, name="c", size=100, quality_score=80, is_recommended=True),
+            ],
+        ),
+    ]
+
+    class _Scanner:
+        async def get_duplicate_groups(self, task_id):
+            assert task_id == "task-1"
+            return groups
+
+    monkeypatch.setattr(dedup_module, "get_media_scanner", lambda: _Scanner())
+
+    with TestClient(app) as client:
+        list_resp = client.get("/admin/api/dedup/groups?task_id=task-1")
+
+    assert list_resp.status_code == 200
+    payload = list_resp.json()["data"]
+    # 两个不同集数必须保持为两个独立组，不得合并成一个 3 文件的假重复组。
+    assert payload["total_count"] == 2
+    files_per_group = sorted(group["file_count"] for group in payload["groups"])
+    assert files_per_group == [1, 2]
+    # S03E08 的两个画质版本仍应在同一组内（真重复）。
+    s03e08_group = next(group for group in payload["groups"] if group["file_count"] == 2)
+    assert s03e08_group["media_id"] == "tmdb:71728|S03E08"
