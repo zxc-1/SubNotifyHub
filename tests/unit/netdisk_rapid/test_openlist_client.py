@@ -39,11 +39,7 @@ class CapabilityHttp:
 
 def capability_client(*, providers: list[dict[str, object]]) -> OpenListHttpApiClient:
     http = CapabilityHttp(payload={"code": 200, "data": {"version": 1, "providers": providers}})
-    return OpenListHttpApiClient(
-        base_url="https://openlist.example",
-        token="secret-token",
-        http_client=http,
-    )
+    return OpenListHttpApiClient(base_url="https://openlist.example", token="secret-token", http_client=http)
 
 
 class FakeResponse:
@@ -139,7 +135,10 @@ async def test_get_storage_capabilities_drops_dirty_and_unknown_entries() -> Non
     assert [item.provider for item in result.providers] == ["uc_share"]
 
 
-@pytest.mark.parametrize("data", [None, [], {"version": True, "providers": []}, {"version": "1", "providers": []}, {"version": 1, "providers": {}}])
+@pytest.mark.parametrize(
+    "data",
+    [None, [], {"version": True, "providers": []}, {"version": 1.0, "providers": []}, {"version": "1", "providers": []}, {"version": 1, "providers": {}}],
+)
 async def test_get_storage_capabilities_rejects_malformed_contract(data: object) -> None:
     client = OpenListHttpApiClient(base_url="https://openlist.example", token="token", http_client=CapabilityHttp(payload={"code": 200, "data": data}))
 
@@ -150,15 +149,13 @@ async def test_get_storage_capabilities_rejects_malformed_contract(data: object)
 
 
 async def test_get_storage_capabilities_redacts_provider_message() -> None:
-    client = capability_client(
-        providers=[{"provider": "quark_share", "configured": False, "temporary_storage": True, "message": "token=secret-token https://upstream.invalid"}]
-    )
+    message = "token=secret-token https://upstream.invalid"
+    client = capability_client(providers=[{"provider": "quark_share", "configured": False, "temporary_storage": True, "message": message}])
 
     result = await client.get_storage_capabilities()
 
     message = result.providers[0].message or ""
-    assert "secret-token" not in message
-    assert "upstream.invalid" not in message
+    assert all(item not in message for item in ("secret-token", "upstream.invalid"))
 
 
 @pytest.mark.parametrize(("base_url", "token"), [("", "token"), ("https://openlist.example", "")])
@@ -175,20 +172,15 @@ async def test_get_storage_capabilities_requires_transport(base_url: str, token:
 
 async def test_get_storage_capabilities_logs_only_unknown_provider_code(monkeypatch: pytest.MonkeyPatch) -> None:
     class Recorder:
-        def __init__(self) -> None:
-            self.calls: list[tuple[object, tuple[object, ...], dict[str, object]]] = []
+        calls: list[tuple[object, tuple[object, ...], dict[str, object]]] = []
 
         def warn(self, message: object, *args: object, **kwargs: object) -> None:
             self.calls.append((message, args, kwargs))
 
     recorder = Recorder()
     monkeypatch.setattr(openlist_client_module, "biz", recorder, raising=False)
-    full_payload = {
-        "provider": "forged_provider",
-        "configured": True,
-        "temporary_storage": True,
-        "message": "token=secret-token password=pw raw_url=https://pan.quark.cn/s/qid",
-    }
+    dirty_message = "token=secret-token password=pw raw_url=https://pan.quark.cn/s/qid"
+    full_payload = {"provider": "forged_provider", "configured": True, "temporary_storage": True, "message": dirty_message}
     client = capability_client(providers=[full_payload])
 
     result = await client.get_storage_capabilities()
@@ -198,33 +190,41 @@ async def test_get_storage_capabilities_logs_only_unknown_provider_code(monkeypa
     logged = repr(recorder.calls)
     assert "forged_provider" in logged
     assert recorder.calls[0][2] == {"provider": "forged_provider"}
-    assert "token" not in logged
-    assert "password" not in logged
-    assert "raw_url" not in logged
-    assert "secret-token" not in logged
-    assert "pan.quark.cn" not in logged
-    assert repr(full_payload) not in logged
+    for forbidden in ("token", "password", "raw_url", "secret-token", "pan.quark.cn", repr(full_payload)):
+        assert forbidden not in logged
 
 
-@pytest.mark.parametrize(
-    ("error_code", "message", "expected_code"),
-    [
-        ("OPENLIST_PROVIDER_NOT_CONFIGURED", "driver is not configured", "OPENLIST_PROVIDER_NOT_CONFIGURED"),
-        ("UPSTREAM_CREATE_REJECTED", "create rejected", "OPENLIST_DYNAMIC_STORAGE_CREATE_FAILED"),
-    ],
-)
-async def test_create_storage_maps_structured_error_codes(error_code: str, message: str, expected_code: str) -> None:
-    class CreateFailureHttp(FakeHttp):
-        def post(self, url: str, json: dict[str, object], headers: dict[str, str]):
-            self.posts.append((url, json, headers))
-            return FakeResponse({"code": 400, "error_code": error_code, "message": message, "data": {}})
+class CreateFailureHttp(FakeHttp):
+    def __init__(self, error_code: str, message: str) -> None:
+        super().__init__()
+        self.error_code = error_code
+        self.message = message
 
-    client = OpenListHttpApiClient(base_url="https://openlist.example", token="token", http_client=CreateFailureHttp())
+    def post(self, url: str, json: dict[str, object], headers: dict[str, str]):
+        self.posts.append((url, json, headers))
+        return FakeResponse({"code": 400, "error_code": self.error_code, "message": self.message, "data": {}})
+
+
+async def test_create_storage_preserves_structured_provider_not_configured() -> None:
+    client = OpenListHttpApiClient(
+        base_url="https://openlist.example", token="token", http_client=CreateFailureHttp("OPENLIST_PROVIDER_NOT_CONFIGURED", "driver is not configured")
+    )
 
     with pytest.raises(NetdiskRapidError) as exc:
         await client.create_temporary_storage(DetectedShare("quark_share", "qid", None, "https://pan.quark.cn/s/qid", "high"))
 
-    assert exc.value.code == expected_code
+    assert exc.value.code == "OPENLIST_PROVIDER_NOT_CONFIGURED"
+
+
+async def test_create_storage_maps_unknown_machine_code_to_create_failed() -> None:
+    client = OpenListHttpApiClient(
+        base_url="https://openlist.example", token="token", http_client=CreateFailureHttp("UPSTREAM_CREATE_REJECTED", "create rejected")
+    )
+
+    with pytest.raises(NetdiskRapidError) as exc:
+        await client.create_temporary_storage(DetectedShare("quark_share", "qid", None, "https://pan.quark.cn/s/qid", "high"))
+
+    assert exc.value.code == "OPENLIST_DYNAMIC_STORAGE_CREATE_FAILED"
 
 
 async def test_get_storage_capabilities_maps_network_failure() -> None:

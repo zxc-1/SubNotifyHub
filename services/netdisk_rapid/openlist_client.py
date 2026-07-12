@@ -206,7 +206,7 @@ class OpenListHttpApiClient:
 
         version = data.get("version")
         providers_obj = data.get("providers")
-        if isinstance(version, bool) or version != 1 or not isinstance(providers_obj, list):
+        if not isinstance(version, int) or isinstance(version, bool) or version != 1 or not isinstance(providers_obj, list):
             raise NetdiskRapidError("OPENLIST_CAPABILITY_CHECK_FAILED", "OpenList capability response contract is invalid")
 
         providers: list[OpenListProviderCapability] = []
