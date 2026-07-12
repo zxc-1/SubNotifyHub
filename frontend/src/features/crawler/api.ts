@@ -339,11 +339,17 @@ export function useCrawlerApi() {
       return G<CrawlerMeta>('/meta', undefined, { cacheMs: 300000 })
     },
     posters: {
-      list() {
-        return G<Poster[]>('/posters', undefined, { cacheMs: POSTER_WALL_CACHE_TTL_MS })
+      list(section = '') {
+        const params = section ? { section } : undefined
+        return G<Poster[]>('/posters', params, { cacheMs: POSTER_WALL_CACHE_TTL_MS })
       },
-      refresh() {
-        return P<Poster[]>('/posters/refresh')
+      refresh(section = '') {
+        const params = section ? { section } : undefined
+        return P<Poster[]>('/posters/refresh', null, params)
+      },
+      // 全库 DISTINCT 板块（动态派生，非配置硬编码），供板块筛选下拉使用。
+      sections() {
+        return G<string[]>('/posters/sections', undefined, { cacheMs: POSTER_WALL_CACHE_TTL_MS })
       },
       deliver(id: number | string) {
         return P<DeliverResult>('/posters/deliver', null, { id })

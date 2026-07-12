@@ -39,13 +39,13 @@ function bustedCover(cover: string | undefined, meta: ExternalMeta | null): stri
 
 interface WallState {
   posters: Poster[]
+  // 全库 DISTINCT 板块（服务端派生，非配置硬编码），供板块筛选下拉使用。
+  sections: string[]
   filters: {
-    source: string
     time: 'all' | '24h' | '7d'
-    sort: 'newest' | 'oldest'
     query: string
     emby: 'all' | 'in' | 'out'
-    number: 'all' | 'has' | 'missing'
+    section: string
   }
   page: number
   pageSize: number
@@ -173,7 +173,8 @@ export const useCrawlerStore = defineStore('crawler', () => {
 
   const wall = reactive<WallState>({
     posters: [],
-    filters: { source: '', time: 'all', sort: 'newest', query: '', emby: 'all', number: 'all' },
+    sections: [],
+    filters: { time: 'all', query: '', emby: 'all', section: '' },
     page: 1,
     pageSize: 25,
     loading: false,
@@ -207,9 +208,11 @@ export const useCrawlerStore = defineStore('crawler', () => {
 
   // ----- wall -----
 
+  // 注意：section 走服务端过滤（见 loadPosters），因为墙只加载最新一页，
+  // 若在本页做 section 过滤，选到近期无数据的板块会显示空白。q/time/emby 仍在本页细化。
   const filteredPosters = computed<Poster[]>(() => {
     const q = wall.filters.query.trim().toLowerCase()
-    const { source, time, sort, emby, number } = wall.filters
+    const { time, emby } = wall.filters
     let list = wall.posters.slice()
     if (q) {
       list = list.filter(
@@ -219,16 +222,12 @@ export const useCrawlerStore = defineStore('crawler', () => {
           String(p.tid ?? '').includes(q),
       )
     }
-    if (source) list = list.filter((p) => p.source === source)
     if (emby === 'in') list = list.filter((p) => p.emby === true)
     else if (emby === 'out') list = list.filter((p) => p.emby !== true)
-    if (number === 'has') list = list.filter((p) => Boolean(p.number))
-    else if (number === 'missing') list = list.filter((p) => !p.number)
     const now = Date.now()
     if (time === '24h') list = list.filter((p) => now - p.ts < 86_400_000)
     else if (time === '7d') list = list.filter((p) => now - p.ts < 7 * 86_400_000)
-    if (sort === 'oldest') list.sort((a, b) => a.ts - b.ts)
-    else list.sort((a, b) => b.ts - a.ts)
+    list.sort((a, b) => b.ts - a.ts)
     return list
   })
 
@@ -241,13 +240,28 @@ export const useCrawlerStore = defineStore('crawler', () => {
     Math.max(1, Math.ceil(filteredPosters.value.length / Math.max(1, wall.pageSize))),
   )
 
+  // 板块筛选项：全库 DISTINCT section（服务端派生，非配置硬编码，也非仅当前页）。
+  // 后端 /posters/sections 已归一（section→category COALESCE）并去空，此处按中文排序展示。
+  const wallSections = computed<string[]>(() =>
+    wall.sections.slice().sort((a, b) => a.localeCompare(b, 'zh-Hans-CN')),
+  )
+
   let detailOpenRequestSeq = 0
+
+  async function loadSections(): Promise<void> {
+    try {
+      wall.sections = await api.posters.sections()
+    } catch (err) {
+      if (!isAbort(err)) console.warn('loadSections failed:', err)
+    }
+  }
 
   async function loadPosters(refresh = false): Promise<void> {
     wall.loading = true
     wall.error = null
     try {
-      wall.posters = refresh ? await api.posters.refresh() : await api.posters.list()
+      const section = wall.filters.section
+      wall.posters = refresh ? await api.posters.refresh(section) : await api.posters.list(section)
       ready.value = true
       appStore.markSynced()
     } catch (err) {
@@ -261,8 +275,12 @@ export const useCrawlerStore = defineStore('crawler', () => {
     key: K,
     value: WallState['filters'][K],
   ): void {
+    const changed = wall.filters[key] !== value
     wall.filters[key] = value
     wall.page = 1
+    // section 走服务端过滤（墙只加载最新一页），变更后须带新 section 重新拉列表。
+    // q/time/emby 仍在本页客户端细化，无需重载。
+    if (key === 'section' && changed) void loadPosters()
   }
 
   function setWallPage(p: number): void {
@@ -943,6 +961,7 @@ export const useCrawlerStore = defineStore('crawler', () => {
   async function refreshAll(): Promise<void> {
     await Promise.allSettled([
       loadPosters(),
+      loadSections(),
       loadTasks(),
       loadMeta(),
       loadDashboard(),
@@ -975,6 +994,7 @@ export const useCrawlerStore = defineStore('crawler', () => {
     filteredPosters,
     pagedPosters,
     totalPages,
+    wallSections,
     filteredTasks,
     pagedTasks,
     tasksTotalPages,
@@ -982,6 +1002,7 @@ export const useCrawlerStore = defineStore('crawler', () => {
     setTasksSearch,
     // wall
     loadPosters,
+    loadSections,
     setWallFilter,
     setWallPage,
     openPosterDetail,

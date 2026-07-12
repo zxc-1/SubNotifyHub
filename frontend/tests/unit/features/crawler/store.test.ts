@@ -67,6 +67,8 @@ const mockApi = {
   meta: vi.fn(),
   posters: {
     list: vi.fn(),
+    refresh: vi.fn(),
+    sections: vi.fn(),
     detail: vi.fn(),
     deliver: vi.fn(),
     refreshExternalMeta: vi.fn(),
@@ -117,6 +119,8 @@ describe('useCrawlerStore', () => {
     vi.clearAllMocks()
     mockApi.meta.mockResolvedValue({ sources: [{ id: 'sht', label: 'SHT' }] })
     mockApi.posters.list.mockResolvedValue([])
+    mockApi.posters.refresh.mockResolvedValue([])
+    mockApi.posters.sections.mockResolvedValue([])
     mockApi.tasks.list.mockResolvedValue([])
     mockApi.dash.get.mockResolvedValue({ sections: [], daily: [] })
     mockApi.stats.sectionStock.mockResolvedValue([])
@@ -680,6 +684,7 @@ describe('useCrawlerStore', () => {
           title: '本地标题',
           cover: '/1.jpg',
           source: 'sht',
+          section: '亚洲',
           ts: 1000,
           number: 'SSIS-001',
           emby: true,
@@ -690,6 +695,7 @@ describe('useCrawlerStore', () => {
           title: '无码标题',
           cover: '/2.jpg',
           source: 'sht',
+          section: '欧美',
           ts: 1000,
           number: '',
           emby: false,
@@ -708,13 +714,22 @@ describe('useCrawlerStore', () => {
       expect(store.filteredPosters.map((p) => p.id)).toEqual(['1', '2'])
     })
 
-    it('filters current loaded posters by number presence', () => {
+    it('section filter goes server-side: reloads posters with the section param', async () => {
       const store = useCrawlerStore()
       seedPosters(store)
-      store.setWallFilter('number', 'has')
-      expect(store.filteredPosters.map((p) => p.id)).toEqual(['1'])
-      store.setWallFilter('number', 'missing')
-      expect(store.filteredPosters.map((p) => p.id)).toEqual(['2'])
+      mockApi.posters.list.mockClear()
+      store.setWallFilter('section', '亚洲')
+      await flushPromises()
+      // 板块走服务端过滤（墙只加载最新一页），故切板块须带 section 重新拉取。
+      // 每个 section 有独立 GET 缓存 key，无需清缓存。
+      expect(mockApi.posters.list).toHaveBeenCalledWith('亚洲')
+    })
+
+    it('exposes wallSections from the /posters/sections endpoint, sorted', () => {
+      const store = useCrawlerStore()
+      // 全库板块来自服务端（非当前页派生，非配置硬编码）；按拼音序 ou<ya<zhong。
+      store.wall.sections = ['中文字幕', '亚洲有码', '欧美无码']
+      expect(store.wallSections).toEqual(['欧美无码', '亚洲有码', '中文字幕'])
     })
 
     it('searches title, number and tid within current loaded posters', () => {

@@ -635,14 +635,35 @@ async def list_posters(
     return ok_envelope(posters)
 
 
-@router.post("/posters/refresh")
-async def refresh_posters(
+@router.get("/posters/sections")
+async def list_poster_sections(
     request: Request,
     _user: str = Depends(get_admin_user),
 ) -> dict[str, Any]:
-    """与 ``GET /posters`` 同语义，纯重新拉取最新一页。"""
+    """海报墙板块筛选项：全库 DISTINCT section（动态，非配置硬编码）。
 
-    resp = await _uc(request).items(limit=200)
+    复用 ``items`` 查询已算好的 ``meta.sections``（后端已做 section→category
+    的 COALESCE 归一），前端据此列出板块，选中后带 ``section`` 参数走服务端过滤。
+    """
+
+    resp = await _uc(request).items(limit=1)
+    if not isinstance(resp, dict) or resp.get("ok") is False:
+        _ok, _data, error = _unwrap_uc(resp)
+        return {"success": False, "data": None, "error": error}
+    meta = resp.get("meta") if isinstance(resp.get("meta"), dict) else {}
+    sections = [str(name).strip() for name in (meta.get("sections") or []) if str(name or "").strip()]
+    return ok_envelope(sections)
+
+
+@router.post("/posters/refresh")
+async def refresh_posters(
+    request: Request,
+    section: str = "",
+    _user: str = Depends(get_admin_user),
+) -> dict[str, Any]:
+    """与 ``GET /posters`` 同语义，纯重新拉取最新一页（可带 section 服务端过滤）。"""
+
+    resp = await _uc(request).items(limit=200, section=section)
     ok, data, error = _unwrap_uc(resp)
     if not ok:
         return {"success": False, "data": None, "error": error}

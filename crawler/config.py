@@ -425,8 +425,8 @@ def read_env_defaults() -> tuple[dict, CrawlerConfigRawSources]:
     enabled = env_int("CRAWLER_ENABLED", 1) == 1
     raw = CrawlerConfigRawSources(
         enabled=enabled,
-        default_sehuatang_sections="国产原创,亚洲无码原创,亚洲有码原创,高清中文字幕,素人有码系列,4K原版,VR视频区,欧美无码",
-        default_t66y_sections="亚洲无码原创,高清中文字幕,国产精品,动漫,亚洲有码原创,欧美无码",
+        default_sehuatang_sections="国产原创,亚洲无码原创,亚洲有码原创,高清中文字幕,素人有码系列,4K原版,VR视频区,欧美无码,动漫原创,三级写真,韩国主播",
+        default_t66y_sections="亚洲无码原创,亚洲有码原创,欧美原创,动漫原创,国产原创,中字原创,AI破解原创",
         default_x1080x_sections="",
     )
     deliver_notify_enabled_raw = env_int("CRAWLER_DELIVER_NOTIFY_ENABLED", -1)
