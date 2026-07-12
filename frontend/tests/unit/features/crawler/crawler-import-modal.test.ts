@@ -294,6 +294,59 @@ describe('CrawlerImportModal 状态机', () => {
     expect(imports.jobStatus.mock.calls.length).toBe(calls)
   })
 
+  it('polling 期间展示「已用时」（committing 无逐行进度也让用户看到在跑）', async () => {
+    // 可观测性回归：modal（不只右下角 dock）在 apply 轮询期展示已用时，
+    // 且 committing 阶段文案带「大库需数十秒」的确定感提示。
+    vi.useFakeTimers()
+    const wrapper = mountModal()
+    await selectFileWithPreview(wrapper, previewFixture())
+
+    imports.apply.mockResolvedValueOnce(jobFixture({ status: 'queued' }))
+    imports.jobStatus.mockResolvedValue(jobFixture({ status: 'running', phase: 'committing' }))
+
+    await wrapper.get('[data-test="import-confirm"]').trigger('click')
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(2000)
+    await flushPromises()
+
+    expect(wrapper.get('[data-test="import-state"]').text()).toContain('polling')
+    // 已用时可见（含数字）
+    expect(wrapper.get('[data-test="import-elapsed"]').text()).toMatch(/\d/)
+    // committing 文案带确定感提示
+    expect(wrapper.text()).toContain('大库需数十秒')
+    vi.useRealTimers()
+  })
+
+  it('done 终态展示新增/更新/跳过统计 + 耗时（不再只有一个✓）', async () => {
+    vi.useFakeTimers()
+    const wrapper = mountModal()
+    await selectFileWithPreview(wrapper, previewFixture())
+
+    imports.apply.mockResolvedValueOnce(jobFixture({ status: 'queued' }))
+    imports.jobStatus.mockResolvedValueOnce(
+      jobFixture({
+        status: 'succeeded',
+        phase: 'done',
+        result: { applied: true, insert_rows: 3, update_rows: 1, skip_rows: 2 },
+      }),
+    )
+
+    await wrapper.get('[data-test="import-confirm"]').trigger('click')
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(2000)
+    await flushPromises()
+
+    expect(wrapper.get('[data-test="import-state"]').text()).toContain('done')
+    // 结果统计块存在且含新增/更新/跳过数值
+    const statsText = wrapper.get('[data-test="import-result-stats"]').text()
+    expect(statsText).toContain('3')
+    expect(statsText).toContain('1')
+    expect(statsText).toContain('2')
+    // 耗时可见
+    expect(wrapper.get('[data-test="import-done-elapsed"]').text()).toContain('耗时')
+    vi.useRealTimers()
+  })
+
   it('job failed 进入 applyError 展示 error', async () => {
     vi.useFakeTimers()
     const wrapper = mountModal()

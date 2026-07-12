@@ -6,7 +6,7 @@
 // preview job，轮询 jobStatus 到终态取 job.preview；apply 提交 import_id 建后台 job 同样轮询。
 // 两者复用同一轮询器（startPolling/pollOnce mode 分派），仅终态处理不同。
 // previewing/submitting/polling 期间视 busy，锁关闭并 emit busy-change。
-import { computed, onBeforeUnmount, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import Modal from '@/components/Modal.vue'
 import type { ImportIssue } from '@/features/crawler/api'
@@ -19,6 +19,10 @@ const emit = defineEmits<{ close: []; imported: []; 'busy-change': [boolean] }>(
 
 const store = useCrawlerStore()
 const { importState } = storeToRefs(store)
+
+// 每秒走动的时钟：apply 期间（尤其 committing 无逐行进度）让「已用时」持续跳动。
+const now = ref(Date.now())
+let _tick: ReturnType<typeof setInterval> | null = null
 
 // 模板沿用的名字全部代理到 store，template/data-test/emit 合同不变。
 const state = computed(() => importState.value.status)
@@ -40,15 +44,43 @@ const jobPct = computed(() => store.importJobPct)
 const previewErrors = computed<ImportIssue[]>(() => preview.value?.errors ?? [])
 const previewWarnings = computed<ImportIssue[]>(() => preview.value?.warnings ?? [])
 
-// 阶段文案：queued / 无 phase 时统一显示等待 worker。
+// 阶段文案：queued / 无 phase 时统一显示等待 worker。committing/backup 无逐行进度，
+// 补一句「大库需数十秒」降低「是不是卡死了」的焦虑，与全局 ImportDock 文案一致。
 const phaseLabel = computed(() => {
   const j = job.value
   if (!j || j.status === 'queued' || !j.phase) return '已提交，等待导入 worker…'
-  if (j.phase === 'reading') return '正在读取'
+  if (j.phase === 'reading') return '正在读取源文件'
   if (j.phase === 'analyzing') return '正在分析'
-  if (j.phase === 'backup') return '正在备份'
-  if (j.phase === 'committing') return '正在写入'
+  if (j.phase === 'backup') return '正在备份现有库，大库需数十秒'
+  if (j.phase === 'committing') return '正在写入，大库需数十秒，请勿关闭页面'
   return '处理中…'
+})
+
+// 已用时：submitting/polling 期间持续走动（now 每秒 tick），committing 无逐行进度时给
+// 用户「还在跑」的确定感；终态冻结在 endedAt。startedAt 缺省不显示。
+function fmtElapsed(ms: number): string {
+  const sec = Math.max(0, Math.floor(ms / 1000))
+  if (sec < 60) return `${sec} 秒`
+  const m = Math.floor(sec / 60)
+  const s = sec % 60
+  return `${m} 分 ${s} 秒`
+}
+const elapsedLabel = computed<string>(() => {
+  const started = importState.value.startedAt
+  if (!started) return ''
+  const end = importState.value.endedAt ?? now.value
+  return fmtElapsed(end - started)
+})
+
+// done 终态结果统计：新增/更新/跳过，快照自 applyResult（不随 job 载荷清空）。
+const resultStats = computed(() => {
+  const r = importState.value.applyResult
+  if (!r) return []
+  return [
+    { key: 'insert', label: '新增', value: r.insert_rows, tone: 'success' },
+    { key: 'update', label: '更新', value: r.update_rows, tone: 'info' },
+    { key: 'skip', label: '跳过', value: r.skip_rows, tone: 'muted' },
+  ]
 })
 
 // 预检统计卡片配置（顺序与语义色集中一处，避免模板里散落）。
@@ -117,7 +149,15 @@ function handleClose(): void {
   emit('close')
 }
 
+// 每秒 tick 让「已用时」持续走动（committing 无逐行进度时的确定感来源）。
+onMounted(() => {
+  _tick = setInterval(() => {
+    now.value = Date.now()
+  }, 1000)
+})
 onBeforeUnmount(() => {
+  if (_tick) clearInterval(_tick)
+  _tick = null
   if (typeof window !== 'undefined') window.removeEventListener('beforeunload', onBeforeUnload)
 })
 </script>
@@ -167,6 +207,9 @@ onBeforeUnmount(() => {
         <div class="import-bar" :class="{ indeterminate: uploadPct === null }">
           <i :style="uploadPct !== null ? { transform: `scaleX(${uploadPct / 100})` } : undefined" />
         </div>
+        <div v-if="elapsedLabel" class="import-progress-meta-row">
+          <span class="import-progress-meta" data-test="import-elapsed">已用时 {{ elapsedLabel }}</span>
+        </div>
       </div>
 
       <!-- 预检 job 轮询阶段：上传完成、后台跑分类，展示 reading/analyzing 进度 -->
@@ -178,8 +221,13 @@ onBeforeUnmount(() => {
         <div class="import-bar" :class="{ indeterminate: jobPct === null }">
           <i :style="jobPct !== null ? { transform: `scaleX(${jobPct / 100})` } : undefined" />
         </div>
-        <div v-if="job && job.total_rows" class="import-progress-meta">
-          {{ job.progress_rows }} / {{ job.total_rows }} 行
+        <div class="import-progress-meta-row">
+          <span v-if="job && job.total_rows" class="import-progress-meta">
+            {{ job.progress_rows }} / {{ job.total_rows }} 行
+          </span>
+          <span v-if="elapsedLabel" class="import-progress-meta" data-test="import-preview-elapsed">
+            已用时 {{ elapsedLabel }}
+          </span>
         </div>
         <div v-if="pollRetrying" data-test="import-poll-retry" class="import-alert import-alert-warn">
           轮询暂时失败，正在重试…
@@ -232,8 +280,13 @@ onBeforeUnmount(() => {
         <div class="import-bar" :class="{ indeterminate: jobPct === null }">
           <i :style="jobPct !== null ? { transform: `scaleX(${jobPct / 100})` } : undefined" />
         </div>
-        <div v-if="job && job.total_rows" class="import-progress-meta">
-          {{ job.progress_rows }} / {{ job.total_rows }} 行
+        <div class="import-progress-meta-row">
+          <span v-if="job && job.total_rows" class="import-progress-meta">
+            {{ job.progress_rows }} / {{ job.total_rows }} 行
+          </span>
+          <span v-if="elapsedLabel" class="import-progress-meta" data-test="import-elapsed">
+            已用时 {{ elapsedLabel }}
+          </span>
         </div>
         <div v-if="pollRetrying" data-test="import-poll-retry" class="import-alert import-alert-warn">
           轮询暂时失败，正在重试…
@@ -244,6 +297,18 @@ onBeforeUnmount(() => {
       <div v-if="state === 'done'" class="import-result import-result-ok" aria-live="polite">
         <span class="import-result-icon" aria-hidden="true">✓</span>
         <p class="import-result-title">导入完成</p>
+        <div v-if="resultStats.length" class="import-stats" data-test="import-result-stats">
+          <div
+            v-for="s in resultStats"
+            :key="s.key"
+            class="import-stat"
+            :class="`tone-${s.tone}`"
+          >
+            <span class="import-stat-value">{{ s.value }}</span>
+            <span class="import-stat-label">{{ s.label }}</span>
+          </div>
+        </div>
+        <p v-if="elapsedLabel" class="import-result-detail" data-test="import-done-elapsed">耗时 {{ elapsedLabel }}</p>
         <button type="button" class="btn btn-secondary" data-test="import-next" @click="chooseAnother">
           继续导入下一份
         </button>
@@ -384,6 +449,17 @@ onBeforeUnmount(() => {
   font-size: var(--fs-sm);
   color: var(--faint);
   font-variant-numeric: tabular-nums;
+}
+/* 行进度 + 已用时并排（committing 无行进度时只剩已用时）。 */
+.import-progress-meta-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+/* done 终态结果统计与顶部图标/标题间留白。 */
+.import-stats-result {
+  width: 100%;
+  margin-top: 4px;
 }
 .import-dot {
   width: 8px;

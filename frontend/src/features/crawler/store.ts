@@ -742,6 +742,9 @@ export const useCrawlerStore = defineStore('crawler', () => {
   async function startImportPreview(file: File): Promise<void> {
     resetImportForNewFile()
     importState.status = 'previewing'
+    // 计时起点：预检（上传+读取+分析）也可能跑数十秒，与 apply 一致显示「已用时」。
+    // resetImportForNewFile 已清 startedAt/endedAt，此处只置起点，终态由轮询收尾时冻结。
+    importState.startedAt = Date.now()
     const controller = new AbortController()
     _importPreviewAbort = controller
     try {
