@@ -14,6 +14,7 @@ from .discovery_chunks import (
     extend_chunks_with_manifest,
     extract_build_id,
     extract_manifest_chunk_paths,
+    extract_named_action_ids,
     extract_static_js_urls,
     extract_strong_action_ids,
     fallback_hex_candidates,
@@ -140,6 +141,11 @@ def _pick_login_chunks(html: str, chunks: set[str]) -> list[str]:
     return sorted(order_chunks_by_frequency(html, chunks), key=_prio)[:30]
 
 
+def _exact_login_action_bonus(named_actions: dict[str, set[str]], action_id: str) -> int:
+    names = {name.lower() for name in named_actions.get(action_id, set())}
+    return 100 if "login" in names else 0
+
+
 def _collect_login_candidates(to_scan: list[str]) -> tuple[dict[str, int], dict[str, int], set[str], int]:
     best: dict[str, int] = {}
     freq: dict[str, int] = {}
@@ -169,13 +175,18 @@ def _collect_login_candidates(to_scan: list[str]) -> tuple[dict[str, int], dict[
 
         scanned += 1
         js = response.text or ""
-        strong_ids = extract_strong_action_ids(js)
-        if strong_ids:
+        named_actions = extract_named_action_ids(js)
+        exact_login_ids = {action_id for action_id in named_actions if _exact_login_action_bonus(named_actions, action_id)}
+        strong.update(exact_login_ids)
+
+        generic_strong_ids = extract_strong_action_ids(js)
+        if generic_strong_ids:
+            strong_ids = generic_strong_ids | exact_login_ids
             strong.update(strong_ids)
             for action_id in strong_ids:
                 freq[action_id] = freq.get(action_id, 0) + 1
                 idx = js.find(action_id)
-                score = 10
+                score = 10 + _exact_login_action_bonus(named_actions, action_id)
                 if idx >= 0:
                     score += score_login_context(js[max(0, idx - 800) : min(len(js), idx + 800)])
                 best[action_id] = max(best.get(action_id, 0), score)
@@ -188,7 +199,9 @@ def _collect_login_candidates(to_scan: list[str]) -> tuple[dict[str, int], dict[
         for action_id in ids:
             freq[action_id] = freq.get(action_id, 0) + 1
             idx = js.find(action_id)
-            score = 0 if idx < 0 else score_login_context(js[max(0, idx - 800) : min(len(js), idx + 800)])
+            score = _exact_login_action_bonus(named_actions, action_id)
+            if idx >= 0:
+                score += score_login_context(js[max(0, idx - 800) : min(len(js), idx + 800)])
             if score > best.get(action_id, -1):
                 best[action_id] = score
 

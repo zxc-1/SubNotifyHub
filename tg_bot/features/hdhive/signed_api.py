@@ -71,12 +71,19 @@ def _ua_fingerprint(*, user_agent: str, accept_language: str) -> str:
     return hashlib.sha256(f"{user_agent}|{accept_language}".encode("utf-8")).hexdigest()
 
 
-def handshake_secure_session(*, client: httpx.Client, user_agent: str, accept_language: str) -> HDHiveSecureSession:
+def handshake_secure_session(
+    *,
+    client: httpx.Client,
+    user_agent: str,
+    accept_language: str,
+    bind_token: str = "",
+) -> HDHiveSecureSession:
     private_key = generate_x25519_private_key()
     payload = {
         "client_pub": __import__("base64").b64encode(x25519_public_key(private_key)).decode("ascii"),
         "ua_fingerprint": _ua_fingerprint(user_agent=user_agent, accept_language=accept_language),
         "ts": int(time.time() * 1000),
+        "bind_token": bind_token,
     }
     response = client.post(f"{HDHIVE_BASE_URL}/api/public/security/session/handshake", json=payload)
     data: Any = response.json()
