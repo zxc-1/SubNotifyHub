@@ -208,7 +208,7 @@ async function onCleanRecommended(): Promise<void> {
             </span>
             {{ f.title || f.path || f.file_id }}
           </div>
-          <div class="file-path">{{ f.path || '' }}</div>
+          <div class="file-path" :title="f.path || ''">{{ f.path || '' }}</div>
           <div class="file-meta">
             <span>{{ formatBytes(f.size) }}</span>
             <template v-if="f.quality_score != null">
@@ -304,7 +304,9 @@ async function onCleanRecommended(): Promise<void> {
 .dedup-file-row {
   position: relative;
   display: grid;
-  grid-template-columns: 28px 1fr auto;
+  /* minmax(0, 1fr)：栅格轨道默认 min-width:auto 会取内容宽度，长路径(nowrap)会把轨道
+     撑破抽屉；锁到 0 才能让下方 .file-name / .file-path 的省略号真正生效。 */
+  grid-template-columns: 28px minmax(0, 1fr) auto;
   align-items: start;
   gap: 10px;
   padding: 12px 14px;
@@ -318,6 +320,11 @@ async function onCleanRecommended(): Promise<void> {
   border-color: color-mix(in srgb, var(--accent) 50%, transparent);
   box-shadow: inset 0 2px 0 0 var(--accent);
 }
+.dedup-file-row .file-main {
+  /* 与轨道 minmax(0,1fr) 配套：栅格子项默认 min-width:auto，不归零则内部 nowrap
+     文本仍会把本列撑宽。 */
+  min-width: 0;
+}
 .dedup-file-row .file-name {
   font-weight: 600;
   color: var(--text);
@@ -329,9 +336,8 @@ async function onCleanRecommended(): Promise<void> {
   font-size: var(--fs-sm);
   color: var(--faint);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
   margin-top: 2px;
 }
 .dedup-file-row .file-meta {

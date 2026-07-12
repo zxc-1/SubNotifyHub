@@ -200,6 +200,8 @@ class MediaScanner:
         self._pause_events: Dict[str, asyncio.Event] = {}
         # 用于预估时间的统计
         self._scan_stats: Dict[str, Dict[str, Any]] = {}
+        # 串行化 start_scan 的“查活跃任务 → 创建”，挡住双击并发起两个任务扫同一库。
+        self._start_lock = asyncio.Lock()
 
     async def start_scan(
         self,

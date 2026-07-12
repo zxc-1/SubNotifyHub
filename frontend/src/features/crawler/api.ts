@@ -430,6 +430,11 @@ export function useCrawlerApi() {
       jobStatus(jobId: string): Promise<ImportJob> {
         return G<ImportJob>(`/import/jobs/${encodeURIComponent(jobId)}`)
       },
+      // 当前进行中的导入 job（queued/running），供切页返回/刷新后 rehydrate：
+      // 丢了 job_id 也能重新接上正在跑的导入进度。无活跃 job 时 active=false。
+      active(): Promise<{ active: boolean; job: ImportJob | null }> {
+        return G<{ active: boolean; job: ImportJob | null }>('/import/jobs/active')
+      },
     },
   }
 }

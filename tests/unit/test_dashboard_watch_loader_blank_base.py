@@ -36,13 +36,14 @@ async def test_watch_context_skips_recent_items_with_non_string_title() -> None:
             result={
                 "recent_items": [
                     SimpleNamespace(display_title=123),
-                    SimpleNamespace(display_title="有效标题"),
+                    SimpleNamespace(display_title="有效标题", episode_label="S01E06"),
                 ]
             },
         ),
     )
 
     assert result["watching_items"][0].name == "有效标题"
+    assert result["watching_items"][0].ep_label == "S01E06"
 
 
 @pytest.mark.asyncio

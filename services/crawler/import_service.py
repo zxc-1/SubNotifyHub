@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import hashlib
 import json
@@ -16,7 +17,13 @@ from services.crawler.import_job_models import ImportApplyResult, ImportJob
 from services.crawler.import_mapper import build_import_identity, extra_meta_fields, normalize_legacy_row
 from services.crawler.import_models import ImportIssue, ImportPreview, ImportValidationError, LegacyNsfwRow
 from services.crawler.import_readers import read_legacy_nsfw_csv, read_legacy_nsfw_sqlite
-from services.crawler.import_sql import APPLY_IMPORT_INSERT_SQL, APPLY_IMPORT_REST_SQL, PREPARE_IMPORT_WORK_TABLES_SQL
+from services.crawler.import_sql import (
+    APPLY_IMPORT_INSERT_SQL,
+    APPLY_IMPORT_INSERTED_MAP_SQL,
+    APPLY_IMPORT_REST_SQL,
+    CREATE_IMPORT_WORK_INDEXES_SQL,
+    PREPARE_IMPORT_WORK_TABLES_SQL,
+)
 
 biz = get_biz_logger(__name__)
 
@@ -106,7 +113,8 @@ async def _classify_staging_into_preview(pool, preview: ImportPreview, staging_p
     staging_dir = Path(tempfile.mkdtemp(prefix="import-preview-"))
     staging_path = staging_dir / "preview-stage.db"
     try:
-        create_import_staging(staging_path, staging_payloads)
+        # 建 staging.db 是同步 sqlite 批量写（存活行可达数十万），放线程池避免阻塞事件循环。
+        await asyncio.to_thread(create_import_staging, staging_path, staging_payloads)
         stats = await _classify_staged_rows(pool, staging_path)
     finally:
         staging_path.unlink(missing_ok=True)
@@ -316,13 +324,9 @@ async def run_preview_job(runtime, job_id: str) -> ImportPreview:
     if session.source_path is None:
         raise ImportValidationError("IMPORT_SESSION_NOT_READY", "import session has no source file")
     await runtime.jobs.mark_running(job_id, phase="reading", progress_rows=0, total_rows=session.total_rows)
-    read_result = (
-        read_legacy_nsfw_csv(session.source_path, original_filename=session.original_filename)
-        if session.file_type == "csv"
-        else read_legacy_nsfw_sqlite(session.source_path, original_filename=session.original_filename)
-    )
-    # reading：纯 Python 一次遍历（normalize/identity/源内冲突/非法行），产出存活行 staging payload。
-    preview, staging_payloads = _preview_pure_pass(read_result.rows)
+    # reading：读源文件 + 纯 Python 一次遍历（normalize/identity/源内冲突/非法行），产出存活行 staging payload。
+    # 读文件 + 41万行遍历是纯同步 CPU/IO（实测 15s+），必须放线程池，否则整段焊死事件循环、拖垮轮询。
+    read_result, preview, staging_payloads = await asyncio.to_thread(_read_and_pure_pass, session)
     await runtime.jobs.mark_running(job_id, phase="reading", progress_rows=preview.source_rows, total_rows=preview.source_rows)
     # analyzing：attach staging + 一条批量 JOIN 只读分类，回填 insert/update/skip/stale 与库内 identity 冲突。
     if staging_payloads:
@@ -351,25 +355,37 @@ async def get_import_job(runtime, job_id: str) -> ImportJob:
     return runtime.jobs.get(job_id)
 
 
+async def get_active_import_job(runtime) -> ImportJob | None:
+    """Return the newest queued/running import job for UI rehydration."""
+    if runtime is None:
+        return None
+    return runtime.jobs.get_active()
+
+
 async def run_import_job(runtime, job_id: str) -> ImportApplyResult:
     job = runtime.jobs.get(job_id)
     session = runtime.sessions.get(job.import_id)
     await _ensure_public_import_schema(runtime.pool)
     await runtime.jobs.mark_running(job_id, phase="reading", progress_rows=0, total_rows=session.total_rows)
-    read_result = _read_session_result(session)
     # reading 阶段只需纯 Python 段（blocked/source_rows/dup/sources）；insert/update/skip/stale
     # 由 committing 的 _commit_staged_rows 在写事务内重算，无需触发 preview 的只读 DB 分类，
     # 避免 apply 重复建 staging。库内 identity 冲突由 commit 阶段的 _fetch_import_identity_conflicts 兜底。
-    preview, _ = _preview_pure_pass(read_result.rows)
+    # reading（读源文件 + 纯 Python 遍历）在真实 40 万行库上实测阻塞事件循环 ~16s，挪到线程里跑，
+    # 让 committing 期间的 jobStatus 轮询与其它 HTTP 请求不被饿死（asyncio.to_thread 让出事件循环）。
+    preview, read_warnings = await asyncio.to_thread(_read_and_pure_pass_for_apply, session)
     if preview.blocked:
         raise ImportValidationError("IMPORT_PREVIEW_BLOCKED", "import preview has blocking errors")
     source_rows = preview.source_rows
     await runtime.jobs.mark_running(job_id, phase="reading", progress_rows=source_rows, total_rows=source_rows)
     staging_path = Path(runtime.tmp_dir or Path(runtime.pool.public_db_path).parent / "imports") / f"{job.import_id}-stage.db"
-    create_import_staging(staging_path, _staging_rows(_read_session_rows(session)))
+    # staging（重读源文件 + 41 万条 INSERT 建临时库）实测阻塞事件循环 ~24s，同样挪到线程。
+    await asyncio.to_thread(_build_apply_staging_file, session, staging_path)
     runtime.sessions.mark_staging(job.import_id, staging_path)
 
-    await runtime.jobs.mark_running(job_id, phase="backup", progress_rows=source_rows, total_rows=source_rows)
+    # backup / committing 是单条长操作，无逐行进度可报。total_rows=None 让前端进度条走
+    # 不确定态动画（而非谎报卡在 100%）。曾尝试单事务内分批推进真百分比，但在真实 40 万行库
+    # 上会劣化成 O(N²)（每批重扫全量 import_work + 增长的 article 表，全程占写锁数小时），已回退。
+    await runtime.jobs.mark_running(job_id, phase="backup", progress_rows=0, total_rows=None)
     try:
         backup_id, backup_name = _backup_public_db(runtime, import_id=job.import_id)
     except ImportValidationError:
@@ -381,7 +397,7 @@ async def run_import_job(runtime, job_id: str) -> ImportApplyResult:
             details={"import_id": job.import_id},
         ) from exc
 
-    await runtime.jobs.mark_running(job_id, phase="committing", progress_rows=source_rows, total_rows=source_rows)
+    await runtime.jobs.mark_running(job_id, phase="committing", progress_rows=0, total_rows=None)
     stats = await _commit_staged_rows(runtime.pool, staging_path)
     return ImportApplyResult(
         applied=True,
@@ -397,7 +413,7 @@ async def run_import_job(runtime, job_id: str) -> ImportApplyResult:
         backup_id=backup_id,
         backup_name=backup_name,
         sources=preview.sources,
-        warnings=[*read_result.warnings, *preview.warnings],
+        warnings=[*read_warnings, *preview.warnings],
     )
 
 
@@ -656,6 +672,10 @@ async def _fetch_import_identity_conflicts(raw) -> list[dict[str, object]]:
 
 async def _apply_import_work_tables(raw) -> None:
     await _execute_sql_script(raw, APPLY_IMPORT_INSERT_SQL)
+    # 给 import_work 建临时索引后再算 inserted_map / REST：inserted_map 双通道 JOIN 与 REST 里
+    # UPDATE 的 target_article_id 相关子查询都靠这些索引避免 O(N²) 全表扫描。
+    await _execute_sql_script(raw, CREATE_IMPORT_WORK_INDEXES_SQL)
+    await _execute_sql_script(raw, APPLY_IMPORT_INSERTED_MAP_SQL)
     await _before_commit_meta_sql(raw)
     await _execute_sql_script(raw, APPLY_IMPORT_REST_SQL)
 
@@ -711,6 +731,31 @@ def _read_session_result(session):
 
 def _read_session_rows(session) -> Iterable[LegacyNsfwRow]:
     return _read_session_result(session).rows
+
+
+def _read_and_pure_pass(session):
+    """preview 侧的同步重活：读源文件 + 纯 Python 一次遍历。整段在线程里跑（见 run_preview_job）。
+
+    返回 (read_result, preview, staging_payloads)：read_result 供 warnings 回填，
+    preview/staging_payloads 供后续 analyzing 分类。生成器一次消费到底，线程内完成。"""
+    read_result = _read_session_result(session)
+    preview, staging_payloads = _preview_pure_pass(read_result.rows)
+    return read_result, preview, staging_payloads
+
+
+def _read_and_pure_pass_for_apply(session):
+    """apply 侧的同步重活：读源文件 + 纯 Python 一次遍历，返回 (preview, warnings)。
+
+    apply 只需 preview 的 blocked/source_rows/dup/sources 与 read 警告，不需要 staging_payloads
+    （staging 由 _build_apply_staging_file 另行重读源文件构建）。整段在线程里跑（见 run_import_job）。"""
+    read_result = _read_session_result(session)
+    preview, _ = _preview_pure_pass(read_result.rows)
+    return preview, list(read_result.warnings)
+
+
+def _build_apply_staging_file(session, staging_path) -> None:
+    """apply 侧的同步重活：重读源文件 + 41 万条 INSERT 建 staging 临时库。整段在线程里跑。"""
+    create_import_staging(staging_path, _staging_rows(_read_session_rows(session)))
 
 
 def _backup_public_db(runtime, *, import_id: str) -> tuple[str, str]:

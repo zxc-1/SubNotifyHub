@@ -5,16 +5,37 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { reactive } from 'vue'
 import { AbortError, ApiError, NetworkError } from '@/api/errors'
 
 const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn() }
 vi.mock('@/composables/useToast', () => ({ useToast: () => toast }))
 
-// 受控 mock crawler api：imports.preview/apply/jobStatus + posters.clearCache。
+// 状态机/轮询已上移到 crawler store，modal 是其瘦身视图。测试改为经 store 驱动同一 api mock：
+// 断言口径（data-test/emit/轮询行为）完全不变，仅需补 Pinia + store 依赖（appStore/useWebSocket）。
+const mockMarkSynced = vi.fn()
+const mockOnRefresh = vi.fn(() => vi.fn())
+vi.mock('@/stores/app', () => ({
+  useAppStore: () => ({ markSynced: mockMarkSynced, onRefresh: mockOnRefresh }),
+}))
+const wsState = reactive({ connected: true, degraded: false })
+vi.mock('@/composables/useWebSocket', () => ({
+  useWebSocket: () => ({
+    state: wsState,
+    subscribe: vi.fn(() => vi.fn()),
+    unsubscribe: vi.fn(),
+    onDegradedChange: vi.fn(() => vi.fn()),
+  }),
+}))
+
+// 受控 mock crawler api：imports.preview/apply/jobStatus/active + posters.clearCache。
+// active 供 store rehydrate（本套用例不触发，给默认 inactive 兜底）。
 const imports = {
   preview: vi.fn(),
   apply: vi.fn(),
   jobStatus: vi.fn(),
+  active: vi.fn().mockResolvedValue({ active: false, job: null }),
 }
 const posters = { clearCache: vi.fn() }
 vi.mock('@/features/crawler/api', () => ({
@@ -27,6 +48,7 @@ const CrawlerImportModal = (
 ).default
 
 function mountModal() {
+  setActivePinia(createPinia())
   return mount(CrawlerImportModal, {
     props: { open: true },
     global: { stubs: { teleport: true } },
@@ -178,6 +200,34 @@ describe('CrawlerImportModal 状态机', () => {
     expect(wrapper.get('[data-test="import-state"]').text()).toContain('previewError')
   })
 
+  it('导入 done 后关闭再打开回到干净 idle（文件选择区块可见）', async () => {
+    // 回归：store 常驻，done 是非忙终态；关闭 modal 必须重置回 idle，否则重开时
+    // 状态卡在 done，文件选择区块因 v-if 不含 done 而不渲染，表现为「点选择文件没反应」。
+    vi.useFakeTimers()
+    const wrapper = mountModal()
+    await selectFileWithPreview(wrapper, previewFixture())
+
+    imports.apply.mockResolvedValueOnce(jobFixture({ status: 'queued' }))
+    imports.jobStatus.mockResolvedValueOnce(
+      jobFixture({ status: 'succeeded', phase: 'done', result: { applied: true, insert_rows: 10 } }),
+    )
+    await wrapper.get('[data-test="import-confirm"]').trigger('click')
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(2000)
+    await flushPromises()
+    expect(wrapper.get('[data-test="import-state"]').text()).toContain('done')
+
+    // 关闭 → 重开
+    await wrapper.setProps({ open: false })
+    await flushPromises()
+    await wrapper.setProps({ open: true })
+    await flushPromises()
+
+    // 必须回到 idle，且文件选择 input 存在可选
+    expect(wrapper.get('[data-test="import-state"]').text()).toContain('idle')
+    expect(wrapper.find('[data-test="import-file"]').exists()).toBe(true)
+  })
+
   it('previewing 时关闭会 abort 上传且不进入 previewError', async () => {
     let rejectPreview!: (e: unknown) => void
     imports.preview.mockReturnValueOnce(new Promise((_r, rej) => (rejectPreview = rej)))
@@ -244,6 +294,59 @@ describe('CrawlerImportModal 状态机', () => {
     expect(imports.jobStatus.mock.calls.length).toBe(calls)
   })
 
+  it('polling 期间展示「已用时」（committing 无逐行进度也让用户看到在跑）', async () => {
+    // 可观测性回归：modal（不只右下角 dock）在 apply 轮询期展示已用时，
+    // 且 committing 阶段文案带「大库需数十秒」的确定感提示。
+    vi.useFakeTimers()
+    const wrapper = mountModal()
+    await selectFileWithPreview(wrapper, previewFixture())
+
+    imports.apply.mockResolvedValueOnce(jobFixture({ status: 'queued' }))
+    imports.jobStatus.mockResolvedValue(jobFixture({ status: 'running', phase: 'committing' }))
+
+    await wrapper.get('[data-test="import-confirm"]').trigger('click')
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(2000)
+    await flushPromises()
+
+    expect(wrapper.get('[data-test="import-state"]').text()).toContain('polling')
+    // 已用时可见（含数字）
+    expect(wrapper.get('[data-test="import-elapsed"]').text()).toMatch(/\d/)
+    // committing 文案带确定感提示
+    expect(wrapper.text()).toContain('大库需数十秒')
+    vi.useRealTimers()
+  })
+
+  it('done 终态展示新增/更新/跳过统计 + 耗时（不再只有一个✓）', async () => {
+    vi.useFakeTimers()
+    const wrapper = mountModal()
+    await selectFileWithPreview(wrapper, previewFixture())
+
+    imports.apply.mockResolvedValueOnce(jobFixture({ status: 'queued' }))
+    imports.jobStatus.mockResolvedValueOnce(
+      jobFixture({
+        status: 'succeeded',
+        phase: 'done',
+        result: { applied: true, insert_rows: 3, update_rows: 1, skip_rows: 2 },
+      }),
+    )
+
+    await wrapper.get('[data-test="import-confirm"]').trigger('click')
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(2000)
+    await flushPromises()
+
+    expect(wrapper.get('[data-test="import-state"]').text()).toContain('done')
+    // 结果统计块存在且含新增/更新/跳过数值
+    const statsText = wrapper.get('[data-test="import-result-stats"]').text()
+    expect(statsText).toContain('3')
+    expect(statsText).toContain('1')
+    expect(statsText).toContain('2')
+    // 耗时可见
+    expect(wrapper.get('[data-test="import-done-elapsed"]').text()).toContain('耗时')
+    vi.useRealTimers()
+  })
+
   it('job failed 进入 applyError 展示 error', async () => {
     vi.useFakeTimers()
     const wrapper = mountModal()
@@ -286,7 +389,10 @@ describe('CrawlerImportModal 状态机', () => {
     expect(wrapper.get('[data-test="import-state"]').text()).toContain('polling')
   })
 
-  it('连续第 5 次传输失败进入可恢复 applyError', async () => {
+  it('apply 期间传输失败永不误判 applyError（后端 job 仍在跑，只保持 polling+重试）', async () => {
+    // 根因：大文件 committing 期间后端大 SQL 长时间占 GIL，饿死事件循环，前端轮询连续超时。
+    // 旧逻辑第 5 次失败就判 applyError，但后端 job 其实健康——UI 谎报失败。改为：传输抖动
+    // 一律保持 polling，只有权威终态（status=failed / job not found / 401 / 业务 4xx）才判死。
     vi.useFakeTimers()
     const wrapper = mountModal()
     await selectFileWithPreview(wrapper, previewFixture())
@@ -297,12 +403,41 @@ describe('CrawlerImportModal 状态机', () => {
     await wrapper.get('[data-test="import-confirm"]').trigger('click')
     await flushPromises()
 
-    for (let i = 0; i < 5; i++) {
+    // 连续 10 次传输失败（远超旧阈值 5），仍必须保持 polling，绝不误判 applyError。
+    for (let i = 0; i < 10; i++) {
+      await vi.advanceTimersByTimeAsync(2000)
+      await flushPromises()
+    }
+
+    expect(wrapper.get('[data-test="import-state"]').text()).toContain('polling')
+    expect(wrapper.get('[data-test="import-state"]').text()).not.toContain('applyError')
+    // 展示可见「正在重试」提示，让用户知道在等后端。
+    expect(wrapper.text()).toContain('正在重试')
+  })
+
+  it('apply 期间传输抖动后拿到 status=failed 才判 applyError', async () => {
+    // 传输失败不判死，但后端权威 failed 必须如实反映。
+    vi.useFakeTimers()
+    const wrapper = mountModal()
+    await selectFileWithPreview(wrapper, previewFixture())
+
+    imports.apply.mockResolvedValueOnce(jobFixture({ status: 'queued' }))
+    imports.jobStatus
+      .mockRejectedValueOnce(new NetworkError('网络异常'))
+      .mockRejectedValueOnce(new NetworkError('网络异常'))
+      .mockResolvedValueOnce(
+        jobFixture({ status: 'failed', phase: 'failed', error: { code: 'IMPORT_BACKUP_FAILED', message: '备份失败' } }),
+      )
+
+    await wrapper.get('[data-test="import-confirm"]').trigger('click')
+    await flushPromises()
+    for (let i = 0; i < 3; i++) {
       await vi.advanceTimersByTimeAsync(2000)
       await flushPromises()
     }
 
     expect(wrapper.get('[data-test="import-state"]').text()).toContain('applyError')
+    expect(wrapper.text()).toContain('备份失败')
   })
 
   it('轮询命中 IMPORT_JOB_NOT_FOUND 立即进入 applyError 并停轮询', async () => {
@@ -359,6 +494,56 @@ describe('CrawlerImportModal 状态机', () => {
     await flushPromises()
     const busyAfter = wrapper.emitted('busy-change') as boolean[][]
     expect(busyAfter[busyAfter.length - 1][0]).toBe(false)
+  })
+
+  it('polling(busy) 期间 modal 可关闭：关闭按钮不禁用、点击 emit close（进度交给全局 dock）', async () => {
+    // 回归：ImportDock 全局悬浮窗的设计初衷是「关掉 modal，进度交给右下角 dock 继续」。
+    // 但 modal 曾在 busy（submitting/polling/preview-job）时把关闭按钮 disabled、handleClose 直接 return、
+    // dismissible=false 焊死遮罩/ESC/X，导入要跑 40+ 秒全程点什么都没反应——与设计自相矛盾。
+    vi.useFakeTimers()
+    const wrapper = mountModal()
+    await selectFileWithPreview(wrapper, previewFixture())
+
+    imports.apply.mockResolvedValueOnce(jobFixture({ status: 'queued' }))
+    imports.jobStatus.mockResolvedValue(
+      jobFixture({ status: 'running', phase: 'committing', progress_rows: 5, total_rows: 10 }),
+    )
+    await wrapper.get('[data-test="import-confirm"]').trigger('click')
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(2000)
+    await flushPromises()
+    expect(wrapper.get('[data-test="import-state"]').text()).toContain('polling')
+
+    // footer「关闭」按钮不再禁用
+    const footerClose = wrapper.findAll('.modal-footer button').find((b) => b.text().includes('关闭'))
+    expect(footerClose).toBeTruthy()
+    expect(footerClose!.attributes('disabled')).toBeUndefined()
+
+    // 点击「关闭」emit close（进度由全局 dock 接管，轮询不停）
+    await footerClose!.trigger('click')
+    expect(wrapper.emitted('close')).toBeTruthy()
+  })
+
+  it('polling(busy) 期间 modal 头部 X 关闭可用（dismissible 不再随 busy 焊死）', async () => {
+    vi.useFakeTimers()
+    const wrapper = mountModal()
+    await selectFileWithPreview(wrapper, previewFixture())
+
+    imports.apply.mockResolvedValueOnce(jobFixture({ status: 'queued' }))
+    imports.jobStatus.mockResolvedValue(
+      jobFixture({ status: 'running', phase: 'committing', progress_rows: 5, total_rows: 10 }),
+    )
+    await wrapper.get('[data-test="import-confirm"]').trigger('click')
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(2000)
+    await flushPromises()
+    expect(wrapper.get('[data-test="import-state"]').text()).toContain('polling')
+
+    // busy 期间头部 X（IconButton aria-label 关闭）仍渲染，点击 emit close
+    const headerX = wrapper.find('.modal-header button[aria-label="关闭"]')
+    expect(headerX.exists()).toBe(true)
+    await headerX.trigger('click')
+    expect(wrapper.emitted('close')).toBeTruthy()
   })
 
   it('可恢复 applyError 点「重试导入」重新提交 apply 并回到 polling', async () => {

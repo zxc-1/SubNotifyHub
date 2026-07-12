@@ -94,7 +94,7 @@ class EmbyClient:
             "SortBy": "DateCreated",
             "SortOrder": "Descending",
             "Limit": int(limit),
-            "Fields": "DateCreated,Type,ParentId,SeriesName,SeasonName,ProviderIds,ImageTags",
+            "Fields": "DateCreated,Type,ParentId,SeriesId,SeriesName,SeasonName,ParentIndexNumber,IndexNumber,ProviderIds,ImageTags,SeriesPrimaryImageTag",
             "IncludeItemTypes": "Movie,Episode,Series",
             "Recursive": "true",
             "Filters": "IsNotFolder",

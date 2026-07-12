@@ -6,8 +6,8 @@ import FilterChip from '@/components/FilterChip.vue'
 import Icon from '@/components/Icon.vue'
 import { useDebouncedRef } from '@/composables/useDebounce'
 import { useDedupStore } from '../store'
-import { formatBytes, formatNumber } from '../utils'
-import type { ScanTarget } from '../api'
+import { formatBytes, formatNumber, isTerminalScan } from '../utils'
+import type { ScanTarget, ScanStatus } from '../api'
 import { useToast } from '@/composables/useToast'
 import RuleTemplatesModal from './RuleTemplatesModal.vue'
 
@@ -88,7 +88,17 @@ const TARGETS: Array<{ id: ScanTarget; label: string }> = [
   { id: 'all', label: '全部 (115 + Emby)' },
 ]
 
+// 扫描进行中：非空闲且非终态。用于禁用 CTA，避免重复点击并发起两个任务扫同一库。
+const scanning = computed(() => {
+  const s = scan.value
+  if (!s) return false
+  const status = String(s.status ?? '').toLowerCase()
+  if (status === 'idle' || status === '') return false
+  return !isTerminalScan(s as unknown as ScanStatus)
+})
+
 const ctaLabel = computed(() => {
+  if (scanning.value) return '扫描进行中…'
   const t = TARGETS.find((x) => x.id === scan.value?.target)
   return `开始扫描 · ${t ? t.label : '全部'}`
 })
@@ -103,6 +113,11 @@ function togglePopover(e: MouseEvent): void {
 }
 
 async function startScan(target: ScanTarget): Promise<void> {
+  // 前置守卫：扫描进行中直接忽略，避免重复点击并发起两个任务扫同一库（后端也有并发闸兜底）。
+  if (scanning.value) {
+    toast.info('扫描进行中，请等待当前任务完成')
+    return
+  }
   if (scan.value) scan.value.target = target
   popoverOpen.value = false
   try {
@@ -148,7 +163,12 @@ onBeforeUnmount(() => document.removeEventListener('click', onDocClick))
 
         <!-- 扫描 CTA：归属于重复清理工具栏 -->
         <div ref="ctaRef" class="hero-cta" :class="{ open: popoverOpen }">
-      <button type="button" class="btn btn-primary scan-btn" @click="startScan(scan?.target ?? 'all')">
+      <button
+        type="button"
+        class="btn btn-primary scan-btn"
+        :disabled="scanning"
+        @click="startScan(scan?.target ?? 'all')"
+      >
         <svg
           width="16" height="16" viewBox="0 0 24 24" fill="none"
           stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
@@ -162,6 +182,7 @@ onBeforeUnmount(() => document.removeEventListener('click', onDocClick))
         type="button"
         class="hero-cta-split"
         aria-label="选择扫描目标"
+        :disabled="scanning"
         @click="togglePopover"
       >
         <svg
@@ -178,6 +199,7 @@ onBeforeUnmount(() => document.removeEventListener('click', onDocClick))
               type="button"
               class="hero-cta-target-row"
               :data-target="t.id"
+              :disabled="scanning"
               @click="startScan(t.id)"
             >
               <span class="hero-cta-target-label">{{ t.label }}</span>

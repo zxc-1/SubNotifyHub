@@ -19,11 +19,11 @@ describe('GroupGrid poster styles', () => {
     expect(source).not.toContain(':data-src="posterFor(g)"')
   })
 
-  it('hides the native scrollbar inside the poster grid scroller', () => {
+  it('does not virtualize an already server-paginated group page', () => {
     const source = readFileSync(componentPath, 'utf-8')
 
-    expect(source).toMatch(/\.dedup-group-grid-scroll\s*\{[^}]*scrollbar-width:\s*none/s)
-    expect(source).toMatch(/\.dedup-group-grid-scroll::-webkit-scrollbar\s*\{[^}]*display:\s*none/s)
+    expect(source).toContain('v-for="g in groups.items"')
+    expect(source).not.toContain('useVirtualList')
+    expect(source).not.toContain('dedup-group-grid-scroll')
   })
-
 })

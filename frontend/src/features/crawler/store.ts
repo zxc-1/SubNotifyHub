@@ -4,8 +4,9 @@
 import { defineStore } from 'pinia'
 import { computed, reactive, ref } from 'vue'
 import { useAppStore } from '@/stores/app'
-import { AbortError } from '@/api/errors'
+import { AbortError, ApiError } from '@/api/errors'
 import { useWebSocket, type WSEvent } from '@/composables/useWebSocket'
+import { useToast } from '@/composables/useToast'
 import { DEFAULT_SEARCH_PROVIDERS, normalizeSearchProviders, type SearchProvider } from './searchProviders'
 import {
   useCrawlerApi,
@@ -14,6 +15,10 @@ import {
   type DashRange,
   type DashboardData,
   type ExternalMeta,
+  type ImportApplyResult,
+  type ImportJob,
+  type ImportPreview,
+  type ImportPreviewOptions,
   type Poster,
   type PosterDetail,
   type SectionStockItem,
@@ -81,6 +86,36 @@ function isAbort(err: unknown): boolean {
   return err instanceof AbortError
 }
 
+// 导入向导状态机（与旧 CrawlerImportModal 完全一致的状态集）。
+type ImportStatus =
+  | 'idle'
+  | 'previewing'
+  | 'previewReady'
+  | 'previewBlocked'
+  | 'previewError'
+  | 'submitting'
+  | 'polling'
+  | 'done'
+  | 'applyError'
+
+type ImportPollMode = 'preview' | 'apply'
+
+interface ImportStoreState {
+  status: ImportStatus
+  preview: ImportPreview | null
+  job: ImportJob | null
+  errorMessage: string
+  uploadLoaded: number
+  uploadTotal: number | null
+  applyRetryable: boolean
+  pollRetrying: boolean
+  // 计时（可观测性）：apply 提交(submitting)记 startedAt；进终态记 endedAt。dock 据此显示已用时。
+  startedAt: number | null
+  endedAt: number | null
+  // apply 成功结果快照：终态 dock 展示新增/更新/跳过统计，不随 job 载荷清空。
+  applyResult: ImportApplyResult | null
+}
+
 // Crawler 任务状态变更频道（与后端 core/websocket/channels.py 的 CRAWLER_TASKS 对齐）
 const CRAWLER_TASKS_CHANNEL = 'crawler.tasks'
 const CRAWLER_TASKS_DEGRADED_REFRESH_MS = 5_000
@@ -89,6 +124,7 @@ export const useCrawlerStore = defineStore('crawler', () => {
   const api = useCrawlerApi()
   const appStore = useAppStore()
   const ws = useWebSocket()
+  const toast = useToast()
 
   const ready = ref(false)
   const meta = ref<CrawlerMeta>({ sources: [], sections_by_source: {} })
@@ -605,6 +641,303 @@ export const useCrawlerStore = defineStore('crawler', () => {
     void loadDbStock()
   }
 
+  // ----- import（数据导入向导：状态机 + 后台 job 轮询，单一真源）-----
+  // 从 CrawlerImportModal 上移到 store：状态、轮询定时器、preview/apply 双模式、传输抖动重试
+  // 全部常驻 store，切页/关 modal 不丢；ImportDock（全局 Teleport）与 modal 共读同一状态。
+  // 状态机与旧 modal 完全一致：idle → previewing → previewReady/previewBlocked/previewError
+  //   → submitting → polling → done/applyError。
+
+  const IMPORT_POLL_INTERVAL_MS = 1500
+
+  const importState = reactive<ImportStoreState>({
+    status: 'idle',
+    preview: null,
+    job: null,
+    errorMessage: '',
+    uploadLoaded: 0,
+    uploadTotal: null,
+    applyRetryable: false,
+    pollRetrying: false,
+    startedAt: null,
+    endedAt: null,
+    applyResult: null,
+  })
+
+  let _importPollTimer: ReturnType<typeof setInterval> | null = null
+  let _importPreviewAbort: AbortController | null = null
+
+  // busy：submitting/apply 轮询期；preview 轮询期（job 已建、后台跑分类）也算 busy，避免离开丢 job。
+  // preview 上传阶段（job 未建）仍可取消关闭，不算 busy。
+  const importBusy = computed(
+    () =>
+      importState.status === 'submitting' ||
+      importState.status === 'polling' ||
+      (importState.status === 'previewing' && importState.job !== null),
+  )
+
+  // 上传进度百分比：总大小未知时 null（不确定态）。
+  const importUploadPct = computed<number | null>(() => {
+    if (!importState.uploadTotal || importState.uploadTotal <= 0) return null
+    return Math.min(100, Math.round((importState.uploadLoaded / importState.uploadTotal) * 100))
+  })
+
+  // job 行进度百分比：total_rows 未知时 null（进度条走不确定动画）。
+  const importJobPct = computed<number | null>(() => {
+    const j = importState.job
+    if (!j || !j.total_rows || j.total_rows <= 0) return null
+    return Math.min(100, Math.round((j.progress_rows / j.total_rows) * 100))
+  })
+
+  // dock 显隐：进行中（previewing/submitting/polling）即展示；apply 终态（done/applyError）也
+  // 保持展示——committing 完成后 dock 直接消失会让人很懵，终态需常驻显示结果+统计，由用户手动收起
+  // （dismissImportDock）或重开导入时重置。preview 终态（previewReady/...）归 modal，不进 dock。
+  const importActive = computed(
+    () =>
+      importState.status === 'previewing' ||
+      importState.status === 'submitting' ||
+      importState.status === 'polling' ||
+      importState.status === 'done' ||
+      importState.status === 'applyError',
+  )
+
+  // 终态收起 dock：用户看完结果后手动关闭浮岛，重置回干净 idle（清计时/结果/job）。
+  function dismissImportDock(): void {
+    resetImportToIdle()
+  }
+
+  function _stopImportPolling(): void {
+    if (_importPollTimer) {
+      clearInterval(_importPollTimer)
+      _importPollTimer = null
+    }
+  }
+
+  function _abortImportPreview(): void {
+    if (_importPreviewAbort) {
+      _importPreviewAbort.abort()
+      _importPreviewAbort = null
+    }
+  }
+
+  function resetImportForNewFile(): void {
+    _abortImportPreview()
+    _stopImportPolling()
+    importState.preview = null
+    importState.job = null
+    importState.errorMessage = ''
+    importState.uploadLoaded = 0
+    importState.uploadTotal = null
+    importState.applyRetryable = false
+    importState.pollRetrying = false
+    importState.startedAt = null
+    importState.endedAt = null
+    importState.applyResult = null
+  }
+
+  function resetImportToIdle(): void {
+    resetImportForNewFile()
+    importState.status = 'idle'
+  }
+
+  async function startImportPreview(file: File): Promise<void> {
+    resetImportForNewFile()
+    importState.status = 'previewing'
+    // 计时起点：预检（上传+读取+分析）也可能跑数十秒，与 apply 一致显示「已用时」。
+    // resetImportForNewFile 已清 startedAt/endedAt，此处只置起点，终态由轮询收尾时冻结。
+    importState.startedAt = Date.now()
+    const controller = new AbortController()
+    _importPreviewAbort = controller
+    try {
+      const queued = await api.imports.preview(file, {
+        signal: controller.signal,
+        onProgress: (loaded: number, total: number | null) => {
+          importState.uploadLoaded = loaded
+          importState.uploadTotal = total
+        },
+      } as ImportPreviewOptions)
+      _importPreviewAbort = null
+      importState.job = queued
+      importState.pollRetrying = false
+      _startImportPolling(queued.job_id, 'preview')
+    } catch (err) {
+      _importPreviewAbort = null
+      if (err instanceof AbortError) return // 用户取消，静默
+      importState.errorMessage = err instanceof Error ? err.message : '预检失败'
+      importState.status = 'previewError'
+    }
+  }
+
+  // 提交 apply 并进入轮询。onConfirm 与 retry 共用；不经 canConfirm 门禁，
+  // 以便可恢复 applyError 复用同一 import_id 重新提交。
+  async function submitImportApply(): Promise<void> {
+    if (!importState.preview) return
+    importState.status = 'submitting'
+    importState.pollRetrying = false
+    // 计时起点：提交即开始，供 dock 显示已用时（committing 是最长阶段，用户需要「还在跑」的确定感）。
+    importState.startedAt = Date.now()
+    importState.endedAt = null
+    importState.applyResult = null
+    try {
+      const queued = await api.imports.apply({ import_id: importState.preview.import_id, confirm: true })
+      importState.job = queued
+      importState.status = 'polling'
+      _startImportPolling(queued.job_id, 'apply')
+    } catch (err) {
+      importState.errorMessage = err instanceof Error ? err.message : '提交失败'
+      // 建 job 失败按业务错误分层：会话/认证/4xx 合同错误不可复用原 import_id。
+      if (err instanceof ApiError) {
+        importState.applyRetryable =
+          err.status >= 500 && err.code !== 'IMPORT_PREVIEW_EXPIRED' && err.code !== 'IMPORT_JOB_NOT_FOUND'
+      } else {
+        // 网络/超时可恢复：允许复用 import_id 重试。
+        importState.applyRetryable = true
+      }
+      _finalizeImportApply('error')
+    }
+  }
+
+  // apply 终态收尾（成功/失败共用）：记 endedAt、快照结果、发全局 toast。
+  // 全局 toast 不依赖用户停留在 WallPage——切页后导入完成也要有可见反馈。
+  function _finalizeImportApply(outcome: 'done' | 'error'): void {
+    importState.endedAt = Date.now()
+    if (outcome === 'done') {
+      const r = importState.job?.result ?? null
+      importState.applyResult = r
+      importState.status = 'done'
+      const ins = r?.insert_rows ?? 0
+      const upd = r?.update_rows ?? 0
+      toast.success(`数据导入完成：新增 ${ins} · 更新 ${upd}`)
+    } else {
+      importState.status = 'applyError'
+      toast.error(`数据导入失败：${importState.errorMessage || '未知错误'}`)
+    }
+  }
+
+  function retryImport(): void {
+    void submitImportApply()
+  }
+
+  function _startImportPolling(jobId: string, mode: ImportPollMode): void {
+    _stopImportPolling()
+    _importPollTimer = setInterval(() => void _importPollOnce(jobId, mode), IMPORT_POLL_INTERVAL_MS)
+    void _importPollOnce(jobId, mode)
+  }
+
+  async function _importPollOnce(jobId: string, mode: ImportPollMode): Promise<void> {
+    try {
+      const j = await api.imports.jobStatus(jobId)
+      importState.pollRetrying = false
+      importState.job = j
+      if (j.status === 'succeeded') {
+        _stopImportPolling()
+        if (mode === 'preview') _onImportPreviewSucceeded(j)
+        else _finalizeImportApply('done')
+      } else if (j.status === 'failed') {
+        _stopImportPolling()
+        if (mode === 'preview') {
+          importState.errorMessage = j.error?.message ?? '预检失败'
+          importState.status = 'previewError'
+        } else {
+          importState.errorMessage = j.error?.message ?? '导入失败'
+          importState.applyRetryable = true
+          _finalizeImportApply('error')
+        }
+      }
+    } catch (err) {
+      if (mode === 'preview') {
+        _onImportPreviewPollError(err)
+        return
+      }
+      _onImportApplyPollError(err)
+    }
+  }
+
+  function _onImportPreviewSucceeded(j: ImportJob): void {
+    const p = j.preview ?? null
+    if (p === null) {
+      importState.errorMessage = '预检结果缺失，请重新上传'
+      importState.status = 'previewError'
+      return
+    }
+    importState.preview = p
+    importState.status = p.errors && p.errors.length > 0 ? 'previewBlocked' : 'previewReady'
+  }
+
+  // apply 轮询错误分层：只有权威终态信号（会话丢失/401/业务 4xx）才判死；
+  // 传输抖动（网络/超时/5xx）一律保持轮询，不按阈值判 applyError。
+  // 原因：committing 阶段后端跑一条大 JOIN 写事务 + create_function Python 回调，会长时间
+  // 占住 aiosqlite 工作线程/GIL，饿死事件循环数十秒，期间前端轮询必然连续超时——但后端 job
+  // 明确 running、在正常写。旧的“连续 5 次失败即 applyError”会把健康导入误判成失败（实测复现），
+  // 故传输抖动只提示“正在重试”，等后端恢复响应或返回真正的 status=failed 再定型。
+  function _onImportApplyPollError(err: unknown): void {
+    if (err instanceof ApiError) {
+      if (err.code === 'IMPORT_JOB_NOT_FOUND' || err.code === 'IMPORT_PREVIEW_EXPIRED') {
+        _stopImportPolling()
+        importState.errorMessage = '导入会话已丢失，请重新上传预检'
+        importState.applyRetryable = false
+        importState.status = 'applyError'
+        return
+      }
+      if (err.status === 401) {
+        _stopImportPolling()
+        importState.applyRetryable = false
+        importState.status = 'applyError'
+        return
+      }
+      if (err.status < 500) {
+        _stopImportPolling()
+        importState.errorMessage = err.message
+        importState.applyRetryable = false
+        importState.status = 'applyError'
+        return
+      }
+    }
+    // 传输抖动：无限保持轮询，仅提示重试。后端 job 仍在跑，超时不代表失败。
+    importState.pollRetrying = true
+  }
+
+  // preview 只读、无写副作用：权威不可恢复错误（会话丢失/401/业务 4xx）回 previewError 重选文件；
+  // 传输抖动（网络/超时/5xx）保持轮询——analyzing 阶段同样跑批量分类 SQL、会卡事件循环，
+  // 轮询超时不代表预检失败，不按阈值判死，与 apply 一致。
+  function _onImportPreviewPollError(err: unknown): void {
+    if (err instanceof ApiError) {
+      if (err.code === 'IMPORT_JOB_NOT_FOUND' || err.code === 'IMPORT_PREVIEW_EXPIRED' || err.status === 401 || err.status < 500) {
+        _stopImportPolling()
+        importState.errorMessage = err.status === 401 ? '' : err.message || '预检失败'
+        importState.status = 'previewError'
+        return
+      }
+    }
+    // 传输抖动：无限保持轮询，仅提示重试。
+    importState.pollRetrying = true
+  }
+
+  // 关闭 modal：进行中（busy）交给全局 dock 继续，状态不动；非忙态（idle/previewReady/
+  // previewBlocked/previewError/done/applyError 或上传中 job 未建）一律重置回干净 idle，
+  // 对齐旧 modal 行为——否则常驻 store 会把上次的终态/预检态赖住，下次打开卡在非 idle，
+  // 文件选择区块（v-if 只认 idle/previewReady/previewBlocked/previewError）可能整块不渲染，
+  // 表现为“点选择文件没反应”。
+  function onImportModalClosed(): void {
+    if (importBusy.value) return
+    resetImportToIdle()
+  }
+
+  // 切页返回/刷新后 rehydrate：拉活跃 job，非终态则重建轮询接上进度。
+  async function refreshActiveImport(): Promise<void> {
+    if (importBusy.value || _importPollTimer !== null) return
+    try {
+      const r = await api.imports.active()
+      if (!r.active || !r.job) return
+      const job = r.job
+      importState.job = job
+      const mode: ImportPollMode = job.kind === 'preview' ? 'preview' : 'apply'
+      importState.status = mode === 'preview' ? 'previewing' : 'polling'
+      _startImportPolling(job.job_id, mode)
+    } catch (err) {
+      if (!isAbort(err)) console.warn('refreshActiveImport failed:', err)
+    }
+  }
+
   // ----- composite -----
 
   async function refreshAll(): Promise<void> {
@@ -623,6 +956,8 @@ export const useCrawlerStore = defineStore('crawler', () => {
 
   function dispose(): void {
     stopRealtimeTaskUpdates()
+    // 注意：不在此停 import 轮询——ImportDock 是全局挂载（App.vue），导入进度须跨页面存活；
+    // 离开 WallPage 不应冻结导入。轮询在 job 进终态时自然停止。
     offRefresh()
   }
 
@@ -669,6 +1004,20 @@ export const useCrawlerStore = defineStore('crawler', () => {
     setDashRange,
     setDashView,
     setDbSource,
+    // import
+    importState,
+    importBusy,
+    importActive,
+    importUploadPct,
+    importJobPct,
+    startImportPreview,
+    submitImportApply,
+    retryImport,
+    resetImportForNewFile,
+    resetImportToIdle,
+    onImportModalClosed,
+    refreshActiveImport,
+    dismissImportDock,
     // composite
     refreshAll,
     dispose,

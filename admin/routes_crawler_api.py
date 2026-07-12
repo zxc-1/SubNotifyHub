@@ -57,7 +57,7 @@ from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from fastapi import APIRouter, Body, Depends, File, Query, Request, UploadFile
+from fastapi import APIRouter, Body, Depends, Query, Request
 from fastapi.responses import FileResponse
 
 from core.bool_flags import parse_bool_flag
@@ -95,8 +95,6 @@ _EXTERNAL_METADATA_RATE_LIMITER = InMemoryExternalMetadataRateLimiter()
 # NOTE: ruff(B008) - avoid calling Body() in argument defaults.
 _TASK_UPSERT_BODY = Body(default_factory=dict)
 _SETTINGS_BODY = Body(default_factory=dict)
-_IMPORT_APPLY_BODY = Body(default_factory=dict)
-_IMPORT_PREVIEW_FILE = File(...)
 
 
 def _uc(request: Request):
@@ -1005,48 +1003,7 @@ async def task_dashboard(
     return ok_envelope(payload)
 
 
-# ---------------------------------------------------------------------------
-# Import
-# ---------------------------------------------------------------------------
-
-
-@router.post("/import/preview")
-async def import_preview(
-    request: Request,
-    file: UploadFile = _IMPORT_PREVIEW_FILE,
-    _user: str = Depends(get_admin_user),
-) -> dict[str, Any]:
-    resp = await _uc(request).import_preview(file)
-    ok, data, error = _unwrap_uc(resp)
-    if not ok:
-        return {"success": False, "data": None, "error": error}
-    return ok_envelope(data or {})
-
-
-@router.post("/import/apply")
-async def import_apply(
-    request: Request,
-    body: dict[str, Any] = _IMPORT_APPLY_BODY,
-    _user: str = Depends(get_admin_user),
-) -> dict[str, Any]:
-    resp = await _uc(request).import_apply(import_id=str(body.get("import_id") or ""), confirm=bool(body.get("confirm") is True))
-    ok, data, error = _unwrap_uc(resp)
-    if not ok:
-        return {"success": False, "data": None, "error": error}
-    return ok_envelope(data or {})
-
-
-@router.get("/import/jobs/{job_id}")
-async def import_job_status(
-    request: Request,
-    job_id: str,
-    _user: str = Depends(get_admin_user),
-) -> dict[str, Any]:
-    resp = await _uc(request).import_job_status(job_id=job_id)
-    ok, data, error = _unwrap_uc(resp)
-    if not ok:
-        return {"success": False, "data": None, "error": error}
-    return ok_envelope(data or {})
+# Import 相关路由已抽到 routes_crawler_import_api.py（保持本文件在模块化行数红线内）。
 
 
 _UI_TO_DB_SOURCE = {

@@ -527,6 +527,12 @@ async def _close_db_pools(app: FastAPI, bag: Any) -> None:
     await close_all_async_pools(timeout=5.0)
 
 
+async def _close_crawler_global_pool(app: FastAPI, bag: Any) -> None:
+    from crawler.runtime import close_global_pool
+
+    await close_global_pool(getattr(app, "state", None))
+
+
 async def _clear_app_context(app: FastAPI, bag: Any) -> None:
     from ports.app_context import clear_ctx
 
@@ -571,6 +577,7 @@ def shutdown_hooks() -> List[Hook]:
         Hook("task_registry: shutdown", _shutdown_task_registry, critical=False),
         Hook("recent_store: close", _close_recent_store, critical=False),
         Hook("http_client: close", _close_http, critical=False),
+        Hook("crawler_db_pool: close", _close_crawler_global_pool, critical=False),
         Hook("db_pools: close", _close_db_pools, critical=False),
         Hook("app_context: clear", _clear_app_context, critical=False),
         Hook("settings_provider: clear", _clear_settings_provider, critical=False),

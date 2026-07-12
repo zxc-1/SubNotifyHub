@@ -66,17 +66,38 @@ def _enrich_media_file(file_info: Any) -> None:
     file_info.media_id = core.extract_media_id_from_path(file_info.path)
 
 
+_COLLECT_PHASE_CEILING = 45.0
+# 无上游总数时渐近逼近上限的半程点：scanned 达到该值时进度约为上限的一半。
+_COLLECT_PHASE_HALFLIFE = 20000
+
+
+def _collect_phase_progress(scanned_count: int, total_count: int) -> float:
+    """采集阶段（占总进度 0-45%）的百分比。
+
+    - total_count 已知（Emby TotalRecordCount）：按真实比例推进，封顶 45。
+      scanned 可能因跨 MediaSource 展开而超过 item 总数，故仍需封顶。
+    - total_count 未知（115 无上游总数）：随 scanned 单调递增、渐近逼近 45 但
+      永不触顶，避免旧公式 ``min(45, scanned/100)`` 扫过 4500 文件后永久钉死。
+    """
+    scanned = max(0, scanned_count)
+    if total_count and total_count > 0:
+        return min(_COLLECT_PHASE_CEILING, _COLLECT_PHASE_CEILING * scanned / total_count)
+    return _COLLECT_PHASE_CEILING * scanned / (scanned + _COLLECT_PHASE_HALFLIFE)
+
+
 async def _notify_source_progress(
     scanner: Any,
     task_id: str,
     scanned_count: int,
     current_path: str,
     progress_callback: Optional[Callable[[Any], None]],
+    total_count: int = 0,
 ) -> None:
     await scanner._task_store.update_task(
         task_id,
-        progress=min(45.0, scanned_count / 100),
+        progress=_collect_phase_progress(scanned_count, total_count),
         scanned_count=scanned_count,
+        total_count=total_count or None,
         current_path=current_path[:50],
     )
     if progress_callback:
@@ -294,6 +315,7 @@ async def _consume_emby_items(
     files: List[Any],
     scanned_count: int,
     progress_callback: Optional[Callable[[Any], None]],
+    total_count: int = 0,
 ) -> int:
     for item in items:
         if not isinstance(item, dict):
@@ -321,7 +343,7 @@ async def _consume_emby_items(
             files.append(_build_emby_media_file(item_id, path, size))
             scanned_count += 1
             if scanned_count % 200 == 0:
-                await _notify_source_progress(scanner, task_id, scanned_count, path, progress_callback)
+                await _notify_source_progress(scanner, task_id, scanned_count, path, progress_callback, total_count)
     return scanned_count
 
 

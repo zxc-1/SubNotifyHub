@@ -151,9 +151,9 @@ function onImportBusyChange(busy: boolean): void {
 }
 async function onImported(): Promise<void> {
   // 清理 posters GET 缓存，避免后续普通 loadPosters 命中旧列表；再强制刷新。
+  // 完成 toast 由 store 全局发出（切页后也可见），此处只负责刷墙，避免 WallPage 上重复弹提示。
   api.posters.clearCache()
   await store.loadPosters(true)
-  toast.success('数据导入完成，海报墙已刷新')
 }
 
 // submitting/polling 期间阻止 SPA 导航，避免 route-change abort apply 或让后台 job 变 orphan。

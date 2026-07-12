@@ -329,7 +329,7 @@ async def test_default_apply_runner_passes_staging_iterable_without_materializin
         assert len(consumed) == 1
         Path(path).write_text("staging", encoding="utf-8")
 
-    async def _fake_commit(_pool_arg: object, _staging_path: Path) -> dict[str, int]:
+    async def _fake_commit(_pool_arg: object, _staging_path: Path, **_kwargs: object) -> dict[str, int]:
         return {"insert_rows": 1, "update_rows": 0, "skip_rows": 0, "stale_rows": 0}
 
     monkeypatch.setattr(import_service, "create_import_staging", _fake_create_import_staging)

@@ -1,0 +1,226 @@
+from __future__ import annotations
+
+import threading
+from io import BytesIO
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from fastapi import UploadFile
+
+from crawler.db.sqlite import create_sqlite_pool, run_ddl
+from services.crawler import import_service
+from services.crawler.import_models import ImportPreview
+from services.crawler.import_runtime import ImportRuntime
+from services.crawler.import_service import create_import_staging, submit_apply_job, submit_preview_upload
+
+pytestmark = pytest.mark.asyncio
+
+
+async def _preview_via_job(request, upload: UploadFile) -> ImportPreview:
+    runtime: ImportRuntime = request.app.state.crawler_import
+    job = await submit_preview_upload(request, upload)
+    await runtime.worker.join()
+    done = runtime.jobs.get(job.job_id)
+    if done.status != "succeeded":
+        raise AssertionError(f"preview job did not succeed: status={done.status} error={done.error}")
+    assert done.preview is not None
+    return done.preview
+
+
+# ---------------------------------------------------------------------------
+# A. import_inserted_map 必须走 article 索引，不能退化成 OR-join 全表扫描（O(N²) 根因）。
+# ---------------------------------------------------------------------------
+
+
+async def test_inserted_map_plan_uses_article_index_not_full_scan(tmp_path: Path) -> None:
+    """回归 O(N²) 病根：inserted_map 把新插入行映射回 article.id 时，必须让 article
+    走唯一索引（detail_url / source+tid），而不是对 article 做全表 SCAN。
+
+    旧实现在 ON 子句里用 OR 连接 detail_url 与 (source,tid)，SQLite 无法跨 OR 用索引，
+    退化成 41万×41万 的嵌套全扫。这里用 EXPLAIN QUERY PLAN 断言 article 的每次访问都带索引。"""
+    from services.crawler.import_sql import (
+        APPLY_IMPORT_INSERT_SQL,
+        APPLY_IMPORT_INSERTED_MAP_SQL,
+        CREATE_IMPORT_WORK_INDEXES_SQL,
+        PREPARE_IMPORT_WORK_TABLES_SQL,
+    )
+
+    pool = await create_sqlite_pool(str(tmp_path / "crawler.db"))
+    await run_ddl(pool, Path("crawler/db/ddl_sqlite.sql"))
+
+    staging_path = tmp_path / "stage.db"
+    create_import_staging(
+        staging_path,
+        [
+            {
+                "row_number": 1,
+                "source": "sehuatang",
+                "identity_key": "canonical|https://www.sehuatang.org/forum.php?mod=viewthread&tid=1",
+                "identity_canonical_detail_url": "https://www.sehuatang.org/forum.php?mod=viewthread&tid=1",
+                "stored_detail_url": "https://www.sehuatang.org/forum.php?mod=viewthread&tid=1",
+                "source_tid_candidates": [1],
+                "payload_json": '{"tid":1,"source":"sehuatang","title":"T1","magnet":"m1","detail_url":"https://www.sehuatang.org/forum.php?mod=viewthread&tid=1"}',
+            }
+        ],
+    )
+
+    async with pool.pool.acquire() as conn:
+        raw = conn._raw
+        if getattr(raw, "in_transaction", False):
+            await raw.commit()
+        await raw.execute("ATTACH DATABASE ? AS import_stage", (str(staging_path),))
+        await raw.create_function("_empty", 1, import_service._sqlite_is_empty)
+        await raw.create_function("_json_patch_changes", 2, import_service._sqlite_json_patch_changes)
+        await raw.execute("BEGIN IMMEDIATE")
+        for stmt in PREPARE_IMPORT_WORK_TABLES_SQL.split(";"):
+            if stmt.strip():
+                await raw.execute(stmt)
+        for stmt in APPLY_IMPORT_INSERT_SQL.split(";"):
+            if stmt.strip():
+                await raw.execute(stmt)
+        for stmt in CREATE_IMPORT_WORK_INDEXES_SQL.split(";"):
+            if stmt.strip():
+                await raw.execute(stmt)
+
+        map_stmt = next(s.strip() for s in APPLY_IMPORT_INSERTED_MAP_SQL.split(";") if s.strip())
+        cur = await raw.execute("EXPLAIN QUERY PLAN " + map_stmt)
+        plan_rows = [tuple(r) for r in await cur.fetchall()]
+        await raw.execute("ROLLBACK")
+
+    detail = " | ".join(str(c) for row in plan_rows for c in row)
+    # O(N²) 的真实签名是 AUTOMATIC 索引：旧 OR-join 无可用索引，SQLite 只能对 w 现建一个
+    # match_count 上的临时索引（命中全部插入行），退化成 article×import_work 的嵌套全扫。
+    # 拆成 UNION ALL 后，每条分支都用真实索引，计划里不应再出现任何 AUTOMATIC 索引。
+    # 注：detail 通道的 "SCAN a" 是合法的——article 全扫一次、每行用 idx_import_work_incoming_detail_url
+    # 索引探 import_work（O(N·logN)，实测 41 万行 0.42s），与旧的无索引嵌套全扫本质不同。
+    assert "AUTOMATIC" not in detail, f"inserted_map still builds an AUTOMATIC index (O(N^2) OR-join): {detail}"
+    # 两条 identity 通道都必须走 article/import_work 的真实索引。
+    assert "uq_article_source_tid" in detail, f"source+tid branch does not use uq_article_source_tid: {detail}"
+    assert "idx_import_work_incoming_detail_url" in detail, f"detail_url branch does not use idx_import_work_incoming_detail_url: {detail}"
+    await pool.close()
+
+
+async def test_commit_maps_inserted_rows_by_both_detail_url_and_source_tid(tmp_path: Path) -> None:
+    """UNION 改写后，两条 identity 通道都要能把新插入行映射到 meta/flags（否则丢 meta/flags）。
+
+    造两行：一行只有 detail_url 可匹配、一行只有 (source,tid) 可匹配（detail_url 为空），
+    apply 后两行都应插入 article + article_flags（inserted_map 覆盖两条通道）。"""
+    pool = await create_sqlite_pool(str(tmp_path / "crawler.db"))
+    await run_ddl(pool, Path("crawler/db/ddl_sqlite.sql"))
+    runtime = ImportRuntime(pool=pool, tmp_dir=tmp_path / "imports", max_bytes=1024 * 1024)
+    await runtime.start()
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(crawler_import=runtime)))
+    upload = UploadFile(
+        filename="legacy.csv",
+        file=BytesIO(
+            b"website,title,tid,magnet,detail_url,sub_type\n"
+            b"sehuatang,With URL,1001,magnet:?xt=urn:btih:1111111111111111111111111111111111111111,"
+            b"https://www.sehuatang.org/forum.php?mod=viewthread&tid=1001,movie\n"
+            b"x1080x,No URL,2002,magnet:?xt=urn:btih:2222222222222222222222222222222222222222,,movie\n"
+        ),
+    )
+    preview = await _preview_via_job(request, upload)
+    job = await submit_apply_job(runtime, preview.import_id, confirm=True)
+    await runtime.worker.join()
+
+    done = runtime.jobs.get(job.job_id)
+    assert done.status == "succeeded", done.error
+    assert done.result is not None
+    assert done.result.insert_rows == 2
+    # 两行都必须建 flags（走 inserted_map → import_targets → flags）。
+    flags = await pool.fetch("SELECT article_id FROM public.article_flags ORDER BY article_id")
+    assert len(flags) == 2
+    await runtime.shutdown()
+
+
+# ---------------------------------------------------------------------------
+# B. reading / staging（同步 Python + sqlite）必须挪出事件循环，避免 HTTP 轮询超时。
+# ---------------------------------------------------------------------------
+
+
+async def test_apply_runs_reading_and_staging_off_event_loop(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """HTTP 超时根因：run_import_job 的 _preview_pure_pass + create_import_staging 是同步长任务，
+    直接在事件循环线程上跑（实测 16s + 24s），把轮询焊死。断言二者都在非事件循环线程执行。"""
+    loop_thread = threading.get_ident()
+    observed: dict[str, int] = {}
+
+    real_pure_pass = import_service._preview_pure_pass
+    real_create_staging = import_service.create_import_staging
+
+    def _record_pure_pass(rows):  # noqa: ANN001
+        observed["pure_pass"] = threading.get_ident()
+        return real_pure_pass(rows)
+
+    def _record_create_staging(path, rows):  # noqa: ANN001
+        observed["staging"] = threading.get_ident()
+        return real_create_staging(path, rows)
+
+    monkeypatch.setattr(import_service, "_preview_pure_pass", _record_pure_pass)
+    monkeypatch.setattr(import_service, "create_import_staging", _record_create_staging)
+
+    pool = await create_sqlite_pool(str(tmp_path / "crawler.db"))
+    await run_ddl(pool, Path("crawler/db/ddl_sqlite.sql"))
+    runtime = ImportRuntime(pool=pool, tmp_dir=tmp_path / "imports", max_bytes=1024 * 1024)
+    await runtime.start()
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(crawler_import=runtime)))
+    upload = UploadFile(
+        filename="legacy.csv",
+        file=BytesIO(
+            b"website,title,tid,magnet,detail_url,sub_type\n"
+            b"sehuatang,Offload Title,3366044,magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567,"
+            b"https://www.sehuatang.org/forum.php?mod=viewthread&tid=3366044,movie\n"
+        ),
+    )
+    preview = await _preview_via_job(request, upload)
+    # 清掉 preview 阶段的记录，只看 apply。
+    observed.clear()
+    job = await submit_apply_job(runtime, preview.import_id, confirm=True)
+    await runtime.worker.join()
+
+    done = runtime.jobs.get(job.job_id)
+    assert done.status == "succeeded", done.error
+    assert "pure_pass" in observed and "staging" in observed
+    assert observed["pure_pass"] != loop_thread, "reading(_preview_pure_pass) still blocks the event loop thread"
+    assert observed["staging"] != loop_thread, "staging(create_import_staging) still blocks the event loop thread"
+    await runtime.shutdown()
+
+
+async def test_preview_runs_reading_and_staging_off_event_loop(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """同理 preview job：reading(_preview_pure_pass) + 分类前的 create_import_staging 也不得阻塞事件循环。"""
+    loop_thread = threading.get_ident()
+    observed: dict[str, int] = {}
+
+    real_pure_pass = import_service._preview_pure_pass
+    real_create_staging = import_service.create_import_staging
+
+    def _record_pure_pass(rows):  # noqa: ANN001
+        observed["pure_pass"] = threading.get_ident()
+        return real_pure_pass(rows)
+
+    def _record_create_staging(path, rows):  # noqa: ANN001
+        observed["staging"] = threading.get_ident()
+        return real_create_staging(path, rows)
+
+    monkeypatch.setattr(import_service, "_preview_pure_pass", _record_pure_pass)
+    monkeypatch.setattr(import_service, "create_import_staging", _record_create_staging)
+
+    pool = await create_sqlite_pool(str(tmp_path / "crawler.db"))
+    await run_ddl(pool, Path("crawler/db/ddl_sqlite.sql"))
+    runtime = ImportRuntime(pool=pool, tmp_dir=tmp_path / "imports", max_bytes=1024 * 1024)
+    await runtime.start()
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(crawler_import=runtime)))
+    upload = UploadFile(
+        filename="legacy.csv",
+        file=BytesIO(
+            b"website,title,tid,magnet,detail_url,sub_type\n"
+            b"sehuatang,Preview Offload,3366044,magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567,"
+            b"https://www.sehuatang.org/forum.php?mod=viewthread&tid=3366044,movie\n"
+        ),
+    )
+    await _preview_via_job(request, upload)
+
+    assert "pure_pass" in observed and "staging" in observed
+    assert observed["pure_pass"] != loop_thread, "preview reading still blocks the event loop thread"
+    assert observed["staging"] != loop_thread, "preview staging still blocks the event loop thread"
+    await runtime.shutdown()

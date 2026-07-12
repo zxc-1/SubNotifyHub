@@ -9,6 +9,7 @@ import ToastStack from '@/components/ToastStack.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import PromptDialog from '@/components/PromptDialog.vue'
 import CmdPalette from '@/components/CmdPalette.vue'
+import ImportDock from '@/features/crawler/components/ImportDock.vue'
 import { useGlobalKeyboard } from '@/composables/useKeyboard'
 import { useCmdPalette } from '@/composables/useCmdPalette'
 import { useTheme } from '@/composables/useTheme'
@@ -110,6 +111,7 @@ cmd.registerGlobal([
   <ConfirmDialog />
   <PromptDialog />
   <ToastStack />
+  <ImportDock />
 </template>
 
 <style scoped>

@@ -6,80 +6,81 @@
 // preview job，轮询 jobStatus 到终态取 job.preview；apply 提交 import_id 建后台 job 同样轮询。
 // 两者复用同一轮询器（startPolling/pollOnce mode 分派），仅终态处理不同。
 // previewing/submitting/polling 期间视 busy，锁关闭并 emit busy-change。
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { storeToRefs } from 'pinia'
 import Modal from '@/components/Modal.vue'
-import { useCrawlerApi } from '@/features/crawler/api'
-import type { ImportPreview, ImportJob, ImportIssue } from '@/features/crawler/api'
-import { AbortError, ApiError } from '@/api/errors'
+import type { ImportIssue } from '@/features/crawler/api'
+import { useCrawlerStore } from '@/features/crawler/store'
 
-type ImportState =
-  | 'idle'
-  | 'previewing'
-  | 'previewReady'
-  | 'previewBlocked'
-  | 'previewError'
-  | 'submitting'
-  | 'polling'
-  | 'done'
-  | 'applyError'
-
-const POLL_INTERVAL_MS = 1500
-const MAX_POLL_TRANSFER_FAILURES = 5
-
+// 状态机、轮询、preview/apply 双模式、传输抖动重试全部上移到 crawler store（单一真源），
+// 切页/关 modal 不丢；本组件只做发起（选文件/确认/重试）+ 展示，与全局 ImportDock 共读同一状态。
 const props = defineProps<{ open: boolean }>()
 const emit = defineEmits<{ close: []; imported: []; 'busy-change': [boolean] }>()
 
-const api = useCrawlerApi()
+const store = useCrawlerStore()
+const { importState } = storeToRefs(store)
 
-const state = ref<ImportState>('idle')
-const preview = ref<ImportPreview | null>(null)
-const job = ref<ImportJob | null>(null)
-const errorMessage = ref<string>('')
-const uploadLoaded = ref(0)
-const uploadTotal = ref<number | null>(null)
-// applyError 是否可重试：job failed / 备份失败 / 提交回滚 / 连续轮询失败达阈值 -> 可重试（复用同一 import_id）；
-// IMPORT_JOB_NOT_FOUND / 会话过期 / 401 / 其它业务 4xx -> 不可重试，只能重新选择文件。
-const applyRetryable = ref(false)
-// 轮询传输抖动（未达阈值）时置真，展示「正在重试」可见提示；任意一次成功响应清零。
-const pollRetrying = ref(false)
+// 每秒走动的时钟：apply 期间（尤其 committing 无逐行进度）让「已用时」持续跳动。
+const now = ref(Date.now())
+let _tick: ReturnType<typeof setInterval> | null = null
 
-let previewAbort: AbortController | null = null
-let pollTimer: ReturnType<typeof setInterval> | null = null
-let pollFailures = 0
+// 模板沿用的名字全部代理到 store，template/data-test/emit 合同不变。
+const state = computed(() => importState.value.status)
+const preview = computed(() => importState.value.preview)
+const job = computed(() => importState.value.job)
+const errorMessage = computed(() => importState.value.errorMessage)
+const applyRetryable = computed(() => importState.value.applyRetryable)
+const pollRetrying = computed(() => importState.value.pollRetrying)
 
-// busy：submitting/apply 轮询期锁 modal；preview 轮询期（job 已建、后台跑分类）也锁，
-// 避免离开丢 job 引用。preview 上传阶段（job 未建）仍可取消关闭，不算 busy。
-const busy = computed(
-  () => state.value === 'submitting' || state.value === 'polling' || (state.value === 'previewing' && job.value !== null),
-)
-const dismissible = computed(() => !busy.value)
+const busy = computed(() => store.importBusy)
+// 关闭 modal 不再随 busy 焊死：ImportDock 全局悬浮窗的设计初衷就是「关掉 modal，进度交给
+// 右下角 dock 继续」（store.onImportModalClosed 在 busy 时保留状态、不停轮询；上传中 job 未建
+// 则 abort）。故关闭路径（遮罩/ESC/X/footer 关闭）恒可用，导入进行中也能关，不再表现为卡死。
+const dismissible = computed(() => true)
 const canConfirm = computed(() => state.value === 'previewReady')
+const uploadPct = computed(() => store.importUploadPct)
+const jobPct = computed(() => store.importJobPct)
 
 const previewErrors = computed<ImportIssue[]>(() => preview.value?.errors ?? [])
 const previewWarnings = computed<ImportIssue[]>(() => preview.value?.warnings ?? [])
 
-// 上传进度百分比：总大小未知时返回 null（展示不确定态）。
-const uploadPct = computed<number | null>(() => {
-  if (!uploadTotal.value || uploadTotal.value <= 0) return null
-  return Math.min(100, Math.round((uploadLoaded.value / uploadTotal.value) * 100))
-})
-
-// job 行进度百分比：reading 早期 total_rows 未知时返回 null（进度条走不确定动画）。
-const jobPct = computed<number | null>(() => {
-  const j = job.value
-  if (!j || !j.total_rows || j.total_rows <= 0) return null
-  return Math.min(100, Math.round((j.progress_rows / j.total_rows) * 100))
-})
-
-// 阶段文案：queued / 无 phase 时统一显示等待 worker。
+// 阶段文案：queued / 无 phase 时统一显示等待 worker。committing/backup 无逐行进度，
+// 补一句「大库需数十秒」降低「是不是卡死了」的焦虑，与全局 ImportDock 文案一致。
 const phaseLabel = computed(() => {
   const j = job.value
   if (!j || j.status === 'queued' || !j.phase) return '已提交，等待导入 worker…'
-  if (j.phase === 'reading') return '正在读取'
+  if (j.phase === 'reading') return '正在读取源文件'
   if (j.phase === 'analyzing') return '正在分析'
-  if (j.phase === 'backup') return '正在备份'
-  if (j.phase === 'committing') return '正在写入'
+  if (j.phase === 'backup') return '正在备份现有库，大库需数十秒'
+  if (j.phase === 'committing') return '正在写入，大库需数十秒，请勿关闭页面'
   return '处理中…'
+})
+
+// 已用时：submitting/polling 期间持续走动（now 每秒 tick），committing 无逐行进度时给
+// 用户「还在跑」的确定感；终态冻结在 endedAt。startedAt 缺省不显示。
+function fmtElapsed(ms: number): string {
+  const sec = Math.max(0, Math.floor(ms / 1000))
+  if (sec < 60) return `${sec} 秒`
+  const m = Math.floor(sec / 60)
+  const s = sec % 60
+  return `${m} 分 ${s} 秒`
+}
+const elapsedLabel = computed<string>(() => {
+  const started = importState.value.startedAt
+  if (!started) return ''
+  const end = importState.value.endedAt ?? now.value
+  return fmtElapsed(end - started)
+})
+
+// done 终态结果统计：新增/更新/跳过，快照自 applyResult（不随 job 载荷清空）。
+const resultStats = computed(() => {
+  const r = importState.value.applyResult
+  if (!r) return []
+  return [
+    { key: 'insert', label: '新增', value: r.insert_rows, tone: 'success' },
+    { key: 'update', label: '更新', value: r.update_rows, tone: 'info' },
+    { key: 'skip', label: '跳过', value: r.skip_rows, tone: 'muted' },
+  ]
 })
 
 // 预检统计卡片配置（顺序与语义色集中一处，避免模板里散落）。
@@ -109,243 +110,54 @@ watch(busy, (v) => {
   else window.removeEventListener('beforeunload', onBeforeUnload)
 })
 
-// 关闭时若正在上传预检，abort 请求。
+// done 终态：通知父页面刷新（缓存清理/刷墙由父页面处理，保持旧合同）。
+watch(state, (s) => {
+  if (s === 'done') emit('imported')
+})
+
+// 关闭 modal：上传中（job 未建）abort，其余交给 store/dock 继续。
 watch(
   () => props.open,
   (open) => {
-    if (!open) {
-      abortPreview()
-      stopPolling()
-      if (!busy.value) state.value = 'idle'
-    }
+    if (!open) store.onImportModalClosed()
   },
 )
-
-function abortPreview(): void {
-  if (previewAbort) {
-    previewAbort.abort()
-    previewAbort = null
-  }
-}
-
-function stopPolling(): void {
-  if (pollTimer) {
-    clearInterval(pollTimer)
-    pollTimer = null
-  }
-}
-
-function resetForNewFile(): void {
-  abortPreview()
-  stopPolling()
-  preview.value = null
-  job.value = null
-  errorMessage.value = ''
-  pollFailures = 0
-  uploadLoaded.value = 0
-  uploadTotal.value = null
-  applyRetryable.value = false
-  pollRetrying.value = false
-}
 
 async function onFileChange(e: Event): Promise<void> {
   const input = e.target as HTMLInputElement
   const file = input.files?.[0]
   if (!file) return
-  resetForNewFile()
-
-  state.value = 'previewing'
-  const controller = new AbortController()
-  previewAbort = controller
-  try {
-    // preview 现在走后台 job：上传完拿到 queued preview job，随后轮询到终态。
-    const queued = await api.imports.preview(file, {
-      signal: controller.signal,
-      onProgress: (loaded, total) => {
-        uploadLoaded.value = loaded
-        uploadTotal.value = total
-      },
-    })
-    previewAbort = null
-    job.value = queued
-    pollFailures = 0
-    pollRetrying.value = false
-    startPolling(queued.job_id, 'preview')
-  } catch (err) {
-    previewAbort = null
-    if (err instanceof AbortError) return // 用户取消，静默
-    errorMessage.value = err instanceof Error ? err.message : '预检失败'
-    state.value = 'previewError'
-  }
+  await store.startImportPreview(file)
 }
 
 async function onConfirm(): Promise<void> {
   if (!canConfirm.value) return
-  await submitApply()
+  await store.submitImportApply()
 }
 
-// 提交 apply 并进入轮询。onConfirm 与 retryImport 共用；不经 canConfirm 门禁，
-// 以便可恢复 applyError 能复用同一 import_id 重新提交。
-async function submitApply(): Promise<void> {
-  if (!preview.value) return
-  state.value = 'submitting'
-  pollRetrying.value = false
-  try {
-    const queued = await api.imports.apply({ import_id: preview.value.import_id, confirm: true })
-    job.value = queued
-    state.value = 'polling'
-    pollFailures = 0
-    startPolling(queued.job_id, 'apply')
-  } catch (err) {
-    errorMessage.value = err instanceof Error ? err.message : '提交失败'
-    // 建 job 失败也要按业务错误分层：会话/认证/4xx 合同错误不可复用原 import_id。
-    if (err instanceof ApiError) {
-      applyRetryable.value =
-        err.status >= 500 &&
-        err.code !== 'IMPORT_PREVIEW_EXPIRED' &&
-        err.code !== 'IMPORT_JOB_NOT_FOUND'
-    } else {
-      // 网络/超时这类传输错误可恢复：允许复用 import_id 重新提交。
-      applyRetryable.value = true
-    }
-    state.value = 'applyError'
-  }
-}
-
-// 轮询模式：preview job（分类）与 apply job（写入）复用同一轮询器与传输抖动重试，
-// 仅终态处理不同——preview 成功回 previewReady/previewBlocked，apply 成功进 done。
-type PollMode = 'preview' | 'apply'
-
-function startPolling(jobId: string, mode: PollMode): void {
-  stopPolling()
-  pollTimer = setInterval(() => void pollOnce(jobId, mode), POLL_INTERVAL_MS)
-  void pollOnce(jobId, mode)
-}
-
-async function pollOnce(jobId: string, mode: PollMode): Promise<void> {
-  try {
-    const j = await api.imports.jobStatus(jobId)
-    pollFailures = 0
-    pollRetrying.value = false
-    job.value = j
-    if (j.status === 'succeeded') {
-      stopPolling()
-      if (mode === 'preview') {
-        onPreviewSucceeded(j)
-      } else {
-        state.value = 'done'
-        emit('imported')
-      }
-    } else if (j.status === 'failed') {
-      stopPolling()
-      if (mode === 'preview') {
-        // preview job 失败（坏文件、schema mismatch 等）：等同预检失败，回 previewError 可重新选文件。
-        errorMessage.value = j.error?.message ?? '预检失败'
-        state.value = 'previewError'
-      } else {
-        errorMessage.value = j.error?.message ?? '导入失败'
-        // apply job 失败（备份失败、commit rollback 等）属于可恢复：保留 import_id 供重试。
-        applyRetryable.value = true
-        state.value = 'applyError'
-      }
-    }
-  } catch (err) {
-    if (mode === 'preview') {
-      onPreviewPollError(err)
-      return
-    }
-    if (err instanceof ApiError) {
-      if (err.code === 'IMPORT_JOB_NOT_FOUND' || err.code === 'IMPORT_PREVIEW_EXPIRED') {
-        // 会话/预检丢失：不可复用原 import_id，只能重新选择文件。
-        stopPolling()
-        errorMessage.value = '导入会话已丢失，请重新上传预检'
-        applyRetryable.value = false
-        state.value = 'applyError'
-        return
-      }
-      if (err.status === 401) {
-        // 交给 ApiClient 未授权处理跳转登录；这里先停轮询、清 busy。
-        stopPolling()
-        applyRetryable.value = false
-        state.value = 'applyError'
-        return
-      }
-      if (err.status < 500) {
-        // 非 401 业务 4xx：按业务错误立即处理，不可重试。
-        stopPolling()
-        errorMessage.value = err.message
-        applyRetryable.value = false
-        state.value = 'applyError'
-        return
-      }
-    }
-    // 传输抖动（NetworkError / TimeoutError / 5xx）：累计失败，达阈值才进 applyError。
-    // 未达阈值时保持 polling，并展示可见「正在重试」提示。
-    pollFailures += 1
-    if (pollFailures >= MAX_POLL_TRANSFER_FAILURES) {
-      stopPolling()
-      errorMessage.value = '轮询多次失败，请重试导入'
-      applyRetryable.value = true
-      state.value = 'applyError'
-    } else {
-      pollRetrying.value = true
-    }
-  }
-}
-
-// preview job 成功：统计在 job.preview，回填后按有无 blocking 错误进 previewReady / previewBlocked。
-function onPreviewSucceeded(j: ImportJob): void {
-  const p = j.preview ?? null
-  if (p === null) {
-    // 后端契约保证 preview job 成功必带 preview 载荷；缺失视为异常，回 previewError 可重选。
-    errorMessage.value = '预检结果缺失，请重新上传'
-    state.value = 'previewError'
-    return
-  }
-  preview.value = p
-  state.value = p.errors && p.errors.length > 0 ? 'previewBlocked' : 'previewReady'
-}
-
-// preview 轮询错误：与 apply 不同，preview 只读、无写副作用，任何不可恢复错误都回 previewError
-// 让用户重新选文件，不进 applyError。仅传输抖动（<5xx 阈值内）保持 polling 重试。
-function onPreviewPollError(err: unknown): void {
-  if (err instanceof ApiError) {
-    if (err.code === 'IMPORT_JOB_NOT_FOUND' || err.code === 'IMPORT_PREVIEW_EXPIRED' || err.status === 401 || err.status < 500) {
-      stopPolling()
-      errorMessage.value = err.status === 401 ? '' : err.message || '预检失败'
-      state.value = 'previewError'
-      return
-    }
-  }
-  // 传输抖动（NetworkError / TimeoutError / 5xx）：累计失败，达阈值回 previewError，否则保持 polling 重试。
-  pollFailures += 1
-  if (pollFailures >= MAX_POLL_TRANSFER_FAILURES) {
-    stopPolling()
-    errorMessage.value = '预检轮询多次失败，请重试'
-    state.value = 'previewError'
-  } else {
-    pollRetrying.value = true
-  }
-}
-
-// 可恢复错误：复用同一 import_id 重新提交 apply。
 function retryImport(): void {
-  void submitApply()
+  store.retryImport()
 }
 
 function chooseAnother(): void {
-  resetForNewFile()
-  state.value = 'idle'
+  store.resetImportToIdle()
 }
 
+// 关闭恒放行：busy（上传/提交/轮询）时交给 store.onImportModalClosed 决定——上传中 job 未建则
+// abort，job 已建则保留状态由全局 ImportDock 继续跑。不再吞掉关闭点击导致「点什么都没反应」。
 function handleClose(): void {
-  if (busy.value) return
   emit('close')
 }
 
+// 每秒 tick 让「已用时」持续走动（committing 无逐行进度时的确定感来源）。
+onMounted(() => {
+  _tick = setInterval(() => {
+    now.value = Date.now()
+  }, 1000)
+})
 onBeforeUnmount(() => {
-  abortPreview()
-  stopPolling()
+  if (_tick) clearInterval(_tick)
+  _tick = null
   if (typeof window !== 'undefined') window.removeEventListener('beforeunload', onBeforeUnload)
 })
 </script>
@@ -395,6 +207,9 @@ onBeforeUnmount(() => {
         <div class="import-bar" :class="{ indeterminate: uploadPct === null }">
           <i :style="uploadPct !== null ? { transform: `scaleX(${uploadPct / 100})` } : undefined" />
         </div>
+        <div v-if="elapsedLabel" class="import-progress-meta-row">
+          <span class="import-progress-meta" data-test="import-elapsed">已用时 {{ elapsedLabel }}</span>
+        </div>
       </div>
 
       <!-- 预检 job 轮询阶段：上传完成、后台跑分类，展示 reading/analyzing 进度 -->
@@ -406,8 +221,13 @@ onBeforeUnmount(() => {
         <div class="import-bar" :class="{ indeterminate: jobPct === null }">
           <i :style="jobPct !== null ? { transform: `scaleX(${jobPct / 100})` } : undefined" />
         </div>
-        <div v-if="job && job.total_rows" class="import-progress-meta">
-          {{ job.progress_rows }} / {{ job.total_rows }} 行
+        <div class="import-progress-meta-row">
+          <span v-if="job && job.total_rows" class="import-progress-meta">
+            {{ job.progress_rows }} / {{ job.total_rows }} 行
+          </span>
+          <span v-if="elapsedLabel" class="import-progress-meta" data-test="import-preview-elapsed">
+            已用时 {{ elapsedLabel }}
+          </span>
         </div>
         <div v-if="pollRetrying" data-test="import-poll-retry" class="import-alert import-alert-warn">
           轮询暂时失败，正在重试…
@@ -460,8 +280,13 @@ onBeforeUnmount(() => {
         <div class="import-bar" :class="{ indeterminate: jobPct === null }">
           <i :style="jobPct !== null ? { transform: `scaleX(${jobPct / 100})` } : undefined" />
         </div>
-        <div v-if="job && job.total_rows" class="import-progress-meta">
-          {{ job.progress_rows }} / {{ job.total_rows }} 行
+        <div class="import-progress-meta-row">
+          <span v-if="job && job.total_rows" class="import-progress-meta">
+            {{ job.progress_rows }} / {{ job.total_rows }} 行
+          </span>
+          <span v-if="elapsedLabel" class="import-progress-meta" data-test="import-elapsed">
+            已用时 {{ elapsedLabel }}
+          </span>
         </div>
         <div v-if="pollRetrying" data-test="import-poll-retry" class="import-alert import-alert-warn">
           轮询暂时失败，正在重试…
@@ -472,6 +297,18 @@ onBeforeUnmount(() => {
       <div v-if="state === 'done'" class="import-result import-result-ok" aria-live="polite">
         <span class="import-result-icon" aria-hidden="true">✓</span>
         <p class="import-result-title">导入完成</p>
+        <div v-if="resultStats.length" class="import-stats" data-test="import-result-stats">
+          <div
+            v-for="s in resultStats"
+            :key="s.key"
+            class="import-stat"
+            :class="`tone-${s.tone}`"
+          >
+            <span class="import-stat-value">{{ s.value }}</span>
+            <span class="import-stat-label">{{ s.label }}</span>
+          </div>
+        </div>
+        <p v-if="elapsedLabel" class="import-result-detail" data-test="import-done-elapsed">耗时 {{ elapsedLabel }}</p>
         <button type="button" class="btn btn-secondary" data-test="import-next" @click="chooseAnother">
           继续导入下一份
         </button>
@@ -504,7 +341,7 @@ onBeforeUnmount(() => {
     </div>
 
     <template #footer>
-      <button type="button" class="btn" :disabled="busy" @click="handleClose">关闭</button>
+      <button type="button" class="btn" @click="handleClose">关闭</button>
       <button
         type="button"
         class="btn btn-primary"
@@ -612,6 +449,17 @@ onBeforeUnmount(() => {
   font-size: var(--fs-sm);
   color: var(--faint);
   font-variant-numeric: tabular-nums;
+}
+/* 行进度 + 已用时并排（committing 无行进度时只剩已用时）。 */
+.import-progress-meta-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+/* done 终态结果统计与顶部图标/标题间留白。 */
+.import-stats-result {
+  width: 100%;
+  margin-top: 4px;
 }
 .import-dot {
   width: 8px;

@@ -7,6 +7,7 @@ import re
 import subprocess
 import time
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Iterable
 from urllib.parse import parse_qs, quote, urlsplit
@@ -30,34 +31,52 @@ class StrmResolver:
         self._ttl_seconds = ttl_seconds
         self._indexed_at = 0.0
         self._index: dict[str, list[StrmMatch]] = {}
+        self._identity_index: dict[str, list[StrmMatch]] = {}
         self._loose_index: dict[str, list[StrmMatch]] = {}
         self._candidates: list[tuple[str, StrmMatch]] = []
         self._loose_candidates: list[tuple[str, StrmMatch]] = []
+        # playback_url -> 解析结果缓存。/groups 对每组都调 resolve（索引查找/模糊扫描/海报文件探测，
+        # 实测整批 ~250ms），两次扫描之间输入不变；随索引重建一起失效以免指向过期 .strm。
+        self._resolve_cache: dict[str, StrmMatch | None] = {}
 
     @property
     def roots(self) -> tuple[Path, ...]:
         return self._roots
 
     def resolve(self, playback_url: str) -> StrmMatch | None:
+        # 索引可能因 TTL 过期而重建，重建时清空本缓存（见 _ensure_index），故先确保索引再查缓存。
+        self._ensure_index()
+        cache_key = str(playback_url or "")
+        if cache_key in self._resolve_cache:
+            return self._resolve_cache[cache_key]
+        match = self._resolve_uncached(playback_url)
+        self._resolve_cache[cache_key] = match
+        return match
+
+    def _resolve_uncached(self, playback_url: str) -> StrmMatch | None:
         key = _lookup_key_from_playback_url(playback_url)
         if not key:
             return None
+        identity = _playback_identity(playback_url)
+        if identity:
+            identity_matches = self._identity_index.get(identity)
+            if identity_matches:
+                return _with_poster(_prefer_path_match(identity_matches, lookup_key=key))
         loose_key = _loose_media_name_key_from_playback_url(playback_url)
-        self._ensure_index()
         exact = self._index.get(key)
         if exact:
-            return _with_poster(_prefer_path_match(exact))
+            return _with_poster(_prefer_path_match(exact, lookup_key=key))
         if loose_key:
             loose = self._loose_index.get(loose_key)
             if loose:
-                return _with_poster(_prefer_path_match(loose))
+                return _with_poster(_prefer_path_match(loose, lookup_key=key))
         fuzzy = [match for candidate_key, match in self._candidates if key in candidate_key or candidate_key in key]
         if fuzzy:
-            return _with_poster(_prefer_path_match(fuzzy))
+            return _with_poster(_prefer_path_match(fuzzy, lookup_key=key))
         if loose_key:
             loose_fuzzy = [match for candidate_key, match in self._loose_candidates if loose_key in candidate_key or candidate_key in loose_key]
             if loose_fuzzy:
-                return _with_poster(_prefer_path_match(loose_fuzzy))
+                return _with_poster(_prefer_path_match(loose_fuzzy, lookup_key=key))
         return None
 
     def is_allowed_poster_path(self, poster_path: str) -> bool:
@@ -81,9 +100,12 @@ class StrmResolver:
             return
         self._index = self._build_index()
         self._indexed_at = now
+        # 索引重建后 .strm 集合可能已变，旧解析结果可能指向过期路径，一并失效。
+        self._resolve_cache = {}
 
     def _build_index(self) -> dict[str, list[StrmMatch]]:
         index: dict[str, list[StrmMatch]] = {}
+        identity_index: dict[str, list[StrmMatch]] = {}
         loose_index: dict[str, list[StrmMatch]] = {}
         candidates: list[tuple[str, StrmMatch]] = []
         loose_candidates: list[tuple[str, StrmMatch]] = []
@@ -98,11 +120,15 @@ class StrmResolver:
                 match = StrmMatch(strm_path=str(strm_path))
                 index.setdefault(key, []).append(match)
                 candidates.append((key, match))
+                identity = _playback_identity(_read_strm_target(strm_path))
+                if identity:
+                    identity_index.setdefault(identity, []).append(match)
                 loose_key = _loose_media_name_key(raw_name)
                 if loose_key:
                     loose_index.setdefault(loose_key, []).append(match)
                     loose_candidates.append((loose_key, match))
         self._candidates = candidates
+        self._identity_index = identity_index
         self._loose_index = loose_index
         self._loose_candidates = loose_candidates
         return index
@@ -148,6 +174,22 @@ def _lookup_key_from_playback_url(value: str) -> str:
     return _media_name_key(Path(split.path or raw).name)
 
 
+def _playback_identity(value: str) -> str:
+    """Return a stable MediaHelp identity without retaining account/password query fields."""
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    try:
+        query = parse_qs(urlsplit(raw).query)
+    except ValueError:
+        return ""
+    file_id = str(query.get("fileId", [""])[0] or "").strip()
+    if not file_id:
+        return ""
+    share_code = str(query.get("shareCode", [""])[0] or "").strip()
+    return f"{share_code}:{file_id}"
+
+
 def _loose_media_name_key_from_playback_url(value: str) -> str:
     raw = str(value or "").strip()
     if not raw:
@@ -186,11 +228,21 @@ def _loose_media_name_key(value: str) -> str:
         suffix = name[year_match.end() :]
         suffix_parts = re.findall(r"[\u4e00-\u9fff]+", suffix)
         cjk_title = suffix_parts[0] if suffix_parts else ""
+    episode = _episode_marker(name)
     if cjk_title and year:
-        return f"{cjk_title}{year}"
+        return f"{cjk_title}{year}{episode}"
     if cjk_title:
-        return cjk_title
+        return f"{cjk_title}{episode}" if episode else cjk_title
     return _media_name_key(name)
+
+
+def _episode_marker(value: str) -> str:
+    """提取 SxxExx 集号（小写规整）。剧集整部共用剧名+年份，loose key 不带集号会把
+    整部剧所有集塌到同一个 strm（_prefer_path_match 取最短路径），故必须并入集号。"""
+    match = re.search(r"s(\d{1,3})[\s._-]*e(\d{1,4})", str(value or ""), flags=re.IGNORECASE)
+    if not match:
+        return ""
+    return f"s{int(match.group(1)):02d}e{int(match.group(2)):02d}"
 
 
 def _iter_strm_paths(root: Path) -> list[Path]:
@@ -210,8 +262,24 @@ def _iter_strm_paths(root: Path) -> list[Path]:
     return [Path(line) for line in result.stdout.splitlines() if line.strip()]
 
 
-def _prefer_path_match(matches: list[StrmMatch]) -> StrmMatch:
-    return sorted(matches, key=lambda match: len(match.strm_path))[0]
+def _read_strm_target(strm_path: Path) -> str:
+    try:
+        with strm_path.open("r", encoding="utf-8", errors="ignore") as handle:
+            return handle.read(8192).splitlines()[0].strip()
+    except (OSError, IndexError):
+        return ""
+
+
+def _prefer_path_match(matches: list[StrmMatch], *, lookup_key: str = "") -> StrmMatch:
+    if not lookup_key:
+        return min(matches, key=lambda match: len(match.strm_path))
+
+    def _score(match: StrmMatch) -> tuple[float, int]:
+        candidate_key = _media_name_key(Path(match.strm_path).name.removesuffix(".strm"))
+        similarity = SequenceMatcher(None, lookup_key, candidate_key).ratio()
+        return similarity, -len(match.strm_path)
+
+    return max(matches, key=_score)
 
 
 def _with_poster(match: StrmMatch) -> StrmMatch:
@@ -222,14 +290,37 @@ def _with_poster(match: StrmMatch) -> StrmMatch:
 
 def _find_poster(strm_path: Path) -> str | None:
     directory = strm_path.parent
+    media_root = next((candidate for candidate in (directory, *directory.parents) if _is_media_root_directory(candidate)), None)
+    directories = [directory]
+    if media_root is not None and media_root != directory:
+        current = directory.parent
+        while True:
+            directories.append(current)
+            if current == media_root:
+                break
+            current = current.parent
+
+    for candidate_dir in directories:
+        poster = _find_poster_in_directory(candidate_dir, strm_path if candidate_dir == directory else None)
+        if poster:
+            return poster
+    return None
+
+
+def _is_media_root_directory(directory: Path) -> bool:
+    return bool(re.search(r"(?:\[tmdbid=\d+\]|\{tmdb[-_]?\d+\})", directory.name, flags=re.IGNORECASE))
+
+
+def _find_poster_in_directory(directory: Path, strm_path: Path | None) -> str | None:
     for ext in _IMAGE_EXTS:
         candidate = directory / f"poster{ext}"
         if candidate.exists():
             return str(candidate)
-    for ext in _IMAGE_EXTS:
-        candidate = directory / f"{strm_path.stem}-poster{ext}"
-        if candidate.exists():
-            return str(candidate)
+    if strm_path is not None:
+        for ext in _IMAGE_EXTS:
+            candidate = directory / f"{strm_path.stem}-poster{ext}"
+            if candidate.exists():
+                return str(candidate)
     for pattern in ("*-poster.*", "folder.*", "cover.*"):
         for candidate in sorted(directory.glob(pattern)):
             if candidate.suffix.lower() in _IMAGE_EXTS:

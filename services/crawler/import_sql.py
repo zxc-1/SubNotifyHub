@@ -195,22 +195,49 @@ APPLY_IMPORT_INSERT_SQL = """
         WHERE match_count = 0;
 """
 
-APPLY_IMPORT_REST_SQL = """
+# committing 关键写入前，先给 import_work 建临时索引：让下面的 inserted_map 双通道 JOIN 与
+# REST 里 UPDATE 的 target_article_id 相关子查询都能走索引，把 O(N²) 降到 O(N·logN)。
+# incoming_detail_url / (source,tid) 对应 article 的两条唯一 identity；target_article_id 供
+# UPDATE 的相关子查询按命中文章反查 import_work 一行。
+CREATE_IMPORT_WORK_INDEXES_SQL = """
+        CREATE INDEX IF NOT EXISTS temp.idx_import_work_incoming_detail_url
+          ON import_work(incoming_detail_url);
+        CREATE INDEX IF NOT EXISTS temp.idx_import_work_source_tid
+          ON import_work(source, tid);
+        CREATE INDEX IF NOT EXISTS temp.idx_import_work_target
+          ON import_work(target_article_id);
+"""
 
+# 把新插入行映射回 article.id。旧实现把 detail_url 与 (source,tid) 两条通道用 OR 写进单条
+# JOIN 的 ON 里，SQLite 无法跨 OR 用索引，退化成 article×import_work 的嵌套全表扫描
+# （41万×41万，实测 >90s 卡死，是 committing 4-5 分钟的唯一病根）。拆成两条 UNION ALL 分支后，
+# 每条都是等值 JOIN，分别走 article 的 uq_article_detail_url 与 uq_article_source_tid 唯一索引。
+# 语义等价：match_count=0 表示导入前无任何 identity 命中，插入后仅新行匹配，两通道结果一致；
+# 因此按 incoming_detail_url 是否为空分流（有 URL 走 URL 通道，无 URL 走 source+tid 通道），
+# 不会漏映射，也不会把一行映射到两篇不同文章。
+APPLY_IMPORT_INSERTED_MAP_SQL = """
         CREATE TEMP TABLE import_inserted_map AS
-        SELECT w.row_number, MIN(a.id) AS article_id
-        FROM import_work w
-        JOIN public.article a
-          ON w.match_count = 0
-         AND (
-           (
-             COALESCE(w.stored_detail_url, w.identity_canonical_detail_url) IS NOT NULL
-             AND COALESCE(w.stored_detail_url, w.identity_canonical_detail_url) <> ''
-             AND a.detail_url = COALESCE(w.stored_detail_url, w.identity_canonical_detail_url)
-           )
-           OR (a.source = w.source AND a.tid = w.tid)
-         )
-        GROUP BY w.row_number;
+        SELECT row_number, MIN(article_id) AS article_id
+        FROM (
+          SELECT w.row_number AS row_number, a.id AS article_id
+          FROM import_work w
+          JOIN public.article a
+            ON a.detail_url = w.incoming_detail_url
+          WHERE w.match_count = 0
+            AND w.incoming_detail_url IS NOT NULL
+            AND w.incoming_detail_url <> ''
+          UNION ALL
+          SELECT w.row_number AS row_number, a.id AS article_id
+          FROM import_work w
+          JOIN public.article a
+            ON a.source = w.source AND a.tid = w.tid
+          WHERE w.match_count = 0
+            AND (w.incoming_detail_url IS NULL OR w.incoming_detail_url = '')
+        )
+        GROUP BY row_number;
+"""
+
+APPLY_IMPORT_REST_SQL = """
 
         CREATE TEMP TABLE import_targets AS
         SELECT row_number, target_article_id AS article_id

@@ -150,6 +150,14 @@ class ImportJobStore:
         # kind=None 时看全量 active job；传 kind 时只看该类型（A1：preview 与 apply 分别计数、互不阻塞）。
         return any(job.status in {"queued", "running"} and (kind is None or job.kind == kind) for job in self._jobs.values())
 
+    def get_active(self, *, kind: str | None = None) -> ImportJob | None:
+        # 返回最近创建的活跃 job（queued/running）供前端刷新/切页后 rehydrate。
+        # dict 保留插入序，倒序取第一个活跃 job 即"当前进行中的导入"。
+        for job in reversed(self._jobs.values()):
+            if job.status in {"queued", "running"} and (kind is None or job.kind == kind):
+                return deepcopy(job)
+        return None
+
     async def mark_running(self, job_id: str, *, phase: ImportJobPhase, progress_rows: int, total_rows: int | None) -> ImportJob:
         job = self._existing(job_id)
         job.status = "running"

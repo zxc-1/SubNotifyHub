@@ -8,6 +8,7 @@ Endpoints:
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import re
 from pathlib import Path
@@ -82,7 +83,27 @@ def _display_path_for_file(file_obj: Any) -> str:
     return file_obj.path
 
 
-def _poster_url_for_group(group: Any, *, api_prefix: str) -> Optional[str]:
+async def _fetch_tmdb_poster_url(media_type: str, tmdb_id: str) -> Optional[str]:
+    from notifier.metadata.tmdb_client import fetch_tmdb_poster_by_id
+
+    return await fetch_tmdb_poster_by_id(media_type, tmdb_id)
+
+
+def _effective_media_type_for_group(group: Any) -> str:
+    raw_type = str(getattr(group, "media_type", "") or "").strip().lower()
+    if raw_type == "adult":
+        return "adult"
+    if raw_type in {"tv", "series"}:
+        return "tv"
+    marker_sources = [str(getattr(group, "media_title", "") or ""), str(getattr(group, "media_id", "") or "")]
+    for file_obj in getattr(group, "files", []) or []:
+        marker_sources.extend((str(getattr(file_obj, "name", "") or ""), str(getattr(file_obj, "path", "") or "")))
+    if any(_episode_marker_from_path(source) for source in marker_sources):
+        return "tv"
+    return "movie"
+
+
+async def _poster_url_for_group(group: Any, *, api_prefix: str) -> Optional[str]:
     from services.dedup.services.strm_resolver import poster_url_for_path
 
     files = list(getattr(group, "files", []) or [])
@@ -92,20 +113,44 @@ def _poster_url_for_group(group: Any, *, api_prefix: str) -> Optional[str]:
         match = _strm_match_for_path(str(getattr(file_obj, "path", "") or ""))
         if match and match.poster_path:
             return poster_url_for_path(match.poster_path, api_prefix=api_prefix)
-    return None
+    media_id = str(getattr(group, "media_id", "") or "")
+    tmdb_match = re.match(r"tmdb:(\d+)", media_id, flags=re.IGNORECASE)
+    if not tmdb_match:
+        return None
+    media_type = _effective_media_type_for_group(group)
+    if media_type == "adult":
+        media_type = "movie"
+    return await _fetch_tmdb_poster_url(media_type, tmdb_match.group(1))
+
+
+def _episode_marker_from_path(path: str) -> str:
+    """从路径提取 SxxExx 集号标记（大写规整）。剧集整部共用一个 tmdbid，
+    合并键必须带上集号，否则不同集数会被当成同一作品错误合并成假重复组。"""
+    match = re.search(r"[Ss](\d{1,3})[\s._-]*[Ee](\d{1,4})", str(path or ""))
+    if not match:
+        return ""
+    return f"S{int(match.group(1)):02d}E{int(match.group(2)):02d}"
 
 
 def _resolved_media_id_for_file(file_obj: Any) -> str:
     media_id = str(getattr(file_obj, "media_id", "") or "").strip()
-    if media_id:
-        return media_id
     match = _strm_match_for_path(str(getattr(file_obj, "path", "") or ""))
-    if not match:
-        return ""
-    tmdb_match = re.search(r"\[tmdbid=(\d+)\]", match.strm_path)
-    if not tmdb_match:
-        return ""
-    return f"tmdb:{tmdb_match.group(1)}"
+    if media_id:
+        base_id = media_id
+        marker_source = match.strm_path if match else str(getattr(file_obj, "path", "") or "")
+    else:
+        if not match:
+            return ""
+        tmdb_match = re.search(r"\[tmdbid=(\d+)\]", match.strm_path)
+        if not tmdb_match:
+            return ""
+        base_id = f"tmdb:{tmdb_match.group(1)}"
+        marker_source = match.strm_path
+    # 仅在剧集（路径含 SxxExx）时按集号细分；电影无集号，合并键保持不变。
+    episode = _episode_marker_from_path(marker_source)
+    if episode:
+        return f"{base_id}|{episode}"
+    return base_id
 
 
 def _resolved_media_id_for_group(group: Any) -> str:
@@ -164,7 +209,11 @@ def _merge_duplicate_group_bucket(media_id: str, groups: list[Any], group_cls: A
         group_id=f"merged-{media_id.replace(':', '-')}",
         media_title=getattr(first, "media_title", "") or "未知",
         media_id=media_id,
-        media_type="adult" if any(bool(getattr(group, "media_type", "") == "adult") for group in groups) else getattr(first, "media_type", "movie"),
+        media_type=(
+            "adult"
+            if any(_effective_media_type_for_group(group) == "adult" for group in groups)
+            else ("tv" if any(_effective_media_type_for_group(group) == "tv" for group in groups) else "movie")
+        ),
         match_type="media_id",
         file_count=len(files),
         total_size=total_size,
@@ -253,7 +302,7 @@ async def get_duplicate_groups(
     # Filter by media type (movie, series, adult)
     normalized_media_type = _normalize_media_type_filter(media_type)
     if normalized_media_type:
-        filtered_groups = [g for g in filtered_groups if str(g.media_type).strip().lower() == normalized_media_type]
+        filtered_groups = [g for g in filtered_groups if _effective_media_type_for_group(g) == normalized_media_type]
 
     # Filter by match type (exact, media_id, similarity)
     match_type_values = _match_type_filter_values(match_type)
@@ -288,16 +337,17 @@ async def get_duplicate_groups(
     page_groups = filtered_groups[start_idx:end_idx]
 
     api_prefix = _api_prefix_from_request(request)
+    poster_urls = await asyncio.gather(*(_poster_url_for_group(g, api_prefix=api_prefix) for g in page_groups))
 
     # Convert to dict
     groups_data = []
-    for g in page_groups:
+    for g, poster_url in zip(page_groups, poster_urls, strict=True):
         groups_data.append(
             {
                 "group_id": g.group_id,
                 "media_title": g.media_title,
                 "media_id": g.media_id,
-                "media_type": g.media_type,
+                "media_type": _effective_media_type_for_group(g),
                 "match_type": g.match_type,
                 "file_count": g.file_count,
                 "total_size": g.total_size,
@@ -306,7 +356,7 @@ async def get_duplicate_groups(
                 "best_score": g.best_score,
                 "worst_score": g.worst_score,
                 "is_exact_duplicate": g.is_exact_duplicate,
-                "poster_url": _poster_url_for_group(g, api_prefix=api_prefix),
+                "poster_url": poster_url,
             }
         )
 
@@ -409,7 +459,7 @@ async def get_duplicate_group_detail(
             "group_id": group.group_id,
             "media_title": group.media_title,
             "media_id": group.media_id,
-            "media_type": group.media_type,
+            "media_type": _effective_media_type_for_group(group),
             "match_type": group.match_type,
             "file_count": group.file_count,
             "total_size": group.total_size,
@@ -418,7 +468,7 @@ async def get_duplicate_group_detail(
             "best_score": group.best_score,
             "worst_score": group.worst_score,
             "is_exact_duplicate": group.is_exact_duplicate,
-            "poster_url": _poster_url_for_group(group, api_prefix=api_prefix),
+            "poster_url": await _poster_url_for_group(group, api_prefix=api_prefix),
             "files": files_data,
         }
     )
