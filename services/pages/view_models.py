@@ -442,8 +442,10 @@ async def build_dashboard_home_context(
             store=store,
             recent_total=recent_total,
             limit=12,
+            prefer_emby=False,
         )
     )
+
     patches = await asyncio.gather(
         recent_task,
         load_dashboard_watch_context(app=app, cur_settings=cur_settings, recent_context_task=recent_task),

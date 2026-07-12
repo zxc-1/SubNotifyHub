@@ -27,7 +27,55 @@ async def test_load_emby_watching_treats_blank_base_url_as_unconfigured() -> Non
 
 
 @pytest.mark.asyncio
-async def test_watch_context_skips_recent_items_with_non_string_title() -> None:
+async def test_load_emby_watching_uses_token_header_and_skips_users_without_resume_items() -> None:
+    calls: list[tuple[str, dict, dict]] = []
+
+    class _Response:
+        status_code = 200
+
+        def __init__(self, payload):
+            self._payload = payload
+
+        def json(self):
+            return self._payload
+
+    class _Http:
+        async def get(self, url, *, params=None, headers=None, timeout=None):
+            del timeout
+            calls.append((url, params or {}, headers or {}))
+            if url.endswith("/Users"):
+                return _Response([{"Id": "empty"}, {"Id": "admin"}])
+            if "/Users/empty/" in url:
+                return _Response({"Items": []})
+            if "/Users/admin/" in url:
+                return _Response(
+                    {
+                        "Items": [
+                            {
+                                "SeriesName": "白色巨塔",
+                                "ParentIndexNumber": 1,
+                                "IndexNumber": 2,
+                                "RunTimeTicks": 10_000,
+                                "UserData": {"PlaybackPositionTicks": 0},
+                            }
+                        ]
+                    }
+                )
+            raise AssertionError(url)
+
+    app = SimpleNamespace(state=SimpleNamespace(ctx=SimpleNamespace(http_client=_Http())))
+    settings = SimpleNamespace(EMBY_BASE_URL="http://emby:8096", EMBY_API_KEY="secret")
+
+    result = await loader._load_emby_watching(app=app, cur_settings=settings)
+
+    assert [(item.name, item.ep_label) for item in result] == [("白色巨塔", "S01E02")]
+    assert calls
+    assert all(call_headers == {"X-Emby-Token": "secret"} for _, _, call_headers in calls)
+    assert all("api_key" not in call_params for _, call_params, _ in calls)
+
+
+@pytest.mark.asyncio
+async def test_watch_context_never_uses_recent_items_or_placeholder_rows() -> None:
     result = await loader.load_dashboard_watch_context(
         app=SimpleNamespace(state=SimpleNamespace()),
         cur_settings=SimpleNamespace(EMBY_BASE_URL="", EMBY_API_KEY=""),
@@ -35,15 +83,13 @@ async def test_watch_context_skips_recent_items_with_non_string_title() -> None:
             0,
             result={
                 "recent_items": [
-                    SimpleNamespace(display_title=123),
-                    SimpleNamespace(display_title="有效标题", episode_label="S01E06"),
+                    SimpleNamespace(display_title="最近入库不等于正在追剧", episode_label="S01E06"),
                 ]
             },
         ),
     )
 
-    assert result["watching_items"][0].name == "有效标题"
-    assert result["watching_items"][0].ep_label == "S01E06"
+    assert result["watching_items"] == []
 
 
 @pytest.mark.asyncio
@@ -57,8 +103,8 @@ async def test_dashboard_watch_loader_emby_failure_logs_without_traceback(monkey
             return [{"Id": "u1"}]
 
     class _Http:
-        async def get(self, url, *, params=None, timeout=None):
-            del params, timeout
+        async def get(self, url, *, params=None, headers=None, timeout=None):
+            del params, headers, timeout
             if url.endswith("/Users"):
                 return _Response()
             raise RuntimeError("emby disconnected")
@@ -80,6 +126,6 @@ async def test_dashboard_watch_loader_emby_failure_logs_without_traceback(monkey
         recent_context_task=_recent_task(),
     )
 
-    assert result["watching_items"][0].name == "--"
+    assert result["watching_items"] == []
     assert calls
     assert calls[-1][1].get("exc_info") is False
