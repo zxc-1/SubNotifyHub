@@ -110,6 +110,136 @@ class _FakePreheatFailLoginClient(_FakeLoginClient):
         )
 
 
+class _FakeBoundLoginClient(_FakeLoginClient):
+    def post(self, *args: Any, **kwargs: Any) -> _FakeResponse:
+        return _FakeResponse(
+            status_code=200,
+            headers={"content-type": "text/x-component", "set-cookie": "token=session-token; Path=/; HttpOnly"},
+            text='1:{"redirectUrl":"/","bindSecret":"bind-secret-value"}',
+            cookies={"token": "session-token"},
+        )
+
+
+class _FakeWrappedBoundLoginClient(_FakeLoginClient):
+    def post(self, *args: Any, **kwargs: Any) -> _FakeResponse:
+        return _FakeResponse(
+            status_code=200,
+            headers={"content-type": "text/x-component", "set-cookie": "token=session-token; Path=/; HttpOnly"},
+            text='1:"{\\"result\\":[{\\"redirectUrl\\":\\"/\\",\\"bindSecret\\":\\"wrapped-bind-secret\\"}]}"',
+            cookies={"token": "session-token"},
+        )
+
+
+class _FakeMalformedBoundLoginClient(_FakeLoginClient):
+    def post(self, *args: Any, **kwargs: Any) -> _FakeResponse:
+        return _FakeResponse(
+            status_code=200,
+            headers={"content-type": "text/x-component", "set-cookie": "token=session-token; Path=/; HttpOnly"},
+            text='1:{"result":{"bindSecret":"unparsed-bind-secret"}',
+            cookies={"token": "session-token"},
+        )
+
+
+def test_do_login_once_preserves_bind_secret_outside_cookies_and_logs(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tg_bot.features.hdhive import auth
+
+    monkeypatch.setattr(auth, "get_settings", lambda: SimpleNamespace(HDHIVE_TOKEN_COOKIE_NAME="token"))
+    monkeypatch.setattr(auth.httpx, "Client", _FakeBoundLoginClient)
+
+    token, cookies, bind_token, diag = auth._do_login_once_with_bind_token(
+        username="user@example.com",
+        password="secret123",
+        action_id="60fa90cd12ef820cb5702d72ba8d0e906c94cc15b9",
+        action_id_source="test",
+        router_tree_kind="auth_safe",
+        ua_kind="desktop",
+        redirect_path="/",
+        timeout_sec=8.0,
+    )
+
+    assert token == "session-token"
+    assert cookies == {"token": "session-token"}
+    assert bind_token == "bind-secret-value"
+    assert "bind-secret-value" not in diag.response_preview
+    assert "[REDACTED]" in diag.response_preview
+
+
+def test_do_login_once_extracts_bind_secret_from_wrapped_flight_value(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tg_bot.features.hdhive import auth
+
+    monkeypatch.setattr(auth, "get_settings", lambda: SimpleNamespace(HDHIVE_TOKEN_COOKIE_NAME="token"))
+    monkeypatch.setattr(auth.httpx, "Client", _FakeWrappedBoundLoginClient)
+
+    token, cookies, bind_token, diag = auth._do_login_once_with_bind_token(
+        username="user@example.com",
+        password="secret123",
+        action_id="60fa90cd12ef820cb5702d72ba8d0e906c94cc15b9",
+        action_id_source="test",
+        router_tree_kind="auth_safe",
+        ua_kind="desktop",
+        redirect_path="/",
+        timeout_sec=8.0,
+    )
+
+    assert token == "session-token"
+    assert cookies == {"token": "session-token"}
+    assert bind_token == "wrapped-bind-secret"
+    assert "wrapped-bind-secret" not in diag.response_preview
+    assert "[REDACTED]" in diag.response_preview
+
+
+def test_do_login_once_redacts_unparsed_bind_secret_from_diagnostics(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tg_bot.features.hdhive import auth
+
+    monkeypatch.setattr(auth, "get_settings", lambda: SimpleNamespace(HDHIVE_TOKEN_COOKIE_NAME="token"))
+    monkeypatch.setattr(auth.httpx, "Client", _FakeMalformedBoundLoginClient)
+
+    token, cookies, bind_token, diag = auth._do_login_once_with_bind_token(
+        username="user@example.com",
+        password="secret123",
+        action_id="60fa90cd12ef820cb5702d72ba8d0e906c94cc15b9",
+        action_id_source="test",
+        router_tree_kind="auth_safe",
+        ua_kind="desktop",
+        redirect_path="/",
+        timeout_sec=8.0,
+    )
+
+    assert token == "session-token"
+    assert cookies == {"token": "session-token"}
+    assert bind_token == ""
+    assert "unparsed-bind-secret" not in diag.response_preview
+    assert "[REDACTED]" in diag.response_preview
+
+
+def test_do_login_with_bind_token_preserves_successful_attempt_metadata(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tg_bot.features.hdhive import auth
+
+    monkeypatch.setattr(
+        auth,
+        "get_settings",
+        lambda: SimpleNamespace(
+            HDHIVE_TOKEN_COOKIE_NAME="token",
+            HDHIVE_LOGIN_TIMEOUT_SEC=8.0,
+            HDHIVE_LOGIN_ACTION_ID_OVERRIDE="test-action",
+        ),
+    )
+    monkeypatch.setattr(auth, "get_last_good_login_fingerprint", lambda: None)
+    monkeypatch.setattr(auth, "get_login_action_id", lambda *, force_refresh: "test-action")
+    monkeypatch.setattr(auth, "set_last_good_login_fingerprint", lambda _fingerprint: None)
+    monkeypatch.setattr(auth.httpx, "Client", _FakeBoundLoginClient)
+
+    token, cookies, bind_token = auth._do_login_with_bind_token(
+        "user@example.com",
+        "secret123",
+        redirect_path="/",
+    )
+
+    assert token == "session-token"
+    assert cookies == {"token": "session-token"}
+    assert bind_token == "bind-secret-value"
+
+
 def test_do_login_once_logs_preheat_failure_without_traceback(monkeypatch: pytest.MonkeyPatch) -> None:
     from tg_bot.features.hdhive import auth
 

@@ -22,6 +22,9 @@ RE_ACTION_STRONG: list[re.Pattern[str]] = [
     re.compile(rf"createServerActionReference\(\"({HEX_ACTION_ID})\""),
     re.compile(rf"server-reference\"\s*:\s*\"({HEX_ACTION_ID})\""),
 ]
+RE_ACTION_NAMED = re.compile(
+    rf'(?:createServerReference|createServerActionReference)\)?\(\s*"({HEX_ACTION_ID})"[^)]{{0,320}}?,\s*"([A-Za-z_][A-Za-z0-9_]*)"\s*\)'
+)
 RE_ACTION_WEAK = re.compile(rf"\"({HEX_ACTION_ID})\"")
 
 
@@ -123,6 +126,19 @@ def extract_strong_action_ids(js: str) -> set[str]:
         except Exception:
             continue
     return hits
+
+
+def extract_named_action_ids(js: str) -> dict[str, set[str]]:
+    out: dict[str, set[str]] = {}
+    if not js:
+        return out
+    try:
+        matches = RE_ACTION_NAMED.findall(js)
+    except (TypeError, ValueError):
+        return out
+    for action_id, action_name in matches:
+        out.setdefault(action_id, set()).add(action_name)
+    return out
 
 
 def fallback_hex_candidates(js: str, *, limit: int) -> set[str]:
