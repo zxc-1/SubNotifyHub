@@ -5,7 +5,7 @@
 import { computed } from 'vue'
 import PosterImage from './PosterImage.vue'
 import type { Poster } from '../api'
-import { canDeliver, deliverLabel, displayTitle, formatTime, primaryNumber } from '../utils'
+import { canDeliver, deliverLabel, displayTitle, primaryNumber } from '../utils'
 import { sourceLabel } from '../sourceMap'
 
 interface Props {
@@ -63,6 +63,9 @@ function onKey(e: KeyboardEvent): void {
     >
       {{ STATUS_LABEL[String(poster.status)] }}
     </span>
+    <span v-if="poster.emby" class="poster-emby-badge" title="已入库 Emby" aria-label="已入库 Emby">
+      Emby
+    </span>
     <button
       class="poster-quick"
       type="button"
@@ -88,9 +91,7 @@ function onKey(e: KeyboardEvent): void {
       <div v-if="titleText" class="poster-title">{{ titleText }}</div>
       <div class="poster-chips">
         <span v-if="numberText" class="chip chip-number">{{ numberText }}</span>
-        <span v-if="poster.emby" class="chip chip-emby">Emby</span>
         <span class="chip chip-source">{{ sourceText }}</span>
-        <span class="chip-time">{{ formatTime(poster.ts) }}</span>
       </div>
     </div>
   </div>
@@ -183,7 +184,7 @@ function onKey(e: KeyboardEvent): void {
   margin-bottom: 8px;
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
 }
-/* 番号/来源/Emby 统一胶囊 chip，时间贴右 */
+/* 番号/来源统一胶囊 chip */
 .poster-chips {
   display: flex;
   flex-wrap: wrap;
@@ -207,16 +208,6 @@ function onKey(e: KeyboardEvent): void {
   font-family: 'SF Mono', ui-monospace, monospace;
   letter-spacing: 0.02em;
   color: #fff;
-}
-.poster-chips .chip-emby {
-  background: rgba(34, 197, 94, 0.22);
-  color: #86efac;
-}
-.poster-chips .chip-time {
-  margin-left: auto;
-  font-size: var(--fs-xs);
-  color: rgba(255, 255, 255, 0.6);
-  white-space: nowrap;
 }
 /* 状态徽章：统一胶囊风格（颜色编码状态） */
 .poster-badge {
@@ -265,6 +256,34 @@ function onKey(e: KeyboardEvent): void {
 }
 .poster-badge.failed:hover {
   transform: translateY(-1px);
+}
+/* 右上角 Emby 入库角标：从底部 chip 行移出，避免挤爆信息行导致卡片高低不齐、时间被裁 */
+.poster-emby-badge {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  border-radius: var(--radius-pill);
+  background: rgba(34, 197, 94, 0.85);
+  color: #fff;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  cursor: default;
+}
+.poster-emby-badge::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.9;
 }
 /* 右下角常驻 quick-deliver 圆形按钮 */
 .poster-quick {

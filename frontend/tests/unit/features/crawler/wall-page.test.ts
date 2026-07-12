@@ -47,6 +47,7 @@ const mockApi = {
   posters: {
     list: vi.fn(),
     refresh: vi.fn(),
+    sections: vi.fn(),
     detail: vi.fn(),
     deliver: vi.fn(),
     refreshExternalMeta: vi.fn(),
@@ -104,6 +105,7 @@ describe('WallPage poster detail integration', () => {
     vi.clearAllMocks()
     mockApi.posters.list.mockResolvedValue([])
     mockApi.posters.refresh.mockResolvedValue([])
+    mockApi.posters.sections.mockResolvedValue([])
     mockApi.posters.refreshExternalMeta.mockResolvedValue({
       externalMeta: { status: 'fresh', provider: 'javdb' },
     })
@@ -293,18 +295,21 @@ describe('WallPage 导入数据入口', () => {
     expect(result).not.toBe(false)
   })
 
-  it('SHT 筛选命中 source=sehuatang 的海报', async () => {
-    const posters = [
-      { id: 1, title: 'A', cover: '', source: 'sehuatang', ts: Date.now() },
-      { id: 2, title: 'B', cover: '', source: 'x1080x', ts: Date.now() },
-    ]
-    mockApi.posters.list.mockResolvedValue(posters)
+  it('板块筛选项来自全库端点（非仅当前页派生）', async () => {
+    // 端点返回全库板块，即使当前页海报里没有这些板块也应完整列出。
+    mockApi.posters.list.mockResolvedValue([
+      { id: 1, title: 'A', cover: '', source: 'sehuatang', section: '亚洲', ts: Date.now() },
+    ])
+    mockApi.posters.sections.mockResolvedValue(['亚洲', '欧美', '动漫原创'])
     const wrapper = mountWall()
     await flushPromises()
 
-    // 选择 SHT 来源筛选项（value 为 canonical sehuatang）
-    const shtOption = wrapper.findAll('[data-popover] .popover-item').find((b) => b.text() === 'SHT')
-    expect(shtOption).toBeTruthy()
-    expect(shtOption!.attributes('data-value')).toBe('sehuatang')
+    // 板块 chip 的 popover 应包含「全部」+ 端点返回的全部板块（中文排序）
+    const sectionChip = wrapper.find('[data-filter="section"]')
+    expect(sectionChip.exists()).toBe(true)
+    const values = sectionChip
+      .findAll('[data-popover] .popover-item')
+      .map((b) => b.attributes('data-value'))
+    expect(values).toEqual(['', '动漫原创', '欧美', '亚洲'])
   })
 })

@@ -73,6 +73,7 @@ def test_crawler_migrations_repair_partial_trace_table_and_record_registry(tmp_p
             "20260509_01_crawler_plans_keywords",
             "20260509_02_detail_fetch_attempts",
             "20260706_01_external_metadata_cache",
+            "20260712_01_section_alias_seed",
         ]
 
         await pool.close()
@@ -297,6 +298,42 @@ def test_run_crawler_migrations_creates_external_metadata_cache_for_existing_db(
 
         applied = {row["id"] for row in await pool.fetchall("SELECT id FROM crawler.schema_migrations")}
         assert "20260706_01_external_metadata_cache" in applied
+
+        await pool.close()
+
+    asyncio.run(scenario())
+
+
+def test_run_crawler_migrations_seeds_section_aliases(tmp_path: Path) -> None:
+    from crawler.db.section_aliases import SECTION_ALIAS_SEED
+
+    async def scenario() -> None:
+        pool = await create_sqlite_pool(str(tmp_path / "alias-seed.db"))
+        await run_ddl(pool, Path("crawler/db/ddl_sqlite.sql"))
+
+        await run_crawler_migrations(pool)
+
+        rows = await pool.fetchall("SELECT source, alias_name, canonical_name FROM public.crawler_section_alias ORDER BY source, alias_name")
+        seeded = {(r["source"], r["alias_name"], r["canonical_name"]) for r in rows}
+        assert seeded == set(SECTION_ALIAS_SEED)
+
+        applied = {row["id"] for row in await pool.fetchall("SELECT id FROM crawler.schema_migrations")}
+        assert "20260712_01_section_alias_seed" in applied
+
+        # 幂等 + 不覆盖用户手工修改：改一条，重跑 migration 不应被种子覆盖。
+        await pool.execute(
+            "UPDATE public.crawler_section_alias SET canonical_name=$1 WHERE source=$2 AND alias_name=$3",
+            "手工规范名",
+            "t66y",
+            "欧美原创",
+        )
+        await run_crawler_migrations(pool)
+        row = await pool.fetchone_optional(
+            "SELECT canonical_name FROM public.crawler_section_alias WHERE source=$1 AND alias_name=$2",
+            "t66y",
+            "欧美原创",
+        )
+        assert row["canonical_name"] == "手工规范名"
 
         await pool.close()
 
