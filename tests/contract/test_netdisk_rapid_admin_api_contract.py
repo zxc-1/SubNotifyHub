@@ -6,18 +6,24 @@ from types import SimpleNamespace
 
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
+from starlette.middleware.sessions import SessionMiddleware
 from starlette.routing import Match
 
 from admin.routes_base import get_admin_user
 from admin.routes_netdisk_rapid import router
 from services.admin_config.field_registry import FIELD_REGISTRY
+from services.netdisk_rapid.errors import NetdiskRapidError
 from services.netdisk_rapid.models import RapidBatchView, RapidSubmitReceipt, RapidTaskView
+from services.netdisk_rapid.openlist_capabilities import OpenListCapabilities, OpenListProviderCapability
 from settings.all import Settings
 
 
 class FakeFacade:
     def __init__(self) -> None:
         self.submitted = []
+        self.capability_refresh_values: list[bool] = []
+        self.capability_error: NetdiskRapidError | None = None
+        self.capabilities = OpenListCapabilities("discovered", (), datetime(2026, 7, 12, tzinfo=UTC))
         self.tasks = [
             _task("task-1", status="success"),
             _task("task-2", status="failed"),
@@ -85,6 +91,12 @@ class FakeFacade:
 
     async def cancel_batch(self, batch_id: str):
         return self.batch
+
+    async def get_openlist_capabilities(self, *, refresh: bool = False):
+        self.capability_refresh_values.append(refresh)
+        if self.capability_error is not None:
+            raise self.capability_error
+        return self.capabilities
 
 
 def _task(task_id: str, *, status: str) -> RapidTaskView:
@@ -180,6 +192,94 @@ def test_router_is_included_by_admin_routes_and_requires_auth() -> None:
 
 def test_tasks_stream_static_route_precedes_dynamic_task_detail_route() -> None:
     assert _first_full_match_name("/api/netdisk-rapid/tasks/stream") == "stream_tasks"
+
+
+def test_capabilities_route_is_admin_only_refreshable_and_redacted() -> None:
+    facade = FakeFacade()
+    facade.capabilities = OpenListCapabilities(
+        mode="discovered",
+        providers=(
+            OpenListProviderCapability("quark_share", True, True, None),
+            OpenListProviderCapability("uc_share", False, True, "token=secret https://upstream.invalid"),
+        ),
+        checked_at=datetime(2026, 7, 12, tzinfo=UTC),
+    )
+
+    with _client(enabled=True, facade=facade) as client:
+        response = client.get("/api/netdisk-rapid/capabilities?refresh=true")
+
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert facade.capability_refresh_values == [True]
+    assert data["mode"] == "discovered"
+    assert data["providers"][0]["status"] == "ready"
+    assert data["providers"][1]["status"] == "not_configured"
+    assert "secret" not in str(data)
+    assert "upstream.invalid" not in str(data)
+    assert set(data) == {"mode", "checked_at", "providers"}
+    assert all(set(item) == {"provider", "label", "status", "message"} for item in data["providers"])
+
+
+def test_capabilities_route_legacy_lists_all_dynamic_providers() -> None:
+    facade = FakeFacade()
+    facade.capabilities = OpenListCapabilities("legacy_create_probe", (), datetime(2026, 7, 12, tzinfo=UTC))
+
+    with _client(enabled=True, facade=facade) as client:
+        response = client.get("/api/netdisk-rapid/capabilities")
+
+    assert response.status_code == 200
+    providers = response.json()["data"]["providers"]
+    assert [item["provider"] for item in providers] == [
+        "quark_share",
+        "uc_share",
+        "baidu_share",
+        "123_share",
+        "189_share",
+        "thunder_share",
+        "pikpak_share",
+    ]
+    assert {item["status"] for item in providers} == {"legacy"}
+
+
+def test_capabilities_route_maps_non_temporary_provider_to_unsupported() -> None:
+    facade = FakeFacade()
+    facade.capabilities = OpenListCapabilities(
+        "discovered",
+        (OpenListProviderCapability("quark_share", True, False),),
+        datetime(2026, 7, 12, tzinfo=UTC),
+    )
+
+    with _client(enabled=True, facade=facade) as client:
+        response = client.get("/api/netdisk-rapid/capabilities")
+
+    assert response.status_code == 200
+    assert response.json()["data"]["providers"][0]["status"] == "unsupported"
+
+
+def test_capabilities_route_preserves_gateway_error_code() -> None:
+    facade = FakeFacade()
+    facade.capability_error = NetdiskRapidError("OPENLIST_AUTH_FAILED", "token=secret https://upstream.invalid")
+
+    with _client(enabled=True, facade=facade) as client:
+        response = client.get("/api/netdisk-rapid/capabilities")
+
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "OPENLIST_AUTH_FAILED"
+    assert "secret" not in str(response.json())
+    assert "upstream.invalid" not in str(response.json())
+
+
+def test_capabilities_route_requires_admin_auth() -> None:
+    app = FastAPI()
+    app.add_middleware(SessionMiddleware, secret_key="test-secret")
+    app.include_router(router)
+    app.state.settings = SimpleNamespace(NETDISK_RAPID_ENABLED=True)
+    app.state.netdisk_rapid = SimpleNamespace(facade=FakeFacade())
+
+    with TestClient(app) as client:
+        response = client.get("/api/netdisk-rapid/capabilities")
+
+    assert response.status_code in {401, 403}
 
 
 def test_disabled_submit_returns_stable_error_but_history_query_works() -> None:

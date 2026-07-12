@@ -9,9 +9,15 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.responses import StreamingResponse
 
 from api.responses import error_response, success_response
-from services.netdisk_rapid.api_schemas import RapidTaskCreateRequest
+from services.netdisk_rapid.api_schemas import (
+    RapidOpenListCapabilitiesView,
+    RapidOpenListProviderCapabilityView,
+    RapidTaskCreateRequest,
+)
 from services.netdisk_rapid.errors import NetdiskRapidError
 from services.netdisk_rapid.models import TaskStatus
+from services.netdisk_rapid.openlist_capabilities import OpenListCapabilities
+from services.netdisk_rapid.provider_registry import dynamic_openlist_provider_specs
 from services.netdisk_rapid.sanitization import redact_sensitive_text
 from settings.runtime import get_settings
 
@@ -52,6 +58,47 @@ def _redact(value: Any) -> Any:
 
 def _error(exc: NetdiskRapidError, *, status_code: int = 400):
     return error_response(exc.code, redact_sensitive_text(exc.message), status_code=status_code)
+
+
+def _capability_view(capabilities: OpenListCapabilities) -> RapidOpenListCapabilitiesView:
+    discovered = {item.provider: item for item in capabilities.providers}
+    providers: list[RapidOpenListProviderCapabilityView] = []
+    for spec in dynamic_openlist_provider_specs():
+        item = discovered.get(spec.name)
+        if capabilities.mode == "legacy_create_probe":
+            status = "legacy"
+            message = None
+        elif item is None or not item.configured:
+            status = "not_configured"
+            message = redact_sensitive_text(item.message) if item is not None and item.message else None
+        elif not item.temporary_storage:
+            status = "unsupported"
+            message = redact_sensitive_text(item.message) if item.message else None
+        else:
+            status = "ready"
+            message = redact_sensitive_text(item.message) if item.message else None
+        providers.append(
+            RapidOpenListProviderCapabilityView(
+                provider=spec.name,
+                label=spec.display_name,
+                status=status,
+                message=message,
+            )
+        )
+    return RapidOpenListCapabilitiesView(
+        mode=capabilities.mode,
+        checked_at=capabilities.checked_at,
+        providers=providers,
+    )
+
+
+@router.get("/capabilities")
+async def get_openlist_capabilities(request: Request, refresh: bool = False):
+    try:
+        capabilities = await _facade(request).get_openlist_capabilities(refresh=refresh)
+        return success_response(_data(_capability_view(capabilities)))
+    except NetdiskRapidError as exc:
+        return _error(exc)
 
 
 @router.post("/tasks")

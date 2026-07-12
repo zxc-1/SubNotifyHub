@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -9,6 +10,20 @@ from services.netdisk_rapid.options import RapidBatchOptions, RapidOptions
 
 SourceType = Literal["share_url", "openlist_path", "openlist_share", "openlist_directory"]
 TargetType = Literal["115_normal", "115_open"]
+CapabilityStatus = Literal["ready", "not_configured", "unsupported", "legacy"]
+
+
+class RapidOpenListProviderCapabilityView(BaseModel):
+    provider: str
+    label: str
+    status: CapabilityStatus
+    message: str | None = None
+
+
+class RapidOpenListCapabilitiesView(BaseModel):
+    mode: Literal["discovered", "legacy_create_probe"]
+    checked_at: datetime
+    providers: list[RapidOpenListProviderCapabilityView]
 
 
 class RapidTargetInput(BaseModel):

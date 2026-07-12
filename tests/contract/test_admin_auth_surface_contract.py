@@ -64,3 +64,10 @@ def test_admin_auth_surface_includes_admin_mounted_dedup_api_modules() -> None:
 
     assert "admin/routes_dedup_api.py" in scanned
     assert "services/dedup/api/clean.py" in scanned
+
+
+def test_netdisk_rapid_capabilities_route_inherits_router_admin_dependency() -> None:
+    source = Path("admin/routes_netdisk_rapid.py").read_text(encoding="utf-8")
+
+    assert '@router.get("/capabilities")' in source
+    assert _has_router_level_admin_dependency(source)
