@@ -417,8 +417,9 @@ test.describe('admin_crawler 数据导入向导', () => {
     })
 
     // jobs/** 同时服务 preview job（pjob_*）与 apply job（job_*）：靠 URL 里的 job_id 分派。
-    // preview job 首次轮询即 succeeded 带 preview；apply job 首轮 running、次轮 succeeded 带 result。
-    let applyPoll = 0
+    // preview job 首次轮询即 succeeded 带 preview；apply job 在测试确认页面已展示
+    // running/reading 之前保持 running，避免 1.5s 轮询间隔让短暂进度态在断言前消失。
+    let allowApplySuccess = false
     await page.route('**/crawler/api/import/jobs/**', async (route) => {
       const url = route.request().url()
       if (url.includes('pjob_e2e_1')) {
@@ -428,7 +429,6 @@ test.describe('admin_crawler 数据导入向导', () => {
           body: JSON.stringify({ success: true, data: previewJobSucceeded() }),
         })
       }
-      applyPoll += 1
       const running = {
         job_id: 'job_e2e_1', import_id: 'imp_e2e_1', status: 'running', kind: 'apply', phase: 'reading',
         progress_rows: 5, total_rows: 10, started_at: '2026-07-06T15:30:02Z', finished_at: null, result: null, preview: null, error: null,
@@ -442,7 +442,7 @@ test.describe('admin_crawler 数据导入向导', () => {
       return route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify({ success: true, data: applyPoll >= 2 ? succeeded : running }),
+        body: JSON.stringify({ success: true, data: allowApplySuccess ? succeeded : running }),
       })
     })
 
@@ -467,6 +467,7 @@ test.describe('admin_crawler 数据导入向导', () => {
     expect(applyBody).toMatchObject({ import_id: 'imp_e2e_1', confirm: true })
     // 轮询进度展示
     await expect(page.locator('#crawlerImportModal')).toContainText('正在读取')
+    allowApplySuccess = true
 
     // 轮询到 succeeded → done
     await expect(page.locator('[data-test="import-state"]')).toHaveText('done', { timeout: 5_000 })
