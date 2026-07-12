@@ -8,33 +8,34 @@ test.describe('admin_crawler 业务流程', () => {
     // 提供包含多条海报的 mock，便于断言筛选行为
     // crawler 用 absolute PREFIX '/admin/crawler/api'，被 ApiClient base '/admin/api' 拼成
     // /admin/api/admin/crawler/api/posters —— 用模糊匹配兼容
-    await page.route('**/crawler/api/posters', async (route) => {
+    await page.route(/\/crawler\/api\/posters(\?|$)/, async (route) => {
       if (route.request().method() === 'GET') {
+        const items = [
+          {
+            id: 'p1',
+            title: 'Movie Alpha',
+            cover: '',
+            source: 'sht',
+            status: 'pending',
+            ts: Date.now(),
+            tags: [],
+          },
+          {
+            id: 'p2',
+            title: 'Movie Beta',
+            cover: '',
+            source: 't66y',
+            status: 'pending',
+            ts: Date.now(),
+            tags: [],
+          },
+        ]
         return route.fulfill({
           status: 200,
           contentType: 'application/json',
           body: JSON.stringify({
             success: true,
-            data: [
-              {
-                id: 'p1',
-                title: 'Movie Alpha',
-                cover: '',
-                source: 'sht',
-                status: 'pending',
-                ts: Date.now(),
-                tags: [],
-              },
-              {
-                id: 'p2',
-                title: 'Movie Beta',
-                cover: '',
-                source: 't66y',
-                status: 'pending',
-                ts: Date.now(),
-                tags: [],
-              },
-            ],
+            data: { items, total: items.length, offset: 0, limit: 25 },
           }),
         })
       }
@@ -60,42 +61,22 @@ test.describe('admin_crawler 业务流程', () => {
   test('搜索筛选：输入关键字命中数变化', async ({ page }) => {
     await authAndMock(page)
 
-    await page.route('**/crawler/api/posters', async (route) => {
+    await page.route(/\/crawler\/api\/posters(\?|$)/, async (route) => {
       if (route.request().method() !== 'GET') return route.fallback()
+      const all = [
+        { id: 'p1', title: 'Alpha Movie', cover: '', source: 'sht', status: 'pending', ts: Date.now(), tags: [] },
+        { id: 'p2', title: 'Beta Movie', cover: '', source: 'sht', status: 'pending', ts: Date.now(), tags: [] },
+        { id: 'p3', title: 'Alpha Show', cover: '', source: 'sht', status: 'pending', ts: Date.now(), tags: [] },
+      ]
+      // 搜索已服务端化：按 URL 的 q 参数过滤，模拟后端命中。
+      const q = new URL(route.request().url()).searchParams.get('q')?.trim().toLowerCase() ?? ''
+      const items = q ? all.filter((p) => p.title.toLowerCase().includes(q)) : all
       return route.fulfill({
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify({
           success: true,
-          data: [
-            {
-              id: 'p1',
-              title: 'Alpha Movie',
-              cover: '',
-              source: 'sht',
-              status: 'pending',
-              ts: Date.now(),
-              tags: [],
-            },
-            {
-              id: 'p2',
-              title: 'Beta Movie',
-              cover: '',
-              source: 'sht',
-              status: 'pending',
-              ts: Date.now(),
-              tags: [],
-            },
-            {
-              id: 'p3',
-              title: 'Alpha Show',
-              cover: '',
-              source: 'sht',
-              status: 'pending',
-              ts: Date.now(),
-              tags: [],
-            },
-          ],
+          data: { items, total: items.length, offset: 0, limit: 25 },
         }),
       })
     })
@@ -117,28 +98,33 @@ test.describe('admin_crawler 业务流程', () => {
     await authAndMock(page)
 
     // 列表 mock：一条带 number/emby 的海报
-    await page.route('**/crawler/api/posters', async (route) => {
+    await page.route(/\/crawler\/api\/posters(\?|$)/, async (route) => {
       if (route.request().method() !== 'GET') return route.fallback()
       return route.fulfill({
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify({
           success: true,
-          data: [
-            {
-              id: 'p1',
-              tid: '1031190',
-              title: 'SSIS-001 中文字幕 1080p',
-              cover: '',
-              source: 'sht',
-              section: '高清中文字幕',
-              status: 'new',
-              ts: Date.now(),
-              tags: [],
-              number: 'SSIS-001',
-              emby: false,
-            },
-          ],
+          data: {
+            items: [
+              {
+                id: 'p1',
+                tid: '1031190',
+                title: 'SSIS-001 中文字幕 1080p',
+                cover: '',
+                source: 'sht',
+                section: '高清中文字幕',
+                status: 'new',
+                ts: Date.now(),
+                tags: [],
+                number: 'SSIS-001',
+                emby: false,
+              },
+            ],
+            total: 1,
+            offset: 0,
+            limit: 25,
+          },
         }),
       })
     })
@@ -215,28 +201,33 @@ test.describe('admin_crawler 业务流程', () => {
   test('详情打开后自动补全第三方字段，无需点击补全按钮', async ({ page }) => {
     await authAndMock(page)
 
-    await page.route('**/crawler/api/posters', async (route) => {
+    await page.route(/\/crawler\/api\/posters(\?|$)/, async (route) => {
       if (route.request().method() !== 'GET') return route.fallback()
       return route.fulfill({
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify({
           success: true,
-          data: [
-            {
-              id: 'p-auto',
-              tid: '1031190',
-              title: 'SSIS-001 中文字幕 1080p',
-              cover: '',
-              source: 'sht',
-              section: '高清中文字幕',
-              status: 'new',
-              ts: Date.now(),
-              tags: [],
-              number: 'SSIS-001',
-              emby: false,
-            },
-          ],
+          data: {
+            items: [
+              {
+                id: 'p-auto',
+                tid: '1031190',
+                title: 'SSIS-001 中文字幕 1080p',
+                cover: '',
+                source: 'sht',
+                section: '高清中文字幕',
+                status: 'new',
+                ts: Date.now(),
+                tags: [],
+                number: 'SSIS-001',
+                emby: false,
+              },
+            ],
+            total: 1,
+            offset: 0,
+            limit: 25,
+          },
         }),
       })
     })
