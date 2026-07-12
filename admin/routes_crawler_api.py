@@ -589,31 +589,44 @@ def _payload_to_plan(body: dict[str, Any], *, include_keywords: bool = True) -> 
 # ---------------------------------------------------------------------------
 
 
+def _normalize_poster_status(status: str) -> str:
+    """UI 状态 → 后端状态：new→undelivered，其余按原词透传（未知则空）。"""
+
+    return {"delivered": "delivered", "queued": "queued", "failed": "failed", "new": "undelivered"}.get((status or "").strip().lower(), "")
+
+
+async def _posters_page_response(request: Request, resp: dict[str, Any] | None, *, offset: int, limit: int) -> dict[str, Any]:
+    """UC ``items`` 响应 → 海报墙分页 envelope ``{items, total, offset, limit}``。"""
+
+    if not isinstance(resp, dict) or resp.get("ok") is False:
+        _ok, _data, error = _unwrap_uc(resp)
+        return {"success": False, "data": None, "error": error}
+    data = resp.get("data")
+    meta = resp.get("meta") if isinstance(resp.get("meta"), dict) else {}
+    rows = (data or {}).get("rows") if isinstance(data, dict) else (data if isinstance(data, list) else [])
+    posters = [await _poster_with_detail_backfill(request, dict(row or {})) for row in (rows or [])]
+    return ok_envelope({"items": posters, "total": int(meta.get("total") or 0), "offset": int(offset or 0), "limit": int(limit or 25)})
+
+
 @router.get("/posters")
 async def list_posters(
     request: Request,
-    limit: int = 200,
+    limit: int = 25,
     offset: int = 0,
     q: str = "",
     source: str = "",
     section: str = "",
     status: str = "",
+    emby: str = "",
     range: str = "all",
     sort: str = "newest",
     _user: str = Depends(get_admin_user),
 ) -> dict[str, Any]:
-    """海报列表：UI ``Posters.list()`` 不传分页参数，BFF 默认拉一大页。"""
+    """海报列表：服务端分页。data 形状 ``{items, total, offset, limit}``。
 
-    status_be = ""
-    s = (status or "").strip().lower()
-    if s == "delivered":
-        status_be = "delivered"
-    elif s == "queued":
-        status_be = "queued"
-    elif s == "failed":
-        status_be = "failed"
-    elif s == "new":
-        status_be = "undelivered"
+    total 为“当前筛选条件下的全库命中数”，供前端计算总页数并翻页。所有筛选
+    （q/section/status/emby/range）均走服务端，翻页只请求对应 offset 的一页。
+    """
 
     resp = await _uc(request).items(
         limit=limit,
@@ -621,18 +634,12 @@ async def list_posters(
         q=q,
         source=source,
         section=section,
-        status=status_be,
+        status=_normalize_poster_status(status),
+        emby=emby,
         range=range,
         sort=sort,
     )
-    ok, data, error = _unwrap_uc(resp)
-    if not ok:
-        return {"success": False, "data": None, "error": error}
-    rows = (data or {}).get("rows") if isinstance(data, dict) else (data if isinstance(data, list) else [])
-    posters: list[dict[str, Any]] = []
-    for row in rows or []:
-        posters.append(await _poster_with_detail_backfill(request, dict(row or {})))
-    return ok_envelope(posters)
+    return await _posters_page_response(request, resp, offset=offset, limit=limit)
 
 
 @router.get("/posters/sections")
@@ -658,20 +665,31 @@ async def list_poster_sections(
 @router.post("/posters/refresh")
 async def refresh_posters(
     request: Request,
+    limit: int = 25,
+    offset: int = 0,
+    q: str = "",
+    source: str = "",
     section: str = "",
+    status: str = "",
+    emby: str = "",
+    range: str = "all",
+    sort: str = "newest",
     _user: str = Depends(get_admin_user),
 ) -> dict[str, Any]:
-    """与 ``GET /posters`` 同语义，纯重新拉取最新一页（可带 section 服务端过滤）。"""
+    """与 ``GET /posters`` 同语义，纯重新拉取当前筛选的一页（data 形状一致）。"""
 
-    resp = await _uc(request).items(limit=200, section=section)
-    ok, data, error = _unwrap_uc(resp)
-    if not ok:
-        return {"success": False, "data": None, "error": error}
-    rows = (data or {}).get("rows") if isinstance(data, dict) else (data if isinstance(data, list) else [])
-    posters: list[dict[str, Any]] = []
-    for row in rows or []:
-        posters.append(await _poster_with_detail_backfill(request, dict(row or {})))
-    return ok_envelope(posters)
+    resp = await _uc(request).items(
+        limit=limit,
+        offset=offset,
+        q=q,
+        source=source,
+        section=section,
+        status=_normalize_poster_status(status),
+        emby=emby,
+        range=range,
+        sort=sort,
+    )
+    return await _posters_page_response(request, resp, offset=offset, limit=limit)
 
 
 def _resolve_default_deliver_target() -> tuple[str, str] | None:

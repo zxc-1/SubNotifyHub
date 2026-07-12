@@ -118,8 +118,8 @@ describe('useCrawlerStore', () => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
     mockApi.meta.mockResolvedValue({ sources: [{ id: 'sht', label: 'SHT' }] })
-    mockApi.posters.list.mockResolvedValue([])
-    mockApi.posters.refresh.mockResolvedValue([])
+    mockApi.posters.list.mockResolvedValue({ items: [], total: 0, offset: 0, limit: 25 })
+    mockApi.posters.refresh.mockResolvedValue({ items: [], total: 0, offset: 0, limit: 25 })
     mockApi.posters.sections.mockResolvedValue([])
     mockApi.tasks.list.mockResolvedValue([])
     mockApi.dash.get.mockResolvedValue({ sections: [], daily: [] })
@@ -138,9 +138,12 @@ describe('useCrawlerStore', () => {
 
   describe('loadPosters', () => {
     it('正常加载海报列表', async () => {
-      mockApi.posters.list.mockResolvedValue([
-        { id: 1, title: 'Test', cover: '/img.jpg', source: 'sht', ts: 1000 },
-      ])
+      mockApi.posters.list.mockResolvedValue({
+        items: [{ id: 1, title: 'Test', cover: '/img.jpg', source: 'sht', ts: 1000 }],
+        total: 1,
+        offset: 0,
+        limit: 25,
+      })
       const store = useCrawlerStore()
       await store.loadPosters()
       expect(store.wall.posters).toHaveLength(1)
@@ -675,54 +678,58 @@ describe('useCrawlerStore', () => {
     })
   })
 
-  describe('wall local filters (Task 6)', () => {
-    function seedPosters(store: ReturnType<typeof useCrawlerStore>) {
-      store.wall.posters = [
-        {
-          id: '1',
-          tid: '1031190',
-          title: '本地标题',
-          cover: '/1.jpg',
-          source: 'sht',
-          section: '亚洲',
-          ts: 1000,
-          number: 'SSIS-001',
-          emby: true,
-        },
-        {
-          id: '2',
-          tid: '2000',
-          title: '无码标题',
-          cover: '/2.jpg',
-          source: 'sht',
-          section: '欧美',
-          ts: 1000,
-          number: '',
-          emby: false,
-        },
-      ] as any // eslint-disable-line @typescript-eslint/no-explicit-any
-    }
-
-    it('filters current loaded posters by emby state', () => {
+  describe('wall server-side filters + pagination', () => {
+    it('emby 筛选走服务端：回到第 1 页并带 emby 参数重新拉取', async () => {
       const store = useCrawlerStore()
-      seedPosters(store)
+      mockApi.posters.list.mockClear()
+      store.wall.page = 3
       store.setWallFilter('emby', 'in')
-      expect(store.filteredPosters.map((p) => p.id)).toEqual(['1'])
-      store.setWallFilter('emby', 'out')
-      expect(store.filteredPosters.map((p) => p.id)).toEqual(['2'])
-      store.setWallFilter('emby', 'all')
-      expect(store.filteredPosters.map((p) => p.id)).toEqual(['1', '2'])
+      await flushPromises()
+      expect(store.wall.page).toBe(1)
+      expect(mockApi.posters.list).toHaveBeenLastCalledWith(
+        expect.objectContaining({ emby: 'in', offset: 0, limit: 25 }),
+      )
     })
 
-    it('section filter goes server-side: reloads posters with the section param', async () => {
+    it('section 筛选走服务端：带 section 参数重新拉取', async () => {
       const store = useCrawlerStore()
-      seedPosters(store)
       mockApi.posters.list.mockClear()
-      store.setWallFilter('section', '亚洲')
+      store.setWallFilter('section', '亚洲有码')
       await flushPromises()
-      // 板块走服务端过滤（墙只加载最新一页），故切板块须带 section 重新拉取。
-      // 每个 section 有独立 GET 缓存 key，无需清缓存。
-      expect(mockApi.posters.list).toHaveBeenCalledWith('亚洲')
+      expect(mockApi.posters.list).toHaveBeenLastCalledWith(
+        expect.objectContaining({ section: '亚洲有码', offset: 0 }),
+      )
+    })
+
+    it('搜索走服务端：带 q 参数重新拉取', async () => {
+      const store = useCrawlerStore()
+      mockApi.posters.list.mockClear()
+      store.setWallFilter('query', 'ssis-001')
+      await flushPromises()
+      expect(mockApi.posters.list).toHaveBeenLastCalledWith(
+        expect.objectContaining({ q: 'ssis-001', offset: 0 }),
+      )
+    })
+
+    it('翻页走服务端：按 offset 取对应页', async () => {
+      const store = useCrawlerStore()
+      mockApi.posters.list.mockResolvedValue({ items: [], total: 200, offset: 0, limit: 25 })
+      await store.loadPosters()
+      mockApi.posters.list.mockClear()
+      store.setWallPage(3)
+      await flushPromises()
+      // 第 3 页 → offset=(3-1)*25=50
+      expect(mockApi.posters.list).toHaveBeenLastCalledWith(
+        expect.objectContaining({ offset: 50, limit: 25 }),
+      )
+    })
+
+    it('totalPages 由服务端 total 计算', async () => {
+      const store = useCrawlerStore()
+      mockApi.posters.list.mockResolvedValue({ items: [], total: 130, offset: 0, limit: 25 })
+      await store.loadPosters()
+      // ceil(130 / 25) = 6
+      expect(store.totalPages).toBe(6)
     })
 
     it('exposes wallSections from the /posters/sections endpoint, sorted', () => {
@@ -730,17 +737,6 @@ describe('useCrawlerStore', () => {
       // 全库板块来自服务端（非当前页派生，非配置硬编码）；按拼音序 ou<ya<zhong。
       store.wall.sections = ['中文字幕', '亚洲有码', '欧美无码']
       expect(store.wallSections).toEqual(['欧美无码', '亚洲有码', '中文字幕'])
-    })
-
-    it('searches title, number and tid within current loaded posters', () => {
-      const store = useCrawlerStore()
-      seedPosters(store)
-      store.setWallFilter('query', 'ssis-001')
-      expect(store.filteredPosters.map((p) => p.id)).toEqual(['1'])
-      store.setWallFilter('query', '1031190')
-      expect(store.filteredPosters.map((p) => p.id)).toEqual(['1'])
-      store.setWallFilter('query', '无码')
-      expect(store.filteredPosters.map((p) => p.id)).toEqual(['2'])
     })
   })
 
@@ -966,7 +962,7 @@ describe('useCrawlerStore', () => {
       mockApi.imports.apply.mockReset()
       mockApi.imports.jobStatus.mockReset()
       mockApi.posters.clearCache.mockReset()
-      mockApi.posters.list.mockResolvedValue([])
+      mockApi.posters.list.mockResolvedValue({ items: [], total: 0, offset: 0, limit: 25 })
       mockToast.success.mockReset()
       mockToast.error.mockReset()
     })

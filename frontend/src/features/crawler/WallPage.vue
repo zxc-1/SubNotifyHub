@@ -77,13 +77,16 @@ const { model: queryModel, flush: flushQuery } = useDebouncedSync(
   300,
 )
 
-const kpiTotal = computed(() => wall.value.posters.length)
+// 服务端分页后 wall.posters 只含当前页，故总数用服务端返回的全库命中数 wall.total。
+const kpiTotal = computed(() => wall.value.total)
+// 注意：24h 新增 / 已投递为“当前页内”的统计（服务端分页下无法从一页精确得出全局值）。
+// 如需全局精确值，应由后端统计接口提供；此处保持轻量、仅反映当前页。
 const kpiNew24h = computed(() => {
   const now = Date.now()
-  return wall.value.posters.filter((p) => now - p.ts < 86_400_000).length
+  return (wall.value.posters ?? []).filter((p) => now - p.ts < 86_400_000).length
 })
 const kpiDelivered = computed(
-  () => wall.value.posters.filter((p) => p.status === 'delivered').length,
+  () => (wall.value.posters ?? []).filter((p) => p.status === 'delivered').length,
 )
 
 const pageList = computed<Array<number | '…'>>(() => paginate(wall.value.page, totalPages.value))
@@ -370,7 +373,7 @@ onBeforeUnmount(() => {
           </router-link>
         </div>
 
-        <div v-if="filteredPosters.length > 0 && totalPages > 1" class="pager" id="pager">
+        <div v-if="wall.total > 0 && totalPages > 1" class="pager" id="pager">
           <button
             class="pager-btn"
             type="button"
@@ -401,7 +404,7 @@ onBeforeUnmount(() => {
           >
             ›
           </button>
-          <span class="pager-info">共 {{ filteredPosters.length }} 条 · {{ totalPages }} 页</span>
+          <span class="pager-info">共 {{ wall.total }} 条 · {{ totalPages }} 页</span>
         </div>
       </div>
     </main>

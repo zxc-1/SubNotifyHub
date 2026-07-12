@@ -19,6 +19,14 @@ client = client_fixture
 stub_uc = stub_uc_fixture
 
 
+def _ok_posters(body: dict[str, Any]) -> list[dict[str, Any]]:
+    """GET /posters 现返回 {items, total}；取出 items 列表。"""
+    data = _ok_data(body)
+    if isinstance(data, dict):
+        return list(data.get("items") or [])
+    return list(data or [])
+
+
 def test_list_posters_forwards_tid_search_query(client: TestClient, stub_uc: StubUsecase) -> None:
     stub_uc._set("items", {"ok": True, "data": {"rows": []}, "meta": {}, "error": None})
 
@@ -60,7 +68,7 @@ def test_list_posters_prefers_article_cover_url_over_preview_images(client: Test
 
     resp = client.get("/admin/crawler/api/posters")
     assert resp.status_code == 200, resp.text
-    poster = _ok_data(resp.json())[0]
+    poster = _ok_posters(resp.json())[0]
     assert poster["cover"] == "/admin/crawler/api/posters/100124/cover"
 
 
@@ -103,7 +111,7 @@ def test_list_posters_normalizes_x1080x_legacy_title_link_and_desc(client: TestC
 
     resp = client.get("/admin/crawler/api/posters")
     assert resp.status_code == 200, resp.text
-    poster = _ok_data(resp.json())[0]
+    poster = _ok_posters(resp.json())[0]
     assert poster["title"] == "FC2-PPV-1234567 系列真实标题"
     assert poster["link"] == detail_url
     assert poster["desc"] == "FC2 系列真实简介。"
@@ -170,7 +178,7 @@ def test_list_posters_backfills_x1080x_fields_from_detail_when_list_row_is_legac
 
     resp = client.get("/admin/crawler/api/posters")
     assert resp.status_code == 200, resp.text
-    poster = _ok_data(resp.json())[0]
+    poster = _ok_posters(resp.json())[0]
     assert poster["title"] == "ABP-123 真实标题"
     assert poster["link"] == detail_url
     assert poster["desc"] == "列表详情回填摘要。"
@@ -317,7 +325,7 @@ def test_list_posters_query_matches_normalized_number_against_real_sqlite(
         try:
             resp = client.get("/admin/crawler/api/posters?q=ssis001")
             assert resp.status_code == 200, resp.text
-            data = _ok_data(resp.json())
+            data = _ok_posters(resp.json())
             assert [poster["number"] for poster in data] == ["SSIS-001"]
         finally:
             await pool.close()
