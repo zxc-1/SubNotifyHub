@@ -274,7 +274,6 @@ services/pages/dashboard_recent_loader.py::load_dashboard_recent_context
 services/pages/dashboard_service_loader.py::_safe_int
 services/pages/dashboard_service_loader.py::load_dashboard_service_context
 services/pages/dashboard_watch_loader.py::_load_emby_watching
-services/pages/dashboard_watch_loader.py::_recent_title
 services/pages/usecases.py::<module>
 services/pages/usecases.py::_recent_limit
 services/pages/usecases.py::build_admin_page_context

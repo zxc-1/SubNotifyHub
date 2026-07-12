@@ -12,7 +12,8 @@ async def _load_recent_items(*, store: Any) -> list[Any]:
     if store is None:
         return []
     try:
-        items = await store.snapshot()
+        loader = getattr(store, "list_for_ui", None)
+        items = await loader() if callable(loader) else await store.snapshot()
     except Exception:
         return []
     return list(items or [])[:50]
@@ -85,7 +86,7 @@ def _build_push_items(recent_items: list[Any]) -> list[PushLogItemVM]:
             dt = getattr(item, "added_at", None)
             if isinstance(dt, str):
                 dt = parse_iso_datetime_utc(dt)
-            ago = _ago_label(dt) if isinstance(dt, datetime) else "--"
+            ago = _ago_label(dt) if isinstance(dt, datetime) else ""
             push.append(PushLogItemVM(text=f"入库：{title}", ago=ago))
         except Exception:
             logger.warn_once(
@@ -94,8 +95,6 @@ def _build_push_items(recent_items: list[Any]) -> list[PushLogItemVM]:
                 site="dashboard_recent_loader._build_push_items",
                 exc_info=True,
             )
-    while len(push) < 3:
-        push.append(PushLogItemVM(text="--", ago="--"))
     return push[:3]
 
 
@@ -106,10 +105,14 @@ async def load_dashboard_recent_context(
     app: Any = None,
     cur_settings: Any = None,
     limit: int = 12,
+    prefer_emby: bool = True,
 ) -> dict[str, Any]:
-    recent_items = await load_emby_recent_items(app=app, cur_settings=cur_settings, limit=limit)
+    sent_notifications = await _load_recent_items(store=store)
+    recent_items: list[Any] = []
+    if prefer_emby:
+        recent_items = await load_emby_recent_items(app=app, cur_settings=cur_settings, limit=limit)
     if not recent_items:
-        recent_items = await _load_recent_items(store=store)
+        recent_items = sent_notifications
     try:
         recent_count = int(recent_total or 0)
     except Exception:
@@ -119,6 +122,6 @@ async def load_dashboard_recent_context(
     return {
         "recent_items": recent_items,
         "poster_wall_urls": _build_poster_wall(recent_items),
-        "push_items": _build_push_items(recent_items),
+        "push_items": _build_push_items(sent_notifications),
         "stats": {"recent_count": recent_count},
     }

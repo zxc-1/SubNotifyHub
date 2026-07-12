@@ -92,9 +92,6 @@ body.dashboard-home-frame {
   font-variant-numeric: tabular-nums;
   padding: 16px 0 48px;
 }
-.legacy-page-dashboard:not(.is-ready) .content.admin-dashboard-content {
-  display: none;
-}
 body.modal-open {
   overflow: hidden;
 }

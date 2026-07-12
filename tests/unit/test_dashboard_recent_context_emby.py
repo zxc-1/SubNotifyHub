@@ -42,4 +42,4 @@ async def test_dashboard_recent_context_uses_emby_when_recent_store_is_empty(
 
     assert ctx["recent_items"][0].display_title == "Emby 新片"
     assert ctx["poster_wall_urls"][0] == "/poster_cache/emby-new.jpg"
-    assert ctx["push_items"][0].text == "入库：Emby 新片"
+    assert ctx["push_items"] == []

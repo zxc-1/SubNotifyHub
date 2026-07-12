@@ -50,10 +50,6 @@ def _pick_provider(provider_data: dict[str, dict[str, Any]], *names: str) -> lis
     return []
 
 
-def _recent_title(item: Any) -> str:
-    return (getattr(item, "display_title", None) or getattr(item, "text", None) or "").strip()
-
-
 def _featured_from_providers(provider_data: dict[str, dict[str, Any]]) -> tuple[str, str]:
     results = _pick_provider(provider_data, "tmdb_trending", "douban_trending", "imdb_trending", "bangumi_calendar")
     if not results:
@@ -62,24 +58,9 @@ def _featured_from_providers(provider_data: dict[str, dict[str, Any]]) -> tuple[
     return _normalize_title(result0), str(result0.get("overview") or "").strip()
 
 
-def _featured_name_from_recent(recent_items: list[Any]) -> str:
-    for item in recent_items:
-        title = _recent_title(item)
-        if title:
-            return title
-    return ""
-
-
-def _dashboard_featured_pick(
-    provider_data: dict[str, dict[str, Any]],
-    recent_items: list[Any],
-) -> FeaturedPickVM:
+def _dashboard_featured_pick(provider_data: dict[str, dict[str, Any]]) -> FeaturedPickVM:
     name, desc = _featured_from_providers(provider_data)
-    if not name:
-        name = _featured_name_from_recent(recent_items)
-    if not desc:
-        desc = "根据你的入库与热榜动态，自动挑选当前最值得一看的内容。"
-    return FeaturedPickVM(name=name or "--", desc=desc)
+    return FeaturedPickVM(name=name, desc=desc)
 
 
 def _append_upcoming_from_rows(
@@ -98,23 +79,7 @@ def _append_upcoming_from_rows(
             upcoming.append(UpcomingItemVM(name=name, time_label=time_label, is_today=is_today))
 
 
-def _append_recent_upcoming(upcoming: list[UpcomingItemVM], recent_items: list[Any], *, limit: int) -> None:
-    for item in recent_items[:limit]:
-        title = _recent_title(item)
-        if title:
-            upcoming.append(UpcomingItemVM(name=title, time_label="近期", is_today=False))
-
-
-def _pad_upcoming(upcoming: list[UpcomingItemVM], *, limit: int) -> list[UpcomingItemVM]:
-    while len(upcoming) < limit:
-        upcoming.append(UpcomingItemVM(name="--", time_label="--", is_today=False))
-    return upcoming[:limit]
-
-
-def _dashboard_upcoming_items(
-    provider_data: dict[str, dict[str, Any]],
-    recent_items: list[Any],
-) -> list[UpcomingItemVM]:
+def _dashboard_upcoming_items(provider_data: dict[str, dict[str, Any]]) -> list[UpcomingItemVM]:
     upcoming: list[UpcomingItemVM] = []
     _append_upcoming_from_rows(
         upcoming,
@@ -130,17 +95,14 @@ def _dashboard_upcoming_items(
         is_today=False,
         limit=3,
     )
-    if not upcoming:
-        _append_recent_upcoming(upcoming, recent_items, limit=3)
-    return _pad_upcoming(upcoming, limit=3)
+    return upcoming[:3]
 
 
 async def load_dashboard_discovery_context(*, app: Any, recent_context_task: Any) -> dict[str, Any]:
-    recent_context = await recent_context_task
-    recent_items = list((recent_context or {}).get("recent_items") or [])
+    await recent_context_task
     provider_data = await _load_provider_data(app=app)
 
     return {
-        "featured_pick": _dashboard_featured_pick(provider_data, recent_items),
-        "upcoming_items": _dashboard_upcoming_items(provider_data, recent_items),
+        "featured_pick": _dashboard_featured_pick(provider_data),
+        "upcoming_items": _dashboard_upcoming_items(provider_data),
     }
