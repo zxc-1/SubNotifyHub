@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Literal
 
 from services.netdisk_rapid.models import RapidBatchSubmitReceipt, RapidBatchView, RapidSubmitReceipt, RapidTaskView
+from services.netdisk_rapid.openlist_capabilities import OpenListCapabilities, OpenListCapabilityGateway
 from services.netdisk_rapid.options import RapidBatchOptions, RapidOptions
 from services.netdisk_rapid.task_service import _identity
 
@@ -10,8 +11,12 @@ TargetType = Literal["115_normal", "115_open"]
 
 
 class NetdiskRapidFacade:
-    def __init__(self, task_service) -> None:
+    def __init__(self, task_service, capability_gateway: OpenListCapabilityGateway) -> None:
         self.task_service = task_service
+        self.capability_gateway = capability_gateway
+
+    async def get_openlist_capabilities(self, *, refresh: bool = False) -> OpenListCapabilities:
+        return await self.capability_gateway.get_capabilities(refresh=refresh)
 
     async def submit_share(self, *, raw_url: str, password: str | None, target_cid: str, target_type: TargetType, options: RapidOptions) -> RapidSubmitReceipt:
         return await self.task_service.submit_share(raw_url=raw_url, password=password, target_cid=target_cid, target_type=target_type, options=options)

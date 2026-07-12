@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import fields
 from types import SimpleNamespace
 
 from services.netdisk_rapid.factory import NetdiskRapidRuntimeConfig, build_runtime_config, build_upload_policy
@@ -29,7 +30,27 @@ def test_build_runtime_config_allows_default_enabled_without_openlist_credential
     assert config.openlist_token is None
     assert config.allow_hybrid_hash is False
     assert config.hybrid_max_bytes == 0
-    assert config.dynamic_openlist_providers == frozenset()
+    assert {item.name for item in fields(NetdiskRapidRuntimeConfig)} == {
+        "enabled",
+        "openlist_base_url",
+        "openlist_token",
+        "allow_hybrid_hash",
+        "hybrid_max_bytes",
+        "upload_fallback_enabled",
+        "upload_fallback_max_bytes",
+    }
+
+
+def test_runtime_config_has_no_dynamic_provider_setting() -> None:
+    assert {item.name for item in fields(NetdiskRapidRuntimeConfig)} == {
+        "enabled",
+        "openlist_base_url",
+        "openlist_token",
+        "allow_hybrid_hash",
+        "hybrid_max_bytes",
+        "upload_fallback_enabled",
+        "upload_fallback_max_bytes",
+    }
 
 
 def test_build_runtime_config_treats_string_false_enabled_as_disabled() -> None:
@@ -132,7 +153,7 @@ def test_build_runtime_config_ignores_boolean_openlist_text_settings() -> None:
     assert config.openlist_token is None
 
 
-def test_build_runtime_config_normalizes_openlist_url_and_dynamic_providers() -> None:
+def test_build_runtime_config_normalizes_openlist_url() -> None:
     settings = SimpleNamespace(
         NETDISK_RAPID_ENABLED=True,
         NETDISK_RAPID_OPENLIST_BASE_URL="https://openlist.example.test/",
@@ -141,7 +162,6 @@ def test_build_runtime_config_normalizes_openlist_url_and_dynamic_providers() ->
         NETDISK_RAPID_HYBRID_MAX_BYTES=1024,
         NETDISK_RAPID_UPLOAD_FALLBACK_ENABLED=True,
         NETDISK_RAPID_UPLOAD_FALLBACK_MAX_BYTES=2048,
-        NETDISK_RAPID_DYNAMIC_OPENLIST_PROVIDERS=["quark_share", "", "quark_share", "uc_share"],
     )
 
     config = build_runtime_config(settings)
@@ -153,15 +173,6 @@ def test_build_runtime_config_normalizes_openlist_url_and_dynamic_providers() ->
     assert config.hybrid_max_bytes == 1024
     assert config.upload_fallback_enabled is True
     assert config.upload_fallback_max_bytes == 2048
-    assert config.dynamic_openlist_providers == frozenset({"quark_share", "uc_share"})
-
-
-def test_build_runtime_config_ignores_boolean_dynamic_provider_names() -> None:
-    settings = SimpleNamespace(NETDISK_RAPID_DYNAMIC_OPENLIST_PROVIDERS=[True, "quark_share", False])
-
-    config = build_runtime_config(settings)
-
-    assert config.dynamic_openlist_providers == frozenset({"quark_share"})
 
 
 def test_hybrid_default_stays_zero_to_avoid_surprise_full_reads() -> None:
@@ -180,7 +191,6 @@ def test_build_upload_policy_from_runtime_config() -> None:
         hybrid_max_bytes=0,
         upload_fallback_enabled=True,
         upload_fallback_max_bytes=4096,
-        dynamic_openlist_providers=frozenset({"quark_share"}),
     )
 
     policy = build_upload_policy(config)

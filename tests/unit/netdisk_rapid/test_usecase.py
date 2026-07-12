@@ -1,6 +1,7 @@
 import pytest
 
 from services.netdisk_rapid.errors import NetdiskRapidError
+from services.netdisk_rapid.facade import NetdiskRapidFacade
 from services.netdisk_rapid.material_resolver import RapidMaterialResolver
 from services.netdisk_rapid.models import (
     DetectedShare,
@@ -694,3 +695,22 @@ async def test_dynamic_share_releases_lease_after_failure():
 
     assert result.success is False
     assert fallback.released == 1
+
+
+async def test_facade_get_openlist_capabilities_delegates_refresh() -> None:
+    class FakeCapabilityGateway:
+        def __init__(self) -> None:
+            self.refreshes: list[bool] = []
+            self.result = object()
+
+        async def get_capabilities(self, refresh: bool = False):
+            self.refreshes.append(refresh)
+            return self.result
+
+    gateway = FakeCapabilityGateway()
+    facade = NetdiskRapidFacade(object(), capability_gateway=gateway)
+
+    result = await facade.get_openlist_capabilities(refresh=True)
+
+    assert result is gateway.result
+    assert gateway.refreshes == [True]
