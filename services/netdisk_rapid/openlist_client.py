@@ -66,7 +66,13 @@ class OpenListHttpApiClient:
         if isinstance(status_code, int) and status_code >= 400:
             raise NetdiskRapidError("OPENLIST_CAPABILITY_CHECK_FAILED", f"OpenList capability HTTP {status_code}")
 
-        body = await maybe_await(response.json())
+        try:
+            body = await maybe_await(response.json())
+        except ValueError as exc:
+            raise NetdiskRapidError(
+                "OPENLIST_CAPABILITY_CHECK_FAILED",
+                "OpenList capability response is invalid",
+            ) from exc
         return self._parse_capabilities(body)
 
     async def get_path_item(self, path: str) -> dict[str, object]:

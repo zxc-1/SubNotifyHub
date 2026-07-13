@@ -27,18 +27,25 @@ function statusText(status: RapidProviderCapabilityStatus): string {
 
 async function load(refresh: boolean): Promise<void> {
   controller?.abort()
-  controller = new AbortController()
+  const requestController = new AbortController()
+  controller = requestController
   loading.value = true
   unreachable.value = false
   try {
-    result.value = await api.capabilities.get(refresh, controller.signal)
+    const nextResult = await api.capabilities.get(refresh, requestController.signal)
+    if (controller === requestController) {
+      result.value = nextResult
+    }
   } catch (error) {
-    if (!(error instanceof AbortError)) {
+    if (controller === requestController && !(error instanceof AbortError)) {
       result.value = null
       unreachable.value = true
     }
   } finally {
-    loading.value = false
+    if (controller === requestController) {
+      controller = null
+      loading.value = false
+    }
   }
 }
 

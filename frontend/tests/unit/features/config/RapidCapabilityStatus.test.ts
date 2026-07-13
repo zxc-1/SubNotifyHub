@@ -53,4 +53,27 @@ describe('RapidCapabilityStatus', () => {
     expect(wrapper.text()).not.toContain('secret')
     expect(wrapper.text()).not.toContain('upstream.invalid')
   })
+
+  it('旧请求结束时不会提前清除新请求的 loading 状态', async () => {
+    const wrapper = mount(RapidCapabilityStatus)
+    await flushPromises()
+
+    let resolveFirst!: (value: unknown) => void
+    let resolveSecond!: (value: unknown) => void
+    capabilityGet
+      .mockImplementationOnce(() => new Promise((resolve) => (resolveFirst = resolve)))
+      .mockImplementationOnce(() => new Promise((resolve) => (resolveSecond = resolve)))
+
+    const vm = wrapper.vm as unknown as { load(refresh: boolean): Promise<void> }
+    const first = vm.load(true)
+    const second = vm.load(true)
+    resolveFirst({ mode: 'legacy_create_probe', checked_at: '', providers: [] })
+    await first
+    await flushPromises()
+
+    expect(wrapper.get('[aria-label="刷新 OpenList 能力"]').attributes('disabled')).toBeDefined()
+
+    resolveSecond({ mode: 'legacy_create_probe', checked_at: '', providers: [] })
+    await second
+  })
 })
