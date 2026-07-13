@@ -7,7 +7,7 @@ from services.netdisk_rapid.errors import NetdiskRapidError
 from services.netdisk_rapid.models import DetectedShare, HashBundle, OpenListInput, SourceCapability, SourceObject, TemporaryResourceRecord
 from services.netdisk_rapid.openlist_adapter import OpenListAdapter
 from services.netdisk_rapid.openlist_client import OpenListPage
-from services.netdisk_rapid.openlist_fallback import OpenListFallbackResolver
+from services.netdisk_rapid.openlist_fallback import OpenListFallbackResolver, OpenListFallbackResult
 from services.netdisk_rapid.range_reader import HttpRangeReader, PreflightDownload
 
 pytestmark = pytest.mark.asyncio
@@ -776,3 +776,24 @@ async def test_dynamic_share_propagates_manager_domain_errors() -> None:
         await resolver.resolve_dynamic_share(DetectedShare("quark_share", "qid", None, "https://pan.quark.cn/s/qid", "high"))
 
     assert exc_info.value.code == "OPENLIST_PROVIDER_NOT_CONFIGURED"
+
+
+async def test_dynamic_share_routes_quark_to_provider_bridge_without_manager() -> None:
+    class Bridge:
+        def __init__(self) -> None:
+            self.calls = []
+
+        async def resolve(self, detected, *, owner_id):
+            self.calls.append((detected, owner_id))
+            return OpenListFallbackResult(source=_dynamic_source(path="/q/a.mkv"), range_reader=None)
+
+    bridge = Bridge()
+    manager = FakeDynamicManager()
+    resolver = OpenListFallbackResolver(adapter=object(), dynamic_manager=manager, provider_bridges={"quark_share": bridge})
+    detected = DetectedShare("quark_share", "qid", None, "https://pan.quark.cn/s/qid", "high")
+
+    result = await resolver.resolve_dynamic_share(detected, owner_id="task-1")
+
+    assert result.source.path == "/q/a.mkv"
+    assert bridge.calls == [(detected, "task-1")]
+    assert manager.acquired == []

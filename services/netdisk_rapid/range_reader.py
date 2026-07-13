@@ -23,10 +23,18 @@ class PreflightResult:
 
 
 class HttpRangeReader:
-    def __init__(self, url: str, headers: dict[str, str] | None = None, *, client: Any) -> None:
+    def __init__(
+        self,
+        url: str,
+        headers: dict[str, str] | None = None,
+        *,
+        client: Any,
+        allowed_hosts: set[str] | None = None,
+    ) -> None:
         self.url = url
         self.headers = dict(headers or {})
         self.client = client
+        self.allowed_hosts = {host.rstrip(".").lower() for host in (allowed_hosts or set())}
         self.last_status_code: int | None = None
         self.last_headers: dict[str, str] = {}
 
@@ -35,7 +43,7 @@ class HttpRangeReader:
             raise NetdiskRapidError("SOURCE_RANGE_INVALID", "offset and length must be non-negative")
         if length == 0:
             return b""
-        _validate_safe_source_url(self.url)
+        _validate_safe_source_url(self.url, allowed_hosts=self.allowed_hosts)
         headers = dict(self.headers)
         headers["Range"] = f"bytes={offset}-{offset + length - 1}"
         response = await maybe_await(self.client.get(self.url, headers=headers))
@@ -51,14 +59,14 @@ class HttpRangeReader:
     def _validate_response_url(self, response: Any) -> None:
         response_url = getattr(response, "url", None)
         if response_url is not None:
-            _validate_safe_source_url(str(response_url))
+            _validate_safe_source_url(str(response_url), allowed_hosts=self.allowed_hosts)
         status_code = getattr(response, "status_code", None)
         if not isinstance(status_code, int) or isinstance(status_code, bool):
             return
         if 300 <= status_code < 400:
             location = self.last_headers.get("Location") or self.last_headers.get("location")
             if location:
-                _validate_safe_source_url(urljoin(self.url, location))
+                _validate_safe_source_url(urljoin(self.url, location), allowed_hosts=self.allowed_hosts)
 
     def _raise_for_status(self, status_code: int) -> None:
         if not isinstance(status_code, int) or isinstance(status_code, bool):
@@ -113,7 +121,7 @@ class PreflightDownload:
         return PreflightResult(True, True, status_code)
 
 
-def _validate_safe_source_url(url: str) -> None:
+def _validate_safe_source_url(url: str, *, allowed_hosts: set[str] | None = None) -> None:
     try:
         parsed = urlparse(url)
         host = parsed.hostname
@@ -122,6 +130,8 @@ def _validate_safe_source_url(url: str) -> None:
     if parsed.scheme not in {"http", "https"} or not host:
         raise NetdiskRapidError("SOURCE_URL_BLOCKED", "source URL is not allowed")
     lowered = host.rstrip(".").lower()
+    if lowered in (allowed_hosts or set()):
+        return
     if lowered == "localhost" or lowered.endswith(".localhost"):
         raise NetdiskRapidError("SOURCE_URL_BLOCKED", "source URL host is not allowed")
     literal = _parse_literal_ip(lowered)

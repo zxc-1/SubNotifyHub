@@ -22,10 +22,13 @@ from services.netdisk_rapid.openlist_adapter import OpenListAdapter
 from services.netdisk_rapid.openlist_capabilities import OpenListCapabilityGateway
 from services.netdisk_rapid.openlist_client import OpenListHttpApiClient
 from services.netdisk_rapid.openlist_fallback import OpenListFallbackResolver
+from services.netdisk_rapid.openlist_storage_credentials import OpenListStorageCredentialGateway
 from services.netdisk_rapid.options import RapidGlobalOptions
 from services.netdisk_rapid.persistent_store import PersistentNetdiskRapidStore
 from services.netdisk_rapid.proof import ProofBuilder, ProofRangeResolver
 from services.netdisk_rapid.provider_detector import ShareProviderDetector
+from services.netdisk_rapid.quark_share_bridge import QuarkShareBridge
+from services.netdisk_rapid.quark_share_client import QuarkShareClient
 from services.netdisk_rapid.range_reader import HttpRangeReader
 from services.netdisk_rapid.same_provider import Pan115ShareReceiveStrategy
 from services.netdisk_rapid.targets.pan115 import Pan115NormalRapidStrategy, Pan115NormalUploadStrategy
@@ -157,7 +160,13 @@ class NetdiskRapidRuntimeFactory:
             capability_gateway=capability_gateway,
             ttl_seconds=_safe_int(getattr(self.settings, "NETDISK_RAPID_TEMP_RESOURCE_TTL_SECONDS", 3600), default=3600),
         )
-        fallback = OpenListFallbackResolver(adapter=openlist_adapter, dynamic_manager=dynamic_manager)
+        credential_gateway = OpenListStorageCredentialGateway(openlist_api, ttl_seconds=60)
+        quark_bridge = QuarkShareBridge(credential_gateway, QuarkShareClient(http_client), openlist_adapter)
+        fallback = OpenListFallbackResolver(
+            adapter=openlist_adapter,
+            dynamic_manager=dynamic_manager,
+            provider_bridges={"quark_share": quark_bridge},
+        )
         cleanup_service = TempResourceCleanupService(
             store=store,
             adapter=openlist_adapter,

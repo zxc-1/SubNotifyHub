@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
@@ -9,10 +8,6 @@ import pytest
 from fastapi import FastAPI
 
 from services.netdisk_rapid import runtime_factory as runtime_factory_module
-from services.netdisk_rapid.errors import NetdiskRapidError
-from services.netdisk_rapid.models import DetectedShare, TemporaryResourceRecord
-from services.netdisk_rapid.openlist_capabilities import OpenListCapabilities, OpenListProviderCapability
-from services.netdisk_rapid.openlist_client import OpenListHttpApiClient
 from services.netdisk_rapid.options import RapidOptions
 from services.netdisk_rapid.persistent_store import PersistentNetdiskRapidStore
 from services.netdisk_rapid.runtime_factory import NetdiskRapidRuntimeFactory, _cleanup_loop, _RuntimeUploadFallback
@@ -20,29 +15,6 @@ from services.netdisk_rapid.task_store import AsyncInMemoryNetdiskRapidStore
 from services.netdisk_rapid.upload_uploader import UploadFallbackRequest, UploadSession
 
 pytestmark = pytest.mark.asyncio
-
-
-def _created_storage(detected: DetectedShare) -> TemporaryResourceRecord:
-    return TemporaryResourceRecord(
-        resource_id="upstream-id",
-        resource_type="openlist_storage",
-        provider=detected.provider,
-        mount_path="/tmp/qid",
-        file_id=None,
-        source_identity="upstream",
-        expires_at=datetime.now(UTC) + timedelta(hours=1),
-        cleanup_status="pending",
-    )
-
-
-def _dynamic_item() -> dict[str, object]:
-    return {
-        "name": "a.mkv",
-        "path": "/tmp/qid/a.mkv",
-        "size": 6,
-        "hashinfo": "sha1:" + "A" * 40,
-        "raw_url": "https://download.invalid/a.mkv",
-    }
 
 
 def runtime_settings() -> SimpleNamespace:
@@ -60,74 +32,13 @@ async def build_runtime_components():
     return await factory._build_runtime_components(store, runtime_factory_module.build_runtime_config(factory.settings))
 
 
-def quark_detected() -> DetectedShare:
-    return DetectedShare("quark_share", "qid", None, "https://pan.quark.cn/s/qid", "high")
-
-
-async def unconfigured_capabilities(_self) -> OpenListCapabilities:
-    return OpenListCapabilities(
-        "discovered",
-        (OpenListProviderCapability("quark_share", False, True, "driver is not configured"),),
-        datetime.now(UTC),
-    )
-
-
-async def legacy_capabilities_async(_self) -> OpenListCapabilities:
-    return OpenListCapabilities("legacy_create_probe", (), datetime.now(UTC))
-
-
-def recording_create(created: list[DetectedShare]):
-    async def _create(_self, detected: DetectedShare) -> TemporaryResourceRecord:
-        created.append(detected)
-        return _created_storage(detected)
-
-    return _create
-
-
-async def test_runtime_graph_quark_fallback_uses_discovered_capability(monkeypatch) -> None:
-    created: list[DetectedShare] = []
-
-    async def _capabilities(_self) -> OpenListCapabilities:
-        return OpenListCapabilities(
-            "discovered",
-            (OpenListProviderCapability("quark_share", True, True),),
-            datetime.now(UTC),
-        )
-
-    monkeypatch.setattr(OpenListHttpApiClient, "get_storage_capabilities", _capabilities)
-    monkeypatch.setattr(OpenListHttpApiClient, "create_temporary_storage", recording_create(created))
-    monkeypatch.setattr(OpenListHttpApiClient, "get_dynamic_share_item", lambda _self, _temporary: _dynamic_item())
+async def test_runtime_graph_registers_quark_credential_bridge() -> None:
     components = await build_runtime_components()
 
-    result = await components.runner.usecase.openlist_fallback.resolve_dynamic_share(quark_detected(), owner_id="task-1")
+    resolver = components.runner.usecase.openlist_fallback
 
-    assert result.source.path == "/tmp/qid/a.mkv"
-    assert len(created) == 1
-
-
-async def test_runtime_graph_reports_provider_not_configured_without_create(monkeypatch) -> None:
-    created: list[DetectedShare] = []
-    monkeypatch.setattr(OpenListHttpApiClient, "get_storage_capabilities", unconfigured_capabilities)
-    monkeypatch.setattr(OpenListHttpApiClient, "create_temporary_storage", recording_create(created))
-    components = await build_runtime_components()
-
-    with pytest.raises(NetdiskRapidError) as exc:
-        await components.runner.usecase.openlist_fallback.resolve_dynamic_share(quark_detected(), owner_id="task-1")
-
-    assert exc.value.code == "OPENLIST_PROVIDER_NOT_CONFIGURED"
-    assert created == []
-
-
-async def test_runtime_graph_legacy_capability_mode_attempts_create(monkeypatch) -> None:
-    created: list[DetectedShare] = []
-    monkeypatch.setattr(OpenListHttpApiClient, "get_storage_capabilities", legacy_capabilities_async)
-    monkeypatch.setattr(OpenListHttpApiClient, "create_temporary_storage", recording_create(created))
-    monkeypatch.setattr(OpenListHttpApiClient, "get_dynamic_share_item", lambda _self, _temporary: _dynamic_item())
-    components = await build_runtime_components()
-
-    await components.runner.usecase.openlist_fallback.resolve_dynamic_share(quark_detected(), owner_id="task-1")
-
-    assert len(created) == 1
+    assert "quark_share" in resolver.provider_bridges
+    assert resolver.provider_bridges["quark_share"].__class__.__name__ == "QuarkShareBridge"
 
 
 async def test_runtime_factory_disabled_does_not_attach_runtime():

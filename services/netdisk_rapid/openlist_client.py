@@ -147,14 +147,17 @@ class OpenListHttpApiClient:
             raise NetdiskRapidError("OPENLIST_REQUEST_INVALID", "OpenList get request path is required")
         return await self._post_data("/api/fs/get", {"path": path.strip()})
 
-    async def list_path(self, path: str, *, page: int = 1, per_page: int = 100) -> OpenListPage:
+    async def list_path(self, path: str, *, page: int = 1, per_page: int = 100, refresh: bool = False) -> OpenListPage:
         if not isinstance(path, str) or not path.strip():
             raise NetdiskRapidError("OPENLIST_REQUEST_INVALID", "OpenList list request path is required")
         if isinstance(page, bool) or not isinstance(page, int) or page < 1:
             raise NetdiskRapidError("OPENLIST_REQUEST_INVALID", "OpenList list request page must be >= 1")
         if isinstance(per_page, bool) or not isinstance(per_page, int) or per_page < 1:
             raise NetdiskRapidError("OPENLIST_REQUEST_INVALID", "OpenList list request per_page must be >= 1")
-        data = await self._post_data("/api/fs/list", {"path": path.strip(), "page": page, "per_page": per_page})
+        payload: dict[str, object] = {"path": path.strip(), "page": page, "per_page": per_page}
+        if refresh:
+            payload["refresh"] = True
+        data = await self._post_data("/api/fs/list", payload)
         return self._build_list_page(data, page=page, per_page=per_page)
 
     async def get_share_item(self, share_id: str, password: str | None, entry_path: str | None = None) -> dict[str, object]:

@@ -4,6 +4,7 @@ import hashlib
 import inspect
 from collections.abc import Mapping
 from typing import Any
+from urllib.parse import urlparse
 
 from services.netdisk_rapid.async_utils import maybe_await
 from services.netdisk_rapid.errors import NetdiskRapidError
@@ -109,6 +110,9 @@ class OpenListAdapter:
             ),
         )
 
+    async def refresh_directory(self, path: str) -> None:
+        await maybe_await(self.api_client.list_path(path, page=1, per_page=100, refresh=True))
+
     async def range_reader_for(self, source: SourceObject) -> RangeReader | None:
         if source.link_url is None:
             return None
@@ -130,7 +134,9 @@ class OpenListAdapter:
     async def range_reader_from_link(self, url: str, headers: dict[str, str]) -> RangeReader | None:
         if self.http_client is None:
             return None
-        return HttpRangeReader(url, headers, client=self.http_client)
+        trusted_host = urlparse(self.base_url).hostname
+        allowed_hosts = {trusted_host} if trusted_host else set()
+        return HttpRangeReader(url, headers, client=self.http_client, allowed_hosts=allowed_hosts)
 
     async def _get_share_item(self, share_id: str, password: str | None, entry_path: str | None) -> dict[str, object]:
         get_share_item = self.api_client.get_share_item

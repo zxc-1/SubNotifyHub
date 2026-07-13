@@ -1032,3 +1032,12 @@ async def test_openlist_delete_temporary_storage_omits_missing_mount_path() -> N
     await client.delete_temporary_storage(temporary)
 
     assert http.posts[-1][1] == {"id": "upstream-storage-id"}
+
+
+async def test_openlist_list_path_can_force_refresh() -> None:
+    http = FakeHttp()
+    client = OpenListHttpApiClient(base_url="https://openlist.example", token="token", http_client=http)
+
+    await client.list_path("/夸克网盘", refresh=True)
+
+    assert http.posts[-1][1]["refresh"] is True

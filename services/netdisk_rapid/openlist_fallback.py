@@ -15,15 +15,19 @@ class OpenListFallbackResult:
 
 
 class OpenListFallbackResolver:
-    def __init__(self, *, adapter, dynamic_manager) -> None:
+    def __init__(self, *, adapter, dynamic_manager, provider_bridges: dict[str, object] | None = None) -> None:
         self.adapter = adapter
         self.dynamic_manager = dynamic_manager
+        self.provider_bridges = provider_bridges or {}
 
     async def resolve_source(self, source: SourceObject) -> OpenListFallbackResult:
         return OpenListFallbackResult(source=source, range_reader=await self.adapter.range_reader_for(source))
 
     async def resolve_dynamic_share(self, detected: DetectedShare, *, owner_id: str | None = None) -> OpenListFallbackResult:
         effective_owner_id = owner_id or f"{detected.provider}:{detected.share_id}"
+        bridge = self.provider_bridges.get(detected.provider)
+        if bridge is not None:
+            return await maybe_await(bridge.resolve(detected, owner_id=effective_owner_id))
         lease = await maybe_await(self.dynamic_manager.acquire(detected, owner_id=effective_owner_id))
         return OpenListFallbackResult(
             source=lease.source,
