@@ -168,3 +168,21 @@ async def test_gateway_derives_quark_ready_from_stock_openlist_storage_in_legacy
 
     assert result.mode == "discovered"
     assert result.for_provider("quark_share").ready is True
+
+
+async def test_gateway_derives_quark_and_uc_independently_in_legacy_mode() -> None:
+    class Credentials:
+        async def get_quark(self, refresh: bool = False):
+            return object()
+
+        async def get_uc(self, refresh: bool = False):
+            raise NetdiskRapidError("OPENLIST_QUARK_STORAGE_NOT_CONFIGURED", "请在 OpenList 配置可用的UC网盘存储")
+
+    gateway = OpenListCapabilityGateway(FakeCapabilityClient(legacy_capabilities()), credential_gateway=Credentials())
+
+    result = await gateway.get_capabilities()
+
+    assert result.mode == "discovered"
+    assert result.for_provider("quark_share").ready is True
+    assert result.for_provider("uc_share").ready is False
+    assert result.for_provider("uc_share").message == "请在 OpenList 配置可用的UC网盘存储"

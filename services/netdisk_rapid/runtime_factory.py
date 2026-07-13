@@ -162,14 +162,25 @@ class NetdiskRapidRuntimeFactory:
             ttl_seconds=_safe_int(getattr(self.settings, "NETDISK_RAPID_TEMP_RESOURCE_TTL_SECONDS", 3600), default=3600),
         )
         quark_bridge = QuarkShareBridge(credential_gateway, QuarkShareClient(http_client), openlist_adapter, store=store)
+        uc_bridge = QuarkShareBridge(
+            credential_gateway,
+            QuarkShareClient(http_client, provider="uc"),
+            openlist_adapter,
+            store=store,
+            provider_name="uc_share",
+            credential_method="get_uc",
+            identity_prefix="uc-share",
+            display_name="UC",
+        )
+        provider_bridges = {"quark_share": quark_bridge, "uc_share": uc_bridge}
         fallback = OpenListFallbackResolver(
             adapter=openlist_adapter,
             dynamic_manager=dynamic_manager,
-            provider_bridges={"quark_share": quark_bridge},
+            provider_bridges=provider_bridges,
         )
         cleanup_service = TempResourceCleanupService(
             store=store,
-            adapter=QuarkSavedShareCleanupAdapter(credential_gateway, quark_bridge.quark_client, openlist_adapter),
+            adapter=QuarkSavedShareCleanupAdapter(provider_bridges, openlist_adapter),
             batch_size=_safe_int(getattr(self.settings, "NETDISK_RAPID_CLEANUP_BATCH_SIZE", 20), default=20),
         )
         proof_builder = ProofBuilder(store=store, resolver=ProofRangeResolver())

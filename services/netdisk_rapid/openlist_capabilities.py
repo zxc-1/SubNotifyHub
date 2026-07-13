@@ -78,15 +78,25 @@ class OpenListCapabilityGateway:
     async def _derive_legacy_capabilities(self, result: OpenListCapabilities, *, refresh: bool) -> OpenListCapabilities:
         if result.mode != "legacy_create_probe" or self.credential_gateway is None:
             return result
-        try:
-            await self.credential_gateway.get_quark(refresh=refresh)
-        except NetdiskRapidError as exc:
-            if exc.code not in {"OPENLIST_QUARK_STORAGE_NOT_CONFIGURED", "OPENLIST_QUARK_CREDENTIAL_INVALID"}:
-                raise
-            capability = OpenListProviderCapability("quark_share", False, True, exc.message)
-        else:
-            capability = OpenListProviderCapability("quark_share", True, True)
-        return OpenListCapabilities("discovered", (capability,), result.checked_at)
+        providers = (
+            ("quark_share", "get_quark", "夸克"),
+            ("uc_share", "get_uc", "UC"),
+        )
+        capabilities: list[OpenListProviderCapability] = []
+        for provider, method_name, display_name in providers:
+            loader = getattr(self.credential_gateway, method_name, None)
+            if loader is None:
+                capabilities.append(OpenListProviderCapability(provider, False, True, f"请在 OpenList 配置可用的{display_name}网盘存储"))
+                continue
+            try:
+                await loader(refresh=refresh)
+            except NetdiskRapidError as exc:
+                if exc.code not in {"OPENLIST_QUARK_STORAGE_NOT_CONFIGURED", "OPENLIST_QUARK_CREDENTIAL_INVALID"}:
+                    raise
+                capabilities.append(OpenListProviderCapability(provider, False, True, exc.message))
+            else:
+                capabilities.append(OpenListProviderCapability(provider, True, True))
+        return OpenListCapabilities("discovered", tuple(capabilities), result.checked_at)
 
     async def require_temporary_storage(self, provider: str) -> OpenListProviderCapability | None:
         spec = require_dynamic_openlist_provider(provider)

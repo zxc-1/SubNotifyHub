@@ -14,6 +14,9 @@ class CredentialGateway:
     async def get_quark(self, refresh: bool = False):
         return QuarkStorageCredential(2, "/夸克网盘", "cookie-secret")
 
+    async def get_uc(self, refresh: bool = False):
+        return QuarkStorageCredential(4, "/UC网盘", "uc-cookie-secret")
+
 
 class QuarkClient:
     def __init__(self) -> None:
@@ -133,7 +136,8 @@ async def test_cleanup_adapter_deletes_saved_quark_folder_by_file_id() -> None:
     from services.netdisk_rapid.quark_share_bridge import QuarkSavedShareCleanupAdapter
 
     quark = QuarkClient()
-    adapter = QuarkSavedShareCleanupAdapter(CredentialGateway(), quark, openlist_adapter=object())
+    bridge = QuarkShareBridge(CredentialGateway(), quark, Adapter(), poll_attempts=1)
+    adapter = QuarkSavedShareCleanupAdapter({"quark_share": bridge}, openlist_adapter=object())
     record = TemporaryResourceRecord(
         resource_id="r",
         resource_type="provider_saved_share",
@@ -148,3 +152,70 @@ async def test_cleanup_adapter_deletes_saved_quark_folder_by_file_id() -> None:
     await adapter.delete_temporary_storage(record)
 
     assert quark.deleted == ["folder-id"]
+
+
+async def test_uc_bridge_uses_uc_credentials_and_provider_identity() -> None:
+    gateway = CredentialGateway()
+    uc = QuarkClient()
+    adapter = Adapter()
+    bridge = QuarkShareBridge(
+        gateway,
+        uc,
+        adapter,
+        provider_name="uc_share",
+        credential_method="get_uc",
+        identity_prefix="uc-share",
+        display_name="UC",
+        poll_attempts=1,
+    )
+
+    result = await bridge.resolve(
+        DetectedShare("uc_share", "share-id", None, "https://drive.uc.cn/s/share-id", "high"),
+        owner_id="task-uc",
+    )
+
+    assert result.source.provider == "uc_share"
+    assert result.source.identity.startswith("uc-share:")
+    assert adapter.paths == ["/UC网盘/SubNotifyHub-Rapid-task-uc/a.mkv"]
+    assert "uc-cookie-secret" not in repr(result)
+
+
+async def test_cleanup_adapter_dispatches_uc_saved_share_to_uc_bridge() -> None:
+    from datetime import UTC, datetime
+
+    from services.netdisk_rapid.models import TemporaryResourceRecord
+    from services.netdisk_rapid.quark_share_bridge import QuarkSavedShareCleanupAdapter
+
+    quark = QuarkClient()
+    uc = QuarkClient()
+    adapter = QuarkSavedShareCleanupAdapter(
+        {
+            "quark_share": QuarkShareBridge(CredentialGateway(), quark, Adapter(), poll_attempts=1),
+            "uc_share": QuarkShareBridge(
+                CredentialGateway(),
+                uc,
+                Adapter(),
+                provider_name="uc_share",
+                credential_method="get_uc",
+                identity_prefix="uc-share",
+                display_name="UC",
+                poll_attempts=1,
+            ),
+        },
+        openlist_adapter=object(),
+    )
+    record = TemporaryResourceRecord(
+        resource_id="r-uc",
+        resource_type="provider_saved_share",
+        provider="uc_share",
+        mount_path="/u/temp",
+        file_id="uc-folder-id",
+        source_identity="source",
+        expires_at=datetime.now(UTC),
+        cleanup_status="pending",
+    )
+
+    await adapter.delete_temporary_storage(record)
+
+    assert quark.deleted == []
+    assert uc.deleted == ["uc-folder-id"]

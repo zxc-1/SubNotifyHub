@@ -41,6 +41,17 @@ async def test_runtime_graph_registers_quark_credential_bridge() -> None:
     assert resolver.provider_bridges["quark_share"].__class__.__name__ == "QuarkShareBridge"
 
 
+async def test_runtime_graph_registers_uc_credential_bridge() -> None:
+    components = await build_runtime_components()
+
+    resolver = components.runner.usecase.openlist_fallback
+
+    assert "uc_share" in resolver.provider_bridges
+    assert resolver.provider_bridges["uc_share"].__class__.__name__ == "QuarkShareBridge"
+    assert resolver.provider_bridges["uc_share"].provider_name == "uc_share"
+    assert resolver.provider_bridges["uc_share"].quark_client.product == "UCBrowser"
+
+
 async def test_runtime_factory_disabled_does_not_attach_runtime():
     app = FastAPI()
     factory = NetdiskRapidRuntimeFactory(settings=SimpleNamespace(NETDISK_RAPID_ENABLED=False))

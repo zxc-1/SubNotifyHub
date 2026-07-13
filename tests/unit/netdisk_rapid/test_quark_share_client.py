@@ -158,3 +158,23 @@ async def test_list_entries_fetches_next_page_when_page_is_full() -> None:
     assert len(result) == 51
     assert http.requests[0][2]["params"]["_page"] == "1"
     assert http.requests[1][2]["params"]["_page"] == "2"
+
+
+async def test_uc_client_uses_uc_api_origin_and_product() -> None:
+    http = RouteHttp([Response({"status": 200, "code": 0, "data": {"stoken": "token"}})])
+    client = QuarkShareClient(http, provider="uc")
+
+    await client.open_share("share", None, "cookie")
+
+    assert http.requests[0][1] == "https://pc-api.uc.cn/1/clouddrive/share/sharepage/token?pr=UCBrowser&fr=pc"
+
+
+async def test_uc_client_uses_uc_wording_for_share_failures() -> None:
+    client = QuarkShareClient(RouteHttp([Response({"status": 400, "code": 41011})]), provider="uc")
+
+    with pytest.raises(NetdiskRapidError) as exc:
+        await client.open_share("share", None, "cookie")
+
+    assert exc.value.code == "QUARK_SHARE_PASSWORD_INVALID"
+    assert "UC" in exc.value.message
+    assert "夸克" not in exc.value.message
