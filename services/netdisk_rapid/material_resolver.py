@@ -13,7 +13,7 @@ class RapidMaterialResolver:
         allow_hybrid_hash: bool,
         preid_size: int = 128 * 1024,
         hybrid_max_bytes: int = 2 * 1024 * 1024 * 1024,
-        chunk_size: int = 1024 * 1024,
+        chunk_size: int = 8 * 1024 * 1024,
         target_capabilities=None,
         target_type: str | None = None,
     ) -> None:

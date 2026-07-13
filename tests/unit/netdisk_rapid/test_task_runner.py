@@ -302,3 +302,22 @@ async def test_runner_moves_task_to_terminal_state_when_post_execute_commit_fail
     task = await store.get_task("task-1")
     assert task.status is TaskStatus.FAILED
     assert task.error_code == "NETDISK_RAPID_TASK_FAILED"
+
+
+async def test_runner_updates_share_task_provider_before_execution() -> None:
+    store = AsyncInMemoryNetdiskRapidStore()
+    task = make_task(source_type="share_url", source_path="https://pan.quark.cn/s/qid")
+    task = task.__class__(**{**task.__dict__, "provider": "unknown"})
+    await store.create_task(task)
+    usecase = FakeUsecase()
+
+    class Detector:
+        async def detect(self, share):
+            return SimpleNamespace(provider="quark_share")
+
+    usecase.detector = Detector()
+    runner = NetdiskRapidTaskRunner(store=store, usecase=usecase, target_configured={"115_normal": True})
+
+    await runner.run_task(task.task_id, SimpleNamespace(cancel_requested=lambda: False))
+
+    assert (await store.get_task(task.task_id)).provider == "quark_share"

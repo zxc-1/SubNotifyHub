@@ -393,6 +393,7 @@ def _apply_task_patch(record: TransferTaskRecord, patch: TransferTaskPatch) -> T
     updated = replace(
         record,
         status=patch.status if patch.status is not None else record.status,
+        provider=patch.provider if patch.provider is not None else record.provider,
         transfer_mode=patch.transfer_mode if patch.transfer_mode is not None else record.transfer_mode,
         material_mode=patch.material_mode if patch.material_mode is not None else record.material_mode,
         source_stage=patch.source_stage if patch.source_stage is not None else record.source_stage,

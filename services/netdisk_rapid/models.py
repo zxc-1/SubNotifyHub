@@ -345,6 +345,7 @@ class TransferTaskRecord:
 @dataclass(frozen=True)
 class TransferTaskPatch:
     status: TaskStatus | None = None
+    provider: str | None = None
     transfer_mode: TransferMode | None = None
     material_mode: MaterialMode | None = None
     source_stage: SourceStage | None = None
