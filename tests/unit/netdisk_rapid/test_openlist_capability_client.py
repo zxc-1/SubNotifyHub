@@ -213,3 +213,78 @@ async def test_get_storage_capabilities_maps_network_failure() -> None:
         await client.get_storage_capabilities()
 
     assert exc.value.code == "OPENLIST_CAPABILITY_CHECK_FAILED"
+
+
+class StorageRouteHttp:
+    def __init__(self, routes: dict[str, object]) -> None:
+        self.routes = routes
+        self.gets: list[tuple[str, dict[str, str]]] = []
+
+    async def get(self, url: str, headers: dict[str, str]) -> CapabilityResponse:
+        self.gets.append((url, headers))
+        path = url.removeprefix("https://openlist.example")
+        return CapabilityResponse(self.routes[path])
+
+
+async def test_list_storages_parses_stock_openlist_contract() -> None:
+    http = StorageRouteHttp(
+        {
+            "/api/admin/storage/list": {
+                "code": 200,
+                "data": {
+                    "content": [
+                        {"id": 2, "driver": "Quark", "mount_path": "/夸克网盘", "status": "work"},
+                        {"id": 3, "driver": "BaiduNetdisk", "mount_path": "/百度网盘", "status": "work"},
+                    ]
+                },
+            }
+        }
+    )
+    client = OpenListHttpApiClient(base_url="https://openlist.example", token="token", http_client=http)
+
+    result = await client.list_storages()
+
+    assert [(item.id, item.driver, item.mount_path, item.status) for item in result] == [
+        (2, "Quark", "/夸克网盘", "work"),
+        (3, "BaiduNetdisk", "/百度网盘", "work"),
+    ]
+
+
+async def test_get_storage_returns_stock_openlist_detail_without_logging_addition() -> None:
+    addition = '{"cookie":"cookie-secret","root_folder_id":"0"}'
+    http = StorageRouteHttp(
+        {
+            "/api/admin/storage/get?id=2": {
+                "code": 200,
+                "data": {"id": 2, "driver": "Quark", "mount_path": "/夸克网盘", "status": "work", "addition": addition},
+            }
+        }
+    )
+    client = OpenListHttpApiClient(base_url="https://openlist.example", token="token", http_client=http)
+
+    result = await client.get_storage(2)
+
+    assert result["addition"] == addition
+    assert http.gets == [("https://openlist.example/api/admin/storage/get?id=2", {"Authorization": "token"})]
+
+
+@pytest.mark.parametrize(
+    "item",
+    [
+        {"id": True, "driver": "Quark", "mount_path": "/q", "status": "work"},
+        {"id": 2, "driver": "", "mount_path": "/q", "status": "work"},
+        {"id": 2, "driver": "Quark", "mount_path": "", "status": "work"},
+        {"id": 2, "driver": "Quark", "mount_path": "/q", "status": 1},
+    ],
+)
+async def test_list_storages_rejects_dirty_items(item: dict[str, object]) -> None:
+    client = OpenListHttpApiClient(
+        base_url="https://openlist.example",
+        token="token",
+        http_client=StorageRouteHttp({"/api/admin/storage/list": {"code": 200, "data": {"content": [item]}}}),
+    )
+
+    with pytest.raises(NetdiskRapidError) as exc:
+        await client.list_storages()
+
+    assert exc.value.code == "OPENLIST_STORAGE_CONTRACT_INVALID"

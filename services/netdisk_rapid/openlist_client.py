@@ -40,6 +40,14 @@ class OpenListLink:
     expires_at: datetime | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class OpenListStorageView:
+    id: int
+    driver: str
+    mount_path: str
+    status: str
+
+
 class OpenListHttpApiClient:
     def __init__(self, *, base_url: str, token: str, http_client: Any) -> None:
         self.base_url = base_url.rstrip("/")
@@ -78,6 +86,61 @@ class OpenListHttpApiClient:
                 "OpenList capability response is invalid",
             ) from exc
         return self._parse_capabilities(body)
+
+    async def list_storages(self) -> tuple[OpenListStorageView, ...]:
+        data = await self._get_admin_data("/api/admin/storage/list")
+        content = data.get("content")
+        if not isinstance(content, list):
+            raise NetdiskRapidError("OPENLIST_STORAGE_CONTRACT_INVALID", "OpenList storage list response is invalid")
+        result: list[OpenListStorageView] = []
+        for item in content:
+            if not isinstance(item, dict):
+                raise NetdiskRapidError("OPENLIST_STORAGE_CONTRACT_INVALID", "OpenList storage item is invalid")
+            storage_id = item.get("id")
+            driver = item.get("driver")
+            mount_path = item.get("mount_path")
+            status = item.get("status")
+            if (
+                isinstance(storage_id, bool)
+                or not isinstance(storage_id, int)
+                or storage_id < 1
+                or not isinstance(driver, str)
+                or not driver.strip()
+                or not isinstance(mount_path, str)
+                or not mount_path.strip()
+                or not isinstance(status, str)
+                or not status.strip()
+            ):
+                raise NetdiskRapidError("OPENLIST_STORAGE_CONTRACT_INVALID", "OpenList storage item contract is invalid")
+            result.append(OpenListStorageView(storage_id, driver.strip(), mount_path.strip(), status.strip()))
+        return tuple(result)
+
+    async def get_storage(self, storage_id: int) -> dict[str, object]:
+        if isinstance(storage_id, bool) or not isinstance(storage_id, int) or storage_id < 1:
+            raise NetdiskRapidError("OPENLIST_REQUEST_INVALID", "OpenList storage id is invalid")
+        return await self._get_admin_data(f"/api/admin/storage/get?id={storage_id}")
+
+    async def _get_admin_data(self, path: str) -> dict[str, object]:
+        self._ensure_transport()
+        try:
+            response = await maybe_await(self.http_client.get(self.base_url + path, headers={"Authorization": self.token}))
+        except httpx.RequestError as exc:
+            raise NetdiskRapidError("OPENLIST_API_FAILED", "OpenList admin request failed") from exc
+        status_code = getattr(response, "status_code", None)
+        if status_code in {401, 403}:
+            raise NetdiskRapidError("OPENLIST_AUTH_FAILED", "OpenList authentication failed")
+        if isinstance(status_code, int) and status_code >= 400:
+            raise NetdiskRapidError("OPENLIST_API_FAILED", f"OpenList admin HTTP {status_code}")
+        try:
+            body = await maybe_await(response.json())
+        except ValueError as exc:
+            raise NetdiskRapidError("OPENLIST_STORAGE_CONTRACT_INVALID", "OpenList admin response is invalid") from exc
+        if not isinstance(body, dict) or not self._is_success_code(body.get("code")):
+            raise NetdiskRapidError("OPENLIST_API_FAILED", "OpenList admin request failed")
+        data = body.get("data")
+        if not isinstance(data, dict):
+            raise NetdiskRapidError("OPENLIST_STORAGE_CONTRACT_INVALID", "OpenList admin response data is invalid")
+        return data
 
     async def get_path_item(self, path: str) -> dict[str, object]:
         if not isinstance(path, str) or not path.strip():
