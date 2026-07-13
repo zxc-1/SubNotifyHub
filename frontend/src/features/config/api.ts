@@ -98,6 +98,7 @@ export interface ConfigSnapshot {
 
 export interface SaveResult {
   flash?: { type?: string; message?: string }
+  ignored_fields?: string[]
   [key: string]: unknown
 }
 

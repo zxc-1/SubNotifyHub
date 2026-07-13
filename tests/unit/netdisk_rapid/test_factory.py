@@ -18,7 +18,6 @@ def test_settings_expose_enabled_rapid_defaults() -> None:
     assert settings.NETDISK_RAPID_HYBRID_MAX_BYTES == 0
     assert settings.NETDISK_RAPID_UPLOAD_FALLBACK_ENABLED is False
     assert settings.NETDISK_RAPID_UPLOAD_FALLBACK_MAX_BYTES == 0
-    assert settings.NETDISK_RAPID_DYNAMIC_OPENLIST_PROVIDERS == []
 
 
 def test_build_runtime_config_allows_default_enabled_without_openlist_credentials() -> None:

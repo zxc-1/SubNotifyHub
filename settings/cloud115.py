@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from typing import Optional
 
 from pydantic import Field, field_validator
@@ -46,7 +45,6 @@ class Cloud115Settings:
     NETDISK_RAPID_HYBRID_MAX_BYTES: int = Field(default=0, ge=0)
     NETDISK_RAPID_UPLOAD_FALLBACK_ENABLED: bool = False
     NETDISK_RAPID_UPLOAD_FALLBACK_MAX_BYTES: int = Field(default=0, ge=0)
-    NETDISK_RAPID_DYNAMIC_OPENLIST_PROVIDERS: list[str] = Field(default_factory=list)
     NETDISK_RAPID_BATCH_MAX_CONCURRENCY: int = Field(default=2, ge=1, le=8)
     NETDISK_RAPID_TEMP_RESOURCE_TTL_SECONDS: int = Field(default=3600, ge=60)
     NETDISK_RAPID_CLEANUP_INTERVAL_SECONDS: int = Field(default=300, ge=1, le=86400)
@@ -83,32 +81,6 @@ class Cloud115Settings:
     def _normalize_cloud115_open_tokens(cls, value: Optional[str]) -> Optional[str]:
         text = str(value or "").strip()
         return text or None
-
-    @field_validator("NETDISK_RAPID_DYNAMIC_OPENLIST_PROVIDERS", mode="before")
-    @classmethod
-    def _normalize_netdisk_rapid_dynamic_providers(cls, value: object) -> list[str]:
-        if value is None:
-            return []
-        if isinstance(value, str):
-            text = value.strip()
-            if text.startswith("["):
-                try:
-                    parsed = json.loads(text)
-                    raw_items = parsed if isinstance(parsed, list) else [parsed]
-                except json.JSONDecodeError:
-                    raw_items = text.replace("\n", ",").replace(";", ",").split(",")
-            else:
-                raw_items = text.replace("\n", ",").replace(";", ",").split(",")
-        elif isinstance(value, (list, tuple, set)):
-            raw_items = list(value)
-        else:
-            raw_items = [value]
-        providers: list[str] = []
-        for item in raw_items:
-            provider = str(item or "").strip()
-            if provider and provider not in providers:
-                providers.append(provider)
-        return providers
 
 
 __all__ = ["Cloud115Settings"]

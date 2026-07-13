@@ -136,7 +136,6 @@ def test_cloud115_public_config_exposes_netdisk_rapid_fields() -> None:
         "rapid_hybrid_max_bytes",
         "rapid_upload_fallback_enabled",
         "rapid_upload_fallback_max_bytes",
-        "rapid_dynamic_openlist_providers",
         "rapid_batch_max_concurrency",
         "rapid_temp_resource_ttl_seconds",
         "rapid_cleanup_interval_seconds",
@@ -150,9 +149,23 @@ def test_cloud115_public_config_exposes_netdisk_rapid_fields() -> None:
     assert rapid_fields <= set(config["cloud115"])
     assert config["cloud115"]["rapid_enabled"] is True
     assert config["cloud115"]["rapid_openlist_token"] == ""
-    assert config["cloud115"]["rapid_dynamic_openlist_providers"] == []
     assert config["cloud115"]["rapid_cleanup_interval_seconds"] == 300
     assert config["cloud115"]["rapid_cleanup_batch_size"] == 20
+
+
+def test_cloud115_settings_and_public_projection_do_not_expose_dynamic_provider_config() -> None:
+    from services.admin_config.env_codec import AdminConfigEnvCodec
+    from services.admin_config.schema import DEFAULT_PUBLIC_CONFIG_FIELDS
+    from settings.all import Settings
+
+    settings = Settings(_env_file=None)  # type: ignore[call-arg]
+    removed_env = "NETDISK_RAPID_DYNAMIC_" + "OPENLIST_PROVIDERS"
+    removed_field = "rapid_dynamic_" + "openlist_providers"
+
+    assert not hasattr(settings, removed_env)
+    assert removed_field not in FIELD_REGISTRY["cloud115"]
+    assert removed_field not in DEFAULT_PUBLIC_CONFIG_FIELDS["cloud115"]
+    assert removed_field not in AdminConfigEnvCodec().build_public_config(SimpleNamespace())["cloud115"]
 
 
 def test_crawler_cd2_registered_in_field_registry_with_env_keys() -> None:

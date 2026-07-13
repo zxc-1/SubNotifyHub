@@ -30,6 +30,31 @@ def _settings(**kw):
     return SimpleNamespace(**base)
 
 
+def configured_usecase() -> AdminConfigUsecase:
+    return AdminConfigUsecase(
+        settings_provider=lambda: _settings(),
+        config_key_mapping=build_env_key_mapping(),
+    )
+
+
+def import_usecase() -> tuple[AdminConfigUsecase, list[dict[str, str | None]]]:
+    writes: list[dict[str, str | None]] = []
+
+    async def _apply_runtime(_app, _changed_keys=None):
+        return None
+
+    usecase = AdminConfigUsecase(
+        settings_provider=lambda: _settings(),
+        env_loader=lambda: {},
+        env_updater=lambda changes, verify: writes.append(dict(changes)) or True,
+        reload_settings_fn=lambda: None,
+        strict_reload_settings_fn=lambda: None,
+        runtime_applicator=_apply_runtime,
+        config_key_mapping=build_env_key_mapping(),
+    )
+    return usecase, writes
+
+
 class TestExportConfig:
     @pytest.mark.asyncio
     async def test_export_default_masks_secrets(self):
@@ -37,7 +62,7 @@ class TestExportConfig:
         result = await uc.export_config(include_secrets=False)
         assert result["meta"]["kind"] == "config-export"
         assert result["meta"]["app"] == "SubNotifyHub"
-        assert result["meta"]["schema_version"] == 1
+        assert result["meta"]["schema_version"] == 2
         assert result["meta"]["includes_secrets"] is False
         assert "exported_at" in result["meta"]
         assert "*" in str(result["config"]["settings"]["emby_api_key"])
@@ -95,9 +120,91 @@ class TestImportConfig:
             config_key_mapping=build_env_key_mapping(),
         )
         payload = {
-            "meta": {"kind": "config-export", "includes_secrets": True},
+            "meta": {"kind": "config-export", "schema_version": 2, "includes_secrets": True},
             "config": {"settings": {"emby_api_key": "new-real-key"}},
         }
         result = await uc.import_config(payload, app=None, user="admin")
         assert result["ok"] is True
         assert any(c.get("EMBY_API_KEY") == "new-real-key" for c in calls)
+
+
+@pytest.mark.asyncio
+async def test_export_uses_schema_v2_and_never_contains_removed_field() -> None:
+    result = await configured_usecase().export_config(include_secrets=False)
+    removed_field = "rapid_dynamic_" + "openlist_providers"
+
+    assert result["meta"]["schema_version"] == 2
+    assert removed_field not in result["config"]["cloud115"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("schema_version", [1, 2])
+async def test_import_filters_unknown_fields_generically(schema_version: int) -> None:
+    usecase, writes = import_usecase()
+    removed_field = "rapid_dynamic_" + "openlist_providers"
+    payload = {
+        "meta": {"kind": "config-export", "schema_version": schema_version},
+        "config": {
+            "cloud115": {
+                "rapid_enabled": False,
+                removed_field: ["quark_share"],
+            },
+            "unknown_group": {"legacy": True},
+        },
+    }
+
+    result = await usecase.import_config(payload, app=None, user="admin")
+
+    assert result["ok"] is True
+    assert result["ignored_fields"] == [
+        f"cloud115.{removed_field}",
+        "unknown_group.legacy",
+    ]
+    assert writes[-1] == {"NETDISK_RAPID_ENABLED": "0"}
+
+
+@pytest.mark.asyncio
+async def test_direct_save_still_rejects_unknown_fields() -> None:
+    usecase, _writes = import_usecase()
+    removed_field = "rapid_dynamic_" + "openlist_providers"
+
+    result = await usecase.save_unified_config(
+        {"cloud115": {removed_field: ["quark_share"]}},
+        app=None,
+        user="admin",
+    )
+
+    assert result["ok"] is False
+    assert "unknown config field" in result["detail"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("schema_version", [True, "1", 3])
+async def test_import_rejects_unsupported_schema_versions(schema_version: object) -> None:
+    usecase, _writes = import_usecase()
+
+    with pytest.raises(ValueError, match="schema_version 1 或 2"):
+        await usecase.import_config(
+            {"meta": {"kind": "config-export", "schema_version": schema_version}, "config": {}},
+            app=None,
+            user="admin",
+        )
+
+
+@pytest.mark.asyncio
+async def test_import_then_export_does_not_restore_removed_field() -> None:
+    usecase, _writes = import_usecase()
+    removed_field = "rapid_dynamic_" + "openlist_providers"
+    result = await usecase.import_config(
+        {
+            "meta": {"kind": "config-export", "schema_version": 1},
+            "config": {"cloud115": {removed_field: ["quark_share"]}},
+        },
+        app=None,
+        user="admin",
+    )
+
+    exported = await usecase.export_config(include_secrets=False)
+
+    assert result["ignored_fields"] == [f"cloud115.{removed_field}"]
+    assert removed_field not in exported["config"]["cloud115"]
