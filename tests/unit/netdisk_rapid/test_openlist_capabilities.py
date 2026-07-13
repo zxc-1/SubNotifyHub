@@ -155,3 +155,16 @@ async def test_gateway_merges_concurrent_forced_refreshes() -> None:
 
     assert first == second
     assert client.calls == 1
+
+
+async def test_gateway_derives_quark_ready_from_stock_openlist_storage_in_legacy_mode() -> None:
+    class Credentials:
+        async def get_quark(self, refresh: bool = False):
+            return object()
+
+    gateway = OpenListCapabilityGateway(FakeCapabilityClient(legacy_capabilities()), credential_gateway=Credentials())
+
+    result = await gateway.get_capabilities()
+
+    assert result.mode == "discovered"
+    assert result.for_provider("quark_share").ready is True

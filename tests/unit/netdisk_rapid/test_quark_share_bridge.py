@@ -95,3 +95,56 @@ async def test_bridge_cleans_folder_when_openlist_resolution_fails() -> None:
         pass
 
     assert quark.deleted == ["temp-folder"]
+
+
+async def test_bridge_persists_cleanup_record_before_saved_file_is_used() -> None:
+    class Store:
+        def __init__(self) -> None:
+            self.records = []
+            self.done = []
+
+        async def upsert_temp_resource(self, record):
+            self.records.append(record)
+            return record
+
+        async def mark_temp_cleanup_done(self, resource_id):
+            self.done.append(resource_id)
+
+        async def mark_temp_cleanup_failed(self, resource_id, message):
+            raise AssertionError(message)
+
+    store = Store()
+    quark = QuarkClient()
+    bridge = QuarkShareBridge(CredentialGateway(), quark, Adapter(), store=store, poll_attempts=1)
+
+    result = await bridge.resolve(DetectedShare("quark_share", "share-id", None, "url", "high"), owner_id="task")
+
+    assert len(store.records) == 1
+    assert store.records[0].resource_type == "provider_saved_share"
+    assert store.records[0].file_id == "temp-folder"
+    await result.release()
+    assert store.done == [store.records[0].resource_id]
+
+
+async def test_cleanup_adapter_deletes_saved_quark_folder_by_file_id() -> None:
+    from datetime import UTC, datetime
+
+    from services.netdisk_rapid.models import TemporaryResourceRecord
+    from services.netdisk_rapid.quark_share_bridge import QuarkSavedShareCleanupAdapter
+
+    quark = QuarkClient()
+    adapter = QuarkSavedShareCleanupAdapter(CredentialGateway(), quark, openlist_adapter=object())
+    record = TemporaryResourceRecord(
+        resource_id="r",
+        resource_type="provider_saved_share",
+        provider="quark_share",
+        mount_path="/q/temp",
+        file_id="folder-id",
+        source_identity="source",
+        expires_at=datetime.now(UTC),
+        cleanup_status="pending",
+    )
+
+    await adapter.delete_temporary_storage(record)
+
+    assert quark.deleted == ["folder-id"]

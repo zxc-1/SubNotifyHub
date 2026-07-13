@@ -189,7 +189,7 @@ async def submit_rapid_share(
             password=_normalize_password(password),
             target_cid=target.cid,
             target_type="115_normal",
-            options=RapidOptions(allow_hybrid_hash=False, allow_upload_fallback=False),
+            options=RapidOptions(allow_hybrid_hash=True, allow_upload_fallback=True),
         )
     except NetdiskRapidError as exc:
         return RapidSubmitOutcome(

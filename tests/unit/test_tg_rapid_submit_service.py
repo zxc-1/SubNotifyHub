@@ -127,7 +127,7 @@ async def test_submit_rapid_share_calls_facade_submit_share_with_keyword_options
             "password": None,
             "target_cid": "12345",
             "target_type": "115_normal",
-            "options": service.RapidOptions(allow_hybrid_hash=False, allow_upload_fallback=False),
+            "options": service.RapidOptions(allow_hybrid_hash=True, allow_upload_fallback=True),
         }
     ]
 

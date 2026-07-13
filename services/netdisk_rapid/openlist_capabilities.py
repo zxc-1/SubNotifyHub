@@ -45,8 +45,10 @@ class OpenListCapabilityGateway:
         *,
         ttl_seconds: int = 60,
         clock: Callable[[], datetime] | None = None,
+        credential_gateway: object | None = None,
     ) -> None:
         self.client = client
+        self.credential_gateway = credential_gateway
         self.ttl_seconds = max(1, int(ttl_seconds))
         self.clock = clock or (lambda: datetime.now(UTC))
         self._cached: OpenListCapabilities | None = None
@@ -67,10 +69,24 @@ class OpenListCapabilityGateway:
                 if not refresh and self._expires_at is not None and now < self._expires_at:
                     return self._cached
             result = await self.client.get_storage_capabilities()
+            result = await self._derive_legacy_capabilities(result, refresh=refresh)
             self._cached = result
             self._expires_at = now + timedelta(seconds=self.ttl_seconds)
             self._generation += 1
             return result
+
+    async def _derive_legacy_capabilities(self, result: OpenListCapabilities, *, refresh: bool) -> OpenListCapabilities:
+        if result.mode != "legacy_create_probe" or self.credential_gateway is None:
+            return result
+        try:
+            await self.credential_gateway.get_quark(refresh=refresh)
+        except NetdiskRapidError as exc:
+            if exc.code not in {"OPENLIST_QUARK_STORAGE_NOT_CONFIGURED", "OPENLIST_QUARK_CREDENTIAL_INVALID"}:
+                raise
+            capability = OpenListProviderCapability("quark_share", False, True, exc.message)
+        else:
+            capability = OpenListProviderCapability("quark_share", True, True)
+        return OpenListCapabilities("discovered", (capability,), result.checked_at)
 
     async def require_temporary_storage(self, provider: str) -> OpenListProviderCapability | None:
         spec = require_dynamic_openlist_provider(provider)

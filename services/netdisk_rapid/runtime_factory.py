@@ -27,7 +27,7 @@ from services.netdisk_rapid.options import RapidGlobalOptions
 from services.netdisk_rapid.persistent_store import PersistentNetdiskRapidStore
 from services.netdisk_rapid.proof import ProofBuilder, ProofRangeResolver
 from services.netdisk_rapid.provider_detector import ShareProviderDetector
-from services.netdisk_rapid.quark_share_bridge import QuarkShareBridge
+from services.netdisk_rapid.quark_share_bridge import QuarkSavedShareCleanupAdapter, QuarkShareBridge
 from services.netdisk_rapid.quark_share_client import QuarkShareClient
 from services.netdisk_rapid.range_reader import HttpRangeReader
 from services.netdisk_rapid.same_provider import Pan115ShareReceiveStrategy
@@ -147,7 +147,8 @@ class NetdiskRapidRuntimeFactory:
     async def _build_runtime_components(self, store: Any, config) -> _RuntimeComponents:
         http_client = _SharedHttpClientProxy()
         openlist_api = OpenListHttpApiClient(base_url=config.openlist_base_url or "", token=config.openlist_token or "", http_client=http_client)
-        capability_gateway = OpenListCapabilityGateway(openlist_api, ttl_seconds=60)
+        credential_gateway = OpenListStorageCredentialGateway(openlist_api, ttl_seconds=60)
+        capability_gateway = OpenListCapabilityGateway(openlist_api, ttl_seconds=60, credential_gateway=credential_gateway)
         openlist_adapter = OpenListAdapter(
             base_url=config.openlist_base_url or "",
             token=config.openlist_token or "",
@@ -160,8 +161,7 @@ class NetdiskRapidRuntimeFactory:
             capability_gateway=capability_gateway,
             ttl_seconds=_safe_int(getattr(self.settings, "NETDISK_RAPID_TEMP_RESOURCE_TTL_SECONDS", 3600), default=3600),
         )
-        credential_gateway = OpenListStorageCredentialGateway(openlist_api, ttl_seconds=60)
-        quark_bridge = QuarkShareBridge(credential_gateway, QuarkShareClient(http_client), openlist_adapter)
+        quark_bridge = QuarkShareBridge(credential_gateway, QuarkShareClient(http_client), openlist_adapter, store=store)
         fallback = OpenListFallbackResolver(
             adapter=openlist_adapter,
             dynamic_manager=dynamic_manager,
@@ -169,7 +169,7 @@ class NetdiskRapidRuntimeFactory:
         )
         cleanup_service = TempResourceCleanupService(
             store=store,
-            adapter=openlist_adapter,
+            adapter=QuarkSavedShareCleanupAdapter(credential_gateway, quark_bridge.quark_client, openlist_adapter),
             batch_size=_safe_int(getattr(self.settings, "NETDISK_RAPID_CLEANUP_BATCH_SIZE", 20), default=20),
         )
         proof_builder = ProofBuilder(store=store, resolver=ProofRangeResolver())
