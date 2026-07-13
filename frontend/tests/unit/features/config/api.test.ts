@@ -152,4 +152,23 @@ describe('useConfigApi 迁移 export/import', () => {
     expect(JSON.parse(String(init?.body))).toEqual({ file, passphrase: 'pw' })
     unmount()
   })
+
+  it('import 保留后端返回的 ignored_fields', async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+      jsonResponse({
+        success: true,
+        data: {
+          flash: { title: '已保存', body: 'ok' },
+          ignored_fields: ['cloud115.removed_field'],
+        },
+      }),
+    )
+    const { api, unmount } = withConfigApi(fetchMock)
+    const file = { meta: { kind: 'config-export', schema_version: 1 }, config: {} }
+
+    await expect(api.migration.import({ file })).resolves.toMatchObject({
+      ignored_fields: ['cloud115.removed_field'],
+    })
+    unmount()
+  })
 })

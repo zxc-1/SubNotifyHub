@@ -193,12 +193,17 @@ function importConfig(): void {
       })
       if (!ok) return
 
-      await store.api.migration.import({
+      const result = await store.api.migration.import({
         file: raw,
         ...(passphrase ? { passphrase } : {}),
       })
       await store.loadConfig()
-      toast.success('配置已导入并生效')
+      const ignored = Array.isArray(result.ignored_fields) ? result.ignored_fields : []
+      toast.success(
+        ignored.length > 0
+          ? `配置已导入并生效，已忽略 ${ignored.length} 个旧字段`
+          : '配置已导入并生效',
+      )
     } catch (err: unknown) {
       toast.error(`导入失败：${err instanceof Error ? err.message : String(err)}`)
     }

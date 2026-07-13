@@ -78,6 +78,7 @@ function createMockApi(): {
     batchesGet: ReturnType<typeof vi.fn>
     batchesRetry: ReturnType<typeof vi.fn>
     batchesCancel: ReturnType<typeof vi.fn>
+    capabilitiesGet: ReturnType<typeof vi.fn>
   }
 } {
   const mocks = {
@@ -90,6 +91,7 @@ function createMockApi(): {
     batchesGet: vi.fn(),
     batchesRetry: vi.fn(),
     batchesCancel: vi.fn(),
+    capabilitiesGet: vi.fn(),
   }
   const api: RapidApi = {
     tasks: {
@@ -104,6 +106,9 @@ function createMockApi(): {
       get: mocks.batchesGet,
       retry: mocks.batchesRetry,
       cancel: mocks.batchesCancel,
+    },
+    capabilities: {
+      get: mocks.capabilitiesGet,
     },
   }
   return { api, mocks }
@@ -852,10 +857,7 @@ describe('useRapidStore', () => {
 
       await vi.waitFor(() => expect(currentMockApi.mocks.tasksAttempts).toHaveBeenCalledTimes(2))
       expect(currentMockApi.mocks.tasksAttempts).toHaveBeenLastCalledWith('t1')
-      expect(store.drawer.attempts.map((a) => a.phase)).toEqual([
-        'target_rapid_init',
-        'cleanup',
-      ])
+      expect(store.drawer.attempts.map((a) => a.phase)).toEqual(['target_rapid_init', 'cleanup'])
       store.dispose()
     })
   })

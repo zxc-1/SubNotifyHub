@@ -15,7 +15,6 @@ class NetdiskRapidRuntimeConfig:
     hybrid_max_bytes: int
     upload_fallback_enabled: bool
     upload_fallback_max_bytes: int
-    dynamic_openlist_providers: frozenset[str]
 
 
 def build_runtime_config(settings: Any) -> NetdiskRapidRuntimeConfig:
@@ -33,7 +32,6 @@ def build_runtime_config(settings: Any) -> NetdiskRapidRuntimeConfig:
         hybrid_max_bytes=_non_negative_int(getattr(settings, "NETDISK_RAPID_HYBRID_MAX_BYTES", 0)),
         upload_fallback_enabled=_option_bool(getattr(settings, "NETDISK_RAPID_UPLOAD_FALLBACK_ENABLED", False), default=False),
         upload_fallback_max_bytes=_non_negative_int(getattr(settings, "NETDISK_RAPID_UPLOAD_FALLBACK_MAX_BYTES", 0)),
-        dynamic_openlist_providers=frozenset(_iter_provider_names(getattr(settings, "NETDISK_RAPID_DYNAMIC_OPENLIST_PROVIDERS", []))),
     )
     return config
 
@@ -73,23 +71,3 @@ def _non_negative_int(value: object) -> int:
         return max(0, int(value or 0))
     except (TypeError, ValueError):
         return 0
-
-
-def _iter_provider_names(value: object) -> tuple[str, ...]:
-    if value is None:
-        return ()
-    if isinstance(value, str):
-        raw_items: list[object] = list(value.replace("\n", ",").replace(";", ",").split(","))
-    elif isinstance(value, (list, tuple, set, frozenset)):
-        raw_items = list(value)
-    else:
-        raw_items = [value]
-
-    providers: list[str] = []
-    for item in raw_items:
-        if isinstance(item, bool):
-            continue
-        provider = str(item or "").strip()
-        if provider and provider not in providers:
-            providers.append(provider)
-    return tuple(providers)

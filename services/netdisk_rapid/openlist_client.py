@@ -5,10 +5,17 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import httpx
+
+from core.logging import get_biz_logger_adapter
 from services.netdisk_rapid.async_utils import maybe_await
 from services.netdisk_rapid.errors import NetdiskRapidError
 from services.netdisk_rapid.models import DetectedShare, TemporaryResourceRecord
+from services.netdisk_rapid.openlist_capabilities import OpenListCapabilities, OpenListProviderCapability
+from services.netdisk_rapid.provider_registry import require_dynamic_openlist_provider
 from services.netdisk_rapid.sanitization import redact_sensitive_text
+
+biz = get_biz_logger_adapter(__name__)
 
 
 @dataclass(frozen=True)
@@ -39,6 +46,35 @@ class OpenListHttpApiClient:
         self.token = token
         self.http_client = http_client
 
+    async def get_storage_capabilities(self) -> OpenListCapabilities:
+        self._ensure_transport()
+        try:
+            response = await maybe_await(
+                self.http_client.get(
+                    self.base_url + "/api/admin/storage/capabilities",
+                    headers={"Authorization": self.token},
+                )
+            )
+        except httpx.RequestError as exc:
+            raise NetdiskRapidError("OPENLIST_CAPABILITY_CHECK_FAILED", redact_sensitive_text(exc, extra_secrets=(self.token,))) from exc
+
+        status_code = getattr(response, "status_code", None)
+        if status_code in {404, 405}:
+            return OpenListCapabilities("legacy_create_probe", (), datetime.now(UTC))
+        if status_code in {401, 403}:
+            raise NetdiskRapidError("OPENLIST_AUTH_FAILED", "OpenList authentication failed")
+        if isinstance(status_code, int) and status_code >= 400:
+            raise NetdiskRapidError("OPENLIST_CAPABILITY_CHECK_FAILED", f"OpenList capability HTTP {status_code}")
+
+        try:
+            body = await maybe_await(response.json())
+        except ValueError as exc:
+            raise NetdiskRapidError(
+                "OPENLIST_CAPABILITY_CHECK_FAILED",
+                "OpenList capability response is invalid",
+            ) from exc
+        return self._parse_capabilities(body)
+
     async def get_path_item(self, path: str) -> dict[str, object]:
         if not isinstance(path, str) or not path.strip():
             raise NetdiskRapidError("OPENLIST_REQUEST_INVALID", "OpenList get request path is required")
@@ -52,37 +88,7 @@ class OpenListHttpApiClient:
         if isinstance(per_page, bool) or not isinstance(per_page, int) or per_page < 1:
             raise NetdiskRapidError("OPENLIST_REQUEST_INVALID", "OpenList list request per_page must be >= 1")
         data = await self._post_data("/api/fs/list", {"path": path.strip(), "page": page, "per_page": per_page})
-        if "content" in data:
-            content = data.get("content")
-            if not isinstance(content, list | tuple) and "items" in data:
-                content = data.get("items")
-        elif "items" in data:
-            content = data.get("items")
-        else:
-            content = []
-        if not isinstance(content, list | tuple):
-            raise NetdiskRapidError("OPENLIST_RESPONSE_INVALID", "OpenList list response content is invalid")
-        if any(not isinstance(item, dict) for item in content) and "content" in data and "items" in data:
-            content = data.get("items")
-            if not isinstance(content, list | tuple):
-                raise NetdiskRapidError("OPENLIST_RESPONSE_INVALID", "OpenList list response content is invalid")
-        if any(not isinstance(item, dict) for item in content):
-            raise NetdiskRapidError("OPENLIST_RESPONSE_INVALID", "OpenList list response content items are invalid")
-        total_obj = data.get("total")
-        try:
-            if isinstance(total_obj, bool | float):
-                raise ValueError
-            if total_obj is None:
-                total = None
-            elif isinstance(total_obj, int | str):
-                total = int(total_obj)
-            else:
-                raise ValueError
-            if total is not None and total < 0:
-                raise ValueError
-        except ValueError as exc:
-            raise NetdiskRapidError("OPENLIST_RESPONSE_INVALID", "OpenList list response total is invalid") from exc
-        return OpenListPage(items=tuple(dict(item) for item in content), page=page, per_page=per_page, total=total)
+        return self._build_list_page(data, page=page, per_page=per_page)
 
     async def get_share_item(self, share_id: str, password: str | None, entry_path: str | None = None) -> dict[str, object]:
         if not isinstance(share_id, str) or not share_id.strip():
@@ -173,11 +179,7 @@ class OpenListHttpApiClient:
         await self._post_data("/api/admin/storage/delete", payload)
 
     async def _post_data(self, path: str, payload: dict[str, object]) -> dict[str, object]:
-        if not self.base_url or not self.token:
-            raise NetdiskRapidError(
-                "SOURCE_TRANSPORT_NOT_CONFIGURED",
-                "missing required OpenList source settings: NETDISK_RAPID_OPENLIST_BASE_URL, NETDISK_RAPID_OPENLIST_TOKEN",
-            )
+        self._ensure_transport()
         response = await maybe_await(self.http_client.post(self.base_url + path, json=payload, headers={"Authorization": self.token}))
         await maybe_await(response.raise_for_status())
         body = await maybe_await(response.json())
@@ -185,13 +187,137 @@ class OpenListHttpApiClient:
             raise NetdiskRapidError("OPENLIST_RESPONSE_INVALID", "OpenList response is not an object")
         code = body.get("code")
         if not self._is_success_code(code):
-            message_obj = self._first_non_blank_string(body.get("message"), body.get("msg"), "OpenList API failed")
-            message = redact_sensitive_text(message_obj, extra_secrets=(self.token,))
-            raise NetdiskRapidError("OPENLIST_API_FAILED", message)
+            self._raise_business_failure(path, body)
         data = body.get("data", body)
         if not isinstance(data, dict):
             raise NetdiskRapidError("OPENLIST_RESPONSE_INVALID", "OpenList response data is not an object")
         return data
+
+    def _ensure_transport(self) -> None:
+        if not self.base_url or not self.token:
+            raise NetdiskRapidError(
+                "SOURCE_TRANSPORT_NOT_CONFIGURED",
+                "missing required OpenList source settings: NETDISK_RAPID_OPENLIST_BASE_URL, NETDISK_RAPID_OPENLIST_TOKEN",
+            )
+
+    def _parse_capabilities(self, body: object) -> OpenListCapabilities:
+        if not isinstance(body, dict):
+            raise NetdiskRapidError("OPENLIST_CAPABILITY_CHECK_FAILED", "OpenList capability response is not an object")
+        if not self._is_success_code(body.get("code")):
+            raise NetdiskRapidError("OPENLIST_CAPABILITY_CHECK_FAILED", self._business_failure_message(body, default="OpenList capability check failed"))
+
+        data = body.get("data")
+        if not isinstance(data, dict):
+            raise NetdiskRapidError("OPENLIST_CAPABILITY_CHECK_FAILED", "OpenList capability response data is invalid")
+
+        version = data.get("version")
+        providers_obj = data.get("providers")
+        if not isinstance(version, int) or isinstance(version, bool) or version != 1 or not isinstance(providers_obj, list):
+            raise NetdiskRapidError("OPENLIST_CAPABILITY_CHECK_FAILED", "OpenList capability response contract is invalid")
+
+        providers: list[OpenListProviderCapability] = []
+        for item in providers_obj:
+            capability = self._parse_capability_item(item)
+            if capability is not None:
+                providers.append(capability)
+        return OpenListCapabilities("discovered", tuple(providers), datetime.now(UTC))
+
+    def _build_list_page(self, data: dict[str, object], *, page: int, per_page: int) -> OpenListPage:
+        content = self._list_page_content(data)
+        total = self._parse_list_total(data.get("total"))
+        return OpenListPage(items=tuple(content), page=page, per_page=per_page, total=total)
+
+    def _list_page_content(self, data: dict[str, object]) -> list[dict[str, object]]:
+        if "content" in data:
+            content = data.get("content")
+            if not isinstance(content, list | tuple) and "items" in data:
+                content = data.get("items")
+        elif "items" in data:
+            content = data.get("items")
+        else:
+            content = []
+        if not isinstance(content, list | tuple):
+            raise NetdiskRapidError("OPENLIST_RESPONSE_INVALID", "OpenList list response content is invalid")
+        if any(not isinstance(item, dict) for item in content) and "content" in data and "items" in data:
+            content = data.get("items")
+            if not isinstance(content, list | tuple):
+                raise NetdiskRapidError("OPENLIST_RESPONSE_INVALID", "OpenList list response content is invalid")
+        if any(not isinstance(item, dict) for item in content):
+            raise NetdiskRapidError("OPENLIST_RESPONSE_INVALID", "OpenList list response content items are invalid")
+        return [dict(item) for item in content]
+
+    def _parse_list_total(self, total_obj: object) -> int | None:
+        try:
+            if isinstance(total_obj, bool | float):
+                raise ValueError
+            if total_obj is None:
+                return None
+            if isinstance(total_obj, int | str):
+                total = int(total_obj)
+            else:
+                raise ValueError
+            if total < 0:
+                raise ValueError
+        except ValueError as exc:
+            raise NetdiskRapidError("OPENLIST_RESPONSE_INVALID", "OpenList list response total is invalid") from exc
+        return total
+
+    def _parse_capability_item(self, item: object) -> OpenListProviderCapability | None:
+        if not isinstance(item, dict):
+            return None
+
+        provider = item.get("provider")
+        configured = item.get("configured")
+        temporary_storage = item.get("temporary_storage")
+        message_obj = item.get("message")
+        if (
+            not isinstance(provider, str)
+            or not provider
+            or provider != provider.strip()
+            or not isinstance(configured, bool)
+            or not isinstance(temporary_storage, bool)
+        ):
+            return None
+        if message_obj is None:
+            message = None
+        elif isinstance(message_obj, str):
+            message = redact_sensitive_text(message_obj, extra_secrets=(self.token,)).strip() or None
+        else:
+            return None
+
+        try:
+            spec = require_dynamic_openlist_provider(provider)
+        except NetdiskRapidError:
+            safe_provider = redact_sensitive_text(provider, extra_secrets=(self.token,))
+            biz.warn(
+                "⚠️ OpenList capability 返回未知 provider，已忽略。建议：检查 OpenList 与 SubNotifyHub 版本是否匹配。",
+                provider=safe_provider,
+            )
+            return None
+        return OpenListProviderCapability(spec.name, configured, temporary_storage, message)
+
+    def _structured_error_code(self, body: dict[object, object]) -> str | None:
+        data = body.get("data")
+        values = [body.get("error_code"), body.get("machine_code")]
+        if isinstance(data, dict):
+            values.extend([data.get("error_code"), data.get("machine_code")])
+        for value in values:
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+        return None
+
+    def _business_failure_message(self, body: dict[object, object], *, default: str = "OpenList API failed") -> str:
+        message_obj = self._first_non_blank_string(body.get("message"), body.get("msg"), default)
+        return redact_sensitive_text(message_obj, extra_secrets=(self.token,))
+
+    def _raise_business_failure(self, path: str, body: dict[object, object]) -> None:
+        message = self._business_failure_message(body)
+        if path == "/api/admin/storage/create":
+            machine_code = self._structured_error_code(body)
+            if machine_code == "OPENLIST_PROVIDER_NOT_CONFIGURED":
+                raise NetdiskRapidError(machine_code, message)
+            raise NetdiskRapidError("OPENLIST_DYNAMIC_STORAGE_CREATE_FAILED", message)
+        raise NetdiskRapidError("OPENLIST_API_FAILED", message)
 
     def _first_non_blank_string(self, *values: object) -> str | None:
         for value in values:

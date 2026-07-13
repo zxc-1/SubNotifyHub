@@ -27,7 +27,7 @@ describe('FIELD_REGISTRY', () => {
     // Rapid 转存在 rail 上独立成页（service=rapid），保存/加载 payload 仍走 cloud115 group，
     // 后端契约不变。group 与 service 解耦是这次拆分的核心不变量，回归时不得破坏。
     const rapidIds = Object.keys(FIELD_REGISTRY).filter((id) => id.startsWith('cloud115_rapid_'))
-    expect(rapidIds).toHaveLength(11)
+    expect(rapidIds).toHaveLength(10)
     for (const id of rapidIds) {
       expect(FIELD_REGISTRY[id]?.service).toBe('rapid')
       expect(FIELD_REGISTRY[id]?.group).toBe('cloud115')
@@ -184,5 +184,7 @@ describe('KNOWN_FIELD_IDS', () => {
     expect(KNOWN_FIELD_IDS.has('hdhive_accounts')).toBe(true)
     expect(KNOWN_FIELD_IDS.has('hdhive_checkin_next_run_at')).toBe(true)
     expect(KNOWN_FIELD_IDS.has('not_a_field')).toBe(false)
+    const removedId = ['cloud115', 'rapid', 'dynamic', 'openlist', 'providers'].join('_')
+    expect(KNOWN_FIELD_IDS.has(removedId)).toBe(false)
   })
 })

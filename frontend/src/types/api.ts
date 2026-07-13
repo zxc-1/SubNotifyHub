@@ -1547,6 +1547,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/crawler/api/import/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Import Apply */
+        post: operations["import_apply_admin_crawler_api_import_apply_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/crawler/api/import/jobs/{job_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Import Job Status */
+        get: operations["import_job_status_admin_crawler_api_import_jobs__job_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/crawler/api/import/jobs/active": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Import Active Job */
+        get: operations["import_active_job_admin_crawler_api_import_jobs_active_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/crawler/api/import/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Import Preview */
+        post: operations["import_preview_admin_crawler_api_import_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/crawler/api/meta": {
         parameters: {
             query?: never;
@@ -1618,6 +1686,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/crawler/api/posters/{item_id}/external-meta/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Refresh Poster External Meta */
+        post: operations["refresh_poster_external_meta_admin_crawler_api_posters__item_id__external_meta_refresh_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/crawler/api/posters/deliver": {
         parameters: {
             query?: never;
@@ -1649,9 +1734,32 @@ export interface paths {
         put?: never;
         /**
          * Refresh Posters
-         * @description 与 ``GET /posters`` 同语义，纯重新拉取最新一页。
+         * @description 与 ``GET /posters`` 同语义，纯重新拉取最新一页（可带 section 服务端过滤）。
          */
         post: operations["refresh_posters_admin_crawler_api_posters_refresh_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/crawler/api/posters/sections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Poster Sections
+         * @description 海报墙板块筛选项：全库 DISTINCT section（动态，非配置硬编码）。
+         *
+         *     复用 ``items`` 查询已算好的 ``meta.sections``（后端已做 section→category
+         *     的 COALESCE 归一），前端据此列出板块，选中后带 ``section`` 参数走服务端过滤。
+         */
+        get: operations["list_poster_sections_admin_crawler_api_posters_sections_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3259,6 +3367,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/netdisk-rapid/capabilities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Openlist Capabilities */
+        get: operations["get_openlist_capabilities_api_netdisk_rapid_capabilities_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/netdisk-rapid/tasks": {
         parameters: {
             query?: never;
@@ -3820,6 +3945,14 @@ export interface components {
             studio: number;
             /** Subtitle */
             subtitle: number;
+        };
+        /** Body_import_preview_admin_crawler_api_import_preview_post */
+        Body_import_preview_admin_crawler_api_import_preview_post: {
+            /**
+             * File
+             * Format: binary
+             */
+            file: string;
         };
         /**
          * CleanFailedFileItem
@@ -7717,6 +7850,133 @@ export interface operations {
             };
         };
     };
+    import_apply_admin_crawler_api_import_apply_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    import_job_status_admin_crawler_api_import_jobs__job_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    import_active_job_admin_crawler_api_import_jobs_active_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    import_preview_admin_crawler_api_import_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_import_preview_admin_crawler_api_import_preview_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     crawler_meta_admin_crawler_api_meta_get: {
         parameters: {
             query?: never;
@@ -7843,6 +8103,42 @@ export interface operations {
             };
         };
     };
+    refresh_poster_external_meta_admin_crawler_api_posters__item_id__external_meta_refresh_post: {
+        parameters: {
+            query?: {
+                provider?: string | null;
+                force?: boolean;
+            };
+            header?: never;
+            path: {
+                item_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     deliver_poster_admin_crawler_api_posters_deliver_post: {
         parameters: {
             query: {
@@ -7878,6 +8174,39 @@ export interface operations {
         };
     };
     refresh_posters_admin_crawler_api_posters_refresh_post: {
+        parameters: {
+            query?: {
+                section?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_poster_sections_admin_crawler_api_posters_sections_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -10229,6 +10558,37 @@ export interface operations {
             path: {
                 batch_id: string;
             };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_openlist_capabilities_api_netdisk_rapid_capabilities_get: {
+        parameters: {
+            query?: {
+                refresh?: boolean;
+            };
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;

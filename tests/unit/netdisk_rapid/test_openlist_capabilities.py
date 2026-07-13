@@ -1,0 +1,157 @@
+from __future__ import annotations
+
+import asyncio
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from services.netdisk_rapid.errors import NetdiskRapidError
+from services.netdisk_rapid.openlist_capabilities import (
+    OpenListCapabilities,
+    OpenListCapabilityGateway,
+    OpenListProviderCapability,
+)
+
+pytestmark = pytest.mark.asyncio
+
+
+def discovered_ready(checked_at: datetime | None = None) -> OpenListCapabilities:
+    return OpenListCapabilities(
+        "discovered",
+        (OpenListProviderCapability("quark_share", True, True),),
+        checked_at or datetime(2026, 7, 12, tzinfo=UTC),
+    )
+
+
+def discovered_unconfigured() -> OpenListCapabilities:
+    return OpenListCapabilities(
+        "discovered",
+        (OpenListProviderCapability("quark_share", False, True, "driver is not configured"),),
+        datetime(2026, 7, 12, tzinfo=UTC),
+    )
+
+
+def legacy_capabilities() -> OpenListCapabilities:
+    return OpenListCapabilities("legacy_create_probe", (), datetime(2026, 7, 12, tzinfo=UTC))
+
+
+class FakeCapabilityClient:
+    def __init__(self, result: OpenListCapabilities) -> None:
+        self.result = result
+        self.calls = 0
+
+    async def get_storage_capabilities(self) -> OpenListCapabilities:
+        self.calls += 1
+        return self.result
+
+
+class BlockingCapabilityClient(FakeCapabilityClient):
+    async def get_storage_capabilities(self) -> OpenListCapabilities:
+        self.calls += 1
+        await asyncio.sleep(0)
+        return self.result
+
+
+async def test_gateway_caches_for_sixty_seconds_and_refresh_bypasses_cache() -> None:
+    now = datetime(2026, 7, 12, tzinfo=UTC)
+    current = [now]
+    client = FakeCapabilityClient(discovered_ready(now))
+    gateway = OpenListCapabilityGateway(client, ttl_seconds=60, clock=lambda: current[0])
+
+    await gateway.get_capabilities()
+    await gateway.get_capabilities()
+    assert client.calls == 1
+
+    await gateway.get_capabilities(refresh=True)
+    assert client.calls == 2
+
+    current[0] = now + timedelta(seconds=61)
+    await gateway.get_capabilities()
+    assert client.calls == 3
+
+
+async def test_gateway_rejects_discovered_unconfigured_provider_without_create() -> None:
+    gateway = OpenListCapabilityGateway(FakeCapabilityClient(discovered_unconfigured()))
+
+    with pytest.raises(NetdiskRapidError) as exc:
+        await gateway.require_temporary_storage("quark_share")
+
+    assert exc.value.code == "OPENLIST_PROVIDER_NOT_CONFIGURED"
+
+
+async def test_gateway_returns_none_for_legacy_create_probe() -> None:
+    gateway = OpenListCapabilityGateway(FakeCapabilityClient(legacy_capabilities()))
+
+    assert await gateway.require_temporary_storage("quark_share") is None
+
+
+async def test_gateway_merges_concurrent_cache_misses() -> None:
+    client = BlockingCapabilityClient(discovered_ready())
+    gateway = OpenListCapabilityGateway(client)
+
+    first, second = await asyncio.gather(gateway.get_capabilities(), gateway.get_capabilities())
+
+    assert first == second
+    assert client.calls == 1
+
+
+@pytest.mark.parametrize(
+    "capabilities",
+    [
+        OpenListCapabilities("discovered", (), datetime(2026, 7, 12, tzinfo=UTC)),
+        OpenListCapabilities(
+            "discovered",
+            (OpenListProviderCapability("quark_share", True, False),),
+            datetime(2026, 7, 12, tzinfo=UTC),
+        ),
+    ],
+)
+async def test_gateway_rejects_missing_or_non_temporary_provider(capabilities: OpenListCapabilities) -> None:
+    gateway = OpenListCapabilityGateway(FakeCapabilityClient(capabilities))
+
+    with pytest.raises(NetdiskRapidError) as exc:
+        await gateway.require_temporary_storage("quark_share")
+
+    assert exc.value.code == "OPENLIST_PROVIDER_NOT_CONFIGURED"
+
+
+@pytest.mark.parametrize("provider", ["115_share", "forged_provider"])
+async def test_gateway_rejects_non_dynamic_provider_before_client_call(provider: str) -> None:
+    client = FakeCapabilityClient(discovered_ready())
+    gateway = OpenListCapabilityGateway(client)
+
+    with pytest.raises(NetdiskRapidError) as exc:
+        await gateway.require_temporary_storage(provider)
+
+    assert exc.value.code == "SOURCE_UNSUPPORTED_PROVIDER"
+    assert client.calls == 0
+
+
+async def test_gateway_does_not_cache_client_errors() -> None:
+    class FlakyClient(FakeCapabilityClient):
+        async def get_storage_capabilities(self) -> OpenListCapabilities:
+            self.calls += 1
+            if self.calls == 1:
+                raise NetdiskRapidError("OPENLIST_CAPABILITY_CHECK_FAILED", "offline")
+            return self.result
+
+    client = FlakyClient(discovered_ready())
+    gateway = OpenListCapabilityGateway(client)
+
+    with pytest.raises(NetdiskRapidError):
+        await gateway.get_capabilities()
+    assert await gateway.get_capabilities() == discovered_ready()
+    assert client.calls == 2
+
+
+async def test_gateway_merges_concurrent_forced_refreshes() -> None:
+    client = BlockingCapabilityClient(discovered_ready())
+    gateway = OpenListCapabilityGateway(client)
+
+    first, second = await asyncio.gather(
+        gateway.get_capabilities(refresh=True),
+        gateway.get_capabilities(refresh=True),
+    )
+
+    assert first == second
+    assert client.calls == 1

@@ -11,7 +11,7 @@ from core.bool_flags import parse_bool_flag
 from core.http.clients import get_http_client
 from services.netdisk_rapid.async_utils import maybe_await
 from services.netdisk_rapid.batch_coordinator import BatchExpansionWorker, BatchTransferCoordinator
-from services.netdisk_rapid.dynamic_storage import DynamicOpenListStorageManager, OpenListDynamicTemplateRegistry, TempResourceCleanupService
+from services.netdisk_rapid.dynamic_storage import DynamicOpenListStorageManager, TempResourceCleanupService
 from services.netdisk_rapid.facade import NetdiskRapidFacade
 from services.netdisk_rapid.factory import build_runtime_config
 from services.netdisk_rapid.material_resolver import RapidMaterialResolver
@@ -19,6 +19,7 @@ from services.netdisk_rapid.models import RangeReader, RapidUploadRequest, Rapid
 from services.netdisk_rapid.native_probe import NativeProbeRegistry
 from services.netdisk_rapid.native_probes.pan115_share import Pan115ShareNativeProbe
 from services.netdisk_rapid.openlist_adapter import OpenListAdapter
+from services.netdisk_rapid.openlist_capabilities import OpenListCapabilityGateway
 from services.netdisk_rapid.openlist_client import OpenListHttpApiClient
 from services.netdisk_rapid.openlist_fallback import OpenListFallbackResolver
 from services.netdisk_rapid.options import RapidGlobalOptions
@@ -63,6 +64,7 @@ class NetdiskRapidRuntime:
 class _RuntimeComponents:
     runner: NetdiskRapidTaskRunner
     openlist_adapter: OpenListAdapter
+    capability_gateway: OpenListCapabilityGateway
     cleanup_service: TempResourceCleanupService
 
 
@@ -127,7 +129,7 @@ class NetdiskRapidRuntimeFactory:
             store=store,
             worker=worker,
             task_service=service,
-            facade=NetdiskRapidFacade(service),
+            facade=NetdiskRapidFacade(service, capability_gateway=components.capability_gateway),
             batch_worker=batch_worker,
             cleanup_task=cleanup_task,
         )
@@ -142,25 +144,20 @@ class NetdiskRapidRuntimeFactory:
     async def _build_runtime_components(self, store: Any, config) -> _RuntimeComponents:
         http_client = _SharedHttpClientProxy()
         openlist_api = OpenListHttpApiClient(base_url=config.openlist_base_url or "", token=config.openlist_token or "", http_client=http_client)
+        capability_gateway = OpenListCapabilityGateway(openlist_api, ttl_seconds=60)
         openlist_adapter = OpenListAdapter(
             base_url=config.openlist_base_url or "",
             token=config.openlist_token or "",
             api_client=openlist_api,
             http_client=http_client,
         )
-        template_registry = OpenListDynamicTemplateRegistry.from_provider_names(config.dynamic_openlist_providers)
         dynamic_manager = DynamicOpenListStorageManager(
             store=store,
             adapter=openlist_adapter,
-            template_registry=template_registry,
+            capability_gateway=capability_gateway,
             ttl_seconds=_safe_int(getattr(self.settings, "NETDISK_RAPID_TEMP_RESOURCE_TTL_SECONDS", 3600), default=3600),
         )
-        fallback = OpenListFallbackResolver(
-            adapter=openlist_adapter,
-            temp_registry=None,
-            template_registry=template_registry,
-            dynamic_manager=dynamic_manager,
-        )
+        fallback = OpenListFallbackResolver(adapter=openlist_adapter, dynamic_manager=dynamic_manager)
         cleanup_service = TempResourceCleanupService(
             store=store,
             adapter=openlist_adapter,
@@ -215,6 +212,7 @@ class NetdiskRapidRuntimeFactory:
                 target_configured={"115_normal": normal_configured, "115_open": open_configured},
             ),
             openlist_adapter=openlist_adapter,
+            capability_gateway=capability_gateway,
             cleanup_service=cleanup_service,
         )
 

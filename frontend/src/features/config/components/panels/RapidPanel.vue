@@ -5,9 +5,9 @@
 
 import FieldInput from '../FieldInput.vue'
 import FieldSecret from '../FieldSecret.vue'
-import FieldList from '../FieldList.vue'
 import FieldCheckbox from '../FieldCheckbox.vue'
 import PanelHeader from '../PanelHeader.vue'
+import RapidCapabilityStatus from '../RapidCapabilityStatus.vue'
 
 const RAPID_ICON = `<svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>`
 </script>
@@ -39,6 +39,7 @@ const RAPID_ICON = `<svg width="1em" height="1em" viewBox="0 0 24 24" fill="none
             hint="敏感字段，只写入请求体，不在页面 diff 中明文展示"
           />
         </div>
+        <RapidCapabilityStatus />
         <div class="form-check-group">
           <FieldCheckbox id="cloud115_rapid_enabled" label="启用 Rapid 转存入口" />
           <FieldCheckbox id="cloud115_rapid_allow_hybrid_hash" label="允许流式计算 SHA1 后秒传" />
@@ -73,12 +74,6 @@ const RAPID_ICON = `<svg width="1em" height="1em" viewBox="0 0 24 24" fill="none
           直链/302 只表示来源可播放或可取流，不代表目标网盘已创建文件；direct-link-only
           仅作为尝试轨迹记录，不能当作转存成功。
         </p>
-        <FieldList
-          id="cloud115_rapid_dynamic_openlist_providers"
-          label="动态 OpenList provider 白名单"
-          placeholder="quark_share, uc_share"
-          hint="逗号分隔；只允许可信内部配置，不信任外部用户传入 provider_hint"
-        />
       </details>
 
       <details class="svc-section">

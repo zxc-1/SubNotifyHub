@@ -5,15 +5,14 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+import services.netdisk_rapid.dynamic_storage as dynamic_storage
 from services.netdisk_rapid.dynamic_storage import (
     DynamicOpenListStorageManager,
-    OpenListDynamicTemplate,
-    OpenListDynamicTemplateRegistry,
     TempResourceCleanupService,
-    validate_dynamic_provider_names,
 )
 from services.netdisk_rapid.errors import NetdiskRapidError
 from services.netdisk_rapid.models import DetectedShare, HashBundle, SourceCapability, SourceObject, TemporaryResourceRecord
+from services.netdisk_rapid.openlist_capabilities import OpenListProviderCapability
 from services.netdisk_rapid.task_store import AsyncInMemoryNetdiskRapidStore
 
 pytestmark = pytest.mark.asyncio
@@ -70,64 +69,108 @@ class FakeAdapter:
         return None
 
 
+class FakeCapabilityGateway:
+    def __init__(self, *, mode: str = "ready") -> None:
+        self.mode = mode
+        self.providers: list[str] = []
+
+    async def require_temporary_storage(self, provider: str):
+        self.providers.append(provider)
+        if self.mode == "not_configured":
+            raise NetdiskRapidError("OPENLIST_PROVIDER_NOT_CONFIGURED", "请在 OpenList 配置夸克驱动")
+        if self.mode == "legacy":
+            return None
+        return OpenListProviderCapability(provider, True, True)
+
+
 def detected(provider: str = "quark_share", share_id: str = "qid") -> DetectedShare:
     return DetectedShare(provider, share_id, None, f"https://example.invalid/s/{share_id}", "high")
 
 
-def registry() -> OpenListDynamicTemplateRegistry:
-    return OpenListDynamicTemplateRegistry([OpenListDynamicTemplate(provider="quark_share", template_id="quark", template_version="v1")])
+def build_manager(
+    *,
+    store: AsyncInMemoryNetdiskRapidStore | None = None,
+    adapter: FakeAdapter | None = None,
+    capability_gateway: FakeCapabilityGateway | None = None,
+    ttl_seconds: object = 3600,
+    owner_lease_seconds: int | None = None,
+) -> DynamicOpenListStorageManager:
+    kwargs = {
+        "store": store or AsyncInMemoryNetdiskRapidStore(),
+        "adapter": adapter or FakeAdapter(),
+        "capability_gateway": capability_gateway or FakeCapabilityGateway(),
+        "ttl_seconds": ttl_seconds,
+    }
+    if owner_lease_seconds is not None:
+        kwargs["owner_lease_seconds"] = owner_lease_seconds
+    return DynamicOpenListStorageManager(**kwargs)
 
 
-async def test_template_registry_rejects_unknown_and_display_provider_names() -> None:
-    assert validate_dynamic_provider_names(["quark_share", "uc_share"]) == ("quark_share", "uc_share")
+async def test_dynamic_manager_checks_capability_before_create() -> None:
+    gateway = FakeCapabilityGateway(mode="not_configured")
+    adapter = FakeAdapter()
+    subject = build_manager(
+        store=AsyncInMemoryNetdiskRapidStore(),
+        adapter=adapter,
+        capability_gateway=gateway,
+        ttl_seconds=3600,
+    )
+
     with pytest.raises(NetdiskRapidError) as exc:
-        validate_dynamic_provider_names(["夸克网盘"])
-    assert exc.value.code == "OPENLIST_DYNAMIC_PROVIDER_INVALID"
+        await subject.acquire(detected(), owner_id="task-1")
 
-    with pytest.raises(NetdiskRapidError) as missing:
-        registry().require("baidu_share")
-    assert missing.value.code == "OPENLIST_FALLBACK_UNAVAILABLE"
-
-
-async def test_validate_dynamic_provider_names_treats_string_input_as_single_provider() -> None:
-    assert validate_dynamic_provider_names("quark_share") == ("quark_share",)
+    assert exc.value.code == "OPENLIST_PROVIDER_NOT_CONFIGURED"
+    assert gateway.providers == ["quark_share"]
+    assert adapter.created == []
 
 
-async def test_dynamic_template_rejects_nonstring_template_id_with_domain_error() -> None:
-    with pytest.raises(NetdiskRapidError) as exc:
-        OpenListDynamicTemplate(provider="quark_share", template_id=True, template_version="v1")
+async def test_dynamic_manager_legacy_mode_attempts_create() -> None:
+    adapter = FakeAdapter()
+    subject = build_manager(
+        store=AsyncInMemoryNetdiskRapidStore(),
+        adapter=adapter,
+        capability_gateway=FakeCapabilityGateway(mode="legacy"),
+        ttl_seconds=3600,
+    )
 
-    assert exc.value.code == "OPENLIST_DYNAMIC_TEMPLATE_INVALID"
+    lease = await subject.acquire(detected(), owner_id="task-1")
+
+    assert lease.source.path == "/tmp/qid/a.mkv"
+    assert len(adapter.created) == 1
 
 
-async def test_dynamic_template_rejects_nonstring_template_version_with_domain_error() -> None:
-    with pytest.raises(NetdiskRapidError) as exc:
-        OpenListDynamicTemplate(provider="quark_share", template_id="quark", template_version=True)
+async def test_dynamic_resource_id_is_stable_and_contains_no_share_secret_or_template_suffix() -> None:
+    item = detected(share_id="raw-secret-share-id")
 
-    assert exc.value.code == "OPENLIST_DYNAMIC_TEMPLATE_INVALID"
+    resource_id = dynamic_storage.dynamic_resource_id_for(item)
+
+    assert resource_id == dynamic_storage.dynamic_resource_id_for(item)
+    assert resource_id.startswith("openlist-dynamic:quark_share:")
+    assert "raw-secret-share-id" not in resource_id
+    assert resource_id.count(":") == 2
 
 
 async def test_dynamic_manager_uses_deterministic_resource_id_and_creates_once_for_two_owners() -> None:
     store = AsyncInMemoryNetdiskRapidStore()
     adapter = FakeAdapter()
-    manager = DynamicOpenListStorageManager(
+    subject = build_manager(
         store=store,
         adapter=adapter,
-        template_registry=registry(),
         ttl_seconds=3600,
         owner_lease_seconds=10800,
     )
 
-    first = await manager.acquire(detected(), owner_id="task-1")
-    second = await manager.acquire(detected(), owner_id="task-2")
+    first = await subject.acquire(detected(), owner_id="task-1")
+    second = await subject.acquire(detected(), owner_id="task-2")
 
     assert first.temporary.resource_id == second.temporary.resource_id
     assert first.temporary.resource_id.startswith("openlist-dynamic:quark_share:")
-    assert first.temporary.resource_id.endswith(":quark:v1")
+    assert first.temporary.resource_id.count(":") == 2
+    assert first.temporary.source_identity == f"quark_share:{first.temporary.resource_id}"
     assert len(adapter.created) == 1
     assert first.source.path == "/tmp/qid/a.mkv"
 
-    await manager.release(first.temporary.resource_id, "task-1")
+    await subject.release(first.temporary.resource_id, "task-1")
     due = await store.list_due_temp_resources(datetime.now(UTC) + timedelta(hours=2), limit=10)
     assert due == ()
 
@@ -135,9 +178,8 @@ async def test_dynamic_manager_uses_deterministic_resource_id_and_creates_once_f
 async def test_dynamic_manager_recreates_expired_storage_before_leasing() -> None:
     store = AsyncInMemoryNetdiskRapidStore()
     adapter = FakeAdapter()
-    templates = registry()
-    manager = DynamicOpenListStorageManager(store=store, adapter=adapter, template_registry=templates, ttl_seconds=3600)
-    resource_id = templates.require("quark_share").resource_id_for(detected())
+    subject = build_manager(store=store, adapter=adapter, ttl_seconds=3600)
+    resource_id = dynamic_storage.dynamic_resource_id_for(detected())
     expired = TemporaryResourceRecord(
         resource_id=resource_id,
         resource_type="openlist_storage",
@@ -150,7 +192,7 @@ async def test_dynamic_manager_recreates_expired_storage_before_leasing() -> Non
     )
     await store.upsert_temp_resource(expired)
 
-    acquired = await manager.acquire(detected(), owner_id="task-1")
+    acquired = await subject.acquire(detected(), owner_id="task-1")
 
     assert len(adapter.created) == 1
     assert acquired.temporary.file_id == "upstream-1"
@@ -159,25 +201,24 @@ async def test_dynamic_manager_recreates_expired_storage_before_leasing() -> Non
 
 
 async def test_dynamic_manager_treats_nonnumeric_ttl_as_minimum() -> None:
-    manager = DynamicOpenListStorageManager(
+    subject = build_manager(
         store=AsyncInMemoryNetdiskRapidStore(),
         adapter=FakeAdapter(),
-        template_registry=registry(),
         ttl_seconds="abc",
     )
 
-    assert manager.ttl_seconds == 60
-    assert manager.owner_lease_seconds == 60
+    assert subject.ttl_seconds == 60
+    assert subject.owner_lease_seconds == 60
 
 
 async def test_cleanup_deletes_expired_resource_without_active_owner_and_marks_404_done() -> None:
     store = AsyncInMemoryNetdiskRapidStore()
     adapter = FakeAdapter()
-    manager = DynamicOpenListStorageManager(store=store, adapter=adapter, template_registry=registry(), ttl_seconds=60)
-    acquired = await manager.acquire(detected(), owner_id="task-1")
+    subject = build_manager(store=store, adapter=adapter, ttl_seconds=60)
+    acquired = await subject.acquire(detected(), owner_id="task-1")
     expired = replace(acquired.temporary, expires_at=datetime.now(UTC) - timedelta(seconds=1))
     await store.upsert_temp_resource(expired)
-    await manager.release(expired.resource_id, "task-1")
+    await subject.release(expired.resource_id, "task-1")
     adapter.delete_errors.append(NetdiskRapidError("OPENLIST_STORAGE_NOT_FOUND", "not found"))
 
     cleaned = await TempResourceCleanupService(store=store, adapter=adapter, batch_size=10).run_once(datetime.now(UTC))
@@ -191,11 +232,11 @@ async def test_cleanup_deletes_expired_resource_without_active_owner_and_marks_4
 async def test_cleanup_service_treats_nonnumeric_batch_size_as_one() -> None:
     store = AsyncInMemoryNetdiskRapidStore()
     adapter = FakeAdapter()
-    manager = DynamicOpenListStorageManager(store=store, adapter=adapter, template_registry=registry(), ttl_seconds=60)
-    acquired = await manager.acquire(detected(), owner_id="task-1")
+    subject = build_manager(store=store, adapter=adapter, ttl_seconds=60)
+    acquired = await subject.acquire(detected(), owner_id="task-1")
     expired = replace(acquired.temporary, expires_at=datetime.now(UTC) - timedelta(seconds=1))
     await store.upsert_temp_resource(expired)
-    await manager.release(expired.resource_id, "task-1")
+    await subject.release(expired.resource_id, "task-1")
 
     cleaned = await TempResourceCleanupService(store=store, adapter=adapter, batch_size="abc").run_once(datetime.now(UTC))
 
@@ -206,11 +247,11 @@ async def test_cleanup_service_treats_nonnumeric_batch_size_as_one() -> None:
 async def test_cleanup_failure_increments_attempts_and_redacts_error() -> None:
     store = AsyncInMemoryNetdiskRapidStore()
     adapter = FakeAdapter()
-    manager = DynamicOpenListStorageManager(store=store, adapter=adapter, template_registry=registry(), ttl_seconds=60)
-    acquired = await manager.acquire(detected(), owner_id="task-1")
+    subject = build_manager(store=store, adapter=adapter, ttl_seconds=60)
+    acquired = await subject.acquire(detected(), owner_id="task-1")
     expired = replace(acquired.temporary, expires_at=datetime.now(UTC) - timedelta(seconds=1))
     await store.upsert_temp_resource(expired)
-    await manager.release(expired.resource_id, "task-1")
+    await subject.release(expired.resource_id, "task-1")
     adapter.delete_errors.append(RuntimeError("boom Bearer secret-token"))
 
     cleaned = await TempResourceCleanupService(store=store, adapter=adapter, batch_size=10).run_once(datetime.now(UTC))
@@ -243,9 +284,9 @@ async def test_dynamic_manager_ignores_boolean_item_path_and_uses_mount_path() -
 
     store = AsyncInMemoryNetdiskRapidStore()
     adapter = BooleanPathAdapter()
-    manager = DynamicOpenListStorageManager(store=store, adapter=adapter, template_registry=registry(), ttl_seconds=3600)
+    subject = build_manager(store=store, adapter=adapter, ttl_seconds=3600)
 
-    lease = await manager.acquire(detected(), owner_id="task-1")
+    lease = await subject.acquire(detected(), owner_id="task-1")
 
     assert lease.source.path == lease.temporary.mount_path
 
@@ -262,9 +303,9 @@ async def test_dynamic_manager_ignores_nonstring_item_path_and_uses_mount_path()
 
     store = AsyncInMemoryNetdiskRapidStore()
     adapter = NonStringPathAdapter()
-    manager = DynamicOpenListStorageManager(store=store, adapter=adapter, template_registry=registry(), ttl_seconds=3600)
+    subject = build_manager(store=store, adapter=adapter, ttl_seconds=3600)
 
-    lease = await manager.acquire(detected(), owner_id="task-1")
+    lease = await subject.acquire(detected(), owner_id="task-1")
 
     assert lease.source.path == lease.temporary.mount_path
 
@@ -285,9 +326,9 @@ async def test_dynamic_manager_treats_boolean_mount_path_as_missing() -> None:
 
     store = AsyncInMemoryNetdiskRapidStore()
     adapter = BooleanMountAdapter()
-    manager = DynamicOpenListStorageManager(store=store, adapter=adapter, template_registry=registry(), ttl_seconds=3600)
+    subject = build_manager(store=store, adapter=adapter, ttl_seconds=3600)
 
-    lease = await manager.acquire(detected(), owner_id="task-1")
+    lease = await subject.acquire(detected(), owner_id="task-1")
 
     assert lease.temporary.mount_path is None
     assert lease.source.path == "/"
@@ -301,9 +342,9 @@ async def test_dynamic_manager_treats_blank_upstream_resource_id_as_missing() ->
 
     store = AsyncInMemoryNetdiskRapidStore()
     adapter = BlankResourceAdapter()
-    manager = DynamicOpenListStorageManager(store=store, adapter=adapter, template_registry=registry(), ttl_seconds=3600)
+    subject = build_manager(store=store, adapter=adapter, ttl_seconds=3600)
 
-    lease = await manager.acquire(detected(), owner_id="task-1")
+    lease = await subject.acquire(detected(), owner_id="task-1")
 
     assert lease.temporary.file_id is None
     assert lease.temporary.resource_id.startswith("openlist-dynamic:quark_share:")
@@ -317,9 +358,9 @@ async def test_dynamic_manager_treats_nonstring_upstream_resource_id_as_missing(
 
     store = AsyncInMemoryNetdiskRapidStore()
     adapter = NonStringResourceAdapter()
-    manager = DynamicOpenListStorageManager(store=store, adapter=adapter, template_registry=registry(), ttl_seconds=3600)
+    subject = build_manager(store=store, adapter=adapter, ttl_seconds=3600)
 
-    lease = await manager.acquire(detected(), owner_id="task-1")
+    lease = await subject.acquire(detected(), owner_id="task-1")
 
     assert lease.temporary.file_id is None
     assert lease.temporary.resource_id.startswith("openlist-dynamic:quark_share:")
@@ -330,11 +371,11 @@ async def test_dynamic_manager_concurrent_acquire_creates_storage_once() -> None
 
     store = AsyncInMemoryNetdiskRapidStore()
     adapter = SlowCreateAdapter()
-    manager = DynamicOpenListStorageManager(store=store, adapter=adapter, template_registry=registry(), ttl_seconds=3600)
+    subject = build_manager(store=store, adapter=adapter, ttl_seconds=3600)
 
     first, second = await asyncio.gather(
-        manager.acquire(detected(), owner_id="task-1"),
-        manager.acquire(detected(), owner_id="task-2"),
+        subject.acquire(detected(), owner_id="task-1"),
+        subject.acquire(detected(), owner_id="task-2"),
     )
 
     assert first.temporary.resource_id == second.temporary.resource_id
@@ -344,12 +385,12 @@ async def test_dynamic_manager_concurrent_acquire_creates_storage_once() -> None
 async def test_dynamic_manager_renew_keeps_expired_resource_from_cleanup() -> None:
     store = AsyncInMemoryNetdiskRapidStore()
     adapter = FakeAdapter()
-    manager = DynamicOpenListStorageManager(store=store, adapter=adapter, template_registry=registry(), ttl_seconds=60)
-    acquired = await manager.acquire(detected(), owner_id="task-1")
+    subject = build_manager(store=store, adapter=adapter, ttl_seconds=60)
+    acquired = await subject.acquire(detected(), owner_id="task-1")
     expired = replace(acquired.temporary, expires_at=datetime.now(UTC) - timedelta(seconds=1))
     await store.upsert_temp_resource(expired)
 
-    await manager.renew(expired.resource_id, "task-1")
+    await subject.renew(expired.resource_id, "task-1")
     due = await store.list_due_temp_resources(datetime.now(UTC), limit=10)
 
     assert due == ()

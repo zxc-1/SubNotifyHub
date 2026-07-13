@@ -129,6 +129,22 @@ export interface RapidBatchSubmitReceipt {
 
 export type RapidCreateReceipt = RapidSubmitReceipt | RapidBatchSubmitReceipt
 
+export type RapidOpenListCapabilityMode = 'discovered' | 'legacy_create_probe'
+export type RapidProviderCapabilityStatus = 'ready' | 'not_configured' | 'unsupported' | 'legacy'
+
+export interface RapidProviderCapability {
+  provider: string
+  label: string
+  status: RapidProviderCapabilityStatus
+  message: string | null
+}
+
+export interface RapidOpenListCapabilities {
+  mode: RapidOpenListCapabilityMode
+  checked_at: string
+  providers: RapidProviderCapability[]
+}
+
 // ============ 列表筛选 ============
 
 export type StatusFilter = 'all' | 'running' | 'failed' | 'success'
@@ -147,7 +163,10 @@ export const ERROR_MESSAGES: Record<string, string> = {
   SOURCE_IS_DIRECTORY: '来源是目录，非单文件',
   SOURCE_URL_BLOCKED: '来源地址被安全策略拦截',
   TARGET_RAPID_MISS: '目标平台秒传未命中',
-  OPENLIST_FALLBACK_UNAVAILABLE: '无可用的 OpenList 中转模板',
+  OPENLIST_PROVIDER_NOT_CONFIGURED: '请在 OpenList 配置对应网盘驱动',
+  OPENLIST_CAPABILITY_CHECK_FAILED: 'OpenList 能力检测失败',
+  OPENLIST_AUTH_FAILED: 'OpenList Token 无效或权限不足',
+  OPENLIST_DYNAMIC_STORAGE_CREATE_FAILED: 'OpenList 临时存储创建失败',
   OPENLIST_RESPONSE_INVALID: 'OpenList 响应异常',
 }
 

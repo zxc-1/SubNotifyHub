@@ -12,21 +12,10 @@ from ports.settings_provider import get_settings
 from ports.tg_bot_api import tg_send_message
 from services.netdisk_rapid.errors import NetdiskRapidError
 from services.netdisk_rapid.options import RapidOptions
+from services.netdisk_rapid.provider_registry import dynamic_openlist_provider_specs, provider_for_host
 from services.netdisk_rapid.sanitization import redact_sensitive_text
 from tg_bot.common.bg_tasks import spawn_bg_task
 
-_PROVIDER_BY_HOST = {
-    "pan.quark.cn": "quark_share",
-    "drive.uc.cn": "uc_share",
-    "pan.baidu.com": "baidu_share",
-    "123pan.com": "123_share",
-    "www.123pan.com": "123_share",
-    "cloud.189.cn": "189_share",
-    "pan.xunlei.com": "thunder_share",
-    "mypikpak.com": "pikpak_share",
-    "www.mypikpak.com": "pikpak_share",
-}
-_115_HOSTS = {"115.com", "www.115.com", "115cdn.com", "www.115cdn.com"}
 _URL_RE = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
 _DIR_RE = re.compile(r"(?:^|\s)dir\s*[:=]\s*(\d{1,12})(?:\s|$)", re.IGNORECASE)
 _PASSWORD_RE = re.compile(r"(?:提取码|提取碼|取码|密[码碼]|password|pwd)\s*[:：=\-]?\s*([0-9A-Za-z]{3,16})", re.IGNORECASE)
@@ -111,12 +100,13 @@ def detect_supported_provider(url: str, *, explicit: bool = False) -> str | None
     host = _host(url)
     if not host:
         return None
-    for configured_host, provider in _PROVIDER_BY_HOST.items():
-        if host == configured_host or host.endswith(f".{configured_host}"):
-            return provider
-    if explicit and host in _115_HOSTS:
-        return "115_share"
-    return None
+    try:
+        provider = provider_for_host(host)
+    except NetdiskRapidError:
+        return None
+    if provider == "115_share" and not explicit:
+        return None
+    return provider
 
 
 def is_supported_rapid_share_url(url: str, *, explicit: bool = False) -> bool:
@@ -480,10 +470,33 @@ async def _operate_rapid_task(action: str, task_id: str, *, facade: Any | None =
     )
 
 
-def build_config_check_text() -> str:
+async def _capability_check_lines(facade: Any | None) -> list[str]:
+    if facade is None:
+        return ["能力模式：检测失败（秒传运行时未就绪）"]
+    try:
+        capabilities = await facade.get_openlist_capabilities(refresh=False)
+    except NetdiskRapidError as exc:
+        return [f"能力模式：检测失败（{redact_rapid_text(exc.message)}）"]
+    if capabilities.mode == "legacy_create_probe":
+        return ["能力模式：兼容检测（首次任务时验证）"]
+    by_provider = {item.provider: item for item in capabilities.providers}
+    names: list[str] = []
+    for spec in dynamic_openlist_provider_specs():
+        item = by_provider.get(spec.name)
+        if item is None or not item.configured:
+            state = "未配置"
+        elif not item.temporary_storage:
+            state = "不支持临时存储"
+        else:
+            state = "可用"
+        names.append(f"{spec.display_name} {state}")
+    return ["动态来源：" + "，".join(names), "能力模式：实时发现"]
+
+
+async def build_config_check_text(*, facade: Any | None = None) -> str:
     settings = get_settings()
-    providers = list(getattr(settings, "NETDISK_RAPID_DYNAMIC_OPENLIST_PROVIDERS", []) or [])
-    provider_text = ", ".join(str(item).strip() for item in providers if str(item).strip()) or "未配置"
+    resolved_facade = _coerce_facade(facade) or get_rapid_facade()
+    capability_lines = await _capability_check_lines(resolved_facade)
     target = resolve_target_dir(None)
     cloud115_open_token = getattr(settings, "CLOUD115_OPEN_ACCESS_TOKEN", None)
     lines = [
@@ -497,7 +510,7 @@ def build_config_check_text() -> str:
         ),
         f"115 普通通道：{_configured_label(getattr(settings, 'CLOUD115_COOKIE', None), 'Cookie')}",
         f"115 Open 通道：{_configured_text(cloud115_open_token)} {_configured_word(cloud115_open_token)}",
-        f"动态来源：{provider_text}",
+        *capability_lines,
         (
             "Hybrid Hash："
             f"{_enabled_text(getattr(settings, 'NETDISK_RAPID_ALLOW_HYBRID_HASH', False))}"

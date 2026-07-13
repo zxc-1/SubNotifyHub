@@ -305,12 +305,6 @@ export const FIELD_REGISTRY: Record<string, FieldMeta> = {
     service: 'rapid',
     type: 'number',
   },
-  cloud115_rapid_dynamic_openlist_providers: {
-    group: 'cloud115',
-    field: 'rapid_dynamic_openlist_providers',
-    service: 'rapid',
-    type: 'list',
-  },
   cloud115_rapid_batch_max_concurrency: {
     group: 'cloud115',
     field: 'rapid_batch_max_concurrency',
@@ -334,7 +328,12 @@ export const FIELD_REGISTRY: Record<string, FieldMeta> = {
   crawler_cd2_enabled: { group: 'crawler_cd2', field: 'enabled', service: 'cd2', type: 'checkbox' },
   crawler_cd2_mode: { group: 'crawler_cd2', field: 'mode', service: 'cd2', type: 'string' },
   crawler_cd2_base_url: { group: 'crawler_cd2', field: 'base_url', service: 'cd2', type: 'string' },
-  crawler_cd2_save_path: { group: 'crawler_cd2', field: 'save_path', service: 'cd2', type: 'string' },
+  crawler_cd2_save_path: {
+    group: 'crawler_cd2',
+    field: 'save_path',
+    service: 'cd2',
+    type: 'string',
+  },
   crawler_cd2_username: { group: 'crawler_cd2', field: 'username', service: 'cd2', type: 'string' },
   crawler_cd2_password: {
     group: 'crawler_cd2',
@@ -343,7 +342,12 @@ export const FIELD_REGISTRY: Record<string, FieldMeta> = {
     type: 'string',
     sensitive: true,
   },
-  crawler_cd2_grpc_addr: { group: 'crawler_cd2', field: 'grpc_addr', service: 'cd2', type: 'string' },
+  crawler_cd2_grpc_addr: {
+    group: 'crawler_cd2',
+    field: 'grpc_addr',
+    service: 'cd2',
+    type: 'string',
+  },
   crawler_cd2_token: {
     group: 'crawler_cd2',
     field: 'token',
@@ -351,14 +355,24 @@ export const FIELD_REGISTRY: Record<string, FieldMeta> = {
     type: 'string',
     sensitive: true,
   },
-  crawler_cd2_cloud_name: { group: 'crawler_cd2', field: 'cloud_name', service: 'cd2', type: 'string' },
+  crawler_cd2_cloud_name: {
+    group: 'crawler_cd2',
+    field: 'cloud_name',
+    service: 'cd2',
+    type: 'string',
+  },
   crawler_cd2_cloud_account_id: {
     group: 'crawler_cd2',
     field: 'cloud_account_id',
     service: 'cd2',
     type: 'string',
   },
-  crawler_cd2_auto_mkdir: { group: 'crawler_cd2', field: 'auto_mkdir', service: 'cd2', type: 'checkbox' },
+  crawler_cd2_auto_mkdir: {
+    group: 'crawler_cd2',
+    field: 'auto_mkdir',
+    service: 'cd2',
+    type: 'checkbox',
+  },
   crawler_cd2_webhook_secret: {
     group: 'crawler_cd2',
     field: 'webhook_secret',

@@ -7,6 +7,7 @@ from typing import Any
 import pytest
 
 from services.netdisk_rapid.errors import NetdiskRapidError
+from services.netdisk_rapid.openlist_capabilities import OpenListCapabilities, OpenListProviderCapability
 from tg_bot.features.rapid import callbacks, service, views
 
 
@@ -32,7 +33,8 @@ def test_rapid_menu_keyboard_contains_first_version_actions_without_bulk_operati
     assert "取消全部" not in all_text
 
 
-def test_config_check_text_masks_sensitive_values(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.asyncio
+async def test_config_check_text_masks_sensitive_values(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         service,
         "get_settings",
@@ -42,7 +44,6 @@ def test_config_check_text_masks_sensitive_values(monkeypatch: pytest.MonkeyPatc
             NETDISK_RAPID_OPENLIST_TOKEN="openlist-secret-token",
             CLOUD115_COOKIE="UID=secret-cookie",
             CLOUD115_OPEN_ACCESS_TOKEN="open-secret-token",
-            NETDISK_RAPID_DYNAMIC_OPENLIST_PROVIDERS=["quark_share", "uc_share"],
             NETDISK_RAPID_ALLOW_HYBRID_HASH=False,
             NETDISK_RAPID_HYBRID_MAX_BYTES=0,
             NETDISK_RAPID_UPLOAD_FALLBACK_ENABLED=False,
@@ -56,14 +57,27 @@ def test_config_check_text_masks_sensitive_values(monkeypatch: pytest.MonkeyPatc
         ),
     )
 
-    text = service.build_config_check_text()
+    class FakeFacade:
+        async def get_openlist_capabilities(self, *, refresh: bool = False):
+            assert refresh is False
+            return OpenListCapabilities(
+                "discovered",
+                (
+                    OpenListProviderCapability("quark_share", True, True),
+                    OpenListProviderCapability("uc_share", False, True, "token=secret https://upstream.invalid"),
+                ),
+                datetime(2026, 7, 12, tzinfo=UTC),
+            )
+
+    text = await service.build_config_check_text(facade=FakeFacade())
 
     assert "🔎 秒传配置检查" in text
     assert "Rapid：✅ 已启用" in text
     assert "OpenList：✅ Base URL 已配置 / ✅ Token 已配置" in text
     assert "115 普通通道：✅ Cookie 已配置" in text
     assert "115 Open 通道：✅ 已配置" in text
-    assert "动态来源：quark_share, uc_share" in text
+    assert "动态来源：夸克 可用，UC 未配置" in text
+    assert "能力模式：实时发现" in text
     assert "默认目标目录：自定义：电影 (cid=12345)" in text
     assert "openlist-secret-token" not in text
     assert "secret-cookie" not in text
@@ -173,7 +187,11 @@ async def test_rapid_callbacks_dispatch_list_retry_cancel_and_config(monkeypatch
     monkeypatch.setattr(callbacks, "list_rapid_tasks", _fake_list_tasks)
     monkeypatch.setattr(callbacks, "retry_rapid_task", _fake_retry)
     monkeypatch.setattr(callbacks, "cancel_rapid_task", _fake_cancel)
-    monkeypatch.setattr(callbacks, "build_config_check_text", lambda: "🔎 秒传配置检查")
+
+    async def _build_config_check_text() -> str:
+        return "🔎 秒传配置检查"
+
+    monkeypatch.setattr(callbacks, "build_config_check_text", _build_config_check_text)
 
     base_cb = {"id": "cb", "message": {"message_id": 501, "chat": {"id": 1001}}, "from": {"id": 2002}}
     await callbacks.process_rapid_callback({**base_cb, "data": "rapid:list:failed"})
@@ -189,7 +207,8 @@ async def test_rapid_callbacks_dispatch_list_retry_cancel_and_config(monkeypatch
     assert sent[2] == "🔎 秒传配置检查"
 
 
-def test_config_check_text_says_unconfigured_when_sensitive_values_absent(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.asyncio
+async def test_config_check_text_says_unconfigured_when_sensitive_values_absent(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         service,
         "get_settings",
@@ -199,7 +218,6 @@ def test_config_check_text_says_unconfigured_when_sensitive_values_absent(monkey
             NETDISK_RAPID_OPENLIST_TOKEN=None,
             CLOUD115_COOKIE=None,
             CLOUD115_OPEN_ACCESS_TOKEN=None,
-            NETDISK_RAPID_DYNAMIC_OPENLIST_PROVIDERS=[],
             NETDISK_RAPID_ALLOW_HYBRID_HASH=False,
             NETDISK_RAPID_HYBRID_MAX_BYTES=0,
             NETDISK_RAPID_UPLOAD_FALLBACK_ENABLED=False,
@@ -213,11 +231,54 @@ def test_config_check_text_says_unconfigured_when_sensitive_values_absent(monkey
         ),
     )
 
-    text = service.build_config_check_text()
+    monkeypatch.setattr(service, "get_rapid_facade", lambda: None)
+    text = await service.build_config_check_text(facade=None)
 
     assert "OpenList：❌ Base URL 未配置 / ❌ Token 未配置" in text
     assert "115 普通通道：❌ Cookie 未配置" in text
     assert "115 Open 通道：❌ 未配置" in text
+    assert "能力模式：检测失败（秒传运行时未就绪）" in text
+
+
+@pytest.mark.asyncio
+async def test_config_check_describes_legacy_mode() -> None:
+    class LegacyFacade:
+        async def get_openlist_capabilities(self, *, refresh: bool = False):
+            assert refresh is False
+            return OpenListCapabilities("legacy_create_probe", (), datetime(2026, 7, 12, tzinfo=UTC))
+
+    text = await service.build_config_check_text(facade=LegacyFacade())
+
+    assert "能力模式：兼容检测（首次任务时验证）" in text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("code", ["OPENLIST_AUTH_FAILED", "OPENLIST_CAPABILITY_CHECK_FAILED"])
+async def test_config_check_formats_capability_errors_without_secrets(code: str) -> None:
+    class ErrorFacade:
+        async def get_openlist_capabilities(self, *, refresh: bool = False):
+            raise NetdiskRapidError(code, "token=secret https://upstream.invalid")
+
+    text = await service.build_config_check_text(facade=ErrorFacade())
+
+    assert "能力模式：检测失败" in text
+    assert "secret" not in text
+    assert "upstream.invalid" not in text
+
+
+@pytest.mark.asyncio
+async def test_config_check_marks_non_temporary_provider_unsupported() -> None:
+    class UnsupportedFacade:
+        async def get_openlist_capabilities(self, *, refresh: bool = False):
+            return OpenListCapabilities(
+                "discovered",
+                (OpenListProviderCapability("quark_share", True, False),),
+                datetime(2026, 7, 12, tzinfo=UTC),
+            )
+
+    text = await service.build_config_check_text(facade=UnsupportedFacade())
+
+    assert "夸克 不支持临时存储" in text
 
 
 @pytest.mark.asyncio

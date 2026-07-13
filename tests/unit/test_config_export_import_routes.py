@@ -82,7 +82,11 @@ class TestImportEndpoint:
 
         async def _fake_import(payload, *, app, user):
             captured["payload"] = payload
-            return {"ok": True, "flash": {"title": "已保存", "body": "ok"}}
+            return {
+                "ok": True,
+                "flash": {"title": "已保存", "body": "ok"},
+                "ignored_fields": ["cloud115.removed_field"],
+            }
 
         with patch("admin.routes_config._build_admin_config_usecase") as mk:
             mk.return_value.import_config = AsyncMock(side_effect=_fake_import)
@@ -97,6 +101,7 @@ class TestImportEndpoint:
             result = run_async(import_admin_config(req, user="admin"))
 
         assert result["ok"] is True
+        assert result["ignored_fields"] == ["cloud115.removed_field"]
         assert captured["payload"]["config"]["settings"]["emby_api_key"] == "k"
 
     def test_import_decrypts_encrypted_envelope(self):

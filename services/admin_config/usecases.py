@@ -429,12 +429,30 @@ class AdminConfigUsecase:
             "meta": {
                 "app": "SubNotifyHub",
                 "kind": "config-export",
-                "schema_version": 1,
+                "schema_version": 2,
                 "includes_secrets": include_secrets,
                 "exported_at": datetime.now(timezone.utc).isoformat(),
             },
             "config": config,
         }
+
+    def _filter_import_config(self, config: dict[str, Any]) -> tuple[dict[str, dict[str, Any]], list[str]]:
+        filtered: dict[str, dict[str, Any]] = {}
+        ignored: list[str] = []
+        for group, group_data in config.items():
+            if not isinstance(group, str) or not isinstance(group_data, dict):
+                raise ValueError(f"无效的配置导出文件：config.{group} 必须是对象")
+            known_fields = self.config_key_mapping.get(group, {})
+            accepted: dict[str, Any] = {}
+            for field_name, value in group_data.items():
+                if isinstance(field_name, str) and field_name in known_fields:
+                    accepted[field_name] = value
+                else:
+                    ignored.append(f"{group}.{field_name}")
+            if accepted:
+                filtered[group] = accepted
+        ignored.sort()
+        return filtered, ignored
 
     async def import_config(self, payload: dict[str, Any], *, app: Any | None, user: str) -> dict[str, Any]:
         """校验导出文件信封后，把 config 段走 save_unified_config 落库并热重载。
@@ -447,10 +465,15 @@ class AdminConfigUsecase:
         meta = payload.get("meta")
         if not isinstance(meta, dict) or meta.get("kind") != "config-export":
             raise ValueError("无效的配置导出文件：缺少 meta.kind=config-export")
+        schema_version = meta.get("schema_version")
+        if isinstance(schema_version, bool) or not isinstance(schema_version, int) or schema_version not in {1, 2}:
+            raise ValueError("无效的配置导出文件：仅支持 schema_version 1 或 2")
         config = payload.get("config")
         if not isinstance(config, dict):
             raise ValueError("无效的配置导出文件：缺少 config 字段")
-        return await self.save_unified_config(config, app=app, user=user)
+        filtered, ignored_fields = self._filter_import_config(config)
+        result = await self.save_unified_config(filtered, app=app, user=user)
+        return {**result, "ignored_fields": ignored_fields}
 
     async def get_config_json(self) -> dict[str, Any]:
         """Backward-compatible legacy API."""

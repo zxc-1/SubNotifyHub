@@ -44,6 +44,39 @@ class FakeHttp:
         return FakeResponse({"code": 200, "data": {}})
 
 
+class CreateFailureHttp(FakeHttp):
+    def __init__(self, error_code: str, message: str) -> None:
+        super().__init__()
+        self.error_code = error_code
+        self.message = message
+
+    def post(self, url: str, json: dict[str, object], headers: dict[str, str]):
+        self.posts.append((url, json, headers))
+        return FakeResponse({"code": 400, "error_code": self.error_code, "message": self.message, "data": {}})
+
+
+async def test_create_storage_preserves_structured_provider_not_configured() -> None:
+    client = OpenListHttpApiClient(
+        base_url="https://openlist.example", token="token", http_client=CreateFailureHttp("OPENLIST_PROVIDER_NOT_CONFIGURED", "driver is not configured")
+    )
+
+    with pytest.raises(NetdiskRapidError) as exc:
+        await client.create_temporary_storage(DetectedShare("quark_share", "qid", None, "https://pan.quark.cn/s/qid", "high"))
+
+    assert exc.value.code == "OPENLIST_PROVIDER_NOT_CONFIGURED"
+
+
+async def test_create_storage_maps_unknown_machine_code_to_create_failed() -> None:
+    client = OpenListHttpApiClient(
+        base_url="https://openlist.example", token="token", http_client=CreateFailureHttp("UPSTREAM_CREATE_REJECTED", "create rejected")
+    )
+
+    with pytest.raises(NetdiskRapidError) as exc:
+        await client.create_temporary_storage(DetectedShare("quark_share", "qid", None, "https://pan.quark.cn/s/qid", "high"))
+
+    assert exc.value.code == "OPENLIST_DYNAMIC_STORAGE_CREATE_FAILED"
+
+
 async def test_openlist_http_client_sends_token_in_header_and_pages_list_path() -> None:
     http = FakeHttp()
     client = OpenListHttpApiClient(base_url="https://openlist.example/", token="openlist-token", http_client=http)
