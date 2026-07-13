@@ -140,7 +140,7 @@ class FakePreflight:
 
 
 class RaisingDynamicFallback(FakeFallback):
-    def __init__(self, code="OPENLIST_FALLBACK_UNAVAILABLE", message="no template"):
+    def __init__(self, code="OPENLIST_CAPABILITY_CHECK_FAILED", message="capability check failed"):
         super().__init__(source(), None)
         self.code = code
         self.message = message
@@ -642,21 +642,21 @@ async def test_native_preflight_preserves_failure_code_without_source_object():
 
 async def test_dynamic_fallback_error_records_reject_attempt():
     native = FakeNativeRegistry(NativeProbeResult(error_code="NATIVE_PROBE_UNIMPLEMENTED", error_message="not implemented"))
-    fallback = RaisingDynamicFallback("OPENLIST_FALLBACK_UNAVAILABLE", "no OpenList template")
+    fallback = RaisingDynamicFallback("OPENLIST_CAPABILITY_CHECK_FAILED", "capability check failed")
     app = usecase(native, fallback, {"115_normal": FakeTarget(), "115_open": FakeTarget()})
 
     result = await app.transfer_share(ShareInput("https://pan.quark.cn/s/qid"), target_cid="0", target_type="115_normal")
 
     assert result.success is False
-    assert result.error_code == "OPENLIST_FALLBACK_UNAVAILABLE"
+    assert result.error_code == "OPENLIST_CAPABILITY_CHECK_FAILED"
     assert [attempt.error_code for attempt in result.attempts] == [
         "NATIVE_PROBE_UNIMPLEMENTED",
-        "OPENLIST_FALLBACK_UNAVAILABLE",
+        "OPENLIST_CAPABILITY_CHECK_FAILED",
     ]
     assert result.attempts[-1].transfer_mode is TransferMode.REJECT
     assert result.attempts[-1].material_mode is MaterialMode.REJECT
     assert result.attempts[-1].source_stage is SourceStage.NONE
-    assert app.store.list_tasks()[-1].error_code == "OPENLIST_FALLBACK_UNAVAILABLE"
+    assert app.store.list_tasks()[-1].error_code == "OPENLIST_CAPABILITY_CHECK_FAILED"
 
 
 class ReleasingDynamicFallback(FakeFallback):
