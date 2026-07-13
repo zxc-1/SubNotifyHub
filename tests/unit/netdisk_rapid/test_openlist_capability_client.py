@@ -11,9 +11,10 @@ pytestmark = pytest.mark.asyncio
 
 
 class CapabilityResponse:
-    def __init__(self, payload: object, status_code: int = 200) -> None:
+    def __init__(self, payload: object, status_code: int = 200, *, content_type: str | None = None) -> None:
         self._payload = payload
         self.status_code = status_code
+        self.headers = {"content-type": content_type} if content_type else {}
 
     def json(self) -> object:
         return self._payload
@@ -65,6 +66,24 @@ async def test_get_storage_capabilities_parses_discovered_providers() -> None:
 @pytest.mark.parametrize("status_code", [404, 405])
 async def test_get_storage_capabilities_uses_legacy_mode_only_for_missing_endpoint(status_code: int) -> None:
     client = OpenListHttpApiClient(base_url="https://openlist.example", token="token", http_client=CapabilityHttp(status_code=status_code, payload={}))
+
+    result = await client.get_storage_capabilities()
+
+    assert result.mode == "legacy_create_probe"
+    assert result.providers == ()
+
+
+async def test_get_storage_capabilities_treats_openlist_spa_html_as_legacy_endpoint() -> None:
+    class SpaFallbackHttp(CapabilityHttp):
+        async def get(self, url: str, headers: dict[str, str]) -> CapabilityResponse:
+            self.gets.append((url, headers))
+            return CapabilityResponse({}, 200, content_type="text/html; charset=utf-8")
+
+    client = OpenListHttpApiClient(
+        base_url="https://openlist.example",
+        token="token",
+        http_client=SpaFallbackHttp(payload={}),
+    )
 
     result = await client.get_storage_capabilities()
 

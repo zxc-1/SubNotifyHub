@@ -65,6 +65,10 @@ class OpenListHttpApiClient:
             raise NetdiskRapidError("OPENLIST_AUTH_FAILED", "OpenList authentication failed")
         if isinstance(status_code, int) and status_code >= 400:
             raise NetdiskRapidError("OPENLIST_CAPABILITY_CHECK_FAILED", f"OpenList capability HTTP {status_code}")
+        headers = getattr(response, "headers", {})
+        content_type = headers.get("content-type", "") if hasattr(headers, "get") else ""
+        if status_code == 200 and isinstance(content_type, str) and content_type.lower().split(";", 1)[0].strip() == "text/html":
+            return OpenListCapabilities("legacy_create_probe", (), datetime.now(UTC))
 
         try:
             body = await maybe_await(response.json())
