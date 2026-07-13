@@ -16,6 +16,7 @@ The P0+P1 HTTP surface is backend-only:
 - `POST /api/netdisk-rapid/tasks` returns a task receipt (`task_id`, `kind="task"`, `status="pending"`) for single-file sources.
 - OpenList directory submissions return a batch receipt (`batch_id`, `kind="batch"`, `expansion_status="pending"`) and do not wait for pagination/expansion.
 - `GET /api/netdisk-rapid/tasks` returns `{items, next_cursor}`; never a bare list.
+- `GET /api/netdisk-rapid/capabilities` returns the redacted OpenList capability status in fixed provider order; `refresh=true` explicitly bypasses the 60-second cache.
 - `GET /api/netdisk-rapid/tasks/{task_id}` and `/batches/{batch_id}` return execution views with progress/status/error fields.
 - retry/cancel operations reuse the existing `task_id` / `batch_id` and append attempt records instead of creating replacement records.
 
@@ -34,8 +35,8 @@ The package owns these contracts:
 
 ## OpenList dynamic storage
 
-- Dynamic OpenList fallback only accepts provider **machine names** such as `quark_share`; Chinese display names are rejected during config validation.
-- Resource ids are deterministic and do not embed raw share ids: `openlist-dynamic:<provider>:<share_id_hash>:<template_id>:<template_version>`.
+- Dynamic OpenList fallback only accepts the fixed provider registry. OpenList capability discovery is the availability source; HTTP 404/405 on the capability endpoint enters legacy create-probe mode, while auth/network/5xx errors remain failures.
+- Resource ids are deterministic and do not embed raw share ids: `openlist-dynamic:<provider>:<share_id_hash>`.
 - Concurrent acquire of the same resource is create-once within the process; owner leases prevent cleanup while any active lease remains.
 - Cleanup deletes only resources recorded by this runtime store and only when expired with no active owner. OpenList 404/not-found delete is treated as cleanup done; other failures increment `cleanup_attempt_count` and store a redacted `last_error`.
 

@@ -40,6 +40,20 @@
         "title": "AdultScoringWeightsItem",
         "type": "object"
       },
+      "Body_import_preview_admin_crawler_api_import_preview_post": {
+        "properties": {
+          "file": {
+            "format": "binary",
+            "title": "File",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "Body_import_preview_admin_crawler_api_import_preview_post",
+        "type": "object"
+      },
       "CleanFailedFileItem": {
         "additionalProperties": false,
         "description": "``failed_files[]`` 元素 (file_id + error)。",
@@ -4323,7 +4337,7 @@
   },
   "info": {
     "title": "SubNotifyHub",
-    "version": "2.0.0"
+    "version": "2.0.3"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -7259,6 +7273,160 @@
         ]
       }
     },
+    "/admin/crawler/api/import/apply": {
+      "post": {
+        "operationId": "import_apply_admin_crawler_api_import_apply_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Body",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Import Apply Admin Crawler Api Import Apply Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Import Apply",
+        "tags": [
+          "crawler"
+        ]
+      }
+    },
+    "/admin/crawler/api/import/jobs/{job_id}": {
+      "get": {
+        "operationId": "import_job_status_admin_crawler_api_import_jobs__job_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Import Job Status Admin Crawler Api Import Jobs  Job Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Import Job Status",
+        "tags": [
+          "crawler"
+        ]
+      }
+    },
+    "/admin/crawler/api/import/jobs/active": {
+      "get": {
+        "operationId": "import_active_job_admin_crawler_api_import_jobs_active_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Import Active Job Admin Crawler Api Import Jobs Active Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Import Active Job",
+        "tags": [
+          "crawler"
+        ]
+      }
+    },
+    "/admin/crawler/api/import/preview": {
+      "post": {
+        "operationId": "import_preview_admin_crawler_api_import_preview_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_import_preview_admin_crawler_api_import_preview_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Import Preview Admin Crawler Api Import Preview Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Import Preview",
+        "tags": [
+          "crawler"
+        ]
+      }
+    },
     "/admin/crawler/api/meta": {
       "get": {
         "operationId": "crawler_meta_admin_crawler_api_meta_get",
@@ -7482,6 +7650,76 @@
         ]
       }
     },
+    "/admin/crawler/api/posters/{item_id}/external-meta/refresh": {
+      "post": {
+        "operationId": "refresh_poster_external_meta_admin_crawler_api_posters__item_id__external_meta_refresh_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "provider",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Provider"
+            }
+          },
+          {
+            "in": "query",
+            "name": "force",
+            "required": false,
+            "schema": {
+              "default": true,
+              "title": "Force",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Refresh Poster External Meta Admin Crawler Api Posters  Item Id  External Meta Refresh Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Refresh Poster External Meta",
+        "tags": [
+          "crawler"
+        ]
+      }
+    },
     "/admin/crawler/api/posters/deliver": {
       "post": {
         "description": "投递海报：UI 端只传 id（query），BFF 注入默认 deliver_to / save_path。",
@@ -7531,8 +7769,20 @@
     },
     "/admin/crawler/api/posters/refresh": {
       "post": {
-        "description": "与 ``GET /posters`` 同语义，纯重新拉取最新一页。",
+        "description": "与 ``GET /posters`` 同语义，纯重新拉取最新一页（可带 section 服务端过滤）。",
         "operationId": "refresh_posters_admin_crawler_api_posters_refresh_post",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "section",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Section",
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -7545,9 +7795,43 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "Refresh Posters",
+        "tags": [
+          "crawler"
+        ]
+      }
+    },
+    "/admin/crawler/api/posters/sections": {
+      "get": {
+        "description": "海报墙板块筛选项：全库 DISTINCT section（动态，非配置硬编码）。\n\n复用 ``items`` 查询已算好的 ``meta.sections``（后端已做 section→category\n的 COALESCE 归一），前端据此列出板块，选中后带 ``section`` 参数走服务端过滤。",
+        "operationId": "list_poster_sections_admin_crawler_api_posters_sections_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Poster Sections Admin Crawler Api Posters Sections Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Poster Sections",
         "tags": [
           "crawler"
         ]
@@ -10681,6 +10965,44 @@
           }
         },
         "summary": "Retry Batch"
+      }
+    },
+    "/api/netdisk-rapid/capabilities": {
+      "get": {
+        "operationId": "get_openlist_capabilities_api_netdisk_rapid_capabilities_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "refresh",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Refresh",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Openlist Capabilities"
       }
     },
     "/api/netdisk-rapid/tasks": {

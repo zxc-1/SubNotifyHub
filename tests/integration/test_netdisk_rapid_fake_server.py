@@ -5,12 +5,8 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from services.netdisk_rapid.batch_coordinator import BatchTransferCoordinator
-from services.netdisk_rapid.dynamic_storage import (
-    DynamicOpenListStorageManager,
-    OpenListDynamicTemplate,
-    OpenListDynamicTemplateRegistry,
-    TempResourceCleanupService,
-)
+from services.netdisk_rapid.dynamic_storage import DynamicOpenListStorageManager, TempResourceCleanupService
+from services.netdisk_rapid.errors import NetdiskRapidError
 from services.netdisk_rapid.material_resolver import RapidMaterialResolver
 from services.netdisk_rapid.models import (
     DetectedShare,
@@ -22,6 +18,7 @@ from services.netdisk_rapid.models import (
     TemporaryResourceRecord,
 )
 from services.netdisk_rapid.openlist_adapter import OpenListAdapter
+from services.netdisk_rapid.openlist_capabilities import OpenListProviderCapability
 from services.netdisk_rapid.openlist_client import OpenListPage
 from services.netdisk_rapid.openlist_fallback import OpenListFallbackResolver
 from services.netdisk_rapid.options import RapidBatchOptions, RapidGlobalOptions
@@ -35,6 +32,33 @@ from services.netdisk_rapid.upload_uploader import UploadFallbackRequest, Upload
 from services.netdisk_rapid.usecase import NetdiskRapidUsecase
 
 pytestmark = pytest.mark.asyncio
+
+
+class FakeCapabilityGateway:
+    def __init__(self, mode: str) -> None:
+        self.mode = mode
+        self.calls = 0
+
+    async def require_temporary_storage(self, provider: str):
+        self.calls += 1
+        if self.mode == "not_configured":
+            raise NetdiskRapidError("OPENLIST_PROVIDER_NOT_CONFIGURED", "driver is not configured")
+        if self.mode == "legacy":
+            return None
+        return OpenListProviderCapability(provider, True, True)
+
+
+def quark_share() -> DetectedShare:
+    return DetectedShare("quark_share", "qid", None, "https://pan.quark.cn/s/qid", "high")
+
+
+def dynamic_manager(store, openlist_adapter, *, mode: str) -> DynamicOpenListStorageManager:
+    return DynamicOpenListStorageManager(
+        store=store,
+        adapter=openlist_adapter,
+        capability_gateway=FakeCapabilityGateway(mode),
+        ttl_seconds=60,
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -135,6 +159,50 @@ class FakeOpenListApi:
         self.deleted.append(temporary.resource_id)
 
 
+async def test_fake_server_discovered_quark_creates_once_and_continues() -> None:
+    store = AsyncInMemoryNetdiskRapidStore()
+    openlist_api = FakeOpenListApi()
+    adapter = OpenListAdapter(base_url="http://openlist.fake", token="token", api_client=openlist_api)
+    gateway = FakeCapabilityGateway("ready")
+    manager = DynamicOpenListStorageManager(
+        store=store,
+        adapter=adapter,
+        capability_gateway=gateway,
+        ttl_seconds=60,
+    )
+
+    lease = await manager.acquire(quark_share(), owner_id="task-1")
+
+    assert gateway.calls == 1
+    assert openlist_api.created == 1
+    assert lease.source.path == "/tmp/qid/a.mkv"
+
+
+async def test_fake_server_unconfigured_quark_never_creates_storage() -> None:
+    store = AsyncInMemoryNetdiskRapidStore()
+    openlist_api = FakeOpenListApi()
+    adapter = OpenListAdapter(base_url="http://openlist.fake", token="token", api_client=openlist_api)
+    manager = dynamic_manager(store, adapter, mode="not_configured")
+
+    with pytest.raises(NetdiskRapidError) as exc:
+        await manager.acquire(quark_share(), owner_id="task-1")
+
+    assert exc.value.code == "OPENLIST_PROVIDER_NOT_CONFIGURED"
+    assert openlist_api.created == 0
+
+
+async def test_fake_server_legacy_endpoint_attempts_create() -> None:
+    store = AsyncInMemoryNetdiskRapidStore()
+    openlist_api = FakeOpenListApi()
+    adapter = OpenListAdapter(base_url="http://openlist.fake", token="token", api_client=openlist_api)
+    manager = dynamic_manager(store, adapter, mode="legacy")
+
+    lease = await manager.acquire(quark_share(), owner_id="task-1")
+
+    assert lease.temporary.provider == "quark_share"
+    assert openlist_api.created == 1
+
+
 class Fake115Http:
     def __init__(self) -> None:
         self.posts: list[tuple[str, dict[str, object], dict[str, str]]] = []
@@ -192,7 +260,10 @@ async def test_fake_server_openlist_strict_to_115_sign_check_success() -> None:
     openlist_api = FakeOpenListApi()
     range_http = FakeRangeHttp()
     adapter = OpenListAdapter(base_url="http://openlist.fake", token="openlist-token", api_client=openlist_api, http_client=range_http)
-    fallback = OpenListFallbackResolver(adapter=adapter, temp_registry=None, template_registry=OpenListDynamicTemplateRegistry(["quark_share"]))
+    fallback = OpenListFallbackResolver(
+        adapter=adapter,
+        dynamic_manager=dynamic_manager(AsyncInMemoryNetdiskRapidStore(), adapter, mode="ready"),
+    )
     target_http = Fake115Http()
     target = Pan115NormalRapidStrategy(
         cookie="UID=secret",
@@ -222,13 +293,8 @@ async def test_fake_server_dynamic_storage_cleanup_and_batch_pagination() -> Non
     store = AsyncInMemoryNetdiskRapidStore()
     openlist_api = FakeOpenListApi()
     adapter = OpenListAdapter(base_url="http://openlist.fake", token="token", api_client=openlist_api)
-    manager = DynamicOpenListStorageManager(
-        store=store,
-        adapter=adapter,
-        template_registry=OpenListDynamicTemplateRegistry([OpenListDynamicTemplate("quark_share", "quark", "v1")]),
-        ttl_seconds=60,
-    )
-    lease = await manager.acquire(DetectedShare("quark_share", "qid", None, "https://pan.quark.cn/s/qid", "high"), owner_id="task-1")
+    manager = dynamic_manager(store, adapter, mode="ready")
+    lease = await manager.acquire(quark_share(), owner_id="task-1")
     await manager.release(lease.temporary.resource_id, "task-1")
     await store.upsert_temp_resource(lease.temporary.__class__(**{**lease.temporary.__dict__, "expires_at": datetime.now(UTC) - timedelta(seconds=1)}))
 
