@@ -1,4 +1,4 @@
-from services.netdisk_rapid.options import RapidBatchOptions, RapidGlobalOptions, build_effective_options
+from services.netdisk_rapid.options import RapidBatchOptions, RapidGlobalOptions, RapidOptions, build_effective_options
 from services.netdisk_rapid.sanitization import redact_sensitive_text
 
 
@@ -200,3 +200,13 @@ def test_redact_sensitive_text_keeps_non_sensitive_json_fields():
     redacted = redact_sensitive_text(raw)
     assert "movie.mkv" in redacted
     assert "12345" in redacted
+
+
+def test_enabled_hybrid_hash_uses_safe_default_when_global_limit_is_zero() -> None:
+    effective = build_effective_options(
+        RapidGlobalOptions(allow_hybrid_hash=True, hybrid_max_bytes=0),
+        RapidOptions(allow_hybrid_hash=True),
+    )
+
+    assert effective.allow_hybrid_hash is True
+    assert effective.hybrid_max_bytes == 2 * 1024 * 1024 * 1024
