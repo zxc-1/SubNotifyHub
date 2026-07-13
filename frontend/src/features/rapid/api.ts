@@ -8,6 +8,7 @@ import type {
   RapidAttemptView,
   RapidBatchView,
   RapidCreateReceipt,
+  RapidOpenListCapabilities,
   RapidSubmitReceipt,
   RapidTaskPage,
   RapidTaskView,
@@ -55,6 +56,9 @@ export interface ListTasksParams {
 }
 
 export interface RapidApi {
+  capabilities: {
+    get(refresh?: boolean, signal?: AbortSignal): Promise<RapidOpenListCapabilities>
+  }
   tasks: {
     list(params?: ListTasksParams, signal?: AbortSignal): Promise<RapidTaskPage>
     get(taskId: string, signal?: AbortSignal): Promise<RapidTaskView>
@@ -73,6 +77,16 @@ export interface RapidApi {
 export function useRapidApi(): RapidApi {
   const api = useApi()
   return {
+    capabilities: {
+      async get(refresh = false, signal) {
+        const raw = await api.get(
+          `${PREFIX}/capabilities`,
+          refresh ? { refresh: true } : undefined,
+          { signal },
+        )
+        return unwrap<RapidOpenListCapabilities>(raw)
+      },
+    },
     tasks: {
       async list(params = {}, signal) {
         const query: Record<string, unknown> = {}
