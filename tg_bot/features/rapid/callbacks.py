@@ -44,7 +44,7 @@ async def process_rapid_callback(cb: dict[str, Any]) -> None:
         await tg_send_message(chat_id, _format_operation_outcome(outcome, ok_prefix="✅ 已请求取消", fail_prefix="❌ 取消失败"))
         return
     if action == "config":
-        await tg_send_message(chat_id, build_config_check_text())
+        await tg_send_message(chat_id, await build_config_check_text())
         return
     if action == "new":
         await tg_send_message(chat_id, "➕ 请发送支持的网盘分享链接，或使用 /rapid <链接>；可追加 dir=<cid>。")
