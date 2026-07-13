@@ -51,19 +51,25 @@ class OpenListCapabilityGateway:
         self.clock = clock or (lambda: datetime.now(UTC))
         self._cached: OpenListCapabilities | None = None
         self._expires_at: datetime | None = None
+        self._generation = 0
         self._lock = asyncio.Lock()
 
     async def get_capabilities(self, refresh: bool = False) -> OpenListCapabilities:
+        requested_generation = self._generation
         now = self.clock()
         if not refresh and self._cached is not None and self._expires_at is not None and now < self._expires_at:
             return self._cached
         async with self._lock:
             now = self.clock()
-            if not refresh and self._cached is not None and self._expires_at is not None and now < self._expires_at:
-                return self._cached
+            if self._cached is not None:
+                if refresh and self._generation != requested_generation:
+                    return self._cached
+                if not refresh and self._expires_at is not None and now < self._expires_at:
+                    return self._cached
             result = await self.client.get_storage_capabilities()
             self._cached = result
             self._expires_at = now + timedelta(seconds=self.ttl_seconds)
+            self._generation += 1
             return result
 
     async def require_temporary_storage(self, provider: str) -> OpenListProviderCapability | None:

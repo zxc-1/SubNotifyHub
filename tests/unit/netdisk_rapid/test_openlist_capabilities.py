@@ -142,3 +142,16 @@ async def test_gateway_does_not_cache_client_errors() -> None:
         await gateway.get_capabilities()
     assert await gateway.get_capabilities() == discovered_ready()
     assert client.calls == 2
+
+
+async def test_gateway_merges_concurrent_forced_refreshes() -> None:
+    client = BlockingCapabilityClient(discovered_ready())
+    gateway = OpenListCapabilityGateway(client)
+
+    first, second = await asyncio.gather(
+        gateway.get_capabilities(refresh=True),
+        gateway.get_capabilities(refresh=True),
+    )
+
+    assert first == second
+    assert client.calls == 1
