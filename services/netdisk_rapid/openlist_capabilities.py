@@ -11,6 +11,15 @@ from services.netdisk_rapid.provider_registry import require_dynamic_openlist_pr
 
 CapabilityMode = Literal["discovered", "legacy_create_probe"]
 
+_STOCK_SHARE_GAPS = (
+    (
+        "baidu_share",
+        "当前 stock OpenList 没有 BaiduShare；百度公开分享需要 BDUSS/bdstoken Web 会话，现有 BaiduNetdisk OAuth storage 不足",
+    ),
+    ("189_share", "当前 stock OpenList 未提供 189Share 驱动（只有天翼账号驱动）"),
+    ("thunder_share", "当前 stock OpenList 未提供 ThunderShare 驱动（只有迅雷账号驱动）"),
+)
+
 
 @dataclass(frozen=True, slots=True)
 class OpenListProviderCapability:
@@ -80,7 +89,9 @@ class OpenListCapabilityGateway:
         if result.mode != "legacy_create_probe":
             return result
         capabilities: list[OpenListProviderCapability] = []
+        has_capability_source = False
         if self.credential_gateway is not None:
+            has_capability_source = True
             providers = (
                 ("quark_share", "get_quark", "夸克"),
                 ("uc_share", "get_uc", "UC"),
@@ -100,11 +111,14 @@ class OpenListCapabilityGateway:
                     capabilities.append(OpenListProviderCapability(provider, True, True))
         driver_loader = getattr(self.client, "list_driver_names", None)
         if driver_loader is not None:
+            has_capability_source = True
             driver_names = set(await driver_loader())
             for spec in stock_share_driver_specs():
                 configured = spec.driver in driver_names
                 message = None if configured else f"OpenList 未注册 {spec.driver} 驱动"
                 capabilities.append(OpenListProviderCapability(spec.provider, configured, True, message))
+        if has_capability_source:
+            capabilities.extend(OpenListProviderCapability(provider, False, True, message) for provider, message in _STOCK_SHARE_GAPS)
         if not capabilities:
             return result
         return OpenListCapabilities("discovered", tuple(capabilities), result.checked_at)

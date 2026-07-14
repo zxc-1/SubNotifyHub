@@ -226,3 +226,20 @@ async def test_gateway_derives_pikpak_readiness_from_registered_stock_driver() -
 
     assert result.mode == "discovered"
     assert result.for_provider("pikpak_share").ready is True
+
+
+async def test_gateway_explains_share_driver_gaps_without_claiming_baidu_189_or_thunder_ready() -> None:
+    class Client(FakeCapabilityClient):
+        async def list_driver_names(self):
+            return ("BaiduNetdisk", "189pc", "thunder", "Local")
+
+    gateway = OpenListCapabilityGateway(Client(legacy_capabilities()))
+
+    result = await gateway.get_capabilities()
+
+    assert result.for_provider("baidu_share").ready is False
+    assert "BDUSS" in result.for_provider("baidu_share").message
+    assert result.for_provider("189_share").ready is False
+    assert "189Share" in result.for_provider("189_share").message
+    assert result.for_provider("thunder_share").ready is False
+    assert "ThunderShare" in result.for_provider("thunder_share").message
