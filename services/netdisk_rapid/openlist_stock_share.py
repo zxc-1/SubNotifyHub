@@ -29,7 +29,10 @@ class StockShareDriverSpec:
     display_name: str
 
 
-_STOCK_SHARE_DRIVERS = (StockShareDriverSpec("123_share", "123PanShare", "123", "123云盘"),)
+_STOCK_SHARE_DRIVERS = (
+    StockShareDriverSpec("123_share", "123PanShare", "123", "123云盘"),
+    StockShareDriverSpec("pikpak_share", "PikPakShare", "PikPak", "PikPak"),
+)
 _BY_PROVIDER = {item.provider: item for item in _STOCK_SHARE_DRIVERS}
 
 
@@ -114,18 +117,25 @@ class StockOpenListShareStorageGateway:
             page_number += 1
 
     def _addition_for(self, provider: str, share_id: str, password: str) -> str:
-        if provider != "123_share":
-            raise NetdiskRapidError("OPENLIST_PROVIDER_NOT_CONFIGURED", "OpenList stock share driver is unavailable")
-        return json.dumps(
-            {
+        if provider == "123_share":
+            addition = {
                 "sharekey": share_id,
                 "sharepassword": password,
                 "root_folder_id": "0",
                 "accesstoken": "",
-            },
-            ensure_ascii=False,
-            separators=(",", ":"),
-        )
+            }
+        elif provider == "pikpak_share":
+            addition = {
+                "root_folder_id": "",
+                "share_id": share_id,
+                "share_pwd": password,
+                "platform": "web",
+                "device_id": "",
+                "use_transcoding_address": False,
+            }
+        else:
+            raise NetdiskRapidError("OPENLIST_PROVIDER_NOT_CONFIGURED", "OpenList stock share driver is unavailable")
+        return json.dumps(addition, ensure_ascii=False, separators=(",", ":"))
 
     def _mount_path(self, temporary: TemporaryResourceRecord) -> str:
         if not isinstance(temporary.mount_path, str) or not temporary.mount_path.strip():

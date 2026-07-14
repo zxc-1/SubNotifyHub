@@ -39,6 +39,10 @@ def detected_123(password: str | None = "password-secret") -> DetectedShare:
     return DetectedShare("123_share", "share-secret", password, "https://www.123pan.com/s/share-secret", "high")
 
 
+def detected_pikpak(password: str | None = "pikpak-password") -> DetectedShare:
+    return DetectedShare("pikpak_share", "pikpak-share", password, "https://mypikpak.com/s/pikpak-share", "high")
+
+
 async def test_123_gateway_creates_stock_driver_payload_without_plaintext_mount_identity() -> None:
     api = StockApi()
     gateway = StockOpenListShareStorageGateway(api)
@@ -69,6 +73,38 @@ async def test_123_gateway_defaults_missing_password_to_empty_string() -> None:
     await gateway.create_temporary_storage(detected_123(password=None))
 
     assert '"sharepassword":""' in str(api.created[0]["addition"])
+
+
+async def test_pikpak_gateway_creates_stock_driver_payload() -> None:
+    api = StockApi()
+    gateway = StockOpenListShareStorageGateway(api)
+
+    result = await gateway.create_temporary_storage(detected_pikpak())
+
+    assert api.created == [
+        {
+            "mount_path": result.mount_path,
+            "driver": "PikPakShare",
+            "addition": (
+                '{"root_folder_id":"","share_id":"pikpak-share","share_pwd":"pikpak-password","platform":"web","device_id":"","use_transcoding_address":false}'
+            ),
+            "remark": "SubNotifyHub Rapid temporary PikPak source",
+            "web_proxy": True,
+        }
+    ]
+    assert result.provider == "pikpak_share"
+    assert result.mount_path.startswith("/SubNotifyHub-Rapid-PikPak-")
+    assert "pikpak-share" not in result.mount_path
+    assert "pikpak-password" not in repr(result)
+
+
+async def test_pikpak_gateway_defaults_missing_password_to_empty_string() -> None:
+    api = StockApi()
+    gateway = StockOpenListShareStorageGateway(api)
+
+    await gateway.create_temporary_storage(detected_pikpak(password=None))
+
+    assert '"share_pwd":""' in str(api.created[0]["addition"])
 
 
 async def test_stock_gateway_rejects_unmapped_provider_before_admin_mutation() -> None:

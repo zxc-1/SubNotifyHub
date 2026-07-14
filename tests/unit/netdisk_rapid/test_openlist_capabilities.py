@@ -213,3 +213,16 @@ async def test_gateway_reports_123_unconfigured_when_stock_driver_is_absent() ->
     capability = result.for_provider("123_share")
     assert capability.ready is False
     assert "123PanShare" in capability.message
+
+
+async def test_gateway_derives_pikpak_readiness_from_registered_stock_driver() -> None:
+    class Client(FakeCapabilityClient):
+        async def list_driver_names(self):
+            return ("PikPakShare", "Local")
+
+    gateway = OpenListCapabilityGateway(Client(legacy_capabilities()))
+
+    result = await gateway.get_capabilities()
+
+    assert result.mode == "discovered"
+    assert result.for_provider("pikpak_share").ready is True
