@@ -1,12 +1,10 @@
 from __future__ import annotations
 
-import hashlib
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from services.netdisk_rapid.errors import NetdiskRapidError
-from services.netdisk_rapid.models import DetectedShare, TemporaryResourceRecord
 from services.netdisk_rapid.openlist_client import OpenListHttpApiClient, OpenListPage
 
 pytestmark = pytest.mark.asyncio
@@ -55,13 +53,119 @@ class CreateFailureHttp(FakeHttp):
         return FakeResponse({"code": 400, "error_code": self.error_code, "message": self.message, "data": {}})
 
 
+class StockAdminHttp:
+    def __init__(self, responses: list[FakeResponse]) -> None:
+        self.responses = responses
+        self.requests: list[tuple[str, str, dict[str, object]]] = []
+
+    def get(self, url: str, **kwargs: object) -> FakeResponse:
+        self.requests.append(("GET", url, kwargs))
+        return self.responses.pop(0)
+
+    def post(self, url: str, **kwargs: object) -> FakeResponse:
+        self.requests.append(("POST", url, kwargs))
+        return self.responses.pop(0)
+
+
+async def test_stock_admin_lists_registered_driver_names() -> None:
+    http = StockAdminHttp([FakeResponse({"code": 200, "data": ["123PanShare", "PikPakShare"]})])
+    client = OpenListHttpApiClient(base_url="https://openlist.example", token="token", http_client=http)
+
+    result = await client.list_driver_names()
+
+    assert result == ("123PanShare", "PikPakShare")
+    assert http.requests == [("GET", "https://openlist.example/api/admin/driver/names", {"headers": {"Authorization": "token"}})]
+
+
+async def test_stock_admin_creates_storage_with_exact_openlist_contract() -> None:
+    addition = '{"sharekey":"share-secret","sharepassword":"password-secret","root_folder_id":"0","accesstoken":""}'
+    http = StockAdminHttp([FakeResponse({"code": 200, "data": {"id": 17}})])
+    client = OpenListHttpApiClient(base_url="https://openlist.example", token="token", http_client=http)
+
+    storage_id = await client.create_storage(
+        mount_path="/SubNotifyHub-Rapid-123-deadbeef",
+        driver="123PanShare",
+        addition=addition,
+        remark="SubNotifyHub Rapid temporary source",
+        web_proxy=True,
+    )
+
+    assert storage_id == 17
+    assert http.requests[0] == (
+        "POST",
+        "https://openlist.example/api/admin/storage/create",
+        {
+            "json": {
+                "mount_path": "/SubNotifyHub-Rapid-123-deadbeef",
+                "driver": "123PanShare",
+                "addition": addition,
+                "remark": "SubNotifyHub Rapid temporary source",
+                "web_proxy": True,
+            },
+            "headers": {"Authorization": "token"},
+        },
+    )
+
+
+async def test_stock_admin_create_rolls_back_failed_initialized_storage_without_leaking_addition() -> None:
+    sentinel = "share-secret:password-secret"
+    http = StockAdminHttp(
+        [
+            FakeResponse({"code": 500, "message": sentinel, "data": {"id": 17}}),
+            FakeResponse({"code": 200, "data": {}}),
+        ]
+    )
+    client = OpenListHttpApiClient(base_url="https://openlist.example", token="token", http_client=http)
+
+    with pytest.raises(NetdiskRapidError) as exc:
+        await client.create_storage(mount_path="/tmp", driver="123PanShare", addition=sentinel, remark="temporary")
+
+    assert exc.value.code == "OPENLIST_DYNAMIC_STORAGE_CREATE_FAILED"
+    assert sentinel not in exc.value.message
+    assert http.requests[1] == (
+        "POST",
+        "https://openlist.example/api/admin/storage/delete",
+        {"params": {"id": "17"}, "headers": {"Authorization": "token"}},
+    )
+
+
+async def test_stock_admin_deletes_storage_with_numeric_query_parameter() -> None:
+    http = StockAdminHttp([FakeResponse({"code": 200, "data": {}})])
+    client = OpenListHttpApiClient(base_url="https://openlist.example", token="token", http_client=http)
+
+    await client.delete_storage(17)
+
+    assert http.requests == [
+        (
+            "POST",
+            "https://openlist.example/api/admin/storage/delete",
+            {"params": {"id": "17"}, "headers": {"Authorization": "token"}},
+        )
+    ]
+
+
+async def test_stock_admin_create_reports_failed_rollback_instead_of_hiding_residual_storage() -> None:
+    http = StockAdminHttp(
+        [
+            FakeResponse({"code": 500, "data": {"id": 17}}),
+            FakeResponse({"code": 500, "data": {}}),
+        ]
+    )
+    client = OpenListHttpApiClient(base_url="https://openlist.example", token="token", http_client=http)
+
+    with pytest.raises(NetdiskRapidError) as exc:
+        await client.create_storage(mount_path="/tmp", driver="123PanShare", addition="{}", remark="temporary")
+
+    assert exc.value.code == "OPENLIST_DYNAMIC_STORAGE_CLEANUP_FAILED"
+
+
 async def test_create_storage_preserves_structured_provider_not_configured() -> None:
     client = OpenListHttpApiClient(
         base_url="https://openlist.example", token="token", http_client=CreateFailureHttp("OPENLIST_PROVIDER_NOT_CONFIGURED", "driver is not configured")
     )
 
     with pytest.raises(NetdiskRapidError) as exc:
-        await client.create_temporary_storage(DetectedShare("quark_share", "qid", None, "https://pan.quark.cn/s/qid", "high"))
+        await client.create_storage(mount_path="/tmp", driver="123PanShare", addition="{}", remark="temporary")
 
     assert exc.value.code == "OPENLIST_PROVIDER_NOT_CONFIGURED"
 
@@ -72,7 +176,7 @@ async def test_create_storage_maps_unknown_machine_code_to_create_failed() -> No
     )
 
     with pytest.raises(NetdiskRapidError) as exc:
-        await client.create_temporary_storage(DetectedShare("quark_share", "qid", None, "https://pan.quark.cn/s/qid", "high"))
+        await client.create_storage(mount_path="/tmp", driver="123PanShare", addition="{}", remark="temporary")
 
     assert exc.value.code == "OPENLIST_DYNAMIC_STORAGE_CREATE_FAILED"
 
@@ -794,244 +898,6 @@ async def test_openlist_get_link_ignores_malformed_expire_and_uses_expires_at() 
     link = await client.get_link("/movies/a.mkv")
 
     assert link.expires_at == datetime.fromisoformat("2030-01-02T03:04:05+00:00")
-
-
-async def test_openlist_create_temporary_storage_rejects_non_string_mount_path() -> None:
-    class StorageHttp(FakeHttp):
-        def post(self, url: str, json: dict[str, object], headers: dict[str, str]):
-            self.posts.append((url, json, headers))
-            return FakeResponse({"code": 200, "data": {"id": "storage-id", "mount_path": {"path": "/tmp/qid"}}})
-
-    client = OpenListHttpApiClient(base_url="https://openlist.example", token="token", http_client=StorageHttp())
-    detected = DetectedShare("quark_share", "qid", "pw", "https://pan.quark.cn/s/qid", "high")
-
-    with pytest.raises(NetdiskRapidError) as exc:
-        await client.create_temporary_storage(detected)
-
-    assert exc.value.code == "OPENLIST_DYNAMIC_STORAGE_CREATE_FAILED"
-    assert "mount_path" in exc.value.message
-
-
-async def test_openlist_create_temporary_storage_rejects_non_string_resource_id() -> None:
-    class StorageHttp(FakeHttp):
-        def post(self, url: str, json: dict[str, object], headers: dict[str, str]):
-            self.posts.append((url, json, headers))
-            return FakeResponse({"code": 200, "data": {"id": {"value": "storage-id"}, "mount_path": "/tmp/qid"}})
-
-    client = OpenListHttpApiClient(base_url="https://openlist.example", token="token", http_client=StorageHttp())
-    detected = DetectedShare("quark_share", "qid", "pw", "https://pan.quark.cn/s/qid", "high")
-
-    with pytest.raises(NetdiskRapidError) as exc:
-        await client.create_temporary_storage(detected)
-
-    assert exc.value.code == "OPENLIST_DYNAMIC_STORAGE_CREATE_FAILED"
-    assert "resource_id" in exc.value.message
-
-
-async def test_openlist_create_temporary_storage_ignores_boolean_id_and_uses_resource_id() -> None:
-    class StorageHttp(FakeHttp):
-        def post(self, url: str, json: dict[str, object], headers: dict[str, str]):
-            self.posts.append((url, json, headers))
-            return FakeResponse({"code": 200, "data": {"id": True, "resource_id": "storage-id", "mount_path": "/tmp/qid"}})
-
-    client = OpenListHttpApiClient(base_url="https://openlist.example", token="token", http_client=StorageHttp())
-    detected = DetectedShare("quark_share", "qid", "pw", "https://pan.quark.cn/s/qid", "high")
-
-    temporary = await client.create_temporary_storage(detected)
-
-    assert temporary.resource_id == "storage-id"
-
-
-async def test_openlist_create_temporary_storage_ignores_nonstring_id_and_uses_resource_id() -> None:
-    class StorageHttp(FakeHttp):
-        def post(self, url: str, json: dict[str, object], headers: dict[str, str]):
-            self.posts.append((url, json, headers))
-            return FakeResponse({"code": 200, "data": {"id": {"value": "dirty"}, "resource_id": "storage-id", "mount_path": "/tmp/qid"}})
-
-    client = OpenListHttpApiClient(base_url="https://openlist.example", token="token", http_client=StorageHttp())
-    detected = DetectedShare("quark_share", "qid", "pw", "https://pan.quark.cn/s/qid", "high")
-
-    temporary = await client.create_temporary_storage(detected)
-
-    assert temporary.resource_id == "storage-id"
-
-
-async def test_openlist_create_temporary_storage_ignores_blank_id_and_uses_resource_id() -> None:
-    class StorageHttp(FakeHttp):
-        def post(self, url: str, json: dict[str, object], headers: dict[str, str]):
-            self.posts.append((url, json, headers))
-            return FakeResponse({"code": 200, "data": {"id": "  ", "resource_id": "storage-id", "mount_path": "/tmp/qid"}})
-
-    client = OpenListHttpApiClient(base_url="https://openlist.example", token="token", http_client=StorageHttp())
-    detected = DetectedShare("quark_share", "qid", "pw", "https://pan.quark.cn/s/qid", "high")
-
-    temporary = await client.create_temporary_storage(detected)
-
-    assert temporary.resource_id == "storage-id"
-
-
-async def test_openlist_create_temporary_storage_treats_blank_id_as_missing() -> None:
-    class StorageHttp(FakeHttp):
-        def post(self, url: str, json: dict[str, object], headers: dict[str, str]):
-            self.posts.append((url, json, headers))
-            return FakeResponse({"code": 200, "data": {"id": "  ", "mount_path": "/tmp/qid"}})
-
-    client = OpenListHttpApiClient(base_url="https://openlist.example", token="token", http_client=StorageHttp())
-    detected = DetectedShare("quark_share", "qid", "pw", "https://pan.quark.cn/s/qid", "high")
-
-    temporary = await client.create_temporary_storage(detected)
-
-    expected_hash = hashlib.sha256(b"qid").hexdigest()[:24]
-    assert temporary.resource_id == f"openlist-dynamic:quark_share:{expected_hash}"
-    assert "qid" not in temporary.resource_id
-
-
-async def test_openlist_create_temporary_storage_ignores_boolean_mount_path_and_uses_mount() -> None:
-    class StorageHttp(FakeHttp):
-        def post(self, url: str, json: dict[str, object], headers: dict[str, str]):
-            self.posts.append((url, json, headers))
-            return FakeResponse({"code": 200, "data": {"id": "storage-id", "mount_path": True, "mount": "/tmp/qid"}})
-
-    client = OpenListHttpApiClient(base_url="https://openlist.example", token="token", http_client=StorageHttp())
-    detected = DetectedShare("quark_share", "qid", "pw", "https://pan.quark.cn/s/qid", "high")
-
-    temporary = await client.create_temporary_storage(detected)
-
-    assert temporary.mount_path == "/tmp/qid"
-
-
-async def test_openlist_create_temporary_storage_ignores_nonstring_mount_path_and_uses_mount() -> None:
-    class StorageHttp(FakeHttp):
-        def post(self, url: str, json: dict[str, object], headers: dict[str, str]):
-            self.posts.append((url, json, headers))
-            return FakeResponse({"code": 200, "data": {"id": "storage-id", "mount_path": ["dirty"], "mount": "/tmp/qid"}})
-
-    client = OpenListHttpApiClient(base_url="https://openlist.example", token="token", http_client=StorageHttp())
-    detected = DetectedShare("quark_share", "qid", "pw", "https://pan.quark.cn/s/qid", "high")
-
-    temporary = await client.create_temporary_storage(detected)
-
-    assert temporary.mount_path == "/tmp/qid"
-
-
-async def test_openlist_create_temporary_storage_ignores_blank_mount_path_and_uses_mount() -> None:
-    class StorageHttp(FakeHttp):
-        def post(self, url: str, json: dict[str, object], headers: dict[str, str]):
-            self.posts.append((url, json, headers))
-            return FakeResponse({"code": 200, "data": {"id": "storage-id", "mount_path": "  ", "mount": "/tmp/qid"}})
-
-    client = OpenListHttpApiClient(base_url="https://openlist.example", token="token", http_client=StorageHttp())
-    detected = DetectedShare("quark_share", "qid", "pw", "https://pan.quark.cn/s/qid", "high")
-
-    temporary = await client.create_temporary_storage(detected)
-
-    assert temporary.mount_path == "/tmp/qid"
-
-
-async def test_openlist_create_temporary_storage_treats_blank_mount_path_as_missing() -> None:
-    class StorageHttp(FakeHttp):
-        def post(self, url: str, json: dict[str, object], headers: dict[str, str]):
-            self.posts.append((url, json, headers))
-            return FakeResponse({"code": 200, "data": {"id": "storage-id", "mount_path": "  "}})
-
-    client = OpenListHttpApiClient(base_url="https://openlist.example", token="token", http_client=StorageHttp())
-    detected = DetectedShare("quark_share", "qid", "pw", "https://pan.quark.cn/s/qid", "high")
-
-    temporary = await client.create_temporary_storage(detected)
-
-    assert temporary.mount_path == "/netdisk-rapid/storage-id"
-
-
-async def test_openlist_http_client_creates_and_deletes_dynamic_storage() -> None:
-    http = FakeHttp()
-    client = OpenListHttpApiClient(base_url="https://openlist.example", token="token", http_client=http)
-    detected = DetectedShare("quark_share", "qid", "pw", "https://pan.quark.cn/s/qid", "high")
-
-    temporary = await client.create_temporary_storage(detected)
-    await client.delete_temporary_storage(temporary)
-
-    assert isinstance(temporary, TemporaryResourceRecord)
-    assert temporary.mount_path == "/tmp/qid"
-    assert http.posts[-1][0].endswith("/api/admin/storage/delete")
-
-
-async def test_openlist_delete_temporary_storage_uses_upstream_file_id() -> None:
-    http = FakeHttp()
-    client = OpenListHttpApiClient(base_url="https://openlist.example", token="token", http_client=http)
-    temporary = TemporaryResourceRecord(
-        resource_id="openlist-dynamic:quark_share:hash:quark:v1",
-        resource_type="openlist_storage",
-        provider="quark_share",
-        mount_path="/tmp/qid",
-        file_id="upstream-storage-id",
-        source_identity="quark_share:hash",
-        expires_at=datetime.now(UTC) + timedelta(hours=1),
-        cleanup_status="pending",
-    )
-
-    await client.delete_temporary_storage(temporary)
-
-    assert http.posts[-1][1] == {"id": "upstream-storage-id", "mount_path": "/tmp/qid"}
-
-
-async def test_openlist_delete_temporary_storage_ignores_blank_upstream_file_id() -> None:
-    http = FakeHttp()
-    client = OpenListHttpApiClient(base_url="https://openlist.example", token="token", http_client=http)
-    temporary = TemporaryResourceRecord(
-        resource_id="openlist-dynamic:quark_share:hash:quark:v1",
-        resource_type="openlist_storage",
-        provider="quark_share",
-        mount_path="/tmp/qid",
-        file_id="  ",
-        source_identity="quark_share:hash",
-        expires_at=datetime.now(UTC) + timedelta(hours=1),
-        cleanup_status="pending",
-    )
-
-    await client.delete_temporary_storage(temporary)
-
-    assert http.posts[-1][1] == {"id": "openlist-dynamic:quark_share:hash:quark:v1", "mount_path": "/tmp/qid"}
-
-
-async def test_openlist_delete_temporary_storage_rejects_nonstring_resource_id_before_request() -> None:
-    http = FakeHttp()
-    client = OpenListHttpApiClient(base_url="https://openlist.example", token="token", http_client=http)
-    temporary = TemporaryResourceRecord(
-        resource_id=True,
-        resource_type="openlist_storage",
-        provider="quark_share",
-        mount_path="/tmp/qid",
-        file_id=None,
-        source_identity="quark_share:hash",
-        expires_at=datetime.now(UTC) + timedelta(hours=1),
-        cleanup_status="pending",
-    )
-
-    with pytest.raises(NetdiskRapidError) as exc:
-        await client.delete_temporary_storage(temporary)
-
-    assert exc.value.code == "OPENLIST_DYNAMIC_STORAGE_CREATE_FAILED"
-    assert "resource_id" in exc.value.message
-    assert http.posts == []
-
-
-async def test_openlist_delete_temporary_storage_omits_missing_mount_path() -> None:
-    http = FakeHttp()
-    client = OpenListHttpApiClient(base_url="https://openlist.example", token="token", http_client=http)
-    temporary = TemporaryResourceRecord(
-        resource_id="openlist-dynamic:quark_share:hash:quark:v1",
-        resource_type="openlist_storage",
-        provider="quark_share",
-        mount_path=None,
-        file_id="upstream-storage-id",
-        source_identity="quark_share:hash",
-        expires_at=datetime.now(UTC) + timedelta(hours=1),
-        cleanup_status="pending",
-    )
-
-    await client.delete_temporary_storage(temporary)
-
-    assert http.posts[-1][1] == {"id": "upstream-storage-id"}
 
 
 async def test_openlist_list_path_can_force_refresh() -> None:

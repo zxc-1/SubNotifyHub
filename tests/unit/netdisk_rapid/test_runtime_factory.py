@@ -52,6 +52,15 @@ async def test_runtime_graph_registers_uc_credential_bridge() -> None:
     assert resolver.provider_bridges["uc_share"].quark_client.product == "UCBrowser"
 
 
+async def test_runtime_graph_routes_123_through_stock_dynamic_storage_gateway() -> None:
+    components = await build_runtime_components()
+
+    resolver = components.runner.usecase.openlist_fallback
+
+    assert resolver.adapter.dynamic_storage_gateway.__class__.__name__ == "StockOpenListShareStorageGateway"
+    assert "123_share" not in resolver.provider_bridges
+
+
 async def test_runtime_factory_disabled_does_not_attach_runtime():
     app = FastAPI()
     factory = NetdiskRapidRuntimeFactory(settings=SimpleNamespace(NETDISK_RAPID_ENABLED=False))

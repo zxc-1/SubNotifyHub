@@ -797,3 +797,36 @@ async def test_dynamic_share_routes_quark_to_provider_bridge_without_manager() -
     assert result.source.path == "/q/a.mkv"
     assert bridge.calls == [(detected, "task-1")]
     assert manager.acquired == []
+
+
+async def test_openlist_adapter_delegates_dynamic_storage_lifecycle_to_stock_gateway() -> None:
+    class Gateway:
+        def __init__(self) -> None:
+            self.calls = []
+
+        async def create_temporary_storage(self, detected):
+            self.calls.append(("create", detected))
+            return "created"
+
+        async def get_dynamic_share_item(self, temporary):
+            self.calls.append(("get", temporary))
+            return {"name": "a.mkv"}
+
+        async def delete_temporary_storage(self, temporary):
+            self.calls.append(("delete", temporary))
+
+    gateway = Gateway()
+    api = object()
+    adapter = OpenListAdapter(
+        base_url="https://openlist.example",
+        token="token",
+        api_client=api,
+        dynamic_storage_gateway=gateway,
+    )
+    detected = DetectedShare("123_share", "sid", None, "https://www.123pan.com/s/sid", "high")
+
+    assert await adapter.create_temporary_storage(detected) == "created"
+    assert await adapter.get_dynamic_share_item("temporary") == {"name": "a.mkv"}
+    await adapter.delete_temporary_storage("temporary")
+
+    assert gateway.calls == [("create", detected), ("get", "temporary"), ("delete", "temporary")]

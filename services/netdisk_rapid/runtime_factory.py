@@ -22,6 +22,7 @@ from services.netdisk_rapid.openlist_adapter import OpenListAdapter
 from services.netdisk_rapid.openlist_capabilities import OpenListCapabilityGateway
 from services.netdisk_rapid.openlist_client import OpenListHttpApiClient
 from services.netdisk_rapid.openlist_fallback import OpenListFallbackResolver
+from services.netdisk_rapid.openlist_stock_share import StockOpenListShareStorageGateway
 from services.netdisk_rapid.openlist_storage_credentials import OpenListStorageCredentialGateway
 from services.netdisk_rapid.options import RapidGlobalOptions
 from services.netdisk_rapid.persistent_store import PersistentNetdiskRapidStore
@@ -149,11 +150,13 @@ class NetdiskRapidRuntimeFactory:
         openlist_api = OpenListHttpApiClient(base_url=config.openlist_base_url or "", token=config.openlist_token or "", http_client=http_client)
         credential_gateway = OpenListStorageCredentialGateway(openlist_api, ttl_seconds=60)
         capability_gateway = OpenListCapabilityGateway(openlist_api, ttl_seconds=60, credential_gateway=credential_gateway)
+        stock_share_gateway = StockOpenListShareStorageGateway(openlist_api)
         openlist_adapter = OpenListAdapter(
             base_url=config.openlist_base_url or "",
             token=config.openlist_token or "",
             api_client=openlist_api,
             http_client=http_client,
+            dynamic_storage_gateway=stock_share_gateway,
         )
         dynamic_manager = DynamicOpenListStorageManager(
             store=store,

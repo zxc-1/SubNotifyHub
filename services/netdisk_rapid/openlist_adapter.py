@@ -15,12 +15,22 @@ from services.netdisk_rapid.range_reader import HttpRangeReader
 
 
 class OpenListAdapter:
-    def __init__(self, *, base_url: str, token: str, api_client: Any, http_client: Any | None = None, storage_key: str = "default") -> None:
+    def __init__(
+        self,
+        *,
+        base_url: str,
+        token: str,
+        api_client: Any,
+        http_client: Any | None = None,
+        storage_key: str = "default",
+        dynamic_storage_gateway: Any | None = None,
+    ) -> None:
         self.base_url = base_url.rstrip("/")
         self.token = token
         self.api_client = api_client
         self.http_client = http_client
         self.storage_key = storage_key
+        self.dynamic_storage_gateway = dynamic_storage_gateway or api_client
         self.base_url_hash = hashlib.sha256(self.base_url.encode("utf-8")).hexdigest()[:16]
         self.hash_bridge = ProviderHashBridge()
 
@@ -123,13 +133,13 @@ class OpenListAdapter:
         return self.source_object_from_item(source.path, item, identity_kind="path")
 
     async def create_temporary_storage(self, detected) -> object:
-        return await maybe_await(self.api_client.create_temporary_storage(detected))
+        return await maybe_await(self.dynamic_storage_gateway.create_temporary_storage(detected))
 
     async def get_dynamic_share_item(self, temporary) -> dict[str, object]:
-        return await maybe_await(self.api_client.get_dynamic_share_item(temporary))
+        return await maybe_await(self.dynamic_storage_gateway.get_dynamic_share_item(temporary))
 
     async def delete_temporary_storage(self, temporary) -> None:
-        await maybe_await(self.api_client.delete_temporary_storage(temporary))
+        await maybe_await(self.dynamic_storage_gateway.delete_temporary_storage(temporary))
 
     async def range_reader_from_link(self, url: str, headers: dict[str, str]) -> RangeReader | None:
         if self.http_client is None:
