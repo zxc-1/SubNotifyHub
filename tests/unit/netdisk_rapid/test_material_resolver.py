@@ -130,3 +130,9 @@ async def test_resolver_clamps_negative_preid_size_before_strict_preid_read():
 
     assert material.mode is MaterialMode.STRICT_RAPID
     assert reader.calls == [(0, 0)]
+
+
+async def test_resolver_default_stream_chunk_is_large_enough_for_remote_sources() -> None:
+    resolver = RapidMaterialResolver(allow_hybrid_hash=True)
+
+    assert resolver.chunk_size == 8 * 1024 * 1024

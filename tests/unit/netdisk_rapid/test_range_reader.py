@@ -243,3 +243,10 @@ async def test_http_range_reader_rejects_nonnumeric_status_code_with_domain_erro
         await reader.read_range(0, 3)
 
     assert exc_info.value.code == "SOURCE_RANGE_UNAVAILABLE"
+
+
+async def test_http_range_reader_allows_explicit_trusted_openlist_host() -> None:
+    client = FakeClient(FakeResponse(206, b"a", {"Content-Range": "bytes 0-0/20", "Content-Length": "1"}))
+    reader = HttpRangeReader("http://localhost:5244/d/file", {}, client=client, allowed_hosts={"localhost"})
+
+    assert await reader.read_range(0, 1) == b"a"

@@ -7,7 +7,7 @@ from services.netdisk_rapid.errors import NetdiskRapidError
 from services.netdisk_rapid.models import DetectedShare, HashBundle, OpenListInput, SourceCapability, SourceObject, TemporaryResourceRecord
 from services.netdisk_rapid.openlist_adapter import OpenListAdapter
 from services.netdisk_rapid.openlist_client import OpenListPage
-from services.netdisk_rapid.openlist_fallback import OpenListFallbackResolver
+from services.netdisk_rapid.openlist_fallback import OpenListFallbackResolver, OpenListFallbackResult
 from services.netdisk_rapid.range_reader import HttpRangeReader, PreflightDownload
 
 pytestmark = pytest.mark.asyncio
@@ -776,3 +776,57 @@ async def test_dynamic_share_propagates_manager_domain_errors() -> None:
         await resolver.resolve_dynamic_share(DetectedShare("quark_share", "qid", None, "https://pan.quark.cn/s/qid", "high"))
 
     assert exc_info.value.code == "OPENLIST_PROVIDER_NOT_CONFIGURED"
+
+
+async def test_dynamic_share_routes_quark_to_provider_bridge_without_manager() -> None:
+    class Bridge:
+        def __init__(self) -> None:
+            self.calls = []
+
+        async def resolve(self, detected, *, owner_id):
+            self.calls.append((detected, owner_id))
+            return OpenListFallbackResult(source=_dynamic_source(path="/q/a.mkv"), range_reader=None)
+
+    bridge = Bridge()
+    manager = FakeDynamicManager()
+    resolver = OpenListFallbackResolver(adapter=object(), dynamic_manager=manager, provider_bridges={"quark_share": bridge})
+    detected = DetectedShare("quark_share", "qid", None, "https://pan.quark.cn/s/qid", "high")
+
+    result = await resolver.resolve_dynamic_share(detected, owner_id="task-1")
+
+    assert result.source.path == "/q/a.mkv"
+    assert bridge.calls == [(detected, "task-1")]
+    assert manager.acquired == []
+
+
+async def test_openlist_adapter_delegates_dynamic_storage_lifecycle_to_stock_gateway() -> None:
+    class Gateway:
+        def __init__(self) -> None:
+            self.calls = []
+
+        async def create_temporary_storage(self, detected):
+            self.calls.append(("create", detected))
+            return "created"
+
+        async def get_dynamic_share_item(self, temporary):
+            self.calls.append(("get", temporary))
+            return {"name": "a.mkv"}
+
+        async def delete_temporary_storage(self, temporary):
+            self.calls.append(("delete", temporary))
+
+    gateway = Gateway()
+    api = object()
+    adapter = OpenListAdapter(
+        base_url="https://openlist.example",
+        token="token",
+        api_client=api,
+        dynamic_storage_gateway=gateway,
+    )
+    detected = DetectedShare("123_share", "sid", None, "https://www.123pan.com/s/sid", "high")
+
+    assert await adapter.create_temporary_storage(detected) == "created"
+    assert await adapter.get_dynamic_share_item("temporary") == {"name": "a.mkv"}
+    await adapter.delete_temporary_storage("temporary")
+
+    assert gateway.calls == [("create", detected), ("get", "temporary"), ("delete", "temporary")]

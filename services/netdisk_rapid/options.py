@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+_DEFAULT_HYBRID_MAX_BYTES = 2 * 1024 * 1024 * 1024
+
 
 @dataclass(frozen=True)
 class RapidOptions:
@@ -42,6 +44,8 @@ def build_effective_options(
 ) -> EffectiveRapidOptions:
     request_options = request_options or RapidOptions()
     global_hybrid_max = _non_negative_int(global_options.hybrid_max_bytes)
+    if _option_bool(global_options.allow_hybrid_hash) and type(global_options.hybrid_max_bytes) is int and global_options.hybrid_max_bytes == 0:
+        global_hybrid_max = _DEFAULT_HYBRID_MAX_BYTES
     request_hybrid_max = _optional_non_negative(request_options.hybrid_max_bytes, global_hybrid_max)
     global_upload_max = _non_negative_int(global_options.upload_fallback_max_bytes)
     request_upload_max = _optional_non_negative(request_options.upload_fallback_max_bytes, global_upload_max)

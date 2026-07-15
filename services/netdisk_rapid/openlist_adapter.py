@@ -4,6 +4,7 @@ import hashlib
 import inspect
 from collections.abc import Mapping
 from typing import Any
+from urllib.parse import urlparse
 
 from services.netdisk_rapid.async_utils import maybe_await
 from services.netdisk_rapid.errors import NetdiskRapidError
@@ -14,12 +15,22 @@ from services.netdisk_rapid.range_reader import HttpRangeReader
 
 
 class OpenListAdapter:
-    def __init__(self, *, base_url: str, token: str, api_client: Any, http_client: Any | None = None, storage_key: str = "default") -> None:
+    def __init__(
+        self,
+        *,
+        base_url: str,
+        token: str,
+        api_client: Any,
+        http_client: Any | None = None,
+        storage_key: str = "default",
+        dynamic_storage_gateway: Any | None = None,
+    ) -> None:
         self.base_url = base_url.rstrip("/")
         self.token = token
         self.api_client = api_client
         self.http_client = http_client
         self.storage_key = storage_key
+        self.dynamic_storage_gateway = dynamic_storage_gateway or api_client
         self.base_url_hash = hashlib.sha256(self.base_url.encode("utf-8")).hexdigest()[:16]
         self.hash_bridge = ProviderHashBridge()
 
@@ -109,6 +120,9 @@ class OpenListAdapter:
             ),
         )
 
+    async def refresh_directory(self, path: str) -> None:
+        await maybe_await(self.api_client.list_path(path, page=1, per_page=100, refresh=True))
+
     async def range_reader_for(self, source: SourceObject) -> RangeReader | None:
         if source.link_url is None:
             return None
@@ -119,18 +133,20 @@ class OpenListAdapter:
         return self.source_object_from_item(source.path, item, identity_kind="path")
 
     async def create_temporary_storage(self, detected) -> object:
-        return await maybe_await(self.api_client.create_temporary_storage(detected))
+        return await maybe_await(self.dynamic_storage_gateway.create_temporary_storage(detected))
 
     async def get_dynamic_share_item(self, temporary) -> dict[str, object]:
-        return await maybe_await(self.api_client.get_dynamic_share_item(temporary))
+        return await maybe_await(self.dynamic_storage_gateway.get_dynamic_share_item(temporary))
 
     async def delete_temporary_storage(self, temporary) -> None:
-        await maybe_await(self.api_client.delete_temporary_storage(temporary))
+        await maybe_await(self.dynamic_storage_gateway.delete_temporary_storage(temporary))
 
     async def range_reader_from_link(self, url: str, headers: dict[str, str]) -> RangeReader | None:
         if self.http_client is None:
             return None
-        return HttpRangeReader(url, headers, client=self.http_client)
+        trusted_host = urlparse(self.base_url).hostname
+        allowed_hosts = {trusted_host} if trusted_host else set()
+        return HttpRangeReader(url, headers, client=self.http_client, allowed_hosts=allowed_hosts)
 
     async def _get_share_item(self, share_id: str, password: str | None, entry_path: str | None) -> dict[str, object]:
         get_share_item = self.api_client.get_share_item

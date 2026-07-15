@@ -22,10 +22,14 @@ from services.netdisk_rapid.openlist_adapter import OpenListAdapter
 from services.netdisk_rapid.openlist_capabilities import OpenListCapabilityGateway
 from services.netdisk_rapid.openlist_client import OpenListHttpApiClient
 from services.netdisk_rapid.openlist_fallback import OpenListFallbackResolver
+from services.netdisk_rapid.openlist_stock_share import StockOpenListShareStorageGateway
+from services.netdisk_rapid.openlist_storage_credentials import OpenListStorageCredentialGateway
 from services.netdisk_rapid.options import RapidGlobalOptions
 from services.netdisk_rapid.persistent_store import PersistentNetdiskRapidStore
 from services.netdisk_rapid.proof import ProofBuilder, ProofRangeResolver
 from services.netdisk_rapid.provider_detector import ShareProviderDetector
+from services.netdisk_rapid.quark_share_bridge import QuarkSavedShareCleanupAdapter, QuarkShareBridge
+from services.netdisk_rapid.quark_share_client import QuarkShareClient
 from services.netdisk_rapid.range_reader import HttpRangeReader
 from services.netdisk_rapid.same_provider import Pan115ShareReceiveStrategy
 from services.netdisk_rapid.targets.pan115 import Pan115NormalRapidStrategy, Pan115NormalUploadStrategy
@@ -144,12 +148,15 @@ class NetdiskRapidRuntimeFactory:
     async def _build_runtime_components(self, store: Any, config) -> _RuntimeComponents:
         http_client = _SharedHttpClientProxy()
         openlist_api = OpenListHttpApiClient(base_url=config.openlist_base_url or "", token=config.openlist_token or "", http_client=http_client)
-        capability_gateway = OpenListCapabilityGateway(openlist_api, ttl_seconds=60)
+        credential_gateway = OpenListStorageCredentialGateway(openlist_api, ttl_seconds=60)
+        capability_gateway = OpenListCapabilityGateway(openlist_api, ttl_seconds=60, credential_gateway=credential_gateway)
+        stock_share_gateway = StockOpenListShareStorageGateway(openlist_api)
         openlist_adapter = OpenListAdapter(
             base_url=config.openlist_base_url or "",
             token=config.openlist_token or "",
             api_client=openlist_api,
             http_client=http_client,
+            dynamic_storage_gateway=stock_share_gateway,
         )
         dynamic_manager = DynamicOpenListStorageManager(
             store=store,
@@ -157,10 +164,26 @@ class NetdiskRapidRuntimeFactory:
             capability_gateway=capability_gateway,
             ttl_seconds=_safe_int(getattr(self.settings, "NETDISK_RAPID_TEMP_RESOURCE_TTL_SECONDS", 3600), default=3600),
         )
-        fallback = OpenListFallbackResolver(adapter=openlist_adapter, dynamic_manager=dynamic_manager)
+        quark_bridge = QuarkShareBridge(credential_gateway, QuarkShareClient(http_client), openlist_adapter, store=store)
+        uc_bridge = QuarkShareBridge(
+            credential_gateway,
+            QuarkShareClient(http_client, provider="uc"),
+            openlist_adapter,
+            store=store,
+            provider_name="uc_share",
+            credential_method="get_uc",
+            identity_prefix="uc-share",
+            display_name="UC",
+        )
+        provider_bridges = {"quark_share": quark_bridge, "uc_share": uc_bridge}
+        fallback = OpenListFallbackResolver(
+            adapter=openlist_adapter,
+            dynamic_manager=dynamic_manager,
+            provider_bridges=provider_bridges,
+        )
         cleanup_service = TempResourceCleanupService(
             store=store,
-            adapter=openlist_adapter,
+            adapter=QuarkSavedShareCleanupAdapter(provider_bridges, openlist_adapter),
             batch_size=_safe_int(getattr(self.settings, "NETDISK_RAPID_CLEANUP_BATCH_SIZE", 20), default=20),
         )
         proof_builder = ProofBuilder(store=store, resolver=ProofRangeResolver())

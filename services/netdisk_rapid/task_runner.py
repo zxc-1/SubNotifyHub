@@ -56,10 +56,16 @@ class NetdiskRapidTaskRunner:
             await self._fail(record, "TARGET_TRANSPORT_NOT_CONFIGURED", f"target transport is not configured: {record.target_type}")
             return
 
+        provider = await self._resolve_provider(record)
         current = await maybe_await(
             self.store.update_task(
                 task_id,
-                TransferTaskPatch(status=_RUNNING_START_STATUS.get(record.source_type, TaskStatus.RESOLVING_OPENLIST), error_code=None, error_message=None),
+                TransferTaskPatch(
+                    status=_RUNNING_START_STATUS.get(record.source_type, TaskStatus.RESOLVING_OPENLIST),
+                    provider=provider,
+                    error_code=None,
+                    error_message=None,
+                ),
             )
         )
         try:
@@ -78,11 +84,24 @@ class NetdiskRapidTaskRunner:
         except Exception as exc:
             await self._fail(current, "NETDISK_RAPID_TASK_FAILED", redact_sensitive_text(exc))
 
+    async def _resolve_provider(self, record: TransferTaskRecord) -> str:
+        if record.source_type != "share_url" or record.provider != "unknown" or not hasattr(self.usecase, "detector"):
+            return record.provider
+        try:
+            detected = await maybe_await(self.usecase.detector.detect(ShareInput(record.source_path, record.source_password)))
+        except NetdiskRapidError:
+            return record.provider
+        return detected.provider
+
     async def _execute(self, record: TransferTaskRecord) -> TransferUsecaseResult:
         if record.source_type == "share_url":
             return await maybe_await(
                 self.usecase.transfer_share(
-                    ShareInput(record.source_path, record.source_password),
+                    ShareInput(
+                        record.source_path,
+                        record.source_password,
+                        provider_hint=record.provider if record.provider != "unknown" else None,
+                    ),
                     target_cid=record.target_cid,
                     target_type=record.target_type,
                     options=self._options_from_record(record),

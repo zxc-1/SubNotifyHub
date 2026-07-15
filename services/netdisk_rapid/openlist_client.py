@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -10,7 +9,6 @@ import httpx
 from core.logging import get_biz_logger_adapter
 from services.netdisk_rapid.async_utils import maybe_await
 from services.netdisk_rapid.errors import NetdiskRapidError
-from services.netdisk_rapid.models import DetectedShare, TemporaryResourceRecord
 from services.netdisk_rapid.openlist_capabilities import OpenListCapabilities, OpenListProviderCapability
 from services.netdisk_rapid.provider_registry import require_dynamic_openlist_provider
 from services.netdisk_rapid.sanitization import redact_sensitive_text
@@ -40,6 +38,14 @@ class OpenListLink:
     expires_at: datetime | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class OpenListStorageView:
+    id: int
+    driver: str
+    mount_path: str
+    status: str
+
+
 class OpenListHttpApiClient:
     def __init__(self, *, base_url: str, token: str, http_client: Any) -> None:
         self.base_url = base_url.rstrip("/")
@@ -65,6 +71,10 @@ class OpenListHttpApiClient:
             raise NetdiskRapidError("OPENLIST_AUTH_FAILED", "OpenList authentication failed")
         if isinstance(status_code, int) and status_code >= 400:
             raise NetdiskRapidError("OPENLIST_CAPABILITY_CHECK_FAILED", f"OpenList capability HTTP {status_code}")
+        headers = getattr(response, "headers", {})
+        content_type = headers.get("content-type", "") if hasattr(headers, "get") else ""
+        if status_code == 200 and isinstance(content_type, str) and content_type.lower().split(";", 1)[0].strip() == "text/html":
+            return OpenListCapabilities("legacy_create_probe", (), datetime.now(UTC))
 
         try:
             body = await maybe_await(response.json())
@@ -75,19 +85,157 @@ class OpenListHttpApiClient:
             ) from exc
         return self._parse_capabilities(body)
 
+    async def list_storages(self) -> tuple[OpenListStorageView, ...]:
+        data = await self._get_admin_data("/api/admin/storage/list")
+        content = data.get("content")
+        if not isinstance(content, list):
+            raise NetdiskRapidError("OPENLIST_STORAGE_CONTRACT_INVALID", "OpenList storage list response is invalid")
+        result: list[OpenListStorageView] = []
+        for item in content:
+            if not isinstance(item, dict):
+                raise NetdiskRapidError("OPENLIST_STORAGE_CONTRACT_INVALID", "OpenList storage item is invalid")
+            storage_id = item.get("id")
+            driver = item.get("driver")
+            mount_path = item.get("mount_path")
+            status = item.get("status")
+            if (
+                isinstance(storage_id, bool)
+                or not isinstance(storage_id, int)
+                or storage_id < 1
+                or not isinstance(driver, str)
+                or not driver.strip()
+                or not isinstance(mount_path, str)
+                or not mount_path.strip()
+                or not isinstance(status, str)
+                or not status.strip()
+            ):
+                raise NetdiskRapidError("OPENLIST_STORAGE_CONTRACT_INVALID", "OpenList storage item contract is invalid")
+            result.append(OpenListStorageView(storage_id, driver.strip(), mount_path.strip(), status.strip()))
+        return tuple(result)
+
+    async def get_storage(self, storage_id: int) -> dict[str, object]:
+        if isinstance(storage_id, bool) or not isinstance(storage_id, int) or storage_id < 1:
+            raise NetdiskRapidError("OPENLIST_REQUEST_INVALID", "OpenList storage id is invalid")
+        return await self._get_admin_data(f"/api/admin/storage/get?id={storage_id}")
+
+    async def list_driver_names(self) -> tuple[str, ...]:
+        data = await self._get_admin_payload("/api/admin/driver/names")
+        if not isinstance(data, list) or any(not isinstance(item, str) or not item.strip() for item in data):
+            raise NetdiskRapidError("OPENLIST_STORAGE_CONTRACT_INVALID", "OpenList driver names response is invalid")
+        return tuple(item.strip() for item in data)
+
+    async def create_storage(
+        self,
+        *,
+        mount_path: str,
+        driver: str,
+        addition: str,
+        remark: str,
+        web_proxy: bool = False,
+    ) -> int:
+        values = (mount_path, driver, addition, remark)
+        if any(not isinstance(value, str) or not value.strip() for value in values) or not isinstance(web_proxy, bool):
+            raise NetdiskRapidError("OPENLIST_REQUEST_INVALID", "OpenList storage create request is invalid")
+        self._ensure_transport()
+        payload = {
+            "mount_path": mount_path.strip(),
+            "driver": driver.strip(),
+            "addition": addition,
+            "remark": remark.strip(),
+            "web_proxy": web_proxy,
+        }
+        try:
+            response = await maybe_await(
+                self.http_client.post(
+                    self.base_url + "/api/admin/storage/create",
+                    json=payload,
+                    headers={"Authorization": self.token},
+                )
+            )
+            await maybe_await(response.raise_for_status())
+            body = await maybe_await(response.json())
+        except (httpx.RequestError, ValueError) as exc:
+            raise NetdiskRapidError("OPENLIST_DYNAMIC_STORAGE_CREATE_FAILED", "OpenList temporary storage creation failed") from exc
+        if not isinstance(body, dict):
+            raise NetdiskRapidError("OPENLIST_DYNAMIC_STORAGE_CREATE_FAILED", "OpenList storage create response is invalid")
+        data = body.get("data")
+        if not self._is_success_code(body.get("code")):
+            failed_storage_id = data.get("id") if isinstance(data, dict) else None
+            if isinstance(failed_storage_id, int) and not isinstance(failed_storage_id, bool) and failed_storage_id > 0:
+                try:
+                    await self.delete_storage(failed_storage_id)
+                except NetdiskRapidError as exc:
+                    raise NetdiskRapidError(
+                        "OPENLIST_DYNAMIC_STORAGE_CLEANUP_FAILED",
+                        "OpenList failed storage rollback requires manual cleanup",
+                    ) from exc
+            if self._structured_error_code(body) == "OPENLIST_PROVIDER_NOT_CONFIGURED":
+                raise NetdiskRapidError("OPENLIST_PROVIDER_NOT_CONFIGURED", "OpenList stock share driver is unavailable")
+            raise NetdiskRapidError("OPENLIST_DYNAMIC_STORAGE_CREATE_FAILED", "OpenList temporary storage creation failed")
+        if not isinstance(data, dict):
+            raise NetdiskRapidError("OPENLIST_DYNAMIC_STORAGE_CREATE_FAILED", "OpenList storage create response data is invalid")
+        storage_id = data.get("id")
+        if isinstance(storage_id, bool) or not isinstance(storage_id, int) or storage_id < 1:
+            raise NetdiskRapidError("OPENLIST_DYNAMIC_STORAGE_CREATE_FAILED", "OpenList storage create response id is invalid")
+        return storage_id
+
+    async def delete_storage(self, storage_id: int) -> None:
+        if isinstance(storage_id, bool) or not isinstance(storage_id, int) or storage_id < 1:
+            raise NetdiskRapidError("OPENLIST_REQUEST_INVALID", "OpenList storage id is invalid")
+        await self._post_admin_action("/api/admin/storage/delete", params={"id": str(storage_id)})
+
+    async def _get_admin_data(self, path: str) -> dict[str, object]:
+        data = await self._get_admin_payload(path)
+        if not isinstance(data, dict):
+            raise NetdiskRapidError("OPENLIST_STORAGE_CONTRACT_INVALID", "OpenList admin response data is invalid")
+        return data
+
+    async def _get_admin_payload(self, path: str) -> object:
+        self._ensure_transport()
+        try:
+            response = await maybe_await(self.http_client.get(self.base_url + path, headers={"Authorization": self.token}))
+        except httpx.RequestError as exc:
+            raise NetdiskRapidError("OPENLIST_API_FAILED", "OpenList admin request failed") from exc
+        status_code = getattr(response, "status_code", None)
+        if status_code in {401, 403}:
+            raise NetdiskRapidError("OPENLIST_AUTH_FAILED", "OpenList authentication failed")
+        if isinstance(status_code, int) and status_code >= 400:
+            raise NetdiskRapidError("OPENLIST_API_FAILED", f"OpenList admin HTTP {status_code}")
+        try:
+            body = await maybe_await(response.json())
+        except ValueError as exc:
+            raise NetdiskRapidError("OPENLIST_STORAGE_CONTRACT_INVALID", "OpenList admin response is invalid") from exc
+        if not isinstance(body, dict) or not self._is_success_code(body.get("code")):
+            raise NetdiskRapidError("OPENLIST_API_FAILED", "OpenList admin request failed")
+        return body.get("data")
+
+    async def _post_admin_action(self, path: str, *, params: dict[str, str]) -> None:
+        self._ensure_transport()
+        try:
+            response = await maybe_await(self.http_client.post(self.base_url + path, params=params, headers={"Authorization": self.token}))
+            await maybe_await(response.raise_for_status())
+            body = await maybe_await(response.json())
+        except (httpx.RequestError, ValueError) as exc:
+            raise NetdiskRapidError("OPENLIST_API_FAILED", "OpenList admin request failed") from exc
+        if not isinstance(body, dict) or not self._is_success_code(body.get("code")):
+            raise NetdiskRapidError("OPENLIST_API_FAILED", "OpenList admin request failed")
+
     async def get_path_item(self, path: str) -> dict[str, object]:
         if not isinstance(path, str) or not path.strip():
             raise NetdiskRapidError("OPENLIST_REQUEST_INVALID", "OpenList get request path is required")
         return await self._post_data("/api/fs/get", {"path": path.strip()})
 
-    async def list_path(self, path: str, *, page: int = 1, per_page: int = 100) -> OpenListPage:
+    async def list_path(self, path: str, *, page: int = 1, per_page: int = 100, refresh: bool = False) -> OpenListPage:
         if not isinstance(path, str) or not path.strip():
             raise NetdiskRapidError("OPENLIST_REQUEST_INVALID", "OpenList list request path is required")
         if isinstance(page, bool) or not isinstance(page, int) or page < 1:
             raise NetdiskRapidError("OPENLIST_REQUEST_INVALID", "OpenList list request page must be >= 1")
         if isinstance(per_page, bool) or not isinstance(per_page, int) or per_page < 1:
             raise NetdiskRapidError("OPENLIST_REQUEST_INVALID", "OpenList list request per_page must be >= 1")
-        data = await self._post_data("/api/fs/list", {"path": path.strip(), "page": page, "per_page": per_page})
+        payload: dict[str, object] = {"path": path.strip(), "page": page, "per_page": per_page}
+        if refresh:
+            payload["refresh"] = True
+        data = await self._post_data("/api/fs/list", payload)
         return self._build_list_page(data, page=page, per_page=per_page)
 
     async def get_share_item(self, share_id: str, password: str | None, entry_path: str | None = None) -> dict[str, object]:
@@ -124,59 +272,6 @@ class OpenListHttpApiClient:
             raise NetdiskRapidError("SOURCE_LINK_REFRESH_FAILED", "OpenList link response headers are invalid")
         expires_at = self._link_expires_at(data.get("expire"), data.get("expires_at"))
         return OpenListLink(url=url, headers=headers, expires_at=expires_at)
-
-    async def create_temporary_storage(self, detected: DetectedShare) -> TemporaryResourceRecord:
-        data = await self._post_data(
-            "/api/admin/storage/create",
-            {
-                "provider": detected.provider,
-                "share_id": detected.share_id,
-                "password": detected.password,
-                "raw_url": detected.raw_url,
-            },
-        )
-        resource_obj = data.get("id") if "id" in data else data.get("resource_id")
-        if resource_obj is not None and not isinstance(resource_obj, str) and "resource_id" in data:
-            resource_obj = data.get("resource_id")
-        if isinstance(resource_obj, str) and not resource_obj.strip() and "resource_id" in data:
-            resource_obj = data.get("resource_id")
-        if isinstance(resource_obj, str):
-            resource_obj = resource_obj.strip()
-        if resource_obj is None or resource_obj == "":
-            # 兜底 resource_id 用 share_id 的 sha256 前缀，避免内嵌明文 share_id（对齐 dynamic_storage.resource_id_for）。
-            share_id_hash = hashlib.sha256(detected.share_id.encode("utf-8")).hexdigest()[:24]
-            resource_id = f"openlist-dynamic:{detected.provider}:{share_id_hash}"
-        elif isinstance(resource_obj, str):
-            resource_id = resource_obj
-        else:
-            raise NetdiskRapidError("OPENLIST_DYNAMIC_STORAGE_CREATE_FAILED", "OpenList dynamic storage resource_id is invalid")
-        mount_obj = data.get("mount_path") if "mount_path" in data else data.get("mount")
-        if mount_obj is not None and not isinstance(mount_obj, str) and "mount" in data:
-            mount_obj = data.get("mount")
-        if isinstance(mount_obj, str) and not mount_obj.strip() and "mount" in data:
-            mount_obj = data.get("mount")
-        if isinstance(mount_obj, str):
-            mount_obj = mount_obj.strip()
-        if mount_obj is None or mount_obj == "":
-            mount_path = f"/netdisk-rapid/{resource_id}"
-        elif isinstance(mount_obj, str):
-            mount_path = mount_obj
-        else:
-            raise NetdiskRapidError("OPENLIST_DYNAMIC_STORAGE_CREATE_FAILED", "OpenList dynamic storage mount_path is invalid")
-        expires_at = datetime.now(UTC) + timedelta(hours=1)
-        return TemporaryResourceRecord(resource_id, "openlist_storage", detected.provider, mount_path, None, detected.share_id, expires_at, "pending")
-
-    async def get_dynamic_share_item(self, temporary: TemporaryResourceRecord) -> dict[str, object]:
-        if not temporary.mount_path:
-            raise NetdiskRapidError("OPENLIST_DYNAMIC_STORAGE_CREATE_FAILED", "dynamic storage has no mount path")
-        return await self.get_path_item(temporary.mount_path)
-
-    async def delete_temporary_storage(self, temporary: TemporaryResourceRecord) -> None:
-        resource_id = self._delete_resource_id(temporary)
-        payload: dict[str, object] = {"id": resource_id}
-        if isinstance(temporary.mount_path, str) and temporary.mount_path.strip():
-            payload["mount_path"] = temporary.mount_path.strip()
-        await self._post_data("/api/admin/storage/delete", payload)
 
     async def _post_data(self, path: str, payload: dict[str, object]) -> dict[str, object]:
         self._ensure_transport()
@@ -327,13 +422,6 @@ class OpenListHttpApiClient:
             if text:
                 return text
         return None
-
-    def _delete_resource_id(self, temporary: TemporaryResourceRecord) -> str:
-        if isinstance(temporary.file_id, str) and temporary.file_id.strip():
-            return temporary.file_id.strip()
-        if isinstance(temporary.resource_id, str) and temporary.resource_id.strip():
-            return temporary.resource_id.strip()
-        raise NetdiskRapidError("OPENLIST_DYNAMIC_STORAGE_CREATE_FAILED", "OpenList dynamic storage resource_id is invalid")
 
     def _link_expires_at(self, *values: object) -> datetime | None:
         for value in values:
