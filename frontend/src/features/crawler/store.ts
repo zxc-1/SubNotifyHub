@@ -73,7 +73,6 @@ interface TasksState {
 
 interface DashState {
   range: DashRange
-  view: 'sections' | 'sources'
   data: DashboardData | null
   dbSource: string
   dbStock: SectionStockItem[]
@@ -202,7 +201,6 @@ export const useCrawlerStore = defineStore('crawler', () => {
 
   const dash = reactive<DashState>({
     range: 'month',
-    view: 'sections',
     data: null,
     dbSource: 'sehuatang',
     dbStock: [],
@@ -663,10 +661,6 @@ export const useCrawlerStore = defineStore('crawler', () => {
     void loadDashboard()
   }
 
-  function setDashView(view: DashState['view']): void {
-    dash.view = view
-  }
-
   function setDbSource(source: string): void {
     dash.dbSource = source
     void loadDbStock()
@@ -1036,7 +1030,6 @@ export const useCrawlerStore = defineStore('crawler', () => {
     loadDashboard,
     loadDbStock,
     setDashRange,
-    setDashView,
     setDbSource,
     // import
     importState,

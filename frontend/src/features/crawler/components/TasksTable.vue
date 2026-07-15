@@ -552,12 +552,24 @@ async function onBulk(op: 'enable' | 'disable' | 'run' | 'delete'): Promise<void
   padding: 0 4px;
 }
 .tasks-table-card {
+  position: relative;
   background: var(--glass-bg);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   overflow: hidden;
+}
+/* 顶部 accent 扫描线：与 Hero 卡同一套 HUD 语言，统一“仪表盘”观感。 */
+.tasks-table-card::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--accent) 60%, transparent) 30%, color-mix(in srgb, var(--accent-2) 60%, transparent) 70%, transparent);
+  opacity: 0.6;
+  pointer-events: none;
+  z-index: 1;
 } /* 状态筛选弹层打开时放开卡片裁剪，避免 .tasks-table-card 的 overflow:hidden 截断 popover 下半（任务少/卡片矮时尤甚）。关闭后恢复裁剪，保持表格圆角。 */
 .tasks-table-card:has(.filter-chip.open) {
   overflow: visible;
@@ -733,15 +745,40 @@ async function onBulk(op: 'enable' | 'disable' | 'run' | 'delete'): Promise<void
 .tasks-row {
   cursor: pointer;
   color: var(--text);
+  position: relative;
+}
+/* hover 时左侧点亮一条 accent 竖条（HUD 行焦点指示），比单纯换底色更有科技仪表感。 */
+.tasks-row::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: linear-gradient(180deg, var(--accent), var(--accent2));
+  box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 60%, transparent);
+  opacity: 0;
+  transform: scaleY(0.4);
+  transition:
+    opacity var(--motion-fast) var(--easing),
+    transform var(--motion-fast) var(--easing);
 }
 .tasks-row:hover {
-  background: rgba(255, 255, 255, 0.025);
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+}
+.tasks-row:hover::before {
+  opacity: 1;
+  transform: scaleY(1);
 }
 :root[data-theme='light'] .tasks-row:hover {
-  background: rgba(15, 23, 42, 0.025);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
 }
 .tasks-row.is-selected {
   background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.tasks-row.is-selected::before {
+  opacity: 1;
+  transform: scaleY(1);
 }
 .tasks-row.is-selected:hover {
   background: color-mix(in srgb, var(--accent) 12%, transparent);
@@ -774,14 +811,33 @@ async function onBulk(op: 'enable' | 'disable' | 'run' | 'delete'): Promise<void
   background: #ef4444;
   box-shadow: 0 0 6px rgba(239, 68, 68, 0.5);
 }
+.row-status-dot.warn {
+  background: #f59e0b;
+  box-shadow: 0 0 6px rgba(245, 158, 11, 0.6);
+  animation: rowDotPulse 1.4s ease-in-out infinite;
+}
 .row-status-dot.idle {
   background: var(--faint);
+}
+@keyframes rowDotPulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.55;
+    transform: scale(1.3);
+  }
 }
 .row-status-text.on {
   color: var(--state-success);
 }
 .row-status-text.err {
   color: var(--state-error);
+}
+.row-status-text.warn {
+  color: var(--state-warning);
 }
 .row-status-text.idle {
   color: var(--faint);

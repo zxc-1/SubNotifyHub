@@ -9,7 +9,6 @@ vi.mock('@/composables/useToast', () => ({ useToast: () => toast }))
 
 const dashState = ref({
   range: 'month',
-  view: 'sources',
   data: { daily: [], rhythm: [], live_run: null, sections: [] },
   dbSource: 'sehuatang',
   dbStock: [],
@@ -25,7 +24,6 @@ const storeState = {
   loadDbStock: vi.fn(),
   setDashRange: vi.fn(),
   setDbSource: vi.fn(),
-  setDashView: vi.fn(),
 }
 
 vi.mock('@/features/crawler/store', () => ({

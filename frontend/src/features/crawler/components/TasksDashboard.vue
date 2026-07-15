@@ -96,10 +96,6 @@ const RANGE_OPTIONS = [
   { value: 'week', label: '周' },
   { value: 'month', label: '月' },
 ]
-const VIEW_OPTIONS = [
-  { value: 'sections', label: '按板块' },
-  { value: 'sources', label: '按来源' },
-]
 // value 用 canonical source（与 store.dash.dbSource 默认 sehuatang 一致，active 严格相等才命中）；
 // section-stock 后端对 canonical 入参兼容。label 走集中 sourceLabel。
 const DB_SOURCE_OPTIONS = [
@@ -112,9 +108,6 @@ const DB_SOURCE_OPTIONS = [
 function pickRange(v: string): void {
   store.setDashRange(v as DashRange)
 }
-function pickView(v: string): void {
-  store.setDashView(v as 'sections' | 'sources')
-}
 function pickDbSource(v: string): void {
   store.setDbSource(v)
 }
@@ -123,24 +116,7 @@ function pickDbSource(v: string): void {
 const stackSub = computed(() => {
   const rangeLabel =
     dash.value.range === 'day' ? '近 14 天' : dash.value.range === 'week' ? '近 8 周' : '近 6 月'
-  return dash.value.view === 'sections'
-    ? `${rangeLabel}各来源板块累计贡献`
-    : `${rangeLabel}各来源堆叠贡献`
-})
-
-// ── Section bars ──────────────────────────────────────────────
-const sectionBars = computed(() => {
-  const data = dash.value.data?.sections ?? []
-  const total = data.reduce((a, b) => a + b.value, 0)
-  const max = Math.max(1, ...data.map((s) => s.value))
-  return data.map((s, i) => ({
-    name: s.name,
-    value: s.value,
-    valueText: s.value.toLocaleString(),
-    width: Number(((s.value / max) * 100).toFixed(1)),
-    pct: total > 0 ? Math.round((s.value / total) * 100) : 0,
-    cls: i === 0 ? 'top1' : s.value === 0 ? 'dim' : '',
-  }))
+  return `${rangeLabel}各来源堆叠贡献`
 })
 
 // ── Health donut ──────────────────────────────────────────────
@@ -188,24 +164,50 @@ function arcPath(cx: number, cy: number, r: number, sd: number, ed: number): str
   return `M${sx.toFixed(2)} ${sy.toFixed(2)} A${r} ${r} 0 ${large} 1 ${ex.toFixed(2)} ${ey.toFixed(2)}`
 }
 
-// ── DB Stock mini ─────────────────────────────────────────────
+// ── DB Stock donut ────────────────────────────────────────────
+// 设计稿蓝本：甜甜圈环（中心总量）+ 彩色图例条。每板块循环取色（后端带 color 用后端的，
+// 否则按排名循环取调色板），与旧设计 mock/stats COLORS 一致。全量展示、按量降序。
+const DB_STOCK_PALETTE = [
+  '#ff6b35',
+  '#ffba08',
+  '#f59e0b',
+  '#a855f7',
+  '#3b82f6',
+  '#22c55e',
+  '#ec4899',
+  '#06b6d4',
+]
+const dbStockTotal = computed(() => dash.value.dbStock.reduce((a, b) => a + b.value, 0))
+const dbStockTotalText = computed(() => dbStockTotal.value.toLocaleString())
 const dbStockRows = computed(() => {
-  const data = dash.value.dbStock
-  const max = Math.max(1, ...data.map((it) => it.value))
-  const total = data.reduce((a, b) => a + b.value, 0)
-  return data.map((it) => {
+  const total = dbStockTotal.value
+  const sorted = dash.value.dbStock.slice().sort((a, b) => b.value - a.value)
+  return sorted.map((it, i) => {
     const pct = total > 0 ? Math.round((it.value / total) * 100) : 0
-    const width = Math.round((it.value / max) * 100)
+    const color = it.color || DB_STOCK_PALETTE[i % DB_STOCK_PALETTE.length]
     return {
       name: it.name,
       value: it.value,
       valueText: it.value.toLocaleString(),
       pct,
-      width,
-      color: it.color || '#7dd3fc',
+      color,
       title: `${it.name}: ${it.value.toLocaleString()} (${pct}%)`,
     }
   })
+})
+// 甜甜圈弧段：cx/cy/r=90/90/70（viewBox 180），每段间留 0.4° 缝；复用 arcPath（起点在顶部）。
+const dbStockSegs = computed(() => {
+  const total = dbStockTotal.value
+  if (total <= 0) return []
+  let cum = 0
+  return dbStockRows.value
+    .map((row) => {
+      const deg = (row.value / total) * 360
+      const path = deg > 0.4 ? arcPath(90, 90, 70, cum, cum + deg - 0.4) : ''
+      cum += deg
+      return { path, color: row.color }
+    })
+    .filter((s) => s.path)
 })
 
 // ── Lifecycle ─────────────────────────────────────────────────
@@ -229,19 +231,16 @@ onMounted(() => {
           <h1 class="status-title" id="hsTitle" :class="hsTitle.cls">{{ hsTitle.text }}</h1>
           <div class="status-inline-metrics" role="group" aria-label="任务状态计数">
             <span class="sim-item"
-              ><b id="hsTotal">{{ counts.total }}</b> 任务</span
+              ><b id="hsTotal">{{ counts.total }}</b><span class="sim-label">任务</span></span
             >
-            <span class="sim-divider" aria-hidden="true"></span>
             <span class="sim-item ok"
-              ><b id="hsHealthy">{{ counts.healthy }}</b> 健康</span
+              ><b id="hsHealthy">{{ counts.healthy }}</b><span class="sim-label">健康</span></span
             >
-            <span class="sim-divider" aria-hidden="true"></span>
             <span class="sim-item warn"
-              ><b id="hsIdle">{{ counts.idle }}</b> 闲置</span
+              ><b id="hsIdle">{{ counts.idle }}</b><span class="sim-label">闲置</span></span
             >
-            <span class="sim-divider" aria-hidden="true"></span>
             <span class="sim-item err"
-              ><b id="hsFailed">{{ counts.failed }}</b> 失败</span
+              ><b id="hsFailed">{{ counts.failed }}</b><span class="sim-label">失败</span></span
             >
           </div>
         </div>
@@ -294,67 +293,26 @@ onMounted(() => {
   <!-- ── INSIGHTS 行 ───────────────────────────────────────────── -->
   <div class="insights-row">
     <div class="chart-card insight-trend">
-      <div class="chart-head chart-head-row">
+      <div class="chart-head chart-head-legend">
         <div class="chart-head-text">
           <h2>来源贡献趋势</h2>
           <p class="chart-sub" id="stackSub">{{ stackSub }}</p>
         </div>
-        <div class="range-switch range-switch-sm" id="sourceView" aria-label="视图切换">
-          <button
-            v-for="opt in VIEW_OPTIONS"
-            :key="opt.value"
-            type="button"
-            class="range-btn"
-            :class="{ active: dash.view === opt.value }"
-            :data-view="opt.value"
-            @click="pickView(opt.value)"
+        <div class="chart-legend" id="stackLegend">
+          <span class="lg-item" data-key="sht"
+            ><span class="dot" style="background: #ff6b35"></span>{{ sourceLabel('sht') }}</span
           >
-            {{ opt.label }}
-          </button>
+          <span class="lg-item" data-key="t66y"
+            ><span class="dot" style="background: #ffba08"></span>{{ sourceLabel('t66y') }}</span
+          >
+          <span class="lg-item" data-key="x1080x"
+            ><span class="dot" style="background: #a855f7"></span>{{ sourceLabel('x1080x') }}</span
+          >
         </div>
       </div>
 
-      <div
-        class="section-bars"
-        id="sectionBars"
-        :style="{ display: dash.view === 'sections' ? '' : 'none' }"
-      >
-        <div v-for="(row, i) in sectionBars" :key="i" class="sb-row" :class="row.cls">
-          <span class="sb-name" :title="row.name">{{ row.name }}</span>
-          <span class="sb-bar"
-            ><span class="sb-fill" :style="{ transform: `scaleX(${row.width / 100})` }"></span
-          ></span>
-          <span class="sb-val">{{ row.valueText }}</span>
-          <span class="sb-pct">{{ row.pct }}%</span>
-        </div>
-      </div>
-
-      <div
-        class="area-chart"
-        id="areaChart"
-        :style="{ display: dash.view === 'sources' ? '' : 'none' }"
-      >
-        <AreaChart
-          v-if="dash.view === 'sources'"
-          :daily="dash.data?.daily ?? []"
-          :range="dash.range"
-        />
-      </div>
-
-      <div
-        class="chart-legend"
-        id="stackLegend"
-        :style="{ display: dash.view === 'sources' ? '' : 'none' }"
-      >
-        <span class="lg-item" data-key="sht"
-          ><span class="dot" style="background: #ff6b35"></span>{{ sourceLabel('sht') }}</span
-        >
-        <span class="lg-item" data-key="t66y"
-          ><span class="dot" style="background: #ffba08"></span>{{ sourceLabel('t66y') }}</span
-        >
-        <span class="lg-item" data-key="x1080x"
-          ><span class="dot" style="background: #a855f7"></span>{{ sourceLabel('x1080x') }}</span
-        >
+      <div class="area-chart" id="areaChart">
+        <AreaChart :daily="dash.data?.daily ?? []" :range="dash.range" />
       </div>
     </div>
 
@@ -424,18 +382,45 @@ onMounted(() => {
             </button>
           </div>
         </div>
-        <div class="db-stock-mini" id="dbStockMini">
-          <div v-for="(row, i) in dbStockRows" :key="i" class="dsm-row" :title="row.title">
-            <span class="dsm-name">{{ row.name }}</span>
-            <span class="dsm-track">
-              <span
-                class="dsm-fill"
-                :style="{ transform: `scaleX(${row.width / 100})`, background: row.color }"
+        <div class="db-stock-donut" id="dbStockMini">
+          <div class="donut-center">
+            <svg class="donut-svg" viewBox="0 0 180 180" role="img" aria-label="数据库板块库存分布">
+              <circle
+                cx="90"
+                cy="90"
+                r="70"
+                stroke="rgba(255,255,255,0.04)"
+                stroke-width="18"
+                fill="none"
+              />
+              <path
+                v-for="(seg, i) in dbStockSegs"
+                :key="i"
+                :d="seg.path"
+                :stroke="seg.color"
+                stroke-width="18"
+                fill="none"
+                stroke-linecap="butt"
+              />
+            </svg>
+            <div class="center-num">
+              <div class="num">{{ dbStockTotalText }}</div>
+              <div class="lbl">总条数</div>
+            </div>
+          </div>
+          <div class="donut-legend">
+            <div v-for="(row, i) in dbStockRows" :key="i" class="dl-item" :title="row.title">
+              <span class="dl-dot" :style="{ background: row.color, color: row.color }"></span>
+              <span class="dl-name">{{ row.name }}</span>
+              <span class="dl-track"
+                ><span
+                  class="dl-fill"
+                  :style="{ width: `${row.pct}%`, background: row.color }"
+                ></span
               ></span>
-            </span>
-            <span class="dsm-val"
-              >{{ row.valueText }}<small>{{ row.pct }}%</small></span
-            >
+              <span class="dl-val">{{ row.valueText }}</span>
+              <span class="dl-pct">{{ row.pct }}%</span>
+            </div>
           </div>
         </div>
       </div>
@@ -455,22 +440,55 @@ onMounted(() => {
 .hero-status {
   position: relative;
   margin-bottom: 18px;
-  padding: 16px 22px;
+  padding: 18px 22px;
   background:
-    linear-gradient(135deg, color-mix(in srgb, var(--accent) 5%, transparent), color-mix(in srgb, var(--accent-2) 3%, transparent)), var(--glass-bg);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  border: 1px solid var(--border-strong);
+    linear-gradient(135deg, color-mix(in srgb, var(--accent) 14%, transparent), color-mix(in srgb, var(--accent-2) 8%, transparent) 55%, transparent), var(--glass-bg);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--border-strong));
   border-radius: var(--radius-lg);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 8px 30px rgba(0, 0, 0, 0.25);
   overflow: hidden;
+}
+/* HUD 顶部扫描线：一条 accent 光带贴着卡片上沿并缓慢流动，强化“仪表盘/终端”科技感。 */
+.hero-status::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--accent) 90%, transparent) 30%, color-mix(in srgb, var(--accent-2) 90%, transparent) 70%, transparent);
+  background-size: 220% 100%;
+  box-shadow: 0 0 12px color-mix(in srgb, var(--accent) 55%, transparent);
+  opacity: 0.95;
+  pointer-events: none;
+  animation: heroScan 5s linear infinite;
+}
+@keyframes heroScan {
+  0% {
+    background-position: 120% 0;
+  }
+  100% {
+    background-position: -120% 0;
+  }
 }
 .hero-status-bg {
   position: absolute;
   inset: 0;
   background:
-    radial-gradient(800px 240px at 0% 50%, color-mix(in srgb, var(--accent) 10%, transparent), transparent 60%),
-    radial-gradient(600px 200px at 100% 50%, color-mix(in srgb, var(--accent-2) 6%, transparent), transparent 55%);
+    radial-gradient(760px 260px at 0% 40%, color-mix(in srgb, var(--accent) 18%, transparent), transparent 62%),
+    radial-gradient(620px 220px at 100% 60%, color-mix(in srgb, var(--accent-2) 14%, transparent), transparent 58%),
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.045) 0 1px, transparent 1px 34px),
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.045) 0 1px, transparent 1px 34px);
   pointer-events: none;
+}
+:root[data-theme='light'] .hero-status-bg {
+  background:
+    radial-gradient(760px 260px at 0% 40%, color-mix(in srgb, var(--accent) 14%, transparent), transparent 62%),
+    radial-gradient(620px 220px at 100% 60%, color-mix(in srgb, var(--accent-2) 10%, transparent), transparent 58%),
+    repeating-linear-gradient(90deg, rgba(15, 23, 42, 0.05) 0 1px, transparent 1px 34px),
+    repeating-linear-gradient(0deg, rgba(15, 23, 42, 0.05) 0 1px, transparent 1px 34px);
 }
 .hero-status-content {
   position: relative;
@@ -553,38 +571,72 @@ onMounted(() => {
 .status-inline-metrics {
   display: flex;
   align-items: center;
-  gap: 10px;
-  margin-top: 4px;
+  gap: 8px;
+  margin-top: 8px;
   font-size: var(--fs-sm);
   color: var(--muted);
   flex-wrap: wrap;
 }
+/* 计数胶囊：数字在前（状态色 + 发光），标签在后（弱化），描边玻璃底——终端 HUD 计数器观感。 */
 .sim-item {
   display: inline-flex;
-  align-items: center;
-  gap: 3px;
+  align-items: baseline;
+  gap: 5px;
+  padding: 3px 9px 3px 8px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  transition:
+    border-color var(--motion-fast) var(--easing),
+    background var(--motion-fast) var(--easing);
+}
+:root[data-theme='light'] .sim-item {
+  background: rgba(15, 23, 42, 0.03);
+}
+.sim-item:hover {
+  border-color: var(--border-strong);
+  background: rgba(255, 255, 255, 0.05);
 }
 .sim-item b {
   color: var(--text);
-  font-weight: 600;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
-  font-size: var(--fs-base);
+  font-size: var(--fs-md);
+  line-height: 1;
+}
+.sim-label {
+  font-size: var(--fs-xs);
+  color: var(--faint);
+}
+.sim-item.ok {
+  border-color: color-mix(in srgb, var(--state-success) 45%, transparent);
+  background: color-mix(in srgb, var(--state-success) 16%, transparent);
+  box-shadow:
+    inset 0 0 12px color-mix(in srgb, var(--state-success) 12%, transparent),
+    0 0 10px color-mix(in srgb, var(--state-success) 14%, transparent);
 }
 .sim-item.ok b {
   color: var(--state-success);
+  text-shadow: 0 0 12px color-mix(in srgb, var(--state-success) 60%, transparent);
+}
+.sim-item.err {
+  border-color: color-mix(in srgb, var(--state-error) 45%, transparent);
+  background: color-mix(in srgb, var(--state-error) 16%, transparent);
+  box-shadow:
+    inset 0 0 12px color-mix(in srgb, var(--state-error) 12%, transparent),
+    0 0 10px color-mix(in srgb, var(--state-error) 14%, transparent);
 }
 .sim-item.err b {
   color: var(--state-error);
+  text-shadow: 0 0 12px color-mix(in srgb, var(--state-error) 60%, transparent);
+}
+.sim-item.warn {
+  border-color: color-mix(in srgb, var(--state-warning) 40%, transparent);
+  background: color-mix(in srgb, var(--state-warning) 14%, transparent);
 }
 .sim-item.warn b {
-  color: var(--faint);
-}
-.sim-divider {
-  width: 3px;
-  height: 3px;
-  border-radius: 50%;
-  background: var(--faint);
-  opacity: 0.5;
+  color: var(--state-warning);
+  text-shadow: 0 0 12px color-mix(in srgb, var(--state-warning) 55%, transparent);
 }
 /* 右半：当前抓取 + 节奏轴 */
 .hero-status-right {
@@ -629,9 +681,9 @@ onMounted(() => {
 }
 .nr-progress-track {
   width: 120px;
-  height: 4px;
+  height: 5px;
   background: rgba(255, 255, 255, 0.08);
-  border-radius: 2px;
+  border-radius: 3px;
   overflow: hidden;
   position: relative;
   flex-shrink: 0;
@@ -645,10 +697,28 @@ onMounted(() => {
   width: 100%;
   transform-origin: left center;
   transform: scaleX(0);
-  border-radius: 2px;
+  border-radius: 3px;
   background: linear-gradient(90deg, var(--accent), var(--accent2));
   box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 40%, transparent);
   transition: transform 800ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+/* 流光扫过：运行进度条上一束高光循环平移，强化“数据在动”的科技感。 */
+.nr-progress-fill::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.55), transparent);
+  transform: translateX(-100%);
+  animation: nrShimmer 1.8s ease-in-out infinite;
+}
+@keyframes nrShimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  60%,
+  100% {
+    transform: translateX(100%);
+  }
 }
 /* 节奏轴 */
 .rhythm-axis {
@@ -731,15 +801,25 @@ onMounted(() => {
    .insight-trend|.insight-aside 的 .chart-card 容器骨架仍由 crawler.css charts 段全局提供（多组件共享）。 */
 .insights-row {
   display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
   gap: 14px;
   margin-bottom: 18px;
 }
 .insight-trend {
   padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+}
+/* 面积图外层撑满卡片剩余高度：左卡被右卡（健康环+库存列表）撑高时，图跟着长高，
+   不再在 x 轴下方留大片空白。min-height 保底，避免右卡很矮时图被压扁。
+   内层 AreaChart 根高度改 100% 填满本包裹（见 AreaChart.vue）。 */
+#areaChart {
+  flex: 1;
+  min-height: 260px;
+  display: flex;
 }
 .insight-aside {
-  padding: 16px 18px;
+  padding: 18px 20px;
   display: flex;
   flex-direction: column;
 }
@@ -755,14 +835,29 @@ onMounted(() => {
   gap: 8px;
   flex-wrap: wrap;
 }
+/* section 标题左侧 accent 竖条：HUD 分组标识，弱化“纯文字标题”的平淡感。 */
 .aside-head h3 {
+  position: relative;
+  padding-left: 10px;
   font-size: var(--fs-base);
   font-weight: 600;
   color: var(--text);
 }
+.aside-head h3::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 3px;
+  height: 13px;
+  border-radius: 2px;
+  background: linear-gradient(180deg, var(--accent), var(--accent2));
+  box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 55%, transparent);
+}
 .aside-divider {
   height: 1px;
-  background: var(--border);
+  background: linear-gradient(90deg, transparent, var(--border-strong) 20%, var(--border-strong) 80%, transparent);
   margin: 14px 0;
 }
 /* 任务健康 mini donut + counts */
@@ -797,6 +892,7 @@ onMounted(() => {
   font-weight: 700;
   color: var(--text);
   font-variant-numeric: tabular-nums;
+  text-shadow: 0 0 12px color-mix(in srgb, var(--state-success) 30%, transparent);
 }
 .health-mini-center .lbl {
   font-size: 9px;
@@ -808,14 +904,22 @@ onMounted(() => {
 .health-counts {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 8px 14px;
+  gap: 8px;
 }
+/* 健康计数与 hero 计数胶囊同一套 HUD 语言：数字在前发光、标签弱化、描边玻璃底。 */
 .hc-item {
   display: flex;
   align-items: baseline;
   gap: 5px;
-  font-size: var(--fs-sm);
-  color: var(--muted);
+  padding: 4px 9px;
+  font-size: var(--fs-xs);
+  color: var(--faint);
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+:root[data-theme='light'] .hc-item {
+  background: rgba(15, 23, 42, 0.03);
 }
 .hc-item b {
   font-size: var(--fs-md);
@@ -834,67 +938,131 @@ onMounted(() => {
 .hc-item.idle b {
   color: var(--faint);
 }
-/* 数据库板块库存 mini bars（不再用 donut） */
-.db-stock-mini {
+/* 数据库板块库存：甜甜圈环（中心总量）+ 彩色图例条（设计稿蓝本 donut）。
+   环在上、图例在下的纵向布局，适配 aside 窄栏。 */
+.db-stock-donut {
   display: flex;
   flex-direction: column;
-  gap: 7px;
-  max-height: 260px;
+  align-items: center;
+  gap: 14px;
+}
+.donut-center {
+  position: relative;
+  width: 160px;
+  height: 160px;
+  flex-shrink: 0;
+}
+.donut-svg {
+  width: 160px;
+  height: 160px;
+  display: block;
+  filter: drop-shadow(0 0 14px rgba(255, 107, 53, 0.18));
+}
+.donut-center .center-num {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+.donut-center .center-num .num {
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: -0.4px;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+.donut-center .center-num .lbl {
+  margin-top: 4px;
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+.donut-legend {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+  max-height: 220px;
   overflow-y: auto;
   padding-right: 4px;
 }
-.db-stock-mini::-webkit-scrollbar {
+.donut-legend::-webkit-scrollbar {
   width: 4px;
 }
-.db-stock-mini::-webkit-scrollbar-thumb {
+.donut-legend::-webkit-scrollbar-thumb {
   background: rgba(255, 255, 255, 0.08);
   border-radius: 2px;
 }
-.dsm-row {
+.dl-item {
   display: grid;
-  grid-template-columns: minmax(60px, auto) minmax(0, 1fr) 56px;
+  grid-template-columns: 10px minmax(56px, auto) minmax(40px, 1fr) auto auto;
   align-items: center;
   gap: 10px;
+  padding: 5px 8px;
+  border-radius: 8px;
   font-size: var(--fs-sm);
+  transition: background var(--motion-fast) var(--easing);
 }
-.dsm-name {
+.dl-item:hover {
+  background: rgba(255, 255, 255, 0.04);
+}
+:root[data-theme='light'] .dl-item:hover {
+  background: rgba(15, 23, 42, 0.04);
+}
+.dl-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  box-shadow: 0 0 6px currentColor;
+  flex-shrink: 0;
+}
+.dl-name {
   color: var(--text);
-  font-weight: 500;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  font-weight: 500;
 }
-.dsm-track {
+.dl-track {
   height: 6px;
   background: rgba(255, 255, 255, 0.05);
   border-radius: 3px;
   overflow: hidden;
   position: relative;
 }
-:root[data-theme='light'] .dsm-track {
+:root[data-theme='light'] .dl-track {
   background: rgba(15, 23, 42, 0.06);
 }
-.dsm-fill {
+.dl-fill {
   position: absolute;
   inset: 0 auto 0 0;
-  width: 100%;
-  transform-origin: left center;
-  transform: scaleX(0);
   border-radius: 3px;
-  background: linear-gradient(90deg, var(--accent), var(--accent2));
-  transition: transform 360ms var(--easing);
+  transition:
+    width 360ms var(--easing),
+    opacity var(--motion-fast) var(--easing);
 }
-.dsm-val {
+.dl-val {
   text-align: right;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
+  color: var(--text);
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
-.dsm-val small {
-  color: var(--faint);
-  font-size: 10px;
-  font-weight: 500;
-  margin-left: 2px;
+.dl-pct {
+  text-align: right;
+  color: var(--accent);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  min-width: 32px;
+}
+.donut-legend:hover .dl-item:not(:hover) .dl-fill {
+  opacity: 0.4;
 }
 /* 窄屏：insight row 单列 */
 @media (max-width: 1100px) {
@@ -903,82 +1071,6 @@ onMounted(() => {
   }
 }
 
-/* charts.css —— TasksDashboard 独占图表私有样式（从 crawler.css 迁入）
-   .chart-head-row|text / .section-bars / .sb-*（横向条形排行）。
-   跨组件共享的 .range-switch* / .chart-card|head|sub|legend 保留全局。 */
-.chart-head-row {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-.chart-head-text {
-  min-width: 0;
-}
-
-/* ============ Section Bars (横向条形排行) ============ */
-.section-bars {
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-  padding: 4px 0 2px;
-}
-.sb-row {
-  display: grid;
-  grid-template-columns: 88px 1fr 44px 36px;
-  align-items: center;
-  gap: 12px;
-  font-size: var(--fs-sm);
-  transition: transform var(--motion-fast) var(--easing);
-}
-.sb-row:hover {
-  transform: translateX(2px);
-}
-.sb-name {
-  color: var(--text);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-weight: 500;
-}
-.sb-bar {
-  height: 14px;
-  background: rgba(255, 255, 255, 0.05);
-  border-radius: 7px;
-  position: relative;
-  overflow: hidden;
-}
-.sb-fill {
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: 100%;
-  transform-origin: left center;
-  transform: scaleX(0);
-  border-radius: 7px;
-  background: linear-gradient(90deg, var(--accent), var(--accent2));
-  transition: transform 360ms var(--easing);
-  box-shadow: 0 0 12px color-mix(in srgb, var(--accent) 30%, transparent);
-}
-.sb-row.dim .sb-fill {
-  background: rgba(255, 255, 255, 0.18);
-  box-shadow: none;
-}
-.sb-row.top1 .sb-fill {
-  background: linear-gradient(90deg, var(--accent), var(--accent-2));
-}
-.sb-val {
-  text-align: right;
-  color: var(--text);
-  font-variant-numeric: tabular-nums;
-  font-weight: 600;
-}
-.sb-pct {
-  text-align: right;
-  color: var(--faint);
-  font-size: var(--fs-xs);
-  font-variant-numeric: tabular-nums;
-}
 /* range-switch 时间范围切换 + chart-card/legend 图表容器私有样式（从 crawler.css charts 段迁入）。
    :root[data-theme=light] .range-switch 变体 scoped 后 data-v 落在 .range-switch 上、:root 祖先保留。
    .chart-card 的 prefers-reduced-transparency backdrop 关闭仍由 crawler.css line-72 全局横切组提供。 */
@@ -1025,14 +1117,58 @@ onMounted(() => {
 }
 
 .chart-card {
-  background: var(--glass-bg);
+  position: relative;
+  background:
+    linear-gradient(135deg, color-mix(in srgb, var(--accent) 4%, transparent), transparent 40%),
+    var(--glass-bg);
   backdrop-filter: blur(12px);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius-lg);
   padding: 18px 20px;
+  transition:
+    border-color var(--motion) var(--easing),
+    box-shadow var(--motion) var(--easing),
+    transform var(--motion) var(--easing);
+}
+/* 卡片左上角 accent 光晕 + hover 时描边点亮上浮，两张 insight 卡观感统一为一套 HUD 面板。 */
+.chart-card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(480px 200px at 0% 0%, color-mix(in srgb, var(--accent) 14%, transparent), transparent 68%);
+  pointer-events: none;
+  opacity: 1;
+}
+.chart-card:hover {
+  border-color: color-mix(in srgb, var(--accent) 42%, transparent);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--accent) 22%, transparent),
+    0 14px 34px rgba(0, 0, 0, 0.32),
+    0 0 26px color-mix(in srgb, var(--accent) 14%, transparent);
+  transform: translateY(-2px);
+}
+.chart-card > * {
+  position: relative;
 }
 .chart-head {
   margin-bottom: 16px;
+}
+/* 图例归位到卡片标题右侧：标题文本左、来源图例右，替代原来浮在图下方压曲线的居中图例。 */
+.chart-head-legend {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px 18px;
+  flex-wrap: wrap;
+}
+.chart-head-legend .chart-head-text {
+  min-width: 0;
+}
+.chart-head-legend .chart-legend {
+  margin-top: 0;
+  justify-content: flex-end;
+  padding-top: 2px;
 }
 .chart-head h2 {
   font-size: 15px;
