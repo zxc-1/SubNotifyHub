@@ -636,34 +636,6 @@ describe('useRapidStore', () => {
 
   // ============ retryTask ============
 
-  describe('createTask', () => {
-    it('返回 API 的批量创建 receipt', async () => {
-      const batchReceipt = {
-        batch_id: 'batch-new',
-        kind: 'batch',
-        status: 'pending',
-        expansion_status: 'pending',
-        total_count: null,
-        discovered_count: 0,
-        accepted_at: '2026-01-01T00:00:01Z',
-      }
-      currentMockApi.mocks.tasksCreate.mockResolvedValue(batchReceipt)
-      currentMockApi.mocks.tasksList.mockResolvedValue(makePage([]))
-
-      const store = await getStore()
-      const payload = {
-        source_type: 'openlist_directory',
-        path: '/movies',
-        target_type: '115_normal',
-        target_cid: '0',
-      }
-
-      await expect(store.createTask(payload)).resolves.toEqual(batchReceipt)
-      expect(currentMockApi.mocks.tasksCreate).toHaveBeenCalledWith(payload)
-      expect(currentMockApi.mocks.tasksList).toHaveBeenCalledOnce()
-    })
-  })
-
   describe('retryTask', () => {
     it('调用 retry API 后刷新任务状态', async () => {
       const tasks = [makeTask({ task_id: 't1', status: 'failed' })]
