@@ -2,7 +2,7 @@
 // features/rapid/RapidTasksPage.vue —— 秒传任务监控主页
 // 复用 dedup 页面外壳（.legacy-page-dedup + MediaNav 统一导航）+ 自有列表/筛选/抽屉。
 
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useRapidStore } from './store'
 import { useToast } from '@/composables/useToast'
@@ -13,7 +13,6 @@ import Icon from '@/components/Icon.vue'
 import RapidStatusTabs from './components/RapidStatusTabs.vue'
 import RapidTaskCard from './components/RapidTaskCard.vue'
 import RapidTaskDetail from './components/RapidTaskDetail.vue'
-import RapidCreateTaskModal from './components/RapidCreateTaskModal.vue'
 import MediaNav from '../dedup/components/MediaNav.vue'
 
 import '@/styles/shared-base.css'
@@ -80,23 +79,6 @@ async function onCancel(taskId: string): Promise<void> {
   }
 }
 
-const createOpen = ref(false)
-const createSubmitting = ref(false)
-
-async function onCreate(payload: Record<string, unknown>): Promise<void> {
-  if (createSubmitting.value) return
-  createSubmitting.value = true
-  try {
-    const receipt = await store.createTask(payload)
-    createOpen.value = false
-    toast.success(receipt.kind === 'batch' ? '批量任务已创建' : '任务已创建')
-  } catch (err) {
-    toast.error(err instanceof Error ? err.message : '创建失败')
-  } finally {
-    createSubmitting.value = false
-  }
-}
-
 onMounted(() => {
   void store.loadTasks()
 })
@@ -116,10 +98,6 @@ onBeforeUnmount(() => {
         <section id="page-rapid" class="dedup-tab-panel" role="tabpanel">
           <div class="rapid-header">
             <div class="rapid-header-actions">
-              <button type="button" class="btn btn-primary btn-sm" @click="createOpen = true">
-                <Icon name="plus" :size="14" />
-                新建转存任务
-              </button>
               <router-link to="/admin/config" class="btn btn-secondary btn-sm">
                 <Icon name="settings" :size="14" />
                 去配置
@@ -160,11 +138,5 @@ onBeforeUnmount(() => {
     </main>
 
     <RapidTaskDetail />
-    <RapidCreateTaskModal
-      :open="createOpen"
-      :submitting="createSubmitting"
-      @close="createOpen = false"
-      @submit="onCreate"
-    />
   </div>
 </template>

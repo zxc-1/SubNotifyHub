@@ -59,10 +59,7 @@ test.describe('mobile viewport smoke', () => {
     })
 
     await page.goto('/admin/rapid', { waitUntil: 'domcontentloaded' })
-    await expect(page.getByRole('button', { name: '新建转存任务' })).toBeVisible({
-      timeout: 10_000,
-    })
-    await expect(page.locator('.rapid-task-list-virtual')).toBeVisible()
+    await expect(page.locator('.rapid-task-list-virtual')).toBeVisible({ timeout: 10_000 })
     const renderedCards = await page.locator('.rapid-task-card').count()
     expect(renderedCards).toBeGreaterThan(0)
     expect(renderedCards).toBeLessThan(40)
@@ -166,10 +163,7 @@ test.describe('mobile ultra-narrow & landscape', () => {
 
     await page.setViewportSize(ULTRA_NARROW)
     await page.goto('/admin/rapid', { waitUntil: 'domcontentloaded' })
-    await expect(page.getByRole('button', { name: '新建转存任务' })).toBeVisible({
-      timeout: 10_000,
-    })
-    await expect(page.locator('.rapid-task-card').first()).toBeVisible()
+    await expect(page.locator('.rapid-task-card').first()).toBeVisible({ timeout: 10_000 })
     await expect.poll(() => horizontalOverflow(page), { timeout: 5_000 }).toBeLessThanOrEqual(1)
   })
 

@@ -10,7 +10,6 @@ import { useRapidApi } from './api'
 import type {
   RapidAttemptView,
   RapidBatchView,
-  RapidCreateReceipt,
   RapidTaskView,
   StatusFilter,
 } from './types'
@@ -227,13 +226,7 @@ export const useRapidStore = defineStore('rapid', () => {
     drawer.error = null
   }
 
-  // ============ 操作：创建 / 重试 / 取消 ============
-
-  async function createTask(payload: Record<string, unknown>): Promise<RapidCreateReceipt> {
-    const receipt = await api.tasks.create(payload)
-    await loadTasks()
-    return receipt
-  }
+  // ============ 操作：重试 / 取消 ============
 
   async function retryTask(taskId: string): Promise<void> {
     await api.tasks.retry(taskId)
@@ -284,7 +277,6 @@ export const useRapidStore = defineStore('rapid', () => {
     setFilter,
     openTask,
     closeDrawer,
-    createTask,
     retryTask,
     cancelTask,
     retryBatch,
