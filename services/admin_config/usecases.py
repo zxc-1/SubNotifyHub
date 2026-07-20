@@ -210,7 +210,13 @@ class AdminConfigUsecase:
             return False
         if not self.codec.is_sensitive_field(group, field_name):
             return False
+        # 纯星号占位符（前端常见的 "****"/"********" 等未改动标记）一律跳过。
         if value0 and set(value0) == {"*"}:
+            return True
+        # 脱敏占位符是 mask 的不动点（mask(x)==x）：形如 "open****K2EP"，真实密钥不是。
+        # 凡输入本身已是脱敏形态就跳过——无论此前是否存过旧值，杜绝前端回填的脱敏值
+        # 被当真值写入（old_value 为 None 时尤其致命，会把假密钥持久化成真凭据）。
+        if value0 == str(self.codec.mask_if_needed(group, field_name, value0)):
             return True
         if old_value is None:
             return False
