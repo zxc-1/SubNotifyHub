@@ -714,3 +714,135 @@ async def test_facade_get_openlist_capabilities_delegates_refresh() -> None:
 
     assert result is gateway.result
     assert gateway.refreshes == [True]
+
+
+async def test_facade_probe_share_delegates_to_share_lister() -> None:
+    from services.netdisk_rapid.models import RapidShareEntry, RapidShareListing
+
+    class FakeLister:
+        def __init__(self) -> None:
+            self.calls: list[tuple[str, str | None, str]] = []
+
+        async def list_share(self, raw_url: str, password: str | None, *, cid: str = "0") -> RapidShareListing:
+            self.calls.append((raw_url, password, cid))
+            return RapidShareListing(entries=(RapidShareEntry(name="a.mkv", size=1, is_dir=False, ref="a"),), total=1)
+
+    lister = FakeLister()
+    facade = NetdiskRapidFacade(object(), capability_gateway=object(), share_lister=lister)
+
+    listing = await facade.probe_share(raw_url="https://pan.quark.cn/s/qid", password="pw", cid="/mount/x")
+
+    assert [entry.name for entry in listing.entries] == ["a.mkv"]
+    assert lister.calls == [("https://pan.quark.cn/s/qid", "pw", "/mount/x")]
+
+
+async def test_facade_probe_share_without_lister_raises_runtime_unavailable() -> None:
+    facade = NetdiskRapidFacade(object(), capability_gateway=object())
+
+    with pytest.raises(NetdiskRapidError) as exc:
+        await facade.probe_share(raw_url="https://pan.quark.cn/s/qid", password=None)
+
+    assert exc.value.code == "NETDISK_RAPID_RUNTIME_UNAVAILABLE"
+
+
+async def test_single_confirm_gate_pauses_oversize_file_without_reject():
+    native_source = source("big.mkv", "A" * 40)
+    material = RapidMaterial(MaterialMode.STRICT_RAPID, SourceStage.NATIVE, "big.mkv", 5_000_000_000, "A" * 40, "b" * 40, True, "native")
+    native = FakeNativeRegistry(NativeProbeResult(material=material, source_object=native_source, range_reader=FakeReader()))
+    target = FakeTarget()
+    app = usecase(native, FakeFallback(None, None), {"115_normal": FakeTarget(), "115_open": target})
+
+    result = await app.transfer_share(
+        ShareInput("https://115.com/s/swn123", "abcd"),
+        target_cid="0",
+        target_type="115_open",
+        options=EffectiveRapidOptions(
+            allow_hybrid_hash=False,
+            hybrid_max_bytes=0,
+            allow_upload_fallback=False,
+            upload_fallback_max_bytes=0,
+            single_confirm_max_bytes=1_000_000_000,
+        ),
+    )
+
+    assert result.pending_confirmation is True
+    assert result.pending_reason == "oversize"
+    assert result.pending_name == "big.mkv"
+    assert result.pending_size == 5_000_000_000
+    assert result.success is False
+    # 闸门暂停：没有真正调用目标端秒传。
+    assert target.requests == []
+
+
+async def test_single_confirm_gate_allows_small_file_below_threshold():
+    native_source = source("small.mkv", "A" * 40)
+    material = RapidMaterial(MaterialMode.STRICT_RAPID, SourceStage.NATIVE, "small.mkv", 100, "A" * 40, "b" * 40, True, "native")
+    native = FakeNativeRegistry(NativeProbeResult(material=material, source_object=native_source, range_reader=FakeReader()))
+    target = FakeTarget()
+    app = usecase(native, FakeFallback(None, None), {"115_normal": FakeTarget(), "115_open": target})
+
+    result = await app.transfer_share(
+        ShareInput("https://115.com/s/swn123", "abcd"),
+        target_cid="0",
+        target_type="115_open",
+        options=EffectiveRapidOptions(
+            allow_hybrid_hash=False,
+            hybrid_max_bytes=0,
+            allow_upload_fallback=False,
+            upload_fallback_max_bytes=0,
+            single_confirm_max_bytes=1_000_000_000,
+        ),
+    )
+
+    assert result.success is True
+    assert result.pending_confirmation is False
+
+
+async def test_single_confirm_gate_skipped_when_confirmed():
+    native_source = source("big.mkv", "A" * 40)
+    material = RapidMaterial(MaterialMode.STRICT_RAPID, SourceStage.NATIVE, "big.mkv", 5_000_000_000, "A" * 40, "b" * 40, True, "native")
+    native = FakeNativeRegistry(NativeProbeResult(material=material, source_object=native_source, range_reader=FakeReader()))
+    target = FakeTarget()
+    app = usecase(native, FakeFallback(None, None), {"115_normal": FakeTarget(), "115_open": target})
+
+    result = await app.transfer_share(
+        ShareInput("https://115.com/s/swn123", "abcd"),
+        target_cid="0",
+        target_type="115_open",
+        options=EffectiveRapidOptions(
+            allow_hybrid_hash=False,
+            hybrid_max_bytes=0,
+            allow_upload_fallback=False,
+            upload_fallback_max_bytes=0,
+            single_confirm_max_bytes=1_000_000_000,
+            skip_confirm_gate=True,
+        ),
+    )
+
+    assert result.success is True
+    assert result.pending_confirmation is False
+    assert len(target.requests) == 1
+
+
+async def test_single_confirm_gate_disabled_when_threshold_zero():
+    native_source = source("big.mkv", "A" * 40)
+    material = RapidMaterial(MaterialMode.STRICT_RAPID, SourceStage.NATIVE, "big.mkv", 5_000_000_000, "A" * 40, "b" * 40, True, "native")
+    native = FakeNativeRegistry(NativeProbeResult(material=material, source_object=native_source, range_reader=FakeReader()))
+    target = FakeTarget()
+    app = usecase(native, FakeFallback(None, None), {"115_normal": FakeTarget(), "115_open": target})
+
+    result = await app.transfer_share(
+        ShareInput("https://115.com/s/swn123", "abcd"),
+        target_cid="0",
+        target_type="115_open",
+        options=EffectiveRapidOptions(
+            allow_hybrid_hash=False,
+            hybrid_max_bytes=0,
+            allow_upload_fallback=False,
+            upload_fallback_max_bytes=0,
+            single_confirm_max_bytes=0,
+        ),
+    )
+
+    assert result.success is True
+    assert result.pending_confirmation is False

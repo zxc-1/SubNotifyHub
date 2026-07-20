@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import uuid
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import AsyncIterator, Literal
 
@@ -259,8 +260,11 @@ class NetdiskRapidTaskService:
 
     async def cancel_task(self, task_id: str) -> RapidTaskView:
         record = await self._task_or_raise(task_id)
-        if record.status is TaskStatus.PENDING:
-            updated = await self.store.update_task(task_id, TransferTaskPatch(status=TaskStatus.CANCELLED))
+        if record.status is TaskStatus.PENDING or record.status is TaskStatus.AWAITING_CONFIRMATION:
+            updated = await self.store.update_task(
+                task_id,
+                TransferTaskPatch(status=TaskStatus.CANCELLED, pending_reason=None, pending_name=None),
+            )
             self._request_cancel(task_id)
         elif record.status in _RUNNING:
             updated = await self.store.update_task(task_id, TransferTaskPatch(status=TaskStatus.CANCEL_REQUESTED))
@@ -269,6 +273,33 @@ class NetdiskRapidTaskService:
             return task_view(record)
         await self.store.append_attempt(task_id, TransferAttemptRecord(TransferMode.REJECT, phase="cancel", run_no=updated.run_no))
         return task_view(updated)
+
+    async def confirm_task(self, task_id: str) -> RapidSubmitReceipt:
+        """确认待确认任务（确认点 A/B），恢复执行。
+
+        A（oversize）：置 skip_confirm_gate=True，重跑时跳过大小闸门直接秒传。
+        B（upload_fallback）：置 upload_fallback_confirmed=True，重跑时放行真实上传兜底。
+        """
+        record = await self._task_or_raise(task_id)
+        if record.status is not TaskStatus.AWAITING_CONFIRMATION:
+            raise NetdiskRapidError("TASK_NOT_AWAITING_CONFIRMATION", f"task is not awaiting confirmation: {record.status.value}")
+        patch = TransferTaskPatch(
+            status=TaskStatus.PENDING,
+            pending_reason=None,
+            pending_name=None,
+            error_code=None,
+            error_message=None,
+            increment_run_no=True,
+        )
+        if record.pending_reason == "upload_fallback":
+            patch = replace(patch, upload_fallback_confirmed=True)
+        else:
+            patch = replace(patch, skip_confirm_gate=True)
+        updated = await self.store.update_task(task_id, patch)
+        await self.store.append_attempt(task_id, TransferAttemptRecord(TransferMode.REJECT, phase="confirm", run_no=updated.run_no))
+        self._clear_cancel(task_id)
+        await self._enqueue(task_id)
+        return RapidSubmitReceipt(task_id, "task", "pending", updated.updated_at)
 
     async def get_batch(self, batch_id: str) -> RapidBatchView:
         batch = await self.store.get_batch(batch_id)
@@ -388,6 +419,8 @@ class NetdiskRapidTaskService:
             hybrid_max_bytes=effective_options.hybrid_max_bytes,
             allow_upload_fallback=effective_options.allow_upload_fallback,
             upload_fallback_max_bytes=effective_options.upload_fallback_max_bytes,
+            single_confirm_max_bytes=getattr(effective_options, "single_confirm_max_bytes", 0),
+            upload_fallback_confirm=getattr(effective_options, "upload_fallback_confirm", False),
         )
         await self.store.create_task(record)
         await self.store.append_attempt(task_id, TransferAttemptRecord(TransferMode.REJECT, phase="submit", run_no=record.run_no))
@@ -540,6 +573,8 @@ def task_view(record: TransferTaskRecord) -> RapidTaskView:
         error_message=record.error_message,
         created_at=record.created_at,
         updated_at=record.updated_at,
+        pending_reason=record.pending_reason,
+        pending_name=record.pending_name,
     )
 
 

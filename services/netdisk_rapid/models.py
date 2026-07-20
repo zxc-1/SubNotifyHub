@@ -40,6 +40,7 @@ class TaskStatus(str, Enum):
     RAPIDING = "rapiding"
     UPLOADING = "uploading"
     CANCEL_REQUESTED = "cancel_requested"
+    AWAITING_CONFIRMATION = "awaiting_confirmation"
     SUCCESS = "success"
     FAILED = "failed"
     SKIPPED = "skipped"
@@ -122,6 +123,8 @@ class RapidTaskView:
     error_message: str | None
     created_at: datetime
     updated_at: datetime
+    pending_reason: str | None = None
+    pending_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -224,6 +227,24 @@ class SourceObject:
     link_url: str | None = None
     link_headers: dict[str, str] = field(default_factory=dict)
     provider_metadata: ProviderMetadataBundle = field(default_factory=ProviderMetadataBundle)
+
+
+@dataclass(frozen=True)
+class RapidShareEntry:
+    """分享内某一层的一条目录项（文件或目录），供 TG 选择清单渲染与钻入。"""
+
+    name: str
+    size: int
+    is_dir: bool
+    ref: str  # 文件：file_id/path；目录：cid/path，供钻入下一层
+
+
+@dataclass(frozen=True)
+class RapidShareListing:
+    """分享内某一层的完整列表（不递归），total 为本层项数，供分页。"""
+
+    entries: tuple[RapidShareEntry, ...]
+    total: int
 
 
 class RangeReader(Protocol):
@@ -340,6 +361,19 @@ class TransferTaskRecord:
     hybrid_max_bytes: int = 0
     allow_upload_fallback: bool = False
     upload_fallback_max_bytes: int = 0
+    # 单文件确认软阈值（确认点 A）：随任务持久化，供恢复/重跑时判定闸门。0 = 关闭。
+    single_confirm_max_bytes: int = 0
+    # 待确认闸门（awaiting_confirmation）：为空表示无待确认。
+    # pending_reason ∈ {"oversize"(确认点A), "upload_fallback"(确认点B)}。
+    pending_reason: str | None = None
+    pending_name: str | None = None
+    # 确认放行标记：确认点 A 恢复后跳过大小闸门。随记录持久化——已确认的大文件
+    # 在重启/恢复时不再重复弹确认（这是期望行为，非静默放行）。
+    skip_confirm_gate: bool = False
+    # 确认点 B（上传兜底确认）：upload_fallback_confirm 随任务持久化，为 True 时真实上传前先弹确认；
+    # upload_fallback_confirmed 是确认后的放行标记，确认恢复重跑时置 True 放行真实上传。
+    upload_fallback_confirm: bool = False
+    upload_fallback_confirmed: bool = False
 
 
 @dataclass(frozen=True)
@@ -355,6 +389,11 @@ class TransferTaskPatch:
     error_message: str | None | _UnsetPatchValue = UNSET_PATCH_VALUE
     increment_run_no: bool = False
     updated_at: datetime | None = None
+    pending_reason: str | None | _UnsetPatchValue = UNSET_PATCH_VALUE
+    pending_name: str | None | _UnsetPatchValue = UNSET_PATCH_VALUE
+    skip_confirm_gate: bool | None = None
+    allow_upload_fallback: bool | None = None
+    upload_fallback_confirmed: bool | None = None
 
 
 @dataclass(frozen=True)

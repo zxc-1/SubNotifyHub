@@ -42,6 +42,15 @@ class TransferUsecaseResult:
     attempts: tuple[TransferAttemptRecord, ...] = field(default_factory=tuple)
     error_code: str | None = None
     error_message: str | None = None
+    # 待确认闸门第三态：非空表示任务需暂停等 TG 确认（既不成功也不失败）。
+    # pending_reason ∈ {"oversize"(确认点A), "upload_fallback"(确认点B)}；pending_name/pending_size 供 TG 渲染。
+    pending_reason: str | None = None
+    pending_name: str | None = None
+    pending_size: int = 0
+
+    @property
+    def pending_confirmation(self) -> bool:
+        return self.pending_reason is not None
 
 
 @dataclass(frozen=True)
@@ -332,6 +341,77 @@ class NetdiskRapidUsecase:
             source=source,
         )
 
+    def _single_confirm_gate(
+        self,
+        material: RapidMaterial,
+        options: EffectiveRapidOptions | None,
+        attempts: list[TransferAttemptRecord],
+    ) -> TransferUsecaseResult | None:
+        """确认点 A：单文件超软阈值时暂停等待 TG 确认，不 reject、不继续。
+
+        阈值=0 或未配置 → 关闭（直传）。已确认恢复（skip_confirm_gate）→ 放行。
+        返回非 None 表示暂停（task_runner 据此置 AWAITING_CONFIRMATION）。
+        """
+        if options is None:
+            return None
+        limit = int(getattr(options, "single_confirm_max_bytes", 0) or 0)
+        if limit <= 0 or bool(getattr(options, "skip_confirm_gate", False)):
+            return None
+        if type(material.size) is not int or material.size <= limit:
+            return None
+        attempts.append(
+            TransferAttemptRecord(
+                TransferMode.REJECT,
+                material_mode=material.mode,
+                source_stage=material.source_stage,
+                reason="await_confirmation.oversize",
+                phase="await_confirmation",
+            )
+        )
+        return TransferUsecaseResult(
+            False,
+            TransferMode.REJECT,
+            tuple(attempts),
+            pending_reason="oversize",
+            pending_name=material.name,
+            pending_size=int(material.size),
+        )
+
+    def _upload_fallback_confirm_gate(
+        self,
+        material: RapidMaterial,
+        options: EffectiveRapidOptions | None,
+        attempts: list[TransferAttemptRecord],
+    ) -> TransferUsecaseResult | None:
+        """确认点 B：秒传不了、需真实上传（耗流量）前暂停等待 TG 确认。
+
+        仅当 upload_fallback_confirm 开启且尚未确认（upload_fallback_confirmed=False）才拦。
+        关闭时沿用现状静默放行。返回非 None 表示暂停。
+        """
+        if options is None:
+            return None
+        if not bool(getattr(options, "upload_fallback_confirm", False)):
+            return None
+        if bool(getattr(options, "upload_fallback_confirmed", False)):
+            return None
+        attempts.append(
+            TransferAttemptRecord(
+                TransferMode.REJECT,
+                material_mode=material.mode,
+                source_stage=material.source_stage,
+                reason="await_confirmation.upload_fallback",
+                phase="await_confirmation",
+            )
+        )
+        return TransferUsecaseResult(
+            False,
+            TransferMode.REJECT,
+            tuple(attempts),
+            pending_reason="upload_fallback",
+            pending_name=material.name,
+            pending_size=int(material.size) if type(material.size) is int else 0,
+        )
+
     async def _rapid(
         self,
         material: RapidMaterial | None,
@@ -363,6 +443,9 @@ class NetdiskRapidUsecase:
                 error_message="material is incomplete",
             )
             return TransferUsecaseResult(False, TransferMode.REJECT, tuple(attempts), "SOURCE_HASH_UNAVAILABLE", "material is incomplete")
+        gate = self._single_confirm_gate(material, options, attempts)
+        if gate is not None:
+            return gate
         request = RapidUploadRequest(material.name, material.size, material.full_sha1, material.preid, target_cid, source_identity)
         upload_result = await maybe_await(self.targets[target_type].rapid_upload(request, reader))
         attempts.append(
@@ -503,6 +586,9 @@ class NetdiskRapidUsecase:
                 )
                 continue
             if action.name == "upload_fallback":
+                gate_b = self._upload_fallback_confirm_gate(material, options, attempts)
+                if gate_b is not None:
+                    return gate_b
                 fallback_result = await self._upload_fallback(
                     source_identity,
                     reader,

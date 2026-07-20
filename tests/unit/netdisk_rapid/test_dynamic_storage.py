@@ -175,6 +175,87 @@ async def test_dynamic_manager_uses_deterministic_resource_id_and_creates_once_f
     assert due == ()
 
 
+async def test_dynamic_manager_lists_level_reusing_single_mount_for_two_calls() -> None:
+    class ListingAdapter(FakeAdapter):
+        def __init__(self) -> None:
+            super().__init__()
+            self.listed: list[str] = []
+
+        async def list_directory(self, path: str, *, per_page: int = 100) -> list[SourceObject]:
+            self.listed.append(path)
+            return [
+                SourceObject(
+                    provider="openlist",
+                    identity=f"openlist:{path}/b.mkv",
+                    path=f"{path}/b.mkv",
+                    name="b.mkv",
+                    size=200,
+                    is_dir=False,
+                    capability=SourceCapability(can_read_range=True),
+                    link_url="https://download.invalid/b",
+                ),
+                SourceObject(
+                    provider="openlist",
+                    identity=f"openlist:{path}/season1",
+                    path=f"{path}/season1",
+                    name="season1",
+                    size=0,
+                    is_dir=True,
+                ),
+                SourceObject(
+                    provider="openlist",
+                    identity=f"openlist:{path}/a.mkv",
+                    path=f"{path}/a.mkv",
+                    name="a.mkv",
+                    size=100,
+                    is_dir=False,
+                    capability=SourceCapability(can_read_range=True),
+                    link_url="https://download.invalid/a",
+                ),
+            ]
+
+    store = AsyncInMemoryNetdiskRapidStore()
+    adapter = ListingAdapter()
+    subject = build_manager(store=store, adapter=adapter, ttl_seconds=3600)
+
+    root = await subject.list_level(detected(), owner_id="probe-1")
+    names = [entry.name for entry in root.listing.entries]
+    assert names == ["a.mkv", "b.mkv", "season1"]
+    by_name = {entry.name: entry for entry in root.listing.entries}
+    assert by_name["season1"].is_dir is True
+    assert by_name["season1"].ref.endswith("/season1")
+    assert by_name["a.mkv"].size == 100
+    assert root.listing.total == 3
+
+    # 钻入子目录：复用同一挂载，不再 create_temporary_storage。
+    sub = await subject.list_level(detected(), owner_id="probe-1", path=by_name["season1"].ref)
+    assert [entry.name for entry in sub.listing.entries] == ["a.mkv", "b.mkv", "season1"]
+    assert len(adapter.created) == 1
+    assert adapter.listed[0] == root.temporary.mount_path
+    assert adapter.listed[1] == by_name["season1"].ref
+
+
+async def test_reusing_mount_renews_resource_expiry_to_cover_owner_lease_no_orphan() -> None:
+    # M1 回归：复用未过期挂载时，resource.expires_at 必须被续到 >= owner 租约。
+    # 否则 resource 先于 owner 过期 → 下次 acquire 重建挂载并覆盖记录，旧挂载因 owner 租约
+    # 仍 active 永不被清理服务回收 → OpenList 侧孤儿泄漏。
+    store = AsyncInMemoryNetdiskRapidStore()
+    adapter = FakeAdapter()
+    # owner 租约(10800s) 远长于初始 resource ttl(3600s)，触发续期分支。
+    subject = build_manager(store=store, adapter=adapter, ttl_seconds=3600, owner_lease_seconds=10800)
+
+    first = await subject.acquire(detected(), owner_id="task-1")
+    resource_id = first.temporary.resource_id
+    stored = await store.get_temp_resource(resource_id)
+    lease_floor = datetime.now(UTC) + timedelta(seconds=10800 - 60)
+    assert stored.expires_at >= lease_floor  # 续期后 resource 覆盖 owner 租约
+
+    # 第二次 acquire 复用同一挂载，绝不重建（无孤儿）。
+    second = await subject.acquire(detected(), owner_id="task-2")
+    assert second.temporary.resource_id == resource_id
+    assert len(adapter.created) == 1
+
+
 async def test_dynamic_manager_recreates_expired_storage_before_leasing() -> None:
     store = AsyncInMemoryNetdiskRapidStore()
     adapter = FakeAdapter()

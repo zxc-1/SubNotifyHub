@@ -4,14 +4,17 @@ from typing import Any
 
 from ports.tg_bot_api import tg_edit_message_kb, tg_send_message
 
+from . import pick_jobs
+from .error_hints import build_error_hint
 from .service import (
     RapidSubmitOutcome,
     is_supported_rapid_share_url,
     parse_rapid_input,
+    probe_rapid_share,
     schedule_rapid_task_terminal_notification,
     submit_rapid_share,
 )
-from .views import build_rapid_menu_keyboard, build_rapid_menu_text
+from .views import build_picker_keyboard, build_picker_text, build_rapid_menu_keyboard, build_rapid_menu_text
 
 
 async def send_rapid_menu(chat_id: int, user_id: int, *, edit_message_id: int | None = None) -> None:
@@ -36,13 +39,46 @@ async def handle_rapid_command(*, chat_id: int, user_id: int, arg_text: str) -> 
             return
         await send_rapid_menu(chat_id, user_id)
         return
-    kwargs: dict[str, Any] = {"target_cid": parsed.target_cid_override}
-    if parsed.password is not None:
-        kwargs["password"] = parsed.password
-    outcome = await submit_rapid_share(parsed.url, **kwargs)
-    await tg_send_message(chat_id, _format_submit_outcome(outcome))
-    if outcome.ok:
-        await schedule_rapid_task_terminal_notification(chat_id, outcome)
+    await _probe_and_route(
+        chat_id=chat_id,
+        user_id=user_id,
+        url=parsed.url,
+        password=parsed.password,
+        target_cid=parsed.target_cid_override,
+    )
+
+
+async def _probe_and_route(
+    *,
+    chat_id: int,
+    user_id: int,
+    url: str,
+    password: str | None,
+    target_cid: str | None,
+) -> None:
+    """先探测分享内容再分流：单文件直接秒传（大小确认在后端 watcher）；多文件/含目录弹选择清单。"""
+    probe = await probe_rapid_share(url, password=password)
+    if not probe.ok:
+        text, keyboard = build_error_hint(probe.error_code)
+        await tg_send_message(chat_id, text, reply_markup=keyboard)
+        return
+    listing = probe.listing
+    entries = tuple(getattr(listing, "entries", ()) or ())
+    single_file = len(entries) == 1 and not entries[0].is_dir
+    # 115 分享是同盘转存不是秒传（源已在 115），不接入多文件选择清单：保持既有单文件语义，
+    # 始终走 submit_share，不进 picker。真正的秒传源是夸克/UC/百度/123/天翼/迅雷/PikPak。
+    if probe.provider == "115_share" or not entries or single_file:
+        submit_kwargs: dict[str, Any] = {"target_cid": target_cid}
+        if password is not None:
+            submit_kwargs["password"] = password
+        outcome = await submit_rapid_share(url, **submit_kwargs)
+        await tg_send_message(chat_id, _format_submit_outcome(outcome))
+        if outcome.ok:
+            await schedule_rapid_task_terminal_notification(chat_id, outcome)
+        return
+    token = pick_jobs.create_pick_job(chat_id=chat_id, user_id=user_id, url=url, password=password)
+    job = pick_jobs.get_pick_job(token)
+    await tg_send_message(chat_id, build_picker_text(job, listing), reply_markup=build_picker_keyboard(job, listing))
 
 
 def _format_submit_outcome(outcome: RapidSubmitOutcome) -> str:
@@ -75,17 +111,11 @@ async def handle_rapid_url(
     url: str,
     ctx: Any = None,
 ) -> bool:
-    del user_id, chat_type
+    del chat_type
     if not is_rapid_share_url(url):
         return False
     parsed = parse_rapid_input(str(ctx or url), explicit=False)
     target_cid = parsed.target_cid_override if parsed is not None else None
     password = parsed.password if parsed is not None else None
-    kwargs: dict[str, Any] = {"target_cid": target_cid}
-    if password is not None:
-        kwargs["password"] = password
-    outcome = await submit_rapid_share(url, **kwargs)
-    await tg_send_message(chat_id, _format_submit_outcome(outcome))
-    if outcome.ok:
-        await schedule_rapid_task_terminal_notification(chat_id, outcome)
+    await _probe_and_route(chat_id=chat_id, user_id=user_id, url=url, password=password, target_cid=target_cid)
     return True

@@ -4,14 +4,22 @@ from typing import Any
 
 from ports.tg_bot_api import tg_answer_callback, tg_edit_message_kb, tg_send_message
 
+from . import pick_jobs
 from .service import (
     RapidOperationOutcome,
     RapidTaskPage,
     build_config_check_text,
     cancel_rapid_task,
+    confirm_rapid_task,
     list_rapid_tasks,
+    probe_rapid_share,
     retry_rapid_task,
+    schedule_rapid_task_terminal_notification_for_id,
 )
+from .views import build_picker_keyboard, build_picker_text
+
+# 选择清单（picker）回调动作：token 存于 pick_jobs，callback_data 只带短 token[:idx]。
+_PICKER_ACTIONS = frozenset({"pick", "dall", "din", "pup", "ppage", "pall", "pclr", "go", "pcancel"})
 
 
 def _rapid_cb_prefix() -> str:
@@ -43,6 +51,17 @@ async def process_rapid_callback(cb: dict[str, Any]) -> None:
         outcome = await cancel_rapid_task(arg or "")
         await tg_send_message(chat_id, _format_operation_outcome(outcome, ok_prefix="✅ 已请求取消", fail_prefix="❌ 取消失败"))
         return
+    if action == "confirm":
+        outcome = await confirm_rapid_task(arg or "")
+        await _strip_confirm_keyboard(chat_id, message_id)
+        await tg_send_message(chat_id, _format_operation_outcome(outcome, ok_prefix="✅ 已确认，继续处理", fail_prefix="❌ 确认失败"))
+        if outcome.ok and outcome.task_id:
+            # 确认后任务恢复执行，重挂 watcher 以便推送最终结果（或下一个确认点）。
+            await schedule_rapid_task_terminal_notification_for_id(chat_id, outcome.task_id)
+        return
+    if action in _PICKER_ACTIONS:
+        await _handle_picker_action(action, arg, chat_id=chat_id, message_id=message_id)
+        return
     if action == "config":
         await tg_send_message(chat_id, await build_config_check_text())
         return
@@ -56,6 +75,16 @@ async def process_rapid_callback(cb: dict[str, Any]) -> None:
         await tg_send_message(chat_id, "❓ 发送 /rapid <分享链接> 创建秒传任务。支持 quark/uc/baidu/123/189/xunlei/pikpak，115 链接需显式 /rapid。")
         return
     await tg_send_message(chat_id, "未识别按钮操作")
+
+
+async def _strip_confirm_keyboard(chat_id: int, message_id: int) -> None:
+    """确认后移除原确认消息的按钮，防止用户重复点击（best-effort，编辑失败不影响主流程）。"""
+    if not message_id:
+        return
+    try:
+        await tg_edit_message_kb(chat_id, message_id, "✅ 已处理该确认。", reply_markup=None)
+    except Exception:
+        return
 
 
 def _parse_action(cb: dict[str, Any]) -> tuple[str, str | None]:
@@ -119,3 +148,113 @@ def _format_operation_outcome(outcome: RapidOperationOutcome, *, ok_prefix: str,
     if outcome.ok:
         return f"{ok_prefix}：{outcome.task_id or '-'}（{outcome.status or 'pending'}）"
     return f"{fail_prefix}\n错误码：{outcome.error_code or 'NETDISK_RAPID_TASK_FAILED'}\n原因：{outcome.error_message or '请稍后重试'}"
+
+
+def _parse_picker_arg(arg: str | None) -> tuple[str, int | None]:
+    """选择清单 callback 参数：token 或 token:index。"""
+    parts = str(arg or "").split(":", 1)
+    token = parts[0].strip()
+    if len(parts) > 1 and parts[1].strip().lstrip("-").isdigit():
+        return token, int(parts[1].strip())
+    return token, None
+
+
+async def _rerender_picker(chat_id: int, message_id: int, token: str) -> None:
+    """重新探测当前浏览层并刷新选择清单键盘（勾选态/分页/面包屑变化后调用）。"""
+
+    job = pick_jobs.get_pick_job(token)
+    if job is None:
+        await tg_edit_message_kb(chat_id, message_id, "⚠️ 选择会话已过期，请重新发送分享链接。", reply_markup=None)
+        return
+    probe = await probe_rapid_share(job.url, password=job.password, cid=job.cwd_ref)
+    if not probe.ok or probe.listing is None:
+        await tg_edit_message_kb(
+            chat_id,
+            message_id,
+            f"❌ 分享内容读取失败\n错误码：{probe.error_code or 'NETDISK_RAPID_TASK_FAILED'}\n原因：{probe.error_message or '请稍后重试'}",
+            reply_markup=None,
+        )
+        return
+    await tg_edit_message_kb(chat_id, message_id, build_picker_text(job, probe.listing), reply_markup=build_picker_keyboard(job, probe.listing))
+
+
+async def _resolve_entry_ref(token: str, index: int | None) -> tuple[str | None, bool, str]:
+    """按当前层索引解析出对应条目的 ref/是否目录/名称。"""
+
+    job = pick_jobs.get_pick_job(token)
+    if job is None or index is None:
+        return None, False, ""
+    probe = await probe_rapid_share(job.url, password=job.password, cid=job.cwd_ref)
+    entries = tuple(getattr(probe.listing, "entries", ()) or ()) if probe.ok else ()
+    if index < 0 or index >= len(entries):
+        return None, False, ""
+    entry = entries[index]
+    return entry.ref, bool(entry.is_dir), str(entry.name or "")
+
+
+# 纯导航动作（改 job 状态后重渲染当前层，不提交任务）。
+_PICKER_NAV_ACTIONS = frozenset({"pick", "din", "pup", "ppage", "pall", "pclr"})
+
+
+async def _handle_picker_action(action: str, arg: str | None, *, chat_id: int, message_id: int) -> None:
+    token, index = _parse_picker_arg(arg)
+    if pick_jobs.get_pick_job(token) is None:
+        await tg_edit_message_kb(chat_id, message_id, "⚠️ 选择会话已过期，请重新发送分享链接。", reply_markup=None)
+        return
+    if action in _PICKER_NAV_ACTIONS:
+        await _apply_picker_navigation(action, token, index)
+        await _rerender_picker(chat_id, message_id, token)
+        return
+    if action == "pcancel":
+        pick_jobs.delete_pick_job(token)
+        await tg_edit_message_kb(chat_id, message_id, "❌ 已取消选择。", reply_markup=None)
+        return
+    if action in {"go", "dall"}:
+        from .service import submit_rapid_selection
+
+        dir_index = index if action == "dall" else None
+        outcome = await submit_rapid_selection(token, dir_index=dir_index)
+        await tg_send_message(chat_id, outcome)
+        pick_jobs.delete_pick_job(token)
+        return
+
+
+async def _apply_picker_navigation(action: str, token: str, index: int | None) -> None:
+    """执行一个纯导航动作对 pick job 的状态变更（调用方负责随后重渲染）。"""
+    if action == "pick":
+        ref, is_dir, _name = await _resolve_entry_ref(token, index)
+        if ref and not is_dir:
+            pick_jobs.toggle_selection(token, ref)
+        return
+    if action == "din":
+        ref, is_dir, name = await _resolve_entry_ref(token, index)
+        if ref and is_dir:
+            pick_jobs.enter_directory(token, ref, label=name)
+        return
+    if action == "pup":
+        pick_jobs.go_up(token)
+        return
+    if action == "ppage":
+        if index is not None:
+            pick_jobs.set_page(token, index)
+        return
+    if action == "pall":
+        await _select_all_current_page(token)
+        return
+    if action == "pclr":
+        pick_jobs.clear_selection(token)
+        return
+
+
+async def _select_all_current_page(token: str) -> None:
+    from .views import _PICK_PAGE_SIZE
+
+    job = pick_jobs.get_pick_job(token)
+    if job is None:
+        return
+    probe = await probe_rapid_share(job.url, password=job.password, cid=job.cwd_ref)
+    entries = tuple(getattr(probe.listing, "entries", ()) or ()) if probe.ok else ()
+    start = max(0, int(job.page)) * _PICK_PAGE_SIZE
+    for entry in entries[start : start + _PICK_PAGE_SIZE]:
+        if not entry.is_dir and entry.ref not in job.selected:
+            pick_jobs.toggle_selection(token, entry.ref)
