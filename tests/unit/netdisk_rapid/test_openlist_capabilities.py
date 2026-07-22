@@ -279,3 +279,54 @@ async def test_gateway_keeps_legacy_when_stock_client_lacks_listers() -> None:
     result = await gateway.get_capabilities()
 
     assert result.mode == "legacy_create_probe"
+
+
+async def test_gateway_marks_aliyun_ready_when_account_storage_and_share_driver_present() -> None:
+    # 阿里账号型判定：源用 AliyundriveShare 分享驱动、凭证用 AliyundriveOpen 账号存储，两者齐备才可用。
+    client = LegacyDeriveClient(
+        legacy_capabilities(),
+        storages=(_storage("AliyundriveOpen"),),
+        drivers=("AliyundriveShare", "Local"),
+    )
+    gateway = OpenListCapabilityGateway(client)
+
+    result = await gateway.get_capabilities()
+
+    item = result.for_provider("aliyun_share")
+    assert item.ready is True
+    assert item.temporary_storage is True
+
+
+async def test_gateway_marks_aliyun_unconfigured_without_account_storage() -> None:
+    # 分享驱动在、但没挂阿里账号存储 → 未配置（去 OpenList 挂阿里账号）。
+    client = LegacyDeriveClient(
+        legacy_capabilities(),
+        storages=(),
+        drivers=("AliyundriveShare",),
+    )
+    gateway = OpenListCapabilityGateway(client)
+
+    result = await gateway.get_capabilities()
+
+    item = result.for_provider("aliyun_share")
+    assert item.ready is False
+    assert item.configured is False
+    assert item.temporary_storage is True
+    assert "阿里" in item.message
+
+
+async def test_gateway_marks_aliyun_unsupported_when_share_driver_absent() -> None:
+    # 挂了阿里账号、但此版 OpenList 无 AliyundriveShare 分享驱动 → 不支持（temporary_storage=False）。
+    client = LegacyDeriveClient(
+        legacy_capabilities(),
+        storages=(_storage("AliyundriveOpen"),),
+        drivers=("Local",),
+    )
+    gateway = OpenListCapabilityGateway(client)
+
+    result = await gateway.get_capabilities()
+
+    item = result.for_provider("aliyun_share")
+    assert item.ready is False
+    assert item.temporary_storage is False
+    assert "AliyundriveShare" in item.message

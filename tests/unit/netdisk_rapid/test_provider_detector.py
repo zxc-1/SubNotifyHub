@@ -47,6 +47,22 @@ def test_provider_hint_must_still_exist_in_fixed_registry() -> None:
     assert exc.value.code == "SOURCE_UNSUPPORTED_PROVIDER"
 
 
+def test_detects_aliyun_share_url():
+    detected = ShareProviderDetector().detect(ShareInput("https://www.alipan.com/s/aBc123XyZ", None))
+
+    assert detected.provider == "aliyun_share"
+    assert detected.share_id == "aBc123XyZ"
+    assert detected.confidence == "high"
+
+
+def test_detects_aliyun_share_url_with_password_query():
+    detected = ShareProviderDetector().detect(ShareInput("https://www.alipan.com/s/aBc123XyZ?pwd=9527", "9527"))
+
+    assert detected.provider == "aliyun_share"
+    assert detected.share_id == "aBc123XyZ"
+    assert detected.password == "9527"
+
+
 def test_rejects_malformed_url():
     with pytest.raises(NetdiskRapidError) as exc:
         ShareProviderDetector().detect(ShareInput("not a url", None))

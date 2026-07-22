@@ -150,7 +150,7 @@ class NetdiskRapidRuntimeFactory:
         openlist_api = OpenListHttpApiClient(base_url=config.openlist_base_url or "", token=config.openlist_token or "", http_client=http_client)
         credential_gateway = OpenListStorageCredentialGateway(openlist_api, ttl_seconds=60)
         capability_gateway = OpenListCapabilityGateway(openlist_api, ttl_seconds=60, credential_gateway=credential_gateway)
-        stock_share_gateway = StockOpenListShareStorageGateway(openlist_api)
+        stock_share_gateway = StockOpenListShareStorageGateway(openlist_api, aliyun_credential_gateway=credential_gateway)
         openlist_adapter = OpenListAdapter(
             base_url=config.openlist_base_url or "",
             token=config.openlist_token or "",
