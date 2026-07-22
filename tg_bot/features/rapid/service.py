@@ -483,10 +483,11 @@ async def _capability_check_lines(facade: Any | None) -> list[str]:
     names: list[str] = []
     for spec in dynamic_openlist_provider_specs():
         item = by_provider.get(spec.name)
-        if item is None or not item.configured:
+        if item is None or not item.temporary_storage:
+            # 先判「此版能否支持」，再判「配没配」，与 Admin 能力视图顺序一致。
+            state = "不支持"
+        elif not item.configured:
             state = "未配置"
-        elif not item.temporary_storage:
-            state = "不支持临时存储"
         else:
             state = "可用"
         names.append(f"{spec.display_name} {state}")

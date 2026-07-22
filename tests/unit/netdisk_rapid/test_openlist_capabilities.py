@@ -11,6 +11,7 @@ from services.netdisk_rapid.openlist_capabilities import (
     OpenListCapabilityGateway,
     OpenListProviderCapability,
 )
+from services.netdisk_rapid.openlist_client import OpenListStorageView
 
 pytestmark = pytest.mark.asyncio
 
@@ -157,70 +158,96 @@ async def test_gateway_merges_concurrent_forced_refreshes() -> None:
     assert client.calls == 1
 
 
-async def test_gateway_derives_quark_ready_from_stock_openlist_storage_in_legacy_mode() -> None:
-    class Credentials:
-        async def get_quark(self, refresh: bool = False):
-            return object()
+def _storage(driver: str, *, status: str = "work") -> OpenListStorageView:
+    return OpenListStorageView(1, driver, f"/{driver}", status)
 
-    gateway = OpenListCapabilityGateway(FakeCapabilityClient(legacy_capabilities()), credential_gateway=Credentials())
+
+class LegacyDeriveClient(FakeCapabilityClient):
+    """stock legacy 客户端桩：按 list_storages（账号型）+ list_driver_names（分享驱动型）分派。"""
+
+    def __init__(
+        self,
+        result: OpenListCapabilities,
+        *,
+        storages: tuple[OpenListStorageView, ...] = (),
+        drivers: tuple[str, ...] = (),
+    ) -> None:
+        super().__init__(result)
+        self._storages = storages
+        self._drivers = drivers
+        self.list_storages_calls = 0
+        self.list_driver_names_calls = 0
+
+    async def list_storages(self) -> tuple[OpenListStorageView, ...]:
+        self.list_storages_calls += 1
+        return self._storages
+
+    async def list_driver_names(self) -> tuple[str, ...]:
+        self.list_driver_names_calls += 1
+        return self._drivers
+
+
+async def test_gateway_derives_account_provider_ready_from_working_storage_in_legacy_mode() -> None:
+    client = LegacyDeriveClient(legacy_capabilities(), storages=(_storage("Quark"),))
+    gateway = OpenListCapabilityGateway(client)
 
     result = await gateway.get_capabilities()
 
     assert result.mode == "discovered"
     assert result.for_provider("quark_share").ready is True
+    # 账号型判定只查一次 list_storages（净开销持平）。
+    assert client.list_storages_calls == 1
 
 
-async def test_gateway_derives_quark_and_uc_independently_in_legacy_mode() -> None:
-    class Credentials:
-        async def get_quark(self, refresh: bool = False):
-            return object()
-
-        async def get_uc(self, refresh: bool = False):
-            raise NetdiskRapidError("OPENLIST_QUARK_STORAGE_NOT_CONFIGURED", "请在 OpenList 配置可用的UC网盘存储")
-
-    gateway = OpenListCapabilityGateway(FakeCapabilityClient(legacy_capabilities()), credential_gateway=Credentials())
+async def test_gateway_derives_account_providers_independently_from_working_storages() -> None:
+    # 挂了夸克账号（work）、UC 账号处于非 work 状态 → 夸克可用、UC 未配置。
+    client = LegacyDeriveClient(
+        legacy_capabilities(),
+        storages=(_storage("Quark"), _storage("UC", status="disabled")),
+    )
+    gateway = OpenListCapabilityGateway(client)
 
     result = await gateway.get_capabilities()
 
     assert result.mode == "discovered"
     assert result.for_provider("quark_share").ready is True
-    assert result.for_provider("uc_share").ready is False
-    assert result.for_provider("uc_share").message == "请在 OpenList 配置可用的UC网盘存储"
+    quark = result.for_provider("quark_share")
+    assert quark.configured is True and quark.temporary_storage is True
+    uc = result.for_provider("uc_share")
+    assert uc.ready is False
+    assert uc.configured is False and uc.temporary_storage is True
+    assert "夸克" not in uc.message
+    assert "UC" in uc.message
 
 
 async def test_gateway_derives_123_readiness_from_registered_stock_driver() -> None:
-    class Client(FakeCapabilityClient):
-        async def list_driver_names(self):
-            return ("123PanShare", "Local")
-
-    gateway = OpenListCapabilityGateway(Client(legacy_capabilities()))
+    client = LegacyDeriveClient(legacy_capabilities(), drivers=("123PanShare", "Local"))
+    gateway = OpenListCapabilityGateway(client)
 
     result = await gateway.get_capabilities()
 
     assert result.mode == "discovered"
-    assert result.for_provider("123_share").ready is True
+    item = result.for_provider("123_share")
+    assert item.ready is True
+    # 分享驱动型「无需额外账号」的诚实说明。
+    assert "无需额外账号" in item.message
 
 
 async def test_gateway_reports_123_unconfigured_when_stock_driver_is_absent() -> None:
-    class Client(FakeCapabilityClient):
-        async def list_driver_names(self):
-            return ("Local",)
-
-    gateway = OpenListCapabilityGateway(Client(legacy_capabilities()))
+    client = LegacyDeriveClient(legacy_capabilities(), drivers=("Local",))
+    gateway = OpenListCapabilityGateway(client)
 
     result = await gateway.get_capabilities()
 
     capability = result.for_provider("123_share")
     assert capability.ready is False
+    assert capability.temporary_storage is True
     assert "123PanShare" in capability.message
 
 
 async def test_gateway_derives_pikpak_readiness_from_registered_stock_driver() -> None:
-    class Client(FakeCapabilityClient):
-        async def list_driver_names(self):
-            return ("PikPakShare", "Local")
-
-    gateway = OpenListCapabilityGateway(Client(legacy_capabilities()))
+    client = LegacyDeriveClient(legacy_capabilities(), drivers=("PikPakShare", "Local"))
+    gateway = OpenListCapabilityGateway(client)
 
     result = await gateway.get_capabilities()
 
@@ -228,18 +255,27 @@ async def test_gateway_derives_pikpak_readiness_from_registered_stock_driver() -
     assert result.for_provider("pikpak_share").ready is True
 
 
-async def test_gateway_explains_share_driver_gaps_without_claiming_baidu_189_or_thunder_ready() -> None:
-    class Client(FakeCapabilityClient):
-        async def list_driver_names(self):
-            return ("BaiduNetdisk", "189pc", "thunder", "Local")
-
-    gateway = OpenListCapabilityGateway(Client(legacy_capabilities()))
+async def test_gateway_marks_baidu_189_thunder_unsupported_with_reason() -> None:
+    # 即便挂了账号存储，此版无分享驱动 → 恒不支持（temporary_storage=False）。
+    client = LegacyDeriveClient(
+        legacy_capabilities(),
+        storages=(_storage("BaiduNetdisk"), _storage("189CloudPC"), _storage("Thunder")),
+    )
+    gateway = OpenListCapabilityGateway(client)
 
     result = await gateway.get_capabilities()
 
-    assert result.for_provider("baidu_share").ready is False
-    assert "BDUSS" in result.for_provider("baidu_share").message
-    assert result.for_provider("189_share").ready is False
-    assert "189Share" in result.for_provider("189_share").message
-    assert result.for_provider("thunder_share").ready is False
-    assert "ThunderShare" in result.for_provider("thunder_share").message
+    for provider, reason_marker in (("baidu_share", "BaiduShare"), ("189_share", "189Share"), ("thunder_share", "ThunderShare")):
+        item = result.for_provider(provider)
+        assert item.ready is False
+        assert item.temporary_storage is False, f"{provider} 应恒不支持临时存储"
+        assert reason_marker in item.message
+
+
+async def test_gateway_keeps_legacy_when_stock_client_lacks_listers() -> None:
+    # 无 list_storages / list_driver_names 的客户端无法推导，保持 legacy（首次任务时验证）。
+    gateway = OpenListCapabilityGateway(FakeCapabilityClient(legacy_capabilities()))
+
+    result = await gateway.get_capabilities()
+
+    assert result.mode == "legacy_create_probe"

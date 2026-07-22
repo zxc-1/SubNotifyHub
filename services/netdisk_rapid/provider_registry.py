@@ -1,8 +1,15 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Literal
 
 from services.netdisk_rapid.errors import NetdiskRapidError
+
+# stock 分享判定类别（文档 1 方案 A）：
+# - account：靠账号存储凭证读分享（夸克/UC，list_storages 查账号驱动）。
+# - share_driver：靠 stock 分享驱动直接挂分享链接（123/PikPak，无需账号）。
+# - unsupported：此版 OpenList 无对应分享驱动，配账号也读不了（百度/天翼/迅雷）。
+StockShareKind = Literal["account", "share_driver", "unsupported"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -11,17 +18,45 @@ class ShareProviderSpec:
     display_name: str
     hosts: tuple[str, ...]
     supports_dynamic_openlist: bool
+    # 以下均为后端内部字段，不进任何 API 视图（零对外契约变更）。
+    openlist_account_driver: str | None = None  # list_storages 返回的 driver（官方 Config.Name）
+    stock_share_kind: StockShareKind = "unsupported"
+    unsupported_reason: str | None = None  # stock_share_kind == "unsupported" 时的可操作原因
 
 
 SUPPORTED_SHARE_PROVIDERS: tuple[ShareProviderSpec, ...] = (
     ShareProviderSpec("115_share", "115", ("115.com", "115cdn.com"), False),
-    ShareProviderSpec("quark_share", "夸克", ("pan.quark.cn",), True),
-    ShareProviderSpec("uc_share", "UC", ("drive.uc.cn",), True),
-    ShareProviderSpec("baidu_share", "百度", ("pan.baidu.com",), True),
-    ShareProviderSpec("123_share", "123云盘", ("123pan.com",), True),
-    ShareProviderSpec("189_share", "天翼云盘", ("cloud.189.cn",), True),
-    ShareProviderSpec("thunder_share", "迅雷", ("pan.xunlei.com",), True),
-    ShareProviderSpec("pikpak_share", "PikPak", ("mypikpak.com",), True),
+    ShareProviderSpec("quark_share", "夸克", ("pan.quark.cn",), True, openlist_account_driver="Quark", stock_share_kind="account"),
+    ShareProviderSpec("uc_share", "UC", ("drive.uc.cn",), True, openlist_account_driver="UC", stock_share_kind="account"),
+    ShareProviderSpec(
+        "baidu_share",
+        "百度",
+        ("pan.baidu.com",),
+        True,
+        openlist_account_driver="BaiduNetdisk",
+        stock_share_kind="unsupported",
+        unsupported_reason="此版 OpenList 无 BaiduShare 分享驱动，无法秒传百度分享（配账号也无效）",
+    ),
+    ShareProviderSpec("123_share", "123云盘", ("123pan.com",), True, openlist_account_driver="123Pan", stock_share_kind="share_driver"),
+    ShareProviderSpec(
+        "189_share",
+        "天翼云盘",
+        ("cloud.189.cn",),
+        True,
+        openlist_account_driver="189CloudPC",
+        stock_share_kind="unsupported",
+        unsupported_reason="此版 OpenList 无 189Share 分享驱动，无法秒传天翼分享（配账号也无效）",
+    ),
+    ShareProviderSpec(
+        "thunder_share",
+        "迅雷",
+        ("pan.xunlei.com",),
+        True,
+        openlist_account_driver="Thunder",
+        stock_share_kind="unsupported",
+        unsupported_reason="此版 OpenList 无 ThunderShare 分享驱动，无法秒传迅雷分享（配账号也无效）",
+    ),
+    ShareProviderSpec("pikpak_share", "PikPak", ("mypikpak.com",), True, openlist_account_driver="PikPak", stock_share_kind="share_driver"),
 )
 
 _BY_NAME = {item.name: item for item in SUPPORTED_SHARE_PROVIDERS}
