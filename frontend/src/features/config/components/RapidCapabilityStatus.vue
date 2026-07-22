@@ -20,9 +20,22 @@ function statusText(status: RapidProviderCapabilityStatus): string {
   return {
     ready: '可用',
     not_configured: '未配置',
-    unsupported: '不支持临时存储',
+    unsupported: '不支持',
     legacy: '首次任务时验证',
   }[status]
+}
+
+// hover 提示：后端 message 如实透出三类原因（账号型「去 OpenList 添加账号」、
+// 分享驱动型「无需额外账号」、不支持型「此版无分享驱动」）；无 message 时按状态兜底。
+const STATUS_HINT: Record<RapidProviderCapabilityStatus, string> = {
+  ready: '可秒传：OpenList 已能读取该网盘的分享。',
+  not_configured: '未配置：请按提示在 OpenList 后台补齐该网盘账号或分享驱动，再点刷新。',
+  unsupported: '不支持：此版 OpenList 无对应分享驱动，配账号也无法秒传该网盘分享。',
+  legacy: '待验证：当前 OpenList 版本无能力接口，会在首次任务时按需验证。',
+}
+
+function chipHint(item: { status: RapidProviderCapabilityStatus; message: string | null }): string {
+  return item.message?.trim() || STATUS_HINT[item.status]
 }
 
 async function load(refresh: boolean): Promise<void> {
@@ -79,7 +92,7 @@ onBeforeUnmount(() => controller?.abort())
       <span>动态来源</span><span>首次任务时验证</span>
     </div>
     <div v-else class="rapid-capability-rows">
-      <div v-for="item in rows" :key="item.provider" class="rapid-capability-row">
+      <div v-for="item in rows" :key="item.provider" class="rapid-capability-row" :title="chipHint(item)">
         <span>{{ item.label }}</span>
         <span :data-status="item.status">{{ statusText(item.status) }}</span>
       </div>

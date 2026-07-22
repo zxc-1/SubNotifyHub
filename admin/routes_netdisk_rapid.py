@@ -68,11 +68,13 @@ def _capability_view(capabilities: OpenListCapabilities) -> RapidOpenListCapabil
         if capabilities.mode == "legacy_create_probe":
             status = "legacy"
             message = None
-        elif item is None or not item.configured:
-            status = "not_configured"
-            message = redact_sensitive_text(item.message) if item is not None and item.message else None
-        elif not item.temporary_storage:
+        elif item is None or not item.temporary_storage:
+            # 先判「此版能否支持」：temporary_storage=False → 不支持（配账号也无效）。
             status = "unsupported"
+            message = redact_sensitive_text(item.message) if item is not None and item.message else None
+        elif not item.configured:
+            # 再判「账号/驱动配没配」：支持但未配置。
+            status = "not_configured"
             message = redact_sensitive_text(item.message) if item.message else None
         else:
             status = "ready"

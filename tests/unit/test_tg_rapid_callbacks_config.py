@@ -278,7 +278,7 @@ async def test_config_check_marks_non_temporary_provider_unsupported() -> None:
 
     text = await service.build_config_check_text(facade=UnsupportedFacade())
 
-    assert "夸克 不支持临时存储" in text
+    assert "夸克 不支持" in text
 
 
 @pytest.mark.asyncio

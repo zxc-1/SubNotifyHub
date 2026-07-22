@@ -5,6 +5,7 @@ from services.netdisk_rapid.provider_registry import (
     dynamic_openlist_provider_specs,
     provider_for_host,
     require_dynamic_openlist_provider,
+    require_supported_provider,
 )
 
 
@@ -44,3 +45,30 @@ def test_require_dynamic_provider_rejects_115_and_unknown_values() -> None:
         with pytest.raises(NetdiskRapidError) as exc:
             require_dynamic_openlist_provider(provider)
         assert exc.value.code == "SOURCE_UNSUPPORTED_PROVIDER"
+
+
+# 判定语义重构（文档 1 方案 A）：ShareProviderSpec 需带账号驱动名与 stock 分享判定类别。
+@pytest.mark.parametrize(
+    ("provider", "account_driver", "kind"),
+    [
+        ("quark_share", "Quark", "account"),
+        ("uc_share", "UC", "account"),
+        ("baidu_share", "BaiduNetdisk", "unsupported"),
+        ("123_share", "123Pan", "share_driver"),
+        ("189_share", "189CloudPC", "unsupported"),
+        ("thunder_share", "Thunder", "unsupported"),
+        ("pikpak_share", "PikPak", "share_driver"),
+    ],
+)
+def test_dynamic_provider_carries_account_driver_and_stock_share_kind(provider: str, account_driver: str, kind: str) -> None:
+    spec = require_supported_provider(provider)
+    assert spec.openlist_account_driver == account_driver
+    assert spec.stock_share_kind == kind
+
+
+def test_unsupported_providers_carry_reason_and_others_do_not() -> None:
+    for spec in dynamic_openlist_provider_specs():
+        if spec.stock_share_kind == "unsupported":
+            assert spec.unsupported_reason, f"{spec.name} 缺少不支持原因"
+        else:
+            assert spec.unsupported_reason is None
