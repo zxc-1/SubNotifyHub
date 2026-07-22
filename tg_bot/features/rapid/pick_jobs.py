@@ -32,6 +32,9 @@ class RapidPickJob:
     selected: set[str] = field(default_factory=set)
     # 面包屑：从根到当前层的父级 (ref, label) 列表；不含当前层。
     breadcrumb: list[tuple[str, str]] = field(default_factory=list)
+    # bridge 整目录「整传」预览确认态：待确认的目录 ref/名称（None = 无待确认整传）。
+    pending_dir_ref: str | None = None
+    pending_dir_label: str | None = None
     created_at: float = field(default_factory=time.monotonic)
     updated_at: float = field(default_factory=time.monotonic)
 
@@ -113,6 +116,21 @@ def go_up(token: str) -> None:
     job.cwd_ref = parent_ref
     job.current_label = parent_label
     job.page = 0
+    _touch(job)
+
+
+def set_pending_dir(token: str, ref: str, *, label: str) -> None:
+    """记录 bridge 整目录「整传」待确认的目录 ref/名称（预览确认前置态）。"""
+    job = _require(token)
+    job.pending_dir_ref = str(ref or "")
+    job.pending_dir_label = str(label or "")
+    _touch(job)
+
+
+def clear_pending_dir(token: str) -> None:
+    job = _require(token)
+    job.pending_dir_ref = None
+    job.pending_dir_label = None
     _touch(job)
 
 

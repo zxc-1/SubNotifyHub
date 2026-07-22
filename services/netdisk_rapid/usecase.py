@@ -324,6 +324,21 @@ class NetdiskRapidUsecase:
         material = await self._resolve_material(source, reader, SourceStage.OPENLIST, options, target_type=target_type)
         self._save_material_if_ready(source, material)
         if material.mode is MaterialMode.REJECT:
+            recovered = await self._reject_then_upload_fallback(
+                source=source,
+                reader=reader,
+                target_cid=target_cid,
+                target_type=target_type,
+                source_identity=source.identity,
+                source_path=source.path,
+                provider=source.provider,
+                material=material,
+                attempts=attempts,
+                source_type=source_type,
+                options=options,
+            )
+            if recovered is not None:
+                return recovered
             self._save_task_for_source(source, target_cid, target_type, material, TransferMode.REJECT, TaskStatus.FAILED, source_type)
             attempts.append(TransferAttemptRecord(TransferMode.REJECT, material.reason, None, material.mode, material.source_stage, material.reason))
             return TransferUsecaseResult(False, TransferMode.REJECT, tuple(attempts), material.reason, f"source rejected: {material.reason}")
@@ -411,6 +426,87 @@ class NetdiskRapidUsecase:
             pending_name=material.name,
             pending_size=int(material.size) if type(material.size) is int else 0,
         )
+
+    # material 阶段就注定秒传做不到（缺可用哈希 / 超混合哈希上限），能补救的唯一路径是真实上传兜底。
+    _RAPID_IMPOSSIBLE_REASONS = frozenset({"SOURCE_HYBRID_SIZE_LIMIT", "SOURCE_HASH_UNAVAILABLE", "SOURCE_HASH_UNUSABLE_FOR_TARGET"})
+
+    async def _reject_then_upload_fallback(
+        self,
+        *,
+        source: SourceObject,
+        reader: RangeReader | None,
+        target_cid: str,
+        target_type: TargetType,
+        source_identity: str,
+        source_path: str,
+        provider: str,
+        material: RapidMaterial,
+        attempts: list[TransferAttemptRecord],
+        source_type: SourceType,
+        options: EffectiveRapidOptions | None,
+    ) -> TransferUsecaseResult | None:
+        """material 阶段因『秒传物理上做不到』被拒时，尝试改走真实上传兜底（可能先弹确认点 B）。
+
+        仅对 _RAPID_IMPOSSIBLE_REASONS 生效；且需上传兜底可用（开关开、未超上传上限、有 reader）。
+        返回 None 表示不接管（调用方按原逻辑判 FAILED）；非 None 表示已挂起（确认点 B）或已完成上传。
+        """
+        if material.reason not in self._RAPID_IMPOSSIBLE_REASONS:
+            return None
+        if reader is None:
+            return None
+        if not self._can_upload_fallback(material.size, options):
+            return None
+        gate_b = self._upload_fallback_confirm_gate(material, options, attempts)
+        if gate_b is not None:
+            return gate_b
+        fallback_result = await self._upload_fallback(
+            source_identity,
+            reader,
+            target_cid,
+            file_name=material.name,
+            file_size=material.size,
+            target_type=target_type,
+        )
+        attempts.append(
+            TransferAttemptRecord(
+                TransferMode.RAPID_THEN_UPLOAD,
+                fallback_result.error_code,
+                fallback_result.error_message,
+                material.mode,
+                material.source_stage,
+                "upload_fallback_after_reject",
+                phase="upload_fallback",
+            )
+        )
+        if fallback_result.success:
+            self._save_task_record(
+                source_type=source_type,
+                provider=provider,
+                source_identity=source_identity,
+                source_path=source_path,
+                target_cid=target_cid,
+                target_type=target_type,
+                transfer_mode=TransferMode.RAPID_THEN_UPLOAD,
+                material_mode=material.mode,
+                source_stage=material.source_stage,
+                status=TaskStatus.SUCCESS,
+            )
+            return TransferUsecaseResult(True, TransferMode.RAPID_THEN_UPLOAD, tuple(attempts))
+        self._save_task_record(
+            source_type=source_type,
+            provider=provider,
+            source_identity=source_identity,
+            source_path=source_path,
+            target_cid=target_cid,
+            target_type=target_type,
+            transfer_mode=TransferMode.REJECT,
+            material_mode=material.mode,
+            source_stage=material.source_stage,
+            status=TaskStatus.FAILED,
+            error_code=fallback_result.error_code,
+            error_message=fallback_result.error_message,
+        )
+        return TransferUsecaseResult(False, TransferMode.REJECT, tuple(attempts), fallback_result.error_code, fallback_result.error_message)
 
     async def _rapid(
         self,

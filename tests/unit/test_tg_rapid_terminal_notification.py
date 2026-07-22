@@ -469,3 +469,146 @@ async def test_confirm_rapid_task_delegates_to_facade_confirm(monkeypatch: pytes
     assert outcome.ok is True
     assert outcome.task_id == "task-1"
     assert facade.confirmed == ["task-1"]
+
+
+@pytest.mark.asyncio
+async def test_watch_rapid_multi_task_sends_single_aggregated_summary(monkeypatch: pytest.MonkeyPatch) -> None:
+    """多文件（bridge 整目录/多选）全部到终态后只推一条汇总，失败按错误码分组，而非逐 task 刷屏。"""
+    sent: list[tuple[int, str]] = []
+
+    class FakeFacade:
+        def __init__(self) -> None:
+            self._states = {
+                "task-a": "failed",
+                "task-b": "failed",
+                "task-c": "failed",
+                "task-d": "success",
+            }
+            self._codes = {
+                "task-a": "TARGET_RAPID_MISS",
+                "task-b": "TARGET_RAPID_MISS",
+                "task-c": "SOURCE_HYBRID_SIZE_LIMIT",
+            }
+
+        async def get_task(self, task_id: str):
+            status = self._states[task_id]
+            return SimpleNamespace(
+                task_id=task_id,
+                status=status,
+                provider="quark_share",
+                error_code=self._codes.get(task_id),
+                error_message=None,
+            )
+
+    async def _fake_send(chat_id: int, text: str, **_kwargs: Any) -> None:
+        sent.append((chat_id, text))
+
+    monkeypatch.setattr(service, "tg_send_message", _fake_send, raising=False)
+    monkeypatch.setattr(service.asyncio, "sleep", AsyncMock())
+
+    await service.watch_rapid_multi_task_terminal_state(
+        service.RapidMultiTaskNotificationContext(
+            chat_id=1001,
+            task_ids=("task-a", "task-b", "task-c", "task-d"),
+            target_label="115 默认目录",
+        ),
+        facade=FakeFacade(),
+        poll_interval=0,
+        timeout_seconds=10,
+    )
+
+    assert len(sent) == 1
+    chat_id, text = sent[0]
+    assert chat_id == 1001
+    assert text.startswith("⚠️ 批量秒传部分成功")
+    assert "共 4 · 成功 1 · 失败 3" in text
+    assert "· TARGET_RAPID_MISS ×2" in text
+    assert "· SOURCE_HYBRID_SIZE_LIMIT ×1" in text
+    assert "失败项可在 /rapid → 失败任务 中逐个重试。" in text
+
+
+@pytest.mark.asyncio
+async def test_watch_rapid_multi_task_all_failed_header(monkeypatch: pytest.MonkeyPatch) -> None:
+    sent: list[tuple[int, str]] = []
+
+    class FakeFacade:
+        async def get_task(self, task_id: str):
+            return SimpleNamespace(
+                task_id=task_id,
+                status="failed",
+                provider="quark_share",
+                error_code="TARGET_RAPID_MISS",
+                error_message=None,
+            )
+
+    async def _fake_send(chat_id: int, text: str, **_kwargs: Any) -> None:
+        sent.append((chat_id, text))
+
+    monkeypatch.setattr(service, "tg_send_message", _fake_send, raising=False)
+    monkeypatch.setattr(service.asyncio, "sleep", AsyncMock())
+
+    await service.watch_rapid_multi_task_terminal_state(
+        service.RapidMultiTaskNotificationContext(
+            chat_id=1001,
+            task_ids=("task-a", "task-b"),
+            target_label="115 默认目录",
+        ),
+        facade=FakeFacade(),
+        poll_interval=0,
+        timeout_seconds=10,
+    )
+
+    assert len(sent) == 1
+    _chat_id, text = sent[0]
+    assert text.startswith("❌ 批量秒传失败")
+    assert "共 2 · 成功 0 · 失败 2" in text
+    assert "· TARGET_RAPID_MISS ×2" in text
+
+
+@pytest.mark.asyncio
+async def test_watch_rapid_multi_task_timeout_reports_pending(monkeypatch: pytest.MonkeyPatch) -> None:
+    sent: list[tuple[int, str]] = []
+
+    class FakeFacade:
+        async def get_task(self, task_id: str):
+            if task_id == "task-done":
+                return SimpleNamespace(task_id=task_id, status="success", provider="quark_share", error_code=None, error_message=None)
+            return SimpleNamespace(task_id=task_id, status="rapiding", provider="quark_share", error_code=None, error_message=None)
+
+    async def _fake_send(chat_id: int, text: str, **_kwargs: Any) -> None:
+        sent.append((chat_id, text))
+
+    monkeypatch.setattr(service, "tg_send_message", _fake_send, raising=False)
+    monkeypatch.setattr(service.asyncio, "sleep", AsyncMock())
+
+    await service.watch_rapid_multi_task_terminal_state(
+        service.RapidMultiTaskNotificationContext(
+            chat_id=1001,
+            task_ids=("task-done", "task-stuck"),
+            target_label="115 默认目录",
+        ),
+        facade=FakeFacade(),
+        poll_interval=0,
+        timeout_seconds=0.0001,
+    )
+
+    assert len(sent) == 1
+    _chat_id, text = sent[0]
+    assert text.startswith("⚠️ 批量秒传部分完成（仍有进行中）")
+    assert "进行中 1" in text
+
+
+@pytest.mark.asyncio
+async def test_schedule_rapid_multi_task_terminal_notification_spawns_single_watcher(monkeypatch: pytest.MonkeyPatch) -> None:
+    scheduled: list[tuple[str, str, str]] = []
+
+    async def _fake_spawn(coro, *, name: str, domain: str, action: str, **_kwargs: Any) -> None:
+        scheduled.append((name, domain, action))
+        coro.close()
+
+    monkeypatch.setattr(service, "spawn_bg_task", _fake_spawn, raising=False)
+
+    await service.schedule_rapid_multi_task_terminal_notification(1001, [], target_label="x")
+    await service.schedule_rapid_multi_task_terminal_notification(1001, ["task-a", "task-b"], target_label="115 默认目录")
+
+    assert scheduled == [("tg_rapid_multi_watch:task-a", "tg_rapid", "watch_multi_terminal")]

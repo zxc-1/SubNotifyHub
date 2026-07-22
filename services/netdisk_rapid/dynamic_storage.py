@@ -93,6 +93,42 @@ class DynamicOpenListStorageManager:
         entries = tuple(RapidShareEntry(name=item.name, size=int(item.size), is_dir=bool(item.is_dir), ref=item.path) for item in ordered)
         return DynamicOpenListLevelListing(temporary=current, listing=RapidShareListing(entries=entries, total=len(entries)))
 
+    async def preview_directory(
+        self,
+        detected: DetectedShare,
+        *,
+        owner_id: str,
+        path: str | None = None,
+        max_entries: int = 5000,
+    ) -> tuple[int, int, bool]:
+        """只读递归展开临时挂载内某目录，返回 (文件数, 总字节数, 是否被截断)，供整传前预览确认。
+
+        复用同一临时挂载（不重复 create），BFS 遍历子目录；遍历条目数超 max_entries 时提前
+        停止并置 truncated=True，避免病态深/宽目录把预览拖垮。只 list_directory，不建任务、不真传。
+        """
+        current = await self._ensure_storage(detected, owner_id=owner_id, lease_seconds=self.probe_owner_lease_seconds)
+        root = str(path or "").strip() or current.mount_path
+        file_count = 0
+        total_bytes = 0
+        visited = 0
+        truncated = False
+        queue: list[str] = [root]
+        while queue:
+            level_path = queue.pop(0)
+            sources = await maybe_await(self.adapter.list_directory(level_path))
+            for item in sources or ():
+                visited += 1
+                if visited > max_entries:
+                    truncated = True
+                    queue.clear()
+                    break
+                if item.is_dir:
+                    queue.append(item.path)
+                else:
+                    file_count += 1
+                    total_bytes += max(0, int(item.size or 0))
+        return file_count, total_bytes, truncated
+
     async def _ensure_storage(self, detected: DetectedShare, *, owner_id: str, lease_seconds: int | None = None) -> TemporaryResourceRecord:
         await maybe_await(self.capability_gateway.require_temporary_storage(detected.provider))
         resource_id = dynamic_resource_id_for(detected)

@@ -303,6 +303,27 @@ async def test_bridge_save_selection_expands_selected_directory_recursively() ->
     assert result.paths == ["/夸克网盘/SubNotifyHub-Rapid-task-dir/c.mkv"]
 
 
+async def test_bridge_preview_selection_counts_files_recursively_without_saving() -> None:
+    quark = SelectionClient()
+    bridge = QuarkShareBridge(CredentialGateway(), quark, Adapter(), poll_attempts=1)
+    detected = DetectedShare("quark_share", "share-id", None, "https://pan.quark.cn/s/share-id", "high")
+
+    # 选中目录 d1（整传预览）：递归展开出目录内文件 f3（300B），只数不转存。
+    file_count, total_bytes = await bridge.preview_selection(detected, refs=["d1"])
+
+    assert file_count == 1
+    assert total_bytes == 300
+    assert quark.saved == []  # 预览不转存
+
+
+async def test_bridge_preview_selection_empty_returns_zero() -> None:
+    quark = SelectionClient()
+    bridge = QuarkShareBridge(CredentialGateway(), quark, Adapter(), poll_attempts=1)
+    detected = DetectedShare("quark_share", "share-id", None, "https://pan.quark.cn/s/share-id", "high")
+
+    assert await bridge.preview_selection(detected, refs=[]) == (0, 0)
+
+
 async def test_bridge_save_selection_rejects_empty_selection() -> None:
     from services.netdisk_rapid.errors import NetdiskRapidError
 

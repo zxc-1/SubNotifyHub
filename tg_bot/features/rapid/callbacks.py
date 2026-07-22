@@ -19,7 +19,8 @@ from .service import (
 from .views import build_picker_keyboard, build_picker_text
 
 # 选择清单（picker）回调动作：token 存于 pick_jobs，callback_data 只带短 token[:idx]。
-_PICKER_ACTIONS = frozenset({"pick", "dall", "din", "pup", "ppage", "pall", "pclr", "go", "pcancel"})
+# dcfm/dcxl：bridge（夸克/UC）整目录「整传」的确认/取消——整传前先只读展开预览再确认，避免盲提交。
+_PICKER_ACTIONS = frozenset({"pick", "dall", "din", "pup", "ppage", "pall", "pclr", "go", "pcancel", "dcfm", "dcxl"})
 
 
 def _rapid_cb_prefix() -> str:
@@ -209,11 +210,36 @@ async def _handle_picker_action(action: str, arg: str | None, *, chat_id: int, m
         pick_jobs.delete_pick_job(token)
         await tg_edit_message_kb(chat_id, message_id, "❌ 已取消选择。", reply_markup=None)
         return
-    if action in {"go", "dall"}:
+    if action == "dall":
+        # 目录「整传」：bridge 先只读展开预览 + 确认键盘（不立即提交）；dynamic/native 直提。
+        from .service import preview_or_submit_rapid_directory
+
+        text, keyboard = await preview_or_submit_rapid_directory(token, index if index is not None else -1)
+        if keyboard is not None:
+            # 待确认：编辑原清单消息为确认提示，保留 pick job 等用户确认。
+            await tg_edit_message_kb(chat_id, message_id, text, reply_markup=keyboard)
+            return
+        await tg_send_message(chat_id, text)
+        pick_jobs.delete_pick_job(token)
+        return
+    if action == "dcfm":
+        from .service import submit_confirmed_rapid_directory
+
+        outcome = await submit_confirmed_rapid_directory(token)
+        await tg_edit_message_kb(chat_id, message_id, "✅ 已确认整传。", reply_markup=None)
+        await tg_send_message(chat_id, outcome)
+        pick_jobs.delete_pick_job(token)
+        return
+    if action == "dcxl":
+        pick_jobs.clear_pending_dir(token)
+        await tg_edit_message_kb(chat_id, message_id, "❌ 已取消整传。", reply_markup=None)
+        return
+    if action == "go":
         from .service import submit_rapid_selection
 
-        dir_index = index if action == "dall" else None
-        outcome = await submit_rapid_selection(token, dir_index=dir_index)
+        outcome = await submit_rapid_selection(token, dir_index=None)
+        # 提交后移除原清单键盘，防止残留可重复点击（对齐 dcfm/pcancel 的收尾）。
+        await tg_edit_message_kb(chat_id, message_id, "✅ 已提交所选文件。", reply_markup=None)
         await tg_send_message(chat_id, outcome)
         pick_jobs.delete_pick_job(token)
         return

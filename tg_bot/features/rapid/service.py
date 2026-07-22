@@ -81,6 +81,13 @@ class RapidBatchNotificationContext:
     target_label: str | None = None
 
 
+@dataclass(frozen=True)
+class RapidMultiTaskNotificationContext:
+    chat_id: int
+    task_ids: tuple[str, ...]
+    target_label: str | None = None
+
+
 _BATCH_TERMINAL_STATUSES = frozenset({"success", "partial_success", "failed", "cancelled"})
 
 
@@ -321,6 +328,139 @@ async def submit_rapid_selection(token: str, *, dir_index: int | None = None, fa
     return await _submit_rapid_files(resolved_facade, job, target)
 
 
+async def preview_or_submit_rapid_directory(token: str, dir_index: int, *, facade: Any | None = None) -> tuple[str, dict[str, Any] | None]:
+    """目录「整传」入口。
+
+    - bridge（夸克/UC）：先只读递归展开，返回「即将整传 N 个文件 · 共 X」+ 确认键盘（不提交，
+      记住待确认目录到 pick job），确认才真正提交，避免「看着 0 文件却传出一堆」的盲提交。
+    - dynamic/native/未知：沿用既有直提逻辑，返回 (结果文案, None)。
+    """
+    from . import pick_jobs
+
+    job = pick_jobs.get_pick_job(token)
+    if job is None:
+        return "⚠️ 选择会话已过期，请重新发送分享链接。", None
+    resolved_facade = _coerce_facade(facade) or get_rapid_facade()
+    if resolved_facade is None:
+        return _RUNTIME_UNAVAILABLE_MESSAGE, None
+    target = resolve_target_dir(None)
+    probe = await probe_rapid_share(job.url, password=job.password, cid=job.cwd_ref)
+    entries = tuple(getattr(probe.listing, "entries", ()) or ()) if probe.ok else ()
+    if dir_index < 0 or dir_index >= len(entries) or not entries[dir_index].is_dir:
+        return "⚠️ 目录已失效，请重新浏览。", None
+    dir_entry = entries[dir_index]
+    dir_ref = str(dir_entry.ref)
+    kind = _selection_source_kind(resolved_facade, job)
+    if kind == "native":
+        return "⚠️ 115 分享暂不支持整目录秒传，请进入目录逐个选择文件。", None
+    if kind == "bridge":
+        return await _preview_bridge_directory(resolved_facade, job, dir_ref, dir_entry, target, token)
+    if kind == "dynamic":
+        return await _preview_dynamic_directory(resolved_facade, job, dir_ref, dir_entry, target, token)
+    # 未知来源：非绝对路径 ref 无法整传，诚实拦下（保持既有语义，不建必然失败的批任务）。
+    if not dir_ref.startswith("/"):
+        return "⚠️ 该来源暂不支持整目录秒传，请进入目录逐个选择文件。", None
+    return await _submit_rapid_directory(resolved_facade, job, dir_index, target), None
+
+
+async def _preview_bridge_directory(
+    facade: Any, job: Any, dir_ref: str, dir_entry: Any, target: RapidTargetDir, token: str
+) -> tuple[str, dict[str, Any] | None]:
+    """bridge（夸克/UC）整传预览：只读递归展开选中目录 fid，返回确认键盘。"""
+    from . import pick_jobs
+
+    try:
+        file_count, total_bytes = await facade.preview_bridge_selection(raw_url=job.url, password=job.password, refs=[dir_ref])
+    except NetdiskRapidError as exc:
+        return f"❌ 整传预览失败\n错误码：{exc.code}\n原因：{redact_rapid_text(exc.message)}", None
+    except Exception as exc:
+        return f"❌ 整传预览失败\n原因：{redact_rapid_text(exc)}", None
+    if file_count <= 0:
+        return "⚠️ 该目录展开后没有可秒传的文件。", None
+    pick_jobs.set_pending_dir(token, dir_ref, label=str(dir_entry.name or ""))
+    return _format_directory_confirm_prompt(token, dir_label=str(dir_entry.name or "-"), file_count=file_count, total_bytes=total_bytes, target=target)
+
+
+async def _preview_dynamic_directory(
+    facade: Any, job: Any, dir_ref: str, dir_entry: Any, target: RapidTargetDir, token: str
+) -> tuple[str, dict[str, Any] | None]:
+    """dynamic（百度/123/天翼/迅雷/PikPak）整传预览：只读递归遍历挂载内目录，返回确认键盘。"""
+    from . import pick_jobs
+
+    try:
+        file_count, total_bytes, truncated = await facade.preview_dynamic_directory(raw_url=job.url, password=job.password, path=dir_ref)
+    except NetdiskRapidError as exc:
+        return f"❌ 整传预览失败\n错误码：{exc.code}\n原因：{redact_rapid_text(exc.message)}", None
+    except Exception as exc:
+        return f"❌ 整传预览失败\n原因：{redact_rapid_text(exc)}", None
+    if file_count <= 0:
+        return "⚠️ 该目录展开后没有可秒传的文件。", None
+    pick_jobs.set_pending_dir(token, dir_ref, label=str(dir_entry.name or ""))
+    return _format_directory_confirm_prompt(
+        token,
+        dir_label=str(dir_entry.name or "-"),
+        file_count=file_count,
+        total_bytes=total_bytes,
+        target=target,
+        truncated=truncated,
+    )
+
+
+async def submit_confirmed_rapid_directory(token: str, *, facade: Any | None = None) -> str:
+    """确认整传：按来源把待确认目录 ref 真正提交。
+
+    - bridge（夸克/UC）：ref 是分享内 fid → submit_selection 展开转存逐个建任务（聚合 watcher）。
+    - dynamic（百度/123 等）：ref 是挂载内路径 → submit_openlist_directory 建批任务（batch watcher）。
+    """
+    from . import pick_jobs
+
+    job = pick_jobs.get_pick_job(token)
+    if job is None:
+        return "⚠️ 选择会话已过期，请重新发送分享链接。"
+    dir_ref = str(getattr(job, "pending_dir_ref", "") or "").strip()
+    if not dir_ref:
+        return "⚠️ 没有待确认的整传目录，请重新选择。"
+    resolved_facade = _coerce_facade(facade) or get_rapid_facade()
+    if resolved_facade is None:
+        return _RUNTIME_UNAVAILABLE_MESSAGE
+    target = resolve_target_dir(None)
+    kind = _selection_source_kind(resolved_facade, job)
+    if kind == "dynamic":
+        return await _submit_openlist_directory_and_watch(resolved_facade, job, dir_ref, target)
+    return await _submit_selection_and_watch(resolved_facade, job, [dir_ref], target)
+
+
+def _format_directory_confirm_prompt(
+    token: str,
+    *,
+    dir_label: str,
+    file_count: int,
+    total_bytes: int,
+    target: RapidTargetDir,
+    truncated: bool = False,
+) -> tuple[str, dict[str, Any]]:
+    from importlib import import_module
+
+    prefix = str(import_module("tg_bot.callbacks.prefixes").CBPrefix.RAPID)
+    count_text = f"{file_count} 个文件（仅统计前 {file_count} 个）" if truncated else f"{file_count} 个文件"
+    lines = [
+        "📁 整传确认",
+        f"目录：{dir_label}",
+        f"展开后：{count_text} · 共 {_format_bytes(total_bytes)}{'+' if truncated else ''}",
+        f"目标：{target.label}",
+        "确认后逐个秒传，完成推送汇总。",
+    ]
+    keyboard = {
+        "inline_keyboard": [
+            [
+                {"text": f"✅ 确认整传（{file_count}{'+' if truncated else ''}）", "callback_data": f"{prefix}dcfm:{token}"},
+                {"text": "❌ 取消", "callback_data": f"{prefix}dcxl:{token}"},
+            ]
+        ]
+    }
+    return redact_rapid_text("\n".join(lines)), keyboard
+
+
 async def _submit_rapid_directory(facade: Any, job: Any, dir_index: int, target: RapidTargetDir) -> str:
     probe = await probe_rapid_share(job.url, password=job.password, cid=job.cwd_ref)
     entries = tuple(getattr(probe.listing, "entries", ()) or ()) if probe.ok else ()
@@ -336,6 +476,11 @@ async def _submit_rapid_directory(facade: Any, job: Any, dir_index: int, target:
     if not dir_ref.startswith("/"):
         return "⚠️ 该来源暂不支持整目录秒传，请进入目录逐个选择文件。"
     # dynamic：整目录批量走 submit_openlist_directory（递归展开为批任务）。
+    return await _submit_openlist_directory_and_watch(facade, job, dir_ref, target)
+
+
+async def _submit_openlist_directory_and_watch(facade: Any, job: Any, dir_ref: str, target: RapidTargetDir) -> str:
+    """dynamic 整目录：走 submit_openlist_directory 建批任务（递归展开），挂 batch watcher 推汇总。"""
     try:
         receipt = await facade.submit_openlist_directory(
             path=dir_ref,
@@ -404,11 +549,13 @@ async def _submit_selection_and_watch(facade: Any, job: Any, refs: list[str], ta
         return f"❌ 秒传所选文件失败\n错误码：{exc.code}\n原因：{redact_rapid_text(exc.message)}"
     except Exception as exc:
         return f"❌ 秒传所选文件失败\n原因：{redact_rapid_text(exc)}"
-    # 逐文件建独立任务：为每个任务重挂终态 watcher，便于逐个推送结果/确认。
-    for receipt in receipts or ():
-        task_id = str(getattr(receipt, "task_id", "") or "")
-        if task_id:
-            await schedule_rapid_task_terminal_notification_for_id(job.chat_id, task_id)
+    task_ids = [tid for tid in (str(getattr(receipt, "task_id", "") or "") for receipt in (receipts or ())) if tid]
+    if len(task_ids) == 1:
+        # 单文件：保留逐任务详细通知（含错误码/重试按钮/确认闸门）。
+        await schedule_rapid_task_terminal_notification_for_id(job.chat_id, task_ids[0])
+    elif task_ids:
+        # 多文件：挂一个聚合 watcher，全部到终态后只推一条汇总，避免 N 条通知刷屏。
+        await schedule_rapid_multi_task_terminal_notification(job.chat_id, task_ids, target_label=target.label)
     return redact_rapid_text(
         "\n".join(
             [
@@ -522,6 +669,104 @@ async def watch_rapid_batch_terminal_state(
             await tg_send_message(ctx.chat_id, _format_batch_terminal_notification(ctx, batch, status=status))
             return
         await asyncio.sleep(interval)
+
+
+async def schedule_rapid_multi_task_terminal_notification(chat_id: int, task_ids: list[str], *, target_label: str | None = None) -> None:
+    """多文件（bridge 整目录/多选）提交后挂一个聚合 watcher：全部到终态后只推一条汇总，避免逐 task 刷屏。"""
+    ids = tuple(str(tid).strip() for tid in (task_ids or ()) if str(tid).strip())
+    if not ids:
+        return
+    ctx = RapidMultiTaskNotificationContext(chat_id=int(chat_id), task_ids=ids, target_label=target_label)
+    await spawn_bg_task(
+        watch_rapid_multi_task_terminal_state(ctx),
+        name=f"tg_rapid_multi_watch:{ids[0]}",
+        domain="tg_rapid",
+        action="watch_multi_terminal",
+        task_id=ids[0],
+        chat_id=ctx.chat_id,
+    )
+
+
+async def watch_rapid_multi_task_terminal_state(
+    ctx: RapidMultiTaskNotificationContext,
+    *,
+    facade: Any | None = None,
+    poll_interval: float = 3.0,
+    timeout_seconds: float = 3600.0,
+) -> None:
+    if not ctx.task_ids or timeout_seconds <= 0:
+        return
+    resolved_facade = _coerce_facade(facade) or get_rapid_facade()
+    if resolved_facade is None:
+        return
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + max(float(timeout_seconds), 0.0)
+    interval = max(float(poll_interval), 0.0)
+    terminal: dict[str, Any] = {}
+    pending = list(ctx.task_ids)
+    while loop.time() < deadline:
+        still_pending: list[str] = []
+        for task_id in pending:
+            task = await resolved_facade.get_task(task_id)
+            status = str(getattr(task, "status", "") or "").strip().lower()
+            if status in _TERMINAL_STATUSES:
+                terminal[task_id] = task
+            else:
+                still_pending.append(task_id)
+        pending = still_pending
+        if not pending:
+            await tg_send_message(ctx.chat_id, _format_multi_task_terminal_notification(ctx, terminal))
+            return
+        await asyncio.sleep(interval)
+    # 超时仍有未完成项：按已知终态推汇总，其余计入进行中，避免用户等不到任何反馈。
+    await tg_send_message(ctx.chat_id, _format_multi_task_terminal_notification(ctx, terminal, pending_count=len(pending)))
+
+
+def _format_multi_task_terminal_notification(
+    ctx: RapidMultiTaskNotificationContext,
+    terminal: dict[str, Any],
+    *,
+    pending_count: int = 0,
+) -> str:
+    target_label = ctx.target_label or "-"
+    total = len(ctx.task_ids)
+    success = 0
+    failed = 0
+    other = 0
+    failure_reasons: dict[str, int] = {}
+    for task in terminal.values():
+        status = str(getattr(task, "status", "") or "").strip().lower()
+        if status == "success":
+            success += 1
+        elif status == "failed":
+            failed += 1
+            code = str(getattr(task, "error_code", "") or "NETDISK_RAPID_TASK_FAILED")
+            failure_reasons[code] = failure_reasons.get(code, 0) + 1
+        else:
+            other += 1
+    if pending_count:
+        header = "⚠️ 批量秒传部分完成（仍有进行中）"
+    elif failed == 0 and other == 0:
+        header = "✅ 批量秒传完成"
+    elif success == 0:
+        header = "❌ 批量秒传失败"
+    else:
+        header = "⚠️ 批量秒传部分成功"
+    lines = [
+        header,
+        f"目标：{target_label}",
+        f"共 {total} · 成功 {success} · 失败 {failed}",
+    ]
+    if other:
+        lines.append(f"其他终态 {other}")
+    if pending_count:
+        lines.append(f"进行中 {pending_count}（可在 /rapid → 任务列表 查看）")
+    if failure_reasons:
+        lines.append("失败原因：")
+        for code, count in sorted(failure_reasons.items(), key=lambda kv: (-kv[1], kv[0])):
+            lines.append(f"· {code} ×{count}")
+        lines.append("失败项可在 /rapid → 失败任务 中逐个重试。")
+    return redact_rapid_text("\n".join(lines))
 
 
 def _format_batch_terminal_notification(ctx: RapidBatchNotificationContext, batch: Any, *, status: str) -> str:

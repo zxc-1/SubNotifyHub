@@ -48,6 +48,10 @@ async def _noop_schedule_batch(_chat_id: int, _batch_id: str, **_kwargs: Any) ->
     return None
 
 
+async def _noop_schedule_multi(_chat_id: int, _task_ids: list[str], **_kwargs: Any) -> None:
+    return None
+
+
 def _patch_common(monkeypatch: pytest.MonkeyPatch, edits: list, sends: list) -> None:
     async def _fake_answer(*_args: Any, **_kwargs: Any) -> None:
         return None
@@ -117,16 +121,7 @@ async def test_expired_token_reports_gracefully(monkeypatch: pytest.MonkeyPatch)
     assert "过期" in edits[0][0]
 
 
-async def test_dall_quark_directory_routes_through_bridge_selection(monkeypatch: pytest.MonkeyPatch) -> None:
-    # 夸克/UC 的目录 ref 是 fid：整目录不再诚实拦下，而是走 submit_selection（bridge 内部
-    # save_selection 递归展开成文件后逐个建任务），真正把整目录传过去。
-    edits: list = []
-    sends: list = []
-    _patch_common(monkeypatch, edits, sends)  # _mixed_listing 的目录 ref="ds"
-
-    called = {"directory": False}
-    selected_refs: list[str] = []
-
+def _bridge_facade(called: dict, selected_refs: list[str], *, preview: tuple[int, int] = (11, 3 * 1024 * 1024 * 1024)):
     class FakeLister:
         def detect(self, _url: str, _pw: str | None):
             return SimpleNamespace(provider="quark_share", share_id="q")
@@ -143,6 +138,10 @@ async def test_dall_quark_directory_routes_through_bridge_selection(monkeypatch:
     class FakeFacade:
         share_lister = FakeLister()
 
+        async def preview_bridge_selection(self, *, raw_url: str, password: str | None, refs: list[str]):
+            called["preview_refs"] = list(refs)
+            return preview
+
         async def submit_openlist_directory(self, **_kwargs: Any):
             called["directory"] = True
             return SimpleNamespace(batch_id="batch-1")
@@ -151,16 +150,77 @@ async def test_dall_quark_directory_routes_through_bridge_selection(monkeypatch:
             selected_refs.extend(refs)
             return [SimpleNamespace(task_id=f"task-{i}", status="pending") for i, _ in enumerate(refs)]
 
-    monkeypatch.setattr(service, "get_rapid_facade", lambda: FakeFacade())
-    monkeypatch.setattr(service, "schedule_rapid_task_terminal_notification_for_id", _noop_schedule_for_id)
+    return FakeFacade()
+
+
+async def test_dall_quark_directory_previews_before_submit(monkeypatch: pytest.MonkeyPatch) -> None:
+    # 夸克/UC 目录「整传」不再盲提交：先只读递归展开，编辑出「展开后 N 个文件」+ 确认键盘，
+    # 此刻不调用 submit_selection，等用户点确认。
+    edits: list = []
+    sends: list = []
+    _patch_common(monkeypatch, edits, sends)  # _mixed_listing 的目录 ref="ds"
+
+    called = {"directory": False}
+    selected_refs: list[str] = []
+    monkeypatch.setattr(service, "get_rapid_facade", lambda: _bridge_facade(called, selected_refs))
+    monkeypatch.setattr(service, "schedule_rapid_multi_task_terminal_notification", _noop_schedule_multi)
     token = pick_jobs.create_pick_job(chat_id=1001, user_id=2002, url="https://pan.quark.cn/s/q", password=None)
 
     await callbacks.process_rapid_callback(_cb(f"{_prefix()}dall:{token}:2"))
 
-    # 整目录不走 openlist_directory（那要挂载路径），而是把目录 fid 交给 submit_selection 展开
+    # 只预览、不提交：展开数交给用户确认。
+    assert called["preview_refs"] == ["ds"]
+    assert selected_refs == []
     assert called["directory"] is False
+    assert edits  # 确认提示编辑进原消息
+    prompt_text, prompt_kb = edits[-1]
+    assert "整传确认" in prompt_text
+    assert "11 个文件" in prompt_text
+    # 确认键盘带 dcfm/dcxl，pick job 仍在（记住待确认目录）。
+    assert "dcfm" in str(prompt_kb)
+    job = pick_jobs.get_pick_job(token)
+    assert job is not None
+    assert job.pending_dir_ref == "ds"
+
+
+async def test_dcfm_confirms_pending_directory_and_submits(monkeypatch: pytest.MonkeyPatch) -> None:
+    # 用户点「确认整传」→ 把待确认目录 ref 交给 submit_selection 真正提交，随后清理 pick job。
+    edits: list = []
+    sends: list = []
+    _patch_common(monkeypatch, edits, sends)
+
+    called = {"directory": False}
+    selected_refs: list[str] = []
+    monkeypatch.setattr(service, "get_rapid_facade", lambda: _bridge_facade(called, selected_refs))
+    monkeypatch.setattr(service, "schedule_rapid_multi_task_terminal_notification", _noop_schedule_multi)
+    token = pick_jobs.create_pick_job(chat_id=1001, user_id=2002, url="https://pan.quark.cn/s/q", password=None)
+    pick_jobs.set_pending_dir(token, "ds", label="season1")
+
+    await callbacks.process_rapid_callback(_cb(f"{_prefix()}dcfm:{token}"))
+
     assert selected_refs == ["ds"]
+    assert pick_jobs.get_pick_job(token) is None
     assert any("已提交所选" in s for s in sends)
+
+
+async def test_dcxl_cancels_pending_directory(monkeypatch: pytest.MonkeyPatch) -> None:
+    edits: list = []
+    sends: list = []
+    _patch_common(monkeypatch, edits, sends)
+
+    called = {"directory": False}
+    selected_refs: list[str] = []
+    monkeypatch.setattr(service, "get_rapid_facade", lambda: _bridge_facade(called, selected_refs))
+    token = pick_jobs.create_pick_job(chat_id=1001, user_id=2002, url="https://pan.quark.cn/s/q", password=None)
+    pick_jobs.set_pending_dir(token, "ds", label="season1")
+
+    await callbacks.process_rapid_callback(_cb(f"{_prefix()}dcxl:{token}"))
+
+    assert selected_refs == []
+    job = pick_jobs.get_pick_job(token)
+    assert job is not None
+    assert job.pending_dir_ref is None
+    assert any("取消整传" in text for text, _kb in edits)
 
 
 async def test_go_quark_files_route_through_bridge_selection(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -194,6 +254,7 @@ async def test_go_quark_files_route_through_bridge_selection(monkeypatch: pytest
 
     monkeypatch.setattr(service, "get_rapid_facade", lambda: FakeFacade())
     monkeypatch.setattr(service, "schedule_rapid_task_terminal_notification_for_id", _noop_schedule_for_id)
+    monkeypatch.setattr(service, "schedule_rapid_multi_task_terminal_notification", _noop_schedule_multi)
     token = pick_jobs.create_pick_job(chat_id=1001, user_id=2002, url="https://pan.quark.cn/s/q", password=None)
     pick_jobs.toggle_selection(token, "fa")
     pick_jobs.toggle_selection(token, "fb")
@@ -246,6 +307,111 @@ async def test_dall_submits_directory_for_path_ref_provider(monkeypatch: pytest.
     await callbacks.process_rapid_callback(_cb(f"{_prefix()}dall:{token}:0"))
 
     assert called["path"] == "/mount/season1"
+    assert pick_jobs.get_pick_job(token) is None
+    assert any("批量秒传" in s for s in sends)
+
+
+def _dynamic_dir_facade(called: dict, *, preview: tuple[int, int, bool] = (7, 5 * 1024 * 1024 * 1024, False)):
+    class FakeLister:
+        def detect(self, _url: str, _pw: str | None):
+            return SimpleNamespace(provider="baidu_share", share_id="x")
+
+        def is_native(self, _detected: Any) -> bool:
+            return False
+
+        def is_bridge(self, _detected: Any) -> bool:
+            return False
+
+        def is_dynamic(self, _detected: Any) -> bool:
+            return True
+
+    class FakeFacade:
+        share_lister = FakeLister()
+
+        async def preview_dynamic_directory(self, *, raw_url: str, password: str | None, path: str):
+            called["preview_path"] = path
+            return preview
+
+        async def submit_openlist_directory(self, *, path: str, **_kwargs: Any):
+            called["submit_path"] = path
+            return SimpleNamespace(batch_id="batch-9")
+
+    return FakeFacade()
+
+
+async def test_dall_dynamic_directory_previews_before_submit(monkeypatch: pytest.MonkeyPatch) -> None:
+    # dynamic（百度/123 等）目录整传也先只读递归预览，弹确认键盘，暂不建批任务。
+    edits: list = []
+    sends: list = []
+
+    async def _fake_answer(*_a: Any, **_k: Any) -> None:
+        return None
+
+    async def _fake_edit(_c: int, _m: int, text: str, **kwargs: Any) -> None:
+        edits.append((text, kwargs.get("reply_markup")))
+
+    async def _fake_send(_c: int, text: str, **_k: Any) -> None:
+        sends.append(text)
+
+    async def _fake_probe(_raw_url: str, **_kwargs: Any) -> service.RapidProbeOutcome:
+        listing = RapidShareListing(
+            entries=(RapidShareEntry(name="season1", size=0, is_dir=True, ref="/mount/season1"),),
+            total=1,
+        )
+        return service.RapidProbeOutcome(ok=True, provider="baidu_share", listing=listing)
+
+    monkeypatch.setattr(callbacks, "tg_answer_callback", _fake_answer)
+    monkeypatch.setattr(callbacks, "tg_edit_message_kb", _fake_edit)
+    monkeypatch.setattr(callbacks, "tg_send_message", _fake_send)
+    monkeypatch.setattr(callbacks, "probe_rapid_share", _fake_probe)
+    monkeypatch.setattr(service, "probe_rapid_share", _fake_probe)
+
+    called: dict = {}
+    monkeypatch.setattr(service, "get_rapid_facade", lambda: _dynamic_dir_facade(called))
+    monkeypatch.setattr(service, "schedule_rapid_batch_terminal_notification", _noop_schedule_batch)
+    token = pick_jobs.create_pick_job(chat_id=1001, user_id=2002, url="https://pan.baidu.com/s/x", password=None)
+
+    await callbacks.process_rapid_callback(_cb(f"{_prefix()}dall:{token}:0"))
+
+    # 只预览、不建批任务；确认键盘编辑进原消息，pick job 记住待确认目录。
+    assert called["preview_path"] == "/mount/season1"
+    assert "submit_path" not in called
+    prompt_text, prompt_kb = edits[-1]
+    assert "整传确认" in prompt_text
+    assert "7 个文件" in prompt_text
+    assert "dcfm" in str(prompt_kb)
+    job = pick_jobs.get_pick_job(token)
+    assert job is not None
+    assert job.pending_dir_ref == "/mount/season1"
+
+
+async def test_dcfm_confirms_dynamic_directory_via_batch(monkeypatch: pytest.MonkeyPatch) -> None:
+    # 确认后 dynamic 走 submit_openlist_directory 建批任务（batch watcher），非逐文件聚合。
+    edits: list = []
+    sends: list = []
+
+    async def _fake_answer(*_a: Any, **_k: Any) -> None:
+        return None
+
+    async def _fake_edit(_c: int, _m: int, text: str, **kwargs: Any) -> None:
+        edits.append((text, kwargs.get("reply_markup")))
+
+    async def _fake_send(_c: int, text: str, **_k: Any) -> None:
+        sends.append(text)
+
+    monkeypatch.setattr(callbacks, "tg_answer_callback", _fake_answer)
+    monkeypatch.setattr(callbacks, "tg_edit_message_kb", _fake_edit)
+    monkeypatch.setattr(callbacks, "tg_send_message", _fake_send)
+
+    called: dict = {}
+    monkeypatch.setattr(service, "get_rapid_facade", lambda: _dynamic_dir_facade(called))
+    monkeypatch.setattr(service, "schedule_rapid_batch_terminal_notification", _noop_schedule_batch)
+    token = pick_jobs.create_pick_job(chat_id=1001, user_id=2002, url="https://pan.baidu.com/s/x", password=None)
+    pick_jobs.set_pending_dir(token, "/mount/season1", label="season1")
+
+    await callbacks.process_rapid_callback(_cb(f"{_prefix()}dcfm:{token}"))
+
+    assert called["submit_path"] == "/mount/season1"
     assert pick_jobs.get_pick_job(token) is None
     assert any("批量秒传" in s for s in sends)
 
@@ -303,6 +469,11 @@ async def test_go_submits_selected_dynamic_files_per_path(monkeypatch: pytest.Mo
     monkeypatch.setattr(service, "probe_rapid_share", _fake_probe)
     monkeypatch.setattr(service, "get_rapid_facade", lambda: FakeFacade())
     monkeypatch.setattr(service, "schedule_rapid_task_terminal_notification_for_id", _fake_schedule_for_id)
+
+    async def _fake_schedule_multi(_chat_id: int, _task_ids: list[str], **_kwargs: Any) -> None:
+        return None
+
+    monkeypatch.setattr(service, "schedule_rapid_multi_task_terminal_notification", _fake_schedule_multi)
 
     token = pick_jobs.create_pick_job(chat_id=1001, user_id=2002, url="https://www.123pan.com/s/pan123", password=None)
     pick_jobs.toggle_selection(token, "/mount/a.mkv")

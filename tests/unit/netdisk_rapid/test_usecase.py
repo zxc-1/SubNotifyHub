@@ -846,3 +846,92 @@ async def test_single_confirm_gate_disabled_when_threshold_zero():
 
     assert result.success is True
     assert result.pending_confirmation is False
+
+
+def _hybrid_reject_app(uploader, *, store=None):
+    """无 SHA1 源 + 极小 hybrid 上限 → material 阶段产出 SOURCE_HYBRID_SIZE_LIMIT（秒传物理做不到）。"""
+    no_sha1 = source("big.mkv", None)
+    return NetdiskRapidUsecase(
+        FakeDetector(),
+        FakeNativeRegistry(NativeProbeResult()),
+        FakeReceiver(SameProviderReceiveResult(False, None)),
+        FakeFallback(no_sha1, FakeReader()),
+        FakeOpenListAdapter([no_sha1]),
+        RapidMaterialResolver(allow_hybrid_hash=True, hybrid_max_bytes=1),
+        {"115_normal": FakeTarget(), "115_open": FakeTarget()},
+        uploader=uploader,
+        store=store,
+    )
+
+
+async def test_hybrid_size_limit_pauses_for_upload_confirm_gate_b():
+    # 大文件秒传算不了哈希（SOURCE_HYBRID_SIZE_LIMIT）：确认点 B 开启 → 挂起问「是否真实上传」，不直接失败。
+    uploader = FakeUploader()
+    app = _hybrid_reject_app(uploader)
+
+    result = await app.transfer_openlist(
+        OpenListInput("path", "/big.mkv", None, None, None),
+        target_cid="0",
+        target_type="115_normal",
+        options=EffectiveRapidOptions(
+            allow_hybrid_hash=True,
+            hybrid_max_bytes=1,
+            allow_upload_fallback=True,
+            upload_fallback_max_bytes=1000,
+            upload_fallback_confirm=True,
+        ),
+    )
+
+    assert result.pending_confirmation is True
+    assert result.pending_reason == "upload_fallback"
+    assert result.pending_name == "big.mkv"
+    assert result.success is False
+    # 闸门暂停：没有真正上传。
+    assert uploader.called is False
+
+
+async def test_hybrid_size_limit_confirmed_runs_real_upload():
+    # 确认点 B 已确认（upload_fallback_confirmed）→ 放行真实上传，成功记 RAPID_THEN_UPLOAD。
+    uploader = FakeUploader()
+    app = _hybrid_reject_app(uploader)
+
+    result = await app.transfer_openlist(
+        OpenListInput("path", "/big.mkv", None, None, None),
+        target_cid="0",
+        target_type="115_normal",
+        options=EffectiveRapidOptions(
+            allow_hybrid_hash=True,
+            hybrid_max_bytes=1,
+            allow_upload_fallback=True,
+            upload_fallback_max_bytes=1000,
+            upload_fallback_confirm=True,
+            upload_fallback_confirmed=True,
+        ),
+    )
+
+    assert result.success is True
+    assert result.transfer_mode is TransferMode.RAPID_THEN_UPLOAD
+    assert uploader.called is True
+
+
+async def test_hybrid_size_limit_without_upload_fallback_still_fails():
+    # 上传兜底未开：维持原行为直接失败（错误提示引导开启上传兜底），不静默耗流量。
+    uploader = FakeUploader()
+    app = _hybrid_reject_app(uploader)
+
+    result = await app.transfer_openlist(
+        OpenListInput("path", "/big.mkv", None, None, None),
+        target_cid="0",
+        target_type="115_normal",
+        options=EffectiveRapidOptions(
+            allow_hybrid_hash=True,
+            hybrid_max_bytes=1,
+            allow_upload_fallback=False,
+            upload_fallback_max_bytes=0,
+        ),
+    )
+
+    assert result.success is False
+    assert result.error_code == "SOURCE_HYBRID_SIZE_LIMIT"
+    assert result.pending_confirmation is False
+    assert uploader.called is False

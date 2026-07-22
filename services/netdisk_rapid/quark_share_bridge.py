@@ -158,6 +158,21 @@ class QuarkShareBridge:
             raise
         return QuarkSaveSelectionResult(paths=paths, release=self._make_release_callback(resource_id, folder_fid))
 
+    async def preview_selection(self, detected: DetectedShare, *, refs: list[str]) -> tuple[int, int]:
+        """只读递归展开选中项（文件 fid 或目录 fid），返回 (文件数, 总字节数)，供整传前预览确认。
+
+        复用 save_selection 内部同一套 `_resolve_selected_files` 展开逻辑，保证预览数与实际提交数一致；
+        全程只 list_entries，不转存、不建任务、不登记临时资源。
+        """
+        selected = [str(ref) for ref in (refs or []) if str(ref).strip()]
+        if not selected:
+            return 0, 0
+        credential = await self._get_credential()
+        session = await self.quark_client.open_share(detected.share_id, detected.password, credential.cookie)
+        files = await self._resolve_selected_files(session, credential.cookie, selected)
+        total_bytes = sum(max(0, int(getattr(entry, "size", 0) or 0)) for entry in files)
+        return len(files), total_bytes
+
     async def _register_temp_folder(
         self,
         detected: DetectedShare,

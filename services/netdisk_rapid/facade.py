@@ -68,6 +68,34 @@ class NetdiskRapidFacade:
             receipts.append(await self.task_service.submit_openlist_path(path=path, target_cid=target_cid, target_type=target_type, options=options))
         return receipts
 
+    async def preview_bridge_selection(self, *, raw_url: str, password: str | None, refs: list[str]) -> tuple[int, int]:
+        """bridge（夸克/UC）整传/多选提交前只读预览：递归展开选中项，返回 (文件数, 总字节数)。
+
+        非 bridge 来源（无 share_lister 或非桥接）返回 (0, 0)，调用方按「无法预览」处理。
+        """
+        if self.share_lister is None:
+            return 0, 0
+        detected = self.share_lister.detect(raw_url, password)
+        bridge = self.share_lister.bridge_for(detected)
+        if bridge is None:
+            return 0, 0
+        selected = [str(ref) for ref in (refs or []) if str(ref).strip()]
+        if not selected:
+            return 0, 0
+        return await bridge.preview_selection(detected, refs=selected)
+
+    async def preview_dynamic_directory(self, *, raw_url: str, password: str | None, path: str) -> tuple[int, int, bool]:
+        """dynamic（百度/123/天翼/迅雷/PikPak）整传提交前只读递归预览：返回 (文件数, 总字节数, 是否截断)。
+
+        非 dynamic 来源（无 share_lister 或非动态挂载）返回 (0, 0, False)，调用方按「无法预览」处理。
+        """
+        if self.share_lister is None:
+            return 0, 0, False
+        detected = self.share_lister.detect(raw_url, password)
+        if not self.share_lister.is_dynamic(detected):
+            return 0, 0, False
+        return await self.share_lister.preview_dynamic_directory(detected, path=path)
+
     async def submit_share(self, *, raw_url: str, password: str | None, target_cid: str, target_type: TargetType, options: RapidOptions) -> RapidSubmitReceipt:
         return await self.task_service.submit_share(raw_url=raw_url, password=password, target_cid=target_cid, target_type=target_type, options=options)
 

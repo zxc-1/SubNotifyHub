@@ -56,6 +56,18 @@ class RapidShareLister:
         """115 原生：ref 是分享内 file_id，走 share/receive 同盘批量转存。"""
         return self.native_listers.get(detected.provider)
 
+    async def preview_dynamic_directory(self, detected: DetectedShare, *, path: str, max_entries: int = 5000) -> tuple[int, int, bool]:
+        """dynamic（百度/123/天翼/迅雷/PikPak）整传前只读递归预览：展开挂载内目录，返回 (文件数, 总字节数, 是否截断)。
+
+        复用探测挂载（短租约），不建任务、不真传。非 dynamic 来源无此路径，调用方不应到达。
+        """
+        return await self.dynamic_manager.preview_directory(
+            detected,
+            owner_id=f"probe:{detected.provider}:{detected.share_id}",
+            path=path,
+            max_entries=max_entries,
+        )
+
     async def hold_mount(self, detected: DetectedShare) -> None:
         """提交选中文件前，用任务级（长）owner 租约 acquire 挂载，覆盖传输时长。
 
