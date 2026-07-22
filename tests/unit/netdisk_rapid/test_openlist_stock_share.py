@@ -8,6 +8,7 @@ from services.netdisk_rapid.errors import NetdiskRapidError
 from services.netdisk_rapid.models import DetectedShare, TemporaryResourceRecord
 from services.netdisk_rapid.openlist_client import OpenListPage
 from services.netdisk_rapid.openlist_stock_share import StockOpenListShareStorageGateway
+from services.netdisk_rapid.openlist_storage_credentials import AliyunShareCredential
 
 pytestmark = pytest.mark.asyncio
 
@@ -192,3 +193,68 @@ async def test_stock_gateway_deletes_numeric_upstream_storage_id() -> None:
     await gateway.delete_temporary_storage(temporary)
 
     assert api.deleted == [17]
+
+
+def detected_aliyun(password: str | None = "aliyun-share-pwd") -> DetectedShare:
+    return DetectedShare("aliyun_share", "aliyun-share-id", password, "https://www.alipan.com/s/aliyun-share-id", "high")
+
+
+class AliyunCredentialStub:
+    """凭证网关桩：get_aliyun 返回账号存储的 refresh_token。"""
+
+    def __init__(self, refresh_token: str = "__ALIYUN_RT_SENTINEL__") -> None:
+        self._refresh_token = refresh_token
+        self.calls = 0
+
+    async def get_aliyun(self, refresh: bool = False):
+        self.calls += 1
+        return AliyunShareCredential(storage_id=9, mount_path="/阿里云盘", refresh_token=self._refresh_token)
+
+
+async def test_aliyun_gateway_injects_refresh_token_from_account_storage() -> None:
+    api = StockApi()
+    creds = AliyunCredentialStub()
+    gateway = StockOpenListShareStorageGateway(api, aliyun_credential_gateway=creds)
+
+    result = await gateway.create_temporary_storage(detected_aliyun())
+
+    assert creds.calls == 1
+    assert api.created == [
+        {
+            "mount_path": result.mount_path,
+            "driver": "AliyundriveShare",
+            "addition": (
+                '{"refresh_token":"__ALIYUN_RT_SENTINEL__","share_id":"aliyun-share-id","share_pwd":"aliyun-share-pwd",'
+                '"order_by":"name","order_direction":"ASC"}'
+            ),
+            "remark": "SubNotifyHub Rapid temporary 阿里云盘 source",
+            "web_proxy": True,
+        }
+    ]
+    assert result.provider == "aliyun_share"
+    assert result.mount_path.startswith("/SubNotifyHub-Rapid-阿里云盘-")
+    # 敏感边界：refresh_token 不得出现在挂载路径 / source_identity / repr。
+    assert "__ALIYUN_RT_SENTINEL__" not in result.mount_path
+    assert "__ALIYUN_RT_SENTINEL__" not in result.source_identity
+    assert "__ALIYUN_RT_SENTINEL__" not in repr(result)
+    assert "aliyun-share-id" not in result.mount_path
+
+
+async def test_aliyun_gateway_defaults_missing_password_to_empty_string() -> None:
+    api = StockApi()
+    gateway = StockOpenListShareStorageGateway(api, aliyun_credential_gateway=AliyunCredentialStub())
+
+    await gateway.create_temporary_storage(detected_aliyun(password=None))
+
+    assert '"share_pwd":""' in str(api.created[0]["addition"])
+
+
+async def test_aliyun_gateway_without_credential_gateway_reports_not_configured() -> None:
+    api = StockApi()
+    gateway = StockOpenListShareStorageGateway(api)  # 未注入阿里凭证网关
+
+    with pytest.raises(NetdiskRapidError) as exc:
+        await gateway.create_temporary_storage(detected_aliyun())
+
+    assert exc.value.code == "OPENLIST_PROVIDER_NOT_CONFIGURED"
+    assert api.created == []

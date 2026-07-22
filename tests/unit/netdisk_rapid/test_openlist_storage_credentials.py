@@ -156,3 +156,43 @@ async def test_gateway_reports_uc_credential_errors_without_quark_wording() -> N
     assert exc.value.code == "OPENLIST_QUARK_CREDENTIAL_INVALID"
     assert "UC" in exc.value.message
     assert "夸克" not in exc.value.message
+
+
+async def test_gateway_reads_aliyun_refresh_token_from_account_storage() -> None:
+    client = FakeStorageClient(
+        storages=(OpenListStorageView(9, "AliyundriveOpen", "/阿里云盘", "work"),),
+        details={9: {"addition": '{"refresh_token":"__ALIYUN_RT__","root_folder_id":"root"}'}},
+    )
+    gateway = OpenListStorageCredentialGateway(client)
+
+    result = await gateway.get_aliyun()
+
+    assert result.storage_id == 9
+    assert result.mount_path == "/阿里云盘"
+    assert result.refresh_token == "__ALIYUN_RT__"
+
+
+async def test_gateway_reports_missing_working_aliyun_storage() -> None:
+    gateway = OpenListStorageCredentialGateway(FakeStorageClient(storages=(OpenListStorageView(3, "Quark", "/q", "work"),)))
+
+    with pytest.raises(NetdiskRapidError) as exc:
+        await gateway.get_aliyun()
+
+    assert exc.value.code == "OPENLIST_QUARK_STORAGE_NOT_CONFIGURED"
+    assert "阿里" in exc.value.message
+
+
+@pytest.mark.parametrize("addition", [None, {}, "", "{}", '{"refresh_token":""}', '{"refresh_token":true}', "not-json"])
+async def test_gateway_rejects_invalid_aliyun_addition_without_leaking(addition: object) -> None:
+    client = FakeStorageClient(
+        storages=(OpenListStorageView(9, "AliyundriveOpen", "/阿里云盘", "work"),),
+        details={9: {"addition": addition}},
+    )
+    gateway = OpenListStorageCredentialGateway(client)
+
+    with pytest.raises(NetdiskRapidError) as exc:
+        await gateway.get_aliyun()
+
+    assert exc.value.code == "OPENLIST_QUARK_CREDENTIAL_INVALID"
+    assert "refresh_token" not in exc.value.message.lower()
+    assert "not-json" not in exc.value.message

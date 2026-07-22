@@ -5,11 +5,14 @@ from typing import Literal
 
 from services.netdisk_rapid.errors import NetdiskRapidError
 
-# stock 分享判定类别（文档 1 方案 A）：
+# stock 分享判定类别（文档 1 方案 A + 文档 2 阿里叠加）：
 # - account：靠账号存储凭证读分享（夸克/UC，list_storages 查账号驱动）。
 # - share_driver：靠 stock 分享驱动直接挂分享链接（123/PikPak，无需账号）。
+# - account_backed_share_driver：源用 stock 分享驱动，但挂载需注入账号存储凭证（阿里：
+#   AliyundriveShare 需 AliyundriveOpen 的 refresh_token）→ 判定同账号型（需挂账号），
+#   但可用还额外要求分享驱动已注册。
 # - unsupported：此版 OpenList 无对应分享驱动，配账号也读不了（百度/天翼/迅雷）。
-StockShareKind = Literal["account", "share_driver", "unsupported"]
+StockShareKind = Literal["account", "share_driver", "account_backed_share_driver", "unsupported"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,6 +60,14 @@ SUPPORTED_SHARE_PROVIDERS: tuple[ShareProviderSpec, ...] = (
         unsupported_reason="此版 OpenList 无 ThunderShare 分享驱动，无法秒传迅雷分享（配账号也无效）",
     ),
     ShareProviderSpec("pikpak_share", "PikPak", ("mypikpak.com",), True, openlist_account_driver="PikPak", stock_share_kind="share_driver"),
+    ShareProviderSpec(
+        "aliyun_share",
+        "阿里云盘",
+        ("alipan.com", "aliyundrive.com"),
+        True,
+        openlist_account_driver="AliyundriveOpen",
+        stock_share_kind="account_backed_share_driver",
+    ),
 )
 
 _BY_NAME = {item.name: item for item in SUPPORTED_SHARE_PROVIDERS}

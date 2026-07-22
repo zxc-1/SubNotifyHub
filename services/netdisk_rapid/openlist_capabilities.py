@@ -97,6 +97,18 @@ class OpenListCapabilityGateway:
                 configured = spec.openlist_account_driver in working_drivers
                 message = None if configured else f"请在 OpenList 添加并启用「{spec.display_name}」网盘账号存储"
                 capabilities.append(OpenListProviderCapability(spec.name, configured, True, message))
+            elif spec.stock_share_kind == "account_backed_share_driver":
+                # 阿里：源用分享驱动、凭证用账号驱动。temporary_storage=分享驱动是否注册；
+                # configured=账号存储是否挂载（可用还需账号提供 refresh_token）。
+                share_driver = share_drivers.get(spec.name)
+                temporary_storage = share_driver is not None and share_driver in driver_names
+                if not temporary_storage:
+                    message = f"此版 OpenList 无 {share_driver or spec.name} 分享驱动，无法秒传{spec.display_name}分享"
+                    capabilities.append(OpenListProviderCapability(spec.name, False, False, message))
+                    continue
+                configured = spec.openlist_account_driver in working_drivers
+                message = None if configured else f"请在 OpenList 添加并启用「{spec.display_name}」网盘账号存储"
+                capabilities.append(OpenListProviderCapability(spec.name, configured, True, message))
             else:
                 # 分享驱动型（123/PikPak）：分享驱动注册即可用，无需账号。
                 share_driver = share_drivers.get(spec.name)

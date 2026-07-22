@@ -32,6 +32,8 @@ class StockShareDriverSpec:
 _STOCK_SHARE_DRIVERS = (
     StockShareDriverSpec("123_share", "123PanShare", "123", "123云盘"),
     StockShareDriverSpec("pikpak_share", "PikPakShare", "PikPak", "PikPak"),
+    # 阿里：源用 AliyundriveShare 分享驱动，但挂载需注入 AliyundriveOpen 账号的 refresh_token（账号型判定）。
+    StockShareDriverSpec("aliyun_share", "AliyundriveShare", "阿里云盘", "阿里云盘"),
 )
 _BY_PROVIDER = {item.provider: item for item in _STOCK_SHARE_DRIVERS}
 
@@ -41,8 +43,10 @@ def stock_share_driver_specs() -> tuple[StockShareDriverSpec, ...]:
 
 
 class StockOpenListShareStorageGateway:
-    def __init__(self, api_client: StockOpenListApi) -> None:
+    def __init__(self, api_client: StockOpenListApi, *, aliyun_credential_gateway: object | None = None) -> None:
         self.api_client = api_client
+        # 阿里 refresh_token 从账号存储读取；无凭证网关时阿里源不可用（未配置）。
+        self.aliyun_credential_gateway = aliyun_credential_gateway
 
     async def create_temporary_storage(self, detected: DetectedShare) -> TemporaryResourceRecord:
         spec = _BY_PROVIDER.get(detected.provider)
@@ -55,7 +59,7 @@ class StockOpenListShareStorageGateway:
         share_id = detected.share_id.strip()
         identity_hash = hashlib.sha256(f"{detected.provider}:{share_id}".encode()).hexdigest()[:24]
         mount_path = f"/SubNotifyHub-Rapid-{spec.mount_label}-{identity_hash}"
-        addition = self._addition_for(detected.provider, share_id, detected.password or "")
+        addition = await self._addition_for(detected.provider, share_id, detected.password or "")
         storage_id = await self.api_client.create_storage(
             mount_path=mount_path,
             driver=spec.driver,
@@ -116,7 +120,7 @@ class StockOpenListShareStorageGateway:
                 return tuple(result)
             page_number += 1
 
-    def _addition_for(self, provider: str, share_id: str, password: str) -> str:
+    async def _addition_for(self, provider: str, share_id: str, password: str) -> str:
         if provider == "123_share":
             addition = {
                 "sharekey": share_id,
@@ -133,9 +137,28 @@ class StockOpenListShareStorageGateway:
                 "device_id": "",
                 "use_transcoding_address": False,
             }
+        elif provider == "aliyun_share":
+            addition = await self._aliyun_addition(share_id, password)
         else:
             raise NetdiskRapidError("OPENLIST_PROVIDER_NOT_CONFIGURED", "OpenList stock share driver is unavailable")
         return json.dumps(addition, ensure_ascii=False, separators=(",", ":"))
+
+    async def _aliyun_addition(self, share_id: str, password: str) -> dict[str, object]:
+        # 阿里分享驱动挂载必须 refresh_token；从已挂的 AliyundriveOpen 账号存储读取注入。
+        loader = getattr(self.aliyun_credential_gateway, "get_aliyun", None)
+        if loader is None:
+            raise NetdiskRapidError("OPENLIST_PROVIDER_NOT_CONFIGURED", "请在 OpenList 添加并启用「阿里云盘」网盘账号存储")
+        credential = await loader()
+        refresh_token = str(getattr(credential, "refresh_token", "") or "").strip()
+        if not refresh_token:
+            raise NetdiskRapidError("OPENLIST_PROVIDER_NOT_CONFIGURED", "请在 OpenList 添加并启用「阿里云盘」网盘账号存储")
+        return {
+            "refresh_token": refresh_token,
+            "share_id": share_id,
+            "share_pwd": password,
+            "order_by": "name",
+            "order_direction": "ASC",
+        }
 
     def _mount_path(self, temporary: TemporaryResourceRecord) -> str:
         if not isinstance(temporary.mount_path, str) or not temporary.mount_path.strip():

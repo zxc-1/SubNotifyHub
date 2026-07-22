@@ -37,7 +37,24 @@ def test_dynamic_provider_specs_exclude_115() -> None:
         "189_share",
         "thunder_share",
         "pikpak_share",
+        "aliyun_share",
     ]
+
+
+@pytest.mark.parametrize(
+    "host",
+    ["www.alipan.com", "alipan.com", "www.aliyundrive.com", "aliyundrive.com"],
+)
+def test_provider_for_host_maps_aliyun_share(host: str) -> None:
+    assert provider_for_host(host) == "aliyun_share"
+
+
+def test_aliyun_share_is_account_backed_share_driver() -> None:
+    # 阿里：源用 AliyundriveShare 分享驱动，但挂载需 AliyundriveOpen 账号的 refresh_token → 账号型判定。
+    spec = require_supported_provider("aliyun_share")
+    assert spec.openlist_account_driver == "AliyundriveOpen"
+    assert spec.stock_share_kind == "account_backed_share_driver"
+    assert spec.unsupported_reason is None
 
 
 def test_require_dynamic_provider_rejects_115_and_unknown_values() -> None:
