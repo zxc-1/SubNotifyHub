@@ -53,6 +53,22 @@ const originalAccounts = computed<HdhiveAccount[]>(() => {
   return Array.isArray(v) ? (v as HdhiveAccount[]) : []
 })
 
+// header 账号摘要：取代永远停在「未测试」、点不动的假 pill（HDHive 无后端测试端点）。
+// 统计已就绪（已保存且有状态非失败）与失败数，给一句真实概览。
+const accountSummary = computed<{ tone: string; text: string }>(() => {
+  const list = accounts.value
+  if (!list.length) return { tone: 'idle', text: '暂无账号' }
+  let ok = 0
+  let err = 0
+  for (const a of list) {
+    const s = accountStatus(a)
+    if (s.cls === 'ok') ok += 1
+    else if (s.cls === 'err') err += 1
+  }
+  if (err) return { tone: 'err', text: `${list.length} 个账号 · ${err} 个异常` }
+  return { tone: ok ? 'ok' : 'idle', text: `${list.length} 个账号 · ${ok} 个已就绪` }
+})
+
 function isPersisted(username: string): boolean {
   return originalAccounts.value.some((a) => String(a?.username ?? '') === username)
 }
@@ -307,8 +323,14 @@ async function runCheckinOne(username: string): Promise<void> {
       service="hdhive"
       title="HDHive"
       subtitle="影视聚合 · 账号管理 · 自动签到"
+      :show-status-pill="false"
     >
       <template #actions>
+        <!-- 真实账号摘要：取代永远停在「未测试」、点不动的假胶囊。 -->
+        <span class="hdhive-summary-pill" :data-tone="accountSummary.tone">
+          <span class="hdhive-summary-dot" />
+          {{ accountSummary.text }}
+        </span>
         <button
           type="button"
           class="btn btn-secondary"
@@ -338,7 +360,15 @@ async function runCheckinOne(username: string): Promise<void> {
         </div>
         <div id="hdhiveAccountsGrid" class="hdhive-acc-grid" aria-label="HDHive 账号列表">
           <div v-if="!accounts.length" class="hdhive-empty">
-            暂无账号。可点击右上角「新增账号」。
+            <span class="hdhive-empty-icon" aria-hidden="true">
+              <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" y1="8" x2="19" y2="14"/><line x1="22" y1="11" x2="16" y2="11"/></svg>
+            </span>
+            <span class="hdhive-empty-title">还没有 HDHive 账号</span>
+            <span class="hdhive-empty-desc">添加账号后即可参与每日自动签到与手动立即签到。</span>
+            <button type="button" class="btn btn-primary hdhive-empty-add" @click="openAdd">
+              <span v-html="PLUS_ICON" />
+              新增账号
+            </button>
           </div>
           <article
             v-for="acc in accounts"
@@ -348,9 +378,12 @@ async function runCheckinOne(username: string): Promise<void> {
             :data-username="acc.username"
           >
             <header class="hdhive-acc-head">
-              <span class="hdhive-acc-avatar" aria-hidden="true">{{
-                avatarFor(String(acc.username))
-              }}</span>
+              <span
+                class="hdhive-acc-avatar"
+                :data-state="accountStatus(acc).cls"
+                aria-hidden="true"
+                >{{ avatarFor(String(acc.username)) }}</span
+              >
               <div class="hdhive-acc-id">
                 <span class="hdhive-acc-name">{{ acc.username }}</span>
                 <span class="hdhive-acc-subtitle">
@@ -428,37 +461,43 @@ async function runCheckinOne(username: string): Promise<void> {
           :options="SCHEDULE_OPTIONS"
           hint="推荐使用随机窗口；Cron 适合已有固定调度体系的部署"
         />
-        <div v-show="scheduleMode === 'random'" class="form-group" id="hdhiveRandomWindowGroup">
-          <label class="form-label">自动签到时间（随机）</label>
-          <div class="form-hint">每天在下方时间段内随机执行 1 次签到</div>
-          <div
-            style="display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-top: 6px"
-          >
-            <span class="muted">每天在</span>
-            <input
-              id="hdhive_checkin_random_window_start"
-              v-model="randomWindowStart"
-              type="time"
-              class="form-input"
-              :class="{ 'input-error': !randomWindowOk }"
-              style="max-width: 140px"
-            />
-            <span class="muted">到</span>
-            <input
-              id="hdhive_checkin_random_window_end"
-              v-model="randomWindowEnd"
-              type="time"
-              class="form-input"
-              :class="{ 'input-error': !randomWindowOk }"
-              style="max-width: 140px"
-            />
-            <span class="muted">之间随机安排 1 次</span>
+        <div v-show="scheduleMode === 'random'" id="hdhiveRandomWindowGroup" class="hdhive-sched-box">
+          <div class="hdhive-sched-box-head">
+            <span class="hdhive-sched-box-title">自动签到时间（随机）</span>
+            <span class="hdhive-sched-box-hint">每天在下方时间段内随机执行 1 次签到</span>
           </div>
-          <div id="hdhiveRandomNextRun" class="form-hint" style="margin-top: 6px">
+          <div class="hdhive-window">
+            <span class="hdhive-window-label">每天在</span>
+            <div class="hdhive-time-field" :class="{ 'input-error': !randomWindowOk }">
+              <svg class="hdhive-time-ico" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+              <input
+                id="hdhive_checkin_random_window_start"
+                v-model="randomWindowStart"
+                type="time"
+                class="hdhive-time-input"
+                aria-label="随机窗口开始时间"
+              />
+            </div>
+            <span class="hdhive-window-sep" aria-hidden="true">→</span>
+            <div class="hdhive-time-field" :class="{ 'input-error': !randomWindowOk }">
+              <svg class="hdhive-time-ico" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+              <input
+                id="hdhive_checkin_random_window_end"
+                v-model="randomWindowEnd"
+                type="time"
+                class="hdhive-time-input"
+                aria-label="随机窗口结束时间"
+              />
+            </div>
+            <span class="hdhive-window-label">之间随机 1 次</span>
+          </div>
+          <p v-if="!randomWindowOk" class="hdhive-window-warn">开始时间需早于结束时间。</p>
+          <div id="hdhiveRandomNextRun" class="hdhive-next-run">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
             {{ nextRunDisplay }}
           </div>
         </div>
-        <div v-show="scheduleMode === 'cron'" id="hdhiveCronGroup">
+        <div v-show="scheduleMode === 'cron'" id="hdhiveCronGroup" class="hdhive-sched-box">
           <FieldInput
             id="hdhive_checkin_cron"
             label="Cron 表达式"
@@ -708,5 +747,153 @@ async function runCheckinOne(username: string): Promise<void> {
 }
 .hdhive-acc-actions .btn-mini {
   margin-right: 0;
+}
+
+/* header 账号摘要：取代永远停在「未测试」、点不动的假胶囊。 */
+.hdhive-head-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: var(--radius-pill, 999px);
+  font-size: var(--fs-sm, 0.85rem);
+  font-weight: 500;
+  color: var(--muted, #8a8f98);
+  background: var(--surface-2, #1a1e27);
+  border: 1px solid var(--border, #2a2f3a);
+}
+.hdhive-head-summary .hdhive-head-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--state-idle, #64748b);
+}
+.hdhive-head-summary[data-tone='ok'] {
+  color: var(--state-success, #22c55e);
+  border-color: color-mix(in srgb, var(--state-success, #22c55e) 32%, transparent);
+}
+.hdhive-head-summary[data-tone='ok'] .hdhive-head-dot {
+  background: var(--state-success, #22c55e);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--state-success, #22c55e) 60%, transparent);
+}
+
+/* 空状态：图标 + 标题 + 说明 + 就地 CTA，取代寡淡的一行文字。 */
+.hdhive-empty {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 40px 20px;
+  text-align: center;
+  border: 1px dashed var(--border-strong, #3a4150);
+  border-radius: 16px;
+  background: radial-gradient(
+    420px 140px at 50% 0%,
+    color-mix(in srgb, var(--accent, #7c5cff) 6%, transparent),
+    transparent 70%
+  );
+}
+.hdhive-empty-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 14px;
+  color: var(--accent, #7c5cff);
+  background: color-mix(in srgb, var(--accent, #7c5cff) 12%, transparent);
+}
+.hdhive-empty-title {
+  font-size: var(--fs-md, 1rem);
+  font-weight: 600;
+  color: var(--text-strong, #fff);
+}
+.hdhive-empty-desc {
+  font-size: var(--fs-sm, 0.85rem);
+  color: var(--faint, #9699a6);
+  max-width: 340px;
+  line-height: 1.5;
+}
+.hdhive-empty-cta {
+  margin-top: 4px;
+}
+
+/* 账号头像状态环：一眼分辨签到成功/失败/待办。 */
+.hdhive-acc-avatar {
+  position: relative;
+}
+.hdhive-acc-avatar[data-tone]::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
+  border-radius: 13px;
+  border: 2px solid transparent;
+  pointer-events: none;
+}
+.hdhive-acc-avatar[data-tone='ok']::after {
+  border-color: var(--state-success, #22c55e);
+}
+.hdhive-acc-avatar[data-tone='err']::after {
+  border-color: var(--state-error, #ef4444);
+}
+
+/* 调度分区：选中模式的表单收进浅背景囲み，明确「此设置属于该模式」。 */
+.hdhive-sched-panel {
+  margin-top: 12px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--surface-2, #1a1e27);
+  border: 1px solid var(--border, #2a2f3a);
+}
+
+/* 随机窗口时间选择器：卡片式，取代裸 inline-style 的 time input 行。 */
+.hdhive-window {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+.hdhive-window-sep {
+  color: var(--faint, #9699a6);
+  font-size: var(--fs-sm, 0.85rem);
+}
+.hdhive-window-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--surface-1, #232833);
+  border: 1px solid var(--border, #2a2f3a);
+  transition: border-color var(--motion-fast, 0.15s) var(--easing, ease);
+}
+.hdhive-window-field:focus-within {
+  border-color: var(--accent, #7c5cff);
+}
+.hdhive-window-field.is-error {
+  border-color: var(--state-error, #ef4444);
+}
+.hdhive-window-field svg {
+  color: var(--faint, #9699a6);
+  flex-shrink: 0;
+}
+.hdhive-window-input {
+  border: 0;
+  background: transparent;
+  color: var(--text-strong, #fff);
+  font-size: var(--fs-base, 0.95rem);
+  font-variant-numeric: tabular-nums;
+  padding: 0;
+  width: 68px;
+}
+.hdhive-window-input:focus {
+  outline: none;
+}
+.hdhive-next-run {
+  margin-top: 10px;
+  font-size: var(--fs-sm, 0.85rem);
+  color: var(--muted, #8a8f98);
 }
 </style>
