@@ -9,6 +9,14 @@ overrides:
   # 修复 GHSA-hmw2-7cc7-3qxx：jsdom/vitest 传递依赖的 form-data 4.0.5（CRLF 注入，
   # 漏洞范围 >=4.0.0 <4.0.6），强制提升到已修复线 >=4.0.6。
   'form-data@>=4.0.0 <4.0.6': '>=4.0.6'
+  # 修复 GHSA-3jxr-9vmj-r5cp：eslint/openapi-typescript/test-utils 传递依赖的
+  # brace-expansion（DoS，三条主线分别有漏洞），各自提升到已修复线。
+  'brace-expansion@<1.1.16': '~1.1.16'
+  'brace-expansion@>=2.0.0 <2.1.2': '~2.1.2'
+  'brace-expansion@>=3.0.0 <5.0.7': '~5.0.7'
+  # 修复 GHSA-52cp-r559-cp3m：eslint(@eslint/eslintrc) 传递依赖的 js-yaml 4.1.1
+  # （merge-key 链导致二次型 CPU 消耗，漏洞范围 >=4.0.0 <4.3.0），提升到 >=4.3.0。
+  'js-yaml@4': '~4.3.0'
 minimumReleaseAgeExclude:
   - '@vitest/coverage-v8@4.1.8'
   - '@vitest/expect@4.1.8'
