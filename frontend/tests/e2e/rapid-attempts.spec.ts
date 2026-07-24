@@ -543,4 +543,74 @@ test.describe('admin_rapid 任务尝试轨迹', () => {
     await expect(page.getByText('已确认，任务将继续处理')).toBeVisible()
     await expect(drawer.getByRole('button', { name: '确认真实上传', exact: true })).toHaveCount(0)
   })
+
+  test('WS 静默时卡片和详情仍在两秒内同步最新进度', async ({ page }) => {
+    await authAndMock(page)
+
+    const initial = {
+      ...RUNNING_TASK,
+      task_id: 'task-hashing',
+      source_identity: 'source:task-hashing',
+      source_path: '/movies/83 4K.mkv',
+      status: 'hashing',
+      transfer_mode: 'reject',
+      progress_bytes: 50_331_648,
+      total_bytes: 2_111_126_885,
+    }
+    const updated = {
+      ...initial,
+      progress_bytes: 1_073_741_824,
+      updated_at: '2026-01-01T00:02:02Z',
+    }
+    let taskGets = 0
+    let attemptsCalls = 0
+
+    await page.route('**/api/netdisk-rapid/tasks/task-hashing/attempts', async (route) => {
+      attemptsCalls += 1
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ success: true, data: { items: [] } }),
+      })
+    })
+    await page.route('**/api/netdisk-rapid/tasks**', async (route) => {
+      const request = route.request()
+      if (request.url().includes('/attempts')) return route.fallback()
+      if (
+        request.method() === 'GET' &&
+        /\/tasks\/task-hashing(?:\?.*)?$/.test(request.url())
+      ) {
+        taskGets += 1
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ success: true, data: updated }),
+        })
+      }
+      if (request.method() === 'GET') {
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            success: true,
+            data: { items: [initial], next_cursor: null },
+          }),
+        })
+      }
+      return route.fallback()
+    })
+
+    await page.goto('/admin/rapid', { waitUntil: 'domcontentloaded' })
+    const card = page.locator('.rapid-task-card', { hasText: '83 4K.mkv' })
+    await expect(card).toContainText('48.0 MB')
+    await expect(card).not.toContainText('未完成传输')
+    await card.getByRole('button', { name: '详情', exact: true }).click()
+
+    const drawer = page.locator('.drawer')
+    await expect(drawer.locator('.rapid-result-progress')).toContainText('48.0 MB')
+    await expect.poll(() => taskGets, { timeout: 5000 }).toBeGreaterThanOrEqual(1)
+    await expect(card).toContainText('1.00 GB')
+    await expect(drawer.locator('.rapid-result-progress')).toContainText('1.00 GB')
+    expect(attemptsCalls).toBe(1)
+  })
 })
