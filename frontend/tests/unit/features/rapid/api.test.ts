@@ -108,4 +108,27 @@ describe('Rapid capability API', () => {
       '请在 OpenList 配置对应驱动',
     )
   })
+
+  it('tasks.confirm 请求确认端点并解包 receipt', async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+      jsonResponse({
+        success: true,
+        data: {
+          task_id: 'task 1',
+          kind: 'task',
+          status: 'pending',
+          accepted_at: '2026-07-25T00:00:00Z',
+        },
+      }),
+    )
+    const { api, unmount } = withRapidApi(fetchMock)
+
+    await expect(api.tasks.confirm('task 1')).resolves.toMatchObject({
+      task_id: 'task 1',
+      status: 'pending',
+    })
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/netdisk-rapid/tasks/task%201/confirm')
+    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ method: 'POST' })
+    unmount()
+  })
 })

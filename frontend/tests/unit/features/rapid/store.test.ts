@@ -74,6 +74,7 @@ function createMockApi(): {
     tasksCreate: ReturnType<typeof vi.fn>
     tasksAttempts: ReturnType<typeof vi.fn>
     tasksRetry: ReturnType<typeof vi.fn>
+    tasksConfirm: ReturnType<typeof vi.fn>
     tasksCancel: ReturnType<typeof vi.fn>
     batchesGet: ReturnType<typeof vi.fn>
     batchesRetry: ReturnType<typeof vi.fn>
@@ -87,6 +88,7 @@ function createMockApi(): {
     tasksCreate: vi.fn(),
     tasksAttempts: vi.fn(),
     tasksRetry: vi.fn(),
+    tasksConfirm: vi.fn(),
     tasksCancel: vi.fn(),
     batchesGet: vi.fn(),
     batchesRetry: vi.fn(),
@@ -100,6 +102,7 @@ function createMockApi(): {
       create: mocks.tasksCreate,
       attempts: mocks.tasksAttempts,
       retry: mocks.tasksRetry,
+      confirm: mocks.tasksConfirm,
       cancel: mocks.tasksCancel,
     },
     batches: {
@@ -141,6 +144,8 @@ function makeTask(overrides: Partial<RapidTaskView> = {}): RapidTaskView {
     total_bytes: 1000,
     error_code: null,
     error_message: null,
+    pending_reason: null,
+    pending_name: null,
     created_at: '2026-01-01T00:00:00Z',
     updated_at: '2026-01-01T00:00:00Z',
     ...overrides,
@@ -743,6 +748,54 @@ describe('useRapidStore', () => {
         'target_rapid_init',
         'target_sign_check',
       ])
+      store.dispose()
+    })
+  })
+
+  // ============ cancelTask ============
+
+  describe('confirmTask', () => {
+    it('确认后刷新等待任务和尝试轨迹并恢复实时更新', async () => {
+      const tasks = [
+        makeTask({
+          task_id: 't1',
+          status: 'awaiting_confirmation',
+          pending_reason: 'upload_fallback',
+        }),
+      ]
+      currentMockApi.mocks.tasksList.mockResolvedValue(makePage(tasks))
+      currentMockApi.mocks.tasksAttempts
+        .mockResolvedValueOnce([makeAttempt({ phase: 'await_confirmation' })])
+        .mockResolvedValueOnce([
+          makeAttempt({ phase: 'await_confirmation' }),
+          makeAttempt({ phase: 'confirm', run_no: 2 }),
+        ])
+
+      const store = await getStore()
+      await store.loadTasks()
+      await store.openTask(tasks[0])
+      await vi.waitFor(() => expect(store.drawer.attempts).toHaveLength(1))
+
+      currentMockApi.mocks.tasksConfirm.mockResolvedValue({
+        task_id: 't1',
+        kind: 'task',
+        status: 'pending',
+        accepted_at: '2026-01-01T00:00:01Z',
+      })
+      currentMockApi.mocks.tasksGet.mockResolvedValue(
+        makeTask({ task_id: 't1', status: 'pending', pending_reason: null }),
+      )
+
+      await store.confirmTask('t1')
+
+      expect(currentMockApi.mocks.tasksConfirm).toHaveBeenCalledWith('t1')
+      expect(currentMockApi.mocks.tasksGet).toHaveBeenCalledWith('t1')
+      expect(store.list.items[0].status).toBe('pending')
+      expect(store.drawer.task?.status).toBe('pending')
+      await vi.waitFor(() => expect(currentMockApi.mocks.tasksAttempts).toHaveBeenCalledTimes(2))
+      expect(store.drawer.attempts.at(-1)?.phase).toBe('confirm')
+      expect(_wsSubscriptions.has('rapid.tasks')).toBe(true)
+
       store.dispose()
     })
   })

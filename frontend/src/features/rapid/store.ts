@@ -7,12 +7,7 @@ import { AbortError } from '@/api/errors'
 import { useWebSocket, type WSEvent } from '@/composables/useWebSocket'
 import { useAppStore } from '@/stores/app'
 import { useRapidApi } from './api'
-import type {
-  RapidAttemptView,
-  RapidBatchView,
-  RapidTaskView,
-  StatusFilter,
-} from './types'
+import type { RapidAttemptView, RapidBatchView, RapidTaskView, StatusFilter } from './types'
 import { filterToQuery, isRunningTask, isTerminalTask, matchesFilter } from './utils'
 
 function isAbort(err: unknown): boolean {
@@ -226,10 +221,18 @@ export const useRapidStore = defineStore('rapid', () => {
     drawer.error = null
   }
 
-  // ============ 操作：重试 / 取消 ============
+  // ============ 操作：重试 / 确认 / 取消 ============
 
   async function retryTask(taskId: string): Promise<void> {
     await api.tasks.retry(taskId)
+    const fresh = await api.tasks.get(taskId)
+    patchTask(fresh)
+    recomputeVisible()
+    if (isRunningTask(String(fresh.status)) || fresh.status === 'pending') startRealtime()
+  }
+
+  async function confirmTask(taskId: string): Promise<void> {
+    await api.tasks.confirm(taskId)
     const fresh = await api.tasks.get(taskId)
     patchTask(fresh)
     recomputeVisible()
@@ -278,6 +281,7 @@ export const useRapidStore = defineStore('rapid', () => {
     openTask,
     closeDrawer,
     retryTask,
+    confirmTask,
     cancelTask,
     retryBatch,
     cancelBatch,

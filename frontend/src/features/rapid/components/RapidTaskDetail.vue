@@ -1,6 +1,5 @@
 <script setup lang="ts">
 // features/rapid/components/RapidTaskDetail.vue —— 秒传任务详情抽屉
-// 复用通用 Drawer 基座，仅注入 rapid 私有内容（详情行 / 错误块 / 批量块）。
 
 import { computed, ref } from 'vue'
 import { storeToRefs } from 'pinia'
@@ -9,15 +8,22 @@ import { useToast } from '@/composables/useToast'
 import { useConfirm } from '@/composables/useConfirm'
 import { useRapidStore } from '../store'
 import {
+  attemptPhaseLabel,
   canCancel,
+  canConfirm,
   canRetry,
   formatBytes,
   formatDateTime,
+  isByteProgressTask,
+  materialModeLabel,
   progressPercent,
   sourceLabel,
+  sourceStageLabel,
   statusMeta,
   targetLabel,
-  translateError,
+  taskSummary,
+  transferModeLabel,
+  userFacingError,
 } from '../utils'
 
 const store = useRapidStore()
@@ -31,39 +37,76 @@ const attempts = computed(() => drawer.value.attempts)
 const busy = ref(false)
 
 const title = computed(() => {
-  const t = task.value
-  if (!t) return '任务详情'
-  const p = t.source_path || t.source_identity || t.task_id
-  const parts = p.split('/').filter(Boolean)
-  return parts.length ? parts[parts.length - 1] : p
+  const current = task.value
+  if (!current) return '任务详情'
+  const path = current.source_path || current.source_identity || current.task_id
+  const parts = path.split('/').filter(Boolean)
+  return parts.length ? parts[parts.length - 1] : path
 })
+
 const meta = computed(() => statusMeta(task.value ? String(task.value.status) : ''))
+const summary = computed(() =>
+  task.value
+    ? taskSummary(task.value)
+    : { result: '暂无任务', detail: '', next: null, tone: 'pending' as const },
+)
+const chipClass = computed(() => {
+  const tone = meta.value.tone
+  if (tone === 'success') return 'success'
+  if (tone === 'failed') return 'error'
+  if (tone === 'running') return 'info'
+  if (tone === 'waiting' || tone === 'skipped') return 'warning'
+  return ''
+})
 const percent = computed(() =>
   task.value ? progressPercent(task.value.progress_bytes, task.value.total_bytes) : 0,
 )
+const showProgress = computed(
+  () => !!task.value && isByteProgressTask(String(task.value.status)) && task.value.total_bytes > 0,
+)
 
-// 任务字段明细（label → value）
 const rows = computed(() => {
-  const t = task.value
-  if (!t) return [] as Array<{ k: string; v: string }>
+  const current = task.value
+  if (!current) return [] as Array<{ k: string; v: string }>
   const out: Array<{ k: string; v: string }> = [
-    { k: '任务 ID', v: t.task_id },
-    { k: '来源类型', v: sourceLabel(t.source_type) },
-    { k: '来源平台', v: t.provider || '—' },
-    { k: '来源路径', v: t.source_path || t.source_identity || '—' },
-    { k: '目标类型', v: targetLabel(t.target_type) },
-    { k: '目标目录(cid)', v: t.target_cid || '—' },
+    { k: '来源类型', v: sourceLabel(current.source_type) },
+    { k: '来源平台', v: current.provider || '—' },
+    { k: '来源路径', v: current.source_path || current.source_identity || '—' },
+    { k: '目标类型', v: targetLabel(current.target_type) },
+    { k: '目标目录', v: current.target_cid || '—' },
   ]
-  if (t.transfer_mode) out.push({ k: '传输模式', v: t.transfer_mode })
-  if (t.material_mode) out.push({ k: '素材模式', v: t.material_mode })
-  if (t.source_stage) out.push({ k: '来源阶段', v: t.source_stage })
-  out.push({ k: '创建时间', v: formatDateTime(t.created_at) })
-  out.push({ k: '更新时间', v: formatDateTime(t.updated_at) })
+  if (current.total_bytes > 0) out.push({ k: '文件大小', v: formatBytes(current.total_bytes) })
+  if (current.transfer_mode && current.transfer_mode !== 'reject') {
+    out.push({ k: '处理方式', v: transferModeLabel(current.transfer_mode) })
+  }
+  out.push({ k: '创建时间', v: formatDateTime(current.created_at) })
+  out.push({ k: '更新时间', v: formatDateTime(current.updated_at) })
+  return out
+})
+
+const technicalRows = computed(() => {
+  const current = task.value
+  if (!current) return [] as Array<{ k: string; v: string }>
+  const out: Array<{ k: string; v: string }> = [
+    { k: 'task_id', v: current.task_id },
+    { k: 'source_identity', v: current.source_identity || '—' },
+    { k: 'transfer_mode', v: current.transfer_mode || '—' },
+    { k: 'material_mode', v: current.material_mode || '—' },
+    { k: 'source_stage', v: current.source_stage || '—' },
+  ]
+  if (current.pending_reason) out.push({ k: 'pending_reason', v: current.pending_reason })
+  if (current.pending_name) out.push({ k: 'pending_name', v: current.pending_name })
+  if (current.error_code) out.push({ k: 'error_code', v: current.error_code })
+  if (current.error_message) out.push({ k: 'error_message', v: current.error_message })
   return out
 })
 
 const showRetry = computed(() => !!task.value && canRetry(String(task.value.status)))
 const showCancel = computed(() => !!task.value && canCancel(String(task.value.status)))
+const showConfirm = computed(() => !!task.value && canConfirm(String(task.value.status)))
+const confirmLabel = computed(() =>
+  task.value?.pending_reason === 'upload_fallback' ? '确认真实上传' : '确认继续处理',
+)
 
 async function onRetry(): Promise<void> {
   if (!task.value) return
@@ -73,6 +116,29 @@ async function onRetry(): Promise<void> {
     toast.success('已重新发起任务')
   } catch (err) {
     toast.error(err instanceof Error ? err.message : '重试失败')
+  } finally {
+    busy.value = false
+  }
+}
+
+async function onConfirm(): Promise<void> {
+  const current = task.value
+  if (!current) return
+  const uploadFallback = current.pending_reason === 'upload_fallback'
+  const ok = await confirm({
+    title: uploadFallback ? '确认真实上传？' : '确认继续处理？',
+    message: uploadFallback
+      ? '秒传未命中，确认后会从源网盘读取文件并上传到 115。会消耗带宽并可能需要较长时间。'
+      : '确认后任务将继续处理该大文件，可能需要较长时间。',
+    okText: uploadFallback ? '确认上传' : '确认继续',
+  })
+  if (!ok) return
+  busy.value = true
+  try {
+    await store.confirmTask(current.task_id)
+    toast.success('已确认，任务将继续处理')
+  } catch (err) {
+    toast.error(err instanceof Error ? err.message : '确认失败')
   } finally {
     busy.value = false
   }
@@ -141,67 +207,108 @@ async function onBatchCancel(): Promise<void> {
     @close="store.closeDrawer()"
   >
     <template v-if="task">
-      <div class="rapid-drawer-summary">
-        <div>
-          <span
-            class="chip"
-            :class="
-              meta.tone === 'success'
-                ? 'success'
-                : meta.tone === 'failed'
-                  ? 'error'
-                  : meta.tone === 'running'
-                    ? 'info'
-                    : meta.tone === 'skipped'
-                      ? 'warning'
-                      : ''
-            "
-            >{{ meta.label }}</span
-          >
+      <div class="rapid-result-summary" :class="`is-${summary.tone}`">
+        <div class="rapid-result-status">
+          <span class="chip" :class="chipClass">{{ meta.label }}</span>
         </div>
-        <div v-if="task.total_bytes > 0" style="margin-top: 8px">
-          进度 <b>{{ percent }}%</b> · {{ formatBytes(task.progress_bytes) }} /
-          {{ formatBytes(task.total_bytes) }}
+        <div class="rapid-result-line">
+          <span class="rapid-result-label">当前结果</span>
+          <strong>{{ summary.result }}</strong>
+        </div>
+        <p class="rapid-result-detail">{{ summary.detail }}</p>
+        <div v-if="summary.next" class="rapid-result-next">
+          <span class="rapid-result-label">下一步</span>
+          <strong>{{ summary.next }}</strong>
+        </div>
+        <div v-if="showProgress" class="rapid-result-progress">
+          <div class="rapid-progress-track">
+            <div class="rapid-progress-fill" :style="{ width: percent + '%' }" />
+          </div>
+          <span class="rapid-progress-text">
+            {{ formatBytes(task.progress_bytes) }} / {{ formatBytes(task.total_bytes) }}（{{
+              percent
+            }}%）
+          </span>
         </div>
       </div>
 
       <div class="rapid-detail-rows">
-        <div v-for="r in rows" :key="r.k" class="rapid-detail-row">
-          <span class="rapid-detail-k">{{ r.k }}</span>
-          <span class="rapid-detail-v">{{ r.v }}</span>
+        <div v-for="row in rows" :key="row.k" class="rapid-detail-row">
+          <span class="rapid-detail-k">{{ row.k }}</span>
+          <span class="rapid-detail-v">{{ row.v }}</span>
         </div>
       </div>
 
-      <div v-if="task.error_code || task.error_message" class="rapid-detail-error">
-        <div class="rapid-detail-error-title">错误信息</div>
-        <div v-if="task.error_code" class="rapid-err-code">{{ task.error_code }}</div>
+      <div
+        v-if="task.status === 'failed' && (task.error_code || task.error_message)"
+        class="rapid-detail-error"
+      >
+        <div class="rapid-detail-error-title">任务未完成</div>
         <div class="rapid-err-msg">
-          {{ translateError(task.error_code, task.error_message) }}
+          {{ userFacingError(task.error_code, task.error_message) }}
         </div>
       </div>
 
-      <!-- 尝试轨迹 -->
       <div v-if="attempts.length" class="rapid-attempts-block">
-        <div class="rapid-detail-error-title">尝试轨迹</div>
+        <div class="rapid-detail-error-title">处理记录</div>
         <ol class="rapid-attempts-list">
-          <li v-for="(a, i) in attempts" :key="i" class="rapid-attempt-item">
+          <li v-for="(attempt, index) in attempts" :key="index" class="rapid-attempt-item">
             <div class="rapid-attempt-head">
-              <span class="chip">{{ a.phase || a.transfer_mode }}</span>
-              <span v-if="a.run_no > 1" class="rapid-attempt-run">#{{ a.run_no }}</span>
+              <span>{{ attemptPhaseLabel(attempt.phase) }}</span>
+              <span v-if="attempt.run_no > 1" class="rapid-attempt-run"
+                >第 {{ attempt.run_no }} 次</span
+              >
             </div>
             <div class="rapid-attempt-meta">
-              <span>{{ a.transfer_mode }}</span>
-              <span v-if="a.source_stage"> · {{ a.source_stage }}</span>
-              <span v-if="a.material_mode"> · {{ a.material_mode }}</span>
+              <span>{{ transferModeLabel(attempt.transfer_mode) }}</span>
+              <span> · {{ materialModeLabel(attempt.material_mode) }}</span>
+              <span> · {{ sourceStageLabel(attempt.source_stage) }}</span>
             </div>
-            <div v-if="a.error_code" class="rapid-attempt-err">
-              {{ a.error_code }}<span v-if="a.error_message"> · {{ a.error_message }}</span>
+            <div v-if="attempt.error_code" class="rapid-attempt-err">
+              {{ userFacingError(attempt.error_code, attempt.error_message) }}
             </div>
           </li>
         </ol>
       </div>
 
-      <!-- 批量聚合 -->
+      <details class="rapid-tech-details">
+        <summary>技术详情</summary>
+        <div class="rapid-tech-content">
+          <div class="rapid-tech-rows">
+            <div v-for="row in technicalRows" :key="row.k" class="rapid-detail-row">
+              <code class="rapid-detail-k">{{ row.k }}</code>
+              <code class="rapid-detail-v">{{ row.v }}</code>
+            </div>
+          </div>
+          <div v-if="attempts.length" class="rapid-tech-attempts">
+            <div class="rapid-detail-error-title">原始尝试记录</div>
+            <div v-for="(attempt, index) in attempts" :key="index" class="rapid-tech-attempt">
+              <div>
+                <code>{{ attempt.phase || '—' }}</code>
+              </div>
+              <div>
+                transfer_mode: <code>{{ attempt.transfer_mode || '—' }}</code>
+              </div>
+              <div>
+                material_mode: <code>{{ attempt.material_mode || '—' }}</code>
+              </div>
+              <div>
+                source_stage: <code>{{ attempt.source_stage || '—' }}</code>
+              </div>
+              <div v-if="attempt.reason">
+                reason: <code>{{ attempt.reason }}</code>
+              </div>
+              <div v-if="attempt.error_code">
+                error_code: <code>{{ attempt.error_code }}</code>
+              </div>
+              <div v-if="attempt.error_message">
+                error_message: <code>{{ attempt.error_message }}</code>
+              </div>
+            </div>
+          </div>
+        </div>
+      </details>
+
       <div v-if="batch" class="rapid-batch-block">
         <div class="rapid-detail-error-title">所属批量 · {{ batch.batch_id }}</div>
         <div class="rapid-batch-counts">
@@ -220,7 +327,12 @@ async function onBatchCancel(): Promise<void> {
           >
             重试失败项
           </button>
-          <button type="button" class="btn btn-danger btn-sm" :disabled="busy" @click="onBatchCancel">
+          <button
+            type="button"
+            class="btn btn-danger btn-sm"
+            :disabled="busy"
+            @click="onBatchCancel"
+          >
             取消批量
           </button>
         </div>
@@ -235,6 +347,15 @@ async function onBatchCancel(): Promise<void> {
     </template>
 
     <template #footer>
+      <button
+        v-if="showConfirm"
+        type="button"
+        class="btn btn-primary btn-sm"
+        :disabled="busy"
+        @click="onConfirm"
+      >
+        {{ confirmLabel }}
+      </button>
       <button
         v-if="showRetry"
         type="button"
@@ -253,7 +374,12 @@ async function onBatchCancel(): Promise<void> {
       >
         取消任务
       </button>
-      <button type="button" class="btn btn-ghost btn-sm" :disabled="busy" @click="store.closeDrawer()">
+      <button
+        type="button"
+        class="btn btn-ghost btn-sm"
+        :disabled="busy"
+        @click="store.closeDrawer()"
+      >
         关闭
       </button>
     </template>

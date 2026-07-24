@@ -2,7 +2,7 @@
 // 后端：services/netdisk_rapid/models.py（RapidTaskView / RapidBatchView）
 // 接口：admin/routes_netdisk_rapid.py，挂在 /api/netdisk-rapid（注意：不带 /admin 前缀）
 
-// ============ 状态枚举（与后端 TaskStatus 对齐，共 15 态） ============
+// ============ 状态枚举（与后端 TaskStatus 对齐，共 17 态） ============
 
 export type TaskStatus =
   | 'pending'
@@ -15,6 +15,7 @@ export type TaskStatus =
   | 'rapiding'
   | 'uploading'
   | 'cancel_requested'
+  | 'awaiting_confirmation'
   | 'success'
   | 'failed'
   | 'skipped'
@@ -61,6 +62,8 @@ export interface RapidTaskView {
   total_bytes: number
   error_code: string | null
   error_message: string | null
+  pending_reason: 'oversize' | 'upload_fallback' | string | null
+  pending_name: string | null
   created_at: string
   updated_at: string
 }
@@ -158,11 +161,17 @@ export const ERROR_MESSAGES: Record<string, string> = {
   BATCH_NOT_FOUND: '批量任务不存在',
   TASK_RETRY_NOT_ALLOWED: '当前状态不可重试',
   TASK_ALREADY_RUNNING: '任务正在运行中',
+  TASK_NOT_AWAITING_CONFIRMATION: '当前任务不需要确认',
   SOURCE_UNSUPPORTED_PROVIDER: '不支持的网盘来源',
   SOURCE_SHARE_PARSE_FAILED: '分享链接解析失败',
   SOURCE_IS_DIRECTORY: '来源是目录，非单文件',
   SOURCE_URL_BLOCKED: '来源地址被安全策略拦截',
   TARGET_RAPID_MISS: '目标平台秒传未命中',
+  DIRECT_LINK_AVAILABLE_NOT_TRANSFERRED: '已取得源文件直链，但尚未在目标网盘创建文件',
+  SOURCE_HASH_UNAVAILABLE: '来源没有可用哈希，无法执行秒传',
+  SOURCE_HYBRID_SIZE_LIMIT: '文件超过允许的哈希计算大小',
+  UPLOAD_FALLBACK_FAILED: '真实上传失败',
+  UPLOAD_FALLBACK_TIMEOUT: '真实上传超时',
   OPENLIST_PROVIDER_NOT_CONFIGURED: '请在 OpenList 配置对应网盘驱动',
   OPENLIST_CAPABILITY_CHECK_FAILED: 'OpenList 能力检测失败',
   OPENLIST_AUTH_FAILED: 'OpenList Token 无效或权限不足',

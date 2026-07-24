@@ -1,7 +1,7 @@
 // features/rapid/utils.ts —— 秒传状态展示配置 + 进度/筛选辅助
 // 格式化函数（formatBytes/relativeTime/formatDateTime）直接复用 dedup/utils。
 
-import type { StatusFilter, TaskStatus } from './types'
+import { ERROR_MESSAGES, type RapidTaskView, type StatusFilter, type TaskStatus } from './types'
 
 export { formatBytes, formatNumber, relativeTime, formatDateTime } from '../dedup/utils'
 
@@ -10,7 +10,7 @@ export { formatBytes, formatNumber, relativeTime, formatDateTime } from '../dedu
 export interface StatusMeta {
   label: string
   // tone 决定徽标配色，对应 legacy 的 chip 语义色
-  tone: 'pending' | 'running' | 'success' | 'failed' | 'cancelled' | 'skipped'
+  tone: 'pending' | 'running' | 'waiting' | 'success' | 'failed' | 'cancelled' | 'skipped'
 }
 
 const STATUS_META: Record<string, StatusMeta> = {
@@ -24,6 +24,7 @@ const STATUS_META: Record<string, StatusMeta> = {
   rapiding: { label: '秒传中', tone: 'running' },
   uploading: { label: '上传中', tone: 'running' },
   cancel_requested: { label: '取消中', tone: 'running' },
+  awaiting_confirmation: { label: '等待确认', tone: 'waiting' },
   success: { label: '成功', tone: 'success' },
   failed: { label: '失败', tone: 'failed' },
   skipped: { label: '已跳过', tone: 'skipped' },
@@ -34,7 +35,7 @@ const STATUS_META: Record<string, StatusMeta> = {
 
 export function statusMeta(status: string | null | undefined): StatusMeta {
   if (status && STATUS_META[status]) return STATUS_META[status]
-  return { label: status || '未知', tone: 'pending' }
+  return { label: '未知状态', tone: 'pending' }
 }
 
 // ============ 终态 / 运行态判断 ============
@@ -50,8 +51,11 @@ const RUNNING_STATES = new Set([
   'rapiding',
   'uploading',
   'cancel_requested',
+  'awaiting_confirmation',
   'cleaning',
 ])
+
+const BYTE_PROGRESS_STATES = new Set(['hashing', 'uploading'])
 
 export function isTerminalTask(status: string | null | undefined): boolean {
   return !!status && TERMINAL_STATES.has(status)
@@ -59,6 +63,10 @@ export function isTerminalTask(status: string | null | undefined): boolean {
 
 export function isRunningTask(status: string | null | undefined): boolean {
   return !!status && (RUNNING_STATES.has(status) || status === 'pending')
+}
+
+export function isByteProgressTask(status: string | null | undefined): boolean {
+  return !!status && BYTE_PROGRESS_STATES.has(status)
 }
 
 // 可重试：与后端 retry_task 规则一致（仅终态且非 success 可重试）
@@ -72,6 +80,10 @@ export function canCancel(status: string | null | undefined): boolean {
     status === 'pending' ||
     (!!status && RUNNING_STATES.has(status) && status !== 'cancel_requested')
   )
+}
+
+export function canConfirm(status: string | null | undefined): boolean {
+  return status === 'awaiting_confirmation'
 }
 
 // ============ 进度百分比 ============
@@ -115,6 +127,170 @@ export function targetLabel(t: string | null | undefined): string {
   if (t === '115_normal') return '115 普通'
   if (t === '115_open') return '115 开放'
   return t || '—'
+}
+
+// ============ 内部模式 / 尝试阶段中文 ============
+
+const TRANSFER_MODE_LABELS: Record<string, string> = {
+  target_hash_rapid: '115 秒传',
+  same_provider_receive: '同平台转存',
+  metadata_bridge: '读取文件信息',
+  hybrid_hash_then_rapid: '计算哈希后秒传',
+  rapid_then_upload: '真实上传',
+  direct_link_only: '仅取得直链',
+  reject: '未完成传输',
+}
+
+const MATERIAL_MODE_LABELS: Record<string, string> = {
+  strict_rapid: '使用来源哈希',
+  hybrid_hash_then_rapid: '读取文件计算哈希',
+  reject: '未获得秒传素材',
+}
+
+const SOURCE_STAGE_LABELS: Record<string, string> = {
+  native: '来源平台',
+  openlist: 'OpenList',
+  hybrid: '文件读取',
+  none: '未确定',
+}
+
+const ATTEMPT_PHASE_LABELS: Record<string, string> = {
+  submit: '已提交任务',
+  resume: '服务重启后恢复任务',
+  resume_cancelled: '服务重启后完成取消',
+  resume_failed: '服务重启后恢复失败',
+  retry: '重新发起任务',
+  retry_batch: '批量重新发起任务',
+  native_probe: '检查来源平台能力',
+  same_provider_receive: '尝试同平台转存',
+  source_metadata_bridge: '已读取源文件信息',
+  preflight_range: '检查源文件下载链路',
+  await_confirmation: '等待用户确认',
+  target_rapid_init: '尝试 115 秒传',
+  target_sign_check: '完成 115 秒传校验',
+  direct_link_only: '已取得源文件直链，但未创建目标文件',
+  upload_fallback: '执行真实上传',
+  confirm: '用户已确认继续',
+  cancel: '用户取消任务',
+  cancel_batch: '取消批量任务',
+  cleanup: '清理临时资源',
+}
+
+export function transferModeLabel(value: string | null | undefined): string {
+  if (!value) return '尚未确定'
+  return TRANSFER_MODE_LABELS[value] || '其他传输方式'
+}
+
+export function materialModeLabel(value: string | null | undefined): string {
+  if (!value) return '尚未确定'
+  return MATERIAL_MODE_LABELS[value] || '其他素材方式'
+}
+
+export function sourceStageLabel(value: string | null | undefined): string {
+  if (!value) return '尚未确定'
+  return SOURCE_STAGE_LABELS[value] || '其他来源阶段'
+}
+
+export function attemptPhaseLabel(value: string | null | undefined): string {
+  if (!value) return '处理任务'
+  return ATTEMPT_PHASE_LABELS[value] || '其他处理步骤'
+}
+
+export function userFacingError(code: string | null | undefined, message?: string | null): string {
+  if (code && ERROR_MESSAGES[code]) return ERROR_MESSAGES[code]
+  const fallback = String(message || '').trim()
+  if (fallback && /[\u3400-\u9fff]/.test(fallback)) return fallback
+  return '任务处理失败，请查看技术详情'
+}
+
+// ============ 当前结果 / 下一步 ============
+
+export interface TaskSummary {
+  result: string
+  detail: string
+  next: string | null
+  tone: StatusMeta['tone']
+}
+
+const RUNNING_DETAILS: Record<string, string> = {
+  pending: '任务已进入处理队列。',
+  detecting: '正在识别来源平台。',
+  probing_native: '正在检查来源平台可用能力。',
+  receiving: '正在执行同平台转存。',
+  resolving_openlist: '正在解析源文件和下载链接。',
+  preflighting: '正在检查源文件下载链路。',
+  hashing: '正在读取源文件并计算 115 秒传所需哈希。',
+  rapiding: '正在向 115 发起秒传。',
+  uploading: '正在把源文件真实上传到 115。',
+  cancel_requested: '正在停止任务并清理执行状态。',
+  cleaning: '正在清理临时资源。',
+}
+
+export function taskSummary(task: RapidTaskView): TaskSummary {
+  const status = String(task.status || '')
+  if (status === 'awaiting_confirmation') {
+    if (task.pending_reason === 'upload_fallback') {
+      return {
+        result: '115 秒传未命中',
+        detail: '源文件可以读取，但 115 没有匹配到可直接秒传的文件。',
+        next: '确认真实上传，或取消任务',
+        tone: 'waiting',
+      }
+    }
+    if (task.pending_reason === 'oversize') {
+      return {
+        result: '文件超过自动处理阈值',
+        detail: '任务已暂停，尚未继续读取或传输该大文件。',
+        next: '确认继续处理，或取消任务',
+        tone: 'waiting',
+      }
+    }
+    return {
+      result: '任务正在等待确认',
+      detail: '任务已暂停，不会在未确认时继续执行。',
+      next: '确认继续处理，或取消任务',
+      tone: 'waiting',
+    }
+  }
+  if (status === 'failed') {
+    return {
+      result: userFacingError(task.error_code, task.error_message),
+      detail: '任务未完成，目标网盘中没有创建可用文件。',
+      next: '可重试任务，或检查相关配置',
+      tone: 'failed',
+    }
+  }
+  if (status === 'success' || status === 'cleaned') {
+    return {
+      result: '任务已完成',
+      detail: '目标网盘中已创建文件。',
+      next: null,
+      tone: 'success',
+    }
+  }
+  if (status === 'cancelled') {
+    return {
+      result: '任务已取消',
+      detail: '任务不会继续传输。',
+      next: null,
+      tone: 'cancelled',
+    }
+  }
+  if (status === 'skipped') {
+    return {
+      result: '任务已跳过',
+      detail: '当前文件未执行传输。',
+      next: '可根据需要重新发起任务',
+      tone: 'skipped',
+    }
+  }
+  const meta = statusMeta(status)
+  return {
+    result: meta.label,
+    detail: RUNNING_DETAILS[status] || '任务正在处理中。',
+    next: '无需操作，完成后会自动更新',
+    tone: meta.tone,
+  }
 }
 
 // ============ 错误码翻译（从 types.ts 导出） ============

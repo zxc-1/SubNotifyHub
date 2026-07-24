@@ -12,7 +12,7 @@ from services.netdisk_rapid.options import RapidOptions
 from services.netdisk_rapid.persistent_store import PersistentNetdiskRapidStore
 from services.netdisk_rapid.runtime_factory import NetdiskRapidRuntimeFactory, _cleanup_loop, _RuntimeUploadFallback
 from services.netdisk_rapid.task_store import AsyncInMemoryNetdiskRapidStore
-from services.netdisk_rapid.upload_uploader import UploadFallbackRequest, UploadSession
+from services.netdisk_rapid.upload_uploader import UploadFallbackRequest, UploadFallbackUploader, UploadSession
 
 pytestmark = pytest.mark.asyncio
 
@@ -524,6 +524,45 @@ async def test_runtime_upload_fallback_preserves_noninteger_file_size_for_upload
     assert target.started == []
     assert target.completed == []
     assert target.chunks == []
+
+
+async def test_runtime_upload_fallback_forwards_chunk_progress():
+    class Reader:
+        async def read_range(self, offset: int, length: int) -> bytes:
+            return b"abcdef"[offset : offset + length]
+
+    class Target:
+        async def begin_upload(self, request: UploadFallbackRequest) -> UploadSession:
+            return UploadSession(upload_id="upload-1")
+
+        async def upload_chunk(self, session: UploadSession, chunk) -> None:
+            return None
+
+        async def complete_upload(self, session: UploadSession):
+            return runtime_factory_module.RapidUploadResult(True, "target-file", 1, False)
+
+        async def abort_upload(self, session: UploadSession) -> None:
+            return None
+
+    fallback = _RuntimeUploadFallback({"115_open": Target()})
+    fallback._uploader = UploadFallbackUploader(chunk_size=3)
+    updates: list[tuple[int, int]] = []
+
+    async def progress_sink(done: int, total: int) -> None:
+        updates.append((done, total))
+
+    result = await fallback.upload(
+        "source-1",
+        Reader(),
+        "0",
+        file_name="a.mkv",
+        file_size=6,
+        target_type="115_open",
+        progress_sink=progress_sink,
+    )
+
+    assert result.success is True
+    assert updates == [(3, 6), (6, 6)]
 
 
 async def test_pan115_inspect_client_lists_all_entries_of_one_level(monkeypatch) -> None:

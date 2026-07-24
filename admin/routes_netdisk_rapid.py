@@ -257,6 +257,16 @@ async def retry_task(request: Request, task_id: str):
         return _error(exc, status_code=404 if exc.code == "TASK_NOT_FOUND" else 400)
 
 
+@router.post("/tasks/{task_id}/confirm")
+async def confirm_task(request: Request, task_id: str):
+    if not _is_enabled(request):
+        return error_response("NETDISK_RAPID_DISABLED", "netdisk rapid is disabled", status_code=400)
+    try:
+        return success_response(_data(await _facade(request).confirm_task(task_id)), status_code=202)
+    except NetdiskRapidError as exc:
+        return _error(exc, status_code=404 if exc.code == "TASK_NOT_FOUND" else 400)
+
+
 @router.post("/tasks/{task_id}/cancel")
 async def cancel_task(request: Request, task_id: str):
     try:

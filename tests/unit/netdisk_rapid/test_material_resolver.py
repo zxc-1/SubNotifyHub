@@ -64,6 +64,25 @@ async def test_resolver_hybrid_hashes_streaming_chunks_when_allowed():
     assert material.full_sha1 == "1f8ac10f23c5b5bc1167bda84b833e5c057a77d2".upper()
 
 
+async def test_resolver_reports_hybrid_hash_progress_after_each_chunk():
+    reader = FakeReader({(0, 3): b"abc", (3, 3): b"def"})
+    resolver = RapidMaterialResolver(allow_hybrid_hash=True, hybrid_max_bytes=10, chunk_size=3)
+    updates: list[tuple[int, int]] = []
+
+    async def progress_sink(done: int, total: int) -> None:
+        updates.append((done, total))
+
+    material = await resolver.resolve_from_source(
+        source(HashBundle(provenance="openlist")),
+        reader,
+        SourceStage.OPENLIST,
+        progress_sink=progress_sink,
+    )
+
+    assert material.mode is MaterialMode.HYBRID_HASH_THEN_RAPID
+    assert updates == [(3, 6), (6, 6)]
+
+
 async def test_resolver_rejects_negative_size_before_hashing():
     reader = FakeReader({})
     resolver = RapidMaterialResolver(allow_hybrid_hash=True, hybrid_max_bytes=10, chunk_size=3)

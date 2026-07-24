@@ -39,7 +39,7 @@ from services.netdisk_rapid.task_runner import NetdiskRapidTaskRunner
 from services.netdisk_rapid.task_service import NetdiskRapidTaskService
 from services.netdisk_rapid.task_store import AsyncInMemoryNetdiskRapidStore
 from services.netdisk_rapid.upload_fallback import DisabledUploadFallback
-from services.netdisk_rapid.upload_uploader import UploadFallbackRequest, UploadFallbackUploader
+from services.netdisk_rapid.upload_uploader import UploadFallbackRequest, UploadFallbackUploader, UploadProgressSink
 from services.netdisk_rapid.usecase import NetdiskRapidUsecase
 from services.netdisk_rapid.worker import NetdiskRapidWorker
 
@@ -364,6 +364,7 @@ class _RuntimeUploadFallback:
         file_name: str | None = None,
         file_size: int | None = None,
         target_type: str | None = None,
+        progress_sink: UploadProgressSink | None = None,
     ) -> RapidUploadResult:
         if not file_name or file_size is None:
             return RapidUploadResult(False, None, None, False, "UPLOAD_FALLBACK_METADATA_MISSING", "upload fallback metadata is missing")
@@ -371,7 +372,7 @@ class _RuntimeUploadFallback:
         if strategy is None:
             return RapidUploadResult(False, None, None, False, "TARGET_TRANSPORT_NOT_CONFIGURED", f"target upload is not configured: {target_type}")
         request = UploadFallbackRequest(source_identity=source_identity, file_name=file_name, file_size=file_size, target_cid=target_cid)
-        return await self._uploader.upload(request, reader, strategy)
+        return await self._uploader.upload(request, reader, strategy, progress_sink=progress_sink)
 
 
 class _RuntimePan115ShareInspectClient:

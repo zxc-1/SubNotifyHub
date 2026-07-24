@@ -15,6 +15,7 @@ from services.netdisk_rapid.models import (
     TaskStatus,
     TransferAttemptRecord,
     TransferMode,
+    TransferTaskPatch,
     TransferTaskRecord,
 )
 from services.netdisk_rapid.task_runner import NetdiskRapidTaskRunner
@@ -48,11 +49,11 @@ class FakeUsecase:
     def __init__(self) -> None:
         self.calls = []
 
-    async def transfer_share(self, share_input, *, target_cid: str, target_type: str, options=None):
+    async def transfer_share(self, share_input, *, target_cid: str, target_type: str, options=None, progress_sink=None):
         self.calls.append((share_input, target_cid, target_type, options))
         return TransferUsecaseResult(True, TransferMode.TARGET_HASH_RAPID)
 
-    async def transfer_openlist(self, source_input, *, target_cid: str, target_type: str, options=None):
+    async def transfer_openlist(self, source_input, *, target_cid: str, target_type: str, options=None, progress_sink=None):
         self.calls.append((source_input, target_cid, target_type, options))
         return TransferUsecaseResult(
             True,
@@ -69,8 +70,79 @@ class FakeUsecase:
 
 
 class UnexpectedFailureUsecase(FakeUsecase):
-    async def transfer_openlist(self, source_input, *, target_cid: str, target_type: str, options=None):
+    async def transfer_openlist(self, source_input, *, target_cid: str, target_type: str, options=None, progress_sink=None):
         raise Exception("unexpected failure with token=secret")
+
+
+class ProgressUsecase(FakeUsecase):
+    async def transfer_openlist(self, source_input, *, target_cid: str, target_type: str, options=None, progress_sink=None):
+        assert progress_sink is not None
+        await progress_sink(TaskStatus.HASHING, 3, 6)
+        await progress_sink(TaskStatus.HASHING, 6, 6)
+        await progress_sink(TaskStatus.RAPIDING, 0, 6)
+        return await super().transfer_openlist(
+            source_input,
+            target_cid=target_cid,
+            target_type=target_type,
+            options=options,
+            progress_sink=progress_sink,
+        )
+
+
+class ClampedProgressUsecase(FakeUsecase):
+    async def transfer_openlist(self, source_input, *, target_cid: str, target_type: str, options=None, progress_sink=None):
+        assert progress_sink is not None
+        await progress_sink(TaskStatus.HASHING, -3, 6)
+        await progress_sink(TaskStatus.HASHING, 4, 6)
+        await progress_sink(TaskStatus.HASHING, 2, 6)
+        await progress_sink(TaskStatus.HASHING, 10, 6)
+        await progress_sink(TaskStatus.HASHING, 10, 6)
+        return await super().transfer_openlist(
+            source_input,
+            target_cid=target_cid,
+            target_type=target_type,
+            options=options,
+            progress_sink=progress_sink,
+        )
+
+
+class MutableCancelContext:
+    def __init__(self) -> None:
+        self.cancelled = False
+
+    def cancel_requested(self) -> bool:
+        return self.cancelled
+
+
+class CancelDuringProgressUsecase(FakeUsecase):
+    def __init__(self, store: AsyncInMemoryNetdiskRapidStore, context: MutableCancelContext) -> None:
+        super().__init__()
+        self.store = store
+        self.context = context
+
+    async def transfer_openlist(self, source_input, *, target_cid: str, target_type: str, options=None, progress_sink=None):
+        assert progress_sink is not None
+        await progress_sink(TaskStatus.HASHING, 3, 6)
+        await self.store.update_task("task-1", TransferTaskPatch(status=TaskStatus.CANCEL_REQUESTED))
+        self.context.cancelled = True
+        await progress_sink(TaskStatus.UPLOADING, 4, 6)
+        return await super().transfer_openlist(
+            source_input,
+            target_cid=target_cid,
+            target_type=target_type,
+            options=options,
+            progress_sink=progress_sink,
+        )
+
+
+class RecordingStore(AsyncInMemoryNetdiskRapidStore):
+    def __init__(self) -> None:
+        super().__init__()
+        self.patches = []
+
+    async def update_task(self, task_id, patch):
+        self.patches.append(patch)
+        return await super().update_task(task_id, patch)
 
 
 async def test_runner_executes_openlist_path_and_updates_existing_task() -> None:
@@ -88,6 +160,51 @@ async def test_runner_executes_openlist_path_and_updates_existing_task() -> None
     assert task.source_stage is SourceStage.OPENLIST
     assert [(call[0].kind, call[0].path, call[1], call[2]) for call in usecase.calls] == [("path", "/a.mkv", "0", "115_normal")]
     assert [attempt.phase for attempt in await store.list_attempts("task-1")] == ["target_rapid_init"]
+
+
+async def test_runner_persists_usecase_stage_and_byte_progress() -> None:
+    store = RecordingStore()
+    await store.create_task(make_task())
+    runner = NetdiskRapidTaskRunner(store=store, usecase=ProgressUsecase(), target_configured={"115_normal": True})
+
+    await runner.run_task("task-1", SimpleNamespace(cancel_requested=lambda: False))
+
+    progress_patches = [
+        (patch.status, patch.progress_bytes, patch.total_bytes) for patch in store.patches if patch.status in {TaskStatus.HASHING, TaskStatus.RAPIDING}
+    ]
+    assert progress_patches == [
+        (TaskStatus.HASHING, 3, 6),
+        (TaskStatus.HASHING, 6, 6),
+        (TaskStatus.RAPIDING, 0, 6),
+    ]
+    assert (await store.get_task("task-1")).status is TaskStatus.SUCCESS
+
+
+async def test_runner_clamps_progress_keeps_it_monotonic_and_skips_duplicate_updates() -> None:
+    store = RecordingStore()
+    await store.create_task(make_task())
+    runner = NetdiskRapidTaskRunner(store=store, usecase=ClampedProgressUsecase(), target_configured={"115_normal": True})
+
+    await runner.run_task("task-1", SimpleNamespace(cancel_requested=lambda: False))
+
+    progress_patches = [(patch.progress_bytes, patch.total_bytes) for patch in store.patches if patch.status is TaskStatus.HASHING]
+    assert progress_patches == [(0, 6), (4, 6), (6, 6)]
+
+
+async def test_runner_does_not_overwrite_cancel_requested_with_late_progress() -> None:
+    store = RecordingStore()
+    await store.create_task(make_task())
+    context = MutableCancelContext()
+    runner = NetdiskRapidTaskRunner(
+        store=store,
+        usecase=CancelDuringProgressUsecase(store, context),
+        target_configured={"115_normal": True},
+    )
+
+    await runner.run_task("task-1", context)
+
+    assert not any(patch.status is TaskStatus.UPLOADING for patch in store.patches)
+    assert (await store.get_task("task-1")).status is TaskStatus.CANCELLED
 
 
 async def test_runner_does_not_cancel_for_string_false_context() -> None:

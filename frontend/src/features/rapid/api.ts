@@ -65,6 +65,7 @@ export interface RapidApi {
     create(payload: Record<string, unknown>): Promise<RapidCreateReceipt>
     attempts(taskId: string, signal?: AbortSignal): Promise<RapidAttemptView[]>
     retry(taskId: string): Promise<RapidSubmitReceipt>
+    confirm(taskId: string): Promise<RapidSubmitReceipt>
     cancel(taskId: string): Promise<RapidTaskView>
   }
   batches: {
@@ -116,6 +117,10 @@ export function useRapidApi(): RapidApi {
       },
       async retry(taskId) {
         const raw = await api.post(`${PREFIX}/tasks/${encodeURIComponent(taskId)}/retry`)
+        return unwrap<RapidSubmitReceipt>(raw)
+      },
+      async confirm(taskId) {
+        const raw = await api.post(`${PREFIX}/tasks/${encodeURIComponent(taskId)}/confirm`)
         return unwrap<RapidSubmitReceipt>(raw)
       },
       async cancel(taskId) {

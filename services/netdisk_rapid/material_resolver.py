@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import hashlib
+from typing import Awaitable, Callable
 
+from services.netdisk_rapid.async_utils import maybe_await
 from services.netdisk_rapid.errors import NetdiskRapidError
 from services.netdisk_rapid.models import MaterialMode, RangeReader, RapidMaterial, SourceObject, SourceStage
 
@@ -24,7 +26,14 @@ class RapidMaterialResolver:
         self.target_capabilities = target_capabilities
         self.target_type = target_type
 
-    async def resolve_from_source(self, obj: SourceObject, reader: RangeReader | None, source_stage: SourceStage) -> RapidMaterial:
+    async def resolve_from_source(
+        self,
+        obj: SourceObject,
+        reader: RangeReader | None,
+        source_stage: SourceStage,
+        *,
+        progress_sink: Callable[[int, int], Awaitable[None] | None] | None = None,
+    ) -> RapidMaterial:
         if obj.is_dir:
             return self._reject(obj, "SOURCE_IS_DIRECTORY")
         if not isinstance(obj.size, int) or isinstance(obj.size, bool) or obj.size < 0:
@@ -45,7 +54,7 @@ class RapidMaterialResolver:
             return self._reject(obj, "SOURCE_RANGE_UNAVAILABLE")
         if obj.size > self.hybrid_max_bytes:
             return self._reject(obj, "SOURCE_HYBRID_SIZE_LIMIT")
-        full_sha1, preid = await self._hash_stream(reader, obj.size)
+        full_sha1, preid = await self._hash_stream(reader, obj.size, progress_sink=progress_sink)
         return RapidMaterial(
             MaterialMode.HYBRID_HASH_THEN_RAPID,
             SourceStage.HYBRID,
@@ -57,7 +66,13 @@ class RapidMaterialResolver:
             "streamed_hash",
         )
 
-    async def _hash_stream(self, reader: RangeReader, size: int) -> tuple[str, str]:
+    async def _hash_stream(
+        self,
+        reader: RangeReader,
+        size: int,
+        *,
+        progress_sink: Callable[[int, int], Awaitable[None] | None] | None = None,
+    ) -> tuple[str, str]:
         full = hashlib.sha1()
         preid = hashlib.sha1()
         offset = 0
@@ -73,6 +88,8 @@ class RapidMaterialResolver:
                 preid.update(preid_chunk)
                 remaining_preid -= len(preid_chunk)
             offset += len(chunk)
+            if progress_sink is not None:
+                await maybe_await(progress_sink(min(offset, size), size))
         return full.hexdigest().upper(), preid.hexdigest()
 
     def _normalize_sha1(self, value: str | None) -> str | None:

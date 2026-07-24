@@ -18,6 +18,7 @@ from services.netdisk_rapid.models import (
     SourceCapability,
     SourceObject,
     SourceStage,
+    TaskStatus,
     TransferMode,
 )
 from services.netdisk_rapid.openlist_fallback import OpenListFallbackResult
@@ -126,6 +127,28 @@ class FakeUploader:
 
     def upload(self, source, reader, target_cid):
         self.called = True
+        return RapidUploadResult(True, "uploaded-id", 1, False)
+
+
+class ProgressUploader:
+    def __init__(self):
+        self.called = False
+
+    async def upload(
+        self,
+        source_identity,
+        reader,
+        target_cid,
+        *,
+        file_name=None,
+        file_size=None,
+        target_type=None,
+        progress_sink=None,
+    ):
+        self.called = True
+        assert progress_sink is not None
+        await progress_sink(3, 6)
+        await progress_sink(6, 6)
         return RapidUploadResult(True, "uploaded-id", 1, False)
 
 
@@ -334,6 +357,40 @@ async def test_rapid_then_upload_runs_only_for_miss_with_policy_size_allowed():
     assert uploader.called is True
     assert app.store.list_tasks()[-1].transfer_mode is TransferMode.RAPID_THEN_UPLOAD
     assert any(a.phase == "upload_fallback" for a in result.attempts)
+
+
+async def test_openlist_usecase_reports_preflight_hash_rapid_and_upload_progress():
+    target = FakeTarget(success=False, error_code="TARGET_RAPID_MISS")
+    uploader = ProgressUploader()
+    app = usecase(
+        FakeNativeRegistry(NativeProbeResult()),
+        FakeFallback(source(), FakeReader()),
+        {"115_normal": target, "115_open": FakeTarget()},
+        uploader=uploader,
+        policy=UploadFallbackPolicy(enabled=True, max_bytes=6),
+    )
+    updates: list[tuple[TaskStatus, int, int]] = []
+
+    async def progress_sink(status: TaskStatus, done: int, total: int) -> None:
+        updates.append((status, done, total))
+
+    result = await app.transfer_openlist(
+        OpenListInput("path", "/a.mkv", None, None, None),
+        target_cid="0",
+        target_type="115_normal",
+        progress_sink=progress_sink,
+    )
+
+    assert result.success is True
+    assert uploader.called is True
+    assert updates == [
+        (TaskStatus.PREFLIGHTING, 0, 6),
+        (TaskStatus.HASHING, 0, 6),
+        (TaskStatus.RAPIDING, 0, 6),
+        (TaskStatus.UPLOADING, 0, 6),
+        (TaskStatus.UPLOADING, 3, 6),
+        (TaskStatus.UPLOADING, 6, 6),
+    ]
 
 
 async def test_successful_openlist_rapid_records_preflight_metadata_and_target_phases():

@@ -5,6 +5,7 @@
 import { computed, onBeforeUnmount, onMounted } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useRapidStore } from './store'
+import { isRunningTask } from './utils'
 import { useToast } from '@/composables/useToast'
 import { useVirtualList } from '@/composables/useVirtualList'
 import AsyncState from '@/components/AsyncState.vue'
@@ -38,22 +39,7 @@ const {
 
 const counts = computed(() => {
   const all = list.value.items.length
-  const running = list.value.items.filter((t) => {
-    const s = String(t.status)
-    return (
-      s === 'pending' ||
-      s === 'detecting' ||
-      s === 'probing_native' ||
-      s === 'receiving' ||
-      s === 'resolving_openlist' ||
-      s === 'preflighting' ||
-      s === 'hashing' ||
-      s === 'rapiding' ||
-      s === 'uploading' ||
-      s === 'cancel_requested' ||
-      s === 'cleaning'
-    )
-  }).length
+  const running = list.value.items.filter((t) => isRunningTask(String(t.status))).length
   const failed = list.value.items.filter((t) => t.status === 'failed').length
   const success = list.value.items.filter(
     (t) => t.status === 'success' || t.status === 'cleaned',
@@ -89,7 +75,6 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="legacy-page legacy-page-dedup">
-
     <main class="dedup-page">
       <div class="dedup-inner">
         <div class="page-head">

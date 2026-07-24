@@ -28,6 +28,15 @@ _RUNNING_START_STATUS = {
     "dynamic_share": TaskStatus.RESOLVING_OPENLIST,
 }
 _RUNNABLE_STATUS = {TaskStatus.PENDING}
+_PROGRESS_BLOCKED_STATUS = {
+    TaskStatus.AWAITING_CONFIRMATION,
+    TaskStatus.CANCEL_REQUESTED,
+    TaskStatus.SUCCESS,
+    TaskStatus.FAILED,
+    TaskStatus.SKIPPED,
+    TaskStatus.CANCELLED,
+    TaskStatus.CLEANED,
+}
 
 
 class NetdiskRapidTaskRunner:
@@ -94,6 +103,7 @@ class NetdiskRapidTaskRunner:
         return detected.provider
 
     async def _execute(self, record: TransferTaskRecord) -> TransferUsecaseResult:
+        progress_sink = self._task_progress_sink(record.task_id)
         if record.source_type == "share_url":
             return await maybe_await(
                 self.usecase.transfer_share(
@@ -105,6 +115,7 @@ class NetdiskRapidTaskRunner:
                     target_cid=record.target_cid,
                     target_type=record.target_type,
                     options=self._options_from_record(record),
+                    progress_sink=progress_sink,
                 )
             )
         if record.source_type == "openlist_path" or record.source_type == "dynamic_share":
@@ -114,6 +125,7 @@ class NetdiskRapidTaskRunner:
                     target_cid=record.target_cid,
                     target_type=record.target_type,
                     options=self._options_from_record(record),
+                    progress_sink=progress_sink,
                 )
             )
         if record.source_type == "openlist_share":
@@ -124,9 +136,37 @@ class NetdiskRapidTaskRunner:
                     target_cid=record.target_cid,
                     target_type=record.target_type,
                     options=self._options_from_record(record),
+                    progress_sink=progress_sink,
                 )
             )
         raise NetdiskRapidError("SOURCE_TYPE_UNSUPPORTED", f"unsupported source_type: {record.source_type}")
+
+    def _task_progress_sink(self, task_id: str):
+        async def _report(status: TaskStatus, done: int, total: int) -> None:
+            latest = await maybe_await(self.store.get_task(task_id))
+            if latest is None or latest.status in _PROGRESS_BLOCKED_STATUS:
+                return
+            normalized_total = _non_negative_int(total)
+            normalized_done = _non_negative_int(done)
+            if latest.status is status:
+                normalized_total = max(normalized_total, _non_negative_int(latest.total_bytes))
+                normalized_done = max(normalized_done, _non_negative_int(latest.progress_bytes))
+            if normalized_total > 0:
+                normalized_done = min(normalized_done, normalized_total)
+            if latest.status is status and latest.progress_bytes == normalized_done and latest.total_bytes == normalized_total:
+                return
+            await maybe_await(
+                self.store.update_task(
+                    task_id,
+                    TransferTaskPatch(
+                        status=status,
+                        progress_bytes=normalized_done,
+                        total_bytes=normalized_total,
+                    ),
+                )
+            )
+
+        return _report
 
     def _options_from_record(self, record: TransferTaskRecord) -> EffectiveRapidOptions:
         return EffectiveRapidOptions(
@@ -274,3 +314,12 @@ class NetdiskRapidTaskRunner:
     def _cancel_requested(self, context: Any) -> bool:
         checker = getattr(context, "cancel_requested", None)
         return callable(checker) and checker() is True
+
+
+def _non_negative_int(value: object) -> int:
+    if isinstance(value, bool):
+        return 0
+    try:
+        return max(0, int(value))
+    except (TypeError, ValueError):
+        return 0
