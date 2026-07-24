@@ -15,12 +15,16 @@ interface Props {
   icon?: string
   canTest?: boolean
   testText?: string
+  // 关闭内建 status-pill：无测试端点的服务（如 Rapid）自行在 actions 槽渲染真实状态，
+  // 避免顶部挂一个永远停在「未测试」、点不动的假胶囊。默认 true，不影响其它 9 个面板。
+  showStatusPill?: boolean
 }
 const props = withDefaults(defineProps<Props>(), {
   canTest: false,
   icon: '',
   subtitle: '',
   testText: '测试连接',
+  showStatusPill: true,
 })
 const emit = defineEmits<{ test: [] }>()
 
@@ -60,9 +64,13 @@ const pillText = computed(() => {
       </div>
     </div>
     <div class="svc-panel-actions">
-      <span :data-status-pill="service" class="status-pill" :class="state.status">{{
-        pillText
-      }}</span>
+      <span
+        v-if="showStatusPill"
+        :data-status-pill="service"
+        class="status-pill"
+        :class="state.status"
+        >{{ pillText }}</span
+      >
       <slot name="actions" />
       <button
         v-if="canTest"

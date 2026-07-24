@@ -15,8 +15,10 @@ interface Props {
   max?: number
   step?: string | number
   required?: boolean
+  // 可选：input 左侧前缀 SVG（内层 path，外层 svg 由组件统一渲染）。不传则无图标、布局不变。
+  icon?: string
 }
-const props = withDefaults(defineProps<Props>(), { type: 'text' })
+const props = withDefaults(defineProps<Props>(), { type: 'text', icon: '' })
 
 const store = useConfigStore()
 
@@ -51,19 +53,56 @@ const inputmode = computed(() => {
       {{ label }}
       <span v-if="required" class="required">*</span>
     </label>
-    <input
-      :id="id"
-      v-model="value"
-      class="form-input"
-      :type="type"
-      :inputmode="inputmode"
-      :placeholder="placeholder"
-      :min="min"
-      :max="max"
-      :step="step"
-      autocomplete="off"
-      spellcheck="false"
-    />
+    <div class="field-input-wrap" :class="{ 'has-icon': !!icon }">
+      <span v-if="icon" class="field-input-icon" aria-hidden="true">
+        <svg
+          width="16"
+          height="16"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          v-html="icon"
+        />
+      </span>
+      <input
+        :id="id"
+        v-model="value"
+        class="form-input"
+        :type="type"
+        :inputmode="inputmode"
+        :placeholder="placeholder"
+        :min="min"
+        :max="max"
+        :step="step"
+        autocomplete="off"
+        spellcheck="false"
+      />
+    </div>
     <span v-if="hint" class="form-hint">{{ hint }}</span>
   </div>
 </template>
+
+<style scoped>
+.field-input-wrap {
+  position: relative;
+}
+.field-input-wrap.has-icon .field-input-icon {
+  position: absolute;
+  top: 50%;
+  left: 12px;
+  transform: translateY(-50%);
+  display: inline-flex;
+  color: var(--faint, #9699a6);
+  pointer-events: none;
+  transition: color var(--motion-fast, 0.15s) var(--easing, ease);
+}
+.field-input-wrap.has-icon :deep(.form-input) {
+  padding-left: 36px;
+}
+.field-input-wrap.has-icon:focus-within .field-input-icon {
+  color: var(--accent, #7c5cff);
+}
+</style>

@@ -1,20 +1,24 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed } from 'vue'
 import Icon from '@/components/Icon.vue'
-import { AbortError } from '@/api/errors'
-import { useRapidApi } from '@/features/rapid/api'
 import type {
   RapidOpenListCapabilities,
+  RapidProviderCapability,
   RapidProviderCapabilityStatus,
 } from '@/features/rapid/types'
 
-const api = useRapidApi()
-const loading = ref(false)
-const result = ref<RapidOpenListCapabilities | null>(null)
-const unreachable = ref(false)
-let controller: AbortController | null = null
+// 探测状态由父组件（RapidPanel）通过 useOpenListCapability 提供，header 与本网格共用同一份，
+// 避免各请求一次。本组件只负责渲染网格 + 触发刷新。
+const props = defineProps<{
+  loading: boolean
+  result: RapidOpenListCapabilities | null
+  unreachable: boolean
+  providers: RapidProviderCapability[]
+  readyCount: number
+}>()
+const emit = defineEmits<{ refresh: [] }>()
 
-const rows = computed(() => result.value?.providers ?? [])
+const rows = computed(() => props.providers)
 
 function statusText(status: RapidProviderCapabilityStatus): string {
   return {
@@ -22,6 +26,16 @@ function statusText(status: RapidProviderCapabilityStatus): string {
     not_configured: '未配置',
     unsupported: '不支持',
     legacy: '首次任务时验证',
+  }[status]
+}
+
+// 状态 → 视觉基调：ready 绿、not_configured 静默、unsupported 红、legacy 黄。
+function statusTone(status: RapidProviderCapabilityStatus): string {
+  return {
+    ready: 'ok',
+    not_configured: 'idle',
+    unsupported: 'err',
+    legacy: 'warn',
   }[status]
 }
 
@@ -37,66 +51,53 @@ const STATUS_HINT: Record<RapidProviderCapabilityStatus, string> = {
 function chipHint(item: { status: RapidProviderCapabilityStatus; message: string | null }): string {
   return item.message?.trim() || STATUS_HINT[item.status]
 }
-
-async function load(refresh: boolean): Promise<void> {
-  controller?.abort()
-  const requestController = new AbortController()
-  controller = requestController
-  loading.value = true
-  unreachable.value = false
-  try {
-    const nextResult = await api.capabilities.get(refresh, requestController.signal)
-    if (controller === requestController) {
-      result.value = nextResult
-    }
-  } catch (error) {
-    if (controller === requestController && !(error instanceof AbortError)) {
-      result.value = null
-      unreachable.value = true
-    }
-  } finally {
-    if (controller === requestController) {
-      controller = null
-      loading.value = false
-    }
-  }
-}
-
-onMounted(() => void load(false))
-onBeforeUnmount(() => controller?.abort())
 </script>
 
 <template>
   <div class="rapid-capability-status" aria-live="polite">
     <div class="rapid-capability-head">
       <span class="rapid-capability-title">OpenList 能力</span>
+      <span
+        v-if="rows.length && !loading && !unreachable && result?.mode !== 'legacy_create_probe'"
+        class="rapid-capability-count"
+      >{{ readyCount }}/{{ rows.length }} 可用</span>
+      <span class="rapid-capability-spacer" />
       <button
         class="rapid-capability-refresh"
         type="button"
         title="刷新 OpenList 能力"
         aria-label="刷新 OpenList 能力"
         :disabled="loading"
-        @click="load(true)"
+        @click="emit('refresh')"
       >
-        <Icon name="refresh" :size="16" />
+        <Icon name="refresh" :size="16" :class="{ spinning: loading }" />
       </button>
     </div>
 
-    <div v-if="loading && !result" class="rapid-capability-row">
-      <span>能力状态</span><span>检测中…</span>
+    <div v-if="loading && !result" class="rapid-capability-note">检测中…</div>
+    <div v-else-if="unreachable" class="rapid-capability-note is-error">
+      连接失败 · 检查 Base URL 与 Token 后重试
     </div>
-    <div v-else-if="unreachable" class="rapid-capability-row is-error">
-      <span>能力状态</span><span>检测失败</span>
+    <div v-else-if="result?.mode === 'legacy_create_probe'" class="rapid-capability-note">
+      能力将在首次任务时按需验证
     </div>
-    <div v-else-if="result?.mode === 'legacy_create_probe'" class="rapid-capability-row">
-      <span>动态来源</span><span>首次任务时验证</span>
-    </div>
-    <div v-else class="rapid-capability-rows">
-      <div v-for="item in rows" :key="item.provider" class="rapid-capability-row" :title="chipHint(item)">
-        <span>{{ item.label }}</span>
-        <span :data-status="item.status">{{ statusText(item.status) }}</span>
+    <div v-else class="rapid-capability-grid">
+      <div
+        v-for="item in rows"
+        :key="item.provider"
+        class="rapid-cap-chip"
+        :data-tone="statusTone(item.status)"
+        :title="chipHint(item)"
+      >
+        <span class="rapid-cap-dot" />
+        <span class="rapid-cap-name">{{ item.label }}</span>
+        <span class="rapid-cap-badge">{{ statusText(item.status) }}</span>
       </div>
     </div>
+
+    <p v-if="rows.length && !loading && !unreachable && result?.mode !== 'legacy_create_probe'" class="rapid-capability-foot">
+      「可用」表示 OpenList 已能读取该网盘分享；「未配置」需在 OpenList 后台补齐该网盘账号或分享驱动后点刷新。
+    </p>
   </div>
 </template>
 
@@ -109,31 +110,48 @@ onBeforeUnmount(() => controller?.abort())
 .rapid-capability-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   min-height: 32px;
-  gap: 12px;
+  gap: 10px;
+  margin-bottom: 10px;
 }
 
 .rapid-capability-title {
   font-size: 13px;
   font-weight: 600;
+  color: var(--text-strong, #fff);
+}
+
+.rapid-capability-count {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  padding: 2px 8px;
+  border-radius: 999px;
+  color: var(--state-success, #22c55e);
+  background: color-mix(in srgb, var(--state-success, #22c55e) 14%, transparent);
+}
+
+.rapid-capability-spacer {
+  flex: 1 1 auto;
 }
 
 .rapid-capability-refresh {
   display: inline-grid;
-  width: 32px;
-  height: 32px;
-  flex: 0 0 32px;
+  width: 30px;
+  height: 30px;
+  flex: 0 0 30px;
   place-items: center;
   border: 0;
+  border-radius: 8px;
   background: transparent;
-  color: var(--text-muted, #6b7280);
+  color: var(--muted, #8a8f98);
   cursor: pointer;
+  transition: all var(--motion-fast, 0.15s) var(--easing, ease);
 }
 
 .rapid-capability-refresh:hover:not(:disabled) {
-  color: var(--text-primary, #111827);
-  background: var(--surface-hover, rgb(127 127 127 / 8%));
+  color: var(--text, #d0d4dc);
+  background: var(--surface-2, rgb(127 127 127 / 8%));
 }
 
 .rapid-capability-refresh:focus-visible {
@@ -143,39 +161,119 @@ onBeforeUnmount(() => controller?.abort())
 
 .rapid-capability-refresh:disabled {
   cursor: wait;
-  opacity: 0.55;
 }
 
-.rapid-capability-rows {
-  min-width: 0;
+.rapid-capability-refresh :deep(svg.spinning) {
+  animation: rapid-cap-spin 0.8s linear infinite;
 }
 
-.rapid-capability-row {
+@keyframes rapid-cap-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.rapid-capability-note {
+  font-size: 12px;
+  color: var(--faint, #9699a6);
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-2, rgb(127 127 127 / 6%));
+  border: 1px dashed var(--border, #2a2f3a);
+}
+
+.rapid-capability-note.is-error {
+  color: var(--state-error, #ef4444);
+  border-color: color-mix(in srgb, var(--state-error, #ef4444) 40%, transparent);
+  border-style: solid;
+  background: color-mix(in srgb, var(--state-error, #ef4444) 8%, transparent);
+}
+
+/* 能力网格：每个网盘一枚 chip，色点 + 名称 + 状态徽章，2~4 列自适应。 */
+.rapid-capability-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 12px;
-  align-items: start;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px;
   min-width: 0;
-  padding: 7px 0;
-  border-top: 1px solid var(--border-subtle, rgb(127 127 127 / 16%));
+}
+
+.rapid-cap-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--surface-2, #1a1e27);
+  border: 1px solid var(--border, #2a2f3a);
+  transition: border-color var(--motion-fast, 0.15s) var(--easing, ease);
+}
+
+.rapid-cap-dot {
+  flex: 0 0 7px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--state-idle, #64748b);
+}
+
+.rapid-cap-name {
+  flex: 1 1 auto;
+  min-width: 0;
   font-size: 13px;
+  font-weight: 500;
+  color: var(--text, #d0d4dc);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.rapid-capability-row > span {
-  min-width: 0;
-  overflow-wrap: anywhere;
+.rapid-cap-badge {
+  flex: 0 0 auto;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 999px;
+  color: var(--faint, #9699a6);
+  background: color-mix(in srgb, var(--state-idle, #64748b) 16%, transparent);
 }
 
-.rapid-capability-row > span:last-child {
-  text-align: right;
-  color: var(--text-muted, #6b7280);
+/* ready：绿点、绿描边、绿徽章 */
+.rapid-cap-chip[data-tone='ok'] {
+  border-color: color-mix(in srgb, var(--state-success, #22c55e) 45%, var(--border, #2a2f3a));
+}
+.rapid-cap-chip[data-tone='ok'] .rapid-cap-dot {
+  background: var(--state-success, #22c55e);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--state-success, #22c55e) 60%, transparent);
+}
+.rapid-cap-chip[data-tone='ok'] .rapid-cap-badge {
+  color: var(--state-success, #22c55e);
+  background: color-mix(in srgb, var(--state-success, #22c55e) 15%, transparent);
 }
 
-.rapid-capability-row [data-status='ready'] {
-  color: var(--success, #15803d);
+/* warn（待验证）：黄 */
+.rapid-cap-chip[data-tone='warn'] .rapid-cap-dot {
+  background: var(--state-warning, #f59e0b);
+}
+.rapid-cap-chip[data-tone='warn'] .rapid-cap-badge {
+  color: var(--state-warning, #f59e0b);
+  background: color-mix(in srgb, var(--state-warning, #f59e0b) 15%, transparent);
 }
 
-.rapid-capability-row.is-error > span:last-child {
-  color: var(--danger, #b91c1c);
+/* err（不支持）：红 */
+.rapid-cap-chip[data-tone='err'] .rapid-cap-dot {
+  background: var(--state-error, #ef4444);
+}
+.rapid-cap-chip[data-tone='err'] .rapid-cap-badge {
+  color: var(--state-error, #ef4444);
+  background: color-mix(in srgb, var(--state-error, #ef4444) 15%, transparent);
+}
+
+/* 常驻脚注：澄清「可用/未配置」两类状态与后续动作，避免误当作账号无关。 */
+.rapid-capability-foot {
+  margin-top: 10px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--faint, #9699a6);
 }
 </style>
