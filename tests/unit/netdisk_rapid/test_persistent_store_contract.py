@@ -882,3 +882,13 @@ async def test_concurrent_append_attempt_keeps_all_attempts(tmp_path):
 
     attempts = await PersistentNetdiskRapidStore(db_path).list_attempts("task-1")
     assert sorted(item.run_no for item in attempts) == list(range(8))
+
+
+async def test_probe_failure_accessors_available_on_persistent_and_async_stores(tmp_path):
+    # 回归：usecase 在原生探测失败时同步调用 store.save_probe_failure；
+    # 生产用 PersistentNetdiskRapidStore（继承 async 基类），历史上缺该方法导致
+    # NETDISK_RAPID_TASK_FAILED('...has no attribute save_probe_failure')。
+    for store in (AsyncInMemoryNetdiskRapidStore(), PersistentNetdiskRapidStore(tmp_path / "runtime.db")):
+        assert store.get_probe_failure("quark_share", "qid") is None
+        store.save_probe_failure("quark_share", "qid", "NATIVE_PROBE_UNIMPLEMENTED")
+        assert store.get_probe_failure("quark_share", "qid") == "NATIVE_PROBE_UNIMPLEMENTED"

@@ -509,3 +509,66 @@ async def test_batch_view_exposes_target_results_for_multi_target_children():
     assert view.target_results["115_normal:0"].target_type == "115_normal"
     assert view.target_results["115_open:123"].target_cid == "123"
     assert view.target_results["115_open:123"].task_id is not None
+
+
+async def test_confirm_task_oversize_resumes_with_skip_confirm_gate():
+    svc, store, worker = await service()
+    receipt = await svc.submit_share(raw_url="https://115.com/s/swn123", password=None, target_cid="0", target_type="115_normal", options=RapidOptions())
+    await store.update_task(
+        receipt.task_id,
+        TransferTaskPatch(status=TaskStatus.AWAITING_CONFIRMATION, pending_reason="oversize", pending_name="big.mkv", total_bytes=999),
+    )
+    worker.enqueued.clear()
+
+    resumed = await svc.confirm_task(receipt.task_id)
+
+    assert resumed.status == "pending"
+    record = await store.get_task(receipt.task_id)
+    assert record.status is TaskStatus.PENDING
+    assert record.skip_confirm_gate is True
+    assert record.allow_upload_fallback is False
+    assert record.pending_reason is None
+    assert worker.enqueued == [receipt.task_id]
+
+
+async def test_confirm_task_upload_fallback_resumes_with_upload_fallback_confirmed():
+    svc, store, worker = await service()
+    receipt = await svc.submit_share(raw_url="https://115.com/s/swn123", password=None, target_cid="0", target_type="115_normal", options=RapidOptions())
+    await store.update_task(
+        receipt.task_id,
+        TransferTaskPatch(status=TaskStatus.AWAITING_CONFIRMATION, pending_reason="upload_fallback", pending_name="big.mkv", total_bytes=999),
+    )
+
+    await svc.confirm_task(receipt.task_id)
+
+    record = await store.get_task(receipt.task_id)
+    assert record.status is TaskStatus.PENDING
+    assert record.upload_fallback_confirmed is True
+    assert record.skip_confirm_gate is False
+    assert record.pending_reason is None
+
+
+async def test_confirm_task_rejects_non_awaiting_task():
+    svc, store, worker = await service()
+    receipt = await svc.submit_share(raw_url="https://115.com/s/swn123", password=None, target_cid="0", target_type="115_normal", options=RapidOptions())
+
+    with pytest.raises(NetdiskRapidError) as exc:
+        await svc.confirm_task(receipt.task_id)
+
+    assert exc.value.code == "TASK_NOT_AWAITING_CONFIRMATION"
+
+
+async def test_cancel_task_from_awaiting_confirmation_marks_cancelled_and_clears_pending():
+    svc, store, worker = await service()
+    receipt = await svc.submit_share(raw_url="https://115.com/s/swn123", password=None, target_cid="0", target_type="115_normal", options=RapidOptions())
+    await store.update_task(
+        receipt.task_id,
+        TransferTaskPatch(status=TaskStatus.AWAITING_CONFIRMATION, pending_reason="oversize", pending_name="big.mkv", total_bytes=999),
+    )
+
+    view = await svc.cancel_task(receipt.task_id)
+
+    assert view.status == "cancelled"
+    record = await store.get_task(receipt.task_id)
+    assert record.pending_reason is None
+    assert receipt.task_id in worker.cancelled

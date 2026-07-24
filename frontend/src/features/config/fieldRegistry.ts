@@ -305,6 +305,18 @@ export const FIELD_REGISTRY: Record<string, FieldMeta> = {
     service: 'rapid',
     type: 'number',
   },
+  cloud115_rapid_upload_fallback_confirm: {
+    group: 'cloud115',
+    field: 'rapid_upload_fallback_confirm',
+    service: 'rapid',
+    type: 'checkbox',
+  },
+  cloud115_rapid_single_confirm_max_bytes: {
+    group: 'cloud115',
+    field: 'rapid_single_confirm_max_bytes',
+    service: 'rapid',
+    type: 'number',
+  },
   cloud115_rapid_batch_max_concurrency: {
     group: 'cloud115',
     field: 'rapid_batch_max_concurrency',

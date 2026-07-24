@@ -134,10 +134,26 @@ class NetdiskRapidTaskRunner:
             hybrid_max_bytes=record.hybrid_max_bytes,
             allow_upload_fallback=record.allow_upload_fallback,
             upload_fallback_max_bytes=record.upload_fallback_max_bytes,
+            single_confirm_max_bytes=getattr(record, "single_confirm_max_bytes", 0),
+            skip_confirm_gate=getattr(record, "skip_confirm_gate", False),
+            upload_fallback_confirm=getattr(record, "upload_fallback_confirm", False),
+            upload_fallback_confirmed=getattr(record, "upload_fallback_confirmed", False),
         )
 
     def _patch_from_result(self, result: TransferUsecaseResult) -> TransferTaskPatch:
         material_mode, source_stage = self._result_modes(result)
+        if getattr(result, "pending_confirmation", False):
+            # 闸门命中：任务挂起等待 TG 确认，不置 success/failed，保留待确认元数据。
+            return TransferTaskPatch(
+                status=TaskStatus.AWAITING_CONFIRMATION,
+                material_mode=material_mode,
+                source_stage=source_stage,
+                total_bytes=int(getattr(result, "pending_size", 0) or 0),
+                error_code=None,
+                error_message=None,
+                pending_reason=getattr(result, "pending_reason", None),
+                pending_name=getattr(result, "pending_name", None),
+            )
         return TransferTaskPatch(
             status=TaskStatus.SUCCESS if result.success else TaskStatus.FAILED,
             transfer_mode=result.transfer_mode,
@@ -238,6 +254,8 @@ class NetdiskRapidTaskRunner:
             TaskStatus.UPLOADING,
             TaskStatus.CANCEL_REQUESTED,
             TaskStatus.CLEANING,
+            # 待确认子任务视为未终结：批量保持 RUNNING，等用户确认后再继续。
+            TaskStatus.AWAITING_CONFIRMATION,
         }
         from services.netdisk_rapid.models import BatchStatus, BatchTaskPatch
 

@@ -41,6 +41,18 @@ async def test_runtime_graph_registers_quark_credential_bridge() -> None:
     assert resolver.provider_bridges["quark_share"].__class__.__name__ == "QuarkShareBridge"
 
 
+async def test_runtime_graph_wires_share_lister_across_three_mechanisms() -> None:
+    components = await build_runtime_components()
+
+    lister = components.share_lister
+
+    assert lister is not None
+    assert "115_share" in lister.native_listers
+    assert lister.native_listers["115_share"].__class__.__name__ == "_RuntimePan115ShareInspectClient"
+    assert set(lister.provider_bridges) == {"quark_share", "uc_share"}
+    assert lister.dynamic_manager.__class__.__name__ == "DynamicOpenListStorageManager"
+
+
 async def test_runtime_graph_registers_uc_credential_bridge() -> None:
     components = await build_runtime_components()
 
@@ -59,6 +71,43 @@ async def test_runtime_graph_routes_123_through_stock_dynamic_storage_gateway() 
 
     assert resolver.adapter.dynamic_storage_gateway.__class__.__name__ == "StockOpenListShareStorageGateway"
     assert "123_share" not in resolver.provider_bridges
+
+
+async def test_runtime_graph_wires_confirmation_gate_settings_into_global_options() -> None:
+    app = FastAPI()
+    settings = SimpleNamespace(
+        NETDISK_RAPID_ENABLED=True,
+        NETDISK_RAPID_OPENLIST_BASE_URL="https://openlist.example",
+        NETDISK_RAPID_OPENLIST_TOKEN="token",
+        CLOUD115_COOKIE="cookie",
+        NETDISK_RAPID_SINGLE_CONFIRM_MAX_BYTES=4096,
+        NETDISK_RAPID_UPLOAD_FALLBACK_CONFIRM=True,
+    )
+    factory = NetdiskRapidRuntimeFactory(settings=settings, store=AsyncInMemoryNetdiskRapidStore())
+
+    runtime = await factory.startup(app)
+    try:
+        global_options = runtime.task_service.global_options
+        # 确认点 A（软阈值）与确认点 B（上传兜底确认）都必须从 settings 接线进 global_options，
+        # 否则闸门恒关（确认点 B 曾因漏接线在生产中完全失效）。
+        assert global_options.single_confirm_max_bytes == 4096
+        assert global_options.upload_fallback_confirm is True
+    finally:
+        await factory.shutdown(app)
+
+
+async def test_runtime_graph_confirmation_gate_settings_default_off() -> None:
+    app = FastAPI()
+    factory = NetdiskRapidRuntimeFactory(settings=runtime_settings(), store=AsyncInMemoryNetdiskRapidStore())
+
+    runtime = await factory.startup(app)
+    try:
+        global_options = runtime.task_service.global_options
+
+        assert global_options.single_confirm_max_bytes == 0
+        assert global_options.upload_fallback_confirm is False
+    finally:
+        await factory.shutdown(app)
 
 
 async def test_runtime_factory_disabled_does_not_attach_runtime():
@@ -475,6 +524,47 @@ async def test_runtime_upload_fallback_preserves_noninteger_file_size_for_upload
     assert target.started == []
     assert target.completed == []
     assert target.chunks == []
+
+
+async def test_pan115_inspect_client_lists_all_entries_of_one_level(monkeypatch) -> None:
+    import integrations.share115 as share115_pkg
+    from services.netdisk_rapid.runtime_factory import _RuntimePan115ShareInspectClient
+
+    class FakeShare115Client:
+        def __init__(self, *, cookie: str) -> None:
+            self.cookie = cookie
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc) -> None:
+            return None
+
+        async def snap(self, *, share_code: str, receive_code: str | None, cid: int, offset: int, limit: int):
+            # 一次性返回本层全部三项（一个目录 + 两个文件），乱序以验证排序。
+            return {
+                "data": {
+                    "list": [
+                        {"n": "b.mkv", "s": 200, "fid": "fb"},
+                        {"n": "season1", "fid": "ds", "cid": "0", "s": 0},
+                        {"n": "a.mkv", "s": 100, "fid": "fa"},
+                    ]
+                }
+            }
+
+    monkeypatch.setattr(share115_pkg, "Share115Client", FakeShare115Client)
+
+    client = _RuntimePan115ShareInspectClient(cookie="cookie")
+    listing = await client.list_share_entries("swn123", "abcd", cid="0")
+
+    names = [entry.name for entry in listing.entries]
+    assert names == ["a.mkv", "b.mkv", "season1"]
+    assert listing.total == 3
+    by_name = {entry.name: entry for entry in listing.entries}
+    assert by_name["season1"].is_dir is True
+    assert by_name["season1"].ref == "ds"
+    assert by_name["a.mkv"].ref == "fa"
+    assert by_name["a.mkv"].size == 100
 
 
 async def test_cleanup_loop_cancel_waits_for_inflight_cleanup():

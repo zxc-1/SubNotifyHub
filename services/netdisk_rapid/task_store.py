@@ -100,6 +100,8 @@ class AsyncInMemoryNetdiskRapidStore:
         self._links: dict[str, LinkCacheRecord] = {}
         self._temp_resources: dict[str, TemporaryResourceRecord] = {}
         self._temp_owners: dict[tuple[str, str], TempResourceOwnerRecord] = {}
+        # 原生探测失败的诊断缓存（进程内，非持久化）：仅用于观测/测试，不参与流程决策。
+        self._probe_failures: dict[tuple[str, str], str] = {}
         # 任务状态变更回调（实时推送注入点）。由工厂层注入，签名 (record, event_type)。
         # event_type ∈ {"task.created", "task.updated"}。默认 None：不推送（纯内存/测试场景）。
         self.on_task_change: Callable[[TransferTaskRecord, str], None] | None = None
@@ -218,6 +220,12 @@ class AsyncInMemoryNetdiskRapidStore:
             changed.append(updated)
         await self.recompute_batch_counters(batch_id)
         return tuple(changed)
+
+    def save_probe_failure(self, provider: str, share_id: str, error_code: str) -> None:
+        self._probe_failures[(provider, share_id)] = error_code
+
+    def get_probe_failure(self, provider: str, share_id: str) -> str | None:
+        return self._probe_failures.get((provider, share_id))
 
     async def save_material_record(self, record: MaterialCacheRecord) -> MaterialCacheRecord:
         self._materials[record.key] = record
@@ -407,6 +415,11 @@ def _apply_task_patch(record: TransferTaskRecord, patch: TransferTaskPatch) -> T
         ),
         run_no=record.run_no + 1 if patch.increment_run_no else record.run_no,
         updated_at=patch.updated_at or _now(),
+        pending_reason=patch.pending_reason if patch.pending_reason is not UNSET_PATCH_VALUE else record.pending_reason,
+        pending_name=patch.pending_name if patch.pending_name is not UNSET_PATCH_VALUE else record.pending_name,
+        skip_confirm_gate=patch.skip_confirm_gate if patch.skip_confirm_gate is not None else record.skip_confirm_gate,
+        allow_upload_fallback=patch.allow_upload_fallback if patch.allow_upload_fallback is not None else record.allow_upload_fallback,
+        upload_fallback_confirmed=patch.upload_fallback_confirmed if patch.upload_fallback_confirmed is not None else record.upload_fallback_confirmed,
     )
     return updated
 

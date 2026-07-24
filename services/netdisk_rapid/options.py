@@ -26,6 +26,10 @@ class RapidGlobalOptions:
     upload_fallback_enabled: bool = False
     upload_fallback_max_bytes: int = 0
     batch_max_concurrency: int = 2
+    # 单文件确认软阈值（确认点 A）：0 = 关闭确认（直传）；>0 = 单文件超此值先 TG 确认。
+    single_confirm_max_bytes: int = 0
+    # 上传兜底确认（确认点 B）：True = 需真实上传前先 TG 确认；False = 沿用现状静默放行。
+    upload_fallback_confirm: bool = False
 
 
 @dataclass(frozen=True)
@@ -36,6 +40,14 @@ class EffectiveRapidOptions:
     upload_fallback_max_bytes: int
     recursive: bool = False
     concurrency: int = 2
+    # 确认点 A 软阈值；0 表示关闭。
+    single_confirm_max_bytes: int = 0
+    # 单次确认放行标记：确认恢复执行时置 True，跳过大小闸门避免二次询问。
+    skip_confirm_gate: bool = False
+    # 确认点 B：True 表示需真实上传前先 TG 确认。
+    upload_fallback_confirm: bool = False
+    # 确认点 B 单次放行标记：确认恢复执行时置 True，放行真实上传兜底。
+    upload_fallback_confirmed: bool = False
 
 
 def build_effective_options(
@@ -65,6 +77,8 @@ def build_effective_options(
         upload_fallback_max_bytes=min(global_upload_max, request_upload_max),
         recursive=_option_bool(getattr(request_options, "recursive", False)),
         concurrency=concurrency,
+        single_confirm_max_bytes=_non_negative_int(global_options.single_confirm_max_bytes),
+        upload_fallback_confirm=_option_bool(global_options.upload_fallback_confirm),
     )
 
 

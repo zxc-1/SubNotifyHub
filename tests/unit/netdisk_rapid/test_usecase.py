@@ -714,3 +714,224 @@ async def test_facade_get_openlist_capabilities_delegates_refresh() -> None:
 
     assert result is gateway.result
     assert gateway.refreshes == [True]
+
+
+async def test_facade_probe_share_delegates_to_share_lister() -> None:
+    from services.netdisk_rapid.models import RapidShareEntry, RapidShareListing
+
+    class FakeLister:
+        def __init__(self) -> None:
+            self.calls: list[tuple[str, str | None, str]] = []
+
+        async def list_share(self, raw_url: str, password: str | None, *, cid: str = "0") -> RapidShareListing:
+            self.calls.append((raw_url, password, cid))
+            return RapidShareListing(entries=(RapidShareEntry(name="a.mkv", size=1, is_dir=False, ref="a"),), total=1)
+
+    lister = FakeLister()
+    facade = NetdiskRapidFacade(object(), capability_gateway=object(), share_lister=lister)
+
+    listing = await facade.probe_share(raw_url="https://pan.quark.cn/s/qid", password="pw", cid="/mount/x")
+
+    assert [entry.name for entry in listing.entries] == ["a.mkv"]
+    assert lister.calls == [("https://pan.quark.cn/s/qid", "pw", "/mount/x")]
+
+
+async def test_facade_probe_share_without_lister_raises_runtime_unavailable() -> None:
+    facade = NetdiskRapidFacade(object(), capability_gateway=object())
+
+    with pytest.raises(NetdiskRapidError) as exc:
+        await facade.probe_share(raw_url="https://pan.quark.cn/s/qid", password=None)
+
+    assert exc.value.code == "NETDISK_RAPID_RUNTIME_UNAVAILABLE"
+
+
+async def test_single_confirm_gate_pauses_oversize_file_without_reject():
+    native_source = source("big.mkv", "A" * 40)
+    material = RapidMaterial(MaterialMode.STRICT_RAPID, SourceStage.NATIVE, "big.mkv", 5_000_000_000, "A" * 40, "b" * 40, True, "native")
+    native = FakeNativeRegistry(NativeProbeResult(material=material, source_object=native_source, range_reader=FakeReader()))
+    target = FakeTarget()
+    app = usecase(native, FakeFallback(None, None), {"115_normal": FakeTarget(), "115_open": target})
+
+    result = await app.transfer_share(
+        ShareInput("https://115.com/s/swn123", "abcd"),
+        target_cid="0",
+        target_type="115_open",
+        options=EffectiveRapidOptions(
+            allow_hybrid_hash=False,
+            hybrid_max_bytes=0,
+            allow_upload_fallback=False,
+            upload_fallback_max_bytes=0,
+            single_confirm_max_bytes=1_000_000_000,
+        ),
+    )
+
+    assert result.pending_confirmation is True
+    assert result.pending_reason == "oversize"
+    assert result.pending_name == "big.mkv"
+    assert result.pending_size == 5_000_000_000
+    assert result.success is False
+    # 闸门暂停：没有真正调用目标端秒传。
+    assert target.requests == []
+
+
+async def test_single_confirm_gate_allows_small_file_below_threshold():
+    native_source = source("small.mkv", "A" * 40)
+    material = RapidMaterial(MaterialMode.STRICT_RAPID, SourceStage.NATIVE, "small.mkv", 100, "A" * 40, "b" * 40, True, "native")
+    native = FakeNativeRegistry(NativeProbeResult(material=material, source_object=native_source, range_reader=FakeReader()))
+    target = FakeTarget()
+    app = usecase(native, FakeFallback(None, None), {"115_normal": FakeTarget(), "115_open": target})
+
+    result = await app.transfer_share(
+        ShareInput("https://115.com/s/swn123", "abcd"),
+        target_cid="0",
+        target_type="115_open",
+        options=EffectiveRapidOptions(
+            allow_hybrid_hash=False,
+            hybrid_max_bytes=0,
+            allow_upload_fallback=False,
+            upload_fallback_max_bytes=0,
+            single_confirm_max_bytes=1_000_000_000,
+        ),
+    )
+
+    assert result.success is True
+    assert result.pending_confirmation is False
+
+
+async def test_single_confirm_gate_skipped_when_confirmed():
+    native_source = source("big.mkv", "A" * 40)
+    material = RapidMaterial(MaterialMode.STRICT_RAPID, SourceStage.NATIVE, "big.mkv", 5_000_000_000, "A" * 40, "b" * 40, True, "native")
+    native = FakeNativeRegistry(NativeProbeResult(material=material, source_object=native_source, range_reader=FakeReader()))
+    target = FakeTarget()
+    app = usecase(native, FakeFallback(None, None), {"115_normal": FakeTarget(), "115_open": target})
+
+    result = await app.transfer_share(
+        ShareInput("https://115.com/s/swn123", "abcd"),
+        target_cid="0",
+        target_type="115_open",
+        options=EffectiveRapidOptions(
+            allow_hybrid_hash=False,
+            hybrid_max_bytes=0,
+            allow_upload_fallback=False,
+            upload_fallback_max_bytes=0,
+            single_confirm_max_bytes=1_000_000_000,
+            skip_confirm_gate=True,
+        ),
+    )
+
+    assert result.success is True
+    assert result.pending_confirmation is False
+    assert len(target.requests) == 1
+
+
+async def test_single_confirm_gate_disabled_when_threshold_zero():
+    native_source = source("big.mkv", "A" * 40)
+    material = RapidMaterial(MaterialMode.STRICT_RAPID, SourceStage.NATIVE, "big.mkv", 5_000_000_000, "A" * 40, "b" * 40, True, "native")
+    native = FakeNativeRegistry(NativeProbeResult(material=material, source_object=native_source, range_reader=FakeReader()))
+    target = FakeTarget()
+    app = usecase(native, FakeFallback(None, None), {"115_normal": FakeTarget(), "115_open": target})
+
+    result = await app.transfer_share(
+        ShareInput("https://115.com/s/swn123", "abcd"),
+        target_cid="0",
+        target_type="115_open",
+        options=EffectiveRapidOptions(
+            allow_hybrid_hash=False,
+            hybrid_max_bytes=0,
+            allow_upload_fallback=False,
+            upload_fallback_max_bytes=0,
+            single_confirm_max_bytes=0,
+        ),
+    )
+
+    assert result.success is True
+    assert result.pending_confirmation is False
+
+
+def _hybrid_reject_app(uploader, *, store=None):
+    """无 SHA1 源 + 极小 hybrid 上限 → material 阶段产出 SOURCE_HYBRID_SIZE_LIMIT（秒传物理做不到）。"""
+    no_sha1 = source("big.mkv", None)
+    return NetdiskRapidUsecase(
+        FakeDetector(),
+        FakeNativeRegistry(NativeProbeResult()),
+        FakeReceiver(SameProviderReceiveResult(False, None)),
+        FakeFallback(no_sha1, FakeReader()),
+        FakeOpenListAdapter([no_sha1]),
+        RapidMaterialResolver(allow_hybrid_hash=True, hybrid_max_bytes=1),
+        {"115_normal": FakeTarget(), "115_open": FakeTarget()},
+        uploader=uploader,
+        store=store,
+    )
+
+
+async def test_hybrid_size_limit_pauses_for_upload_confirm_gate_b():
+    # 大文件秒传算不了哈希（SOURCE_HYBRID_SIZE_LIMIT）：确认点 B 开启 → 挂起问「是否真实上传」，不直接失败。
+    uploader = FakeUploader()
+    app = _hybrid_reject_app(uploader)
+
+    result = await app.transfer_openlist(
+        OpenListInput("path", "/big.mkv", None, None, None),
+        target_cid="0",
+        target_type="115_normal",
+        options=EffectiveRapidOptions(
+            allow_hybrid_hash=True,
+            hybrid_max_bytes=1,
+            allow_upload_fallback=True,
+            upload_fallback_max_bytes=1000,
+            upload_fallback_confirm=True,
+        ),
+    )
+
+    assert result.pending_confirmation is True
+    assert result.pending_reason == "upload_fallback"
+    assert result.pending_name == "big.mkv"
+    assert result.success is False
+    # 闸门暂停：没有真正上传。
+    assert uploader.called is False
+
+
+async def test_hybrid_size_limit_confirmed_runs_real_upload():
+    # 确认点 B 已确认（upload_fallback_confirmed）→ 放行真实上传，成功记 RAPID_THEN_UPLOAD。
+    uploader = FakeUploader()
+    app = _hybrid_reject_app(uploader)
+
+    result = await app.transfer_openlist(
+        OpenListInput("path", "/big.mkv", None, None, None),
+        target_cid="0",
+        target_type="115_normal",
+        options=EffectiveRapidOptions(
+            allow_hybrid_hash=True,
+            hybrid_max_bytes=1,
+            allow_upload_fallback=True,
+            upload_fallback_max_bytes=1000,
+            upload_fallback_confirm=True,
+            upload_fallback_confirmed=True,
+        ),
+    )
+
+    assert result.success is True
+    assert result.transfer_mode is TransferMode.RAPID_THEN_UPLOAD
+    assert uploader.called is True
+
+
+async def test_hybrid_size_limit_without_upload_fallback_still_fails():
+    # 上传兜底未开：维持原行为直接失败（错误提示引导开启上传兜底），不静默耗流量。
+    uploader = FakeUploader()
+    app = _hybrid_reject_app(uploader)
+
+    result = await app.transfer_openlist(
+        OpenListInput("path", "/big.mkv", None, None, None),
+        target_cid="0",
+        target_type="115_normal",
+        options=EffectiveRapidOptions(
+            allow_hybrid_hash=True,
+            hybrid_max_bytes=1,
+            allow_upload_fallback=False,
+            upload_fallback_max_bytes=0,
+        ),
+    )
+
+    assert result.success is False
+    assert result.error_code == "SOURCE_HYBRID_SIZE_LIMIT"
+    assert result.pending_confirmation is False
+    assert uploader.called is False

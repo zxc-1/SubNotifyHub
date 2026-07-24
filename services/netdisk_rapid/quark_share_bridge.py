@@ -3,15 +3,24 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import re
-from dataclasses import replace
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from services.netdisk_rapid.models import DetectedShare, OpenListInput, TemporaryResourceRecord
+from services.netdisk_rapid.models import DetectedShare, OpenListInput, RapidShareEntry, RapidShareListing, TemporaryResourceRecord
 from services.netdisk_rapid.openlist_fallback import OpenListFallbackResult
 from services.netdisk_rapid.quark_share_client import QuarkShareEntry
 
 _SAFE_OWNER_RE = re.compile(r"[^0-9A-Za-z_-]+")
+
+
+@dataclass(frozen=True)
+class QuarkSaveSelectionResult:
+    """选中文件/目录转存到临时挂载后的结果：paths 可直接 submit_openlist_path；release 清理临时文件夹。"""
+
+    paths: list[str]
+    release: Callable[[], Awaitable[None]] | None = None
 
 
 class QuarkShareBridge:
@@ -28,6 +37,7 @@ class QuarkShareBridge:
         display_name: str = "夸克",
         poll_attempts: int = 10,
         poll_interval: float = 0.5,
+        selection_lease_seconds: int = 3600,
     ) -> None:
         self.credential_gateway = credential_gateway
         self.quark_client = quark_client
@@ -39,6 +49,9 @@ class QuarkShareBridge:
         self.display_name = display_name
         self.poll_attempts = max(1, poll_attempts)
         self.poll_interval = max(0.0, poll_interval)
+        # 选中转存临时文件夹的 owner 租约时长：与挂载 TTL 对齐（默认 1h）。传输是 fire-and-forget，
+        # 租约保证清理服务在租约有效期内不回收该文件夹（H2：否则传输中途源被删）。
+        self.selection_lease_seconds = max(60, int(selection_lease_seconds))
 
     async def resolve(self, detected: DetectedShare, *, owner_id: str) -> OpenListFallbackResult:
         credential = await self._get_credential()
@@ -99,6 +112,173 @@ class QuarkShareBridge:
             released = True
 
         return OpenListFallbackResult(source, reader, release)
+
+    async def list_share_entries(self, detected: DetectedShare, *, parent_fid: str = "0") -> RapidShareListing:
+        """列出分享内某一层的全部目录项（不递归），供 TG 选择清单/钻入。"""
+        credential = await self._get_credential()
+        session = await self.quark_client.open_share(detected.share_id, detected.password, credential.cookie)
+        raw = await self.quark_client.list_entries(session, str(parent_fid or "0"), credential.cookie)
+        ordered = sorted(raw, key=lambda item: (item.name.casefold(), item.fid))
+        entries = tuple(RapidShareEntry(name=item.name, size=int(item.size), is_dir=bool(item.is_dir), ref=item.fid) for item in ordered)
+        return RapidShareListing(entries=entries, total=len(entries))
+
+    async def save_selection(self, detected: DetectedShare, *, refs: list[str], owner_id: str) -> QuarkSaveSelectionResult:
+        """把选中的分享条目（文件 fid，或目录 fid 递归展开出的文件）转存到一个临时文件夹，
+        返回它们在 OpenList 挂载内的路径列表，供上层逐个 submit_openlist_path 真正只传所选。
+
+        目录 ref 递归展开成其下全部文件（整传语义）。返回的 release 删除临时文件夹回收。
+        """
+        selected = [str(ref) for ref in (refs or []) if str(ref).strip()]
+        if not selected:
+            from services.netdisk_rapid.errors import NetdiskRapidError
+
+            raise NetdiskRapidError("RAPID_TARGETS_REQUIRED", f"{self.display_name}未选择任何文件")
+        credential = await self._get_credential()
+        session = await self.quark_client.open_share(detected.share_id, detected.password, credential.cookie)
+        files = await self._resolve_selected_files(session, credential.cookie, selected)
+        if not files:
+            from services.netdisk_rapid.errors import NetdiskRapidError
+
+            raise NetdiskRapidError("QUARK_SHARE_NO_FILE", f"{self.display_name}所选项目中没有可处理文件")
+        folder_name = f"SubNotifyHub-Rapid-{self._safe_owner(owner_id)}"
+        folder_fid = await self.quark_client.create_folder("0", folder_name, credential.cookie)
+        resource_id = f"{self.provider_name}-saved-selection:{hashlib.sha256(f'{detected.share_id}:{owner_id}'.encode()).hexdigest()[:32]}"
+        folder_path = f"{credential.mount_path.rstrip('/')}/{folder_name}"
+        # H2：登记临时资源并加 owner 租约，覆盖后台 fire-and-forget 传输时长。清理服务见 active
+        # owner 会跳过回收，避免逐文件传输尚未完成源目录就被删（dynamic 靠 hold_mount，bridge 之前缺失）。
+        await self._register_temp_folder(detected, resource_id=resource_id, folder_path=folder_path, folder_fid=folder_fid, hold_lease=True)
+        try:
+            for entry in files:
+                await self.quark_client.save_entry(session, entry, folder_fid, credential.cookie)
+            await self.openlist_adapter.refresh_directory(credential.mount_path)
+            await self.openlist_adapter.refresh_directory(folder_path)
+            paths = [f"{folder_path}/{entry.name}" for entry in files]
+        except BaseException:
+            await self._cleanup_temp_folder(resource_id, folder_fid, credential.cookie)
+            raise
+        return QuarkSaveSelectionResult(paths=paths, release=self._make_release_callback(resource_id, folder_fid))
+
+    async def preview_selection(self, detected: DetectedShare, *, refs: list[str]) -> tuple[int, int]:
+        """只读递归展开选中项（文件 fid 或目录 fid），返回 (文件数, 总字节数)，供整传前预览确认。
+
+        复用 save_selection 内部同一套 `_resolve_selected_files` 展开逻辑，保证预览数与实际提交数一致；
+        全程只 list_entries，不转存、不建任务、不登记临时资源。
+        """
+        selected = [str(ref) for ref in (refs or []) if str(ref).strip()]
+        if not selected:
+            return 0, 0
+        credential = await self._get_credential()
+        session = await self.quark_client.open_share(detected.share_id, detected.password, credential.cookie)
+        files = await self._resolve_selected_files(session, credential.cookie, selected)
+        total_bytes = sum(max(0, int(getattr(entry, "size", 0) or 0)) for entry in files)
+        return len(files), total_bytes
+
+    async def _register_temp_folder(
+        self,
+        detected: DetectedShare,
+        *,
+        resource_id: str,
+        folder_path: str,
+        folder_fid: str,
+        hold_lease: bool,
+    ) -> None:
+        """登记转存临时文件夹为可清理资源；hold_lease=True 时加 owner 租约覆盖传输时长（H2）。"""
+        if self.store is None:
+            return
+        lease_expires_at = datetime.now(UTC) + timedelta(seconds=self.selection_lease_seconds)
+        await self.store.upsert_temp_resource(
+            TemporaryResourceRecord(
+                resource_id=resource_id,
+                resource_type="provider_saved_share",
+                provider=self.provider_name,
+                mount_path=folder_path,
+                file_id=folder_fid,
+                source_identity=f"{self.identity_prefix}:{hashlib.sha256(detected.share_id.encode()).hexdigest()[:24]}",
+                expires_at=lease_expires_at,
+                cleanup_status="pending",
+            )
+        )
+        if hold_lease:
+            await self.store.acquire_temp_resource(resource_id, f"selection:{resource_id}", lease_expires_at)
+
+    async def _cleanup_temp_folder(self, resource_id: str, folder_fid: str, cookie: str) -> None:
+        """转存中途失败时删掉临时文件夹并回写清理状态（不吞主异常，调用方 raise）。"""
+        try:
+            await self.quark_client.delete_entry(folder_fid, cookie)
+        except BaseException as cleanup_error:
+            if self.store is not None:
+                await self.store.mark_temp_cleanup_failed(resource_id, str(cleanup_error))
+        else:
+            if self.store is not None:
+                await self.store.mark_temp_cleanup_done(resource_id)
+
+    def _make_release_callback(self, resource_id: str, folder_fid: str) -> Callable[[], Awaitable[None]]:
+        """构造幂等的 release 回调：删除转存临时文件夹并标记清理完成。"""
+        released = False
+
+        async def release() -> None:
+            nonlocal released
+            if released:
+                return
+            current = await self._get_credential()
+            try:
+                await self.quark_client.delete_entry(folder_fid, current.cookie)
+            except BaseException as exc:
+                if self.store is not None:
+                    await self.store.mark_temp_cleanup_failed(resource_id, str(exc))
+                raise
+            if self.store is not None:
+                await self.store.mark_temp_cleanup_done(resource_id)
+            released = True
+
+        return release
+
+    async def _resolve_selected_files(self, session: Any, cookie: str, refs: list[str]) -> list[QuarkShareEntry]:
+        """把选中的 ref（文件或目录 fid）解析成待转存的文件条目列表；目录递归展开。
+
+        保持 refs 的选择顺序稳定；目录内文件按名排序追加。
+        """
+        wanted = list(dict.fromkeys(refs))
+        files: list[QuarkShareEntry] = []
+        seen_fids: set[str] = set()
+        # 先按层级列举建立 fid → entry 映射（含目录），从根 BFS 覆盖到选中项所在层。
+        for ref in wanted:
+            await self._collect_ref_files(session, cookie, ref, files, seen_fids)
+        return files
+
+    async def _collect_ref_files(self, session: Any, cookie: str, ref: str, files: list[QuarkShareEntry], seen_fids: set[str]) -> None:
+        entry = await self._find_entry(session, cookie, ref)
+        if entry is None:
+            return
+        if not entry.is_dir:
+            if entry.fid not in seen_fids:
+                seen_fids.add(entry.fid)
+                files.append(entry)
+            return
+        # 目录：递归展开其下全部文件（整传语义）。
+        queue = [entry.fid]
+        while queue:
+            parent = queue.pop(0)
+            children = await self.quark_client.list_entries(session, parent, cookie)
+            for child in sorted(children, key=lambda item: (item.name.casefold(), item.fid)):
+                if child.is_dir:
+                    queue.append(child.fid)
+                elif child.fid not in seen_fids:
+                    seen_fids.add(child.fid)
+                    files.append(child)
+
+    async def _find_entry(self, session: Any, cookie: str, ref: str) -> QuarkShareEntry | None:
+        """在分享树中按 fid 找到对应条目（BFS，返回含 fid_token 的完整 entry）。"""
+        queue = ["0"]
+        while queue:
+            parent = queue.pop(0)
+            entries = await self.quark_client.list_entries(session, parent, cookie)
+            for entry in entries:
+                if entry.fid == ref:
+                    return entry
+                if entry.is_dir:
+                    queue.append(entry.fid)
+        return None
 
     async def _first_file(self, session: Any, cookie: str) -> QuarkShareEntry:
         queue = ["0"]

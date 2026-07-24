@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from typing import Literal
 
-from services.netdisk_rapid.models import RapidBatchSubmitReceipt, RapidBatchView, RapidSubmitReceipt, RapidTaskView
+from services.netdisk_rapid.errors import NetdiskRapidError
+from services.netdisk_rapid.models import RapidBatchSubmitReceipt, RapidBatchView, RapidShareListing, RapidSubmitReceipt, RapidTaskView
 from services.netdisk_rapid.openlist_capabilities import OpenListCapabilities, OpenListCapabilityGateway
 from services.netdisk_rapid.options import RapidBatchOptions, RapidOptions
 from services.netdisk_rapid.task_service import _identity
@@ -11,12 +12,89 @@ TargetType = Literal["115_normal", "115_open"]
 
 
 class NetdiskRapidFacade:
-    def __init__(self, task_service, capability_gateway: OpenListCapabilityGateway) -> None:
+    def __init__(self, task_service, capability_gateway: OpenListCapabilityGateway, *, share_lister=None) -> None:
         self.task_service = task_service
         self.capability_gateway = capability_gateway
+        self.share_lister = share_lister
 
     async def get_openlist_capabilities(self, *, refresh: bool = False) -> OpenListCapabilities:
         return await self.capability_gateway.get_capabilities(refresh=refresh)
+
+    async def probe_share(self, *, raw_url: str, password: str | None, cid: str = "0") -> RapidShareListing:
+        """只列出分享内某一层的全部内容，不建正式任务、不真传。供 TG 选择清单/钻入。"""
+        if self.share_lister is None:
+            raise NetdiskRapidError("NETDISK_RAPID_RUNTIME_UNAVAILABLE", "秒传运行时未就绪，请检查 Rapid 配置和启动状态")
+        return await self.share_lister.list_share(raw_url, password, cid=cid)
+
+    async def submit_selection(
+        self,
+        *,
+        raw_url: str,
+        password: str | None,
+        refs: list[str],
+        target_cid: str,
+        target_type: TargetType,
+        options: RapidOptions,
+    ) -> list[RapidSubmitReceipt]:
+        """提交多文件选择清单里勾选的条目，按来源机制分派，逐文件建真任务（秒传到目标 115）。
+
+        - dynamic（百度/123/天翼/迅雷/PikPak）：ref 是挂载内 OpenList 路径，先用任务级长租约
+          续住挂载（探测是短租约），再对每个路径 submit_openlist_path。
+        - bridge（夸克/UC）：ref 是分享内 fid，经 save_selection 转存到临时挂载→拿到 OpenList
+          路径→submit_openlist_path。
+        """
+        if self.share_lister is None:
+            raise NetdiskRapidError("NETDISK_RAPID_RUNTIME_UNAVAILABLE", "秒传运行时未就绪，请检查 Rapid 配置和启动状态")
+        selected = [str(ref) for ref in (refs or []) if str(ref).strip()]
+        if not selected:
+            raise NetdiskRapidError("RAPID_TARGETS_REQUIRED", "没有可提交的选中项")
+        detected = self.share_lister.detect(raw_url, password)
+
+        bridge = self.share_lister.bridge_for(detected)
+        if bridge is not None:
+            saved = await bridge.save_selection(detected, refs=selected, owner_id=f"selection:{detected.provider}:{detected.share_id}")
+            receipts: list[RapidSubmitReceipt] = []
+            for path in saved.paths:
+                receipts.append(await self.task_service.submit_openlist_path(path=path, target_cid=target_cid, target_type=target_type, options=options))
+            return receipts
+
+        # dynamic：ref 即挂载内 OpenList 路径。
+        paths = [ref for ref in selected if ref.startswith("/")]
+        if not paths:
+            raise NetdiskRapidError("SOURCE_TYPE_UNSUPPORTED", "选中项不是可提交的挂载路径")
+        await self.share_lister.hold_mount(detected)
+        receipts = []
+        for path in paths:
+            receipts.append(await self.task_service.submit_openlist_path(path=path, target_cid=target_cid, target_type=target_type, options=options))
+        return receipts
+
+    async def preview_bridge_selection(self, *, raw_url: str, password: str | None, refs: list[str]) -> tuple[int, int]:
+        """bridge（夸克/UC）整传/多选提交前只读预览：递归展开选中项，返回 (文件数, 总字节数)。
+
+        非 bridge 来源（无 share_lister 或非桥接）返回 (0, 0)，调用方按「无法预览」处理。
+        """
+        if self.share_lister is None:
+            return 0, 0
+        detected = self.share_lister.detect(raw_url, password)
+        bridge = self.share_lister.bridge_for(detected)
+        if bridge is None:
+            return 0, 0
+        selected = [str(ref) for ref in (refs or []) if str(ref).strip()]
+        if not selected:
+            return 0, 0
+        return await bridge.preview_selection(detected, refs=selected)
+
+    async def preview_dynamic_directory(self, *, raw_url: str, password: str | None, path: str) -> tuple[int, int, bool]:
+        """dynamic（百度/123/天翼/迅雷/PikPak）整传提交前只读递归预览：返回 (文件数, 总字节数, 是否截断)。
+
+        非 dynamic 来源（无 share_lister 或非动态挂载）返回 (0, 0, False)，调用方按「无法预览」处理。
+        """
+        if self.share_lister is None:
+            return 0, 0, False
+        detected = self.share_lister.detect(raw_url, password)
+        if not self.share_lister.is_dynamic(detected):
+            return 0, 0, False
+        return await self.share_lister.preview_dynamic_directory(detected, path=path)
 
     async def submit_share(self, *, raw_url: str, password: str | None, target_cid: str, target_type: TargetType, options: RapidOptions) -> RapidSubmitReceipt:
         return await self.task_service.submit_share(raw_url=raw_url, password=password, target_cid=target_cid, target_type=target_type, options=options)
@@ -92,6 +170,9 @@ class NetdiskRapidFacade:
 
     async def retry_task(self, task_id: str) -> RapidSubmitReceipt:
         return await self.task_service.retry_task(task_id)
+
+    async def confirm_task(self, task_id: str) -> RapidSubmitReceipt:
+        return await self.task_service.confirm_task(task_id)
 
     async def cancel_task(self, task_id: str) -> RapidTaskView:
         return await self.task_service.cancel_task(task_id)

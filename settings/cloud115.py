@@ -49,6 +49,10 @@ class Cloud115Settings:
     NETDISK_RAPID_TEMP_RESOURCE_TTL_SECONDS: int = Field(default=3600, ge=60)
     NETDISK_RAPID_CLEANUP_INTERVAL_SECONDS: int = Field(default=300, ge=1, le=86400)
     NETDISK_RAPID_CLEANUP_BATCH_SIZE: int = Field(default=20, ge=1, le=500)
+    # 单文件确认软阈值（确认点 A）：0 = 关闭确认（单文件直传）；>0 = 单文件超此值需 TG 确认。
+    NETDISK_RAPID_SINGLE_CONFIRM_MAX_BYTES: int = Field(default=0, ge=0)
+    # 上传兜底确认（确认点 B）：True = 需真实上传前先 TG 确认；False = 沿用现状静默放行。
+    NETDISK_RAPID_UPLOAD_FALLBACK_CONFIRM: bool = False
 
     @field_validator("CLOUD115_DIR_MODE")
     @classmethod

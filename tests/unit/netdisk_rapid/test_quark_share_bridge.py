@@ -65,6 +65,33 @@ class Adapter:
         return object()
 
 
+async def test_bridge_lists_one_level_entries_without_recursion() -> None:
+    class MultiClient(QuarkClient):
+        async def list_entries(self, session, parent_fid, cookie):
+            if parent_fid == "0":
+                return (
+                    QuarkShareEntry("f2", "0", "b.mkv", 200, False, "t2", "md5b", None),
+                    QuarkShareEntry("d1", "0", "sub", 0, True, "dt"),
+                    QuarkShareEntry("f1", "0", "a.mkv", 100, False, "t1", "md5a", None),
+                )
+            raise AssertionError("must not recurse into subdir when listing one level")
+
+    quark = MultiClient()
+    bridge = QuarkShareBridge(CredentialGateway(), quark, Adapter(), poll_attempts=1)
+    detected = DetectedShare("quark_share", "share-id", None, "https://pan.quark.cn/s/share-id", "high")
+
+    listing = await bridge.list_share_entries(detected)
+
+    assert listing.total == 3
+    names = [entry.name for entry in listing.entries]
+    assert names == ["a.mkv", "b.mkv", "sub"]
+    by_name = {entry.name: entry for entry in listing.entries}
+    assert by_name["sub"].is_dir is True
+    assert by_name["sub"].ref == "d1"
+    assert by_name["a.mkv"].ref == "f1"
+    assert by_name["a.mkv"].size == 100
+
+
 async def test_bridge_saves_share_to_isolated_folder_and_releases_it() -> None:
     quark = QuarkClient()
     adapter = Adapter()
@@ -219,3 +246,138 @@ async def test_cleanup_adapter_dispatches_uc_saved_share_to_uc_bridge() -> None:
 
     assert quark.deleted == []
     assert uc.deleted == ["uc-folder-id"]
+
+
+class SelectionClient(QuarkClient):
+    """分享树：根有 a.mkv(f1)、b.mkv(f2)、目录 sub(d1)；sub 内有 c.mkv(f3)。"""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.saved: list[tuple[str, str]] = []  # (fid, target_folder)
+
+    async def list_entries(self, session, parent_fid, cookie):
+        if parent_fid == "0":
+            return (
+                QuarkShareEntry("f1", "0", "a.mkv", 100, False, "t1", "md5a", None),
+                QuarkShareEntry("f2", "0", "b.mkv", 200, False, "t2", "md5b", None),
+                QuarkShareEntry("d1", "0", "sub", 0, True, "dt"),
+            )
+        if parent_fid == "d1":
+            return (QuarkShareEntry("f3", "d1", "c.mkv", 300, False, "t3", "md5c", None),)
+        raise AssertionError(f"unexpected parent_fid {parent_fid}")
+
+    async def save_entry(self, session, entry, target_folder_fid, cookie):
+        self.saved.append((entry.fid, target_folder_fid))
+
+
+async def test_bridge_save_selection_saves_selected_files_and_returns_openlist_paths() -> None:
+    quark = SelectionClient()
+    adapter = Adapter()
+    bridge = QuarkShareBridge(CredentialGateway(), quark, adapter, poll_attempts=1)
+    detected = DetectedShare("quark_share", "share-id", None, "https://pan.quark.cn/s/share-id", "high")
+
+    result = await bridge.save_selection(detected, refs=["f1", "f2"], owner_id="task-sel")
+
+    # 选中的两个文件都被转存到同一临时文件夹
+    assert sorted(fid for fid, _ in quark.saved) == ["f1", "f2"]
+    assert {folder for _, folder in quark.saved} == {"temp-folder"}
+    # 返回可直接 submit_openlist_path 的挂载路径
+    assert result.paths == [
+        "/夸克网盘/SubNotifyHub-Rapid-task-sel/a.mkv",
+        "/夸克网盘/SubNotifyHub-Rapid-task-sel/b.mkv",
+    ]
+    assert result.release is not None
+    await result.release()
+    assert quark.deleted == ["temp-folder"]
+
+
+async def test_bridge_save_selection_expands_selected_directory_recursively() -> None:
+    quark = SelectionClient()
+    bridge = QuarkShareBridge(CredentialGateway(), quark, Adapter(), poll_attempts=1)
+    detected = DetectedShare("quark_share", "share-id", None, "https://pan.quark.cn/s/share-id", "high")
+
+    # 选中目录 d1（整传）：递归展开出目录内文件 f3
+    result = await bridge.save_selection(detected, refs=["d1"], owner_id="task-dir")
+
+    assert [fid for fid, _ in quark.saved] == ["f3"]
+    assert result.paths == ["/夸克网盘/SubNotifyHub-Rapid-task-dir/c.mkv"]
+
+
+async def test_bridge_preview_selection_counts_files_recursively_without_saving() -> None:
+    quark = SelectionClient()
+    bridge = QuarkShareBridge(CredentialGateway(), quark, Adapter(), poll_attempts=1)
+    detected = DetectedShare("quark_share", "share-id", None, "https://pan.quark.cn/s/share-id", "high")
+
+    # 选中目录 d1（整传预览）：递归展开出目录内文件 f3（300B），只数不转存。
+    file_count, total_bytes = await bridge.preview_selection(detected, refs=["d1"])
+
+    assert file_count == 1
+    assert total_bytes == 300
+    assert quark.saved == []  # 预览不转存
+
+
+async def test_bridge_preview_selection_empty_returns_zero() -> None:
+    quark = SelectionClient()
+    bridge = QuarkShareBridge(CredentialGateway(), quark, Adapter(), poll_attempts=1)
+    detected = DetectedShare("quark_share", "share-id", None, "https://pan.quark.cn/s/share-id", "high")
+
+    assert await bridge.preview_selection(detected, refs=[]) == (0, 0)
+
+
+async def test_bridge_save_selection_rejects_empty_selection() -> None:
+    from services.netdisk_rapid.errors import NetdiskRapidError
+
+    quark = SelectionClient()
+    bridge = QuarkShareBridge(CredentialGateway(), quark, Adapter(), poll_attempts=1)
+    detected = DetectedShare("quark_share", "share-id", None, "https://pan.quark.cn/s/share-id", "high")
+
+    with pytest.raises(NetdiskRapidError) as exc:
+        await bridge.save_selection(detected, refs=[], owner_id="task-empty")
+
+    assert exc.value.code == "RAPID_TARGETS_REQUIRED"
+
+
+class RecordingStore:
+    """记录 save_selection 对临时资源做的登记与 owner 租约 acquire（H2 验证用）。"""
+
+    def __init__(self) -> None:
+        self.resources: dict[str, object] = {}
+        self.acquired: list[tuple[str, str]] = []
+
+    async def upsert_temp_resource(self, record):
+        self.resources[record.resource_id] = record
+        return record
+
+    async def acquire_temp_resource(self, resource_id, owner_id, lease_expires_at):
+        self.acquired.append((resource_id, owner_id))
+        return None
+
+    async def mark_temp_cleanup_done(self, resource_id):
+        return None
+
+    async def mark_temp_cleanup_failed(self, resource_id, error_message):
+        return None
+
+
+async def test_bridge_save_selection_acquires_owner_lease_covering_transfer() -> None:
+    # H2：转存文件夹必须登记 owner 租约，否则清理服务可能在后台 fire-and-forget 传输中途
+    # （按 1h TTL）回收源目录。dynamic 来源靠 hold_mount 做同样保护，bridge 之前缺失。
+    from datetime import UTC, datetime, timedelta
+
+    quark = SelectionClient()
+    store = RecordingStore()
+    bridge = QuarkShareBridge(CredentialGateway(), quark, Adapter(), store=store, poll_attempts=1, selection_lease_seconds=1800)
+    detected = DetectedShare("quark_share", "share-id", None, "https://pan.quark.cn/s/share-id", "high")
+
+    before = datetime.now(UTC)
+    result = await bridge.save_selection(detected, refs=["f1"], owner_id="task-sel")
+
+    # 登记了临时资源并对同一 resource_id 加了 owner 租约
+    assert len(store.resources) == 1
+    resource_id = next(iter(store.resources))
+    assert [rid for rid, _owner in store.acquired] == [resource_id]
+    # 资源 expires_at 与租约对齐、覆盖传输窗口（≥ selection_lease_seconds），
+    # 保证 list_due_temp_resources 在租约有效期内跳过它。
+    record = store.resources[resource_id]
+    assert record.expires_at >= before + timedelta(seconds=1800)
+    assert result.paths == ["/夸克网盘/SubNotifyHub-Rapid-task-sel/a.mkv"]

@@ -15,7 +15,7 @@ from services.netdisk_rapid.dynamic_storage import DynamicOpenListStorageManager
 from services.netdisk_rapid.facade import NetdiskRapidFacade
 from services.netdisk_rapid.factory import build_runtime_config
 from services.netdisk_rapid.material_resolver import RapidMaterialResolver
-from services.netdisk_rapid.models import RangeReader, RapidUploadRequest, RapidUploadResult
+from services.netdisk_rapid.models import RangeReader, RapidShareEntry, RapidShareListing, RapidUploadRequest, RapidUploadResult
 from services.netdisk_rapid.native_probe import NativeProbeRegistry
 from services.netdisk_rapid.native_probes.pan115_share import Pan115ShareNativeProbe
 from services.netdisk_rapid.openlist_adapter import OpenListAdapter
@@ -32,6 +32,7 @@ from services.netdisk_rapid.quark_share_bridge import QuarkSavedShareCleanupAdap
 from services.netdisk_rapid.quark_share_client import QuarkShareClient
 from services.netdisk_rapid.range_reader import HttpRangeReader
 from services.netdisk_rapid.same_provider import Pan115ShareReceiveStrategy
+from services.netdisk_rapid.share_lister import RapidShareLister
 from services.netdisk_rapid.targets.pan115 import Pan115NormalRapidStrategy, Pan115NormalUploadStrategy
 from services.netdisk_rapid.targets.pan115_open import Pan115OpenRapidStrategy, Pan115OpenUploadStrategy
 from services.netdisk_rapid.task_runner import NetdiskRapidTaskRunner
@@ -70,6 +71,7 @@ class _RuntimeComponents:
     openlist_adapter: OpenListAdapter
     capability_gateway: OpenListCapabilityGateway
     cleanup_service: TempResourceCleanupService
+    share_lister: Any
 
 
 class _SharedHttpClientProxy:
@@ -112,6 +114,8 @@ class NetdiskRapidRuntimeFactory:
                 upload_fallback_enabled=config.upload_fallback_enabled,
                 upload_fallback_max_bytes=config.upload_fallback_max_bytes,
                 batch_max_concurrency=_safe_int(getattr(self.settings, "NETDISK_RAPID_BATCH_MAX_CONCURRENCY", 2), default=2),
+                single_confirm_max_bytes=_safe_int(getattr(self.settings, "NETDISK_RAPID_SINGLE_CONFIRM_MAX_BYTES", 0), default=0),
+                upload_fallback_confirm=parse_bool_flag(getattr(self.settings, "NETDISK_RAPID_UPLOAD_FALLBACK_CONFIRM", False), default=False),
             ),
         )
         batch_worker = BatchExpansionWorker(
@@ -133,7 +137,7 @@ class NetdiskRapidRuntimeFactory:
             store=store,
             worker=worker,
             task_service=service,
-            facade=NetdiskRapidFacade(service, capability_gateway=components.capability_gateway),
+            facade=NetdiskRapidFacade(service, capability_gateway=components.capability_gateway, share_lister=components.share_lister),
             batch_worker=batch_worker,
             cleanup_task=cleanup_task,
         )
@@ -164,7 +168,10 @@ class NetdiskRapidRuntimeFactory:
             capability_gateway=capability_gateway,
             ttl_seconds=_safe_int(getattr(self.settings, "NETDISK_RAPID_TEMP_RESOURCE_TTL_SECONDS", 3600), default=3600),
         )
-        quark_bridge = QuarkShareBridge(credential_gateway, QuarkShareClient(http_client), openlist_adapter, store=store)
+        temp_ttl_seconds = _safe_int(getattr(self.settings, "NETDISK_RAPID_TEMP_RESOURCE_TTL_SECONDS", 3600), default=3600)
+        quark_bridge = QuarkShareBridge(
+            credential_gateway, QuarkShareClient(http_client), openlist_adapter, store=store, selection_lease_seconds=temp_ttl_seconds
+        )
         uc_bridge = QuarkShareBridge(
             credential_gateway,
             QuarkShareClient(http_client, provider="uc"),
@@ -174,6 +181,7 @@ class NetdiskRapidRuntimeFactory:
             credential_method="get_uc",
             identity_prefix="uc-share",
             display_name="UC",
+            selection_lease_seconds=temp_ttl_seconds,
         )
         provider_bridges = {"quark_share": quark_bridge, "uc_share": uc_bridge}
         fallback = OpenListFallbackResolver(
@@ -210,12 +218,19 @@ class NetdiskRapidRuntimeFactory:
         if open_configured:
             upload_targets["115_open"] = Pan115OpenUploadStrategy(token_provider=open_token_provider, http_client=http_client)
         uploader = _RuntimeUploadFallback(upload_targets) if config.upload_fallback_enabled else DisabledUploadFallback()
+        pan115_inspect_client = _RuntimePan115ShareInspectClient(cookie=normal_cookie)
         native_probes = {
             "115_share": Pan115ShareNativeProbe(
-                client=_RuntimePan115ShareInspectClient(cookie=normal_cookie),
+                client=pan115_inspect_client,
                 reader_factory=lambda url, headers: HttpRangeReader(url, headers, client=http_client),
             )
         }
+        share_lister = RapidShareLister(
+            detector=ShareProviderDetector(),
+            native_listers={"115_share": pan115_inspect_client},
+            provider_bridges=provider_bridges,
+            dynamic_manager=dynamic_manager,
+        )
         # The legacy usecase owns a synchronous internal audit store. Runtime
         # task persistence remains on the async store used by the runner.
         usecase = NetdiskRapidUsecase(
@@ -237,6 +252,7 @@ class NetdiskRapidRuntimeFactory:
             openlist_adapter=openlist_adapter,
             capability_gateway=capability_gateway,
             cleanup_service=cleanup_service,
+            share_lister=share_lister,
         )
 
     async def shutdown(self, app: FastAPI) -> None:
@@ -361,6 +377,26 @@ class _RuntimeUploadFallback:
 class _RuntimePan115ShareInspectClient:
     def __init__(self, *, cookie: str) -> None:
         self.cookie = cookie
+
+    async def list_share_entries(self, share_id: str, receive_code: str | None, *, cid: str = "0") -> RapidShareListing:
+        """列出 115 分享内某一层（cid）的全部目录项（不递归），供 TG 选择清单/钻入。"""
+        from integrations.share115 import Share115Client
+        from integrations.share115.share115_resolve_helpers import snap_paged_files
+
+        try:
+            level_cid = int(str(cid or "0").strip() or "0")
+        except (TypeError, ValueError):
+            level_cid = 0
+        async with Share115Client(cookie=self.cookie) as client:
+            _payload0, files_all, _paging = await snap_paged_files(
+                client,
+                share_code=share_id,
+                receive_code=receive_code,
+                cid=level_cid,
+            )
+        ordered = sorted(files_all, key=lambda item: (item.name.casefold(), str(item.file_id)))
+        entries = tuple(RapidShareEntry(name=item.name, size=int(item.size), is_dir=bool(item.is_dir), ref=str(item.file_id)) for item in ordered)
+        return RapidShareListing(entries=entries, total=len(entries))
 
     async def inspect_first_file(self, share_id: str, receive_code: str | None) -> dict[str, object]:
         from integrations.share115 import Share115Client
