@@ -125,4 +125,23 @@ describe('rapid user-facing labels', () => {
       ).result,
     ).toBe('任务处理失败，请查看技术详情')
   })
+
+  it('源文件已被清理时明确提示重新提交而不是继续重试', () => {
+    expect(userFacingError('OPENLIST_API_FAILED', 'object not found')).toBe(
+      'OpenList 中已找不到源文件',
+    )
+    expect(
+      taskSummary(
+        makeTask({
+          status: 'failed',
+          error_code: 'OPENLIST_API_FAILED',
+          error_message: 'object not found',
+        }),
+      ),
+    ).toMatchObject({
+      result: 'OpenList 中已找不到源文件',
+      next: '请从原分享重新选择文件并提交',
+      tone: 'failed',
+    })
+  })
 })

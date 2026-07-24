@@ -196,7 +196,15 @@ export function attemptPhaseLabel(value: string | null | undefined): string {
   return ATTEMPT_PHASE_LABELS[value] || '其他处理步骤'
 }
 
+function isOpenListSourceMissing(
+  code: string | null | undefined,
+  message?: string | null,
+): boolean {
+  return code === 'OPENLIST_API_FAILED' && /\bobject not found\b/i.test(String(message || ''))
+}
+
 export function userFacingError(code: string | null | undefined, message?: string | null): string {
+  if (isOpenListSourceMissing(code, message)) return 'OpenList 中已找不到源文件'
   if (code && ERROR_MESSAGES[code]) return ERROR_MESSAGES[code]
   const fallback = String(message || '').trim()
   if (fallback && /[\u3400-\u9fff]/.test(fallback)) return fallback
@@ -253,6 +261,14 @@ export function taskSummary(task: RapidTaskView): TaskSummary {
     }
   }
   if (status === 'failed') {
+    if (isOpenListSourceMissing(task.error_code, task.error_message)) {
+      return {
+        result: 'OpenList 中已找不到源文件',
+        detail: '该任务引用的源路径已经失效，原任务无法继续上传。',
+        next: '请从原分享重新选择文件并提交',
+        tone: 'failed',
+      }
+    }
     return {
       result: userFacingError(task.error_code, task.error_message),
       detail: '任务未完成，目标网盘中没有创建可用文件。',

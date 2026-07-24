@@ -99,6 +99,10 @@ class PersistentNetdiskRapidStore(AsyncInMemoryNetdiskRapidStore):
             return updated
 
     async def list_tasks(self, *, limit: int, cursor: str | None, status: str | None) -> tuple[tuple[TransferTaskRecord, ...], str | None]:
+        await self._load_all_tasks()
+        return await super().list_tasks(limit=limit, cursor=cursor, status=status)
+
+    async def _load_all_tasks(self) -> None:
         in_memory = dict(self._tasks)
         tasks: list[TransferTaskRecord] = []
         for _key, payload in await self._list_kind("task"):
@@ -112,7 +116,6 @@ class PersistentNetdiskRapidStore(AsyncInMemoryNetdiskRapidStore):
                 )
             tasks.append(task)
         self._tasks = {task.task_id: task for task in tasks}
-        return await super().list_tasks(limit=limit, cursor=cursor, status=status)
 
     async def append_attempt(self, task_id: str, attempt: TransferAttemptRecord) -> TransferAttemptRecord:
         async with self._lock_for(f"task:{task_id}"):
@@ -275,6 +278,7 @@ class PersistentNetdiskRapidStore(AsyncInMemoryNetdiskRapidStore):
         return owner
 
     async def list_due_temp_resources(self, now: datetime, *, limit: int) -> tuple[TemporaryResourceRecord, ...]:
+        await self._load_all_tasks()
         resources = [_decode_temp(payload) for _key, payload in await self._list_kind("temp_resource")]
         self._temp_resources = {item.resource_id: item for item in resources}
         await self._load_temp_owners()

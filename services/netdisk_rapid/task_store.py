@@ -283,7 +283,7 @@ class AsyncInMemoryNetdiskRapidStore:
         for record in self._temp_resources.values():
             if record.cleanup_status != "pending" or record.expires_at > now:
                 continue
-            if self._has_active_owner(record.resource_id, now):
+            if self._has_active_owner(record.resource_id, now) or self._has_active_task_for_resource(record):
                 continue
             due.append(record)
         due.sort(key=lambda item: (item.expires_at, item.resource_id))
@@ -330,6 +330,12 @@ class AsyncInMemoryNetdiskRapidStore:
             owner.active and owner.lease_expires_at > now for (owner_resource_id, _), owner in self._temp_owners.items() if owner_resource_id == resource_id
         )
 
+    def _has_active_task_for_resource(self, resource: TemporaryResourceRecord) -> bool:
+        mount_path = _normalized_path(resource.mount_path)
+        if not mount_path:
+            return False
+        return any(task.status in _TEMP_RESOURCE_HOLDING_TASK_STATUSES and _path_is_within(task.source_path, mount_path) for task in self._tasks.values())
+
 
 _RUNNING_TASK_STATUSES = {
     TaskStatus.DETECTING,
@@ -344,6 +350,19 @@ _RUNNING_TASK_STATUSES = {
     TaskStatus.CANCEL_REQUESTED,
 }
 _TERMINAL_TASK_STATUSES = {TaskStatus.SUCCESS, TaskStatus.FAILED, TaskStatus.SKIPPED, TaskStatus.CANCELLED, TaskStatus.CLEANED}
+_TEMP_RESOURCE_HOLDING_TASK_STATUSES = {TaskStatus.PENDING, TaskStatus.AWAITING_CONFIRMATION, *_RUNNING_TASK_STATUSES}
+
+
+def _normalized_path(value: object) -> str:
+    text = str(value or "").strip().replace("\\", "/")
+    if text != "/":
+        text = text.rstrip("/")
+    return text
+
+
+def _path_is_within(path: object, parent: str) -> bool:
+    normalized = _normalized_path(path)
+    return bool(normalized and parent) and (normalized == parent or normalized.startswith(f"{parent}/"))
 
 
 def _now() -> datetime:

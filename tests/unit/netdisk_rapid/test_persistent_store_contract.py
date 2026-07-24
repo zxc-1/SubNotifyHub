@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sqlite3
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -703,6 +704,65 @@ async def test_list_due_temp_resources_treats_nonnumeric_limit_as_minimum(store)
     due = await store.list_due_temp_resources(now(), limit="abc")
 
     assert [item.resource_id for item in due] == ["tmp-a"]
+
+
+async def test_expired_temp_resource_is_held_while_matching_task_awaits_confirmation(store):
+    mount_path = "/夸克网盘/SubNotifyHub-Rapid-selection-task"
+    await store.upsert_temp_resource(
+        TemporaryResourceRecord(
+            "tmp-awaiting",
+            "provider_saved_share",
+            "quark_share",
+            mount_path,
+            "folder-fid",
+            "quark-share:source",
+            now() - timedelta(minutes=1),
+            "pending",
+        )
+    )
+    await store.create_task(
+        replace(
+            make_task("task-awaiting", status=TaskStatus.AWAITING_CONFIRMATION),
+            source_type="openlist_path",
+            provider="openlist",
+            source_path=f"{mount_path}/movie.mkv",
+        )
+    )
+
+    assert await store.list_due_temp_resources(now(), limit=10) == ()
+
+    await store.update_task("task-awaiting", TransferTaskPatch(status=TaskStatus.FAILED))
+    assert [item.resource_id for item in await store.list_due_temp_resources(now(), limit=10)] == ["tmp-awaiting"]
+
+
+async def test_reopened_persistent_store_loads_tasks_before_temp_cleanup(tmp_path):
+    db_path = tmp_path / "runtime.db"
+    mount_path = "/夸克网盘/SubNotifyHub-Rapid-selection-task"
+    store = PersistentNetdiskRapidStore(db_path)
+    await store.upsert_temp_resource(
+        TemporaryResourceRecord(
+            "tmp-awaiting",
+            "provider_saved_share",
+            "quark_share",
+            mount_path,
+            "folder-fid",
+            "quark-share:source",
+            now() - timedelta(minutes=1),
+            "pending",
+        )
+    )
+    await store.create_task(
+        replace(
+            make_task("task-awaiting", status=TaskStatus.AWAITING_CONFIRMATION),
+            source_type="openlist_path",
+            provider="openlist",
+            source_path=f"{mount_path}/movie.mkv",
+        )
+    )
+
+    reopened = PersistentNetdiskRapidStore(db_path)
+
+    assert await reopened.list_due_temp_resources(now(), limit=10) == ()
 
 
 async def test_persistent_store_reopens_existing_records(tmp_path):
