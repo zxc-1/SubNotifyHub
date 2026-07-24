@@ -16,7 +16,7 @@ overrides:
   'brace-expansion@>=3.0.0 <5.0.7': '~5.0.7'
   # 修复 GHSA-52cp-r559-cp3m：eslint(@eslint/eslintrc) 传递依赖的 js-yaml 4.1.1
   # （merge-key 链导致二次型 CPU 消耗，漏洞范围 >=4.0.0 <4.3.0），提升到 >=4.3.0。
-  'js-yaml@4': '>=4.3.0'
+  'js-yaml@4': '~4.3.0'
 minimumReleaseAgeExclude:
   - '@vitest/coverage-v8@4.1.8'
   - '@vitest/expect@4.1.8'
