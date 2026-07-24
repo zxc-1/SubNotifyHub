@@ -19,8 +19,16 @@ const TASK = {
   total_bytes: 0,
   error_code: 'TARGET_RAPID_MISS',
   error_message: 'mock failed',
+  pending_reason: null,
+  pending_name: null,
   created_at: '2026-01-01T00:00:00Z',
   updated_at: '2026-01-01T00:02:00Z',
+}
+
+const CLUTTERED_TASK = {
+  ...TASK,
+  error_code: 'OPENLIST_API_FAILED',
+  error_message: 'object not found',
 }
 
 const RUNNING_TASK = {
@@ -47,6 +55,119 @@ const ATTEMPTS = [
   },
 ]
 
+const CLUTTERED_ATTEMPTS = [
+  {
+    transfer_mode: 'reject',
+    phase: 'submit',
+    material_mode: 'reject',
+    source_stage: 'none',
+    reason: null,
+    error_code: null,
+    error_message: null,
+    run_no: 1,
+    created_at: '2026-01-01T00:00:00Z',
+  },
+  {
+    transfer_mode: 'reject',
+    phase: 'resume',
+    material_mode: 'reject',
+    source_stage: 'none',
+    reason: null,
+    error_code: null,
+    error_message: null,
+    run_no: 2,
+    created_at: '2026-01-01T00:00:10Z',
+  },
+  {
+    transfer_mode: 'reject',
+    phase: 'resume',
+    material_mode: 'reject',
+    source_stage: 'none',
+    reason: null,
+    error_code: null,
+    error_message: null,
+    run_no: 3,
+    created_at: '2026-01-01T00:00:20Z',
+  },
+  {
+    transfer_mode: 'metadata_bridge',
+    phase: 'source_metadata_bridge',
+    material_mode: 'reject',
+    source_stage: 'openlist',
+    reason: 'source_metadata_bridge',
+    error_code: null,
+    error_message: null,
+    run_no: 2,
+    created_at: '2026-01-01T00:00:30Z',
+  },
+  {
+    transfer_mode: 'metadata_bridge',
+    phase: 'preflight_range',
+    material_mode: 'reject',
+    source_stage: 'openlist',
+    reason: 'preflight_range',
+    error_code: null,
+    error_message: null,
+    run_no: 2,
+    created_at: '2026-01-01T00:00:40Z',
+  },
+  {
+    transfer_mode: 'target_hash_rapid',
+    phase: 'target_rapid_init',
+    material_mode: 'hybrid_hash_then_rapid',
+    source_stage: 'hybrid',
+    reason: 'streamed_hash',
+    error_code: 'TARGET_RAPID_MISS',
+    error_message: 'target rapid miss',
+    run_no: 2,
+    created_at: '2026-01-01T00:01:00Z',
+  },
+  {
+    transfer_mode: 'direct_link_only',
+    phase: 'direct_link_only',
+    material_mode: 'hybrid_hash_then_rapid',
+    source_stage: 'hybrid',
+    reason: 'direct_link_only',
+    error_code: 'DIRECT_LINK_AVAILABLE_NOT_TRANSFERRED',
+    error_message: 'direct link is available but no target file was created',
+    run_no: 2,
+    created_at: '2026-01-01T00:01:10Z',
+  },
+  {
+    transfer_mode: 'reject',
+    phase: 'await_confirmation',
+    material_mode: 'hybrid_hash_then_rapid',
+    source_stage: 'hybrid',
+    reason: 'await_confirmation.upload_fallback',
+    error_code: null,
+    error_message: null,
+    run_no: 2,
+    created_at: '2026-01-01T00:01:20Z',
+  },
+  {
+    transfer_mode: 'reject',
+    phase: 'confirm',
+    material_mode: 'reject',
+    source_stage: 'none',
+    reason: null,
+    error_code: null,
+    error_message: null,
+    run_no: 4,
+    created_at: '2026-01-01T00:01:30Z',
+  },
+  {
+    transfer_mode: 'reject',
+    phase: 'target_rapid_init',
+    material_mode: 'reject',
+    source_stage: 'none',
+    reason: null,
+    error_code: 'OPENLIST_API_FAILED',
+    error_message: 'object not found',
+    run_no: 4,
+    created_at: '2026-01-01T00:02:00Z',
+  },
+]
+
 const RETRY_ATTEMPTS = [
   ...ATTEMPTS,
   {
@@ -63,6 +184,17 @@ const RETRY_ATTEMPTS = [
 ]
 
 const CANCEL_ATTEMPTS = [
+  {
+    transfer_mode: 'reject',
+    phase: 'cancel',
+    material_mode: 'reject',
+    source_stage: 'none',
+    reason: null,
+    error_code: null,
+    error_message: null,
+    run_no: 1,
+    created_at: '2026-01-01T00:02:20Z',
+  },
   {
     transfer_mode: 'reject',
     phase: 'cleanup',
@@ -130,14 +262,14 @@ const AWAITING_ATTEMPTS = [
 ]
 
 test.describe('admin_rapid 任务尝试轨迹', () => {
-  test('详情抽屉展示中文处理记录并折叠技术字段', async ({ page }) => {
+  test('详情只展示最多四条关键进展且不存在技术详情', async ({ page }) => {
     await authAndMock(page)
 
     await page.route('**/api/netdisk-rapid/tasks/task-failed/attempts', async (route) => {
       return route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify({ success: true, data: { items: ATTEMPTS } }),
+        body: JSON.stringify({ success: true, data: { items: CLUTTERED_ATTEMPTS } }),
       })
     })
 
@@ -149,14 +281,17 @@ test.describe('admin_rapid 任务尝试轨迹', () => {
         return route.fulfill({
           status: 200,
           contentType: 'application/json',
-          body: JSON.stringify({ success: true, data: TASK }),
+          body: JSON.stringify({ success: true, data: CLUTTERED_TASK }),
         })
       }
       if (req.method() === 'GET') {
         return route.fulfill({
           status: 200,
           contentType: 'application/json',
-          body: JSON.stringify({ success: true, data: { items: [TASK], next_cursor: null } }),
+          body: JSON.stringify({
+            success: true,
+            data: { items: [CLUTTERED_TASK], next_cursor: null },
+          }),
         })
       }
       return route.fallback()
@@ -172,15 +307,16 @@ test.describe('admin_rapid 任务尝试轨迹', () => {
     const drawer = page.locator('.drawer')
     await expect(drawer).toBeVisible()
 
-    await expect(drawer.getByText('处理记录')).toBeVisible({ timeout: 5_000 })
-    await expect(drawer.getByText('尝试 115 秒传')).toBeVisible()
-    const rawPhase = drawer.getByText('target_rapid_init', { exact: true })
-    const rawCode = drawer.getByText('TARGET_RAPID_MISS', { exact: true }).first()
-    await expect(rawPhase).toBeHidden()
-    await expect(rawCode).toBeHidden()
-    await drawer.getByText('技术详情', { exact: true }).click()
-    await expect(rawPhase).toBeVisible()
-    await expect(rawCode).toBeVisible()
+    await expect(drawer.getByText('关键进展')).toBeVisible({ timeout: 5_000 })
+    await expect(drawer.locator('.rapid-key-progress-item')).toHaveCount(4)
+    await expect(drawer).toContainText('源文件已就绪')
+    await expect(drawer).toContainText('115 秒传未命中')
+    await expect(drawer).toContainText('已确认真实上传')
+    await expect(drawer).toContainText('OpenList 中已找不到源文件')
+    await expect(drawer.getByText('技术详情', { exact: true })).toHaveCount(0)
+    await expect(drawer.getByText('target_rapid_init', { exact: true })).toHaveCount(0)
+    await expect(drawer.getByText('hybrid_hash_then_rapid', { exact: true })).toHaveCount(0)
+    await expect(drawer.getByText('第 2 次', { exact: true })).toHaveCount(0)
   })
 
   test('重试当前抽屉任务后刷新尝试轨迹', async ({ page }) => {
@@ -244,12 +380,12 @@ test.describe('admin_rapid 任务尝试轨迹', () => {
       .getByRole('button', { name: '详情', exact: true })
       .click()
     const drawer = page.locator('.drawer')
-    await expect(drawer).toContainText('target_rapid_init')
+    await expect(drawer).toContainText('115 秒传未命中')
 
     await drawer.getByRole('button', { name: '重试任务', exact: true }).click()
 
     await expect.poll(() => attemptsCalls, { timeout: 5_000 }).toBeGreaterThanOrEqual(2)
-    await expect(drawer).toContainText('target_sign_check')
+    await expect(drawer).toContainText('已尝试 115 秒传')
   })
 
   test('取消当前抽屉任务后刷新尝试轨迹', async ({ page }) => {
@@ -308,7 +444,7 @@ test.describe('admin_rapid 任务尝试轨迹', () => {
       .getByRole('button', { name: '详情', exact: true })
       .click()
     const drawer = page.locator('.drawer')
-    await expect(drawer).toContainText('target_rapid_init')
+    await expect(drawer).toContainText('115 秒传未命中')
 
     await drawer.getByRole('button', { name: '取消任务', exact: true }).click()
     await page
@@ -317,7 +453,8 @@ test.describe('admin_rapid 任务尝试轨迹', () => {
       .click()
 
     await expect.poll(() => attemptsCalls, { timeout: 5_000 }).toBeGreaterThanOrEqual(2)
-    await expect(drawer).toContainText('cleanup')
+    await expect(drawer).toContainText('任务已取消')
+    await expect(drawer.getByText('cleanup', { exact: true })).toHaveCount(0)
   })
 
   test('等待确认任务显示中文结果并可确认真实上传', async ({ page }) => {
@@ -392,12 +529,10 @@ test.describe('admin_rapid 任务尝试轨迹', () => {
     const drawer = page.locator('.drawer')
     await expect(drawer).toContainText('115 秒传未命中')
     await expect(drawer).toContainText('确认真实上传，或取消任务')
-    await expect(drawer).toContainText('已取得源文件直链，但未创建目标文件')
-
-    const rawMaterial = drawer.getByText('hybrid_hash_then_rapid', { exact: true }).first()
-    await expect(rawMaterial).toBeHidden()
-    await drawer.getByText('技术详情', { exact: true }).click()
-    await expect(rawMaterial).toBeVisible()
+    await expect(drawer).toContainText('源文件已就绪')
+    await expect(drawer).toContainText('等待确认真实上传')
+    await expect(drawer.getByText('hybrid_hash_then_rapid', { exact: true })).toHaveCount(0)
+    await expect(drawer.getByText('技术详情', { exact: true })).toHaveCount(0)
 
     await drawer.getByRole('button', { name: '确认真实上传', exact: true }).click()
     const dialog = page.getByRole('dialog', { name: '确认真实上传？' })

@@ -70,7 +70,7 @@ const showCancel = computed(() => canCancel(String(props.task.status)))
       <span>{{ task.provider || '—' }}</span>
       <span class="pip">→</span>
       <span>{{ targetLabel(task.target_type) }}</span>
-      <template v-if="task.transfer_mode">
+      <template v-if="task.transfer_mode && task.transfer_mode !== 'reject'">
         <span class="pip">·</span>
         <span>{{ transferModeLabel(task.transfer_mode) }}</span>
       </template>

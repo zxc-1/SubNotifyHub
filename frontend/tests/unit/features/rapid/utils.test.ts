@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import type { RapidTaskView } from '@/features/rapid/types'
+import type { RapidAttemptView, RapidTaskView } from '@/features/rapid/types'
 import {
   attemptPhaseLabel,
   canConfirm,
   isByteProgressTask,
   isRunningTask,
+  keyProgressItems,
   materialModeLabel,
   sourceStageLabel,
   statusMeta,
@@ -36,6 +37,21 @@ function makeTask(overrides: Partial<RapidTaskView> = {}): RapidTaskView {
     pending_name: null,
     created_at: '2026-07-25T00:00:00Z',
     updated_at: '2026-07-25T00:00:00Z',
+    ...overrides,
+  }
+}
+
+function makeAttempt(overrides: Partial<RapidAttemptView> = {}): RapidAttemptView {
+  return {
+    transfer_mode: 'reject',
+    phase: 'submit',
+    material_mode: 'reject',
+    source_stage: 'none',
+    reason: null,
+    error_code: null,
+    error_message: null,
+    run_no: 1,
+    created_at: '2026-07-25T00:00:00Z',
     ...overrides,
   }
 }
@@ -110,9 +126,9 @@ describe('rapid user-facing labels', () => {
     })
   })
 
-  it('未知英文错误只在技术详情保留原文', () => {
+  it('未知英文错误不再引用已删除的技术详情', () => {
     expect(userFacingError('E_INTERNAL', 'internal upload failed')).toBe(
-      '任务处理失败，请查看技术详情',
+      '任务处理失败，请重试或检查相关配置',
     )
     expect(userFacingError('E_INTERNAL', '上游服务暂时不可用')).toBe('上游服务暂时不可用')
     expect(
@@ -123,7 +139,72 @@ describe('rapid user-facing labels', () => {
           error_message: 'internal upload failed',
         }),
       ).result,
-    ).toBe('任务处理失败，请查看技术详情')
+    ).toBe('任务处理失败，请重试或检查相关配置')
+  })
+
+  it('把重启和内部阶段压缩成最多四条关键进展', () => {
+    const attempts = [
+      makeAttempt({ phase: 'submit', run_no: 1 }),
+      makeAttempt({ phase: 'resume', run_no: 2 }),
+      makeAttempt({ phase: 'resume', run_no: 3 }),
+      makeAttempt({
+        phase: 'source_metadata_bridge',
+        transfer_mode: 'metadata_bridge',
+        run_no: 2,
+      }),
+      makeAttempt({ phase: 'preflight_range', transfer_mode: 'metadata_bridge', run_no: 2 }),
+      makeAttempt({
+        phase: 'target_rapid_init',
+        transfer_mode: 'target_hash_rapid',
+        error_code: 'TARGET_RAPID_MISS',
+        error_message: 'target rapid miss',
+        run_no: 2,
+      }),
+      makeAttempt({ phase: 'direct_link_only', transfer_mode: 'direct_link_only', run_no: 2 }),
+      makeAttempt({
+        phase: 'await_confirmation',
+        reason: 'await_confirmation.upload_fallback',
+        run_no: 2,
+      }),
+      makeAttempt({ phase: 'confirm', run_no: 4 }),
+      makeAttempt({
+        phase: 'target_rapid_init',
+        error_code: 'OPENLIST_API_FAILED',
+        error_message: 'object not found',
+        run_no: 4,
+      }),
+    ]
+
+    const items = keyProgressItems(
+      attempts,
+      makeTask({
+        status: 'failed',
+        error_code: 'OPENLIST_API_FAILED',
+        error_message: 'object not found',
+      }),
+    )
+
+    expect(items.map((item) => item.label)).toEqual([
+      '源文件已就绪',
+      '115 秒传未命中',
+      '已确认真实上传',
+      'OpenList 中已找不到源文件',
+    ])
+    expect(items).toHaveLength(4)
+  })
+
+  it('不把提交、重启、直链中间态和正常清理暴露给用户', () => {
+    const items = keyProgressItems(
+      [
+        makeAttempt({ phase: 'submit' }),
+        makeAttempt({ phase: 'resume', run_no: 2 }),
+        makeAttempt({ phase: 'direct_link_only' }),
+        makeAttempt({ phase: 'cleanup' }),
+      ],
+      makeTask(),
+    )
+
+    expect(items).toEqual([])
   })
 
   it('源文件已被清理时明确提示重新提交而不是继续重试', () => {

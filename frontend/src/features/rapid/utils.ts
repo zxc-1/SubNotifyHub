@@ -1,7 +1,13 @@
 // features/rapid/utils.ts —— 秒传状态展示配置 + 进度/筛选辅助
 // 格式化函数（formatBytes/relativeTime/formatDateTime）直接复用 dedup/utils。
 
-import { ERROR_MESSAGES, type RapidTaskView, type StatusFilter, type TaskStatus } from './types'
+import {
+  ERROR_MESSAGES,
+  type RapidAttemptView,
+  type RapidTaskView,
+  type StatusFilter,
+  type TaskStatus,
+} from './types'
 
 export { formatBytes, formatNumber, relativeTime, formatDateTime } from '../dedup/utils'
 
@@ -208,7 +214,107 @@ export function userFacingError(code: string | null | undefined, message?: strin
   if (code && ERROR_MESSAGES[code]) return ERROR_MESSAGES[code]
   const fallback = String(message || '').trim()
   if (fallback && /[\u3400-\u9fff]/.test(fallback)) return fallback
-  return '任务处理失败，请查看技术详情'
+  return '任务处理失败，请重试或检查相关配置'
+}
+
+export interface RapidKeyProgressItem {
+  key: string
+  label: string
+  tone: 'default' | 'waiting' | 'error'
+}
+
+const HIDDEN_ATTEMPT_PHASES = new Set([
+  'submit',
+  'resume',
+  'resume_cancelled',
+  'resume_failed',
+  'retry',
+  'retry_batch',
+  'direct_link_only',
+])
+
+export function keyProgressItems(
+  attempts: RapidAttemptView[],
+  task: RapidTaskView,
+): RapidKeyProgressItem[] {
+  const items: RapidKeyProgressItem[] = []
+  let confirmationKind: 'upload' | 'continue' =
+    task.pending_reason === 'upload_fallback' ? 'upload' : 'continue'
+
+  const upsert = (item: RapidKeyProgressItem): void => {
+    const index = items.findIndex((existing) => existing.key === item.key)
+    if (index >= 0) items[index] = item
+    else items.push(item)
+  }
+  const addError = (code: string | null, message: string | null): void => {
+    const label = userFacingError(code, message)
+    upsert({ key: `error:${label}`, label, tone: 'error' })
+  }
+
+  for (const attempt of attempts) {
+    const phase = attempt.phase || ''
+    if (HIDDEN_ATTEMPT_PHASES.has(phase)) continue
+
+    if (['native_probe', 'source_metadata_bridge', 'preflight_range'].includes(phase)) {
+      if (attempt.error_code) addError(attempt.error_code, attempt.error_message)
+      else upsert({ key: 'source-ready', label: '源文件已就绪', tone: 'default' })
+      continue
+    }
+    if (phase === 'same_provider_receive') {
+      if (attempt.error_code) addError(attempt.error_code, attempt.error_message)
+      else upsert({ key: 'same-provider', label: '已尝试同平台转存', tone: 'default' })
+      continue
+    }
+    if (phase === 'target_rapid_init' || phase === 'target_sign_check') {
+      if (attempt.error_code === 'TARGET_RAPID_MISS') {
+        upsert({ key: 'target-rapid', label: '115 秒传未命中', tone: 'waiting' })
+      } else if (attempt.error_code) {
+        addError(attempt.error_code, attempt.error_message)
+      } else {
+        upsert({ key: 'target-rapid', label: '已尝试 115 秒传', tone: 'default' })
+      }
+      continue
+    }
+    if (phase === 'await_confirmation') {
+      if (String(attempt.reason || '').includes('upload_fallback')) confirmationKind = 'upload'
+      upsert({
+        key: 'confirmation',
+        label: confirmationKind === 'upload' ? '等待确认真实上传' : '等待确认继续处理',
+        tone: 'waiting',
+      })
+      continue
+    }
+    if (phase === 'confirm') {
+      upsert({
+        key: 'confirmation',
+        label: confirmationKind === 'upload' ? '已确认真实上传' : '已确认继续处理',
+        tone: 'default',
+      })
+      continue
+    }
+    if (phase === 'upload_fallback') {
+      if (attempt.error_code) addError(attempt.error_code, attempt.error_message)
+      else {
+        upsert({
+          key: 'upload',
+          label: task.status === 'success' ? '真实上传已完成' : '正在真实上传',
+          tone: 'default',
+        })
+      }
+      continue
+    }
+    if (phase === 'cancel' || phase === 'cancel_batch') {
+      upsert({ key: 'cancel', label: '任务已取消', tone: 'default' })
+      continue
+    }
+    if (phase === 'cleanup') {
+      if (attempt.error_code) addError(attempt.error_code, attempt.error_message)
+      continue
+    }
+    if (attempt.error_code) addError(attempt.error_code, attempt.error_message)
+  }
+
+  return items.slice(-4)
 }
 
 // ============ 当前结果 / 下一步 ============
