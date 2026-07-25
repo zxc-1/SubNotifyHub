@@ -453,6 +453,9 @@ def _apply_task_patch(record: TransferTaskRecord, patch: TransferTaskPatch) -> T
         openlist_move_target_path=(
             patch.openlist_move_target_path if patch.openlist_move_target_path is not UNSET_PATCH_VALUE else record.openlist_move_target_path
         ),
+        openlist_move_retry_requested=(
+            patch.openlist_move_retry_requested if patch.openlist_move_retry_requested is not None else record.openlist_move_retry_requested
+        ),
     )
     return updated
 

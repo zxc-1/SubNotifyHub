@@ -387,6 +387,7 @@ class TransferTaskRecord:
     openlist_move_task_id: str | None = None
     openlist_move_source_path: str | None = None
     openlist_move_target_path: str | None = None
+    openlist_move_retry_requested: bool = False
 
 
 @dataclass(frozen=True)
@@ -412,6 +413,7 @@ class TransferTaskPatch:
     openlist_move_task_id: str | None | _UnsetPatchValue = UNSET_PATCH_VALUE
     openlist_move_source_path: str | None | _UnsetPatchValue = UNSET_PATCH_VALUE
     openlist_move_target_path: str | None | _UnsetPatchValue = UNSET_PATCH_VALUE
+    openlist_move_retry_requested: bool | None = None
 
 
 @dataclass(frozen=True)

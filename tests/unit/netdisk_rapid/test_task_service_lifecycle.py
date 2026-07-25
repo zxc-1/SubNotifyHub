@@ -5,7 +5,15 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from services.netdisk_rapid.errors import NetdiskRapidError
-from services.netdisk_rapid.models import BatchItemRecord, BatchStatus, BatchTaskPatch, TaskStatus, TemporaryResourceRecord, TransferTaskPatch
+from services.netdisk_rapid.models import (
+    BatchItemRecord,
+    BatchStatus,
+    BatchTaskPatch,
+    TaskStatus,
+    TemporaryResourceRecord,
+    TransferMode,
+    TransferTaskPatch,
+)
 from services.netdisk_rapid.options import RapidBatchOptions, RapidGlobalOptions, RapidOptions
 from services.netdisk_rapid.task_service import NetdiskRapidTaskService
 from services.netdisk_rapid.task_store import AsyncInMemoryNetdiskRapidStore
@@ -202,6 +210,26 @@ async def test_retry_task_reuses_id_increments_run_no_and_appends_attempt():
     assert [attempt.phase for attempt in await store.list_attempts(receipt.task_id)] == ["submit", "retry"]
     assert worker.enqueued == [receipt.task_id, receipt.task_id]
     assert worker.cleared == [receipt.task_id]
+
+
+async def test_retry_move_task_marks_remote_retry_without_clearing_task_id():
+    svc, store, worker = await service()
+    receipt = await svc.submit_openlist_path(path="/a.mkv", target_cid="0", target_type="115_normal", options=RapidOptions())
+    await store.update_task(
+        receipt.task_id,
+        TransferTaskPatch(
+            status=TaskStatus.FAILED,
+            transfer_mode=TransferMode.OPENLIST_MOVE,
+            openlist_move_task_id="move-1",
+        ),
+    )
+
+    await svc.retry_task(receipt.task_id)
+
+    task = await store.get_task(receipt.task_id)
+    assert task.openlist_move_task_id == "move-1"
+    assert task.openlist_move_retry_requested is True
+    assert worker.enqueued == [receipt.task_id, receipt.task_id]
 
 
 async def test_retry_task_rejects_success_and_running_states():

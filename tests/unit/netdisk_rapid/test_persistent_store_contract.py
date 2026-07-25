@@ -255,6 +255,7 @@ async def test_openlist_move_binding_patch_round_trips(store):
             openlist_move_task_id="move-1",
             openlist_move_source_path="/夸克网盘/SubNotifyHub-Rapid-task-1/Movie.mkv",
             openlist_move_target_path="/115网盘/电影",
+            openlist_move_retry_requested=True,
         ),
     )
 
@@ -265,6 +266,7 @@ async def test_openlist_move_binding_patch_round_trips(store):
     assert reopened.openlist_move_task_id == "move-1"
     assert reopened.openlist_move_source_path.endswith("/Movie.mkv")
     assert reopened.openlist_move_target_path == "/115网盘/电影"
+    assert reopened.openlist_move_retry_requested is True
 
 
 async def test_list_tasks_uses_created_order_cursor_and_status(store):

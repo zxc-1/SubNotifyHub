@@ -463,7 +463,7 @@ git add services/netdisk_rapid/openlist_move_target.py tests/unit/netdisk_rapid/
 - Produces: `OpenListMoveExecutor.execute(record, *, progress_sink, cancel_requested) -> TransferUsecaseResult`.
 - Consumes: Tasks 1-4 contracts.
 
-- [ ] **Step 1: Write failing confirmation, one-submit, progress, ownership, resume, and cancellation tests**
+- [x] **Step 1: Write failing confirmation, one-submit, progress, ownership, resume, and cancellation tests**
 
 ```python
 async def test_unconfirmed_quark_task_stops_before_save_move_hash_or_upload() -> None:
@@ -509,14 +509,14 @@ async def test_persisted_move_id_resumes_polling_without_second_submit() -> None
     assert deps.move_client.info_calls == ["move-1"]
 ```
 
-- [ ] **Step 2: Run RED tests**
+- [x] **Step 2: Run RED tests**
 
 Run:
 `PYTHONDONTWRITEBYTECODE=1 PYTEST_ADDOPTS='-p no:cacheprovider' PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/netdisk_rapid/test_openlist_move_executor.py`
 
 Expected: FAIL because the executor does not exist.
 
-- [ ] **Step 3: Implement the executor state machine**
+- [x] **Step 3: Implement the executor state machine**
 
 ```python
 class OpenListMoveExecutor:
@@ -564,14 +564,14 @@ Implement these invariants in real code:
 - Verify `posixpath.join(destination, source.name)` through OpenList before success.
 - Release the single-file bridge temp folder after delivery. Shared selection folders remain under their existing lease until all child moves finish and the cleanup service removes the empty folder.
 
-- [ ] **Step 4: Run GREEN and focused regression tests**
+- [x] **Step 4: Run GREEN and focused regression tests**
 
 Run:
 `PYTHONDONTWRITEBYTECODE=1 PYTEST_ADDOPTS='-p no:cacheprovider' PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/netdisk_rapid/test_openlist_move_executor.py tests/unit/netdisk_rapid/test_quark_share_bridge.py tests/unit/netdisk_rapid/test_temporary_marker.py`
 
 Expected: all selected tests PASS; assertions prove zero body-read/hash/rapid/uploader calls on the move branch.
 
-- [ ] **Step 5: Commit the executor slice**
+- [x] **Step 5: Commit the executor slice**
 
 ```bash
 git add services/netdisk_rapid/openlist_move_executor.py services/netdisk_rapid/openlist_fallback.py services/netdisk_rapid/task_store.py tests/unit/netdisk_rapid/test_openlist_move_executor.py tests/unit/netdisk_rapid/test_quark_share_bridge.py tests/unit/netdisk_rapid/test_temporary_marker.py && git commit -m "feat(rapid): move owned OpenList sources exactly once"

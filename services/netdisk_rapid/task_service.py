@@ -276,7 +276,13 @@ class NetdiskRapidTaskService:
             raise NetdiskRapidError("TASK_RETRY_NOT_ALLOWED", f"task status is not retryable: {record.status.value}")
         updated = await self.store.update_task(
             task_id,
-            TransferTaskPatch(status=TaskStatus.PENDING, error_code=None, error_message=None, increment_run_no=True),
+            TransferTaskPatch(
+                status=TaskStatus.PENDING,
+                error_code=None,
+                error_message=None,
+                increment_run_no=True,
+                openlist_move_retry_requested=record.openlist_move_task_id is not None,
+            ),
         )
         await self.store.append_attempt(task_id, TransferAttemptRecord(TransferMode.REJECT, phase="retry", run_no=updated.run_no))
         self._clear_cancel(task_id)
