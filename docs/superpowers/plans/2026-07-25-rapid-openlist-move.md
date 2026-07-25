@@ -774,7 +774,7 @@ git add tg_bot/features/rapid/service.py tg_bot/features/rapid/callbacks.py fron
 **Interfaces:**
 - Validates all earlier tasks together; produces no new runtime interface.
 
-- [ ] **Step 1: Add a failing fake-server lifecycle test**
+- [x] **Step 1: Add a failing fake-server lifecycle test**
 
 ```python
 async def test_owned_quark_source_moves_once_after_confirmation_without_body_read(fake_server) -> None:
@@ -801,14 +801,14 @@ async def test_owned_quark_source_moves_once_after_confirmation_without_body_rea
     assert fake_server.upload_fallback_calls == 0
 ```
 
-- [ ] **Step 2: Run the integration test RED**
+- [x] **Step 2: Run the integration test RED**
 
 Run:
 `PYTHONDONTWRITEBYTECODE=1 PYTEST_ADDOPTS='-p no:cacheprovider' PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/integration/test_netdisk_rapid_fake_server.py`
 
 Expected: the new lifecycle test FAILS until fake OpenList move endpoints and the full runtime path are connected.
 
-- [ ] **Step 3: Complete fake endpoints and stable documentation**
+- [x] **Step 3: Complete fake endpoints and stable documentation**
 
 Make the fake server expose `/api/fs/move`, `/api/task/move/info`, `/api/task/move/cancel`, `/api/task/move/retry`, storage discovery, target `fs/get`, and a deterministic `pending -> running -> succeeded` sequence. Update `README.md` with this stable routing table only:
 
@@ -819,7 +819,7 @@ Make the fake server expose `/api/fs/move`, `/api/task/move/info`, `/api/task/mo
 - 用户持久路径和只读分享挂载：不自动移动。
 ```
 
-- [ ] **Step 4: Run the complete focused verification ladder**
+- [x] **Step 4: Run the complete focused verification ladder**
 
 Run Python Rapid tests:
 `PYTHONDONTWRITEBYTECODE=1 PYTEST_ADDOPTS='-p no:cacheprovider' PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/netdisk_rapid tests/contract/test_netdisk_rapid_115_contract.py tests/contract/test_netdisk_rapid_upload_fallback_contract.py tests/contract/test_netdisk_rapid_e2e_contract.py tests/integration/test_netdisk_rapid_fake_server.py`
@@ -841,6 +841,8 @@ Expected: every command exits 0 with no warnings introduced by this change.
 
 - [ ] **Step 5: Perform one reversible live smoke test**
 
+> 未执行：当前收尾不写入真实网盘。自动化 fake-server 生命周期已覆盖单次 move、零正文读取、零 115 上传/兜底和源/目标可见性；真实小文件烟测仍是独立的人工验收项。
+
 Use a tiny file saved by SubNotifyHub into a fresh `SubNotifyHub-Rapid-smoke-*` Quark/UC temporary directory, target a dedicated empty child under `/115网盘`, confirm once, and record these assertions:
 
 ```text
@@ -854,14 +856,14 @@ Owned temporary folder: cleaned or cleanup_status=pending for the existing clean
 
 Delete only the smoke-test destination file/folder and the task-owned temporary folder after capturing evidence. Do not retry the old 2.11 GB failed task because its source resource is already `cleanup_status=done`.
 
-- [ ] **Step 6: Clean transients and inspect final scope**
+- [x] **Step 6: Clean transients and inspect final scope**
 
 Run:
 `npm run clean && git status --short && git diff --stat && git diff --check`
 
 Expected: transient checker reports `[OK] transients is clean`; status contains only intentional source/test/doc changes.
 
-- [ ] **Step 7: Commit the integration slice**
+- [x] **Step 7: Commit the integration slice**
 
 ```bash
 git add tests/integration/test_netdisk_rapid_fake_server.py tests/contract/test_netdisk_rapid_e2e_contract.py services/netdisk_rapid/README.md && git commit -m "test(rapid): prove one-shot OpenList move lifecycle"
