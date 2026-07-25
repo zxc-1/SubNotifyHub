@@ -8,8 +8,7 @@ from services.netdisk_rapid.models import DetectedShare, RapidShareListing, Shar
 class RapidShareLister:
     """按 provider 把分享链接路由到对应的“列全部内容”能力，供 TG 选择清单/钻入使用。
 
-    三套机制：
-    - native（115）：`_RuntimePan115ShareInspectClient.list_share_entries(share_id, rc, cid=...)`
+    两套机制：
     - bridge（夸克/UC）：`QuarkShareBridge.list_share_entries(detected, parent_fid=...)`
     - dynamic（百度/123/天翼/迅雷/PikPak）：`DynamicOpenListStorageManager.list_level(detected, owner_id, path=...)`
 
@@ -20,12 +19,10 @@ class RapidShareLister:
         self,
         *,
         detector: Any,
-        native_listers: dict[str, Any],
         provider_bridges: dict[str, Any],
         dynamic_manager: Any,
     ) -> None:
         self.detector = detector
-        self.native_listers = dict(native_listers)
         self.provider_bridges = dict(provider_bridges)
         self.dynamic_manager = dynamic_manager
 
@@ -35,26 +32,17 @@ class RapidShareLister:
     def is_dynamic(self, detected: DetectedShare) -> bool:
         """dynamic 来源（百度/123/天翼/迅雷/PikPak）：ref 是挂载内 OpenList 路径，可逐文件提交。
 
-        native（115）/bridge（夸克/UC）的 ref 是 provider fid，不能直接作 openlist_path，返回 False。
+        bridge（夸克/UC）的 ref 是 provider fid，不能直接作 openlist_path，返回 False。
         """
-        provider = detected.provider
-        return provider not in self.native_listers and provider not in self.provider_bridges
+        return detected.provider not in self.provider_bridges
 
     def is_bridge(self, detected: DetectedShare) -> bool:
         """bridge 来源（夸克/UC）：选中 fid 先 save 到临时挂载再收敛为 openlist_path 逐文件传。"""
         return detected.provider in self.provider_bridges
 
-    def is_native(self, detected: DetectedShare) -> bool:
-        """native 来源（115）：选中 file_id 走 115→115 share/receive 同盘转存。"""
-        return detected.provider in self.native_listers
-
     def bridge_for(self, detected: DetectedShare) -> Any | None:
         """quark/uc 桥接：ref 是分享内 fid，需 save_selection 转存到挂载后才能传。"""
         return self.provider_bridges.get(detected.provider)
-
-    def native_for(self, detected: DetectedShare) -> Any | None:
-        """115 原生：ref 是分享内 file_id，走 share/receive 同盘批量转存。"""
-        return self.native_listers.get(detected.provider)
 
     async def preview_dynamic_directory(self, detected: DetectedShare, *, path: str, max_entries: int = 5000) -> tuple[int, int, bool]:
         """dynamic（百度/123/天翼/迅雷/PikPak）整传前只读递归预览：展开挂载内目录，返回 (文件数, 总字节数, 是否截断)。
@@ -84,9 +72,6 @@ class RapidShareLister:
         return await self.list_detected(detected, cid=cid)
 
     async def list_detected(self, detected: DetectedShare, *, cid: str = "0") -> RapidShareListing:
-        native = self.native_listers.get(detected.provider)
-        if native is not None:
-            return await native.list_share_entries(detected.share_id, detected.password, cid=str(cid or "0"))
         bridge = self.provider_bridges.get(detected.provider)
         if bridge is not None:
             return await bridge.list_share_entries(detected, parent_fid=str(cid or "0"))

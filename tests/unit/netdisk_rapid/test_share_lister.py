@@ -15,15 +15,6 @@ def _listing(*names: str) -> RapidShareListing:
     return RapidShareListing(entries=entries, total=len(entries))
 
 
-class FakeNativeLister:
-    def __init__(self) -> None:
-        self.calls: list[tuple[str, str | None, str]] = []
-
-    async def list_share_entries(self, share_id: str, receive_code: str | None, *, cid: str = "0") -> RapidShareListing:
-        self.calls.append((share_id, receive_code, cid))
-        return _listing("a.mkv", "b.mkv")
-
-
 class FakeBridge:
     def __init__(self) -> None:
         self.calls: list[tuple[str, str]] = []
@@ -62,30 +53,19 @@ class FakeDynamicManager:
         return None
 
 
-def build_lister() -> tuple[RapidShareLister, FakeNativeLister, FakeBridge, FakeDynamicManager]:
-    native = FakeNativeLister()
+def build_lister() -> tuple[RapidShareLister, FakeBridge, FakeDynamicManager]:
     bridge = FakeBridge()
     dynamic = FakeDynamicManager()
     lister = RapidShareLister(
         detector=ShareProviderDetector(),
-        native_listers={"115_share": native},
         provider_bridges={"quark_share": bridge, "uc_share": bridge},
         dynamic_manager=dynamic,
     )
-    return lister, native, bridge, dynamic
-
-
-async def test_lister_routes_115_to_native_inspect_client() -> None:
-    lister, native, _bridge, _dynamic = build_lister()
-
-    listing = await lister.list_share("https://115.com/s/sw115abc", "recv", cid="42")
-
-    assert [entry.name for entry in listing.entries] == ["a.mkv", "b.mkv"]
-    assert native.calls == [("sw115abc", "recv", "42")]
+    return lister, bridge, dynamic
 
 
 async def test_lister_routes_quark_to_bridge() -> None:
-    lister, _native, bridge, _dynamic = build_lister()
+    lister, bridge, _dynamic = build_lister()
 
     listing = await lister.list_share("https://pan.quark.cn/s/qid123", None)
 
@@ -94,7 +74,7 @@ async def test_lister_routes_quark_to_bridge() -> None:
 
 
 async def test_lister_routes_generic_provider_to_dynamic_manager() -> None:
-    lister, _native, _bridge, dynamic = build_lister()
+    lister, _bridge, dynamic = build_lister()
 
     listing = await lister.list_share("https://www.123pan.com/s/pan123", None, cid="/mount/season1")
 
@@ -117,11 +97,10 @@ async def test_lister_is_dynamic_only_for_openlist_providers() -> None:
 
     assert lister.is_dynamic(lister.detect("https://www.123pan.com/s/pan123", None)) is True
     assert lister.is_dynamic(lister.detect("https://pan.quark.cn/s/qid", None)) is False
-    assert lister.is_dynamic(lister.detect("https://115.com/s/sw115", None)) is False
 
 
 async def test_lister_hold_mount_acquires_long_lease_for_dynamic_only() -> None:
-    lister, _native, _bridge, dynamic = build_lister()
+    lister, _bridge, dynamic = build_lister()
 
     await lister.hold_mount(lister.detect("https://www.123pan.com/s/pan123", None))
     assert dynamic.acquired == [("123_share", "selection:123_share:pan123")]
@@ -154,7 +133,7 @@ async def test_facade_submit_selection_submits_each_dynamic_path_and_holds_mount
     from services.netdisk_rapid.facade import NetdiskRapidFacade
     from services.netdisk_rapid.options import RapidOptions
 
-    lister, _native, _bridge, dynamic = build_lister()
+    lister, _bridge, dynamic = build_lister()
     task_service = _FakeTaskService()
     facade = NetdiskRapidFacade(task_service, capability_gateway=object(), share_lister=lister)
 
@@ -177,7 +156,7 @@ async def test_facade_submit_selection_quark_routes_through_bridge_save_selectio
     from services.netdisk_rapid.facade import NetdiskRapidFacade
     from services.netdisk_rapid.options import RapidOptions
 
-    lister, _native, bridge, _dynamic = build_lister()
+    lister, bridge, _dynamic = build_lister()
     task_service = _FakeTaskService()
     facade = NetdiskRapidFacade(task_service, capability_gateway=object(), share_lister=lister)
 

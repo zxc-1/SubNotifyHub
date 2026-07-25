@@ -5,13 +5,11 @@ from services.netdisk_rapid.models import ShareInput
 from services.netdisk_rapid.provider_detector import ShareProviderDetector
 
 
-def test_detects_115_share_url():
-    detected = ShareProviderDetector().detect(ShareInput("https://115.com/s/swn123?password=abcd", "abcd"))
+def test_rejects_115_share_url():
+    with pytest.raises(NetdiskRapidError) as exc:
+        ShareProviderDetector().detect(ShareInput("https://115.com/s/swn123?password=abcd", "abcd"))
 
-    assert detected.provider == "115_share"
-    assert detected.share_id == "swn123"
-    assert detected.password == "abcd"
-    assert detected.confidence == "high"
+    assert exc.value.code == "SOURCE_UNSUPPORTED_PROVIDER"
 
 
 def test_detects_quark_share_url():
@@ -70,8 +68,8 @@ def test_rejects_malformed_url():
     assert exc.value.code == "SOURCE_SHARE_PARSE_FAILED"
 
 
-def test_detects_supported_share_url_with_explicit_port():
-    detected = ShareProviderDetector().detect(ShareInput("https://115.com:443/s/swn123?password=abcd", "abcd"))
+def test_rejects_115_share_url_with_explicit_port():
+    with pytest.raises(NetdiskRapidError) as exc:
+        ShareProviderDetector().detect(ShareInput("https://115.com:443/s/swn123?password=abcd", "abcd"))
 
-    assert detected.provider == "115_share"
-    assert detected.share_id == "swn123"
+    assert exc.value.code == "SOURCE_UNSUPPORTED_PROVIDER"

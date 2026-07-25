@@ -20,8 +20,6 @@ from services.netdisk_rapid.provider_registry import (
         ("cloud.189.cn", "189_share"),
         ("pan.xunlei.com", "thunder_share"),
         ("mypikpak.com", "pikpak_share"),
-        ("115.com", "115_share"),
-        ("115cdn.com", "115_share"),
     ],
 )
 def test_provider_for_host_uses_one_fixed_registry(host: str, provider: str) -> None:
@@ -55,6 +53,14 @@ def test_aliyun_share_is_account_backed_share_driver() -> None:
     assert spec.openlist_account_driver == "AliyundriveOpen"
     assert spec.stock_share_kind == "account_backed_share_driver"
     assert spec.unsupported_reason is None
+
+
+@pytest.mark.parametrize("host", ["115.com", "115cdn.com"])
+def test_rapid_provider_registry_rejects_115_hosts(host: str) -> None:
+    with pytest.raises(NetdiskRapidError) as exc:
+        provider_for_host(host)
+
+    assert exc.value.code == "SOURCE_UNSUPPORTED_PROVIDER"
 
 
 def test_require_dynamic_provider_rejects_115_and_unknown_values() -> None:

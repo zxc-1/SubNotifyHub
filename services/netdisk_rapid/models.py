@@ -14,6 +14,7 @@ class MaterialMode(str, Enum):
 
 class TransferMode(str, Enum):
     TARGET_HASH_RAPID = "target_hash_rapid"
+    # Read compatibility for tasks persisted before 115 left the Rapid workflow.
     SAME_PROVIDER_RECEIVE = "same_provider_receive"
     METADATA_BRIDGE = "metadata_bridge"
     HYBRID_HASH_THEN_RAPID = "hybrid_hash_then_rapid"
@@ -34,6 +35,7 @@ class TaskStatus(str, Enum):
     PENDING = "pending"
     DETECTING = "detecting"
     PROBING_NATIVE = "probing_native"
+    # Read/resume compatibility for historical same-provider tasks.
     RECEIVING = "receiving"
     RESOLVING_OPENLIST = "resolving_openlist"
     PREFLIGHTING = "preflighting"
@@ -201,7 +203,6 @@ class HashBundle:
 @dataclass(frozen=True)
 class SourceCapability:
     can_list: bool = False
-    can_direct_receive: bool = False
     can_read_range: bool = False
     can_get_download_link: bool = False
     requires_source_session: bool = False
@@ -273,23 +274,10 @@ class RapidMaterial:
 
 
 @dataclass(frozen=True)
-class SameProviderReceiveCandidate:
-    provider: str
-    share_code: str
-    receive_code: str | None
-    snap_id: str | None
-    cid: str | None
-    file_id: str
-    name: str
-    size: int
-
-
-@dataclass(frozen=True)
 class NativeProbeResult:
     material: RapidMaterial | None = None
     source_object: SourceObject | None = None
     range_reader: RangeReader | None = None
-    receive_candidate: SameProviderReceiveCandidate | None = None
     metadata_hashes: HashBundle | None = None
     error_code: str | None = None
     error_message: str | None = None
@@ -315,14 +303,6 @@ class RapidUploadResult:
     target_file_id: str | None
     status_code: int | None
     reuse: bool
-    error_code: str | None = None
-    error_message: str | None = None
-
-
-@dataclass(frozen=True)
-class SameProviderReceiveResult:
-    success: bool
-    target_file_id: str | None
     error_code: str | None = None
     error_message: str | None = None
 

@@ -24,13 +24,13 @@ The P0+P1 HTTP surface is backend-only:
 
 The package owns these contracts:
 
-- 115 分享：115 同盘接收。
+- 115 分享链接不属于 Rapid 来源，继续由 Telegram 原有分享链路处理。
 - 阿里分享：原生哈希秒传。
 - SubNotifyHub 创建的夸克/UC 临时来源：确认后由 OpenList 移动到 115。
 - 用户持久路径和只读分享挂载：不自动移动。
 
 - provider detection for supported share URLs;
-- native probe results and same-provider receive candidates;
+- optional provider-native probe results;
 - OpenList API path/share/list/link operations and strict range readers;
 - strict rapid and explicit hybrid-hash material resolution;
 - 115 normal/open rapid request shaping, sign_check proof, auth/rate-limit/error mapping;

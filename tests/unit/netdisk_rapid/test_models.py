@@ -60,7 +60,6 @@ def test_source_object_records_capability_and_hashes():
 
     assert obj.hashes.sha1 == "A" * 40
     assert obj.capability.can_read_range is True
-    assert obj.capability.can_direct_receive is False
 
 
 def test_openlist_input_supports_only_path_and_share_entries():

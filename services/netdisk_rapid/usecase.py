@@ -16,7 +16,6 @@ from services.netdisk_rapid.models import (
     RapidMaterial,
     RapidUploadRequest,
     RapidUploadResult,
-    SameProviderReceiveCandidate,
     ShareInput,
     SourceObject,
     SourceStage,
@@ -121,7 +120,6 @@ class NetdiskRapidUsecase:
         self,
         detector,
         native_registry,
-        same_provider_receiver,
         openlist_fallback,
         openlist_adapter,
         material_resolver,
@@ -134,7 +132,6 @@ class NetdiskRapidUsecase:
     ) -> None:
         self.detector = detector
         self.native_registry = native_registry
-        self.same_provider_receiver = same_provider_receiver
         self.openlist_fallback = openlist_fallback
         self.openlist_adapter = openlist_adapter
         self.material_resolver = material_resolver
@@ -169,54 +166,6 @@ class NetdiskRapidUsecase:
                     SourceStage.NATIVE,
                     "native_probe",
                     phase="native_probe",
-                )
-            )
-        if target_type == "115_normal" and native_result.receive_candidate is not None:
-            await _emit_progress(progress_sink, TaskStatus.RECEIVING, 0, native_result.receive_candidate.size)
-            receive_result = await maybe_await(self.same_provider_receiver.receive(native_result.receive_candidate, target_cid=target_cid))
-            receive_identity = self._receive_identity(
-                detected.provider,
-                detected.share_id,
-                native_result.receive_candidate.file_id,
-                native_result.receive_candidate.size,
-            )
-            if receive_result.success:
-                self._save_task_record(
-                    source_type="share_url",
-                    provider=detected.provider,
-                    source_identity=receive_identity,
-                    source_path=native_result.receive_candidate.file_id,
-                    target_cid=target_cid,
-                    target_type=target_type,
-                    transfer_mode=TransferMode.SAME_PROVIDER_RECEIVE,
-                    material_mode=MaterialMode.REJECT,
-                    source_stage=SourceStage.NATIVE,
-                    status=TaskStatus.SUCCESS,
-                )
-                return TransferUsecaseResult(True, TransferMode.SAME_PROVIDER_RECEIVE, tuple(attempts))
-            self._save_task_record(
-                source_type="share_url",
-                provider=detected.provider,
-                source_identity=receive_identity,
-                source_path=native_result.receive_candidate.file_id,
-                target_cid=target_cid,
-                target_type=target_type,
-                transfer_mode=TransferMode.SAME_PROVIDER_RECEIVE,
-                material_mode=MaterialMode.REJECT,
-                source_stage=SourceStage.NATIVE,
-                status=TaskStatus.FAILED,
-                error_code=receive_result.error_code,
-                error_message=receive_result.error_message,
-            )
-            attempts.append(
-                TransferAttemptRecord(
-                    TransferMode.SAME_PROVIDER_RECEIVE,
-                    receive_result.error_code,
-                    receive_result.error_message,
-                    MaterialMode.REJECT,
-                    SourceStage.NATIVE,
-                    "same_provider_receive",
-                    phase="same_provider_receive",
                 )
             )
         if native_result.has_strict_material:
@@ -722,43 +671,10 @@ class NetdiskRapidUsecase:
     ) -> TransferUsecaseResult | None:
         plan = self.fallback_planner.plan(
             source=source,
-            target_type=target_type,
             rapid_result=rapid_result,
             allow_upload_fallback=self._can_upload_fallback(material.size, options),
         )
         for action in plan:
-            if action.name == "same_provider_receive":
-                candidate = self._same_provider_candidate_from_source(source)
-                if candidate is None:
-                    continue
-                await _emit_progress(progress_sink, TaskStatus.RECEIVING, 0, candidate.size)
-                receive_result = await maybe_await(self.same_provider_receiver.receive(candidate, target_cid=target_cid))
-                attempts.append(
-                    TransferAttemptRecord(
-                        TransferMode.SAME_PROVIDER_RECEIVE,
-                        receive_result.error_code,
-                        receive_result.error_message,
-                        material.mode,
-                        material.source_stage,
-                        "same_provider_receive",
-                        phase="same_provider_receive",
-                    )
-                )
-                if receive_result.success:
-                    self._save_task_record(
-                        source_type=source_type,
-                        provider=provider,
-                        source_identity=source_identity,
-                        source_path=source_path,
-                        target_cid=target_cid,
-                        target_type=target_type,
-                        transfer_mode=TransferMode.SAME_PROVIDER_RECEIVE,
-                        material_mode=material.mode,
-                        source_stage=material.source_stage,
-                        status=TaskStatus.SUCCESS,
-                    )
-                    return TransferUsecaseResult(True, TransferMode.SAME_PROVIDER_RECEIVE, tuple(attempts))
-                continue
             if action.name == "direct_link_only":
                 # 直链可用但未在目标侧落地文件：记为可观测尝试，绝不当作转存成功。
                 attempts.append(
@@ -837,23 +753,6 @@ class NetdiskRapidUsecase:
                     fallback_result.error_message,
                 )
         return None
-
-    def _same_provider_candidate_from_source(self, source: SourceObject) -> SameProviderReceiveCandidate | None:
-        raw = source.provider_metadata.raw
-        file_id = source.provider_metadata.file_id or raw.get("file_id") or raw.get("fid") or raw.get("id")
-        share_code = raw.get("share_code") or raw.get("share_id")
-        if not file_id or not share_code:
-            return None
-        return SameProviderReceiveCandidate(
-            provider=source.provider,
-            share_code=share_code,
-            receive_code=raw.get("receive_code"),
-            snap_id=raw.get("snap_id"),
-            cid=raw.get("cid"),
-            file_id=file_id,
-            name=source.name,
-            size=source.size,
-        )
 
     async def _resolve_material(
         self,
@@ -958,9 +857,6 @@ class NetdiskRapidUsecase:
         if result.ok and result.range_supported:
             return reader, None
         return None, _PreflightFailure(None, result.error_code or "SOURCE_RANGE_UNAVAILABLE", "native source preflight failed")
-
-    def _receive_identity(self, provider: str, share_id: str, file_id: str, size: int) -> str:
-        return f"native:{provider}:{share_id}:{file_id}:{size}"
 
     def _native_source_identity(
         self,

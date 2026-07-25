@@ -18,7 +18,6 @@ from services.netdisk_rapid.models import (
     NativeProbeResult,
     OpenListInput,
     RapidUploadResult,
-    SameProviderReceiveResult,
     TaskStatus,
     TemporaryResourceRecord,
     TransferMode,
@@ -413,11 +412,6 @@ class EmptyNativeRegistry:
         return NativeProbeResult(error_code="NATIVE_PROBE_UNIMPLEMENTED", error_message="not implemented")
 
 
-class FakeReceiver:
-    def receive(self, candidate, target_cid: str) -> SameProviderReceiveResult:
-        return SameProviderReceiveResult(False, None, "SAME_PROVIDER_RECEIVE_UNAVAILABLE", "no receive")
-
-
 class RecordingWorker:
     def __init__(self) -> None:
         self.enqueued: list[str] = []
@@ -465,7 +459,6 @@ async def test_fake_server_openlist_strict_to_115_sign_check_success() -> None:
     app = NetdiskRapidUsecase(
         ShareProviderDetector(),
         EmptyNativeRegistry(),
-        FakeReceiver(),
         fallback,
         adapter,
         RapidMaterialResolver(allow_hybrid_hash=False),

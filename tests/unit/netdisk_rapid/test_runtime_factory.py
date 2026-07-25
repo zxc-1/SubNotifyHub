@@ -59,14 +59,14 @@ async def test_runtime_graph_wires_owned_move_with_shared_openlist_and_bridges()
     assert move_executor._provider_bridges["uc_share"] is fallback.provider_bridges["uc_share"]
 
 
-async def test_runtime_graph_wires_share_lister_across_three_mechanisms() -> None:
+async def test_runtime_graph_does_not_register_115_as_a_rapid_source() -> None:
     components = await build_runtime_components()
 
     lister = components.share_lister
 
     assert lister is not None
-    assert "115_share" in lister.native_listers
-    assert lister.native_listers["115_share"].__class__.__name__ == "_RuntimePan115ShareInspectClient"
+    assert not hasattr(lister, "native_listers")
+    assert "115_share" not in components.runner.usecase.native_registry._probes
     assert set(lister.provider_bridges) == {"quark_share", "uc_share"}
     assert lister.dynamic_manager.__class__.__name__ == "DynamicOpenListStorageManager"
 
@@ -403,7 +403,7 @@ async def test_runtime_factory_treats_nonnumeric_cleanup_batch_size_as_default()
     assert components.cleanup_service is not None
 
 
-async def test_runtime_factory_configures_115open_upload_fallback_and_native_probe(tmp_path):
+async def test_runtime_factory_configures_115open_upload_fallback_without_115_share_probe(tmp_path):
     app = FastAPI()
     settings = SimpleNamespace(
         NETDISK_RAPID_ENABLED=True,
@@ -423,7 +423,7 @@ async def test_runtime_factory_configures_115open_upload_fallback_and_native_pro
 
     assert runner.target_configured["115_open"] is True
     assert usecase.uploader.__class__.__name__ == "_RuntimeUploadFallback"
-    assert "115_share" in usecase.native_registry._probes
+    assert "115_share" not in usecase.native_registry._probes
 
     await factory.shutdown(app)
 
@@ -593,47 +593,6 @@ async def test_runtime_upload_fallback_forwards_chunk_progress():
 
     assert result.success is True
     assert updates == [(3, 6), (6, 6)]
-
-
-async def test_pan115_inspect_client_lists_all_entries_of_one_level(monkeypatch) -> None:
-    import integrations.share115 as share115_pkg
-    from services.netdisk_rapid.runtime_factory import _RuntimePan115ShareInspectClient
-
-    class FakeShare115Client:
-        def __init__(self, *, cookie: str) -> None:
-            self.cookie = cookie
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *exc) -> None:
-            return None
-
-        async def snap(self, *, share_code: str, receive_code: str | None, cid: int, offset: int, limit: int):
-            # 一次性返回本层全部三项（一个目录 + 两个文件），乱序以验证排序。
-            return {
-                "data": {
-                    "list": [
-                        {"n": "b.mkv", "s": 200, "fid": "fb"},
-                        {"n": "season1", "fid": "ds", "cid": "0", "s": 0},
-                        {"n": "a.mkv", "s": 100, "fid": "fa"},
-                    ]
-                }
-            }
-
-    monkeypatch.setattr(share115_pkg, "Share115Client", FakeShare115Client)
-
-    client = _RuntimePan115ShareInspectClient(cookie="cookie")
-    listing = await client.list_share_entries("swn123", "abcd", cid="0")
-
-    names = [entry.name for entry in listing.entries]
-    assert names == ["a.mkv", "b.mkv", "season1"]
-    assert listing.total == 3
-    by_name = {entry.name: entry for entry in listing.entries}
-    assert by_name["season1"].is_dir is True
-    assert by_name["season1"].ref == "ds"
-    assert by_name["a.mkv"].ref == "fa"
-    assert by_name["a.mkv"].size == 100
 
 
 async def test_cleanup_loop_cancel_waits_for_inflight_cleanup():

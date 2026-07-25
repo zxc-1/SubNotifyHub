@@ -84,67 +84,24 @@ async def test_rapid_command_with_share_creates_task(monkeypatch: pytest.MonkeyP
 
 
 @pytest.mark.asyncio
-async def test_rapid_command_accepts_explicit_115_share(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_rapid_command_leaves_explicit_115_share_to_the_regular_share_flow(monkeypatch: pytest.MonkeyPatch) -> None:
     submitted: list[str] = []
+    sent: list[str] = []
 
-    async def _fake_send(*_args: Any, **_kwargs: Any) -> None:
-        return None
+    async def _fake_send(_chat_id: int, text: str, **_kwargs: Any) -> None:
+        sent.append(text)
 
     async def _fake_submit(raw_url: str, **_kwargs: Any) -> service.RapidSubmitOutcome:
         submitted.append(raw_url)
         return service.RapidSubmitOutcome(ok=True, provider="115_share", task_id="task-115", status="pending", target_cid="0", target_label="115 默认目录")
 
-    async def _fake_probe(_raw_url: str, **_kwargs: Any) -> service.RapidProbeOutcome:
-        return service.RapidProbeOutcome(ok=True, provider="115_share", listing=_single_file_listing())
-
     monkeypatch.setattr(handlers, "tg_send_message", _fake_send)
     monkeypatch.setattr(handlers, "submit_rapid_share", _fake_submit)
-    monkeypatch.setattr(handlers, "probe_rapid_share", _fake_probe)
 
     await handlers.handle_rapid_command(chat_id=1001, user_id=2002, arg_text="https://115.com/s/swfdibe3wrb")
 
-    assert submitted == ["https://115.com/s/swfdibe3wrb"]
-
-
-@pytest.mark.asyncio
-async def test_115_multifile_share_short_circuits_to_submit_not_picker(monkeypatch: pytest.MonkeyPatch) -> None:
-    # 115 分享是同盘转存不是秒传源：即便探测出多文件也不进选择清单，
-    # 始终走既有单文件 submit_share 路径（保持 explicit-only 既有语义）。
-    from services.netdisk_rapid.models import RapidShareEntry, RapidShareListing
-
-    submitted: list[str] = []
-    picker_built: list[str] = []
-
-    async def _fake_send(*_args: Any, **_kwargs: Any) -> None:
-        return None
-
-    async def _fake_submit(raw_url: str, **_kwargs: Any) -> service.RapidSubmitOutcome:
-        submitted.append(raw_url)
-        return service.RapidSubmitOutcome(ok=True, provider="115_share", task_id="t", status="pending", target_cid="0", target_label="115")
-
-    async def _fake_probe(_raw_url: str, **_kwargs: Any) -> service.RapidProbeOutcome:
-        listing = RapidShareListing(
-            entries=(
-                RapidShareEntry(name="a.mkv", size=1, is_dir=False, ref="f1"),
-                RapidShareEntry(name="b.mkv", size=2, is_dir=False, ref="f2"),
-            ),
-            total=2,
-        )
-        return service.RapidProbeOutcome(ok=True, provider="115_share", listing=listing)
-
-    def _fake_picker(*_args: Any, **_kwargs: Any) -> str:
-        picker_built.append("picker")
-        return "picker"
-
-    monkeypatch.setattr(handlers, "tg_send_message", _fake_send)
-    monkeypatch.setattr(handlers, "submit_rapid_share", _fake_submit)
-    monkeypatch.setattr(handlers, "probe_rapid_share", _fake_probe)
-    monkeypatch.setattr(handlers, "build_picker_text", _fake_picker)
-
-    await handlers.handle_rapid_command(chat_id=1001, user_id=2002, arg_text="https://115.com/s/swfdibe3wrb")
-
-    assert submitted == ["https://115.com/s/swfdibe3wrb"]  # 走 submit_share
-    assert picker_built == []  # 未进选择清单
+    assert submitted == []
+    assert sent == ["⚠️ 未识别到支持的秒传分享链接，请发送 /rapid <分享链接>。"]
 
 
 @pytest.mark.asyncio

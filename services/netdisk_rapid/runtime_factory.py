@@ -15,9 +15,8 @@ from services.netdisk_rapid.dynamic_storage import DynamicOpenListStorageManager
 from services.netdisk_rapid.facade import NetdiskRapidFacade
 from services.netdisk_rapid.factory import build_runtime_config
 from services.netdisk_rapid.material_resolver import RapidMaterialResolver
-from services.netdisk_rapid.models import RangeReader, RapidShareEntry, RapidShareListing, RapidUploadRequest, RapidUploadResult
+from services.netdisk_rapid.models import RangeReader, RapidUploadRequest, RapidUploadResult
 from services.netdisk_rapid.native_probe import NativeProbeRegistry
-from services.netdisk_rapid.native_probes.pan115_share import Pan115ShareNativeProbe
 from services.netdisk_rapid.openlist_adapter import OpenListAdapter
 from services.netdisk_rapid.openlist_capabilities import OpenListCapabilityGateway
 from services.netdisk_rapid.openlist_client import OpenListHttpApiClient
@@ -33,8 +32,6 @@ from services.netdisk_rapid.proof import ProofBuilder, ProofRangeResolver
 from services.netdisk_rapid.provider_detector import ShareProviderDetector
 from services.netdisk_rapid.quark_share_bridge import QuarkSavedShareCleanupAdapter, QuarkShareBridge
 from services.netdisk_rapid.quark_share_client import QuarkShareClient
-from services.netdisk_rapid.range_reader import HttpRangeReader
-from services.netdisk_rapid.same_provider import Pan115ShareReceiveStrategy
 from services.netdisk_rapid.share_lister import RapidShareLister
 from services.netdisk_rapid.targets.pan115 import Pan115NormalRapidStrategy, Pan115NormalUploadStrategy
 from services.netdisk_rapid.targets.pan115_open import Pan115OpenRapidStrategy, Pan115OpenUploadStrategy
@@ -222,16 +219,9 @@ class NetdiskRapidRuntimeFactory:
         if open_configured:
             upload_targets["115_open"] = Pan115OpenUploadStrategy(token_provider=open_token_provider, http_client=http_client)
         uploader = _RuntimeUploadFallback(upload_targets) if config.upload_fallback_enabled else DisabledUploadFallback()
-        pan115_inspect_client = _RuntimePan115ShareInspectClient(cookie=normal_cookie)
-        native_probes = {
-            "115_share": Pan115ShareNativeProbe(
-                client=pan115_inspect_client,
-                reader_factory=lambda url, headers: HttpRangeReader(url, headers, client=http_client),
-            )
-        }
+        native_probes = {}
         share_lister = RapidShareLister(
             detector=detector,
-            native_listers={"115_share": pan115_inspect_client},
             provider_bridges=provider_bridges,
             dynamic_manager=dynamic_manager,
         )
@@ -240,7 +230,6 @@ class NetdiskRapidRuntimeFactory:
         usecase = NetdiskRapidUsecase(
             detector,
             NativeProbeRegistry(native_probes),
-            Pan115ShareReceiveStrategy(cookie=normal_cookie, http_client=http_client if normal_configured else None),
             fallback,
             openlist_adapter,
             RapidMaterialResolver(allow_hybrid_hash=config.allow_hybrid_hash, hybrid_max_bytes=config.hybrid_max_bytes),
@@ -416,73 +405,6 @@ class _RuntimeUploadFallback:
             file_sha1=file_sha1,
         )
         return await self._uploader.upload(request, reader, strategy, progress_sink=progress_sink)
-
-
-class _RuntimePan115ShareInspectClient:
-    def __init__(self, *, cookie: str) -> None:
-        self.cookie = cookie
-
-    async def list_share_entries(self, share_id: str, receive_code: str | None, *, cid: str = "0") -> RapidShareListing:
-        """列出 115 分享内某一层（cid）的全部目录项（不递归），供 TG 选择清单/钻入。"""
-        from integrations.share115 import Share115Client
-        from integrations.share115.share115_resolve_helpers import snap_paged_files
-
-        try:
-            level_cid = int(str(cid or "0").strip() or "0")
-        except (TypeError, ValueError):
-            level_cid = 0
-        async with Share115Client(cookie=self.cookie) as client:
-            _payload0, files_all, _paging = await snap_paged_files(
-                client,
-                share_code=share_id,
-                receive_code=receive_code,
-                cid=level_cid,
-            )
-        ordered = sorted(files_all, key=lambda item: (item.name.casefold(), str(item.file_id)))
-        entries = tuple(RapidShareEntry(name=item.name, size=int(item.size), is_dir=bool(item.is_dir), ref=str(item.file_id)) for item in ordered)
-        return RapidShareListing(entries=entries, total=len(entries))
-
-    async def inspect_first_file(self, share_id: str, receive_code: str | None) -> dict[str, object]:
-        from integrations.share115 import Share115Client
-        from integrations.share115.share115_extract import extract_share_files
-
-        async with Share115Client(cookie=self.cookie) as client:
-            payload = await client.snap(share_code=share_id, receive_code=receive_code, cid=0, offset=0, limit=1)
-        files = extract_share_files(payload)
-        first = next((item for item in files if not item.is_dir), files[0] if files else None)
-        if first is None:
-            raise RuntimeError("115 share has no selectable file")
-        raw = _first_raw_file(payload)
-        return {
-            "share_code": share_id,
-            "receive_code": receive_code,
-            "file_id": first.file_id,
-            "name": first.name,
-            "size": first.size,
-            "sha1": _pick_raw(raw, "sha1", "sha", "sha"),
-            "download_url": _pick_raw(raw, "download_url", "url", "dlink"),
-            "headers": {},
-        }
-
-
-def _first_raw_file(payload: dict[str, Any]) -> dict[str, Any]:
-    data = payload.get("data") if isinstance(payload, dict) else None
-    root = data if isinstance(data, dict) else payload
-    items = root.get("list") or root.get("filelist") or root.get("files") or root.get("items") or []
-    if isinstance(items, list):
-        for item in items:
-            if isinstance(item, dict):
-                return item
-    return {}
-
-
-def _pick_raw(payload: dict[str, Any], *names: str) -> str:
-    for name in names:
-        value = payload.get(name)
-        text = str(value or "").strip()
-        if text:
-            return text
-    return ""
 
 
 def _safe_int(value: object, *, default: int) -> int:
