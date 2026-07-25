@@ -242,6 +242,31 @@ async def test_create_update_task_and_attempts_are_stable_and_sanitized(store):
     assert (await store.list_attempts("task-1"))[0] == attempt
 
 
+async def test_openlist_move_binding_patch_round_trips(store):
+    await store.create_task(make_task())
+
+    updated = await store.update_task(
+        "task-1",
+        TransferTaskPatch(
+            status=TaskStatus.MOVING,
+            transfer_mode=TransferMode.OPENLIST_MOVE,
+            owned_temp_resource_id="quark-saved:task-1",
+            openlist_move_confirmed=True,
+            openlist_move_task_id="move-1",
+            openlist_move_source_path="/夸克网盘/SubNotifyHub-Rapid-task-1/Movie.mkv",
+            openlist_move_target_path="/115网盘/电影",
+        ),
+    )
+
+    reopened = await store.get_task("task-1")
+    assert reopened == updated
+    assert reopened.owned_temp_resource_id == "quark-saved:task-1"
+    assert reopened.openlist_move_confirmed is True
+    assert reopened.openlist_move_task_id == "move-1"
+    assert reopened.openlist_move_source_path.endswith("/Movie.mkv")
+    assert reopened.openlist_move_target_path == "/115网盘/电影"
+
+
 async def test_list_tasks_uses_created_order_cursor_and_status(store):
     first = make_task("task-1", status=TaskStatus.SUCCESS)
     second = make_task("task-2", status=TaskStatus.FAILED)

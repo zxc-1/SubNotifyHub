@@ -40,6 +40,7 @@ _RUNNING = {
     TaskStatus.HASHING,
     TaskStatus.RAPIDING,
     TaskStatus.UPLOADING,
+    TaskStatus.MOVING,
     TaskStatus.CLEANING,
     TaskStatus.CANCEL_REQUESTED,
 }
@@ -87,6 +88,30 @@ class NetdiskRapidTaskService:
             target_cid=target_cid,
             target_type=target_type,
             effective_options=effective,
+        )
+
+    async def submit_owned_openlist_path(
+        self,
+        *,
+        path: str,
+        target_cid: str,
+        target_type: TargetType,
+        options: RapidOptions,
+        owned_temp_resource_id: str,
+    ) -> RapidSubmitReceipt:
+        resource_id = str(owned_temp_resource_id or "").strip()
+        if not resource_id:
+            raise NetdiskRapidError("OPENLIST_MOVE_SOURCE_NOT_OWNED", "owned temporary resource identity is required")
+        effective = build_effective_options(self.global_options, options)
+        return await self._create_task(
+            source_type="openlist_path",
+            provider="openlist",
+            source_identity=_identity("openlist:path", path),
+            source_path=path,
+            target_cid=target_cid,
+            target_type=target_type,
+            effective_options=effective,
+            owned_temp_resource_id=resource_id,
         )
 
     async def submit_openlist_share(
@@ -291,7 +316,9 @@ class NetdiskRapidTaskService:
             error_message=None,
             increment_run_no=True,
         )
-        if record.pending_reason == "upload_fallback":
+        if record.pending_reason == "openlist_move":
+            patch = replace(patch, openlist_move_confirmed=True)
+        elif record.pending_reason == "upload_fallback":
             patch = replace(patch, upload_fallback_confirmed=True)
         else:
             patch = replace(patch, skip_confirm_gate=True)
@@ -393,6 +420,7 @@ class NetdiskRapidTaskService:
         source_share_id: str | None = None,
         source_password: str | None = None,
         effective_options: EffectiveRapidOptions | None = None,
+        owned_temp_resource_id: str | None = None,
     ) -> RapidSubmitReceipt:
         effective_options = effective_options or build_effective_options(self.global_options, RapidOptions())
         accepted_at = _now()
@@ -421,6 +449,7 @@ class NetdiskRapidTaskService:
             upload_fallback_max_bytes=effective_options.upload_fallback_max_bytes,
             single_confirm_max_bytes=getattr(effective_options, "single_confirm_max_bytes", 0),
             upload_fallback_confirm=getattr(effective_options, "upload_fallback_confirm", False),
+            owned_temp_resource_id=owned_temp_resource_id,
         )
         await self.store.create_task(record)
         await self.store.append_attempt(task_id, TransferAttemptRecord(TransferMode.REJECT, phase="submit", run_no=record.run_no))

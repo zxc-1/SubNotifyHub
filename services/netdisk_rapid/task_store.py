@@ -346,6 +346,7 @@ _RUNNING_TASK_STATUSES = {
     TaskStatus.HASHING,
     TaskStatus.RAPIDING,
     TaskStatus.UPLOADING,
+    TaskStatus.MOVING,
     TaskStatus.CLEANING,
     TaskStatus.CANCEL_REQUESTED,
 }
@@ -439,6 +440,15 @@ def _apply_task_patch(record: TransferTaskRecord, patch: TransferTaskPatch) -> T
         skip_confirm_gate=patch.skip_confirm_gate if patch.skip_confirm_gate is not None else record.skip_confirm_gate,
         allow_upload_fallback=patch.allow_upload_fallback if patch.allow_upload_fallback is not None else record.allow_upload_fallback,
         upload_fallback_confirmed=patch.upload_fallback_confirmed if patch.upload_fallback_confirmed is not None else record.upload_fallback_confirmed,
+        owned_temp_resource_id=(patch.owned_temp_resource_id if patch.owned_temp_resource_id is not UNSET_PATCH_VALUE else record.owned_temp_resource_id),
+        openlist_move_confirmed=(patch.openlist_move_confirmed if patch.openlist_move_confirmed is not None else record.openlist_move_confirmed),
+        openlist_move_task_id=(patch.openlist_move_task_id if patch.openlist_move_task_id is not UNSET_PATCH_VALUE else record.openlist_move_task_id),
+        openlist_move_source_path=(
+            patch.openlist_move_source_path if patch.openlist_move_source_path is not UNSET_PATCH_VALUE else record.openlist_move_source_path
+        ),
+        openlist_move_target_path=(
+            patch.openlist_move_target_path if patch.openlist_move_target_path is not UNSET_PATCH_VALUE else record.openlist_move_target_path
+        ),
     )
     return updated
 

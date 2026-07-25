@@ -25,7 +25,18 @@ def task(task_id="task-1"):
 
 def test_store_round_trips_task_record():
     store = InMemoryNetdiskRapidStore()
-    record = task()
+    record = task().__class__(
+        **{
+            **task().__dict__,
+            "status": TaskStatus.MOVING,
+            "transfer_mode": TransferMode.OPENLIST_MOVE,
+            "owned_temp_resource_id": "quark-saved:task-1",
+            "openlist_move_confirmed": True,
+            "openlist_move_task_id": "move-1",
+            "openlist_move_source_path": "/夸克网盘/tmp/Movie.mkv",
+            "openlist_move_target_path": "/115网盘",
+        }
+    )
 
     store.save_task(record)
 
