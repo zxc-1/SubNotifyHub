@@ -362,7 +362,7 @@ git add services/netdisk_rapid/openlist_move_client.py tests/unit/netdisk_rapid/
 - Produces: `OpenListMoveTargetResolver.resolve(target_cid: str) -> str`.
 - Consumes: `OpenListHttpApiClient.list_storages()` and `get_path_item()`.
 
-- [ ] **Step 1: Write failing root/custom/ambiguous target tests**
+- [x] **Step 1: Write failing root/custom/ambiguous target tests**
 
 ```python
 async def test_root_cid_maps_to_the_only_working_115_open_mount() -> None:
@@ -388,14 +388,14 @@ async def test_multiple_115_mounts_fail_instead_of_guessing() -> None:
     assert exc.value.code == "OPENLIST_MOVE_TARGET_AMBIGUOUS"
 ```
 
-- [ ] **Step 2: Run RED tests**
+- [x] **Step 2: Run RED tests**
 
 Run:
 `PYTHONDONTWRITEBYTECODE=1 PYTEST_ADDOPTS='-p no:cacheprovider' PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/netdisk_rapid/test_openlist_move_target.py`
 
 Expected: FAIL because the resolver module does not exist.
 
-- [ ] **Step 3: Implement CID and mount resolution**
+- [x] **Step 3: Implement CID and mount resolution**
 
 ```python
 class Pan115CidPathGateway:
@@ -436,13 +436,13 @@ class OpenListMoveTargetResolver:
 
 Test path traversal, blank/non-numeric CID, disabled storage, zero/multiple candidates, missing destination, non-directory destination, and SDK error sanitization. Do not fall back to `/115网盘` when a custom CID fails.
 
-- [ ] **Step 4: Run GREEN tests**
+- [x] **Step 4: Run GREEN tests**
 
 Run the Step 2 command.
 
 Expected: all target resolver tests PASS.
 
-- [ ] **Step 5: Commit the target slice**
+- [x] **Step 5: Commit the target slice**
 
 ```bash
 git add services/netdisk_rapid/openlist_move_target.py tests/unit/netdisk_rapid/test_openlist_move_target.py && git commit -m "feat(rapid): resolve verified OpenList 115 targets"
