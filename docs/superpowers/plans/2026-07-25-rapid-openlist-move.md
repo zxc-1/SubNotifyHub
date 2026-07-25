@@ -260,7 +260,7 @@ git add services/netdisk_rapid/models.py services/netdisk_rapid/openlist_fallbac
 - Produces: `OpenListMoveSubmission(task: OpenListMoveTask | None)`.
 - Produces: `OpenListMoveClient.submit`, `info`, `cancel`, and `retry`.
 
-- [ ] **Step 1: Write failing request/response contract tests**
+- [x] **Step 1: Write failing request/response contract tests**
 
 ```python
 async def test_submit_move_uses_one_exact_name_without_overwrite() -> None:
@@ -298,14 +298,14 @@ async def test_info_rejects_non_object_task_data_without_leaking_token() -> None
     assert "secret" not in exc.value.message
 ```
 
-- [ ] **Step 2: Run RED tests**
+- [x] **Step 2: Run RED tests**
 
 Run:
 `PYTHONDONTWRITEBYTECODE=1 PYTEST_ADDOPTS='-p no:cacheprovider' PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/netdisk_rapid/test_openlist_move_client.py`
 
 Expected: FAIL because the module does not exist.
 
-- [ ] **Step 3: Implement the focused client**
+- [x] **Step 3: Implement the focused client**
 
 ```python
 @dataclass(frozen=True, slots=True)
@@ -337,13 +337,13 @@ The client exposes these exact coroutine signatures: `submit(source_path: str, d
 
 The implementation must validate absolute paths, reject root/basename anomalies, clamp progress to `0..100`, reject booleans as numbers, sanitize error text with the OpenList token, and map transport/business failures to `OPENLIST_MOVE_REQUEST_FAILED`, `OPENLIST_MOVE_AUTH_FAILED`, `OPENLIST_MOVE_RESPONSE_INVALID`, or `OPENLIST_MOVE_TASK_FAILED`. Use `POST /api/task/move/info|cancel|retry` with query parameter `tid`; never list all OpenList tasks to identify this task.
 
-- [ ] **Step 4: Run GREEN tests**
+- [x] **Step 4: Run GREEN tests**
 
 Run the Step 2 command.
 
 Expected: all move client tests PASS, including immediate-completion responses with no task list and malformed-response cases.
 
-- [ ] **Step 5: Commit the transport slice**
+- [x] **Step 5: Commit the transport slice**
 
 ```bash
 git add services/netdisk_rapid/openlist_move_client.py tests/unit/netdisk_rapid/test_openlist_move_client.py && git commit -m "feat(rapid): add OpenList move task client"
