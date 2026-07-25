@@ -225,6 +225,33 @@ const AWAITING_TASK = {
   pending_name: 'Movie.mkv',
 }
 
+const MOVE_AWAITING_TASK = {
+  ...TASK,
+  task_id: 'task-move',
+  source_type: 'openlist_path',
+  provider: 'quark_share',
+  source_identity: 'owned:task-move',
+  source_path: '/夸克网盘/SubNotifyHub-Rapid-task-move/Movie.mkv',
+  target_cid: '987654',
+  status: 'awaiting_confirmation',
+  transfer_mode: 'openlist_move',
+  progress_bytes: 0,
+  total_bytes: 2_111_126_885,
+  error_code: null,
+  error_message: null,
+  pending_reason: 'openlist_move',
+  pending_name: 'Movie.mkv',
+}
+
+const MOVE_RUNNING_TASK = {
+  ...MOVE_AWAITING_TASK,
+  status: 'moving',
+  progress_bytes: 50_331_648,
+  pending_reason: null,
+  pending_name: null,
+  updated_at: '2026-01-01T00:02:01Z',
+}
+
 const AWAITING_ATTEMPTS = [
   {
     transfer_mode: 'metadata_bridge',
@@ -542,6 +569,142 @@ test.describe('admin_rapid 任务尝试轨迹', () => {
     await expect.poll(() => confirmCalls).toBe(1)
     await expect(page.getByText('已确认，任务将继续处理')).toBeVisible()
     await expect(drawer.getByRole('button', { name: '确认真实上传', exact: true })).toHaveCount(0)
+  })
+
+  test('移动确认简洁且列表与详情实时同步进度', async ({ page }) => {
+    await authAndMock(page)
+
+    let confirmed = false
+    let confirmCalls = 0
+    let taskGets = 0
+    await page.route('**/api/netdisk-rapid/tasks/task-move/attempts', async (route) => {
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          success: true,
+          data: {
+            items: [
+              {
+                transfer_mode: 'openlist_move',
+                phase: 'source_metadata_bridge',
+                material_mode: 'reject',
+                source_stage: 'openlist',
+                reason: 'internal move preparation',
+                error_code: null,
+                error_message: null,
+                run_no: 1,
+                created_at: '2026-01-01T00:01:00Z',
+              },
+            ],
+          },
+        }),
+      })
+    })
+    await page.route('**/api/netdisk-rapid/tasks**', async (route) => {
+      const request = route.request()
+      if (request.url().includes('/attempts')) return route.fallback()
+      const matchTask = request
+        .url()
+        .match(/\/api\/netdisk-rapid\/tasks\/(task-move)(?:\/(confirm))?$/)
+      if (matchTask) {
+        const [, taskId, action] = matchTask
+        if (request.method() === 'POST' && action === 'confirm') {
+          confirmed = true
+          confirmCalls += 1
+          return route.fulfill({
+            status: 202,
+            contentType: 'application/json',
+            body: JSON.stringify({
+              success: true,
+              data: {
+                task_id: taskId,
+                kind: 'task',
+                status: 'pending',
+                accepted_at: '2026-01-01T00:02:00Z',
+              },
+            }),
+          })
+        }
+        if (request.method() === 'GET' && !action) {
+          if (!confirmed) {
+            return route.fulfill({
+              status: 200,
+              contentType: 'application/json',
+              body: JSON.stringify({ success: true, data: MOVE_AWAITING_TASK }),
+            })
+          }
+          taskGets += 1
+          const task =
+            taskGets === 1
+              ? MOVE_RUNNING_TASK
+              : {
+                  ...MOVE_RUNNING_TASK,
+                  progress_bytes: 1_073_741_824,
+                  updated_at: '2026-01-01T00:02:03Z',
+                }
+          return route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({ success: true, data: task }),
+          })
+        }
+      }
+      if (request.method() === 'GET') {
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            success: true,
+            data: { items: [MOVE_AWAITING_TASK], next_cursor: null },
+          }),
+        })
+      }
+      return route.fallback()
+    })
+
+    await page.goto('/admin/rapid', { waitUntil: 'domcontentloaded' })
+    const card = page.locator('.rapid-task-card', { hasText: 'Movie.mkv' })
+    await expect(card).toContainText('等待确认')
+    await card.getByRole('button', { name: '详情', exact: true }).click()
+
+    const drawer = page.locator('.drawer')
+    await expect(drawer).toContainText('确认后开始移动到 115')
+    await expect(drawer.getByRole('button', { name: '确认移动', exact: true })).toBeVisible()
+    for (const technicalText of [
+      '来源类型',
+      '来源平台',
+      '来源路径',
+      '目标类型',
+      '目标目录',
+      '关键进展',
+      'OpenList',
+      'quark_share',
+      '987654',
+      '/夸克网盘',
+    ]) {
+      await expect(drawer.getByText(technicalText, { exact: false })).toHaveCount(0)
+    }
+
+    await drawer.getByRole('button', { name: '确认移动', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: '确认移动？' })
+    await expect(dialog).toContainText('确认后开始移动到 115')
+    await expect(dialog).not.toContainText('OpenList')
+    await expect(dialog).not.toContainText('task-move')
+    await expect(dialog).not.toContainText('/夸克网盘')
+    await dialog.getByRole('button', { name: '确认移动', exact: true }).click()
+
+    await expect.poll(() => confirmCalls).toBe(1)
+    await expect(page.getByText('已确认，开始移动')).toBeVisible()
+    await expect(card).toContainText('移动中')
+    await expect(card).toContainText('48.0 MB')
+    await expect(drawer).toContainText('移动中')
+    await expect(drawer.locator('.rapid-result-progress')).toContainText('48.0 MB')
+
+    await expect.poll(() => taskGets, { timeout: 5_000 }).toBeGreaterThanOrEqual(2)
+    await expect(card).toContainText('1.00 GB')
+    await expect(drawer.locator('.rapid-result-progress')).toContainText('1.00 GB')
+    expect(confirmCalls).toBe(1)
   })
 
   test('WS 静默时卡片和详情仍在两秒内同步最新进度', async ({ page }) => {

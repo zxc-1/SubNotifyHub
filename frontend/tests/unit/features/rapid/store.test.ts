@@ -423,6 +423,34 @@ describe('useRapidStore', () => {
       store.dispose()
     })
 
+    it('移动任务在 WS 静默时仍同步列表和详情进度', async () => {
+      const initial = makeTask({
+        task_id: 'move-1',
+        status: 'moving',
+        transfer_mode: 'openlist_move',
+        progress_bytes: 50_331_648,
+        total_bytes: 2_111_126_885,
+      })
+      currentMockApi.mocks.tasksList.mockResolvedValue(makePage([initial]))
+      currentMockApi.mocks.tasksAttempts.mockResolvedValue([])
+      currentMockApi.mocks.tasksGet.mockResolvedValue({
+        ...initial,
+        progress_bytes: 1_073_741_824,
+        updated_at: '2026-01-01T00:00:02Z',
+      })
+
+      const store = await getStore()
+      await store.loadTasks()
+      await store.openTask(initial)
+      await vi.advanceTimersByTimeAsync(2000)
+
+      expect(currentMockApi.mocks.tasksGet).toHaveBeenCalledWith('move-1')
+      expect(store.list.items[0].progress_bytes).toBe(1_073_741_824)
+      expect(store.drawer.task?.progress_bytes).toBe(1_073_741_824)
+
+      store.dispose()
+    })
+
     it('校准进度同时更新列表和当前详情且不重复加载 attempts', async () => {
       const initial = makeTask({
         task_id: 't1',

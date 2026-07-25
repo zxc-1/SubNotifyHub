@@ -139,7 +139,18 @@ def _task_page_keyboard(page: RapidTaskPage) -> dict[str, Any]:
     for item in page.tasks[:8]:
         if item.status == "failed":
             rows.append([{"text": f"🔁 重试 {item.task_id}", "callback_data": f"{prefix}retry:{item.task_id}"}])
-        elif item.status in {"pending", "detecting", "probing_native", "receiving", "resolving_openlist", "preflighting", "hashing", "rapiding", "uploading"}:
+        elif item.status in {
+            "pending",
+            "detecting",
+            "probing_native",
+            "receiving",
+            "resolving_openlist",
+            "preflighting",
+            "hashing",
+            "rapiding",
+            "uploading",
+            "moving",
+        }:
             rows.append([{"text": f"⛔ 取消 {item.task_id}", "callback_data": f"{prefix}cancel:{item.task_id}"}])
     rows.append([{"text": "⬅️ 返回", "callback_data": "tgm:go:rapid"}])
     return {"inline_keyboard": rows}

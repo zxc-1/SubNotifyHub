@@ -29,6 +29,7 @@ const STATUS_META: Record<string, StatusMeta> = {
   hashing: { label: '计算哈希', tone: 'running' },
   rapiding: { label: '秒传中', tone: 'running' },
   uploading: { label: '上传中', tone: 'running' },
+  moving: { label: '移动中', tone: 'running' },
   cancel_requested: { label: '取消中', tone: 'running' },
   awaiting_confirmation: { label: '等待确认', tone: 'waiting' },
   success: { label: '成功', tone: 'success' },
@@ -56,12 +57,13 @@ const RUNNING_STATES = new Set([
   'hashing',
   'rapiding',
   'uploading',
+  'moving',
   'cancel_requested',
   'awaiting_confirmation',
   'cleaning',
 ])
 
-const BYTE_PROGRESS_STATES = new Set(['hashing', 'uploading'])
+const BYTE_PROGRESS_STATES = new Set(['hashing', 'uploading', 'moving'])
 
 export function isTerminalTask(status: string | null | undefined): boolean {
   return !!status && TERMINAL_STATES.has(status)
@@ -143,6 +145,7 @@ const TRANSFER_MODE_LABELS: Record<string, string> = {
   metadata_bridge: '读取文件信息',
   hybrid_hash_then_rapid: '计算哈希后秒传',
   rapid_then_upload: '真实上传',
+  openlist_move: '移动到 115',
   direct_link_only: '仅取得直链',
   reject: '未完成传输',
 }
@@ -237,6 +240,13 @@ export function keyProgressItems(
   attempts: RapidAttemptView[],
   task: RapidTaskView,
 ): RapidKeyProgressItem[] {
+  if (
+    task.transfer_mode === 'openlist_move' ||
+    task.pending_reason === 'openlist_move' ||
+    task.status === 'moving'
+  ) {
+    return []
+  }
   const items: RapidKeyProgressItem[] = []
   let confirmationKind: 'upload' | 'continue' =
     task.pending_reason === 'upload_fallback' ? 'upload' : 'continue'
@@ -336,12 +346,41 @@ const RUNNING_DETAILS: Record<string, string> = {
   hashing: '正在读取源文件并计算 115 秒传所需哈希。',
   rapiding: '正在向 115 发起秒传。',
   uploading: '正在把源文件真实上传到 115。',
+  moving: '正在移动到 115。',
   cancel_requested: '正在停止任务并清理执行状态。',
   cleaning: '正在清理临时资源。',
 }
 
 export function taskSummary(task: RapidTaskView): TaskSummary {
   const status = String(task.status || '')
+  const isMoveTask =
+    task.transfer_mode === 'openlist_move' ||
+    task.pending_reason === 'openlist_move' ||
+    status === 'moving'
+  if (isMoveTask && status === 'awaiting_confirmation') {
+    return {
+      result: '等待确认',
+      detail: '确认后开始移动到 115。',
+      next: '确认移动，或取消任务',
+      tone: 'waiting',
+    }
+  }
+  if (isMoveTask && status === 'moving') {
+    return {
+      result: '移动中',
+      detail: RUNNING_DETAILS.moving,
+      next: null,
+      tone: 'running',
+    }
+  }
+  if (isMoveTask && (status === 'success' || status === 'cleaned')) {
+    return {
+      result: '已完成',
+      detail: '文件已移动到 115。',
+      next: null,
+      tone: 'success',
+    }
+  }
   if (status === 'awaiting_confirmation') {
     if (task.pending_reason === 'upload_fallback') {
       return {

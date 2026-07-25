@@ -30,6 +30,7 @@ _RUNNING_STATUSES = frozenset(
         "hashing",
         "rapiding",
         "uploading",
+        "moving",
     }
 )
 _RUNTIME_UNAVAILABLE_MESSAGE = "秒传运行时未就绪，请检查 Rapid 配置和启动状态"
@@ -808,7 +809,14 @@ def _format_confirmation_prompt(ctx: RapidTaskNotificationContext, task: Any) ->
     reason = str(getattr(task, "pending_reason", "") or "").strip().lower()
     name = str(getattr(task, "pending_name", "") or "-")
     size_text = _format_bytes(getattr(task, "total_bytes", 0))
-    if reason == "upload_fallback":
+    if reason == "openlist_move":
+        lines = [
+            "⏸ 等待确认",
+            f"文件：{name}",
+            "确认后开始移动到 115",
+        ]
+        confirm_text = "✅ 确认移动"
+    elif reason == "upload_fallback":
         lines = [
             "⚠️ 无法秒传，需真实上传（会产生流量）",
             f"文件：{name}",
@@ -856,6 +864,8 @@ def _format_terminal_notification(ctx: RapidTaskNotificationContext, task: Any, 
     target_label = ctx.target_label or "-"
     task_id = str(getattr(task, "task_id", "") or ctx.task_id)
     if status == "success":
+        if str(getattr(task, "transfer_mode", "") or "") == "openlist_move":
+            return "✅ 已完成"
         return redact_rapid_text(
             "\n".join(
                 [

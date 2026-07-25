@@ -2,7 +2,7 @@
 // 后端：services/netdisk_rapid/models.py（RapidTaskView / RapidBatchView）
 // 接口：admin/routes_netdisk_rapid.py，挂在 /api/netdisk-rapid（注意：不带 /admin 前缀）
 
-// ============ 状态枚举（与后端 TaskStatus 对齐，共 17 态） ============
+// ============ 状态枚举（与后端 TaskStatus 对齐，共 18 态） ============
 
 export type TaskStatus =
   | 'pending'
@@ -14,6 +14,7 @@ export type TaskStatus =
   | 'hashing'
   | 'rapiding'
   | 'uploading'
+  | 'moving'
   | 'cancel_requested'
   | 'awaiting_confirmation'
   | 'success'
@@ -62,7 +63,7 @@ export interface RapidTaskView {
   total_bytes: number
   error_code: string | null
   error_message: string | null
-  pending_reason: 'oversize' | 'upload_fallback' | string | null
+  pending_reason: 'oversize' | 'upload_fallback' | 'openlist_move' | string | null
   pending_name: string | null
   created_at: string
   updated_at: string

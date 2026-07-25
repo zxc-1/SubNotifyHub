@@ -682,7 +682,7 @@ git add services/netdisk_rapid/task_runner.py services/netdisk_rapid/runtime_fac
 - Consumes: public task status `moving` and pending reason `openlist_move`.
 - Produces: user-facing labels only; no new backend API fields.
 
-- [ ] **Step 1: Write failing readable-state tests**
+- [x] **Step 1: Write failing readable-state tests**
 
 ```typescript
 it('renders OpenList movement as a live byte-progress task', () => {
@@ -721,7 +721,7 @@ async def test_move_confirmation_uses_one_plain_language_message(monkeypatch) ->
     assert len(keyboard["inline_keyboard"][0]) == 2
 ```
 
-- [ ] **Step 2: Run RED frontend and TG tests**
+- [x] **Step 2: Run RED frontend and TG tests**
 
 Run:
 `PYTHONDONTWRITEBYTECODE=1 PYTEST_ADDOPTS='-p no:cacheprovider' PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_tg_rapid_terminal_notification.py tests/unit/test_tg_rapid_callbacks_config.py`
@@ -731,7 +731,7 @@ Run:
 
 Expected: FAIL because `moving` and `openlist_move` have no readable mapping.
 
-- [ ] **Step 3: Implement the presentation mapping**
+- [x] **Step 3: Implement the presentation mapping**
 
 ```typescript
 export type TaskStatus =
@@ -749,14 +749,14 @@ const BYTE_PROGRESS_STATES = new Set(['hashing', 'uploading', 'moving'])
 
 Map `pending_reason === 'openlist_move'` to button label `确认移动` and sentence `确认后开始移动到 115`。Add `moving` to TG active-state sets. Keep OpenList task IDs, internal phase names, and raw errors out of the detail component.
 
-- [ ] **Step 4: Run GREEN UI/TG tests and e2e detail test**
+- [x] **Step 4: Run GREEN UI/TG tests and e2e detail test**
 
 Run both Step 2 commands, then:
 `cd frontend && npx playwright test tests/e2e/rapid-attempts.spec.ts --project=chromium`
 
 Expected: all selected tests PASS; the e2e drawer shows changing byte progress and no technical move metadata.
 
-- [ ] **Step 5: Commit the presentation slice**
+- [x] **Step 5: Commit the presentation slice**
 
 ```bash
 git add tg_bot/features/rapid/service.py tg_bot/features/rapid/callbacks.py frontend/src/features/rapid/types.ts frontend/src/features/rapid/utils.ts frontend/src/features/rapid/components/RapidTaskDetail.vue tests/unit/test_tg_rapid_terminal_notification.py tests/unit/test_tg_rapid_callbacks_config.py frontend/tests/unit/features/rapid/utils.test.ts frontend/tests/unit/features/rapid/store.test.ts frontend/tests/e2e/rapid-attempts.spec.ts && git commit -m "feat(rapid): show readable OpenList move progress"
@@ -828,7 +828,7 @@ Run TG tests:
 `PYTHONDONTWRITEBYTECODE=1 PYTEST_ADDOPTS='-p no:cacheprovider' PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_tg_rapid_submit_service.py tests/unit/test_tg_rapid_terminal_notification.py tests/unit/test_tg_rapid_callbacks_config.py`
 
 Run frontend tests and build:
-`cd frontend && npm run test:unit -- --run && npm run type-check && npm run build`
+`cd frontend && npm run test:unit -- --run && npm run typecheck && npm run build`
 
 Run lint/format/diff checks from repository root:
 `PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. .venv/bin/python3.12 -m ruff check --no-cache services/netdisk_rapid tests/unit/netdisk_rapid tests/integration/test_netdisk_rapid_fake_server.py`

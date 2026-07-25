@@ -74,6 +74,71 @@ describe('rapid user-facing labels', () => {
     })
   })
 
+  it('把文件移动显示为实时字节进度任务', () => {
+    expect(statusMeta('moving')).toEqual({ label: '移动中', tone: 'running' })
+    expect(isRunningTask('moving')).toBe(true)
+    expect(isByteProgressTask('moving')).toBe(true)
+    expect(
+      taskSummary(
+        makeTask({
+          status: 'moving',
+          transfer_mode: 'openlist_move',
+          progress_bytes: 512,
+        }),
+      ),
+    ).toMatchObject({
+      result: '移动中',
+      detail: '正在移动到 115。',
+      next: null,
+      tone: 'running',
+    })
+  })
+
+  it('移动确认和完成只显示可读结果', () => {
+    const confirmation = taskSummary(
+      makeTask({
+        status: 'awaiting_confirmation',
+        transfer_mode: 'openlist_move',
+        pending_reason: 'openlist_move',
+        pending_name: 'Movie.mkv',
+      }),
+    )
+    const completed = taskSummary(
+      makeTask({ status: 'success', transfer_mode: 'openlist_move' }),
+    )
+
+    expect(confirmation).toMatchObject({
+      result: '等待确认',
+      detail: '确认后开始移动到 115。',
+      next: '确认移动，或取消任务',
+      tone: 'waiting',
+    })
+    expect(completed).toMatchObject({
+      result: '已完成',
+      detail: '文件已移动到 115。',
+      next: null,
+      tone: 'success',
+    })
+    expect(JSON.stringify({ confirmation, completed })).not.toMatch(/OpenList|task_id|内部路径/)
+    expect(transferModeLabel('openlist_move')).toBe('移动到 115')
+  })
+
+  it('移动任务不展示内部尝试轨迹', () => {
+    const items = keyProgressItems(
+      [
+        makeAttempt({
+          transfer_mode: 'openlist_move',
+          phase: 'openlist_move_poll',
+          error_code: 'OPENLIST_API_FAILED',
+          error_message: 'task_id=move-1 /internal/source/Movie.mkv',
+        }),
+      ],
+      makeTask({ status: 'moving', transfer_mode: 'openlist_move' }),
+    )
+
+    expect(items).toEqual([])
+  })
+
   it('把内部模式和阶段翻译为中文', () => {
     expect(transferModeLabel('target_hash_rapid')).toBe('115 秒传')
     expect(transferModeLabel('rapid_then_upload')).toBe('真实上传')

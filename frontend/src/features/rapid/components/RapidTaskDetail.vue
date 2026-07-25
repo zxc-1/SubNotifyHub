@@ -31,6 +31,14 @@ const { drawer } = storeToRefs(store)
 const task = computed(() => drawer.value.task)
 const batch = computed(() => drawer.value.batch)
 const attempts = computed(() => drawer.value.attempts)
+const isMoveTask = computed(() => {
+  const current = task.value
+  return (
+    current?.transfer_mode === 'openlist_move' ||
+    current?.pending_reason === 'openlist_move' ||
+    current?.status === 'moving'
+  )
+})
 const keyProgress = computed(() => (task.value ? keyProgressItems(attempts.value, task.value) : []))
 const busy = ref(false)
 
@@ -66,6 +74,14 @@ const showProgress = computed(
 const rows = computed(() => {
   const current = task.value
   if (!current) return [] as Array<{ k: string; v: string }>
+  if (isMoveTask.value) {
+    const moveRows: Array<{ k: string; v: string }> = []
+    if (current.total_bytes > 0) {
+      moveRows.push({ k: '文件大小', v: formatBytes(current.total_bytes) })
+    }
+    moveRows.push({ k: '更新时间', v: formatDateTime(current.updated_at) })
+    return moveRows
+  }
   const out: Array<{ k: string; v: string }> = [
     { k: '来源类型', v: sourceLabel(current.source_type) },
     { k: '来源平台', v: current.provider || '—' },
@@ -82,9 +98,11 @@ const rows = computed(() => {
 const showRetry = computed(() => !!task.value && canRetry(String(task.value.status)))
 const showCancel = computed(() => !!task.value && canCancel(String(task.value.status)))
 const showConfirm = computed(() => !!task.value && canConfirm(String(task.value.status)))
-const confirmLabel = computed(() =>
-  task.value?.pending_reason === 'upload_fallback' ? '确认真实上传' : '确认继续处理',
-)
+const confirmLabel = computed(() => {
+  if (task.value?.pending_reason === 'openlist_move') return '确认移动'
+  if (task.value?.pending_reason === 'upload_fallback') return '确认真实上传'
+  return '确认继续处理'
+})
 
 async function onRetry(): Promise<void> {
   if (!task.value) return
@@ -103,18 +121,21 @@ async function onConfirm(): Promise<void> {
   const current = task.value
   if (!current) return
   const uploadFallback = current.pending_reason === 'upload_fallback'
+  const openListMove = current.pending_reason === 'openlist_move'
   const ok = await confirm({
-    title: uploadFallback ? '确认真实上传？' : '确认继续处理？',
-    message: uploadFallback
-      ? '秒传未命中，确认后会从源网盘读取文件并上传到 115。会消耗带宽并可能需要较长时间。'
-      : '确认后任务将继续处理该大文件，可能需要较长时间。',
-    okText: uploadFallback ? '确认上传' : '确认继续',
+    title: openListMove ? '确认移动？' : uploadFallback ? '确认真实上传？' : '确认继续处理？',
+    message: openListMove
+      ? '确认后开始移动到 115。'
+      : uploadFallback
+        ? '秒传未命中，确认后会从源网盘读取文件并上传到 115。会消耗带宽并可能需要较长时间。'
+        : '确认后任务将继续处理该大文件，可能需要较长时间。',
+    okText: openListMove ? '确认移动' : uploadFallback ? '确认上传' : '确认继续',
   })
   if (!ok) return
   busy.value = true
   try {
     await store.confirmTask(current.task_id)
-    toast.success('已确认，任务将继续处理')
+    toast.success(openListMove ? '已确认，开始移动' : '已确认，任务将继续处理')
   } catch (err) {
     toast.error(err instanceof Error ? err.message : '确认失败')
   } finally {

@@ -43,6 +43,59 @@ async def test_watch_rapid_task_terminal_state_sends_success_receipt(monkeypatch
     assert sent == [(1001, "✅ 秒传成功\n来源：quark_share\n目标：115 默认目录\n任务：task-1")]
 
 
+def test_move_confirmation_uses_one_plain_language_message() -> None:
+    task = SimpleNamespace(
+        task_id="task-1",
+        status="awaiting_confirmation",
+        pending_reason="openlist_move",
+        pending_name="Movie.mkv",
+        total_bytes=2_111_126_885,
+        provider="quark_share",
+        error_code=None,
+        error_message=None,
+    )
+
+    text, keyboard = service._format_confirmation_prompt(
+        service.RapidTaskNotificationContext(
+            chat_id=1001,
+            task_id="task-1",
+            provider="quark_share",
+            target_label="115 默认目录",
+        ),
+        task,
+    )
+
+    assert text == "⏸ 等待确认\n文件：Movie.mkv\n确认后开始移动到 115"
+    assert "OpenList" not in text
+    assert "task-1" not in text
+    buttons = keyboard["inline_keyboard"][0]
+    assert [button["text"] for button in buttons] == ["✅ 确认移动", "❌ 取消"]
+
+
+def test_move_success_notification_only_says_completed() -> None:
+    task = SimpleNamespace(
+        task_id="task-1",
+        status="success",
+        transfer_mode="openlist_move",
+        provider="quark_share",
+        error_code=None,
+        error_message=None,
+    )
+
+    text = service._format_terminal_notification(
+        service.RapidTaskNotificationContext(
+            chat_id=1001,
+            task_id="task-1",
+            provider="quark_share",
+            target_label="115 默认目录",
+        ),
+        task,
+        status="success",
+    )
+
+    assert text == "✅ 已完成"
+
+
 @pytest.mark.asyncio
 async def test_watch_rapid_task_terminal_state_redacts_success_dynamic_fields(monkeypatch: pytest.MonkeyPatch) -> None:
     sent: list[str] = []
