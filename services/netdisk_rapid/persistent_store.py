@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 from contextlib import asynccontextmanager
 from dataclasses import asdict, replace
@@ -11,6 +12,7 @@ from typing import Any, AsyncIterator
 
 from core.data_paths import resolve_file_with_data_fallback
 from core.db.aiosqlite_lifecycle import close_aiosqlite_connection
+from core.logging import get_biz_logger_adapter
 from services.netdisk_rapid.errors import NetdiskRapidError
 from services.netdisk_rapid.models import (
     BatchExpansionStatus,
@@ -37,6 +39,8 @@ try:  # pragma: no cover - exercised in environments with optional dep installed
     import aiosqlite  # type: ignore
 except ImportError:  # pragma: no cover
     aiosqlite = None  # type: ignore
+
+biz = get_biz_logger_adapter(__name__)
 
 
 class PersistentNetdiskRapidStore(AsyncInMemoryNetdiskRapidStore):
@@ -425,6 +429,25 @@ def _encode(value: Any) -> Any:
     return value
 
 
+def _known_fields(data: dict[str, Any], record_cls: type, *, kind: str) -> dict[str, Any]:
+    """仅保留 dataclass 已定义的字段，丢弃 schema 漂移遗留的未知键。
+
+    旧 runtime.db 里的记录可能带有当前版本已删除的字段（如历史 pending_name）。
+    dataclass 用 `**data` 展开时未知键会抛 TypeError，导致 resume 阶段崩溃、整个 app
+    启动失败。此处按当前 dataclass 字段过滤，并对丢弃的键名（仅键名，不含值，避免泄漏
+    机密）打一条可操作的告警，让 schema 漂移优雅降级而不是硬崩。
+    """
+    allowed = {f.name for f in dataclasses.fields(record_cls)}
+    unknown = [key for key in data if key not in allowed]
+    if unknown:
+        biz.warn(
+            "⚠️ 秒传持久化记录含未知字段，已忽略以兼容旧数据。建议：确认存储版本与代码版本匹配。",
+            kind=kind,
+            unknown_fields=",".join(sorted(unknown)),
+        )
+    return {key: value for key, value in data.items() if key in allowed}
+
+
 def _dt(value: str) -> datetime:
     try:
         parsed = datetime.fromisoformat(value)
@@ -452,7 +475,7 @@ def _decode_task(payload: dict[str, Any]) -> TransferTaskRecord:
         data["progress_bytes"] = _non_negative_int(data["progress_bytes"])
     if "total_bytes" in data:
         data["total_bytes"] = _non_negative_int(data["total_bytes"])
-    return TransferTaskRecord(**data)
+    return TransferTaskRecord(**_known_fields(data, TransferTaskRecord, kind="task"))
 
 
 def _decode_attempt(payload: dict[str, Any]) -> TransferAttemptRecord:
@@ -461,7 +484,7 @@ def _decode_attempt(payload: dict[str, Any]) -> TransferAttemptRecord:
     data["material_mode"] = __import__("services.netdisk_rapid.models", fromlist=["MaterialMode"]).MaterialMode(data["material_mode"])
     data["source_stage"] = SourceStage(data["source_stage"])
     data["created_at"] = _dt(data["created_at"])
-    return TransferAttemptRecord(**data)
+    return TransferAttemptRecord(**_known_fields(data, TransferAttemptRecord, kind="attempt"))
 
 
 def _decode_batch(payload: dict[str, Any]) -> BatchTaskRecord:
@@ -490,7 +513,7 @@ def _decode_batch(payload: dict[str, Any]) -> BatchTaskRecord:
         data["total_bytes"] = _non_negative_int(data["total_bytes"])
     if "processed_bytes" in data:
         data["processed_bytes"] = _non_negative_int(data["processed_bytes"])
-    return BatchTaskRecord(**data)
+    return BatchTaskRecord(**_known_fields(data, BatchTaskRecord, kind="batch"))
 
 
 def _decode_batch_item(payload: dict[str, Any]) -> BatchItemRecord:
@@ -499,7 +522,7 @@ def _decode_batch_item(payload: dict[str, Any]) -> BatchItemRecord:
     data["created_at"] = _dt(data["created_at"])
     data["updated_at"] = _dt(data["updated_at"])
     data["size"] = _non_negative_int(data.get("size", 0))
-    return BatchItemRecord(**data)
+    return BatchItemRecord(**_known_fields(data, BatchItemRecord, kind="batch_item"))
 
 
 def _decode_material(payload: dict[str, Any]) -> MaterialCacheRecord:
@@ -530,7 +553,7 @@ def _decode_temp(payload: dict[str, Any]) -> TemporaryResourceRecord:
         data[key] = _dt(data[key])
     if "cleanup_attempt_count" in data:
         data["cleanup_attempt_count"] = _non_negative_int(data["cleanup_attempt_count"])
-    return TemporaryResourceRecord(**data)
+    return TemporaryResourceRecord(**_known_fields(data, TemporaryResourceRecord, kind="temp_resource"))
 
 
 def _decode_owner(payload: dict[str, Any]) -> TempResourceOwnerRecord:
@@ -539,7 +562,7 @@ def _decode_owner(payload: dict[str, Any]) -> TempResourceOwnerRecord:
         data[key] = _dt(data[key])
     if "active" in data:
         data["active"] = _bool_value(data["active"])
-    return TempResourceOwnerRecord(**data)
+    return TempResourceOwnerRecord(**_known_fields(data, TempResourceOwnerRecord, kind="temp_owner"))
 
 
 def _bool_value(value: Any) -> bool:
