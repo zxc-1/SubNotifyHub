@@ -218,7 +218,7 @@ class NetdiskRapidRuntimeFactory:
         targets = {"115_normal": normal_target, "115_open": open_target}
         upload_targets: dict[str, Any] = {}
         if normal_configured:
-            upload_targets["115_normal"] = Pan115NormalUploadStrategy(cookie=normal_cookie, http_client=http_client)
+            upload_targets["115_normal"] = Pan115NormalUploadStrategy(cookie=normal_cookie)
         if open_configured:
             upload_targets["115_open"] = Pan115OpenUploadStrategy(token_provider=open_token_provider, http_client=http_client)
         uploader = _RuntimeUploadFallback(upload_targets) if config.upload_fallback_enabled else DisabledUploadFallback()
@@ -285,6 +285,19 @@ class NetdiskRapidRuntimeFactory:
         await runtime.shutdown()
         self._runtime = None
         app.state.netdisk_rapid = None
+
+
+def build_probe_capability_gateway(*, base_url: str, token: str) -> OpenListCapabilityGateway:
+    """Build a one-shot capability gateway bound to the given base_url/token.
+
+    Used by the "test connection before save" probe endpoint: it must exercise the
+    values currently typed into the form, not the (possibly stale) runtime singleton.
+    TTL is tiny so a fresh probe never returns a cached verdict from a prior call.
+    """
+    http_client = _SharedHttpClientProxy()
+    openlist_api = OpenListHttpApiClient(base_url=base_url or "", token=token or "", http_client=http_client)
+    credential_gateway = OpenListStorageCredentialGateway(openlist_api, ttl_seconds=1)
+    return OpenListCapabilityGateway(openlist_api, ttl_seconds=1, credential_gateway=credential_gateway)
 
 
 def _has_any_runtime_transport(settings: Any, config) -> bool:
@@ -386,6 +399,7 @@ class _RuntimeUploadFallback:
         *,
         file_name: str | None = None,
         file_size: int | None = None,
+        file_sha1: str | None = None,
         target_type: str | None = None,
         progress_sink: UploadProgressSink | None = None,
     ) -> RapidUploadResult:
@@ -394,7 +408,13 @@ class _RuntimeUploadFallback:
         strategy = self._target_strategies.get(str(target_type or ""))
         if strategy is None:
             return RapidUploadResult(False, None, None, False, "TARGET_TRANSPORT_NOT_CONFIGURED", f"target upload is not configured: {target_type}")
-        request = UploadFallbackRequest(source_identity=source_identity, file_name=file_name, file_size=file_size, target_cid=target_cid)
+        request = UploadFallbackRequest(
+            source_identity=source_identity,
+            file_name=file_name,
+            file_size=file_size,
+            target_cid=target_cid,
+            file_sha1=file_sha1,
+        )
         return await self._uploader.upload(request, reader, strategy, progress_sink=progress_sink)
 
 

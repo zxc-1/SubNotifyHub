@@ -130,6 +130,18 @@ class FakeUploader:
         return RapidUploadResult(True, "uploaded-id", 1, False)
 
 
+class FailedUploader:
+    def upload(self, source, reader, target_cid):
+        return RapidUploadResult(
+            False,
+            None,
+            200,
+            False,
+            "UPLOAD_FALLBACK_FAILED",
+            "target upload response was not valid JSON (HTTP 200)",
+        )
+
+
 class ProgressUploader:
     def __init__(self):
         self.called = False
@@ -142,10 +154,12 @@ class ProgressUploader:
         *,
         file_name=None,
         file_size=None,
+        file_sha1=None,
         target_type=None,
         progress_sink=None,
     ):
         self.called = True
+        assert file_sha1 == "B" * 40
         assert progress_sink is not None
         await progress_sink(3, 6)
         await progress_sink(6, 6)
@@ -357,6 +371,25 @@ async def test_rapid_then_upload_runs_only_for_miss_with_policy_size_allowed():
     assert uploader.called is True
     assert app.store.list_tasks()[-1].transfer_mode is TransferMode.RAPID_THEN_UPLOAD
     assert any(a.phase == "upload_fallback" for a in result.attempts)
+
+
+async def test_rapid_then_upload_propagates_upload_failure_instead_of_rapid_miss():
+    target = FakeTarget(success=False, error_code="TARGET_RAPID_MISS")
+    app = usecase(
+        FakeNativeRegistry(NativeProbeResult()),
+        FakeFallback(source(), FakeReader()),
+        {"115_normal": target, "115_open": FakeTarget()},
+        uploader=FailedUploader(),
+        policy=UploadFallbackPolicy(enabled=True, max_bytes=6),
+    )
+
+    result = await app.transfer_openlist(OpenListInput("path", "/a.mkv", None, None, None), target_cid="0", target_type="115_normal")
+
+    assert result.success is False
+    assert result.error_code == "UPLOAD_FALLBACK_FAILED"
+    assert result.error_message == "target upload response was not valid JSON (HTTP 200)"
+    assert app.store.list_tasks()[-1].error_code == "UPLOAD_FALLBACK_FAILED"
+    assert app.store.list_tasks()[-1].error_message == "target upload response was not valid JSON (HTTP 200)"
 
 
 async def test_openlist_usecase_reports_preflight_hash_rapid_and_upload_progress():

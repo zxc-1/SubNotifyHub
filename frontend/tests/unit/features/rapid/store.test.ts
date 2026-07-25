@@ -80,6 +80,7 @@ function createMockApi(): {
     batchesRetry: ReturnType<typeof vi.fn>
     batchesCancel: ReturnType<typeof vi.fn>
     capabilitiesGet: ReturnType<typeof vi.fn>
+    capabilitiesProbe: ReturnType<typeof vi.fn>
   }
 } {
   const mocks = {
@@ -94,6 +95,7 @@ function createMockApi(): {
     batchesRetry: vi.fn(),
     batchesCancel: vi.fn(),
     capabilitiesGet: vi.fn(),
+    capabilitiesProbe: vi.fn(),
   }
   const api: RapidApi = {
     tasks: {
@@ -112,6 +114,7 @@ function createMockApi(): {
     },
     capabilities: {
       get: mocks.capabilitiesGet,
+      probe: mocks.capabilitiesProbe,
     },
   }
   return { api, mocks }

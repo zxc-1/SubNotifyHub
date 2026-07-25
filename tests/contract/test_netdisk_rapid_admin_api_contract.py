@@ -189,6 +189,9 @@ def test_admin_registry_exposes_all_netdisk_rapid_fields_in_cloud115_group() -> 
     assert fields["rapid_temp_resource_ttl_seconds"].env_key == "NETDISK_RAPID_TEMP_RESOURCE_TTL_SECONDS"
     assert fields["rapid_cleanup_interval_seconds"].env_key == "NETDISK_RAPID_CLEANUP_INTERVAL_SECONDS"
     assert fields["rapid_cleanup_batch_size"].env_key == "NETDISK_RAPID_CLEANUP_BATCH_SIZE"
+    # 确认闸门字段：前端 fieldRegistry 引用它们，admin_config 必须同步登记，否则保存报 unknown config field。
+    assert fields["rapid_upload_fallback_confirm"].env_key == "NETDISK_RAPID_UPLOAD_FALLBACK_CONFIRM"
+    assert fields["rapid_single_confirm_max_bytes"].env_key == "NETDISK_RAPID_SINGLE_CONFIRM_MAX_BYTES"
 
 
 def test_router_is_included_by_admin_routes_and_requires_auth() -> None:

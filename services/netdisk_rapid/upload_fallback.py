@@ -26,6 +26,7 @@ class UploadFallback(Protocol):
         *,
         file_name: str | None = None,
         file_size: int | None = None,
+        file_sha1: str | None = None,
         target_type: str | None = None,
         progress_sink: Callable[[int, int], Awaitable[None] | None] | None = None,
     ) -> RapidUploadResult:
@@ -41,6 +42,7 @@ class DisabledUploadFallback:
         *,
         file_name: str | None = None,
         file_size: int | None = None,
+        file_sha1: str | None = None,
         target_type: str | None = None,
         progress_sink: Callable[[int, int], Awaitable[None] | None] | None = None,
     ) -> RapidUploadResult:

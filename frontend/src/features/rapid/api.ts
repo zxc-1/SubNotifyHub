@@ -58,6 +58,8 @@ export interface ListTasksParams {
 export interface RapidApi {
   capabilities: {
     get(refresh?: boolean, signal?: AbortSignal): Promise<RapidOpenListCapabilities>
+    // 用「表单当前值」探测（保存前测试连接），而非运行时固化配置。
+    probe(input: { base_url: string; token: string }, signal?: AbortSignal): Promise<RapidOpenListCapabilities>
   }
   tasks: {
     list(params?: ListTasksParams, signal?: AbortSignal): Promise<RapidTaskPage>
@@ -85,6 +87,10 @@ export function useRapidApi(): RapidApi {
           refresh ? { refresh: true } : undefined,
           { signal },
         )
+        return unwrap<RapidOpenListCapabilities>(raw)
+      },
+      async probe(input, signal) {
+        const raw = await api.post(`${PREFIX}/capabilities/probe`, input, { signal })
         return unwrap<RapidOpenListCapabilities>(raw)
       },
     },

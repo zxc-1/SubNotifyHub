@@ -428,6 +428,21 @@ async def test_runtime_factory_configures_115open_upload_fallback_and_native_pro
     await factory.shutdown(app)
 
 
+async def test_runtime_factory_wires_normal_115_fallback_to_direct_sdk_upload_strategy():
+    settings = SimpleNamespace(
+        NETDISK_RAPID_ENABLED=True,
+        NETDISK_RAPID_UPLOAD_FALLBACK_ENABLED=True,
+        NETDISK_RAPID_UPLOAD_FALLBACK_MAX_BYTES=1024,
+        CLOUD115_COOKIE="UID=secret",
+    )
+    factory = NetdiskRapidRuntimeFactory(settings=settings, store=AsyncInMemoryNetdiskRapidStore())
+
+    components = await factory._build_runtime_components(factory._store, runtime_factory_module.build_runtime_config(settings))
+    target = components.runner.usecase.uploader._target_strategies["115_normal"]
+
+    assert callable(target.upload_file)
+
+
 async def test_runtime_upload_fallback_preserves_negative_file_size_for_uploader_validation():
     class Reader:
         async def read_range(self, offset: int, length: int) -> bytes:

@@ -240,8 +240,21 @@ class Pan115OpenUploadStrategy:
         token = await maybe_await(self._token_provider.get_access_token())
         self._remember_token(token)
         response = await maybe_await(self._http_client.post(self.BASE_URL + path, json=payload, headers={"Authorization": f"Bearer {token}"}, content=content))
-        body = await maybe_await(response.json())
-        result = dict(body) if isinstance(body, dict) else {"message": str(body)}
+        try:
+            body = await maybe_await(response.json())
+        except (TypeError, ValueError):
+            result = {
+                "_error_code": "UPLOAD_FALLBACK_FAILED",
+                "message": self._invalid_response_message(response),
+            }
+        else:
+            if isinstance(body, dict):
+                result = dict(body)
+            else:
+                result = {
+                    "_error_code": "UPLOAD_FALLBACK_FAILED",
+                    "message": "target upload response must be a JSON object",
+                }
         status_code = getattr(response, "status_code", None)
         if status_code is not None:
             result["_http_status"] = status_code
@@ -254,7 +267,24 @@ class Pan115OpenUploadStrategy:
             return await self._post(path, payload, content=content, allow_refresh=False)
         return result
 
+    def _invalid_response_message(self, response: Any) -> str:
+        message = "target upload response was not valid JSON"
+        details: list[str] = []
+        status_code = getattr(response, "status_code", None)
+        if status_code is not None:
+            details.append(f"HTTP {status_code}")
+        headers = getattr(response, "headers", None)
+        if hasattr(headers, "get"):
+            content_type = headers.get("content-type") or headers.get("Content-Type")
+            if content_type:
+                details.append(f"content-type {redact_sensitive_text(content_type)}")
+        if details:
+            message += f" ({', '.join(details)})"
+        return message
+
     def _payload_failed(self, payload: dict[str, object]) -> bool:
+        if payload.get("_error_code"):
+            return True
         if payload.get("state") is False or payload.get("ok") is False:
             return True
         return self._status(payload) >= 400

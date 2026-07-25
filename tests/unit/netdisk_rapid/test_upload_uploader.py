@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import pytest
 
+from services.netdisk_rapid.errors import NetdiskRapidError
 from services.netdisk_rapid.models import RapidUploadResult
 from services.netdisk_rapid.upload_uploader import UploadFallbackRequest, UploadFallbackUploader, UploadSession
 
@@ -53,6 +54,27 @@ class FakeTargetStrategy:
 
     async def abort_upload(self, session: UploadSession) -> None:
         self.aborted.append(session)
+
+
+class DomainErrorTargetStrategy(FakeTargetStrategy):
+    async def begin_upload(self, request: UploadFallbackRequest) -> UploadSession:
+        raise NetdiskRapidError("UPLOAD_FALLBACK_FAILED", "target upload response was not valid JSON")
+
+
+class DirectUploadTargetStrategy:
+    def __init__(self) -> None:
+        self.requests: list[UploadFallbackRequest] = []
+        self.payloads: list[bytes] = []
+
+    async def upload_file(self, request, reader, *, progress_sink=None):
+        self.requests.append(request)
+        self.payloads.append(await reader.read_range(0, request.file_size))
+        if progress_sink is not None:
+            await progress_sink(request.file_size, request.file_size)
+        return RapidUploadResult(True, "target-file", 1, False)
+
+    async def begin_upload(self, request: UploadFallbackRequest) -> UploadSession:
+        raise AssertionError("direct upload target must not use placeholder begin/chunk/complete endpoints")
 
 
 class CancelToken:
@@ -210,3 +232,32 @@ async def test_uploader_aborts_when_source_reader_returns_short_chunk() -> None:
     assert target.chunks == []
     assert target.completed == []
     assert target.aborted
+
+
+async def test_uploader_converts_target_domain_error_to_failure_result() -> None:
+    target = DomainErrorTargetStrategy()
+    uploader = UploadFallbackUploader(chunk_size=3, max_retries=1)
+
+    result = await uploader.upload(UploadFallbackRequest("source-1", "a.mkv", 3, "0"), FakeReader(b"abc"), target)
+
+    assert result.success is False
+    assert result.error_code == "UPLOAD_FALLBACK_FAILED"
+    assert result.error_message == "target upload response was not valid JSON"
+
+
+async def test_uploader_prefers_direct_target_upload_without_chunk_session_protocol() -> None:
+    target = DirectUploadTargetStrategy()
+    progress: list[tuple[int, int]] = []
+    uploader = UploadFallbackUploader(chunk_size=3, max_retries=1)
+
+    result = await uploader.upload(
+        UploadFallbackRequest("source-1", "a.mkv", 6, "0", file_sha1="A" * 40),
+        FakeReader(b"abcdef"),
+        target,
+        progress_sink=lambda done, total: progress.append((done, total)),
+    )
+
+    assert result.success is True
+    assert target.requests[0].file_sha1 == "A" * 40
+    assert target.payloads == [b"abcdef"]
+    assert progress == [(6, 6)]

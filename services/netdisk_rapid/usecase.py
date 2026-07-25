@@ -73,6 +73,7 @@ def _upload_accepts_metadata(upload) -> bool:
         if param.kind in {Parameter.KEYWORD_ONLY, Parameter.POSITIONAL_OR_KEYWORD} and param.name in {
             "file_name",
             "file_size",
+            "file_sha1",
             "target_type",
         }:
             return True
@@ -549,6 +550,7 @@ class NetdiskRapidUsecase:
             target_cid,
             file_name=material.name,
             file_size=material.size,
+            file_sha1=material.full_sha1,
             target_type=target_type,
             progress_sink=_byte_progress_sink(progress_sink, TaskStatus.UPLOADING),
         )
@@ -782,6 +784,7 @@ class NetdiskRapidUsecase:
                     target_cid,
                     file_name=material.name,
                     file_size=material.size,
+                    file_sha1=material.full_sha1,
                     target_type=target_type,
                     progress_sink=_byte_progress_sink(progress_sink, TaskStatus.UPLOADING),
                 )
@@ -810,6 +813,29 @@ class NetdiskRapidUsecase:
                         status=TaskStatus.SUCCESS,
                     )
                     return TransferUsecaseResult(True, TransferMode.RAPID_THEN_UPLOAD, tuple(attempts))
+                # 上传兜底是计划中的终止动作；失败时必须把真实错误继续向上传递，
+                # 不能让调用方退回到第一次秒传失败（通常是 TARGET_RAPID_MISS）。
+                self._save_task_record(
+                    source_type=source_type,
+                    provider=provider,
+                    source_identity=source_identity,
+                    source_path=source_path,
+                    target_cid=target_cid,
+                    target_type=target_type,
+                    transfer_mode=TransferMode.REJECT,
+                    material_mode=material.mode,
+                    source_stage=material.source_stage,
+                    status=TaskStatus.FAILED,
+                    error_code=fallback_result.error_code or "UPLOAD_FALLBACK_FAILED",
+                    error_message=fallback_result.error_message,
+                )
+                return TransferUsecaseResult(
+                    False,
+                    TransferMode.REJECT,
+                    tuple(attempts),
+                    fallback_result.error_code or "UPLOAD_FALLBACK_FAILED",
+                    fallback_result.error_message,
+                )
         return None
 
     def _same_provider_candidate_from_source(self, source: SourceObject) -> SameProviderReceiveCandidate | None:
@@ -878,6 +904,7 @@ class NetdiskRapidUsecase:
         *,
         file_name: str,
         file_size: int,
+        file_sha1: str | None,
         target_type: TargetType,
         progress_sink: ByteProgressSink | None = None,
     ) -> RapidUploadResult:
@@ -888,6 +915,8 @@ class NetdiskRapidUsecase:
             "file_size": file_size,
             "target_type": target_type,
         }
+        if _callable_accepts_keyword(self.uploader.upload, "file_sha1"):
+            kwargs["file_sha1"] = file_sha1
         if progress_sink is not None and _callable_accepts_keyword(self.uploader.upload, "progress_sink"):
             kwargs["progress_sink"] = progress_sink
         return await maybe_await(

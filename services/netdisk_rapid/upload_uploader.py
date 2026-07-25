@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from typing import Awaitable, Callable, Protocol
 
 from services.netdisk_rapid.async_utils import maybe_await
+from services.netdisk_rapid.errors import NetdiskRapidError
 from services.netdisk_rapid.models import RangeReader, RapidUploadResult
 from services.netdisk_rapid.sanitization import redact_sensitive_text
 
@@ -15,6 +16,7 @@ class UploadFallbackRequest:
     file_name: str
     file_size: int
     target_cid: str
+    file_sha1: str | None = None
 
 
 @dataclass(frozen=True)
@@ -47,6 +49,16 @@ class UploadTargetStrategy(Protocol):
     async def abort_upload(self, session: UploadSession) -> None: ...
 
 
+class DirectUploadTargetStrategy(Protocol):
+    async def upload_file(
+        self,
+        request: UploadFallbackRequest,
+        reader: RangeReader,
+        *,
+        progress_sink: UploadProgressSink | Callable[[int, int], Awaitable[None] | None] | None = None,
+    ) -> RapidUploadResult: ...
+
+
 class UploadFallbackUploader:
     def __init__(self, *, chunk_size: int = 4 * 1024 * 1024, max_retries: int = 2) -> None:
         self.chunk_size = _safe_int(chunk_size, default=4 * 1024 * 1024, minimum=1)
@@ -56,7 +68,7 @@ class UploadFallbackUploader:
         self,
         request: UploadFallbackRequest,
         reader: RangeReader | None,
-        target_strategy: UploadTargetStrategy,
+        target_strategy: UploadTargetStrategy | DirectUploadTargetStrategy,
         *,
         progress_sink: UploadProgressSink | Callable[[int, int], Awaitable[None] | None] | None = None,
         cancel_token: CancelToken | None = None,
@@ -65,6 +77,23 @@ class UploadFallbackUploader:
             return RapidUploadResult(False, None, None, False, "UPLOAD_FALLBACK_FAILED", "file_size must be non-negative")
         if reader is None:
             return RapidUploadResult(False, None, None, False, "UPLOAD_FALLBACK_SOURCE_UNAVAILABLE", "source reader is unavailable")
+        direct_upload = getattr(target_strategy, "upload_file", None)
+        if callable(direct_upload):
+            if _cancel_requested(cancel_token):
+                return RapidUploadResult(False, None, None, False, "UPLOAD_FALLBACK_CANCELLED", "upload fallback cancelled")
+            direct_progress = progress_sink
+            if progress_sink is not None:
+
+                async def _direct_progress(done: int, total: int) -> None:
+                    await maybe_await(progress_sink(done, total))
+
+                direct_progress = _direct_progress
+            try:
+                return await maybe_await(direct_upload(request, reader, progress_sink=direct_progress))
+            except NetdiskRapidError as exc:
+                return RapidUploadResult(False, None, None, False, exc.code, redact_sensitive_text(exc.message))
+            except (OSError, RuntimeError, TypeError, ValueError) as exc:
+                return RapidUploadResult(False, None, None, False, "UPLOAD_FALLBACK_FAILED", redact_sensitive_text(exc))
         session: UploadSession | None = None
         try:
             session = await maybe_await(target_strategy.begin_upload(request))
@@ -93,6 +122,10 @@ class UploadFallbackUploader:
                 await self._abort(target_strategy, session)
                 return RapidUploadResult(False, None, None, False, "UPLOAD_FALLBACK_CANCELLED", "upload fallback cancelled")
             return await maybe_await(target_strategy.complete_upload(session))
+        except NetdiskRapidError as exc:
+            if session is not None:
+                await self._abort(target_strategy, session)
+            return RapidUploadResult(False, None, None, False, exc.code, redact_sensitive_text(exc.message))
         except (OSError, RuntimeError, TypeError, ValueError) as exc:
             if session is not None:
                 await self._abort(target_strategy, session)
@@ -119,7 +152,7 @@ class UploadFallbackUploader:
     async def _abort(self, target_strategy: UploadTargetStrategy, session: UploadSession) -> None:
         try:
             await maybe_await(target_strategy.abort_upload(session))
-        except (OSError, RuntimeError, TypeError, ValueError):
+        except (NetdiskRapidError, OSError, RuntimeError, TypeError, ValueError):
             return
 
 
