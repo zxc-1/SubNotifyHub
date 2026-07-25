@@ -432,7 +432,7 @@ def _encode(value: Any) -> Any:
 def _known_fields(data: dict[str, Any], record_cls: type, *, kind: str) -> dict[str, Any]:
     """仅保留 dataclass 已定义的字段，丢弃 schema 漂移遗留的未知键。
 
-    旧 runtime.db 里的记录可能带有当前版本已删除的字段（如历史 pending_name）。
+    旧 runtime.db 里的记录可能带有当前版本已删除的字段。
     dataclass 用 `**data` 展开时未知键会抛 TypeError，导致 resume 阶段崩溃、整个 app
     启动失败。此处按当前 dataclass 字段过滤，并对丢弃的键名（仅键名，不含值，避免泄漏
     机密）打一条可操作的告警，让 schema 漂移优雅降级而不是硬崩。

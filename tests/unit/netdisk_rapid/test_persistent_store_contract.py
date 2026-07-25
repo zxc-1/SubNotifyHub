@@ -390,15 +390,15 @@ async def test_persistent_batch_item_decode_ignores_boolean_size(tmp_path):
 
 
 async def test_list_tasks_ignores_unknown_fields_from_older_schema(tmp_path):
-    # 旧版 runtime.db 可能存有已被删除的字段（如 pending_name）。decode 必须丢弃未知字段、
+    # 旧版 runtime.db 可能存有当前 schema 已删除的字段。decode 必须丢弃未知字段、
     # 优雅降级，而不是抛 TypeError 让整个应用启动失败（resume_pending_and_interrupted）。
     db_path = tmp_path / "runtime.db"
-    await persist_dirty_task_payload(db_path, "pending_name", "旧字段残留")
+    await persist_dirty_task_payload(db_path, "legacy_removed_field", "旧字段残留")
 
     page, _cursor = await PersistentNetdiskRapidStore(db_path).list_tasks(limit=10, cursor=None, status=None)
 
     assert [task.task_id for task in page] == ["task-1"]
-    assert not hasattr(page[0], "pending_name")
+    assert not hasattr(page[0], "legacy_removed_field")
 
 
 async def test_batch_decode_ignores_unknown_fields_from_older_schema(tmp_path):
