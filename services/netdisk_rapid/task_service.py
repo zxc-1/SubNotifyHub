@@ -425,6 +425,13 @@ class NetdiskRapidTaskService:
         effective_options = effective_options or build_effective_options(self.global_options, RapidOptions())
         accepted_at = _now()
         task_id = f"netdisk-rapid-{uuid.uuid4().hex}"
+        owned_resource = None
+        if owned_temp_resource_id is not None:
+            owned_resource = await self.store.get_temp_resource(owned_temp_resource_id)
+            if owned_resource is None or owned_resource.resource_type != "provider_saved_share":
+                raise NetdiskRapidError("OPENLIST_MOVE_SOURCE_NOT_OWNED", "owned temporary resource was not found")
+            if owned_resource.expires_at <= accepted_at:
+                raise NetdiskRapidError("OPENLIST_MOVE_SOURCE_NOT_OWNED", "owned temporary resource lease has expired")
         record = TransferTaskRecord(
             task_id=task_id,
             source_type=source_type,  # type: ignore[arg-type]
@@ -451,6 +458,8 @@ class NetdiskRapidTaskService:
             upload_fallback_confirm=getattr(effective_options, "upload_fallback_confirm", False),
             owned_temp_resource_id=owned_temp_resource_id,
         )
+        if owned_resource is not None:
+            await self.store.acquire_temp_resource(owned_resource.resource_id, task_id, owned_resource.expires_at)
         await self.store.create_task(record)
         await self.store.append_attempt(task_id, TransferAttemptRecord(TransferMode.REJECT, phase="submit", run_no=record.run_no))
         await self._enqueue(task_id)

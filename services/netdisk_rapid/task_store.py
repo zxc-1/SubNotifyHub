@@ -278,6 +278,10 @@ class AsyncInMemoryNetdiskRapidStore:
         self._temp_owners[(resource_id, owner_id)] = updated
         return updated
 
+    async def has_active_temp_resource_owner(self, resource_id: str, owner_id: str, now: datetime) -> bool:
+        owner = self._temp_owners.get((resource_id, owner_id))
+        return owner is not None and owner.active and owner.lease_expires_at > now
+
     async def list_due_temp_resources(self, now: datetime, *, limit: int) -> tuple[TemporaryResourceRecord, ...]:
         due: list[TemporaryResourceRecord] = []
         for record in self._temp_resources.values():

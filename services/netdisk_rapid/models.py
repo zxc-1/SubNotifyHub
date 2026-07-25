@@ -232,6 +232,12 @@ class SourceObject:
 
 
 @dataclass(frozen=True)
+class OpenListMovePreview:
+    name: str
+    size: int
+
+
+@dataclass(frozen=True)
 class RapidShareEntry:
     """分享内某一层的一条目录项（文件或目录），供 TG 选择清单渲染与钻入。"""
 

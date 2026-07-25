@@ -277,6 +277,10 @@ class PersistentNetdiskRapidStore(AsyncInMemoryNetdiskRapidStore):
             await self._put("temp_owner", _owner_key_text(resource_id, owner_id), owner)
         return owner
 
+    async def has_active_temp_resource_owner(self, resource_id: str, owner_id: str, now: datetime) -> bool:
+        await self._load_temp_owners(resource_id)
+        return await super().has_active_temp_resource_owner(resource_id, owner_id, now)
+
     async def list_due_temp_resources(self, now: datetime, *, limit: int) -> tuple[TemporaryResourceRecord, ...]:
         await self._load_all_tasks()
         resources = [_decode_temp(payload) for _key, payload in await self._list_kind("temp_resource")]

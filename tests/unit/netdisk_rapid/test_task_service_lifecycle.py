@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from services.netdisk_rapid.errors import NetdiskRapidError
-from services.netdisk_rapid.models import BatchItemRecord, BatchStatus, BatchTaskPatch, TaskStatus, TransferTaskPatch
+from services.netdisk_rapid.models import BatchItemRecord, BatchStatus, BatchTaskPatch, TaskStatus, TemporaryResourceRecord, TransferTaskPatch
 from services.netdisk_rapid.options import RapidBatchOptions, RapidGlobalOptions, RapidOptions
 from services.netdisk_rapid.task_service import NetdiskRapidTaskService
 from services.netdisk_rapid.task_store import AsyncInMemoryNetdiskRapidStore
@@ -124,6 +124,19 @@ async def test_submit_openlist_share_keeps_share_id_entry_path_and_password_out_
 
 async def test_submit_owned_openlist_path_persists_internal_resource_identity_only():
     svc, store, worker = await service()
+    now = datetime.now(UTC)
+    await store.upsert_temp_resource(
+        TemporaryResourceRecord(
+            resource_id="quark-saved:task",
+            resource_type="provider_saved_share",
+            provider="quark_share",
+            mount_path="/夸克网盘/SubNotifyHub-Rapid-task",
+            file_id="folder-1",
+            source_identity="quark-share:source",
+            expires_at=now + timedelta(hours=1),
+            cleanup_status="pending",
+        )
+    )
 
     receipt = await svc.submit_owned_openlist_path(
         path="/夸克网盘/SubNotifyHub-Rapid-task/Movie.mkv",
@@ -135,6 +148,7 @@ async def test_submit_owned_openlist_path_persists_internal_resource_identity_on
 
     record = await store.get_task(receipt.task_id)
     assert record.owned_temp_resource_id == "quark-saved:task"
+    assert await store.has_active_temp_resource_owner("quark-saved:task", receipt.task_id, now)
     assert worker.enqueued == [receipt.task_id]
     view = await svc.get_task(receipt.task_id)
     assert not hasattr(view, "owned_temp_resource_id")
@@ -154,6 +168,23 @@ async def test_submit_owned_openlist_path_rejects_blank_resource_identity():
         )
 
     assert exc.value.code == "OPENLIST_MOVE_SOURCE_NOT_OWNED"
+
+
+async def test_submit_owned_openlist_path_rejects_unknown_resource_identity():
+    svc, store, worker = await service()
+
+    with pytest.raises(NetdiskRapidError) as exc:
+        await svc.submit_owned_openlist_path(
+            path="/夸克网盘/SubNotifyHub-Rapid-task/Movie.mkv",
+            target_cid="0",
+            target_type="115_normal",
+            options=RapidOptions(),
+            owned_temp_resource_id="missing-resource",
+        )
+
+    assert exc.value.code == "OPENLIST_MOVE_SOURCE_NOT_OWNED"
+    assert await store.list_tasks(limit=10, cursor=None, status=None) == ((), None)
+    assert worker.enqueued == []
 
 
 async def test_retry_task_reuses_id_increments_run_no_and_appends_attempt():
@@ -584,6 +615,19 @@ async def test_confirm_task_upload_fallback_resumes_with_upload_fallback_confirm
 
 async def test_confirm_task_openlist_move_sets_only_move_confirmation():
     svc, store, worker = await service()
+    now = datetime.now(UTC)
+    await store.upsert_temp_resource(
+        TemporaryResourceRecord(
+            resource_id="quark-saved:task",
+            resource_type="provider_saved_share",
+            provider="quark_share",
+            mount_path="/夸克网盘/SubNotifyHub-Rapid-task",
+            file_id="folder-1",
+            source_identity="quark-share:source",
+            expires_at=now + timedelta(hours=1),
+            cleanup_status="pending",
+        )
+    )
     receipt = await svc.submit_owned_openlist_path(
         path="/夸克网盘/SubNotifyHub-Rapid-task/Movie.mkv",
         target_cid="0",

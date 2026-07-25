@@ -12,6 +12,7 @@ class OpenListFallbackResult:
     source: SourceObject
     range_reader: RangeReader | None
     release: Callable[[], Awaitable[None]] | None = None
+    resource_id: str | None = None
 
 
 class OpenListFallbackResolver:

@@ -8,7 +8,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from services.netdisk_rapid.models import DetectedShare, OpenListInput, RapidShareEntry, RapidShareListing, TemporaryResourceRecord
+from services.netdisk_rapid.models import DetectedShare, OpenListInput, OpenListMovePreview, RapidShareEntry, RapidShareListing, TemporaryResourceRecord
 from services.netdisk_rapid.openlist_fallback import OpenListFallbackResult
 from services.netdisk_rapid.quark_share_client import QuarkShareEntry
 
@@ -20,6 +20,7 @@ class QuarkSaveSelectionResult:
     """选中文件/目录转存到临时挂载后的结果：paths 可直接 submit_openlist_path；release 清理临时文件夹。"""
 
     paths: list[str]
+    resource_id: str
     release: Callable[[], Awaitable[None]] | None = None
 
 
@@ -60,6 +61,7 @@ class QuarkShareBridge:
         folder_name = f"SubNotifyHub-Rapid-{self._safe_owner(owner_id)}"
         folder_fid = await self.quark_client.create_folder("0", folder_name, credential.cookie)
         resource_id = f"{self.provider_name}-saved-share:{hashlib.sha256(f'{detected.share_id}:{owner_id}'.encode()).hexdigest()[:32]}"
+        lease_expires_at = datetime.now(UTC) + timedelta(hours=1)
         if self.store is not None:
             await self.store.upsert_temp_resource(
                 TemporaryResourceRecord(
@@ -69,10 +71,11 @@ class QuarkShareBridge:
                     mount_path=f"{credential.mount_path.rstrip('/')}/{folder_name}",
                     file_id=folder_fid,
                     source_identity=f"{self.identity_prefix}:{hashlib.sha256(detected.share_id.encode()).hexdigest()[:24]}",
-                    expires_at=datetime.now(UTC) + timedelta(hours=1),
+                    expires_at=lease_expires_at,
                     cleanup_status="pending",
                 )
             )
+            await self.store.acquire_temp_resource(resource_id, owner_id, lease_expires_at)
         try:
             await self.quark_client.save_entry(session, entry, folder_fid, credential.cookie)
             folder_path = f"{credential.mount_path.rstrip('/')}/{folder_name}"
@@ -111,7 +114,13 @@ class QuarkShareBridge:
                 await self.store.mark_temp_cleanup_done(resource_id)
             released = True
 
-        return OpenListFallbackResult(source, reader, release)
+        return OpenListFallbackResult(source=source, range_reader=reader, release=release, resource_id=resource_id)
+
+    async def inspect_first_file(self, detected: DetectedShare) -> OpenListMovePreview:
+        credential = await self._get_credential()
+        session = await self.quark_client.open_share(detected.share_id, detected.password, credential.cookie)
+        entry = await self._first_file(session, credential.cookie)
+        return OpenListMovePreview(name=entry.name, size=max(0, int(entry.size)))
 
     async def list_share_entries(self, detected: DetectedShare, *, parent_fid: str = "0") -> RapidShareListing:
         """列出分享内某一层的全部目录项（不递归），供 TG 选择清单/钻入。"""
@@ -156,7 +165,7 @@ class QuarkShareBridge:
         except BaseException:
             await self._cleanup_temp_folder(resource_id, folder_fid, credential.cookie)
             raise
-        return QuarkSaveSelectionResult(paths=paths, release=self._make_release_callback(resource_id, folder_fid))
+        return QuarkSaveSelectionResult(paths=paths, resource_id=resource_id, release=self._make_release_callback(resource_id, folder_fid))
 
     async def preview_selection(self, detected: DetectedShare, *, refs: list[str]) -> tuple[int, int]:
         """只读递归展开选中项（文件 fid 或目录 fid），返回 (文件数, 总字节数)，供整传前预览确认。

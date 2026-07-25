@@ -147,7 +147,7 @@ Run the Step 2 command.
 
 Expected: all selected tests PASS, including a SQLite round trip that preserves all five internal fields.
 
-- [ ] **Step 5: Commit the contract slice**
+- [x] **Step 5: Commit the contract slice**
 
 ```bash
 git add services/netdisk_rapid/models.py services/netdisk_rapid/task_store.py services/netdisk_rapid/persistent_store.py services/netdisk_rapid/task_service.py tests/unit/netdisk_rapid/test_models.py tests/unit/netdisk_rapid/test_task_store.py tests/unit/netdisk_rapid/test_persistent_store_contract.py tests/unit/netdisk_rapid/test_task_service_lifecycle.py && git commit -m "feat(rapid): persist OpenList move execution state"
@@ -172,7 +172,7 @@ git add services/netdisk_rapid/models.py services/netdisk_rapid/task_store.py se
 - Produces: `QuarkShareBridge.inspect_first_file(detected) -> OpenListMovePreview`.
 - Consumes: `NetdiskRapidTaskService.submit_owned_openlist_path(path: str, target_cid: str, target_type: TargetType, options: RapidOptions, owned_temp_resource_id: str) -> RapidSubmitReceipt` from Task 1.
 
-- [ ] **Step 1: Write failing ownership and no-body-read tests**
+- [x] **Step 1: Write failing ownership and no-body-read tests**
 
 ```python
 async def test_inspect_first_file_only_reads_share_metadata() -> None:
@@ -202,14 +202,14 @@ async def test_submit_selection_persists_exact_temp_resource_id() -> None:
     assert task.owned_temp_resource_id == "quark-saved:selection-1"
 ```
 
-- [ ] **Step 2: Run RED tests**
+- [x] **Step 2: Run RED tests**
 
 Run:
 `PYTHONDONTWRITEBYTECODE=1 PYTEST_ADDOPTS='-p no:cacheprovider' PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/netdisk_rapid/test_quark_share_bridge.py tests/unit/netdisk_rapid/test_openlist_adapter_provider_bridge.py tests/unit/netdisk_rapid/test_task_service_lifecycle.py`
 
 Expected: FAIL because preview and resource-id propagation do not exist.
 
-- [ ] **Step 3: Implement metadata preview and ownership propagation**
+- [x] **Step 3: Implement metadata preview and ownership propagation**
 
 ```python
 @dataclass(frozen=True)
@@ -235,13 +235,13 @@ class QuarkSaveSelectionResult:
 
 Implement `inspect_first_file` by reusing `open_share` and `_first_file` and returning only the entry name and size. Make `resolve` return the exact resource ID registered before save. Make `save_selection` return its exact resource ID. In `NetdiskRapidFacade.submit_selection`, call `submit_owned_openlist_path` for bridge paths and pass `saved.resource_id`; dynamic/read-only paths continue using the ordinary method and do not gain move eligibility.
 
-- [ ] **Step 4: Run GREEN tests**
+- [x] **Step 4: Run GREEN tests**
 
 Run the Step 2 command.
 
 Expected: all selected tests PASS and no preview test observes folder creation, save, link, or range-reader calls.
 
-- [ ] **Step 5: Commit the ownership slice**
+- [x] **Step 5: Commit the ownership slice**
 
 ```bash
 git add services/netdisk_rapid/models.py services/netdisk_rapid/openlist_fallback.py services/netdisk_rapid/quark_share_bridge.py services/netdisk_rapid/facade.py tests/unit/netdisk_rapid/test_quark_share_bridge.py tests/unit/netdisk_rapid/test_openlist_adapter_provider_bridge.py tests/unit/netdisk_rapid/test_task_service_lifecycle.py && git commit -m "feat(rapid): carry owned temporary source identity"

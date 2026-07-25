@@ -690,9 +690,12 @@ async def test_material_proof_link_and_temp_resource_contract(store):
     await store.upsert_temp_resource(resource)
     owner = await store.acquire_temp_resource("tmp-1", "task-1", now() + timedelta(minutes=5))
     assert isinstance(owner, TempResourceOwnerRecord)
+    assert await store.has_active_temp_resource_owner("tmp-1", "task-1", now()) is True
+    assert await store.has_active_temp_resource_owner("tmp-1", "other-task", now()) is False
     assert await store.list_due_temp_resources(now(), limit=10) == ()
 
     await store.release_temp_resource_owner("tmp-1", "task-1")
+    assert await store.has_active_temp_resource_owner("tmp-1", "task-1", now()) is False
     assert [item.resource_id for item in await store.list_due_temp_resources(now(), limit=10)] == ["tmp-1"]
     failed = await store.mark_temp_cleanup_failed("tmp-1", "Cookie=UID=abc")
     assert failed.cleanup_status == "failed"
