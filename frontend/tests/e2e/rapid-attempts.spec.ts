@@ -576,10 +576,7 @@ test.describe('admin_rapid 任务尝试轨迹', () => {
     await page.route('**/api/netdisk-rapid/tasks**', async (route) => {
       const request = route.request()
       if (request.url().includes('/attempts')) return route.fallback()
-      if (
-        request.method() === 'GET' &&
-        /\/tasks\/task-hashing(?:\?.*)?$/.test(request.url())
-      ) {
+      if (request.method() === 'GET' && /\/tasks\/task-hashing(?:\?.*)?$/.test(request.url())) {
         taskGets += 1
         return route.fulfill({
           status: 200,

@@ -31,9 +31,7 @@ const { drawer } = storeToRefs(store)
 const task = computed(() => drawer.value.task)
 const batch = computed(() => drawer.value.batch)
 const attempts = computed(() => drawer.value.attempts)
-const keyProgress = computed(() =>
-  task.value ? keyProgressItems(attempts.value, task.value) : [],
-)
+const keyProgress = computed(() => (task.value ? keyProgressItems(attempts.value, task.value) : []))
 const busy = ref(false)
 
 const title = computed(() => {
