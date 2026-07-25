@@ -54,6 +54,14 @@ const cap = useOpenListCapability()
 onMounted(() => void cap.load(false))
 onBeforeUnmount(() => cap.dispose())
 
+// 保存前「测试连接」：用表单里正在编辑的 Base URL/Token 探测（而非运行时固化配置），
+// 结果回填能力网格。Token 若仍是脱敏占位（含 *）后端会回退已保存真值。
+function testConnection(): void {
+  const base_url = String(store.current.cloud115_rapid_openlist_base_url ?? '').trim()
+  const token = String(store.current.cloud115_rapid_openlist_token ?? '').trim()
+  void cap.probe({ base_url, token })
+}
+
 function truthy(v: unknown): boolean {
   return v === true || v === 'true' || v === 1 || v === '1'
 }
@@ -107,6 +115,15 @@ function setRapidMode(mode: string): void {
       :show-status-pill="false"
     >
       <template #actions>
+        <!-- 保存前测试连接：用表单当前值探测，回填能力网格。 -->
+        <button
+          type="button"
+          class="rapid-test-btn"
+          :disabled="cap.loading.value"
+          @click="testConnection"
+        >
+          {{ cap.loading.value ? '检测中…' : '测试连接' }}
+        </button>
         <!-- 真实连接状态摘要：取代永远停在「未测试」、点不动的假胶囊。 -->
         <span class="rapid-conn-pill" :data-tone="headerStatus.tone">
           <span class="rapid-conn-dot" />
@@ -235,6 +252,35 @@ function setRapidMode(mode: string): void {
 </template>
 
 <style scoped>
+/* 保存前测试连接按钮：与状态胶囊同高，低调描边，hover 提亮。 */
+.rapid-test-btn {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 14px;
+  border-radius: 999px;
+  font-size: var(--fs-sm, 0.85rem);
+  font-weight: 500;
+  color: var(--text, #d0d4dc);
+  background: var(--surface-2, #1a1e27);
+  border: 1px solid var(--border, #2a2f3a);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all var(--motion-fast, 0.15s) var(--easing, ease);
+}
+.rapid-test-btn:hover:not(:disabled) {
+  color: var(--text-strong, #fff);
+  border-color: var(--border-strong, #3a4150);
+}
+.rapid-test-btn:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
+.rapid-test-btn:focus-visible {
+  outline: 2px solid var(--accent, #7c5cff);
+  outline-offset: 2px;
+}
+
 /* header 真实连接状态摘要：色点 + 文案，随能力探测实时变化，取代永远灰着的假 pill。 */
 .rapid-conn-pill {
   display: inline-flex;

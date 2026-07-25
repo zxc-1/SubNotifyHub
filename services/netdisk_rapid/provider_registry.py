@@ -28,7 +28,6 @@ class ShareProviderSpec:
 
 
 SUPPORTED_SHARE_PROVIDERS: tuple[ShareProviderSpec, ...] = (
-    ShareProviderSpec("115_share", "115", ("115.com", "115cdn.com"), False),
     ShareProviderSpec("quark_share", "夸克", ("pan.quark.cn",), True, openlist_account_driver="Quark", stock_share_kind="account"),
     ShareProviderSpec("uc_share", "UC", ("drive.uc.cn",), True, openlist_account_driver="UC", stock_share_kind="account"),
     ShareProviderSpec(

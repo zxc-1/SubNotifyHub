@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import pytest
 
+from services.netdisk_rapid import models as rapid_models
 from services.netdisk_rapid.models import DetectedShare, SourceCapability, SourceObject
 from services.netdisk_rapid.openlist_storage_credentials import QuarkStorageCredential
 from services.netdisk_rapid.quark_share_bridge import QuarkShareBridge
@@ -103,12 +104,36 @@ async def test_bridge_saves_share_to_isolated_folder_and_releases_it() -> None:
     assert result.source.provider == "quark_share"
     assert result.source.size == 123
     assert result.source.identity.startswith("quark-share:")
+    assert result.resource_id is not None
+    assert result.resource_id.startswith("quark_share-saved-share:")
     assert "share-id" not in result.source.identity
     assert adapter.paths == ["/夸克网盘/SubNotifyHub-Rapid-task-1/a.mkv"]
     assert result.release is not None
     await result.release()
     assert quark.deleted == ["temp-folder"]
     assert "cookie-secret" not in repr(result)
+
+
+async def test_bridge_inspects_first_file_without_saving_or_reading_body() -> None:
+    class MetadataOnlyClient(QuarkClient):
+        async def create_folder(self, parent_fid, name, cookie):
+            raise AssertionError("metadata preview must not create a folder")
+
+        async def save_entry(self, session, entry, target_folder_fid, cookie):
+            raise AssertionError("metadata preview must not save the source")
+
+    class MetadataOnlyAdapter(Adapter):
+        async def object_for_input(self, source):
+            raise AssertionError("metadata preview must not resolve an OpenList body source")
+
+        async def range_reader_for(self, source):
+            raise AssertionError("metadata preview must not create a range reader")
+
+    bridge = QuarkShareBridge(CredentialGateway(), MetadataOnlyClient(), MetadataOnlyAdapter(), poll_attempts=1)
+
+    preview = await bridge.inspect_first_file(DetectedShare("quark_share", "share-id", None, "url", "high"))
+
+    assert preview == rapid_models.OpenListMovePreview(name="a.mkv", size=123)
 
 
 async def test_bridge_cleans_folder_when_openlist_resolution_fails() -> None:
@@ -132,6 +157,7 @@ async def test_bridge_persists_cleanup_record_before_saved_file_is_used() -> Non
         def __init__(self) -> None:
             self.records = []
             self.done = []
+            self.acquired = []
 
         async def upsert_temp_resource(self, record):
             self.records.append(record)
@@ -143,6 +169,9 @@ async def test_bridge_persists_cleanup_record_before_saved_file_is_used() -> Non
         async def mark_temp_cleanup_failed(self, resource_id, message):
             raise AssertionError(message)
 
+        async def acquire_temp_resource(self, resource_id, owner_id, lease_expires_at):
+            self.acquired.append((resource_id, owner_id))
+
     store = Store()
     quark = QuarkClient()
     bridge = QuarkShareBridge(CredentialGateway(), quark, Adapter(), store=store, poll_attempts=1)
@@ -152,6 +181,8 @@ async def test_bridge_persists_cleanup_record_before_saved_file_is_used() -> Non
     assert len(store.records) == 1
     assert store.records[0].resource_type == "provider_saved_share"
     assert store.records[0].file_id == "temp-folder"
+    assert result.resource_id == store.records[0].resource_id
+    assert store.acquired == [(result.resource_id, "task")]
     await result.release()
     assert store.done == [store.records[0].resource_id]
 
@@ -286,6 +317,7 @@ async def test_bridge_save_selection_saves_selected_files_and_returns_openlist_p
         "/夸克网盘/SubNotifyHub-Rapid-task-sel/a.mkv",
         "/夸克网盘/SubNotifyHub-Rapid-task-sel/b.mkv",
     ]
+    assert result.resource_id.startswith("quark_share-saved-selection:")
     assert result.release is not None
     await result.release()
     assert quark.deleted == ["temp-folder"]

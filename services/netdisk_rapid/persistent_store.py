@@ -103,6 +103,10 @@ class PersistentNetdiskRapidStore(AsyncInMemoryNetdiskRapidStore):
             return updated
 
     async def list_tasks(self, *, limit: int, cursor: str | None, status: str | None) -> tuple[tuple[TransferTaskRecord, ...], str | None]:
+        await self._load_all_tasks()
+        return await super().list_tasks(limit=limit, cursor=cursor, status=status)
+
+    async def _load_all_tasks(self) -> None:
         in_memory = dict(self._tasks)
         tasks: list[TransferTaskRecord] = []
         for _key, payload in await self._list_kind("task"):
@@ -116,7 +120,6 @@ class PersistentNetdiskRapidStore(AsyncInMemoryNetdiskRapidStore):
                 )
             tasks.append(task)
         self._tasks = {task.task_id: task for task in tasks}
-        return await super().list_tasks(limit=limit, cursor=cursor, status=status)
 
     async def append_attempt(self, task_id: str, attempt: TransferAttemptRecord) -> TransferAttemptRecord:
         async with self._lock_for(f"task:{task_id}"):
@@ -278,7 +281,12 @@ class PersistentNetdiskRapidStore(AsyncInMemoryNetdiskRapidStore):
             await self._put("temp_owner", _owner_key_text(resource_id, owner_id), owner)
         return owner
 
+    async def has_active_temp_resource_owner(self, resource_id: str, owner_id: str, now: datetime) -> bool:
+        await self._load_temp_owners(resource_id)
+        return await super().has_active_temp_resource_owner(resource_id, owner_id, now)
+
     async def list_due_temp_resources(self, now: datetime, *, limit: int) -> tuple[TemporaryResourceRecord, ...]:
+        await self._load_all_tasks()
         resources = [_decode_temp(payload) for _key, payload in await self._list_kind("temp_resource")]
         self._temp_resources = {item.resource_id: item for item in resources}
         await self._load_temp_owners()
@@ -424,7 +432,7 @@ def _encode(value: Any) -> Any:
 def _known_fields(data: dict[str, Any], record_cls: type, *, kind: str) -> dict[str, Any]:
     """仅保留 dataclass 已定义的字段，丢弃 schema 漂移遗留的未知键。
 
-    旧 runtime.db 里的记录可能带有当前版本已删除的字段（如历史 pending_name）。
+    旧 runtime.db 里的记录可能带有当前版本已删除的字段。
     dataclass 用 `**data` 展开时未知键会抛 TypeError，导致 resume 阶段崩溃、整个 app
     启动失败。此处按当前 dataclass 字段过滤，并对丢弃的键名（仅键名，不含值，避免泄漏
     机密）打一条可操作的告警，让 schema 漂移优雅降级而不是硬崩。

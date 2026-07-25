@@ -14,7 +14,7 @@ def _service():
         pytest.fail(f"rapid service module missing: {exc}")
 
 
-def test_detect_supported_providers_and_keep_115_explicit_only() -> None:
+def test_detect_supported_providers_and_reject_115_even_when_explicit() -> None:
     service = _service()
 
     cases = {
@@ -32,8 +32,8 @@ def test_detect_supported_providers_and_keep_115_explicit_only() -> None:
 
     assert service.detect_supported_provider("https://115.com/s/swfdibe3wrb") is None
     assert not service.is_supported_rapid_share_url("https://115.com/s/swfdibe3wrb")
-    assert service.detect_supported_provider("https://115.com/s/swfdibe3wrb", explicit=True) == "115_share"
-    assert service.is_supported_rapid_share_url("https://115.com/s/swfdibe3wrb", explicit=True)
+    assert service.detect_supported_provider("https://115.com/s/swfdibe3wrb", explicit=True) is None
+    assert not service.is_supported_rapid_share_url("https://115.com/s/swfdibe3wrb", explicit=True)
     assert service.detect_supported_provider("https://example.com/a") is None
 
 

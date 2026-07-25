@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Awaitable, Callable, Protocol
 
 from services.netdisk_rapid.models import RangeReader, RapidUploadResult
 
@@ -26,7 +26,9 @@ class UploadFallback(Protocol):
         *,
         file_name: str | None = None,
         file_size: int | None = None,
+        file_sha1: str | None = None,
         target_type: str | None = None,
+        progress_sink: Callable[[int, int], Awaitable[None] | None] | None = None,
     ) -> RapidUploadResult:
         """Upload source bytes when rapid transfer misses and policy allows it."""
 
@@ -40,6 +42,8 @@ class DisabledUploadFallback:
         *,
         file_name: str | None = None,
         file_size: int | None = None,
+        file_sha1: str | None = None,
         target_type: str | None = None,
+        progress_sink: Callable[[int, int], Awaitable[None] | None] | None = None,
     ) -> RapidUploadResult:
         return RapidUploadResult(False, None, None, False, "UPLOAD_FALLBACK_DISABLED", "rapid_then_upload is disabled")

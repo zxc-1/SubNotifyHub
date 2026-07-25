@@ -65,9 +65,7 @@ async def _probe_and_route(
     listing = probe.listing
     entries = tuple(getattr(listing, "entries", ()) or ())
     single_file = len(entries) == 1 and not entries[0].is_dir
-    # 115 分享是同盘转存不是秒传（源已在 115），不接入多文件选择清单：保持既有单文件语义，
-    # 始终走 submit_share，不进 picker。真正的秒传源是夸克/UC/百度/123/天翼/迅雷/PikPak。
-    if probe.provider == "115_share" or not entries or single_file:
+    if not entries or single_file:
         submit_kwargs: dict[str, Any] = {"target_cid": target_cid}
         if password is not None:
             submit_kwargs["password"] = password

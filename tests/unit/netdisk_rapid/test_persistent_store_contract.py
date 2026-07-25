@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sqlite3
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -241,6 +242,33 @@ async def test_create_update_task_and_attempts_are_stable_and_sanitized(store):
     assert (await store.list_attempts("task-1"))[0] == attempt
 
 
+async def test_openlist_move_binding_patch_round_trips(store):
+    await store.create_task(make_task())
+
+    updated = await store.update_task(
+        "task-1",
+        TransferTaskPatch(
+            status=TaskStatus.MOVING,
+            transfer_mode=TransferMode.OPENLIST_MOVE,
+            owned_temp_resource_id="quark-saved:task-1",
+            openlist_move_confirmed=True,
+            openlist_move_task_id="move-1",
+            openlist_move_source_path="/夸克网盘/SubNotifyHub-Rapid-task-1/Movie.mkv",
+            openlist_move_target_path="/115网盘/电影",
+            openlist_move_retry_requested=True,
+        ),
+    )
+
+    reopened = await store.get_task("task-1")
+    assert reopened == updated
+    assert reopened.owned_temp_resource_id == "quark-saved:task-1"
+    assert reopened.openlist_move_confirmed is True
+    assert reopened.openlist_move_task_id == "move-1"
+    assert reopened.openlist_move_source_path.endswith("/Movie.mkv")
+    assert reopened.openlist_move_target_path == "/115网盘/电影"
+    assert reopened.openlist_move_retry_requested is True
+
+
 async def test_list_tasks_uses_created_order_cursor_and_status(store):
     first = make_task("task-1", status=TaskStatus.SUCCESS)
     second = make_task("task-2", status=TaskStatus.FAILED)
@@ -362,15 +390,15 @@ async def test_persistent_batch_item_decode_ignores_boolean_size(tmp_path):
 
 
 async def test_list_tasks_ignores_unknown_fields_from_older_schema(tmp_path):
-    # 旧版 runtime.db 可能存有已被删除的字段（如 pending_name）。decode 必须丢弃未知字段、
+    # 旧版 runtime.db 可能存有当前 schema 已删除的字段。decode 必须丢弃未知字段、
     # 优雅降级，而不是抛 TypeError 让整个应用启动失败（resume_pending_and_interrupted）。
     db_path = tmp_path / "runtime.db"
-    await persist_dirty_task_payload(db_path, "pending_name", "旧字段残留")
+    await persist_dirty_task_payload(db_path, "legacy_removed_field", "旧字段残留")
 
     page, _cursor = await PersistentNetdiskRapidStore(db_path).list_tasks(limit=10, cursor=None, status=None)
 
     assert [task.task_id for task in page] == ["task-1"]
-    assert not hasattr(page[0], "pending_name")
+    assert not hasattr(page[0], "legacy_removed_field")
 
 
 async def test_batch_decode_ignores_unknown_fields_from_older_schema(tmp_path):
@@ -686,9 +714,12 @@ async def test_material_proof_link_and_temp_resource_contract(store):
     await store.upsert_temp_resource(resource)
     owner = await store.acquire_temp_resource("tmp-1", "task-1", now() + timedelta(minutes=5))
     assert isinstance(owner, TempResourceOwnerRecord)
+    assert await store.has_active_temp_resource_owner("tmp-1", "task-1", now()) is True
+    assert await store.has_active_temp_resource_owner("tmp-1", "other-task", now()) is False
     assert await store.list_due_temp_resources(now(), limit=10) == ()
 
     await store.release_temp_resource_owner("tmp-1", "task-1")
+    assert await store.has_active_temp_resource_owner("tmp-1", "task-1", now()) is False
     assert [item.resource_id for item in await store.list_due_temp_resources(now(), limit=10)] == ["tmp-1"]
     failed = await store.mark_temp_cleanup_failed("tmp-1", "Cookie=UID=abc")
     assert failed.cleanup_status == "failed"
@@ -725,6 +756,65 @@ async def test_list_due_temp_resources_treats_nonnumeric_limit_as_minimum(store)
     due = await store.list_due_temp_resources(now(), limit="abc")
 
     assert [item.resource_id for item in due] == ["tmp-a"]
+
+
+async def test_expired_temp_resource_is_held_while_matching_task_awaits_confirmation(store):
+    mount_path = "/夸克网盘/SubNotifyHub-Rapid-selection-task"
+    await store.upsert_temp_resource(
+        TemporaryResourceRecord(
+            "tmp-awaiting",
+            "provider_saved_share",
+            "quark_share",
+            mount_path,
+            "folder-fid",
+            "quark-share:source",
+            now() - timedelta(minutes=1),
+            "pending",
+        )
+    )
+    await store.create_task(
+        replace(
+            make_task("task-awaiting", status=TaskStatus.AWAITING_CONFIRMATION),
+            source_type="openlist_path",
+            provider="openlist",
+            source_path=f"{mount_path}/movie.mkv",
+        )
+    )
+
+    assert await store.list_due_temp_resources(now(), limit=10) == ()
+
+    await store.update_task("task-awaiting", TransferTaskPatch(status=TaskStatus.FAILED))
+    assert [item.resource_id for item in await store.list_due_temp_resources(now(), limit=10)] == ["tmp-awaiting"]
+
+
+async def test_reopened_persistent_store_loads_tasks_before_temp_cleanup(tmp_path):
+    db_path = tmp_path / "runtime.db"
+    mount_path = "/夸克网盘/SubNotifyHub-Rapid-selection-task"
+    store = PersistentNetdiskRapidStore(db_path)
+    await store.upsert_temp_resource(
+        TemporaryResourceRecord(
+            "tmp-awaiting",
+            "provider_saved_share",
+            "quark_share",
+            mount_path,
+            "folder-fid",
+            "quark-share:source",
+            now() - timedelta(minutes=1),
+            "pending",
+        )
+    )
+    await store.create_task(
+        replace(
+            make_task("task-awaiting", status=TaskStatus.AWAITING_CONFIRMATION),
+            source_type="openlist_path",
+            provider="openlist",
+            source_path=f"{mount_path}/movie.mkv",
+        )
+    )
+
+    reopened = PersistentNetdiskRapidStore(db_path)
+
+    assert await reopened.list_due_temp_resources(now(), limit=10) == ()
 
 
 async def test_persistent_store_reopens_existing_records(tmp_path):

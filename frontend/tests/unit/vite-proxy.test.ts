@@ -8,4 +8,12 @@ describe('vite dev proxy', () => {
 
     expect(source).toContain("'/admin/crawler/api'")
   })
+
+  it('proxies the application websocket endpoint to the backend', () => {
+    const source = readFileSync(join(process.cwd(), 'vite.config.ts'), 'utf-8')
+
+    expect(source).toMatch(
+      /'\/ws':\s*\{\s*target:\s*BACKEND,\s*changeOrigin:\s*true,\s*ws:\s*true\s*\}/s,
+    )
+  })
 })

@@ -40,6 +40,7 @@ _RUNNING = {
     TaskStatus.HASHING,
     TaskStatus.RAPIDING,
     TaskStatus.UPLOADING,
+    TaskStatus.MOVING,
     TaskStatus.CLEANING,
     TaskStatus.CANCEL_REQUESTED,
 }
@@ -87,6 +88,30 @@ class NetdiskRapidTaskService:
             target_cid=target_cid,
             target_type=target_type,
             effective_options=effective,
+        )
+
+    async def submit_owned_openlist_path(
+        self,
+        *,
+        path: str,
+        target_cid: str,
+        target_type: TargetType,
+        options: RapidOptions,
+        owned_temp_resource_id: str,
+    ) -> RapidSubmitReceipt:
+        resource_id = str(owned_temp_resource_id or "").strip()
+        if not resource_id:
+            raise NetdiskRapidError("OPENLIST_MOVE_SOURCE_NOT_OWNED", "owned temporary resource identity is required")
+        effective = build_effective_options(self.global_options, options)
+        return await self._create_task(
+            source_type="openlist_path",
+            provider="openlist",
+            source_identity=_identity("openlist:path", path),
+            source_path=path,
+            target_cid=target_cid,
+            target_type=target_type,
+            effective_options=effective,
+            owned_temp_resource_id=resource_id,
         )
 
     async def submit_openlist_share(
@@ -251,7 +276,13 @@ class NetdiskRapidTaskService:
             raise NetdiskRapidError("TASK_RETRY_NOT_ALLOWED", f"task status is not retryable: {record.status.value}")
         updated = await self.store.update_task(
             task_id,
-            TransferTaskPatch(status=TaskStatus.PENDING, error_code=None, error_message=None, increment_run_no=True),
+            TransferTaskPatch(
+                status=TaskStatus.PENDING,
+                error_code=None,
+                error_message=None,
+                increment_run_no=True,
+                openlist_move_retry_requested=record.openlist_move_task_id is not None,
+            ),
         )
         await self.store.append_attempt(task_id, TransferAttemptRecord(TransferMode.REJECT, phase="retry", run_no=updated.run_no))
         self._clear_cancel(task_id)
@@ -291,7 +322,9 @@ class NetdiskRapidTaskService:
             error_message=None,
             increment_run_no=True,
         )
-        if record.pending_reason == "upload_fallback":
+        if record.pending_reason == "openlist_move":
+            patch = replace(patch, openlist_move_confirmed=True)
+        elif record.pending_reason == "upload_fallback":
             patch = replace(patch, upload_fallback_confirmed=True)
         else:
             patch = replace(patch, skip_confirm_gate=True)
@@ -319,9 +352,16 @@ class NetdiskRapidTaskService:
         for item in reset_items:
             if not item.task_id:
                 continue
+            current_task = await self.store.get_task(item.task_id)
             task = await self.store.update_task(
                 item.task_id,
-                TransferTaskPatch(status=TaskStatus.PENDING, error_code=None, error_message=None, increment_run_no=True),
+                TransferTaskPatch(
+                    status=TaskStatus.PENDING,
+                    error_code=None,
+                    error_message=None,
+                    increment_run_no=True,
+                    openlist_move_retry_requested=bool(current_task and current_task.openlist_move_task_id),
+                ),
             )
             await self.store.append_attempt(item.task_id, TransferAttemptRecord(TransferMode.REJECT, phase="retry_batch", run_no=task.run_no))
             self._clear_cancel(item.task_id)
@@ -393,10 +433,18 @@ class NetdiskRapidTaskService:
         source_share_id: str | None = None,
         source_password: str | None = None,
         effective_options: EffectiveRapidOptions | None = None,
+        owned_temp_resource_id: str | None = None,
     ) -> RapidSubmitReceipt:
         effective_options = effective_options or build_effective_options(self.global_options, RapidOptions())
         accepted_at = _now()
         task_id = f"netdisk-rapid-{uuid.uuid4().hex}"
+        owned_resource = None
+        if owned_temp_resource_id is not None:
+            owned_resource = await self.store.get_temp_resource(owned_temp_resource_id)
+            if owned_resource is None or owned_resource.resource_type != "provider_saved_share":
+                raise NetdiskRapidError("OPENLIST_MOVE_SOURCE_NOT_OWNED", "owned temporary resource was not found")
+            if owned_resource.expires_at <= accepted_at:
+                raise NetdiskRapidError("OPENLIST_MOVE_SOURCE_NOT_OWNED", "owned temporary resource lease has expired")
         record = TransferTaskRecord(
             task_id=task_id,
             source_type=source_type,  # type: ignore[arg-type]
@@ -421,7 +469,10 @@ class NetdiskRapidTaskService:
             upload_fallback_max_bytes=effective_options.upload_fallback_max_bytes,
             single_confirm_max_bytes=getattr(effective_options, "single_confirm_max_bytes", 0),
             upload_fallback_confirm=getattr(effective_options, "upload_fallback_confirm", False),
+            owned_temp_resource_id=owned_temp_resource_id,
         )
+        if owned_resource is not None:
+            await self.store.acquire_temp_resource(owned_resource.resource_id, task_id, owned_resource.expires_at)
         await self.store.create_task(record)
         await self.store.append_attempt(task_id, TransferAttemptRecord(TransferMode.REJECT, phase="submit", run_no=record.run_no))
         await self._enqueue(task_id)

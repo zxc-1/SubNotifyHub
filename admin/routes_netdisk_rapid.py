@@ -103,6 +103,59 @@ async def get_openlist_capabilities(request: Request, refresh: bool = False):
         return _error(exc)
 
 
+def _is_masked_secret(value: str) -> bool:
+    text = str(value or "").strip()
+    return not text or text == "__SECRET_UNCHANGED__" or "*" in text
+
+
+def _probe_gateway_builder(request: Request):
+    """Resolve the one-shot gateway builder (tests may inject one on app.state)."""
+    override = getattr(request.app.state, "_probe_gateway_builder", None)
+    if override is not None:
+        return override
+    from services.netdisk_rapid.runtime_factory import build_probe_capability_gateway
+
+    return build_probe_capability_gateway
+
+
+@router.post("/capabilities/probe")
+async def probe_openlist_capabilities(request: Request):
+    """探测「表单当前值」而非运行时固化配置：实现保存前的"测试连接"。
+
+    - base_url 留空时回退已保存值；token 为脱敏占位（含 * 或 __SECRET_UNCHANGED__）时回退已保存真值。
+    - 用一次性网关（极短 TTL）直连 OpenList，与运行时单例互不影响。
+    """
+    try:
+        payload = await request.json()
+    except ValueError:
+        payload = {}
+    if not isinstance(payload, dict):
+        payload = {}
+
+    settings = getattr(request.app.state, "settings", None)
+    if settings is None:
+        settings = get_settings()
+
+    base_url = str(payload.get("base_url") or "").strip().rstrip("/")
+    if not base_url:
+        base_url = str(getattr(settings, "NETDISK_RAPID_OPENLIST_BASE_URL", "") or "").strip().rstrip("/")
+
+    token = str(payload.get("token") or "").strip()
+    if _is_masked_secret(token):
+        token = str(getattr(settings, "NETDISK_RAPID_OPENLIST_TOKEN", "") or "").strip()
+
+    if not base_url or not token:
+        return error_response("RAPID_PROBE_CONFIG_MISSING", "缺少 OpenList Base URL 或 Token", status_code=400)
+
+    builder = _probe_gateway_builder(request)
+    try:
+        gateway = builder(base_url=base_url, token=token)
+        capabilities = await gateway.get_capabilities(refresh=True)
+        return success_response(_data(_capability_view(capabilities)))
+    except NetdiskRapidError as exc:
+        return _error(exc)
+
+
 @router.post("/tasks")
 async def submit_task(request: Request, payload: RapidTaskCreateRequest):
     if not _is_enabled(request):
@@ -253,6 +306,16 @@ async def retry_task(request: Request, task_id: str):
         return error_response("NETDISK_RAPID_DISABLED", "netdisk rapid is disabled", status_code=400)
     try:
         return success_response(_data(await _facade(request).retry_task(task_id)), status_code=202)
+    except NetdiskRapidError as exc:
+        return _error(exc, status_code=404 if exc.code == "TASK_NOT_FOUND" else 400)
+
+
+@router.post("/tasks/{task_id}/confirm")
+async def confirm_task(request: Request, task_id: str):
+    if not _is_enabled(request):
+        return error_response("NETDISK_RAPID_DISABLED", "netdisk rapid is disabled", status_code=400)
+    try:
+        return success_response(_data(await _facade(request).confirm_task(task_id)), status_code=202)
     except NetdiskRapidError as exc:
         return _error(exc, status_code=404 if exc.code == "TASK_NOT_FOUND" else 400)
 

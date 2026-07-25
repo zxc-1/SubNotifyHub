@@ -12,7 +12,7 @@ from services.netdisk_rapid.options import RapidOptions
 from services.netdisk_rapid.persistent_store import PersistentNetdiskRapidStore
 from services.netdisk_rapid.runtime_factory import NetdiskRapidRuntimeFactory, _cleanup_loop, _RuntimeUploadFallback
 from services.netdisk_rapid.task_store import AsyncInMemoryNetdiskRapidStore
-from services.netdisk_rapid.upload_uploader import UploadFallbackRequest, UploadSession
+from services.netdisk_rapid.upload_uploader import UploadFallbackRequest, UploadFallbackUploader, UploadSession
 
 pytestmark = pytest.mark.asyncio
 
@@ -41,14 +41,32 @@ async def test_runtime_graph_registers_quark_credential_bridge() -> None:
     assert resolver.provider_bridges["quark_share"].__class__.__name__ == "QuarkShareBridge"
 
 
-async def test_runtime_graph_wires_share_lister_across_three_mechanisms() -> None:
+async def test_runtime_graph_wires_owned_move_with_shared_openlist_and_bridges() -> None:
+    components = await build_runtime_components()
+
+    runner = components.runner
+    move_executor = runner.move_executor
+    fallback = runner.usecase.openlist_fallback
+    openlist_api = components.openlist_adapter.api_client
+
+    assert move_executor is not None
+    assert move_executor._store is runner.store
+    assert move_executor._openlist_adapter is components.openlist_adapter
+    assert move_executor._openlist_api is openlist_api
+    assert move_executor._target_resolver._openlist_api is openlist_api
+    assert move_executor._move_client._http_client is openlist_api.http_client
+    assert move_executor._provider_bridges["quark_share"] is fallback.provider_bridges["quark_share"]
+    assert move_executor._provider_bridges["uc_share"] is fallback.provider_bridges["uc_share"]
+
+
+async def test_runtime_graph_does_not_register_115_as_a_rapid_source() -> None:
     components = await build_runtime_components()
 
     lister = components.share_lister
 
     assert lister is not None
-    assert "115_share" in lister.native_listers
-    assert lister.native_listers["115_share"].__class__.__name__ == "_RuntimePan115ShareInspectClient"
+    assert not hasattr(lister, "native_listers")
+    assert "115_share" not in components.runner.usecase.native_registry._probes
     assert set(lister.provider_bridges) == {"quark_share", "uc_share"}
     assert lister.dynamic_manager.__class__.__name__ == "DynamicOpenListStorageManager"
 
@@ -265,10 +283,7 @@ async def test_runtime_factory_quark_probe_failure_reports_missing_openlist_tran
         assert task is not None
         assert task.status.value == "failed"
         assert task.error_code == "SOURCE_TRANSPORT_NOT_CONFIGURED"
-        assert [attempt.error_code for attempt in attempts if attempt.error_code is not None] == [
-            "NATIVE_PROBE_UNIMPLEMENTED",
-            "SOURCE_TRANSPORT_NOT_CONFIGURED",
-        ]
+        assert [attempt.error_code for attempt in attempts if attempt.error_code is not None] == ["SOURCE_TRANSPORT_NOT_CONFIGURED"]
     finally:
         await factory.shutdown(app)
 
@@ -388,7 +403,7 @@ async def test_runtime_factory_treats_nonnumeric_cleanup_batch_size_as_default()
     assert components.cleanup_service is not None
 
 
-async def test_runtime_factory_configures_115open_upload_fallback_and_native_probe(tmp_path):
+async def test_runtime_factory_configures_115open_upload_fallback_without_115_share_probe(tmp_path):
     app = FastAPI()
     settings = SimpleNamespace(
         NETDISK_RAPID_ENABLED=True,
@@ -408,9 +423,24 @@ async def test_runtime_factory_configures_115open_upload_fallback_and_native_pro
 
     assert runner.target_configured["115_open"] is True
     assert usecase.uploader.__class__.__name__ == "_RuntimeUploadFallback"
-    assert "115_share" in usecase.native_registry._probes
+    assert "115_share" not in usecase.native_registry._probes
 
     await factory.shutdown(app)
+
+
+async def test_runtime_factory_wires_normal_115_fallback_to_direct_sdk_upload_strategy():
+    settings = SimpleNamespace(
+        NETDISK_RAPID_ENABLED=True,
+        NETDISK_RAPID_UPLOAD_FALLBACK_ENABLED=True,
+        NETDISK_RAPID_UPLOAD_FALLBACK_MAX_BYTES=1024,
+        CLOUD115_COOKIE="UID=secret",
+    )
+    factory = NetdiskRapidRuntimeFactory(settings=settings, store=AsyncInMemoryNetdiskRapidStore())
+
+    components = await factory._build_runtime_components(factory._store, runtime_factory_module.build_runtime_config(settings))
+    target = components.runner.usecase.uploader._target_strategies["115_normal"]
+
+    assert callable(target.upload_file)
 
 
 async def test_runtime_upload_fallback_preserves_negative_file_size_for_uploader_validation():
@@ -526,45 +556,43 @@ async def test_runtime_upload_fallback_preserves_noninteger_file_size_for_upload
     assert target.chunks == []
 
 
-async def test_pan115_inspect_client_lists_all_entries_of_one_level(monkeypatch) -> None:
-    import integrations.share115 as share115_pkg
-    from services.netdisk_rapid.runtime_factory import _RuntimePan115ShareInspectClient
+async def test_runtime_upload_fallback_forwards_chunk_progress():
+    class Reader:
+        async def read_range(self, offset: int, length: int) -> bytes:
+            return b"abcdef"[offset : offset + length]
 
-    class FakeShare115Client:
-        def __init__(self, *, cookie: str) -> None:
-            self.cookie = cookie
+    class Target:
+        async def begin_upload(self, request: UploadFallbackRequest) -> UploadSession:
+            return UploadSession(upload_id="upload-1")
 
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *exc) -> None:
+        async def upload_chunk(self, session: UploadSession, chunk) -> None:
             return None
 
-        async def snap(self, *, share_code: str, receive_code: str | None, cid: int, offset: int, limit: int):
-            # 一次性返回本层全部三项（一个目录 + 两个文件），乱序以验证排序。
-            return {
-                "data": {
-                    "list": [
-                        {"n": "b.mkv", "s": 200, "fid": "fb"},
-                        {"n": "season1", "fid": "ds", "cid": "0", "s": 0},
-                        {"n": "a.mkv", "s": 100, "fid": "fa"},
-                    ]
-                }
-            }
+        async def complete_upload(self, session: UploadSession):
+            return runtime_factory_module.RapidUploadResult(True, "target-file", 1, False)
 
-    monkeypatch.setattr(share115_pkg, "Share115Client", FakeShare115Client)
+        async def abort_upload(self, session: UploadSession) -> None:
+            return None
 
-    client = _RuntimePan115ShareInspectClient(cookie="cookie")
-    listing = await client.list_share_entries("swn123", "abcd", cid="0")
+    fallback = _RuntimeUploadFallback({"115_open": Target()})
+    fallback._uploader = UploadFallbackUploader(chunk_size=3)
+    updates: list[tuple[int, int]] = []
 
-    names = [entry.name for entry in listing.entries]
-    assert names == ["a.mkv", "b.mkv", "season1"]
-    assert listing.total == 3
-    by_name = {entry.name: entry for entry in listing.entries}
-    assert by_name["season1"].is_dir is True
-    assert by_name["season1"].ref == "ds"
-    assert by_name["a.mkv"].ref == "fa"
-    assert by_name["a.mkv"].size == 100
+    async def progress_sink(done: int, total: int) -> None:
+        updates.append((done, total))
+
+    result = await fallback.upload(
+        "source-1",
+        Reader(),
+        "0",
+        file_name="a.mkv",
+        file_size=6,
+        target_type="115_open",
+        progress_sink=progress_sink,
+    )
+
+    assert result.success is True
+    assert updates == [(3, 6), (6, 6)]
 
 
 async def test_cleanup_loop_cancel_waits_for_inflight_cleanup():

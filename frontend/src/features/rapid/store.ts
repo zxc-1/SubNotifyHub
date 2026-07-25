@@ -7,12 +7,7 @@ import { AbortError } from '@/api/errors'
 import { useWebSocket, type WSEvent } from '@/composables/useWebSocket'
 import { useAppStore } from '@/stores/app'
 import { useRapidApi } from './api'
-import type {
-  RapidAttemptView,
-  RapidBatchView,
-  RapidTaskView,
-  StatusFilter,
-} from './types'
+import type { RapidAttemptView, RapidBatchView, RapidTaskView, StatusFilter } from './types'
 import { filterToQuery, isRunningTask, isTerminalTask, matchesFilter } from './utils'
 
 function isAbort(err: unknown): boolean {
@@ -21,6 +16,18 @@ function isAbort(err: unknown): boolean {
 function describeError(err: unknown): string {
   if (err instanceof Error) return err.message
   return String(err)
+}
+
+function attemptContextChanged(previous: RapidTaskView, fresh: RapidTaskView): boolean {
+  return (
+    previous.status !== fresh.status ||
+    previous.transfer_mode !== fresh.transfer_mode ||
+    previous.material_mode !== fresh.material_mode ||
+    previous.source_stage !== fresh.source_stage ||
+    previous.error_code !== fresh.error_code ||
+    previous.error_message !== fresh.error_message ||
+    previous.pending_reason !== fresh.pending_reason
+  )
 }
 
 const POLL_INTERVAL_MS = 2000
@@ -57,7 +64,6 @@ export const useRapidStore = defineStore('rapid', () => {
   let _poll: ReturnType<typeof setInterval> | null = null
   let _listAbort: AbortController | null = null
   let _wsOff: (() => void) | null = null
-  let _wsDegradedOff: (() => void) | null = null
 
   // 按筛选展示的列表（running/all 走前端过滤）
   const visibleItems = ref<RapidTaskView[]>([])
@@ -108,23 +114,15 @@ export const useRapidStore = defineStore('rapid', () => {
     if (_wsOff == null) {
       _wsOff = ws.subscribe(RAPID_TASKS_CHANNEL, _onWsEvent)
     }
-    if (_wsDegradedOff == null) {
-      _wsDegradedOff = ws.onDegradedChange((degraded) => {
-        if (degraded && hasRunning()) startPolling()
-      })
-    }
-    // WS 已降级（连续失败达上限）：直接起轮询兜底。
-    if (ws.state.degraded) startPolling()
+    // /ws 握手成功不代表 rapid.tasks 业务事件一定持续送达；
+    // 活跃任务始终保留轻量轮询校准，避免进度停在旧快照。
+    if (hasRunning()) startPolling()
   }
 
   function stopRealtime(): void {
     if (_wsOff != null) {
       _wsOff()
       _wsOff = null
-    }
-    if (_wsDegradedOff != null) {
-      _wsDegradedOff()
-      _wsDegradedOff = null
     }
     stopPolling()
   }
@@ -135,7 +133,7 @@ export const useRapidStore = defineStore('rapid', () => {
     if (task == null) return
     patchTask(task)
     recomputeVisible()
-    if (!hasRunning()) stopPolling()
+    if (!hasRunning()) stopRealtime()
   }
 
   // ============ Fallback 轮询：只刷新运行中的任务 ============
@@ -157,7 +155,7 @@ export const useRapidStore = defineStore('rapid', () => {
   async function pollRunning(): Promise<void> {
     const running = list.items.filter((t) => isRunningTask(String(t.status)))
     if (!running.length) {
-      stopPolling()
+      stopRealtime()
       return
     }
     await Promise.all(
@@ -171,16 +169,19 @@ export const useRapidStore = defineStore('rapid', () => {
       }),
     )
     recomputeVisible()
-    if (!hasRunning()) stopPolling()
+    if (!hasRunning()) stopRealtime()
   }
 
   function patchTask(fresh: RapidTaskView | undefined): void {
     if (!fresh) return
+    const previousDrawerTask = drawer.taskId === fresh.task_id ? drawer.task : null
     const idx = list.items.findIndex((t) => t.task_id === fresh.task_id)
     if (idx >= 0) list.items[idx] = fresh
     if (drawer.taskId === fresh.task_id) {
       drawer.task = fresh
-      void loadAttempts(fresh.task_id)
+      if (previousDrawerTask == null || attemptContextChanged(previousDrawerTask, fresh)) {
+        void loadAttempts(fresh.task_id)
+      }
     }
   }
 
@@ -226,10 +227,18 @@ export const useRapidStore = defineStore('rapid', () => {
     drawer.error = null
   }
 
-  // ============ 操作：重试 / 取消 ============
+  // ============ 操作：重试 / 确认 / 取消 ============
 
   async function retryTask(taskId: string): Promise<void> {
     await api.tasks.retry(taskId)
+    const fresh = await api.tasks.get(taskId)
+    patchTask(fresh)
+    recomputeVisible()
+    if (isRunningTask(String(fresh.status)) || fresh.status === 'pending') startRealtime()
+  }
+
+  async function confirmTask(taskId: string): Promise<void> {
+    await api.tasks.confirm(taskId)
     const fresh = await api.tasks.get(taskId)
     patchTask(fresh)
     recomputeVisible()
@@ -278,6 +287,7 @@ export const useRapidStore = defineStore('rapid', () => {
     openTask,
     closeDrawer,
     retryTask,
+    confirmTask,
     cancelTask,
     retryBatch,
     cancelBatch,

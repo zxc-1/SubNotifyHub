@@ -1,11 +1,19 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from services.netdisk_rapid.errors import NetdiskRapidError
-from services.netdisk_rapid.models import BatchItemRecord, BatchStatus, BatchTaskPatch, TaskStatus, TransferTaskPatch
+from services.netdisk_rapid.models import (
+    BatchItemRecord,
+    BatchStatus,
+    BatchTaskPatch,
+    TaskStatus,
+    TemporaryResourceRecord,
+    TransferMode,
+    TransferTaskPatch,
+)
 from services.netdisk_rapid.options import RapidBatchOptions, RapidGlobalOptions, RapidOptions
 from services.netdisk_rapid.task_service import NetdiskRapidTaskService
 from services.netdisk_rapid.task_store import AsyncInMemoryNetdiskRapidStore
@@ -122,6 +130,71 @@ async def test_submit_openlist_share_keeps_share_id_entry_path_and_password_out_
     assert not hasattr(view, "source_password")
 
 
+async def test_submit_owned_openlist_path_persists_internal_resource_identity_only():
+    svc, store, worker = await service()
+    now = datetime.now(UTC)
+    await store.upsert_temp_resource(
+        TemporaryResourceRecord(
+            resource_id="quark-saved:task",
+            resource_type="provider_saved_share",
+            provider="quark_share",
+            mount_path="/夸克网盘/SubNotifyHub-Rapid-task",
+            file_id="folder-1",
+            source_identity="quark-share:source",
+            expires_at=now + timedelta(hours=1),
+            cleanup_status="pending",
+        )
+    )
+
+    receipt = await svc.submit_owned_openlist_path(
+        path="/夸克网盘/SubNotifyHub-Rapid-task/Movie.mkv",
+        target_cid="0",
+        target_type="115_normal",
+        options=RapidOptions(allow_upload_fallback=True),
+        owned_temp_resource_id="quark-saved:task",
+    )
+
+    record = await store.get_task(receipt.task_id)
+    assert record.owned_temp_resource_id == "quark-saved:task"
+    assert await store.has_active_temp_resource_owner("quark-saved:task", receipt.task_id, now)
+    assert worker.enqueued == [receipt.task_id]
+    view = await svc.get_task(receipt.task_id)
+    assert not hasattr(view, "owned_temp_resource_id")
+    assert not hasattr(view, "openlist_move_task_id")
+
+
+async def test_submit_owned_openlist_path_rejects_blank_resource_identity():
+    svc, _store, _worker = await service()
+
+    with pytest.raises(NetdiskRapidError) as exc:
+        await svc.submit_owned_openlist_path(
+            path="/夸克网盘/SubNotifyHub-Rapid-task/Movie.mkv",
+            target_cid="0",
+            target_type="115_normal",
+            options=RapidOptions(),
+            owned_temp_resource_id="  ",
+        )
+
+    assert exc.value.code == "OPENLIST_MOVE_SOURCE_NOT_OWNED"
+
+
+async def test_submit_owned_openlist_path_rejects_unknown_resource_identity():
+    svc, store, worker = await service()
+
+    with pytest.raises(NetdiskRapidError) as exc:
+        await svc.submit_owned_openlist_path(
+            path="/夸克网盘/SubNotifyHub-Rapid-task/Movie.mkv",
+            target_cid="0",
+            target_type="115_normal",
+            options=RapidOptions(),
+            owned_temp_resource_id="missing-resource",
+        )
+
+    assert exc.value.code == "OPENLIST_MOVE_SOURCE_NOT_OWNED"
+    assert await store.list_tasks(limit=10, cursor=None, status=None) == ((), None)
+    assert worker.enqueued == []
+
+
 async def test_retry_task_reuses_id_increments_run_no_and_appends_attempt():
     svc, store, worker = await service()
     receipt = await svc.submit_openlist_path(path="/a.mkv", target_cid="0", target_type="115_normal", options=RapidOptions())
@@ -137,6 +210,51 @@ async def test_retry_task_reuses_id_increments_run_no_and_appends_attempt():
     assert [attempt.phase for attempt in await store.list_attempts(receipt.task_id)] == ["submit", "retry"]
     assert worker.enqueued == [receipt.task_id, receipt.task_id]
     assert worker.cleared == [receipt.task_id]
+
+
+async def test_retry_move_task_marks_remote_retry_without_clearing_task_id():
+    svc, store, worker = await service()
+    receipt = await svc.submit_openlist_path(path="/a.mkv", target_cid="0", target_type="115_normal", options=RapidOptions())
+    await store.update_task(
+        receipt.task_id,
+        TransferTaskPatch(
+            status=TaskStatus.FAILED,
+            transfer_mode=TransferMode.OPENLIST_MOVE,
+            openlist_move_task_id="move-1",
+        ),
+    )
+
+    await svc.retry_task(receipt.task_id)
+
+    task = await store.get_task(receipt.task_id)
+    assert task.openlist_move_task_id == "move-1"
+    assert task.openlist_move_retry_requested is True
+    assert worker.enqueued == [receipt.task_id, receipt.task_id]
+
+
+async def test_resume_moving_task_keeps_remote_move_binding():
+    svc, store, worker = await service()
+    receipt = await svc.submit_openlist_path(path="/a.mkv", target_cid="0", target_type="115_normal", options=RapidOptions())
+    await store.update_task(
+        receipt.task_id,
+        TransferTaskPatch(
+            status=TaskStatus.MOVING,
+            transfer_mode=TransferMode.OPENLIST_MOVE,
+            openlist_move_task_id="move-1",
+            openlist_move_source_path="/夸克网盘/tmp/a.mkv",
+            openlist_move_target_path="/115网盘",
+        ),
+    )
+
+    resumed = await svc.resume_pending_and_interrupted()
+
+    task = await store.get_task(receipt.task_id)
+    assert resumed == (receipt.task_id,)
+    assert task.status is TaskStatus.PENDING
+    assert task.openlist_move_task_id == "move-1"
+    assert task.openlist_move_source_path == "/夸克网盘/tmp/a.mkv"
+    assert task.openlist_move_target_path == "/115网盘"
+    assert worker.enqueued == [receipt.task_id, receipt.task_id]
 
 
 async def test_retry_task_rejects_success_and_running_states():
@@ -206,7 +324,16 @@ async def test_retry_batch_resets_child_task_and_requeues_retryable_children():
             error_message="boom",
         )
     )
-    await store.update_task(child.task_id, TransferTaskPatch(status=TaskStatus.FAILED, error_code="ERR", error_message="boom"))
+    await store.update_task(
+        child.task_id,
+        TransferTaskPatch(
+            status=TaskStatus.FAILED,
+            transfer_mode=TransferMode.OPENLIST_MOVE,
+            error_code="ERR",
+            error_message="boom",
+            openlist_move_task_id="move-1",
+        ),
+    )
     await store.update_batch(receipt.batch_id, BatchTaskPatch(status=BatchStatus.PARTIAL_SUCCESS))
     worker.enqueued.clear()
 
@@ -218,6 +345,8 @@ async def test_retry_batch_resets_child_task_and_requeues_retryable_children():
     assert task.run_no == 2
     assert task.error_code is None
     assert task.error_message is None
+    assert task.openlist_move_task_id == "move-1"
+    assert task.openlist_move_retry_requested is True
     assert worker.cleared == [child.task_id]
     assert worker.enqueued == [child.task_id]
     assert [attempt.phase for attempt in await store.list_attempts(child.task_id)][-1] == "retry_batch"
@@ -546,6 +675,48 @@ async def test_confirm_task_upload_fallback_resumes_with_upload_fallback_confirm
     assert record.upload_fallback_confirmed is True
     assert record.skip_confirm_gate is False
     assert record.pending_reason is None
+
+
+async def test_confirm_task_openlist_move_sets_only_move_confirmation():
+    svc, store, worker = await service()
+    now = datetime.now(UTC)
+    await store.upsert_temp_resource(
+        TemporaryResourceRecord(
+            resource_id="quark-saved:task",
+            resource_type="provider_saved_share",
+            provider="quark_share",
+            mount_path="/夸克网盘/SubNotifyHub-Rapid-task",
+            file_id="folder-1",
+            source_identity="quark-share:source",
+            expires_at=now + timedelta(hours=1),
+            cleanup_status="pending",
+        )
+    )
+    receipt = await svc.submit_owned_openlist_path(
+        path="/夸克网盘/SubNotifyHub-Rapid-task/Movie.mkv",
+        target_cid="0",
+        target_type="115_normal",
+        options=RapidOptions(allow_upload_fallback=True),
+        owned_temp_resource_id="quark-saved:task",
+    )
+    await store.update_task(
+        receipt.task_id,
+        TransferTaskPatch(
+            status=TaskStatus.AWAITING_CONFIRMATION,
+            pending_reason="openlist_move",
+            pending_name="Movie.mkv",
+            total_bytes=2_111_126_885,
+        ),
+    )
+
+    await svc.confirm_task(receipt.task_id)
+
+    record = await store.get_task(receipt.task_id)
+    assert record.status is TaskStatus.PENDING
+    assert record.openlist_move_confirmed is True
+    assert record.upload_fallback_confirmed is False
+    assert record.skip_confirm_gate is False
+    assert worker.enqueued == [receipt.task_id, receipt.task_id]
 
 
 async def test_confirm_task_rejects_non_awaiting_task():

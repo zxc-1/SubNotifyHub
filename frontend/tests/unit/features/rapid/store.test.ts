@@ -74,11 +74,13 @@ function createMockApi(): {
     tasksCreate: ReturnType<typeof vi.fn>
     tasksAttempts: ReturnType<typeof vi.fn>
     tasksRetry: ReturnType<typeof vi.fn>
+    tasksConfirm: ReturnType<typeof vi.fn>
     tasksCancel: ReturnType<typeof vi.fn>
     batchesGet: ReturnType<typeof vi.fn>
     batchesRetry: ReturnType<typeof vi.fn>
     batchesCancel: ReturnType<typeof vi.fn>
     capabilitiesGet: ReturnType<typeof vi.fn>
+    capabilitiesProbe: ReturnType<typeof vi.fn>
   }
 } {
   const mocks = {
@@ -87,11 +89,13 @@ function createMockApi(): {
     tasksCreate: vi.fn(),
     tasksAttempts: vi.fn(),
     tasksRetry: vi.fn(),
+    tasksConfirm: vi.fn(),
     tasksCancel: vi.fn(),
     batchesGet: vi.fn(),
     batchesRetry: vi.fn(),
     batchesCancel: vi.fn(),
     capabilitiesGet: vi.fn(),
+    capabilitiesProbe: vi.fn(),
   }
   const api: RapidApi = {
     tasks: {
@@ -100,6 +104,7 @@ function createMockApi(): {
       create: mocks.tasksCreate,
       attempts: mocks.tasksAttempts,
       retry: mocks.tasksRetry,
+      confirm: mocks.tasksConfirm,
       cancel: mocks.tasksCancel,
     },
     batches: {
@@ -109,6 +114,7 @@ function createMockApi(): {
     },
     capabilities: {
       get: mocks.capabilitiesGet,
+      probe: mocks.capabilitiesProbe,
     },
   }
   return { api, mocks }
@@ -141,6 +147,8 @@ function makeTask(overrides: Partial<RapidTaskView> = {}): RapidTaskView {
     total_bytes: 1000,
     error_code: null,
     error_message: null,
+    pending_reason: null,
+    pending_name: null,
     created_at: '2026-01-01T00:00:00Z',
     updated_at: '2026-01-01T00:00:00Z',
     ...overrides,
@@ -392,41 +400,87 @@ describe('useRapidStore', () => {
       store.dispose()
     })
 
-    it('WS 降级后启动轮询', async () => {
-      _wsState.degraded = true
-      const tasks = [makeTask({ task_id: 't1', status: 'rapiding' })]
-      currentMockApi.mocks.tasksList.mockResolvedValue(makePage(tasks))
+    it('WS 健康但业务事件静默时仍每 2s 校准活跃任务', async () => {
+      const initial = makeTask({
+        task_id: 't1',
+        status: 'hashing',
+        progress_bytes: 50_331_648,
+        total_bytes: 2_111_126_885,
+      })
+      currentMockApi.mocks.tasksList.mockResolvedValue(makePage([initial]))
+      currentMockApi.mocks.tasksGet.mockResolvedValue({
+        ...initial,
+        progress_bytes: 1_073_741_824,
+        updated_at: '2026-01-01T00:00:02Z',
+      })
 
       const store = await getStore()
       await store.loadTasks()
+      expect(_wsState.degraded).toBe(false)
 
-      // 应回退到轮询模式
-      currentMockApi.mocks.tasksGet.mockResolvedValue(
-        makeTask({ task_id: 't1', status: 'rapiding' }),
-      )
       await vi.advanceTimersByTimeAsync(2000)
 
       expect(currentMockApi.mocks.tasksGet).toHaveBeenCalledWith('t1')
+      expect(store.list.items[0].progress_bytes).toBe(1_073_741_824)
 
       store.dispose()
     })
 
-    it('订阅后运行中 degraded 会启动轮询 fallback', async () => {
-      const tasks = [makeTask({ task_id: 't1', status: 'rapiding' })]
-      currentMockApi.mocks.tasksList.mockResolvedValue(makePage(tasks))
+    it('移动任务在 WS 静默时仍同步列表和详情进度', async () => {
+      const initial = makeTask({
+        task_id: 'move-1',
+        status: 'moving',
+        transfer_mode: 'openlist_move',
+        progress_bytes: 50_331_648,
+        total_bytes: 2_111_126_885,
+      })
+      currentMockApi.mocks.tasksList.mockResolvedValue(makePage([initial]))
+      currentMockApi.mocks.tasksAttempts.mockResolvedValue([])
+      currentMockApi.mocks.tasksGet.mockResolvedValue({
+        ...initial,
+        progress_bytes: 1_073_741_824,
+        updated_at: '2026-01-01T00:00:02Z',
+      })
 
       const store = await getStore()
       await store.loadTasks()
+      await store.openTask(initial)
+      await vi.advanceTimersByTimeAsync(2000)
 
-      expect(_wsSubscriptions.has('rapid.tasks')).toBe(true)
-      currentMockApi.mocks.tasksGet.mockResolvedValue(
-        makeTask({ task_id: 't1', status: 'rapiding' }),
-      )
-      _wsState.degraded = true
-      _wsDegradedHandlers.forEach((handler) => handler(true))
+      expect(currentMockApi.mocks.tasksGet).toHaveBeenCalledWith('move-1')
+      expect(store.list.items[0].progress_bytes).toBe(1_073_741_824)
+      expect(store.drawer.task?.progress_bytes).toBe(1_073_741_824)
+
+      store.dispose()
+    })
+
+    it('校准进度同时更新列表和当前详情且不重复加载 attempts', async () => {
+      const initial = makeTask({
+        task_id: 't1',
+        status: 'hashing',
+        progress_bytes: 50_331_648,
+        total_bytes: 2_111_126_885,
+      })
+      currentMockApi.mocks.tasksList.mockResolvedValue(makePage([initial]))
+      currentMockApi.mocks.tasksAttempts.mockResolvedValue([
+        makeAttempt({ phase: 'source_metadata_bridge' }),
+      ])
+      currentMockApi.mocks.tasksGet.mockResolvedValue({
+        ...initial,
+        progress_bytes: 1_073_741_824,
+        updated_at: '2026-01-01T00:00:02Z',
+      })
+
+      const store = await getStore()
+      await store.loadTasks()
+      await store.openTask(initial)
+      await vi.waitFor(() => expect(currentMockApi.mocks.tasksAttempts).toHaveBeenCalledTimes(1))
 
       await vi.advanceTimersByTimeAsync(2000)
-      expect(currentMockApi.mocks.tasksGet).toHaveBeenCalledWith('t1')
+
+      expect(store.list.items[0].progress_bytes).toBe(1_073_741_824)
+      expect(store.drawer.task?.progress_bytes).toBe(1_073_741_824)
+      expect(currentMockApi.mocks.tasksAttempts).toHaveBeenCalledTimes(1)
 
       store.dispose()
     })
@@ -446,11 +500,10 @@ describe('useRapidStore', () => {
     })
   })
 
-  // ============ Fallback 轮询逻辑 ============
+  // ============ 活跃任务校准轮询 ============
 
-  describe('fallback polling', () => {
-    it('WS 降级后每 2s 轮询运行中任务', async () => {
-      _wsState.degraded = true
+  describe('active task polling', () => {
+    it('每 2s 只轮询运行中任务', async () => {
       const tasks = [
         makeTask({ task_id: 't1', status: 'rapiding' }),
         makeTask({ task_id: 't2', status: 'success' }),
@@ -481,8 +534,7 @@ describe('useRapidStore', () => {
       store.dispose()
     })
 
-    it('任务进入终态后自动停止轮询', async () => {
-      _wsState.degraded = true
+    it('任务进入终态后自动停止轮询和 WebSocket', async () => {
       const tasks = [makeTask({ task_id: 't1', status: 'rapiding' })]
       currentMockApi.mocks.tasksList.mockResolvedValue(makePage(tasks))
 
@@ -494,6 +546,7 @@ describe('useRapidStore', () => {
         makeTask({ task_id: 't1', status: 'success' }),
       )
       await vi.advanceTimersByTimeAsync(2000)
+      expect(_wsUnsubscribeCalls).toContain('rapid.tasks')
 
       // 再推进不应再调用
       currentMockApi.mocks.tasksGet.mockClear()
@@ -504,7 +557,6 @@ describe('useRapidStore', () => {
     })
 
     it('stopPolling 清除定时器', async () => {
-      _wsState.degraded = true
       const tasks = [makeTask({ task_id: 't1', status: 'rapiding' })]
       currentMockApi.mocks.tasksList.mockResolvedValue(makePage(tasks))
 
@@ -523,7 +575,6 @@ describe('useRapidStore', () => {
     })
 
     it('轮询中 API 错误不中断后续轮询', async () => {
-      _wsState.degraded = true
       const tasks = [makeTask({ task_id: 't1', status: 'rapiding' })]
       currentMockApi.mocks.tasksList.mockResolvedValue(makePage(tasks))
 
@@ -743,6 +794,54 @@ describe('useRapidStore', () => {
         'target_rapid_init',
         'target_sign_check',
       ])
+      store.dispose()
+    })
+  })
+
+  // ============ cancelTask ============
+
+  describe('confirmTask', () => {
+    it('确认后刷新等待任务和尝试轨迹并恢复实时更新', async () => {
+      const tasks = [
+        makeTask({
+          task_id: 't1',
+          status: 'awaiting_confirmation',
+          pending_reason: 'upload_fallback',
+        }),
+      ]
+      currentMockApi.mocks.tasksList.mockResolvedValue(makePage(tasks))
+      currentMockApi.mocks.tasksAttempts
+        .mockResolvedValueOnce([makeAttempt({ phase: 'await_confirmation' })])
+        .mockResolvedValueOnce([
+          makeAttempt({ phase: 'await_confirmation' }),
+          makeAttempt({ phase: 'confirm', run_no: 2 }),
+        ])
+
+      const store = await getStore()
+      await store.loadTasks()
+      await store.openTask(tasks[0])
+      await vi.waitFor(() => expect(store.drawer.attempts).toHaveLength(1))
+
+      currentMockApi.mocks.tasksConfirm.mockResolvedValue({
+        task_id: 't1',
+        kind: 'task',
+        status: 'pending',
+        accepted_at: '2026-01-01T00:00:01Z',
+      })
+      currentMockApi.mocks.tasksGet.mockResolvedValue(
+        makeTask({ task_id: 't1', status: 'pending', pending_reason: null }),
+      )
+
+      await store.confirmTask('t1')
+
+      expect(currentMockApi.mocks.tasksConfirm).toHaveBeenCalledWith('t1')
+      expect(currentMockApi.mocks.tasksGet).toHaveBeenCalledWith('t1')
+      expect(store.list.items[0].status).toBe('pending')
+      expect(store.drawer.task?.status).toBe('pending')
+      await vi.waitFor(() => expect(currentMockApi.mocks.tasksAttempts).toHaveBeenCalledTimes(2))
+      expect(store.drawer.attempts.at(-1)?.phase).toBe('confirm')
+      expect(_wsSubscriptions.has('rapid.tasks')).toBe(true)
+
       store.dispose()
     })
   })

@@ -160,8 +160,9 @@ test.describe('admin_rapid 业务流程', () => {
       .click()
     const drawer = page.locator('.drawer')
     await expect(drawer).toBeVisible()
-    await expect(drawer).toContainText('任务 ID')
-    await expect(drawer).toContainText('task-failed')
+    await expect(drawer).toContainText('当前结果')
+    await expect(drawer.getByText('技术详情', { exact: true })).toHaveCount(0)
+    await expect(drawer.getByText('task_id', { exact: true })).toHaveCount(0)
     await expect(drawer).toContainText('所属批量 · batch-1')
 
     await drawer.getByRole('button', { name: '重试任务', exact: true }).click()

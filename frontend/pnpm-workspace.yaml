@@ -14,6 +14,9 @@ overrides:
   'brace-expansion@<1.1.16': '~1.1.16'
   'brace-expansion@>=2.0.0 <2.1.2': '~2.1.2'
   'brace-expansion@>=3.0.0 <5.0.7': '~5.0.7'
+  # 修复 GHSA-r28c-9q8g-f849：Vue/Vite 传递依赖的 postcss <=8.5.17
+  # 可通过 sourceMappingURL 路径穿越读取 .map 文件，提升到已修复的 8.5.x 补丁线。
+  'postcss@<=8.5.17': '~8.5.18'
   # 修复 GHSA-52cp-r559-cp3m：eslint(@eslint/eslintrc) 传递依赖的 js-yaml 4.1.1
   # （merge-key 链导致二次型 CPU 消耗，漏洞范围 >=4.0.0 <4.3.0），提升到 >=4.3.0。
   'js-yaml@4': '~4.3.0'
@@ -29,3 +32,9 @@ minimumReleaseAgeExclude:
   - vite@6.4.3
   - vitest@4.1.8
   - esbuild@0.28.1
+auditConfig:
+  # GHSA-mh99-v99m-4gvg 仅影响 eslint/openapi-typescript/test-utils 等开发工具链。
+  # 上游只在 brace-expansion v5 修复；强制替换 minimatch@3/5/9 所需的 v1/v2
+  # 会破坏 CommonJS 函数式 API。旧主线发布兼容补丁后应删除此定向豁免。
+  ignoreGhsas:
+    - GHSA-mh99-v99m-4gvg

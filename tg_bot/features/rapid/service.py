@@ -30,6 +30,7 @@ _RUNNING_STATUSES = frozenset(
         "hashing",
         "rapiding",
         "uploading",
+        "moving",
     }
 )
 _RUNTIME_UNAVAILABLE_MESSAGE = "秒传运行时未就绪，请检查 Rapid 配置和启动状态"
@@ -114,14 +115,13 @@ def _coerce_facade(value: Any | None) -> Any | None:
 
 
 def detect_supported_provider(url: str, *, explicit: bool = False) -> str | None:
+    del explicit
     host = _host(url)
     if not host:
         return None
     try:
         provider = provider_for_host(host)
     except NetdiskRapidError:
-        return None
-    if provider == "115_share" and not explicit:
         return None
     return provider
 
@@ -270,7 +270,7 @@ async def probe_rapid_share(
 
 
 def _selection_source_kind(facade: Any, job: Any) -> str:
-    """按 share_lister 判定选择来源类别：native(115) / bridge(夸克·UC) / dynamic(百度等) / unknown。
+    """按 share_lister 判定选择来源类别：bridge(夸克·UC) / dynamic(百度等) / unknown。
 
     unknown 表示拿不到 share_lister（旧 facade 或测试桩）——此时回退到「仅放行挂载路径」的
     dynamic 保守语义，绝不把 provider fid 当路径提交。
@@ -282,8 +282,6 @@ def _selection_source_kind(facade: Any, job: Any) -> str:
         detected = lister.detect(job.url, job.password)
     except Exception:
         return "unknown"
-    if _lister_flag(lister, "is_native", detected):
-        return "native"
     if _lister_flag(lister, "is_bridge", detected):
         return "bridge"
     if _lister_flag(lister, "is_dynamic", detected):
@@ -312,7 +310,6 @@ async def submit_rapid_selection(token: str, *, dir_index: int | None = None, fa
       submit_openlist_directory（批任务 + batch watcher）；逐文件走 submit_selection。
     - bridge（夸克/UC）：ref 是分享内 fid。整目录/逐文件都走 submit_selection，由 facade
       经 save_selection 转存到临时挂载后逐个建任务（H2：转存文件夹带 owner 租约防传输中被回收）。
-    - native（115）：分享已在 115 本盘，picker 不接入；万一到达则诚实拦下。
     """
     from . import pick_jobs
 
@@ -333,7 +330,7 @@ async def preview_or_submit_rapid_directory(token: str, dir_index: int, *, facad
 
     - bridge（夸克/UC）：先只读递归展开，返回「即将整传 N 个文件 · 共 X」+ 确认键盘（不提交，
       记住待确认目录到 pick job），确认才真正提交，避免「看着 0 文件却传出一堆」的盲提交。
-    - dynamic/native/未知：沿用既有直提逻辑，返回 (结果文案, None)。
+    - dynamic/未知：沿用既有直提逻辑，返回 (结果文案, None)。
     """
     from . import pick_jobs
 
@@ -351,8 +348,6 @@ async def preview_or_submit_rapid_directory(token: str, dir_index: int, *, facad
     dir_entry = entries[dir_index]
     dir_ref = str(dir_entry.ref)
     kind = _selection_source_kind(resolved_facade, job)
-    if kind == "native":
-        return "⚠️ 115 分享暂不支持整目录秒传，请进入目录逐个选择文件。", None
     if kind == "bridge":
         return await _preview_bridge_directory(resolved_facade, job, dir_ref, dir_entry, target, token)
     if kind == "dynamic":
@@ -468,8 +463,6 @@ async def _submit_rapid_directory(facade: Any, job: Any, dir_index: int, target:
         return "⚠️ 目录已失效，请重新浏览。"
     dir_ref = str(entries[dir_index].ref)
     kind = _selection_source_kind(facade, job)
-    if kind == "native":
-        return "⚠️ 115 分享暂不支持整目录秒传，请进入目录逐个选择文件。"
     if kind == "bridge":
         # 夸克/UC：目录 ref 是 fid，save_selection 会递归展开成文件后逐个建任务。
         return await _submit_selection_and_watch(facade, job, [dir_ref], target)
@@ -513,13 +506,6 @@ async def _submit_rapid_files(facade: Any, job: Any, target: RapidTargetDir) -> 
     if not selected:
         return "⚠️ 尚未选择任何文件。"
     kind = _selection_source_kind(facade, job)
-    if kind == "native":
-        return "\n".join(
-            [
-                "⚠️ 115 分享暂不支持只传勾选的部分文件。",
-                "请直接发送单个文件的分享链接，或使用整分享秒传。",
-            ]
-        )
     refs = selected
     if kind not in {"bridge", "dynamic"}:
         # 未知来源：保守地只放行挂载路径（dynamic 语义），绝不把 fid 当路径提交。
@@ -808,7 +794,14 @@ def _format_confirmation_prompt(ctx: RapidTaskNotificationContext, task: Any) ->
     reason = str(getattr(task, "pending_reason", "") or "").strip().lower()
     name = str(getattr(task, "pending_name", "") or "-")
     size_text = _format_bytes(getattr(task, "total_bytes", 0))
-    if reason == "upload_fallback":
+    if reason == "openlist_move":
+        lines = [
+            "⏸ 等待确认",
+            f"文件：{name}",
+            "确认后开始移动到 115",
+        ]
+        confirm_text = "✅ 确认移动"
+    elif reason == "upload_fallback":
         lines = [
             "⚠️ 无法秒传，需真实上传（会产生流量）",
             f"文件：{name}",
@@ -856,6 +849,8 @@ def _format_terminal_notification(ctx: RapidTaskNotificationContext, task: Any, 
     target_label = ctx.target_label or "-"
     task_id = str(getattr(task, "task_id", "") or ctx.task_id)
     if status == "success":
+        if str(getattr(task, "transfer_mode", "") or "") == "openlist_move":
+            return "✅ 已完成"
         return redact_rapid_text(
             "\n".join(
                 [

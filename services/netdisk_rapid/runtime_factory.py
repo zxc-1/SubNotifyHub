@@ -15,13 +15,15 @@ from services.netdisk_rapid.dynamic_storage import DynamicOpenListStorageManager
 from services.netdisk_rapid.facade import NetdiskRapidFacade
 from services.netdisk_rapid.factory import build_runtime_config
 from services.netdisk_rapid.material_resolver import RapidMaterialResolver
-from services.netdisk_rapid.models import RangeReader, RapidShareEntry, RapidShareListing, RapidUploadRequest, RapidUploadResult
+from services.netdisk_rapid.models import RangeReader, RapidUploadRequest, RapidUploadResult
 from services.netdisk_rapid.native_probe import NativeProbeRegistry
-from services.netdisk_rapid.native_probes.pan115_share import Pan115ShareNativeProbe
 from services.netdisk_rapid.openlist_adapter import OpenListAdapter
 from services.netdisk_rapid.openlist_capabilities import OpenListCapabilityGateway
 from services.netdisk_rapid.openlist_client import OpenListHttpApiClient
 from services.netdisk_rapid.openlist_fallback import OpenListFallbackResolver
+from services.netdisk_rapid.openlist_move_client import OpenListMoveClient
+from services.netdisk_rapid.openlist_move_executor import OpenListMoveExecutor
+from services.netdisk_rapid.openlist_move_target import OpenListMoveTargetResolver, Pan115CidPathGateway
 from services.netdisk_rapid.openlist_stock_share import StockOpenListShareStorageGateway
 from services.netdisk_rapid.openlist_storage_credentials import OpenListStorageCredentialGateway
 from services.netdisk_rapid.options import RapidGlobalOptions
@@ -30,8 +32,6 @@ from services.netdisk_rapid.proof import ProofBuilder, ProofRangeResolver
 from services.netdisk_rapid.provider_detector import ShareProviderDetector
 from services.netdisk_rapid.quark_share_bridge import QuarkSavedShareCleanupAdapter, QuarkShareBridge
 from services.netdisk_rapid.quark_share_client import QuarkShareClient
-from services.netdisk_rapid.range_reader import HttpRangeReader
-from services.netdisk_rapid.same_provider import Pan115ShareReceiveStrategy
 from services.netdisk_rapid.share_lister import RapidShareLister
 from services.netdisk_rapid.targets.pan115 import Pan115NormalRapidStrategy, Pan115NormalUploadStrategy
 from services.netdisk_rapid.targets.pan115_open import Pan115OpenRapidStrategy, Pan115OpenUploadStrategy
@@ -39,7 +39,7 @@ from services.netdisk_rapid.task_runner import NetdiskRapidTaskRunner
 from services.netdisk_rapid.task_service import NetdiskRapidTaskService
 from services.netdisk_rapid.task_store import AsyncInMemoryNetdiskRapidStore
 from services.netdisk_rapid.upload_fallback import DisabledUploadFallback
-from services.netdisk_rapid.upload_uploader import UploadFallbackRequest, UploadFallbackUploader
+from services.netdisk_rapid.upload_uploader import UploadFallbackRequest, UploadFallbackUploader, UploadProgressSink
 from services.netdisk_rapid.usecase import NetdiskRapidUsecase
 from services.netdisk_rapid.worker import NetdiskRapidWorker
 
@@ -184,6 +184,7 @@ class NetdiskRapidRuntimeFactory:
             selection_lease_seconds=temp_ttl_seconds,
         )
         provider_bridges = {"quark_share": quark_bridge, "uc_share": uc_bridge}
+        detector = ShareProviderDetector()
         fallback = OpenListFallbackResolver(
             adapter=openlist_adapter,
             dynamic_manager=dynamic_manager,
@@ -214,40 +215,51 @@ class NetdiskRapidRuntimeFactory:
         targets = {"115_normal": normal_target, "115_open": open_target}
         upload_targets: dict[str, Any] = {}
         if normal_configured:
-            upload_targets["115_normal"] = Pan115NormalUploadStrategy(cookie=normal_cookie, http_client=http_client)
+            upload_targets["115_normal"] = Pan115NormalUploadStrategy(cookie=normal_cookie)
         if open_configured:
             upload_targets["115_open"] = Pan115OpenUploadStrategy(token_provider=open_token_provider, http_client=http_client)
         uploader = _RuntimeUploadFallback(upload_targets) if config.upload_fallback_enabled else DisabledUploadFallback()
-        pan115_inspect_client = _RuntimePan115ShareInspectClient(cookie=normal_cookie)
-        native_probes = {
-            "115_share": Pan115ShareNativeProbe(
-                client=pan115_inspect_client,
-                reader_factory=lambda url, headers: HttpRangeReader(url, headers, client=http_client),
-            )
-        }
+        native_probes = {}
         share_lister = RapidShareLister(
-            detector=ShareProviderDetector(),
-            native_listers={"115_share": pan115_inspect_client},
+            detector=detector,
             provider_bridges=provider_bridges,
             dynamic_manager=dynamic_manager,
         )
         # The legacy usecase owns a synchronous internal audit store. Runtime
         # task persistence remains on the async store used by the runner.
         usecase = NetdiskRapidUsecase(
-            ShareProviderDetector(),
+            detector,
             NativeProbeRegistry(native_probes),
-            Pan115ShareReceiveStrategy(cookie=normal_cookie, http_client=http_client if normal_configured else None),
             fallback,
             openlist_adapter,
             RapidMaterialResolver(allow_hybrid_hash=config.allow_hybrid_hash, hybrid_max_bytes=config.hybrid_max_bytes),
             targets,
             uploader=uploader,
         )
+        move_client = OpenListMoveClient(
+            base_url=config.openlist_base_url or "",
+            token=config.openlist_token or "",
+            http_client=http_client,
+        )
+        move_target_resolver = OpenListMoveTargetResolver(
+            openlist_api=openlist_api,
+            cid_gateway=Pan115CidPathGateway(sdk_client_factory=lambda: _build_pan115_sdk_client(normal_cookie)),
+        )
+        move_executor = OpenListMoveExecutor(
+            store=store,
+            detector=detector,
+            provider_bridges=provider_bridges,
+            openlist_adapter=openlist_adapter,
+            openlist_api=openlist_api,
+            target_resolver=move_target_resolver,
+            move_client=move_client,
+        )
         return _RuntimeComponents(
             runner=NetdiskRapidTaskRunner(
                 store=store,
                 usecase=usecase,
                 target_configured={"115_normal": normal_configured, "115_open": open_configured},
+                move_executor=move_executor,
             ),
             openlist_adapter=openlist_adapter,
             capability_gateway=capability_gateway,
@@ -262,6 +274,19 @@ class NetdiskRapidRuntimeFactory:
         await runtime.shutdown()
         self._runtime = None
         app.state.netdisk_rapid = None
+
+
+def build_probe_capability_gateway(*, base_url: str, token: str) -> OpenListCapabilityGateway:
+    """Build a one-shot capability gateway bound to the given base_url/token.
+
+    Used by the "test connection before save" probe endpoint: it must exercise the
+    values currently typed into the form, not the (possibly stale) runtime singleton.
+    TTL is tiny so a fresh probe never returns a cached verdict from a prior call.
+    """
+    http_client = _SharedHttpClientProxy()
+    openlist_api = OpenListHttpApiClient(base_url=base_url or "", token=token or "", http_client=http_client)
+    credential_gateway = OpenListStorageCredentialGateway(openlist_api, ttl_seconds=1)
+    return OpenListCapabilityGateway(openlist_api, ttl_seconds=1, credential_gateway=credential_gateway)
 
 
 def _has_any_runtime_transport(settings: Any, config) -> bool:
@@ -363,82 +388,23 @@ class _RuntimeUploadFallback:
         *,
         file_name: str | None = None,
         file_size: int | None = None,
+        file_sha1: str | None = None,
         target_type: str | None = None,
+        progress_sink: UploadProgressSink | None = None,
     ) -> RapidUploadResult:
         if not file_name or file_size is None:
             return RapidUploadResult(False, None, None, False, "UPLOAD_FALLBACK_METADATA_MISSING", "upload fallback metadata is missing")
         strategy = self._target_strategies.get(str(target_type or ""))
         if strategy is None:
             return RapidUploadResult(False, None, None, False, "TARGET_TRANSPORT_NOT_CONFIGURED", f"target upload is not configured: {target_type}")
-        request = UploadFallbackRequest(source_identity=source_identity, file_name=file_name, file_size=file_size, target_cid=target_cid)
-        return await self._uploader.upload(request, reader, strategy)
-
-
-class _RuntimePan115ShareInspectClient:
-    def __init__(self, *, cookie: str) -> None:
-        self.cookie = cookie
-
-    async def list_share_entries(self, share_id: str, receive_code: str | None, *, cid: str = "0") -> RapidShareListing:
-        """列出 115 分享内某一层（cid）的全部目录项（不递归），供 TG 选择清单/钻入。"""
-        from integrations.share115 import Share115Client
-        from integrations.share115.share115_resolve_helpers import snap_paged_files
-
-        try:
-            level_cid = int(str(cid or "0").strip() or "0")
-        except (TypeError, ValueError):
-            level_cid = 0
-        async with Share115Client(cookie=self.cookie) as client:
-            _payload0, files_all, _paging = await snap_paged_files(
-                client,
-                share_code=share_id,
-                receive_code=receive_code,
-                cid=level_cid,
-            )
-        ordered = sorted(files_all, key=lambda item: (item.name.casefold(), str(item.file_id)))
-        entries = tuple(RapidShareEntry(name=item.name, size=int(item.size), is_dir=bool(item.is_dir), ref=str(item.file_id)) for item in ordered)
-        return RapidShareListing(entries=entries, total=len(entries))
-
-    async def inspect_first_file(self, share_id: str, receive_code: str | None) -> dict[str, object]:
-        from integrations.share115 import Share115Client
-        from integrations.share115.share115_extract import extract_share_files
-
-        async with Share115Client(cookie=self.cookie) as client:
-            payload = await client.snap(share_code=share_id, receive_code=receive_code, cid=0, offset=0, limit=1)
-        files = extract_share_files(payload)
-        first = next((item for item in files if not item.is_dir), files[0] if files else None)
-        if first is None:
-            raise RuntimeError("115 share has no selectable file")
-        raw = _first_raw_file(payload)
-        return {
-            "share_code": share_id,
-            "receive_code": receive_code,
-            "file_id": first.file_id,
-            "name": first.name,
-            "size": first.size,
-            "sha1": _pick_raw(raw, "sha1", "sha", "sha"),
-            "download_url": _pick_raw(raw, "download_url", "url", "dlink"),
-            "headers": {},
-        }
-
-
-def _first_raw_file(payload: dict[str, Any]) -> dict[str, Any]:
-    data = payload.get("data") if isinstance(payload, dict) else None
-    root = data if isinstance(data, dict) else payload
-    items = root.get("list") or root.get("filelist") or root.get("files") or root.get("items") or []
-    if isinstance(items, list):
-        for item in items:
-            if isinstance(item, dict):
-                return item
-    return {}
-
-
-def _pick_raw(payload: dict[str, Any], *names: str) -> str:
-    for name in names:
-        value = payload.get(name)
-        text = str(value or "").strip()
-        if text:
-            return text
-    return ""
+        request = UploadFallbackRequest(
+            source_identity=source_identity,
+            file_name=file_name,
+            file_size=file_size,
+            target_cid=target_cid,
+            file_sha1=file_sha1,
+        )
+        return await self._uploader.upload(request, reader, strategy, progress_sink=progress_sink)
 
 
 def _safe_int(value: object, *, default: int) -> int:
@@ -454,6 +420,14 @@ def _settings_text(value: object) -> str:
     if isinstance(value, bool):
         return ""
     return str(value or "").strip()
+
+
+def _build_pan115_sdk_client(cookie: str) -> object:
+    if not cookie:
+        raise ValueError("115 cookie is required for a custom target directory")
+    from integrations.cloud115.client import _create_p115_sdk
+
+    return _create_p115_sdk(cookie)
 
 
 async def _cleanup_loop(cleanup_service: TempResourceCleanupService, *, interval_seconds: int) -> None:

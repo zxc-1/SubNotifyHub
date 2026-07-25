@@ -620,6 +620,74 @@ async def apply_tg_webhook(app: Any, changed_keys: List[str], *, log: Any = None
         )
 
 
+# Changing any of these keys means the netdisk-rapid runtime graph (OpenList
+# client base_url/token, 115 transports) was built with stale values and must be
+# rebuilt in place; otherwise the new config only takes effect after a restart.
+_NETDISK_RAPID_HOT_APPLY_PREFIXES = ("NETDISK_RAPID_",)
+_NETDISK_RAPID_HOT_APPLY_KEYS = {
+    "CLOUD115_COOKIE",
+    "CLOUD115_OPEN_ACCESS_TOKEN",
+    "CLOUD115_OPEN_REFRESH_TOKEN",
+}
+
+
+def _netdisk_rapid_changed(changed_keys: List[str]) -> bool:
+    for key in changed_keys or []:
+        kk = str(key or "").strip().upper()
+        if not kk:
+            continue
+        if kk in _NETDISK_RAPID_HOT_APPLY_KEYS:
+            return True
+        if any(kk.startswith(prefix) for prefix in _NETDISK_RAPID_HOT_APPLY_PREFIXES):
+            return True
+    return False
+
+
+async def _rebuild_netdisk_rapid_if_needed(app: Any, changed_keys: List[str], *, log: Any) -> None:
+    """Rebuild the netdisk-rapid runtime in place when its config changed.
+
+    The runtime is a startup-time singleton that hard-wires the OpenList base_url/
+    token and 115 credentials at build time (see runtime_factory). A plain
+    settings reload leaves those stale, so OpenList would keep talking to the old
+    (often empty) config until the container restarts. We tear the runtime down
+    and start it again against the freshly reloaded settings.
+
+    Degrade-with-log policy: any failure is logged, never propagated — a broken
+    rebuild must not roll back an otherwise-valid config save.
+    """
+    if not _netdisk_rapid_changed(changed_keys):
+        return
+    bag = getattr(getattr(app, "state", None), "bootstrap_bag", None)
+    factory = getattr(bag, "netdisk_rapid_factory", None)
+    if factory is None:
+        return
+    try:
+        await factory.shutdown(app)
+        runtime = await factory.startup(app, task_registry=getattr(bag, "task_registry", None))
+        # Re-point the TG bot facade provider at the new runtime (or clear it when
+        # rapid ended up disabled by the new config).
+        try:
+            from tg_bot.features.rapid.service import set_rapid_facade_provider
+
+            if runtime is None:
+                set_rapid_facade_provider(None)
+            else:
+                set_rapid_facade_provider(lambda: getattr(app.state, "netdisk_rapid", None))
+        except ImportError:
+            pass
+    except Exception as exc:
+        log.warn(
+            "重建网盘秒传运行时失败：新 OpenList/115 配置未热生效（已降级继续）。建议：检查 NETDISK_RAPID_*/CLOUD115_* 配置与 OpenList 连通性后重试或重启。",
+            **_runtime_policy_log_kwargs(
+                key="services.runtime.apply_runtime_settings:netdisk_rapid_rebuild_failed",
+                site="services.runtime.apply_runtime_settings.rebuild_netdisk_rapid",
+                reason="netdisk_rapid_rebuild_failed",
+                exception_policy="degrade-with-log",
+                exc=exc,
+            ),
+        )
+
+
 async def apply_runtime_settings(app: Any, changed_keys: List[str], *, log: Any = None) -> RuntimeApplyResult:
     """Apply a subset of setting changes without restarting the container."""
     log = log or _logger
@@ -632,4 +700,5 @@ async def apply_runtime_settings(app: Any, changed_keys: List[str], *, log: Any 
     await apply_tg_polling(app, changed_keys, log=log)
     await apply_tg_webhook(app, changed_keys, log=log)
     await _sync_mediahelp_token(current_settings, changed_keys, log=log)
+    await _rebuild_netdisk_rapid_if_needed(app, changed_keys, log=log)
     return RuntimeApplyResult(failures=failures)

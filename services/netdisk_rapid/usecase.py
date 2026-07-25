@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from inspect import Parameter, signature
 from itertools import count
-from typing import Literal
+from typing import Awaitable, Callable, Literal
 
 from services.netdisk_rapid.async_utils import maybe_await
 from services.netdisk_rapid.errors import NetdiskRapidError
@@ -16,7 +16,6 @@ from services.netdisk_rapid.models import (
     RapidMaterial,
     RapidUploadRequest,
     RapidUploadResult,
-    SameProviderReceiveCandidate,
     ShareInput,
     SourceObject,
     SourceStage,
@@ -33,6 +32,8 @@ from services.netdisk_rapid.upload_fallback import DisabledUploadFallback, Uploa
 
 TargetType = Literal["115_normal", "115_open"]
 SourceType = Literal["share_url", "openlist_path", "openlist_share", "dynamic_share"]
+StageProgressSink = Callable[[TaskStatus, int, int], Awaitable[None] | None]
+ByteProgressSink = Callable[[int, int], Awaitable[None] | None]
 
 
 @dataclass(frozen=True)
@@ -71,10 +72,45 @@ def _upload_accepts_metadata(upload) -> bool:
         if param.kind in {Parameter.KEYWORD_ONLY, Parameter.POSITIONAL_OR_KEYWORD} and param.name in {
             "file_name",
             "file_size",
+            "file_sha1",
             "target_type",
         }:
             return True
     return False
+
+
+def _callable_accepts_keyword(callable_obj, name: str) -> bool:
+    try:
+        params = signature(callable_obj).parameters.values()
+    except (TypeError, ValueError):
+        return True
+    return any(
+        param.kind is Parameter.VAR_KEYWORD or (param.kind in {Parameter.KEYWORD_ONLY, Parameter.POSITIONAL_OR_KEYWORD} and param.name == name)
+        for param in params
+    )
+
+
+async def _emit_progress(
+    progress_sink: StageProgressSink | None,
+    status: TaskStatus,
+    done: int,
+    total: int,
+) -> None:
+    if progress_sink is not None:
+        await maybe_await(progress_sink(status, done, total))
+
+
+def _byte_progress_sink(
+    progress_sink: StageProgressSink | None,
+    status: TaskStatus,
+) -> ByteProgressSink | None:
+    if progress_sink is None:
+        return None
+
+    async def _report(done: int, total: int) -> None:
+        await _emit_progress(progress_sink, status, done, total)
+
+    return _report
 
 
 class NetdiskRapidUsecase:
@@ -84,7 +120,6 @@ class NetdiskRapidUsecase:
         self,
         detector,
         native_registry,
-        same_provider_receiver,
         openlist_fallback,
         openlist_adapter,
         material_resolver,
@@ -97,7 +132,6 @@ class NetdiskRapidUsecase:
     ) -> None:
         self.detector = detector
         self.native_registry = native_registry
-        self.same_provider_receiver = same_provider_receiver
         self.openlist_fallback = openlist_fallback
         self.openlist_adapter = openlist_adapter
         self.material_resolver = material_resolver
@@ -115,9 +149,11 @@ class NetdiskRapidUsecase:
         target_cid: str,
         target_type: TargetType,
         options: EffectiveRapidOptions | None = None,
+        progress_sink: StageProgressSink | None = None,
     ) -> TransferUsecaseResult:
         attempts: list[TransferAttemptRecord] = []
         detected = await maybe_await(self.detector.detect(share))
+        await _emit_progress(progress_sink, TaskStatus.PROBING_NATIVE, 0, 0)
         native_result = await maybe_await(self.native_registry.probe(detected))
         if native_result.error_code is not None:
             self.store.save_probe_failure(detected.provider, detected.share_id, native_result.error_code)
@@ -132,55 +168,14 @@ class NetdiskRapidUsecase:
                     phase="native_probe",
                 )
             )
-        if target_type == "115_normal" and native_result.receive_candidate is not None:
-            receive_result = await maybe_await(self.same_provider_receiver.receive(native_result.receive_candidate, target_cid=target_cid))
-            receive_identity = self._receive_identity(
-                detected.provider,
-                detected.share_id,
-                native_result.receive_candidate.file_id,
-                native_result.receive_candidate.size,
-            )
-            if receive_result.success:
-                self._save_task_record(
-                    source_type="share_url",
-                    provider=detected.provider,
-                    source_identity=receive_identity,
-                    source_path=native_result.receive_candidate.file_id,
-                    target_cid=target_cid,
-                    target_type=target_type,
-                    transfer_mode=TransferMode.SAME_PROVIDER_RECEIVE,
-                    material_mode=MaterialMode.REJECT,
-                    source_stage=SourceStage.NATIVE,
-                    status=TaskStatus.SUCCESS,
-                )
-                return TransferUsecaseResult(True, TransferMode.SAME_PROVIDER_RECEIVE, tuple(attempts))
-            self._save_task_record(
-                source_type="share_url",
-                provider=detected.provider,
-                source_identity=receive_identity,
-                source_path=native_result.receive_candidate.file_id,
-                target_cid=target_cid,
-                target_type=target_type,
-                transfer_mode=TransferMode.SAME_PROVIDER_RECEIVE,
-                material_mode=MaterialMode.REJECT,
-                source_stage=SourceStage.NATIVE,
-                status=TaskStatus.FAILED,
-                error_code=receive_result.error_code,
-                error_message=receive_result.error_message,
-            )
-            attempts.append(
-                TransferAttemptRecord(
-                    TransferMode.SAME_PROVIDER_RECEIVE,
-                    receive_result.error_code,
-                    receive_result.error_message,
-                    MaterialMode.REJECT,
-                    SourceStage.NATIVE,
-                    "same_provider_receive",
-                    phase="same_provider_receive",
-                )
-            )
         if native_result.has_strict_material:
             identity = self._native_source_identity(detected.provider, detected.share_id, native_result.source_object, native_result.material)
+            await _emit_progress(
+                progress_sink,
+                TaskStatus.PREFLIGHTING,
+                0,
+                int(getattr(native_result.material, "size", 0) or 0),
+            )
             reader, preflight_failure = await self._preflight_native_reader(native_result.source_object, native_result.range_reader)
             if reader is None:
                 error_code = preflight_failure.error_code if preflight_failure is not None else "SOURCE_RANGE_UNAVAILABLE"
@@ -214,6 +209,7 @@ class NetdiskRapidUsecase:
                 source_path=detected.share_id,
                 options=options,
                 source=native_result.source_object,
+                progress_sink=progress_sink,
             )
         try:
             fallback = await maybe_await(self.openlist_fallback.resolve_dynamic_share(detected))
@@ -246,7 +242,14 @@ class NetdiskRapidUsecase:
         release = getattr(fallback, "release", None)
         try:
             return await self._from_source(
-                fallback.source, fallback.range_reader, target_cid, target_type, attempts, source_type="dynamic_share", options=options
+                fallback.source,
+                fallback.range_reader,
+                target_cid,
+                target_type,
+                attempts,
+                source_type="dynamic_share",
+                options=options,
+                progress_sink=progress_sink,
             )
         finally:
             if release is not None:
@@ -259,11 +262,21 @@ class NetdiskRapidUsecase:
         target_cid: str,
         target_type: TargetType,
         options: EffectiveRapidOptions | None = None,
+        progress_sink: StageProgressSink | None = None,
     ) -> TransferUsecaseResult:
         source = await maybe_await(self.openlist_adapter.object_for_input(source_input))
         fallback = await maybe_await(self.openlist_fallback.resolve_source(source))
         source_type: SourceType = "openlist_share" if source_input.kind == "share" else "openlist_path"
-        return await self._from_source(fallback.source, fallback.range_reader, target_cid, target_type, [], source_type=source_type, options=options)
+        return await self._from_source(
+            fallback.source,
+            fallback.range_reader,
+            target_cid,
+            target_type,
+            [],
+            source_type=source_type,
+            options=options,
+            progress_sink=progress_sink,
+        )
 
     async def _from_source(
         self,
@@ -275,9 +288,17 @@ class NetdiskRapidUsecase:
         *,
         source_type: SourceType,
         options: EffectiveRapidOptions | None = None,
+        progress_sink: StageProgressSink | None = None,
     ) -> TransferUsecaseResult:
         if source.is_dir:
-            material = await self._resolve_material(source, None, SourceStage.OPENLIST, options, target_type=target_type)
+            material = await self._resolve_material(
+                source,
+                None,
+                SourceStage.OPENLIST,
+                options,
+                target_type=target_type,
+                progress_sink=progress_sink,
+            )
             self._save_task_for_source(source, target_cid, target_type, material, TransferMode.REJECT, TaskStatus.FAILED, source_type)
             return TransferUsecaseResult(False, TransferMode.REJECT, tuple(attempts), material.reason, f"source rejected: {material.reason}")
         attempts.append(
@@ -289,6 +310,7 @@ class NetdiskRapidUsecase:
                 phase="source_metadata_bridge",
             )
         )
+        await _emit_progress(progress_sink, TaskStatus.PREFLIGHTING, 0, source.size)
         source, reader, preflight_failure = await self._preflight_reader(source, reader)
         attempts.append(
             TransferAttemptRecord(
@@ -321,7 +343,15 @@ class NetdiskRapidUsecase:
                 error_message=error_message,
             )
             return TransferUsecaseResult(False, TransferMode.REJECT, tuple(attempts), error_code, error_message)
-        material = await self._resolve_material(source, reader, SourceStage.OPENLIST, options, target_type=target_type)
+        await _emit_progress(progress_sink, TaskStatus.HASHING, 0, source.size)
+        material = await self._resolve_material(
+            source,
+            reader,
+            SourceStage.OPENLIST,
+            options,
+            target_type=target_type,
+            progress_sink=progress_sink,
+        )
         self._save_material_if_ready(source, material)
         if material.mode is MaterialMode.REJECT:
             recovered = await self._reject_then_upload_fallback(
@@ -336,6 +366,7 @@ class NetdiskRapidUsecase:
                 attempts=attempts,
                 source_type=source_type,
                 options=options,
+                progress_sink=progress_sink,
             )
             if recovered is not None:
                 return recovered
@@ -354,6 +385,7 @@ class NetdiskRapidUsecase:
             source_path=source.path,
             options=options,
             source=source,
+            progress_sink=progress_sink,
         )
 
     def _single_confirm_gate(
@@ -444,6 +476,7 @@ class NetdiskRapidUsecase:
         attempts: list[TransferAttemptRecord],
         source_type: SourceType,
         options: EffectiveRapidOptions | None,
+        progress_sink: StageProgressSink | None = None,
     ) -> TransferUsecaseResult | None:
         """material 阶段因『秒传物理上做不到』被拒时，尝试改走真实上传兜底（可能先弹确认点 B）。
 
@@ -459,13 +492,16 @@ class NetdiskRapidUsecase:
         gate_b = self._upload_fallback_confirm_gate(material, options, attempts)
         if gate_b is not None:
             return gate_b
+        await _emit_progress(progress_sink, TaskStatus.UPLOADING, 0, material.size)
         fallback_result = await self._upload_fallback(
             source_identity,
             reader,
             target_cid,
             file_name=material.name,
             file_size=material.size,
+            file_sha1=material.full_sha1,
             target_type=target_type,
+            progress_sink=_byte_progress_sink(progress_sink, TaskStatus.UPLOADING),
         )
         attempts.append(
             TransferAttemptRecord(
@@ -522,6 +558,7 @@ class NetdiskRapidUsecase:
         source_path: str,
         options: EffectiveRapidOptions | None = None,
         source: SourceObject | None = None,
+        progress_sink: StageProgressSink | None = None,
     ) -> TransferUsecaseResult:
         if material is None or material.full_sha1 is None or material.preid is None:
             self._save_task_record(
@@ -542,6 +579,7 @@ class NetdiskRapidUsecase:
         gate = self._single_confirm_gate(material, options, attempts)
         if gate is not None:
             return gate
+        await _emit_progress(progress_sink, TaskStatus.RAPIDING, 0, material.size)
         request = RapidUploadRequest(material.name, material.size, material.full_sha1, material.preid, target_cid, source_identity)
         upload_result = await maybe_await(self.targets[target_type].rapid_upload(request, reader))
         attempts.append(
@@ -594,6 +632,7 @@ class NetdiskRapidUsecase:
                 source_path=source_path,
                 options=options,
                 rapid_result=upload_result,
+                progress_sink=progress_sink,
             )
             if fallback_result is not None:
                 return fallback_result
@@ -628,45 +667,14 @@ class NetdiskRapidUsecase:
         source_path: str,
         options: EffectiveRapidOptions | None,
         rapid_result: RapidUploadResult,
+        progress_sink: StageProgressSink | None = None,
     ) -> TransferUsecaseResult | None:
         plan = self.fallback_planner.plan(
             source=source,
-            target_type=target_type,
             rapid_result=rapid_result,
             allow_upload_fallback=self._can_upload_fallback(material.size, options),
         )
         for action in plan:
-            if action.name == "same_provider_receive":
-                candidate = self._same_provider_candidate_from_source(source)
-                if candidate is None:
-                    continue
-                receive_result = await maybe_await(self.same_provider_receiver.receive(candidate, target_cid=target_cid))
-                attempts.append(
-                    TransferAttemptRecord(
-                        TransferMode.SAME_PROVIDER_RECEIVE,
-                        receive_result.error_code,
-                        receive_result.error_message,
-                        material.mode,
-                        material.source_stage,
-                        "same_provider_receive",
-                        phase="same_provider_receive",
-                    )
-                )
-                if receive_result.success:
-                    self._save_task_record(
-                        source_type=source_type,
-                        provider=provider,
-                        source_identity=source_identity,
-                        source_path=source_path,
-                        target_cid=target_cid,
-                        target_type=target_type,
-                        transfer_mode=TransferMode.SAME_PROVIDER_RECEIVE,
-                        material_mode=material.mode,
-                        source_stage=material.source_stage,
-                        status=TaskStatus.SUCCESS,
-                    )
-                    return TransferUsecaseResult(True, TransferMode.SAME_PROVIDER_RECEIVE, tuple(attempts))
-                continue
             if action.name == "direct_link_only":
                 # 直链可用但未在目标侧落地文件：记为可观测尝试，绝不当作转存成功。
                 attempts.append(
@@ -685,13 +693,16 @@ class NetdiskRapidUsecase:
                 gate_b = self._upload_fallback_confirm_gate(material, options, attempts)
                 if gate_b is not None:
                     return gate_b
+                await _emit_progress(progress_sink, TaskStatus.UPLOADING, 0, material.size)
                 fallback_result = await self._upload_fallback(
                     source_identity,
                     reader,
                     target_cid,
                     file_name=material.name,
                     file_size=material.size,
+                    file_sha1=material.full_sha1,
                     target_type=target_type,
+                    progress_sink=_byte_progress_sink(progress_sink, TaskStatus.UPLOADING),
                 )
                 attempts.append(
                     TransferAttemptRecord(
@@ -718,24 +729,30 @@ class NetdiskRapidUsecase:
                         status=TaskStatus.SUCCESS,
                     )
                     return TransferUsecaseResult(True, TransferMode.RAPID_THEN_UPLOAD, tuple(attempts))
+                # 上传兜底是计划中的终止动作；失败时必须把真实错误继续向上传递，
+                # 不能让调用方退回到第一次秒传失败（通常是 TARGET_RAPID_MISS）。
+                self._save_task_record(
+                    source_type=source_type,
+                    provider=provider,
+                    source_identity=source_identity,
+                    source_path=source_path,
+                    target_cid=target_cid,
+                    target_type=target_type,
+                    transfer_mode=TransferMode.REJECT,
+                    material_mode=material.mode,
+                    source_stage=material.source_stage,
+                    status=TaskStatus.FAILED,
+                    error_code=fallback_result.error_code or "UPLOAD_FALLBACK_FAILED",
+                    error_message=fallback_result.error_message,
+                )
+                return TransferUsecaseResult(
+                    False,
+                    TransferMode.REJECT,
+                    tuple(attempts),
+                    fallback_result.error_code or "UPLOAD_FALLBACK_FAILED",
+                    fallback_result.error_message,
+                )
         return None
-
-    def _same_provider_candidate_from_source(self, source: SourceObject) -> SameProviderReceiveCandidate | None:
-        raw = source.provider_metadata.raw
-        file_id = source.provider_metadata.file_id or raw.get("file_id") or raw.get("fid") or raw.get("id")
-        share_code = raw.get("share_code") or raw.get("share_id")
-        if not file_id or not share_code:
-            return None
-        return SameProviderReceiveCandidate(
-            provider=source.provider,
-            share_code=share_code,
-            receive_code=raw.get("receive_code"),
-            snap_id=raw.get("snap_id"),
-            cid=raw.get("cid"),
-            file_id=file_id,
-            name=source.name,
-            size=source.size,
-        )
 
     async def _resolve_material(
         self,
@@ -745,6 +762,7 @@ class NetdiskRapidUsecase:
         options: EffectiveRapidOptions | None,
         *,
         target_type: TargetType,
+        progress_sink: StageProgressSink | None = None,
     ) -> RapidMaterial:
         from services.netdisk_rapid.material_resolver import RapidMaterialResolver
         from services.netdisk_rapid.target_capabilities import TargetCapabilityRegistry
@@ -761,7 +779,12 @@ class NetdiskRapidUsecase:
             target_capabilities=TargetCapabilityRegistry.default(),
             target_type=target_type,
         )
-        return await resolver.resolve_from_source(source, reader, source_stage)
+        return await resolver.resolve_from_source(
+            source,
+            reader,
+            source_stage,
+            progress_sink=_byte_progress_sink(progress_sink, TaskStatus.HASHING),
+        )
 
     def _can_upload_fallback(self, size: int, options: EffectiveRapidOptions | None) -> bool:
         if options is None:
@@ -780,18 +803,27 @@ class NetdiskRapidUsecase:
         *,
         file_name: str,
         file_size: int,
+        file_sha1: str | None,
         target_type: TargetType,
+        progress_sink: ByteProgressSink | None = None,
     ) -> RapidUploadResult:
         if not _upload_accepts_metadata(self.uploader.upload):
             return await maybe_await(self.uploader.upload(source_identity, reader, target_cid))
+        kwargs: dict[str, object] = {
+            "file_name": file_name,
+            "file_size": file_size,
+            "target_type": target_type,
+        }
+        if _callable_accepts_keyword(self.uploader.upload, "file_sha1"):
+            kwargs["file_sha1"] = file_sha1
+        if progress_sink is not None and _callable_accepts_keyword(self.uploader.upload, "progress_sink"):
+            kwargs["progress_sink"] = progress_sink
         return await maybe_await(
             self.uploader.upload(
                 source_identity,
                 reader,
                 target_cid,
-                file_name=file_name,
-                file_size=file_size,
-                target_type=target_type,
+                **kwargs,
             )
         )
 
@@ -825,9 +857,6 @@ class NetdiskRapidUsecase:
         if result.ok and result.range_supported:
             return reader, None
         return None, _PreflightFailure(None, result.error_code or "SOURCE_RANGE_UNAVAILABLE", "native source preflight failed")
-
-    def _receive_identity(self, provider: str, share_id: str, file_id: str, size: int) -> str:
-        return f"native:{provider}:{share_id}:{file_id}:{size}"
 
     def _native_source_identity(
         self,

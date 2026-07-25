@@ -55,7 +55,15 @@ class NetdiskRapidFacade:
             saved = await bridge.save_selection(detected, refs=selected, owner_id=f"selection:{detected.provider}:{detected.share_id}")
             receipts: list[RapidSubmitReceipt] = []
             for path in saved.paths:
-                receipts.append(await self.task_service.submit_openlist_path(path=path, target_cid=target_cid, target_type=target_type, options=options))
+                receipts.append(
+                    await self.task_service.submit_owned_openlist_path(
+                        path=path,
+                        target_cid=target_cid,
+                        target_type=target_type,
+                        options=options,
+                        owned_temp_resource_id=saved.resource_id,
+                    )
+                )
             return receipts
 
         # dynamic：ref 即挂载内 OpenList 路径。

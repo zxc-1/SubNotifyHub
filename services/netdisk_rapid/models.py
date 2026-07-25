@@ -14,10 +14,12 @@ class MaterialMode(str, Enum):
 
 class TransferMode(str, Enum):
     TARGET_HASH_RAPID = "target_hash_rapid"
+    # Read compatibility for tasks persisted before 115 left the Rapid workflow.
     SAME_PROVIDER_RECEIVE = "same_provider_receive"
     METADATA_BRIDGE = "metadata_bridge"
     HYBRID_HASH_THEN_RAPID = "hybrid_hash_then_rapid"
     RAPID_THEN_UPLOAD = "rapid_then_upload"
+    OPENLIST_MOVE = "openlist_move"
     DIRECT_LINK_ONLY = "direct_link_only"
     REJECT = "reject"
 
@@ -33,12 +35,14 @@ class TaskStatus(str, Enum):
     PENDING = "pending"
     DETECTING = "detecting"
     PROBING_NATIVE = "probing_native"
+    # Read/resume compatibility for historical same-provider tasks.
     RECEIVING = "receiving"
     RESOLVING_OPENLIST = "resolving_openlist"
     PREFLIGHTING = "preflighting"
     HASHING = "hashing"
     RAPIDING = "rapiding"
     UPLOADING = "uploading"
+    MOVING = "moving"
     CANCEL_REQUESTED = "cancel_requested"
     AWAITING_CONFIRMATION = "awaiting_confirmation"
     SUCCESS = "success"
@@ -199,7 +203,6 @@ class HashBundle:
 @dataclass(frozen=True)
 class SourceCapability:
     can_list: bool = False
-    can_direct_receive: bool = False
     can_read_range: bool = False
     can_get_download_link: bool = False
     requires_source_session: bool = False
@@ -227,6 +230,12 @@ class SourceObject:
     link_url: str | None = None
     link_headers: dict[str, str] = field(default_factory=dict)
     provider_metadata: ProviderMetadataBundle = field(default_factory=ProviderMetadataBundle)
+
+
+@dataclass(frozen=True)
+class OpenListMovePreview:
+    name: str
+    size: int
 
 
 @dataclass(frozen=True)
@@ -265,23 +274,10 @@ class RapidMaterial:
 
 
 @dataclass(frozen=True)
-class SameProviderReceiveCandidate:
-    provider: str
-    share_code: str
-    receive_code: str | None
-    snap_id: str | None
-    cid: str | None
-    file_id: str
-    name: str
-    size: int
-
-
-@dataclass(frozen=True)
 class NativeProbeResult:
     material: RapidMaterial | None = None
     source_object: SourceObject | None = None
     range_reader: RangeReader | None = None
-    receive_candidate: SameProviderReceiveCandidate | None = None
     metadata_hashes: HashBundle | None = None
     error_code: str | None = None
     error_message: str | None = None
@@ -307,14 +303,6 @@ class RapidUploadResult:
     target_file_id: str | None
     status_code: int | None
     reuse: bool
-    error_code: str | None = None
-    error_message: str | None = None
-
-
-@dataclass(frozen=True)
-class SameProviderReceiveResult:
-    success: bool
-    target_file_id: str | None
     error_code: str | None = None
     error_message: str | None = None
 
@@ -364,7 +352,7 @@ class TransferTaskRecord:
     # 单文件确认软阈值（确认点 A）：随任务持久化，供恢复/重跑时判定闸门。0 = 关闭。
     single_confirm_max_bytes: int = 0
     # 待确认闸门（awaiting_confirmation）：为空表示无待确认。
-    # pending_reason ∈ {"oversize"(确认点A), "upload_fallback"(确认点B)}。
+    # pending_reason ∈ {"oversize"(确认点A), "upload_fallback"(确认点B), "openlist_move"}。
     pending_reason: str | None = None
     pending_name: str | None = None
     # 确认放行标记：确认点 A 恢复后跳过大小闸门。随记录持久化——已确认的大文件
@@ -374,6 +362,12 @@ class TransferTaskRecord:
     # upload_fallback_confirmed 是确认后的放行标记，确认恢复重跑时置 True 放行真实上传。
     upload_fallback_confirm: bool = False
     upload_fallback_confirmed: bool = False
+    owned_temp_resource_id: str | None = None
+    openlist_move_confirmed: bool = False
+    openlist_move_task_id: str | None = None
+    openlist_move_source_path: str | None = None
+    openlist_move_target_path: str | None = None
+    openlist_move_retry_requested: bool = False
 
 
 @dataclass(frozen=True)
@@ -394,6 +388,12 @@ class TransferTaskPatch:
     skip_confirm_gate: bool | None = None
     allow_upload_fallback: bool | None = None
     upload_fallback_confirmed: bool | None = None
+    owned_temp_resource_id: str | None | _UnsetPatchValue = UNSET_PATCH_VALUE
+    openlist_move_confirmed: bool | None = None
+    openlist_move_task_id: str | None | _UnsetPatchValue = UNSET_PATCH_VALUE
+    openlist_move_source_path: str | None | _UnsetPatchValue = UNSET_PATCH_VALUE
+    openlist_move_target_path: str | None | _UnsetPatchValue = UNSET_PATCH_VALUE
+    openlist_move_retry_requested: bool | None = None
 
 
 @dataclass(frozen=True)

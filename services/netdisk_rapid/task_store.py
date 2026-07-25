@@ -278,12 +278,16 @@ class AsyncInMemoryNetdiskRapidStore:
         self._temp_owners[(resource_id, owner_id)] = updated
         return updated
 
+    async def has_active_temp_resource_owner(self, resource_id: str, owner_id: str, now: datetime) -> bool:
+        owner = self._temp_owners.get((resource_id, owner_id))
+        return owner is not None and owner.active and owner.lease_expires_at > now
+
     async def list_due_temp_resources(self, now: datetime, *, limit: int) -> tuple[TemporaryResourceRecord, ...]:
         due: list[TemporaryResourceRecord] = []
         for record in self._temp_resources.values():
             if record.cleanup_status != "pending" or record.expires_at > now:
                 continue
-            if self._has_active_owner(record.resource_id, now):
+            if self._has_active_owner(record.resource_id, now) or self._has_active_task_for_resource(record):
                 continue
             due.append(record)
         due.sort(key=lambda item: (item.expires_at, item.resource_id))
@@ -330,6 +334,12 @@ class AsyncInMemoryNetdiskRapidStore:
             owner.active and owner.lease_expires_at > now for (owner_resource_id, _), owner in self._temp_owners.items() if owner_resource_id == resource_id
         )
 
+    def _has_active_task_for_resource(self, resource: TemporaryResourceRecord) -> bool:
+        mount_path = _normalized_path(resource.mount_path)
+        if not mount_path:
+            return False
+        return any(task.status in _TEMP_RESOURCE_HOLDING_TASK_STATUSES and _path_is_within(task.source_path, mount_path) for task in self._tasks.values())
+
 
 _RUNNING_TASK_STATUSES = {
     TaskStatus.DETECTING,
@@ -340,10 +350,24 @@ _RUNNING_TASK_STATUSES = {
     TaskStatus.HASHING,
     TaskStatus.RAPIDING,
     TaskStatus.UPLOADING,
+    TaskStatus.MOVING,
     TaskStatus.CLEANING,
     TaskStatus.CANCEL_REQUESTED,
 }
 _TERMINAL_TASK_STATUSES = {TaskStatus.SUCCESS, TaskStatus.FAILED, TaskStatus.SKIPPED, TaskStatus.CANCELLED, TaskStatus.CLEANED}
+_TEMP_RESOURCE_HOLDING_TASK_STATUSES = {TaskStatus.PENDING, TaskStatus.AWAITING_CONFIRMATION, *_RUNNING_TASK_STATUSES}
+
+
+def _normalized_path(value: object) -> str:
+    text = str(value or "").strip().replace("\\", "/")
+    if text != "/":
+        text = text.rstrip("/")
+    return text
+
+
+def _path_is_within(path: object, parent: str) -> bool:
+    normalized = _normalized_path(path)
+    return bool(normalized and parent) and (normalized == parent or normalized.startswith(f"{parent}/"))
 
 
 def _now() -> datetime:
@@ -420,6 +444,18 @@ def _apply_task_patch(record: TransferTaskRecord, patch: TransferTaskPatch) -> T
         skip_confirm_gate=patch.skip_confirm_gate if patch.skip_confirm_gate is not None else record.skip_confirm_gate,
         allow_upload_fallback=patch.allow_upload_fallback if patch.allow_upload_fallback is not None else record.allow_upload_fallback,
         upload_fallback_confirmed=patch.upload_fallback_confirmed if patch.upload_fallback_confirmed is not None else record.upload_fallback_confirmed,
+        owned_temp_resource_id=(patch.owned_temp_resource_id if patch.owned_temp_resource_id is not UNSET_PATCH_VALUE else record.owned_temp_resource_id),
+        openlist_move_confirmed=(patch.openlist_move_confirmed if patch.openlist_move_confirmed is not None else record.openlist_move_confirmed),
+        openlist_move_task_id=(patch.openlist_move_task_id if patch.openlist_move_task_id is not UNSET_PATCH_VALUE else record.openlist_move_task_id),
+        openlist_move_source_path=(
+            patch.openlist_move_source_path if patch.openlist_move_source_path is not UNSET_PATCH_VALUE else record.openlist_move_source_path
+        ),
+        openlist_move_target_path=(
+            patch.openlist_move_target_path if patch.openlist_move_target_path is not UNSET_PATCH_VALUE else record.openlist_move_target_path
+        ),
+        openlist_move_retry_requested=(
+            patch.openlist_move_retry_requested if patch.openlist_move_retry_requested is not None else record.openlist_move_retry_requested
+        ),
     )
     return updated
 

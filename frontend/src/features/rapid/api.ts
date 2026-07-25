@@ -58,6 +58,8 @@ export interface ListTasksParams {
 export interface RapidApi {
   capabilities: {
     get(refresh?: boolean, signal?: AbortSignal): Promise<RapidOpenListCapabilities>
+    // 用「表单当前值」探测（保存前测试连接），而非运行时固化配置。
+    probe(input: { base_url: string; token: string }, signal?: AbortSignal): Promise<RapidOpenListCapabilities>
   }
   tasks: {
     list(params?: ListTasksParams, signal?: AbortSignal): Promise<RapidTaskPage>
@@ -65,6 +67,7 @@ export interface RapidApi {
     create(payload: Record<string, unknown>): Promise<RapidCreateReceipt>
     attempts(taskId: string, signal?: AbortSignal): Promise<RapidAttemptView[]>
     retry(taskId: string): Promise<RapidSubmitReceipt>
+    confirm(taskId: string): Promise<RapidSubmitReceipt>
     cancel(taskId: string): Promise<RapidTaskView>
   }
   batches: {
@@ -84,6 +87,10 @@ export function useRapidApi(): RapidApi {
           refresh ? { refresh: true } : undefined,
           { signal },
         )
+        return unwrap<RapidOpenListCapabilities>(raw)
+      },
+      async probe(input, signal) {
+        const raw = await api.post(`${PREFIX}/capabilities/probe`, input, { signal })
         return unwrap<RapidOpenListCapabilities>(raw)
       },
     },
@@ -116,6 +123,10 @@ export function useRapidApi(): RapidApi {
       },
       async retry(taskId) {
         const raw = await api.post(`${PREFIX}/tasks/${encodeURIComponent(taskId)}/retry`)
+        return unwrap<RapidSubmitReceipt>(raw)
+      },
+      async confirm(taskId) {
+        const raw = await api.post(`${PREFIX}/tasks/${encodeURIComponent(taskId)}/confirm`)
         return unwrap<RapidSubmitReceipt>(raw)
       },
       async cancel(taskId) {

@@ -255,6 +255,7 @@ services/hotlist/usecases.py::patch_subscription
 services/mediahelp/usecases.py::login
 services/mediahelp/usecases.py::test
 services/netdisk_rapid/batch_coordinator.py::_run
+services/netdisk_rapid/openlist_move_executor.py::_release_after_success
 services/netdisk_rapid/runtime_factory.py::_get_factory_logger
 services/netdisk_rapid/runtime_factory.py::_on_task_change
 services/netdisk_rapid/runtime_factory.py::_wire_realtime_push
@@ -288,6 +289,7 @@ services/pages/view_models.py::_safe_int
 services/pages/view_models.py::build_dashboard_context
 services/runtime/usecases.py::_find_tg_polling_service
 services/runtime/usecases.py::_managed_tg_service_running
+services/runtime/usecases.py::_rebuild_netdisk_rapid_if_needed
 services/runtime/usecases.py::_set_stop_event
 services/runtime/usecases.py::_sync_mediahelp_token
 services/runtime/usecases.py::apply_tg_polling

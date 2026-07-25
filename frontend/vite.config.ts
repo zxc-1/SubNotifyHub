@@ -30,6 +30,7 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
+      '/ws': { target: BACKEND, changeOrigin: true, ws: true },
       '/api': { target: BACKEND, changeOrigin: true },
       '/admin/api': { target: BACKEND, changeOrigin: true },
       '/admin/crawler/api': { target: BACKEND, changeOrigin: true },

@@ -301,6 +301,7 @@ async def test_list_rapid_tasks_running_group_filters_active_statuses_locally() 
         SimpleNamespace(task_id="pending-task", provider="quark_share", status="pending", updated_at=None),
         SimpleNamespace(task_id="hashing-task", provider="baidu_share", status="hashing", updated_at=None),
         SimpleNamespace(task_id="rapiding-task", provider="uc_share", status="rapiding", updated_at=None),
+        SimpleNamespace(task_id="moving-task", provider="quark_share", status="moving", updated_at=None),
         SimpleNamespace(task_id="success-task", provider="123_share", status="success", updated_at=None),
         SimpleNamespace(task_id="failed-task", provider="189_share", status="failed", updated_at=None),
     )
@@ -315,7 +316,7 @@ async def test_list_rapid_tasks_running_group_filters_active_statuses_locally() 
     page = await service.list_rapid_tasks(status="running", facade=FakeFacade())
 
     assert calls == [{"limit": 8, "cursor": None, "status": None}]
-    assert [item.task_id for item in page.tasks] == ["pending-task", "hashing-task", "rapiding-task"]
+    assert [item.task_id for item in page.tasks] == ["pending-task", "hashing-task", "rapiding-task", "moving-task"]
 
 
 @pytest.mark.asyncio
@@ -387,6 +388,12 @@ async def test_list_callback_keeps_filter_and_operation_buttons(monkeypatch: pyt
                     status="rapiding",
                     updated_at="2026-07-05 12:01:00",
                 ),
+                service.RapidTaskSummary(
+                    task_id="moving-task",
+                    provider="quark_share",
+                    status="moving",
+                    updated_at="2026-07-05 12:02:00",
+                ),
             ),
             next_cursor=None,
         )
@@ -412,8 +419,10 @@ async def test_list_callback_keeps_filter_and_operation_buttons(monkeypatch: pyt
     assert {"全部", "进行中", "成功", "失败"}.issubset(set(labels))
     assert "🔁 重试 failed-task" in labels
     assert "⛔ 取消 running-task" in labels
+    assert "⛔ 取消 moving-task" in labels
     assert "rapid:retry:failed-task" in callback_data
     assert "rapid:cancel:running-task" in callback_data
+    assert "rapid:cancel:moving-task" in callback_data
 
 
 @pytest.mark.asyncio

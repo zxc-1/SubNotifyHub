@@ -16,7 +16,6 @@ class FallbackPlanner:
         self,
         *,
         source: SourceObject,
-        target_type: str,
         rapid_result: RapidUploadResult,
         allow_upload_fallback: bool,
     ) -> tuple[FallbackAction, ...]:
@@ -24,8 +23,6 @@ class FallbackPlanner:
             return ()
         actions: list[FallbackAction] = []
         if rapid_result.error_code == "TARGET_RAPID_MISS":
-            if target_type == "115_normal" and source.provider in {"115_share", "115"} and source.capability.can_direct_receive:
-                actions.append(FallbackAction("same_provider_receive", terminal_success=True))
             if source.capability.can_get_download_link:
                 actions.append(FallbackAction("direct_link_only", terminal_success=False))
             if allow_upload_fallback:

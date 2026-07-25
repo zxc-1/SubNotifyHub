@@ -28,7 +28,12 @@ def test_transfer_modes_are_explicit_strings():
     assert TransferMode.SAME_PROVIDER_RECEIVE.value == "same_provider_receive"
     assert TransferMode.HYBRID_HASH_THEN_RAPID.value == "hybrid_hash_then_rapid"
     assert TransferMode.RAPID_THEN_UPLOAD.value == "rapid_then_upload"
+    assert TransferMode.OPENLIST_MOVE.value == "openlist_move"
     assert TransferMode.REJECT.value == "reject"
+
+
+def test_openlist_move_status_is_an_explicit_string():
+    assert TaskStatus.MOVING.value == "moving"
 
 
 def test_hash_bundle_does_not_treat_md5_or_gcid_as_sha1():
@@ -55,7 +60,6 @@ def test_source_object_records_capability_and_hashes():
 
     assert obj.hashes.sha1 == "A" * 40
     assert obj.capability.can_read_range is True
-    assert obj.capability.can_direct_receive is False
 
 
 def test_openlist_input_supports_only_path_and_share_entries():

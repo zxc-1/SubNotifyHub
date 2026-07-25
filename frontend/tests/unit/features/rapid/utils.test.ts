@@ -1,0 +1,293 @@
+import { describe, expect, it } from 'vitest'
+import type { RapidAttemptView, RapidTaskView } from '@/features/rapid/types'
+import {
+  attemptPhaseLabel,
+  canConfirm,
+  isByteProgressTask,
+  isRunningTask,
+  keyProgressItems,
+  materialModeLabel,
+  sourceStageLabel,
+  statusMeta,
+  taskSummary,
+  transferModeLabel,
+  userFacingError,
+} from '@/features/rapid/utils'
+
+function makeTask(overrides: Partial<RapidTaskView> = {}): RapidTaskView {
+  return {
+    task_id: 'task-1',
+    batch_id: null,
+    parent_task_id: null,
+    source_type: 'openlist_path',
+    provider: 'openlist',
+    source_identity: 'source:task-1',
+    source_path: '/Movie.mkv',
+    target_type: '115_normal',
+    target_cid: '0',
+    status: 'pending',
+    transfer_mode: null,
+    material_mode: null,
+    source_stage: null,
+    progress_bytes: 0,
+    total_bytes: 1024,
+    error_code: null,
+    error_message: null,
+    pending_reason: null,
+    pending_name: null,
+    created_at: '2026-07-25T00:00:00Z',
+    updated_at: '2026-07-25T00:00:00Z',
+    ...overrides,
+  }
+}
+
+function makeAttempt(overrides: Partial<RapidAttemptView> = {}): RapidAttemptView {
+  return {
+    transfer_mode: 'reject',
+    phase: 'submit',
+    material_mode: 'reject',
+    source_stage: 'none',
+    reason: null,
+    error_code: null,
+    error_message: null,
+    run_no: 1,
+    created_at: '2026-07-25T00:00:00Z',
+    ...overrides,
+  }
+}
+
+describe('rapid user-facing labels', () => {
+  it('把等待确认识别为可操作的活跃状态', () => {
+    expect(statusMeta('awaiting_confirmation')).toEqual({
+      label: '等待确认',
+      tone: 'waiting',
+    })
+    expect(canConfirm('awaiting_confirmation')).toBe(true)
+    expect(isRunningTask('awaiting_confirmation')).toBe(true)
+    expect(isByteProgressTask('awaiting_confirmation')).toBe(false)
+    expect(isByteProgressTask('receiving')).toBe(false)
+    expect(isByteProgressTask('hashing')).toBe(true)
+    expect(isByteProgressTask('uploading')).toBe(true)
+    expect(statusMeta('future_internal_state')).toEqual({
+      label: '未知状态',
+      tone: 'pending',
+    })
+  })
+
+  it('把文件移动显示为实时字节进度任务', () => {
+    expect(statusMeta('moving')).toEqual({ label: '移动中', tone: 'running' })
+    expect(isRunningTask('moving')).toBe(true)
+    expect(isByteProgressTask('moving')).toBe(true)
+    expect(
+      taskSummary(
+        makeTask({
+          status: 'moving',
+          transfer_mode: 'openlist_move',
+          progress_bytes: 512,
+        }),
+      ),
+    ).toMatchObject({
+      result: '移动中',
+      detail: '正在移动到 115。',
+      next: null,
+      tone: 'running',
+    })
+  })
+
+  it('移动确认和完成只显示可读结果', () => {
+    const confirmation = taskSummary(
+      makeTask({
+        status: 'awaiting_confirmation',
+        transfer_mode: 'openlist_move',
+        pending_reason: 'openlist_move',
+        pending_name: 'Movie.mkv',
+      }),
+    )
+    const completed = taskSummary(
+      makeTask({ status: 'success', transfer_mode: 'openlist_move' }),
+    )
+
+    expect(confirmation).toMatchObject({
+      result: '等待确认',
+      detail: '确认后开始移动到 115。',
+      next: '确认移动，或取消任务',
+      tone: 'waiting',
+    })
+    expect(completed).toMatchObject({
+      result: '已完成',
+      detail: '文件已移动到 115。',
+      next: null,
+      tone: 'success',
+    })
+    expect(JSON.stringify({ confirmation, completed })).not.toMatch(/OpenList|task_id|内部路径/)
+    expect(transferModeLabel('openlist_move')).toBe('移动到 115')
+  })
+
+  it('移动任务不展示内部尝试轨迹', () => {
+    const items = keyProgressItems(
+      [
+        makeAttempt({
+          transfer_mode: 'openlist_move',
+          phase: 'openlist_move_poll',
+          error_code: 'OPENLIST_API_FAILED',
+          error_message: 'task_id=move-1 /internal/source/Movie.mkv',
+        }),
+      ],
+      makeTask({ status: 'moving', transfer_mode: 'openlist_move' }),
+    )
+
+    expect(items).toEqual([])
+  })
+
+  it('把内部模式和阶段翻译为中文', () => {
+    expect(transferModeLabel('target_hash_rapid')).toBe('115 秒传')
+    expect(transferModeLabel('rapid_then_upload')).toBe('真实上传')
+    expect(materialModeLabel('hybrid_hash_then_rapid')).toBe('读取文件计算哈希')
+    expect(sourceStageLabel('hybrid')).toBe('文件读取')
+    expect(attemptPhaseLabel('source_metadata_bridge')).toBe('已读取源文件信息')
+    expect(attemptPhaseLabel('direct_link_only')).toBe('已取得源文件直链，但未创建目标文件')
+    expect(attemptPhaseLabel('unknown_internal_phase')).toBe('其他处理步骤')
+  })
+
+  it('为真实上传确认给出当前结果和下一步', () => {
+    expect(
+      taskSummary(
+        makeTask({
+          status: 'awaiting_confirmation',
+          pending_reason: 'upload_fallback',
+          material_mode: 'hybrid_hash_then_rapid',
+          source_stage: 'hybrid',
+        }),
+      ),
+    ).toMatchObject({
+      result: '115 秒传未命中',
+      next: '确认真实上传，或取消任务',
+      tone: 'waiting',
+    })
+  })
+
+  it('为大文件闸门给出继续处理提示', () => {
+    expect(
+      taskSummary(makeTask({ status: 'awaiting_confirmation', pending_reason: 'oversize' })),
+    ).toMatchObject({
+      result: '文件超过自动处理阈值',
+      next: '确认继续处理，或取消任务',
+    })
+  })
+
+  it('失败摘要优先使用中文错误映射', () => {
+    expect(
+      taskSummary(
+        makeTask({
+          status: 'failed',
+          error_code: 'TARGET_RAPID_MISS',
+          error_message: 'target rapid miss',
+        }),
+      ),
+    ).toMatchObject({
+      result: '目标平台秒传未命中',
+      next: '可重试任务，或检查相关配置',
+      tone: 'failed',
+    })
+  })
+
+  it('未知英文错误不再引用已删除的技术详情', () => {
+    expect(userFacingError('E_INTERNAL', 'internal upload failed')).toBe(
+      '任务处理失败，请重试或检查相关配置',
+    )
+    expect(userFacingError('E_INTERNAL', '上游服务暂时不可用')).toBe('上游服务暂时不可用')
+    expect(
+      taskSummary(
+        makeTask({
+          status: 'failed',
+          error_code: 'E_INTERNAL',
+          error_message: 'internal upload failed',
+        }),
+      ).result,
+    ).toBe('任务处理失败，请重试或检查相关配置')
+  })
+
+  it('把重启和内部阶段压缩成最多四条关键进展', () => {
+    const attempts = [
+      makeAttempt({ phase: 'submit', run_no: 1 }),
+      makeAttempt({ phase: 'resume', run_no: 2 }),
+      makeAttempt({ phase: 'resume', run_no: 3 }),
+      makeAttempt({
+        phase: 'source_metadata_bridge',
+        transfer_mode: 'metadata_bridge',
+        run_no: 2,
+      }),
+      makeAttempt({ phase: 'preflight_range', transfer_mode: 'metadata_bridge', run_no: 2 }),
+      makeAttempt({
+        phase: 'target_rapid_init',
+        transfer_mode: 'target_hash_rapid',
+        error_code: 'TARGET_RAPID_MISS',
+        error_message: 'target rapid miss',
+        run_no: 2,
+      }),
+      makeAttempt({ phase: 'direct_link_only', transfer_mode: 'direct_link_only', run_no: 2 }),
+      makeAttempt({
+        phase: 'await_confirmation',
+        reason: 'await_confirmation.upload_fallback',
+        run_no: 2,
+      }),
+      makeAttempt({ phase: 'confirm', run_no: 4 }),
+      makeAttempt({
+        phase: 'target_rapid_init',
+        error_code: 'OPENLIST_API_FAILED',
+        error_message: 'object not found',
+        run_no: 4,
+      }),
+    ]
+
+    const items = keyProgressItems(
+      attempts,
+      makeTask({
+        status: 'failed',
+        error_code: 'OPENLIST_API_FAILED',
+        error_message: 'object not found',
+      }),
+    )
+
+    expect(items.map((item) => item.label)).toEqual([
+      '源文件已就绪',
+      '115 秒传未命中',
+      '已确认真实上传',
+      'OpenList 中已找不到源文件',
+    ])
+    expect(items).toHaveLength(4)
+  })
+
+  it('不把提交、重启、直链中间态和正常清理暴露给用户', () => {
+    const items = keyProgressItems(
+      [
+        makeAttempt({ phase: 'submit' }),
+        makeAttempt({ phase: 'resume', run_no: 2 }),
+        makeAttempt({ phase: 'direct_link_only' }),
+        makeAttempt({ phase: 'cleanup' }),
+      ],
+      makeTask(),
+    )
+
+    expect(items).toEqual([])
+  })
+
+  it('源文件已被清理时明确提示重新提交而不是继续重试', () => {
+    expect(userFacingError('OPENLIST_API_FAILED', 'object not found')).toBe(
+      'OpenList 中已找不到源文件',
+    )
+    expect(
+      taskSummary(
+        makeTask({
+          status: 'failed',
+          error_code: 'OPENLIST_API_FAILED',
+          error_message: 'object not found',
+        }),
+      ),
+    ).toMatchObject({
+      result: 'OpenList 中已找不到源文件',
+      next: '请从原分享重新选择文件并提交',
+      tone: 'failed',
+    })
+  })
+})

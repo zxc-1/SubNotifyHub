@@ -21,6 +21,8 @@ from settings.all import Settings
 class FakeFacade:
     def __init__(self) -> None:
         self.submitted = []
+        self.confirmed: list[str] = []
+        self.confirm_error: NetdiskRapidError | None = None
         self.capability_refresh_values: list[bool] = []
         self.capability_error: NetdiskRapidError | None = None
         self.capabilities = OpenListCapabilities("discovered", (), datetime(2026, 7, 12, tzinfo=UTC))
@@ -78,6 +80,12 @@ class FakeFacade:
         return tuple(page), next_cursor
 
     async def retry_task(self, task_id: str):
+        return RapidSubmitReceipt(task_id, "task", "pending", datetime.now(UTC))
+
+    async def confirm_task(self, task_id: str):
+        self.confirmed.append(task_id)
+        if self.confirm_error is not None:
+            raise self.confirm_error
         return RapidSubmitReceipt(task_id, "task", "pending", datetime.now(UTC))
 
     async def cancel_task(self, task_id: str):
@@ -181,6 +189,9 @@ def test_admin_registry_exposes_all_netdisk_rapid_fields_in_cloud115_group() -> 
     assert fields["rapid_temp_resource_ttl_seconds"].env_key == "NETDISK_RAPID_TEMP_RESOURCE_TTL_SECONDS"
     assert fields["rapid_cleanup_interval_seconds"].env_key == "NETDISK_RAPID_CLEANUP_INTERVAL_SECONDS"
     assert fields["rapid_cleanup_batch_size"].env_key == "NETDISK_RAPID_CLEANUP_BATCH_SIZE"
+    # 确认闸门字段：前端 fieldRegistry 引用它们，admin_config 必须同步登记，否则保存报 unknown config field。
+    assert fields["rapid_upload_fallback_confirm"].env_key == "NETDISK_RAPID_UPLOAD_FALLBACK_CONFIRM"
+    assert fields["rapid_single_confirm_max_bytes"].env_key == "NETDISK_RAPID_SINGLE_CONFIRM_MAX_BYTES"
 
 
 def test_router_is_included_by_admin_routes_and_requires_auth() -> None:
@@ -326,6 +337,44 @@ def test_batch_http_surface_is_aggregate_only() -> None:
         assert resp.status_code == 200
         assert resp.json()["data"]["batch_id"] == "batch-1"
         assert client.get("/api/netdisk-rapid/batches/batch-1/tasks").status_code == 404
+
+
+def test_confirm_task_route_resumes_awaiting_task() -> None:
+    facade = FakeFacade()
+
+    with _client(enabled=True, facade=facade) as client:
+        response = client.post("/api/netdisk-rapid/tasks/task-2/confirm")
+
+    assert response.status_code == 202
+    assert response.json()["data"]["task_id"] == "task-2"
+    assert response.json()["data"]["status"] == "pending"
+    assert facade.confirmed == ["task-2"]
+
+
+def test_confirm_task_route_preserves_domain_error() -> None:
+    facade = FakeFacade()
+    facade.confirm_error = NetdiskRapidError(
+        "TASK_NOT_AWAITING_CONFIRMATION",
+        "task is not awaiting confirmation: failed",
+    )
+
+    with _client(enabled=True, facade=facade) as client:
+        response = client.post("/api/netdisk-rapid/tasks/task-2/confirm")
+
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "TASK_NOT_AWAITING_CONFIRMATION"
+    assert facade.confirmed == ["task-2"]
+
+
+def test_disabled_confirm_returns_stable_error() -> None:
+    facade = FakeFacade()
+
+    with _client(enabled=False, facade=facade) as client:
+        response = client.post("/api/netdisk-rapid/tasks/task-2/confirm")
+
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "NETDISK_RAPID_DISABLED"
+    assert facade.confirmed == []
 
 
 def test_tasks_stream_route_is_matched_before_dynamic_task_id() -> None:

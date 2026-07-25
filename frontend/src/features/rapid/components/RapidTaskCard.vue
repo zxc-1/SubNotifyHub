@@ -8,12 +8,14 @@ import {
   canCancel,
   canRetry,
   formatBytes,
-  isRunningTask,
+  isByteProgressTask,
   progressPercent,
   relativeTime,
   sourceLabel,
   statusMeta,
   targetLabel,
+  transferModeLabel,
+  userFacingError,
 } from '../utils'
 
 const props = defineProps<{ task: RapidTaskView; busy?: boolean }>()
@@ -29,11 +31,12 @@ const chipClass = computed(() => {
   if (tone === 'success') return 'success'
   if (tone === 'failed') return 'error'
   if (tone === 'running') return 'info'
+  if (tone === 'waiting') return 'warning'
   if (tone === 'skipped') return 'warning'
   return ''
 })
 const showProgress = computed(
-  () => isRunningTask(String(props.task.status)) && props.task.total_bytes > 0,
+  () => isByteProgressTask(String(props.task.status)) && props.task.total_bytes > 0,
 )
 const percent = computed(() => progressPercent(props.task.progress_bytes, props.task.total_bytes))
 const fileName = computed(() => {
@@ -67,9 +70,9 @@ const showCancel = computed(() => canCancel(String(props.task.status)))
       <span>{{ task.provider || '—' }}</span>
       <span class="pip">→</span>
       <span>{{ targetLabel(task.target_type) }}</span>
-      <template v-if="task.transfer_mode">
+      <template v-if="task.transfer_mode && task.transfer_mode !== 'reject'">
         <span class="pip">·</span>
-        <span>{{ task.transfer_mode }}</span>
+        <span>{{ transferModeLabel(task.transfer_mode) }}</span>
       </template>
     </div>
 
@@ -88,8 +91,7 @@ const showCancel = computed(() => canCancel(String(props.task.status)))
       v-if="task.status === 'failed' && (task.error_code || task.error_message)"
       class="rapid-task-error"
     >
-      <span v-if="task.error_code" class="rapid-err-code">{{ task.error_code }}</span>
-      <span class="rapid-err-msg">{{ task.error_message || '' }}</span>
+      <span class="rapid-err-msg">{{ userFacingError(task.error_code, task.error_message) }}</span>
     </div>
 
     <div class="rapid-task-actions" @click.stop>
