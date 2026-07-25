@@ -47,10 +47,11 @@ class NetdiskRapidTaskRunner:
     detail and maps the returned result back to the externally visible task_id.
     """
 
-    def __init__(self, *, store, usecase: Any, target_configured: dict[str, bool] | None = None) -> None:
+    def __init__(self, *, store, usecase: Any, target_configured: dict[str, bool] | None = None, move_executor: Any | None = None) -> None:
         self.store = store
         self.usecase = usecase
         self.target_configured = dict(target_configured or {})
+        self.move_executor = move_executor
 
     async def run_task(self, task_id: str, context: Any) -> None:
         record = await maybe_await(self.store.get_task(task_id))
@@ -61,11 +62,14 @@ class NetdiskRapidTaskRunner:
             return
         if record.status not in _RUNNABLE_STATUS:
             return
-        if not self.target_configured.get(record.target_type, True):
+        provider = await self._resolve_provider(record)
+        if provider != record.provider:
+            record = await maybe_await(self.store.update_task(task_id, TransferTaskPatch(provider=provider)))
+        move_eligible = self.move_executor is not None and self.move_executor.can_handle(record)
+        if not move_eligible and not self.target_configured.get(record.target_type, True):
             await self._fail(record, "TARGET_TRANSPORT_NOT_CONFIGURED", f"target transport is not configured: {record.target_type}")
             return
 
-        provider = await self._resolve_provider(record)
         current = await maybe_await(
             self.store.update_task(
                 task_id,
@@ -78,7 +82,7 @@ class NetdiskRapidTaskRunner:
             )
         )
         try:
-            result = await self._execute(current)
+            result = await self._execute(current, context)
             for attempt in result.attempts:
                 await maybe_await(self.store.append_attempt(task_id, replace(attempt, run_no=current.run_no)))
             if self._cancel_requested(context):
@@ -102,8 +106,16 @@ class NetdiskRapidTaskRunner:
             return record.provider
         return detected.provider
 
-    async def _execute(self, record: TransferTaskRecord) -> TransferUsecaseResult:
+    async def _execute(self, record: TransferTaskRecord, context: Any) -> TransferUsecaseResult:
         progress_sink = self._task_progress_sink(record.task_id)
+        if self.move_executor is not None and self.move_executor.can_handle(record):
+            return await maybe_await(
+                self.move_executor.execute(
+                    record,
+                    progress_sink=progress_sink,
+                    cancel_requested=lambda: self._cancel_requested(context),
+                )
+            )
         if record.source_type == "share_url":
             return await maybe_await(
                 self.usecase.transfer_share(
@@ -292,6 +304,7 @@ class NetdiskRapidTaskRunner:
             TaskStatus.HASHING,
             TaskStatus.RAPIDING,
             TaskStatus.UPLOADING,
+            TaskStatus.MOVING,
             TaskStatus.CANCEL_REQUESTED,
             TaskStatus.CLEANING,
             # 待确认子任务视为未终结：批量保持 RUNNING，等用户确认后再继续。

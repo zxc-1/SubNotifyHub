@@ -41,6 +41,24 @@ async def test_runtime_graph_registers_quark_credential_bridge() -> None:
     assert resolver.provider_bridges["quark_share"].__class__.__name__ == "QuarkShareBridge"
 
 
+async def test_runtime_graph_wires_owned_move_with_shared_openlist_and_bridges() -> None:
+    components = await build_runtime_components()
+
+    runner = components.runner
+    move_executor = runner.move_executor
+    fallback = runner.usecase.openlist_fallback
+    openlist_api = components.openlist_adapter.api_client
+
+    assert move_executor is not None
+    assert move_executor._store is runner.store
+    assert move_executor._openlist_adapter is components.openlist_adapter
+    assert move_executor._openlist_api is openlist_api
+    assert move_executor._target_resolver._openlist_api is openlist_api
+    assert move_executor._move_client._http_client is openlist_api.http_client
+    assert move_executor._provider_bridges["quark_share"] is fallback.provider_bridges["quark_share"]
+    assert move_executor._provider_bridges["uc_share"] is fallback.provider_bridges["uc_share"]
+
+
 async def test_runtime_graph_wires_share_lister_across_three_mechanisms() -> None:
     components = await build_runtime_components()
 
@@ -265,10 +283,7 @@ async def test_runtime_factory_quark_probe_failure_reports_missing_openlist_tran
         assert task is not None
         assert task.status.value == "failed"
         assert task.error_code == "SOURCE_TRANSPORT_NOT_CONFIGURED"
-        assert [attempt.error_code for attempt in attempts if attempt.error_code is not None] == [
-            "NATIVE_PROBE_UNIMPLEMENTED",
-            "SOURCE_TRANSPORT_NOT_CONFIGURED",
-        ]
+        assert [attempt.error_code for attempt in attempts if attempt.error_code is not None] == ["SOURCE_TRANSPORT_NOT_CONFIGURED"]
     finally:
         await factory.shutdown(app)
 

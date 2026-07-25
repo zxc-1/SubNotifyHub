@@ -22,6 +22,9 @@ from services.netdisk_rapid.openlist_adapter import OpenListAdapter
 from services.netdisk_rapid.openlist_capabilities import OpenListCapabilityGateway
 from services.netdisk_rapid.openlist_client import OpenListHttpApiClient
 from services.netdisk_rapid.openlist_fallback import OpenListFallbackResolver
+from services.netdisk_rapid.openlist_move_client import OpenListMoveClient
+from services.netdisk_rapid.openlist_move_executor import OpenListMoveExecutor
+from services.netdisk_rapid.openlist_move_target import OpenListMoveTargetResolver, Pan115CidPathGateway
 from services.netdisk_rapid.openlist_stock_share import StockOpenListShareStorageGateway
 from services.netdisk_rapid.openlist_storage_credentials import OpenListStorageCredentialGateway
 from services.netdisk_rapid.options import RapidGlobalOptions
@@ -184,6 +187,7 @@ class NetdiskRapidRuntimeFactory:
             selection_lease_seconds=temp_ttl_seconds,
         )
         provider_bridges = {"quark_share": quark_bridge, "uc_share": uc_bridge}
+        detector = ShareProviderDetector()
         fallback = OpenListFallbackResolver(
             adapter=openlist_adapter,
             dynamic_manager=dynamic_manager,
@@ -226,7 +230,7 @@ class NetdiskRapidRuntimeFactory:
             )
         }
         share_lister = RapidShareLister(
-            detector=ShareProviderDetector(),
+            detector=detector,
             native_listers={"115_share": pan115_inspect_client},
             provider_bridges=provider_bridges,
             dynamic_manager=dynamic_manager,
@@ -234,7 +238,7 @@ class NetdiskRapidRuntimeFactory:
         # The legacy usecase owns a synchronous internal audit store. Runtime
         # task persistence remains on the async store used by the runner.
         usecase = NetdiskRapidUsecase(
-            ShareProviderDetector(),
+            detector,
             NativeProbeRegistry(native_probes),
             Pan115ShareReceiveStrategy(cookie=normal_cookie, http_client=http_client if normal_configured else None),
             fallback,
@@ -243,11 +247,30 @@ class NetdiskRapidRuntimeFactory:
             targets,
             uploader=uploader,
         )
+        move_client = OpenListMoveClient(
+            base_url=config.openlist_base_url or "",
+            token=config.openlist_token or "",
+            http_client=http_client,
+        )
+        move_target_resolver = OpenListMoveTargetResolver(
+            openlist_api=openlist_api,
+            cid_gateway=Pan115CidPathGateway(sdk_client_factory=lambda: _build_pan115_sdk_client(normal_cookie)),
+        )
+        move_executor = OpenListMoveExecutor(
+            store=store,
+            detector=detector,
+            provider_bridges=provider_bridges,
+            openlist_adapter=openlist_adapter,
+            openlist_api=openlist_api,
+            target_resolver=move_target_resolver,
+            move_client=move_client,
+        )
         return _RuntimeComponents(
             runner=NetdiskRapidTaskRunner(
                 store=store,
                 usecase=usecase,
                 target_configured={"115_normal": normal_configured, "115_open": open_configured},
+                move_executor=move_executor,
             ),
             openlist_adapter=openlist_adapter,
             capability_gateway=capability_gateway,
@@ -455,6 +478,14 @@ def _settings_text(value: object) -> str:
     if isinstance(value, bool):
         return ""
     return str(value or "").strip()
+
+
+def _build_pan115_sdk_client(cookie: str) -> object:
+    if not cookie:
+        raise ValueError("115 cookie is required for a custom target directory")
+    from integrations.cloud115.client import _create_p115_sdk
+
+    return _create_p115_sdk(cookie)
 
 
 async def _cleanup_loop(cleanup_service: TempResourceCleanupService, *, interval_seconds: int) -> None:

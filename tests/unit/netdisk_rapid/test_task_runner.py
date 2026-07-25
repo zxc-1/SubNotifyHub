@@ -69,6 +69,22 @@ class FakeUsecase:
         )
 
 
+class FakeMoveExecutor:
+    def __init__(self, *, providers: set[str] | None = None) -> None:
+        self.providers = providers
+        self.executed: list[str] = []
+
+    def can_handle(self, record: TransferTaskRecord) -> bool:
+        return self.providers is None or record.provider in self.providers
+
+    async def execute(self, record, *, progress_sink, cancel_requested):
+        self.executed.append(record.task_id)
+        assert cancel_requested() is False
+        assert progress_sink is not None
+        await progress_sink(TaskStatus.MOVING, 100, 100)
+        return TransferUsecaseResult(True, TransferMode.OPENLIST_MOVE)
+
+
 class UnexpectedFailureUsecase(FakeUsecase):
     async def transfer_openlist(self, source_input, *, target_cid: str, target_type: str, options=None, progress_sink=None):
         raise Exception("unexpected failure with token=secret")
@@ -299,6 +315,63 @@ async def test_runner_fails_fast_when_target_transport_missing() -> None:
     assert [attempt.error_code for attempt in await store.list_attempts("task-1")] == ["TARGET_TRANSPORT_NOT_CONFIGURED"]
 
 
+async def test_runner_routes_owned_source_before_direct_target_transport_check() -> None:
+    store = AsyncInMemoryNetdiskRapidStore()
+    task = make_task().__class__(
+        **{
+            **make_task().__dict__,
+            "provider": "quark_share",
+            "owned_temp_resource_id": "quark-saved:selection-1",
+        }
+    )
+    await store.create_task(task)
+    usecase = FakeUsecase()
+    move_executor = FakeMoveExecutor()
+    runner = NetdiskRapidTaskRunner(
+        store=store,
+        usecase=usecase,
+        move_executor=move_executor,
+        target_configured={"115_normal": False},
+    )
+
+    await runner.run_task(task.task_id, SimpleNamespace(cancel_requested=lambda: False))
+
+    saved = await store.get_task(task.task_id)
+    assert saved.status is TaskStatus.SUCCESS
+    assert saved.transfer_mode is TransferMode.OPENLIST_MOVE
+    assert move_executor.executed == [task.task_id]
+    assert usecase.calls == []
+
+
+async def test_runner_resolves_share_provider_before_move_routing_and_target_check() -> None:
+    store = AsyncInMemoryNetdiskRapidStore()
+    task = make_task(source_type="share_url", source_path="https://pan.quark.cn/s/qid")
+    task = task.__class__(**{**task.__dict__, "provider": "unknown"})
+    await store.create_task(task)
+    usecase = FakeUsecase()
+
+    class Detector:
+        async def detect(self, share):
+            return SimpleNamespace(provider="quark_share")
+
+    usecase.detector = Detector()
+    move_executor = FakeMoveExecutor(providers={"quark_share"})
+    runner = NetdiskRapidTaskRunner(
+        store=store,
+        usecase=usecase,
+        move_executor=move_executor,
+        target_configured={"115_normal": False},
+    )
+
+    await runner.run_task(task.task_id, SimpleNamespace(cancel_requested=lambda: False))
+
+    saved = await store.get_task(task.task_id)
+    assert saved.status is TaskStatus.SUCCESS
+    assert saved.provider == "quark_share"
+    assert move_executor.executed == [task.task_id]
+    assert usecase.calls == []
+
+
 async def test_runner_marks_task_failed_when_usecase_raises_unexpected_exception() -> None:
     store = AsyncInMemoryNetdiskRapidStore()
     await store.create_task(make_task())
@@ -398,6 +471,24 @@ async def test_runner_updates_batch_child_item_and_batch_aggregate() -> None:
     batch = await store.get_batch("batch-1")
     assert batch.status is BatchStatus.SUCCESS
     assert batch.success_count == 1
+
+
+async def test_runner_keeps_batch_running_while_child_is_moving() -> None:
+    store = AsyncInMemoryNetdiskRapidStore()
+    now = datetime.now(UTC)
+    await store.create_batch(
+        BatchTaskRecord("batch-1", BatchStatus.RUNNING, BatchExpansionStatus.COMPLETED, "115_normal", "0", "/movies", now, now, total_count=1)
+    )
+    task = make_task(batch_id="batch-1")
+    await store.create_task(task)
+    await store.upsert_batch_item(
+        BatchItemRecord("batch-1", task.source_identity, "115_normal", "0", task.source_path, TaskStatus.MOVING, now, now, task_id=task.task_id, size=10)
+    )
+    runner = NetdiskRapidTaskRunner(store=store, usecase=FakeUsecase(), target_configured={"115_normal": True})
+
+    await runner._recompute_batch_status("batch-1")
+
+    assert (await store.get_batch("batch-1")).status is BatchStatus.RUNNING
 
 
 class _TerminalCommitFailingStore(AsyncInMemoryNetdiskRapidStore):

@@ -352,9 +352,16 @@ class NetdiskRapidTaskService:
         for item in reset_items:
             if not item.task_id:
                 continue
+            current_task = await self.store.get_task(item.task_id)
             task = await self.store.update_task(
                 item.task_id,
-                TransferTaskPatch(status=TaskStatus.PENDING, error_code=None, error_message=None, increment_run_no=True),
+                TransferTaskPatch(
+                    status=TaskStatus.PENDING,
+                    error_code=None,
+                    error_message=None,
+                    increment_run_no=True,
+                    openlist_move_retry_requested=bool(current_task and current_task.openlist_move_task_id),
+                ),
             )
             await self.store.append_attempt(item.task_id, TransferAttemptRecord(TransferMode.REJECT, phase="retry_batch", run_no=task.run_no))
             self._clear_cancel(item.task_id)

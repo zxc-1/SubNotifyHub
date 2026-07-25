@@ -169,6 +169,33 @@ async def test_pan115_gateway_uses_directory_contract(monkeypatch: pytest.Monkey
     ]
 
 
+async def test_pan115_gateway_builds_sdk_lazily_only_for_custom_cid(monkeypatch: pytest.MonkeyPatch) -> None:
+    sdk = object()
+    factory_calls = 0
+    get_path_clients: list[object] = []
+
+    def sdk_factory() -> object:
+        nonlocal factory_calls
+        factory_calls += 1
+        return sdk
+
+    async def fake_get_path(client, cid, **kwargs):
+        get_path_clients.append(client)
+        return "/秒传"
+
+    import p115client.tool.attr
+
+    monkeypatch.setattr(p115client.tool.attr, "get_path", fake_get_path)
+    gateway = target_module().Pan115CidPathGateway(sdk_client_factory=sdk_factory)
+
+    assert await gateway.get_directory_path("0") == "/"
+    assert factory_calls == 0
+    assert await gateway.get_directory_path("99") == "/秒传"
+    assert await gateway.get_directory_path("100") == "/秒传"
+    assert factory_calls == 1
+    assert get_path_clients == [sdk, sdk]
+
+
 async def test_pan115_gateway_sanitizes_sdk_failure(monkeypatch: pytest.MonkeyPatch) -> None:
     async def failing_get_path(client, cid, **kwargs):
         raise OSError("UID=secret https://115.example/path")

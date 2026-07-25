@@ -593,7 +593,7 @@ git add services/netdisk_rapid/openlist_move_executor.py services/netdisk_rapid/
 - Consumes: `OpenListMoveExecutor` from Task 5.
 - Preserves: the existing `NetdiskRapidUsecase` path for 115 receive, Ali rapid, and non-owned OpenList API tasks.
 
-- [ ] **Step 1: Write failing routing and restart tests**
+- [x] **Step 1: Write failing routing and restart tests**
 
 ```python
 async def test_runner_routes_owned_quark_task_before_direct_115_transport_check() -> None:
@@ -620,14 +620,14 @@ async def test_resume_moving_task_keeps_remote_task_id() -> None:
     assert latest.openlist_move_task_id == "move-1"
 ```
 
-- [ ] **Step 2: Run RED tests**
+- [x] **Step 2: Run RED tests**
 
 Run:
 `PYTHONDONTWRITEBYTECODE=1 PYTEST_ADDOPTS='-p no:cacheprovider' PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/netdisk_rapid/test_task_runner.py tests/unit/netdisk_rapid/test_runtime_factory.py tests/unit/netdisk_rapid/test_worker_lifecycle.py`
 
 Expected: FAIL because the runner and factory have no move executor wiring and `moving` is not resumable.
 
-- [ ] **Step 3: Wire runtime dependencies and route before legacy transfer**
+- [x] **Step 3: Wire runtime dependencies and route before legacy transfer**
 
 ```python
 class NetdiskRapidTaskRunner:
@@ -650,13 +650,13 @@ class NetdiskRapidTaskRunner:
 
 Resolve the provider before deciding whether direct 115 transport is required. Move-eligible tasks rely on the OpenList target mount and must not be rejected merely because the direct cookie target is disabled. Instantiate one shared `OpenListMoveClient`, `Pan115CidPathGateway`, `OpenListMoveTargetResolver`, and `OpenListMoveExecutor` in `runtime_factory.py`; inject the same store, detector, bridge resolver, OpenList adapter, and HTTP proxy already used by the runtime. Include `TaskStatus.MOVING` in running, batch-nonterminal, temp-resource-holding, and resume sets.
 
-- [ ] **Step 4: Run GREEN and existing Rapid runner tests**
+- [x] **Step 4: Run GREEN and existing Rapid runner tests**
 
 Run the Step 2 command.
 
 Expected: all selected tests PASS; runtime graph tests assert the move executor shares the real OpenList client and bridge objects.
 
-- [ ] **Step 5: Commit the runtime slice**
+- [x] **Step 5: Commit the runtime slice**
 
 ```bash
 git add services/netdisk_rapid/task_runner.py services/netdisk_rapid/runtime_factory.py services/netdisk_rapid/task_service.py tests/unit/netdisk_rapid/test_task_runner.py tests/unit/netdisk_rapid/test_runtime_factory.py tests/unit/netdisk_rapid/test_worker_lifecycle.py && git commit -m "feat(rapid): route owned sources through OpenList move"

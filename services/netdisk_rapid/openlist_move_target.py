@@ -1,15 +1,18 @@
 from __future__ import annotations
 
 import posixpath
+from collections.abc import Callable
 from typing import Any
 
+from core.exceptions.base import ConfigurationError
 from services.netdisk_rapid.async_utils import maybe_await
 from services.netdisk_rapid.errors import NetdiskRapidError
 
 
 class Pan115CidPathGateway:
-    def __init__(self, sdk_client: object) -> None:
+    def __init__(self, sdk_client: object | None = None, *, sdk_client_factory: Callable[[], object] | None = None) -> None:
         self._sdk_client = sdk_client
+        self._sdk_client_factory = sdk_client_factory
 
     async def get_directory_path(self, cid: str) -> str:
         normalized_cid = _normalized_cid(cid)
@@ -18,9 +21,15 @@ class Pan115CidPathGateway:
         try:
             from p115client.tool.attr import get_path
 
+            sdk_client = self._sdk_client
+            if sdk_client is None:
+                if self._sdk_client_factory is None:
+                    raise ValueError("115 SDK client is not configured")
+                sdk_client = self._sdk_client_factory()
+                self._sdk_client = sdk_client
             value = await maybe_await(
                 get_path(
-                    self._sdk_client,
+                    sdk_client,
                     normalized_cid,
                     ensure_file=False,
                     refresh=True,
@@ -30,7 +39,7 @@ class Pan115CidPathGateway:
             )
         except NetdiskRapidError:
             raise
-        except (ImportError, KeyError, OSError, RuntimeError, TypeError, ValueError) as exc:
+        except (ConfigurationError, ImportError, KeyError, OSError, RuntimeError, TypeError, ValueError) as exc:
             raise NetdiskRapidError("OPENLIST_MOVE_TARGET_INVALID", "115 target directory lookup failed") from exc
         return _normalized_absolute_path(value, allow_root=True)
 

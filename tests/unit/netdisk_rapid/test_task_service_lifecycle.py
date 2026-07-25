@@ -232,6 +232,31 @@ async def test_retry_move_task_marks_remote_retry_without_clearing_task_id():
     assert worker.enqueued == [receipt.task_id, receipt.task_id]
 
 
+async def test_resume_moving_task_keeps_remote_move_binding():
+    svc, store, worker = await service()
+    receipt = await svc.submit_openlist_path(path="/a.mkv", target_cid="0", target_type="115_normal", options=RapidOptions())
+    await store.update_task(
+        receipt.task_id,
+        TransferTaskPatch(
+            status=TaskStatus.MOVING,
+            transfer_mode=TransferMode.OPENLIST_MOVE,
+            openlist_move_task_id="move-1",
+            openlist_move_source_path="/夸克网盘/tmp/a.mkv",
+            openlist_move_target_path="/115网盘",
+        ),
+    )
+
+    resumed = await svc.resume_pending_and_interrupted()
+
+    task = await store.get_task(receipt.task_id)
+    assert resumed == (receipt.task_id,)
+    assert task.status is TaskStatus.PENDING
+    assert task.openlist_move_task_id == "move-1"
+    assert task.openlist_move_source_path == "/夸克网盘/tmp/a.mkv"
+    assert task.openlist_move_target_path == "/115网盘"
+    assert worker.enqueued == [receipt.task_id, receipt.task_id]
+
+
 async def test_retry_task_rejects_success_and_running_states():
     svc, store, _worker = await service()
     receipt = await svc.submit_openlist_path(path="/a.mkv", target_cid="0", target_type="115_normal", options=RapidOptions())
@@ -299,7 +324,16 @@ async def test_retry_batch_resets_child_task_and_requeues_retryable_children():
             error_message="boom",
         )
     )
-    await store.update_task(child.task_id, TransferTaskPatch(status=TaskStatus.FAILED, error_code="ERR", error_message="boom"))
+    await store.update_task(
+        child.task_id,
+        TransferTaskPatch(
+            status=TaskStatus.FAILED,
+            transfer_mode=TransferMode.OPENLIST_MOVE,
+            error_code="ERR",
+            error_message="boom",
+            openlist_move_task_id="move-1",
+        ),
+    )
     await store.update_batch(receipt.batch_id, BatchTaskPatch(status=BatchStatus.PARTIAL_SUCCESS))
     worker.enqueued.clear()
 
@@ -311,6 +345,8 @@ async def test_retry_batch_resets_child_task_and_requeues_retryable_children():
     assert task.run_no == 2
     assert task.error_code is None
     assert task.error_message is None
+    assert task.openlist_move_task_id == "move-1"
+    assert task.openlist_move_retry_requested is True
     assert worker.cleared == [child.task_id]
     assert worker.enqueued == [child.task_id]
     assert [attempt.phase for attempt in await store.list_attempts(child.task_id)][-1] == "retry_batch"
