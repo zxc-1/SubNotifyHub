@@ -91,8 +91,9 @@ Rapid 单任务完成后当前会发送：
 按以下顺序解析：
 
 1. `RapidTaskNotificationContext.target_label`。
-2. 使用终态任务的 `target_cid` 调用现有 `resolve_target_dir()` 恢复标签。
-3. 无可靠值时省略该行。
+2. 终态任务的 `target_cid == "0"` 时固定显示 `115 默认目录`。
+3. 正数 `target_cid` 调用现有 `resolve_target_dir()` 生成单次指定目录标签，并校验解析结果仍是同一 CID。
+4. 无可靠值时省略该行。
 
 单文件选择链路创建 watcher 时必须把当前 `target.label` 传入，修复截图中的信息丢失；按 task ID 重挂的 watcher 则使用任务 `target_cid` 恢复。
 
