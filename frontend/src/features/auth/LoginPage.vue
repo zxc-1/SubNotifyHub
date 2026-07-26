@@ -55,6 +55,12 @@ async function onSubmit(payload: { username: string; password: string }): Promis
   submitting.value = true
   try {
     const res = await authApi.login(payload)
+    // 标记已成功登录过：老用户不再看到「默认账号 admin」常驻提示（仅首次部署可见）
+    try {
+      localStorage.setItem('snh_has_logged_in', '1')
+    } catch {
+      /* localStorage 不可用时忽略，提示继续显示无妨 */
+    }
     auth.setUser({ name: payload.username })
     auth.setMustChangePassword(res.must_change_password === true)
     toast.success('登录成功')

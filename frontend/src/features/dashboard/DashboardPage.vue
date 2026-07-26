@@ -15,12 +15,18 @@ import LibraryDonut from './charts/LibraryDonut.vue'
 
 import { useDashboardStore } from './store'
 import { useAppStore } from '@/stores/app'
+import { useCountUp } from '@/composables/useCountUp'
 import type { ChartRange, ServiceState } from './api'
 
 const store = useDashboardStore()
 const appStore = useAppStore()
 
 const stats = computed(() => store.stats.data)
+
+// hero 三个统计数字 count-up：first paint 后从 0 平滑滚到目标（尊重 reduce-motion）
+const mediaTotalDisplay = useCountUp(() => stats.value?.media_total ?? 0)
+const weeklyAdditionsDisplay = useCountUp(() => stats.value?.weekly_additions ?? 0)
+const hotlistCountDisplay = useCountUp(() => stats.value?.hotlist_count ?? 0)
 const services = computed(() => store.services.data)
 const hotlistSubs = computed(() => store.hotlist.data?.subscriptions ?? [])
 const recentItems = computed(() => store.recent.data?.items ?? [])
@@ -97,15 +103,15 @@ onBeforeUnmount(() => {
             </p>
             <div class="hero-stats">
               <div class="hero-stat">
-                <div class="hero-stat-value">{{ stats?.media_total ?? 0 }}</div>
+                <div class="hero-stat-value">{{ mediaTotalDisplay }}</div>
                 <div class="hero-stat-label">媒体总数</div>
               </div>
               <div class="hero-stat">
-                <div class="hero-stat-value">{{ stats?.weekly_additions ?? 0 }}<span>+</span></div>
+                <div class="hero-stat-value">{{ weeklyAdditionsDisplay }}<span>+</span></div>
                 <div class="hero-stat-label">本周入库</div>
               </div>
               <div class="hero-stat">
-                <div class="hero-stat-value">{{ stats?.hotlist_count ?? 0 }}</div>
+                <div class="hero-stat-value">{{ hotlistCountDisplay }}</div>
                 <div class="hero-stat-label">热榜订阅</div>
               </div>
             </div>
@@ -118,9 +124,18 @@ onBeforeUnmount(() => {
               <div class="hero-panel-section">
                 <div class="panel-title">今日精选</div>
                 <div v-if="featuredPick" class="featured-pick">
-                  <div class="pick-badge">TOP 1</div>
-                  <div class="pick-name">{{ featuredPick?.name ?? '—' }}</div>
-                  <div class="pick-desc">{{ featuredPick?.desc ?? '' }}</div>
+                  <div
+                    v-if="featuredPick?.poster"
+                    class="pick-poster"
+                    :style="{ backgroundImage: `url(${featuredPick.poster})` }"
+                    role="img"
+                    :aria-label="featuredPick?.name ?? '今日精选海报'"
+                  ></div>
+                  <div class="pick-info">
+                    <div class="pick-badge">TOP 1</div>
+                    <div class="pick-name">{{ featuredPick?.name ?? '—' }}</div>
+                    <div class="pick-desc">{{ featuredPick?.desc ?? '' }}</div>
+                  </div>
                 </div>
               </div>
               <div class="hero-panel-section">
@@ -502,10 +517,27 @@ onBeforeUnmount(() => {
   border-bottom: 0;
 }
 .featured-pick {
+  display: flex;
+  gap: 12px;
   padding: 16px;
   border-radius: 12px;
   background: var(--panel-muted-bg);
   border: 1px solid var(--border);
+}
+/* 左侧竖版海报缩略图（有 poster 才渲染），与海报站气质对齐 */
+.pick-poster {
+  flex: 0 0 56px;
+  align-self: flex-start;
+  width: 56px;
+  aspect-ratio: 2 / 3;
+  border-radius: 8px;
+  background-size: cover;
+  background-position: center;
+  box-shadow: var(--shadow-sm);
+}
+.pick-info {
+  min-width: 0;
+  flex: 1;
 }
 .pick-badge {
   display: inline-flex;
@@ -522,10 +554,19 @@ onBeforeUnmount(() => {
   margin-bottom: 4px;
   font-size: 20px;
   font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
+/* 简介收敛到 4 行，避免整段 300 字剧情把面板撑爆 */
 .pick-desc {
   font-size: var(--fs-base);
   color: var(--muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 @media (max-width: 1200px) {
   .hero-right-panels {

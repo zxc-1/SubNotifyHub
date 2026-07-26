@@ -50,17 +50,34 @@ def _pick_provider(provider_data: dict[str, dict[str, Any]], *names: str) -> lis
     return []
 
 
-def _featured_from_providers(provider_data: dict[str, dict[str, Any]]) -> tuple[str, str]:
+def _featured_poster_url(row: dict[str, Any]) -> str:
+    """从 provider 行提取竖版海报 URL。
+    TMDB 行给相对 poster_path，拼 w500 前缀（对齐 tmdb_enricher 约定）；
+    其它源（豆瓣/IMDb/Bangumi）无海报字段，返回空串让前端降级为纯文字。
+    """
+    path = str(row.get("poster_path") or "").strip()
+    if path:
+        return f"https://image.tmdb.org/t/p/w500{path}"
+    # 兼容已是完整 URL 的场景（如未来 normalize 时预拼）
+    poster = str(row.get("poster") or row.get("poster_url") or "").strip()
+    return poster
+
+
+def _featured_from_providers(provider_data: dict[str, dict[str, Any]]) -> tuple[str, str, str]:
     results = _pick_provider(provider_data, "tmdb_trending", "douban_trending", "imdb_trending", "bangumi_calendar")
     if not results:
-        return "", ""
+        return "", "", ""
     result0 = results[0] or {}
-    return _normalize_title(result0), str(result0.get("overview") or "").strip()
+    return (
+        _normalize_title(result0),
+        str(result0.get("overview") or "").strip(),
+        _featured_poster_url(result0),
+    )
 
 
 def _dashboard_featured_pick(provider_data: dict[str, dict[str, Any]]) -> FeaturedPickVM:
-    name, desc = _featured_from_providers(provider_data)
-    return FeaturedPickVM(name=name, desc=desc)
+    name, desc, poster = _featured_from_providers(provider_data)
+    return FeaturedPickVM(name=name, desc=desc, poster=poster)
 
 
 def _append_upcoming_from_rows(

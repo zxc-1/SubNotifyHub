@@ -35,14 +35,40 @@ withDefaults(
   text-align: center;
 }
 .empty-icon {
-  width: 56px;
-  height: 56px;
+  position: relative;
+  width: 64px;
+  height: 64px;
   border-radius: 50%;
   background: var(--surface-2);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: var(--text-faint);
+  color: var(--accent-text, var(--accent));
+}
+/* accent 渐变描边光环：用 mask 只保留 1.5px 边环，图标本体不受影响 */
+.empty-icon::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1.5px;
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  opacity: 0.6;
+}
+/* 柔和外发光 */
+.empty-icon::after {
+  content: '';
+  position: absolute;
+  inset: -6px;
+  border-radius: inherit;
+  background: radial-gradient(circle, var(--accent-glow, transparent) 0%, transparent 70%);
+  opacity: 0.5;
+  z-index: -1;
 }
 .empty-title {
   font-size: var(--fs-md);

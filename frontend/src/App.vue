@@ -23,6 +23,12 @@ const route = useRoute()
 const router = useRouter()
 const isBlankLayout = computed(() => route.meta?.layout === 'blank')
 
+// 背景 variant：仅 dashboard 用 hero（流动海报墙主视觉），
+// 其余内容页用 dim（模糊静止氛围底噪，不抢前景内容）。
+const bgVariant = computed<'hero' | 'dim'>(() =>
+  route.name === 'dashboard' ? 'hero' : 'dim',
+)
+
 // 注册全局命令（路由跳转）—— TopBar 的 cmd-bar 和 ⌘K 都会触发命令面板
 const cmd = useCmdPalette()
 const { toggleTheme, cycleAccent, toggleSkin, skin } = useTheme()
@@ -94,7 +100,7 @@ cmd.registerGlobal([
   </template>
   <template v-else>
     <SparkField v-if="skin === 'spark'" mode="background" />
-    <GlobalBackground v-else />
+    <GlobalBackground v-else :variant="bgVariant" />
     <div class="content">
       <TopBar />
       <main id="page-home" class="page-content">

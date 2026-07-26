@@ -55,10 +55,15 @@ const rhythmLabel = computed(() => {
 
 const rhythmBars = computed<Array<{ h: number; cls: string; title: string }>>(() => {
   const rhythm = dash.value.data?.rhythm ?? []
-  if (!rhythm.length) return []
+  const range = dash.value.range
+  // 空数据时给一排扁平占位柱（按 range 定数量），避免节奏图整块空白，
+  // 与 AreaChart 空态骨架一致：宁可显"静默基线"也不留空洞。
+  if (!rhythm.length) {
+    const n = range === 'day' ? 24 : range === 'week' ? 7 : 30
+    return Array.from({ length: n }, () => ({ h: 6, cls: 'rhythm-bar placeholder', title: '' }))
+  }
   const max = Math.max(1, ...rhythm)
   const now = new Date()
-  const range = dash.value.range
   const nowIdx =
     range === 'day' ? now.getHours() : range === 'week' ? now.getDay() : now.getDate() - 1
   return rhythm.map((v, i) => {
@@ -777,6 +782,10 @@ onMounted(() => {
 }
 .rhythm-bar.future {
   opacity: 0.3;
+}
+/* 空数据占位柱：极淡静默基线，比 future 更弱，只提供"骨架"轮廓 */
+.rhythm-bar.placeholder {
+  opacity: 0.16;
 }
 /* 窄屏：hero 内容堆叠 */
 @media (max-width: 880px) {

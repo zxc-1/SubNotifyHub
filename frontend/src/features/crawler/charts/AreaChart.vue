@@ -149,7 +149,13 @@ onBeforeUnmount(() => {
 <template>
   <div class="area-chart" role="img" :aria-label="ariaSummary">
     <canvas ref="canvasRef" :class="{ 'is-empty': !hasData }" />
-    <p v-if="!hasData" class="area-empty">暂无来源数据</p>
+    <div v-if="!hasData" class="area-empty">
+      <!-- 空数据时用淡基线网格占位，避免透出背景海报墙显空 -->
+      <div class="area-empty-grid" aria-hidden="true">
+        <span></span><span></span><span></span><span></span>
+      </div>
+      <p class="area-empty-text">暂无来源数据</p>
+    </div>
   </div>
 </template>
 
@@ -171,10 +177,41 @@ onBeforeUnmount(() => {
   position: absolute;
   inset: 0;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 14px;
+  pointer-events: none;
+}
+/* 淡基线占位网格：4 条渐隐柱，替代透出的背景海报，空态也显得"有内容" */
+.area-empty-grid {
+  display: flex;
+  align-items: flex-end;
+  gap: 10%;
+  width: 60%;
+  height: 45%;
+  opacity: 0.5;
+}
+.area-empty-grid span {
+  flex: 1;
+  border-radius: 4px 4px 0 0;
+  background: linear-gradient(180deg, var(--surface-3), transparent);
+}
+.area-empty-grid span:nth-child(1) {
+  height: 40%;
+}
+.area-empty-grid span:nth-child(2) {
+  height: 70%;
+}
+.area-empty-grid span:nth-child(3) {
+  height: 30%;
+}
+.area-empty-grid span:nth-child(4) {
+  height: 55%;
+}
+.area-empty-text {
   font-size: var(--fs-base);
   color: var(--text-muted);
-  pointer-events: none;
+  margin: 0;
 }
 </style>

@@ -24,9 +24,30 @@ const statusClass = computed(() => {
   return 'offline'
 })
 
+// 后端 detail 常是整段异常 repr（如 P115AuthenticationError: [Errno 137]
+// {'state': False, 'error': '登录超时，请重新登录。', ...}）。卡面只显示人话摘要，
+// 完整串留给 tooltip。提取优先级：内嵌 'error':'…' > 冒号后主句 > 截断兜底。
+const MAX_LABEL = 24
+
+function humanizeDetail(raw: string): string {
+  const text = raw.trim()
+  // 1) 结构化 error 字段（单/双引号皆容错）
+  const m = text.match(/['"]error['"]\s*:\s*['"]([^'"]+)['"]/)
+  if (m && m[1].trim()) return truncate(m[1].trim())
+  // 2) 形如「XxxError: 中文说明」取冒号后首句
+  const colon = text.match(/[:：]\s*([^\n{[]+)/)
+  if (colon && colon[1].trim()) return truncate(colon[1].trim())
+  // 3) 兜底截断
+  return truncate(text)
+}
+
+function truncate(s: string): string {
+  return s.length > MAX_LABEL ? `${s.slice(0, MAX_LABEL)}…` : s
+}
+
 const statusLabel = computed(() => {
   if (!props.state) return '未知'
-  if (props.state.detail) return props.state.detail
+  if (props.state.detail) return humanizeDetail(String(props.state.detail))
   const s = props.state.status
   if (s === 'online') return '在线'
   if (s === 'offline') return '离线'
@@ -126,8 +147,15 @@ const iconClass = computed(() => `service-poster-icon ${props.serviceKey}-icon`)
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  max-width: 100%;
   font-size: var(--fs-base);
   color: var(--muted);
+}
+/* 状态文本兜底防溢出：即使摘要函数漏网也不撑破卡片，多余部分省略号截断 */
+.service-poster-status .sp-status-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .service-poster.online .service-poster-icon svg,
 .service-poster.online .service-poster-status {

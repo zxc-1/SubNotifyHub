@@ -30,6 +30,7 @@ class FeaturedPickVM:
 
     name: str = ""
     desc: str = ""
+    poster: str = ""  # 竖版海报 URL（TMDB w500 拼接）；无则前端降级为纯文字
 
 
 @dataclass
