@@ -15,6 +15,18 @@ from services.netdisk_rapid.sanitization import redact_sensitive_text
 _SUCCESS_CODES = {0, 200, "0", "200"}
 _SUCCEEDED_STATES = {"success", "succeeded"}
 _TERMINAL_STATES = {*_SUCCEEDED_STATES, "failed", "canceled", "cancelled"}
+_OPENLIST_V4_TASK_STATES = {
+    0: "pending",
+    1: "running",
+    2: "succeeded",
+    3: "canceling",
+    4: "canceled",
+    5: "errored",
+    6: "failing",
+    7: "failed",
+    8: "waiting_retry",
+    9: "before_retry",
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -141,7 +153,7 @@ class OpenListTransferClient:
         task_id = _optional_identifier(payload.get("id"))
         if task_id is None:
             raise self._error("RESPONSE_INVALID", "OpenList transfer task id is invalid")
-        state = _optional_text(payload.get("state"))
+        state = _task_state(payload.get("state"))
         status = _optional_text(payload.get("status"))
         if state is None and status is None:
             raise self._error("RESPONSE_INVALID", "OpenList transfer task state is invalid")
@@ -215,6 +227,19 @@ def _optional_text(value: object) -> str | None:
         return None
     text = value.strip()
     return text or None
+
+
+def _task_state(value: object) -> str | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return _OPENLIST_V4_TASK_STATES.get(value)
+    text = _optional_text(value)
+    if text is None:
+        return None
+    if text.lstrip("-").isdigit():
+        return _OPENLIST_V4_TASK_STATES.get(int(text))
+    return text.lower()
 
 
 def _progress(value: object) -> float | None:

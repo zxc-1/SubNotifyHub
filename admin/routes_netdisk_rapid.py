@@ -290,6 +290,15 @@ async def get_task(request: Request, task_id: str):
         return _error(exc, status_code=404 if exc.code == "TASK_NOT_FOUND" else 400)
 
 
+@router.delete("/tasks/{task_id}")
+async def delete_task(request: Request, task_id: str):
+    try:
+        deleted_task_id = await _facade(request).delete_task(task_id)
+        return success_response(_data({"task_id": deleted_task_id, "deleted": True}))
+    except NetdiskRapidError as exc:
+        return _error(exc, status_code=404 if exc.code == "TASK_NOT_FOUND" else 400)
+
+
 @router.get("/tasks/{task_id}/attempts")
 async def list_task_attempts(request: Request, task_id: str):
     try:

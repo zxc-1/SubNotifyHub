@@ -48,6 +48,38 @@ async def test_non_video_extension_short_circuits(monkeypatch: pytest.MonkeyPatc
     assert info.title is None
 
 
+@pytest.mark.parametrize("name", ["83 4K.mkv", "84.2160p.mkv"])
+async def test_low_information_numeric_name_skips_tmdb(name: str, monkeypatch: pytest.MonkeyPatch):
+    calls: list[str] = []
+
+    async def _guess(candidate: str, *, mode: str = "full"):
+        calls.append(candidate)
+        return _guess_result(picked=None, title="83", year=None)
+
+    monkeypatch.setattr(me, "guess_tmdb_from_filename", _guess)
+
+    info = (await me.resolve_media_infos([name]))[name]
+
+    assert calls == []
+    assert info == me._UNMATCHED_FILE
+
+
+async def test_numeric_name_with_strong_signal_still_uses_tmdb(monkeypatch: pytest.MonkeyPatch):
+    calls: list[str] = []
+
+    async def _guess(name: str, *, mode: str = "full"):
+        assert mode == "light"
+        calls.append(name)
+        return _guess_result(picked=None, title=name, year=None)
+
+    monkeypatch.setattr(me, "guess_tmdb_from_filename", _guess)
+    names = ["1917.2019.mkv", "3.Body.Problem.S01E01.mkv", "tmdb-872585.mkv"]
+
+    await me.resolve_media_infos(names)
+
+    assert set(calls) == set(names)
+
+
 async def test_matched_flow_warms_poster_via_cache(monkeypatch: pytest.MonkeyPatch):
     async def _guess(name: str, *, mode: str = "full"):
         assert mode == "light"

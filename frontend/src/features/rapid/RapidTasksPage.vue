@@ -13,6 +13,7 @@ import {
   isRunningTask,
 } from './utils'
 import { useToast } from '@/composables/useToast'
+import { useConfirm } from '@/composables/useConfirm'
 import { useVirtualList } from '@/composables/useVirtualList'
 import AsyncState from '@/components/AsyncState.vue'
 
@@ -29,7 +30,9 @@ import './rapid.css'
 
 const store = useRapidStore()
 const toast = useToast()
+const { confirm } = useConfirm()
 const { list, visibleItems } = storeToRefs(store)
+const deletingTaskIds = ref(new Set<string>())
 
 // 窄屏卡片会换行变高（rapid.css 同一断点下 --rapid-card-h 变大），虚拟行高必须跟着变，
 // 否则每行都按桌面高度定位，累积偏移会让卡片和滚动位置错开。
@@ -94,6 +97,25 @@ async function onCancel(taskId: string): Promise<void> {
   }
 }
 
+async function onDelete(taskId: string): Promise<void> {
+  const ok = await confirm({
+    title: '删除失败记录？',
+    message: '只删除本地失败记录，不会删除网盘文件',
+    okText: '删除记录',
+    danger: true,
+  })
+  if (!ok) return
+  deletingTaskIds.value.add(taskId)
+  try {
+    await store.deleteTask(taskId)
+    toast.success('已删除失败记录')
+  } catch (err) {
+    toast.error(err instanceof Error ? err.message : '删除失败')
+  } finally {
+    deletingTaskIds.value.delete(taskId)
+  }
+}
+
 onMounted(() => {
   if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
     narrowMql = window.matchMedia(RAPID_CARD_NARROW_QUERY)
@@ -144,10 +166,12 @@ onBeforeUnmount(() => {
                   :key="t.task_id"
                   :task="t"
                   :media="store.media[t.task_id] ?? null"
+                  :busy="deletingTaskIds.has(t.task_id)"
                   :data-index="index"
                   @open="store.openTask"
                   @retry="onRetry"
                   @cancel="onCancel"
+                  @delete="onDelete"
                 />
               </div>
             </div>

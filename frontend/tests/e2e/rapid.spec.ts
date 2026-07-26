@@ -65,6 +65,48 @@ const TASKS = [
     created_at: '2026-01-01T00:00:00Z',
     updated_at: '2026-01-01T00:03:00Z',
   },
+  {
+    task_id: 'task-delete-card',
+    batch_id: null,
+    parent_task_id: null,
+    source_type: 'share_url',
+    provider: 'quark_share',
+    source_identity: 'share-delete-card',
+    source_path: '/movies/DeleteCard.mkv',
+    target_type: '115_normal',
+    target_cid: '0',
+    status: 'failed',
+    transfer_mode: null,
+    material_mode: null,
+    source_stage: null,
+    progress_bytes: 0,
+    total_bytes: 0,
+    error_code: 'E_DELETE_CARD',
+    error_message: 'mock failed',
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:04:00Z',
+  },
+  {
+    task_id: 'task-delete-drawer',
+    batch_id: null,
+    parent_task_id: null,
+    source_type: 'share_url',
+    provider: 'quark_share',
+    source_identity: 'share-delete-drawer',
+    source_path: '/movies/DeleteDrawer.mkv',
+    target_type: '115_normal',
+    target_cid: '0',
+    status: 'failed',
+    transfer_mode: null,
+    material_mode: null,
+    source_stage: null,
+    progress_bytes: 0,
+    total_bytes: 0,
+    error_code: 'E_DELETE_DRAWER',
+    error_message: 'mock failed',
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:05:00Z',
+  },
 ]
 
 test.describe('admin_rapid 业务流程', () => {
@@ -73,6 +115,8 @@ test.describe('admin_rapid 业务流程', () => {
 
     const retryCalls: string[] = []
     const cancelCalls: string[] = []
+    const deleteCalls: string[] = []
+    const deletedTaskIds = new Set<string>()
     const listStatuses: Array<string | null> = []
 
     await page.route('**/api/netdisk-rapid/tasks**', async (route) => {
@@ -85,7 +129,9 @@ test.describe('admin_rapid 业务流程', () => {
       if (method === 'GET' && !matchTask) {
         const status = url.searchParams.get('status')
         listStatuses.push(status)
-        const items = status === 'failed' ? TASKS.filter((t) => t.status === 'failed') : TASKS
+        const liveTasks = TASKS.filter((task) => !deletedTaskIds.has(task.task_id))
+        const items =
+          status === 'failed' ? liveTasks.filter((task) => task.status === 'failed') : liveTasks
         return route.fulfill({
           status: 200,
           contentType: 'application/json',
@@ -96,6 +142,18 @@ test.describe('admin_rapid 业务流程', () => {
         const [, encodedTaskId, action] = matchTask
         const taskId = decodeURIComponent(encodedTaskId)
         const task = TASKS.find((t) => t.task_id === taskId) ?? TASKS[0]
+        if (method === 'DELETE' && !action) {
+          deleteCalls.push(taskId)
+          deletedTaskIds.add(taskId)
+          return route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({
+              success: true,
+              data: { task_id: taskId, deleted: true },
+            }),
+          })
+        }
         if (method === 'GET' && !action) {
           return route.fulfill({
             status: 200,
@@ -183,26 +241,49 @@ test.describe('admin_rapid 业务流程', () => {
     })
 
     await page.goto('/admin/rapid', { waitUntil: 'domcontentloaded' })
-    await expect(page.locator('.rapid-task-card')).toHaveCount(3, { timeout: 10_000 })
+    await expect(page.locator('.rapid-task-card')).toHaveCount(5, { timeout: 10_000 })
 
     // 媒体命中的卡片：主标题换成「标题 (年份)」+ 海报出图；未命中的显示占位卡
     const successCard = page.locator('.rapid-task-card', { hasText: 'Success.mkv' })
     await expect(successCard).toContainText('成功电影 (2024)', { timeout: 5_000 })
     await expect(successCard.locator('.rapid-poster img')).toBeVisible()
     await expect(
-      page.locator('.rapid-task-card', { hasText: 'Running.mkv' }).locator('.rapid-poster-placeholder'),
+      page
+        .locator('.rapid-task-card', { hasText: 'Running.mkv' })
+        .locator('.rapid-poster-placeholder'),
     ).toBeVisible()
 
     await page.getByRole('tab', { name: /失败/ }).click()
     await expect.poll(() => listStatuses.at(-1), { timeout: 5_000 }).toBe('failed')
+    await expect(page.locator('.rapid-task-card')).toHaveCount(3)
+
+    const batchFailedCard = page.locator('.rapid-task-card', { hasText: 'Failed.mkv' })
+    const cardDeleteTask = page.locator('.rapid-task-card', { hasText: 'DeleteCard.mkv' })
+    const drawerDeleteTask = page.locator('.rapid-task-card', { hasText: 'DeleteDrawer.mkv' })
+    await expect(batchFailedCard.getByRole('button', { name: '删除失败任务' })).toHaveCount(0)
+    await expect(cardDeleteTask.getByRole('button', { name: '删除失败任务' })).toBeVisible()
+
+    await cardDeleteTask.getByRole('button', { name: '删除失败任务' }).click()
+    await expect(page.getByText('只删除本地失败记录，不会删除网盘文件')).toBeVisible()
+    await page.getByRole('button', { name: '删除记录', exact: true }).click()
+    await expect.poll(() => deleteCalls, { timeout: 5_000 }).toContain('task-delete-card')
+    await expect(cardDeleteTask).toHaveCount(0)
+    await expect(page.locator('.drawer')).not.toBeVisible()
+
+    await drawerDeleteTask.getByRole('button', { name: '详情', exact: true }).click()
+    const drawer = page.locator('.drawer')
+    await expect(drawer).toBeVisible()
+    await drawer.getByRole('button', { name: '删除失败任务' }).click()
+    await expect(page.getByText('只删除本地失败记录，不会删除网盘文件')).toBeVisible()
+    await page.getByRole('button', { name: '删除记录', exact: true }).click()
+    await expect.poll(() => deleteCalls, { timeout: 5_000 }).toContain('task-delete-drawer')
+    await expect(drawer).not.toBeVisible()
     await expect(page.locator('.rapid-task-card')).toHaveCount(1)
-    await expect(page.locator('.rapid-task-card')).toContainText('Failed.mkv')
 
     await page
       .locator('.rapid-task-card', { hasText: 'Failed.mkv' })
       .getByRole('button', { name: '详情', exact: true })
       .click()
-    const drawer = page.locator('.drawer')
     await expect(drawer).toBeVisible()
     await expect(drawer).toContainText('当前结果')
     await expect(drawer.getByText('技术详情', { exact: true })).toHaveCount(0)

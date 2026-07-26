@@ -18,7 +18,12 @@ from dataclasses import dataclass
 
 from core.cache import TTLCache
 from core.logging import get_biz_logger_adapter
-from integrations.tmdb_match import fetch_tmdb_detail, guess_tmdb_from_filename
+from integrations.tmdb_match import (
+    fetch_tmdb_detail,
+    guess_tmdb_from_filename,
+    has_tv_hints,
+    parse_title_year_from_filename,
+)
 
 biz = get_biz_logger_adapter(__name__)
 
@@ -65,6 +70,13 @@ def _extension(basename: str) -> str:
     return basename.rsplit(".", 1)[-1].lower()
 
 
+def _is_low_information_numeric_name(basename: str) -> bool:
+    title, year, season = parse_title_year_from_filename(basename)
+    if year is not None or season is not None or has_tv_hints(basename):
+        return False
+    return bool(title) and title.isdecimal()
+
+
 def _as_optional_int(value: object) -> int | None:
     if isinstance(value, bool):
         return None
@@ -105,6 +117,8 @@ async def _warm_image(poster_cache: object, image_path: object, size: str) -> st
 
 async def _resolve_one(basename: str, *, poster_cache: object) -> RapidMediaInfo:
     if _extension(basename) not in _VIDEO_EXTS:
+        return _UNMATCHED_FILE
+    if _is_low_information_numeric_name(basename):
         return _UNMATCHED_FILE
 
     guess = await guess_tmdb_from_filename(basename, mode="light")

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -12,6 +13,7 @@ from services.netdisk_rapid.models import (
     BatchTaskPatch,
     TaskStatus,
     TemporaryResourceRecord,
+    TransferAttemptRecord,
     TransferMode,
     TransferTaskPatch,
 )
@@ -208,6 +210,65 @@ async def test_submit_owned_openlist_path_rejects_unknown_resource_identity():
     assert exc.value.code == "OPENLIST_MOVE_SOURCE_NOT_OWNED"
     assert await store.list_tasks(limit=10, cursor=None, status=None) == ((), None)
     assert worker.enqueued == []
+
+
+async def test_delete_task_allows_only_standalone_failed_task():
+    svc, store, _worker = await service()
+    receipt = await svc.submit_openlist_path(path="/failed.mkv", target_cid="0", target_type="115_normal")
+    await store.update_task(receipt.task_id, TransferTaskPatch(status=TaskStatus.FAILED))
+    await store.append_attempt(
+        receipt.task_id,
+        TransferAttemptRecord(TransferMode.REJECT, phase="submit", run_no=1),
+    )
+
+    deleted_task_id = await svc.delete_task(receipt.task_id)
+
+    assert deleted_task_id == receipt.task_id
+    assert await store.get_task(receipt.task_id) is None
+    assert await store.list_attempts(receipt.task_id) == ()
+
+
+@pytest.mark.parametrize("status", [TaskStatus.PENDING, TaskStatus.SUCCESS])
+async def test_delete_task_rejects_non_failed_status(status: TaskStatus):
+    svc, store, _worker = await service()
+    receipt = await svc.submit_openlist_path(path="/kept.mkv", target_cid="0", target_type="115_normal")
+    await store.update_task(receipt.task_id, TransferTaskPatch(status=status))
+
+    with pytest.raises(NetdiskRapidError) as exc:
+        await svc.delete_task(receipt.task_id)
+
+    assert exc.value.code == "TASK_DELETE_NOT_ALLOWED"
+    assert await store.get_task(receipt.task_id) is not None
+
+
+@pytest.mark.parametrize(
+    "relationship",
+    [
+        {"batch_id": "batch-1"},
+        {"parent_task_id": "parent-1"},
+    ],
+)
+async def test_delete_task_rejects_batch_linked_task(relationship: dict[str, str]):
+    svc, store, _worker = await service()
+    receipt = await svc.submit_openlist_path(path="/child.mkv", target_cid="0", target_type="115_normal")
+    record = await store.get_task(receipt.task_id)
+    assert record is not None
+    await store.create_task(replace(record, status=TaskStatus.FAILED, **relationship))
+
+    with pytest.raises(NetdiskRapidError) as exc:
+        await svc.delete_task(receipt.task_id)
+
+    assert exc.value.code == "TASK_DELETE_NOT_ALLOWED"
+    assert await store.get_task(receipt.task_id) is not None
+
+
+async def test_delete_task_rejects_missing_task():
+    svc, _store, _worker = await service()
+
+    with pytest.raises(NetdiskRapidError) as exc:
+        await svc.delete_task("missing")
+
+    assert exc.value.code == "TASK_NOT_FOUND"
 
 
 async def test_retry_task_reuses_id_increments_run_no_and_appends_attempt():

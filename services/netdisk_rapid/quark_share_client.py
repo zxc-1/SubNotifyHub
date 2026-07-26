@@ -7,6 +7,7 @@ import httpx
 
 from services.netdisk_rapid.async_utils import maybe_await
 from services.netdisk_rapid.errors import NetdiskRapidError
+from services.netdisk_rapid.sanitization import redact_sensitive_text
 
 _PROVIDER_CONFIG = {
     "quark": ("https://drive-pc.quark.cn/1/clouddrive", "ucpro", "https://pan.quark.cn/", "夸克"),
@@ -167,14 +168,33 @@ class QuarkShareClient:
         status = body.get("status")
         code = body.get("code")
         if status != 200 or code not in {0, None}:
-            self._raise_failure(status, code)
+            self._raise_failure(status, code, body.get("message"), cookie=cookie)
         return body
 
-    def _raise_failure(self, status: object, code: object) -> None:
+    def _raise_failure(self, status: object, code: object, message: object, *, cookie: str) -> None:
         if status == 429 or code == 429:
             raise NetdiskRapidError("QUARK_SHARE_RATE_LIMITED", f"{self.display_name}分享请求频繁，请稍后重试")
         if code in {41011, 41013}:
             raise NetdiskRapidError("QUARK_SHARE_PASSWORD_INVALID", f"{self.display_name}分享提取码错误")
         if status == 404 or code in {32003, 41010}:
             raise NetdiskRapidError("QUARK_SHARE_EXPIRED", f"{self.display_name}分享不存在或已失效")
-        raise NetdiskRapidError("QUARK_SHARE_RESPONSE_INVALID", f"{self.display_name}分享服务返回失败")
+        details = f"status={_diagnostic_scalar(status)}, code={_diagnostic_scalar(code)}"
+        upstream_message = _diagnostic_message(message, cookie=cookie)
+        suffix = f"：{upstream_message}" if upstream_message else ""
+        raise NetdiskRapidError(
+            "QUARK_SHARE_RESPONSE_INVALID",
+            f"{self.display_name}分享服务返回失败（{details}）{suffix}",
+        )
+
+
+def _diagnostic_scalar(value: object) -> str:
+    if isinstance(value, bool) or not isinstance(value, int | str):
+        return "unknown"
+    text = str(value).strip()
+    return text[:64] if text else "unknown"
+
+
+def _diagnostic_message(value: object, *, cookie: str) -> str | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    return redact_sensitive_text(value.strip(), extra_secrets=(cookie,))[:240]

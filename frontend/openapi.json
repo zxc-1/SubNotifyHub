@@ -11260,6 +11260,41 @@
       }
     },
     "/api/netdisk-rapid/tasks/{task_id}": {
+      "delete": {
+        "operationId": "delete_task_api_netdisk_rapid_tasks__task_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Task"
+      },
       "get": {
         "operationId": "get_task_api_netdisk_rapid_tasks__task_id__get",
         "parameters": [

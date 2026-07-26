@@ -456,6 +456,18 @@
   gap: 6px;
 }
 
+.rapid-icon-action {
+  width: 32px;
+  min-width: 32px;
+  padding: 0;
+  justify-content: center;
+}
+.rapid-icon-action.btn-xs {
+  width: 26px;
+  min-width: 26px;
+  padding: 0;
+}
+
 /* ============ 详情抽屉内容 ============ */
 /* 媒体横幅：backdrop 虚化打底 + 海报 + 标题/chips，是抽屉的第一视觉锚点 */
 .rapid-media-hero {

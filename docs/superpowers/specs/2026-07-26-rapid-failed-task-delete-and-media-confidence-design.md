@@ -56,7 +56,7 @@ DELETE /api/netdisk-rapid/tasks/{task_id}
 - 成功：HTTP `200`，envelope data 为 `{ "task_id": "...", "deleted": true }`。
 - 任务不存在：HTTP `404`，`TASK_NOT_FOUND`。
 - 非失败状态或关联批次：HTTP `400`，`TASK_DELETE_NOT_ALLOWED`。
-- 接口不依赖 Rapid 开关才能清理历史记录，但仍使用现有管理员认证。
+- 路由在 facade 已存在时不重复检查 Rapid 开关，并继续使用现有管理员认证。标准启动流程在 Rapid 禁用时不创建 runtime，因此禁用态不承诺可删除历史记录。
 
 ## 媒体识别设计
 

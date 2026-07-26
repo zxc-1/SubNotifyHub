@@ -122,6 +122,11 @@ class AsyncInMemoryNetdiskRapidStore:
     async def get_task(self, task_id: str) -> TransferTaskRecord | None:
         return self._tasks.get(task_id)
 
+    async def delete_task(self, task_id: str) -> None:
+        self._require_task(task_id)
+        self._tasks.pop(task_id, None)
+        self._attempts.pop(task_id, None)
+
     async def update_task(self, task_id: str, patch: TransferTaskPatch) -> TransferTaskRecord:
         record = self._require_task(task_id)
         updated = _apply_task_patch(record, patch)

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { RapidAttemptView, RapidTaskView } from '@/features/rapid/types'
 import {
   attemptPhaseLabel,
+  canDeleteTask,
   canConfirm,
   isByteProgressTask,
   isRunningTask,
@@ -73,6 +74,15 @@ describe('rapid user-facing labels', () => {
       label: '未知状态',
       tone: 'pending',
     })
+  })
+
+  it('只允许删除独立失败任务', () => {
+    expect(canDeleteTask(makeTask({ status: 'failed' }))).toBe(true)
+    expect(canDeleteTask(makeTask({ status: 'success' }))).toBe(false)
+    expect(canDeleteTask(makeTask({ status: 'failed', batch_id: 'batch-1' }))).toBe(false)
+    expect(canDeleteTask(makeTask({ status: 'failed', parent_task_id: 'parent-1' }))).toBe(false)
+    expect(canDeleteTask(makeTask({ status: 'failed', batch_id: '' }))).toBe(false)
+    expect(canDeleteTask(makeTask({ status: 'failed', parent_task_id: '' }))).toBe(false)
   })
 
   it('统一显示秒传检查、OpenList 传输和入库结果', () => {
@@ -283,9 +293,9 @@ describe('taskFileName（卡片/详情/媒体解析共用的展示文件名）',
   })
 
   it('source_path 为空时回退 source_identity 的 basename', () => {
-    expect(
-      taskFileName(makeTask({ source_path: '', source_identity: 'share/Beef.S01.mkv' })),
-    ).toBe('Beef.S01.mkv')
+    expect(taskFileName(makeTask({ source_path: '', source_identity: 'share/Beef.S01.mkv' }))).toBe(
+      'Beef.S01.mkv',
+    )
   })
 
   it('两者都为空时兜底 task_id', () => {

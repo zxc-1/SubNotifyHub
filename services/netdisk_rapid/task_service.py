@@ -272,6 +272,25 @@ class NetdiskRapidTaskService:
         rows, next_cursor = await self.store.list_tasks(limit=limit, cursor=cursor, status=status)
         return tuple(task_view(record) for record in rows), next_cursor
 
+    async def delete_task(self, task_id: str) -> str:
+        record = await self._task_or_raise(task_id)
+        if record.status is not TaskStatus.FAILED:
+            raise NetdiskRapidError(
+                "TASK_DELETE_NOT_ALLOWED",
+                f"task status is not deletable: {record.status.value}",
+            )
+        if record.batch_id is not None or record.parent_task_id is not None:
+            raise NetdiskRapidError(
+                "TASK_DELETE_NOT_ALLOWED",
+                "batch-linked task cannot be deleted independently",
+            )
+        try:
+            await self.store.delete_task(task_id)
+        except KeyError as exc:
+            raise NetdiskRapidError("TASK_NOT_FOUND", f"task not found: {task_id}") from exc
+        self._clear_cancel(task_id)
+        return task_id
+
     async def retry_task(self, task_id: str) -> RapidSubmitReceipt:
         record = await self._task_or_raise(task_id)
         if record.status is TaskStatus.SUCCESS:

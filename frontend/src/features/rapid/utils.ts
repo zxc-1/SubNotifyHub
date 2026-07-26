@@ -105,6 +105,12 @@ export function canConfirm(status: string | null | undefined): boolean {
   return status === 'awaiting_confirmation'
 }
 
+export function canDeleteTask(task: RapidTaskView | null | undefined): boolean {
+  return (
+    !!task && task.status === 'failed' && task.batch_id === null && task.parent_task_id === null
+  )
+}
+
 // ============ 进度百分比 ============
 
 export function progressPercent(progressBytes: number, totalBytes: number): number {

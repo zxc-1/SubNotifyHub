@@ -14,6 +14,7 @@ import Icon from '@/components/Icon.vue'
 import type { RapidMediaInfo, RapidTaskView } from '../types'
 import {
   canCancel,
+  canDeleteTask,
   canRetry,
   formatBytes,
   isByteProgressTask,
@@ -34,6 +35,7 @@ const emit = defineEmits<{
   (e: 'open', task: RapidTaskView): void
   (e: 'retry', taskId: string): void
   (e: 'cancel', taskId: string): void
+  (e: 'delete', taskId: string): void
 }>()
 
 const meta = computed(() => statusMeta(String(props.task.status)))
@@ -72,6 +74,7 @@ const kindLabel = computed(() => {
 })
 const showRetry = computed(() => canRetry(String(props.task.status)))
 const showCancel = computed(() => canCancel(String(props.task.status)))
+const showDelete = computed(() => canDeleteTask(props.task))
 </script>
 
 <template>
@@ -81,7 +84,7 @@ const showCancel = computed(() => canCancel(String(props.task.status)))
     role="button"
     tabindex="0"
     @click="emit('open', task)"
-    @keydown.enter="emit('open', task)"
+    @keydown.enter.self="emit('open', task)"
   >
     <!-- 左侧状态色条：不占文字空间，只给一眼可扫的状态锚点 -->
     <span class="rapid-task-rail" aria-hidden="true" />
@@ -149,6 +152,19 @@ const showCancel = computed(() => canCancel(String(props.task.status)))
       </div>
 
       <div class="rapid-task-actions" @click.stop>
+        <button
+          v-if="showDelete"
+          type="button"
+          class="btn btn-danger btn-xs rapid-icon-action"
+          :disabled="busy"
+          aria-label="删除失败任务"
+          title="删除本地失败记录"
+          @click="emit('delete', task.task_id)"
+          @keydown.enter.stop
+          @keydown.space.stop
+        >
+          <Icon name="trash" :size="14" />
+        </button>
         <button
           v-if="showRetry"
           type="button"

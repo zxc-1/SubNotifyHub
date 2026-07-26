@@ -52,7 +52,7 @@
 - Produces: `PersistentNetdiskRapidStore.delete_task(task_id: str) -> None`.
 - Produces: `NetdiskRapidTaskService.delete_task(task_id: str) -> str`.
 
-- [ ] **Step 1: 写 store 删除的失败测试**
+- [x] **Step 1: 写 store 删除的失败测试**
 
 在 `test_persistent_store_contract.py` 加入：
 
@@ -90,7 +90,7 @@ async def test_persistent_delete_survives_store_reopen(tmp_path):
     assert await reopened.list_attempts("task-delete") == ()
 ```
 
-- [ ] **Step 2: 写 service 门禁的失败测试**
+- [x] **Step 2: 写 service 门禁的失败测试**
 
 在 `test_task_service_lifecycle.py` 加入独立 `failed` 成功、`pending/success` 拒绝、`batch_id` 和 `parent_task_id` 拒绝、missing 拒绝的测试：
 
@@ -125,7 +125,7 @@ async def test_delete_task_rejects_non_failed_status(status):
 
 关联任务测试用 `dataclasses.replace(record, batch_id="batch-1")` 和 `parent_task_id="parent-1"` 分别建立记录，断言稳定错误码且原记录保留。missing 断言 `TASK_NOT_FOUND`。
 
-- [ ] **Step 3: 运行 Task 1 RED**
+- [x] **Step 3: 运行 Task 1 RED**
 
 Run:
 
@@ -135,7 +135,7 @@ PYTHONDONTWRITEBYTECODE=1 PYTEST_ADDOPTS='-p no:cacheprovider' PYTHONPATH=. .ven
 
 Expected: FAIL with `AttributeError: ... delete_task`.
 
-- [ ] **Step 4: 实现 store 原语**
+- [x] **Step 4: 实现 store 原语**
 
 `task_store.py` 在 `get_task` 后增加：
 
@@ -169,7 +169,7 @@ async def delete_task(self, task_id: str) -> None:
         self._attempts.pop(task_id, None)
 ```
 
-- [ ] **Step 5: 实现 service 门禁**
+- [x] **Step 5: 实现 service 门禁**
 
 `task_service.py` 在列表操作附近增加：
 
@@ -194,7 +194,7 @@ async def delete_task(self, task_id: str) -> str:
     return task_id
 ```
 
-- [ ] **Step 6: 运行 Task 1 GREEN**
+- [x] **Step 6: 运行 Task 1 GREEN**
 
 Run Step 3 command. Expected: selected tests PASS.
 
@@ -213,12 +213,12 @@ Run Step 3 command. Expected: selected tests PASS.
 - Produces: `NetdiskRapidFacade.delete_task(task_id: str) -> str`.
 - Produces: `DELETE /api/netdisk-rapid/tasks/{task_id}` with `{task_id, deleted}` envelope data.
 
-- [ ] **Step 1: 写 DELETE route RED contract**
+- [x] **Step 1: 写 DELETE route RED contract**
 
 扩展 `FakeFacade` 的 `deleted`/`delete_error` 并加入：
 
 ```python
-def test_delete_failed_task_route_works_even_when_rapid_is_disabled() -> None:
+def test_delete_task_route_skips_enabled_gate_when_facade_is_available() -> None:
     facade = FakeFacade()
     with _client(enabled=False, facade=facade) as client:
         response = client.delete("/api/netdisk-rapid/tasks/task-2")
@@ -242,7 +242,7 @@ def test_delete_task_route_preserves_not_allowed_error() -> None:
 
 在 not-found contract 增加 facade method 和 `DELETE` 返回 `404/TASK_NOT_FOUND` 的断言。
 
-- [ ] **Step 2: 运行 Task 2 RED**
+- [x] **Step 2: 运行 Task 2 RED**
 
 Run:
 
@@ -252,7 +252,7 @@ PYTHONDONTWRITEBYTECODE=1 PYTEST_ADDOPTS='-p no:cacheprovider' PYTHONPATH=. .ven
 
 Expected: FAIL because DELETE route and facade method are absent.
 
-- [ ] **Step 3: 实现 facade 与 route**
+- [x] **Step 3: 实现 facade 与 route**
 
 `facade.py`:
 
@@ -273,9 +273,9 @@ async def delete_task(request: Request, task_id: str):
         return _error(exc, status_code=404 if exc.code == "TASK_NOT_FOUND" else 400)
 ```
 
-路由不检查 `_is_enabled()`，但保留 router 级管理员依赖。
+路由不检查 `_is_enabled()`，但要求 runtime facade 已存在，并保留 router 级管理员依赖。标准启动流程在 Rapid 禁用时不创建 runtime，因此禁用态不在本任务的可删除保证内。
 
-- [ ] **Step 4: 运行 Task 2 GREEN**
+- [x] **Step 4: 运行 Task 2 GREEN**
 
 Run Step 2 command. Expected: selected contract tests PASS.
 
@@ -291,7 +291,7 @@ Run Step 2 command. Expected: selected contract tests PASS.
 - Consumes: `integrations.tmdb_match.parse_title_year_from_filename` and `has_tv_hints`.
 - Produces: `_is_low_information_numeric_name(basename: str) -> bool`.
 
-- [ ] **Step 1: 写纯数字短路 RED**
+- [x] **Step 1: 写纯数字短路 RED**
 
 ```python
 @pytest.mark.parametrize("name", ["83 4K.mkv", "84.2160p.mkv"])
@@ -308,7 +308,7 @@ async def test_low_information_numeric_name_skips_tmdb(name, monkeypatch):
 
 再添加保留信号的测试，mock guess 记录调用，对 `1917.2019.mkv`、`3.Body.Problem.S01E01.mkv`、`tmdb-872585.mkv` 断言各调用一次。
 
-- [ ] **Step 2: 运行 Task 3 RED**
+- [x] **Step 2: 运行 Task 3 RED**
 
 Run:
 
@@ -318,7 +318,7 @@ PYTHONDONTWRITEBYTECODE=1 PYTEST_ADDOPTS='-p no:cacheprovider' PYTHONPATH=. .ven
 
 Expected: `83 4K.mkv` / `84.2160p.mkv` invoke the failing TMDB mock.
 
-- [ ] **Step 3: 实现保守短路**
+- [x] **Step 3: 实现保守短路**
 
 ```python
 from integrations.tmdb_match import (
@@ -343,7 +343,7 @@ if _is_low_information_numeric_name(basename):
     return _UNMATCHED_FILE
 ```
 
-- [ ] **Step 4: 运行 Task 3 GREEN**
+- [x] **Step 4: 运行 Task 3 GREEN**
 
 Run Step 2 command. Expected: all media enrichment tests PASS.
 
@@ -366,7 +366,7 @@ Run Step 2 command. Expected: all media enrichment tests PASS.
 - Produces: `useRapidStore().deleteTask(taskId: string) -> Promise<void>`.
 - Produces: `canDeleteTask(task: RapidTaskView | null | undefined) -> boolean`.
 
-- [ ] **Step 1: 写 frontend API RED**
+- [x] **Step 1: 写 frontend API RED**
 
 ```ts
 it('tasks.delete 请求 DELETE 端点并解包结果', async () => {
@@ -385,7 +385,7 @@ it('tasks.delete 请求 DELETE 端点并解包结果', async () => {
 })
 ```
 
-- [ ] **Step 2: 写 store 与判定 RED**
+- [x] **Step 2: 写 store 与判定 RED**
 
 在 mock API 增加 `tasksDelete`。添加成功测试：列表包含 `t1/t2`，media 包含 `t1`，drawer 打开 `t1`，API 成功后断言 `t1` 从三处移除且 drawer 关闭。添加 API reject 测试：断言列表、media 和 drawer 全部保留。
 
@@ -398,7 +398,7 @@ expect(canDeleteTask(makeTask({ status: 'failed', batch_id: 'batch-1' }))).toBe(
 expect(canDeleteTask(makeTask({ status: 'failed', parent_task_id: 'parent-1' }))).toBe(false)
 ```
 
-- [ ] **Step 3: 运行 Task 4 RED**
+- [x] **Step 3: 运行 Task 4 RED**
 
 Run:
 
@@ -408,7 +408,7 @@ cd frontend && pnpm test:unit tests/unit/features/rapid/api.test.ts tests/unit/f
 
 Expected: type/runtime failures because delete API, store action and predicate are absent.
 
-- [ ] **Step 4: 实现 types/API/store/utils**
+- [x] **Step 4: 实现 types/API/store/utils**
 
 `types.ts`:
 
@@ -445,7 +445,7 @@ async function deleteTask(taskId: string): Promise<void> {
 }
 ```
 
-- [ ] **Step 5: 运行 Task 4 GREEN**
+- [x] **Step 5: 运行 Task 4 GREEN**
 
 Run Step 3 command. Expected: selected Vitest tests PASS.
 
@@ -463,7 +463,7 @@ Run Step 3 command. Expected: selected Vitest tests PASS.
 - Consumes: `canDeleteTask()` and `store.deleteTask()` from Task 4.
 - Produces: card emit `delete(taskId: string)` and two confirmed delete entry points.
 
-- [ ] **Step 1: 写 E2E RED**
+- [x] **Step 1: 写 E2E RED**
 
 在 Rapid fixture 增加一个 `batch_id=null,parent_task_id=null,status=failed` 的 `task-deletable`，route mock 记录 DELETE 调用。断言：
 
@@ -482,7 +482,7 @@ await expect(standaloneFailed).toHaveCount(0)
 
 再打开一个独立失败任务抽屉，断言抽屉 footer 有同名按钮，删除成功后 drawer 关闭。
 
-- [ ] **Step 2: 运行 Task 5 RED**
+- [x] **Step 2: 运行 Task 5 RED**
 
 Run:
 
@@ -492,7 +492,7 @@ cd frontend && pnpm test:e2e tests/e2e/rapid.spec.ts --project=chromium
 
 Expected: FAIL because delete controls do not exist.
 
-- [ ] **Step 3: 实现 card/page 交互**
+- [x] **Step 3: 实现 card/page 交互**
 
 `RapidTaskCard.vue` 导入 `canDeleteTask`，增加 `delete` emit 和计算属性，在已有 `@click.stop` action 区增加：
 
@@ -512,11 +512,11 @@ Expected: FAIL because delete controls do not exist.
 
 `RapidTasksPage.vue` 用 `useConfirm()` 执行二次确认，用 reactive `Set` 跟踪正在删除的 task ID，成功调用 `store.deleteTask()` 并 toast，失败只 toast error。
 
-- [ ] **Step 4: 实现 drawer 交互**
+- [x] **Step 4: 实现 drawer 交互**
 
 `RapidTaskDetail.vue` 共用 `canDeleteTask(task.value)`，`onDelete()` 确认文案为“只删除本地失败记录，不会删除网盘文件”，`okText` 为“删除记录”、`danger=true`。footer 使用 `Icon name="trash"` 的紧凑图标按钮。
 
-- [ ] **Step 5: 运行 Task 5 GREEN**
+- [x] **Step 5: 运行 Task 5 GREEN**
 
 Run Step 2 command. Expected: Rapid Playwright spec PASS on Chromium.
 
@@ -527,7 +527,7 @@ Run Step 2 command. Expected: Rapid Playwright spec PASS on Chromium.
 **Files:**
 - Verify all files changed in Tasks 1-5.
 
-- [ ] **Step 1: 运行完整 Rapid 后端定向回归**
+- [x] **Step 1: 运行完整 Rapid 后端定向回归**
 
 ```bash
 PYTHONDONTWRITEBYTECODE=1 PYTEST_ADDOPTS='-p no:cacheprovider' PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/netdisk_rapid tests/unit/test_netdisk_rapid_media_enrichment.py tests/contract/test_netdisk_rapid_admin_api_contract.py tests/contract/test_netdisk_rapid_not_found_status_contract.py tests/contract/test_netdisk_rapid_media_resolve_contract.py
@@ -535,7 +535,7 @@ PYTHONDONTWRITEBYTECODE=1 PYTEST_ADDOPTS='-p no:cacheprovider' PYTHONPATH=. .ven
 
 Expected: PASS.
 
-- [ ] **Step 2: 运行 frontend 定向单测、typecheck 与 E2E**
+- [x] **Step 2: 运行 frontend 定向单测、typecheck 与 E2E**
 
 ```bash
 cd frontend && pnpm test:unit tests/unit/features/rapid/api.test.ts tests/unit/features/rapid/store.test.ts tests/unit/features/rapid/utils.test.ts && pnpm typecheck && pnpm test:e2e tests/e2e/rapid.spec.ts --project=chromium
@@ -543,7 +543,7 @@ cd frontend && pnpm test:unit tests/unit/features/rapid/api.test.ts tests/unit/f
 
 Expected: PASS.
 
-- [ ] **Step 3: 运行修改文件 lint/format 检查**
+- [x] **Step 3: 运行修改文件 lint/format 检查**
 
 ```bash
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. .venv/bin/python3.12 -m ruff check --no-cache services/netdisk_rapid/task_store.py services/netdisk_rapid/persistent_store.py services/netdisk_rapid/task_service.py services/netdisk_rapid/facade.py services/netdisk_rapid/media_enrichment.py admin/routes_netdisk_rapid.py tests/unit/netdisk_rapid/test_persistent_store_contract.py tests/unit/netdisk_rapid/test_task_service_lifecycle.py tests/unit/test_netdisk_rapid_media_enrichment.py tests/contract/test_netdisk_rapid_admin_api_contract.py tests/contract/test_netdisk_rapid_not_found_status_contract.py
@@ -551,7 +551,7 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. .venv/bin/python3.12 -m ruff check --no-c
 
 Expected: PASS.
 
-- [ ] **Step 4: 检查 diff 并清理测试产物**
+- [x] **Step 4: 检查 diff 并清理测试产物**
 
 ```bash
 git diff --check && npm run clean && git status --short
