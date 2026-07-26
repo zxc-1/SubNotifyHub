@@ -1,5 +1,6 @@
 from datetime import UTC, datetime, timedelta
 
+import services.netdisk_rapid.models as rapid_models
 from services.netdisk_rapid.errors import NetdiskRapidError
 from services.netdisk_rapid.models import (
     HashBundle,
@@ -30,6 +31,15 @@ def test_transfer_modes_are_explicit_strings():
     assert TransferMode.RAPID_THEN_UPLOAD.value == "rapid_then_upload"
     assert TransferMode.OPENLIST_MOVE.value == "openlist_move"
     assert TransferMode.REJECT.value == "reject"
+
+
+def test_openlist_ingest_contract_uses_explicit_source_and_operation_values():
+    assert rapid_models.SourceDisposition.OWNED_TEMPORARY.value == "owned_temporary"
+    assert rapid_models.SourceDisposition.TEMPORARY_READONLY_MOUNT.value == "temporary_readonly_mount"
+    assert rapid_models.SourceDisposition.PERSISTENT_PATH.value == "persistent_path"
+    assert rapid_models.OpenListTransferOperation.COPY.value == "copy"
+    assert rapid_models.OpenListTransferOperation.MOVE.value == "move"
+    assert rapid_models.TransferMode.OPENLIST_COPY.value == "openlist_copy"
 
 
 def test_openlist_move_status_is_an_explicit_string():

@@ -1,6 +1,6 @@
 # Netdisk Rapid
 
-`services/netdisk_rapid` provides the backend runtime contracts for rapid-transfer style delivery from netdisk sources into 115 targets.
+`services/netdisk_rapid` provides the backend runtime contracts for ingesting OpenList-readable netdisk sources into 115.
 
 ## Default runtime boundary
 
@@ -22,25 +22,22 @@ The P0+P1 HTTP surface is backend-only:
 
 ## Source and transfer boundary
 
-The package owns these contracts:
+The package owns one production flow:
+
+1. Resolve each supported share or explicit OpenList path to a readable OpenList file.
+2. Attempt 115 hash rapid transfer only when OpenList already exposes a usable SHA1; bounded range reads are limited to preid/sign-check material.
+3. If rapid transfer is unavailable or unsuccessful, transfer through OpenList: managed provider-saved sources use `move`, while readonly temporary mounts and persistent user paths use `copy`.
+4. Verify the destination file under the OpenList 115 mount, then release and delete only SubNotifyHub-managed temporary resources.
+
+The production worker does not compute a full-file SHA1, use the 115 SDK upload fallback, or require a second confirmation after rapid transfer misses. Historical `rapid_then_upload`, `hybrid_hash_then_rapid`, and move-only records remain decodable for task history.
 
 - 115 分享链接不属于 Rapid 来源，继续由 Telegram 原有分享链路处理。
-- 阿里分享：经 OpenList `AliyundriveShare` 驱动读源，再按哈希秒传到 115。
-- SubNotifyHub 创建的夸克/UC 临时来源：确认后由 OpenList 移动到 115。
-- 用户持久路径和只读分享挂载：不自动移动。
-
-- provider detection for supported share URLs;
-- a provider-native probe extension point (currently no probe is registered; sources are read through OpenList);
-- OpenList API path/share/list/link operations and strict range readers;
-- strict rapid and explicit hybrid-hash material resolution;
-- 115 normal/open rapid request shaping, sign_check proof, auth/rate-limit/error mapping;
-- optional `rapid_then_upload` fallback only when global and request policy both allow it and the rapid failure is `TARGET_RAPID_MISS`;
-- batch directory pagination, non-recursive directory skip records, recursive expansion, child dedupe, cancel/retry/resume aggregation;
-- task, attempt, material, proof, link, batch, and temporary resource audit records.
+- 当前分享入口包括夸克/UC 保存桥，以及 OpenList 可读取的 123/PikPak/阿里分享驱动；显式 OpenList 持久路径也可直接提交。
+- 批量目录展开、子项去重、取消、重试、重启恢复和审计记录沿用现有任务合同。
 
 ## OpenList dynamic storage
 
-- Dynamic OpenList fallback only accepts the fixed provider registry. OpenList capability discovery is the availability source; HTTP 404/405 on the capability endpoint enters legacy create-probe mode, while auth/network/5xx errors remain failures.
+- Dynamic OpenList source resolution only accepts the fixed provider registry. OpenList capability discovery is the availability source; HTTP 404/405 on the capability endpoint enters legacy create-probe mode, while auth/network/5xx errors remain failures.
 - Resource ids are deterministic and do not embed raw share ids: `openlist-dynamic:<provider>:<share_id_hash>`.
 - Concurrent acquire of the same resource is create-once within the process; owner leases prevent cleanup while any active lease remains.
 - Cleanup deletes only resources recorded by this runtime store and only when expired with no active owner. OpenList 404/not-found delete is treated as cleanup done; other failures increment `cleanup_attempt_count` and store a redacted `last_error`.
@@ -60,4 +57,4 @@ P0+P1 is verified with unit, contract, and fake-server integration tests. Real s
 - No P2 UI task center in this package.
 - No CloudDrive2 adapter in P0+P1.
 - No source-cookie hosting for any share provider; share access is delegated to the configured OpenList source layer.
-- No claim that OpenList/CD2 is “universal rapid transfer”; they are source reading layers.
+- “Any netdisk” means any source that the configured OpenList instance can read through a supported share driver, a SubNotifyHub save bridge, or an explicit persistent path.

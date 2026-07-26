@@ -6,7 +6,7 @@
 - 限流/网络类：可稍后重试（给 🔁 重试）。
 - 配置缺失类：给 🔧 去配置检查。
 - 来源不支持：列支持的盘。
-- 大小/哈希类：提示开启上传兜底或调大阈值。
+- 大小/哈希类：说明新任务会改用 OpenList 传输。
 未覆盖错误码 fallback 到「错误码 + 原因 + 🔁 重试」。
 """
 
@@ -43,6 +43,11 @@ _CODE_CATEGORY: dict[str, str] = {
     "SOURCE_TRANSPORT_NOT_CONFIGURED": _CONFIG,
     "TARGET_TRANSPORT_NOT_CONFIGURED": _CONFIG,
     "OPENLIST_AUTH_FAILED": _CONFIG,
+    "OPENLIST_TRANSFER_AUTH_FAILED": _CONFIG,
+    "OPENLIST_TRANSFER_TARGET_NOT_CONFIGURED": _CONFIG,
+    "OPENLIST_TRANSFER_TARGET_AMBIGUOUS": _CONFIG,
+    "OPENLIST_MOVE_TARGET_NOT_CONFIGURED": _CONFIG,
+    "OPENLIST_MOVE_TARGET_AMBIGUOUS": _CONFIG,
     "SOURCE_UNSUPPORTED_PROVIDER": _UNSUPPORTED,
     "SOURCE_TYPE_UNSUPPORTED": _UNSUPPORTED,
     "SOURCE_HYBRID_SIZE_LIMIT": _OVERSIZE,
@@ -53,8 +58,8 @@ _CODE_CATEGORY: dict[str, str] = {
     "TASK_SECRET_UNAVAILABLE_AFTER_RESTART": _RESTART,
 }
 
-# 仅列秒传「来源」网盘；115 只作转存目标，不接受 115 分享来源。
-_SUPPORTED_DISKS = "夸克、UC、百度、123云盘、天翼、迅雷、PikPak、阿里云盘"
+# 仅列当前能被 OpenList 分享驱动读取或由保存桥中转的来源；115 只作目标。
+_SUPPORTED_DISKS = "夸克、UC、123云盘、PikPak、阿里云盘"
 
 
 def _rapid_prefix() -> str:
@@ -85,13 +90,13 @@ def build_error_hint(error_code: str | None, *, task_id: str | None = None) -> t
         keyboard = {"inline_keyboard": [retry]} if retry else None
         return (f"⏳ 来源限流或网络异常，请稍后重试。\n错误码：{code}", keyboard)
     if category == _CONFIG:
-        return (f"🔧 秒传服务未正确配置，请检查 Rapid/OpenList 配置。\n错误码：{code}", {"inline_keyboard": [_config_button()]})
+        return (f"🔧 OpenList 入库服务未正确配置，请检查 Rapid/OpenList 和 115 目标挂载。\n错误码：{code}", {"inline_keyboard": [_config_button()]})
     if category == _UNSUPPORTED:
         return (f"🚫 不支持的网盘来源。\n支持：{_SUPPORTED_DISKS}。\n错误码：{code}", None)
     if category == _OVERSIZE:
-        return (f"📦 文件超过混合哈希上限，无法秒传。\n可开启/调大上传兜底，或改用更小文件。\n错误码：{code}", None)
+        return (f"📦 旧任务受混合哈希大小限制。\n新任务会跳过全文哈希并改用 OpenList 传输。\n错误码：{code}", None)
     if category == _HASH:
-        return (f"🧬 该文件无法用于秒传（缺少可用哈希）。\n只能走真实上传兜底（需开启，会产生流量）。\n错误码：{code}", None)
+        return (f"🧬 来源没有可用的秒传哈希。\n新任务会直接改用 OpenList 传输；若仍失败，请检查 115 目标挂载。\n错误码：{code}", None)
     if category == _EMPTY:
         return (f"📭 分享中没有可处理的文件。\n错误码：{code}", None)
     if category == _RESTART:

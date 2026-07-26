@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// features/config/components/panels/RapidPanel.vue —— Rapid 转存（OpenList 秒传）
+// features/config/components/panels/RapidPanel.vue —— OpenList 统一入库 115
 // 字段 group 仍属 cloud115（见 fieldRegistry），仅在 rail 上与 115 网盘平级独立成页。
 // 任务监控/重试界面在 features/rapid/RapidTasksPage.vue（路由 /admin/rapid），此处只管配置。
 
@@ -16,37 +16,6 @@ const RAPID_ICON = `<svg width="1em" height="1em" viewBox="0 0 24 24" fill="none
 // Base URL 左侧链接图标（内层 path，外层 svg 由 FieldInput 统一渲染）。
 const LINK_ICON = '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>'
 
-// 从属开关：只保留“流式 SHA1”这类行为开关。总开关（启用入口）提到 header 主开关，见下。
-const RAPID_TOGGLES = [
-  { id: 'cloud115_rapid_allow_hybrid_hash', label: '允许流式计算 SHA1 后秒传', desc: '原生哈希拿不到时，边下载边算 SHA1 再尝试秒传。' },
-] as const
-
-// 秒传模式：把「上传 fallback 开关 + 真实上传前确认」两个底层布尔收敛成一个三档选择，
-// 数字/开关全藏进「高级」。模式是派生态（不单独存后端），选档时展开写回底层字段。
-// - saveonly：只秒传，命中不了就失败，绝不耗流量。
-// - confirm ：秒传优先；秒传不了先在 TG 问你要不要真实上传（推荐）。
-// 秒传模式卡片：图标 + 标题 + 一句说明 + 选中指示，取代原本两个空矩形按钮。
-// value / label 与后端派生逻辑不变，desc 挂进卡片、消灭底部游离 hint。
-const RAPID_MODES = [
-  {
-    value: 'saveonly',
-    label: '仅秒传',
-    tag: '省流量',
-    desc: '只做真秒传，不下载、不耗流量。命中不了就直接失败。',
-    icon: '<path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/>',
-  },
-  {
-    value: 'confirm',
-    label: '秒传优先',
-    tag: '大文件问我',
-    desc: '能秒传就秒传；秒传不了先在 TG 问你要不要真实上传，确认后才下载。',
-    icon: '<path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/>',
-  },
-] as const
-
-// 默认上传上限：开启真实上传但用户没填上限时兜底给一个大值（200GB），避免上限=0 把一切挡回。
-const DEFAULT_UPLOAD_MAX_BYTES = 200 * 1024 * 1024 * 1024
-
 const store = useConfigStore()
 
 // OpenList 能力探测：header 状态摘要与 body 能力网格共用同一份（组合式函数管理竞态）。
@@ -60,10 +29,6 @@ function testConnection(): void {
   const base_url = String(store.current.cloud115_rapid_openlist_base_url ?? '').trim()
   const token = String(store.current.cloud115_rapid_openlist_token ?? '').trim()
   void cap.probe({ base_url, token })
-}
-
-function truthy(v: unknown): boolean {
-  return v === true || v === 'true' || v === 1 || v === '1'
 }
 
 // header 状态摘要：以能力探测结果为真实连接信号，取代永远停在「未测试」的假 pill。
@@ -82,27 +47,6 @@ const isInsecureBaseUrl = computed<boolean>(() => {
   return /^http:\/\//i.test(raw) && !/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])/i.test(raw)
 })
 
-const rapidMode = computed<string>(() => {
-  const enabled = truthy(store.current.cloud115_rapid_upload_fallback_enabled)
-  // 只保留两档：开启真实上传即「大文件问我」（真实上传前恒定先 TG 确认，不再有静默上传档）。
-  return enabled ? 'confirm' : 'saveonly'
-})
-
-function setRapidMode(mode: string): void {
-  if (mode === 'saveonly') {
-    store.setField('cloud115_rapid_upload_fallback_enabled', false)
-    store.setField('cloud115_rapid_upload_fallback_confirm', false)
-    return
-  }
-  // confirm：开启真实上传，且真实上传前恒定先 TG 确认；没设上限时兜底给默认大值。
-  store.setField('cloud115_rapid_upload_fallback_enabled', true)
-  store.setField('cloud115_rapid_upload_fallback_confirm', true)
-  const cur = Number(store.current.cloud115_rapid_upload_fallback_max_bytes)
-  if (!Number.isFinite(cur) || cur <= 0) {
-    store.setField('cloud115_rapid_upload_fallback_max_bytes', DEFAULT_UPLOAD_MAX_BYTES)
-  }
-}
-
 </script>
 
 <template>
@@ -111,7 +55,7 @@ function setRapidMode(mode: string): void {
       :icon="RAPID_ICON"
       service="rapid"
       title="Rapid 转存"
-      subtitle="OpenList 秒传 · 哈希命中 · 上传回退"
+      subtitle="OpenList 入库 115 · 秒传加速 · 传输兜底"
       :show-status-pill="false"
     >
       <template #actions>
@@ -165,63 +109,7 @@ function setRapidMode(mode: string): void {
             @refresh="cap.load(true)"
           />
         </div>
-        <div class="rapid-toggles">
-          <button
-            v-for="t in RAPID_TOGGLES"
-            :key="t.id"
-            type="button"
-            class="rapid-toggle"
-            role="switch"
-            :class="{ on: truthy(store.current[t.id]) }"
-            :aria-checked="truthy(store.current[t.id])"
-            @click="store.setField(t.id, !truthy(store.current[t.id]))"
-          >
-            <span class="rapid-toggle-text">
-              <span class="rapid-toggle-label">{{ t.label }}</span>
-              <span class="rapid-toggle-desc">{{ t.desc }}</span>
-            </span>
-            <span class="rapid-toggle-switch" aria-hidden="true"><span class="rapid-toggle-knob" /></span>
-          </button>
-        </div>
       </section>
-
-      <details class="svc-section">
-        <summary>秒传模式</summary>
-        <div class="rapid-mode" role="radiogroup" aria-label="秒传模式">
-          <button
-            v-for="m in RAPID_MODES"
-            :key="m.value"
-            type="button"
-            role="radio"
-            class="rapid-mode-card"
-            :class="{ active: m.value === rapidMode }"
-            :aria-checked="m.value === rapidMode"
-            @click="setRapidMode(m.value)"
-          >
-            <span class="rapid-mode-icon" aria-hidden="true">
-              <svg
-                width="18"
-                height="18"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                v-html="m.icon"
-              />
-            </span>
-            <span class="rapid-mode-text">
-              <span class="rapid-mode-title">
-                {{ m.label }}
-                <span class="rapid-mode-tag">{{ m.tag }}</span>
-              </span>
-              <span class="rapid-mode-desc">{{ m.desc }}</span>
-            </span>
-            <span class="rapid-mode-check" aria-hidden="true" />
-          </button>
-        </div>
-      </details>
 
       <details class="svc-section">
         <summary>批量与清理</summary>
@@ -361,192 +249,5 @@ function setRapidMode(mode: string): void {
 .rapid-insecure-hint svg {
   flex: 0 0 auto;
   margin-top: 2px;
-}
-
-/* 开关行：带说明的卡片行，右侧真实开关轨道，与秒传模式卡片视觉呼应。 */
-.rapid-toggles {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-top: 14px;
-}
-.rapid-toggle {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  width: 100%;
-  text-align: left;
-  padding: 12px 14px;
-  border: 1px solid var(--border, #2a2f3a);
-  border-radius: 11px;
-  background: var(--surface-2, #1a1e27);
-  cursor: pointer;
-  transition: all var(--motion-fast, 0.15s) var(--easing, ease);
-}
-.rapid-toggle:hover {
-  border-color: var(--border-strong, #3a4150);
-}
-.rapid-toggle.on {
-  border-color: color-mix(in srgb, var(--accent, #7c5cff) 45%, var(--border, #2a2f3a));
-}
-.rapid-toggle-text {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-  flex: 1 1 auto;
-}
-.rapid-toggle-label {
-  font-size: var(--fs-base, 0.95rem);
-  font-weight: 600;
-  color: var(--text, #d0d4dc);
-}
-.rapid-toggle.on .rapid-toggle-label {
-  color: var(--text-strong, #fff);
-}
-.rapid-toggle-desc {
-  font-size: var(--fs-sm, 0.85rem);
-  line-height: 1.45;
-  color: var(--faint, #9699a6);
-}
-.rapid-toggle-switch {
-  flex: 0 0 40px;
-  width: 40px;
-  height: 22px;
-  border-radius: 999px;
-  background: var(--border-strong, #3a4150);
-  position: relative;
-  transition: background var(--motion-fast, 0.15s) var(--easing, ease);
-}
-.rapid-toggle.on .rapid-toggle-switch {
-  background: var(--accent, #7c5cff);
-}
-.rapid-toggle-knob {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  background: #fff;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
-  transition: transform var(--motion-fast, 0.15s) var(--easing, ease);
-}
-.rapid-toggle.on .rapid-toggle-knob {
-  transform: translateX(18px);
-}
-
-/* 秒传模式：图标 + 标题 + 说明 + 选中指示的卡片，取代原本两个空矩形按钮，消灭大留白。 */
-.rapid-mode {
-  display: grid;
-  gap: 10px;
-}
-.rapid-mode-card {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  width: 100%;
-  text-align: left;
-  padding: 14px 16px;
-  border: 1px solid var(--border, #2a2f3a);
-  border-radius: 12px;
-  background: var(--surface-2, #1a1e27);
-  cursor: pointer;
-  transition: all var(--motion-fast, 0.15s) var(--easing, ease);
-}
-.rapid-mode-card:hover {
-  border-color: var(--border-strong, #3a4150);
-  background: var(--surface-1, #232833);
-}
-.rapid-mode-card.active {
-  border-color: var(--accent, #7c5cff);
-  background: color-mix(in srgb, var(--accent, #7c5cff) 8%, var(--surface-2, #1a1e27));
-  box-shadow: 0 0 0 1px var(--accent, #7c5cff) inset;
-}
-
-.rapid-mode-icon {
-  display: inline-grid;
-  place-items: center;
-  flex: 0 0 34px;
-  width: 34px;
-  height: 34px;
-  border-radius: 9px;
-  color: var(--muted, #8a8f98);
-  background: color-mix(in srgb, var(--muted, #8a8f98) 12%, transparent);
-  transition: all var(--motion-fast, 0.15s) var(--easing, ease);
-}
-.rapid-mode-card.active .rapid-mode-icon {
-  color: var(--accent, #7c5cff);
-  background: color-mix(in srgb, var(--accent, #7c5cff) 16%, transparent);
-}
-
-.rapid-mode-text {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-  flex: 1 1 auto;
-}
-.rapid-mode-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: var(--fs-base, 0.95rem);
-  font-weight: 600;
-  color: var(--text, #d0d4dc);
-}
-.rapid-mode-card.active .rapid-mode-title {
-  color: var(--text-strong, #fff);
-}
-.rapid-mode-tag {
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  padding: 1px 7px;
-  border-radius: 999px;
-  color: var(--faint, #9699a6);
-  background: color-mix(in srgb, var(--muted, #8a8f98) 14%, transparent);
-}
-.rapid-mode-card.active .rapid-mode-tag {
-  color: var(--accent, #7c5cff);
-  background: color-mix(in srgb, var(--accent, #7c5cff) 15%, transparent);
-}
-.rapid-mode-desc {
-  font-size: var(--fs-sm, 0.85rem);
-  line-height: 1.5;
-  color: var(--faint, #9699a6);
-}
-
-/* 选中指示点：右侧圆环，选中时填充强调色并打勾。 */
-.rapid-mode-check {
-  flex: 0 0 18px;
-  width: 18px;
-  height: 18px;
-  margin-top: 2px;
-  border-radius: 50%;
-  border: 2px solid var(--border-strong, #3a4150);
-  position: relative;
-  transition: all var(--motion-fast, 0.15s) var(--easing, ease);
-}
-.rapid-mode-card.active .rapid-mode-check {
-  border-color: var(--accent, #7c5cff);
-  background: var(--accent, #7c5cff);
-}
-.rapid-mode-card.active .rapid-mode-check::after {
-  content: '';
-  position: absolute;
-  top: 2px;
-  left: 5px;
-  width: 4px;
-  height: 8px;
-  border: solid #fff;
-  border-width: 0 2px 2px 0;
-  transform: rotate(45deg);
-}
-
-@media (min-width: 720px) {
-  .rapid-mode {
-    grid-template-columns: 1fr 1fr;
-  }
 }
 </style>

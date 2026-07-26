@@ -1641,7 +1641,10 @@ export interface paths {
         };
         /**
          * List Posters
-         * @description 海报列表：UI ``Posters.list()`` 不传分页参数，BFF 默认拉一大页。
+         * @description 海报列表：服务端分页。data 形状 ``{items, total, offset, limit}``。
+         *
+         *     total 为“当前筛选条件下的全库命中数”，供前端计算总页数并翻页。所有筛选
+         *     （q/section/status/emby/range）均走服务端，翻页只请求对应 offset 的一页。
          */
         get: operations["list_posters_admin_crawler_api_posters_get"];
         put?: never;
@@ -1734,7 +1737,7 @@ export interface paths {
         put?: never;
         /**
          * Refresh Posters
-         * @description 与 ``GET /posters`` 同语义，纯重新拉取最新一页（可带 section 服务端过滤）。
+         * @description 与 ``GET /posters`` 同语义，纯重新拉取当前筛选的一页（data 形状一致）。
          */
         post: operations["refresh_posters_admin_crawler_api_posters_refresh_post"];
         delete?: never;
@@ -3384,6 +3387,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/netdisk-rapid/capabilities/probe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Probe Openlist Capabilities
+         * @description 探测「表单当前值」而非运行时固化配置：实现保存前的"测试连接"。
+         *
+         *     - base_url 留空时回退已保存值；token 为脱敏占位（含 * 或 __SECRET_UNCHANGED__）时回退已保存真值。
+         *     - 用一次性网关（极短 TTL）直连 OpenList，与运行时单例互不影响。
+         */
+        post: operations["probe_openlist_capabilities_api_netdisk_rapid_capabilities_probe_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/netdisk-rapid/tasks": {
         parameters: {
             query?: never;
@@ -3447,6 +3473,23 @@ export interface paths {
         put?: never;
         /** Cancel Task */
         post: operations["cancel_task_api_netdisk_rapid_tasks__task_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/netdisk-rapid/tasks/{task_id}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Confirm Task */
+        post: operations["confirm_task_api_netdisk_rapid_tasks__task_id__confirm_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5194,22 +5237,10 @@ export interface components {
         };
         /** RapidTaskCreateRequest */
         RapidTaskCreateRequest: {
-            /**
-             * Allow Hybrid Hash
-             * @default false
-             */
-            allow_hybrid_hash: boolean;
-            /**
-             * Allow Upload Fallback
-             * @default false
-             */
-            allow_upload_fallback: boolean;
             /** Concurrency */
             concurrency?: number | null;
             /** Entry Path */
             entry_path?: string | null;
-            /** Hybrid Max Bytes */
-            hybrid_max_bytes?: number | null;
             /** Password */
             password?: string | null;
             /** Path */
@@ -5237,8 +5268,6 @@ export interface components {
             target_type: "115_normal" | "115_open";
             /** Targets */
             targets?: components["schemas"]["RapidTargetInput"][] | null;
-            /** Upload Fallback Max Bytes */
-            upload_fallback_max_bytes?: number | null;
         };
         /**
          * ScanActiveNoTaskData
@@ -8008,6 +8037,7 @@ export interface operations {
                 source?: string;
                 section?: string;
                 status?: string;
+                emby?: string;
                 range?: string;
                 sort?: string;
             };
@@ -8176,7 +8206,15 @@ export interface operations {
     refresh_posters_admin_crawler_api_posters_refresh_post: {
         parameters: {
             query?: {
+                limit?: number;
+                offset?: number;
+                q?: string;
+                source?: string;
                 section?: string;
+                status?: string;
+                emby?: string;
+                range?: string;
+                sort?: string;
             };
             header?: never;
             path?: never;
@@ -10613,6 +10651,26 @@ export interface operations {
             };
         };
     };
+    probe_openlist_capabilities_api_netdisk_rapid_capabilities_probe_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
     list_tasks_api_netdisk_rapid_tasks_get: {
         parameters: {
             query?: {
@@ -10742,6 +10800,37 @@ export interface operations {
         };
     };
     cancel_task_api_netdisk_rapid_tasks__task_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirm_task_api_netdisk_rapid_tasks__task_id__confirm_post: {
         parameters: {
             query?: never;
             header?: never;

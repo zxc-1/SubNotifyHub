@@ -8,11 +8,9 @@ import pytest
 from fastapi import FastAPI
 
 from services.netdisk_rapid import runtime_factory as runtime_factory_module
-from services.netdisk_rapid.options import RapidOptions
 from services.netdisk_rapid.persistent_store import PersistentNetdiskRapidStore
-from services.netdisk_rapid.runtime_factory import NetdiskRapidRuntimeFactory, _cleanup_loop, _RuntimeUploadFallback
+from services.netdisk_rapid.runtime_factory import NetdiskRapidRuntimeFactory, _cleanup_loop
 from services.netdisk_rapid.task_store import AsyncInMemoryNetdiskRapidStore
-from services.netdisk_rapid.upload_uploader import UploadFallbackRequest, UploadFallbackUploader, UploadSession
 
 pytestmark = pytest.mark.asyncio
 
@@ -35,28 +33,33 @@ async def build_runtime_components():
 async def test_runtime_graph_registers_quark_credential_bridge() -> None:
     components = await build_runtime_components()
 
-    resolver = components.runner.usecase.openlist_fallback
+    resolver = components.runner.ingest_executor.source_resolver._fallback_resolver
 
     assert "quark_share" in resolver.provider_bridges
     assert resolver.provider_bridges["quark_share"].__class__.__name__ == "QuarkShareBridge"
 
 
-async def test_runtime_graph_wires_owned_move_with_shared_openlist_and_bridges() -> None:
+async def test_runtime_graph_wires_unified_openlist_ingest_components() -> None:
     components = await build_runtime_components()
 
     runner = components.runner
-    move_executor = runner.move_executor
-    fallback = runner.usecase.openlist_fallback
+    ingest = runner.ingest_executor
+    source_resolver = ingest.source_resolver
+    fallback = source_resolver._fallback_resolver
+    transfer_executor = ingest.transfer_executor
     openlist_api = components.openlist_adapter.api_client
 
-    assert move_executor is not None
-    assert move_executor._store is runner.store
-    assert move_executor._openlist_adapter is components.openlist_adapter
-    assert move_executor._openlist_api is openlist_api
-    assert move_executor._target_resolver._openlist_api is openlist_api
-    assert move_executor._move_client._http_client is openlist_api.http_client
-    assert move_executor._provider_bridges["quark_share"] is fallback.provider_bridges["quark_share"]
-    assert move_executor._provider_bridges["uc_share"] is fallback.provider_bridges["uc_share"]
+    assert not hasattr(runner, "usecase")
+    assert not hasattr(runner, "move_executor")
+    assert source_resolver._store is runner.store
+    assert source_resolver._openlist_adapter is components.openlist_adapter
+    assert transfer_executor._store is runner.store
+    assert transfer_executor._openlist_api is openlist_api
+    assert transfer_executor._target_resolver._openlist_api is openlist_api
+    assert transfer_executor._transfer_client._http_client is openlist_api.http_client
+    assert ingest.cleaner._store is runner.store
+    assert fallback.provider_bridges["quark_share"].provider_name == "quark_share"
+    assert fallback.provider_bridges["uc_share"].provider_name == "uc_share"
 
 
 async def test_runtime_graph_does_not_register_115_as_a_rapid_source() -> None:
@@ -66,7 +69,6 @@ async def test_runtime_graph_does_not_register_115_as_a_rapid_source() -> None:
 
     assert lister is not None
     assert not hasattr(lister, "native_listers")
-    assert "115_share" not in components.runner.usecase.native_registry._probes
     assert set(lister.provider_bridges) == {"quark_share", "uc_share"}
     assert lister.dynamic_manager.__class__.__name__ == "DynamicOpenListStorageManager"
 
@@ -74,7 +76,7 @@ async def test_runtime_graph_does_not_register_115_as_a_rapid_source() -> None:
 async def test_runtime_graph_registers_uc_credential_bridge() -> None:
     components = await build_runtime_components()
 
-    resolver = components.runner.usecase.openlist_fallback
+    resolver = components.runner.ingest_executor.source_resolver._fallback_resolver
 
     assert "uc_share" in resolver.provider_bridges
     assert resolver.provider_bridges["uc_share"].__class__.__name__ == "QuarkShareBridge"
@@ -85,47 +87,10 @@ async def test_runtime_graph_registers_uc_credential_bridge() -> None:
 async def test_runtime_graph_routes_123_through_stock_dynamic_storage_gateway() -> None:
     components = await build_runtime_components()
 
-    resolver = components.runner.usecase.openlist_fallback
+    resolver = components.runner.ingest_executor.source_resolver._fallback_resolver
 
     assert resolver.adapter.dynamic_storage_gateway.__class__.__name__ == "StockOpenListShareStorageGateway"
     assert "123_share" not in resolver.provider_bridges
-
-
-async def test_runtime_graph_wires_confirmation_gate_settings_into_global_options() -> None:
-    app = FastAPI()
-    settings = SimpleNamespace(
-        NETDISK_RAPID_ENABLED=True,
-        NETDISK_RAPID_OPENLIST_BASE_URL="https://openlist.example",
-        NETDISK_RAPID_OPENLIST_TOKEN="token",
-        CLOUD115_COOKIE="cookie",
-        NETDISK_RAPID_SINGLE_CONFIRM_MAX_BYTES=4096,
-        NETDISK_RAPID_UPLOAD_FALLBACK_CONFIRM=True,
-    )
-    factory = NetdiskRapidRuntimeFactory(settings=settings, store=AsyncInMemoryNetdiskRapidStore())
-
-    runtime = await factory.startup(app)
-    try:
-        global_options = runtime.task_service.global_options
-        # 确认点 A（软阈值）与确认点 B（上传兜底确认）都必须从 settings 接线进 global_options，
-        # 否则闸门恒关（确认点 B 曾因漏接线在生产中完全失效）。
-        assert global_options.single_confirm_max_bytes == 4096
-        assert global_options.upload_fallback_confirm is True
-    finally:
-        await factory.shutdown(app)
-
-
-async def test_runtime_graph_confirmation_gate_settings_default_off() -> None:
-    app = FastAPI()
-    factory = NetdiskRapidRuntimeFactory(settings=runtime_settings(), store=AsyncInMemoryNetdiskRapidStore())
-
-    runtime = await factory.startup(app)
-    try:
-        global_options = runtime.task_service.global_options
-
-        assert global_options.single_confirm_max_bytes == 0
-        assert global_options.upload_fallback_confirm is False
-    finally:
-        await factory.shutdown(app)
 
 
 async def test_runtime_factory_disabled_does_not_attach_runtime():
@@ -248,7 +213,7 @@ async def test_runtime_factory_default_enabled_without_openlist_starts_and_openl
     factory = NetdiskRapidRuntimeFactory(settings=settings, store=PersistentNetdiskRapidStore(tmp_path / "runtime.db"))
 
     runtime = await factory.startup(app)
-    receipt = await runtime.facade.submit_openlist_path(path="/a.mkv", target_cid="0", target_type="115_normal", options=RapidOptions())
+    receipt = await runtime.facade.submit_openlist_path(path="/a.mkv", target_cid="0", target_type="115_normal")
     await runtime.worker.join()
 
     task = await runtime.store.get_task(receipt.task_id)
@@ -273,7 +238,6 @@ async def test_runtime_factory_quark_probe_failure_reports_missing_openlist_tran
             password=None,
             target_cid="0",
             target_type="115_normal",
-            options=RapidOptions(),
         )
         await runtime.worker.join()
 
@@ -303,13 +267,15 @@ async def test_runtime_factory_treats_boolean_target_credentials_as_missing():
         config = runtime_factory_module.build_runtime_config(settings)
 
         assert runtime is not None
-        assert runtime.worker.usecase.target_configured == {"115_normal": False, "115_open": False}
+        targets = runtime.worker.usecase.ingest_executor.rapid_executor._targets
+        assert targets["115_normal"].__class__.__name__ == "_DisabledRapidTarget"
+        assert targets["115_open"].__class__.__name__ == "_DisabledRapidTarget"
         assert runtime_factory_module._has_any_runtime_transport(settings, config) is False
     finally:
         await factory.shutdown(app)
 
 
-async def test_runtime_factory_default_runner_does_not_leave_submitted_task_pending_when_target_missing(tmp_path):
+async def test_runtime_factory_reports_unreachable_openlist_before_target_fallback(tmp_path):
     app = FastAPI()
     settings = SimpleNamespace(
         NETDISK_RAPID_ENABLED=True,
@@ -320,14 +286,15 @@ async def test_runtime_factory_default_runner_does_not_leave_submitted_task_pend
     factory = NetdiskRapidRuntimeFactory(settings=settings, store=PersistentNetdiskRapidStore(tmp_path / "runtime.db"))
 
     runtime = await factory.startup(app)
-    receipt = await runtime.facade.submit_openlist_path(path="/a.mkv", target_cid="0", target_type="115_normal", options=RapidOptions())
-    await runtime.worker.join()
+    try:
+        receipt = await runtime.facade.submit_openlist_path(path="/a.mkv", target_cid="0", target_type="115_normal")
+        await runtime.worker.join()
 
-    task = await runtime.store.get_task(receipt.task_id)
-    assert task.status.value == "failed"
-    assert task.error_code == "TARGET_TRANSPORT_NOT_CONFIGURED"
-
-    await factory.shutdown(app)
+        task = await runtime.store.get_task(receipt.task_id)
+        assert task.status.value == "failed"
+        assert task.error_code == "OPENLIST_API_FAILED"
+    finally:
+        await factory.shutdown(app)
 
 
 async def test_runtime_factory_runtime_graph_uses_current_shared_http_client_after_reload(monkeypatch):
@@ -401,198 +368,6 @@ async def test_runtime_factory_treats_nonnumeric_cleanup_batch_size_as_default()
     components = await factory._build_runtime_components(AsyncInMemoryNetdiskRapidStore(), config)
 
     assert components.cleanup_service is not None
-
-
-async def test_runtime_factory_configures_115open_upload_fallback_without_115_share_probe(tmp_path):
-    app = FastAPI()
-    settings = SimpleNamespace(
-        NETDISK_RAPID_ENABLED=True,
-        NETDISK_RAPID_OPENLIST_BASE_URL="https://openlist.example.test",
-        NETDISK_RAPID_OPENLIST_TOKEN="token",
-        NETDISK_RAPID_UPLOAD_FALLBACK_ENABLED=True,
-        NETDISK_RAPID_UPLOAD_FALLBACK_MAX_BYTES=1024,
-        CLOUD115_COOKIE="cookie",
-        CLOUD115_OPEN_ACCESS_TOKEN="open-access",
-        CLOUD115_OPEN_REFRESH_TOKEN="open-refresh",
-    )
-    factory = NetdiskRapidRuntimeFactory(settings=settings, store=PersistentNetdiskRapidStore(tmp_path / "runtime.db"))
-
-    runtime = await factory.startup(app)
-    runner = runtime.worker.usecase
-    usecase = runner.usecase
-
-    assert runner.target_configured["115_open"] is True
-    assert usecase.uploader.__class__.__name__ == "_RuntimeUploadFallback"
-    assert "115_share" not in usecase.native_registry._probes
-
-    await factory.shutdown(app)
-
-
-async def test_runtime_factory_wires_normal_115_fallback_to_direct_sdk_upload_strategy():
-    settings = SimpleNamespace(
-        NETDISK_RAPID_ENABLED=True,
-        NETDISK_RAPID_UPLOAD_FALLBACK_ENABLED=True,
-        NETDISK_RAPID_UPLOAD_FALLBACK_MAX_BYTES=1024,
-        CLOUD115_COOKIE="UID=secret",
-    )
-    factory = NetdiskRapidRuntimeFactory(settings=settings, store=AsyncInMemoryNetdiskRapidStore())
-
-    components = await factory._build_runtime_components(factory._store, runtime_factory_module.build_runtime_config(settings))
-    target = components.runner.usecase.uploader._target_strategies["115_normal"]
-
-    assert callable(target.upload_file)
-
-
-async def test_runtime_upload_fallback_preserves_negative_file_size_for_uploader_validation():
-    class Reader:
-        async def read_range(self, offset: int, length: int) -> bytes:
-            return b""
-
-    class Target:
-        def __init__(self) -> None:
-            self.started: list[UploadFallbackRequest] = []
-            self.completed: list[UploadSession] = []
-
-        async def begin_upload(self, request: UploadFallbackRequest) -> UploadSession:
-            self.started.append(request)
-            return UploadSession(upload_id="upload-1")
-
-        async def upload_chunk(self, session: UploadSession, chunk) -> None:
-            raise AssertionError("negative size must not upload chunks")
-
-        async def complete_upload(self, session: UploadSession):
-            self.completed.append(session)
-            return runtime_factory_module.RapidUploadResult(True, "target-file", 1, False)
-
-        async def abort_upload(self, session: UploadSession) -> None:
-            return None
-
-    target = Target()
-    fallback = _RuntimeUploadFallback({"115_open": target})
-
-    result = await fallback.upload("source-1", Reader(), "0", file_name="a.mkv", file_size=-1, target_type="115_open")
-
-    assert result.success is False
-    assert result.error_code == "UPLOAD_FALLBACK_FAILED"
-    assert "file_size" in (result.error_message or "")
-    assert target.started == []
-    assert target.completed == []
-
-
-async def test_runtime_upload_fallback_preserves_boolean_file_size_for_uploader_validation():
-    class Reader:
-        async def read_range(self, offset: int, length: int) -> bytes:
-            return b""
-
-    class Target:
-        def __init__(self) -> None:
-            self.started: list[UploadFallbackRequest] = []
-            self.completed: list[UploadSession] = []
-
-        async def begin_upload(self, request: UploadFallbackRequest) -> UploadSession:
-            self.started.append(request)
-            return UploadSession(upload_id="upload-1")
-
-        async def upload_chunk(self, session: UploadSession, chunk) -> None:
-            raise AssertionError("boolean size must not upload chunks")
-
-        async def complete_upload(self, session: UploadSession):
-            self.completed.append(session)
-            return runtime_factory_module.RapidUploadResult(True, "target-file", 1, False)
-
-        async def abort_upload(self, session: UploadSession) -> None:
-            return None
-
-    target = Target()
-    fallback = _RuntimeUploadFallback({"115_open": target})
-
-    result = await fallback.upload("source-1", Reader(), "0", file_name="a.mkv", file_size=False, target_type="115_open")
-
-    assert result.success is False
-    assert result.error_code == "UPLOAD_FALLBACK_FAILED"
-    assert "file_size" in (result.error_message or "")
-    assert target.started == []
-    assert target.completed == []
-
-
-async def test_runtime_upload_fallback_preserves_noninteger_file_size_for_uploader_validation():
-    class Reader:
-        def __init__(self, data: bytes) -> None:
-            self.data = data
-
-        async def read_range(self, offset: int, length: int) -> bytes:
-            return self.data[offset : offset + length]
-
-    class Target:
-        def __init__(self) -> None:
-            self.started: list[UploadFallbackRequest] = []
-            self.completed: list[UploadSession] = []
-            self.chunks: list[bytes] = []
-
-        async def begin_upload(self, request: UploadFallbackRequest) -> UploadSession:
-            self.started.append(request)
-            return UploadSession(upload_id="upload-1")
-
-        async def upload_chunk(self, session: UploadSession, chunk) -> None:
-            self.chunks.append(chunk.data)
-
-        async def complete_upload(self, session: UploadSession):
-            self.completed.append(session)
-            return runtime_factory_module.RapidUploadResult(True, "target-file", 1, False)
-
-        async def abort_upload(self, session: UploadSession) -> None:
-            return None
-
-    target = Target()
-    fallback = _RuntimeUploadFallback({"115_open": target})
-
-    result = await fallback.upload("source-1", Reader(b"abcdef"), "0", file_name="a.mkv", file_size="6", target_type="115_open")
-
-    assert result.success is False
-    assert result.error_code == "UPLOAD_FALLBACK_FAILED"
-    assert "file_size" in (result.error_message or "")
-    assert target.started == []
-    assert target.completed == []
-    assert target.chunks == []
-
-
-async def test_runtime_upload_fallback_forwards_chunk_progress():
-    class Reader:
-        async def read_range(self, offset: int, length: int) -> bytes:
-            return b"abcdef"[offset : offset + length]
-
-    class Target:
-        async def begin_upload(self, request: UploadFallbackRequest) -> UploadSession:
-            return UploadSession(upload_id="upload-1")
-
-        async def upload_chunk(self, session: UploadSession, chunk) -> None:
-            return None
-
-        async def complete_upload(self, session: UploadSession):
-            return runtime_factory_module.RapidUploadResult(True, "target-file", 1, False)
-
-        async def abort_upload(self, session: UploadSession) -> None:
-            return None
-
-    fallback = _RuntimeUploadFallback({"115_open": Target()})
-    fallback._uploader = UploadFallbackUploader(chunk_size=3)
-    updates: list[tuple[int, int]] = []
-
-    async def progress_sink(done: int, total: int) -> None:
-        updates.append((done, total))
-
-    result = await fallback.upload(
-        "source-1",
-        Reader(),
-        "0",
-        file_name="a.mkv",
-        file_size=6,
-        target_type="115_open",
-        progress_sink=progress_sink,
-    )
-
-    assert result.success is True
-    assert updates == [(3, 6), (6, 6)]
 
 
 async def test_cleanup_loop_cancel_waits_for_inflight_cleanup():

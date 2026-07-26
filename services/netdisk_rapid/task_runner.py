@@ -5,11 +5,10 @@ from typing import Any
 
 from services.netdisk_rapid.async_utils import maybe_await
 from services.netdisk_rapid.errors import NetdiskRapidError
+from services.netdisk_rapid.execution import TransferUsecaseResult
 from services.netdisk_rapid.models import (
     BatchItemRecord,
     MaterialMode,
-    OpenListInput,
-    ShareInput,
     SourceStage,
     TaskStatus,
     TransferAttemptRecord,
@@ -17,9 +16,7 @@ from services.netdisk_rapid.models import (
     TransferTaskPatch,
     TransferTaskRecord,
 )
-from services.netdisk_rapid.options import EffectiveRapidOptions
 from services.netdisk_rapid.sanitization import redact_sensitive_text
-from services.netdisk_rapid.usecase import TransferUsecaseResult
 
 _RUNNING_START_STATUS = {
     "share_url": TaskStatus.DETECTING,
@@ -40,18 +37,11 @@ _PROGRESS_BLOCKED_STATUS = {
 
 
 class NetdiskRapidTaskRunner:
-    """Execute one persisted runtime task and update the same task record.
+    """Execute one persisted task through the unified OpenList ingest graph."""
 
-    The older ``NetdiskRapidUsecase`` still saves its own internal audit rows for
-    direct unit usage. Runtime execution treats those rows as implementation
-    detail and maps the returned result back to the externally visible task_id.
-    """
-
-    def __init__(self, *, store, usecase: Any, target_configured: dict[str, bool] | None = None, move_executor: Any | None = None) -> None:
+    def __init__(self, *, store, ingest_executor: Any) -> None:
         self.store = store
-        self.usecase = usecase
-        self.target_configured = dict(target_configured or {})
-        self.move_executor = move_executor
+        self.ingest_executor = ingest_executor
 
     async def run_task(self, task_id: str, context: Any) -> None:
         record = await maybe_await(self.store.get_task(task_id))
@@ -62,20 +52,11 @@ class NetdiskRapidTaskRunner:
             return
         if record.status not in _RUNNABLE_STATUS:
             return
-        provider = await self._resolve_provider(record)
-        if provider != record.provider:
-            record = await maybe_await(self.store.update_task(task_id, TransferTaskPatch(provider=provider)))
-        move_eligible = self.move_executor is not None and self.move_executor.can_handle(record)
-        if not move_eligible and not self.target_configured.get(record.target_type, True):
-            await self._fail(record, "TARGET_TRANSPORT_NOT_CONFIGURED", f"target transport is not configured: {record.target_type}")
-            return
-
         current = await maybe_await(
             self.store.update_task(
                 task_id,
                 TransferTaskPatch(
                     status=_RUNNING_START_STATUS.get(record.source_type, TaskStatus.RESOLVING_OPENLIST),
-                    provider=provider,
                     error_code=None,
                     error_message=None,
                 ),
@@ -97,61 +78,15 @@ class NetdiskRapidTaskRunner:
         except Exception as exc:
             await self._fail(current, "NETDISK_RAPID_TASK_FAILED", redact_sensitive_text(exc))
 
-    async def _resolve_provider(self, record: TransferTaskRecord) -> str:
-        if record.source_type != "share_url" or record.provider != "unknown" or not hasattr(self.usecase, "detector"):
-            return record.provider
-        try:
-            detected = await maybe_await(self.usecase.detector.detect(ShareInput(record.source_path, record.source_password)))
-        except NetdiskRapidError:
-            return record.provider
-        return detected.provider
-
     async def _execute(self, record: TransferTaskRecord, context: Any) -> TransferUsecaseResult:
         progress_sink = self._task_progress_sink(record.task_id)
-        if self.move_executor is not None and self.move_executor.can_handle(record):
-            return await maybe_await(
-                self.move_executor.execute(
-                    record,
-                    progress_sink=progress_sink,
-                    cancel_requested=lambda: self._cancel_requested(context),
-                )
+        return await maybe_await(
+            self.ingest_executor.execute(
+                record,
+                progress_sink=progress_sink,
+                cancel_requested=lambda: self._cancel_requested(context),
             )
-        if record.source_type == "share_url":
-            return await maybe_await(
-                self.usecase.transfer_share(
-                    ShareInput(
-                        record.source_path,
-                        record.source_password,
-                        provider_hint=record.provider if record.provider != "unknown" else None,
-                    ),
-                    target_cid=record.target_cid,
-                    target_type=record.target_type,
-                    options=self._options_from_record(record),
-                    progress_sink=progress_sink,
-                )
-            )
-        if record.source_type == "openlist_path" or record.source_type == "dynamic_share":
-            return await maybe_await(
-                self.usecase.transfer_openlist(
-                    OpenListInput("path", record.source_path, None, None, None),
-                    target_cid=record.target_cid,
-                    target_type=record.target_type,
-                    options=self._options_from_record(record),
-                    progress_sink=progress_sink,
-                )
-            )
-        if record.source_type == "openlist_share":
-            share_id = record.source_share_id or record.source_identity
-            return await maybe_await(
-                self.usecase.transfer_openlist(
-                    OpenListInput("share", record.source_path, share_id, record.source_password, None),
-                    target_cid=record.target_cid,
-                    target_type=record.target_type,
-                    options=self._options_from_record(record),
-                    progress_sink=progress_sink,
-                )
-            )
-        raise NetdiskRapidError("SOURCE_TYPE_UNSUPPORTED", f"unsupported source_type: {record.source_type}")
+        )
 
     def _task_progress_sink(self, task_id: str):
         async def _report(status: TaskStatus, done: int, total: int) -> None:
@@ -180,32 +115,8 @@ class NetdiskRapidTaskRunner:
 
         return _report
 
-    def _options_from_record(self, record: TransferTaskRecord) -> EffectiveRapidOptions:
-        return EffectiveRapidOptions(
-            allow_hybrid_hash=record.allow_hybrid_hash,
-            hybrid_max_bytes=record.hybrid_max_bytes,
-            allow_upload_fallback=record.allow_upload_fallback,
-            upload_fallback_max_bytes=record.upload_fallback_max_bytes,
-            single_confirm_max_bytes=getattr(record, "single_confirm_max_bytes", 0),
-            skip_confirm_gate=getattr(record, "skip_confirm_gate", False),
-            upload_fallback_confirm=getattr(record, "upload_fallback_confirm", False),
-            upload_fallback_confirmed=getattr(record, "upload_fallback_confirmed", False),
-        )
-
     def _patch_from_result(self, result: TransferUsecaseResult) -> TransferTaskPatch:
         material_mode, source_stage = self._result_modes(result)
-        if getattr(result, "pending_confirmation", False):
-            # 闸门命中：任务挂起等待 TG 确认，不置 success/failed，保留待确认元数据。
-            return TransferTaskPatch(
-                status=TaskStatus.AWAITING_CONFIRMATION,
-                material_mode=material_mode,
-                source_stage=source_stage,
-                total_bytes=int(getattr(result, "pending_size", 0) or 0),
-                error_code=None,
-                error_message=None,
-                pending_reason=getattr(result, "pending_reason", None),
-                pending_name=getattr(result, "pending_name", None),
-            )
         return TransferTaskPatch(
             status=TaskStatus.SUCCESS if result.success else TaskStatus.FAILED,
             transfer_mode=result.transfer_mode,

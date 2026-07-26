@@ -806,7 +806,7 @@ describe('useRapidStore', () => {
         makeTask({
           task_id: 't1',
           status: 'awaiting_confirmation',
-          pending_reason: 'upload_fallback',
+          pending_reason: 'legacy_confirmation',
         }),
       ]
       currentMockApi.mocks.tasksList.mockResolvedValue(makePage(tasks))

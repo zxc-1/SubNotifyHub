@@ -44,10 +44,6 @@ async def test_config_check_text_masks_sensitive_values(monkeypatch: pytest.Monk
             NETDISK_RAPID_OPENLIST_TOKEN="openlist-secret-token",
             CLOUD115_COOKIE="UID=secret-cookie",
             CLOUD115_OPEN_ACCESS_TOKEN="open-secret-token",
-            NETDISK_RAPID_ALLOW_HYBRID_HASH=False,
-            NETDISK_RAPID_HYBRID_MAX_BYTES=0,
-            NETDISK_RAPID_UPLOAD_FALLBACK_ENABLED=False,
-            NETDISK_RAPID_UPLOAD_FALLBACK_MAX_BYTES=0,
             NETDISK_RAPID_BATCH_MAX_CONCURRENCY=2,
             NETDISK_RAPID_TEMP_RESOURCE_TTL_SECONDS=3600,
             NETDISK_RAPID_CLEANUP_BATCH_SIZE=20,
@@ -79,6 +75,9 @@ async def test_config_check_text_masks_sensitive_values(monkeypatch: pytest.Monk
     assert "动态来源：夸克 可用，UC 未配置" in text
     assert "能力模式：实时发现" in text
     assert "默认目标目录：自定义：电影 (cid=12345)" in text
+    assert "Hybrid Hash" not in text
+    assert "Upload Fallback" not in text
+    assert "真实上传" not in text
     assert "openlist-secret-token" not in text
     assert "secret-cookie" not in text
     assert "open-secret-token" not in text
@@ -218,10 +217,6 @@ async def test_config_check_text_says_unconfigured_when_sensitive_values_absent(
             NETDISK_RAPID_OPENLIST_TOKEN=None,
             CLOUD115_COOKIE=None,
             CLOUD115_OPEN_ACCESS_TOKEN=None,
-            NETDISK_RAPID_ALLOW_HYBRID_HASH=False,
-            NETDISK_RAPID_HYBRID_MAX_BYTES=0,
-            NETDISK_RAPID_UPLOAD_FALLBACK_ENABLED=False,
-            NETDISK_RAPID_UPLOAD_FALLBACK_MAX_BYTES=0,
             NETDISK_RAPID_BATCH_MAX_CONCURRENCY=2,
             NETDISK_RAPID_TEMP_RESOURCE_TTL_SECONDS=3600,
             NETDISK_RAPID_CLEANUP_BATCH_SIZE=20,

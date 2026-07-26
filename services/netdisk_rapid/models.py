@@ -20,8 +20,20 @@ class TransferMode(str, Enum):
     HYBRID_HASH_THEN_RAPID = "hybrid_hash_then_rapid"
     RAPID_THEN_UPLOAD = "rapid_then_upload"
     OPENLIST_MOVE = "openlist_move"
+    OPENLIST_COPY = "openlist_copy"
     DIRECT_LINK_ONLY = "direct_link_only"
     REJECT = "reject"
+
+
+class SourceDisposition(str, Enum):
+    OWNED_TEMPORARY = "owned_temporary"
+    TEMPORARY_READONLY_MOUNT = "temporary_readonly_mount"
+    PERSISTENT_PATH = "persistent_path"
+
+
+class OpenListTransferOperation(str, Enum):
+    COPY = "copy"
+    MOVE = "move"
 
 
 class SourceStage(str, Enum):
@@ -274,20 +286,6 @@ class RapidMaterial:
 
 
 @dataclass(frozen=True)
-class NativeProbeResult:
-    material: RapidMaterial | None = None
-    source_object: SourceObject | None = None
-    range_reader: RangeReader | None = None
-    metadata_hashes: HashBundle | None = None
-    error_code: str | None = None
-    error_message: str | None = None
-
-    @property
-    def has_strict_material(self) -> bool:
-        return self.material is not None and self.material.mode is MaterialMode.STRICT_RAPID
-
-
-@dataclass(frozen=True)
 class RapidUploadRequest:
     file_name: str
     file_size: int
@@ -345,29 +343,17 @@ class TransferTaskRecord:
     source_share_id: str | None = None
     source_password: str | None = field(default=None, repr=False)
     source_password_required: bool = False
-    allow_hybrid_hash: bool = False
-    hybrid_max_bytes: int = 0
-    allow_upload_fallback: bool = False
-    upload_fallback_max_bytes: int = 0
-    # 单文件确认软阈值（确认点 A）：随任务持久化，供恢复/重跑时判定闸门。0 = 关闭。
-    single_confirm_max_bytes: int = 0
-    # 待确认闸门（awaiting_confirmation）：为空表示无待确认。
-    # pending_reason ∈ {"oversize"(确认点A), "upload_fallback"(确认点B), "openlist_move"}。
+    # 历史版本可能留下 awaiting_confirmation；新流程不再产生该状态。
     pending_reason: str | None = None
     pending_name: str | None = None
-    # 确认放行标记：确认点 A 恢复后跳过大小闸门。随记录持久化——已确认的大文件
-    # 在重启/恢复时不再重复弹确认（这是期望行为，非静默放行）。
-    skip_confirm_gate: bool = False
-    # 确认点 B（上传兜底确认）：upload_fallback_confirm 随任务持久化，为 True 时真实上传前先弹确认；
-    # upload_fallback_confirmed 是确认后的放行标记，确认恢复重跑时置 True 放行真实上传。
-    upload_fallback_confirm: bool = False
-    upload_fallback_confirmed: bool = False
     owned_temp_resource_id: str | None = None
-    openlist_move_confirmed: bool = False
-    openlist_move_task_id: str | None = None
-    openlist_move_source_path: str | None = None
-    openlist_move_target_path: str | None = None
-    openlist_move_retry_requested: bool = False
+    source_disposition: SourceDisposition | None = None
+    source_temp_resource_id: str | None = None
+    openlist_transfer_operation: OpenListTransferOperation | None = None
+    openlist_transfer_task_id: str | None = None
+    openlist_transfer_source_path: str | None = None
+    openlist_transfer_target_path: str | None = None
+    openlist_transfer_retry_requested: bool = False
 
 
 @dataclass(frozen=True)
@@ -385,15 +371,14 @@ class TransferTaskPatch:
     updated_at: datetime | None = None
     pending_reason: str | None | _UnsetPatchValue = UNSET_PATCH_VALUE
     pending_name: str | None | _UnsetPatchValue = UNSET_PATCH_VALUE
-    skip_confirm_gate: bool | None = None
-    allow_upload_fallback: bool | None = None
-    upload_fallback_confirmed: bool | None = None
     owned_temp_resource_id: str | None | _UnsetPatchValue = UNSET_PATCH_VALUE
-    openlist_move_confirmed: bool | None = None
-    openlist_move_task_id: str | None | _UnsetPatchValue = UNSET_PATCH_VALUE
-    openlist_move_source_path: str | None | _UnsetPatchValue = UNSET_PATCH_VALUE
-    openlist_move_target_path: str | None | _UnsetPatchValue = UNSET_PATCH_VALUE
-    openlist_move_retry_requested: bool | None = None
+    source_disposition: SourceDisposition | None | _UnsetPatchValue = UNSET_PATCH_VALUE
+    source_temp_resource_id: str | None | _UnsetPatchValue = UNSET_PATCH_VALUE
+    openlist_transfer_operation: OpenListTransferOperation | None | _UnsetPatchValue = UNSET_PATCH_VALUE
+    openlist_transfer_task_id: str | None | _UnsetPatchValue = UNSET_PATCH_VALUE
+    openlist_transfer_source_path: str | None | _UnsetPatchValue = UNSET_PATCH_VALUE
+    openlist_transfer_target_path: str | None | _UnsetPatchValue = UNSET_PATCH_VALUE
+    openlist_transfer_retry_requested: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -422,10 +407,6 @@ class BatchTaskRecord:
     error_message: str | None = None
     recursive: bool = False
     concurrency: int = 2
-    allow_hybrid_hash: bool = False
-    hybrid_max_bytes: int = 0
-    allow_upload_fallback: bool = False
-    upload_fallback_max_bytes: int = 0
 
 
 @dataclass(frozen=True)

@@ -44,16 +44,21 @@ function mountPanel() {
 }
 
 describe('RapidPanel', () => {
-  it('把上传 fallback 收敛成「仅秒传 / 秒传优先」两档模式', () => {
+  it('只展示 OpenList 统一入库配置，不再暴露旧哈希和 SDK 上传开关', () => {
     const wrapper = mountPanel()
 
-    // polish 版把 label 与 tag 拆成两段 span 渲染（label + tag），分别断言即可。
     const text = wrapper.text()
-    expect(text).toContain('秒传模式')
-    expect(text).toContain('仅秒传')
-    expect(text).toContain('省流量')
-    expect(text).toContain('秒传优先')
-    expect(text).toContain('大文件问我')
+    expect(wrapper.findComponent({ name: 'PanelHeader' }).props('subtitle')).toBe(
+      'OpenList 入库 115 · 秒传加速 · 传输兜底',
+    )
+    expect(text).not.toContain('秒传模式')
+    expect(text).not.toContain('流式计算 SHA1')
+    expect(text).not.toContain('真实上传')
+    expect(text).not.toContain('上传回退')
+    expect(text).not.toContain('省流量')
+    expect(text).not.toContain('大文件问我')
+    expect(wrapper.html()).not.toContain('cloud115_rapid_allow_hybrid_hash')
+    expect(wrapper.html()).not.toContain('cloud115_rapid_upload_fallback_enabled')
   })
 
   it('使用只读 capability 状态替代可编辑白名单', () => {

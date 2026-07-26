@@ -63,7 +63,7 @@ export interface RapidTaskView {
   total_bytes: number
   error_code: string | null
   error_message: string | null
-  pending_reason: 'oversize' | 'upload_fallback' | 'openlist_move' | string | null
+  pending_reason: string | null
   pending_name: string | null
   created_at: string
   updated_at: string

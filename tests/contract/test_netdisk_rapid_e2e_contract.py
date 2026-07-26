@@ -15,7 +15,7 @@ def test_netdisk_rapid_contract_targets_are_in_pr_gate_contract_bundle() -> None
     assert "tests/contract/test_netdisk_rapid_openlist_contract.py" in targets
     assert "tests/contract/test_netdisk_rapid_115_contract.py" in targets
     assert "tests/contract/test_netdisk_rapid_dynamic_storage_contract.py" in targets
-    assert "tests/contract/test_netdisk_rapid_upload_fallback_contract.py" in targets
+    assert "tests/contract/test_netdisk_rapid_dead_code_contract.py" in targets
     assert "tests/contract/test_netdisk_rapid_batch_contract.py" in targets
     assert "tests/contract/test_netdisk_rapid_e2e_contract.py" in targets
 
@@ -26,19 +26,19 @@ def test_netdisk_rapid_fake_server_is_in_pr_gate_integration_bundle() -> None:
     assert "tests/integration/test_netdisk_rapid_fake_server.py" in targets
 
 
-def test_netdisk_rapid_fake_server_keeps_one_shot_openlist_move_coverage() -> None:
+def test_netdisk_rapid_fake_server_keeps_unified_ingest_coverage() -> None:
     source = (ROOT / "tests/integration/test_netdisk_rapid_fake_server.py").read_text(encoding="utf-8")
 
     required_contract = (
-        "test_owned_quark_source_moves_once_after_confirmation_without_body_read",
+        "test_owned_quark_source_attempts_metadata_rapid_then_moves_once_without_confirmation",
+        "test_readonly_123_source_without_sha1_copies_once_without_body_read_and_removes_mount",
         'path == "/api/fs/move"',
+        'path == "/api/fs/copy"',
         'path == "/api/task/move/info"',
-        'path == "/api/task/move/cancel"',
-        'path == "/api/task/move/retry"',
         "assert fake_server.move_submissions == 1",
-        "assert fake_server.source_body_gets == 0",
-        "assert fake_server.rapid_upload_calls == 0",
-        "assert fake_server.upload_fallback_calls == 0",
+        "assert fake_server.copy_submissions == 1",
+        'assert fake_server.source_body_ranges == ["bytes=0-131071"]',
+        "assert fake_server.source_body_ranges == []",
     )
 
     assert all(fragment in source for fragment in required_contract)

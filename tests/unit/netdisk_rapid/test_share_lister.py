@@ -18,6 +18,8 @@ def _listing(*names: str) -> RapidShareListing:
 class FakeBridge:
     def __init__(self) -> None:
         self.calls: list[tuple[str, str]] = []
+        self.released_holds: list[str] = []
+        self.deleted = False
 
     async def list_share_entries(self, detected: DetectedShare, *, parent_fid: str = "0") -> RapidShareListing:
         self.calls.append((detected.share_id, parent_fid))
@@ -27,11 +29,18 @@ class FakeBridge:
         from types import SimpleNamespace
 
         self.saved_refs = list(refs)
+
+        async def release():
+            self.deleted = True
+
         return SimpleNamespace(
             paths=[f"/夸克网盘/sel/{ref}.mkv" for ref in refs],
             resource_id="quark-saved:selection-1",
-            release=None,
+            release=release,
         )
+
+    async def release_selection_hold(self, resource_id: str) -> None:
+        self.released_holds.append(resource_id)
 
 
 class FakeLevelListing:
@@ -43,14 +52,20 @@ class FakeDynamicManager:
     def __init__(self) -> None:
         self.calls: list[tuple[str, str, str | None]] = []
         self.acquired: list[tuple[str, str]] = []
+        self.released: list[tuple[str, str]] = []
 
     async def list_level(self, detected: DetectedShare, *, owner_id: str, path: str | None = None):
         self.calls.append((detected.provider, owner_id, path))
         return FakeLevelListing(_listing("d1.mkv", "sub"))
 
     async def acquire(self, detected: DetectedShare, *, owner_id: str):
+        from types import SimpleNamespace
+
         self.acquired.append((detected.provider, owner_id))
-        return None
+        return SimpleNamespace(temporary=SimpleNamespace(resource_id="openlist-dynamic:123_share:pan123"))
+
+    async def release(self, resource_id: str, owner_id: str):
+        self.released.append((resource_id, owner_id))
 
 
 def build_lister() -> tuple[RapidShareLister, FakeBridge, FakeDynamicManager]:
@@ -114,16 +129,24 @@ class _FakeTaskService:
     def __init__(self) -> None:
         self.paths: list[str] = []
         self.owned_paths: list[tuple[str, str]] = []
+        self.managed_paths: list[tuple[str, str]] = []
 
-    async def submit_openlist_path(self, *, path, target_cid, target_type, options):
+    async def submit_openlist_path(self, *, path, target_cid, target_type):
         self.paths.append(path)
         from types import SimpleNamespace
 
         return SimpleNamespace(task_id=f"task-{len(self.paths)}", status="pending")
 
-    async def submit_owned_openlist_path(self, *, path, target_cid, target_type, options, owned_temp_resource_id):
+    async def submit_owned_openlist_path(self, *, path, target_cid, target_type, owned_temp_resource_id):
         self.paths.append(path)
         self.owned_paths.append((path, owned_temp_resource_id))
+        from types import SimpleNamespace
+
+        return SimpleNamespace(task_id=f"task-{len(self.paths)}", status="pending")
+
+    async def submit_managed_openlist_path(self, *, path, target_cid, target_type, source_temp_resource_id):
+        self.paths.append(path)
+        self.managed_paths.append((path, source_temp_resource_id))
         from types import SimpleNamespace
 
         return SimpleNamespace(task_id=f"task-{len(self.paths)}", status="pending")
@@ -131,7 +154,6 @@ class _FakeTaskService:
 
 async def test_facade_submit_selection_submits_each_dynamic_path_and_holds_mount() -> None:
     from services.netdisk_rapid.facade import NetdiskRapidFacade
-    from services.netdisk_rapid.options import RapidOptions
 
     lister, _bridge, dynamic = build_lister()
     task_service = _FakeTaskService()
@@ -143,18 +165,21 @@ async def test_facade_submit_selection_submits_each_dynamic_path_and_holds_mount
         refs=["/mount/a.mkv", "/mount/b.mkv"],
         target_cid="0",
         target_type="115_normal",
-        options=RapidOptions(),
     )
 
     assert [r.task_id for r in receipts] == ["task-1", "task-2"]
     assert task_service.paths == ["/mount/a.mkv", "/mount/b.mkv"]
-    # 提交前用 selection 长租约续住挂载
+    assert task_service.managed_paths == [
+        ("/mount/a.mkv", "openlist-dynamic:123_share:pan123"),
+        ("/mount/b.mkv", "openlist-dynamic:123_share:pan123"),
+    ]
+    # 提交时由 task owner 接管资源，随后释放 selection owner。
     assert dynamic.acquired == [("123_share", "selection:123_share:pan123")]
+    assert dynamic.released == [("openlist-dynamic:123_share:pan123", "selection:123_share:pan123")]
 
 
 async def test_facade_submit_selection_quark_routes_through_bridge_save_selection() -> None:
     from services.netdisk_rapid.facade import NetdiskRapidFacade
-    from services.netdisk_rapid.options import RapidOptions
 
     lister, bridge, _dynamic = build_lister()
     task_service = _FakeTaskService()
@@ -166,7 +191,6 @@ async def test_facade_submit_selection_quark_routes_through_bridge_save_selectio
         refs=["fid-a", "fid-b"],
         target_cid="0",
         target_type="115_normal",
-        options=RapidOptions(),
     )
 
     # 夸克选中的 fid 经 save_selection 转存到临时挂载→拿到 OpenList 路径→逐个建 openlist_path 任务
@@ -176,4 +200,6 @@ async def test_facade_submit_selection_quark_routes_through_bridge_save_selectio
         ("/夸克网盘/sel/fid-a.mkv", "quark-saved:selection-1"),
         ("/夸克网盘/sel/fid-b.mkv", "quark-saved:selection-1"),
     ]
+    assert bridge.released_holds == ["quark-saved:selection-1"]
+    assert bridge.deleted is False
     assert [r.task_id for r in receipts] == ["task-1", "task-2"]

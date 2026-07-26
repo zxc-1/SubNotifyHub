@@ -35,7 +35,6 @@ const isMoveTask = computed(() => {
   const current = task.value
   return (
     current?.transfer_mode === 'openlist_move' ||
-    current?.pending_reason === 'openlist_move' ||
     current?.status === 'moving'
   )
 })
@@ -98,11 +97,7 @@ const rows = computed(() => {
 const showRetry = computed(() => !!task.value && canRetry(String(task.value.status)))
 const showCancel = computed(() => !!task.value && canCancel(String(task.value.status)))
 const showConfirm = computed(() => !!task.value && canConfirm(String(task.value.status)))
-const confirmLabel = computed(() => {
-  if (task.value?.pending_reason === 'openlist_move') return '确认移动'
-  if (task.value?.pending_reason === 'upload_fallback') return '确认真实上传'
-  return '确认继续处理'
-})
+const confirmLabel = computed(() => '继续入库')
 
 async function onRetry(): Promise<void> {
   if (!task.value) return
@@ -120,22 +115,16 @@ async function onRetry(): Promise<void> {
 async function onConfirm(): Promise<void> {
   const current = task.value
   if (!current) return
-  const uploadFallback = current.pending_reason === 'upload_fallback'
-  const openListMove = current.pending_reason === 'openlist_move'
   const ok = await confirm({
-    title: openListMove ? '确认移动？' : uploadFallback ? '确认真实上传？' : '确认继续处理？',
-    message: openListMove
-      ? '确认后开始移动到 115。'
-      : uploadFallback
-        ? '秒传未命中，确认后会从源网盘读取文件并上传到 115。会消耗带宽并可能需要较长时间。'
-        : '确认后任务将继续处理该大文件，可能需要较长时间。',
-    okText: openListMove ? '确认移动' : uploadFallback ? '确认上传' : '确认继续',
+    title: '继续入库？',
+    message: '继续后将先尝试 115 秒传；未命中则通过 OpenList 传输。',
+    okText: '继续入库',
   })
   if (!ok) return
   busy.value = true
   try {
     await store.confirmTask(current.task_id)
-    toast.success(openListMove ? '已确认，开始移动' : '已确认，任务将继续处理')
+    toast.success('已确认，任务将继续入库')
   } catch (err) {
     toast.error(err instanceof Error ? err.message : '确认失败')
   } finally {

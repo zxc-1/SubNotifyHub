@@ -1,0 +1,229 @@
+from __future__ import annotations
+
+import importlib
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from services.netdisk_rapid.errors import NetdiskRapidError
+from services.netdisk_rapid.models import (
+    DetectedShare,
+    HashBundle,
+    MaterialMode,
+    SourceCapability,
+    SourceDisposition,
+    SourceObject,
+    SourceStage,
+    TaskStatus,
+    TemporaryResourceRecord,
+    TransferMode,
+    TransferTaskRecord,
+)
+from services.netdisk_rapid.openlist_fallback import OpenListFallbackResult
+from services.netdisk_rapid.task_store import AsyncInMemoryNetdiskRapidStore
+
+pytestmark = pytest.mark.asyncio
+
+
+def resolver_module():
+    try:
+        return importlib.import_module("services.netdisk_rapid.openlist_source_resolver")
+    except ModuleNotFoundError:
+        pytest.fail("OpenList source resolver module is not implemented")
+
+
+def source(path: str, *, provider: str = "openlist") -> SourceObject:
+    return SourceObject(
+        provider=provider,
+        identity=f"openlist:{path}",
+        path=path,
+        name=path.rsplit("/", 1)[-1],
+        size=100,
+        is_dir=False,
+        hashes=HashBundle(sha1="A" * 40, provenance="openlist"),
+        capability=SourceCapability(can_read_range=True),
+    )
+
+
+def record(
+    *,
+    source_type: str,
+    source_path: str,
+    provider: str = "openlist",
+    owned_resource_id: str | None = None,
+    source_disposition: SourceDisposition | None = None,
+    resolved_path: str | None = None,
+) -> TransferTaskRecord:
+    now = datetime.now(UTC)
+    return TransferTaskRecord(
+        task_id="task-1",
+        source_type=source_type,
+        provider=provider,
+        source_identity="source-1",
+        source_path=source_path,
+        target_type="115_normal",
+        target_cid="0",
+        transfer_mode=TransferMode.REJECT,
+        material_mode=MaterialMode.REJECT,
+        source_stage=SourceStage.NONE,
+        status=TaskStatus.PENDING,
+        created_at=now,
+        updated_at=now,
+        source_share_id="share-1" if source_type == "openlist_share" else None,
+        owned_temp_resource_id=owned_resource_id,
+        source_disposition=source_disposition,
+        openlist_transfer_source_path=resolved_path,
+    )
+
+
+class FakeDetector:
+    def __init__(self) -> None:
+        self.calls = []
+
+    async def detect(self, share) -> DetectedShare:
+        self.calls.append(share)
+        provider = "quark_share" if "quark" in share.raw_url else "aliyun_share"
+        return DetectedShare(provider, "share-1", share.password, share.raw_url, "high")
+
+
+class FakeAdapter:
+    def __init__(self) -> None:
+        self.object_calls = []
+        self.reader_calls = []
+
+    async def object_for_input(self, openlist_input):
+        self.object_calls.append(openlist_input)
+        return source(openlist_input.path)
+
+    async def range_reader_for(self, source_value):
+        self.reader_calls.append(source_value.path)
+        return object()
+
+
+class FakeFallback:
+    def __init__(self, store) -> None:
+        self.store = store
+        self.dynamic_calls = []
+        self.source_calls = []
+
+    async def resolve_source(self, source_value):
+        self.source_calls.append(source_value.path)
+        return OpenListFallbackResult(source_value, object())
+
+    async def resolve_dynamic_share(self, detected, *, owner_id):
+        self.dynamic_calls.append((detected.provider, owner_id))
+        owned = detected.provider == "quark_share"
+        resource_id = f"resource:{detected.provider}"
+        mount_path = "/quark-tmp" if owned else "/share-mount"
+        expires_at = datetime.now(UTC) + timedelta(hours=1)
+        await self.store.upsert_temp_resource(
+            TemporaryResourceRecord(
+                resource_id=resource_id,
+                resource_type="provider_saved_share" if owned else "openlist_storage",
+                provider=detected.provider,
+                mount_path=mount_path,
+                file_id="folder-1" if owned else "storage-1",
+                source_identity=f"{detected.provider}:share-1",
+                expires_at=expires_at,
+                cleanup_status="pending",
+            )
+        )
+        await self.store.acquire_temp_resource(resource_id, owner_id, expires_at)
+        return OpenListFallbackResult(
+            source(f"{mount_path}/Movie.mkv", provider=detected.provider),
+            object(),
+            resource_id=resource_id,
+        )
+
+
+def build(store):
+    adapter = FakeAdapter()
+    fallback = FakeFallback(store)
+    subject = resolver_module().OpenListSourceResolver(
+        store=store,
+        detector=FakeDetector(),
+        openlist_adapter=adapter,
+        fallback_resolver=fallback,
+    )
+    return subject, adapter, fallback
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("https://pan.quark.cn/s/share-1", SourceDisposition.OWNED_TEMPORARY),
+        ("https://www.aliyundrive.com/s/share-1", SourceDisposition.TEMPORARY_READONLY_MOUNT),
+    ],
+)
+async def test_share_sources_are_classified_from_the_managed_resource(url, expected) -> None:
+    store = AsyncInMemoryNetdiskRapidStore()
+    rec = record(source_type="share_url", source_path=url, provider="unknown")
+    await store.create_task(rec)
+    subject, _adapter, _fallback = build(store)
+
+    resolved = await subject.resolve(rec)
+
+    assert resolved.disposition is expected
+    assert resolved.resource_id is not None
+    saved = await store.get_task(rec.task_id)
+    assert saved.source_disposition is expected
+    assert saved.source_temp_resource_id == resolved.resource_id
+    assert saved.openlist_transfer_source_path == resolved.source.path
+
+
+async def test_plain_openlist_path_is_persistent_and_never_claimed_as_owned() -> None:
+    store = AsyncInMemoryNetdiskRapidStore()
+    rec = record(source_type="openlist_path", source_path="/media/Movie.mkv")
+    await store.create_task(rec)
+    subject, _adapter, _fallback = build(store)
+
+    resolved = await subject.resolve(rec)
+
+    assert resolved.disposition is SourceDisposition.PERSISTENT_PATH
+    assert resolved.resource_id is None
+
+
+async def test_owned_openlist_path_requires_current_task_owner_lease() -> None:
+    store = AsyncInMemoryNetdiskRapidStore()
+    expires_at = datetime.now(UTC) + timedelta(hours=1)
+    await store.upsert_temp_resource(
+        TemporaryResourceRecord(
+            "resource:quark",
+            "provider_saved_share",
+            "quark_share",
+            "/quark-tmp",
+            "folder-1",
+            "source-1",
+            expires_at,
+            "pending",
+        )
+    )
+    rec = record(
+        source_type="openlist_path",
+        source_path="/quark-tmp/Movie.mkv",
+        owned_resource_id="resource:quark",
+    )
+    await store.create_task(rec)
+    subject, _adapter, _fallback = build(store)
+
+    with pytest.raises(NetdiskRapidError) as exc:
+        await subject.resolve(rec)
+
+    assert exc.value.code == "OPENLIST_TRANSFER_SOURCE_NOT_OWNED"
+
+
+async def test_persisted_owned_disposition_without_resource_record_is_rejected() -> None:
+    store = AsyncInMemoryNetdiskRapidStore()
+    rec = record(
+        source_type="openlist_path",
+        source_path="/quark-tmp/Movie.mkv",
+        source_disposition=SourceDisposition.OWNED_TEMPORARY,
+        resolved_path="/quark-tmp/Movie.mkv",
+    )
+    await store.create_task(rec)
+    subject, _adapter, _fallback = build(store)
+
+    with pytest.raises(NetdiskRapidError) as exc:
+        await subject.resolve(rec)
+
+    assert exc.value.code == "OPENLIST_TRANSFER_SOURCE_NOT_OWNED"

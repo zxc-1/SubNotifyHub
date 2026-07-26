@@ -171,7 +171,6 @@ async def submit_task(request: Request, payload: RapidTaskCreateRequest):
                 source_type=payload.source_type,
                 source_path=str(payload.path) if payload.source_type == "openlist_path" else (payload.entry_path or str(payload.share_id)),
                 targets=[(item.target_type, item.target_cid) for item in payload.targets],
-                options=payload.rapid_options(),
                 share_id=payload.share_id,
                 password=payload.password,
                 entry_path=payload.entry_path,
@@ -183,14 +182,12 @@ async def submit_task(request: Request, payload: RapidTaskCreateRequest):
                 password=payload.password,
                 target_cid=payload.target_cid,
                 target_type=payload.target_type,
-                options=payload.rapid_options(),
             )
         elif payload.source_type == "openlist_path":
             receipt = await facade.submit_openlist_path(
                 path=str(payload.path),
                 target_cid=payload.target_cid,
                 target_type=payload.target_type,
-                options=payload.rapid_options(),
             )
         elif payload.source_type == "openlist_share":
             receipt = await facade.submit_openlist_share(
@@ -199,7 +196,6 @@ async def submit_task(request: Request, payload: RapidTaskCreateRequest):
                 entry_path=payload.entry_path,
                 target_cid=payload.target_cid,
                 target_type=payload.target_type,
-                options=payload.rapid_options(),
             )
         else:
             receipt = await facade.submit_openlist_directory(

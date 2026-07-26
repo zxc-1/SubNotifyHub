@@ -16,6 +16,7 @@ from services.netdisk_rapid.models import (
     MaterialCacheKey,
     MaterialCacheRecord,
     ProofCacheKey,
+    SourceDisposition,
     SourceStage,
     TaskStatus,
     TemporaryResourceRecord,
@@ -282,10 +283,13 @@ class AsyncInMemoryNetdiskRapidStore:
         owner = self._temp_owners.get((resource_id, owner_id))
         return owner is not None and owner.active and owner.lease_expires_at > now
 
+    async def has_active_temp_resource_owners(self, resource_id: str, now: datetime) -> bool:
+        return self._has_active_owner(resource_id, now)
+
     async def list_due_temp_resources(self, now: datetime, *, limit: int) -> tuple[TemporaryResourceRecord, ...]:
         due: list[TemporaryResourceRecord] = []
         for record in self._temp_resources.values():
-            if record.cleanup_status != "pending" or record.expires_at > now:
+            if record.cleanup_status not in {"pending", "failed"} or record.expires_at > now:
                 continue
             if self._has_active_owner(record.resource_id, now) or self._has_active_task_for_resource(record):
                 continue
@@ -422,6 +426,18 @@ def _sanitize_temp(record: TemporaryResourceRecord) -> TemporaryResourceRecord:
 
 
 def _apply_task_patch(record: TransferTaskRecord, patch: TransferTaskPatch) -> TransferTaskRecord:
+    generic_disposition = patch.source_disposition
+    generic_resource_id = patch.source_temp_resource_id
+    if patch.owned_temp_resource_id is not UNSET_PATCH_VALUE and patch.owned_temp_resource_id:
+        if generic_disposition is UNSET_PATCH_VALUE:
+            generic_disposition = SourceDisposition.OWNED_TEMPORARY
+        if generic_resource_id is UNSET_PATCH_VALUE:
+            generic_resource_id = patch.owned_temp_resource_id
+    generic_operation = patch.openlist_transfer_operation
+    generic_task_id = patch.openlist_transfer_task_id
+    generic_source_path = patch.openlist_transfer_source_path
+    generic_target_path = patch.openlist_transfer_target_path
+    generic_retry_requested = patch.openlist_transfer_retry_requested
     updated = replace(
         record,
         status=patch.status if patch.status is not None else record.status,
@@ -441,21 +457,14 @@ def _apply_task_patch(record: TransferTaskRecord, patch: TransferTaskPatch) -> T
         updated_at=patch.updated_at or _now(),
         pending_reason=patch.pending_reason if patch.pending_reason is not UNSET_PATCH_VALUE else record.pending_reason,
         pending_name=patch.pending_name if patch.pending_name is not UNSET_PATCH_VALUE else record.pending_name,
-        skip_confirm_gate=patch.skip_confirm_gate if patch.skip_confirm_gate is not None else record.skip_confirm_gate,
-        allow_upload_fallback=patch.allow_upload_fallback if patch.allow_upload_fallback is not None else record.allow_upload_fallback,
-        upload_fallback_confirmed=patch.upload_fallback_confirmed if patch.upload_fallback_confirmed is not None else record.upload_fallback_confirmed,
         owned_temp_resource_id=(patch.owned_temp_resource_id if patch.owned_temp_resource_id is not UNSET_PATCH_VALUE else record.owned_temp_resource_id),
-        openlist_move_confirmed=(patch.openlist_move_confirmed if patch.openlist_move_confirmed is not None else record.openlist_move_confirmed),
-        openlist_move_task_id=(patch.openlist_move_task_id if patch.openlist_move_task_id is not UNSET_PATCH_VALUE else record.openlist_move_task_id),
-        openlist_move_source_path=(
-            patch.openlist_move_source_path if patch.openlist_move_source_path is not UNSET_PATCH_VALUE else record.openlist_move_source_path
-        ),
-        openlist_move_target_path=(
-            patch.openlist_move_target_path if patch.openlist_move_target_path is not UNSET_PATCH_VALUE else record.openlist_move_target_path
-        ),
-        openlist_move_retry_requested=(
-            patch.openlist_move_retry_requested if patch.openlist_move_retry_requested is not None else record.openlist_move_retry_requested
-        ),
+        source_disposition=(generic_disposition if generic_disposition is not UNSET_PATCH_VALUE else record.source_disposition),
+        source_temp_resource_id=(generic_resource_id if generic_resource_id is not UNSET_PATCH_VALUE else record.source_temp_resource_id),
+        openlist_transfer_operation=(generic_operation if generic_operation is not UNSET_PATCH_VALUE else record.openlist_transfer_operation),
+        openlist_transfer_task_id=(generic_task_id if generic_task_id is not UNSET_PATCH_VALUE else record.openlist_transfer_task_id),
+        openlist_transfer_source_path=(generic_source_path if generic_source_path is not UNSET_PATCH_VALUE else record.openlist_transfer_source_path),
+        openlist_transfer_target_path=(generic_target_path if generic_target_path is not UNSET_PATCH_VALUE else record.openlist_transfer_target_path),
+        openlist_transfer_retry_requested=(generic_retry_requested if generic_retry_requested is not None else record.openlist_transfer_retry_requested),
     )
     return updated
 

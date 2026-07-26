@@ -40,10 +40,10 @@ async def test_watch_rapid_task_terminal_state_sends_success_receipt(monkeypatch
         timeout_seconds=10,
     )
 
-    assert sent == [(1001, "✅ 秒传成功\n来源：quark_share\n目标：115 默认目录\n任务：task-1")]
+    assert sent == [(1001, "✅ 已入库 115\n来源：quark_share\n目标：115 默认目录\n任务：task-1")]
 
 
-def test_move_confirmation_uses_one_plain_language_message() -> None:
+def test_historical_confirmation_uses_unified_ingest_message() -> None:
     task = SimpleNamespace(
         task_id="task-1",
         status="awaiting_confirmation",
@@ -65,14 +65,14 @@ def test_move_confirmation_uses_one_plain_language_message() -> None:
         task,
     )
 
-    assert text == "⏸ 等待确认\n文件：Movie.mkv\n确认后开始移动到 115"
-    assert "OpenList" not in text
-    assert "task-1" not in text
+    assert "历史任务等待继续入库" in text
+    assert "先尝试 115 秒传；未命中则通过 OpenList 传输" in text
+    assert "task-1" in text
     buttons = keyboard["inline_keyboard"][0]
-    assert [button["text"] for button in buttons] == ["✅ 确认移动", "❌ 取消"]
+    assert [button["text"] for button in buttons] == ["✅ 继续入库", "❌ 取消"]
 
 
-def test_move_success_notification_only_says_completed() -> None:
+def test_historical_move_success_uses_unified_ingest_receipt() -> None:
     task = SimpleNamespace(
         task_id="task-1",
         status="success",
@@ -93,7 +93,7 @@ def test_move_success_notification_only_says_completed() -> None:
         status="success",
     )
 
-    assert text == "✅ 已完成"
+    assert text == "✅ 已入库 115\n来源：quark_share\n目标：115 默认目录\n任务：task-1"
 
 
 @pytest.mark.asyncio
@@ -333,7 +333,7 @@ async def test_schedule_rapid_task_terminal_notification_only_for_successful_tas
 
 
 @pytest.mark.asyncio
-async def test_watch_rapid_task_terminal_state_pushes_oversize_confirmation_keyboard(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_watch_rapid_task_terminal_state_pushes_generic_legacy_confirmation_keyboard(monkeypatch: pytest.MonkeyPatch) -> None:
     sent: list[tuple[str, dict[str, Any] | None]] = []
 
     class FakeFacade:
@@ -369,7 +369,8 @@ async def test_watch_rapid_task_terminal_state_pushes_oversize_confirmation_keyb
 
     assert len(sent) == 1
     text, keyboard = sent[0]
-    assert "超过确认阈值" in text
+    assert "历史任务等待继续入库" in text
+    assert "未命中则通过 OpenList 传输" in text
     assert keyboard is not None
     buttons = keyboard["inline_keyboard"][0]
     assert buttons[0]["callback_data"].endswith("confirm:task-oversize")
@@ -377,41 +378,6 @@ async def test_watch_rapid_task_terminal_state_pushes_oversize_confirmation_keyb
 
 
 @pytest.mark.asyncio
-async def test_watch_rapid_task_terminal_state_pushes_upload_fallback_confirmation(monkeypatch: pytest.MonkeyPatch) -> None:
-    sent: list[tuple[str, dict[str, Any] | None]] = []
-
-    class FakeFacade:
-        async def get_task(self, task_id: str):
-            return SimpleNamespace(
-                task_id=task_id,
-                status="awaiting_confirmation",
-                provider="baidu_share",
-                pending_reason="upload_fallback",
-                pending_name="movie.mkv",
-                total_bytes=5 * 1024 * 1024 * 1024,
-                error_code=None,
-                error_message=None,
-            )
-
-    async def _fake_send(_chat_id: int, text: str, reply_markup: dict[str, Any] | None = None, **_kwargs: Any) -> None:
-        sent.append((text, reply_markup))
-
-    monkeypatch.setattr(service, "tg_send_message", _fake_send, raising=False)
-    monkeypatch.setattr(service.asyncio, "sleep", AsyncMock())
-
-    await service.watch_rapid_task_terminal_state(
-        service.RapidTaskNotificationContext(chat_id=1001, task_id="task-ufb", provider="baidu_share", target_label="115 默认目录"),
-        facade=FakeFacade(),
-        poll_interval=0,
-        timeout_seconds=10,
-    )
-
-    assert len(sent) == 1
-    text, keyboard = sent[0]
-    assert "真实上传" in text
-    assert keyboard["inline_keyboard"][0][0]["callback_data"].endswith("confirm:task-ufb")
-
-
 @pytest.mark.asyncio
 async def test_watch_rapid_batch_terminal_state_sends_summary(monkeypatch: pytest.MonkeyPatch) -> None:
     sent: list[str] = []

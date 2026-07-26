@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
+import httpx
 import pytest
 
 from services.netdisk_rapid.errors import NetdiskRapidError
@@ -65,6 +66,29 @@ class StockAdminHttp:
     def post(self, url: str, **kwargs: object) -> FakeResponse:
         self.requests.append(("POST", url, kwargs))
         return self.responses.pop(0)
+
+
+async def test_openlist_file_api_maps_and_redacts_network_failure() -> None:
+    class NetworkFailureHttp:
+        async def post(self, url: str, **kwargs: object):
+            request = httpx.Request("POST", url)
+            raise httpx.ConnectError(
+                "offline token=openlist-token https://upstream.invalid",
+                request=request,
+            )
+
+    client = OpenListHttpApiClient(
+        base_url="https://openlist.example",
+        token="openlist-token",
+        http_client=NetworkFailureHttp(),
+    )
+
+    with pytest.raises(NetdiskRapidError) as exc:
+        await client.get_path_item("/a.bin")
+
+    assert exc.value.code == "OPENLIST_API_FAILED"
+    assert "openlist-token" not in exc.value.message
+    assert "upstream.invalid" not in exc.value.message
 
 
 async def test_stock_admin_lists_registered_driver_names() -> None:

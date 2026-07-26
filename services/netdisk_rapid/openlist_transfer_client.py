@@ -9,6 +9,7 @@ import httpx
 
 from services.netdisk_rapid.async_utils import maybe_await
 from services.netdisk_rapid.errors import NetdiskRapidError
+from services.netdisk_rapid.models import OpenListTransferOperation
 from services.netdisk_rapid.sanitization import redact_sensitive_text
 
 _SUCCESS_CODES = {0, 200, "0", "200"}
@@ -17,7 +18,7 @@ _TERMINAL_STATES = {*_SUCCEEDED_STATES, "failed", "canceled", "cancelled"}
 
 
 @dataclass(frozen=True, slots=True)
-class OpenListMoveTask:
+class OpenListTransferTask:
     task_id: str
     state: str
     status: str
@@ -35,19 +36,33 @@ class OpenListMoveTask:
 
 
 @dataclass(frozen=True, slots=True)
-class OpenListMoveSubmission:
-    task: OpenListMoveTask | None
+class OpenListTransferSubmission:
+    task: OpenListTransferTask | None
 
 
-class OpenListMoveClient:
-    def __init__(self, *, base_url: str, token: str, http_client: Any) -> None:
+class OpenListTransferClient:
+    def __init__(
+        self,
+        *,
+        base_url: str,
+        token: str,
+        http_client: Any,
+        error_prefix: str = "OPENLIST_TRANSFER",
+    ) -> None:
         self._base_url = str(base_url or "").rstrip("/")
         self._token = str(token or "")
         self._http_client = http_client
+        self._error_prefix = error_prefix
 
-    async def submit(self, source_path: str, destination_dir: str) -> OpenListMoveSubmission:
-        source = _absolute_path(source_path, file_path=True)
-        destination = _absolute_path(destination_dir, file_path=False)
+    async def submit(
+        self,
+        operation: OpenListTransferOperation,
+        source_path: str,
+        destination_dir: str,
+    ) -> OpenListTransferSubmission:
+        operation = _operation(operation, error_prefix=self._error_prefix)
+        source = _absolute_path(source_path, file_path=True, error_prefix=self._error_prefix)
+        destination = _absolute_path(destination_dir, file_path=False, error_prefix=self._error_prefix)
         payload = {
             "src_dir": posixpath.dirname(source),
             "dst_dir": destination,
@@ -55,37 +70,39 @@ class OpenListMoveClient:
             "overwrite": False,
             "skip_existing": False,
         }
-        body = await self._post("/api/fs/move", json=payload)
+        body = await self._post(_endpoint(operation, "submit"), json=payload)
         data = body.get("data")
         if data is None:
-            return OpenListMoveSubmission(task=None)
+            return OpenListTransferSubmission(task=None)
         if not isinstance(data, dict):
-            raise self._error("OPENLIST_MOVE_RESPONSE_INVALID", "OpenList move response data is invalid")
+            raise self._error("RESPONSE_INVALID", "OpenList transfer response data is invalid")
         tasks = data.get("tasks")
         if tasks is None:
             if "id" in data:
-                return OpenListMoveSubmission(task=self._parse_task(data))
-            return OpenListMoveSubmission(task=None)
+                return OpenListTransferSubmission(task=self._parse_task(data))
+            return OpenListTransferSubmission(task=None)
         if not isinstance(tasks, list) or len(tasks) > 1 or any(not isinstance(item, dict) for item in tasks):
-            raise self._error("OPENLIST_MOVE_RESPONSE_INVALID", "OpenList move task list is invalid")
-        return OpenListMoveSubmission(task=self._parse_task(tasks[0]) if tasks else None)
+            raise self._error("RESPONSE_INVALID", "OpenList transfer task list is invalid")
+        return OpenListTransferSubmission(task=self._parse_task(tasks[0]) if tasks else None)
 
-    async def info(self, task_id: str) -> OpenListMoveTask:
-        tid = _task_id(task_id)
-        body = await self._post("/api/task/move/info", params={"tid": tid})
+    async def info(self, operation: OpenListTransferOperation, task_id: str) -> OpenListTransferTask:
+        operation = _operation(operation, error_prefix=self._error_prefix)
+        body = await self._post(_endpoint(operation, "info"), params={"tid": _task_id(task_id, error_prefix=self._error_prefix)})
         data = body.get("data")
         if not isinstance(data, dict):
-            raise self._error("OPENLIST_MOVE_RESPONSE_INVALID", "OpenList move task response is invalid")
+            raise self._error("RESPONSE_INVALID", "OpenList transfer task response is invalid")
         task_data = data.get("task", data)
         if not isinstance(task_data, dict):
-            raise self._error("OPENLIST_MOVE_RESPONSE_INVALID", "OpenList move task response is invalid")
+            raise self._error("RESPONSE_INVALID", "OpenList transfer task response is invalid")
         return self._parse_task(task_data)
 
-    async def cancel(self, task_id: str) -> None:
-        await self._post("/api/task/move/cancel", params={"tid": _task_id(task_id)})
+    async def cancel(self, operation: OpenListTransferOperation, task_id: str) -> None:
+        operation = _operation(operation, error_prefix=self._error_prefix)
+        await self._post(_endpoint(operation, "cancel"), params={"tid": _task_id(task_id, error_prefix=self._error_prefix)})
 
-    async def retry(self, task_id: str) -> None:
-        await self._post("/api/task/move/retry", params={"tid": _task_id(task_id)})
+    async def retry(self, operation: OpenListTransferOperation, task_id: str) -> None:
+        operation = _operation(operation, error_prefix=self._error_prefix)
+        await self._post(_endpoint(operation, "retry"), params={"tid": _task_id(task_id, error_prefix=self._error_prefix)})
 
     async def _post(
         self,
@@ -95,7 +112,7 @@ class OpenListMoveClient:
         params: dict[str, str] | None = None,
     ) -> dict[str, object]:
         if not self._base_url or not self._token:
-            raise self._error("OPENLIST_MOVE_REQUEST_FAILED", "OpenList move transport is not configured")
+            raise self._error("REQUEST_FAILED", "OpenList transfer transport is not configured")
         kwargs: dict[str, object] = {"headers": {"Authorization": self._token}}
         if json is not None:
             kwargs["json"] = json
@@ -104,43 +121,42 @@ class OpenListMoveClient:
         try:
             response = await maybe_await(self._http_client.post(self._base_url + path, **kwargs))
         except (httpx.HTTPError, OSError) as exc:
-            raise self._error("OPENLIST_MOVE_REQUEST_FAILED", redact_sensitive_text(exc, extra_secrets=(self._token,))) from exc
+            raise self._error("REQUEST_FAILED", redact_sensitive_text(exc, extra_secrets=(self._token,))) from exc
         status_code = getattr(response, "status_code", None)
         if status_code in {401, 403}:
-            raise self._error("OPENLIST_MOVE_AUTH_FAILED", "OpenList move authentication failed")
+            raise self._error("AUTH_FAILED", "OpenList transfer authentication failed")
         if isinstance(status_code, int) and not isinstance(status_code, bool) and status_code >= 400:
-            raise self._error("OPENLIST_MOVE_REQUEST_FAILED", f"OpenList move request failed with HTTP {status_code}")
+            raise self._error("REQUEST_FAILED", f"OpenList transfer request failed with HTTP {status_code}")
         try:
             body = await maybe_await(response.json())
         except (TypeError, ValueError) as exc:
-            raise self._error("OPENLIST_MOVE_RESPONSE_INVALID", "OpenList move response is not valid JSON") from exc
+            raise self._error("RESPONSE_INVALID", "OpenList transfer response is not valid JSON") from exc
         if not isinstance(body, dict):
-            raise self._error("OPENLIST_MOVE_RESPONSE_INVALID", "OpenList move response is not an object")
+            raise self._error("RESPONSE_INVALID", "OpenList transfer response is not an object")
         if body.get("code") not in _SUCCESS_CODES:
-            message = _message(body) or "OpenList move task request failed"
-            raise self._error("OPENLIST_MOVE_TASK_FAILED", message)
+            raise self._error("TASK_FAILED", _message(body) or "OpenList transfer task request failed")
         return body
 
-    def _parse_task(self, payload: dict[str, object]) -> OpenListMoveTask:
+    def _parse_task(self, payload: dict[str, object]) -> OpenListTransferTask:
         task_id = _optional_identifier(payload.get("id"))
         if task_id is None:
-            raise self._error("OPENLIST_MOVE_RESPONSE_INVALID", "OpenList move task id is invalid")
+            raise self._error("RESPONSE_INVALID", "OpenList transfer task id is invalid")
         state = _optional_text(payload.get("state"))
         status = _optional_text(payload.get("status"))
         if state is None and status is None:
-            raise self._error("OPENLIST_MOVE_RESPONSE_INVALID", "OpenList move task state is invalid")
+            raise self._error("RESPONSE_INVALID", "OpenList transfer task state is invalid")
         progress = _progress(payload.get("progress", 0))
         total_bytes = _non_negative_int(payload.get("total_bytes", 0))
         if progress is None or total_bytes is None:
-            raise self._error("OPENLIST_MOVE_RESPONSE_INVALID", "OpenList move task progress is invalid")
+            raise self._error("RESPONSE_INVALID", "OpenList transfer task progress is invalid")
         error_value = payload.get("error")
         if error_value is None:
             error = None
         elif isinstance(error_value, str):
             error = redact_sensitive_text(error_value, extra_secrets=(self._token,))
         else:
-            raise self._error("OPENLIST_MOVE_RESPONSE_INVALID", "OpenList move task error is invalid")
-        return OpenListMoveTask(
+            raise self._error("RESPONSE_INVALID", "OpenList transfer task error is invalid")
+        return OpenListTransferTask(
             task_id=task_id,
             state=state or status or "unknown",
             status=status or state or "unknown",
@@ -149,29 +165,41 @@ class OpenListMoveClient:
             error=error,
         )
 
-    def _error(self, code: str, message: object) -> NetdiskRapidError:
-        return NetdiskRapidError(code, redact_sensitive_text(message, extra_secrets=(self._token,)))
+    def _error(self, suffix: str, message: object) -> NetdiskRapidError:
+        return NetdiskRapidError(f"{self._error_prefix}_{suffix}", redact_sensitive_text(message, extra_secrets=(self._token,)))
 
 
-def _absolute_path(value: object, *, file_path: bool) -> str:
-    if not isinstance(value, str) or not value or value != value.strip() or not value.startswith("/"):
-        raise NetdiskRapidError("OPENLIST_MOVE_REQUEST_INVALID", "OpenList move path must be absolute")
-    if value != "/" and value.endswith("/"):
-        raise NetdiskRapidError("OPENLIST_MOVE_REQUEST_INVALID", "OpenList move path has an invalid trailing separator")
-    segments = value.split("/")[1:]
-    if any(segment in {"", ".", ".."} for segment in segments):
-        raise NetdiskRapidError("OPENLIST_MOVE_REQUEST_INVALID", "OpenList move path contains an invalid segment")
-    if value == "/" or posixpath.normpath(value) != value:
-        raise NetdiskRapidError("OPENLIST_MOVE_REQUEST_INVALID", "OpenList move path is invalid")
-    if file_path and not posixpath.basename(value):
-        raise NetdiskRapidError("OPENLIST_MOVE_REQUEST_INVALID", "OpenList move source file is invalid")
+def _endpoint(operation: OpenListTransferOperation, action: str) -> str:
+    if action == "submit":
+        return f"/api/fs/{operation.value}"
+    return f"/api/task/{operation.value}/{action}"
+
+
+def _operation(value: object, *, error_prefix: str) -> OpenListTransferOperation:
+    if not isinstance(value, OpenListTransferOperation):
+        raise NetdiskRapidError(f"{error_prefix}_REQUEST_INVALID", "OpenList transfer operation is invalid")
     return value
 
 
-def _task_id(value: object) -> str:
+def _absolute_path(value: object, *, file_path: bool, error_prefix: str) -> str:
+    if not isinstance(value, str) or not value or value != value.strip() or not value.startswith("/"):
+        raise NetdiskRapidError(f"{error_prefix}_REQUEST_INVALID", "OpenList transfer path must be absolute")
+    if value != "/" and value.endswith("/"):
+        raise NetdiskRapidError(f"{error_prefix}_REQUEST_INVALID", "OpenList transfer path has an invalid trailing separator")
+    segments = value.split("/")[1:]
+    if any(segment in {"", ".", ".."} for segment in segments):
+        raise NetdiskRapidError(f"{error_prefix}_REQUEST_INVALID", "OpenList transfer path contains an invalid segment")
+    if value == "/" or posixpath.normpath(value) != value:
+        raise NetdiskRapidError(f"{error_prefix}_REQUEST_INVALID", "OpenList transfer path is invalid")
+    if file_path and not posixpath.basename(value):
+        raise NetdiskRapidError(f"{error_prefix}_REQUEST_INVALID", "OpenList transfer source file is invalid")
+    return value
+
+
+def _task_id(value: object, *, error_prefix: str) -> str:
     task_id = _optional_identifier(value)
     if task_id is None:
-        raise NetdiskRapidError("OPENLIST_MOVE_REQUEST_INVALID", "OpenList move task id is required")
+        raise NetdiskRapidError(f"{error_prefix}_REQUEST_INVALID", "OpenList transfer task id is required")
     return task_id
 
 

@@ -34,6 +34,7 @@ class OpenListFallbackResolver:
             source=lease.source,
             range_reader=lease.range_reader,
             release=self._build_lease_release(lease, effective_owner_id),
+            resource_id=getattr(getattr(lease, "temporary", None), "resource_id", None),
         )
 
     def _build_lease_release(self, lease: object, owner_id: str) -> Callable[[], Awaitable[None]] | None:

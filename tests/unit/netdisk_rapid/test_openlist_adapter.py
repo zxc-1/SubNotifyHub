@@ -8,7 +8,7 @@ from services.netdisk_rapid.models import DetectedShare, HashBundle, OpenListInp
 from services.netdisk_rapid.openlist_adapter import OpenListAdapter
 from services.netdisk_rapid.openlist_client import OpenListPage
 from services.netdisk_rapid.openlist_fallback import OpenListFallbackResolver, OpenListFallbackResult
-from services.netdisk_rapid.range_reader import HttpRangeReader, PreflightDownload
+from services.netdisk_rapid.range_reader import HttpRangeReader
 
 pytestmark = pytest.mark.asyncio
 
@@ -86,26 +86,12 @@ def item(path):
     }
 
 
-async def test_http_range_reader_and_preflight_validate_range_headers():
+async def test_http_range_reader_validates_range_headers():
     client = FakeHttpClient()
     reader = HttpRangeReader("https://example.invalid/file", {"User-Agent": "test"}, client=client)
 
     assert await reader.read_range(10, 3) == b"abc"
-    result = await PreflightDownload().check(reader)
-
     assert client.requests[0][1]["Range"] == "bytes=10-12"
-    assert result.ok is True
-    assert result.range_supported is True
-
-
-async def test_preflight_rejects_206_without_required_headers():
-    client = FakeHttpClient(status_code=206, headers={"Content-Length": "1"})
-    reader = HttpRangeReader("https://example.invalid/file", {}, client=client)
-
-    result = await PreflightDownload().check(reader)
-
-    assert result.ok is False
-    assert result.error_code == "SOURCE_CONTENT_RANGE_INVALID"
 
 
 async def test_openlist_path_and_share_items_parse_hash_bundle():
