@@ -1,13 +1,17 @@
 <script setup lang="ts">
-// features/rapid/components/RapidTaskCard.vue —— 单个秒传任务卡片
+// features/rapid/components/RapidTaskCard.vue —— 单个秒传任务卡片（海报行布局）
 // 视觉复用 dedup 的 .dedup-card / .chip / .btn 体系；卡片内部布局与进度条用 rapid 私有样式。
+//
+// 结构：左状态色条 → 海报缩略图（media 装饰命中出图，否则占位卡）→ 右信息区。
+// 主标题优先用媒体标题+年份，原始文件名降级为副行；未匹配时文件名回到主标题位。
 //
 // 卡片高度固定（rapid.css 的 --rapid-card-h，与 utils 的 RAPID_CARD_HEIGHT 同源）：
 // 状态行是「预留槽」，进度条 / 错误 / 结果文案三者占同一块空间，任一形态都不改变卡高，
 // 虚拟列表的 itemHeight 才能恒等于真实行高。
 
 import { computed } from 'vue'
-import type { RapidTaskView } from '../types'
+import Icon from '@/components/Icon.vue'
+import type { RapidMediaInfo, RapidTaskView } from '../types'
 import {
   canCancel,
   canRetry,
@@ -18,12 +22,14 @@ import {
   sourceLabel,
   statusMeta,
   targetLabel,
+  taskFileName,
   taskSummary,
   transferModeLabel,
   userFacingError,
 } from '../utils'
+import RapidPosterThumb from './RapidPosterThumb.vue'
 
-const props = defineProps<{ task: RapidTaskView; busy?: boolean }>()
+const props = defineProps<{ task: RapidTaskView; media?: RapidMediaInfo | null; busy?: boolean }>()
 const emit = defineEmits<{
   (e: 'open', task: RapidTaskView): void
   (e: 'retry', taskId: string): void
@@ -52,10 +58,17 @@ const showError = computed(
 // 既没有进度条也没有报错时，状态槽用「当前结果」兜底，卡片不留空白。
 const restLine = computed(() => taskSummary(props.task).result)
 
-const fileName = computed(() => {
-  const p = props.task.source_path || props.task.source_identity || ''
-  const parts = p.split('/').filter(Boolean)
-  return parts.length ? parts[parts.length - 1] : p || props.task.task_id
+const fileName = computed(() => taskFileName(props.task))
+// 媒体标题命中 → 主标题=「标题 (年份)」，文件名降副行；未命中 → 文件名当主标题。
+const mediaTitle = computed(() => {
+  const m = props.media
+  if (!m?.matched || !m.title) return null
+  return m.year ? `${m.title} (${m.year})` : m.title
+})
+const kindLabel = computed(() => {
+  const m = props.media
+  if (!m?.matched) return null
+  return m.kind === 'tv' ? '剧集' : '电影'
 })
 const showRetry = computed(() => canRetry(String(props.task.status)))
 const showCancel = computed(() => canCancel(String(props.task.status)))
@@ -73,6 +86,8 @@ const showCancel = computed(() => canCancel(String(props.task.status)))
     <!-- 左侧状态色条：不占文字空间，只给一眼可扫的状态锚点 -->
     <span class="rapid-task-rail" aria-hidden="true" />
 
+    <RapidPosterThumb class="rapid-task-poster" :media="media" :file-name="fileName" />
+
     <div class="rapid-task-body">
       <div class="rapid-task-head">
         <span class="chip rapid-task-status" :class="chipClass">
@@ -83,7 +98,13 @@ const showCancel = computed(() => canCancel(String(props.task.status)))
         <span class="rapid-task-time">{{ relativeTime(task.updated_at) }}</span>
       </div>
 
-      <div class="rapid-task-name" :title="fileName">{{ fileName }}</div>
+      <div class="rapid-task-name" :title="mediaTitle || fileName">
+        {{ mediaTitle || fileName }}
+      </div>
+      <!-- 文件名副行是固定槽位：媒体标题未命中时留白，不改变卡高 -->
+      <div class="rapid-task-file" :title="fileName">
+        <template v-if="mediaTitle">{{ fileName }}</template>
+      </div>
 
       <div class="rapid-task-meta">
         <span class="rapid-route">
@@ -91,6 +112,13 @@ const showCancel = computed(() => canCancel(String(props.task.status)))
           <span v-if="task.provider" class="rapid-route-sub">{{ task.provider }}</span>
           <span class="rapid-route-arrow" aria-hidden="true">→</span>
           <span class="rapid-route-node">{{ targetLabel(task.target_type) }}</span>
+        </span>
+        <span v-if="task.total_bytes > 0" class="rapid-task-size">{{
+          formatBytes(task.total_bytes)
+        }}</span>
+        <span v-if="kindLabel" class="rapid-task-kind">
+          <Icon :name="media?.kind === 'tv' ? 'tv' : 'film'" :size="11" />
+          {{ kindLabel }}
         </span>
         <span
           v-if="task.transfer_mode && task.transfer_mode !== 'reject'"

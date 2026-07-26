@@ -9,6 +9,7 @@ import {
   materialModeLabel,
   sourceStageLabel,
   statusMeta,
+  taskFileName,
   taskSummary,
   transferModeLabel,
   userFacingError,
@@ -74,82 +75,67 @@ describe('rapid user-facing labels', () => {
     })
   })
 
-  it('把文件移动显示为实时字节进度任务', () => {
-    expect(statusMeta('moving')).toEqual({ label: '移动中', tone: 'running' })
+  it('统一显示秒传检查、OpenList 传输和入库结果', () => {
+    expect(statusMeta('preflighting')).toEqual({ label: '检查秒传', tone: 'running' })
+    expect(statusMeta('rapiding')).toEqual({ label: '检查秒传', tone: 'running' })
+    expect(statusMeta('moving')).toEqual({ label: 'OpenList 传输中', tone: 'running' })
+    expect(statusMeta('success')).toEqual({ label: '已入库', tone: 'success' })
     expect(isRunningTask('moving')).toBe(true)
     expect(isByteProgressTask('moving')).toBe(true)
-    expect(
-      taskSummary(
-        makeTask({
-          status: 'moving',
-          transfer_mode: 'openlist_move',
-          progress_bytes: 512,
-        }),
-      ),
-    ).toMatchObject({
-      result: '移动中',
-      detail: '正在移动到 115。',
-      next: null,
-      tone: 'running',
-    })
+    for (const transfer_mode of ['openlist_copy', 'openlist_move']) {
+      expect(
+        taskSummary(
+          makeTask({
+            status: 'moving',
+            transfer_mode,
+            progress_bytes: 512,
+          }),
+        ),
+      ).toMatchObject({
+        result: 'OpenList 传输中',
+        detail: '正在通过 OpenList 入库 115。',
+        next: null,
+        tone: 'running',
+      })
+      expect(taskSummary(makeTask({ status: 'success', transfer_mode }))).toMatchObject({
+        result: '已入库',
+        detail: '文件已入库 115。',
+        next: null,
+        tone: 'success',
+      })
+      expect(transferModeLabel(transfer_mode)).toBe('OpenList 传输')
+    }
   })
 
-  it('移动确认和完成只显示可读结果', () => {
-    const confirmation = taskSummary(
-      makeTask({
-        status: 'awaiting_confirmation',
-        transfer_mode: 'openlist_move',
-        pending_reason: 'openlist_move',
-        pending_name: 'Movie.mkv',
-      }),
-    )
-    const completed = taskSummary(
-      makeTask({ status: 'success', transfer_mode: 'openlist_move' }),
-    )
+  it('OpenList copy/move 任务不展示内部尝试轨迹', () => {
+    for (const transfer_mode of ['openlist_copy', 'openlist_move']) {
+      const items = keyProgressItems(
+        [
+          makeAttempt({
+            transfer_mode,
+            phase: 'openlist_transfer',
+            error_code: 'OPENLIST_API_FAILED',
+            error_message: 'task_id=transfer-1 /internal/source/Movie.mkv',
+          }),
+        ],
+        makeTask({ status: 'success', transfer_mode }),
+      )
 
-    expect(confirmation).toMatchObject({
-      result: '等待确认',
-      detail: '确认后开始移动到 115。',
-      next: '确认移动，或取消任务',
-      tone: 'waiting',
-    })
-    expect(completed).toMatchObject({
-      result: '已完成',
-      detail: '文件已移动到 115。',
-      next: null,
-      tone: 'success',
-    })
-    expect(JSON.stringify({ confirmation, completed })).not.toMatch(/OpenList|task_id|内部路径/)
-    expect(transferModeLabel('openlist_move')).toBe('移动到 115')
-  })
-
-  it('移动任务不展示内部尝试轨迹', () => {
-    const items = keyProgressItems(
-      [
-        makeAttempt({
-          transfer_mode: 'openlist_move',
-          phase: 'openlist_move_poll',
-          error_code: 'OPENLIST_API_FAILED',
-          error_message: 'task_id=move-1 /internal/source/Movie.mkv',
-        }),
-      ],
-      makeTask({ status: 'moving', transfer_mode: 'openlist_move' }),
-    )
-
-    expect(items).toEqual([])
+      expect(items).toEqual([])
+    }
   })
 
   it('把内部模式和阶段翻译为中文', () => {
     expect(transferModeLabel('target_hash_rapid')).toBe('115 秒传')
-    expect(transferModeLabel('rapid_then_upload')).toBe('真实上传')
-    expect(materialModeLabel('hybrid_hash_then_rapid')).toBe('读取文件计算哈希')
-    expect(sourceStageLabel('hybrid')).toBe('文件读取')
+    expect(transferModeLabel('rapid_then_upload')).toBe('历史版本真实上传')
+    expect(materialModeLabel('hybrid_hash_then_rapid')).toBe('历史版本全文哈希')
+    expect(sourceStageLabel('hybrid')).toBe('历史版本文件读取')
     expect(attemptPhaseLabel('source_metadata_bridge')).toBe('已读取源文件信息')
     expect(attemptPhaseLabel('direct_link_only')).toBe('已取得源文件直链，但未创建目标文件')
     expect(attemptPhaseLabel('unknown_internal_phase')).toBe('其他处理步骤')
   })
 
-  it('为真实上传确认给出当前结果和下一步', () => {
+  it('对历史等待任务统一给出继续入库提示', () => {
     expect(
       taskSummary(
         makeTask({
@@ -160,18 +146,15 @@ describe('rapid user-facing labels', () => {
         }),
       ),
     ).toMatchObject({
-      result: '115 秒传未命中',
-      next: '确认真实上传，或取消任务',
+      result: '历史任务等待继续入库',
+      next: '继续入库，或取消任务',
       tone: 'waiting',
     })
-  })
-
-  it('为大文件闸门给出继续处理提示', () => {
     expect(
       taskSummary(makeTask({ status: 'awaiting_confirmation', pending_reason: 'oversize' })),
     ).toMatchObject({
-      result: '文件超过自动处理阈值',
-      next: '确认继续处理，或取消任务',
+      result: '历史任务等待继续入库',
+      next: '继续入库，或取消任务',
     })
   })
 
@@ -228,7 +211,7 @@ describe('rapid user-facing labels', () => {
       makeAttempt({ phase: 'direct_link_only', transfer_mode: 'direct_link_only', run_no: 2 }),
       makeAttempt({
         phase: 'await_confirmation',
-        reason: 'await_confirmation.upload_fallback',
+        reason: 'legacy_confirmation',
         run_no: 2,
       }),
       makeAttempt({ phase: 'confirm', run_no: 4 }),
@@ -252,7 +235,7 @@ describe('rapid user-facing labels', () => {
     expect(items.map((item) => item.label)).toEqual([
       '源文件已就绪',
       '115 秒传未命中',
-      '已确认真实上传',
+      '已确认继续入库',
       'OpenList 中已找不到源文件',
     ])
     expect(items).toHaveLength(4)
@@ -289,5 +272,23 @@ describe('rapid user-facing labels', () => {
       next: '请从原分享重新选择文件并提交',
       tone: 'failed',
     })
+  })
+})
+
+describe('taskFileName（卡片/详情/媒体解析共用的展示文件名）', () => {
+  it('取 source_path 的 basename', () => {
+    expect(taskFileName(makeTask({ source_path: '/movies/Dune.Part.Two.2024.mkv' }))).toBe(
+      'Dune.Part.Two.2024.mkv',
+    )
+  })
+
+  it('source_path 为空时回退 source_identity 的 basename', () => {
+    expect(
+      taskFileName(makeTask({ source_path: '', source_identity: 'share/Beef.S01.mkv' })),
+    ).toBe('Beef.S01.mkv')
+  })
+
+  it('两者都为空时兜底 task_id', () => {
+    expect(taskFileName(makeTask({ source_path: '', source_identity: '' }))).toBe('task-1')
   })
 })

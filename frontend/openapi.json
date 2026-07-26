@@ -3110,6 +3110,46 @@
         "title": "OperationUndoData",
         "type": "object"
       },
+      "RapidMediaResolveItem": {
+        "properties": {
+          "key": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Key",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "name"
+        ],
+        "title": "RapidMediaResolveItem",
+        "type": "object"
+      },
+      "RapidMediaResolveRequest": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RapidMediaResolveItem"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "RapidMediaResolveRequest",
+        "type": "object"
+      },
       "RapidTargetInput": {
         "properties": {
           "label": {
@@ -3146,16 +3186,6 @@
       },
       "RapidTaskCreateRequest": {
         "properties": {
-          "allow_hybrid_hash": {
-            "default": false,
-            "title": "Allow Hybrid Hash",
-            "type": "boolean"
-          },
-          "allow_upload_fallback": {
-            "default": false,
-            "title": "Allow Upload Fallback",
-            "type": "boolean"
-          },
           "concurrency": {
             "anyOf": [
               {
@@ -3179,18 +3209,6 @@
               }
             ],
             "title": "Entry Path"
-          },
-          "hybrid_max_bytes": {
-            "anyOf": [
-              {
-                "minimum": 0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Hybrid Max Bytes"
           },
           "password": {
             "anyOf": [
@@ -3277,18 +3295,6 @@
               }
             ],
             "title": "Targets"
-          },
-          "upload_fallback_max_bytes": {
-            "anyOf": [
-              {
-                "minimum": 0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Upload Fallback Max Bytes"
           }
         },
         "required": [
@@ -7452,7 +7458,7 @@
     },
     "/admin/crawler/api/posters": {
       "get": {
-        "description": "海报列表：UI ``Posters.list()`` 不传分页参数，BFF 默认拉一大页。",
+        "description": "海报列表：服务端分页。data 形状 ``{items, total, offset, limit}``。\n\ntotal 为“当前筛选条件下的全库命中数”，供前端计算总页数并翻页。所有筛选\n（q/section/status/emby/range）均走服务端，翻页只请求对应 offset 的一页。",
         "operationId": "list_posters_admin_crawler_api_posters_get",
         "parameters": [
           {
@@ -7460,7 +7466,7 @@
             "name": "limit",
             "required": false,
             "schema": {
-              "default": 200,
+              "default": 25,
               "title": "Limit",
               "type": "integer"
             }
@@ -7512,6 +7518,16 @@
             "schema": {
               "default": "",
               "title": "Status",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "emby",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Emby",
               "type": "string"
             }
           },
@@ -7769,9 +7785,49 @@
     },
     "/admin/crawler/api/posters/refresh": {
       "post": {
-        "description": "与 ``GET /posters`` 同语义，纯重新拉取最新一页（可带 section 服务端过滤）。",
+        "description": "与 ``GET /posters`` 同语义，纯重新拉取当前筛选的一页（data 形状一致）。",
         "operationId": "refresh_posters_admin_crawler_api_posters_refresh_post",
         "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 25,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Source",
+              "type": "string"
+            }
+          },
           {
             "in": "query",
             "name": "section",
@@ -7779,6 +7835,46 @@
             "schema": {
               "default": "",
               "title": "Section",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Status",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "emby",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Emby",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "range",
+            "required": false,
+            "schema": {
+              "default": "all",
+              "title": "Range",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "default": "newest",
+              "title": "Sort",
               "type": "string"
             }
           }
@@ -11005,6 +11101,60 @@
         "summary": "Get Openlist Capabilities"
       }
     },
+    "/api/netdisk-rapid/capabilities/probe": {
+      "post": {
+        "description": "探测「表单当前值」而非运行时固化配置：实现保存前的\"测试连接\"。\n\n- base_url 留空时回退已保存值；token 为脱敏占位（含 * 或 __SECRET_UNCHANGED__）时回退已保存真值。\n- 用一次性网关（极短 TTL）直连 OpenList，与运行时单例互不影响。",
+        "operationId": "probe_openlist_capabilities_api_netdisk_rapid_capabilities_probe_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Probe Openlist Capabilities"
+      }
+    },
+    "/api/netdisk-rapid/media/resolve": {
+      "post": {
+        "description": "批量解析任务文件名的媒体信息（标题/年份/海报），纯展示装饰。\n\n不依赖 rapid runtime（facade）：runtime 未就绪或秒传被禁用时同样可用；\nTMDB 未配置时全部返回未匹配（带解析出的标题），前端据此降级占位。",
+        "operationId": "resolve_media_api_netdisk_rapid_media_resolve_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RapidMediaResolveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resolve Media"
+      }
+    },
     "/api/netdisk-rapid/tasks": {
       "get": {
         "operationId": "list_tasks_api_netdisk_rapid_tasks_get",
@@ -11218,6 +11368,43 @@
           }
         },
         "summary": "Cancel Task"
+      }
+    },
+    "/api/netdisk-rapid/tasks/{task_id}/confirm": {
+      "post": {
+        "operationId": "confirm_task_api_netdisk_rapid_tasks__task_id__confirm_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Confirm Task"
       }
     },
     "/api/netdisk-rapid/tasks/{task_id}/retry": {

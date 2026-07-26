@@ -12,12 +12,8 @@ from services.netdisk_rapid import runtime_factory as runtime_factory_module
 from services.netdisk_rapid.batch_coordinator import BatchTransferCoordinator
 from services.netdisk_rapid.dynamic_storage import DynamicOpenListStorageManager, TempResourceCleanupService
 from services.netdisk_rapid.errors import NetdiskRapidError
-from services.netdisk_rapid.material_resolver import RapidMaterialResolver
 from services.netdisk_rapid.models import (
     DetectedShare,
-    NativeProbeResult,
-    OpenListInput,
-    RapidUploadResult,
     TaskStatus,
     TemporaryResourceRecord,
     TransferMode,
@@ -25,17 +21,10 @@ from services.netdisk_rapid.models import (
 from services.netdisk_rapid.openlist_adapter import OpenListAdapter
 from services.netdisk_rapid.openlist_capabilities import OpenListProviderCapability
 from services.netdisk_rapid.openlist_client import OpenListPage
-from services.netdisk_rapid.openlist_fallback import OpenListFallbackResolver
-from services.netdisk_rapid.options import RapidBatchOptions, RapidGlobalOptions, RapidOptions
-from services.netdisk_rapid.proof import ProofBuilder, ProofRangeResolver
-from services.netdisk_rapid.provider_detector import ShareProviderDetector
-from services.netdisk_rapid.range_reader import PreflightDownload
+from services.netdisk_rapid.options import RapidBatchOptions, RapidGlobalOptions
 from services.netdisk_rapid.runtime_factory import NetdiskRapidRuntimeFactory
-from services.netdisk_rapid.targets.pan115 import Pan115NormalRapidStrategy
 from services.netdisk_rapid.task_service import NetdiskRapidTaskService
-from services.netdisk_rapid.task_store import AsyncInMemoryNetdiskRapidStore, InMemoryNetdiskRapidStore
-from services.netdisk_rapid.upload_uploader import UploadFallbackRequest, UploadFallbackUploader, UploadSession
-from services.netdisk_rapid.usecase import NetdiskRapidUsecase
+from services.netdisk_rapid.task_store import AsyncInMemoryNetdiskRapidStore
 
 pytestmark = pytest.mark.asyncio
 
@@ -97,22 +86,27 @@ class FakeResponse:
         return None
 
 
-class RuntimeOpenListMoveFakeServer:
+class RuntimeOpenListTransferFakeServer:
     base_url = "https://openlist.fake"
     quark_share_url = "https://pan.quark.cn/s/move-share"
+    readonly_share_url = "https://www.123pan.com/s/copy-share"
     file_name = "Movie.mkv"
     file_size = 2_111_126_885
 
     def __init__(self) -> None:
         self.move_submissions = 0
-        self.source_body_gets = 0
+        self.copy_submissions = 0
+        self.source_body_ranges: list[str] = []
         self.rapid_upload_calls = 0
-        self.upload_fallback_calls = 0
         self.move_info_calls = 0
+        self.copy_info_calls = 0
         self.move_cancel_calls = 0
         self.move_retry_calls = 0
         self.saved_folder_name: str | None = None
         self.source_exists = False
+        self.dynamic_mount_path: str | None = None
+        self.dynamic_storage_exists = False
+        self.dynamic_storage_deleted = False
         self.target_exists = False
 
     @property
@@ -121,9 +115,31 @@ class RuntimeOpenListMoveFakeServer:
             raise AssertionError("temporary source folder has not been created")
         return f"/夸克网盘/{self.saved_folder_name}/{self.file_name}"
 
+    @property
+    def readonly_source_path(self) -> str:
+        if self.dynamic_mount_path is None:
+            raise AssertionError("readonly source mount has not been created")
+        return f"{self.dynamic_mount_path}/{self.file_name}"
+
     async def get(self, url: str, **kwargs) -> FakeResponse:
         parsed = urlparse(url)
         path = parsed.path
+        if parsed.netloc == "openlist.fake" and path == "/api/admin/storage/capabilities":
+            return FakeResponse(
+                {
+                    "code": 200,
+                    "data": {
+                        "version": 1,
+                        "providers": [
+                            {
+                                "provider": "123_share",
+                                "configured": True,
+                                "temporary_storage": True,
+                            }
+                        ],
+                    },
+                }
+            )
         if parsed.netloc == "openlist.fake" and path == "/api/admin/storage/list":
             return FakeResponse(
                 {
@@ -140,11 +156,18 @@ class RuntimeOpenListMoveFakeServer:
             assert parse_qs(parsed.query) == {"id": ["1"]}
             return FakeResponse({"code": 200, "data": {"id": 1, "addition": json.dumps({"cookie": "fixture-cookie"})}})
         if parsed.netloc == "openlist.fake" and path == "/raw/Movie.mkv":
-            self.source_body_gets += 1
-            response = FakeResponse({}, status_code=206, content=b"x")
+            raw_range = str((kwargs.get("headers") or {}).get("Range") or "")
+            assert raw_range.startswith("bytes=")
+            start_s, end_s = raw_range.removeprefix("bytes=").split("-", 1)
+            start, end = int(start_s), int(end_s)
+            assert 0 <= start <= end < self.file_size
+            assert end - start + 1 <= 128 * 1024
+            self.source_body_ranges.append(raw_range)
+            content = b"x" * (end - start + 1)
+            response = FakeResponse({}, status_code=206, content=content)
             response.headers = {
-                "Content-Range": f"bytes 0-0/{self.file_size}",
-                "Content-Length": "1",
+                "Content-Range": f"bytes {start}-{end}/{self.file_size}",
+                "Content-Length": str(len(content)),
             }
             return response
         if parsed.netloc == "drive-pc.quark.cn" and path.endswith("/share/sharepage/detail"):
@@ -195,10 +218,67 @@ class RuntimeOpenListMoveFakeServer:
         raise AssertionError(f"unexpected fake Quark POST: {path} {kwargs}")
 
     def _post_openlist(self, path: str, kwargs) -> FakeResponse:
+        if path == "/api/admin/storage/create":
+            payload = kwargs["json"]
+            assert payload["driver"] == "123PanShare"
+            assert payload["web_proxy"] is True
+            self.dynamic_mount_path = str(payload["mount_path"])
+            self.dynamic_storage_exists = True
+            self.dynamic_storage_deleted = False
+            return FakeResponse({"code": 200, "data": {"id": 3}})
+        if path == "/api/admin/storage/delete":
+            assert kwargs["params"] == {"id": "3"}
+            self.dynamic_storage_exists = False
+            self.dynamic_storage_deleted = True
+            return FakeResponse({"code": 200, "data": {}})
         if path == "/api/fs/list":
+            payload = kwargs["json"]
+            if self.dynamic_storage_exists and payload["path"] == self.dynamic_mount_path:
+                return FakeResponse(
+                    {
+                        "code": 200,
+                        "data": {
+                            "content": [
+                                {
+                                    "name": self.file_name,
+                                    "path": self.readonly_source_path,
+                                    "size": self.file_size,
+                                    "is_dir": False,
+                                }
+                            ],
+                            "total": 1,
+                        },
+                    }
+                )
             return FakeResponse({"code": 200, "data": {"content": [], "total": 0}})
         if path == "/api/fs/get":
             return self._openlist_get(str(kwargs["json"]["path"]))
+        if path == "/api/fs/copy":
+            self.copy_submissions += 1
+            payload = kwargs["json"]
+            assert payload == {
+                "src_dir": self.readonly_source_path.rsplit("/", 1)[0],
+                "dst_dir": "/115网盘",
+                "names": [self.file_name],
+                "overwrite": False,
+                "skip_existing": False,
+            }
+            return FakeResponse(
+                {
+                    "code": 200,
+                    "data": {
+                        "tasks": [
+                            {
+                                "id": "copy-1",
+                                "state": "pending",
+                                "status": "pending",
+                                "progress": 0,
+                                "total_bytes": self.file_size,
+                            }
+                        ]
+                    },
+                }
+            )
         if path == "/api/fs/move":
             self.move_submissions += 1
             payload = kwargs["json"]
@@ -222,6 +302,35 @@ class RuntimeOpenListMoveFakeServer:
                                 "total_bytes": self.file_size,
                             }
                         ]
+                    },
+                }
+            )
+        if path.startswith("/api/task/"):
+            return self._post_openlist_task(path, kwargs)
+        raise AssertionError(f"unexpected fake OpenList POST: {path} {kwargs}")
+
+    def _post_openlist_task(self, path: str, kwargs) -> FakeResponse:
+        if path == "/api/task/copy/info":
+            assert kwargs["params"] == {"tid": "copy-1"}
+            self.copy_info_calls += 1
+            if self.copy_info_calls == 1:
+                state = "running"
+                progress = 50
+            else:
+                state = "succeeded"
+                progress = 100
+                self.target_exists = True
+            return FakeResponse(
+                {
+                    "code": 200,
+                    "data": {
+                        "task": {
+                            "id": "copy-1",
+                            "state": state,
+                            "status": state,
+                            "progress": progress,
+                            "total_bytes": self.file_size,
+                        }
                     },
                 }
             )
@@ -258,12 +367,26 @@ class RuntimeOpenListMoveFakeServer:
             assert kwargs["params"] == {"tid": "move-1"}
             self.move_retry_calls += 1
             return FakeResponse({"code": 200, "data": {}})
-        raise AssertionError(f"unexpected fake OpenList POST: {path} {kwargs}")
+        raise AssertionError(f"unexpected fake OpenList task POST: {path} {kwargs}")
 
     def _openlist_get(self, path: str) -> FakeResponse:
         if path == "/115网盘":
             return FakeResponse({"code": 200, "data": {"path": path, "name": "115网盘", "size": 0, "is_dir": True}})
         if self.saved_folder_name is not None and path == self.source_path and self.source_exists:
+            return FakeResponse(
+                {
+                    "code": 200,
+                    "data": {
+                        "path": path,
+                        "name": self.file_name,
+                        "size": self.file_size,
+                        "is_dir": False,
+                        "hashinfo": "sha1:" + "A" * 40,
+                        "raw_url": f"{self.base_url}/raw/{self.file_name}",
+                    },
+                }
+            )
+        if self.dynamic_storage_exists and path == self.readonly_source_path:
             return FakeResponse(
                 {
                     "code": 200,
@@ -394,84 +517,12 @@ async def test_fake_server_legacy_endpoint_attempts_create() -> None:
     assert openlist_api.created == 1
 
 
-class Fake115Http:
-    def __init__(self) -> None:
-        self.posts: list[tuple[str, dict[str, object], dict[str, str]]] = []
-        self.responses = [
-            {"status": 7, "sign_key": "k", "sign_check": "bytes=1-3"},
-            {"status": 2, "reuse": True, "file_id": "target-fid"},
-        ]
-
-    def post(self, url: str, data: dict[str, object], headers: dict[str, str], content: bytes | None = None):
-        self.posts.append((url, data, headers))
-        return FakeResponse(self.responses.pop(0))
-
-
-class EmptyNativeRegistry:
-    def probe(self, detected: DetectedShare) -> NativeProbeResult:
-        return NativeProbeResult(error_code="NATIVE_PROBE_UNIMPLEMENTED", error_message="not implemented")
-
-
 class RecordingWorker:
     def __init__(self) -> None:
         self.enqueued: list[str] = []
 
     async def enqueue_task(self, task_id: str) -> None:
         self.enqueued.append(task_id)
-
-
-class FakeUploadTarget:
-    def __init__(self) -> None:
-        self.chunks: list[bytes] = []
-
-    async def begin_upload(self, request: UploadFallbackRequest) -> UploadSession:
-        return UploadSession("up-1", None)
-
-    async def upload_chunk(self, session: UploadSession, chunk) -> None:
-        self.chunks.append(chunk.data)
-
-    async def complete_upload(self, session: UploadSession) -> RapidUploadResult:
-        return RapidUploadResult(True, "uploaded", 1, False)
-
-    async def abort_upload(self, session: UploadSession) -> None:
-        return None
-
-
-class MemoryReader:
-    async def read_range(self, offset: int, length: int) -> bytes:
-        return b"abcdef"[offset : offset + length]
-
-
-async def test_fake_server_openlist_strict_to_115_sign_check_success() -> None:
-    openlist_api = FakeOpenListApi()
-    range_http = FakeRangeHttp()
-    adapter = OpenListAdapter(base_url="http://openlist.fake", token="openlist-token", api_client=openlist_api, http_client=range_http)
-    fallback = OpenListFallbackResolver(
-        adapter=adapter,
-        dynamic_manager=dynamic_manager(AsyncInMemoryNetdiskRapidStore(), adapter, mode="ready"),
-    )
-    target_http = Fake115Http()
-    target = Pan115NormalRapidStrategy(
-        cookie="UID=secret",
-        http_client=target_http,
-        proof_builder=ProofBuilder(store=InMemoryNetdiskRapidStore(), resolver=ProofRangeResolver()),
-    )
-    app = NetdiskRapidUsecase(
-        ShareProviderDetector(),
-        EmptyNativeRegistry(),
-        fallback,
-        adapter,
-        RapidMaterialResolver(allow_hybrid_hash=False),
-        {"115_normal": target, "115_open": target},
-        preflight=PreflightDownload(),
-    )
-
-    result = await app.transfer_openlist(OpenListInput("path", "/a.mkv", None, None, None), target_cid="0", target_type="115_normal")
-
-    assert result.success is True
-    assert target_http.posts[0][1]["fileid"] == "A" * 40
-    assert target_http.posts[1][1]["sign_val"]
-    assert "UID=secret" not in repr(target_http.posts[1][1])
 
 
 async def test_fake_server_dynamic_storage_cleanup_and_batch_pagination() -> None:
@@ -503,22 +554,12 @@ async def test_fake_server_dynamic_storage_cleanup_and_batch_pagination() -> Non
     assert len(worker.enqueued) == 2
 
 
-async def test_fake_server_upload_fallback_reads_chunks_without_secret_leak() -> None:
-    uploader = UploadFallbackUploader(chunk_size=3, max_retries=1)
-    target = FakeUploadTarget()
-
-    result = await uploader.upload(UploadFallbackRequest("openlist:/a.mkv", "a.mkv", 6, "0"), MemoryReader(), target)
-
-    assert result.success is True
-    assert target.chunks == [b"abc", b"def"]
-
-
 async def test_real_runtime_rejects_115_share_url_as_source(monkeypatch: pytest.MonkeyPatch) -> None:
     """115 已完全移出秒传来源：真实 facade + 真实检测器下提交 115 链接必须被拒。
 
     契约层用的是 FakeFacade（任何 URL 都收），证明不了真实判定；这里走完整运行时接线。
     """
-    fake_server = RuntimeOpenListMoveFakeServer()
+    fake_server = RuntimeOpenListTransferFakeServer()
 
     async def get_fake_http_client():
         return fake_server
@@ -529,11 +570,6 @@ async def test_real_runtime_rejects_115_share_url_as_source(monkeypatch: pytest.
         NETDISK_RAPID_ENABLED=True,
         NETDISK_RAPID_OPENLIST_BASE_URL=fake_server.base_url,
         NETDISK_RAPID_OPENLIST_TOKEN="fixture-token",
-        NETDISK_RAPID_ALLOW_HYBRID_HASH=True,
-        NETDISK_RAPID_HYBRID_MAX_BYTES=3 * 1024 * 1024 * 1024,
-        NETDISK_RAPID_UPLOAD_FALLBACK_ENABLED=False,
-        NETDISK_RAPID_UPLOAD_FALLBACK_MAX_BYTES=0,
-        NETDISK_RAPID_UPLOAD_FALLBACK_CONFIRM=False,
         NETDISK_RAPID_CLEANUP_INTERVAL_SECONDS=3600,
         NETDISK_RAPID_TEMP_RESOURCE_TTL_SECONDS=3600,
         CLOUD115_COOKIE="UID=fixture",
@@ -553,7 +589,6 @@ async def test_real_runtime_rejects_115_share_url_as_source(monkeypatch: pytest.
                 password="abcd",
                 target_cid="0",
                 target_type="115_normal",
-                options=RapidOptions(),
             )
             await runtime.worker.join()
 
@@ -562,35 +597,28 @@ async def test_real_runtime_rejects_115_share_url_as_source(monkeypatch: pytest.
             assert task.status is TaskStatus.FAILED
             assert task.error_code == "SOURCE_UNSUPPORTED_PROVIDER"
             # 关键：115 来源在任何阶段都不得触发 115 同盘接收或真实传输。
-            assert fake_server.source_body_gets == 0
+            assert fake_server.source_body_ranges == []
             assert fake_server.rapid_upload_calls == 0
             assert fake_server.move_submissions == 0
+            assert fake_server.copy_submissions == 0
     finally:
         await factory.shutdown(app)
 
 
-async def test_owned_quark_source_moves_once_after_confirmation_without_body_read(monkeypatch: pytest.MonkeyPatch) -> None:
-    fake_server = RuntimeOpenListMoveFakeServer()
+async def test_owned_quark_source_attempts_metadata_rapid_then_moves_once_without_confirmation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_server = RuntimeOpenListTransferFakeServer()
 
     async def get_fake_http_client():
         return fake_server
 
-    async def reject_upload_fallback(_self, *_args, **_kwargs):
-        fake_server.upload_fallback_calls += 1
-        raise AssertionError("OpenList move must not call the 115 upload fallback")
-
     monkeypatch.setattr(runtime_factory_module, "get_http_client", get_fake_http_client)
-    monkeypatch.setattr(UploadFallbackUploader, "upload", reject_upload_fallback)
 
     settings = SimpleNamespace(
         NETDISK_RAPID_ENABLED=True,
         NETDISK_RAPID_OPENLIST_BASE_URL=fake_server.base_url,
         NETDISK_RAPID_OPENLIST_TOKEN="fixture-token",
-        NETDISK_RAPID_ALLOW_HYBRID_HASH=True,
-        NETDISK_RAPID_HYBRID_MAX_BYTES=3 * 1024 * 1024 * 1024,
-        NETDISK_RAPID_UPLOAD_FALLBACK_ENABLED=True,
-        NETDISK_RAPID_UPLOAD_FALLBACK_MAX_BYTES=3 * 1024 * 1024 * 1024,
-        NETDISK_RAPID_UPLOAD_FALLBACK_CONFIRM=False,
         NETDISK_RAPID_CLEANUP_INTERVAL_SECONDS=3600,
         NETDISK_RAPID_TEMP_RESOURCE_TTL_SECONDS=3600,
         CLOUD115_COOKIE="UID=fixture",
@@ -603,7 +631,7 @@ async def test_owned_quark_source_moves_once_after_confirmation_without_body_rea
     app = FastAPI()
     runtime = await factory.startup(app)
     assert runtime is not None
-    runtime.worker.usecase.move_executor._poll_interval = 0
+    runtime.worker.usecase.ingest_executor.transfer_executor._poll_interval = 0
 
     try:
         receipt = await runtime.facade.submit_share(
@@ -611,34 +639,78 @@ async def test_owned_quark_source_moves_once_after_confirmation_without_body_rea
             password=None,
             target_cid="0",
             target_type="115_normal",
-            options=RapidOptions(
-                allow_hybrid_hash=True,
-                allow_upload_fallback=True,
-                hybrid_max_bytes=3 * 1024 * 1024 * 1024,
-                upload_fallback_max_bytes=3 * 1024 * 1024 * 1024,
-            ),
         )
-        await runtime.worker.join()
-
-        waiting = await runtime.store.get_task(receipt.task_id)
-        assert waiting is not None
-        assert waiting.status is TaskStatus.AWAITING_CONFIRMATION
-        assert waiting.pending_reason == "openlist_move"
-        assert fake_server.move_submissions == 0
-
-        await runtime.facade.confirm_task(receipt.task_id)
         await runtime.worker.join()
 
         task = await runtime.store.get_task(receipt.task_id)
         assert task is not None
         assert fake_server.move_submissions == 1
+        assert fake_server.copy_submissions == 0
         assert task.error_code is None
         assert task.status is TaskStatus.SUCCESS
         assert task.transfer_mode is TransferMode.OPENLIST_MOVE
-        assert fake_server.source_body_gets == 0
-        assert fake_server.rapid_upload_calls == 0
-        assert fake_server.upload_fallback_calls == 0
+        assert fake_server.source_body_ranges == ["bytes=0-131071"]
+        assert fake_server.rapid_upload_calls == 1
         assert fake_server.target_exists is True
         assert fake_server.source_exists is False
+    finally:
+        await factory.shutdown(app)
+
+
+async def test_readonly_123_source_without_sha1_copies_once_without_body_read_and_removes_mount(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_server = RuntimeOpenListTransferFakeServer()
+
+    async def get_fake_http_client():
+        return fake_server
+
+    monkeypatch.setattr(runtime_factory_module, "get_http_client", get_fake_http_client)
+
+    settings = SimpleNamespace(
+        NETDISK_RAPID_ENABLED=True,
+        NETDISK_RAPID_OPENLIST_BASE_URL=fake_server.base_url,
+        NETDISK_RAPID_OPENLIST_TOKEN="fixture-token",
+        NETDISK_RAPID_CLEANUP_INTERVAL_SECONDS=3600,
+        NETDISK_RAPID_TEMP_RESOURCE_TTL_SECONDS=3600,
+        CLOUD115_COOKIE="UID=fixture",
+        CLOUD115_OPEN_ACCESS_TOKEN=None,
+        CLOUD115_OPEN_REFRESH_TOKEN=None,
+        WEBSOCKET_ENABLED=False,
+    )
+    store = AsyncInMemoryNetdiskRapidStore()
+    factory = NetdiskRapidRuntimeFactory(settings=settings, store=store)
+    app = FastAPI()
+    runtime = await factory.startup(app)
+    assert runtime is not None
+    runtime.worker.usecase.ingest_executor.transfer_executor._poll_interval = 0
+
+    try:
+        receipt = await runtime.facade.submit_share(
+            raw_url=fake_server.readonly_share_url,
+            password=None,
+            target_cid="0",
+            target_type="115_normal",
+        )
+        await runtime.worker.join()
+
+        task = await runtime.store.get_task(receipt.task_id)
+        attempts = await runtime.store.list_attempts(receipt.task_id)
+        assert task is not None
+        assert task.error_code is None
+        assert task.status is TaskStatus.SUCCESS
+        assert task.transfer_mode is TransferMode.OPENLIST_COPY
+        assert fake_server.copy_submissions == 1
+        assert fake_server.move_submissions == 0
+        assert fake_server.source_body_ranges == []
+        assert fake_server.rapid_upload_calls == 0
+        assert fake_server.target_exists is True
+        assert fake_server.dynamic_storage_deleted is True
+        assert [attempt.phase for attempt in attempts] == [
+            "submit",
+            "source_metadata_bridge",
+            "openlist_transfer",
+        ]
+        assert attempts[1].error_code == "SOURCE_HASH_UNAVAILABLE"
     finally:
         await factory.shutdown(app)

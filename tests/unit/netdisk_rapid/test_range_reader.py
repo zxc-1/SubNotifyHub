@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from services.netdisk_rapid.errors import NetdiskRapidError
-from services.netdisk_rapid.range_reader import HttpRangeReader, PreflightDownload
+from services.netdisk_rapid.range_reader import HttpRangeReader
 
 pytestmark = pytest.mark.asyncio
 
@@ -72,19 +72,6 @@ async def test_http_range_reader_maps_strict_errors(status: int, headers: dict[s
         await reader.read_range(10, 3)
 
     assert exc_info.value.code == code
-
-
-async def test_preflight_uses_strict_reader_result() -> None:
-    reader = HttpRangeReader(
-        "https://example.invalid/file",
-        {},
-        client=FakeClient(FakeResponse(206, b"a", {"Content-Range": "bytes 0-0/20", "Content-Length": "1"})),
-    )
-
-    result = await PreflightDownload().check(reader)
-
-    assert result.ok is True
-    assert result.range_supported is True
 
 
 class RaisingClient:

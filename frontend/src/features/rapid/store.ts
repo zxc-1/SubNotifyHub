@@ -7,8 +7,14 @@ import { AbortError } from '@/api/errors'
 import { useWebSocket, type WSEvent } from '@/composables/useWebSocket'
 import { useAppStore } from '@/stores/app'
 import { useRapidApi } from './api'
-import type { RapidAttemptView, RapidBatchView, RapidTaskView, StatusFilter } from './types'
-import { filterToQuery, isRunningTask, isTerminalTask, matchesFilter } from './utils'
+import type {
+  RapidAttemptView,
+  RapidBatchView,
+  RapidMediaInfo,
+  RapidTaskView,
+  StatusFilter,
+} from './types'
+import { filterToQuery, isRunningTask, isTerminalTask, matchesFilter, taskFileName } from './utils'
 
 function isAbort(err: unknown): boolean {
   return err instanceof AbortError
@@ -34,6 +40,8 @@ const POLL_INTERVAL_MS = 2000
 const DEFAULT_LIMIT = 50
 // 所有秒传任务状态变更都推到这一个频道（与后端 core/websocket/channels.py 的 RAPID_TASKS 对齐）。
 const RAPID_TASKS_CHANNEL = 'rapid.tasks'
+// 媒体解析单批上限（与后端 RapidMediaResolveRequest 的 max_length=50 对齐）。
+const MEDIA_RESOLVE_BATCH = 50
 
 export const useRapidStore = defineStore('rapid', () => {
   const api = useRapidApi()
@@ -65,6 +73,31 @@ export const useRapidStore = defineStore('rapid', () => {
   let _listAbort: AbortController | null = null
   let _wsOff: (() => void) | null = null
 
+  // —— 媒体信息装饰（task_id → RapidMediaInfo，纯展示；失败静默保留占位） ——
+  const media = ref<Record<string, RapidMediaInfo>>({})
+  // 已请求过（含在途/失败）的 task_id：失败不自动重试，避免 TMDB 不可用时反复打后端。
+  const _mediaRequested = new Set<string>()
+
+  async function loadMediaFor(tasks: RapidTaskView[]): Promise<void> {
+    const pending = tasks.filter((t) => !_mediaRequested.has(t.task_id))
+    if (!pending.length) return
+    pending.forEach((t) => _mediaRequested.add(t.task_id))
+    for (let i = 0; i < pending.length; i += MEDIA_RESOLVE_BATCH) {
+      const batch = pending.slice(i, i + MEDIA_RESOLVE_BATCH)
+      try {
+        const page = await api.media.resolve(
+          batch.map((t) => ({ key: t.task_id, name: taskFileName(t) })),
+        )
+        media.value = { ...media.value, ...page.items }
+      } catch (err) {
+        // 装饰失败不打扰用户：卡片继续用占位样式。允许下次 loadTasks 重试。
+        batch.forEach((t) => _mediaRequested.delete(t.task_id))
+        if (!isAbort(err)) console.warn('rapid media resolve failed:', err)
+        return
+      }
+    }
+  }
+
   // 按筛选展示的列表（running/all 走前端过滤）
   const visibleItems = ref<RapidTaskView[]>([])
   function recomputeVisible(): void {
@@ -92,6 +125,7 @@ export const useRapidStore = defineStore('rapid', () => {
       list.loaded = true
       recomputeVisible()
       appStore.markSynced()
+      void loadMediaFor(list.items)
       if (hasRunning()) startRealtime()
       else stopRealtime()
     } catch (err) {
@@ -133,6 +167,7 @@ export const useRapidStore = defineStore('rapid', () => {
     if (task == null) return
     patchTask(task)
     recomputeVisible()
+    void loadMediaFor([task])
     if (!hasRunning()) stopRealtime()
   }
 
@@ -281,8 +316,10 @@ export const useRapidStore = defineStore('rapid', () => {
   return {
     list,
     drawer,
+    media,
     visibleItems,
     loadTasks,
+    loadMediaFor,
     setFilter,
     openTask,
     closeDrawer,

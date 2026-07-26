@@ -3,18 +3,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from services.netdisk_rapid.upload_fallback import UploadFallbackPolicy
-
 
 @dataclass(frozen=True)
 class NetdiskRapidRuntimeConfig:
     enabled: bool
     openlist_base_url: str | None
     openlist_token: str | None
-    allow_hybrid_hash: bool
-    hybrid_max_bytes: int
-    upload_fallback_enabled: bool
-    upload_fallback_max_bytes: int
 
 
 def build_runtime_config(settings: Any) -> NetdiskRapidRuntimeConfig:
@@ -28,16 +22,8 @@ def build_runtime_config(settings: Any) -> NetdiskRapidRuntimeConfig:
         enabled=enabled,
         openlist_base_url=openlist_base_url,
         openlist_token=openlist_token,
-        allow_hybrid_hash=_option_bool(getattr(settings, "NETDISK_RAPID_ALLOW_HYBRID_HASH", False), default=False),
-        hybrid_max_bytes=_non_negative_int(getattr(settings, "NETDISK_RAPID_HYBRID_MAX_BYTES", 0)),
-        upload_fallback_enabled=_option_bool(getattr(settings, "NETDISK_RAPID_UPLOAD_FALLBACK_ENABLED", False), default=False),
-        upload_fallback_max_bytes=_non_negative_int(getattr(settings, "NETDISK_RAPID_UPLOAD_FALLBACK_MAX_BYTES", 0)),
     )
     return config
-
-
-def build_upload_policy(config: NetdiskRapidRuntimeConfig) -> UploadFallbackPolicy:
-    return UploadFallbackPolicy(enabled=config.upload_fallback_enabled, max_bytes=config.upload_fallback_max_bytes)
 
 
 def _optional_text(value: object) -> str | None:
@@ -62,12 +48,3 @@ def _option_bool(value: object, *, default: bool) -> bool:
             return True
         return False
     return bool(value)
-
-
-def _non_negative_int(value: object) -> int:
-    if isinstance(value, bool):
-        return 0
-    try:
-        return max(0, int(value or 0))
-    except (TypeError, ValueError):
-        return 0

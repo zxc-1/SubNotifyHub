@@ -63,7 +63,7 @@ export interface RapidTaskView {
   total_bytes: number
   error_code: string | null
   error_message: string | null
-  pending_reason: 'oversize' | 'upload_fallback' | 'openlist_move' | string | null
+  pending_reason: string | null
   pending_name: string | null
   created_at: string
   updated_at: string
@@ -152,6 +152,23 @@ export interface RapidOpenListCapabilities {
 // ============ 列表筛选 ============
 
 export type StatusFilter = 'all' | 'running' | 'failed' | 'success'
+
+// ============ 媒体信息装饰（POST /media/resolve，纯展示） ============
+
+export interface RapidMediaInfo {
+  matched: boolean
+  // movie / tv：影视（matched=false 时表示按文件名猜的类型）；file：非视频文件
+  kind: 'movie' | 'tv' | 'file'
+  title: string | null
+  year: number | null
+  rating: number | null
+  poster_url: string | null
+  backdrop_url: string | null
+}
+
+export interface RapidMediaResolvePage {
+  items: Record<string, RapidMediaInfo>
+}
 
 // ============ 错误码 → 中文映射（未命中回退后端 message） ============
 

@@ -3,23 +3,13 @@ from __future__ import annotations
 import ipaddress
 import re
 import socket
-from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urljoin, urlparse
 
 from services.netdisk_rapid.async_utils import maybe_await
 from services.netdisk_rapid.errors import NetdiskRapidError
-from services.netdisk_rapid.models import RangeReader
 
 _CONTENT_RANGE_RE = re.compile(r"bytes\s+(\d+)-(\d+)/(\d+|\*)", re.IGNORECASE)
-
-
-@dataclass(frozen=True)
-class PreflightResult:
-    ok: bool
-    range_supported: bool
-    status_code: int | None
-    error_code: str | None = None
 
 
 class HttpRangeReader:
@@ -106,19 +96,6 @@ class HttpRangeReader:
                 raise NetdiskRapidError("SOURCE_RANGE_LENGTH_MISMATCH", "Content-Length does not match Content-Range")
         if len(content) != expected_len:
             raise NetdiskRapidError("SOURCE_RANGE_LENGTH_MISMATCH", "response body length does not match requested range")
-
-
-class PreflightDownload:
-    async def check(self, reader: RangeReader | None) -> PreflightResult:
-        if reader is None:
-            return PreflightResult(False, False, None, "SOURCE_RANGE_UNAVAILABLE")
-        try:
-            await reader.read_range(0, 1)
-        except NetdiskRapidError as exc:
-            status_code = getattr(reader, "last_status_code", None)
-            return PreflightResult(False, False, status_code, exc.code)
-        status_code = getattr(reader, "last_status_code", None)
-        return PreflightResult(True, True, status_code)
 
 
 def _validate_safe_source_url(url: str, *, allowed_hosts: set[str] | None = None) -> None:

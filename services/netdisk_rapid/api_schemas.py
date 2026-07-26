@@ -6,7 +6,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from services.netdisk_rapid.models import RapidTaskView
-from services.netdisk_rapid.options import RapidBatchOptions, RapidOptions
+from services.netdisk_rapid.options import RapidBatchOptions
 
 SourceType = Literal["share_url", "openlist_path", "openlist_share", "openlist_directory"]
 TargetType = Literal["115_normal", "115_open"]
@@ -48,10 +48,6 @@ class RapidTaskCreateRequest(BaseModel):
     path: str | None = None
     share_id: str | None = None
     entry_path: str | None = None
-    allow_hybrid_hash: bool = False
-    allow_upload_fallback: bool = False
-    hybrid_max_bytes: int | None = Field(default=None, ge=0)
-    upload_fallback_max_bytes: int | None = Field(default=None, ge=0)
     recursive: bool = False
     concurrency: int | None = Field(default=None, ge=1, le=8)
     targets: list[RapidTargetInput] | None = None
@@ -76,20 +72,8 @@ class RapidTaskCreateRequest(BaseModel):
                 raise ValueError("entry_path is required for openlist_share in P0+P1")
         return self
 
-    def rapid_options(self) -> RapidOptions:
-        return RapidOptions(
-            allow_hybrid_hash=self.allow_hybrid_hash,
-            allow_upload_fallback=self.allow_upload_fallback,
-            hybrid_max_bytes=self.hybrid_max_bytes,
-            upload_fallback_max_bytes=self.upload_fallback_max_bytes,
-        )
-
     def rapid_batch_options(self) -> RapidBatchOptions:
         return RapidBatchOptions(
-            allow_hybrid_hash=self.allow_hybrid_hash,
-            allow_upload_fallback=self.allow_upload_fallback,
-            hybrid_max_bytes=self.hybrid_max_bytes,
-            upload_fallback_max_bytes=self.upload_fallback_max_bytes,
             recursive=self.recursive,
             concurrency=self.concurrency,
         )
@@ -98,3 +82,32 @@ class RapidTaskCreateRequest(BaseModel):
 class RapidTaskListView(BaseModel):
     items: list[RapidTaskView]
     next_cursor: str | None = None
+
+
+# ============ 媒体信息装饰（纯展示，见 services/netdisk_rapid/media_enrichment.py） ============
+
+
+class RapidMediaResolveItem(BaseModel):
+    key: str = Field(min_length=1, max_length=128)
+    name: str = Field(min_length=1, max_length=512)
+
+    @field_validator("key", "name", mode="before")
+    @classmethod
+    def _strip_media_strings(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip()
+        return value
+
+
+class RapidMediaResolveRequest(BaseModel):
+    items: list[RapidMediaResolveItem] = Field(min_length=1, max_length=50)
+
+
+class RapidMediaInfoView(BaseModel):
+    matched: bool
+    kind: Literal["movie", "tv", "file"]
+    title: str | None = None
+    year: int | None = None
+    rating: float | None = None
+    poster_url: str | None = None
+    backdrop_url: str | None = None

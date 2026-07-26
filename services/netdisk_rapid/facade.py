@@ -5,7 +5,7 @@ from typing import Literal
 from services.netdisk_rapid.errors import NetdiskRapidError
 from services.netdisk_rapid.models import RapidBatchSubmitReceipt, RapidBatchView, RapidShareListing, RapidSubmitReceipt, RapidTaskView
 from services.netdisk_rapid.openlist_capabilities import OpenListCapabilities, OpenListCapabilityGateway
-from services.netdisk_rapid.options import RapidBatchOptions, RapidOptions
+from services.netdisk_rapid.options import RapidBatchOptions
 from services.netdisk_rapid.task_service import _identity
 
 TargetType = Literal["115_normal", "115_open"]
@@ -34,7 +34,6 @@ class NetdiskRapidFacade:
         refs: list[str],
         target_cid: str,
         target_type: TargetType,
-        options: RapidOptions,
     ) -> list[RapidSubmitReceipt]:
         """提交多文件选择清单里勾选的条目，按来源机制分派，逐文件建真任务（秒传到目标 115）。
 
@@ -54,26 +53,43 @@ class NetdiskRapidFacade:
         if bridge is not None:
             saved = await bridge.save_selection(detected, refs=selected, owner_id=f"selection:{detected.provider}:{detected.share_id}")
             receipts: list[RapidSubmitReceipt] = []
-            for path in saved.paths:
-                receipts.append(
-                    await self.task_service.submit_owned_openlist_path(
-                        path=path,
-                        target_cid=target_cid,
-                        target_type=target_type,
-                        options=options,
-                        owned_temp_resource_id=saved.resource_id,
+            try:
+                for path in saved.paths:
+                    receipts.append(
+                        await self.task_service.submit_owned_openlist_path(
+                            path=path,
+                            target_cid=target_cid,
+                            target_type=target_type,
+                            owned_temp_resource_id=saved.resource_id,
+                        )
                     )
-                )
+            finally:
+                await bridge.release_selection_hold(saved.resource_id)
             return receipts
 
         # dynamic：ref 即挂载内 OpenList 路径。
         paths = [ref for ref in selected if ref.startswith("/")]
         if not paths:
             raise NetdiskRapidError("SOURCE_TYPE_UNSUPPORTED", "选中项不是可提交的挂载路径")
-        await self.share_lister.hold_mount(detected)
+        resource_id = await self.share_lister.hold_mount(detected)
+        if not resource_id:
+            raise NetdiskRapidError(
+                "OPENLIST_TRANSFER_SOURCE_NOT_OWNED",
+                "dynamic OpenList selection resource is unavailable",
+            )
         receipts = []
-        for path in paths:
-            receipts.append(await self.task_service.submit_openlist_path(path=path, target_cid=target_cid, target_type=target_type, options=options))
+        try:
+            for path in paths:
+                receipts.append(
+                    await self.task_service.submit_managed_openlist_path(
+                        path=path,
+                        target_cid=target_cid,
+                        target_type=target_type,
+                        source_temp_resource_id=resource_id,
+                    )
+                )
+        finally:
+            await self.share_lister.release_mount(detected, resource_id)
         return receipts
 
     async def preview_bridge_selection(self, *, raw_url: str, password: str | None, refs: list[str]) -> tuple[int, int]:
@@ -104,11 +120,11 @@ class NetdiskRapidFacade:
             return 0, 0, False
         return await self.share_lister.preview_dynamic_directory(detected, path=path)
 
-    async def submit_share(self, *, raw_url: str, password: str | None, target_cid: str, target_type: TargetType, options: RapidOptions) -> RapidSubmitReceipt:
-        return await self.task_service.submit_share(raw_url=raw_url, password=password, target_cid=target_cid, target_type=target_type, options=options)
+    async def submit_share(self, *, raw_url: str, password: str | None, target_cid: str, target_type: TargetType) -> RapidSubmitReceipt:
+        return await self.task_service.submit_share(raw_url=raw_url, password=password, target_cid=target_cid, target_type=target_type)
 
-    async def submit_openlist_path(self, *, path: str, target_cid: str, target_type: TargetType, options: RapidOptions) -> RapidSubmitReceipt:
-        return await self.task_service.submit_openlist_path(path=path, target_cid=target_cid, target_type=target_type, options=options)
+    async def submit_openlist_path(self, *, path: str, target_cid: str, target_type: TargetType) -> RapidSubmitReceipt:
+        return await self.task_service.submit_openlist_path(path=path, target_cid=target_cid, target_type=target_type)
 
     async def submit_openlist_share(
         self,
@@ -118,7 +134,6 @@ class NetdiskRapidFacade:
         entry_path: str | None,
         target_cid: str,
         target_type: TargetType,
-        options: RapidOptions,
     ) -> RapidSubmitReceipt:
         return await self.task_service.submit_openlist_share(
             share_id=share_id,
@@ -126,7 +141,6 @@ class NetdiskRapidFacade:
             entry_path=entry_path,
             target_cid=target_cid,
             target_type=target_type,
-            options=options,
         )
 
     async def submit_openlist_directory(self, *, path: str, target_cid: str, target_type: TargetType, options: RapidBatchOptions) -> RapidBatchSubmitReceipt:
@@ -138,7 +152,6 @@ class NetdiskRapidFacade:
         source_type: str,
         source_path: str,
         targets: list[tuple[TargetType, str]],
-        options: RapidOptions,
         share_id: str | None = None,
         password: str | None = None,
         entry_path: str | None = None,
@@ -159,7 +172,6 @@ class NetdiskRapidFacade:
             provider="openlist",
             source_identity=source_identity,
             targets=targets,
-            options=options,
             source_share_id=source_share_id,
             source_password=source_password,
         )

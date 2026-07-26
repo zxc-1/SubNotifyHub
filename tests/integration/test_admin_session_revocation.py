@@ -2,11 +2,15 @@ from __future__ import annotations
 
 import json
 
+import pytest
 from fastapi.testclient import TestClient
 
 from core.admin_auth import hash_password
 from core.bootstrap import create_app
 from settings.runtime import reload_settings
+from tests.helpers.testclient_sessions import session_client_pair
+
+pytestmark = pytest.mark.filterwarnings("error::pytest.PytestUnhandledThreadExceptionWarning")
 
 
 def test_reset_password_revokes_other_admin_sessions(monkeypatch) -> None:
@@ -15,7 +19,7 @@ def test_reset_password_revokes_other_admin_sessions(monkeypatch) -> None:
 
     app = create_app()
 
-    with TestClient(app) as first, TestClient(app) as second:
+    with session_client_pair(app) as (first, second):
         for client in (first, second):
             login = client.post(
                 "/admin/login",
@@ -42,7 +46,7 @@ def test_reset_password_revokes_stale_admin_spa_page_session(monkeypatch) -> Non
 
     app = create_app()
 
-    with TestClient(app) as first, TestClient(app) as second:
+    with session_client_pair(app) as (first, second):
         for client in (first, second):
             login = client.post(
                 "/admin/login",

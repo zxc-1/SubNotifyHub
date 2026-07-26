@@ -146,8 +146,52 @@ test.describe('admin_rapid 业务流程', () => {
       })
     })
 
+    // 媒体装饰：task-success 命中（SVG data URI 海报保证可加载），其余未命中走占位卡
+    const POSTER_DATA_URI =
+      'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%222%22 height=%223%22%3E%3Crect width=%222%22 height=%223%22 fill=%22%23345%22/%3E%3C/svg%3E'
+    await page.route('**/api/netdisk-rapid/media/resolve', async (route) => {
+      if (route.request().method() !== 'POST') return route.fallback()
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          success: true,
+          data: {
+            items: {
+              'task-success': {
+                matched: true,
+                kind: 'movie',
+                title: '成功电影',
+                year: 2024,
+                rating: 8.0,
+                poster_url: POSTER_DATA_URI,
+                backdrop_url: null,
+              },
+              'task-running': {
+                matched: false,
+                kind: 'movie',
+                title: 'Running',
+                year: null,
+                rating: null,
+                poster_url: null,
+                backdrop_url: null,
+              },
+            },
+          },
+        }),
+      })
+    })
+
     await page.goto('/admin/rapid', { waitUntil: 'domcontentloaded' })
     await expect(page.locator('.rapid-task-card')).toHaveCount(3, { timeout: 10_000 })
+
+    // 媒体命中的卡片：主标题换成「标题 (年份)」+ 海报出图；未命中的显示占位卡
+    const successCard = page.locator('.rapid-task-card', { hasText: 'Success.mkv' })
+    await expect(successCard).toContainText('成功电影 (2024)', { timeout: 5_000 })
+    await expect(successCard.locator('.rapid-poster img')).toBeVisible()
+    await expect(
+      page.locator('.rapid-task-card', { hasText: 'Running.mkv' }).locator('.rapid-poster-placeholder'),
+    ).toBeVisible()
 
     await page.getByRole('tab', { name: /失败/ }).click()
     await expect.poll(() => listStatuses.at(-1), { timeout: 5_000 }).toBe('failed')

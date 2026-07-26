@@ -281,42 +281,6 @@ export const FIELD_REGISTRY: Record<string, FieldMeta> = {
     type: 'string',
     sensitive: true,
   },
-  cloud115_rapid_allow_hybrid_hash: {
-    group: 'cloud115',
-    field: 'rapid_allow_hybrid_hash',
-    service: 'rapid',
-    type: 'checkbox',
-  },
-  cloud115_rapid_hybrid_max_bytes: {
-    group: 'cloud115',
-    field: 'rapid_hybrid_max_bytes',
-    service: 'rapid',
-    type: 'number',
-  },
-  cloud115_rapid_upload_fallback_enabled: {
-    group: 'cloud115',
-    field: 'rapid_upload_fallback_enabled',
-    service: 'rapid',
-    type: 'checkbox',
-  },
-  cloud115_rapid_upload_fallback_max_bytes: {
-    group: 'cloud115',
-    field: 'rapid_upload_fallback_max_bytes',
-    service: 'rapid',
-    type: 'number',
-  },
-  cloud115_rapid_upload_fallback_confirm: {
-    group: 'cloud115',
-    field: 'rapid_upload_fallback_confirm',
-    service: 'rapid',
-    type: 'checkbox',
-  },
-  cloud115_rapid_single_confirm_max_bytes: {
-    group: 'cloud115',
-    field: 'rapid_single_confirm_max_bytes',
-    service: 'rapid',
-    type: 'number',
-  },
   cloud115_rapid_batch_max_concurrency: {
     group: 'cloud115',
     field: 'rapid_batch_max_concurrency',

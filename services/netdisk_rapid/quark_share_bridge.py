@@ -167,6 +167,14 @@ class QuarkShareBridge:
             raise
         return QuarkSaveSelectionResult(paths=paths, resource_id=resource_id, release=self._make_release_callback(resource_id, folder_fid))
 
+    async def release_selection_hold(self, resource_id: str) -> None:
+        if self.store is None:
+            return
+        await self.store.release_temp_resource_owner(
+            resource_id,
+            f"selection:{resource_id}",
+        )
+
     async def preview_selection(self, detected: DetectedShare, *, refs: list[str]) -> tuple[int, int]:
         """只读递归展开选中项（文件 fid 或目录 fid），返回 (文件数, 总字节数)，供整传前预览确认。
 

@@ -275,8 +275,20 @@ class OpenListHttpApiClient:
 
     async def _post_data(self, path: str, payload: dict[str, object]) -> dict[str, object]:
         self._ensure_transport()
-        response = await maybe_await(self.http_client.post(self.base_url + path, json=payload, headers={"Authorization": self.token}))
-        await maybe_await(response.raise_for_status())
+        try:
+            response = await maybe_await(
+                self.http_client.post(
+                    self.base_url + path,
+                    json=payload,
+                    headers={"Authorization": self.token},
+                )
+            )
+            await maybe_await(response.raise_for_status())
+        except httpx.RequestError as exc:
+            raise NetdiskRapidError(
+                "OPENLIST_API_FAILED",
+                redact_sensitive_text(exc, extra_secrets=(self.token,)),
+            ) from exc
         body = await maybe_await(response.json())
         if not isinstance(body, dict):
             raise NetdiskRapidError("OPENLIST_RESPONSE_INVALID", "OpenList response is not an object")

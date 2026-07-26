@@ -15,6 +15,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from core.bootstrap import create_app
 from core.websocket.manager import get_connection_manager
+from tests.helpers.testclient_sessions import session_client_pair
 
 
 def _login(client: TestClient) -> None:
@@ -66,7 +67,7 @@ def test_ws_handshake_rejects_stale_session_after_password_reset(tmp_path, monke
     reload_settings()
 
     app = create_app()
-    with TestClient(app) as first, TestClient(app) as second:
+    with session_client_pair(app) as (first, second):
         for client in (first, second):
             resp = client.post("/admin/login", json={"username": "admin", "password": "initial-admin-password"})
             assert resp.status_code == 200, resp.text

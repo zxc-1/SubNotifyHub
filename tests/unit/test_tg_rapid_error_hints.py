@@ -26,6 +26,12 @@ def test_config_missing_offers_config_check_button() -> None:
     assert any("config" in cb for cb in _buttons(keyboard))
 
 
+def test_openlist_115_target_missing_offers_config_check_button() -> None:
+    text, keyboard = build_error_hint("OPENLIST_MOVE_TARGET_NOT_CONFIGURED")
+    assert "OpenList" in text
+    assert any("config" in cb for cb in _buttons(keyboard))
+
+
 def test_expired_share_has_no_retry() -> None:
     text, keyboard = build_error_hint("QUARK_SHARE_EXPIRED")
     assert not any("retry" in cb for cb in _buttons(keyboard))
@@ -50,6 +56,13 @@ def test_unknown_error_falls_back_with_retry() -> None:
     assert any("retry:task-x" in cb for cb in _buttons(keyboard))
 
 
-def test_oversize_offers_upload_hint() -> None:
+def test_legacy_oversize_points_to_openlist_transfer_without_upload_fallback() -> None:
     text, _keyboard = build_error_hint("SOURCE_HYBRID_SIZE_LIMIT")
-    assert "上传" in text or "大小" in text
+    assert "OpenList 传输" in text
+    assert "上传兜底" not in text
+
+
+def test_missing_hash_points_to_openlist_transfer_without_sdk_upload() -> None:
+    text, _keyboard = build_error_hint("SOURCE_HASH_UNAVAILABLE")
+    assert "OpenList 传输" in text
+    assert "真实上传" not in text

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import hashlib
 import uuid
-from dataclasses import replace
 from datetime import UTC, datetime
 from typing import AsyncIterator, Literal
 
@@ -19,6 +18,7 @@ from services.netdisk_rapid.models import (
     RapidBatchView,
     RapidSubmitReceipt,
     RapidTaskView,
+    SourceDisposition,
     SourceStage,
     TargetResultView,
     TaskStatus,
@@ -27,7 +27,7 @@ from services.netdisk_rapid.models import (
     TransferTaskPatch,
     TransferTaskRecord,
 )
-from services.netdisk_rapid.options import EffectiveRapidOptions, RapidBatchOptions, RapidGlobalOptions, RapidOptions, build_effective_options
+from services.netdisk_rapid.options import RapidBatchOptions, RapidGlobalOptions, build_effective_batch_options
 
 TargetType = Literal["115_normal", "115_open"]
 
@@ -64,9 +64,7 @@ class NetdiskRapidTaskService:
         password: str | None,
         target_cid: str,
         target_type: TargetType,
-        options: RapidOptions,
     ) -> RapidSubmitReceipt:
-        effective = build_effective_options(self.global_options, options)
         return await self._create_task(
             source_type="share_url",
             provider="unknown",
@@ -75,11 +73,9 @@ class NetdiskRapidTaskService:
             target_cid=target_cid,
             target_type=target_type,
             source_password=password,
-            effective_options=effective,
         )
 
-    async def submit_openlist_path(self, *, path: str, target_cid: str, target_type: TargetType, options: RapidOptions) -> RapidSubmitReceipt:
-        effective = build_effective_options(self.global_options, options)
+    async def submit_openlist_path(self, *, path: str, target_cid: str, target_type: TargetType) -> RapidSubmitReceipt:
         return await self._create_task(
             source_type="openlist_path",
             provider="openlist",
@@ -87,7 +83,6 @@ class NetdiskRapidTaskService:
             source_path=path,
             target_cid=target_cid,
             target_type=target_type,
-            effective_options=effective,
         )
 
     async def submit_owned_openlist_path(
@@ -96,13 +91,11 @@ class NetdiskRapidTaskService:
         path: str,
         target_cid: str,
         target_type: TargetType,
-        options: RapidOptions,
         owned_temp_resource_id: str,
     ) -> RapidSubmitReceipt:
         resource_id = str(owned_temp_resource_id or "").strip()
         if not resource_id:
             raise NetdiskRapidError("OPENLIST_MOVE_SOURCE_NOT_OWNED", "owned temporary resource identity is required")
-        effective = build_effective_options(self.global_options, options)
         return await self._create_task(
             source_type="openlist_path",
             provider="openlist",
@@ -110,8 +103,34 @@ class NetdiskRapidTaskService:
             source_path=path,
             target_cid=target_cid,
             target_type=target_type,
-            effective_options=effective,
             owned_temp_resource_id=resource_id,
+            source_temp_resource_id=resource_id,
+            source_disposition=SourceDisposition.OWNED_TEMPORARY,
+        )
+
+    async def submit_managed_openlist_path(
+        self,
+        *,
+        path: str,
+        target_cid: str,
+        target_type: TargetType,
+        source_temp_resource_id: str,
+    ) -> RapidSubmitReceipt:
+        resource_id = str(source_temp_resource_id or "").strip()
+        if not resource_id:
+            raise NetdiskRapidError(
+                "OPENLIST_TRANSFER_SOURCE_NOT_OWNED",
+                "managed temporary resource identity is required",
+            )
+        return await self._create_task(
+            source_type="openlist_path",
+            provider="openlist",
+            source_identity=_identity("openlist:path", path),
+            source_path=path,
+            target_cid=target_cid,
+            target_type=target_type,
+            source_temp_resource_id=resource_id,
+            source_disposition=SourceDisposition.TEMPORARY_READONLY_MOUNT,
         )
 
     async def submit_openlist_share(
@@ -122,9 +141,7 @@ class NetdiskRapidTaskService:
         entry_path: str | None,
         target_cid: str,
         target_type: TargetType,
-        options: RapidOptions,
     ) -> RapidSubmitReceipt:
-        effective = build_effective_options(self.global_options, options)
         path = entry_path or share_id
         return await self._create_task(
             source_type="openlist_share",
@@ -135,7 +152,6 @@ class NetdiskRapidTaskService:
             target_type=target_type,
             source_share_id=share_id,
             source_password=password,
-            effective_options=effective,
         )
 
     async def submit_openlist_directory(
@@ -146,7 +162,7 @@ class NetdiskRapidTaskService:
         target_type: TargetType,
         options: RapidBatchOptions,
     ) -> RapidBatchSubmitReceipt:
-        effective = build_effective_options(self.global_options, options)
+        effective = build_effective_batch_options(self.global_options, options)
         accepted_at = _now()
         batch_id = f"netdisk-rapid-batch-{uuid.uuid4().hex}"
         await self.store.create_batch(
@@ -163,10 +179,6 @@ class NetdiskRapidTaskService:
                 discovered_count=0,
                 recursive=effective.recursive,
                 concurrency=effective.concurrency,
-                allow_hybrid_hash=effective.allow_hybrid_hash,
-                hybrid_max_bytes=effective.hybrid_max_bytes,
-                allow_upload_fallback=effective.allow_upload_fallback,
-                upload_fallback_max_bytes=effective.upload_fallback_max_bytes,
             )
         )
         if self.batch_worker is not None and hasattr(self.batch_worker, "enqueue_batch"):
@@ -181,7 +193,6 @@ class NetdiskRapidTaskService:
         provider: str,
         source_identity: str,
         targets: list[tuple[TargetType, str]],
-        options: RapidOptions,
         source_share_id: str | None = None,
         source_password: str | None = None,
     ) -> RapidBatchSubmitReceipt:
@@ -193,7 +204,7 @@ class NetdiskRapidTaskService:
             if key in seen_targets:
                 raise NetdiskRapidError("RAPID_TARGET_DUPLICATED", f"duplicated target: {target_type}:{target_cid}")
             seen_targets.add(key)
-        effective = build_effective_options(self.global_options, options)
+        effective = build_effective_batch_options(self.global_options, None)
         accepted_at = _now()
         batch_id = f"netdisk-rapid-batch-{uuid.uuid4().hex}"
         await self.store.create_batch(
@@ -210,10 +221,6 @@ class NetdiskRapidTaskService:
                 discovered_count=len(targets),
                 recursive=False,
                 concurrency=min(len(targets), effective.concurrency),
-                allow_hybrid_hash=effective.allow_hybrid_hash,
-                hybrid_max_bytes=effective.hybrid_max_bytes,
-                allow_upload_fallback=effective.allow_upload_fallback,
-                upload_fallback_max_bytes=effective.upload_fallback_max_bytes,
             )
         )
         for target_type, target_cid in targets:
@@ -227,7 +234,6 @@ class NetdiskRapidTaskService:
                 batch_id=batch_id,
                 source_share_id=source_share_id,
                 source_password=source_password,
-                effective_options=effective,
             )
             await self.store.upsert_batch_item(
                 BatchItemRecord(
@@ -281,7 +287,7 @@ class NetdiskRapidTaskService:
                 error_code=None,
                 error_message=None,
                 increment_run_no=True,
-                openlist_move_retry_requested=record.openlist_move_task_id is not None,
+                openlist_transfer_retry_requested=record.openlist_transfer_task_id is not None,
             ),
         )
         await self.store.append_attempt(task_id, TransferAttemptRecord(TransferMode.REJECT, phase="retry", run_no=updated.run_no))
@@ -306,29 +312,21 @@ class NetdiskRapidTaskService:
         return task_view(updated)
 
     async def confirm_task(self, task_id: str) -> RapidSubmitReceipt:
-        """确认待确认任务（确认点 A/B），恢复执行。
-
-        A（oversize）：置 skip_confirm_gate=True，重跑时跳过大小闸门直接秒传。
-        B（upload_fallback）：置 upload_fallback_confirmed=True，重跑时放行真实上传兜底。
-        """
+        """恢复历史版本遗留的待确认任务。"""
         record = await self._task_or_raise(task_id)
         if record.status is not TaskStatus.AWAITING_CONFIRMATION:
             raise NetdiskRapidError("TASK_NOT_AWAITING_CONFIRMATION", f"task is not awaiting confirmation: {record.status.value}")
-        patch = TransferTaskPatch(
-            status=TaskStatus.PENDING,
-            pending_reason=None,
-            pending_name=None,
-            error_code=None,
-            error_message=None,
-            increment_run_no=True,
+        updated = await self.store.update_task(
+            task_id,
+            TransferTaskPatch(
+                status=TaskStatus.PENDING,
+                pending_reason=None,
+                pending_name=None,
+                error_code=None,
+                error_message=None,
+                increment_run_no=True,
+            ),
         )
-        if record.pending_reason == "openlist_move":
-            patch = replace(patch, openlist_move_confirmed=True)
-        elif record.pending_reason == "upload_fallback":
-            patch = replace(patch, upload_fallback_confirmed=True)
-        else:
-            patch = replace(patch, skip_confirm_gate=True)
-        updated = await self.store.update_task(task_id, patch)
         await self.store.append_attempt(task_id, TransferAttemptRecord(TransferMode.REJECT, phase="confirm", run_no=updated.run_no))
         self._clear_cancel(task_id)
         await self._enqueue(task_id)
@@ -360,7 +358,7 @@ class NetdiskRapidTaskService:
                     error_code=None,
                     error_message=None,
                     increment_run_no=True,
-                    openlist_move_retry_requested=bool(current_task and current_task.openlist_move_task_id),
+                    openlist_transfer_retry_requested=bool(current_task and current_task.openlist_transfer_task_id),
                 ),
             )
             await self.store.append_attempt(item.task_id, TransferAttemptRecord(TransferMode.REJECT, phase="retry_batch", run_no=task.run_no))
@@ -432,19 +430,32 @@ class NetdiskRapidTaskService:
         batch_id: str | None = None,
         source_share_id: str | None = None,
         source_password: str | None = None,
-        effective_options: EffectiveRapidOptions | None = None,
         owned_temp_resource_id: str | None = None,
+        source_temp_resource_id: str | None = None,
+        source_disposition: SourceDisposition | None = None,
     ) -> RapidSubmitReceipt:
-        effective_options = effective_options or build_effective_options(self.global_options, RapidOptions())
         accepted_at = _now()
         task_id = f"netdisk-rapid-{uuid.uuid4().hex}"
-        owned_resource = None
-        if owned_temp_resource_id is not None:
-            owned_resource = await self.store.get_temp_resource(owned_temp_resource_id)
-            if owned_resource is None or owned_resource.resource_type != "provider_saved_share":
-                raise NetdiskRapidError("OPENLIST_MOVE_SOURCE_NOT_OWNED", "owned temporary resource was not found")
-            if owned_resource.expires_at <= accepted_at:
-                raise NetdiskRapidError("OPENLIST_MOVE_SOURCE_NOT_OWNED", "owned temporary resource lease has expired")
+        resource_id = source_temp_resource_id or owned_temp_resource_id
+        if owned_temp_resource_id and source_temp_resource_id and owned_temp_resource_id != source_temp_resource_id:
+            raise NetdiskRapidError(
+                "OPENLIST_TRANSFER_SOURCE_NOT_OWNED",
+                "managed temporary resource identity is inconsistent",
+            )
+        managed_resource = None
+        if resource_id is not None:
+            ownership_code = (
+                "OPENLIST_MOVE_SOURCE_NOT_OWNED" if source_disposition is SourceDisposition.OWNED_TEMPORARY else "OPENLIST_TRANSFER_SOURCE_NOT_OWNED"
+            )
+            expected_type = "provider_saved_share" if source_disposition is SourceDisposition.OWNED_TEMPORARY else "openlist_storage"
+            managed_resource = await self.store.get_temp_resource(resource_id)
+            if managed_resource is None or managed_resource.resource_type != expected_type:
+                raise NetdiskRapidError(ownership_code, "managed temporary resource was not found")
+            if managed_resource.expires_at <= accepted_at:
+                raise NetdiskRapidError(ownership_code, "managed temporary resource lease has expired")
+            mount_path = str(managed_resource.mount_path or "").rstrip("/")
+            if not mount_path or not source_path.startswith(f"{mount_path}/"):
+                raise NetdiskRapidError(ownership_code, "source path is outside its managed temporary resource")
         record = TransferTaskRecord(
             task_id=task_id,
             source_type=source_type,  # type: ignore[arg-type]
@@ -463,16 +474,16 @@ class NetdiskRapidTaskService:
             source_share_id=source_share_id,
             source_password=source_password,
             source_password_required=bool(str(source_password or "").strip()),
-            allow_hybrid_hash=effective_options.allow_hybrid_hash,
-            hybrid_max_bytes=effective_options.hybrid_max_bytes,
-            allow_upload_fallback=effective_options.allow_upload_fallback,
-            upload_fallback_max_bytes=effective_options.upload_fallback_max_bytes,
-            single_confirm_max_bytes=getattr(effective_options, "single_confirm_max_bytes", 0),
-            upload_fallback_confirm=getattr(effective_options, "upload_fallback_confirm", False),
             owned_temp_resource_id=owned_temp_resource_id,
+            source_disposition=source_disposition,
+            source_temp_resource_id=resource_id,
         )
-        if owned_resource is not None:
-            await self.store.acquire_temp_resource(owned_resource.resource_id, task_id, owned_resource.expires_at)
+        if managed_resource is not None:
+            await self.store.acquire_temp_resource(
+                managed_resource.resource_id,
+                task_id,
+                managed_resource.expires_at,
+            )
         await self.store.create_task(record)
         await self.store.append_attempt(task_id, TransferAttemptRecord(TransferMode.REJECT, phase="submit", run_no=record.run_no))
         await self._enqueue(task_id)
@@ -528,15 +539,6 @@ class NetdiskRapidTaskService:
             if existing.status is TaskStatus.PENDING:
                 await self._enqueue(existing.task_id)
             return RapidSubmitReceipt(existing.task_id, "task", "pending", existing.created_at)
-        batch = await self._batch_or_raise(batch_id)
-        effective = EffectiveRapidOptions(
-            allow_hybrid_hash=batch.allow_hybrid_hash,
-            hybrid_max_bytes=batch.hybrid_max_bytes,
-            allow_upload_fallback=batch.allow_upload_fallback,
-            upload_fallback_max_bytes=batch.upload_fallback_max_bytes,
-            recursive=batch.recursive,
-            concurrency=batch.concurrency,
-        )
         return await self._create_task(
             source_type="openlist_path",
             provider="openlist",
@@ -545,7 +547,6 @@ class NetdiskRapidTaskService:
             target_cid=target_cid,
             target_type=target_type,
             batch_id=batch_id,
-            effective_options=effective,
         )
 
     async def _find_existing_batch_task(

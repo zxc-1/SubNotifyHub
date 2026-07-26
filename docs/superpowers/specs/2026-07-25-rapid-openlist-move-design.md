@@ -1,5 +1,12 @@
 # Rapid 任务改用 OpenList 移动的设计
 
+> **部分失效（2026-07-26）**：本文中「115 分享作为来源」的部分已被
+> `docs/superpowers/plans/2026-07-26-remove-115-rapid-receive.md` 取代。115 分享不再是秒传来源
+> （含显式 `/rapid`），`same_provider_receive` 已无生产者，仅保留枚举值供历史记录可读。
+> 另：下方来源路由表中「阿里分享 → 原生哈希秒传」与实现不符，阿里实际走 OpenList
+> `AliyundriveShare` stock 分享驱动 + 账号 refresh_token 注入，无 native probe。
+> 本文其余部分（OpenList 移动流程、任务状态机、进度）仍然有效。
+
 ## 背景
 
 当前 Rapid 链路把 OpenList 只当作“下载源”，把 115 只当作“独立目标”。非阿里来源拿不到可用的 115 秒传材料时，仍会先完整读取文件计算 SHA1，秒传未命中后等待确认，确认后又重跑哈希和上传流程。这造成源文件被重复读取，也让“确认后才开始传输”的用户认知失真。

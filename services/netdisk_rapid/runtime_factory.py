@@ -14,18 +14,20 @@ from services.netdisk_rapid.batch_coordinator import BatchExpansionWorker, Batch
 from services.netdisk_rapid.dynamic_storage import DynamicOpenListStorageManager, TempResourceCleanupService
 from services.netdisk_rapid.facade import NetdiskRapidFacade
 from services.netdisk_rapid.factory import build_runtime_config
-from services.netdisk_rapid.material_resolver import RapidMaterialResolver
+from services.netdisk_rapid.ingest_executor import OpenListIngestExecutor
+from services.netdisk_rapid.managed_source_cleaner import ManagedSourceCleaner
 from services.netdisk_rapid.models import RangeReader, RapidUploadRequest, RapidUploadResult
-from services.netdisk_rapid.native_probe import NativeProbeRegistry
 from services.netdisk_rapid.openlist_adapter import OpenListAdapter
 from services.netdisk_rapid.openlist_capabilities import OpenListCapabilityGateway
 from services.netdisk_rapid.openlist_client import OpenListHttpApiClient
 from services.netdisk_rapid.openlist_fallback import OpenListFallbackResolver
-from services.netdisk_rapid.openlist_move_client import OpenListMoveClient
-from services.netdisk_rapid.openlist_move_executor import OpenListMoveExecutor
 from services.netdisk_rapid.openlist_move_target import OpenListMoveTargetResolver, Pan115CidPathGateway
+from services.netdisk_rapid.openlist_rapid_executor import OpenListRapidExecutor
+from services.netdisk_rapid.openlist_source_resolver import OpenListSourceResolver
 from services.netdisk_rapid.openlist_stock_share import StockOpenListShareStorageGateway
 from services.netdisk_rapid.openlist_storage_credentials import OpenListStorageCredentialGateway
+from services.netdisk_rapid.openlist_transfer_client import OpenListTransferClient
+from services.netdisk_rapid.openlist_transfer_executor import OpenListTransferExecutor
 from services.netdisk_rapid.options import RapidGlobalOptions
 from services.netdisk_rapid.persistent_store import PersistentNetdiskRapidStore
 from services.netdisk_rapid.proof import ProofBuilder, ProofRangeResolver
@@ -33,14 +35,11 @@ from services.netdisk_rapid.provider_detector import ShareProviderDetector
 from services.netdisk_rapid.quark_share_bridge import QuarkSavedShareCleanupAdapter, QuarkShareBridge
 from services.netdisk_rapid.quark_share_client import QuarkShareClient
 from services.netdisk_rapid.share_lister import RapidShareLister
-from services.netdisk_rapid.targets.pan115 import Pan115NormalRapidStrategy, Pan115NormalUploadStrategy
-from services.netdisk_rapid.targets.pan115_open import Pan115OpenRapidStrategy, Pan115OpenUploadStrategy
+from services.netdisk_rapid.targets.pan115 import Pan115NormalRapidStrategy
+from services.netdisk_rapid.targets.pan115_open import Pan115OpenRapidStrategy
 from services.netdisk_rapid.task_runner import NetdiskRapidTaskRunner
 from services.netdisk_rapid.task_service import NetdiskRapidTaskService
 from services.netdisk_rapid.task_store import AsyncInMemoryNetdiskRapidStore
-from services.netdisk_rapid.upload_fallback import DisabledUploadFallback
-from services.netdisk_rapid.upload_uploader import UploadFallbackRequest, UploadFallbackUploader, UploadProgressSink
-from services.netdisk_rapid.usecase import NetdiskRapidUsecase
 from services.netdisk_rapid.worker import NetdiskRapidWorker
 
 
@@ -109,13 +108,7 @@ class NetdiskRapidRuntimeFactory:
             store=store,
             worker=worker,
             global_options=RapidGlobalOptions(
-                allow_hybrid_hash=config.allow_hybrid_hash,
-                hybrid_max_bytes=config.hybrid_max_bytes,
-                upload_fallback_enabled=config.upload_fallback_enabled,
-                upload_fallback_max_bytes=config.upload_fallback_max_bytes,
                 batch_max_concurrency=_safe_int(getattr(self.settings, "NETDISK_RAPID_BATCH_MAX_CONCURRENCY", 2), default=2),
-                single_confirm_max_bytes=_safe_int(getattr(self.settings, "NETDISK_RAPID_SINGLE_CONFIRM_MAX_BYTES", 0), default=0),
-                upload_fallback_confirm=parse_bool_flag(getattr(self.settings, "NETDISK_RAPID_UPLOAD_FALLBACK_CONFIRM", False), default=False),
             ),
         )
         batch_worker = BatchExpansionWorker(
@@ -190,9 +183,10 @@ class NetdiskRapidRuntimeFactory:
             dynamic_manager=dynamic_manager,
             provider_bridges=provider_bridges,
         )
+        cleanup_adapter = QuarkSavedShareCleanupAdapter(provider_bridges, openlist_adapter)
         cleanup_service = TempResourceCleanupService(
             store=store,
-            adapter=QuarkSavedShareCleanupAdapter(provider_bridges, openlist_adapter),
+            adapter=cleanup_adapter,
             batch_size=_safe_int(getattr(self.settings, "NETDISK_RAPID_CLEANUP_BATCH_SIZE", 20), default=20),
         )
         proof_builder = ProofBuilder(store=store, resolver=ProofRangeResolver())
@@ -213,53 +207,43 @@ class NetdiskRapidRuntimeFactory:
             else _DisabledRapidTarget("115_open")
         )
         targets = {"115_normal": normal_target, "115_open": open_target}
-        upload_targets: dict[str, Any] = {}
-        if normal_configured:
-            upload_targets["115_normal"] = Pan115NormalUploadStrategy(cookie=normal_cookie)
-        if open_configured:
-            upload_targets["115_open"] = Pan115OpenUploadStrategy(token_provider=open_token_provider, http_client=http_client)
-        uploader = _RuntimeUploadFallback(upload_targets) if config.upload_fallback_enabled else DisabledUploadFallback()
-        native_probes = {}
         share_lister = RapidShareLister(
             detector=detector,
             provider_bridges=provider_bridges,
             dynamic_manager=dynamic_manager,
         )
-        # The legacy usecase owns a synchronous internal audit store. Runtime
-        # task persistence remains on the async store used by the runner.
-        usecase = NetdiskRapidUsecase(
-            detector,
-            NativeProbeRegistry(native_probes),
-            fallback,
-            openlist_adapter,
-            RapidMaterialResolver(allow_hybrid_hash=config.allow_hybrid_hash, hybrid_max_bytes=config.hybrid_max_bytes),
-            targets,
-            uploader=uploader,
-        )
-        move_client = OpenListMoveClient(
+        transfer_client = OpenListTransferClient(
             base_url=config.openlist_base_url or "",
             token=config.openlist_token or "",
             http_client=http_client,
         )
-        move_target_resolver = OpenListMoveTargetResolver(
+        transfer_target_resolver = OpenListMoveTargetResolver(
             openlist_api=openlist_api,
             cid_gateway=Pan115CidPathGateway(sdk_client_factory=lambda: _build_pan115_sdk_client(normal_cookie)),
         )
-        move_executor = OpenListMoveExecutor(
+        source_resolver = OpenListSourceResolver(
             store=store,
             detector=detector,
-            provider_bridges=provider_bridges,
             openlist_adapter=openlist_adapter,
+            fallback_resolver=fallback,
+        )
+        rapid_executor = OpenListRapidExecutor(targets=targets)
+        transfer_executor = OpenListTransferExecutor(
+            store=store,
             openlist_api=openlist_api,
-            target_resolver=move_target_resolver,
-            move_client=move_client,
+            target_resolver=transfer_target_resolver,
+            transfer_client=transfer_client,
+        )
+        ingest_executor = OpenListIngestExecutor(
+            source_resolver=source_resolver,
+            rapid_executor=rapid_executor,
+            transfer_executor=transfer_executor,
+            cleaner=ManagedSourceCleaner(store=store, cleanup_adapter=cleanup_adapter),
         )
         return _RuntimeComponents(
             runner=NetdiskRapidTaskRunner(
                 store=store,
-                usecase=usecase,
-                target_configured={"115_normal": normal_configured, "115_open": open_configured},
-                move_executor=move_executor,
+                ingest_executor=ingest_executor,
             ),
             openlist_adapter=openlist_adapter,
             capability_gateway=capability_gateway,
@@ -373,38 +357,6 @@ class _StaticOpenTokenProvider:
 
     async def refresh_access_token(self) -> str:
         return self._access_token
-
-
-class _RuntimeUploadFallback:
-    def __init__(self, target_strategies: dict[str, Any]) -> None:
-        self._target_strategies = dict(target_strategies)
-        self._uploader = UploadFallbackUploader()
-
-    async def upload(
-        self,
-        source_identity: str,
-        reader: RangeReader | None,
-        target_cid: str,
-        *,
-        file_name: str | None = None,
-        file_size: int | None = None,
-        file_sha1: str | None = None,
-        target_type: str | None = None,
-        progress_sink: UploadProgressSink | None = None,
-    ) -> RapidUploadResult:
-        if not file_name or file_size is None:
-            return RapidUploadResult(False, None, None, False, "UPLOAD_FALLBACK_METADATA_MISSING", "upload fallback metadata is missing")
-        strategy = self._target_strategies.get(str(target_type or ""))
-        if strategy is None:
-            return RapidUploadResult(False, None, None, False, "TARGET_TRANSPORT_NOT_CONFIGURED", f"target upload is not configured: {target_type}")
-        request = UploadFallbackRequest(
-            source_identity=source_identity,
-            file_name=file_name,
-            file_size=file_size,
-            target_cid=target_cid,
-            file_sha1=file_sha1,
-        )
-        return await self._uploader.upload(request, reader, strategy, progress_sink=progress_sink)
 
 
 def _safe_int(value: object, *, default: int) -> int:

@@ -10,11 +10,14 @@ from fastapi.responses import StreamingResponse
 
 from api.responses import error_response, success_response
 from services.netdisk_rapid.api_schemas import (
+    RapidMediaInfoView,
+    RapidMediaResolveRequest,
     RapidOpenListCapabilitiesView,
     RapidOpenListProviderCapabilityView,
     RapidTaskCreateRequest,
 )
 from services.netdisk_rapid.errors import NetdiskRapidError
+from services.netdisk_rapid.media_enrichment import resolve_media_infos
 from services.netdisk_rapid.models import TaskStatus
 from services.netdisk_rapid.openlist_capabilities import OpenListCapabilities
 from services.netdisk_rapid.provider_registry import dynamic_openlist_provider_specs
@@ -171,7 +174,6 @@ async def submit_task(request: Request, payload: RapidTaskCreateRequest):
                 source_type=payload.source_type,
                 source_path=str(payload.path) if payload.source_type == "openlist_path" else (payload.entry_path or str(payload.share_id)),
                 targets=[(item.target_type, item.target_cid) for item in payload.targets],
-                options=payload.rapid_options(),
                 share_id=payload.share_id,
                 password=payload.password,
                 entry_path=payload.entry_path,
@@ -183,14 +185,12 @@ async def submit_task(request: Request, payload: RapidTaskCreateRequest):
                 password=payload.password,
                 target_cid=payload.target_cid,
                 target_type=payload.target_type,
-                options=payload.rapid_options(),
             )
         elif payload.source_type == "openlist_path":
             receipt = await facade.submit_openlist_path(
                 path=str(payload.path),
                 target_cid=payload.target_cid,
                 target_type=payload.target_type,
-                options=payload.rapid_options(),
             )
         elif payload.source_type == "openlist_share":
             receipt = await facade.submit_openlist_share(
@@ -199,7 +199,6 @@ async def submit_task(request: Request, payload: RapidTaskCreateRequest):
                 entry_path=payload.entry_path,
                 target_cid=payload.target_cid,
                 target_type=payload.target_type,
-                options=payload.rapid_options(),
             )
         else:
             receipt = await facade.submit_openlist_directory(
@@ -352,3 +351,29 @@ async def cancel_batch(request: Request, batch_id: str):
         return success_response(_data(await _facade(request).cancel_batch(batch_id)))
     except NetdiskRapidError as exc:
         return _error(exc, status_code=404 if exc.code == "BATCH_NOT_FOUND" else 400)
+
+
+@router.post("/media/resolve")
+async def resolve_media(request: Request, payload: RapidMediaResolveRequest):
+    """批量解析任务文件名的媒体信息（标题/年份/海报），纯展示装饰。
+
+    不依赖 rapid runtime（facade）：runtime 未就绪或秒传被禁用时同样可用；
+    TMDB 未配置时全部返回未匹配（带解析出的标题），前端据此降级占位。
+    """
+    poster_cache = getattr(request.app.state, "poster_cache", None)
+    infos = await resolve_media_infos([item.name for item in payload.items], poster_cache=poster_cache)
+    items: dict[str, RapidMediaInfoView] = {}
+    for item in payload.items:
+        info = infos.get(item.name)
+        if info is None:
+            continue
+        items[item.key] = RapidMediaInfoView(
+            matched=info.matched,
+            kind=info.kind if info.kind in {"movie", "tv", "file"} else "file",
+            title=info.title,
+            year=info.year,
+            rating=info.rating,
+            poster_url=info.poster_url,
+            backdrop_url=info.backdrop_url,
+        )
+    return success_response(_data({"items": items}))

@@ -22,7 +22,9 @@ from services.netdisk_rapid.models import (
     LinkCacheRecord,
     MaterialCacheKey,
     MaterialCacheRecord,
+    OpenListTransferOperation,
     ProofCacheKey,
+    SourceDisposition,
     SourceStage,
     TaskStatus,
     TemporaryResourceRecord,
@@ -285,6 +287,10 @@ class PersistentNetdiskRapidStore(AsyncInMemoryNetdiskRapidStore):
         await self._load_temp_owners(resource_id)
         return await super().has_active_temp_resource_owner(resource_id, owner_id, now)
 
+    async def has_active_temp_resource_owners(self, resource_id: str, now: datetime) -> bool:
+        await self._load_temp_owners(resource_id)
+        return await super().has_active_temp_resource_owners(resource_id, now)
+
     async def list_due_temp_resources(self, now: datetime, *, limit: int) -> tuple[TemporaryResourceRecord, ...]:
         await self._load_all_tasks()
         resources = [_decode_temp(payload) for _key, payload in await self._list_kind("temp_resource")]
@@ -460,15 +466,36 @@ def _dt(value: str) -> datetime:
 
 def _decode_task(payload: dict[str, Any]) -> TransferTaskRecord:
     data = dict(payload)
-    for key in ("transfer_mode", "material_mode", "source_stage", "status"):
+    if not data.get("openlist_transfer_task_id") and data.get("openlist_move_task_id"):
+        data["openlist_transfer_operation"] = OpenListTransferOperation.MOVE.value
+        data["openlist_transfer_task_id"] = data["openlist_move_task_id"]
+        data["openlist_transfer_source_path"] = data.get("openlist_move_source_path")
+        data["openlist_transfer_target_path"] = data.get("openlist_move_target_path")
+        data["openlist_transfer_retry_requested"] = bool(data.get("openlist_move_retry_requested"))
+    if data.get("owned_temp_resource_id"):
+        if not data.get("source_temp_resource_id"):
+            data["source_temp_resource_id"] = data["owned_temp_resource_id"]
+        if not data.get("source_disposition"):
+            data["source_disposition"] = SourceDisposition.OWNED_TEMPORARY.value
+    for key in (
+        "transfer_mode",
+        "material_mode",
+        "source_stage",
+        "status",
+        "source_disposition",
+        "openlist_transfer_operation",
+    ):
         if key in data:
             enum_cls = {
                 "transfer_mode": TransferMode,
                 "material_mode": __import__("services.netdisk_rapid.models", fromlist=["MaterialMode"]).MaterialMode,
                 "source_stage": SourceStage,
                 "status": TaskStatus,
+                "source_disposition": SourceDisposition,
+                "openlist_transfer_operation": OpenListTransferOperation,
             }[key]
-            data[key] = enum_cls(data[key])
+            if data[key] is not None:
+                data[key] = enum_cls(data[key])
     data["created_at"] = _dt(data["created_at"])
     data["updated_at"] = _dt(data["updated_at"])
     if "progress_bytes" in data:
@@ -579,14 +606,15 @@ def _non_negative_int(value: Any) -> int:
     return max(0, value)
 
 
-def _task_without_plain_secret(record: TransferTaskRecord) -> TransferTaskRecord:
-    if record.source_password is None:
-        return record
-    return replace(
-        record,
-        source_password=None,
-        source_password_required=record.source_password_required or bool(str(record.source_password).strip()),
-    )
+def _task_without_plain_secret(record: TransferTaskRecord) -> dict[str, Any]:
+    sanitized = record
+    if record.source_password is not None:
+        sanitized = replace(
+            record,
+            source_password=None,
+            source_password_required=record.source_password_required or bool(str(record.source_password).strip()),
+        )
+    return asdict(sanitized)
 
 
 def _material_key_text(key: MaterialCacheKey) -> str:

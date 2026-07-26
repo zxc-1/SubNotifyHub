@@ -11,7 +11,7 @@ from urllib.parse import parse_qs, urlparse
 from ports.settings_provider import get_settings
 from ports.tg_bot_api import tg_send_message
 from services.netdisk_rapid.errors import NetdiskRapidError
-from services.netdisk_rapid.options import RapidBatchOptions, RapidOptions
+from services.netdisk_rapid.options import RapidBatchOptions
 from services.netdisk_rapid.provider_registry import dynamic_openlist_provider_specs, provider_for_host
 from services.netdisk_rapid.sanitization import redact_sensitive_text
 from tg_bot.common.bg_tasks import spawn_bg_task
@@ -206,7 +206,6 @@ async def submit_rapid_share(
             password=_normalize_password(password),
             target_cid=target.cid,
             target_type="115_normal",
-            options=RapidOptions(allow_hybrid_hash=True, allow_upload_fallback=True),
         )
     except NetdiskRapidError as exc:
         return RapidSubmitOutcome(
@@ -479,7 +478,7 @@ async def _submit_openlist_directory_and_watch(facade: Any, job: Any, dir_ref: s
             path=dir_ref,
             target_cid=target.cid,
             target_type="115_normal",
-            options=RapidBatchOptions(allow_hybrid_hash=True, allow_upload_fallback=True, recursive=True),
+            options=RapidBatchOptions(recursive=True),
         )
     except NetdiskRapidError as exc:
         return f"❌ 整目录秒传创建失败\n错误码：{exc.code}\n原因：{redact_rapid_text(exc.message)}"
@@ -529,7 +528,6 @@ async def _submit_selection_and_watch(facade: Any, job: Any, refs: list[str], ta
             refs=refs,
             target_cid=target.cid,
             target_type="115_normal",
-            options=RapidOptions(allow_hybrid_hash=True, allow_upload_fallback=True),
         )
     except NetdiskRapidError as exc:
         return f"❌ 秒传所选文件失败\n错误码：{exc.code}\n原因：{redact_rapid_text(exc.message)}"
@@ -791,40 +789,21 @@ def _format_confirmation_prompt(ctx: RapidTaskNotificationContext, task: Any) ->
     provider = str(getattr(task, "provider", "") or ctx.provider or "-")
     target_label = ctx.target_label or "-"
     task_id = str(getattr(task, "task_id", "") or ctx.task_id)
-    reason = str(getattr(task, "pending_reason", "") or "").strip().lower()
     name = str(getattr(task, "pending_name", "") or "-")
     size_text = _format_bytes(getattr(task, "total_bytes", 0))
-    if reason == "openlist_move":
-        lines = [
-            "⏸ 等待确认",
-            f"文件：{name}",
-            "确认后开始移动到 115",
-        ]
-        confirm_text = "✅ 确认移动"
-    elif reason == "upload_fallback":
-        lines = [
-            "⚠️ 无法秒传，需真实上传（会产生流量）",
-            f"文件：{name}",
-            f"大小：{size_text}",
-            f"来源：{provider}",
-            f"目标：{target_label}",
-            f"任务：{task_id}",
-        ]
-        confirm_text = "✅ 真实上传"
-    else:
-        lines = [
-            "⚠️ 该文件超过确认阈值",
-            f"文件：{name}",
-            f"大小：{size_text}",
-            f"来源：{provider}",
-            f"目标：{target_label}",
-            f"任务：{task_id}",
-        ]
-        confirm_text = "✅ 确认秒传"
+    lines = [
+        "⏸ 历史任务等待继续入库",
+        f"文件：{name}",
+        f"大小：{size_text}",
+        f"来源：{provider}",
+        f"目标：{target_label}",
+        f"任务：{task_id}",
+        "继续后将先尝试 115 秒传；未命中则通过 OpenList 传输。",
+    ]
     keyboard = {
         "inline_keyboard": [
             [
-                {"text": confirm_text, "callback_data": f"{prefix}confirm:{task_id}"},
+                {"text": "✅ 继续入库", "callback_data": f"{prefix}confirm:{task_id}"},
                 {"text": "❌ 取消", "callback_data": f"{prefix}cancel:{task_id}"},
             ]
         ]
@@ -849,12 +828,10 @@ def _format_terminal_notification(ctx: RapidTaskNotificationContext, task: Any, 
     target_label = ctx.target_label or "-"
     task_id = str(getattr(task, "task_id", "") or ctx.task_id)
     if status == "success":
-        if str(getattr(task, "transfer_mode", "") or "") == "openlist_move":
-            return "✅ 已完成"
         return redact_rapid_text(
             "\n".join(
                 [
-                    "✅ 秒传成功",
+                    "✅ 已入库 115",
                     f"来源：{provider}",
                     f"目标：{target_label}",
                     f"任务：{task_id}",
@@ -1101,16 +1078,6 @@ async def build_config_check_text(*, facade: Any | None = None) -> str:
         f"115 普通通道：{_configured_label(getattr(settings, 'CLOUD115_COOKIE', None), 'Cookie')}",
         f"115 Open 通道：{_configured_text(cloud115_open_token)} {_configured_word(cloud115_open_token)}",
         *capability_lines,
-        (
-            "Hybrid Hash："
-            f"{_enabled_text(getattr(settings, 'NETDISK_RAPID_ALLOW_HYBRID_HASH', False))}"
-            f"（上限 {_format_bytes(getattr(settings, 'NETDISK_RAPID_HYBRID_MAX_BYTES', 0))}）"
-        ),
-        (
-            "Upload Fallback："
-            f"{_enabled_text(getattr(settings, 'NETDISK_RAPID_UPLOAD_FALLBACK_ENABLED', False))}"
-            f"（上限 {_format_bytes(getattr(settings, 'NETDISK_RAPID_UPLOAD_FALLBACK_MAX_BYTES', 0))}，真实上传会产生流量）"
-        ),
         f"批量并发：{getattr(settings, 'NETDISK_RAPID_BATCH_MAX_CONCURRENCY', 2)}",
         f"临时资源 TTL：{getattr(settings, 'NETDISK_RAPID_TEMP_RESOURCE_TTL_SECONDS', 3600)} 秒",
         f"清理批大小：{getattr(settings, 'NETDISK_RAPID_CLEANUP_BATCH_SIZE', 20)}",

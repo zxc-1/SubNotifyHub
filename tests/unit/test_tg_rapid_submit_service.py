@@ -101,7 +101,7 @@ def test_resolve_target_dir_logs_settings_error_and_uses_default(
 
 
 @pytest.mark.asyncio
-async def test_submit_rapid_share_calls_facade_submit_share_with_keyword_options() -> None:
+async def test_submit_rapid_share_calls_facade_without_obsolete_options() -> None:
     service = _service()
     calls: list[dict[str, Any]] = []
 
@@ -127,7 +127,6 @@ async def test_submit_rapid_share_calls_facade_submit_share_with_keyword_options
             "password": None,
             "target_cid": "12345",
             "target_type": "115_normal",
-            "options": service.RapidOptions(allow_hybrid_hash=True, allow_upload_fallback=True),
         }
     ]
 

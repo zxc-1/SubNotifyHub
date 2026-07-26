@@ -338,7 +338,7 @@ test.describe('admin_rapid 任务尝试轨迹', () => {
     await expect(drawer.locator('.rapid-key-progress-item')).toHaveCount(4)
     await expect(drawer).toContainText('源文件已就绪')
     await expect(drawer).toContainText('115 秒传未命中')
-    await expect(drawer).toContainText('已确认真实上传')
+    await expect(drawer).toContainText('已确认继续入库')
     await expect(drawer).toContainText('OpenList 中已找不到源文件')
     await expect(drawer.getByText('技术详情', { exact: true })).toHaveCount(0)
     await expect(drawer.getByText('target_rapid_init', { exact: true })).toHaveCount(0)
@@ -484,7 +484,7 @@ test.describe('admin_rapid 任务尝试轨迹', () => {
     await expect(drawer.getByText('cleanup', { exact: true })).toHaveCount(0)
   })
 
-  test('等待确认任务显示中文结果并可确认真实上传', async ({ page }) => {
+  test('等待确认任务显示中文结果并可继续入库', async ({ page }) => {
     await authAndMock(page)
 
     let confirmed = false
@@ -554,21 +554,21 @@ test.describe('admin_rapid 任务尝试轨迹', () => {
     await card.getByRole('button', { name: '详情', exact: true }).click()
 
     const drawer = page.locator('.drawer')
-    await expect(drawer).toContainText('115 秒传未命中')
-    await expect(drawer).toContainText('确认真实上传，或取消任务')
+    await expect(drawer).toContainText('历史任务等待继续入库')
+    await expect(drawer).toContainText('继续入库，或取消任务')
     await expect(drawer).toContainText('源文件已就绪')
-    await expect(drawer).toContainText('等待确认真实上传')
+    await expect(drawer).toContainText('等待继续入库')
     await expect(drawer.getByText('hybrid_hash_then_rapid', { exact: true })).toHaveCount(0)
     await expect(drawer.getByText('技术详情', { exact: true })).toHaveCount(0)
 
-    await drawer.getByRole('button', { name: '确认真实上传', exact: true }).click()
-    const dialog = page.getByRole('dialog', { name: '确认真实上传？' })
-    await expect(dialog).toContainText('会消耗带宽并可能需要较长时间')
-    await dialog.getByRole('button', { name: '确认上传', exact: true }).click()
+    await drawer.getByRole('button', { name: '继续入库', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: '继续入库？' })
+    await expect(dialog).toContainText('未命中则通过 OpenList 传输')
+    await dialog.getByRole('button', { name: '继续入库', exact: true }).click()
 
     await expect.poll(() => confirmCalls).toBe(1)
-    await expect(page.getByText('已确认，任务将继续处理')).toBeVisible()
-    await expect(drawer.getByRole('button', { name: '确认真实上传', exact: true })).toHaveCount(0)
+    await expect(page.getByText('已确认，任务将继续入库')).toBeVisible()
+    await expect(drawer.getByRole('button', { name: '继续入库', exact: true })).toHaveCount(0)
   })
 
   test('移动确认简洁且列表与详情实时同步进度', async ({ page }) => {
@@ -669,8 +669,10 @@ test.describe('admin_rapid 任务尝试轨迹', () => {
     await card.getByRole('button', { name: '详情', exact: true }).click()
 
     const drawer = page.locator('.drawer')
-    await expect(drawer).toContainText('确认后开始移动到 115')
-    await expect(drawer.getByRole('button', { name: '确认移动', exact: true })).toBeVisible()
+    await expect(drawer).toContainText('历史任务等待继续入库')
+    await expect(drawer.getByRole('button', { name: '继续入库', exact: true })).toBeVisible()
+    // 「OpenList 传输」如今是用户可见的产品叙述（结论区/传输方式都会提到），
+    // 不再列入禁词；内部标识（provider/cid/内部路径）仍不得暴露。
     for (const technicalText of [
       '来源类型',
       '来源平台',
@@ -678,7 +680,6 @@ test.describe('admin_rapid 任务尝试轨迹', () => {
       '目标类型',
       '目标目录',
       '关键进展',
-      'OpenList',
       'quark_share',
       '987654',
       '/夸克网盘',
@@ -686,19 +687,18 @@ test.describe('admin_rapid 任务尝试轨迹', () => {
       await expect(drawer.getByText(technicalText, { exact: false })).toHaveCount(0)
     }
 
-    await drawer.getByRole('button', { name: '确认移动', exact: true }).click()
-    const dialog = page.getByRole('dialog', { name: '确认移动？' })
-    await expect(dialog).toContainText('确认后开始移动到 115')
-    await expect(dialog).not.toContainText('OpenList')
+    await drawer.getByRole('button', { name: '继续入库', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: '继续入库？' })
+    await expect(dialog).toContainText('未命中则通过 OpenList 传输')
     await expect(dialog).not.toContainText('task-move')
     await expect(dialog).not.toContainText('/夸克网盘')
-    await dialog.getByRole('button', { name: '确认移动', exact: true }).click()
+    await dialog.getByRole('button', { name: '继续入库', exact: true }).click()
 
     await expect.poll(() => confirmCalls).toBe(1)
-    await expect(page.getByText('已确认，开始移动')).toBeVisible()
-    await expect(card).toContainText('移动中')
+    await expect(page.getByText('已确认，任务将继续入库')).toBeVisible()
+    await expect(card).toContainText('OpenList 传输中')
     await expect(card).toContainText('48.0 MB')
-    await expect(drawer).toContainText('移动中')
+    await expect(drawer).toContainText('OpenList 传输中')
     await expect(drawer.locator('.rapid-result-progress')).toContainText('48.0 MB')
 
     await expect.poll(() => taskGets, { timeout: 5_000 }).toBeGreaterThanOrEqual(2)

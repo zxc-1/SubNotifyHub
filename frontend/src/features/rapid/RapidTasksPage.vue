@@ -16,8 +16,7 @@ import { useToast } from '@/composables/useToast'
 import { useVirtualList } from '@/composables/useVirtualList'
 import AsyncState from '@/components/AsyncState.vue'
 
-import RapidStatusHero from './components/RapidStatusHero.vue'
-import RapidStatusTabs from './components/RapidStatusTabs.vue'
+import RapidToolbar from './components/RapidToolbar.vue'
 import RapidTaskCard from './components/RapidTaskCard.vue'
 import RapidTaskDetail from './components/RapidTaskDetail.vue'
 import MediaNav from '../dedup/components/MediaNav.vue'
@@ -118,9 +117,12 @@ onBeforeUnmount(() => {
           <MediaNav />
         </div>
         <section id="page-rapid" class="dedup-tab-panel" role="tabpanel">
-          <RapidStatusHero :counts="counts" :latest-at="latestUpdatedAt" />
-
-          <RapidStatusTabs :active="list.filter" :counts="counts" @change="store.setFilter" />
+          <RapidToolbar
+            :counts="counts"
+            :active="list.filter"
+            :latest-at="latestUpdatedAt"
+            @change="store.setFilter"
+          />
 
           <AsyncState
             :loading="list.loading && !list.loaded"
@@ -128,6 +130,7 @@ onBeforeUnmount(() => {
             :empty="!visibleItems.length"
             loading-message="加载任务列表…"
             empty-title="暂无任务"
+            empty-description="通过 TG 机器人或分享链接提交秒传后，任务会出现在这里。"
             :retry="() => store.loadTasks()"
           >
             <div
@@ -140,6 +143,7 @@ onBeforeUnmount(() => {
                   v-for="{ index, data: t } in virtualTaskItems"
                   :key="t.task_id"
                   :task="t"
+                  :media="store.media[t.task_id] ?? null"
                   :data-index="index"
                   @open="store.openTask"
                   @retry="onRetry"

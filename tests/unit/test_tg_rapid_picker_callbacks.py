@@ -449,7 +449,7 @@ async def test_go_submits_selected_dynamic_files_per_path(monkeypatch: pytest.Mo
     class FakeFacade:
         share_lister = FakeLister()
 
-        async def submit_selection(self, *, raw_url: str, password: str | None, refs: list[str], target_cid: str, target_type: str, options: Any):
+        async def submit_selection(self, *, raw_url: str, password: str | None, refs: list[str], target_cid: str, target_type: str):
             submitted_refs.extend(refs)
             return [SimpleNamespace(task_id=f"task-{i}", status="pending") for i, _ in enumerate(refs)]
 

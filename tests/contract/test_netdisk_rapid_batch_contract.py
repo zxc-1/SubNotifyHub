@@ -4,7 +4,7 @@ import pytest
 
 from services.netdisk_rapid.errors import NetdiskRapidError
 from services.netdisk_rapid.models import BatchStatus, BatchTaskPatch, TaskStatus, TransferTaskPatch
-from services.netdisk_rapid.options import RapidBatchOptions, RapidOptions
+from services.netdisk_rapid.options import RapidBatchOptions
 from services.netdisk_rapid.task_service import NetdiskRapidTaskService
 from services.netdisk_rapid.task_store import AsyncInMemoryNetdiskRapidStore
 
@@ -39,7 +39,7 @@ async def test_batch_retry_cancel_and_running_child_cancel_contract() -> None:
     worker = RecordingWorker()
     service = NetdiskRapidTaskService(store=store, worker=worker)
     receipt = await service.submit_openlist_directory(path="/movies", target_cid="0", target_type="115_normal", options=RapidBatchOptions())
-    child = await service.submit_openlist_path(path="/movies/a.mkv", target_cid="0", target_type="115_normal", options=RapidOptions())
+    child = await service.submit_openlist_path(path="/movies/a.mkv", target_cid="0", target_type="115_normal")
     await store.update_task(child.task_id, TransferTaskPatch(status=TaskStatus.HASHING))
     record = await store.get_task(child.task_id)
     await store.create_task(record.__class__(**{**record.__dict__, "batch_id": receipt.batch_id}))

@@ -13,6 +13,7 @@ from services.netdisk_rapid.dynamic_storage import (
 from services.netdisk_rapid.errors import NetdiskRapidError
 from services.netdisk_rapid.models import DetectedShare, HashBundle, SourceCapability, SourceObject, TemporaryResourceRecord
 from services.netdisk_rapid.openlist_capabilities import OpenListProviderCapability
+from services.netdisk_rapid.openlist_fallback import OpenListFallbackResolver
 from services.netdisk_rapid.task_store import AsyncInMemoryNetdiskRapidStore
 
 pytestmark = pytest.mark.asyncio
@@ -173,6 +174,20 @@ async def test_dynamic_manager_uses_deterministic_resource_id_and_creates_once_f
     await subject.release(first.temporary.resource_id, "task-1")
     due = await store.list_due_temp_resources(datetime.now(UTC) + timedelta(hours=2), limit=10)
     assert due == ()
+
+
+async def test_dynamic_fallback_exposes_resource_id_and_store_can_query_any_active_owner() -> None:
+    store = AsyncInMemoryNetdiskRapidStore()
+    adapter = FakeAdapter()
+    manager = build_manager(store=store, adapter=adapter, ttl_seconds=3600)
+    fallback = OpenListFallbackResolver(adapter=adapter, dynamic_manager=manager)
+
+    result = await fallback.resolve_dynamic_share(detected(), owner_id="task-1")
+
+    assert result.resource_id is not None
+    assert await store.has_active_temp_resource_owners(result.resource_id, datetime.now(UTC)) is True
+    await manager.release(result.resource_id, "task-1")
+    assert await store.has_active_temp_resource_owners(result.resource_id, datetime.now(UTC)) is False
 
 
 async def test_dynamic_manager_lists_level_reusing_single_mount_for_two_calls() -> None:

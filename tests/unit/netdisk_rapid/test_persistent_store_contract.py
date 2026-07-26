@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+import services.netdisk_rapid.models as rapid_models
 from services.netdisk_rapid.errors import NetdiskRapidError
 from services.netdisk_rapid.models import (
     BatchExpansionStatus,
@@ -242,31 +243,115 @@ async def test_create_update_task_and_attempts_are_stable_and_sanitized(store):
     assert (await store.list_attempts("task-1"))[0] == attempt
 
 
-async def test_openlist_move_binding_patch_round_trips(store):
+async def test_openlist_transfer_binding_patch_round_trips(store):
     await store.create_task(make_task())
 
     updated = await store.update_task(
         "task-1",
         TransferTaskPatch(
             status=TaskStatus.MOVING,
-            transfer_mode=TransferMode.OPENLIST_MOVE,
-            owned_temp_resource_id="quark-saved:task-1",
-            openlist_move_confirmed=True,
-            openlist_move_task_id="move-1",
-            openlist_move_source_path="/夸克网盘/SubNotifyHub-Rapid-task-1/Movie.mkv",
-            openlist_move_target_path="/115网盘/电影",
-            openlist_move_retry_requested=True,
+            transfer_mode=rapid_models.TransferMode.OPENLIST_COPY,
+            source_disposition=rapid_models.SourceDisposition.TEMPORARY_READONLY_MOUNT,
+            source_temp_resource_id="openlist-dynamic:aliyun_share:resource-1",
+            openlist_transfer_operation=rapid_models.OpenListTransferOperation.COPY,
+            openlist_transfer_task_id="copy-1",
+            openlist_transfer_source_path="/share/Movie.mkv",
+            openlist_transfer_target_path="/115网盘/电影",
+            openlist_transfer_retry_requested=True,
         ),
     )
 
     reopened = await store.get_task("task-1")
     assert reopened == updated
-    assert reopened.owned_temp_resource_id == "quark-saved:task-1"
-    assert reopened.openlist_move_confirmed is True
-    assert reopened.openlist_move_task_id == "move-1"
-    assert reopened.openlist_move_source_path.endswith("/Movie.mkv")
-    assert reopened.openlist_move_target_path == "/115网盘/电影"
-    assert reopened.openlist_move_retry_requested is True
+    assert reopened.source_disposition is rapid_models.SourceDisposition.TEMPORARY_READONLY_MOUNT
+    assert reopened.source_temp_resource_id == "openlist-dynamic:aliyun_share:resource-1"
+    assert reopened.openlist_transfer_operation is rapid_models.OpenListTransferOperation.COPY
+    assert reopened.openlist_transfer_task_id == "copy-1"
+    assert reopened.openlist_transfer_source_path == "/share/Movie.mkv"
+    assert reopened.openlist_transfer_target_path == "/115网盘/电影"
+    assert reopened.openlist_transfer_retry_requested is True
+
+
+async def test_legacy_openlist_move_payload_migrates_to_generic_binding(tmp_path):
+    db_path = tmp_path / "runtime.db"
+    store = PersistentNetdiskRapidStore(db_path)
+    await store.create_task(make_task())
+    with sqlite3.connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT payload FROM netdisk_rapid_kv WHERE kind = ? AND key = ?",
+            ("task", "task-1"),
+        ).fetchone()
+        payload = json.loads(row[0])
+        for key in (
+            "openlist_transfer_operation",
+            "openlist_transfer_task_id",
+            "openlist_transfer_source_path",
+            "openlist_transfer_target_path",
+            "openlist_transfer_retry_requested",
+        ):
+            payload.pop(key, None)
+        payload.update(
+            {
+                "transfer_mode": TransferMode.OPENLIST_MOVE.value,
+                "owned_temp_resource_id": "resource:quark",
+                "openlist_move_task_id": "move-1",
+                "openlist_move_source_path": "/夸克网盘/tmp/Movie.mkv",
+                "openlist_move_target_path": "/115网盘/电影",
+                "openlist_move_retry_requested": True,
+            }
+        )
+        conn.execute(
+            "UPDATE netdisk_rapid_kv SET payload = ? WHERE kind = ? AND key = ?",
+            (json.dumps(payload, ensure_ascii=False, sort_keys=True), "task", "task-1"),
+        )
+
+    reopened = await PersistentNetdiskRapidStore(db_path).get_task("task-1")
+
+    assert reopened is not None
+    assert reopened.source_disposition is rapid_models.SourceDisposition.OWNED_TEMPORARY
+    assert reopened.source_temp_resource_id == "resource:quark"
+    assert reopened.openlist_transfer_operation is rapid_models.OpenListTransferOperation.MOVE
+    assert reopened.openlist_transfer_task_id == "move-1"
+    assert reopened.openlist_transfer_source_path == "/夸克网盘/tmp/Movie.mkv"
+    assert reopened.openlist_transfer_target_path == "/115网盘/电影"
+    assert reopened.openlist_transfer_retry_requested is True
+
+
+async def test_new_task_payload_omits_legacy_openlist_move_fields(tmp_path):
+    db_path = tmp_path / "runtime.db"
+    store = PersistentNetdiskRapidStore(db_path)
+    await store.create_task(make_task())
+    await store.update_task(
+        "task-1",
+        TransferTaskPatch(
+            source_disposition=rapid_models.SourceDisposition.OWNED_TEMPORARY,
+            source_temp_resource_id="resource:quark",
+            openlist_transfer_operation=rapid_models.OpenListTransferOperation.MOVE,
+            openlist_transfer_task_id="move-1",
+            openlist_transfer_source_path="/夸克网盘/tmp/Movie.mkv",
+            openlist_transfer_target_path="/115网盘/电影",
+            openlist_transfer_retry_requested=True,
+        ),
+    )
+
+    with sqlite3.connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT payload FROM netdisk_rapid_kv WHERE kind = ? AND key = ?",
+            ("task", "task-1"),
+        ).fetchone()
+    payload = json.loads(row[0])
+
+    assert (
+        not {
+            "openlist_move_confirmed",
+            "openlist_move_task_id",
+            "openlist_move_source_path",
+            "openlist_move_target_path",
+            "openlist_move_retry_requested",
+        }
+        & payload.keys()
+    )
+    assert payload["openlist_transfer_task_id"] == "move-1"
 
 
 async def test_list_tasks_uses_created_order_cursor_and_status(store):
@@ -725,6 +810,7 @@ async def test_material_proof_link_and_temp_resource_contract(store):
     assert failed.cleanup_status == "failed"
     assert failed.cleanup_attempt_count == 1
     assert "UID=abc" not in (failed.last_error or "")
+    assert [item.resource_id for item in await store.list_due_temp_resources(now(), limit=10)] == ["tmp-1"]
     done = await store.mark_temp_cleanup_done("tmp-1")
     assert done.cleanup_status == "done"
 

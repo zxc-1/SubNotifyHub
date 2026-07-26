@@ -15,9 +15,9 @@ export { formatBytes, formatNumber, relativeTime, formatDateTime } from '../dedu
 // 任务卡是固定高度的：卡片 CSS 用 --rapid-card-h，虚拟列表用同一常量做 itemHeight。
 // 两边必须同源，否则行高与实际卡高一漂移，列表就会出现重叠/空隙（历史 bug）。
 // 数值即 rapid.css 中 --rapid-card-h 的实测渲染高度（含 1px 上下边框）：
-// 桌面 148px / ≤768px 窄屏 176px（窄屏动作按钮换行占一行）。
-export const RAPID_CARD_HEIGHT = 148
-export const RAPID_CARD_HEIGHT_NARROW = 176
+// 桌面 172px（海报行布局：标题+文件名副行）/ ≤768px 窄屏 200px（标题可换两行）。
+export const RAPID_CARD_HEIGHT = 172
+export const RAPID_CARD_HEIGHT_NARROW = 200
 export const RAPID_CARD_GAP = 12
 // 与 rapid.css 里切换 --rapid-card-h 的媒体查询同一个断点。
 export const RAPID_CARD_NARROW_QUERY = '(max-width: 768px)'
@@ -36,14 +36,14 @@ const STATUS_META: Record<string, StatusMeta> = {
   probing_native: { label: '探测原生', tone: 'running' },
   receiving: { label: '接收中', tone: 'running' },
   resolving_openlist: { label: '解析中转', tone: 'running' },
-  preflighting: { label: '预检中', tone: 'running' },
+  preflighting: { label: '检查秒传', tone: 'running' },
   hashing: { label: '计算哈希', tone: 'running' },
-  rapiding: { label: '秒传中', tone: 'running' },
+  rapiding: { label: '检查秒传', tone: 'running' },
   uploading: { label: '上传中', tone: 'running' },
-  moving: { label: '移动中', tone: 'running' },
+  moving: { label: 'OpenList 传输中', tone: 'running' },
   cancel_requested: { label: '取消中', tone: 'running' },
   awaiting_confirmation: { label: '等待确认', tone: 'waiting' },
-  success: { label: '成功', tone: 'success' },
+  success: { label: '已入库', tone: 'success' },
   failed: { label: '失败', tone: 'failed' },
   skipped: { label: '已跳过', tone: 'skipped' },
   cancelled: { label: '已取消', tone: 'cancelled' },
@@ -138,6 +138,14 @@ const SOURCE_LABELS: Record<string, string> = {
   dynamic_share: '动态分享',
 }
 
+// 任务展示用文件名：取 source_path/source_identity 的 basename，兜底 task_id。
+// 卡片主标题、详情抽屉标题、媒体信息解析请求共用同一来源。
+export function taskFileName(task: RapidTaskView): string {
+  const p = task.source_path || task.source_identity || ''
+  const parts = p.split('/').filter(Boolean)
+  return parts.length ? parts[parts.length - 1] : p || task.task_id
+}
+
 export function sourceLabel(t: string | null | undefined): string {
   return (t && SOURCE_LABELS[t]) || t || '—'
 }
@@ -155,22 +163,23 @@ const TRANSFER_MODE_LABELS: Record<string, string> = {
   same_provider_receive: '同平台转存',
   metadata_bridge: '读取文件信息',
   hybrid_hash_then_rapid: '计算哈希后秒传',
-  rapid_then_upload: '真实上传',
-  openlist_move: '移动到 115',
+  rapid_then_upload: '历史版本真实上传',
+  openlist_copy: 'OpenList 传输',
+  openlist_move: 'OpenList 传输',
   direct_link_only: '仅取得直链',
   reject: '未完成传输',
 }
 
 const MATERIAL_MODE_LABELS: Record<string, string> = {
   strict_rapid: '使用来源哈希',
-  hybrid_hash_then_rapid: '读取文件计算哈希',
+  hybrid_hash_then_rapid: '历史版本全文哈希',
   reject: '未获得秒传素材',
 }
 
 const SOURCE_STAGE_LABELS: Record<string, string> = {
   native: '来源平台',
   openlist: 'OpenList',
-  hybrid: '文件读取',
+  hybrid: '历史版本文件读取',
   none: '未确定',
 }
 
@@ -188,8 +197,9 @@ const ATTEMPT_PHASE_LABELS: Record<string, string> = {
   await_confirmation: '等待用户确认',
   target_rapid_init: '尝试 115 秒传',
   target_sign_check: '完成 115 秒传校验',
+  openlist_transfer: 'OpenList 传输',
   direct_link_only: '已取得源文件直链，但未创建目标文件',
-  upload_fallback: '执行真实上传',
+  upload_fallback: '历史版本真实上传',
   confirm: '用户已确认继续',
   cancel: '用户取消任务',
   cancel_batch: '取消批量任务',
@@ -252,15 +262,13 @@ export function keyProgressItems(
   task: RapidTaskView,
 ): RapidKeyProgressItem[] {
   if (
+    task.transfer_mode === 'openlist_copy' ||
     task.transfer_mode === 'openlist_move' ||
-    task.pending_reason === 'openlist_move' ||
     task.status === 'moving'
   ) {
     return []
   }
   const items: RapidKeyProgressItem[] = []
-  let confirmationKind: 'upload' | 'continue' =
-    task.pending_reason === 'upload_fallback' ? 'upload' : 'continue'
 
   const upsert = (item: RapidKeyProgressItem): void => {
     const index = items.findIndex((existing) => existing.key === item.key)
@@ -297,10 +305,9 @@ export function keyProgressItems(
       continue
     }
     if (phase === 'await_confirmation') {
-      if (String(attempt.reason || '').includes('upload_fallback')) confirmationKind = 'upload'
       upsert({
         key: 'confirmation',
-        label: confirmationKind === 'upload' ? '等待确认真实上传' : '等待确认继续处理',
+        label: '等待继续入库',
         tone: 'waiting',
       })
       continue
@@ -308,7 +315,7 @@ export function keyProgressItems(
     if (phase === 'confirm') {
       upsert({
         key: 'confirmation',
-        label: confirmationKind === 'upload' ? '已确认真实上传' : '已确认继续处理',
+        label: '已确认继续入库',
         tone: 'default',
       })
       continue
@@ -318,7 +325,7 @@ export function keyProgressItems(
       else {
         upsert({
           key: 'upload',
-          label: task.status === 'success' ? '真实上传已完成' : '正在真实上传',
+          label: task.status === 'success' ? '历史版本上传已完成' : '历史版本正在上传',
           tone: 'default',
         })
       }
@@ -353,67 +360,43 @@ const RUNNING_DETAILS: Record<string, string> = {
   probing_native: '正在检查来源平台可用能力。',
   receiving: '正在执行同平台转存。',
   resolving_openlist: '正在解析源文件和下载链接。',
-  preflighting: '正在检查源文件下载链路。',
-  hashing: '正在读取源文件并计算 115 秒传所需哈希。',
-  rapiding: '正在向 115 发起秒传。',
-  uploading: '正在把源文件真实上传到 115。',
-  moving: '正在移动到 115。',
+  preflighting: '正在检查是否可以秒传到 115。',
+  hashing: '历史任务正在读取源文件并计算 115 秒传所需哈希。',
+  rapiding: '正在检查是否可以秒传到 115。',
+  uploading: '历史任务正在把源文件上传到 115。',
+  moving: '正在通过 OpenList 入库 115。',
   cancel_requested: '正在停止任务并清理执行状态。',
   cleaning: '正在清理临时资源。',
 }
 
 export function taskSummary(task: RapidTaskView): TaskSummary {
   const status = String(task.status || '')
-  const isMoveTask =
-    task.transfer_mode === 'openlist_move' ||
-    task.pending_reason === 'openlist_move' ||
-    status === 'moving'
-  if (isMoveTask && status === 'awaiting_confirmation') {
+  if (status === 'awaiting_confirmation') {
     return {
-      result: '等待确认',
-      detail: '确认后开始移动到 115。',
-      next: '确认移动，或取消任务',
+      result: '历史任务等待继续入库',
+      detail: '继续后将先尝试 115 秒传；未命中则通过 OpenList 传输。',
+      next: '继续入库，或取消任务',
       tone: 'waiting',
     }
   }
-  if (isMoveTask && status === 'moving') {
+  const isOpenListTransferTask =
+    task.transfer_mode === 'openlist_copy' ||
+    task.transfer_mode === 'openlist_move' ||
+    status === 'moving'
+  if (isOpenListTransferTask && status === 'moving') {
     return {
-      result: '移动中',
+      result: 'OpenList 传输中',
       detail: RUNNING_DETAILS.moving,
       next: null,
       tone: 'running',
     }
   }
-  if (isMoveTask && (status === 'success' || status === 'cleaned')) {
+  if (isOpenListTransferTask && (status === 'success' || status === 'cleaned')) {
     return {
-      result: '已完成',
-      detail: '文件已移动到 115。',
+      result: '已入库',
+      detail: '文件已入库 115。',
       next: null,
       tone: 'success',
-    }
-  }
-  if (status === 'awaiting_confirmation') {
-    if (task.pending_reason === 'upload_fallback') {
-      return {
-        result: '115 秒传未命中',
-        detail: '源文件可以读取，但 115 没有匹配到可直接秒传的文件。',
-        next: '确认真实上传，或取消任务',
-        tone: 'waiting',
-      }
-    }
-    if (task.pending_reason === 'oversize') {
-      return {
-        result: '文件超过自动处理阈值',
-        detail: '任务已暂停，尚未继续读取或传输该大文件。',
-        next: '确认继续处理，或取消任务',
-        tone: 'waiting',
-      }
-    }
-    return {
-      result: '任务正在等待确认',
-      detail: '任务已暂停，不会在未确认时继续执行。',
-      next: '确认继续处理，或取消任务',
-      tone: 'waiting',
     }
   }
   if (status === 'failed') {
@@ -434,8 +417,8 @@ export function taskSummary(task: RapidTaskView): TaskSummary {
   }
   if (status === 'success' || status === 'cleaned') {
     return {
-      result: '任务已完成',
-      detail: '目标网盘中已创建文件。',
+      result: '已入库',
+      detail: '文件已入库 115。',
       next: null,
       tone: 'success',
     }
