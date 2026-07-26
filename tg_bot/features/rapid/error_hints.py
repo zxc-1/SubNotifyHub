@@ -53,7 +53,8 @@ _CODE_CATEGORY: dict[str, str] = {
     "TASK_SECRET_UNAVAILABLE_AFTER_RESTART": _RESTART,
 }
 
-_SUPPORTED_DISKS = "115、夸克、UC、百度、123云盘、天翼、迅雷、PikPak"
+# 仅列秒传「来源」网盘；115 只作转存目标，不接受 115 分享来源。
+_SUPPORTED_DISKS = "夸克、UC、百度、123云盘、天翼、迅雷、PikPak、阿里云盘"
 
 
 def _rapid_prefix() -> str:

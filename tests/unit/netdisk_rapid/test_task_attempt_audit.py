@@ -17,7 +17,9 @@ def test_attempt_phases_have_stable_names_and_redact_secrets():
 
 
 def test_expected_audit_phase_names_are_documented_for_ui_contract():
-    assert {
+    # UI 契约依赖的 phase 名集合。same_provider_receive 是 115 同盘接收移除后的
+    # 历史遗留 phase：已无生产者，但旧任务记录仍可能带它，前端必须继续能渲染。
+    expected = {
         "source_metadata_bridge",
         "preflight_range",
         "target_rapid_init",
@@ -27,3 +29,8 @@ def test_expected_audit_phase_names_are_documented_for_ui_contract():
         "upload_fallback",
         "cleanup",
     }
+
+    # phase 是自由字符串字段，这里锁定集合本身，避免有人改名而前端映射漏配。
+    attempt = TransferAttemptRecord(TransferMode.REJECT, phase="target_rapid_init")
+    assert attempt.phase in expected
+    assert len(expected) == 8

@@ -2,15 +2,21 @@
 // features/rapid/RapidTasksPage.vue —— 秒传任务监控主页
 // 复用 dedup 页面外壳（.legacy-page-dedup + MediaNav 统一导航）+ 自有列表/筛选/抽屉。
 
-import { computed, onBeforeUnmount, onMounted } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useRapidStore } from './store'
-import { isRunningTask } from './utils'
+import {
+  RAPID_CARD_GAP,
+  RAPID_CARD_HEIGHT,
+  RAPID_CARD_HEIGHT_NARROW,
+  RAPID_CARD_NARROW_QUERY,
+  isRunningTask,
+} from './utils'
 import { useToast } from '@/composables/useToast'
 import { useVirtualList } from '@/composables/useVirtualList'
 import AsyncState from '@/components/AsyncState.vue'
-import Icon from '@/components/Icon.vue'
 
+import RapidStatusHero from './components/RapidStatusHero.vue'
 import RapidStatusTabs from './components/RapidStatusTabs.vue'
 import RapidTaskCard from './components/RapidTaskCard.vue'
 import RapidTaskDetail from './components/RapidTaskDetail.vue'
@@ -25,6 +31,16 @@ import './rapid.css'
 const store = useRapidStore()
 const toast = useToast()
 const { list, visibleItems } = storeToRefs(store)
+
+// 窄屏卡片会换行变高（rapid.css 同一断点下 --rapid-card-h 变大），虚拟行高必须跟着变，
+// 否则每行都按桌面高度定位，累积偏移会让卡片和滚动位置错开。
+const isNarrow = ref(false)
+let narrowMql: MediaQueryList | null = null
+function syncNarrow(): void {
+  isNarrow.value = !!narrowMql?.matches
+}
+const cardHeight = computed(() => (isNarrow.value ? RAPID_CARD_HEIGHT_NARROW : RAPID_CARD_HEIGHT))
+
 const {
   containerRef: virtualTaskContainerRef,
   containerStyle: virtualTaskContainerStyle,
@@ -32,8 +48,10 @@ const {
   visibleItems: virtualTaskItems,
 } = useVirtualList({
   items: visibleItems,
-  itemHeight: 172,
-  itemGap: 12,
+  // 卡片高度是固定值，与 RapidTaskCard 的 --rapid-card-h 同源；
+  // 两边一旦漂移，虚拟行的 padding 位移就会和真实卡片错位。
+  itemHeight: cardHeight,
+  itemGap: RAPID_CARD_GAP,
   overscan: 4,
 })
 
@@ -44,7 +62,19 @@ const counts = computed(() => {
   const success = list.value.items.filter(
     (t) => t.status === 'success' || t.status === 'cleaned',
   ).length
-  return { all, running, failed, success }
+  // 等待确认是唯一需要用户动手的状态，hero 单独提出来；它同时也计入 running。
+  const waiting = list.value.items.filter((t) => t.status === 'awaiting_confirmation').length
+  return { all, running, waiting, failed, success }
+})
+
+// 最近一次任务状态变更时间：给 hero 一个「系统还在动」的时间锚点。
+const latestUpdatedAt = computed(() => {
+  let newest = 0
+  for (const t of list.value.items) {
+    const ms = Date.parse(String(t.updated_at ?? ''))
+    if (Number.isFinite(ms) && ms > newest) newest = ms
+  }
+  return newest
 })
 
 async function onRetry(taskId: string): Promise<void> {
@@ -66,9 +96,16 @@ async function onCancel(taskId: string): Promise<void> {
 }
 
 onMounted(() => {
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    narrowMql = window.matchMedia(RAPID_CARD_NARROW_QUERY)
+    syncNarrow()
+    narrowMql.addEventListener('change', syncNarrow)
+  }
   void store.loadTasks()
 })
 onBeforeUnmount(() => {
+  narrowMql?.removeEventListener('change', syncNarrow)
+  narrowMql = null
   store.dispose()
 })
 </script>
@@ -81,14 +118,7 @@ onBeforeUnmount(() => {
           <MediaNav />
         </div>
         <section id="page-rapid" class="dedup-tab-panel" role="tabpanel">
-          <div class="rapid-header">
-            <div class="rapid-header-actions">
-              <router-link to="/admin/config" class="btn btn-secondary btn-sm">
-                <Icon name="settings" :size="14" />
-                去配置
-              </router-link>
-            </div>
-          </div>
+          <RapidStatusHero :counts="counts" :latest-at="latestUpdatedAt" />
 
           <RapidStatusTabs :active="list.filter" :counts="counts" @change="store.setFilter" />
 

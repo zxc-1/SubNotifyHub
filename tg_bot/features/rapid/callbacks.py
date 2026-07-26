@@ -73,7 +73,7 @@ async def process_rapid_callback(cb: dict[str, Any]) -> None:
         await tg_send_message(chat_id, "📂 目标目录沿用离线下载默认目录；可在 /lixian 中修改，单次提交可追加 dir=<cid>。")
         return
     if action == "help":
-        await tg_send_message(chat_id, "❓ 发送 /rapid <分享链接> 创建秒传任务。支持 quark/uc/baidu/123/189/xunlei/pikpak，115 链接需显式 /rapid。")
+        await tg_send_message(chat_id, "❓ 发送 /rapid <分享链接> 创建秒传任务。支持 quark/uc/baidu/123/189/xunlei/pikpak/aliyun 分享链接。")
         return
     await tg_send_message(chat_id, "未识别按钮操作")
 

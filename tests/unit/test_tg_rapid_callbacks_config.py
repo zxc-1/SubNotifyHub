@@ -459,3 +459,30 @@ async def test_list_callback_shows_runtime_unavailable_when_facade_provider_fail
     assert "暂无任务" not in text
     assert "secret-token" not in text
     assert "download.example" not in text
+
+
+@pytest.mark.asyncio
+async def test_help_text_does_not_promise_115_support(monkeypatch: pytest.MonkeyPatch) -> None:
+    """115 已从秒传来源移除（含显式 /rapid），帮助文案不得再承诺 115。"""
+    sent: list[str] = []
+
+    async def _fake_answer(_cb_id: str, _text: str) -> None:
+        return None
+
+    async def _fake_send(_chat_id: int, text: str, **_kwargs: Any) -> None:
+        sent.append(text)
+
+    monkeypatch.setattr(callbacks, "tg_answer_callback", _fake_answer)
+    monkeypatch.setattr(callbacks, "tg_send_message", _fake_send)
+
+    await callbacks.process_rapid_callback(
+        {
+            "id": "cb",
+            "data": "rapid:help",
+            "message": {"message_id": 501, "chat": {"id": 1001}},
+            "from": {"id": 2002},
+        }
+    )
+
+    assert len(sent) == 1
+    assert "115" not in sent[0]

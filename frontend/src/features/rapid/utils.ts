@@ -11,6 +11,17 @@ import {
 
 export { formatBytes, formatNumber, relativeTime, formatDateTime } from '../dedup/utils'
 
+// ============ 卡片行高（虚拟滚动单一真源） ============
+// 任务卡是固定高度的：卡片 CSS 用 --rapid-card-h，虚拟列表用同一常量做 itemHeight。
+// 两边必须同源，否则行高与实际卡高一漂移，列表就会出现重叠/空隙（历史 bug）。
+// 数值即 rapid.css 中 --rapid-card-h 的实测渲染高度（含 1px 上下边框）：
+// 桌面 148px / ≤768px 窄屏 176px（窄屏动作按钮换行占一行）。
+export const RAPID_CARD_HEIGHT = 148
+export const RAPID_CARD_HEIGHT_NARROW = 176
+export const RAPID_CARD_GAP = 12
+// 与 rapid.css 里切换 --rapid-card-h 的媒体查询同一个断点。
+export const RAPID_CARD_NARROW_QUERY = '(max-width: 768px)'
+
 // ============ 状态配置表 ============
 
 export interface StatusMeta {

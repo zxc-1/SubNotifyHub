@@ -513,6 +513,62 @@ async def test_fake_server_upload_fallback_reads_chunks_without_secret_leak() ->
     assert target.chunks == [b"abc", b"def"]
 
 
+async def test_real_runtime_rejects_115_share_url_as_source(monkeypatch: pytest.MonkeyPatch) -> None:
+    """115 已完全移出秒传来源：真实 facade + 真实检测器下提交 115 链接必须被拒。
+
+    契约层用的是 FakeFacade（任何 URL 都收），证明不了真实判定；这里走完整运行时接线。
+    """
+    fake_server = RuntimeOpenListMoveFakeServer()
+
+    async def get_fake_http_client():
+        return fake_server
+
+    monkeypatch.setattr(runtime_factory_module, "get_http_client", get_fake_http_client)
+
+    settings = SimpleNamespace(
+        NETDISK_RAPID_ENABLED=True,
+        NETDISK_RAPID_OPENLIST_BASE_URL=fake_server.base_url,
+        NETDISK_RAPID_OPENLIST_TOKEN="fixture-token",
+        NETDISK_RAPID_ALLOW_HYBRID_HASH=True,
+        NETDISK_RAPID_HYBRID_MAX_BYTES=3 * 1024 * 1024 * 1024,
+        NETDISK_RAPID_UPLOAD_FALLBACK_ENABLED=False,
+        NETDISK_RAPID_UPLOAD_FALLBACK_MAX_BYTES=0,
+        NETDISK_RAPID_UPLOAD_FALLBACK_CONFIRM=False,
+        NETDISK_RAPID_CLEANUP_INTERVAL_SECONDS=3600,
+        NETDISK_RAPID_TEMP_RESOURCE_TTL_SECONDS=3600,
+        CLOUD115_COOKIE="UID=fixture",
+        CLOUD115_OPEN_ACCESS_TOKEN=None,
+        CLOUD115_OPEN_REFRESH_TOKEN=None,
+        WEBSOCKET_ENABLED=False,
+    )
+    factory = NetdiskRapidRuntimeFactory(settings=settings, store=AsyncInMemoryNetdiskRapidStore())
+    app = FastAPI()
+    runtime = await factory.startup(app)
+    assert runtime is not None
+
+    try:
+        for raw_url in ("https://115.com/s/swn123", "https://115cdn.com/s/swn123"):
+            receipt = await runtime.facade.submit_share(
+                raw_url=raw_url,
+                password="abcd",
+                target_cid="0",
+                target_type="115_normal",
+                options=RapidOptions(),
+            )
+            await runtime.worker.join()
+
+            task = await runtime.store.get_task(receipt.task_id)
+            assert task is not None
+            assert task.status is TaskStatus.FAILED
+            assert task.error_code == "SOURCE_UNSUPPORTED_PROVIDER"
+            # 关键：115 来源在任何阶段都不得触发 115 同盘接收或真实传输。
+            assert fake_server.source_body_gets == 0
+            assert fake_server.rapid_upload_calls == 0
+            assert fake_server.move_submissions == 0
+    finally:
+        await factory.shutdown(app)
+
+
 async def test_owned_quark_source_moves_once_after_confirmation_without_body_read(monkeypatch: pytest.MonkeyPatch) -> None:
     fake_server = RuntimeOpenListMoveFakeServer()
 
