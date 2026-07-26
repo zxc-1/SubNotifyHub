@@ -206,15 +206,14 @@ async function onBatchCancel(): Promise<void> {
     @close="store.closeDrawer()"
   >
     <template v-if="task">
+      <!-- 结论区：状态 + 一句话结果当标题，细节与下一步跟在后面 -->
       <div class="rapid-result-summary" :class="`is-${summary.tone}`">
         <div class="rapid-result-status">
           <span class="chip" :class="chipClass">{{ meta.label }}</span>
         </div>
-        <div class="rapid-result-line">
-          <span class="rapid-result-label">当前结果</span>
-          <strong>{{ summary.result }}</strong>
-        </div>
-        <p class="rapid-result-detail">{{ summary.detail }}</p>
+        <div class="rapid-result-label">当前结果</div>
+        <div class="rapid-result-headline">{{ summary.result }}</div>
+        <p v-if="summary.detail" class="rapid-result-detail">{{ summary.detail }}</p>
         <div v-if="summary.next" class="rapid-result-next">
           <span class="rapid-result-label">下一步</span>
           <strong>{{ summary.next }}</strong>
@@ -223,18 +222,12 @@ async function onBatchCancel(): Promise<void> {
           <div class="rapid-progress-track">
             <div class="rapid-progress-fill" :style="{ width: percent + '%' }" />
           </div>
-          <span class="rapid-progress-text">
-            {{ formatBytes(task.progress_bytes) }} / {{ formatBytes(task.total_bytes) }}（{{
-              percent
-            }}%）
-          </span>
-        </div>
-      </div>
-
-      <div class="rapid-detail-rows">
-        <div v-for="row in rows" :key="row.k" class="rapid-detail-row">
-          <span class="rapid-detail-k">{{ row.k }}</span>
-          <span class="rapid-detail-v">{{ row.v }}</span>
+          <div class="rapid-progress-text">
+            <span class="rapid-progress-bytes">
+              {{ formatBytes(task.progress_bytes) }} / {{ formatBytes(task.total_bytes) }}
+            </span>
+            <span class="rapid-progress-pct">{{ percent }}%</span>
+          </div>
         </div>
       </div>
 
@@ -242,14 +235,14 @@ async function onBatchCancel(): Promise<void> {
         v-if="task.status === 'failed' && (task.error_code || task.error_message)"
         class="rapid-detail-error"
       >
-        <div class="rapid-detail-error-title">任务未完成</div>
+        <div class="rapid-section-title">任务未完成</div>
         <div class="rapid-err-msg">
           {{ userFacingError(task.error_code, task.error_message) }}
         </div>
       </div>
 
-      <div v-if="keyProgress.length" class="rapid-key-progress-block">
-        <div class="rapid-detail-error-title">关键进展</div>
+      <div v-if="keyProgress.length" class="rapid-section">
+        <div class="rapid-section-title">关键进展</div>
         <ol class="rapid-key-progress-list">
           <li
             v-for="item in keyProgress"
@@ -262,8 +255,18 @@ async function onBatchCancel(): Promise<void> {
         </ol>
       </div>
 
-      <div v-if="batch" class="rapid-batch-block">
-        <div class="rapid-detail-error-title">所属批量 · {{ batch.batch_id }}</div>
+      <div v-if="rows.length" class="rapid-section">
+        <div class="rapid-section-title">任务信息</div>
+        <div class="rapid-detail-rows">
+          <template v-for="row in rows" :key="row.k">
+            <span class="rapid-detail-k">{{ row.k }}</span>
+            <span class="rapid-detail-v">{{ row.v }}</span>
+          </template>
+        </div>
+      </div>
+
+      <div v-if="batch" class="rapid-section">
+        <div class="rapid-section-title">所属批量 · {{ batch.batch_id }}</div>
         <div class="rapid-batch-counts">
           <span class="chip success">成功 {{ batch.success_count }}</span>
           <span class="chip error">失败 {{ batch.failed_count }}</span>
@@ -271,7 +274,7 @@ async function onBatchCancel(): Promise<void> {
           <span class="chip info">进行 {{ batch.running_count }}</span>
           <span class="chip">发现 {{ batch.discovered_count }}</span>
         </div>
-        <div class="rapid-task-actions" style="margin-top: 10px">
+        <div class="rapid-task-actions" style="margin-top: 12px">
           <button
             type="button"
             class="btn btn-secondary btn-sm"

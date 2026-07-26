@@ -1,13 +1,15 @@
 /* features/rapid/rapid.css —— 秒传任务监控私有样式
- * 复用媒体管理页的 chip/btn/drawer/card 体系，这里只补充 rapid 特有的进度条、任务卡片布局、详情行。
+ * 复用媒体管理页的 chip/btn/drawer/card 体系，这里只补充 rapid 特有的
+ * 任务卡片栅格、进度条、详情分区。
+ * hero 样式随组件走 scoped（RapidStatusHero.vue），不在此文件。
  */
 
-/* ============ 页面头部 ============ */
-.rapid-header {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  margin-bottom: 20px;
+.legacy-page-dedup #page-rapid,
+.drawer {
+  /* 卡高单一来源：JS 侧 RAPID_CARD_HEIGHT / RAPID_CARD_GAP 与此同源。
+     虚拟列表按固定行高算位移，卡片任何形态都不得改变这两个值。 */
+  --rapid-card-h: 148px;
+  --rapid-card-gap: 12px;
 }
 
 /* ============ 状态 Tab 计数徽标 ============ */
@@ -23,18 +25,25 @@
   border-radius: 9px;
   font-size: var(--fs-xs);
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
   color: var(--muted);
+}
+:root[data-theme='light'] .rapid-tab-count {
+  background: rgba(15, 23, 42, 0.08);
 }
 .tab-seg-btn[aria-selected='true'] .rapid-tab-count {
   background: rgba(255, 255, 255, 0.15);
   color: var(--text);
+}
+:root[data-theme='light'] .tab-seg-btn[aria-selected='true'] .rapid-tab-count {
+  background: rgba(15, 23, 42, 0.12);
 }
 
 /* ============ 任务列表 ============ */
 .rapid-task-list {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--rapid-card-gap);
 }
 .rapid-task-list-virtual {
   padding-right: 4px;
@@ -43,90 +52,220 @@
 .rapid-task-list-virtual-inner {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--rapid-card-gap);
 }
 
 /* ============ 任务卡片 ============ */
+/* 高度锁定：内容分区用 grid 行分配，超出部分靠各行自身截断，不撑卡。 */
 .rapid-task-card {
-  padding: 16px;
+  position: relative;
+  display: flex;
+  height: var(--rapid-card-h);
+  padding: 0;
   cursor: pointer;
-  transition: all var(--motion-fast) var(--easing);
+  transition:
+    background var(--motion-fast) var(--easing),
+    border-color var(--motion-fast) var(--easing),
+    transform var(--motion-fast) var(--easing);
 }
 .rapid-task-card:hover {
   background: rgba(255, 255, 255, 0.03);
   border-color: var(--border-strong);
+  transform: translateY(-1px);
 }
-.rapid-task-card.is-batch-child {
-  border-left: 3px solid var(--accent);
+:root[data-theme='light'] .rapid-task-card:hover {
+  background: rgba(15, 23, 42, 0.02);
+}
+
+/* 左侧状态色条：状态的第一眼锚点，不参与文字排版 */
+.rapid-task-rail {
+  flex: 0 0 3px;
+  align-self: stretch;
+  background: var(--state-idle, #64748b);
+}
+.rapid-task-card.is-running .rapid-task-rail {
+  background: var(--state-info);
+}
+.rapid-task-card.is-waiting .rapid-task-rail {
+  background: var(--state-warning);
+}
+.rapid-task-card.is-failed .rapid-task-rail {
+  background: var(--state-error);
+}
+.rapid-task-card.is-success .rapid-task-rail {
+  background: var(--state-success);
+}
+.rapid-task-card.is-skipped .rapid-task-rail {
+  background: var(--state-warning);
+}
+/* 批量子任务：色条加宽，取代原先与状态语义打架的 accent 左边框 */
+.rapid-task-card.is-batch-child .rapid-task-rail {
+  flex-basis: 5px;
+}
+
+.rapid-task-body {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  /* 头 / 文件名 / 路由 / 状态槽 / 操作：行高由内容定，状态槽吃掉剩余空间 */
+  grid-template-rows: auto auto auto 1fr auto;
+  gap: 4px;
+  padding: 12px 16px;
 }
 
 .rapid-task-head {
   display: flex;
   align-items: center;
-  gap: 10px;
-  margin-bottom: 8px;
+  gap: 8px;
+  min-width: 0;
 }
+.rapid-task-status {
+  flex: none;
+  font-weight: 600;
+}
+.rapid-live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: livePulse 1.6s ease-in-out infinite;
+}
+.rapid-task-batch {
+  flex: none;
+  height: 20px;
+  padding: 0 8px;
+  font-size: var(--fs-xs);
+}
+/* 时间推到最右：与状态 chip 拉开，不再挤在文件名旁边 */
+.rapid-task-time {
+  margin-left: auto;
+  flex: none;
+  font-size: var(--fs-sm);
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 文件名是卡片主标题，字号/字重明显高于周边 */
 .rapid-task-name {
-  flex: 1;
   font-size: var(--fs-md);
-  font-weight: 500;
+  font-weight: 600;
   color: var(--text);
+  letter-spacing: -0.2px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.rapid-task-time {
-  font-size: var(--fs-sm);
-  color: var(--faint);
-}
 
+/* 路由行：来源 → 目标，节点比连接符更重 */
 .rapid-task-meta {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
+  min-width: 0;
   font-size: var(--fs-sm);
   color: var(--muted);
-  margin-bottom: 10px;
+}
+.rapid-route {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.rapid-route-node {
+  color: var(--text-strong);
+}
+.rapid-route-sub {
+  color: var(--faint);
+}
+.rapid-route-arrow {
+  color: var(--faint);
+}
+.rapid-task-mode {
+  flex: none;
+  margin-left: auto;
+  padding: 1px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+/* ============ 状态槽（进度 / 错误 / 结果 三选一，高度恒定） ============ */
+.rapid-task-slot {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+  overflow: hidden;
+}
+.rapid-task-rest {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 卡内错误只给一行结论，完整信息在抽屉；不再用色块抢视觉 */
+.rapid-task-error {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  min-width: 0;
+}
+.rapid-task-error::before {
+  content: '';
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--state-error);
+}
+.rapid-task-error .rapid-err-msg {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* ============ 进度条 ============ */
 .rapid-progress {
-  margin-bottom: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
 }
 .rapid-progress-track {
-  height: 6px;
-  background: rgba(255, 255, 255, 0.05);
-  border-radius: 3px;
+  height: 5px;
+  background: rgba(255, 255, 255, 0.06);
+  border-radius: var(--radius-pill);
   overflow: hidden;
-  margin-bottom: 6px;
+}
+:root[data-theme='light'] .rapid-progress-track {
+  background: rgba(15, 23, 42, 0.08);
 }
 .rapid-progress-fill {
   height: 100%;
-  background: linear-gradient(90deg, var(--accent), var(--accent2));
-  border-radius: 3px;
-  transition: width 0.3s ease;
+  background: linear-gradient(90deg, var(--accent), var(--accent-2));
+  border-radius: var(--radius-pill);
+  transition: width var(--motion) var(--easing);
 }
 .rapid-progress-text {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
   font-size: var(--fs-xs);
   color: var(--faint);
+  font-variant-numeric: tabular-nums;
 }
-
-/* ============ 错误信息 ============ */
-.rapid-task-error {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 10px;
-  background: rgba(239, 68, 68, 0.08);
-  border: 1px solid rgba(239, 68, 68, 0.2);
-  border-radius: var(--radius-sm);
-  margin-bottom: 10px;
-}
-.rapid-err-code {
-  font-size: var(--fs-xs);
+.rapid-progress-pct {
+  flex: none;
   font-weight: 600;
-  color: var(--state-error);
-  font-family: var(--font-mono, monospace);
+  color: var(--muted);
 }
 .rapid-err-msg {
   font-size: var(--fs-sm);
@@ -136,35 +275,43 @@
 /* ============ 任务操作按钮 ============ */
 .rapid-task-actions {
   display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
 }
 
 /* ============ 详情抽屉内容 ============ */
-/* 当前结果与下一步 */
+/* 当前结果与下一步：抽屉的主结论区 */
 .rapid-result-summary {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 14px;
+  gap: 8px;
+  padding: 16px;
   background: rgba(255, 255, 255, 0.03);
   border: 1px solid var(--border);
+  border-left: 3px solid var(--state-idle, #64748b);
   border-radius: var(--radius-sm);
-  margin-bottom: 14px;
+  margin-bottom: 18px;
   font-size: var(--fs-base);
   color: var(--muted);
 }
+.rapid-result-summary.is-running {
+  border-left-color: var(--state-info);
+}
 .rapid-result-summary.is-waiting {
-  background: rgba(245, 158, 11, 0.08);
-  border-color: rgba(245, 158, 11, 0.3);
+  background: rgba(245, 158, 11, 0.07);
+  border-color: rgba(245, 158, 11, 0.24);
+  border-left-color: var(--state-warning);
 }
 .rapid-result-summary.is-failed {
-  background: rgba(239, 68, 68, 0.08);
-  border-color: rgba(239, 68, 68, 0.24);
+  background: rgba(239, 68, 68, 0.07);
+  border-color: rgba(239, 68, 68, 0.22);
+  border-left-color: var(--state-error);
 }
 .rapid-result-summary.is-success {
-  background: rgba(34, 197, 94, 0.07);
-  border-color: rgba(34, 197, 94, 0.22);
+  background: rgba(34, 197, 94, 0.06);
+  border-color: rgba(34, 197, 94, 0.2);
+  border-left-color: var(--state-success);
 }
 :root[data-theme='light'] .rapid-result-summary {
   background: rgba(15, 23, 42, 0.03);
@@ -173,139 +320,181 @@
   display: flex;
   align-items: center;
 }
-.rapid-result-line,
-.rapid-result-next {
-  display: flex;
-  align-items: baseline;
-  gap: 12px;
-}
-.rapid-result-label {
-  flex: 0 0 68px;
-  color: var(--faint);
-  font-size: var(--fs-sm);
-}
-.rapid-result-line strong,
-.rapid-result-next strong {
-  color: var(--text);
+/* 结论本身当标题排，不再是「当前结果: xxx」的表格行 */
+.rapid-result-headline {
+  font-size: 17px;
   font-weight: 600;
+  color: var(--text);
+  letter-spacing: -0.3px;
+  line-height: 1.35;
 }
 .rapid-result-detail {
   margin: 0;
   color: var(--muted);
   line-height: 1.6;
 }
-.rapid-result-progress {
-  padding-top: 2px;
+.rapid-result-next {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-top: 2px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
 }
-.rapid-detail-rows {
+.rapid-result-label {
+  flex: none;
+  color: var(--faint);
+  font-size: var(--fs-sm);
+}
+.rapid-result-next strong {
+  color: var(--text);
+  font-weight: 600;
+}
+.rapid-result-progress {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  margin-top: 16px;
-  padding-top: 16px;
+  gap: 5px;
+  padding-top: 4px;
+}
+
+/* ============ 抽屉分区 ============ */
+.rapid-section {
+  margin-top: 18px;
+  padding-top: 18px;
   border-top: 1px solid var(--border);
 }
-.rapid-detail-row {
-  display: flex;
-  gap: 12px;
+.rapid-section-title {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--faint);
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+  margin-bottom: 10px;
+}
+
+/* 详情键值：键右对齐贴近值，扫读时成对，不像表格 */
+.rapid-detail-rows {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px 14px;
   font-size: var(--fs-base);
 }
 .rapid-detail-k {
-  flex-shrink: 0;
-  width: 120px;
-  color: var(--muted);
+  color: var(--faint);
+  white-space: nowrap;
 }
 .rapid-detail-v {
-  flex: 1;
   color: var(--text);
   word-break: break-all;
 }
 
 .rapid-detail-error {
-  margin-top: 16px;
-  padding: 12px;
-  background: rgba(239, 68, 68, 0.08);
+  margin-top: 18px;
+  padding: 14px;
+  background: rgba(239, 68, 68, 0.07);
   border: 1px solid rgba(239, 68, 68, 0.2);
   border-radius: var(--radius-sm);
 }
-.rapid-detail-error-title {
-  font-size: var(--fs-base);
-  font-weight: 600;
-  color: var(--text);
-  margin-bottom: 8px;
+.rapid-detail-error .rapid-section-title {
+  color: var(--state-error);
 }
 
 /* ============ 用户可读关键进展 ============ */
-.rapid-key-progress-block {
-  margin-top: 16px;
-  padding-top: 16px;
-  border-top: 1px solid var(--border);
-}
+/* 竖线时间轴：节点串成一条链，比一叠等重方框更能表达顺序 */
 .rapid-key-progress-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 .rapid-key-progress-item {
-  padding: 10px 12px;
-  background: rgba(255, 255, 255, 0.025);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  position: relative;
+  padding: 0 0 14px 22px;
   color: var(--text);
   font-size: var(--fs-base);
-  font-weight: 600;
+  line-height: 1.5;
+}
+.rapid-key-progress-item:last-child {
+  padding-bottom: 0;
+}
+/* 节点圆点 */
+.rapid-key-progress-item::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 5px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--surface-2);
+  border: 2px solid var(--border-strong);
+}
+/* 连接线：末项不画 */
+.rapid-key-progress-item::after {
+  content: '';
+  position: absolute;
+  left: 4px;
+  top: 16px;
+  bottom: 0;
+  width: 1px;
+  background: var(--border);
+}
+.rapid-key-progress-item:last-child::after {
+  display: none;
 }
 .rapid-key-progress-item.is-waiting {
-  border-color: rgba(245, 158, 11, 0.3);
+  color: var(--state-warning);
+}
+.rapid-key-progress-item.is-waiting::before {
+  border-color: var(--state-warning);
 }
 .rapid-key-progress-item.is-error {
-  border-color: rgba(239, 68, 68, 0.25);
   color: var(--state-error);
 }
-
-.rapid-batch-block {
-  margin-top: 16px;
-  padding-top: 16px;
-  border-top: 1px solid var(--border);
+.rapid-key-progress-item.is-error::before {
+  border-color: var(--state-error);
 }
+
 .rapid-batch-counts {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin-top: 10px;
+}
+.rapid-batch-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
 }
 
 /* ============ 移动端任务卡片响应式 ============ */
 @media (max-width: 768px) {
-  .rapid-task-head {
-    flex-wrap: wrap;
-    gap: 8px;
+  .legacy-page-dedup #page-rapid {
+    /* 窄屏文件名换行 + 操作按钮铺开，需要更高的卡；仍是固定值，虚拟列表同步读取 */
+    --rapid-card-h: 176px;
+  }
+  .rapid-task-body {
+    padding: 12px 14px;
   }
   .rapid-task-name {
-    flex: 1 1 100%;
     white-space: normal;
     word-break: break-word;
+    /* 两行截断：超长无空格文件名不撑破窄屏，也不改卡高 */
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
   }
-  .rapid-task-time {
-    flex: 0 0 auto;
+  /* 窄屏隐藏传输方式，保留来源→目标主链路 */
+  .rapid-task-mode {
+    display: none;
   }
-  .rapid-task-meta .chip:last-child {
-    display: none; /* 隐藏 transfer_mode */
-  }
-  .rapid-task-actions {
-    flex-direction: column;
-  }
-  .rapid-task-actions .btn {
-    width: 100%;
-  }
-  .rapid-detail-k {
-    width: 90px;
+  .rapid-detail-rows {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px 0;
     font-size: var(--fs-sm);
   }
-  .rapid-detail-v {
-    font-size: var(--fs-sm);
+  .rapid-detail-rows .rapid-detail-v {
+    margin-bottom: 8px;
   }
 }
