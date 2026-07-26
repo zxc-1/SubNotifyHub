@@ -12,7 +12,7 @@ from ports.settings_provider import get_settings
 from ports.tg_bot_api import tg_send_message
 from services.netdisk_rapid.errors import NetdiskRapidError
 from services.netdisk_rapid.options import RapidBatchOptions
-from services.netdisk_rapid.provider_registry import dynamic_openlist_provider_specs, provider_for_host
+from services.netdisk_rapid.provider_registry import SUPPORTED_SHARE_PROVIDERS, dynamic_openlist_provider_specs, provider_for_host
 from services.netdisk_rapid.sanitization import redact_sensitive_text
 from tg_bot.common.bg_tasks import spawn_bg_task
 
@@ -73,6 +73,7 @@ class RapidTaskNotificationContext:
     task_id: str
     provider: str | None = None
     target_label: str | None = None
+    file_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -605,7 +606,11 @@ async def watch_rapid_task_terminal_state(
         task = await resolved_facade.get_task(ctx.task_id)
         status = str(getattr(task, "status", "") or "").strip().lower()
         if status in _TERMINAL_STATUSES:
-            await tg_send_message(ctx.chat_id, _format_terminal_notification(ctx, task, status=status))
+            await tg_send_message(
+                ctx.chat_id,
+                _format_terminal_notification(ctx, task, status=status),
+                reply_markup=_terminal_failure_keyboard(ctx, task, status=status),
+            )
             return
         if status == "awaiting_confirmation":
             # 命中确认闸门：推确认键盘后结束本轮 watcher；用户点确认/取消会重挂 watcher（确认）或收尾（取消）。
@@ -823,47 +828,62 @@ def _terminal_failure_keyboard(ctx: RapidTaskNotificationContext, task: Any, *, 
     return keyboard
 
 
+def _notification_file_name(ctx: RapidTaskNotificationContext, task: Any) -> str | None:
+    for value in (ctx.file_name, getattr(task, "pending_name", None)):
+        normalized = str(value or "").strip()
+        if normalized:
+            return normalized
+
+    source_path = str(getattr(task, "source_path", "") or "").strip()
+    if not source_path or urlparse(source_path).scheme or ("/" not in source_path and "\\" not in source_path):
+        return None
+    return source_path.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1].strip() or None
+
+
+def _notification_target_label(ctx: RapidTaskNotificationContext, task: Any) -> str | None:
+    context_label = str(ctx.target_label or "").strip()
+    if context_label:
+        return context_label
+
+    target_cid = str(getattr(task, "target_cid", "") or "").strip()
+    if target_cid == "0":
+        return "115 默认目录"
+    normalized_cid = _normalize_positive_cid(target_cid)
+    if normalized_cid is None:
+        return None
+    target = resolve_target_dir(normalized_cid)
+    return target.label if target.cid == normalized_cid else None
+
+
+def _notification_provider_label(ctx: RapidTaskNotificationContext, task: Any) -> str | None:
+    display_names = {spec.name: spec.display_name for spec in SUPPORTED_SHARE_PROVIDERS}
+    for value in (ctx.provider, getattr(task, "provider", None)):
+        display_name = display_names.get(str(value or "").strip())
+        if display_name:
+            return display_name
+    return None
+
+
 def _format_terminal_notification(ctx: RapidTaskNotificationContext, task: Any, *, status: str) -> str:
-    provider = str(getattr(task, "provider", "") or ctx.provider or "-")
-    target_label = ctx.target_label or "-"
-    task_id = str(getattr(task, "task_id", "") or ctx.task_id)
-    if status == "success":
-        return redact_rapid_text(
-            "\n".join(
-                [
-                    "✅ 已入库 115",
-                    f"来源：{provider}",
-                    f"目标：{target_label}",
-                    f"任务：{task_id}",
-                ]
-            )
-        )
+    titles = {
+        "success": "✅ 入库完成",
+        "cleaned": "✅ 入库完成",
+        "failed": "❌ 入库失败",
+        "cancelled": "⚠️ 入库已取消",
+        "skipped": "⚠️ 未执行入库",
+    }
+    lines = [titles.get(status, "⚠️ 入库已结束")]
+    for label, value in (
+        ("文件", _notification_file_name(ctx, task)),
+        ("保存到", _notification_target_label(ctx, task)),
+        ("来源", _notification_provider_label(ctx, task)),
+    ):
+        if value:
+            lines.append(f"{label}：{value}")
     if status == "failed":
-        error_code = str(getattr(task, "error_code", "") or "NETDISK_RAPID_TASK_FAILED")
-        error_message = redact_rapid_text(getattr(task, "error_message", "") or "请在 /rapid → 失败任务 中查看详情")
-        return redact_rapid_text(
-            "\n".join(
-                [
-                    "❌ 秒传失败",
-                    f"来源：{provider}",
-                    f"目标：{target_label}",
-                    f"任务：{task_id}",
-                    f"错误码：{error_code}",
-                    f"原因：{error_message}",
-                ]
-            )
-        )
-    return redact_rapid_text(
-        "\n".join(
-            [
-                "⚠️ 秒传任务已结束",
-                f"状态：{status}",
-                f"来源：{provider}",
-                f"目标：{target_label}",
-                f"任务：{task_id}",
-            ]
-        )
-    )
+        reason = str(getattr(task, "error_message", "") or "请在 /rapid → 失败任务 中查看详情").strip()
+        lines.append(f"原因：{reason}")
+    return redact_rapid_text("\n".join(lines))
 
 
 def _host(url: str) -> str:
