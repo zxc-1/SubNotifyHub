@@ -94,6 +94,25 @@ class PersistentNetdiskRapidStore(AsyncInMemoryNetdiskRapidStore):
             )
         return decoded
 
+    async def delete_task(self, task_id: str) -> None:
+        async with self._lock_for(f"task:{task_id}"):
+            current = await self.get_task(task_id)
+            if current is None:
+                raise KeyError(task_id)
+            async with self._connection() as conn:
+                await conn.execute("BEGIN IMMEDIATE")
+                await conn.execute(
+                    "DELETE FROM netdisk_rapid_kv WHERE kind = ? AND key = ?",
+                    ("task", task_id),
+                )
+                await conn.execute(
+                    "DELETE FROM netdisk_rapid_kv WHERE kind = ?",
+                    (f"attempt:{task_id}",),
+                )
+                await conn.commit()
+            self._tasks.pop(task_id, None)
+            self._attempts.pop(task_id, None)
+
     async def update_task(self, task_id: str, patch: TransferTaskPatch) -> TransferTaskRecord:
         async with self._lock_for(f"task:{task_id}"):
             current = await self.get_task(task_id)

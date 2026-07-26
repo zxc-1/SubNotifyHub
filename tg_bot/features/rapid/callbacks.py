@@ -249,9 +249,8 @@ async def _handle_picker_action(action: str, arg: str | None, *, chat_id: int, m
         from .service import submit_rapid_selection
 
         outcome = await submit_rapid_selection(token, dir_index=None)
-        # 提交后移除原清单键盘，防止残留可重复点击（对齐 dcfm/pcancel 的收尾）。
-        await tg_edit_message_kb(chat_id, message_id, "✅ 已提交所选文件。", reply_markup=None)
-        await tg_send_message(chat_id, outcome)
+        # 用真实结果替换选择清单，同时移除键盘，避免失败时仍显示“已提交”。
+        await tg_edit_message_kb(chat_id, message_id, outcome, reply_markup=None)
         pick_jobs.delete_pick_job(token)
         return
 

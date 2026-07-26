@@ -121,6 +121,11 @@ export interface RapidSubmitReceipt {
   accepted_at: string
 }
 
+export interface RapidTaskDeleteResult {
+  task_id: string
+  deleted: true
+}
+
 export interface RapidBatchSubmitReceipt {
   batch_id: string
   kind: 'batch'
@@ -180,6 +185,7 @@ export const ERROR_MESSAGES: Record<string, string> = {
   TASK_RETRY_NOT_ALLOWED: '当前状态不可重试',
   TASK_ALREADY_RUNNING: '任务正在运行中',
   TASK_NOT_AWAITING_CONFIRMATION: '当前任务不需要确认',
+  TASK_DELETE_NOT_ALLOWED: '只能删除独立失败任务',
   SOURCE_UNSUPPORTED_PROVIDER: '不支持的网盘来源',
   SOURCE_SHARE_PARSE_FAILED: '分享链接解析失败',
   SOURCE_IS_DIRECTORY: '来源是目录，非单文件',

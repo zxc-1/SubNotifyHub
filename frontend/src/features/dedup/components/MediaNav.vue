@@ -179,8 +179,10 @@ function isActive(t: TabDef): boolean {
 .media-tab-sub:hover {
   background: var(--surface-3);
 }
+/* 三级选中态刻意区别于一级顶栏 pill（实心 accent 渐变 + 白字）：
+   改用「accent 淡填充 + accent 文字色」，视觉更轻，保证层级越深越弱、不与顶栏抢眼。 */
 .media-tab-sub.on {
-  color: var(--text-on-accent);
-  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  color: var(--accent-text);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
 </style>

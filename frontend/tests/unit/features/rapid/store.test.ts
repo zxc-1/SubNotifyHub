@@ -76,6 +76,7 @@ function createMockApi(): {
     tasksRetry: ReturnType<typeof vi.fn>
     tasksConfirm: ReturnType<typeof vi.fn>
     tasksCancel: ReturnType<typeof vi.fn>
+    tasksDelete: ReturnType<typeof vi.fn>
     batchesGet: ReturnType<typeof vi.fn>
     batchesRetry: ReturnType<typeof vi.fn>
     batchesCancel: ReturnType<typeof vi.fn>
@@ -92,6 +93,7 @@ function createMockApi(): {
     tasksRetry: vi.fn(),
     tasksConfirm: vi.fn(),
     tasksCancel: vi.fn(),
+    tasksDelete: vi.fn(),
     batchesGet: vi.fn(),
     batchesRetry: vi.fn(),
     batchesCancel: vi.fn(),
@@ -109,6 +111,7 @@ function createMockApi(): {
       retry: mocks.tasksRetry,
       confirm: mocks.tasksConfirm,
       cancel: mocks.tasksCancel,
+      delete: mocks.tasksDelete,
     },
     batches: {
       get: mocks.batchesGet,
@@ -766,6 +769,64 @@ describe('useRapidStore', () => {
       expect(store.drawer.task).toBeNull()
       expect(store.drawer.batch).toBeNull()
       expect(store.drawer.error).toBeNull()
+    })
+  })
+
+  // ============ retryTask ============
+
+  describe('deleteTask', () => {
+    async function loadDeleteFixture() {
+      const tasks = [
+        makeTask({ task_id: 't1', status: 'failed', source_path: '/m/DeleteMe.mkv' }),
+        makeTask({ task_id: 't2', status: 'success', source_path: '/m/KeepMe.mkv' }),
+      ]
+      currentMockApi.mocks.tasksList.mockResolvedValue(makePage(tasks))
+      currentMockApi.mocks.tasksAttempts.mockResolvedValue([makeAttempt()])
+      currentMockApi.mocks.mediaResolve.mockResolvedValue({
+        items: {
+          t1: {
+            matched: true,
+            kind: 'movie',
+            title: 'Delete Me',
+            year: 2026,
+            rating: 7.2,
+            poster_url: null,
+            backdrop_url: null,
+          },
+        },
+      })
+      const store = await getStore()
+      await store.loadTasks()
+      await vi.waitFor(() => expect(store.media.t1?.title).toBe('Delete Me'))
+      await store.openTask(tasks[0])
+      await vi.waitFor(() => expect(store.drawer.attempts).toHaveLength(1))
+      return store
+    }
+
+    it('成功后移除列表、media 并关闭当前抽屉', async () => {
+      const store = await loadDeleteFixture()
+      currentMockApi.mocks.tasksDelete.mockResolvedValue({ task_id: 't1', deleted: true })
+
+      await store.deleteTask('t1')
+
+      expect(currentMockApi.mocks.tasksDelete).toHaveBeenCalledWith('t1')
+      expect(store.list.items.map((task) => task.task_id)).toEqual(['t2'])
+      expect(store.visibleItems.map((task) => task.task_id)).toEqual(['t2'])
+      expect(store.media.t1).toBeUndefined()
+      expect(store.drawer.open).toBe(false)
+      expect(store.drawer.taskId).toBeNull()
+    })
+
+    it('API 失败时保留列表、media 和抽屉', async () => {
+      const store = await loadDeleteFixture()
+      currentMockApi.mocks.tasksDelete.mockRejectedValue(new Error('delete failed'))
+
+      await expect(store.deleteTask('t1')).rejects.toThrow('delete failed')
+
+      expect(store.list.items.map((task) => task.task_id)).toEqual(['t1', 't2'])
+      expect(store.media.t1?.title).toBe('Delete Me')
+      expect(store.drawer.open).toBe(true)
+      expect(store.drawer.taskId).toBe('t1')
     })
   })
 

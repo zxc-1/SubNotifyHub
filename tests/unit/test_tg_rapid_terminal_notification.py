@@ -20,7 +20,15 @@ async def test_watch_rapid_task_terminal_state_sends_success_receipt(monkeypatch
         async def get_task(self, task_id: str):
             self.calls += 1
             status = "success" if self.calls >= 2 else "rapiding"
-            return SimpleNamespace(task_id=task_id, status=status, provider="quark_share", error_code=None, error_message=None)
+            return SimpleNamespace(
+                task_id=task_id,
+                status=status,
+                provider="openlist",
+                pending_name="Movie.2026.mkv",
+                target_cid="0",
+                error_code=None,
+                error_message=None,
+            )
 
     async def _fake_send(chat_id: int, text: str, **_kwargs: Any) -> None:
         sent.append((chat_id, text))
@@ -40,7 +48,7 @@ async def test_watch_rapid_task_terminal_state_sends_success_receipt(monkeypatch
         timeout_seconds=10,
     )
 
-    assert sent == [(1001, "✅ 已入库 115\n来源：quark_share\n目标：115 默认目录\n任务：task-1")]
+    assert sent == [(1001, "✅ 入库完成\n文件：Movie.2026.mkv\n保存到：115 默认目录\n来源：夸克")]
 
 
 def test_historical_confirmation_uses_unified_ingest_message() -> None:
@@ -77,7 +85,9 @@ def test_historical_move_success_uses_unified_ingest_receipt() -> None:
         task_id="task-1",
         status="success",
         transfer_mode="openlist_move",
-        provider="quark_share",
+        provider="openlist",
+        source_path="/mount/Movie.mkv",
+        target_cid="0",
         error_code=None,
         error_message=None,
     )
@@ -93,7 +103,75 @@ def test_historical_move_success_uses_unified_ingest_receipt() -> None:
         status="success",
     )
 
-    assert text == "✅ 已入库 115\n来源：quark_share\n目标：115 默认目录\n任务：task-1"
+    assert text == "✅ 入库完成\n文件：Movie.mkv\n保存到：115 默认目录\n来源：夸克"
+
+
+def test_id_only_terminal_context_recovers_file_and_positive_target_without_inventing_source() -> None:
+    task = SimpleNamespace(
+        task_id="task-1",
+        status="success",
+        provider="openlist",
+        pending_name=None,
+        source_path="/mount/movies/Movie.2026.mkv",
+        target_cid="12345",
+        error_code=None,
+        error_message=None,
+    )
+
+    text = service._format_terminal_notification(
+        service.RapidTaskNotificationContext(chat_id=1001, task_id="task-1"),
+        task,
+        status="success",
+    )
+
+    assert text == "✅ 入库完成\n文件：Movie.2026.mkv\n保存到：单次指定目录 (cid=12345)"
+    assert "来源：" not in text
+
+
+@pytest.mark.parametrize(
+    ("status", "title"),
+    [
+        ("cleaned", "✅ 入库完成"),
+        ("cancelled", "⚠️ 入库已取消"),
+        ("skipped", "⚠️ 未执行入库"),
+    ],
+)
+def test_terminal_status_uses_readable_chinese_title(status: str, title: str) -> None:
+    task = SimpleNamespace(
+        status=status,
+        provider="openlist",
+        pending_name=None,
+        source_path="/mount/Movie.mkv",
+        target_cid="0",
+    )
+
+    text = service._format_terminal_notification(
+        service.RapidTaskNotificationContext(chat_id=1001, task_id="task-1"),
+        task,
+        status=status,
+    )
+
+    assert text == f"{title}\n文件：Movie.mkv\n保存到：115 默认目录"
+
+
+def test_terminal_notification_omits_unreliable_fields() -> None:
+    task = SimpleNamespace(
+        status="success",
+        provider="openlist",
+        pending_name=None,
+        source_path="https://example.invalid/share/84",
+        target_cid="invalid",
+    )
+
+    text = service._format_terminal_notification(
+        service.RapidTaskNotificationContext(chat_id=1001, task_id="task-84"),
+        task,
+        status="success",
+    )
+
+    assert text == "✅ 入库完成"
+    assert "84" not in text
+    assert "-" not in text
 
 
 @pytest.mark.asyncio
@@ -137,20 +215,22 @@ async def test_watch_rapid_task_terminal_state_redacts_success_dynamic_fields(mo
 
 @pytest.mark.asyncio
 async def test_watch_rapid_task_terminal_state_sends_failed_receipt_with_redaction(monkeypatch: pytest.MonkeyPatch) -> None:
-    sent: list[str] = []
+    sent: list[tuple[str, dict[str, Any] | None]] = []
 
     class FakeFacade:
         async def get_task(self, task_id: str):
             return SimpleNamespace(
                 task_id=task_id,
                 status="failed",
-                provider="baidu_share",
+                provider="openlist",
+                pending_name="Movie.mkv",
+                target_cid="0",
                 error_code="TARGET_RAPID_MISS",
                 error_message="Bearer secret-token https://download.example/a?token=secret",
             )
 
-    async def _fake_send(_chat_id: int, text: str, **_kwargs: Any) -> None:
-        sent.append(text)
+    async def _fake_send(_chat_id: int, text: str, reply_markup: dict[str, Any] | None = None, **_kwargs: Any) -> None:
+        sent.append((text, reply_markup))
 
     monkeypatch.setattr(service, "tg_send_message", _fake_send, raising=False)
 
@@ -159,7 +239,7 @@ async def test_watch_rapid_task_terminal_state_sends_failed_receipt_with_redacti
             chat_id=1001,
             task_id="task-failed",
             provider="baidu_share",
-            target_label="单次指定目录 (cid=12345)",
+            target_label="115 默认目录",
         ),
         facade=FakeFacade(),
         poll_interval=0,
@@ -167,10 +247,14 @@ async def test_watch_rapid_task_terminal_state_sends_failed_receipt_with_redacti
     )
 
     assert sent
-    assert sent[0].startswith("❌ 秒传失败")
-    assert "错误码：TARGET_RAPID_MISS" in sent[0]
-    assert "secret-token" not in sent[0]
-    assert "download.example" not in sent[0]
+    text, keyboard = sent[0]
+    assert text.startswith("❌ 入库失败\n文件：Movie.mkv\n保存到：115 默认目录\n来源：百度\n原因：")
+    assert "TARGET_RAPID_MISS" not in text
+    assert "task-failed" not in text
+    assert "secret-token" not in text
+    assert "download.example" not in text
+    assert keyboard is not None
+    assert "task-failed" in str(keyboard)
 
 
 @pytest.mark.asyncio
@@ -179,7 +263,15 @@ async def test_watch_rapid_task_terminal_state_sends_cancelled_terminal_receipt(
 
     class FakeFacade:
         async def get_task(self, task_id: str):
-            return SimpleNamespace(task_id=task_id, status="cancelled", provider="uc_share", error_code=None, error_message=None)
+            return SimpleNamespace(
+                task_id=task_id,
+                status="cancelled",
+                provider="openlist",
+                pending_name="Movie.mkv",
+                target_cid="0",
+                error_code=None,
+                error_message=None,
+            )
 
     async def _fake_send(_chat_id: int, text: str, **_kwargs: Any) -> None:
         sent.append(text)
@@ -193,7 +285,7 @@ async def test_watch_rapid_task_terminal_state_sends_cancelled_terminal_receipt(
         timeout_seconds=10,
     )
 
-    assert sent == ["⚠️ 秒传任务已结束\n状态：cancelled\n来源：uc_share\n目标：115 默认目录\n任务：task-cancelled"]
+    assert sent == ["⚠️ 入库已取消\n文件：Movie.mkv\n保存到：115 默认目录\n来源：UC"]
 
 
 @pytest.mark.asyncio
@@ -330,6 +422,86 @@ async def test_schedule_rapid_task_terminal_notification_only_for_successful_tas
     )
 
     assert scheduled == [("tg_rapid_watch:task-1", "tg_rapid", "watch_terminal")]
+
+
+@pytest.mark.asyncio
+async def test_single_task_schedulers_preserve_notification_context(monkeypatch: pytest.MonkeyPatch) -> None:
+    contexts: list[service.RapidTaskNotificationContext] = []
+
+    async def _fake_watch(ctx: service.RapidTaskNotificationContext) -> None:
+        contexts.append(ctx)
+
+    async def _fake_spawn(coro, **_kwargs: Any) -> None:
+        await coro
+
+    monkeypatch.setattr(service, "watch_rapid_task_terminal_state", _fake_watch)
+    monkeypatch.setattr(service, "spawn_bg_task", _fake_spawn)
+
+    await service.schedule_rapid_task_terminal_notification(
+        1001,
+        service.RapidSubmitOutcome(
+            ok=True,
+            task_id="task-direct",
+            provider="quark_share",
+            target_label="115 默认目录",
+        ),
+        file_name="Movie.mkv",
+    )
+    await service.schedule_rapid_task_terminal_notification_for_id(
+        1001,
+        "task-picker",
+        provider="123_share",
+        target_label="单次指定目录 (cid=12345)",
+    )
+
+    assert contexts == [
+        service.RapidTaskNotificationContext(
+            chat_id=1001,
+            task_id="task-direct",
+            provider="quark_share",
+            target_label="115 默认目录",
+            file_name="Movie.mkv",
+        ),
+        service.RapidTaskNotificationContext(
+            chat_id=1001,
+            task_id="task-picker",
+            provider="123_share",
+            target_label="单次指定目录 (cid=12345)",
+        ),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_single_selection_watcher_keeps_provider_and_target(monkeypatch: pytest.MonkeyPatch) -> None:
+    scheduled: list[tuple[int, str, str | None, str | None]] = []
+
+    class FakeFacade:
+        async def submit_selection(self, **_kwargs: Any):
+            return [SimpleNamespace(task_id="task-1")]
+
+    async def _fake_schedule(
+        chat_id: int,
+        task_id: str,
+        *,
+        provider: str | None = None,
+        target_label: str | None = None,
+        file_name: str | None = None,
+    ) -> None:
+        assert file_name is None
+        scheduled.append((chat_id, task_id, provider, target_label))
+
+    monkeypatch.setattr(service, "schedule_rapid_task_terminal_notification_for_id", _fake_schedule)
+    job = SimpleNamespace(chat_id=1001, url="https://pan.quark.cn/s/qid", password=None)
+
+    result = await service._submit_selection_and_watch(
+        FakeFacade(),
+        job,
+        ["fid-1"],
+        service.RapidTargetDir("0", "115 默认目录"),
+    )
+
+    assert "已提交所选 1 个文件" in result
+    assert scheduled == [(1001, "task-1", "quark_share", "115 默认目录")]
 
 
 @pytest.mark.asyncio

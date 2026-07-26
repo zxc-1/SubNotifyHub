@@ -58,8 +58,14 @@ async def test_rapid_command_with_share_creates_task(monkeypatch: pytest.MonkeyP
             status="pending",
         )
 
-    async def _fake_schedule(chat_id: int, outcome: service.RapidSubmitOutcome) -> None:
+    async def _fake_schedule(
+        chat_id: int,
+        outcome: service.RapidSubmitOutcome,
+        *,
+        file_name: str | None = None,
+    ) -> None:
         assert chat_id == 1001
+        assert file_name == "a.mkv"
         events.append(("schedule", outcome.task_id or ""))
 
     monkeypatch.setattr(handlers, "tg_send_message", _fake_send)
@@ -120,8 +126,14 @@ async def test_rapid_url_handler_consumes_supported_non_115_share_and_creates_ta
             ok=True, provider="quark_share", task_id="task-q", status="pending", target_cid="12345", target_label="单次指定目录 (cid=12345)"
         )
 
-    async def _fake_schedule(chat_id: int, outcome: service.RapidSubmitOutcome) -> None:
+    async def _fake_schedule(
+        chat_id: int,
+        outcome: service.RapidSubmitOutcome,
+        *,
+        file_name: str | None = None,
+    ) -> None:
         assert chat_id == 1001
+        assert file_name == "a.mkv"
         events.append(("schedule", outcome.task_id or ""))
 
     async def _fake_probe(_raw_url: str, **_kwargs: Any) -> service.RapidProbeOutcome:

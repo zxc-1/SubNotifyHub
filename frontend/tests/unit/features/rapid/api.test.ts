@@ -131,4 +131,21 @@ describe('Rapid capability API', () => {
     expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ method: 'POST' })
     unmount()
   })
+
+  it('tasks.delete 请求 DELETE 端点并解包结果', async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(
+        jsonResponse({ success: true, data: { task_id: 'task 1', deleted: true } }),
+      )
+    const { api, unmount } = withRapidApi(fetchMock)
+
+    await expect(api.tasks.delete('task 1')).resolves.toEqual({
+      task_id: 'task 1',
+      deleted: true,
+    })
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/netdisk-rapid/tasks/task%201')
+    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ method: 'DELETE' })
+    unmount()
+  })
 })

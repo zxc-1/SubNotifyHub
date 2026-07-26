@@ -97,6 +97,8 @@ export interface DashboardChart {
 export interface FeaturedPick {
   name: string
   desc: string
+  // 可选竖版海报 URL：后端补字段即自动渲染缩略图，缺省时前端优雅降级（不渲染海报位）
+  poster?: string
 }
 
 export interface UpcomingItem {

@@ -289,6 +289,18 @@ export const useRapidStore = defineStore('rapid', () => {
     }
   }
 
+  async function deleteTask(taskId: string): Promise<void> {
+    await api.tasks.delete(taskId)
+    list.items = list.items.filter((task) => task.task_id !== taskId)
+    const nextMedia = { ...media.value }
+    delete nextMedia[taskId]
+    media.value = nextMedia
+    _mediaRequested.delete(taskId)
+    if (drawer.taskId === taskId) closeDrawer()
+    recomputeVisible()
+    if (!hasRunning()) stopRealtime()
+  }
+
   async function retryBatch(batchId: string): Promise<void> {
     const updated = await api.batches.retry(batchId)
     if (drawer.batch && drawer.batch.batch_id === batchId) drawer.batch = updated
@@ -326,6 +338,7 @@ export const useRapidStore = defineStore('rapid', () => {
     retryTask,
     confirmTask,
     cancelTask,
+    deleteTask,
     retryBatch,
     cancelBatch,
     startPolling,

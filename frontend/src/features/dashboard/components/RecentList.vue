@@ -79,9 +79,10 @@ function open(card: PosterVM): void {
       <div style="color: var(--text-muted); font-size: var(--fs-md)">暂无入库记录</div>
     </div>
     <div
-      v-for="card in cards"
+      v-for="(card, i) in cards"
       :key="card.id"
       class="poster-card"
+      :style="{ '--stagger-delay': `${Math.min(i, 11) * 30}ms` }"
       :data-poster-id="card.id"
       :data-url="card.url || undefined"
       :data-target="card.url ? '_blank' : undefined"
@@ -109,6 +110,26 @@ function open(card: PosterVM): void {
 /* 近期入库卡片私有样式（从 dashboard.css 迁入，去 .legacy-page-dashboard 前缀）。
    .poster-tag/.adult-badge 同组件逗号组整迁；light 变体 scoped 后 data-v 落在目标元素。
    .poster-info 等未在迁移范围的类仍由 dashboard.css 全局提供。 */
+/* 卡片逐张淡入：--stagger-delay 由模板按索引注入（每张 30ms），实现 stagger 进场 */
+.poster-card {
+  animation: posterCardIn 0.4s var(--easing) both;
+  animation-delay: var(--stagger-delay, 0ms);
+}
+@keyframes posterCardIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .poster-card {
+    animation: none;
+  }
+}
 .poster-thumb {
   width: 70px;
   height: 105px;

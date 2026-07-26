@@ -61,8 +61,8 @@ async def test_submit_uses_operation_endpoint_and_never_overwrites(operation, ta
                         "tasks": [
                             {
                                 "id": task_id,
-                                "state": "pending",
-                                "status": "queued",
+                                "state": 0,
+                                "status": "",
                                 "progress": 0,
                                 "total_bytes": 10,
                             }
@@ -93,6 +93,8 @@ async def test_submit_uses_operation_endpoint_and_never_overwrites(operation, ta
     ]
     assert submission.task is not None
     assert submission.task.task_id == task_id
+    assert submission.task.state == "pending"
+    assert submission.task.status == "pending"
 
 
 async def test_info_cancel_and_retry_keep_the_selected_copy_operation() -> None:
@@ -103,9 +105,9 @@ async def test_info_cancel_and_retry_keep_the_selected_copy_operation() -> None:
                     "code": 200,
                     "data": {
                         "id": "copy-1",
-                        "state": "running",
-                        "status": "copying",
-                        "progress": 50,
+                        "state": 2,
+                        "status": "uploading",
+                        "progress": 100,
                         "total_bytes": 10,
                     },
                 }
@@ -120,9 +122,53 @@ async def test_info_cancel_and_retry_keep_the_selected_copy_operation() -> None:
     await client.cancel(OpenListTransferOperation.COPY, "copy-1")
     await client.retry(OpenListTransferOperation.COPY, "copy-1")
 
-    assert task.progress == 50.0
+    assert task.state == "succeeded"
+    assert task.status == "uploading"
+    assert task.progress == 100.0
+    assert task.succeeded is True
+    assert task.terminal is True
     assert [(call[1], call[2].get("params")) for call in http.calls] == [
         ("https://openlist.example/api/task/copy/info", {"tid": "copy-1"}),
         ("https://openlist.example/api/task/copy/cancel", {"tid": "copy-1"}),
         ("https://openlist.example/api/task/copy/retry", {"tid": "copy-1"}),
     ]
+
+
+@pytest.mark.parametrize(
+    ("raw_state", "expected_state", "terminal"),
+    [
+        (0, "pending", False),
+        (1, "running", False),
+        (2, "succeeded", True),
+        (3, "canceling", False),
+        (4, "canceled", True),
+        (5, "errored", False),
+        (6, "failing", False),
+        (7, "failed", True),
+        (8, "waiting_retry", False),
+        (9, "before_retry", False),
+    ],
+)
+async def test_info_maps_openlist_v4_numeric_task_states(raw_state: int, expected_state: str, terminal: bool) -> None:
+    http = FakeHttp(
+        [
+            FakeResponse(
+                {
+                    "code": 200,
+                    "data": {
+                        "id": "move-1",
+                        "state": raw_state,
+                        "status": "",
+                        "progress": 0,
+                        "total_bytes": 10,
+                    },
+                }
+            )
+        ]
+    )
+
+    task = await build_client(http).info(OpenListTransferOperation.MOVE, "move-1")
+
+    assert task.state == expected_state
+    assert task.status == expected_state
+    assert task.terminal is terminal

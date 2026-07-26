@@ -243,6 +243,39 @@ async def test_create_update_task_and_attempts_are_stable_and_sanitized(store):
     assert (await store.list_attempts("task-1"))[0] == attempt
 
 
+async def test_delete_task_removes_task_and_all_attempts(store):
+    await store.create_task(make_task("task-delete", status=TaskStatus.FAILED))
+    await store.append_attempt(
+        "task-delete",
+        TransferAttemptRecord(TransferMode.REJECT, phase="submit", run_no=1),
+    )
+    await store.append_attempt(
+        "task-delete",
+        TransferAttemptRecord(TransferMode.REJECT, phase="retry", run_no=2),
+    )
+
+    await store.delete_task("task-delete")
+
+    assert await store.get_task("task-delete") is None
+    assert await store.list_attempts("task-delete") == ()
+
+
+async def test_persistent_delete_survives_store_reopen(tmp_path):
+    db_path = tmp_path / "runtime.db"
+    store = PersistentNetdiskRapidStore(db_path)
+    await store.create_task(make_task("task-delete", status=TaskStatus.FAILED))
+    await store.append_attempt(
+        "task-delete",
+        TransferAttemptRecord(TransferMode.REJECT, phase="submit", run_no=1),
+    )
+
+    await store.delete_task("task-delete")
+    reopened = PersistentNetdiskRapidStore(db_path)
+
+    assert await reopened.get_task("task-delete") is None
+    assert await reopened.list_attempts("task-delete") == ()
+
+
 async def test_openlist_transfer_binding_patch_round_trips(store):
     await store.create_task(make_task())
 

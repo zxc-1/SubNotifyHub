@@ -4,6 +4,10 @@ import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { AbortError } from '@/api/errors'
 import { useDashboardApi } from '@/features/dashboard/api'
 
+// variant：hero = dashboard 主视觉（流动海报墙，弱遮罩）；
+// dim = 内容页氛围背景（静止 + 模糊 + 强遮罩，退成底噪不抢内容）。
+const props = withDefaults(defineProps<{ variant?: 'hero' | 'dim' }>(), { variant: 'hero' })
+
 const dashboardApi = useDashboardApi()
 const urls = ref<string[]>([])
 const loaded = ref(false)
@@ -121,7 +125,11 @@ const row3 = computed(() => sliceRow(14, 8))
 </script>
 
 <template>
-  <div class="global-bg" :class="{ 'is-loaded': loaded && urls.length > 0 }" aria-hidden="true">
+  <div
+    class="global-bg"
+    :class="[`gb-variant-${props.variant}`, { 'is-loaded': loaded && urls.length > 0 }]"
+    aria-hidden="true"
+  >
     <div class="gb-wall">
       <div class="gb-row gb-row--left">
         <div
@@ -167,6 +175,7 @@ const row3 = computed(() => sliceRow(14, 8))
       </div>
     </div>
     <div class="gb-overlay"></div>
+    <div class="gb-noise"></div>
   </div>
 </template>
 
@@ -254,6 +263,55 @@ const row3 = computed(() => sliceRow(14, 8))
       rgba(238, 241, 245, 0.12) 48%,
       rgba(238, 241, 245, 0.03) 100%
     );
+}
+
+/* ============ dim variant：内容页氛围背景 ============
+   海报墙退成"底噪"：整墙模糊 + 停流动 + 近乎全遮罩，
+   只留隐约色块，不与前景表单/筛选/空态抢注意力。
+   停动画后 blur 只算一次（静态层），规避流动时全屏 filter 每帧重栅格化的性能问题。 */
+.gb-variant-dim .gb-wall {
+  filter: brightness(0.5) saturate(0.8) blur(28px);
+}
+.gb-variant-dim .gb-row--left,
+.gb-variant-dim .gb-row--right,
+.gb-variant-dim .gb-row--left2 {
+  animation: none;
+}
+.gb-variant-dim .gb-overlay {
+  background:
+    linear-gradient(
+      180deg,
+      rgba(8, 8, 8, 0.72) 0%,
+      rgba(8, 8, 8, 0.82) 50%,
+      rgba(8, 8, 8, 0.92) 100%
+    );
+}
+:root[data-theme='light'] .gb-variant-dim .gb-wall {
+  filter: brightness(1.05) saturate(0.75) blur(40px);
+  opacity: 0.35;
+}
+:root[data-theme='light'] .gb-variant-dim .gb-overlay {
+  background:
+    linear-gradient(
+      180deg,
+      rgba(238, 241, 245, 0.82) 0%,
+      rgba(238, 241, 245, 0.88) 50%,
+      rgba(238, 241, 245, 0.95) 100%
+    );
+}
+
+/* ============ noise texture：2% 噪点，玻璃拟态更"磨砂" ============ */
+.gb-noise {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.02;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  background-repeat: repeat;
+}
+:root[data-theme='light'] .gb-noise {
+  opacity: 0.03;
+  mix-blend-mode: multiply;
 }
 @keyframes gb-left {
   from {

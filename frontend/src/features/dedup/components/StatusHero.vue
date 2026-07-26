@@ -6,6 +6,7 @@
 import { computed } from 'vue'
 import { storeToRefs } from 'pinia'
 import EventStripe from '../charts/EventStripe.vue'
+import RangeSwitch from '@/components/RangeSwitch.vue'
 import { useDedupStore } from '../store'
 import type { MonitorLog } from '../api'
 import { formatNumber, relativeTime } from '../utils'
@@ -91,20 +92,12 @@ function setRange(v: '24h' | '7d' | '30d'): void {
         </div>
       </div>
       <div class="msh-right">
-        <div class="msh-range range-switch" role="tablist">
-          <button
-            v-for="opt in RANGE_OPTIONS"
-            :key="opt.value"
-            type="button"
-            class="range-item"
-            :class="{ active: monitor.range === opt.value }"
-            role="tab"
-            :aria-selected="monitor.range === opt.value"
-            @click="setRange(opt.value)"
-          >
-            {{ opt.label }}
-          </button>
-        </div>
+        <RangeSwitch
+          class="msh-range"
+          :model-value="monitor.range"
+          :options="RANGE_OPTIONS.map((o) => ({ value: o.value, label: o.label }))"
+          @update:model-value="(v) => setRange(v as '24h' | '7d' | '30d')"
+        />
       </div>
     </div>
     <div class="msh-stripe">

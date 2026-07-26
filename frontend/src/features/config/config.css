@@ -576,6 +576,9 @@ body.scrolled .topbar {
   flex-direction: column;
   gap: 14px;
   position: relative;
+  /* 拉伸到与左侧 ServiceRail 齐高的 grid 行高，配合 .svc-panel flex:1
+     消除单个服务表单较矮时右侧大片裸背景导致的重心失衡。 */
+  align-self: stretch;
 }
 .legacy-page-config .svc-panel {
   background: var(--glass-bg);
@@ -585,6 +588,8 @@ body.scrolled .topbar {
   border-radius: 18px;
   box-shadow: var(--shadow-md);
   overflow: hidden;
+  /* 撑满 workspace 剩余高度，卡片外观填满而非悬空 */
+  flex: 1 1 auto;
 }
 .legacy-page-config .svc-panel[hidden] {
   display: none;

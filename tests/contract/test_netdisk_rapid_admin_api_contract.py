@@ -23,6 +23,8 @@ class FakeFacade:
         self.submitted = []
         self.confirmed: list[str] = []
         self.confirm_error: NetdiskRapidError | None = None
+        self.deleted: list[str] = []
+        self.delete_error: NetdiskRapidError | None = None
         self.capability_refresh_values: list[bool] = []
         self.capability_error: NetdiskRapidError | None = None
         self.capabilities = OpenListCapabilities("discovered", (), datetime(2026, 7, 12, tzinfo=UTC))
@@ -90,6 +92,12 @@ class FakeFacade:
 
     async def cancel_task(self, task_id: str):
         return _task(task_id, status="cancelled")
+
+    async def delete_task(self, task_id: str):
+        self.deleted.append(task_id)
+        if self.delete_error is not None:
+            raise self.delete_error
+        return task_id
 
     async def get_batch(self, batch_id: str):
         return self.batch
@@ -372,6 +380,32 @@ def test_disabled_confirm_returns_stable_error() -> None:
     assert response.status_code == 400
     assert response.json()["error"]["code"] == "NETDISK_RAPID_DISABLED"
     assert facade.confirmed == []
+
+
+def test_delete_task_route_skips_enabled_gate_when_facade_is_available() -> None:
+    facade = FakeFacade()
+
+    with _client(enabled=False, facade=facade) as client:
+        response = client.delete("/api/netdisk-rapid/tasks/task-2")
+
+    assert response.status_code == 200
+    assert response.json()["data"] == {"task_id": "task-2", "deleted": True}
+    assert facade.deleted == ["task-2"]
+
+
+def test_delete_task_route_preserves_not_allowed_error() -> None:
+    facade = FakeFacade()
+    facade.delete_error = NetdiskRapidError(
+        "TASK_DELETE_NOT_ALLOWED",
+        "task status is not deletable: success",
+    )
+
+    with _client(enabled=True, facade=facade) as client:
+        response = client.delete("/api/netdisk-rapid/tasks/task-1")
+
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "TASK_DELETE_NOT_ALLOWED"
+    assert facade.deleted == ["task-1"]
 
 
 def test_tasks_stream_route_is_matched_before_dynamic_task_id() -> None:

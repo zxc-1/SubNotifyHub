@@ -11,6 +11,7 @@ import type {
   RapidMediaResolvePage,
   RapidOpenListCapabilities,
   RapidSubmitReceipt,
+  RapidTaskDeleteResult,
   RapidTaskPage,
   RapidTaskView,
 } from './types'
@@ -60,7 +61,10 @@ export interface RapidApi {
   capabilities: {
     get(refresh?: boolean, signal?: AbortSignal): Promise<RapidOpenListCapabilities>
     // 用「表单当前值」探测（保存前测试连接），而非运行时固化配置。
-    probe(input: { base_url: string; token: string }, signal?: AbortSignal): Promise<RapidOpenListCapabilities>
+    probe(
+      input: { base_url: string; token: string },
+      signal?: AbortSignal,
+    ): Promise<RapidOpenListCapabilities>
   }
   tasks: {
     list(params?: ListTasksParams, signal?: AbortSignal): Promise<RapidTaskPage>
@@ -70,6 +74,7 @@ export interface RapidApi {
     retry(taskId: string): Promise<RapidSubmitReceipt>
     confirm(taskId: string): Promise<RapidSubmitReceipt>
     cancel(taskId: string): Promise<RapidTaskView>
+    delete(taskId: string): Promise<RapidTaskDeleteResult>
   }
   batches: {
     get(batchId: string, signal?: AbortSignal): Promise<RapidBatchView>
@@ -141,6 +146,10 @@ export function useRapidApi(): RapidApi {
         const raw = await api.post(`${PREFIX}/tasks/${encodeURIComponent(taskId)}/cancel`)
         return unwrap<RapidTaskView>(raw)
       },
+      async delete(taskId) {
+        const raw = await api.del(`${PREFIX}/tasks/${encodeURIComponent(taskId)}`)
+        return unwrap<RapidTaskDeleteResult>(raw)
+      },
     },
     batches: {
       async get(batchId, signal) {
@@ -161,7 +170,11 @@ export function useRapidApi(): RapidApi {
     media: {
       async resolve(items, signal) {
         // 首次解析要打 TMDB + 下载海报，给比默认 15s 更宽的超时。
-        const raw = await api.post(`${PREFIX}/media/resolve`, { items }, { signal, timeoutMs: 30000 })
+        const raw = await api.post(
+          `${PREFIX}/media/resolve`,
+          { items },
+          { signal, timeoutMs: 30000 },
+        )
         return unwrap<RapidMediaResolvePage>(raw)
       },
     },

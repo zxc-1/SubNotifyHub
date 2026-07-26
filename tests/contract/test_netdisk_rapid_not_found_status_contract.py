@@ -11,6 +11,9 @@ from services.netdisk_rapid.errors import NetdiskRapidError
 
 
 class NotFoundFacade:
+    async def delete_task(self, task_id: str):
+        raise NetdiskRapidError("TASK_NOT_FOUND", f"task not found: {task_id}")
+
     async def retry_task(self, task_id: str):
         raise NetdiskRapidError("TASK_NOT_FOUND", f"task not found: {task_id}")
 
@@ -47,6 +50,13 @@ def test_retry_task_not_found_returns_404() -> None:
 def test_cancel_task_not_found_returns_404() -> None:
     with _client() as client:
         resp = client.post("/api/netdisk-rapid/tasks/missing/cancel")
+        assert resp.status_code == 404
+        assert resp.json()["error"]["code"] == "TASK_NOT_FOUND"
+
+
+def test_delete_task_not_found_returns_404() -> None:
+    with _client() as client:
+        resp = client.delete("/api/netdisk-rapid/tasks/missing")
         assert resp.status_code == 404
         assert resp.json()["error"]["code"] == "TASK_NOT_FOUND"
 

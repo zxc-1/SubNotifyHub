@@ -4,7 +4,7 @@
 // 只负责:字段输入、本地必填校验、错误抖动、密码可见切换、提交事件。
 // 登录编排(authApi / router / redirect / must_change_password)留在页面层。
 
-import { ref, nextTick } from 'vue'
+import { ref, nextTick, onMounted } from 'vue'
 import Icon from '@/components/Icon.vue'
 
 withDefaults(
@@ -24,6 +24,17 @@ const localError = ref('')
 const errorShake = ref(false)
 const helpOpen = ref(false)
 const userInputRef = ref<HTMLInputElement | null>(null)
+
+// 默认密码提示只在"从未成功登录过本机"时显示（首次部署引导）；
+// 一旦成功登录过（LoginPage 写入 snh_has_logged_in 标记），老用户不再看到常驻提示。
+const showDefaultHint = ref(false)
+onMounted(() => {
+  try {
+    showDefaultHint.value = !window.localStorage.getItem('snh_has_logged_in')
+  } catch {
+    showDefaultHint.value = true
+  }
+})
 
 defineExpose({ focusUser: () => userInputRef.value?.focus() })
 
@@ -146,6 +157,8 @@ function onSubmit(): void {
       <p class="reset-help__note">登录成功后可在「修改密码」页更新为自定义密码。</p>
     </div>
 
-    <p class="hint">默认账号 <b>admin</b> · 默认密码 <b>admin</b>，登录后请立即修改</p>
+    <p v-if="showDefaultHint" class="hint">
+      默认账号 <b>admin</b> · 默认密码 <b>admin</b>，登录后请立即修改
+    </p>
   </section>
 </template>

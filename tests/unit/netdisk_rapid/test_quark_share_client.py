@@ -128,6 +128,32 @@ async def test_open_share_maps_failures(body: object, code: str) -> None:
     assert "cookie-secret" not in exc.value.message
 
 
+async def test_unknown_share_failure_preserves_sanitized_upstream_diagnostics() -> None:
+    client = QuarkShareClient(
+        RouteHttp(
+            [
+                Response(
+                    {
+                        "status": 400,
+                        "code": 49999,
+                        "message": "risk control https://pan.quark.cn/private Cookie=cookie-secret",
+                    }
+                )
+            ]
+        )
+    )
+
+    with pytest.raises(NetdiskRapidError) as exc:
+        await client.open_share("share", None, "cookie-secret")
+
+    assert exc.value.code == "QUARK_SHARE_RESPONSE_INVALID"
+    assert "status=400" in exc.value.message
+    assert "code=49999" in exc.value.message
+    assert "risk control" in exc.value.message
+    assert "[REDACTED_URL]" in exc.value.message
+    assert "cookie-secret" not in exc.value.message
+
+
 async def _session():
     from services.netdisk_rapid.quark_share_client import QuarkShareSession
 

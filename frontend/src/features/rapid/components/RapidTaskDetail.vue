@@ -13,6 +13,7 @@ import { useRapidStore } from '../store'
 import {
   canCancel,
   canConfirm,
+  canDeleteTask,
   canRetry,
   formatBytes,
   formatDateTime,
@@ -38,10 +39,7 @@ const batch = computed(() => drawer.value.batch)
 const attempts = computed(() => drawer.value.attempts)
 const isMoveTask = computed(() => {
   const current = task.value
-  return (
-    current?.transfer_mode === 'openlist_move' ||
-    current?.status === 'moving'
-  )
+  return current?.transfer_mode === 'openlist_move' || current?.status === 'moving'
 })
 const keyProgress = computed(() => (task.value ? keyProgressItems(attempts.value, task.value) : []))
 const busy = ref(false)
@@ -122,6 +120,7 @@ const rows = computed(() => {
 const showRetry = computed(() => !!task.value && canRetry(String(task.value.status)))
 const showCancel = computed(() => !!task.value && canCancel(String(task.value.status)))
 const showConfirm = computed(() => !!task.value && canConfirm(String(task.value.status)))
+const showDelete = computed(() => canDeleteTask(task.value))
 const confirmLabel = computed(() => '继续入库')
 
 async function onRetry(): Promise<void> {
@@ -172,6 +171,27 @@ async function onCancel(): Promise<void> {
     toast.success('已请求取消')
   } catch (err) {
     toast.error(err instanceof Error ? err.message : '取消失败')
+  } finally {
+    busy.value = false
+  }
+}
+
+async function onDelete(): Promise<void> {
+  const current = task.value
+  if (!current) return
+  const ok = await confirm({
+    title: '删除失败记录？',
+    message: '只删除本地失败记录，不会删除网盘文件',
+    okText: '删除记录',
+    danger: true,
+  })
+  if (!ok) return
+  busy.value = true
+  try {
+    await store.deleteTask(current.task_id)
+    toast.success('已删除失败记录')
+  } catch (err) {
+    toast.error(err instanceof Error ? err.message : '删除失败')
   } finally {
     busy.value = false
   }
@@ -248,8 +268,8 @@ async function onBatchCancel(): Promise<void> {
               <!-- 移动类任务对用户隐藏内部链路（provider 等），与下方任务信息区同一契约 -->
               <span v-if="!isMoveTask" class="rapid-media-chip">
                 {{ sourceLabel(task.source_type)
-                }}<template v-if="task.provider"> · {{ task.provider }}</template>
-                → {{ targetLabel(task.target_type) }}
+                }}<template v-if="task.provider"> · {{ task.provider }}</template> →
+                {{ targetLabel(task.target_type) }}
               </span>
             </div>
           </div>
@@ -353,6 +373,17 @@ async function onBatchCancel(): Promise<void> {
     </template>
 
     <template #footer>
+      <button
+        v-if="showDelete"
+        type="button"
+        class="btn btn-danger btn-sm rapid-icon-action"
+        :disabled="busy"
+        aria-label="删除失败任务"
+        title="删除本地失败记录"
+        @click="onDelete"
+      >
+        <Icon name="trash" :size="15" />
+      </button>
       <button
         v-if="showConfirm"
         type="button"

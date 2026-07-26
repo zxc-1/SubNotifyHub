@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import uuid
 from typing import Literal
 
 from services.netdisk_rapid.errors import NetdiskRapidError
@@ -51,7 +52,10 @@ class NetdiskRapidFacade:
 
         bridge = self.share_lister.bridge_for(detected)
         if bridge is not None:
-            saved = await bridge.save_selection(detected, refs=selected, owner_id=f"selection:{detected.provider}:{detected.share_id}")
+            # Repeated submissions of the same share must not reuse a provider-side
+            # temporary folder while the previous save/delete task is still settling.
+            selection_owner_id = f"selection:{detected.provider}:{uuid.uuid4().hex}"
+            saved = await bridge.save_selection(detected, refs=selected, owner_id=selection_owner_id)
             receipts: list[RapidSubmitReceipt] = []
             try:
                 for path in saved.paths:
@@ -187,6 +191,9 @@ class NetdiskRapidFacade:
 
     async def list_task_page(self, *, limit: int, cursor: str | None = None, status: str | None = None):
         return await self.task_service.list_task_page(limit=limit, cursor=cursor, status=status)
+
+    async def delete_task(self, task_id: str) -> str:
+        return await self.task_service.delete_task(task_id)
 
     async def retry_task(self, task_id: str) -> RapidSubmitReceipt:
         return await self.task_service.retry_task(task_id)

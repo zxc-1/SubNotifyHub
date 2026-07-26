@@ -18,6 +18,7 @@ def _listing(*names: str) -> RapidShareListing:
 class FakeBridge:
     def __init__(self) -> None:
         self.calls: list[tuple[str, str]] = []
+        self.selection_owner_ids: list[str] = []
         self.released_holds: list[str] = []
         self.deleted = False
 
@@ -29,6 +30,7 @@ class FakeBridge:
         from types import SimpleNamespace
 
         self.saved_refs = list(refs)
+        self.selection_owner_ids.append(owner_id)
 
         async def release():
             self.deleted = True
@@ -203,3 +205,23 @@ async def test_facade_submit_selection_quark_routes_through_bridge_save_selectio
     assert bridge.released_holds == ["quark-saved:selection-1"]
     assert bridge.deleted is False
     assert [r.task_id for r in receipts] == ["task-1", "task-2"]
+
+
+async def test_facade_repeated_quark_selection_uses_distinct_bridge_owner_ids() -> None:
+    from services.netdisk_rapid.facade import NetdiskRapidFacade
+
+    lister, bridge, _dynamic = build_lister()
+    facade = NetdiskRapidFacade(_FakeTaskService(), capability_gateway=object(), share_lister=lister)
+
+    for _ in range(2):
+        await facade.submit_selection(
+            raw_url="https://pan.quark.cn/s/qid",
+            password=None,
+            refs=["fid-a"],
+            target_cid="0",
+            target_type="115_normal",
+        )
+
+    assert len(bridge.selection_owner_ids) == 2
+    assert all(owner_id.startswith("selection:") for owner_id in bridge.selection_owner_ids)
+    assert len(set(bridge.selection_owner_ids)) == 2

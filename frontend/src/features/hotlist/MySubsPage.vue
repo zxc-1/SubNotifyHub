@@ -12,6 +12,8 @@ import { useDebouncedSync } from '@/composables/useDebouncedSync'
 
 import HotlistChrome from './components/HotlistChrome.vue'
 import Icon from '@/components/Icon.vue'
+import EmptyState from '@/components/EmptyState.vue'
+import Button from '@/components/Button.vue'
 import SubCard from './components/SubCard.vue'
 import ItemsDrawer from './components/ItemsDrawer.vue'
 import EditRulesModal from './components/EditRulesModal.vue'
@@ -192,6 +194,9 @@ function onViewItems(sub: Subscription): void {
 function onGotoDefaults(): void {
   void router.push('/admin/hotlist/defaults')
 }
+function goToBuiltins(): void {
+  void router.push('/admin/hotlist/builtins')
+}
 
 const editingSub = computed<Subscription | null>(() => {
   if (!editing.value.open || !editing.value.listKey) return null
@@ -354,23 +359,23 @@ onBeforeUnmount(() => {
       <div v-else-if="store.loading && !store.ready" class="empty-state">
         <h2>加载中…</h2>
       </div>
-      <div v-else-if="!subs.length" class="empty-state" id="mysubsEmpty">
-        <svg
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.5"
-          viewBox="0 0 24 24"
-          aria-hidden="true"
-        >
-          <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
-        </svg>
-        <h2>暂无订阅</h2>
-        <p>从「发现榜单」中选择感兴趣的榜单订阅</p>
-      </div>
-      <div v-else-if="!filtered.length" class="empty-state">
-        <h2>没有匹配的订阅</h2>
-        <p>调整顶部筛选条件后再试</p>
-      </div>
+      <EmptyState
+        v-else-if="!subs.length"
+        id="mysubsEmpty"
+        icon="star"
+        title="暂无订阅"
+        description="从「发现榜单」中挑选感兴趣的榜单，一键订阅后即可自动追更推送"
+      >
+        <Button variant="primary" size="sm" @click="goToBuiltins">去发现榜单 →</Button>
+      </EmptyState>
+      <EmptyState
+        v-else-if="!filtered.length"
+        icon="search"
+        title="没有匹配的订阅"
+        description="调整顶部筛选条件后再试"
+      >
+        <Button variant="secondary" size="sm" @click="clearFilters">清空筛选</Button>
+      </EmptyState>
       <div v-else class="sub-grid" id="subsGrid">
         <SubCard
           v-for="sub in pagedSubs"

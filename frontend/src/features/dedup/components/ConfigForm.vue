@@ -213,13 +213,15 @@ onMounted(() => {
   background: rgba(245, 158, 11, 0.12);
   border-radius: var(--radius-pill);
 }
+/* 4 项策略在 360px 侧栏挤不下会乱换行，改 2×2 网格：整齐、点击区等宽 */
 .monitor-config-form .seg {
   width: 100%;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
 }
 .monitor-config-form .seg-item {
-  flex: 1;
-  min-width: fit-content;
+  min-width: 0;
 }
 /* seg-item 分段控件项 + form-range 范围滑块私有样式（从 dedup.css 迁入，去 .legacy-page-dedup 前缀）。
    .seg 容器留全局（DedupTabSeg 共享）。:root[light] .seg-item.active scoped 后 data-v 落在目标元素。 */
