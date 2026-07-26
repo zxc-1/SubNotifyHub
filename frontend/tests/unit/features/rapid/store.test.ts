@@ -81,6 +81,7 @@ function createMockApi(): {
     batchesCancel: ReturnType<typeof vi.fn>
     capabilitiesGet: ReturnType<typeof vi.fn>
     capabilitiesProbe: ReturnType<typeof vi.fn>
+    mediaResolve: ReturnType<typeof vi.fn>
   }
 } {
   const mocks = {
@@ -96,6 +97,8 @@ function createMockApi(): {
     batchesCancel: vi.fn(),
     capabilitiesGet: vi.fn(),
     capabilitiesProbe: vi.fn(),
+    // 默认解析为空映射：多数用例不关心媒体装饰，但 loadTasks 会顺手触发它。
+    mediaResolve: vi.fn().mockResolvedValue({ items: {} }),
   }
   const api: RapidApi = {
     tasks: {
@@ -115,6 +118,9 @@ function createMockApi(): {
     capabilities: {
       get: mocks.capabilitiesGet,
       probe: mocks.capabilitiesProbe,
+    },
+    media: {
+      resolve: mocks.mediaResolve,
     },
   }
   return { api, mocks }
@@ -282,6 +288,84 @@ describe('useRapidStore', () => {
 
       expect(_wsSubscriptions.has('rapid.tasks')).toBe(false)
       store.dispose()
+    })
+  })
+
+  // ============ 媒体信息装饰 ============
+
+  describe('media 装饰加载', () => {
+    // loadMediaFor 是 fire-and-forget，等 loadTasks 返回后还要冲刷两层微任务
+    async function flushMicrotasks() {
+      await Promise.resolve()
+      await Promise.resolve()
+      await Promise.resolve()
+    }
+
+    it('loadTasks 后按 task_id+文件名批量解析，并入 media 映射', async () => {
+      const tasks = [
+        makeTask({ task_id: 't1', status: 'success', source_path: '/m/Dune.2024.mkv' }),
+        makeTask({ task_id: 't2', status: 'failed', source_path: '/m/notes.txt' }),
+      ]
+      currentMockApi.mocks.tasksList.mockResolvedValue(makePage(tasks))
+      currentMockApi.mocks.mediaResolve.mockResolvedValue({
+        items: {
+          t1: {
+            matched: true,
+            kind: 'movie',
+            title: '沙丘2',
+            year: 2024,
+            rating: 8.2,
+            poster_url: '/poster_cache/p.jpg',
+            backdrop_url: null,
+          },
+        },
+      })
+
+      const store = await getStore()
+      await store.loadTasks()
+      await flushMicrotasks()
+
+      expect(currentMockApi.mocks.mediaResolve).toHaveBeenCalledWith([
+        { key: 't1', name: 'Dune.2024.mkv' },
+        { key: 't2', name: 'notes.txt' },
+      ])
+      expect(store.media.t1?.title).toBe('沙丘2')
+      expect(store.media.t2).toBeUndefined()
+    })
+
+    it('解析失败静默：不影响列表状态，下次 loadTasks 可重试', async () => {
+      const tasks = [makeTask({ task_id: 't1', status: 'success' })]
+      currentMockApi.mocks.tasksList.mockResolvedValue(makePage(tasks))
+      currentMockApi.mocks.mediaResolve.mockRejectedValueOnce(new Error('tmdb down'))
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+      const store = await getStore()
+      await store.loadTasks()
+      await flushMicrotasks()
+
+      expect(store.list.error).toBeNull()
+      expect(store.media.t1).toBeUndefined()
+
+      currentMockApi.mocks.mediaResolve.mockResolvedValue({ items: {} })
+      await store.loadTasks()
+      await flushMicrotasks()
+
+      expect(currentMockApi.mocks.mediaResolve).toHaveBeenCalledTimes(2)
+      warnSpy.mockRestore()
+    })
+
+    it('已请求过的任务不重复解析', async () => {
+      const tasks = [makeTask({ task_id: 't1', status: 'success' })]
+      currentMockApi.mocks.tasksList.mockResolvedValue(makePage(tasks))
+      currentMockApi.mocks.mediaResolve.mockResolvedValue({ items: {} })
+
+      const store = await getStore()
+      await store.loadTasks()
+      await flushMicrotasks()
+      await store.loadTasks()
+      await flushMicrotasks()
+
+      expect(currentMockApi.mocks.mediaResolve).toHaveBeenCalledTimes(1)
     })
   })
 

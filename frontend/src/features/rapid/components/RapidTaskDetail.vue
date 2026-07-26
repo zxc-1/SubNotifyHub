@@ -1,9 +1,12 @@
 <script setup lang="ts">
 // features/rapid/components/RapidTaskDetail.vue —— 秒传任务详情抽屉
+// 头部媒体横幅：backdrop 虚化打底 + 海报 + 标题/年份/类型/评分 + 关键信息 chips；
+// 未匹配媒体信息时降级为占位海报 + 文件名标题，其余分区不受影响。
 
 import { computed, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import Drawer from '@/components/Drawer.vue'
+import Icon from '@/components/Icon.vue'
 import { useToast } from '@/composables/useToast'
 import { useConfirm } from '@/composables/useConfirm'
 import { useRapidStore } from '../store'
@@ -19,14 +22,16 @@ import {
   sourceLabel,
   statusMeta,
   targetLabel,
+  taskFileName,
   taskSummary,
   userFacingError,
 } from '../utils'
+import RapidPosterThumb from './RapidPosterThumb.vue'
 
 const store = useRapidStore()
 const toast = useToast()
 const { confirm } = useConfirm()
-const { drawer } = storeToRefs(store)
+const { drawer, media } = storeToRefs(store)
 
 const task = computed(() => drawer.value.task)
 const batch = computed(() => drawer.value.batch)
@@ -41,12 +46,32 @@ const isMoveTask = computed(() => {
 const keyProgress = computed(() => (task.value ? keyProgressItems(attempts.value, task.value) : []))
 const busy = ref(false)
 
+const fileName = computed(() => (task.value ? taskFileName(task.value) : ''))
+const mediaInfo = computed(() => {
+  const current = task.value
+  if (!current) return null
+  return media.value[current.task_id] ?? null
+})
+const mediaTitle = computed(() => {
+  const m = mediaInfo.value
+  if (!m?.matched || !m.title) return null
+  return m.year ? `${m.title} (${m.year})` : m.title
+})
+const kindLabel = computed(() => {
+  const m = mediaInfo.value
+  if (!m?.matched) return null
+  return m.kind === 'tv' ? '剧集' : '电影'
+})
+const ratingLabel = computed(() => {
+  const rating = mediaInfo.value?.rating
+  return rating != null && rating > 0 ? rating.toFixed(1) : null
+})
+const backdropUrl = computed(() => mediaInfo.value?.backdrop_url || null)
+
 const title = computed(() => {
   const current = task.value
   if (!current) return '任务详情'
-  const path = current.source_path || current.source_identity || current.task_id
-  const parts = path.split('/').filter(Boolean)
-  return parts.length ? parts[parts.length - 1] : path
+  return fileName.value || current.task_id
 })
 
 const meta = computed(() => statusMeta(task.value ? String(task.value.status) : ''))
@@ -195,6 +220,42 @@ async function onBatchCancel(): Promise<void> {
     @close="store.closeDrawer()"
   >
     <template v-if="task">
+      <!-- 媒体横幅：backdrop 虚化打底，海报 + 标题 + 关键信息 chips -->
+      <div class="rapid-media-hero" :class="{ 'has-backdrop': !!backdropUrl }">
+        <div
+          v-if="backdropUrl"
+          class="rapid-media-backdrop"
+          :style="{ backgroundImage: `url('${backdropUrl}')` }"
+          aria-hidden="true"
+        />
+        <div class="rapid-media-hero-content">
+          <RapidPosterThumb class="rapid-media-poster" :media="mediaInfo" :file-name="fileName" />
+          <div class="rapid-media-info">
+            <div class="rapid-media-title">{{ mediaTitle || fileName }}</div>
+            <div v-if="mediaTitle" class="rapid-media-file" :title="fileName">{{ fileName }}</div>
+            <div class="rapid-media-chips">
+              <span v-if="kindLabel" class="rapid-media-chip">
+                <Icon :name="mediaInfo?.kind === 'tv' ? 'tv' : 'film'" :size="11" />
+                {{ kindLabel }}
+              </span>
+              <span v-if="ratingLabel" class="rapid-media-chip is-rating">
+                <Icon name="star" :size="11" />
+                {{ ratingLabel }}
+              </span>
+              <span v-if="task.total_bytes > 0" class="rapid-media-chip">
+                {{ formatBytes(task.total_bytes) }}
+              </span>
+              <!-- 移动类任务对用户隐藏内部链路（provider 等），与下方任务信息区同一契约 -->
+              <span v-if="!isMoveTask" class="rapid-media-chip">
+                {{ sourceLabel(task.source_type)
+                }}<template v-if="task.provider"> · {{ task.provider }}</template>
+                → {{ targetLabel(task.target_type) }}
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <!-- 结论区：状态 + 一句话结果当标题，细节与下一步跟在后面 -->
       <div class="rapid-result-summary" :class="`is-${summary.tone}`">
         <div class="rapid-result-status">

@@ -26,6 +26,18 @@ export async function authAndMock(page: Page) {
     }),
   )
 
+  // 秒传媒体装饰的默认空响应。rapid 页加载后会自动 POST 此端点；vite preview 继承
+  // server.proxy，未 mock 时请求会穿透到本机真后端（若在跑）→ 真实 401 → 前端误登出，
+  // 整页跳回登录导致各种"element detached"假失败。需要具体数据的 spec 在
+  // authAndMock 之后自行 page.route 覆盖（后注册者优先）。
+  await page.route('**/api/netdisk-rapid/media/resolve', async (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ success: true, data: { items: {} } }),
+    }),
+  )
+
   const handleMockedApi = async (route: Route) => {
     const url = route.request().url()
     const method = route.request().method()

@@ -8,6 +8,7 @@ import type {
   RapidAttemptView,
   RapidBatchView,
   RapidCreateReceipt,
+  RapidMediaResolvePage,
   RapidOpenListCapabilities,
   RapidSubmitReceipt,
   RapidTaskPage,
@@ -74,6 +75,13 @@ export interface RapidApi {
     get(batchId: string, signal?: AbortSignal): Promise<RapidBatchView>
     retry(batchId: string): Promise<RapidBatchView>
     cancel(batchId: string): Promise<RapidBatchView>
+  }
+  media: {
+    // 批量解析文件名的媒体信息（海报/标题/年份），key 由调用方定（这里用 task_id）。
+    resolve(
+      items: Array<{ key: string; name: string }>,
+      signal?: AbortSignal,
+    ): Promise<RapidMediaResolvePage>
   }
 }
 
@@ -148,6 +156,13 @@ export function useRapidApi(): RapidApi {
       async cancel(batchId) {
         const raw = await api.post(`${PREFIX}/batches/${encodeURIComponent(batchId)}/cancel`)
         return unwrap<RapidBatchView>(raw)
+      },
+    },
+    media: {
+      async resolve(items, signal) {
+        // 首次解析要打 TMDB + 下载海报，给比默认 15s 更宽的超时。
+        const raw = await api.post(`${PREFIX}/media/resolve`, { items }, { signal, timeoutMs: 30000 })
+        return unwrap<RapidMediaResolvePage>(raw)
       },
     },
   }

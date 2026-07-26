@@ -3110,6 +3110,46 @@
         "title": "OperationUndoData",
         "type": "object"
       },
+      "RapidMediaResolveItem": {
+        "properties": {
+          "key": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Key",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "name"
+        ],
+        "title": "RapidMediaResolveItem",
+        "type": "object"
+      },
+      "RapidMediaResolveRequest": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RapidMediaResolveItem"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "RapidMediaResolveRequest",
+        "type": "object"
+      },
       "RapidTargetInput": {
         "properties": {
           "label": {
@@ -11076,6 +11116,43 @@
           }
         },
         "summary": "Probe Openlist Capabilities"
+      }
+    },
+    "/api/netdisk-rapid/media/resolve": {
+      "post": {
+        "description": "批量解析任务文件名的媒体信息（标题/年份/海报），纯展示装饰。\n\n不依赖 rapid runtime（facade）：runtime 未就绪或秒传被禁用时同样可用；\nTMDB 未配置时全部返回未匹配（带解析出的标题），前端据此降级占位。",
+        "operationId": "resolve_media_api_netdisk_rapid_media_resolve_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RapidMediaResolveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resolve Media"
       }
     },
     "/api/netdisk-rapid/tasks": {

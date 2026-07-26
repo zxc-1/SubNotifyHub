@@ -82,3 +82,32 @@ class RapidTaskCreateRequest(BaseModel):
 class RapidTaskListView(BaseModel):
     items: list[RapidTaskView]
     next_cursor: str | None = None
+
+
+# ============ 媒体信息装饰（纯展示，见 services/netdisk_rapid/media_enrichment.py） ============
+
+
+class RapidMediaResolveItem(BaseModel):
+    key: str = Field(min_length=1, max_length=128)
+    name: str = Field(min_length=1, max_length=512)
+
+    @field_validator("key", "name", mode="before")
+    @classmethod
+    def _strip_media_strings(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip()
+        return value
+
+
+class RapidMediaResolveRequest(BaseModel):
+    items: list[RapidMediaResolveItem] = Field(min_length=1, max_length=50)
+
+
+class RapidMediaInfoView(BaseModel):
+    matched: bool
+    kind: Literal["movie", "tv", "file"]
+    title: str | None = None
+    year: int | None = None
+    rating: float | None = None
+    poster_url: str | None = None
+    backdrop_url: str | None = None

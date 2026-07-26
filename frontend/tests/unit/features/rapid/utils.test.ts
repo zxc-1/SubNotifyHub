@@ -9,6 +9,7 @@ import {
   materialModeLabel,
   sourceStageLabel,
   statusMeta,
+  taskFileName,
   taskSummary,
   transferModeLabel,
   userFacingError,
@@ -271,5 +272,23 @@ describe('rapid user-facing labels', () => {
       next: '请从原分享重新选择文件并提交',
       tone: 'failed',
     })
+  })
+})
+
+describe('taskFileName（卡片/详情/媒体解析共用的展示文件名）', () => {
+  it('取 source_path 的 basename', () => {
+    expect(taskFileName(makeTask({ source_path: '/movies/Dune.Part.Two.2024.mkv' }))).toBe(
+      'Dune.Part.Two.2024.mkv',
+    )
+  })
+
+  it('source_path 为空时回退 source_identity 的 basename', () => {
+    expect(
+      taskFileName(makeTask({ source_path: '', source_identity: 'share/Beef.S01.mkv' })),
+    ).toBe('Beef.S01.mkv')
+  })
+
+  it('两者都为空时兜底 task_id', () => {
+    expect(taskFileName(makeTask({ source_path: '', source_identity: '' }))).toBe('task-1')
   })
 })

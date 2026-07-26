@@ -3410,6 +3410,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/netdisk-rapid/media/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resolve Media
+         * @description 批量解析任务文件名的媒体信息（标题/年份/海报），纯展示装饰。
+         *
+         *     不依赖 rapid runtime（facade）：runtime 未就绪或秒传被禁用时同样可用；
+         *     TMDB 未配置时全部返回未匹配（带解析出的标题），前端据此降级占位。
+         */
+        post: operations["resolve_media_api_netdisk_rapid_media_resolve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/netdisk-rapid/tasks": {
         parameters: {
             query?: never;
@@ -5222,6 +5245,18 @@ export interface components {
             restored_count: number;
             /** Success */
             success: boolean;
+        };
+        /** RapidMediaResolveItem */
+        RapidMediaResolveItem: {
+            /** Key */
+            key: string;
+            /** Name */
+            name: string;
+        };
+        /** RapidMediaResolveRequest */
+        RapidMediaResolveRequest: {
+            /** Items */
+            items: components["schemas"]["RapidMediaResolveItem"][];
         };
         /** RapidTargetInput */
         RapidTargetInput: {
@@ -10667,6 +10702,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+        };
+    };
+    resolve_media_api_netdisk_rapid_media_resolve_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RapidMediaResolveRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

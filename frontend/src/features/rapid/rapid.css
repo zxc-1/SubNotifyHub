@@ -1,15 +1,112 @@
 /* features/rapid/rapid.css —— 秒传任务监控私有样式
- * 复用媒体管理页的 chip/btn/drawer/card 体系，这里只补充 rapid 特有的
- * 任务卡片栅格、进度条、详情分区。
- * hero 样式随组件走 scoped（RapidStatusHero.vue），不在此文件。
+ * 复用媒体管理页的 chip/btn/drawer/card 体系，这里补充 rapid 特有的
+ * 工具栏（状态+筛选合一）、海报缩略图、任务卡片栅格、进度条、详情分区。
  */
 
 .legacy-page-dedup #page-rapid,
 .drawer {
   /* 卡高单一来源：JS 侧 RAPID_CARD_HEIGHT / RAPID_CARD_GAP 与此同源。
      虚拟列表按固定行高算位移，卡片任何形态都不得改变这两个值。 */
-  --rapid-card-h: 148px;
+  --rapid-card-h: 172px;
   --rapid-card-gap: 12px;
+  /* 卡内海报宽度（2:3 视觉由固定卡高 + 此宽度共同决定） */
+  --rapid-poster-w: 108px;
+}
+
+/* ============ 工具栏：筛选即统计（RapidToolbar） ============ */
+/* 毛玻璃单行收口：计数 tab 左对齐成簇（「进行中」tab 自带呼吸点当 live 指示）
+   + 待确认徽标 + 右侧时间/配置。计数只在 tab 上出现一次。 */
+.rapid-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  margin-bottom: 16px;
+  background: color-mix(in srgb, var(--surface-1) 74%, transparent);
+  -webkit-backdrop-filter: blur(14px) saturate(1.15);
+  backdrop-filter: blur(14px) saturate(1.15);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+}
+
+/* tab 段嵌进工具栏：中和 shared-base 里 .tab-seg 的 margin:auto 居中与独立底框
+   （shared-base 选择器是 .legacy-page-dedup .tab-seg，这里必须更高优先级才能赢） */
+.legacy-page-dedup #page-rapid .rapid-toolbar .tab-seg {
+  margin: 0;
+  padding: 2px;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}
+
+/* 「进行中」tab 的呼吸点：运行中的 live 指示，替代旧版独立状态胶囊 */
+.rapid-toolbar-tabs .rapid-live-dot {
+  background: var(--state-info);
+  box-shadow: 0 0 6px rgba(59, 130, 246, 0.55);
+}
+
+/* 待确认徽标：唯一需要用户动手的状态，仅 >0 时出现 */
+.rapid-waiting-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 11px;
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.34);
+  border-radius: var(--radius-pill);
+  color: var(--state-warning);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--motion-fast) var(--easing);
+}
+.rapid-waiting-chip:hover {
+  background: rgba(245, 158, 11, 0.2);
+}
+.rapid-waiting-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--state-warning);
+  animation: livePulse 1.6s ease-in-out infinite;
+}
+
+.rapid-toolbar-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+}
+.rapid-toolbar-time {
+  font-size: var(--fs-sm);
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.rapid-toolbar-config {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+  transition:
+    color var(--motion-fast) var(--easing),
+    border-color var(--motion-fast) var(--easing),
+    background var(--motion-fast) var(--easing);
+}
+.rapid-toolbar-config:hover {
+  color: var(--text);
+  border-color: var(--border-strong);
+  background: rgba(255, 255, 255, 0.05);
+}
+:root[data-theme='light'] .rapid-toolbar-config:hover {
+  background: rgba(15, 23, 42, 0.04);
 }
 
 /* ============ 状态 Tab 计数徽标 ============ */
@@ -103,14 +200,63 @@
   flex-basis: 5px;
 }
 
+/* ============ 海报缩略图（RapidPosterThumb） ============ */
+/* 基础形态：图片撑满，占位卡用 accent 渐变 + 图标 + 扩展名角标 */
+.rapid-poster {
+  position: relative;
+  flex: none;
+  overflow: hidden;
+  background: linear-gradient(
+    150deg,
+    color-mix(in srgb, var(--accent) 16%, var(--surface-2)),
+    color-mix(in srgb, var(--accent-2) 9%, var(--surface-2))
+  );
+}
+.rapid-poster img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform var(--motion) var(--easing);
+}
+/* 卡片 hover 时海报轻微放大：与卡片浮起联动的质感细节 */
+.rapid-task-card:hover .rapid-task-poster img {
+  transform: scale(1.045);
+}
+.rapid-poster-placeholder {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  color: var(--faint);
+}
+.rapid-poster-ext {
+  padding: 1px 7px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--surface-1) 72%, transparent);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.6px;
+}
+
+/* 卡内海报：贴卡片上下边，宽度固定；.dedup-card 的 overflow:hidden 负责圆角裁切 */
+.rapid-task-poster {
+  width: var(--rapid-poster-w);
+  align-self: stretch;
+}
+
 .rapid-task-body {
   flex: 1;
   min-width: 0;
   display: grid;
-  /* 头 / 文件名 / 路由 / 状态槽 / 操作：行高由内容定，状态槽吃掉剩余空间 */
-  grid-template-rows: auto auto auto 1fr auto;
-  gap: 4px;
-  padding: 12px 16px;
+  /* 头 / 主标题 / 文件名副行 / 路由 / 状态槽 / 操作：状态槽吃掉剩余空间 */
+  grid-template-rows: auto auto auto auto 1fr auto;
+  gap: 3px;
+  padding: 10px 16px;
 }
 
 .rapid-task-head {
@@ -145,12 +291,22 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* 文件名是卡片主标题，字号/字重明显高于周边 */
+/* 文件名是卡片主标题，字号/字重明显高于周边；媒体标题命中时这里显示「标题 (年份)」 */
 .rapid-task-name {
   font-size: var(--fs-md);
   font-weight: 600;
   color: var(--text);
   letter-spacing: -0.2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 文件名副行：媒体标题命中后原始文件名降到这里；固定槽位，未命中时留白不塌陷 */
+.rapid-task-file {
+  min-height: 16px;
+  font-size: var(--fs-xs);
+  color: var(--faint);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -181,6 +337,26 @@
 }
 .rapid-route-arrow {
   color: var(--faint);
+}
+.rapid-task-size {
+  flex: none;
+  color: var(--faint);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+/* 电影/剧集角标：媒体信息命中后的类型锚点 */
+.rapid-task-kind {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 8px;
+  border: 1px solid color-mix(in srgb, var(--accent) 36%, transparent);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  font-size: var(--fs-xs);
+  color: color-mix(in srgb, var(--accent) 72%, var(--text));
+  white-space: nowrap;
 }
 .rapid-task-mode {
   flex: none;
@@ -281,6 +457,93 @@
 }
 
 /* ============ 详情抽屉内容 ============ */
+/* 媒体横幅：backdrop 虚化打底 + 海报 + 标题/chips，是抽屉的第一视觉锚点 */
+.rapid-media-hero {
+  position: relative;
+  overflow: hidden;
+  margin-bottom: 18px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface-1);
+}
+.rapid-media-backdrop {
+  position: absolute;
+  inset: 0;
+  background-size: cover;
+  background-position: center 30%;
+  filter: blur(20px) saturate(1.15);
+  transform: scale(1.2);
+  opacity: 0.5;
+}
+/* backdrop 上叠一层表面色渐变，保证前景文字对比度（明暗主题都吃 surface 变量） */
+.rapid-media-hero.has-backdrop .rapid-media-hero-content {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--surface-1) 58%, transparent),
+    color-mix(in srgb, var(--surface-1) 86%, transparent)
+  );
+}
+.rapid-media-hero-content {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 16px;
+}
+.rapid-media-poster {
+  width: 84px;
+  aspect-ratio: 2 / 3;
+  border-radius: var(--radius-sm);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+}
+.rapid-media-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.rapid-media-title {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--text);
+  letter-spacing: -0.3px;
+  line-height: 1.3;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  word-break: break-all;
+}
+.rapid-media-file {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rapid-media-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.rapid-media-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--surface-1) 68%, transparent);
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.rapid-media-chip.is-rating {
+  color: var(--state-warning);
+  border-color: color-mix(in srgb, var(--state-warning) 34%, transparent);
+}
+
 /* 当前结果与下一步：抽屉的主结论区 */
 .rapid-result-summary {
   display: flex;
@@ -471,11 +734,31 @@
 /* ============ 移动端任务卡片响应式 ============ */
 @media (max-width: 768px) {
   .legacy-page-dedup #page-rapid {
-    /* 窄屏文件名换行 + 操作按钮铺开，需要更高的卡；仍是固定值，虚拟列表同步读取 */
-    --rapid-card-h: 176px;
+    /* 窄屏主标题换行 + 操作按钮铺开，需要更高的卡；仍是固定值，虚拟列表同步读取 */
+    --rapid-card-h: 200px;
+    --rapid-poster-w: 84px;
+  }
+  .rapid-toolbar {
+    gap: 8px;
+    padding: 8px 10px;
+  }
+  /* 窄屏 tab 簇可收缩并行内横向滚动（与 shared-base 的 .tab-seg-wrap 移动端行为一致），
+     时间/配置保持同行不被挤下去 */
+  .rapid-toolbar-tabs {
+    flex: 1;
+    min-width: 0;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .rapid-toolbar-tabs::-webkit-scrollbar {
+    display: none;
+  }
+  .rapid-toolbar .tab-seg-btn {
+    padding: 0 13px;
   }
   .rapid-task-body {
-    padding: 12px 14px;
+    padding: 10px 14px;
   }
   .rapid-task-name {
     white-space: normal;
@@ -485,9 +768,20 @@
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
   }
-  /* 窄屏隐藏传输方式，保留来源→目标主链路 */
-  .rapid-task-mode {
+  /* 窄屏隐藏传输方式与类型角标，保留来源→目标主链路 */
+  .rapid-task-mode,
+  .rapid-task-kind {
     display: none;
+  }
+  .rapid-media-hero-content {
+    padding: 14px;
+    gap: 12px;
+  }
+  .rapid-media-poster {
+    width: 68px;
+  }
+  .rapid-media-title {
+    font-size: 16px;
   }
   .rapid-detail-rows {
     grid-template-columns: minmax(0, 1fr);

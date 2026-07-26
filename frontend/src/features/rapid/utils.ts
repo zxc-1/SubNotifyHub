@@ -15,9 +15,9 @@ export { formatBytes, formatNumber, relativeTime, formatDateTime } from '../dedu
 // 任务卡是固定高度的：卡片 CSS 用 --rapid-card-h，虚拟列表用同一常量做 itemHeight。
 // 两边必须同源，否则行高与实际卡高一漂移，列表就会出现重叠/空隙（历史 bug）。
 // 数值即 rapid.css 中 --rapid-card-h 的实测渲染高度（含 1px 上下边框）：
-// 桌面 148px / ≤768px 窄屏 176px（窄屏动作按钮换行占一行）。
-export const RAPID_CARD_HEIGHT = 148
-export const RAPID_CARD_HEIGHT_NARROW = 176
+// 桌面 172px（海报行布局：标题+文件名副行）/ ≤768px 窄屏 200px（标题可换两行）。
+export const RAPID_CARD_HEIGHT = 172
+export const RAPID_CARD_HEIGHT_NARROW = 200
 export const RAPID_CARD_GAP = 12
 // 与 rapid.css 里切换 --rapid-card-h 的媒体查询同一个断点。
 export const RAPID_CARD_NARROW_QUERY = '(max-width: 768px)'
@@ -136,6 +136,14 @@ const SOURCE_LABELS: Record<string, string> = {
   openlist_path: 'OpenList 路径',
   openlist_share: 'OpenList 分享',
   dynamic_share: '动态分享',
+}
+
+// 任务展示用文件名：取 source_path/source_identity 的 basename，兜底 task_id。
+// 卡片主标题、详情抽屉标题、媒体信息解析请求共用同一来源。
+export function taskFileName(task: RapidTaskView): string {
+  const p = task.source_path || task.source_identity || ''
+  const parts = p.split('/').filter(Boolean)
+  return parts.length ? parts[parts.length - 1] : p || task.task_id
 }
 
 export function sourceLabel(t: string | null | undefined): string {
