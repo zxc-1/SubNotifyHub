@@ -126,9 +126,6 @@ def _bridge_facade(called: dict, selected_refs: list[str], *, preview: tuple[int
         def detect(self, _url: str, _pw: str | None):
             return SimpleNamespace(provider="quark_share", share_id="q")
 
-        def is_native(self, _detected: Any) -> bool:
-            return False
-
         def is_bridge(self, _detected: Any) -> bool:
             return True
 
@@ -236,9 +233,6 @@ async def test_go_quark_files_route_through_bridge_selection(monkeypatch: pytest
         def detect(self, _url: str, _pw: str | None):
             return SimpleNamespace(provider="quark_share", share_id="q")
 
-        def is_native(self, _detected: Any) -> bool:
-            return False
-
         def is_bridge(self, _detected: Any) -> bool:
             return True
 
@@ -315,9 +309,6 @@ def _dynamic_dir_facade(called: dict, *, preview: tuple[int, int, bool] = (7, 5 
     class FakeLister:
         def detect(self, _url: str, _pw: str | None):
             return SimpleNamespace(provider="baidu_share", share_id="x")
-
-        def is_native(self, _detected: Any) -> bool:
-            return False
 
         def is_bridge(self, _detected: Any) -> bool:
             return False

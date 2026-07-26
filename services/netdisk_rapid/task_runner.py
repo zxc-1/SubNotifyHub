@@ -219,8 +219,6 @@ class NetdiskRapidTaskRunner:
         for attempt in reversed(result.attempts):
             if attempt.material_mode is not MaterialMode.REJECT or attempt.source_stage is not SourceStage.NONE:
                 return attempt.material_mode, attempt.source_stage
-        if result.transfer_mode is TransferMode.SAME_PROVIDER_RECEIVE:
-            return MaterialMode.REJECT, SourceStage.NATIVE
         return MaterialMode.REJECT, SourceStage.NONE
 
     async def _fail(self, record: TransferTaskRecord, code: str, message: str) -> None:

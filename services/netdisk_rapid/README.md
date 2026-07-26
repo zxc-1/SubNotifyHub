@@ -25,12 +25,12 @@ The P0+P1 HTTP surface is backend-only:
 The package owns these contracts:
 
 - 115 分享链接不属于 Rapid 来源，继续由 Telegram 原有分享链路处理。
-- 阿里分享：原生哈希秒传。
+- 阿里分享：经 OpenList `AliyundriveShare` 驱动读源，再按哈希秒传到 115。
 - SubNotifyHub 创建的夸克/UC 临时来源：确认后由 OpenList 移动到 115。
 - 用户持久路径和只读分享挂载：不自动移动。
 
 - provider detection for supported share URLs;
-- optional provider-native probe results;
+- a provider-native probe extension point (currently no probe is registered; sources are read through OpenList);
 - OpenList API path/share/list/link operations and strict range readers;
 - strict rapid and explicit hybrid-hash material resolution;
 - 115 normal/open rapid request shaping, sign_check proof, auth/rate-limit/error mapping;
@@ -59,5 +59,5 @@ P0+P1 is verified with unit, contract, and fake-server integration tests. Real s
 
 - No P2 UI task center in this package.
 - No CloudDrive2 adapter in P0+P1.
-- No source-cookie hosting for non-115 providers; non-115 share access is delegated to the configured OpenList source layer.
+- No source-cookie hosting for any share provider; share access is delegated to the configured OpenList source layer.
 - No claim that OpenList/CD2 is “universal rapid transfer”; they are source reading layers.

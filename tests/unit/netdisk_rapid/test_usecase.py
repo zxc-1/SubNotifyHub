@@ -40,7 +40,7 @@ class FakeDetector:
     def detect(self, share):
         if "quark" in share.raw_url:
             return DetectedShare("quark_share", "qid", share.password, share.raw_url, "high")
-        return DetectedShare("115_share", "swn123", share.password, share.raw_url, "high")
+        return DetectedShare("aliyun_share", "swn123", share.password, share.raw_url, "high")
 
 
 class FakeNativeRegistry:
@@ -209,12 +209,12 @@ async def test_share_usecase_records_native_failure_then_falls_back():
     target = FakeTarget()
     app = usecase(native, fallback, {"115_normal": target, "115_open": FakeTarget()})
 
-    result = await app.transfer_share(ShareInput("https://115.com/s/swn123", "abcd"), target_cid="0", target_type="115_normal")
+    result = await app.transfer_share(ShareInput("https://www.alipan.com/s/swn123", "abcd"), target_cid="0", target_type="115_normal")
 
     assert result.success is True
     assert result.transfer_mode is TransferMode.TARGET_HASH_RAPID
     assert result.attempts[0].error_code == "NATIVE_PROBE_INSUFFICIENT"
-    assert app.store.get_probe_failure("115_share", "swn123") == "NATIVE_PROBE_INSUFFICIENT"
+    assert app.store.get_probe_failure("aliyun_share", "swn123") == "NATIVE_PROBE_INSUFFICIENT"
     assert app.store.list_tasks()[-1].source_type == "dynamic_share"
     assert fallback.called is True
 
@@ -226,7 +226,7 @@ async def test_native_strict_uses_normalized_source_identity():
     target = FakeTarget()
     app = usecase(native, FakeFallback(None, None), {"115_normal": FakeTarget(), "115_open": target})
 
-    result = await app.transfer_share(ShareInput("https://115.com/s/swn123", "abcd"), target_cid="0", target_type="115_open")
+    result = await app.transfer_share(ShareInput("https://www.alipan.com/s/swn123", "abcd"), target_cid="0", target_type="115_open")
 
     assert result.success is True
     assert target.requests[0][0].source_identity == native_source.identity
@@ -241,10 +241,10 @@ async def test_native_strict_without_source_object_builds_stable_identity():
     target = FakeTarget()
     app = usecase(native, FakeFallback(None, None), {"115_normal": target, "115_open": FakeTarget()})
 
-    result = await app.transfer_share(ShareInput("https://115.com/s/swn123", "abcd"), target_cid="0", target_type="115_normal")
+    result = await app.transfer_share(ShareInput("https://www.alipan.com/s/swn123", "abcd"), target_cid="0", target_type="115_normal")
 
     assert result.success is True
-    assert target.requests[0][0].source_identity == f"native:115_share:swn123:{'A' * 40}:6"
+    assert target.requests[0][0].source_identity == f"native:aliyun_share:swn123:{'A' * 40}:6"
 
 
 async def test_native_strict_rejects_when_reader_cannot_preflight():
@@ -253,7 +253,7 @@ async def test_native_strict_rejects_when_reader_cannot_preflight():
     target = FakeTarget()
     app = usecase(native, FakeFallback(None, None), {"115_normal": target, "115_open": FakeTarget()})
 
-    result = await app.transfer_share(ShareInput("https://115.com/s/swn123", "abcd"), target_cid="0", target_type="115_normal")
+    result = await app.transfer_share(ShareInput("https://www.alipan.com/s/swn123", "abcd"), target_cid="0", target_type="115_normal")
 
     assert result.success is False
     assert result.error_code == "SOURCE_RANGE_UNAVAILABLE"
@@ -643,7 +643,7 @@ async def test_native_preflight_preserves_failure_code_without_source_object():
     app = usecase(native, FakeFallback(None, None), {"115_normal": target, "115_open": FakeTarget()})
     app.preflight = FakePreflight([PreflightResult(False, False, 200, "SOURCE_PREFLIGHT_FAILED")])
 
-    result = await app.transfer_share(ShareInput("https://115.com/s/swn123", "abcd"), target_cid="0", target_type="115_normal")
+    result = await app.transfer_share(ShareInput("https://www.alipan.com/s/swn123", "abcd"), target_cid="0", target_type="115_normal")
 
     assert result.success is False
     assert result.error_code == "SOURCE_PREFLIGHT_FAILED"
@@ -652,6 +652,28 @@ async def test_native_preflight_preserves_failure_code_without_source_object():
     assert task.error_code == "SOURCE_PREFLIGHT_FAILED"
     assert task.error_message == "native source preflight failed"
     assert target.requests == []
+
+
+async def test_empty_native_registry_records_no_probe_attempt():
+    """空 native registry 是「无原生探测能力」而非失败，不得污染关键进展。
+
+    生产接线已无任何 native probe（runtime_factory 的 native_probes 为空），
+    若空 registry 仍报 NATIVE_PROBE_UNIMPLEMENTED，每个分享任务都会落一条
+    REJECT attempt，前端渲染成红色「任务处理失败」的假失败。
+    """
+    from services.netdisk_rapid.native_probe import NativeProbeRegistry
+
+    fallback = FakeFallback(source(), FakeReader())
+    target = FakeTarget()
+    app = usecase(NativeProbeRegistry({}), fallback, {"115_normal": target, "115_open": FakeTarget()})
+
+    result = await app.transfer_share(ShareInput("https://pan.quark.cn/s/qid"), target_cid="0", target_type="115_normal")
+
+    assert result.success is True
+    # 关键点：不出现 native_probe 阶段的 attempt（其余阶段是 dynamic 兜底的正常记录）。
+    assert "native_probe" not in [attempt.phase for attempt in result.attempts]
+    assert "NATIVE_PROBE_UNIMPLEMENTED" not in [attempt.error_code for attempt in result.attempts]
+    assert app.store.get_probe_failure("quark_share", "qid") is None
 
 
 async def test_dynamic_fallback_error_records_reject_attempt():
@@ -767,7 +789,7 @@ async def test_single_confirm_gate_pauses_oversize_file_without_reject():
     app = usecase(native, FakeFallback(None, None), {"115_normal": FakeTarget(), "115_open": target})
 
     result = await app.transfer_share(
-        ShareInput("https://115.com/s/swn123", "abcd"),
+        ShareInput("https://www.alipan.com/s/swn123", "abcd"),
         target_cid="0",
         target_type="115_open",
         options=EffectiveRapidOptions(
@@ -796,7 +818,7 @@ async def test_single_confirm_gate_allows_small_file_below_threshold():
     app = usecase(native, FakeFallback(None, None), {"115_normal": FakeTarget(), "115_open": target})
 
     result = await app.transfer_share(
-        ShareInput("https://115.com/s/swn123", "abcd"),
+        ShareInput("https://www.alipan.com/s/swn123", "abcd"),
         target_cid="0",
         target_type="115_open",
         options=EffectiveRapidOptions(
@@ -820,7 +842,7 @@ async def test_single_confirm_gate_skipped_when_confirmed():
     app = usecase(native, FakeFallback(None, None), {"115_normal": FakeTarget(), "115_open": target})
 
     result = await app.transfer_share(
-        ShareInput("https://115.com/s/swn123", "abcd"),
+        ShareInput("https://www.alipan.com/s/swn123", "abcd"),
         target_cid="0",
         target_type="115_open",
         options=EffectiveRapidOptions(
@@ -846,7 +868,7 @@ async def test_single_confirm_gate_disabled_when_threshold_zero():
     app = usecase(native, FakeFallback(None, None), {"115_normal": FakeTarget(), "115_open": target})
 
     result = await app.transfer_share(
-        ShareInput("https://115.com/s/swn123", "abcd"),
+        ShareInput("https://www.alipan.com/s/swn123", "abcd"),
         target_cid="0",
         target_type="115_open",
         options=EffectiveRapidOptions(

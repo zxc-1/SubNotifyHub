@@ -34,7 +34,14 @@ def test_expired_share_has_no_retry() -> None:
 
 def test_unsupported_provider_lists_supported_disks() -> None:
     text, _keyboard = build_error_hint("SOURCE_UNSUPPORTED_PROVIDER")
-    assert "115" in text or "夸克" in text or "quark" in text.lower()
+    assert "夸克" in text
+
+
+def test_unsupported_provider_does_not_advertise_115_as_source() -> None:
+    # 115 已不是秒传来源（只作目标），把它列进「支持」清单会让贴 115 链接的用户
+    # 看到「不支持…支持：115、夸克…」的自相矛盾提示。
+    text, _keyboard = build_error_hint("SOURCE_UNSUPPORTED_PROVIDER")
+    assert "115" not in text
 
 
 def test_unknown_error_falls_back_with_retry() -> None:

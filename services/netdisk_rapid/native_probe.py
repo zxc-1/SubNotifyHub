@@ -17,8 +17,7 @@ class NativeProbeRegistry:
     async def probe(self, detected: DetectedShare) -> NativeProbeResult:
         probe = self._probes.get(detected.provider)
         if probe is None:
-            return NativeProbeResult(
-                error_code="NATIVE_PROBE_UNIMPLEMENTED",
-                error_message=f"native probe is not implemented for {detected.provider}",
-            )
+            # 无原生探测能力不是失败：调用方会继续走 OpenList 降级链。
+            # 若在此返回 error_code，任务会落一条 REJECT attempt 并在前端渲染成假失败。
+            return NativeProbeResult()
         return await probe.probe(detected)
