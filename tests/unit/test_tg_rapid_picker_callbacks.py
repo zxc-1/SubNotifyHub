@@ -257,7 +257,30 @@ async def test_go_quark_files_route_through_bridge_selection(monkeypatch: pytest
 
     assert sorted(selected_refs) == ["fa", "fb"]
     assert pick_jobs.get_pick_job(token) is None
-    assert any("已提交所选 2 个文件" in s for s in sends)
+    assert any("已提交所选 2 个文件" in text for text, _keyboard in edits)
+    assert sends == []
+
+
+async def test_go_failure_replaces_picker_with_failure_without_false_success(monkeypatch: pytest.MonkeyPatch) -> None:
+    edits: list = []
+    sends: list = []
+    _patch_common(monkeypatch, edits, sends)
+
+    failure = "❌ 秒传所选文件失败\n错误码：QUARK_SHARE_RESPONSE_INVALID\n原因：同名冲突"
+
+    async def _failed_submit(_token: str, *, dir_index: int | None = None) -> str:
+        assert dir_index is None
+        return failure
+
+    monkeypatch.setattr(service, "submit_rapid_selection", _failed_submit)
+    token = pick_jobs.create_pick_job(chat_id=1001, user_id=2002, url="https://pan.quark.cn/s/q", password=None)
+    pick_jobs.toggle_selection(token, "fa")
+
+    await callbacks.process_rapid_callback(_cb(f"{_prefix()}go:{token}"))
+
+    assert edits == [(failure, None)]
+    assert sends == []
+    assert pick_jobs.get_pick_job(token) is None
 
 
 async def test_dall_submits_directory_for_path_ref_provider(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -474,4 +497,5 @@ async def test_go_submits_selected_dynamic_files_per_path(monkeypatch: pytest.Mo
 
     assert sorted(submitted_refs) == ["/mount/a.mkv", "/mount/b.mkv"]
     assert pick_jobs.get_pick_job(token) is None  # 提交后清理 job
-    assert any("已提交所选 2 个文件" in s for s in sends)
+    assert any("已提交所选 2 个文件" in text for text, _keyboard in edits)
+    assert sends == []
