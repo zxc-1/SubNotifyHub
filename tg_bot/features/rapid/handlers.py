@@ -72,7 +72,8 @@ async def _probe_and_route(
         outcome = await submit_rapid_share(url, **submit_kwargs)
         await tg_send_message(chat_id, _format_submit_outcome(outcome))
         if outcome.ok:
-            await schedule_rapid_task_terminal_notification(chat_id, outcome)
+            file_name = str(entries[0].name or "").strip() if single_file else None
+            await schedule_rapid_task_terminal_notification(chat_id, outcome, file_name=file_name or None)
         return
     token = pick_jobs.create_pick_job(chat_id=chat_id, user_id=user_id, url=url, password=password)
     job = pick_jobs.get_pick_job(token)

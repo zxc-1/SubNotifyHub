@@ -537,7 +537,12 @@ async def _submit_selection_and_watch(facade: Any, job: Any, refs: list[str], ta
     task_ids = [tid for tid in (str(getattr(receipt, "task_id", "") or "") for receipt in (receipts or ())) if tid]
     if len(task_ids) == 1:
         # 单文件：保留逐任务详细通知（含错误码/重试按钮/确认闸门）。
-        await schedule_rapid_task_terminal_notification_for_id(job.chat_id, task_ids[0])
+        await schedule_rapid_task_terminal_notification_for_id(
+            job.chat_id,
+            task_ids[0],
+            provider=detect_supported_provider(job.url, explicit=True),
+            target_label=target.label,
+        )
     elif task_ids:
         # 多文件：挂一个聚合 watcher，全部到终态后只推一条汇总，避免 N 条通知刷屏。
         await schedule_rapid_multi_task_terminal_notification(job.chat_id, task_ids, target_label=target.label)
@@ -552,14 +557,20 @@ async def _submit_selection_and_watch(facade: Any, job: Any, refs: list[str], ta
     )
 
 
-async def schedule_rapid_task_terminal_notification(chat_id: int, outcome: RapidSubmitOutcome) -> None:
+async def schedule_rapid_task_terminal_notification(
+    chat_id: int,
+    outcome: RapidSubmitOutcome,
+    *,
+    file_name: str | None = None,
+) -> None:
     if not outcome.ok or not outcome.task_id:
         return
     ctx = RapidTaskNotificationContext(
         chat_id=int(chat_id),
         task_id=str(outcome.task_id),
         provider=outcome.provider,
-        target_label=outcome.target_label or outcome.target_cid,
+        target_label=outcome.target_label,
+        file_name=str(file_name or "").strip() or None,
     )
     await spawn_bg_task(
         watch_rapid_task_terminal_state(ctx),
@@ -571,12 +582,25 @@ async def schedule_rapid_task_terminal_notification(chat_id: int, outcome: Rapid
     )
 
 
-async def schedule_rapid_task_terminal_notification_for_id(chat_id: int, task_id: str) -> None:
+async def schedule_rapid_task_terminal_notification_for_id(
+    chat_id: int,
+    task_id: str,
+    *,
+    provider: str | None = None,
+    target_label: str | None = None,
+    file_name: str | None = None,
+) -> None:
     """按 task_id 重挂终态 watcher（确认恢复后调用），复用已有 watch 逻辑。"""
     tid = str(task_id or "").strip()
     if not tid:
         return
-    ctx = RapidTaskNotificationContext(chat_id=int(chat_id), task_id=tid)
+    ctx = RapidTaskNotificationContext(
+        chat_id=int(chat_id),
+        task_id=tid,
+        provider=str(provider or "").strip() or None,
+        target_label=str(target_label or "").strip() or None,
+        file_name=str(file_name or "").strip() or None,
+    )
     await spawn_bg_task(
         watch_rapid_task_terminal_state(ctx),
         name=f"tg_rapid_watch:{ctx.task_id}",

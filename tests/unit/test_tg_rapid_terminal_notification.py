@@ -425,6 +425,86 @@ async def test_schedule_rapid_task_terminal_notification_only_for_successful_tas
 
 
 @pytest.mark.asyncio
+async def test_single_task_schedulers_preserve_notification_context(monkeypatch: pytest.MonkeyPatch) -> None:
+    contexts: list[service.RapidTaskNotificationContext] = []
+
+    async def _fake_watch(ctx: service.RapidTaskNotificationContext) -> None:
+        contexts.append(ctx)
+
+    async def _fake_spawn(coro, **_kwargs: Any) -> None:
+        await coro
+
+    monkeypatch.setattr(service, "watch_rapid_task_terminal_state", _fake_watch)
+    monkeypatch.setattr(service, "spawn_bg_task", _fake_spawn)
+
+    await service.schedule_rapid_task_terminal_notification(
+        1001,
+        service.RapidSubmitOutcome(
+            ok=True,
+            task_id="task-direct",
+            provider="quark_share",
+            target_label="115 默认目录",
+        ),
+        file_name="Movie.mkv",
+    )
+    await service.schedule_rapid_task_terminal_notification_for_id(
+        1001,
+        "task-picker",
+        provider="123_share",
+        target_label="单次指定目录 (cid=12345)",
+    )
+
+    assert contexts == [
+        service.RapidTaskNotificationContext(
+            chat_id=1001,
+            task_id="task-direct",
+            provider="quark_share",
+            target_label="115 默认目录",
+            file_name="Movie.mkv",
+        ),
+        service.RapidTaskNotificationContext(
+            chat_id=1001,
+            task_id="task-picker",
+            provider="123_share",
+            target_label="单次指定目录 (cid=12345)",
+        ),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_single_selection_watcher_keeps_provider_and_target(monkeypatch: pytest.MonkeyPatch) -> None:
+    scheduled: list[tuple[int, str, str | None, str | None]] = []
+
+    class FakeFacade:
+        async def submit_selection(self, **_kwargs: Any):
+            return [SimpleNamespace(task_id="task-1")]
+
+    async def _fake_schedule(
+        chat_id: int,
+        task_id: str,
+        *,
+        provider: str | None = None,
+        target_label: str | None = None,
+        file_name: str | None = None,
+    ) -> None:
+        assert file_name is None
+        scheduled.append((chat_id, task_id, provider, target_label))
+
+    monkeypatch.setattr(service, "schedule_rapid_task_terminal_notification_for_id", _fake_schedule)
+    job = SimpleNamespace(chat_id=1001, url="https://pan.quark.cn/s/qid", password=None)
+
+    result = await service._submit_selection_and_watch(
+        FakeFacade(),
+        job,
+        ["fid-1"],
+        service.RapidTargetDir("0", "115 默认目录"),
+    )
+
+    assert "已提交所选 1 个文件" in result
+    assert scheduled == [(1001, "task-1", "quark_share", "115 默认目录")]
+
+
+@pytest.mark.asyncio
 async def test_watch_rapid_task_terminal_state_pushes_generic_legacy_confirmation_keyboard(monkeypatch: pytest.MonkeyPatch) -> None:
     sent: list[tuple[str, dict[str, Any] | None]] = []
 
