@@ -13,6 +13,7 @@ class OpenListFallbackResult:
     range_reader: RangeReader | None
     release: Callable[[], Awaitable[None]] | None = None
     resource_id: str | None = None
+    lifecycle_version: int | None = None
 
 
 class OpenListFallbackResolver:
@@ -35,6 +36,7 @@ class OpenListFallbackResolver:
             range_reader=lease.range_reader,
             release=self._build_lease_release(lease, effective_owner_id),
             resource_id=getattr(getattr(lease, "temporary", None), "resource_id", None),
+            lifecycle_version=getattr(getattr(lease, "temporary", None), "lifecycle_version", None),
         )
 
     def _build_lease_release(self, lease: object, owner_id: str) -> Callable[[], Awaitable[None]] | None:
@@ -43,11 +45,12 @@ class OpenListFallbackResolver:
         manager = self.dynamic_manager
         temporary = getattr(lease, "temporary", None)
         resource_id = getattr(temporary, "resource_id", None)
-        if resource_id is None or not hasattr(manager, "release"):
+        lifecycle_version = getattr(temporary, "lifecycle_version", None)
+        if resource_id is None or not isinstance(lifecycle_version, int) or not hasattr(manager, "release"):
             return None
 
         async def _release() -> None:
-            await maybe_await(manager.release(resource_id, owner_id))
+            await maybe_await(manager.release(resource_id, owner_id, lifecycle_version))
 
         return _release
 

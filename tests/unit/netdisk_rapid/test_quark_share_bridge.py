@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from dataclasses import replace
+from datetime import UTC, datetime
+
 import pytest
 
 from services.netdisk_rapid import models as rapid_models
@@ -7,6 +10,7 @@ from services.netdisk_rapid.models import DetectedShare, SourceCapability, Sourc
 from services.netdisk_rapid.openlist_storage_credentials import QuarkStorageCredential
 from services.netdisk_rapid.quark_share_bridge import QuarkShareBridge
 from services.netdisk_rapid.quark_share_client import QuarkShareEntry, QuarkShareSession
+from services.netdisk_rapid.task_store import AsyncInMemoryNetdiskRapidStore
 
 pytestmark = pytest.mark.asyncio
 
@@ -163,14 +167,35 @@ async def test_bridge_persists_cleanup_record_before_saved_file_is_used() -> Non
             self.records.append(record)
             return record
 
-        async def mark_temp_cleanup_done(self, resource_id):
+        async def mark_temp_cleanup_done(self, resource_id, claim_token):
             self.done.append(resource_id)
 
-        async def mark_temp_cleanup_failed(self, resource_id, message):
+        async def mark_temp_cleanup_failed(self, resource_id, claim_token, message):
             raise AssertionError(message)
 
-        async def acquire_temp_resource(self, resource_id, owner_id, lease_expires_at):
+        async def acquire_temp_resource(self, resource_id, owner_id, lease_expires_at, expected_lifecycle_version):
             self.acquired.append((resource_id, owner_id))
+
+        async def upsert_temp_resource_and_acquire(self, record, owner_id, lease_expires_at, expected_lifecycle_version):
+            await self.upsert_temp_resource(record)
+            await self.acquire_temp_resource(record.resource_id, owner_id, lease_expires_at, expected_lifecycle_version)
+            return record, None
+
+        async def reserve_temp_resource_creation(self, record, now, claim_expires_at, claim_token):
+            return replace(record, creation_claim_expires_at=claim_expires_at, creation_claim_token=claim_token, lifecycle_version=1)
+
+        async def commit_temp_resource_creation(self, record, owner_id, lease_expires_at, claim_token):
+            committed = replace(record, lifecycle_version=1)
+            await self.upsert_temp_resource(committed)
+            await self.acquire_temp_resource(committed.resource_id, owner_id, lease_expires_at, committed.lifecycle_version)
+            return committed, None
+
+        async def abandon_temp_resource_creation(self, resource_id, claim_token):
+            return None
+
+        async def release_and_claim_temp_resource_cleanup(self, resource_id, owner_id, now, claim_expires_at, expected_lifecycle_version):
+            record = next(record for record in self.records if record.resource_id == resource_id)
+            return replace(record, cleanup_claim_token="fake-cleanup-token")
 
     store = Store()
     quark = QuarkClient()
@@ -380,14 +405,35 @@ class RecordingStore:
         self.resources[record.resource_id] = record
         return record
 
-    async def acquire_temp_resource(self, resource_id, owner_id, lease_expires_at):
+    async def acquire_temp_resource(self, resource_id, owner_id, lease_expires_at, expected_lifecycle_version):
         self.acquired.append((resource_id, owner_id))
         return None
 
-    async def mark_temp_cleanup_done(self, resource_id):
+    async def upsert_temp_resource_and_acquire(self, record, owner_id, lease_expires_at, expected_lifecycle_version):
+        await self.upsert_temp_resource(record)
+        await self.acquire_temp_resource(record.resource_id, owner_id, lease_expires_at, expected_lifecycle_version)
+        return record, None
+
+    async def reserve_temp_resource_creation(self, record, now, claim_expires_at, claim_token):
+        return replace(record, creation_claim_expires_at=claim_expires_at, creation_claim_token=claim_token, lifecycle_version=1)
+
+    async def commit_temp_resource_creation(self, record, owner_id, lease_expires_at, claim_token):
+        committed = replace(record, lifecycle_version=1)
+        await self.upsert_temp_resource(committed)
+        await self.acquire_temp_resource(committed.resource_id, owner_id, lease_expires_at, committed.lifecycle_version)
+        return committed, None
+
+    async def abandon_temp_resource_creation(self, resource_id, claim_token):
         return None
 
-    async def mark_temp_cleanup_failed(self, resource_id, error_message):
+    async def release_and_claim_temp_resource_cleanup(self, resource_id, owner_id, now, claim_expires_at, expected_lifecycle_version):
+        record = self.resources.get(resource_id)
+        return replace(record, cleanup_claim_token="fake-cleanup-token") if record is not None else None
+
+    async def mark_temp_cleanup_done(self, resource_id, claim_token):
+        return None
+
+    async def mark_temp_cleanup_failed(self, resource_id, claim_token, error_message):
         return None
 
 
@@ -413,3 +459,102 @@ async def test_bridge_save_selection_acquires_owner_lease_covering_transfer() ->
     record = store.resources[resource_id]
     assert record.expires_at >= before + timedelta(seconds=1800)
     assert result.paths == ["/夸克网盘/SubNotifyHub-Rapid-task-sel/a.mkv"]
+
+
+class FailingCreationRegistrationStore(AsyncInMemoryNetdiskRapidStore):
+    async def commit_temp_resource_creation(self, *args, **kwargs):
+        raise RuntimeError("registration failed")
+
+    async def upsert_temp_resource_and_acquire(self, *args, **kwargs):
+        raise RuntimeError("registration failed")
+
+
+async def test_bridge_resolve_registration_failure_compensates_created_folder() -> None:
+    quark = QuarkClient()
+    bridge = QuarkShareBridge(
+        CredentialGateway(),
+        quark,
+        Adapter(),
+        store=FailingCreationRegistrationStore(),
+        poll_attempts=1,
+    )
+
+    with pytest.raises(RuntimeError, match="registration failed"):
+        await bridge.resolve(DetectedShare("quark_share", "share-id", None, "url", "high"), owner_id="task")
+
+    assert quark.deleted == ["temp-folder"]
+
+
+async def test_bridge_save_selection_registration_failure_compensates_created_folder() -> None:
+    quark = SelectionClient()
+    bridge = QuarkShareBridge(
+        CredentialGateway(),
+        quark,
+        Adapter(),
+        store=FailingCreationRegistrationStore(),
+        poll_attempts=1,
+    )
+    detected = DetectedShare("quark_share", "share-id", None, "https://pan.quark.cn/s/share-id", "high")
+
+    with pytest.raises(RuntimeError, match="registration failed"):
+        await bridge.save_selection(detected, refs=["f1"], owner_id="task-sel")
+
+    assert quark.deleted == ["temp-folder"]
+
+
+async def test_bridge_failed_compensation_persists_retryable_sanitized_orphan_evidence() -> None:
+    class DeleteFailingClient(QuarkClient):
+        async def delete_entry(self, fid, cookie):
+            await super().delete_entry(fid, cookie)
+            raise RuntimeError("Bearer Cookie=secret")
+
+    store = FailingCreationRegistrationStore()
+    quark = DeleteFailingClient()
+    bridge = QuarkShareBridge(
+        CredentialGateway(),
+        quark,
+        Adapter(),
+        store=store,
+        poll_attempts=1,
+    )
+
+    with pytest.raises(RuntimeError, match="registration failed"):
+        await bridge.resolve(DetectedShare("quark_share", "share-id", None, "url", "high"), owner_id="task")
+
+    due = await store.list_due_temp_resources(datetime.now(UTC), limit=10)
+    assert len(due) == 1
+    orphan = due[0]
+    primary_id = orphan.resource_id.split(":orphan:", 1)[0]
+    primary = await store.get_temp_resource(primary_id)
+    assert primary.cleanup_status == "done"
+    assert orphan.resource_id.startswith(f"{primary_id}:orphan:")
+    assert orphan.cleanup_status == "failed"
+    assert orphan.file_id == "temp-folder"
+    assert "secret" not in (orphan.last_error or "")
+    assert quark.deleted == ["temp-folder"]
+
+
+async def test_bridge_compensation_abandon_failure_preserves_registration_error() -> None:
+    class FailingStore(AsyncInMemoryNetdiskRapidStore):
+        async def commit_temp_resource_creation(self, *args, **kwargs):
+            raise RuntimeError("registration failed")
+
+        async def abandon_temp_resource_creation(self, *args, **kwargs):
+            raise RuntimeError("Cookie=secret")
+
+    quark = QuarkClient()
+    bridge = QuarkShareBridge(
+        CredentialGateway(),
+        quark,
+        Adapter(),
+        store=FailingStore(),
+        poll_attempts=1,
+    )
+
+    with pytest.raises(RuntimeError, match="registration failed") as exc_info:
+        await bridge.resolve(DetectedShare("quark_share", "share-id", None, "url", "high"), owner_id="task")
+
+    notes = getattr(exc_info.value, "__notes__", ())
+    assert notes == ["reservation abandon failed: RuntimeError"]
+    assert "secret" not in repr(notes)
+    assert quark.deleted == ["temp-folder"]

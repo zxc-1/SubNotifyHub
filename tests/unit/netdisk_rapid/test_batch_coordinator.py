@@ -188,6 +188,7 @@ async def setup_managed_batch(*, adapter: object | None = None):
         options=RapidBatchOptions(recursive=True),
         provider="guangya_share",
         source_temp_resource_id=resource.resource_id,
+        source_temp_resource_version=1,
     )
     managed_adapter = adapter or FakePagedAdapter()
     if isinstance(managed_adapter, FakePagedAdapter):
@@ -272,6 +273,7 @@ async def test_managed_batch_releases_owner_when_enqueue_fails() -> None:
             options=RapidBatchOptions(),
             provider="guangya_share",
             source_temp_resource_id=resource.resource_id,
+            source_temp_resource_version=1,
         )
 
     assert len(batch_worker.enqueued) == 1
@@ -314,6 +316,7 @@ async def test_managed_batch_rejects_non_normalized_mount_path() -> None:
             options=RapidBatchOptions(),
             provider="guangya_share",
             source_temp_resource_id=resource.resource_id,
+            source_temp_resource_version=1,
         )
 
     assert exc.value.code == "OPENLIST_TRANSFER_SOURCE_NOT_OWNED"

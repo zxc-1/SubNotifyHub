@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import posixpath
 import uuid
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import AsyncIterator, Literal
 
@@ -52,6 +53,17 @@ _BATCH_RUNNING = {BatchStatus.PENDING, BatchStatus.RUNNING, BatchStatus.CANCEL_R
 _BATCH_RETRYABLE = {BatchStatus.FAILED, BatchStatus.PARTIAL_SUCCESS, BatchStatus.CANCELLED}
 
 
+@dataclass
+class _BatchRetryState:
+    retryable_items: tuple[BatchItemRecord, ...]
+    current_tasks: dict[str, TransferTaskRecord | None]
+    acquired: list[tuple[str, str, int]]
+    cancel_markers: dict[str, bool]
+    updated_tasks: dict[str, TransferTaskRecord] = field(default_factory=dict)
+    enqueued_task_ids: set[str] = field(default_factory=set)
+    batch_updated: bool = False
+
+
 class NetdiskRapidTaskService:
     def __init__(self, *, store, worker=None, global_options: RapidGlobalOptions | None = None, batch_worker=None) -> None:
         self.store = store
@@ -94,6 +106,7 @@ class NetdiskRapidTaskService:
         target_cid: str,
         target_type: TargetType,
         owned_temp_resource_id: str,
+        source_temp_resource_version: int,
     ) -> RapidSubmitReceipt:
         resource_id = str(owned_temp_resource_id or "").strip()
         if not resource_id:
@@ -107,6 +120,7 @@ class NetdiskRapidTaskService:
             target_type=target_type,
             owned_temp_resource_id=resource_id,
             source_temp_resource_id=resource_id,
+            source_temp_resource_version=source_temp_resource_version,
             source_disposition=SourceDisposition.OWNED_TEMPORARY,
         )
 
@@ -117,6 +131,7 @@ class NetdiskRapidTaskService:
         target_cid: str,
         target_type: TargetType,
         source_temp_resource_id: str,
+        source_temp_resource_version: int,
         provider: str,
         source_share_id: str | None = None,
         source_password: str | None = None,
@@ -138,6 +153,7 @@ class NetdiskRapidTaskService:
             source_share_id=source_share_id,
             source_password=source_password,
             source_temp_resource_id=resource_id,
+            source_temp_resource_version=source_temp_resource_version,
             source_disposition=SourceDisposition.TEMPORARY_READONLY_MOUNT,
         )
 
@@ -202,6 +218,7 @@ class NetdiskRapidTaskService:
         options: RapidBatchOptions,
         provider: str,
         source_temp_resource_id: str,
+        source_temp_resource_version: int,
     ) -> RapidBatchSubmitReceipt:
         spec = require_dynamic_openlist_provider(provider)
         resource_id = str(source_temp_resource_id or "").strip()
@@ -221,6 +238,11 @@ class NetdiskRapidTaskService:
             raise NetdiskRapidError(
                 "OPENLIST_TRANSFER_SOURCE_NOT_OWNED",
                 "managed temporary resource provider does not match",
+            )
+        if resource.lifecycle_version != _legacy_lifecycle_version(source_temp_resource_version):
+            raise NetdiskRapidError(
+                "OPENLIST_TRANSFER_SOURCE_NOT_OWNED",
+                "managed temporary resource lifecycle does not match",
             )
         if resource.expires_at <= accepted_at:
             raise NetdiskRapidError(
@@ -257,12 +279,13 @@ class NetdiskRapidTaskService:
             provider=spec.name,
             source_disposition=SourceDisposition.TEMPORARY_READONLY_MOUNT,
             source_temp_resource_id=resource_id,
+            source_temp_resource_version=resource.lifecycle_version,
             total_count=None,
             discovered_count=0,
             recursive=effective.recursive,
             concurrency=effective.concurrency,
         )
-        await self.store.acquire_temp_resource(resource_id, batch_id, resource.expires_at)
+        await self.store.acquire_temp_resource(resource_id, batch_id, resource.expires_at, resource.lifecycle_version)
         batch_created = False
         try:
             await self.store.create_batch(batch)
@@ -282,7 +305,7 @@ class NetdiskRapidTaskService:
                         ),
                     )
             finally:
-                await self.store.release_temp_resource_owner(resource_id, batch_id)
+                await self.store.release_temp_resource_owner(resource_id, batch_id, resource.lifecycle_version)
             raise
         return RapidBatchSubmitReceipt(batch_id, "batch", "pending", "pending", None, 0, accepted_at)
 
@@ -400,19 +423,37 @@ class NetdiskRapidTaskService:
             raise NetdiskRapidError("TASK_ALREADY_RUNNING", "task is already running")
         if record.status not in _RETRYABLE:
             raise NetdiskRapidError("TASK_RETRY_NOT_ALLOWED", f"task status is not retryable: {record.status.value}")
-        updated = await self.store.update_task(
-            task_id,
-            TransferTaskPatch(
-                status=TaskStatus.PENDING,
-                error_code=None,
-                error_message=None,
-                increment_run_no=True,
-                openlist_transfer_retry_requested=record.openlist_transfer_task_id is not None,
-            ),
-        )
-        await self.store.append_attempt(task_id, TransferAttemptRecord(TransferMode.REJECT, phase="retry", run_no=updated.run_no))
+        cancel_marker = self._cancel_marker_requested(task_id)
         self._clear_cancel(task_id)
-        await self._enqueue(task_id)
+        acquired = None
+        updated = None
+        try:
+            acquired = await self._acquire_retry_owner(
+                record.source_temp_resource_id,
+                task_id,
+                record.source_temp_resource_version,
+            )
+            updated = await self.store.update_task(
+                task_id,
+                TransferTaskPatch(
+                    status=TaskStatus.PENDING,
+                    error_code=None,
+                    error_message=None,
+                    increment_run_no=True,
+                    openlist_transfer_retry_requested=record.openlist_transfer_task_id is not None,
+                ),
+            )
+            await self.store.append_attempt(task_id, TransferAttemptRecord(TransferMode.REJECT, phase="retry", run_no=updated.run_no))
+            await self._enqueue(task_id)
+        except BaseException:
+            try:
+                if updated is not None:
+                    await self._mark_retry_enqueue_failed(task_id, updated.run_no)
+            finally:
+                if acquired is not None:
+                    await self.store.release_temp_resource_owner(acquired[0], task_id, acquired[1])
+                self._restore_cancel_marker(task_id, cancel_marker)
+            raise
         return RapidSubmitReceipt(task_id, "task", "pending", updated.updated_at)
 
     async def cancel_task(self, task_id: str) -> RapidTaskView:
@@ -423,6 +464,12 @@ class NetdiskRapidTaskService:
                 TransferTaskPatch(status=TaskStatus.CANCELLED, pending_reason=None, pending_name=None),
             )
             self._request_cancel(task_id)
+            if record.source_temp_resource_id is not None:
+                await self.store.release_temp_resource_owner(
+                    record.source_temp_resource_id,
+                    task_id,
+                    _legacy_lifecycle_version(record.source_temp_resource_version),
+                )
         elif record.status in _RUNNING:
             updated = await self.store.update_task(task_id, TransferTaskPatch(status=TaskStatus.CANCEL_REQUESTED))
             self._request_cancel(task_id)
@@ -466,11 +513,68 @@ class NetdiskRapidTaskService:
             raise NetdiskRapidError("BATCH_ALREADY_RUNNING", "batch is already running")
         if batch.status not in _BATCH_RETRYABLE:
             raise NetdiskRapidError("BATCH_RETRY_NOT_ALLOWED", f"batch status is not retryable: {batch.status.value}")
-        reset_items = await self.store.reset_retryable_batch_children(batch_id)
+        state = await self._prepare_batch_retry(batch)
+        try:
+            updated = await self._enqueue_batch_retry(batch, state)
+        except BaseException:
+            await self._reconcile_failed_batch_retry(batch, state)
+            raise
+        return batch_view(updated)
+
+    async def _prepare_batch_retry(self, batch: BatchTaskRecord) -> _BatchRetryState:
+        retryable_items = tuple(item for item in await self.store.list_batch_items(batch.batch_id) if item.status in {TaskStatus.FAILED, TaskStatus.CANCELLED})
+        cancel_markers = {item.task_id: self._cancel_marker_requested(item.task_id) for item in retryable_items if item.task_id}
+        for task_id in cancel_markers:
+            self._clear_cancel(task_id)
+        owner_bindings: list[tuple[str, str, int]] = []
+        if batch.source_temp_resource_id is not None:
+            owner_bindings.append(
+                (
+                    batch.source_temp_resource_id,
+                    batch.batch_id,
+                    _legacy_lifecycle_version(batch.source_temp_resource_version),
+                )
+            )
+        current_tasks: dict[str, TransferTaskRecord | None] = {}
+        try:
+            for item in retryable_items:
+                if not item.task_id:
+                    continue
+                current_task = await self.store.get_task(item.task_id)
+                current_tasks[item.task_id] = current_task
+                if current_task is not None and current_task.source_temp_resource_id is not None:
+                    owner_bindings.append(
+                        (
+                            current_task.source_temp_resource_id,
+                            item.task_id,
+                            _legacy_lifecycle_version(current_task.source_temp_resource_version),
+                        )
+                    )
+            acquired = await self._acquire_batch_retry_owners(owner_bindings)
+        except BaseException:
+            for task_id, was_requested in cancel_markers.items():
+                self._restore_cancel_marker(task_id, was_requested)
+            raise
+        return _BatchRetryState(retryable_items, current_tasks, acquired, cancel_markers)
+
+    async def _acquire_batch_retry_owners(self, owner_bindings: list[tuple[str, str, int]]) -> list[tuple[str, str, int]]:
+        acquired: list[tuple[str, str, int]] = []
+        try:
+            for resource_id, owner_id, lifecycle_version in owner_bindings:
+                await self._acquire_retry_owner(resource_id, owner_id, lifecycle_version)
+                acquired.append((resource_id, owner_id, lifecycle_version))
+        except BaseException:
+            for resource_id, owner_id, lifecycle_version in acquired:
+                await self.store.release_temp_resource_owner(resource_id, owner_id, lifecycle_version)
+            raise
+        return acquired
+
+    async def _enqueue_batch_retry(self, batch: BatchTaskRecord, state: _BatchRetryState) -> BatchTaskRecord:
+        reset_items = await self.store.reset_retryable_batch_children(batch.batch_id)
         for item in reset_items:
             if not item.task_id:
                 continue
-            current_task = await self.store.get_task(item.task_id)
+            current_task = state.current_tasks.get(item.task_id)
             task = await self.store.update_task(
                 item.task_id,
                 TransferTaskPatch(
@@ -481,11 +585,15 @@ class NetdiskRapidTaskService:
                     openlist_transfer_retry_requested=bool(current_task and current_task.openlist_transfer_task_id),
                 ),
             )
-            await self.store.append_attempt(item.task_id, TransferAttemptRecord(TransferMode.REJECT, phase="retry_batch", run_no=task.run_no))
-            self._clear_cancel(item.task_id)
+            state.updated_tasks[item.task_id] = task
+            await self.store.append_attempt(
+                item.task_id,
+                TransferAttemptRecord(TransferMode.REJECT, phase="retry_batch", run_no=task.run_no),
+            )
             await self._enqueue(item.task_id)
+            state.enqueued_task_ids.add(item.task_id)
         updated = await self.store.update_batch(
-            batch_id,
+            batch.batch_id,
             BatchTaskPatch(
                 status=BatchStatus.PENDING,
                 expansion_status=BatchExpansionStatus.PENDING,
@@ -494,9 +602,48 @@ class NetdiskRapidTaskService:
                 increment_run_no=True,
             ),
         )
+        state.batch_updated = True
         if self.batch_worker is not None and hasattr(self.batch_worker, "enqueue_batch"):
-            await self.batch_worker.enqueue_batch(batch_id)
-        return batch_view(updated)
+            await self.batch_worker.enqueue_batch(batch.batch_id)
+        return updated
+
+    async def _reconcile_failed_batch_retry(self, batch: BatchTaskRecord, state: _BatchRetryState) -> None:
+        try:
+            for item in state.retryable_items:
+                task_id = item.task_id
+                if task_id is not None and task_id in state.enqueued_task_ids:
+                    continue
+                if task_id is not None and task_id in state.updated_tasks:
+                    await self._mark_retry_enqueue_failed(task_id, state.updated_tasks[task_id].run_no)
+                    await self.store.upsert_batch_item(
+                        replace(
+                            item,
+                            status=TaskStatus.FAILED,
+                            error_code="TASK_RETRY_ENQUEUE_FAILED",
+                            error_message="task retry could not be scheduled",
+                            updated_at=_now(),
+                        )
+                    )
+                else:
+                    await self.store.upsert_batch_item(item)
+            await self.store.recompute_batch_counters(batch.batch_id)
+            await self.store.update_batch(
+                batch.batch_id,
+                BatchTaskPatch(
+                    status=BatchStatus.FAILED,
+                    expansion_status=batch.expansion_status,
+                    error_code="BATCH_RETRY_ENQUEUE_FAILED",
+                    error_message="batch retry could not be scheduled",
+                    increment_run_no=not state.batch_updated,
+                ),
+            )
+        finally:
+            for resource_id, owner_id, lifecycle_version in state.acquired:
+                if owner_id == batch.batch_id or owner_id not in state.enqueued_task_ids:
+                    await self.store.release_temp_resource_owner(resource_id, owner_id, lifecycle_version)
+            for task_id, was_requested in state.cancel_markers.items():
+                if task_id not in state.enqueued_task_ids:
+                    self._restore_cancel_marker(task_id, was_requested)
 
     async def cancel_batch(self, batch_id: str) -> RapidBatchView:
         batch = await self._batch_or_raise(batch_id)
@@ -508,6 +655,12 @@ class NetdiskRapidTaskService:
             return batch_view(batch)
         await self._cancel_batch_children(batch_id)
         updated = await self.store.update_batch(batch_id, BatchTaskPatch(status=status))
+        if status is BatchStatus.CANCELLED and batch.source_temp_resource_id is not None:
+            await self.store.release_temp_resource_owner(
+                batch.source_temp_resource_id,
+                batch_id,
+                _legacy_lifecycle_version(batch.source_temp_resource_version),
+            )
         return batch_view(updated)
 
     async def resume_pending_and_interrupted(self) -> tuple[str, ...]:
@@ -515,7 +668,18 @@ class NetdiskRapidTaskService:
         async for record in self._iter_all_tasks():
             if record.status is TaskStatus.CANCEL_REQUESTED:
                 updated = await self.store.update_task(record.task_id, TransferTaskPatch(status=TaskStatus.CANCELLED))
-                await self.store.append_attempt(record.task_id, TransferAttemptRecord(TransferMode.REJECT, phase="resume_cancelled", run_no=updated.run_no))
+                try:
+                    await self.store.append_attempt(
+                        record.task_id,
+                        TransferAttemptRecord(TransferMode.REJECT, phase="resume_cancelled", run_no=updated.run_no),
+                    )
+                finally:
+                    if record.source_temp_resource_id is not None:
+                        await self.store.release_temp_resource_owner(
+                            record.source_temp_resource_id,
+                            record.task_id,
+                            _legacy_lifecycle_version(record.source_temp_resource_version),
+                        )
                 continue
             if record.status not in _RESUME:
                 continue
@@ -528,7 +692,18 @@ class NetdiskRapidTaskService:
                         error_message="task secret is unavailable after restart; resubmit the task",
                     ),
                 )
-                await self.store.append_attempt(record.task_id, TransferAttemptRecord(TransferMode.REJECT, phase="resume_failed", run_no=updated.run_no))
+                try:
+                    await self.store.append_attempt(
+                        record.task_id,
+                        TransferAttemptRecord(TransferMode.REJECT, phase="resume_failed", run_no=updated.run_no),
+                    )
+                finally:
+                    if record.source_temp_resource_id is not None:
+                        await self.store.release_temp_resource_owner(
+                            record.source_temp_resource_id,
+                            record.task_id,
+                            _legacy_lifecycle_version(record.source_temp_resource_version),
+                        )
                 continue
             updated = record
             if record.status is not TaskStatus.PENDING:
@@ -552,6 +727,7 @@ class NetdiskRapidTaskService:
         source_password: str | None = None,
         owned_temp_resource_id: str | None = None,
         source_temp_resource_id: str | None = None,
+        source_temp_resource_version: int | None = None,
         source_disposition: SourceDisposition | None = None,
     ) -> RapidSubmitReceipt:
         accepted_at = _now()
@@ -571,6 +747,8 @@ class NetdiskRapidTaskService:
             managed_resource = await self.store.get_temp_resource(resource_id)
             if managed_resource is None or managed_resource.resource_type != expected_type:
                 raise NetdiskRapidError(ownership_code, "managed temporary resource was not found")
+            if managed_resource.lifecycle_version != _legacy_lifecycle_version(source_temp_resource_version):
+                raise NetdiskRapidError(ownership_code, "managed temporary resource lifecycle does not match")
             if managed_resource.expires_at <= accepted_at:
                 raise NetdiskRapidError(ownership_code, "managed temporary resource lease has expired")
             mount_path = str(managed_resource.mount_path or "").rstrip("/")
@@ -597,12 +775,14 @@ class NetdiskRapidTaskService:
             owned_temp_resource_id=owned_temp_resource_id,
             source_disposition=source_disposition,
             source_temp_resource_id=resource_id,
+            source_temp_resource_version=(managed_resource.lifecycle_version if managed_resource is not None else None),
         )
         if managed_resource is not None:
             await self.store.acquire_temp_resource(
                 managed_resource.resource_id,
                 task_id,
                 managed_resource.expires_at,
+                managed_resource.lifecycle_version,
             )
         await self.store.create_task(record)
         await self.store.append_attempt(task_id, TransferAttemptRecord(TransferMode.REJECT, phase="submit", run_no=record.run_no))
@@ -620,6 +800,45 @@ class NetdiskRapidTaskService:
         if record is None:
             raise NetdiskRapidError("BATCH_NOT_FOUND", f"batch not found: {batch_id}")
         return record
+
+    async def _acquire_retry_owner(
+        self,
+        resource_id: str | None,
+        owner_id: str,
+        source_temp_resource_version: int | None,
+    ) -> tuple[str, int] | None:
+        if resource_id is None:
+            return None
+        resource = await self.store.get_temp_resource(resource_id)
+        expected_version = _legacy_lifecycle_version(source_temp_resource_version)
+        now = _now()
+        if resource is None or resource.lifecycle_version != expected_version or resource.cleanup_status != "pending" or resource.expires_at <= now:
+            raise NetdiskRapidError(
+                "OPENLIST_TRANSFER_SOURCE_NOT_OWNED",
+                "managed temporary resource is unavailable for retry",
+            )
+        await self.store.acquire_temp_resource(resource_id, owner_id, resource.expires_at, expected_version)
+        return resource_id, expected_version
+
+    async def _mark_retry_enqueue_failed(self, task_id: str, run_no: int) -> None:
+        await self.store.update_task(
+            task_id,
+            TransferTaskPatch(
+                status=TaskStatus.FAILED,
+                error_code="TASK_RETRY_ENQUEUE_FAILED",
+                error_message="task retry could not be scheduled",
+            ),
+        )
+        await self.store.append_attempt(
+            task_id,
+            TransferAttemptRecord(
+                TransferMode.REJECT,
+                "TASK_RETRY_ENQUEUE_FAILED",
+                "task retry could not be scheduled",
+                phase="retry_enqueue_failed",
+                run_no=run_no,
+            ),
+        )
 
     async def _enqueue(self, task_id: str) -> None:
         if self.worker is not None and hasattr(self.worker, "enqueue_task"):
@@ -645,6 +864,13 @@ class NetdiskRapidTaskService:
         if self.worker is not None and hasattr(self.worker, "clear_cancel"):
             self.worker.clear_cancel(task_id)
 
+    def _cancel_marker_requested(self, task_id: str) -> bool:
+        return self.worker is not None and hasattr(self.worker, "is_cancel_requested") and self.worker.is_cancel_requested(task_id) is True
+
+    def _restore_cancel_marker(self, task_id: str, was_requested: bool) -> None:
+        if was_requested:
+            self._request_cancel(task_id)
+
     async def create_batch_child_task(
         self,
         *,
@@ -656,6 +882,7 @@ class NetdiskRapidTaskService:
         provider: str = "openlist",
         source_disposition: SourceDisposition | None = None,
         source_temp_resource_id: str | None = None,
+        source_temp_resource_version: int | None = None,
     ) -> RapidSubmitReceipt:
         existing = await self._find_existing_batch_task(batch_id, source_identity, target_type, target_cid)
         if existing is not None:
@@ -672,6 +899,7 @@ class NetdiskRapidTaskService:
             batch_id=batch_id,
             source_disposition=source_disposition,
             source_temp_resource_id=source_temp_resource_id,
+            source_temp_resource_version=source_temp_resource_version,
         )
 
     async def _find_existing_batch_task(
@@ -699,6 +927,12 @@ class NetdiskRapidTaskService:
                 updated = await self.store.update_task(record.task_id, TransferTaskPatch(status=TaskStatus.CANCELLED))
                 await self.store.append_attempt(record.task_id, TransferAttemptRecord(TransferMode.REJECT, phase="cancel_batch", run_no=updated.run_no))
                 self._request_cancel(record.task_id)
+                if record.source_temp_resource_id is not None:
+                    await self.store.release_temp_resource_owner(
+                        record.source_temp_resource_id,
+                        record.task_id,
+                        _legacy_lifecycle_version(record.source_temp_resource_version),
+                    )
             elif record.status in _RUNNING:
                 updated = await self.store.update_task(record.task_id, TransferTaskPatch(status=TaskStatus.CANCEL_REQUESTED))
                 await self.store.append_attempt(record.task_id, TransferAttemptRecord(TransferMode.REJECT, phase="cancel_batch", run_no=updated.run_no))
@@ -807,6 +1041,14 @@ def batch_view(record: BatchTaskRecord, *, target_results: dict[str, TargetResul
 
 def _now() -> datetime:
     return datetime.now(UTC)
+
+
+def _legacy_lifecycle_version(value: int | None) -> int:
+    if value is None:
+        return 0
+    if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+        raise NetdiskRapidError("OPENLIST_TRANSFER_SOURCE_NOT_OWNED", "managed resource lifecycle version is invalid")
+    return value
 
 
 def _identity(prefix: str, raw: str) -> str:

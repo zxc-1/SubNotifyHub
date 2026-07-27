@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
+import uuid
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime
 from urllib.parse import urlparse
 
+from services.netdisk_rapid.errors import NetdiskRapidError
 from services.netdisk_rapid.models import (
     UNSET_PATCH_VALUE,
     BatchItemRecord,
@@ -101,6 +104,7 @@ class AsyncInMemoryNetdiskRapidStore:
         self._links: dict[str, LinkCacheRecord] = {}
         self._temp_resources: dict[str, TemporaryResourceRecord] = {}
         self._temp_owners: dict[tuple[str, str], TempResourceOwnerRecord] = {}
+        self._temp_resource_locks: dict[str, asyncio.Lock] = {}
         # 原生探测失败的诊断缓存（进程内，非持久化）：仅用于观测/测试，不参与流程决策。
         self._probe_failures: dict[tuple[str, str], str] = {}
         # 任务状态变更回调（实时推送注入点）。由工厂层注入，签名 (record, event_type)。
@@ -255,38 +259,200 @@ class AsyncInMemoryNetdiskRapidStore:
         return self._links.get(source_identity)
 
     async def upsert_temp_resource(self, record: TemporaryResourceRecord) -> TemporaryResourceRecord:
-        current = self._temp_resources.get(record.resource_id)
-        stored = record if current is None else replace(record, created_at=current.created_at)
-        self._temp_resources[record.resource_id] = _sanitize_temp(stored)
-        return self._temp_resources[record.resource_id]
+        async with self._temp_lock_for(record.resource_id):
+            current = self._temp_resources.get(record.resource_id)
+            self._guard_temp_upsert(current, record, _now())
+            return self._upsert_temp_resource(record)
 
     async def get_temp_resource(self, resource_id: str) -> TemporaryResourceRecord | None:
         return self._temp_resources.get(resource_id)
 
-    async def acquire_temp_resource(self, resource_id: str, owner_id: str, lease_expires_at: datetime) -> TempResourceOwnerRecord:
-        if resource_id not in self._temp_resources:
-            raise KeyError(resource_id)
-        owner = TempResourceOwnerRecord(resource_id, owner_id, lease_expires_at, True)
-        self._temp_owners[(resource_id, owner_id)] = owner
-        return owner
+    async def acquire_temp_resource(
+        self,
+        resource_id: str,
+        owner_id: str,
+        lease_expires_at: datetime,
+        expected_lifecycle_version: int,
+    ) -> TempResourceOwnerRecord:
+        async with self._temp_lock_for(resource_id):
+            return self._acquire_temp_resource(resource_id, owner_id, lease_expires_at, expected_lifecycle_version)
 
-    async def renew_temp_resource_owner(self, resource_id: str, owner_id: str, lease_expires_at: datetime) -> TempResourceOwnerRecord:
-        owner = self._temp_owners[(resource_id, owner_id)]
-        updated = replace(owner, lease_expires_at=lease_expires_at, active=True, updated_at=_now())
-        self._temp_owners[(resource_id, owner_id)] = updated
-        return updated
+    async def upsert_temp_resource_and_acquire(
+        self,
+        record: TemporaryResourceRecord,
+        owner_id: str,
+        lease_expires_at: datetime,
+        expected_lifecycle_version: int,
+    ) -> tuple[TemporaryResourceRecord, TempResourceOwnerRecord]:
+        async with self._temp_lock_for(record.resource_id):
+            current = self._temp_resources.get(record.resource_id)
+            if current is None or not _lifecycle_matches(current.lifecycle_version, expected_lifecycle_version):
+                raise _resource_not_owned()
+            self._guard_temp_upsert(current, record, _now())
+            stored = self._upsert_temp_resource(record)
+            owner = self._acquire_temp_resource(record.resource_id, owner_id, lease_expires_at, stored.lifecycle_version)
+            return stored, owner
 
-    async def release_temp_resource_owner(self, resource_id: str, owner_id: str) -> TempResourceOwnerRecord | None:
-        owner = self._temp_owners.get((resource_id, owner_id))
-        if owner is None:
-            return None
-        updated = replace(owner, active=False, updated_at=_now())
-        self._temp_owners[(resource_id, owner_id)] = updated
-        return updated
+    async def reserve_temp_resource_creation(
+        self,
+        record: TemporaryResourceRecord,
+        now: datetime,
+        claim_expires_at: datetime,
+        claim_token: str,
+    ) -> TemporaryResourceRecord | None:
+        async with self._temp_lock_for(record.resource_id):
+            current = self._temp_resources.get(record.resource_id)
+            if current is not None:
+                active_creation = current.cleanup_status == "creating" and _creation_claim_is_active(current, now)
+                if active_creation or current.cleanup_status not in {"creating", "done"}:
+                    return None
+            version = (current.lifecycle_version if current is not None else 0) + 1
+            reserved = replace(
+                record,
+                cleanup_status="creating",
+                cleanup_claim_expires_at=None,
+                cleanup_claim_token=None,
+                creation_claim_expires_at=claim_expires_at,
+                creation_claim_token=claim_token,
+                lifecycle_version=version,
+                updated_at=now,
+            )
+            self._temp_resources[record.resource_id] = _sanitize_temp(reserved)
+            return self._temp_resources[record.resource_id]
+
+    async def commit_temp_resource_creation(
+        self,
+        record: TemporaryResourceRecord,
+        owner_id: str,
+        lease_expires_at: datetime,
+        claim_token: str,
+    ) -> tuple[TemporaryResourceRecord, TempResourceOwnerRecord] | None:
+        async with self._temp_lock_for(record.resource_id):
+            current = self._temp_resources.get(record.resource_id)
+            if current is None or current.cleanup_status != "creating" or current.creation_claim_token != claim_token:
+                return None
+            committed = replace(
+                record,
+                cleanup_status="pending",
+                creation_claim_expires_at=None,
+                creation_claim_token=None,
+                lifecycle_version=current.lifecycle_version,
+                created_at=current.created_at,
+                updated_at=_now(),
+            )
+            self._temp_resources[record.resource_id] = _sanitize_temp(committed)
+            owner = self._acquire_temp_resource(record.resource_id, owner_id, lease_expires_at, committed.lifecycle_version)
+            return self._temp_resources[record.resource_id], owner
+
+    async def abandon_temp_resource_creation(self, resource_id: str, claim_token: str) -> TemporaryResourceRecord | None:
+        async with self._temp_lock_for(resource_id):
+            current = self._temp_resources.get(resource_id)
+            if current is None or current.cleanup_status != "creating" or current.creation_claim_token != claim_token:
+                return None
+            abandoned = replace(
+                current,
+                cleanup_status="done",
+                creation_claim_expires_at=None,
+                creation_claim_token=None,
+                initialization_pending=False,
+                updated_at=_now(),
+            )
+            self._temp_resources[resource_id] = abandoned
+            return abandoned
+
+    async def mark_temp_resource_initialized(
+        self,
+        resource_id: str,
+        expected_lifecycle_version: int,
+    ) -> TemporaryResourceRecord | None:
+        async with self._temp_lock_for(resource_id):
+            record = self._require_temp(resource_id)
+            if not _lifecycle_matches(record.lifecycle_version, expected_lifecycle_version):
+                return None
+            updated = replace(record, initialization_pending=False, updated_at=_now())
+            self._temp_resources[resource_id] = updated
+            return updated
+
+    async def claim_temp_resource_cleanup(
+        self,
+        resource_id: str,
+        now: datetime,
+        claim_expires_at: datetime,
+        *,
+        require_initialization_pending: bool = False,
+    ) -> TemporaryResourceRecord | None:
+        async with self._temp_lock_for(resource_id):
+            return self._claim_temp_resource_cleanup(
+                resource_id,
+                now,
+                claim_expires_at,
+                require_initialization_pending=require_initialization_pending,
+            )
+
+    async def release_and_claim_temp_resource_cleanup(
+        self,
+        resource_id: str,
+        owner_id: str,
+        now: datetime,
+        claim_expires_at: datetime,
+        expected_lifecycle_version: int,
+        *,
+        require_initialization_pending: bool = False,
+    ) -> TemporaryResourceRecord | None:
+        async with self._temp_lock_for(resource_id):
+            record = self._require_temp(resource_id)
+            owner = self._temp_owners.get((resource_id, owner_id))
+            if not _lifecycle_matches(record.lifecycle_version, expected_lifecycle_version) or (
+                owner is not None and not _lifecycle_matches(owner.lifecycle_version, expected_lifecycle_version)
+            ):
+                return None
+            self._release_temp_resource_owner(resource_id, owner_id, expected_lifecycle_version)
+            return self._claim_temp_resource_cleanup(
+                resource_id,
+                now,
+                claim_expires_at,
+                require_initialization_pending=require_initialization_pending,
+            )
+
+    async def renew_temp_resource_owner(
+        self,
+        resource_id: str,
+        owner_id: str,
+        lease_expires_at: datetime,
+        expected_lifecycle_version: int,
+    ) -> TempResourceOwnerRecord | None:
+        async with self._temp_lock_for(resource_id):
+            record = self._require_available_temp(resource_id)
+            owner = self._temp_owners.get((resource_id, owner_id))
+            if (
+                not _lifecycle_matches(record.lifecycle_version, expected_lifecycle_version)
+                or owner is None
+                or not _lifecycle_matches(owner.lifecycle_version, expected_lifecycle_version)
+            ):
+                return None
+            updated = replace(owner, lease_expires_at=lease_expires_at, active=True, updated_at=_now())
+            self._temp_owners[(resource_id, owner_id)] = updated
+            return updated
+
+    async def release_temp_resource_owner(
+        self,
+        resource_id: str,
+        owner_id: str,
+        expected_lifecycle_version: int,
+    ) -> TempResourceOwnerRecord | None:
+        async with self._temp_lock_for(resource_id):
+            return self._release_temp_resource_owner(resource_id, owner_id, expected_lifecycle_version)
 
     async def has_active_temp_resource_owner(self, resource_id: str, owner_id: str, now: datetime) -> bool:
         owner = self._temp_owners.get((resource_id, owner_id))
-        return owner is not None and owner.active and owner.lease_expires_at > now
+        resource = self._temp_resources.get(resource_id)
+        return (
+            resource is not None
+            and owner is not None
+            and owner.lifecycle_version == resource.lifecycle_version
+            and owner.active
+            and owner.lease_expires_at > now
+        )
 
     async def has_active_temp_resource_owners(self, resource_id: str, now: datetime) -> bool:
         return self._has_active_owner(resource_id, now)
@@ -294,7 +460,8 @@ class AsyncInMemoryNetdiskRapidStore:
     async def list_due_temp_resources(self, now: datetime, *, limit: int) -> tuple[TemporaryResourceRecord, ...]:
         due: list[TemporaryResourceRecord] = []
         for record in self._temp_resources.values():
-            if record.cleanup_status not in {"pending", "failed"} or record.expires_at > now:
+            claim_recoverable = record.cleanup_status == "cleaning" and not _claim_is_active(record, now)
+            if not claim_recoverable and (record.cleanup_status not in {"pending", "failed"} or record.expires_at > now):
                 continue
             if self._has_active_owner(record.resource_id, now) or self._has_active_task_for_resource(record):
                 continue
@@ -302,23 +469,143 @@ class AsyncInMemoryNetdiskRapidStore:
         due.sort(key=lambda item: (item.expires_at, item.resource_id))
         return tuple(due[: _positive_int(limit)])
 
-    async def mark_temp_cleanup_done(self, resource_id: str) -> TemporaryResourceRecord:
+    async def mark_temp_cleanup_done(self, resource_id: str, claim_token: str) -> TemporaryResourceRecord | None:
+        async with self._temp_lock_for(resource_id):
+            record = self._require_temp(resource_id)
+            if record.cleanup_status != "cleaning" or record.cleanup_claim_token != claim_token:
+                return None
+            updated = replace(
+                record,
+                cleanup_status="done",
+                cleanup_claim_expires_at=None,
+                cleanup_claim_token=None,
+                initialization_pending=False,
+                updated_at=_now(),
+            )
+            self._temp_resources[resource_id] = updated
+            return updated
+
+    async def mark_temp_cleanup_failed(self, resource_id: str, claim_token: str, error_message: str) -> TemporaryResourceRecord | None:
+        async with self._temp_lock_for(resource_id):
+            record = self._require_temp(resource_id)
+            if record.cleanup_status != "cleaning" or record.cleanup_claim_token != claim_token:
+                return None
+            updated = replace(
+                record,
+                cleanup_status="failed",
+                cleanup_attempt_count=record.cleanup_attempt_count + 1,
+                last_error=redact_sensitive_text(error_message),
+                cleanup_claim_expires_at=None,
+                cleanup_claim_token=None,
+                initialization_pending=False,
+                updated_at=_now(),
+            )
+            self._temp_resources[resource_id] = updated
+            return updated
+
+    def _temp_lock_for(self, resource_id: str) -> asyncio.Lock:
+        lock = self._temp_resource_locks.get(resource_id)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._temp_resource_locks[resource_id] = lock
+        return lock
+
+    def _upsert_temp_resource(self, record: TemporaryResourceRecord) -> TemporaryResourceRecord:
+        current = self._temp_resources.get(record.resource_id)
+        if current is None:
+            version = max(1, record.lifecycle_version)
+        elif current.cleanup_status == "pending":
+            version = max(1, current.lifecycle_version)
+        else:
+            version = max(current.lifecycle_version + 1, record.lifecycle_version)
+        stored = replace(record, lifecycle_version=version)
+        if current is not None:
+            stored = replace(stored, created_at=current.created_at)
+        self._temp_resources[record.resource_id] = _sanitize_temp(stored)
+        return self._temp_resources[record.resource_id]
+
+    def _require_available_temp(self, resource_id: str) -> TemporaryResourceRecord:
         record = self._require_temp(resource_id)
-        updated = replace(record, cleanup_status="done", updated_at=_now())
+        if record.cleanup_status != "pending":
+            raise _resource_not_owned()
+        return record
+
+    def _acquire_temp_resource(
+        self,
+        resource_id: str,
+        owner_id: str,
+        lease_expires_at: datetime,
+        expected_lifecycle_version: int,
+    ) -> TempResourceOwnerRecord:
+        record = self._require_available_temp(resource_id)
+        if not _lifecycle_matches(record.lifecycle_version, expected_lifecycle_version):
+            raise _resource_not_owned()
+        owner = TempResourceOwnerRecord(
+            resource_id=resource_id,
+            owner_id=owner_id,
+            lease_expires_at=lease_expires_at,
+            lifecycle_version=expected_lifecycle_version,
+        )
+        self._temp_owners[(resource_id, owner_id)] = owner
+        return owner
+
+    def _release_temp_resource_owner(
+        self,
+        resource_id: str,
+        owner_id: str,
+        expected_lifecycle_version: int,
+    ) -> TempResourceOwnerRecord | None:
+        resource = self._temp_resources.get(resource_id)
+        owner = self._temp_owners.get((resource_id, owner_id))
+        if (
+            resource is None
+            or not _lifecycle_matches(resource.lifecycle_version, expected_lifecycle_version)
+            or owner is None
+            or not _lifecycle_matches(owner.lifecycle_version, expected_lifecycle_version)
+        ):
+            return None
+        updated = replace(owner, active=False, updated_at=_now())
+        self._temp_owners[(resource_id, owner_id)] = updated
+        return updated
+
+    def _claim_temp_resource_cleanup(
+        self,
+        resource_id: str,
+        now: datetime,
+        claim_expires_at: datetime,
+        *,
+        require_initialization_pending: bool,
+    ) -> TemporaryResourceRecord | None:
+        record = self._require_temp(resource_id)
+        if record.cleanup_status in {"done", "skipped"}:
+            return None
+        if record.cleanup_status == "cleaning" and _claim_is_active(record, now):
+            return None
+        if require_initialization_pending and not record.initialization_pending:
+            return None
+        if self._has_active_owner(resource_id, now):
+            return None
+        updated = replace(record, cleanup_status="cleaning", cleanup_claim_expires_at=claim_expires_at, updated_at=now)
+        updated = replace(updated, cleanup_claim_token=uuid.uuid4().hex)
         self._temp_resources[resource_id] = updated
         return updated
 
-    async def mark_temp_cleanup_failed(self, resource_id: str, error_message: str) -> TemporaryResourceRecord:
-        record = self._require_temp(resource_id)
-        updated = replace(
-            record,
-            cleanup_status="failed",
-            cleanup_attempt_count=record.cleanup_attempt_count + 1,
-            last_error=redact_sensitive_text(error_message),
-            updated_at=_now(),
-        )
-        self._temp_resources[resource_id] = updated
-        return updated
+    def _guard_temp_upsert(
+        self,
+        current: TemporaryResourceRecord | None,
+        incoming: TemporaryResourceRecord,
+        now: datetime,
+    ) -> None:
+        if current is None or current.cleanup_status in {"done", "skipped"}:
+            return
+        if current.cleanup_status == "cleaning" and not _claim_is_active(current, now):
+            return
+        if current.cleanup_status == "creating" and not _creation_claim_is_active(current, now):
+            return
+        same_resource = current.file_id == incoming.file_id and current.source_identity == incoming.source_identity
+        if current.cleanup_status == "pending" and same_resource:
+            return
+        raise _resource_not_owned()
 
     def _require_task(self, task_id: str) -> TransferTaskRecord:
         record = self._tasks.get(task_id)
@@ -339,15 +626,26 @@ class AsyncInMemoryNetdiskRapidStore:
         return record
 
     def _has_active_owner(self, resource_id: str, now: datetime) -> bool:
+        resource = self._temp_resources.get(resource_id)
+        if resource is None:
+            return False
         return any(
-            owner.active and owner.lease_expires_at > now for (owner_resource_id, _), owner in self._temp_owners.items() if owner_resource_id == resource_id
+            owner.lifecycle_version == resource.lifecycle_version and owner.active and owner.lease_expires_at > now
+            for (owner_resource_id, _), owner in self._temp_owners.items()
+            if owner_resource_id == resource_id
         )
 
     def _has_active_task_for_resource(self, resource: TemporaryResourceRecord) -> bool:
         mount_path = _normalized_path(resource.mount_path)
         if not mount_path:
             return False
-        return any(task.status in _TEMP_RESOURCE_HOLDING_TASK_STATUSES and _path_is_within(task.source_path, mount_path) for task in self._tasks.values())
+        return any(
+            task.status in _TEMP_RESOURCE_HOLDING_TASK_STATUSES
+            and (task.source_temp_resource_id or task.owned_temp_resource_id) == resource.resource_id
+            and _legacy_lifecycle_version(task.source_temp_resource_version) == resource.lifecycle_version
+            and _path_is_within(task.source_path, mount_path)
+            for task in self._tasks.values()
+        )
 
 
 _RUNNING_TASK_STATUSES = {
@@ -381,6 +679,33 @@ def _path_is_within(path: object, parent: str) -> bool:
 
 def _now() -> datetime:
     return datetime.now(UTC)
+
+
+def _claim_is_active(record: TemporaryResourceRecord, now: datetime) -> bool:
+    return record.cleanup_claim_expires_at is not None and record.cleanup_claim_expires_at > now
+
+
+def _creation_claim_is_active(record: TemporaryResourceRecord, now: datetime) -> bool:
+    return record.creation_claim_expires_at is not None and record.creation_claim_expires_at > now
+
+
+def _resource_not_owned() -> NetdiskRapidError:
+    return NetdiskRapidError(
+        "OPENLIST_TRANSFER_SOURCE_NOT_OWNED",
+        "managed temporary resource is unavailable",
+    )
+
+
+def _legacy_lifecycle_version(value: int | None) -> int:
+    if value is None:
+        return 0
+    if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+        raise _resource_not_owned()
+    return value
+
+
+def _lifecycle_matches(actual: int, expected: object) -> bool:
+    return isinstance(expected, int) and not isinstance(expected, bool) and expected >= 0 and actual == expected
 
 
 def _page_order(records) -> list[TransferTaskRecord]:
@@ -465,6 +790,9 @@ def _apply_task_patch(record: TransferTaskRecord, patch: TransferTaskPatch) -> T
         owned_temp_resource_id=(patch.owned_temp_resource_id if patch.owned_temp_resource_id is not UNSET_PATCH_VALUE else record.owned_temp_resource_id),
         source_disposition=(generic_disposition if generic_disposition is not UNSET_PATCH_VALUE else record.source_disposition),
         source_temp_resource_id=(generic_resource_id if generic_resource_id is not UNSET_PATCH_VALUE else record.source_temp_resource_id),
+        source_temp_resource_version=(
+            patch.source_temp_resource_version if patch.source_temp_resource_version is not UNSET_PATCH_VALUE else record.source_temp_resource_version
+        ),
         openlist_transfer_operation=(generic_operation if generic_operation is not UNSET_PATCH_VALUE else record.openlist_transfer_operation),
         openlist_transfer_task_id=(generic_task_id if generic_task_id is not UNSET_PATCH_VALUE else record.openlist_transfer_task_id),
         openlist_transfer_source_path=(generic_source_path if generic_source_path is not UNSET_PATCH_VALUE else record.openlist_transfer_source_path),

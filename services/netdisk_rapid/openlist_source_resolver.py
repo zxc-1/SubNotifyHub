@@ -28,6 +28,7 @@ class ResolvedOpenListSource:
     disposition: SourceDisposition
     resource_id: str | None = None
     release: Callable[[], Awaitable[None]] | None = None
+    lifecycle_version: int | None = None
 
 
 class OpenListSourceResolver:
@@ -54,8 +55,15 @@ class OpenListSourceResolver:
             provider_hint = record.provider if record.provider != "unknown" else None
             detected = await maybe_await(self._detector.detect(ShareInput(record.source_path, record.source_password, provider_hint)))
             fallback = await maybe_await(self._fallback_resolver.resolve_dynamic_share(detected, owner_id=record.task_id))
-            resolved, resource = await self._from_managed_fallback(record, fallback)
-            return await self._finish(record, resolved, detected=detected, resource=resource)
+            try:
+                resolved, resource = await self._from_managed_fallback(record, fallback)
+                return await self._finish(record, resolved, detected=detected, resource=resource)
+            except BaseException as exc:
+                try:
+                    await self._release_failed_fallback(fallback, record.task_id)
+                except BaseException as cleanup_exc:
+                    exc.add_note(f"fallback cleanup also failed: {type(cleanup_exc).__name__}")
+                raise
         if record.source_type in {"openlist_path", "dynamic_share"}:
             openlist_input = OpenListInput("path", record.source_path, None, None, None)
         elif record.source_type == "openlist_share":
@@ -77,6 +85,7 @@ class OpenListSourceResolver:
             disposition=disposition,
             resource_id=resource_id,
             release=getattr(fallback, "release", None),
+            lifecycle_version=(resource.lifecycle_version if resource is not None else None),
         )
         return await self._finish(record, resolved, resource=resource)
 
@@ -93,7 +102,7 @@ class OpenListSourceResolver:
                 is_dir=False,
                 capability=SourceCapability(),
             )
-            return ResolvedOpenListSource(source, None, disposition, resource_id), resource
+            return ResolvedOpenListSource(source, None, disposition, resource_id, None, resource.lifecycle_version if resource is not None else None), resource
         source = await maybe_await(self._openlist_adapter.object_for_input(OpenListInput("path", path, None, None, None)))
         fallback = await maybe_await(self._fallback_resolver.resolve_source(source))
         return (
@@ -103,6 +112,7 @@ class OpenListSourceResolver:
                 disposition,
                 resource_id,
                 getattr(fallback, "release", None),
+                resource.lifecycle_version if resource is not None else None,
             ),
             resource,
         )
@@ -111,6 +121,9 @@ class OpenListSourceResolver:
         resource_id = self._resource_id(getattr(fallback, "resource_id", None))
         source = self._file_source(fallback.source)
         resource = await maybe_await(self._store.get_temp_resource(resource_id))
+        fallback_version = _legacy_lifecycle_version(getattr(fallback, "lifecycle_version", None))
+        if resource is None or resource.lifecycle_version != fallback_version:
+            self._not_owned("fallback managed resource lifecycle does not match")
         disposition = await self._managed_disposition(record, resource_id, resource, source.path)
         return (
             ResolvedOpenListSource(
@@ -119,9 +132,22 @@ class OpenListSourceResolver:
                 disposition,
                 resource_id,
                 getattr(fallback, "release", None),
+                fallback_version,
             ),
             resource,
         )
+
+    async def _release_failed_fallback(self, fallback: Any, owner_id: str) -> None:
+        try:
+            release = getattr(fallback, "release", None)
+            if release is not None:
+                await maybe_await(release())
+        finally:
+            resource_id = getattr(fallback, "resource_id", None)
+            if isinstance(resource_id, str) and resource_id.strip():
+                version = getattr(fallback, "lifecycle_version", None)
+                expected_version = version if isinstance(version, int) and not isinstance(version, bool) else 0
+                await maybe_await(self._store.release_temp_resource_owner(resource_id.strip(), owner_id, expected_version))
 
     async def _classify_existing(
         self,
@@ -138,6 +164,8 @@ class OpenListSourceResolver:
             return SourceDisposition.PERSISTENT_PATH, None, None
         resource_id = self._resource_id(resource_value)
         resource = await maybe_await(self._store.get_temp_resource(resource_id))
+        if resource is None or _legacy_lifecycle_version(record.source_temp_resource_version) != resource.lifecycle_version:
+            self._not_owned("persisted managed resource lifecycle does not match")
         disposition = await self._managed_disposition(record, resource_id, resource, source_path)
         if record.owned_temp_resource_id and disposition is not SourceDisposition.OWNED_TEMPORARY:
             self._not_owned("claimed owned OpenList source is not a provider saved resource")
@@ -191,6 +219,11 @@ class OpenListSourceResolver:
         now = datetime.now(UTC)
         if resource is None or resource.expires_at <= now or resource.cleanup_status == "done":
             self._not_owned("managed OpenList source resource is unavailable")
+        bound_resource_id = record.source_temp_resource_id or record.owned_temp_resource_id
+        if bound_resource_id is not None:
+            expected_version = _legacy_lifecycle_version(record.source_temp_resource_version)
+            if resource.lifecycle_version != expected_version:
+                self._not_owned("persisted managed resource lifecycle does not match")
         mount_path = self._directory_path(resource.mount_path)
         path = self._file_path(source_path)
         if not path.startswith(f"{mount_path}/"):
@@ -220,6 +253,7 @@ class OpenListSourceResolver:
                     total_bytes=max(0, int(resolved.source.size)),
                     source_disposition=resolved.disposition,
                     source_temp_resource_id=resolved.resource_id,
+                    source_temp_resource_version=resolved.lifecycle_version,
                     owned_temp_resource_id=(resolved.resource_id if resolved.disposition is SourceDisposition.OWNED_TEMPORARY else None),
                     openlist_transfer_source_path=resolved.source.path,
                 ),
@@ -265,3 +299,11 @@ class OpenListSourceResolver:
     @staticmethod
     def _not_owned(message: str) -> None:
         raise NetdiskRapidError("OPENLIST_TRANSFER_SOURCE_NOT_OWNED", message)
+
+
+def _legacy_lifecycle_version(value: int | None) -> int:
+    if value is None:
+        return 0
+    if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+        raise NetdiskRapidError("OPENLIST_TRANSFER_SOURCE_NOT_OWNED", "managed resource lifecycle version is invalid")
+    return value

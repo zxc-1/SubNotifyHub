@@ -56,7 +56,7 @@ class RapidShareLister:
             max_entries=max_entries,
         )
 
-    async def hold_mount(self, detected: DetectedShare) -> str | None:
+    async def hold_mount(self, detected: DetectedShare) -> object | None:
         """提交选中文件前，用任务级（长）owner 租约 acquire 挂载，覆盖传输时长。
 
         探测阶段用的是短租约（probe_owner_lease_seconds，默认 300s），传输可能更久；
@@ -69,14 +69,19 @@ class RapidShareLister:
             detected,
             owner_id=self._selection_owner_id(detected),
         )
-        return str(lease.temporary.resource_id)
+        return lease.temporary
 
-    async def release_mount(self, detected: DetectedShare, resource_id: str) -> None:
+    async def release_mount(self, detected: DetectedShare, temporary: object) -> None:
         if not self.is_dynamic(detected):
+            return
+        resource_id = getattr(temporary, "resource_id", None)
+        lifecycle_version = getattr(temporary, "lifecycle_version", None)
+        if not isinstance(resource_id, str) or not isinstance(lifecycle_version, int):
             return
         await self.dynamic_manager.release(
             resource_id,
             self._selection_owner_id(detected),
+            lifecycle_version,
         )
 
     @staticmethod

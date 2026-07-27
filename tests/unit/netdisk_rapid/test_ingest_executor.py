@@ -105,10 +105,18 @@ class Cleaner:
     def __init__(self, events):
         self.events = events
         self.calls = []
+        self.resource_calls = []
 
     async def cleanup(self, source, task_id):
         self.events.append("cleanup")
         self.calls.append((source, task_id))
+
+    async def release(self, source, task_id):
+        self.events.append("release")
+        self.calls.append((source, task_id))
+
+    async def release_resource(self, resource_id, task_id, lifecycle_version):
+        self.resource_calls.append((resource_id, task_id, lifecycle_version))
 
 
 def executor(rapid_result, transfer_result):
@@ -188,7 +196,7 @@ async def test_persisted_remote_transfer_skips_rapid_and_resumes_transfer() -> N
     assert events == ["resolve", "transfer", "cleanup"]
 
 
-async def test_transfer_failure_wins_over_earlier_rapid_error_and_skips_cleanup() -> None:
+async def test_transfer_failure_wins_over_earlier_rapid_error_and_releases_source() -> None:
     rapid_attempt = attempt(TransferMode.REJECT, "target_rapid_init", "TARGET_AUTH_FAILED")
     transfer_attempt = attempt(TransferMode.OPENLIST_COPY, "openlist_transfer", "OPENLIST_TRANSFER_TASK_FAILED")
     ingest, _rapid, _transfer, cleaner, events = executor(
@@ -209,8 +217,34 @@ async def test_transfer_failure_wins_over_earlier_rapid_error_and_skips_cleanup(
     assert result.error_code == "OPENLIST_TRANSFER_TASK_FAILED"
     assert result.error_message == "copy failed"
     assert result.attempts == (rapid_attempt, transfer_attempt)
-    assert cleaner.calls == []
-    assert events == ["resolve", "rapid", "transfer"]
+    assert len(cleaner.calls) == 1
+    assert events == ["resolve", "rapid", "transfer", "release"]
+
+
+async def test_cancel_after_rapid_failure_releases_source_without_transfer() -> None:
+    rapid_attempt = attempt(TransferMode.REJECT, "target_rapid_init", "TARGET_AUTH_FAILED")
+    ingest, _rapid, transfer, cleaner, events = executor(
+        TransferUsecaseResult(False, TransferMode.REJECT, (rapid_attempt,), "TARGET_AUTH_FAILED", "auth failed"),
+        TransferUsecaseResult(True, TransferMode.OPENLIST_COPY),
+    )
+
+    result = await ingest.execute(task(), progress_sink=None, cancel_requested=lambda: True)
+
+    assert result.success is False
+    assert transfer.calls == []
+    assert len(cleaner.calls) == 1
+    assert events == ["resolve", "rapid", "release"]
+
+
+async def test_release_task_uses_only_persisted_resource_identity_and_task_owner() -> None:
+    ingest, _rapid, _transfer, cleaner, _events = executor(
+        TransferUsecaseResult(True, TransferMode.TARGET_HASH_RAPID),
+        TransferUsecaseResult(True, TransferMode.OPENLIST_COPY),
+    )
+
+    await ingest.release_task(task(source_temp_resource_id="resource-1", source_path="/unrelated/path"))
+
+    assert cleaner.resource_calls == [("resource-1", "task-1", 0)]
 
 
 async def test_cleanup_exception_does_not_rewrite_proven_delivery_success() -> None:

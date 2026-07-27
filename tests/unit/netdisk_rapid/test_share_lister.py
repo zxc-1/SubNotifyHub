@@ -39,9 +39,10 @@ class FakeBridge:
             paths=[f"/夸克网盘/sel/{ref}.mkv" for ref in refs],
             resource_id="quark-saved:selection-1",
             release=release,
+            lifecycle_version=1,
         )
 
-    async def release_selection_hold(self, resource_id: str) -> None:
+    async def release_selection_hold(self, resource_id: str, lifecycle_version: int) -> None:
         self.released_holds.append(resource_id)
 
 
@@ -64,9 +65,14 @@ class FakeDynamicManager:
         from types import SimpleNamespace
 
         self.acquired.append((detected.provider, owner_id))
-        return SimpleNamespace(temporary=SimpleNamespace(resource_id=f"openlist-dynamic:{detected.provider}:{detected.share_id}"))
+        return SimpleNamespace(
+            temporary=SimpleNamespace(
+                resource_id=f"openlist-dynamic:{detected.provider}:{detected.share_id}",
+                lifecycle_version=1,
+            )
+        )
 
-    async def release(self, resource_id: str, owner_id: str):
+    async def release(self, resource_id: str, owner_id: str, lifecycle_version: int):
         self.released.append((resource_id, owner_id))
 
 
@@ -140,7 +146,7 @@ class _FakeTaskService:
 
         return SimpleNamespace(task_id=f"task-{len(self.paths)}", status="pending")
 
-    async def submit_owned_openlist_path(self, *, path, target_cid, target_type, owned_temp_resource_id):
+    async def submit_owned_openlist_path(self, *, path, target_cid, target_type, owned_temp_resource_id, source_temp_resource_version):
         self.paths.append(path)
         self.owned_paths.append((path, owned_temp_resource_id))
         from types import SimpleNamespace
@@ -154,6 +160,7 @@ class _FakeTaskService:
         target_cid,
         target_type,
         source_temp_resource_id,
+        source_temp_resource_version,
         provider,
         source_share_id=None,
         source_password=None,
@@ -224,6 +231,7 @@ async def test_facade_submit_dynamic_directory_transfers_mount_to_batch_owner() 
             "options": options,
             "provider": "guangya_share",
             "source_temp_resource_id": "openlist-dynamic:guangya_share:gy123",
+            "source_temp_resource_version": 1,
         }
     ]
     assert dynamic.acquired == [("guangya_share", "selection:guangya_share:gy123")]

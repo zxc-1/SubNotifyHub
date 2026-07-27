@@ -349,6 +349,7 @@ class TransferTaskRecord:
     owned_temp_resource_id: str | None = None
     source_disposition: SourceDisposition | None = None
     source_temp_resource_id: str | None = None
+    source_temp_resource_version: int | None = None
     openlist_transfer_operation: OpenListTransferOperation | None = None
     openlist_transfer_task_id: str | None = None
     openlist_transfer_source_path: str | None = None
@@ -374,6 +375,7 @@ class TransferTaskPatch:
     owned_temp_resource_id: str | None | _UnsetPatchValue = UNSET_PATCH_VALUE
     source_disposition: SourceDisposition | None | _UnsetPatchValue = UNSET_PATCH_VALUE
     source_temp_resource_id: str | None | _UnsetPatchValue = UNSET_PATCH_VALUE
+    source_temp_resource_version: int | None | _UnsetPatchValue = UNSET_PATCH_VALUE
     openlist_transfer_operation: OpenListTransferOperation | None | _UnsetPatchValue = UNSET_PATCH_VALUE
     openlist_transfer_task_id: str | None | _UnsetPatchValue = UNSET_PATCH_VALUE
     openlist_transfer_source_path: str | None | _UnsetPatchValue = UNSET_PATCH_VALUE
@@ -394,6 +396,7 @@ class BatchTaskRecord:
     provider: str = "openlist"
     source_disposition: SourceDisposition | None = None
     source_temp_resource_id: str | None = None
+    source_temp_resource_version: int | None = None
     total_count: int | None = None
     discovered_count: int = 0
     runnable_count: int = 0
@@ -503,11 +506,17 @@ class TemporaryResourceRecord:
     file_id: str | None
     source_identity: str
     expires_at: datetime
-    cleanup_status: Literal["pending", "done", "failed", "skipped"]
+    cleanup_status: Literal["creating", "pending", "cleaning", "done", "failed", "skipped"]
     cleanup_attempt_count: int = 0
     last_error: str | None = None
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     updated_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+    initialization_pending: bool = False
+    cleanup_claim_expires_at: datetime | None = None
+    cleanup_claim_token: str | None = field(default=None, repr=False)
+    creation_claim_expires_at: datetime | None = None
+    creation_claim_token: str | None = field(default=None, repr=False)
+    lifecycle_version: int = 0
 
 
 @dataclass(frozen=True)
@@ -515,10 +524,16 @@ class TemporaryResourcePatch:
     mount_path: str | None = None
     file_id: str | None = None
     expires_at: datetime | None = None
-    cleanup_status: Literal["pending", "done", "failed", "skipped"] | None = None
+    cleanup_status: Literal["creating", "pending", "cleaning", "done", "failed", "skipped"] | None = None
     cleanup_attempt_count: int | None = None
     last_error: str | None = None
     updated_at: datetime | None = None
+    initialization_pending: bool | None = None
+    cleanup_claim_expires_at: datetime | None = None
+    cleanup_claim_token: str | None = None
+    creation_claim_expires_at: datetime | None = None
+    creation_claim_token: str | None = None
+    lifecycle_version: int | None = None
 
 
 @dataclass(frozen=True)
@@ -526,6 +541,7 @@ class TempResourceOwnerRecord:
     resource_id: str
     owner_id: str
     lease_expires_at: datetime
+    lifecycle_version: int = 0
     active: bool = True
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     updated_at: datetime = field(default_factory=lambda: datetime.now(UTC))

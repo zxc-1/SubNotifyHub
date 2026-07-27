@@ -55,7 +55,11 @@ class BatchTransferCoordinator:
             raise
         finally:
             if resource_id is not None:
-                await self.store.release_temp_resource_owner(resource_id, batch_id)
+                await self.store.release_temp_resource_owner(
+                    resource_id,
+                    batch_id,
+                    _legacy_lifecycle_version(batch.source_temp_resource_version),
+                )
 
     async def recompute_batch_status(self, batch_id: str):
         await self.store.recompute_batch_counters(batch_id)
@@ -124,6 +128,7 @@ class BatchTransferCoordinator:
             provider=batch.provider,
             source_disposition=batch.source_disposition,
             source_temp_resource_id=batch.source_temp_resource_id,
+            source_temp_resource_version=batch.source_temp_resource_version,
         )
         await self._upsert_item(batch_id, source, TaskStatus.PENDING, task_id=receipt.task_id)
 
@@ -251,6 +256,14 @@ def _positive_int(value: object, *, default: int) -> int:
         return max(1, int(value))
     except (TypeError, ValueError):
         return default
+
+
+def _legacy_lifecycle_version(value: int | None) -> int:
+    if value is None:
+        return 0
+    if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+        raise NetdiskRapidError("OPENLIST_TRANSFER_SOURCE_NOT_OWNED", "managed resource lifecycle version is invalid")
+    return value
 
 
 __all__ = ["BatchTransferCoordinator", "BatchExpansionWorker"]

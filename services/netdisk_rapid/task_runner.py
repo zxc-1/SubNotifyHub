@@ -154,6 +154,7 @@ class NetdiskRapidTaskRunner:
             )
         )
         await self._sync_batch_child(updated)
+        await self._release_task(record)
 
     async def _cancel(self, record: TransferTaskRecord, *, result: TransferUsecaseResult | None = None) -> None:
         # When a task physically succeeded on 115 just as cancellation arrived, keep the
@@ -166,6 +167,12 @@ class NetdiskRapidTaskRunner:
         await maybe_await(self.store.append_attempt(record.task_id, cancel_attempt))
         updated = await maybe_await(self.store.update_task(record.task_id, TransferTaskPatch(status=TaskStatus.CANCELLED)))
         await self._sync_batch_child(updated)
+        await self._release_task(record)
+
+    async def _release_task(self, record: TransferTaskRecord) -> None:
+        release_task = getattr(self.ingest_executor, "release_task", None)
+        if release_task is not None:
+            await maybe_await(release_task(record))
 
     async def _sync_batch_child(self, record: TransferTaskRecord) -> None:
         if not record.batch_id or not hasattr(self.store, "list_batch_items") or not hasattr(self.store, "upsert_batch_item"):

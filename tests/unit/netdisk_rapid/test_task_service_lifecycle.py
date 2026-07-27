@@ -40,6 +40,14 @@ class RecordingWorker:
         self.cleared.append(task_id)
 
 
+class RecordingBatchWorker:
+    def __init__(self) -> None:
+        self.enqueued: list[str] = []
+
+    async def enqueue_batch(self, batch_id: str) -> None:
+        self.enqueued.append(batch_id)
+
+
 class SmallPageTaskStore(AsyncInMemoryNetdiskRapidStore):
     async def list_tasks(
         self,
@@ -134,6 +142,7 @@ async def test_submit_owned_openlist_path_persists_internal_resource_identity_on
         target_cid="0",
         target_type="115_normal",
         owned_temp_resource_id="quark-saved:task",
+        source_temp_resource_version=1,
     )
 
     record = await store.get_task(receipt.task_id)
@@ -168,6 +177,7 @@ async def test_submit_managed_openlist_path_persists_readonly_resource_and_task_
         target_cid="0",
         target_type="115_normal",
         source_temp_resource_id="openlist-dynamic:123_share:abc",
+        source_temp_resource_version=1,
         provider="123_share",
         source_share_id="raw-share-id",
         source_password="secret-password",
@@ -203,6 +213,7 @@ async def test_submit_owned_openlist_path_rejects_blank_resource_identity():
             target_cid="0",
             target_type="115_normal",
             owned_temp_resource_id="  ",
+            source_temp_resource_version=1,
         )
 
     assert exc.value.code == "OPENLIST_MOVE_SOURCE_NOT_OWNED"
@@ -217,6 +228,7 @@ async def test_submit_owned_openlist_path_rejects_unknown_resource_identity():
             target_cid="0",
             target_type="115_normal",
             owned_temp_resource_id="missing-resource",
+            source_temp_resource_version=1,
         )
 
     assert exc.value.code == "OPENLIST_MOVE_SOURCE_NOT_OWNED"
@@ -397,6 +409,35 @@ async def test_cancel_task_marks_pending_cancelled_and_running_cancel_requested(
     assert running.task_id in worker.cancelled
 
 
+async def test_cancel_pending_managed_task_releases_resource_owner() -> None:
+    svc, store, _worker = await service()
+    now = datetime.now(UTC)
+    resource = TemporaryResourceRecord(
+        "openlist-dynamic:quark_share:cancel",
+        "openlist_storage",
+        "quark_share",
+        "/mount",
+        "17",
+        "quark_share:cancel",
+        now + timedelta(hours=1),
+        "pending",
+    )
+    await store.upsert_temp_resource(resource)
+    receipt = await svc.submit_managed_openlist_path(
+        path="/mount/a.mkv",
+        target_cid="0",
+        target_type="115_normal",
+        source_temp_resource_id=resource.resource_id,
+        source_temp_resource_version=1,
+        provider="quark_share",
+    )
+
+    await svc.cancel_task(receipt.task_id)
+
+    assert await store.has_active_temp_resource_owner(resource.resource_id, receipt.task_id, datetime.now(UTC)) is False
+    assert (await store.get_temp_resource(resource.resource_id)).cleanup_status == "pending"
+
+
 async def test_cancel_task_is_idempotent_for_terminal_task_without_extra_attempt():
     svc, store, worker = await service()
     receipt = await svc.submit_openlist_path(path="/done.mkv", target_cid="0", target_type="115_normal")
@@ -463,6 +504,37 @@ async def test_retry_batch_resets_child_task_and_requeues_retryable_children():
     assert worker.cleared == [child.task_id]
     assert worker.enqueued == [child.task_id]
     assert [attempt.phase for attempt in await store.list_attempts(child.task_id)][-1] == "retry_batch"
+
+
+async def test_cancel_pending_managed_batch_releases_batch_owner() -> None:
+    store = AsyncInMemoryNetdiskRapidStore()
+    svc = NetdiskRapidTaskService(store=store, worker=RecordingWorker(), batch_worker=RecordingBatchWorker())
+    now = datetime.now(UTC)
+    resource = TemporaryResourceRecord(
+        "openlist-dynamic:quark_share:batch-cancel",
+        "openlist_storage",
+        "quark_share",
+        "/mount",
+        "17",
+        "quark_share:batch-cancel",
+        now + timedelta(hours=1),
+        "pending",
+    )
+    await store.upsert_temp_resource(resource)
+    receipt = await svc.submit_managed_openlist_directory(
+        path="/mount/Season",
+        target_cid="0",
+        target_type="115_normal",
+        options=RapidBatchOptions(),
+        provider="quark_share",
+        source_temp_resource_id=resource.resource_id,
+        source_temp_resource_version=1,
+    )
+
+    await svc.cancel_batch(receipt.batch_id)
+
+    assert await store.has_active_temp_resource_owner(resource.resource_id, receipt.batch_id, datetime.now(UTC)) is False
+    assert (await store.get_temp_resource(resource.resource_id)).cleanup_status == "pending"
 
 
 async def test_batch_create_get_retry_cancel_semantics():
