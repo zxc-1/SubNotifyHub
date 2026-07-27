@@ -254,6 +254,7 @@ def test_capabilities_route_legacy_lists_all_dynamic_providers() -> None:
         "thunder_share",
         "pikpak_share",
         "aliyun_share",
+        "guangya_share",
     ]
     assert {item["status"] for item in providers} == {"legacy"}
 
