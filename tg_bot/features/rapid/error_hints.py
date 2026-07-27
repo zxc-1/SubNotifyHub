@@ -107,3 +107,16 @@ def build_error_hint(error_code: str | None, *, task_id: str | None = None) -> t
     if category == _RESTART:
         return (f"♻️ 服务重启导致密钥丢失，请重发分享链接。\n错误码：{code}", None)
     return (f"❌ 处理失败。\n错误码：{code}", None)
+
+
+def terminal_failure_reason(error_code: str | None, error_message: str | None) -> str:
+    """将内部 OpenList 失败转换为 PowerList 用户文案，未分类错误保留原始诊断。"""
+    code = str(error_code or "").strip()
+    default = "请在 /rapid → 失败任务 中查看详情"
+    raw_reason = str(error_message or default).strip()
+    if code.startswith("OPENLIST_"):
+        hint, _keyboard = build_error_hint(code)
+        fallback_hint = f"❌ 处理失败。\n错误码：{code}"
+        if hint != fallback_hint:
+            raw_reason = "\n".join(line for line in hint.splitlines() if not line.startswith("错误码："))
+    return raw_reason.replace("PowerList（OpenList v4 兼容）", "PowerList").replace("OpenList", "PowerList").replace("PowerList入库", "PowerList 入库").strip()

@@ -907,8 +907,9 @@ def _format_terminal_notification(ctx: RapidTaskNotificationContext, task: Any, 
         if value:
             lines.append(f"{label}：{value}")
     if status == "failed":
-        reason = str(getattr(task, "error_message", "") or "请在 /rapid → 失败任务 中查看详情").strip()
-        lines.append(f"原因：{reason}")
+        from .error_hints import terminal_failure_reason
+
+        lines.append(f"原因：{terminal_failure_reason(getattr(task, 'error_code', None), getattr(task, 'error_message', None))}")
     return redact_rapid_text("\n".join(lines))
 
 

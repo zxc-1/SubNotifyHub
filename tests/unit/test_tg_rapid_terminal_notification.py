@@ -286,6 +286,76 @@ def test_terminal_failure_buttons_follow_error_actionability(error_code: str, ex
         assert "retry:task-failed" not in callback_data
 
 
+@pytest.mark.parametrize(
+    ("error_code", "error_message"),
+    [
+        ("OPENLIST_AUTH_FAILED", "OpenList authentication failed"),
+        ("OPENLIST_TRANSFER_TARGET_NOT_CONFIGURED", "OpenList target storage is not configured"),
+    ],
+)
+def test_known_openlist_terminal_failures_use_powerlist_guidance(error_code: str, error_message: str) -> None:
+    task = SimpleNamespace(
+        task_id="task-failed",
+        status="failed",
+        provider="openlist",
+        pending_name="Movie.mkv",
+        target_cid="0",
+        error_code=error_code,
+        error_message=error_message,
+    )
+
+    text = service._format_terminal_notification(
+        service.RapidTaskNotificationContext(chat_id=1001, task_id="task-failed", provider="baidu_share"),
+        task,
+        status="failed",
+    )
+
+    assert "PowerList 入库服务未正确配置" in text
+    assert "OpenList" not in text
+    assert error_code not in text
+
+
+def test_unknown_terminal_failure_keeps_original_readable_reason() -> None:
+    task = SimpleNamespace(
+        task_id="task-failed",
+        status="failed",
+        provider="openlist",
+        pending_name="Movie.mkv",
+        target_cid="0",
+        error_code="TRANSCODER_REJECTED",
+        error_message="媒体格式不受支持，请检查文件",
+    )
+
+    text = service._format_terminal_notification(
+        service.RapidTaskNotificationContext(chat_id=1001, task_id="task-failed"),
+        task,
+        status="failed",
+    )
+
+    assert "原因：媒体格式不受支持，请检查文件" in text
+
+
+def test_unknown_terminal_failure_rebrands_raw_reason_without_losing_detail() -> None:
+    task = SimpleNamespace(
+        task_id="task-failed",
+        status="failed",
+        provider="openlist",
+        pending_name="Movie.mkv",
+        target_cid="0",
+        error_code="TRANSCODER_REJECTED",
+        error_message="OpenList rejected the media metadata",
+    )
+
+    text = service._format_terminal_notification(
+        service.RapidTaskNotificationContext(chat_id=1001, task_id="task-failed"),
+        task,
+        status="failed",
+    )
+
+    assert "原因：PowerList rejected the media metadata" in text
+    assert "OpenList" not in text
+
+
 @pytest.mark.asyncio
 async def test_watch_rapid_task_terminal_state_sends_cancelled_terminal_receipt(monkeypatch: pytest.MonkeyPatch) -> None:
     sent: list[str] = []
