@@ -777,16 +777,20 @@ class NetdiskRapidTaskService:
             source_temp_resource_id=resource_id,
             source_temp_resource_version=(managed_resource.lifecycle_version if managed_resource is not None else None),
         )
-        if managed_resource is not None:
-            await self.store.acquire_temp_resource(
-                managed_resource.resource_id,
-                task_id,
-                managed_resource.expires_at,
-                managed_resource.lifecycle_version,
-            )
-        await self.store.create_task(record)
-        await self.store.append_attempt(task_id, TransferAttemptRecord(TransferMode.REJECT, phase="submit", run_no=record.run_no))
-        await self._enqueue(task_id)
+        try:
+            if managed_resource is not None:
+                await self.store.acquire_temp_resource(
+                    managed_resource.resource_id,
+                    task_id,
+                    managed_resource.expires_at,
+                    managed_resource.lifecycle_version,
+                )
+            await self.store.create_task(record)
+            await self.store.append_attempt(task_id, TransferAttemptRecord(TransferMode.REJECT, phase="submit", run_no=record.run_no))
+            await self._enqueue(task_id)
+        except BaseException as original_error:
+            await self._compensate_failed_task_submission(record, original_error)
+            raise
         return RapidSubmitReceipt(task_id, "task", "pending", accepted_at)
 
     async def _task_or_raise(self, task_id: str) -> TransferTaskRecord:
@@ -839,6 +843,38 @@ class NetdiskRapidTaskService:
                 run_no=run_no,
             ),
         )
+
+    async def _compensate_failed_task_submission(
+        self,
+        record: TransferTaskRecord,
+        original_error: BaseException,
+    ) -> None:
+        try:
+            persisted = await self.store.get_task(record.task_id)
+            if persisted is not None:
+                if record.batch_id is not None:
+                    await self.store.delete_task(record.task_id)
+                else:
+                    await self.store.update_task(
+                        record.task_id,
+                        TransferTaskPatch(
+                            status=TaskStatus.FAILED,
+                            error_code="TASK_SUBMIT_FAILED",
+                            error_message="task could not be scheduled",
+                        ),
+                    )
+        except BaseException as compensation_error:
+            original_error.add_note(f"task registration compensation also failed: {type(compensation_error).__name__}")
+        if record.source_temp_resource_id is None:
+            return
+        try:
+            await self.store.release_temp_resource_owner(
+                record.source_temp_resource_id,
+                record.task_id,
+                _legacy_lifecycle_version(record.source_temp_resource_version),
+            )
+        except BaseException as compensation_error:
+            original_error.add_note(f"task registration compensation also failed: {type(compensation_error).__name__}")
 
     async def _enqueue(self, task_id: str) -> None:
         if self.worker is not None and hasattr(self.worker, "enqueue_task"):

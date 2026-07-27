@@ -137,6 +137,76 @@ class RetryOwnerWindowStore(AsyncInMemoryNetdiskRapidStore):
         return owner
 
 
+class FailingTaskRegistrationStore(AsyncInMemoryNetdiskRapidStore):
+    def __init__(self, failure_stage: str) -> None:
+        super().__init__()
+        self.failure_stage = failure_stage
+
+    async def acquire_temp_resource(
+        self,
+        resource_id: str,
+        owner_id: str,
+        lease_expires_at: datetime,
+        expected_lifecycle_version: int,
+    ):
+        owner = await super().acquire_temp_resource(
+            resource_id,
+            owner_id,
+            lease_expires_at,
+            expected_lifecycle_version,
+        )
+        if self.failure_stage == "acquire":
+            raise RuntimeError("task acquire failed")
+        return owner
+
+    async def create_task(self, record):
+        created = await super().create_task(record)
+        if self.failure_stage == "create":
+            raise RuntimeError("task create failed")
+        return created
+
+    async def append_attempt(self, task_id: str, attempt: TransferAttemptRecord) -> TransferAttemptRecord:
+        stored = await super().append_attempt(task_id, attempt)
+        if self.failure_stage == "attempt":
+            raise RuntimeError("task attempt failed")
+        return stored
+
+
+class FailingTaskCompensationStore(AsyncInMemoryNetdiskRapidStore):
+    def __init__(self, failure_stage: str) -> None:
+        super().__init__()
+        self.failure_stage = failure_stage
+
+    async def get_task(self, task_id: str):
+        if self.failure_stage == "get":
+            raise RuntimeError("compensation get failed")
+        return await super().get_task(task_id)
+
+    async def update_task(self, task_id: str, patch: TransferTaskPatch):
+        if self.failure_stage == "update":
+            raise RuntimeError("compensation update failed")
+        return await super().update_task(task_id, patch)
+
+    async def release_temp_resource_owner(
+        self,
+        resource_id: str,
+        owner_id: str,
+        expected_lifecycle_version: int,
+    ):
+        released = await super().release_temp_resource_owner(resource_id, owner_id, expected_lifecycle_version)
+        if self.failure_stage == "release":
+            raise RuntimeError("compensation release failed")
+        return released
+
+
+class RaisingWorker:
+    def __init__(self, error: BaseException) -> None:
+        self.error = error
+
+    async def enqueue_task(self, task_id: str) -> None:
+        raise self.error
+
+
 class BlockingRetryExecutor:
     def __init__(self, store: AsyncInMemoryNetdiskRapidStore) -> None:
         self.store = store
@@ -245,6 +315,95 @@ async def managed_batch(
         source_temp_resource_version=resource.lifecycle_version,
     )
     return resource, receipt
+
+
+@pytest.mark.parametrize("failure_stage", ["acquire", "create", "attempt", "enqueue"])
+async def test_managed_task_registration_failure_releases_owner_and_does_not_block_ttl_cleanup(
+    failure_stage: str,
+) -> None:
+    store = FailingTaskRegistrationStore(failure_stage)
+    worker = RecordingWorker()
+    worker.fail = failure_stage == "enqueue"
+    service = NetdiskRapidTaskService(store=store, worker=worker)
+    resource = await managed_resource(store, f"registration-{failure_stage}")
+
+    with pytest.raises(RuntimeError, match=f"task {failure_stage} failed"):
+        await service.submit_managed_openlist_path(
+            path="/mount/a.mkv",
+            target_cid="0",
+            target_type="115_normal",
+            source_temp_resource_id=resource.resource_id,
+            source_temp_resource_version=resource.lifecycle_version,
+            provider="quark_share",
+        )
+
+    tasks, _cursor = await store.list_tasks(limit=10, cursor=None, status=None)
+    if failure_stage == "acquire":
+        assert tasks == ()
+    else:
+        assert len(tasks) == 1
+        assert tasks[0].status is TaskStatus.FAILED
+        assert tasks[0].error_code == "TASK_SUBMIT_FAILED"
+    assert await store.has_active_temp_resource_owners(resource.resource_id, datetime.now(UTC)) is False
+    assert await store.list_due_temp_resources(datetime.now(UTC) + timedelta(days=1), limit=10) == (resource,)
+
+
+async def test_failed_batch_child_registration_is_removed_so_expansion_can_create_and_enqueue_it_again() -> None:
+    store = AsyncInMemoryNetdiskRapidStore()
+    worker = RecordingWorker()
+    service = NetdiskRapidTaskService(store=store, worker=worker)
+    resource = await managed_resource(store, "batch-child-registration")
+    child_kwargs = {
+        "batch_id": "batch-child-registration",
+        "source_identity": "openlist:/mount/Season/a.mkv",
+        "source_path": "/mount/Season/a.mkv",
+        "target_cid": "0",
+        "target_type": "115_normal",
+        "provider": "quark_share",
+        "source_disposition": SourceDisposition.TEMPORARY_READONLY_MOUNT,
+        "source_temp_resource_id": resource.resource_id,
+        "source_temp_resource_version": resource.lifecycle_version,
+    }
+    worker.fail = True
+
+    with pytest.raises(RuntimeError, match="task enqueue failed"):
+        await service.create_batch_child_task(**child_kwargs)
+
+    tasks_after_failure, _cursor = await store.list_tasks(limit=10, cursor=None, status=None)
+    assert tasks_after_failure == ()
+    assert await store.has_active_temp_resource_owners(resource.resource_id, datetime.now(UTC)) is False
+
+    worker.fail = False
+    receipt = await service.create_batch_child_task(**child_kwargs)
+
+    saved = await store.get_task(receipt.task_id)
+    assert saved is not None and saved.status is TaskStatus.PENDING
+    assert worker.enqueued == [receipt.task_id]
+    assert await store.has_active_temp_resource_owner(resource.resource_id, receipt.task_id, datetime.now(UTC)) is True
+
+
+@pytest.mark.parametrize("compensation_failure", ["get", "update", "release"])
+async def test_task_registration_compensation_failure_preserves_original_cancellation(
+    compensation_failure: str,
+) -> None:
+    store = FailingTaskCompensationStore(compensation_failure)
+    cancellation = asyncio.CancelledError()
+    service = NetdiskRapidTaskService(store=store, worker=RaisingWorker(cancellation))
+    resource = await managed_resource(store, f"compensation-{compensation_failure}")
+
+    with pytest.raises(asyncio.CancelledError) as exc_info:
+        await service.submit_managed_openlist_path(
+            path="/mount/a.mkv",
+            target_cid="0",
+            target_type="115_normal",
+            source_temp_resource_id=resource.resource_id,
+            source_temp_resource_version=resource.lifecycle_version,
+            provider="quark_share",
+        )
+
+    assert exc_info.value is cancellation
+    assert any("task registration compensation also failed: RuntimeError" in note for note in cancellation.__notes__)
+    assert await store.has_active_temp_resource_owners(resource.resource_id, datetime.now(UTC)) is False
 
 
 async def test_retry_managed_task_reacquires_pending_resource_owner() -> None:
