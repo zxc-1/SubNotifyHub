@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -42,6 +43,58 @@ def detected_123(password: str | None = "password-secret") -> DetectedShare:
 
 def detected_pikpak(password: str | None = "pikpak-password") -> DetectedShare:
     return DetectedShare("pikpak_share", "pikpak-share", password, "https://mypikpak.com/s/pikpak-share", "high")
+
+
+@pytest.mark.parametrize(
+    ("provider", "driver", "expected"),
+    [
+        ("baidu_share", "BaiduShare2", {"root_folder_path": "/", "surl": "sid", "pwd": "pw"}),
+        ("189_share", "189Share", {"root_folder_id": "", "share_id": "sid", "share_pwd": "pw"}),
+        ("thunder_share", "ThunderShare", {"root_folder_id": "", "share_id": "sid", "share_pwd": "pw"}),
+        (
+            "guangya_share",
+            "GuangYaPanShare",
+            {
+                "root_folder_id": "",
+                "share_id": "sid",
+                "share_pwd": "pw",
+                "device_id": "",
+                "page_size": 200,
+                "order_by": 0,
+                "sort_type": 0,
+            },
+        ),
+    ],
+)
+async def test_powerlist_share_driver_additions(provider: str, driver: str, expected: dict[str, object]) -> None:
+    api = StockApi()
+
+    result = await StockOpenListShareStorageGateway(api).create_temporary_storage(DetectedShare(provider, "sid", "pw", "https://fixture.invalid/s/sid", "high"))
+
+    assert api.created[0]["driver"] == driver
+    assert json.loads(str(api.created[0]["addition"])) == expected
+    assert "sid" not in result.mount_path
+    assert "sid" not in result.source_identity
+    assert "sid" not in str(api.created[0]["remark"])
+    assert "pw" not in repr(result)
+    assert "pw" not in str(api.created[0]["remark"])
+
+
+@pytest.mark.parametrize(
+    ("provider", "password_field"),
+    [
+        ("baidu_share", "pwd"),
+        ("189_share", "share_pwd"),
+        ("thunder_share", "share_pwd"),
+        ("guangya_share", "share_pwd"),
+    ],
+)
+async def test_powerlist_share_driver_defaults_missing_password_to_empty_string(provider: str, password_field: str) -> None:
+    api = StockApi()
+
+    await StockOpenListShareStorageGateway(api).create_temporary_storage(DetectedShare(provider, "sid", None, "https://fixture.invalid/s/sid", "high"))
+
+    assert json.loads(str(api.created[0]["addition"]))[password_field] == ""
 
 
 async def test_123_gateway_creates_stock_driver_payload_without_plaintext_mount_identity() -> None:
@@ -113,7 +166,7 @@ async def test_stock_gateway_rejects_unmapped_provider_before_admin_mutation() -
     gateway = StockOpenListShareStorageGateway(api)
 
     with pytest.raises(NetdiskRapidError) as exc:
-        await gateway.create_temporary_storage(DetectedShare("baidu_share", "sid", None, "https://pan.baidu.com/s/sid", "high"))
+        await gateway.create_temporary_storage(DetectedShare("unsupported_share", "sid", None, "https://fixture.invalid/s/sid", "high"))
 
     assert exc.value.code == "OPENLIST_PROVIDER_NOT_CONFIGURED"
     assert api.created == []

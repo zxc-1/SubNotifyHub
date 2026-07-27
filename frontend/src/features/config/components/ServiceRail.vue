@@ -91,7 +91,7 @@ const SERVICES: ServiceMeta[] = [
   {
     id: 'rapid',
     name: 'Rapid 转存',
-    subtitle: 'OpenList 秒传 · 回退',
+    subtitle: 'PowerList 秒传 · 回退',
     section: 'storage',
     icon: ICONS.rapid,
   },

@@ -48,6 +48,28 @@ The production worker does not compute a full-file SHA1, use the 115 SDK upload 
 - `NETDISK_RAPID_OPENLIST_TOKEN`, OpenList download links, Cookies, Bearer tokens, 115 open access tokens, and refresh tokens must not be written in plaintext to task records, attempts, API responses, or error messages.
 - 115 open strategies accept a `token_provider` method boundary; observed access/refresh token values are tracked only for in-process redaction.
 
+## PowerList contract smoke
+
+The contract smoke reads its token only from `NETDISK_RAPID_OPENLIST_TOKEN`. Create a safe baseline with the read-only `snapshot` command:
+
+```bash
+test -n "$NETDISK_RAPID_OPENLIST_TOKEN" && NETDISK_RAPID_OPENLIST_BASE_URL="${NETDISK_RAPID_OPENLIST_BASE_URL:-http://127.0.0.1:5244}" PYTHONPATH=. .venv/bin/python3.12 scripts/powerlist_contract_smoke.py snapshot --output "${POWERLIST_SMOKE_BASELINE:-/tmp/powerlist-contract-baseline.json}"
+```
+
+Verify the required drivers, baseline storage tuples, and the unique working `115 Open` storage without issuing filesystem writes:
+
+```bash
+test -n "$NETDISK_RAPID_OPENLIST_TOKEN" && NETDISK_RAPID_OPENLIST_BASE_URL="${NETDISK_RAPID_OPENLIST_BASE_URL:-http://127.0.0.1:5244}" PYTHONPATH=. .venv/bin/python3.12 scripts/powerlist_contract_smoke.py verify --baseline "${POWERLIST_SMOKE_BASELINE:-/tmp/powerlist-contract-baseline.json}"
+```
+
+Only the explicit `transfer` command issues a PowerList copy. Run it with isolated fixture paths supplied through environment variables:
+
+```bash
+test -n "$NETDISK_RAPID_OPENLIST_TOKEN" && test -n "$POWERLIST_SMOKE_SOURCE" && test -n "$POWERLIST_SMOKE_DESTINATION" && NETDISK_RAPID_OPENLIST_BASE_URL="${NETDISK_RAPID_OPENLIST_BASE_URL:-http://127.0.0.1:5244}" PYTHONPATH=. .venv/bin/python3.12 scripts/powerlist_contract_smoke.py transfer --source "$POWERLIST_SMOKE_SOURCE" --destination "$POWERLIST_SMOKE_DESTINATION"
+```
+
+Add `--exercise-cancel-retry` only for a large file in an isolated fixture. It cancels and retries the same copy task, and deliberately fails if the copy completes before cancellation. Snapshot files contain only whitelisted storage tuples, driver names, and provider readiness; do not replace the environment-variable placeholders with credentials, share URLs, or storage addition data in documentation.
+
 ## Verification boundary
 
 P0+P1 is verified with unit, contract, and fake-server integration tests. Real shared/production credential changes still require a manual sandbox smoke with real OpenList and 115 credentials; CI may keep credentials empty because missing transports fail per task with stable error codes instead of blocking startup.

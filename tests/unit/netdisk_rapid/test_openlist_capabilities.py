@@ -114,6 +114,8 @@ async def test_gateway_rejects_missing_or_non_temporary_provider(capabilities: O
         await gateway.require_temporary_storage("quark_share")
 
     assert exc.value.code == "OPENLIST_PROVIDER_NOT_CONFIGURED"
+    assert "PowerList" in exc.value.message
+    assert "OpenList" not in exc.value.message
 
 
 @pytest.mark.parametrize("provider", ["115_share", "forged_provider"])
@@ -233,7 +235,7 @@ async def test_gateway_derives_123_readiness_from_registered_stock_driver() -> N
     assert "无需额外账号" in item.message
 
 
-async def test_gateway_reports_123_unconfigured_when_stock_driver_is_absent() -> None:
+async def test_gateway_reports_123_unsupported_when_stock_driver_is_absent() -> None:
     client = LegacyDeriveClient(legacy_capabilities(), drivers=("Local",))
     gateway = OpenListCapabilityGateway(client)
 
@@ -241,7 +243,7 @@ async def test_gateway_reports_123_unconfigured_when_stock_driver_is_absent() ->
 
     capability = result.for_provider("123_share")
     assert capability.ready is False
-    assert capability.temporary_storage is True
+    assert capability.temporary_storage is False
     assert "123PanShare" in capability.message
 
 
@@ -255,21 +257,128 @@ async def test_gateway_derives_pikpak_readiness_from_registered_stock_driver() -
     assert result.for_provider("pikpak_share").ready is True
 
 
-async def test_gateway_marks_baidu_189_thunder_unsupported_with_reason() -> None:
-    # 即便挂了账号存储，此版无分享驱动 → 恒不支持（temporary_storage=False）。
+@pytest.mark.parametrize(
+    ("share_driver", "account_driver", "expected"),
+    [
+        (False, False, (False, False)),
+        (True, False, (False, True)),
+        (True, True, (True, True)),
+    ],
+)
+async def test_baidu_account_backed_capability_matrix(
+    share_driver: bool,
+    account_driver: bool,
+    expected: tuple[bool, bool],
+) -> None:
     client = LegacyDeriveClient(
         legacy_capabilities(),
-        storages=(_storage("BaiduNetdisk"), _storage("189CloudPC"), _storage("Thunder")),
+        storages=(_storage("BaiduNetdisk"),) if account_driver else (),
+        drivers=("BaiduShare2",) if share_driver else (),
     )
     gateway = OpenListCapabilityGateway(client)
 
-    result = await gateway.get_capabilities()
+    item = (await gateway.get_capabilities()).for_provider("baidu_share")
 
-    for provider, reason_marker in (("baidu_share", "BaiduShare"), ("189_share", "189Share"), ("thunder_share", "ThunderShare")):
-        item = result.for_provider(provider)
-        assert item.ready is False
-        assert item.temporary_storage is False, f"{provider} 应恒不支持临时存储"
-        assert reason_marker in item.message
+    assert item is not None
+    assert (item.configured, item.temporary_storage) == expected
+
+
+@pytest.mark.parametrize(
+    ("provider", "share_driver", "account_driver"),
+    [
+        ("baidu_share", "BaiduShare2", "BaiduNetdisk"),
+        ("189_share", "189Share", "189CloudPC"),
+        ("thunder_share", "ThunderShare", "ThunderBrowser"),
+        ("guangya_share", "GuangYaPanShare", "GuangYaPan"),
+    ],
+)
+async def test_powerlist_account_backed_provider_requires_working_account(
+    provider: str,
+    share_driver: str,
+    account_driver: str,
+) -> None:
+    client = LegacyDeriveClient(
+        legacy_capabilities(),
+        storages=(_storage(account_driver, status="disabled"),),
+        drivers=(share_driver,),
+    )
+
+    item = (await OpenListCapabilityGateway(client).get_capabilities()).for_provider(provider)
+
+    assert item is not None
+    assert item.ready is False
+    assert item.configured is False
+    assert item.temporary_storage is True
+    assert account_driver in (item.message or "")
+
+
+@pytest.mark.parametrize(
+    ("provider", "share_driver", "account_driver"),
+    [
+        ("baidu_share", "BaiduShare2", "BaiduNetdisk"),
+        ("189_share", "189Share", "189CloudPC"),
+        ("thunder_share", "ThunderShare", "ThunderBrowser"),
+        ("guangya_share", "GuangYaPanShare", "GuangYaPan"),
+    ],
+)
+async def test_powerlist_account_backed_provider_is_ready_when_both_drivers_are_ready(
+    provider: str,
+    share_driver: str,
+    account_driver: str,
+) -> None:
+    client = LegacyDeriveClient(
+        legacy_capabilities(),
+        storages=(_storage(account_driver),),
+        drivers=(share_driver,),
+    )
+
+    item = (await OpenListCapabilityGateway(client).get_capabilities()).for_provider(provider)
+
+    assert item is not None
+    assert item.ready is True
+    assert item.temporary_storage is True
+
+
+async def test_thunder_cas_requires_working_189cloudpc() -> None:
+    client = LegacyDeriveClient(
+        legacy_capabilities(),
+        storages=(_storage("ThunderBrowser"),),
+        drivers=("ThunderShare",),
+    )
+    gateway = OpenListCapabilityGateway(client)
+
+    with pytest.raises(NetdiskRapidError) as exc:
+        await gateway.require_source_ready("thunder_share", "/share/Movie.CAS")
+
+    assert exc.value.code == "OPENLIST_PROVIDER_NOT_CONFIGURED"
+    assert "189CloudPC" in exc.value.message
+    assert client.list_storages_calls == 2
+
+
+async def test_thunder_cas_accepts_working_189cloudpc() -> None:
+    client = LegacyDeriveClient(
+        legacy_capabilities(),
+        storages=(_storage("ThunderBrowser"), _storage("189CloudPC")),
+        drivers=("ThunderShare",),
+    )
+    gateway = OpenListCapabilityGateway(client)
+
+    await gateway.require_source_ready("thunder_share", "/share/Movie.cas")
+
+    assert client.list_storages_calls == 2
+
+
+async def test_normal_thunder_file_does_not_require_189cloudpc() -> None:
+    client = LegacyDeriveClient(
+        legacy_capabilities(),
+        storages=(_storage("ThunderBrowser"),),
+        drivers=("ThunderShare",),
+    )
+    gateway = OpenListCapabilityGateway(client)
+
+    await gateway.require_source_ready("thunder_share", "/share/Movie.mkv")
+
+    assert client.list_storages_calls == 1
 
 
 async def test_gateway_keeps_legacy_when_stock_client_lacks_listers() -> None:

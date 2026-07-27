@@ -60,10 +60,14 @@ class FakeIngestExecutor:
                 ),
             ),
         )
+        self.released = []
 
     async def execute(self, record, *, progress_sink, cancel_requested):
         self.calls.append((record, progress_sink, cancel_requested))
         return self.result
+
+    async def release_task(self, record):
+        self.released.append(record.task_id)
 
 
 class UnexpectedFailureExecutor(FakeIngestExecutor):
@@ -377,7 +381,8 @@ async def test_runner_leaves_share_provider_resolution_to_ingest() -> None:
 async def test_runner_marks_task_failed_when_ingest_raises_unexpected_exception() -> None:
     store = AsyncInMemoryNetdiskRapidStore()
     await store.create_task(make_task())
-    runner = NetdiskRapidTaskRunner(store=store, ingest_executor=UnexpectedFailureExecutor())
+    ingest = UnexpectedFailureExecutor()
+    runner = NetdiskRapidTaskRunner(store=store, ingest_executor=ingest)
 
     await runner.run_task("task-1", SimpleNamespace(cancel_requested=lambda: False))
 
@@ -386,6 +391,7 @@ async def test_runner_marks_task_failed_when_ingest_raises_unexpected_exception(
     assert task.error_code == "NETDISK_RAPID_TASK_FAILED"
     assert "secret" not in (task.error_message or "")
     assert [attempt.error_code for attempt in await store.list_attempts("task-1")] == ["NETDISK_RAPID_TASK_FAILED"]
+    assert ingest.released == ["task-1"]
 
 
 async def test_runner_skips_terminal_cancelled_task_without_execute() -> None:
@@ -451,6 +457,7 @@ async def test_runner_cancel_before_execute_records_plain_reject() -> None:
     assert len(cancel_attempts) == 1
     assert cancel_attempts[0].transfer_mode is TransferMode.REJECT
     assert cancel_attempts[0].reason is None
+    assert ingest.released == ["task-1"]
 
 
 async def test_runner_updates_batch_child_item_and_batch_aggregate() -> None:

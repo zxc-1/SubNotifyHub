@@ -69,10 +69,12 @@ async def test_config_check_text_masks_sensitive_values(monkeypatch: pytest.Monk
 
     assert "🔎 秒传配置检查" in text
     assert "Rapid：✅ 已启用" in text
-    assert "OpenList：✅ Base URL 已配置 / ✅ Token 已配置" in text
+    assert "PowerList（OpenList v4 兼容）：✅ Base URL 已配置 / ✅ Token 已配置" in text
     assert "115 普通通道：✅ Cookie 已配置" in text
     assert "115 Open 通道：✅ 已配置" in text
-    assert "动态来源：夸克 可用，UC 未配置" in text
+    assert (
+        "动态来源：夸克 可用，UC 未配置，百度 不支持，123云盘 不支持，天翼云盘 不支持，迅雷 不支持，PikPak 不支持，阿里云盘 不支持，光鸭网盘 不支持"
+    ) in text
     assert "能力模式：实时发现" in text
     assert "默认目标目录：自定义：电影 (cid=12345)" in text
     assert "Hybrid Hash" not in text
@@ -229,7 +231,7 @@ async def test_config_check_text_says_unconfigured_when_sensitive_values_absent(
     monkeypatch.setattr(service, "get_rapid_facade", lambda: None)
     text = await service.build_config_check_text(facade=None)
 
-    assert "OpenList：❌ Base URL 未配置 / ❌ Token 未配置" in text
+    assert "PowerList（OpenList v4 兼容）：❌ Base URL 未配置 / ❌ Token 未配置" in text
     assert "115 普通通道：❌ Cookie 未配置" in text
     assert "115 Open 通道：❌ 未配置" in text
     assert "能力模式：检测失败（秒传运行时未就绪）" in text

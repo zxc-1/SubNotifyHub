@@ -74,7 +74,7 @@ def test_historical_confirmation_uses_unified_ingest_message() -> None:
     )
 
     assert "历史任务等待继续入库" in text
-    assert "先尝试 115 秒传；未命中则通过 OpenList 传输" in text
+    assert "先尝试 115 秒传；未命中则通过 PowerList 传输" in text
     assert "task-1" in text
     buttons = keyboard["inline_keyboard"][0]
     assert [button["text"] for button in buttons] == ["✅ 继续入库", "❌ 取消"]
@@ -225,7 +225,7 @@ async def test_watch_rapid_task_terminal_state_sends_failed_receipt_with_redacti
                 provider="openlist",
                 pending_name="Movie.mkv",
                 target_cid="0",
-                error_code="TARGET_RAPID_MISS",
+                error_code="QUARK_SHARE_NETWORK_FAILED",
                 error_message="Bearer secret-token https://download.example/a?token=secret",
             )
 
@@ -255,6 +255,105 @@ async def test_watch_rapid_task_terminal_state_sends_failed_receipt_with_redacti
     assert "download.example" not in text
     assert keyboard is not None
     assert "task-failed" in str(keyboard)
+
+
+@pytest.mark.parametrize(
+    ("error_code", "expected_action"),
+    [
+        ("OPENLIST_PROVIDER_NOT_CONFIGURED", "config"),
+        ("SOURCE_SHARE_PARSE_FAILED", None),
+        ("QUARK_SHARE_PASSWORD_INVALID", None),
+        ("QUARK_SHARE_RATE_LIMITED", "retry:task-failed"),
+        ("QUARK_SHARE_NETWORK_FAILED", "retry:task-failed"),
+        ("SOME_UNMAPPED_CODE", None),
+    ],
+)
+def test_terminal_failure_buttons_follow_error_actionability(error_code: str, expected_action: str | None) -> None:
+    task = SimpleNamespace(task_id="task-failed", error_code=error_code)
+
+    keyboard = service._terminal_failure_keyboard(
+        service.RapidTaskNotificationContext(chat_id=1001, task_id="task-failed"),
+        task,
+        status="failed",
+    )
+
+    callback_data = str(keyboard or "")
+    if expected_action is None:
+        assert keyboard is None
+    else:
+        assert expected_action in callback_data
+    if expected_action != "retry:task-failed":
+        assert "retry:task-failed" not in callback_data
+
+
+@pytest.mark.parametrize(
+    ("error_code", "error_message"),
+    [
+        ("OPENLIST_AUTH_FAILED", "OpenList authentication failed"),
+        ("OPENLIST_TRANSFER_TARGET_NOT_CONFIGURED", "OpenList target storage is not configured"),
+    ],
+)
+def test_known_openlist_terminal_failures_use_powerlist_guidance(error_code: str, error_message: str) -> None:
+    task = SimpleNamespace(
+        task_id="task-failed",
+        status="failed",
+        provider="openlist",
+        pending_name="Movie.mkv",
+        target_cid="0",
+        error_code=error_code,
+        error_message=error_message,
+    )
+
+    text = service._format_terminal_notification(
+        service.RapidTaskNotificationContext(chat_id=1001, task_id="task-failed", provider="baidu_share"),
+        task,
+        status="failed",
+    )
+
+    assert "PowerList 入库服务未正确配置" in text
+    assert "OpenList" not in text
+    assert error_code not in text
+
+
+def test_unknown_terminal_failure_keeps_original_readable_reason() -> None:
+    task = SimpleNamespace(
+        task_id="task-failed",
+        status="failed",
+        provider="openlist",
+        pending_name="Movie.mkv",
+        target_cid="0",
+        error_code="TRANSCODER_REJECTED",
+        error_message="媒体格式不受支持，请检查文件",
+    )
+
+    text = service._format_terminal_notification(
+        service.RapidTaskNotificationContext(chat_id=1001, task_id="task-failed"),
+        task,
+        status="failed",
+    )
+
+    assert "原因：媒体格式不受支持，请检查文件" in text
+
+
+def test_unknown_terminal_failure_rebrands_raw_reason_without_losing_detail() -> None:
+    task = SimpleNamespace(
+        task_id="task-failed",
+        status="failed",
+        provider="openlist",
+        pending_name="Movie.mkv",
+        target_cid="0",
+        error_code="TRANSCODER_REJECTED",
+        error_message="OpenList rejected the media metadata",
+    )
+
+    text = service._format_terminal_notification(
+        service.RapidTaskNotificationContext(chat_id=1001, task_id="task-failed"),
+        task,
+        status="failed",
+    )
+
+    assert "原因：PowerList rejected the media metadata" in text
+    assert "OpenList" not in text
 
 
 @pytest.mark.asyncio
@@ -542,7 +641,7 @@ async def test_watch_rapid_task_terminal_state_pushes_generic_legacy_confirmatio
     assert len(sent) == 1
     text, keyboard = sent[0]
     assert "历史任务等待继续入库" in text
-    assert "未命中则通过 OpenList 传输" in text
+    assert "未命中则通过 PowerList 传输" in text
     assert keyboard is not None
     buttons = keyboard["inline_keyboard"][0]
     assert buttons[0]["callback_data"].endswith("confirm:task-oversize")

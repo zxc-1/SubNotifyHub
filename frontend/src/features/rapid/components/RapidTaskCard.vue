@@ -19,6 +19,7 @@ import {
   formatBytes,
   isByteProgressTask,
   progressPercent,
+  providerLabel,
   relativeTime,
   sourceLabel,
   statusMeta,
@@ -112,7 +113,9 @@ const showDelete = computed(() => canDeleteTask(props.task))
       <div class="rapid-task-meta">
         <span class="rapid-route">
           <span class="rapid-route-node">{{ sourceLabel(task.source_type) }}</span>
-          <span v-if="task.provider" class="rapid-route-sub">{{ task.provider }}</span>
+          <span v-if="task.provider" class="rapid-route-sub">{{
+            providerLabel(task.provider)
+          }}</span>
           <span class="rapid-route-arrow" aria-hidden="true">→</span>
           <span class="rapid-route-node">{{ targetLabel(task.target_type) }}</span>
         </span>

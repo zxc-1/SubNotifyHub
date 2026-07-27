@@ -30,10 +30,14 @@ class StockShareDriverSpec:
 
 
 _STOCK_SHARE_DRIVERS = (
+    StockShareDriverSpec("baidu_share", "BaiduShare2", "Baidu", "百度"),
     StockShareDriverSpec("123_share", "123PanShare", "123", "123云盘"),
+    StockShareDriverSpec("189_share", "189Share", "189", "天翼云盘"),
+    StockShareDriverSpec("thunder_share", "ThunderShare", "Thunder", "迅雷"),
     StockShareDriverSpec("pikpak_share", "PikPakShare", "PikPak", "PikPak"),
     # 阿里：源用 AliyundriveShare 分享驱动，但挂载需注入 AliyundriveOpen 账号的 refresh_token（账号型判定）。
     StockShareDriverSpec("aliyun_share", "AliyundriveShare", "阿里云盘", "阿里云盘"),
+    StockShareDriverSpec("guangya_share", "GuangYaPanShare", "GuangYa", "光鸭网盘"),
 )
 _BY_PROVIDER = {item.provider: item for item in _STOCK_SHARE_DRIVERS}
 
@@ -121,12 +125,24 @@ class StockOpenListShareStorageGateway:
             page_number += 1
 
     async def _addition_for(self, provider: str, share_id: str, password: str) -> str:
-        if provider == "123_share":
+        if provider == "baidu_share":
+            addition = {
+                "root_folder_path": "/",
+                "surl": share_id,
+                "pwd": password,
+            }
+        elif provider == "123_share":
             addition = {
                 "sharekey": share_id,
                 "sharepassword": password,
                 "root_folder_id": "0",
                 "accesstoken": "",
+            }
+        elif provider in {"189_share", "thunder_share"}:
+            addition = {
+                "root_folder_id": "",
+                "share_id": share_id,
+                "share_pwd": password,
             }
         elif provider == "pikpak_share":
             addition = {
@@ -139,6 +155,16 @@ class StockOpenListShareStorageGateway:
             }
         elif provider == "aliyun_share":
             addition = await self._aliyun_addition(share_id, password)
+        elif provider == "guangya_share":
+            addition = {
+                "root_folder_id": "",
+                "share_id": share_id,
+                "share_pwd": password,
+                "device_id": "",
+                "page_size": 200,
+                "order_by": 0,
+                "sort_type": 0,
+            }
         else:
             raise NetdiskRapidError("OPENLIST_PROVIDER_NOT_CONFIGURED", "OpenList stock share driver is unavailable")
         return json.dumps(addition, ensure_ascii=False, separators=(",", ":"))

@@ -421,7 +421,7 @@ async def submit_confirmed_rapid_directory(token: str, *, facade: Any | None = N
     target = resolve_target_dir(None)
     kind = _selection_source_kind(resolved_facade, job)
     if kind == "dynamic":
-        return await _submit_openlist_directory_and_watch(resolved_facade, job, dir_ref, target)
+        return await _submit_dynamic_directory_and_watch(resolved_facade, job, dir_ref, target)
     return await _submit_selection_and_watch(resolved_facade, job, [dir_ref], target)
 
 
@@ -468,14 +468,16 @@ async def _submit_rapid_directory(facade: Any, job: Any, dir_index: int, target:
         return await _submit_selection_and_watch(facade, job, [dir_ref], target)
     if not dir_ref.startswith("/"):
         return "⚠️ 该来源暂不支持整目录秒传，请进入目录逐个选择文件。"
-    # dynamic：整目录批量走 submit_openlist_directory（递归展开为批任务）。
-    return await _submit_openlist_directory_and_watch(facade, job, dir_ref, target)
+    # dynamic：整目录批量走受管挂载批任务，递归展开时持续持有临时资源。
+    return await _submit_dynamic_directory_and_watch(facade, job, dir_ref, target)
 
 
-async def _submit_openlist_directory_and_watch(facade: Any, job: Any, dir_ref: str, target: RapidTargetDir) -> str:
-    """dynamic 整目录：走 submit_openlist_directory 建批任务（递归展开），挂 batch watcher 推汇总。"""
+async def _submit_dynamic_directory_and_watch(facade: Any, job: Any, dir_ref: str, target: RapidTargetDir) -> str:
+    """dynamic 整目录：把分享上下文交给 facade 建受管批任务，并挂 batch watcher。"""
     try:
-        receipt = await facade.submit_openlist_directory(
+        receipt = await facade.submit_dynamic_directory(
+            raw_url=job.url,
+            password=job.password,
             path=dir_ref,
             target_cid=target.cid,
             target_type="115_normal",
@@ -827,7 +829,7 @@ def _format_confirmation_prompt(ctx: RapidTaskNotificationContext, task: Any) ->
         f"来源：{provider}",
         f"目标：{target_label}",
         f"任务：{task_id}",
-        "继续后将先尝试 115 秒传；未命中则通过 OpenList 传输。",
+        "继续后将先尝试 115 秒传；未命中则通过 PowerList 传输。",
     ]
     keyboard = {
         "inline_keyboard": [
@@ -905,8 +907,9 @@ def _format_terminal_notification(ctx: RapidTaskNotificationContext, task: Any, 
         if value:
             lines.append(f"{label}：{value}")
     if status == "failed":
-        reason = str(getattr(task, "error_message", "") or "请在 /rapid → 失败任务 中查看详情").strip()
-        lines.append(f"原因：{reason}")
+        from .error_hints import terminal_failure_reason
+
+        lines.append(f"原因：{terminal_failure_reason(getattr(task, 'error_code', None), getattr(task, 'error_message', None))}")
     return redact_rapid_text("\n".join(lines))
 
 
@@ -1115,7 +1118,7 @@ async def build_config_check_text(*, facade: Any | None = None) -> str:
         "",
         f"Rapid：{_enabled_text(getattr(settings, 'NETDISK_RAPID_ENABLED', True))}",
         (
-            "OpenList："
+            "PowerList（OpenList v4 兼容）："
             f"{_configured_label(getattr(settings, 'NETDISK_RAPID_OPENLIST_BASE_URL', None), 'Base URL')} / "
             f"{_configured_label(getattr(settings, 'NETDISK_RAPID_OPENLIST_TOKEN', None), 'Token')}"
         ),

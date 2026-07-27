@@ -148,7 +148,7 @@ async def probe_openlist_capabilities(request: Request):
         token = str(getattr(settings, "NETDISK_RAPID_OPENLIST_TOKEN", "") or "").strip()
 
     if not base_url or not token:
-        return error_response("RAPID_PROBE_CONFIG_MISSING", "缺少 OpenList Base URL 或 Token", status_code=400)
+        return error_response("RAPID_PROBE_CONFIG_MISSING", "缺少 PowerList Base URL 或 Token", status_code=400)
 
     builder = _probe_gateway_builder(request)
     try:

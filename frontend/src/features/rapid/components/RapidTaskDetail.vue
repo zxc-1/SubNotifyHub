@@ -20,6 +20,7 @@ import {
   isByteProgressTask,
   keyProgressItems,
   progressPercent,
+  providerLabel,
   sourceLabel,
   statusMeta,
   targetLabel,
@@ -106,7 +107,7 @@ const rows = computed(() => {
   }
   const out: Array<{ k: string; v: string }> = [
     { k: '来源类型', v: sourceLabel(current.source_type) },
-    { k: '来源平台', v: current.provider || '—' },
+    { k: '来源平台', v: providerLabel(current.provider) },
     { k: '来源路径', v: current.source_path || current.source_identity || '—' },
     { k: '目标类型', v: targetLabel(current.target_type) },
     { k: '目标目录', v: current.target_cid || '—' },
@@ -141,7 +142,7 @@ async function onConfirm(): Promise<void> {
   if (!current) return
   const ok = await confirm({
     title: '继续入库？',
-    message: '继续后将先尝试 115 秒传；未命中则通过 OpenList 传输。',
+    message: '继续后将先尝试 115 秒传；未命中则通过 PowerList 传输。',
     okText: '继续入库',
   })
   if (!ok) return
@@ -268,7 +269,7 @@ async function onBatchCancel(): Promise<void> {
               <!-- 移动类任务对用户隐藏内部链路（provider 等），与下方任务信息区同一契约 -->
               <span v-if="!isMoveTask" class="rapid-media-chip">
                 {{ sourceLabel(task.source_type)
-                }}<template v-if="task.provider"> · {{ task.provider }}</template> →
+                }}<template v-if="task.provider"> · {{ providerLabel(task.provider) }}</template> →
                 {{ targetLabel(task.target_type) }}
               </span>
             </div>

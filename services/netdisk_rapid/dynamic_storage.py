@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import uuid
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Protocol
@@ -75,10 +76,16 @@ class DynamicOpenListStorageManager:
         self._locks: dict[str, asyncio.Lock] = {}
 
     async def acquire(self, detected: DetectedShare, *, owner_id: str) -> DynamicOpenListStorageLease:
-        current = await self._ensure_storage(detected, owner_id=owner_id)
-        item = await self._get_dynamic_item(current)
-        source = self.adapter.source_object_from_item(_item_path(item, current), item)
-        return DynamicOpenListStorageLease(current, source, await maybe_await(self.adapter.range_reader_for(source)))
+        current, created = await self._ensure_storage(detected, owner_id=owner_id)
+        try:
+            item = await self._get_dynamic_item(current)
+            source = self.adapter.source_object_from_item(_item_path(item, current), item)
+            range_reader = await maybe_await(self.adapter.range_reader_for(source))
+            await self._mark_initialized(current)
+            return DynamicOpenListStorageLease(current, source, range_reader)
+        except BaseException:
+            await self._rollback_initialization(current, owner_id=owner_id, created=created)
+            raise
 
     async def list_level(self, detected: DetectedShare, *, owner_id: str, path: str | None = None) -> DynamicOpenListLevelListing:
         """列出临时挂载内某一层的全部目录项（不递归），供 TG 选择清单/钻入。
@@ -86,12 +93,17 @@ class DynamicOpenListStorageManager:
         复用同一临时挂载（不重复 create_temporary_storage）；path 为 None 时列挂载根，
         否则列指定子路径。挂载记录带 owner 租约，探测后不提交也会被清理服务按 TTL 回收。
         """
-        current = await self._ensure_storage(detected, owner_id=owner_id, lease_seconds=self.probe_owner_lease_seconds)
-        level_path = str(path or "").strip() or current.mount_path
-        sources = await maybe_await(self.adapter.list_directory(level_path))
-        ordered = sorted(sources or (), key=lambda item: (item.name.casefold(), item.path))
-        entries = tuple(RapidShareEntry(name=item.name, size=int(item.size), is_dir=bool(item.is_dir), ref=item.path) for item in ordered)
-        return DynamicOpenListLevelListing(temporary=current, listing=RapidShareListing(entries=entries, total=len(entries)))
+        current, created = await self._ensure_storage(detected, owner_id=owner_id, lease_seconds=self.probe_owner_lease_seconds)
+        try:
+            level_path = str(path or "").strip() or current.mount_path
+            sources = await maybe_await(self.adapter.list_directory(level_path))
+            ordered = sorted(sources or (), key=lambda item: (item.name.casefold(), item.path))
+            entries = tuple(RapidShareEntry(name=item.name, size=int(item.size), is_dir=bool(item.is_dir), ref=item.path) for item in ordered)
+            await self._mark_initialized(current)
+            return DynamicOpenListLevelListing(temporary=current, listing=RapidShareListing(entries=entries, total=len(entries)))
+        except BaseException:
+            await self._rollback_initialization(current, owner_id=owner_id, created=created)
+            raise
 
     async def preview_directory(
         self,
@@ -106,30 +118,41 @@ class DynamicOpenListStorageManager:
         复用同一临时挂载（不重复 create），BFS 遍历子目录；遍历条目数超 max_entries 时提前
         停止并置 truncated=True，避免病态深/宽目录把预览拖垮。只 list_directory，不建任务、不真传。
         """
-        current = await self._ensure_storage(detected, owner_id=owner_id, lease_seconds=self.probe_owner_lease_seconds)
-        root = str(path or "").strip() or current.mount_path
-        file_count = 0
-        total_bytes = 0
-        visited = 0
-        truncated = False
-        queue: list[str] = [root]
-        while queue:
-            level_path = queue.pop(0)
-            sources = await maybe_await(self.adapter.list_directory(level_path))
-            for item in sources or ():
-                visited += 1
-                if visited > max_entries:
-                    truncated = True
-                    queue.clear()
-                    break
-                if item.is_dir:
-                    queue.append(item.path)
-                else:
-                    file_count += 1
-                    total_bytes += max(0, int(item.size or 0))
-        return file_count, total_bytes, truncated
+        current, created = await self._ensure_storage(detected, owner_id=owner_id, lease_seconds=self.probe_owner_lease_seconds)
+        try:
+            root = str(path or "").strip() or current.mount_path
+            file_count = 0
+            total_bytes = 0
+            visited = 0
+            truncated = False
+            queue: list[str] = [root]
+            while queue:
+                level_path = queue.pop(0)
+                sources = await maybe_await(self.adapter.list_directory(level_path))
+                for item in sources or ():
+                    visited += 1
+                    if visited > max_entries:
+                        truncated = True
+                        queue.clear()
+                        break
+                    if item.is_dir:
+                        queue.append(item.path)
+                    else:
+                        file_count += 1
+                        total_bytes += max(0, int(item.size or 0))
+            await self._mark_initialized(current)
+            return file_count, total_bytes, truncated
+        except BaseException:
+            await self._rollback_initialization(current, owner_id=owner_id, created=created)
+            raise
 
-    async def _ensure_storage(self, detected: DetectedShare, *, owner_id: str, lease_seconds: int | None = None) -> TemporaryResourceRecord:
+    async def _ensure_storage(
+        self,
+        detected: DetectedShare,
+        *,
+        owner_id: str,
+        lease_seconds: int | None = None,
+    ) -> tuple[TemporaryResourceRecord, bool]:
         await maybe_await(self.capability_gateway.require_temporary_storage(detected.provider))
         resource_id = dynamic_resource_id_for(detected)
         now = datetime.now(UTC)
@@ -137,17 +160,201 @@ class DynamicOpenListStorageManager:
         lease_expires_at = now + timedelta(seconds=effective_lease)
         async with self._resource_lock(resource_id):
             current = await self.store.get_temp_resource(resource_id)
-            if current is None or current.expires_at <= now:
-                current = await self._create_storage_record(detected, resource_id, now)
-                current = await self.store.upsert_temp_resource(current)
+            created = False
+            if current is not None and current.cleanup_status == "failed":
+                raise NetdiskRapidError(
+                    "OPENLIST_DYNAMIC_STORAGE_CLEANUP_FAILED",
+                    "PowerList failed temporary storage cleanup requires retry",
+                )
+            if current is not None and current.cleanup_status == "cleaning":
+                raise NetdiskRapidError(
+                    "OPENLIST_DYNAMIC_STORAGE_CLEANUP_IN_PROGRESS",
+                    "PowerList temporary storage cleanup is in progress",
+                )
+            if (
+                current is not None
+                and current.cleanup_status == "creating"
+                and current.creation_claim_expires_at is not None
+                and current.creation_claim_expires_at > now
+            ):
+                raise NetdiskRapidError(
+                    "OPENLIST_DYNAMIC_STORAGE_CREATE_IN_PROGRESS",
+                    "PowerList temporary storage creation is in progress",
+                )
+            if current is not None and current.expires_at <= now and current.cleanup_status not in {"creating", "done"}:
+                await self._cleanup_expired_storage(current, now)
+                current = await self.store.get_temp_resource(resource_id)
+            if current is None or current.cleanup_status in {"creating", "done"}:
+                current = await self._reserve_and_create_storage(
+                    detected,
+                    resource_id=resource_id,
+                    owner_id=owner_id,
+                    now=now,
+                    lease_expires_at=lease_expires_at,
+                )
+                return current, True
             # 不变量：resource.expires_at 必须始终 >= 任何已授出的 owner 租约。
             # 这样一旦 expires_at <= now，所有租约也都过期 → 必无 active owner → 重建安全。
             # 否则 resource 先于 owner 过期，下次会重建挂载并覆盖记录，而旧挂载因 owner 租约
             # 仍 active 永不被清理服务回收 → OpenList 侧孤儿泄漏（M1）。create/复用两条路径同守此不变量。
             if current.expires_at < lease_expires_at:
-                current = await self.store.upsert_temp_resource(replace(current, expires_at=lease_expires_at))
-            await self.store.acquire_temp_resource(resource_id, owner_id, lease_expires_at)
-        return current
+                current = replace(current, expires_at=lease_expires_at)
+            current, _owner = await self.store.upsert_temp_resource_and_acquire(
+                current,
+                owner_id,
+                lease_expires_at,
+                current.lifecycle_version,
+            )
+        return current, created
+
+    async def _reserve_and_create_storage(
+        self,
+        detected: DetectedShare,
+        *,
+        resource_id: str,
+        owner_id: str,
+        now: datetime,
+        lease_expires_at: datetime,
+    ) -> TemporaryResourceRecord:
+        claim_token = uuid.uuid4().hex
+        reservation = TemporaryResourceRecord(
+            resource_id=resource_id,
+            resource_type="openlist_storage",
+            provider=detected.provider,
+            mount_path=None,
+            file_id=None,
+            source_identity=f"{detected.provider}:{resource_id}",
+            expires_at=now + timedelta(minutes=5),
+            cleanup_status="creating",
+            initialization_pending=True,
+        )
+        reserved = await self.store.reserve_temp_resource_creation(
+            reservation,
+            now,
+            now + timedelta(minutes=5),
+            claim_token,
+        )
+        if reserved is None:
+            raise NetdiskRapidError(
+                "OPENLIST_DYNAMIC_STORAGE_CREATE_IN_PROGRESS",
+                "PowerList temporary storage creation is in progress",
+            )
+        try:
+            record, upstream = await self._create_storage_record(detected, resource_id, now)
+        except BaseException:
+            await self.store.abandon_temp_resource_creation(resource_id, claim_token)
+            raise
+        if record.expires_at < lease_expires_at:
+            record = replace(record, expires_at=lease_expires_at)
+        try:
+            committed = await self.store.commit_temp_resource_creation(
+                record,
+                owner_id,
+                lease_expires_at,
+                claim_token,
+            )
+        except BaseException as exc:
+            await self._compensate_uncommitted_storage(upstream, record, claim_token, exc)
+            raise
+        if committed is None:
+            error = NetdiskRapidError(
+                "OPENLIST_DYNAMIC_STORAGE_CREATE_IN_PROGRESS",
+                "PowerList temporary storage creation reservation was lost",
+            )
+            await self._compensate_uncommitted_storage(upstream, record, claim_token, error)
+            raise error
+        return committed[0]
+
+    async def _compensate_uncommitted_storage(
+        self,
+        upstream: TemporaryResourceRecord,
+        record: TemporaryResourceRecord,
+        claim_token: str,
+        original_error: BaseException,
+    ) -> None:
+        try:
+            await maybe_await(self.adapter.delete_temporary_storage(upstream))
+        except BaseException as cleanup_error:
+            evidence_id = f"{record.resource_id}:orphan:{hashlib.sha256(claim_token.encode()).hexdigest()[:16]}"
+            evidence = replace(
+                record,
+                resource_id=evidence_id,
+                expires_at=datetime.now(UTC),
+                cleanup_status="failed",
+                cleanup_attempt_count=1,
+                last_error=str(cleanup_error),
+                initialization_pending=False,
+            )
+            try:
+                await self.store.upsert_temp_resource(evidence)
+            except BaseException as evidence_error:
+                original_error.add_note(f"compensation evidence persistence also failed: {type(evidence_error).__name__}")
+        finally:
+            try:
+                await self.store.abandon_temp_resource_creation(record.resource_id, claim_token)
+            except BaseException as abandon_error:
+                original_error.add_note(f"reservation abandon failed: {type(abandon_error).__name__}")
+
+    async def _cleanup_expired_storage(self, current: TemporaryResourceRecord, now: datetime) -> None:
+        claimed = await self.store.claim_temp_resource_cleanup(
+            current.resource_id,
+            now,
+            now + timedelta(minutes=5),
+        )
+        if claimed is None:
+            raise NetdiskRapidError(
+                "OPENLIST_DYNAMIC_STORAGE_CLEANUP_IN_PROGRESS",
+                "PowerList temporary storage cleanup is in progress",
+            )
+        try:
+            await maybe_await(self.adapter.delete_temporary_storage(claimed))
+        except NetdiskRapidError as exc:
+            if exc.code not in _NOT_FOUND_CODES:
+                await self.store.mark_temp_cleanup_failed(current.resource_id, claimed.cleanup_claim_token, str(exc))
+                raise NetdiskRapidError(
+                    "OPENLIST_DYNAMIC_STORAGE_CLEANUP_FAILED",
+                    "PowerList failed temporary storage cleanup requires retry",
+                ) from exc
+        except (AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
+            await self.store.mark_temp_cleanup_failed(current.resource_id, claimed.cleanup_claim_token, str(exc))
+            raise NetdiskRapidError(
+                "OPENLIST_DYNAMIC_STORAGE_CLEANUP_FAILED",
+                "PowerList failed temporary storage cleanup requires retry",
+            ) from exc
+        await self.store.mark_temp_cleanup_done(current.resource_id, claimed.cleanup_claim_token)
+
+    async def _rollback_initialization(
+        self,
+        current: TemporaryResourceRecord,
+        *,
+        owner_id: str,
+        created: bool,
+    ) -> None:
+        async with self._resource_lock(current.resource_id):
+            now = datetime.now(UTC)
+            claimed = await self.store.release_and_claim_temp_resource_cleanup(
+                current.resource_id,
+                owner_id,
+                now,
+                now + timedelta(minutes=5),
+                current.lifecycle_version,
+                require_initialization_pending=True,
+            )
+            if claimed is None:
+                return
+            try:
+                await maybe_await(self.adapter.delete_temporary_storage(claimed))
+            except Exception as exc:
+                await self.store.mark_temp_cleanup_failed(current.resource_id, claimed.cleanup_claim_token, str(exc))
+                raise NetdiskRapidError(
+                    "OPENLIST_DYNAMIC_STORAGE_CLEANUP_FAILED",
+                    "PowerList failed temporary storage rollback requires retry",
+                ) from exc
+            await self.store.mark_temp_cleanup_done(current.resource_id, claimed.cleanup_claim_token)
+
+    async def _mark_initialized(self, current: TemporaryResourceRecord) -> None:
+        async with self._resource_lock(current.resource_id):
+            await self.store.mark_temp_resource_initialized(current.resource_id, current.lifecycle_version)
 
     def _resource_lock(self, resource_id: str) -> asyncio.Lock:
         lock = self._locks.get(resource_id)
@@ -156,33 +363,42 @@ class DynamicOpenListStorageManager:
             self._locks[resource_id] = lock
         return lock
 
-    async def release(self, resource_id: str, owner_id: str) -> None:
-        await self.store.release_temp_resource_owner(resource_id, owner_id)
+    async def release(self, resource_id: str, owner_id: str, lifecycle_version: int) -> None:
+        await self.store.release_temp_resource_owner(resource_id, owner_id, lifecycle_version)
 
-    async def renew(self, resource_id: str, owner_id: str) -> None:
-        await self.store.renew_temp_resource_owner(resource_id, owner_id, datetime.now(UTC) + timedelta(seconds=self.owner_lease_seconds))
+    async def renew(self, resource_id: str, owner_id: str, lifecycle_version: int) -> None:
+        await self.store.renew_temp_resource_owner(
+            resource_id,
+            owner_id,
+            datetime.now(UTC) + timedelta(seconds=self.owner_lease_seconds),
+            lifecycle_version,
+        )
 
     async def _create_storage_record(
         self,
         detected: DetectedShare,
         resource_id: str,
         now: datetime,
-    ) -> TemporaryResourceRecord:
+    ) -> tuple[TemporaryResourceRecord, TemporaryResourceRecord]:
         try:
             created = await maybe_await(self.adapter.create_temporary_storage(detected))
         except NetdiskRapidError:
             raise
         except (AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
             raise NetdiskRapidError("OPENLIST_DYNAMIC_STORAGE_CREATE_FAILED", str(exc)) from exc
-        return TemporaryResourceRecord(
-            resource_id=resource_id,
-            resource_type="openlist_storage",
-            provider=detected.provider,
-            mount_path=_path_text(created.mount_path),
-            file_id=_path_text(created.resource_id),
-            source_identity=f"{detected.provider}:{resource_id}",
-            expires_at=now + timedelta(seconds=self.ttl_seconds),
-            cleanup_status="pending",
+        return (
+            TemporaryResourceRecord(
+                resource_id=resource_id,
+                resource_type="openlist_storage",
+                provider=detected.provider,
+                mount_path=_path_text(created.mount_path),
+                file_id=_path_text(created.resource_id),
+                source_identity=f"{detected.provider}:{resource_id}",
+                expires_at=now + timedelta(seconds=self.ttl_seconds),
+                cleanup_status="pending",
+                initialization_pending=True,
+            ),
+            created,
         )
 
     async def _get_dynamic_item(self, current: TemporaryResourceRecord) -> dict[str, object]:
@@ -208,19 +424,26 @@ class TempResourceCleanupService:
         due = await self.store.list_due_temp_resources(now, limit=self.batch_size)
         cleaned = 0
         for resource in due:
+            claimed = await self.store.claim_temp_resource_cleanup(
+                resource.resource_id,
+                now,
+                now + timedelta(minutes=5),
+            )
+            if claimed is None:
+                continue
             try:
-                await maybe_await(self.adapter.delete_temporary_storage(resource))
+                await maybe_await(self.adapter.delete_temporary_storage(claimed))
             except NetdiskRapidError as exc:
                 if exc.code in _NOT_FOUND_CODES:
-                    await self.store.mark_temp_cleanup_done(resource.resource_id)
+                    await self.store.mark_temp_cleanup_done(resource.resource_id, claimed.cleanup_claim_token)
                     cleaned += 1
                     continue
-                await self.store.mark_temp_cleanup_failed(resource.resource_id, str(exc))
+                await self.store.mark_temp_cleanup_failed(resource.resource_id, claimed.cleanup_claim_token, str(exc))
                 continue
             except (AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
-                await self.store.mark_temp_cleanup_failed(resource.resource_id, str(exc))
+                await self.store.mark_temp_cleanup_failed(resource.resource_id, claimed.cleanup_claim_token, str(exc))
                 continue
-            await self.store.mark_temp_cleanup_done(resource.resource_id)
+            await self.store.mark_temp_cleanup_done(resource.resource_id, claimed.cleanup_claim_token)
             cleaned += 1
         return cleaned
 

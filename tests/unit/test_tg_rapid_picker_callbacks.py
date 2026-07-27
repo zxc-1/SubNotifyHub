@@ -121,10 +121,16 @@ async def test_expired_token_reports_gracefully(monkeypatch: pytest.MonkeyPatch)
     assert "过期" in edits[0][0]
 
 
-def _bridge_facade(called: dict, selected_refs: list[str], *, preview: tuple[int, int] = (11, 3 * 1024 * 1024 * 1024)):
+def _bridge_facade(
+    called: dict,
+    selected_refs: list[str],
+    *,
+    preview: tuple[int, int] = (11, 3 * 1024 * 1024 * 1024),
+    provider: str = "quark_share",
+):
     class FakeLister:
         def detect(self, _url: str, _pw: str | None):
-            return SimpleNamespace(provider="quark_share", share_id="q")
+            return SimpleNamespace(provider=provider, share_id="share-id")
 
         def is_bridge(self, _detected: Any) -> bool:
             return True
@@ -180,7 +186,18 @@ async def test_dall_quark_directory_previews_before_submit(monkeypatch: pytest.M
     assert job.pending_dir_ref == "ds"
 
 
-async def test_dcfm_confirms_pending_directory_and_submits(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(
+    ("provider", "url"),
+    [
+        ("quark_share", "https://pan.quark.cn/s/q"),
+        ("uc_share", "https://drive.uc.cn/s/u"),
+    ],
+)
+async def test_dcfm_confirms_bridge_directory_and_submits(
+    monkeypatch: pytest.MonkeyPatch,
+    provider: str,
+    url: str,
+) -> None:
     # 用户点「确认整传」→ 把待确认目录 ref 交给 submit_selection 真正提交，随后清理 pick job。
     edits: list = []
     sends: list = []
@@ -188,9 +205,9 @@ async def test_dcfm_confirms_pending_directory_and_submits(monkeypatch: pytest.M
 
     called = {"directory": False}
     selected_refs: list[str] = []
-    monkeypatch.setattr(service, "get_rapid_facade", lambda: _bridge_facade(called, selected_refs))
+    monkeypatch.setattr(service, "get_rapid_facade", lambda: _bridge_facade(called, selected_refs, provider=provider))
     monkeypatch.setattr(service, "schedule_rapid_multi_task_terminal_notification", _noop_schedule_multi)
-    token = pick_jobs.create_pick_job(chat_id=1001, user_id=2002, url="https://pan.quark.cn/s/q", password=None)
+    token = pick_jobs.create_pick_job(chat_id=1001, user_id=2002, url=url, password=None)
     pick_jobs.set_pending_dir(token, "ds", label="season1")
 
     await callbacks.process_rapid_callback(_cb(f"{_prefix()}dcfm:{token}"))
@@ -198,6 +215,132 @@ async def test_dcfm_confirms_pending_directory_and_submits(monkeypatch: pytest.M
     assert selected_refs == ["ds"]
     assert pick_jobs.get_pick_job(token) is None
     assert any("已提交所选" in s for s in sends)
+
+
+async def test_guangya_probe_preserves_password_and_directory_ref() -> None:
+    calls: list[dict[str, str | None]] = []
+
+    class FakeFacade:
+        async def probe_share(self, **kwargs: Any) -> RapidShareListing:
+            calls.append(kwargs)
+            return _mixed_listing()
+
+    outcome = await service.probe_rapid_share(
+        "https://www.guangyapan.com/s/gy-share",
+        facade=FakeFacade(),
+        password="gy-pw",
+        cid="/mount/Season",
+    )
+
+    assert outcome.ok is True
+    assert outcome.provider == "guangya_share"
+    assert outcome.listing == _mixed_listing()
+    assert calls == [
+        {
+            "raw_url": "https://www.guangyapan.com/s/gy-share",
+            "password": "gy-pw",
+            "cid": "/mount/Season",
+        }
+    ]
+
+
+async def test_guangya_picker_drills_into_dynamic_directory(monkeypatch: pytest.MonkeyPatch) -> None:
+    edits: list = []
+    probe_cids: list[str] = []
+
+    async def _fake_answer(*_args: Any, **_kwargs: Any) -> None:
+        return None
+
+    async def _fake_edit(_chat_id: int, _message_id: int, text: str, **kwargs: Any) -> None:
+        edits.append((text, kwargs.get("reply_markup")))
+
+    async def _fake_probe(_raw_url: str, *, cid: str = "0", **_kwargs: Any) -> service.RapidProbeOutcome:
+        probe_cids.append(cid)
+        listing = RapidShareListing(
+            entries=(RapidShareEntry(name="Season", size=0, is_dir=True, ref="/mount/Season"),),
+            total=1,
+        )
+        if cid == "/mount/Season":
+            listing = RapidShareListing(
+                entries=(RapidShareEntry(name="Movie.mkv", size=100, is_dir=False, ref="/mount/Season/Movie.mkv"),),
+                total=1,
+            )
+        return service.RapidProbeOutcome(ok=True, provider="guangya_share", listing=listing)
+
+    monkeypatch.setattr(callbacks, "tg_answer_callback", _fake_answer)
+    monkeypatch.setattr(callbacks, "tg_edit_message_kb", _fake_edit)
+    monkeypatch.setattr(callbacks, "probe_rapid_share", _fake_probe)
+    token = pick_jobs.create_pick_job(
+        chat_id=1001,
+        user_id=2002,
+        url="https://www.guangyapan.com/s/gy-share",
+        password="gy-pw",
+    )
+
+    await callbacks.process_rapid_callback(_cb(f"{_prefix()}din:{token}:0"))
+
+    job = pick_jobs.get_pick_job(token)
+    assert job is not None
+    assert job.cwd_ref == "/mount/Season"
+    assert job.breadcrumb == [("0", "根目录")]
+    assert probe_cids == ["0", "/mount/Season"]
+    assert edits
+
+
+async def test_guangya_picker_submits_one_selected_file(monkeypatch: pytest.MonkeyPatch) -> None:
+    edits: list = []
+    submissions: list[dict[str, Any]] = []
+    scheduled: list[tuple[int, str, str | None]] = []
+
+    async def _fake_answer(*_args: Any, **_kwargs: Any) -> None:
+        return None
+
+    async def _fake_edit(_chat_id: int, _message_id: int, text: str, **kwargs: Any) -> None:
+        edits.append((text, kwargs.get("reply_markup")))
+
+    async def _fake_schedule(chat_id: int, task_id: str, **kwargs: Any) -> None:
+        scheduled.append((chat_id, task_id, kwargs.get("provider")))
+
+    class FakeLister:
+        def detect(self, _url: str, _password: str | None) -> SimpleNamespace:
+            return SimpleNamespace(provider="guangya_share", share_id="gy-share")
+
+        def is_dynamic(self, _detected: Any) -> bool:
+            return True
+
+    class FakeFacade:
+        share_lister = FakeLister()
+
+        async def submit_selection(self, **kwargs: Any) -> list[SimpleNamespace]:
+            submissions.append(kwargs)
+            return [SimpleNamespace(task_id="task-gy", status="pending")]
+
+    monkeypatch.setattr(callbacks, "tg_answer_callback", _fake_answer)
+    monkeypatch.setattr(callbacks, "tg_edit_message_kb", _fake_edit)
+    monkeypatch.setattr(service, "get_rapid_facade", lambda: FakeFacade())
+    monkeypatch.setattr(service, "schedule_rapid_task_terminal_notification_for_id", _fake_schedule)
+    token = pick_jobs.create_pick_job(
+        chat_id=1001,
+        user_id=2002,
+        url="https://www.guangyapan.com/s/gy-share",
+        password="gy-pw",
+    )
+    pick_jobs.toggle_selection(token, "/mount/Season/Movie.mkv")
+
+    await callbacks.process_rapid_callback(_cb(f"{_prefix()}go:{token}"))
+
+    assert submissions == [
+        {
+            "raw_url": "https://www.guangyapan.com/s/gy-share",
+            "password": "gy-pw",
+            "refs": ["/mount/Season/Movie.mkv"],
+            "target_cid": "0",
+            "target_type": "115_normal",
+        }
+    ]
+    assert scheduled == [(1001, "task-gy", "guangya_share")]
+    assert pick_jobs.get_pick_job(token) is None
+    assert any("已提交所选 1 个文件" in text for text, _keyboard in edits)
 
 
 async def test_dcxl_cancels_pending_directory(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -313,7 +456,7 @@ async def test_dall_submits_directory_for_path_ref_provider(monkeypatch: pytest.
     called = {"path": None}
 
     class FakeFacade:
-        async def submit_openlist_directory(self, *, path: str, **_kwargs: Any):
+        async def submit_dynamic_directory(self, *, path: str, **_kwargs: Any):
             called["path"] = path
             return SimpleNamespace(batch_id="batch-1")
 
@@ -328,10 +471,15 @@ async def test_dall_submits_directory_for_path_ref_provider(monkeypatch: pytest.
     assert any("批量秒传" in s for s in sends)
 
 
-def _dynamic_dir_facade(called: dict, *, preview: tuple[int, int, bool] = (7, 5 * 1024 * 1024 * 1024, False)):
+def _dynamic_dir_facade(
+    called: dict,
+    *,
+    preview: tuple[int, int, bool] = (7, 5 * 1024 * 1024 * 1024, False),
+    provider: str = "baidu_share",
+):
     class FakeLister:
         def detect(self, _url: str, _pw: str | None):
-            return SimpleNamespace(provider="baidu_share", share_id="x")
+            return SimpleNamespace(provider=provider, share_id="x")
 
         def is_bridge(self, _detected: Any) -> bool:
             return False
@@ -346,8 +494,9 @@ def _dynamic_dir_facade(called: dict, *, preview: tuple[int, int, bool] = (7, 5 
             called["preview_path"] = path
             return preview
 
-        async def submit_openlist_directory(self, *, path: str, **_kwargs: Any):
+        async def submit_dynamic_directory(self, *, path: str, **kwargs: Any):
             called["submit_path"] = path
+            called["submission"] = {"path": path, **kwargs}
             return SimpleNamespace(batch_id="batch-9")
 
     return FakeFacade()
@@ -399,8 +548,22 @@ async def test_dall_dynamic_directory_previews_before_submit(monkeypatch: pytest
     assert job.pending_dir_ref == "/mount/season1"
 
 
-async def test_dcfm_confirms_dynamic_directory_via_batch(monkeypatch: pytest.MonkeyPatch) -> None:
-    # 确认后 dynamic 走 submit_openlist_directory 建批任务（batch watcher），非逐文件聚合。
+@pytest.mark.parametrize(
+    ("provider", "url", "password"),
+    [
+        ("baidu_share", "https://pan.baidu.com/s/x", "bd-pw"),
+        ("189_share", "https://cloud.189.cn/t/share?code=x", "189-pw"),
+        ("thunder_share", "https://pan.xunlei.com/s/x", "xl-pw"),
+        ("guangya_share", "https://www.guangyapan.com/s/x", "gy-pw"),
+    ],
+)
+async def test_dcfm_routes_dynamic_providers_through_managed_directory_submit(
+    monkeypatch: pytest.MonkeyPatch,
+    provider: str,
+    url: str,
+    password: str,
+) -> None:
+    # 确认后 dynamic 走 submit_dynamic_directory 建受管批任务（batch watcher），非逐文件聚合。
     edits: list = []
     sends: list = []
 
@@ -418,14 +581,22 @@ async def test_dcfm_confirms_dynamic_directory_via_batch(monkeypatch: pytest.Mon
     monkeypatch.setattr(callbacks, "tg_send_message", _fake_send)
 
     called: dict = {}
-    monkeypatch.setattr(service, "get_rapid_facade", lambda: _dynamic_dir_facade(called))
+    monkeypatch.setattr(service, "get_rapid_facade", lambda: _dynamic_dir_facade(called, provider=provider))
     monkeypatch.setattr(service, "schedule_rapid_batch_terminal_notification", _noop_schedule_batch)
-    token = pick_jobs.create_pick_job(chat_id=1001, user_id=2002, url="https://pan.baidu.com/s/x", password=None)
+    token = pick_jobs.create_pick_job(chat_id=1001, user_id=2002, url=url, password=password)
     pick_jobs.set_pending_dir(token, "/mount/season1", label="season1")
 
     await callbacks.process_rapid_callback(_cb(f"{_prefix()}dcfm:{token}"))
 
     assert called["submit_path"] == "/mount/season1"
+    assert called["submission"] == {
+        "raw_url": url,
+        "password": password,
+        "path": "/mount/season1",
+        "target_cid": "0",
+        "target_type": "115_normal",
+        "options": service.RapidBatchOptions(recursive=True),
+    }
     assert pick_jobs.get_pick_job(token) is None
     assert any("批量秒传" in s for s in sends)
 

@@ -44,12 +44,12 @@ function mountPanel() {
 }
 
 describe('RapidPanel', () => {
-  it('只展示 OpenList 统一入库配置，不再暴露旧哈希和 SDK 上传开关', () => {
+  it('只展示 PowerList 统一入库配置，不再暴露旧哈希和 SDK 上传开关', () => {
     const wrapper = mountPanel()
 
     const text = wrapper.text()
     expect(wrapper.findComponent({ name: 'PanelHeader' }).props('subtitle')).toBe(
-      'OpenList 入库 115 · 秒传加速 · 传输兜底',
+      'PowerList 入库 115 · 秒传加速 · 传输兜底',
     )
     expect(text).not.toContain('秒传模式')
     expect(text).not.toContain('流式计算 SHA1')
@@ -59,6 +59,27 @@ describe('RapidPanel', () => {
     expect(text).not.toContain('大文件问我')
     expect(wrapper.html()).not.toContain('cloud115_rapid_allow_hybrid_hash')
     expect(wrapper.html()).not.toContain('cloud115_rapid_upload_fallback_enabled')
+  })
+
+  it('字段保留内部 ID 并使用 PowerList 用户文案', () => {
+    const wrapper = mountPanel()
+    const inputs = wrapper.findAllComponents({ name: 'FieldInput' })
+    const baseUrl = inputs.find(
+      (input) => input.props('id') === 'cloud115_rapid_openlist_base_url',
+    )
+    const token = wrapper.findComponent({ name: 'FieldSecret' })
+
+    expect(baseUrl?.props()).toMatchObject({
+      id: 'cloud115_rapid_openlist_base_url',
+      label: 'PowerList Base URL',
+      placeholder: 'https://powerlist.example.test',
+    })
+    expect(token.props()).toMatchObject({
+      id: 'cloud115_rapid_openlist_token',
+      label: 'PowerList Token',
+      placeholder: 'PowerList API Token',
+    })
+    expect(wrapper.text()).toContain('PowerList（OpenList v4 兼容）')
   })
 
   it('使用只读 capability 状态替代可编辑白名单', () => {

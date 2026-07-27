@@ -32,6 +32,7 @@ from services.netdisk_rapid.options import RapidGlobalOptions
 from services.netdisk_rapid.persistent_store import PersistentNetdiskRapidStore
 from services.netdisk_rapid.proof import ProofBuilder, ProofRangeResolver
 from services.netdisk_rapid.provider_detector import ShareProviderDetector
+from services.netdisk_rapid.provider_execution_gate import ProviderExecutionGate
 from services.netdisk_rapid.quark_share_bridge import QuarkSavedShareCleanupAdapter, QuarkShareBridge
 from services.netdisk_rapid.quark_share_client import QuarkShareClient
 from services.netdisk_rapid.share_lister import RapidShareLister
@@ -226,6 +227,7 @@ class NetdiskRapidRuntimeFactory:
             detector=detector,
             openlist_adapter=openlist_adapter,
             fallback_resolver=fallback,
+            capability_gateway=capability_gateway,
         )
         rapid_executor = OpenListRapidExecutor(targets=targets)
         transfer_executor = OpenListTransferExecutor(
@@ -239,6 +241,7 @@ class NetdiskRapidRuntimeFactory:
             rapid_executor=rapid_executor,
             transfer_executor=transfer_executor,
             cleaner=ManagedSourceCleaner(store=store, cleanup_adapter=cleanup_adapter),
+            execution_gate=ProviderExecutionGate({"guangya_share": 1}),
         )
         return _RuntimeComponents(
             runner=NetdiskRapidTaskRunner(

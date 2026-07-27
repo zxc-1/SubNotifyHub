@@ -95,6 +95,8 @@ async def persist_dirty_task_payload(db_path, field: str, value) -> None:
         "updated_at": make_task("task-1").updated_at.isoformat(),
         field: value,
     }
+    if field != "source_temp_resource_version":
+        payload.pop("source_temp_resource_version", None)
     with sqlite3.connect(db_path) as conn:
         conn.execute(
             "INSERT OR REPLACE INTO netdisk_rapid_kv(kind, key, payload) VALUES (?, ?, ?)",
@@ -168,8 +170,8 @@ async def persist_dirty_temp_owner_payload(db_path, active) -> None:
         ts - timedelta(seconds=1),
         "pending",
     )
-    await store.upsert_temp_resource(resource)
-    await store.acquire_temp_resource("tmp-1", "task-1", ts + timedelta(minutes=5))
+    stored = await store.upsert_temp_resource(resource)
+    await store.acquire_temp_resource("tmp-1", "task-1", ts + timedelta(minutes=5), stored.lifecycle_version)
     payload = {
         "resource_id": "tmp-1",
         "owner_id": "task-1",
@@ -303,6 +305,27 @@ async def test_openlist_transfer_binding_patch_round_trips(store):
     assert reopened.openlist_transfer_source_path == "/share/Movie.mkv"
     assert reopened.openlist_transfer_target_path == "/115网盘/电影"
     assert reopened.openlist_transfer_retry_requested is True
+
+
+async def test_managed_batch_source_fields_round_trip(store):
+    ts = now()
+    batch = BatchTaskRecord(
+        batch_id="batch-managed",
+        status=BatchStatus.PENDING,
+        expansion_status=BatchExpansionStatus.PENDING,
+        target_type="115_normal",
+        target_cid="0",
+        source_path="/mount/Season",
+        created_at=ts,
+        updated_at=ts,
+        provider="guangya_share",
+        source_disposition=rapid_models.SourceDisposition.TEMPORARY_READONLY_MOUNT,
+        source_temp_resource_id="openlist-dynamic:guangya_share:hash",
+    )
+
+    await store.create_batch(batch)
+
+    assert await store.get_batch(batch.batch_id) == batch
 
 
 async def test_legacy_openlist_move_payload_migrates_to_generic_binding(tmp_path):
@@ -829,22 +852,24 @@ async def test_material_proof_link_and_temp_resource_contract(store):
         now() - timedelta(seconds=1),
         "pending",
     )
-    await store.upsert_temp_resource(resource)
-    owner = await store.acquire_temp_resource("tmp-1", "task-1", now() + timedelta(minutes=5))
+    stored = await store.upsert_temp_resource(resource)
+    owner = await store.acquire_temp_resource("tmp-1", "task-1", now() + timedelta(minutes=5), stored.lifecycle_version)
     assert isinstance(owner, TempResourceOwnerRecord)
     assert await store.has_active_temp_resource_owner("tmp-1", "task-1", now()) is True
     assert await store.has_active_temp_resource_owner("tmp-1", "other-task", now()) is False
     assert await store.list_due_temp_resources(now(), limit=10) == ()
 
-    await store.release_temp_resource_owner("tmp-1", "task-1")
+    await store.release_temp_resource_owner("tmp-1", "task-1", stored.lifecycle_version)
     assert await store.has_active_temp_resource_owner("tmp-1", "task-1", now()) is False
     assert [item.resource_id for item in await store.list_due_temp_resources(now(), limit=10)] == ["tmp-1"]
-    failed = await store.mark_temp_cleanup_failed("tmp-1", "Cookie=UID=abc")
+    failed_claim = await store.claim_temp_resource_cleanup("tmp-1", now(), now() + timedelta(minutes=5))
+    failed = await store.mark_temp_cleanup_failed("tmp-1", failed_claim.cleanup_claim_token, "Cookie=UID=abc")
     assert failed.cleanup_status == "failed"
     assert failed.cleanup_attempt_count == 1
     assert "UID=abc" not in (failed.last_error or "")
     assert [item.resource_id for item in await store.list_due_temp_resources(now(), limit=10)] == ["tmp-1"]
-    done = await store.mark_temp_cleanup_done("tmp-1")
+    done_claim = await store.claim_temp_resource_cleanup("tmp-1", now(), now() + timedelta(minutes=5))
+    done = await store.mark_temp_cleanup_done("tmp-1", done_claim.cleanup_claim_token)
     assert done.cleanup_status == "done"
 
 
@@ -879,7 +904,7 @@ async def test_list_due_temp_resources_treats_nonnumeric_limit_as_minimum(store)
 
 async def test_expired_temp_resource_is_held_while_matching_task_awaits_confirmation(store):
     mount_path = "/夸克网盘/SubNotifyHub-Rapid-selection-task"
-    await store.upsert_temp_resource(
+    stored = await store.upsert_temp_resource(
         TemporaryResourceRecord(
             "tmp-awaiting",
             "provider_saved_share",
@@ -897,6 +922,8 @@ async def test_expired_temp_resource_is_held_while_matching_task_awaits_confirma
             source_type="openlist_path",
             provider="openlist",
             source_path=f"{mount_path}/movie.mkv",
+            source_temp_resource_id=stored.resource_id,
+            source_temp_resource_version=stored.lifecycle_version,
         )
     )
 
@@ -910,7 +937,7 @@ async def test_reopened_persistent_store_loads_tasks_before_temp_cleanup(tmp_pat
     db_path = tmp_path / "runtime.db"
     mount_path = "/夸克网盘/SubNotifyHub-Rapid-selection-task"
     store = PersistentNetdiskRapidStore(db_path)
-    await store.upsert_temp_resource(
+    stored = await store.upsert_temp_resource(
         TemporaryResourceRecord(
             "tmp-awaiting",
             "provider_saved_share",
@@ -928,6 +955,8 @@ async def test_reopened_persistent_store_loads_tasks_before_temp_cleanup(tmp_pat
             source_type="openlist_path",
             provider="openlist",
             source_path=f"{mount_path}/movie.mkv",
+            source_temp_resource_id=stored.resource_id,
+            source_temp_resource_version=stored.lifecycle_version,
         )
     )
 
@@ -1123,3 +1152,41 @@ async def test_probe_failure_accessors_available_on_persistent_and_async_stores(
         assert store.get_probe_failure("quark_share", "qid") is None
         store.save_probe_failure("quark_share", "qid", "NATIVE_PROBE_UNIMPLEMENTED")
         assert store.get_probe_failure("quark_share", "qid") == "NATIVE_PROBE_UNIMPLEMENTED"
+
+
+async def test_temp_cleanup_claim_blocks_owner_acquire_and_recovers_after_reopen(tmp_path):
+    db_path = tmp_path / "runtime.db"
+    store = PersistentNetdiskRapidStore(db_path)
+    claimed_at = now()
+    resource = TemporaryResourceRecord(
+        "tmp-cleanup-claim",
+        "openlist_storage",
+        "quark_share",
+        "/mount/claim",
+        "folder-fid",
+        "quark_share:claim",
+        claimed_at - timedelta(seconds=1),
+        "pending",
+    )
+    await store.upsert_temp_resource(resource)
+
+    claimed = await store.claim_temp_resource_cleanup(
+        resource.resource_id,
+        claimed_at,
+        claimed_at + timedelta(minutes=5),
+    )
+
+    assert claimed is not None and claimed.cleanup_status == "cleaning"
+    with pytest.raises(NetdiskRapidError) as exc:
+        await PersistentNetdiskRapidStore(db_path).acquire_temp_resource(
+            resource.resource_id,
+            "task-new",
+            claimed_at + timedelta(hours=1),
+            claimed.lifecycle_version,
+        )
+    assert exc.value.code == "OPENLIST_TRANSFER_SOURCE_NOT_OWNED"
+
+    reopened = PersistentNetdiskRapidStore(db_path)
+    assert await reopened.list_due_temp_resources(claimed_at + timedelta(minutes=4), limit=10) == ()
+    due = await reopened.list_due_temp_resources(claimed_at + timedelta(minutes=6), limit=10)
+    assert [item.resource_id for item in due] == [resource.resource_id]

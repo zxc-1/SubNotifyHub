@@ -34,7 +34,8 @@ from services.netdisk_rapid.models import (
     TransferTaskPatch,
     TransferTaskRecord,
 )
-from services.netdisk_rapid.task_store import AsyncInMemoryNetdiskRapidStore
+from services.netdisk_rapid.sanitization import redact_sensitive_text
+from services.netdisk_rapid.task_store import AsyncInMemoryNetdiskRapidStore, _lifecycle_matches, _resource_not_owned
 from services.netdisk_rapid.temporary_marker import TemporaryMark
 
 try:  # pragma: no cover - exercised in environments with optional dep installed
@@ -269,44 +270,261 @@ class PersistentNetdiskRapidStore(AsyncInMemoryNetdiskRapidStore):
         return _decode_link(payload) if payload is not None else None
 
     async def upsert_temp_resource(self, record: TemporaryResourceRecord) -> TemporaryResourceRecord:
-        current = await self.get_temp_resource(record.resource_id)
-        if current is not None:
-            self._temp_resources[record.resource_id] = current
-        stored = await super().upsert_temp_resource(record)
-        await self._put("temp_resource", record.resource_id, stored)
-        return stored
+        async with self._lock_for(f"temp:{record.resource_id}"), self._connection() as conn:
+            await conn.execute("BEGIN IMMEDIATE")
+            current = await self._load_temp_state_for_update(conn, record.resource_id)
+            self._guard_temp_upsert(current, record, datetime.now(UTC))
+            stored = self._upsert_temp_resource(record)
+            await self._put_temp_resource(conn, stored)
+            await conn.commit()
+            return stored
 
     async def get_temp_resource(self, resource_id: str) -> TemporaryResourceRecord | None:
         payload = await self._get("temp_resource", resource_id)
         return _decode_temp(payload) if payload is not None else None
 
-    async def acquire_temp_resource(self, resource_id: str, owner_id: str, lease_expires_at: datetime) -> TempResourceOwnerRecord:
-        resource = await self.get_temp_resource(resource_id)
-        if resource is None:
-            raise KeyError(resource_id)
-        self._temp_resources[resource_id] = resource
-        owner = await super().acquire_temp_resource(resource_id, owner_id, lease_expires_at)
-        await self._put("temp_owner", _owner_key_text(resource_id, owner_id), owner)
-        return owner
+    async def acquire_temp_resource(
+        self,
+        resource_id: str,
+        owner_id: str,
+        lease_expires_at: datetime,
+        expected_lifecycle_version: int,
+    ) -> TempResourceOwnerRecord:
+        async with self._lock_for(f"temp:{resource_id}"), self._connection() as conn:
+            await conn.execute("BEGIN IMMEDIATE")
+            await self._load_temp_state_for_update(conn, resource_id)
+            owner = self._acquire_temp_resource(resource_id, owner_id, lease_expires_at, expected_lifecycle_version)
+            await self._put_temp_owner(conn, owner)
+            await conn.commit()
+            return owner
 
-    async def renew_temp_resource_owner(self, resource_id: str, owner_id: str, lease_expires_at: datetime) -> TempResourceOwnerRecord:
-        await self._load_temp_owners(resource_id)
-        owner = await super().renew_temp_resource_owner(resource_id, owner_id, lease_expires_at)
-        await self._put("temp_owner", _owner_key_text(resource_id, owner_id), owner)
-        return owner
+    async def upsert_temp_resource_and_acquire(
+        self,
+        record: TemporaryResourceRecord,
+        owner_id: str,
+        lease_expires_at: datetime,
+        expected_lifecycle_version: int,
+    ) -> tuple[TemporaryResourceRecord, TempResourceOwnerRecord]:
+        async with self._lock_for(f"temp:{record.resource_id}"), self._connection() as conn:
+            await conn.execute("BEGIN IMMEDIATE")
+            current = await self._load_temp_state_for_update(conn, record.resource_id)
+            if current is None or not _lifecycle_matches(current.lifecycle_version, expected_lifecycle_version):
+                raise _resource_not_owned()
+            self._guard_temp_upsert(current, record, datetime.now(UTC))
+            stored = self._upsert_temp_resource(record)
+            owner = self._acquire_temp_resource(record.resource_id, owner_id, lease_expires_at, stored.lifecycle_version)
+            await self._put_temp_resource(conn, stored)
+            await self._put_temp_owner(conn, owner)
+            await conn.commit()
+            return stored, owner
 
-    async def release_temp_resource_owner(self, resource_id: str, owner_id: str) -> TempResourceOwnerRecord | None:
-        await self._load_temp_owners(resource_id)
-        owner = await super().release_temp_resource_owner(resource_id, owner_id)
-        if owner is not None:
-            await self._put("temp_owner", _owner_key_text(resource_id, owner_id), owner)
-        return owner
+    async def reserve_temp_resource_creation(
+        self,
+        record: TemporaryResourceRecord,
+        now: datetime,
+        claim_expires_at: datetime,
+        claim_token: str,
+    ) -> TemporaryResourceRecord | None:
+        async with self._lock_for(f"temp:{record.resource_id}"), self._connection() as conn:
+            await conn.execute("BEGIN IMMEDIATE")
+            current = await self._load_temp_state_for_update(conn, record.resource_id)
+            if current is not None:
+                active_creation = (
+                    current.cleanup_status == "creating" and current.creation_claim_expires_at is not None and current.creation_claim_expires_at > now
+                )
+                if active_creation or current.cleanup_status not in {"creating", "done"}:
+                    await conn.commit()
+                    return None
+            version = (current.lifecycle_version if current is not None else 0) + 1
+            reserved = replace(
+                record,
+                cleanup_status="creating",
+                cleanup_claim_expires_at=None,
+                cleanup_claim_token=None,
+                creation_claim_expires_at=claim_expires_at,
+                creation_claim_token=claim_token,
+                lifecycle_version=version,
+                updated_at=now,
+            )
+            self._temp_resources[record.resource_id] = reserved
+            await self._put_temp_resource(conn, reserved)
+            await conn.commit()
+            return reserved
+
+    async def commit_temp_resource_creation(
+        self,
+        record: TemporaryResourceRecord,
+        owner_id: str,
+        lease_expires_at: datetime,
+        claim_token: str,
+    ) -> tuple[TemporaryResourceRecord, TempResourceOwnerRecord] | None:
+        async with self._lock_for(f"temp:{record.resource_id}"), self._connection() as conn:
+            await conn.execute("BEGIN IMMEDIATE")
+            current = await self._load_temp_state_for_update(conn, record.resource_id)
+            if current is None or current.cleanup_status != "creating" or current.creation_claim_token != claim_token:
+                await conn.commit()
+                return None
+            committed = replace(
+                record,
+                cleanup_status="pending",
+                creation_claim_expires_at=None,
+                creation_claim_token=None,
+                lifecycle_version=current.lifecycle_version,
+                created_at=current.created_at,
+                updated_at=datetime.now(UTC),
+            )
+            self._temp_resources[record.resource_id] = committed
+            owner = self._acquire_temp_resource(record.resource_id, owner_id, lease_expires_at, committed.lifecycle_version)
+            await self._put_temp_resource(conn, committed)
+            await self._put_temp_owner(conn, owner)
+            await conn.commit()
+            return committed, owner
+
+    async def abandon_temp_resource_creation(self, resource_id: str, claim_token: str) -> TemporaryResourceRecord | None:
+        async with self._lock_for(f"temp:{resource_id}"), self._connection() as conn:
+            await conn.execute("BEGIN IMMEDIATE")
+            current = await self._load_temp_state_for_update(conn, resource_id)
+            if current is None or current.cleanup_status != "creating" or current.creation_claim_token != claim_token:
+                await conn.commit()
+                return None
+            abandoned = replace(
+                current,
+                cleanup_status="done",
+                creation_claim_expires_at=None,
+                creation_claim_token=None,
+                initialization_pending=False,
+                updated_at=datetime.now(UTC),
+            )
+            self._temp_resources[resource_id] = abandoned
+            await self._put_temp_resource(conn, abandoned)
+            await conn.commit()
+            return abandoned
+
+    async def mark_temp_resource_initialized(
+        self,
+        resource_id: str,
+        expected_lifecycle_version: int,
+    ) -> TemporaryResourceRecord | None:
+        async with self._lock_for(f"temp:{resource_id}"), self._connection() as conn:
+            await conn.execute("BEGIN IMMEDIATE")
+            await self._load_temp_state_for_update(conn, resource_id)
+            record = self._require_temp(resource_id)
+            if not _lifecycle_matches(record.lifecycle_version, expected_lifecycle_version):
+                await conn.commit()
+                return None
+            updated = replace(record, initialization_pending=False, updated_at=datetime.now(UTC))
+            self._temp_resources[resource_id] = updated
+            await self._put_temp_resource(conn, updated)
+            await conn.commit()
+            return updated
+
+    async def claim_temp_resource_cleanup(
+        self,
+        resource_id: str,
+        now: datetime,
+        claim_expires_at: datetime,
+        *,
+        require_initialization_pending: bool = False,
+    ) -> TemporaryResourceRecord | None:
+        async with self._lock_for(f"temp:{resource_id}"), self._connection() as conn:
+            await conn.execute("BEGIN IMMEDIATE")
+            await self._load_temp_state_for_update(conn, resource_id)
+            claimed = self._claim_temp_resource_cleanup(
+                resource_id,
+                now,
+                claim_expires_at,
+                require_initialization_pending=require_initialization_pending,
+            )
+            if claimed is not None:
+                await self._put_temp_resource(conn, claimed)
+            await conn.commit()
+            return claimed
+
+    async def release_and_claim_temp_resource_cleanup(
+        self,
+        resource_id: str,
+        owner_id: str,
+        now: datetime,
+        claim_expires_at: datetime,
+        expected_lifecycle_version: int,
+        *,
+        require_initialization_pending: bool = False,
+    ) -> TemporaryResourceRecord | None:
+        async with self._lock_for(f"temp:{resource_id}"), self._connection() as conn:
+            await conn.execute("BEGIN IMMEDIATE")
+            await self._load_temp_state_for_update(conn, resource_id)
+            record = self._require_temp(resource_id)
+            existing_owner = self._temp_owners.get((resource_id, owner_id))
+            if not _lifecycle_matches(record.lifecycle_version, expected_lifecycle_version) or (
+                existing_owner is not None and not _lifecycle_matches(existing_owner.lifecycle_version, expected_lifecycle_version)
+            ):
+                await conn.commit()
+                return None
+            owner = self._release_temp_resource_owner(resource_id, owner_id, expected_lifecycle_version)
+            claimed = self._claim_temp_resource_cleanup(
+                resource_id,
+                now,
+                claim_expires_at,
+                require_initialization_pending=require_initialization_pending,
+            )
+            if owner is not None:
+                await self._put_temp_owner(conn, owner)
+            if claimed is not None:
+                await self._put_temp_resource(conn, claimed)
+            await conn.commit()
+            return claimed
+
+    async def renew_temp_resource_owner(
+        self,
+        resource_id: str,
+        owner_id: str,
+        lease_expires_at: datetime,
+        expected_lifecycle_version: int,
+    ) -> TempResourceOwnerRecord | None:
+        async with self._lock_for(f"temp:{resource_id}"), self._connection() as conn:
+            await conn.execute("BEGIN IMMEDIATE")
+            await self._load_temp_state_for_update(conn, resource_id)
+            record = self._require_available_temp(resource_id)
+            current = self._temp_owners.get((resource_id, owner_id))
+            if (
+                not _lifecycle_matches(record.lifecycle_version, expected_lifecycle_version)
+                or current is None
+                or not _lifecycle_matches(current.lifecycle_version, expected_lifecycle_version)
+            ):
+                await conn.commit()
+                return None
+            owner = replace(current, lease_expires_at=lease_expires_at, active=True, updated_at=datetime.now(UTC))
+            self._temp_owners[(resource_id, owner_id)] = owner
+            await self._put_temp_owner(conn, owner)
+            await conn.commit()
+            return owner
+
+    async def release_temp_resource_owner(
+        self,
+        resource_id: str,
+        owner_id: str,
+        expected_lifecycle_version: int,
+    ) -> TempResourceOwnerRecord | None:
+        async with self._lock_for(f"temp:{resource_id}"), self._connection() as conn:
+            await conn.execute("BEGIN IMMEDIATE")
+            await self._load_temp_state_for_update(conn, resource_id)
+            owner = self._release_temp_resource_owner(resource_id, owner_id, expected_lifecycle_version)
+            if owner is not None:
+                await self._put_temp_owner(conn, owner)
+            await conn.commit()
+            return owner
 
     async def has_active_temp_resource_owner(self, resource_id: str, owner_id: str, now: datetime) -> bool:
+        resource = await self.get_temp_resource(resource_id)
+        if resource is not None:
+            self._temp_resources[resource_id] = resource
         await self._load_temp_owners(resource_id)
         return await super().has_active_temp_resource_owner(resource_id, owner_id, now)
 
     async def has_active_temp_resource_owners(self, resource_id: str, now: datetime) -> bool:
+        resource = await self.get_temp_resource(resource_id)
+        if resource is not None:
+            self._temp_resources[resource_id] = resource
         await self._load_temp_owners(resource_id)
         return await super().has_active_temp_resource_owners(resource_id, now)
 
@@ -317,23 +535,84 @@ class PersistentNetdiskRapidStore(AsyncInMemoryNetdiskRapidStore):
         await self._load_temp_owners()
         return await super().list_due_temp_resources(now, limit=limit)
 
-    async def mark_temp_cleanup_done(self, resource_id: str) -> TemporaryResourceRecord:
-        resource = await self.get_temp_resource(resource_id)
-        if resource is None:
-            raise KeyError(resource_id)
-        self._temp_resources[resource_id] = resource
-        updated = await super().mark_temp_cleanup_done(resource_id)
-        await self._put("temp_resource", resource_id, updated)
-        return updated
+    async def mark_temp_cleanup_done(self, resource_id: str, claim_token: str) -> TemporaryResourceRecord | None:
+        async with self._lock_for(f"temp:{resource_id}"), self._connection() as conn:
+            await conn.execute("BEGIN IMMEDIATE")
+            await self._load_temp_state_for_update(conn, resource_id)
+            record = self._require_temp(resource_id)
+            if record.cleanup_status != "cleaning" or record.cleanup_claim_token != claim_token:
+                await conn.commit()
+                return None
+            updated = replace(
+                record,
+                cleanup_status="done",
+                cleanup_claim_expires_at=None,
+                cleanup_claim_token=None,
+                initialization_pending=False,
+                updated_at=datetime.now(UTC),
+            )
+            self._temp_resources[resource_id] = updated
+            await self._put_temp_resource(conn, updated)
+            await conn.commit()
+            return updated
 
-    async def mark_temp_cleanup_failed(self, resource_id: str, error_message: str) -> TemporaryResourceRecord:
-        resource = await self.get_temp_resource(resource_id)
+    async def mark_temp_cleanup_failed(self, resource_id: str, claim_token: str, error_message: str) -> TemporaryResourceRecord | None:
+        async with self._lock_for(f"temp:{resource_id}"), self._connection() as conn:
+            await conn.execute("BEGIN IMMEDIATE")
+            await self._load_temp_state_for_update(conn, resource_id)
+            record = self._require_temp(resource_id)
+            if record.cleanup_status != "cleaning" or record.cleanup_claim_token != claim_token:
+                await conn.commit()
+                return None
+            updated = replace(
+                record,
+                cleanup_status="failed",
+                cleanup_attempt_count=record.cleanup_attempt_count + 1,
+                last_error=redact_sensitive_text(error_message),
+                cleanup_claim_expires_at=None,
+                cleanup_claim_token=None,
+                initialization_pending=False,
+                updated_at=datetime.now(UTC),
+            )
+            self._temp_resources[resource_id] = updated
+            await self._put_temp_resource(conn, updated)
+            await conn.commit()
+            return updated
+
+    async def _load_temp_state_for_update(self, conn: Any, resource_id: str) -> TemporaryResourceRecord | None:
+        cursor = await conn.execute(
+            "SELECT payload FROM netdisk_rapid_kv WHERE kind = ? AND key = ?",
+            ("temp_resource", resource_id),
+        )
+        row = await cursor.fetchone()
+        resource = _decode_temp(json.loads(row["payload"])) if row is not None else None
         if resource is None:
-            raise KeyError(resource_id)
-        self._temp_resources[resource_id] = resource
-        updated = await super().mark_temp_cleanup_failed(resource_id, error_message)
-        await self._put("temp_resource", resource_id, updated)
-        return updated
+            self._temp_resources.pop(resource_id, None)
+        else:
+            self._temp_resources[resource_id] = resource
+        self._temp_owners = {key: owner for key, owner in self._temp_owners.items() if key[0] != resource_id}
+        cursor = await conn.execute("SELECT payload FROM netdisk_rapid_kv WHERE kind = ?", ("temp_owner",))
+        for owner_row in await cursor.fetchall():
+            owner = _decode_owner(json.loads(owner_row["payload"]))
+            if owner.resource_id == resource_id:
+                self._temp_owners[(owner.resource_id, owner.owner_id)] = owner
+        return resource
+
+    async def _put_temp_resource(self, conn: Any, record: TemporaryResourceRecord) -> None:
+        await conn.execute(
+            "INSERT OR REPLACE INTO netdisk_rapid_kv(kind, key, payload) VALUES (?, ?, ?)",
+            ("temp_resource", record.resource_id, json.dumps(_encode(record), ensure_ascii=False, sort_keys=True)),
+        )
+
+    async def _put_temp_owner(self, conn: Any, owner: TempResourceOwnerRecord) -> None:
+        await conn.execute(
+            "INSERT OR REPLACE INTO netdisk_rapid_kv(kind, key, payload) VALUES (?, ?, ?)",
+            (
+                "temp_owner",
+                _owner_key_text(owner.resource_id, owner.owner_id),
+                json.dumps(_encode(owner), ensure_ascii=False, sort_keys=True),
+            ),
+        )
 
     async def save_temporary_mark(self, record: TemporaryMark) -> TemporaryMark:
         await self._put("temporary_mark", _temporary_mark_key_text(record.kind, record.provider, record.file_id), record)
@@ -448,7 +727,7 @@ def _encode(value: Any) -> Any:
     if isinstance(value, datetime):
         return value.isoformat()
     if isinstance(value, dict):
-        return {str(key): _encode(item) for key, item in value.items()}
+        return {str(key): _encode(item) for key, item in value.items() if not (key == "source_temp_resource_version" and item is None)}
     if isinstance(value, list | tuple):
         return [_encode(item) for item in value]
     return value
@@ -521,6 +800,8 @@ def _decode_task(payload: dict[str, Any]) -> TransferTaskRecord:
         data["progress_bytes"] = _non_negative_int(data["progress_bytes"])
     if "total_bytes" in data:
         data["total_bytes"] = _non_negative_int(data["total_bytes"])
+    if "source_temp_resource_version" in data:
+        data["source_temp_resource_version"] = _strict_lifecycle_version(data["source_temp_resource_version"])
     return TransferTaskRecord(**_known_fields(data, TransferTaskRecord, kind="task"))
 
 
@@ -539,26 +820,25 @@ def _decode_batch(payload: dict[str, Any]) -> BatchTaskRecord:
     data["expansion_status"] = BatchExpansionStatus(data["expansion_status"])
     data["created_at"] = _dt(data["created_at"])
     data["updated_at"] = _dt(data["updated_at"])
+    if data.get("source_disposition") is not None:
+        data["source_disposition"] = SourceDisposition(data["source_disposition"])
     if data.get("total_count") is not None:
         data["total_count"] = _non_negative_int(data["total_count"])
-    if "discovered_count" in data:
-        data["discovered_count"] = _non_negative_int(data["discovered_count"])
-    if "runnable_count" in data:
-        data["runnable_count"] = _non_negative_int(data["runnable_count"])
-    if "success_count" in data:
-        data["success_count"] = _non_negative_int(data["success_count"])
-    if "failed_count" in data:
-        data["failed_count"] = _non_negative_int(data["failed_count"])
-    if "skipped_count" in data:
-        data["skipped_count"] = _non_negative_int(data["skipped_count"])
-    if "running_count" in data:
-        data["running_count"] = _non_negative_int(data["running_count"])
-    if "cancelled_count" in data:
-        data["cancelled_count"] = _non_negative_int(data["cancelled_count"])
-    if "total_bytes" in data:
-        data["total_bytes"] = _non_negative_int(data["total_bytes"])
-    if "processed_bytes" in data:
-        data["processed_bytes"] = _non_negative_int(data["processed_bytes"])
+    for field_name in (
+        "discovered_count",
+        "runnable_count",
+        "success_count",
+        "failed_count",
+        "skipped_count",
+        "running_count",
+        "cancelled_count",
+        "total_bytes",
+        "processed_bytes",
+    ):
+        if field_name in data:
+            data[field_name] = _non_negative_int(data[field_name])
+    if "source_temp_resource_version" in data:
+        data["source_temp_resource_version"] = _strict_lifecycle_version(data["source_temp_resource_version"])
     return BatchTaskRecord(**_known_fields(data, BatchTaskRecord, kind="batch"))
 
 
@@ -597,8 +877,16 @@ def _decode_temp(payload: dict[str, Any]) -> TemporaryResourceRecord:
     data = dict(payload)
     for key in ("expires_at", "created_at", "updated_at"):
         data[key] = _dt(data[key])
+    if data.get("cleanup_claim_expires_at") is not None:
+        data["cleanup_claim_expires_at"] = _dt(data["cleanup_claim_expires_at"])
+    if data.get("creation_claim_expires_at") is not None:
+        data["creation_claim_expires_at"] = _dt(data["creation_claim_expires_at"])
     if "cleanup_attempt_count" in data:
         data["cleanup_attempt_count"] = _non_negative_int(data["cleanup_attempt_count"])
+    if "initialization_pending" in data:
+        data["initialization_pending"] = _bool_value(data["initialization_pending"])
+    if "lifecycle_version" in data:
+        data["lifecycle_version"] = _strict_lifecycle_version(data["lifecycle_version"])
     return TemporaryResourceRecord(**_known_fields(data, TemporaryResourceRecord, kind="temp_resource"))
 
 
@@ -608,6 +896,8 @@ def _decode_owner(payload: dict[str, Any]) -> TempResourceOwnerRecord:
         data[key] = _dt(data[key])
     if "active" in data:
         data["active"] = _bool_value(data["active"])
+    if "lifecycle_version" in data:
+        data["lifecycle_version"] = _strict_lifecycle_version(data["lifecycle_version"])
     return TempResourceOwnerRecord(**_known_fields(data, TempResourceOwnerRecord, kind="temp_owner"))
 
 
@@ -623,6 +913,12 @@ def _non_negative_int(value: Any) -> int:
     if not isinstance(value, int) or isinstance(value, bool):
         return 0
     return max(0, value)
+
+
+def _strict_lifecycle_version(value: Any) -> int:
+    if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+        raise NetdiskRapidError("PERSISTENT_STATE_INVALID", "persistent lifecycle version is invalid")
+    return value
 
 
 def _task_without_plain_secret(record: TransferTaskRecord) -> dict[str, Any]:

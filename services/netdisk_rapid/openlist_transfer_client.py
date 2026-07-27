@@ -88,14 +88,12 @@ class OpenListTransferClient:
             return OpenListTransferSubmission(task=None)
         if not isinstance(data, dict):
             raise self._error("RESPONSE_INVALID", "OpenList transfer response data is invalid")
-        tasks = data.get("tasks")
-        if tasks is None:
+        if "tasks" not in data:
             if "id" in data:
                 return OpenListTransferSubmission(task=self._parse_task(data))
             return OpenListTransferSubmission(task=None)
-        if not isinstance(tasks, list) or len(tasks) > 1 or any(not isinstance(item, dict) for item in tasks):
-            raise self._error("RESPONSE_INVALID", "OpenList transfer task list is invalid")
-        return OpenListTransferSubmission(task=self._parse_task(tasks[0]) if tasks else None)
+        task_data = self._single_task(data["tasks"], allow_empty=True)
+        return OpenListTransferSubmission(task=self._parse_task(task_data) if task_data is not None else None)
 
     async def info(self, operation: OpenListTransferOperation, task_id: str) -> OpenListTransferTask:
         operation = _operation(operation, error_prefix=self._error_prefix)
@@ -103,7 +101,10 @@ class OpenListTransferClient:
         data = body.get("data")
         if not isinstance(data, dict):
             raise self._error("RESPONSE_INVALID", "OpenList transfer task response is invalid")
-        task_data = data.get("task", data)
+        if "tasks" in data:
+            task_data = self._single_task(data["tasks"], allow_empty=False)
+        else:
+            task_data = data.get("task", data)
         if not isinstance(task_data, dict):
             raise self._error("RESPONSE_INVALID", "OpenList transfer task response is invalid")
         return self._parse_task(task_data)
@@ -153,9 +154,11 @@ class OpenListTransferClient:
         task_id = _optional_identifier(payload.get("id"))
         if task_id is None:
             raise self._error("RESPONSE_INVALID", "OpenList transfer task id is invalid")
-        state = _task_state(payload.get("state"))
+        raw_state = payload.get("state")
+        state = _task_state(raw_state)
         status = _optional_text(payload.get("status"))
-        if state is None and status is None:
+        state_missing = raw_state is None or (isinstance(raw_state, str) and not raw_state.strip())
+        if state is None and (not state_missing or status is None):
             raise self._error("RESPONSE_INVALID", "OpenList transfer task state is invalid")
         progress = _progress(payload.get("progress", 0))
         total_bytes = _non_negative_int(payload.get("total_bytes", 0))
@@ -176,6 +179,11 @@ class OpenListTransferClient:
             total_bytes=total_bytes,
             error=error,
         )
+
+    def _single_task(self, value: object, *, allow_empty: bool) -> dict[str, object] | None:
+        if not isinstance(value, list) or len(value) > 1 or (not allow_empty and len(value) != 1) or any(not isinstance(item, dict) for item in value):
+            raise self._error("RESPONSE_INVALID", "OpenList transfer task list is invalid")
+        return value[0] if value else None
 
     def _error(self, suffix: str, message: object) -> NetdiskRapidError:
         return NetdiskRapidError(f"{self._error_prefix}_{suffix}", redact_sensitive_text(message, extra_secrets=(self._token,)))

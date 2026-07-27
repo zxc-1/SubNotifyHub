@@ -1,12 +1,23 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from services.netdisk_rapid.batch_coordinator import BatchExpansionWorker, BatchTransferCoordinator
 from services.netdisk_rapid.errors import NetdiskRapidError
-from services.netdisk_rapid.models import BatchExpansionStatus, BatchStatus, HashBundle, SourceCapability, SourceObject, TaskStatus
+from services.netdisk_rapid.models import (
+    BatchExpansionStatus,
+    BatchStatus,
+    BatchTaskPatch,
+    HashBundle,
+    SourceCapability,
+    SourceDisposition,
+    SourceObject,
+    TaskStatus,
+    TemporaryResourceRecord,
+)
 from services.netdisk_rapid.openlist_client import OpenListPage
 from services.netdisk_rapid.options import RapidBatchOptions, RapidGlobalOptions
 from services.netdisk_rapid.task_service import NetdiskRapidTaskService
@@ -25,6 +36,17 @@ class RecordingWorker:
 
     def request_cancel(self, task_id: str) -> None:
         self.cancelled.append(task_id)
+
+
+class RecordingBatchWorker:
+    def __init__(self, *, fail: bool = False) -> None:
+        self.enqueued: list[str] = []
+        self.fail = fail
+
+    async def enqueue_batch(self, batch_id: str) -> None:
+        self.enqueued.append(batch_id)
+        if self.fail:
+            raise RuntimeError("batch enqueue failed")
 
 
 class FakePagedAdapter:
@@ -135,6 +157,170 @@ async def setup_batch(
         default_per_page=default_per_page,
     )
     return coordinator, store, worker, receipt.batch_id
+
+
+async def setup_managed_batch(*, adapter: object | None = None):
+    store = AsyncInMemoryNetdiskRapidStore()
+    worker = RecordingWorker()
+    batch_worker = RecordingBatchWorker()
+    expires_at = datetime.now(UTC) + timedelta(hours=1)
+    resource = TemporaryResourceRecord(
+        resource_id="openlist-dynamic:guangya_share:hash",
+        resource_type="openlist_storage",
+        provider="guangya_share",
+        mount_path="/mount",
+        file_id="storage-1",
+        source_identity="guangya_share:hash",
+        expires_at=expires_at,
+        cleanup_status="pending",
+    )
+    await store.upsert_temp_resource(resource)
+    service = NetdiskRapidTaskService(
+        store=store,
+        worker=worker,
+        batch_worker=batch_worker,
+        global_options=RapidGlobalOptions(batch_max_concurrency=2),
+    )
+    receipt = await service.submit_managed_openlist_directory(
+        path="/mount/Season",
+        target_cid="0",
+        target_type="115_normal",
+        options=RapidBatchOptions(recursive=True),
+        provider="guangya_share",
+        source_temp_resource_id=resource.resource_id,
+        source_temp_resource_version=1,
+    )
+    managed_adapter = adapter or FakePagedAdapter()
+    if isinstance(managed_adapter, FakePagedAdapter):
+        managed_adapter.pages = {
+            ("/mount/Season", 1): OpenListPage((file("/mount/Season/a.mkv"),), 1, 2, total=1),
+        }
+    coordinator = BatchTransferCoordinator(
+        store=store,
+        task_service=service,
+        openlist_adapter=managed_adapter,
+        default_per_page=2,
+    )
+    return coordinator, store, worker, batch_worker, receipt.batch_id, resource
+
+
+async def test_managed_batch_holds_mount_then_children_inherit_it() -> None:
+    coordinator, store, worker, batch_worker, batch_id, resource = await setup_managed_batch()
+
+    assert batch_worker.enqueued == [batch_id]
+    assert await store.has_active_temp_resource_owner(resource.resource_id, batch_id, datetime.now(UTC)) is True
+
+    await coordinator.start(batch_id)
+
+    children, _ = await store.list_tasks(limit=10, cursor=None, status=None)
+    assert len(children) == 1
+    child = children[0]
+    assert child.provider == "guangya_share"
+    assert child.source_disposition is SourceDisposition.TEMPORARY_READONLY_MOUNT
+    assert child.source_temp_resource_id == resource.resource_id
+    assert await store.has_active_temp_resource_owner(resource.resource_id, child.task_id, datetime.now(UTC)) is True
+    assert await store.has_active_temp_resource_owner(resource.resource_id, batch_id, datetime.now(UTC)) is False
+    assert worker.enqueued == [child.task_id]
+
+
+async def test_managed_batch_releases_batch_owner_when_expansion_fails() -> None:
+    coordinator, store, _worker, _batch_worker, batch_id, resource = await setup_managed_batch(adapter=MappingPageAdapter())
+
+    with pytest.raises(NetdiskRapidError, match="OpenList list response items are invalid"):
+        await coordinator.start(batch_id)
+
+    assert await store.has_active_temp_resource_owner(resource.resource_id, batch_id, datetime.now(UTC)) is False
+
+
+@pytest.mark.parametrize("status", [BatchStatus.CANCELLED, BatchStatus.CANCEL_REQUESTED])
+async def test_managed_batch_releases_batch_owner_when_cancelled_before_expansion(status: BatchStatus) -> None:
+    coordinator, store, worker, _batch_worker, batch_id, resource = await setup_managed_batch()
+    await store.update_batch(batch_id, BatchTaskPatch(status=status))
+
+    await coordinator.start(batch_id)
+
+    assert await store.has_active_temp_resource_owner(resource.resource_id, batch_id, datetime.now(UTC)) is False
+    assert worker.enqueued == []
+
+
+async def test_managed_batch_releases_owner_when_enqueue_fails() -> None:
+    store = AsyncInMemoryNetdiskRapidStore()
+    expires_at = datetime.now(UTC) + timedelta(hours=1)
+    resource = TemporaryResourceRecord(
+        "openlist-dynamic:guangya_share:hash",
+        "openlist_storage",
+        "guangya_share",
+        "/mount",
+        "storage-1",
+        "guangya_share:hash",
+        expires_at,
+        "pending",
+    )
+    await store.upsert_temp_resource(resource)
+    batch_worker = RecordingBatchWorker(fail=True)
+    service = NetdiskRapidTaskService(
+        store=store,
+        worker=RecordingWorker(),
+        batch_worker=batch_worker,
+        global_options=RapidGlobalOptions(),
+    )
+
+    with pytest.raises(RuntimeError, match="batch enqueue failed"):
+        await service.submit_managed_openlist_directory(
+            path="/mount/Season",
+            target_cid="0",
+            target_type="115_normal",
+            options=RapidBatchOptions(),
+            provider="guangya_share",
+            source_temp_resource_id=resource.resource_id,
+            source_temp_resource_version=1,
+        )
+
+    assert len(batch_worker.enqueued) == 1
+    batch_id = batch_worker.enqueued[0]
+    batch = await store.get_batch(batch_id)
+    assert batch is not None
+    assert batch.status is BatchStatus.FAILED
+    assert batch.expansion_status is BatchExpansionStatus.FAILED
+    assert batch.error_code == "BATCH_ENQUEUE_FAILED"
+    assert await store.has_active_temp_resource_owner(resource.resource_id, batch_id, datetime.now(UTC)) is False
+
+
+async def test_managed_batch_rejects_non_normalized_mount_path() -> None:
+    store = AsyncInMemoryNetdiskRapidStore()
+    expires_at = datetime.now(UTC) + timedelta(hours=1)
+    resource = TemporaryResourceRecord(
+        "openlist-dynamic:guangya_share:hash",
+        "openlist_storage",
+        "guangya_share",
+        "/mount",
+        "storage-1",
+        "guangya_share:hash",
+        expires_at,
+        "pending",
+    )
+    await store.upsert_temp_resource(resource)
+    batch_worker = RecordingBatchWorker()
+    service = NetdiskRapidTaskService(
+        store=store,
+        worker=RecordingWorker(),
+        batch_worker=batch_worker,
+        global_options=RapidGlobalOptions(),
+    )
+
+    with pytest.raises(NetdiskRapidError) as exc:
+        await service.submit_managed_openlist_directory(
+            path="/mount/Season/../../outside",
+            target_cid="0",
+            target_type="115_normal",
+            options=RapidBatchOptions(),
+            provider="guangya_share",
+            source_temp_resource_id=resource.resource_id,
+            source_temp_resource_version=1,
+        )
+
+    assert exc.value.code == "OPENLIST_TRANSFER_SOURCE_NOT_OWNED"
+    assert batch_worker.enqueued == []
 
 
 async def test_batch_coordinator_paginates_and_skips_directories_when_non_recursive() -> None:

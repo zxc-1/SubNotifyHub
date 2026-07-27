@@ -716,7 +716,7 @@ class FakeDynamicManager:
             )
         return lease
 
-    async def release(self, resource_id: str, owner_id: str) -> None:
+    async def release(self, resource_id: str, owner_id: str, lifecycle_version: int) -> None:
         self.released.append((resource_id, owner_id))
 
 

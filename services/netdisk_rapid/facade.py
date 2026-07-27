@@ -65,24 +65,26 @@ class NetdiskRapidFacade:
                             target_cid=target_cid,
                             target_type=target_type,
                             owned_temp_resource_id=saved.resource_id,
+                            source_temp_resource_version=saved.lifecycle_version or 0,
                         )
                     )
             finally:
-                await bridge.release_selection_hold(saved.resource_id)
+                await bridge.release_selection_hold(saved.resource_id, saved.lifecycle_version or 0)
             return receipts
 
         # dynamic：ref 即挂载内 OpenList 路径。
         paths = [ref for ref in selected if ref.startswith("/")]
         if not paths:
             raise NetdiskRapidError("SOURCE_TYPE_UNSUPPORTED", "选中项不是可提交的挂载路径")
-        resource_id = await self.share_lister.hold_mount(detected)
-        if not resource_id:
+        temporary = await self.share_lister.hold_mount(detected)
+        if temporary is None:
             raise NetdiskRapidError(
                 "OPENLIST_TRANSFER_SOURCE_NOT_OWNED",
                 "dynamic OpenList selection resource is unavailable",
             )
         receipts = []
         try:
+            resource_id = str(temporary.resource_id)
             for path in paths:
                 receipts.append(
                     await self.task_service.submit_managed_openlist_path(
@@ -90,10 +92,14 @@ class NetdiskRapidFacade:
                         target_cid=target_cid,
                         target_type=target_type,
                         source_temp_resource_id=resource_id,
+                        source_temp_resource_version=temporary.lifecycle_version,
+                        provider=detected.provider,
+                        source_share_id=detected.share_id,
+                        source_password=detected.password,
                     )
                 )
         finally:
-            await self.share_lister.release_mount(detected, resource_id)
+            await self.share_lister.release_mount(detected, temporary)
         return receipts
 
     async def preview_bridge_selection(self, *, raw_url: str, password: str | None, refs: list[str]) -> tuple[int, int]:
@@ -149,6 +155,43 @@ class NetdiskRapidFacade:
 
     async def submit_openlist_directory(self, *, path: str, target_cid: str, target_type: TargetType, options: RapidBatchOptions) -> RapidBatchSubmitReceipt:
         return await self.task_service.submit_openlist_directory(path=path, target_cid=target_cid, target_type=target_type, options=options)
+
+    async def submit_dynamic_directory(
+        self,
+        *,
+        raw_url: str,
+        password: str | None,
+        path: str,
+        target_cid: str,
+        target_type: TargetType,
+        options: RapidBatchOptions,
+    ) -> RapidBatchSubmitReceipt:
+        if self.share_lister is None:
+            raise NetdiskRapidError(
+                "NETDISK_RAPID_RUNTIME_UNAVAILABLE",
+                "秒传运行时未就绪，请检查 Rapid 配置和启动状态",
+            )
+        detected = self.share_lister.detect(raw_url, password)
+        if not self.share_lister.is_dynamic(detected):
+            raise NetdiskRapidError("SOURCE_TYPE_UNSUPPORTED", "分享来源不使用动态挂载")
+        temporary = await self.share_lister.hold_mount(detected)
+        if temporary is None:
+            raise NetdiskRapidError(
+                "OPENLIST_TRANSFER_SOURCE_NOT_OWNED",
+                "dynamic OpenList directory resource is unavailable",
+            )
+        try:
+            return await self.task_service.submit_managed_openlist_directory(
+                path=path,
+                target_cid=target_cid,
+                target_type=target_type,
+                options=options,
+                provider=detected.provider,
+                source_temp_resource_id=str(temporary.resource_id),
+                source_temp_resource_version=temporary.lifecycle_version,
+            )
+        finally:
+            await self.share_lister.release_mount(detected, temporary)
 
     async def submit_multi_target(
         self,

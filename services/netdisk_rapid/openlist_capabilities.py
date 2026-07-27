@@ -90,31 +90,33 @@ class OpenListCapabilityGateway:
         capabilities: list[OpenListProviderCapability] = []
         for spec in dynamic_openlist_provider_specs():
             if spec.stock_share_kind == "unsupported":
-                # 此版无分享驱动 → 恒不支持（temporary_storage=False），配账号也无效。
-                capabilities.append(OpenListProviderCapability(spec.name, False, False, spec.unsupported_reason))
-            elif spec.stock_share_kind == "account":
-                # 账号型（夸克/UC）：list_storages 有对应账号存储且 status=work → 可用。
+                message = spec.unsupported_reason or f"PowerList 未注册 {spec.name} 分享驱动"
+                capabilities.append(OpenListProviderCapability(spec.name, False, False, message))
+                continue
+            if spec.stock_share_kind == "account":
                 configured = spec.openlist_account_driver in working_drivers
-                message = None if configured else f"请在 OpenList 添加并启用「{spec.display_name}」网盘账号存储"
+                message = None if configured else (f"请在 PowerList 添加并启用 {spec.display_name}（{spec.openlist_account_driver}）账号存储")
                 capabilities.append(OpenListProviderCapability(spec.name, configured, True, message))
-            elif spec.stock_share_kind == "account_backed_share_driver":
-                # 阿里：源用分享驱动、凭证用账号驱动。temporary_storage=分享驱动是否注册；
-                # configured=账号存储是否挂载（可用还需账号提供 refresh_token）。
-                share_driver = share_drivers.get(spec.name)
-                temporary_storage = share_driver is not None and share_driver in driver_names
-                if not temporary_storage:
-                    message = f"此版 OpenList 无 {share_driver or spec.name} 分享驱动，无法秒传{spec.display_name}分享"
-                    capabilities.append(OpenListProviderCapability(spec.name, False, False, message))
-                    continue
+                continue
+
+            share_driver = share_drivers.get(spec.name)
+            if share_driver is None or share_driver not in driver_names:
+                capabilities.append(
+                    OpenListProviderCapability(
+                        spec.name,
+                        False,
+                        False,
+                        f"PowerList 未注册 {share_driver or spec.name} 分享驱动",
+                    )
+                )
+                continue
+
+            if spec.stock_share_kind == "account_backed_share_driver":
                 configured = spec.openlist_account_driver in working_drivers
-                message = None if configured else f"请在 OpenList 添加并启用「{spec.display_name}」网盘账号存储"
+                message = None if configured else (f"请在 PowerList 添加并启用 {spec.display_name}（{spec.openlist_account_driver}）账号存储")
                 capabilities.append(OpenListProviderCapability(spec.name, configured, True, message))
             else:
-                # 分享驱动型（123/PikPak）：分享驱动注册即可用，无需账号。
-                share_driver = share_drivers.get(spec.name)
-                configured = share_driver is not None and share_driver in driver_names
-                message = "分享驱动就绪，无需额外账号" if configured else f"OpenList 未注册 {share_driver or spec.name} 分享驱动"
-                capabilities.append(OpenListProviderCapability(spec.name, configured, True, message))
+                capabilities.append(OpenListProviderCapability(spec.name, True, True, "分享驱动就绪，无需额外账号"))
         return OpenListCapabilities("discovered", tuple(capabilities), result.checked_at)
 
     async def require_temporary_storage(self, provider: str) -> OpenListProviderCapability | None:
@@ -124,6 +126,22 @@ class OpenListCapabilityGateway:
             return None
         item = capabilities.for_provider(spec.name)
         if item is None or not item.configured or not item.temporary_storage:
-            message = item.message if item is not None and item.message else f"请在 OpenList 配置 {spec.display_name} 驱动"
+            message = item.message if item is not None and item.message else f"请在 PowerList 配置 {spec.display_name} 驱动"
             raise NetdiskRapidError("OPENLIST_PROVIDER_NOT_CONFIGURED", message)
         return item
+
+    async def require_source_ready(self, provider: str, source_path: str) -> OpenListProviderCapability | None:
+        spec = require_dynamic_openlist_provider(provider)
+        capability = await self.require_temporary_storage(spec.name)
+        if spec.name != "thunder_share" or not source_path.lower().endswith(".cas"):
+            return capability
+
+        storage_lister = getattr(self.client, "list_storages", None)
+        if storage_lister is not None:
+            storages = await storage_lister()
+            if any(storage.driver == "189CloudPC" and storage.status == "work" for storage in storages):
+                return capability
+        raise NetdiskRapidError(
+            "OPENLIST_PROVIDER_NOT_CONFIGURED",
+            "迅雷 .cas 文件需要在 PowerList 添加并启用 189CloudPC 账号存储",
+        )

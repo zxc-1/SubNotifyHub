@@ -3,11 +3,13 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import re
+import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from services.netdisk_rapid.errors import NetdiskRapidError
 from services.netdisk_rapid.models import DetectedShare, OpenListInput, OpenListMovePreview, RapidShareEntry, RapidShareListing, TemporaryResourceRecord
 from services.netdisk_rapid.openlist_fallback import OpenListFallbackResult
 from services.netdisk_rapid.quark_share_client import QuarkShareEntry
@@ -22,6 +24,7 @@ class QuarkSaveSelectionResult:
     paths: list[str]
     resource_id: str
     release: Callable[[], Awaitable[None]] | None = None
+    lifecycle_version: int | None = None
 
 
 class QuarkShareBridge:
@@ -59,23 +62,24 @@ class QuarkShareBridge:
         session = await self.quark_client.open_share(detected.share_id, detected.password, credential.cookie)
         entry = await self._first_file(session, credential.cookie)
         folder_name = f"SubNotifyHub-Rapid-{self._safe_owner(owner_id)}"
-        folder_fid = await self.quark_client.create_folder("0", folder_name, credential.cookie)
         resource_id = f"{self.provider_name}-saved-share:{hashlib.sha256(f'{detected.share_id}:{owner_id}'.encode()).hexdigest()[:32]}"
         lease_expires_at = datetime.now(UTC) + timedelta(hours=1)
-        if self.store is not None:
-            await self.store.upsert_temp_resource(
-                TemporaryResourceRecord(
-                    resource_id=resource_id,
-                    resource_type="provider_saved_share",
-                    provider=self.provider_name,
-                    mount_path=f"{credential.mount_path.rstrip('/')}/{folder_name}",
-                    file_id=folder_fid,
-                    source_identity=f"{self.identity_prefix}:{hashlib.sha256(detected.share_id.encode()).hexdigest()[:24]}",
-                    expires_at=lease_expires_at,
-                    cleanup_status="pending",
-                )
-            )
-            await self.store.acquire_temp_resource(resource_id, owner_id, lease_expires_at)
+        resource = TemporaryResourceRecord(
+            resource_id=resource_id,
+            resource_type="provider_saved_share",
+            provider=self.provider_name,
+            mount_path=f"{credential.mount_path.rstrip('/')}/{folder_name}",
+            file_id=None,
+            source_identity=f"{self.identity_prefix}:{hashlib.sha256(detected.share_id.encode()).hexdigest()[:24]}",
+            expires_at=lease_expires_at,
+            cleanup_status="creating",
+        )
+        folder_fid, committed_resource = await self._create_registered_folder(
+            resource,
+            owner_id=owner_id,
+            folder_name=folder_name,
+            cookie=credential.cookie,
+        )
         try:
             await self.quark_client.save_entry(session, entry, folder_fid, credential.cookie)
             folder_path = f"{credential.mount_path.rstrip('/')}/{folder_name}"
@@ -87,14 +91,13 @@ class QuarkShareBridge:
             source = replace(source, provider=self.provider_name, identity=f"{self.identity_prefix}:{identity_hash}")
             reader = await self.openlist_adapter.range_reader_for(source)
         except BaseException:
-            try:
-                await self.quark_client.delete_entry(folder_fid, credential.cookie)
-            except BaseException as cleanup_error:
-                if self.store is not None:
-                    await self.store.mark_temp_cleanup_failed(resource_id, str(cleanup_error))
-            else:
-                if self.store is not None:
-                    await self.store.mark_temp_cleanup_done(resource_id)
+            await self._cleanup_temp_folder(
+                resource_id,
+                folder_fid,
+                credential.cookie,
+                owner_id=owner_id,
+                lifecycle_version=committed_resource.lifecycle_version,
+            )
             raise
 
         released = False
@@ -103,18 +106,28 @@ class QuarkShareBridge:
             nonlocal released
             if released:
                 return
+            claim_token = await self._claim_cleanup(resource_id, owner_id, committed_resource.lifecycle_version)
+            if claim_token is None:
+                released = True
+                return
             current = await self._get_credential()
             try:
                 await self.quark_client.delete_entry(folder_fid, current.cookie)
             except BaseException as exc:
                 if self.store is not None:
-                    await self.store.mark_temp_cleanup_failed(resource_id, str(exc))
+                    await self.store.mark_temp_cleanup_failed(resource_id, claim_token, str(exc))
                 raise
             if self.store is not None:
-                await self.store.mark_temp_cleanup_done(resource_id)
+                await self.store.mark_temp_cleanup_done(resource_id, claim_token)
             released = True
 
-        return OpenListFallbackResult(source=source, range_reader=reader, release=release, resource_id=resource_id)
+        return OpenListFallbackResult(
+            source=source,
+            range_reader=reader,
+            release=release,
+            resource_id=resource_id,
+            lifecycle_version=committed_resource.lifecycle_version,
+        )
 
     async def inspect_first_file(self, detected: DetectedShare) -> OpenListMovePreview:
         credential = await self._get_credential()
@@ -150,12 +163,27 @@ class QuarkShareBridge:
 
             raise NetdiskRapidError("QUARK_SHARE_NO_FILE", f"{self.display_name}所选项目中没有可处理文件")
         folder_name = f"SubNotifyHub-Rapid-{self._safe_owner(owner_id)}"
-        folder_fid = await self.quark_client.create_folder("0", folder_name, credential.cookie)
         resource_id = f"{self.provider_name}-saved-selection:{hashlib.sha256(f'{detected.share_id}:{owner_id}'.encode()).hexdigest()[:32]}"
         folder_path = f"{credential.mount_path.rstrip('/')}/{folder_name}"
         # H2：登记临时资源并加 owner 租约，覆盖后台 fire-and-forget 传输时长。清理服务见 active
         # owner 会跳过回收，避免逐文件传输尚未完成源目录就被删（dynamic 靠 hold_mount，bridge 之前缺失）。
-        await self._register_temp_folder(detected, resource_id=resource_id, folder_path=folder_path, folder_fid=folder_fid, hold_lease=True)
+        lease_expires_at = datetime.now(UTC) + timedelta(seconds=self.selection_lease_seconds)
+        resource = TemporaryResourceRecord(
+            resource_id=resource_id,
+            resource_type="provider_saved_share",
+            provider=self.provider_name,
+            mount_path=folder_path,
+            file_id=None,
+            source_identity=f"{self.identity_prefix}:{hashlib.sha256(detected.share_id.encode()).hexdigest()[:24]}",
+            expires_at=lease_expires_at,
+            cleanup_status="creating",
+        )
+        folder_fid, committed_resource = await self._create_registered_folder(
+            resource,
+            owner_id=f"selection:{resource_id}",
+            folder_name=folder_name,
+            cookie=credential.cookie,
+        )
         try:
             for entry in files:
                 await self.quark_client.save_entry(session, entry, folder_fid, credential.cookie)
@@ -163,16 +191,33 @@ class QuarkShareBridge:
             await self.openlist_adapter.refresh_directory(folder_path)
             paths = [f"{folder_path}/{entry.name}" for entry in files]
         except BaseException:
-            await self._cleanup_temp_folder(resource_id, folder_fid, credential.cookie)
+            await self._cleanup_temp_folder(
+                resource_id,
+                folder_fid,
+                credential.cookie,
+                owner_id=f"selection:{resource_id}",
+                lifecycle_version=committed_resource.lifecycle_version,
+            )
             raise
-        return QuarkSaveSelectionResult(paths=paths, resource_id=resource_id, release=self._make_release_callback(resource_id, folder_fid))
+        return QuarkSaveSelectionResult(
+            paths=paths,
+            resource_id=resource_id,
+            release=self._make_release_callback(
+                resource_id,
+                folder_fid,
+                f"selection:{resource_id}",
+                committed_resource.lifecycle_version,
+            ),
+            lifecycle_version=committed_resource.lifecycle_version,
+        )
 
-    async def release_selection_hold(self, resource_id: str) -> None:
+    async def release_selection_hold(self, resource_id: str, lifecycle_version: int) -> None:
         if self.store is None:
             return
         await self.store.release_temp_resource_owner(
             resource_id,
             f"selection:{resource_id}",
+            lifecycle_version,
         )
 
     async def preview_selection(self, detected: DetectedShare, *, refs: list[str]) -> tuple[int, int]:
@@ -190,46 +235,115 @@ class QuarkShareBridge:
         total_bytes = sum(max(0, int(getattr(entry, "size", 0) or 0)) for entry in files)
         return len(files), total_bytes
 
-    async def _register_temp_folder(
+    async def _create_registered_folder(
         self,
-        detected: DetectedShare,
+        resource: TemporaryResourceRecord,
         *,
-        resource_id: str,
-        folder_path: str,
-        folder_fid: str,
-        hold_lease: bool,
-    ) -> None:
-        """登记转存临时文件夹为可清理资源；hold_lease=True 时加 owner 租约覆盖传输时长（H2）。"""
-        if self.store is None:
-            return
-        lease_expires_at = datetime.now(UTC) + timedelta(seconds=self.selection_lease_seconds)
-        await self.store.upsert_temp_resource(
-            TemporaryResourceRecord(
-                resource_id=resource_id,
-                resource_type="provider_saved_share",
-                provider=self.provider_name,
-                mount_path=folder_path,
-                file_id=folder_fid,
-                source_identity=f"{self.identity_prefix}:{hashlib.sha256(detected.share_id.encode()).hexdigest()[:24]}",
-                expires_at=lease_expires_at,
-                cleanup_status="pending",
+        owner_id: str,
+        folder_name: str,
+        cookie: str,
+    ) -> tuple[str, TemporaryResourceRecord]:
+        claim_token = uuid.uuid4().hex
+        if self.store is not None:
+            now = datetime.now(UTC)
+            reserved = await self.store.reserve_temp_resource_creation(
+                resource,
+                now,
+                now + timedelta(minutes=5),
+                claim_token,
             )
-        )
-        if hold_lease:
-            await self.store.acquire_temp_resource(resource_id, f"selection:{resource_id}", lease_expires_at)
+            if reserved is None:
+                raise NetdiskRapidError(
+                    "OPENLIST_DYNAMIC_STORAGE_CREATE_IN_PROGRESS",
+                    "temporary folder creation is already in progress",
+                )
+        try:
+            folder_fid = await self.quark_client.create_folder("0", folder_name, cookie)
+        except BaseException:
+            if self.store is not None:
+                await self.store.abandon_temp_resource_creation(resource.resource_id, claim_token)
+            raise
+        if self.store is None:
+            return folder_fid, resource
+        committed_record = replace(resource, file_id=folder_fid, cleanup_status="pending")
+        try:
+            committed = await self.store.commit_temp_resource_creation(
+                committed_record,
+                owner_id,
+                resource.expires_at,
+                claim_token,
+            )
+        except BaseException as exc:
+            await self._compensate_uncommitted_folder(committed_record, folder_fid, cookie, claim_token, exc)
+            raise
+        if committed is None:
+            error = NetdiskRapidError(
+                "OPENLIST_DYNAMIC_STORAGE_CREATE_IN_PROGRESS",
+                "temporary folder creation reservation was lost",
+            )
+            await self._compensate_uncommitted_folder(committed_record, folder_fid, cookie, claim_token, error)
+            raise error
+        return folder_fid, committed[0]
 
-    async def _cleanup_temp_folder(self, resource_id: str, folder_fid: str, cookie: str) -> None:
+    async def _compensate_uncommitted_folder(
+        self,
+        resource: TemporaryResourceRecord,
+        folder_fid: str,
+        cookie: str,
+        claim_token: str,
+        original_error: BaseException,
+    ) -> None:
+        try:
+            await self.quark_client.delete_entry(folder_fid, cookie)
+        except BaseException as cleanup_error:
+            evidence_id = f"{resource.resource_id}:orphan:{hashlib.sha256(claim_token.encode()).hexdigest()[:16]}"
+            evidence = replace(
+                resource,
+                resource_id=evidence_id,
+                expires_at=datetime.now(UTC),
+                cleanup_status="failed",
+                cleanup_attempt_count=1,
+                last_error=str(cleanup_error),
+            )
+            try:
+                await self.store.upsert_temp_resource(evidence)
+            except BaseException as evidence_error:
+                original_error.add_note(f"compensation evidence persistence also failed: {type(evidence_error).__name__}")
+        finally:
+            try:
+                await self.store.abandon_temp_resource_creation(resource.resource_id, claim_token)
+            except BaseException as abandon_error:
+                original_error.add_note(f"reservation abandon failed: {type(abandon_error).__name__}")
+
+    async def _cleanup_temp_folder(
+        self,
+        resource_id: str,
+        folder_fid: str,
+        cookie: str,
+        *,
+        owner_id: str,
+        lifecycle_version: int,
+    ) -> None:
         """转存中途失败时删掉临时文件夹并回写清理状态（不吞主异常，调用方 raise）。"""
+        claim_token = await self._claim_cleanup(resource_id, owner_id, lifecycle_version)
+        if claim_token is None:
+            return
         try:
             await self.quark_client.delete_entry(folder_fid, cookie)
         except BaseException as cleanup_error:
             if self.store is not None:
-                await self.store.mark_temp_cleanup_failed(resource_id, str(cleanup_error))
+                await self.store.mark_temp_cleanup_failed(resource_id, claim_token, str(cleanup_error))
         else:
             if self.store is not None:
-                await self.store.mark_temp_cleanup_done(resource_id)
+                await self.store.mark_temp_cleanup_done(resource_id, claim_token)
 
-    def _make_release_callback(self, resource_id: str, folder_fid: str) -> Callable[[], Awaitable[None]]:
+    def _make_release_callback(
+        self,
+        resource_id: str,
+        folder_fid: str,
+        owner_id: str,
+        lifecycle_version: int,
+    ) -> Callable[[], Awaitable[None]]:
         """构造幂等的 release 回调：删除转存临时文件夹并标记清理完成。"""
         released = False
 
@@ -237,18 +351,35 @@ class QuarkShareBridge:
             nonlocal released
             if released:
                 return
+            claim_token = await self._claim_cleanup(resource_id, owner_id, lifecycle_version)
+            if claim_token is None:
+                released = True
+                return
             current = await self._get_credential()
             try:
                 await self.quark_client.delete_entry(folder_fid, current.cookie)
             except BaseException as exc:
                 if self.store is not None:
-                    await self.store.mark_temp_cleanup_failed(resource_id, str(exc))
+                    await self.store.mark_temp_cleanup_failed(resource_id, claim_token, str(exc))
                 raise
             if self.store is not None:
-                await self.store.mark_temp_cleanup_done(resource_id)
+                await self.store.mark_temp_cleanup_done(resource_id, claim_token)
             released = True
 
         return release
+
+    async def _claim_cleanup(self, resource_id: str, owner_id: str, lifecycle_version: int) -> str | None:
+        if self.store is None:
+            return ""
+        now = datetime.now(UTC)
+        claimed = await self.store.release_and_claim_temp_resource_cleanup(
+            resource_id,
+            owner_id,
+            now,
+            now + timedelta(minutes=5),
+            lifecycle_version,
+        )
+        return claimed.cleanup_claim_token if claimed is not None else None
 
     async def _resolve_selected_files(self, session: Any, cookie: str, refs: list[str]) -> list[QuarkShareEntry]:
         """把选中的 ref（文件或目录 fid）解析成待转存的文件条目列表；目录递归展开。
