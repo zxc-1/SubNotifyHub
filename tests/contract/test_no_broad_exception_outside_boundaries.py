@@ -52,6 +52,7 @@ PATH_REASON_PREFIXES = (
     ("services/hdhive/checkin_runner.py::", "HDHive 签到执行边界"),
     ("services/hotlist/usecases.py::", "热榜 usecase fallback 边界"),
     ("services/mediahelp/usecases.py::", "mediahelp usecase fallback 边界"),
+    ("services/netdisk_rapid/dynamic_storage.py::", "PowerList 临时 storage 初始化回滚失败记录边界"),
     ("services/netdisk_rapid/ingest_executor.py::", "115 入库成功后的受管中转清理边界"),
     ("services/netdisk_rapid/media_enrichment.py::", "秒传媒体信息装饰展示层降级边界"),
     ("services/netdisk_rapid/managed_source_cleaner.py::", "受管中转 release 与清理失败记录边界"),

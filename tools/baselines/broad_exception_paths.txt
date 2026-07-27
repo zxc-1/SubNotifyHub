@@ -255,7 +255,10 @@ services/hotlist/usecases.py::patch_subscription
 services/mediahelp/usecases.py::login
 services/mediahelp/usecases.py::test
 services/netdisk_rapid/batch_coordinator.py::_run
+services/netdisk_rapid/dynamic_storage.py::_rollback_initialization
 services/netdisk_rapid/ingest_executor.py::_cleanup_after_success
+services/netdisk_rapid/ingest_executor.py::_release_after_failure
+services/netdisk_rapid/ingest_executor.py::_release_unresolved
 services/netdisk_rapid/managed_source_cleaner.py::cleanup
 services/netdisk_rapid/media_enrichment.py::_task
 services/netdisk_rapid/media_enrichment.py::_warm_image

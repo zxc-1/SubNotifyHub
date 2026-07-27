@@ -117,7 +117,7 @@ class OpenListIngestExecutor:
             await self.cleaner.release(resolved, task_id)
         except Exception as exc:
             biz.warn(
-                "受管中转 owner 释放失败：后台清理将按租约继续回收。",
+                "受管中转 owner 释放失败：后台清理将继续按租约回收。",
                 task_id=task_id,
                 error=redact_sensitive_text(exc),
             )
@@ -127,7 +127,7 @@ class OpenListIngestExecutor:
             await self.release_task(record)
         except Exception as exc:
             biz.warn(
-                "受管中转 owner 释放失败：后台清理将按租约继续回收。",
+                "受管中转 owner 释放失败：后台清理将继续按租约回收。",
                 task_id=record.task_id,
                 error=redact_sensitive_text(exc),
             )
