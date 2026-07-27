@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import json
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
@@ -25,6 +27,13 @@ from services.netdisk_rapid.options import RapidBatchOptions, RapidGlobalOptions
 from services.netdisk_rapid.runtime_factory import NetdiskRapidRuntimeFactory
 from services.netdisk_rapid.task_service import NetdiskRapidTaskService
 from services.netdisk_rapid.task_store import AsyncInMemoryNetdiskRapidStore
+from services.netdisk_rapid.worker import WorkerTaskContext
+from tests.integration.netdisk_rapid_powerlist_fake_support import (
+    POWERLIST_OPENLIST_TOKEN,
+    POWERLIST_RUNTIME_CASES,
+    PowerListRuntimeCase,
+    PowerListRuntimeFakeServer,
+)
 
 pytestmark = pytest.mark.asyncio
 
@@ -132,10 +141,15 @@ class RuntimeOpenListTransferFakeServer:
                         "version": 1,
                         "providers": [
                             {
+                                "provider": "quark_share",
+                                "configured": True,
+                                "temporary_storage": True,
+                            },
+                            {
                                 "provider": "123_share",
                                 "configured": True,
                                 "temporary_storage": True,
-                            }
+                            },
                         ],
                     },
                 }
@@ -189,7 +203,7 @@ class RuntimeOpenListTransferFakeServer:
                     },
                 }
             )
-        raise AssertionError(f"unexpected fake GET: {url} {kwargs}")
+        raise AssertionError(f"unexpected fake GET: {parsed.netloc}{path}")
 
     async def post(self, url: str, **kwargs) -> FakeResponse:
         parsed = urlparse(url)
@@ -201,7 +215,7 @@ class RuntimeOpenListTransferFakeServer:
             return self._post_quark(path, kwargs)
         if parsed.netloc == "openlist.fake":
             return self._post_openlist(path, kwargs)
-        raise AssertionError(f"unexpected fake POST: {url} {kwargs}")
+        raise AssertionError(f"unexpected fake POST: {parsed.netloc}{path}")
 
     def _post_quark(self, path: str, kwargs) -> FakeResponse:
         if path.endswith("/share/sharepage/token"):
@@ -215,7 +229,7 @@ class RuntimeOpenListTransferFakeServer:
         if path.endswith("/file/delete"):
             self.source_exists = False
             return FakeResponse({"status": 200, "code": 0, "data": {}})
-        raise AssertionError(f"unexpected fake Quark POST: {path} {kwargs}")
+        raise AssertionError(f"unexpected fake Quark POST: {path}")
 
     def _post_openlist(self, path: str, kwargs) -> FakeResponse:
         if path == "/api/admin/storage/create":
@@ -307,7 +321,7 @@ class RuntimeOpenListTransferFakeServer:
             )
         if path.startswith("/api/task/"):
             return self._post_openlist_task(path, kwargs)
-        raise AssertionError(f"unexpected fake OpenList POST: {path} {kwargs}")
+        raise AssertionError(f"unexpected fake OpenList POST: {path}")
 
     def _post_openlist_task(self, path: str, kwargs) -> FakeResponse:
         if path == "/api/task/copy/info":
@@ -367,7 +381,7 @@ class RuntimeOpenListTransferFakeServer:
             assert kwargs["params"] == {"tid": "move-1"}
             self.move_retry_calls += 1
             return FakeResponse({"code": 200, "data": {}})
-        raise AssertionError(f"unexpected fake OpenList task POST: {path} {kwargs}")
+        raise AssertionError(f"unexpected fake OpenList task POST: {path}")
 
     def _openlist_get(self, path: str) -> FakeResponse:
         if path == "/115网盘":
@@ -531,7 +545,7 @@ async def test_fake_server_dynamic_storage_cleanup_and_batch_pagination() -> Non
     adapter = OpenListAdapter(base_url="http://openlist.fake", token="token", api_client=openlist_api)
     manager = dynamic_manager(store, adapter, mode="ready")
     lease = await manager.acquire(quark_share(), owner_id="task-1")
-    await manager.release(lease.temporary.resource_id, "task-1")
+    await manager.release(lease.temporary.resource_id, "task-1", lease.temporary.lifecycle_version)
     await store.upsert_temp_resource(lease.temporary.__class__(**{**lease.temporary.__dict__, "expires_at": datetime.now(UTC) - timedelta(seconds=1)}))
 
     cleaned = await TempResourceCleanupService(store=store, adapter=adapter, batch_size=10).run_once(datetime.now(UTC))
@@ -714,3 +728,287 @@ async def test_readonly_123_source_without_sha1_copies_once_without_body_read_an
         assert attempts[1].error_code == "SOURCE_HASH_UNAVAILABLE"
     finally:
         await factory.shutdown(app)
+
+
+def _runtime_settings(
+    fake_server: RuntimeOpenListTransferFakeServer | PowerListRuntimeFakeServer,
+    *,
+    token: str = "fixture-token",
+) -> SimpleNamespace:
+    return SimpleNamespace(
+        NETDISK_RAPID_ENABLED=True,
+        NETDISK_RAPID_OPENLIST_BASE_URL=fake_server.base_url,
+        NETDISK_RAPID_OPENLIST_TOKEN=token,
+        NETDISK_RAPID_CLEANUP_INTERVAL_SECONDS=3600,
+        NETDISK_RAPID_TEMP_RESOURCE_TTL_SECONDS=3600,
+        CLOUD115_COOKIE="UID=fixture",
+        CLOUD115_OPEN_ACCESS_TOKEN=None,
+        CLOUD115_OPEN_REFRESH_TOKEN=None,
+        WEBSOCKET_ENABLED=False,
+    )
+
+
+def _install_runtime_fake(
+    monkeypatch: pytest.MonkeyPatch,
+    fake_server: RuntimeOpenListTransferFakeServer | PowerListRuntimeFakeServer,
+) -> None:
+    async def get_fake_http_client():
+        return fake_server
+
+    monkeypatch.setattr(runtime_factory_module, "get_http_client", get_fake_http_client)
+
+
+async def _start_runtime(
+    monkeypatch: pytest.MonkeyPatch,
+    fake_server: RuntimeOpenListTransferFakeServer | PowerListRuntimeFakeServer,
+    *,
+    token: str = "fixture-token",
+):
+    _install_runtime_fake(monkeypatch, fake_server)
+    factory = NetdiskRapidRuntimeFactory(
+        settings=_runtime_settings(fake_server, token=token),
+        store=AsyncInMemoryNetdiskRapidStore(),
+    )
+    app = FastAPI()
+    runtime = await factory.startup(app)
+    assert runtime is not None
+    runtime.worker.usecase.ingest_executor.transfer_executor._poll_interval = 0
+    return factory, app, runtime
+
+
+def _assert_request_trace_is_safe(
+    fake_server: PowerListRuntimeFakeServer,
+    caplog: pytest.LogCaptureFixture,
+    cases: tuple[PowerListRuntimeCase, ...],
+) -> None:
+    observed = json.dumps(fake_server.request_trace, ensure_ascii=False) + caplog.text
+    assert POWERLIST_OPENLIST_TOKEN not in observed
+    assert "bearer" not in observed.lower()
+    assert "authorization" not in observed.lower()
+    assert "addition" not in observed.lower()
+    for case in cases:
+        assert case.password not in observed
+        assert json.dumps(case.expected_addition, ensure_ascii=False, separators=(",", ":")) not in observed
+
+
+@pytest.mark.parametrize("case", POWERLIST_RUNTIME_CASES, ids=lambda case: case.provider)
+async def test_powerlist_account_backed_share_runs_real_runtime_copy_and_cleans_mount(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    case: PowerListRuntimeCase,
+) -> None:
+    fake_server = PowerListRuntimeFakeServer(
+        powerlist_cases=(case,),
+        expected_openlist_token=POWERLIST_OPENLIST_TOKEN,
+    )
+    factory, app, runtime = await _start_runtime(
+        monkeypatch,
+        fake_server,
+        token=POWERLIST_OPENLIST_TOKEN,
+    )
+
+    try:
+        receipt = await runtime.facade.submit_share(
+            raw_url=case.share_url,
+            password=case.password,
+            target_cid="0",
+            target_type="115_normal",
+        )
+        await runtime.worker.join()
+
+        task = await runtime.store.get_task(receipt.task_id)
+        attempts = await runtime.store.list_attempts(receipt.task_id)
+        assert task is not None
+        assert task.provider == case.provider
+        assert task.status is TaskStatus.SUCCESS
+        assert task.error_code is None
+        assert task.transfer_mode is TransferMode.OPENLIST_COPY
+        assert fake_server.created_storage_summaries[case.share_id]["driver"] == case.share_driver
+        assert fake_server.created_storage_summaries[case.share_id]["web_proxy"] is True
+        assert fake_server.created_additions_validated == {case.share_id}
+        assert fake_server.copy_submissions == 1
+        assert fake_server.move_submissions == 0
+        assert fake_server.v4_info_states[case.share_id] == [1, 2]
+        assert fake_server.source_body_ranges == []
+        assert fake_server.rapid_upload_calls == 0
+        assert f"/115网盘/{case.file_name}" in fake_server.target_paths
+        assert fake_server.deleted_share_ids == [case.share_id]
+        assert fake_server.active_powerlist_storage_count == 0
+        assert [attempt.phase for attempt in attempts] == [
+            "submit",
+            "source_metadata_bridge",
+            "openlist_transfer",
+        ]
+        assert attempts[1].error_code == "SOURCE_HASH_UNAVAILABLE"
+        assert task.source_temp_resource_id is not None
+        resource = await runtime.store.get_temp_resource(task.source_temp_resource_id)
+        assert resource is not None
+        assert resource.cleanup_status == "done"
+        assert [path for _method, _host, path in fake_server.request_trace] == [
+            "/api/admin/storage/capabilities",
+            "/api/admin/storage/create",
+            "/api/fs/list",
+            "/api/fs/get",
+            "/api/admin/storage/list",
+            "/api/fs/get",
+            "/api/fs/copy",
+            "/api/task/copy/info",
+            "/api/task/copy/info",
+            "/api/fs/get",
+            "/api/admin/storage/delete",
+        ]
+        _assert_request_trace_is_safe(fake_server, caplog, (case,))
+    finally:
+        await factory.shutdown(app)
+
+
+async def test_thunder_cas_without_working_189cloudpc_fails_before_copy(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    thunder = next(case for case in POWERLIST_RUNTIME_CASES if case.provider == "thunder_share")
+    case = replace(thunder, file_name="Movie.CAS")
+    fake_server = PowerListRuntimeFakeServer(
+        powerlist_cases=(case,),
+        expected_openlist_token=POWERLIST_OPENLIST_TOKEN,
+        working_account_drivers={"ThunderBrowser"},
+    )
+    factory, app, runtime = await _start_runtime(
+        monkeypatch,
+        fake_server,
+        token=POWERLIST_OPENLIST_TOKEN,
+    )
+
+    try:
+        receipt = await runtime.facade.submit_share(
+            raw_url=case.share_url,
+            password=case.password,
+            target_cid="0",
+            target_type="115_normal",
+        )
+        await runtime.worker.join()
+
+        task = await runtime.store.get_task(receipt.task_id)
+        assert task is not None
+        assert task.provider == "unknown"
+        assert task.status is TaskStatus.FAILED
+        assert task.error_code == "OPENLIST_PROVIDER_NOT_CONFIGURED"
+        assert "189CloudPC" in (task.error_message or "")
+        assert fake_server.created_additions_validated == {case.share_id}
+        assert fake_server.copy_submissions == 0
+        assert fake_server.rapid_upload_calls == 0
+        assert fake_server.source_body_ranges == []
+        assert [path for _method, _host, path in fake_server.request_trace] == [
+            "/api/admin/storage/capabilities",
+            "/api/admin/storage/create",
+            "/api/fs/list",
+            "/api/fs/get",
+            "/api/admin/storage/list",
+        ]
+        assert "/api/fs/copy" not in {path for _method, _host, path in fake_server.request_trace}
+        _assert_request_trace_is_safe(fake_server, caplog, (case,))
+    finally:
+        await factory.shutdown(app)
+
+
+def _guangya_gate_case(label: str) -> PowerListRuntimeCase:
+    base = next(case for case in POWERLIST_RUNTIME_CASES if case.provider == "guangya_share")
+    share_id = f"e2e-guangya-{label}"
+    password = f"guangya-{label}-password-marker"
+    return replace(
+        base,
+        share_url=f"https://www.guangyapan.com/s/{share_id}",
+        share_id=share_id,
+        password=password,
+        expected_addition={**base.expected_addition, "share_id": share_id, "share_pwd": password},
+        file_name=f"Guangya-{label.title()}.mkv",
+    )
+
+
+async def test_guangya_gate_serializes_direct_concurrent_runtime_runners(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    first_case = _guangya_gate_case("first")
+    second_case = _guangya_gate_case("second")
+    fake_server = PowerListRuntimeFakeServer(
+        powerlist_cases=(first_case, second_case),
+        expected_openlist_token=POWERLIST_OPENLIST_TOKEN,
+        block_first_copy_share_id=first_case.share_id,
+        watched_second_create_share_id=second_case.share_id,
+    )
+    _install_runtime_fake(monkeypatch, fake_server)
+    store = AsyncInMemoryNetdiskRapidStore()
+    factory = NetdiskRapidRuntimeFactory(
+        settings=_runtime_settings(fake_server, token=POWERLIST_OPENLIST_TOKEN),
+        store=store,
+    )
+    config = runtime_factory_module.build_runtime_config(factory.settings)
+    components = await factory._build_runtime_components(store, config)
+    components.runner.ingest_executor.transfer_executor._poll_interval = 0
+    service = NetdiskRapidTaskService(store=store, worker=None)
+    first_receipt = await service.submit_share(
+        raw_url=first_case.share_url,
+        password=first_case.password,
+        target_cid="0",
+        target_type="115_normal",
+    )
+    second_receipt = await service.submit_share(
+        raw_url=second_case.share_url,
+        password=second_case.password,
+        target_cid="0",
+        target_type="115_normal",
+    )
+
+    first_task = asyncio.create_task(
+        components.runner.run_task(
+            first_receipt.task_id,
+            WorkerTaskContext(first_receipt.task_id, cancel_requested=lambda: False),
+        )
+    )
+    await asyncio.wait_for(fake_server.first_copy_entered.wait(), timeout=1)
+    second_task = asyncio.create_task(
+        components.runner.run_task(
+            second_receipt.task_id,
+            WorkerTaskContext(second_receipt.task_id, cancel_requested=lambda: False),
+        )
+    )
+    second_while_first_was_blocked = await store.get_task(second_receipt.task_id)
+    gate_held = False
+    try:
+        for _ in range(100):
+            if second_while_first_was_blocked is not None and second_while_first_was_blocked.status is not TaskStatus.PENDING:
+                break
+            await asyncio.sleep(0)
+            second_while_first_was_blocked = await store.get_task(second_receipt.task_id)
+        gate_held = (
+            second_while_first_was_blocked is not None
+            and second_while_first_was_blocked.status is TaskStatus.DETECTING
+            and not fake_server.second_storage_create_entered.is_set()
+        )
+    finally:
+        fake_server.release_first_copy.set()
+    await asyncio.wait_for(asyncio.gather(first_task, second_task), timeout=2)
+
+    first = await store.get_task(first_receipt.task_id)
+    second = await store.get_task(second_receipt.task_id)
+    assert first is not None and first.status is TaskStatus.SUCCESS
+    assert second is not None and second.status is TaskStatus.SUCCESS
+    assert gate_held is True
+    assert fake_server.second_storage_create_entered.is_set() is True
+    assert fake_server.max_active_powerlist_storages == 1
+    assert fake_server.copy_submissions == 2
+    assert fake_server.events == [
+        f"create:{first_case.share_id}",
+        f"copy-enter:{first_case.share_id}",
+        f"delete:{first_case.share_id}",
+        f"create:{second_case.share_id}",
+        f"copy-enter:{second_case.share_id}",
+        f"delete:{second_case.share_id}",
+    ]
+    assert fake_server.target_paths == {
+        f"/115网盘/{first_case.file_name}",
+        f"/115网盘/{second_case.file_name}",
+    }
+    assert fake_server.deleted_share_ids == [first_case.share_id, second_case.share_id]
+    _assert_request_trace_is_safe(fake_server, caplog, (first_case, second_case))
