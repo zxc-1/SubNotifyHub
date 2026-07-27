@@ -196,11 +196,11 @@ export const ERROR_MESSAGES: Record<string, string> = {
   SOURCE_HYBRID_SIZE_LIMIT: '文件超过允许的哈希计算大小',
   UPLOAD_FALLBACK_FAILED: '真实上传失败',
   UPLOAD_FALLBACK_TIMEOUT: '真实上传超时',
-  OPENLIST_PROVIDER_NOT_CONFIGURED: '请在 OpenList 配置对应网盘驱动',
-  OPENLIST_CAPABILITY_CHECK_FAILED: 'OpenList 能力检测失败',
-  OPENLIST_AUTH_FAILED: 'OpenList Token 无效或权限不足',
-  OPENLIST_DYNAMIC_STORAGE_CREATE_FAILED: 'OpenList 临时存储创建失败',
-  OPENLIST_RESPONSE_INVALID: 'OpenList 响应异常',
+  OPENLIST_PROVIDER_NOT_CONFIGURED: '请在 PowerList 配置对应网盘驱动',
+  OPENLIST_CAPABILITY_CHECK_FAILED: 'PowerList 能力检测失败',
+  OPENLIST_AUTH_FAILED: 'PowerList Token 无效或权限不足',
+  OPENLIST_DYNAMIC_STORAGE_CREATE_FAILED: 'PowerList 临时存储创建失败',
+  OPENLIST_RESPONSE_INVALID: 'PowerList 响应异常',
 }
 
 export function translateError(code: string | null | undefined, message?: string | null): string {

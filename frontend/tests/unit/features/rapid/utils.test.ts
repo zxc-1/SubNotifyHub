@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import type { RapidAttemptView, RapidTaskView } from '@/features/rapid/types'
+import {
+  translateError,
+  type RapidAttemptView,
+  type RapidTaskView,
+} from '@/features/rapid/types'
 import {
   attemptPhaseLabel,
   canDeleteTask,
@@ -8,6 +12,8 @@ import {
   isRunningTask,
   keyProgressItems,
   materialModeLabel,
+  providerLabel,
+  sourceLabel,
   sourceStageLabel,
   statusMeta,
   taskFileName,
@@ -59,6 +65,53 @@ function makeAttempt(overrides: Partial<RapidAttemptView> = {}): RapidAttemptVie
 }
 
 describe('rapid user-facing labels', () => {
+  it('把九个 provider ID 翻译为显示名并安全回退', () => {
+    expect(
+      [
+        'quark_share',
+        'uc_share',
+        'baidu_share',
+        '123_share',
+        '189_share',
+        'thunder_share',
+        'pikpak_share',
+        'aliyun_share',
+        'guangya_share',
+      ].map(providerLabel),
+    ).toEqual([
+      '夸克',
+      'UC',
+      '百度',
+      '123云盘',
+      '天翼云盘',
+      '迅雷',
+      'PikPak',
+      '阿里云盘',
+      '光鸭网盘',
+    ])
+    expect(providerLabel('unknown-provider')).toBe('unknown-provider')
+    expect(providerLabel('  unknown-provider  ')).toBe('unknown-provider')
+    expect(providerLabel(null)).toBe('—')
+  })
+
+  it('把 OpenList 内部来源值显示为 PowerList', () => {
+    expect(sourceLabel('openlist_path')).toBe('PowerList 路径')
+    expect(sourceLabel('openlist_share')).toBe('PowerList 分享')
+    expect(sourceStageLabel('openlist')).toBe('PowerList')
+  })
+
+  it('把 OPENLIST_* 错误码显示为 PowerList 用户文案', () => {
+    expect(translateError('OPENLIST_PROVIDER_NOT_CONFIGURED')).toBe(
+      '请在 PowerList 配置对应网盘驱动',
+    )
+    expect(translateError('OPENLIST_CAPABILITY_CHECK_FAILED')).toBe('PowerList 能力检测失败')
+    expect(translateError('OPENLIST_AUTH_FAILED')).toBe('PowerList Token 无效或权限不足')
+    expect(translateError('OPENLIST_DYNAMIC_STORAGE_CREATE_FAILED')).toBe(
+      'PowerList 临时存储创建失败',
+    )
+    expect(translateError('OPENLIST_RESPONSE_INVALID')).toBe('PowerList 响应异常')
+  })
+
   it('把等待确认识别为可操作的活跃状态', () => {
     expect(statusMeta('awaiting_confirmation')).toEqual({
       label: '等待确认',
@@ -85,10 +138,10 @@ describe('rapid user-facing labels', () => {
     expect(canDeleteTask(makeTask({ status: 'failed', parent_task_id: '' }))).toBe(false)
   })
 
-  it('统一显示秒传检查、OpenList 传输和入库结果', () => {
+  it('统一显示秒传检查、PowerList 传输和入库结果', () => {
     expect(statusMeta('preflighting')).toEqual({ label: '检查秒传', tone: 'running' })
     expect(statusMeta('rapiding')).toEqual({ label: '检查秒传', tone: 'running' })
-    expect(statusMeta('moving')).toEqual({ label: 'OpenList 传输中', tone: 'running' })
+    expect(statusMeta('moving')).toEqual({ label: 'PowerList 传输中', tone: 'running' })
     expect(statusMeta('success')).toEqual({ label: '已入库', tone: 'success' })
     expect(isRunningTask('moving')).toBe(true)
     expect(isByteProgressTask('moving')).toBe(true)
@@ -102,8 +155,8 @@ describe('rapid user-facing labels', () => {
           }),
         ),
       ).toMatchObject({
-        result: 'OpenList 传输中',
-        detail: '正在通过 OpenList 入库 115。',
+        result: 'PowerList 传输中',
+        detail: '正在通过 PowerList 入库 115。',
         next: null,
         tone: 'running',
       })
@@ -113,7 +166,7 @@ describe('rapid user-facing labels', () => {
         next: null,
         tone: 'success',
       })
-      expect(transferModeLabel(transfer_mode)).toBe('OpenList 传输')
+      expect(transferModeLabel(transfer_mode)).toBe('PowerList 传输')
     }
   })
 
@@ -246,7 +299,7 @@ describe('rapid user-facing labels', () => {
       '源文件已就绪',
       '115 秒传未命中',
       '已确认继续入库',
-      'OpenList 中已找不到源文件',
+      'PowerList 中已找不到源文件',
     ])
     expect(items).toHaveLength(4)
   })
@@ -267,7 +320,7 @@ describe('rapid user-facing labels', () => {
 
   it('源文件已被清理时明确提示重新提交而不是继续重试', () => {
     expect(userFacingError('OPENLIST_API_FAILED', 'object not found')).toBe(
-      'OpenList 中已找不到源文件',
+      'PowerList 中已找不到源文件',
     )
     expect(
       taskSummary(
@@ -278,7 +331,7 @@ describe('rapid user-facing labels', () => {
         }),
       ),
     ).toMatchObject({
-      result: 'OpenList 中已找不到源文件',
+      result: 'PowerList 中已找不到源文件',
       next: '请从原分享重新选择文件并提交',
       tone: 'failed',
     })

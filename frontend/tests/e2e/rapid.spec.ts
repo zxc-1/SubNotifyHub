@@ -262,6 +262,8 @@ test.describe('admin_rapid 业务流程', () => {
     const drawerDeleteTask = page.locator('.rapid-task-card', { hasText: 'DeleteDrawer.mkv' })
     await expect(batchFailedCard.getByRole('button', { name: '删除失败任务' })).toHaveCount(0)
     await expect(cardDeleteTask.getByRole('button', { name: '删除失败任务' })).toBeVisible()
+    await expect(cardDeleteTask).toContainText('夸克')
+    await expect(cardDeleteTask).not.toContainText('quark_share')
 
     await cardDeleteTask.getByRole('button', { name: '删除失败任务' }).click()
     await expect(page.getByText('只删除本地失败记录，不会删除网盘文件')).toBeVisible()
@@ -273,6 +275,8 @@ test.describe('admin_rapid 业务流程', () => {
     await drawerDeleteTask.getByRole('button', { name: '详情', exact: true }).click()
     const drawer = page.locator('.drawer')
     await expect(drawer).toBeVisible()
+    await expect(drawer).toContainText('夸克')
+    await expect(drawer).not.toContainText('quark_share')
     await drawer.getByRole('button', { name: '删除失败任务' }).click()
     await expect(page.getByText('只删除本地失败记录，不会删除网盘文件')).toBeVisible()
     await page.getByRole('button', { name: '删除记录', exact: true }).click()

@@ -55,7 +55,7 @@ const isInsecureBaseUrl = computed<boolean>(() => {
       :icon="RAPID_ICON"
       service="rapid"
       title="Rapid 转存"
-      subtitle="OpenList 入库 115 · 秒传加速 · 传输兜底"
+      subtitle="PowerList 入库 115 · 秒传加速 · 传输兜底"
       :show-status-pill="false"
     >
       <template #actions>
@@ -78,20 +78,20 @@ const isInsecureBaseUrl = computed<boolean>(() => {
     <div class="svc-panel-body">
       <section class="svc-section">
         <div class="svc-section-head">
-          <span class="svc-section-title">OpenList 连接</span>
+          <span class="svc-section-title">PowerList（OpenList v4 兼容）</span>
         </div>
         <div class="svc-grid-2">
           <FieldInput
             id="cloud115_rapid_openlist_base_url"
-            label="OpenList Base URL"
+            label="PowerList Base URL"
             type="url"
-            placeholder="https://openlist.example.test"
+            placeholder="https://powerlist.example.test"
             :icon="LINK_ICON"
           />
           <FieldSecret
             id="cloud115_rapid_openlist_token"
-            label="OpenList Token"
-            placeholder="OpenList API Token"
+            label="PowerList Token"
+            placeholder="PowerList API Token"
             hint="敏感字段，只写入请求体，不在页面 diff 中明文展示"
           />
         </div>

@@ -40,7 +40,7 @@ const STATUS_META: Record<string, StatusMeta> = {
   hashing: { label: '计算哈希', tone: 'running' },
   rapiding: { label: '检查秒传', tone: 'running' },
   uploading: { label: '上传中', tone: 'running' },
-  moving: { label: 'OpenList 传输中', tone: 'running' },
+  moving: { label: 'PowerList 传输中', tone: 'running' },
   cancel_requested: { label: '取消中', tone: 'running' },
   awaiting_confirmation: { label: '等待确认', tone: 'waiting' },
   success: { label: '已入库', tone: 'success' },
@@ -139,8 +139,8 @@ export function matchesFilter(status: string, filter: StatusFilter): boolean {
 
 const SOURCE_LABELS: Record<string, string> = {
   share_url: '分享链接',
-  openlist_path: 'OpenList 路径',
-  openlist_share: 'OpenList 分享',
+  openlist_path: 'PowerList 路径',
+  openlist_share: 'PowerList 分享',
   dynamic_share: '动态分享',
 }
 
@@ -162,6 +162,23 @@ export function targetLabel(t: string | null | undefined): string {
   return t || '—'
 }
 
+const PROVIDER_LABELS: Record<string, string> = {
+  quark_share: '夸克',
+  uc_share: 'UC',
+  baidu_share: '百度',
+  '123_share': '123云盘',
+  '189_share': '天翼云盘',
+  thunder_share: '迅雷',
+  pikpak_share: 'PikPak',
+  aliyun_share: '阿里云盘',
+  guangya_share: '光鸭网盘',
+}
+
+export function providerLabel(value: string | null | undefined): string {
+  const key = String(value || '').trim()
+  return PROVIDER_LABELS[key] || key || '—'
+}
+
 // ============ 内部模式 / 尝试阶段中文 ============
 
 const TRANSFER_MODE_LABELS: Record<string, string> = {
@@ -170,8 +187,8 @@ const TRANSFER_MODE_LABELS: Record<string, string> = {
   metadata_bridge: '读取文件信息',
   hybrid_hash_then_rapid: '计算哈希后秒传',
   rapid_then_upload: '历史版本真实上传',
-  openlist_copy: 'OpenList 传输',
-  openlist_move: 'OpenList 传输',
+  openlist_copy: 'PowerList 传输',
+  openlist_move: 'PowerList 传输',
   direct_link_only: '仅取得直链',
   reject: '未完成传输',
 }
@@ -184,7 +201,7 @@ const MATERIAL_MODE_LABELS: Record<string, string> = {
 
 const SOURCE_STAGE_LABELS: Record<string, string> = {
   native: '来源平台',
-  openlist: 'OpenList',
+  openlist: 'PowerList',
   hybrid: '历史版本文件读取',
   none: '未确定',
 }
@@ -203,7 +220,7 @@ const ATTEMPT_PHASE_LABELS: Record<string, string> = {
   await_confirmation: '等待用户确认',
   target_rapid_init: '尝试 115 秒传',
   target_sign_check: '完成 115 秒传校验',
-  openlist_transfer: 'OpenList 传输',
+  openlist_transfer: 'PowerList 传输',
   direct_link_only: '已取得源文件直链，但未创建目标文件',
   upload_fallback: '历史版本真实上传',
   confirm: '用户已确认继续',
@@ -240,7 +257,7 @@ function isOpenListSourceMissing(
 }
 
 export function userFacingError(code: string | null | undefined, message?: string | null): string {
-  if (isOpenListSourceMissing(code, message)) return 'OpenList 中已找不到源文件'
+  if (isOpenListSourceMissing(code, message)) return 'PowerList 中已找不到源文件'
   if (code && ERROR_MESSAGES[code]) return ERROR_MESSAGES[code]
   const fallback = String(message || '').trim()
   if (fallback && /[\u3400-\u9fff]/.test(fallback)) return fallback
@@ -370,7 +387,7 @@ const RUNNING_DETAILS: Record<string, string> = {
   hashing: '历史任务正在读取源文件并计算 115 秒传所需哈希。',
   rapiding: '正在检查是否可以秒传到 115。',
   uploading: '历史任务正在把源文件上传到 115。',
-  moving: '正在通过 OpenList 入库 115。',
+  moving: '正在通过 PowerList 入库 115。',
   cancel_requested: '正在停止任务并清理执行状态。',
   cleaning: '正在清理临时资源。',
 }
@@ -380,7 +397,7 @@ export function taskSummary(task: RapidTaskView): TaskSummary {
   if (status === 'awaiting_confirmation') {
     return {
       result: '历史任务等待继续入库',
-      detail: '继续后将先尝试 115 秒传；未命中则通过 OpenList 传输。',
+      detail: '继续后将先尝试 115 秒传；未命中则通过 PowerList 传输。',
       next: '继续入库，或取消任务',
       tone: 'waiting',
     }
@@ -391,7 +408,7 @@ export function taskSummary(task: RapidTaskView): TaskSummary {
     status === 'moving'
   if (isOpenListTransferTask && status === 'moving') {
     return {
-      result: 'OpenList 传输中',
+      result: 'PowerList 传输中',
       detail: RUNNING_DETAILS.moving,
       next: null,
       tone: 'running',
@@ -408,7 +425,7 @@ export function taskSummary(task: RapidTaskView): TaskSummary {
   if (status === 'failed') {
     if (isOpenListSourceMissing(task.error_code, task.error_message)) {
       return {
-        result: 'OpenList 中已找不到源文件',
+        result: 'PowerList 中已找不到源文件',
         detail: '该任务引用的源路径已经失效，原任务无法继续上传。',
         next: '请从原分享重新选择文件并提交',
         tone: 'failed',

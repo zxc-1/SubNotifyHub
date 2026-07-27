@@ -6,6 +6,7 @@ import type {
   RapidProviderCapability,
   RapidProviderCapabilityStatus,
 } from '@/features/rapid/types'
+import { providerLabel } from '@/features/rapid/utils'
 
 // 探测状态由父组件（RapidPanel）通过 useOpenListCapability 提供，header 与本网格共用同一份，
 // 避免各请求一次。本组件只负责渲染网格 + 触发刷新。
@@ -42,10 +43,10 @@ function statusTone(status: RapidProviderCapabilityStatus): string {
 // hover 提示：后端 message 如实透出三类原因（账号型「去 OpenList 添加账号」、
 // 分享驱动型「无需额外账号」、不支持型「此版无分享驱动」）；无 message 时按状态兜底。
 const STATUS_HINT: Record<RapidProviderCapabilityStatus, string> = {
-  ready: '可秒传：OpenList 已能读取该网盘的分享。',
-  not_configured: '未配置：请按提示在 OpenList 后台补齐该网盘账号或分享驱动，再点刷新。',
-  unsupported: '不支持：此版 OpenList 无对应分享驱动，配账号也无法秒传该网盘分享。',
-  legacy: '待验证：当前 OpenList 版本无能力接口，会在首次任务时按需验证。',
+  ready: '可秒传：PowerList 已能读取该网盘的分享。',
+  not_configured: '未配置：请按提示在 PowerList 后台补齐该网盘账号或分享驱动，再点刷新。',
+  unsupported: '不支持：此版 PowerList 无对应分享驱动，配账号也无法秒传该网盘分享。',
+  legacy: '待验证：当前 PowerList 版本无能力接口，会在首次任务时按需验证。',
 }
 
 function chipHint(item: { status: RapidProviderCapabilityStatus; message: string | null }): string {
@@ -56,17 +57,18 @@ function chipHint(item: { status: RapidProviderCapabilityStatus; message: string
 <template>
   <div class="rapid-capability-status" aria-live="polite">
     <div class="rapid-capability-head">
-      <span class="rapid-capability-title">OpenList 能力</span>
+      <span class="rapid-capability-title">PowerList 能力</span>
       <span
         v-if="rows.length && !loading && !unreachable && result?.mode !== 'legacy_create_probe'"
         class="rapid-capability-count"
-      >{{ readyCount }}/{{ rows.length }} 可用</span>
+        >{{ readyCount }}/{{ rows.length }} 可用</span
+      >
       <span class="rapid-capability-spacer" />
       <button
         class="rapid-capability-refresh"
         type="button"
-        title="刷新 OpenList 能力"
-        aria-label="刷新 OpenList 能力"
+        title="刷新 PowerList 能力"
+        aria-label="刷新 PowerList 能力"
         :disabled="loading"
         @click="emit('refresh')"
       >
@@ -90,13 +92,17 @@ function chipHint(item: { status: RapidProviderCapabilityStatus; message: string
         :title="chipHint(item)"
       >
         <span class="rapid-cap-dot" />
-        <span class="rapid-cap-name">{{ item.label }}</span>
+        <span class="rapid-cap-name">{{ providerLabel(item.provider) }}</span>
         <span class="rapid-cap-badge">{{ statusText(item.status) }}</span>
       </div>
     </div>
 
-    <p v-if="rows.length && !loading && !unreachable && result?.mode !== 'legacy_create_probe'" class="rapid-capability-foot">
-      「可用」表示 OpenList 已能读取该网盘分享；「未配置」需在 OpenList 后台补齐该网盘账号或分享驱动后点刷新。
+    <p
+      v-if="rows.length && !loading && !unreachable && result?.mode !== 'legacy_create_probe'"
+      class="rapid-capability-foot"
+    >
+      「可用」表示 PowerList 已能读取该网盘分享；「未配置」需在 PowerList
+      后台补齐该网盘账号或分享驱动后点刷新。
     </p>
   </div>
 </template>
