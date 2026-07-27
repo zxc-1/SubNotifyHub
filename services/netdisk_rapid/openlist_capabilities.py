@@ -126,7 +126,7 @@ class OpenListCapabilityGateway:
             return None
         item = capabilities.for_provider(spec.name)
         if item is None or not item.configured or not item.temporary_storage:
-            message = item.message if item is not None and item.message else f"请在 OpenList 配置 {spec.display_name} 驱动"
+            message = item.message if item is not None and item.message else f"请在 PowerList 配置 {spec.display_name} 驱动"
             raise NetdiskRapidError("OPENLIST_PROVIDER_NOT_CONFIGURED", message)
         return item
 

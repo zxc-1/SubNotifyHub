@@ -114,6 +114,8 @@ async def test_gateway_rejects_missing_or_non_temporary_provider(capabilities: O
         await gateway.require_temporary_storage("quark_share")
 
     assert exc.value.code == "OPENLIST_PROVIDER_NOT_CONFIGURED"
+    assert "PowerList" in exc.value.message
+    assert "OpenList" not in exc.value.message
 
 
 @pytest.mark.parametrize("provider", ["115_share", "forged_provider"])
