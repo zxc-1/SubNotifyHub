@@ -19,6 +19,43 @@ def test_detects_quark_share_url():
     assert detected.share_id == "abcDEF"
 
 
+@pytest.mark.parametrize(
+    ("url", "provider", "share_id", "password"),
+    [
+        ("https://pan.baidu.com/s/1AbCd?pwd=9527", "baidu_share", "1AbCd", "9527"),
+        ("https://cloud.189.cn/t/share?code=CODE123&access_code=7788", "189_share", "CODE123", "7788"),
+        ("https://pan.xunlei.com/s/XL_123?password=abcd", "thunder_share", "XL_123", "abcd"),
+        ("https://www.guangyapan.com/s/abc_DEF-123?pwd=gy88", "guangya_share", "abc_DEF-123", "gy88"),
+    ],
+)
+def test_detects_powerlist_share_urls(url: str, provider: str, share_id: str, password: str) -> None:
+    detected = ShareProviderDetector().detect(ShareInput(url, None))
+
+    assert (detected.provider, detected.share_id, detected.password) == (provider, share_id, password)
+
+
+def test_explicit_password_overrides_password_from_query() -> None:
+    detected = ShareProviderDetector().detect(ShareInput("https://pan.baidu.com/s/1AbCd?pwd=query", "explicit"))
+
+    assert detected.password == "explicit"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://pan.baidu.com/not-share/1AbCd",
+        "https://cloud.189.cn/t/share",
+        "https://pan.xunlei.com/not-share/XL_123",
+        "https://www.guangyapan.com/s/",
+    ],
+)
+def test_rejects_malformed_powerlist_share_urls(url: str) -> None:
+    with pytest.raises(NetdiskRapidError) as exc:
+        ShareProviderDetector().detect(ShareInput(url, None))
+
+    assert exc.value.code == "SOURCE_SHARE_PARSE_FAILED"
+
+
 def test_provider_hint_overrides_with_medium_confidence():
     detected = ShareProviderDetector().detect(ShareInput("https://example.invalid/s/abc", None, provider_hint="baidu_share"))
 

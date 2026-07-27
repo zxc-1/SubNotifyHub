@@ -8,6 +8,18 @@ from services.netdisk_rapid.provider_registry import (
     require_supported_provider,
 )
 
+EXPECTED_PROVIDERS = [
+    "quark_share",
+    "uc_share",
+    "baidu_share",
+    "123_share",
+    "189_share",
+    "thunder_share",
+    "pikpak_share",
+    "aliyun_share",
+    "guangya_share",
+]
+
 
 @pytest.mark.parametrize(
     ("host", "provider"),
@@ -26,17 +38,13 @@ def test_provider_for_host_uses_one_fixed_registry(host: str, provider: str) -> 
     assert provider_for_host(host) == provider
 
 
-def test_dynamic_provider_specs_exclude_115() -> None:
-    assert [item.name for item in dynamic_openlist_provider_specs()] == [
-        "quark_share",
-        "uc_share",
-        "baidu_share",
-        "123_share",
-        "189_share",
-        "thunder_share",
-        "pikpak_share",
-        "aliyun_share",
-    ]
+def test_dynamic_provider_specs_are_the_fixed_nine_provider_contract() -> None:
+    assert [item.name for item in dynamic_openlist_provider_specs()] == EXPECTED_PROVIDERS
+
+
+@pytest.mark.parametrize("host", ["guangyapan.com", "www.guangyapan.com", "share.guangyapan.com"])
+def test_guangya_hosts_use_one_fixed_provider(host: str) -> None:
+    assert provider_for_host(host) == "guangya_share"
 
 
 @pytest.mark.parametrize(
@@ -53,6 +61,23 @@ def test_aliyun_share_is_account_backed_share_driver() -> None:
     assert spec.openlist_account_driver == "AliyundriveOpen"
     assert spec.stock_share_kind == "account_backed_share_driver"
     assert spec.unsupported_reason is None
+
+
+def test_powerlist_account_backed_provider_driver_contract() -> None:
+    expected = {
+        "baidu_share": ("BaiduNetdisk", "account_backed_share_driver"),
+        "189_share": ("189CloudPC", "account_backed_share_driver"),
+        "thunder_share": ("ThunderBrowser", "account_backed_share_driver"),
+        "guangya_share": ("GuangYaPan", "account_backed_share_driver"),
+    }
+    actual = {
+        name: (
+            require_supported_provider(name).openlist_account_driver,
+            require_supported_provider(name).stock_share_kind,
+        )
+        for name in expected
+    }
+    assert actual == expected
 
 
 @pytest.mark.parametrize("host", ["115.com", "115cdn.com"])
@@ -76,11 +101,12 @@ def test_require_dynamic_provider_rejects_115_and_unknown_values() -> None:
     [
         ("quark_share", "Quark", "account"),
         ("uc_share", "UC", "account"),
-        ("baidu_share", "BaiduNetdisk", "unsupported"),
+        ("baidu_share", "BaiduNetdisk", "account_backed_share_driver"),
         ("123_share", "123Pan", "share_driver"),
-        ("189_share", "189CloudPC", "unsupported"),
-        ("thunder_share", "Thunder", "unsupported"),
+        ("189_share", "189CloudPC", "account_backed_share_driver"),
+        ("thunder_share", "ThunderBrowser", "account_backed_share_driver"),
         ("pikpak_share", "PikPak", "share_driver"),
+        ("guangya_share", "GuangYaPan", "account_backed_share_driver"),
     ],
 )
 def test_dynamic_provider_carries_account_driver_and_stock_share_kind(provider: str, account_driver: str, kind: str) -> None:
