@@ -28,6 +28,7 @@ from services.netdisk_rapid.models import (
     TransferTaskRecord,
 )
 from services.netdisk_rapid.options import RapidBatchOptions, RapidGlobalOptions, build_effective_batch_options
+from services.netdisk_rapid.provider_registry import require_dynamic_openlist_provider
 
 TargetType = Literal["115_normal", "115_open"]
 
@@ -115,7 +116,11 @@ class NetdiskRapidTaskService:
         target_cid: str,
         target_type: TargetType,
         source_temp_resource_id: str,
+        provider: str,
+        source_share_id: str | None = None,
+        source_password: str | None = None,
     ) -> RapidSubmitReceipt:
+        spec = require_dynamic_openlist_provider(provider)
         resource_id = str(source_temp_resource_id or "").strip()
         if not resource_id:
             raise NetdiskRapidError(
@@ -124,11 +129,13 @@ class NetdiskRapidTaskService:
             )
         return await self._create_task(
             source_type="openlist_path",
-            provider="openlist",
+            provider=spec.name,
             source_identity=_identity("openlist:path", path),
             source_path=path,
             target_cid=target_cid,
             target_type=target_type,
+            source_share_id=source_share_id,
+            source_password=source_password,
             source_temp_resource_id=resource_id,
             source_disposition=SourceDisposition.TEMPORARY_READONLY_MOUNT,
         )

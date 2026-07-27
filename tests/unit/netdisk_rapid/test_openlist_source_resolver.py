@@ -51,6 +51,7 @@ def record(
     source_path: str,
     provider: str = "openlist",
     owned_resource_id: str | None = None,
+    source_resource_id: str | None = None,
     source_disposition: SourceDisposition | None = None,
     resolved_path: str | None = None,
 ) -> TransferTaskRecord:
@@ -71,6 +72,7 @@ def record(
         updated_at=now,
         source_share_id="share-1" if source_type == "openlist_share" else None,
         owned_temp_resource_id=owned_resource_id,
+        source_temp_resource_id=source_resource_id,
         source_disposition=source_disposition,
         openlist_transfer_source_path=resolved_path,
     )
@@ -80,9 +82,14 @@ class FakeDetector:
     def __init__(self) -> None:
         self.calls = []
 
-    async def detect(self, share) -> DetectedShare:
+    def detect(self, share) -> DetectedShare:
         self.calls.append(share)
-        provider = "quark_share" if "quark" in share.raw_url else "aliyun_share"
+        if "quark" in share.raw_url:
+            provider = "quark_share"
+        elif "guangya" in share.raw_url:
+            provider = "guangya_share"
+        else:
+            provider = "aliyun_share"
         return DetectedShare(provider, "share-1", share.password, share.raw_url, "high")
 
 
@@ -136,16 +143,26 @@ class FakeFallback:
         )
 
 
+class SourcePreflight:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str]] = []
+
+    async def require_source_ready(self, provider: str, path: str):
+        self.calls.append((provider, path))
+
+
 def build(store):
     adapter = FakeAdapter()
     fallback = FakeFallback(store)
+    preflight = SourcePreflight()
     subject = resolver_module().OpenListSourceResolver(
         store=store,
         detector=FakeDetector(),
         openlist_adapter=adapter,
         fallback_resolver=fallback,
+        capability_gateway=preflight,
     )
-    return subject, adapter, fallback
+    return subject, adapter, fallback, preflight
 
 
 @pytest.mark.parametrize(
@@ -159,7 +176,7 @@ async def test_share_sources_are_classified_from_the_managed_resource(url, expec
     store = AsyncInMemoryNetdiskRapidStore()
     rec = record(source_type="share_url", source_path=url, provider="unknown")
     await store.create_task(rec)
-    subject, _adapter, _fallback = build(store)
+    subject, _adapter, _fallback, preflight = build(store)
 
     resolved = await subject.resolve(rec)
 
@@ -169,18 +186,69 @@ async def test_share_sources_are_classified_from_the_managed_resource(url, expec
     assert saved.source_disposition is expected
     assert saved.source_temp_resource_id == resolved.resource_id
     assert saved.openlist_transfer_source_path == resolved.source.path
+    assert preflight.calls == [(saved.provider, resolved.source.path)]
 
 
 async def test_plain_openlist_path_is_persistent_and_never_claimed_as_owned() -> None:
     store = AsyncInMemoryNetdiskRapidStore()
     rec = record(source_type="openlist_path", source_path="/media/Movie.mkv")
     await store.create_task(rec)
-    subject, _adapter, _fallback = build(store)
+    subject, _adapter, _fallback, preflight = build(store)
 
     resolved = await subject.resolve(rec)
 
     assert resolved.disposition is SourceDisposition.PERSISTENT_PATH
     assert resolved.resource_id is None
+    assert preflight.calls == []
+
+
+async def test_provider_for_raw_share_url_uses_sync_detector_without_creating_storage() -> None:
+    store = AsyncInMemoryNetdiskRapidStore()
+    subject, _adapter, fallback, preflight = build(store)
+    rec = record(
+        source_type="share_url",
+        source_path="https://www.guangyapan.com/s/raw-share-id",
+        provider="unknown",
+    )
+
+    provider = subject.provider_for(rec)
+
+    assert provider == "guangya_share"
+    assert fallback.dynamic_calls == []
+    assert preflight.calls == []
+
+
+async def test_managed_source_uses_resource_provider_for_file_preflight() -> None:
+    store = AsyncInMemoryNetdiskRapidStore()
+    expires_at = datetime.now(UTC) + timedelta(hours=1)
+    resource_id = "resource:thunder"
+    await store.upsert_temp_resource(
+        TemporaryResourceRecord(
+            resource_id,
+            "openlist_storage",
+            "thunder_share",
+            "/mount",
+            "storage-1",
+            "source-1",
+            expires_at,
+            "pending",
+        )
+    )
+    await store.acquire_temp_resource(resource_id, "task-1", expires_at)
+    rec = record(
+        source_type="openlist_path",
+        source_path="/mount/Movie.cas",
+        provider="openlist",
+        source_resource_id=resource_id,
+    )
+    await store.create_task(rec)
+    subject, _adapter, _fallback, preflight = build(store)
+
+    resolved = await subject.resolve(rec)
+
+    assert resolved.source.path == "/mount/Movie.cas"
+    assert preflight.calls == [("thunder_share", "/mount/Movie.cas")]
+    assert (await store.get_task(rec.task_id)).provider == "thunder_share"
 
 
 async def test_owned_openlist_path_requires_current_task_owner_lease() -> None:
@@ -204,7 +272,7 @@ async def test_owned_openlist_path_requires_current_task_owner_lease() -> None:
         owned_resource_id="resource:quark",
     )
     await store.create_task(rec)
-    subject, _adapter, _fallback = build(store)
+    subject, _adapter, _fallback, _preflight = build(store)
 
     with pytest.raises(NetdiskRapidError) as exc:
         await subject.resolve(rec)
@@ -221,7 +289,7 @@ async def test_persisted_owned_disposition_without_resource_record_is_rejected()
         resolved_path="/quark-tmp/Movie.mkv",
     )
     await store.create_task(rec)
-    subject, _adapter, _fallback = build(store)
+    subject, _adapter, _fallback, _preflight = build(store)
 
     with pytest.raises(NetdiskRapidError) as exc:
         await subject.resolve(rec)

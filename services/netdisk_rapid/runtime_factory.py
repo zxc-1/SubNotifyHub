@@ -226,6 +226,7 @@ class NetdiskRapidRuntimeFactory:
             detector=detector,
             openlist_adapter=openlist_adapter,
             fallback_resolver=fallback,
+            capability_gateway=capability_gateway,
         )
         rapid_executor = OpenListRapidExecutor(targets=targets)
         transfer_executor = OpenListTransferExecutor(

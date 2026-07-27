@@ -53,6 +53,8 @@ async def test_runtime_graph_wires_unified_openlist_ingest_components() -> None:
     assert not hasattr(runner, "move_executor")
     assert source_resolver._store is runner.store
     assert source_resolver._openlist_adapter is components.openlist_adapter
+    assert source_resolver._capability_gateway is components.capability_gateway
+    assert fallback.dynamic_manager.capability_gateway is components.capability_gateway
     assert transfer_executor._store is runner.store
     assert transfer_executor._openlist_api is openlist_api
     assert transfer_executor._target_resolver._openlist_api is openlist_api

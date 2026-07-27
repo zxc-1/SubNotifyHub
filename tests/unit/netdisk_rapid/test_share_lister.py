@@ -131,7 +131,7 @@ class _FakeTaskService:
     def __init__(self) -> None:
         self.paths: list[str] = []
         self.owned_paths: list[tuple[str, str]] = []
-        self.managed_paths: list[tuple[str, str]] = []
+        self.managed_paths: list[tuple[str, str, str, str | None, str | None]] = []
 
     async def submit_openlist_path(self, *, path, target_cid, target_type):
         self.paths.append(path)
@@ -146,9 +146,19 @@ class _FakeTaskService:
 
         return SimpleNamespace(task_id=f"task-{len(self.paths)}", status="pending")
 
-    async def submit_managed_openlist_path(self, *, path, target_cid, target_type, source_temp_resource_id):
+    async def submit_managed_openlist_path(
+        self,
+        *,
+        path,
+        target_cid,
+        target_type,
+        source_temp_resource_id,
+        provider,
+        source_share_id=None,
+        source_password=None,
+    ):
         self.paths.append(path)
-        self.managed_paths.append((path, source_temp_resource_id))
+        self.managed_paths.append((path, source_temp_resource_id, provider, source_share_id, source_password))
         from types import SimpleNamespace
 
         return SimpleNamespace(task_id=f"task-{len(self.paths)}", status="pending")
@@ -163,7 +173,7 @@ async def test_facade_submit_selection_submits_each_dynamic_path_and_holds_mount
 
     receipts = await facade.submit_selection(
         raw_url="https://www.123pan.com/s/pan123",
-        password=None,
+        password="secret-password",
         refs=["/mount/a.mkv", "/mount/b.mkv"],
         target_cid="0",
         target_type="115_normal",
@@ -172,8 +182,8 @@ async def test_facade_submit_selection_submits_each_dynamic_path_and_holds_mount
     assert [r.task_id for r in receipts] == ["task-1", "task-2"]
     assert task_service.paths == ["/mount/a.mkv", "/mount/b.mkv"]
     assert task_service.managed_paths == [
-        ("/mount/a.mkv", "openlist-dynamic:123_share:pan123"),
-        ("/mount/b.mkv", "openlist-dynamic:123_share:pan123"),
+        ("/mount/a.mkv", "openlist-dynamic:123_share:pan123", "123_share", "pan123", "secret-password"),
+        ("/mount/b.mkv", "openlist-dynamic:123_share:pan123", "123_share", "pan123", "secret-password"),
     ]
     # 提交时由 task owner 接管资源，随后释放 selection owner。
     assert dynamic.acquired == [("123_share", "selection:123_share:pan123")]

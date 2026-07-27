@@ -90,6 +90,9 @@ class NetdiskRapidFacade:
                         target_cid=target_cid,
                         target_type=target_type,
                         source_temp_resource_id=resource_id,
+                        provider=detected.provider,
+                        source_share_id=detected.share_id,
+                        source_password=detected.password,
                     )
                 )
         finally:

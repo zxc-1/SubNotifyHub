@@ -38,24 +38,24 @@ class OpenListSourceResolver:
         detector: Any,
         openlist_adapter: Any,
         fallback_resolver: Any,
+        capability_gateway: Any,
     ) -> None:
         self._store = store
         self._detector = detector
         self._openlist_adapter = openlist_adapter
         self._fallback_resolver = fallback_resolver
+        self._capability_gateway = capability_gateway
 
     async def resolve(self, record: TransferTaskRecord) -> ResolvedOpenListSource:
         if record.source_disposition is not None and record.openlist_transfer_source_path:
-            resolved = await self._restore(record)
-            await self._persist(record, resolved, provider=record.provider)
-            return resolved
+            resolved, resource = await self._restore(record)
+            return await self._finish(record, resolved, resource=resource)
         if record.source_type == "share_url":
             provider_hint = record.provider if record.provider != "unknown" else None
             detected = await maybe_await(self._detector.detect(ShareInput(record.source_path, record.source_password, provider_hint)))
             fallback = await maybe_await(self._fallback_resolver.resolve_dynamic_share(detected, owner_id=record.task_id))
-            resolved = await self._from_managed_fallback(record, fallback)
-            await self._persist(record, resolved, provider=detected.provider)
-            return resolved
+            resolved, resource = await self._from_managed_fallback(record, fallback)
+            return await self._finish(record, resolved, detected=detected, resource=resource)
         if record.source_type in {"openlist_path", "dynamic_share"}:
             openlist_input = OpenListInput("path", record.source_path, None, None, None)
         elif record.source_type == "openlist_share":
@@ -70,7 +70,7 @@ class OpenListSourceResolver:
             raise NetdiskRapidError("SOURCE_TYPE_UNSUPPORTED", f"unsupported OpenList source type: {record.source_type}")
         source = await maybe_await(self._openlist_adapter.object_for_input(openlist_input))
         fallback = await maybe_await(self._fallback_resolver.resolve_source(source))
-        disposition, resource_id = await self._classify_existing(record, fallback.source.path)
+        disposition, resource_id, resource = await self._classify_existing(record, fallback.source.path)
         resolved = ResolvedOpenListSource(
             source=self._file_source(fallback.source),
             range_reader=fallback.range_reader,
@@ -78,12 +78,11 @@ class OpenListSourceResolver:
             resource_id=resource_id,
             release=getattr(fallback, "release", None),
         )
-        await self._persist(record, resolved, provider=record.provider)
-        return resolved
+        return await self._finish(record, resolved, resource=resource)
 
-    async def _restore(self, record: TransferTaskRecord) -> ResolvedOpenListSource:
+    async def _restore(self, record: TransferTaskRecord) -> tuple[ResolvedOpenListSource, Any | None]:
         path = self._file_path(record.openlist_transfer_source_path)
-        disposition, resource_id = await self._classify_existing(record, path)
+        disposition, resource_id, resource = await self._classify_existing(record, path)
         if record.openlist_transfer_task_id is not None:
             source = SourceObject(
                 provider=record.provider,
@@ -94,35 +93,41 @@ class OpenListSourceResolver:
                 is_dir=False,
                 capability=SourceCapability(),
             )
-            return ResolvedOpenListSource(source, None, disposition, resource_id)
+            return ResolvedOpenListSource(source, None, disposition, resource_id), resource
         source = await maybe_await(self._openlist_adapter.object_for_input(OpenListInput("path", path, None, None, None)))
         fallback = await maybe_await(self._fallback_resolver.resolve_source(source))
-        return ResolvedOpenListSource(
-            self._file_source(fallback.source),
-            fallback.range_reader,
-            disposition,
-            resource_id,
-            getattr(fallback, "release", None),
+        return (
+            ResolvedOpenListSource(
+                self._file_source(fallback.source),
+                fallback.range_reader,
+                disposition,
+                resource_id,
+                getattr(fallback, "release", None),
+            ),
+            resource,
         )
 
-    async def _from_managed_fallback(self, record: TransferTaskRecord, fallback: Any) -> ResolvedOpenListSource:
+    async def _from_managed_fallback(self, record: TransferTaskRecord, fallback: Any) -> tuple[ResolvedOpenListSource, Any]:
         resource_id = self._resource_id(getattr(fallback, "resource_id", None))
         source = self._file_source(fallback.source)
         resource = await maybe_await(self._store.get_temp_resource(resource_id))
         disposition = await self._managed_disposition(record, resource_id, resource, source.path)
-        return ResolvedOpenListSource(
-            source,
-            fallback.range_reader,
-            disposition,
-            resource_id,
-            getattr(fallback, "release", None),
+        return (
+            ResolvedOpenListSource(
+                source,
+                fallback.range_reader,
+                disposition,
+                resource_id,
+                getattr(fallback, "release", None),
+            ),
+            resource,
         )
 
     async def _classify_existing(
         self,
         record: TransferTaskRecord,
         source_path: str,
-    ) -> tuple[SourceDisposition, str | None]:
+    ) -> tuple[SourceDisposition, str | None, Any | None]:
         resource_value = record.source_temp_resource_id or record.owned_temp_resource_id
         if resource_value is None:
             if record.source_disposition in {
@@ -130,7 +135,7 @@ class OpenListSourceResolver:
                 SourceDisposition.TEMPORARY_READONLY_MOUNT,
             }:
                 self._not_owned("managed OpenList source resource identity is missing")
-            return SourceDisposition.PERSISTENT_PATH, None
+            return SourceDisposition.PERSISTENT_PATH, None, None
         resource_id = self._resource_id(resource_value)
         resource = await maybe_await(self._store.get_temp_resource(resource_id))
         disposition = await self._managed_disposition(record, resource_id, resource, source_path)
@@ -138,7 +143,43 @@ class OpenListSourceResolver:
             self._not_owned("claimed owned OpenList source is not a provider saved resource")
         if record.source_disposition is not None and record.source_disposition is not disposition:
             self._not_owned("persisted OpenList source disposition does not match its resource")
-        return disposition, resource_id
+        return disposition, resource_id, resource
+
+    def provider_for(
+        self,
+        record: TransferTaskRecord,
+        *,
+        detected: Any | None = None,
+        resource: Any | None = None,
+    ) -> str:
+        if detected is not None:
+            return str(detected.provider)
+        persisted = str(record.provider or "").strip()
+        if persisted not in {"", "unknown", "openlist"}:
+            return persisted
+        if record.source_type == "share_url":
+            provider_hint = persisted if persisted not in {"", "unknown"} else None
+            result = self._detector.detect(ShareInput(record.source_path, record.source_password, provider_hint))
+            return str(result.provider)
+        if resource is not None and (record.source_temp_resource_id or record.owned_temp_resource_id):
+            resource_provider = str(getattr(resource, "provider", "") or "").strip()
+            if resource_provider:
+                return resource_provider
+        return "openlist"
+
+    async def _finish(
+        self,
+        record: TransferTaskRecord,
+        resolved: ResolvedOpenListSource,
+        *,
+        detected: Any | None = None,
+        resource: Any | None = None,
+    ) -> ResolvedOpenListSource:
+        provider = self.provider_for(record, detected=detected, resource=resource)
+        if provider != "openlist":
+            await maybe_await(self._capability_gateway.require_source_ready(provider, resolved.source.path))
+        await self._persist(record, resolved, provider=provider)
+        return resolved
 
     async def _managed_disposition(
         self,

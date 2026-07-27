@@ -168,9 +168,17 @@ async def test_submit_managed_openlist_path_persists_readonly_resource_and_task_
         target_cid="0",
         target_type="115_normal",
         source_temp_resource_id="openlist-dynamic:123_share:abc",
+        provider="123_share",
+        source_share_id="raw-share-id",
+        source_password="secret-password",
     )
 
     record = await store.get_task(receipt.task_id)
+    assert record.provider == "123_share"
+    assert record.source_share_id == "raw-share-id"
+    assert record.source_password == "secret-password"
+    assert record.source_password_required is True
+    assert "secret-password" not in repr(record)
     assert record.owned_temp_resource_id is None
     assert record.source_temp_resource_id == "openlist-dynamic:123_share:abc"
     assert record.source_disposition is rapid_models.SourceDisposition.TEMPORARY_READONLY_MOUNT
@@ -180,6 +188,10 @@ async def test_submit_managed_openlist_path_persists_readonly_resource_and_task_
         now,
     )
     assert worker.enqueued == [receipt.task_id]
+    view = await svc.get_task(receipt.task_id)
+    assert not hasattr(view, "source_temp_resource_id")
+    assert not hasattr(view, "source_share_id")
+    assert not hasattr(view, "source_password")
 
 
 async def test_submit_owned_openlist_path_rejects_blank_resource_identity():
