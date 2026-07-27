@@ -5,6 +5,7 @@ from typing import Any, Callable
 
 from core.logging import get_biz_logger_adapter
 from services.netdisk_rapid.execution import StageProgressSink, TransferUsecaseResult
+from services.netdisk_rapid.provider_execution_gate import ProviderExecutionGate
 from services.netdisk_rapid.sanitization import redact_sensitive_text
 
 biz = get_biz_logger_adapter(__name__)
@@ -20,11 +21,13 @@ class OpenListIngestExecutor:
         rapid_executor: Any,
         transfer_executor: Any,
         cleaner: Any,
+        execution_gate: ProviderExecutionGate | None = None,
     ) -> None:
         self.source_resolver = source_resolver
         self.rapid_executor = rapid_executor
         self.transfer_executor = transfer_executor
         self.cleaner = cleaner
+        self.execution_gate = execution_gate or ProviderExecutionGate()
 
     async def execute(
         self,
@@ -33,9 +36,25 @@ class OpenListIngestExecutor:
         progress_sink: StageProgressSink | None,
         cancel_requested: Callable[[], bool],
     ) -> TransferUsecaseResult:
-        resolved = await self.source_resolver.resolve(record)
+        provider = self.source_resolver.provider_for(record)
+        async with self.execution_gate.hold(provider):
+            return await self._execute_held(
+                record,
+                progress_sink=progress_sink,
+                cancel_requested=cancel_requested,
+            )
+
+    async def _execute_held(
+        self,
+        record: Any,
+        *,
+        progress_sink: StageProgressSink | None,
+        cancel_requested: Callable[[], bool],
+    ) -> TransferUsecaseResult:
+        resolved = None
         succeeded = False
         try:
+            resolved = await self.source_resolver.resolve(record)
             rapid_result: TransferUsecaseResult | None = None
             if record.openlist_transfer_task_id is None:
                 rapid_result = await self.rapid_executor.attempt(
@@ -65,7 +84,10 @@ class OpenListIngestExecutor:
             return result
         finally:
             if not succeeded:
-                await self._release_after_failure(resolved, record.task_id)
+                if resolved is None:
+                    await self._release_unresolved(record)
+                else:
+                    await self._release_after_failure(resolved, record.task_id)
 
     async def release_task(self, record: Any) -> None:
         resource_id = getattr(record, "source_temp_resource_id", None)
@@ -97,5 +119,15 @@ class OpenListIngestExecutor:
             biz.warn(
                 "受管中转 owner 释放失败：后台清理将按租约继续回收。",
                 task_id=task_id,
+                error=redact_sensitive_text(exc),
+            )
+
+    async def _release_unresolved(self, record: Any) -> None:
+        try:
+            await self.release_task(record)
+        except Exception as exc:
+            biz.warn(
+                "受管中转 owner 释放失败：后台清理将按租约继续回收。",
+                task_id=record.task_id,
                 error=redact_sensitive_text(exc),
             )

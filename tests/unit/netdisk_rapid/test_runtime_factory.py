@@ -9,6 +9,7 @@ from fastapi import FastAPI
 
 from services.netdisk_rapid import runtime_factory as runtime_factory_module
 from services.netdisk_rapid.persistent_store import PersistentNetdiskRapidStore
+from services.netdisk_rapid.provider_execution_gate import ProviderExecutionGate
 from services.netdisk_rapid.runtime_factory import NetdiskRapidRuntimeFactory, _cleanup_loop
 from services.netdisk_rapid.task_store import AsyncInMemoryNetdiskRapidStore
 
@@ -62,6 +63,19 @@ async def test_runtime_graph_wires_unified_openlist_ingest_components() -> None:
     assert ingest.cleaner._store is runner.store
     assert fallback.provider_bridges["quark_share"].provider_name == "quark_share"
     assert fallback.provider_bridges["uc_share"].provider_name == "uc_share"
+
+
+async def test_runtime_graph_builds_a_fresh_guangya_execution_gate() -> None:
+    first = await build_runtime_components()
+    second = await build_runtime_components()
+
+    first_gate = first.runner.ingest_executor.execution_gate
+    second_gate = second.runner.ingest_executor.execution_gate
+
+    assert isinstance(first_gate, ProviderExecutionGate)
+    assert first_gate is not second_gate
+    assert set(first_gate._semaphores) == {"guangya_share"}
+    assert first_gate._semaphores["guangya_share"]._value == 1
 
 
 async def test_runtime_graph_does_not_register_115_as_a_rapid_source() -> None:

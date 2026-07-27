@@ -76,6 +76,9 @@ class Resolver:
         self.events.append("resolve")
         return self.value
 
+    def provider_for(self, record):
+        return record.provider
+
 
 class Rapid:
     def __init__(self, result, events):
