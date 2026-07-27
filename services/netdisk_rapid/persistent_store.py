@@ -539,6 +539,8 @@ def _decode_batch(payload: dict[str, Any]) -> BatchTaskRecord:
     data["expansion_status"] = BatchExpansionStatus(data["expansion_status"])
     data["created_at"] = _dt(data["created_at"])
     data["updated_at"] = _dt(data["updated_at"])
+    if data.get("source_disposition") is not None:
+        data["source_disposition"] = SourceDisposition(data["source_disposition"])
     if data.get("total_count") is not None:
         data["total_count"] = _non_negative_int(data["total_count"])
     if "discovered_count" in data:

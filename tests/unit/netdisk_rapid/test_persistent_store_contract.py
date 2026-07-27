@@ -305,6 +305,27 @@ async def test_openlist_transfer_binding_patch_round_trips(store):
     assert reopened.openlist_transfer_retry_requested is True
 
 
+async def test_managed_batch_source_fields_round_trip(store):
+    ts = now()
+    batch = BatchTaskRecord(
+        batch_id="batch-managed",
+        status=BatchStatus.PENDING,
+        expansion_status=BatchExpansionStatus.PENDING,
+        target_type="115_normal",
+        target_cid="0",
+        source_path="/mount/Season",
+        created_at=ts,
+        updated_at=ts,
+        provider="guangya_share",
+        source_disposition=rapid_models.SourceDisposition.TEMPORARY_READONLY_MOUNT,
+        source_temp_resource_id="openlist-dynamic:guangya_share:hash",
+    )
+
+    await store.create_batch(batch)
+
+    assert await store.get_batch(batch.batch_id) == batch
+
+
 async def test_legacy_openlist_move_payload_migrates_to_generic_binding(tmp_path):
     db_path = tmp_path / "runtime.db"
     store = PersistentNetdiskRapidStore(db_path)

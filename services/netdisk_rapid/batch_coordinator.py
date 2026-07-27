@@ -30,10 +30,11 @@ class BatchTransferCoordinator:
         batch = await self.store.get_batch(batch_id)
         if batch is None:
             raise KeyError(batch_id)
-        if batch.status in {BatchStatus.CANCELLED, BatchStatus.CANCEL_REQUESTED}:
-            return
-        await self.store.update_batch(batch_id, BatchTaskPatch(status=BatchStatus.RUNNING, expansion_status=BatchExpansionStatus.RUNNING))
+        resource_id = batch.source_temp_resource_id
         try:
+            if batch.status in {BatchStatus.CANCELLED, BatchStatus.CANCEL_REQUESTED}:
+                return
+            await self.store.update_batch(batch_id, BatchTaskPatch(status=BatchStatus.RUNNING, expansion_status=BatchExpansionStatus.RUNNING))
             await self._expand_path(batch_id, batch.source_path, recursive=batch.recursive, per_page=self.default_per_page)
             batch = await self.store.get_batch(batch_id)
             if batch is None or batch.status in {BatchStatus.CANCELLED, BatchStatus.CANCEL_REQUESTED}:
@@ -52,6 +53,9 @@ class BatchTransferCoordinator:
                 ),
             )
             raise
+        finally:
+            if resource_id is not None:
+                await self.store.release_temp_resource_owner(resource_id, batch_id)
 
     async def recompute_batch_status(self, batch_id: str):
         await self.store.recompute_batch_counters(batch_id)
@@ -117,6 +121,9 @@ class BatchTransferCoordinator:
             source_path=source.path,
             target_cid=batch.target_cid,
             target_type=batch.target_type,
+            provider=batch.provider,
+            source_disposition=batch.source_disposition,
+            source_temp_resource_id=batch.source_temp_resource_id,
         )
         await self._upsert_item(batch_id, source, TaskStatus.PENDING, task_id=receipt.task_id)
 

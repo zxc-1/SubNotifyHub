@@ -391,6 +391,9 @@ class BatchTaskRecord:
     source_path: str
     created_at: datetime
     updated_at: datetime
+    provider: str = "openlist"
+    source_disposition: SourceDisposition | None = None
+    source_temp_resource_id: str | None = None
     total_count: int | None = None
     discovered_count: int = 0
     runnable_count: int = 0

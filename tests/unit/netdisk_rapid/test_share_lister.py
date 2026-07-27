@@ -64,7 +64,7 @@ class FakeDynamicManager:
         from types import SimpleNamespace
 
         self.acquired.append((detected.provider, owner_id))
-        return SimpleNamespace(temporary=SimpleNamespace(resource_id="openlist-dynamic:123_share:pan123"))
+        return SimpleNamespace(temporary=SimpleNamespace(resource_id=f"openlist-dynamic:{detected.provider}:{detected.share_id}"))
 
     async def release(self, resource_id: str, owner_id: str):
         self.released.append((resource_id, owner_id))
@@ -132,6 +132,7 @@ class _FakeTaskService:
         self.paths: list[str] = []
         self.owned_paths: list[tuple[str, str]] = []
         self.managed_paths: list[tuple[str, str, str, str | None, str | None]] = []
+        self.managed_directories: list[dict[str, object]] = []
 
     async def submit_openlist_path(self, *, path, target_cid, target_type):
         self.paths.append(path)
@@ -163,6 +164,12 @@ class _FakeTaskService:
 
         return SimpleNamespace(task_id=f"task-{len(self.paths)}", status="pending")
 
+    async def submit_managed_openlist_directory(self, **kwargs):
+        self.managed_directories.append(dict(kwargs))
+        from types import SimpleNamespace
+
+        return SimpleNamespace(batch_id="batch-1", status="pending")
+
 
 async def test_facade_submit_selection_submits_each_dynamic_path_and_holds_mount() -> None:
     from services.netdisk_rapid.facade import NetdiskRapidFacade
@@ -188,6 +195,39 @@ async def test_facade_submit_selection_submits_each_dynamic_path_and_holds_mount
     # 提交时由 task owner 接管资源，随后释放 selection owner。
     assert dynamic.acquired == [("123_share", "selection:123_share:pan123")]
     assert dynamic.released == [("openlist-dynamic:123_share:pan123", "selection:123_share:pan123")]
+
+
+async def test_facade_submit_dynamic_directory_transfers_mount_to_batch_owner() -> None:
+    from services.netdisk_rapid.facade import NetdiskRapidFacade
+    from services.netdisk_rapid.options import RapidBatchOptions
+
+    lister, _bridge, dynamic = build_lister()
+    task_service = _FakeTaskService()
+    facade = NetdiskRapidFacade(task_service, capability_gateway=object(), share_lister=lister)
+    options = RapidBatchOptions(recursive=True)
+
+    receipt = await facade.submit_dynamic_directory(
+        raw_url="https://www.guangyapan.com/s/gy123",
+        password="secret-password",
+        path="/mount/Season",
+        target_cid="0",
+        target_type="115_normal",
+        options=options,
+    )
+
+    assert receipt.batch_id == "batch-1"
+    assert task_service.managed_directories == [
+        {
+            "path": "/mount/Season",
+            "target_cid": "0",
+            "target_type": "115_normal",
+            "options": options,
+            "provider": "guangya_share",
+            "source_temp_resource_id": "openlist-dynamic:guangya_share:gy123",
+        }
+    ]
+    assert dynamic.acquired == [("guangya_share", "selection:guangya_share:gy123")]
+    assert dynamic.released == [("openlist-dynamic:guangya_share:gy123", "selection:guangya_share:gy123")]
 
 
 async def test_facade_submit_selection_quark_routes_through_bridge_save_selection() -> None:

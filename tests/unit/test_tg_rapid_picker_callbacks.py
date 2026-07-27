@@ -313,7 +313,7 @@ async def test_dall_submits_directory_for_path_ref_provider(monkeypatch: pytest.
     called = {"path": None}
 
     class FakeFacade:
-        async def submit_openlist_directory(self, *, path: str, **_kwargs: Any):
+        async def submit_dynamic_directory(self, *, path: str, **_kwargs: Any):
             called["path"] = path
             return SimpleNamespace(batch_id="batch-1")
 
@@ -328,10 +328,15 @@ async def test_dall_submits_directory_for_path_ref_provider(monkeypatch: pytest.
     assert any("批量秒传" in s for s in sends)
 
 
-def _dynamic_dir_facade(called: dict, *, preview: tuple[int, int, bool] = (7, 5 * 1024 * 1024 * 1024, False)):
+def _dynamic_dir_facade(
+    called: dict,
+    *,
+    preview: tuple[int, int, bool] = (7, 5 * 1024 * 1024 * 1024, False),
+    provider: str = "baidu_share",
+):
     class FakeLister:
         def detect(self, _url: str, _pw: str | None):
-            return SimpleNamespace(provider="baidu_share", share_id="x")
+            return SimpleNamespace(provider=provider, share_id="x")
 
         def is_bridge(self, _detected: Any) -> bool:
             return False
@@ -346,8 +351,9 @@ def _dynamic_dir_facade(called: dict, *, preview: tuple[int, int, bool] = (7, 5 
             called["preview_path"] = path
             return preview
 
-        async def submit_openlist_directory(self, *, path: str, **_kwargs: Any):
+        async def submit_dynamic_directory(self, *, path: str, **kwargs: Any):
             called["submit_path"] = path
+            called["submission"] = {"path": path, **kwargs}
             return SimpleNamespace(batch_id="batch-9")
 
     return FakeFacade()
@@ -400,7 +406,7 @@ async def test_dall_dynamic_directory_previews_before_submit(monkeypatch: pytest
 
 
 async def test_dcfm_confirms_dynamic_directory_via_batch(monkeypatch: pytest.MonkeyPatch) -> None:
-    # 确认后 dynamic 走 submit_openlist_directory 建批任务（batch watcher），非逐文件聚合。
+    # 确认后 dynamic 走 submit_dynamic_directory 建受管批任务（batch watcher），非逐文件聚合。
     edits: list = []
     sends: list = []
 
@@ -428,6 +434,39 @@ async def test_dcfm_confirms_dynamic_directory_via_batch(monkeypatch: pytest.Mon
     assert called["submit_path"] == "/mount/season1"
     assert pick_jobs.get_pick_job(token) is None
     assert any("批量秒传" in s for s in sends)
+
+
+@pytest.mark.parametrize(
+    ("provider", "url", "password"),
+    [
+        ("baidu_share", "https://pan.baidu.com/s/x", "bd-pw"),
+        ("189_share", "https://cloud.189.cn/t/share?code=x", "189-pw"),
+        ("thunder_share", "https://pan.xunlei.com/s/x", "xl-pw"),
+        ("guangya_share", "https://www.guangyapan.com/s/x", "gy-pw"),
+    ],
+)
+async def test_dynamic_directory_helper_preserves_share_context(
+    monkeypatch: pytest.MonkeyPatch,
+    provider: str,
+    url: str,
+    password: str,
+) -> None:
+    called: dict = {}
+    facade = _dynamic_dir_facade(called, provider=provider)
+    job = SimpleNamespace(url=url, password=password, chat_id=1001)
+    target = service.RapidTargetDir(cid="0", label="默认目录")
+    monkeypatch.setattr(service, "schedule_rapid_batch_terminal_notification", _noop_schedule_batch)
+
+    await service._submit_dynamic_directory_and_watch(facade, job, "/mount/Season", target)
+
+    assert called["submission"] == {
+        "raw_url": url,
+        "password": password,
+        "path": "/mount/Season",
+        "target_cid": "0",
+        "target_type": "115_normal",
+        "options": service.RapidBatchOptions(recursive=True),
+    }
 
 
 def _dynamic_listing() -> RapidShareListing:

@@ -3,10 +3,14 @@ from datetime import UTC, datetime, timedelta
 import services.netdisk_rapid.models as rapid_models
 from services.netdisk_rapid.errors import NetdiskRapidError
 from services.netdisk_rapid.models import (
+    BatchExpansionStatus,
+    BatchStatus,
+    BatchTaskRecord,
     HashBundle,
     MaterialMode,
     OpenListInput,
     SourceCapability,
+    SourceDisposition,
     SourceObject,
     SourceStage,
     TaskStatus,
@@ -40,6 +44,27 @@ def test_openlist_ingest_contract_uses_explicit_source_and_operation_values():
     assert rapid_models.OpenListTransferOperation.COPY.value == "copy"
     assert rapid_models.OpenListTransferOperation.MOVE.value == "move"
     assert rapid_models.TransferMode.OPENLIST_COPY.value == "openlist_copy"
+
+
+def test_batch_task_record_keeps_managed_source_fields_internal() -> None:
+    now = datetime.now(UTC)
+    record = BatchTaskRecord(
+        batch_id="batch-1",
+        status=BatchStatus.PENDING,
+        expansion_status=BatchExpansionStatus.PENDING,
+        target_type="115_normal",
+        target_cid="0",
+        source_path="/mount/Season",
+        created_at=now,
+        updated_at=now,
+        provider="guangya_share",
+        source_disposition=SourceDisposition.TEMPORARY_READONLY_MOUNT,
+        source_temp_resource_id="openlist-dynamic:guangya_share:hash",
+    )
+
+    assert record.provider == "guangya_share"
+    assert record.source_disposition is SourceDisposition.TEMPORARY_READONLY_MOUNT
+    assert record.source_temp_resource_id == "openlist-dynamic:guangya_share:hash"
 
 
 def test_openlist_move_status_is_an_explicit_string():

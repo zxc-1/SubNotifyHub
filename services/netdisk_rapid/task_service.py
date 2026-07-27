@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import posixpath
 import uuid
 from datetime import UTC, datetime
 from typing import AsyncIterator, Literal
@@ -190,6 +191,85 @@ class NetdiskRapidTaskService:
         )
         if self.batch_worker is not None and hasattr(self.batch_worker, "enqueue_batch"):
             await self.batch_worker.enqueue_batch(batch_id)
+        return RapidBatchSubmitReceipt(batch_id, "batch", "pending", "pending", None, 0, accepted_at)
+
+    async def submit_managed_openlist_directory(
+        self,
+        *,
+        path: str,
+        target_cid: str,
+        target_type: TargetType,
+        options: RapidBatchOptions,
+        provider: str,
+        source_temp_resource_id: str,
+    ) -> RapidBatchSubmitReceipt:
+        spec = require_dynamic_openlist_provider(provider)
+        resource_id = str(source_temp_resource_id or "").strip()
+        if not resource_id:
+            raise NetdiskRapidError(
+                "OPENLIST_TRANSFER_SOURCE_NOT_OWNED",
+                "managed temporary resource identity is required",
+            )
+        accepted_at = _now()
+        resource = await self.store.get_temp_resource(resource_id)
+        if resource is None or resource.resource_type != "openlist_storage":
+            raise NetdiskRapidError(
+                "OPENLIST_TRANSFER_SOURCE_NOT_OWNED",
+                "managed temporary resource was not found",
+            )
+        if resource.provider != spec.name:
+            raise NetdiskRapidError(
+                "OPENLIST_TRANSFER_SOURCE_NOT_OWNED",
+                "managed temporary resource provider does not match",
+            )
+        if resource.expires_at <= accepted_at:
+            raise NetdiskRapidError(
+                "OPENLIST_TRANSFER_SOURCE_NOT_OWNED",
+                "managed temporary resource lease has expired",
+            )
+        source_path = str(path or "")
+        segments = source_path.split("/")[1:]
+        mount_path = str(resource.mount_path or "").rstrip("/")
+        invalid_path = (
+            not source_path.startswith("/")
+            or source_path.endswith("/")
+            or "\\" in source_path
+            or any(segment in {"", ".", ".."} for segment in segments)
+            or posixpath.normpath(source_path) != source_path
+        )
+        outside_mount = source_path != mount_path and not source_path.startswith(f"{mount_path}/")
+        if not mount_path or invalid_path or outside_mount:
+            raise NetdiskRapidError(
+                "OPENLIST_TRANSFER_SOURCE_NOT_OWNED",
+                "source path is outside its managed temporary resource",
+            )
+        effective = build_effective_batch_options(self.global_options, options)
+        batch_id = f"netdisk-rapid-batch-{uuid.uuid4().hex}"
+        batch = BatchTaskRecord(
+            batch_id=batch_id,
+            status=BatchStatus.PENDING,
+            expansion_status=BatchExpansionStatus.PENDING,
+            target_type=target_type,
+            target_cid=target_cid,
+            source_path=source_path,
+            created_at=accepted_at,
+            updated_at=accepted_at,
+            provider=spec.name,
+            source_disposition=SourceDisposition.TEMPORARY_READONLY_MOUNT,
+            source_temp_resource_id=resource_id,
+            total_count=None,
+            discovered_count=0,
+            recursive=effective.recursive,
+            concurrency=effective.concurrency,
+        )
+        await self.store.acquire_temp_resource(resource_id, batch_id, resource.expires_at)
+        try:
+            await self.store.create_batch(batch)
+            if self.batch_worker is not None and hasattr(self.batch_worker, "enqueue_batch"):
+                await self.batch_worker.enqueue_batch(batch_id)
+        except BaseException:
+            await self.store.release_temp_resource_owner(resource_id, batch_id)
+            raise
         return RapidBatchSubmitReceipt(batch_id, "batch", "pending", "pending", None, 0, accepted_at)
 
     async def submit_multi_target(
@@ -559,6 +639,9 @@ class NetdiskRapidTaskService:
         source_path: str,
         target_cid: str,
         target_type: TargetType,
+        provider: str = "openlist",
+        source_disposition: SourceDisposition | None = None,
+        source_temp_resource_id: str | None = None,
     ) -> RapidSubmitReceipt:
         existing = await self._find_existing_batch_task(batch_id, source_identity, target_type, target_cid)
         if existing is not None:
@@ -567,12 +650,14 @@ class NetdiskRapidTaskService:
             return RapidSubmitReceipt(existing.task_id, "task", "pending", existing.created_at)
         return await self._create_task(
             source_type="openlist_path",
-            provider="openlist",
+            provider=provider,
             source_identity=source_identity,
             source_path=source_path,
             target_cid=target_cid,
             target_type=target_type,
             batch_id=batch_id,
+            source_disposition=source_disposition,
+            source_temp_resource_id=source_temp_resource_id,
         )
 
     async def _find_existing_batch_task(
