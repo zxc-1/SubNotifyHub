@@ -225,13 +225,37 @@ def test_capabilities_route_is_admin_only_refreshable_and_redacted() -> None:
         response = client.get("/api/netdisk-rapid/capabilities?refresh=true")
 
     assert response.status_code == 200
-    data = response.json()["data"]
+    body = response.json()
+    data = body["data"]
     assert facade.capability_refresh_values == [True]
     assert data["mode"] == "discovered"
     assert data["providers"][0]["status"] == "ready"
     assert data["providers"][1]["status"] == "not_configured"
-    assert "secret" not in str(data)
-    assert "upstream.invalid" not in str(data)
+    assert [item["provider"] for item in data["providers"]] == [
+        "quark_share",
+        "uc_share",
+        "baidu_share",
+        "123_share",
+        "189_share",
+        "thunder_share",
+        "pikpak_share",
+        "aliyun_share",
+        "guangya_share",
+    ]
+    assert [item["label"] for item in data["providers"]] == [
+        "夸克",
+        "UC",
+        "百度",
+        "123云盘",
+        "天翼云盘",
+        "迅雷",
+        "PikPak",
+        "阿里云盘",
+        "光鸭网盘",
+    ]
+    assert "secret" not in str(body)
+    assert "upstream.invalid" not in str(body)
+    assert set(body) == {"success", "data", "error", "timestamp", "trace_id"}
     assert set(data) == {"mode", "checked_at", "providers"}
     assert all(set(item) == {"provider", "label", "status", "message"} for item in data["providers"])
 
@@ -257,6 +281,18 @@ def test_capabilities_route_legacy_lists_all_dynamic_providers() -> None:
         "guangya_share",
     ]
     assert {item["status"] for item in providers} == {"legacy"}
+
+
+def test_capabilities_probe_missing_config_uses_powerlist_product_name() -> None:
+    with _client(enabled=True, facade=FakeFacade()) as client:
+        response = client.post("/api/netdisk-rapid/capabilities/probe", json={})
+
+    assert response.status_code == 400
+    assert response.json()["error"] == {
+        "code": "RAPID_PROBE_CONFIG_MISSING",
+        "message": "缺少 PowerList Base URL 或 Token",
+        "details": None,
+    }
 
 
 def test_capabilities_route_maps_non_temporary_provider_to_unsupported() -> None:

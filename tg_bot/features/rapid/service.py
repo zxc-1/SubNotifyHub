@@ -829,7 +829,7 @@ def _format_confirmation_prompt(ctx: RapidTaskNotificationContext, task: Any) ->
         f"来源：{provider}",
         f"目标：{target_label}",
         f"任务：{task_id}",
-        "继续后将先尝试 115 秒传；未命中则通过 OpenList 传输。",
+        "继续后将先尝试 115 秒传；未命中则通过 PowerList 传输。",
     ]
     keyboard = {
         "inline_keyboard": [
@@ -1117,7 +1117,7 @@ async def build_config_check_text(*, facade: Any | None = None) -> str:
         "",
         f"Rapid：{_enabled_text(getattr(settings, 'NETDISK_RAPID_ENABLED', True))}",
         (
-            "OpenList："
+            "PowerList（OpenList v4 兼容）："
             f"{_configured_label(getattr(settings, 'NETDISK_RAPID_OPENLIST_BASE_URL', None), 'Base URL')} / "
             f"{_configured_label(getattr(settings, 'NETDISK_RAPID_OPENLIST_TOKEN', None), 'Token')}"
         ),
