@@ -10,6 +10,7 @@ from services.netdisk_rapid.errors import NetdiskRapidError
 from services.netdisk_rapid.models import (
     BatchExpansionStatus,
     BatchStatus,
+    BatchTaskPatch,
     HashBundle,
     SourceCapability,
     SourceDisposition,
@@ -230,6 +231,17 @@ async def test_managed_batch_releases_batch_owner_when_expansion_fails() -> None
     assert await store.has_active_temp_resource_owner(resource.resource_id, batch_id, datetime.now(UTC)) is False
 
 
+@pytest.mark.parametrize("status", [BatchStatus.CANCELLED, BatchStatus.CANCEL_REQUESTED])
+async def test_managed_batch_releases_batch_owner_when_cancelled_before_expansion(status: BatchStatus) -> None:
+    coordinator, store, worker, _batch_worker, batch_id, resource = await setup_managed_batch()
+    await store.update_batch(batch_id, BatchTaskPatch(status=status))
+
+    await coordinator.start(batch_id)
+
+    assert await store.has_active_temp_resource_owner(resource.resource_id, batch_id, datetime.now(UTC)) is False
+    assert worker.enqueued == []
+
+
 async def test_managed_batch_releases_owner_when_enqueue_fails() -> None:
     store = AsyncInMemoryNetdiskRapidStore()
     expires_at = datetime.now(UTC) + timedelta(hours=1)
@@ -263,7 +275,13 @@ async def test_managed_batch_releases_owner_when_enqueue_fails() -> None:
         )
 
     assert len(batch_worker.enqueued) == 1
-    assert await store.has_active_temp_resource_owner(resource.resource_id, batch_worker.enqueued[0], datetime.now(UTC)) is False
+    batch_id = batch_worker.enqueued[0]
+    batch = await store.get_batch(batch_id)
+    assert batch is not None
+    assert batch.status is BatchStatus.FAILED
+    assert batch.expansion_status is BatchExpansionStatus.FAILED
+    assert batch.error_code == "BATCH_ENQUEUE_FAILED"
+    assert await store.has_active_temp_resource_owner(resource.resource_id, batch_id, datetime.now(UTC)) is False
 
 
 async def test_managed_batch_rejects_non_normalized_mount_path() -> None:

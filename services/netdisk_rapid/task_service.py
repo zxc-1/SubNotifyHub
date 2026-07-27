@@ -263,12 +263,26 @@ class NetdiskRapidTaskService:
             concurrency=effective.concurrency,
         )
         await self.store.acquire_temp_resource(resource_id, batch_id, resource.expires_at)
+        batch_created = False
         try:
             await self.store.create_batch(batch)
+            batch_created = True
             if self.batch_worker is not None and hasattr(self.batch_worker, "enqueue_batch"):
                 await self.batch_worker.enqueue_batch(batch_id)
         except BaseException:
-            await self.store.release_temp_resource_owner(resource_id, batch_id)
+            try:
+                if batch_created:
+                    await self.store.update_batch(
+                        batch_id,
+                        BatchTaskPatch(
+                            status=BatchStatus.FAILED,
+                            expansion_status=BatchExpansionStatus.FAILED,
+                            error_code="BATCH_ENQUEUE_FAILED",
+                            error_message="batch expansion could not be scheduled",
+                        ),
+                    )
+            finally:
+                await self.store.release_temp_resource_owner(resource_id, batch_id)
             raise
         return RapidBatchSubmitReceipt(batch_id, "batch", "pending", "pending", None, 0, accepted_at)
 

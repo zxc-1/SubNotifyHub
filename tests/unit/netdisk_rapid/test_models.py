@@ -19,6 +19,7 @@ from services.netdisk_rapid.models import (
     TransferMode,
     TransferTaskRecord,
 )
+from services.netdisk_rapid.task_service import batch_view
 
 
 def test_error_exposes_stable_code():
@@ -65,6 +66,10 @@ def test_batch_task_record_keeps_managed_source_fields_internal() -> None:
     assert record.provider == "guangya_share"
     assert record.source_disposition is SourceDisposition.TEMPORARY_READONLY_MOUNT
     assert record.source_temp_resource_id == "openlist-dynamic:guangya_share:hash"
+    view = batch_view(record)
+    assert not hasattr(view, "provider")
+    assert not hasattr(view, "source_disposition")
+    assert not hasattr(view, "source_temp_resource_id")
 
 
 def test_openlist_move_status_is_an_explicit_string():
