@@ -1,0 +1,219 @@
+From c4e6d48800a9baed21ec984826a40f690225b890 Mon Sep 17 00:00:00 2001
+From: zxc-1 <yanhui02171@gmail.com>
+Date: Tue, 28 Jul 2026 12:54:09 +0800
+Subject: [PATCH 1/3] fix(aliyun): preserve legacy open api storage
+
+- route incomplete web credentials through the original Open API initialization\n- keep complete PowerList account initialization unchanged\n- cover legacy selection with table-driven tests
+
+diff --git a/drivers/aliyundrive_open/driver.go b/drivers/aliyundrive_open/driver.go
+index ae8a9ce..3ac4176 100644
+--- a/drivers/aliyundrive_open/driver.go
++++ b/drivers/aliyundrive_open/driver.go
+@@ -7 +6,0 @@ import (
+-	"github.com/OpenListTeam/OpenList/v4/internal/conf"
+@@ -9,0 +9 @@ import (
++	"strings"
+@@ -12,0 +13 @@ import (
++	"github.com/OpenListTeam/OpenList/v4/internal/conf"
+@@ -49,0 +51,3 @@ func (d *AliyundriveOpen) Init(ctx context.Context) error {
++	if d.usesLegacyOpenAPIInit() {
++		return d.initLegacyOpenAPI(ctx)
++	}
+@@ -71,0 +76,5 @@ func (d *AliyundriveOpen) Init(ctx context.Context) error {
++}
++
++func (d *AliyundriveOpen) usesLegacyOpenAPIInit() bool {
++	return d.AccountId <= 0 || strings.TrimSpace(d.RefreshToken2) == ""
++}
+@@ -73,11 +82,12 @@ func (d *AliyundriveOpen) Init(ctx context.Context) error {
+-	//res, err := d.request(ctx, limiterOther, "/adrive/v1.0/user/getDriveInfo", http.MethodPost, nil)
+-	//if err != nil {
+-	//	d.limiter.free()
+-	//	d.limiter = nil
+-	//	return err
+-	//}
+-	//d.DriveId = utils.Json.Get(res, d.DriveType+"_drive_id").ToString()
+-	//userid := utils.Json.Get(res, "user_id").ToString()
+-	//d.limiter.free()
+-	//d.limiter = getLimiterForUser(userid) // Allocate a corresponding limiter for each user.
+-	//return nil
++func (d *AliyundriveOpen) initLegacyOpenAPI(ctx context.Context) error {
++	res, err := d.request(ctx, limiterOther, "/adrive/v1.0/user/getDriveInfo", http.MethodPost, nil)
++	if err != nil {
++		d.limiter.free()
++		d.limiter = nil
++		return err
++	}
++	d.DriveId = utils.Json.Get(res, d.DriveType+"_drive_id").ToString()
++	userID := utils.Json.Get(res, "user_id").ToString()
++	d.limiter.free()
++	d.limiter = getLimiterForUser(userID) // Allocate a corresponding limiter for each user.
++	return nil
+diff --git a/drivers/aliyundrive_open/driver_test.go b/drivers/aliyundrive_open/driver_test.go
+new file mode 100644
+index 0000000..2479812
+--- /dev/null
++++ b/drivers/aliyundrive_open/driver_test.go
+@@ -0,0 +1,31 @@
++package aliyundrive_open
++
++import "testing"
++
++func TestUsesLegacyOpenAPIInit(t *testing.T) {
++	tests := []struct {
++		name          string
++		accountID     int
++		refreshToken2 string
++		want          bool
++	}{
++		{name: "missing account id", refreshToken2: "web-refresh-token", want: true},
++		{name: "zero account id", accountID: 0, refreshToken2: "web-refresh-token", want: true},
++		{name: "missing web refresh token", accountID: 123, want: true},
++		{name: "blank web refresh token", accountID: 123, refreshToken2: " \t\n", want: true},
++		{name: "complete web credentials", accountID: 123, refreshToken2: "web-refresh-token", want: false},
++	}
++
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			d := &AliyundriveOpen{Addition: Addition{
++				AccountId:     tt.accountID,
++				RefreshToken2: tt.refreshToken2,
++			}}
++
++			if got := d.usesLegacyOpenAPIInit(); got != tt.want {
++				t.Fatalf("usesLegacyOpenAPIInit() = %v, want %v", got, tt.want)
++			}
++		})
++	}
++}
+diff --git a/drivers/aliyundrive_open/meta.go b/drivers/aliyundrive_open/meta.go
+index 33d10f1..c9511a6 100644
+--- a/drivers/aliyundrive_open/meta.go
++++ b/drivers/aliyundrive_open/meta.go
+@@ -25,2 +25,2 @@ type Addition struct {
+-	AccountId     int    `json:"account_id" required:"true"`
+-	RefreshToken2 string `json:"refresh_token2" required:"true"`
++	AccountId     int    `json:"account_id"`
++	RefreshToken2 string `json:"refresh_token2"`
+--
+2.50.1 (Apple Git-155)
+
+
+From 843dd034038f06637405150f9f2bfc7b8b425061 Mon Sep 17 00:00:00 2001
+From: zxc-1 <yanhui02171@gmail.com>
+Date: Tue, 28 Jul 2026 12:55:11 +0800
+Subject: [PATCH 2/3] fix(baidu): preserve oauth-only storage
+
+- skip Cookie-only verification and temp setup when no Cookie exists\n- retain the upstream extension path for configured Cookies\n- cover empty, whitespace, and configured Cookie selection
+
+diff --git a/drivers/baidu_netdisk/driver.go b/drivers/baidu_netdisk/driver.go
+index 5287515..cfe6f69 100644
+--- a/drivers/baidu_netdisk/driver.go
++++ b/drivers/baidu_netdisk/driver.go
+@@ -73,0 +74,3 @@ func (d *BaiduNetdisk) Init(ctx context.Context) error {
++	if !d.usesCookieExtensions() {
++		return nil
++	}
+@@ -80,0 +84,4 @@ func (d *BaiduNetdisk) Init(ctx context.Context) error {
++func (d *BaiduNetdisk) usesCookieExtensions() bool {
++	return strings.TrimSpace(d.Cookie) != ""
++}
++
+diff --git a/drivers/baidu_netdisk/driver_test.go b/drivers/baidu_netdisk/driver_test.go
+new file mode 100644
+index 0000000..680ece6
+--- /dev/null
++++ b/drivers/baidu_netdisk/driver_test.go
+@@ -0,0 +1,24 @@
++package baidu_netdisk
++
++import "testing"
++
++func TestUsesCookieExtensions(t *testing.T) {
++	tests := []struct {
++		name   string
++		cookie string
++		want   bool
++	}{
++		{name: "empty cookie", want: false},
++		{name: "blank cookie", cookie: " \t\n", want: false},
++		{name: "configured cookie", cookie: "BDUSS=sandbox-cookie", want: true},
++	}
++
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			d := &BaiduNetdisk{Addition: Addition{Cookie: tt.cookie}}
++			if got := d.usesCookieExtensions(); got != tt.want {
++				t.Fatalf("usesCookieExtensions() = %v, want %v", got, tt.want)
++			}
++		})
++	}
++}
+diff --git a/drivers/baidu_netdisk/meta.go b/drivers/baidu_netdisk/meta.go
+index 3fe976f..f2c75bf 100644
+--- a/drivers/baidu_netdisk/meta.go
++++ b/drivers/baidu_netdisk/meta.go
+@@ -12 +12 @@ type Addition struct {
+-	Cookie       string `json:"cookie" required:"true"`
++	Cookie       string `json:"cookie"`
+--
+2.50.1 (Apple Git-155)
+
+
+From 53f082e88a7087d2c3967ff1d7511b73b5a8e288 Mon Sep 17 00:00:00 2001
+From: zxc-1 <yanhui02171@gmail.com>
+Date: Tue, 28 Jul 2026 12:56:26 +0800
+Subject: [PATCH 3/3] fix(db): migrate token records
+
+- centralize the startup migration model list\n- include exactly one Token model in AutoMigrate\n- cover the token migration contract with a focused test
+
+diff --git a/internal/db/db.go b/internal/db/db.go
+index 96529c1..ca50a93 100644
+--- a/internal/db/db.go
++++ b/internal/db/db.go
+@@ -15 +15 @@ func Init(d *gorm.DB) {
+-	err := AutoMigrate(new(model.Storage), new(model.User), new(model.Meta), new(model.SettingItem), new(model.SearchNode), new(model.TaskItem), new(model.SSHPublicKey), new(model.SharingDB))
++	err := AutoMigrate(migrationModels()...)
+@@ -20,0 +21,14 @@ func Init(d *gorm.DB) {
++func migrationModels() []interface{} {
++	return []interface{}{
++		new(model.Storage),
++		new(model.User),
++		new(model.Meta),
++		new(model.SettingItem),
++		new(model.SearchNode),
++		new(model.TaskItem),
++		new(model.SSHPublicKey),
++		new(model.SharingDB),
++		new(model.Token),
++	}
++}
++
+diff --git a/internal/db/db_test.go b/internal/db/db_test.go
+new file mode 100644
+index 0000000..0aafc89
+--- /dev/null
++++ b/internal/db/db_test.go
+@@ -0,0 +1,20 @@
++package db
++
++import (
++	"testing"
++
++	"github.com/OpenListTeam/OpenList/v4/internal/model"
++)
++
++func TestMigrationModelsIncludeToken(t *testing.T) {
++	count := 0
++	for _, migrationModel := range migrationModels() {
++		if _, ok := migrationModel.(*model.Token); ok {
++			count++
++		}
++	}
++
++	if count != 1 {
++		t.Fatalf("migrationModels() contains %d *model.Token entries, want exactly 1", count)
++	}
++}
+--
+2.50.1 (Apple Git-155)
