@@ -13,7 +13,7 @@
 
 ## 构建
 
-前置条件：Docker、Git、curl、tar，以及包含固定提交和兼容提交的干净 PowerList checkout。
+前置条件：Docker、Git、curl、tar，以及包含固定上游提交的干净 PowerList checkout。
 
 ```sh
 ./deploy/powerlist_compat/build_local.sh /Users/dala/Desktop/emby-orbstack/powerlist_compat_src

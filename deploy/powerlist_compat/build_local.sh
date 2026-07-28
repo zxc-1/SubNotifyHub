@@ -30,8 +30,7 @@ done
 [ -f "$PATCH_FILE" ] || fail "missing compatibility patch: $PATCH_FILE"
 [ "$(sha256_file "$PATCH_FILE")" = "$PATCH_SHA256" ] || fail 'compatibility patch checksum mismatch'
 [ "$(git -C "$SOURCE_REPO" rev-parse "$UPSTREAM_COMMIT")" = "$UPSTREAM_COMMIT" ] || fail 'pinned upstream commit is unavailable'
-[ "$(git -C "$SOURCE_REPO" rev-parse "$COMPAT_COMMIT")" = "$COMPAT_COMMIT" ] || fail 'audited compatibility commit is unavailable'
-[ "$(git -C "$SOURCE_REPO" merge-base "$UPSTREAM_COMMIT" "$COMPAT_COMMIT")" = "$UPSTREAM_COMMIT" ] || fail 'compatibility history has the wrong upstream base'
+[ "$(git -C "$SOURCE_REPO" rev-parse "$UPSTREAM_COMMIT^{tree}")" = "$UPSTREAM_TREE" ] || fail 'pinned upstream tree does not match metadata'
 [ -z "$(git -C "$SOURCE_REPO" status --short)" ] || fail 'PowerList source checkout is not clean'
 
 WORK_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/powerlist-compat-build.XXXXXX")
@@ -53,8 +52,7 @@ git -C "$SOURCE_REPO" worktree add --detach "$SOURCE_WORKTREE" "$UPSTREAM_COMMIT
 git -C "$SOURCE_WORKTREE" apply --unidiff-zero --index "$PATCH_FILE"
 
 APPLIED_TREE=$(git -C "$SOURCE_WORKTREE" write-tree)
-AUDITED_TREE=$(git -C "$SOURCE_REPO" rev-parse "$COMPAT_COMMIT^{tree}")
-[ "$APPLIED_TREE" = "$AUDITED_TREE" ] || fail 'applied patch tree differs from the audited compatibility tree'
+[ "$APPLIED_TREE" = "$COMPAT_TREE" ] || fail 'applied patch tree differs from the audited compatibility tree'
 
 curl -fsSL --retry 3 --connect-timeout 15 "$FRONTEND_URL" -o "$FRONTEND_ARCHIVE"
 [ "$(sha256_file "$FRONTEND_ARCHIVE")" = "$FRONTEND_SHA256" ] || fail 'frontend archive checksum mismatch'
