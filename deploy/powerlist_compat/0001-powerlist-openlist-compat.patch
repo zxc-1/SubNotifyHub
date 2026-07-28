@@ -1,7 +1,7 @@
 From c4e6d48800a9baed21ec984826a40f690225b890 Mon Sep 17 00:00:00 2001
 From: zxc-1 <yanhui02171@gmail.com>
 Date: Tue, 28 Jul 2026 12:54:09 +0800
-Subject: [PATCH 1/3] fix(aliyun): preserve legacy open api storage
+Subject: [PATCH 1/5] fix(aliyun): preserve legacy open api storage
 
 - route incomplete web credentials through the original Open API initialization\n- keep complete PowerList account initialization unchanged\n- cover legacy selection with table-driven tests
 
@@ -102,7 +102,7 @@ index 33d10f1..c9511a6 100644
 From 843dd034038f06637405150f9f2bfc7b8b425061 Mon Sep 17 00:00:00 2001
 From: zxc-1 <yanhui02171@gmail.com>
 Date: Tue, 28 Jul 2026 12:55:11 +0800
-Subject: [PATCH 2/3] fix(baidu): preserve oauth-only storage
+Subject: [PATCH 2/5] fix(baidu): preserve oauth-only storage
 
 - skip Cookie-only verification and temp setup when no Cookie exists\n- retain the upstream extension path for configured Cookies\n- cover empty, whitespace, and configured Cookie selection
 
@@ -163,7 +163,7 @@ index 3fe976f..f2c75bf 100644
 From 53f082e88a7087d2c3967ff1d7511b73b5a8e288 Mon Sep 17 00:00:00 2001
 From: zxc-1 <yanhui02171@gmail.com>
 Date: Tue, 28 Jul 2026 12:56:26 +0800
-Subject: [PATCH 3/3] fix(db): migrate token records
+Subject: [PATCH 3/5] fix(db): migrate token records
 
 - centralize the startup migration model list\n- include exactly one Token model in AutoMigrate\n- cover the token migration contract with a focused test
 
@@ -215,5 +215,150 @@ index 0000000..0aafc89
 +		t.Fatalf("migrationModels() contains %d *model.Token entries, want exactly 1", count)
 +	}
 +}
+--
+2.50.1 (Apple Git-155)
+
+
+From bb353b9b2a4ef90fac5732d32d001bfd0c1382bd Mon Sep 17 00:00:00 2001
+From: zxc-1 <yanhui02171@gmail.com>
+Date: Tue, 28 Jul 2026 13:20:10 +0800
+Subject: [PATCH 4/5] fix(aliyun): hydrate legacy access tokens
+
+- accept the legacy AccessToken addition key during JSON decoding\n- preserve modern access_token precedence for complete PowerList records\n- cover legacy and mixed-key records with focused tests
+
+diff --git a/drivers/aliyundrive_open/driver_test.go b/drivers/aliyundrive_open/driver_test.go
+index 2479812..215f978 100644
+--- a/drivers/aliyundrive_open/driver_test.go
++++ b/drivers/aliyundrive_open/driver_test.go
+@@ -3 +3,4 @@ package aliyundrive_open
+-import "testing"
++import (
++	"encoding/json"
++	"testing"
++)
+@@ -31,0 +35,24 @@ func TestUsesLegacyOpenAPIInit(t *testing.T) {
++
++func TestAdditionUnmarshalLegacyAccessToken(t *testing.T) {
++	tests := []struct {
++		name string
++		raw  string
++		want string
++	}{
++		{name: "legacy key", raw: `{"AccessToken":"legacy-access-token"}`, want: "legacy-access-token"},
++		{name: "modern key", raw: `{"access_token":"modern-access-token"}`, want: "modern-access-token"},
++		{name: "modern key wins", raw: `{"AccessToken":"legacy-access-token","access_token":"modern-access-token"}`, want: "modern-access-token"},
++	}
++
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			var addition Addition
++			if err := json.Unmarshal([]byte(tt.raw), &addition); err != nil {
++				t.Fatalf("json.Unmarshal() error = %v", err)
++			}
++			if addition.AccessToken != tt.want {
++				t.Fatalf("AccessToken = %q, want %q", addition.AccessToken, tt.want)
++			}
++		})
++	}
++}
+diff --git a/drivers/aliyundrive_open/meta.go b/drivers/aliyundrive_open/meta.go
+index c9511a6..c0664c2 100644
+--- a/drivers/aliyundrive_open/meta.go
++++ b/drivers/aliyundrive_open/meta.go
+@@ -3,0 +4,2 @@ import (
++	"encoding/json"
++
+@@ -31,0 +34,19 @@ type Addition struct {
++func (a *Addition) UnmarshalJSON(data []byte) error {
++	type plainAddition Addition
++	var decoded plainAddition
++	if err := json.Unmarshal(data, &decoded); err != nil {
++		return err
++	}
++	var legacy struct {
++		AccessToken string `json:"AccessToken"`
++	}
++	if err := json.Unmarshal(data, &legacy); err != nil {
++		return err
++	}
++	*a = Addition(decoded)
++	if a.AccessToken == "" {
++		a.AccessToken = legacy.AccessToken
++	}
++	return nil
++}
++
+--
+2.50.1 (Apple Git-155)
+
+
+From 08efd2715067a5151ab495a47fb1e67079911adf Mon Sep 17 00:00:00 2001
+From: zxc-1 <yanhui02171@gmail.com>
+Date: Tue, 28 Jul 2026 13:21:09 +0800
+Subject: [PATCH 5/5] fix(baidu): hydrate legacy access tokens
+
+- accept the legacy AccessToken addition key during JSON decoding\n- preserve modern access_token precedence for complete PowerList records\n- cover legacy and mixed-key records with focused tests
+
+diff --git a/drivers/baidu_netdisk/driver_test.go b/drivers/baidu_netdisk/driver_test.go
+index 680ece6..e20252e 100644
+--- a/drivers/baidu_netdisk/driver_test.go
++++ b/drivers/baidu_netdisk/driver_test.go
+@@ -3 +3,4 @@ package baidu_netdisk
+-import "testing"
++import (
++	"encoding/json"
++	"testing"
++)
+@@ -24,0 +28,24 @@ func TestUsesCookieExtensions(t *testing.T) {
++
++func TestAdditionUnmarshalLegacyAccessToken(t *testing.T) {
++	tests := []struct {
++		name string
++		raw  string
++		want string
++	}{
++		{name: "legacy key", raw: `{"AccessToken":"legacy-access-token"}`, want: "legacy-access-token"},
++		{name: "modern key", raw: `{"access_token":"modern-access-token"}`, want: "modern-access-token"},
++		{name: "modern key wins", raw: `{"AccessToken":"legacy-access-token","access_token":"modern-access-token"}`, want: "modern-access-token"},
++	}
++
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			var addition Addition
++			if err := json.Unmarshal([]byte(tt.raw), &addition); err != nil {
++				t.Fatalf("json.Unmarshal() error = %v", err)
++			}
++			if addition.AccessToken != tt.want {
++				t.Fatalf("AccessToken = %q, want %q", addition.AccessToken, tt.want)
++			}
++		})
++	}
++}
+diff --git a/drivers/baidu_netdisk/meta.go b/drivers/baidu_netdisk/meta.go
+index f2c75bf..5029bc7 100644
+--- a/drivers/baidu_netdisk/meta.go
++++ b/drivers/baidu_netdisk/meta.go
+@@ -3,0 +4 @@ import (
++	"encoding/json"
+@@ -35,0 +37,19 @@ type Addition struct {
++func (a *Addition) UnmarshalJSON(data []byte) error {
++	type plainAddition Addition
++	var decoded plainAddition
++	if err := json.Unmarshal(data, &decoded); err != nil {
++		return err
++	}
++	var legacy struct {
++		AccessToken string `json:"AccessToken"`
++	}
++	if err := json.Unmarshal(data, &legacy); err != nil {
++		return err
++	}
++	*a = Addition(decoded)
++	if a.AccessToken == "" {
++		a.AccessToken = legacy.AccessToken
++	}
++	return nil
++}
++
 --
 2.50.1 (Apple Git-155)

@@ -5,8 +5,8 @@
 
 兼容补丁只处理三件事：
 
-- 缺少 PowerList Web 凭据的 `AliyundriveOpen` 保留原 Open API 初始化；
-- 缺少 Cookie 的 `BaiduNetdisk` 保留 OAuth 个人盘能力；
+- 缺少 PowerList Web 凭据的 `AliyundriveOpen` 兼容旧 `AccessToken` 键并保留原 Open API 初始化；
+- 缺少 Cookie 的 `BaiduNetdisk` 兼容旧 `AccessToken` 键并保留 OAuth 个人盘能力；
 - 启动迁移包含 `model.Token`，以创建 `x_tokens`。
 
 百度分享转存仍需要与 OAuth token 同账号的 Cookie；OAuth-only fallback 不扩展这项能力。
@@ -28,7 +28,7 @@
 5. 以固定 PowerList runtime digest 封装本地镜像，并验证 Go 版本和组合 commit metadata。
 
 成功时只输出本地 tag、image ID 和 `version`。组合 Commit ID 的格式为
-`addd657+53f082e`：前者是固定上游，后者是已审计兼容提交。
+`addd657+08efd27`：前者是固定上游，后者是已审计兼容提交。
 
 ## 约束
 

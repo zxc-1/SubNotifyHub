@@ -49,6 +49,7 @@
 - [ ] Add table tests proving missing `account_id` or `refresh_token2` selects legacy mode, while both values present select the unchanged PowerList mode.
 - [ ] Run `go test ./drivers/aliyundrive_open -run Legacy -count=1` and verify RED because the selector does not exist.
 - [ ] Implement the selector, make the two Web-account fields optional in metadata, and route `Init` to the legacy Open API flow before any Web-token request.
+- [ ] Decode legacy `AccessToken` when `access_token` is absent; keep the modern key authoritative when both exist.
 - [ ] Run the same test and the full package test; both must be GREEN.
 - [ ] Commit with Conventional Commit title `fix(aliyun): preserve legacy open api storage`.
 
@@ -65,6 +66,7 @@
 - [ ] Add tests proving blank/whitespace Cookie preserves OAuth-only mode and a nonblank Cookie retains the upstream verification/temp-directory path.
 - [ ] Run `go test ./drivers/baidu_netdisk -run CookieExtensions -count=1` and verify RED.
 - [ ] Implement the selector, make Cookie optional in metadata, and return after OAuth user-info initialization when the selector is false.
+- [ ] Decode legacy `AccessToken` when `access_token` is absent; keep the modern key authoritative when both exist.
 - [ ] Run the same test and the full package test; both must be GREEN.
 - [ ] Commit with title `fix(baidu): preserve oauth-only storage`.
 
@@ -94,7 +96,7 @@
 **Interfaces:**
 - Produces: local image `subnotifyhub/powerlist-compat:addd657-v1` and an image ID evidence file.
 
-- [ ] Export the three PowerList commits as one patch and verify it applies cleanly to the pinned upstream commit in a disposable checkout.
+- [ ] Export all PowerList compatibility commits as one patch and verify it applies cleanly to the pinned upstream commit in a disposable checkout.
 - [ ] Write `build_local.sh` to reject a wrong upstream HEAD, run the three target package tests inside Docker, build the local image, and print only tag/image ID/version.
 - [ ] Run `shellcheck` when available and `sh -n` unconditionally.
 - [ ] Execute the build and verify `/opt/openlist/openlist version` reports the pinned upstream commit plus the local compatibility commit metadata.

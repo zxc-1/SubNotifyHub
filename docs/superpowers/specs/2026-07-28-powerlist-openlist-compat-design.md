@@ -24,11 +24,11 @@
 
 ### 1. 阿里旧配置 fallback
 
-保留 PowerList 双凭据路径不变。仅当 `account_id <= 0` 或 `refresh_token2` 为空时，跳过 PowerList 的 Web token、VIP、临时目录逻辑，使用 OpenList 原有流程：刷新开放平台 token、查询 drive info、设置 drive ID 和用户级限流器。带完整 PowerList 凭据的配置继续执行原路径。
+保留 PowerList 双凭据路径不变。仅当 `account_id <= 0` 或 `refresh_token2` 为空时，跳过 PowerList 的 Web token、VIP、临时目录逻辑，使用 OpenList 原有流程：刷新开放平台 token、查询 drive info、设置 drive ID 和用户级限流器。旧 OpenList addition 使用 `AccessToken`，PowerList 使用 `access_token`；兼容解码在现代键为空时读取旧键，两个键同时存在时现代键优先。带完整 PowerList 凭据的配置继续执行原路径。
 
 ### 2. 百度旧配置 fallback
 
-保留 OAuth token 初始化和个人盘读取能力。Cookie 非空时继续执行 PowerList 的 Cookie/UK 校验、bdstoken 获取和临时目录初始化；Cookie 为空时跳过这些 PowerList 扩展。该 fallback 不宣称百度分享转存可用，后续若需要百度分享入库仍必须补同账号 Cookie。
+保留 OAuth token 初始化和个人盘读取能力。旧 `AccessToken` 键按与阿里相同的现代键优先规则解码。Cookie 非空时继续执行 PowerList 的 Cookie/UK 校验、bdstoken 获取和临时目录初始化；Cookie 为空时跳过这些 PowerList 扩展。该 fallback 不宣称百度分享转存可用，后续若需要百度分享入库仍必须补同账号 Cookie。
 
 ### 3. Token 表迁移
 
