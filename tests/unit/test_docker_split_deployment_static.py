@@ -36,6 +36,15 @@ def test_dockerignore_excludes_frontend_local_build_artifacts() -> None:
     assert "frontend/test-results/" in ignored
 
 
+def test_dockerignore_excludes_local_runtime_and_worktree_data() -> None:
+    ignored = {
+        line.strip() for line in (REPO_ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines() if line.strip() and not line.lstrip().startswith("#")
+    }
+
+    assert "data/" in ignored
+    assert ".worktrees/" in ignored
+
+
 def test_dockerfile_keeps_browser_installation_out_of_runtime_lite_stage() -> None:
     text = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
 
