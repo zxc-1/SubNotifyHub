@@ -261,3 +261,75 @@ async def test_router_offline_branch_does_not_append_success_when_owner_module_e
     assert ("done_ok", "离线提交流程已结束（如上方显示了提交回执，则以回执为准）。") not in seen
     assert ("ok", "✅ [URL路由]离线后台任务完成") not in seen
     assert ("warn", "⚠️ [URL路由]离线提交流程返回非空错误码：保留底层回执，不再追加成功提示。") in seen
+
+
+@pytest.mark.asyncio
+async def test_router_hdhive_branch_counts_false_handler_result_as_failure(monkeypatch) -> None:
+    state = _patch_router_owner_names(monkeypatch)
+    seen: list[tuple[str, object]] = []
+
+    async def _failed_hdhive(**kwargs):
+        seen.append(("hdhive", dict(kwargs)))
+        return False
+
+    async def _ensure(*args, **kwargs):
+        return await _SeenProgress.ensure(*args, seen=seen, **kwargs)
+
+    monkeypatch.setattr(router, "handle_hdhive_link", _failed_hdhive)
+    monkeypatch.setattr(router, "TgProgressMessage", SimpleNamespace(ensure=_ensure))
+    monkeypatch.setattr(router, "biz", _make_router_logger(seen))
+    state["summary"] = SimpleNamespace(
+        share_n=0,
+        offline_n=0,
+        hdhive_n=1,
+        type_count=1,
+        has_share=False,
+        has_offline=False,
+        has_hdhive=True,
+    )
+
+    await router.handle_url_sets(
+        chat_id=41,
+        user_id=42,
+        chat_type="private",
+        parsed={"hdhive_urls": ["https://hd.example/item"]},
+    )
+
+    assert not any(kind == "done_ok" for kind, _value in seen)
+    assert any(kind == "done_fail" and "全部链接均失败" in str(value) for kind, value in seen)
+
+
+@pytest.mark.asyncio
+async def test_router_hdhive_branch_reports_mixed_handler_results_as_partial(monkeypatch) -> None:
+    state = _patch_router_owner_names(monkeypatch)
+    seen: list[tuple[str, object]] = []
+    results = iter([True, False])
+
+    async def _mixed_hdhive(**_kwargs):
+        return next(results)
+
+    async def _ensure(*args, **kwargs):
+        return await _SeenProgress.ensure(*args, seen=seen, **kwargs)
+
+    monkeypatch.setattr(router, "handle_hdhive_link", _mixed_hdhive)
+    monkeypatch.setattr(router, "TgProgressMessage", SimpleNamespace(ensure=_ensure))
+    monkeypatch.setattr(router, "biz", _make_router_logger(seen))
+    state["summary"] = SimpleNamespace(
+        share_n=0,
+        offline_n=0,
+        hdhive_n=2,
+        type_count=1,
+        has_share=False,
+        has_offline=False,
+        has_hdhive=True,
+    )
+
+    await router.handle_url_sets(
+        chat_id=41,
+        user_id=42,
+        chat_type="private",
+        parsed={"hdhive_urls": ["https://hd.example/one", "https://hd.example/two"]},
+    )
+
+    assert any(kind == "done_ok" and "成功 1，失败 1" in str(value) for kind, value in seen)
+    assert not any(kind == "done_ok" and "全部成功" in str(value) for kind, value in seen)

@@ -45,7 +45,7 @@ async def handle_hdhive_link(
     chat_type: str,
     url: str,
     edit_message_id: int | None = None,
-) -> None:
+) -> bool:
     return await _handlers_module().handle_hdhive_link(
         chat_id=chat_id,
         user_id=user_id,

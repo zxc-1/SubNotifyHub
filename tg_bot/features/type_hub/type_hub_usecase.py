@@ -43,7 +43,7 @@ def _hdhive_handlers_module() -> ModuleType:
     return import_module("tg_bot.features.hdhive.handlers")
 
 
-async def handle_hdhive_link(*args, **kwargs):
+async def handle_hdhive_link(*args, **kwargs) -> bool:
     return await _hdhive_handlers_module().handle_hdhive_link(*args, **kwargs)
 
 
@@ -204,6 +204,43 @@ def _quiesce_heartbeat(hb_stop: Any, hb_task: Any) -> None:
         suppress(site="type_hub:quiesce_heartbeat_cancel", exc=exc, logger=biz, fallback=None)
 
 
+async def _run_hdhive_action(
+    *,
+    pm: TgProgressMessage,
+    hb_stop: Any,
+    hb_task: Any,
+    chat_id: int,
+    user_id: int,
+    chat_type: str,
+    hdhive_urls: List[str],
+    job_id: str,
+) -> bool:
+    await pm.step(2, 3, "正在解析 HDHive（可能需要网络请求）")
+    # 复用进度卡承载首个结果；交接前停止心跳，避免竞态覆盖。
+    _quiesce_heartbeat(hb_stop, hb_task)
+    first_mid: Optional[int] = int(pm.message_id) if pm.message_id else None
+    completed_ok = True
+    for url in list(hdhive_urls or [])[:8]:
+        handled = await handle_hdhive_link(
+            chat_id=chat_id,
+            user_id=user_id,
+            chat_type=chat_type,
+            url=str(url or ""),
+            edit_message_id=first_mid,
+        )
+        if handled is not True:
+            completed_ok = False
+            biz.warn(
+                "⚠️ [类型汇总]HDHive 单链接解析返回失败状态：已保留底层错误提示，不记录为成功完成。",
+                stage="type_hub",
+                action="hdhive",
+                job_id=job_id,
+                url=str(url or ""),
+            )
+        first_mid = None
+    return completed_ok
+
+
 async def _run_action_job(
     *,
     action: str,
@@ -232,25 +269,22 @@ async def _run_action_job(
 
     st = StageTimer()
     hb_task, hb_stop = pm.start_heartbeat(hint="仍在处理中（后台执行中）…")
+    action_completed_ok = True
     try:
         await pm.step(1, 3, "已收到选择，开始后台处理", ok=True)
 
         if action == "hdhive":
             t1 = time.perf_counter()
-            await pm.step(2, 3, "正在解析 HDHive（可能需要网络请求）")
-            # 复用进度卡承载首个结果，避免"进度卡定格一条 + 结果另起一条"的双消息。
-            # 交接前先静默心跳，防止心跳与子流程编辑同一条消息竞态覆盖。
-            _quiesce_heartbeat(hb_stop, hb_task)
-            first_mid: Optional[int] = int(pm.message_id) if pm.message_id else None
-            for u in list(hdhive_urls or [])[:8]:
-                await handle_hdhive_link(
-                    chat_id=chat_id,
-                    user_id=user_id,
-                    chat_type=chat_type,
-                    url=str(u or ""),
-                    edit_message_id=first_mid,
-                )
-                first_mid = None  # 仅首条复用进度卡，其余新发，避免互相覆盖。
+            action_completed_ok = await _run_hdhive_action(
+                pm=pm,
+                hb_stop=hb_stop,
+                hb_task=hb_task,
+                chat_id=chat_id,
+                user_id=user_id,
+                chat_type=chat_type,
+                hdhive_urls=hdhive_urls,
+                job_id=job_id,
+            )
             st.mark("hdhive", t1)
             # 结果已落在进度卡（或后续新消息），不再追加冗余的"已结束"收尾提示。
 
@@ -326,7 +360,7 @@ async def _run_action_job(
             )
             return
 
-        if action != "offline":
+        if action != "offline" and action_completed_ok:
             biz.ok(
                 "✅ [类型汇总]后台任务已完成",
                 stage="type_hub",

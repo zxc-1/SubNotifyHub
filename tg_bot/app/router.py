@@ -445,14 +445,25 @@ async def _handle_hdhive_route(*, chat_id: int, user_id: int, chat_type: str, ro
             fail_n = 0
             for url in list(route_ctx.hdhive_urls):
                 try:
-                    await handle_hdhive_link(
+                    handled = await handle_hdhive_link(
                         chat_id=chat_id,
                         user_id=user_id,
                         chat_type=chat_type,
                         url=str(url or ""),
                         edit_message_id=None,
                     )
-                    ok_n += 1
+                    if handled is True:
+                        ok_n += 1
+                    else:
+                        fail_n += 1
+                        biz.warn(
+                            "⚠️ [URL路由]Hdhive 单链接解析返回失败状态：已保留底层错误提示，不计为成功。",
+                            stage="hdhive_link",
+                            job_id=jid,
+                            chat_id=chat_id,
+                            user_id=user_id,
+                            url=str(url or ""),
+                        )
                 except Exception as exc:
                     fail_n += 1
                     biz.fail(

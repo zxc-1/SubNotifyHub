@@ -124,21 +124,22 @@ async def handle_hdhive_link(
     chat_type: str,
     url: str,
     edit_message_id: int | None = None,
-) -> None:
+) -> bool:
     service = _service_module()
     views = _views_module()
     if not have_credentials():
         await _send_hdhive_config_missing(chat_id, edit_message_id)
-        return
+        return False
 
     biz.info("ℹ️ 收到 HDHive 链接：开始请求页面并解析资源信息。无需操作。", 用户=user_id, 地址=url)
     mid = await _ensure_hdhive_progress_message(chat_id, edit_message_id)
     fetched = await _fetch_hdhive_page(service.fetch_main_page, url=url, user_id=user_id)
     if isinstance(fetched, Exception):
         await tg_edit_message_kb(chat_id, mid, f"❌ 解析失败: {fetched}", reply_markup=None)
-        return
+        return False
     group_data, media_info = fetched
     if not await _validate_hdhive_resources(chat_id=chat_id, mid=mid, group_data=group_data):
-        return
+        return False
     token = _create_hdhive_session(chat_id=chat_id, user_id=user_id, mid=mid, group_data=group_data, media_info=media_info)
     await _render_hdhive_main_menu(views.build_main_menu, chat_id=chat_id, mid=mid, token=token, group_data=group_data, media_info=media_info)
+    return True
