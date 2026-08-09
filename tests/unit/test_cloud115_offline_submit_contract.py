@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
+
+import pytest
 
 from tests.unit.test_app_handlers_cloud115_live_storage_pr107 import _load_handlers_cloud115_with_fake_modules
 
@@ -237,3 +240,54 @@ def test_handlers_cloud115_offline_submit_uses_remaining_hard_budget_after_soft_
 
     assert result["error_code"] is None
     assert wait_for_timeouts == [20.0, 10.0]
+
+
+@pytest.mark.parametrize(
+    ("error_code", "text"),
+    [
+        ("submit_failed", "❌ 离线提交失败：bad"),
+        ("partial_failure", "⚠️ 离线提交部分失败：bad"),
+    ],
+)
+def test_handlers_cloud115_offline_submit_propagates_status_result_contract(monkeypatch, error_code: str, text: str) -> None:
+    handlers_module, modules = _load_handlers_cloud115_with_fake_modules(monkeypatch)
+    edits: list[str] = []
+
+    async def _legacy_handler_should_not_be_used(*_args, **_kwargs):
+        raise AssertionError("app handler must consume handle_cloud115_offline_result when available")
+
+    async def _return_status_result(*_args, **_kwargs):
+        return SimpleNamespace(
+            messages=[modules["tg_bot.common.outmsg"].TgOutMessage.plain(text)],
+            error_code=error_code,
+            terminal=True,
+        )
+
+    async def _fake_send_message_ret(chat_id: int, text: str):
+        return 55
+
+    async def _fake_edit_message(chat_id: int, message_id: int, text: str):
+        edits.append(text)
+
+    modules["tg_bot.storage"].get_lixian_dir_pick_mode = lambda _user_id: "direct"
+    modules["tg_bot.features.cloud115"].handle_cloud115_offline = _legacy_handler_should_not_be_used
+    modules["tg_bot.features.cloud115"].handle_cloud115_offline_result = _return_status_result
+    handlers_module.tg_send_message_ret = _fake_send_message_ret
+    handlers_module.tg_edit_message = _fake_edit_message
+
+    result = asyncio.run(
+        handlers_module.run_cloud115_offline_submit(
+            chat_id=10,
+            user_id=20,
+            urls=["magnet:?xt=urn:btih:abc"],
+            wp_path_id_override=None,
+            edit_message_id=None,
+            job_id=f"job-{error_code}",
+        )
+    )
+
+    assert result["job_id"] == f"job-{error_code}"
+    assert result["error_code"] == error_code
+    assert result["terminal"] is True
+    assert [message.text for message in result["messages"]] == [text]
+    assert edits[-1] == text

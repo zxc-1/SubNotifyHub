@@ -5,6 +5,7 @@ so this module stays small and stable.
 
 Public surface:
 - handle_cloud115_offline
+- handle_cloud115_offline_result
 - _extract_title_from_resp (used by duplicate-confirm callbacks)
 """
 
@@ -18,6 +19,8 @@ if TYPE_CHECKING:
 
     async def handle_cloud115_offline(*args, **kwargs): ...
 
+    async def handle_cloud115_offline_result(*args, **kwargs): ...
+
     def _extract_title_from_resp(*args, **kwargs): ...
 
 
@@ -28,10 +31,12 @@ _RESP_EXPORTS = {
 _USECASE_EXPORTS = {
     "COPY_CB_PREFIX",
     "handle_cloud115_offline",
+    "handle_cloud115_offline_result",
 }
 
 __all__ = [
     "handle_cloud115_offline",
+    "handle_cloud115_offline_result",
     "_extract_title_from_resp",
     "COPY_CB_PREFIX",
 ]

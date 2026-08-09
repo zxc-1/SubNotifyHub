@@ -170,12 +170,12 @@ async def _run_offline_submit_core(
 ) -> tuple[list[Any], Optional[str]]:
     flow_timeout, soft_budget = _offline_flow_budgets()
     try:
-        return await _await_with_soft_budget(
-            _cloud115_feature_module().handle_cloud115_offline(
+        result, budget_error = await _await_with_soft_budget(
+            _call_cloud115_offline_result(
                 chat_id=chat_id,
+                user_id=user_id,
                 urls=urls,
                 wp_path_id_override=wp_path_id_override,
-                user_id=user_id,
             ),
             mid=mid,
             chat_id=chat_id,
@@ -183,10 +183,39 @@ async def _run_offline_submit_core(
             soft_sec=soft_budget,
             hard_sec=flow_timeout,
         )
+        if budget_error is not None:
+            return result, budget_error
+        return result
     except asyncio.TimeoutError:
         return [_outmsg_cls().plain(_fmt("❌ 提交离线任务超时。可能是 DB 锁/网络问题；请稍后重试或查看日志。"))], "timeout"
     except Exception as exc:
         return [_outmsg_cls().plain(_fmt(f"❌ 提交离线任务失败：{_exception_message(exc)}"))], "internal_error"
+
+
+async def _call_cloud115_offline_result(
+    *,
+    chat_id: int,
+    user_id: int,
+    urls: list[str],
+    wp_path_id_override: Optional[int],
+) -> tuple[list[Any], Optional[str]]:
+    feature = _cloud115_feature_module()
+    result_handler = getattr(feature, "handle_cloud115_offline_result", None)
+    if callable(result_handler):
+        result = await result_handler(
+            chat_id=chat_id,
+            urls=urls,
+            wp_path_id_override=wp_path_id_override,
+            user_id=user_id,
+        )
+        return list(getattr(result, "messages", []) or []), getattr(result, "error_code", None)
+    messages = await feature.handle_cloud115_offline(
+        chat_id=chat_id,
+        urls=urls,
+        wp_path_id_override=wp_path_id_override,
+        user_id=user_id,
+    )
+    return list(messages or []), None
 
 
 def _ensure_receipt_messages(messages: list[Any], error_code: Optional[str]) -> tuple[list[Any], Optional[str]]:

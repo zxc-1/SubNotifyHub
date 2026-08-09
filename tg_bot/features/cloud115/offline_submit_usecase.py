@@ -11,6 +11,7 @@ lifting to focused internal helpers.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from importlib import import_module
 from typing import List, Optional
 
@@ -38,6 +39,34 @@ def _copy_cb_prefix():
     return str(import_module("tg_bot.callbacks.prefixes").CBPrefix.C115_COPY)
 
 
+def _submit_result(
+    messages: List[TgOutMessage],
+    error_code: Optional[str],
+    *,
+    terminal: bool = True,
+):
+    try:
+        result_cls = import_module("tg_bot.features.cloud115.flow_types").Cloud115OfflineSubmitResult
+    except (AttributeError, ImportError):  # pragma: no cover - compatibility for legacy direct-submodule fakes
+
+        @dataclass(slots=True)
+        class _FallbackCloud115OfflineSubmitResult:
+            messages: list[TgOutMessage]
+            error_code: str | None
+            terminal: bool = True
+
+        result_cls = _FallbackCloud115OfflineSubmitResult
+    return result_cls(messages=list(messages or []), error_code=error_code, terminal=terminal)
+
+
+def _terminal_submit_error_code(state) -> Optional[str]:
+    failed = list(getattr(state, "failed", []) or [])
+    if not failed:
+        return None
+    succeeded = list(getattr(state, "succeeded", []) or [])
+    return "partial_failure" if succeeded else "submit_failed"
+
+
 async def handle_cloud115_offline(
     chat_id: int,
     urls: List[str],
@@ -46,6 +75,23 @@ async def handle_cloud115_offline(
     user_id: int = 0,
 ) -> List[TgOutMessage]:
     """Create offline tasks in 115 and return user-facing message(s)."""
+    result = await handle_cloud115_offline_result(
+        chat_id,
+        urls,
+        wp_path_id_override=wp_path_id_override,
+        user_id=user_id,
+    )
+    return list(result.messages)
+
+
+async def handle_cloud115_offline_result(
+    chat_id: int,
+    urls: List[str],
+    *,
+    wp_path_id_override: Optional[int] = None,
+    user_id: int = 0,
+):
+    """Create offline tasks in 115 and return messages plus a terminal status code."""
     command = Cloud115OfflineCommand(
         chat_id=chat_id,
         urls=normalize_offline_urls(urls),
@@ -53,13 +99,16 @@ async def handle_cloud115_offline(
         user_id=user_id,
     )
     if not command.urls:
-        return [TgOutMessage.plain("❌ 未识别到离线链接（magnet/ed2k/http(s)/ftp/thunder/qqdl/flashget）")]
+        return _submit_result(
+            [TgOutMessage.plain("❌ 未识别到离线链接（magnet/ed2k/http(s)/ftp/thunder/qqdl/flashget）")],
+            "invalid_input",
+        )
 
     state, early_msgs = await prepare_offline_command(command)
     if early_msgs is not None:
-        return early_msgs
+        return _submit_result(list(early_msgs), None)
     if not state.cookie:
-        return [TgOutMessage.plain("❌ 未配置 CLOUD115_COOKIE，请先 /lixian → 115 扫码登录")]
+        return _submit_result([TgOutMessage.plain("❌ 未配置 CLOUD115_COOKIE，请先 /lixian → 115 扫码登录")], "missing_cookie")
 
     state.dedup_result = await _offline_dedup_flow_module().apply_dedup(
         urls=command.urls,
@@ -73,7 +122,7 @@ async def handle_cloud115_offline(
     )
     dedup_result = state.dedup_result
     if dedup_result and dedup_result.early_msgs:
-        return list(dedup_result.early_msgs)
+        return _submit_result(list(dedup_result.early_msgs), None)
 
     client = None
     try:
@@ -88,7 +137,7 @@ async def handle_cloud115_offline(
             failed_urls = [str(url or "") for (url, _reason) in state.failed]
             await _offline_dedup_flow_module().rollback_failed_seen_counts(failed_urls)
         await maybe_poll_submit_confirmation(client, state=state)
-        return build_offline_receipts(command, state)
+        return _submit_result(build_offline_receipts(command, state), _terminal_submit_error_code(state))
     finally:
         if client is not None:
             try:
