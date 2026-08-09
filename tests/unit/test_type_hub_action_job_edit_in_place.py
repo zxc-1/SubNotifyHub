@@ -5,6 +5,8 @@ import importlib.util as _ilu
 from pathlib import Path as _Path
 from types import SimpleNamespace
 
+import pytest
+
 _HELPER_PATH = _Path(__file__).with_name("test_type_hub_usecase_live_prefix_pr85.py")
 _spec = _ilu.spec_from_file_location("_th_edit_in_place_helper", _HELPER_PATH)
 _helper = _ilu.module_from_spec(_spec)
@@ -105,6 +107,91 @@ def test_hdhive_action_does_not_log_success_when_handler_returns_false(monkeypat
 
     assert not any(kind == "ok" and "后台任务已完成" in message for kind, message in logs)
     assert any(kind == "warn" and "HDHive" in message for kind, message in logs)
+
+
+def test_hdhive_action_rejects_empty_url_list_instead_of_logging_success(monkeypatch) -> None:
+    usecase, *_ = _load(monkeypatch)
+    logs: list[tuple[str, str]] = []
+    usecase.biz = SimpleNamespace(
+        warn_once=lambda *args, **kwargs: None,
+        ok=lambda message, **_kwargs: logs.append(("ok", message)),
+        warn=lambda message, **_kwargs: logs.append(("warn", message)),
+        fail=lambda message, **_kwargs: logs.append(("fail", message)),
+        info=lambda message, **_kwargs: logs.append(("info", message)),
+    )
+
+    pm = _FakePm(message_id=5)
+    _run_job(usecase, action="hdhive", pm=pm, hdhive_urls=[])
+
+    assert not any(kind == "ok" and "后台任务已完成" in message for kind, message in logs)
+    assert pm.done_fail_texts and "没有可处理的 HDHive 链接" in pm.done_fail_texts[-1]
+
+
+@pytest.mark.parametrize("first_result", [False, True])
+def test_hdhive_action_isolates_later_link_exception_without_overwriting_first_result(monkeypatch, first_result: bool) -> None:
+    usecase, *_ = _load(monkeypatch)
+    logs: list[tuple[str, str]] = []
+    sent: list[str] = []
+    calls = 0
+
+    async def _mixed_hdhive(**_kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return first_result
+        raise RuntimeError("boom-second")
+
+    async def _send_message(_chat_id: int, text: str, **_kwargs):
+        sent.append(text)
+        return 99
+
+    monkeypatch.setattr(usecase, "handle_hdhive_link", _mixed_hdhive)
+    monkeypatch.setattr(usecase, "tg_send_message_ret", _send_message)
+    usecase.biz = SimpleNamespace(
+        warn_once=lambda *args, **kwargs: None,
+        ok=lambda message, **_kwargs: logs.append(("ok", message)),
+        warn=lambda message, **_kwargs: logs.append(("warn", message)),
+        fail=lambda message, **_kwargs: logs.append(("fail", message)),
+        info=lambda message, **_kwargs: logs.append(("info", message)),
+    )
+
+    pm = _FakePm(message_id=5)
+    _run_job(
+        usecase,
+        action="hdhive",
+        pm=pm,
+        hdhive_urls=["https://hdhive.example/one", "https://hdhive.example/two"],
+    )
+
+    assert calls == 2
+    assert pm.done_fail_texts == []
+    assert sent and "boom-second" in sent[-1]
+    assert not any(kind == "ok" and "后台任务已完成" in message for kind, message in logs)
+    assert any(kind == "fail" and "HDHive 单链接解析异常" in message for kind, message in logs)
+
+
+def test_hdhive_action_first_link_exception_updates_progress_card_and_continues(monkeypatch) -> None:
+    usecase, *_ = _load(monkeypatch)
+    calls = 0
+
+    async def _mixed_hdhive(**_kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise RuntimeError("boom-first")
+        return True
+
+    monkeypatch.setattr(usecase, "handle_hdhive_link", _mixed_hdhive)
+    pm = _FakePm(message_id=5)
+    _run_job(
+        usecase,
+        action="hdhive",
+        pm=pm,
+        hdhive_urls=["https://hdhive.example/one", "https://hdhive.example/two"],
+    )
+
+    assert calls == 2
+    assert pm.done_fail_texts and "boom-first" in pm.done_fail_texts[-1]
 
 
 def test_share_action_reuses_card_and_skips_redundant_done_ok(monkeypatch) -> None:

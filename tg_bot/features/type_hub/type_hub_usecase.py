@@ -218,16 +218,54 @@ async def _run_hdhive_action(
     await pm.step(2, 3, "正在解析 HDHive（可能需要网络请求）")
     # 复用进度卡承载首个结果；交接前停止心跳，避免竞态覆盖。
     _quiesce_heartbeat(hb_stop, hb_task)
+    urls = list(hdhive_urls or [])[:8]
+    if not urls:
+        await pm.done_fail("没有可处理的 HDHive 链接（已记录日志）。请重新发送链接后重试。")
+        biz.warn(
+            "⚠️ [类型汇总]HDHive 处理列表为空：已拒绝记录为成功完成。",
+            stage="type_hub",
+            action="hdhive",
+            job_id=job_id,
+        )
+        return False
+
     first_mid: Optional[int] = int(pm.message_id) if pm.message_id else None
     completed_ok = True
-    for url in list(hdhive_urls or [])[:8]:
-        handled = await handle_hdhive_link(
-            chat_id=chat_id,
-            user_id=user_id,
-            chat_type=chat_type,
-            url=str(url or ""),
-            edit_message_id=first_mid,
-        )
+    for url in urls:
+        try:
+            handled = await handle_hdhive_link(
+                chat_id=chat_id,
+                user_id=user_id,
+                chat_type=chat_type,
+                url=str(url or ""),
+                edit_message_id=first_mid,
+            )
+        except Exception as exc:
+            completed_ok = False
+            reason = str(exc).strip() or type(exc).__name__
+            if len(reason) > 160:
+                reason = reason[:158] + "…"
+            biz.fail(
+                "❌ [类型汇总]HDHive 单链接解析异常：已记录并继续处理其余链接。",
+                stage="type_hub",
+                action="hdhive",
+                job_id=job_id,
+                url=str(url or ""),
+                exc_info=(type(exc), exc, exc.__traceback__),
+            )
+            failure_text = f"❌ HDHive 链接解析失败：{reason}（已记录日志）。请稍后重试。"
+            try:
+                if first_mid:
+                    await pm.done_fail(failure_text)
+                else:
+                    await tg_send_message_ret(chat_id, failure_text)
+            except Exception as notify_exc:
+                biz.warn_once(
+                    "⚠️ 发送 HDHive 单链接异常提示失败：已保留错误日志，并继续处理其余链接。",
+                    exc=notify_exc,
+                )
+            first_mid = None
+            continue
         if handled is not True:
             completed_ok = False
             biz.warn(
