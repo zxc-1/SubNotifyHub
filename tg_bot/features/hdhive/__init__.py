@@ -12,6 +12,7 @@ if TYPE_CHECKING:
 
     process_hdhive_callback = _callbacks.process_hdhive_callback
     handle_hdhive_link = _handlers.handle_hdhive_link
+    handle_hdhive_link_result = _handlers.handle_hdhive_link_result
     is_hdhive_url = _handlers.is_hdhive_url
     HDHIVE_CB_PREFIX = _prefixes.CBPrefix.HDHIVE
 
@@ -55,6 +56,23 @@ async def handle_hdhive_link(
     )
 
 
+async def handle_hdhive_link_result(
+    *,
+    chat_id: int,
+    user_id: int,
+    chat_type: str,
+    url: str,
+    edit_message_id: int | None = None,
+):
+    return await _handlers_module().handle_hdhive_link_result(
+        chat_id=chat_id,
+        user_id=user_id,
+        chat_type=chat_type,
+        url=url,
+        edit_message_id=edit_message_id,
+    )
+
+
 def is_hdhive_url(url: str) -> bool:
     return _handlers_module().is_hdhive_url(url)
 
@@ -63,6 +81,7 @@ __all__ = [
     "HDHIVE_CB_PREFIX",
     "process_hdhive_callback",
     "handle_hdhive_link",
+    "handle_hdhive_link_result",
     "is_hdhive_url",
 ]
 

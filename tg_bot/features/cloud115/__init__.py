@@ -236,7 +236,7 @@ async def start_offdir_picker(
     urls: list[str],
     *,
     edit_message_id: Optional[int] = None,
-) -> None:
+) -> Optional[int]:
     from tg_bot.features.cloud115.offdir_picker import start_offdir_picker as _start_offdir_picker
 
     return await _start_offdir_picker(

@@ -89,6 +89,17 @@ def _resource_label(res: dict, idx: int) -> str:
     return f"{idx + 1}. {label}"
 
 
+def build_security_challenge_prompt(tok: str, page_url: str) -> Tuple[str, Dict[str, Any]]:
+    text = "⚠️ HDHive 账号触发安全验证\n\n请在浏览器中登录机器人配置的同一 HDHive 账号并完成验证，然后返回点击“已完成，重新解析”。"
+    keyboard = {
+        "inline_keyboard": [
+            [{"text": "🌐 打开 HDHive 完成验证", "url": page_url}],
+            [{"text": "🔄 已完成，重新解析", "callback_data": f"{_prefix()}retry:{tok}"}],
+        ]
+    }
+    return text, keyboard
+
+
 def build_main_menu(tok: str, group_data: dict, media_info: dict) -> Tuple[str, Dict[str, Any]]:
     title = media_info.get("name", "未知")
     year = media_info.get("year", "")

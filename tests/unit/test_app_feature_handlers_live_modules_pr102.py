@@ -110,6 +110,7 @@ def _load_handlers_cloud115_with_fake_feature(monkeypatch) -> ModuleType:
     async def _noop_async(*args, **kwargs):
         return None
 
+    tg_bot_api_module.tg_delete_message = _noop_async
     tg_bot_api_module.tg_edit_message = _noop_async
     tg_bot_api_module.tg_edit_message_kb = _noop_async
     tg_bot_api_module.tg_send_message_ret = _noop_async

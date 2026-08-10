@@ -109,6 +109,31 @@ def test_hdhive_action_does_not_log_success_when_handler_returns_false(monkeypat
     assert any(kind == "warn" and "HDHive" in message for kind, message in logs)
 
 
+def test_hdhive_action_required_is_neutral_and_preserves_recovery_card(monkeypatch) -> None:
+    usecase, *_ = _load(monkeypatch)
+    logs: list[tuple[str, str]] = []
+
+    async def _action_required(**_kwargs):
+        return SimpleNamespace(value="action_required")
+
+    monkeypatch.setattr(usecase, "handle_hdhive_link", _action_required)
+    usecase.biz = SimpleNamespace(
+        warn_once=lambda *args, **kwargs: None,
+        ok=lambda message, **_kwargs: logs.append(("ok", message)),
+        warn=lambda message, **_kwargs: logs.append(("warn", message)),
+        fail=lambda message, **_kwargs: logs.append(("fail", message)),
+        info=lambda message, **_kwargs: logs.append(("info", message)),
+    )
+
+    pm = _FakePm(message_id=5)
+    _run_job(usecase, action="hdhive", pm=pm, hdhive_urls=["https://hdhive.example/x"])
+
+    assert pm.done_ok_texts == []
+    assert pm.done_fail_texts == []
+    assert not any(kind == "warn" and "失败状态" in message for kind, message in logs)
+    assert any(kind == "info" and "等待用户操作" in message for kind, message in logs)
+
+
 def test_hdhive_action_rejects_empty_url_list_instead_of_logging_success(monkeypatch) -> None:
     usecase, *_ = _load(monkeypatch)
     logs: list[tuple[str, str]] = []
@@ -170,13 +195,15 @@ def test_hdhive_action_isolates_later_link_exception_without_overwriting_first_r
     assert any(kind == "fail" and "HDHive 单链接解析异常" in message for kind, message in logs)
 
 
-def test_hdhive_action_first_link_exception_updates_progress_card_and_continues(monkeypatch) -> None:
+def test_hdhive_action_first_link_exception_preserves_handed_off_card_and_continues(monkeypatch) -> None:
     usecase, *_ = _load(monkeypatch)
     calls = 0
+    edit_message_ids: list[int | None] = []
 
-    async def _mixed_hdhive(**_kwargs):
+    async def _mixed_hdhive(**kwargs):
         nonlocal calls
         calls += 1
+        edit_message_ids.append(kwargs["edit_message_id"])
         if calls == 1:
             raise RuntimeError("boom-first")
         return True
@@ -191,7 +218,50 @@ def test_hdhive_action_first_link_exception_updates_progress_card_and_continues(
     )
 
     assert calls == 2
-    assert pm.done_fail_texts and "boom-first" in pm.done_fail_texts[-1]
+    assert edit_message_ids == [5, None]
+    assert pm.done_fail_texts == []
+
+
+def test_hdhive_action_exception_after_anchor_handoff_does_not_overwrite_owner_card(monkeypatch) -> None:
+    usecase, *_ = _load(monkeypatch)
+    owner_edits: list[int | None] = []
+
+    async def _owner_then_raise(**kwargs):
+        owner_edits.append(kwargs["edit_message_id"])
+        raise RuntimeError("boom-after-owner-render")
+
+    monkeypatch.setattr(usecase, "handle_hdhive_link", _owner_then_raise)
+    pm = _FakePm(message_id=5)
+    _run_job(
+        usecase,
+        action="hdhive",
+        pm=pm,
+        hdhive_urls=["https://hdhive.example/one"],
+    )
+
+    assert owner_edits == [5]
+    assert pm.done_fail_texts == []
+
+
+def test_share_action_exception_after_anchor_handoff_does_not_overwrite_owner_card(monkeypatch) -> None:
+    usecase, *_ = _load(monkeypatch)
+    owner_edits: list[int | None] = []
+
+    async def _owner_then_raise(**kwargs):
+        owner_edits.append(kwargs["edit_message_id"])
+        raise RuntimeError("boom-after-owner-render")
+
+    monkeypatch.setattr(usecase, "_run_share_flow", _owner_then_raise)
+    pm = _FakePm(message_id=5)
+    _run_job(
+        usecase,
+        action="share",
+        pm=pm,
+        share_urls=["https://115.com/s/owner"],
+    )
+
+    assert owner_edits == [5]
+    assert pm.done_fail_texts == []
 
 
 def test_share_action_reuses_card_and_skips_redundant_done_ok(monkeypatch) -> None:

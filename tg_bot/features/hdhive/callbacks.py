@@ -43,6 +43,37 @@ def _views_module() -> ModuleType:
     return import_module("tg_bot.features.hdhive.views")
 
 
+def _handlers_module() -> ModuleType:
+    return import_module("tg_bot.features.hdhive.handlers")
+
+
+def _is_zero_unlock_points(value: Any) -> bool:
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, (int, float)):
+        return value == 0
+    if isinstance(value, str):
+        try:
+            return float(value.strip()) == 0
+        except (TypeError, ValueError):
+            return False
+    return False
+
+
+def _as_bool(value: Any, *, default: bool = False) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in {"true", "1", "yes", "y", "on"}:
+            return True
+        if normalized in {"false", "0", "no", "n", "off", ""}:
+            return False
+    if value is None:
+        return default
+    return bool(value)
+
+
 async def _handle_resource_result(
     chat_id: int,
     user_id: int,
@@ -102,7 +133,11 @@ async def _hdhive_fetch_job(  # noqa: C901  # modularity: ignore
         await pm.step(1, 4, "已收到请求，开始后台获取资源链接", ok=True)
 
         # stage: unlock (optional)
-        if do_unlock:
+        existing_result = dict(res_info) if isinstance(res_info, dict) and (res_info.get("full_url") or res_info.get("url")) else {}
+        if existing_result:
+            result = existing_result
+            await pm.step(2, 4, "页面已包含资源链接，直接复用")
+        elif do_unlock:
             t1 = time.perf_counter()
             await pm.step(2, 4, "正在解锁资源（可能需要扣点/网络请求）")
             result = await asyncio.to_thread(service.unlock_resource, slug, pan_type)
@@ -292,6 +327,42 @@ async def process_hdhive_callback(cb: Dict[str, Any]) -> None:  # noqa: C901  # 
             )
         return
 
+    if action == "retry":
+        meta = it.data
+        retry_url = str(meta.get("retry_url") or "").strip()
+        original_message_id = int(it.message_id or message_id or 0)
+        if not retry_url:
+            await tg_answer_callback(cbid, "重试信息已失效，请重新发送链接")
+            await tg_edit_message_kb(
+                chat_id,
+                original_message_id,
+                "⏳ 重试信息已失效，请重新发送 HDHive 链接",
+                reply_markup=None,
+            )
+            return
+
+        guard_key = f"hdhive_retry:{chat_id}:{original_message_id}:{tok}"
+        async with CALLBACK_GUARD.guard(guard_key, ttl_sec=300.0) as ok:
+            if not ok:
+                await tg_answer_callback(cbid, "正在处理中，请勿重复点击")
+                return
+            try:
+                await tg_answer_callback(cbid, "已收到")
+            except Exception:
+                biz.warn_once(
+                    "⚠️ HDHive 重试回调 ACK 失败：已忽略（不影响后续处理）。建议：检查 Telegram API/网络连通性。",
+                    key=f"hdhive:retry_ack:{chat_id}:{user_id}:{original_message_id}",
+                    exc_info=True,
+                )
+            await _handlers_module().handle_hdhive_link(
+                chat_id=chat_id,
+                user_id=user_id,
+                chat_type=str(meta.get("chat_type") or "private"),
+                url=retry_url,
+                edit_message_id=original_message_id,
+            )
+        return
+
     # Owner validated → ACK to stop the spinner for the legitimate user.
     try:
         await tg_answer_callback(cbid, "已收到")
@@ -341,8 +412,10 @@ async def process_hdhive_callback(cb: Dict[str, Any]) -> None:  # noqa: C901  # 
         res = resources[idx]
         slug = res.get("slug", "")
         points = res.get("unlock_points")
-        is_unlocked = res.get("is_unlocked", False)
-        is_free = points is None or points == 0 or is_unlocked
+        has_existing_url = bool(str(res.get("full_url") or res.get("url") or "").strip())
+        is_unlocked = _as_bool(res.get("is_unlocked", False)) or has_existing_url
+        is_zero_point = _is_zero_unlock_points(points)
+        is_free = points is None or is_zero_point or is_unlocked
 
         if is_free:
             # 幂等保护：防止慢网络下重复点击/并发投递重复拉起 fetch job。
@@ -370,7 +443,7 @@ async def process_hdhive_callback(cb: Dict[str, Any]) -> None:  # noqa: C901  # 
                         slug=str(slug or ""),
                         res_info=dict(res or {}),
                         media_info=dict(media_info or {}),
-                        do_unlock=False,
+                        do_unlock=is_zero_point and not is_unlocked,
                         job_id=jid,
                     ),
                     name=f"hdhive_fetch:{jid}",

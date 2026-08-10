@@ -43,8 +43,22 @@ def _hdhive_handlers_module() -> ModuleType:
     return import_module("tg_bot.features.hdhive.handlers")
 
 
-async def handle_hdhive_link(*args, **kwargs) -> bool:
-    return await _hdhive_handlers_module().handle_hdhive_link(*args, **kwargs)
+async def handle_hdhive_link(*args, **kwargs) -> Any:
+    handlers = _hdhive_handlers_module()
+    result_handler = getattr(handlers, "handle_hdhive_link_result", None)
+    if result_handler is None:
+        # Keep hot-reload and older handler modules compatible while the
+        # caller normalizes the legacy bool result below.
+        result_handler = handlers.handle_hdhive_link
+    return await result_handler(*args, **kwargs)
+
+
+def _hdhive_status_value(value: Any) -> str:
+    if value is True:
+        return "success"
+    if value is False or value is None:
+        return "failure"
+    return str(getattr(value, "value", value) or "failure")
 
 
 _SCOPE = "type_hub"
@@ -214,7 +228,7 @@ async def _run_hdhive_action(
     chat_type: str,
     hdhive_urls: List[str],
     job_id: str,
-) -> bool:
+) -> str:
     await pm.step(2, 3, "正在解析 HDHive（可能需要网络请求）")
     # 复用进度卡承载首个结果；交接前停止心跳，避免竞态覆盖。
     _quiesce_heartbeat(hb_stop, hb_task)
@@ -227,10 +241,11 @@ async def _run_hdhive_action(
             action="hdhive",
             job_id=job_id,
         )
-        return False
+        return "failure"
 
     first_mid: Optional[int] = int(pm.message_id) if pm.message_id else None
-    completed_ok = True
+    action_required = False
+    failed = False
     for url in urls:
         try:
             handled = await handle_hdhive_link(
@@ -241,7 +256,7 @@ async def _run_hdhive_action(
                 edit_message_id=first_mid,
             )
         except Exception as exc:
-            completed_ok = False
+            failed = True
             reason = str(exc).strip() or type(exc).__name__
             if len(reason) > 160:
                 reason = reason[:158] + "…"
@@ -255,28 +270,96 @@ async def _run_hdhive_action(
             )
             failure_text = f"❌ HDHive 链接解析失败：{reason}（已记录日志）。请稍后重试。"
             try:
-                if first_mid:
-                    await pm.done_fail(failure_text)
-                else:
+                if not first_mid:
                     await tg_send_message_ret(chat_id, failure_text)
             except Exception as notify_exc:
                 biz.warn_once(
-                    "⚠️ 发送 HDHive 单链接异常提示失败：已保留错误日志，并继续处理其余链接。",
+                    "⚠️ 发送 HDHive 单链接异常提示失败：已记录错误日志，并继续处理其余链接。",
                     exc=notify_exc,
                 )
             first_mid = None
             continue
-        if handled is not True:
-            completed_ok = False
+        status = _hdhive_status_value(handled)
+        if status == "action_required":
+            action_required = True
+            biz.info(
+                "ℹ️ [类型汇总]HDHive 已转入等待用户操作：恢复按钮已保留，不记录为失败。",
+                stage="type_hub",
+                action="hdhive",
+                job_id=job_id,
+                url=str(url or ""),
+            )
+        elif status != "success":
+            failed = True
             biz.warn(
-                "⚠️ [类型汇总]HDHive 单链接解析返回失败状态：已保留底层错误提示，不记录为成功完成。",
+                "⚠️ [类型汇总]HDHive 单链接解析返回失败状态：已保留底层错误提示，不记录为成功完成，无需操作。",
                 stage="type_hub",
                 action="hdhive",
                 job_id=job_id,
                 url=str(url or ""),
             )
         first_mid = None
-    return completed_ok
+    if failed:
+        return "failure"
+    if action_required:
+        return "action_required"
+    return "success"
+
+
+async def _run_offline_action(
+    *,
+    pm: TgProgressMessage,
+    hb_stop: Any,
+    hb_task: Any,
+    st: StageTimer,
+    chat_id: int,
+    user_id: int,
+    offline_urls: List[str],
+    wp_path_id: Optional[int],
+    job_id: str,
+    on_anchor_handoff: Any,
+) -> None:
+    t1 = time.perf_counter()
+    await pm.step(2, 3, "正在提交离线任务到 115（会持续更新回执）")
+    # 离线子流程会继续编辑这张卡片；交接后外层心跳不能再覆盖目录页或回执。
+    _quiesce_heartbeat(hb_stop, hb_task)
+    result = await run_cloud115_offline_submit(
+        chat_id=chat_id,
+        user_id=user_id,
+        urls=list(offline_urls or []),
+        wp_path_id_override=(int(wp_path_id) if wp_path_id is not None else None),
+        edit_message_id=(int(pm.message_id) if pm.message_id else None),
+        job_id=str(job_id),
+        on_anchor_handoff=on_anchor_handoff,
+    )
+    st.mark("offline", t1)
+    if not bool(result.get("terminal", True)):
+        biz.info(
+            "ℹ️ [类型汇总]离线提交流程已转入用户后续操作：当前等待目录选择，不追加完成提示。",
+            stage="type_hub",
+            job_id=job_id,
+            terminal=False,
+        )
+    elif not result.get("error_code"):
+        biz.ok(
+            "✅ [类型汇总]离线后台任务已完成",
+            stage="type_hub",
+            action="offline",
+            job_id=job_id,
+            chat_id=chat_id,
+            user_id=user_id,
+            error_code=result.get("error_code"),
+            terminal=True,
+            elapsed_ms=st.total_ms(),
+            top_slow_stages=st.top_slow(),
+        )
+    else:
+        biz.warn(
+            "⚠️ [类型汇总]离线提交流程返回非空错误码：保留底层回执，不再追加成功提示。",
+            stage="type_hub",
+            job_id=job_id,
+            error_code=result.get("error_code"),
+        )
 
 
 async def _run_action_job(
@@ -308,12 +391,19 @@ async def _run_action_job(
     st = StageTimer()
     hb_task, hb_stop = pm.start_heartbeat(hint="仍在处理中（后台执行中）…")
     action_completed_ok = True
+    anchor_handed_off = False
+
+    def _mark_anchor_handed_off(_owner_message_id: int) -> None:
+        nonlocal anchor_handed_off
+        anchor_handed_off = True
+
     try:
         await pm.step(1, 3, "已收到选择，开始后台处理", ok=True)
 
         if action == "hdhive":
             t1 = time.perf_counter()
-            action_completed_ok = await _run_hdhive_action(
+            anchor_handed_off = True
+            hdhive_status = await _run_hdhive_action(
                 pm=pm,
                 hb_stop=hb_stop,
                 hb_task=hb_task,
@@ -323,6 +413,14 @@ async def _run_action_job(
                 hdhive_urls=hdhive_urls,
                 job_id=job_id,
             )
+            action_completed_ok = hdhive_status == "success"
+            if hdhive_status == "action_required":
+                biz.info(
+                    "ℹ️ [类型汇总]HDHive 后台任务等待用户操作：不追加完成或失败提示。",
+                    stage="type_hub",
+                    action=action,
+                    job_id=job_id,
+                )
             st.mark("hdhive", t1)
             # 结果已落在进度卡（或后续新消息），不再追加冗余的"已结束"收尾提示。
 
@@ -333,6 +431,7 @@ async def _run_action_job(
             # run_share_urls 内部只对单链接复用该消息、其余自动新发。
             # 交接前静默心跳，防止心跳覆盖子流程写入的结果。
             _quiesce_heartbeat(hb_stop, hb_task)
+            anchor_handed_off = True
             await _run_share_flow(
                 chat_id=chat_id,
                 user_id=user_id,
@@ -347,45 +446,18 @@ async def _run_action_job(
             # 结果已落在进度卡（或候选选择新消息），不再追加冗余的"已结束"收尾提示。
 
         elif action == "offline":
-            t1 = time.perf_counter()
-            await pm.step(2, 3, "正在提交离线任务到 115（会持续更新回执）")
-            result = await run_cloud115_offline_submit(
+            await _run_offline_action(
+                pm=pm,
+                hb_stop=hb_stop,
+                hb_task=hb_task,
+                st=st,
                 chat_id=chat_id,
                 user_id=user_id,
-                urls=list(offline_urls or []),
-                wp_path_id_override=(int(wp_path_id) if wp_path_id is not None else None),
-                edit_message_id=(int(pm.message_id) if pm.message_id else None),
-                job_id=str(job_id),
+                offline_urls=offline_urls,
+                wp_path_id=wp_path_id,
+                job_id=job_id,
+                on_anchor_handoff=_mark_anchor_handed_off,
             )
-            st.mark("offline", t1)
-            if not bool(result.get("terminal", True)):
-                biz.info(
-                    "ℹ️ [类型汇总]离线提交流程已转入用户后续操作：当前等待目录选择，不追加完成提示。",
-                    stage="type_hub",
-                    job_id=job_id,
-                    terminal=False,
-                )
-            elif not result.get("error_code"):
-                await pm.done_ok("离线提交流程已结束（如上方显示了提交回执，则以回执为准）。")
-                biz.ok(
-                    "✅ [类型汇总]离线后台任务已完成",
-                    stage="type_hub",
-                    action=action,
-                    job_id=job_id,
-                    chat_id=chat_id,
-                    user_id=user_id,
-                    error_code=result.get("error_code"),
-                    terminal=True,
-                    elapsed_ms=st.total_ms(),
-                    top_slow_stages=st.top_slow(),
-                )
-            else:
-                biz.warn(
-                    "⚠️ [类型汇总]离线提交流程返回非空错误码：保留底层回执，不再追加成功提示。",
-                    stage="type_hub",
-                    job_id=job_id,
-                    error_code=result.get("error_code"),
-                )
 
         else:
             await pm.done_fail("不支持的操作类型（已记录日志）。建议：请重新发送链接并重试。")
@@ -426,10 +498,11 @@ async def _run_action_job(
         reason = str(e).strip() or type(e).__name__
         if len(reason) > 180:
             reason = reason[:178] + "…"
-        try:
-            await pm.done_fail(f"后台处理失败：{reason}（已记录日志）。建议：请稍后重试；如需排查请联系管理员并提供发生时间与截图。")
-        except Exception as exc:
-            suppress(site="type_hub:progress_done_fail", exc=exc, logger=biz, fallback=None)
+        if not anchor_handed_off:
+            try:
+                await pm.done_fail(f"后台处理失败：{reason}（已记录日志）。建议：请稍后重试；如需排查请联系管理员并提供发生时间与截图。")
+            except Exception as exc:
+                suppress(site="type_hub:progress_done_fail", exc=exc, logger=biz, fallback=None)
     finally:
         hb_stop.set()
         try:

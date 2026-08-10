@@ -25,7 +25,7 @@ def test_hdhive_handlers_use_runtime_service_and_views_modules() -> None:
     source = _read_source("tg_bot/features/hdhive/handlers.py")
     handler_source = _get_function_source(
         "tg_bot/features/hdhive/handlers.py",
-        "handle_hdhive_link",
+        "handle_hdhive_link_result",
     )
 
     assert "from .service import fetch_main_page" not in source

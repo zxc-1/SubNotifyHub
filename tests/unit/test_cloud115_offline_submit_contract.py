@@ -155,6 +155,203 @@ def test_handlers_cloud115_offline_submit_returns_non_terminal_contract_when_wai
     ]
 
 
+def test_handlers_cloud115_offline_submit_removes_handed_off_anchor_when_existing_picker_owns_another_message(monkeypatch) -> None:
+    handlers_module, modules = _load_handlers_cloud115_with_fake_modules(monkeypatch)
+    picker_calls: list[dict[str, object]] = []
+    deleted: list[tuple[int, int]] = []
+    edited: list[tuple[int, int, str]] = []
+
+    async def _fake_start_picker(**kwargs):
+        picker_calls.append(dict(kwargs))
+
+    async def _fake_delete_message(chat_id: int, message_id: int) -> None:
+        deleted.append((chat_id, message_id))
+
+    async def _fake_edit_message(chat_id: int, message_id: int, text: str) -> None:
+        edited.append((chat_id, message_id, text))
+
+    modules["tg_bot.storage"].get_lixian_dir_pick_mode = lambda _user_id: "ask"
+    modules["tg_bot.common.session_manager"].SESSION_MANAGER = SimpleNamespace(find_active_by_owner=lambda *args, **kwargs: SimpleNamespace(message_id=66))
+    modules["tg_bot.features.cloud115"].start_offdir_picker = _fake_start_picker
+    monkeypatch.setattr(handlers_module, "tg_delete_message", _fake_delete_message, raising=False)
+    monkeypatch.setattr(handlers_module, "tg_edit_message", _fake_edit_message)
+
+    result = asyncio.run(
+        handlers_module.run_cloud115_offline_submit(
+            chat_id=10,
+            user_id=20,
+            urls=["magnet:?xt=urn:btih:abc"],
+            wp_path_id_override=None,
+            edit_message_id=91,
+            job_id="job-existing-picker",
+        )
+    )
+
+    assert result == {
+        "job_id": "job-existing-picker",
+        "error_code": None,
+        "messages": [],
+        "processing_message_id": 66,
+        "terminal": False,
+    }
+    assert picker_calls == [
+        {
+            "chat_id": 10,
+            "user_id": 20,
+            "urls": ["magnet:?xt=urn:btih:abc"],
+            "edit_message_id": 66,
+        }
+    ]
+    assert deleted == [(10, 91)]
+    assert edited == []
+
+
+def test_handlers_cloud115_offline_submit_marks_superseded_anchor_when_delete_fails(monkeypatch) -> None:
+    handlers_module, modules = _load_handlers_cloud115_with_fake_modules(monkeypatch)
+    edited: list[tuple[int, int, str]] = []
+
+    async def _fake_start_picker(**_kwargs):
+        return None
+
+    async def _delete_fails(_chat_id: int, _message_id: int) -> None:
+        raise RuntimeError("delete failed")
+
+    async def _fake_edit_message(chat_id: int, message_id: int, text: str) -> None:
+        edited.append((chat_id, message_id, text))
+
+    modules["tg_bot.storage"].get_lixian_dir_pick_mode = lambda _user_id: "ask"
+    modules["tg_bot.common.session_manager"].SESSION_MANAGER = SimpleNamespace(find_active_by_owner=lambda *args, **kwargs: SimpleNamespace(message_id=66))
+    modules["tg_bot.features.cloud115"].start_offdir_picker = _fake_start_picker
+    monkeypatch.setattr(handlers_module, "tg_delete_message", _delete_fails)
+    monkeypatch.setattr(handlers_module, "tg_edit_message", _fake_edit_message)
+
+    asyncio.run(
+        handlers_module.run_cloud115_offline_submit(
+            chat_id=10,
+            user_id=20,
+            urls=["magnet:?xt=urn:btih:abc"],
+            wp_path_id_override=None,
+            edit_message_id=91,
+            job_id="job-existing-picker",
+        )
+    )
+
+    assert edited == [(10, 91, "📥 本次离线链接已合并到已有目录选择消息，请在那条消息继续操作。")]
+
+
+def test_handlers_cloud115_offline_submit_reports_handoff_after_terminal_receipt_rendered(monkeypatch) -> None:
+    handlers_module, modules = _load_handlers_cloud115_with_fake_modules(monkeypatch)
+    handoffs: list[int] = []
+
+    async def _return_receipt(*_args, **_kwargs):
+        return [modules["tg_bot.common.outmsg"].TgOutMessage.plain("✅ owner receipt")]
+
+    async def _fake_edit_message(_chat_id: int, _message_id: int, _text: str) -> bool:
+        return True
+
+    modules["tg_bot.storage"].get_lixian_dir_pick_mode = lambda _user_id: "direct"
+    modules["tg_bot.features.cloud115"].handle_cloud115_offline = _return_receipt
+    handlers_module.tg_edit_message = _fake_edit_message
+
+    asyncio.run(
+        handlers_module.run_cloud115_offline_submit(
+            chat_id=10,
+            user_id=20,
+            urls=["magnet:?xt=urn:btih:abc"],
+            wp_path_id_override=None,
+            edit_message_id=91,
+            job_id="job-handoff",
+            on_anchor_handoff=handoffs.append,
+        )
+    )
+
+    assert handoffs == [91]
+
+
+def test_handlers_cloud115_offline_submit_does_not_report_handoff_when_terminal_receipt_edit_is_unconfirmed(monkeypatch) -> None:
+    handlers_module, modules = _load_handlers_cloud115_with_fake_modules(monkeypatch)
+    handoffs: list[int] = []
+
+    async def _return_receipt(*_args, **_kwargs):
+        return [modules["tg_bot.common.outmsg"].TgOutMessage.plain("✅ owner receipt")]
+
+    async def _unconfirmed_edit(_chat_id: int, _message_id: int, _text: str) -> None:
+        return None
+
+    modules["tg_bot.storage"].get_lixian_dir_pick_mode = lambda _user_id: "direct"
+    modules["tg_bot.features.cloud115"].handle_cloud115_offline = _return_receipt
+    handlers_module.tg_edit_message = _unconfirmed_edit
+
+    with pytest.raises(RuntimeError, match="未确认渲染成功"):
+        asyncio.run(
+            handlers_module.run_cloud115_offline_submit(
+                chat_id=10,
+                user_id=20,
+                urls=["magnet:?xt=urn:btih:abc"],
+                wp_path_id_override=None,
+                edit_message_id=91,
+                job_id="job-handoff",
+                on_anchor_handoff=handoffs.append,
+            )
+        )
+
+    assert handoffs == []
+
+
+def test_handlers_cloud115_offline_submit_does_not_report_handoff_before_existing_picker_renders(monkeypatch) -> None:
+    handlers_module, modules = _load_handlers_cloud115_with_fake_modules(monkeypatch)
+    handoffs: list[int] = []
+
+    async def _picker_fails(**_kwargs):
+        raise RuntimeError("picker render failed")
+
+    modules["tg_bot.storage"].get_lixian_dir_pick_mode = lambda _user_id: "ask"
+    modules["tg_bot.common.session_manager"].SESSION_MANAGER = SimpleNamespace(find_active_by_owner=lambda *args, **kwargs: SimpleNamespace(message_id=66))
+    modules["tg_bot.features.cloud115"].start_offdir_picker = _picker_fails
+
+    with pytest.raises(RuntimeError, match="picker render failed"):
+        asyncio.run(
+            handlers_module.run_cloud115_offline_submit(
+                chat_id=10,
+                user_id=20,
+                urls=["magnet:?xt=urn:btih:abc"],
+                wp_path_id_override=None,
+                edit_message_id=91,
+                job_id="job-handoff",
+                on_anchor_handoff=handoffs.append,
+            )
+        )
+
+    assert handoffs == []
+
+
+def test_handlers_cloud115_offline_submit_requires_confirmed_existing_picker_render_before_handoff(monkeypatch) -> None:
+    handlers_module, modules = _load_handlers_cloud115_with_fake_modules(monkeypatch)
+    handoffs: list[int] = []
+
+    async def _picker_render_unconfirmed(**_kwargs):
+        return None
+
+    modules["tg_bot.storage"].get_lixian_dir_pick_mode = lambda _user_id: "ask"
+    modules["tg_bot.common.session_manager"].SESSION_MANAGER = SimpleNamespace(find_active_by_owner=lambda *args, **kwargs: SimpleNamespace(message_id=66))
+    modules["tg_bot.features.cloud115"].start_offdir_picker = _picker_render_unconfirmed
+
+    with pytest.raises(RuntimeError, match="目录选择消息未确认渲染成功"):
+        asyncio.run(
+            handlers_module.run_cloud115_offline_submit(
+                chat_id=10,
+                user_id=20,
+                urls=["magnet:?xt=urn:btih:abc"],
+                wp_path_id_override=None,
+                edit_message_id=91,
+                job_id="job-handoff",
+                on_anchor_handoff=handoffs.append,
+            )
+        )
+
+    assert handoffs == []
+
+
 def test_handlers_cloud115_offline_submit_returns_empty_input_contract(monkeypatch) -> None:
     handlers_module, _modules = _load_handlers_cloud115_with_fake_modules(monkeypatch)
 

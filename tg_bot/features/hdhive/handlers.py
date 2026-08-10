@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from collections.abc import Callable
+from enum import StrEnum
 from importlib import import_module
 from types import ModuleType
 
@@ -20,7 +21,18 @@ biz = get_biz_logger(__name__)
 
 # Backward-compatible export: the canonical matcher lives in tg_bot.common.url_patterns.
 
-__all__ = ["handle_hdhive_link", "is_hdhive_url"]
+__all__ = [
+    "HDHiveHandleStatus",
+    "handle_hdhive_link",
+    "handle_hdhive_link_result",
+    "is_hdhive_url",
+]
+
+
+class HDHiveHandleStatus(StrEnum):
+    SUCCESS = "success"
+    ACTION_REQUIRED = "action_required"
+    FAILURE = "failure"
 
 
 def _service_module() -> ModuleType:
@@ -56,16 +68,10 @@ async def _ensure_hdhive_progress_message(chat_id: int, edit_message_id: int | N
     return await tg_send_message_ret(chat_id, "⏳ 正在解析资源...")
 
 
-async def _fetch_hdhive_page(fetch_main_page: Callable[[str], tuple[dict, dict]], *, url: str, user_id: int) -> tuple[dict, dict] | Exception:
+async def _fetch_hdhive_page(fetch_main_page: Callable[[str], tuple[dict, dict]], *, url: str) -> tuple[dict, dict] | Exception:
     try:
         return await asyncio.to_thread(fetch_main_page, url)
     except Exception as e:
-        biz.fail(
-            "❌ 解析 HDHive 页面失败：请求或解析页面时发生异常，无法继续处理该链接。建议检查网络、登录状态或稍后重试。",
-            用户=user_id,
-            地址=url,
-            exc_info=True,
-        )
         return e
 
 
@@ -101,6 +107,28 @@ def _create_hdhive_session(
     return token
 
 
+def _create_hdhive_retry_session(
+    *,
+    chat_id: int,
+    user_id: int,
+    chat_type: str,
+    mid: int,
+    url: str,
+) -> str:
+    token = uuid.uuid4().hex[:8]
+    SESSION_MANAGER.create(
+        HDHIVE_SCOPE,
+        token=token,
+        chat_id=chat_id,
+        user_id=user_id,
+        message_id=mid or 0,
+        data={"retry_url": url, "chat_type": chat_type},
+        ttl_sec=HDHIVE_SESSION_TTL_SEC,
+        sliding=True,
+    )
+    return token
+
+
 async def _render_hdhive_main_menu(
     build_main_menu: Callable[[str, dict, dict], tuple[str, object]],
     *,
@@ -117,6 +145,53 @@ async def _render_hdhive_main_menu(
         await tg_send_message(chat_id, text, reply_markup=kb)
 
 
+async def handle_hdhive_link_result(
+    *,
+    chat_id: int,
+    user_id: int,
+    chat_type: str,
+    url: str,
+    edit_message_id: int | None = None,
+) -> HDHiveHandleStatus:
+    service = _service_module()
+    views = _views_module()
+    if not have_credentials():
+        await _send_hdhive_config_missing(chat_id, edit_message_id)
+        return HDHiveHandleStatus.FAILURE
+
+    biz.info("ℹ️ 收到 HDHive 链接：开始请求页面并解析资源信息。无需操作。", 用户=user_id, 地址=url)
+    mid = await _ensure_hdhive_progress_message(chat_id, edit_message_id)
+    fetched = await _fetch_hdhive_page(service.fetch_main_page, url=url)
+    if isinstance(fetched, Exception):
+        challenge_error = getattr(service, "HDHiveSecurityChallengeRequired", None)
+        if isinstance(challenge_error, type) and isinstance(fetched, challenge_error):
+            token = _create_hdhive_retry_session(
+                chat_id=chat_id,
+                user_id=user_id,
+                chat_type=chat_type,
+                mid=mid,
+                url=url,
+            )
+            text, kb = views.build_security_challenge_prompt(token, url)
+            await tg_edit_message_kb(chat_id, mid, text, reply_markup=kb)
+            return HDHiveHandleStatus.ACTION_REQUIRED
+
+        biz.fail(
+            "❌ 解析 HDHive 页面失败：请求或解析页面时发生异常，无法继续处理该链接。建议检查网络、登录状态或稍后重试。",
+            用户=user_id,
+            地址=url,
+            exc_info=(type(fetched), fetched, fetched.__traceback__),
+        )
+        await tg_edit_message_kb(chat_id, mid, f"❌ 解析失败: {fetched}", reply_markup=None)
+        return HDHiveHandleStatus.FAILURE
+    group_data, media_info = fetched
+    if not await _validate_hdhive_resources(chat_id=chat_id, mid=mid, group_data=group_data):
+        return HDHiveHandleStatus.FAILURE
+    token = _create_hdhive_session(chat_id=chat_id, user_id=user_id, mid=mid, group_data=group_data, media_info=media_info)
+    await _render_hdhive_main_menu(views.build_main_menu, chat_id=chat_id, mid=mid, token=token, group_data=group_data, media_info=media_info)
+    return HDHiveHandleStatus.SUCCESS
+
+
 async def handle_hdhive_link(
     *,
     chat_id: int,
@@ -125,21 +200,13 @@ async def handle_hdhive_link(
     url: str,
     edit_message_id: int | None = None,
 ) -> bool:
-    service = _service_module()
-    views = _views_module()
-    if not have_credentials():
-        await _send_hdhive_config_missing(chat_id, edit_message_id)
-        return False
+    """Backward-compatible boolean facade for callers that do not aggregate status."""
 
-    biz.info("ℹ️ 收到 HDHive 链接：开始请求页面并解析资源信息。无需操作。", 用户=user_id, 地址=url)
-    mid = await _ensure_hdhive_progress_message(chat_id, edit_message_id)
-    fetched = await _fetch_hdhive_page(service.fetch_main_page, url=url, user_id=user_id)
-    if isinstance(fetched, Exception):
-        await tg_edit_message_kb(chat_id, mid, f"❌ 解析失败: {fetched}", reply_markup=None)
-        return False
-    group_data, media_info = fetched
-    if not await _validate_hdhive_resources(chat_id=chat_id, mid=mid, group_data=group_data):
-        return False
-    token = _create_hdhive_session(chat_id=chat_id, user_id=user_id, mid=mid, group_data=group_data, media_info=media_info)
-    await _render_hdhive_main_menu(views.build_main_menu, chat_id=chat_id, mid=mid, token=token, group_data=group_data, media_info=media_info)
-    return True
+    status = await handle_hdhive_link_result(
+        chat_id=chat_id,
+        user_id=user_id,
+        chat_type=chat_type,
+        url=url,
+        edit_message_id=edit_message_id,
+    )
+    return status is HDHiveHandleStatus.SUCCESS
