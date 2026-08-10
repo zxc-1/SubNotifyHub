@@ -111,3 +111,99 @@ def test_action_discovery_public_wrappers_delegate(
 
     assert result is marker
     assert seen == kwargs
+
+
+def test_cipher_discovery_uses_named_layout_action_before_broad_scan(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tg_bot.features.hdhive import discovery_resource
+
+    action_id = "4" + "0" * 39
+    layout_chunk = "/_next/static/chunks/app/layout-live.js"
+    unrelated_chunk = "/_next/static/chunks/111-unrelated.js"
+    fetched: list[str] = []
+    js = 'let action=(0,n.createServerReference)("' + action_id + '",n.callServer,void 0,n.findSourceMapURL,"encrypte")'
+
+    monkeypatch.setattr(
+        discovery_resource,
+        "_fetch_resource_page",
+        lambda **_kwargs: ("https://hdhive.com/resource/demo", "<html />", "build-live"),
+    )
+    monkeypatch.setattr(
+        discovery_resource,
+        "_load_resource_chunks",
+        lambda **_kwargs: {unrelated_chunk, layout_chunk},
+    )
+
+    def _fetch_chunk_text(chunk_url: str) -> str:
+        fetched.append(chunk_url)
+        return js if chunk_url == layout_chunk else ""
+
+    monkeypatch.setattr(discovery_resource, "_fetch_chunk_text", _fetch_chunk_text)
+    monkeypatch.setattr(
+        discovery_resource,
+        "probe_action_exists_on_route",
+        lambda **_kwargs: (True, {"status_code": 200}),
+    )
+    monkeypatch.setattr(
+        discovery_resource,
+        "_scan_resource_candidates",
+        lambda **_kwargs: (_ for _ in ()).throw(AssertionError("broad scan must not run")),
+    )
+
+    result = discovery_resource.discover_resource_cipher_action_id(
+        kind="encrypt",
+        referer_path="/resource/115/demo",
+        cookies={"token": "session"},
+    )
+
+    assert result is not None
+    assert result.action_id == action_id
+    assert fetched == [layout_chunk]
+
+
+def test_cipher_discovery_reuses_layout_text_when_named_action_is_missing(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tg_bot.features.hdhive import discovery_resource
+
+    action_id = "4" + "1" * 39
+    layout_chunk = "/_next/static/chunks/app/layout-live.js"
+    unrelated_chunk = "/_next/static/chunks/111-unrelated.js"
+    fetched: list[str] = []
+    prefetched_seen: dict[str, object] = {}
+
+    monkeypatch.setattr(
+        discovery_resource,
+        "_fetch_resource_page",
+        lambda **_kwargs: ("https://hdhive.com/resource/demo", "<html />", "build-live"),
+    )
+    monkeypatch.setattr(
+        discovery_resource,
+        "_load_resource_chunks",
+        lambda **_kwargs: {unrelated_chunk, layout_chunk},
+    )
+
+    def _fetch_chunk_text(chunk_url: str) -> str:
+        fetched.append(chunk_url)
+        return "layout-without-a-named-action" if chunk_url == layout_chunk else ""
+
+    monkeypatch.setattr(discovery_resource, "_fetch_chunk_text", _fetch_chunk_text)
+
+    def _scan(**kwargs: object):
+        prefetched_seen.update(kwargs)
+        return ({action_id: 10}, {action_id: 1}, 2, 1)
+
+    monkeypatch.setattr(discovery_resource, "_scan_resource_candidates", _scan)
+    monkeypatch.setattr(
+        discovery_resource,
+        "_pick_verified_cipher_candidate",
+        lambda **_kwargs: ((action_id, 10), 1),
+    )
+
+    result = discovery_resource.discover_resource_cipher_action_id(
+        kind="encrypt",
+        referer_path="/resource/115/demo",
+        cookies={"token": "session"},
+    )
+
+    assert result is not None
+    assert result.action_id == action_id
+    assert fetched == [layout_chunk]
+    assert prefetched_seen["prefetched_chunks"] == {layout_chunk: "layout-without-a-named-action"}

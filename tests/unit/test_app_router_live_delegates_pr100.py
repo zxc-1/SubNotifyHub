@@ -195,7 +195,7 @@ def test_router_hdhive_branch_uses_owner_module_delegate_name(monkeypatch) -> No
                 "user_id": 8,
                 "chat_type": "private",
                 "url": "https://hd.example/item",
-                "edit_message_id": None,
+                "edit_message_id": 1,
             },
         )
     ]

@@ -16,7 +16,8 @@ from tg_bot.app.url_handler_registry import build_url_handlers as _build_url_han
 from tg_bot.app.url_handler_registry import dispatch_and_consume_urls as _dispatch_and_consume_urls_owner
 from tg_bot.common.bg_tasks import spawn_bg_task as _spawn_bg_task_owner
 from tg_bot.common.progress import TgProgressMessage
-from tg_bot.features.hdhive.handlers import handle_hdhive_link
+from tg_bot.features.hdhive.handlers import HDHiveHandleStatus
+from tg_bot.features.hdhive.handlers import handle_hdhive_link_result as handle_hdhive_link
 from tg_bot.features.share.callbacks import build_share_entry_trace
 from tg_bot.features.type_hub.type_hub_usecase import send_type_hub_summary
 
@@ -190,6 +191,19 @@ def _stop_heartbeat(hb_task: Any, hb_stop: Any) -> None:
         )
 
 
+def _brief_exception_reason(exc: Exception) -> str:
+    reason = str(exc).strip() or type(exc).__name__
+    if len(reason) > 160:
+        return reason[:158] + "…"
+    return reason
+
+
+def _is_hdhive_success(result: object) -> bool:
+    """Accept the status contract and the legacy boolean facade result."""
+
+    return result is True or result is HDHiveHandleStatus.SUCCESS
+
+
 async def _handle_empty_route(*, chat_id: int, user_id: int, chat_type: str, route_ctx: _RouteContext) -> None:
     had_http_other = bool(route_ctx.http_other_urls)
     try:
@@ -270,12 +284,14 @@ async def _handle_share_route(*, chat_id: int, user_id: int, route_ctx: _RouteCo
     async def _job() -> None:
         st = StageTimer()
         hb_task = hb_stop = None
+        anchor_handed_off = False
         if not single:
             hb_task, hb_stop = pm.start_heartbeat(hint="正在解析分享链接并匹配 TMDB/创建订阅…")
         try:
             if not single:
                 await pm.step(2, 2, "正在后台处理（重活不阻塞 update）")
             t1 = time.perf_counter()
+            anchor_handed_off = bool(reuse_mid)
             await run_share_urls(
                 chat_id=chat_id,
                 user_id=user_id,
@@ -312,7 +328,8 @@ async def _handle_share_route(*, chat_id: int, user_id: int, route_ctx: _RouteCo
             reason = str(exc).strip() or type(exc).__name__
             if len(reason) > 160:
                 reason = reason[:158] + "…"
-            await pm.done_fail(f"后台处理失败：{reason}（已记录日志）。建议：请稍后重试；如需排查请联系管理员并提供发生时间与截图。")
+            if not anchor_handed_off:
+                await pm.done_fail(f"后台处理失败：{reason}（已记录日志）。建议：请稍后重试；如需排查请联系管理员并提供发生时间与截图。")
         finally:
             if hb_task is not None or hb_stop is not None:
                 _stop_heartbeat(hb_task, hb_stop)
@@ -346,8 +363,17 @@ async def _handle_offline_route(*, chat_id: int, user_id: int, route_ctx: _Route
     async def _job() -> None:
         st = StageTimer()
         hb_task, hb_stop = pm.start_heartbeat(hint="正在提交离线任务到 115…")
+        anchor_handed_off = False
+
+        def _mark_anchor_handed_off(_owner_message_id: int) -> None:
+            nonlocal anchor_handed_off
+            anchor_handed_off = True
+
         try:
             await pm.step(2, 2, "正在后台提交（重活不阻塞 update）")
+            # 底层提交流程会把目录选择和首条回执写回同一条消息。
+            # 交接前停止 router 心跳，避免它竞态覆盖底层的按钮或最终回执。
+            _stop_heartbeat(hb_task, hb_stop)
             t1 = time.perf_counter()
             result = await run_cloud115_offline_submit(
                 chat_id=chat_id,
@@ -356,6 +382,7 @@ async def _handle_offline_route(*, chat_id: int, user_id: int, route_ctx: _Route
                 wp_path_id_override=_resolve_wp_override(route_ctx),
                 edit_message_id=(int(pm.message_id) if pm.message_id else None),
                 job_id=jid,
+                on_anchor_handoff=_mark_anchor_handed_off,
             )
             st.mark("offline_flow", t1)
             if not bool(result.get("terminal", True)):
@@ -371,7 +398,6 @@ async def _handle_offline_route(*, chat_id: int, user_id: int, route_ctx: _Route
                     stage_ms=st.stage_ms,
                 )
             elif not result.get("error_code"):
-                await pm.done_ok("离线提交流程已结束（如上方显示了提交回执，则以回执为准）。")
                 biz.ok(
                     "✅ [URL路由]离线后台任务完成",
                     stage="url_route",
@@ -405,7 +431,8 @@ async def _handle_offline_route(*, chat_id: int, user_id: int, route_ctx: _Route
             reason = str(exc).strip() or type(exc).__name__
             if len(reason) > 160:
                 reason = reason[:158] + "…"
-            await pm.done_fail(f"后台提交失败：{reason}（已记录日志）。建议：检查 115 登录状态/网络后重试；如需排查请联系管理员并提供发生时间与截图。")
+            if not anchor_handed_off:
+                await pm.done_fail(f"后台提交失败：{reason}（已记录日志）。建议：检查 115 登录状态/网络后重试；如需排查请联系管理员并提供发生时间与截图。")
         finally:
             _stop_heartbeat(hb_task, hb_stop)
 
@@ -436,23 +463,54 @@ async def _handle_hdhive_route(*, chat_id: int, user_id: int, chat_type: str, ro
         initial=init_body,
     )
     await pm.step(1, 2, "已收到 HDHive 链接", ok=True)
+    reuse_mid = int(pm.message_id) if pm.message_id else None
 
     async def _job() -> None:
         hb_task, hb_stop = pm.start_heartbeat(hint="正在解析 HDHive…")
+        anchor_handed_off = False
         try:
             await pm.step(2, 2, "正在后台解析（重活不阻塞 update）")
+            # 首条链接接管 router 的进度消息；后续链接各自新建卡片。
+            # router 不再编辑首条卡片，否则会覆盖验证按钮或留下过期汇总。
+            _stop_heartbeat(hb_task, hb_stop)
             ok_n = 0
+            action_required_n = 0
             fail_n = 0
+            first_mid = reuse_mid
             for url in list(route_ctx.hdhive_urls):
+                current_mid = first_mid
+                if current_mid:
+                    anchor_handed_off = True
                 try:
-                    await handle_hdhive_link(
+                    handled = await handle_hdhive_link(
                         chat_id=chat_id,
                         user_id=user_id,
                         chat_type=chat_type,
                         url=str(url or ""),
-                        edit_message_id=None,
+                        edit_message_id=current_mid,
                     )
-                    ok_n += 1
+                    if _is_hdhive_success(handled):
+                        ok_n += 1
+                    elif handled is HDHiveHandleStatus.ACTION_REQUIRED or getattr(handled, "value", None) == HDHiveHandleStatus.ACTION_REQUIRED.value:
+                        action_required_n += 1
+                        biz.info(
+                            "ℹ️ [URL路由]Hdhive 单链接等待用户操作：已发送安全验证恢复按钮，不计为失败。",
+                            stage="hdhive_link",
+                            job_id=jid,
+                            chat_id=chat_id,
+                            user_id=user_id,
+                            url=str(url or ""),
+                        )
+                    else:
+                        fail_n += 1
+                        biz.warn(
+                            "⚠️ [URL路由]Hdhive 单链接解析返回失败状态：已保留底层错误提示，不计为成功，无需操作。",
+                            stage="hdhive_link",
+                            job_id=jid,
+                            chat_id=chat_id,
+                            user_id=user_id,
+                            url=str(url or ""),
+                        )
                 except Exception as exc:
                     fail_n += 1
                     biz.fail(
@@ -464,15 +522,22 @@ async def _handle_hdhive_route(*, chat_id: int, user_id: int, chat_type: str, ro
                         url=str(url or ""),
                         exc_info=(type(exc), exc, exc.__traceback__),
                     )
+                    if not current_mid:
+                        reason = _brief_exception_reason(exc)
+                        await tg_send_message(chat_id, f"❌ HDHive 链接解析失败：{reason}（已记录日志）。请稍后重试。")
+                finally:
+                    first_mid = None
 
-            if fail_n == 0:
-                await pm.done_ok(f"Hdhive 解析完成：全部成功（{ok_n}/{len(route_ctx.hdhive_urls)}）。")
-            elif ok_n > 0:
-                await pm.done_ok(f"⚠️ Hdhive 解析部分完成：成功 {ok_n}，失败 {fail_n}（已记录日志，建议稍后重试失败项或联系管理员排查）。")
-            else:
-                await pm.done_fail(
-                    "❌ Hdhive 解析失败：全部链接均失败（已记录日志）。建议：检查登录状态/风控/网络后重试；如需排查请联系管理员并提供发生时间与截图。"
-                )
+            biz.info(
+                "ℹ️ [URL路由]HDHive 链接处理结束：具体结果已由各链接卡片承载，不再追加汇总消息。",
+                stage="url_route",
+                job_id=jid,
+                chat_id=chat_id,
+                user_id=user_id,
+                success_count=ok_n,
+                action_required_count=action_required_n,
+                failure_count=fail_n,
+            )
         except Exception as exc:
             biz.fail(
                 "❌ [URL路由]Hdhive 后台任务失败：后台解析 HDHive 链接时发生异常。建议：查看 job_id 对应日志堆栈定位原因后重试。",
@@ -482,10 +547,9 @@ async def _handle_hdhive_route(*, chat_id: int, user_id: int, chat_type: str, ro
                 user_id=user_id,
                 exc_info=True,
             )
-            reason = str(exc).strip() or type(exc).__name__
-            if len(reason) > 160:
-                reason = reason[:158] + "…"
-            await pm.done_fail(f"后台解析失败：{reason}（已记录日志）。建议：请稍后重试；如需排查请联系管理员并提供发生时间与截图。")
+            reason = _brief_exception_reason(exc)
+            if not anchor_handed_off:
+                await pm.done_fail(f"后台解析失败：{reason}（已记录日志）。建议：请稍后重试；如需排查请联系管理员并提供发生时间与截图。")
         finally:
             _stop_heartbeat(hb_task, hb_stop)
 

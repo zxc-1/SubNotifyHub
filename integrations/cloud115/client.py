@@ -350,7 +350,8 @@ class Cloud115Client:
     async def add_offline_url(self, url: str, wp_path_id: Optional[int] = None) -> Dict[str, Any]:
         """提交 115 离线任务（SDK 版）。
 
-        115 的 SDK 接口 `offline_add_url` 支持多种 URL 类型，例如：
+        115 的 SDK 离线 URL 提交接口支持多种 URL 类型（transport 层兼容
+        `offline_add_url` 与新版 `clouddownload_task_add_url` 方法），例如：
           - magnet:?xt=urn:btih:...
           - ed2k://...
           - http(s)://...
@@ -368,6 +369,7 @@ class Cloud115Client:
             payload["wp_path_id"] = int(wp_path_id)
 
         # lixianssp: POST https://lixian.115.com/lixianssp/?ac=add_task_url
+        # 具体 SDK 方法名由 cloud115_transport.offline_add_url 选择，保持 payload 字段原样透传。
         from integrations import cloud115_transport
 
         return await cloud115_transport.offline_add_url(self, payload)

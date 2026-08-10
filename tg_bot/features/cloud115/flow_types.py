@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
+from tg_bot.common.outmsg import TgOutMessage
+
 from .offline_submit_dedup import DedupResult
 
 
@@ -12,6 +14,13 @@ class Cloud115OfflineCommand:
     urls: List[str]
     wp_path_id_override: Optional[int] = None
     user_id: int = 0
+
+
+@dataclass(slots=True)
+class Cloud115OfflineSubmitResult:
+    messages: list[TgOutMessage]
+    error_code: str | None
+    terminal: bool = True
 
 
 @dataclass(slots=True)

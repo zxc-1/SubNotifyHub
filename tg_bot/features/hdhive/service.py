@@ -2,17 +2,37 @@
 
 from __future__ import annotations
 
-from typing import Optional, Tuple
+import json
+from typing import Any, Literal, Optional, Tuple
+from urllib.parse import unquote, urlparse
 
 import httpx
 
 from core.logging import get_biz_logger
 
+from .auth import HDHiveSignedAuthContext, get_signed_auth_context
 from .client import decrypt_data, encrypt_params, fetch_page, get_resource_url_v2, unlock_resource_v2
-from .constants import HDHIVE_GO_API_URL, SHARE_115_DOMAINS
-from .parser import extract_media_info, extract_ssr_data
+from .constants import HDHIVE_BASE_URL, HDHIVE_GO_API_URL, SHARE_115_DOMAINS
+from .parser import extract_media_info, extract_resource_page_payload, extract_security_challenge_path, extract_ssr_data
+from .signed_api import handshake_secure_session, signed_request_headers
 
 biz = get_biz_logger(__name__)
+
+
+class HDHiveSecurityChallengeRequired(RuntimeError):
+    def __init__(self, *, page_url: str, challenge_path: str) -> None:
+        self.page_url = page_url
+        self.challenge_path = challenge_path
+        super().__init__("HDHive 账号需要完成安全验证")
+
+
+def _parse_resource_page_url(url: str) -> tuple[str, str] | None:
+    segments = [unquote(segment) for segment in urlparse(str(url or "")).path.split("/") if segment]
+    if len(segments) >= 3 and segments[0] == "resource":
+        return segments[1], segments[2]
+    if len(segments) >= 2 and segments[0] == "resource":
+        return "", segments[1]
+    return None
 
 
 def _iter_referer_paths(slug: str, pan_type: str) -> list[str]:
@@ -193,10 +213,153 @@ def _try_resource_action_v2(
     return None
 
 
+def _call_signed_resource_api(
+    *,
+    context: HDHiveSignedAuthContext,
+    operation: Literal["url", "unlock"],
+    slug: str,
+    encrypted_value: str,
+) -> dict[str, Any]:
+    user_agent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+    accept_language = "zh-CN,zh-Hans;q=0.9"
+    path = f"/api/customer/resources/{slug}/{operation}"
+    method = "GET" if operation == "url" else "POST"
+    body = b"" if operation == "url" else json.dumps({"data": encrypted_value}, separators=(",", ":")).encode("utf-8")
+    headers = {
+        "User-Agent": user_agent,
+        "Accept": "application/json, text/plain, */*",
+        "Accept-Language": accept_language,
+        "Content-Type": "application/json",
+        "Origin": HDHIVE_BASE_URL,
+        "Referer": f"{HDHIVE_BASE_URL}/",
+    }
+
+    with httpx.Client(headers=headers, cookies=context.cookies, timeout=20.0, follow_redirects=False) as client:
+        session = handshake_secure_session(
+            client=client,
+            user_agent=user_agent,
+            accept_language=accept_language,
+            bind_token=context.bind_token,
+        )
+        request_headers = signed_request_headers(
+            session=session,
+            method=method,
+            path=path,
+            body=body,
+            user_id=context.user_id,
+        )
+        url = f"{HDHIVE_BASE_URL}{path}"
+        if operation == "url":
+            response = client.get(url, params={"query": encrypted_value}, headers=request_headers)
+        else:
+            response = client.post(url, content=body, headers=request_headers)
+
+    payload = response.json()
+    if not isinstance(payload, dict):
+        raise RuntimeError(f"HDHive signed resource API returned {type(payload).__name__}")
+    return payload
+
+
+def _try_signed_resource_api(
+    *,
+    slug: str,
+    pan_type: str,
+    operation: Literal["url", "unlock"],
+) -> dict | None:
+    context = get_signed_auth_context()
+    if context is None:
+        return None
+
+    params = {"slug": slug} if operation == "url" else {}
+    try:
+        encrypted_value, referer_path = _encrypt_with_fallback(params, slug, pan_type)
+        payload = _call_signed_resource_api(
+            context=context,
+            operation=operation,
+            slug=slug,
+            encrypted_value=encrypted_value,
+        )
+    except Exception as exc:
+        biz.warn(
+            "⚠️ HDHive 签名资源 API 调用失败：将尝试兼容链路。建议：如持续失败请检查登录安全验证或站点协议变化。",
+            资源=slug,
+            网盘=pan_type,
+            操作=operation,
+            exc_info=(type(exc), exc, exc.__traceback__),
+        )
+        return None
+
+    if payload.get("success") is not True:
+        biz.warn(
+            "⚠️ HDHive 签名资源 API 返回业务失败：将回退到兼容链路。",
+            资源=slug,
+            网盘=pan_type,
+            操作=operation,
+            状态码=payload.get("code"),
+            提示=payload.get("message"),
+        )
+        return None
+
+    data = payload.get("data")
+    if isinstance(data, dict):
+        return data
+    if isinstance(data, str):
+        try:
+            return decrypt_data(data, referer_path)
+        except Exception as exc:
+            biz.warn(
+                "⚠️ HDHive 签名资源 API 返回旧版加密数据但解密失败：将回退到兼容链路。",
+                资源=slug,
+                网盘=pan_type,
+                操作=operation,
+                exc_info=(type(exc), exc, exc.__traceback__),
+            )
+            return None
+    if operation == "unlock":
+        return {"success": True, "message": payload.get("message"), "code": payload.get("code")}
+    return None
+
+
 def fetch_main_page(url: str) -> Tuple[Optional[dict], dict]:
     biz.info("ℹ️ 请求 HDHive 页面：开始拉取页面 HTML 以提取资源信息。", 地址=url)
     resp = fetch_page(url)
+    challenge_path = extract_security_challenge_path(resp.text)
+    if challenge_path:
+        biz.warn(
+            "⚠️ HDHive 页面要求账号安全验证：已停止解析，等待用户在浏览器完成验证后重试。",
+            地址=url,
+        )
+        raise HDHiveSecurityChallengeRequired(page_url=url, challenge_path=challenge_path)
+
     group_data = extract_ssr_data(resp.text)
+    if not group_data:
+        resource_page = _parse_resource_page_url(url)
+        if resource_page is not None:
+            pan_type_hint, slug = resource_page
+            resource_payload = extract_resource_page_payload(resp.text, slug=slug)
+            resource_error = resource_payload.get("error") if resource_payload else None
+            if isinstance(resource_error, dict) and resource_error.get("code") == "action_proof_challenge_failed":
+                biz.warn(
+                    "⚠️ HDHive 资源页面的 proof challenge 验证失败：已停止解析，等待用户完成安全验证后重试。",
+                    地址=url,
+                    错误码=resource_error.get("code"),
+                )
+                raise HDHiveSecurityChallengeRequired(page_url=url, challenge_path="/security-check")
+
+            direct_resource = resource_payload.get("data") if resource_payload else None
+            if direct_resource:
+                resource = dict(direct_resource)
+                resource.setdefault("slug", slug)
+                if "is_unlocked" not in resource:
+                    resource["is_unlocked"] = bool(resource.get("full_url") or resource.get("url"))
+                pan_type = pan_type_hint or str(resource.get("website") or "unknown")
+                group_data = {pan_type: [resource]}
+                biz.ok(
+                    "✅ 资源页面解析成功：已从当前 Flight data 合同提取单个资源。无需操作。",
+                    地址=url,
+                    资源=slug,
+                    网盘=pan_type,
+                )
 
     if group_data:
         media_info = extract_media_info(group_data)
@@ -217,6 +380,11 @@ def get_resource_url(slug: str, pan_type: str) -> dict:
       1) 资源页直连获取链接（Server Action，较新部署/更抗变）
       2) 旧 Go API 获取链接（encrypt -> go-api -> decrypt）
     """
+
+    result = _try_signed_resource_api(slug=slug, pan_type=pan_type, operation="url")
+    if result is not None:
+        biz.ok("✅ 资源链接获取成功：签名 API 已返回资源数据。无需操作。", 资源=slug, 网盘=pan_type)
+        return result
 
     result = _try_resource_action_v2(
         slug=slug,
@@ -289,6 +457,11 @@ def unlock_resource(slug: str, pan_type: str) -> dict:
       1) 资源页直连解锁（Server Action，较新部署）
       2) 旧 Go API 解锁（encrypt -> go-api -> decrypt）
     """
+
+    result = _try_signed_resource_api(slug=slug, pan_type=pan_type, operation="unlock")
+    if result is not None:
+        biz.ok("✅ 资源解锁成功：签名 API 已处理完成。无需操作。", 资源=slug, 网盘=pan_type)
+        return result
 
     result = _try_resource_action_v2(
         slug=slug,

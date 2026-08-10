@@ -140,6 +140,9 @@ def _load_hdhive_callbacks_module(monkeypatch):
     bg_tasks_module = ModuleType("tg_bot.common.bg_tasks")
     bg_tasks_module.spawn_bg_task = lambda *args, **kwargs: None
 
+    callback_guard_module = ModuleType("tg_bot.common.callback_guard")
+    callback_guard_module.CALLBACK_GUARD = SimpleNamespace()
+
     progress_module = ModuleType("tg_bot.common.progress")
     progress_module.TgProgressMessage = SimpleNamespace(ensure=None)
 
@@ -174,6 +177,7 @@ def _load_hdhive_callbacks_module(monkeypatch):
         "ports.tg_bot_api": tg_bot_api_module,
         "tg_bot.callbacks.prefixes": prefixes_module,
         "tg_bot.common.bg_tasks": bg_tasks_module,
+        "tg_bot.common.callback_guard": callback_guard_module,
         "tg_bot.common.progress": progress_module,
         "tg_bot.common.session_manager": session_manager_module,
         "tg_bot.features.hdhive.constants": constants_module,
