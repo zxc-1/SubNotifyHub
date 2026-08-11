@@ -80,7 +80,7 @@ vi.mock('@/composables/usePrompt', () => ({
 }))
 
 vi.mock('@/components/Icon.vue', () => ({
-  default: { template: '<span />' },
+  default: { props: ['name'], template: '<span :data-icon="name" />' },
 }))
 
 // ServiceRail 重构后把「重载/导入/导出」按钮放进了它的具名 #toolbar slot。
@@ -90,7 +90,7 @@ const ServiceRailStub = {
   template: '<div class="service-rail-stub"><slot name="toolbar" /></div>',
 }
 
-describe('ConfigPage beforeunload guard', () => {
+describe('ConfigPage', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     isDirty.value = false
@@ -205,5 +205,37 @@ describe('ConfigPage beforeunload guard', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('uses the import and export glyphs for their matching actions', async () => {
+    const ConfigPage = (await import('@/features/config/ConfigPage.vue')).default
+    const wrapper = mount(ConfigPage, {
+      attachTo: document.body,
+      global: {
+        stubs: {
+          ServiceRail: ServiceRailStub,
+          DirtyDock: true,
+          EmbyPanel: true,
+          TmdbPanel: true,
+          WebhookPanel: true,
+          NotifierPanel: true,
+          TelegramPanel: true,
+          ForwardPanel: true,
+          Cloud115Panel: true,
+          RapidPanel: true,
+          Cd2Panel: true,
+          HdhivePanel: true,
+        },
+      },
+    })
+
+    expect(wrapper.get('button[aria-label="导入配置"] [data-icon]').attributes('data-icon')).toBe(
+      'import',
+    )
+    expect(wrapper.get('button[aria-label="导出配置"] [data-icon]').attributes('data-icon')).toBe(
+      'export',
+    )
+
+    wrapper.unmount()
   })
 })

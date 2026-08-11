@@ -50,4 +50,33 @@ describe('usePrompt', () => {
     expect(state.danger).toBe(true)
     expect(state.password).toBe(true)
   })
+
+  it('clears optional fields omitted by the next prompt', async () => {
+    const { prompt, answer, state } = usePrompt()
+    const first = prompt({
+      title: '设置导出口令',
+      message: '用于加密',
+      placeholder: '输入口令',
+      okText: '导出',
+      cancelText: '取消导出',
+      danger: true,
+      password: true,
+      defaultValue: 'secret',
+    })
+    answer(null)
+    await first
+
+    const second = prompt({ title: '输入名称' })
+
+    expect(state.message).toBeUndefined()
+    expect(state.placeholder).toBeUndefined()
+    expect(state.okText).toBeUndefined()
+    expect(state.cancelText).toBeUndefined()
+    expect(state.danger).toBeUndefined()
+    expect(state.password).toBeUndefined()
+    expect(state.value).toBe('')
+
+    answer(null)
+    await second
+  })
 })

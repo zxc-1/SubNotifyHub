@@ -10,7 +10,8 @@ from core.logging.admin_ops import log_fetch, log_ok, log_run, logger
 from core.storage import load_env_file, update_env_file
 from ports.settings_provider import get_settings, reload_settings, reload_settings_strict
 from services.admin_config.env_codec import AdminConfigEnvCodec
-from services.admin_config.schema import DEFAULT_PUBLIC_CONFIG_FIELDS
+from services.admin_config.hdhive_accounts import hdhive_accounts_for_export, parse_hdhive_accounts_raw
+from services.admin_config.schema import DEFAULT_EXPORT_CONFIG_FIELDS, DEFAULT_PUBLIC_CONFIG_FIELDS
 
 
 async def _maybe_await(value: Any) -> Any:
@@ -408,25 +409,26 @@ class AdminConfigUsecase:
     async def export_config(self, *, include_secrets: bool) -> dict[str, Any]:
         """导出配置为带 meta 头的明文信封。
 
-        include_secrets=False：敏感字段保持脱敏（与 GET /get 一致），用于非密钥配置参考/备份。
+        include_secrets=False：完整保留可迁移字段，敏感值脱敏，用于非密钥配置参考/备份。
         include_secrets=True：敏感标量字段返回明文，且 HDHIVE_ACCOUNTS 用生 JSON 解析为含明文密码的
         账号列表（覆盖默认的脱敏 hdhive override），用于跨实例真实迁移。调用方负责口令加密。
         """
         settings = self.settings_provider()
         overrides: dict[str, Mapping[str, Any]] = dict(self.config_projection_overrides or {})
+        hdhive_over = dict(overrides.get("hdhive") or {})
         if include_secrets:
-            from services.admin_config.hdhive_accounts import parse_hdhive_accounts_raw
 
             def _hdhive_plain(s: Any) -> list[dict[str, Any]]:
                 return parse_hdhive_accounts_raw(str(getattr(s, "HDHIVE_ACCOUNTS", "") or ""))
 
-            hdhive_over = dict(overrides.get("hdhive") or {})
             hdhive_over["hdhive_accounts"] = _hdhive_plain
-            overrides["hdhive"] = hdhive_over
+        else:
+            hdhive_over.setdefault("hdhive_accounts", hdhive_accounts_for_export)
+        overrides["hdhive"] = hdhive_over
 
         config = self.codec.build_public_config(
             settings,
-            projection_fields=self.config_projection_fields,
+            projection_fields=DEFAULT_EXPORT_CONFIG_FIELDS,
             overrides=overrides,
             reveal_secrets=include_secrets,
         )

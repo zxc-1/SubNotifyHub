@@ -26,6 +26,10 @@ export function useConfirm() {
   function confirm(opts: ConfirmOptions): Promise<boolean> {
     return new Promise<boolean>((resolve) => {
       Object.assign(state, {
+        title: undefined,
+        okText: undefined,
+        cancelText: undefined,
+        danger: undefined,
         ...opts,
         open: true,
         resolve,
