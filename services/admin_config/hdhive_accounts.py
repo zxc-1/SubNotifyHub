@@ -81,6 +81,28 @@ def hdhive_accounts_for_ui(settings: Any) -> list[dict[str, Any]]:
     return out
 
 
+def hdhive_accounts_for_export(settings: Any) -> list[dict[str, Any]]:
+    """构建脱敏导出中的账号摘要。
+
+    保留用户名和备注以便核对，但不输出密码或签到缓存等运行时状态。
+    """
+    raw = str(getattr(settings, "HDHIVE_ACCOUNTS", "") or "")
+    out: list[dict[str, Any]] = []
+    for item in parse_hdhive_accounts_raw(raw):
+        username = str(item.get("username") or item.get("user") or "").strip()
+        if not username:
+            continue
+        password = str(item.get("password") or item.get("pass") or "").strip()
+        out.append(
+            {
+                "username": username,
+                "remark": str(item.get("remark") or item.get("note") or "").strip(),
+                "has_password": bool(password),
+            }
+        )
+    return out
+
+
 async def hdhive_accounts_for_ui_async(settings: Any) -> list[dict[str, Any]]:
     raw = str(getattr(settings, "HDHIVE_ACCOUNTS", "") or "")
     items = parse_hdhive_accounts_raw(raw)
@@ -223,6 +245,7 @@ def merge_hdhive_accounts(*, old_raw: str, incoming: Any, user: str = "") -> str
 
 
 __all__ = [
+    "hdhive_accounts_for_export",
     "hdhive_accounts_for_ui",
     "hdhive_accounts_for_ui_async",
     "merge_hdhive_accounts",

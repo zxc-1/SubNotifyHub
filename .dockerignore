@@ -7,6 +7,7 @@
 .vscode/
 .idea/
 .git/
+.worktrees/
 .gitignore
 
 # ---- 测试相关 ----
@@ -36,6 +37,7 @@ __pycache__/
 .env
 .env.*
 *.local
+data/
 
 # ---- 临时文件 ----
 *.log

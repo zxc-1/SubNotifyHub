@@ -9,17 +9,20 @@ overrides:
   # 修复 GHSA-hmw2-7cc7-3qxx：jsdom/vitest 传递依赖的 form-data 4.0.5（CRLF 注入，
   # 漏洞范围 >=4.0.0 <4.0.6），强制提升到已修复线 >=4.0.6。
   'form-data@>=4.0.0 <4.0.6': '>=4.0.6'
-  # 修复 GHSA-3jxr-9vmj-r5cp：eslint/openapi-typescript/test-utils 传递依赖的
+  # 修复 GHSA-rgw5-rvv9-x895：eslint/openapi-typescript/test-utils 传递依赖的
   # brace-expansion（DoS，三条主线分别有漏洞），各自提升到已修复线。
-  'brace-expansion@<1.1.16': '~1.1.16'
-  'brace-expansion@>=2.0.0 <2.1.2': '~2.1.2'
-  'brace-expansion@>=3.0.0 <5.0.7': '~5.0.7'
+  'brace-expansion@<1.1.18': '~1.1.18'
+  'brace-expansion@>=2.0.0 <2.1.4': '~2.1.4'
+  'brace-expansion@>=3.0.0 <5.0.9': '~5.0.9'
   # 修复 GHSA-r28c-9q8g-f849：Vue/Vite 传递依赖的 postcss <=8.5.17
   # 可通过 sourceMappingURL 路径穿越读取 .map 文件，提升到已修复的 8.5.x 补丁线。
   'postcss@<=8.5.17': '~8.5.18'
-  # 修复 GHSA-52cp-r559-cp3m：eslint(@eslint/eslintrc) 传递依赖的 js-yaml 4.1.1
-  # （merge-key 链导致二次型 CPU 消耗，漏洞范围 >=4.0.0 <4.3.0），提升到 >=4.3.0。
-  'js-yaml@4': '~4.3.0'
+  # 修复 GHSA-5p4m-2wfm-xmqj：eslint/openapi-typescript 传递依赖的 js-yaml 4.x
+  # 在 !!omap 解析时可产生二次型 CPU 消耗，锁在已修复且 Redocly 兼容的 4.x 线。
+  'js-yaml@4': '~4.3.1'
+  # 修复 GHSA-2v37-7h3g-55p8：Vue/Vite 传递依赖的 nanoid 3.x 在
+  # 自定义 generator size=0 时可无限循环。
+  'nanoid@>=3.0.0 <3.3.17': '~3.3.17'
 minimumReleaseAgeExclude:
   - '@vitest/coverage-v8@4.1.8'
   - '@vitest/expect@4.1.8'
@@ -32,6 +35,9 @@ minimumReleaseAgeExclude:
   - vite@6.4.3
   - vitest@4.1.8
   - esbuild@0.28.1
+  - brace-expansion@1.1.18 || 2.1.4 || 5.0.9
+  - js-yaml@4.3.1
+  - nanoid@3.3.17
 auditConfig:
   # GHSA-mh99-v99m-4gvg 仅影响 eslint/openapi-typescript/test-utils 等开发工具链。
   # 上游只在 brace-expansion v5 修复；强制替换 minimatch@3/5/9 所需的 v1/v2

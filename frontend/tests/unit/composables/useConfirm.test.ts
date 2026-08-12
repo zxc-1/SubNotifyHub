@@ -44,4 +44,27 @@ describe('useConfirm', () => {
     expect(state.cancelText).toBe('不删')
     expect(state.danger).toBe(true)
   })
+
+  it('clears optional labels and styling omitted by the next dialog', async () => {
+    const { confirm, answer, state } = useConfirm()
+    const first = confirm({
+      title: '导出含明文密钥？',
+      message: '选择导出方式',
+      okText: '含密钥导出',
+      cancelText: '仅脱敏导出',
+      danger: true,
+    })
+    answer(false)
+    await first
+
+    const second = confirm({ message: '确认导入？' })
+
+    expect(state.title).toBeUndefined()
+    expect(state.okText).toBeUndefined()
+    expect(state.cancelText).toBeUndefined()
+    expect(state.danger).toBeUndefined()
+
+    answer(false)
+    await second
+  })
 })

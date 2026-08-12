@@ -33,6 +33,14 @@ export function usePrompt() {
   function prompt(opts: PromptOptions): Promise<string | null> {
     return new Promise<string | null>((resolve) => {
       Object.assign(state, {
+        title: undefined,
+        message: undefined,
+        placeholder: undefined,
+        okText: undefined,
+        cancelText: undefined,
+        danger: undefined,
+        password: undefined,
+        defaultValue: undefined,
         ...opts,
         value: opts.defaultValue ?? '',
         open: true,

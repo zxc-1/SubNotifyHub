@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import base64
 
+import pytest
+
 
 class _FakeHandshakeResponse:
     status_code = 200
@@ -189,6 +191,95 @@ def test_checkin_signed_api_does_not_report_http_401_as_success(monkeypatch) -> 
     assert result["kind"] == "failed"
     assert result["http_status"] == 401
     assert result["message"] == "请先登录"
+
+
+def test_checkin_signed_api_marks_http_428_as_challenge_required(monkeypatch) -> None:
+    from tg_bot.features.hdhive import checkin, signed_api
+
+    class _FakeChallengeResponse:
+        status_code = 428
+
+        def json(self) -> dict[str, object]:
+            return {"code": 428, "message": "检测到高频操作，请先完成人机验证"}
+
+    class _FakeChallengeClient:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb) -> None:
+            return None
+
+        def post(self, *args, **kwargs) -> _FakeChallengeResponse:
+            return _FakeChallengeResponse()
+
+    monkeypatch.setattr(
+        signed_api,
+        "handshake_secure_session",
+        lambda **_kwargs: signed_api.HDHiveSecureSession(
+            cid="cid-test",
+            signing_key=b"k" * 32,
+            expires_at=1_800_000_000,
+        ),
+    )
+    monkeypatch.setattr(signed_api, "signed_request_headers", lambda **_kwargs: {})
+    monkeypatch.setattr(checkin.httpx, "Client", _FakeChallengeClient)
+
+    result = checkin._checkin_via_signed_api(
+        cookies=checkin._HDHiveSessionCookies(
+            {"token": "session-token"},
+            bind_token="bind-secret-value",
+        )
+    )
+
+    assert result is not None
+    assert result["ok"] is False
+    assert result["kind"] == "challenge_required"
+    assert result["http_status"] == 428
+    assert result["message"] == "检测到高频操作，请先完成人机验证"
+    assert "安全风控" in result["description"]
+
+
+@pytest.mark.parametrize(
+    "message",
+    ["请先完成人机验证", "检测到高频操作，请稍后再试"],
+)
+def test_checkin_account_stops_before_legacy_action_for_challenge_text(monkeypatch, message: str) -> None:
+    from tg_bot.features.hdhive import checkin
+
+    monkeypatch.setattr(
+        checkin,
+        "_login_get_cookies",
+        lambda **_kwargs: checkin._HDHiveSessionCookies(
+            {"token": "session-token"},
+            bind_token="bind-secret-value",
+        ),
+    )
+    monkeypatch.setattr(checkin, "_parse_checkin_args", lambda: [False])
+    monkeypatch.setattr(
+        checkin,
+        "_checkin_via_signed_api",
+        lambda **_kwargs: {
+            "ok": False,
+            "kind": "failed",
+            "message": message,
+            "http_status": 400,
+        },
+    )
+    monkeypatch.setattr(
+        checkin,
+        "_primary_checkin_action_id",
+        lambda: (_ for _ in ()).throw(AssertionError("安全风控后不应回退旧 Server Action")),
+    )
+
+    result = checkin.checkin_account(username="user@example.com", password="secret123")
+
+    assert result["ok"] is False
+    assert result["kind"] == "challenge_required"
+    assert result["message"] == message
+    assert result["http_status"] == 400
 
 
 def test_checkin_normalize_treats_signed_api_already_response_as_already() -> None:
