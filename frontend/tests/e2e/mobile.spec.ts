@@ -18,10 +18,14 @@ test.describe('mobile viewport smoke', () => {
 
     await expect(page).toHaveURL(/\/admin\/config/)
     await expect(nav).not.toHaveClass(/open/)
-    await expect(page.getByRole('complementary', { name: '服务配置' })).toBeVisible({ timeout: 10_000 })
+    await expect(page.getByRole('complementary', { name: '服务配置' })).toBeVisible({
+      timeout: 10_000,
+    })
   })
 
-  test('Rapid task list and Dedup duplicates page remain operable on narrow screens', async ({ page }) => {
+  test('Rapid task list and Dedup duplicates page remain operable on narrow screens', async ({
+    page,
+  }) => {
     await authAndMock(page)
     await page.route('**/api/netdisk-rapid/tasks**', async (route) => {
       if (route.request().method() !== 'GET') return route.fallback()
@@ -74,7 +78,9 @@ test.describe('mobile viewport smoke', () => {
     await authAndMock(page)
     await page.goto('/admin/config', { waitUntil: 'domcontentloaded' })
 
-    await expect(page.getByRole('complementary', { name: '服务配置' })).toBeVisible({ timeout: 10_000 })
+    await expect(page.getByRole('complementary', { name: '服务配置' })).toBeVisible({
+      timeout: 10_000,
+    })
 
     await expect(page.locator('.service-rail')).toBeVisible()
     await expect(page.locator('#workspace')).toBeVisible()
@@ -192,5 +198,70 @@ test.describe('mobile ultra-narrow & landscape', () => {
 
     await page.setViewportSize(LANDSCAPE)
     await expect.poll(() => horizontalOverflow(page), { timeout: 5_000 }).toBeLessThanOrEqual(1)
+  })
+
+  test('Config 配置页在 320 超窄屏与横屏下可完整操作', async ({ page }) => {
+    await authAndMock(page)
+
+    await page.setViewportSize(ULTRA_NARROW)
+    await page.goto('/admin/config', { waitUntil: 'domcontentloaded' })
+    await expect(page.locator('.service-rail')).toBeVisible({ timeout: 10_000 })
+    await expect(page.locator('#settings_emby_base_url')).toBeVisible()
+    await expect.poll(() => horizontalOverflow(page), { timeout: 5_000 }).toBeLessThanOrEqual(1)
+
+    for (const name of ['重新加载配置', '导入配置', '导出配置']) {
+      const box = await page.getByRole('button', { name }).boundingBox()
+      expect(box?.width ?? 0).toBeGreaterThanOrEqual(44)
+      expect(box?.height ?? 0).toBeGreaterThanOrEqual(44)
+    }
+
+    // 服务选择不能仅靠一条窄小的横向滚动带：窄屏下 10 个服务应当全部在布局中可达。
+    const railList = page.locator('.rail-list')
+    await expect
+      .poll(
+        () =>
+          railList.evaluate((el) =>
+            Math.max(el.scrollWidth - el.clientWidth, el.scrollHeight - el.clientHeight),
+          ),
+        { timeout: 5_000 },
+      )
+      .toBeLessThanOrEqual(1)
+
+    const serviceIds = [
+      'emby',
+      'tmdb',
+      'webhook',
+      'notifier',
+      'telegram',
+      'cloud115',
+      'rapid',
+      'cd2',
+      'forward',
+      'hdhive',
+    ]
+    for (const serviceId of serviceIds) {
+      const service = page.locator(`.service-card[data-service="${serviceId}"]`)
+      await expect(service).toBeInViewport()
+      const box = await service.boundingBox()
+      expect(box?.height ?? 0).toBeGreaterThanOrEqual(44)
+      await service.click()
+      await expect(page.locator(`article[data-panel="${serviceId}"]`)).toBeVisible()
+      await expect.poll(() => horizontalOverflow(page), { timeout: 5_000 }).toBeLessThanOrEqual(1)
+    }
+
+    // 修改后的底部保存条必须留在视口内，且所有操作保持触摸可用。
+    await page.locator('.service-card[data-service="emby"]').click()
+    await page.locator('#settings_emby_base_url').fill('http://mobile-test:8096')
+    const dock = page.locator('#dirtyDock')
+    await expect(dock).toHaveClass(/is-visible/)
+    await expect(dock).toBeInViewport()
+    await expect(dock.getByRole('button', { name: '查看变更' })).toBeVisible()
+    await expect(dock.getByRole('button', { name: '放弃' })).toBeVisible()
+    await expect(dock.getByRole('button', { name: '保存', exact: true })).toBeVisible()
+    await expect.poll(() => horizontalOverflow(page), { timeout: 5_000 }).toBeLessThanOrEqual(1)
+
+    await page.setViewportSize(LANDSCAPE)
+    await expect.poll(() => horizontalOverflow(page), { timeout: 5_000 }).toBeLessThanOrEqual(1)
+    await expect(dock).toBeInViewport()
   })
 })
