@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from services.admin_config.field_registry import FIELD_REGISTRY
 from services.admin_config.hdhive_accounts import hdhive_accounts_for_ui, hdhive_accounts_for_ui_async
 
 DEFAULT_PUBLIC_CONFIG_FIELDS: dict[str, tuple[str, ...]] = {
@@ -120,6 +121,10 @@ DEFAULT_PUBLIC_CONFIG_FIELDS: dict[str, tuple[str, ...]] = {
     ),
 }
 
+# 导出是完整迁移契约，不能复用 UI 投影的隐藏字段子集。
+# 以导入同源的字段注册表生成，保证“可导入”字段都能被导出。
+DEFAULT_EXPORT_CONFIG_FIELDS: dict[str, tuple[str, ...]] = {section: tuple(fields) for section, fields in FIELD_REGISTRY.items()}
+
 
 def build_default_projection_overrides() -> dict[str, dict[str, Any]]:
     return {"hdhive": {"hdhive_accounts": hdhive_accounts_for_ui}}
@@ -130,6 +135,7 @@ def build_default_async_projection_overrides() -> dict[str, dict[str, Any]]:
 
 
 __all__ = [
+    "DEFAULT_EXPORT_CONFIG_FIELDS",
     "DEFAULT_PUBLIC_CONFIG_FIELDS",
     "build_default_async_projection_overrides",
     "build_default_projection_overrides",

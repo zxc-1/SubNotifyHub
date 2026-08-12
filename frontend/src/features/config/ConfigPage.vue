@@ -257,7 +257,7 @@ onBeforeUnmount(() => {
             aria-label="导入配置"
             @click="importConfig"
           >
-            <Icon name="export" />
+            <Icon name="import" />
             <span>导入</span>
           </button>
           <button
@@ -267,7 +267,7 @@ onBeforeUnmount(() => {
             aria-label="导出配置"
             @click="exportConfig"
           >
-            <Icon name="import" />
+            <Icon name="export" />
             <span>导出</span>
           </button>
         </template>

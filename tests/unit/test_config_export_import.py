@@ -15,7 +15,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from services.admin_config.field_registry import build_env_key_mapping
+from services.admin_config.field_registry import FIELD_REGISTRY, build_env_key_mapping
+from services.admin_config.hdhive_accounts import merge_hdhive_accounts
 from services.admin_config.usecases import AdminConfigUsecase
 
 
@@ -51,6 +52,7 @@ def import_usecase() -> tuple[AdminConfigUsecase, list[dict[str, str | None]]]:
         strict_reload_settings_fn=lambda: None,
         runtime_applicator=_apply_runtime,
         config_key_mapping=build_env_key_mapping(),
+        hdhive_merger=merge_hdhive_accounts,
     )
     return usecase, writes
 
@@ -88,7 +90,42 @@ class TestExportConfig:
         uc = AdminConfigUsecase(settings_provider=lambda: _settings(), next_run_fetcher=None)
         result = await uc.export_config(include_secrets=False)
         hd = result["config"]["hdhive"]["hdhive_accounts"]
+        assert hd == [{"username": "alice", "remark": "", "has_password": True}]
         assert "p@ssw0rd" not in json.dumps(hd, ensure_ascii=False)
+
+    @pytest.mark.asyncio
+    async def test_full_export_matches_import_registry_and_roundtrips_hidden_fields(self):
+        settings = _settings(
+            EMBY_COVER_PROBE_IMAGES_ENABLED=False,
+            COVERS_FAST_PROBE_ENABLED=False,
+            COVERS_FAST_PROBE_BUDGET_MS=123,
+            CLOUD115_OPEN_ACCESS_TOKEN="open-access-token",
+            CLOUD115_OPEN_REFRESH_TOKEN="open-refresh-token",
+        )
+        source = AdminConfigUsecase(
+            settings_provider=lambda: settings,
+            config_key_mapping=build_env_key_mapping(),
+        )
+
+        exported = await source.export_config(include_secrets=True)
+
+        assert set(exported["config"]) == set(FIELD_REGISTRY)
+        for section, fields in FIELD_REGISTRY.items():
+            assert set(exported["config"][section]) == set(fields)
+
+        target, writes = import_usecase()
+        result = await target.import_config(exported, app=None, user="admin")
+
+        assert result["ok"] is True
+        assert result["ignored_fields"] == []
+        expected_changes = {
+            "EMBY_COVER_PROBE_IMAGES_ENABLED": "0",
+            "COVERS_FAST_PROBE_ENABLED": "0",
+            "COVERS_FAST_PROBE_BUDGET_MS": "123",
+            "CLOUD115_OPEN_ACCESS_TOKEN": "open-access-token",
+            "CLOUD115_OPEN_REFRESH_TOKEN": "open-refresh-token",
+        }
+        assert expected_changes.items() <= writes[-1].items()
 
 
 class TestImportConfig:

@@ -422,6 +422,19 @@ def _normalize_checkin_payload(payload: dict[str, Any]) -> dict[str, Any]:
     return {"ok": True, "kind": "success", "message": "checkin_done", "raw": payload}
 
 
+def _normalize_checkin_challenge_result(result: dict[str, Any]) -> dict[str, Any]:
+    text = " ".join(str(result.get(key) or "") for key in ("message", "description", "code"))
+    if result.get("http_status") != 428 and not any(marker in text for marker in ("人机验证", "高频操作")):
+        return result
+
+    normalized = dict(result)
+    normalized["ok"] = False
+    normalized["kind"] = "challenge_required"
+    normalized["message"] = str(normalized.get("message") or "HDHive 需要完成人机验证")
+    normalized["description"] = str(normalized.get("description") or "HDHive 已触发安全风控，请完成人机验证或等待风控解除后重试。")
+    return normalized
+
+
 def _login_get_cookies(*, username: str, password: str) -> dict[str, str] | None:
     """Backward-compatible wrapper.
 
@@ -533,7 +546,7 @@ def _checkin_via_signed_api(*, cookies: dict[str, str]) -> dict[str, Any] | None
                 code=str(payload.get("code") or response.status_code),
             )
         norm.setdefault("http_status", response.status_code)
-        return norm
+        return _normalize_checkin_challenge_result(norm)
     return {"ok": False, "kind": "failed", "message": "invalid_checkin_response", "http_status": response.status_code, "raw": payload}
 
 
@@ -544,11 +557,20 @@ def _post_checkin_action(*, cookies: httpx.Cookies, headers: dict[str, str], arg
 
 
 def _signed_checkin_terminal_result(signed_result: dict[str, Any]) -> dict[str, Any] | None:
+    signed_result = _normalize_checkin_challenge_result(signed_result)
     if signed_result.get("ok") is True and signed_result.get("kind") == "success":
         biz.ok("✅ HDHive 签到成功。", 提示=str(signed_result.get("message") or "") or None, 积分=signed_result.get("points") or None)
         return signed_result
     if signed_result.get("ok") is True and signed_result.get("kind") == "already":
         biz.ok("✅ HDHive 今日已签到：无需重复操作。", 提示=str(signed_result.get("description") or signed_result.get("message") or "") or None)
+        return signed_result
+    if signed_result.get("kind") == "challenge_required":
+        biz.fail(
+            "❌ HDHive 签到被安全风控终止：不会回退旧 Server Action。建议：完成人机验证或等待风控解除后重试。",
+            状态码=signed_result.get("http_status"),
+            错误=str(signed_result.get("message") or "") or None,
+            提示=str(signed_result.get("description") or "") or None,
+        )
         return signed_result
     biz.warn(
         "⚠️ HDHive 签到：签名 API 返回失败，将回退旧 Server Action 流程。",
