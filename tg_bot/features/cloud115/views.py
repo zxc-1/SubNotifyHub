@@ -28,7 +28,7 @@ async def start_offdir_picker(
     urls: List[str],
     *,
     edit_message_id: Optional[int] = None,
-) -> None:
+) -> Optional[int]:
     return await _offdir_picker_module().start_offdir_picker(
         chat_id,
         user_id,

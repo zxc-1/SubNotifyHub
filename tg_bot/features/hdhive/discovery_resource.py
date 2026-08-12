@@ -12,6 +12,7 @@ from .constants import HDHIVE_BASE_URL
 from .discovery_chunks import (
     extend_chunks_with_manifest,
     extract_build_id,
+    extract_named_action_ids,
     extract_static_js_urls,
     iter_candidates_from_js,
     order_chunks_by_frequency,
@@ -148,10 +149,42 @@ def _pick_resource_chunks(html: str, chunks: set[str]) -> list[str]:
     return sorted(order_chunks_by_frequency(html, chunks), key=_prio)[:30]
 
 
+def _fetch_chunk_text(chunk_url: str) -> str:
+    try:
+        with httpx.Client(headers={"User-Agent": HTML_HEADERS["User-Agent"]}, timeout=20.0) as client:
+            response = client.get(f"{HDHIVE_BASE_URL}{chunk_url}")
+    except Exception as exc:
+        biz.warn(
+            "⚠️ 读取 HDHive 布局脚本失败：将继续使用广泛扫描兼容链路。",
+            脚本=chunk_url,
+            exc_info=(type(exc), exc, exc.__traceback__),
+        )
+        return ""
+    if response.status_code >= 400:
+        return ""
+    return response.text or ""
+
+
+def _find_named_cipher_action_id(*, kind: str, chunks: set[str]) -> tuple[str, int, dict[str, str]]:
+    expected_names = {"encrypt", "encrypte"} if kind == "encrypt" else {"decrypt"}
+    layout_chunks = sorted(chunk for chunk in chunks if "/app/layout-" in chunk)
+    scanned = 0
+    prefetched: dict[str, str] = {}
+    for chunk_url in layout_chunks:
+        js = _fetch_chunk_text(chunk_url)
+        prefetched[chunk_url] = js
+        scanned += 1
+        for action_id, action_names in extract_named_action_ids(js).items():
+            if expected_names.intersection(action_names):
+                return action_id, scanned, prefetched
+    return "", scanned, prefetched
+
+
 def _scan_resource_candidates(
     *,
     to_scan: list[str],
     score_fn,
+    prefetched_chunks: dict[str, str] | None = None,
 ) -> tuple[dict[str, int], dict[str, int], int, int]:
     scored: dict[str, int] = {}
     freq: dict[str, int] = {}
@@ -159,28 +192,32 @@ def _scan_resource_candidates(
     candidates_seen = 0
 
     for chunk_url in to_scan:
-        js_url = f"{HDHIVE_BASE_URL}{chunk_url}"
-        try:
-            with httpx.Client(headers={"User-Agent": HTML_HEADERS["User-Agent"]}, timeout=20.0) as client:
-                response = client.get(js_url)
-        except Exception as exc:
-            biz.warn(
-                "⚠️ 扫描资源页脚本失败：网络异常，已跳过继续（不影响其余脚本扫描）。",
-                脚本=chunk_url,
-                exc_info=(type(exc), exc, exc.__traceback__),
-            )
-            continue
+        if prefetched_chunks is not None and chunk_url in prefetched_chunks:
+            scanned += 1
+            js = prefetched_chunks[chunk_url]
+        else:
+            js_url = f"{HDHIVE_BASE_URL}{chunk_url}"
+            try:
+                with httpx.Client(headers={"User-Agent": HTML_HEADERS["User-Agent"]}, timeout=20.0) as client:
+                    response = client.get(js_url)
+            except Exception as exc:
+                biz.warn(
+                    "⚠️ 扫描资源页脚本失败：网络异常，已跳过继续（不影响其余脚本扫描）。",
+                    脚本=chunk_url,
+                    exc_info=(type(exc), exc, exc.__traceback__),
+                )
+                continue
 
-        if response.status_code >= 400:
-            biz.warn(
-                "⚠️ 扫描资源页脚本失败：服务端返回错误状态码，已跳过继续（不影响其余脚本扫描）。",
-                脚本=chunk_url,
-                状态码=response.status_code,
-            )
-            continue
+            if response.status_code >= 400:
+                biz.warn(
+                    "⚠️ 扫描资源页脚本失败：服务端返回错误状态码，已跳过继续（不影响其余脚本扫描）。",
+                    脚本=chunk_url,
+                    状态码=response.status_code,
+                )
+                continue
 
-        scanned += 1
-        js = response.text or ""
+            scanned += 1
+            js = response.text or ""
         ids = iter_candidates_from_js(js)
         if not ids:
             continue
@@ -573,12 +610,38 @@ def discover_resource_cipher_action_id(*, kind: str, referer_path: str, cookies:
             )
             return None
 
+        named_action_id, named_scanned, prefetched_chunks = _find_named_cipher_action_id(kind=kind, chunks=chunks)
+        if named_action_id:
+            exists, _meta = probe_action_exists_on_route(
+                action_id=named_action_id,
+                referer_path=referer_path,
+                cookies=cookies,
+                payload_arg="",
+            )
+            if exists:
+                biz.ok(
+                    "✅ 识别动作ID成功：已从布局脚本按动作名直接命中并通过存在性验证。",
+                    动作=kind,
+                    动作ID前缀=named_action_id[:10] + "…",
+                    构建ID=build_id,
+                    扫描脚本=named_scanned,
+                )
+                return ActionDiscoveryResult(
+                    action_id=named_action_id,
+                    build_id=build_id,
+                    score=100,
+                    chunks_scanned=named_scanned,
+                    candidates_seen=1,
+                    ts=int(time.time()),
+                )
+
         to_scan = _pick_resource_chunks(html, chunks)
         biz.step("开始扫描资源页脚本以识别动作ID。", 构建ID=build_id, 脚本数=len(to_scan), 动作=kind, 路由=referer_path)
 
         scored, freq, scanned, candidates_seen = _scan_resource_candidates(
             to_scan=to_scan,
             score_fn=score_fn,
+            prefetched_chunks=prefetched_chunks,
         )
         if not scored:
             biz.warn(

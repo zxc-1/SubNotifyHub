@@ -3,6 +3,8 @@ from __future__ import annotations
 import asyncio
 from types import SimpleNamespace
 
+import pytest
+
 from tg_bot.features.hdhive import callbacks
 
 
@@ -98,3 +100,68 @@ def test_hdhive_forbidden_user_gets_single_forbidden_answer(monkeypatch) -> None
 
     # Owner check must run before ACK: forbidden user must NOT first see "已收到".
     assert answers == ["无权限：该按钮只允许原发送者操作"]
+
+
+@pytest.mark.parametrize(
+    ("unlock_points", "is_unlocked", "existing_url", "expected_do_unlock"),
+    [
+        (0, False, None, True),
+        ("0", "false", None, True),
+        (0, False, "https://115cdn.com/s/already-unlocked", False),
+        (None, False, None, False),
+        (5, True, None, False),
+    ],
+)
+def test_hdhive_free_resource_only_auto_unlocks_known_zero_point_items(
+    monkeypatch,
+    unlock_points: object,
+    is_unlocked: object,
+    existing_url: str | None,
+    expected_do_unlock: bool,
+) -> None:
+    captured: list[bool] = []
+    spawn_calls: list[str] = []
+    _install_common_stubs(monkeypatch, spawn_calls)
+
+    class _FreeLockedSession:
+        def get_item(self, _scope: str, _token: str, *, touch: bool = True):  # type: ignore[no-untyped-def]
+            return SimpleNamespace(
+                chat_id=100,
+                user_id=200,
+                data={
+                    "group_data": {
+                        "115": [
+                            {
+                                "slug": "free-locked",
+                                "unlock_points": unlock_points,
+                                "is_unlocked": is_unlocked,
+                                "full_url": existing_url,
+                            }
+                        ]
+                    },
+                    "media_info": {},
+                },
+            )
+
+    async def _noop_job() -> None:
+        return None
+
+    def _capture_job(**kwargs):  # type: ignore[no-untyped-def]
+        captured.append(bool(kwargs["do_unlock"]))
+        return _noop_job()
+
+    monkeypatch.setattr(callbacks, "SESSION_MANAGER", _FreeLockedSession())
+    monkeypatch.setattr(callbacks, "_hdhive_fetch_job", _capture_job)
+
+    asyncio.run(
+        callbacks.process_hdhive_callback(
+            {
+                "data": "hdhive:res:tok-1:115:0",
+                "id": "cb-free",
+                "message": {"chat": {"id": 100}, "message_id": 300},
+                "from": {"id": 200},
+            }
+        )
+    )
+
+    assert captured == [expected_do_unlock]

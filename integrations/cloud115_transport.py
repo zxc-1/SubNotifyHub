@@ -45,7 +45,12 @@ async def offline_download_path(client: Any) -> dict[str, Any]:
 
 
 async def offline_add_url(client: Any, payload: dict[str, Any]) -> dict[str, Any]:
-    resp = await client._await_with_timeout(client._sdk.offline_add_url(payload, async_=True), action="add_url")
+    func = getattr(client._sdk, "offline_add_url", None)
+    if func is None:
+        func = getattr(client._sdk, "clouddownload_task_add_url", None)
+    if not callable(func):
+        raise core.ConfigurationError("p115client 缺少离线 URL 提交方法")
+    resp = await client._await_with_timeout(func(payload, async_=True), action="add_url")
     return core.check_response(resp)  # type: ignore[misc]
 
 

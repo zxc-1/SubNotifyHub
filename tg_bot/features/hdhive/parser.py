@@ -6,6 +6,8 @@ import json
 import re
 from typing import Optional
 
+_SECURITY_CHALLENGE_REDIRECT_RE = re.compile(r"NEXT_REDIRECT;[^;]*;(?P<path>/security-check(?:\?[^;\"]*)?);\d+;")
+
 
 def decode_nextjs_data(html: str) -> str:
     chunks = re.findall(r'self\.__next_f\.push\(\[1,"(.*?)"\]\)', html, re.DOTALL)
@@ -17,6 +19,50 @@ def decode_nextjs_data(html: str) -> str:
         return decoded.encode("latin-1").decode("utf-8")
     except (UnicodeDecodeError, UnicodeEncodeError):
         return decoded
+
+
+def extract_security_challenge_path(html: str) -> Optional[str]:
+    decoded = decode_nextjs_data(html)
+    if not decoded:
+        return None
+    match = _SECURITY_CHALLENGE_REDIRECT_RE.search(decoded)
+    return match.group("path") if match else None
+
+
+def extract_resource_page_payload(html: str, *, slug: str) -> Optional[dict]:
+    """Extract the direct-resource Flight props without discarding its error."""
+
+    decoded = decode_nextjs_data(html)
+    normalized_slug = str(slug or "").strip()
+    if not decoded or not normalized_slug:
+        return None
+
+    marker = f'"slug":{json.dumps(normalized_slug, ensure_ascii=False)}'
+    search_from = 0
+    decoder = json.JSONDecoder()
+    while True:
+        marker_index = decoded.find(marker, search_from)
+        if marker_index < 0:
+            return None
+        object_start = decoded.rfind("{", 0, marker_index)
+        if object_start >= 0:
+            try:
+                value, _end = decoder.raw_decode(decoded[object_start:])
+            except json.JSONDecodeError:
+                value = None
+            if isinstance(value, dict) and str(value.get("slug") or "") == normalized_slug and "error" in value:
+                return value
+        search_from = marker_index + len(marker)
+
+
+def extract_resource_page_data(html: str, *, slug: str) -> Optional[dict]:
+    """Extract the current direct-resource page's ``data`` Flight prop."""
+
+    payload = extract_resource_page_payload(html, slug=slug)
+    if payload is None:
+        return None
+    data = payload.get("data")
+    return data if isinstance(data, dict) else None
 
 
 def extract_ssr_data(html: str) -> Optional[dict]:

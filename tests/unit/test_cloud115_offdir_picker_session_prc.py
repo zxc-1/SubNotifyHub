@@ -95,6 +95,45 @@ async def test_render_offdir_browser_defaults_zero_string_page(monkeypatch: pyte
 
 
 @pytest.mark.asyncio
+async def test_render_offdir_browser_returns_owner_message_id_only_after_confirmed_edit(monkeypatch: pytest.MonkeyPatch) -> None:
+    item = SimpleNamespace(
+        data={
+            "urls": ["magnet:?xt=urn:btih:abc"],
+            "stack": [{"cid": 0, "name": "根目录"}],
+            "name_map": {},
+            "offset": 0,
+            "page": 20,
+        }
+    )
+
+    monkeypatch.setattr(offdir_picker.SESSION_MANAGER, "get_item", lambda *args, **kwargs: item)
+    monkeypatch.setattr(
+        offdir_picker,
+        "_persistence_module",
+        lambda: SimpleNamespace(current_cloud115_cookie=lambda: "cookie"),
+    )
+    monkeypatch.setattr(offdir_picker, "_offdir_cb_prefix", lambda: "offdir:")
+    monkeypatch.setattr(offdir_picker, "cache_visible_folder_names", lambda meta, folders: None)
+
+    async def _fetch_child_folders(**_kwargs):
+        return [], 0
+
+    async def _confirmed_edit(*_args, **_kwargs):
+        return True
+
+    monkeypatch.setattr(offdir_picker, "fetch_child_folders", _fetch_child_folders)
+    monkeypatch.setattr(
+        offdir_picker,
+        "_tg_bot_api_module",
+        lambda: SimpleNamespace(tg_edit_message_kb=_confirmed_edit),
+    )
+
+    owner_mid = await offdir_picker._render_offdir_browser(1, 2, edit_message_id=66, token="tok")
+
+    assert owner_mid == 66
+
+
+@pytest.mark.asyncio
 async def test_offdir_next_defaults_corrupt_session_pagination(monkeypatch: pytest.MonkeyPatch) -> None:
     meta = {"offset": "oops", "page": "oops"}
     answered: dict[str, object] = {}

@@ -39,6 +39,7 @@ biz = get_biz_logger(__name__)
 _lock = threading.Lock()
 _cached_token: Optional[str] = None
 _cached_exp: float = 0.0
+_cached_signed_auth_context: Optional["HDHiveSignedAuthContext"] = None
 
 
 UA_DESKTOP = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0 Safari/537.36"
@@ -58,6 +59,14 @@ class _LoginDiag:
     ua_kind: str
     redirect_path: str
     response_preview: str
+
+
+@dataclass(frozen=True)
+class HDHiveSignedAuthContext:
+    token: str
+    cookies: dict[str, str]
+    bind_token: str
+    user_id: str
 
 
 def _token_cookie_name() -> str:
@@ -201,6 +210,30 @@ def _parse_jwt_exp(token: str) -> float:
     except Exception as e:
         biz.warn_once("ℹ️ 解析 JWT exp 失败，使用默认过期时间。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
         return time.time() + 3600
+
+
+def _user_id_from_cookies(cookies: dict[str, str]) -> str:
+    value = str(cookies.get("hdh_uid") or "").strip()
+    if value.isdigit() and int(value) > 0:
+        return value
+
+    token = str(cookies.get(_token_cookie_name()) or cookies.get("token") or "").strip()
+    parts = token.split(".")
+    if len(parts) < 2:
+        return "0"
+    try:
+        payload_b64 = parts[1]
+        payload_b64 += "=" * ((4 - len(payload_b64) % 4) % 4)
+        payload = json.loads(base64.urlsafe_b64decode(payload_b64))
+    except Exception:
+        return "0"
+
+    for candidate in (payload.get("user_id"), payload.get("sub")) if isinstance(payload, dict) else ():
+        if isinstance(candidate, int) and candidate > 0:
+            return str(candidate)
+        if isinstance(candidate, str) and candidate.isdigit() and int(candidate) > 0:
+            return candidate
+    return "0"
 
 
 def _do_login_once_with_bind_token(
@@ -489,16 +522,19 @@ def _do_login(username: str, password: str, *, redirect_path: str = "/user/dashb
 
 
 def get_token(*, force_refresh: bool = False) -> Optional[str]:
-    global _cached_token, _cached_exp
+    global _cached_token, _cached_exp, _cached_signed_auth_context
 
     with _lock:
         now = time.time()
+        if not force_refresh and _cached_signed_auth_context and _cached_token and (_cached_exp - now) > 60:
+            return _cached_token
         # 距过期不足 1 天则刷新
         if not force_refresh and _cached_token and (_cached_exp - now) > 86400:
             return _cached_token
         if force_refresh:
             _cached_token = None
             _cached_exp = 0.0
+            _cached_signed_auth_context = None
 
         username, password = _get_credentials()
         if not username or not password:
@@ -508,11 +544,81 @@ def get_token(*, force_refresh: bool = False) -> Optional[str]:
             )
             return None
 
+        _cached_signed_auth_context = None
         token, _cookies = _do_login(username, password)
         if token:
             _cached_token = token
             _cached_exp = _parse_jwt_exp(token)
         return _cached_token
+
+
+def get_signed_auth_context(*, force_refresh: bool = False) -> Optional[HDHiveSignedAuthContext]:
+    """Return a cached login context suitable for the signed customer API."""
+
+    global _cached_token, _cached_exp, _cached_signed_auth_context
+
+    with _lock:
+        now = time.time()
+        if not force_refresh and _cached_signed_auth_context and (_cached_exp - now) > 60:
+            cached = _cached_signed_auth_context
+            return HDHiveSignedAuthContext(
+                token=cached.token,
+                cookies=dict(cached.cookies),
+                bind_token=cached.bind_token,
+                user_id=cached.user_id,
+            )
+
+        if force_refresh:
+            _cached_token = None
+            _cached_exp = 0.0
+            _cached_signed_auth_context = None
+
+        username, password = _get_credentials()
+        if not username or not password:
+            biz.warn_once(
+                "⚠️ HDHive 未配置可用账号：无法建立签名 API 会话。建议：在管理后台『账号管理』新增账号并保存。",
+                key="hdhive:no_credentials:signed_context",
+            )
+            return None
+
+        token, cookies, bind_token = _do_login_with_bind_token(username, password, redirect_path="/")
+        if not token or not bind_token:
+            biz.warn(
+                "⚠️ HDHive 登录未返回完整安全绑定信息：无法建立签名 API 会话。建议：完成账号安全验证后重试。",
+                用户=username,
+                有Token=bool(token),
+                有绑定信息=bool(bind_token),
+            )
+            return None
+
+        cookie_map = dict(cookies)
+        cookie_map.update(build_token_cookies(token))
+        user_id = _user_id_from_cookies(cookie_map)
+        if user_id == "0":
+            biz.warn(
+                "⚠️ HDHive 登录信息缺少有效用户 ID：签名会话可能被服务端拒绝。建议：重新登录后重试。",
+                用户=username,
+                cookie_keys=sorted(cookie_map),
+            )
+
+        expires_at = _parse_jwt_exp(token)
+        if expires_at <= now:
+            expires_at = now + 3600
+        context = HDHiveSignedAuthContext(
+            token=token,
+            cookies=cookie_map,
+            bind_token=bind_token,
+            user_id=user_id,
+        )
+        _cached_token = token
+        _cached_exp = expires_at
+        _cached_signed_auth_context = context
+        return HDHiveSignedAuthContext(
+            token=context.token,
+            cookies=dict(context.cookies),
+            bind_token=context.bind_token,
+            user_id=context.user_id,
+        )
 
 
 def login_get_cookies(*, force_refresh: bool = False, redirect_path: str = "/user/dashboard") -> dict[str, str] | None:
@@ -522,6 +628,11 @@ def login_get_cookies(*, force_refresh: bool = False, redirect_path: str = "/use
     - Never returns password.
     """
 
+    if force_refresh:
+        # clear_token() acquires _lock; call it before entering the lock to
+        # avoid a non-reentrant lock deadlock on forced check-in refreshes.
+        clear_token()
+
     with _lock:
         username, password = _get_credentials()
         if not username or not password:
@@ -530,9 +641,6 @@ def login_get_cookies(*, force_refresh: bool = False, redirect_path: str = "/use
                 key="hdhive:no_credentials:cookies",
             )
             return None
-
-        if force_refresh:
-            clear_token()
 
         token, cookies = _do_login(username, password, redirect_path=redirect_path)
         if not token:
@@ -550,7 +658,8 @@ def have_credentials() -> bool:
 
 
 def clear_token() -> None:
-    global _cached_token, _cached_exp
+    global _cached_token, _cached_exp, _cached_signed_auth_context
     with _lock:
         _cached_token = None
         _cached_exp = 0.0
+        _cached_signed_auth_context = None

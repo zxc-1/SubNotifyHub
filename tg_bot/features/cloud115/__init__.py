@@ -213,13 +213,30 @@ async def handle_cloud115_offline(
     )
 
 
+async def handle_cloud115_offline_result(
+    chat_id: int,
+    urls: list[str],
+    *,
+    wp_path_id_override: Optional[int] = None,
+    user_id: int = 0,
+) -> Any:
+    from tg_bot.features.cloud115.offline_submit import handle_cloud115_offline_result as _handle_cloud115_offline_result
+
+    return await _handle_cloud115_offline_result(
+        chat_id,
+        urls,
+        wp_path_id_override=wp_path_id_override,
+        user_id=user_id,
+    )
+
+
 async def start_offdir_picker(
     chat_id: int,
     user_id: int,
     urls: list[str],
     *,
     edit_message_id: Optional[int] = None,
-) -> None:
+) -> Optional[int]:
     from tg_bot.features.cloud115.offdir_picker import start_offdir_picker as _start_offdir_picker
 
     return await _start_offdir_picker(
@@ -293,6 +310,7 @@ __all__ = [
     "_persist_cloud115_dir",
     # main entrypoints
     "handle_cloud115_offline",
+    "handle_cloud115_offline_result",
     "handle_cloud115_qrcode_login",
     "start_offdir_picker",
     # callbacks (public)

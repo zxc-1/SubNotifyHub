@@ -45,6 +45,7 @@ def _load_handlers_cloud115_with_fake_modules(monkeypatch) -> tuple[ModuleType, 
     tg_bot_api_module.tg_edit_message = _noop_async
     tg_bot_api_module.tg_edit_message_kb = _noop_async
     tg_bot_api_module.tg_send_message_ret = _noop_async
+    tg_bot_api_module.tg_delete_message = _noop_async
 
     outmsg_module = ModuleType("tg_bot.common.outmsg")
     outmsg_module.TgOutMessage = type(

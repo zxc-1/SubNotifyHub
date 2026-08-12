@@ -87,7 +87,7 @@ async def start_offdir_picker(
     urls: List[str],
     *,
     edit_message_id: Optional[int] = None,
-) -> None:
+) -> Optional[int]:
     try:
         SESSION_MANAGER.cleanup()
     except (AttributeError, RuntimeError) as e:
@@ -115,8 +115,7 @@ async def start_offdir_picker(
                 exc_info=True,
             )
         biz.ok("✅ 已将新的离线链接追加到同一个目录选择界面", 新增条数=len(urls or []), 合并后总数=len(meta["urls"]))
-        await _render_offdir_browser(chat_id, user_id, edit_message_id=int(item.message_id), token=str(item.token))
-        return
+        return await _render_offdir_browser(chat_id, user_id, edit_message_id=int(item.message_id), token=str(item.token))
     token = SESSION_MANAGER.create(
         OFFDIR_SCOPE,
         chat_id=int(chat_id),
@@ -126,14 +125,14 @@ async def start_offdir_picker(
         ttl_sec=int(OFFDIR_SESSION_TTL_SEC),
         sliding=True,
     )
-    await _render_offdir_browser(chat_id, user_id, edit_message_id=edit_message_id, token=token)
+    return await _render_offdir_browser(chat_id, user_id, edit_message_id=edit_message_id, token=token)
 
 
 def _cookie_missing_text() -> str:
     return "❌ 未配置 CLOUD115_COOKIE，请先 /lixian → 115 扫码登录"
 
 
-async def _reply_offdir_message(chat_id: int, *, edit_message_id: Optional[int], text: str, clear_first: bool = False) -> None:
+async def _reply_offdir_message(chat_id: int, *, edit_message_id: Optional[int], text: str, clear_first: bool = False) -> bool:
     tg_api = _tg_bot_api_module()
     if edit_message_id:
         if clear_first:
@@ -146,15 +145,17 @@ async def _reply_offdir_message(chat_id: int, *, edit_message_id: Optional[int],
                     原因=type(e).__name__,
                 )
         try:
-            await tg_api.tg_edit_message_kb(chat_id, int(edit_message_id), text, reply_markup={"inline_keyboard": []})
+            edit_ok = await tg_api.tg_edit_message_kb(chat_id, int(edit_message_id), text, reply_markup={"inline_keyboard": []})
         except (OSError, RuntimeError) as e:
             biz.warn_once(
                 "⚠️ 非关键异常已忽略：编辑消息失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
                 message_id=edit_message_id,
                 原因=type(e).__name__,
             )
-        return
+            return False
+        return edit_ok is True
     await tg_api.tg_send_message(chat_id, text)
+    return True
 
 
 def _build_offdir_rows(
@@ -195,16 +196,26 @@ def _build_offdir_rows(
     return rows
 
 
-async def _render_offdir_browser(chat_id: int, user_id: int, *, edit_message_id: Optional[int], token: str) -> None:
+async def _render_offdir_browser(chat_id: int, user_id: int, *, edit_message_id: Optional[int], token: str) -> Optional[int]:
     tg_api = _tg_bot_api_module()
     cookie = _persistence_module().current_cloud115_cookie()
     if not cookie:
-        await _reply_offdir_message(chat_id, edit_message_id=edit_message_id, text=_cookie_missing_text(), clear_first=bool(edit_message_id))
-        return
+        rendered = await _reply_offdir_message(
+            chat_id,
+            edit_message_id=edit_message_id,
+            text=_cookie_missing_text(),
+            clear_first=bool(edit_message_id),
+        )
+        return int(edit_message_id) if rendered and edit_message_id else None
     item = SESSION_MANAGER.get_item(OFFDIR_SCOPE, token, touch=True)
     if not item:
-        await _reply_offdir_message(chat_id, edit_message_id=edit_message_id, text="⏱️ 会话已过期，请重新提交", clear_first=bool(edit_message_id))
-        return
+        rendered = await _reply_offdir_message(
+            chat_id,
+            edit_message_id=edit_message_id,
+            text="⏱️ 会话已过期，请重新提交",
+            clear_first=bool(edit_message_id),
+        )
+        return int(edit_message_id) if rendered and edit_message_id else None
     meta = item.data or {}
     urls = meta.get("urls") or []
     stack = meta.get("stack") or [{"cid": 0, "name": "根目录"}]
@@ -214,8 +225,8 @@ async def _render_offdir_browser(chat_id: int, user_id: int, *, edit_message_id:
     try:
         folders, total = await fetch_child_folders(cookie=cookie, current_cid=current_cid, offset=offset, page=page)
     except Exception as e:
-        await _reply_offdir_message(chat_id, edit_message_id=edit_message_id, text=f"❌ 获取目录失败：{e}")
-        return
+        rendered = await _reply_offdir_message(chat_id, edit_message_id=edit_message_id, text=f"❌ 获取目录失败：{e}")
+        return int(edit_message_id) if rendered and edit_message_id else None
     cache_visible_folder_names(meta, folders)
     head = (
         "📂 请选择本次离线任务保存目录\n"
@@ -225,9 +236,11 @@ async def _render_offdir_browser(chat_id: int, user_id: int, *, edit_message_id:
     )
     rows = _build_offdir_rows(token=token, stack=stack, folders=folders, current_cid=current_cid, offset=offset, page=page, total=total)
     if edit_message_id:
-        await tg_api.tg_edit_message_kb(chat_id, int(edit_message_id), head, reply_markup={"inline_keyboard": rows})
+        edit_ok = await tg_api.tg_edit_message_kb(chat_id, int(edit_message_id), head, reply_markup={"inline_keyboard": rows})
+        return int(edit_message_id) if edit_ok is True else None
     else:
         await tg_api.tg_send_message(chat_id, head, reply_markup={"inline_keyboard": rows})
+        return None
 
 
 def _parse_action(data: str) -> tuple[str, str, List[str]]:

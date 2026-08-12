@@ -2,12 +2,12 @@ from __future__ import annotations
 
 import asyncio
 import importlib
-from collections.abc import Awaitable
-from typing import Any, Dict, List, Optional, TypeVar
+from collections.abc import Awaitable, Callable
+from typing import Any, Dict, List, Optional, TypeVar, cast
 
 from core.logging import get_biz_logger
 from ports.settings_provider import get_settings
-from ports.tg_bot_api import tg_edit_message, tg_edit_message_kb, tg_send_message_ret
+from ports.tg_bot_api import tg_delete_message, tg_edit_message, tg_edit_message_kb, tg_send_message_ret
 
 biz = get_biz_logger(__name__)
 
@@ -82,6 +82,21 @@ def _build_submit_contract(
 def _fmt(text: str) -> str:
     # Keep user messages clean. Correlation IDs live in logs.
     return str(text or "")
+
+
+def _notify_anchor_handoff(on_anchor_handoff: Callable[[int], None] | None, message_id: int) -> None:
+    mid = int(message_id or 0)
+    if on_anchor_handoff is None or not mid:
+        return
+    try:
+        on_anchor_handoff(mid)
+    except Exception as exc:
+        biz.warn_once(
+            "⚠️ 通知上层离线消息已交接失败：已忽略，不影响底层回执渲染。",
+            key=f"cloud115:anchor_handoff:{mid}",
+            message_id=mid,
+            exc=exc,
+        )
 
 
 async def _await_with_soft_budget(
@@ -170,12 +185,12 @@ async def _run_offline_submit_core(
 ) -> tuple[list[Any], Optional[str]]:
     flow_timeout, soft_budget = _offline_flow_budgets()
     try:
-        return await _await_with_soft_budget(
-            _cloud115_feature_module().handle_cloud115_offline(
+        result, budget_error = await _await_with_soft_budget(
+            _call_cloud115_offline_result(
                 chat_id=chat_id,
+                user_id=user_id,
                 urls=urls,
                 wp_path_id_override=wp_path_id_override,
-                user_id=user_id,
             ),
             mid=mid,
             chat_id=chat_id,
@@ -183,10 +198,40 @@ async def _run_offline_submit_core(
             soft_sec=soft_budget,
             hard_sec=flow_timeout,
         )
+        if budget_error is not None:
+            return cast(list[Any], result), budget_error
+        return cast(tuple[list[Any], Optional[str]], result)
     except asyncio.TimeoutError:
         return [_outmsg_cls().plain(_fmt("❌ 提交离线任务超时。可能是 DB 锁/网络问题；请稍后重试或查看日志。"))], "timeout"
     except Exception as exc:
         return [_outmsg_cls().plain(_fmt(f"❌ 提交离线任务失败：{_exception_message(exc)}"))], "internal_error"
+
+
+async def _call_cloud115_offline_result(
+    *,
+    chat_id: int,
+    user_id: int,
+    urls: list[str],
+    wp_path_id_override: Optional[int],
+) -> tuple[list[Any], Optional[str]]:
+    feature = _cloud115_feature_module()
+    result_handler = getattr(feature, "handle_cloud115_offline_result", None)
+    if callable(result_handler):
+        async_result_handler = cast(Callable[..., Awaitable[Any]], result_handler)
+        result = await async_result_handler(
+            chat_id=chat_id,
+            urls=urls,
+            wp_path_id_override=wp_path_id_override,
+            user_id=user_id,
+        )
+        return list(getattr(result, "messages", []) or []), getattr(result, "error_code", None)
+    messages = await feature.handle_cloud115_offline(
+        chat_id=chat_id,
+        urls=urls,
+        wp_path_id_override=wp_path_id_override,
+        user_id=user_id,
+    )
+    return list(messages or []), None
 
 
 def _ensure_receipt_messages(messages: list[Any], error_code: Optional[str]) -> tuple[list[Any], Optional[str]]:
@@ -195,22 +240,38 @@ def _ensure_receipt_messages(messages: list[Any], error_code: Optional[str]) -> 
     return [_outmsg_cls().plain(_fmt("ℹ️ 已处理（无回执输出）"))], error_code or "empty_receipt"
 
 
-async def _deliver_submit_messages(*, chat_id: int, mid: int, messages: list[Any]) -> list[Any]:
+async def _deliver_submit_messages(*, chat_id: int, mid: int, messages: list[Any], on_anchor_handoff: Callable[[int], None] | None) -> list[Any]:
     result_messages = list(messages or [])
     pending = list(messages or [])
+    handoff_reported = False
     if mid and pending:
         first, pending = pending[0], pending[1:]
         if first.reply_markup:
-            await tg_edit_message_kb(chat_id, mid, _fmt(first.text), reply_markup=first.reply_markup)
+            edit_ok = await tg_edit_message_kb(chat_id, mid, _fmt(first.text), reply_markup=first.reply_markup)
         else:
-            await tg_edit_message(chat_id, mid, _fmt(first.text))
+            edit_ok = await tg_edit_message(chat_id, mid, _fmt(first.text))
+        if edit_ok is True:
+            _notify_anchor_handoff(on_anchor_handoff, mid)
+            handoff_reported = True
+        elif on_anchor_handoff is not None:
+            raise RuntimeError("离线首条回执未确认渲染成功")
     for message in pending:
-        await tg_send_message_ret(chat_id, _fmt(message.text), reply_markup=message.reply_markup)
+        sent_mid = await tg_send_message_ret(chat_id, _fmt(message.text), reply_markup=message.reply_markup)
+        if not handoff_reported and sent_mid:
+            _notify_anchor_handoff(on_anchor_handoff, int(sent_mid))
+            handoff_reported = True
     return result_messages
 
 
 async def _submit_to_resolved_path(
-    *, chat_id: int, user_id: int, urls: list[str], wp_path_id_override: int, edit_message_id: Optional[int], job_id: Optional[str]
+    *,
+    chat_id: int,
+    user_id: int,
+    urls: list[str],
+    wp_path_id_override: int,
+    edit_message_id: Optional[int],
+    job_id: Optional[str],
+    on_anchor_handoff: Callable[[int], None] | None,
 ) -> Dict[str, Any]:
     mid = await _prepare_processing_message(
         chat_id=chat_id,
@@ -223,7 +284,12 @@ async def _submit_to_resolved_path(
         chat_id=chat_id, user_id=user_id, urls=urls, wp_path_id_override=wp_path_id_override, mid=mid, job_id=job_id
     )
     messages, error_code = _ensure_receipt_messages(list(messages or []), error_code)
-    result_messages = await _deliver_submit_messages(chat_id=chat_id, mid=mid, messages=messages)
+    result_messages = await _deliver_submit_messages(
+        chat_id=chat_id,
+        mid=mid,
+        messages=messages,
+        on_anchor_handoff=on_anchor_handoff,
+    )
     return _build_submit_contract(job_id=job_id, error_code=error_code, messages=result_messages, processing_message_id=(mid or None), terminal=True)
 
 
@@ -251,17 +317,77 @@ def _active_picker_message_id(*, chat_id: int, user_id: int) -> int | None:
     return mid or None
 
 
-async def _append_to_active_picker(*, chat_id: int, user_id: int, urls: list[str], job_id: Optional[str]) -> Dict[str, Any] | None:
+async def _delete_superseded_processing_message(*, chat_id: int, edit_message_id: Optional[int], owner_message_id: int) -> None:
+    stale_mid = int(edit_message_id or 0)
+    if not stale_mid or stale_mid == int(owner_message_id):
+        return
+    try:
+        await tg_delete_message(int(chat_id), stale_mid)
+        return
+    except Exception:
+        biz.warn_once(
+            "⚠️ 清理多余离线进度消息失败：已有目录选择卡仍会继续接收链接，不影响提交。",
+            key=f"cloud115:superseded_processing:{chat_id}:{stale_mid}",
+            chat_id=int(chat_id),
+            message_id=stale_mid,
+            owner_message_id=int(owner_message_id),
+            exc_info=True,
+        )
+    try:
+        await tg_edit_message(
+            int(chat_id),
+            stale_mid,
+            "📥 本次离线链接已合并到已有目录选择消息，请在那条消息继续操作。",
+        )
+    except Exception:
+        biz.warn_once(
+            "⚠️ 更新已被取代的离线进度消息失败：已忽略，不影响已有目录选择会话。",
+            key=f"cloud115:mark_superseded_processing:{chat_id}:{stale_mid}",
+            chat_id=int(chat_id),
+            message_id=stale_mid,
+            owner_message_id=int(owner_message_id),
+            exc_info=True,
+        )
+
+
+async def _append_to_active_picker(
+    *,
+    chat_id: int,
+    user_id: int,
+    urls: list[str],
+    edit_message_id: Optional[int],
+    job_id: Optional[str],
+    on_anchor_handoff: Callable[[int], None] | None,
+) -> Dict[str, Any] | None:
     mid = _active_picker_message_id(chat_id=chat_id, user_id=user_id)
     if not mid:
         return None
     biz.ok("✅ 检测到已有目录选择界面：将本次离线链接追加到同一会话", 本次新增条数=len(urls))
-    await _cloud115_feature_module().start_offdir_picker(chat_id=chat_id, user_id=user_id, urls=urls, edit_message_id=mid)
+    rendered_mid = await _cloud115_feature_module().start_offdir_picker(chat_id=chat_id, user_id=user_id, urls=urls, edit_message_id=mid)
+    if on_anchor_handoff is not None and int(rendered_mid or 0) != mid:
+        raise RuntimeError("目录选择消息未确认渲染成功")
+    _notify_anchor_handoff(on_anchor_handoff, mid)
+    await _delete_superseded_processing_message(chat_id=chat_id, edit_message_id=edit_message_id, owner_message_id=mid)
     return _build_submit_contract(job_id=job_id, error_code=None, messages=[], processing_message_id=mid, terminal=False)
 
 
-async def _start_directory_picker(*, chat_id: int, user_id: int, urls: list[str], edit_message_id: Optional[int], job_id: Optional[str]) -> Dict[str, Any]:
-    existing = await _append_to_active_picker(chat_id=chat_id, user_id=user_id, urls=urls, job_id=job_id)
+async def _start_directory_picker(
+    *,
+    chat_id: int,
+    user_id: int,
+    urls: list[str],
+    edit_message_id: Optional[int],
+    job_id: Optional[str],
+    on_anchor_handoff: Callable[[int], None] | None,
+) -> Dict[str, Any]:
+    existing = await _append_to_active_picker(
+        chat_id=chat_id,
+        user_id=user_id,
+        urls=urls,
+        edit_message_id=edit_message_id,
+        job_id=job_id,
+        on_anchor_handoff=on_anchor_handoff,
+    )
     if existing is not None:
         return existing
     mid = await _prepare_processing_message(
@@ -271,11 +397,27 @@ async def _start_directory_picker(*, chat_id: int, user_id: int, urls: list[str]
         action="加载目录",
         warn_message="⚠️ 编辑加载目录消息失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。",
     )
-    await _cloud115_feature_module().start_offdir_picker(chat_id=chat_id, user_id=user_id, urls=urls, edit_message_id=(mid or None))
+    rendered_mid = await _cloud115_feature_module().start_offdir_picker(
+        chat_id=chat_id,
+        user_id=user_id,
+        urls=urls,
+        edit_message_id=(mid or None),
+    )
+    if on_anchor_handoff is not None and int(rendered_mid or 0) != int(mid or 0):
+        raise RuntimeError("目录选择消息未确认渲染成功")
+    _notify_anchor_handoff(on_anchor_handoff, mid)
     return _build_submit_contract(job_id=job_id, error_code=None, messages=[], processing_message_id=(mid or None), terminal=False)
 
 
-async def _submit_without_path_picker(*, chat_id: int, user_id: int, urls: list[str], edit_message_id: Optional[int], job_id: Optional[str]) -> Dict[str, Any]:
+async def _submit_without_path_picker(
+    *,
+    chat_id: int,
+    user_id: int,
+    urls: list[str],
+    edit_message_id: Optional[int],
+    job_id: Optional[str],
+    on_anchor_handoff: Callable[[int], None] | None,
+) -> Dict[str, Any]:
     mid = await _prepare_processing_message(
         chat_id=chat_id,
         urls=urls,
@@ -285,7 +427,12 @@ async def _submit_without_path_picker(*, chat_id: int, user_id: int, urls: list[
     )
     messages, error_code = await _run_offline_submit_core(chat_id=chat_id, user_id=user_id, urls=urls, wp_path_id_override=None, mid=mid, job_id=job_id)
     messages, error_code = _ensure_receipt_messages(list(messages or []), error_code)
-    result_messages = await _deliver_submit_messages(chat_id=chat_id, mid=mid, messages=messages)
+    result_messages = await _deliver_submit_messages(
+        chat_id=chat_id,
+        mid=mid,
+        messages=messages,
+        on_anchor_handoff=on_anchor_handoff,
+    )
     return _build_submit_contract(job_id=job_id, error_code=error_code, messages=result_messages, processing_message_id=(mid or None), terminal=True)
 
 
@@ -297,6 +444,7 @@ async def run_cloud115_offline_submit(
     wp_path_id_override: Optional[int],
     edit_message_id: Optional[int] = None,
     job_id: Optional[str] = None,
+    on_anchor_handoff: Callable[[int], None] | None = None,
 ) -> Dict[str, Any]:
     """Submit offline urls to 115, preserving v14 behavior (dir pick / edit processing)."""
     urls = list(urls or [])
@@ -310,10 +458,25 @@ async def run_cloud115_offline_submit(
             wp_path_id_override=int(wp_path_id_override),
             edit_message_id=edit_message_id,
             job_id=job_id,
+            on_anchor_handoff=on_anchor_handoff,
         )
     if await _should_ask_each(user_id):
-        return await _start_directory_picker(chat_id=chat_id, user_id=user_id, urls=urls, edit_message_id=edit_message_id, job_id=job_id)
-    return await _submit_without_path_picker(chat_id=chat_id, user_id=user_id, urls=urls, edit_message_id=edit_message_id, job_id=job_id)
+        return await _start_directory_picker(
+            chat_id=chat_id,
+            user_id=user_id,
+            urls=urls,
+            edit_message_id=edit_message_id,
+            job_id=job_id,
+            on_anchor_handoff=on_anchor_handoff,
+        )
+    return await _submit_without_path_picker(
+        chat_id=chat_id,
+        user_id=user_id,
+        urls=urls,
+        edit_message_id=edit_message_id,
+        job_id=job_id,
+        on_anchor_handoff=on_anchor_handoff,
+    )
 
 
 async def handle_cloud115_offline(*, chat_id: int, user_id: int, chat_type: str, parsed: Dict[str, Any]) -> None:

@@ -164,6 +164,8 @@ async def test_type_hub_offline_flow_passes_progress_message_and_job_id_to_submi
         tok="tok-3",
     )
 
+    on_anchor_handoff = observed.pop("on_anchor_handoff")
+    assert callable(on_anchor_handoff)
     assert observed == {
         "chat_id": 5,
         "user_id": 6,
@@ -172,3 +174,122 @@ async def test_type_hub_offline_flow_passes_progress_message_and_job_id_to_submi
         "edit_message_id": 66,
         "job_id": "job-3",
     }
+
+
+@pytest.mark.asyncio
+async def test_type_hub_offline_terminal_success_hands_off_without_overwriting_receipt(monkeypatch) -> None:
+    usecase, _prefixes, _answers, _sent, _cleared, _edited, _popped, _sessions = _load_type_hub_usecase_with_fake_prefix_modules(monkeypatch)
+    seen: list[tuple[str, object]] = []
+
+    async def _offline_submit(**kwargs):
+        seen.append(("offline_submit", dict(kwargs)))
+        return {
+            "job_id": "job-4",
+            "error_code": None,
+            "messages": ["owner receipt"],
+            "processing_message_id": 77,
+            "terminal": True,
+        }
+
+    monkeypatch.setattr(usecase, "run_cloud115_offline_submit", _offline_submit)
+    monkeypatch.setattr(
+        usecase,
+        "_quiesce_heartbeat",
+        lambda *_args: seen.append(("quiesce_heartbeat", None)),
+    )
+    usecase.biz = _make_logger(seen)
+
+    await usecase._run_action_job(
+        action="offline",
+        pm=_FakeProgress(message_id=77, seen=seen),
+        chat_id=7,
+        user_id=8,
+        chat_type="private",
+        share_urls=[],
+        offline_urls=["magnet:?xt=urn:btih:success"],
+        hdhive_urls=[],
+        wp_path_id=None,
+        tmdb_id=None,
+        season=None,
+        hint_text=None,
+        hint_text_raw=None,
+        job_id="job-4",
+        tok="tok-4",
+    )
+
+    quiesce_events = [i for i, event in enumerate(seen) if event[0] == "quiesce_heartbeat"]
+    assert quiesce_events
+    quiesce = quiesce_events[0]
+    submit = next(i for i, event in enumerate(seen) if event[0] == "offline_submit")
+    assert quiesce < submit
+    assert not any(kind == "done_ok" for kind, _value in seen)
+    assert ("ok", "✅ [类型汇总]离线后台任务已完成") in seen
+
+
+@pytest.mark.asyncio
+async def test_type_hub_offline_exception_after_handoff_does_not_overwrite_owner_message(monkeypatch) -> None:
+    usecase, _prefixes, _answers, _sent, _cleared, _edited, _popped, _sessions = _load_type_hub_usecase_with_fake_prefix_modules(monkeypatch)
+    seen: list[tuple[str, object]] = []
+
+    async def _owner_then_raise(**kwargs):
+        seen.append(("offline_submit", dict(kwargs)))
+        kwargs["on_anchor_handoff"](kwargs["edit_message_id"])
+        seen.append(("owner_rendered", kwargs["edit_message_id"]))
+        raise RuntimeError("failed after owner render")
+
+    monkeypatch.setattr(usecase, "run_cloud115_offline_submit", _owner_then_raise)
+    usecase.biz = _make_logger(seen)
+
+    await usecase._run_action_job(
+        action="offline",
+        pm=_FakeProgress(message_id=77, seen=seen),
+        chat_id=7,
+        user_id=8,
+        chat_type="private",
+        share_urls=[],
+        offline_urls=["magnet:?xt=urn:btih:owner"],
+        hdhive_urls=[],
+        wp_path_id=None,
+        tmdb_id=None,
+        season=None,
+        hint_text=None,
+        hint_text_raw=None,
+        job_id="job-owner",
+        tok="tok-owner",
+    )
+
+    assert ("owner_rendered", 77) in seen
+    assert not any(kind == "done_fail" for kind, _value in seen)
+
+
+@pytest.mark.asyncio
+async def test_type_hub_offline_exception_before_handoff_marks_progress_failed(monkeypatch) -> None:
+    usecase, _prefixes, _answers, _sent, _cleared, _edited, _popped, _sessions = _load_type_hub_usecase_with_fake_prefix_modules(monkeypatch)
+    seen: list[tuple[str, object]] = []
+
+    async def _raise_before_owner(**kwargs):
+        seen.append(("offline_submit", dict(kwargs)))
+        raise RuntimeError("failed before owner render")
+
+    monkeypatch.setattr(usecase, "run_cloud115_offline_submit", _raise_before_owner)
+    usecase.biz = _make_logger(seen)
+
+    await usecase._run_action_job(
+        action="offline",
+        pm=_FakeProgress(message_id=77, seen=seen),
+        chat_id=7,
+        user_id=8,
+        chat_type="private",
+        share_urls=[],
+        offline_urls=["magnet:?xt=urn:btih:owner"],
+        hdhive_urls=[],
+        wp_path_id=None,
+        tmdb_id=None,
+        season=None,
+        hint_text=None,
+        hint_text_raw=None,
+        job_id="job-owner",
+        tok="tok-owner",
+    )
+
+    assert any(kind == "done_fail" and "failed before owner render" in str(value) for kind, value in seen)

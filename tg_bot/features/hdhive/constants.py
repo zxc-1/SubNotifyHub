@@ -33,8 +33,8 @@ HDHIVE_GO_API_URL = f"{HDHIVE_BASE_URL}/go-api"
 # NOTE: HDHive uses Next.js Server Actions and these IDs can change after deploy.
 # For resilience, always prefer discovery/override when available.
 LOGIN_ACTION_ID = "601b3d756d92fd06665db124f6a4781e6b8ebb4b91"
-ENCRYPT_ACTION_ID = "4009ae744a7d94ccc9b0f0ff4e3f5bc55d39a111ad"
-DECRYPT_ACTION_ID = "40c9c3d9fd41a3ddb01539b93b112ebf0dd6e5f98f"
+ENCRYPT_ACTION_ID = "404dc3b24fb3a7787dc925f7d584ad8235041358c0"
+DECRYPT_ACTION_ID = "400a522dd3ff68225e3ae22c749019c359cda78e6a"
 
 # Daily check-in (captured from a recent deploy; see action_discovery for fallback)
 CHECKIN_ACTION_ID = "40349db0b4f567fdbdfb01e0f09b7ac16f741a07db"
