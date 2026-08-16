@@ -361,12 +361,19 @@ export const useCrawlerStore = defineStore('crawler', () => {
 
   async function deliverPoster(
     id: number | string,
+    selectedArticleId?: number | string,
   ): Promise<{ ok: boolean; queued?: boolean; deliverTo?: string; detail?: string }> {
     try {
-      const res = await api.posters.deliver(id)
+      const selected = selectedArticleId == null ? '' : String(selectedArticleId).trim()
+      const res = await api.posters.deliver(
+        id,
+        selected
+          ? { mode: 'explicit', selected_article_id: selected }
+          : { mode: 'auto' },
+      )
       const p = wall.posters.find((x) => String(x.id) === String(id))
       if (p && res.queued) p.status = 'queued'
-      return { ok: true, queued: !!res.queued, deliverTo: res.deliver_to }
+      return { ok: true, queued: !!res.queued, deliverTo: res.provider ?? res.deliver_to }
     } catch (err) {
       return { ok: false, detail: describeError(err) }
     }

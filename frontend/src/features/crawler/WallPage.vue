@@ -145,12 +145,13 @@ onBeforeRouteLeave((to) => {
   return false
 })
 
-async function onDeliver(id: Poster['id']): Promise<void> {
+async function onDeliver(id: Poster['id'], selectedArticleId?: string): Promise<boolean> {
   const p = wall.value.posters.find((x) => String(x.id) === String(id))
   if (p) toast.info(`正在投递「${p.title.slice(0, 20)}…」`)
-  const r = await store.deliverPoster(id)
+  const r = await store.deliverPoster(id, selectedArticleId)
   if (r.ok && r.queued) toast.success(`已加入 ${r.deliverTo || '默认'} 投递队列`)
   else toast.error(`投递失败：${r.detail ?? '任务未入队'}`)
+  return Boolean(r.ok && r.queued)
 }
 
 async function onOpen(id: Poster['id']): Promise<void> {
@@ -161,10 +162,12 @@ function onClose(): void {
   store.closePosterDetail()
 }
 
-async function onDeliverFromModal(): Promise<void> {
-  if (!wall.value.detail) return
-  await onDeliver(wall.value.detail.id)
-  store.closePosterDetail()
+async function onDeliverFromModal(
+  requestedId: Poster['id'],
+  selectedArticleId: string,
+): Promise<void> {
+  const queued = await onDeliver(requestedId, selectedArticleId)
+  if (queued) store.closePosterDetail()
 }
 
 async function onRefreshExternalMeta(id: Poster['id']): Promise<void> {

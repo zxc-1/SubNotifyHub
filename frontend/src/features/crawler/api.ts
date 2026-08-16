@@ -172,7 +172,19 @@ export interface PosterDetail extends Poster {
 export interface DeliverResult {
   queued: boolean
   deliver_to?: string
+  provider?: string
+  mode?: DeliveryMode
+  requested_article_id?: string
+  selected_article_id?: string
+  target?: Record<string, unknown>
   [key: string]: unknown
+}
+
+export type DeliveryMode = 'auto' | 'explicit'
+
+export interface DeliverRequest {
+  mode: DeliveryMode
+  selected_article_id?: string
 }
 
 export type TaskFreq = 'manual' | 'hourly' | 'daily' | 'weekly' | string
@@ -383,8 +395,8 @@ export function useCrawlerApi() {
       sections() {
         return G<string[]>('/posters/sections', undefined, { cacheMs: POSTER_WALL_CACHE_TTL_MS })
       },
-      deliver(id: number | string) {
-        return P<DeliverResult>('/posters/deliver', null, { id })
+      deliver(id: number | string, request: DeliverRequest = { mode: 'auto' }) {
+        return P<DeliverResult>('/posters/deliver', request, { id })
       },
       detail(id: number | string) {
         return G<PosterDetail>(`/posters/${encodeURIComponent(String(id))}`)

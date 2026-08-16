@@ -12,6 +12,38 @@ function withApiClient<T>(api: Partial<ApiClient>, fn: () => T): T {
 }
 
 describe('useCrawlerApi', () => {
+  it('posters.deliver sends an explicit auto-mode contract for wall quick delivery', async () => {
+    const post = vi.fn().mockResolvedValue({
+      success: true,
+      data: { queued: true, mode: 'auto', requested_article_id: '123' },
+    })
+    const crawlerApi = withApiClient({ post }, () => useCrawlerApi())
+
+    await crawlerApi.posters.deliver('123', { mode: 'auto' })
+
+    expect(post).toHaveBeenCalledWith('/admin/crawler/api/posters/deliver?id=123', {
+      mode: 'auto',
+    })
+  })
+
+  it('posters.deliver carries the selected candidate in explicit mode', async () => {
+    const post = vi.fn().mockResolvedValue({
+      success: true,
+      data: { queued: true, mode: 'explicit', selected_article_id: '456' },
+    })
+    const crawlerApi = withApiClient({ post }, () => useCrawlerApi())
+
+    await crawlerApi.posters.deliver('123', {
+      mode: 'explicit',
+      selected_article_id: '456',
+    })
+
+    expect(post).toHaveBeenCalledWith('/admin/crawler/api/posters/deliver?id=123', {
+      mode: 'explicit',
+      selected_article_id: '456',
+    })
+  })
+
   it('posters.list uses short frontend cache to avoid refetching wall data on every entry', async () => {
     const get = vi.fn().mockResolvedValue({ success: true, data: [] })
     const crawlerApi = withApiClient({ get, post: vi.fn() }, () => useCrawlerApi())
