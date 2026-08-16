@@ -29,6 +29,7 @@ from .clean_plan import (
 )
 from .config import DedupConfig
 from .constants import VIDEO_EXTENSIONS, is_video_file
+from .index import GroupPage, GroupPageQuery, IndexedFile, IndexedGroup, IndexedGroupDetail, IndexState, StrmCatalogRow
 from .media import DetectorConfig, DuplicateGroup, MediaFile
 from .monitor import DuplicateMatch, MonitorConfig, MonitorLog
 from .operation import OperationFile, OperationLogEntry, UndoResult
@@ -50,6 +51,14 @@ __all__ = [
     "MediaFile",
     "DuplicateGroup",
     "DetectorConfig",
+    # result index
+    "IndexedGroup",
+    "IndexedFile",
+    "IndexedGroupDetail",
+    "StrmCatalogRow",
+    "IndexState",
+    "GroupPageQuery",
+    "GroupPage",
     # scan
     "ScanOptions",
     "ScanTaskStatus",
