@@ -250,7 +250,7 @@ def _call_signed_resource_api(
         )
         url = f"{HDHIVE_BASE_URL}{path}"
         if operation == "url":
-            response = client.get(url, params={"query": encrypted_value}, headers=request_headers)
+            response = client.get(url, headers=request_headers)
         else:
             response = client.post(url, content=body, headers=request_headers)
 
@@ -270,9 +270,15 @@ def _try_signed_resource_api(
     if context is None:
         return None
 
-    params = {"slug": slug} if operation == "url" else {}
+    referer_path = ""
     try:
-        encrypted_value, referer_path = _encrypt_with_fallback(params, slug, pan_type)
+        if operation == "url":
+            # Current signed API resolves the resource by its path slug. Requiring
+            # the removed legacy encrypt Server Action here defeats the signed
+            # path and sends the request into the obsolete 404 fallback chain.
+            encrypted_value = ""
+        else:
+            encrypted_value, referer_path = _encrypt_with_fallback({}, slug, pan_type)
         payload = _call_signed_resource_api(
             context=context,
             operation=operation,
@@ -377,8 +383,9 @@ def get_resource_url(slug: str, pan_type: str) -> dict:
     """Get resource URL for free/already-unlocked resources.
 
     Priority:
-      1) 资源页直连获取链接（Server Action，较新部署/更抗变）
-      2) 旧 Go API 获取链接（encrypt -> go-api -> decrypt）
+      1) 当前签名 customer API（handshake + path-signed GET）
+      2) 资源页 Server Action 兼容链路
+      3) 旧 Go API 获取链接（encrypt -> go-api -> decrypt）
     """
 
     result = _try_signed_resource_api(slug=slug, pan_type=pan_type, operation="url")
@@ -454,8 +461,9 @@ def unlock_resource(slug: str, pan_type: str) -> dict:
     """Unlock a paid resource.
 
     Priority:
-      1) 资源页直连解锁（Server Action，较新部署）
-      2) 旧 Go API 解锁（encrypt -> go-api -> decrypt）
+      1) 当前签名 customer API
+      2) 资源页 Server Action 兼容链路
+      3) 旧 Go API 解锁（encrypt -> go-api -> decrypt）
     """
 
     result = _try_signed_resource_api(slug=slug, pan_type=pan_type, operation="unlock")

@@ -23,6 +23,7 @@ from .constants import HDHIVE_BASE_URL
 
 HDHIVE_SIGN_INFO = b"hdh/v1"
 HDHIVE_SIGN_KID = "1"
+HDHIVE_HANDSHAKE_POW_BITS = 16
 
 
 @dataclass(frozen=True)
@@ -71,6 +72,35 @@ def _ua_fingerprint(*, user_agent: str, accept_language: str) -> str:
     return hashlib.sha256(f"{user_agent}|{accept_language}".encode("utf-8")).hexdigest()
 
 
+def _base36(value: int) -> str:
+    alphabet = "0123456789abcdefghijklmnopqrstuvwxyz"
+    if value == 0:
+        return "0"
+
+    digits: list[str] = []
+    current = value
+    while current:
+        current, remainder = divmod(current, 36)
+        digits.append(alphabet[remainder])
+    return "".join(reversed(digits))
+
+
+def _handshake_pow_nonce(*, client_pub: str, timestamp_ms: int) -> str:
+    """Match HDHive's browser handshake proof-of-work (16 leading zero bits)."""
+
+    prefix = f"{client_pub}:{timestamp_ms}:"
+    zero_bytes, remaining_bits = divmod(HDHIVE_HANDSHAKE_POW_BITS, 8)
+    for candidate in range(0x7FFFFFFF):
+        nonce = _base36(candidate)
+        digest = hashlib.sha256(f"{prefix}{nonce}".encode("utf-8")).digest()
+        if digest[:zero_bytes] != b"\0" * zero_bytes:
+            continue
+        if remaining_bits and digest[zero_bytes] >> (8 - remaining_bits):
+            continue
+        return nonce
+    raise RuntimeError("hdhive_secure_handshake_pow_exhausted")
+
+
 def handshake_secure_session(
     *,
     client: httpx.Client,
@@ -79,11 +109,14 @@ def handshake_secure_session(
     bind_token: str = "",
 ) -> HDHiveSecureSession:
     private_key = generate_x25519_private_key()
+    client_pub = __import__("base64").b64encode(x25519_public_key(private_key)).decode("ascii")
+    timestamp_ms = int(time.time() * 1000)
     payload = {
-        "client_pub": __import__("base64").b64encode(x25519_public_key(private_key)).decode("ascii"),
+        "client_pub": client_pub,
         "ua_fingerprint": _ua_fingerprint(user_agent=user_agent, accept_language=accept_language),
-        "ts": int(time.time() * 1000),
+        "ts": timestamp_ms,
         "bind_token": bind_token,
+        "pow_nonce": _handshake_pow_nonce(client_pub=client_pub, timestamp_ms=timestamp_ms),
     }
     response = client.post(f"{HDHIVE_BASE_URL}/api/public/security/session/handshake", json=payload)
     data: Any = response.json()
