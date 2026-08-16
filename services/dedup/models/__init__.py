@@ -19,11 +19,20 @@ from __future__ import annotations
 from .batch import BatchCleanRequest, BatchCleanResult, BatchSelectCriteria, BatchSelectRequest, BatchSelectResult
 from .chart import BAR_COLORS, PIE_COLORS, ChartData, ChartDataset, create_bar_chart, create_horizontal_bar_chart, create_pie_chart
 from .clean import CleanFileDetail, CleanRequest, CleanResult
+from .clean_plan import (
+    CleanExecutionItem,
+    CleanExecutionResult,
+    CleanPlan,
+    CleanPlanItem,
+    CleanPlanSummary,
+    FileFingerprint,
+)
 from .config import DedupConfig
 from .constants import VIDEO_EXTENSIONS, is_video_file
 from .media import DetectorConfig, DuplicateGroup, MediaFile
 from .monitor import DuplicateMatch, MonitorConfig, MonitorLog
 from .operation import OperationFile, OperationLogEntry, UndoResult
+from .provenance import MediaProvenance
 from .scan import ScanOptions, ScanTaskStatus
 from .scoring import AdultScoringWeights, NormalScoringWeights, ScoreBreakdown, ScoringConfig
 from .template import BUILTIN_TEMPLATES, RuleTemplate, TemplateWeights, get_builtin_template
@@ -48,6 +57,13 @@ __all__ = [
     "CleanRequest",
     "CleanResult",
     "CleanFileDetail",
+    "CleanPlan",
+    "CleanPlanItem",
+    "CleanPlanSummary",
+    "CleanExecutionItem",
+    "CleanExecutionResult",
+    "FileFingerprint",
+    "MediaProvenance",
     # monitor
     "MonitorConfig",
     "MonitorLog",

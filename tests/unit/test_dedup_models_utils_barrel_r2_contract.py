@@ -73,6 +73,16 @@ def _build_fake_modules() -> dict[str, ModuleType]:
             CleanRequest=object(),
             CleanResult=object(),
         ),
+        "services.dedup.models.clean_plan": _make_module(
+            "services.dedup.models.clean_plan",
+            CleanExecutionItem=object(),
+            CleanExecutionResult=object(),
+            CleanPlan=object(),
+            CleanPlanItem=object(),
+            CleanPlanSummary=object(),
+            CleanRequest=object(),
+            FileFingerprint=object(),
+        ),
         "services.dedup.models.config": _make_module("services.dedup.models.config", DedupConfig=object()),
         "services.dedup.models.constants": _make_module(
             "services.dedup.models.constants",
@@ -84,6 +94,10 @@ def _build_fake_modules() -> dict[str, ModuleType]:
             DetectorConfig=object(),
             DuplicateGroup=object(),
             MediaFile=object(),
+        ),
+        "services.dedup.models.provenance": _make_module(
+            "services.dedup.models.provenance",
+            MediaProvenance=object(),
         ),
         "services.dedup.models.monitor": _make_module(
             "services.dedup.models.monitor",

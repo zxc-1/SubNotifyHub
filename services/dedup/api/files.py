@@ -12,13 +12,14 @@ from __future__ import annotations
 
 from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 
+from services.dedup.models.clean_plan import CleanRequest as CleanPlanRequest
+from services.dedup.services.clean_plan_service import CleanPlanValidationError, get_clean_plan_service
 from services.dedup.services.errors import OperationLogPersistenceError
 
 from ._schemas import (
-    CleanFileResponse,
     GetFileDetailResponse,
     GetFileThumbnailResponse,
     SetFileRecommendedResponse,
@@ -86,6 +87,57 @@ def _files_operation_log_failed_response() -> JSONResponse:
 
 def _files_invalid_task_id_response() -> JSONResponse:
     return JSONResponse(status_code=400, content=_error_response("dedup.files.invalid_task_id", "task_id 必须是非空字符串"))
+
+
+async def _files_json_object_or_response(request: Request) -> dict[str, Any] | JSONResponse:
+    try:
+        return await _json_object_or_error(request)
+    except HTTPException as exc:
+        if exc.status_code == 400 and exc.detail in {"INVALID_JSON", "JSON_OBJECT_REQUIRED"}:
+            return JSONResponse(status_code=400, content=_error_response("dedup.files.invalid_json", "请求体必须是 JSON object"))
+        raise
+
+
+def _files_local_action_or_error(body: dict[str, Any]) -> str | JSONResponse:
+    raw = body.get("local_action", "none")
+    local_action = str(raw or "none").strip() or "none"
+    if local_action not in {"none", "quarantine"}:
+        return JSONResponse(status_code=400, content=_error_response("dedup.files.invalid_local_action", "无效的本地清理方式"))
+    return local_action
+
+
+def _files_action_or_error(body: dict[str, Any]) -> str | JSONResponse:
+    if "action" not in body:
+        return JSONResponse(status_code=400, content=_error_response("dedup.files.invalid_action", "必须显式指定清理方式"))
+    action = str(body.get("action") or "").strip()
+    if action not in {"move", "trash"}:
+        return JSONResponse(status_code=400, content=_error_response("dedup.files.invalid_action", f"无效的清理方式: {action}"))
+    return action
+
+
+def _files_target_dir_or_error(action: str, value: Any) -> str | None | JSONResponse:
+    if action != "move":
+        return str(value).strip() if value is not None else None
+    if value is None:
+        return JSONResponse(status_code=400, content=_error_response("dedup.files.target_dir_required", "move 操作需要 target_dir"))
+    if not isinstance(value, (str, int)):
+        return JSONResponse(status_code=400, content=_error_response("dedup.files.invalid_target_dir", "target_dir 必须是目录 cid（整数）"))
+    target_dir = str(value).strip()
+    if not target_dir or not target_dir.isdecimal():
+        return JSONResponse(status_code=400, content=_error_response("dedup.files.invalid_target_dir", "target_dir 必须是目录 cid（整数）"))
+    return target_dir
+
+
+def _files_plan_validation_response(exc: CleanPlanValidationError) -> JSONResponse:
+    code_map = {
+        "PERMANENT_DELETE_UNSUPPORTED": ("dedup.files.invalid_action", "无效的清理方式"),
+        "LOCAL_ACTION_INVALID": ("dedup.files.invalid_local_action", "无效的本地清理方式"),
+        "TARGET_CID_REQUIRED": ("dedup.files.invalid_target_dir", "target_dir 必须是目录 cid（整数）"),
+        "FILE_IDS_REQUIRED": ("dedup.files.not_found", "文件不存在"),
+        "DUPLICATE_FILE_IDS": ("dedup.files.invalid_request", "文件 ID 不能重复"),
+    }
+    code, message = code_map.get(exc.code, ("dedup.files.invalid_plan", "清理计划请求无效"))
+    return JSONResponse(status_code=400, content=_error_response(code, message))
 
 
 def _normalize_optional_task_id(value: str | None) -> str | None:
@@ -217,26 +269,48 @@ async def set_file_recommended(
     )
 
 
-@router.post("/files/{file_id}/clean", response_class=JSONResponse, response_model=CleanFileResponse)
+@router.post("/files/{file_id}/clean", response_class=JSONResponse, response_model=None)
 async def clean_single_file(
     request: Request,
     file_id: str,
     user: str = Depends(get_admin_user),
 ) -> Dict[str, Any] | JSONResponse:
-    """Clean a single file.
-
-    Requirements: 23.2
-    """
+    """Clean a single file or create a provenance-aware single-file plan."""
     log_fetch(logger, f"清理单个文件 - file_id={file_id}")
 
-    body = await _json_object_or_error(request)
-    action = body.get("action", "move")
-    target_dir = body.get("target_dir")
+    body = await _files_json_object_or_response(request)
+    if isinstance(body, JSONResponse):
+        return body
+    action = _files_action_or_error(body)
+    if isinstance(action, JSONResponse):
+        return action
+    target_dir = _files_target_dir_or_error(action, body.get("target_dir"))
+    if isinstance(target_dir, JSONResponse):
+        return target_dir
+    local_action = _files_local_action_or_error(body)
+    if isinstance(local_action, JSONResponse):
+        return local_action
     task_id = body.get("task_id")
     invalid_task_id_response = _validate_optional_task_id(task_id, present="task_id" in body)
     if invalid_task_id_response is not None:
         return invalid_task_id_response
     normalized_task_id = _normalize_optional_task_id(task_id if isinstance(task_id, str) else None)
+
+    plan_service = get_clean_plan_service()
+    if plan_service is not None:
+        try:
+            plan = await plan_service.preview(
+                CleanPlanRequest(
+                    file_ids=(file_id,),
+                    action=action,
+                    target_dir=target_dir,
+                    local_action=local_action,
+                    task_id=normalized_task_id,
+                )
+            )
+        except CleanPlanValidationError as exc:
+            return _files_plan_validation_response(exc)
+        return _success_response(plan.to_dict() if hasattr(plan, "to_dict") else plan)
 
     from services.dedup import get_file_ops_service
 

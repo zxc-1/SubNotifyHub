@@ -14,6 +14,7 @@ from admin.routes_base import get_admin_user
 from core.bootstrap import create_app
 from services.dedup.api.base import get_admin_user as get_dedup_admin_user
 from services.dedup.models import CleanResult
+from services.dedup.models.clean_plan import CleanRequest as CleanPlanRequest
 from services.dedup.services.errors import OperationLogPersistenceError
 
 
@@ -166,7 +167,6 @@ def test_clean_api_rejects_blank_dry_run_string_without_executing(monkeypatch: p
     [
         "/admin/api/dedup/clean",
         "/admin/api/dedup/clean/preview",
-        "/admin/api/dedup/clean/execute",
     ],
 )
 def test_clean_endpoints_require_explicit_action(monkeypatch: pytest.MonkeyPatch, path: str) -> None:
@@ -197,7 +197,6 @@ def test_clean_endpoints_require_explicit_action(monkeypatch: pytest.MonkeyPatch
     [
         "/admin/api/dedup/clean",
         "/admin/api/dedup/clean/preview",
-        "/admin/api/dedup/clean/execute",
     ],
 )
 @pytest.mark.parametrize("file_ids", ["abc", [123], ["   "]])
@@ -272,59 +271,11 @@ def test_clean_api_returns_stable_error_when_operation_log_write_fails(monkeypat
     assert "操作日志未保存" in payload["error"]["message"]
 
 
-def test_clean_execute_alias_returns_error_when_execute_cleans_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
-    class _Cleaner:
-        async def clean_files(self, request: Any) -> CleanResult:
-            assert request.file_ids == ["file-1"]
-            assert request.action == "move"
-            assert request.target_dir == "123"
-            return CleanResult(
-                success_count=0,
-                failed_count=1,
-                failed_files=[{"file_id": "file-1", "error": "缺少目标目录"}],
-            )
-
-    monkeypatch.setattr(dedup_module, "get_cleaner", lambda: _Cleaner())
-
-    with _make_client() as client:
-        response = client.post(
-            "/admin/api/dedup/clean/execute",
-            json={"file_ids": ["file-1"], "action": "move", "target_dir": "123"},
-        )
-
-    assert response.status_code == 400
-    payload = response.json()
-    assert payload["success"] is False
-    assert payload["error"]["code"] == "dedup.clean.failed"
-    assert "1 个文件清理失败" in payload["error"]["message"]
-
-
-@pytest.mark.parametrize("target_dir", [[1], "   "])
-def test_clean_execute_rejects_invalid_target_dir(monkeypatch: pytest.MonkeyPatch, target_dir: Any) -> None:
-    class _Cleaner:
-        async def clean_files(self, request: Any) -> Any:  # noqa: ARG002
-            raise AssertionError("invalid target_dir must not reach cleaner")
-
-    monkeypatch.setattr(dedup_module, "get_cleaner", lambda: _Cleaner())
-
-    with _make_client() as client:
-        response = client.post(
-            "/admin/api/dedup/clean/execute",
-            json={"file_ids": ["file-1"], "action": "move", "target_dir": target_dir},
-        )
-
-    assert response.status_code == 400
-    payload = response.json()
-    assert payload["success"] is False
-    assert payload["error"]["code"] == "dedup.clean.invalid_target_dir"
-
-
 @pytest.mark.parametrize(
     "path",
     [
         "/admin/api/dedup/clean",
         "/admin/api/dedup/clean/preview",
-        "/admin/api/dedup/clean/execute",
     ],
 )
 def test_clean_endpoints_reject_non_numeric_move_target_dir(monkeypatch: pytest.MonkeyPatch, path: str) -> None:
@@ -377,33 +328,6 @@ def test_clean_api_returns_all_skipped_when_every_file_is_skipped(monkeypatch: p
     assert "2 个文件被跳过" in payload["error"]["message"]
 
 
-def test_clean_execute_alias_returns_all_skipped_for_full_skip(monkeypatch: pytest.MonkeyPatch) -> None:
-    """`/clean/execute` alias 也覆盖 ALL_SKIPPED 路径。"""
-
-    class _Cleaner:
-        async def clean_files(self, request: Any) -> CleanResult:
-            assert request.file_ids == ["file-x"]
-            return CleanResult(
-                success_count=0,
-                failed_count=0,
-                skipped_count=1,
-            )
-
-    monkeypatch.setattr(dedup_module, "get_cleaner", lambda: _Cleaner())
-
-    with _make_client() as client:
-        response = client.post(
-            "/admin/api/dedup/clean/execute",
-            json={"file_ids": ["file-x"], "action": "move"},
-        )
-
-    assert response.status_code == 400
-    payload = response.json()
-    assert payload["success"] is False
-    assert payload["error"]["code"] == "dedup.clean.all_skipped"
-    assert "1 个文件被跳过" in payload["error"]["message"]
-
-
 def test_clean_api_exposes_skipped_count_in_success_payload(monkeypatch: pytest.MonkeyPatch) -> None:
     """成功 payload 必须包含 skipped_count, 让前端能展示"成功 X · 失败 Y · 跳过 Z"。"""
 
@@ -434,29 +358,244 @@ def test_clean_api_exposes_skipped_count_in_success_payload(monkeypatch: pytest.
 
 
 @pytest.mark.asyncio
-async def test_clean_preview_alias_uses_public_preview_contract(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_clean_preview_alias_returns_persisted_plan_contract(monkeypatch: pytest.MonkeyPatch) -> None:
     clean_api = importlib.import_module("services.dedup.api.clean")
     dedup_module = importlib.import_module("services.dedup")
     seen: dict[str, Any] = {}
 
-    class _Cleaner:
-        async def preview_clean(self, request: Any) -> Any:
-            seen["request"] = request
-            real_cleaner = importlib.import_module("services.dedup.services.cleaner").Cleaner()
-            return await real_cleaner.preview_clean(request)
+    class _Plan:
+        def to_dict(self) -> dict[str, Any]:
+            return {
+                "plan_id": "plan-preview-1",
+                "task_id": "scan-1",
+                "request": {
+                    "file_ids": ["emby:9"],
+                    "action": "trash",
+                    "target_dir": None,
+                    "local_action": "quarantine",
+                    "task_id": "scan-1",
+                },
+                "items": [
+                    {
+                        "file_id": "emby:9",
+                        "provenance": {
+                            "data_source": "emby",
+                            "strm_path": "/media/Movie.strm",
+                            "playback_identity": "account-a:42",
+                            "cloud115_file_id": "42",
+                            "cloud115_parent_cid": 7,
+                            "emby_item_id": "9",
+                            "ownership": "owned",
+                        },
+                        "remote_action": "trash",
+                        "local_action": "quarantine",
+                        "allowed": True,
+                        "warnings": [],
+                        "original_path": "/media/Movie.strm",
+                        "quarantine_path": "/quarantine/plan-preview-1/root-0/Movie.strm",
+                        "source_fingerprint": {
+                            "device": 1,
+                            "inode": 2,
+                            "size": 3,
+                            "mtime_ns": 4,
+                        },
+                        "size_bytes": 3,
+                        "status": "planned",
+                    }
+                ],
+                "summary": {
+                    "total_items": 1,
+                    "executable_items": 1,
+                    "blocked_items": 0,
+                    "remote_items": 1,
+                    "local_items": 1,
+                    "total_bytes": 3,
+                },
+                "status": "planned",
+                "created_at": "2026-08-16T00:00:00+00:00",
+                "expires_at": "2026-08-16T00:15:00+00:00",
+            }
 
-    monkeypatch.setattr(dedup_module, "get_cleaner", lambda: _Cleaner())
+    class _PlanService:
+        async def preview(self, request: CleanPlanRequest) -> Any:
+            seen["request"] = request
+            return _Plan()
+
+    class _LegacyCleaner:
+        async def preview_clean(self, request: Any) -> Any:  # noqa: ARG002
+            raise AssertionError("/clean/preview must use CleanPlanService.preview")
+
+    class _TaskStore:
+        async def get_results(self, task_id: str) -> list[object]:
+            assert task_id == "scan-1"
+            return [object()]
+
+    monkeypatch.setattr(clean_api, "get_clean_plan_service", lambda: _PlanService())
+    monkeypatch.setattr(dedup_module, "get_cleaner", lambda: _LegacyCleaner())
+    monkeypatch.setattr(importlib.import_module("services.dedup.stores.task_store"), "get_task_store", lambda: _TaskStore())
 
     result = await clean_api.clean_preview(
         _make_json_request(
             "/admin/api/dedup/clean/preview",
-            {"file_ids": ["missing"], "action": "trash"},
+            {
+                "file_ids": ["emby:9"],
+                "action": "trash",
+                "local_action": "quarantine",
+                "task_id": "scan-1",
+            },
         ),
         user="admin",
     )
 
     assert result["success"] is True
-    assert result["data"]["dry_run"] is True
-    assert result["data"]["success_count"] == 0
-    assert result["data"]["failed_count"] == 0
-    assert seen["request"].file_ids == ["missing"]
+    assert result["data"]["plan_id"] == "plan-preview-1"
+    assert result["data"]["summary"]["total_items"] == 1
+    assert result["data"]["items"][0]["file_id"] == "emby:9"
+    assert seen["request"] == CleanPlanRequest(
+        file_ids=("emby:9",),
+        action="trash",
+        local_action="quarantine",
+        task_id="scan-1",
+    )
+
+
+def test_clean_preview_requires_plan_service_without_legacy_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    clean_api = importlib.import_module("services.dedup.api.clean")
+    dedup_module = importlib.import_module("services.dedup")
+
+    class _LegacyCleaner:
+        async def preview_clean(self, request: Any) -> Any:  # noqa: ARG002
+            raise AssertionError("/clean/preview must not fall back to legacy Cleaner.preview_clean")
+
+    monkeypatch.setattr(clean_api, "get_clean_plan_service", lambda: None)
+    monkeypatch.setattr(dedup_module, "get_cleaner", lambda: _LegacyCleaner())
+
+    with _make_client() as client:
+        response = client.post(
+            "/admin/api/dedup/clean/preview",
+            json={"file_ids": ["emby:9"], "action": "trash"},
+        )
+
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "dedup.clean.plan_service_unavailable"
+
+
+def test_preview_plan_id_can_be_executed_without_recomputing_request(monkeypatch: pytest.MonkeyPatch) -> None:
+    clean_api = importlib.import_module("services.dedup.api.clean")
+    clean_executor = importlib.import_module("services.dedup.services.clean_executor")
+    dedup_module = importlib.import_module("services.dedup")
+    executed: list[str] = []
+
+    class _Plan:
+        def to_dict(self) -> dict[str, Any]:
+            return {
+                "plan_id": "plan-preview-1",
+                "task_id": "scan-1",
+                "request": {
+                    "file_ids": ["emby:9"],
+                    "action": "trash",
+                    "target_dir": None,
+                    "local_action": "quarantine",
+                    "task_id": "scan-1",
+                },
+                "items": [
+                    {
+                        "file_id": "emby:9",
+                        "provenance": {
+                            "data_source": "emby",
+                            "strm_path": "/media/Movie.strm",
+                            "playback_identity": "account-a:42",
+                            "cloud115_file_id": "42",
+                            "cloud115_parent_cid": 7,
+                            "emby_item_id": "9",
+                            "ownership": "owned",
+                        },
+                        "remote_action": "trash",
+                        "local_action": "quarantine",
+                        "allowed": True,
+                        "warnings": [],
+                        "original_path": "/media/Movie.strm",
+                        "quarantine_path": "/quarantine/plan-preview-1/root-0/Movie.strm",
+                        "source_fingerprint": {
+                            "device": 1,
+                            "inode": 2,
+                            "size": 3,
+                            "mtime_ns": 4,
+                        },
+                        "size_bytes": 3,
+                        "status": "planned",
+                    }
+                ],
+                "summary": {
+                    "total_items": 1,
+                    "executable_items": 1,
+                    "blocked_items": 0,
+                    "remote_items": 1,
+                    "local_items": 1,
+                    "total_bytes": 3,
+                },
+                "status": "planned",
+                "created_at": "2026-08-16T00:00:00+00:00",
+                "expires_at": "2026-08-16T00:15:00+00:00",
+            }
+
+    class _PlanService:
+        async def preview(self, request: CleanPlanRequest) -> Any:
+            return _Plan()
+
+    class SimpleExecutionResult:
+        def __init__(self, plan_id: str) -> None:
+            self.plan_id = plan_id
+
+        def to_dict(self) -> dict[str, Any]:
+            return {
+                "plan_id": self.plan_id,
+                "status": "completed",
+                "items": [],
+                "success_count": 1,
+                "failed_count": 0,
+            }
+
+    class _Executor:
+        async def execute(self, plan_id: str) -> Any:
+            executed.append(plan_id)
+            return SimpleExecutionResult(plan_id)
+
+    monkeypatch.setattr(clean_api, "get_clean_plan_service", lambda: _PlanService())
+    monkeypatch.setattr(dedup_module, "get_cleaner", lambda: (_ for _ in ()).throw(AssertionError("legacy cleaner must not run")))
+    clean_executor.set_clean_executor(_Executor())
+    try:
+        with _make_client() as client:
+            preview_response = client.post(
+                "/admin/api/dedup/clean/preview",
+                json={"file_ids": ["emby:9"], "action": "trash"},
+            )
+            plan_id = preview_response.json()["data"]["plan_id"]
+            execute_response = client.post("/admin/api/dedup/clean/execute", json={"plan_id": plan_id})
+    finally:
+        clean_executor.set_clean_executor(None)
+
+    assert preview_response.status_code == 200
+    assert execute_response.status_code == 200
+    assert executed == ["plan-preview-1"]
+    assert execute_response.json()["data"]["plan_id"] == "plan-preview-1"
+
+
+def test_execute_requires_plan_id() -> None:
+    with _make_client() as client:
+        response = client.post(
+            "/admin/api/dedup/clean/execute",
+            json={"file_ids": ["115-1"], "action": "trash"},
+        )
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "dedup.clean.plan_required"
+
+
+def test_clean_preview_rejects_invalid_action_with_stable_code() -> None:
+    with _make_client() as client:
+        response = client.post(
+            "/admin/api/dedup/clean/preview",
+            json={"file_ids": ["115-1"], "action": "delete"},
+        )
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "dedup.clean.invalid_action"

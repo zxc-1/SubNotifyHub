@@ -1,0 +1,166 @@
+"""Build immutable clean plans from file ids and provenance facts."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime, timedelta, timezone
+from typing import Any, Callable
+
+from services.dedup.models.clean_plan import CleanPlan, CleanPlanItem, CleanPlanSummary, CleanRequest
+from services.dedup.models.media import MediaFile
+from services.dedup.models.provenance import MediaProvenance
+from services.dedup.services.local_quarantine import LocalQuarantine, QuarantinePolicyError, QuarantinePreview
+from services.dedup.stores.clean_plan_store import CleanPlanStore
+
+
+class CleanPlanValidationError(ValueError):
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
+class CleanPlanService:
+    def __init__(
+        self,
+        *,
+        index: Any,
+        resolver: Any,
+        store: CleanPlanStore,
+        quarantine: LocalQuarantine,
+        clock: Callable[[], datetime] | None = None,
+        id_factory: Callable[[], str] | None = None,
+    ) -> None:
+        self._index = index
+        self._resolver = resolver
+        self._store = store
+        self._quarantine = quarantine
+        self._clock = clock or (lambda: datetime.now(timezone.utc))
+        self._id_factory = id_factory or (lambda: str(uuid.uuid4()))
+
+    @staticmethod
+    def _validate_request(request: CleanRequest) -> None:
+        if not request.file_ids:
+            raise CleanPlanValidationError("FILE_IDS_REQUIRED")
+        if len(set(request.file_ids)) != len(request.file_ids):
+            raise CleanPlanValidationError("DUPLICATE_FILE_IDS")
+        if request.action not in {"move", "trash"}:
+            raise CleanPlanValidationError("PERMANENT_DELETE_UNSUPPORTED")
+        if request.local_action not in {"none", "quarantine"}:
+            raise CleanPlanValidationError("LOCAL_ACTION_INVALID")
+        if request.action == "move":
+            raw = str(request.target_dir or "").strip()
+            if not raw.isdecimal() or int(raw) < 0:
+                raise CleanPlanValidationError("TARGET_CID_REQUIRED")
+
+    async def preview(self, request: CleanRequest) -> CleanPlan:
+        self._validate_request(request)
+        plan_id = self._id_factory()
+        items: list[CleanPlanItem] = []
+        for file_id in request.file_ids:
+            file = await self._index.get_file(request.task_id, file_id)
+            if file is None:
+                items.append(self._blocked_missing_item(file_id))
+                continue
+            provenance = await self._resolver.resolve(file, task_id=request.task_id)
+            items.append(await self._plan_item(plan_id=plan_id, file=file, provenance=provenance, request=request))
+
+        now = self._clock()
+        plan = CleanPlan(
+            plan_id=plan_id,
+            task_id=request.task_id,
+            request=request,
+            items=tuple(items),
+            summary=CleanPlanSummary.from_items(items),
+            status="planned",
+            created_at=now.isoformat(),
+            expires_at=(now + timedelta(minutes=15)).isoformat(),
+        )
+        await self._store.save(plan)
+        return plan
+
+    async def load(self, plan_id: str) -> CleanPlan | None:
+        return await self._store.load(plan_id)
+
+    async def _plan_item(self, *, plan_id: str, file: MediaFile, provenance: MediaProvenance, request: CleanRequest) -> CleanPlanItem:
+        warnings: list[str] = []
+        if provenance.ownership == "owned" and provenance.cloud115_file_id:
+            remote_action = request.action
+        elif provenance.ownership in {"shared_reference", "unresolved"}:
+            remote_action = "blocked"
+            warnings.append("REMOTE_OWNERSHIP_UNVERIFIED")
+        else:
+            remote_action = "none"
+
+        local_action = "none"
+        local_preview: QuarantinePreview | None = None
+        if request.local_action == "quarantine" and provenance.strm_path:
+            try:
+                local_preview = await self._quarantine.preview(provenance.strm_path, plan_id)
+                local_action = "quarantine"
+            except QuarantinePolicyError as exc:
+                local_action = "blocked"
+                warnings.append(exc.code)
+
+        if file.is_recommended:
+            remote_action = "blocked"
+            local_action = "blocked" if provenance.strm_path else "none"
+            warnings.append("RECOMMENDED_FILE_NOT_CLEANABLE")
+
+        allowed = remote_action in {"move", "trash"} or local_action == "quarantine"
+        return CleanPlanItem(
+            file_id=file.file_id,
+            provenance=provenance,
+            remote_action=remote_action,  # type: ignore[arg-type]
+            local_action=local_action,  # type: ignore[arg-type]
+            allowed=allowed,
+            warnings=tuple(warnings),
+            original_path=local_preview.original_path if local_preview else None,
+            quarantine_path=local_preview.quarantine_path if local_preview else None,
+            source_fingerprint=local_preview.fingerprint if local_preview else None,
+            size_bytes=file.size,
+            status="planned" if allowed else "blocked",
+        )
+
+    @staticmethod
+    def _blocked_missing_item(file_id: str) -> CleanPlanItem:
+        return CleanPlanItem(
+            file_id=file_id,
+            provenance=MediaProvenance(
+                data_source="unknown",
+                strm_path=None,
+                playback_identity=None,
+                cloud115_file_id=None,
+                cloud115_parent_cid=None,
+                emby_item_id=None,
+                ownership="unresolved",
+            ),
+            remote_action="blocked",
+            local_action="none",
+            allowed=False,
+            warnings=("FILE_NOT_IN_INDEX",),
+            original_path=None,
+            quarantine_path=None,
+            source_fingerprint=None,
+            size_bytes=0,
+            status="blocked",
+        )
+
+
+_clean_plan_service: CleanPlanService | None = None
+
+
+def set_clean_plan_service(service: CleanPlanService | None) -> None:
+    global _clean_plan_service
+    _clean_plan_service = service
+
+
+def get_clean_plan_service() -> CleanPlanService | None:
+    return _clean_plan_service
+
+
+__all__ = [
+    "CleanPlanService",
+    "CleanPlanValidationError",
+    "get_clean_plan_service",
+    "set_clean_plan_service",
+]
