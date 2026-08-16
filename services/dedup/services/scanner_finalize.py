@@ -108,7 +108,7 @@ async def _persist_scan_history(
     if not all(hasattr(group, "to_dict") for group in groups):
         return
 
-    from services.dedup import get_scan_store
+    from services.dedup import get_index_service, get_scan_store
 
     task = await scanner._task_store.get_task(task_id)
     scan_time = getattr(task, "completed_at", None) or utc_now_iso_z(timespec="seconds")
@@ -126,6 +126,7 @@ async def _persist_scan_history(
         status="completed",
     )
     await get_scan_store().save(result)
+    await get_index_service().replace_task_snapshot(task_id, groups)
 
 
 def _cleanup_runtime_state(scanner: Any, task_id: str) -> None:

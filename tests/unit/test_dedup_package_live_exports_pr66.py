@@ -79,6 +79,11 @@ def _build_service_modules() -> dict[str, ModuleType]:
             SetRecommendResult=object(),
             get_file_ops_service=object(),
         ),
+        "services.dedup.services.index_service": _make_module(
+            "services.dedup.services.index_service",
+            IndexService=object(),
+            get_index_service=object(),
+        ),
         "services.dedup.services.ingest_monitor": _make_module(
             "services.dedup.services.ingest_monitor",
             BatchLogActionResult=object(),

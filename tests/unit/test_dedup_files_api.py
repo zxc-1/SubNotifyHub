@@ -107,16 +107,16 @@ def test_clean_single_file_uses_plan_service_contract_when_available(monkeypatch
     )
 
 
-def test_file_detail_strips_task_id_before_service(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_file_detail_strips_task_id_before_index_service(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: dict[str, Any] = {}
 
-    class _FileOps:
-        async def get_file_detail(self, file_id: str, task_id: Any) -> Any:
-            seen["file_id"] = file_id
+    class _IndexService:
+        async def get_file_detail(self, task_id: Any, file_id: str) -> Any:
             seen["task_id"] = task_id
+            seen["file_id"] = file_id
             return None
 
-    monkeypatch.setattr(dedup_module, "get_file_ops_service", lambda: _FileOps())
+    monkeypatch.setattr(dedup_module, "get_index_service", lambda: _IndexService(), raising=False)
 
     with _make_client() as client:
         response = client.get("/admin/api/dedup/files/file-1?task_id=%20task-1%20")
@@ -170,16 +170,16 @@ def test_clean_single_file_strips_body_task_id_before_service(monkeypatch: pytes
     assert seen["task_id"] == "task-1"
 
 
-def test_file_thumbnail_strips_task_id_before_service(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_file_thumbnail_strips_task_id_before_index_service(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: dict[str, Any] = {}
 
-    class _FileOps:
-        async def get_file_detail(self, file_id: str, task_id: Any) -> Any:
-            seen["file_id"] = file_id
+    class _IndexService:
+        async def get_file_detail(self, task_id: Any, file_id: str) -> Any:
             seen["task_id"] = task_id
+            seen["file_id"] = file_id
             return SimpleNamespace(thumbnail_url=None)
 
-    monkeypatch.setattr(dedup_module, "get_file_ops_service", lambda: _FileOps())
+    monkeypatch.setattr(dedup_module, "get_index_service", lambda: _IndexService(), raising=False)
 
     with _make_client() as client:
         response = client.get("/admin/api/dedup/files/file-1/thumbnail?task_id=%20task-1%20")

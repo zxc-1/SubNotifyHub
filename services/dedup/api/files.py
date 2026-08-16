@@ -188,15 +188,14 @@ async def get_file_detail(
     """
     log_fetch(logger, f"获取文件详情 - file_id={file_id}")
 
-    from services.dedup import get_file_ops_service
-
     invalid_task_id_response = _validate_optional_task_id(task_id, present=task_id is not None)
     if invalid_task_id_response is not None:
         return invalid_task_id_response
     normalized_task_id = _normalize_optional_task_id(task_id)
 
-    service = get_file_ops_service()
-    detail = await service.get_file_detail(file_id, normalized_task_id)
+    from services.dedup import get_index_service
+
+    detail = await get_index_service().get_file_detail(normalized_task_id, file_id)
 
     if detail is None:
         return JSONResponse(status_code=404, content=_error_response("dedup.files.not_found", f"文件 {file_id} 不存在"))
@@ -347,15 +346,14 @@ async def get_file_thumbnail(
     """
     log_fetch(logger, f"获取文件缩略图 - file_id={file_id}")
 
-    from services.dedup import get_file_ops_service
-
     invalid_task_id_response = _validate_optional_task_id(task_id, present=task_id is not None)
     if invalid_task_id_response is not None:
         return invalid_task_id_response
     normalized_task_id = _normalize_optional_task_id(task_id)
 
-    service = get_file_ops_service()
-    detail = await service.get_file_detail(file_id, normalized_task_id)
+    from services.dedup import get_index_service
+
+    detail = await get_index_service().get_file_detail(normalized_task_id, file_id)
 
     if detail is None:
         return JSONResponse(status_code=404, content=_error_response("dedup.files.not_found", f"文件 {file_id} 不存在"))

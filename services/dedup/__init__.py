@@ -73,6 +73,8 @@ if TYPE_CHECKING:
     SetRecommendResult: _Any
     CleanFileResult: _Any
     get_file_ops_service: _Any
+    IndexService: _Any
+    get_index_service: _Any
     get_cloud115_client: _Any
     get_cloud115_file_ops: _Any
     get_emby_ops: _Any
@@ -154,6 +156,8 @@ __all__ = [
     "SetRecommendResult",
     "CleanFileResult",
     "get_file_ops_service",
+    "IndexService",
+    "get_index_service",
     # 工厂函数
     "get_cloud115_client",
     "get_cloud115_file_ops",
@@ -239,6 +243,8 @@ _EXPORT_MAP = {
     "SetRecommendResult": ".services",
     "CleanFileResult": ".services",
     "get_file_ops_service": ".services",
+    "IndexService": ".services",
+    "get_index_service": ".services",
 }
 
 

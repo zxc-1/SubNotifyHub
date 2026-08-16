@@ -39,6 +39,8 @@ if TYPE_CHECKING:
     SetRecommendResult: _Any
     CleanFileResult: _Any
     get_file_ops_service: _Any
+    IndexService: _Any
+    get_index_service: _Any
 
 __all__ = [
     "MediaScanner",
@@ -69,6 +71,8 @@ __all__ = [
     "SetRecommendResult",
     "CleanFileResult",
     "get_file_ops_service",
+    "IndexService",
+    "get_index_service",
 ]
 
 _EXPORT_MAP = {
@@ -86,6 +90,8 @@ _EXPORT_MAP = {
     "FileOpsService": ".file_ops",
     "SetRecommendResult": ".file_ops",
     "get_file_ops_service": ".file_ops",
+    "IndexService": ".index_service",
+    "get_index_service": ".index_service",
     "BatchLogActionResult": ".ingest_monitor",
     "IngestMonitor": ".ingest_monitor",
     "LogActionResult": ".ingest_monitor",
