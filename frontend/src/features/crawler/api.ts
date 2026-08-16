@@ -7,7 +7,9 @@ import { ApiError } from '@/api/errors'
 import type { SearchProvider } from './searchProviders'
 
 const PREFIX = '/admin/crawler/api'
+const DEDUP_PREFIX = '/admin/api/dedup'
 const POSTER_WALL_CACHE_TTL_MS = 5 * 60 * 1000
+const CLOUD115_BROWSER_CACHE_TTL_MS = 2 * 60 * 1000
 
 /** PosterQuery → 请求参数（省略默认值：offset=0/limit 缺省/all 类空筛选不发）。 */
 function buildPosterParams(query: PosterQuery): Record<string, unknown> {
@@ -271,6 +273,29 @@ export interface CrawlerSettings {
   [key: string]: unknown
 }
 
+export interface Cloud115DownpathItem {
+  cid: number
+  name: string
+  selected?: boolean
+}
+
+export interface Cloud115DownpathsData {
+  folders: Cloud115DownpathItem[]
+}
+
+export interface Cloud115FolderItem {
+  cid: number
+  name: string
+}
+
+export interface Cloud115FoldersData {
+  cid: number
+  offset: number
+  limit: number
+  total?: number | null
+  folders: Cloud115FolderItem[]
+}
+
 // ============ 导入向导（NSFW 数据导入）合同 ============
 // 字段名保持后端 snake_case，避免与 externalMeta 的 camelCase 混用。
 
@@ -326,7 +351,14 @@ export interface ImportApplyResult {
 
 export type ImportJobStatus = 'queued' | 'running' | 'succeeded' | 'failed'
 // analyzing：preview job 读完源文件后跑批量分类 SQL 的阶段（apply job 不会出现）。
-export type ImportJobPhase = 'reading' | 'analyzing' | 'backup' | 'committing' | 'done' | 'failed' | null
+export type ImportJobPhase =
+  | 'reading'
+  | 'analyzing'
+  | 'backup'
+  | 'committing'
+  | 'done'
+  | 'failed'
+  | null
 
 // preview job 与 apply job 共用同一 ImportJob 与轮询端点，靠 kind 区分终态载荷：
 // preview -> job.preview（分类统计），apply -> job.result（写入结果）。
@@ -375,6 +407,12 @@ export function useCrawlerApi() {
     opts?: { cacheMs?: number },
   ): Promise<T> =>
     unwrap<T>(await api.get<unknown>(`${PREFIX}${path}` + qs(params), undefined, opts))
+  const GDedup = async <T>(
+    path: string,
+    params?: Record<string, unknown>,
+    opts?: { cacheMs?: number },
+  ): Promise<T> =>
+    unwrap<T>(await api.get<unknown>(`${DEDUP_PREFIX}${path}` + qs(params), undefined, opts))
   const P = async <T>(path: string, body?: unknown, params?: Record<string, unknown>): Promise<T> =>
     unwrap<T>(await api.post<unknown>(`${PREFIX}${path}` + qs(params), body))
 
@@ -456,6 +494,24 @@ export function useCrawlerApi() {
       },
       testCd2(payload: Record<string, unknown> = {}) {
         return P<{ ok?: boolean; message?: string }>('/settings/test-cd2', payload)
+      },
+    },
+    sources: {
+      cloud115Downpaths() {
+        return GDedup<Cloud115DownpathsData>('/sources/115/downpaths', undefined, {
+          cacheMs: CLOUD115_BROWSER_CACHE_TTL_MS,
+        })
+      },
+      cloud115Folders(cid: number, options: { offset?: number; limit?: number } = {}) {
+        return GDedup<Cloud115FoldersData>(
+          '/sources/115/folders',
+          {
+            cid,
+            offset: options.offset ?? 0,
+            limit: options.limit ?? 200,
+          },
+          { cacheMs: CLOUD115_BROWSER_CACHE_TTL_MS },
+        )
       },
     },
     imports: {

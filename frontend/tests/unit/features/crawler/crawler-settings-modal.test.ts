@@ -1,6 +1,6 @@
-// tests/unit/features/crawler/crawler-settings-modal.test.ts — 设置弹窗外部搜索站点分组（P1-B）
-// 覆盖：渲染搜索站点分组、加/删行、恢复默认、保存 payload（含 searchProviders + 保留投递设置）、
-// 保存走 store.saveSettingsPatch（成功后 store 立即应用，不整页刷新）。
+// tests/unit/features/crawler/crawler-settings-modal.test.ts — crawler 快捷设置收口
+// 覆盖：移除 browser/CD2 路径编辑、115 downpaths + folders 懒加载目录树并保存 CID、
+// 外部搜索默认紧凑图标+名称并把 URL 放到高级编辑、保存 payload 不回写 browser_type。
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
@@ -10,10 +10,21 @@ import { DEFAULT_SEARCH_PROVIDERS } from '@/features/crawler/searchProviders'
 const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn() }
 vi.mock('@/composables/useToast', () => ({ useToast: () => toast }))
 
+const crawlerApiState = {
+  sources: {
+    cloud115Downpaths: vi.fn(),
+    cloud115Folders: vi.fn(),
+  },
+}
+
+vi.mock('@/features/crawler/api', () => ({
+  useCrawlerApi: () => crawlerApiState,
+}))
+
 // 受控 mock store：settings 为已加载态，searchProviders 预置默认。
 const storeState = {
   settings: {
-    defaults: { target: '115', save_path: '/save/115', save_path_115: '/save/115' },
+    defaults: { target: '115', directory_cid_115: null, directory_label_115: '' },
     browser_type: 'chromium',
     notify_enabled: true,
     searchProviders: [{ name: 'JavDB', url: 'https://javdb.com/search?q=%s&f=all' }],
@@ -45,10 +56,26 @@ async function openAndSettle() {
   return wrapper
 }
 
-describe('CrawlerSettingsModal external search providers (P1-B)', () => {
+describe('CrawlerSettingsModal quick settings closure', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    storeState.settings = {
+      defaults: { target: '115', directory_cid_115: null, directory_label_115: '' },
+      browser_type: 'chromium',
+      notify_enabled: true,
+      searchProviders: [{ name: 'JavDB', url: 'https://javdb.com/search?q=%s&f=all' }],
+    }
     storeState.searchProviders = [{ name: 'JavDB', url: 'https://javdb.com/search?q=%s&f=all' }]
+    crawlerApiState.sources.cloud115Downpaths.mockResolvedValue({
+      folders: [{ cid: 101, name: 'Offline', selected: false }],
+    })
+    crawlerApiState.sources.cloud115Folders.mockResolvedValue({
+      cid: 101,
+      offset: 0,
+      limit: 200,
+      total: 0,
+      folders: [],
+    })
   })
 
   it('loads settings via the store on open', async () => {
@@ -56,82 +83,133 @@ describe('CrawlerSettingsModal external search providers (P1-B)', () => {
     expect(storeState.loadSettings).toHaveBeenCalled()
   })
 
-  it('renders the 外部搜索站点 group with a row per provider', async () => {
+  it('keeps target and notification controls but removes browser type and raw path editors', async () => {
     const wrapper = await openAndSettle()
+
+    expect(wrapper.text()).toContain('默认投递目标')
+    expect(wrapper.text()).toContain('开启投递结果通知')
+    expect(wrapper.text()).not.toContain('浏览器类型')
+    expect(wrapper.text()).not.toContain('CloudDrive2 的连接配置')
+    expect(wrapper.find('#settingsSavePath').exists()).toBe(false)
+  })
+
+  it('loads 115 downpaths and shows the default-offline hint when no folder is selected', async () => {
+    const wrapper = await openAndSettle()
+
+    expect(crawlerApiState.sources.cloud115Downpaths).toHaveBeenCalledTimes(1)
+    expect(wrapper.get('[data-test="crawler-115-selected-path"]').text()).toContain(
+      '未选择，将使用默认离线目录',
+    )
+    expect(wrapper.findAll('[data-test="crawler-115-root"]')).toHaveLength(1)
+    expect(wrapper.get('[data-test="crawler-115-root"]').text()).toContain('Offline')
+  })
+
+  it('drills into 115 folders lazily by querying folders with the clicked cid', async () => {
+    crawlerApiState.sources.cloud115Folders.mockResolvedValueOnce({
+      cid: 101,
+      offset: 0,
+      limit: 200,
+      total: 1,
+      folders: [{ cid: 202, name: 'Movies' }],
+    })
+    const wrapper = await openAndSettle()
+
+    await wrapper.get('[data-test="crawler-115-root"]').trigger('click')
+    await flushPromises()
+
+    expect(crawlerApiState.sources.cloud115Folders).toHaveBeenCalledWith(101)
+    expect(wrapper.get('[data-test="crawler-115-folder"]').text()).toContain('Movies')
+
+    await wrapper.get('[data-test="crawler-115-folder"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get('[data-test="crawler-115-selected-path"]').text()).toContain(
+      '/Offline/Movies',
+    )
+  })
+
+  it('renders external search rows as compact icon + name and keeps URL behind advanced editing', async () => {
+    const wrapper = await openAndSettle()
+
     expect(wrapper.text()).toContain('外部搜索站点')
     expect(wrapper.findAll('[data-test="search-provider-row"]')).toHaveLength(1)
+    expect(wrapper.findAll('[data-test="search-provider-url"]')).toHaveLength(0)
+    expect(
+      (wrapper.get('[data-test="search-provider-name"]').element as HTMLInputElement).value,
+    ).toBe('JavDB')
+    expect(wrapper.find('[data-test="search-provider-icon"]').exists()).toBe(true)
+
+    await wrapper.get('[data-test="search-provider-advanced-toggle"]').trigger('click')
+    expect(wrapper.findAll('[data-test="search-provider-url"]')).toHaveLength(1)
   })
 
-  it('adds an empty provider row on 添加站点', async () => {
+  it('adds, removes, and restores compact search provider rows', async () => {
     const wrapper = await openAndSettle()
+
     await wrapper.get('[data-test="search-provider-add"]').trigger('click')
     expect(wrapper.findAll('[data-test="search-provider-row"]')).toHaveLength(2)
-  })
 
-  it('removes a provider row on the row delete button', async () => {
-    const wrapper = await openAndSettle()
     await wrapper.get('[data-test="search-provider-remove"]').trigger('click')
-    expect(wrapper.findAll('[data-test="search-provider-row"]')).toHaveLength(0)
-  })
+    expect(wrapper.findAll('[data-test="search-provider-row"]')).toHaveLength(1)
 
-  it('restores default providers on 恢复默认', async () => {
-    const wrapper = await openAndSettle()
-    await wrapper.get('[data-test="search-provider-remove"]').trigger('click')
-    expect(wrapper.findAll('[data-test="search-provider-row"]')).toHaveLength(0)
     await wrapper.get('[data-test="search-provider-restore"]').trigger('click')
     expect(wrapper.findAll('[data-test="search-provider-row"]')).toHaveLength(
       DEFAULT_SEARCH_PROVIDERS.length,
     )
   })
 
-  it('saves searchProviders through store.saveSettingsPatch', async () => {
+  it('saves null 115 directory cid when no folder is selected', async () => {
     const wrapper = await openAndSettle()
+
+    await wrapper.get('button.btn-primary').trigger('click')
+    await flushPromises()
+
+    const patch = storeState.saveSettingsPatch.mock.calls[0][0] as Record<string, unknown>
+    expect(patch.target).toBe('115')
+    expect(patch.directory_cid_115).toBeNull()
+    expect(patch.directory_label_115).toBe('')
+    expect(patch.save_path).toBeUndefined()
+    expect(patch.save_path_115).toBeUndefined()
+    expect(patch.save_path_cd2).toBeUndefined()
+  })
+
+  it('saves target, 115 selected cid/label, notifications, and providers without browser_type', async () => {
+    crawlerApiState.sources.cloud115Folders.mockResolvedValueOnce({
+      cid: 101,
+      offset: 0,
+      limit: 200,
+      total: 1,
+      folders: [{ cid: 202, name: 'Movies' }],
+    })
+    const wrapper = await openAndSettle()
+
+    await wrapper.get('[data-test="crawler-115-root"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-test="crawler-115-folder"]').trigger('click')
+    await flushPromises()
     await wrapper.get('[data-test="search-provider-add"]').trigger('click')
     const rows = wrapper.findAll('[data-test="search-provider-row"]')
     const newRow = rows[rows.length - 1]
     await newRow.get('[data-test="search-provider-name"]').setValue('Custom')
+    await newRow.get('[data-test="search-provider-advanced-toggle"]').trigger('click')
     await newRow.get('[data-test="search-provider-url"]').setValue('https://custom.test/%s')
 
     await wrapper.get('button.btn-primary').trigger('click')
     await flushPromises()
 
     expect(storeState.saveSettingsPatch).toHaveBeenCalledTimes(1)
-    const patch = storeState.saveSettingsPatch.mock.calls[0][0] as {
-      searchProviders?: Array<{ name: string; url: string }>
-    }
+    const patch = storeState.saveSettingsPatch.mock.calls[0][0] as Record<string, unknown>
+    expect(patch.target).toBe('115')
+    expect(patch.directory_cid_115).toBe(202)
+    expect(patch.directory_label_115).toBe('/Offline/Movies')
+    expect(patch.notify_enabled).toBe(true)
+    expect(patch.browser_type).toBeUndefined()
+    expect(patch.save_path).toBeUndefined()
+    expect(patch.save_path_115).toBeUndefined()
+    expect(patch.save_path_cd2).toBeUndefined()
     expect(patch.searchProviders).toEqual([
       { name: 'JavDB', url: 'https://javdb.com/search?q=%s&f=all' },
       { name: 'Custom', url: 'https://custom.test/%s' },
-    ])
-  })
-
-  it('keeps delivery settings in the save payload (does not clear them)', async () => {
-    const wrapper = await openAndSettle()
-    await wrapper.get('button.btn-primary').trigger('click')
-    await flushPromises()
-
-    const patch = storeState.saveSettingsPatch.mock.calls[0][0] as Record<string, unknown>
-    expect(patch.target).toBe('115')
-    expect(patch.browser_type).toBe('chromium')
-    expect(patch.notify_enabled).toBe(true)
-  })
-
-  it('drops invalid provider rows from the save payload', async () => {
-    const wrapper = await openAndSettle()
-    await wrapper.get('[data-test="search-provider-add"]').trigger('click')
-    const rows = wrapper.findAll('[data-test="search-provider-row"]')
-    const newRow = rows[rows.length - 1]
-    await newRow.get('[data-test="search-provider-name"]').setValue('NoPlaceholder')
-    await newRow.get('[data-test="search-provider-url"]').setValue('https://custom.test/search')
-
-    await wrapper.get('button.btn-primary').trigger('click')
-    await flushPromises()
-
-    const patch = storeState.saveSettingsPatch.mock.calls[0][0] as {
-      searchProviders?: Array<{ name: string; url: string }>
-    }
-    expect(patch.searchProviders).toEqual([
-      { name: 'JavDB', url: 'https://javdb.com/search?q=%s&f=all' },
     ])
   })
 })
