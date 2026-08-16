@@ -5,6 +5,7 @@ from typing import Any
 
 from services.crawler.candidate_ranker import DeliveryRanking, RankedCandidate
 from services.crawler.delivery_enqueue import enqueue_ranked_delivery
+from services.crawler.delivery_target import DeliveryTarget
 
 
 def candidate(article_id: str, *, magnet: str = "magnet:?xt=urn:btih:abc") -> RankedCandidate:
@@ -51,13 +52,14 @@ def test_enqueue_writes_best_candidate_article_magnet_and_meta(monkeypatch) -> N
     monkeypatch.setattr("services.crawler.delivery_enqueue.rank_candidates_for_delivery", fake_rank)
     monkeypatch.setattr("services.crawler.delivery_enqueue.enqueue_delivery_for_article", fake_enqueue)
 
-    result = run(enqueue_ranked_delivery(FakePool(), "1", "cd2", "/save", notify_enabled=True))
+    result = run(enqueue_ranked_delivery(FakePool(), "1", DeliveryTarget(provider="cd2", save_path="/save"), notify_enabled=True))
 
     assert result.queued is True
     assert result.already is False
     assert result.selected_article_id == "2"
     assert calls["enqueue"]["article_id"] == "2"
     assert calls["enqueue"]["magnet"] == "magnet:?xt=urn:btih:222"
+    assert calls["enqueue"]["target"] == DeliveryTarget(provider="cd2", save_path="/save")
     assert calls["enqueue"]["notify_enabled"] is True
     assert calls["enqueue"]["meta"] == {
         "requested_article_id": "1",
@@ -86,7 +88,7 @@ def test_existing_failed_best_task_is_retried(monkeypatch) -> None:
     monkeypatch.setattr("services.crawler.delivery_enqueue.enqueue_delivery_for_article", fake_enqueue)
     monkeypatch.setattr("services.crawler.delivery_enqueue.retry_delivery_task", fake_retry)
 
-    result = run(enqueue_ranked_delivery(FakePool({"id": "task-1", "status": "failed"}), "1", "115", "/save"))
+    result = run(enqueue_ranked_delivery(FakePool({"id": "task-1", "status": "failed"}), "1", DeliveryTarget(provider="115", directory_cid=None)))
 
     assert result.queued is True
     assert result.requeued is True
@@ -109,7 +111,7 @@ def test_existing_pending_running_submitted_returns_already_queued(monkeypatch) 
     monkeypatch.setattr("services.crawler.delivery_enqueue.enqueue_delivery_for_article", fake_enqueue)
 
     for status in ("pending", "running", "submitted"):
-        result = run(enqueue_ranked_delivery(FakePool({"id": f"task-{status}", "status": status}), "1", "115", "/save"))
+        result = run(enqueue_ranked_delivery(FakePool({"id": f"task-{status}", "status": status}), "1", DeliveryTarget(provider="115", directory_cid=None)))
         assert result.queued is True
         assert result.already is True
         assert result.requeued is False
@@ -129,7 +131,7 @@ def test_existing_success_returns_already_not_queued(monkeypatch) -> None:
     monkeypatch.setattr("services.crawler.delivery_enqueue.rank_candidates_for_delivery", fake_rank)
     monkeypatch.setattr("services.crawler.delivery_enqueue.enqueue_delivery_for_article", fake_enqueue)
 
-    result = run(enqueue_ranked_delivery(FakePool({"id": "task-ok", "status": "success"}), "1", "115", "/save"))
+    result = run(enqueue_ranked_delivery(FakePool({"id": "task-ok", "status": "success"}), "1", DeliveryTarget(provider="115", directory_cid=None)))
 
     assert result.queued is False
     assert result.already is True
@@ -143,7 +145,7 @@ def test_ranker_lookup_or_enqueue_exception_maps_to_enqueue_failed(monkeypatch) 
 
     monkeypatch.setattr("services.crawler.delivery_enqueue.rank_candidates_for_delivery", fake_rank)
 
-    result = run(enqueue_ranked_delivery(FakePool(), "1", "115", "/save"))
+    result = run(enqueue_ranked_delivery(FakePool(), "1", DeliveryTarget(provider="115", directory_cid=None)))
 
     assert result.queued is False
     assert result.already is False
@@ -166,7 +168,7 @@ def test_no_deliverable_candidate_returns_specific_error_without_enqueue(monkeyp
     monkeypatch.setattr("services.crawler.delivery_enqueue.rank_candidates_for_delivery", fake_rank)
     monkeypatch.setattr("services.crawler.delivery_enqueue.enqueue_delivery_for_article", fake_enqueue)
 
-    result = run(enqueue_ranked_delivery(FakePool(), "1", "115", "/save"))
+    result = run(enqueue_ranked_delivery(FakePool(), "1", DeliveryTarget(provider="115", directory_cid=None)))
 
     assert enqueue_called is False
     assert result.queued is False

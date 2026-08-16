@@ -74,6 +74,7 @@ def test_crawler_migrations_repair_partial_trace_table_and_record_registry(tmp_p
             "20260509_02_detail_fetch_attempts",
             "20260706_01_external_metadata_cache",
             "20260712_01_section_alias_seed",
+            "20260816_01_delivery_target_v2",
         ]
 
         await pool.close()
@@ -298,6 +299,82 @@ def test_run_crawler_migrations_creates_external_metadata_cache_for_existing_db(
 
         applied = {row["id"] for row in await pool.fetchall("SELECT id FROM crawler.schema_migrations")}
         assert "20260706_01_external_metadata_cache" in applied
+
+        await pool.close()
+
+    asyncio.run(scenario())
+
+
+def test_delivery_target_migration_backfills_legacy_key_without_rewriting_path(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        pool = await create_sqlite_pool(str(tmp_path / "delivery-target-v2.db"))
+        await pool.execute(
+            """
+            CREATE TABLE crawler.crawler_plans (
+              id TEXT PRIMARY KEY,
+              name TEXT NOT NULL,
+              enabled INTEGER NOT NULL DEFAULT 1,
+              sources TEXT NOT NULL DEFAULT '[]',
+              sections TEXT NOT NULL DEFAULT '{}',
+              discover_mode TEXT NOT NULL DEFAULT 'stop_tid',
+              page_limit INTEGER NOT NULL DEFAULT 9,
+              cron_enabled INTEGER NOT NULL DEFAULT 0,
+              cron_expr TEXT NOT NULL DEFAULT '0 3 * * *',
+              last_run_at TEXT,
+              last_run_summary TEXT NOT NULL DEFAULT '{}',
+              created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+              updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+        await pool.execute(
+            """
+            CREATE TABLE crawler.crawler_delivery_tasks (
+              id TEXT PRIMARY KEY,
+              article_id INTEGER NOT NULL,
+              deliver_to TEXT NOT NULL,
+              magnet TEXT NOT NULL,
+              save_path TEXT NOT NULL,
+              status TEXT NOT NULL DEFAULT 'pending',
+              meta TEXT NOT NULL DEFAULT '{}'
+            )
+            """
+        )
+        await pool.execute(
+            """
+            CREATE UNIQUE INDEX crawler.uq_delivery_article_target_path
+              ON crawler_delivery_tasks(article_id, deliver_to, save_path)
+            """
+        )
+        await pool.execute(
+            """
+            INSERT INTO crawler.crawler_delivery_tasks
+              (id, article_id, deliver_to, magnet, save_path, status, meta)
+            VALUES ('legacy-1', 7, '115', 'magnet:?xt=urn:btih:legacy', 'Movies', 'pending', '{}')
+            """
+        )
+
+        await run_crawler_migrations(pool)
+        await run_crawler_migrations(pool)
+
+        cols = {row["name"] for row in await pool.fetchall("PRAGMA crawler.table_info('crawler_delivery_tasks')")}
+        assert {"directory_cid", "target_key"}.issubset(cols)
+        row = await pool.fetchone_optional(
+            "SELECT save_path, directory_cid, target_key FROM crawler.crawler_delivery_tasks WHERE article_id=$1",
+            7,
+        )
+        assert row == {
+            "save_path": "Movies",
+            "directory_cid": None,
+            "target_key": "legacy:115:Movies",
+        }
+
+        indexes = {row["name"] for row in await pool.fetchall("PRAGMA crawler.index_list('crawler_delivery_tasks')")}
+        assert "uq_delivery_article_target_key" in indexes
+        assert "uq_delivery_article_target_path" not in indexes
+
+        applied = {row["id"] for row in await pool.fetchall("SELECT id FROM crawler.schema_migrations")}
+        assert "20260816_01_delivery_target_v2" in applied
 
         await pool.close()
 

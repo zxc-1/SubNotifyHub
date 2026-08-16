@@ -6,15 +6,15 @@ from typing import Any
 
 from core.bool_flags import parse_bool_flag
 from crawler.db.sqlite import SQLitePool
+from services.crawler.delivery_target import DeliveryTarget
 
 
 async def enqueue_delivery_for_article(
     pool: SQLitePool,
     *,
     article_id: str | int,
-    deliver_to: str,
+    target: DeliveryTarget,
     magnet: str,
-    save_path: str,
     meta: dict[str, Any] | None = None,
     notify_enabled: bool | None = None,
 ) -> bool:
@@ -24,21 +24,22 @@ async def enqueue_delivery_for_article(
     if not magnet:
         raise ValueError("enqueue_delivery_for_article: magnet 为空，无法创建投递任务")
 
-    save_path = (save_path or "").strip()
-    if not save_path:
-        raise ValueError("enqueue_delivery_for_article: save_path 为空，无法创建投递任务")
-
     try:
         article_id_int = int(str(article_id).strip())
     except Exception as exc:
         raise ValueError("enqueue_delivery_for_article: article_id 不是有效整数") from exc
 
+    delivery_meta = dict(meta or {})
+    delivery_meta["delivery_contract_version"] = 2
+    delivery_meta["delivery_target"] = target.to_payload()
+    save_path = str(target.save_path or "")
+
     sql = """
     INSERT INTO crawler.crawler_delivery_tasks (
-        id, article_id, deliver_to, magnet, save_path, status, meta,
+        id, article_id, deliver_to, magnet, save_path, directory_cid, target_key, status, meta,
         notify_success, notify_failed
     )
-    VALUES ($1,$2,$3,$4,$5,'pending',$6::jsonb,$7,$8)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,'pending',$8::jsonb,$9,$10)
     ON CONFLICT DO NOTHING
     """
 
@@ -48,10 +49,12 @@ async def enqueue_delivery_for_article(
         sql,
         task_uuid,
         article_id_int,
-        deliver_to,
+        target.provider,
         magnet,
         save_path,
-        json.dumps(meta or {}, ensure_ascii=False),
+        target.directory_cid,
+        target.target_key,
+        json.dumps(delivery_meta, ensure_ascii=False),
         notify_flag if notify_flag is not None else False,
         notify_flag if notify_flag is not None else True,
     )
@@ -62,18 +65,16 @@ async def enqueue_delivery_for_item(
     pool: SQLitePool,
     *,
     item_id: str,
-    deliver_to: str,
+    target: DeliveryTarget,
     magnet: str,
-    save_path: str,
     meta: dict[str, Any] | None = None,
     notify_enabled: bool | None = None,
 ) -> bool:
     return await enqueue_delivery_for_article(
         pool,
         article_id=item_id,
-        deliver_to=deliver_to,
+        target=target,
         magnet=magnet,
-        save_path=save_path,
         meta=meta,
         notify_enabled=notify_enabled,
     )

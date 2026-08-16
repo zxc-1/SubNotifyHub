@@ -19,6 +19,7 @@ from fastapi.testclient import TestClient
 from admin import routes_crawler_api as crawler_api
 from admin.routes_base import get_admin_user
 from core.bootstrap import create_app
+from services.crawler.delivery_target import DeliveryTarget
 
 
 class StubUsecase:
@@ -148,15 +149,12 @@ def _err_obj(body: dict[str, Any]) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-def test_deliver_uses_query_param_and_default_save_path(client: TestClient, stub_uc: StubUsecase, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_deliver_uses_query_param_and_default_115_target(client: TestClient, stub_uc: StubUsecase, monkeypatch: pytest.MonkeyPatch) -> None:
     """N1：UI ``post('/posters/deliver', { id })`` 是 query；
     N2：BFF 注入默认 deliver_to/save_path 后再调 ``deliver_item``。
     """
 
-    monkeypatch.setattr(
-        "crawler.config.load_crawler_config",
-        lambda: _make_config(d115_enabled=True, d115_path="/Movies/NSFW"),
-    )
+    monkeypatch.setattr(crawler_api, "_resolve_default_deliver_target", lambda: DeliveryTarget(provider="115", directory_cid=None))
     stub_uc._set("deliver_item", {"ok": True, "data": {"item_id": "123", "deliver_to": "115"}, "meta": {}, "error": None})
 
     resp = client.post("/admin/crawler/api/posters/deliver?id=123")
@@ -170,7 +168,7 @@ def test_deliver_uses_query_param_and_default_save_path(client: TestClient, stub
     name, kwargs = stub_uc.calls[-1]
     assert name == "deliver_item"
     assert kwargs["item_id"] == 123
-    assert kwargs["body"] == {"deliver_to": "115", "save_path": "/Movies/NSFW"}
+    assert kwargs["body"] == {"provider": "115", "directory_cid": None, "save_path": None}
 
 
 def test_deliver_respects_saved_default_cd2_target(
@@ -186,9 +184,8 @@ def test_deliver_respects_saved_default_cd2_target(
                 "deliver_cd2": {"enabled": True, "save_path": "/cd2-from-settings"},
                 "deliver_defaults": {
                     "target": "cd2",
-                    "default_save_path": "/cd2-from-settings",
-                    "save_path_115": "/115-from-settings",
-                    "save_path_cd2": "/cd2-from-settings",
+                    "directory_cid_115": 42,
+                    "directory_label_115": "Movies",
                 },
             }
         ),
@@ -203,24 +200,24 @@ def test_deliver_respects_saved_default_cd2_target(
 
     name, kwargs = stub_uc.calls[-1]
     assert name == "deliver_item"
-    assert kwargs["body"] == {"deliver_to": "cd2", "save_path": "/cd2-from-settings"}
+    assert kwargs["body"] == {"provider": "cd2", "directory_cid": None, "save_path": "/cd2-from-settings"}
 
 
-def test_deliver_missing_save_path_returns_error_without_calling_usecase(client: TestClient, stub_uc: StubUsecase, monkeypatch: pytest.MonkeyPatch) -> None:
-    """N2：所有默认路径都为空时，BFF 直接返 MISSING_SAVE_PATH，不调 deliver_item。"""
+def test_deliver_cd2_missing_save_path_surfaces_usecase_error(client: TestClient, stub_uc: StubUsecase, monkeypatch: pytest.MonkeyPatch) -> None:
+    """CD2 缺路径时应把 SAVE_PATH_REQUIRED 交给后端合同，而不是在 BFF 里静默拦截。"""
 
-    monkeypatch.setattr(
-        "crawler.config.load_crawler_config",
-        lambda: _make_config(),
+    monkeypatch.setattr(crawler_api, "_resolve_default_deliver_target", lambda: DeliveryTarget(provider="cd2", save_path=None))
+    stub_uc._set(
+        "deliver_item",
+        {"ok": False, "data": None, "error": {"code": "SAVE_PATH_REQUIRED", "message": "cd2_save_path_required"}},
     )
 
     resp = client.post("/admin/crawler/api/posters/deliver?id=123")
     assert resp.status_code == 200, resp.text
     err = _err_obj(resp.json())
-    assert err["code"] == "MISSING_SAVE_PATH"
-    assert "保存路径" in err["message"]
-    # 关键：deliver_item 不应被调用
-    assert all(name != "deliver_item" for name, _ in stub_uc.calls)
+    assert err["code"] == "SAVE_PATH_REQUIRED"
+    assert err["message"] == "cd2_save_path_required"
+    assert any(name == "deliver_item" for name, _ in stub_uc.calls)
 
 
 # ---------------------------------------------------------------------------
@@ -1091,7 +1088,7 @@ def test_settings_config_roundtrip_and_helpers(client: TestClient, stub_uc: Stub
             "data": {
                 "deliver_115": {"enabled": True, "save_path": "/115"},
                 "deliver_cd2": {"enabled": False, "url": "http://cd2.local", "save_path": "/cd2"},
-                "deliver_defaults": {"target": "115", "default_save_path": "/115", "save_path_115": "/115", "save_path_cd2": "/cd2"},
+                "deliver_defaults": {"target": "115", "directory_cid_115": 123, "directory_label_115": "Movies"},
                 "deliver": {"notify_enabled": True},
                 "browser": {"type": "firefox"},
             },
@@ -1106,7 +1103,7 @@ def test_settings_config_roundtrip_and_helpers(client: TestClient, stub_uc: Stub
             "data": {
                 "deliver_115": {"enabled": True, "save_path": "/115-new"},
                 "deliver_cd2": {"enabled": True, "url": "http://cd2-new.local", "save_path": "/cd2-new"},
-                "deliver_defaults": {"target": "cd2", "default_save_path": "/cd2-new", "save_path_115": "/115-new", "save_path_cd2": "/cd2-new"},
+                "deliver_defaults": {"target": "cd2", "directory_cid_115": 456, "directory_label_115": "Downloads"},
                 "deliver": {"notify_enabled": False},
                 "browser": {"type": "chromium"},
             },
@@ -1120,15 +1117,18 @@ def test_settings_config_roundtrip_and_helpers(client: TestClient, stub_uc: Stub
     assert resp.status_code == 200, resp.text
     data = _ok_data(resp.json())
     assert data["defaults"]["target"] == "115"
-    assert data["defaults"]["save_path"] == "/115"
-    assert data["browser_type"] == "firefox"
+    assert data["defaults"]["directory_cid_115"] == 123
+    assert data["defaults"]["directory_label_115"] == "Movies"
+    assert "save_path" not in data["defaults"]
+    assert data["deliver_cd2_configured"] is True
+    assert "browser_type" not in data
 
     resp = client.post(
         "/admin/crawler/api/settings",
         json={
             "target": "cd2",
-            "save_path": "/cd2-new",
-            "save_path_115": "/115-new",
+            "directory_cid_115": 456,
+            "directory_label_115": "Downloads",
             "notify_enabled": False,
             "browser_type": "chromium",
         },
@@ -1140,13 +1140,11 @@ def test_settings_config_roundtrip_and_helpers(client: TestClient, stub_uc: Stub
     assert update_calls, "config_update was not called"
     _name, kwargs = update_calls[-1]
     assert kwargs["patch"]["deliver_defaults"]["target"] == "cd2"
-    assert kwargs["patch"]["deliver_defaults"]["default_save_path"] == "/cd2-new"
-    assert kwargs["patch"]["deliver_115"]["save_path"] == "/115-new"
-    assert kwargs["patch"]["browser"]["type"] == "chromium"
-    # cd2 投递配置（连接 + 保存路径）已迁移到统一配置中心（.env），不再经
-    # /settings 写入 override JSON，避免两套来源打架、老弹窗改 cd2 静默失效。
+    assert kwargs["patch"]["deliver_defaults"]["directory_cid_115"] == 456
+    assert kwargs["patch"]["deliver_defaults"]["directory_label_115"] == "Downloads"
+    assert "deliver_115" not in kwargs["patch"]
+    assert "browser" not in kwargs["patch"]
     assert "deliver_cd2" not in kwargs["patch"]
-    assert "save_path_cd2" not in kwargs["patch"]["deliver_defaults"]
 
     resp = client.post("/admin/crawler/api/settings/test-cd2", json={"base_url": "http://cd2-new.local"})
     assert resp.status_code == 200, resp.text

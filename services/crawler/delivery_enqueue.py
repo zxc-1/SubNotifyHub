@@ -5,6 +5,7 @@ from typing import Any
 
 from crawler.queue.enqueue import enqueue_delivery_for_article, retry_delivery_task
 from services.crawler.candidate_ranker import DeliveryRanking, rank_candidates_for_delivery
+from services.crawler.delivery_target import DeliveryTarget
 
 _ACTIVE_STATUSES = {"pending", "running", "submitted"}
 
@@ -59,26 +60,25 @@ def _delivery_meta(ranking: DeliveryRanking) -> dict[str, Any]:
     }
 
 
-async def _load_existing_task(pool: Any, *, article_id: str, deliver_to: str, save_path: str) -> dict[str, Any] | None:
+async def _load_existing_task(pool: Any, *, article_id: str, target: DeliveryTarget) -> dict[str, Any] | None:
     return await pool.fetchone_optional(
         """
         SELECT id, status
         FROM crawler.crawler_delivery_tasks
-        WHERE article_id=$1 AND deliver_to=$2 AND save_path=$3
+        WHERE article_id=$1 AND deliver_to=$2 AND target_key=$3
         ORDER BY COALESCE(updated_at, created_at) DESC, created_at DESC
         LIMIT 1
         """,
         int(str(article_id).strip()),
-        deliver_to,
-        save_path,
+        target.provider,
+        target.target_key,
     )
 
 
 async def enqueue_ranked_delivery(
     pool: Any,
     article_id: int | str,
-    deliver_to: str,
-    save_path: str,
+    target: DeliveryTarget,
     notify_enabled: bool | None = None,
 ) -> RankedDeliveryResult:
     try:
@@ -92,9 +92,8 @@ async def enqueue_ranked_delivery(
         inserted = await enqueue_delivery_for_article(
             pool,
             article_id=selected_id,
-            deliver_to=deliver_to,
+            target=target,
             magnet=best.magnet,
-            save_path=save_path,
             meta=meta,
             notify_enabled=notify_enabled,
         )
@@ -107,7 +106,7 @@ async def enqueue_ranked_delivery(
                 group_key=ranking.group_key,
             )
 
-        existing = await _load_existing_task(pool, article_id=selected_id, deliver_to=deliver_to, save_path=save_path)
+        existing = await _load_existing_task(pool, article_id=selected_id, target=target)
         status = str((existing or {}).get("status") or "").strip().lower()
         task_id = str((existing or {}).get("id") or "")
         if status == "failed" and task_id:

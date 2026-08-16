@@ -6,6 +6,7 @@ import pytest
 
 from services.crawler.delivery_enqueue import RankedDeliveryResult
 from services.crawler.delivery_handlers import _enqueue_delivery
+from services.crawler.delivery_target import DeliveryTarget
 
 
 @pytest.mark.asyncio
@@ -13,8 +14,7 @@ async def test_web_delivery_preserves_no_deliverable_candidate_error(monkeypatch
     async def fake_enqueue_ranked_delivery(
         _pool: Any,
         article_id: str,
-        deliver_to: str,
-        save_path: str,
+        target: DeliveryTarget,
         notify_enabled: bool | None = None,
     ) -> RankedDeliveryResult:
         return RankedDeliveryResult(
@@ -33,8 +33,7 @@ async def test_web_delivery_preserves_no_deliverable_candidate_error(monkeypatch
     error, queue_state = await _enqueue_delivery(
         pool=object(),
         row={"id": "1"},
-        deliver_to="115",
-        save_path="/downloads",
+        target=DeliveryTarget(provider="115", directory_cid=None),
         notify_enabled=None,
         cfg_global_deliver_notify=True,
         resp_err=resp_err,
