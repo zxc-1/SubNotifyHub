@@ -30,6 +30,7 @@ const sampleDetail: PosterDetail = {
         article_id: '2',
         score: 86,
         title: 'SSIS-001 中文字幕 1080p',
+        magnet: 'magnet:?xt=urn:btih:2',
         reasons: ['subtitle', '1080p'],
       },
     ],
@@ -114,11 +115,18 @@ describe('PosterDetailModal', () => {
     expect(String(link.attributes('rel'))).toContain('noopener')
   })
 
-  it('exposes a deliver action button and emits deliver on click', async () => {
+  it('defaults to the requested article and emits both requested and selected ids', async () => {
     const wrapper = mountModal()
     const btn = wrapper.get('button[data-test="poster-deliver"]')
     await btn.trigger('click')
-    expect(wrapper.emitted('deliver')).toBeTruthy()
+    expect(wrapper.emitted('deliver')?.[0]).toEqual(['1', '1'])
+  })
+
+  it('emits the explicitly selected candidate instead of rank best fallback', async () => {
+    const wrapper = mountModal()
+    await wrapper.get('[data-test="candidate-2"]').trigger('click')
+    await wrapper.get('button[data-test="poster-deliver"]').trigger('click')
+    expect(wrapper.emitted('deliver')?.[0]).toEqual(['1', '2'])
   })
 
   it('emits close when close is requested', async () => {
@@ -208,9 +216,7 @@ describe('PosterDetailModal', () => {
   it('disables the deliver button for queued/delivered status', () => {
     for (const status of ['queued', 'delivered'] as const) {
       const wrapper = mountModal({ ...sampleDetail, status })
-      expect(
-        wrapper.get('button[data-test="poster-deliver"]').attributes('disabled'),
-      ).toBeDefined()
+      expect(wrapper.get('button[data-test="poster-deliver"]').attributes('disabled')).toBeDefined()
     }
   })
 

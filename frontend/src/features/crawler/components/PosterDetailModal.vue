@@ -3,7 +3,7 @@
 // 左列视觉（主封面 + 预览图画廊），右列影片资料 + rank，底部动作区（原帖 + 投递这部片）。
 // 投递与卡片快投钮并存；批量/跨片动作不进详情页。番号/Emby/rank 由 BFF 透传，本组件只消费。
 
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import Modal from '@/components/Modal.vue'
 import PosterGallery from './PosterGallery.vue'
 import PosterMetaList from './PosterMetaList.vue'
@@ -29,7 +29,7 @@ const props = withDefaults(defineProps<Props>(), { loading: false })
 
 const emit = defineEmits<{
   close: []
-  deliver: [id: PosterDetail['id']]
+  deliver: [requestedId: PosterDetail['id'], selectedArticleId: string]
   refresh: [id: PosterDetail['id']]
 }>()
 
@@ -82,8 +82,24 @@ const deliverText = computed(() => (props.detail ? deliverLabel(props.detail) : 
 // 原帖链接渲染前复核：危险协议（javascript:/data: 等）返回空串，不渲染可点击 <a>。
 const safeLink = computed(() => safeExternalUrl(props.detail?.link))
 
+const selectedArticleId = ref('')
+
+watch(
+  [() => props.open, () => props.detail?.id],
+  ([open, id]) => {
+    if (open) selectedArticleId.value = id == null ? '' : String(id)
+  },
+  { immediate: true },
+)
+
+function onCandidateSelect(articleId: string): void {
+  selectedArticleId.value = articleId
+}
+
 function onDeliver(): void {
-  if (props.detail) emit('deliver', props.detail.id)
+  if (props.detail && selectedArticleId.value) {
+    emit('deliver', props.detail.id, selectedArticleId.value)
+  }
 }
 function onClose(): void {
   emit('close')
@@ -155,6 +171,8 @@ function onClose(): void {
         <PosterMetaList
           :detail="detail"
           :search-providers="searchProviders"
+          :selected-article-id="selectedArticleId"
+          @select-candidate="onCandidateSelect"
           @refresh="emit('refresh', $event)"
         />
         <div v-if="loading && !detail?.desc" class="poster-detail-loading">加载详情中…</div>
