@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from core.logging import get_biz_logger
@@ -10,6 +11,48 @@ from integrations.cd2_client import Cd2Client, Cd2Config
 from services.dedup.factory import get_cloud115_client
 
 biz = get_biz_logger(__name__)
+
+
+def _delivery_meta(task: dict[str, Any]) -> dict[str, Any]:
+    raw = task.get("meta") or {}
+    if isinstance(raw, dict):
+        return raw
+    if not isinstance(raw, str):
+        return {}
+    try:
+        loaded = json.loads(raw)
+    except (TypeError, ValueError, json.JSONDecodeError):
+        return {}
+    return loaded if isinstance(loaded, dict) else {}
+
+
+def _v2_delivery_target(task: dict[str, Any], *, provider: str) -> dict[str, Any] | None:
+    meta = _delivery_meta(task)
+    try:
+        version = int(meta.get("delivery_contract_version") or 0)
+    except (TypeError, ValueError, OverflowError):
+        version = 0
+    if version < 2:
+        return None
+    raw_target = meta.get("delivery_target")
+    target = raw_target if isinstance(raw_target, dict) else {}
+    frozen_provider = str(target.get("provider") or task.get("deliver_to") or "").strip().lower()
+    if frozen_provider != provider:
+        raise ValueError("delivery_target_provider_mismatch")
+    return target
+
+
+def _v2_115_directory_cid(task: dict[str, Any], target: dict[str, Any]) -> int | None:
+    raw_cid = task.get("directory_cid") if "directory_cid" in task else target.get("directory_cid")
+    if raw_cid in (None, ""):
+        return None
+    try:
+        cid = int(str(raw_cid).strip())
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("invalid_directory_cid") from exc
+    if cid < 0:
+        raise ValueError("invalid_directory_cid")
+    return cid
 
 
 def _settings_bool(value: object, *, default: bool = True) -> bool:
@@ -68,8 +111,13 @@ async def submit_115_delivery(
 
     from crawler.pipeline.dedup import magnet_hash
 
-    save_path = str(task.get("save_path") or getattr(cfg, "deliver_115_save_path", "") or "").strip()
-    wp_path_id = await resolve_115_path_id(client=client, save_path=save_path, fallback_id=fallback_path_id, logger=logger)
+    v2_target = _v2_delivery_target(task, provider="115")
+    if v2_target is not None:
+        save_path = ""
+        wp_path_id = _v2_115_directory_cid(task, v2_target)
+    else:
+        save_path = str(task.get("save_path") or getattr(cfg, "deliver_115_save_path", "") or "").strip()
+        wp_path_id = await resolve_115_path_id(client=client, save_path=save_path, fallback_id=fallback_path_id, logger=logger)
     btih = magnet_hash(magnet) or ""
     with logger.entry(domain="NSFW", action="投递/115", 投递任务ID=str(task.get("id"))):
         logger.step(
@@ -84,7 +132,7 @@ async def submit_115_delivery(
             pool,
             task_id=str(task.get("id")),
             remote_kind="115",
-            remote_backend=f"115:{wp_path_id or ''}",
+            remote_backend=f"115:{wp_path_id if wp_path_id is not None else ''}",
             remote_task_id=btih or str(task.get("article_id") or task.get("item_id") or ""),
             remote_status="pending",
             next_poll_after_sec=10,
@@ -121,7 +169,11 @@ async def submit_cd2_delivery(*, pool: Any, task: dict[str, Any], cfg: Any, logg
         )
         await mark_delivery_invalid(pool, str(task.get("id")), error="missing_magnet")
         return
-    save_path = str(task.get("save_path") or getattr(cfg, "deliver_cd2_save_path", "") or "")
+    v2_target = _v2_delivery_target(task, provider="cd2")
+    if v2_target is not None:
+        save_path = str(task.get("save_path") if "save_path" in task else v2_target.get("save_path") or "")
+    else:
+        save_path = str(task.get("save_path") or getattr(cfg, "deliver_cd2_save_path", "") or "")
     if not save_path.strip():
         raise ValueError("save_path_required")
     cd2_mode = str(getattr(cfg, "deliver_cd2_mode", "cloudapi") or "cloudapi").strip() or "cloudapi"

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import nullcontext
 from types import SimpleNamespace
 from typing import Any
 
@@ -130,6 +131,88 @@ async def test_submit_cd2_delivery_marks_missing_magnet_failed(monkeypatch: pyte
     )
 
     assert calls == [{"pool": "pool-1", "task_id": "task-cd2", "error": "missing_magnet"}]
+
+
+@pytest.mark.asyncio
+async def test_v2_115_default_directory_does_not_reuse_legacy_path_or_env_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    from crawler import loop_submit_flow
+
+    submitted: list[int | None] = []
+
+    class Client:
+        async def get_downpath(self) -> list[dict[str, Any]]:
+            raise AssertionError("v2 target must not resolve a legacy path name")
+
+        async def add_offline_url(self, _magnet: str, *, wp_path_id: int | None = None) -> None:
+            submitted.append(wp_path_id)
+
+    async def mark_submitted(*_args: Any, **_kwargs: Any) -> None:
+        return None
+
+    monkeypatch.setattr(loop_submit_flow, "get_cloud115_client", lambda: Client())
+    monkeypatch.setattr(loop_submit_flow, "mark_delivery_submitted", mark_submitted)
+    logger = SimpleNamespace(
+        entry=lambda **_kwargs: nullcontext(),
+        step=lambda *_args, **_kwargs: None,
+        ok=lambda *_args, **_kwargs: None,
+    )
+
+    await loop_submit_flow.submit_115_delivery(
+        pool=object(),  # type: ignore[arg-type]
+        task={
+            "id": "task-v2-default",
+            "article_id": 1,
+            "magnet": "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567",
+            "directory_cid": None,
+            "save_path": "",
+            "meta": {
+                "delivery_contract_version": 2,
+                "delivery_target": {"provider": "115", "directory_cid": None, "save_path": None},
+            },
+        },
+        cfg=SimpleNamespace(deliver_115_save_path="legacy-name"),
+        fallback_path_id=91,
+        logger=logger,
+    )
+
+    assert submitted == [None]
+
+
+@pytest.mark.asyncio
+async def test_v2_cd2_missing_frozen_path_never_falls_back_to_current_config(monkeypatch: pytest.MonkeyPatch) -> None:
+    from crawler import loop_submit_flow
+
+    submit_calls: list[dict[str, Any]] = []
+
+    async def submit_to_cd2(**kwargs: Any) -> dict[str, str]:
+        submit_calls.append(kwargs)
+        return {"task_id": "remote-1"}
+
+    monkeypatch.setattr(loop_submit_flow, "submit_to_cd2", submit_to_cd2)
+    logger = SimpleNamespace(
+        entry=lambda **_kwargs: nullcontext(),
+        step=lambda *_args, **_kwargs: None,
+        ok=lambda *_args, **_kwargs: None,
+    )
+
+    with pytest.raises(ValueError, match="save_path_required"):
+        await loop_submit_flow.submit_cd2_delivery(
+            pool=object(),  # type: ignore[arg-type]
+            task={
+                "id": "task-v2-cd2",
+                "article_id": 1,
+                "magnet": "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567",
+                "save_path": "",
+                "meta": {
+                    "delivery_contract_version": 2,
+                    "delivery_target": {"provider": "cd2", "directory_cid": None, "save_path": None},
+                },
+            },
+            cfg=SimpleNamespace(deliver_cd2_save_path="/legacy", deliver_cd2_mode="cloudapi"),
+            logger=logger,
+        )
+
+    assert submit_calls == []
 
 
 @pytest.mark.asyncio
