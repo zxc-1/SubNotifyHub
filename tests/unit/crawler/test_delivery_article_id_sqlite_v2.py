@@ -305,6 +305,53 @@ def test_delivery_fallback_candidate_switches_article_id(tmp_path: Path) -> None
     asyncio.run(scenario())
 
 
+def test_explicit_delivery_failure_never_switches_candidate(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        pool = await create_sqlite_pool(str(tmp_path / "crawler.db"))
+        await run_ddl(pool, DDL)
+        meta = {
+            "mode": "explicit",
+            "requested_article_id": "1",
+            "selected_article_id": "3",
+            "candidates": [
+                {"article_id": "3", "magnet": "magnet:chosen"},
+                {"article_id": "2", "magnet": "magnet:best"},
+            ],
+            "candidate_index": 0,
+            "candidate_attempt": 1,
+            "candidate_max_attempt": 2,
+        }
+        await pool.execute(
+            """
+            INSERT INTO crawler.crawler_delivery_tasks (
+              id, article_id, deliver_to, magnet, save_path, directory_cid, target_key, status, meta
+            ) VALUES ('explicit-1', 3, '115', 'magnet:chosen', '', NULL, '115:default', 'running', $1::jsonb)
+            """,
+            meta,
+        )
+
+        await mark_delivery_failed(
+            pool,
+            {
+                "id": "explicit-1",
+                "article_id": 3,
+                "deliver_to": "115",
+                "target_key": "115:default",
+                "meta": meta,
+            },
+            error="remote_failed",
+            next_run_after_sec=1,
+        )
+
+        row = await pool.fetchone("SELECT article_id, magnet, last_error FROM crawler.crawler_delivery_tasks WHERE id='explicit-1'")
+        assert row["article_id"] == 3
+        assert row["magnet"] == "magnet:chosen"
+        assert "fallback_to" not in str(row["last_error"])
+        await pool.close()
+
+    asyncio.run(scenario())
+
+
 def test_cover_cache_tries_hxmmdd_then_falls_back_to_imgfor80(monkeypatch, tmp_path: Path) -> None:
     async def scenario() -> None:
         pool = await create_sqlite_pool(str(tmp_path / "crawler.db"))

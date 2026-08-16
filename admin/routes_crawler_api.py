@@ -708,8 +708,7 @@ def _default_provider_from_config(config: dict[str, Any]) -> str:
 
 
 def _directory_cid_from_defaults(defaults: dict[str, Any]) -> int | None:
-    raw_cid = defaults.get("directory_cid_115")
-    raw_text = str(raw_cid).strip()
+    raw_text = str(defaults.get("directory_cid_115")).strip()
     return int(raw_text) if raw_text.isdigit() else None
 
 
@@ -725,9 +724,7 @@ def _resolve_default_deliver_target() -> DeliveryTarget | None:
 
     defaults = dict(config.get("deliver_defaults") or {})
     target = _default_provider_from_config(config)
-    # A fresh install may not have a saved UI snapshot yet.  Read only the
-    # provider enablement/path from the canonical crawler config in that case;
-    # never turn a legacy 115 path string into a guessed CID.
+    # Fresh installs read provider enablement/path only; legacy 115 paths are never guessed as CIDs.
     if not defaults and not config.get("deliver_115") and not config.get("deliver_cd2"):
         try:
             from crawler.config import load_crawler_config
@@ -762,6 +759,7 @@ async def deliver_poster(
     """投递海报：新客户端显式传 provider；旧客户端由 BFF 注入默认 target。"""
 
     request_body = dict(body or {})
+    request_body["mode"] = str(request_body.get("mode") or "auto").strip() or "auto"
     if not str(request_body.get("provider") or request_body.get("deliver_to") or "").strip():
         target = _resolve_default_deliver_target()
         if target is None:
@@ -783,6 +781,10 @@ async def deliver_poster(
             "deliver_to": provider,
             "provider": provider,
             "queued": queued,
+            "mode": str(result.get("mode") or request_body.get("mode") or ""),
+            "requested_article_id": str(result.get("requested_article_id") or id),
+            "selected_article_id": str(result.get("selected_article_id") or ""),
+            "target": result.get("target"),
             "result": result,
         }
     )

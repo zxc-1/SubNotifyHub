@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any, Callable, Literal
 
 from core.bool_flags import parse_bool_flag
 from core.logging import get_biz_logger
@@ -33,6 +33,22 @@ def _resolve_delivery_target(
     cfg_global_deliver_notify = parse_bool_flag(getattr(cfg, "deliver_notify_enabled", True), default=True)
     notify_enabled = parse_bool_flag(body.get("notify_enabled"), default=False) if "notify_enabled" in body else None
     return target, notify_enabled, cfg_global_deliver_notify, None
+
+
+def _resolve_delivery_mode(
+    *,
+    body: dict[str, Any],
+    resp_err: Any,
+) -> tuple[Literal["auto", "explicit"] | None, str | None, dict[str, Any] | None]:
+    mode = str(body.get("mode") or "").strip().lower()
+    if mode not in {"auto", "explicit"}:
+        return None, None, resp_err("INVALID_MODE", "unknown_delivery_mode")
+    selected_article_id = str(body.get("selected_article_id") or "").strip()
+    if mode == "explicit" and not selected_article_id:
+        return None, None, resp_err("INVALID_CANDIDATE", "selected_article_id_required")
+    if mode == "auto":
+        selected_article_id = ""
+    return mode, selected_article_id or None, None
 
 
 async def _ensure_article_id_column(*, pool: Any, item_id: int | str, deliver_to: str, resp_err: Any) -> dict[str, Any] | None:
@@ -119,6 +135,8 @@ async def _enqueue_delivery(
     notify_enabled: bool | None,
     cfg_global_deliver_notify: bool,
     resp_err: Any,
+    mode: Literal["auto", "explicit"] = "auto",
+    selected_article_id: str | None = None,
 ) -> tuple[dict[str, Any] | None, dict[str, Any]]:
     from services.crawler.delivery_enqueue import enqueue_ranked_delivery
 
@@ -135,6 +153,8 @@ async def _enqueue_delivery(
             str(row["id"]),
             target,
             notify_enabled=(cfg_global_deliver_notify if notify_enabled is None else (bool(notify_enabled) and cfg_global_deliver_notify)),
+            mode=mode,
+            selected_article_id=selected_article_id,
         )
     except Exception as e:
         biz.fail(
@@ -155,7 +175,7 @@ async def _enqueue_delivery(
             {},
         )
     if result.error_code:
-        if result.error_code == "NO_DELIVERABLE_CANDIDATE":
+        if result.error_code in {"NO_DELIVERABLE_CANDIDATE", "INVALID_MODE", "INVALID_CANDIDATE"}:
             biz.fail(
                 "❌ 投递失败：该条目及同番号候选均没有可投递磁力链接。建议：请换一个同番号候选，或等待爬虫补齐磁力链接后重试。",
                 item_id=str(row.get("id")),
@@ -165,8 +185,8 @@ async def _enqueue_delivery(
             )
             return (
                 resp_err(
-                    "NO_DELIVERABLE_CANDIDATE",
-                    "no_deliverable_candidate",
+                    result.error_code,
+                    result.error_message,
                     meta={"group_key": result.group_key},
                 ),
                 {},
@@ -213,6 +233,10 @@ class CrawlerDeliveryService:
         if early_resp is not None:
             return early_resp
         assert target is not None
+        mode, selected_article_id, mode_error = _resolve_delivery_mode(body=body, resp_err=self.context.resp_err)
+        if mode_error is not None:
+            return mode_error
+        assert mode is not None
 
         biz.info(
             "👤 用户触发投递（HTTP）：将写入投递任务队列",
@@ -220,6 +244,8 @@ class CrawlerDeliveryService:
             provider=target.provider,
             directory_cid=target.directory_cid,
             save_path=_safe_save_path_label(target.save_path),
+            mode=mode,
+            selected_article_id=selected_article_id or "",
         )
 
         biz.step(
@@ -228,6 +254,8 @@ class CrawlerDeliveryService:
             provider=target.provider,
             directory_cid=target.directory_cid,
             save_path=_safe_save_path_label(target.save_path),
+            mode=mode,
+            selected_article_id=selected_article_id or "",
         )
 
         column_error = await _ensure_article_id_column(
@@ -263,6 +291,8 @@ class CrawlerDeliveryService:
             notify_enabled=notify_enabled,
             cfg_global_deliver_notify=bool(cfg_global_deliver_notify),
             resp_err=self.context.resp_err,
+            mode=mode,
+            selected_article_id=selected_article_id,
         )
         if enqueue_error is not None:
             return enqueue_error

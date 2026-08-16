@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
-from typing import Any
+from typing import Any, Literal
 
 from crawler.queue.enqueue import enqueue_delivery_for_article, retry_delivery_task
-from services.crawler.candidate_ranker import DeliveryRanking, rank_candidates_for_delivery
+from services.crawler.candidate_ranker import DeliveryRanking, RankedCandidate, load_explicit_candidate, rank_candidates_for_delivery
+from services.crawler.candidate_selection import CandidateSelectionError, choose_delivery_candidate
 from services.crawler.delivery_target import DeliveryTarget
 
 _ACTIVE_STATUSES = {"pending", "running", "submitted"}
@@ -19,44 +20,69 @@ class RankedDeliveryResult:
     status: str = ""
     requested_article_id: str = ""
     selected_article_id: str = ""
+    mode: str = ""
+    target: dict[str, Any] | None = None
     group_key: str = ""
     error_code: str = ""
     error_message: str = ""
 
     def to_response(self) -> dict[str, Any]:
-        return {key: value for key, value in asdict(self).items() if value not in {"", None}}
+        return {key: value for key, value in asdict(self).items() if value is not None and value != ""}
 
 
-def _enqueue_failed(article_id: int | str, exc: BaseException | None = None) -> RankedDeliveryResult:
+def _enqueue_failed(
+    article_id: int | str,
+    *,
+    mode: str,
+    target: DeliveryTarget,
+    exc: BaseException | None = None,
+) -> RankedDeliveryResult:
     return RankedDeliveryResult(
         queued=False,
         already=False,
         requested_article_id=str(article_id),
+        mode=mode,
+        target=target.to_payload(),
         error_code="ENQUEUE_FAILED",
         error_message="deliver_enqueue_failed",
         status=type(exc).__name__ if exc is not None else "",
     )
 
 
-def _no_deliverable_candidate(article_id: int | str, ranking: DeliveryRanking) -> RankedDeliveryResult:
+def _selection_error(
+    article_id: int | str,
+    ranking: DeliveryRanking,
+    *,
+    mode: str,
+    target: DeliveryTarget,
+    exc: CandidateSelectionError,
+) -> RankedDeliveryResult:
     return RankedDeliveryResult(
         queued=False,
         already=False,
         requested_article_id=str(ranking.requested_article_id or article_id),
+        mode=mode,
+        target=target.to_payload(),
         group_key=ranking.group_key,
-        error_code="NO_DELIVERABLE_CANDIDATE",
-        error_message="no_deliverable_candidate",
+        error_code=exc.code,
+        error_message=exc.message,
     )
 
 
-def _delivery_meta(ranking: DeliveryRanking) -> dict[str, Any]:
-    best_id = str(ranking.best.article_id if ranking.best else "")
+def _delivery_meta(
+    ranking: DeliveryRanking,
+    *,
+    mode: Literal["auto", "explicit"],
+    selected: RankedCandidate,
+) -> dict[str, Any]:
+    candidates = [selected] if mode == "explicit" else ranking.candidates
     return {
+        "mode": mode,
         "requested_article_id": str(ranking.requested_article_id),
-        "selected_article_id": best_id,
+        "selected_article_id": str(selected.article_id),
         "group_key": ranking.group_key,
         "candidate_max_attempt": 2,
-        "candidates": [candidate.to_meta() for candidate in ranking.candidates],
+        "candidates": [candidate.to_meta() for candidate in candidates],
     }
 
 
@@ -80,20 +106,43 @@ async def enqueue_ranked_delivery(
     article_id: int | str,
     target: DeliveryTarget,
     notify_enabled: bool | None = None,
+    *,
+    mode: Literal["auto", "explicit"] = "auto",
+    selected_article_id: str | None = None,
 ) -> RankedDeliveryResult:
     try:
         ranking = await rank_candidates_for_delivery(pool, article_id, limit=12)
-        best = ranking.best
-        if best is None or not best.magnet:
-            return _no_deliverable_candidate(article_id, ranking)
+        explicit_candidate = None
+        if mode == "explicit" and str(selected_article_id or "").strip():
+            explicit_candidate = await load_explicit_candidate(
+                pool,
+                requested_article_id=article_id,
+                selected_article_id=str(selected_article_id),
+            )
+        try:
+            selected = choose_delivery_candidate(
+                ranking,
+                mode=mode,
+                selected_article_id=selected_article_id,
+                explicit_candidate=explicit_candidate,
+            )
+        except CandidateSelectionError as exc:
+            return _selection_error(article_id, ranking, mode=mode, target=target, exc=exc)
 
-        selected_id = str(best.article_id)
-        meta = _delivery_meta(ranking)
+        selected_id = str(selected.article_id)
+        meta = _delivery_meta(ranking, mode=mode, selected=selected)
+        result_context = {
+            "mode": mode,
+            "target": target.to_payload(),
+            "requested_article_id": str(ranking.requested_article_id),
+            "selected_article_id": selected_id,
+            "group_key": ranking.group_key,
+        }
         inserted = await enqueue_delivery_for_article(
             pool,
             article_id=selected_id,
             target=target,
-            magnet=best.magnet,
+            magnet=selected.magnet,
             meta=meta,
             notify_enabled=notify_enabled,
         )
@@ -101,9 +150,7 @@ async def enqueue_ranked_delivery(
             return RankedDeliveryResult(
                 queued=True,
                 already=False,
-                requested_article_id=str(ranking.requested_article_id),
-                selected_article_id=selected_id,
-                group_key=ranking.group_key,
+                **result_context,
             )
 
         existing = await _load_existing_task(pool, article_id=selected_id, target=target)
@@ -117,9 +164,7 @@ async def enqueue_ranked_delivery(
                 requeued=True,
                 task_id=task_id,
                 status=status,
-                requested_article_id=str(ranking.requested_article_id),
-                selected_article_id=selected_id,
-                group_key=ranking.group_key,
+                **result_context,
             )
         if status in _ACTIVE_STATUSES:
             return RankedDeliveryResult(
@@ -127,9 +172,7 @@ async def enqueue_ranked_delivery(
                 already=True,
                 task_id=task_id,
                 status=status,
-                requested_article_id=str(ranking.requested_article_id),
-                selected_article_id=selected_id,
-                group_key=ranking.group_key,
+                **result_context,
             )
         if status == "success":
             return RankedDeliveryResult(
@@ -137,18 +180,14 @@ async def enqueue_ranked_delivery(
                 already=True,
                 task_id=task_id,
                 status=status,
-                requested_article_id=str(ranking.requested_article_id),
-                selected_article_id=selected_id,
-                group_key=ranking.group_key,
+                **result_context,
             )
         return RankedDeliveryResult(
             queued=False,
             already=True,
             task_id=task_id,
             status=status or "duplicate",
-            requested_article_id=str(ranking.requested_article_id),
-            selected_article_id=selected_id,
-            group_key=ranking.group_key,
+            **result_context,
         )
     except (RuntimeError, ValueError, TypeError, OSError) as exc:
-        return _enqueue_failed(article_id, exc)
+        return _enqueue_failed(article_id, mode=mode, target=target, exc=exc)
