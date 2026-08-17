@@ -92,13 +92,39 @@ test.describe('admin_dedup 深度交互', () => {
         body: JSON.stringify({ success: true, data: { ok: true } }),
       })
     })
+    await page.route('**/admin/api/dedup/clean/preview', async (route) => {
+      if (route.request().method() !== 'POST') return route.fallback()
+      cleanPayloads.push(JSON.parse(route.request().postData() ?? '{}'))
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          success: true,
+          data: {
+            plan_id: 'plan-drop',
+            status: 'planned',
+            summary: { blocked_items: 0, executable_items: 1 },
+            items: [{ file_id: 'file-drop', allowed: true, status: 'planned' }],
+          },
+        }),
+      })
+    })
     await page.route('**/admin/api/dedup/clean/execute', async (route) => {
       if (route.request().method() !== 'POST') return route.fallback()
       cleanPayloads.push(JSON.parse(route.request().postData() ?? '{}'))
       return route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify({ success: true, data: { ok: true, op_id: 'op-new' } }),
+        body: JSON.stringify({
+          success: true,
+          data: {
+            plan_id: 'plan-drop',
+            status: 'completed',
+            success_count: 1,
+            failed_count: 0,
+            items: [],
+          },
+        }),
       })
     })
 
@@ -167,7 +193,10 @@ test.describe('admin_dedup 深度交互', () => {
       .click()
     await expect
       .poll(() => cleanPayloads, { timeout: 5_000 })
-      .toContainEqual({ file_ids: ['file-drop'] })
+      .toContainEqual({ file_ids: ['file-drop'], action: 'trash', local_action: 'quarantine' })
+    await expect
+      .poll(() => cleanPayloads, { timeout: 5_000 })
+      .toContainEqual({ plan_id: 'plan-drop' })
     await drawer.getByRole('button', { name: '关闭' }).click()
     await expect(page.locator('.drawer')).toHaveCount(0)
 
@@ -184,7 +213,9 @@ test.describe('admin_dedup 深度交互', () => {
     await expect(rulesModal.locator('.template-card[data-name="safe"]')).toHaveClass(/is-active/)
     await expect(rulesModal.locator('.template-card[data-name="safe"]')).toContainText('当前')
     await expect(
-      rulesModal.locator('.template-card[data-name="safe"]').getByRole('button', { name: '已生效' }),
+      rulesModal
+        .locator('.template-card[data-name="safe"]')
+        .getByRole('button', { name: '已生效' }),
     ).toBeDisabled()
     await rulesModal
       .locator('.template-card[data-name="custom"]')
