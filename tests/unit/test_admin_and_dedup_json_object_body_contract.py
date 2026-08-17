@@ -15,7 +15,6 @@ from admin.routes_hotlist import _read_json_object
 from core.bootstrap import create_app
 from services.dedup.api.base import _json_object_or_error
 from services.dedup.api.base import get_admin_user as get_dedup_admin_user
-from services.dedup.models import CleanResult
 
 
 @dataclass
@@ -119,24 +118,24 @@ def test_dedup_clean_endpoint_returns_400_for_json_array_body(monkeypatch: pytes
 
     assert response.status_code == 400
     payload = response.json()
-    assert payload["error"]["message"] == "JSON_OBJECT_REQUIRED"
+    assert payload["error"]["code"] == "dedup.clean.invalid_json"
+    assert payload["error"]["message"] == "请求体必须是 JSON object"
 
 
-def test_dedup_clean_endpoint_still_accepts_json_object_body(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_dedup_legacy_clean_rejects_json_object_without_calling_cleaner(monkeypatch: pytest.MonkeyPatch) -> None:
     class _Cleaner:
         async def clean_files(self, request):
-            assert request.file_ids == ["file-1"]
-            return CleanResult(success_count=1, failed_count=0, skipped_count=0)
+            raise AssertionError("legacy cleaner must not run")
 
     monkeypatch.setattr(dedup_module, "get_cleaner", lambda: _Cleaner())
 
     with _make_client() as client:
         response = client.post("/admin/api/dedup/clean", json={"file_ids": ["file-1"], "action": "trash"})
 
-    assert response.status_code == 200
+    assert response.status_code == 410
     payload = response.json()
-    assert payload["success"] is True
-    assert payload["data"]["success_count"] == 1
+    assert payload["success"] is False
+    assert payload["error"]["code"] == "dedup.clean.legacy_endpoint_disabled"
 
 
 def test_dedup_config_endpoint_rejects_non_object_scoring_config(monkeypatch: pytest.MonkeyPatch) -> None:

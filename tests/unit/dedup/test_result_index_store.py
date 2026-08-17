@@ -271,6 +271,30 @@ def test_replace_task_snapshot_round_trips_payload_parent_cid_and_provenance(tmp
     assert json.loads(raw[1]) == {"account": "acct-1", "source": "openlist"}
 
 
+def test_replace_task_snapshot_persists_media_file_parent_id_in_parent_cid_column(tmp_path: Path) -> None:
+    db_path = tmp_path / "scan_history.db"
+    store = ResultIndexStore(db_path=db_path)
+    file = MediaFile(
+        file_id="42",
+        path="/library/Movie.mkv",
+        name="Movie.mkv",
+        size=100,
+        data_source="115",
+        parent_id=991,
+    )
+
+    _run(store.replace_task_snapshot("task-parent-id", [_group("group-1", media_title="Movie", files=[file])]))
+
+    with sqlite3.connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT parent_cid, payload_json FROM dedup_result_files WHERE task_id = ? AND file_id = ?",
+            ("task-parent-id", "42"),
+        ).fetchone()
+
+    assert row[0] == 991
+    assert "parent_id" not in json.loads(row[1])
+
+
 def test_list_groups_sorts_and_paginates_with_whitelisted_score_diff(tmp_path: Path) -> None:
     store = ResultIndexStore(db_path=tmp_path / "scan_history.db")
     groups = [
@@ -316,6 +340,142 @@ def test_list_groups_filters_by_file_path_and_rejects_unsafe_query_values(tmp_pa
     ):
         with pytest.raises(ValueError):
             _run(store.list_groups(invalid_query))
+
+
+@pytest.mark.parametrize(
+    ("include_second_duplicate", "expected_group_present", "expected_file_count", "expected_total_size", "expected_reclaimable_size"),
+    [
+        (True, True, 2, 280, 80),
+        (False, False, 0, 0, 0),
+    ],
+)
+def test_mark_file_cleaned_updates_or_deletes_ready_group(
+    tmp_path: Path,
+    include_second_duplicate: bool,
+    expected_group_present: bool,
+    expected_file_count: int,
+    expected_total_size: int,
+    expected_reclaimable_size: int,
+) -> None:
+    store = ResultIndexStore(db_path=tmp_path / "scan_history.db")
+    keep_file = _media_file("file-keep", path="/library/Movie/keep.mkv", size=200, quality_score=0.95)
+    cleaned_file = _media_file("file-cleaned", path="/library/Movie/cleaned.mkv", size=100, quality_score=0.2)
+    files = [keep_file, cleaned_file]
+    if include_second_duplicate:
+        files.append(_media_file("file-other", path="/library/Movie/other.mkv", size=80, quality_score=0.4))
+    group = _group(
+        "group-1",
+        media_title="Movie",
+        files=files,
+        recommended_file_id="file-keep",
+        reclaimable_size=sum(int(file.size) for file in files if file.file_id != "file-keep"),
+        total_size=sum(int(file.size) for file in files),
+        best_score=max(float(file.quality_score) for file in files),
+        worst_score=min(float(file.quality_score) for file in files),
+    )
+    _run(store.replace_task_snapshot("task-1", [group]))
+
+    _run(store.mark_file_cleaned("task-1", "file-cleaned", plan_id="plan-1"))
+
+    assert _run(store.get_file("task-1", "file-cleaned")) is None
+    state = _run(store.state("task-1"))
+    page = _run(store.list_groups(_query(task_id="task-1")))
+    detail = _run(store.get_group("task-1", "group-1"))
+    assert state.status == "ready"
+    assert state.group_count == (1 if expected_group_present else 0)
+    assert state.file_count == expected_file_count
+    assert page.index_status == "ready"
+    assert page.total_count == (1 if expected_group_present else 0)
+
+    if not expected_group_present:
+        assert detail is None
+        assert page.items == []
+        return
+
+    assert detail is not None
+    assert {file.file_id for file in detail.files} == {"file-keep", "file-other"}
+    assert detail.group.file_count == expected_file_count
+    assert detail.group.total_size == expected_total_size
+    assert detail.group.reclaimable_size == expected_reclaimable_size
+    assert detail.group.recommended_file_id == "file-keep"
+    assert detail.group.best_score == pytest.approx(0.95)
+    assert detail.group.worst_score == pytest.approx(0.4)
+
+
+@pytest.mark.parametrize("status", ["building", "failed", "stale"])
+def test_mark_file_cleaned_does_not_mutate_non_ready_snapshot(tmp_path: Path, status: str) -> None:
+    store = ResultIndexStore(db_path=tmp_path / "scan_history.db")
+    group = _group(
+        "group-1",
+        media_title="Movie",
+        files=[
+            _media_file("file-keep", path="/library/Movie/keep.mkv", size=200, quality_score=0.95),
+            _media_file("file-cleaned", path="/library/Movie/cleaned.mkv", size=100, quality_score=0.2),
+        ],
+        recommended_file_id="file-keep",
+        reclaimable_size=100,
+        total_size=300,
+        best_score=0.95,
+        worst_score=0.2,
+    )
+    _run(store.replace_task_snapshot("task-1", [group]))
+    _run(store.mark_state("task-1", status, error_code="build_failed"))
+    before = _run(store.state("task-1"))
+
+    _run(store.mark_file_cleaned("task-1", "file-cleaned", plan_id="plan-1"))
+
+    assert _run(store.state("task-1")) == before
+    assert _run(store.get_file("task-1", "file-cleaned")) is not None
+    assert _run(store.get_group("task-1", "group-1")) is not None
+
+
+def test_mark_file_cleaned_missing_file_does_not_rewrite_state(tmp_path: Path) -> None:
+    store = ResultIndexStore(db_path=tmp_path / "scan_history.db")
+    group = _group(
+        "group-1",
+        media_title="Movie",
+        files=[
+            _media_file("file-keep", path="/library/Movie/keep.mkv", size=200, quality_score=0.95),
+            _media_file("file-other", path="/library/Movie/other.mkv", size=100, quality_score=0.2),
+        ],
+        recommended_file_id="file-keep",
+        reclaimable_size=100,
+        total_size=300,
+        best_score=0.95,
+        worst_score=0.2,
+    )
+    _run(store.replace_task_snapshot("task-1", [group]))
+    before = _run(store.state("task-1"))
+
+    _run(store.mark_file_cleaned("task-1", "file-missing", plan_id="plan-1"))
+
+    assert _run(store.state("task-1")) == before
+    detail = _run(store.get_group("task-1", "group-1"))
+    assert detail is not None
+    assert {file.file_id for file in detail.files} == {"file-keep", "file-other"}
+
+
+def test_implicit_task_resolution_prefers_latest_ready_snapshot(tmp_path: Path) -> None:
+    store = ResultIndexStore(db_path=tmp_path / "scan_history.db")
+    ready_file = _media_file("file-ready", path="/library/ready.mkv", size=200, quality_score=0.9)
+    _run(store.replace_task_snapshot("task-ready", [_group("ready", media_title="Ready", files=[ready_file])]))
+    _run(store.mark_state("task-building", "building"))
+    _run(store.mark_state("task-failed", "failed", error_code="build_failed"))
+
+    latest_state = _run(store.state(None))
+    implicit_page = _run(store.list_groups(_query(task_id=None)))
+    implicit_file = _run(store.get_file(None, "file-ready"))
+    explicit_building_state = _run(store.state("task-building"))
+    explicit_failed_state = _run(store.state("task-failed"))
+
+    assert latest_state.status == "ready"
+    assert latest_state.task_id == "task-ready"
+    assert implicit_page.task_id == "task-ready"
+    assert implicit_page.index_status == "ready"
+    assert implicit_file is not None
+    assert implicit_file.task_id == "task-ready"
+    assert explicit_building_state.status == "building"
+    assert explicit_failed_state.status == "failed"
 
 
 def test_replace_task_snapshot_rolls_back_failed_replace_and_marks_failed(tmp_path: Path) -> None:

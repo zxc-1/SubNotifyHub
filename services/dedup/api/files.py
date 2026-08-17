@@ -20,6 +20,7 @@ from services.dedup.services.clean_plan_service import CleanPlanValidationError,
 from services.dedup.services.errors import OperationLogPersistenceError
 
 from ._schemas import (
+    CleanFileResponse,
     GetFileDetailResponse,
     GetFileThumbnailResponse,
     SetFileRecommendedResponse,
@@ -81,8 +82,12 @@ def _score_breakdown_payload(score_breakdown: Any, *, total: Optional[float]) ->
 def _files_operation_log_failed_response() -> JSONResponse:
     return JSONResponse(
         status_code=500,
-        content=_error_response("dedup.files.operation_log_failed", "文件已清理，但操作日志未保存，请检查操作日志存储状态"),
+        content=_error_response("dedup.files.operation_log_failed", "清理计划未保存，未执行任何清理，请检查计划存储状态"),
     )
+
+
+def _files_load_failed_response() -> JSONResponse:
+    return JSONResponse(status_code=500, content=_error_response("dedup.files.load_failed", "文件索引读取失败，请检查扫描结果存储状态"))
 
 
 def _files_invalid_task_id_response() -> JSONResponse:
@@ -130,6 +135,7 @@ def _files_target_dir_or_error(action: str, value: Any) -> str | None | JSONResp
 
 def _files_plan_validation_response(exc: CleanPlanValidationError) -> JSONResponse:
     code_map = {
+        "NO_SCAN_RESULT": ("dedup.files.no_scan_result", "没有扫描结果"),
         "PERMANENT_DELETE_UNSUPPORTED": ("dedup.files.invalid_action", "无效的清理方式"),
         "LOCAL_ACTION_INVALID": ("dedup.files.invalid_local_action", "无效的本地清理方式"),
         "TARGET_CID_REQUIRED": ("dedup.files.invalid_target_dir", "target_dir 必须是目录 cid（整数）"),
@@ -137,7 +143,8 @@ def _files_plan_validation_response(exc: CleanPlanValidationError) -> JSONRespon
         "DUPLICATE_FILE_IDS": ("dedup.files.invalid_request", "文件 ID 不能重复"),
     }
     code, message = code_map.get(exc.code, ("dedup.files.invalid_plan", "清理计划请求无效"))
-    return JSONResponse(status_code=400, content=_error_response(code, message))
+    status_code = 404 if exc.code == "NO_SCAN_RESULT" else 400
+    return JSONResponse(status_code=status_code, content=_error_response(code, message))
 
 
 def _normalize_optional_task_id(value: str | None) -> str | None:
@@ -153,26 +160,6 @@ def _validate_optional_task_id(value: Any, *, present: bool) -> JSONResponse | N
     if not isinstance(value, str) or not value.strip():
         return _files_invalid_task_id_response()
     return None
-
-
-def _clean_single_file_failed_response(file_id: str, result: Any) -> JSONResponse:
-    message = result.error_message or "清理失败"
-    if getattr(result, "error_code", "") == "not_found" or message == "文件不存在":
-        return JSONResponse(status_code=404, content=_error_response("dedup.files.not_found", f"文件 {file_id} 不存在"))
-    if getattr(result, "error_code", "") == "invalid_action" or message.startswith("无效的清理方式"):
-        return JSONResponse(status_code=400, content=_error_response("dedup.files.invalid_action", message))
-    if getattr(result, "error_code", "") == "recommended_not_cleanable" or message == "不能清理推荐保留版本":
-        return JSONResponse(
-            status_code=400,
-            content=_error_response("dedup.files.recommended_not_cleanable", message),
-        )
-    if getattr(result, "error_code", "") == "cloud115_unavailable" or message == "Cloud115 文件操作客户端不可用":
-        return JSONResponse(status_code=503, content=_error_response("dedup.files.cloud115_unavailable", message))
-    if getattr(result, "error_code", "") == "target_dir_required" or message == "move 操作需要 target_dir":
-        return JSONResponse(status_code=400, content=_error_response("dedup.files.target_dir_required", message))
-    if getattr(result, "error_code", "") == "invalid_target_dir" or message == "target_dir 必须是目录 cid（整数）":
-        return JSONResponse(status_code=400, content=_error_response("dedup.files.invalid_target_dir", message))
-    return JSONResponse(status_code=400, content=_error_response("dedup.files.clean_failed", message))
 
 
 @router.get("/files/{file_id}", response_class=JSONResponse, response_model=GetFileDetailResponse)
@@ -195,7 +182,10 @@ async def get_file_detail(
 
     from services.dedup import get_index_service
 
-    detail = await get_index_service().get_file_detail(normalized_task_id, file_id)
+    try:
+        detail = await get_index_service().get_file_detail(normalized_task_id, file_id)
+    except Exception:
+        return _files_load_failed_response()
 
     if detail is None:
         return JSONResponse(status_code=404, content=_error_response("dedup.files.not_found", f"文件 {file_id} 不存在"))
@@ -268,7 +258,7 @@ async def set_file_recommended(
     )
 
 
-@router.post("/files/{file_id}/clean", response_class=JSONResponse, response_model=None)
+@router.post("/files/{file_id}/clean", response_class=JSONResponse, response_model=CleanFileResponse)
 async def clean_single_file(
     request: Request,
     file_id: str,
@@ -296,41 +286,26 @@ async def clean_single_file(
     normalized_task_id = _normalize_optional_task_id(task_id if isinstance(task_id, str) else None)
 
     plan_service = get_clean_plan_service()
-    if plan_service is not None:
-        try:
-            plan = await plan_service.preview(
-                CleanPlanRequest(
-                    file_ids=(file_id,),
-                    action=action,
-                    target_dir=target_dir,
-                    local_action=local_action,
-                    task_id=normalized_task_id,
-                )
-            )
-        except CleanPlanValidationError as exc:
-            return _files_plan_validation_response(exc)
-        return _success_response(plan.to_dict() if hasattr(plan, "to_dict") else plan)
-
-    from services.dedup import get_file_ops_service
-
-    service = get_file_ops_service()
+    if plan_service is None:
+        return JSONResponse(
+            status_code=503,
+            content=_error_response("dedup.files.plan_service_unavailable", "清理计划服务不可用"),
+        )
     try:
-        result = await service.clean_file(file_id, action, target_dir, normalized_task_id)
+        plan = await plan_service.preview(
+            CleanPlanRequest(
+                file_ids=(file_id,),
+                action=action,
+                target_dir=target_dir,
+                local_action=local_action,
+                task_id=normalized_task_id,
+            )
+        )
+    except CleanPlanValidationError as exc:
+        return _files_plan_validation_response(exc)
     except OperationLogPersistenceError:
         return _files_operation_log_failed_response()
-
-    if not result.success:
-        return _clean_single_file_failed_response(file_id, result)
-
-    return _success_response(
-        {
-            "file_id": result.file_id,
-            "action": result.action,
-            "released_size": result.released_size,
-            "target_path": result.target_path,
-            "message": "文件已清理",
-        }
-    )
+    return _success_response(plan.to_dict() if hasattr(plan, "to_dict") else plan)
 
 
 @router.get("/files/{file_id}/thumbnail", response_class=JSONResponse, response_model=GetFileThumbnailResponse)
@@ -353,7 +328,10 @@ async def get_file_thumbnail(
 
     from services.dedup import get_index_service
 
-    detail = await get_index_service().get_file_detail(normalized_task_id, file_id)
+    try:
+        detail = await get_index_service().get_file_detail(normalized_task_id, file_id)
+    except Exception:
+        return _files_load_failed_response()
 
     if detail is None:
         return JSONResponse(status_code=404, content=_error_response("dedup.files.not_found", f"文件 {file_id} 不存在"))

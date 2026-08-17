@@ -15,6 +15,8 @@ from core.bootstrap import create_app
 from services.dedup.api import groups as groups_api
 from services.dedup.api.base import get_admin_user as get_dedup_admin_user
 from services.dedup.models.media import DuplicateGroup, MediaFile
+from services.dedup.models.provenance import MediaProvenance
+from services.dedup.models.scoring import ScoreBreakdown
 from services.dedup.services.index_service import IndexService
 from services.dedup.stores.result_index_store import ResultIndexStore
 
@@ -160,6 +162,142 @@ def test_file_detail_get_reads_sql_index_without_file_ops(monkeypatch: pytest.Mo
     assert data["is_recommended"] is True
     assert data["group_id"] == "group-1"
     assert data["group_title"] == "Indexed Movie"
+
+
+def test_index_service_get_file_restores_payload_parent_id_provenance_and_score_breakdown(tmp_path: Path) -> None:
+    store = ResultIndexStore(db_path=tmp_path / "scan_history.db")
+    service = IndexService(result_store=store)
+    expected_breakdown = ScoreBreakdown(total=0.95, details={"quality": 0.95})
+    expected_provenance = MediaProvenance(
+        data_source="emby",
+        strm_path="/library/Movie/keep.strm",
+        playback_identity="acct-1:42",
+        cloud115_file_id="42",
+        cloud115_parent_cid=991,
+        emby_item_id="emby-9",
+        ownership="owned",
+    )
+    keep_file = MediaFile(
+        file_id="file-2",
+        path="/library/Movie/keep.strm",
+        name="keep.strm",
+        size=200,
+        sha1="B" * 40,
+        pick_code="pick-2",
+        file_status="modified",
+        resolution="2160p",
+        quality_score=0.95,
+        score_breakdown=expected_breakdown,
+        is_recommended=True,
+        data_source="emby",
+        parent_id=991,
+        provenance=expected_provenance.to_dict(),  # type: ignore[arg-type]
+    )
+    group = _group(
+        "group-1",
+        files=[keep_file, _media_file("file-1", path="/library/Movie/drop.mkv", size=100, quality_score=0.2)],
+        recommended_file_id="file-2",
+    )
+    _run(store.replace_task_snapshot("task-1", [group]))
+
+    restored = _run(service.get_file("task-1", "file-2"))
+
+    assert isinstance(restored, MediaFile)
+    assert restored.file_id == "file-2"
+    assert restored.parent_id == 991
+    assert restored.pick_code == "pick-2"
+    assert restored.file_status == "modified"
+    assert restored.resolution == "2160p"
+    assert restored.quality_score == 0.95
+    assert restored.is_recommended is True
+    assert restored.score_breakdown == expected_breakdown
+    assert restored.provenance == expected_provenance
+
+
+def test_index_service_group_detail_prefers_materialized_strm_path(tmp_path: Path) -> None:
+    db_path = tmp_path / "scan_history.db"
+    store = ResultIndexStore(db_path)
+    service = IndexService(result_store=store)
+    strm_path = str((tmp_path / "Movie.mkv.strm").resolve())
+    file = MediaFile(
+        file_id="emby:1",
+        path="https://media.example/play?fileId=42",
+        name="Movie.mkv",
+        size=100,
+        data_source="emby",
+        provenance=MediaProvenance(
+            data_source="emby",
+            strm_path=strm_path,
+            playback_identity=":42",
+            cloud115_file_id=None,
+            cloud115_parent_cid=None,
+            emby_item_id="1",
+            ownership="unresolved",
+        ),
+    )
+    group = _group("group-strm", files=[file])
+    _run(store.replace_task_snapshot("task-strm", [group]))
+
+    detail = _run(service.get_group_detail("task-strm", "group-strm", api_prefix="/admin/api/dedup"))
+
+    assert detail is not None
+    assert detail["files"][0]["path"] == strm_path
+
+
+def test_index_service_failed_state_is_not_reported_as_empty_results(tmp_path: Path) -> None:
+    store = ResultIndexStore(tmp_path / "scan_history.db")
+    service = IndexService(result_store=store)
+    _run(store.mark_state("task-failed", "failed", error_code="build_failed"))
+
+    with pytest.raises(RuntimeError, match="task-failed"):
+        _run(
+            service.list_groups(
+                task_id="task-failed",
+                page=1,
+                page_size=20,
+                sort_by="reclaimable_size",
+                sort_order="desc",
+                media_type=None,
+                match_type=None,
+                path_filter=None,
+                api_prefix="/admin/api/dedup",
+            )
+        )
+
+
+def test_index_service_marks_legacy_115_rows_without_identity_as_unresolved(tmp_path: Path) -> None:
+    store = ResultIndexStore(db_path=tmp_path / "scan_history.db")
+    service = IndexService(result_store=store)
+    legacy_file = MediaFile(
+        file_id="42",
+        path="/115/Movie.mkv",
+        name="Movie.mkv",
+        size=200,
+        data_source="115",
+        parent_id=7,
+    )
+    _run(store.replace_task_snapshot("task-legacy", [_group("group-1", files=[legacy_file])]))
+
+    restored = _run(service.get_file("task-legacy", "42"))
+
+    assert isinstance(restored, MediaFile)
+    assert restored.provenance is not None
+    assert restored.provenance.ownership == "unresolved"
+    assert restored.provenance.verified_account_identity is None
+
+
+def test_index_service_mark_file_cleaned_delegates_to_result_store() -> None:
+    calls: list[tuple[str | None, str, str]] = []
+
+    class _ResultStore:
+        async def mark_file_cleaned(self, task_id: str | None, file_id: str, *, plan_id: str) -> None:
+            calls.append((task_id, file_id, plan_id))
+
+    service = IndexService(result_store=_ResultStore())  # type: ignore[arg-type]
+
+    _run(service.mark_file_cleaned("task-1", "file-2", plan_id="plan-1"))
+
+    assert calls == [("task-1", "file-2", "plan-1")]
 
 
 @pytest.mark.asyncio

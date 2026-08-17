@@ -254,4 +254,69 @@ describe('useDedupApi', () => {
       details: { task_id: 'scan-1' },
     } satisfies Partial<ApiError>)
   })
+
+  it('clean.preview/execute 使用冻结计划合同，而不是把 file_ids 直接发给 execute', async () => {
+    const post = vi
+      .fn()
+      .mockResolvedValueOnce({
+        success: true,
+        data: { plan_id: 'plan-1', items: [], summary: { allowed: 1 } },
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        data: { plan_id: 'plan-1', status: 'completed', items: [] },
+      })
+    const dedupApi = withApiClient({ post }, () => useDedupApi())
+
+    const plan = await dedupApi.clean.preview({
+      file_ids: ['file-1'],
+      action: 'trash',
+      task_id: 'scan-1',
+    })
+    const result = await dedupApi.clean.execute({ plan_id: plan.plan_id })
+
+    expect(post).toHaveBeenNthCalledWith(1, '/admin/api/dedup/clean/preview', {
+      file_ids: ['file-1'],
+      action: 'trash',
+      local_action: 'quarantine',
+      task_id: 'scan-1',
+    })
+    expect(post).toHaveBeenNthCalledWith(2, '/admin/api/dedup/clean/execute', { plan_id: 'plan-1' })
+    expect(result).toMatchObject({ plan_id: 'plan-1', status: 'completed' })
+  })
+
+  it('files.clean 传递 action 并在单文件计划后执行冻结 plan', async () => {
+    const post = vi
+      .fn()
+      .mockResolvedValueOnce({ success: true, data: { plan_id: 'plan-file-1' } })
+      .mockResolvedValueOnce({
+        success: true,
+        data: { plan_id: 'plan-file-1', status: 'completed', success_count: 1, failed_count: 0 },
+      })
+    const dedupApi = withApiClient({ post }, () => useDedupApi())
+
+    const result = await dedupApi.files.clean('file-1', { task_id: 'scan-1' })
+
+    expect(post).toHaveBeenNthCalledWith(1, '/admin/api/dedup/files/file-1/clean', {
+      action: 'trash',
+      local_action: 'quarantine',
+      task_id: 'scan-1',
+    })
+    expect(post).toHaveBeenNthCalledWith(2, '/admin/api/dedup/clean/execute', { plan_id: 'plan-file-1' })
+    expect(result).toMatchObject({ plan_id: 'plan-file-1', status: 'completed' })
+  })
+
+  it('files.clean 遇到阻塞计划时不执行 plan', async () => {
+    const post = vi.fn().mockResolvedValueOnce({
+      success: true,
+      data: {
+        plan_id: 'blocked-plan',
+        summary: { executable_items: 0, blocked_items: 1 },
+      },
+    })
+    const dedupApi = withApiClient({ post }, () => useDedupApi())
+
+    await expect(dedupApi.files.clean('file-1')).rejects.toThrow('1 个文件无法清理，请刷新扫描结果')
+    expect(post).toHaveBeenCalledTimes(1)
+  })
 })

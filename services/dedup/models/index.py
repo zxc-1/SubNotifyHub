@@ -149,6 +149,7 @@ class StrmCatalogRow:
     strm_path: str
     target_url: str
     playback_identity: str
+    cloud115_reference: str | None
     cloud115_file_id: str | None
     cloud115_parent_cid: int | None
     ownership_hint: str
@@ -168,6 +169,7 @@ class StrmCatalogRow:
             strm_path=_str_value(_row_value(row, "strm_path")),
             target_url=_str_value(_row_value(row, "target_url")),
             playback_identity=_str_value(_row_value(row, "playback_identity")),
+            cloud115_reference=_optional_str_value(_row_value(row, "cloud115_reference")),
             cloud115_file_id=_optional_str_value(_row_value(row, "cloud115_file_id")),
             cloud115_parent_cid=None if parent_cid is None else int(parent_cid),
             ownership_hint=_str_value(_row_value(row, "ownership_hint")),

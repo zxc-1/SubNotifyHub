@@ -7,6 +7,7 @@ from typing import Optional
 
 from ._envelope import DedupSuccessEnvelope, _StrictData
 from ._shared import ScoreBreakdownItem
+from .clean import CleanPlanData
 
 
 class FileDetailData(_StrictData):
@@ -50,14 +51,13 @@ class FileRecommendData(_StrictData):
     message: str
 
 
-class FileCleanData(_StrictData):
-    """``POST /files/{file_id}/clean`` 的 ``data`` 子结构。"""
+class FileCleanData(CleanPlanData):
+    """``POST /files/{file_id}/clean`` 返回 provenance-aware clean plan。
 
-    file_id: str
-    action: str
-    released_size: int
-    target_path: Optional[str] = None
-    message: str
+    保留 ``FileCleanData`` 这个公开名称用于兼容历史 import，但字段合同与
+    ``CleanPlanData`` 完全一致；旧的 ``file_id/action/released_size`` 形状
+    已不再是这个 endpoint 的成功响应。
+    """
 
 
 class FileThumbnailData(_StrictData):

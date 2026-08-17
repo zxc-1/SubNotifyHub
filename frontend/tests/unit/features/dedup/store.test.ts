@@ -64,6 +64,7 @@ function createMockApi() {
     scanCancel: vi.fn(),
     groupsList: vi.fn(),
     groupsDetail: vi.fn(),
+    cleanPreview: vi.fn(),
     cleanExecute: vi.fn(),
     monitorConfig: vi.fn(),
     monitorSaveConfig: vi.fn(),
@@ -90,7 +91,7 @@ function createMockApi() {
       thumbnailUrl: vi.fn(),
     },
     clean: {
-      preview: vi.fn(),
+      preview: mocks.cleanPreview,
       execute: mocks.cleanExecute,
       batch: vi.fn(),
     },
@@ -634,7 +635,13 @@ describe('useDedupStore', () => {
 
     it('清理成功：清空选中、刷新详情和列表', async () => {
       currentMockApi.mocks.groupsDetail.mockResolvedValue(makeGroupDetail())
-      currentMockApi.mocks.cleanExecute.mockResolvedValue({ ok: true })
+      currentMockApi.mocks.cleanPreview.mockResolvedValue({ plan_id: 'plan-1' })
+      currentMockApi.mocks.cleanExecute.mockResolvedValue({
+        plan_id: 'plan-1',
+        status: 'completed',
+        success_count: 1,
+        failed_count: 0,
+      })
       currentMockApi.mocks.groupsList.mockResolvedValue({
         items: [],
         total: 0,
@@ -650,7 +657,12 @@ describe('useDedupStore', () => {
 
       expect(result.ok).toBe(true)
       expect(store.drawer.selected.size).toBe(0)
-      expect(currentMockApi.mocks.cleanExecute).toHaveBeenCalledWith({ file_ids: ['f2'] })
+      expect(currentMockApi.mocks.cleanPreview).toHaveBeenCalledWith({
+        file_ids: ['f2'],
+        action: 'trash',
+        local_action: 'quarantine',
+      })
+      expect(currentMockApi.mocks.cleanExecute).toHaveBeenCalledWith({ plan_id: 'plan-1' })
       // openGroup 和 loadGroups 被再次调用
       expect(currentMockApi.mocks.groupsDetail).toHaveBeenCalledTimes(2)
       expect(currentMockApi.mocks.groupsList).toHaveBeenCalled()
@@ -658,7 +670,7 @@ describe('useDedupStore', () => {
 
     it('清理失败：返回错误信息', async () => {
       currentMockApi.mocks.groupsDetail.mockResolvedValue(makeGroupDetail())
-      currentMockApi.mocks.cleanExecute.mockRejectedValue(new Error('清理失败'))
+      currentMockApi.mocks.cleanPreview.mockRejectedValue(new Error('清理失败'))
 
       const store = useDedupStore()
       await store.openGroup('g1')
@@ -668,6 +680,24 @@ describe('useDedupStore', () => {
 
       expect(result.ok).toBe(false)
       expect(result.detail).toBe('清理失败')
+    })
+
+    it('计划包含阻塞项时不执行并提示未清理文件', async () => {
+      currentMockApi.mocks.groupsDetail.mockResolvedValue(makeGroupDetail())
+      currentMockApi.mocks.cleanPreview.mockResolvedValue({
+        plan_id: 'blocked-plan',
+        summary: { executable_items: 0, blocked_items: 1 },
+      })
+
+      const store = useDedupStore()
+      await store.openGroup('g1')
+      store.toggleSelect('f1')
+
+      const result = await store.cleanSelected()
+
+      expect(result.ok).toBe(false)
+      expect(result.detail).toBe('1 个文件无法清理，请刷新扫描结果')
+      expect(currentMockApi.mocks.cleanExecute).not.toHaveBeenCalled()
     })
   })
 

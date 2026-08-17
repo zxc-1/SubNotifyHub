@@ -5,6 +5,7 @@ import uuid
 from typing import Any, Callable, List, Optional
 from urllib.parse import parse_qs, urlsplit
 
+from ..models.scoring import ScoreBreakdown
 from . import scanner as core
 
 
@@ -13,10 +14,30 @@ def _score_group_files(scanner: Any, files: List[Any]) -> List[Any]:
     for media_file in files:
         is_adult = media_file.is_adult or core.is_av_style(media_file.path, media_file.name)
         media_file.is_adult = is_adult
-        score, _detail = scanner._quality_scorer.score(media_file)
+        score, details = scanner._quality_scorer.score(media_file)
         media_file.quality_score = score
+        media_file.score_breakdown = _score_breakdown(score, details, is_adult=is_adult)
         scored_files.append(media_file)
     return scored_files
+
+
+def _score_breakdown(score: float, details: dict[str, float], *, is_adult: bool) -> ScoreBreakdown:
+    breakdown = ScoreBreakdown(total=score, details=details)
+    if is_adult:
+        breakdown.subtitle_score = details.get("字幕", 0.0)
+        breakdown.mosaic_score = details.get("马赛克", 0.0)
+        breakdown.resolution_score = details.get("分辨率", 0.0)
+        breakdown.source_score = details.get("画质来源", 0.0)
+        breakdown.studio_score = details.get("片商", 0.0)
+        breakdown.special_tags_score = details.get("特殊标签", 0.0)
+    else:
+        breakdown.resolution_score = details.get("分辨率", 0.0)
+        breakdown.codec_score = details.get("编码", 0.0)
+        breakdown.source_score = details.get("来源", 0.0)
+        breakdown.hdr_score = details.get("HDR", 0.0)
+        breakdown.audio_score = details.get("音轨", 0.0)
+        breakdown.release_group_score = details.get("大小/发布组", 0.0)
+    return breakdown
 
 
 def _recommend_keep(scanner: Any, files: List[Any]) -> Any:

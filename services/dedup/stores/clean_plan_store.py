@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, AsyncIterator, Mapping
 
@@ -178,11 +179,24 @@ class CleanPlanStore:
             plan = await self._load_with_conn(conn, plan_id)
             if plan is None:
                 raise KeyError(plan_id)
-            if plan.status in {"completed", "partial", "remote_failed", "local_failed", "remote_unknown"}:
+            if plan.status == "expired":
+                await conn.commit()
+                return plan
+            if plan.status == "completed":
                 await conn.commit()
                 return plan
             if plan.status == "running":
                 raise CleanPlanRunning(plan_id)
+            if _expires_at_or_before(plan.expires_at, now):
+                await conn.execute(
+                    "UPDATE dedup_clean_plans SET status = 'expired', completed_at = ? WHERE plan_id = ? AND status = ?",
+                    (now, plan_id, plan.status),
+                )
+                await conn.commit()
+                return await self.load(plan_id) or plan
+            if plan.status in {"partial", "remote_failed", "local_failed", "remote_unknown"}:
+                await conn.commit()
+                return plan
             updated = await conn.execute(
                 "UPDATE dedup_clean_plans SET status = 'running' WHERE plan_id = ? AND status = 'planned'",
                 (plan_id,),
@@ -195,8 +209,26 @@ class CleanPlanStore:
     async def mark_phase_started(self, plan_id: str, file_id: str, phase: str, *, expected_state: str, now: str) -> None:
         await self._update_phase_state(plan_id, file_id, phase, expected_state=expected_state, new_state="running", now=now)
 
-    async def mark_phase_succeeded(self, plan_id: str, file_id: str, phase: str, *, result: Mapping[str, object], now: str) -> None:
-        await self._update_phase_state(plan_id, file_id, phase, expected_state="running", new_state="succeeded", now=now, result=result)
+    async def mark_phase_succeeded(
+        self,
+        plan_id: str,
+        file_id: str,
+        phase: str,
+        *,
+        result: Mapping[str, object],
+        now: str,
+        error_code: str = "",
+    ) -> None:
+        await self._update_phase_state(
+            plan_id,
+            file_id,
+            phase,
+            expected_state="running",
+            new_state="succeeded",
+            now=now,
+            result=result,
+            error_code=error_code,
+        )
 
     async def mark_phase_failed(self, plan_id: str, file_id: str, phase: str, *, error_code: str, now: str) -> None:
         await self._update_phase_state(plan_id, file_id, phase, expected_state="running", new_state="failed", now=now, error_code=error_code)
@@ -299,3 +331,25 @@ class CleanPlanStore:
         remote_ok = remote_state in {"none", "blocked", "succeeded"}
         local_ok = local_state in {"none", "blocked", "succeeded"}
         return remote_ok and local_ok and (remote_state == "succeeded" or local_state == "succeeded")
+
+
+def _expires_at_or_before(expires_at: str, now: str) -> bool:
+    expires_at_dt = _parse_iso_datetime(expires_at)
+    now_dt = _parse_iso_datetime(now)
+    if expires_at_dt is None or now_dt is None:
+        # An invalid deadline cannot prove that execution is still authorized.
+        return True
+    return expires_at_dt <= now_dt
+
+
+def _parse_iso_datetime(value: str) -> datetime | None:
+    raw = str(value or "").strip()
+    if not raw:
+        return None
+    try:
+        parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)

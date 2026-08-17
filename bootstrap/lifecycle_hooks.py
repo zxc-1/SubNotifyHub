@@ -136,6 +136,15 @@ async def _init_deduper(app: FastAPI, bag: Any) -> None:
     bag.deduper = init_deduper(app=app, settings=bag.settings)
 
 
+async def _init_dedup_clean_runtime(app: FastAPI, bag: Any) -> None:
+    """Install the provenance-aware clean runtime before request handling."""
+
+    from services.dedup.bootstrap import init_clean_runtime
+
+    bag.dedup_clean_runtime = init_clean_runtime()
+    app.state.dedup_clean_runtime = bag.dedup_clean_runtime
+
+
 async def _wire_core_context(app: FastAPI, bag: Any) -> None:
     """Build notifier/handler/worker + expose runtime ctx."""
 
@@ -401,6 +410,7 @@ def startup_hooks() -> List[Hook]:
         Hook("persistence: init", _init_persistence, critical=True, title="初始化持久化"),
         Hook("admin_credentials: init", _init_admin_credentials, critical=True, title="初始化管理员凭证"),
         Hook("deduper: init", _init_deduper, critical=True, title="初始化去重器"),
+        Hook("dedup_clean: init", _init_dedup_clean_runtime, critical=True, title="初始化 Dedup 清理运行时"),
         Hook("core_context: wire", _wire_core_context, critical=True, title="装配核心上下文"),
         Hook("netdisk_rapid: startup", _init_netdisk_rapid_runtime, critical=True, title="初始化网盘秒传运行时"),
         Hook("crawler_import: startup", _init_crawler_import_runtime, critical=True, title="初始化爬虫导入运行时"),

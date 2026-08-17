@@ -14,4 +14,13 @@ describe('GroupDrawer local path display', () => {
     expect(pathRule).not.toContain('white-space: nowrap')
     expect(pathRule).not.toContain('text-overflow: ellipsis')
   })
+
+  it('routes every destructive action through the frozen clean-plan store flow', () => {
+    const source = readFileSync(componentPath, 'utf-8')
+
+    expect(source).toContain('store.cleanFiles([fid])')
+    expect(source).toContain('store.cleanFiles(targets)')
+    expect(source).not.toContain('store.api.files.clean(fid)')
+    expect(source).not.toContain('store.api.clean.execute({ file_ids: targets })')
+  })
 })

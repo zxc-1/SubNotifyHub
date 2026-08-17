@@ -1,5 +1,7 @@
 # Clean provenance stage report
 
+> 这是 provenance 阶段当时的 RED/GREEN 实施记录。后续 remediation 已完成运行时 bootstrap、移除单文件 legacy fallback、接入 STRM catalog/result index 并补齐 restart/retry 状态机；最终状态以 `docs/superpowers/plans/2026-08-17-dedup-crawler-remediation.md` 为准。
+
 ## Outcome
 
 本阶段已把 dedup clean 的核心后端合同推进到 provenance-aware plan / executor 形态：

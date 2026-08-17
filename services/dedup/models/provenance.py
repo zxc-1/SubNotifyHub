@@ -20,6 +20,7 @@ class MediaProvenance:
     cloud115_parent_cid: int | None
     emby_item_id: str | None
     ownership: Ownership
+    verified_account_identity: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -36,4 +37,5 @@ class MediaProvenance:
             cloud115_parent_cid=data.get("cloud115_parent_cid"),
             emby_item_id=data.get("emby_item_id"),
             ownership=str(data.get("ownership") or "unresolved"),  # type: ignore[arg-type]
+            verified_account_identity=data.get("verified_account_identity"),
         )

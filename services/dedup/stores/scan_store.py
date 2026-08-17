@@ -67,6 +67,7 @@ async def ensure_dedup_index_schema(conn: Any) -> None:
             strm_path TEXT PRIMARY KEY,
             target_url TEXT NOT NULL DEFAULT '',
             playback_identity TEXT NOT NULL DEFAULT '',
+            cloud115_reference TEXT,
             cloud115_file_id TEXT,
             cloud115_parent_cid INTEGER,
             ownership_hint TEXT NOT NULL DEFAULT '',
@@ -137,10 +138,21 @@ async def ensure_dedup_index_schema(conn: Any) -> None:
     )
 
     await _ensure_table_column(conn, "strm_catalog", "verified_account_identity", "ALTER TABLE strm_catalog ADD COLUMN verified_account_identity TEXT")
+    reference_added = await _ensure_table_column(
+        conn,
+        "strm_catalog",
+        "cloud115_reference",
+        "ALTER TABLE strm_catalog ADD COLUMN cloud115_reference TEXT",
+    )
+    if reference_added:
+        await conn.execute("UPDATE strm_catalog SET cloud115_reference = cloud115_file_id WHERE cloud115_reference IS NULL AND cloud115_file_id IS NOT NULL")
+        await conn.execute("UPDATE strm_catalog SET cloud115_file_id = NULL WHERE cloud115_file_id IS NOT NULL AND cloud115_file_id GLOB '*[^0-9]*'")
     await _ensure_table_column(conn, "dedup_result_files", "parent_cid", "ALTER TABLE dedup_result_files ADD COLUMN parent_cid INTEGER")
     await _ensure_table_column(conn, "dedup_result_files", "provenance_json", "ALTER TABLE dedup_result_files ADD COLUMN provenance_json TEXT")
 
     await conn.execute("CREATE INDEX IF NOT EXISTS idx_strm_catalog_identity ON strm_catalog(playback_identity)")
+    await conn.execute("CREATE INDEX IF NOT EXISTS idx_strm_catalog_cloud115_reference ON strm_catalog(cloud115_reference)")
+    await conn.execute("CREATE INDEX IF NOT EXISTS idx_strm_catalog_cloud115_file_id ON strm_catalog(cloud115_file_id)")
     await conn.execute("CREATE INDEX IF NOT EXISTS idx_strm_catalog_media_key ON strm_catalog(media_key, loose_key)")
     await conn.execute("CREATE INDEX IF NOT EXISTS idx_dedup_groups_sort ON dedup_result_groups(task_id, reclaimable_size DESC, group_id)")
     await conn.execute("CREATE INDEX IF NOT EXISTS idx_dedup_groups_media ON dedup_result_groups(task_id, media_type, match_type)")
@@ -153,9 +165,11 @@ async def _table_column_names(conn: Any, table: str) -> set[str]:
     return {str((row["name"] if hasattr(row, "keys") else row[1]) or "").strip() for row in rows}
 
 
-async def _ensure_table_column(conn: Any, table: str, column: str, alter_sql: str) -> None:
-    if column not in await _table_column_names(conn, table):
-        await conn.execute(alter_sql)
+async def _ensure_table_column(conn: Any, table: str, column: str, alter_sql: str) -> bool:
+    if column in await _table_column_names(conn, table):
+        return False
+    await conn.execute(alter_sql)
+    return True
 
 
 def _scan_time_sort_key(scan_time: str) -> datetime:

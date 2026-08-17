@@ -13,6 +13,7 @@ from typing import Any as _Any
 if TYPE_CHECKING:
     MediaScanner: _Any
     get_media_scanner: _Any
+    reset_media_scanner: _Any
     Cleaner: _Any
     get_cleaner: _Any
     reset_cleaner: _Any
@@ -41,10 +42,12 @@ if TYPE_CHECKING:
     get_file_ops_service: _Any
     IndexService: _Any
     get_index_service: _Any
+    set_index_service: _Any
 
 __all__ = [
     "MediaScanner",
     "get_media_scanner",
+    "reset_media_scanner",
     "Cleaner",
     "get_cleaner",
     "reset_cleaner",
@@ -73,6 +76,7 @@ __all__ = [
     "get_file_ops_service",
     "IndexService",
     "get_index_service",
+    "set_index_service",
 ]
 
 _EXPORT_MAP = {
@@ -92,6 +96,7 @@ _EXPORT_MAP = {
     "get_file_ops_service": ".file_ops",
     "IndexService": ".index_service",
     "get_index_service": ".index_service",
+    "set_index_service": ".index_service",
     "BatchLogActionResult": ".ingest_monitor",
     "IngestMonitor": ".ingest_monitor",
     "LogActionResult": ".ingest_monitor",
@@ -101,6 +106,7 @@ _EXPORT_MAP = {
     "get_dedup_notifier": ".notifier",
     "MediaScanner": ".scanner",
     "get_media_scanner": ".scanner",
+    "reset_media_scanner": ".scanner",
     "CronParser": ".scheduler",
     "DedupScheduler": ".scheduler",
     "ScheduleConfig": ".scheduler",

@@ -50,19 +50,22 @@ class FileFingerprint:
     inode: int
     size: int
     mtime_ns: int
+    sha256: str | None = None
 
-    def to_dict(self) -> dict[str, int]:
+    def to_dict(self) -> dict[str, int | str | None]:
         return asdict(self)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any] | None) -> "FileFingerprint | None":
         if data is None:
             return None
+        sha256 = data.get("sha256")
         return cls(
             device=int(data.get("device") or 0),
             inode=int(data.get("inode") or 0),
             size=int(data.get("size") or 0),
             mtime_ns=int(data.get("mtime_ns") or 0),
+            sha256=str(sha256).lower() if sha256 else None,
         )
 
 

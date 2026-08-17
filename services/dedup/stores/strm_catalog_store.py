@@ -117,6 +117,26 @@ class StrmCatalogStore:
             row = await cursor.fetchone()
         return StrmCatalogRow.from_row(row) if row is not None else None
 
+    async def get_by_cloud115_file_id(self, cloud_reference: str) -> StrmCatalogRow | None:
+        """Resolve either a playback reference/pickcode or canonical numeric fid."""
+
+        reference = str(cloud_reference or "").strip()
+        if not reference:
+            return None
+        async with self._connection() as conn:
+            cursor = await conn.execute(
+                """
+                SELECT *
+                FROM strm_catalog
+                WHERE cloud115_reference = ? OR cloud115_file_id = ?
+                ORDER BY strm_path ASC
+                LIMIT 1
+                """,
+                (reference, reference),
+            )
+            row = await cursor.fetchone()
+        return StrmCatalogRow.from_row(row) if row is not None else None
+
     async def _prepare_external_connection(self, conn: Any) -> None:
         if aiosqlite is not None:
             conn.row_factory = aiosqlite.Row
@@ -130,10 +150,10 @@ class StrmCatalogStore:
         await conn.executemany(
             """
             INSERT INTO strm_catalog (
-                strm_path, target_url, playback_identity, cloud115_file_id,
+                strm_path, target_url, playback_identity, cloud115_reference, cloud115_file_id,
                 cloud115_parent_cid, ownership_hint, verified_account_identity,
                 media_key, loose_key, poster_path, mtime_ns, size_bytes, indexed_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             values,
         )
@@ -144,6 +164,7 @@ def _catalog_row_values(row: StrmCatalogRow) -> tuple[Any, ...]:
         row.strm_path,
         row.target_url,
         row.playback_identity,
+        row.cloud115_reference,
         row.cloud115_file_id,
         None if row.cloud115_parent_cid is None else int(row.cloud115_parent_cid),
         row.ownership_hint,

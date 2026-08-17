@@ -7,7 +7,9 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Protocol
 
@@ -101,9 +103,46 @@ class BatchResult:
     failed_items: int = 0
     batches_completed: int = 0
     errors: List[str] = field(default_factory=list)
+    error_codes: List[str] = field(default_factory=list)
 
 
 ProgressCallback = Callable[[int, int, str], None]
+_SOURCE_ABSENT_115_ERRNOS = {20018, 50015, 90008, 231011, 430004}
+_CLOUD115_ERRNO_KEYS = ("errno", "errNo", "errcode", "errCode", "code", "msg_code")
+
+
+def is_cloud115_source_not_found(exc: BaseException) -> bool:
+    """Recognize source-absent SDK errors without matching error text."""
+
+    current: BaseException | None = exc
+    seen: set[int] = set()
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, OSError) and getattr(current, "errno", None) == errno.ENOENT and _cloud115_response_errno(current) in _SOURCE_ABSENT_115_ERRNOS:
+            return True
+        cause = getattr(current, "__cause__", None) or getattr(current, "__context__", None)
+        current = cause if isinstance(cause, BaseException) else None
+    return False
+
+
+def _cloud115_response_errno(exc: BaseException) -> int | None:
+    candidates = (
+        getattr(exc, "message", None),
+        getattr(exc, "strerror", None),
+        exc.args[1] if len(getattr(exc, "args", ())) > 1 else None,
+    )
+    for candidate in candidates:
+        if not isinstance(candidate, Mapping):
+            continue
+        for key in _CLOUD115_ERRNO_KEYS:
+            value = candidate.get(key)
+            if value is None or isinstance(value, bool):
+                continue
+            try:
+                return int(value)
+            except (TypeError, ValueError):
+                continue
+    return None
 
 
 class Cloud115FileOps:
@@ -396,6 +435,8 @@ class Cloud115FileOps:
             except Exception as e:
                 result.failed_items += len(batch)
                 result.errors.append(f"Batch {batch_idx}: {str(e)}")
+                if is_cloud115_source_not_found(e):
+                    result.error_codes.append("REMOTE_SOURCE_NOT_FOUND")
 
             if progress_callback:
                 progress_callback(

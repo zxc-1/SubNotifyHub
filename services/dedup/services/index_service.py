@@ -9,12 +9,18 @@ from urllib.parse import quote
 from core.logging import get_biz_logger_adapter
 
 from ..models.index import GroupPageQuery, IndexedFile, IndexedGroup, IndexState
+from ..models.media import MediaFile
+from ..models.provenance import MediaProvenance
 from ..stores.result_index_store import SORT_COLUMNS, ResultIndexStore
 from .file_ops import FileDetail
 
 logger = get_biz_logger_adapter(__name__)
 
 _VALID_SORT_ORDERS = {"asc", "desc"}
+
+
+class IndexUnavailableError(RuntimeError):
+    """Raised when a materialized snapshot failed to build."""
 
 
 class IndexService:
@@ -53,6 +59,8 @@ class IndexService:
             path_filter=_normalize_optional_text(path_filter),
         )
         page_data = await self._result_store.list_groups(query)
+        if page_data.index_status == "failed":
+            raise IndexUnavailableError(f"result index failed: {page_data.task_id or task_id or 'unknown'}")
         if page_data.index_status != "ready":
             return {
                 "groups": [],
@@ -90,6 +98,7 @@ class IndexService:
 
     async def get_group_detail(self, task_id: str | None, group_id: str, *, api_prefix: str) -> dict[str, Any] | None:
         state = await self._result_store.state(task_id)
+        _raise_if_failed(state)
         if state.status != "ready":
             return None
         normalized_task_id = state.task_id
@@ -102,8 +111,22 @@ class IndexService:
         group_payload["files"] = [_group_file_payload(file) for file in detail.files]
         return group_payload
 
+    async def get_file(self, task_id: str | None, file_id: str) -> MediaFile | None:
+        state = await self._result_store.state(task_id)
+        _raise_if_failed(state)
+        if state.status != "ready":
+            return None
+        normalized_task_id = state.task_id
+        if normalized_task_id is None:
+            return None
+        indexed_file = await self._result_store.get_file(normalized_task_id, file_id)
+        if indexed_file is None:
+            return None
+        return _media_file_from_indexed_file(indexed_file)
+
     async def get_file_detail(self, task_id: str | None, file_id: str) -> FileDetail | None:
         state = await self._result_store.state(task_id)
+        _raise_if_failed(state)
         if state.status != "ready":
             return None
         normalized_task_id = state.task_id
@@ -114,6 +137,9 @@ class IndexService:
             return None
         group = await self._result_store.get_group(normalized_task_id, indexed_file.group_id)
         return _file_detail_from_index(indexed_file, group.group.media_title if group else None)
+
+    async def mark_file_cleaned(self, task_id: str | None, file_id: str, *, plan_id: str) -> None:
+        await self._result_store.mark_file_cleaned(task_id, file_id, plan_id=plan_id)
 
 
 def _normalize_task_id(value: str | None) -> str | None:
@@ -171,6 +197,17 @@ def _payload_dict(payload_json: str | None) -> dict[str, Any]:
     return payload if isinstance(payload, dict) else {}
 
 
+def _raise_if_failed(state: IndexState) -> None:
+    if state.status == "failed":
+        raise IndexUnavailableError(f"result index failed: {state.task_id or 'unknown'}")
+
+
+def _display_path(file: IndexedFile) -> str:
+    provenance = file.provenance or {}
+    strm_path = str(provenance.get("strm_path") or "").strip()
+    return strm_path or file.path
+
+
 def _group_summary_payload(group: IndexedGroup, *, api_prefix: str) -> dict[str, Any]:
     payload = _payload_dict(group.payload_json)
     return {
@@ -203,7 +240,7 @@ def _group_file_payload(file: IndexedFile) -> dict[str, Any]:
     score_breakdown = payload.get("score_breakdown")
     return {
         "file_id": file.file_id,
-        "path": file.path,
+        "path": _display_path(file),
         "name": file.name,
         "size": file.size,
         "sha1": file.sha1,
@@ -230,7 +267,7 @@ def _file_detail_from_index(file: IndexedFile, group_title: str | None) -> FileD
     score_breakdown = payload.get("score_breakdown")
     return FileDetail(
         file_id=file.file_id,
-        path=file.path,
+        path=_display_path(file),
         name=file.name,
         size=file.size,
         sha1=file.sha1,
@@ -253,6 +290,43 @@ def _file_detail_from_index(file: IndexedFile, group_title: str | None) -> FileD
         group_title=group_title,
         thumbnail_url=None,
     )
+
+
+def _media_file_from_indexed_file(file: IndexedFile) -> MediaFile:
+    payload = _payload_dict(file.payload_json)
+    parent_id = payload.get("parent_id")
+    if parent_id is None:
+        parent_id = payload.get("parent_cid")
+    if parent_id is None:
+        parent_id = file.parent_cid
+    provenance = file.provenance
+    if provenance is None and str(file.data_source or "").strip().lower() == "115":
+        # Rows written before credential-bound provenance existed must never be
+        # treated as owned after a credential switch.  Force a marker so the
+        # resolver can fail closed until the source is rescanned.
+        provenance = MediaProvenance(
+            data_source="115",
+            strm_path=None,
+            playback_identity=None,
+            cloud115_file_id=None,
+            cloud115_parent_cid=None,
+            emby_item_id=None,
+            ownership="unresolved",
+        ).to_dict()
+    data = {
+        **payload,
+        "file_id": file.file_id,
+        "path": _display_path(file),
+        "name": file.name,
+        "size": file.size,
+        "sha1": file.sha1,
+        "is_recommended": file.is_recommended,
+        "data_source": file.data_source,
+        "parent_id": parent_id,
+        "provenance": provenance,
+    }
+    data.pop("parent_cid", None)
+    return MediaFile.from_dict(data)
 
 
 def _poster_url_from_path(poster_path: str | None, *, api_prefix: str) -> str | None:
@@ -291,3 +365,10 @@ def get_index_service() -> IndexService:
     if _index_service is None:
         _index_service = IndexService()
     return _index_service
+
+
+def set_index_service(service: IndexService | None) -> None:
+    """Publish the index snapshot used by scan finalization and GET APIs."""
+
+    global _index_service
+    _index_service = service

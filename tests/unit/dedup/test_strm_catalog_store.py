@@ -7,6 +7,7 @@ from pathlib import Path
 import aiosqlite
 
 from services.dedup.models.index import StrmCatalogRow
+from services.dedup.stores import scan_store
 from services.dedup.stores.strm_catalog_store import StrmCatalogStore
 
 
@@ -47,6 +48,7 @@ def _row(
     strm_path: str,
     target_url: str,
     playback_identity: str,
+    cloud115_reference: str | None = None,
     cloud115_file_id: str | None = None,
     cloud115_parent_cid: int | None = None,
     ownership_hint: str = "",
@@ -62,6 +64,7 @@ def _row(
         strm_path=strm_path,
         target_url=target_url,
         playback_identity=playback_identity,
+        cloud115_reference=cloud115_reference,
         cloud115_file_id=cloud115_file_id,
         cloud115_parent_cid=cloud115_parent_cid,
         ownership_hint=ownership_hint,
@@ -86,7 +89,58 @@ def test_strm_catalog_store_migrates_legacy_schema_idempotently(tmp_path: Path) 
     second_columns = _columns(db_path, "strm_catalog")
 
     assert "verified_account_identity" in first_columns
+    assert "cloud115_reference" in first_columns
     assert first_columns == second_columns
+
+
+def test_schema_column_helper_reports_only_the_single_migration_write(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        async with aiosqlite.connect(tmp_path / "schema.db") as conn:
+            await conn.execute("CREATE TABLE sample (id INTEGER PRIMARY KEY)")
+
+            existing = await scan_store._ensure_table_column(conn, "sample", "id", "ALTER TABLE sample ADD COLUMN id INTEGER")
+            added = await scan_store._ensure_table_column(conn, "sample", "value", "ALTER TABLE sample ADD COLUMN value TEXT")
+            repeated = await scan_store._ensure_table_column(conn, "sample", "value", "ALTER TABLE sample ADD COLUMN value TEXT")
+
+            assert existing is False
+            assert added is True
+            assert repeated is False
+
+    _run(scenario())
+
+
+def test_strm_catalog_store_migration_never_leaves_legacy_pickcode_as_writable_fid(tmp_path: Path) -> None:
+    db_path = tmp_path / "scan_history.db"
+    _seed_legacy_catalog_schema(db_path)
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO strm_catalog (
+                strm_path, target_url, playback_identity, cloud115_file_id,
+                cloud115_parent_cid, ownership_hint, media_key, loose_key,
+                size_bytes, indexed_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                "/media/emby/Movie.strm",
+                "https://media.example/play?fileId=pickcode42",
+                ":pickcode42",
+                "pickcode42",
+                None,
+                "owned",
+                "movie",
+                "movie",
+                1,
+                "2026-08-17T00:00:00+00:00",
+            ),
+        )
+        conn.commit()
+
+    row = _run(StrmCatalogStore(db_path=db_path).get_by_path("/media/emby/Movie.strm"))
+
+    assert row is not None
+    assert row.cloud115_reference == "pickcode42"
+    assert row.cloud115_file_id is None
 
 
 def test_strm_catalog_store_replace_snapshot_round_trips_identity_and_path_lookup(tmp_path: Path) -> None:
@@ -97,7 +151,8 @@ def test_strm_catalog_store_replace_snapshot_round_trips_identity_and_path_looku
             strm_path="/media/show/episode-01.strm",
             target_url="https://play.local/one",
             playback_identity="share-1:file-1",
-            cloud115_file_id="file-1",
+            cloud115_reference="pickcode-1",
+            cloud115_file_id="42001",
             cloud115_parent_cid=991,
             ownership_hint="owner",
             verified_account_identity="acct-1",
@@ -125,10 +180,14 @@ def test_strm_catalog_store_replace_snapshot_round_trips_identity_and_path_looku
 
     by_identity = _run(store.resolve("share-1:file-1"))
     by_path = _run(store.get_by_path("/media/show/episode-01.strm"))
+    by_cloud_reference = _run(store.get_by_cloud115_file_id("pickcode-1"))
+    by_numeric_fid = _run(store.get_by_cloud115_file_id("42001"))
     missing = _run(store.resolve("missing"))
 
     assert by_identity == rows[0]
     assert by_path == rows[0]
+    assert by_cloud_reference == rows[0]
+    assert by_numeric_fid == rows[0]
     assert missing is None
 
     _run(store.replace_snapshot(rows[1:]))

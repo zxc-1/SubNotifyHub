@@ -12,11 +12,13 @@ import asyncio
 import re
 from importlib import import_module
 from typing import Any, Callable, Dict, List, Optional, Tuple
+from urllib.parse import parse_qs, urlsplit
 
 from core.logging import get_biz_logger_adapter
 from core.media_identity import extract_code, is_av_style  # noqa: F401
 from core.task_registry import create_task_logged  # noqa: F401
 
+from ..bootstrap import get_clean_runtime
 from ..core.quality_scorer import QualityScorer
 from ..models import (
     DuplicateGroup,
@@ -29,9 +31,26 @@ from ..stores.incremental_store import (
     IncrementalStore,
     get_incremental_store,
 )
+from ..stores.strm_catalog_store import StrmCatalogStore
 from ..stores.task_store import TaskStore, get_task_store
+from .provenance_resolver import ProvenanceResolver
+from .strm_catalog_builder import StrmCatalogBuilder
 
 logger = get_biz_logger_adapter(__name__)
+
+
+def _runtime_account_identity() -> str:
+    try:
+        from ..bootstrap import get_config_provider
+
+        provider = get_config_provider()
+        getter = getattr(provider, "get_cloud115_account_identity", None)
+        if callable(getter):
+            return str(getter() or "").strip()
+    except Exception:
+        logger.debug("Unable to resolve the configured 115 account identity", exc_info=True)
+    return ""
+
 
 # 视频文件扩展名
 VIDEO_EXTENSIONS = {
@@ -190,10 +209,31 @@ class MediaScanner:
         task_store: Optional[TaskStore] = None,
         quality_scorer: Optional[QualityScorer] = None,
         incremental_store: Optional[IncrementalStore] = None,
+        strm_catalog_builder: Any | None = None,
+        provenance_resolver: Any | None = None,
     ) -> None:
         self._task_store = task_store or get_task_store()
         self._quality_scorer = quality_scorer or QualityScorer()
         self._incremental_store = incremental_store or get_incremental_store()
+        self._owned_cloud115_file_ids: set[str] = set()
+        self._owned_cloud115_files_by_reference: dict[str, dict[str, Any]] = {}
+        runtime = get_clean_runtime()
+        self._account_identity = str(getattr(runtime, "account_identity", "") or "").strip() if runtime is not None else _runtime_account_identity()
+        if strm_catalog_builder is None or provenance_resolver is None:
+            catalog = runtime.catalog if runtime is not None else StrmCatalogStore()
+            self._strm_catalog_builder = strm_catalog_builder or StrmCatalogBuilder(
+                catalog=catalog,
+                roots=getattr(runtime, "strm_roots", None) if runtime is not None else None,
+                account_identity=self._account_identity,
+                ownership_facts=self._ownership_facts_for_target,
+            )
+            self._provenance_resolver = provenance_resolver or ProvenanceResolver(
+                catalog=catalog,
+                account_identity=self._account_identity,
+            )
+        else:
+            self._strm_catalog_builder = strm_catalog_builder
+            self._provenance_resolver = provenance_resolver
         self._running_tasks: Dict[str, asyncio.Task] = {}
         self._cancel_flags: Dict[str, bool] = {}
         self._pause_flags: Dict[str, bool] = {}
@@ -202,6 +242,30 @@ class MediaScanner:
         self._scan_stats: Dict[str, Dict[str, Any]] = {}
         # 串行化 start_scan 的“查活跃任务 → 创建”，挡住双击并发起两个任务扫同一库。
         self._start_lock = asyncio.Lock()
+
+    def _ownership_facts_for_target(self, target_url: str) -> dict[str, str] | None:
+        """Authorize only file IDs observed through the authenticated 115 scan."""
+
+        try:
+            query = parse_qs(urlsplit(str(target_url or "")).query)
+        except ValueError:
+            return None
+        values = query.get("fileId") or query.get("file_id") or []
+        reference = str(values[0] if values else "").strip()
+        if not reference:
+            return None
+        if not self._account_identity:
+            return None
+        file_facts = self._owned_cloud115_files_by_reference.get(reference)
+        if file_facts is None and reference.isdecimal() and reference in self._owned_cloud115_file_ids:
+            file_facts = {"cloud115_file_id": reference, "cloud115_parent_cid": None}
+        if file_facts is None:
+            return None
+        return {
+            "ownership_hint": "owned",
+            "verified_account_identity": self._account_identity,
+            **file_facts,
+        }
 
     async def start_scan(
         self,
@@ -385,3 +449,37 @@ def get_media_scanner() -> MediaScanner:
     if _media_scanner is None:
         _media_scanner = MediaScanner()
     return _media_scanner
+
+
+def reset_media_scanner() -> None:
+    """Cancel scans bound to an old credential snapshot and drop the singleton."""
+
+    global _media_scanner
+    scanner = _media_scanner
+    _media_scanner = None
+    if scanner is None:
+        return
+
+    running_tasks = getattr(scanner, "_running_tasks", None)
+    if not isinstance(running_tasks, dict):
+        return
+    cancel_flags = getattr(scanner, "_cancel_flags", None)
+    pause_events = getattr(scanner, "_pause_events", None)
+    for task_id, task in list(running_tasks.items()):
+        done = getattr(task, "done", None)
+        try:
+            is_done = bool(done()) if callable(done) else False
+        except Exception:
+            is_done = False
+        if is_done:
+            continue
+        if isinstance(cancel_flags, dict):
+            cancel_flags[task_id] = True
+        pause_event = pause_events.get(task_id) if isinstance(pause_events, dict) else None
+        if pause_event is not None:
+            setter = getattr(pause_event, "set", None)
+            if callable(setter):
+                setter()
+        cancel = getattr(task, "cancel", None)
+        if callable(cancel):
+            cancel()

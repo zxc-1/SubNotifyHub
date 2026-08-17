@@ -54,6 +54,7 @@ if TYPE_CHECKING:
     get_scan_store: _Any
     MediaScanner: _Any
     get_media_scanner: _Any
+    reset_media_scanner: _Any
     Cleaner: _Any
     get_cleaner: _Any
     reset_cleaner: _Any
@@ -135,6 +136,7 @@ __all__ = [
     # Services
     "MediaScanner",
     "get_media_scanner",
+    "reset_media_scanner",
     "Cleaner",
     "get_cleaner",
     "reset_cleaner",
@@ -224,6 +226,7 @@ _EXPORT_MAP = {
     # services
     "MediaScanner": ".services",
     "get_media_scanner": ".services",
+    "reset_media_scanner": ".services",
     "Cleaner": ".services",
     "get_cleaner": ".services",
     "reset_cleaner": ".services",

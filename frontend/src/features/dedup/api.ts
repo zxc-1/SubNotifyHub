@@ -184,6 +184,50 @@ export interface GroupFile {
   [key: string]: unknown
 }
 
+export type CleanAction = 'move' | 'trash'
+export type CleanLocalAction = 'none' | 'quarantine'
+
+export interface CleanPlanRequest {
+  file_ids: string[]
+  action: CleanAction
+  target_dir?: string | number | null
+  local_action?: CleanLocalAction
+  task_id?: string | null
+}
+
+export interface CleanPlan {
+  plan_id: string
+  task_id?: string | null
+  request?: CleanPlanRequest
+  items?: Array<Record<string, unknown>>
+  summary?: Record<string, number>
+  status?: string
+  created_at?: string
+  expires_at?: string
+  [key: string]: unknown
+}
+
+export interface CleanExecutionResult {
+  plan_id: string
+  status: string
+  success_count?: number
+  failed_count?: number
+  items?: Array<Record<string, unknown>>
+  [key: string]: unknown
+}
+
+export function cleanPlanBlockedCount(plan: CleanPlan, expectedCount: number): number {
+  const summary = plan.summary ?? {}
+  const blockedFromItems = (plan.items ?? []).filter(
+    (item) => item.allowed === false || item.status === 'blocked',
+  ).length
+  return Math.max(
+    Number(summary.blocked_items ?? 0),
+    blockedFromItems,
+    expectedCount - Number(summary.executable_items ?? expectedCount),
+  )
+}
+
 export interface MonitorConfig {
   enabled: boolean
   watch_paths?: string[]
@@ -363,8 +407,22 @@ export function useDedupApi() {
           `/files/${encodeURIComponent(fileId)}/recommend`,
         )
       },
-      clean(fileId: string) {
-        return P<{ ok?: boolean }>(`/files/${encodeURIComponent(fileId)}/clean`)
+      async clean(
+        fileId: string,
+        options: { action?: CleanAction; local_action?: CleanLocalAction; target_dir?: string | number | null; task_id?: string | null } = {},
+      ): Promise<CleanExecutionResult> {
+        const plan = await P<CleanPlan>(`/files/${encodeURIComponent(fileId)}/clean`, {
+          action: options.action ?? 'trash',
+          local_action: options.local_action ?? 'quarantine',
+          ...(options.target_dir !== undefined ? { target_dir: options.target_dir } : {}),
+          ...(options.task_id !== undefined ? { task_id: options.task_id } : {}),
+        })
+        if (!plan.plan_id) throw new Error('清理计划创建失败：缺少 plan_id')
+        const blockedCount = cleanPlanBlockedCount(plan, 1)
+        if (blockedCount > 0) {
+          throw new Error(`${blockedCount} 个文件无法清理，请刷新扫描结果`)
+        }
+        return P<CleanExecutionResult>('/clean/execute', { plan_id: plan.plan_id })
       },
       thumbnailUrl(fileId: string) {
         return `${PREFIX}/files/${encodeURIComponent(fileId)}/thumbnail`
@@ -373,11 +431,14 @@ export function useDedupApi() {
 
     // ===== clean =====
     clean: {
-      preview(body: { file_ids: string[] }) {
-        return P<{ items: GroupFile[]; total_size: number }>('/clean/preview', body)
+      preview(body: CleanPlanRequest) {
+        return P<CleanPlan>('/clean/preview', {
+          ...body,
+          local_action: body.local_action ?? 'quarantine',
+        })
       },
-      execute(body: { file_ids: string[] }) {
-        return P<{ ok?: boolean; op_id?: string }>('/clean/execute', body)
+      execute(body: { plan_id: string }) {
+        return P<CleanExecutionResult>('/clean/execute', body)
       },
       batch(body: { group_ids: string[]; recommend_only?: boolean }) {
         return P<{ ok?: boolean; op_id?: string }>('/clean/batch', body)

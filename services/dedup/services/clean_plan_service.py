@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import uuid
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+from inspect import isawaitable
 from typing import Any, Callable
 
 from services.dedup.models.clean_plan import CleanPlan, CleanPlanItem, CleanPlanSummary, CleanRequest
@@ -54,6 +56,7 @@ class CleanPlanService:
 
     async def preview(self, request: CleanRequest) -> CleanPlan:
         self._validate_request(request)
+        request = await self._bind_task_id(request)
         plan_id = self._id_factory()
         items: list[CleanPlanItem] = []
         for file_id in request.file_ids:
@@ -78,8 +81,35 @@ class CleanPlanService:
         await self._store.save(plan)
         return plan
 
+    async def _bind_task_id(self, request: CleanRequest) -> CleanRequest:
+        """Freeze the index snapshot used by a plan when the caller omits task_id."""
+
+        if request.task_id is not None:
+            state = await self.index_state(request.task_id)
+            if state is not None:
+                state_task_id = str(getattr(state, "task_id", "") or "").strip()
+                if getattr(state, "status", None) != "ready" or state_task_id != request.task_id:
+                    raise CleanPlanValidationError("NO_SCAN_RESULT")
+            return request
+        state = await self.index_state(None)
+        if state is None:
+            return request
+        task_id = str(getattr(state, "task_id", "") or "").strip()
+        if getattr(state, "status", None) != "ready" or not task_id:
+            raise CleanPlanValidationError("NO_SCAN_RESULT")
+        return replace(request, task_id=task_id)
+
     async def load(self, plan_id: str) -> CleanPlan | None:
         return await self._store.load(plan_id)
+
+    async def index_state(self, task_id: str | None) -> Any:
+        """Return the state of the exact SQL snapshot used to build plans."""
+
+        state_getter = getattr(self._index, "state", None)
+        if not callable(state_getter):
+            return None
+        state = state_getter(task_id)
+        return await state if isawaitable(state) else state
 
     async def _plan_item(self, *, plan_id: str, file: MediaFile, provenance: MediaProvenance, request: CleanRequest) -> CleanPlanItem:
         warnings: list[str] = []
@@ -93,13 +123,19 @@ class CleanPlanService:
 
         local_action = "none"
         local_preview: QuarantinePreview | None = None
+        local_quarantine_failed = False
         if request.local_action == "quarantine" and provenance.strm_path:
             try:
                 local_preview = await self._quarantine.preview(provenance.strm_path, plan_id)
                 local_action = "quarantine"
             except QuarantinePolicyError as exc:
                 local_action = "blocked"
+                local_quarantine_failed = True
                 warnings.append(exc.code)
+
+        if local_quarantine_failed and remote_action in {"move", "trash"}:
+            remote_action = "blocked"
+            warnings.append("LOCAL_QUARANTINE_REQUIRED")
 
         if file.is_recommended:
             remote_action = "blocked"

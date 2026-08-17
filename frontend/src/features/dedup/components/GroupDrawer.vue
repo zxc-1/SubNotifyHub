@@ -89,7 +89,7 @@ async function onCleanFile(fid: string): Promise<void> {
   if (!ok) return
   busy.value = true
   try {
-    await store.api.files.clean(fid)
+    await store.cleanFiles([fid])
     toast.success('已清理 1 个文件')
     await reloadCurrent()
   } catch (err) {
@@ -145,7 +145,7 @@ async function onCleanRecommended(): Promise<void> {
   if (!ok) return
   busy.value = true
   try {
-    await store.api.clean.execute({ file_ids: targets })
+    await store.cleanFiles(targets)
     toast.success(`已发起清理 ${targets.length} 个文件`)
     await reloadCurrent()
   } catch (err) {

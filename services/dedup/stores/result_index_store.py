@@ -60,6 +60,7 @@ _FILE_PAYLOAD_EXPLICIT = {
     "size",
     "size_bytes",
     "data_source",
+    "parent_id",
     "parent_cid",
     "is_recommended",
     "sha1",
@@ -189,6 +190,105 @@ class ResultIndexStore:
             row = await cursor.fetchone()
         return IndexedFile.from_row(row) if row is not None else None
 
+    async def mark_file_cleaned(self, task_id: str | None, file_id: str, *, plan_id: str) -> None:
+        normalized_file_id = str(file_id or "").strip()
+        if not normalized_file_id:
+            return
+        async with self._connection() as conn:
+            resolved_task_id = await self._resolve_task_id(conn, task_id)
+            if resolved_task_id is None:
+                return
+            await conn.execute("BEGIN")
+            try:
+                state = await self._state_on_connection(conn, resolved_task_id)
+                if state.status != "ready":
+                    await conn.rollback()
+                    return
+                file_cursor = await conn.execute(
+                    "SELECT * FROM dedup_result_files WHERE task_id = ? AND file_id = ? LIMIT 1",
+                    (resolved_task_id, normalized_file_id),
+                )
+                file_row = await file_cursor.fetchone()
+                if file_row is None:
+                    await conn.rollback()
+                    return
+                group_id = str(file_row["group_id"])
+                await conn.execute(
+                    "DELETE FROM dedup_result_files WHERE task_id = ? AND file_id = ?",
+                    (resolved_task_id, normalized_file_id),
+                )
+                group_cursor = await conn.execute(
+                    "SELECT * FROM dedup_result_groups WHERE task_id = ? AND group_id = ? LIMIT 1",
+                    (resolved_task_id, group_id),
+                )
+                group_row = await group_cursor.fetchone()
+                if group_row is not None:
+                    remaining_cursor = await conn.execute(
+                        """
+                        SELECT *
+                        FROM dedup_result_files
+                        WHERE task_id = ? AND group_id = ?
+                        ORDER BY file_id ASC
+                        """,
+                        (resolved_task_id, group_id),
+                    )
+                    remaining_rows = await remaining_cursor.fetchall()
+                    if len(remaining_rows) < 2:
+                        await conn.execute(
+                            "DELETE FROM dedup_result_files WHERE task_id = ? AND group_id = ?",
+                            (resolved_task_id, group_id),
+                        )
+                        await conn.execute(
+                            "DELETE FROM dedup_result_groups WHERE task_id = ? AND group_id = ?",
+                            (resolved_task_id, group_id),
+                        )
+                    else:
+                        remaining_files = [IndexedFile.from_row(row) for row in remaining_rows]
+                        recommended_file = max(
+                            remaining_files,
+                            key=lambda item: (_indexed_file_quality_score(item), item.size),
+                        )
+                        recommended_file_id = recommended_file.file_id
+                        scores = [_indexed_file_quality_score(item) for item in remaining_files]
+                        total_size = sum(item.size for item in remaining_files)
+                        reclaimable_size = total_size - recommended_file.size
+                        await conn.execute(
+                            """
+                            UPDATE dedup_result_groups
+                            SET file_count = ?, total_size = ?, reclaimable_size = ?, recommended_file_id = ?, best_score = ?, worst_score = ?
+                            WHERE task_id = ? AND group_id = ?
+                            """,
+                            (
+                                len(remaining_files),
+                                total_size,
+                                reclaimable_size,
+                                recommended_file_id,
+                                max(scores),
+                                min(scores),
+                                resolved_task_id,
+                                group_id,
+                            ),
+                        )
+                        await conn.execute(
+                            """
+                            UPDATE dedup_result_files
+                            SET is_recommended = CASE WHEN file_id = ? THEN 1 ELSE 0 END
+                            WHERE task_id = ? AND group_id = ?
+                            """,
+                            (recommended_file_id, resolved_task_id, group_id),
+                        )
+                else:
+                    await conn.execute(
+                        "DELETE FROM dedup_result_files WHERE task_id = ? AND group_id = ?",
+                        (resolved_task_id, group_id),
+                    )
+                group_count, file_count = await _count_snapshot_rows(conn, resolved_task_id)
+                await _write_ready_state(conn, resolved_task_id, group_count=group_count, file_count=file_count)
+                await conn.commit()
+            except Exception:
+                await conn.rollback()
+                raise
+
     async def replace_task_snapshot(
         self,
         task_id: str,
@@ -255,6 +355,7 @@ class ResultIndexStore:
             """
             SELECT task_id
             FROM dedup_index_state
+            WHERE status = 'ready'
             ORDER BY COALESCE(built_at, started_at, '') DESC, task_id DESC
             LIMIT 1
             """
@@ -441,7 +542,10 @@ def _snapshot_rows(task_id: str, groups: Sequence[DuplicateGroup]) -> tuple[list
 def _file_row_values(task_id: str, group_id: str, recommended_file_id: str, file_obj: Any) -> tuple[Any, ...]:
     file_data = _object_to_dict(file_obj)
     file_id = _string_field(file_obj, file_data, "file_id")
-    parent_cid = _optional_int_field(file_obj, file_data, "parent_cid")
+    parent_cid = _optional_int_field(file_obj, file_data, "parent_id")
+    if parent_cid is None:
+        # Accept legacy callers that still expose the storage-column name.
+        parent_cid = _optional_int_field(file_obj, file_data, "parent_cid")
     provenance = _provenance_field(file_obj, file_data)
     file_payload = {key: value for key, value in file_data.items() if key not in _FILE_PAYLOAD_EXPLICIT}
     is_recommended = bool(_value_for(file_obj, file_data, "is_recommended", False)) or bool(recommended_file_id and file_id == recommended_file_id)
@@ -524,6 +628,26 @@ def _provenance_field(obj: Any, data: dict[str, Any]) -> dict[str, object] | Non
 
 def _json_dumps(payload: dict[str, object]) -> str:
     return json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def _payload_dict(payload_json: str | None) -> dict[str, Any]:
+    raw = str(payload_json or "").strip()
+    if not raw:
+        return {}
+    try:
+        payload = json.loads(raw)
+    except json.JSONDecodeError:
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def _indexed_file_quality_score(file: IndexedFile) -> float:
+    payload = _payload_dict(file.payload_json)
+    raw_score = payload.get("quality_score", 0.0)
+    try:
+        return float(raw_score or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
 
 
 def _now_utc() -> str:

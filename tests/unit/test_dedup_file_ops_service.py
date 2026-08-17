@@ -61,10 +61,21 @@ async def test_get_file_detail_does_not_fallback_to_latest_when_task_id_blank(bl
 
 
 @pytest.mark.asyncio
-async def test_clean_file_returns_stable_error_code_for_not_found() -> None:
+async def test_clean_file_does_not_lookup_missing_file_on_legacy_path() -> None:
     service = FileOpsService(task_store=_TaskStore([_group()]))
 
     result = await service.clean_file("missing-file", "trash", task_id="task-1")
 
     assert result.success is False
-    assert result.error_code == "not_found"
+    assert result.error_code == "legacy_clean_disabled"
+
+
+@pytest.mark.asyncio
+async def test_clean_file_legacy_destructive_path_is_disabled() -> None:
+    service = FileOpsService(task_store=_TaskStore([_group()]))
+
+    result = await service.clean_file("file-1", "trash", task_id="task-1")
+
+    assert result.success is False
+    assert result.error_code == "legacy_clean_disabled"
+    assert result.released_size == 0

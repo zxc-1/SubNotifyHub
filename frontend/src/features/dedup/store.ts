@@ -383,11 +383,46 @@ export const useDedupStore = defineStore('dedup', () => {
     drawer.selected = new Set(drawer.selected)
   }
 
+  async function executeTrashPlan(fileIds: string[]): Promise<void> {
+    const taskId = groups.task_id || scan.task_id || undefined
+    const plan = await api.clean.preview({
+      file_ids: fileIds,
+      action: 'trash',
+      local_action: 'quarantine',
+      ...(taskId ? { task_id: taskId } : {}),
+    })
+    if (!plan?.plan_id) throw new Error('清理计划创建失败：缺少 plan_id')
+    const summary = plan.summary ?? {}
+    const blockedFromItems = (plan.items ?? []).filter(
+      (item) => item.allowed === false || item.status === 'blocked',
+    ).length
+    const blockedCount = Math.max(
+      Number(summary.blocked_items ?? 0),
+      blockedFromItems,
+      fileIds.length - Number(summary.executable_items ?? fileIds.length),
+    )
+    if (blockedCount > 0) {
+      throw new Error(`${blockedCount} 个文件无法清理，请刷新扫描结果`)
+    }
+    const result = await api.clean.execute({ plan_id: plan.plan_id })
+    const successCount = Number(result?.success_count ?? 0)
+    const failedCount = Number(result?.failed_count ?? 0)
+    if (result?.status !== 'completed' || successCount < 1 || failedCount > 0) {
+      throw new Error(`清理失败：${failedCount > 0 ? `${failedCount} 个文件未清理` : '没有可清理的文件'}`)
+    }
+  }
+
+  async function cleanFiles(fileIds: string[]): Promise<void> {
+    const normalized = fileIds.map((fileId) => String(fileId).trim()).filter(Boolean)
+    if (!normalized.length) throw new Error('没有可清理的文件')
+    await executeTrashPlan(normalized)
+  }
+
   async function cleanSelected(): Promise<{ ok: boolean; detail?: string }> {
     const ids = Array.from(drawer.selected)
     if (!ids.length) return { ok: false, detail: '没有选中文件' }
     try {
-      await api.clean.execute({ file_ids: ids })
+      await cleanFiles(ids)
       drawer.selected = new Set()
       await openGroup(drawer.groupId!)
       await loadGroups()
@@ -507,6 +542,7 @@ export const useDedupStore = defineStore('dedup', () => {
     openGroup,
     closeDrawer,
     toggleSelect,
+    cleanFiles,
     cleanSelected,
     // monitor
     loadMonitorConfig,

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -9,7 +10,7 @@ from services.dedup.models.clean_plan import CleanRequest
 from services.dedup.models.media import MediaFile
 from services.dedup.models.provenance import MediaProvenance
 from services.dedup.services.clean_plan_service import CleanPlanService, CleanPlanValidationError
-from services.dedup.services.local_quarantine import LocalQuarantine
+from services.dedup.services.local_quarantine import LocalQuarantine, QuarantinePolicyError
 from services.dedup.stores.clean_plan_store import CleanPlanStore
 
 
@@ -118,6 +119,163 @@ async def test_shared_reference_blocks_remote_but_can_plan_local_quarantine(tmp_
     assert plan.items[0].local_action == "quarantine"
     assert plan.items[0].warnings == ("REMOTE_OWNERSHIP_UNVERIFIED",)
     assert plan.summary.remote_items == 0
+
+
+@pytest.mark.asyncio
+async def test_missing_remote_source_can_only_plan_local_quarantine(tmp_path: Path) -> None:
+    media_root = tmp_path / "media" / "emby" / "TV" / "Season 01"
+    strm = write_strm(media_root, "Show.S01E01.strm", "https://media.example/play?fileId=missing-pick-code")
+    file = MediaFile(file_id="emby:missing", path=str(strm), name=strm.name, size=strm.stat().st_size, data_source="emby")
+    provenance = MediaProvenance(
+        data_source="emby",
+        strm_path=str(strm.resolve()),
+        playback_identity="account-a:missing-pick-code",
+        cloud115_file_id=None,
+        cloud115_parent_cid=None,
+        emby_item_id="missing",
+        ownership="unresolved",
+    )
+    service = _service_for(tmp_path, files=[file], provenances={file.file_id: provenance})
+
+    plan = await service.preview(CleanRequest(file_ids=(file.file_id,), action="trash", local_action="quarantine", task_id="scan-1"))
+
+    item = plan.items[0]
+    assert item.allowed is True
+    assert item.remote_action == "blocked"
+    assert item.local_action == "quarantine"
+    assert item.provenance.cloud115_file_id is None
+    assert item.warnings == ("REMOTE_OWNERSHIP_UNVERIFIED",)
+    assert plan.summary.remote_items == 0
+    assert plan.summary.local_items == 1
+
+
+@pytest.mark.asyncio
+async def test_quarantine_policy_failure_blocks_remote_action(tmp_path: Path) -> None:
+    file = MediaFile(file_id="emby:9", path="/media/Movie.strm", name="Movie.strm", size=10, data_source="emby")
+    provenance = MediaProvenance(
+        data_source="emby",
+        strm_path="/media/Movie.strm",
+        playback_identity="account-a:42",
+        cloud115_file_id="42",
+        cloud115_parent_cid=7,
+        emby_item_id="9",
+        ownership="owned",
+    )
+
+    class _FailingQuarantine:
+        async def preview(self, strm_path: str, plan_id: str) -> object:  # noqa: ARG002
+            raise QuarantinePolicyError("LOCAL_PATH_OUTSIDE_ROOT")
+
+    service = CleanPlanService(
+        index=FakeIndex([file]),
+        resolver=FakeResolver({file.file_id: provenance}),
+        store=CleanPlanStore(tmp_path / "dedup.db"),
+        quarantine=_FailingQuarantine(),  # type: ignore[arg-type]
+        id_factory=lambda: "plan-quarantine-failure",
+    )
+
+    plan = await service.preview(CleanRequest(file_ids=(file.file_id,), action="trash", local_action="quarantine", task_id="scan-1"))
+
+    item = plan.items[0]
+    assert item.allowed is False
+    assert item.remote_action == "blocked"
+    assert item.local_action == "blocked"
+    assert "LOCAL_PATH_OUTSIDE_ROOT" in item.warnings
+
+
+@pytest.mark.asyncio
+async def test_preview_binds_latest_task_id_before_execution(tmp_path: Path) -> None:
+    file = MediaFile(file_id="emby:9", path="/media/Movie.mkv", name="Movie.mkv", size=10, data_source="emby")
+    provenance = MediaProvenance(
+        data_source="emby",
+        strm_path=None,
+        playback_identity=None,
+        cloud115_file_id="42",
+        cloud115_parent_cid=7,
+        emby_item_id="9",
+        ownership="owned",
+    )
+    index = FakeIndex([file])
+    index.state = lambda task_id: _ready_state(task_id)  # type: ignore[attr-defined]
+    service = CleanPlanService(
+        index=index,
+        resolver=FakeResolver({file.file_id: provenance}),
+        store=CleanPlanStore(tmp_path / "dedup.db"),
+        quarantine=object(),  # type: ignore[arg-type]
+        id_factory=lambda: "plan-bound-task",
+    )
+
+    plan = await service.preview(CleanRequest(file_ids=(file.file_id,), action="trash", local_action="none"))
+
+    assert plan.task_id == "scan-1"
+    assert plan.request.task_id == "scan-1"
+
+
+@pytest.mark.asyncio
+async def test_preview_rejects_explicit_task_when_index_is_not_ready(tmp_path: Path) -> None:
+    file = MediaFile(file_id="emby:9", path="/media/Movie.mkv", name="Movie.mkv", size=10, data_source="emby")
+    provenance = MediaProvenance(
+        data_source="emby",
+        strm_path=None,
+        playback_identity=None,
+        cloud115_file_id="42",
+        cloud115_parent_cid=7,
+        emby_item_id="9",
+        ownership="owned",
+    )
+    index = FakeIndex([file])
+
+    async def _stale_state(task_id: str | None) -> SimpleNamespace:
+        return SimpleNamespace(task_id=task_id, status="stale")
+
+    index.state = _stale_state  # type: ignore[attr-defined]
+    service = CleanPlanService(
+        index=index,
+        resolver=FakeResolver({file.file_id: provenance}),
+        store=CleanPlanStore(tmp_path / "dedup.db"),
+        quarantine=object(),  # type: ignore[arg-type]
+    )
+
+    with pytest.raises(CleanPlanValidationError) as exc_info:
+        await service.preview(CleanRequest(file_ids=(file.file_id,), action="trash", local_action="none", task_id="scan-missing"))
+
+    assert exc_info.value.code == "NO_SCAN_RESULT"
+
+
+@pytest.mark.asyncio
+async def test_preview_rejects_when_latest_index_snapshot_is_not_ready(tmp_path: Path) -> None:
+    file = MediaFile(file_id="emby:9", path="/media/Movie.mkv", name="Movie.mkv", size=10, data_source="emby")
+    provenance = MediaProvenance(
+        data_source="emby",
+        strm_path=None,
+        playback_identity=None,
+        cloud115_file_id="42",
+        cloud115_parent_cid=7,
+        emby_item_id="9",
+        ownership="owned",
+    )
+    index = FakeIndex([file])
+
+    async def _stale_state(task_id: str | None) -> SimpleNamespace:
+        return SimpleNamespace(task_id=task_id, status="stale")
+
+    index.state = _stale_state  # type: ignore[attr-defined]
+    service = CleanPlanService(
+        index=index,
+        resolver=FakeResolver({file.file_id: provenance}),
+        store=CleanPlanStore(tmp_path / "dedup.db"),
+        quarantine=object(),  # type: ignore[arg-type]
+    )
+
+    with pytest.raises(CleanPlanValidationError) as exc_info:
+        await service.preview(CleanRequest(file_ids=(file.file_id,), action="trash", local_action="none"))
+
+    assert exc_info.value.code == "NO_SCAN_RESULT"
+
+
+async def _ready_state(task_id: str | None) -> SimpleNamespace:
+    assert task_id is None
+    return SimpleNamespace(task_id="scan-1", status="ready")
 
 
 @pytest.mark.parametrize(

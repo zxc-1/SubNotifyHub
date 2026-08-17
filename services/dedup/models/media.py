@@ -47,9 +47,13 @@ class MediaFile:
     def to_dict(self) -> Dict[str, Any]:
         d = asdict(self)
         if self.score_breakdown:
-            d["score_breakdown"] = self.score_breakdown.to_dict()
+            if not isinstance(self.score_breakdown, dict):
+                d["score_breakdown"] = self.score_breakdown.to_dict()
         if self.provenance:
-            d["provenance"] = self.provenance.to_dict()
+            if hasattr(self.provenance, "to_dict"):
+                d["provenance"] = self.provenance.to_dict()
+            elif isinstance(self.provenance, dict):
+                d["provenance"] = dict(self.provenance)
         return d
 
     def to_json(self) -> str:
@@ -59,7 +63,7 @@ class MediaFile:
     def from_dict(cls, data: Dict[str, Any]) -> "MediaFile":
         data = data.copy()
         sb = data.get("score_breakdown")
-        if sb and isinstance(sb, dict):
+        if isinstance(sb, dict):
             data["score_breakdown"] = ScoreBreakdown.from_dict(sb)
         elif sb is None:
             data["score_breakdown"] = None
@@ -93,6 +97,7 @@ class DuplicateGroup:
     best_score: float = 0.0
     worst_score: float = 0.0
     is_exact_duplicate: bool = False
+    poster_path: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
         d = asdict(self)

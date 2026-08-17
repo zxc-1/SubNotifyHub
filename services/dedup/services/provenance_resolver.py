@@ -74,18 +74,41 @@ class ProvenanceResolver:
     async def resolve(self, file: MediaFile, *, task_id: str | None = None) -> MediaProvenance:
         del task_id
         if file.data_source == "115" and _is_numeric_id(file.file_id):
+            current_identity = str(self._account_identity or "").strip()
+            previous_identity = str(getattr(file.provenance, "verified_account_identity", "") or "").strip()
+            if not current_identity or (file.provenance is not None and previous_identity != current_identity):
+                return MediaProvenance(
+                    data_source="115",
+                    strm_path=None,
+                    playback_identity=None,
+                    cloud115_file_id=None,
+                    cloud115_parent_cid=None,
+                    emby_item_id=None,
+                    ownership="unresolved",
+                )
+            catalog_row = None
+            pick_code = str(getattr(file, "pick_code", "") or "").strip()
+            lookup = getattr(self._catalog, "get_by_cloud115_file_id", None)
+            if pick_code and callable(lookup):
+                catalog_row = await lookup(pick_code)
             return MediaProvenance(
                 data_source="115",
-                strm_path=None,
-                playback_identity=None,
+                strm_path=str(getattr(catalog_row, "strm_path", "") or "") or None,
+                playback_identity=str(getattr(catalog_row, "playback_identity", "") or "") or None,
                 cloud115_file_id=str(file.file_id),
                 cloud115_parent_cid=file.parent_id,
                 emby_item_id=None,
                 ownership="owned",
+                verified_account_identity=current_identity,
             )
 
         strm_path = _strm_path_for(file)
         row = await self._catalog.get_by_path(strm_path) if strm_path else None
+        if row is None:
+            playback_identity = _playback_identity(str(getattr(file, "path", "") or ""))
+            resolve = getattr(self._catalog, "resolve", None)
+            if playback_identity and callable(resolve):
+                row = await resolve(playback_identity)
         if row is None:
             return MediaProvenance(
                 data_source=_source_for(file),
@@ -97,6 +120,7 @@ class ProvenanceResolver:
                 ownership="unresolved" if strm_path else "not_applicable",
             )
 
+        strm_path = str(getattr(row, "strm_path", "") or strm_path) or None
         target_url = str(getattr(row, "target_url", "") or "")
         identity = str(getattr(row, "playback_identity", "") or "") or _playback_identity(target_url) or None
         cloud115_file_id = getattr(row, "cloud115_file_id", None)
@@ -109,7 +133,7 @@ class ProvenanceResolver:
         if owner != "owned" or not cloud115_file_id:
             return MediaProvenance(
                 data_source=_source_for(file),
-                strm_path=str(getattr(row, "strm_path", "") or strm_path),
+                strm_path=strm_path,
                 playback_identity=identity,
                 cloud115_file_id=None,
                 cloud115_parent_cid=None,
@@ -118,10 +142,11 @@ class ProvenanceResolver:
             )
         return MediaProvenance(
             data_source=_source_for(file),
-            strm_path=str(getattr(row, "strm_path", "") or strm_path),
+            strm_path=strm_path,
             playback_identity=identity,
             cloud115_file_id=str(cloud115_file_id),
             cloud115_parent_cid=getattr(row, "cloud115_parent_cid", None),
             emby_item_id=_emby_id(file),
             ownership="owned",
+            verified_account_identity=str(self._account_identity or "").strip() or None,
         )

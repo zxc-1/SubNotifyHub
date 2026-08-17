@@ -362,7 +362,7 @@ async def scan_emby(
 
 
 def parse_115_item(scanner: Any, item: dict, parent_cid: int = 0) -> Any:
-    del scanner, parent_cid
+    del scanner
     file_id = str(item.get("fid") or item.get("file_id") or item.get("id") or item.get("cid") or "")
     name = str(item.get("n") or item.get("file_name") or item.get("name") or "")
 
@@ -391,6 +391,11 @@ def parse_115_item(scanner: Any, item: dict, parent_cid: int = 0) -> Any:
     except (ValueError, TypeError):
         mtime = None
 
+    try:
+        parent_id = int(parent_cid)
+    except (TypeError, ValueError):
+        parent_id = None
+
     return core.MediaFile(
         file_id=file_id,
         name=name,
@@ -400,4 +405,5 @@ def parse_115_item(scanner: Any, item: dict, parent_cid: int = 0) -> Any:
         pick_code=pick_code,
         is_directory=is_directory,
         mtime=mtime,
+        parent_id=parent_id,
     )
