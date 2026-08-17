@@ -73,6 +73,7 @@ def test_enqueue_writes_best_candidate_article_magnet_and_meta(monkeypatch) -> N
 
 def test_existing_failed_best_task_is_retried(monkeypatch) -> None:
     retried: list[str] = []
+    enqueued: list[str] = []
     best = candidate("2")
     ranking = DeliveryRanking(requested_article_id="1", group_key="n:ssis-001", best=best, candidates=[best])
 
@@ -80,6 +81,7 @@ def test_existing_failed_best_task_is_retried(monkeypatch) -> None:
         return ranking
 
     async def fake_enqueue(pool, **kwargs):  # noqa: ANN001, ARG001
+        enqueued.append(str(kwargs["article_id"]))
         return False
 
     async def fake_retry(pool, task_id):  # noqa: ANN001
@@ -96,6 +98,7 @@ def test_existing_failed_best_task_is_retried(monkeypatch) -> None:
     assert result.already is True
     assert result.task_id == "task-1"
     assert retried == ["task-1"]
+    assert enqueued == []
 
 
 def test_existing_pending_running_submitted_returns_already_queued(monkeypatch) -> None:

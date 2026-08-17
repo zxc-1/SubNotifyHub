@@ -87,7 +87,8 @@ def _delivery_meta(
 
 
 async def _load_existing_task(pool: Any, *, article_id: str, target: DeliveryTarget) -> dict[str, Any] | None:
-    return await pool.fetchone_optional(
+    normalized_article_id = int(str(article_id).strip())
+    existing = await pool.fetchone_optional(
         """
         SELECT id, status
         FROM crawler.crawler_delivery_tasks
@@ -95,10 +96,46 @@ async def _load_existing_task(pool: Any, *, article_id: str, target: DeliveryTar
         ORDER BY COALESCE(updated_at, created_at) DESC, created_at DESC
         LIMIT 1
         """,
-        int(str(article_id).strip()),
+        normalized_article_id,
         target.provider,
         target.target_key,
     )
+    if existing is not None:
+        return existing
+
+    # Older rows predate the frozen target contract.  A default 115 target has
+    # no CID to compare, so it may safely retry the most recent legacy 115 row;
+    # an explicit CID never falls through to an ambiguous legacy path.
+    if target.provider == "115" and target.directory_cid is None:
+        return await pool.fetchone_optional(
+            """
+            SELECT id, status
+            FROM crawler.crawler_delivery_tasks
+            WHERE article_id=$1
+              AND deliver_to='115'
+              AND (target_key IS NULL OR target_key='' OR target_key LIKE 'legacy:115:%')
+            ORDER BY COALESCE(updated_at, created_at) DESC, created_at DESC
+            LIMIT 1
+            """,
+            normalized_article_id,
+        )
+
+    if target.provider == "cd2" and target.save_path:
+        return await pool.fetchone_optional(
+            """
+            SELECT id, status
+            FROM crawler.crawler_delivery_tasks
+            WHERE article_id=$1
+              AND deliver_to='cd2'
+              AND save_path=$2
+              AND (target_key IS NULL OR target_key='' OR target_key='legacy:cd2:' || $2)
+            ORDER BY COALESCE(updated_at, created_at) DESC, created_at DESC
+            LIMIT 1
+            """,
+            normalized_article_id,
+            target.save_path,
+        )
+    return None
 
 
 async def enqueue_ranked_delivery(
@@ -138,22 +175,24 @@ async def enqueue_ranked_delivery(
             "selected_article_id": selected_id,
             "group_key": ranking.group_key,
         }
-        inserted = await enqueue_delivery_for_article(
-            pool,
-            article_id=selected_id,
-            target=target,
-            magnet=selected.magnet,
-            meta=meta,
-            notify_enabled=notify_enabled,
-        )
-        if inserted:
-            return RankedDeliveryResult(
-                queued=True,
-                already=False,
-                **result_context,
-            )
-
         existing = await _load_existing_task(pool, article_id=selected_id, target=target)
+        if existing is None:
+            inserted = await enqueue_delivery_for_article(
+                pool,
+                article_id=selected_id,
+                target=target,
+                magnet=selected.magnet,
+                meta=meta,
+                notify_enabled=notify_enabled,
+            )
+            if inserted:
+                return RankedDeliveryResult(
+                    queued=True,
+                    already=False,
+                    **result_context,
+                )
+            existing = await _load_existing_task(pool, article_id=selected_id, target=target)
+
         status = str((existing or {}).get("status") or "").strip().lower()
         task_id = str((existing or {}).get("id") or "")
         if status == "failed" and task_id:
