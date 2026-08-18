@@ -17,13 +17,23 @@ from __future__ import annotations
 from ._envelope import DedupSuccessEnvelope
 from ._shared import MediaFileItem, ScoreBreakdownItem
 from .clean import (
+    CleanExecuteResponse,
+    CleanExecutionData,
+    CleanExecutionItemData,
     CleanFailedFileItem,
+    CleanPlanData,
+    CleanPlanItemData,
+    CleanPlanSummaryData,
+    CleanPreviewResponse,
+    CleanRequestData,
     CleanResponse,
     CleanResultData,
     ExportDuplicatesData,
     ExportDuplicatesResponse,
     ExportFileItem,
     ExportGroupItem,
+    FileFingerprintData,
+    MediaProvenanceData,
 )
 from .config import (
     AdultScoringWeightsItem,
@@ -241,6 +251,16 @@ __all__ = [
     "UpdateDedupConfigResponse",
     # clean
     "CleanFailedFileItem",
+    "CleanRequestData",
+    "FileFingerprintData",
+    "MediaProvenanceData",
+    "CleanPlanItemData",
+    "CleanPlanSummaryData",
+    "CleanPlanData",
+    "CleanPreviewResponse",
+    "CleanExecutionItemData",
+    "CleanExecutionData",
+    "CleanExecuteResponse",
     "CleanResultData",
     "CleanResponse",
     "ExportFileItem",

@@ -83,7 +83,12 @@ def _should_reset_dedup_clients(changed_keys: list[str]) -> bool:
 
 async def _post_apply_config_hook(app: Any | None, changed_keys: list[str]) -> None:
     if _should_reset_dedup_clients(changed_keys):
-        dedup_bootstrap.reset_clients()
+        state = getattr(app, "state", None) if app is not None else None
+        if state is not None:
+            state.dedup_clean_runtime = None
+        runtime = dedup_bootstrap.reset_clients()
+        if state is not None and runtime is not None:
+            state.dedup_clean_runtime = runtime
 
 
 def _build_admin_config_usecase() -> AdminConfigUsecase:

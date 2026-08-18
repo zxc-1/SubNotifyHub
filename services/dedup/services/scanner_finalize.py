@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import asyncio
 from importlib import import_module
+from inspect import isawaitable
 from typing import Any, Callable, Optional
+from urllib.parse import parse_qs, urlsplit
 
 from core.time_utils import utc_now_iso_z
 
@@ -52,6 +54,175 @@ async def _groups_from_history_result(result: Any) -> tuple[Any, str | None]:
     if result is None:
         return None, None
     return result.groups, result.task_id
+
+
+def _scanner_account_identity(scanner: Any) -> str:
+    configured = str(getattr(scanner, "_account_identity", "") or "").strip()
+    if configured:
+        return configured
+    resolver = getattr(scanner, "_provenance_resolver", None)
+    return str(getattr(resolver, "_account_identity", "") or "").strip()
+
+
+def _owned_115_file_ids_from_files(files: Any) -> set[str]:
+    return set(_owned_115_files_by_reference_from_files(files))
+
+
+def _owned_115_files_by_reference_from_files(files: Any) -> dict[str, dict[str, Any]]:
+    owned_files: dict[str, dict[str, Any]] = {}
+    ambiguous_references: set[str] = set()
+    for file in files or ():
+        if str(getattr(file, "data_source", "") or "").strip() != "115":
+            continue
+        file_id = str(getattr(file, "file_id", "") or "").strip()
+        if not file_id.isdecimal():
+            continue
+        parent_cid = getattr(file, "parent_id", None)
+        try:
+            parent_cid = int(parent_cid) if parent_cid is not None else None
+        except (TypeError, ValueError):
+            parent_cid = None
+        facts = {"cloud115_file_id": file_id, "cloud115_parent_cid": parent_cid}
+        references = {file_id}
+        pick_code = str(getattr(file, "pick_code", "") or "").strip()
+        if pick_code:
+            references.add(pick_code)
+        for reference in references:
+            if reference in ambiguous_references:
+                continue
+            previous = owned_files.get(reference)
+            if previous is not None and previous["cloud115_file_id"] != file_id:
+                owned_files.pop(reference, None)
+                ambiguous_references.add(reference)
+                continue
+            owned_files[reference] = dict(facts)
+    return owned_files
+
+
+def _owned_115_file_ids(groups: list[Any]) -> set[str]:
+    owned_ids: set[str] = set()
+    for group in groups:
+        owned_ids.update(_owned_115_file_ids_from_files(getattr(group, "files", None)))
+    return owned_ids
+
+
+def _owned_115_files_by_reference(groups: list[Any]) -> dict[str, dict[str, Any]]:
+    files: list[Any] = []
+    for group in groups:
+        files.extend(getattr(group, "files", None) or ())
+    return _owned_115_files_by_reference_from_files(files)
+
+
+def _strm_file_id(target_url: str) -> str:
+    raw = str(target_url or "").strip()
+    if not raw:
+        return ""
+    try:
+        query = parse_qs(urlsplit(raw).query)
+    except ValueError:
+        return ""
+    values = query.get("fileId") or query.get("file_id") or [""]
+    return str(values[0] or "").strip()
+
+
+async def _call_ownership_facts(ownership_facts: Any, target_url: str) -> Any:
+    if ownership_facts is None:
+        return None
+    result = ownership_facts(target_url)
+    if isawaitable(result):
+        result = await result
+    return result
+
+
+def _compose_ownership_facts(
+    primary: Any,
+    fallback: Any,
+) -> Callable[[str], Any]:
+    async def _combined(target_url: str) -> Any:
+        primary_result = await _call_ownership_facts(primary, target_url)
+        if getattr(primary_result, "get", None) is not None and str(primary_result.get("verified_account_identity") or "").strip():
+            return primary_result
+        fallback_result = await _call_ownership_facts(fallback, target_url)
+        if getattr(fallback_result, "get", None) is not None and str(fallback_result.get("verified_account_identity") or "").strip():
+            return fallback_result
+        return primary_result if primary_result is not None else fallback_result
+
+    return _combined
+
+
+def _ownership_facts_from_scan(scanner: Any, groups: list[Any]) -> Callable[[str], Any] | None:
+    account_identity = _scanner_account_identity(scanner)
+    owned_files = dict(getattr(scanner, "_owned_cloud115_files_by_reference", {}) or {})
+    if not owned_files:
+        # Direct callers/tests may persist a pre-collected group snapshot. The
+        # normal run_scan path populates the complete source snapshot first.
+        owned_files = _owned_115_files_by_reference(groups)
+    if not owned_files:
+        for reference in set(getattr(scanner, "_owned_cloud115_file_ids", set()) or ()):
+            normalized = str(reference or "").strip()
+            if normalized.isdecimal():
+                owned_files[normalized] = {"cloud115_file_id": normalized, "cloud115_parent_cid": None}
+    if not account_identity or not owned_files:
+        return None
+
+    async def _facts(target_url: str) -> dict[str, Any] | None:
+        reference = _strm_file_id(target_url)
+        file_facts = owned_files.get(reference)
+        if file_facts is not None:
+            return {
+                "ownership_hint": "owned",
+                "verified_account_identity": account_identity,
+                **file_facts,
+            }
+        return None
+
+    return _facts
+
+
+async def _rebuild_strm_catalog(scanner: Any, groups: list[Any]) -> list[Any]:
+    builder = getattr(scanner, "_strm_catalog_builder", None)
+    if builder is None:
+        return []
+    rebuild = getattr(builder, "rebuild", None)
+    if not callable(rebuild):
+        return []
+    derived_facts = _ownership_facts_from_scan(scanner, groups)
+    original_facts = getattr(builder, "_ownership_facts", None) if hasattr(builder, "_ownership_facts") else None
+    try:
+        if derived_facts is not None and hasattr(builder, "_ownership_facts"):
+            builder._ownership_facts = _compose_ownership_facts(derived_facts, original_facts) if original_facts is not None else derived_facts
+        rows = await rebuild()
+        return list(rows or ())
+    finally:
+        if derived_facts is not None and hasattr(builder, "_ownership_facts"):
+            builder._ownership_facts = original_facts
+
+
+async def _enrich_group_provenance(scanner: Any, task_id: str, groups: list[Any]) -> None:
+    resolver = getattr(scanner, "_provenance_resolver", None)
+    if resolver is None:
+        return
+    resolve = getattr(resolver, "resolve", None)
+    if not callable(resolve):
+        return
+    for group in groups:
+        files = getattr(group, "files", None) or []
+        for file in files:
+            if file is None:
+                continue
+            provenance = await resolve(file, task_id=task_id)
+            if provenance is None:
+                continue
+            file.provenance = provenance
+
+
+async def _materialize_scan_groups(scanner: Any, task_id: str, groups: list[Any]) -> list[Any]:
+    catalog_rows = await _rebuild_strm_catalog(scanner, groups)
+    await _enrich_group_provenance(scanner, task_id, groups)
+
+    from .result_materializer import materialize_result_groups
+
+    return materialize_result_groups(groups, catalog_rows)
 
 
 async def get_duplicate_groups_with_task_id(scanner: Any, task_id: str | None = None) -> tuple[Any, str | None]:
@@ -104,11 +275,16 @@ async def _persist_scan_history(
     total_files: int,
     total_reclaimable: int,
     total_scanned: int,
+    materialized: bool = False,
 ) -> None:
     if not all(hasattr(group, "to_dict") for group in groups):
         return
 
-    from services.dedup import get_scan_store
+    if not materialized:
+        groups = await _materialize_scan_groups(scanner, task_id, groups)
+    total_groups, total_files, total_reclaimable = _summarize_groups(groups)
+
+    from services.dedup import get_index_service, get_scan_store
 
     task = await scanner._task_store.get_task(task_id)
     scan_time = getattr(task, "completed_at", None) or utc_now_iso_z(timespec="seconds")
@@ -126,6 +302,7 @@ async def _persist_scan_history(
         status="completed",
     )
     await get_scan_store().save(result)
+    await get_index_service().replace_task_snapshot(task_id, groups)
 
 
 def _cleanup_runtime_state(scanner: Any, task_id: str) -> None:
@@ -194,10 +371,13 @@ async def run_scan(
         if scanner._cancel_flags.get(task_id):
             return
 
+        state_files = getattr(incremental_result, "state_files", files) if incremental_result is not None else files
+        scanner._owned_cloud115_files_by_reference = _owned_115_files_by_reference_from_files(state_files)
+        scanner._owned_cloud115_file_ids = set(scanner._owned_cloud115_files_by_reference)
+        await scanner_collect.update_incremental_state(scanner, task_id, options.target, state_files)
+        groups = await _materialize_scan_groups(scanner, task_id, groups)
         total_groups, total_files, total_reclaimable = _summarize_groups(groups)
         await scanner._task_store.set_results(task_id, groups)
-        state_files = getattr(incremental_result, "state_files", files) if incremental_result is not None else files
-        await scanner_collect.update_incremental_state(scanner, task_id, options.target, state_files)
         await scanner._task_store.complete_task(
             task_id,
             duplicate_groups=total_groups,
@@ -213,6 +393,7 @@ async def run_scan(
             total_files=total_files,
             total_reclaimable=total_reclaimable,
             total_scanned=len(files),
+            materialized=True,
         )
         await _notify_completion(scanner, task_id, progress_callback)
     except asyncio.CancelledError:

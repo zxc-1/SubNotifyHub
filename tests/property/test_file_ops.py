@@ -345,8 +345,8 @@ class TestCleanFileCorrectness:
 
     @given(group=group_with_files_strategy(min_files=2, max_files=5))
     @settings(max_examples=50)
-    def test_clean_non_recommended_file_without_ops_fails_closed(self, group: DuplicateGroup):
-        """缺少 115 操作客户端时，非推荐文件也不能假成功"""
+    def test_legacy_clean_non_recommended_file_fails_closed(self, group: DuplicateGroup):
+        """Legacy single-file clean is disabled for every file."""
         # 选择一个非推荐文件
         non_recommended = [f for f in group.files if not f.is_recommended]
         if not non_recommended:
@@ -366,12 +366,12 @@ class TestCleanFileCorrectness:
         assert result.file_id == target_file.file_id
         assert result.action == "move"
         assert result.released_size == 0
-        assert "Cloud115" in (result.error_message or "")
+        assert result.error_code == "legacy_clean_disabled"
 
     @given(group=group_with_files_strategy(min_files=2, max_files=5))
     @settings(max_examples=50)
-    def test_cannot_clean_recommended_file(self, group: DuplicateGroup):
-        """不能清理推荐文件"""
+    def test_legacy_clean_recommended_file_fails_closed(self, group: DuplicateGroup):
+        """Recommended files cannot bypass the frozen clean-plan flow."""
         recommended_file = next(f for f in group.files if f.is_recommended)
 
         # 创建服务
@@ -383,7 +383,7 @@ class TestCleanFileCorrectness:
 
         # 验证失败
         assert not result.success
-        assert "推荐" in (result.error_message or "")
+        assert result.error_code == "legacy_clean_disabled"
 
     @given(
         group=group_with_files_strategy(min_files=2, max_files=5),
@@ -410,9 +410,10 @@ class TestCleanFileCorrectness:
         assert not result.success
         assert result.action == action
         assert result.released_size == 0
+        assert result.error_code == "legacy_clean_disabled"
 
-    def test_move_without_target_dir_fails_even_with_ops(self, monkeypatch):
-        """move 缺少 target_dir 时不得降级为成功"""
+    def test_legacy_move_never_reaches_ops(self, monkeypatch):
+        """Legacy move cannot reach Cloud115 even when an ops client exists."""
         group = create_test_group(
             "test_group",
             [
@@ -434,10 +435,10 @@ class TestCleanFileCorrectness:
 
         assert not result.success
         assert result.released_size == 0
-        assert "target_dir" in (result.error_message or "")
+        assert result.error_code == "legacy_clean_disabled"
 
-    def test_clean_file_invalid_action(self):
-        """无效的清理方式返回错误"""
+    def test_legacy_clean_invalid_action_is_still_disabled(self):
+        """Legacy action parsing cannot reopen the destructive path."""
         group = create_test_group(
             "test_group",
             [
@@ -455,4 +456,4 @@ class TestCleanFileCorrectness:
 
         # 验证失败
         assert not result.success
-        assert "无效" in (result.error_message or "")
+        assert result.error_code == "legacy_clean_disabled"

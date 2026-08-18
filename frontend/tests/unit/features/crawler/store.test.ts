@@ -506,6 +506,45 @@ describe('useCrawlerStore', () => {
     })
   })
 
+  describe('deliverPoster', () => {
+    it('保留后端错误码，避免投递失败只显示泛化文案', async () => {
+      mockApi.posters.deliver.mockRejectedValue(
+        Object.assign(new Error('115_disabled'), {
+          code: 'DELIVER_TARGET_DISABLED',
+          details: { hint: '请配置 115 Cookie' },
+        }),
+      )
+      const store = useCrawlerStore()
+
+      const result = await store.deliverPoster('1')
+
+      expect(result).toEqual({
+        ok: false,
+        detail: '115_disabled（DELIVER_TARGET_DISABLED）',
+      })
+    })
+
+    it('保留已存在任务的状态，供页面区分已完成与真正失败', async () => {
+      mockApi.posters.deliver.mockResolvedValue({
+        queued: false,
+        already: true,
+        status: 'success',
+        provider: '115',
+      })
+      const store = useCrawlerStore()
+
+      const result = await store.deliverPoster('1')
+
+      expect(result).toEqual({
+        ok: true,
+        queued: false,
+        already: true,
+        status: 'success',
+        deliverTo: '115',
+      })
+    })
+  })
+
   describe('loadTasks', () => {
     it('正常加载任务列表', async () => {
       mockApi.tasks.list.mockResolvedValue([

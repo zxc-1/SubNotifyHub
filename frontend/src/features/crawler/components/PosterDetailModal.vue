@@ -3,7 +3,7 @@
 // 左列视觉（主封面 + 预览图画廊），右列影片资料 + rank，底部动作区（原帖 + 投递这部片）。
 // 投递与卡片快投钮并存；批量/跨片动作不进详情页。番号/Emby/rank 由 BFF 透传，本组件只消费。
 
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import Modal from '@/components/Modal.vue'
 import PosterGallery from './PosterGallery.vue'
 import PosterMetaList from './PosterMetaList.vue'
@@ -29,7 +29,7 @@ const props = withDefaults(defineProps<Props>(), { loading: false })
 
 const emit = defineEmits<{
   close: []
-  deliver: [id: PosterDetail['id']]
+  deliver: [requestedId: PosterDetail['id'], selectedArticleId: string]
   refresh: [id: PosterDetail['id']]
 }>()
 
@@ -77,13 +77,92 @@ const sampleVideoSrc = computed(() =>
     ? safeExternalUrl(props.detail?.externalMeta?.sampleVideoUrl)
     : '',
 )
-const deliverable = computed(() => (props.detail ? canDeliver(props.detail) : false))
+type DeliveryCandidate = {
+  article_id?: string | number
+  item_id?: string | number
+  magnet?: string
+}
+
+function candidateKey(candidate: DeliveryCandidate): string {
+  return String(candidate.article_id ?? candidate.item_id ?? '').trim()
+}
+
+function candidateHasMagnet(candidate: DeliveryCandidate | null | undefined): boolean {
+  return Boolean(String(candidate?.magnet ?? '').trim())
+}
+
+function deliveryCandidates(detail: PosterDetail | null): DeliveryCandidate[] {
+  if (!detail) return []
+  const byId = new Map<string, DeliveryCandidate>()
+  const ownId = String(detail.id ?? '').trim()
+  if (ownId) {
+    byId.set(ownId, {
+      article_id: ownId,
+      magnet: typeof detail.magnet === 'string' ? detail.magnet : '',
+    })
+  }
+  const ranked = Array.isArray(detail.rank?.candidates) ? detail.rank.candidates : []
+  for (const raw of ranked) {
+    const candidate = raw as DeliveryCandidate
+    const id = candidateKey(candidate)
+    if (!id) continue
+    const previous = byId.get(id)
+    const merged = { ...(previous ?? {}), ...candidate, article_id: id }
+    // Some legacy detail responses omit magnet on the rank row even though
+    // the requested article payload contains it; never erase a verified value.
+    if (!candidateHasMagnet(candidate) && candidateHasMagnet(previous)) merged.magnet = previous?.magnet
+    byId.set(id, merged)
+  }
+  return [...byId.values()]
+}
+
+function defaultDeliveryCandidateId(detail: PosterDetail | null): string {
+  const candidates = deliveryCandidates(detail)
+  if (!candidates.length) return ''
+  const bestId = String(detail?.rank?.bestArticleId ?? '').trim()
+  const best = candidates.find((candidate) => candidateKey(candidate) === bestId && candidateHasMagnet(candidate))
+  if (best) return candidateKey(best)
+  const firstAvailable = candidates.find(candidateHasMagnet)
+  return firstAvailable ? candidateKey(firstAvailable) : ''
+}
+
+const selectedCandidate = computed(() => {
+  const id = selectedArticleId.value
+  return deliveryCandidates(props.detail).find((candidate) => candidateKey(candidate) === id) ?? null
+})
+const selectedCandidateHasMagnet = computed(() => candidateHasMagnet(selectedCandidate.value))
+const deliverable = computed(
+  () => Boolean(props.detail && canDeliver(props.detail) && selectedCandidateHasMagnet.value),
+)
 const deliverText = computed(() => (props.detail ? deliverLabel(props.detail) : '一键投递'))
 // 原帖链接渲染前复核：危险协议（javascript:/data: 等）返回空串，不渲染可点击 <a>。
 const safeLink = computed(() => safeExternalUrl(props.detail?.link))
 
+const selectedArticleId = ref('')
+
+watch(
+  [
+    () => props.open,
+    () => props.detail?.id,
+    () => props.detail?.rank?.bestArticleId,
+    () => props.detail?.rank?.candidates,
+    () => props.detail?.magnet,
+  ],
+  ([open]) => {
+    if (open) selectedArticleId.value = defaultDeliveryCandidateId(props.detail)
+  },
+  { immediate: true },
+)
+
+function onCandidateSelect(articleId: string): void {
+  const candidate = deliveryCandidates(props.detail).find((item) => candidateKey(item) === articleId)
+  if (candidateHasMagnet(candidate)) selectedArticleId.value = articleId
+}
+
 function onDeliver(): void {
-  if (props.detail) emit('deliver', props.detail.id)
+  if (props.detail && selectedArticleId.value && deliverable.value) {
+    emit('deliver', props.detail.id, selectedArticleId.value)
+  }
 }
 function onClose(): void {
   emit('close')
@@ -155,9 +234,17 @@ function onClose(): void {
         <PosterMetaList
           :detail="detail"
           :search-providers="searchProviders"
+          :selected-article-id="selectedArticleId"
+          @select-candidate="onCandidateSelect"
           @refresh="emit('refresh', $event)"
         />
         <div v-if="loading && !detail?.desc" class="poster-detail-loading">加载详情中…</div>
+        <p
+          v-if="detail && canDeliver(detail) && !selectedCandidateHasMagnet"
+          class="poster-detail-delivery-hint"
+        >
+          当前条目及同番号候选没有可投递磁力
+        </p>
 
         <!-- 动作区归右列底部：margin-top:auto 把它顶到列底，与左列大封面底边对齐；
              资料稀疏（刚导入未补全）时右列被拉伸到封面高度，动作贴底而非在竖封旁留大片空白。 -->
@@ -295,6 +382,11 @@ function onClose(): void {
 .poster-detail-loading {
   font-size: var(--fs-base);
   color: var(--muted);
+}
+.poster-detail-delivery-hint {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--state-warning);
 }
 /* 动作区归右列底部：margin-top:auto 把它推到列底，与左列竖封海报底边对齐；
    资料少时上方留白由此吸收，不再在右侧堆黑边。窄屏（单列）时回归常规底部间距。 */

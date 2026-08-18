@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import os
 from typing import Optional
 
 from core.logging import get_biz_logger_adapter
@@ -30,6 +32,25 @@ class DedupConfigProvider:
                 错误=type(exc).__name__,
             )
             return None
+
+    def get_cloud115_account_identity(self) -> str:
+        """Return a non-secret identity bound to the active 115 credential.
+
+        The cookie itself must never enter catalog rows or logs.  A short hash
+        lets scanner and resolver agree on the credential snapshot while still
+        invalidating ownership evidence after an account switch.
+        """
+
+        explicit = str(
+            os.getenv("DEDUP_ACCOUNT_IDENTITY") or os.getenv("DEDUP_CLOUD115_ACCOUNT_IDENTITY") or os.getenv("CLOUD115_ACCOUNT_IDENTITY") or ""
+        ).strip()
+        if explicit:
+            return explicit
+        cookie = self.get_cloud115_cookie()
+        if not cookie:
+            return ""
+        digest = hashlib.sha256(cookie.encode("utf-8")).hexdigest()[:20]
+        return f"cookie:{digest}"
 
     def get_emby_config(self) -> tuple[str, str]:
         """读取 Emby 配置。"""

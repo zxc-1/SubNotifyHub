@@ -54,6 +54,7 @@ if TYPE_CHECKING:
     get_scan_store: _Any
     MediaScanner: _Any
     get_media_scanner: _Any
+    reset_media_scanner: _Any
     Cleaner: _Any
     get_cleaner: _Any
     reset_cleaner: _Any
@@ -73,6 +74,8 @@ if TYPE_CHECKING:
     SetRecommendResult: _Any
     CleanFileResult: _Any
     get_file_ops_service: _Any
+    IndexService: _Any
+    get_index_service: _Any
     get_cloud115_client: _Any
     get_cloud115_file_ops: _Any
     get_emby_ops: _Any
@@ -133,6 +136,7 @@ __all__ = [
     # Services
     "MediaScanner",
     "get_media_scanner",
+    "reset_media_scanner",
     "Cleaner",
     "get_cleaner",
     "reset_cleaner",
@@ -154,6 +158,8 @@ __all__ = [
     "SetRecommendResult",
     "CleanFileResult",
     "get_file_ops_service",
+    "IndexService",
+    "get_index_service",
     # 工厂函数
     "get_cloud115_client",
     "get_cloud115_file_ops",
@@ -220,6 +226,7 @@ _EXPORT_MAP = {
     # services
     "MediaScanner": ".services",
     "get_media_scanner": ".services",
+    "reset_media_scanner": ".services",
     "Cleaner": ".services",
     "get_cleaner": ".services",
     "reset_cleaner": ".services",
@@ -239,6 +246,8 @@ _EXPORT_MAP = {
     "SetRecommendResult": ".services",
     "CleanFileResult": ".services",
     "get_file_ops_service": ".services",
+    "IndexService": ".services",
+    "get_index_service": ".services",
 }
 
 

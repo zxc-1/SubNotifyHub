@@ -12,21 +12,15 @@ Validates: Requirements 23.1, 23.2, 23.3, 23.4, 23.5
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from importlib import import_module
 from typing import Any, Dict, Optional
 
 from core.logging import get_biz_logger_adapter
 
 from ..core.quality_scorer import QualityScorer, get_scorer
-from ..models import DuplicateGroup, MediaFile, OperationFile
+from ..models import DuplicateGroup, MediaFile
 from ..stores.task_store import TaskStore, get_task_store
-from .errors import OperationLogPersistenceError
 
 logger = get_biz_logger_adapter(__name__)
-
-
-def _bootstrap_module():
-    return import_module("services.dedup.bootstrap")
 
 
 @dataclass
@@ -227,183 +221,22 @@ class FileOpsService:
         target_dir: Optional[str] = None,
         task_id: Optional[str] = None,
     ) -> CleanFileResult:
-        """清理单个文件
+        """Reject the legacy destructive service path.
 
-        Args:
-            file_id: 文件 ID
-            action: 清理方式 (move/trash/delete)
-            target_dir: 移动目标目录（仅 move 时需要）
-            task_id: 任务 ID，可选
-
-        Returns:
-            清理结果
-
-        Validates: Requirements 23.2
+        Destructive operations must use ``CleanPlanService.preview`` followed by
+        ``CleanExecutor.execute`` so provenance and ownership are frozen first.
         """
-        # 验证 action
-        if action not in ("move", "trash", "delete"):
-            return CleanFileResult(
-                success=False,
-                file_id=file_id,
-                action=action,
-                error_message=f"无效的清理方式: {action}",
-                error_code="invalid_action",
-            )
 
-        # 查找文件
-        file, group = await self._find_file(file_id, task_id)
-        if file is None:
-            return CleanFileResult(
-                success=False,
-                file_id=file_id,
-                action=action,
-                error_message="文件不存在",
-                error_code="not_found",
-            )
-
-        # 不允许清理推荐版本
-        if file.is_recommended:
-            return CleanFileResult(
-                success=False,
-                file_id=file_id,
-                action=action,
-                error_message="不能清理推荐保留版本",
-                error_code="recommended_not_cleanable",
-            )
-
-        # Execute real clean operation via Cloud115FileOps when available.
-        ops = _bootstrap_module().get_cloud115_file_ops()
-        if ops is None:
-            logger.warn(
-                "⚠️ 清理文件已拒绝：Cloud115 未配置/不可用，非 dry-run 不允许模拟成功。建议配置 CLOUD115_COOKIE 后重试。",
-                file_id=file_id,
-                action=action,
-            )
-            return CleanFileResult(
-                success=False,
-                file_id=file_id,
-                action=action,
-                released_size=0,
-                target_path=target_dir,
-                error_message="Cloud115 文件操作客户端不可用",
-                error_code="cloud115_unavailable",
-            )
-
-        try:
-            if action == "move":
-                if not target_dir:
-                    logger.warn(
-                        "⚠️ 清理文件已拒绝：move 操作缺少目标目录 target_dir。建议在 UI 中选择目标目录后重试。",
-                        file_id=file_id,
-                    )
-                    return CleanFileResult(
-                        success=False,
-                        file_id=file_id,
-                        action=action,
-                        released_size=0,
-                        target_path=target_dir,
-                        error_message="move 操作需要 target_dir",
-                        error_code="target_dir_required",
-                    )
-                try:
-                    target_cid = int(str(target_dir).strip())
-                except (ValueError, TypeError):
-                    return CleanFileResult(
-                        success=False,
-                        file_id=file_id,
-                        action=action,
-                        released_size=0,
-                        target_path=target_dir,
-                        error_message="target_dir 必须是目录 cid（整数）",
-                        error_code="invalid_target_dir",
-                    )
-                res = await ops.move_files_batch([file_id], target_cid=target_cid)
-                if res.failed_items or res.errors:
-                    return CleanFileResult(
-                        success=False,
-                        file_id=file_id,
-                        action=action,
-                        released_size=0,
-                        target_path=target_dir,
-                        error_message=(res.errors[0] if res.errors else "移动失败"),
-                    )
-                logger.ok("✅ 清理文件成功：已将文件移动到目标目录。无需操作。", file_id=file_id, target_cid=target_cid)
-                await self._log_clean_file_operation(file=file, action=action, target_path=target_dir or "")
-                return CleanFileResult(
-                    success=True,
-                    file_id=file_id,
-                    action=action,
-                    released_size=file.size,
-                    target_path=target_dir,
-                )
-
-            # trash/delete both use delete_files_batch; to_recycle differs.
-            to_recycle = action == "trash"
-            res = await ops.delete_files_batch([file_id], to_recycle=to_recycle)
-            if res.failed_items or res.errors:
-                return CleanFileResult(
-                    success=False,
-                    file_id=file_id,
-                    action=action,
-                    released_size=0,
-                    error_message=(res.errors[0] if res.errors else "删除失败"),
-                )
-            logger.ok("✅ 清理文件成功：已完成文件清理操作。无需操作。", file_id=file_id, action=action)
-            await self._log_clean_file_operation(file=file, action=action, target_path="")
-            return CleanFileResult(
-                success=True,
-                file_id=file_id,
-                action=action,
-                released_size=file.size,
-            )
-        except OperationLogPersistenceError:
-            raise
-        except Exception as e:
-            logger.fail(
-                "❌ 清理文件失败：执行清理操作时发生异常，已返回失败结果。建议检查 115 客户端状态与错误堆栈。",
-                file_id=file_id,
-                action=action,
-                错误=type(e).__name__,
-                exc_info=True,
-            )
-            return CleanFileResult(
-                success=False,
-                file_id=file_id,
-                action=action,
-                released_size=0,
-                target_path=target_dir,
-                error_message=f"清理异常：{type(e).__name__}",
-            )
-
-    async def _log_clean_file_operation(self, *, file: MediaFile, action: str, target_path: str) -> None:
-        """记录单文件真实清理操作。"""
-        if self._operation_log_store is None:
-            return
-        try:
-            await self._operation_log_store.log_operation(
-                op_type=action,
-                files=[
-                    OperationFile(
-                        file_id=file.file_id,
-                        path=file.path,
-                        name=file.name,
-                        size=file.size,
-                        original_path=file.path,
-                        target_path=target_path if action == "move" else "",
-                    )
-                ],
-                status="success",
-                error_message="",
-            )
-        except Exception as exc:
-            logger.fail(
-                "❌ 操作日志写入失败：单文件清理已完成但撤销账本未保存。建议暂停继续清理并检查 operation log 存储。",
-                file_id=file.file_id,
-                action=action,
-                错误=type(exc).__name__,
-                exc_info=True,
-            )
-            raise OperationLogPersistenceError("operation log was not persisted") from exc
+        del task_id
+        return CleanFileResult(
+            success=False,
+            file_id=file_id,
+            action=action,
+            released_size=0,
+            target_path=target_dir,
+            error_message="legacy clean is disabled; use clean preview and execute",
+            error_code="legacy_clean_disabled",
+        )
 
     def _get_thumbnail_url(self, file: MediaFile) -> Optional[str]:
         """获取文件缩略图 URL

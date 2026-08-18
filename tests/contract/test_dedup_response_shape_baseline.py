@@ -312,17 +312,32 @@ def test_monitor_logs_include_log_id_for_actionable_rows(monkeypatch: pytest.Mon
 
 
 def test_groups_no_result_envelope_baseline(monkeypatch: pytest.MonkeyPatch) -> None:
-    """``/groups`` 无扫描结果时, 返回固定 8 个字段, ``filters`` 子对象固定 3 键。
+    """``/groups`` 索引 stale 时, 返回固定 10 个字段, ``filters`` 子对象固定 3 键。
 
     Batch 10 Phase D 修了 handler 一致性: 无结果分支也带 ``sort_by`` /
     ``sort_order`` (跟有结果分支对齐), 这样 schema 化才能干净覆盖两个分支。
     """
 
-    class _Scanner:
-        async def get_duplicate_groups(self, task_id: Any = None) -> Any:  # noqa: ARG002
-            return None
+    class _IndexService:
+        async def list_groups(self, **kwargs: Any) -> dict[str, Any]:
+            return {
+                "groups": [],
+                "total_count": 0,
+                "page": kwargs["page"],
+                "page_size": kwargs["page_size"],
+                "total_pages": 0,
+                "sort_by": kwargs["sort_by"],
+                "sort_order": kwargs["sort_order"],
+                "filters": {
+                    "media_type": kwargs["media_type"],
+                    "match_type": kwargs["match_type"],
+                    "path_filter": kwargs["path_filter"],
+                },
+                "index_status": "stale",
+                "task_id": kwargs["task_id"],
+            }
 
-    monkeypatch.setattr(dedup_module, "get_media_scanner", lambda: _Scanner())
+    monkeypatch.setattr(dedup_module, "get_index_service", lambda: _IndexService(), raising=False)
 
     with _make_client() as client:
         response = client.get("/admin/api/dedup/groups?task_id=missing")
@@ -331,7 +346,7 @@ def test_groups_no_result_envelope_baseline(monkeypatch: pytest.MonkeyPatch) -> 
     _assert_success_envelope(payload)
     _assert_data_keys(
         payload,
-        {"groups", "total_count", "page", "page_size", "total_pages", "sort_by", "sort_order", "filters"},
+        {"groups", "total_count", "page", "page_size", "total_pages", "sort_by", "sort_order", "filters", "index_status", "task_id"},
     )
     # filters 子对象顶层键也是契约一部分
     assert set(payload["data"]["filters"].keys()) == {"media_type", "match_type", "path_filter"}

@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import errno
+
 import pytest
 
+from services.dedup.cloud115_gateway import Cloud115Gateway
 from services.dedup.integrations.cloud115_ops import BatchConfig, Cloud115FileOps
 
 
@@ -25,6 +28,18 @@ class _FalseCloud115Client:
         return False
 
 
+class _MissingCloud115Client(_FalseCloud115Client):
+    async def delete_files(self, file_ids: list[str], to_recycle: bool = True) -> bool:
+        self.delete_calls.append((list(file_ids), to_recycle))
+        raise OSError(errno.ENOENT, {"state": False, "errno": 20018, "error": "source file is gone"})
+
+
+class _MissingTargetCloud115Client(_FalseCloud115Client):
+    async def move_files(self, file_ids: list[str], target_cid: int) -> bool:
+        self.move_calls.append((list(file_ids), target_cid))
+        raise OSError(errno.ENOENT, {"state": False, "errno": 20009, "error": "parent directory is gone"})
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("operation", ["move", "delete"])
 async def test_cloud115_batch_operation_treats_false_return_as_failed(operation: str) -> None:
@@ -44,6 +59,32 @@ async def test_cloud115_batch_operation_treats_false_return_as_failed(operation:
     assert result.failed_items == 1
     assert result.batches_completed == 0
     assert result.errors
+
+
+@pytest.mark.asyncio
+async def test_cloud115_batch_operation_preserves_structured_source_missing_code() -> None:
+    ops = Cloud115FileOps(
+        client=Cloud115Gateway(_MissingCloud115Client()),
+        config=BatchConfig(batch_size=10, max_concurrent=1, delay_between_batches=0),
+    )
+
+    result = await ops.delete_files_batch(["f1"], to_recycle=True)
+
+    assert result.failed_items == 1
+    assert result.error_codes == ["REMOTE_SOURCE_NOT_FOUND"]
+
+
+@pytest.mark.asyncio
+async def test_cloud115_batch_operation_does_not_treat_missing_target_as_missing_source() -> None:
+    ops = Cloud115FileOps(
+        client=Cloud115Gateway(_MissingTargetCloud115Client()),
+        config=BatchConfig(batch_size=10, max_concurrent=1, delay_between_batches=0),
+    )
+
+    result = await ops.move_files_batch(["f1"], target_cid=404)
+
+    assert result.failed_items == 1
+    assert result.error_codes == []
 
 
 class _DirtyListClient(_FalseCloud115Client):

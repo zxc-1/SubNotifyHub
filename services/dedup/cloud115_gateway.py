@@ -54,6 +54,10 @@ class Cloud115Gateway:
             await self._client.move_files(file_ids, target_cid)
             return True
         except Exception as exc:
+            from .integrations.cloud115_ops import is_cloud115_source_not_found
+
+            if is_cloud115_source_not_found(exc):
+                raise
             logger.fail(
                 "❌ 移动文件失败：调用 115 移动接口时发生异常。建议检查目标目录权限/ID 是否正确以及网络连通性。",
                 错误=type(exc).__name__,
@@ -66,6 +70,10 @@ class Cloud115Gateway:
             await self._client.delete_files(file_ids, to_recycle=to_recycle)
             return True
         except Exception as exc:
+            from .integrations.cloud115_ops import is_cloud115_source_not_found
+
+            if is_cloud115_source_not_found(exc):
+                raise
             logger.fail(
                 "❌ 删除文件失败：调用 115 删除接口时发生异常。建议检查文件是否仍存在、权限是否足够以及网络连通性。",
                 错误=type(exc).__name__,

@@ -53,6 +53,125 @@ HISTORY_RETENTION_DAYS = 90
 SUMMARY_QUERY_COLUMNS = ("duplicate_groups", "reclaimable_size")
 
 
+async def ensure_dedup_index_schema(conn: Any) -> None:
+    """Ensure materialized dedup result and STRM catalog tables exist.
+
+    The standalone index stores and ScanStore share this initializer so every
+    connection sees the same schema.  It deliberately does not commit: callers
+    decide whether the schema work belongs to their own transaction.
+    """
+
+    await conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS strm_catalog (
+            strm_path TEXT PRIMARY KEY,
+            target_url TEXT NOT NULL DEFAULT '',
+            playback_identity TEXT NOT NULL DEFAULT '',
+            cloud115_reference TEXT,
+            cloud115_file_id TEXT,
+            cloud115_parent_cid INTEGER,
+            ownership_hint TEXT NOT NULL DEFAULT '',
+            verified_account_identity TEXT,
+            media_key TEXT NOT NULL DEFAULT '',
+            loose_key TEXT NOT NULL DEFAULT '',
+            poster_path TEXT,
+            mtime_ns INTEGER,
+            size_bytes INTEGER NOT NULL DEFAULT 0,
+            indexed_at TEXT NOT NULL
+        )
+        """
+    )
+    await conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS dedup_result_groups (
+            task_id TEXT NOT NULL,
+            group_id TEXT NOT NULL,
+            media_title TEXT NOT NULL DEFAULT '',
+            media_id TEXT NOT NULL DEFAULT '',
+            media_type TEXT NOT NULL DEFAULT 'movie',
+            match_type TEXT NOT NULL DEFAULT 'media_id',
+            file_count INTEGER NOT NULL DEFAULT 0,
+            total_size INTEGER NOT NULL DEFAULT 0,
+            reclaimable_size INTEGER NOT NULL DEFAULT 0,
+            recommended_file_id TEXT NOT NULL DEFAULT '',
+            best_score REAL NOT NULL DEFAULT 0,
+            worst_score REAL NOT NULL DEFAULT 0,
+            poster_path TEXT,
+            payload_json TEXT NOT NULL DEFAULT '{}',
+            PRIMARY KEY (task_id, group_id)
+        )
+        """
+    )
+    await conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS dedup_result_files (
+            task_id TEXT NOT NULL,
+            group_id TEXT NOT NULL,
+            file_id TEXT NOT NULL,
+            path TEXT NOT NULL DEFAULT '',
+            name TEXT NOT NULL DEFAULT '',
+            size_bytes INTEGER NOT NULL DEFAULT 0,
+            data_source TEXT NOT NULL DEFAULT '115',
+            parent_cid INTEGER,
+            is_recommended INTEGER NOT NULL DEFAULT 0,
+            sha1 TEXT,
+            payload_json TEXT NOT NULL DEFAULT '{}',
+            provenance_json TEXT,
+            PRIMARY KEY (task_id, file_id),
+            FOREIGN KEY (task_id, group_id) REFERENCES dedup_result_groups(task_id, group_id) ON DELETE CASCADE
+        )
+        """
+    )
+    await conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS dedup_index_state (
+            task_id TEXT PRIMARY KEY,
+            status TEXT NOT NULL,
+            started_at TEXT,
+            built_at TEXT,
+            group_count INTEGER NOT NULL DEFAULT 0,
+            file_count INTEGER NOT NULL DEFAULT 0,
+            error_code TEXT NOT NULL DEFAULT '',
+            error_message TEXT NOT NULL DEFAULT ''
+        )
+        """
+    )
+
+    await _ensure_table_column(conn, "strm_catalog", "verified_account_identity", "ALTER TABLE strm_catalog ADD COLUMN verified_account_identity TEXT")
+    reference_added = await _ensure_table_column(
+        conn,
+        "strm_catalog",
+        "cloud115_reference",
+        "ALTER TABLE strm_catalog ADD COLUMN cloud115_reference TEXT",
+    )
+    if reference_added:
+        await conn.execute("UPDATE strm_catalog SET cloud115_reference = cloud115_file_id WHERE cloud115_reference IS NULL AND cloud115_file_id IS NOT NULL")
+        await conn.execute("UPDATE strm_catalog SET cloud115_file_id = NULL WHERE cloud115_file_id IS NOT NULL AND cloud115_file_id GLOB '*[^0-9]*'")
+    await _ensure_table_column(conn, "dedup_result_files", "parent_cid", "ALTER TABLE dedup_result_files ADD COLUMN parent_cid INTEGER")
+    await _ensure_table_column(conn, "dedup_result_files", "provenance_json", "ALTER TABLE dedup_result_files ADD COLUMN provenance_json TEXT")
+
+    await conn.execute("CREATE INDEX IF NOT EXISTS idx_strm_catalog_identity ON strm_catalog(playback_identity)")
+    await conn.execute("CREATE INDEX IF NOT EXISTS idx_strm_catalog_cloud115_reference ON strm_catalog(cloud115_reference)")
+    await conn.execute("CREATE INDEX IF NOT EXISTS idx_strm_catalog_cloud115_file_id ON strm_catalog(cloud115_file_id)")
+    await conn.execute("CREATE INDEX IF NOT EXISTS idx_strm_catalog_media_key ON strm_catalog(media_key, loose_key)")
+    await conn.execute("CREATE INDEX IF NOT EXISTS idx_dedup_groups_sort ON dedup_result_groups(task_id, reclaimable_size DESC, group_id)")
+    await conn.execute("CREATE INDEX IF NOT EXISTS idx_dedup_groups_media ON dedup_result_groups(task_id, media_type, match_type)")
+    await conn.execute("CREATE INDEX IF NOT EXISTS idx_dedup_files_path ON dedup_result_files(task_id, path)")
+
+
+async def _table_column_names(conn: Any, table: str) -> set[str]:
+    cursor = await conn.execute(f"PRAGMA table_info({table})")
+    rows = await cursor.fetchall()
+    return {str((row["name"] if hasattr(row, "keys") else row[1]) or "").strip() for row in rows}
+
+
+async def _ensure_table_column(conn: Any, table: str, column: str, alter_sql: str) -> bool:
+    if column in await _table_column_names(conn, table):
+        return False
+    await conn.execute(alter_sql)
+    return True
+
+
 def _scan_time_sort_key(scan_time: str) -> datetime:
     parsed = parse_iso_datetime_utc(scan_time)
     return parsed if parsed is not None else datetime.min
@@ -260,6 +379,7 @@ class ScanStore:
             ON scan_results(status, duplicate_groups, reclaimable_size, scan_time DESC)
         """
         )
+        await ensure_dedup_index_schema(conn)
 
         await conn.commit()
 

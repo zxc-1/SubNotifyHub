@@ -79,6 +79,11 @@ def _build_service_modules() -> dict[str, ModuleType]:
             SetRecommendResult=object(),
             get_file_ops_service=object(),
         ),
+        "services.dedup.services.index_service": _make_module(
+            "services.dedup.services.index_service",
+            IndexService=object(),
+            get_index_service=object(),
+        ),
         "services.dedup.services.ingest_monitor": _make_module(
             "services.dedup.services.ingest_monitor",
             BatchLogActionResult=object(),
@@ -184,6 +189,16 @@ def _build_model_modules() -> dict[str, ModuleType]:
             CleanRequest=object(),
             CleanResult=object(),
         ),
+        "services.dedup.models.clean_plan": _make_module(
+            "services.dedup.models.clean_plan",
+            CleanExecutionItem=object(),
+            CleanExecutionResult=object(),
+            CleanPlan=object(),
+            CleanPlanItem=object(),
+            CleanPlanSummary=object(),
+            CleanRequest=object(),
+            FileFingerprint=object(),
+        ),
         "services.dedup.models.config": _make_module(
             "services.dedup.models.config",
             DedupConfig=object(),
@@ -198,6 +213,10 @@ def _build_model_modules() -> dict[str, ModuleType]:
             DetectorConfig=object(),
             DuplicateGroup=object(),
             MediaFile=object(),
+        ),
+        "services.dedup.models.provenance": _make_module(
+            "services.dedup.models.provenance",
+            MediaProvenance=object(),
         ),
         "services.dedup.models.monitor": _make_module(
             "services.dedup.models.monitor",

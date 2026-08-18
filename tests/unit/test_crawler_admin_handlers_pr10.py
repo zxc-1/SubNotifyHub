@@ -77,30 +77,57 @@ def test_resolve_delivery_target_rejects_unknown_target() -> None:
         errors.append((code, message))
         return {"ok": False, "error": {"code": code, "message": message}}
 
-    deliver_to, _save_path, _notify_enabled, _global_notify, early_resp = _resolve_delivery_target(
-        body={"deliver_to": "aria2", "save_path": "/downloads"},
+    target, _notify_enabled, _global_notify, early_resp = _resolve_delivery_target(
+        body={"provider": "aria2", "save_path": "/downloads"},
         cfg=SimpleNamespace(deliver_115_enabled=True, deliver_cd2_enabled=True),
         resp_err=_resp_err,
     )
 
-    assert deliver_to == "aria2"
-    assert early_resp == {"ok": False, "error": {"code": "INVALID_PARAM", "message": "unknown_deliver_target"}}
-    assert errors == [("INVALID_PARAM", "unknown_deliver_target")]
+    assert target is None
+    assert early_resp == {"ok": False, "error": {"code": "INVALID_DELIVERY_TARGET", "message": "unknown_delivery_target"}}
+    assert errors == [("INVALID_DELIVERY_TARGET", "unknown_delivery_target")]
 
 
 def test_resolve_delivery_target_parses_string_false_notify_enabled() -> None:
     from services.crawler.delivery_handlers import _resolve_delivery_target
+    from services.crawler.delivery_target import DeliveryTarget
 
-    deliver_to, _save_path, notify_enabled, global_notify, early_resp = _resolve_delivery_target(
-        body={"deliver_to": "115", "save_path": "/downloads", "notify_enabled": "false"},
+    target, notify_enabled, global_notify, early_resp = _resolve_delivery_target(
+        body={"provider": "115", "directory_cid": None, "notify_enabled": "false"},
         cfg=SimpleNamespace(deliver_115_enabled=True, deliver_cd2_enabled=True, deliver_notify_enabled=True),
         resp_err=lambda code, message, **_kwargs: {"ok": False, "error": {"code": code, "message": message}},
     )
 
     assert early_resp is None
-    assert deliver_to == "115"
+    assert target == DeliveryTarget(provider="115", directory_cid=None, save_path=None)
     assert notify_enabled is False
     assert global_notify is True
+
+
+def test_resolve_delivery_target_rejects_disabled_provider_without_fallback() -> None:
+    from services.crawler.delivery_handlers import _resolve_delivery_target
+
+    target, _notify_enabled, _global_notify, early_resp = _resolve_delivery_target(
+        body={"provider": "115"},
+        cfg=SimpleNamespace(deliver_115_enabled=False, deliver_cd2_enabled=True, deliver_notify_enabled=True),
+        resp_err=lambda code, message, **_kwargs: {"ok": False, "error": {"code": code, "message": message}},
+    )
+
+    assert target is None
+    assert early_resp == {"ok": False, "error": {"code": "DELIVER_TARGET_DISABLED", "message": "115_disabled"}}
+
+
+def test_resolve_delivery_target_requires_cd2_path() -> None:
+    from services.crawler.delivery_handlers import _resolve_delivery_target
+
+    target, _notify_enabled, _global_notify, early_resp = _resolve_delivery_target(
+        body={"provider": "cd2", "save_path": ""},
+        cfg=SimpleNamespace(deliver_115_enabled=True, deliver_cd2_enabled=True, deliver_notify_enabled=True),
+        resp_err=lambda code, message, **_kwargs: {"ok": False, "error": {"code": code, "message": message}},
+    )
+
+    assert target is None
+    assert early_resp == {"ok": False, "error": {"code": "SAVE_PATH_REQUIRED", "message": "cd2_save_path_required"}}
 
 
 def test_item_handlers_no_longer_exports_legacy_delivery_retry_side_doors() -> None:

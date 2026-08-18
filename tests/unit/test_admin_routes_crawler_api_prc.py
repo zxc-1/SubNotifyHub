@@ -8,22 +8,53 @@ from admin import routes_crawler_api
 
 
 def test_resolve_default_deliver_target_parses_string_false_enabled(monkeypatch) -> None:
-    import crawler.config as crawler_config
     import services.crawler.admin_runtime_snapshot as runtime_snapshot
+    from services.crawler.delivery_target import DeliveryTarget
 
-    monkeypatch.setattr(runtime_snapshot, "build_ui_config", lambda: {})
     monkeypatch.setattr(
-        crawler_config,
-        "load_crawler_config",
-        lambda: SimpleNamespace(
-            deliver_115_enabled="false",
-            deliver_115_save_path="/115",
-            deliver_cd2_enabled=True,
-            deliver_cd2_save_path="/cd2",
-        ),
+        runtime_snapshot,
+        "build_ui_config",
+        lambda: {
+            "deliver_115": {"enabled": "false"},
+            "deliver_cd2": {"enabled": True, "save_path": "/cd2"},
+            "deliver_defaults": {"target": "cd2"},
+        },
     )
 
-    assert routes_crawler_api._resolve_default_deliver_target() == ("cd2", "/cd2")
+    assert routes_crawler_api._resolve_default_deliver_target() == DeliveryTarget(provider="cd2", save_path="/cd2")
+
+
+def test_resolve_default_deliver_target_falls_back_to_cd2_when_115_default_is_disabled(monkeypatch) -> None:
+    import services.crawler.admin_runtime_snapshot as runtime_snapshot
+    from services.crawler.delivery_target import DeliveryTarget
+
+    monkeypatch.setattr(
+        runtime_snapshot,
+        "build_ui_config",
+        lambda: {
+            "deliver_115": {"enabled": False, "save_path": "/115"},
+            "deliver_cd2": {"enabled": True, "save_path": "/cd2"},
+            "deliver_defaults": {"target": "115", "directory_cid_115": 7, "directory_label_115": "Movies"},
+        },
+    )
+
+    assert routes_crawler_api._resolve_default_deliver_target() == DeliveryTarget(provider="cd2", save_path="/cd2")
+
+
+def test_resolve_default_deliver_target_returns_none_when_no_provider_is_enabled(monkeypatch) -> None:
+    import services.crawler.admin_runtime_snapshot as runtime_snapshot
+
+    monkeypatch.setattr(
+        runtime_snapshot,
+        "build_ui_config",
+        lambda: {
+            "deliver_115": {"enabled": False, "save_path": "/115"},
+            "deliver_cd2": {"enabled": False, "save_path": "/cd2"},
+            "deliver_defaults": {"target": "115", "directory_cid_115": 7, "directory_label_115": "Movies"},
+        },
+    )
+
+    assert routes_crawler_api._resolve_default_deliver_target() is None
 
 
 def test_payload_to_plan_parses_false_string_enabled(monkeypatch) -> None:
@@ -42,12 +73,30 @@ def test_settings_from_config_parses_false_string_booleans() -> None:
             "deliver": {"notify_enabled": "false"},
             "deliver_115": {"enabled": "false", "save_path": "/115"},
             "deliver_cd2": {"enabled": "false", "save_path": "/cd2"},
+            "deliver_defaults": {"target": "115", "directory_cid_115": 7, "directory_label_115": "Movies"},
         }
     )
 
     assert settings["notify_enabled"] is False
     assert settings["deliver_115_enabled"] is False
     assert settings["deliver_cd2_enabled"] is False
+    assert settings["defaults"]["directory_cid_115"] == 7
+    assert settings["defaults"]["directory_label_115"] == "Movies"
+    assert settings["deliver_cd2_configured"] is True
+    assert "browser_type" not in settings
+    assert "cd2_url" not in settings
+
+
+def test_settings_from_config_prefers_enabled_cd2_when_115_default_is_disabled() -> None:
+    settings = routes_crawler_api._settings_from_config(
+        {
+            "deliver_115": {"enabled": False, "save_path": "/115"},
+            "deliver_cd2": {"enabled": True, "save_path": "/cd2"},
+            "deliver_defaults": {"target": "115", "directory_cid_115": 7, "directory_label_115": "Movies"},
+        }
+    )
+
+    assert settings["defaults"]["target"] == "cd2"
 
 
 @pytest.mark.asyncio
@@ -70,6 +119,7 @@ async def test_settings_update_parses_false_string_notify_enabled(monkeypatch) -
     patch = captured["patch"]
     assert isinstance(patch, dict)
     assert patch["deliver"]["notify_enabled"] is False
+    assert "browser" not in patch
 
 
 def test_to_task_parses_persisted_false_string_flags() -> None:

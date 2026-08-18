@@ -10,9 +10,10 @@ from fastapi.testclient import TestClient
 
 from admin import routes_crawler_api as crawler_api
 from crawler.db.sqlite import create_sqlite_pool, run_ddl
-from tests.integration.test_admin_crawler_api import StubUsecase, _ok_data
-from tests.integration.test_admin_crawler_api import client as client_fixture
-from tests.integration.test_admin_crawler_api import stub_uc as stub_uc_fixture
+from tests.integration.admin_crawler_api_fixtures import StubUsecase
+from tests.integration.admin_crawler_api_fixtures import client as client_fixture
+from tests.integration.admin_crawler_api_fixtures import stub_uc as stub_uc_fixture
+from tests.integration.test_admin_crawler_api import _ok_data
 
 client = client_fixture
 stub_uc = stub_uc_fixture

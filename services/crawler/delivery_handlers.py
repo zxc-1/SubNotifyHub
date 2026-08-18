@@ -1,37 +1,54 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any, Callable, Literal
 
 from core.bool_flags import parse_bool_flag
 from core.logging import get_biz_logger
+from services.crawler.delivery_target import DeliveryTarget, DeliveryTargetError
 from services.crawler.handler_context import CrawlerHandlerContext
 
 biz = get_biz_logger(__name__)
 _DELIVERY_TASKS_HINT = "Check DB schema/permissions and ensure crawler.crawler_delivery_tasks exists."
 
 
-def _resolve_delivery_target(*, body: dict[str, Any], cfg: Any, resp_err: Any) -> tuple[str, str, bool | None, bool, dict[str, Any] | None]:
-    deliver_to = str(body.get("deliver_to") or "115").strip().lower()
-    save_path = str(body.get("save_path") or "").strip()
-    if deliver_to not in {"115", "cd2"}:
-        return deliver_to, save_path, None, False, resp_err("INVALID_PARAM", "unknown_deliver_target")
+def _safe_save_path_label(save_path: str | None) -> str:
+    value = str(save_path or "").strip()
+    if not value:
+        return "(空)"
+    return value if len(value) <= 120 else f"{value[:117]}..."
 
-    d115_enabled = bool(getattr(cfg, "deliver_115_enabled", False))
-    cd2_enabled = bool(getattr(cfg, "deliver_cd2_enabled", False))
-    if deliver_to == "115" and (not d115_enabled) and cd2_enabled:
-        deliver_to = "cd2"
-    elif deliver_to == "cd2" and (not cd2_enabled) and d115_enabled:
-        deliver_to = "115"
-    elif deliver_to in {"115", "cd2"}:
-        if deliver_to == "115" and (not d115_enabled):
-            return deliver_to, save_path, None, False, resp_err("DELIVER_TARGET_DISABLED", "115_disabled")
-        if deliver_to == "cd2" and (not cd2_enabled):
-            return deliver_to, save_path, None, False, resp_err("DELIVER_TARGET_DISABLED", "cd2_disabled")
 
-    cfg_global_deliver_notify = bool(getattr(cfg, "deliver_notify_enabled", True))
+def _resolve_delivery_target(
+    *,
+    body: dict[str, Any],
+    cfg: Any,
+    resp_err: Any,
+) -> tuple[DeliveryTarget | None, bool | None, bool, dict[str, Any] | None]:
+    try:
+        target = DeliveryTarget.from_payload(body, cfg=cfg)
+    except DeliveryTargetError as exc:
+        return None, None, False, resp_err(exc.code, exc.message)
+
+    cfg_global_deliver_notify = parse_bool_flag(getattr(cfg, "deliver_notify_enabled", True), default=True)
     notify_enabled = parse_bool_flag(body.get("notify_enabled"), default=False) if "notify_enabled" in body else None
-    return deliver_to, save_path, notify_enabled, cfg_global_deliver_notify, None
+    return target, notify_enabled, cfg_global_deliver_notify, None
+
+
+def _resolve_delivery_mode(
+    *,
+    body: dict[str, Any],
+    resp_err: Any,
+) -> tuple[Literal["auto", "explicit"] | None, str | None, dict[str, Any] | None]:
+    mode = str(body.get("mode") or "").strip().lower()
+    if mode not in {"auto", "explicit"}:
+        return None, None, resp_err("INVALID_MODE", "unknown_delivery_mode")
+    selected_article_id = str(body.get("selected_article_id") or "").strip()
+    if mode == "explicit" and not selected_article_id:
+        return None, None, resp_err("INVALID_CANDIDATE", "selected_article_id_required")
+    if mode == "auto":
+        selected_article_id = ""
+    return mode, selected_article_id or None, None
 
 
 async def _ensure_article_id_column(*, pool: Any, item_id: int | str, deliver_to: str, resp_err: Any) -> dict[str, Any] | None:
@@ -114,29 +131,38 @@ async def _enqueue_delivery(
     *,
     pool: Any,
     row: dict[str, Any],
-    deliver_to: str,
-    save_path: str,
+    target: DeliveryTarget,
     notify_enabled: bool | None,
     cfg_global_deliver_notify: bool,
     resp_err: Any,
+    mode: Literal["auto", "explicit"] = "auto",
+    selected_article_id: str | None = None,
 ) -> tuple[dict[str, Any] | None, dict[str, Any]]:
     from services.crawler.delivery_enqueue import enqueue_ranked_delivery
 
-    biz.step("写入投递任务并入队（后台将异步执行）", item_id=str(row.get("id")), deliver_to=deliver_to)
+    biz.step(
+        "写入投递任务并入队（后台将异步执行）",
+        item_id=str(row.get("id")),
+        provider=target.provider,
+        directory_cid=target.directory_cid,
+        save_path=_safe_save_path_label(target.save_path),
+    )
     try:
         result = await enqueue_ranked_delivery(
             pool,
             str(row["id"]),
-            deliver_to,
-            save_path,
+            target,
             notify_enabled=(cfg_global_deliver_notify if notify_enabled is None else (bool(notify_enabled) and cfg_global_deliver_notify)),
+            mode=mode,
+            selected_article_id=selected_article_id,
         )
     except Exception as e:
         biz.fail(
             "❌ 投递任务入队失败：详情见字段。建议：请检查数据库迁移是否完成、是否有写权限，并确认 crawler.crawler_delivery_tasks 存在。",
             item_id=str(row.get("id")),
-            deliver_to=deliver_to,
-            save_path=save_path,
+            provider=target.provider,
+            directory_cid=target.directory_cid,
+            save_path=_safe_save_path_label(target.save_path),
             exc=e,
         )
         return (
@@ -149,17 +175,18 @@ async def _enqueue_delivery(
             {},
         )
     if result.error_code:
-        if result.error_code == "NO_DELIVERABLE_CANDIDATE":
+        if result.error_code in {"NO_DELIVERABLE_CANDIDATE", "INVALID_MODE", "INVALID_CANDIDATE"}:
             biz.fail(
                 "❌ 投递失败：该条目及同番号候选均没有可投递磁力链接。建议：请换一个同番号候选，或等待爬虫补齐磁力链接后重试。",
                 item_id=str(row.get("id")),
-                deliver_to=deliver_to,
-                save_path=save_path,
+                provider=target.provider,
+                directory_cid=target.directory_cid,
+                save_path=_safe_save_path_label(target.save_path),
             )
             return (
                 resp_err(
-                    "NO_DELIVERABLE_CANDIDATE",
-                    "no_deliverable_candidate",
+                    result.error_code,
+                    result.error_message,
                     meta={"group_key": result.group_key},
                 ),
                 {},
@@ -169,8 +196,9 @@ async def _enqueue_delivery(
             "可能原因：数据库 schema/权限异常，或投递任务表/索引缺失。"
             "建议：检查数据库迁移是否完成、是否有写权限，并确认 crawler.crawler_delivery_tasks 存在。",
             item_id=str(row.get("id")),
-            deliver_to=deliver_to,
-            save_path=save_path,
+            provider=target.provider,
+            directory_cid=target.directory_cid,
+            save_path=_safe_save_path_label(target.save_path),
         )
         return (
             resp_err(
@@ -197,32 +225,43 @@ class CrawlerDeliveryService:
 
         pool = await self.context.get_pool(self.context.request)
         cfg = load_crawler_config()
-        deliver_to, save_path, notify_enabled, cfg_global_deliver_notify, early_resp = _resolve_delivery_target(
+        target, notify_enabled, cfg_global_deliver_notify, early_resp = _resolve_delivery_target(
             body=body,
             cfg=cfg,
             resp_err=self.context.resp_err,
         )
         if early_resp is not None:
             return early_resp
+        assert target is not None
+        mode, selected_article_id, mode_error = _resolve_delivery_mode(body=body, resp_err=self.context.resp_err)
+        if mode_error is not None:
+            return mode_error
+        assert mode is not None
 
         biz.info(
             "👤 用户触发投递（HTTP）：将写入投递任务队列",
             item_id=str(item_id),
-            deliver_to=deliver_to,
-            save_path=save_path or "(空)",
+            provider=target.provider,
+            directory_cid=target.directory_cid,
+            save_path=_safe_save_path_label(target.save_path),
+            mode=mode,
+            selected_article_id=selected_article_id or "",
         )
 
         biz.step(
             "收到管理员投递请求：准备将条目加入投递队列",
             item_id=str(item_id),
-            deliver_to=deliver_to,
-            save_path=save_path or "(空)",
+            provider=target.provider,
+            directory_cid=target.directory_cid,
+            save_path=_safe_save_path_label(target.save_path),
+            mode=mode,
+            selected_article_id=selected_article_id or "",
         )
 
         column_error = await _ensure_article_id_column(
             pool=pool,
             item_id=item_id,
-            deliver_to=deliver_to,
+            deliver_to=target.provider,
             resp_err=self.context.resp_err,
         )
         if column_error is not None:
@@ -245,34 +284,29 @@ class CrawlerDeliveryService:
         if row_error is not None:
             return row_error
 
-        if not save_path:
-            biz.fail(
-                "❌ 投递失败：未填写保存路径(save_path)。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。"
-                "可能原因：未设置默认路径或表单未提交该字段。"
-                "建议：在页面填写保存路径，或先在配置中设置 115/CD2 默认路径后再投递。",
-                item_id=str(row["id"]),
-                deliver_to=deliver_to,
-            )
-            return self.context.resp_err(
-                "MISSING_SAVE_PATH",
-                "save_path_required",
-                meta={"hint": "请在投递时填写 save_path，或先在配置中设置 115/CD2 默认路径。"},
-            )
-
         enqueue_error, queue_state = await _enqueue_delivery(
             pool=pool,
             row=row,
-            deliver_to=deliver_to,
-            save_path=save_path,
+            target=target,
             notify_enabled=notify_enabled,
             cfg_global_deliver_notify=bool(cfg_global_deliver_notify),
             resp_err=self.context.resp_err,
+            mode=mode,
+            selected_article_id=selected_article_id,
         )
         if enqueue_error is not None:
             return enqueue_error
 
-        biz.ok("✅ 投递请求已受理：任务已入队，稍后由 Worker 执行", item_id=str(row["id"]), deliver_to=deliver_to)
-        return self.context.resp_ok({"item_id": str(row["id"]), "deliver_to": deliver_to, **queue_state})
+        biz.ok("✅ 投递请求已受理：任务已入队，稍后由 Worker 执行", item_id=str(row["id"]), provider=target.provider)
+        return self.context.resp_ok(
+            {
+                "item_id": str(row["id"]),
+                "deliver_to": target.provider,
+                "provider": target.provider,
+                "directory_cid": target.directory_cid,
+                **queue_state,
+            }
+        )
 
 
 async def deliver_item(

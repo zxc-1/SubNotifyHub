@@ -66,6 +66,8 @@ from crawler.plugins.source_metadata import build_sources_meta_from_config, clam
 from crawler.runtime import ensure_pool
 from services.crawler.admin_runtime_snapshot import build_ui_config
 from services.crawler.admin_usecase_factory import build_crawler_admin_usecase
+from services.crawler.delivery_availability import resolve_default_provider
+from services.crawler.delivery_target import DeliveryTarget
 from services.crawler.external_metadata import refresh_with_fallback
 from services.crawler.external_metadata_config import (
     InMemoryExternalMetadataRateLimiter,
@@ -94,6 +96,7 @@ _EXTERNAL_METADATA_RATE_LIMITER = InMemoryExternalMetadataRateLimiter()
 
 # NOTE: ruff(B008) - avoid calling Body() in argument defaults.
 _TASK_UPSERT_BODY = Body(default_factory=dict)
+_DELIVER_BODY = Body(default_factory=dict)
 _SETTINGS_BODY = Body(default_factory=dict)
 
 
@@ -692,85 +695,92 @@ async def refresh_posters(
     return await _posters_page_response(request, resp, offset=offset, limit=limit)
 
 
-def _resolve_default_deliver_target() -> tuple[str, str] | None:
-    """读取默认投递目标 (deliver_to, save_path)；都未配置时返回 None。"""
+def _directory_cid_from_defaults(defaults: dict[str, Any]) -> int | None:
+    raw_text = str(defaults.get("directory_cid_115")).strip()
+    return int(raw_text) if raw_text.isdigit() else None
+
+
+def _resolve_default_deliver_target() -> DeliveryTarget | None:
+    """Resolve the effective default delivery target for auto delivery."""
 
     try:
         from services.crawler.admin_runtime_snapshot import build_ui_config
 
-        ui_config = build_ui_config()
+        config = dict(build_ui_config() or {})
     except Exception:
-        ui_config = {}
+        config = {}
 
-    if isinstance(ui_config, dict):
-        defaults = dict(ui_config.get("deliver_defaults") or {})
-        d115_cfg = dict(ui_config.get("deliver_115") or {})
-        cd2_cfg = dict(ui_config.get("deliver_cd2") or {})
-        target = str(defaults.get("target") or defaults.get("default_target") or "").strip().lower()
-        d115_path = str(defaults.get("save_path_115") or d115_cfg.get("save_path") or "").strip()
-        cd2_path = str(defaults.get("save_path_cd2") or cd2_cfg.get("save_path") or "").strip()
-        default_path = str(defaults.get("default_save_path") or "").strip()
-        if target == "115":
-            path = d115_path or default_path
-            if path:
-                return ("115", path)
-        if target == "cd2":
-            path = cd2_path or default_path
-            if path:
-                return ("cd2", path)
+    defaults = dict(config.get("deliver_defaults") or {})
+    # Fresh installs read provider enablement/path only; legacy 115 paths are never guessed as CIDs.
+    if not defaults and not config.get("deliver_115") and not config.get("deliver_cd2"):
+        try:
+            from crawler.config import load_crawler_config
 
-    try:
-        from crawler.config import load_crawler_config
+            runtime_cfg = load_crawler_config()
+            d115_enabled = parse_bool_flag(getattr(runtime_cfg, "deliver_115_enabled", False), default=False)
+            cd2_enabled = parse_bool_flag(getattr(runtime_cfg, "deliver_cd2_enabled", False), default=False)
+            cd2_path = str(getattr(runtime_cfg, "deliver_cd2_save_path", "") or "").strip() or None
+            if not d115_enabled and cd2_enabled:
+                return DeliveryTarget(provider="cd2", save_path=cd2_path)
+            if d115_enabled:
+                return DeliveryTarget(provider="115", directory_cid=None)
+            if cd2_enabled:
+                return DeliveryTarget(provider="cd2", save_path=cd2_path)
+        except (AttributeError, OSError, RuntimeError, TypeError, ValueError):
+            return None
 
-        c = load_crawler_config()
-    except Exception:
-        return None
-
-    d115_enabled = parse_bool_flag(getattr(c, "deliver_115_enabled", False), default=False)
-    d115_path = str(getattr(c, "deliver_115_save_path", "") or "").strip()
-    cd2_enabled = parse_bool_flag(getattr(c, "deliver_cd2_enabled", False), default=False)
-    cd2_path = str(getattr(c, "deliver_cd2_save_path", "") or "").strip()
-
-    if d115_enabled and d115_path:
-        return ("115", d115_path)
-    if cd2_enabled and cd2_path:
-        return ("cd2", cd2_path)
-    if d115_path:
-        return ("115", d115_path)
-    if cd2_path:
-        return ("cd2", cd2_path)
+    target = resolve_default_provider(config)
+    if target == "115":
+        return DeliveryTarget(provider="115", directory_cid=_directory_cid_from_defaults(defaults))
+    if target == "cd2":
+        deliver_cd2 = dict(config.get("deliver_cd2") or {})
+        cd2_path = str(deliver_cd2.get("save_path") or defaults.get("save_path_cd2") or defaults.get("default_save_path") or "").strip()
+        return DeliveryTarget(provider="cd2", save_path=cd2_path or None)
     return None
 
 
 @router.post("/posters/deliver")
 async def deliver_poster(
     request: Request,
+    body: dict[str, Any] = _DELIVER_BODY,
     id: int = Query(..., description="article tid"),
     _user: str = Depends(get_admin_user),
 ) -> dict[str, Any]:
-    """投递海报：UI 端只传 id（query），BFF 注入默认 deliver_to / save_path。"""
+    """投递海报：新客户端显式传 provider；旧客户端由 BFF 注入默认 target。"""
 
-    target = _resolve_default_deliver_target()
-    if target is None:
-        return err_envelope(
-            "MISSING_SAVE_PATH",
-            "请先在配置中设置 115/CD2 默认保存路径，再使用一键投递。",
-        )
-    deliver_to, save_path = target
+    request_body = dict(body or {})
+    request_body["mode"] = str(request_body.get("mode") or "auto").strip() or "auto"
+    if not str(request_body.get("provider") or request_body.get("deliver_to") or "").strip():
+        target = _resolve_default_deliver_target()
+        if target is None:
+            return err_envelope("INVALID_DELIVERY_TARGET", "unknown_delivery_target")
+        request_body.update(target.to_payload())
     resp = await _uc(request).deliver_item(
         item_id=int(id),
-        body={"deliver_to": deliver_to, "save_path": save_path},
+        body=request_body,
     )
     ok, data, error = _unwrap_uc(resp)
     if not ok:
         return {"success": False, "data": None, "error": error}
     result = data if isinstance(data, dict) else {}
     queued = bool(result.get("queued", True))
+    provider = str(result.get("provider") or result.get("deliver_to") or request_body.get("provider") or request_body.get("deliver_to") or "").strip()
+    # 将幂等状态提升到 BFF 顶层。旧版只保留 result，前端因此把
+    # ``already=true,status=success,queued=false`` 误判成投递失败。
     return ok_envelope(
         {
             "id": id,
-            "deliver_to": deliver_to,
+            "deliver_to": provider,
+            "provider": provider,
             "queued": queued,
+            "already": bool(result.get("already", False)),
+            "requeued": bool(result.get("requeued", False)),
+            "task_id": str(result.get("task_id") or ""),
+            "status": str(result.get("status") or ""),
+            "mode": str(result.get("mode") or request_body.get("mode") or ""),
+            "requested_article_id": str(result.get("requested_article_id") or id),
+            "selected_article_id": str(result.get("selected_article_id") or ""),
+            "target": result.get("target"),
             "result": result,
         }
     )
@@ -1079,35 +1089,30 @@ def _settings_from_config(data: dict[str, Any]) -> dict[str, Any]:
     deliver_cd2 = dict(config.get("deliver_cd2") or {})
     deliver = dict(config.get("deliver") or {})
     defaults = dict(config.get("deliver_defaults") or {})
-    browser = dict(config.get("browser") or {})
 
-    target = str(defaults.get("target") or defaults.get("default_target") or "").strip().lower()
-    if target not in {"115", "cd2"}:
-        target = ""
-    if not target and parse_bool_flag(deliver_cd2.get("enabled"), default=False) and not parse_bool_flag(deliver_115.get("enabled"), default=False):
-        target = "cd2"
-    if not target:
-        target = "115"
-    save_path = str(defaults.get("default_save_path") or "").strip()
-    if not save_path:
-        if target == "cd2":
-            save_path = str(deliver_cd2.get("save_path") or "").strip()
-        else:
-            save_path = str(deliver_115.get("save_path") or "").strip()
+    target = resolve_default_provider(config)
+    if target is None:
+        target = str(defaults.get("target") or defaults.get("default_target") or "").strip().lower()
+        if target not in {"115", "cd2"}:
+            target = ""
+        if not target and parse_bool_flag(deliver_cd2.get("enabled"), default=False) and not parse_bool_flag(deliver_115.get("enabled"), default=False):
+            target = "cd2"
+        if not target:
+            target = "115"
+    directory_cid = _directory_cid_from_defaults(defaults)
+    directory_label = str(defaults.get("directory_label_115") or "").strip()
 
     external_metadata = external_metadata_config_from_storage(config, known_providers=registered_provider_names())
     return {
         "defaults": {
             "target": target,
-            "save_path": save_path,
-            "save_path_115": str(deliver_115.get("save_path") or "").strip(),
-            "save_path_cd2": str(deliver_cd2.get("save_path") or "").strip(),
+            "directory_cid_115": directory_cid,
+            "directory_label_115": directory_label,
         },
         "notify_enabled": parse_bool_flag(deliver.get("notify_enabled", True), default=True),
-        "browser_type": str(browser.get("type") or "chromium").strip() or "chromium",
         "deliver_115_enabled": parse_bool_flag(deliver_115.get("enabled", False), default=False),
         "deliver_cd2_enabled": parse_bool_flag(deliver_cd2.get("enabled", False), default=False),
-        "cd2_url": str(deliver_cd2.get("url") or deliver_cd2.get("base_url") or "").strip(),
+        "deliver_cd2_configured": bool(str(deliver_cd2.get("save_path") or "").strip()),
         "externalMetadata": external_metadata_config_to_api(external_metadata),
         "searchProviders": search_providers_from_storage(config),
     }
@@ -1148,25 +1153,23 @@ async def settings_update(
     patch: dict[str, Any] = {}
     if "notify_enabled" in body:
         patch["deliver"] = {"notify_enabled": parse_bool_flag(body.get("notify_enabled", True), default=True)}
-    if "browser_type" in body:
-        browser_type = str(body.get("browser_type") or "chromium").strip().lower() or "chromium"
-        patch["browser"] = {"type": browser_type}
-    if any(key in body for key in {"target", "save_path", "save_path_115"}):
+    if any(key in body for key in {"target", "directory_cid_115", "directory_label_115"}):
         target = str(body.get("target") or "115").strip().lower()
-        save_path = str(body.get("save_path") or "").strip()
-        save_path_115 = str(body.get("save_path_115") or "").strip()
-        if target == "115" and not save_path_115:
-            save_path_115 = save_path
-
-        # cd2 投递配置（连接参数 + 保存路径）已迁移到统一配置中心（.env + pydantic
-        # Settings），由配置页 cd2 面板统一管理。/settings 不再写入 deliver_cd2 块或
-        # deliver_defaults.save_path_cd2，避免两套来源打架、老弹窗改 cd2 静默失效。
+        raw_cid = body.get("directory_cid_115")
+        if raw_cid in (None, ""):
+            directory_cid: int | None = None
+        else:
+            try:
+                directory_cid = int(str(raw_cid).strip())
+            except (TypeError, ValueError, OverflowError):
+                return err_envelope("INVALID_DIRECTORY_CID", "directory_cid_must_be_non_negative")
+            if directory_cid < 0:
+                return err_envelope("INVALID_DIRECTORY_CID", "directory_cid_must_be_non_negative")
         patch["deliver_defaults"] = {
             "target": target,
-            "default_save_path": save_path,
-            "save_path_115": save_path_115,
+            "directory_cid_115": directory_cid,
+            "directory_label_115": str(body.get("directory_label_115") or "").strip(),
         }
-        patch["deliver_115"] = {"save_path": save_path_115}
     if "externalMetadata" in body:
         external_metadata = external_metadata_config_from_api(body.get("externalMetadata"), known_providers=registered_provider_names())
         patch["external_metadata"] = external_metadata_config_to_storage(external_metadata)

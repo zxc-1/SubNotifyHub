@@ -7,6 +7,7 @@ from pathlib import Path
 from core.data_paths import resolve_file_with_data_fallback
 from core.env_utils import env_float, env_int, env_str
 from core.logging import get_biz_logger
+from services.crawler.delivery_availability import read_115_delivery_state, resolve_115_delivery_enabled
 
 biz = get_biz_logger(__name__)
 
@@ -666,6 +667,21 @@ def load_crawler_config() -> CrawlerConfig:
     ):
         if isinstance(overrides.get(key), dict) and isinstance(cfg.get(key), dict):
             cfg[key].update(overrides[key])
+
+    # 115 has one effective state for the BFF, explicit target validation, and
+    # workers.  A stored/env switch wins when present; otherwise a configured
+    # cookie is the opt-in.  The override block is checked last so legacy UI
+    # values remain authoritative without requiring a second hidden switch.
+    explicit_115, cookie_configured = read_115_delivery_state()
+    override_115 = overrides.get("deliver_115")
+    if isinstance(override_115, dict):
+        raw_override = override_115.get("enabled")
+        if raw_override is not None and str(raw_override).strip():
+            explicit_115 = raw_override
+    cfg.setdefault("deliver_115", {})["enabled"] = resolve_115_delivery_enabled(
+        explicit_value=explicit_115,
+        cookie_configured=cookie_configured,
+    )
     # 显式环境变量应保持最高运行时优先级。override JSON 可能保留管理页旧值；
     # 测试和容器部署仍需要 CRAWLER_BROWSER_TYPE 可确定地覆盖它。
     browser_type_env = _env_str("CRAWLER_BROWSER_TYPE", "")

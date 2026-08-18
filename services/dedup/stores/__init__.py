@@ -34,6 +34,8 @@ if TYPE_CHECKING:
     ScanResult: _Any
     ScanStore: _Any
     ScanStoreError: _Any
+    ResultIndexStore: _Any
+    StrmCatalogStore: _Any
     get_scan_store: _Any
     reset_scan_store: _Any
     MonitorLogStore: _Any
@@ -64,6 +66,8 @@ __all__ = [
     "ScanResult",
     "ScanStore",
     "ScanStoreError",
+    "ResultIndexStore",
+    "StrmCatalogStore",
     "get_scan_store",
     "reset_scan_store",
     "MonitorLogStore",
@@ -95,6 +99,8 @@ _EXPORT_MAP = {
     "ScanResult": ".scan_store",
     "ScanStore": ".scan_store",
     "ScanStoreError": ".scan_store",
+    "ResultIndexStore": ".result_index_store",
+    "StrmCatalogStore": ".strm_catalog_store",
     "get_scan_store": ".scan_store",
     "reset_scan_store": ".scan_store",
     "MonitorLogStore": ".monitor_log_store",

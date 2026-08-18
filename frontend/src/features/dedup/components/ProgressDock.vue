@@ -32,7 +32,7 @@ async function onCancel(): Promise<void> {
 
 <template>
   <Teleport to="body">
-    <div class="legacy-page legacy-page-dedup">
+    <div class="legacy-page legacy-page-dedup progress-dock-portal">
       <div
         v-if="showDock"
         id="progressDock"
@@ -70,6 +70,11 @@ async function onCancel(): Promise<void> {
 /* 扫描/清理进度浮岛（右下）（原 dedup.css dock 段迁入，去 .legacy-page-dedup 前缀）。
    经 Teleport 到 body 但自带 .legacy-page-dedup 根,--dedup-dock-w 等变量继承正常;
    syncPulse keyframes 与 reduced-transparency 降级横切层保留在 dedup.css 全局层。 */
+.progress-dock-portal {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+}
 .progress-dock {
   position: fixed;
   right: 24px;
@@ -89,6 +94,7 @@ async function onCancel(): Promise<void> {
     transform 260ms var(--easing),
     opacity 220ms var(--easing);
   overflow: hidden;
+  pointer-events: auto;
 }
 .progress-dock.show {
   transform: translateY(0);

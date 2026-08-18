@@ -154,6 +154,20 @@ def _default_paths_from_cfg(cfg: Any) -> Tuple[str, str]:
     return p115, pcd2
 
 
+def _default_115_directory_cid() -> int | None:
+    try:
+        from services.crawler.admin_runtime_snapshot import build_ui_config
+
+        defaults = dict((build_ui_config() or {}).get("deliver_defaults") or {})
+        raw_cid = defaults.get("directory_cid_115")
+        if raw_cid in (None, ""):
+            return None
+        cid = int(str(raw_cid).strip())
+        return cid if cid >= 0 else None
+    except (AttributeError, TypeError, ValueError, OverflowError):
+        return None
+
+
 async def _search_items(pool, q: str, *, page: int = 0, recent_hours: int | None = None) -> List[Dict[str, Any]]:
     qq = str(q or "").strip()
     page = max(0, int(page or 0))
@@ -274,6 +288,7 @@ def _fmt_tasks_brief(tasks: List[Dict[str, Any]]) -> str:
 async def _enqueue_delivery(pool, *, item: Dict[str, Any], deliver_to: str) -> Tuple[bool, str]:
     from crawler.config import load_crawler_config
     from services.crawler.delivery_enqueue import enqueue_ranked_delivery
+    from services.crawler.delivery_target import DeliveryTarget
 
     cfg = load_crawler_config()
     e115, ecd2 = _enabled_targets_from_cfg(cfg)
@@ -290,30 +305,35 @@ async def _enqueue_delivery(pool, *, item: Dict[str, Any], deliver_to: str) -> T
     if deliver_to == "cd2" and not ecd2:
         return False, "CD2 投递未启用（请在管理页开启 CRAWLER_DELIVER_CD2_ENABLED）"
 
-    p115, pcd2 = _default_paths_from_cfg(cfg)
-    save_path = p115 if deliver_to == "115" else pcd2
-    if not str(save_path or "").strip():
-        return False, f"未配置保存路径：{deliver_to} 的 save_path 为空（请在管理页设置默认路径）"
+    _p115, pcd2 = _default_paths_from_cfg(cfg)
+    if deliver_to == "115":
+        target = DeliveryTarget(provider="115", directory_cid=_default_115_directory_cid())
+        target_label = f"CID {target.directory_cid}" if target.directory_cid is not None else "默认离线目录"
+    else:
+        if not pcd2:
+            return False, "CloudDrive2 未配置保存路径（请前往配置页 → CloudDrive2）"
+        target = DeliveryTarget(provider="cd2", save_path=pcd2)
+        target_label = pcd2
 
     notify_enabled = parse_bool_flag(getattr(cfg, "deliver_notify_enabled", True), default=True)
     result = await enqueue_ranked_delivery(
         pool,
         str(item.get("article_id") or item.get("item_id") or ""),
-        deliver_to=deliver_to,
-        save_path=str(save_path),
+        target,
         notify_enabled=notify_enabled,
+        mode="auto",
     )
     if result.error_code:
         if result.error_code == "NO_DELIVERABLE_CANDIDATE":
             return False, "该条目及同番号候选均没有可投递磁力链接"
         return False, "投递任务入队失败：deliver_enqueue_failed"
     if result.already and result.requeued:
-        return True, f"已重新排队投递任务：{deliver_to} · {save_path}"
+        return True, f"已重新排队投递任务：{deliver_to} · {target_label}"
     if result.already and result.queued:
-        return True, f"投递任务已在队列中：{deliver_to} · {save_path}"
+        return True, f"投递任务已在队列中：{deliver_to} · {target_label}"
     if result.already and not result.queued:
-        return True, f"投递任务已完成或已存在：{deliver_to} · {save_path}"
-    return True, f"已创建投递任务：{deliver_to} · {save_path}"
+        return True, f"投递任务已完成或已存在：{deliver_to} · {target_label}"
+    return True, f"已创建投递任务：{deliver_to} · {target_label}"
 
 
 def _build_search_text(q: str, items: List[Dict[str, Any]], *, page: int, recent_hours: int | None = None) -> str:

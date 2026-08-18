@@ -103,7 +103,7 @@ function onDismiss(): void {
 
 <template>
   <Teleport to="body">
-    <div class="legacy-page legacy-page-crawler">
+    <div class="legacy-page legacy-page-crawler progress-dock-portal">
       <div
         v-if="showDock"
         id="importDock"
@@ -176,6 +176,11 @@ function onDismiss(): void {
 
 <style scoped>
 /* 视觉对齐 dedup ProgressDock（右下浮岛）；变量取自全局 tokens。 */
+.progress-dock-portal {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+}
 .progress-dock {
   position: fixed;
   right: 24px;
@@ -195,6 +200,7 @@ function onDismiss(): void {
     transform 260ms var(--easing),
     opacity 220ms var(--easing);
   overflow: hidden;
+  pointer-events: auto;
 }
 .progress-dock.show {
   transform: translateY(0);

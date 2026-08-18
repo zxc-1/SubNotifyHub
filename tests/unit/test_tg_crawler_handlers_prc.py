@@ -189,14 +189,15 @@ async def test_enqueue_delivery_parses_string_false_notify_enabled(monkeypatch: 
     import crawler.config as crawler_config
     import services.crawler.delivery_enqueue as delivery_enqueue
     from services.crawler.delivery_enqueue import RankedDeliveryResult
+    from services.crawler.delivery_target import DeliveryTarget
 
     captured: dict[str, object] = {}
 
-    async def _enqueue_ranked_delivery(_pool, article_id, deliver_to, save_path, notify_enabled=None):
+    async def _enqueue_ranked_delivery(_pool, article_id, target, notify_enabled=None, *, mode="auto"):
         captured["article_id"] = article_id
-        captured["deliver_to"] = deliver_to
-        captured["save_path"] = save_path
+        captured["target"] = target
         captured["notify_enabled"] = notify_enabled
+        captured["mode"] = mode
         return RankedDeliveryResult(queued=True, requested_article_id=str(article_id), selected_article_id=str(article_id))
 
     monkeypatch.setattr(
@@ -210,6 +211,7 @@ async def test_enqueue_delivery_parses_string_false_notify_enabled(monkeypatch: 
         ),
     )
     monkeypatch.setattr(delivery_enqueue, "enqueue_ranked_delivery", _enqueue_ranked_delivery)
+    monkeypatch.setattr(handlers, "_default_115_directory_cid", lambda: None)
 
     ok, _message = await handlers._enqueue_delivery(
         object(),
@@ -218,7 +220,12 @@ async def test_enqueue_delivery_parses_string_false_notify_enabled(monkeypatch: 
     )
 
     assert ok is True
+    assert isinstance(captured["target"], DeliveryTarget)
+    assert captured["target"].provider == "115"
+    assert captured["target"].directory_cid is None
+    assert captured["target"].save_path is None
     assert captured["notify_enabled"] is False
+    assert captured["mode"] == "auto"
 
 
 @pytest.mark.asyncio
@@ -227,7 +234,7 @@ async def test_enqueue_delivery_reports_no_deliverable_candidate(monkeypatch: py
     import services.crawler.delivery_enqueue as delivery_enqueue
     from services.crawler.delivery_enqueue import RankedDeliveryResult
 
-    async def _enqueue_ranked_delivery(_pool, article_id, deliver_to, save_path, notify_enabled=None):  # noqa: ANN001, ARG001
+    async def _enqueue_ranked_delivery(_pool, article_id, target, notify_enabled=None, *, mode="auto"):  # noqa: ANN001, ARG001
         return RankedDeliveryResult(
             queued=False,
             requested_article_id=str(article_id),
@@ -246,6 +253,7 @@ async def test_enqueue_delivery_reports_no_deliverable_candidate(monkeypatch: py
         ),
     )
     monkeypatch.setattr(delivery_enqueue, "enqueue_ranked_delivery", _enqueue_ranked_delivery)
+    monkeypatch.setattr(handlers, "_default_115_directory_cid", lambda: None)
 
     ok, message = await handlers._enqueue_delivery(
         object(),

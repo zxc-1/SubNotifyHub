@@ -126,12 +126,10 @@ test.describe('admin_crawler 深度交互', () => {
             data: {
               defaults: {
                 target: '115',
-                save_path: '/old',
-                save_path_115: '/old',
-                save_path_cd2: '/cd2-old',
+                directory_cid_115: null,
+                directory_label_115: '',
               },
               notify_enabled: true,
-              browser_type: 'chromium',
             },
           }),
         })
@@ -145,18 +143,38 @@ test.describe('admin_crawler 深度交互', () => {
             success: true,
             data: {
               defaults: {
-                target: 'cd2',
-                save_path: '/cd2-new',
-                save_path_115: '/old',
-                save_path_cd2: '/cd2-new',
+                target: '115',
+                directory_cid_115: 101,
+                directory_label_115: '/Offline',
               },
               notify_enabled: false,
-              browser_type: 'firefox',
             },
           }),
         })
       }
       return route.fallback()
+    })
+    await page.route('**/admin/api/dedup/sources/115/downpaths**', async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback()
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          success: true,
+          data: { folders: [{ cid: 101, name: 'Offline', selected: false }] },
+        }),
+      })
+    })
+    await page.route('**/admin/api/dedup/sources/115/folders**', async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback()
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          success: true,
+          data: { cid: 101, offset: 0, limit: 200, total: 0, folders: [] },
+        }),
+      })
     })
 
     await page.goto('/admin/crawler/tasks', { waitUntil: 'domcontentloaded' })
@@ -208,25 +226,24 @@ test.describe('admin_crawler 深度交互', () => {
 
     await page.getByRole('button', { name: '设置' }).click()
     await expect(page.getByRole('heading', { name: '设置' })).toBeVisible()
-    // cd2 的连接配置与保存路径已迁移到配置页：选中 cd2 时保存路径只读并给出提示。
+    // CloudDrive2 的连接配置与保存路径已迁移到配置页，快捷设置只保留默认目标。
     await page.locator('#settingsModal .radio-option', { hasText: 'CloudDrive2' }).click()
-    await expect(page.locator('#settingsSavePath')).toHaveAttribute('readonly', '')
+    await expect(page.locator('[data-test="crawler-cd2-summary"]')).toBeVisible()
+    await expect(page.locator('#settingsSavePath')).toHaveCount(0)
     await expect(
       page.locator('#settingsModal .form-hint').filter({ hasText: '配置页' }),
     ).toContainText('配置页')
-    // 切回 115，弹窗只管 115 保存路径 / 浏览器 / 通知偏好。
+    // 切回 115，选择文件树目录并保存默认目标与通知偏好。
     await page.locator('#settingsModal .radio-option', { hasText: '115 网盘' }).click()
-    await page.locator('#settingsSavePath').fill('/new-115')
-    await page.locator('#settingsModal .radio-option', { hasText: 'Firefox' }).click()
+    await page.locator('[data-test="crawler-115-root"]').click()
     await page.locator('#settingsModal .radio-option', { hasText: '开启投递结果通知' }).click()
     await page.locator('#settingsModal').getByRole('button', { name: '保存', exact: true }).click()
     await expect
       .poll(() => settingsPayload, { timeout: 5_000 })
       .toMatchObject({
         target: '115',
-        save_path: '/new-115',
-        save_path_115: '/new-115',
-        browser_type: 'firefox',
+        directory_cid_115: 101,
+        directory_label_115: '/Offline',
         notify_enabled: false,
       })
     await expect(page.getByText('设置已保存')).toBeVisible({ timeout: 5_000 })

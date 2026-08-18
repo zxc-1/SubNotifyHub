@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 from ._envelope import DedupSuccessEnvelope, _StrictData
 
@@ -27,6 +27,112 @@ class CleanResultData(_StrictData):
 
 
 CleanResponse = DedupSuccessEnvelope[CleanResultData]
+
+
+# ============================================================================
+# Provenance-aware clean plan / execution ledger
+# ============================================================================
+
+
+class CleanRequestData(_StrictData):
+    """冻结在 clean plan 中的请求参数。"""
+
+    file_ids: List[str]
+    action: str
+    target_dir: Optional[str]
+    local_action: str
+    task_id: Optional[str]
+
+
+class FileFingerprintData(_StrictData):
+    """preview 时冻结的本地文件指纹。
+
+    ``sha256`` 允许为 ``None``，但 ``FileFingerprint.to_dict()`` 总会带这个
+    key；因此这里是可空但必填，避免 response_model 静默补默认值。
+    """
+
+    device: int
+    inode: int
+    size: int
+    mtime_ns: int
+    sha256: Optional[str]
+
+
+class MediaProvenanceData(_StrictData):
+    """STRM/115/Emby 来源与 ownership 事实。"""
+
+    data_source: Literal["115", "emby", "local", "unknown"]
+    strm_path: Optional[str]
+    playback_identity: Optional[str]
+    cloud115_file_id: Optional[str]
+    cloud115_parent_cid: Optional[int]
+    emby_item_id: Optional[str]
+    ownership: Literal["owned", "shared_reference", "unresolved", "not_applicable"]
+    verified_account_identity: Optional[str]
+
+
+class CleanPlanItemData(_StrictData):
+    """单个计划项；严格匹配 ``CleanPlanItem.to_dict()``。"""
+
+    file_id: str
+    provenance: MediaProvenanceData
+    remote_action: Literal["move", "trash", "blocked", "none"]
+    local_action: Literal["quarantine", "blocked", "none"]
+    allowed: bool
+    warnings: List[str]
+    original_path: Optional[str]
+    quarantine_path: Optional[str]
+    source_fingerprint: Optional[FileFingerprintData]
+    size_bytes: int
+    status: Literal["planned", "blocked"]
+
+
+class CleanPlanSummaryData(_StrictData):
+    total_items: int
+    executable_items: int
+    blocked_items: int
+    remote_items: int
+    local_items: int
+    total_bytes: int
+
+
+class CleanPlanData(_StrictData):
+    """``POST /clean/preview`` 及单文件 clean 返回的冻结计划。"""
+
+    plan_id: str
+    task_id: Optional[str]
+    request: CleanRequestData
+    items: List[CleanPlanItemData]
+    summary: CleanPlanSummaryData
+    status: Literal["planned", "running", "completed", "partial", "remote_failed", "local_failed", "remote_unknown", "expired"]
+    created_at: str
+    expires_at: str
+
+
+class CleanExecutionItemData(_StrictData):
+    """执行账本中单个文件的 remote/local phase 状态。"""
+
+    file_id: str
+    remote_state: Literal["none", "blocked", "pending", "running", "succeeded", "failed", "unknown"]
+    local_state: Literal["none", "blocked", "pending", "running", "succeeded", "failed", "unknown"]
+    remote_error_code: str
+    local_error_code: str
+    original_path: Optional[str]
+    quarantine_path: Optional[str]
+
+
+class CleanExecutionData(_StrictData):
+    """``POST /clean/execute`` 返回的可重试执行账本。"""
+
+    plan_id: str
+    status: Literal["planned", "running", "completed", "partial", "remote_failed", "local_failed", "remote_unknown", "expired"]
+    items: List[CleanExecutionItemData]
+    success_count: int
+    failed_count: int
+
+
+CleanPreviewResponse = DedupSuccessEnvelope[CleanPlanData]
+CleanExecuteResponse = DedupSuccessEnvelope[CleanExecutionData]
 
 
 # ============================================================================
@@ -83,6 +189,16 @@ __all__ = [
     "CleanFailedFileItem",
     "CleanResultData",
     "CleanResponse",
+    "CleanRequestData",
+    "FileFingerprintData",
+    "MediaProvenanceData",
+    "CleanPlanItemData",
+    "CleanPlanSummaryData",
+    "CleanPlanData",
+    "CleanExecutionItemData",
+    "CleanExecutionData",
+    "CleanPreviewResponse",
+    "CleanExecuteResponse",
     "ExportFileItem",
     "ExportGroupItem",
     "ExportDuplicatesData",

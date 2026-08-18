@@ -13,11 +13,13 @@ import { sourceLabel } from '../sourceMap'
 interface Props {
   detail: PosterDetail | null
   searchProviders?: SearchProvider[]
+  selectedArticleId?: string
 }
 const props = defineProps<Props>()
 
 const emit = defineEmits<{
   refresh: [id: PosterDetail['id']]
+  selectCandidate: [articleId: string]
 }>()
 
 // 外部站搜索用的番号：收敛为干净主番号（HMN-831,HMN-00831 → HMN-831），
@@ -86,7 +88,12 @@ const rows = computed(() => {
   if (e?.studio) out.push({ k: '片商', v: String(e.studio) })
   if (e?.label) out.push({ k: '发行商', v: String(e.label) })
   if (e?.series) out.push({ k: '系列', v: String(e.series) })
-  if (providerHref.value) out.push({ k: '资料页', v: `${providerLabel.value || '第三方'} 详情页`, href: providerHref.value })
+  if (providerHref.value)
+    out.push({
+      k: '资料页',
+      v: `${providerLabel.value || '第三方'} 详情页`,
+      href: providerHref.value,
+    })
   return out
 })
 
@@ -161,7 +168,9 @@ const refreshing = computed(() => extStatus.value === 'refreshing')
 
 // 第三方资料补全已关闭：不调用 provider，禁用按钮。
 const extDisabled = computed(
-  () => extStatus.value === 'failed' && String(ext.value?.errorMessage || '').trim() === 'external_meta_disabled',
+  () =>
+    extStatus.value === 'failed' &&
+    String(ext.value?.errorMessage || '').trim() === 'external_meta_disabled',
 )
 // 按钮禁用：刷新中或补全已关闭。
 const refreshDisabled = computed(() => refreshing.value || extDisabled.value)
@@ -178,33 +187,54 @@ function onRefresh(): void {
   if (props.detail && canRefresh.value && !refreshDisabled.value) emit('refresh', props.detail.id)
 }
 
-const selfId = computed(() => String(props.detail?.id ?? ''))
-const selfTitle = computed(() => String(props.detail?.title ?? '').trim())
-// rank 是"同番号其它候选"的弱提示（spec:631）：排除当前影片自身；再排除与当前影片
-// 同标题的重复采集候选（同番号库里常有一条重复文章，展示出来只是同一部片，像投递面板）。
-// 过滤后为空则整块不渲染，避免把详情页变成投递面板。
-const rankCandidates = computed(() => {
-  const all = props.detail?.rank?.candidates ?? []
-  return all
-    .filter((c) => {
-      const rec = c as Record<string, unknown>
-      const id = String(rec.article_id ?? rec.item_id ?? '')
-      if (id !== '' && id === selfId.value) return false
-      const title = String(rec.title ?? '').trim()
-      if (title !== '' && title === selfTitle.value) return false
-      return true
-    })
-    .slice(0, 3)
-})
-const bestId = computed(() => String(props.detail?.rank?.bestArticleId ?? ''))
+type DeliveryCandidate = {
+  article_id?: string | number
+  item_id?: string | number
+  title?: string
+  magnet?: string
+  score?: number
+  reasons?: string[]
+}
 
-function candidateKey(c: Record<string, unknown>): string {
-  return String(c.article_id ?? c.item_id ?? c.title ?? '')
+const selectedId = computed(() => String(props.selectedArticleId ?? '').trim())
+
+function candidateKey(candidate: DeliveryCandidate): string {
+  return String(candidate.article_id ?? candidate.item_id ?? '').trim()
 }
-function isBest(c: Record<string, unknown>): boolean {
-  const id = String(c.article_id ?? c.item_id ?? '')
-  return id !== '' && id === bestId.value
+
+function candidateHasMagnet(candidate: DeliveryCandidate | null | undefined): boolean {
+  return Boolean(String(candidate?.magnet ?? '').trim())
 }
+
+/**
+ * Identity is the article id, not the title.  Merge the current detail row
+ * with rank data so a self row keeps its magnet when the backend also returns
+ * it in the ranked list; same-title candidates remain independently usable.
+ */
+const deliveryCandidates = computed<DeliveryCandidate[]>(() => {
+  const detail = props.detail
+  if (!detail) return []
+  const byId = new Map<string, DeliveryCandidate>()
+  const ownId = String(detail.id ?? '').trim()
+  if (ownId) {
+    byId.set(ownId, {
+      article_id: ownId,
+      title: String(detail.title ?? ''),
+      magnet: typeof detail.magnet === 'string' ? detail.magnet : '',
+    })
+  }
+  const ranked = Array.isArray(detail.rank?.candidates) ? detail.rank.candidates : []
+  for (const raw of ranked) {
+    const candidate = raw as DeliveryCandidate
+    const id = candidateKey(candidate)
+    if (!id) continue
+    const previous = byId.get(id)
+    const merged = { ...(previous ?? {}), ...candidate, article_id: id }
+    if (!candidateHasMagnet(candidate) && candidateHasMagnet(previous)) merged.magnet = previous?.magnet
+    byId.set(id, merged)
+  }
+  return [...byId.values()]
+})
 </script>
 
 <template>
@@ -296,22 +326,50 @@ function isBest(c: Record<string, unknown>): boolean {
       :providers="searchProviders"
     />
 
-    <!-- 同番号其它候选（rank 弱提示，spec:631）：排除自身后有候选才展示 -->
-    <div v-if="rankCandidates.length" class="rank-panel">
-      <div class="rank-title">同番号其它候选</div>
-      <div
-        v-for="c in rankCandidates"
-        :key="candidateKey(c)"
-        class="rank-row"
-        :class="{ best: isBest(c) }"
-      >
-        <div class="rank-row-main">
-          <span class="rank-score">{{ Math.round(Number(c.score ?? 0)) }}</span>
-          <span class="rank-candidate-title">{{ c.title }}</span>
-        </div>
-        <div class="rank-reasons">
-          {{ rankReasonsText(Array.isArray(c.reasons) ? (c.reasons as string[]) : undefined) }}
-        </div>
+    <!-- 同番号候选：可交互单选，实际投递必须携带当前选择的 article id。 -->
+    <div
+      v-if="deliveryCandidates.length"
+      class="rank-panel"
+      data-test="candidate-picker"
+      role="radiogroup"
+      aria-label="投递候选"
+    >
+      <div class="rank-title">投递候选</div>
+      <div class="rank-list">
+        <button
+          v-for="candidate in deliveryCandidates"
+          :key="candidateKey(candidate)"
+          type="button"
+          role="radio"
+          class="rank-row"
+          :class="{ 'is-selected': candidateKey(candidate) === selectedId }"
+          :aria-checked="candidateKey(candidate) === selectedId"
+          :aria-disabled="!candidateHasMagnet(candidate)"
+          :disabled="!candidateHasMagnet(candidate)"
+          :data-test="`candidate-${candidateKey(candidate)}`"
+          @click="candidateHasMagnet(candidate) && emit('selectCandidate', candidateKey(candidate))"
+        >
+          <div class="rank-row-main">
+            <span class="rank-score">{{
+              candidate.score == null ? '当前' : Math.round(Number(candidate.score))
+            }}</span>
+            <span class="rank-candidate-title">{{
+              candidate.title || candidateKey(candidate)
+            }}</span>
+          </div>
+          <div
+            v-if="Array.isArray(candidate.reasons) && candidate.reasons.length"
+            class="rank-reasons"
+          >
+            {{ rankReasonsText(candidate.reasons) }}
+          </div>
+          <span
+            v-if="candidateKey(candidate) === selectedId"
+            class="rank-selected-mark"
+            aria-hidden="true"
+            >✓</span
+          >
+        </button>
       </div>
     </div>
   </div>
@@ -544,16 +602,43 @@ function isBest(c: Record<string, unknown>): boolean {
   font-weight: 700;
   color: var(--text);
 }
+.rank-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
 .rank-row {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 3px;
+  width: 100%;
   padding: 8px;
+  border: 1px solid transparent;
   border-radius: var(--radius-sm, 6px);
   background: rgba(255, 255, 255, 0.03);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    background 0.15s ease;
 }
-.rank-row.best {
+.rank-row:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.07);
+}
+.rank-row.is-selected {
   border: 1px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.rank-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.rank-row:disabled {
+  cursor: not-allowed;
+  opacity: 0.48;
 }
 .rank-row-main {
   display: flex;
@@ -575,5 +660,12 @@ function isBest(c: Record<string, unknown>): boolean {
 .rank-reasons {
   font-size: var(--fs-xs);
   color: var(--muted);
+}
+.rank-selected-mark {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  color: var(--accent-text, var(--accent));
+  font-weight: 800;
 }
 </style>

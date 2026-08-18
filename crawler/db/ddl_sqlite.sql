@@ -250,6 +250,8 @@ CREATE TABLE IF NOT EXISTS crawler.crawler_delivery_tasks (
   deliver_to TEXT NOT NULL,
   magnet TEXT NOT NULL,
   save_path TEXT NOT NULL,
+  directory_cid INTEGER CHECK(directory_cid IS NULL OR directory_cid >= 0),
+  target_key TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT 'pending',
   run_after TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   attempt INTEGER NOT NULL DEFAULT 0,
@@ -287,9 +289,6 @@ CREATE INDEX IF NOT EXISTS crawler.idx_delivery_cd2_poll
 
 CREATE INDEX IF NOT EXISTS crawler.idx_delivery_article_id
   ON crawler_delivery_tasks(article_id);
-
-CREATE UNIQUE INDEX IF NOT EXISTS crawler.uq_delivery_article_target_path
-  ON crawler_delivery_tasks(article_id, deliver_to, save_path);
 
 CREATE TABLE IF NOT EXISTS crawler.external_metadata_cache (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

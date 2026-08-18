@@ -51,6 +51,8 @@ class GroupListData(_StrictData):
     sort_by: str
     sort_order: str
     filters: GroupFiltersItem
+    index_status: str
+    task_id: Optional[str] = None
 
 
 class GroupFileScoreBreakdownItem(_StrictData):

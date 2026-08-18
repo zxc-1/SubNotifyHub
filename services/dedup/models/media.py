@@ -6,6 +6,7 @@ import json
 from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, List, Literal, Optional
 
+from .provenance import MediaProvenance
 from .scoring import ScoreBreakdown
 
 
@@ -38,13 +39,21 @@ class MediaFile:
     is_recommended: bool = False
     media_id: Optional[str] = None
     is_adult: bool = False
-    data_source: Literal["115", "emby"] = "115"
+    data_source: Literal["115", "emby", "local", "unknown"] = "115"
     is_directory: bool = False  # 是否为目录
+    parent_id: Optional[int] = None
+    provenance: Optional[MediaProvenance] = None
 
     def to_dict(self) -> Dict[str, Any]:
         d = asdict(self)
         if self.score_breakdown:
-            d["score_breakdown"] = self.score_breakdown.to_dict()
+            if not isinstance(self.score_breakdown, dict):
+                d["score_breakdown"] = self.score_breakdown.to_dict()
+        if self.provenance:
+            if hasattr(self.provenance, "to_dict"):
+                d["provenance"] = self.provenance.to_dict()
+            elif isinstance(self.provenance, dict):
+                d["provenance"] = dict(self.provenance)
         return d
 
     def to_json(self) -> str:
@@ -54,10 +63,15 @@ class MediaFile:
     def from_dict(cls, data: Dict[str, Any]) -> "MediaFile":
         data = data.copy()
         sb = data.get("score_breakdown")
-        if sb and isinstance(sb, dict):
+        if isinstance(sb, dict):
             data["score_breakdown"] = ScoreBreakdown.from_dict(sb)
         elif sb is None:
             data["score_breakdown"] = None
+        provenance = data.get("provenance")
+        if isinstance(provenance, dict):
+            data["provenance"] = MediaProvenance.from_dict(provenance)
+        elif provenance is None:
+            data["provenance"] = None
         valid = set(cls.__dataclass_fields__)
         return cls(**{k: v for k, v in data.items() if k in valid})
 
@@ -83,6 +97,7 @@ class DuplicateGroup:
     best_score: float = 0.0
     worst_score: float = 0.0
     is_exact_duplicate: bool = False
+    poster_path: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
         d = asdict(self)

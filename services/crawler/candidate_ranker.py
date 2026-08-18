@@ -225,3 +225,66 @@ async def rank_candidates_for_delivery(pool: Any, article_id: int | str, limit: 
         best=best,
         candidates=candidates,
     )
+
+
+async def load_explicit_candidate(
+    pool: Any,
+    *,
+    requested_article_id: int | str,
+    selected_article_id: int | str,
+) -> RankedCandidate | None:
+    """Load a user-selected candidate constrained to the requested number.
+
+    The query intentionally does not use title similarity or ranking scores to
+    establish membership.  A missing number is only allowed to select the
+    requested row itself, preventing unrelated articles from being treated as
+    candidates.
+    """
+
+    requested = await _load_requested(pool, requested_article_id)
+    if not requested:
+        return None
+    try:
+        selected_int = int(str(selected_article_id).strip())
+    except (TypeError, ValueError, OverflowError):
+        return None
+    requested_number = str(requested.get("number") or "").strip()
+    if not requested_number:
+        try:
+            if selected_int != int(str(requested.get("id") or requested_article_id).strip()):
+                return None
+        except (TypeError, ValueError, OverflowError):
+            return None
+        number_clause = ""
+        args: tuple[Any, ...] = (selected_int,)
+    else:
+        number_clause = "AND COALESCE(a.number, '') = $2::text"
+        args = (selected_int, requested_number)
+    row = await pool.fetchone_optional(
+        f"""
+        SELECT
+            a.id::text AS id,
+            a.title,
+            COALESCE(a.number, '') AS number,
+            a.magnet,
+            COALESCE(a.source, '') AS source,
+            COALESCE(a.section, '') AS section,
+            a.size,
+            COALESCE(f.emby, 0) AS emby,
+            (
+                SELECT t.status
+                FROM crawler.crawler_delivery_tasks t
+                WHERE t.article_id = a.id
+                ORDER BY COALESCE(t.updated_at, t.created_at) DESC, t.created_at DESC
+                LIMIT 1
+            ) AS last_task_status
+        FROM public.article a
+        LEFT JOIN public.article_flags f ON f.article_id = a.id
+        WHERE a.id = $1::bigint
+          AND COALESCE(a.magnet, '') <> ''
+          {number_clause}
+        LIMIT 1
+        """,
+        *args,
+    )
+    return _score_row(dict(row)) if row else None

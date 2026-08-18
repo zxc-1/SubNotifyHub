@@ -12,7 +12,8 @@ from admin.routes_base import get_admin_user
 from core.bootstrap import create_app
 from crawler import runtime as crawler_runtime
 from crawler.models.types import CrawlJob
-from tests.integration.test_admin_crawler_api import StubUsecase, _ok_data
+from tests.integration.admin_crawler_api_fixtures import StubUsecase
+from tests.integration.test_admin_crawler_api import _ok_data
 
 
 @pytest.fixture()

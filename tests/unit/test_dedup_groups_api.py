@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import asyncio
+from pathlib import Path
+from typing import Any
+
 from fastapi import Request
 from fastapi.testclient import TestClient
 
@@ -8,9 +12,26 @@ from admin.routes_base import get_admin_user
 from core.bootstrap import create_app
 from services.dedup.api.base import get_admin_user as get_dedup_admin_user
 from services.dedup.models import DuplicateGroup, MediaFile
+from services.dedup.services.index_service import IndexService
+from services.dedup.stores.result_index_store import ResultIndexStore
 
 
-def test_groups_list_returns_stable_load_failed_when_scan_result_read_raises(monkeypatch) -> None:
+def _run(coro: Any) -> Any:
+    return asyncio.run(coro)
+
+
+def _install_index_service(monkeypatch, db_path: Path) -> ResultIndexStore:
+    store = ResultIndexStore(db_path=db_path)
+    monkeypatch.setattr(dedup_module, "get_index_service", lambda: IndexService(result_store=store), raising=False)
+    return store
+
+
+def _seed_index(monkeypatch, tmp_path: Path, groups: list[DuplicateGroup], *, task_id: str = "task-1") -> None:
+    store = _install_index_service(monkeypatch, tmp_path / "scan_history.db")
+    _run(store.replace_task_snapshot(task_id, groups))
+
+
+def test_groups_list_returns_stable_load_failed_when_index_read_raises(monkeypatch) -> None:
     app = create_app()
 
     def _admin_user(_request: Request) -> str:
@@ -19,11 +40,11 @@ def test_groups_list_returns_stable_load_failed_when_scan_result_read_raises(mon
     app.dependency_overrides[get_admin_user] = _admin_user
     app.dependency_overrides[get_dedup_admin_user] = _admin_user
 
-    class _Scanner:
-        async def get_duplicate_groups(self, task_id):  # noqa: ARG002
-            raise OSError("scan result unreadable")
+    class _IndexService:
+        async def list_groups(self, **_kwargs: Any) -> Any:
+            raise OSError("index unreadable")
 
-    monkeypatch.setattr(dedup_module, "get_media_scanner", lambda: _Scanner())
+    monkeypatch.setattr(dedup_module, "get_index_service", lambda: _IndexService(), raising=False)
 
     with TestClient(app) as client:
         resp = client.get("/admin/api/dedup/groups?task_id=task-123")
@@ -34,7 +55,7 @@ def test_groups_list_returns_stable_load_failed_when_scan_result_read_raises(mon
     assert payload["error"]["code"] == "dedup.groups.load_failed"
 
 
-def test_group_detail_returns_stable_load_failed_when_scan_result_read_raises(monkeypatch) -> None:
+def test_group_detail_returns_stable_load_failed_when_index_read_raises(monkeypatch) -> None:
     app = create_app()
 
     def _admin_user(_request: Request) -> str:
@@ -43,11 +64,11 @@ def test_group_detail_returns_stable_load_failed_when_scan_result_read_raises(mo
     app.dependency_overrides[get_admin_user] = _admin_user
     app.dependency_overrides[get_dedup_admin_user] = _admin_user
 
-    class _Scanner:
-        async def get_duplicate_groups(self, task_id):  # noqa: ARG002
-            raise OSError("scan result unreadable")
+    class _IndexService:
+        async def get_group_detail(self, *_args: Any, **_kwargs: Any) -> Any:
+            raise OSError("index unreadable")
 
-    monkeypatch.setattr(dedup_module, "get_media_scanner", lambda: _Scanner())
+    monkeypatch.setattr(dedup_module, "get_index_service", lambda: _IndexService(), raising=False)
 
     with TestClient(app) as client:
         resp = client.get("/admin/api/dedup/groups/group-1?task_id=task-123")
@@ -68,12 +89,12 @@ def test_groups_list_rejects_blank_task_id(monkeypatch) -> None:
     app.dependency_overrides[get_dedup_admin_user] = _admin_user
     calls: list[str | None] = []
 
-    class _Scanner:
-        async def get_duplicate_groups(self, task_id):
+    class _IndexService:
+        async def list_groups(self, *, task_id: str | None, **_kwargs: Any) -> Any:
             calls.append(task_id)
-            return []
+            raise AssertionError("blank task_id must be rejected before index access")
 
-    monkeypatch.setattr(dedup_module, "get_media_scanner", lambda: _Scanner())
+    monkeypatch.setattr(dedup_module, "get_index_service", lambda: _IndexService(), raising=False)
 
     with TestClient(app) as client:
         resp = client.get("/admin/api/dedup/groups?task_id=")
@@ -95,12 +116,12 @@ def test_group_detail_rejects_blank_task_id(monkeypatch) -> None:
     app.dependency_overrides[get_dedup_admin_user] = _admin_user
     calls: list[str | None] = []
 
-    class _Scanner:
-        async def get_duplicate_groups(self, task_id):
+    class _IndexService:
+        async def get_group_detail(self, task_id: str | None, *_args: Any, **_kwargs: Any) -> Any:
             calls.append(task_id)
-            return []
+            raise AssertionError("blank task_id must be rejected before index access")
 
-    monkeypatch.setattr(dedup_module, "get_media_scanner", lambda: _Scanner())
+    monkeypatch.setattr(dedup_module, "get_index_service", lambda: _IndexService(), raising=False)
 
     with TestClient(app) as client:
         resp = client.get("/admin/api/dedup/groups/group-1?task_id=")
@@ -112,7 +133,7 @@ def test_group_detail_rejects_blank_task_id(monkeypatch) -> None:
     assert calls == []
 
 
-def test_groups_list_strips_task_id_before_scanner_lookup(monkeypatch) -> None:
+def test_groups_list_strips_task_id_before_index_lookup(monkeypatch) -> None:
     app = create_app()
 
     def _admin_user(_request: Request) -> str:
@@ -122,12 +143,24 @@ def test_groups_list_strips_task_id_before_scanner_lookup(monkeypatch) -> None:
     app.dependency_overrides[get_dedup_admin_user] = _admin_user
     seen: dict[str, str | None] = {}
 
-    class _Scanner:
-        async def get_duplicate_groups(self, task_id):
+    class _IndexService:
+        async def list_groups(self, **kwargs: Any) -> dict[str, Any]:
+            task_id = kwargs["task_id"]
             seen["task_id"] = task_id
-            return []
+            return {
+                "groups": [],
+                "total_count": 0,
+                "page": 1,
+                "page_size": 20,
+                "total_pages": 0,
+                "sort_by": "reclaimable_size",
+                "sort_order": "desc",
+                "filters": {"media_type": None, "match_type": None, "path_filter": None},
+                "index_status": "stale",
+                "task_id": task_id,
+            }
 
-    monkeypatch.setattr(dedup_module, "get_media_scanner", lambda: _Scanner())
+    monkeypatch.setattr(dedup_module, "get_index_service", lambda: _IndexService(), raising=False)
 
     with TestClient(app) as client:
         resp = client.get("/admin/api/dedup/groups?task_id=%20task-123%20")
@@ -136,7 +169,7 @@ def test_groups_list_strips_task_id_before_scanner_lookup(monkeypatch) -> None:
     assert seen["task_id"] == "task-123"
 
 
-def test_groups_list_returns_effective_latest_task_id_when_task_id_omitted(monkeypatch) -> None:
+def test_groups_list_returns_effective_latest_index_task_id_when_task_id_omitted(monkeypatch, tmp_path) -> None:
     app = create_app()
 
     def _admin_user(_request: Request) -> str:
@@ -145,25 +178,35 @@ def test_groups_list_returns_effective_latest_task_id_when_task_id_omitted(monke
     app.dependency_overrides[get_admin_user] = _admin_user
     app.dependency_overrides[get_dedup_admin_user] = _admin_user
 
-    class _Scanner:
-        async def get_duplicate_groups(self, task_id):
-            assert task_id is None
-            return []
-
-        async def get_latest_completed_task_id(self):
-            return "latest-scan"
-
-    monkeypatch.setattr(dedup_module, "get_media_scanner", lambda: _Scanner())
+    _seed_index(
+        monkeypatch,
+        tmp_path,
+        [
+            DuplicateGroup(
+                group_id="latest-group",
+                media_title="Latest",
+                media_id="tmdb:1",
+                media_type="movie",
+                file_count=1,
+                total_size=100,
+                reclaimable_size=0,
+                recommended_file_id="f1",
+                files=[MediaFile(file_id="f1", path="/latest.mkv", name="latest.mkv", size=100)],
+            )
+        ],
+        task_id="latest-scan",
+    )
 
     with TestClient(app) as client:
         resp = client.get("/admin/api/dedup/groups")
 
     assert resp.status_code == 200
     payload = resp.json()
-    assert "task_id" not in payload["data"]
+    assert payload["data"]["index_status"] == "ready"
+    assert payload["data"]["task_id"] == "latest-scan"
 
 
-def test_groups_list_treats_series_media_type_filter_as_tv_alias(monkeypatch) -> None:
+def test_groups_list_treats_series_media_type_filter_as_tv_alias(monkeypatch, tmp_path) -> None:
     app = create_app()
 
     def _admin_user(_request: Request) -> str:
@@ -202,12 +245,7 @@ def test_groups_list_treats_series_media_type_filter_as_tv_alias(monkeypatch) ->
         ),
     ]
 
-    class _Scanner:
-        async def get_duplicate_groups(self, task_id):
-            assert task_id == "task-1"
-            return groups
-
-    monkeypatch.setattr(dedup_module, "get_media_scanner", lambda: _Scanner())
+    _seed_index(monkeypatch, tmp_path, groups)
 
     with TestClient(app) as client:
         resp = client.get("/admin/api/dedup/groups?task_id=task-1&media_type=series")
@@ -218,7 +256,7 @@ def test_groups_list_treats_series_media_type_filter_as_tv_alias(monkeypatch) ->
     assert payload["data"]["filters"]["media_type"] == "series"
 
 
-def test_groups_list_treats_similarity_match_type_filter_as_similar_alias(monkeypatch) -> None:
+def test_groups_list_treats_similarity_match_type_filter_as_similar_alias(monkeypatch, tmp_path) -> None:
     app = create_app()
 
     def _admin_user(_request: Request) -> str:
@@ -257,12 +295,7 @@ def test_groups_list_treats_similarity_match_type_filter_as_similar_alias(monkey
         ),
     ]
 
-    class _Scanner:
-        async def get_duplicate_groups(self, task_id):
-            assert task_id == "task-1"
-            return groups
-
-    monkeypatch.setattr(dedup_module, "get_media_scanner", lambda: _Scanner())
+    _seed_index(monkeypatch, tmp_path, groups)
 
     with TestClient(app) as client:
         resp = client.get("/admin/api/dedup/groups?task_id=task-1&match_type=similarity")
@@ -273,7 +306,7 @@ def test_groups_list_treats_similarity_match_type_filter_as_similar_alias(monkey
     assert payload["data"]["filters"]["match_type"] == "similarity"
 
 
-def test_group_detail_strips_task_id_before_scanner_lookup(monkeypatch) -> None:
+def test_group_detail_strips_task_id_before_index_lookup(monkeypatch) -> None:
     app = create_app()
 
     def _admin_user(_request: Request) -> str:
@@ -283,21 +316,23 @@ def test_group_detail_strips_task_id_before_scanner_lookup(monkeypatch) -> None:
     app.dependency_overrides[get_dedup_admin_user] = _admin_user
     seen: dict[str, str | None] = {}
 
-    class _Scanner:
-        async def get_duplicate_groups(self, task_id):
+    class _IndexService:
+        async def get_group_detail(self, task_id: str | None, group_id: str, **_kwargs: Any) -> Any:
             seen["task_id"] = task_id
-            return []
+            seen["group_id"] = group_id
+            return None
 
-    monkeypatch.setattr(dedup_module, "get_media_scanner", lambda: _Scanner())
+    monkeypatch.setattr(dedup_module, "get_index_service", lambda: _IndexService(), raising=False)
 
     with TestClient(app) as client:
         resp = client.get("/admin/api/dedup/groups/group-1?task_id=%20task-123%20")
 
     assert resp.status_code == 404
     assert seen["task_id"] == "task-123"
+    assert seen["group_id"] == "group-1"
 
 
-def test_groups_api_resolves_mediahelp_url_to_local_strm_path_and_poster(monkeypatch, tmp_path) -> None:
+def test_groups_api_uses_indexed_poster_and_raw_paths_without_strm_resolution(monkeypatch, tmp_path) -> None:
     app = create_app()
 
     def _admin_user(_request: Request) -> str:
@@ -338,13 +373,9 @@ def test_groups_api_resolves_mediahelp_url_to_local_strm_path_and_poster(monkeyp
             MediaFile(file_id="f2", path=unmatched_url, name="shareVideoPlayUrl?fileName=y", size=100),
         ],
     )
+    group.poster_path = str(poster_path)  # type: ignore[attr-defined]
 
-    class _Scanner:
-        async def get_duplicate_groups(self, task_id):
-            assert task_id == "task-1"
-            return [group]
-
-    monkeypatch.setattr(dedup_module, "get_media_scanner", lambda: _Scanner())
+    _seed_index(monkeypatch, tmp_path, [group])
 
     with TestClient(app) as client:
         list_resp = client.get("/admin/api/dedup/groups?task_id=task-1")
@@ -360,12 +391,11 @@ def test_groups_api_resolves_mediahelp_url_to_local_strm_path_and_poster(monkeyp
     assert detail_resp.status_code == 200
     detail = detail_resp.json()["data"]
     assert detail["poster_url"] == list_group["poster_url"]
-    assert detail["files"][0]["path"] == str(strm_path)
-    # fileName 元数据可能错误，但相同 shareCode + fileId 仍表示同一个真实文件。
-    assert detail["files"][1]["path"] == str(strm_path)
+    assert detail["files"][0]["path"] == playback_url
+    assert detail["files"][1]["path"] == unmatched_url
 
 
-def test_groups_api_coalesces_multiple_groups_with_same_resolved_tmdbid(monkeypatch, tmp_path) -> None:
+def test_groups_api_returns_pre_materialized_index_group_without_runtime_coalesce(monkeypatch, tmp_path) -> None:
     app = create_app()
 
     def _admin_user(_request: Request) -> str:
@@ -383,45 +413,28 @@ def test_groups_api_coalesces_multiple_groups_with_same_resolved_tmdbid(monkeypa
     (media_dir / "深海.2023.2160p.H265.AAC.mp4.strm").write_text(deep_release_url, encoding="utf-8")
     (media_dir / "poster.jpg").write_bytes(b"poster")
 
-    groups = [
-        DuplicateGroup(
-            group_id="deep-a",
-            media_title="深海 (2023) - 2160p",
-            media_id="",
-            media_type="movie",
-            match_type="similarity",
-            file_count=2,
-            total_size=300,
-            reclaimable_size=100,
-            recommended_file_id="f1",
-            files=[
-                MediaFile(file_id="f1", path=deep_url, name="a", size=200, quality_score=80, is_recommended=True),
-                MediaFile(file_id="f2", path=deep_url + "&copy=1", name="b", size=100, quality_score=60),
-            ],
-        ),
-        DuplicateGroup(
-            group_id="deep-b",
-            media_title="深海.Deep.Sea.2023.2160p.60FPS.WEB-DL.H265.AAC",
-            media_id="",
-            media_type="movie",
-            match_type="similarity",
-            file_count=2,
-            total_size=500,
-            reclaimable_size=250,
-            recommended_file_id="f3",
-            files=[
-                MediaFile(file_id="f3", path=deep_release_url, name="c", size=300, quality_score=90, is_recommended=True),
-                MediaFile(file_id="f4", path=deep_release_url + "&copy=1", name="d", size=200, quality_score=70),
-            ],
-        ),
-    ]
+    group = DuplicateGroup(
+        group_id="merged-tmdb-667717",
+        media_title="深海 (2023) - 2160p",
+        media_id="tmdb:667717",
+        media_type="movie",
+        match_type="media_id",
+        file_count=4,
+        total_size=800,
+        reclaimable_size=500,
+        recommended_file_id="f3",
+        best_score=90,
+        worst_score=60,
+        files=[
+            MediaFile(file_id="f1", path=deep_url, name="a", size=200, quality_score=80),
+            MediaFile(file_id="f2", path=deep_url + "&copy=1", name="b", size=100, quality_score=60),
+            MediaFile(file_id="f3", path=deep_release_url, name="c", size=300, quality_score=90, is_recommended=True),
+            MediaFile(file_id="f4", path=deep_release_url + "&copy=1", name="d", size=200, quality_score=70),
+        ],
+    )
+    group.poster_path = str(media_dir / "poster.jpg")  # type: ignore[attr-defined]
 
-    class _Scanner:
-        async def get_duplicate_groups(self, task_id):
-            assert task_id == "task-1"
-            return groups
-
-    monkeypatch.setattr(dedup_module, "get_media_scanner", lambda: _Scanner())
+    _seed_index(monkeypatch, tmp_path, [group])
 
     with TestClient(app) as client:
         list_resp = client.get("/admin/api/dedup/groups?task_id=task-1")
@@ -431,6 +444,7 @@ def test_groups_api_coalesces_multiple_groups_with_same_resolved_tmdbid(monkeypa
     assert list_resp.status_code == 200
     assert list_payload["total_count"] == 1
     merged = list_payload["groups"][0]
+    assert merged["group_id"] == "merged-tmdb-667717"
     assert merged["media_id"] == "tmdb:667717"
     assert merged["file_count"] == 4
     assert merged["total_size"] == 800
@@ -471,7 +485,7 @@ def test_groups_api_does_not_merge_different_episodes_sharing_series_tmdbid(monk
         DuplicateGroup(
             group_id="s03e08-hd",
             media_title="小谢尔顿 (2017) - S03E08",
-            media_id="",
+            media_id="tmdb:71728|S03E08",
             media_type="tv",
             match_type="similarity",
             file_count=2,
@@ -486,7 +500,7 @@ def test_groups_api_does_not_merge_different_episodes_sharing_series_tmdbid(monk
         DuplicateGroup(
             group_id="s02e17",
             media_title="小谢尔顿 (2017) - S02E17",
-            media_id="",
+            media_id="tmdb:71728|S02E17",
             media_type="tv",
             match_type="similarity",
             file_count=1,
@@ -499,12 +513,7 @@ def test_groups_api_does_not_merge_different_episodes_sharing_series_tmdbid(monk
         ),
     ]
 
-    class _Scanner:
-        async def get_duplicate_groups(self, task_id):
-            assert task_id == "task-1"
-            return groups
-
-    monkeypatch.setattr(dedup_module, "get_media_scanner", lambda: _Scanner())
+    _seed_index(monkeypatch, tmp_path, groups)
 
     with TestClient(app) as client:
         list_resp = client.get("/admin/api/dedup/groups?task_id=task-1")

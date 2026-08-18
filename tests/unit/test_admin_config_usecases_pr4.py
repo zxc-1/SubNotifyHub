@@ -903,3 +903,16 @@ async def test_post_apply_config_hook_resets_dedup_clients_for_external_client_k
 
     await routes_config._post_apply_config_hook(app=None, changed_keys=["NETDISK_RAPID_ENABLED"])
     assert calls == ["reset", "reset"]
+
+
+@pytest.mark.asyncio
+async def test_post_apply_config_hook_publishes_rebuilt_dedup_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
+    import admin.routes_config as routes_config
+
+    rebuilt_runtime = object()
+    app = SimpleNamespace(state=SimpleNamespace(dedup_clean_runtime=object()))
+    monkeypatch.setattr(routes_config.dedup_bootstrap, "reset_clients", lambda: rebuilt_runtime)
+
+    await routes_config._post_apply_config_hook(app=app, changed_keys=["CLOUD115_COOKIE"])
+
+    assert app.state.dedup_clean_runtime is rebuilt_runtime

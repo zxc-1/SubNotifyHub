@@ -8,7 +8,6 @@ Endpoints:
 
 from __future__ import annotations
 
-import asyncio
 import copy
 import re
 from pathlib import Path
@@ -268,114 +267,23 @@ async def get_duplicate_groups(
     if task_id is not None and normalized_task_id is None:
         return _groups_invalid_task_id_response()
 
-    from services.dedup import get_media_scanner
-
-    scanner = get_media_scanner()
-
-    # Get groups from scanner (uses latest task if task_id not specified)
     try:
-        groups, _effective_task_id = await _load_groups_snapshot(scanner, normalized_task_id)
+        from services.dedup import get_index_service
+
+        data = await get_index_service().list_groups(
+            task_id=normalized_task_id,
+            page=page,
+            page_size=page_size,
+            sort_by=sort_by,
+            sort_order=sort_order,
+            media_type=media_type,
+            match_type=match_type,
+            path_filter=path_filter,
+            api_prefix=_api_prefix_from_request(request),
+        )
     except Exception:
         return _groups_load_failed_response()
-
-    if groups is None:
-        return _success_response(
-            {
-                "groups": [],
-                "total_count": 0,
-                "page": page,
-                "page_size": page_size,
-                "total_pages": 0,
-                "sort_by": sort_by,
-                "sort_order": sort_order,
-                "filters": {
-                    "media_type": media_type,
-                    "match_type": match_type,
-                    "path_filter": path_filter,
-                },
-            }
-        )
-
-    # Apply filters
-    filtered_groups = _coalesce_groups_by_resolved_media_id(groups)
-
-    # Filter by media type (movie, series, adult)
-    normalized_media_type = _normalize_media_type_filter(media_type)
-    if normalized_media_type:
-        filtered_groups = [g for g in filtered_groups if _effective_media_type_for_group(g) == normalized_media_type]
-
-    # Filter by match type (exact, media_id, similarity)
-    match_type_values = _match_type_filter_values(match_type)
-    if match_type_values:
-        filtered_groups = [g for g in filtered_groups if str(g.match_type).strip().lower() in match_type_values]
-
-    # Filter by directory path (partial match on any file in the group)
-    if path_filter:
-        path_filter_lower = path_filter.lower()
-        filtered_groups = [g for g in filtered_groups if any(path_filter_lower in f.path.lower() for f in g.files)]
-
-    # Sort groups
-    reverse = sort_order == "desc"
-    if sort_by == "reclaimable_size":
-        filtered_groups.sort(key=lambda g: g.reclaimable_size, reverse=reverse)
-    elif sort_by == "file_count":
-        filtered_groups.sort(key=lambda g: g.file_count, reverse=reverse)
-    elif sort_by == "score_diff":
-        # Score difference between best and worst
-        filtered_groups.sort(
-            key=lambda g: (g.best_score or 0) - (g.worst_score or 0),
-            reverse=reverse,
-        )
-    elif sort_by == "total_size":
-        filtered_groups.sort(key=lambda g: g.total_size, reverse=reverse)
-
-    # Paginate
-    total_count = len(filtered_groups)
-    total_pages = (total_count + page_size - 1) // page_size
-    start_idx = (page - 1) * page_size
-    end_idx = start_idx + page_size
-    page_groups = filtered_groups[start_idx:end_idx]
-
-    api_prefix = _api_prefix_from_request(request)
-    poster_urls = await asyncio.gather(*(_poster_url_for_group(g, api_prefix=api_prefix) for g in page_groups))
-
-    # Convert to dict
-    groups_data = []
-    for g, poster_url in zip(page_groups, poster_urls, strict=True):
-        groups_data.append(
-            {
-                "group_id": g.group_id,
-                "media_title": g.media_title,
-                "media_id": g.media_id,
-                "media_type": _effective_media_type_for_group(g),
-                "match_type": g.match_type,
-                "file_count": g.file_count,
-                "total_size": g.total_size,
-                "reclaimable_size": g.reclaimable_size,
-                "recommended_file_id": g.recommended_file_id,
-                "best_score": g.best_score,
-                "worst_score": g.worst_score,
-                "is_exact_duplicate": g.is_exact_duplicate,
-                "poster_url": poster_url,
-            }
-        )
-
-    return _success_response(
-        {
-            "groups": groups_data,
-            "total_count": total_count,
-            "page": page,
-            "page_size": page_size,
-            "total_pages": total_pages,
-            "sort_by": sort_by,
-            "sort_order": sort_order,
-            "filters": {
-                "media_type": media_type,
-                "match_type": match_type,
-                "path_filter": path_filter,
-            },
-        }
-    )
+    return _success_response(data)
 
 
 @router.get("/groups/{group_id}", response_class=JSONResponse, response_model=GetGroupDetailResponse)
@@ -391,87 +299,20 @@ async def get_duplicate_group_detail(
     if task_id is not None and normalized_task_id is None:
         return _groups_invalid_task_id_response()
 
-    from services.dedup import get_media_scanner
-
-    scanner = get_media_scanner()
     try:
-        groups = await scanner.get_duplicate_groups(normalized_task_id)
+        from services.dedup import get_index_service
+
+        group = await get_index_service().get_group_detail(
+            normalized_task_id,
+            group_id,
+            api_prefix=_api_prefix_from_request(request),
+        )
     except Exception:
         return _groups_load_failed_response()
 
-    if groups is None:
-        return JSONResponse(status_code=404, content=_error_response("dedup.groups.no_scan_result", "没有扫描结果"))
-
-    groups = _coalesce_groups_by_resolved_media_id(groups)
-
-    # Find the group
-    group = None
-    for g in groups:
-        if g.group_id == group_id:
-            group = g
-            break
-
     if group is None:
         return JSONResponse(status_code=404, content=_error_response("dedup.groups.not_found", f"重复组 {group_id} 不存在"))
-
-    api_prefix = _api_prefix_from_request(request)
-
-    # Convert files to dict with score breakdown
-    files_data = []
-    for f in group.files:
-        file_data = {
-            "file_id": f.file_id,
-            "path": _display_path_for_file(f),
-            "name": f.name,
-            "size": f.size,
-            "sha1": f.sha1,
-            "pick_code": f.pick_code,
-            "resolution": f.resolution,
-            "codec": f.codec,
-            "source": f.source,
-            "quality_score": f.quality_score,
-            "is_recommended": f.is_recommended,
-            "is_adult": f.is_adult,
-            "data_source": f.data_source,
-        }
-
-        # Add score breakdown if available
-        if f.score_breakdown:
-            file_data["score_breakdown"] = {
-                "total": f.score_breakdown.total,
-                "details": f.score_breakdown.details,
-            }
-
-        # Add adult-specific fields
-        if f.is_adult:
-            file_data["subtitle_type"] = f.subtitle_type
-            file_data["mosaic_status"] = f.mosaic_status
-            file_data["studio"] = f.studio
-        else:
-            file_data["hdr_type"] = f.hdr_type
-            file_data["audio_format"] = f.audio_format
-            file_data["release_group"] = f.release_group
-
-        files_data.append(file_data)
-
-    return _success_response(
-        {
-            "group_id": group.group_id,
-            "media_title": group.media_title,
-            "media_id": group.media_id,
-            "media_type": _effective_media_type_for_group(group),
-            "match_type": group.match_type,
-            "file_count": group.file_count,
-            "total_size": group.total_size,
-            "reclaimable_size": group.reclaimable_size,
-            "recommended_file_id": group.recommended_file_id,
-            "best_score": group.best_score,
-            "worst_score": group.worst_score,
-            "is_exact_duplicate": group.is_exact_duplicate,
-            "poster_url": await _poster_url_for_group(group, api_prefix=api_prefix),
-            "files": files_data,
-        }
-    )
+    return _success_response(group)
 
 
 @router.get("/poster", response_class=FileResponse, response_model=None)

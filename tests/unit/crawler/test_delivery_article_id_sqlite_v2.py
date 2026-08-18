@@ -10,6 +10,7 @@ from crawler.cover_cache import get_or_build_cover
 from crawler.db.sqlite import create_sqlite_pool, run_ddl
 from crawler.queue.delivery import mark_delivery_failed
 from crawler.queue.enqueue import enqueue_delivery_for_article
+from services.crawler.delivery_target import DeliveryTarget
 
 DDL = Path("crawler/db/ddl_sqlite.sql")
 
@@ -202,20 +203,29 @@ def test_manual_delivery_and_cover_use_article_id(monkeypatch, tmp_path: Path) -
         inserted = await enqueue_delivery_for_article(
             pool,
             article_id="1",
-            deliver_to="cd2",
+            target=DeliveryTarget(provider="cd2", save_path="/downloads"),
             magnet=str(row["magnet"]),
-            save_path="/downloads",
         )
         assert inserted is True
 
         task = await pool.fetchone(
             """
-            SELECT article_id, deliver_to, save_path
+            SELECT article_id, deliver_to, save_path, directory_cid, target_key, meta
             FROM crawler.crawler_delivery_tasks
             WHERE id IS NOT NULL
             """
         )
-        assert task == {"article_id": 1, "deliver_to": "cd2", "save_path": "/downloads"}
+        assert {key: task[key] for key in ("article_id", "deliver_to", "save_path", "directory_cid", "target_key")} == {
+            "article_id": 1,
+            "deliver_to": "cd2",
+            "save_path": "/downloads",
+            "directory_cid": None,
+            "target_key": "cd2:path:/downloads",
+        }
+        assert json.loads(str(task["meta"])) == {
+            "delivery_contract_version": 2,
+            "delivery_target": {"provider": "cd2", "directory_cid": None, "save_path": "/downloads"},
+        }
 
         monkeypatch.setenv("COVER_CACHE_DIR", str(tmp_path / "cover_cache"))
         cover = await get_or_build_cover(
@@ -239,10 +249,10 @@ def test_delivery_fallback_candidate_switches_article_id(tmp_path: Path) -> None
         await pool.execute(
             """
             INSERT INTO crawler.crawler_delivery_tasks (
-              id, article_id, deliver_to, magnet, save_path, status, meta
+              id, article_id, deliver_to, magnet, save_path, directory_cid, target_key, status, meta
             )
             VALUES (
-              'task-1', 1, 'cd2', 'magnet:old', '/downloads', 'running', $1::jsonb
+              'task-1', 1, 'cd2', 'magnet:old', '/downloads', NULL, 'legacy:cd2:/downloads', 'running', $1::jsonb
             )
             """,
             {
@@ -279,7 +289,7 @@ def test_delivery_fallback_candidate_switches_article_id(tmp_path: Path) -> None
 
         row = await pool.fetchone(
             """
-            SELECT article_id, magnet, status, last_error
+            SELECT article_id, magnet, status, last_error, target_key
             FROM crawler.crawler_delivery_tasks
             WHERE id='task-1'
             """
@@ -288,7 +298,55 @@ def test_delivery_fallback_candidate_switches_article_id(tmp_path: Path) -> None
         assert row["magnet"] == "magnet:new"
         assert row["status"] == "pending"
         assert "fallback_to_1" in str(row["last_error"])
+        assert row["target_key"] == "legacy:cd2:/downloads"
 
+        await pool.close()
+
+    asyncio.run(scenario())
+
+
+def test_explicit_delivery_failure_never_switches_candidate(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        pool = await create_sqlite_pool(str(tmp_path / "crawler.db"))
+        await run_ddl(pool, DDL)
+        meta = {
+            "mode": "explicit",
+            "requested_article_id": "1",
+            "selected_article_id": "3",
+            "candidates": [
+                {"article_id": "3", "magnet": "magnet:chosen"},
+                {"article_id": "2", "magnet": "magnet:best"},
+            ],
+            "candidate_index": 0,
+            "candidate_attempt": 1,
+            "candidate_max_attempt": 2,
+        }
+        await pool.execute(
+            """
+            INSERT INTO crawler.crawler_delivery_tasks (
+              id, article_id, deliver_to, magnet, save_path, directory_cid, target_key, status, meta
+            ) VALUES ('explicit-1', 3, '115', 'magnet:chosen', '', NULL, '115:default', 'running', $1::jsonb)
+            """,
+            meta,
+        )
+
+        await mark_delivery_failed(
+            pool,
+            {
+                "id": "explicit-1",
+                "article_id": 3,
+                "deliver_to": "115",
+                "target_key": "115:default",
+                "meta": meta,
+            },
+            error="remote_failed",
+            next_run_after_sec=1,
+        )
+
+        row = await pool.fetchone("SELECT article_id, magnet, last_error FROM crawler.crawler_delivery_tasks WHERE id='explicit-1'")
+        assert row["article_id"] == 3
+        assert row["magnet"] == "magnet:chosen"
+        assert "fallback_to" not in str(row["last_error"])
         await pool.close()
 
     asyncio.run(scenario())
@@ -523,9 +581,8 @@ def test_enqueue_delivery_for_article_parses_false_string_notify_enabled(tmp_pat
         inserted = await enqueue_delivery_for_article(
             pool,
             article_id="1",
-            deliver_to="cd2",
+            target=DeliveryTarget(provider="cd2", save_path="/downloads"),
             magnet="magnet:?xt=urn:btih:abcdefabcdefabcdefabcdefabcdefabcdefabcd",
-            save_path="/downloads",
             notify_enabled="false",  # type: ignore[arg-type]
         )
 

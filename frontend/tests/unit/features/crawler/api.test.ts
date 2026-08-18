@@ -12,13 +12,47 @@ function withApiClient<T>(api: Partial<ApiClient>, fn: () => T): T {
 }
 
 describe('useCrawlerApi', () => {
+  it('posters.deliver sends an explicit auto-mode contract for wall quick delivery', async () => {
+    const post = vi.fn().mockResolvedValue({
+      success: true,
+      data: { queued: true, mode: 'auto', requested_article_id: '123' },
+    })
+    const crawlerApi = withApiClient({ post }, () => useCrawlerApi())
+
+    await crawlerApi.posters.deliver('123', { mode: 'auto' })
+
+    expect(post).toHaveBeenCalledWith('/admin/crawler/api/posters/deliver?id=123', {
+      mode: 'auto',
+    })
+  })
+
+  it('posters.deliver carries the selected candidate in explicit mode', async () => {
+    const post = vi.fn().mockResolvedValue({
+      success: true,
+      data: { queued: true, mode: 'explicit', selected_article_id: '456' },
+    })
+    const crawlerApi = withApiClient({ post }, () => useCrawlerApi())
+
+    await crawlerApi.posters.deliver('123', {
+      mode: 'explicit',
+      selected_article_id: '456',
+    })
+
+    expect(post).toHaveBeenCalledWith('/admin/crawler/api/posters/deliver?id=123', {
+      mode: 'explicit',
+      selected_article_id: '456',
+    })
+  })
+
   it('posters.list uses short frontend cache to avoid refetching wall data on every entry', async () => {
     const get = vi.fn().mockResolvedValue({ success: true, data: [] })
     const crawlerApi = withApiClient({ get, post: vi.fn() }, () => useCrawlerApi())
 
     await crawlerApi.posters.list()
 
-    expect(get).toHaveBeenCalledWith('/admin/crawler/api/posters', undefined, { cacheMs: 5 * 60 * 1000 })
+    expect(get).toHaveBeenCalledWith('/admin/crawler/api/posters', undefined, {
+      cacheMs: 5 * 60 * 1000,
+    })
   })
 
   it('stats.sectionStock 默认 source 锁定为 canonical sehuatang', async () => {
@@ -59,6 +93,38 @@ describe('useCrawlerApi', () => {
       '/admin/crawler/api/posters/123/external-meta/refresh?force=true&provider=javbus',
       undefined,
     )
+  })
+
+  it('sources.cloud115Downpaths reads the 115 offline root folders', async () => {
+    const get = vi.fn().mockResolvedValue({
+      success: true,
+      data: { folders: [{ cid: 101, name: 'Offline', selected: false }] },
+    })
+    const crawlerApi = withApiClient({ get }, () => useCrawlerApi())
+
+    const result = await crawlerApi.sources.cloud115Downpaths()
+
+    expect(get).toHaveBeenCalledWith('/admin/api/dedup/sources/115/downpaths', undefined, {
+      cacheMs: 120000,
+    })
+    expect(result.folders).toEqual([{ cid: 101, name: 'Offline', selected: false }])
+  })
+
+  it('sources.cloud115Folders queries child folders by cid for lazy tree expansion', async () => {
+    const get = vi.fn().mockResolvedValue({
+      success: true,
+      data: { cid: 101, offset: 0, limit: 200, total: 1, folders: [{ cid: 202, name: 'Movies' }] },
+    })
+    const crawlerApi = withApiClient({ get }, () => useCrawlerApi())
+
+    const result = await crawlerApi.sources.cloud115Folders(101)
+
+    expect(get).toHaveBeenCalledWith(
+      '/admin/api/dedup/sources/115/folders?cid=101&offset=0&limit=200',
+      undefined,
+      { cacheMs: 120000 },
+    )
+    expect(result.folders).toEqual([{ cid: 202, name: 'Movies' }])
   })
 })
 
@@ -117,7 +183,10 @@ describe('useCrawlerApi.imports', () => {
   it('jobStatus 走 api.get，返回 ImportJob', async () => {
     const get = vi
       .fn()
-      .mockResolvedValue({ success: true, data: { job_id: 'job_1', status: 'running', phase: 'reading' } })
+      .mockResolvedValue({
+        success: true,
+        data: { job_id: 'job_1', status: 'running', phase: 'reading' },
+      })
     const crawlerApi = withApiClient({ get }, () => useCrawlerApi())
 
     const job = await crawlerApi.imports.jobStatus('job_1')

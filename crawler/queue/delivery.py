@@ -203,7 +203,7 @@ def _delivery_meta(task: dict[str, Any]) -> dict[str, Any]:
     try:
         loaded = json.loads(meta) or {}
         return loaded if isinstance(loaded, dict) else {}
-    except Exception:
+    except (TypeError, ValueError, json.JSONDecodeError):
         return {}
 
 
@@ -276,21 +276,30 @@ def _candidate_payload(candidate: Any) -> tuple[int, str] | None:
         return None
     try:
         return int(article_id), magnet
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
-async def _candidate_exists(pool: SQLitePool, *, article_id: int, deliver_to: str, save_path: str, task_id: str) -> bool:
+def _task_target_key(task: dict[str, Any]) -> str:
+    target_key = str(task.get("target_key") or "").strip()
+    if target_key:
+        return target_key
+    deliver_to = str(task.get("deliver_to") or "").strip()
+    save_path = str(task.get("save_path") or "")
+    return f"legacy:{deliver_to}:{save_path}"
+
+
+async def _candidate_exists(pool: SQLitePool, *, article_id: int, deliver_to: str, target_key: str, task_id: str) -> bool:
     return bool(
         await pool.fetchone_optional(
             """
             SELECT 1 FROM crawler.crawler_delivery_tasks
-            WHERE article_id=$1 AND deliver_to=$2 AND save_path=$3 AND id<>$4
+            WHERE article_id=$1 AND deliver_to=$2 AND target_key=$3 AND id<>$4
             LIMIT 1
             """,
             article_id,
             deliver_to,
-            save_path,
+            target_key,
             task_id,
         )
     )
@@ -298,14 +307,14 @@ async def _candidate_exists(pool: SQLitePool, *, article_id: int, deliver_to: st
 
 async def _next_fallback_candidate(pool: SQLitePool, *, task: dict[str, Any], candidates: list[Any], start_idx: int) -> tuple[int, int, str] | None:
     deliver_to = str(task.get("deliver_to") or "")
-    save_path = str(task.get("save_path") or "")
+    target_key = _task_target_key(task)
     task_id = str(task.get("id"))
     for idx in range(start_idx, len(candidates)):
         payload = _candidate_payload(candidates[idx])
         if payload is None:
             continue
         article_id, magnet = payload
-        if await _candidate_exists(pool, article_id=article_id, deliver_to=deliver_to, save_path=save_path, task_id=task_id):
+        if await _candidate_exists(pool, article_id=article_id, deliver_to=deliver_to, target_key=target_key, task_id=task_id):
             continue
         return idx, article_id, magnet
     return None
@@ -346,7 +355,14 @@ async def _switch_fallback_candidate(
     )
 
 
-async def _mark_fallback_exhausted(pool: SQLitePool, *, task_id: str, error: str, meta: dict[str, Any]) -> None:
+async def _mark_candidate_exhausted(
+    pool: SQLitePool,
+    *,
+    task_id: str,
+    error: str,
+    meta: dict[str, Any],
+    reason: str,
+) -> None:
     await pool.execute(
         """
         UPDATE crawler.crawler_delivery_tasks
@@ -358,7 +374,7 @@ async def _mark_fallback_exhausted(pool: SQLitePool, *, task_id: str, error: str
         WHERE id=$1
         """,
         task_id,
-        f"{error} | fallback_exhausted",
+        f"{error} | {reason}",
         json.dumps(meta, ensure_ascii=False),
     )
 
@@ -384,9 +400,18 @@ async def mark_delivery_failed(
     if cand_attempt < cand_max:
         await _retry_same_candidate(pool, task_id=task_id, error=error, next_run_after_sec=next_run_after_sec, meta=meta)
         return
+    if str(meta.get("mode") or "").strip().lower() == "explicit":
+        await _mark_candidate_exhausted(
+            pool,
+            task_id=task_id,
+            error=error,
+            meta=meta,
+            reason="explicit_candidate_exhausted",
+        )
+        return
     fallback = await _next_fallback_candidate(pool, task=task, candidates=candidates, start_idx=cand_idx + 1)
     if fallback is None:
-        await _mark_fallback_exhausted(pool, task_id=task_id, error=error, meta=meta)
+        await _mark_candidate_exhausted(pool, task_id=task_id, error=error, meta=meta, reason="fallback_exhausted")
         return
     next_idx, article_id, magnet = fallback
     await _switch_fallback_candidate(pool, task_id=task_id, error=error, meta=meta, next_idx=next_idx, article_id=article_id, magnet=magnet)

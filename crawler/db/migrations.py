@@ -248,6 +248,31 @@ async def _ensure_external_metadata_cache(pool: SQLitePool) -> None:
     await pool.execute("CREATE INDEX IF NOT EXISTS crawler.idx_external_metadata_status_last_failed_at ON external_metadata_cache(status, last_failed_at)")
 
 
+async def _ensure_delivery_target_columns(pool: SQLitePool) -> None:
+    if not await _table_exists(pool, schema="crawler", table="crawler_delivery_tasks"):
+        return
+
+    if not await _column_exists(pool, schema="crawler", table="crawler_delivery_tasks", column="directory_cid"):
+        await pool.execute("ALTER TABLE crawler.crawler_delivery_tasks ADD COLUMN directory_cid INTEGER")
+    if not await _column_exists(pool, schema="crawler", table="crawler_delivery_tasks", column="target_key"):
+        await pool.execute("ALTER TABLE crawler.crawler_delivery_tasks ADD COLUMN target_key TEXT NOT NULL DEFAULT ''")
+
+    await pool.execute(
+        """
+        UPDATE crawler.crawler_delivery_tasks
+        SET target_key = 'legacy:' || deliver_to || ':' || save_path
+        WHERE COALESCE(target_key, '') = ''
+        """
+    )
+    await pool.execute("DROP INDEX IF EXISTS crawler.uq_delivery_article_target_path")
+    await pool.execute(
+        """
+        CREATE UNIQUE INDEX IF NOT EXISTS crawler.uq_delivery_article_target_key
+          ON crawler_delivery_tasks(article_id, deliver_to, target_key)
+        """
+    )
+
+
 async def _seed_section_aliases(pool: SQLitePool) -> None:
     """把 section 别名种子写入 crawler_section_alias（抓取侧名 → 库内规范名）。
 
@@ -282,6 +307,7 @@ _MIGRATIONS: tuple[Migration, ...] = (
     Migration("20260509_02_detail_fetch_attempts", _migrate_detail_fetch_attempts),
     Migration("20260706_01_external_metadata_cache", _ensure_external_metadata_cache),
     Migration("20260712_01_section_alias_seed", _seed_section_aliases),
+    Migration("20260816_01_delivery_target_v2", _ensure_delivery_target_columns),
 )
 
 

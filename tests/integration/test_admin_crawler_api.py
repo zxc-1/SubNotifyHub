@@ -10,103 +10,18 @@ from __future__ import annotations
 
 import json
 from types import SimpleNamespace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
-from fastapi import Request
 from fastapi.testclient import TestClient
 
 from admin import routes_crawler_api as crawler_api
-from admin.routes_base import get_admin_user
-from core.bootstrap import create_app
+from services.crawler.delivery_target import DeliveryTarget
 
+pytest_plugins = ("tests.integration.admin_crawler_api_fixtures",)
 
-class StubUsecase:
-    """记录被调用的方法名 + 参数；按测试预设返回值。"""
-
-    def __init__(self) -> None:
-        self.calls: list[tuple[str, dict[str, Any]]] = []
-        self.returns: dict[str, Any] = {}
-
-    def _set(self, name: str, value: Any) -> None:
-        self.returns[name] = value
-
-    def _record(self, name: str, **kwargs: Any) -> Any:
-        self.calls.append((name, kwargs))
-        return self.returns.get(name, {"ok": True, "data": {}, "meta": {}, "error": None})
-
-    async def items(self, **kwargs: Any) -> Any:
-        return self._record("items", **kwargs)
-
-    async def item_detail(self, *, item_id: int | str) -> Any:
-        return self._record("item_detail", item_id=item_id)
-
-    async def deliver_item(self, *, item_id: int | str, body: dict[str, Any]) -> Any:
-        return self._record("deliver_item", item_id=item_id, body=body)
-
-    async def list_plans(self) -> Any:
-        return self._record("list_plans")
-
-    async def list_runs(self, *, plan_id: str | None = None, limit: int = 50, offset: int = 0) -> Any:
-        return self._record("list_runs", plan_id=plan_id, limit=limit, offset=offset)
-
-    async def create_plan(self, body: dict[str, Any]) -> Any:
-        return self._record("create_plan", body=body)
-
-    async def update_plan(self, plan_id: str, patch: dict[str, Any]) -> Any:
-        return self._record("update_plan", plan_id=plan_id, patch=patch)
-
-    async def delete_plan(self, plan_id: str) -> Any:
-        return self._record("delete_plan", plan_id=plan_id)
-
-    async def run_plan_once(self, *, plan_id: str) -> Any:
-        return self._record("run_plan_once", plan_id=plan_id)
-
-    async def home_json(self, range: str = "all", source: str = "") -> Any:
-        return self._record("home_json", range=range, source=source)
-
-    async def task_dashboard(self, *, range: str = "day") -> Any:
-        return self._record("task_dashboard", range=range)
-
-    async def meta(self) -> Any:
-        return self._record("meta")
-
-    async def config_get(self) -> Any:
-        return self._record("config_get")
-
-    async def config_update(self, patch: dict[str, Any]) -> Any:
-        return self._record("config_update", patch=patch)
-
-    async def test_cd2(self, cfg: dict[str, Any] | None = None) -> Any:
-        return self._record("test_cd2", cfg=cfg)
-
-
-@pytest.fixture()
-def stub_uc(monkeypatch: pytest.MonkeyPatch) -> StubUsecase:
-    stub = StubUsecase()
-    monkeypatch.setattr(crawler_api, "_uc", lambda _request: stub)
-    return stub
-
-
-@pytest.fixture()
-def client(stub_uc: StubUsecase, monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> TestClient:  # noqa: ARG001
-    # 把 startup 时初始化 SQLite 连接池要写的路径全部指到 tmp_path，避免 /data 只读
-    monkeypatch.setenv("CRAWLER_DB_PATH", str(tmp_path / "crawler.db"))
-    monkeypatch.setenv("CRAWLER_OVERRIDES_FILE", str(tmp_path / "overrides.json"))
-    monkeypatch.setenv("TG_BOT_DB_PATH", str(tmp_path / "tg_bot.db"))
-    monkeypatch.setenv("TG_BOT_POLL_OFFSET_PATH", str(tmp_path / "tg_bot_offset.json"))
-    monkeypatch.setenv("BLOB_STORE_DIR", str(tmp_path / "blob"))
-    monkeypatch.setenv("NOTIFIER_DEADLETTER_DIR", str(tmp_path / "deadletter"))
-    monkeypatch.setenv("ADMIN_PASSWORD_FILE", str(tmp_path / "admin.json"))
-
-    app = create_app()
-
-    def _admin_user(_request: Request) -> str:
-        return "admin"
-
-    app.dependency_overrides[get_admin_user] = _admin_user
-    with TestClient(app) as c:
-        yield c
+if TYPE_CHECKING:
+    from tests.integration.admin_crawler_api_fixtures import StubUsecase
 
 
 def _make_config(*, d115_path: str = "", cd2_path: str = "", d115_enabled: bool = False, cd2_enabled: bool = False) -> SimpleNamespace:
@@ -148,15 +63,12 @@ def _err_obj(body: dict[str, Any]) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-def test_deliver_uses_query_param_and_default_save_path(client: TestClient, stub_uc: StubUsecase, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_deliver_uses_query_param_and_default_115_target(client: TestClient, stub_uc: StubUsecase, monkeypatch: pytest.MonkeyPatch) -> None:
     """N1：UI ``post('/posters/deliver', { id })`` 是 query；
     N2：BFF 注入默认 deliver_to/save_path 后再调 ``deliver_item``。
     """
 
-    monkeypatch.setattr(
-        "crawler.config.load_crawler_config",
-        lambda: _make_config(d115_enabled=True, d115_path="/Movies/NSFW"),
-    )
+    monkeypatch.setattr(crawler_api, "_resolve_default_deliver_target", lambda: DeliveryTarget(provider="115", directory_cid=None))
     stub_uc._set("deliver_item", {"ok": True, "data": {"item_id": "123", "deliver_to": "115"}, "meta": {}, "error": None})
 
     resp = client.post("/admin/crawler/api/posters/deliver?id=123")
@@ -170,7 +82,7 @@ def test_deliver_uses_query_param_and_default_save_path(client: TestClient, stub
     name, kwargs = stub_uc.calls[-1]
     assert name == "deliver_item"
     assert kwargs["item_id"] == 123
-    assert kwargs["body"] == {"deliver_to": "115", "save_path": "/Movies/NSFW"}
+    assert kwargs["body"] == {"mode": "auto", "provider": "115", "directory_cid": None, "save_path": None}
 
 
 def test_deliver_respects_saved_default_cd2_target(
@@ -186,9 +98,8 @@ def test_deliver_respects_saved_default_cd2_target(
                 "deliver_cd2": {"enabled": True, "save_path": "/cd2-from-settings"},
                 "deliver_defaults": {
                     "target": "cd2",
-                    "default_save_path": "/cd2-from-settings",
-                    "save_path_115": "/115-from-settings",
-                    "save_path_cd2": "/cd2-from-settings",
+                    "directory_cid_115": 42,
+                    "directory_label_115": "Movies",
                 },
             }
         ),
@@ -203,24 +114,29 @@ def test_deliver_respects_saved_default_cd2_target(
 
     name, kwargs = stub_uc.calls[-1]
     assert name == "deliver_item"
-    assert kwargs["body"] == {"deliver_to": "cd2", "save_path": "/cd2-from-settings"}
+    assert kwargs["body"] == {
+        "mode": "auto",
+        "provider": "cd2",
+        "directory_cid": None,
+        "save_path": "/cd2-from-settings",
+    }
 
 
-def test_deliver_missing_save_path_returns_error_without_calling_usecase(client: TestClient, stub_uc: StubUsecase, monkeypatch: pytest.MonkeyPatch) -> None:
-    """N2：所有默认路径都为空时，BFF 直接返 MISSING_SAVE_PATH，不调 deliver_item。"""
+def test_deliver_cd2_missing_save_path_surfaces_usecase_error(client: TestClient, stub_uc: StubUsecase, monkeypatch: pytest.MonkeyPatch) -> None:
+    """CD2 缺路径时应把 SAVE_PATH_REQUIRED 交给后端合同，而不是在 BFF 里静默拦截。"""
 
-    monkeypatch.setattr(
-        "crawler.config.load_crawler_config",
-        lambda: _make_config(),
+    monkeypatch.setattr(crawler_api, "_resolve_default_deliver_target", lambda: DeliveryTarget(provider="cd2", save_path=None))
+    stub_uc._set(
+        "deliver_item",
+        {"ok": False, "data": None, "error": {"code": "SAVE_PATH_REQUIRED", "message": "cd2_save_path_required"}},
     )
 
     resp = client.post("/admin/crawler/api/posters/deliver?id=123")
     assert resp.status_code == 200, resp.text
     err = _err_obj(resp.json())
-    assert err["code"] == "MISSING_SAVE_PATH"
-    assert "保存路径" in err["message"]
-    # 关键：deliver_item 不应被调用
-    assert all(name != "deliver_item" for name, _ in stub_uc.calls)
+    assert err["code"] == "SAVE_PATH_REQUIRED"
+    assert err["message"] == "cd2_save_path_required"
+    assert any(name == "deliver_item" for name, _ in stub_uc.calls)
 
 
 # ---------------------------------------------------------------------------
@@ -1091,7 +1007,7 @@ def test_settings_config_roundtrip_and_helpers(client: TestClient, stub_uc: Stub
             "data": {
                 "deliver_115": {"enabled": True, "save_path": "/115"},
                 "deliver_cd2": {"enabled": False, "url": "http://cd2.local", "save_path": "/cd2"},
-                "deliver_defaults": {"target": "115", "default_save_path": "/115", "save_path_115": "/115", "save_path_cd2": "/cd2"},
+                "deliver_defaults": {"target": "115", "directory_cid_115": 123, "directory_label_115": "Movies"},
                 "deliver": {"notify_enabled": True},
                 "browser": {"type": "firefox"},
             },
@@ -1106,7 +1022,7 @@ def test_settings_config_roundtrip_and_helpers(client: TestClient, stub_uc: Stub
             "data": {
                 "deliver_115": {"enabled": True, "save_path": "/115-new"},
                 "deliver_cd2": {"enabled": True, "url": "http://cd2-new.local", "save_path": "/cd2-new"},
-                "deliver_defaults": {"target": "cd2", "default_save_path": "/cd2-new", "save_path_115": "/115-new", "save_path_cd2": "/cd2-new"},
+                "deliver_defaults": {"target": "cd2", "directory_cid_115": 456, "directory_label_115": "Downloads"},
                 "deliver": {"notify_enabled": False},
                 "browser": {"type": "chromium"},
             },
@@ -1120,15 +1036,18 @@ def test_settings_config_roundtrip_and_helpers(client: TestClient, stub_uc: Stub
     assert resp.status_code == 200, resp.text
     data = _ok_data(resp.json())
     assert data["defaults"]["target"] == "115"
-    assert data["defaults"]["save_path"] == "/115"
-    assert data["browser_type"] == "firefox"
+    assert data["defaults"]["directory_cid_115"] == 123
+    assert data["defaults"]["directory_label_115"] == "Movies"
+    assert "save_path" not in data["defaults"]
+    assert data["deliver_cd2_configured"] is True
+    assert "browser_type" not in data
 
     resp = client.post(
         "/admin/crawler/api/settings",
         json={
             "target": "cd2",
-            "save_path": "/cd2-new",
-            "save_path_115": "/115-new",
+            "directory_cid_115": 456,
+            "directory_label_115": "Downloads",
             "notify_enabled": False,
             "browser_type": "chromium",
         },
@@ -1140,13 +1059,11 @@ def test_settings_config_roundtrip_and_helpers(client: TestClient, stub_uc: Stub
     assert update_calls, "config_update was not called"
     _name, kwargs = update_calls[-1]
     assert kwargs["patch"]["deliver_defaults"]["target"] == "cd2"
-    assert kwargs["patch"]["deliver_defaults"]["default_save_path"] == "/cd2-new"
-    assert kwargs["patch"]["deliver_115"]["save_path"] == "/115-new"
-    assert kwargs["patch"]["browser"]["type"] == "chromium"
-    # cd2 投递配置（连接 + 保存路径）已迁移到统一配置中心（.env），不再经
-    # /settings 写入 override JSON，避免两套来源打架、老弹窗改 cd2 静默失效。
+    assert kwargs["patch"]["deliver_defaults"]["directory_cid_115"] == 456
+    assert kwargs["patch"]["deliver_defaults"]["directory_label_115"] == "Downloads"
+    assert "deliver_115" not in kwargs["patch"]
+    assert "browser" not in kwargs["patch"]
     assert "deliver_cd2" not in kwargs["patch"]
-    assert "save_path_cd2" not in kwargs["patch"]["deliver_defaults"]
 
     resp = client.post("/admin/crawler/api/settings/test-cd2", json={"base_url": "http://cd2-new.local"})
     assert resp.status_code == 200, resp.text
