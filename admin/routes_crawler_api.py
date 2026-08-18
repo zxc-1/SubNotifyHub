@@ -66,6 +66,7 @@ from crawler.plugins.source_metadata import build_sources_meta_from_config, clam
 from crawler.runtime import ensure_pool
 from services.crawler.admin_runtime_snapshot import build_ui_config
 from services.crawler.admin_usecase_factory import build_crawler_admin_usecase
+from services.crawler.delivery_availability import resolve_default_provider
 from services.crawler.delivery_target import DeliveryTarget
 from services.crawler.external_metadata import refresh_with_fallback
 from services.crawler.external_metadata_config import (
@@ -694,26 +695,13 @@ async def refresh_posters(
     return await _posters_page_response(request, resp, offset=offset, limit=limit)
 
 
-def _default_provider_from_config(config: dict[str, Any]) -> str:
-    defaults = dict(config.get("deliver_defaults") or {})
-    requested = str(defaults.get("target") or defaults.get("default_target") or "").strip().lower()
-    if requested in {"115", "cd2"}:
-        return requested
-
-    d115 = dict(config.get("deliver_115") or {})
-    cd2 = dict(config.get("deliver_cd2") or {})
-    if parse_bool_flag(cd2.get("enabled"), default=False) and not parse_bool_flag(d115.get("enabled"), default=False):
-        return "cd2"
-    return "115"
-
-
 def _directory_cid_from_defaults(defaults: dict[str, Any]) -> int | None:
     raw_text = str(defaults.get("directory_cid_115")).strip()
     return int(raw_text) if raw_text.isdigit() else None
 
 
 def _resolve_default_deliver_target() -> DeliveryTarget | None:
-    """只读取存量默认目标；不把 115 路径名猜成 CID，也不切换 provider。"""
+    """Resolve the effective default delivery target for auto delivery."""
 
     try:
         from services.crawler.admin_runtime_snapshot import build_ui_config
@@ -723,7 +711,6 @@ def _resolve_default_deliver_target() -> DeliveryTarget | None:
         config = {}
 
     defaults = dict(config.get("deliver_defaults") or {})
-    target = _default_provider_from_config(config)
     # Fresh installs read provider enablement/path only; legacy 115 paths are never guessed as CIDs.
     if not defaults and not config.get("deliver_115") and not config.get("deliver_cd2"):
         try:
@@ -741,12 +728,15 @@ def _resolve_default_deliver_target() -> DeliveryTarget | None:
                 return DeliveryTarget(provider="cd2", save_path=cd2_path)
         except (AttributeError, OSError, RuntimeError, TypeError, ValueError):
             return None
+
+    target = resolve_default_provider(config)
     if target == "115":
         return DeliveryTarget(provider="115", directory_cid=_directory_cid_from_defaults(defaults))
-
-    deliver_cd2 = dict(config.get("deliver_cd2") or {})
-    cd2_path = str(deliver_cd2.get("save_path") or defaults.get("save_path_cd2") or defaults.get("default_save_path") or "").strip()
-    return DeliveryTarget(provider="cd2", save_path=cd2_path or None)
+    if target == "cd2":
+        deliver_cd2 = dict(config.get("deliver_cd2") or {})
+        cd2_path = str(deliver_cd2.get("save_path") or defaults.get("save_path_cd2") or defaults.get("default_save_path") or "").strip()
+        return DeliveryTarget(provider="cd2", save_path=cd2_path or None)
+    return None
 
 
 @router.post("/posters/deliver")
@@ -775,12 +765,18 @@ async def deliver_poster(
     result = data if isinstance(data, dict) else {}
     queued = bool(result.get("queued", True))
     provider = str(result.get("provider") or result.get("deliver_to") or request_body.get("provider") or request_body.get("deliver_to") or "").strip()
+    # 将幂等状态提升到 BFF 顶层。旧版只保留 result，前端因此把
+    # ``already=true,status=success,queued=false`` 误判成投递失败。
     return ok_envelope(
         {
             "id": id,
             "deliver_to": provider,
             "provider": provider,
             "queued": queued,
+            "already": bool(result.get("already", False)),
+            "requeued": bool(result.get("requeued", False)),
+            "task_id": str(result.get("task_id") or ""),
+            "status": str(result.get("status") or ""),
             "mode": str(result.get("mode") or request_body.get("mode") or ""),
             "requested_article_id": str(result.get("requested_article_id") or id),
             "selected_article_id": str(result.get("selected_article_id") or ""),
@@ -1094,13 +1090,15 @@ def _settings_from_config(data: dict[str, Any]) -> dict[str, Any]:
     deliver = dict(config.get("deliver") or {})
     defaults = dict(config.get("deliver_defaults") or {})
 
-    target = str(defaults.get("target") or defaults.get("default_target") or "").strip().lower()
-    if target not in {"115", "cd2"}:
-        target = ""
-    if not target and parse_bool_flag(deliver_cd2.get("enabled"), default=False) and not parse_bool_flag(deliver_115.get("enabled"), default=False):
-        target = "cd2"
-    if not target:
-        target = "115"
+    target = resolve_default_provider(config)
+    if target is None:
+        target = str(defaults.get("target") or defaults.get("default_target") or "").strip().lower()
+        if target not in {"115", "cd2"}:
+            target = ""
+        if not target and parse_bool_flag(deliver_cd2.get("enabled"), default=False) and not parse_bool_flag(deliver_115.get("enabled"), default=False):
+            target = "cd2"
+        if not target:
+            target = "115"
     directory_cid = _directory_cid_from_defaults(defaults)
     directory_label = str(defaults.get("directory_label_115") or "").strip()
 

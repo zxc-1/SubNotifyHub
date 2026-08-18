@@ -202,8 +202,8 @@ function candidateKey(candidate: DeliveryCandidate): string {
   return String(candidate.article_id ?? candidate.item_id ?? '').trim()
 }
 
-function candidateHasMagnet(candidate: DeliveryCandidate): boolean {
-  return Boolean(String(candidate.magnet ?? '').trim())
+function candidateHasMagnet(candidate: DeliveryCandidate | null | undefined): boolean {
+  return Boolean(String(candidate?.magnet ?? '').trim())
 }
 
 /**
@@ -228,7 +228,10 @@ const deliveryCandidates = computed<DeliveryCandidate[]>(() => {
     const candidate = raw as DeliveryCandidate
     const id = candidateKey(candidate)
     if (!id) continue
-    byId.set(id, { ...(byId.get(id) ?? {}), ...candidate, article_id: id })
+    const previous = byId.get(id)
+    const merged = { ...(previous ?? {}), ...candidate, article_id: id }
+    if (!candidateHasMagnet(candidate) && candidateHasMagnet(previous)) merged.magnet = previous?.magnet
+    byId.set(id, merged)
   }
   return [...byId.values()]
 })
@@ -341,14 +344,10 @@ const deliveryCandidates = computed<DeliveryCandidate[]>(() => {
           class="rank-row"
           :class="{ 'is-selected': candidateKey(candidate) === selectedId }"
           :aria-checked="candidateKey(candidate) === selectedId"
-          :aria-disabled="
-            !candidateHasMagnet(candidate) && candidateKey(candidate) !== String(detail?.id ?? '')
-          "
-          :disabled="
-            !candidateHasMagnet(candidate) && candidateKey(candidate) !== String(detail?.id ?? '')
-          "
+          :aria-disabled="!candidateHasMagnet(candidate)"
+          :disabled="!candidateHasMagnet(candidate)"
           :data-test="`candidate-${candidateKey(candidate)}`"
-          @click="emit('selectCandidate', candidateKey(candidate))"
+          @click="candidateHasMagnet(candidate) && emit('selectCandidate', candidateKey(candidate))"
         >
           <div class="rank-row-main">
             <span class="rank-score">{{

@@ -149,9 +149,20 @@ async function onDeliver(id: Poster['id'], selectedArticleId?: string): Promise<
   const p = wall.value.posters.find((x) => String(x.id) === String(id))
   if (p) toast.info(`正在投递「${p.title.slice(0, 20)}…」`)
   const r = await store.deliverPoster(id, selectedArticleId)
-  if (r.ok && r.queued) toast.success(`已加入 ${r.deliverTo || '默认'} 投递队列`)
-  else toast.error(`投递失败：${r.detail ?? '任务未入队'}`)
-  return Boolean(r.ok && r.queued)
+  const status = String(r.status ?? '').toLowerCase()
+  const accepted = Boolean(r.ok && (r.queued || (r.already && status !== 'failed')))
+  if (!r.ok || !accepted) {
+    toast.error(`投递失败：${r.detail ?? '任务未入队'}`)
+  } else if (r.requeued) {
+    toast.success(`已重新加入 ${r.deliverTo || '默认'} 投递队列`)
+  } else if (r.already && status === 'success') {
+    toast.success(`已完成 ${r.deliverTo || '默认'} 投递，无需重复提交`)
+  } else if (r.already) {
+    toast.info(`已在 ${r.deliverTo || '默认'} 投递队列中`)
+  } else {
+    toast.success(`已加入 ${r.deliverTo || '默认'} 投递队列`)
+  }
+  return accepted
 }
 
 async function onOpen(id: Poster['id']): Promise<void> {
@@ -166,8 +177,8 @@ async function onDeliverFromModal(
   requestedId: Poster['id'],
   selectedArticleId: string,
 ): Promise<void> {
-  const queued = await onDeliver(requestedId, selectedArticleId)
-  if (queued) store.closePosterDetail()
+  const accepted = await onDeliver(requestedId, selectedArticleId)
+  if (accepted) store.closePosterDetail()
 }
 
 async function onRefreshExternalMeta(id: Poster['id']): Promise<void> {

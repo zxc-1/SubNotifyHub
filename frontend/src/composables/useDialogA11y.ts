@@ -34,6 +34,107 @@ export interface DialogA11yOptions {
 const FOCUSABLE =
   'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
 
+type StyleSnapshot = Record<string, { value: string; priority: string }>
+interface ScrollLockSnapshot {
+  left: number
+  top: number
+  body: StyleSnapshot
+  html: StyleSnapshot
+}
+
+const BODY_LOCK_PROPERTIES = ['position', 'top', 'left', 'right', 'width', 'overflow'] as const
+const HTML_LOCK_PROPERTIES = ['overflow'] as const
+let scrollLockDepth = 0
+let scrollLockSnapshot: ScrollLockSnapshot | null = null
+
+function captureStyles(element: HTMLElement, properties: readonly string[]): StyleSnapshot {
+  const snapshot: StyleSnapshot = {}
+  for (const property of properties) {
+    snapshot[property] = {
+      value: element.style.getPropertyValue(property),
+      priority: element.style.getPropertyPriority(property),
+    }
+  }
+  return snapshot
+}
+
+function restoreStyles(element: HTMLElement, snapshot: StyleSnapshot): void {
+  for (const [property, value] of Object.entries(snapshot)) {
+    if (value.value) element.style.setProperty(property, value.value, value.priority)
+    else element.style.removeProperty(property)
+  }
+}
+
+function currentScrollPosition(): { left: number; top: number } {
+  const root = document.scrollingElement
+  return {
+    left: Number(window.scrollX ?? root?.scrollLeft ?? 0),
+    top: Number(window.scrollY ?? root?.scrollTop ?? 0),
+  }
+}
+
+/**
+ * Lock the document without changing the active scroll root.  Toggling
+ * html/body overflow directly can make Chromium select a new root and jump
+ * the poster wall; a fixed body keeps the exact pixels under the overlay.
+ */
+function acquireScrollLock(): ScrollLockSnapshot {
+  const existing = scrollLockSnapshot
+  if (scrollLockDepth > 0 && existing) {
+    scrollLockDepth += 1
+    return existing
+  }
+
+  const position = currentScrollPosition()
+  const body = document.body
+  const html = document.documentElement
+  const snapshot: ScrollLockSnapshot = {
+    ...position,
+    body: captureStyles(body, BODY_LOCK_PROPERTIES),
+    html: captureStyles(html, HTML_LOCK_PROPERTIES),
+  }
+  scrollLockSnapshot = snapshot
+  scrollLockDepth = 1
+
+  body.style.setProperty('position', 'fixed')
+  body.style.setProperty('top', `-${position.top}px`)
+  body.style.setProperty('left', `-${position.left}px`)
+  body.style.setProperty('right', '0')
+  body.style.setProperty('width', '100%')
+  body.style.setProperty('overflow', 'hidden')
+  // Keep html as the scroll root.  Setting html overflow here makes Chromium
+  // reset scrollY before the fixed body can preserve the background pixels.
+  document.documentElement.classList.add('modal-open')
+  document.body.classList.add('modal-open')
+  return snapshot
+}
+
+function releaseScrollLock(): void {
+  if (scrollLockDepth <= 0) return
+  scrollLockDepth -= 1
+  if (scrollLockDepth > 0 || !scrollLockSnapshot) return
+
+  const snapshot = scrollLockSnapshot
+  scrollLockSnapshot = null
+  restoreStyles(document.body, snapshot.body)
+  restoreStyles(document.documentElement, snapshot.html)
+  document.documentElement.classList.remove('modal-open')
+  document.body.classList.remove('modal-open')
+  const current = currentScrollPosition()
+  if (current.left !== snapshot.left || current.top !== snapshot.top) {
+    try {
+      window.scrollTo({ left: snapshot.left, top: snapshot.top, behavior: 'auto' })
+    } catch {
+      window.scrollTo(snapshot.left, snapshot.top)
+    }
+    const root = document.scrollingElement
+    if (root) {
+      root.scrollLeft = snapshot.left
+      root.scrollTop = snapshot.top
+    }
+  }
+}
+
 function focusableWithin(root: HTMLElement): HTMLElement[] {
   return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
     (el) => el.offsetParent !== null || el === document.activeElement,
@@ -43,9 +144,18 @@ function focusableWithin(root: HTMLElement): HTMLElement[] {
 export function useDialogA11y(opts: DialogA11yOptions): void {
   const lockScroll = opts.lockScroll !== false
   let previouslyFocused: HTMLElement | null = null
+  let instanceLocked = false
+
+  function focusWithoutScroll(el: HTMLElement): void {
+    try {
+      el.focus({ preventScroll: true })
+    } catch {
+      el.focus()
+    }
+  }
 
   function restoreFocus(): void {
-    if (previouslyFocused?.isConnected) previouslyFocused.focus()
+    if (previouslyFocused?.isConnected) focusWithoutScroll(previouslyFocused)
     previouslyFocused = null
   }
 
@@ -90,8 +200,13 @@ export function useDialogA11y(opts: DialogA11yOptions): void {
     async (open) => {
       if (typeof document === 'undefined') return
       if (lockScroll) {
-        document.documentElement.classList.toggle('modal-open', open)
-        document.body.classList.toggle('modal-open', open)
+        if (open && !instanceLocked) {
+          acquireScrollLock()
+          instanceLocked = true
+        } else if (!open && instanceLocked) {
+          instanceLocked = false
+          releaseScrollLock()
+        }
       }
       if (open) {
         previouslyFocused =
@@ -107,7 +222,7 @@ export function useDialogA11y(opts: DialogA11yOptions): void {
           if (typeof document === 'undefined') return
           if (root.contains(document.activeElement)) return
           const items = focusableWithin(root)
-          ;(items[0] ?? root).focus()
+          focusWithoutScroll(items[0] ?? root)
           if (!root.contains(document.activeElement) && tries++ < 15) {
             setTimeout(focusFirst, 40)
           }
@@ -127,9 +242,9 @@ export function useDialogA11y(opts: DialogA11yOptions): void {
   onBeforeUnmount(() => {
     if (typeof document === 'undefined') return
     document.removeEventListener('keydown', onKeydown, true)
-    if (lockScroll) {
-      document.documentElement.classList.remove('modal-open')
-      document.body.classList.remove('modal-open')
+    if (lockScroll && instanceLocked) {
+      instanceLocked = false
+      releaseScrollLock()
     }
     restoreFocus()
   })

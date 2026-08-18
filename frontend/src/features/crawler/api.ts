@@ -173,12 +173,20 @@ export interface PosterDetail extends Poster {
 
 export interface DeliverResult {
   queued: boolean
+  /** 已存在的任务：可能正在执行，也可能已经成功完成。 */
+  already?: boolean
+  /** 失败任务被重新放回队列时为 true。 */
+  requeued?: boolean
+  task_id?: string
+  status?: string
   deliver_to?: string
   provider?: string
   mode?: DeliveryMode
   requested_article_id?: string
   selected_article_id?: string
   target?: Record<string, unknown>
+  /** 兼容旧 BFF/代理仍把状态放在 result 下的响应。 */
+  result?: Record<string, unknown>
   [key: string]: unknown
 }
 

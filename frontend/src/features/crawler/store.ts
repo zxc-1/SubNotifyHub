@@ -81,8 +81,26 @@ interface DashState {
 }
 
 function describeError(err: unknown): string {
-  if (err instanceof Error) return err.message
-  return String(err)
+  const record = typeof err === 'object' && err !== null ? (err as Record<string, unknown>) : null
+  const rawMessage = err instanceof Error ? err.message : String(err)
+  const code = typeof record?.code === 'string' ? record.code.trim() : ''
+  const friendlyByCode: Record<string, string> = {
+    NO_DELIVERABLE_CANDIDATE: '当前条目及同番号候选没有可投递磁力',
+    INVALID_CANDIDATE: '所选候选无效或缺少磁力，请重新选择',
+    INVALID_DELIVERY_TARGET: '未配置可用的投递目标',
+    MISSING_SAVE_PATH: '未配置 CloudDrive2 保存路径',
+  }
+  const message = friendlyByCode[code] ?? rawMessage
+  if (code && code !== rawMessage) return `${message}（${code}）`
+  const rawDetails = record?.details
+  const detail = typeof rawDetails === 'string' ? rawDetails.trim() : ''
+  if (detail && detail !== rawMessage) return `${message}（${detail}）`
+  if (rawDetails && typeof rawDetails === 'object') {
+    const details = rawDetails as Record<string, unknown>
+    const hint = String(details.hint ?? details.group_key ?? details.groupKey ?? '').trim()
+    if (hint && hint !== rawMessage) return `${message}（${hint}）`
+  }
+  return message
 }
 function isAbort(err: unknown): boolean {
   return err instanceof AbortError
@@ -362,7 +380,17 @@ export const useCrawlerStore = defineStore('crawler', () => {
   async function deliverPoster(
     id: number | string,
     selectedArticleId?: number | string,
-  ): Promise<{ ok: boolean; queued?: boolean; deliverTo?: string; detail?: string }> {
+  ): Promise<{
+    ok: boolean
+    queued?: boolean
+    already?: boolean
+    requeued?: boolean
+    status?: string
+    taskId?: string
+    deliverTo?: string
+    selectedArticleId?: string
+    detail?: string
+  }> {
     try {
       const selected = selectedArticleId == null ? '' : String(selectedArticleId).trim()
       const res = await api.posters.deliver(
@@ -371,9 +399,30 @@ export const useCrawlerStore = defineStore('crawler', () => {
           ? { mode: 'explicit', selected_article_id: selected }
           : { mode: 'auto' },
       )
+      const nested =
+        res.result && typeof res.result === 'object' ? res.result : ({} as Record<string, unknown>)
+      const queued = Boolean(res.queued ?? nested.queued)
+      const already = Boolean(res.already ?? nested.already)
+      const requeued = Boolean(res.requeued ?? nested.requeued)
+      const status = String(res.status ?? nested.status ?? '').trim().toLowerCase()
+      const taskId = String(res.task_id ?? nested.task_id ?? '').trim()
+      const deliverTo = String(res.provider ?? res.deliver_to ?? nested.provider ?? nested.deliver_to ?? '').trim()
+      const selectedResolved = String(
+        res.selected_article_id ?? nested.selected_article_id ?? selected,
+      ).trim()
       const p = wall.posters.find((x) => String(x.id) === String(id))
-      if (p && res.queued) p.status = 'queued'
-      return { ok: true, queued: !!res.queued, deliverTo: res.provider ?? res.deliver_to }
+      if (p && queued) p.status = 'queued'
+      else if (p && already && status === 'success') p.status = 'delivered'
+      return {
+        ok: true,
+        queued,
+        already,
+        ...(requeued ? { requeued: true } : {}),
+        ...(status ? { status } : {}),
+        ...(taskId ? { taskId } : {}),
+        deliverTo: deliverTo || undefined,
+        ...(selectedResolved ? { selectedArticleId: selectedResolved } : {}),
+      }
     } catch (err) {
       return { ok: false, detail: describeError(err) }
     }

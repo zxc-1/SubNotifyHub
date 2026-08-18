@@ -183,6 +183,60 @@ describe('WallPage poster detail integration', () => {
 
     expect(captured).toEqual([{ name: 'Only', url: 'https://only.test/%s' }])
   })
+
+  it('不会把已成功的重复投递提示成失败', async () => {
+    mockApi.posters.list.mockResolvedValue({
+      items: [{ id: 1, title: 'Only', cover: '/cover.jpg', ts: Date.now(), status: 'new' }],
+      total: 1,
+      offset: 0,
+      limit: 25,
+    })
+    mockApi.posters.deliver.mockResolvedValue({
+      queued: false,
+      already: true,
+      status: 'success',
+      provider: '115',
+    })
+    const PosterGridStub = defineComponent({
+      emits: ['deliver'],
+      template: '<button data-test="emit-deliver" @click="$emit(\'deliver\', 1)">投递</button>',
+    })
+    const wrapper = mountWall({ PosterGrid: PosterGridStub })
+    await flushPromises()
+
+    await wrapper.get('[data-test="emit-deliver"]').trigger('click')
+    await flushPromises()
+
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(toast.success).toHaveBeenCalledWith(expect.stringContaining('已完成'))
+  })
+
+  it('不会把失败状态的成功 envelope 提示成已加入队列', async () => {
+    mockApi.posters.list.mockResolvedValue({
+      items: [{ id: 2, title: 'Failed', cover: '/cover.jpg', ts: Date.now(), status: 'new' }],
+      total: 1,
+      offset: 0,
+      limit: 25,
+    })
+    mockApi.posters.deliver.mockResolvedValue({
+      queued: false,
+      already: false,
+      status: 'failed',
+      provider: '115',
+    })
+    const PosterGridStub = defineComponent({
+      emits: ['deliver'],
+      template: '<button data-test="emit-deliver" @click="$emit(\'deliver\', 2)">投递</button>',
+    })
+    const wrapper = mountWall({ PosterGrid: PosterGridStub })
+    await flushPromises()
+
+    await wrapper.get('[data-test="emit-deliver"]').trigger('click')
+    await flushPromises()
+
+    expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('投递失败'))
+    expect(toast.success).not.toHaveBeenCalledWith(expect.stringContaining('已加入'))
+  })
 })
 
 // 导入向导入口 stub：可从测试触发 imported / busy-change 事件。

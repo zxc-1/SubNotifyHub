@@ -33,6 +33,13 @@ const sampleDetail: PosterDetail = {
         magnet: 'magnet:?xt=urn:btih:2',
         reasons: ['subtitle', '1080p'],
       },
+      {
+        article_id: '3',
+        score: 72,
+        title: 'SSIS-001 720p',
+        magnet: 'magnet:?xt=urn:btih:3',
+        reasons: ['720p'],
+      },
     ],
   },
 }
@@ -115,18 +122,27 @@ describe('PosterDetailModal', () => {
     expect(String(link.attributes('rel'))).toContain('noopener')
   })
 
-  it('defaults to the requested article and emits both requested and selected ids', async () => {
+  it('defaults to the best magnet candidate when the requested row has no magnet', async () => {
     const wrapper = mountModal()
     const btn = wrapper.get('button[data-test="poster-deliver"]')
     await btn.trigger('click')
-    expect(wrapper.emitted('deliver')?.[0]).toEqual(['1', '1'])
+    expect(wrapper.emitted('deliver')?.[0]).toEqual(['1', '2'])
+  })
+
+  it('does not enable delivery or selection for the requested row when it has no magnet', async () => {
+    const wrapper = mountModal()
+    expect(wrapper.get('button[data-test="candidate-1"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('button[data-test="poster-deliver"]').attributes('disabled')).toBeUndefined()
+    await wrapper.get('button[data-test="candidate-1"]').trigger('click')
+    await wrapper.get('button[data-test="poster-deliver"]').trigger('click')
+    expect(wrapper.emitted('deliver')?.[0]).toEqual(['1', '2'])
   })
 
   it('emits the explicitly selected candidate instead of rank best fallback', async () => {
     const wrapper = mountModal()
-    await wrapper.get('[data-test="candidate-2"]').trigger('click')
+    await wrapper.get('[data-test="candidate-3"]').trigger('click')
     await wrapper.get('button[data-test="poster-deliver"]').trigger('click')
-    expect(wrapper.emitted('deliver')?.[0]).toEqual(['1', '2'])
+    expect(wrapper.emitted('deliver')?.[0]).toEqual(['1', '3'])
   })
 
   it('emits close when close is requested', async () => {

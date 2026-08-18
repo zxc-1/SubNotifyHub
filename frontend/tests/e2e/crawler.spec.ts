@@ -94,6 +94,121 @@ test.describe('admin_crawler 业务流程', () => {
     await expect(page.locator('.poster-card')).toHaveCount(2, { timeout: 3_000 })
   })
 
+  test('从中段打开并关闭详情时保持海报墙滚动位置', async ({ page }) => {
+    await authAndMock(page)
+
+    const posters = Array.from({ length: 16 }, (_, i) => ({
+      id: `scroll-${i}`,
+      title: `Scroll Movie ${i}`,
+      cover: '',
+      source: 'sht',
+      status: 'new',
+      ts: Date.now(),
+      tags: [],
+    }))
+
+    await page.route(/\/crawler\/api\/posters(\?|$)/, async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback()
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          success: true,
+          data: { items: posters, total: posters.length, offset: 0, limit: 25 },
+        }),
+      })
+    })
+    await page.route(/\/crawler\/api\/posters\/scroll-\d+$/, async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback()
+      const id = route.request().url().match(/(scroll-\d+)$/)?.[1] ?? 'scroll-0'
+      const poster = posters.find((item) => item.id === id) ?? posters[0]
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          success: true,
+          data: { ...poster, desc: 'detail' },
+        }),
+      })
+    })
+
+    await page.goto('/admin/crawler', { waitUntil: 'domcontentloaded' })
+    await expect(page.locator('.poster-card')).toHaveCount(posters.length, { timeout: 10_000 })
+
+    await page.evaluate(() => window.scrollTo(0, 500))
+    const before = await page.evaluate(() => window.scrollY)
+    const visibleIndex = await page.evaluate(() => {
+      const index = [...document.querySelectorAll<HTMLElement>('.poster-card')].findIndex((item) => {
+        const rect = item.getBoundingClientRect()
+        return rect.top >= 0 && rect.bottom <= window.innerHeight
+      })
+      if (index < 0) throw new Error('no visible poster card')
+      return index
+    })
+    const beforeCard = await page.locator('.poster-card').nth(visibleIndex).evaluate((element) => {
+      const rect = element.getBoundingClientRect()
+      return { top: rect.top, left: rect.left }
+    })
+    await page.locator('.poster-card').nth(visibleIndex).click()
+
+    await expect(page.locator('#posterModal')).toBeVisible({ timeout: 5_000 })
+    const duringCard = await page.locator('.poster-card').nth(visibleIndex).evaluate((element) => {
+      const rect = element.getBoundingClientRect()
+      return { top: rect.top, left: rect.left }
+    })
+    expect(duringCard.top).toBeCloseTo(beforeCard.top, 0)
+    expect(duringCard.left).toBeCloseTo(beforeCard.left, 0)
+    await page.locator('[data-test="poster-close"]').click()
+    await expect(page.locator('#posterModal')).toHaveCount(0)
+    expect(await page.evaluate(() => window.scrollY)).toBe(before)
+  })
+
+  test('海报墙到达文档底部后继续滚轮不产生额外空白距离', async ({ page }) => {
+    await authAndMock(page)
+
+    const posters = Array.from({ length: 24 }, (_, i) => ({
+      id: `bottom-${i}`,
+      title: `Bottom Movie ${i}`,
+      cover: '',
+      source: 'sht',
+      status: 'new',
+      ts: Date.now(),
+      tags: [],
+    }))
+    await page.route(/\/crawler\/api\/posters(\?|$)/, async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback()
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          success: true,
+          data: { items: posters, total: posters.length, offset: 0, limit: 25 },
+        }),
+      })
+    })
+
+    await page.goto('/admin/crawler', { waitUntil: 'domcontentloaded' })
+    await expect(page.locator('.poster-card')).toHaveCount(posters.length, { timeout: 10_000 })
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+    const before = await page.evaluate(() => window.scrollY)
+    const bottomGap = await page.locator('.poster-card').last().evaluate((element) =>
+      Math.round(window.innerHeight - element.getBoundingClientRect().bottom),
+    )
+
+    await page.mouse.move(400, 400)
+    await page.mouse.wheel(0, 2_000)
+    await page.waitForTimeout(100)
+
+    // 页面本身保留约 60px 底部留白；Teleport 宿主若误入文档流，这里会多出整整一屏。
+    expect(bottomGap).toBeLessThanOrEqual(100)
+    expect(await page.evaluate(() => window.scrollY)).toBe(before)
+    expect(
+      await page.evaluate(
+        () => window.scrollY + window.innerHeight === document.documentElement.scrollHeight,
+      ),
+    ).toBe(true)
+  })
+
   test('详情弹层：番号 / Emby / 画廊 / rank / 第三方补全（后端真实合同形状）', async ({ page }) => {
     await authAndMock(page)
 
@@ -297,6 +412,95 @@ test.describe('admin_crawler 业务流程', () => {
     await expect(modal).toContainText('发行商A')
     await expect(modal).toContainText('系列A')
     expect(refreshUrl).toContain('force=false')
+  })
+
+  test('详情关闭后保持原始滚动位置，不把触发海报滚回视口', async ({ page }) => {
+    await authAndMock(page)
+
+    const posters = Array.from({ length: 24 }, (_, i) => ({
+      id: `p-scroll-${i + 1}`,
+      tid: `tid-${i + 1}`,
+      title: `Scroll Movie ${i + 1}`,
+      cover: '',
+      source: 'sht',
+      section: '高清中文字幕',
+      status: 'new',
+      ts: Date.now(),
+      tags: [],
+      number: `SSIS-${String(i + 1).padStart(3, '0')}`,
+      emby: false,
+    }))
+
+    await page.route(/\/crawler\/api\/posters(\?|$)/, async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback()
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          success: true,
+          data: {
+            items: posters,
+            total: posters.length,
+            offset: 0,
+            limit: 25,
+          },
+        }),
+      })
+    })
+
+    await page.route(/\/crawler\/api\/posters\/p-scroll-21$/, async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback()
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          success: true,
+          data: {
+            id: 'p-scroll-21',
+            tid: 'tid-21',
+            title: 'Scroll Movie 21',
+            source: 'sht',
+            section: '高清中文字幕',
+            cover: '',
+            link: 'https://example.test/scroll/21',
+            status: 'new',
+            ts: Date.now(),
+            desc: '本地摘要',
+            tags: [],
+            previewUrls: [],
+            number: 'SSIS-021',
+            emby: false,
+          },
+          error: null,
+        }),
+      })
+    })
+
+    await page.goto('/admin/crawler', { waitUntil: 'domcontentloaded' })
+    await expect(page.locator('.poster-card')).toHaveCount(posters.length, { timeout: 10_000 })
+
+    await page.evaluate(() => {
+      window.scrollTo(0, 480)
+    })
+    const before = await page.evaluate(() => window.scrollY)
+
+    const visibleIndex = await page.evaluate(() => {
+      const index = [...document.querySelectorAll<HTMLElement>('.poster-card')].findIndex((item) => {
+        const rect = item.getBoundingClientRect()
+        return rect.top >= 0 && rect.bottom <= window.innerHeight
+      })
+      if (index < 0) throw new Error('no visible poster card')
+      return index
+    })
+    await page.locator('.poster-card').nth(visibleIndex).click()
+
+    const modal = page.locator('#posterModal')
+    await expect(modal).toBeVisible({ timeout: 5_000 })
+    await page.locator('[data-test="poster-close"]').click()
+    await expect(modal).toBeHidden({ timeout: 5_000 })
+
+    const after = await page.evaluate(() => window.scrollY)
+    expect(after).toBe(before)
   })
 
   test('跳转到任务面板：URL 进入 TasksPage 渲染 hero-status + tasks-table', async ({ page }) => {
