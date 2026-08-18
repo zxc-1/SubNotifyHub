@@ -34,7 +34,7 @@ from ..stores.incremental_store import (
 from ..stores.strm_catalog_store import StrmCatalogStore
 from ..stores.task_store import TaskStore, get_task_store
 from .provenance_resolver import ProvenanceResolver
-from .strm_catalog_builder import StrmCatalogBuilder
+from .strm_catalog_builder import StrmCatalogBuilder, _normalize_cloud_path
 
 logger = get_biz_logger_adapter(__name__)
 
@@ -217,6 +217,7 @@ class MediaScanner:
         self._incremental_store = incremental_store or get_incremental_store()
         self._owned_cloud115_file_ids: set[str] = set()
         self._owned_cloud115_files_by_reference: dict[str, dict[str, Any]] = {}
+        self._owned_cloud115_files_by_path: dict[str, dict[str, Any]] = {}
         runtime = get_clean_runtime()
         self._account_identity = str(getattr(runtime, "account_identity", "") or "").strip() if runtime is not None else _runtime_account_identity()
         if strm_catalog_builder is None or provenance_resolver is None:
@@ -243,8 +244,8 @@ class MediaScanner:
         # 串行化 start_scan 的“查活跃任务 → 创建”，挡住双击并发起两个任务扫同一库。
         self._start_lock = asyncio.Lock()
 
-    def _ownership_facts_for_target(self, target_url: str) -> dict[str, str] | None:
-        """Authorize only file IDs observed through the authenticated 115 scan."""
+    def _ownership_facts_for_target(self, target_url: str) -> dict[str, Any] | None:
+        """Authorize only references or exact paths observed in the authenticated 115 scan."""
 
         try:
             query = parse_qs(urlsplit(str(target_url or "")).query)
@@ -252,13 +253,13 @@ class MediaScanner:
             return None
         values = query.get("fileId") or query.get("file_id") or []
         reference = str(values[0] if values else "").strip()
-        if not reference:
-            return None
         if not self._account_identity:
             return None
-        file_facts = self._owned_cloud115_files_by_reference.get(reference)
+        file_facts = self._owned_cloud115_files_by_reference.get(reference) if reference else None
         if file_facts is None and reference.isdecimal() and reference in self._owned_cloud115_file_ids:
             file_facts = {"cloud115_file_id": reference, "cloud115_parent_cid": None}
+        if file_facts is None:
+            file_facts = self._owned_cloud115_files_by_path.get(_normalize_cloud_path(target_url))
         if file_facts is None:
             return None
         return {

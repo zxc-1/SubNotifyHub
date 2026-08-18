@@ -322,6 +322,61 @@ def test_catalog_ownership_uses_complete_scan_snapshot_not_only_duplicate_groups
     }
 
 
+@pytest.mark.parametrize(
+    "target_path",
+    [
+        "emby/Movies/Movie%20One.mkv",
+        "/emby//Movies/Movie One.mkv",
+        r"emby\Movies\Movie One.mkv",
+    ],
+)
+def test_catalog_ownership_matches_plain_strm_target_to_authenticated_115_path(target_path: str) -> None:
+    owned_file = MediaFile(
+        file_id="42001",
+        path="/emby/Movies/Movie One.mkv",
+        name="Movie One.mkv",
+        size=10,
+        data_source="115",
+        parent_id=7,
+    )
+    scanner = SimpleNamespace(_provenance_resolver=SimpleNamespace(_account_identity="account-a"))
+
+    facts = scanner_finalize._ownership_facts_from_scan(
+        scanner,
+        [SimpleNamespace(files=[owned_file])],
+    )
+
+    assert facts is not None
+    result = facts(target_path)
+    if isawaitable(result):
+        result = asyncio.run(result)
+    assert result == {
+        "ownership_hint": "owned",
+        "verified_account_identity": "account-a",
+        "cloud115_file_id": "42001",
+        "cloud115_parent_cid": 7,
+    }
+
+
+def test_catalog_ownership_does_not_authorize_ambiguous_authenticated_115_path() -> None:
+    files = [
+        MediaFile(file_id="42001", path="/emby/Movie.mkv", name="Movie.mkv", size=10, data_source="115"),
+        MediaFile(file_id="42002", path="emby//Movie.mkv", name="Movie.mkv", size=10, data_source="115"),
+    ]
+    scanner = SimpleNamespace(_provenance_resolver=SimpleNamespace(_account_identity="account-a"))
+
+    facts = scanner_finalize._ownership_facts_from_scan(
+        scanner,
+        [SimpleNamespace(files=files)],
+    )
+
+    assert facts is not None
+    result = facts("emby/Movie.mkv")
+    if isawaitable(result):
+        result = asyncio.run(result)
+    assert result is None
+
+
 @pytest.mark.asyncio
 async def test_persist_scan_history_materializes_merged_group_poster_and_strm_paths(
     monkeypatch: pytest.MonkeyPatch,

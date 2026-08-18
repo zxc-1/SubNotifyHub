@@ -215,33 +215,129 @@ def test_default_clean_callback_forwards_move_target_dir_from_dedup_config(
                 return ["group-1"]
 
         class _BatchOps:
-            async def clean_all_non_recommended(
-                self,
-                groups,
-                action: str = "move",
-                target_dir: str | None = None,
-                dry_run: bool = False,
-            ):
-                seen["call"] = {
-                    "groups": groups,
-                    "action": action,
-                    "target_dir": target_dir,
-                    "dry_run": dry_run,
-                }
-                return SimpleNamespace(failed_count=0, success_count=1)
+            def select_all_non_recommended(self, groups):
+                seen["groups"] = groups
+                return SimpleNamespace(selected_files=[SimpleNamespace(file_id="source-1")])
+
+        class _PlanService:
+            async def preview(self, request):
+                seen["request"] = request
+                return SimpleNamespace(
+                    plan_id="plan-move",
+                    items=(SimpleNamespace(file_id="source-1", allowed=True),),
+                )
+
+        class _Executor:
+            async def execute(self, plan_id):
+                seen["plan_id"] = plan_id
+                return SimpleNamespace(status="completed", success_count=1, failed_count=0)
 
         monkeypatch.setattr("services.dedup.services.scanner.get_media_scanner", lambda: _Scanner())
         monkeypatch.setattr("services.dedup.services.batch_ops.get_batch_ops_service", lambda: _BatchOps())
+        monkeypatch.setattr("services.dedup.services.clean_plan_service.get_clean_plan_service", lambda: _PlanService())
+        monkeypatch.setattr("services.dedup.services.clean_executor.get_clean_executor", lambda: _Executor())
         monkeypatch.setattr("services.dedup.stores.config_store.get_config_store", lambda: store)
 
         await scheduler_module._default_clean_callback(task_id="task-1", mode="move")
 
-        assert seen["call"] == {
-            "groups": ["group-1"],
-            "action": "move",
-            "target_dir": "123",
-            "dry_run": False,
-        }
+        assert seen["groups"] == ["group-1"]
+        assert seen["request"].file_ids == ("source-1",)
+        assert seen["request"].action == "move"
+        assert seen["request"].target_dir == "123"
+        assert seen["request"].local_action == "quarantine"
+        assert seen["request"].task_id == "task-1"
+        assert seen["plan_id"] == "plan-move"
+
+    _run(_go())
+
+
+def test_default_clean_callback_uses_provenance_plan_executor_not_legacy_batch_clean(monkeypatch) -> None:
+    async def _go() -> None:
+        from services.dedup.models.clean_plan import CleanExecutionResult, CleanRequest
+        from services.dedup.services import scheduler as scheduler_module
+
+        seen: dict[str, Any] = {}
+        selected_file = SimpleNamespace(file_id="source-1", is_recommended=False)
+
+        class _Scanner:
+            async def get_duplicate_groups(self, task_id: str):
+                assert task_id == "task-plan"
+                return ["group-1"]
+
+        class _BatchOps:
+            def select_all_non_recommended(self, groups):
+                seen["selected_groups"] = groups
+                return SimpleNamespace(selected_files=[selected_file])
+
+            async def clean_all_non_recommended(self, *args, **kwargs):
+                raise AssertionError("scheduled clean must not call legacy batch clean")
+
+        class _PlanService:
+            async def preview(self, request: CleanRequest):
+                seen["request"] = request
+                return SimpleNamespace(
+                    plan_id="plan-scheduled",
+                    items=(SimpleNamespace(file_id="source-1", allowed=True),),
+                )
+
+        class _Executor:
+            async def execute(self, plan_id: str):
+                seen["plan_id"] = plan_id
+                return CleanExecutionResult(
+                    plan_id=plan_id,
+                    status="completed",
+                    items=(),
+                    success_count=1,
+                    failed_count=0,
+                )
+
+        monkeypatch.setattr("services.dedup.services.scanner.get_media_scanner", lambda: _Scanner())
+        monkeypatch.setattr("services.dedup.services.batch_ops.get_batch_ops_service", lambda: _BatchOps())
+        monkeypatch.setattr("services.dedup.services.clean_plan_service.get_clean_plan_service", lambda: _PlanService())
+        monkeypatch.setattr("services.dedup.services.clean_executor.get_clean_executor", lambda: _Executor())
+
+        await scheduler_module._default_clean_callback(task_id="task-plan", mode="trash")
+
+        request = seen["request"]
+        assert request.file_ids == ("source-1",)
+        assert request.action == "trash"
+        assert request.local_action == "quarantine"
+        assert request.task_id == "task-plan"
+        assert seen["plan_id"] == "plan-scheduled"
+
+    _run(_go())
+
+
+def test_default_clean_callback_rejects_blocked_plan_before_execution(monkeypatch) -> None:
+    async def _go() -> None:
+        from services.dedup.services import scheduler as scheduler_module
+
+        class _Scanner:
+            async def get_duplicate_groups(self, task_id: str):
+                return ["group-1"]
+
+        class _BatchOps:
+            def select_all_non_recommended(self, groups):
+                return SimpleNamespace(selected_files=[SimpleNamespace(file_id="source-1")])
+
+        class _PlanService:
+            async def preview(self, request):
+                return SimpleNamespace(
+                    plan_id="plan-blocked",
+                    items=(SimpleNamespace(file_id="source-1", allowed=False),),
+                )
+
+        class _Executor:
+            async def execute(self, plan_id):
+                raise AssertionError("blocked scheduled plan must not execute")
+
+        monkeypatch.setattr("services.dedup.services.scanner.get_media_scanner", lambda: _Scanner())
+        monkeypatch.setattr("services.dedup.services.batch_ops.get_batch_ops_service", lambda: _BatchOps())
+        monkeypatch.setattr("services.dedup.services.clean_plan_service.get_clean_plan_service", lambda: _PlanService())
+        monkeypatch.setattr("services.dedup.services.clean_executor.get_clean_executor", lambda: _Executor())
+
+        with pytest.raises(RuntimeError, match="scheduled clean plan contains blocked files: source-1"):
+            await scheduler_module._default_clean_callback(task_id="task-blocked", mode="trash")
 
     _run(_go())
 

@@ -11,6 +11,7 @@ from core.time_utils import utc_now_iso_z
 from ..models import ScanOptions
 from ..stores.scan_store import ScanResult, ScanSummary
 from . import scanner as core
+from .strm_catalog_builder import _normalize_cloud_path
 
 
 def _scanner_collect_module():
@@ -99,6 +100,31 @@ def _owned_115_files_by_reference_from_files(files: Any) -> dict[str, dict[str, 
     return owned_files
 
 
+def _owned_115_files_by_path_from_files(files: Any) -> dict[str, dict[str, Any]]:
+    owned_files: dict[str, dict[str, Any]] = {}
+    ambiguous_paths: set[str] = set()
+    for file in files or ():
+        if str(getattr(file, "data_source", "") or "").strip() != "115":
+            continue
+        file_id = str(getattr(file, "file_id", "") or "").strip()
+        path_key = _normalize_cloud_path(getattr(file, "path", ""))
+        if not file_id.isdecimal() or not path_key or path_key in ambiguous_paths:
+            continue
+        parent_cid = getattr(file, "parent_id", None)
+        try:
+            parent_cid = int(parent_cid) if parent_cid is not None else None
+        except (TypeError, ValueError):
+            parent_cid = None
+        facts = {"cloud115_file_id": file_id, "cloud115_parent_cid": parent_cid}
+        previous = owned_files.get(path_key)
+        if previous is not None and previous["cloud115_file_id"] != file_id:
+            owned_files.pop(path_key, None)
+            ambiguous_paths.add(path_key)
+            continue
+        owned_files[path_key] = facts
+    return owned_files
+
+
 def _owned_115_file_ids(groups: list[Any]) -> set[str]:
     owned_ids: set[str] = set()
     for group in groups:
@@ -111,6 +137,13 @@ def _owned_115_files_by_reference(groups: list[Any]) -> dict[str, dict[str, Any]
     for group in groups:
         files.extend(getattr(group, "files", None) or ())
     return _owned_115_files_by_reference_from_files(files)
+
+
+def _owned_115_files_by_path(groups: list[Any]) -> dict[str, dict[str, Any]]:
+    files: list[Any] = []
+    for group in groups:
+        files.extend(getattr(group, "files", None) or ())
+    return _owned_115_files_by_path_from_files(files)
 
 
 def _strm_file_id(target_url: str) -> str:
@@ -153,21 +186,26 @@ def _compose_ownership_facts(
 def _ownership_facts_from_scan(scanner: Any, groups: list[Any]) -> Callable[[str], Any] | None:
     account_identity = _scanner_account_identity(scanner)
     owned_files = dict(getattr(scanner, "_owned_cloud115_files_by_reference", {}) or {})
+    owned_paths = dict(getattr(scanner, "_owned_cloud115_files_by_path", {}) or {})
     if not owned_files:
         # Direct callers/tests may persist a pre-collected group snapshot. The
         # normal run_scan path populates the complete source snapshot first.
         owned_files = _owned_115_files_by_reference(groups)
+    if not owned_paths:
+        owned_paths = _owned_115_files_by_path(groups)
     if not owned_files:
         for reference in set(getattr(scanner, "_owned_cloud115_file_ids", set()) or ()):
             normalized = str(reference or "").strip()
             if normalized.isdecimal():
                 owned_files[normalized] = {"cloud115_file_id": normalized, "cloud115_parent_cid": None}
-    if not account_identity or not owned_files:
+    if not account_identity or (not owned_files and not owned_paths):
         return None
 
     async def _facts(target_url: str) -> dict[str, Any] | None:
         reference = _strm_file_id(target_url)
         file_facts = owned_files.get(reference)
+        if file_facts is None:
+            file_facts = owned_paths.get(_normalize_cloud_path(target_url))
         if file_facts is not None:
             return {
                 "ownership_hint": "owned",
@@ -373,6 +411,7 @@ async def run_scan(
 
         state_files = getattr(incremental_result, "state_files", files) if incremental_result is not None else files
         scanner._owned_cloud115_files_by_reference = _owned_115_files_by_reference_from_files(state_files)
+        scanner._owned_cloud115_files_by_path = _owned_115_files_by_path_from_files(state_files)
         scanner._owned_cloud115_file_ids = set(scanner._owned_cloud115_files_by_reference)
         await scanner_collect.update_incremental_state(scanner, task_id, options.target, state_files)
         groups = await _materialize_scan_groups(scanner, task_id, groups)

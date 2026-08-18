@@ -306,6 +306,28 @@ describe('useDedupApi', () => {
     expect(result).toMatchObject({ plan_id: 'plan-file-1', status: 'completed' })
   })
 
+  it('files.recommend 使用 POST 并透传当前扫描 task_id', async () => {
+    const post = vi.fn().mockResolvedValue({
+      success: true,
+      data: {
+        file_id: 'file 1',
+        group_id: 'group-1',
+        old_recommended_id: 'old',
+        new_reclaimable_size: 123,
+        message: 'ok',
+      },
+    })
+    const dedupApi = withApiClient({ post }, () => useDedupApi())
+
+    const result = await dedupApi.files.recommend('file 1', 'scan-1')
+
+    expect(post).toHaveBeenCalledWith(
+      '/admin/api/dedup/files/file%201/recommend?task_id=scan-1',
+      undefined,
+    )
+    expect(result).toMatchObject({ file_id: 'file 1', group_id: 'group-1' })
+  })
+
   it('files.clean 遇到阻塞计划时不执行 plan', async () => {
     const post = vi.fn().mockResolvedValueOnce({
       success: true,

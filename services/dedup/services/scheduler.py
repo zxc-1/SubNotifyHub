@@ -633,18 +633,25 @@ async def _default_scan_callback(*, target: str, incremental: bool) -> str:
 
 
 async def _default_clean_callback(*, task_id: str, mode: str) -> None:
-    """Clean non-recommended files from the just-completed scheduled scan."""
+    """Clean non-recommended files through the provenance-aware plan ledger."""
+    from services.dedup.models.clean_plan import CleanRequest
     from services.dedup.services.batch_ops import get_batch_ops_service
+    from services.dedup.services.clean_executor import get_clean_executor
+    from services.dedup.services.clean_plan_service import get_clean_plan_service
     from services.dedup.services.scanner import get_media_scanner
-    from services.dedup.stores.config_store import get_config_store
 
     scanner = get_media_scanner()
     groups = await scanner.get_duplicate_groups(task_id)
     if groups is None:
         raise RuntimeError(f"scheduled clean cannot find scan results: {task_id}")
     clean_mode = str(mode or "trash")
+    if clean_mode not in {"move", "trash"}:
+        raise RuntimeError(f"scheduled clean mode is unsupported: {clean_mode}")
+
     target_dir: str | None = None
     if clean_mode == "move":
+        from services.dedup.stores.config_store import get_config_store
+
         config = await get_config_store().get_config()
         raw_target_dir = getattr(config, "clean_target_dir", None)
         normalized_target_dir = str(raw_target_dir).strip() if raw_target_dir is not None else ""
@@ -655,14 +662,42 @@ async def _default_clean_callback(*, task_id: str, mode: str) -> None:
         except (TypeError, ValueError) as exc:
             raise RuntimeError("scheduled clean move target_dir must be a numeric cid") from exc
         target_dir = normalized_target_dir
-    result = await get_batch_ops_service().clean_all_non_recommended(
-        groups,
-        action=clean_mode,
-        target_dir=target_dir,
-        dry_run=False,
+
+    # Group selection remains a read-only concern of BatchOpsService. The
+    # destructive operation must be frozen by the same plan/executor used by
+    # the interactive UI, otherwise a scheduled run could bypass provenance.
+    selection = get_batch_ops_service().select_all_non_recommended(groups)
+    selected_files = tuple(getattr(selection, "selected_files", ()) or ())
+    file_ids = tuple(str(getattr(file, "file_id", "") or "").strip() for file in selected_files)
+    file_ids = tuple(file_id for file_id in file_ids if file_id)
+    if not file_ids:
+        return
+
+    plan_service = get_clean_plan_service()
+    executor = get_clean_executor()
+    if plan_service is None or executor is None:
+        raise RuntimeError("dedup scheduled clean runtime is not configured")
+
+    plan = await plan_service.preview(
+        CleanRequest(
+            file_ids=file_ids,
+            action=clean_mode,
+            target_dir=target_dir,
+            local_action="quarantine",
+            task_id=str(task_id),
+        )
     )
-    if result.failed_count > 0 and result.success_count == 0:
-        raise RuntimeError(f"scheduled clean failed for all selected files: {result.failed_count}")
+    blocked_items = tuple(item for item in getattr(plan, "items", ()) if not bool(getattr(item, "allowed", False)))
+    if blocked_items:
+        blocked_ids = ", ".join(str(getattr(item, "file_id", "")) for item in blocked_items)
+        raise RuntimeError(f"scheduled clean plan contains blocked files: {blocked_ids}")
+
+    result = await executor.execute(plan.plan_id)
+    failed_count = int(getattr(result, "failed_count", 0) or 0)
+    success_count = int(getattr(result, "success_count", 0) or 0)
+    status = str(getattr(result, "status", "") or "")
+    if status != "completed" or failed_count > 0 or success_count < len(file_ids):
+        raise RuntimeError(f"scheduled clean failed: status={status or 'unknown'} success={success_count} failed={failed_count}")
 
 
 async def _default_notify_callback(*, task_id: str | None, result: str) -> None:

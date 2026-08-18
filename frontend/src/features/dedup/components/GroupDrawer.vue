@@ -29,6 +29,7 @@ const detail = computed(() => drawer.value.detail)
 const files = computed<GroupFile[]>(() => (detail.value?.files ?? []) as GroupFile[])
 const selectedCount = computed(() => drawer.value.selected.size)
 const recommendedId = computed(() => detail.value?.recommended_file_id ?? '')
+const currentTaskId = computed(() => store.groups.task_id || store.scan.task_id || undefined)
 const reclaimable = computed(() => {
   const d = detail.value as { reclaimable_size?: number; total_size?: number } | null
   if (!d) return 0
@@ -69,7 +70,7 @@ async function reloadCurrent(): Promise<void> {
 async function onRecommend(fid: string): Promise<void> {
   busy.value = true
   try {
-    await store.api.files.recommend(fid)
+    await store.api.files.recommend(fid, currentTaskId.value)
     toast.success('已设为推荐')
     await reloadCurrent()
   } catch (err) {
