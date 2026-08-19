@@ -184,6 +184,15 @@ export interface GroupFile {
   [key: string]: unknown
 }
 
+export interface FileRecommendResult {
+  file_id: string
+  group_id: string
+  old_recommended_id?: string | null
+  new_reclaimable_size?: number
+  message?: string
+  [key: string]: unknown
+}
+
 export type CleanAction = 'move' | 'trash'
 export type CleanLocalAction = 'none' | 'quarantine'
 
@@ -402,9 +411,11 @@ export function useDedupApi() {
       detail(fileId: string) {
         return G<GroupFile>(`/files/${encodeURIComponent(fileId)}`)
       },
-      recommend(fileId: string) {
-        return G<{ recommend: string; reason?: string }>(
+      recommend(fileId: string, taskId?: string | null) {
+        return P<FileRecommendResult>(
           `/files/${encodeURIComponent(fileId)}/recommend`,
+          undefined,
+          taskId ? { task_id: taskId } : undefined,
         )
       },
       async clean(

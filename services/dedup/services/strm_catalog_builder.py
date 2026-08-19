@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import unicodedata
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import replace
 from inspect import isawaitable
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from core.time_utils import utc_now_iso_z
 
@@ -64,6 +65,7 @@ class StrmCatalogBuilder:
                 cloud115_reference=row.cloud115_reference or "",
                 cloud115_file_id=row.cloud115_file_id,
                 cloud115_parent_cid=row.cloud115_parent_cid,
+                ownership_candidates=_strm_cloud_path_candidates(row.strm_path, self._roots),
             )
             rows.append(
                 replace(
@@ -90,6 +92,7 @@ class StrmCatalogBuilder:
             cloud115_reference=row.cloud115_reference or "",
             cloud115_file_id=row.cloud115_file_id,
             cloud115_parent_cid=row.cloud115_parent_cid,
+            ownership_candidates=_strm_cloud_path_candidates(row.strm_path, self._roots),
         )
         return replace(
             row,
@@ -174,6 +177,45 @@ def _query_params(target_url: str) -> dict[str, list[str]]:
         return {}
 
 
+def _normalize_cloud_path(value: object) -> str:
+    """Normalize a plain STRM/cloud path without treating remote URLs as owned paths."""
+
+    raw = str(value or "").strip().replace("\\", "/")
+    if not raw:
+        return ""
+    try:
+        parsed = urlsplit(raw)
+    except ValueError:
+        return ""
+    if parsed.scheme or parsed.netloc:
+        return ""
+    decoded = unicodedata.normalize("NFC", unquote(parsed.path)).strip()
+    segments = [segment for segment in decoded.split("/") if segment]
+    if not segments or any(segment in {".", ".."} for segment in segments):
+        return ""
+    return "/".join(segments)
+
+
+def _strm_cloud_path_candidates(strm_path: str, roots: tuple[Path, ...]) -> tuple[str, ...]:
+    try:
+        resolved = Path(strm_path).resolve()
+    except OSError:
+        return ()
+    candidates: list[str] = []
+    for root in roots:
+        try:
+            relative = resolved.relative_to(root.resolve())
+        except (OSError, ValueError):
+            continue
+        raw = relative.as_posix()
+        if raw.lower().endswith(".strm"):
+            raw = raw[: -len(".strm")]
+        candidate = _normalize_cloud_path(raw)
+        if candidate and candidate not in candidates:
+            candidates.append(candidate)
+    return tuple(candidates)
+
+
 def _first_query_value(query: Mapping[str, list[str]], *keys: str) -> str:
     for key in keys:
         value = query.get(key, [""])
@@ -202,6 +244,7 @@ async def _resolve_ownership(
     cloud115_reference: str,
     cloud115_file_id: str | None,
     cloud115_parent_cid: int | None,
+    ownership_candidates: Iterable[str] = (),
 ) -> tuple[str, str | None, str | None, int | None]:
     # MediaHelp uses the authenticated file's pick code in ``fileId`` for
     # account-owned STRMs, while shared URLs commonly carry a numeric file id.
@@ -210,10 +253,9 @@ async def _resolve_ownership(
     canonical_file_id = str(cloud115_file_id or "").strip()
     if not canonical_file_id.isdecimal():
         canonical_file_id = reference if reference.isdecimal() else ""
-    if not reference:
-        return "unresolved", None, None, None
-
     facts = await _call_ownership_facts(ownership_facts, target_url)
+    if not isinstance(facts, Mapping):
+        facts = await _ownership_facts_from_path_candidates(ownership_facts, ownership_candidates)
     if isinstance(facts, Mapping):
         verified = str(facts.get("verified_account_identity") or "").strip() or None
         explicit_hint = str(facts.get("ownership_hint") or facts.get("ownership") or "").strip().lower()
@@ -230,10 +272,33 @@ async def _resolve_ownership(
         if explicit_hint == "owned":
             return "unresolved", None, canonical_file_id or None, cloud115_parent_cid
 
+    if not reference:
+        return "unresolved", None, None, None
+
     share_code = _share_code_from_target(target_url)
     if share_code and account_identity and share_code != account_identity:
         return "shared_reference", None, canonical_file_id or None, cloud115_parent_cid
     return "unresolved", None, canonical_file_id or None, cloud115_parent_cid
+
+
+async def _ownership_facts_from_path_candidates(
+    ownership_facts: Callable[[str], Any] | None,
+    candidates: Iterable[str],
+) -> Mapping[str, Any] | None:
+    matched: Mapping[str, Any] | None = None
+    matched_file_id = ""
+    for candidate in candidates:
+        facts = await _call_ownership_facts(ownership_facts, candidate)
+        if not isinstance(facts, Mapping):
+            continue
+        file_id = str(facts.get("cloud115_file_id") or "").strip()
+        if not file_id.isdecimal():
+            continue
+        if matched is not None and file_id != matched_file_id:
+            return None
+        matched = facts
+        matched_file_id = file_id
+    return matched
 
 
 def _optional_nonnegative_int(value: Any) -> int | None:

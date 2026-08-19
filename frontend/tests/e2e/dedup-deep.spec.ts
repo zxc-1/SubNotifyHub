@@ -39,7 +39,7 @@ test.describe('admin_dedup 深度交互', () => {
     test.setTimeout(60_000)
     await authAndMock(page)
 
-    const recommended: string[] = []
+    const recommended: Array<{ fileId: string; method: string; taskId: string | null }> = []
     const cleanPayloads: unknown[] = []
     let activeTemplate: string | null = null
     const templateItems = [
@@ -51,7 +51,8 @@ test.describe('admin_dedup 深度交互', () => {
 
     await page.route('**/admin/api/dedup/groups**', async (route) => {
       const req = route.request()
-      if (req.method() === 'GET' && req.url().match(/\/groups\/group-1$/)) {
+      const url = new URL(req.url())
+      if (req.method() === 'GET' && url.pathname.endsWith('/groups/group-1')) {
         return route.fulfill({
           status: 200,
           contentType: 'application/json',
@@ -64,7 +65,13 @@ test.describe('admin_dedup 深度交互', () => {
           contentType: 'application/json',
           body: JSON.stringify({
             success: true,
-            data: { groups: [GROUP], total_count: 1, page: 1, page_size: 50 },
+            data: {
+              groups: [GROUP],
+              total_count: 1,
+              page: 1,
+              page_size: 50,
+              task_id: 'scan-1',
+            },
           }),
         })
       }
@@ -72,16 +79,19 @@ test.describe('admin_dedup 深度交互', () => {
     })
     await page.route('**/admin/api/dedup/files/**', async (route) => {
       const req = route.request()
-      const url = req.url()
-      const match = url.match(/\/files\/([^/]+)\/(recommend|clean)$/)
+      const url = new URL(req.url())
+      const match = url.pathname.match(/\/files\/([^/]+)\/(recommend|clean)$/)
       if (!match) return route.fallback()
       const [, fileId, action] = match
-      if (action === 'recommend' && req.method() === 'GET') {
-        recommended.push(fileId)
+      if (action === 'recommend' && req.method() === 'POST') {
+        recommended.push({ fileId, method: req.method(), taskId: url.searchParams.get('task_id') })
         return route.fulfill({
           status: 200,
           contentType: 'application/json',
-          body: JSON.stringify({ success: true, data: { recommend: 'keep' } }),
+          body: JSON.stringify({
+            success: true,
+            data: { file_id: fileId, group_id: 'group-1', old_recommended_id: 'file-keep' },
+          }),
         })
       }
       if (req.method() !== 'POST') return route.fallback()
@@ -94,35 +104,35 @@ test.describe('admin_dedup 深度交互', () => {
     })
     await page.route('**/admin/api/dedup/clean/preview', async (route) => {
       if (route.request().method() !== 'POST') return route.fallback()
-      cleanPayloads.push(JSON.parse(route.request().postData() ?? '{}'))
+      const payload = JSON.parse(route.request().postData() ?? '{}')
+      cleanPayloads.push(payload)
       return route.fulfill({
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify({
           success: true,
           data: {
-            plan_id: 'plan-drop',
-            status: 'planned',
-            summary: { blocked_items: 0, executable_items: 1 },
-            items: [{ file_id: 'file-drop', allowed: true, status: 'planned' }],
+            plan_id: 'plan-e2e',
+            items: payload.file_ids.map((fileId: string) => ({ file_id: fileId, allowed: true, status: 'planned' })),
+            summary: { executable_items: payload.file_ids.length, blocked_items: 0 },
           },
         }),
       })
     })
     await page.route('**/admin/api/dedup/clean/execute', async (route) => {
       if (route.request().method() !== 'POST') return route.fallback()
-      cleanPayloads.push(JSON.parse(route.request().postData() ?? '{}'))
+      const payload = JSON.parse(route.request().postData() ?? '{}')
+      cleanPayloads.push(payload)
       return route.fulfill({
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify({
           success: true,
           data: {
-            plan_id: 'plan-drop',
+            plan_id: payload.plan_id,
             status: 'completed',
             success_count: 1,
             failed_count: 0,
-            items: [],
           },
         }),
       })
@@ -181,7 +191,11 @@ test.describe('admin_dedup 深度交互', () => {
       .locator('.dedup-file-row[data-file-id="file-drop"]')
       .getByRole('button', { name: '设为推荐' })
       .click()
-    await expect.poll(() => recommended, { timeout: 5_000 }).toContain('file-drop')
+    await expect.poll(() => recommended, { timeout: 5_000 }).toContainEqual({
+      fileId: 'file-drop',
+      method: 'POST',
+      taskId: 'scan-1',
+    })
     await drawer.locator('.dedup-file-row[data-file-id="file-drop"] .file-check').click()
     await expect(drawer.getByRole('button', { name: '清理选中' })).toBeEnabled()
     await drawer.getByRole('button', { name: '清理选中' }).click()
@@ -193,10 +207,13 @@ test.describe('admin_dedup 深度交互', () => {
       .click()
     await expect
       .poll(() => cleanPayloads, { timeout: 5_000 })
-      .toContainEqual({ file_ids: ['file-drop'], action: 'trash', local_action: 'quarantine' })
-    await expect
-      .poll(() => cleanPayloads, { timeout: 5_000 })
-      .toContainEqual({ plan_id: 'plan-drop' })
+      .toContainEqual({
+        file_ids: ['file-drop'],
+        action: 'trash',
+        local_action: 'quarantine',
+        task_id: 'scan-1',
+      })
+    await expect.poll(() => cleanPayloads, { timeout: 5_000 }).toContainEqual({ plan_id: 'plan-e2e' })
     await drawer.getByRole('button', { name: '关闭' }).click()
     await expect(page.locator('.drawer')).toHaveCount(0)
 

@@ -52,8 +52,13 @@ def _parse_cloud115_is_dir(value: Any) -> bool:
 def _should_descend_into_directory(options: Any, file_info: Any) -> bool:
     if not options.recursive:
         return False
-    if options.path_filter and (not file_info.path or options.path_filter not in file_info.path):
-        return False
+    path_filter = str(options.path_filter or "").replace("\\", "/").rstrip("/")
+    directory_path = str(file_info.path or "").replace("\\", "/").rstrip("/")
+    if path_filter and path_filter not in directory_path:
+        if not directory_path:
+            return False
+        if path_filter.startswith("/"):
+            return path_filter.startswith(f"{directory_path}/")
     return True
 
 
@@ -127,19 +132,20 @@ async def _consume_115_items(
     options: Any,
     items: list[Any],
     current_cid: int,
-    directories_to_scan: list[int],
+    directories_to_scan: list[tuple[int, str]],
     files: List[Any],
     scanned_count: int,
     progress_callback: Optional[Callable[[Any], None]],
+    current_path: str = "",
 ) -> int:
     for item in items:
         if not isinstance(item, dict):
             continue
-        file_info = parse_115_item(scanner, item, current_cid)
+        file_info = parse_115_item(scanner, item, current_cid, current_path)
         if file_info.is_directory:
             if _should_descend_into_directory(options, file_info):
                 try:
-                    directories_to_scan.append(int(file_info.file_id))
+                    directories_to_scan.append((int(file_info.file_id), file_info.path))
                 except (ValueError, TypeError):
                     continue
             continue
@@ -170,10 +176,11 @@ async def _scan_115_directory(
     client: Any,
     current_cid: int,
     options: Any,
-    directories_to_scan: list[int],
+    directories_to_scan: list[tuple[int, str]],
     files: List[Any],
     scanned_count: int,
     progress_callback: Optional[Callable[[Any], None]],
+    current_path: str = "",
 ) -> int:
     offset = 0
     while True:
@@ -191,6 +198,7 @@ async def _scan_115_directory(
             files,
             scanned_count,
             progress_callback,
+            current_path,
         )
         if len(items) < 1000:
             return scanned_count
@@ -361,7 +369,7 @@ async def scan_emby(
     )
 
 
-def parse_115_item(scanner: Any, item: dict, parent_cid: int = 0) -> Any:
+def parse_115_item(scanner: Any, item: dict, parent_cid: int = 0, parent_path: str = "") -> Any:
     del scanner
     file_id = str(item.get("fid") or item.get("file_id") or item.get("id") or item.get("cid") or "")
     name = str(item.get("n") or item.get("file_name") or item.get("name") or "")
@@ -379,7 +387,7 @@ def parse_115_item(scanner: Any, item: dict, parent_cid: int = 0) -> Any:
     )
     path = str(item.get("path") or item.get("p") or "")
     if not path and name:
-        path = f"/{name}"
+        path = f"{str(parent_path or '').rstrip('/')}/{name}"
     if not name and path:
         name = os.path.basename(path) or path
 

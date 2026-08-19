@@ -126,10 +126,11 @@ async def test_scan_cloud115_source_uses_live_scanner_sources_helpers(monkeypatc
         client: Any,
         current_cid: int,
         options: Any,
-        directories_to_scan: list[int],
+        directories_to_scan: list[tuple[int, str]],
         files: list[Any],
         scanned_count: int,
         progress_callback: Any,
+        current_path: str,
     ) -> int:
         seen["scanner"] = scanner
         seen["task_id"] = task_id
@@ -137,6 +138,7 @@ async def test_scan_cloud115_source_uses_live_scanner_sources_helpers(monkeypatc
         seen["current_cid"] = current_cid
         seen["options"] = options
         seen["progress_callback"] = progress_callback
+        seen["current_path"] = current_path
         return scanned_count
 
     stale_helpers = ModuleType("services.dedup.services.scanner_sources")
@@ -167,6 +169,7 @@ async def test_scan_cloud115_source_uses_live_scanner_sources_helpers(monkeypatc
         "current_cid": 123,
         "options": options,
         "progress_callback": None,
+        "current_path": "",
     }
 
 
@@ -180,6 +183,70 @@ async def test_scan_cloud115_source_still_skips_when_unconfigured(monkeypatch: p
     monkeypatch.setattr(bootstrap_module, "get_cloud115_client", lambda: None)
 
     assert await adapter_module.scan_cloud115_source(scanner, "task-cloud115-unconfigured", options) == []
+
+
+@pytest.mark.asyncio
+async def test_scan_cloud115_source_preserves_recursive_directory_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    adapter_module = importlib.import_module("services.dedup.services.scanner_sources_cloud115")
+    bootstrap_module = importlib.import_module("services.dedup.bootstrap")
+    progress_module = importlib.import_module("services.dedup.services.scanner_progress")
+
+    class _FakeClient:
+        async def fs_list_folders(self, *, cid: int, offset: int, limit: int) -> dict[str, Any]:
+            assert (offset, limit) == (0, 1000)
+            items_by_cid = {
+                0: [{"cid": "10", "n": "emby"}],
+                10: [{"cid": "20", "n": "Movies"}],
+                20: [{"fid": "30", "n": "Movie.mkv", "pc": "pick-30", "s": 1024}],
+            }
+            return {"data": items_by_cid[cid]}
+
+    async def _noop_check_pause(_scanner: Any, _task_id: str) -> None:
+        return None
+
+    monkeypatch.setattr(bootstrap_module, "get_cloud115_client", lambda: _FakeClient())
+    monkeypatch.setattr(progress_module, "check_pause", _noop_check_pause)
+
+    files = await adapter_module.scan_cloud115_source(
+        SimpleNamespace(_cancel_flags={}),
+        "task-cloud115-recursive-path",
+        SimpleNamespace(scope_cid=0, recursive=True, path_filter=None, video_only=False),
+    )
+
+    assert len(files) == 1
+    assert files[0].file_id == "30"
+    assert files[0].path == "/emby/Movies/Movie.mkv"
+
+
+@pytest.mark.asyncio
+async def test_scan_cloud115_source_descends_through_path_filter_ancestors(monkeypatch: pytest.MonkeyPatch) -> None:
+    adapter_module = importlib.import_module("services.dedup.services.scanner_sources_cloud115")
+    bootstrap_module = importlib.import_module("services.dedup.bootstrap")
+    progress_module = importlib.import_module("services.dedup.services.scanner_progress")
+
+    class _FakeClient:
+        async def fs_list_folders(self, *, cid: int, offset: int, limit: int) -> dict[str, Any]:
+            assert (offset, limit) == (0, 1000)
+            items_by_cid = {
+                0: [{"cid": "10", "n": "emby"}],
+                10: [{"cid": "20", "n": "Movies"}],
+                20: [{"fid": "30", "n": "Movie.mkv", "s": 1024}],
+            }
+            return {"data": items_by_cid[cid]}
+
+    async def _noop_check_pause(_scanner: Any, _task_id: str) -> None:
+        return None
+
+    monkeypatch.setattr(bootstrap_module, "get_cloud115_client", lambda: _FakeClient())
+    monkeypatch.setattr(progress_module, "check_pause", _noop_check_pause)
+
+    files = await adapter_module.scan_cloud115_source(
+        SimpleNamespace(_cancel_flags={}),
+        "task-cloud115-filtered-path",
+        SimpleNamespace(scope_cid=0, recursive=True, path_filter="/emby/Movies", video_only=False),
+    )
+
+    assert [file.path for file in files] == ["/emby/Movies/Movie.mkv"]
 
 
 def test_resolve_start_cid_rejects_negative_scope_cid() -> None:
@@ -199,9 +266,10 @@ async def test_consume_115_items_skips_non_dict_items_and_continues(monkeypatch:
     )
     files: list[Any] = []
 
-    def _fake_parse_115_item(_scanner: Any, item: dict[str, Any], parent_cid: int) -> Any:
+    def _fake_parse_115_item(_scanner: Any, item: dict[str, Any], parent_cid: int, parent_path: str) -> Any:
         assert isinstance(item, dict)
         assert parent_cid == 7
+        assert parent_path == ""
         return file_info
 
     monkeypatch.setattr(helper_module, "parse_115_item", _fake_parse_115_item)

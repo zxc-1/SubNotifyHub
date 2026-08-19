@@ -23,4 +23,11 @@ describe('GroupDrawer local path display', () => {
     expect(source).not.toContain('store.api.files.clean(fid)')
     expect(source).not.toContain('store.api.clean.execute({ file_ids: targets })')
   })
+
+  it('sets recommendation against the same task snapshot as the drawer detail', () => {
+    const source = readFileSync(componentPath, 'utf-8')
+
+    expect(source).toContain('const currentTaskId = computed(() => store.groups.task_id || store.scan.task_id || undefined)')
+    expect(source).toContain('store.api.files.recommend(fid, currentTaskId.value)')
+  })
 })

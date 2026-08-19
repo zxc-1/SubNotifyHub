@@ -30,7 +30,7 @@ async def scan_cloud115_source(
             return files
 
         core.logger.run("▶️ 开始扫描 115 网盘：将遍历目录并收集媒体文件用于去重。失败将自动记录原因。", 任务ID=task_id)
-        directories_to_scan = [source_helpers._resolve_start_cid(options)]
+        directories_to_scan = [(source_helpers._resolve_start_cid(options), "")]
         scanned_count = 0
 
         while directories_to_scan:
@@ -39,7 +39,7 @@ async def scan_cloud115_source(
                 break
             await scanner_progress.check_pause(scanner, task_id)
 
-            current_cid = directories_to_scan.pop(0)
+            current_cid, current_path = directories_to_scan.pop(0)
             try:
                 scanned_count = await source_helpers._scan_115_directory(
                     scanner,
@@ -51,6 +51,7 @@ async def scan_cloud115_source(
                     files,
                     scanned_count,
                     progress_callback,
+                    current_path,
                 )
             except Exception as e:
                 core.logger.warn(

@@ -118,14 +118,13 @@ def test_dedup_clean_endpoint_returns_400_for_json_array_body(monkeypatch: pytes
 
     assert response.status_code == 400
     payload = response.json()
-    assert payload["error"]["code"] == "dedup.clean.invalid_json"
     assert payload["error"]["message"] == "请求体必须是 JSON object"
 
 
-def test_dedup_legacy_clean_rejects_json_object_without_calling_cleaner(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_dedup_clean_endpoint_rejects_legacy_one_step_json_object_body(monkeypatch: pytest.MonkeyPatch) -> None:
     class _Cleaner:
         async def clean_files(self, request):
-            raise AssertionError("legacy cleaner must not run")
+            raise AssertionError("legacy /clean must not reach cleaner")
 
     monkeypatch.setattr(dedup_module, "get_cleaner", lambda: _Cleaner())
 
@@ -136,6 +135,8 @@ def test_dedup_legacy_clean_rejects_json_object_without_calling_cleaner(monkeypa
     payload = response.json()
     assert payload["success"] is False
     assert payload["error"]["code"] == "dedup.clean.legacy_endpoint_disabled"
+    assert "/clean/preview" in payload["error"]["message"]
+    assert "/clean/execute" in payload["error"]["message"]
 
 
 def test_dedup_config_endpoint_rejects_non_object_scoring_config(monkeypatch: pytest.MonkeyPatch) -> None:

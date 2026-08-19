@@ -133,6 +133,68 @@ async def test_builder_accepts_authenticated_alphanumeric_pick_code(tmp_path: Pa
 
 
 @pytest.mark.asyncio
+async def test_builder_accepts_authenticated_plain_cloud_path_mapping(tmp_path: Path) -> None:
+    from services.dedup.services.strm_catalog_builder import StrmCatalogBuilder
+
+    media_root = tmp_path / "media"
+    media_root.mkdir()
+    strm = media_root / "Movie.strm"
+    strm.write_text("emby/Movies/Movie%20One.mkv\n", encoding="utf-8")
+
+    builder = StrmCatalogBuilder(
+        catalog=FakeCatalog(),
+        roots=[media_root],
+        account_identity="account-a",
+        ownership_facts=lambda target: {
+            "ownership_hint": "owned",
+            "verified_account_identity": "account-a",
+            "cloud115_file_id": "42001",
+            "cloud115_parent_cid": 7,
+        }
+        if target == "emby/Movies/Movie%20One.mkv"
+        else None,
+    )
+
+    rows = await builder.rebuild()
+
+    assert rows[0].cloud115_reference is None
+    assert rows[0].cloud115_file_id == "42001"
+    assert rows[0].cloud115_parent_cid == 7
+    assert rows[0].ownership_hint == "owned"
+    assert rows[0].verified_account_identity == "account-a"
+
+
+@pytest.mark.asyncio
+async def test_builder_matches_strm_relative_path_when_target_is_a_url(tmp_path: Path) -> None:
+    from services.dedup.services.strm_catalog_builder import StrmCatalogBuilder
+
+    media_root = tmp_path / "media"
+    strm = media_root / "emby" / "Movies" / "Movie One.mkv.strm"
+    strm.parent.mkdir(parents=True)
+    strm.write_text("https://media.example/play?shareCode=foreign\n", encoding="utf-8")
+
+    builder = StrmCatalogBuilder(
+        catalog=FakeCatalog(),
+        roots=[media_root],
+        account_identity="account-a",
+        ownership_facts=lambda target: {
+            "ownership_hint": "owned",
+            "verified_account_identity": "account-a",
+            "cloud115_file_id": "42001",
+            "cloud115_parent_cid": 7,
+        }
+        if target == "emby/Movies/Movie One.mkv"
+        else None,
+    )
+
+    rows = await builder.rebuild()
+
+    assert rows[0].cloud115_file_id == "42001"
+    assert rows[0].cloud115_parent_cid == 7
+    assert rows[0].ownership_hint == "owned"
+
+
+@pytest.mark.asyncio
 async def test_builder_never_promotes_pick_code_without_numeric_fid_mapping(tmp_path: Path) -> None:
     from services.dedup.services.strm_catalog_builder import StrmCatalogBuilder
 
