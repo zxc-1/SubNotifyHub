@@ -91,7 +91,7 @@ def test_forced_token_refresh_invalidates_cached_signed_context(monkeypatch) -> 
     assert auth._cached_signed_auth_context is None
 
 
-def test_signed_resource_get_uses_api_path_and_signs_path_without_query(monkeypatch) -> None:
+def test_signed_resource_get_uses_api_path_without_legacy_encrypted_query(monkeypatch) -> None:
     from tg_bot.features.hdhive import service, signed_api
 
     _FakeClient.instances.clear()
@@ -132,7 +132,7 @@ def test_signed_resource_get_uses_api_path_and_signs_path_without_query(monkeypa
         (
             "GET",
             "https://hdhive.com/api/customer/resources/demo/url",
-            {"params": {"query": "cipher-query"}, "headers": {"X-HDH-Sig": "request-signature"}},
+            {"headers": {"X-HDH-Sig": "request-signature"}},
         )
     ]
 
@@ -195,3 +195,32 @@ def test_resource_url_prefers_signed_api_and_accepts_plaintext_data(monkeypatch)
     )
 
     assert service.get_resource_url("demo", "115") is marker
+
+
+def test_signed_resource_url_does_not_depend_on_legacy_encrypt_action(monkeypatch) -> None:
+    from tg_bot.features.hdhive import service
+
+    marker = {"full_url": "https://115cdn.com/s/demo?password=1234"}
+    context = SimpleNamespace(cookies={"token": "session"}, bind_token="bind-secret", user_id="42")
+    captured: dict[str, Any] = {}
+
+    monkeypatch.setattr(service, "get_signed_auth_context", lambda: context)
+    monkeypatch.setattr(
+        service,
+        "_encrypt_with_fallback",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("legacy encrypt action must not run")),
+    )
+
+    def _call_signed_resource_api(**kwargs: Any) -> dict[str, Any]:
+        captured.update(kwargs)
+        return {"success": True, "data": marker}
+
+    monkeypatch.setattr(service, "_call_signed_resource_api", _call_signed_resource_api)
+
+    assert service._try_signed_resource_api(slug="demo", pan_type="115", operation="url") is marker
+    assert captured == {
+        "context": context,
+        "operation": "url",
+        "slug": "demo",
+        "encrypted_value": "",
+    }

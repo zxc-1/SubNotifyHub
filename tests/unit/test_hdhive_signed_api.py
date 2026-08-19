@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 
 import pytest
 
@@ -58,6 +59,7 @@ def test_hdhive_secure_handshake_sends_login_bind_token(monkeypatch) -> None:
 
     client = _FakeHandshakeClient()
     monkeypatch.setattr(signed_api, "generate_x25519_private_key", lambda: bytes(range(1, 33)))
+    monkeypatch.setattr(signed_api.time, "time", lambda: 1234.567)
 
     session = signed_api.handshake_secure_session(
         client=client,
@@ -69,6 +71,10 @@ def test_hdhive_secure_handshake_sends_login_bind_token(monkeypatch) -> None:
     assert session.cid == "cid-test"
     assert client.posted_json is not None
     assert client.posted_json["bind_token"] == "bind-secret-value"
+    assert client.posted_json["ts"] == 1_234_567
+    pow_nonce = str(client.posted_json["pow_nonce"])
+    pow_input = f"{client.posted_json['client_pub']}:{client.posted_json['ts']}:{pow_nonce}"
+    assert hashlib.sha256(pow_input.encode("utf-8")).hexdigest().startswith("0000")
 
 
 def test_checkin_login_keeps_bind_token_outside_cookie_entries(monkeypatch) -> None:
