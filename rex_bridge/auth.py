@@ -11,7 +11,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 from fastapi import HTTPException
 
-from core.storage.blob_store import AsyncKVStore, AsyncMemoryKVStore
+from core.storage.blob_store import AsyncKVStore, AsyncMemoryKVStore, AsyncSQLiteKVStore
 from forward_bridge.auth_state import get_mediahelp_state
 from forward_bridge.config import get_mediahelp_base, get_mediahelp_token_ttl
 from ports.stores import get_kv_store_async
@@ -56,6 +56,8 @@ def default_store() -> AsyncKVStore:
     backend = str(getattr(get_settings(), "KV_STORE_BACKEND", "") or "sqlite").strip().lower()
     if isinstance(store, AsyncMemoryKVStore) and backend != "memory":
         raise HTTPException(503, "Rex session store unavailable")
+    if isinstance(store, AsyncSQLiteKVStore):
+        return AsyncSQLiteKVStore(strict=True)
     return store
 
 

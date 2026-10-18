@@ -1,5 +1,6 @@
 import hashlib
 import json
+import sqlite3
 from types import SimpleNamespace
 
 import pytest
@@ -7,7 +8,8 @@ from fastapi import HTTPException
 
 import forward_bridge.config as forward_config
 import rex_bridge.auth as auth
-from core.storage.blob_store import AsyncMemoryKVStore
+from core.cache import persist_cache
+from core.storage.blob_store import AsyncMemoryKVStore, AsyncSQLiteKVStore
 from rex_bridge.auth import RexBinding, RexSessions
 
 
@@ -222,3 +224,78 @@ def test_explicit_memory_backend_is_allowed(monkeypatch):
     monkeypatch.setattr(auth, "get_settings", lambda: SimpleNamespace(KV_STORE_BACKEND=" MEMORY "))
     monkeypatch.setattr(auth, "get_kv_store_async", lambda: kv)
     assert auth.default_store() is kv
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["issue", "authenticate"])
+async def test_default_sqlite_session_failure_is_503(monkeypatch, operation):
+    def unavailable_pool():
+        raise sqlite3.OperationalError("test SQLite unavailable")
+
+    monkeypatch.setattr(auth, "get_settings", lambda: SimpleNamespace(KV_STORE_BACKEND="sqlite"))
+    monkeypatch.setattr(auth, "get_kv_store_async", AsyncSQLiteKVStore)
+    monkeypatch.setattr(persist_cache, "_get_pool", unavailable_pool)
+    sessions = RexSessions()
+    binding = RexBinding("sample-user", "http://mediahelp.test")
+
+    with pytest.raises(HTTPException) as exc:
+        if operation == "issue":
+            await sessions.issue(binding, ttl_sec=60)
+        else:
+            await sessions.authenticate("a" * 43, binding)
+
+    assert exc.value.status_code == 503
+
+
+@pytest.mark.asyncio
+async def test_sqlite_session_is_shared_expiring_and_stores_only_hashed_bearer(tmp_path, monkeypatch):
+    db_path = tmp_path / "rex-sessions.db"
+    now = [1_700_000_000.0]
+    monkeypatch.setattr(persist_cache, "_db_path", lambda: str(db_path))
+    monkeypatch.setattr(persist_cache, "get_settings", lambda: SimpleNamespace(KV_CACHE_MAX_BYTES=8192))
+    monkeypatch.setattr(persist_cache.time, "time", lambda: now[0])
+    monkeypatch.setattr(auth, "get_settings", lambda: SimpleNamespace(KV_STORE_BACKEND="sqlite"))
+    monkeypatch.setattr(auth, "get_kv_store_async", AsyncSQLiteKVStore)
+    first = RexSessions(now=lambda: now[0])
+    second = RexSessions(now=lambda: now[0])
+    binding = RexBinding("sample-user", "http://mediahelp.test")
+
+    try:
+        token = await first.issue(binding, ttl_sec=60)
+        assert await second.authenticate(token, binding) == binding
+        with sqlite3.connect(db_path) as conn:
+            records = conn.execute("SELECT k, v, exp_ts FROM kv_cache").fetchall()
+        assert len(records) == 1
+        key, value, expires = records[0]
+        assert key == session_key(token)
+        assert json.loads(value) == {"version": 1, "username": binding.username, "base": binding.base, "expires_at": now[0] + 60}
+        assert expires == now[0] + 60
+        assert token not in key + value
+        now[0] += 60
+        with pytest.raises(HTTPException) as exc:
+            await second.authenticate(token, binding)
+        assert exc.value.status_code == 401
+    finally:
+        persist_cache.close_cache_db()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("record", [None, "not-json", '{"version": true}', '{"version": 2}'])
+async def test_sqlite_missing_or_corrupt_session_is_401(tmp_path, monkeypatch, record):
+    db_path = tmp_path / "invalid-rex-sessions.db"
+    monkeypatch.setattr(persist_cache, "_db_path", lambda: str(db_path))
+    monkeypatch.setattr(auth, "get_settings", lambda: SimpleNamespace(KV_STORE_BACKEND="sqlite"))
+    monkeypatch.setattr(auth, "get_kv_store_async", AsyncSQLiteKVStore)
+    sessions = RexSessions()
+    token = "a" * 43
+
+    try:
+        if record is not None:
+            await AsyncSQLiteKVStore().set_json(session_key(token), {})
+            with sqlite3.connect(db_path) as conn:
+                conn.execute("UPDATE kv_cache SET v=? WHERE k=?", (record, session_key(token)))
+        with pytest.raises(HTTPException) as exc:
+            await sessions.authenticate(token, RexBinding("sample-user", "http://mediahelp.test"))
+        assert exc.value.status_code == 401
+    finally:
+        persist_cache.close_cache_db()

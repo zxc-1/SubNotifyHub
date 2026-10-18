@@ -1,12 +1,18 @@
+import sqlite3
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
+import rex_bridge.auth as auth
 import rex_bridge.routes as rex_routes
+from core.cache import persist_cache
+from core.storage.blob_store import AsyncSQLiteKVStore
 from forward_bridge import route_dependencies
 from forward_bridge import routes as canonical
+from rex_bridge.auth import RexSessions
 from rex_bridge.main import build_rex_app
 
 
@@ -194,6 +200,24 @@ def test_session_write_failure_never_reports_login_success(rex_client, rex_env, 
     assert response.json()["success"] is False
     assert "access_token" not in response.json()
     assert "test KV write unavailable" not in response.text
+    rex_env.login.assert_awaited_once()
+    assert rex_env.upstream.token == "updated-upstream-token"
+
+
+def test_sqlite_write_failure_never_returns_http_login_success(rex_client, rex_env, monkeypatch):
+    def unavailable_pool():
+        raise sqlite3.OperationalError("test-only SQLite failure details")
+
+    monkeypatch.setattr(auth, "get_settings", lambda: SimpleNamespace(KV_STORE_BACKEND="sqlite"))
+    monkeypatch.setattr(auth, "get_kv_store_async", AsyncSQLiteKVStore)
+    monkeypatch.setattr(persist_cache, "_get_pool", unavailable_pool)
+    rex_env.service.sessions = RexSessions()
+    response = rex_client.post("/api/v1/login/access-token", data={"username": "sample-user", "password": "test-only-password"})
+
+    assert response.status_code == 503
+    assert response.json()["success"] is False
+    assert "access_token" not in response.json()
+    assert "test-only SQLite failure details" not in response.text
     rex_env.login.assert_awaited_once()
     assert rex_env.upstream.token == "updated-upstream-token"
 

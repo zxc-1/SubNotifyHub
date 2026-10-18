@@ -236,9 +236,9 @@ def _log_throttled(
         pass
 
 
-def kv_cache_get_json(key: str) -> Optional[Any]:
+def kv_cache_get_json(key: str, *, strict: bool = False) -> Optional[Any]:
+    """Get JSON, optionally propagating SQLite failures instead of a cache miss."""
     _warn_if_running_in_event_loop("kv_cache_get_json")
-    """Get a JSON value from kv_cache, honoring exp_ts (best-effort)."""
     try:
         now = int(time.time())
         pool = _get_pool()
@@ -262,13 +262,15 @@ def kv_cache_get_json(key: str) -> Optional[Any]:
                 return None
             return json.loads(v) if v is not None else None
     except (sqlite3.Error, json.JSONDecodeError, TypeError, ValueError) as e:
+        if strict and isinstance(e, sqlite3.Error):
+            raise
         _log_throttled("get_failed", "kv_cache_get_json failed: key=%s err=%r", str(key), e, exc_info=True)
         return None
 
 
-def kv_cache_set_json(key: str, value: Any, *, ttl_sec: int | None = None) -> None:
+def kv_cache_set_json(key: str, value: Any, *, ttl_sec: int | None = None, strict: bool = False) -> None:
+    """Set JSON, optionally raising when serialization or persistence fails."""
     _warn_if_running_in_event_loop("kv_cache_set_json")
-    """Set JSON value into kv_cache with optional ttl (best-effort)."""
     try:
         s = get_settings()
         max_bytes = int(getattr(s, "KV_CACHE_MAX_BYTES", 256 * 1024) or 256 * 1024)
@@ -282,6 +284,8 @@ def kv_cache_set_json(key: str, value: Any, *, ttl_sec: int | None = None) -> No
     try:
         payload = json.dumps(value, ensure_ascii=False)
         if len(payload.encode("utf-8")) > max_bytes:
+            if strict:
+                raise ValueError("KV payload exceeds size limit")
             _log_throttled(
                 "payload_too_large",
                 "kv_cache_set_json skip: payload too large key=%s bytes=%s max=%s",
@@ -298,6 +302,8 @@ def kv_cache_set_json(key: str, value: Any, *, ttl_sec: int | None = None) -> No
                 if ttl > 0:
                     exp_ts = int(time.time()) + ttl
             except (TypeError, ValueError):
+                if strict:
+                    raise
                 # TypeError: ttl_sec 不能转换为 int
                 # ValueError: ttl_sec 值无效
                 exp_ts = None
@@ -310,6 +316,8 @@ def kv_cache_set_json(key: str, value: Any, *, ttl_sec: int | None = None) -> No
                 (str(key), payload, exp_ts),
             )
     except (sqlite3.Error, json.JSONDecodeError, TypeError, ValueError) as e:
+        if strict:
+            raise
         _log_throttled("set_failed", "kv_cache_set_json failed: key=%s err=%r", str(key), e, exc_info=True)
 
 
@@ -463,17 +471,22 @@ def _maintenance_throttled() -> None:
         _LAST_VACUUM_TS = now
 
 
-async def kv_cache_get_json_async(key: str) -> Optional[Any]:
+async def kv_cache_get_json_async(key: str, *, strict: bool = False) -> Optional[Any]:
     """Async wrapper for kv_cache_get_json.
 
     Uses a thread offload to avoid blocking the event loop.
     Prefer this API from async handlers / FastAPI routes / bot updates.
     """
+    if strict:
+        return await asyncio.to_thread(kv_cache_get_json, key, strict=True)
     return await asyncio.to_thread(kv_cache_get_json, key)
 
 
-async def kv_cache_set_json_async(key: str, value: Any, *, ttl_sec: int | None = None) -> None:
+async def kv_cache_set_json_async(key: str, value: Any, *, ttl_sec: int | None = None, strict: bool = False) -> None:
     """Async wrapper for kv_cache_set_json (thread offload)."""
+    if strict:
+        await asyncio.to_thread(kv_cache_set_json, key, value, ttl_sec=ttl_sec, strict=True)
+        return
     await asyncio.to_thread(kv_cache_set_json, key, value, ttl_sec=ttl_sec)
 
 
