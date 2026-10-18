@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from math import isfinite
 
 from pydantic import field_validator, model_validator
 
@@ -54,6 +55,13 @@ class RexSubscribePayload(ForwardSubscribePayload):
             raise ValueError("year must be str or integer-like")
         if isinstance(value, float) and not value.is_integer():
             raise ValueError("year must be integer-like")
+        return value
+
+    @field_validator("season", mode="before")
+    @classmethod
+    def validate_season_finite(cls, value):
+        if isinstance(value, float) and not isfinite(value):
+            raise ValueError("season must be finite")
         return value
 
     @model_validator(mode="after")

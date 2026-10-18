@@ -64,6 +64,12 @@ def test_invalid_year_does_not_escape_as_type_error(year):
         RexSubscribePayload(tmdbid="1399", year=year)
 
 
+@pytest.mark.parametrize("season", [float("inf"), float("-inf"), float("nan")])
+def test_nonfinite_season_is_validation_error(season):
+    with pytest.raises(ValidationError):
+        RexSubscribePayload(tmdbid="1399", season=season)
+
+
 @pytest.mark.parametrize(
     "raw",
     [
