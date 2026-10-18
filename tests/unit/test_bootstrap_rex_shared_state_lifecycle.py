@@ -8,6 +8,7 @@ from fastapi import FastAPI
 import bootstrap.bootstrap_lifespan as lifespan_module
 import bootstrap.lifecycle_hooks as hooks
 import forward_bridge.state as state_module
+from bootstrap.hooks import Hook
 from core.storage.blob_store import AsyncMemoryKVStore
 from forward_bridge import routes
 from forward_bridge.state import ForwardState
@@ -68,7 +69,6 @@ async def test_parent_lifespan_owns_one_shared_state(monkeypatch, tmp_path, shar
             start.assert_not_awaited()
     if mounted:
         stop.assert_awaited_once()
-        await asyncio.gather(tick, return_exceptions=True)
         assert tick.done() and shared_state._tick_task is None
     else:
         stop.assert_not_awaited()
@@ -99,9 +99,60 @@ async def test_partial_state_start_is_cleaned_by_parent_failure_path(monkeypatch
     assert shared_state._tick_task is None
     assert len(ticks) == 1
     assert ticks[0] is not None
-    await asyncio.gather(ticks[0], return_exceptions=True)
     assert ticks[0].done()
     assert app.state.startup_report["failed_critical"] == "rex_bridge: state start"
+
+
+@pytest.mark.asyncio
+async def test_parent_waits_for_state_task_cleanup_before_worker_and_http_close(monkeypatch, tmp_path, shared_state):
+    started = {name: asyncio.Event() for name in ("tick", "job")}
+    cleanup_started = {name: asyncio.Event() for name in started}
+    cleanup_release = asyncio.Event()
+    events = []
+
+    async def background(name):
+        try:
+            started[name].set()
+            await asyncio.Event().wait()
+        finally:
+            cleanup_started[name].set()
+            await cleanup_release.wait()
+            # Cleanup must be able to reacquire the shared lock while shutdown waits.
+            await shared_state.clear_pending((1399, 1))
+            events.append(f"{name}: cleaned")
+
+    async def stop_worker(_app, _bag):
+        events.append("worker: stopped")
+
+    async def close_http(_app, _bag):
+        events.append("http: closed")
+
+    monkeypatch.setattr(shared_state, "_tick_loop", lambda: background("tick"))
+    lifespan = isolated_parent_lifespan(monkeypatch, tmp_path)
+    lifespan_module.shutdown_hooks().extend([Hook("worker: stop", stop_worker), Hook("http_client: close", close_http)])
+    app = FastAPI(lifespan=lifespan)
+    app.state.rex_shared_state = shared_state
+    context = lifespan(app)
+    await context.__aenter__()
+    tick = shared_state._tick_task
+    job = asyncio.create_task(background("job"))
+    await shared_state.register_task((1399, 1), "sub", job)
+    await asyncio.wait_for(asyncio.gather(*(event.wait() for event in started.values())), timeout=2)
+    closing = asyncio.create_task(context.__aexit__(None, None, None))
+    try:
+        await asyncio.wait_for(asyncio.gather(*(event.wait() for event in cleanup_started.values())), timeout=2)
+        assert not closing.done(), "parent shutdown returned before background cleanup completed"
+        assert events == []
+        cleanup_release.set()
+        await asyncio.wait_for(closing, timeout=2)
+        assert tick.done() and job.done()
+        assert set(events[:2]) == {"tick: cleaned", "job: cleaned"}
+        assert events[2:] == ["worker: stopped", "http: closed"]
+        assert app.state.bootstrap_bag.rex_shared_state is None
+        assert await state_module.get_kv_store_async().get_json("forward:pending:v1") == {"items": []}
+    finally:
+        cleanup_release.set()
+        await asyncio.wait_for(asyncio.gather(closing, tick, job, return_exceptions=True), timeout=2)
 
 
 @pytest.mark.asyncio
