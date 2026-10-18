@@ -1,0 +1,282 @@
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+from fastapi import HTTPException
+from fastapi.testclient import TestClient
+
+import rex_bridge.routes as rex_routes
+from forward_bridge import route_dependencies
+from forward_bridge import routes as canonical
+from rex_bridge.main import build_rex_app
+
+
+@pytest.fixture
+def rex_client(rex_env):
+    with TestClient(build_rex_app(service=rex_env.service)) as client:
+        yield client
+
+
+def login_headers(client):
+    response = client.post("/api/v1/login/access-token", data={"username": "sample-user", "password": "test-only-password"})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["success"] is True
+    assert body["token_type"] == "bearer"
+    assert body["expires_in"] == 60
+    assert body["access_token"] != "forward-mediahelp-bridge"
+    return {"Authorization": "Bearer " + body["access_token"]}
+
+
+def test_login_list_status_and_subject_boundary(rex_client, rex_env):
+    headers = login_headers(rex_client)
+    rex_env.login.assert_awaited_once_with("sample-user", "test-only-password")
+    response = rex_client.get("/api/v1/subscribe/user/sample-user", headers=headers)
+    assert response.status_code == 200
+    body = response.json()
+    assert body["success"] is True
+    assert [row["tmdbid"] for row in body["data"]] == [1399, 1410]
+    assert body["data"][0]["id"] == 2799
+    assert body["data"][0]["type"] == "电视剧"
+    assert "ok" not in body
+    rejected = rex_client.get("/api/v1/subscribe/user/another-user", headers=headers)
+    assert rejected.status_code == 403
+    assert rejected.json()["success"] is False
+    subscribed = rex_client.get("/api/v1/subscribe/media/tmdb:1399?season=1", headers=headers)
+    assert subscribed.json()["data"]["id"] == 2799
+    assert rex_client.get("/api/v1/subscribe/media/tmdb:1399?season=2", headers=headers).json()["data"] is None
+    assert rex_client.get("/api/v1/subscribe/user/sample-user").status_code == 401
+    placeholder = rex_client.get("/api/v1/subscribe/user/sample-user", headers={"Authorization": "Bearer forward-mediahelp-bridge"})
+    assert placeholder.status_code == 401
+    assert placeholder.json()["success"] is False
+
+
+def test_refresh_query_reaches_canonical_workflow(rex_client, rex_env):
+    headers = login_headers(rex_client)
+    canonical.refresh_sub_cache.reset_mock()
+    response = rex_client.get("/api/v1/subscribe/user/sample-user?refresh=true", headers=headers)
+    assert response.status_code == 200
+    canonical.refresh_sub_cache.assert_awaited_once_with(force=True)
+    canonical.refresh_sub_cache.reset_mock()
+    response = rex_client.get("/api/v1/subscribe/media/tmdb:1399?refresh=true", headers=headers)
+    assert response.status_code == 200
+    canonical.refresh_sub_cache.assert_awaited_once_with(force=True)
+
+
+def test_wrong_account_does_not_change_global_upstream_session(rex_client, rex_env):
+    response = rex_client.post("/api/v1/login/access-token", data={"username": "another-user", "password": "test-only-password"})
+    assert response.status_code == 401
+    assert response.json()["success"] is False
+    rex_env.login.assert_not_awaited()
+    assert rex_env.upstream.token == "previous-upstream-token"
+
+
+def test_login_does_not_require_a_previous_bearer(rex_client, rex_env):
+    response = rex_client.post(
+        "/api/v1/login/access-token",
+        headers={"Authorization": "Bearer expired-session"},
+        data={"username": "sample-user", "password": "test-only-password"},
+    )
+    assert response.status_code == 200
+    assert response.json()["success"] is True
+    rex_env.login.assert_awaited_once()
+
+
+@pytest.mark.parametrize("path", ["/api/v1/subscribe", "/api/v1/subscribe/"])
+def test_post_does_not_redirect_and_keeps_scheduling_failure(rex_client, monkeypatch, path):
+    headers = login_headers(rex_client)
+
+    def fail_schedule(coro, **kwargs):
+        raise RuntimeError("test scheduling unavailable")
+
+    monkeypatch.setattr(canonical, "create_task_logged", fail_schedule)
+    response = rex_client.post(path, headers=headers, json={"tmdbid": "1420", "type": "电视剧", "season": "1"}, follow_redirects=False)
+    assert response.status_code == 500
+    body = response.json()
+    assert body["success"] is False
+    assert body["code"] == "forward.bridge.subscribe_task_failed"
+    assert body["data"]["failure_stage"] == "forward_bridge"
+    assert body["trace_id"] is not None
+    assert "ok" not in body
+    assert "location" not in response.headers
+
+
+def test_delete_keeps_scheduling_failure(rex_client, monkeypatch):
+    headers = login_headers(rex_client)
+
+    def fail_schedule(coro, **kwargs):
+        raise RuntimeError("test scheduling unavailable")
+
+    monkeypatch.setattr(canonical, "create_task_logged", fail_schedule)
+    response = rex_client.delete("/api/v1/subscribe/media/tmdb:1399?season=1", headers=headers)
+    assert response.status_code == 500
+    body = response.json()
+    assert body["success"] is False
+    assert body["code"] == "forward.bridge.unsubscribe_task_failed"
+    assert body["data"]["failure_stage"] == "forward_bridge"
+
+
+def test_validation_is_json_and_does_not_echo_input(rex_client):
+    headers = login_headers(rex_client)
+    marker = "test-sensitive-invalid-value"
+    response = rex_client.post("/api/v1/subscribe", headers=headers, json={"tmdbid": marker, "password": marker})
+    assert response.status_code == 422
+    body = response.json()
+    assert body["success"] is False
+    assert body["code"] == "rex.validation"
+    assert marker not in response.text
+    assert body["data"]["errors"]
+    assert all(set(error) == {"loc", "type"} for error in body["data"]["errors"])
+
+
+@pytest.mark.parametrize("number", ["Infinity", "-Infinity"])
+def test_nonfinite_season_is_422_without_echoing_raw_json(rex_client, number):
+    headers = login_headers(rex_client)
+    marker = "test-sensitive-extra-field"
+    response = rex_client.post(
+        "/api/v1/subscribe",
+        headers={**headers, "Content-Type": "application/json"},
+        content='{"tmdbid":"1399","season":' + number + ',"password":"' + marker + '"}',
+    )
+    assert response.status_code == 422
+    body = response.json()
+    assert body["success"] is False
+    assert body["code"] == "rex.validation"
+    assert body["data"]["errors"] == [{"loc": ["body", "season"], "type": "value_error"}]
+    assert number not in response.text
+    assert marker not in response.text
+
+
+@pytest.mark.parametrize("method", ["get", "delete"])
+@pytest.mark.parametrize("season", ["0", "-1", "invalid-value"])
+def test_invalid_query_season_is_422(rex_client, method, season):
+    headers = login_headers(rex_client)
+    response = getattr(rex_client, method)("/api/v1/subscribe/media/tmdb:1399?season=" + season, headers=headers)
+    assert response.status_code == 422
+    assert response.json()["success"] is False
+    assert response.json()["code"] == "rex.validation"
+    assert "invalid-value" not in response.text
+
+
+def test_upstream_login_rejection_is_failure(rex_client, rex_env):
+    rex_env.login.side_effect = None
+    rex_env.login.return_value = False
+    response = rex_client.post("/api/v1/login/access-token", data={"username": "sample-user", "password": "test-only-password"})
+    assert response.status_code == 401
+    body = response.json()
+    assert body["success"] is False
+    assert body["code"] == "MEDIAHELP_LOGIN_FAILED"
+    assert "access_token" not in body
+
+
+@pytest.mark.parametrize(
+    "method,path,kwargs",
+    [
+        ("post", "/api/v1/login/access-token", {"data": {"username": "sample-user", "password": "test-only-password"}}),
+        ("get", "/api/v1/subscribe/user/sample-user", {}),
+        ("get", "/api/v1/subscribe/media/tmdb:1399", {}),
+        ("post", "/api/v1/subscribe", {"json": {"tmdbid": "1399"}}),
+        ("post", "/api/v1/subscribe/", {"json": {"tmdbid": "1399"}}),
+        ("delete", "/api/v1/subscribe/media/tmdb:1399", {}),
+    ],
+)
+def test_disabled_bridge_rejects_every_entry(rex_client, rex_env, monkeypatch, method, path, kwargs):
+    monkeypatch.setattr(route_dependencies, "get_forward_bridge_enabled", lambda: False)
+    response = getattr(rex_client, method)(path, **kwargs)
+    assert response.status_code == 503
+    assert response.json()["success"] is False
+    rex_env.login.assert_not_awaited()
+
+
+def test_session_write_failure_never_reports_login_success(rex_client, rex_env, monkeypatch):
+    monkeypatch.setattr(rex_env.kv, "set_json", AsyncMock(side_effect=OSError("test KV write unavailable")))
+    response = rex_client.post("/api/v1/login/access-token", data={"username": "sample-user", "password": "test-only-password"})
+    assert response.status_code == 503
+    assert response.json()["success"] is False
+    assert "access_token" not in response.json()
+    assert "test KV write unavailable" not in response.text
+    rex_env.login.assert_awaited_once()
+    assert rex_env.upstream.token == "updated-upstream-token"
+
+
+@pytest.mark.parametrize("username", ["another-user", ""])
+def test_changed_runtime_identity_rejects_previous_bearer(rex_client, rex_env, username):
+    headers = login_headers(rex_client)
+    rex_env.service.runtime_username = lambda: username
+    response = rex_client.get("/api/v1/subscribe/user/sample-user", headers=headers)
+    assert response.status_code == 401
+    assert response.json()["success"] is False
+    assert response.headers["www-authenticate"] == "Bearer"
+
+
+def test_unexpected_failure_has_fixed_message_and_logs_only_type(rex_env, monkeypatch):
+    failure_log = Mock()
+    monkeypatch.setattr(rex_routes.log, "fail", failure_log)
+    with TestClient(build_rex_app(service=rex_env.service), raise_server_exceptions=False) as client:
+        headers = login_headers(client)
+        marker = "test-only-private-exception-value"
+        monkeypatch.setattr(canonical, "refresh_sub_cache", AsyncMock(side_effect=LookupError(marker)))
+        response = client.get("/api/v1/subscribe/user/sample-user", headers=headers)
+    assert response.status_code == 500
+    assert response.json()["success"] is False
+    assert response.json()["message"] == "internal server error"
+    assert response.json()["code"] == "rex.internal"
+    assert marker not in response.text
+    failure_log.assert_called_once_with("Rex 请求失败", error_type="LookupError")
+
+
+@pytest.mark.parametrize("authorization", ["Basic test-only", "Bearer", "Bearer a b", "", "Bearer forward-mediahelp-bridge"])
+def test_invalid_authorization_is_401(rex_client, authorization):
+    response = rex_client.get("/api/v1/subscribe/user/sample-user", headers={"Authorization": authorization})
+    assert response.status_code == 401
+    assert response.json()["success"] is False
+    assert response.headers["www-authenticate"] == "Bearer"
+
+
+@pytest.mark.parametrize(
+    "method,path,kwargs",
+    [
+        ("get", "/api/v1/subscribe/user/sample-user", {}),
+        ("get", "/api/v1/subscribe/media/tmdb:1399", {}),
+        ("post", "/api/v1/subscribe", {"json": {"tmdbid": "1399"}}),
+        ("post", "/api/v1/subscribe/", {"json": {"tmdbid": "1399"}}),
+        ("delete", "/api/v1/subscribe/media/tmdb:1399", {}),
+    ],
+)
+def test_every_subscription_route_requires_bearer(rex_client, method, path, kwargs):
+    response = getattr(rex_client, method)(path, **kwargs)
+    assert response.status_code == 401
+    assert response.json()["success"] is False
+    assert response.headers["www-authenticate"] == "Bearer"
+
+
+def test_http_exception_filters_unsafe_headers_and_nontext_detail(rex_env):
+    app = build_rex_app(service=rex_env.service)
+
+    @app.get("/test-http-error")
+    async def http_error():
+        raise HTTPException(
+            429,
+            {"private": "test-sensitive-http-detail"},
+            headers={"WWW-Authenticate": "Bearer", "Retry-After": "5", "X-Trace-Id": "test-trace", "X-Private": "test-private", "Set-Cookie": "secret"},
+        )
+
+    with TestClient(app) as client:
+        response = client.get("/test-http-error")
+    assert response.status_code == 429
+    assert response.json()["success"] is False
+    assert response.json()["message"] == "request rejected"
+    assert response.json()["code"] == "rex.http.429"
+    assert response.headers["www-authenticate"] == "Bearer"
+    assert response.headers["retry-after"] == "5"
+    assert response.headers["x-trace-id"] == "test-trace"
+    assert "x-private" not in response.headers
+    assert "set-cookie" not in response.headers
+    assert "test-sensitive-http-detail" not in response.text
+
+
+@pytest.mark.parametrize("method,path,status_code", [("get", "/unknown", 404), ("get", "/api/v1/subscribe", 405)])
+def test_routing_errors_use_rex_envelope(rex_client, method, path, status_code):
+    response = getattr(rex_client, method)(path)
+    assert response.status_code == status_code
+    assert response.json()["success"] is False
+    assert response.json()["code"] == f"rex.http.{status_code}"
