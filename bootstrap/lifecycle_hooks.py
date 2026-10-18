@@ -51,6 +51,7 @@ def build_bag(
         on_sent=None,
         worker=None,
         forward_bridge_enqueue=None,
+        rex_shared_state=None,
         task_registry=None,
         service_manager=None,
         crawler_import=None,
@@ -265,6 +266,14 @@ async def _set_forward_bridge_enqueue(app: FastAPI, bag: Any) -> None:
     set_enqueue_func(bag.forward_bridge_enqueue)
 
 
+async def _init_rex_shared_state(app: FastAPI, bag: Any) -> None:
+    state = getattr(app.state, "rex_shared_state", None)
+    if state is None or getattr(bag, "rex_shared_state", None) is state:
+        return
+    bag.rex_shared_state = state
+    await state.start()
+
+
 def _register_websocket_dispatch(svc_mgr: Any, bag: Any) -> None:
     """注册 WebSocket 分发服务（仅 API 角色 + WEBSOCKET_ENABLED 开关）。
 
@@ -416,6 +425,13 @@ def startup_hooks() -> List[Hook]:
         Hook("crawler_import: startup", _init_crawler_import_runtime, critical=True, title="初始化爬虫导入运行时"),
         Hook("plugins: startup", _plugin_startup_hooks, critical=True, title="启动插件"),
         Hook("forward_bridge: enqueue", _set_forward_bridge_enqueue, critical=False, title="启用转发桥"),
+        Hook(
+            "rex_bridge: state start",
+            _init_rex_shared_state,
+            critical=True,
+            when=lambda app, _bag: getattr(app.state, "rex_shared_state", None) is not None,
+            title="启动共享订阅状态",
+        ),
         Hook("services: register", _register_services, critical=True, title="注册服务"),
         Hook("tg_webhook: ensure", _ensure_tg_webhook_if_needed, critical=False, when=lambda _a, _b: is_api_role(), title="确保 TG Webhook"),
         Hook("services: start", _start_services, critical=True, title="启动服务"),
@@ -425,6 +441,15 @@ def startup_hooks() -> List[Hook]:
 # ---------------------------------------------------------------------------
 # Shutdown hooks
 # ---------------------------------------------------------------------------
+
+
+async def _shutdown_rex_shared_state(app: FastAPI, bag: Any) -> None:
+    state = getattr(bag, "rex_shared_state", None)
+    try:
+        if state is not None:
+            await state.shutdown()
+    finally:
+        bag.rex_shared_state = None
 
 
 async def _plugin_shutdown_hooks(app: FastAPI, bag: Any) -> None:
@@ -581,6 +606,13 @@ def shutdown_hooks() -> List[Hook]:
         Hook("plugins: dispatch_registry", _unregister_plugin_dispatch_registries, critical=False),
         Hook("services: stop", _stop_services, critical=False),
         Hook("recent_store: stop_accepting", _recent_store_stop_accepting, critical=False),
+        Hook(
+            "rex_bridge: state stop",
+            _shutdown_rex_shared_state,
+            critical=False,
+            when=lambda _app, bag: getattr(bag, "rex_shared_state", None) is not None,
+            title="停止共享订阅状态",
+        ),
         Hook("worker: stop", _stop_worker, critical=False),
         Hook("netdisk_rapid: shutdown", _shutdown_netdisk_rapid_runtime, critical=False, title="停止网盘秒传运行时"),
         Hook("crawler_import: shutdown", _shutdown_crawler_import_runtime, critical=False, title="停止爬虫导入运行时"),
