@@ -82,7 +82,7 @@ def _parse_positive_tmdbid_or_response(
 
 def _invalid_season_response(routes_module, payload_season: object, *, action: str, detail: str) -> JSONResponse:
     routes_module.biz.warn(
-        "⚠️ 季数校验失败：season=%s 不是正整数。建议检查 Forward 传参。",
+        "⚠️ 季数校验失败：season=%s 不是非负整数。建议检查 Forward 传参。",
         repr(payload_season),
         输入=repr(payload_season),
         action=action,
@@ -90,7 +90,7 @@ def _invalid_season_response(routes_module, payload_season: object, *, action: s
     )
     msg = f"invalid season in {action}: {payload_season} ({detail})"
     return JSONResponse(
-        routes_module._resp(False, "season 必须为正整数", data={"detail": msg}, code="INVALID_SEASON"),
+        routes_module._resp(False, "season 必须为非负整数（0 为特别篇）", data={"detail": msg}, code="INVALID_SEASON"),
         status_code=422,
     )
 
@@ -111,8 +111,8 @@ def _parse_optional_season_or_response(
         season = int(payload_season)
     except (ValueError, TypeError) as e:
         return None, _invalid_season_response(routes_module, payload_season, action=action, detail=type(e).__name__)
-    if season <= 0:
-        return None, _invalid_season_response(routes_module, payload_season, action=action, detail="must be positive")
+    if season < 0:
+        return None, _invalid_season_response(routes_module, payload_season, action=action, detail="must be non-negative")
     return season, None
 
 

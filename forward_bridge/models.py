@@ -104,6 +104,7 @@ class ForwardSubscribePayload(BaseModel):
         """Accept int/str and normalize season to int.
 
         Forward/上游可能传：
+          - 0 / "S00"（特别篇）
           - 1 / "1"
           - "S01" / "s02" / "Season 03"
           - "第1季"
@@ -114,28 +115,28 @@ class ForwardSubscribePayload(BaseModel):
             raise ValueError("season must be int-like")
         if isinstance(v, int):
             season = v
-            if season <= 0:
-                raise ValueError("season must be positive")
+            if season < 0:
+                raise ValueError("season must be non-negative")
             return season
         if isinstance(v, float):
             if int(v) == v:
                 season = int(v)
-                if season <= 0:
-                    raise ValueError("season must be positive")
+                if season < 0:
+                    raise ValueError("season must be non-negative")
                 return season
             raise ValueError("season must be integer-like")
         if isinstance(v, str):
             s = v.strip()
             if not s:
                 return None
-            # Extract one positive season block, but do not turn "-1" / "S-01" into "1".
+            # Preserve S00 specials, but do not turn "-1" / "S-01" into "1".
             m = re.search(r"(?<![-\d])(\d{1,3})(?!\d)", s)
             if m:
                 season = int(m.group(1))
-                if season <= 0:
-                    raise ValueError("season must be positive")
+                if season < 0:
+                    raise ValueError("season must be non-negative")
                 return season
-            raise ValueError("season must contain a positive integer")
+            raise ValueError("season must contain a non-negative integer")
         # unknown types
         raise ValueError("season must be int-like")
 

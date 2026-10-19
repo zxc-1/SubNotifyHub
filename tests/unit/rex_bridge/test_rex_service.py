@@ -118,12 +118,12 @@ async def test_disabled_season_filter_retains_existing_work_level_semantics(rex_
 
 @pytest.mark.asyncio
 async def test_invalid_season_preserves_canonical_error(rex_env):
-    response = await rex_env.service.status("tmdb:1399", season=0)
+    response = await rex_env.service.status("tmdb:1399", season=-1)
     assert response.status_code == 422
     payload = body(response)
     assert payload["success"] is False
     assert payload["code"] == "INVALID_SEASON"
-    assert "must be positive" in payload["data"]["detail"]
+    assert "must be non-negative" in payload["data"]["detail"]
     assert "ok" not in payload
 
 

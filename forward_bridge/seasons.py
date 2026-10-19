@@ -23,8 +23,8 @@ def _is_all_season_marker(value: str) -> bool:
     return value.strip().lower() in _ALL_SEASON_MARKERS
 
 
-def _positive_unique_seasons(nums: list[int]) -> list[int]:
-    return sorted({n for n in nums if isinstance(n, int) and n > 0})
+def _nonnegative_unique_seasons(nums: list[int]) -> list[int]:
+    return sorted({n for n in nums if isinstance(n, int) and n >= 0})
 
 
 def _parse_season_string(raw: str) -> tuple[bool, List[int]]:
@@ -33,7 +33,7 @@ def _parse_season_string(raw: str) -> tuple[bool, List[int]]:
         return True, []
     try:
         nums = [int(x) for x in re.findall(r"\d+", s)]
-        nums = _positive_unique_seasons(nums)
+        nums = _nonnegative_unique_seasons(nums)
         return (len(nums) == 0), nums
     except (ValueError, TypeError) as e:
         biz.detail(
@@ -74,7 +74,7 @@ def _parse_season_list(raw: list | tuple) -> tuple[bool, List[int]]:
     seasons: list[int] = []
     for item in raw:
         seasons.extend(_parse_season_item(item))
-    seasons = _positive_unique_seasons(seasons)
+    seasons = _nonnegative_unique_seasons(seasons)
     if not seasons:
         return True, []
     return False, seasons
@@ -91,6 +91,7 @@ def _parse_selected_seasons(raw: Any) -> tuple[bool, List[int]]:
       - "all" / "ALL" / "*" (string)
       - ["all"] / ["*"] (list)
 
+    Season 0 is the TMDB/MediaHelp specials season, not an all-seasons marker.
     Otherwise we try to extract integer season numbers from items.
     """
     if raw is None:
