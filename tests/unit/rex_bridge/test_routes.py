@@ -246,7 +246,7 @@ def test_unexpected_failure_has_fixed_message_and_logs_only_type(rex_env, monkey
     assert response.json()["message"] == "internal server error"
     assert response.json()["code"] == "rex.internal"
     assert marker not in response.text
-    failure_log.assert_called_once_with("Rex 请求失败", error_type="LookupError")
+    failure_log.assert_called_once_with("Rex 请求失败：请检查服务日志后重试。", error_type="LookupError")
 
 
 @pytest.mark.parametrize("authorization", ["Basic test-only", "Bearer", "Bearer a b", "", "Bearer forward-mediahelp-bridge"])

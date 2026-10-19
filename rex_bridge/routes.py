@@ -73,5 +73,5 @@ def register_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(Exception)
     async def internal_error(request: Request, exc: Exception):
-        log.fail("Rex 请求失败", error_type=type(exc).__name__)
+        log.fail("Rex 请求失败：请检查服务日志后重试。", error_type=type(exc).__name__)
         return failure(500, "internal server error", code="rex.internal")
