@@ -24,18 +24,18 @@ def _patch_common(monkeypatch, *, tmdb_id: int = 123) -> None:
     monkeypatch.setattr(routes, "get_sub_entry", lambda tmdb_id: None)
 
 
-def test_forward_subscribe_status_rejects_non_positive_season(monkeypatch) -> None:
+def test_forward_subscribe_status_rejects_negative_season(monkeypatch) -> None:
     _patch_common(monkeypatch)
     monkeypatch.setattr(routes, "_pending_unsub_active", lambda tmdb_id, season: False)
     monkeypatch.setattr(routes, "_pending_active", lambda tmdb_id, season: False)
 
-    result = run_async(routes.handle_forward_subscribe_status("tmdb:123", season=0))
+    result = run_async(routes.handle_forward_subscribe_status("tmdb:123", season=-1))
 
     assert result.status_code == 422
     body = json.loads(result.body.decode("utf-8"))
     assert body["ok"] is False
     assert body["code"] == "INVALID_SEASON"
-    assert body["data"]["detail"] == "invalid season in subscribe_status: 0 (must be positive)"
+    assert body["data"]["detail"] == "invalid season in subscribe_status: -1 (must be non-negative)"
 
 
 def test_forward_subscribe_status_reports_pending_subscribe(monkeypatch) -> None:

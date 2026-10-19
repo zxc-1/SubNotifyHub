@@ -648,12 +648,12 @@ def test_handle_forward_unsubscribe_by_mediaid_dispatches_when_claim_pending_run
     assert routes._STATE.register_task.await_args.args[2] is marker_task
 
 
-def test_forward_unsubscribe_by_mediaid_rejects_non_positive_season(monkeypatch):
+def test_forward_unsubscribe_by_mediaid_rejects_negative_season(monkeypatch):
     _patch_background_job_dispatch_dependencies(monkeypatch)
     job = AsyncMock(return_value=None)
     monkeypatch.setattr(routes, "ensure_unsub_job", job, raising=False)
 
-    for season in (0, -1):
+    for season in (-1, -2):
         result = run_async(routes.handle_forward_unsubscribe_by_mediaid("tmdb:456", season=season))
 
         assert getattr(result, "status_code", None) == 422

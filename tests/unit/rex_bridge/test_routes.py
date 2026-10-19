@@ -154,7 +154,7 @@ def test_nonfinite_season_is_422_without_echoing_raw_json(rex_client, number):
 
 
 @pytest.mark.parametrize("method", ["get", "delete"])
-@pytest.mark.parametrize("season", ["0", "-1", "invalid-value"])
+@pytest.mark.parametrize("season", ["-1", "invalid-value"])
 def test_invalid_query_season_is_422(rex_client, method, season):
     headers = login_headers(rex_client)
     response = getattr(rex_client, method)("/api/v1/subscribe/media/tmdb:1399?season=" + season, headers=headers)
@@ -162,6 +162,66 @@ def test_invalid_query_season_is_422(rex_client, method, season):
     assert response.json()["success"] is False
     assert response.json()["code"] == "rex.validation"
     assert "invalid-value" not in response.text
+
+
+@pytest.mark.parametrize("season_field", ["season", "season_number", "seasonNumber", "season_num", "seasonNum", "seasonNo"])
+@pytest.mark.parametrize("season", [0, "0"])
+def test_special_season_reaches_subscription_job(rex_client, monkeypatch, season_field, season):
+    headers = login_headers(rex_client)
+    job = AsyncMock()
+    monkeypatch.setattr(canonical, "ensure_sub_job", job)
+
+    response = rex_client.post("/api/v1/subscribe", headers=headers, json={"tmdbid": "1399", "type": "电视剧", season_field: season})
+
+    assert response.status_code == 200
+    assert response.json()["success"] is True
+    job.assert_called_once()
+    payload, tmdb_id, selected_season = job.call_args.args
+    assert (payload.season, tmdb_id, selected_season) == (0, 1399, 0)
+
+
+def test_special_season_delete_preserves_zero_in_job(rex_client, monkeypatch):
+    headers = login_headers(rex_client)
+    job = AsyncMock()
+    monkeypatch.setattr(canonical, "ensure_unsub_job", job)
+
+    response = rex_client.delete("/api/v1/subscribe/media/tmdb:1399?season=0", headers=headers)
+
+    assert response.status_code == 200
+    assert response.json()["success"] is True
+    job.assert_called_once_with(1399, 0)
+
+
+@pytest.mark.parametrize("season, subscribed", [(0, True), (1, False), (None, True)])
+def test_special_season_is_not_a_full_season_subscription(rex_client, rex_env, season, subscribed):
+    headers = login_headers(rex_client)
+    rex_env.cache[1399]["selected_seasons"] = [0]
+    query = "" if season is None else f"?season={season}"
+
+    response = rex_client.get("/api/v1/subscribe/media/tmdb:1399" + query, headers=headers)
+
+    assert response.status_code == 200
+    body = response.json()
+    assert (body["data"] is not None) is subscribed
+    assert body["meta"]["status"] == ("subscribed" if subscribed else "not_subscribed")
+
+
+@pytest.mark.parametrize("season, subscribed", [(1, False), (2, True), (3, True), (4, True), (None, True)])
+def test_partial_season_subscription_returns_native_subscribed_item(rex_client, rex_env, season, subscribed):
+    headers = login_headers(rex_client)
+    rex_env.cache[1399]["selected_seasons"] = [2, 3, 4]
+    query = "" if season is None else f"?season={season}"
+
+    response = rex_client.get("/api/v1/subscribe/media/tmdb:1399" + query, headers=headers)
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["success"] is True
+    assert (body["data"] is not None) is subscribed
+    assert body["meta"]["status"] == ("subscribed" if subscribed else "not_subscribed")
+    if subscribed:
+        assert type(body["data"]["id"]) is int
+        assert body["data"]["tmdbid"] == 1399
 
 
 def test_upstream_login_rejection_is_failure(rex_client, rex_env):

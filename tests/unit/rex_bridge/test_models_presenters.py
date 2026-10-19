@@ -51,7 +51,7 @@ def test_native_media_types_are_normalized(value, expected):
 
 @pytest.mark.parametrize(
     "fields",
-    [{"media_id": "2"}, {"media_source": "other"}, {"type": "unknown"}, {"year": True}, {"season": 0}],
+    [{"media_id": "2"}, {"media_source": "other"}, {"type": "unknown"}, {"year": True}, {"season": -1}],
 )
 def test_invalid_native_request_is_validation_error(fields):
     with pytest.raises(ValidationError):

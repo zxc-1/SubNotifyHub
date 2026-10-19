@@ -281,6 +281,29 @@ async def test_subscription_workflow_cases(case: _CaseSpec) -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "season, existing_seasons, expected_seasons",
+    [(0, None, [0]), (0, [2, 3, 4], [0, 2, 3, 4]), (2, [0], [0, 2])],
+)
+async def test_subscription_workflow_preserves_special_season(season, existing_seasons, expected_seasons) -> None:
+    module = _load_workflow_module()
+    entry = None if existing_seasons is None else {"uuid": "sample", "selected_seasons": existing_seasons}
+    case = _CaseSpec(
+        name="special_season",
+        payload=_payload(season=season),
+        entry=entry,
+        create_result=("created", "created", {}),
+    )
+    workflow, _, _, _, gateway, _ = _build_workflow(module, case)
+
+    assert (await workflow.ensure_subscription(case.payload))[0] is True
+    if entry is None:
+        assert gateway.create_calls[0]["selected_seasons"] == expected_seasons
+    else:
+        assert gateway.update_calls[0]["seasons"] == expected_seasons
+
+
+@pytest.mark.asyncio
 async def test_subscription_workflow_reconciles_season_after_create_exists_with_stale_cache() -> None:
     module = _load_workflow_module()
     case = _CaseSpec(
