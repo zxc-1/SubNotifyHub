@@ -54,6 +54,7 @@ describe('DashboardPage ready state', () => {
     const wrapper = mount(DashboardPage, {
       global: {
         stubs: {
+          RouterLink: true,
           ServiceCard: true,
           HotlistMini: true,
           RecentList: true,
@@ -92,6 +93,29 @@ describe('DashboardPage ready state', () => {
     await nextTick()
 
     expect(wrapper.get('#recentViewAllLink').attributes('href')).toBe('/admin/dedup/monitor')
+  })
+
+  it('names the shared bridge without claiming its clients were health checked', async () => {
+    const DashboardPage = (await import('@/features/dashboard/DashboardPage.vue')).default
+    const wrapper = mount(DashboardPage, {
+      global: {
+        stubs: {
+          RouterLink: true,
+          HotlistMini: true,
+          RecentList: true,
+          TrendBar: true,
+          LibraryDonut: true,
+        },
+      },
+    })
+
+    const bridge = wrapper
+      .findAll('.service-poster')
+      .find((card) => card.find('.forward-icon').exists())!
+    expect(bridge.get('.service-poster-name').text()).toBe('Forward / Rex 订阅桥')
+    expect(wrapper.text()).toContain('客户端连接请分别在 Forward / Rex 中验证')
+    expect(bridge.text()).not.toContain('已检测')
+    wrapper.unmount()
   })
 
   it('never fills discovery or watching panels from recent items or placeholder rows', async () => {
@@ -138,5 +162,4 @@ describe('DashboardPage ready state', () => {
     expect(wrapper.text()).not.toContain('凡人修仙传')
     expect(wrapper.text()).not.toContain('--')
   })
-
 })

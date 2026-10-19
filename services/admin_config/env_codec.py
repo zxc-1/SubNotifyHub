@@ -96,6 +96,14 @@ class AdminConfigEnvCodec:
         field = self._field_registry.get(section, {}).get(field_name)
         if field is None:
             return None
+        if field.env_key == "REX_SESSION_TTL_DAYS":
+            if not (type(value) is int or isinstance(value, str) and value.strip().isascii() and value.strip().isdigit()):
+                return f"{section}.{field_name}"
+            try:
+                if not 1 <= int(value) <= 365:
+                    return f"{section}.{field_name}"
+            except ValueError:
+                return f"{section}.{field_name}"
         if isinstance(field.default, bool) and not self._is_valid_bool_value(value):
             return f"{section}.{field_name}"
         if field.env_key == "TG_BOT_ALLOWED_CHAT_IDS" and not self._is_valid_allowed_chat_ids_value(value):

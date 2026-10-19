@@ -68,6 +68,8 @@ DEFAULT_PUBLIC_CONFIG_FIELDS: dict[str, tuple[str, ...]] = {
         "rapid_cleanup_batch_size",
     ),
     "forward": (
+        "rex_session_ttl_days",
+        "rex_session_auto_renew",
         "enabled",
         "sub_cache_ttl",
         "debug",

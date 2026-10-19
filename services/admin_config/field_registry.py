@@ -123,6 +123,8 @@ FIELD_REGISTRY: dict[str, dict[str, AdminConfigField]] = {
         "debug": _field("FORWARD_BRIDGE_DEBUG", default=False, restart_required=True),
         "season_filter": _field("ENABLE_SEASON_FILTER", default=False, restart_required=True),
         "sub_cache_ttl": _field("FORWARD_BRIDGE_SUB_CACHE_TTL", default=300, restart_required=True),
+        "rex_session_ttl_days": _field("REX_SESSION_TTL_DAYS", default=30, restart_required=False),
+        "rex_session_auto_renew": _field("REX_SESSION_AUTO_RENEW", default=True, restart_required=False),
         "mediahelp_base": _field("MEDIAHELP_BASE", default="", restart_required=False),
         "mediahelp_username": _field("MEDIAHELP_LOGIN_USERNAME", default="", restart_required=True),
         "mediahelp_password": _field("MEDIAHELP_LOGIN_PASSWORD", sensitive=True, default="", restart_required=True),

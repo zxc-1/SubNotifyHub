@@ -127,16 +127,25 @@ class AsyncSQLiteKVStore:
     """Async KV store backed by core.cache async wrappers.
 
     This prevents blocking the event loop when KV is used from async code paths.
+    Set strict=True when callers must distinguish persistence failures from misses.
     """
+
+    def __init__(self, *, strict: bool = False) -> None:
+        self._strict = strict
 
     async def get_json(self, key: str) -> Optional[Any]:
         from core.cache.persist_cache import kv_cache_get_json_async
 
+        if self._strict:
+            return await kv_cache_get_json_async(str(key), strict=True)
         return await kv_cache_get_json_async(str(key))
 
     async def set_json(self, key: str, value: Any, *, ttl_sec: int | None = None) -> None:
         from core.cache.persist_cache import kv_cache_set_json_async
 
+        if self._strict:
+            await kv_cache_set_json_async(str(key), value, ttl_sec=ttl_sec, strict=True)
+            return
         await kv_cache_set_json_async(str(key), value, ttl_sec=ttl_sec)
 
     async def delete(self, key: str) -> None:

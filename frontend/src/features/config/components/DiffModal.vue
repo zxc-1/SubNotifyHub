@@ -35,7 +35,7 @@ const SERVICE_LABELS: Record<ServiceId, string> = {
   cloud115: '115 网盘',
   cd2: 'CloudDrive2',
   rapid: 'Rapid 转存',
-  forward: 'Forward Bridge',
+  forward: 'Forward / Rex 订阅桥',
   hdhive: 'HDHive',
 }
 

@@ -102,8 +102,8 @@ const SERVICES: ServiceMeta[] = [
   },
   {
     id: 'forward',
-    name: 'Forward Bridge',
-    subtitle: '转发桥 · MediaHelp · 鉴权',
+    name: 'Forward / Rex 订阅桥',
+    subtitle: '共享订阅 · MediaHelp · 客户端接入',
     section: 'storage',
     icon: ICONS.forward,
   },

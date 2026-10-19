@@ -27,6 +27,7 @@ class MediaHelpEmitResult:
     enqueue_status: str | None = None
     skipped: bool = False
     enqueue_result: EnqueueResult | None = None
+    enqueue_task: asyncio.Task[Any] | None = None
 
 
 def set_enqueue_func(func: _EnqueueFunc) -> None:
@@ -122,8 +123,8 @@ def emit_mediahelp_event(payload: MediaHelpNotifyPayload) -> MediaHelpEmitResult
             wrapped = _await_and_log_enqueue_result(ret)
             try:
                 asyncio.get_running_loop()
-                create_task_logged(wrapped, name="mediahelp_enqueue")  # fire-and-forget (logged)
-                return MediaHelpEmitResult(content=content, accepted=True, reason="mediahelp_enqueue_scheduled")
+                task = create_task_logged(wrapped, name="mediahelp_enqueue")
+                return MediaHelpEmitResult(content=content, accepted=True, reason="mediahelp_enqueue_scheduled", enqueue_task=task)
             except RuntimeError:
                 # No running loop (shouldn't happen under FastAPI), best-effort run.
                 result = asyncio.run(wrapped)

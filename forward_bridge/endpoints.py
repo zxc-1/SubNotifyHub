@@ -15,6 +15,7 @@ from .client import get_client, mh_request
 from .config import log
 from .http_utils import safe_json, short_text
 from .notifications import notify_mediahelp
+from .notify_ctx import get_login_notify_ctx
 
 biz = get_biz_logger(__name__)
 
@@ -125,7 +126,7 @@ async def _retry_mediahelp_json_after_401(
     log("⚠️ MediaHelp 返回 401，尝试自动重新登录并重试一次")
     await _notify_mediahelp_best_effort(
         "mediahelp_not_authenticated",
-        {"detail": "HTTP 401 / Not authenticated", "login_via": "forward"},
+        {"detail": "HTTP 401 / Not authenticated", **get_login_notify_ctx()},
         log_event="not_authenticated",
     )
     state = get_mediahelp_state()
@@ -138,7 +139,7 @@ async def _retry_mediahelp_json_after_401(
                 "username": (get_mediahelp_state().login_username or ""),
                 "status_code": 401,
                 "reason": "HTTP 401 / Not authenticated",
-                "login_via": "forward",
+                **get_login_notify_ctx(),
             },
             log_event="login_failed",
         )
@@ -146,7 +147,7 @@ async def _retry_mediahelp_json_after_401(
 
     await _notify_mediahelp_best_effort(
         "mediahelp_login_success",
-        {"username": state.login_username or "", "login_via": "forward"},
+        {"username": state.login_username or "", **get_login_notify_ctx()},
         log_event="login_success",
     )
     retry_headers = mediahelp_headers(with_auth=True)

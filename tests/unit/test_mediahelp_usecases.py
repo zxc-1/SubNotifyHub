@@ -175,3 +175,41 @@ async def test_mediahelp_test_refreshes_missing_token_from_saved_credentials_bef
     assert result == {"ok": True}
     assert calls[0] == ("login", None)
     assert calls[1][0] == "mh_request_json"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outcome", ["ok", "http_error", "missing_token", "network_error"])
+async def test_admin_login_notifications_use_generic_webui_source(monkeypatch, outcome):
+    from unittest.mock import AsyncMock
+
+    import httpx
+
+    import core.storage as storage
+
+    notifications = []
+    response = httpx.Response(401 if outcome == "http_error" else 200, json={"data": {} if outcome == "missing_token" else {"access_token": "synthetic-token"}})
+    post = AsyncMock(return_value=response)
+    if outcome == "network_error":
+        post.side_effect = httpx.ConnectError("synthetic network error")
+
+    async def notify(event, payload):
+        notifications.append((event, payload))
+
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(mediahelp_usecases, "get_mediahelp_base", lambda: "http://audit.invalid")
+    monkeypatch.setattr(mediahelp_usecases, "get_http_client", AsyncMock(return_value=SimpleNamespace(post=post)))
+    monkeypatch.setattr(mediahelp_usecases, "notify_mediahelp", notify)
+    monkeypatch.setattr(mediahelp_usecases, "set_mediahelp_token", lambda *args, **kwargs: None)
+    monkeypatch.setattr(mediahelp_usecases, "reload_settings", lambda: None)
+    monkeypatch.setattr(storage, "update_env_file", lambda *args, **kwargs: True)
+
+    result = await mediahelp_usecases.login({"username": "audit-user", "password": "synthetic-password"})
+    assert result["ok"] is (outcome == "ok")
+    assert len(notifications) == 1
+    event, data = notifications[0]
+    assert event == ("mediahelp_login_success" if outcome == "ok" else "mediahelp_login_failed")
+    assert data["source_tag"] == "Web UI"
+    assert data["login_via"] == "webui"
+    if outcome != "network_error":
+        assert response.is_closed

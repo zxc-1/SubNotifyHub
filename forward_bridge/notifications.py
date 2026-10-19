@@ -6,9 +6,17 @@ from typing import Any, Dict
 from core.logging import get_biz_logger
 
 from .config import log
-from .notify_ctx import get_notify_ctx
+from .notify_ctx import get_notify_ctx, login_success_deferred, record_accepted_failure
 
 biz = get_biz_logger(__name__)
+
+_BUSINESS_FAILURE_EVENTS = frozenset(
+    {
+        "mediahelp_sub_create_failed",
+        "mediahelp_sub_update_failed",
+        "mediahelp_sub_delete_failed",
+    }
+)
 
 
 # 和主项目解耦：import 失败就降级为 no-op
@@ -46,6 +54,8 @@ async def notify_mediahelp(event: str, data: Dict[str, Any] | None) -> None:
     """
     统一给主项目发 MediaHelp 相关事件。
     """
+    if event == "mediahelp_login_success" and login_success_deferred():
+        return
     if emit_mediahelp_event is None or MediaHelpNotifyPayload is None:
         log("⚠️ emit_mediahelp_event 未就绪，跳过 MediaHelp 通知")
         return
@@ -75,12 +85,25 @@ async def notify_mediahelp(event: str, data: Dict[str, Any] | None) -> None:
         # 主项目 emit_mediahelp_event 是同步函数，接收一个 payload 对象。
         payload = MediaHelpNotifyPayload(event=event, data=safe, ts=ts)
         result = emit_mediahelp_event(payload)
-        if getattr(result, "accepted", True) is False and not bool(getattr(result, "skipped", False)):
+        accepted = getattr(result, "accepted", True) is not False
+        reason = str(getattr(result, "reason", "") or "mediahelp_emit_not_accepted")
+        status = getattr(result, "enqueue_status", None)
+        enqueue_task = getattr(result, "enqueue_task", None)
+        if enqueue_task is not None:
+            # A scheduled async enqueue may still reject the message (e.g. queue full).
+            # Wait for its result before using it to suppress the job's fallback.
+            enqueue_result = await enqueue_task
+            accepted = getattr(enqueue_result, "ok", True) is not False
+            reason = str(getattr(enqueue_result, "reason", "") or reason)
+            status = getattr(enqueue_result, "status", status)
+        if accepted and event in _BUSINESS_FAILURE_EVENTS:
+            record_accepted_failure()
+        if not accepted and not bool(getattr(result, "skipped", False)):
             biz.warn_once(
                 "MediaHelp 通知未进入发送队列：下游 emit 返回未接受状态。建议：检查通知 worker 是否启动、队列是否已满或最近热更新是否失败。",
                 event=event,
-                reason=str(getattr(result, "reason", "") or "mediahelp_emit_not_accepted"),
-                status=getattr(result, "enqueue_status", None),
+                reason=reason,
+                status=status,
             )
     except Exception as exc:  # pragma: no cover
         log(f"❌ 调用 emit_mediahelp_event 失败: {exc}")

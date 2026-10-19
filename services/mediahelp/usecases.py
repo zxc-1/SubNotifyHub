@@ -82,7 +82,7 @@ async def login(payload: Dict[str, Any] | None) -> Dict[str, Any]:  # noqa: C901
                             "status_code": int(resp.status_code),
                             "reason": f"http_{int(resp.status_code)}",
                             "login_via": "webui",
-                            "source_tag": "Web UI（TG Bot 页面）",
+                            "source_tag": "Web UI",
                         },
                     )
                 except Exception:
@@ -102,7 +102,7 @@ async def login(payload: Dict[str, Any] | None) -> Dict[str, Any]:  # noqa: C901
                             "status_code": 200,
                             "reason": "no_access_token",
                             "login_via": "webui",
-                            "source_tag": "Web UI（TG Bot 页面）",
+                            "source_tag": "Web UI",
                         },
                     )
                 except Exception:
@@ -127,7 +127,7 @@ async def login(payload: Dict[str, Any] | None) -> Dict[str, Any]:  # noqa: C901
                     "status_code": 0,
                     "reason": str(e),
                     "login_via": "webui",
-                    "source_tag": "Web UI（TG Bot 页面）",
+                    "source_tag": "Web UI",
                 },
             )
         except Exception:
@@ -163,7 +163,7 @@ async def login(payload: Dict[str, Any] | None) -> Dict[str, Any]:  # noqa: C901
     try:
         await notify_mediahelp(
             "mediahelp_login_success",
-            {"username": username, "login_via": "webui", "source_tag": "Web UI（TG Bot 页面）"},
+            {"username": username, "login_via": "webui", "source_tag": "Web UI"},
         )
     except Exception:
         logger.warn_once("⚠️ 非关键异常已忽略：发送 MediaHelp 登录成功通知失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。")

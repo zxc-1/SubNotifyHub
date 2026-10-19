@@ -284,9 +284,11 @@ class ForwardState:
                 payload = {"items": []}
                 ttl_sec = int(max(30.0, float(self._max_age()) + 60.0))
 
-        # Cancel outside lock
+        # Cancel and join outside the lock so task finalizers can use shared state.
+        current_task = asyncio.current_task()
+        loop = asyncio.get_running_loop()
         try:
-            if t and not t.done():
+            if t and t is not current_task and not t.done():
                 t.cancel()
         except (RuntimeError, ValueError) as e:
             _warn_state_once(
@@ -299,7 +301,7 @@ class ForwardState:
             pass
         for tt in tasks:
             try:
-                if tt and not tt.done():
+                if tt and tt is not current_task and not tt.done():
                     tt.cancel()
             except (RuntimeError, ValueError) as e:
                 _warn_state_once(
@@ -310,6 +312,10 @@ class ForwardState:
                     reason="shutdown_background_task_cancel_failed",
                 )
                 pass
+
+        join_tasks = {task for task in [t, *tasks] if isinstance(task, asyncio.Task) and task is not current_task and task.get_loop() is loop}
+        if join_tasks:
+            await asyncio.gather(*join_tasks, return_exceptions=True)
 
         # Best-effort persist cleared state (non-blocking)
         await self._persist_pending_best_effort(

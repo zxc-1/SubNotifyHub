@@ -99,6 +99,8 @@ class BaseSettingsCore(BaseSettings):
     FORWARD_BRIDGE_TOKEN_TTL: int = 29 * 86400
     FORWARD_BRIDGE_SUB_CACHE_TTL: int = 600
     FORWARD_BRIDGE_DEBUG: bool = False
+    REX_SESSION_TTL_DAYS: int = Field(default=30, ge=1, le=365)
+    REX_SESSION_AUTO_RENEW: bool = True
 
     model_config = SettingsConfigDict(
         env_file=None,
@@ -107,6 +109,13 @@ class BaseSettingsCore(BaseSettings):
         extra="ignore",
         validate_assignment=True,
     )
+
+    @field_validator("REX_SESSION_TTL_DAYS", mode="before")
+    @classmethod
+    def _validate_rex_session_ttl_days(cls, value):
+        if type(value) is int or isinstance(value, str) and value.strip().isascii() and value.strip().isdigit():
+            return value
+        raise ValueError("REX_SESSION_TTL_DAYS must be an integer between 1 and 365")
 
     @field_validator("BLOB_STORE_DIR", mode="before")
     @classmethod

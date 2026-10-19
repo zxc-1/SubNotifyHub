@@ -407,6 +407,11 @@ def create_app() -> FastAPI:
             log_run(biz, "▶️ 挂载转发入口：开始。", step="mount_forward", phase="start")
             app.mount("/forward", forward_app_local)
             log_ok(biz, "✅ 挂载转发入口完成：/forward 已可访问。", step="mount_forward", phase="done")
+            from forward_bridge import routes as forward_routes
+            from rex_bridge.main import build_rex_app
+
+            app.mount("/rex", build_rex_app(), name="rex")
+            app.state.rex_shared_state = forward_routes._STATE
 
         log_run(biz, "▶️ 注册管理后台路由：开始。", step="router_admin", phase="start")
         app.include_router(admin_router)
