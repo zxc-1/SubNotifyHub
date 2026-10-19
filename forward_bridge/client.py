@@ -13,6 +13,7 @@ from .auth import login_mediahelp, mediahelp_headers
 from .auth_state import get_mediahelp_state, mh_abs_url
 from .config import log
 from .notifications import notify_mediahelp
+from .notify_ctx import get_login_notify_ctx
 
 biz = get_biz_logger(__name__)
 
@@ -112,7 +113,7 @@ async def mh_request(
         try:
             await notify_mediahelp(
                 "mediahelp_not_authenticated",
-                {"detail": "HTTP 401 / Not authenticated", "login_via": "forward"},
+                {"detail": "HTTP 401 / Not authenticated", **get_login_notify_ctx()},
             )
         except (ValueError, TypeError, KeyError, RuntimeError, httpx.HTTPError):
             biz.warn_once("⚠️ 非关键异常已忽略：发送未认证通知失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。", 状态码=401)
@@ -131,7 +132,7 @@ async def mh_request(
             try:
                 await notify_mediahelp(
                     "mediahelp_login_success",
-                    {"username": st.login_username or "", "login_via": "forward"},
+                    {"username": st.login_username or "", **get_login_notify_ctx()},
                 )
             except (ValueError, TypeError, KeyError, RuntimeError, httpx.HTTPError):
                 biz.warn_once(
@@ -150,7 +151,7 @@ async def mh_request(
                         "username": (get_mediahelp_state().login_username or ""),
                         "status_code": 401,
                         "reason": "HTTP 401 / Not authenticated",
-                        "login_via": "forward",
+                        **get_login_notify_ctx(),
                     },
                 )
             except (ValueError, TypeError, KeyError, RuntimeError, httpx.HTTPError):

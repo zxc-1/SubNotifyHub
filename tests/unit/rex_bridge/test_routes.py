@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 import rex_bridge.auth as auth
 import rex_bridge.routes as rex_routes
+import rex_bridge.service as rex_service
 from core.cache import persist_cache
 from core.storage.blob_store import AsyncSQLiteKVStore
 from forward_bridge import route_dependencies
@@ -304,3 +305,24 @@ def test_routing_errors_use_rex_envelope(rex_client, method, path, status_code):
     assert response.status_code == status_code
     assert response.json()["success"] is False
     assert response.json()["code"] == f"rex.http.{status_code}"
+
+
+def test_route_renewal_keeps_bearer_and_expired_session_requires_new_login(rex_client, rex_env, monkeypatch):
+    now = [1000.0]
+    policy = [True]
+    rex_env.sessions.now = lambda: now[0]
+    monkeypatch.setattr(rex_service, "session_auto_renew", lambda: policy[0])
+    headers = login_headers(rex_client)
+    now[0] = 1040.0
+    assert rex_client.get("/api/v1/subscribe/user/sample-user", headers=headers).status_code == 200
+    policy[0] = False
+    now[0] = 1061.0
+    assert rex_client.get("/api/v1/subscribe/user/sample-user", headers=headers).status_code == 200
+    now[0] = 1100.0
+    expired = rex_client.get("/api/v1/subscribe/user/sample-user", headers=headers)
+    assert expired.status_code == 401
+    assert expired.headers["WWW-Authenticate"] == "Bearer"
+    rex_env.login.assert_awaited_once()
+    replacement = login_headers(rex_client)
+    assert replacement != headers
+    assert rex_client.get("/api/v1/subscribe/user/sample-user", headers=replacement).status_code == 200

@@ -1,4 +1,5 @@
 import hashlib
+import hmac
 import json
 import sqlite3
 from types import SimpleNamespace
@@ -31,7 +32,13 @@ async def test_random_session_shared_store_expiry_and_no_plaintext_token():
     assert token != other and len(token) == 43
     assert await second.authenticate(token, binding) == binding
     saved = await kv.get_json(session_key(token))
-    assert saved == {"version": 1, "username": binding.username, "base": binding.base, "expires_at": 1060.0}
+    assert saved == {
+        "version": 2,
+        "username": binding.username,
+        "base": binding.base,
+        "expires_at": 1060.0,
+        "credential_tag": hmac.new(token.encode(), binding.password.encode(), hashlib.sha256).hexdigest(),
+    }
     assert token not in json.dumps(saved)
     assert await kv.get_json(token) is None
     now[0] = 1060.0
@@ -64,7 +71,7 @@ async def test_invalid_and_forward_placeholder_tokens_are_not_sessions(token):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("ttl", [None, True, 0, -1, 86401, 60.0])
+@pytest.mark.parametrize("ttl", [None, True, 0, -1, 365 * 86400 + 1, 60.0])
 async def test_issue_rejects_invalid_ttl_before_creating_session(ttl):
     kv = AsyncMemoryKVStore()
     sessions = RexSessions(lambda: kv)
@@ -129,21 +136,30 @@ async def test_missing_and_corrupt_record_is_unauthorized(record):
 @pytest.mark.parametrize("expires", [None, True, "never", 999.0, 1000.0, float("inf"), float("nan"), 10**400])
 async def test_invalid_expiry_is_unauthorized_instead_of_server_error(expires):
     kv = AsyncMemoryKVStore()
-    token = "a" * 43
     binding = RexBinding("sample-user", "http://mediahelp.test")
-    await kv.set_json(session_key(token), {"version": 1, "username": binding.username, "base": binding.base, "expires_at": expires})
     sessions = RexSessions(lambda: kv, now=lambda: 1000.0)
+    token = await sessions.issue(binding, ttl_sec=60)
+    record = await kv.get_json(session_key(token))
+    record["expires_at"] = expires
+    await kv.set_json(session_key(token), record)
     with pytest.raises(HTTPException) as exc:
         await sessions.authenticate(token, binding)
     assert exc.value.status_code == 401
 
 
-def test_binding_normalizes_origin_preserves_path_case_and_caps_ttl(monkeypatch):
-    monkeypatch.setattr(auth, "get_settings", lambda: SimpleNamespace(MEDIAHELP_LOGIN_USERNAME=" sample-user "))
+def test_binding_normalizes_origin_preserves_path_case_and_hides_password(monkeypatch):
+    monkeypatch.setattr(
+        auth,
+        "get_settings",
+        lambda: SimpleNamespace(
+            MEDIAHELP_LOGIN_USERNAME=" sample-user ",
+            MEDIAHELP_LOGIN_PASSWORD=" synthetic-password ",
+        ),
+    )
     monkeypatch.setattr(auth, "get_mediahelp_base", lambda: "HTTP://MediaHelp.Test:18001/Root/Path/")
-    monkeypatch.setattr(auth, "get_mediahelp_token_ttl", lambda: 29 * 86400)
-    assert auth.current_binding() == RexBinding("sample-user", "http://mediahelp.test:18001/Root/Path")
-    assert auth.session_ttl() == 86400
+    binding = auth.current_binding()
+    assert binding == RexBinding("sample-user", "http://mediahelp.test:18001/Root/Path", password="synthetic-password")
+    assert "synthetic-password" not in repr(binding)
 
 
 @pytest.mark.parametrize("username", [None, "", "   "])
@@ -178,24 +194,16 @@ def test_missing_or_unsafe_upstream_binding_is_503(monkeypatch, base):
     assert exc.value.status_code == 503
 
 
-@pytest.mark.parametrize("ttl, expected", [(1, 1), (60, 60), (86400, 86400), (86401, 86400)])
-def test_session_ttl_obeys_upstream_limit(monkeypatch, ttl, expected):
-    monkeypatch.setattr(auth, "get_mediahelp_token_ttl", lambda: ttl)
-    assert auth.session_ttl() == expected
-
-
-@pytest.mark.parametrize("ttl", [0, -1])
-def test_nonpositive_resolved_ttl_is_503(monkeypatch, ttl):
-    monkeypatch.setattr(auth, "get_mediahelp_token_ttl", lambda: ttl)
-    with pytest.raises(HTTPException) as exc:
-        auth.session_ttl()
-    assert exc.value.status_code == 503
+@pytest.mark.parametrize("ttl", [1, 60, 86400, 86401, 29 * 86400])
+def test_upstream_ttl_does_not_change_rex_session_policy(monkeypatch, ttl):
+    monkeypatch.setattr(auth, "get_settings", lambda: SimpleNamespace(FORWARD_BRIDGE_TOKEN_TTL=ttl))
+    assert auth.session_ttl() == 30 * 86400
 
 
 @pytest.mark.parametrize("raw", [0, "", None])
 def test_upstream_helper_empty_ttl_retains_existing_default_semantics(monkeypatch, raw):
     monkeypatch.setattr(forward_config, "_cur_settings", lambda: SimpleNamespace(FORWARD_BRIDGE_TOKEN_TTL=raw))
-    assert auth.session_ttl() == 86400
+    assert forward_config.get_mediahelp_token_ttl() == 29 * 86400
 
 
 @pytest.mark.parametrize("username, expected", [(None, ""), (" sample-user ", "sample-user")])
@@ -268,7 +276,13 @@ async def test_sqlite_session_is_shared_expiring_and_stores_only_hashed_bearer(t
         assert len(records) == 1
         key, value, expires = records[0]
         assert key == session_key(token)
-        assert json.loads(value) == {"version": 1, "username": binding.username, "base": binding.base, "expires_at": now[0] + 60}
+        assert json.loads(value) == {
+            "version": 2,
+            "username": binding.username,
+            "base": binding.base,
+            "expires_at": now[0] + 60,
+            "credential_tag": hmac.new(token.encode(), binding.password.encode(), hashlib.sha256).hexdigest(),
+        }
         assert expires == now[0] + 60
         assert token not in key + value
         now[0] += 60
@@ -299,3 +313,19 @@ async def test_sqlite_missing_or_corrupt_session_is_401(tmp_path, monkeypatch, r
         assert exc.value.status_code == 401
     finally:
         persist_cache.close_cache_db()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tag", [None, "", "g" * 64, "0" * 64, True, 123])
+async def test_missing_malformed_or_wrong_credential_tag_is_unauthorized(tag):
+    kv = AsyncMemoryKVStore()
+    binding = RexBinding("sample-user", "http://mediahelp.test", password="synthetic-password")
+    sessions = RexSessions(lambda: kv, now=lambda: 1000.0)
+    token = await sessions.issue(binding, ttl_sec=60)
+    record = await kv.get_json(session_key(token))
+    record["credential_tag"] = tag
+    await kv.set_json(session_key(token), record)
+    with pytest.raises(HTTPException) as error:
+        await sessions.authenticate(token, binding, renew_ttl_sec=60)
+    assert error.value.status_code == 401
+    assert await kv.get_json(session_key(token)) == record

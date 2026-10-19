@@ -13,6 +13,8 @@ We use a ContextVar to propagate the current "notify context" across awaits.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from contextvars import ContextVar, Token
 from typing import Any, Dict
 
@@ -22,6 +24,8 @@ biz = get_biz_logger(__name__)
 
 
 _notify_ctx: ContextVar[Dict[str, Any] | None] = ContextVar("forward_bridge_notify_ctx", default=None)
+_accepted_failures: ContextVar[int] = ContextVar("forward_bridge_accepted_failure_notifications", default=0)
+_login_success_deferred: ContextVar[bool] = ContextVar("forward_bridge_login_success_deferred", default=False)
 
 
 def get_notify_ctx() -> Dict[str, Any]:
@@ -52,3 +56,37 @@ def reset_notify_ctx(token: Token) -> None:
             "影响：通知上下文可能泄漏到其他请求，导致通知信息混乱",
             token=str(token),
         )
+
+
+def get_login_notify_ctx() -> Dict[str, str]:
+    ctx = get_notify_ctx()
+    source = str(ctx.get("source_tag") or "").strip()
+    via = str(ctx.get("login_via") or "").strip().lower()
+    if not via:
+        via = "rex" if source == "Rex 客户端" else "webui" if source.startswith("Web UI") else "forward"
+    return {
+        "login_via": via,
+        "source_tag": source or {"rex": "Rex 客户端", "webui": "Web UI"}.get(via, "Forward 客户端"),
+    }
+
+
+def accepted_failure_count() -> int:
+    return _accepted_failures.get()
+
+
+def record_accepted_failure() -> None:
+    # Separate from source context so nested source scopes cannot erase delivery evidence.
+    _accepted_failures.set(_accepted_failures.get() + 1)
+
+
+@contextmanager
+def defer_login_success_notifications() -> Iterator[None]:
+    marker = _login_success_deferred.set(True)
+    try:
+        yield
+    finally:
+        _login_success_deferred.reset(marker)
+
+
+def login_success_deferred() -> bool:
+    return _login_success_deferred.get()

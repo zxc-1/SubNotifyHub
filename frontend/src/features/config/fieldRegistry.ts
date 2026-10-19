@@ -404,6 +404,18 @@ export const FIELD_REGISTRY: Record<string, FieldMeta> = {
     service: 'forward',
     type: 'checkbox',
   },
+  forward_rex_session_ttl_days: {
+    group: 'forward',
+    field: 'rex_session_ttl_days',
+    service: 'forward',
+    type: 'number',
+  },
+  forward_rex_session_auto_renew: {
+    group: 'forward',
+    field: 'rex_session_auto_renew',
+    service: 'forward',
+    type: 'checkbox',
+  },
   forward_allow_public_notify: {
     group: 'forward',
     field: 'allow_public_notify',

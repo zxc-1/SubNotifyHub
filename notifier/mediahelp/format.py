@@ -182,7 +182,7 @@ def _normalize_source_ctx(d: Dict[str, Any]) -> tuple[str, str, str, str, str]:
     """Normalize source display for subscription notifications.
 
     Returns: (icon, display_name, kind, source_label, source_value)
-      - kind in {"hotlist", "share", "forward", "webui"}
+      - kind in {"hotlist", "share", "forward", "rex", "webui"}
     """
     source_tag_raw = (d.get("source_tag") or "").strip() or "Forward 客户端"
     source_label = (d.get("source_label") or "").strip()
@@ -191,9 +191,13 @@ def _normalize_source_ctx(d: Dict[str, Any]) -> tuple[str, str, str, str, str]:
     st = source_tag_raw
     st_norm = re.sub(r"\s+", "", st)
 
-    # Web UI (TG Bot page)
+    if st_norm == "Rex客户端":
+        return "🛰️", "Rex 客户端", "rex", source_label, source_value
+
+    # Preserve explicit historical TG Bot page labels; generic Web UI stays generic.
     if ("WebUI" in st_norm) or ("TGBot页面" in st_norm) or ("TGbot页面" in st_norm) or ("TG" in st_norm and "页面" in st_norm and "UI" in st_norm):
-        return "🌐", "Web UI（TG Bot 页面）", "webui", source_label, source_value
+        display = "Web UI（TG Bot 页面）" if "TG" in st_norm else "Web UI"
+        return "🌐", display, "webui", source_label, source_value
     # Hotlist / 榜单来源：历史上 source_tag 既可能是“热榜订阅”，也可能是“榜单订阅/榜单…”。
     # 为了保证“榜单行置顶 + 去掉（包含当前）”这一展示规则不因 tag 命名变化而失效，
     # 这里用更稳健的判定。
@@ -332,7 +336,7 @@ def _hint_for_detail(detail: str) -> str:
 
     # 登录相关
     if "not authenticated" in lower or "未登录" in text or "token" in lower:
-        return "MediaHelp 未登录或 token 已过期，请在 Forward 中重新登录。"
+        return "MediaHelp 未登录或 token 已过期，请在发起操作的客户端或 Web UI 重新登录。"
 
     # 已存在订阅
     if "已存在相同配置的订阅任务" in text or "订阅已存在" in text:
@@ -347,7 +351,7 @@ def _hint_for_detail(detail: str) -> str:
         return "MediaHelp 接口返回 404，请检查 MediaHelp 地址和版本是否正确。"
 
     # 默认兜底
-    return "请打开 MediaHelp 面板查看详细错误信息，并检查 Forward 与 MediaHelp 的配置是否正确。"
+    return "请打开 MediaHelp 面板查看详细错误信息，并检查订阅桥与 MediaHelp 的配置是否正确。"
 
 
 def _append_reason_and_hint(lines: List[str], detail: str) -> None:
@@ -409,19 +413,31 @@ def _build_debug_lines(data: Dict[str, Any], ts: Optional[str]) -> List[str]:
     return lines
 
 
+def _login_location(data: Dict[str, Any]) -> tuple[str, str]:
+    via = str(data.get("login_via") or "").strip().lower()
+    _, display, kind, _, _ = _normalize_source_ctx(data)
+    if via == "rex" or kind == "rex":
+        return "🛰️", "Rex 客户端"
+    if via == "webui" or kind == "webui":
+        return "🌐", "Web UI · TG Bot 页面" if display == "Web UI（TG Bot 页面）" else "Web UI"
+    return "🛰️", "Forward 客户端"
+
+
+def _login_entry(data: Dict[str, Any]) -> str:
+    icon, location = _login_location(data)
+    entry = f"{icon} {location}"
+    return entry if location.startswith("Web UI") else f"{entry} / 🌐 Web UI"
+
+
 def _build_login_success_lines(data: Dict[str, Any], ts: Optional[str]) -> List[str]:
     username = data.get("username") or ""
     lines = _build_sys_header(data, "✅ MediaHelp 登录成功")
     if username:
         lines.append(f"👤 用户名：{username}")
 
-    via = str(data.get("login_via") or "").strip().lower()
-    if via == "webui":
-        lines.append("🔐 登录位置：🌐 Web UI · TG Bot 页面")
-        lines.append("📄 说明：已在 Web UI 的 TG Bot 页面完成登录，后续订阅操作将使用此会话。")
-    else:
-        lines.append("🔐 登录位置：🛰️ Forward 客户端")
-        lines.append("📄 说明：已在 Forward 客户端完成登录，后续订阅操作将使用此会话。")
+    icon, location = _login_location(data)
+    lines.append(f"🔐 登录位置：{icon} {location}")
+    lines.append(f"📄 说明：已在 {location} 完成登录，后续订阅操作将使用此会话。")
 
     _append_ts(lines, ts)
     return lines
@@ -438,7 +454,7 @@ def _build_login_failed_lines(data: Dict[str, Any], ts: Optional[str]) -> List[s
         lines.append(f"📡 HTTP 状态码：{status_code}")
     lines.append(f"📄 原因：{reason}" if reason else "📄 原因：MediaHelp 登录失败。")
     lines.append("📄 说明：登录失败，请手动登录后重试。")
-    lines.append("👉 登录入口：🛰️ Forward 客户端 / 🌐 Web UI · TG Bot 页面")
+    lines.append(f"👉 登录入口：{_login_entry(data)}")
     _append_ts(lines, ts)
     return lines
 
@@ -448,7 +464,7 @@ def _build_not_authenticated_lines(data: Dict[str, Any], ts: Optional[str]) -> L
     lines = _build_sys_header(data, "⚠️ MediaHelp 未登录或会话已失效")
     lines.append(f"📄 原因：{detail}")
     lines.append("📄 说明：检测到会话失效，将尝试自动重新登录并重试本次请求。")
-    lines.append("👉 可手动登录入口：🛰️ Forward 客户端 / 🌐 Web UI · TG Bot 页面")
+    lines.append(f"👉 可手动登录入口：{_login_entry(data)}")
     _append_ts(lines, ts)
     return lines
 
@@ -617,7 +633,7 @@ def _build_sub_delete_failed_lines(data: Dict[str, Any], ts: Optional[str]) -> L
 
 
 def _build_unknown_event_lines(event: str, data: Dict[str, Any], ts: Optional[str]) -> List[str]:
-    lines = [f"ℹ️ 收到未知 MediaHelp 事件：{event} -- Forward客户端", ""]
+    lines = _build_sys_header(data, f"ℹ️ 收到未知 MediaHelp 事件：{event}")
     _append_json_block(lines, label="📄 原始数据：", data=data)
     _append_ts(lines, ts)
     return lines
@@ -636,6 +652,8 @@ _MEDIAHELP_EVENT_BUILDERS: Dict[str, Callable[[Dict[str, Any], Optional[str]], L
     "mediahelp_sub_create_failed": _build_sub_create_failed_lines,
     "mediahelp_sub_update_failed": _build_sub_update_failed_lines,
     "mediahelp_sub_delete_failed": _build_sub_delete_failed_lines,
+    "forward_subscribe_failed": _build_sub_create_failed_lines,
+    "forward_unsubscribe_failed": _build_sub_delete_failed_lines,
 }
 
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any, Optional
 
 from .models import ForwardSubscribePayload
+from .notify_ctx import accepted_failure_count
 
 
 def _routes_module():
@@ -38,16 +39,18 @@ async def ensure_sub_job(payload: ForwardSubscribePayload, tmdb_id: int, season:
     routes_module = _routes_module()
 
     key = routes_module._pending_key(tmdb_id, season)
+    failures_before = accepted_failure_count()
     try:
         ok, detail = await routes_module.ensure_mediahelp_subscription_from_payload(payload)
         if not ok:
             await _clear_pending_best_effort(routes_module, key)
-            await _notify_mediahelp_best_effort(
-                routes_module,
-                "forward_subscribe_failed",
-                {"tmdb_id": tmdb_id, "season": season, "detail": detail},
-                action="发送订阅失败通知",
-            )
+            if accepted_failure_count() == failures_before:
+                await _notify_mediahelp_best_effort(
+                    routes_module,
+                    "forward_subscribe_failed",
+                    {"tmdb_id": tmdb_id, "season": season, "detail": detail},
+                    action="发送订阅失败通知",
+                )
             return
 
         try:
@@ -65,12 +68,13 @@ async def ensure_sub_job(payload: ForwardSubscribePayload, tmdb_id: int, season:
             "❌ Forward 订阅任务崩溃：后台订阅协程发生未捕获异常，已尝试清理 pending 并通知 MediaHelp。建议查看 traceback 并检查 MediaHelp 连通性。",
             exc_info=True,
         )
-        await _notify_mediahelp_best_effort(
-            routes_module,
-            "forward_subscribe_failed",
-            {"tmdb_id": tmdb_id, "season": season, "detail": str(e)},
-            action="发送订阅失败通知",
-        )
+        if accepted_failure_count() == failures_before:
+            await _notify_mediahelp_best_effort(
+                routes_module,
+                "forward_subscribe_failed",
+                {"tmdb_id": tmdb_id, "season": season, "detail": str(e)},
+                action="发送订阅失败通知",
+            )
 
 
 async def ensure_unsub_job(tmdb_id: int, season: Optional[int]) -> None:
@@ -78,6 +82,7 @@ async def ensure_unsub_job(tmdb_id: int, season: Optional[int]) -> None:
     routes_module = _routes_module()
 
     key = routes_module._pending_key(tmdb_id, season)
+    failures_before = accepted_failure_count()
     try:
         if season is not None:
             result = await routes_module.unsubscribe_with_season(int(tmdb_id), int(season))
@@ -88,12 +93,13 @@ async def ensure_unsub_job(tmdb_id: int, season: Optional[int]) -> None:
 
         if not ok:
             await _clear_pending_best_effort(routes_module, key)
-            await _notify_mediahelp_best_effort(
-                routes_module,
-                "forward_unsubscribe_failed",
-                {"tmdb_id": tmdb_id, "season": season, "detail": detail},
-                action="发送取消订阅失败通知",
-            )
+            if accepted_failure_count() == failures_before:
+                await _notify_mediahelp_best_effort(
+                    routes_module,
+                    "forward_unsubscribe_failed",
+                    {"tmdb_id": tmdb_id, "season": season, "detail": detail},
+                    action="发送取消订阅失败通知",
+                )
             return
 
         try:
@@ -111,9 +117,10 @@ async def ensure_unsub_job(tmdb_id: int, season: Optional[int]) -> None:
             "❌ Forward 取消订阅任务崩溃：后台取消订阅协程发生未捕获异常，已尝试清理 pending 并通知 MediaHelp。建议查看 traceback 并检查 MediaHelp 连通性。",
             exc_info=True,
         )
-        await _notify_mediahelp_best_effort(
-            routes_module,
-            "forward_unsubscribe_failed",
-            {"tmdb_id": tmdb_id, "season": season, "detail": str(e)},
-            action="发送取消订阅失败通知",
-        )
+        if accepted_failure_count() == failures_before:
+            await _notify_mediahelp_best_effort(
+                routes_module,
+                "forward_unsubscribe_failed",
+                {"tmdb_id": tmdb_id, "season": season, "detail": str(e)},
+                action="发送取消订阅失败通知",
+            )

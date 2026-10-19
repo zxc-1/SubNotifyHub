@@ -2,6 +2,51 @@ import { test, expect } from '@playwright/test'
 import { authAndMock } from './helpers'
 
 test.describe('admin_config 业务流程', () => {
+  test('Rex 有效期与续期开关保存到共享 forward 分组', async ({ page }) => {
+    await authAndMock(page)
+    await page.route('**/admin/api/config/get', (route) =>
+      route.fulfill({
+        contentType: 'application/json',
+        body: JSON.stringify({
+          success: true,
+          data: { config: { forward: { rex_session_ttl_days: 30, rex_session_auto_renew: true } } },
+        }),
+      }),
+    )
+    let savedPayload: unknown = null
+    await page.route('**/admin/api/config/save', (route) => {
+      savedPayload = route.request().postDataJSON()
+      return route.fulfill({
+        contentType: 'application/json',
+        body: JSON.stringify({ success: true, data: { ok: true } }),
+      })
+    })
+    await page.goto('/admin/config', { waitUntil: 'domcontentloaded' })
+    await page.getByRole('tab', { name: /Forward \/ Rex 订阅桥/ }).click()
+    const panel = page.locator('[data-panel="forward"]')
+    await expect(panel.getByRole('heading', { name: 'Forward / Rex 订阅桥' })).toBeVisible()
+    await panel
+      .locator('summary')
+      .filter({ hasText: /^Rex 会话$/ })
+      .click()
+    const lifetime = panel.locator('#forward_rex_session_ttl_days')
+    await expect(lifetime).toHaveValue('30')
+    await lifetime.fill('7')
+    const renewal = panel.getByRole('switch', { name: /自动续期/ })
+    await expect(renewal).toHaveAttribute('aria-checked', 'true')
+    await renewal.click()
+    await expect(renewal).toHaveAttribute('aria-checked', 'false')
+    await page.locator('#dirtyDock [data-action="save-config"]').click()
+    await expect(page.locator('.diff-row')).toHaveCount(2)
+    await page.locator('#btnDiffApply').click()
+    await expect
+      .poll(() => savedPayload)
+      .toEqual({
+        forward: { rex_session_ttl_days: 7, rex_session_auto_renew: false },
+      })
+    await expect(page.getByText(/已保存\s*2\s*处变更/)).toBeVisible()
+  })
+
   test('左侧服务列表渲染 10 个服务，顶部工具条提供重载/导入/导出', async ({ page }) => {
     await authAndMock(page)
     await page.goto('/admin/config', { waitUntil: 'domcontentloaded' })
@@ -197,10 +242,12 @@ test.describe('admin_config 业务流程', () => {
     await page.goto('/admin/config', { waitUntil: 'domcontentloaded' })
     await page.getByRole('button', { name: '测试连接' }).click()
 
-    await expect.poll(() => testPayload, { timeout: 5_000 }).toMatchObject({
-      url: 'http://saved-emby:8096',
-      key: '',
-    })
+    await expect
+      .poll(() => testPayload, { timeout: 5_000 })
+      .toMatchObject({
+        url: 'http://saved-emby:8096',
+        key: '',
+      })
     await expect(page.getByText(/Emby 连接成功.*SavedEmby/)).toBeVisible({ timeout: 5_000 })
   })
 
@@ -257,15 +304,20 @@ test.describe('admin_config 业务流程', () => {
     })
 
     await page.locator('.service-card[data-service="forward"]').click()
-    await page.locator('article[data-panel="forward"] summary').filter({ hasText: 'MediaHelp' }).click()
+    await page
+      .locator('article[data-panel="forward"] summary')
+      .filter({ hasText: /^上游 MediaHelp$/ })
+      .click()
     await page.locator('#forward_mediahelp_password').fill('secret')
     await page.getByRole('button', { name: '测试 MediaHelp' }).click()
 
-    await expect.poll(() => mediahelpPayload, { timeout: 5_000 }).toMatchObject({
-      base: 'https://mediahelp.example',
-      username: 'alice',
-      password: 'secret',
-    })
+    await expect
+      .poll(() => mediahelpPayload, { timeout: 5_000 })
+      .toMatchObject({
+        base: 'https://mediahelp.example',
+        username: 'alice',
+        password: 'secret',
+      })
     await expect(page.getByText('MediaHelp 连接成功')).toBeVisible({ timeout: 5_000 })
   })
 })

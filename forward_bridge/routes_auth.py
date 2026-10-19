@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from .config import verify_forward_token
+from .notify_ctx import get_login_notify_ctx
 from .route_dependencies import ensure_enabled
 
 auth_router = APIRouter()
@@ -15,23 +16,25 @@ def _routes_module():
     return routes_module
 
 
-async def handle_login_access_token(request: Request):
+async def handle_login_access_token(request: Request, *, notify_success: bool = True):
     """
     Forward 配置页 “测试链接”：POST username/password 过来。
     这里帮它去 MediaHelp 登录，并缓存 token。
     """
     routes_module = _routes_module()
+    origin = get_login_notify_ctx()
+    client_name = origin["source_tag"]
 
     form = await request.form()
     username = (form.get("username") or "").strip()
     password = (form.get("password") or "").strip()
     with routes_module.biz.entry(domain="转发桥", action="测试登录", group_title="转发桥 测试登录", username=username):
-        routes_module.biz.step("▶️ 解析登录表单：读取 Forward 提交的用户名/密码。失败将返回 422。", i=1, total=4, username=username)
-        routes_module.log(f"📩 Forward 登录: username={username}")
+        routes_module.biz.step(f"▶️ 解析登录表单：读取 {client_name} 提交的用户名/密码。失败将返回 422。", i=1, total=4, username=username)
+        routes_module.log(f"📩 {client_name} 登录: username={username}")
         base = routes_module.get_mediahelp_base()
         if not base:
             routes_module.biz.fail(
-                "❌ Forward 测试登录失败：未配置 MEDIAHELP_BASE，无法连接 MediaHelp。请配置 MEDIAHELP_BASE 后重试。",
+                f"❌ {client_name} 测试登录失败：未配置 MEDIAHELP_BASE，无法连接 MediaHelp。请配置 MEDIAHELP_BASE 后重试。",
                 code="MEDIAHELP_BASE_MISSING",
             )
             routes_module.log("⚠️ MEDIAHELP_BASE missing (forward-bridge enabled)")
@@ -42,7 +45,7 @@ async def handle_login_access_token(request: Request):
 
         if not username or not password:
             routes_module.biz.warn(
-                "⚠️ Forward 测试登录已拒绝：用户名或密码为空。请在 Forward 配置页填写完整账号信息后重试。",
+                f"⚠️ {client_name} 测试登录已拒绝：用户名或密码为空。请在客户端配置页填写完整账号信息后重试。",
                 code="USERNAME_OR_PASSWORD_EMPTY",
             )
             return JSONResponse(
@@ -54,7 +57,7 @@ async def handle_login_access_token(request: Request):
         ok = await routes_module.login_mediahelp(username, password)
         if not ok:
             routes_module.biz.fail(
-                "❌ Forward 测试登录失败：MediaHelp 登录未通过（用户名=%s）。建议检查账号密码与 MediaHelp 服务状态。",
+                f"❌ {client_name} 测试登录失败：MediaHelp 登录未通过（用户名=%s）。建议检查账号密码与 MediaHelp 服务状态。",
                 username,
                 username=username,
                 status_code=401,
@@ -66,8 +69,7 @@ async def handle_login_access_token(request: Request):
                         "username": username,
                         "status_code": 401,
                         "reason": "login to MediaHelp failed",
-                        "login_via": "forward",
-                        "source_tag": "Forward 客户端",
+                        **origin,
                     },
                 )
             except (ValueError, TypeError, KeyError, RuntimeError) as e:
@@ -79,21 +81,19 @@ async def handle_login_access_token(request: Request):
             return JSONResponse(routes_module._resp(False, "login to MediaHelp failed", code="MEDIAHELP_LOGIN_FAILED"), status_code=401)
 
         routes_module.biz.ok(
-            "✅ Forward 测试登录成功：已通过 MediaHelp 登录并更新 token（用户名=%s）。无需操作。",
+            f"✅ {client_name} 测试登录成功：已通过 MediaHelp 登录并更新 token（用户名=%s）。无需操作。",
             username,
             username=username,
         )
-        try:
-            await routes_module.notify_mediahelp(
-                "mediahelp_login_success",
-                {"username": username, "login_via": "forward", "source_tag": "Forward 客户端"},
-            )
-        except (ValueError, TypeError, KeyError, RuntimeError) as e:
-            routes_module.biz.warn(
-                "⚠️ 登录成功通知发送失败：无法通知 MediaHelp（%s）。建议检查通知配置/网络连通性。",
-                type(e).__name__,
-                reason=type(e).__name__,
-            )
+        if notify_success:
+            try:
+                await routes_module.notify_mediahelp("mediahelp_login_success", {"username": username, **origin})
+            except (ValueError, TypeError, KeyError, RuntimeError) as e:
+                routes_module.biz.warn(
+                    "⚠️ 登录成功通知发送失败：无法通知 MediaHelp（%s）。建议检查通知配置/网络连通性。",
+                    type(e).__name__,
+                    reason=type(e).__name__,
+                )
 
         routes_module.biz.step("▶️ 持久化 token：将 MediaHelp token 写入 .env 供其它模块复用。失败不影响本次登录。", i=3, total=4)
         try:
@@ -116,7 +116,7 @@ async def handle_login_access_token(request: Request):
                 exc=e,
             )
 
-        routes_module.biz.step("▶️ 刷新订阅缓存：强制刷新订阅快照供 Forward 查询接口使用。失败将退化为旧缓存。", i=4, total=4, force=True)
+        routes_module.biz.step("▶️ 刷新订阅缓存：强制刷新订阅快照供客户端查询接口使用。失败将退化为旧缓存。", i=4, total=4, force=True)
         try:
             await routes_module.refresh_sub_cache(force=True)
         except (RuntimeError, ValueError, OSError) as e:

@@ -55,7 +55,7 @@ const pushItems = computed(() =>
   (home.value?.push_items ?? []).filter((item) => visibleText(item.text)),
 )
 
-// Forward 状态固定为运行中（不接 services API）；用 ServiceCard 渲染以复用其 scoped .service-poster 样式，消除原 template 硬编码
+// 保留原固定状态；Forward / Rex 客户端连接须单独验证，不代表服务探测结果。
 const forwardState: ServiceState = { status: 'online', detail: '运行中' }
 
 function setRange(range: ChartRange): void {
@@ -281,8 +281,13 @@ onBeforeUnmount(() => {
                   label="MediaHelp"
                   :state="services?.mediahelp ?? null"
                 />
-                <ServiceCard service-key="forward" label="Forward" :state="forwardState" />
+                <ServiceCard
+                  service-key="forward"
+                  label="Forward / Rex 订阅桥"
+                  :state="forwardState"
+                />
               </div>
+              <p class="service-note">订阅桥客户端连接请分别在 Forward / Rex 中验证。</p>
             </div>
 
             <!-- Emby库饼状图 -->
@@ -609,6 +614,11 @@ onBeforeUnmount(() => {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
+}
+.service-note {
+  margin: 12px 0 0;
+  font-size: var(--fs-sm);
+  color: var(--muted);
 }
 .chart-tabs {
   display: inline-flex;
