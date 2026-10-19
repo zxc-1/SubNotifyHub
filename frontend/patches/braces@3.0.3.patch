@@ -1,0 +1,39 @@
+diff --git a/lib/compile.js b/lib/compile.js
+--- a/lib/compile.js
++++ b/lib/compile.js
+@@ -7 +7,5 @@
+-  const walk = (node, parent = {}) => {
++  const walk = (node, parent = {}, depth = 0) => {
++    if (depth > 100) {
++      throw new SyntaxError('Pattern nesting depth exceeds 100');
++    }
++
+@@ -50 +54 @@
+-        output += walk(child, node);
++        output += walk(child, node, depth + 1);
+diff --git a/lib/expand.js b/lib/expand.js
+--- a/lib/expand.js
++++ b/lib/expand.js
+@@ -36 +36,5 @@
+-  const walk = (node, parent = {}) => {
++  const walk = (node, parent = {}, depth = 0) => {
++    if (depth > 100) {
++      throw new SyntaxError('Pattern nesting depth exceeds 100');
++    }
++
+@@ -103 +107 @@
+-        walk(child, node);
++        walk(child, node, depth + 1);
+diff --git a/lib/stringify.js b/lib/stringify.js
+--- a/lib/stringify.js
++++ b/lib/stringify.js
+@@ -6 +6,5 @@
+-  const stringify = (node, parent = {}) => {
++  const stringify = (node, parent = {}, depth = 0) => {
++    if (depth > 100) {
++      throw new SyntaxError('Pattern nesting depth exceeds 100');
++    }
++
+@@ -24 +28 @@
+-        output += stringify(child);
++        output += stringify(child, undefined, depth + 1);
