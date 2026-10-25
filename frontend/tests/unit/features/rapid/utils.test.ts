@@ -1,9 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  translateError,
-  type RapidAttemptView,
-  type RapidTaskView,
-} from '@/features/rapid/types'
+import { translateError, type RapidAttemptView, type RapidTaskView } from '@/features/rapid/types'
 import {
   attemptPhaseLabel,
   canDeleteTask,
@@ -100,16 +96,16 @@ describe('rapid user-facing labels', () => {
     expect(sourceStageLabel('openlist')).toBe('PowerList')
   })
 
-  it('把 OPENLIST_* 错误码显示为 PowerList 用户文案', () => {
+  it('把 OPENLIST_* 错误码显示为历史任务文案', () => {
     expect(translateError('OPENLIST_PROVIDER_NOT_CONFIGURED')).toBe(
-      '请在 PowerList 配置对应网盘驱动',
+      '历史任务的来源未配置，请重新提交分享链接',
     )
-    expect(translateError('OPENLIST_CAPABILITY_CHECK_FAILED')).toBe('PowerList 能力检测失败')
-    expect(translateError('OPENLIST_AUTH_FAILED')).toBe('PowerList Token 无效或权限不足')
+    expect(translateError('OPENLIST_CAPABILITY_CHECK_FAILED')).toBe('历史任务的来源能力检测失败')
+    expect(translateError('OPENLIST_AUTH_FAILED')).toBe('历史任务的来源授权失败')
     expect(translateError('OPENLIST_DYNAMIC_STORAGE_CREATE_FAILED')).toBe(
-      'PowerList 临时存储创建失败',
+      '历史任务的临时来源创建失败',
     )
-    expect(translateError('OPENLIST_RESPONSE_INVALID')).toBe('PowerList 响应异常')
+    expect(translateError('OPENLIST_RESPONSE_INVALID')).toBe('历史任务的来源响应异常')
   })
 
   it('把等待确认识别为可操作的活跃状态', () => {
@@ -191,11 +187,68 @@ describe('rapid user-facing labels', () => {
   it('把内部模式和阶段翻译为中文', () => {
     expect(transferModeLabel('target_hash_rapid')).toBe('115 秒传')
     expect(transferModeLabel('rapid_then_upload')).toBe('历史版本真实上传')
-    expect(materialModeLabel('hybrid_hash_then_rapid')).toBe('历史版本全文哈希')
-    expect(sourceStageLabel('hybrid')).toBe('历史版本文件读取')
+    expect(materialModeLabel('hybrid_hash_then_rapid')).toBe('读取原内容并计算哈希')
+    expect(sourceStageLabel('hybrid')).toBe('读取源文件')
     expect(attemptPhaseLabel('source_metadata_bridge')).toBe('已读取源文件信息')
     expect(attemptPhaseLabel('direct_link_only')).toBe('已取得源文件直链，但未创建目标文件')
     expect(attemptPhaseLabel('unknown_internal_phase')).toBe('其他处理步骤')
+  })
+
+  it('正常展示原内容哈希和普通上传进度', () => {
+    expect(transferModeLabel('target_native_upload')).toBe('普通上传')
+    expect(taskSummary(makeTask({ source_type: 'share_url', status: 'hashing' })).detail).toBe(
+      '正在读取原文件内容并计算 115 秒传所需哈希。',
+    )
+    expect(
+      taskSummary(
+        makeTask({
+          source_type: 'share_url',
+          status: 'uploading',
+          transfer_mode: 'target_native_upload',
+        }),
+      ).detail,
+    ).toBe('正在把原文件上传到 115。')
+    expect(attemptPhaseLabel('target_native_upload')).toBe('普通上传到 115')
+  })
+
+  it('原生来源类型与稳定来源 ID 使用显示名，交付校验展示真实传输结果', () => {
+    expect(sourceLabel('provider_share_entry')).toBe('分享文件')
+    expect(sourceLabel('provider_share_directory')).toBe('分享目录')
+    expect(
+      ['quark', 'uc', 'baidu', 'pan123', 'cloud189', 'thunder', 'pikpak', 'aliyun', 'guangya'].map(
+        providerLabel,
+      ),
+    ).toEqual([
+      '夸克',
+      'UC',
+      '百度',
+      '123云盘',
+      '天翼云盘',
+      '迅雷',
+      'PikPak',
+      '阿里云盘',
+      '光鸭网盘',
+    ])
+    expect(
+      keyProgressItems(
+        [makeAttempt({ phase: 'target_verify', transfer_mode: 'target_native_upload' })],
+        makeTask({
+          source_type: 'provider_share_entry',
+          status: 'success',
+          transfer_mode: 'target_native_upload',
+        }),
+      ),
+    ).toEqual([{ key: 'target-verified', label: '普通上传已完成并校验', tone: 'default' }])
+    expect(
+      keyProgressItems(
+        [makeAttempt({ phase: 'target_verify', transfer_mode: 'target_hash_rapid' })],
+        makeTask({
+          source_type: 'provider_share_entry',
+          status: 'success',
+          transfer_mode: 'target_hash_rapid',
+        }),
+      ),
+    ).toEqual([{ key: 'target-verified', label: '115 秒传已完成并校验', tone: 'default' }])
   })
 
   it('对历史等待任务统一给出继续入库提示', () => {

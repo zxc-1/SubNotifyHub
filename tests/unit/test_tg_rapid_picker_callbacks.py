@@ -40,7 +40,7 @@ def _prefix() -> str:
     return str(import_module("tg_bot.callbacks.prefixes").CBPrefix.RAPID)
 
 
-async def _noop_schedule_for_id(_chat_id: int, _task_id: str) -> None:
+async def _noop_schedule_for_id(_chat_id: int, _task_id: str, **_kwargs: Any) -> None:
     return None
 
 
@@ -119,6 +119,57 @@ async def test_expired_token_reports_gracefully(monkeypatch: pytest.MonkeyPatch)
 
     assert edits
     assert "过期" in edits[0][0]
+
+
+async def test_file_selection_keeps_picker_target_override(monkeypatch: pytest.MonkeyPatch) -> None:
+    edits: list = []
+    sends: list = []
+    _patch_common(monkeypatch, edits, sends)
+    calls: list[dict[str, Any]] = []
+
+    class Facade:
+        share_lister = SimpleNamespace(detect=lambda url, password: object(), is_native=lambda detected: True)
+
+        async def submit_selection(self, **kwargs: Any):
+            calls.append(kwargs)
+            return [SimpleNamespace(task_id="target-task", status="pending")]
+
+    monkeypatch.setattr(service, "schedule_rapid_task_terminal_notification_for_id", _noop_schedule_for_id)
+    token = pick_jobs.create_pick_job(chat_id=1001, user_id=2002, url="https://pan.quark.cn/s/q", password=None)
+    job = pick_jobs.get_pick_job(token)
+    job.target_cid_override = "3547616818325620298"
+    pick_jobs.toggle_selection(token, "fa")
+    await service.submit_rapid_selection(token, facade=Facade())
+
+    assert calls[0]["target_cid"] == "3547616818325620298"
+
+
+async def test_directory_preview_and_confirmation_keep_picker_target(monkeypatch: pytest.MonkeyPatch) -> None:
+    edits: list = []
+    sends: list = []
+    _patch_common(monkeypatch, edits, sends)
+    calls: list[dict[str, Any]] = []
+
+    class Facade:
+        share_lister = SimpleNamespace(detect=lambda url, password: object(), is_native=lambda detected: True)
+
+        async def preview_selection(self, **kwargs: Any):
+            return SimpleNamespace(file_count=2, total_bytes=300, truncated=False)
+
+        async def submit_directory(self, **kwargs: Any):
+            calls.append(kwargs)
+            return SimpleNamespace(batch_id="target-batch")
+
+    monkeypatch.setattr(service, "schedule_rapid_batch_terminal_notification", _noop_schedule_batch)
+    token = pick_jobs.create_pick_job(chat_id=1001, user_id=2002, url="https://pan.quark.cn/s/q", password=None)
+    job = pick_jobs.get_pick_job(token)
+    job.target_cid_override = "3547616818325620298"
+    facade = Facade()
+    prompt, keyboard = await service.preview_or_submit_rapid_directory(token, 2, facade=facade)
+    assert "3547616818325620298" in prompt
+    assert keyboard
+    await service.submit_confirmed_rapid_directory(token, facade=facade)
+    assert calls[0]["target_cid"] == "3547616818325620298"
 
 
 def _bridge_facade(

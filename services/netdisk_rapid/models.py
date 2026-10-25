@@ -5,6 +5,8 @@ from datetime import UTC, datetime
 from enum import Enum
 from typing import Final, Literal, Protocol
 
+from domain.netdisk_connections.enums import RouteMode
+
 
 class MaterialMode(str, Enum):
     STRICT_RAPID = "strict_rapid"
@@ -19,6 +21,7 @@ class TransferMode(str, Enum):
     METADATA_BRIDGE = "metadata_bridge"
     HYBRID_HASH_THEN_RAPID = "hybrid_hash_then_rapid"
     RAPID_THEN_UPLOAD = "rapid_then_upload"
+    TARGET_NATIVE_UPLOAD = "target_native_upload"
     OPENLIST_MOVE = "openlist_move"
     OPENLIST_COPY = "openlist_copy"
     DIRECT_LINK_ONLY = "direct_link_only"
@@ -179,7 +182,7 @@ class RapidAttemptView:
 @dataclass(frozen=True)
 class ShareInput:
     raw_url: str
-    password: str | None = None
+    password: str | None = field(default=None, repr=False)
     provider_hint: str | None = None
 
 
@@ -187,7 +190,7 @@ class ShareInput:
 class DetectedShare:
     provider: str
     share_id: str
-    password: str | None
+    password: str | None = field(repr=False)
     raw_url: str
     confidence: Literal["high", "medium", "low"]
 
@@ -197,8 +200,18 @@ class OpenListInput:
     kind: Literal["path", "share"]
     path: str | None
     share_id: str | None
-    password: str | None
+    password: str | None = field(repr=False)
     provider: str | None
+
+
+@dataclass(frozen=True)
+class NativeSourceSubmit:
+    source_type: Literal["provider_share_entry", "provider_share_directory"]
+    provider_id: str
+    source_share_id: str
+    source_entry_ref: str
+    source_entry_path: str
+    password: str | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True)
@@ -321,7 +334,7 @@ class TransferAttemptRecord:
 @dataclass(frozen=True)
 class TransferTaskRecord:
     task_id: str
-    source_type: Literal["share_url", "openlist_path", "openlist_share", "dynamic_share"]
+    source_type: Literal["share_url", "openlist_path", "openlist_share", "dynamic_share", "provider_share_entry"]
     provider: str
     source_identity: str
     source_path: str
@@ -355,6 +368,29 @@ class TransferTaskRecord:
     openlist_transfer_source_path: str | None = None
     openlist_transfer_target_path: str | None = None
     openlist_transfer_retry_requested: bool = False
+    source_account_id: str | None = None
+    target_account_id: str | None = None
+    route_mode: RouteMode | str | None = None
+    route_revision: int | None = None
+    source_credential_revision: int | None = None
+    target_credential_revision: int | None = None
+    source_entry_ref: str | None = None
+    source_entry_path: str | None = None
+    source_secret_ref: str | None = None
+    upload_checkpoint_json: str | None = None
+    spool_path: str | None = None
+    spool_sha1: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.source_type not in {
+            "share_url",
+            "openlist_path",
+            "openlist_share",
+            "dynamic_share",
+            "provider_share_entry",
+        }:
+            raise ValueError("unsupported task source_type")
+        _validate_snapshot_fields(self)
 
 
 @dataclass(frozen=True)
@@ -381,6 +417,21 @@ class TransferTaskPatch:
     openlist_transfer_source_path: str | None | _UnsetPatchValue = UNSET_PATCH_VALUE
     openlist_transfer_target_path: str | None | _UnsetPatchValue = UNSET_PATCH_VALUE
     openlist_transfer_retry_requested: bool | None = None
+    source_password: str | None | _UnsetPatchValue = UNSET_PATCH_VALUE
+    source_password_required: bool | None = None
+    source_secret_ref: str | None | _UnsetPatchValue = UNSET_PATCH_VALUE
+    source_share_id: str | None | _UnsetPatchValue = UNSET_PATCH_VALUE
+    source_entry_ref: str | None | _UnsetPatchValue = UNSET_PATCH_VALUE
+    source_entry_path: str | None | _UnsetPatchValue = UNSET_PATCH_VALUE
+    source_account_id: str | None | _UnsetPatchValue = UNSET_PATCH_VALUE
+    target_account_id: str | None | _UnsetPatchValue = UNSET_PATCH_VALUE
+    route_mode: RouteMode | None | _UnsetPatchValue = UNSET_PATCH_VALUE
+    route_revision: int | None | _UnsetPatchValue = UNSET_PATCH_VALUE
+    source_credential_revision: int | None | _UnsetPatchValue = UNSET_PATCH_VALUE
+    target_credential_revision: int | None | _UnsetPatchValue = UNSET_PATCH_VALUE
+    upload_checkpoint_json: str | None | _UnsetPatchValue = UNSET_PATCH_VALUE
+    spool_path: str | None | _UnsetPatchValue = UNSET_PATCH_VALUE
+    spool_sha1: str | None | _UnsetPatchValue = UNSET_PATCH_VALUE
 
 
 @dataclass(frozen=True)
@@ -413,6 +464,22 @@ class BatchTaskRecord:
     error_message: str | None = None
     recursive: bool = False
     concurrency: int = 2
+    source_type: Literal["openlist_directory", "provider_share_directory"] = "openlist_directory"
+    source_account_id: str | None = None
+    target_account_id: str | None = None
+    route_mode: RouteMode | str | None = None
+    route_revision: int | None = None
+    source_credential_revision: int | None = None
+    target_credential_revision: int | None = None
+    source_share_id: str | None = None
+    source_entry_ref: str | None = None
+    source_entry_path: str | None = None
+    source_secret_ref: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.source_type not in {"openlist_directory", "provider_share_directory"}:
+            raise ValueError("unsupported batch source_type")
+        _validate_snapshot_fields(self)
 
 
 @dataclass(frozen=True)
@@ -430,6 +497,7 @@ class BatchTaskPatch:
     total_bytes: int | None = None
     processed_bytes: int | None = None
     cursor: str | None = None
+    source_secret_ref: str | None | _UnsetPatchValue = UNSET_PATCH_VALUE
     error_code: str | None | _UnsetPatchValue = UNSET_PATCH_VALUE
     error_message: str | None | _UnsetPatchValue = UNSET_PATCH_VALUE
     increment_run_no: bool = False
@@ -450,6 +518,8 @@ class BatchItemRecord:
     size: int = 0
     error_code: str | None = None
     error_message: str | None = None
+    source_entry_ref: str | None = None
+    source_entry_path: str | None = None
 
 
 @dataclass(frozen=True)
@@ -517,6 +587,9 @@ class TemporaryResourceRecord:
     creation_claim_expires_at: datetime | None = None
     creation_claim_token: str | None = field(default=None, repr=False)
     lifecycle_version: int = 0
+    account_id: str | None = None
+    credential_revision: int | None = None
+    provider_state: dict[str, object] = field(default_factory=dict, repr=False)
 
 
 @dataclass(frozen=True)
@@ -545,3 +618,16 @@ class TempResourceOwnerRecord:
     active: bool = True
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     updated_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+
+
+def _validate_snapshot_fields(record: TransferTaskRecord | BatchTaskRecord) -> None:
+    if record.route_mode is not None:
+        try:
+            route_mode = record.route_mode if isinstance(record.route_mode, RouteMode) else RouteMode(str(record.route_mode))
+        except ValueError as exc:
+            raise ValueError("unsupported route_mode") from exc
+        object.__setattr__(record, "route_mode", route_mode)
+    for field_name in ("route_revision", "source_credential_revision", "target_credential_revision"):
+        value = getattr(record, field_name)
+        if value is not None and (not isinstance(value, int) or isinstance(value, bool) or value < 1):
+            raise ValueError(f"{field_name} must be positive")

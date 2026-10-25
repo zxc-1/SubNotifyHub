@@ -44,7 +44,8 @@ class FakeHttpClient:
         self.headers = headers
         self.requests = []
 
-    def get(self, url, headers=None):
+    def get(self, url, headers=None, *, follow_redirects):
+        assert follow_redirects is False
         request_headers = headers or {}
         self.requests.append((url, request_headers))
         if self.headers is not None:

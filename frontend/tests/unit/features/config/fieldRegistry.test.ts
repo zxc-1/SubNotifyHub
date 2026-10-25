@@ -27,7 +27,7 @@ describe('FIELD_REGISTRY', () => {
     // Rapid 转存在 rail 上独立成页（service=rapid），保存/加载 payload 仍走 cloud115 group，
     // 后端契约不变。group 与 service 解耦是这次拆分的核心不变量，回归时不得破坏。
     const rapidIds = Object.keys(FIELD_REGISTRY).filter((id) => id.startsWith('cloud115_rapid_'))
-    expect(rapidIds).toHaveLength(6)
+    expect(rapidIds).toHaveLength(4)
     for (const id of rapidIds) {
       expect(FIELD_REGISTRY[id]?.service).toBe('rapid')
       expect(FIELD_REGISTRY[id]?.group).toBe('cloud115')
@@ -96,32 +96,29 @@ describe('flattenConfig / unflattenPayload', () => {
     expect(Object.keys(nested)).toHaveLength(1)
   })
 
-  it('routes rapid OpenList fields into the cloud115 save payload', () => {
-    // 写入验证：「Rapid 转存」页填的 OpenList 配置，保存时必须落到 cloud115 group，
-    // 字段名去掉 id 前缀（cloud115_rapid_openlist_base_url → cloud115.rapid_openlist_base_url）。
-    const nested = unflattenPayload({
-      cloud115_rapid_openlist_base_url: 'https://openlist.example.test',
-      cloud115_rapid_openlist_token: 'secret-token',
-      cloud115_rapid_enabled: true,
-      cloud115_cookie: 'c',
-    })
-    expect(Object.keys(nested)).toEqual(['cloud115'])
-    expect(nested['cloud115']).toEqual({
-      rapid_openlist_base_url: 'https://openlist.example.test',
-      rapid_openlist_token: 'secret-token',
-      rapid_enabled: true,
-      cookie: 'c',
-    })
+  it('retired OpenList fields are excluded from saving and known fields', () => {
+    const retired = {
+      cloud115_rapid_openlist_base_url: 'https://old.test',
+      cloud115_rapid_openlist_token: 'old',
+    }
+    expect(
+      unflattenPayload({
+        ...retired,
+        cloud115_rapid_batch_max_concurrency: 4,
+        cloud115_cookie: 'c',
+      }),
+    ).toEqual({ cloud115: { rapid_batch_max_concurrency: 4, cookie: 'c' } })
+    for (const id of Object.keys(retired)) {
+      expect(FIELD_REGISTRY[id]).toBeUndefined()
+      expect(KNOWN_FIELD_IDS.has(id)).toBe(false)
+    }
   })
 
-  it('round-trips rapid config through flatten then unflatten unchanged', () => {
-    const serverConfig = {
-      cloud115: { rapid_openlist_base_url: 'https://o.test', rapid_batch_max_concurrency: 4 },
-    }
+  it('round-trips current batch config unchanged', () => {
+    const serverConfig = { cloud115: { rapid_batch_max_concurrency: 4 } }
     const flat = flattenConfig(serverConfig)
-    expect(flat['cloud115_rapid_openlist_base_url']).toBe('https://o.test')
     expect(flat['cloud115_rapid_batch_max_concurrency']).toBe(4)
-    expect(unflattenPayload(flat)['cloud115']).toMatchObject(serverConfig.cloud115)
+    expect(unflattenPayload(flat)['cloud115']).toEqual(serverConfig.cloud115)
   })
 
   it('flatten skips groups not present', () => {

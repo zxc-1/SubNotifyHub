@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import asyncio
+import hashlib
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -33,6 +36,22 @@ class QuarkShareEntry:
     sha1: str | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class QuarkDownloadLink:
+    """Short-lived provider link without credential-bearing repr fields."""
+
+    url: str = field(repr=False)
+    headers: dict[str, str] = field(default_factory=dict, repr=False)
+
+    def __post_init__(self) -> None:
+        value = str(self.url or "").strip()
+        parsed = urlsplit(value)
+        if parsed.scheme != "https" or not parsed.hostname:
+            raise NetdiskRapidError("QUARK_DOWNLOAD_LINK_INVALID", "分享下载地址无效")
+        object.__setattr__(self, "url", value)
+        object.__setattr__(self, "headers", {str(key): str(item) for key, item in self.headers.items()})
+
+
 class QuarkShareClient:
     def __init__(self, http_client: Any, *, provider: str = "quark") -> None:
         self.http_client = http_client
@@ -40,13 +59,21 @@ class QuarkShareClient:
             self.origin, self.product, self.referer, self.display_name = _PROVIDER_CONFIG[provider]
         except KeyError as exc:
             raise ValueError(f"unsupported Quark/UC provider: {provider}") from exc
+        self.user_agent = (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+            f"{provider}-cloud-drive/2.5.20 Chrome/100.0.4896.160 Electron/18.3.5.4-b478491100 Safari/537.36 Channel/pckk_other_ch"
+        )
+        self._rolled_cookies: dict[str, str] = {}
+
+    def current_cookie(self, cookie: str) -> str:
+        return self._rolled_cookies.get(hashlib.sha256(cookie.encode()).hexdigest(), cookie)
 
     async def open_share(self, share_id: str, password: str | None, cookie: str) -> QuarkShareSession:
         body = await self._request(
             "post",
             f"/share/sharepage/token?pr={self.product}&fr=pc",
             cookie,
-            json={"pwd_id": share_id, "passcode": password or ""},
+            json={"pwd_id": share_id, "passcode": password or "", "share_for_transfer": True},
         )
         data = body.get("data")
         stoken = data.get("stoken") if isinstance(data, dict) else None
@@ -97,21 +124,53 @@ class QuarkShareClient:
             raise NetdiskRapidError("QUARK_TEMP_FOLDER_CREATE_FAILED", f"{self.display_name}临时目录创建失败")
         return fid
 
-    async def save_entry(self, session: QuarkShareSession, entry: QuarkShareEntry, target_folder_fid: str, cookie: str) -> None:
-        await self._request(
+    async def save_entry(self, session: QuarkShareSession, entry: QuarkShareEntry, target_folder_fid: str, cookie: str) -> str:
+        body = await self._request(
             "post",
             f"/share/sharepage/save?pr={self.product}&fr=pc",
             cookie,
             json={
                 "fid_list": [entry.fid],
                 "fid_token_list": [entry.fid_token],
+                "exclude_fids": [],
                 "to_pdir_fid": target_folder_fid,
                 "pwd_id": session.share_id,
                 "stoken": session.stoken,
-                "pdir_fid": entry.parent_fid,
+                "pdir_fid": "0",
+                "pdir_save_all": False,
                 "scene": "link",
             },
         )
+        data = body.get("data")
+        task_id = data.get("task_id") if isinstance(data, dict) else None
+        if not isinstance(task_id, str) or not task_id.strip():
+            raise NetdiskRapidError("QUARK_SAVE_OUTCOME_UNKNOWN", f"{self.display_name}转存任务凭据缺失")
+        return task_id
+
+    async def wait_save_task(self, task_id: str, target_folder_fid: str, cookie: str, *, attempts: int = 16) -> str:
+        if not task_id or not target_folder_fid or attempts < 1:
+            raise NetdiskRapidError("QUARK_SAVE_TASK_INVALID", f"{self.display_name}转存任务参数无效")
+        for retry in range(attempts):
+            await asyncio.sleep(min(0.2 * (2 ** min(retry, 3)), 1.0))
+            body = await self._request("get", "/task", cookie, params={"pr": self.product, "fr": "pc", "task_id": task_id, "retry_index": str(retry + 1)})
+            data = body.get("data")
+            if not isinstance(data, dict):
+                raise NetdiskRapidError("QUARK_SAVE_TASK_INVALID", f"{self.display_name}转存任务响应无效")
+            saved = data.get("save_as")
+            if isinstance(saved, dict) and saved.get("save_as_top_fids"):
+                fids = saved["save_as_top_fids"]
+                if (
+                    not isinstance(fids, list)
+                    or len(fids) != 1
+                    or not isinstance(fids[0], str)
+                    or not fids[0].strip()
+                    or saved.get("to_pdir_fid") != target_folder_fid
+                ):
+                    raise NetdiskRapidError("QUARK_SAVE_TASK_INVALID", f"{self.display_name}转存结果目录或文件凭据无效")
+                return fids[0]
+            if data.get("status") in (2, "2", 3, "3"):
+                raise NetdiskRapidError("QUARK_SAVE_TASK_INVALID", f"{self.display_name}转存任务没有可核验的文件结果")
+        raise NetdiskRapidError("QUARK_SAVE_TASK_PENDING", f"{self.display_name}转存任务仍在处理中")
 
     async def delete_entry(self, fid: str, cookie: str) -> None:
         await self._request(
@@ -120,6 +179,46 @@ class QuarkShareClient:
             cookie,
             json={"action_type": 2, "filelist": [fid], "exclude_fids": []},
         )
+
+    async def download_entry(
+        self,
+        session: QuarkShareSession | None,
+        entry: QuarkShareEntry,
+        cookie: str,
+    ) -> QuarkDownloadLink:
+        """Resolve a share entry to a short-lived provider download URL."""
+
+        fields: dict[str, object] = {"fids": [entry.fid]}
+        if session is not None:
+            fields.update({"fids_token": [entry.fid_token], "pwd_id": session.share_id, "stoken": session.stoken, "speedup_session": ""})
+        body = await self._request(
+            "post",
+            f"/file/download?pr={self.product}&entry=ft&fr=pc",
+            cookie,
+            json=fields,
+        )
+        data = body.get("data")
+        item: object = data
+        if isinstance(data, list):
+            item = data[0] if data else None
+        elif isinstance(data, dict):
+            item = data.get("list") or data.get("items") or data
+            if isinstance(item, list):
+                item = item[0] if item else None
+        if not isinstance(item, dict):
+            raise NetdiskRapidError("QUARK_DOWNLOAD_LINK_INVALID", f"{self.display_name}分享下载地址响应无效")
+        url = item.get("download_url") or item.get("url") or item.get("downloadUrl")
+        if not isinstance(url, str) or not url.strip():
+            raise NetdiskRapidError("QUARK_DOWNLOAD_LINK_INVALID", f"{self.display_name}分享下载地址缺失")
+        raw_headers = item.get("headers")
+        cookie = self.current_cookie(cookie)
+        headers = {"Cookie": cookie, "Referer": self.referer, "User-Agent": self.user_agent}
+        if isinstance(raw_headers, dict):
+            headers.update(raw_headers)
+        headers["Cookie"] = cookie
+        headers["User-Agent"] = self.user_agent
+        headers.setdefault("Referer", self.referer)
+        return QuarkDownloadLink(url, headers)
 
     def _parse_entry(self, item: object) -> QuarkShareEntry:
         if not isinstance(item, dict):
@@ -149,24 +248,42 @@ class QuarkShareClient:
         return QuarkShareEntry(fid, parent, name, size, is_dir, fid_token, md5, sha1)
 
     async def _request(self, method: str, path: str, cookie: str, **kwargs: object) -> dict[str, object]:
+        original_cookie = cookie
+        cookie = self.current_cookie(cookie)
         headers = {
             "Cookie": cookie,
             "Content-Type": "application/json",
-            "User-Agent": "Mozilla/5.0",
+            "User-Agent": self.user_agent,
             "Referer": self.referer,
         }
         try:
             response = await maybe_await(getattr(self.http_client, method)(self.origin + path, headers=headers, **kwargs))
         except httpx.RequestError as exc:
             raise NetdiskRapidError("QUARK_SHARE_NETWORK_FAILED", f"{self.display_name}分享请求失败") from exc
+        response_cookies = getattr(response, "cookies", None)
+        puus = response_cookies.get("__puus") if isinstance(response_cookies, httpx.Cookies) else None
+        if isinstance(puus, str) and puus:
+            parts = [part.strip() for part in cookie.split(";") if part.strip() and part.strip().split("=", 1)[0] != "__puus"]
+            parts.append(f"__puus={puus}")
+            updated_cookie = "; ".join(parts)
+            self._rolled_cookies[hashlib.sha256(original_cookie.encode()).hexdigest()] = updated_cookie
+            self._rolled_cookies[hashlib.sha256(cookie.encode()).hexdigest()] = updated_cookie
+        http_status = getattr(response, "status_code", None)
+        if isinstance(http_status, bool) or not isinstance(http_status, int):
+            http_status = None
         try:
             body = await maybe_await(response.json())
         except ValueError as exc:
+            if http_status is not None and not 200 <= http_status < 300:
+                self._raise_failure(http_status, None, None, cookie=cookie)
             raise NetdiskRapidError("QUARK_SHARE_RESPONSE_INVALID", f"{self.display_name}分享响应无效") from exc
         if not isinstance(body, dict):
+            if http_status is not None and not 200 <= http_status < 300:
+                self._raise_failure(http_status, None, None, cookie=cookie)
             raise NetdiskRapidError("QUARK_SHARE_RESPONSE_INVALID", f"{self.display_name}分享响应无效")
-        status = body.get("status")
+        body_status = body.get("status")
         code = body.get("code")
+        status = http_status if http_status is not None and not 200 <= http_status < 300 else body_status
         if status != 200 or code not in {0, None}:
             self._raise_failure(status, code, body.get("message"), cookie=cookie)
         return body
@@ -176,7 +293,7 @@ class QuarkShareClient:
             raise NetdiskRapidError("QUARK_SHARE_RATE_LIMITED", f"{self.display_name}分享请求频繁，请稍后重试")
         if code in {41011, 41013}:
             raise NetdiskRapidError("QUARK_SHARE_PASSWORD_INVALID", f"{self.display_name}分享提取码错误")
-        if status == 404 or code in {32003, 41010}:
+        if status == 404 or code in {14001, 32003, 41010}:
             raise NetdiskRapidError("QUARK_SHARE_EXPIRED", f"{self.display_name}分享不存在或已失效")
         details = f"status={_diagnostic_scalar(status)}, code={_diagnostic_scalar(code)}"
         upstream_message = _diagnostic_message(message, cookie=cookie)

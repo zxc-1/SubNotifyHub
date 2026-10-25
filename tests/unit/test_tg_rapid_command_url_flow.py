@@ -9,6 +9,54 @@ from tg_bot.features import rapid
 from tg_bot.features.rapid import handlers, service
 
 
+@pytest.mark.asyncio
+async def test_multifile_command_keeps_override_in_picker(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tg_bot.features.rapid import pick_jobs
+
+    pick_jobs.reset_pick_jobs()
+    sent: list[dict[str, Any]] = []
+
+    async def probe(raw_url: str, **kwargs: Any):
+        return service.RapidProbeOutcome(
+            ok=True,
+            listing=RapidShareListing(
+                entries=(
+                    RapidShareEntry(name="a.bin", size=100, is_dir=False, ref="a"),
+                    RapidShareEntry(name="b.bin", size=200, is_dir=False, ref="b"),
+                ),
+                total=2,
+            ),
+        )
+
+    async def send(chat_id: int, text: str, **kwargs: Any):
+        sent.append(kwargs)
+
+    monkeypatch.setattr(handlers, "probe_rapid_share", probe)
+    monkeypatch.setattr(handlers, "tg_send_message", send)
+    await handlers.handle_rapid_command(chat_id=1001, user_id=2002, arg_text="https://pan.quark.cn/s/qid dir=12345")
+
+    button = sent[0]["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
+    token = button.split(":")[2]
+    job = pick_jobs.get_pick_job(token)
+    assert getattr(job, "target_cid_override", None) == "12345"
+
+
+@pytest.mark.asyncio
+async def test_plain_share_url_removes_attached_access_code_before_probe(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[dict[str, Any]] = []
+
+    async def probe_and_route(**kwargs: Any):
+        calls.append(kwargs)
+
+    monkeypatch.setattr(handlers, "_probe_and_route", probe_and_route)
+    await handlers.handle_rapid_url(
+        chat_id=1001, user_id=2002, chat_type="private", url="https://cloud.189.cn/t/abc（访问码：abcd", ctx="链接：https://cloud.189.cn/t/abc（访问码：abcd）"
+    )
+
+    assert calls[0]["url"] == "https://cloud.189.cn/t/abc"
+    assert calls[0]["password"] == "abcd"
+
+
 def _single_file_listing() -> RapidShareListing:
     return RapidShareListing(entries=(RapidShareEntry(name="a.mkv", size=100, is_dir=False, ref="fa"),), total=1)
 
@@ -48,7 +96,7 @@ async def test_rapid_command_with_share_creates_task(monkeypatch: pytest.MonkeyP
 
     async def _fake_submit(raw_url: str, **kwargs: Any) -> service.RapidSubmitOutcome:
         submitted.append(raw_url)
-        assert kwargs == {"target_cid": "12345"}
+        assert kwargs == {"target_cid": "12345", "entry_ref": "fa"}
         return service.RapidSubmitOutcome(
             ok=True,
             provider="quark_share",
@@ -121,7 +169,7 @@ async def test_rapid_url_handler_consumes_supported_non_115_share_and_creates_ta
 
     async def _fake_submit(raw_url: str, **kwargs: Any) -> service.RapidSubmitOutcome:
         submitted.append(raw_url)
-        assert kwargs == {"target_cid": "12345", "password": "abcd"}
+        assert kwargs == {"target_cid": "12345", "password": "abcd", "entry_ref": "fa"}
         return service.RapidSubmitOutcome(
             ok=True, provider="quark_share", task_id="task-q", status="pending", target_cid="12345", target_label="单次指定目录 (cid=12345)"
         )

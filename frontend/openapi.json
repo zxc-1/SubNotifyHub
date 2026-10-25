@@ -3150,6 +3150,111 @@
         "title": "RapidMediaResolveRequest",
         "type": "object"
       },
+      "RapidShareListRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "cid": {
+            "default": "0",
+            "minLength": 1,
+            "title": "Cid",
+            "type": "string"
+          },
+          "password": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password"
+          },
+          "raw_url": {
+            "minLength": 1,
+            "title": "Raw Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "raw_url"
+        ],
+        "title": "RapidShareListRequest",
+        "type": "object"
+      },
+      "RapidShareSelectionRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "directory": {
+            "default": false,
+            "title": "Directory",
+            "type": "boolean"
+          },
+          "password": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password"
+          },
+          "raw_url": {
+            "minLength": 1,
+            "title": "Raw Url",
+            "type": "string"
+          },
+          "refs": {
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Refs",
+            "type": "array"
+          },
+          "target_cid": {
+            "default": "0",
+            "pattern": "^[0-9]+$",
+            "title": "Target Cid",
+            "type": "string"
+          },
+          "target_type": {
+            "default": "115_normal",
+            "enum": [
+              "115_normal",
+              "115_open"
+            ],
+            "title": "Target Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "raw_url",
+          "refs"
+        ],
+        "title": "RapidShareSelectionRequest",
+        "type": "object"
+      },
+      "RapidSourceConfigureRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "values": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Values",
+            "type": "object"
+          }
+        },
+        "required": [
+          "values"
+        ],
+        "title": "RapidSourceConfigureRequest",
+        "type": "object"
+      },
       "RapidTargetInput": {
         "properties": {
           "label": {
@@ -3210,6 +3315,17 @@
             ],
             "title": "Entry Path"
           },
+          "entry_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Ref"
+          },
           "password": {
             "anyOf": [
               {
@@ -3262,6 +3378,8 @@
           "source_type": {
             "enum": [
               "share_url",
+              "provider_share_entry",
+              "provider_share_directory",
               "openlist_path",
               "openlist_share",
               "openlist_directory"
@@ -11065,7 +11183,7 @@
     },
     "/api/netdisk-rapid/capabilities": {
       "get": {
-        "operationId": "get_openlist_capabilities_api_netdisk_rapid_capabilities_get",
+        "operationId": "get_capabilities_api_netdisk_rapid_capabilities_get",
         "parameters": [
           {
             "in": "query",
@@ -11098,12 +11216,11 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Get Openlist Capabilities"
+        "summary": "Get Capabilities"
       }
     },
     "/api/netdisk-rapid/capabilities/probe": {
       "post": {
-        "description": "探测「表单当前值」而非运行时固化配置：实现保存前的\"测试连接\"。\n\n- base_url 留空时回退已保存值；token 为脱敏占位（含 * 或 __SECRET_UNCHANGED__）时回退已保存真值。\n- 用一次性网关（极短 TTL）直连 OpenList，与运行时单例互不影响。",
         "operationId": "probe_openlist_capabilities_api_netdisk_rapid_capabilities_probe_post",
         "responses": {
           "200": {
@@ -11153,6 +11270,141 @@
           }
         },
         "summary": "Resolve Media"
+      }
+    },
+    "/api/netdisk-rapid/shares/list": {
+      "post": {
+        "operationId": "list_share_api_netdisk_rapid_shares_list_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RapidShareListRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Share"
+      }
+    },
+    "/api/netdisk-rapid/shares/selection": {
+      "post": {
+        "operationId": "submit_selection_api_netdisk_rapid_shares_selection_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RapidShareSelectionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Submit Selection"
+      }
+    },
+    "/api/netdisk-rapid/sources": {
+      "get": {
+        "operationId": "list_sources_api_netdisk_rapid_sources_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Sources"
+      }
+    },
+    "/api/netdisk-rapid/sources/{provider_id}": {
+      "put": {
+        "operationId": "configure_source_api_netdisk_rapid_sources__provider_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "provider_id",
+            "required": true,
+            "schema": {
+              "title": "Provider Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RapidSourceConfigureRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Configure Source"
       }
     },
     "/api/netdisk-rapid/tasks": {

@@ -166,6 +166,20 @@ def test_parse_rapid_input_extracts_share_password() -> None:
     assert parsed.target_cid_override == "222"
 
 
+def test_parse_rapid_input_accepts_current_115_directory_id() -> None:
+    parsed = _service().parse_rapid_input("https://pan.quark.cn/s/qid dir=3547616818325620298")
+
+    assert parsed.target_cid_override == "3547616818325620298"
+
+
+@pytest.mark.parametrize("separator", ["", " "])
+def test_parse_rapid_input_keeps_chinese_access_code_out_of_url(separator: str) -> None:
+    parsed = _service().parse_rapid_input(f"分享 https://cloud.189.cn/t/abc{separator}（访问码：abcd）")
+
+    assert parsed.url == "https://cloud.189.cn/t/abc"
+    assert parsed.password == "abcd"
+
+
 @pytest.mark.asyncio
 async def test_submit_rapid_share_passes_password_to_facade() -> None:
     service = _service()
@@ -184,3 +198,21 @@ async def test_submit_rapid_share_passes_password_to_facade() -> None:
 
     assert outcome.ok is True
     assert calls[0]["password"] == "abcd"
+
+
+@pytest.mark.asyncio
+async def test_single_probed_file_uses_its_ref_instead_of_provider_root() -> None:
+    calls: list[dict[str, Any]] = []
+
+    class Facade:
+        async def submit_share(self, **kwargs: Any):
+            pytest.fail("the already probed file must not be resubmitted as a share directory")
+
+        async def submit_selection(self, **kwargs: Any):
+            calls.append(kwargs)
+            return [SimpleNamespace(task_id="file-task", status="pending")]
+
+    result = await _service().submit_rapid_share("https://pan.baidu.com/s/1abc", facade=Facade(), target_cid="12345", password="abcd", entry_ref="file-ref")
+
+    assert result.task_id == "file-task"
+    assert calls == [{"raw_url": "https://pan.baidu.com/s/1abc", "password": "abcd", "refs": ["file-ref"], "target_cid": "12345", "target_type": "115_normal"}]

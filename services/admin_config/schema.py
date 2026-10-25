@@ -60,8 +60,6 @@ DEFAULT_PUBLIC_CONFIG_FIELDS: dict[str, tuple[str, ...]] = {
         "health_enabled",
         "poll_on_submit",
         "rapid_enabled",
-        "rapid_openlist_base_url",
-        "rapid_openlist_token",
         "rapid_batch_max_concurrency",
         "rapid_temp_resource_ttl_seconds",
         "rapid_cleanup_interval_seconds",

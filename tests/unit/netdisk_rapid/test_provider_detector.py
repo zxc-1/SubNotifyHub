@@ -24,11 +24,12 @@ def test_detects_quark_share_url():
     [
         ("https://pan.baidu.com/s/1AbCd?pwd=9527", "baidu_share", "1AbCd", "9527"),
         ("https://cloud.189.cn/t/share?code=CODE123&access_code=7788", "189_share", "CODE123", "7788"),
+        ("https://cloud.189.cn/t/7n2myiVrIri2", "189_share", "7n2myiVrIri2", None),
         ("https://pan.xunlei.com/s/XL_123?password=abcd", "thunder_share", "XL_123", "abcd"),
         ("https://www.guangyapan.com/s/abc_DEF-123?pwd=gy88", "guangya_share", "abc_DEF-123", "gy88"),
     ],
 )
-def test_detects_powerlist_share_urls(url: str, provider: str, share_id: str, password: str) -> None:
+def test_detects_powerlist_share_urls(url: str, provider: str, share_id: str, password: str | None) -> None:
     detected = ShareProviderDetector().detect(ShareInput(url, None))
 
     assert (detected.provider, detected.share_id, detected.password) == (provider, share_id, password)
@@ -44,7 +45,7 @@ def test_explicit_password_overrides_password_from_query() -> None:
     "url",
     [
         "https://pan.baidu.com/not-share/1AbCd",
-        "https://cloud.189.cn/t/share",
+        "https://cloud.189.cn/t/",
         "https://pan.xunlei.com/not-share/XL_123",
         "https://www.guangyapan.com/s/",
     ],

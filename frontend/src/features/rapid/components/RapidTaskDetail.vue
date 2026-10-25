@@ -26,6 +26,7 @@ import {
   targetLabel,
   taskFileName,
   taskSummary,
+  transferModeLabel,
   userFacingError,
 } from '../utils'
 import RapidPosterThumb from './RapidPosterThumb.vue'
@@ -111,6 +112,7 @@ const rows = computed(() => {
     { k: '来源路径', v: current.source_path || current.source_identity || '—' },
     { k: '目标类型', v: targetLabel(current.target_type) },
     { k: '目标目录', v: current.target_cid || '—' },
+    { k: '传输方式', v: transferModeLabel(current.transfer_mode) },
   ]
   if (current.total_bytes > 0) out.push({ k: '文件大小', v: formatBytes(current.total_bytes) })
   out.push({ k: '创建时间', v: formatDateTime(current.created_at) })

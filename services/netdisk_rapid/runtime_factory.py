@@ -1,46 +1,37 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI
 
 from core.bool_flags import parse_bool_flag
 from core.http.clients import get_http_client
+from services.netdisk_connections.task_secrets import TaskSecretService
 from services.netdisk_rapid.async_utils import maybe_await
 from services.netdisk_rapid.batch_coordinator import BatchExpansionWorker, BatchTransferCoordinator
-from services.netdisk_rapid.dynamic_storage import DynamicOpenListStorageManager, TempResourceCleanupService
+from services.netdisk_rapid.credentials import RapidCredentialStore
+from services.netdisk_rapid.errors import NetdiskRapidError
 from services.netdisk_rapid.facade import NetdiskRapidFacade
 from services.netdisk_rapid.factory import build_runtime_config
-from services.netdisk_rapid.ingest_executor import OpenListIngestExecutor
-from services.netdisk_rapid.managed_source_cleaner import ManagedSourceCleaner
-from services.netdisk_rapid.models import RangeReader, RapidUploadRequest, RapidUploadResult
-from services.netdisk_rapid.openlist_adapter import OpenListAdapter
-from services.netdisk_rapid.openlist_capabilities import OpenListCapabilityGateway
-from services.netdisk_rapid.openlist_client import OpenListHttpApiClient
-from services.netdisk_rapid.openlist_fallback import OpenListFallbackResolver
-from services.netdisk_rapid.openlist_move_target import OpenListMoveTargetResolver, Pan115CidPathGateway
-from services.netdisk_rapid.openlist_rapid_executor import OpenListRapidExecutor
-from services.netdisk_rapid.openlist_source_resolver import OpenListSourceResolver
-from services.netdisk_rapid.openlist_stock_share import StockOpenListShareStorageGateway
-from services.netdisk_rapid.openlist_storage_credentials import OpenListStorageCredentialGateway
-from services.netdisk_rapid.openlist_transfer_client import OpenListTransferClient
-from services.netdisk_rapid.openlist_transfer_executor import OpenListTransferExecutor
+from services.netdisk_rapid.native.executor import NativeRapidExecutor
+from services.netdisk_rapid.native.models import RouteSnapshot
+from services.netdisk_rapid.native.native_only import NativeOnlyRouteExecutor
+from services.netdisk_rapid.native.registry import NativeProviderRegistry
+from services.netdisk_rapid.native.spool import SpoolStore
+from services.netdisk_rapid.native.temp_cleanup import NativeTempResourceCleanupService
 from services.netdisk_rapid.options import RapidGlobalOptions
 from services.netdisk_rapid.persistent_store import PersistentNetdiskRapidStore
 from services.netdisk_rapid.proof import ProofBuilder, ProofRangeResolver
 from services.netdisk_rapid.provider_detector import ShareProviderDetector
-from services.netdisk_rapid.provider_execution_gate import ProviderExecutionGate
-from services.netdisk_rapid.quark_share_bridge import QuarkSavedShareCleanupAdapter, QuarkShareBridge
-from services.netdisk_rapid.quark_share_client import QuarkShareClient
 from services.netdisk_rapid.share_lister import RapidShareLister
-from services.netdisk_rapid.targets.pan115 import Pan115NormalRapidStrategy
-from services.netdisk_rapid.targets.pan115_open import Pan115OpenRapidStrategy
+from services.netdisk_rapid.targets.pan115 import Pan115NormalRapidStrategy, Pan115UploadWriter
 from services.netdisk_rapid.task_runner import NetdiskRapidTaskRunner
 from services.netdisk_rapid.task_service import NetdiskRapidTaskService
-from services.netdisk_rapid.task_store import AsyncInMemoryNetdiskRapidStore
 from services.netdisk_rapid.worker import NetdiskRapidWorker
 
 
@@ -52,6 +43,8 @@ class NetdiskRapidRuntime:
     facade: NetdiskRapidFacade
     batch_worker: BatchExpansionWorker | None = None
     cleanup_task: asyncio.Task | None = None
+    credentials: RapidCredentialStore | None = None
+    source_registry: NativeProviderRegistry | None = None
 
     async def shutdown(self) -> None:
         if self.batch_worker is not None:
@@ -65,222 +58,273 @@ class NetdiskRapidRuntime:
         await self.worker.drain_or_cancel()
 
 
-@dataclass(frozen=True)
-class _RuntimeComponents:
-    runner: NetdiskRapidTaskRunner
-    openlist_adapter: OpenListAdapter
-    capability_gateway: OpenListCapabilityGateway
-    cleanup_service: TempResourceCleanupService
-    share_lister: Any
-
-
 class _SharedHttpClientProxy:
-    async def get(self, *args: Any, **kwargs: Any) -> Any:
-        client = await get_http_client()
-        return await maybe_await(client.get(*args, **kwargs))
+    def __getattr__(self, name: str):
+        if name not in {"get", "post", "put", "patch", "delete", "head", "request", "stream"}:
+            raise AttributeError(name)
 
-    async def post(self, *args: Any, **kwargs: Any) -> Any:
-        client = await get_http_client()
-        return await maybe_await(client.post(*args, **kwargs))
+        async def request(*args: Any, **kwargs: Any):
+            client = await get_http_client()
+            return await maybe_await(getattr(client, name)(*args, **kwargs))
+
+        return request
+
+
+class _NativeRouteResolver:
+    def __init__(self, credentials: RapidCredentialStore):
+        self.credentials = credentials
+
+    async def snapshot_route(self, *, task_id, provider_id, requested_source_account_id, requested_target_account_id):
+        del task_id
+        from domain.netdisk_connections.enums import RouteMode
+
+        source_id = await self.credentials.get_provider_default(provider_id)
+        if requested_source_account_id is not None and requested_source_account_id != source_id:
+            raise NetdiskRapidError("NATIVE_ACCOUNT_UNAVAILABLE", "requested source account is unavailable")
+        if requested_target_account_id not in (None, "pan115"):
+            raise NetdiskRapidError("TARGET_AUTH_MISSING", "requested 115 target is unavailable")
+        source = await self.credentials.get_account(source_id) if source_id else None
+        return RouteSnapshot(
+            provider_id, source_id, "pan115", RouteMode.NATIVE_ONLY, RouteMode.NATIVE_ONLY, 1, source.credential_revision if source else None, 1, 100, True
+        )
+
+
+@asynccontextmanager
+async def _retired_creation_guard():
+    yield False
+
+
+class _NativeCapabilities:
+    def __init__(self, credentials):
+        self.credentials = credentials
+
+    async def get_capabilities(self, *, refresh=False):
+        del refresh
+        return {"mode": "native", "checked_at": datetime.now(UTC), "providers": await self.credentials.public_sources()}
 
 
 class NetdiskRapidRuntimeFactory:
-    def __init__(self, *, settings: Any, store: Any | None = None, usecase: Any | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        settings: Any,
+        store: Any | None = None,
+        usecase: Any | None = None,
+        source_registry: NativeProviderRegistry | None = None,
+        target_writer_factory: Any | None = None,
+        spool_root: str | Path | None = None,
+        http_client: Any | None = None,
+    ) -> None:
         self.settings = settings
         self._store = store
         self._usecase = usecase
+        self._source_registry = source_registry
+        self._target_writer_factory = target_writer_factory
+        self._spool_root = spool_root
+        self._http_client = http_client
         self._runtime: NetdiskRapidRuntime | None = None
 
     async def startup(self, app: FastAPI, *, task_registry: Any | None = None) -> NetdiskRapidRuntime | None:
+        del task_registry
         config = build_runtime_config(self.settings)
         if not config.enabled:
             return None
         if self._runtime is not None:
             app.state.netdisk_rapid = self._runtime
             return self._runtime
+        store = self._store if self._store is not None else PersistentNetdiskRapidStore()
+        credentials = RapidCredentialStore(store, settings=self.settings)
+        http_client = self._http_client or _SharedHttpClientProxy()
+        registry = self._source_registry or _build_source_registry(http_client, credentials, store, self.settings)
+        source_root = self._spool_root
+        if source_root is None:
+            db_path = getattr(store, "_db_path", None)
+            if db_path is not None:
+                source_root = Path(db_path).parent / "spool"
+            else:
+                from core.data_paths import resolve_file_with_data_fallback
 
-        persistent_runtime = self._store is not None or _has_any_runtime_transport(self.settings, config)
-        store = self._store or (PersistentNetdiskRapidStore() if persistent_runtime else AsyncInMemoryNetdiskRapidStore())
-        _wire_realtime_push(store, self.settings)
-        components = await self._build_runtime_components(store, config)
-        runner = self._usecase or components.runner
-        worker = NetdiskRapidWorker(usecase=runner)
-        service = NetdiskRapidTaskService(
+                resolved, _ = resolve_file_with_data_fallback("/data/netdisk_rapid/runtime.db", fallback_name="netdisk_rapid/runtime.db")
+                source_root = resolved.parent / "spool"
+        spool = SpoolStore(
+            source_root,
+            max_bytes=_safe_int(getattr(self.settings, "NETDISK_RAPID_SPOOL_MAX_BYTES", 100 * 1024**3), default=100 * 1024**3),
+            min_free_bytes=_safe_int(getattr(self.settings, "NETDISK_RAPID_SPOOL_MIN_FREE_BYTES", 1024**3), default=1024**3),
+        )
+        secrets = TaskSecretService(store=credentials)
+        # Key setup is lazy until encrypted rows or a password are actually used.
+        task_service = NetdiskRapidTaskService(
             store=store,
-            worker=worker,
-            global_options=RapidGlobalOptions(
-                batch_max_concurrency=_safe_int(getattr(self.settings, "NETDISK_RAPID_BATCH_MAX_CONCURRENCY", 2), default=2),
-            ),
+            global_options=RapidGlobalOptions(batch_max_concurrency=_safe_int(getattr(self.settings, "NETDISK_RAPID_BATCH_MAX_CONCURRENCY", 2), default=2)),
+            route_resolver=_NativeRouteResolver(credentials),
+            source_tree_registry=registry,
+            detector=ShareProviderDetector(),
+            task_secret_service=secrets,
+            legacy_creation_guard=_retired_creation_guard,
         )
+        task_service.native_only = True
+        lister = RapidShareLister(detector=ShareProviderDetector(), provider_bridges={}, dynamic_manager=None, native_registry=registry)
+        proof = ProofBuilder(store=store, resolver=ProofRangeResolver())
+        target_factory = self._target_writer_factory or (lambda kind, credential, **kwargs: _build_target_writer(kind, credential, proof))
+        executor = NativeRapidExecutor(
+            store=store,
+            source_registry=registry,
+            credential_resolver=credentials,
+            task_secret_service=secrets,
+            target_writer_factory=target_factory,
+            spool_store=spool,
+            ordinary_upload_enabled=True,
+        )
+        runner = self._usecase or NetdiskRapidTaskRunner(
+            store=store, ingest_executor=NativeOnlyRouteExecutor(native_executor=executor, task_secret_service=secrets)
+        )
+        worker = NetdiskRapidWorker(usecase=runner)
+        task_service.worker = worker
+        task_service.native_executor = executor
         batch_worker = BatchExpansionWorker(
-            coordinator=BatchTransferCoordinator(store=store, task_service=service, openlist_adapter=components.openlist_adapter)
+            coordinator=BatchTransferCoordinator(
+                store=store, task_service=task_service, openlist_adapter=None, source_tree_registry=registry, task_secret_service=secrets
+            )
         )
-        service.batch_worker = batch_worker
-        cleanup_task = (
-            asyncio.create_task(
+        task_service.batch_worker = batch_worker
+        facade = NetdiskRapidFacade(task_service, capability_gateway=_NativeCapabilities(credentials), share_lister=lister, legacy_openlist_frozen=True)
+        runtime = NetdiskRapidRuntime(store, worker, task_service, facade, batch_worker, credentials=credentials, source_registry=registry)
+        _wire_realtime_push(store, self.settings)
+        try:
+            await worker.start()
+            await batch_worker.start()
+            await task_service.resume_pending_and_interrupted()
+            batches, _ = await store.list_batches(limit=500, cursor=None, status=None)
+            for batch in batches:
+                if (
+                    batch.source_type == "provider_share_directory"
+                    and batch.target_type == "115_normal"
+                    and str(getattr(batch.route_mode, "value", batch.route_mode)) == "native_only"
+                    and batch.status.value in {"pending", "running"}
+                ):
+                    await batch_worker.enqueue_batch(batch.batch_id)
+            cleanup = NativeTempResourceCleanupService(
+                store=store,
+                provider_registry=registry,
+                credential_resolver=credentials,
+                fallback_adapter=None,
+                batch_size=_safe_int(getattr(self.settings, "NETDISK_RAPID_CLEANUP_BATCH_SIZE", 20), default=20),
+            )
+            runtime.cleanup_task = asyncio.create_task(
                 _cleanup_loop(
-                    components.cleanup_service,
+                    cleanup,
                     interval_seconds=_safe_int(getattr(self.settings, "NETDISK_RAPID_CLEANUP_INTERVAL_SECONDS", 300), default=300),
+                    task_secrets=secrets,
+                    store=store,
                 ),
                 name="netdisk-rapid-temp-cleanup",
             )
-            if persistent_runtime
-            else None
-        )
-        runtime = NetdiskRapidRuntime(
-            store=store,
-            worker=worker,
-            task_service=service,
-            facade=NetdiskRapidFacade(service, capability_gateway=components.capability_gateway, share_lister=components.share_lister),
-            batch_worker=batch_worker,
-            cleanup_task=cleanup_task,
-        )
-        await worker.start()
-        await batch_worker.start()
-        if persistent_runtime:
-            await service.resume_pending_and_interrupted()
+        except BaseException:
+            await runtime.shutdown()
+            raise
         self._runtime = runtime
         app.state.netdisk_rapid = runtime
         return runtime
 
-    async def _build_runtime_components(self, store: Any, config) -> _RuntimeComponents:
-        http_client = _SharedHttpClientProxy()
-        openlist_api = OpenListHttpApiClient(base_url=config.openlist_base_url or "", token=config.openlist_token or "", http_client=http_client)
-        credential_gateway = OpenListStorageCredentialGateway(openlist_api, ttl_seconds=60)
-        capability_gateway = OpenListCapabilityGateway(openlist_api, ttl_seconds=60, credential_gateway=credential_gateway)
-        stock_share_gateway = StockOpenListShareStorageGateway(openlist_api, aliyun_credential_gateway=credential_gateway)
-        openlist_adapter = OpenListAdapter(
-            base_url=config.openlist_base_url or "",
-            token=config.openlist_token or "",
-            api_client=openlist_api,
-            http_client=http_client,
-            dynamic_storage_gateway=stock_share_gateway,
-        )
-        dynamic_manager = DynamicOpenListStorageManager(
-            store=store,
-            adapter=openlist_adapter,
-            capability_gateway=capability_gateway,
-            ttl_seconds=_safe_int(getattr(self.settings, "NETDISK_RAPID_TEMP_RESOURCE_TTL_SECONDS", 3600), default=3600),
-        )
-        temp_ttl_seconds = _safe_int(getattr(self.settings, "NETDISK_RAPID_TEMP_RESOURCE_TTL_SECONDS", 3600), default=3600)
-        quark_bridge = QuarkShareBridge(
-            credential_gateway, QuarkShareClient(http_client), openlist_adapter, store=store, selection_lease_seconds=temp_ttl_seconds
-        )
-        uc_bridge = QuarkShareBridge(
-            credential_gateway,
-            QuarkShareClient(http_client, provider="uc"),
-            openlist_adapter,
-            store=store,
-            provider_name="uc_share",
-            credential_method="get_uc",
-            identity_prefix="uc-share",
-            display_name="UC",
-            selection_lease_seconds=temp_ttl_seconds,
-        )
-        provider_bridges = {"quark_share": quark_bridge, "uc_share": uc_bridge}
-        detector = ShareProviderDetector()
-        fallback = OpenListFallbackResolver(
-            adapter=openlist_adapter,
-            dynamic_manager=dynamic_manager,
-            provider_bridges=provider_bridges,
-        )
-        cleanup_adapter = QuarkSavedShareCleanupAdapter(provider_bridges, openlist_adapter)
-        cleanup_service = TempResourceCleanupService(
-            store=store,
-            adapter=cleanup_adapter,
-            batch_size=_safe_int(getattr(self.settings, "NETDISK_RAPID_CLEANUP_BATCH_SIZE", 20), default=20),
-        )
-        proof_builder = ProofBuilder(store=store, resolver=ProofRangeResolver())
-        normal_cookie = _settings_text(getattr(self.settings, "CLOUD115_COOKIE", ""))
-        normal_configured = bool(normal_cookie)
-        normal_target = (
-            Pan115NormalRapidStrategy(cookie=normal_cookie, http_client=http_client, proof_builder=proof_builder)
-            if normal_configured
-            else _DisabledRapidTarget("115_normal")
-        )
-        open_access_token = _settings_text(getattr(self.settings, "CLOUD115_OPEN_ACCESS_TOKEN", ""))
-        open_refresh_token = _settings_text(getattr(self.settings, "CLOUD115_OPEN_REFRESH_TOKEN", ""))
-        open_token_provider = _StaticOpenTokenProvider(open_access_token, open_refresh_token or None)
-        open_configured = bool(open_access_token)
-        open_target = (
-            Pan115OpenRapidStrategy(http_client=http_client, proof_builder=proof_builder, token_provider=open_token_provider)
-            if open_configured
-            else _DisabledRapidTarget("115_open")
-        )
-        targets = {"115_normal": normal_target, "115_open": open_target}
-        share_lister = RapidShareLister(
-            detector=detector,
-            provider_bridges=provider_bridges,
-            dynamic_manager=dynamic_manager,
-        )
-        transfer_client = OpenListTransferClient(
-            base_url=config.openlist_base_url or "",
-            token=config.openlist_token or "",
-            http_client=http_client,
-        )
-        transfer_target_resolver = OpenListMoveTargetResolver(
-            openlist_api=openlist_api,
-            cid_gateway=Pan115CidPathGateway(sdk_client_factory=lambda: _build_pan115_sdk_client(normal_cookie)),
-        )
-        source_resolver = OpenListSourceResolver(
-            store=store,
-            detector=detector,
-            openlist_adapter=openlist_adapter,
-            fallback_resolver=fallback,
-            capability_gateway=capability_gateway,
-        )
-        rapid_executor = OpenListRapidExecutor(targets=targets)
-        transfer_executor = OpenListTransferExecutor(
-            store=store,
-            openlist_api=openlist_api,
-            target_resolver=transfer_target_resolver,
-            transfer_client=transfer_client,
-        )
-        ingest_executor = OpenListIngestExecutor(
-            source_resolver=source_resolver,
-            rapid_executor=rapid_executor,
-            transfer_executor=transfer_executor,
-            cleaner=ManagedSourceCleaner(store=store, cleanup_adapter=cleanup_adapter),
-            execution_gate=ProviderExecutionGate({"guangya_share": 1}),
-        )
-        return _RuntimeComponents(
-            runner=NetdiskRapidTaskRunner(
-                store=store,
-                ingest_executor=ingest_executor,
-            ),
-            openlist_adapter=openlist_adapter,
-            capability_gateway=capability_gateway,
-            cleanup_service=cleanup_service,
-            share_lister=share_lister,
-        )
-
     async def shutdown(self, app: FastAPI) -> None:
-        runtime = self._runtime or getattr(app.state, "netdisk_rapid", None)
-        if runtime is None:
-            return
-        await runtime.shutdown()
-        self._runtime = None
-        app.state.netdisk_rapid = None
+        runtime = self._runtime
+        if runtime is not None:
+            await runtime.shutdown()
+            self._runtime = None
+            app.state.netdisk_rapid = None
 
 
-def build_probe_capability_gateway(*, base_url: str, token: str) -> OpenListCapabilityGateway:
-    """Build a one-shot capability gateway bound to the given base_url/token.
+def _build_source_registry(http_client, credentials, store, settings):
+    from services.netdisk_rapid.native.providers.aliyun import AliyunNativeSourceProvider
+    from services.netdisk_rapid.native.providers.baidu import BaiduNativeSourceProvider
+    from services.netdisk_rapid.native.providers.cloud189 import Cloud189NativeSourceProvider
+    from services.netdisk_rapid.native.providers.guangya import GuangyaNativeSourceProvider
+    from services.netdisk_rapid.native.providers.pan123 import Pan123NativeSourceProvider
+    from services.netdisk_rapid.native.providers.pikpak import PikPakNativeSourceProvider
+    from services.netdisk_rapid.native.providers.quark_uc import QuarkNativeSourceProvider, UcNativeSourceProvider
+    from services.netdisk_rapid.native.providers.thunder import ThunderNativeSourceProvider
 
-    Used by the "test connection before save" probe endpoint: it must exercise the
-    values currently typed into the form, not the (possibly stale) runtime singleton.
-    TTL is tiny so a fresh probe never returns a cached verdict from a prior call.
-    """
-    http_client = _SharedHttpClientProxy()
-    openlist_api = OpenListHttpApiClient(base_url=base_url or "", token=token or "", http_client=http_client)
-    credential_gateway = OpenListStorageCredentialGateway(openlist_api, ttl_seconds=1)
-    return OpenListCapabilityGateway(openlist_api, ttl_seconds=1, credential_gateway=credential_gateway)
+    providers = []
+    managed = {"aliyun", "baidu", "cloud189", "quark", "uc", "thunder", "guangya"}
+    for constructor in (
+        AliyunNativeSourceProvider,
+        BaiduNativeSourceProvider,
+        QuarkNativeSourceProvider,
+        UcNativeSourceProvider,
+        Pan123NativeSourceProvider,
+        PikPakNativeSourceProvider,
+        Cloud189NativeSourceProvider,
+        ThunderNativeSourceProvider,
+        GuangyaNativeSourceProvider,
+    ):
+        kwargs = {"http_client": http_client, "credential_resolver": credentials}
+        if constructor.provider_id in managed:
+            kwargs.update(store=store, temp_resource_ttl_seconds=_safe_int(getattr(settings, "NETDISK_RAPID_TEMP_RESOURCE_TTL_SECONDS", 3600), default=3600))
+        providers.append(constructor(**kwargs))
+        if constructor.provider_id in {"quark", "uc"}:
+            providers[-1].direct_download_first = True
+    return NativeProviderRegistry(tuple(providers))
 
 
-def _has_any_runtime_transport(settings: Any, config) -> bool:
-    openlist_configured = bool(config.openlist_base_url and config.openlist_token)
-    normal_configured = bool(_settings_text(getattr(settings, "CLOUD115_COOKIE", "")))
-    open_configured = bool(_settings_text(getattr(settings, "CLOUD115_OPEN_ACCESS_TOKEN", "")))
-    return openlist_configured or normal_configured or open_configured
+def _build_target_writer(kind, credential, proof):
+    if kind != "115_normal":
+        raise NetdiskRapidError("TARGET_TYPE_RETIRED", "Rapid supports the 115 Cookie target")
+    cookie = str(credential.values.get("cookie") or "") if credential is not None else ""
+    if not cookie:
+        raise NetdiskRapidError("TARGET_AUTH_MISSING", "115 Cookie is not configured")
+    sdk = _build_pan115_sdk_client(cookie)
+    return Pan115UploadWriter(
+        rapid_strategy=Pan115NormalRapidStrategy(cookie=cookie, sdk_client=sdk, proof_builder=proof),
+        sdk_client=sdk,
+        metadata_loader=lambda file_id: _load_pan115_metadata(sdk, file_id),
+    )
+
+
+async def _load_pan115_metadata(sdk_client, file_id):
+    payload = await maybe_await(sdk_client.fs_file(file_id, async_=True))
+    if not isinstance(payload, dict) or payload.get("state") is not True:
+        raise NetdiskRapidError("TARGET_UPLOAD_VERIFY_FAILED", "115 target metadata response failed")
+    rows = payload.get("data")
+    row = rows[0] if isinstance(rows, list) and rows else rows
+    if not isinstance(row, dict):
+        raise NetdiskRapidError("TARGET_UPLOAD_VERIFY_FAILED", "115 target metadata is unavailable")
+    return {
+        "file_id": row.get("file_id") or row.get("fid") or row.get("id"),
+        "name": row.get("file_name") or row.get("n") or row.get("name"),
+        "size": row.get("file_size") if "file_size" in row else row.get("s", row.get("size")),
+        "sha1": row.get("sha1") or row.get("sha"),
+        "parent_id": row.get("parent_id") or row.get("cid") or row.get("pid"),
+    }
+
+
+async def _cleanup_loop(cleanup_service, *, interval_seconds, task_secrets=None, store=None):
+    while True:
+        cleanup_once = asyncio.create_task(_cleanup_once(cleanup_service, task_secrets, store), name="netdisk-rapid-temp-cleanup-once")
+        try:
+            await asyncio.shield(cleanup_once)
+        except asyncio.CancelledError:
+            await cleanup_once
+            raise
+        await asyncio.sleep(max(1, interval_seconds))
+
+
+async def _cleanup_once(cleanup_service, task_secrets, store):
+    now = datetime.now(UTC)
+    await cleanup_service.run_once(now)
+    if task_secrets is None or store is None:
+        return
+
+    async def owner_state(owner_type, owner_id, provider_id):
+        from services.netdisk_rapid.provider_registry import connection_provider_id
+
+        record = await (store.get_task(owner_id) if owner_type == "task" else store.get_batch(owner_id))
+        if record is None:
+            return None
+        if connection_provider_id(record.provider) != provider_id:
+            return "unknown"
+        return record.status
+
+    await task_secrets.cleanup_report(before=now, limit=cleanup_service.batch_size, owner_state=owner_state)
 
 
 def _wire_realtime_push(store: Any, settings: Any) -> None:
@@ -335,33 +379,6 @@ def _get_factory_logger():
         return None
 
 
-class _DisabledRapidTarget:
-    def __init__(self, target_type: str) -> None:
-        self.target_type = target_type
-
-    async def rapid_upload(self, request: RapidUploadRequest, range_reader: RangeReader | None) -> RapidUploadResult:
-        return RapidUploadResult(
-            False,
-            None,
-            None,
-            False,
-            "TARGET_TRANSPORT_NOT_CONFIGURED",
-            f"target transport is not configured: {self.target_type}",
-        )
-
-
-class _StaticOpenTokenProvider:
-    def __init__(self, access_token: str, refresh_token: str | None) -> None:
-        self._access_token = access_token
-        self._refresh_token = refresh_token
-
-    async def get_access_token(self) -> str:
-        return self._access_token
-
-    async def refresh_access_token(self) -> str:
-        return self._access_token
-
-
 def _safe_int(value: object, *, default: int) -> int:
     if isinstance(value, bool):
         return default
@@ -381,17 +398,6 @@ def _build_pan115_sdk_client(cookie: str) -> object:
     if not cookie:
         raise ValueError("115 cookie is required for a custom target directory")
     from integrations.cloud115.client import _create_p115_sdk
+    from services.netdisk_rapid.targets.pan115_sdk_response import bind_upload_response_parser
 
-    return _create_p115_sdk(cookie)
-
-
-async def _cleanup_loop(cleanup_service: TempResourceCleanupService, *, interval_seconds: int) -> None:
-    interval = max(60, int(interval_seconds or 300))
-    while True:
-        cleanup_once = asyncio.create_task(cleanup_service.run_once(datetime.now(UTC)), name="netdisk-rapid-temp-cleanup-once")
-        try:
-            await asyncio.shield(cleanup_once)
-        except asyncio.CancelledError:
-            await cleanup_once
-            raise
-        await asyncio.sleep(interval)
+    return bind_upload_response_parser(_create_p115_sdk(cookie))

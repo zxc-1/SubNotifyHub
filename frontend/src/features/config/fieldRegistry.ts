@@ -268,19 +268,6 @@ export const FIELD_REGISTRY: Record<string, FieldMeta> = {
     service: 'rapid',
     type: 'checkbox',
   },
-  cloud115_rapid_openlist_base_url: {
-    group: 'cloud115',
-    field: 'rapid_openlist_base_url',
-    service: 'rapid',
-    type: 'string',
-  },
-  cloud115_rapid_openlist_token: {
-    group: 'cloud115',
-    field: 'rapid_openlist_token',
-    service: 'rapid',
-    type: 'string',
-    sensitive: true,
-  },
   cloud115_rapid_batch_max_concurrency: {
     group: 'cloud115',
     field: 'rapid_batch_max_concurrency',

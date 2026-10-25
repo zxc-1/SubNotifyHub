@@ -2,1013 +2,479 @@ from __future__ import annotations
 
 import asyncio
 import json
-from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
-from urllib.parse import parse_qs, urlparse
 
+import httpx
 import pytest
 from fastapi import FastAPI
 
-from services.netdisk_rapid import runtime_factory as runtime_factory_module
-from services.netdisk_rapid.batch_coordinator import BatchTransferCoordinator
-from services.netdisk_rapid.dynamic_storage import DynamicOpenListStorageManager, TempResourceCleanupService
-from services.netdisk_rapid.errors import NetdiskRapidError
-from services.netdisk_rapid.models import (
-    DetectedShare,
-    TaskStatus,
-    TemporaryResourceRecord,
-    TransferMode,
-)
-from services.netdisk_rapid.openlist_adapter import OpenListAdapter
-from services.netdisk_rapid.openlist_capabilities import OpenListProviderCapability
-from services.netdisk_rapid.openlist_client import OpenListPage
-from services.netdisk_rapid.options import RapidBatchOptions, RapidGlobalOptions
+from admin.routes_base import get_admin_user
+from admin.routes_netdisk_rapid import router
+from services.netdisk_rapid.persistent_store import PersistentNetdiskRapidStore
 from services.netdisk_rapid.runtime_factory import NetdiskRapidRuntimeFactory
-from services.netdisk_rapid.task_service import NetdiskRapidTaskService
 from services.netdisk_rapid.task_store import AsyncInMemoryNetdiskRapidStore
-from services.netdisk_rapid.worker import WorkerTaskContext
 from tests.integration.netdisk_rapid_powerlist_fake_support import (
-    POWERLIST_OPENLIST_TOKEN,
-    POWERLIST_RUNTIME_CASES,
-    PowerListRuntimeCase,
-    PowerListRuntimeFakeServer,
+    CONTENT,
+    NATIVE_RUNTIME_CASES,
+    TARGET_CID,
+    NativeHTTPFakeServer,
+    NativePan115SDKBoundary,
+    synthetic_credentials,
 )
 
 pytestmark = pytest.mark.asyncio
 
 
-class FakeCapabilityGateway:
-    def __init__(self, mode: str) -> None:
-        self.mode = mode
-        self.calls = 0
-
-    async def require_temporary_storage(self, provider: str):
-        self.calls += 1
-        if self.mode == "not_configured":
-            raise NetdiskRapidError("OPENLIST_PROVIDER_NOT_CONFIGURED", "driver is not configured")
-        if self.mode == "legacy":
-            return None
-        return OpenListProviderCapability(provider, True, True)
-
-
-def quark_share() -> DetectedShare:
-    return DetectedShare("quark_share", "qid", None, "https://pan.quark.cn/s/qid", "high")
-
-
-def dynamic_manager(store, openlist_adapter, *, mode: str) -> DynamicOpenListStorageManager:
-    return DynamicOpenListStorageManager(
-        store=store,
-        adapter=openlist_adapter,
-        capability_gateway=FakeCapabilityGateway(mode),
-        ttl_seconds=60,
-    )
-
-
 @pytest.fixture(autouse=True)
-def _stub_source_host_resolution(monkeypatch: pytest.MonkeyPatch) -> None:
-    # FakeOpenListApi 使用的 download.invalid 在部分环境会被 DNS 兜底解析到 198.18/15，
-    # 从而触发 SSRF 拦截。仅把该假主机钉到公网 IP，避免集成测试依赖本机 DNS。
-    import socket as _socket
+def external_boundaries(monkeypatch):
+    import socket
 
-    original = _socket.getaddrinfo
+    import p115oss.api
 
-    def _fake_getaddrinfo(host, port=None, *args, **kwargs):
-        if str(host).rstrip(".").lower() in {"download.invalid", "openlist.fake"}:
-            return [(_socket.AF_INET, _socket.SOCK_STREAM, 6, "", ("93.184.216.34", port or 443))]
-        return original(host, port, *args, **kwargs)
-
-    monkeypatch.setattr("services.netdisk_rapid.range_reader.socket.getaddrinfo", _fake_getaddrinfo)
-
-
-class FakeResponse:
-    def __init__(self, payload: dict[str, object], status_code: int = 200, content: bytes = b"") -> None:
-        self._payload = payload
-        self.status_code = status_code
-        self.content = content
-        self.headers = {"Content-Range": "bytes 0-0/6", "Content-Length": "1"}
-
-    def json(self) -> dict[str, object]:
-        return self._payload
-
-    def raise_for_status(self) -> None:
-        return None
-
-
-class RuntimeOpenListTransferFakeServer:
-    base_url = "https://openlist.fake"
-    quark_share_url = "https://pan.quark.cn/s/move-share"
-    readonly_share_url = "https://www.123pan.com/s/copy-share"
-    file_name = "Movie.mkv"
-    file_size = 2_111_126_885
-
-    def __init__(self) -> None:
-        self.move_submissions = 0
-        self.copy_submissions = 0
-        self.source_body_ranges: list[str] = []
-        self.rapid_upload_calls = 0
-        self.move_info_calls = 0
-        self.copy_info_calls = 0
-        self.move_cancel_calls = 0
-        self.move_retry_calls = 0
-        self.saved_folder_name: str | None = None
-        self.source_exists = False
-        self.dynamic_mount_path: str | None = None
-        self.dynamic_storage_exists = False
-        self.dynamic_storage_deleted = False
-        self.target_exists = False
-
-    @property
-    def source_path(self) -> str:
-        if self.saved_folder_name is None:
-            raise AssertionError("temporary source folder has not been created")
-        return f"/夸克网盘/{self.saved_folder_name}/{self.file_name}"
-
-    @property
-    def readonly_source_path(self) -> str:
-        if self.dynamic_mount_path is None:
-            raise AssertionError("readonly source mount has not been created")
-        return f"{self.dynamic_mount_path}/{self.file_name}"
-
-    async def get(self, url: str, **kwargs) -> FakeResponse:
-        parsed = urlparse(url)
-        path = parsed.path
-        if parsed.netloc == "openlist.fake" and path == "/api/admin/storage/capabilities":
-            return FakeResponse(
-                {
-                    "code": 200,
-                    "data": {
-                        "version": 1,
-                        "providers": [
-                            {
-                                "provider": "quark_share",
-                                "configured": True,
-                                "temporary_storage": True,
-                            },
-                            {
-                                "provider": "123_share",
-                                "configured": True,
-                                "temporary_storage": True,
-                            },
-                        ],
-                    },
-                }
-            )
-        if parsed.netloc == "openlist.fake" and path == "/api/admin/storage/list":
-            return FakeResponse(
-                {
-                    "code": 200,
-                    "data": {
-                        "content": [
-                            {"id": 1, "driver": "Quark", "mount_path": "/夸克网盘", "status": "work"},
-                            {"id": 2, "driver": "115 Open", "mount_path": "/115网盘", "status": "work"},
-                        ]
-                    },
-                }
-            )
-        if parsed.netloc == "openlist.fake" and path == "/api/admin/storage/get":
-            assert parse_qs(parsed.query) == {"id": ["1"]}
-            return FakeResponse({"code": 200, "data": {"id": 1, "addition": json.dumps({"cookie": "fixture-cookie"})}})
-        if parsed.netloc == "openlist.fake" and path == "/raw/Movie.mkv":
-            raw_range = str((kwargs.get("headers") or {}).get("Range") or "")
-            assert raw_range.startswith("bytes=")
-            start_s, end_s = raw_range.removeprefix("bytes=").split("-", 1)
-            start, end = int(start_s), int(end_s)
-            assert 0 <= start <= end < self.file_size
-            assert end - start + 1 <= 128 * 1024
-            self.source_body_ranges.append(raw_range)
-            content = b"x" * (end - start + 1)
-            response = FakeResponse({}, status_code=206, content=content)
-            response.headers = {
-                "Content-Range": f"bytes {start}-{end}/{self.file_size}",
-                "Content-Length": str(len(content)),
-            }
-            return response
-        if parsed.netloc == "drive-pc.quark.cn" and path.endswith("/share/sharepage/detail"):
-            return FakeResponse(
-                {
-                    "status": 200,
-                    "code": 0,
-                    "data": {
-                        "list": [
-                            {
-                                "fid": "source-file",
-                                "pdir_fid": "0",
-                                "file_name": self.file_name,
-                                "size": self.file_size,
-                                "dir": False,
-                                "share_fid_token": "source-token",
-                            }
-                        ]
-                    },
-                }
-            )
-        raise AssertionError(f"unexpected fake GET: {parsed.netloc}{path}")
-
-    async def post(self, url: str, **kwargs) -> FakeResponse:
-        parsed = urlparse(url)
-        path = parsed.path
-        if parsed.netloc == "uplb.115.com":
-            self.rapid_upload_calls += 1
-            return FakeResponse({"status": 0})
-        if parsed.netloc == "drive-pc.quark.cn":
-            return self._post_quark(path, kwargs)
-        if parsed.netloc == "openlist.fake":
-            return self._post_openlist(path, kwargs)
-        raise AssertionError(f"unexpected fake POST: {parsed.netloc}{path}")
-
-    def _post_quark(self, path: str, kwargs) -> FakeResponse:
-        if path.endswith("/share/sharepage/token"):
-            return FakeResponse({"status": 200, "code": 0, "data": {"stoken": "share-token"}})
-        if path.endswith("/file"):
-            self.saved_folder_name = str(kwargs["json"]["file_name"])
-            return FakeResponse({"status": 200, "code": 0, "data": {"fid": "temp-folder"}})
-        if path.endswith("/share/sharepage/save"):
-            self.source_exists = True
-            return FakeResponse({"status": 200, "code": 0, "data": {"task_id": "quark-save-1"}})
-        if path.endswith("/file/delete"):
-            self.source_exists = False
-            return FakeResponse({"status": 200, "code": 0, "data": {}})
-        raise AssertionError(f"unexpected fake Quark POST: {path}")
-
-    def _post_openlist(self, path: str, kwargs) -> FakeResponse:
-        if path == "/api/admin/storage/create":
-            payload = kwargs["json"]
-            assert payload["driver"] == "123PanShare"
-            assert payload["web_proxy"] is True
-            self.dynamic_mount_path = str(payload["mount_path"])
-            self.dynamic_storage_exists = True
-            self.dynamic_storage_deleted = False
-            return FakeResponse({"code": 200, "data": {"id": 3}})
-        if path == "/api/admin/storage/delete":
-            assert kwargs["params"] == {"id": "3"}
-            self.dynamic_storage_exists = False
-            self.dynamic_storage_deleted = True
-            return FakeResponse({"code": 200, "data": {}})
-        if path == "/api/fs/list":
-            payload = kwargs["json"]
-            if self.dynamic_storage_exists and payload["path"] == self.dynamic_mount_path:
-                return FakeResponse(
-                    {
-                        "code": 200,
-                        "data": {
-                            "content": [
-                                {
-                                    "name": self.file_name,
-                                    "path": self.readonly_source_path,
-                                    "size": self.file_size,
-                                    "is_dir": False,
-                                }
-                            ],
-                            "total": 1,
-                        },
-                    }
-                )
-            return FakeResponse({"code": 200, "data": {"content": [], "total": 0}})
-        if path == "/api/fs/get":
-            return self._openlist_get(str(kwargs["json"]["path"]))
-        if path == "/api/fs/copy":
-            self.copy_submissions += 1
-            payload = kwargs["json"]
-            assert payload == {
-                "src_dir": self.readonly_source_path.rsplit("/", 1)[0],
-                "dst_dir": "/115网盘",
-                "names": [self.file_name],
-                "overwrite": False,
-                "skip_existing": False,
-            }
-            return FakeResponse(
-                {
-                    "code": 200,
-                    "data": {
-                        "tasks": [
-                            {
-                                "id": "copy-1",
-                                "state": "pending",
-                                "status": "pending",
-                                "progress": 0,
-                                "total_bytes": self.file_size,
-                            }
-                        ]
-                    },
-                }
-            )
-        if path == "/api/fs/move":
-            self.move_submissions += 1
-            payload = kwargs["json"]
-            assert payload == {
-                "src_dir": self.source_path.rsplit("/", 1)[0],
-                "dst_dir": "/115网盘",
-                "names": [self.file_name],
-                "overwrite": False,
-                "skip_existing": False,
-            }
-            return FakeResponse(
-                {
-                    "code": 200,
-                    "data": {
-                        "tasks": [
-                            {
-                                "id": "move-1",
-                                "state": "pending",
-                                "status": "pending",
-                                "progress": 0,
-                                "total_bytes": self.file_size,
-                            }
-                        ]
-                    },
-                }
-            )
-        if path.startswith("/api/task/"):
-            return self._post_openlist_task(path, kwargs)
-        raise AssertionError(f"unexpected fake OpenList POST: {path}")
-
-    def _post_openlist_task(self, path: str, kwargs) -> FakeResponse:
-        if path == "/api/task/copy/info":
-            assert kwargs["params"] == {"tid": "copy-1"}
-            self.copy_info_calls += 1
-            if self.copy_info_calls == 1:
-                state = "running"
-                progress = 50
-            else:
-                state = "succeeded"
-                progress = 100
-                self.target_exists = True
-            return FakeResponse(
-                {
-                    "code": 200,
-                    "data": {
-                        "task": {
-                            "id": "copy-1",
-                            "state": state,
-                            "status": state,
-                            "progress": progress,
-                            "total_bytes": self.file_size,
-                        }
-                    },
-                }
-            )
-        if path == "/api/task/move/info":
-            assert kwargs["params"] == {"tid": "move-1"}
-            self.move_info_calls += 1
-            if self.move_info_calls == 1:
-                state = "running"
-                progress = 50
-            else:
-                state = "succeeded"
-                progress = 100
-                self.source_exists = False
-                self.target_exists = True
-            return FakeResponse(
-                {
-                    "code": 200,
-                    "data": {
-                        "task": {
-                            "id": "move-1",
-                            "state": state,
-                            "status": state,
-                            "progress": progress,
-                            "total_bytes": self.file_size,
-                        }
-                    },
-                }
-            )
-        if path == "/api/task/move/cancel":
-            assert kwargs["params"] == {"tid": "move-1"}
-            self.move_cancel_calls += 1
-            return FakeResponse({"code": 200, "data": {}})
-        if path == "/api/task/move/retry":
-            assert kwargs["params"] == {"tid": "move-1"}
-            self.move_retry_calls += 1
-            return FakeResponse({"code": 200, "data": {}})
-        raise AssertionError(f"unexpected fake OpenList task POST: {path}")
-
-    def _openlist_get(self, path: str) -> FakeResponse:
-        if path == "/115网盘":
-            return FakeResponse({"code": 200, "data": {"path": path, "name": "115网盘", "size": 0, "is_dir": True}})
-        if self.saved_folder_name is not None and path == self.source_path and self.source_exists:
-            return FakeResponse(
-                {
-                    "code": 200,
-                    "data": {
-                        "path": path,
-                        "name": self.file_name,
-                        "size": self.file_size,
-                        "is_dir": False,
-                        "hashinfo": "sha1:" + "A" * 40,
-                        "raw_url": f"{self.base_url}/raw/{self.file_name}",
-                    },
-                }
-            )
-        if self.dynamic_storage_exists and path == self.readonly_source_path:
-            return FakeResponse(
-                {
-                    "code": 200,
-                    "data": {
-                        "path": path,
-                        "name": self.file_name,
-                        "size": self.file_size,
-                        "is_dir": False,
-                        "raw_url": f"{self.base_url}/raw/{self.file_name}",
-                    },
-                }
-            )
-        target_path = f"/115网盘/{self.file_name}"
-        if path == target_path and self.target_exists:
-            return FakeResponse({"code": 200, "data": {"path": path, "name": self.file_name, "size": self.file_size, "is_dir": False}})
-        return FakeResponse({"code": 500, "message": "object not found"})
-
-
-class FakeRangeHttp:
-    def __init__(self, data: bytes = b"abcdef") -> None:
-        self.data = data
-        self.calls: list[dict[str, str]] = []
-
-    def get(self, url: str, headers: dict[str, str] | None = None) -> FakeResponse:
-        request_headers = headers or {}
-        self.calls.append(request_headers)
-        raw_range = request_headers.get("Range", "bytes=0-0")
-        start_s, end_s = raw_range.removeprefix("bytes=").split("-", 1)
-        start, end = int(start_s), int(end_s)
-        body = self.data[start : end + 1]
-        response = FakeResponse({}, status_code=206, content=body)
-        response.headers = {"Content-Range": f"bytes {start}-{end}/{len(self.data)}", "Content-Length": str(len(body))}
-        return response
-
-
-class FakeOpenListApi:
-    def __init__(self) -> None:
-        self.created = 0
-        self.deleted: list[str] = []
-
-    def get_path_item(self, path: str) -> dict[str, object]:
-        return {
-            "name": path.rsplit("/", 1)[-1],
-            "path": path,
-            "size": 6,
-            "is_dir": False,
-            "hashinfo": "sha1:" + "A" * 40,
-            "raw_url": "https://download.invalid/a",
-        }
-
-    def get_share_item(self, share_id: str, password: str | None, entry_path: str | None = None) -> dict[str, object]:
-        return self.get_path_item(entry_path or "/share/a.mkv")
-
-    def list_path(self, path: str, page: int = 1, per_page: int = 100) -> OpenListPage:
-        if page == 1:
-            return OpenListPage(
-                (
-                    self.get_path_item(f"{path}/a.mkv"),
-                    {"name": "sub", "path": f"{path}/sub", "size": 0, "is_dir": True},
-                ),
-                page,
-                per_page,
-                total=3,
-            )
-        return OpenListPage((self.get_path_item(f"{path}/b.mkv"),), page, per_page, total=3)
-
-    def create_temporary_storage(self, detected: DetectedShare) -> TemporaryResourceRecord:
-        self.created += 1
-        return TemporaryResourceRecord(
-            "upstream-id",
-            "openlist_storage",
-            detected.provider,
-            f"/tmp/{detected.share_id}",
-            None,
-            detected.share_id,
-            datetime.now(UTC) + timedelta(seconds=60),
-            "pending",
-        )
-
-    def get_dynamic_share_item(self, temporary: TemporaryResourceRecord) -> dict[str, object]:
-        return self.get_path_item(f"{temporary.mount_path}/a.mkv")
-
-    def delete_temporary_storage(self, temporary: TemporaryResourceRecord) -> None:
-        self.deleted.append(temporary.resource_id)
-
-
-async def test_fake_server_discovered_quark_creates_once_and_continues() -> None:
-    store = AsyncInMemoryNetdiskRapidStore()
-    openlist_api = FakeOpenListApi()
-    adapter = OpenListAdapter(base_url="http://openlist.fake", token="token", api_client=openlist_api)
-    gateway = FakeCapabilityGateway("ready")
-    manager = DynamicOpenListStorageManager(
-        store=store,
-        adapter=adapter,
-        capability_gateway=gateway,
-        ttl_seconds=60,
+    monkeypatch.setattr(
+        socket, "getaddrinfo", lambda host, port=None, *args, **kwargs: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port or 443))]
+    )
+    monkeypatch.setattr(
+        p115oss.api,
+        "upload_token",
+        lambda **kwargs: {"StatusCode": 200, "AccessKeyId": "synthetic", "AccessKeySecret": "synthetic", "SecurityToken": "synthetic"},
     )
 
-    lease = await manager.acquire(quark_share(), owner_id="task-1")
 
-    assert gateway.calls == 1
-    assert openlist_api.created == 1
-    assert lease.source.path == "/tmp/qid/a.mkv"
+@asynccontextmanager
+async def native_app(tmp_path, monkeypatch, server, sdk, *, openlist_url="", store=None):
+    def build_sdk(cookie):
+        assert cookie == "UID=synthetic"
+        return sdk
 
-
-async def test_fake_server_unconfigured_quark_never_creates_storage() -> None:
-    store = AsyncInMemoryNetdiskRapidStore()
-    openlist_api = FakeOpenListApi()
-    adapter = OpenListAdapter(base_url="http://openlist.fake", token="token", api_client=openlist_api)
-    manager = dynamic_manager(store, adapter, mode="not_configured")
-
-    with pytest.raises(NetdiskRapidError) as exc:
-        await manager.acquire(quark_share(), owner_id="task-1")
-
-    assert exc.value.code == "OPENLIST_PROVIDER_NOT_CONFIGURED"
-    assert openlist_api.created == 0
-
-
-async def test_fake_server_legacy_endpoint_attempts_create() -> None:
-    store = AsyncInMemoryNetdiskRapidStore()
-    openlist_api = FakeOpenListApi()
-    adapter = OpenListAdapter(base_url="http://openlist.fake", token="token", api_client=openlist_api)
-    manager = dynamic_manager(store, adapter, mode="legacy")
-
-    lease = await manager.acquire(quark_share(), owner_id="task-1")
-
-    assert lease.temporary.provider == "quark_share"
-    assert openlist_api.created == 1
-
-
-class RecordingWorker:
-    def __init__(self) -> None:
-        self.enqueued: list[str] = []
-
-    async def enqueue_task(self, task_id: str) -> None:
-        self.enqueued.append(task_id)
-
-
-async def test_fake_server_dynamic_storage_cleanup_and_batch_pagination() -> None:
-    store = AsyncInMemoryNetdiskRapidStore()
-    openlist_api = FakeOpenListApi()
-    adapter = OpenListAdapter(base_url="http://openlist.fake", token="token", api_client=openlist_api)
-    manager = dynamic_manager(store, adapter, mode="ready")
-    lease = await manager.acquire(quark_share(), owner_id="task-1")
-    await manager.release(lease.temporary.resource_id, "task-1", lease.temporary.lifecycle_version)
-    await store.upsert_temp_resource(lease.temporary.__class__(**{**lease.temporary.__dict__, "expires_at": datetime.now(UTC) - timedelta(seconds=1)}))
-
-    cleaned = await TempResourceCleanupService(store=store, adapter=adapter, batch_size=10).run_once(datetime.now(UTC))
-
-    assert cleaned == 1
-    assert openlist_api.deleted == [lease.temporary.resource_id]
-
-    worker = RecordingWorker()
-    service = NetdiskRapidTaskService(store=store, worker=worker, global_options=RapidGlobalOptions(batch_max_concurrency=2))
-    receipt = await service.submit_openlist_directory(
-        path="/movies",
-        target_cid="0",
-        target_type="115_normal",
-        options=RapidBatchOptions(recursive=False, concurrency=2),
-    )
-    await BatchTransferCoordinator(store=store, task_service=service, openlist_adapter=adapter, default_per_page=2).start(receipt.batch_id)
-    items = await store.list_batch_items(receipt.batch_id)
-    assert len(items) == 3
-    assert sum(1 for item in items if item.status is TaskStatus.SKIPPED) == 1
-    assert len(worker.enqueued) == 2
-
-
-async def test_real_runtime_rejects_115_share_url_as_source(monkeypatch: pytest.MonkeyPatch) -> None:
-    """115 已完全移出秒传来源：真实 facade + 真实检测器下提交 115 链接必须被拒。
-
-    契约层用的是 FakeFacade（任何 URL 都收），证明不了真实判定；这里走完整运行时接线。
-    """
-    fake_server = RuntimeOpenListTransferFakeServer()
-
-    async def get_fake_http_client():
-        return fake_server
-
-    monkeypatch.setattr(runtime_factory_module, "get_http_client", get_fake_http_client)
-
+    monkeypatch.setattr("services.netdisk_rapid.runtime_factory._build_pan115_sdk_client", build_sdk)
+    app = FastAPI()
+    app.include_router(router)
+    app.dependency_overrides[get_admin_user] = lambda: {"username": "synthetic-admin"}
     settings = SimpleNamespace(
         NETDISK_RAPID_ENABLED=True,
-        NETDISK_RAPID_OPENLIST_BASE_URL=fake_server.base_url,
-        NETDISK_RAPID_OPENLIST_TOKEN="fixture-token",
-        NETDISK_RAPID_CLEANUP_INTERVAL_SECONDS=3600,
-        NETDISK_RAPID_TEMP_RESOURCE_TTL_SECONDS=3600,
-        CLOUD115_COOKIE="UID=fixture",
-        CLOUD115_OPEN_ACCESS_TOKEN=None,
-        CLOUD115_OPEN_REFRESH_TOKEN=None,
-        WEBSOCKET_ENABLED=False,
+        CLOUD115_COOKIE="UID=synthetic",
+        OPENLIST_BASE_URL=openlist_url,
+        OPENLIST_TOKEN="synthetic-unused",
+        NETDISK_RAPID_SPOOL_MIN_FREE_BYTES=0,
     )
-    factory = NetdiskRapidRuntimeFactory(settings=settings, store=AsyncInMemoryNetdiskRapidStore())
-    app = FastAPI()
-    runtime = await factory.startup(app)
-    assert runtime is not None
+    app.state.settings = settings
+    async with httpx.AsyncClient(transport=httpx.MockTransport(server)) as source_http:
+        runtime = await NetdiskRapidRuntimeFactory(
+            settings=settings, store=store or AsyncInMemoryNetdiskRapidStore(), http_client=source_http, spool_root=tmp_path / "spool"
+        ).startup(app)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://admin.test") as admin:
+            try:
+                yield admin, runtime
+            finally:
+                await runtime.shutdown()
 
-    try:
-        for raw_url in ("https://115.com/s/swn123", "https://115cdn.com/s/swn123"):
-            receipt = await runtime.facade.submit_share(
-                raw_url=raw_url,
-                password="abcd",
-                target_cid="0",
-                target_type="115_normal",
+
+async def configure_and_list(admin, case):
+    configured = await admin.put(f"/api/netdisk-rapid/sources/{case.provider}", json={"values": synthetic_credentials(case.provider)})
+    assert configured.status_code == 200, configured.text
+    listing = await admin.post("/api/netdisk-rapid/shares/list", json={"raw_url": case.url})
+    assert listing.status_code == 200, listing.text
+    assert listing.json()["data"].get("entries"), listing.text
+    return listing.json()["data"]
+
+
+async def submit_file(admin, case):
+    response = await admin.post(
+        "/api/netdisk-rapid/shares/selection", json={"raw_url": case.url, "refs": [case.source_ref], "target_type": "115_normal", "target_cid": TARGET_CID}
+    )
+    assert response.status_code == 202, response.text
+    return response.json()["data"]
+
+
+async def finish(admin, runtime, receipt):
+    await asyncio.wait_for(runtime.worker.join(), timeout=10)
+    page = await admin.get("/api/netdisk-rapid/tasks")
+    assert page.status_code == 200, page.text
+    assert not runtime.worker.last_errors, runtime.worker.last_errors
+    tasks, _ = await runtime.store.list_tasks(limit=100, cursor=None, status=None)
+    assert tasks, receipt
+    for task in tasks:
+        detail = await admin.get(f"/api/netdisk-rapid/tasks/{task.task_id}")
+        assert detail.status_code == 200
+    return tasks
+
+
+@pytest.mark.parametrize("case", NATIVE_RUNTIME_CASES, ids=lambda case: case.provider)
+@pytest.mark.parametrize("openlist_url", ["", "https://openlist.unreachable"])
+async def test_native_nine_sources_use_management_entry_and_115_cookie_once(tmp_path, monkeypatch, case, openlist_url):
+    server = NativeHTTPFakeServer(case, include_hash=True)
+    sdk = NativePan115SDKBoundary(rapid_hit=case.has_sha1)
+    async with native_app(tmp_path, monkeypatch, server, sdk, openlist_url=openlist_url) as (admin, runtime):
+        capabilities = await admin.get("/api/netdisk-rapid/capabilities")
+        assert capabilities.json()["data"]["mode"] == "native"
+        assert len(capabilities.json()["data"]["providers"]) == 9
+        assert set(runtime.source_registry.provider_ids()) == {case.provider for case in NATIVE_RUNTIME_CASES}
+        listing = await configure_and_list(admin, case)
+        assert listing["entries"][0]["ref"] == case.source_ref
+        receipt = await submit_file(admin, case)
+        tasks = await finish(admin, runtime, receipt)
+        assert len(tasks) == 1
+        assert tasks[0].status.value == "success", (tasks[0].error_code, tasks[0].error_message)
+        assert json.loads(tasks[0].upload_checkpoint_json)["target_file_id"] == "115-file"
+        assert len(sdk.rapid_calls) == 1
+        assert sdk.metadata_calls == ["115-file"]
+        if case.has_sha1:
+            assert sdk.upload_calls == 0
+            assert server.body_ranges == [(0, 128 * 1024 - 1)]
+            assert not list((tmp_path / "spool").rglob("*.ready"))
+        else:
+            assert sdk.upload_calls == 1
+            assert server.body_ranges == [(0, len(CONTENT) - 1)]
+        assert not any("openlist" in str(request.url) for request in server.requests)
+        assert tasks[0].spool_path is None
+        if case.provider in {"quark", "uc"}:
+            assert server.copies == server.mkdir_calls == 0
+            assert await runtime.store.list_temp_resources(provider=case.provider) == ()
+        assert all(
+            type(runtime.source_registry.get(provider)).__module__.startswith("services.netdisk_rapid.native.providers")
+            for provider in runtime.source_registry.provider_ids()
+        )
+
+
+@pytest.mark.parametrize("provider_id", ["uc", "pikpak"])
+async def test_anonymous_sources_submit_through_management_without_account_token(tmp_path, monkeypatch, provider_id):
+    case = next(case for case in NATIVE_RUNTIME_CASES if case.provider == provider_id)
+    server = NativeHTTPFakeServer(case, include_hash=False)
+    sdk = NativePan115SDKBoundary(rapid_hit=True)
+    async with native_app(tmp_path, monkeypatch, server, sdk) as (admin, runtime):
+        if provider_id == "pikpak":
+            configured = await admin.put(
+                "/api/netdisk-rapid/sources/pikpak", json={"values": {"device_id": "anonymous-device", "captcha_token": "anonymous-captcha"}}
             )
-            await runtime.worker.join()
+            assert configured.status_code == 200
+        listing = await admin.post("/api/netdisk-rapid/shares/list", json={"raw_url": case.url})
+        assert listing.status_code == 200, listing.text
+        assert listing.json()["data"]["entries"][0]["ref"] == case.source_ref
+        tasks = await finish(admin, runtime, await submit_file(admin, case))
+        assert tasks[0].status.value == "success"
+        assert tasks[0].transfer_mode.value == "target_hash_rapid"
+        assert sdk.upload_calls == 0
+        assert server.body_ranges == [(0, len(CONTENT) - 1)]
+        assert server.copies == server.mkdir_calls == 0
+        assert await runtime.store.list_temp_resources(provider=provider_id) == ()
+        assert all(not request.headers.get("Authorization") and not request.headers.get("Cookie") for request in server.requests)
 
-            task = await runtime.store.get_task(receipt.task_id)
-            assert task is not None
-            assert task.status is TaskStatus.FAILED
-            assert task.error_code == "SOURCE_UNSUPPORTED_PROVIDER"
-            # 关键：115 来源在任何阶段都不得触发 115 同盘接收或真实传输。
-            assert fake_server.source_body_ranges == []
-            assert fake_server.rapid_upload_calls == 0
-            assert fake_server.move_submissions == 0
-            assert fake_server.copy_submissions == 0
-    finally:
-        await factory.shutdown(app)
+
+@pytest.mark.parametrize("case", NATIVE_RUNTIME_CASES, ids=lambda case: case.provider)
+async def test_native_nine_sources_hash_miss_spools_once_and_uploads_original(tmp_path, monkeypatch, case):
+    server = NativeHTTPFakeServer(case, include_hash=True)
+    sdk = NativePan115SDKBoundary(rapid_hit=False)
+    async with native_app(tmp_path, monkeypatch, server, sdk) as (admin, runtime):
+        await configure_and_list(admin, case)
+        tasks = await finish(admin, runtime, await submit_file(admin, case))
+        assert tasks[0].status.value == "success", (tasks[0].error_code, tasks[0].error_message)
+        assert tasks[0].transfer_mode.value == "target_native_upload"
+        assert len(sdk.rapid_calls) == 1
+        assert len(sdk.upload_init_calls) == 1
+        assert sdk.upload_calls == 1
+        assert sdk.metadata_calls == ["115-file"]
+        assert server.body_ranges.count((0, len(CONTENT) - 1)) == 1
+        assert len(server.body_ranges) == (2 if case.has_sha1 else 1)
+        if case.provider in {"quark", "uc"}:
+            assert server.copies == server.mkdir_calls == 0
+        assert not list((tmp_path / "spool").rglob("*.ready"))
 
 
-async def test_owned_quark_source_attempts_metadata_rapid_then_moves_once_without_confirmation(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    fake_server = RuntimeOpenListTransferFakeServer()
+@pytest.mark.parametrize("invalid_receipt,wrong_parent", [(True, False), (False, True)])
+async def test_native_target_receipt_or_parent_failure_never_becomes_success(tmp_path, monkeypatch, invalid_receipt, wrong_parent):
+    case = next(case for case in NATIVE_RUNTIME_CASES if case.provider == "pan123")
+    server = NativeHTTPFakeServer(case)
+    sdk = NativePan115SDKBoundary(rapid_hit=False, invalid_receipt=invalid_receipt, wrong_parent=wrong_parent)
+    async with native_app(tmp_path, monkeypatch, server, sdk) as (admin, runtime):
+        await configure_and_list(admin, case)
+        tasks = await finish(admin, runtime, await submit_file(admin, case))
+        assert tasks[0].status.value == "failed"
+        assert tasks[0].error_code == ("TARGET_UPLOAD_RESPONSE_INVALID" if invalid_receipt else "TARGET_UPLOAD_VERIFY_FAILED")
+        assert sdk.upload_calls == 1
+        assert sdk.metadata_calls == ([] if invalid_receipt else ["115-file"])
 
-    async def get_fake_http_client():
-        return fake_server
 
-    monkeypatch.setattr(runtime_factory_module, "get_http_client", get_fake_http_client)
-
-    settings = SimpleNamespace(
-        NETDISK_RAPID_ENABLED=True,
-        NETDISK_RAPID_OPENLIST_BASE_URL=fake_server.base_url,
-        NETDISK_RAPID_OPENLIST_TOKEN="fixture-token",
-        NETDISK_RAPID_CLEANUP_INTERVAL_SECONDS=3600,
-        NETDISK_RAPID_TEMP_RESOURCE_TTL_SECONDS=3600,
-        CLOUD115_COOKIE="UID=fixture",
-        CLOUD115_OPEN_ACCESS_TOKEN=None,
-        CLOUD115_OPEN_REFRESH_TOKEN=None,
-        WEBSOCKET_ENABLED=False,
-    )
-    store = AsyncInMemoryNetdiskRapidStore()
-    factory = NetdiskRapidRuntimeFactory(settings=settings, store=store)
-    app = FastAPI()
-    runtime = await factory.startup(app)
-    assert runtime is not None
-    runtime.worker.usecase.ingest_executor.transfer_executor._poll_interval = 0
-
-    try:
-        receipt = await runtime.facade.submit_share(
-            raw_url=fake_server.quark_share_url,
-            password=None,
-            target_cid="0",
-            target_type="115_normal",
+async def test_native_directory_selection_expands_and_delivers_one_child(tmp_path, monkeypatch):
+    case = next(case for case in NATIVE_RUNTIME_CASES if case.provider == "pan123")
+    server = NativeHTTPFakeServer(case, directory=True)
+    sdk = NativePan115SDKBoundary(rapid_hit=False)
+    async with native_app(tmp_path, monkeypatch, server, sdk) as (admin, runtime):
+        listing = await configure_and_list(admin, case)
+        assert listing["entries"][0]["is_dir"] is True
+        submitted = await admin.post(
+            "/api/netdisk-rapid/shares/selection", json={"raw_url": case.url, "refs": ["directory"], "directory": True, "target_cid": TARGET_CID}
         )
-        await runtime.worker.join()
-
-        task = await runtime.store.get_task(receipt.task_id)
-        assert task is not None
-        assert fake_server.move_submissions == 1
-        assert fake_server.copy_submissions == 0
-        assert task.error_code is None
-        assert task.status is TaskStatus.SUCCESS
-        assert task.transfer_mode is TransferMode.OPENLIST_MOVE
-        assert fake_server.source_body_ranges == ["bytes=0-131071"]
-        assert fake_server.rapid_upload_calls == 1
-        assert fake_server.target_exists is True
-        assert fake_server.source_exists is False
-    finally:
-        await factory.shutdown(app)
+        assert submitted.status_code == 202, submitted.text
+        batch_id = submitted.json()["data"]["batch_id"]
+        await asyncio.wait_for(runtime.batch_worker.join(), timeout=10)
+        tasks = await finish(admin, runtime, submitted.json()["data"])
+        assert len(tasks) == 1
+        assert tasks[0].batch_id == batch_id
+        assert tasks[0].status.value == "success"
+        batch = await runtime.store.get_batch(batch_id)
+        assert batch.success_count == 1 and batch.failed_count == 0
+        assert sdk.upload_calls == 1
 
 
-async def test_readonly_123_source_without_sha1_copies_once_without_body_read_and_removes_mount(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    fake_server = RuntimeOpenListTransferFakeServer()
-
-    async def get_fake_http_client():
-        return fake_server
-
-    monkeypatch.setattr(runtime_factory_module, "get_http_client", get_fake_http_client)
-
-    settings = SimpleNamespace(
-        NETDISK_RAPID_ENABLED=True,
-        NETDISK_RAPID_OPENLIST_BASE_URL=fake_server.base_url,
-        NETDISK_RAPID_OPENLIST_TOKEN="fixture-token",
-        NETDISK_RAPID_CLEANUP_INTERVAL_SECONDS=3600,
-        NETDISK_RAPID_TEMP_RESOURCE_TTL_SECONDS=3600,
-        CLOUD115_COOKIE="UID=fixture",
-        CLOUD115_OPEN_ACCESS_TOKEN=None,
-        CLOUD115_OPEN_REFRESH_TOKEN=None,
-        WEBSOCKET_ENABLED=False,
-    )
-    store = AsyncInMemoryNetdiskRapidStore()
-    factory = NetdiskRapidRuntimeFactory(settings=settings, store=store)
-    app = FastAPI()
-    runtime = await factory.startup(app)
-    assert runtime is not None
-    runtime.worker.usecase.ingest_executor.transfer_executor._poll_interval = 0
-
-    try:
-        receipt = await runtime.facade.submit_share(
-            raw_url=fake_server.readonly_share_url,
-            password=None,
-            target_cid="0",
-            target_type="115_normal",
+async def test_native_duplicate_selected_ref_creates_and_uploads_once(tmp_path, monkeypatch):
+    case = next(case for case in NATIVE_RUNTIME_CASES if case.provider == "pan123")
+    server = NativeHTTPFakeServer(case)
+    sdk = NativePan115SDKBoundary(rapid_hit=False)
+    async with native_app(tmp_path, monkeypatch, server, sdk) as (admin, runtime):
+        await configure_and_list(admin, case)
+        response = await admin.post(
+            "/api/netdisk-rapid/shares/selection", json={"raw_url": case.url, "refs": [case.source_ref, case.source_ref], "target_cid": TARGET_CID}
         )
-        await runtime.worker.join()
-
-        task = await runtime.store.get_task(receipt.task_id)
-        attempts = await runtime.store.list_attempts(receipt.task_id)
-        assert task is not None
-        assert task.error_code is None
-        assert task.status is TaskStatus.SUCCESS
-        assert task.transfer_mode is TransferMode.OPENLIST_COPY
-        assert fake_server.copy_submissions == 1
-        assert fake_server.move_submissions == 0
-        assert fake_server.source_body_ranges == []
-        assert fake_server.rapid_upload_calls == 0
-        assert fake_server.target_exists is True
-        assert fake_server.dynamic_storage_deleted is True
-        assert [attempt.phase for attempt in attempts] == [
-            "submit",
-            "source_metadata_bridge",
-            "openlist_transfer",
-        ]
-        assert attempts[1].error_code == "SOURCE_HASH_UNAVAILABLE"
-    finally:
-        await factory.shutdown(app)
+        assert response.status_code == 202, response.text
+        assert len(response.json()["data"]) == 1
+        tasks = await finish(admin, runtime, response.json()["data"])
+        assert len(tasks) == 1 and tasks[0].status.value == "success"
+        assert sdk.upload_calls == 1
 
 
-def _runtime_settings(
-    fake_server: RuntimeOpenListTransferFakeServer | PowerListRuntimeFakeServer,
-    *,
-    token: str = "fixture-token",
-) -> SimpleNamespace:
-    return SimpleNamespace(
-        NETDISK_RAPID_ENABLED=True,
-        NETDISK_RAPID_OPENLIST_BASE_URL=fake_server.base_url,
-        NETDISK_RAPID_OPENLIST_TOKEN=token,
-        NETDISK_RAPID_CLEANUP_INTERVAL_SECONDS=3600,
-        NETDISK_RAPID_TEMP_RESOURCE_TTL_SECONDS=3600,
-        CLOUD115_COOKIE="UID=fixture",
-        CLOUD115_OPEN_ACCESS_TOKEN=None,
-        CLOUD115_OPEN_REFRESH_TOKEN=None,
-        WEBSOCKET_ENABLED=False,
-    )
+async def test_native_cancel_during_source_read_prevents_target_upload(tmp_path, monkeypatch):
+    case = next(case for case in NATIVE_RUNTIME_CASES if case.provider == "pan123")
+    server = NativeHTTPFakeServer(case)
+    server.block_body = True
+    sdk = NativePan115SDKBoundary(rapid_hit=False)
+    async with native_app(tmp_path, monkeypatch, server, sdk) as (admin, runtime):
+        await configure_and_list(admin, case)
+        receipts = await submit_file(admin, case)
+        await asyncio.wait_for(server.body_started.wait(), timeout=10)
+        task_id = receipts[0]["task_id"]
+        cancelled = await admin.post(f"/api/netdisk-rapid/tasks/{task_id}/cancel")
+        assert cancelled.status_code == 200, cancelled.text
+        server.body_release.set()
+        tasks = await finish(admin, runtime, receipts)
+        assert tasks[0].status.value == "cancelled", (tasks[0].error_code, tasks[0].error_message)
+        assert sdk.upload_calls == 0
+        assert not sdk.rapid_calls
+        assert tasks[0].spool_path is None
+        assert not list((tmp_path / "spool").rglob("*.ready"))
 
 
-def _install_runtime_fake(
-    monkeypatch: pytest.MonkeyPatch,
-    fake_server: RuntimeOpenListTransferFakeServer | PowerListRuntimeFakeServer,
-) -> None:
-    async def get_fake_http_client():
-        return fake_server
-
-    monkeypatch.setattr(runtime_factory_module, "get_http_client", get_fake_http_client)
-
-
-async def _start_runtime(
-    monkeypatch: pytest.MonkeyPatch,
-    fake_server: RuntimeOpenListTransferFakeServer | PowerListRuntimeFakeServer,
-    *,
-    token: str = "fixture-token",
-):
-    _install_runtime_fake(monkeypatch, fake_server)
-    factory = NetdiskRapidRuntimeFactory(
-        settings=_runtime_settings(fake_server, token=token),
-        store=AsyncInMemoryNetdiskRapidStore(),
-    )
-    app = FastAPI()
-    runtime = await factory.startup(app)
-    assert runtime is not None
-    runtime.worker.usecase.ingest_executor.transfer_executor._poll_interval = 0
-    return factory, app, runtime
-
-
-def _assert_request_trace_is_safe(
-    fake_server: PowerListRuntimeFakeServer,
-    caplog: pytest.LogCaptureFixture,
-    cases: tuple[PowerListRuntimeCase, ...],
-) -> None:
-    observed = json.dumps(fake_server.request_trace, ensure_ascii=False) + caplog.text
-    assert POWERLIST_OPENLIST_TOKEN not in observed
-    assert "bearer" not in observed.lower()
-    assert "authorization" not in observed.lower()
-    assert "addition" not in observed.lower()
-    for case in cases:
-        assert case.password not in observed
-        assert json.dumps(case.expected_addition, ensure_ascii=False, separators=(",", ":")) not in observed
-
-
-@pytest.mark.parametrize("case", POWERLIST_RUNTIME_CASES, ids=lambda case: case.provider)
-async def test_powerlist_account_backed_share_runs_real_runtime_copy_and_cleans_mount(
-    monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
-    case: PowerListRuntimeCase,
-) -> None:
-    fake_server = PowerListRuntimeFakeServer(
-        powerlist_cases=(case,),
-        expected_openlist_token=POWERLIST_OPENLIST_TOKEN,
-    )
-    factory, app, runtime = await _start_runtime(
-        monkeypatch,
-        fake_server,
-        token=POWERLIST_OPENLIST_TOKEN,
-    )
-
-    try:
-        receipt = await runtime.facade.submit_share(
-            raw_url=case.share_url,
-            password=case.password,
-            target_cid="0",
-            target_type="115_normal",
-        )
-        await runtime.worker.join()
-
-        task = await runtime.store.get_task(receipt.task_id)
-        attempts = await runtime.store.list_attempts(receipt.task_id)
-        assert task is not None
-        assert task.provider == case.provider
-        assert task.status is TaskStatus.SUCCESS
-        assert task.error_code is None
-        assert task.transfer_mode is TransferMode.OPENLIST_COPY
-        assert fake_server.created_storage_summaries[case.share_id]["driver"] == case.share_driver
-        assert fake_server.created_storage_summaries[case.share_id]["web_proxy"] is True
-        assert fake_server.created_additions_validated == {case.share_id}
-        assert fake_server.copy_submissions == 1
-        assert fake_server.move_submissions == 0
-        assert fake_server.v4_info_states[case.share_id] == [1, 2]
-        assert fake_server.source_body_ranges == []
-        assert fake_server.rapid_upload_calls == 0
-        assert f"/115网盘/{case.file_name}" in fake_server.target_paths
-        assert fake_server.deleted_share_ids == [case.share_id]
-        assert fake_server.active_powerlist_storage_count == 0
-        assert [attempt.phase for attempt in attempts] == [
-            "submit",
-            "source_metadata_bridge",
-            "openlist_transfer",
-        ]
-        assert attempts[1].error_code == "SOURCE_HASH_UNAVAILABLE"
-        assert task.source_temp_resource_id is not None
+@pytest.mark.parametrize("provider", ["cloud189", "aliyun"])
+async def test_native_shutdown_during_hashing_keeps_saved_copy_for_restart(tmp_path, monkeypatch, provider):
+    case = next(case for case in NATIVE_RUNTIME_CASES if case.provider == provider)
+    server = NativeHTTPFakeServer(case, include_hash=False, deny_direct=True)
+    server.block_body = True
+    sdk = NativePan115SDKBoundary(rapid_hit=True)
+    db_path = tmp_path / "runtime.db"
+    async with native_app(tmp_path, monkeypatch, server, sdk, store=PersistentNetdiskRapidStore(db_path)) as (admin, runtime):
+        await configure_and_list(admin, case)
+        receipts = await submit_file(admin, case)
+        await asyncio.wait_for(server.body_started.wait(), timeout=10)
+        task_id = receipts[0]["task_id"]
+        task = await runtime.store.get_task(task_id)
+        assert task.status.value == "hashing"
+        assert task.source_temp_resource_id
+        await runtime.worker.stop_accepting()
+        await runtime.worker.drain_or_cancel(timeout=0.02)
         resource = await runtime.store.get_temp_resource(task.source_temp_resource_id)
-        assert resource is not None
+        assert resource.cleanup_status == "pending"
+        assert task.spool_path is None
+        assert server.copies == 1
+    server.block_body = False
+    server.body_release.set()
+    async with native_app(tmp_path, monkeypatch, server, sdk, store=PersistentNetdiskRapidStore(db_path)) as (admin, runtime):
+        tasks = await finish(admin, runtime, receipts)
+        assert tasks[0].status.value == "success", (tasks[0].error_code, tasks[0].error_message)
+        assert server.copies == 1
+        assert server.mkdir_calls == 1
+        assert sdk.upload_calls == 0
+        resource = await runtime.store.get_temp_resource(tasks[0].source_temp_resource_id)
         assert resource.cleanup_status == "done"
-        assert [path for _method, _host, path in fake_server.request_trace] == [
-            "/api/admin/storage/capabilities",
-            "/api/admin/storage/create",
-            "/api/fs/list",
-            "/api/fs/get",
-            "/api/admin/storage/list",
-            "/api/fs/get",
-            "/api/fs/copy",
-            "/api/task/copy/info",
-            "/api/task/copy/info",
-            "/api/fs/get",
-            "/api/admin/storage/delete",
-        ]
-        _assert_request_trace_is_safe(fake_server, caplog, (case,))
-    finally:
-        await factory.shutdown(app)
 
 
-async def test_thunder_cas_without_working_189cloudpc_fails_before_copy(
-    monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    thunder = next(case for case in POWERLIST_RUNTIME_CASES if case.provider == "thunder_share")
-    case = replace(thunder, file_name="Movie.CAS")
-    fake_server = PowerListRuntimeFakeServer(
-        powerlist_cases=(case,),
-        expected_openlist_token=POWERLIST_OPENLIST_TOKEN,
-        working_account_drivers={"ThunderBrowser"},
-    )
-    factory, app, runtime = await _start_runtime(
-        monkeypatch,
-        fake_server,
-        token=POWERLIST_OPENLIST_TOKEN,
-    )
-
-    try:
-        receipt = await runtime.facade.submit_share(
-            raw_url=case.share_url,
-            password=case.password,
-            target_cid="0",
-            target_type="115_normal",
-        )
-        await runtime.worker.join()
-
-        task = await runtime.store.get_task(receipt.task_id)
-        assert task is not None
-        assert task.provider == "unknown"
-        assert task.status is TaskStatus.FAILED
-        assert task.error_code == "OPENLIST_PROVIDER_NOT_CONFIGURED"
-        assert "189CloudPC" in (task.error_message or "")
-        assert fake_server.created_additions_validated == {case.share_id}
-        assert fake_server.copy_submissions == 0
-        assert fake_server.rapid_upload_calls == 0
-        assert fake_server.source_body_ranges == []
-        assert [path for _method, _host, path in fake_server.request_trace] == [
-            "/api/admin/storage/capabilities",
-            "/api/admin/storage/create",
-            "/api/fs/list",
-            "/api/fs/get",
-            "/api/admin/storage/list",
-        ]
-        assert "/api/fs/copy" not in {path for _method, _host, path in fake_server.request_trace}
-        _assert_request_trace_is_safe(fake_server, caplog, (case,))
-    finally:
-        await factory.shutdown(app)
+@pytest.mark.parametrize("provider", ["pan123", "aliyun", "quark", "baidu", "cloud189", "thunder"])
+async def test_native_restart_resumes_spool_checkpoint_without_downloading_again(tmp_path, monkeypatch, provider):
+    case = next(case for case in NATIVE_RUNTIME_CASES if case.provider == provider)
+    server = NativeHTTPFakeServer(case, deny_direct=True)
+    sdk = NativePan115SDKBoundary(rapid_hit=False, interrupt_once=True)
+    db_path = tmp_path / "runtime.db"
+    async with native_app(tmp_path, monkeypatch, server, sdk, store=PersistentNetdiskRapidStore(db_path)) as (admin, runtime):
+        await configure_and_list(admin, case)
+        receipts = await submit_file(admin, case)
+        tasks = await finish(admin, runtime, receipts)
+        assert tasks[0].status.value == "failed"
+        assert tasks[0].error_code == "TARGET_UPLOAD_INTERRUPTED"
+        assert tasks[0].upload_checkpoint_json is not None
+        assert tasks[0].spool_path is not None
+        task_id = tasks[0].task_id
+        assert server.body_ranges.count((0, len(CONTENT) - 1)) == 1
+        assert server.copies == (0 if provider == "pan123" else 1)
+        assert server.mkdir_calls == (0 if provider == "pan123" else 1)
+    source_calls = len(server.requests)
+    server.revoked = True
+    async with native_app(tmp_path, monkeypatch, server, sdk, store=PersistentNetdiskRapidStore(db_path)) as (admin, runtime):
+        retry = await admin.post(f"/api/netdisk-rapid/tasks/{task_id}/retry")
+        assert retry.status_code == 202, retry.text
+        tasks = await finish(admin, runtime, retry.json()["data"])
+        assert tasks[0].status.value == "success", (tasks[0].error_code, tasks[0].error_message)
+        assert sdk.upload_calls == 2
+        assert len(sdk.upload_init_calls) == 1
+        assert len(sdk.rapid_calls) == 1
+        assert sdk.metadata_calls == ["115-file"]
+        assert server.body_ranges.count((0, len(CONTENT) - 1)) == 1
+        assert len(server.requests) == source_calls
+        assert server.copies == (0 if provider == "pan123" else 1)
+        assert server.mkdir_calls == (0 if provider == "pan123" else 1)
+        assert tasks[0].spool_path is None
 
 
-def _guangya_gate_case(label: str) -> PowerListRuntimeCase:
-    base = next(case for case in POWERLIST_RUNTIME_CASES if case.provider == "guangya_share")
-    share_id = f"e2e-guangya-{label}"
-    password = f"guangya-{label}-password-marker"
-    return replace(
-        base,
-        share_url=f"https://www.guangyapan.com/s/{share_id}",
-        share_id=share_id,
-        password=password,
-        expected_addition={**base.expected_addition, "share_id": share_id, "share_pwd": password},
-        file_name=f"Guangya-{label.title()}.mkv",
-    )
+async def test_native_no_hash_hit_downloads_once_and_never_ordinary_uploads(tmp_path, monkeypatch):
+    case = next(case for case in NATIVE_RUNTIME_CASES if case.provider == "pan123")
+    server = NativeHTTPFakeServer(case)
+    sdk = NativePan115SDKBoundary(rapid_hit=True)
+    async with native_app(tmp_path, monkeypatch, server, sdk) as (admin, runtime):
+        await configure_and_list(admin, case)
+        tasks = await finish(admin, runtime, await submit_file(admin, case))
+        assert tasks[0].status.value == "success"
+        assert tasks[0].transfer_mode.value == "target_hash_rapid"
+        assert sdk.upload_calls == 0 and len(sdk.rapid_calls) == 1
+        assert server.body_ranges == [(0, len(CONTENT) - 1)]
 
 
-async def test_guangya_gate_serializes_direct_concurrent_runtime_runners(
-    monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    first_case = _guangya_gate_case("first")
-    second_case = _guangya_gate_case("second")
-    fake_server = PowerListRuntimeFakeServer(
-        powerlist_cases=(first_case, second_case),
-        expected_openlist_token=POWERLIST_OPENLIST_TOKEN,
-        block_first_copy_share_id=first_case.share_id,
-        watched_second_create_share_id=second_case.share_id,
-    )
-    _install_runtime_fake(monkeypatch, fake_server)
-    store = AsyncInMemoryNetdiskRapidStore()
-    factory = NetdiskRapidRuntimeFactory(
-        settings=_runtime_settings(fake_server, token=POWERLIST_OPENLIST_TOKEN),
-        store=store,
-    )
-    config = runtime_factory_module.build_runtime_config(factory.settings)
-    components = await factory._build_runtime_components(store, config)
-    components.runner.ingest_executor.transfer_executor._poll_interval = 0
-    service = NetdiskRapidTaskService(store=store, worker=None)
-    first_receipt = await service.submit_share(
-        raw_url=first_case.share_url,
-        password=first_case.password,
-        target_cid="0",
-        target_type="115_normal",
-    )
-    second_receipt = await service.submit_share(
-        raw_url=second_case.share_url,
-        password=second_case.password,
-        target_cid="0",
-        target_type="115_normal",
-    )
+async def test_native_worker_duplicate_delivery_is_idempotent(tmp_path, monkeypatch):
+    case = next(case for case in NATIVE_RUNTIME_CASES if case.provider == "pan123")
+    server = NativeHTTPFakeServer(case)
+    sdk = NativePan115SDKBoundary(rapid_hit=False)
+    async with native_app(tmp_path, monkeypatch, server, sdk) as (admin, runtime):
+        await configure_and_list(admin, case)
+        receipts = await submit_file(admin, case)
+        tasks = await finish(admin, runtime, receipts)
+        await runtime.worker.enqueue_task(tasks[0].task_id)
+        repeated = await finish(admin, runtime, receipts)
+        assert repeated[0].status.value == "success"
+        assert sdk.upload_calls == 1 and len(sdk.rapid_calls) == 1
+        assert sdk.metadata_calls == ["115-file"]
+        assert server.body_ranges == [(0, len(CONTENT) - 1)]
 
-    first_task = asyncio.create_task(
-        components.runner.run_task(
-            first_receipt.task_id,
-            WorkerTaskContext(first_receipt.task_id, cancel_requested=lambda: False),
-        )
-    )
-    await asyncio.wait_for(fake_server.first_copy_entered.wait(), timeout=1)
-    second_task = asyncio.create_task(
-        components.runner.run_task(
-            second_receipt.task_id,
-            WorkerTaskContext(second_receipt.task_id, cancel_requested=lambda: False),
-        )
-    )
-    second_while_first_was_blocked = await store.get_task(second_receipt.task_id)
-    gate_held = False
-    try:
-        for _ in range(100):
-            if second_while_first_was_blocked is not None and second_while_first_was_blocked.status is not TaskStatus.PENDING:
-                break
-            await asyncio.sleep(0)
-            second_while_first_was_blocked = await store.get_task(second_receipt.task_id)
-        gate_held = (
-            second_while_first_was_blocked is not None
-            and second_while_first_was_blocked.status is TaskStatus.DETECTING
-            and not fake_server.second_storage_create_entered.is_set()
-        )
-    finally:
-        fake_server.release_first_copy.set()
-    await asyncio.wait_for(asyncio.gather(first_task, second_task), timeout=2)
 
-    first = await store.get_task(first_receipt.task_id)
-    second = await store.get_task(second_receipt.task_id)
-    assert first is not None and first.status is TaskStatus.SUCCESS
-    assert second is not None and second.status is TaskStatus.SUCCESS
-    assert gate_held is True
-    assert fake_server.second_storage_create_entered.is_set() is True
-    assert fake_server.max_active_powerlist_storages == 1
-    assert fake_server.copy_submissions == 2
-    assert fake_server.events == [
-        f"create:{first_case.share_id}",
-        f"copy-enter:{first_case.share_id}",
-        f"delete:{first_case.share_id}",
-        f"create:{second_case.share_id}",
-        f"copy-enter:{second_case.share_id}",
-        f"delete:{second_case.share_id}",
-    ]
-    assert fake_server.target_paths == {
-        f"/115网盘/{first_case.file_name}",
-        f"/115网盘/{second_case.file_name}",
-    }
-    assert fake_server.deleted_share_ids == [first_case.share_id, second_case.share_id]
-    _assert_request_trace_is_safe(fake_server, caplog, (first_case, second_case))
+@pytest.mark.parametrize("provider", ["aliyun", "baidu", "cloud189", "quark", "uc", "thunder"])
+async def test_native_staged_sources_copy_once_and_preserve_original_and_115_delivery(tmp_path, monkeypatch, provider):
+    case = next(case for case in NATIVE_RUNTIME_CASES if case.provider == provider)
+    server = NativeHTTPFakeServer(case, deny_direct=True)
+    sdk = NativePan115SDKBoundary(rapid_hit=case.has_sha1)
+    async with native_app(tmp_path, monkeypatch, server, sdk) as (admin, runtime):
+        await configure_and_list(admin, case)
+        tasks = await finish(admin, runtime, await submit_file(admin, case))
+        assert tasks[0].status.value == "success", (tasks[0].error_code, tasks[0].error_message)
+        assert server.copies == 1
+        resources = await runtime.store.list_temp_resources(provider=provider)
+        assert len(resources) == 1 and resources[0].cleanup_status == "done"
+        assert server.deleted
+        assert case.source_ref not in server.deleted
+        assert "115-file" in sdk.targets
+        if provider == "aliyun":
+            assert not server.folders
+        assert tasks[0].spool_path is None
+
+
+async def test_native_restart_after_verified_receipt_checks_target_without_redelivery(tmp_path, monkeypatch):
+    from services.netdisk_rapid.models import TaskStatus, TransferTaskPatch
+
+    case = next(case for case in NATIVE_RUNTIME_CASES if case.provider == "pan123")
+    server = NativeHTTPFakeServer(case)
+    sdk = NativePan115SDKBoundary(rapid_hit=False)
+    db_path = tmp_path / "runtime.db"
+    async with native_app(tmp_path, monkeypatch, server, sdk, store=PersistentNetdiskRapidStore(db_path)) as (admin, runtime):
+        await configure_and_list(admin, case)
+        receipts = await submit_file(admin, case)
+        tasks = await finish(admin, runtime, receipts)
+        assert tasks[0].status.value == "success"
+        task_id = tasks[0].task_id
+        # Simulate a crash after durable target receipt, before terminal status commit.
+        await runtime.store.update_task(task_id, TransferTaskPatch(status=TaskStatus.UPLOADING))
+    async with native_app(tmp_path, monkeypatch, server, sdk, store=PersistentNetdiskRapidStore(db_path)) as (admin, runtime):
+        tasks = await finish(admin, runtime, receipts)
+        assert tasks[0].status.value == "success", (tasks[0].error_code, tasks[0].error_message)
+        assert sdk.upload_calls == 1 and len(sdk.rapid_calls) == 1
+        assert sdk.metadata_calls == ["115-file", "115-file"]
+        assert server.body_ranges == [(0, len(CONTENT) - 1)]
+
+
+async def _bind_oss_checkpoint(sdk, runtime):
+    async def checkpoint():
+        tasks, _ = await runtime.store.list_tasks(limit=5, cursor=None, status=None)
+        assert len(tasks) == 1
+        return json.loads(tasks[0].upload_checkpoint_json)
+
+    sdk.checkpoint_reader = checkpoint
+
+
+async def test_native_oss_interrupted_part_resumes_remote_parts_without_source_network(tmp_path, monkeypatch):
+    from tests.integration.netdisk_rapid_powerlist_fake_support import NativePan115OSSBoundary
+
+    case = next(case for case in NATIVE_RUNTIME_CASES if case.provider == "pan123")
+    server = NativeHTTPFakeServer(case)
+    sdk = NativePan115OSSBoundary(interrupt_part=True)
+    sdk.install(monkeypatch)
+    db_path = tmp_path / "runtime.db"
+    async with native_app(tmp_path, monkeypatch, server, sdk, store=PersistentNetdiskRapidStore(db_path)) as (admin, runtime):
+        await _bind_oss_checkpoint(sdk, runtime)
+        await configure_and_list(admin, case)
+        receipts = await submit_file(admin, case)
+        tasks = await finish(admin, runtime, receipts)
+        assert tasks[0].status.value == "failed"
+        assert tasks[0].error_code == "TARGET_UPLOAD_INTERRUPTED"
+        saved = json.loads(tasks[0].upload_checkpoint_json)
+        assert saved["upload_id"] == "synthetic-upload-id"
+        assert saved["object_key"] == "synthetic-object"
+        assert saved["completion_requested"] is False
+        assert sdk.parts == [{"PartNumber": 1, "Size": 100 * 1024, "ETag": "synthetic-1"}]
+        task_id = tasks[0].task_id
+    source_calls = len(server.requests)
+    server.revoked = True
+    async with native_app(tmp_path, monkeypatch, server, sdk, store=PersistentNetdiskRapidStore(db_path)) as (admin, runtime):
+        await _bind_oss_checkpoint(sdk, runtime)
+        retry = await admin.post(f"/api/netdisk-rapid/tasks/{task_id}/retry")
+        assert retry.status_code == 202, retry.text
+        tasks = await finish(admin, runtime, retry.json()["data"])
+        assert tasks[0].status.value == "success", (tasks[0].error_code, tasks[0].error_message)
+        assert sdk.multipart_inits == 1 and sdk.part_list_calls == 1 and sdk.completion_calls == 1
+        assert [offset for offset, content in sdk.part_bytes] == [0, 100 * 1024]
+        assert b"".join(content for offset, content in sdk.part_bytes) == CONTENT
+        assert len(sdk.upload_init_calls) == 1 and len(sdk.rapid_calls) == 1
+        assert sdk.metadata_calls == ["115-file"]
+        assert server.body_ranges == [(0, len(CONTENT) - 1)]
+        assert len(server.requests) == source_calls
+
+
+async def test_native_oss_lost_completion_receipt_stays_unknown_without_recompletion(tmp_path, monkeypatch):
+    from tests.integration.netdisk_rapid_powerlist_fake_support import NativePan115OSSBoundary
+
+    case = next(case for case in NATIVE_RUNTIME_CASES if case.provider == "pan123")
+    server = NativeHTTPFakeServer(case)
+    sdk = NativePan115OSSBoundary(lose_complete=True)
+    sdk.install(monkeypatch)
+    db_path = tmp_path / "runtime.db"
+    async with native_app(tmp_path, monkeypatch, server, sdk, store=PersistentNetdiskRapidStore(db_path)) as (admin, runtime):
+        await _bind_oss_checkpoint(sdk, runtime)
+        await configure_and_list(admin, case)
+        receipts = await submit_file(admin, case)
+        tasks = await finish(admin, runtime, receipts)
+        assert tasks[0].status.value == "failed"
+        assert tasks[0].error_code == "TARGET_UPLOAD_OUTCOME_UNKNOWN"
+        checkpoint = json.loads(tasks[0].upload_checkpoint_json)
+        assert checkpoint["completion_requested"] is True and checkpoint["target_file_id"] is None
+        assert tasks[0].spool_path is not None
+        task_id = tasks[0].task_id
+        assert sdk.completion_calls == 1
+    source_calls = len(server.requests)
+    server.revoked = True
+    async with native_app(tmp_path, monkeypatch, server, sdk, store=PersistentNetdiskRapidStore(db_path)) as (admin, runtime):
+        await _bind_oss_checkpoint(sdk, runtime)
+        retry = await admin.post(f"/api/netdisk-rapid/tasks/{task_id}/retry")
+        assert retry.status_code == 202, retry.text
+        tasks = await finish(admin, runtime, retry.json()["data"])
+        assert tasks[0].status.value == "failed"
+        assert tasks[0].error_code == "TARGET_UPLOAD_OUTCOME_UNKNOWN"
+        assert sdk.completion_calls == 1 and sdk.multipart_inits == 1 and sdk.part_list_calls == 0
+        assert len(sdk.upload_init_calls) == 1 and len(sdk.rapid_calls) == 1
+        assert len(server.requests) == source_calls
+        assert server.body_ranges == [(0, len(CONTENT) - 1)]
+        assert "115-file" in sdk.targets
+        assert sdk.metadata_calls == []

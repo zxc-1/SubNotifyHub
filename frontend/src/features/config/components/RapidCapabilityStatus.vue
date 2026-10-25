@@ -1,108 +1,61 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import Icon from '@/components/Icon.vue'
-import type {
-  RapidOpenListCapabilities,
-  RapidProviderCapability,
-  RapidProviderCapabilityStatus,
-} from '@/features/rapid/types'
+import type { RapidSourceCapabilities, RapidProviderCapability } from '@/features/rapid/types'
 import { providerLabel } from '@/features/rapid/utils'
 
-// 探测状态由父组件（RapidPanel）通过 useOpenListCapability 提供，header 与本网格共用同一份，
-// 避免各请求一次。本组件只负责渲染网格 + 触发刷新。
 const props = defineProps<{
   loading: boolean
-  result: RapidOpenListCapabilities | null
+  result: RapidSourceCapabilities | null
   unreachable: boolean
   providers: RapidProviderCapability[]
-  readyCount: number
+  configuredCount: number
 }>()
 const emit = defineEmits<{ refresh: [] }>()
-
 const rows = computed(() => props.providers)
-
-function statusText(status: RapidProviderCapabilityStatus): string {
-  return {
-    ready: '可用',
-    not_configured: '未配置',
-    unsupported: '不支持',
-    legacy: '首次任务时验证',
-  }[status]
-}
-
-// 状态 → 视觉基调：ready 绿、not_configured 静默、unsupported 红、legacy 黄。
-function statusTone(status: RapidProviderCapabilityStatus): string {
-  return {
-    ready: 'ok',
-    not_configured: 'idle',
-    unsupported: 'err',
-    legacy: 'warn',
-  }[status]
-}
-
-// hover 提示：后端 message 如实透出三类原因（账号型「去 OpenList 添加账号」、
-// 分享驱动型「无需额外账号」、不支持型「此版无分享驱动」）；无 message 时按状态兜底。
-const STATUS_HINT: Record<RapidProviderCapabilityStatus, string> = {
-  ready: '可秒传：PowerList 已能读取该网盘的分享。',
-  not_configured: '未配置：请按提示在 PowerList 后台补齐该网盘账号或分享驱动，再点刷新。',
-  unsupported: '不支持：此版 PowerList 无对应分享驱动，配账号也无法秒传该网盘分享。',
-  legacy: '待验证：当前 PowerList 版本无能力接口，会在首次任务时按需验证。',
-}
-
-function chipHint(item: { status: RapidProviderCapabilityStatus; message: string | null }): string {
-  return item.message?.trim() || STATUS_HINT[item.status]
+function statusText(item: RapidProviderCapability): string {
+  if (item.configured) return '已配置 · 待验证'
+  return item.provider_id === 'pan123' ? '可匿名读取' : '未配置'
 }
 </script>
 
 <template>
   <div class="rapid-capability-status" aria-live="polite">
     <div class="rapid-capability-head">
-      <span class="rapid-capability-title">PowerList 能力</span>
-      <span
-        v-if="rows.length && !loading && !unreachable && result?.mode !== 'legacy_create_probe'"
-        class="rapid-capability-count"
-        >{{ readyCount }}/{{ rows.length }} 可用</span
+      <span class="rapid-capability-title">来源状态</span>
+      <span v-if="rows.length && !unreachable" class="rapid-capability-count"
+        >{{ configuredCount }}/{{ rows.length }} 已配置</span
       >
       <span class="rapid-capability-spacer" />
       <button
         class="rapid-capability-refresh"
         type="button"
-        title="刷新 PowerList 能力"
-        aria-label="刷新 PowerList 能力"
+        title="刷新来源状态"
+        aria-label="刷新来源状态"
         :disabled="loading"
         @click="emit('refresh')"
       >
         <Icon name="refresh" :size="16" :class="{ spinning: loading }" />
       </button>
     </div>
-
-    <div v-if="loading && !result" class="rapid-capability-note">检测中…</div>
+    <div v-if="loading && !result" class="rapid-capability-note">读取中…</div>
     <div v-else-if="unreachable" class="rapid-capability-note is-error">
-      连接失败 · 检查 Base URL 与 Token 后重试
-    </div>
-    <div v-else-if="result?.mode === 'legacy_create_probe'" class="rapid-capability-note">
-      能力将在首次任务时按需验证
+      来源状态读取失败 · 请重试
     </div>
     <div v-else class="rapid-capability-grid">
       <div
         v-for="item in rows"
-        :key="item.provider"
+        :key="item.provider_id"
         class="rapid-cap-chip"
-        :data-tone="statusTone(item.status)"
-        :title="chipHint(item)"
+        :data-tone="item.configured ? 'warn' : 'idle'"
       >
         <span class="rapid-cap-dot" />
         <span class="rapid-cap-name">{{ providerLabel(item.provider) }}</span>
-        <span class="rapid-cap-badge">{{ statusText(item.status) }}</span>
+        <span class="rapid-cap-badge">{{ statusText(item) }}</span>
       </div>
     </div>
-
-    <p
-      v-if="rows.length && !loading && !unreachable && result?.mode !== 'legacy_create_probe'"
-      class="rapid-capability-foot"
-    >
-      「可用」表示 PowerList 已能读取该网盘分享；「未配置」需在 PowerList
-      后台补齐该网盘账号或分享驱动后点刷新。
+    <p v-if="rows.length && !unreachable" class="rapid-capability-foot">
+      已配置表示凭据已保存；实际读取能力会在浏览分享时验证。123云盘支持匿名读取分享。
     </p>
   </div>
 </template>
@@ -198,7 +151,7 @@ function chipHint(item: { status: RapidProviderCapabilityStatus; message: string
 /* 能力网格：每个网盘一枚 chip，色点 + 名称 + 状态徽章，2~4 列自适应。 */
 .rapid-capability-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
   gap: 8px;
   min-width: 0;
 }
@@ -244,7 +197,7 @@ function chipHint(item: { status: RapidProviderCapabilityStatus; message: string
   background: color-mix(in srgb, var(--state-idle, #64748b) 16%, transparent);
 }
 
-/* ready：绿点、绿描边、绿徽章 */
+/* 既有状态 token */
 .rapid-cap-chip[data-tone='ok'] {
   border-color: color-mix(in srgb, var(--state-success, #22c55e) 45%, var(--border, #2a2f3a));
 }
@@ -275,7 +228,7 @@ function chipHint(item: { status: RapidProviderCapabilityStatus; message: string
   background: color-mix(in srgb, var(--state-error, #ef4444) 15%, transparent);
 }
 
-/* 常驻脚注：澄清「可用/未配置」两类状态与后续动作，避免误当作账号无关。 */
+/* 来源状态说明 */
 .rapid-capability-foot {
   margin-top: 10px;
   font-size: 12px;

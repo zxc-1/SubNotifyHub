@@ -1,8 +1,15 @@
 from __future__ import annotations
 
+import posixpath
+from dataclasses import replace
 from typing import Any
 
+from services.netdisk_connections.task_secrets import ShareAccessSecret
+from services.netdisk_rapid.errors import NetdiskRapidError
 from services.netdisk_rapid.models import DetectedShare, RapidShareListing, ShareInput
+from services.netdisk_rapid.native.models import SourceLocator
+from services.netdisk_rapid.native.registry import NativeProviderRegistry
+from services.netdisk_rapid.provider_registry import connection_provider_id
 
 
 class RapidShareLister:
@@ -21,10 +28,13 @@ class RapidShareLister:
         detector: Any,
         provider_bridges: dict[str, Any],
         dynamic_manager: Any,
+        native_registry: NativeProviderRegistry | None = None,
     ) -> None:
         self.detector = detector
         self.provider_bridges = dict(provider_bridges)
         self.dynamic_manager = dynamic_manager
+        self.native_registry = native_registry or NativeProviderRegistry()
+        self._native_entry_paths: dict[tuple[str, str, str], str] = {}
 
     def detect(self, raw_url: str, password: str | None) -> DetectedShare:
         return self.detector.detect(ShareInput(raw_url=str(raw_url or "").strip(), password=password))
@@ -34,11 +44,14 @@ class RapidShareLister:
 
         bridge（夸克/UC）的 ref 是 provider fid，不能直接作 openlist_path，返回 False。
         """
-        return detected.provider not in self.provider_bridges
+        return not self.is_native(detected) and detected.provider not in self.provider_bridges
 
     def is_bridge(self, detected: DetectedShare) -> bool:
         """bridge 来源（夸克/UC）：选中 fid 先 save 到临时挂载再收敛为 openlist_path 逐文件传。"""
-        return detected.provider in self.provider_bridges
+        return not self.is_native(detected) and detected.provider in self.provider_bridges
+
+    def is_native(self, detected: DetectedShare) -> bool:
+        return self.native_registry.get(connection_provider_id(detected.provider)) is not None
 
     def bridge_for(self, detected: DetectedShare) -> Any | None:
         """quark/uc 桥接：ref 是分享内 fid，需 save_selection 转存到挂载后才能传。"""
@@ -93,6 +106,24 @@ class RapidShareLister:
         return await self.list_detected(detected, cid=cid)
 
     async def list_detected(self, detected: DetectedShare, *, cid: str = "0") -> RapidShareListing:
+        native = self.native_registry.get(connection_provider_id(detected.provider))
+        if native is not None and hasattr(native, "list_share"):
+            secret = ShareAccessSecret(password=detected.password)
+            safe_share = replace(detected, password=None)
+            listing = await native.list_share(
+                safe_share,
+                parent_ref=None if not str(cid or "").strip() or str(cid) == "0" else str(cid),
+                access_secret=secret if secret.password is not None else None,
+            )
+            provider_id = connection_provider_id(detected.provider)
+            parent_ref = str(cid or "").strip()
+            parent_path = "/" if not parent_ref or parent_ref == "0" else self._native_entry_paths.get((provider_id, detected.share_id, parent_ref))
+            if parent_path is None:
+                raise NetdiskRapidError("NATIVE_SELECTION_LOCATOR_NOT_FOUND", "native selection parent locator is unavailable")
+            for entry in listing.entries:
+                path = _native_child_path(parent_path, entry.name)
+                self._native_entry_paths[(provider_id, detected.share_id, str(entry.ref))] = path
+            return listing
         bridge = self.provider_bridges.get(detected.provider)
         if bridge is not None:
             return await bridge.list_share_entries(detected, parent_fid=str(cid or "0"))
@@ -104,3 +135,65 @@ class RapidShareLister:
             path=level_path if level_path and level_path != "0" else None,
         )
         return level.listing
+
+    async def preview_selection(
+        self,
+        raw_url: str,
+        password: str | None,
+        *,
+        refs: list[str],
+        recursive: bool,
+    ) -> Any:
+        detected = self.detect(raw_url, password)
+        provider = self.native_registry.require_source_tree_provider(connection_provider_id(detected.provider))
+        selected = tuple(str(ref).strip() for ref in refs if str(ref).strip())
+        if not selected:
+            raise NetdiskRapidError("RAPID_TARGETS_REQUIRED", "没有可预览的选中项")
+        safe_share = replace(detected, password=None)
+        secret = ShareAccessSecret(password=detected.password)
+        return await provider.preview_selection(
+            safe_share,
+            entry_refs=selected,
+            recursive=recursive,
+            access_secret=secret if secret.password is not None else None,
+        )
+
+    async def expand_selection(
+        self,
+        locator,
+        *,
+        cursor: str | None,
+        page_size: int,
+        password: str | None,
+        provider_id: str,
+    ) -> Any:
+        provider = self.native_registry.require_source_tree_provider(provider_id)
+        secret = ShareAccessSecret(password=password)
+        return await provider.expand_selection(
+            locator,
+            cursor=cursor,
+            page_size=page_size,
+            access_secret=secret if secret.password is not None else None,
+        )
+
+    def native_locator_for(self, detected: DetectedShare, entry_ref: str) -> SourceLocator:
+        provider_id = connection_provider_id(detected.provider)
+        ref = str(entry_ref or "").strip()
+        path = self._native_entry_paths.get((provider_id, detected.share_id, ref))
+        if not ref or path is None:
+            raise NetdiskRapidError("NATIVE_SELECTION_LOCATOR_NOT_FOUND", "native selection locator is unavailable")
+        return SourceLocator(provider_id, detected.share_id, ref, path)
+
+
+def _native_child_path(parent_path: str, name: str) -> str:
+    segment = str(name or "").strip()
+    if (
+        not segment
+        or segment in {".", ".."}
+        or "/" in segment
+        or "\\" in segment
+        or any(ord(char) < 32 or ord(char) == 127 for char in segment)
+        or len(segment.encode("utf-8")) > 255
+    ):
+        raise NetdiskRapidError("NATIVE_RESPONSE_INVALID", "native source entry name is invalid")
+    return posixpath.join(parent_path.rstrip("/") or "/", segment)

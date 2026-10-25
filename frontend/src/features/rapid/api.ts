@@ -9,7 +9,13 @@ import type {
   RapidBatchView,
   RapidCreateReceipt,
   RapidMediaResolvePage,
-  RapidOpenListCapabilities,
+  RapidSourceCapabilities,
+  RapidProviderCapability,
+  RapidSourceConfigResult,
+  RapidShareListInput,
+  RapidShareListing,
+  RapidShareSelectionInput,
+  RapidShareSelectionReceipt,
   RapidSubmitReceipt,
   RapidTaskDeleteResult,
   RapidTaskPage,
@@ -59,12 +65,15 @@ export interface ListTasksParams {
 
 export interface RapidApi {
   capabilities: {
-    get(refresh?: boolean, signal?: AbortSignal): Promise<RapidOpenListCapabilities>
-    // 用「表单当前值」探测（保存前测试连接），而非运行时固化配置。
-    probe(
-      input: { base_url: string; token: string },
-      signal?: AbortSignal,
-    ): Promise<RapidOpenListCapabilities>
+    get(refresh?: boolean, signal?: AbortSignal): Promise<RapidSourceCapabilities>
+  }
+  sources: {
+    list(signal?: AbortSignal): Promise<RapidProviderCapability[]>
+    configure(providerId: string, values: Record<string, string>): Promise<RapidSourceConfigResult>
+  }
+  shares: {
+    list(input: RapidShareListInput, signal?: AbortSignal): Promise<RapidShareListing>
+    selection(input: RapidShareSelectionInput): Promise<RapidShareSelectionReceipt>
   }
   tasks: {
     list(params?: ListTasksParams, signal?: AbortSignal): Promise<RapidTaskPage>
@@ -100,11 +109,27 @@ export function useRapidApi(): RapidApi {
           refresh ? { refresh: true } : undefined,
           { signal },
         )
-        return unwrap<RapidOpenListCapabilities>(raw)
+        return unwrap<RapidSourceCapabilities>(raw)
       },
-      async probe(input, signal) {
-        const raw = await api.post(`${PREFIX}/capabilities/probe`, input, { signal })
-        return unwrap<RapidOpenListCapabilities>(raw)
+    },
+    sources: {
+      async list(signal) {
+        const raw = await api.get(`${PREFIX}/sources`, undefined, { signal })
+        return unwrap<{ items: RapidProviderCapability[] }>(raw).items
+      },
+      async configure(providerId, values) {
+        const raw = await api.put(`${PREFIX}/sources/${encodeURIComponent(providerId)}`, { values })
+        return unwrap<RapidSourceConfigResult>(raw)
+      },
+    },
+    shares: {
+      async list(input, signal) {
+        const raw = await api.post(`${PREFIX}/shares/list`, input, { signal })
+        return unwrap<RapidShareListing>(raw)
+      },
+      async selection(input) {
+        const raw = await api.post(`${PREFIX}/shares/selection`, input)
+        return unwrap<RapidShareSelectionReceipt>(raw)
       },
     },
     tasks: {

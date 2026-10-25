@@ -78,6 +78,29 @@ class TelegramBotApiAdapter(TgBotApiPort):
     async def send_message_ret(self, chat_id: int, text: Any, reply_markup: Optional[Dict[str, Any]] = None) -> Optional[int]:
         return await tg_send_message_ret(int(chat_id), text, reply_markup=reply_markup)
 
+    async def send_message_once(self, chat_id: int, text: Any, *, token: str, reply_markup: Optional[Dict[str, Any]] = None) -> Optional[int]:
+        from tg_bot.infra.telegram_retry_ops import tg_call_json_ordered
+
+        response = await tg_call_json_ordered(
+            int(chat_id),
+            "sendMessage",
+            token=token,
+            json_payload={
+                "chat_id": int(chat_id),
+                "text": str(text),
+                "disable_web_page_preview": True,
+                **({"reply_markup": reply_markup} if reply_markup else {}),
+            },
+            max_attempts=1,
+            retry_429=0,
+            log_ctx="tg:rapid_receipt",
+        )
+        if not response or response.get("ok") is not True:
+            return None
+        result = response.get("result")
+        message_id = result.get("message_id") if isinstance(result, dict) else None
+        return message_id if type(message_id) is int and message_id > 0 else None
+
     async def send_photo_ret(
         self,
         chat_id: int,

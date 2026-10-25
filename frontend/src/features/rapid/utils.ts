@@ -139,6 +139,8 @@ export function matchesFilter(status: string, filter: StatusFilter): boolean {
 
 const SOURCE_LABELS: Record<string, string> = {
   share_url: '分享链接',
+  provider_share_entry: '分享文件',
+  provider_share_directory: '分享目录',
   openlist_path: 'PowerList 路径',
   openlist_share: 'PowerList 分享',
   dynamic_share: '动态分享',
@@ -163,6 +165,15 @@ export function targetLabel(t: string | null | undefined): string {
 }
 
 const PROVIDER_LABELS: Record<string, string> = {
+  quark: '夸克',
+  uc: 'UC',
+  baidu: '百度',
+  pan123: '123云盘',
+  cloud189: '天翼云盘',
+  thunder: '迅雷',
+  pikpak: 'PikPak',
+  aliyun: '阿里云盘',
+  guangya: '光鸭网盘',
   quark_share: '夸克',
   uc_share: 'UC',
   baidu_share: '百度',
@@ -183,6 +194,7 @@ export function providerLabel(value: string | null | undefined): string {
 
 const TRANSFER_MODE_LABELS: Record<string, string> = {
   target_hash_rapid: '115 秒传',
+  target_native_upload: '普通上传',
   same_provider_receive: '同平台转存',
   metadata_bridge: '读取文件信息',
   hybrid_hash_then_rapid: '计算哈希后秒传',
@@ -195,14 +207,14 @@ const TRANSFER_MODE_LABELS: Record<string, string> = {
 
 const MATERIAL_MODE_LABELS: Record<string, string> = {
   strict_rapid: '使用来源哈希',
-  hybrid_hash_then_rapid: '历史版本全文哈希',
+  hybrid_hash_then_rapid: '读取原内容并计算哈希',
   reject: '未获得秒传素材',
 }
 
 const SOURCE_STAGE_LABELS: Record<string, string> = {
   native: '来源平台',
   openlist: 'PowerList',
-  hybrid: '历史版本文件读取',
+  hybrid: '读取源文件',
   none: '未确定',
 }
 
@@ -220,6 +232,9 @@ const ATTEMPT_PHASE_LABELS: Record<string, string> = {
   await_confirmation: '等待用户确认',
   target_rapid_init: '尝试 115 秒传',
   target_sign_check: '完成 115 秒传校验',
+  target_native_upload: '普通上传到 115',
+  target_verify: '校验 115 交付结果',
+  source_hash: '读取原内容并计算哈希',
   openlist_transfer: 'PowerList 传输',
   direct_link_only: '已取得源文件直链，但未创建目标文件',
   upload_fallback: '历史版本真实上传',
@@ -327,6 +342,19 @@ export function keyProgressItems(
       }
       continue
     }
+    if (phase === 'target_verify') {
+      if (attempt.error_code) addError(attempt.error_code, attempt.error_message)
+      else
+        upsert({
+          key: 'target-verified',
+          label:
+            attempt.transfer_mode === 'target_hash_rapid'
+              ? '115 秒传已完成并校验'
+              : '普通上传已完成并校验',
+          tone: 'default',
+        })
+      continue
+    }
     if (phase === 'await_confirmation') {
       upsert({
         key: 'confirmation',
@@ -384,9 +412,9 @@ const RUNNING_DETAILS: Record<string, string> = {
   receiving: '正在执行同平台转存。',
   resolving_openlist: '正在解析源文件和下载链接。',
   preflighting: '正在检查是否可以秒传到 115。',
-  hashing: '历史任务正在读取源文件并计算 115 秒传所需哈希。',
+  hashing: '正在读取原文件内容并计算 115 秒传所需哈希。',
   rapiding: '正在检查是否可以秒传到 115。',
-  uploading: '历史任务正在把源文件上传到 115。',
+  uploading: '正在把原文件上传到 115。',
   moving: '正在通过 PowerList 入库 115。',
   cancel_requested: '正在停止任务并清理执行状态。',
   cleaning: '正在清理临时资源。',

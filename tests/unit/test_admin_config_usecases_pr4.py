@@ -67,12 +67,12 @@ async def test_save_unified_config_writes_telegram_outbox_runtime_key() -> None:
 
 @pytest.mark.asyncio
 async def test_save_unified_config_never_persists_masked_secret_placeholder() -> None:
-    # 回归：前端把 GET 返回的脱敏占位符（mask 的不动点，如 "open****K2EP"）原样回填提交时，
+    # 回归：前端把 GET 返回的脱敏占位符（mask 的不动点，如 "UID=****abcd"）原样回填提交时，
     # 即便该密钥此前从未存过（old_value is None），也绝不能把脱敏值当真值写入 .env，
-    # 否则 OpenList/115 凭据会被假密钥覆盖 → 运行时 401/传输未配置。
+    # 否则 115 凭据会被假密钥覆盖 → 运行时 401/传输未配置。
     persisted: dict[str, str | None] = {}
     uc = AdminConfigUsecase(
-        env_loader=lambda: {},  # token 此前不存在
+        env_loader=lambda: {},  # Cookie 此前不存在
         env_updater=lambda changes, verify: persisted.update(changes) or True,
         reload_settings_fn=lambda: None,
         runtime_applicator=lambda *_a, **_k: None,
@@ -82,14 +82,14 @@ async def test_save_unified_config_never_persists_masked_secret_placeholder() ->
         restart_keys_resolver=lambda changed_keys: [],
     )
 
-    masked = await uc.save_unified_config({"cloud115": {"rapid_openlist_token": "open****K2EP"}}, app=object(), user="admin")
+    masked = await uc.save_unified_config({"cloud115": {"cookie": "UID=****abcd"}}, app=object(), user="admin")
     assert masked["ok"] is True
-    assert "NETDISK_RAPID_OPENLIST_TOKEN" not in persisted  # 脱敏占位符被跳过
+    assert "CLOUD115_COOKIE" not in persisted  # 脱敏占位符被跳过
 
-    real = "openlist-acc13da6-b91e-4395-b7bd-f98c28defe38aH4EfbtagLMO4QZPVW7qfQFZptXzuL44J2djDyFI0WSotMhTNbBDW27qSs0EK2EP"
-    ok = await uc.save_unified_config({"cloud115": {"rapid_openlist_token": real}}, app=object(), user="admin")
+    real = "UID=synthetic-user; CID=synthetic-client; SEID=synthetic-session"
+    ok = await uc.save_unified_config({"cloud115": {"cookie": real}}, app=object(), user="admin")
     assert ok["ok"] is True
-    assert persisted["NETDISK_RAPID_OPENLIST_TOKEN"] == real  # 真值正常写入
+    assert persisted["CLOUD115_COOKIE"] == real  # 真值正常写入
 
 
 @pytest.mark.asyncio

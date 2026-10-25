@@ -3,11 +3,11 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 
 from services.netdisk_rapid.errors import NetdiskRapidError
-from services.netdisk_rapid.openlist_capabilities import OpenListCapabilities, OpenListProviderCapability
 from tg_bot.features.rapid import callbacks, service, views
 
 
@@ -34,6 +34,22 @@ def test_rapid_menu_keyboard_contains_first_version_actions_without_bulk_operati
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("ok", [True, False])
+async def test_retry_callback_schedules_result_only_when_accepted(monkeypatch: pytest.MonkeyPatch, ok: bool) -> None:
+    monkeypatch.setattr(callbacks, "tg_answer_callback", AsyncMock())
+    monkeypatch.setattr(callbacks, "tg_send_message", AsyncMock())
+    monkeypatch.setattr(callbacks, "retry_rapid_task", AsyncMock(return_value=service.RapidOperationOutcome(ok=ok, task_id="task-retry", status="pending")))
+    scheduled = AsyncMock()
+    monkeypatch.setattr(callbacks, "schedule_rapid_task_terminal_notification_for_id", scheduled)
+
+    await callbacks.process_rapid_callback({"id": "callback", "data": "rapid:retry:task-retry", "message": {"message_id": 123, "chat": {"id": 1001}}})
+
+    assert scheduled.await_count == int(ok)
+    if ok:
+        scheduled.assert_awaited_once_with(1001, "task-retry")
+
+
+@pytest.mark.asyncio
 async def test_config_check_text_masks_sensitive_values(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         service,
@@ -54,28 +70,29 @@ async def test_config_check_text_masks_sensitive_values(monkeypatch: pytest.Monk
     )
 
     class FakeFacade:
-        async def get_openlist_capabilities(self, *, refresh: bool = False):
-            assert refresh is False
-            return OpenListCapabilities(
-                "discovered",
-                (
-                    OpenListProviderCapability("quark_share", True, True),
-                    OpenListProviderCapability("uc_share", False, True, "token=secret https://upstream.invalid"),
-                ),
-                datetime(2026, 7, 12, tzinfo=UTC),
+        capability_gateway = SimpleNamespace(
+            get_capabilities=AsyncMock(
+                return_value={
+                    "mode": "native",
+                    "checked_at": datetime(2026, 7, 12, tzinfo=UTC),
+                    "providers": [
+                        {"provider": "quark_share", "provider_id": "quark", "label": "夸克", "configured": True, "fields": ["cookie"]},
+                        {"provider": "uc_share", "provider_id": "uc", "label": "UC", "configured": False, "fields": ["cookie"]},
+                        {"provider": "123_share", "provider_id": "pan123", "label": "123云盘", "configured": False, "fields": ["access_token"]},
+                    ],
+                }
             )
+        )
 
     text = await service.build_config_check_text(facade=FakeFacade())
 
     assert "🔎 秒传配置检查" in text
     assert "Rapid：✅ 已启用" in text
-    assert "PowerList（OpenList v4 兼容）：✅ Base URL 已配置 / ✅ Token 已配置" in text
-    assert "115 普通通道：✅ Cookie 已配置" in text
-    assert "115 Open 通道：✅ 已配置" in text
-    assert (
-        "动态来源：夸克 可用，UC 未配置，百度 不支持，123云盘 不支持，天翼云盘 不支持，迅雷 不支持，PikPak 不支持，阿里云盘 不支持，光鸭网盘 不支持"
-    ) in text
-    assert "能力模式：实时发现" in text
+    assert "115 Cookie：✅ Cookie 已配置" in text
+    assert "分享来源：夸克 已配置，UC 未配置，123云盘 可匿名读取" in text
+    assert "PowerList" not in text
+    assert "115 Open" not in text
+    assert "可用" not in text
     assert "默认目标目录：自定义：电影 (cid=12345)" in text
     assert "Hybrid Hash" not in text
     assert "Upload Fallback" not in text
@@ -231,51 +248,57 @@ async def test_config_check_text_says_unconfigured_when_sensitive_values_absent(
     monkeypatch.setattr(service, "get_rapid_facade", lambda: None)
     text = await service.build_config_check_text(facade=None)
 
-    assert "PowerList（OpenList v4 兼容）：❌ Base URL 未配置 / ❌ Token 未配置" in text
-    assert "115 普通通道：❌ Cookie 未配置" in text
-    assert "115 Open 通道：❌ 未配置" in text
-    assert "能力模式：检测失败（秒传运行时未就绪）" in text
+    assert "Rapid：❌ 未启用" in text
+    assert "115 Cookie：❌ Cookie 未配置" in text
+    assert "来源状态：秒传运行时未就绪" in text
+    assert "PowerList" not in text
+    assert "115 Open" not in text
 
 
 @pytest.mark.asyncio
-async def test_config_check_describes_legacy_mode() -> None:
-    class LegacyFacade:
-        async def get_openlist_capabilities(self, *, refresh: bool = False):
-            assert refresh is False
-            return OpenListCapabilities("legacy_create_probe", (), datetime(2026, 7, 12, tzinfo=UTC))
-
-    text = await service.build_config_check_text(facade=LegacyFacade())
-
-    assert "能力模式：兼容检测（首次任务时验证）" in text
+async def test_config_check_describes_unconfigured_native_source() -> None:
+    gateway = SimpleNamespace(
+        get_capabilities=AsyncMock(
+            return_value={
+                "mode": "native",
+                "checked_at": "2026-07-12",
+                "providers": [{"provider_id": "quark", "label": "夸克", "configured": False, "fields": ["cookie"]}],
+            }
+        )
+    )
+    text = await service.build_config_check_text(facade=SimpleNamespace(capability_gateway=gateway))
+    assert "分享来源：夸克 未配置" in text
+    assert "兼容检测" not in text
+    gateway.get_capabilities.assert_awaited_once_with()
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("code", ["OPENLIST_AUTH_FAILED", "OPENLIST_CAPABILITY_CHECK_FAILED"])
-async def test_config_check_formats_capability_errors_without_secrets(code: str) -> None:
-    class ErrorFacade:
-        async def get_openlist_capabilities(self, *, refresh: bool = False):
-            raise NetdiskRapidError(code, "token=secret https://upstream.invalid")
-
-    text = await service.build_config_check_text(facade=ErrorFacade())
-
-    assert "能力模式：检测失败" in text
+@pytest.mark.parametrize("code", ["CREDENTIAL_KEY_MISSING", "NETDISK_RAPID_RUNTIME_UNAVAILABLE"])
+async def test_config_check_formats_native_capability_errors_without_secrets(code: str) -> None:
+    gateway = SimpleNamespace(get_capabilities=AsyncMock(side_effect=NetdiskRapidError(code, "token=secret https://upstream.invalid")))
+    text = await service.build_config_check_text(facade=SimpleNamespace(capability_gateway=gateway))
+    assert "来源状态：" in text
+    assert code in text
     assert "secret" not in text
     assert "upstream.invalid" not in text
+    gateway.get_capabilities.assert_awaited_once_with()
 
 
 @pytest.mark.asyncio
-async def test_config_check_marks_non_temporary_provider_unsupported() -> None:
-    class UnsupportedFacade:
-        async def get_openlist_capabilities(self, *, refresh: bool = False):
-            return OpenListCapabilities(
-                "discovered",
-                (OpenListProviderCapability("quark_share", True, False),),
-                datetime(2026, 7, 12, tzinfo=UTC),
-            )
-
-    text = await service.build_config_check_text(facade=UnsupportedFacade())
-
-    assert "夸克 不支持" in text
+async def test_config_check_does_not_claim_configured_source_is_healthy() -> None:
+    gateway = SimpleNamespace(
+        get_capabilities=AsyncMock(
+            return_value={
+                "mode": "native",
+                "checked_at": "2026-07-12",
+                "providers": [{"provider_id": "quark", "label": "夸克", "configured": True, "fields": ["cookie"]}],
+            }
+        )
+    )
+    text = await service.build_config_check_text(facade=SimpleNamespace(capability_gateway=gateway))
+    assert "夸克 已配置" in text
+    assert "可用" not in text
+    assert "健康" not in text
 
 
 @pytest.mark.asyncio

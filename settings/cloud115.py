@@ -39,12 +39,12 @@ class Cloud115Settings:
     CLOUD115_DUP_PERSISTENT: bool = False
     CLOUD115_POLL_ON_SUBMIT: bool = True
     NETDISK_RAPID_ENABLED: bool = True
-    NETDISK_RAPID_OPENLIST_BASE_URL: Optional[str] = None
-    NETDISK_RAPID_OPENLIST_TOKEN: Optional[str] = None
     NETDISK_RAPID_BATCH_MAX_CONCURRENCY: int = Field(default=2, ge=1, le=8)
     NETDISK_RAPID_TEMP_RESOURCE_TTL_SECONDS: int = Field(default=3600, ge=60)
     NETDISK_RAPID_CLEANUP_INTERVAL_SECONDS: int = Field(default=300, ge=1, le=86400)
     NETDISK_RAPID_CLEANUP_BATCH_SIZE: int = Field(default=20, ge=1, le=500)
+    NETDISK_RAPID_SPOOL_MAX_BYTES: int = Field(default=100 * 1024**3, ge=1)
+    NETDISK_RAPID_SPOOL_MIN_FREE_BYTES: int = Field(default=1024**3, ge=0)
 
     @field_validator("CLOUD115_DIR_MODE")
     @classmethod
@@ -55,22 +55,6 @@ class Cloud115Settings:
         if raw in ("custom", "manual"):
             return "custom"
         raise ValidationError("CLOUD115_DIR_MODE 仅支持 default/custom")
-
-    @field_validator("NETDISK_RAPID_OPENLIST_BASE_URL", mode="before")
-    @classmethod
-    def _normalize_netdisk_rapid_openlist_base_url(cls, value: Optional[str]) -> Optional[str]:
-        text = str(value or "").strip().rstrip("/")
-        if not text:
-            return None
-        if not (text.startswith("http://") or text.startswith("https://")):
-            raise ValidationError("NETDISK_RAPID_OPENLIST_BASE_URL 必须是 http(s) URL")
-        return text
-
-    @field_validator("NETDISK_RAPID_OPENLIST_TOKEN", mode="before")
-    @classmethod
-    def _normalize_netdisk_rapid_openlist_token(cls, value: Optional[str]) -> Optional[str]:
-        text = str(value or "").strip()
-        return text or None
 
     @field_validator("CLOUD115_OPEN_ACCESS_TOKEN", "CLOUD115_OPEN_REFRESH_TOKEN", mode="before")
     @classmethod

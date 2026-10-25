@@ -38,7 +38,8 @@ class FakeClient:
         self.response = response
         self.requests = []
 
-    def get(self, url: str, headers: dict[str, str] | None = None) -> FakeResponse:
+    def get(self, url: str, headers: dict[str, str] | None = None, *, follow_redirects: bool) -> FakeResponse:
+        assert follow_redirects is False
         self.requests.append((url, headers or {}))
         return self.response
 
@@ -78,7 +79,8 @@ class RaisingClient:
     def __init__(self) -> None:
         self.requests = []
 
-    def get(self, url: str, headers: dict[str, str] | None = None):
+    def get(self, url: str, headers: dict[str, str] | None = None, *, follow_redirects: bool):
+        assert follow_redirects is False
         self.requests.append((url, headers or {}))
         raise AssertionError("unsafe URL must be rejected before HTTP request")
 

@@ -9,18 +9,19 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.responses import StreamingResponse
 
 from api.responses import error_response, success_response
+from integrations.netdisk_connections.crypto import CredentialDecryptError, CredentialEncryptError, CredentialKeyMissingError, CredentialKeyringError
 from services.netdisk_rapid.api_schemas import (
     RapidMediaInfoView,
     RapidMediaResolveRequest,
-    RapidOpenListCapabilitiesView,
-    RapidOpenListProviderCapabilityView,
+    RapidShareListRequest,
+    RapidShareSelectionRequest,
+    RapidSourceConfigureRequest,
     RapidTaskCreateRequest,
 )
 from services.netdisk_rapid.errors import NetdiskRapidError
 from services.netdisk_rapid.media_enrichment import resolve_media_infos
 from services.netdisk_rapid.models import TaskStatus
-from services.netdisk_rapid.openlist_capabilities import OpenListCapabilities
-from services.netdisk_rapid.provider_registry import dynamic_openlist_provider_specs
+from services.netdisk_rapid.options import RapidBatchOptions
 from services.netdisk_rapid.sanitization import redact_sensitive_text
 from settings.runtime import get_settings
 
@@ -60,125 +61,115 @@ def _redact(value: Any) -> Any:
 
 
 def _error(exc: NetdiskRapidError, *, status_code: int = 400):
+    if exc.code in {"OPENLIST_RETIRED", "TARGET_TYPE_RETIRED"}:
+        status_code = 410
     return error_response(exc.code, redact_sensitive_text(exc.message), status_code=status_code)
 
 
-def _capability_view(capabilities: OpenListCapabilities) -> RapidOpenListCapabilitiesView:
-    discovered = {item.provider: item for item in capabilities.providers}
-    providers: list[RapidOpenListProviderCapabilityView] = []
-    for spec in dynamic_openlist_provider_specs():
-        item = discovered.get(spec.name)
-        if capabilities.mode == "legacy_create_probe":
-            status = "legacy"
-            message = None
-        elif item is None or not item.temporary_storage:
-            # 先判「此版能否支持」：temporary_storage=False → 不支持（配账号也无效）。
-            status = "unsupported"
-            message = redact_sensitive_text(item.message) if item is not None and item.message else None
-        elif not item.configured:
-            # 再判「账号/驱动配没配」：支持但未配置。
-            status = "not_configured"
-            message = redact_sensitive_text(item.message) if item.message else None
-        else:
-            status = "ready"
-            message = redact_sensitive_text(item.message) if item.message else None
-        providers.append(
-            RapidOpenListProviderCapabilityView(
-                provider=spec.name,
-                label=spec.display_name,
-                status=status,
-                message=message,
-            )
-        )
-    return RapidOpenListCapabilitiesView(
-        mode=capabilities.mode,
-        checked_at=capabilities.checked_at,
-        providers=providers,
-    )
+def _credential_error(exc: RuntimeError):
+    code = "CREDENTIAL_KEY_MISSING" if isinstance(exc, CredentialKeyMissingError) else "CREDENTIAL_DECRYPT_FAILED"
+    return error_response(code, "source credential encryption material is unavailable", status_code=503)
 
 
 @router.get("/capabilities")
-async def get_openlist_capabilities(request: Request, refresh: bool = False):
+async def get_capabilities(request: Request, refresh: bool = False):
     try:
-        capabilities = await _facade(request).get_openlist_capabilities(refresh=refresh)
-        return success_response(_data(_capability_view(capabilities)))
+        value = await _facade(request).capability_gateway.get_capabilities(refresh=refresh)
+        return success_response(_data(value))
     except NetdiskRapidError as exc:
         return _error(exc)
-
-
-def _is_masked_secret(value: str) -> bool:
-    text = str(value or "").strip()
-    return not text or text == "__SECRET_UNCHANGED__" or "*" in text
-
-
-def _probe_gateway_builder(request: Request):
-    """Resolve the one-shot gateway builder (tests may inject one on app.state)."""
-    override = getattr(request.app.state, "_probe_gateway_builder", None)
-    if override is not None:
-        return override
-    from services.netdisk_rapid.runtime_factory import build_probe_capability_gateway
-
-    return build_probe_capability_gateway
+    except (CredentialKeyringError, CredentialDecryptError, CredentialEncryptError) as exc:
+        return _credential_error(exc)
 
 
 @router.post("/capabilities/probe")
 async def probe_openlist_capabilities(request: Request):
-    """探测「表单当前值」而非运行时固化配置：实现保存前的"测试连接"。
+    del request
+    return error_response("OPENLIST_RETIRED", "OpenList capability probing is retired", status_code=410)
 
-    - base_url 留空时回退已保存值；token 为脱敏占位（含 * 或 __SECRET_UNCHANGED__）时回退已保存真值。
-    - 用一次性网关（极短 TTL）直连 OpenList，与运行时单例互不影响。
-    """
+
+def _credentials(request: Request):
+    runtime = getattr(request.app.state, "netdisk_rapid", None)
+    credentials = getattr(runtime, "credentials", None)
+    if credentials is None:
+        raise NetdiskRapidError("NETDISK_RAPID_RUNTIME_UNAVAILABLE", "Python Rapid runtime is unavailable")
+    return credentials
+
+
+@router.get("/sources")
+async def list_sources(request: Request):
     try:
-        payload = await request.json()
-    except ValueError:
-        payload = {}
-    if not isinstance(payload, dict):
-        payload = {}
-
-    settings = getattr(request.app.state, "settings", None)
-    if settings is None:
-        settings = get_settings()
-
-    base_url = str(payload.get("base_url") or "").strip().rstrip("/")
-    if not base_url:
-        base_url = str(getattr(settings, "NETDISK_RAPID_OPENLIST_BASE_URL", "") or "").strip().rstrip("/")
-
-    token = str(payload.get("token") or "").strip()
-    if _is_masked_secret(token):
-        token = str(getattr(settings, "NETDISK_RAPID_OPENLIST_TOKEN", "") or "").strip()
-
-    if not base_url or not token:
-        return error_response("RAPID_PROBE_CONFIG_MISSING", "缺少 PowerList Base URL 或 Token", status_code=400)
-
-    builder = _probe_gateway_builder(request)
-    try:
-        gateway = builder(base_url=base_url, token=token)
-        capabilities = await gateway.get_capabilities(refresh=True)
-        return success_response(_data(_capability_view(capabilities)))
+        return success_response(_data({"items": await _credentials(request).public_sources()}))
     except NetdiskRapidError as exc:
         return _error(exc)
+
+
+@router.put("/sources/{provider_id}")
+async def configure_source(request: Request, provider_id: str, payload: RapidSourceConfigureRequest):
+    try:
+        result = await _credentials(request).configure_source(provider_id, payload.values)
+        return success_response(_data(result))
+    except NetdiskRapidError as exc:
+        return _error(exc)
+    except (CredentialKeyringError, CredentialDecryptError, CredentialEncryptError) as exc:
+        return _credential_error(exc)
+
+
+@router.post("/shares/list")
+async def list_share(request: Request, payload: RapidShareListRequest):
+    try:
+        listing = await _facade(request).probe_share(raw_url=payload.raw_url, password=payload.password, cid=payload.cid)
+        return success_response(_data(listing))
+    except NetdiskRapidError as exc:
+        return _error(exc)
+    except (CredentialKeyringError, CredentialDecryptError, CredentialEncryptError) as exc:
+        return _credential_error(exc)
+
+
+@router.post("/shares/selection")
+async def submit_selection(request: Request, payload: RapidShareSelectionRequest):
+    try:
+        if payload.target_type != "115_normal":
+            return error_response("TARGET_TYPE_RETIRED", "Rapid supports the 115 Cookie target", status_code=410)
+        facade = _facade(request)
+        if payload.directory:
+            receipt = await facade.submit_directory(
+                raw_url=payload.raw_url,
+                password=payload.password,
+                entry_ref=payload.refs[0],
+                target_cid=payload.target_cid,
+                target_type="115_normal",
+                options=RapidBatchOptions(recursive=True),
+            )
+        else:
+            receipt = await facade.submit_selection(
+                raw_url=payload.raw_url,
+                password=payload.password,
+                refs=payload.refs,
+                target_cid=payload.target_cid,
+                target_type="115_normal",
+            )
+        return success_response(_data(receipt), status_code=202)
+    except NetdiskRapidError as exc:
+        return _error(exc)
+    except (CredentialKeyringError, CredentialDecryptError, CredentialEncryptError) as exc:
+        return _credential_error(exc)
 
 
 @router.post("/tasks")
 async def submit_task(request: Request, payload: RapidTaskCreateRequest):
     if not _is_enabled(request):
         return error_response("NETDISK_RAPID_DISABLED", "netdisk rapid is disabled", status_code=400)
+    if payload.target_type != "115_normal" or any(item.target_type != "115_normal" for item in payload.targets or []):
+        return error_response("TARGET_TYPE_RETIRED", "Rapid supports the 115 Cookie target", status_code=410)
+    if payload.source_type not in {"share_url", "provider_share_entry", "provider_share_directory"}:
+        return error_response("OPENLIST_RETIRED", "legacy OpenList execution is retired", status_code=410)
     try:
         facade = _facade(request)
         if payload.targets is not None:
             if not payload.targets:
                 raise NetdiskRapidError("RAPID_TARGETS_REQUIRED", "multi-target submit needs at least one target")
-            if payload.source_type not in {"openlist_path", "openlist_share"}:
-                raise NetdiskRapidError("RAPID_MULTI_TARGET_SOURCE_UNSUPPORTED", "multi-target submit supports openlist_path or openlist_share only")
-            receipt = await facade.submit_multi_target(
-                source_type=payload.source_type,
-                source_path=str(payload.path) if payload.source_type == "openlist_path" else (payload.entry_path or str(payload.share_id)),
-                targets=[(item.target_type, item.target_cid) for item in payload.targets],
-                share_id=payload.share_id,
-                password=payload.password,
-                entry_path=payload.entry_path,
-            )
-            return success_response(_data(receipt), status_code=202)
+            raise NetdiskRapidError("RAPID_MULTI_TARGET_SOURCE_UNSUPPORTED", "native Rapid supports one 115 Cookie target per submission")
         if payload.source_type == "share_url":
             receipt = await facade.submit_share(
                 raw_url=str(payload.raw_url),
@@ -186,23 +177,20 @@ async def submit_task(request: Request, payload: RapidTaskCreateRequest):
                 target_cid=payload.target_cid,
                 target_type=payload.target_type,
             )
-        elif payload.source_type == "openlist_path":
-            receipt = await facade.submit_openlist_path(
-                path=str(payload.path),
-                target_cid=payload.target_cid,
-                target_type=payload.target_type,
-            )
-        elif payload.source_type == "openlist_share":
-            receipt = await facade.submit_openlist_share(
-                share_id=str(payload.share_id),
+        elif payload.source_type == "provider_share_entry":
+            receipts = await facade.submit_selection(
+                raw_url=str(payload.raw_url),
                 password=payload.password,
-                entry_path=payload.entry_path,
+                refs=[str(payload.entry_ref)],
                 target_cid=payload.target_cid,
                 target_type=payload.target_type,
             )
+            receipt = receipts[0]
         else:
-            receipt = await facade.submit_openlist_directory(
-                path=str(payload.path),
+            receipt = await facade.submit_directory(
+                raw_url=str(payload.raw_url),
+                password=payload.password,
+                entry_ref=str(payload.entry_ref),
                 target_cid=payload.target_cid,
                 target_type=payload.target_type,
                 options=payload.rapid_batch_options(),

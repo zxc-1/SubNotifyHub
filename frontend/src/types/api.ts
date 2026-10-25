@@ -3377,8 +3377,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get Openlist Capabilities */
-        get: operations["get_openlist_capabilities_api_netdisk_rapid_capabilities_get"];
+        /** Get Capabilities */
+        get: operations["get_capabilities_api_netdisk_rapid_capabilities_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3396,13 +3396,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Probe Openlist Capabilities
-         * @description 探测「表单当前值」而非运行时固化配置：实现保存前的"测试连接"。
-         *
-         *     - base_url 留空时回退已保存值；token 为脱敏占位（含 * 或 __SECRET_UNCHANGED__）时回退已保存真值。
-         *     - 用一次性网关（极短 TTL）直连 OpenList，与运行时单例互不影响。
-         */
+        /** Probe Openlist Capabilities */
         post: operations["probe_openlist_capabilities_api_netdisk_rapid_capabilities_probe_post"];
         delete?: never;
         options?: never;
@@ -3427,6 +3421,74 @@ export interface paths {
          *     TMDB 未配置时全部返回未匹配（带解析出的标题），前端据此降级占位。
          */
         post: operations["resolve_media_api_netdisk_rapid_media_resolve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/netdisk-rapid/shares/list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** List Share */
+        post: operations["list_share_api_netdisk_rapid_shares_list_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/netdisk-rapid/shares/selection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Submit Selection */
+        post: operations["submit_selection_api_netdisk_rapid_shares_selection_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/netdisk-rapid/sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Sources */
+        get: operations["list_sources_api_netdisk_rapid_sources_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/netdisk-rapid/sources/{provider_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Configure Source */
+        put: operations["configure_source_api_netdisk_rapid_sources__provider_id__put"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -5259,6 +5321,50 @@ export interface components {
             /** Items */
             items: components["schemas"]["RapidMediaResolveItem"][];
         };
+        /** RapidShareListRequest */
+        RapidShareListRequest: {
+            /**
+             * Cid
+             * @default 0
+             */
+            cid: string;
+            /** Password */
+            password?: string | null;
+            /** Raw Url */
+            raw_url: string;
+        };
+        /** RapidShareSelectionRequest */
+        RapidShareSelectionRequest: {
+            /**
+             * Directory
+             * @default false
+             */
+            directory: boolean;
+            /** Password */
+            password?: string | null;
+            /** Raw Url */
+            raw_url: string;
+            /** Refs */
+            refs: string[];
+            /**
+             * Target Cid
+             * @default 0
+             */
+            target_cid: string;
+            /**
+             * Target Type
+             * @default 115_normal
+             * @enum {string}
+             */
+            target_type: "115_normal" | "115_open";
+        };
+        /** RapidSourceConfigureRequest */
+        RapidSourceConfigureRequest: {
+            /** Values */
+            values: {
+                [key: string]: string;
+            };
+        };
         /** RapidTargetInput */
         RapidTargetInput: {
             /** Label */
@@ -5277,6 +5383,8 @@ export interface components {
             concurrency?: number | null;
             /** Entry Path */
             entry_path?: string | null;
+            /** Entry Ref */
+            entry_ref?: string | null;
             /** Password */
             password?: string | null;
             /** Path */
@@ -5294,7 +5402,7 @@ export interface components {
              * Source Type
              * @enum {string}
              */
-            source_type: "share_url" | "openlist_path" | "openlist_share" | "openlist_directory";
+            source_type: "share_url" | "provider_share_entry" | "provider_share_directory" | "openlist_path" | "openlist_share" | "openlist_directory";
             /** Target Cid */
             target_cid: string;
             /**
@@ -10656,7 +10764,7 @@ export interface operations {
             };
         };
     };
-    get_openlist_capabilities_api_netdisk_rapid_capabilities_get: {
+    get_capabilities_api_netdisk_rapid_capabilities_get: {
         parameters: {
             query?: {
                 refresh?: boolean;
@@ -10717,6 +10825,127 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["RapidMediaResolveRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_share_api_netdisk_rapid_shares_list_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RapidShareListRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    submit_selection_api_netdisk_rapid_shares_selection_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RapidShareSelectionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_sources_api_netdisk_rapid_sources_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    configure_source_api_netdisk_rapid_sources__provider_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RapidSourceConfigureRequest"];
             };
         };
         responses: {

@@ -237,7 +237,7 @@ async def _plugin_startup_hooks(app: FastAPI, bag: Any) -> None:
 
 async def _init_netdisk_rapid_runtime(app: FastAPI, bag: Any) -> None:
     from services.netdisk_rapid.runtime_factory import NetdiskRapidRuntimeFactory
-    from tg_bot.features.rapid.service import set_rapid_facade_provider
+    from tg_bot.features.rapid.service import resume_rapid_terminal_notifications, set_rapid_facade_provider
 
     factory = getattr(bag, "netdisk_rapid_factory", None)
     if factory is None:
@@ -248,6 +248,7 @@ async def _init_netdisk_rapid_runtime(app: FastAPI, bag: Any) -> None:
         set_rapid_facade_provider(None)
     else:
         set_rapid_facade_provider(lambda: getattr(app.state, "netdisk_rapid", None))
+        await resume_rapid_terminal_notifications()
 
 
 async def _init_crawler_import_runtime(app: FastAPI, bag: Any) -> None:

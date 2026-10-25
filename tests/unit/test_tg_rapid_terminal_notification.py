@@ -9,6 +9,23 @@ import pytest
 from tg_bot.features.rapid import service
 
 
+def test_batch_expansion_failure_without_children_reports_reason():
+    batch = SimpleNamespace(
+        batch_id="batch-limit",
+        total_count=None,
+        success_count=0,
+        failed_count=0,
+        error_code="BATCH_EXPANSION_FAILED",
+        error_message="NATIVE_PROVIDER_RATE_LIMITED: aliyun request was rejected",
+    )
+
+    text = service._format_batch_terminal_notification(service.RapidBatchNotificationContext(chat_id=1001, batch_id="batch-limit"), batch, status="failed")
+
+    assert "BATCH_EXPANSION_FAILED" in text
+    assert "NATIVE_PROVIDER_RATE_LIMITED" in text
+    assert "稍后重新提交" in text
+
+
 @pytest.mark.asyncio
 async def test_watch_rapid_task_terminal_state_sends_success_receipt(monkeypatch: pytest.MonkeyPatch) -> None:
     sent: list[tuple[int, str]] = []
@@ -51,7 +68,7 @@ async def test_watch_rapid_task_terminal_state_sends_success_receipt(monkeypatch
     assert sent == [(1001, "✅ 入库完成\n文件：Movie.2026.mkv\n保存到：115 默认目录\n来源：夸克")]
 
 
-def test_historical_confirmation_uses_unified_ingest_message() -> None:
+def test_historical_confirmation_offers_new_share_entry_without_replay() -> None:
     task = SimpleNamespace(
         task_id="task-1",
         status="awaiting_confirmation",
@@ -73,11 +90,13 @@ def test_historical_confirmation_uses_unified_ingest_message() -> None:
         task,
     )
 
-    assert "历史任务等待继续入库" in text
-    assert "先尝试 115 秒传；未命中则通过 PowerList 传输" in text
+    assert "历史执行入口已退役" in text
+    assert "重新发送分享链接" in text
+    assert "继续后" not in text
     assert "task-1" in text
     buttons = keyboard["inline_keyboard"][0]
-    assert [button["text"] for button in buttons] == ["✅ 继续入库", "❌ 取消"]
+    assert [button["text"] for button in buttons] == ["❌ 取消"]
+    assert not any("confirm:" in button["callback_data"] for button in buttons)
 
 
 def test_historical_move_success_uses_unified_ingest_receipt() -> None:
@@ -260,7 +279,8 @@ async def test_watch_rapid_task_terminal_state_sends_failed_receipt_with_redacti
 @pytest.mark.parametrize(
     ("error_code", "expected_action"),
     [
-        ("OPENLIST_PROVIDER_NOT_CONFIGURED", "config"),
+        ("NATIVE_ACCOUNT_UNAVAILABLE", "config"),
+        ("OPENLIST_PROVIDER_NOT_CONFIGURED", None),
         ("SOURCE_SHARE_PARSE_FAILED", None),
         ("QUARK_SHARE_PASSWORD_INVALID", None),
         ("QUARK_SHARE_RATE_LIMITED", "retry:task-failed"),
@@ -293,7 +313,7 @@ def test_terminal_failure_buttons_follow_error_actionability(error_code: str, ex
         ("OPENLIST_TRANSFER_TARGET_NOT_CONFIGURED", "OpenList target storage is not configured"),
     ],
 )
-def test_known_openlist_terminal_failures_use_powerlist_guidance(error_code: str, error_message: str) -> None:
+def test_known_openlist_terminal_failures_offer_retired_share_entry(error_code: str, error_message: str) -> None:
     task = SimpleNamespace(
         task_id="task-failed",
         status="failed",
@@ -310,7 +330,9 @@ def test_known_openlist_terminal_failures_use_powerlist_guidance(error_code: str
         status="failed",
     )
 
-    assert "PowerList 入库服务未正确配置" in text
+    assert "历史执行入口已退役" in text
+    assert "重新发送分享链接" in text
+    assert "PowerList" not in text
     assert "OpenList" not in text
     assert error_code not in text
 
@@ -335,7 +357,7 @@ def test_unknown_terminal_failure_keeps_original_readable_reason() -> None:
     assert "原因：媒体格式不受支持，请检查文件" in text
 
 
-def test_unknown_terminal_failure_rebrands_raw_reason_without_losing_detail() -> None:
+def test_unknown_terminal_failure_preserves_redacted_raw_reason_without_rebranding() -> None:
     task = SimpleNamespace(
         task_id="task-failed",
         status="failed",
@@ -352,8 +374,8 @@ def test_unknown_terminal_failure_rebrands_raw_reason_without_losing_detail() ->
         status="failed",
     )
 
-    assert "原因：PowerList rejected the media metadata" in text
-    assert "OpenList" not in text
+    assert "原因：OpenList rejected the media metadata" in text
+    assert "PowerList" not in text
 
 
 @pytest.mark.asyncio
@@ -604,7 +626,7 @@ async def test_single_selection_watcher_keeps_provider_and_target(monkeypatch: p
 
 
 @pytest.mark.asyncio
-async def test_watch_rapid_task_terminal_state_pushes_generic_legacy_confirmation_keyboard(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_watch_rapid_task_terminal_state_redirects_legacy_confirmation_without_replay(monkeypatch: pytest.MonkeyPatch) -> None:
     sent: list[tuple[str, dict[str, Any] | None]] = []
 
     class FakeFacade:
@@ -640,12 +662,14 @@ async def test_watch_rapid_task_terminal_state_pushes_generic_legacy_confirmatio
 
     assert len(sent) == 1
     text, keyboard = sent[0]
-    assert "历史任务等待继续入库" in text
-    assert "未命中则通过 PowerList 传输" in text
+    assert "历史执行入口已退役" in text
+    assert "重新发送分享链接" in text
+    assert "继续后" not in text
     assert keyboard is not None
     buttons = keyboard["inline_keyboard"][0]
-    assert buttons[0]["callback_data"].endswith("confirm:task-oversize")
-    assert buttons[1]["callback_data"].endswith("cancel:task-oversize")
+    assert not any("confirm:" in button["callback_data"] for button in buttons)
+    assert any(button["callback_data"].endswith("cancel:task-oversize") for button in buttons)
+    assert [button["callback_data"] for button in buttons] == ["rapid:cancel:task-oversize"]
 
 
 @pytest.mark.asyncio
@@ -902,3 +926,57 @@ async def test_schedule_rapid_multi_task_terminal_notification_spawns_single_wat
     await service.schedule_rapid_multi_task_terminal_notification(1001, ["task-a", "task-b"], target_label="115 默认目录")
 
     assert scheduled == [("tg_rapid_multi_watch:task-a", "tg_rapid", "watch_multi_terminal")]
+
+
+@pytest.mark.parametrize(
+    "source_type,target_type,route_mode,retired",
+    [
+        ("provider_share_entry", "115_normal", "native_only", False),
+        ("provider_share_entry", "115_open", "native_only", True),
+        ("provider_share_entry", "115_normal", "openlist", True),
+        ("openlist_path", "115_normal", "native_only", True),
+    ],
+)
+def test_confirmation_prompt_keeps_native_continue_and_blocks_legacy_replay(source_type: str, target_type: str, route_mode: str, retired: bool) -> None:
+    task = SimpleNamespace(
+        task_id="task-confirm",
+        status="awaiting_confirmation",
+        source_type=source_type,
+        target_type=target_type,
+        route_mode=route_mode,
+        pending_name="Movie.mkv",
+        total_bytes=1024,
+        provider="quark_share",
+    )
+    text, keyboard = service._format_confirmation_prompt(
+        service.RapidTaskNotificationContext(chat_id=1001, task_id="task-confirm", provider="quark_share", target_label="115 默认目录"), task
+    )
+    buttons = [button for row in keyboard["inline_keyboard"] for button in row]
+    if retired:
+        assert "历史执行入口已退役" in text
+        assert "重新发送分享链接" in text
+        assert all("confirm:" not in button["callback_data"] for button in buttons)
+    else:
+        assert "继续" in text
+        assert any(button["callback_data"].endswith("confirm:task-confirm") for button in buttons)
+    assert any(button["callback_data"].endswith("cancel:task-confirm") for button in buttons)
+
+
+@pytest.mark.asyncio
+async def test_confirm_rapid_task_returns_retired_error_without_enqueue() -> None:
+    class Facade:
+        def __init__(self) -> None:
+            self.confirmed: list[str] = []
+            self.enqueued: list[str] = []
+
+        async def confirm_task(self, task_id: str):
+            self.confirmed.append(task_id)
+            raise service.NetdiskRapidError("OPENLIST_RETIRED", "legacy execution retired token=secret")
+
+    facade = Facade()
+    outcome = await service.confirm_rapid_task("history-task", facade=facade)
+    assert outcome.ok is False
+    assert outcome.error_code == "OPENLIST_RETIRED"
+    assert "secret" not in outcome.error_message
+    assert facade.confirmed == ["history-task"]
+    assert facade.enqueued == []

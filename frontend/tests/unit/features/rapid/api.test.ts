@@ -4,7 +4,7 @@ import { ApiClient } from '@/api/client'
 import { ApiError } from '@/api/errors'
 import { API_KEY } from '@/composables/useApi'
 import { useRapidApi, type RapidApi } from '@/features/rapid/api'
-import { translateError } from '@/features/rapid/types'
+import { ERROR_MESSAGES, translateError } from '@/features/rapid/types'
 
 function jsonResponse(body: unknown, init: ResponseInit = {}): Response {
   return new Response(JSON.stringify(body), {
@@ -48,13 +48,13 @@ describe('Rapid capability API', () => {
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
       jsonResponse({
         success: true,
-        data: { mode: 'discovered', checked_at: '2026-07-12T00:00:00Z', providers: [] },
+        data: { mode: 'native', checked_at: '2026-07-12T00:00:00Z', providers: [] },
       }),
     )
     const { api, unmount } = withRapidApi(fetchMock)
 
     await expect(api.capabilities.get()).resolves.toEqual({
-      mode: 'discovered',
+      mode: 'native',
       checked_at: '2026-07-12T00:00:00Z',
       providers: [],
     })
@@ -68,7 +68,7 @@ describe('Rapid capability API', () => {
       jsonResponse({
         success: true,
         data: {
-          mode: 'legacy_create_probe',
+          mode: 'native',
           checked_at: '2026-07-12T00:00:00Z',
           providers: [],
         },
@@ -109,6 +109,13 @@ describe('Rapid capability API', () => {
     )
   })
 
+  it('退休执行错误给出新的分享入口，历史错误不引导配置退休服务', () => {
+    expect(translateError('OPENLIST_RETIRED')).toContain('重新提交分享链接')
+    expect(translateError('TARGET_TYPE_RETIRED')).toContain('115 Cookie')
+    expect(translateError('TARGET_UPLOAD_OUTCOME_UNKNOWN')).toContain('核验')
+    expect(ERROR_MESSAGES.OPENLIST_PROVIDER_NOT_CONFIGURED).not.toContain('请在 PowerList')
+  })
+
   it('tasks.confirm 请求确认端点并解包 receipt', async () => {
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
       jsonResponse({
@@ -146,6 +153,94 @@ describe('Rapid capability API', () => {
     })
     expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/netdisk-rapid/tasks/task%201')
     expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ method: 'DELETE' })
+    unmount()
+  })
+})
+
+describe('Native share API', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  it('sources list 解包公开字段，PUT 只发送填写的值', async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        jsonResponse({
+          success: true,
+          data: {
+            items: [
+              {
+                provider: 'quark_share',
+                provider_id: 'quark',
+                label: '夸克',
+                configured: false,
+                fields: ['cookie'],
+              },
+            ],
+          },
+        }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          success: true,
+          data: { provider_id: 'quark', configured: true, revision: 2 },
+        }),
+      )
+    const { api, unmount } = withRapidApi(fetchMock)
+    expect(api.capabilities).not.toHaveProperty('probe')
+    expect(await api.sources.list()).toMatchObject([{ provider_id: 'quark', fields: ['cookie'] }])
+    expect(await api.sources.configure('quark', { cookie: 'entered-cookie' })).toEqual({
+      provider_id: 'quark',
+      configured: true,
+      revision: 2,
+    })
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/netdisk-rapid/sources')
+    expect(fetchMock.mock.calls[1]?.[0]).toBe('/api/netdisk-rapid/sources/quark')
+    expect(fetchMock.mock.calls[1]?.[1]).toMatchObject({
+      method: 'PUT',
+      body: JSON.stringify({ values: { cookie: 'entered-cookie' } }),
+    })
+    unmount()
+  })
+
+  it('分享列表 POST 携带目录 ref，selection 返回文件 receipts 或 batch receipt', async () => {
+    const receipts = [{ task_id: 't-1', kind: 'task', status: 'pending', accepted_at: '' }]
+    const batch = { batch_id: 'b-1', kind: 'batch', status: 'pending' }
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonResponse({ success: true, data: { entries: [], total: 0 } }))
+      .mockResolvedValueOnce(jsonResponse({ success: true, data: receipts }))
+      .mockResolvedValueOnce(jsonResponse({ success: true, data: batch }))
+    const { api, unmount } = withRapidApi(fetchMock)
+    await expect(
+      api.shares.list({ raw_url: 'https://share.test/id', password: 'code', cid: 'dir-ref' }),
+    ).resolves.toEqual({ entries: [], total: 0 })
+    const selection = {
+      raw_url: 'https://share.test/id',
+      refs: ['file-ref'],
+      target_cid: '0',
+      target_type: '115_normal' as const,
+    }
+    await expect(api.shares.selection(selection)).resolves.toEqual(receipts)
+    await expect(
+      api.shares.selection({ ...selection, refs: ['dir-ref'], directory: true }),
+    ).resolves.toEqual(batch)
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/netdisk-rapid/shares/list')
+    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({
+      method: 'POST',
+      body: JSON.stringify({ raw_url: 'https://share.test/id', password: 'code', cid: 'dir-ref' }),
+    })
+    expect(fetchMock.mock.calls[1]?.[0]).toBe('/api/netdisk-rapid/shares/selection')
+    expect(fetchMock.mock.calls[1]?.[1]).toMatchObject({
+      method: 'POST',
+      body: JSON.stringify(selection),
+    })
+    expect(fetchMock.mock.calls[2]?.[1]).toMatchObject({
+      method: 'POST',
+      body: JSON.stringify({ ...selection, refs: ['dir-ref'], directory: true }),
+    })
     unmount()
   })
 })

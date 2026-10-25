@@ -97,8 +97,6 @@ FIELD_REGISTRY: dict[str, dict[str, AdminConfigField]] = {
         # netdisk-rapid 字段：保存后由 services.runtime._rebuild_netdisk_rapid_if_needed
         # 就地重建运行时（tear down + startup），OpenList/115 新配置立即生效，无需重启。
         "rapid_enabled": _field("NETDISK_RAPID_ENABLED", default=True, restart_required=False),
-        "rapid_openlist_base_url": _field("NETDISK_RAPID_OPENLIST_BASE_URL", default="", restart_required=False),
-        "rapid_openlist_token": _field("NETDISK_RAPID_OPENLIST_TOKEN", sensitive=True, default="", restart_required=False),
         "rapid_batch_max_concurrency": _field("NETDISK_RAPID_BATCH_MAX_CONCURRENCY", default=2, restart_required=False),
         "rapid_temp_resource_ttl_seconds": _field("NETDISK_RAPID_TEMP_RESOURCE_TTL_SECONDS", default=3600, restart_required=False),
         "rapid_cleanup_interval_seconds": _field("NETDISK_RAPID_CLEANUP_INTERVAL_SECONDS", default=300, restart_required=False),

@@ -26,6 +26,8 @@ export type TaskStatus =
 
 export type SourceType =
   | 'share_url'
+  | 'provider_share_entry'
+  | 'provider_share_directory'
   | 'openlist_path'
   | 'openlist_directory'
   | 'openlist_share'
@@ -138,21 +140,54 @@ export interface RapidBatchSubmitReceipt {
 
 export type RapidCreateReceipt = RapidSubmitReceipt | RapidBatchSubmitReceipt
 
-export type RapidOpenListCapabilityMode = 'discovered' | 'legacy_create_probe'
-export type RapidProviderCapabilityStatus = 'ready' | 'not_configured' | 'unsupported' | 'legacy'
-
 export interface RapidProviderCapability {
   provider: string
+  provider_id: string
   label: string
-  status: RapidProviderCapabilityStatus
-  message: string | null
+  configured: boolean
+  fields: string[]
 }
 
-export interface RapidOpenListCapabilities {
-  mode: RapidOpenListCapabilityMode
+export interface RapidSourceCapabilities {
+  mode: 'native'
   checked_at: string
   providers: RapidProviderCapability[]
 }
+
+export interface RapidSourceConfigResult {
+  provider_id: string
+  configured: boolean
+  revision: number
+}
+
+export interface RapidShareEntry {
+  name: string
+  size: number
+  is_dir: boolean
+  ref: string
+}
+
+export interface RapidShareListing {
+  entries: RapidShareEntry[]
+  total: number
+}
+
+export interface RapidShareListInput {
+  raw_url: string
+  password?: string
+  cid?: string
+}
+
+export interface RapidShareSelectionInput {
+  raw_url: string
+  password?: string
+  refs: string[]
+  target_cid: string
+  target_type: '115_normal'
+  directory?: boolean
+}
+
+export type RapidShareSelectionReceipt = RapidSubmitReceipt[] | RapidBatchSubmitReceipt
 
 // ============ 列表筛选 ============
 
@@ -191,16 +226,21 @@ export const ERROR_MESSAGES: Record<string, string> = {
   SOURCE_IS_DIRECTORY: '来源是目录，非单文件',
   SOURCE_URL_BLOCKED: '来源地址被安全策略拦截',
   TARGET_RAPID_MISS: '目标平台秒传未命中',
+  TARGET_UPLOAD_OUTCOME_UNKNOWN: '上传回执未知，请保留任务并核验目标文件',
+  OPENLIST_RETIRED: '旧传输入口已停用，请重新提交分享链接',
+  TARGET_TYPE_RETIRED: '当前目标已停用，请使用 115 Cookie',
+  CREDENTIAL_KEY_MISSING: '来源凭据加密密钥不可用',
+  CREDENTIAL_DECRYPT_FAILED: '来源凭据无法解密',
   DIRECT_LINK_AVAILABLE_NOT_TRANSFERRED: '已取得源文件直链，但尚未在目标网盘创建文件',
   SOURCE_HASH_UNAVAILABLE: '来源没有可用哈希，无法执行秒传',
   SOURCE_HYBRID_SIZE_LIMIT: '文件超过允许的哈希计算大小',
   UPLOAD_FALLBACK_FAILED: '真实上传失败',
   UPLOAD_FALLBACK_TIMEOUT: '真实上传超时',
-  OPENLIST_PROVIDER_NOT_CONFIGURED: '请在 PowerList 配置对应网盘驱动',
-  OPENLIST_CAPABILITY_CHECK_FAILED: 'PowerList 能力检测失败',
-  OPENLIST_AUTH_FAILED: 'PowerList Token 无效或权限不足',
-  OPENLIST_DYNAMIC_STORAGE_CREATE_FAILED: 'PowerList 临时存储创建失败',
-  OPENLIST_RESPONSE_INVALID: 'PowerList 响应异常',
+  OPENLIST_PROVIDER_NOT_CONFIGURED: '历史任务的来源未配置，请重新提交分享链接',
+  OPENLIST_CAPABILITY_CHECK_FAILED: '历史任务的来源能力检测失败',
+  OPENLIST_AUTH_FAILED: '历史任务的来源授权失败',
+  OPENLIST_DYNAMIC_STORAGE_CREATE_FAILED: '历史任务的临时来源创建失败',
+  OPENLIST_RESPONSE_INVALID: '历史任务的来源响应异常',
 }
 
 export function translateError(code: string | null | undefined, message?: string | null): string {
