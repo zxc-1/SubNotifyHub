@@ -39,7 +39,7 @@ async def subscriptions(
 
 
 @router.get("/api/v1/subscribe/media/{mediaid}", dependencies=[Depends(require_session)])
-async def status(mediaid: str, service: Annotated[RexService, Depends(get_service)], season: Annotated[int | None, Query(ge=1)] = None, refresh: bool = False):
+async def status(mediaid: str, service: Annotated[RexService, Depends(get_service)], season: Annotated[int | None, Query(ge=0)] = None, refresh: bool = False):
     return await service.status(mediaid, season=season, refresh=refresh)
 
 
@@ -50,7 +50,7 @@ async def subscribe(payload: RexSubscribePayload, service: Annotated[RexService,
 
 
 @router.delete("/api/v1/subscribe/media/{mediaid}", dependencies=[Depends(require_session)])
-async def unsubscribe(mediaid: str, service: Annotated[RexService, Depends(get_service)], season: Annotated[int | None, Query(ge=1)] = None):
+async def unsubscribe(mediaid: str, service: Annotated[RexService, Depends(get_service)], season: Annotated[int | None, Query(ge=0)] = None):
     return await service.unsubscribe(mediaid, season=season)
 
 
