@@ -1,62 +1,60 @@
-# 网盘秒传（Netdisk Rapid）
+# 网盘秒传（Python Rapid）
 
-## 秒传到底是什么
+## 当前行为
 
-秒传不是跨网盘搬运真实数据，而是**目标端 hash 复用**：把源文件的哈希/元数据提交给目标网盘，
-目标端如果已存在相同内容，就直接在目标账号下"挂"出一份引用，无需上传字节。命中与否完全取决于
-目标端是否已有该内容，以及我们能否提供它要求的材料。
+管理台和 Telegram 的分享入口由 Python 直接执行，支持阿里、百度、夸克、UC、123、PikPak、天翼、迅雷和光鸭，目标为 115 Cookie。运行时不需要 OpenList／PowerList 地址、Token 或存储挂载；上游源码只用于核对协议。
 
-## 各目标端的材料要求
+秒传成功表示 **115 使用已有内容的 SHA1 创建了目标文件**。普通上传也能完成交付，但单独记为普通上传。取得下载直链、收到临时保存任务 ID，或仅返回类似成功的字段，都不足以报告交付成功。
 
-### 115（`115_normal` / `115_open`）
+## 使用入口
 
-- 需要 **SHA1 + preid（前 128KiB 的 SHA1）**，外加文件大小、文件名、目标目录 cid。
-- 部分情况下还会触发 **sign_check 二次校验**（服务端要求回传指定字节区间的 SHA1）。
-- 成功标志：`reuse == true` 或 `status == 2`。
-- 这是当前**唯一真正可执行**的目标。
+1. 在管理台 Rapid 设置中配置所需来源凭据。保存值只写入不回显，界面的空输入保留原值；底层 API 的显式空值可以清除指定字段。配置状态只表示材料已保存，浏览分享时才验证实际可用性。
+2. 在秒传任务页输入分享链接和提取码，浏览并选择文件；可以进入目录或整目录提交。Telegram 继续使用现有分享选择、整目录和任务操作。
+3. 使用已配置的 `CLOUD115_COOKIE` 及目标目录 CID。任务页与通知分别显示“秒传”和“普通上传”，继续支持进度、取消、重试和重启恢复。
 
-### OpenList 来源读取策略
+123、UC 可匿名浏览分享；UC 直链不可用时保存副本需要 Cookie，已有账号租约优先保留。PikPak 可使用独立 device／captcha 材料匿名读取分享，无需账号 OAuth，GCID 不当作 SHA1。需要授权的保存桥和其他来源使用对应 Python 账号材料。123 账号下载仅用于完整核验属于该账号的原分享文件，不绕过他人分享的流量限制。百度可配置账号已有的官方 access／refresh token 与 client 材料，用于 Cookie 下载受限制时的官方下载；刷新只请求百度官方 OAuth，账号 token 不传入 CDN。高级客户端／验证字段只在来源要求时填写。临时目录应使用专用目录，受管子目录由任务记录识别。
 
-- OpenList **有 SHA1** 时：只读前 128KiB 计算 preid，不下载整文件。
-- OpenList **没有 SHA1** 且开启 Hybrid 时：会**完整读取源文件**（不超过 Hybrid 上限）在本地算 SHA1，
-  产生完整下载流量。默认 `NETDISK_RAPID_HYBRID_MAX_BYTES=0`（关闭），避免意外的整文件读取。
+## 哈希、流量和缓存
 
-## MD5 / GCID 的价值边界
+| 来源／115结果 | 行为 | 全文下载次数 |
+| --- | --- | --- |
+| 已知 SHA1，命中 | 只读 preid／范围证明并查询目标，进入秒传成功 | 0 |
+| 已知 SHA1，无 range | 先用已有材料请求；服务器确实要求证明后再缓存全文 | 0 或 1 |
+| 缺 SHA1 | 流式下载并计算 SHA1，再尝试秒传 | 1 |
+| 明确未命中 | 复用同一缓存普通上传到 115 | 1 |
+| 协议／授权错误 | 返回明确失败，保留必要恢复记录 | 不自动启动上传 |
 
-- 对 **115 不够**：115 只认 SHA1 + preid，MD5/GCID 无法直接命中。
-- 对 **123 / 光鸭** 等目标有价值：它们接受 MD5 或 GCID 复用。
-- 因此 provider hash bridge 会保留 MD5/GCID，供未来非-115 目标使用，但不会拿它去强行试 115。
+`preid` 是前 128 KiB 的 SHA1；服务器 `sign_check` 是包含末字节的范围。115 SDK负责签名与加密。MD5／GCID保留为来源元数据，115 目标不把它们当作 SHA1。
 
-## Direct link / 302 不是转存成功
+普通上传兜底默认开启，缺 SHA1 或未命中可能产生完整下载及上传流量。缓存与配额由以下现有配置控制：
 
-- 拿到目标端直链或 302 跳转，只是**播放兜底**，文件并没有进入目标账号。
-- 不要把 direct-link-only 当作转存成功；它在审计轨迹里是独立 phase，不计入成功态。
+- `NETDISK_RAPID_SPOOL_MAX_BYTES`：默认 100 GiB，限制受管缓存总量。
+- `NETDISK_RAPID_SPOOL_MIN_FREE_BYTES`：默认 1 GiB，预留本地空闲空间。
+- `NETDISK_RAPID_BATCH_MAX_CONCURRENCY`：默认 2。
+- `NETDISK_RAPID_TEMP_RESOURCE_TTL_SECONDS`：默认 3600 秒；清理间隔默认 300 秒，批大小默认 20。
 
-## 流量风险与推荐配置
+旧 Hybrid 与 OpenList 上传开关不再控制本链路。
 
-| 场景 | 建议 Hybrid 上限 | 说明 |
-|------|-----------------|------|
-| 小文件库 | 1 GiB | 命中失败时整文件读取代价可控 |
-| 普通剧集 | 5 GiB | 单集体积可接受 |
-| 电影库 | 20 GiB（谨慎启用） | 单文件大，整文件读取流量高，确认带宽成本后再开 |
+## 成功与恢复
 
-- `NETDISK_RAPID_HYBRID_MAX_BYTES` 默认 `0`：不开启 Hybrid，绝不因缺 SHA1 而偷偷读整文件。
-- `NETDISK_RAPID_UPLOAD_FALLBACK_ENABLED` 默认关闭：rapid miss 后**会真实上传**源文件，
-  产生完整下载 + 上传双向流量，按需开启并设好 `NETDISK_RAPID_UPLOAD_FALLBACK_MAX_BYTES`。
+目标 ID 和完整交付回执先落库，再核验文件 ID、名称、大小、SHA1 与目标 CID。核验暂时失败后，重试只核验已有目标；受信任缓存存在时，不重复读取来源或保存副本。
 
-## Target adapter contracts
+服务停机中断读取或上传时保留任务登记的来源副本，启动后接续同一副本；用户取消按取消流程清理。已完成的缓存和 OSS 分片会话可直接恢复；全文缓存尚未完成时，恢复会重新读取内容。
 
-新增目标策略前，先更新 `TargetAdapterSpecRegistry` 与对应测试。任意目标策略只有观察到该目标自己的 success marker 时才能上报 `success`。元数据复制（`cd2_copy`）与直链（`direct_link`）属于独立语义，不得当作 hash 秒传成功上报。
+Telegram 的单文件、多选和目录通知上下文先写入 Rapid JSON KV。自动恢复的 run 变更与恢复来源标志原子保存，未发送通知可跟随自动恢复；用户重试使用新的通知记录。每条终态通知只发送一次请求，收到 message ID 后记为已送达；发送中断或没有回执记为未知，不自动重发，可从任务列表查看结果。机器人身份和允许用户／会话重新核对后才恢复通知。
 
-| 目标 | 必备材料 / 任一哈希 | 成功标记 | 语义 |
-|------|--------------------|----------|------|
-| 115_normal / 115_open | sha1 + preid + size + name + target_cid | reuse == true, status == 2 | hash_rapid |
-| 123 | md5 或 sha1 | Reuse == true | hash_rapid |
-| guangya（光鸭） | md5 或 gcid | code == 156 | hash_rapid |
-| aliyun（阿里） | pre_hash + content_hash + proof_code | rapid_upload == true | hash_rapid |
-| baidu（百度） | content_md5 + slice_md5 + content_crc32 | return_type == 2 | hash_rapid |
-| quark / uc | md5 + sha1 + task_id 证明链 | finish == true | hash_rapid |
-| 189（天翼） | md5 + target_path | FileDataExists == 1 | hash_rapid |
-| pikpak | sha1 | Resumable == nil | hash_rapid |
-| cd2_copy | — | — | metadata_copy（非秒传） |
-| direct_link | — | — | direct_link_only（播放兜底，非转存成功） |
+临时保存与 OSS 上传在关键写入前保存 intent。结果未知时，任务保留记录并明确提示核验，避免重复保存、重复提交 OSS 完成请求或删除可能已经交付的目标。来源账号原件和 115 交付文件始终保留；清理只处理本任务登记的来源副本／隔离目录和本地缓存。
+
+取消后若远端结果无法确认，保留相应检查点。删除失败任务也需先证明上传取消和缓存清理完成；清理失败会保留任务。分享提取码过期不会阻断已缓存内容或已知交付回执的恢复，也不会阻断账号下受管副本的清理。
+
+来源凭据及任务提取码加密保存在 Rapid 的现有独立 `runtime.db`。备份时同时保留旁边的 `.rapid_credentials_key`；密钥丢失不会自动生成替代密钥覆盖已有密文。失败任务保留密码供重启重试；终态／孤儿密码清理核对任务状态、run、secret 引用与 owner 状态，竞争中的新重试、活跃或未知 owner 均受保护。
+
+## 历史与验收边界
+
+旧 OpenList 路径、旧 115 Open 任务可以查询；创建、确认、重试入口返回退休错误。历史或未知任务不会在启动时自动重放。旧 PowerList smoke 脚本执行入口已停用。
+
+本地合同与项目入口集成使用合成网盘、SDK及OSS响应，核心任务状态、哈希、缓存和资源管理使用真实 Python 实现。2026-10-25 已在用户授权的沙盒中，通过管理 API 浏览、选择并完成九来源的真实传输，全部记录为 `target_hash_rapid`。阿里使用可信 SHA1，只读取 preid／proof 两个范围；其余八来源成功执行各读取一遍原件计算哈希。另用本地随机内容通过真实 115／OSS 完成一次 `target_native_upload`，来源读取一次。目标位于专用 115 `test` 目录，文件元数据核验通过，原件和交付保留，受管副本与 spool 清理完成。天翼另覆盖已保存目标回执的真实重启核验，无重复上传。
+
+验收时 OpenList 配置为空，Python 执行链路没有 OpenList 请求。用户授权的本机 OpenList 独立挂载仅用于 123／迅雷手动登录 bootstrap，项目传输不使用挂载。PikPak 本机下载需临时使用既有代理路由，验收后已移除临时规则；部署环境仍需能连通其原件下载域。本批真实样本主要覆盖自分享及匿名分享，长期凭据、其他分享者、风控与未知写入恢复的真实覆盖仍有限。
+
+协议依据、RED → GREEN 记录及验收状态见 [实现验收记录](verification/2026-10-25-python-rapid.md)。

@@ -19,6 +19,7 @@ from services.netdisk_rapid.models import (
 from services.netdisk_rapid.sanitization import redact_sensitive_text
 
 _RUNNING_START_STATUS = {
+    "provider_share_entry": TaskStatus.PROBING_NATIVE,
     "share_url": TaskStatus.DETECTING,
     "openlist_path": TaskStatus.RESOLVING_OPENLIST,
     "openlist_share": TaskStatus.RESOLVING_OPENLIST,

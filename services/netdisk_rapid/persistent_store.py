@@ -4,6 +4,7 @@ import asyncio
 import dataclasses
 import json
 from contextlib import asynccontextmanager
+from copy import deepcopy
 from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from enum import Enum
@@ -13,6 +14,7 @@ from typing import Any, AsyncIterator
 from core.data_paths import resolve_file_with_data_fallback
 from core.db.aiosqlite_lifecycle import close_aiosqlite_connection
 from core.logging import get_biz_logger_adapter
+from domain.netdisk_connections.enums import RouteMode
 from services.netdisk_rapid.errors import NetdiskRapidError
 from services.netdisk_rapid.models import (
     BatchExpansionStatus,
@@ -35,7 +37,7 @@ from services.netdisk_rapid.models import (
     TransferTaskRecord,
 )
 from services.netdisk_rapid.sanitization import redact_sensitive_text
-from services.netdisk_rapid.task_store import AsyncInMemoryNetdiskRapidStore, _lifecycle_matches, _resource_not_owned
+from services.netdisk_rapid.task_store import AsyncInMemoryNetdiskRapidStore, _apply_task_patch, _lifecycle_matches, _resource_not_owned, _task_version_matches
 from services.netdisk_rapid.temporary_marker import TemporaryMark
 
 try:  # pragma: no cover - exercised in environments with optional dep installed
@@ -81,6 +83,44 @@ class PersistentNetdiskRapidStore(AsyncInMemoryNetdiskRapidStore):
         await self._put("task", record.task_id, _task_without_plain_secret(stored))
         return stored
 
+    async def record_legacy_creation(self, created_at: datetime) -> None:
+        timestamp = created_at if created_at.tzinfo is not None else created_at.replace(tzinfo=UTC)
+        async with self._connection() as conn:
+            await conn.execute("BEGIN IMMEDIATE")
+            cursor = await conn.execute(
+                "SELECT payload FROM netdisk_rapid_kv WHERE kind = ? AND key = ?",
+                ("migration_metric", "legacy_last_created_at"),
+            )
+            row = await cursor.fetchone()
+            previous: datetime | None = None
+            if row is not None:
+                try:
+                    previous = datetime.fromisoformat(str(json.loads(row["payload"])["created_at"]))
+                except (KeyError, TypeError, ValueError, json.JSONDecodeError):
+                    previous = None
+            if previous is None or timestamp > previous:
+                await conn.execute(
+                    "INSERT OR REPLACE INTO netdisk_rapid_kv(kind, key, payload) VALUES (?, ?, ?)",
+                    (
+                        "migration_metric",
+                        "legacy_last_created_at",
+                        json.dumps({"created_at": timestamp.isoformat()}, ensure_ascii=False, sort_keys=True),
+                    ),
+                )
+            await conn.commit()
+        if self._legacy_last_created_at is None or timestamp > self._legacy_last_created_at:
+            self._legacy_last_created_at = timestamp
+
+    async def last_legacy_creation(self) -> datetime | None:
+        row = await self._get("migration_metric", "legacy_last_created_at")
+        if row is None:
+            return None
+        try:
+            value = datetime.fromisoformat(str(row["created_at"]))
+        except (KeyError, TypeError, ValueError):
+            return None
+        return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+
     async def get_task(self, task_id: str) -> TransferTaskRecord | None:
         row = await self._get("task", task_id)
         if row is None:
@@ -123,6 +163,33 @@ class PersistentNetdiskRapidStore(AsyncInMemoryNetdiskRapidStore):
             updated = await super().update_task(task_id, patch)
             await self._put("task", task_id, _task_without_plain_secret(updated))
             return updated
+
+    async def compare_and_update_task(self, expected: TransferTaskRecord, patch: TransferTaskPatch, *, kv_expected=None, kv_updates=None) -> TransferTaskRecord:
+        row = await self._get("task", expected.task_id)
+        if row is None or not _task_version_matches(_decode_task(row), expected):
+            raise NetdiskRapidError("TASK_RETRY_CONFLICT", "task changed during retry")
+        updated = _apply_task_patch(_decode_task(row), patch)
+        checks = {("task", expected.task_id): row, **(kv_expected or {})}
+        updates = {("task", expected.task_id): _task_without_plain_secret(updated), **(kv_updates or {})}
+        if not await self._compare_and_update_kv(checks, updates):
+            raise NetdiskRapidError("TASK_RETRY_CONFLICT", "task changed during retry")
+        self._tasks[expected.task_id] = updated
+        self._notify_task_change(updated, "task.updated")
+        return updated
+
+    async def release_retry_owner(self, expected: TransferTaskRecord, resource_id: str, lifecycle_version: int) -> None:
+        task = await self._get("task", expected.task_id)
+        key = _owner_key_text(resource_id, expected.task_id)
+        owner = await self._get("temp_owner", key)
+        resource = await self._get("temp_resource", resource_id)
+        if task is None or owner is None or resource is None or not _task_version_matches(_decode_task(task), expected):
+            return
+        if owner["lifecycle_version"] != lifecycle_version or resource["lifecycle_version"] != lifecycle_version:
+            return
+        await self._compare_and_update_kv(
+            {("task", expected.task_id): task, ("temp_owner", key): owner, ("temp_resource", resource_id): resource},
+            {("temp_owner", key): {**owner, "active": False, "updated_at": datetime.now(UTC).isoformat()}},
+        )
 
     async def list_tasks(self, *, limit: int, cursor: str | None, status: str | None) -> tuple[tuple[TransferTaskRecord, ...], str | None]:
         await self._load_all_tasks()
@@ -179,6 +246,16 @@ class PersistentNetdiskRapidStore(AsyncInMemoryNetdiskRapidStore):
         row = await self._get("batch", batch_id)
         return _decode_batch(row) if row is not None else None
 
+    async def list_batches(
+        self,
+        *,
+        limit: int,
+        cursor: str | None,
+        status: str | None,
+    ) -> tuple[tuple[BatchTaskRecord, ...], str | None]:
+        self._batches = {batch.batch_id: batch for _key, payload in await self._list_kind("batch") if (batch := _decode_batch(payload))}
+        return await super().list_batches(limit=limit, cursor=cursor, status=status)
+
     async def update_batch(self, batch_id: str, patch) -> BatchTaskRecord:
         async with self._lock_for(f"batch:{batch_id}"):
             current = await self.get_batch(batch_id)
@@ -233,6 +310,8 @@ class PersistentNetdiskRapidStore(AsyncInMemoryNetdiskRapidStore):
                     datetime.now(UTC),
                     task_id=item.task_id,
                     size=item.size,
+                    source_entry_ref=item.source_entry_ref,
+                    source_entry_path=item.source_entry_path,
                 )
                 self._batch_items[key] = updated
                 await self._put("batch_item", _batch_item_key_text(updated.batch_id, updated.source_identity, updated.target_type, updated.target_cid), updated)
@@ -282,6 +361,10 @@ class PersistentNetdiskRapidStore(AsyncInMemoryNetdiskRapidStore):
     async def get_temp_resource(self, resource_id: str) -> TemporaryResourceRecord | None:
         payload = await self._get("temp_resource", resource_id)
         return _decode_temp(payload) if payload is not None else None
+
+    async def list_temp_resources(self, *, provider: str) -> tuple[TemporaryResourceRecord, ...]:
+        records = (_decode_temp(payload) for _key, payload in await self._list_kind("temp_resource"))
+        return tuple(record for record in records if record.provider == provider)
 
     async def acquire_temp_resource(
         self,
@@ -346,7 +429,7 @@ class PersistentNetdiskRapidStore(AsyncInMemoryNetdiskRapidStore):
                 lifecycle_version=version,
                 updated_at=now,
             )
-            self._temp_resources[record.resource_id] = reserved
+            self._temp_resources[record.resource_id] = deepcopy(reserved)
             await self._put_temp_resource(conn, reserved)
             await conn.commit()
             return reserved
@@ -373,12 +456,66 @@ class PersistentNetdiskRapidStore(AsyncInMemoryNetdiskRapidStore):
                 created_at=current.created_at,
                 updated_at=datetime.now(UTC),
             )
-            self._temp_resources[record.resource_id] = committed
+            self._temp_resources[record.resource_id] = deepcopy(committed)
             owner = self._acquire_temp_resource(record.resource_id, owner_id, lease_expires_at, committed.lifecycle_version)
             await self._put_temp_resource(conn, committed)
             await self._put_temp_owner(conn, owner)
             await conn.commit()
             return committed, owner
+
+    async def checkpoint_temp_resource(
+        self,
+        resource_id: str,
+        owner_id: str,
+        expected_lifecycle_version: int,
+        *,
+        expected_provider_state: dict[str, object],
+        provider_state: dict[str, object],
+        file_id: str | None,
+        initialization_pending: bool,
+    ) -> TemporaryResourceRecord | None:
+        async with self._lock_for(f"temp:{resource_id}"), self._connection() as conn:
+            await conn.execute("BEGIN IMMEDIATE")
+            await self._load_temp_state_for_update(conn, resource_id)
+            changed = self._checkpoint_temp_resource(
+                resource_id,
+                owner_id,
+                expected_lifecycle_version,
+                expected_provider_state=expected_provider_state,
+                provider_state=provider_state,
+                file_id=file_id,
+                initialization_pending=initialization_pending,
+            )
+            if changed is not None:
+                await self._put_temp_resource(conn, changed)
+            await conn.commit()
+            return changed
+
+    async def checkpoint_temp_resource_cleanup(
+        self,
+        resource_id: str,
+        claim_token: str,
+        expected_lifecycle_version: int,
+        *,
+        expected_provider_state: dict[str, object],
+        provider_state: dict[str, object],
+        file_id: str,
+    ) -> TemporaryResourceRecord | None:
+        async with self._lock_for(f"temp:{resource_id}"), self._connection() as conn:
+            await conn.execute("BEGIN IMMEDIATE")
+            await self._load_temp_state_for_update(conn, resource_id)
+            changed = self._checkpoint_temp_resource_cleanup(
+                resource_id,
+                claim_token,
+                expected_lifecycle_version,
+                expected_provider_state=expected_provider_state,
+                provider_state=provider_state,
+                file_id=file_id,
+            )
+            if changed is not None:
+                await self._put_temp_resource(conn, changed)
+            await conn.commit()
+            return changed
 
     async def abandon_temp_resource_creation(self, resource_id: str, claim_token: str) -> TemporaryResourceRecord | None:
         async with self._lock_for(f"temp:{resource_id}"), self._connection() as conn:
@@ -398,7 +535,7 @@ class PersistentNetdiskRapidStore(AsyncInMemoryNetdiskRapidStore):
             self._temp_resources[resource_id] = abandoned
             await self._put_temp_resource(conn, abandoned)
             await conn.commit()
-            return abandoned
+            return deepcopy(abandoned)
 
     async def mark_temp_resource_initialized(
         self,
@@ -416,7 +553,7 @@ class PersistentNetdiskRapidStore(AsyncInMemoryNetdiskRapidStore):
             self._temp_resources[resource_id] = updated
             await self._put_temp_resource(conn, updated)
             await conn.commit()
-            return updated
+            return deepcopy(updated)
 
     async def claim_temp_resource_cleanup(
         self,
@@ -554,7 +691,7 @@ class PersistentNetdiskRapidStore(AsyncInMemoryNetdiskRapidStore):
             self._temp_resources[resource_id] = updated
             await self._put_temp_resource(conn, updated)
             await conn.commit()
-            return updated
+            return deepcopy(updated)
 
     async def mark_temp_cleanup_failed(self, resource_id: str, claim_token: str, error_message: str) -> TemporaryResourceRecord | None:
         async with self._lock_for(f"temp:{resource_id}"), self._connection() as conn:
@@ -577,7 +714,7 @@ class PersistentNetdiskRapidStore(AsyncInMemoryNetdiskRapidStore):
             self._temp_resources[resource_id] = updated
             await self._put_temp_resource(conn, updated)
             await conn.commit()
-            return updated
+            return deepcopy(updated)
 
     async def _load_temp_state_for_update(self, conn: Any, resource_id: str) -> TemporaryResourceRecord | None:
         cursor = await conn.execute(
@@ -654,6 +791,27 @@ class PersistentNetdiskRapidStore(AsyncInMemoryNetdiskRapidStore):
                 (kind, key, json.dumps(_encode(value), ensure_ascii=False, sort_keys=True)),
             )
             await conn.commit()
+
+    async def _compare_and_update_kv(self, expected, updates) -> bool:
+        async with self._connection() as conn:
+            await conn.execute("BEGIN IMMEDIATE")
+            for (kind, key), value in expected.items():
+                cursor = await conn.execute("SELECT payload FROM netdisk_rapid_kv WHERE kind = ? AND key = ?", (kind, key))
+                row = await cursor.fetchone()
+                actual = json.loads(row["payload"]) if row is not None else None
+                if actual != value:
+                    await conn.rollback()
+                    return False
+            for (kind, key), value in updates.items():
+                if value is None:
+                    await conn.execute("DELETE FROM netdisk_rapid_kv WHERE kind = ? AND key = ?", (kind, key))
+                else:
+                    await conn.execute(
+                        "INSERT OR REPLACE INTO netdisk_rapid_kv(kind, key, payload) VALUES (?, ?, ?)",
+                        (kind, key, json.dumps(_encode(value), ensure_ascii=False, sort_keys=True)),
+                    )
+            await conn.commit()
+            return True
 
     async def _get(self, kind: str, key: str) -> dict[str, Any] | None:
         async with self._connection() as conn:
@@ -782,6 +940,7 @@ def _decode_task(payload: dict[str, Any]) -> TransferTaskRecord:
         "status",
         "source_disposition",
         "openlist_transfer_operation",
+        "route_mode",
     ):
         if key in data:
             enum_cls = {
@@ -791,6 +950,7 @@ def _decode_task(payload: dict[str, Any]) -> TransferTaskRecord:
                 "status": TaskStatus,
                 "source_disposition": SourceDisposition,
                 "openlist_transfer_operation": OpenListTransferOperation,
+                "route_mode": RouteMode,
             }[key]
             if data[key] is not None:
                 data[key] = enum_cls(data[key])
@@ -800,7 +960,7 @@ def _decode_task(payload: dict[str, Any]) -> TransferTaskRecord:
         data["progress_bytes"] = _non_negative_int(data["progress_bytes"])
     if "total_bytes" in data:
         data["total_bytes"] = _non_negative_int(data["total_bytes"])
-    if "source_temp_resource_version" in data:
+    if "source_temp_resource_version" in data and data["source_temp_resource_version"] is not None:
         data["source_temp_resource_version"] = _strict_lifecycle_version(data["source_temp_resource_version"])
     return TransferTaskRecord(**_known_fields(data, TransferTaskRecord, kind="task"))
 
@@ -822,6 +982,8 @@ def _decode_batch(payload: dict[str, Any]) -> BatchTaskRecord:
     data["updated_at"] = _dt(data["updated_at"])
     if data.get("source_disposition") is not None:
         data["source_disposition"] = SourceDisposition(data["source_disposition"])
+    if data.get("route_mode") is not None:
+        data["route_mode"] = RouteMode(data["route_mode"])
     if data.get("total_count") is not None:
         data["total_count"] = _non_negative_int(data["total_count"])
     for field_name in (
@@ -837,7 +999,7 @@ def _decode_batch(payload: dict[str, Any]) -> BatchTaskRecord:
     ):
         if field_name in data:
             data[field_name] = _non_negative_int(data[field_name])
-    if "source_temp_resource_version" in data:
+    if "source_temp_resource_version" in data and data["source_temp_resource_version"] is not None:
         data["source_temp_resource_version"] = _strict_lifecycle_version(data["source_temp_resource_version"])
     return BatchTaskRecord(**_known_fields(data, BatchTaskRecord, kind="batch"))
 

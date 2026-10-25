@@ -26,22 +26,41 @@ def test_netdisk_rapid_fake_server_is_in_pr_gate_integration_bundle() -> None:
     assert "tests/integration/test_netdisk_rapid_fake_server.py" in targets
 
 
-def test_netdisk_rapid_fake_server_keeps_unified_ingest_coverage() -> None:
+def test_netdisk_rapid_fake_server_keeps_native_provider_and_target_boundaries() -> None:
     source = (ROOT / "tests/integration/test_netdisk_rapid_fake_server.py").read_text(encoding="utf-8")
-
+    support = (ROOT / "tests/integration/netdisk_rapid_powerlist_fake_support.py").read_text(encoding="utf-8")
     required_contract = (
-        "test_owned_quark_source_attempts_metadata_rapid_then_moves_once_without_confirmation",
-        "test_readonly_123_source_without_sha1_copies_once_without_body_read_and_removes_mount",
-        'path == "/api/fs/move"',
-        'path == "/api/fs/copy"',
-        'path == "/api/task/move/info"',
-        "assert fake_server.move_submissions == 1",
-        "assert fake_server.copy_submissions == 1",
-        'assert fake_server.source_body_ranges == ["bytes=0-131071"]',
-        "assert fake_server.source_body_ranges == []",
+        "test_native_nine_sources_use_management_entry_and_115_cookie_once",
+        "test_native_nine_sources_hash_miss_spools_once_and_uploads_original",
+        "test_native_target_receipt_or_parent_failure_never_becomes_success",
+        "test_native_directory_selection_expands_and_delivers_one_child",
+        "test_native_duplicate_selected_ref_creates_and_uploads_once",
+        "test_native_cancel_during_source_read_prevents_target_upload",
+        "test_native_restart_resumes_spool_checkpoint_without_downloading_again",
+        "test_native_restart_after_verified_receipt_checks_target_without_redelivery",
+        "test_native_worker_duplicate_delivery_is_idempotent",
+        "test_native_staged_sources_copy_once_and_preserve_original_and_115_delivery",
+        "test_native_oss_interrupted_part_resumes_remote_parts_without_source_network",
+        "test_native_oss_lost_completion_receipt_stays_unknown_without_recompletion",
+        "NetdiskRapidRuntimeFactory(",
+        "httpx.MockTransport(server)",
+        "/api/netdisk-rapid/sources/",
+        "/api/netdisk-rapid/shares/list",
+        "/api/netdisk-rapid/shares/selection",
+        "runtime.source_registry.provider_ids()",
+        "sdk.metadata_calls",
+        "server.body_ranges",
     )
-
     assert all(fragment in source for fragment in required_contract)
+    assert all(
+        f"NativeRuntimeCase('{provider}'" in support or f'NativeRuntimeCase("{provider}"' in support
+        for provider in ("aliyun", "baidu", "quark", "uc", "pan123", "pikpak", "cloud189", "thunder", "guangya")
+    )
+    assert "source_registry=" not in source
+    assert "target_writer_factory=" not in source
+    assert "usecase=" not in source
+    assert "DynamicOpenListStorageManager" not in source
+    assert "PowerListRuntimeFakeServer" not in source
 
 
 def test_netdisk_rapid_secret_terms_are_not_allowed_in_contract_examples() -> None:

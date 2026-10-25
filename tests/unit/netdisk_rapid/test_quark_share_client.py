@@ -42,7 +42,7 @@ async def test_open_share_exchanges_password_for_token_without_exposing_cookie()
     method, url, request = http.requests[0]
     assert method == "POST"
     assert url.endswith("/share/sharepage/token?pr=ucpro&fr=pc")
-    assert request["json"] == {"pwd_id": "share-id", "passcode": "pw"}
+    assert request["json"] == {"pwd_id": "share-id", "passcode": "pw", "share_for_transfer": True}
     assert request["headers"]["Cookie"] == "cookie-secret"
     assert "cookie-secret" not in repr(result)
 
@@ -95,17 +95,20 @@ async def test_create_save_and_delete_temporary_folder() -> None:
     entry = QuarkShareEntry("file", "parent", "a.mkv", 123, False, "fid-token", None, None)
 
     folder_id = await client.create_folder("0", "SubNotifyHub-Rapid/task", "cookie")
-    await client.save_entry(session, entry, folder_id, "cookie")
+    save_task_id = await client.save_entry(session, entry, folder_id, "cookie")
     await client.delete_entry(folder_id, "cookie")
 
     assert folder_id == "folder-id"
+    assert save_task_id == "task-id"
     assert http.requests[1][2]["json"] == {
         "fid_list": ["file"],
         "fid_token_list": ["fid-token"],
         "to_pdir_fid": "folder-id",
         "pwd_id": "share-id",
         "stoken": "share-token",
-        "pdir_fid": "parent",
+        "pdir_fid": "0",
+        "exclude_fids": [],
+        "pdir_save_all": False,
         "scene": "link",
     }
 

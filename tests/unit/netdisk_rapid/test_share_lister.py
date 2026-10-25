@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
+
 import pytest
 
 from services.netdisk_rapid.errors import NetdiskRapidError
@@ -134,6 +136,10 @@ async def test_lister_hold_mount_acquires_long_lease_for_dynamic_only() -> None:
 
 
 class _FakeTaskService:
+    @asynccontextmanager
+    async def legacy_creation_scope(self):
+        yield
+
     def __init__(self) -> None:
         self.paths: list[str] = []
         self.owned_paths: list[tuple[str, str]] = []

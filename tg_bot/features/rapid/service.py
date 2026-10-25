@@ -9,16 +9,26 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 from ports.settings_provider import get_settings
-from ports.tg_bot_api import tg_send_message
+from ports.tg_bot_api import tg_send_message, tg_send_message_once
 from services.netdisk_rapid.errors import NetdiskRapidError
 from services.netdisk_rapid.options import RapidBatchOptions
-from services.netdisk_rapid.provider_registry import SUPPORTED_SHARE_PROVIDERS, dynamic_openlist_provider_specs, provider_for_host
+from services.netdisk_rapid.provider_registry import SUPPORTED_SHARE_PROVIDERS, provider_for_host
 from services.netdisk_rapid.sanitization import redact_sensitive_text
 from tg_bot.common.bg_tasks import spawn_bg_task
+from tg_bot.features.rapid.formatting import format_batch_terminal_notification as _format_batch_terminal_notification
+from tg_bot.features.rapid.formatting import format_bytes as _format_bytes
+from tg_bot.features.rapid.notifications import (
+    NotificationTicket,
+    notification_is_current,
+    pending_notifications,
+    prepare_notification,
+    send_persistent_notification,
+    watcher_config,
+)
 
-_URL_RE = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
-_DIR_RE = re.compile(r"(?:^|\s)dir\s*[:=]\s*(\d{1,12})(?:\s|$)", re.IGNORECASE)
-_PASSWORD_RE = re.compile(r"(?:提取码|提取碼|取码|密[码碼]|password|pwd)\s*[:：=\-]?\s*([0-9A-Za-z]{3,16})", re.IGNORECASE)
+_URL_RE = re.compile(r"https?://[^\s<>\"'（(，。；]+", re.IGNORECASE)
+_DIR_RE = re.compile(r"(?:^|\s)dir\s*[:=]\s*([0-9]{1,20})(?:\s|$)", re.IGNORECASE)
+_PASSWORD_RE = re.compile(r"(?:提取码|提取碼|取码|访问码|訪問碼|密[码碼]|password|pwd)\s*[:：=\-]?\s*([0-9A-Za-z]{3,16})", re.IGNORECASE)
 _RUNNING_STATUSES = frozenset(
     {
         "pending",
@@ -136,7 +146,7 @@ def parse_rapid_input(text: str, *, explicit: bool = True) -> RapidInput | None:
     target_override = _extract_dir_override(raw)
     text_password = _extract_password(raw)
     for match in _URL_RE.finditer(raw):
-        url = match.group(0).rstrip("，。；;、)")
+        url = match.group(0).rstrip("，。；;、)）]】")
         provider = detect_supported_provider(url, explicit=explicit)
         if provider:
             return RapidInput(
@@ -180,6 +190,7 @@ async def submit_rapid_share(
     facade: Any | None = None,
     target_cid: str | int | None = None,
     password: str | None = None,
+    entry_ref: str | None = None,
 ) -> RapidSubmitOutcome:
     provider = detect_supported_provider(raw_url, explicit=True)
     if provider is None:
@@ -202,12 +213,14 @@ async def submit_rapid_share(
         )
 
     try:
-        receipt = await resolved_facade.submit_share(
-            raw_url=str(raw_url or "").strip(),
-            password=_normalize_password(password),
-            target_cid=target.cid,
-            target_type="115_normal",
-        )
+        submit_args = {"raw_url": str(raw_url or "").strip(), "password": _normalize_password(password), "target_cid": target.cid, "target_type": "115_normal"}
+        if entry_ref is None:
+            receipt = await resolved_facade.submit_share(**submit_args)
+        else:
+            receipts = await resolved_facade.submit_selection(**submit_args, refs=[entry_ref])
+            if len(receipts) != 1:
+                raise NetdiskRapidError("NATIVE_SUBMIT_RECEIPT_INVALID", "single-file submission did not return one task")
+            receipt = receipts[0]
     except NetdiskRapidError as exc:
         return RapidSubmitOutcome(
             ok=False,
@@ -270,11 +283,7 @@ async def probe_rapid_share(
 
 
 def _selection_source_kind(facade: Any, job: Any) -> str:
-    """按 share_lister 判定选择来源类别：bridge(夸克·UC) / dynamic(百度等) / unknown。
-
-    unknown 表示拿不到 share_lister（旧 facade 或测试桩）——此时回退到「仅放行挂载路径」的
-    dynamic 保守语义，绝不把 provider fid 当路径提交。
-    """
+    """识别原生 ref 或历史选择格式；未知格式仅允许已有绝对路径。"""
     lister = getattr(facade, "share_lister", None)
     if lister is None:
         return "unknown"
@@ -282,6 +291,8 @@ def _selection_source_kind(facade: Any, job: Any) -> str:
         detected = lister.detect(job.url, job.password)
     except Exception:
         return "unknown"
+    if _lister_flag(lister, "is_native", detected):
+        return "native"
     if _lister_flag(lister, "is_bridge", detected):
         return "bridge"
     if _lister_flag(lister, "is_dynamic", detected):
@@ -300,17 +311,7 @@ def _lister_flag(lister: Any, name: str, detected: Any) -> bool:
 
 
 async def submit_rapid_selection(token: str, *, dir_index: int | None = None, facade: Any | None = None) -> str:
-    """提交选择清单的结果。
-
-    - dir_index 非空（目录「整传」）：对该目录 ref 走整目录秒传。
-    - 否则（「秒传选中」）：提交当前 job 勾选的文件。
-
-    按来源分派：
-    - dynamic（百度/123/天翼/迅雷/PikPak）：ref 是挂载内 OpenList 路径。整目录走
-      submit_openlist_directory（批任务 + batch watcher）；逐文件走 submit_selection。
-    - bridge（夸克/UC）：ref 是分享内 fid。整目录/逐文件都走 submit_selection，由 facade
-      经 save_selection 转存到临时挂载后逐个建任务（H2：转存文件夹带 owner 租约防传输中被回收）。
-    """
+    """将选中文件 ref 或整传目录交给同一 facade，保留选择会话的单次目标。"""
     from . import pick_jobs
 
     job = pick_jobs.get_pick_job(token)
@@ -319,7 +320,7 @@ async def submit_rapid_selection(token: str, *, dir_index: int | None = None, fa
     resolved_facade = _coerce_facade(facade) or get_rapid_facade()
     if resolved_facade is None:
         return _RUNTIME_UNAVAILABLE_MESSAGE
-    target = resolve_target_dir(None)
+    target = resolve_target_dir(job.target_cid_override)
     if dir_index is not None:
         return await _submit_rapid_directory(resolved_facade, job, dir_index, target)
     return await _submit_rapid_files(resolved_facade, job, target)
@@ -340,7 +341,7 @@ async def preview_or_submit_rapid_directory(token: str, dir_index: int, *, facad
     resolved_facade = _coerce_facade(facade) or get_rapid_facade()
     if resolved_facade is None:
         return _RUNTIME_UNAVAILABLE_MESSAGE, None
-    target = resolve_target_dir(None)
+    target = resolve_target_dir(job.target_cid_override)
     probe = await probe_rapid_share(job.url, password=job.password, cid=job.cwd_ref)
     entries = tuple(getattr(probe.listing, "entries", ()) or ()) if probe.ok else ()
     if dir_index < 0 or dir_index >= len(entries) or not entries[dir_index].is_dir:
@@ -348,6 +349,17 @@ async def preview_or_submit_rapid_directory(token: str, dir_index: int, *, facad
     dir_entry = entries[dir_index]
     dir_ref = str(dir_entry.ref)
     kind = _selection_source_kind(resolved_facade, job)
+    if kind == "native":
+        try:
+            preview = await resolved_facade.preview_selection(raw_url=job.url, password=job.password, refs=[dir_ref], recursive=True)
+        except NetdiskRapidError as exc:
+            return f"❌ 整传预览失败\n原因：{redact_rapid_text(exc.message)}", None
+        if preview.file_count <= 0:
+            return "⚠️ 该目录展开后没有可传输的文件。", None
+        pick_jobs.set_pending_dir(token, dir_ref, label=str(dir_entry.name or ""))
+        return _format_directory_confirm_prompt(
+            token, dir_label=str(dir_entry.name), file_count=preview.file_count, total_bytes=preview.total_bytes, target=target, truncated=preview.truncated
+        )
     if kind == "bridge":
         return await _preview_bridge_directory(resolved_facade, job, dir_ref, dir_entry, target, token)
     if kind == "dynamic":
@@ -402,11 +414,7 @@ async def _preview_dynamic_directory(
 
 
 async def submit_confirmed_rapid_directory(token: str, *, facade: Any | None = None) -> str:
-    """确认整传：按来源把待确认目录 ref 真正提交。
-
-    - bridge（夸克/UC）：ref 是分享内 fid → submit_selection 展开转存逐个建任务（聚合 watcher）。
-    - dynamic（百度/123 等）：ref 是挂载内路径 → submit_openlist_directory 建批任务（batch watcher）。
-    """
+    """将预览确认的目录提交为批次，保留单次目标并挂结果通知。"""
     from . import pick_jobs
 
     job = pick_jobs.get_pick_job(token)
@@ -418,8 +426,10 @@ async def submit_confirmed_rapid_directory(token: str, *, facade: Any | None = N
     resolved_facade = _coerce_facade(facade) or get_rapid_facade()
     if resolved_facade is None:
         return _RUNTIME_UNAVAILABLE_MESSAGE
-    target = resolve_target_dir(None)
+    target = resolve_target_dir(job.target_cid_override)
     kind = _selection_source_kind(resolved_facade, job)
+    if kind == "native":
+        return await _submit_native_directory_and_watch(resolved_facade, job, dir_ref, target)
     if kind == "dynamic":
         return await _submit_dynamic_directory_and_watch(resolved_facade, job, dir_ref, target)
     return await _submit_selection_and_watch(resolved_facade, job, [dir_ref], target)
@@ -463,6 +473,8 @@ async def _submit_rapid_directory(facade: Any, job: Any, dir_index: int, target:
         return "⚠️ 目录已失效，请重新浏览。"
     dir_ref = str(entries[dir_index].ref)
     kind = _selection_source_kind(facade, job)
+    if kind == "native":
+        return await _submit_native_directory_and_watch(facade, job, dir_ref, target)
     if kind == "bridge":
         # 夸克/UC：目录 ref 是 fid，save_selection 会递归展开成文件后逐个建任务。
         return await _submit_selection_and_watch(facade, job, [dir_ref], target)
@@ -503,13 +515,30 @@ async def _submit_dynamic_directory_and_watch(facade: Any, job: Any, dir_ref: st
     )
 
 
+async def _submit_native_directory_and_watch(facade: Any, job: Any, dir_ref: str, target: RapidTargetDir) -> str:
+    try:
+        receipt = await facade.submit_directory(
+            raw_url=job.url,
+            password=job.password,
+            entry_ref=dir_ref,
+            target_cid=target.cid,
+            target_type="115_normal",
+            options=RapidBatchOptions(recursive=True),
+        )
+    except NetdiskRapidError as exc:
+        return f"❌ 整目录传输创建失败\n错误码：{exc.code}\n原因：{redact_rapid_text(exc.message)}"
+    batch_id = str(receipt.batch_id)
+    await schedule_rapid_batch_terminal_notification(job.chat_id, batch_id, target_label=target.label)
+    return f"📁 已创建整目录传输\n目标：{target.label}\n批次：{batch_id}\n完成后会推送汇总。"
+
+
 async def _submit_rapid_files(facade: Any, job: Any, target: RapidTargetDir) -> str:
     selected = sorted(job.selected)
     if not selected:
         return "⚠️ 尚未选择任何文件。"
     kind = _selection_source_kind(facade, job)
     refs = selected
-    if kind not in {"bridge", "dynamic"}:
+    if kind not in {"native", "bridge", "dynamic"}:
         # 未知来源：保守地只放行挂载路径（dynamic 语义），绝不把 fid 当路径提交。
         refs = [ref for ref in selected if str(ref).startswith("/")]
         if not refs:
@@ -574,14 +603,7 @@ async def schedule_rapid_task_terminal_notification(
         target_label=outcome.target_label,
         file_name=str(file_name or "").strip() or None,
     )
-    await spawn_bg_task(
-        watch_rapid_task_terminal_state(ctx),
-        name=f"tg_rapid_watch:{ctx.task_id}",
-        domain="tg_rapid",
-        action="watch_terminal",
-        task_id=ctx.task_id,
-        chat_id=ctx.chat_id,
-    )
+    await _schedule_notification("task", ctx)
 
 
 async def schedule_rapid_task_terminal_notification_for_id(
@@ -603,14 +625,37 @@ async def schedule_rapid_task_terminal_notification_for_id(
         target_label=str(target_label or "").strip() or None,
         file_name=str(file_name or "").strip() or None,
     )
-    await spawn_bg_task(
-        watch_rapid_task_terminal_state(ctx),
-        name=f"tg_rapid_watch:{ctx.task_id}",
-        domain="tg_rapid",
-        action="watch_terminal",
-        task_id=ctx.task_id,
-        chat_id=ctx.chat_id,
+    await _schedule_notification("task", ctx)
+
+
+async def _schedule_notification(kind: str, ctx: Any, ticket: NotificationTicket | None = None) -> None:
+    facade = get_rapid_facade()
+    if ticket is None:
+        ticket = await prepare_notification(facade, get_settings(), kind, ctx)
+    if ticket is not None and ticket.record.get("phase") != "pending":
+        return
+    watcher, prefix, action, key, subject = watcher_config(
+        kind, ctx, (watch_rapid_task_terminal_state, watch_rapid_batch_terminal_state, watch_rapid_multi_task_terminal_state)
     )
+    kwargs = {"notification_ticket": ticket} if ticket is not None else {}
+    await spawn_bg_task(watcher(ctx, **kwargs), name=f"{prefix}:{subject}", domain="tg_rapid", action=action, **{key: subject, "chat_id": ctx.chat_id})
+
+
+async def resume_rapid_terminal_notifications() -> None:
+    contexts = {"task": RapidTaskNotificationContext, "batch": RapidBatchNotificationContext, "multi": RapidMultiTaskNotificationContext}
+    for ticket in await pending_notifications(get_rapid_facade(), get_settings()):
+        kind = ticket.record.get("kind")
+        if kind not in contexts:
+            raise RuntimeError("Rapid notification record has an invalid kind")
+        ctx = contexts[kind](**ticket.record["context"])
+        await _schedule_notification(kind, ctx, ticket)
+
+
+async def _send_notification(chat_id: int, text: str, *, reply_markup: Any = None, ticket: NotificationTicket | None = None) -> None:
+    if ticket is None:
+        await tg_send_message(chat_id, text, reply_markup=reply_markup)
+    else:
+        await send_persistent_notification(ticket, get_settings, tg_send_message_once, chat_id, text, reply_markup)
 
 
 async def watch_rapid_task_terminal_state(
@@ -619,6 +664,7 @@ async def watch_rapid_task_terminal_state(
     facade: Any | None = None,
     poll_interval: float = 3.0,
     timeout_seconds: float = 1800.0,
+    notification_ticket: NotificationTicket | None = None,
 ) -> None:
     if not ctx.task_id or timeout_seconds <= 0:
         return
@@ -629,19 +675,22 @@ async def watch_rapid_task_terminal_state(
     deadline = loop.time() + max(float(timeout_seconds), 0.0)
     interval = max(float(poll_interval), 0.0)
     while loop.time() < deadline:
+        if notification_ticket is not None and not await notification_is_current(notification_ticket):
+            return
         task = await resolved_facade.get_task(ctx.task_id)
         status = str(getattr(task, "status", "") or "").strip().lower()
         if status in _TERMINAL_STATUSES:
-            await tg_send_message(
+            await _send_notification(
                 ctx.chat_id,
                 _format_terminal_notification(ctx, task, status=status),
                 reply_markup=_terminal_failure_keyboard(ctx, task, status=status),
+                ticket=notification_ticket,
             )
             return
         if status == "awaiting_confirmation":
             # 命中确认闸门：推确认键盘后结束本轮 watcher；用户点确认/取消会重挂 watcher（确认）或收尾（取消）。
             text, keyboard = _format_confirmation_prompt(ctx, task)
-            await tg_send_message(ctx.chat_id, text, reply_markup=keyboard)
+            await _send_notification(ctx.chat_id, text, reply_markup=keyboard, ticket=notification_ticket)
             return
         await asyncio.sleep(interval)
 
@@ -652,14 +701,7 @@ async def schedule_rapid_batch_terminal_notification(chat_id: int, batch_id: str
     if not bid:
         return
     ctx = RapidBatchNotificationContext(chat_id=int(chat_id), batch_id=bid, target_label=target_label)
-    await spawn_bg_task(
-        watch_rapid_batch_terminal_state(ctx),
-        name=f"tg_rapid_batch_watch:{ctx.batch_id}",
-        domain="tg_rapid",
-        action="watch_batch_terminal",
-        batch_id=ctx.batch_id,
-        chat_id=ctx.chat_id,
-    )
+    await _schedule_notification("batch", ctx)
 
 
 async def watch_rapid_batch_terminal_state(
@@ -668,6 +710,7 @@ async def watch_rapid_batch_terminal_state(
     facade: Any | None = None,
     poll_interval: float = 3.0,
     timeout_seconds: float = 3600.0,
+    notification_ticket: NotificationTicket | None = None,
 ) -> None:
     if not ctx.batch_id or timeout_seconds <= 0:
         return
@@ -678,10 +721,12 @@ async def watch_rapid_batch_terminal_state(
     deadline = loop.time() + max(float(timeout_seconds), 0.0)
     interval = max(float(poll_interval), 0.0)
     while loop.time() < deadline:
+        if notification_ticket is not None and not await notification_is_current(notification_ticket):
+            return
         batch = await resolved_facade.get_batch(ctx.batch_id)
         status = str(getattr(batch, "status", "") or "").strip().lower()
         if status in _BATCH_TERMINAL_STATUSES:
-            await tg_send_message(ctx.chat_id, _format_batch_terminal_notification(ctx, batch, status=status))
+            await _send_notification(ctx.chat_id, _format_batch_terminal_notification(ctx, batch, status=status), ticket=notification_ticket)
             return
         await asyncio.sleep(interval)
 
@@ -692,14 +737,7 @@ async def schedule_rapid_multi_task_terminal_notification(chat_id: int, task_ids
     if not ids:
         return
     ctx = RapidMultiTaskNotificationContext(chat_id=int(chat_id), task_ids=ids, target_label=target_label)
-    await spawn_bg_task(
-        watch_rapid_multi_task_terminal_state(ctx),
-        name=f"tg_rapid_multi_watch:{ids[0]}",
-        domain="tg_rapid",
-        action="watch_multi_terminal",
-        task_id=ids[0],
-        chat_id=ctx.chat_id,
-    )
+    await _schedule_notification("multi", ctx)
 
 
 async def watch_rapid_multi_task_terminal_state(
@@ -708,6 +746,7 @@ async def watch_rapid_multi_task_terminal_state(
     facade: Any | None = None,
     poll_interval: float = 3.0,
     timeout_seconds: float = 3600.0,
+    notification_ticket: NotificationTicket | None = None,
 ) -> None:
     if not ctx.task_ids or timeout_seconds <= 0:
         return
@@ -720,6 +759,8 @@ async def watch_rapid_multi_task_terminal_state(
     terminal: dict[str, Any] = {}
     pending = list(ctx.task_ids)
     while loop.time() < deadline:
+        if notification_ticket is not None and not await notification_is_current(notification_ticket):
+            return
         still_pending: list[str] = []
         for task_id in pending:
             task = await resolved_facade.get_task(task_id)
@@ -730,11 +771,11 @@ async def watch_rapid_multi_task_terminal_state(
                 still_pending.append(task_id)
         pending = still_pending
         if not pending:
-            await tg_send_message(ctx.chat_id, _format_multi_task_terminal_notification(ctx, terminal))
+            await _send_notification(ctx.chat_id, _format_multi_task_terminal_notification(ctx, terminal), ticket=notification_ticket)
             return
         await asyncio.sleep(interval)
     # 超时仍有未完成项：按已知终态推汇总，其余计入进行中，避免用户等不到任何反馈。
-    await tg_send_message(ctx.chat_id, _format_multi_task_terminal_notification(ctx, terminal, pending_count=len(pending)))
+    await _send_notification(ctx.chat_id, _format_multi_task_terminal_notification(ctx, terminal, pending_count=len(pending)), ticket=notification_ticket)
 
 
 def _format_multi_task_terminal_notification(
@@ -784,35 +825,6 @@ def _format_multi_task_terminal_notification(
     return redact_rapid_text("\n".join(lines))
 
 
-def _format_batch_terminal_notification(ctx: RapidBatchNotificationContext, batch: Any, *, status: str) -> str:
-    target_label = ctx.target_label or "-"
-    batch_id = str(getattr(batch, "batch_id", "") or ctx.batch_id)
-    total = int(getattr(batch, "total_count", 0) or 0)
-    success = int(getattr(batch, "success_count", 0) or 0)
-    failed = int(getattr(batch, "failed_count", 0) or 0)
-    skipped = int(getattr(batch, "skipped_count", 0) or 0)
-    cancelled = int(getattr(batch, "cancelled_count", 0) or 0)
-    header = {
-        "success": "✅ 批量秒传完成",
-        "partial_success": "⚠️ 批量秒传部分成功",
-        "failed": "❌ 批量秒传失败",
-        "cancelled": "⚠️ 批量秒传已取消",
-    }.get(status, "批量秒传已结束")
-    lines = [
-        header,
-        f"目标：{target_label}",
-        f"批次：{batch_id}",
-        f"共 {total} · 成功 {success} · 失败 {failed}",
-    ]
-    if skipped:
-        lines.append(f"跳过 {skipped}")
-    if cancelled:
-        lines.append(f"取消 {cancelled}")
-    if failed:
-        lines.append("失败项可在 /rapid → 失败任务 中逐个重试。")
-    return redact_rapid_text("\n".join(lines))
-
-
 def _format_confirmation_prompt(ctx: RapidTaskNotificationContext, task: Any) -> tuple[str, dict[str, Any]]:
     from importlib import import_module
 
@@ -822,6 +834,11 @@ def _format_confirmation_prompt(ctx: RapidTaskNotificationContext, task: Any) ->
     task_id = str(getattr(task, "task_id", "") or ctx.task_id)
     name = str(getattr(task, "pending_name", "") or "-")
     size_text = _format_bytes(getattr(task, "total_bytes", 0))
+    retired = (
+        getattr(task, "source_type", None) != "provider_share_entry"
+        or getattr(task, "target_type", "115_normal") != "115_normal"
+        or str(getattr(getattr(task, "route_mode", None), "value", getattr(task, "route_mode", ""))) != "native_only"
+    )
     lines = [
         "⏸ 历史任务等待继续入库",
         f"文件：{name}",
@@ -829,12 +846,12 @@ def _format_confirmation_prompt(ctx: RapidTaskNotificationContext, task: Any) ->
         f"来源：{provider}",
         f"目标：{target_label}",
         f"任务：{task_id}",
-        "继续后将先尝试 115 秒传；未命中则通过 PowerList 传输。",
+        "历史执行入口已退役，请重新发送分享链接。" if retired else "继续后将先尝试 115 秒传；未命中则上传原文件。",
     ]
     keyboard = {
         "inline_keyboard": [
             [
-                {"text": "✅ 继续入库", "callback_data": f"{prefix}confirm:{task_id}"},
+                *([] if retired else [{"text": "✅ 继续入库", "callback_data": f"{prefix}confirm:{task_id}"}]),
                 {"text": "❌ 取消", "callback_data": f"{prefix}cancel:{task_id}"},
             ]
         ]
@@ -899,6 +916,10 @@ def _format_terminal_notification(ctx: RapidTaskNotificationContext, task: Any, 
         "skipped": "⚠️ 未执行入库",
     }
     lines = [titles.get(status, "⚠️ 入库已结束")]
+    if status in {"success", "cleaned"}:
+        method = {"target_hash_rapid": "哈希秒传", "target_native_upload": "普通上传"}.get(str(getattr(task, "transfer_mode", "")))
+        if method:
+            lines.append(f"方式：{method}")
     for label, value in (
         ("文件", _notification_file_name(ctx, task)),
         ("保存到", _notification_target_label(ctx, task)),
@@ -1085,26 +1106,15 @@ async def _operate_rapid_task(action: str, task_id: str, *, facade: Any | None =
 
 async def _capability_check_lines(facade: Any | None) -> list[str]:
     if facade is None:
-        return ["能力模式：检测失败（秒传运行时未就绪）"]
+        return ["来源状态：秒传运行时未就绪"]
     try:
-        capabilities = await facade.get_openlist_capabilities(refresh=False)
+        value = await facade.capability_gateway.get_capabilities()
     except NetdiskRapidError as exc:
-        return [f"能力模式：检测失败（{redact_rapid_text(exc.message)}）"]
-    if capabilities.mode == "legacy_create_probe":
-        return ["能力模式：兼容检测（首次任务时验证）"]
-    by_provider = {item.provider: item for item in capabilities.providers}
-    names: list[str] = []
-    for spec in dynamic_openlist_provider_specs():
-        item = by_provider.get(spec.name)
-        if item is None or not item.temporary_storage:
-            # 先判「此版能否支持」，再判「配没配」，与 Admin 能力视图顺序一致。
-            state = "不支持"
-        elif not item.configured:
-            state = "未配置"
-        else:
-            state = "可用"
-        names.append(f"{spec.display_name} {state}")
-    return ["动态来源：" + "，".join(names), "能力模式：实时发现"]
+        return [f"来源状态：{exc.code} · {redact_rapid_text(exc.message)}"]
+    labels = [
+        f"{item['label']} {'已配置' if item['configured'] else ('可匿名读取' if item['provider_id'] == 'pan123' else '未配置')}" for item in value["providers"]
+    ]
+    return ["分享来源：" + "，".join(labels)]
 
 
 async def build_config_check_text(*, facade: Any | None = None) -> str:
@@ -1112,18 +1122,11 @@ async def build_config_check_text(*, facade: Any | None = None) -> str:
     resolved_facade = _coerce_facade(facade) or get_rapid_facade()
     capability_lines = await _capability_check_lines(resolved_facade)
     target = resolve_target_dir(None)
-    cloud115_open_token = getattr(settings, "CLOUD115_OPEN_ACCESS_TOKEN", None)
     lines = [
         "🔎 秒传配置检查",
         "",
         f"Rapid：{_enabled_text(getattr(settings, 'NETDISK_RAPID_ENABLED', True))}",
-        (
-            "PowerList（OpenList v4 兼容）："
-            f"{_configured_label(getattr(settings, 'NETDISK_RAPID_OPENLIST_BASE_URL', None), 'Base URL')} / "
-            f"{_configured_label(getattr(settings, 'NETDISK_RAPID_OPENLIST_TOKEN', None), 'Token')}"
-        ),
-        f"115 普通通道：{_configured_label(getattr(settings, 'CLOUD115_COOKIE', None), 'Cookie')}",
-        f"115 Open 通道：{_configured_text(cloud115_open_token)} {_configured_word(cloud115_open_token)}",
+        f"115 Cookie：{_configured_label(getattr(settings, 'CLOUD115_COOKIE', None), 'Cookie')}",
         *capability_lines,
         f"批量并发：{getattr(settings, 'NETDISK_RAPID_BATCH_MAX_CONCURRENCY', 2)}",
         f"临时资源 TTL：{getattr(settings, 'NETDISK_RAPID_TEMP_RESOURCE_TTL_SECONDS', 3600)} 秒",
@@ -1167,20 +1170,3 @@ def _configured_word(value: Any) -> str:
 
 def _configured_label(value: Any, label: str) -> str:
     return f"{_configured_text(value)} {label} {_configured_word(value)}"
-
-
-def _format_bytes(value: Any) -> str:
-    try:
-        size = int(value or 0)
-    except (TypeError, ValueError):
-        size = 0
-    if size <= 0:
-        return "0 B"
-    units = ["B", "KB", "MB", "GB", "TB"]
-    amount = float(size)
-    unit = units[0]
-    for unit in units:
-        if amount < 1024 or unit == units[-1]:
-            break
-        amount /= 1024
-    return f"{amount:.1f} {unit}" if unit != "B" else f"{int(amount)} B"

@@ -130,8 +130,6 @@ def test_cloud115_public_config_exposes_netdisk_rapid_fields() -> None:
 
     rapid_fields = {
         "rapid_enabled",
-        "rapid_openlist_base_url",
-        "rapid_openlist_token",
         "rapid_batch_max_concurrency",
         "rapid_temp_resource_ttl_seconds",
         "rapid_cleanup_interval_seconds",
@@ -144,7 +142,11 @@ def test_cloud115_public_config_exposes_netdisk_rapid_fields() -> None:
     config = AdminConfigEnvCodec().build_public_config(SimpleNamespace())
     assert rapid_fields <= set(config["cloud115"])
     assert config["cloud115"]["rapid_enabled"] is True
-    assert config["cloud115"]["rapid_openlist_token"] == ""
+    assert config["cloud115"]["cookie"] == ""
+    for retired in ("rapid_openlist_base_url", "rapid_openlist_token"):
+        assert retired not in FIELD_REGISTRY["cloud115"]
+        assert retired not in DEFAULT_PUBLIC_CONFIG_FIELDS["cloud115"]
+        assert retired not in config["cloud115"]
     assert config["cloud115"]["rapid_cleanup_interval_seconds"] == 300
     assert config["cloud115"]["rapid_cleanup_batch_size"] == 20
 

@@ -4,9 +4,11 @@ import hashlib
 import posixpath
 import uuid
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import AsyncIterator, Literal
 
+from services.netdisk_connections.task_secrets import ShareAccessSecret, TaskSecretService
+from services.netdisk_rapid.creation_guard import CreationGuardMixin, creation_scope
 from services.netdisk_rapid.errors import NetdiskRapidError
 from services.netdisk_rapid.models import (
     BatchExpansionStatus,
@@ -22,15 +24,18 @@ from services.netdisk_rapid.models import (
     RapidTaskView,
     SourceDisposition,
     SourceStage,
-    TargetResultView,
     TaskStatus,
     TransferAttemptRecord,
     TransferMode,
     TransferTaskPatch,
     TransferTaskRecord,
 )
+from services.netdisk_rapid.native.registry import NativeProviderRegistry
+from services.netdisk_rapid.native_task_service import NativeTaskServiceMixin, _has_local_delivery_material
 from services.netdisk_rapid.options import RapidBatchOptions, RapidGlobalOptions, build_effective_batch_options
-from services.netdisk_rapid.provider_registry import require_dynamic_openlist_provider
+from services.netdisk_rapid.provider_detector import ShareProviderDetector
+from services.netdisk_rapid.provider_registry import connection_provider_id, require_dynamic_openlist_provider
+from services.netdisk_rapid.task_views import attempt_view, batch_view, batch_view_with_items, task_view
 
 TargetType = Literal["115_normal", "115_open"]
 
@@ -64,30 +69,30 @@ class _BatchRetryState:
     batch_updated: bool = False
 
 
-class NetdiskRapidTaskService:
-    def __init__(self, *, store, worker=None, global_options: RapidGlobalOptions | None = None, batch_worker=None) -> None:
+class NetdiskRapidTaskService(NativeTaskServiceMixin, CreationGuardMixin):
+    def __init__(
+        self,
+        *,
+        store,
+        worker=None,
+        global_options: RapidGlobalOptions | None = None,
+        batch_worker=None,
+        route_resolver=None,
+        source_tree_registry: NativeProviderRegistry | None = None,
+        detector: ShareProviderDetector | None = None,
+        task_secret_service: TaskSecretService | None = None,
+        legacy_creation_guard=None,
+    ) -> None:
         self.store = store
         self.worker = worker
         self.batch_worker = batch_worker
         self.global_options = global_options or RapidGlobalOptions()
-
-    async def submit_share(
-        self,
-        *,
-        raw_url: str,
-        password: str | None,
-        target_cid: str,
-        target_type: TargetType,
-    ) -> RapidSubmitReceipt:
-        return await self._create_task(
-            source_type="share_url",
-            provider="unknown",
-            source_identity=_identity("share", raw_url),
-            source_path=raw_url,
-            target_cid=target_cid,
-            target_type=target_type,
-            source_password=password,
-        )
+        self.route_resolver = route_resolver
+        self.source_tree_registry = source_tree_registry or NativeProviderRegistry()
+        self.detector = detector
+        self.task_secret_service = task_secret_service
+        self.legacy_creation_guard = legacy_creation_guard
+        self._initialize_creation_guard()
 
     async def submit_openlist_path(self, *, path: str, target_cid: str, target_type: TargetType) -> RapidSubmitReceipt:
         return await self._create_task(
@@ -178,6 +183,7 @@ class NetdiskRapidTaskService:
             source_password=password,
         )
 
+    @creation_scope(require_legacy=True)
     async def submit_openlist_directory(
         self,
         *,
@@ -205,10 +211,12 @@ class NetdiskRapidTaskService:
                 concurrency=effective.concurrency,
             )
         )
+        await self._record_legacy_creation(accepted_at)
         if self.batch_worker is not None and hasattr(self.batch_worker, "enqueue_batch"):
             await self.batch_worker.enqueue_batch(batch_id)
         return RapidBatchSubmitReceipt(batch_id, "batch", "pending", "pending", None, 0, accepted_at)
 
+    @creation_scope(require_legacy=True)
     async def submit_managed_openlist_directory(
         self,
         *,
@@ -290,6 +298,7 @@ class NetdiskRapidTaskService:
         try:
             await self.store.create_batch(batch)
             batch_created = True
+            await self._record_legacy_creation(accepted_at)
             if self.batch_worker is not None and hasattr(self.batch_worker, "enqueue_batch"):
                 await self.batch_worker.enqueue_batch(batch_id)
         except BaseException:
@@ -309,6 +318,7 @@ class NetdiskRapidTaskService:
             raise
         return RapidBatchSubmitReceipt(batch_id, "batch", "pending", "pending", None, 0, accepted_at)
 
+    @creation_scope(require_legacy=False)
     async def submit_multi_target(
         self,
         *,
@@ -319,6 +329,10 @@ class NetdiskRapidTaskService:
         targets: list[tuple[TargetType, str]],
         source_share_id: str | None = None,
         source_password: str | None = None,
+        source_entry_ref: str | None = None,
+        source_entry_path: str | None = None,
+        requested_source_account_id: str | None = None,
+        requested_target_account_id: str | None = None,
     ) -> RapidBatchSubmitReceipt:
         if not targets:
             raise NetdiskRapidError("RAPID_TARGETS_REQUIRED", "multi-target submit needs at least one target")
@@ -328,6 +342,20 @@ class NetdiskRapidTaskService:
             if key in seen_targets:
                 raise NetdiskRapidError("RAPID_TARGET_DUPLICATED", f"duplicated target: {target_type}:{target_cid}")
             seen_targets.add(key)
+        if source_type == "provider_share_entry":
+            return await self._create_native_multi_target_batch(
+                provider=provider,
+                source_identity=source_identity,
+                source_path=source_path,
+                source_share_id=source_share_id,
+                source_entry_ref=source_entry_ref,
+                source_entry_path=source_entry_path or source_path,
+                source_password=source_password,
+                targets=targets,
+                requested_source_account_id=requested_source_account_id,
+                requested_target_account_id=requested_target_account_id,
+            )
+        self._require_legacy_creation(self._current_creation_allows_legacy())
         effective = build_effective_batch_options(self.global_options, None)
         accepted_at = _now()
         batch_id = f"netdisk-rapid-batch-{uuid.uuid4().hex}"
@@ -347,6 +375,7 @@ class NetdiskRapidTaskService:
                 concurrency=min(len(targets), effective.concurrency),
             )
         )
+        await self._record_legacy_creation(accepted_at)
         for target_type, target_cid in targets:
             receipt = await self._create_task(
                 source_type=source_type,
@@ -408,21 +437,25 @@ class NetdiskRapidTaskService:
                 "TASK_DELETE_NOT_ALLOWED",
                 "batch-linked task cannot be deleted independently",
             )
+        if record.source_type == "provider_share_entry" and getattr(self, "native_only", False):
+            await self.native_executor.discard_task(record)
         try:
             await self.store.delete_task(task_id)
         except KeyError as exc:
             raise NetdiskRapidError("TASK_NOT_FOUND", f"task not found: {task_id}") from exc
+        await self._delete_secret_ref(record.source_secret_ref)
         self._clear_cancel(task_id)
         return task_id
 
-    async def retry_task(self, task_id: str) -> RapidSubmitReceipt:
+    @creation_scope(require_legacy=False)
+    async def retry_task(self, task_id: str, *, password: str | None = None) -> RapidSubmitReceipt:
         record = await self._task_or_raise(task_id)
-        if record.status is TaskStatus.SUCCESS:
-            raise NetdiskRapidError("TASK_RETRY_NOT_ALLOWED", "successful task cannot be retried")
-        if record.status in _RUNNING or record.status is TaskStatus.PENDING:
-            raise NetdiskRapidError("TASK_ALREADY_RUNNING", "task is already running")
-        if record.status not in _RETRYABLE:
-            raise NetdiskRapidError("TASK_RETRY_NOT_ALLOWED", f"task status is not retryable: {record.status.value}")
+        self._require_record_creation_allowed(record)
+        self._validate_retry_status(record)
+        replacement = None
+        normalized_password: str | None = None
+        secret_service = self.task_secret_service
+        normalized_password = await self._retry_password(record, password)
         cancel_marker = self._cancel_marker_requested(task_id)
         self._clear_cancel(task_id)
         acquired = None
@@ -432,29 +465,64 @@ class NetdiskRapidTaskService:
                 record.source_temp_resource_id,
                 task_id,
                 record.source_temp_resource_version,
+                native_task=record,
             )
-            updated = await self.store.update_task(
-                task_id,
+            # A rejected source must not invalidate the secret still referenced by the task.
+            if normalized_password is not None and secret_service is not None:
+                replacement = await secret_service.prepare_replacement_for_task(
+                    task_id=record.task_id,
+                    provider_id=connection_provider_id(record.provider),
+                    secret=ShareAccessSecret(password=normalized_password),
+                    expires_at=_task_secret_expiry(),
+                )
+                if not getattr(self, "native_only", False):
+                    await secret_service.apply_replacement(replacement)
+            restage_source = record.source_temp_resource_id is not None and acquired is None
+            updated = await self._commit_retry_patch(
+                record,
                 TransferTaskPatch(
                     status=TaskStatus.PENDING,
                     error_code=None,
                     error_message=None,
                     increment_run_no=True,
                     openlist_transfer_retry_requested=record.openlist_transfer_task_id is not None,
+                    source_password=None,
+                    source_secret_ref=replacement.secret_ref if replacement is not None else record.source_secret_ref,
+                    source_temp_resource_id=None if restage_source else record.source_temp_resource_id,
+                    source_temp_resource_version=None if restage_source else record.source_temp_resource_version,
                 ),
+                replacement,
             )
             await self.store.append_attempt(task_id, TransferAttemptRecord(TransferMode.REJECT, phase="retry", run_no=updated.run_no))
+            if replacement is not None and secret_service is not None:
+                await secret_service.finalize_replacement(replacement)
             await self._enqueue(task_id)
         except BaseException:
             try:
+                if replacement is not None and secret_service is not None:
+                    # A cancelled await may have committed: inspect the durable reference first.
+                    persisted = await self.store.get_task(task_id)
+                    if persisted is not None and persisted.source_secret_ref == replacement.secret_ref:
+                        updated = persisted
+                    elif not getattr(self, "native_only", False):
+                        await secret_service.rollback_replacement(replacement)
                 if updated is not None:
                     await self._mark_retry_enqueue_failed(task_id, updated.run_no)
             finally:
-                if acquired is not None:
-                    await self.store.release_temp_resource_owner(acquired[0], task_id, acquired[1])
-                self._restore_cancel_marker(task_id, cancel_marker)
+                await self._compensate_retry_state(record, updated, acquired, cancel_marker)
             raise
         return RapidSubmitReceipt(task_id, "task", "pending", updated.updated_at)
+
+    async def _retry_password(self, record, password):
+        normalized_password = None
+        secret_service = self.task_secret_service
+        if record.source_type == "provider_share_entry" and record.source_password_required and not _has_local_delivery_material(record):
+            normalized_password = str(password or "").strip()
+            if not normalized_password:
+                await self._require_native_retry_secret(record)
+            if secret_service is None:
+                raise NetdiskRapidError("TASK_SECRET_UNAVAILABLE", "task secret service is unavailable")
+        return normalized_password or None
 
     async def cancel_task(self, task_id: str) -> RapidTaskView:
         record = await self._task_or_raise(task_id)
@@ -464,6 +532,7 @@ class NetdiskRapidTaskService:
                 TransferTaskPatch(status=TaskStatus.CANCELLED, pending_reason=None, pending_name=None),
             )
             self._request_cancel(task_id)
+            await self._delete_secret_ref(record.source_secret_ref)
             if record.source_temp_resource_id is not None:
                 await self.store.release_temp_resource_owner(
                     record.source_temp_resource_id,
@@ -478,9 +547,11 @@ class NetdiskRapidTaskService:
         await self.store.append_attempt(task_id, TransferAttemptRecord(TransferMode.REJECT, phase="cancel", run_no=updated.run_no))
         return task_view(updated)
 
+    @creation_scope(require_legacy=False)
     async def confirm_task(self, task_id: str) -> RapidSubmitReceipt:
         """恢复历史版本遗留的待确认任务。"""
         record = await self._task_or_raise(task_id)
+        self._require_record_creation_allowed(record)
         if record.status is not TaskStatus.AWAITING_CONFIRMATION:
             raise NetdiskRapidError("TASK_NOT_AWAITING_CONFIRMATION", f"task is not awaiting confirmation: {record.status.value}")
         updated = await self.store.update_task(
@@ -505,8 +576,10 @@ class NetdiskRapidTaskService:
             raise NetdiskRapidError("BATCH_NOT_FOUND", f"batch not found: {batch_id}")
         return await batch_view_with_items(batch, self.store)
 
+    @creation_scope(require_legacy=False)
     async def retry_batch(self, batch_id: str) -> RapidBatchView:
         batch = await self._batch_or_raise(batch_id)
+        self._require_record_creation_allowed(batch)
         if batch.status is BatchStatus.SUCCESS:
             raise NetdiskRapidError("BATCH_RETRY_NOT_ALLOWED", "successful batch cannot be retried")
         if batch.status in _BATCH_RUNNING:
@@ -542,6 +615,8 @@ class NetdiskRapidTaskService:
                     continue
                 current_task = await self.store.get_task(item.task_id)
                 current_tasks[item.task_id] = current_task
+                if current_task is not None:
+                    await self._require_native_retry_secret(current_task)
                 if current_task is not None and current_task.source_temp_resource_id is not None:
                     owner_bindings.append(
                         (
@@ -550,19 +625,40 @@ class NetdiskRapidTaskService:
                             _legacy_lifecycle_version(current_task.source_temp_resource_version),
                         )
                     )
-            acquired = await self._acquire_batch_retry_owners(owner_bindings)
+            acquired = await self._acquire_batch_retry_owners(owner_bindings, current_tasks)
         except BaseException:
             for task_id, was_requested in cancel_markers.items():
                 self._restore_cancel_marker(task_id, was_requested)
             raise
         return _BatchRetryState(retryable_items, current_tasks, acquired, cancel_markers)
 
-    async def _acquire_batch_retry_owners(self, owner_bindings: list[tuple[str, str, int]]) -> list[tuple[str, str, int]]:
+    async def _require_native_retry_secret(self, task: TransferTaskRecord) -> None:
+        if task.source_type != "provider_share_entry" or not task.source_password_required or _has_local_delivery_material(task):
+            return
+        if not task.source_secret_ref:
+            raise NetdiskRapidError("TASK_SECRET_REQUIRED", "share password must be entered again")
+        if self.task_secret_service is None:
+            raise NetdiskRapidError("TASK_SECRET_UNAVAILABLE", "task secret service is unavailable")
+        async with self.task_secret_service.lease(
+            secret_ref=task.source_secret_ref,
+            owner_type="task",
+            owner_id=task.task_id,
+            provider_id=connection_provider_id(task.provider),
+        ) as secret:
+            if not secret.password:
+                raise NetdiskRapidError("TASK_SECRET_REQUIRED", "share password must be entered again")
+
+    async def _acquire_batch_retry_owners(
+        self,
+        owner_bindings: list[tuple[str, str, int]],
+        current_tasks: dict[str, TransferTaskRecord | None],
+    ) -> list[tuple[str, str, int]]:
         acquired: list[tuple[str, str, int]] = []
         try:
             for resource_id, owner_id, lifecycle_version in owner_bindings:
-                await self._acquire_retry_owner(resource_id, owner_id, lifecycle_version)
-                acquired.append((resource_id, owner_id, lifecycle_version))
+                owner = await self._acquire_retry_owner(resource_id, owner_id, lifecycle_version, native_task=current_tasks.get(owner_id))
+                if owner is not None:
+                    acquired.append((resource_id, owner_id, lifecycle_version))
         except BaseException:
             for resource_id, owner_id, lifecycle_version in acquired:
                 await self.store.release_temp_resource_owner(resource_id, owner_id, lifecycle_version)
@@ -570,11 +666,13 @@ class NetdiskRapidTaskService:
         return acquired
 
     async def _enqueue_batch_retry(self, batch: BatchTaskRecord, state: _BatchRetryState) -> BatchTaskRecord:
+        acquired_task_ids = {owner_id for _, owner_id, _ in state.acquired}
         reset_items = await self.store.reset_retryable_batch_children(batch.batch_id)
         for item in reset_items:
             if not item.task_id:
                 continue
             current_task = state.current_tasks.get(item.task_id)
+            restage_source = current_task is not None and current_task.source_temp_resource_id is not None and item.task_id not in acquired_task_ids
             task = await self.store.update_task(
                 item.task_id,
                 TransferTaskPatch(
@@ -583,6 +681,8 @@ class NetdiskRapidTaskService:
                     error_message=None,
                     increment_run_no=True,
                     openlist_transfer_retry_requested=bool(current_task and current_task.openlist_transfer_task_id),
+                    source_temp_resource_id=None if restage_source or current_task is None else current_task.source_temp_resource_id,
+                    source_temp_resource_version=None if restage_source or current_task is None else current_task.source_temp_resource_version,
                 ),
             )
             state.updated_tasks[item.task_id] = task
@@ -596,7 +696,11 @@ class NetdiskRapidTaskService:
             batch.batch_id,
             BatchTaskPatch(
                 status=BatchStatus.PENDING,
-                expansion_status=BatchExpansionStatus.PENDING,
+                expansion_status=(
+                    BatchExpansionStatus.COMPLETED
+                    if batch.source_type == "provider_share_directory" and batch.expansion_status is BatchExpansionStatus.COMPLETED
+                    else BatchExpansionStatus.PENDING
+                ),
                 error_code=None,
                 error_message=None,
                 increment_run_no=True,
@@ -661,58 +765,70 @@ class NetdiskRapidTaskService:
                 batch_id,
                 _legacy_lifecycle_version(batch.source_temp_resource_version),
             )
+        if status is BatchStatus.CANCELLED:
+            await self._delete_secret_ref(batch.source_secret_ref)
         return batch_view(updated)
 
     async def resume_pending_and_interrupted(self) -> tuple[str, ...]:
         resumed: list[str] = []
         async for record in self._iter_all_tasks():
-            if record.status is TaskStatus.CANCEL_REQUESTED:
-                updated = await self.store.update_task(record.task_id, TransferTaskPatch(status=TaskStatus.CANCELLED))
-                try:
-                    await self.store.append_attempt(
-                        record.task_id,
-                        TransferAttemptRecord(TransferMode.REJECT, phase="resume_cancelled", run_no=updated.run_no),
-                    )
-                finally:
-                    if record.source_temp_resource_id is not None:
-                        await self.store.release_temp_resource_owner(
-                            record.source_temp_resource_id,
-                            record.task_id,
-                            _legacy_lifecycle_version(record.source_temp_resource_version),
-                        )
-                continue
-            if record.status not in _RESUME:
-                continue
-            if record.source_password_required and not record.source_password:
-                updated = await self.store.update_task(
-                    record.task_id,
-                    TransferTaskPatch(
-                        status=TaskStatus.FAILED,
-                        error_code="TASK_SECRET_UNAVAILABLE_AFTER_RESTART",
-                        error_message="task secret is unavailable after restart; resubmit the task",
-                    ),
+            try:
+                if await self._resume_record(record):
+                    resumed.append(record.task_id)
+            except NetdiskRapidError as exc:
+                await self.store.update_task(record.task_id, TransferTaskPatch(status=TaskStatus.FAILED, error_code=exc.code, error_message=exc.message))
+                await self.store.append_attempt(
+                    record.task_id, TransferAttemptRecord(TransferMode.REJECT, exc.code, exc.message, phase="resume_failed", run_no=record.run_no)
                 )
-                try:
-                    await self.store.append_attempt(
-                        record.task_id,
-                        TransferAttemptRecord(TransferMode.REJECT, phase="resume_failed", run_no=updated.run_no),
-                    )
-                finally:
-                    if record.source_temp_resource_id is not None:
-                        await self.store.release_temp_resource_owner(
-                            record.source_temp_resource_id,
-                            record.task_id,
-                            _legacy_lifecycle_version(record.source_temp_resource_version),
-                        )
-                continue
-            updated = record
-            if record.status is not TaskStatus.PENDING:
-                updated = await self.store.update_task(record.task_id, TransferTaskPatch(status=TaskStatus.PENDING, increment_run_no=True))
-            await self.store.append_attempt(record.task_id, TransferAttemptRecord(TransferMode.REJECT, phase="resume", run_no=updated.run_no))
-            await self._enqueue(record.task_id)
-            resumed.append(record.task_id)
         return tuple(resumed)
 
+    async def _resume_record(self, record) -> bool:
+        if getattr(self, "native_only", False) and (
+            record.source_type != "provider_share_entry"
+            or record.target_type != "115_normal"
+            or str(getattr(record.route_mode, "value", record.route_mode)) != "native_only"
+        ):
+            return False
+        if getattr(self, "native_only", False) and record.status is TaskStatus.CANCELLED and (record.upload_checkpoint_json or record.spool_path):
+            await self.native_executor.release_task(record)
+            return False
+        if record.status is TaskStatus.CANCEL_REQUESTED:
+            if getattr(self, "native_only", False):
+                await self.native_executor.release_task(record)
+            updated = await self.store.update_task(record.task_id, TransferTaskPatch(status=TaskStatus.CANCELLED))
+            try:
+                await self.store.append_attempt(
+                    record.task_id,
+                    TransferAttemptRecord(TransferMode.REJECT, phase="resume_cancelled", run_no=updated.run_no),
+                )
+            finally:
+                await self._delete_secret_ref(record.source_secret_ref)
+                if record.source_temp_resource_id is not None:
+                    await self.store.release_temp_resource_owner(
+                        record.source_temp_resource_id,
+                        record.task_id,
+                        _legacy_lifecycle_version(record.source_temp_resource_version),
+                    )
+            return False
+        if record.status not in _RESUME:
+            return False
+        record = await self._restore_record_secret(record)
+        if record is None:
+            return False
+        updated = record
+        if record.status is not TaskStatus.PENDING:
+            key = ("task_automatic_resume", f"{record.task_id}:{record.run_no + 1}")
+            updated = await self.store.compare_and_update_task(
+                record,
+                TransferTaskPatch(status=TaskStatus.PENDING, increment_run_no=True),
+                kv_expected={key: None},
+                kv_updates={key: {"previous_run": record.run_no, "run_no": record.run_no + 1}},
+            )
+        await self.store.append_attempt(record.task_id, TransferAttemptRecord(TransferMode.REJECT, phase="resume", run_no=updated.run_no))
+        await self._enqueue(record.task_id)
+        return True
+
+    @creation_scope(require_legacy=True)
     async def _create_task(
         self,
         *,
@@ -729,6 +845,10 @@ class NetdiskRapidTaskService:
         source_temp_resource_id: str | None = None,
         source_temp_resource_version: int | None = None,
         source_disposition: SourceDisposition | None = None,
+        source_secret_ref: str | None = None,
+        source_entry_ref: str | None = None,
+        source_entry_path: str | None = None,
+        route_snapshot: object | None = None,
     ) -> RapidSubmitReceipt:
         accepted_at = _now()
         task_id = f"netdisk-rapid-{uuid.uuid4().hex}"
@@ -776,6 +896,15 @@ class NetdiskRapidTaskService:
             source_disposition=source_disposition,
             source_temp_resource_id=resource_id,
             source_temp_resource_version=(managed_resource.lifecycle_version if managed_resource is not None else None),
+            source_secret_ref=source_secret_ref,
+            source_entry_ref=source_entry_ref,
+            source_entry_path=source_entry_path,
+            source_account_id=getattr(route_snapshot, "source_account_id", None),
+            target_account_id=getattr(route_snapshot, "target_account_id", None),
+            route_mode=getattr(route_snapshot, "route_mode", None),
+            route_revision=getattr(route_snapshot, "route_revision", None),
+            source_credential_revision=getattr(route_snapshot, "source_credential_revision", None),
+            target_credential_revision=getattr(route_snapshot, "target_credential_revision", None),
         )
         try:
             if managed_resource is not None:
@@ -786,6 +915,7 @@ class NetdiskRapidTaskService:
                     managed_resource.lifecycle_version,
                 )
             await self.store.create_task(record)
+            await self._record_legacy_creation(accepted_at)
             await self.store.append_attempt(task_id, TransferAttemptRecord(TransferMode.REJECT, phase="submit", run_no=record.run_no))
             await self._enqueue(task_id)
         except BaseException as original_error:
@@ -810,11 +940,31 @@ class NetdiskRapidTaskService:
         resource_id: str | None,
         owner_id: str,
         source_temp_resource_version: int | None,
+        *,
+        native_task: TransferTaskRecord | None = None,
     ) -> tuple[str, int] | None:
         if resource_id is None:
             return None
         resource = await self.store.get_temp_resource(resource_id)
         expected_version = _legacy_lifecycle_version(source_temp_resource_version)
+        if (
+            native_task is not None
+            and native_task.source_type == "provider_share_entry"
+            and native_task.task_id == owner_id
+            and native_task.source_temp_resource_id == resource_id
+            and bool(native_task.source_account_id)
+            and expected_version > 0
+            and resource is not None
+            and resource.lifecycle_version == expected_version
+            and resource.cleanup_status == "done"
+            and resource.resource_type == "provider_saved_share"
+            and resource.provider == connection_provider_id(native_task.provider)
+            and resource.account_id == native_task.source_account_id
+            and resource.credential_revision == native_task.source_credential_revision
+        ):
+            # An explicit retry can restage an owned, deleted native source;
+            # never reclaim its old file or bypass an outstanding cleanup.
+            return None
         now = _now()
         if resource is None or resource.lifecycle_version != expected_version or resource.cleanup_status != "pending" or resource.expires_at <= now:
             raise NetdiskRapidError(
@@ -825,14 +975,8 @@ class NetdiskRapidTaskService:
         return resource_id, expected_version
 
     async def _mark_retry_enqueue_failed(self, task_id: str, run_no: int) -> None:
-        await self.store.update_task(
-            task_id,
-            TransferTaskPatch(
-                status=TaskStatus.FAILED,
-                error_code="TASK_RETRY_ENQUEUE_FAILED",
-                error_message="task retry could not be scheduled",
-            ),
-        )
+        if not await self._commit_retry_failure(task_id, run_no):
+            return
         await self.store.append_attempt(
             task_id,
             TransferAttemptRecord(
@@ -880,6 +1024,13 @@ class NetdiskRapidTaskService:
         if self.worker is not None and hasattr(self.worker, "enqueue_task"):
             await self.worker.enqueue_task(task_id)
 
+    async def _delete_secret_ref(self, secret_ref: str | None) -> None:
+        if secret_ref is None:
+            return
+        if self.task_secret_service is None:
+            raise NetdiskRapidError("TASK_SECRET_UNAVAILABLE", "task secret service is unavailable")
+        await self.task_secret_service.delete(secret_ref)
+
     async def _iter_all_tasks(self, *, status: str | None = None, page_size: int = 500) -> AsyncIterator[TransferTaskRecord]:
         cursor: str | None = None
         seen_cursors: set[str] = set()
@@ -907,6 +1058,7 @@ class NetdiskRapidTaskService:
         if was_requested:
             self._request_cancel(task_id)
 
+    @creation_scope(require_legacy=False)
     async def create_batch_child_task(
         self,
         *,
@@ -919,12 +1071,33 @@ class NetdiskRapidTaskService:
         source_disposition: SourceDisposition | None = None,
         source_temp_resource_id: str | None = None,
         source_temp_resource_version: int | None = None,
+        source_share_id: str | None = None,
+        source_entry_ref: str | None = None,
+        source_entry_path: str | None = None,
     ) -> RapidSubmitReceipt:
+        batch = await self.store.get_batch(batch_id)
+        if batch is None:
+            if any(value is not None for value in (source_share_id, source_entry_ref, source_entry_path)):
+                raise KeyError(batch_id)
+            self._require_legacy_creation(self._current_creation_allows_legacy())
+            return await self._create_legacy_batch_child(locals())
         existing = await self._find_existing_batch_task(batch_id, source_identity, target_type, target_cid)
         if existing is not None:
             if existing.status is TaskStatus.PENDING:
                 await self._enqueue(existing.task_id)
             return RapidSubmitReceipt(existing.task_id, "task", "pending", existing.created_at)
+        if batch.source_type == "provider_share_directory":
+            return await self._create_native_batch_child(
+                batch=batch,
+                source_identity=source_identity,
+                source_path=source_path,
+                target_cid=target_cid,
+                target_type=target_type,
+                source_share_id=source_share_id,
+                source_entry_ref=source_entry_ref,
+                source_entry_path=source_entry_path,
+            )
+        self._require_legacy_creation(self._current_creation_allows_legacy())
         return await self._create_task(
             source_type="openlist_path",
             provider=provider,
@@ -963,6 +1136,7 @@ class NetdiskRapidTaskService:
                 updated = await self.store.update_task(record.task_id, TransferTaskPatch(status=TaskStatus.CANCELLED))
                 await self.store.append_attempt(record.task_id, TransferAttemptRecord(TransferMode.REJECT, phase="cancel_batch", run_no=updated.run_no))
                 self._request_cancel(record.task_id)
+                await self._delete_secret_ref(record.source_secret_ref)
                 if record.source_temp_resource_id is not None:
                     await self.store.release_temp_resource_owner(
                         record.source_temp_resource_id,
@@ -999,84 +1173,12 @@ class NetdiskRapidTaskService:
                 )
 
 
-def task_view(record: TransferTaskRecord) -> RapidTaskView:
-    return RapidTaskView(
-        task_id=record.task_id,
-        batch_id=record.batch_id,
-        parent_task_id=record.parent_task_id,
-        source_type=record.source_type,
-        provider=record.provider,
-        source_identity=record.source_identity,
-        source_path=record.source_path,
-        target_type=record.target_type,
-        target_cid=record.target_cid,
-        status=record.status.value,
-        transfer_mode=None if record.transfer_mode is TransferMode.REJECT and record.status is TaskStatus.PENDING else record.transfer_mode.value,
-        material_mode=None if record.material_mode is MaterialMode.REJECT and record.status is TaskStatus.PENDING else record.material_mode.value,
-        source_stage=None if record.source_stage is SourceStage.NONE else record.source_stage.value,
-        progress_bytes=record.progress_bytes,
-        total_bytes=record.total_bytes,
-        error_code=record.error_code,
-        error_message=record.error_message,
-        created_at=record.created_at,
-        updated_at=record.updated_at,
-        pending_reason=record.pending_reason,
-        pending_name=record.pending_name,
-    )
-
-
-def attempt_view(record: TransferAttemptRecord) -> RapidAttemptView:
-    return RapidAttemptView(
-        transfer_mode=record.transfer_mode.value,
-        phase=record.phase,
-        material_mode=record.material_mode.value,
-        source_stage=record.source_stage.value,
-        reason=record.reason,
-        error_code=record.error_code,
-        error_message=record.error_message,
-        run_no=record.run_no,
-        created_at=record.created_at,
-    )
-
-
-async def batch_view_with_items(record: BatchTaskRecord, store) -> RapidBatchView:
-    target_results: dict[str, TargetResultView] = {}
-    if hasattr(store, "list_batch_items"):
-        for item in await store.list_batch_items(record.batch_id):
-            target_results[f"{item.target_type}:{item.target_cid}"] = TargetResultView(
-                target_type=item.target_type,
-                target_cid=item.target_cid,
-                status=item.status.value,
-                task_id=item.task_id,
-                error_code=item.error_code,
-                error_message=item.error_message,
-            )
-    return batch_view(record, target_results=target_results or None)
-
-
-def batch_view(record: BatchTaskRecord, *, target_results: dict[str, TargetResultView] | None = None) -> RapidBatchView:
-    return RapidBatchView(
-        batch_id=record.batch_id,
-        status=record.status.value,
-        expansion_status=record.expansion_status.value,  # type: ignore[arg-type]
-        total_count=record.total_count,
-        discovered_count=record.discovered_count,
-        runnable_count=record.runnable_count,
-        success_count=record.success_count,
-        failed_count=record.failed_count,
-        skipped_count=record.skipped_count,
-        running_count=record.running_count,
-        cancelled_count=record.cancelled_count,
-        total_bytes=record.total_bytes,
-        processed_bytes=record.processed_bytes,
-        created_at=record.created_at,
-        updated_at=record.updated_at,
-        target_results=target_results,
-    )
-
-
 def _now() -> datetime:
     return datetime.now(UTC)
+
+
+def _task_secret_expiry() -> datetime:
+    return _now().replace(microsecond=0) + timedelta(minutes=30)
 
 
 def _legacy_lifecycle_version(value: int | None) -> int:

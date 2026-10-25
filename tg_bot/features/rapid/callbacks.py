@@ -47,6 +47,8 @@ async def process_rapid_callback(cb: dict[str, Any]) -> None:
     if action == "retry":
         outcome = await retry_rapid_task(arg or "")
         await tg_send_message(chat_id, _format_operation_outcome(outcome, ok_prefix="✅ 已请求重试", fail_prefix="❌ 重试失败"))
+        if outcome.ok and outcome.task_id:
+            await schedule_rapid_task_terminal_notification_for_id(chat_id, outcome.task_id)
         return
     if action == "cancel":
         outcome = await cancel_rapid_task(arg or "")

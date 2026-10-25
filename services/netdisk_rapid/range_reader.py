@@ -20,11 +20,13 @@ class HttpRangeReader:
         *,
         client: Any,
         allowed_hosts: set[str] | None = None,
+        trusted_origins: set[tuple[str, str, int]] | None = None,
     ) -> None:
         self.url = url
         self.headers = dict(headers or {})
         self.client = client
         self.allowed_hosts = {host.rstrip(".").lower() for host in (allowed_hosts or set())}
+        self.trusted_origins = {(scheme.lower(), host.rstrip(".").lower(), port) for scheme, host, port in (trusted_origins or set())}
         self.last_status_code: int | None = None
         self.last_headers: dict[str, str] = {}
 
@@ -33,30 +35,45 @@ class HttpRangeReader:
             raise NetdiskRapidError("SOURCE_RANGE_INVALID", "offset and length must be non-negative")
         if length == 0:
             return b""
-        _validate_safe_source_url(self.url, allowed_hosts=self.allowed_hosts)
+        source_origin = _validate_safe_source_url(
+            self.url,
+            allowed_hosts=self.allowed_hosts,
+            trusted_origins=self.trusted_origins,
+        )
         headers = dict(self.headers)
         headers["Range"] = f"bytes={offset}-{offset + length - 1}"
-        response = await maybe_await(self.client.get(self.url, headers=headers))
+        response = await maybe_await(self.client.get(self.url, headers=headers, follow_redirects=False))
         self.last_status_code = response.status_code
         self.last_headers = {str(key): str(value) for key, value in dict(response.headers).items()}
-        self._validate_response_url(response)
+        self._validate_response_url(response, source_origin=source_origin)
         self._raise_for_status(response.status_code)
         content = bytes(response.content)
         self._validate_content_range(offset, length, content)
         await maybe_await(response.raise_for_status())
         return content
 
-    def _validate_response_url(self, response: Any) -> None:
+    def _validate_response_url(self, response: Any, *, source_origin: tuple[str, str, int]) -> None:
+        expected_origin = source_origin if self.allowed_hosts else None
         response_url = getattr(response, "url", None)
         if response_url is not None:
-            _validate_safe_source_url(str(response_url), allowed_hosts=self.allowed_hosts)
+            _validate_safe_source_url(
+                str(response_url),
+                allowed_hosts=self.allowed_hosts,
+                trusted_origins=self.trusted_origins,
+                expected_origin=expected_origin,
+            )
         status_code = getattr(response, "status_code", None)
         if not isinstance(status_code, int) or isinstance(status_code, bool):
             return
         if 300 <= status_code < 400:
             location = self.last_headers.get("Location") or self.last_headers.get("location")
             if location:
-                _validate_safe_source_url(urljoin(self.url, location), allowed_hosts=self.allowed_hosts)
+                _validate_safe_source_url(
+                    urljoin(self.url, location),
+                    allowed_hosts=self.allowed_hosts,
+                    trusted_origins=self.trusted_origins,
+                    expected_origin=expected_origin,
+                )
 
     def _raise_for_status(self, status_code: int) -> None:
         if not isinstance(status_code, int) or isinstance(status_code, bool):
@@ -98,25 +115,41 @@ class HttpRangeReader:
             raise NetdiskRapidError("SOURCE_RANGE_LENGTH_MISMATCH", "response body length does not match requested range")
 
 
-def _validate_safe_source_url(url: str, *, allowed_hosts: set[str] | None = None) -> None:
+def _validate_safe_source_url(
+    url: str,
+    *,
+    allowed_hosts: set[str] | None = None,
+    trusted_origins: set[tuple[str, str, int]] | None = None,
+    expected_origin: tuple[str, str, int] | None = None,
+) -> tuple[str, str, int]:
     try:
         parsed = urlparse(url)
         host = parsed.hostname
+        port = parsed.port
     except ValueError as exc:
         raise NetdiskRapidError("SOURCE_URL_BLOCKED", "source URL is not allowed") from exc
     if parsed.scheme not in {"http", "https"} or not host:
         raise NetdiskRapidError("SOURCE_URL_BLOCKED", "source URL is not allowed")
     lowered = host.rstrip(".").lower()
-    if lowered in (allowed_hosts or set()):
-        return
+    origin = (parsed.scheme, lowered, port if port is not None else (443 if parsed.scheme == "https" else 80))
+    strict_hosts = allowed_hosts or set()
+    if strict_hosts:
+        if lowered not in strict_hosts:
+            raise NetdiskRapidError("SOURCE_URL_BLOCKED", "source URL host is not allowed")
+        if expected_origin is not None and origin != expected_origin:
+            raise NetdiskRapidError("SOURCE_URL_BLOCKED", "source URL origin is not allowed")
+        return origin
+    if origin in (trusted_origins or set()):
+        return origin
     if lowered == "localhost" or lowered.endswith(".localhost"):
         raise NetdiskRapidError("SOURCE_URL_BLOCKED", "source URL host is not allowed")
     literal = _parse_literal_ip(lowered)
     if literal is not None:
         _reject_unsafe_address(literal)
-        return
+        return origin
     for address in _resolve_host_addresses(lowered):
         _reject_unsafe_address(address)
+    return origin
 
 
 def _parse_literal_ip(host: str) -> ipaddress._BaseAddress | None:

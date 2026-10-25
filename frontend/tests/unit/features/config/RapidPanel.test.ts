@@ -4,7 +4,7 @@ import { setActivePinia, createPinia } from 'pinia'
 import RapidPanel from '@/features/config/components/panels/RapidPanel.vue'
 import RapidCapabilityStatus from '@/features/config/components/RapidCapabilityStatus.vue'
 
-// 能力探测由 useOpenListCapability 在挂载时请求；mock rapid api 避免真实网络。
+// 原生来源状态在挂载时读取；mock rapid API 隔离网络。
 const capabilityGet = vi.fn()
 vi.mock('@/features/rapid/api', () => ({
   useRapidApi: () => ({ capabilities: { get: capabilityGet } }),
@@ -27,7 +27,7 @@ vi.mock('@/features/config/api', () => ({
 beforeEach(() => {
   setActivePinia(createPinia())
   capabilityGet.mockReset()
-  capabilityGet.mockResolvedValue({ mode: 'legacy_create_probe', checked_at: '', providers: [] })
+  capabilityGet.mockResolvedValue({ mode: 'native', checked_at: '', providers: [] })
 })
 
 function mountPanel() {
@@ -44,12 +44,12 @@ function mountPanel() {
 }
 
 describe('RapidPanel', () => {
-  it('只展示 PowerList 统一入库配置，不再暴露旧哈希和 SDK 上传开关', () => {
+  it('展示直接来源入库说明并保留批量参数', () => {
     const wrapper = mountPanel()
 
     const text = wrapper.text()
     expect(wrapper.findComponent({ name: 'PanelHeader' }).props('subtitle')).toBe(
-      'PowerList 入库 115 · 秒传加速 · 传输兜底',
+      '直接读取分享 · 115 秒传 · 普通上传',
     )
     expect(text).not.toContain('秒传模式')
     expect(text).not.toContain('流式计算 SHA1')
@@ -61,25 +61,14 @@ describe('RapidPanel', () => {
     expect(wrapper.html()).not.toContain('cloud115_rapid_upload_fallback_enabled')
   })
 
-  it('字段保留内部 ID 并使用 PowerList 用户文案', () => {
+  it('提供来源凭据配置，目标 Cookie 使用既有 115 配置页', () => {
     const wrapper = mountPanel()
-    const inputs = wrapper.findAllComponents({ name: 'FieldInput' })
-    const baseUrl = inputs.find(
-      (input) => input.props('id') === 'cloud115_rapid_openlist_base_url',
-    )
-    const token = wrapper.findComponent({ name: 'FieldSecret' })
-
-    expect(baseUrl?.props()).toMatchObject({
-      id: 'cloud115_rapid_openlist_base_url',
-      label: 'PowerList Base URL',
-      placeholder: 'https://powerlist.example.test',
-    })
-    expect(token.props()).toMatchObject({
-      id: 'cloud115_rapid_openlist_token',
-      label: 'PowerList Token',
-      placeholder: 'PowerList API Token',
-    })
-    expect(wrapper.text()).toContain('PowerList（OpenList v4 兼容）')
+    expect(wrapper.findComponent({ name: 'RapidSourceCredentials' }).exists()).toBe(true)
+    expect(wrapper.html()).not.toContain('cloud115_rapid_openlist_base_url')
+    expect(wrapper.html()).not.toContain('cloud115_rapid_openlist_token')
+    expect(wrapper.findComponent({ name: 'FieldSecret' }).exists()).toBe(false)
+    expect(wrapper.text()).toContain('115 网盘配置页')
+    expect(wrapper.text()).toContain('直接来源')
   })
 
   it('使用只读 capability 状态替代可编辑白名单', () => {

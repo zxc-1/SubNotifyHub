@@ -1,5 +1,10 @@
+from __future__ import annotations
+
+import hashlib
+
 import pytest
 
+from services.netdisk_rapid.errors import NetdiskRapidError
 from services.netdisk_rapid.models import RapidUploadRequest
 from services.netdisk_rapid.proof import ProofBuilder, ProofRangeResolver
 from services.netdisk_rapid.targets.pan115 import Pan115NormalRapidStrategy
@@ -9,161 +14,142 @@ from services.netdisk_rapid.task_store import InMemoryNetdiskRapidStore
 pytestmark = pytest.mark.asyncio
 
 
-class FakeResponse:
-    def __init__(self, payload):
-        self._payload = payload
+class FakeSdk:
+    def __init__(self, payloads):
+        self.payloads = list(payloads)
+        self.calls = []
 
-    def json(self):
-        return self._payload
+    async def upload_init(self, form, *, async_):
+        assert async_ is True
+        self.calls.append(dict(form))
+        assert not any("cookie" in key.lower() or "token" in key.lower() for key in form)
+        assert "UID=secret" not in repr(form)
+        return self.payloads.pop(0)
 
 
-class FakeHttpClient:
+class Reader:
     def __init__(self):
-        self.posts = []
-        self.payloads = [
-            {"status": 7, "reuse": False, "sign_key": "k", "sign_check": "bytes=1-3"},
-            {"status": 2, "reuse": True, "file_id": "target-fid"},
-        ]
+        self.reads = []
 
-    def post(self, url, data, headers):
-        self.posts.append((url, data, headers))
-        return FakeResponse(self.payloads.pop(0))
+    async def read_range(self, offset, length):
+        self.reads.append((offset, length))
+        return b"abcdef"[offset : offset + length]
 
 
-class FakeReader:
-    async def read_range(self, offset: int, length: int) -> bytes:
-        assert (offset, length) == (1, 3)
-        return b"bcd"
+def request():
+    return RapidUploadRequest("a.mkv", 6, "a" * 40, "b" * 40, "100", "source-1")
 
 
-def request() -> RapidUploadRequest:
-    return RapidUploadRequest("a.mkv", 6, "A" * 40, "b" * 40, "0", "source-1")
-
-
-def proof_builder() -> ProofBuilder:
-    return ProofBuilder(store=InMemoryNetdiskRapidStore(), resolver=ProofRangeResolver())
-
-
-async def test_normal_strategy_builds_form_and_retries_sign_check() -> None:
-    client = FakeHttpClient()
-    strategy = Pan115NormalRapidStrategy(cookie="UID=secret", http_client=client, proof_builder=proof_builder())
-
-    result = await strategy.rapid_upload(request(), FakeReader())
-
-    assert result.success is True
-    assert client.posts[0][1]["fileid"] == "A" * 40
-    assert client.posts[0][1]["preid"] == "b" * 40
-    assert client.posts[1][1]["sign_key"] == "k"
-    assert client.posts[1][1]["sign_val"] == "924f61661a3472da74307a35f2c8d22e07e84a4d"
-    assert "UID=secret" not in repr(client.posts[1][1])
-
-
-async def test_open_strategy_builds_payload_and_retries_sign_check() -> None:
-    client = FakeHttpClient()
-    strategy = Pan115OpenRapidStrategy(
-        access_token="access",
-        refresh_token="refresh",
-        http_client=client,
-        proof_builder=proof_builder(),
+def strategy(sdk):
+    return Pan115NormalRapidStrategy(
+        cookie="UID=secret",
+        sdk_client=sdk,
+        proof_builder=ProofBuilder(store=InMemoryNetdiskRapidStore(), resolver=ProofRangeResolver()),
     )
 
-    result = await strategy.rapid_upload(request(), FakeReader())
 
-    assert result.success is True
-    assert client.posts[0][1]["file_name"] == "a.mkv"
-    assert client.posts[1][1]["sign_key"] == "k"
+@pytest.mark.parametrize("sign_check", ["1-3", "bytes=1-3"])
+@pytest.mark.parametrize("reuse", [None, True])
+async def test_normal_sdk_builds_init_form_and_retries_inclusive_701_sign_check(sign_check, reuse):
+    success = {"status": 2, "fileid": "target-fid"}
+    if reuse is not None:
+        success["reuse"] = reuse
+    sdk = FakeSdk([{"status": 7, "statuscode": 701, "sign_key": "challenge", "sign_check": sign_check}, success])
+    reader = Reader()
 
-
-@pytest.mark.parametrize("target_type", ["normal", "open"])
-async def test_strategy_treats_second_status_2_as_success_without_reuse_flag(target_type: str) -> None:
-    client = FakeHttpClient()
-    client.payloads = [
-        {"status": 7, "sign_key": "k", "sign_check": "bytes=1-3"},
-        {"status": 2, "file_id": "target-fid"},
-    ]
-    if target_type == "normal":
-        strategy = Pan115NormalRapidStrategy(cookie="UID=secret", http_client=client, proof_builder=proof_builder())
-    else:
-        strategy = Pan115OpenRapidStrategy(access_token="access", http_client=client, proof_builder=proof_builder())
-
-    result = await strategy.rapid_upload(request(), FakeReader())
+    result = await strategy(sdk).rapid_upload(request(), reader)
 
     assert result.success is True
     assert result.target_file_id == "target-fid"
+    assert result.reuse is True
+    assert sdk.calls[0] == {
+        "filename": "a.mkv",
+        "filesize": "6",
+        "fileid": "A" * 40,
+        "preid": "b" * 40,
+        "target": "U_1_100",
+        "sign_key": "",
+        "sign_val": "",
+    }
+    assert sdk.calls[1] == {**sdk.calls[0], "sign_key": "challenge", "sign_val": hashlib.sha1(b"bcd").hexdigest().upper()}
+    assert reader.reads == [(1, 3)]
 
 
-@pytest.mark.parametrize("target_type", ["normal", "open"])
-async def test_strategy_rejects_boolean_success_file_id(target_type: str) -> None:
-    client = FakeHttpClient()
-    client.payloads = [{"status": 2, "reuse": True, "file_id": True}]
-    if target_type == "normal":
-        strategy = Pan115NormalRapidStrategy(cookie="UID=secret", http_client=client, proof_builder=proof_builder())
-    else:
-        strategy = Pan115OpenRapidStrategy(access_token="access", http_client=client, proof_builder=proof_builder())
+@pytest.mark.parametrize("file_id", [None, "", True, False, 0, "0"])
+async def test_normal_success_requires_a_real_target_file_id(file_id):
+    sdk = FakeSdk([{"status": "2", "reuse": True, "file_id": file_id}])
 
-    result = await strategy.rapid_upload(request(), None)
+    result = await strategy(sdk).rapid_upload(request(), None)
 
     assert result.success is False
+    assert result.target_file_id is None
     assert result.error_code == "TARGET_RAPID_MISSING_TARGET_FILE_ID"
+    assert len(sdk.calls) == 1
 
 
-@pytest.mark.parametrize("target_type", ["normal", "open"])
-async def test_strategy_treats_boolean_status_as_invalid_miss(target_type: str) -> None:
-    client = FakeHttpClient()
-    client.payloads = [{"status": True, "file_id": "target-fid"}]
-    if target_type == "normal":
-        strategy = Pan115NormalRapidStrategy(cookie="UID=secret", http_client=client, proof_builder=proof_builder())
-    else:
-        strategy = Pan115OpenRapidStrategy(access_token="access", http_client=client, proof_builder=proof_builder())
+@pytest.mark.parametrize("status", [True, False, "ok", None, [], {}])
+async def test_normal_ambiguous_status_is_upstream_failure_not_upload_miss(status):
+    sdk = FakeSdk([{"status": status, "file_id": "target-fid"}])
 
-    result = await strategy.rapid_upload(request(), FakeReader())
+    result = await strategy(sdk).rapid_upload(request(), Reader())
 
     assert result.success is False
-    assert result.error_code == "TARGET_RAPID_MISS"
-    assert result.status_code == 0
-
-
-@pytest.mark.parametrize("target_type", ["normal", "open"])
-async def test_strategy_maps_http_5xx_to_upstream_failure(target_type: str) -> None:
-    client = FakeHttpClient()
-    client.payloads = [{"_http_status": 502, "message": "bad gateway"}]
-    if target_type == "normal":
-        strategy = Pan115NormalRapidStrategy(cookie="UID=secret", http_client=client, proof_builder=proof_builder())
-    else:
-        strategy = Pan115OpenRapidStrategy(access_token="access", http_client=client, proof_builder=proof_builder())
-
-    result = await strategy.rapid_upload(request(), FakeReader())
-
-    assert result.success is False
+    assert result.reuse is False
     assert result.error_code == "TARGET_RAPID_UPSTREAM_FAILED"
 
 
-async def test_normal_strategy_keeps_cookie_out_of_payload_and_error() -> None:
-    client = FakeHttpClient()
-    client.payloads = [{"status": 7, "reuse": False, "debug": "UID=secret-cookie"}]
-    strategy = Pan115NormalRapidStrategy(cookie="UID=secret-cookie", http_client=client, proof_builder=proof_builder())
+@pytest.mark.parametrize("failure", [{"state": False}, {"success": False}, {"errno": 99}, {"_http_status": 502}, {"statuscode": 701}])
+async def test_normal_rejection_takes_precedence_over_success_and_reuse(failure):
+    sdk = FakeSdk([{"status": 2, "reuse": True, "fileid": "target-fid", **failure}])
 
-    result = await strategy.rapid_upload(request(), None)
+    result = await strategy(sdk).rapid_upload(request(), Reader())
 
-    assert client.posts[0][2] == {"Cookie": "UID=secret-cookie"}
-    assert "UID=secret-cookie" not in repr(client.posts[0][1])
-    assert "secret-cookie" not in str(result.error_message)
+    assert result.success is False
+    assert result.reuse is False
+    assert result.target_file_id is None
+    assert result.error_code == "TARGET_RAPID_UPSTREAM_FAILED"
 
 
-async def test_open_strategy_keeps_tokens_out_of_payload_and_error() -> None:
-    client = FakeHttpClient()
-    client.payloads = [{"status": 7, "reuse": False, "debug": "access-secret refresh-secret"}]
-    strategy = Pan115OpenRapidStrategy(
-        access_token="access-secret",
-        refresh_token="refresh-secret",
-        http_client=client,
-        proof_builder=proof_builder(),
-    )
+async def test_normal_sign_check_requires_source_range():
+    sdk = FakeSdk([{"status": 7, "statuscode": 701, "sign_key": "challenge", "sign_check": "1-3"}])
 
-    result = await strategy.rapid_upload(request(), None)
+    result = await strategy(sdk).rapid_upload(request(), None)
 
-    assert client.posts[0][2] == {"Authorization": "Bearer access-secret"}
-    assert "access-secret" not in repr(client.posts[0][1])
-    assert "refresh-secret" not in repr(client.posts[0][1])
-    assert "access-secret" not in str(result.error_message)
-    assert "refresh-secret" not in str(result.error_message)
+    assert result.error_code == "TARGET_SIGN_CHECK_REQUIRED_BUT_RANGE_UNAVAILABLE"
+    assert len(sdk.calls) == 1
+
+
+async def test_normal_cookie_stays_out_of_sdk_form_and_error():
+    sdk = FakeSdk([{"status": 0, "debug": "UID=secret"}])
+
+    result = await strategy(sdk).rapid_upload(request(), None)
+
+    assert result.error_code == "TARGET_RAPID_UPSTREAM_FAILED"
+    assert "UID=secret" not in repr(sdk.calls)
+    assert "secret" not in str(result.error_message)
+
+
+class NoAccess:
+    def __getattr__(self, name):
+        pytest.fail(f"retired 115 Open used a transport, token provider, or proof: {name}")
+
+
+@pytest.mark.parametrize(
+    "credentials",
+    [
+        {"access_token": "access-secret", "refresh_token": "refresh-secret"},
+        {"access_token": ""},
+        pytest.param({"token_provider": NoAccess()}, id="token-provider"),
+    ],
+)
+@pytest.mark.parametrize("reader", [None, pytest.param(NoAccess(), id="unreadable-range")])
+async def test_open_target_is_retired_before_http_token_refresh_or_range_read(credentials, reader):
+    target = Pan115OpenRapidStrategy(**credentials, http_client=NoAccess(), proof_builder=NoAccess())
+
+    with pytest.raises(NetdiskRapidError) as error:
+        await target.rapid_upload(request(), reader)
+
+    assert error.value.code == "TARGET_TYPE_RETIRED"
+    assert "115 Cookie" in error.value.message
+    assert "access-secret" not in str(error.value)
+    assert "refresh-secret" not in str(error.value)

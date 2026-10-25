@@ -81,7 +81,6 @@ function createMockApi(): {
     batchesRetry: ReturnType<typeof vi.fn>
     batchesCancel: ReturnType<typeof vi.fn>
     capabilitiesGet: ReturnType<typeof vi.fn>
-    capabilitiesProbe: ReturnType<typeof vi.fn>
     mediaResolve: ReturnType<typeof vi.fn>
   }
 } {
@@ -98,7 +97,6 @@ function createMockApi(): {
     batchesRetry: vi.fn(),
     batchesCancel: vi.fn(),
     capabilitiesGet: vi.fn(),
-    capabilitiesProbe: vi.fn(),
     // 默认解析为空映射：多数用例不关心媒体装饰，但 loadTasks 会顺手触发它。
     mediaResolve: vi.fn().mockResolvedValue({ items: {} }),
   }
@@ -120,8 +118,9 @@ function createMockApi(): {
     },
     capabilities: {
       get: mocks.capabilitiesGet,
-      probe: mocks.capabilitiesProbe,
     },
+    sources: { list: vi.fn(), configure: vi.fn() },
+    shares: { list: vi.fn(), selection: vi.fn() },
     media: {
       resolve: mocks.mediaResolve,
     },

@@ -20,6 +20,7 @@ import AsyncState from '@/components/AsyncState.vue'
 import RapidToolbar from './components/RapidToolbar.vue'
 import RapidTaskCard from './components/RapidTaskCard.vue'
 import RapidTaskDetail from './components/RapidTaskDetail.vue'
+import RapidShareSelection from './components/RapidShareSelection.vue'
 import MediaNav from '../dedup/components/MediaNav.vue'
 
 import '@/styles/shared-base.css'
@@ -145,6 +146,8 @@ onBeforeUnmount(() => {
             :latest-at="latestUpdatedAt"
             @change="store.setFilter"
           />
+
+          <RapidShareSelection @submitted="store.loadTasks()" />
 
           <AsyncState
             :loading="list.loading && !list.loaded"

@@ -29,7 +29,7 @@ SUPPORTED_SHARE_PROVIDERS: tuple[ShareProviderSpec, ...] = (
     ShareProviderSpec("quark_share", "夸克", ("pan.quark.cn",), True, openlist_account_driver="Quark", stock_share_kind="account"),
     ShareProviderSpec("uc_share", "UC", ("drive.uc.cn",), True, openlist_account_driver="UC", stock_share_kind="account"),
     ShareProviderSpec("baidu_share", "百度", ("pan.baidu.com",), True, "BaiduNetdisk", "account_backed_share_driver"),
-    ShareProviderSpec("123_share", "123云盘", ("123pan.com",), True, openlist_account_driver="123Pan", stock_share_kind="share_driver"),
+    ShareProviderSpec("123_share", "123云盘", ("123pan.com", "123pan.cn"), True, openlist_account_driver="123Pan", stock_share_kind="share_driver"),
     ShareProviderSpec("189_share", "天翼云盘", ("cloud.189.cn",), True, "189CloudPC", "account_backed_share_driver"),
     ShareProviderSpec("thunder_share", "迅雷", ("pan.xunlei.com",), True, "ThunderBrowser", "account_backed_share_driver"),
     ShareProviderSpec("pikpak_share", "PikPak", ("mypikpak.com",), True, openlist_account_driver="PikPak", stock_share_kind="share_driver"),
@@ -45,6 +45,40 @@ SUPPORTED_SHARE_PROVIDERS: tuple[ShareProviderSpec, ...] = (
 )
 
 _BY_NAME = {item.name: item for item in SUPPORTED_SHARE_PROVIDERS}
+
+_CONNECTION_PROVIDER_IDS: dict[str, str] = {
+    "quark_share": "quark",
+    "uc_share": "uc",
+    "aliyun_share": "aliyun",
+    "123_share": "pan123",
+    "pikpak_share": "pikpak",
+    "baidu_share": "baidu",
+    "189_share": "cloud189",
+    "thunder_share": "thunder",
+    "guangya_share": "guangya",
+}
+_STABLE_CONNECTION_PROVIDER_IDS = frozenset({*_CONNECTION_PROVIDER_IDS.values(), "pan115", "openlist_legacy"})
+_SHARE_PROVIDER_IDS = {connection: source for source, connection in _CONNECTION_PROVIDER_IDS.items()}
+
+
+def connection_provider_id(source_provider: str) -> str:
+    """Map a persisted Rapid provider ID to the connection catalog ID."""
+
+    normalized = str(source_provider or "").strip()
+    mapped = _CONNECTION_PROVIDER_IDS.get(normalized)
+    if mapped is not None:
+        return mapped
+    if normalized in _STABLE_CONNECTION_PROVIDER_IDS:
+        return normalized
+    raise NetdiskRapidError("SOURCE_UNSUPPORTED_PROVIDER", f"unsupported share provider: {normalized}")
+
+
+def share_provider_id(provider_id: str) -> str:
+    normalized = connection_provider_id(provider_id)
+    try:
+        return _SHARE_PROVIDER_IDS[normalized]
+    except KeyError:
+        raise NetdiskRapidError("SOURCE_UNSUPPORTED_PROVIDER", f"unsupported share provider: {normalized}") from None
 
 
 def provider_for_host(host: str) -> str:

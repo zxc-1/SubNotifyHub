@@ -620,14 +620,10 @@ async def apply_tg_webhook(app: Any, changed_keys: List[str], *, log: Any = None
         )
 
 
-# Changing any of these keys means the netdisk-rapid runtime graph (OpenList
-# client base_url/token, 115 transports) was built with stale values and must be
-# rebuilt in place; otherwise the new config only takes effect after a restart.
+# Python Rapid captures runtime options and the 115 Cookie when it starts.
 _NETDISK_RAPID_HOT_APPLY_PREFIXES = ("NETDISK_RAPID_",)
 _NETDISK_RAPID_HOT_APPLY_KEYS = {
     "CLOUD115_COOKIE",
-    "CLOUD115_OPEN_ACCESS_TOKEN",
-    "CLOUD115_OPEN_REFRESH_TOKEN",
 }
 
 
@@ -635,6 +631,8 @@ def _netdisk_rapid_changed(changed_keys: List[str]) -> bool:
     for key in changed_keys or []:
         kk = str(key or "").strip().upper()
         if not kk:
+            continue
+        if kk.startswith("NETDISK_RAPID_OPENLIST_"):
             continue
         if kk in _NETDISK_RAPID_HOT_APPLY_KEYS:
             return True
@@ -646,11 +644,7 @@ def _netdisk_rapid_changed(changed_keys: List[str]) -> bool:
 async def _rebuild_netdisk_rapid_if_needed(app: Any, changed_keys: List[str], *, log: Any) -> None:
     """Rebuild the netdisk-rapid runtime in place when its config changed.
 
-    The runtime is a startup-time singleton that hard-wires the OpenList base_url/
-    token and 115 credentials at build time (see runtime_factory). A plain
-    settings reload leaves those stale, so OpenList would keep talking to the old
-    (often empty) config until the container restarts. We tear the runtime down
-    and start it again against the freshly reloaded settings.
+    Restart the singleton against fresh runtime settings and the 115 Cookie.
 
     Degrade-with-log policy: any failure is logged, never propagated — a broken
     rebuild must not roll back an otherwise-valid config save.
@@ -677,7 +671,7 @@ async def _rebuild_netdisk_rapid_if_needed(app: Any, changed_keys: List[str], *,
             pass
     except Exception as exc:
         log.warn(
-            "重建网盘秒传运行时失败：新 OpenList/115 配置未热生效（已降级继续）。建议：检查 NETDISK_RAPID_*/CLOUD115_* 配置与 OpenList 连通性后重试或重启。",
+            "重建网盘秒传运行时失败：新 Rapid/115 配置未热生效。建议：检查 NETDISK_RAPID_*/CLOUD115_COOKIE 配置后重试或重启。",
             **_runtime_policy_log_kwargs(
                 key="services.runtime.apply_runtime_settings:netdisk_rapid_rebuild_failed",
                 site="services.runtime.apply_runtime_settings.rebuild_netdisk_rapid",

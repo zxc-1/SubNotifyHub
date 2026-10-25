@@ -40,18 +40,31 @@ def _app_with_factory(factory: Any, *, task_registry: Any = None) -> Any:
 
 
 @pytest.mark.asyncio
-async def test_rebuild_netdisk_rapid_on_openlist_base_url_change() -> None:
+async def test_rebuild_netdisk_rapid_on_active_runtime_configuration_change() -> None:
     from services.runtime import usecases
 
     factory = _FakeFactory()
     app = _app_with_factory(factory, task_registry="registry")
 
-    await usecases._rebuild_netdisk_rapid_if_needed(app, ["NETDISK_RAPID_OPENLIST_BASE_URL"], log=_Log())
+    await usecases._rebuild_netdisk_rapid_if_needed(app, ["NETDISK_RAPID_BATCH_MAX_CONCURRENCY"], log=_Log())
 
     assert factory.shutdown_calls == 1
     assert factory.startup_calls == 1
     assert factory.startup_task_registries == ["registry"]
     assert app.state.netdisk_rapid is factory._runtime
+
+
+@pytest.mark.parametrize(
+    "key", ["NETDISK_RAPID_OPENLIST_BASE_URL", "NETDISK_RAPID_OPENLIST_TOKEN", "CLOUD115_OPEN_ACCESS_TOKEN", "CLOUD115_OPEN_REFRESH_TOKEN"]
+)
+@pytest.mark.asyncio
+async def test_retired_transport_configuration_does_not_rebuild_python_runtime(key):
+    from services.runtime import usecases
+
+    factory = _FakeFactory()
+    app = _app_with_factory(factory)
+    await usecases._rebuild_netdisk_rapid_if_needed(app, [key], log=_Log())
+    assert factory.shutdown_calls == factory.startup_calls == 0
 
 
 @pytest.mark.asyncio

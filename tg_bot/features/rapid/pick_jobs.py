@@ -26,6 +26,7 @@ class RapidPickJob:
     user_id: int
     url: str
     password: str | None
+    target_cid_override: str | None = None
     cwd_ref: str = _ROOT_REF
     current_label: str = _ROOT_LABEL
     page: int = 0
@@ -46,7 +47,9 @@ def reset_pick_jobs() -> None:
     _JOBS.clear()
 
 
-def create_pick_job(*, chat_id: int, user_id: int, url: str, password: str | None, ttl: float = _DEFAULT_TTL_SECONDS) -> str:
+def create_pick_job(
+    *, chat_id: int, user_id: int, url: str, password: str | None, target_cid_override: str | None = None, ttl: float = _DEFAULT_TTL_SECONDS
+) -> str:
     _expire_due(ttl)
     token = uuid.uuid4().hex[:12]
     now = time.monotonic()
@@ -56,6 +59,7 @@ def create_pick_job(*, chat_id: int, user_id: int, url: str, password: str | Non
         user_id=int(user_id),
         url=str(url or ""),
         password=password,
+        target_cid_override=target_cid_override,
         created_at=now,
         updated_at=now,
     )

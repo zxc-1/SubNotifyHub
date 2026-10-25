@@ -5,6 +5,7 @@ import hashlib
 import json
 import uuid
 from collections.abc import Callable
+from copy import deepcopy
 from dataclasses import replace
 from datetime import UTC, datetime
 from urllib.parse import urlparse
@@ -105,11 +106,20 @@ class AsyncInMemoryNetdiskRapidStore:
         self._temp_resources: dict[str, TemporaryResourceRecord] = {}
         self._temp_owners: dict[tuple[str, str], TempResourceOwnerRecord] = {}
         self._temp_resource_locks: dict[str, asyncio.Lock] = {}
+        self._legacy_last_created_at: datetime | None = None
         # 原生探测失败的诊断缓存（进程内，非持久化）：仅用于观测/测试，不参与流程决策。
         self._probe_failures: dict[tuple[str, str], str] = {}
         # 任务状态变更回调（实时推送注入点）。由工厂层注入，签名 (record, event_type)。
         # event_type ∈ {"task.created", "task.updated"}。默认 None：不推送（纯内存/测试场景）。
         self.on_task_change: Callable[[TransferTaskRecord, str], None] | None = None
+
+    async def record_legacy_creation(self, created_at: datetime) -> None:
+        timestamp = created_at if created_at.tzinfo is not None else created_at.replace(tzinfo=UTC)
+        if self._legacy_last_created_at is None or timestamp > self._legacy_last_created_at:
+            self._legacy_last_created_at = timestamp
+
+    async def last_legacy_creation(self) -> datetime | None:
+        return self._legacy_last_created_at
 
     def _notify_task_change(self, record: TransferTaskRecord, event_type: str) -> None:
         """触发任务变更回调。回调内部异常由回调自行吞掉，这里不做兜底以保持收口单一。"""
@@ -137,6 +147,27 @@ class AsyncInMemoryNetdiskRapidStore:
         self._tasks[task_id] = updated
         self._notify_task_change(updated, "task.updated")
         return updated
+
+    async def compare_and_update_task(self, expected: TransferTaskRecord, patch: TransferTaskPatch, *, kv_expected=None, kv_updates=None) -> TransferTaskRecord:
+        current = self._require_task(expected.task_id)
+        memory = getattr(self, "_credential_memory", {})
+        if not _task_version_matches(current, expected) or any(memory.get(key) != value for key, value in (kv_expected or {}).items()):
+            raise NetdiskRapidError("TASK_RETRY_CONFLICT", "task changed during retry")
+        updated = _apply_task_patch(current, patch)
+        for key, value in (kv_updates or {}).items():
+            if value is None:
+                memory.pop(key, None)
+            else:
+                memory[key] = deepcopy(value)
+        self._tasks[expected.task_id] = updated
+        self._notify_task_change(updated, "task.updated")
+        return updated
+
+    async def release_retry_owner(self, expected: TransferTaskRecord, resource_id: str, lifecycle_version: int) -> None:
+        async with self._temp_lock_for(resource_id):
+            current = self._tasks.get(expected.task_id)
+            if current is not None and _task_version_matches(current, expected):
+                self._release_temp_resource_owner(resource_id, expected.task_id, lifecycle_version)
 
     async def list_tasks(
         self,
@@ -171,6 +202,23 @@ class AsyncInMemoryNetdiskRapidStore:
 
     async def get_batch(self, batch_id: str) -> BatchTaskRecord | None:
         return self._batches.get(batch_id)
+
+    async def list_batches(
+        self,
+        *,
+        limit: int,
+        cursor: str | None,
+        status: str | None,
+    ) -> tuple[tuple[BatchTaskRecord, ...], str | None]:
+        ordered = sorted(self._batches.values(), key=lambda record: (record.created_at, record.batch_id))
+        if status is not None:
+            ordered = [record for record in ordered if record.status.value == status]
+        if cursor is not None:
+            cursor_index = next((idx for idx, record in enumerate(ordered) if record.batch_id == cursor), -1)
+            ordered = ordered[cursor_index + 1 :] if cursor_index >= 0 else ordered
+        page = ordered[: _positive_int(limit)]
+        next_cursor = page[-1].batch_id if len(ordered) > len(page) else None
+        return tuple(page), next_cursor
 
     async def update_batch(self, batch_id: str, patch: BatchTaskPatch) -> BatchTaskRecord:
         record = self._require_batch(batch_id)
@@ -265,7 +313,10 @@ class AsyncInMemoryNetdiskRapidStore:
             return self._upsert_temp_resource(record)
 
     async def get_temp_resource(self, resource_id: str) -> TemporaryResourceRecord | None:
-        return self._temp_resources.get(resource_id)
+        return deepcopy(self._temp_resources.get(resource_id))
+
+    async def list_temp_resources(self, *, provider: str) -> tuple[TemporaryResourceRecord, ...]:
+        return deepcopy(tuple(record for record in self._temp_resources.values() if record.provider == provider))
 
     async def acquire_temp_resource(
         self,
@@ -318,7 +369,7 @@ class AsyncInMemoryNetdiskRapidStore:
                 updated_at=now,
             )
             self._temp_resources[record.resource_id] = _sanitize_temp(reserved)
-            return self._temp_resources[record.resource_id]
+            return deepcopy(self._temp_resources[record.resource_id])
 
     async def commit_temp_resource_creation(
         self,
@@ -342,7 +393,109 @@ class AsyncInMemoryNetdiskRapidStore:
             )
             self._temp_resources[record.resource_id] = _sanitize_temp(committed)
             owner = self._acquire_temp_resource(record.resource_id, owner_id, lease_expires_at, committed.lifecycle_version)
-            return self._temp_resources[record.resource_id], owner
+            return deepcopy(self._temp_resources[record.resource_id]), owner
+
+    async def checkpoint_temp_resource(
+        self,
+        resource_id: str,
+        owner_id: str,
+        expected_lifecycle_version: int,
+        *,
+        expected_provider_state: dict[str, object],
+        provider_state: dict[str, object],
+        file_id: str | None,
+        initialization_pending: bool,
+    ) -> TemporaryResourceRecord | None:
+        async with self._temp_lock_for(resource_id):
+            return self._checkpoint_temp_resource(
+                resource_id,
+                owner_id,
+                expected_lifecycle_version,
+                expected_provider_state=expected_provider_state,
+                provider_state=provider_state,
+                file_id=file_id,
+                initialization_pending=initialization_pending,
+            )
+
+    def _checkpoint_temp_resource(
+        self,
+        resource_id: str,
+        owner_id: str,
+        expected_lifecycle_version: int,
+        *,
+        expected_provider_state: dict[str, object],
+        provider_state: dict[str, object],
+        file_id: str | None,
+        initialization_pending: bool,
+    ) -> TemporaryResourceRecord | None:
+        record = self._temp_resources.get(resource_id)
+        owner = self._temp_owners.get((resource_id, owner_id))
+        now = _now()
+        if (
+            record is None
+            or record.cleanup_status != "pending"
+            or not _lifecycle_matches(record.lifecycle_version, expected_lifecycle_version)
+            or record.provider_state != expected_provider_state
+            or owner is None
+            or owner.lifecycle_version != record.lifecycle_version
+            or not owner.active
+            or owner.lease_expires_at <= now
+        ):
+            return None
+        updated = replace(
+            record,
+            provider_state=deepcopy(provider_state),
+            file_id=file_id,
+            initialization_pending=initialization_pending,
+            updated_at=now,
+        )
+        self._temp_resources[resource_id] = updated
+        return deepcopy(updated)
+
+    async def checkpoint_temp_resource_cleanup(
+        self,
+        resource_id: str,
+        claim_token: str,
+        expected_lifecycle_version: int,
+        *,
+        expected_provider_state: dict[str, object],
+        provider_state: dict[str, object],
+        file_id: str,
+    ) -> TemporaryResourceRecord | None:
+        async with self._temp_lock_for(resource_id):
+            return self._checkpoint_temp_resource_cleanup(
+                resource_id,
+                claim_token,
+                expected_lifecycle_version,
+                expected_provider_state=expected_provider_state,
+                provider_state=provider_state,
+                file_id=file_id,
+            )
+
+    def _checkpoint_temp_resource_cleanup(
+        self,
+        resource_id: str,
+        claim_token: str,
+        expected_lifecycle_version: int,
+        *,
+        expected_provider_state: dict[str, object],
+        provider_state: dict[str, object],
+        file_id: str,
+    ) -> TemporaryResourceRecord | None:
+        record = self._temp_resources.get(resource_id)
+        if (
+            record is None
+            or record.cleanup_status != "cleaning"
+            or record.cleanup_claim_token != claim_token
+            or not claim_token
+            or not _claim_is_active(record, _now())
+            or not _lifecycle_matches(record.lifecycle_version, expected_lifecycle_version)
+            or record.provider_state != expected_provider_state
+        ):
+            return None
+        updated = replace(record, provider_state=deepcopy(provider_state), file_id=file_id, initialization_pending=False, updated_at=_now())
+        self._temp_resources[resource_id] = updated
+        return deepcopy(updated)
 
     async def abandon_temp_resource_creation(self, resource_id: str, claim_token: str) -> TemporaryResourceRecord | None:
         async with self._temp_lock_for(resource_id):
@@ -358,7 +511,7 @@ class AsyncInMemoryNetdiskRapidStore:
                 updated_at=_now(),
             )
             self._temp_resources[resource_id] = abandoned
-            return abandoned
+            return deepcopy(abandoned)
 
     async def mark_temp_resource_initialized(
         self,
@@ -371,7 +524,7 @@ class AsyncInMemoryNetdiskRapidStore:
                 return None
             updated = replace(record, initialization_pending=False, updated_at=_now())
             self._temp_resources[resource_id] = updated
-            return updated
+            return deepcopy(updated)
 
     async def claim_temp_resource_cleanup(
         self,
@@ -467,7 +620,7 @@ class AsyncInMemoryNetdiskRapidStore:
                 continue
             due.append(record)
         due.sort(key=lambda item: (item.expires_at, item.resource_id))
-        return tuple(due[: _positive_int(limit)])
+        return deepcopy(tuple(due[: _positive_int(limit)]))
 
     async def mark_temp_cleanup_done(self, resource_id: str, claim_token: str) -> TemporaryResourceRecord | None:
         async with self._temp_lock_for(resource_id):
@@ -483,7 +636,7 @@ class AsyncInMemoryNetdiskRapidStore:
                 updated_at=_now(),
             )
             self._temp_resources[resource_id] = updated
-            return updated
+            return deepcopy(updated)
 
     async def mark_temp_cleanup_failed(self, resource_id: str, claim_token: str, error_message: str) -> TemporaryResourceRecord | None:
         async with self._temp_lock_for(resource_id):
@@ -501,7 +654,7 @@ class AsyncInMemoryNetdiskRapidStore:
                 updated_at=_now(),
             )
             self._temp_resources[resource_id] = updated
-            return updated
+            return deepcopy(updated)
 
     def _temp_lock_for(self, resource_id: str) -> asyncio.Lock:
         lock = self._temp_resource_locks.get(resource_id)
@@ -522,7 +675,7 @@ class AsyncInMemoryNetdiskRapidStore:
         if current is not None:
             stored = replace(stored, created_at=current.created_at)
         self._temp_resources[record.resource_id] = _sanitize_temp(stored)
-        return self._temp_resources[record.resource_id]
+        return deepcopy(self._temp_resources[record.resource_id])
 
     def _require_available_temp(self, resource_id: str) -> TemporaryResourceRecord:
         record = self._require_temp(resource_id)
@@ -588,7 +741,7 @@ class AsyncInMemoryNetdiskRapidStore:
         updated = replace(record, cleanup_status="cleaning", cleanup_claim_expires_at=claim_expires_at, updated_at=now)
         updated = replace(updated, cleanup_claim_token=uuid.uuid4().hex)
         self._temp_resources[resource_id] = updated
-        return updated
+        return deepcopy(updated)
 
     def _guard_temp_upsert(
         self,
@@ -636,14 +789,73 @@ class AsyncInMemoryNetdiskRapidStore:
         )
 
     def _has_active_task_for_resource(self, resource: TemporaryResourceRecord) -> bool:
+        state = resource.provider_state
+        if resource.provider in {"baidu", "cloud189", "thunder"} and resource.resource_type == "provider_saved_share" and isinstance(state, dict):
+            task = self._tasks.get(str(state.get("owner_id") or ""))
+            if (
+                task is not None
+                and task.status in _TEMP_RESOURCE_HOLDING_TASK_STATUSES
+                and task.source_type == "provider_share_entry"
+                and task.provider in {resource.provider, {"baidu": "baidu_share", "cloud189": "189_share", "thunder": "thunder_share"}[resource.provider]}
+                and task.source_account_id == resource.account_id
+                and task.source_credential_revision == resource.credential_revision
+                and task.source_share_id == state.get("share_id")
+                and task.source_entry_ref == state.get("source_file_id")
+            ):
+                key = hashlib.sha256(f"{task.task_id}\0{task.source_share_id}\0{task.source_entry_ref}".encode()).hexdigest()[:32]
+                if resource.resource_id == f"native-{resource.provider}-saved:{key}":
+                    return True
+        if resource.provider == "guangya" and resource.resource_type == "provider_saved_share" and isinstance(state, dict):
+            task = self._tasks.get(str(state.get("owner_id") or ""))
+            if (
+                task is not None
+                and task.status in _TEMP_RESOURCE_HOLDING_TASK_STATUSES
+                and task.source_type == "provider_share_entry"
+                and task.provider in {"guangya", "guangya_share"}
+                and not task.source_temp_resource_id
+                and not task.owned_temp_resource_id
+                and task.source_temp_resource_version is None
+                and task.source_account_id == resource.account_id
+                and task.source_credential_revision == resource.credential_revision
+                and task.source_share_id == state.get("share_id")
+                and task.source_entry_ref == state.get("source_file_id")
+                and type(state.get("size")) is int
+                and state["size"] >= 0
+            ):
+                identity = f"guangya:{task.source_share_id}:{task.source_entry_ref}:{state['size']}"
+                stable_key = hashlib.sha256(f"{task.task_id}\0{task.source_share_id}\0{task.source_entry_ref}".encode()).hexdigest()[:32]
+                legacy_key = hashlib.sha256(f"{task.task_id}:{identity}".encode()).hexdigest()[:32]
+                if resource.source_identity == identity and resource.resource_id in {
+                    f"native-guangya-saved:{stable_key}",
+                    f"native-guangya-saved:{legacy_key}",
+                }:
+                    return True
+        if resource.provider == "aliyun" and resource.resource_type == "provider_saved_share" and isinstance(state, dict):
+            task = self._tasks.get(str(state.get("owner_id") or ""))
+            if (
+                task is not None
+                and task.status in _TEMP_RESOURCE_HOLDING_TASK_STATUSES
+                and task.source_type == "provider_share_entry"
+                and task.provider in {"aliyun", "aliyun_share"}
+                and not task.source_temp_resource_id
+                and not task.owned_temp_resource_id
+                and task.source_temp_resource_version is None
+                and task.source_account_id == resource.account_id
+                and task.source_credential_revision == resource.credential_revision
+                and task.source_share_id == state.get("share_id")
+                and task.source_entry_ref == state.get("source_file_id")
+            ):
+                key = hashlib.sha256(f"{task.task_id}\0{task.source_share_id}\0{task.source_entry_ref}".encode()).hexdigest()[:32]
+                if resource.resource_id == f"native-aliyun-saved:{key}":
+                    # Aliyun commits the owner before HTTP, while the executor
+                    # can only attach its snapshot after resolve returns.
+                    return True
         mount_path = _normalized_path(resource.mount_path)
-        if not mount_path:
-            return False
         return any(
             task.status in _TEMP_RESOURCE_HOLDING_TASK_STATUSES
             and (task.source_temp_resource_id or task.owned_temp_resource_id) == resource.resource_id
             and _legacy_lifecycle_version(task.source_temp_resource_version) == resource.lifecycle_version
-            and _path_is_within(task.source_path, mount_path)
+            and (not mount_path or _path_is_within(task.source_path, mount_path))
             for task in self._tasks.values()
         )
 
@@ -750,9 +962,20 @@ def _sanitize_batch_item(record: BatchItemRecord) -> BatchItemRecord:
 
 
 def _sanitize_temp(record: TemporaryResourceRecord) -> TemporaryResourceRecord:
-    if record.last_error is None:
-        return record
-    return replace(record, last_error=redact_sensitive_text(record.last_error))
+    return replace(
+        record,
+        provider_state=deepcopy(record.provider_state),
+        last_error=redact_sensitive_text(record.last_error) if record.last_error is not None else None,
+    )
+
+
+def _task_version_matches(current: TransferTaskRecord, expected: TransferTaskRecord) -> bool:
+    return (current.status, current.run_no, current.source_secret_ref, current.updated_at) == (
+        expected.status,
+        expected.run_no,
+        expected.source_secret_ref,
+        expected.updated_at,
+    )
 
 
 def _apply_task_patch(record: TransferTaskRecord, patch: TransferTaskPatch) -> TransferTaskRecord:
@@ -798,6 +1021,25 @@ def _apply_task_patch(record: TransferTaskRecord, patch: TransferTaskPatch) -> T
         openlist_transfer_source_path=(generic_source_path if generic_source_path is not UNSET_PATCH_VALUE else record.openlist_transfer_source_path),
         openlist_transfer_target_path=(generic_target_path if generic_target_path is not UNSET_PATCH_VALUE else record.openlist_transfer_target_path),
         openlist_transfer_retry_requested=(generic_retry_requested if generic_retry_requested is not None else record.openlist_transfer_retry_requested),
+        source_password=(patch.source_password if patch.source_password is not UNSET_PATCH_VALUE else record.source_password),
+        source_password_required=(patch.source_password_required if patch.source_password_required is not None else record.source_password_required),
+        source_secret_ref=(patch.source_secret_ref if patch.source_secret_ref is not UNSET_PATCH_VALUE else record.source_secret_ref),
+        source_share_id=(patch.source_share_id if patch.source_share_id is not UNSET_PATCH_VALUE else record.source_share_id),
+        source_entry_ref=(patch.source_entry_ref if patch.source_entry_ref is not UNSET_PATCH_VALUE else record.source_entry_ref),
+        source_entry_path=(patch.source_entry_path if patch.source_entry_path is not UNSET_PATCH_VALUE else record.source_entry_path),
+        source_account_id=(patch.source_account_id if patch.source_account_id is not UNSET_PATCH_VALUE else record.source_account_id),
+        target_account_id=(patch.target_account_id if patch.target_account_id is not UNSET_PATCH_VALUE else record.target_account_id),
+        route_mode=(patch.route_mode if patch.route_mode is not UNSET_PATCH_VALUE else record.route_mode),
+        route_revision=(patch.route_revision if patch.route_revision is not UNSET_PATCH_VALUE else record.route_revision),
+        source_credential_revision=(
+            patch.source_credential_revision if patch.source_credential_revision is not UNSET_PATCH_VALUE else record.source_credential_revision
+        ),
+        target_credential_revision=(
+            patch.target_credential_revision if patch.target_credential_revision is not UNSET_PATCH_VALUE else record.target_credential_revision
+        ),
+        upload_checkpoint_json=(patch.upload_checkpoint_json if patch.upload_checkpoint_json is not UNSET_PATCH_VALUE else record.upload_checkpoint_json),
+        spool_path=(patch.spool_path if patch.spool_path is not UNSET_PATCH_VALUE else record.spool_path),
+        spool_sha1=(patch.spool_sha1 if patch.spool_sha1 is not UNSET_PATCH_VALUE else record.spool_sha1),
     )
     return updated
 
@@ -818,6 +1060,7 @@ def _apply_batch_patch(record: BatchTaskRecord, patch: BatchTaskPatch) -> BatchT
         total_bytes=_non_negative_int(patch.total_bytes) if patch.total_bytes is not None else record.total_bytes,
         processed_bytes=_non_negative_int(patch.processed_bytes) if patch.processed_bytes is not None else record.processed_bytes,
         cursor=patch.cursor if patch.cursor is not None else record.cursor,
+        source_secret_ref=(patch.source_secret_ref if patch.source_secret_ref is not UNSET_PATCH_VALUE else record.source_secret_ref),
         error_code=patch.error_code if patch.error_code is not UNSET_PATCH_VALUE else record.error_code,
         error_message=(
             redact_sensitive_text(patch.error_message)

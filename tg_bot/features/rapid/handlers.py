@@ -67,6 +67,8 @@ async def _probe_and_route(
     single_file = len(entries) == 1 and not entries[0].is_dir
     if not entries or single_file:
         submit_kwargs: dict[str, Any] = {"target_cid": target_cid}
+        if single_file:
+            submit_kwargs["entry_ref"] = str(entries[0].ref)
         if password is not None:
             submit_kwargs["password"] = password
         outcome = await submit_rapid_share(url, **submit_kwargs)
@@ -75,7 +77,7 @@ async def _probe_and_route(
             file_name = str(entries[0].name or "").strip() if single_file else None
             await schedule_rapid_task_terminal_notification(chat_id, outcome, file_name=file_name or None)
         return
-    token = pick_jobs.create_pick_job(chat_id=chat_id, user_id=user_id, url=url, password=password)
+    token = pick_jobs.create_pick_job(chat_id=chat_id, user_id=user_id, url=url, password=password, target_cid_override=target_cid)
     job = pick_jobs.get_pick_job(token)
     await tg_send_message(chat_id, build_picker_text(job, listing), reply_markup=build_picker_keyboard(job, listing))
 
@@ -113,8 +115,13 @@ async def handle_rapid_url(
     del chat_type
     if not is_rapid_share_url(url):
         return False
-    parsed = parse_rapid_input(str(ctx or url), explicit=False)
-    target_cid = parsed.target_cid_override if parsed is not None else None
+    parsed = parse_rapid_input(url, explicit=False)
+    context = parse_rapid_input(str(ctx or url), explicit=False)
+    if parsed is not None:
+        url = parsed.url
+    target_cid = context.target_cid_override if context is not None else None
     password = parsed.password if parsed is not None else None
+    if password is None and context is not None:
+        password = context.password
     await _probe_and_route(chat_id=chat_id, user_id=user_id, url=url, password=password, target_cid=target_cid)
     return True
