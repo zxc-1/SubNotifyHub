@@ -231,6 +231,8 @@ class GuangyaWireClient:
                     credential=active,
                 )
             except NetdiskRapidError as exc:
+                if exc.code == "NATIVE_AUTH_REQUIRED":
+                    raise
                 raise NetdiskRapidError("ACCOUNT_PRINCIPAL_MISMATCH", "guangya account identity could not be verified") from exc
             payload = require_mapping(identity, self.provider_name)
             if payload.get("error") or payload.get("error_code") or payload.get("state") is False:

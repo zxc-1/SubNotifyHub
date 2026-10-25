@@ -41,14 +41,29 @@ def parse_upload_init_response(response, content: bytes) -> dict:
 
 
 def bind_upload_response_parser(sdk):
-    # Keep SDK payload encryption and upload_file_init's range-proof sequence.
-    # Its bundled frame loop indexes past a final single zero padding byte.
+    # The locked SDK overwrites appversion with a rejected placeholder. Keep
+    # its signing/encryption and range-proof sequence, with a verified version.
     upload_init = sdk.upload_init
 
     @wraps(upload_init)
-    def parsed_upload_init(*args, **kwargs):
+    def parsed_upload_init(payload, base_url="https://uplb.115.com", *, async_=False, **kwargs):
+        from p115cipher import make_upload_payload
+        from p115client.util import complete_url
+
+        version = "36.2.28"
+        form = {"appid": 0, "target": "U_1_0", "sign_key": "", "sign_val": "", "topupload": "true", **payload, "appversion": version}
+        if "userid" not in form:
+            form["userid"] = sdk.user_id
+        if "userkey" not in form:
+            form["userkey"] = sdk.user_key
+        kwargs["headers"] = {
+            **dict(kwargs.get("headers") or ()),
+            "content-type": "application/x-www-form-urlencoded",
+            "user-agent": f"Mozilla/5.0 115disk/{version} 115Browser/{version} 115wangpan_android/{version}",
+        }
+        kwargs.update(make_upload_payload(form))
         kwargs.setdefault("parse", parse_upload_init_response)
-        return upload_init(*args, **kwargs)
+        return sdk.request(url=complete_url("/4.0/initupload.php", base_url=base_url), method="POST", async_=async_, **kwargs)
 
     sdk.upload_init = parsed_upload_init
     return sdk

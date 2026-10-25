@@ -71,6 +71,7 @@ class ThunderWireClient(RefreshCredentialTracker):
                         },
                         provider=self.provider_name,
                         credential=credential,
+                        allow_status={400},
                     )
                     payload = require_mapping(raw, self.provider_name)
                     if str(payload.get("error") or "").strip():

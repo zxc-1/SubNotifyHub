@@ -140,6 +140,26 @@ async def test_thunder_browser_headers_and_share_captcha():
     assert requests[-1].headers["X-Captcha-Token"] == "new-captcha"
 
 
+@pytest.mark.parametrize("status_code", [200, 400])
+async def test_thunder_invalid_refresh_token_requires_reauthorization_without_share_request(status_code):
+    requests = []
+
+    def handle(request):
+        requests.append(request)
+        assert request.url.path == "/v1/auth/token"
+        return httpx.Response(status_code, json={"error_code": 4126, "error": "invalid_grant", "error_description": "invalid refresh token"})
+
+    credential = CredentialPayload(values={"access_token": "saved-access", "refresh_token": "expired-refresh"})
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as transport:
+        client = ThunderWireClient(transport)
+        with pytest.raises(NetdiskRapidError) as error:
+            await client.list_share(share_id="share", parent_ref="0", password=None, credential=credential)
+    assert error.value.code == "NATIVE_AUTH_REQUIRED"
+    assert len(requests) == 1
+    assert client.pending_credential_update(credential) is None
+    assert not client._access_token_cache
+
+
 @pytest.mark.parametrize("persistent", [False, True])
 async def test_expired_thunder_share_captcha_has_one_refresh(persistent):
     requests = []
