@@ -242,3 +242,27 @@ OpenAPI 直接由 FastAPI router 生成，未启动服务；只替换 Rapid path
 前端发布审计复现 GHSA-587h-7wmj-h5pm：Vite <=6.4.3 high，`pnpm audit --audit-level high` 退出 1。最小修补升级至 Vite 6.4.5，保留所有既有传递依赖版本及审计例外；按 exact lock 在隔离 `frontend-build` 执行 frozen 安装成功。补丁后审计退出 0（1 low、4 moderate，无 high／critical），98 文件 **856 passed**，coverage 达标（Statements 77.33%、Branches 68.17%、Functions 79.88%、Lines 78.87%），全 lint、vue-tsc 与 production build 通过。补丁前 Playwright **64 passed**；补丁后的最终 e2e 随正常 pre-push 门禁执行。版本 2.0.6 一致性测试先 RED 两项，再 GREEN 两项。
 
 用户要求使用功能分支 → PR → CI → 合并 main → 现有手动 `Release / Docker Image` → 正式镜像上线。发布准备未绕过 Git hooks、PR CI 或本机构建替代发布；未修改镜像 target、平台、CI 门禁和 Compose 默认姿势。生产仍运行旧镜像，已保留回滚 tag。仅来源凭据计划迁入生产；开发任务、TG offset 和恢复数据库继续隔离。后续正式 PR、workflow、镜像 digest、备份与生产复核证据保留于 `/Users/dala/.codex/rapid-verification/SubNotifyHub-20261025/release-20261026`，不把凭据写入仓库。
+
+## 2.0.6 正式发布与锁定环境补验
+
+以上发布准备为历史阶段。PR [#277](https://github.com/zxc-1/SubNotifyHub/pull/277) 已以 `bcb798dc9041adccde95cd630ba6d993c31b5f6b` 合并；PR CI、主分支 CI 和 [Release run 40221059503](https://github.com/zxc-1/SubNotifyHub/actions/runs/40221059503) 均成功，主分支测试 10841 passed、6 skipped。正式 2.0.6 镜像按原 Compose 上线，完整卷备份恢复检查通过，只导入八来源凭据，原 39 条历史记录保留。
+
+生产 TG 新任务 `netdisk-rapid-ff0c8e05b59e4152bbba264d5198ac32` 暴露 115 初始化 HTTP 405；迅雷读取另暴露失效 refresh token。用户要求集中验证修复后再统一发布，因此后续补丁留在 `codex/rapid-runtime-verification-20261026`，没有在各单项修复后立即发布。
+
+### 补丁与失败复现
+
+- 正式锁定依赖为 `p115client==0.0.9.0.2`、`p115oss==0.1.0.2`、`p115cipher==0.0.5.2`。本地验收环境曾为较新 SDK，原锁定 SDK 会覆盖传入参数，固定发送 `appversion=99.99.99.99` 与同版本 User-Agent。真实同内容请求中该版本返回 HTTP 405；`36.2.28` 返回 HTTP 200、正常 7/701 范围证明。
+- 在原正式镜像挂只读工作树运行 SDK 接缝回归，三项版本断言 RED。最小修复在现有实例适配层构造初始化表单与版本头，仍用 `p115cipher.make_upload_payload` 签名和加密、原 SDK request 及 `upload_file_init` 范围回调，保留 LZ4 尾零解析。测试同时解密请求检查版本、目标、preid、范围签名和入参未被改写。临时 SDK 升级及其传递依赖改动已撤回。
+- 迅雷刷新 HTTP 400 `invalid_grant` 经原始响应解析为 `NATIVE_AUTH_REQUIRED`，在分享请求及凭据缓存写入前停止；HTTP 200/400 两种拒绝均覆盖。
+- 光鸭旧 access token 到期，官方身份接口返回 HTTP 401，原逻辑显示为 `ACCOUNT_PRINCIPAL_MISMATCH`。回归先 RED，再保留 `NATIVE_AUTH_REQUIRED` 原错误；身份校验仍先于来源复制。相关 58 项通过。光鸭仍按既有手工 access credential 合同使用，过期时需要重新配置；本轮未扩张其自动刷新合同。
+- 迅雷沿用既有 Browser 登录流程重新授权，官方 `/v1/user/me` 确认原账号。光鸭用原 refresh grant 获取新材料，官方身份与原已保存 token subject 一致；新材料只进入隔离开发库，待开发停止后按来源凭据范围同步。
+
+### 本轮真实 TG 与 115 复核
+
+开发运行原正式 `dala666x/emby_notifier:2.0.6` 镜像，只读挂载补丁工作树，使用镜像内原锁定生产依赖。独立 Rapid DB、TG DB 和 offset 位于 `release-20261026/locked-runtime-dev/runtime-dev`；开发没有挂载生产数据卷，OpenList 配置为空。桌面 Telegram 实际发送用户提供的九来源分享及新随机文件，真实 polling／dispatcher／runtime 处理，未构造模拟 update。
+
+九来源各一次成功哈希秒传并收到终态通知；光鸭首次认证过期的失败记录保留，刷新后新任务成功。新的阿里单文件分享包含 1,048,833 B 随机内容，任务 `netdisk-rapid-ba3135013b634595ac9faf3ff9c94d9e` 经 TG 自动提交后真实 `success / target_native_upload`，消息 3202 明确显示“普通上传”。115 目标 `3547914232227955952`，名称 `tg-locked-sdk-82802bae.txt`，SHA1 `5690D5FA17AC1C2F7D68BE7C7DE86B097CFBF267`，父目录为 test CID `3547616818325620298`。
+
+十份成功交付逐项重新只读查询 115，文件 ID、名称、大小、SHA1 和父目录全部匹配；真实成功通知 10 次，11 条通知状态均 delivered（含原失败通知），TG polling 409 为0、OpenList调用0、spool文件0。五份实际来源副本记录均 done；首次光鸭认证失败前的无 file_id、无远端写入 prepared 记录保留作审计，不改写历史。
+
+最终相关回归在正式镜像锁定依赖上 **1417 passed（34.26 秒）**，包含 Rapid 单元、九来源 fake-server 集成、115／入口／管理台／退役合同、TG 提交与通知恢复、runtime 热更新和版本一致性。独立 reviewer 只读检查本轮十个文件及直接调用链，无已证实阻断；其本地新 SDK 回归只作为补充。生产依赖未新增或升级。详细脱敏证据为隔离目录中的 `locked-runtime-acceptance.json` 与 `wire-evidence.jsonl`。

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from types import SimpleNamespace
+from urllib.parse import parse_qs
 
 import pytest
 from p115cipher import ecdh_aes_encrypt
@@ -54,6 +55,36 @@ async def test_default_115_sdk_decodes_701_with_single_zero_padding(monkeypatch)
     assert len(calls) == 1
 
 
+@pytest.mark.parametrize("app_version", [None, "99.99.99.99"])
+async def test_upload_init_uses_server_accepted_app_version(monkeypatch, app_version):
+    calls = []
+    client = sdk(monkeypatch, [encrypted_response({"status": 7, "statuscode": 701})], calls)
+    form = {"filename": "a.bin", "filesize": 6, "fileid": "A" * 40, "target": "U_1_123", "preid": "B" * 40}
+    if app_version is not None:
+        form["appversion"] = app_version
+    original = dict(form)
+
+    await client.upload_init(form, headers={"X-Request-ID": "recorded"}, async_=True)
+
+    assert len(calls) == 1
+    assert calls[0][1]["headers"]["user-agent"].startswith("Mozilla/5.0 115disk/36.2.28 ")
+    assert calls[0][1]["headers"]["X-Request-ID"] == "recorded"
+    payload = upload_form(calls[0][1])
+    assert payload["appversion"] == ["36.2.28"]
+    assert payload["fileid"] == ["A" * 40]
+    assert payload["preid"] == ["B" * 40]
+    assert payload["target"] == ["U_1_123"]
+    assert payload["sig"] and payload["token"]
+    assert form == original
+
+
+def upload_form(request):
+    from p115cipher import AES_IV, AES_KEY
+    from p115cipher.util import aes_cbc_decrypt
+
+    return parse_qs(aes_cbc_decrypt(request["data"], AES_KEY, AES_IV).decode("latin-1").rstrip("\0"))
+
+
 async def test_default_115_sdk_ordinary_init_uses_padding_parser_and_real_range_callback(monkeypatch):
     challenge = {"status": 7, "statuscode": 701, "sign_key": "synthetic", "sign_check": "1-3"}
     complete = {"status": 1, "statuscode": 0, "bucket": "synthetic", "object": "recorded"}
@@ -69,6 +100,9 @@ async def test_default_115_sdk_ordinary_init_uses_padding_parser_and_real_range_
     assert result["status"] == 1 and result["reuse"] is False
     assert ranges == ["1-3"]
     assert len(calls) == 2
+    assert all(upload_form(call[1])["appversion"] == ["36.2.28"] for call in calls)
+    assert upload_form(calls[1][1])["sign_key"] == ["synthetic"]
+    assert upload_form(calls[1][1])["sign_val"] == ["924F61661A3472DA74307A35F2C8D22E07E84A4D"]
 
 
 async def test_default_115_sdk_invalid_frame_reports_error_without_replaying(monkeypatch):

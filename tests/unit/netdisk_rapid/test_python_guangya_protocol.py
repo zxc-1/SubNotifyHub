@@ -2,12 +2,34 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import httpx
 import pytest
 
 from domain.netdisk_connections.models import CredentialPayload
+from services.netdisk_rapid.errors import NetdiskRapidError
 from services.netdisk_rapid.native.providers.guangya_wire import GuangyaWireClient
 
 pytestmark = pytest.mark.asyncio
+
+
+async def test_expired_guangya_identity_requires_reauthorization_without_staging():
+    requests = []
+
+    def handle(request):
+        requests.append(request)
+        assert request.url.path == "/v1/user/me"
+        return httpx.Response(401, json={"error": "invalid_token", "error_code": 16})
+
+    credential = CredentialPayload({"access_token": "expired", "device_id": "synthetic-device", "temp_dir_id": "isolated"})
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as transport:
+        with pytest.raises(NetdiskRapidError) as error:
+            await GuangyaWireClient(transport).stage_download(
+                source={"id": "original", "name": "a.bin", "size": 3, "share_id": "share", "share_access_token": "token"},
+                password=None,
+                credential=credential,
+            )
+    assert error.value.code == "NATIVE_AUTH_REQUIRED"
+    assert len(requests) == 1
 
 
 async def test_guangya_verifies_real_user_before_staging_without_bound_principal():
