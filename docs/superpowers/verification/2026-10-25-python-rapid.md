@@ -232,3 +232,13 @@ OpenAPI 直接由 FastAPI router 生成，未启动服务；只替换 Rapid path
 真实暂停点仅包裹原 SDK／业务调用，在真实分片PUT或目标核验完成后等待，不替换响应或成功判断。未知 mkdir/save/OSS completion回执没有在真实账号额外制造；此类不自动重发由合成集成／SQLite回归验证。样本仍以自分享和匿名分享为主，长期风控、其他分享者和凭据轮换的真实覆盖有限。历史自动恢复没有origin标志时不回填或重发通知；发送结果unknown仍需从任务列表查询。
 
 最新验证使用 Python3.12，相关Rapid／九来源集成／四合同／TG／runtime／admin／adapter联合1695 passed（29.35秒）；最后异常捕获收敛后 parser与broad-exception合同联合27 passed，最终联合包含该合同共 **1712 passed（31.40秒）**。全仓Ruff、格式2490文件、layering、局部modularity通过，`npm run clean` 和diff检查通过。前端本阶段无行为修改，沿用前述完整隔离前端验证。主仓库仍保持原HEAD与原未跟踪凭据工具测试；本轮工作全部留在独立工作树，未commit／merge／push。
+
+## 正式发布准备（2026-10-26）
+
+实现提交为 `07cb8b2d`；首次 pre-commit 复杂度门禁发现六个超标函数，先取得 238 项行为基线，再局部提取 handler／租约／删除恢复步骤，238 项通过且所有实际 hooks 通过，未降低阈值或添加 noqa。独立只读 reviewer 追加检查 150 项单元和 53 项集成通过，无已证实阻断。随后以 `f3d14aab` 合并最新 `origin/main`（`83e8b071`，PR #276），无文件冲突。
+
+合并后 Rapid／TG／runtime／admin／合同和最新 Rex 特别篇解析联合 **2010 passed（39.57 秒）**；后端全仓 Ruff／format、compile、ban-patterns、modularity 和静默异常门禁通过。Pyright phase1 零错误，phase2 444 项既有 baseline、`added=[]`。OpenAPI 重生成字节比对通过。
+
+前端发布审计复现 GHSA-587h-7wmj-h5pm：Vite <=6.4.3 high，`pnpm audit --audit-level high` 退出 1。最小修补升级至 Vite 6.4.5，保留所有既有传递依赖版本及审计例外；按 exact lock 在隔离 `frontend-build` 执行 frozen 安装成功。补丁后审计退出 0（1 low、4 moderate，无 high／critical），98 文件 **856 passed**，coverage 达标（Statements 77.33%、Branches 68.17%、Functions 79.88%、Lines 78.87%），全 lint、vue-tsc 与 production build 通过。补丁前 Playwright **64 passed**；补丁后的最终 e2e 随正常 pre-push 门禁执行。版本 2.0.6 一致性测试先 RED 两项，再 GREEN 两项。
+
+用户要求使用功能分支 → PR → CI → 合并 main → 现有手动 `Release / Docker Image` → 正式镜像上线。发布准备未绕过 Git hooks、PR CI 或本机构建替代发布；未修改镜像 target、平台、CI 门禁和 Compose 默认姿势。生产仍运行旧镜像，已保留回滚 tag。仅来源凭据计划迁入生产；开发任务、TG offset 和恢复数据库继续隔离。后续正式 PR、workflow、镜像 digest、备份与生产复核证据保留于 `/Users/dala/.codex/rapid-verification/SubNotifyHub-20261025/release-20261026`，不把凭据写入仓库。

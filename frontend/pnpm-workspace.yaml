@@ -34,7 +34,7 @@ minimumReleaseAgeExclude:
   - '@vitest/snapshot@4.1.8'
   - '@vitest/spy@4.1.8'
   - '@vitest/utils@4.1.8'
-  - vite@6.4.3
+  - vite@6.4.5
   - vitest@4.1.8
   - esbuild@0.28.1
   - brace-expansion@1.1.20 || 2.1.6 || 5.0.11
