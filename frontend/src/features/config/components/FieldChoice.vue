@@ -1,15 +1,21 @@
 <script setup lang="ts">
 // features/config/components/FieldChoice.vue —— 枚举字段的分段单选
-// 选项 ≤4 时是等宽分段、选中块滑动；更多时换成可换行的选项块。
+// 在 CfgGroup 里是一行设置：右边是紧凑的分段控件，左边的说明跟着当前选中项变（option.desc）。
+// 不在 CfgGroup 里时选项 ≤4 是等宽分段、选中块滑动；更多时换成可换行的选项块。
 // 当前值不在选项里时原样显示为一个额外选项，不改写数据。
 
 import { computed, ref } from 'vue'
 import { useConfigStore } from '../store'
+import { useRowLayout } from '../layout'
+import CfgRow from './CfgRow.vue'
 
 export interface ChoiceOption {
   value: string
   label: string
+  // 选项上的短提示：上下排列时显示在标签下面，设置行里作为悬停提示
   hint?: string
+  // 选中时显示在设置行左侧的说明
+  desc?: string
 }
 
 interface Props {
@@ -25,6 +31,7 @@ interface Props {
 const props = withDefaults(defineProps<Props>(), { fallback: '', unknownHint: '' })
 
 const store = useConfigStore()
+const row = useRowLayout()
 const groupRef = ref<HTMLElement | null>(null)
 
 const value = computed<string>(() => {
@@ -33,16 +40,20 @@ const value = computed<string>(() => {
   return v === '' ? props.fallback : v
 })
 
+const known = computed(() => props.options.some((o) => o.value === value.value))
+
 const items = computed<ChoiceOption[]>(() => {
-  if (props.options.some((o) => o.value === value.value)) return props.options
+  if (known.value) return props.options
+  const hint = props.unknownHint || '未识别的值'
   return [
     ...props.options,
-    { value: value.value, label: value.value || '（空）', hint: props.unknownHint || '未识别的值' },
+    { value: value.value, label: value.value || '（空）', hint, desc: hint },
   ]
 })
 
 const activeIndex = computed(() => items.value.findIndex((o) => o.value === value.value))
 const segmented = computed(() => items.value.length <= 4)
+const rowDesc = computed(() => items.value[activeIndex.value]?.desc || props.hint || '')
 
 function pick(v: string): void {
   if (props.disabled || v === value.value) return
@@ -63,19 +74,30 @@ function onKeydown(e: KeyboardEvent): void {
 </script>
 
 <template>
-  <div class="form-group cfg-choice-group">
-    <span :id="`${id}__label`" class="form-label">{{ label }}</span>
+  <CfgRow
+    :label="label"
+    :label-id="`${id}__label`"
+    :desc="row ? rowDesc : hint"
+    size="auto"
+    :disabled="disabled"
+  >
     <div
       ref="groupRef"
       class="cfg-choice"
-      :class="{ segmented, wrap: !segmented, disabled }"
+      :class="{ compact: row, segmented: !row && segmented, wrap: !row && !segmented, disabled }"
       role="radiogroup"
       :aria-labelledby="`${id}__label`"
       :data-field="id"
-      :style="segmented ? { '--n': items.length, '--i': Math.max(activeIndex, 0) } : undefined"
+      :style="
+        !row && segmented ? { '--n': items.length, '--i': Math.max(activeIndex, 0) } : undefined
+      "
       @keydown="onKeydown"
     >
-      <span v-if="segmented && activeIndex >= 0" class="cfg-choice-thumb" aria-hidden="true" />
+      <span
+        v-if="!row && segmented && activeIndex >= 0"
+        class="cfg-choice-thumb"
+        aria-hidden="true"
+      />
       <button
         v-for="(o, i) in items"
         :key="o.value"
@@ -85,15 +107,15 @@ function onKeydown(e: KeyboardEvent): void {
         :class="{ active: i === activeIndex }"
         :aria-checked="i === activeIndex"
         :tabindex="i === Math.max(activeIndex, 0) ? 0 : -1"
+        :title="row && o.hint ? o.hint : undefined"
         :disabled="disabled"
         @click="pick(o.value)"
       >
         <span class="cfg-choice-label">{{ o.label }}</span>
-        <span v-if="o.hint" class="cfg-choice-hint">{{ o.hint }}</span>
+        <span v-if="!row && o.hint" class="cfg-choice-hint">{{ o.hint }}</span>
       </button>
     </div>
-    <span v-if="hint" class="form-hint">{{ hint }}</span>
-  </div>
+  </CfgRow>
 </template>
 
 <style scoped>
@@ -139,7 +161,9 @@ function onKeydown(e: KeyboardEvent): void {
   border-radius: 9px;
   color: var(--muted);
   cursor: pointer;
-  transition: color var(--motion-fast) var(--easing);
+  transition:
+    color var(--motion-fast) var(--easing),
+    background-color var(--motion-fast) var(--easing);
 }
 .cfg-choice.wrap .cfg-choice-item {
   border: 1px solid transparent;
@@ -167,6 +191,38 @@ function onKeydown(e: KeyboardEvent): void {
 .cfg-choice-item.active .cfg-choice-hint {
   color: var(--muted);
 }
+
+/* 设置行里的紧凑分段：宽度跟内容走，选中项是一块浮起的底色 */
+.cfg-choice.compact {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+.cfg-choice.compact .cfg-choice-item {
+  min-height: 30px;
+  padding: 0 14px;
+  border-radius: 7px;
+}
+.cfg-choice.compact .cfg-choice-label {
+  font-size: var(--fs-sm);
+  font-weight: 500;
+}
+.cfg-choice.compact .cfg-choice-item:hover:not(:disabled):not(.active) {
+  background: color-mix(in srgb, var(--text-strong) 5%, transparent);
+}
+.cfg-choice.compact .cfg-choice-item.active {
+  background: var(--surface-3);
+  box-shadow:
+    0 0 0 1px var(--border-strong),
+    0 1px 3px rgba(0, 0, 0, 0.18);
+}
+.cfg-choice.compact .cfg-choice-item.active .cfg-choice-label {
+  font-weight: 600;
+}
+
 .cfg-choice.disabled {
   opacity: 0.55;
 }

@@ -3,9 +3,12 @@
 // 旧版蓝本：static/admin_config/src/components/fieldInput.js + styles/forms.css
 // 可选：suffix（单位）、presets（快捷值）、integer（只收整数）。
 // strict=true 表示 min/max/integer 和后端 Settings 校验一致：越界时就地提示「保存会失败」。
+// 排版交给 CfgRow：在 CfgGroup 里是一行设置（hint 是标签下的一句说明），数字框默认窄列。
 
 import { computed } from 'vue'
 import { useConfigStore } from '../store'
+import { useRowLayout } from '../layout'
+import CfgRow from './CfgRow.vue'
 
 interface Preset {
   value: number | string
@@ -31,10 +34,13 @@ interface Props {
   disabled?: boolean
   // 面板自己算出的校验结果（例如时间窗口、Cron），优先于内建的数值校验
   error?: string
+  size?: 'sm' | 'md' | 'lg' | 'xl'
+  mono?: boolean
 }
 const props = withDefaults(defineProps<Props>(), { type: 'text', icon: '', error: '' })
 
 const store = useConfigStore()
+const row = useRowLayout()
 
 const value = computed({
   get: () => {
@@ -51,6 +57,8 @@ const value = computed({
     }
   },
 })
+
+const controlSize = computed(() => props.size ?? (props.type === 'number' ? 'sm' : 'lg'))
 
 const inputmode = computed(() => {
   if (props.type === 'tel') return 'tel'
@@ -75,9 +83,14 @@ const numberError = computed<string>(() => {
 })
 
 const errorText = computed(() => props.error || numberError.value)
+// 设置行里说明和错误各在一边，可以同时显示；上下排列时出错就只显示错误。
+const hintShown = computed(() => (props.hint ? row || !errorText.value : false))
 const describedBy = computed(() => {
-  if (errorText.value) return `${props.id}__error`
-  return props.hint ? `${props.id}__hint` : undefined
+  const ids = [
+    errorText.value ? `${props.id}__error` : '',
+    hintShown.value ? `${props.id}__hint` : '',
+  ]
+  return ids.filter(Boolean).join(' ') || undefined
 })
 
 function isPresetActive(p: Preset): boolean {
@@ -91,11 +104,15 @@ function applyPreset(p: Preset): void {
 </script>
 
 <template>
-  <div class="form-group" :class="{ 'is-disabled': disabled }">
-    <label class="form-label" :for="id">
-      {{ label }}
-      <span v-if="required" class="required">*</span>
-    </label>
+  <CfgRow
+    :label="label"
+    :label-for="id"
+    :required="required"
+    :desc="hintShown ? hint : ''"
+    :desc-id="`${id}__hint`"
+    :size="controlSize"
+    :disabled="disabled"
+  >
     <div class="field-input-wrap" :class="{ 'has-icon': !!icon, 'has-suffix': !!suffix }">
       <span v-if="icon" class="field-input-icon" aria-hidden="true">
         <svg
@@ -114,7 +131,7 @@ function applyPreset(p: Preset): void {
         :id="id"
         v-model="value"
         class="form-input"
-        :class="{ 'input-error': !!errorText }"
+        :class="{ 'input-error': !!errorText, mono }"
         :type="type"
         :inputmode="inputmode"
         :placeholder="placeholder"
@@ -129,25 +146,27 @@ function applyPreset(p: Preset): void {
       />
       <span v-if="suffix" class="field-input-suffix" aria-hidden="true">{{ suffix }}</span>
     </div>
-    <div v-if="presets?.length" class="field-input-presets">
-      <button
-        v-for="p in presets"
-        :key="String(p.value)"
-        type="button"
-        class="field-input-preset"
-        :class="{ active: isPresetActive(p) }"
-        :aria-pressed="isPresetActive(p)"
-        :disabled="disabled"
-        @click="applyPreset(p)"
-      >
-        {{ p.label ?? p.value }}
-      </button>
-    </div>
-    <span v-if="errorText" :id="`${id}__error`" class="form-error" role="alert">{{
-      errorText
-    }}</span>
-    <span v-else-if="hint" :id="`${id}__hint`" class="form-hint">{{ hint }}</span>
-  </div>
+    <template #below>
+      <slot name="below" />
+      <div v-if="presets?.length" class="field-input-presets">
+        <button
+          v-for="p in presets"
+          :key="String(p.value)"
+          type="button"
+          class="field-input-preset"
+          :class="{ active: isPresetActive(p) }"
+          :aria-pressed="isPresetActive(p)"
+          :disabled="disabled"
+          @click="applyPreset(p)"
+        >
+          {{ p.label ?? p.value }}
+        </button>
+      </div>
+      <span v-if="errorText" :id="`${id}__error`" class="form-error" role="alert">{{
+        errorText
+      }}</span>
+    </template>
+  </CfgRow>
 </template>
 
 <style scoped>
@@ -180,6 +199,10 @@ function applyPreset(p: Preset): void {
   -webkit-appearance: none;
   margin: 0;
 }
+.form-input.mono {
+  font-family: 'SFMono-Regular', 'Menlo', monospace;
+  font-size: var(--fs-sm);
+}
 .field-input-suffix {
   position: absolute;
   top: 50%;
@@ -195,8 +218,8 @@ function applyPreset(p: Preset): void {
   gap: 6px;
 }
 .field-input-preset {
-  height: 26px;
-  padding: 0 10px;
+  height: 24px;
+  padding: 0 9px;
   border-radius: 999px;
   border: 1px solid var(--border);
   background: transparent;
@@ -216,11 +239,8 @@ function applyPreset(p: Preset): void {
   border-color: var(--border-strong);
   background: var(--surface-3);
 }
-.form-group.is-disabled :deep(.form-input) {
+.form-input:disabled {
   opacity: 0.55;
   cursor: not-allowed;
-}
-.form-group.is-disabled .form-label {
-  opacity: 0.7;
 }
 </style>

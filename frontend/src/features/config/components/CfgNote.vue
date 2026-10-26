@@ -1,6 +1,7 @@
 <script setup lang="ts">
-// features/config/components/CfgNote.vue —— 面板内的说明 / 提示条
-// info：补充说明；warn：生效有前提或有副作用；danger：会放开安全限制或丢数据。
+// features/config/components/CfgNote.vue —— 面板内的提醒
+// warn：生效有前提或有副作用；danger：会放开安全限制或丢数据；info / ok：补充说明。
+// 放在 CfgGroup 里是一条通栏的浅色带；放在设置行的 after 插槽里是一行彩色小字。
 
 interface Props {
   tone?: 'info' | 'warn' | 'danger' | 'ok'
@@ -12,8 +13,8 @@ withDefaults(defineProps<Props>(), { tone: 'info' })
   <div class="cfg-note" :data-tone="tone" role="note">
     <svg
       v-if="tone === 'info' || tone === 'ok'"
-      width="15"
-      height="15"
+      width="14"
+      height="14"
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
@@ -28,8 +29,8 @@ withDefaults(defineProps<Props>(), { tone: 'info' })
     </svg>
     <svg
       v-else
-      width="15"
-      height="15"
+      width="14"
+      height="14"
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
@@ -50,34 +51,31 @@ withDefaults(defineProps<Props>(), { tone: 'info' })
 
 <style scoped>
 .cfg-note {
-  --tone: var(--muted);
+  --tone: var(--faint);
   display: flex;
   align-items: flex-start;
-  gap: 9px;
-  padding: 10px 12px;
+  gap: 8px;
+  padding: 9px 12px;
   border-radius: 10px;
-  border: 1px solid var(--border);
-  background: var(--surface-1);
+  background: color-mix(in srgb, var(--text-strong) 4%, transparent);
   font-size: var(--fs-sm);
   line-height: 1.6;
   color: var(--muted);
 }
 .cfg-note > svg {
   flex: 0 0 auto;
-  margin-top: 2px;
+  margin-top: 3px;
   color: var(--tone);
 }
 .cfg-note[data-tone='warn'] {
   --tone: var(--state-warning);
-  border-color: color-mix(in srgb, var(--state-warning) 30%, transparent);
-  background: color-mix(in srgb, var(--state-warning) 7%, transparent);
-  color: var(--text);
+  background: color-mix(in srgb, var(--state-warning) 9%, transparent);
+  color: color-mix(in srgb, var(--state-warning) 70%, var(--text-strong));
 }
 .cfg-note[data-tone='danger'] {
   --tone: var(--state-error);
-  border-color: color-mix(in srgb, var(--state-error) 30%, transparent);
-  background: color-mix(in srgb, var(--state-error) 7%, transparent);
-  color: var(--text);
+  background: color-mix(in srgb, var(--state-error) 9%, transparent);
+  color: color-mix(in srgb, var(--state-error) 70%, var(--text-strong));
 }
 .cfg-note[data-tone='ok'] {
   --tone: var(--state-success);
@@ -85,14 +83,6 @@ withDefaults(defineProps<Props>(), { tone: 'info' })
 .cfg-note-body {
   min-width: 0;
   overflow-wrap: anywhere;
-}
-.cfg-note-body :deep(code) {
-  font-family: 'SFMono-Regular', 'Menlo', monospace;
-  font-size: 0.92em;
-  padding: 0 4px;
-  border-radius: 4px;
-  background: var(--surface-3);
-  color: var(--text);
 }
 .cfg-note-body :deep(ul) {
   margin: 4px 0 0;

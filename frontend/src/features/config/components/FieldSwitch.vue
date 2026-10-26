@@ -1,10 +1,13 @@
 <script setup lang="ts">
 // features/config/components/FieldSwitch.vue —— 布尔字段的开关行
 // 整行是一个 role="switch" 按钮：标题作为可访问名，说明作为可访问描述。
-// tone="warn" 用于放宽安全限制的开关（开启时整行用警示色）；compact 用于面板头部的总开关。
+// 在 CfgGroup 里是一行设置（和其他行共用细线分隔）；compact 用于面板头部的总开关。
+// tone="warn" 用于放宽安全限制的开关：开启时整行用警示色。
 
 import { computed } from 'vue'
 import { useConfigStore } from '../store'
+import { useRowLayout } from '../layout'
+import SwitchTrack from './SwitchTrack.vue'
 
 interface Props {
   id: string
@@ -19,6 +22,7 @@ interface Props {
 const props = withDefaults(defineProps<Props>(), { desc: '', tone: 'default', fallback: false })
 
 const store = useConfigStore()
+const row = useRowLayout()
 
 function truthy(v: unknown): boolean {
   return v === true || v === 'true' || v === 1 || v === '1'
@@ -41,7 +45,12 @@ function toggle(): void {
     type="button"
     role="switch"
     class="cfg-switch"
-    :class="{ on, compact, 'tone-warn': tone === 'warn' }"
+    :class="{
+      on,
+      compact,
+      'cfg-switch-row': row && !compact,
+      'tone-warn': tone === 'warn',
+    }"
     :aria-checked="on"
     :aria-labelledby="`${id}__label`"
     :aria-describedby="!compact && (desc || $slots.default) ? `${id}__desc` : undefined"
@@ -55,11 +64,12 @@ function toggle(): void {
         <slot>{{ desc }}</slot>
       </span>
     </span>
-    <span class="cfg-switch-track" aria-hidden="true"><span class="cfg-switch-knob" /></span>
+    <SwitchTrack :on="on" :tone="tone" />
   </button>
 </template>
 
 <style scoped>
+/* 不在 CfgGroup 里时是独立的描边卡片；设置行的样式在 config-panels.css（.cfg-switch-row）。 */
 .cfg-switch {
   display: flex;
   align-items: center;
@@ -108,38 +118,9 @@ function toggle(): void {
   background: var(--surface-3);
   color: var(--text);
 }
-.cfg-switch-track {
-  position: relative;
-  flex: 0 0 36px;
-  width: 36px;
-  height: 20px;
-  border-radius: 999px;
-  background: var(--border-strong);
-  transition: background-color var(--motion-fast) var(--easing);
-}
-.cfg-switch-knob {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: #fff;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
-  transition: transform var(--motion-fast) var(--easing);
-}
-.cfg-switch.on .cfg-switch-track {
-  background: var(--accent);
-}
-.cfg-switch.on .cfg-switch-knob {
-  transform: translateX(16px);
-}
-.cfg-switch.tone-warn.on {
+.cfg-switch.tone-warn.on:not(.cfg-switch-row) {
   border-color: color-mix(in srgb, var(--state-warning) 45%, var(--border));
   background: color-mix(in srgb, var(--state-warning) 7%, var(--surface-1));
-}
-.cfg-switch.tone-warn.on .cfg-switch-track {
-  background: var(--state-warning);
 }
 
 /* 头部总开关：只有标签和轨道，不占一整行。 */
@@ -153,6 +134,7 @@ function toggle(): void {
 }
 .cfg-switch.compact .cfg-switch-label {
   font-size: var(--fs-sm);
+  font-weight: 500;
   color: var(--muted);
   white-space: nowrap;
 }

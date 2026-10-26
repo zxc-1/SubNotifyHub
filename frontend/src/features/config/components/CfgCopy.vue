@@ -5,16 +5,18 @@
 
 import { useToast } from '@/composables/useToast'
 import { copyText } from '../copy'
+import CfgRow from './CfgRow.vue'
 
 interface Props {
   label: string
   value: string
   copyValue?: string
   codeId?: string
+  desc?: string
   badge?: string
   badgeTone?: 'ok' | 'warn' | 'idle'
 }
-const props = withDefaults(defineProps<Props>(), { badgeTone: 'idle' })
+const props = withDefaults(defineProps<Props>(), { badgeTone: 'idle', desc: '' })
 
 const toast = useToast()
 
@@ -25,11 +27,10 @@ async function copy(): Promise<void> {
 </script>
 
 <template>
-  <div class="cfg-copy">
-    <div class="cfg-copy-head">
-      <span class="cfg-copy-label">{{ label }}</span>
-      <span v-if="badge" class="cfg-copy-badge" :data-tone="badgeTone">{{ badge }}</span>
-    </div>
+  <CfgRow :label="label" :desc="desc" size="xl">
+    <template v-if="badge" #label-extra>
+      <span class="cfg-copy-badge" :data-tone="badgeTone">{{ badge }}</span>
+    </template>
     <div class="cfg-copy-row">
       <code :id="codeId" class="cfg-copy-value">{{ value }}</code>
       <button type="button" class="cfg-copy-btn" :aria-label="`复制${label}`" @click="copy">
@@ -50,45 +51,35 @@ async function copy(): Promise<void> {
         复制
       </button>
     </div>
-  </div>
+  </CfgRow>
 </template>
 
 <style scoped>
-.cfg-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-width: 0;
-}
-.cfg-copy-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.cfg-copy-label {
-  font-size: var(--fs-sm);
-  font-weight: 600;
-  color: var(--text-strong);
-}
 .cfg-copy-badge {
-  font-size: var(--fs-xs);
-  padding: 1px 8px;
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  margin-left: 8px;
+  padding: 0 7px;
   border-radius: 999px;
-  border: 1px solid var(--border);
+  vertical-align: 1px;
+  font-size: var(--fs-xs);
+  font-weight: 500;
   color: var(--muted);
+  background: color-mix(in srgb, var(--text-strong) 7%, transparent);
 }
 .cfg-copy-badge[data-tone='ok'] {
   color: var(--state-success);
-  border-color: color-mix(in srgb, var(--state-success) 35%, transparent);
+  background: color-mix(in srgb, var(--state-success) 13%, transparent);
 }
 .cfg-copy-badge[data-tone='warn'] {
   color: var(--state-warning);
-  border-color: color-mix(in srgb, var(--state-warning) 40%, transparent);
-  background: color-mix(in srgb, var(--state-warning) 8%, transparent);
+  background: color-mix(in srgb, var(--state-warning) 13%, transparent);
 }
 .cfg-copy-row {
   display: flex;
   align-items: stretch;
+  min-height: 36px;
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--surface-2);
@@ -97,7 +88,9 @@ async function copy(): Promise<void> {
 .cfg-copy-value {
   flex: 1 1 auto;
   min-width: 0;
-  padding: 9px 12px;
+  display: flex;
+  align-items: center;
+  padding: 7px 12px;
   font-family: 'SFMono-Regular', 'Menlo', monospace;
   font-size: var(--fs-sm);
   color: var(--text);
@@ -107,7 +100,7 @@ async function copy(): Promise<void> {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 0 14px;
+  padding: 0 12px;
   border-left: 1px solid var(--border);
   font-size: var(--fs-sm);
   color: var(--muted);

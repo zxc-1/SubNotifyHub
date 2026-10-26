@@ -16,10 +16,10 @@ import FieldInput from '../FieldInput.vue'
 import FieldSecret from '../FieldSecret.vue'
 import FieldSwitch from '../FieldSwitch.vue'
 import FieldChoice from '../FieldChoice.vue'
-import CfgSection from '../CfgSection.vue'
+import CfgGroup from '../CfgGroup.vue'
 import CfgNote from '../CfgNote.vue'
-import PanelHeader from '../PanelHeader.vue'
-import ProbeCard, { type ProbeFact } from '../ProbeCard.vue'
+import CfgRow from '../CfgRow.vue'
+import CfgHero, { type HeroFact } from '../CfgHero.vue'
 import { useConfigStore } from '../../store'
 import {
   QR_WAITING_TEXT,
@@ -48,9 +48,13 @@ const QR_APP_OPTIONS = [
   { value: 'web', label: 'Web' },
 ]
 const DUP_MODE_OPTIONS = [
-  { value: '', label: '默认', hint: '同时间窗口' },
-  { value: 'window', label: '时间窗口' },
-  { value: 'count', label: '计数' },
+  { value: '', label: '默认', desc: '未设置，按时间窗口处理。' },
+  { value: 'window', label: '时间窗口', desc: '同一链接在窗口内再次提交会被跳过。' },
+  {
+    value: 'count',
+    label: '计数',
+    desc: '同一链接第 2 次自动跳过，第 3 次起询问是否仍要提交；计数不过期。',
+  },
 ]
 
 function truthy(v: unknown): boolean {
@@ -73,17 +77,29 @@ const cookieDirty = computed(
     String(current.value.cloud115_cookie ?? '') !== String(original.value.cloud115_cookie ?? ''),
 )
 
-const facts = computed<ProbeFact[]>(() => {
+// 「账号默认离线目录」是 115 账号自己的设置，不是本系统投递的目标目录。
+const facts = computed<HeroFact[]>(() => {
   const f = services.value.cloud115?.facts
   if (!f) return []
   const uid = String(f.uid ?? '')
-  const out: ProbeFact[] = [
+  const out: HeroFact[] = [
     { label: 'UID', value: !uid || uid === '<unknown>' ? '未知' : uid, mono: true },
   ]
-  out.push({ label: '115 默认离线保存路径', value: String(f.selected || '未设置') })
-  if (f.downpath_count != null) out.push({ label: '保存路径条数', value: String(f.downpath_count) })
+  out.push({ label: '账号默认离线目录', value: String(f.selected || '未设置') })
+  if (f.downpath_count != null) out.push({ label: '离线目录', value: `${f.downpath_count} 个` })
   return out
 })
+
+// 扫码方式：当前值不在列表里时原样保留为一个选项，不改写数据。
+const qrApp = computed<string>({
+  get: () => String(current.value.cloud115_qr_app ?? '').trim() || 'alipaymini',
+  set: (v) => store.setField('cloud115_qr_app', v),
+})
+const qrAppOptions = computed(() =>
+  QR_APP_OPTIONS.some((o) => o.value === qrApp.value)
+    ? QR_APP_OPTIONS
+    : [...QR_APP_OPTIONS, { value: qrApp.value, label: `${qrApp.value}（当前配置值）` }],
+)
 
 async function onTest(): Promise<void> {
   store.setServiceState('cloud115', { status: 'loading' })
@@ -363,25 +379,40 @@ function startQrPolling(qid: string, qtoken: string, session: number): void {
 
 <template>
   <article class="svc-panel cfg-panel" data-panel="cloud115">
-    <PanelHeader
+    <CfgHero
       :icon="CLOUD_ICON"
-      service="cloud115"
       title="115 网盘"
       subtitle="Cookie · 扫码登录 · Bot 离线提交"
-      :show-status-pill="false"
-    />
+      service="cloud115"
+      background="cloud115"
+      ok-text="Cookie 可用"
+      :facts="facts"
+      action-text="检查 Cookie"
+      action-title="检查的是已保存的 Cookie，不是输入框里还没保存的值"
+      :action-busy="services.cloud115?.status === 'loading'"
+      @action="onTest"
+    >
+      <CfgNote v-if="cookieDirty" tone="warn">
+        Cookie 有未保存的修改；「检查 Cookie」检查的仍是已保存的那个。
+      </CfgNote>
+    </CfgHero>
     <div class="svc-panel-body">
-      <div class="cfg-overview">
-        <ProbeCard
-          service="cloud115"
-          background="cloud115"
-          ok-text="Cookie 可用"
-          :facts="facts"
-          action-text="检查 Cookie"
-          :action-busy="services.cloud115?.status === 'loading'"
-          @action="onTest"
+      <CfgGroup
+        title="登录凭据"
+        footnote="这个 Cookie 由媒体去重、Rapid 目标盘、NSFW 投递和 TG 离线下载、分享、账号共用，更换后这些功能会同时受影响。"
+      >
+        <CfgRow
+          label="扫码登录"
+          label-for="cloud115_qr_app"
+          desc="选你要用来扫码的 115 客户端。开始扫码时会立即把所选方式写入配置。"
+          size="auto"
         >
-          <template #actions>
+          <div class="c115-qr-row">
+            <select id="cloud115_qr_app" v-model="qrApp" class="form-select c115-app">
+              <option v-for="o in qrAppOptions" :key="o.value" :value="o.value">
+                {{ o.label }}
+              </option>
+            </select>
             <button
               class="btn btn-primary"
               type="button"
@@ -391,46 +422,38 @@ function startQrPolling(qid: string, qtoken: string, session: number): void {
               <span class="c115-btn-icon" v-html="QR_ICON" />
               扫码登录
             </button>
-            <button
-              class="btn btn-secondary"
-              type="button"
-              data-action="sync-from-mediahelp"
-              :disabled="mhSyncing"
-              @click="syncFromMediahelp"
-            >
-              {{ mhSyncing ? '同步中…' : '从 MediaHelp 同步' }}
-            </button>
-          </template>
-          <CfgNote v-if="cookieDirty" tone="warn">
-            Cookie 有未保存的修改；「检查 Cookie」检查的仍是已保存的那个。
-          </CfgNote>
-          <template #note>
-            检查的是<strong>已保存</strong>的 Cookie。这个 Cookie 由媒体去重、Rapid 目标盘、NSFW
-            投递和 TG 离线下载、分享、账号共用，更换后这些功能会同时受影响。「115
-            默认离线保存路径」是 115 账号自己的设置，不是本系统投递的目标目录。
-          </template>
-        </ProbeCard>
-      </div>
-
-      <CfgSection title="登录凭据" :collapsible="false">
-        <FieldChoice
-          id="cloud115_qr_app"
-          label="扫码方式"
-          :options="QR_APP_OPTIONS"
-          fallback="alipaymini"
-          unknown-hint="当前配置值"
-          hint="选你要用来扫码的 115 客户端。开始扫码时会立即把所选方式写入配置。"
-        />
+          </div>
+        </CfgRow>
+        <CfgRow
+          label="从 MediaHelp 同步"
+          desc="取 MediaHelp 默认 115 账号的 Cookie，检查可用后填入下面的输入框。"
+          size="auto"
+        >
+          <button
+            class="btn btn-secondary"
+            type="button"
+            data-action="sync-from-mediahelp"
+            :disabled="mhSyncing"
+            @click="syncFromMediahelp"
+          >
+            {{ mhSyncing ? '同步中…' : '同步' }}
+          </button>
+        </CfgRow>
         <FieldSecret
           id="cloud115_cookie"
-          label="115 Cookie"
-          placeholder="扫码、从 MediaHelp 同步或手动粘贴"
-          hint="填入后要保存才生效。"
+          label="Cookie"
+          placeholder="扫码、同步或手动粘贴"
+          hint="扫码、同步或粘贴后，都要点「保存」才生效。"
+          size="xl"
         />
-      </CfgSection>
+      </CfgGroup>
 
-      <CfgSection title="Bot 离线提交" :meta="dupMeta">
-        <p class="cfg-sec-desc">只影响 Telegram Bot 提交的离线链接（磁力、ed2k 等）。</p>
+      <CfgGroup
+        title="Bot 离线提交"
+        :meta="dupMeta"
+        collapsible
+        footnote="只影响 Telegram Bot 提交的离线链接（磁力、ed2k 等）。"
+      >
         <FieldChoice
           id="cloud115_dup_mode"
           label="重复提交检查"
@@ -446,33 +469,27 @@ function startQrPolling(qid: string, qtoken: string, session: number): void {
           integer
           strict
           :disabled="dupMode === 'count'"
-          :hint="
-            dupMode === 'count'
-              ? '计数模式下不使用时间窗口。'
-              : '同一链接在窗口内再次提交会被跳过；0 表示关闭。'
-          "
+          :hint="dupMode === 'count' ? '计数模式下不使用时间窗口。' : '0 表示关闭。'"
         />
-        <CfgNote v-if="dupMode === 'count'">
-          计数模式：同一链接第 2 次自动跳过，第 3 次起询问是否仍要提交；计数不过期。
-        </CfgNote>
         <FieldSwitch
           id="cloud115_poll_on_submit"
           label="提交后确认入队"
           desc="提交后最多查 3 次离线任务列表，结果写进回执；不跟踪下载进度。"
         />
-      </CfgSection>
+      </CfgGroup>
 
-      <CfgSection
+      <CfgGroup
         title="后台健康检查"
         :meta="truthy(current.cloud115_health_enabled) ? '开' : '关'"
+        collapsible
+        footnote="修改后需要重启服务才能立即生效。"
       >
         <FieldSwitch
           id="cloud115_health_enabled"
           label="定时检查 Cookie"
-          desc="每 6 小时检查一次 Cookie，连续 2 次失败后私聊通知 Bot 白名单用户，恢复时再通知一次。"
+          desc="每 6 小时检查一次，连续 2 次失败后私聊通知 Bot 白名单用户，恢复时再通知一次。"
         />
-        <CfgNote tone="warn">修改后需要重启服务才能立即生效。</CfgNote>
-      </CfgSection>
+      </CfgGroup>
     </div>
 
     <Modal
@@ -519,6 +536,19 @@ function startQrPolling(qid: string, qtoken: string, session: number): void {
 </template>
 
 <style scoped>
+.c115-qr-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+/* 需要压过全局 .form-select 的 width:100% */
+.c115-qr-row .form-select.c115-app {
+  width: 148px;
+  color-scheme: dark;
+}
+:root[data-theme='light'] .c115-qr-row .form-select.c115-app {
+  color-scheme: light;
+}
 .c115-btn-icon {
   display: inline-flex;
 }

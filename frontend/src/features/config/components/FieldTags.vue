@@ -6,6 +6,8 @@
 import { computed, ref } from 'vue'
 import { useConfigStore } from '../store'
 import { isIntToken, isIpOrCidr } from '../validators'
+import { useRowLayout } from '../layout'
+import CfgRow from './CfgRow.vue'
 
 interface Props {
   id: string
@@ -25,6 +27,7 @@ const props = withDefaults(defineProps<Props>(), {
 })
 
 const store = useConfigStore()
+const row = useRowLayout()
 const draft = ref('')
 const inputRef = ref<HTMLInputElement | null>(null)
 
@@ -42,6 +45,19 @@ function isValid(token: string): boolean {
 }
 
 const invalidCount = computed(() => items.value.filter((t) => !isValid(String(t))).length)
+
+// 说明：列表为空时换成 emptyText。设置行里说明和错误各在一边，上下排列时出错就只显示错误。
+const descText = computed(() => {
+  if (invalidCount.value && !row) return ''
+  return !items.value.length && props.emptyText ? props.emptyText : (props.hint ?? '')
+})
+const describedBy = computed(() => {
+  const ids = [
+    invalidCount.value ? `${props.id}__error` : '',
+    descText.value ? `${props.id}__hint` : '',
+  ]
+  return ids.filter(Boolean).join(' ') || undefined
+})
 
 function normalize(token: string): string | number {
   if (props.kind === 'int' && isIntToken(token)) return Number(token)
@@ -100,8 +116,13 @@ function onPaste(e: ClipboardEvent): void {
 </script>
 
 <template>
-  <div class="form-group">
-    <label class="form-label" :for="`${id}__input`">{{ label }}</label>
+  <CfgRow
+    :label="label"
+    :label-for="`${id}__input`"
+    :desc="descText"
+    :desc-id="`${id}__hint`"
+    size="xl"
+  >
     <div class="cfg-tags" :class="{ 'has-invalid': invalidCount > 0 }" :data-field="id">
       <span
         v-for="(t, i) in items"
@@ -124,19 +145,18 @@ function onPaste(e: ClipboardEvent): void {
         :placeholder="items.length ? '' : placeholder"
         autocomplete="off"
         spellcheck="false"
-        :aria-describedby="hint || invalidCount ? `${id}__hint` : undefined"
+        :aria-describedby="describedBy"
         @keydown="onKeydown"
         @blur="onBlur"
         @paste="onPaste"
       />
     </div>
-    <span v-if="invalidCount" :id="`${id}__hint`" class="form-error" role="alert">
-      {{ invalidCount }} 项格式不正确{{ invalidHint ? `：${invalidHint}` : '' }}
-    </span>
-    <span v-else-if="hint || (!items.length && emptyText)" :id="`${id}__hint`" class="form-hint">
-      {{ !items.length && emptyText ? emptyText : hint }}
-    </span>
-  </div>
+    <template v-if="invalidCount" #below>
+      <span :id="`${id}__error`" class="form-error" role="alert">
+        {{ invalidCount }} 项格式不正确{{ invalidHint ? `：${invalidHint}` : '' }}
+      </span>
+    </template>
+  </CfgRow>
 </template>
 
 <style scoped>

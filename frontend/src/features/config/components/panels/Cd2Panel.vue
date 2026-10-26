@@ -15,19 +15,23 @@ import FieldInput from '../FieldInput.vue'
 import FieldSecret from '../FieldSecret.vue'
 import FieldSwitch from '../FieldSwitch.vue'
 import FieldChoice from '../FieldChoice.vue'
-import CfgSection from '../CfgSection.vue'
+import CfgGroup from '../CfgGroup.vue'
 import CfgNote from '../CfgNote.vue'
 import CfgCopy from '../CfgCopy.vue'
-import PanelHeader from '../PanelHeader.vue'
-import ProbeCard, { type ProbeFact } from '../ProbeCard.vue'
+import CfgHero, { type HeroFact } from '../CfgHero.vue'
 import { useConfigStore } from '../../store'
 import { isPhantom } from '../../utils'
 
 const CD2_ICON = `<svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/><path d="M9 13l2 2 4-4"/></svg>`
 
 const MODE_OPTIONS = [
-  { value: 'cloudapi', label: 'CloudAPI', hint: '账号登录' },
-  { value: 'grpc', label: 'gRPC', hint: 'Token' },
+  {
+    value: 'cloudapi',
+    label: 'CloudAPI',
+    hint: '账号登录',
+    desc: '用 CloudDrive2 的用户名和密码登录。',
+  },
+  { value: 'grpc', label: 'gRPC', hint: 'Token', desc: '用 CloudDrive2 预先签发的 API Token。' },
 ]
 
 const store = useConfigStore()
@@ -81,13 +85,13 @@ const missing = computed<string[]>(() => {
   return out
 })
 
-const facts = computed<ProbeFact[]>(() => [
+const facts = computed<HeroFact[]>(() => [
   { label: '连接方式', value: mode.value === 'grpc' ? 'gRPC · Token' : 'CloudAPI · 账号登录' },
   { label: '目标地址', value: target.value || '未填写', mono: !!target.value },
   { label: '保存路径', value: savePathPreview.value || '未填写', mono: !!savePathPreview.value },
 ])
 
-// 整句在脚本里拼好：模板里分支之间的换行会被渲染成空格，显示成「可用。 两种方式」。
+// 测试证明了什么：放在按钮的悬停提示里。
 const testNote = computed(() => {
   const head =
     mode.value === 'grpc'
@@ -97,6 +101,12 @@ const testNote = computed(() => {
 })
 
 const callbackUrl = `${window.location.origin}/cd2/task`
+// 留空不鉴权的风险只在真的没设置时提示：已保存的 Secret 在输入框里显示为空，但仍然有效。
+const secretMissing = computed(
+  () =>
+    !text('crawler_cd2_webhook_secret') &&
+    !String(original.value.crawler_cd2_webhook_secret ?? '').trim(),
+)
 
 // 只提交本次新输入的密码和 Token；没改过时不传，由后端用已保存的值，避免把脱敏串当成真实密码。
 function changedSecret(id: string): string | null {
@@ -150,44 +160,36 @@ async function onTest(): Promise<void> {
 
 <template>
   <article class="svc-panel cfg-panel" data-panel="cd2">
-    <PanelHeader
+    <CfgHero
       :icon="CD2_ICON"
-      service="cd2"
       title="CloudDrive2"
       subtitle="NSFW 离线投递 · 连接 · 回调"
-      :show-status-pill="false"
+      service="cd2"
+      ok-text="登录成功"
+      warn-text="配置完整 · 未连接"
+      :facts="facts"
+      :action-text="mode === 'grpc' ? '检查配置' : '测试登录'"
+      :action-title="testNote"
+      :action-busy="testing"
+      @action="onTest"
     >
-      <template #actions>
+      <template #switch>
         <FieldSwitch
           id="crawler_cd2_enabled"
           :label="enabled ? '投递已启用' : '投递已关闭'"
           compact
         />
       </template>
-    </PanelHeader>
+      <CfgNote v-if="!enabled" tone="warn">
+        投递已关闭：拒绝新的 CD2 投递；已经排队或已提交的任务保持原状态，重新开启后继续处理。
+      </CfgNote>
+      <CfgNote v-else-if="missing.length" tone="warn">还缺：{{ missing.join('、') }}。</CfgNote>
+    </CfgHero>
     <div class="svc-panel-body">
-      <div class="cfg-overview">
-        <ProbeCard
-          service="cd2"
-          :ok-text="'登录成功'"
-          warn-text="配置完整 · 未连接"
-          :facts="facts"
-          :action-text="mode === 'grpc' ? '检查配置' : '测试登录'"
-          :action-busy="testing"
-          @action="onTest"
-        >
-          <CfgNote v-if="!enabled" tone="warn">
-            投递已关闭：拒绝新的 CD2
-            投递；已经排队或已提交的任务保持原状态，不会变成失败，重新开启后继续处理。
-          </CfgNote>
-          <CfgNote v-else-if="missing.length" tone="warn">
-            还缺：{{ missing.join('、') }}。
-          </CfgNote>
-          <template #note>{{ testNote }}</template>
-        </ProbeCard>
-      </div>
-
-      <CfgSection title="连接" :collapsible="false">
+      <CfgGroup
+        title="连接"
+        footnote="两种方式都是不加密的 gRPC，地址写成 https:// 也不会加密，只建议在本机或可信内网使用。切换方式时另一种方式的字段会隐藏，已填的值保留。"
+      >
         <FieldChoice
           id="crawler_cd2_mode"
           label="连接方式"
@@ -195,27 +197,22 @@ async function onTest(): Promise<void> {
           fallback="cloudapi"
           unknown-hint="后端会按 CloudAPI 处理"
         />
-        <!-- CloudAPI 只有一个地址字段，占满整行；gRPC 时和 gRPC 地址并排。 -->
-        <div :class="mode === 'grpc' ? 'cfg-grid' : 'cfg-stack'">
-          <FieldInput
-            id="crawler_cd2_base_url"
-            label="服务地址"
-            type="url"
-            placeholder="http://127.0.0.1:19798"
-            :required="mode === 'cloudapi'"
-            :hint="
-              mode === 'grpc' ? 'gRPC 地址留空时，用这里的 host:port。' : 'CloudDrive2 的访问地址。'
-            "
-          />
-          <FieldInput
-            v-if="mode === 'grpc'"
-            id="crawler_cd2_grpc_addr"
-            label="gRPC 地址"
-            placeholder="127.0.0.1:19798"
-            hint="会去掉协议头和路径，只保留 host:port。"
-          />
-        </div>
-        <div v-if="mode === 'cloudapi'" class="cfg-grid">
+        <FieldInput
+          id="crawler_cd2_base_url"
+          label="服务地址"
+          type="url"
+          placeholder="http://127.0.0.1:19798"
+          :required="mode === 'cloudapi'"
+          :hint="mode === 'grpc' ? 'gRPC 地址留空时，用这里的 host:port。' : ''"
+        />
+        <FieldInput
+          v-if="mode === 'grpc'"
+          id="crawler_cd2_grpc_addr"
+          label="gRPC 地址"
+          placeholder="127.0.0.1:19798"
+          hint="会去掉协议头和路径，只保留 host:port。"
+        />
+        <template v-if="mode === 'cloudapi'">
           <FieldInput
             id="crawler_cd2_username"
             label="用户名"
@@ -223,21 +220,16 @@ async function onTest(): Promise<void> {
             required
           />
           <FieldSecret id="crawler_cd2_password" label="密码" placeholder="CloudDrive2 登录密码" />
-        </div>
+        </template>
         <FieldSecret
           v-else
           id="crawler_cd2_token"
           label="Token"
-          placeholder="CloudDrive2 预先签发的 API Token"
+          placeholder="预先签发的 API Token"
         />
-        <CfgNote>
-          两种方式都是不加密的 gRPC，把地址写成
-          <code>https://</code>
-          也不会加密；只建议在本机或可信内网使用。切换方式时，另一种方式的字段会隐藏，但已填的值保留。
-        </CfgNote>
-      </CfgSection>
+      </CfgGroup>
 
-      <CfgSection title="投递目标" :collapsible="false">
+      <CfgGroup title="投递目标">
         <FieldInput
           id="crawler_cd2_save_path"
           label="保存路径"
@@ -245,33 +237,36 @@ async function onTest(): Promise<void> {
           required
           :hint="
             savePathPreview
-              ? `实际使用：${savePathPreview}。修改只影响之后入队的任务，已排队的任务优先用入队时记下的路径。`
-              : 'CD2 虚拟目录里的默认目标目录。会自动补上开头的 /、去掉末尾的 /。'
+              ? `实际使用 ${savePathPreview}。只影响之后入队的任务，已排队的任务用入队时记下的路径。`
+              : 'CD2 虚拟目录里的目标目录，会自动补上开头的 /、去掉末尾的 /。'
           "
         />
         <FieldSwitch
           id="crawler_cd2_auto_mkdir"
           label="自动创建目录"
-          desc="开启时，提交前逐级查找目录，缺的就创建。"
+          desc="提交前逐级查找目录，缺的就创建。"
         />
-      </CfgSection>
+      </CfgGroup>
 
-      <CfgSection title="任务进度查询">
-        <p class="cfg-sec-desc">
-          只在查询任务进度的最后一级兜底里使用：某些 CD2 gRPC
-          版本要填了才能查到离线任务进度。和提交无关。
-        </p>
-        <div class="cfg-grid">
-          <FieldInput id="crawler_cd2_cloud_name" label="云盘名称" placeholder="例如 115" />
-          <FieldInput
-            id="crawler_cd2_cloud_account_id"
-            label="云盘账号 ID"
-            placeholder="cloud account id"
-          />
-        </div>
-      </CfgSection>
+      <CfgGroup
+        title="任务进度查询"
+        collapsible
+        footnote="只在查询任务进度的最后一级兜底里使用：某些 CD2 gRPC 版本要填了才能查到离线任务进度。和提交无关。"
+      >
+        <FieldInput id="crawler_cd2_cloud_name" label="云盘名称" placeholder="例如 115" size="md" />
+        <FieldInput
+          id="crawler_cd2_cloud_account_id"
+          label="云盘账号 ID"
+          placeholder="cloud account id"
+          size="md"
+        />
+      </CfgGroup>
 
-      <CfgSection title="回调鉴权">
+      <CfgGroup
+        title="回调鉴权"
+        collapsible
+        footnote="任务完成主要靠后台轮询发现；CD2 不一定会调用这个接口，回调只是补充。"
+      >
         <CfgCopy label="回调地址" code-id="cd2-callback" :value="callbackUrl" />
         <FieldSecret
           id="crawler_cd2_webhook_secret"
@@ -279,13 +274,10 @@ async function onTest(): Promise<void> {
           placeholder="留空表示不鉴权"
           hint="保护 POST /cd2/task：调用方把 token 放在 X-CD2-Token 请求头或 ?token= 参数里。"
         />
-        <CfgNote tone="warn">
-          留空表示不鉴权，任何能访问这个接口的人都能伪造任务状态并触发通知。
+        <CfgNote v-if="secretMissing" tone="warn">
+          没有设置 Secret：任何能访问这个接口的人都能伪造任务状态并触发通知。
         </CfgNote>
-        <p class="cfg-sec-desc">
-          任务完成主要靠后台轮询发现；CD2 不一定会调用这个接口，回调只是补充。
-        </p>
-      </CfgSection>
+      </CfgGroup>
     </div>
   </article>
 </template>

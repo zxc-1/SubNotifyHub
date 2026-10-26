@@ -9,10 +9,8 @@ import { useToast } from '@/composables/useToast'
 import FieldInput from '../FieldInput.vue'
 import FieldSecret from '../FieldSecret.vue'
 import FieldSwitch from '../FieldSwitch.vue'
-import CfgSection from '../CfgSection.vue'
-import CfgNote from '../CfgNote.vue'
-import PanelHeader from '../PanelHeader.vue'
-import ProbeCard, { type ProbeFact } from '../ProbeCard.vue'
+import CfgGroup from '../CfgGroup.vue'
+import CfgHero, { type HeroFact } from '../CfgHero.vue'
 import { useConfigStore } from '../../store'
 import { isPhantom } from '../../utils'
 
@@ -21,13 +19,6 @@ const toast = useToast()
 const { current, services } = storeToRefs(store)
 
 const EMBY_ICON = `<svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 10l4.553-2.276A1 1 0 0 1 21 8.618v6.764a1 1 0 0 1-1.447.894L15 14"/><rect x="3" y="6" width="12" height="12" rx="2"/></svg>`
-
-const WAIT_PRESETS = [
-  { value: 0, label: '不等待' },
-  { value: 15, label: '15 秒' },
-  { value: 30, label: '30 秒' },
-  { value: 60, label: '60 秒' },
-]
 
 // EMBY_WAIT_FOR_IMAGE_ENABLED 后端默认 True：字段缺失时按开启显示。
 function truthy(v: unknown): boolean {
@@ -49,10 +40,10 @@ const workerCount = computed(() => {
   return Number.isFinite(n) && n > 0 ? n : 3
 })
 
-const facts = computed<ProbeFact[]>(() => {
+const facts = computed<HeroFact[]>(() => {
   const f = services.value.emby?.facts
   if (!f) return []
-  const out: ProbeFact[] = []
+  const out: HeroFact[] = []
   if (f.server_name) out.push({ label: '服务器', value: String(f.server_name) })
   if (f.version) out.push({ label: '版本', value: String(f.version), mono: true })
   return out
@@ -89,58 +80,43 @@ async function onTest(): Promise<void> {
 
 <template>
   <article class="svc-panel cfg-panel" data-panel="emby">
-    <PanelHeader
+    <CfgHero
       :icon="EMBY_ICON"
-      service="emby"
       title="Emby Server"
       subtitle="媒体库 · 封面 · 首页"
-      :show-status-pill="false"
+      service="emby"
+      background="emby"
+      :facts="facts"
+      action-text="测试连接"
+      action-title="用表单里的地址和 Key 请求 /Users 和 /System/Info/Public：证明本服务连得上 Emby、Key 有效，不证明你的浏览器能打开这个地址"
+      :action-busy="services.emby?.status === 'loading'"
+      @action="onTest"
     />
     <div class="svc-panel-body">
-      <div class="cfg-overview">
-        <ProbeCard
-          service="emby"
-          background="emby"
-          :facts="facts"
-          action-text="测试连接"
-          :action-busy="services.emby?.status === 'loading'"
-          @action="onTest"
-        >
-          <template #note>
-            测试用表单里的地址和 Key 请求 <code>/Users</code> 和
-            <code>/System/Info/Public</code>，证明本服务连得上 Emby、Key
-            有效；不证明管理员的浏览器能打开这个地址。
-          </template>
-        </ProbeCard>
-      </div>
+      <CfgGroup
+        title="连接"
+        desc="通知由 Emby 推送触发，不填这里也能收到。地址和 Key 用于本服务主动访问 Emby：拼海报和背景图、首页统计和「最近入库」、媒体去重扫描。"
+      >
+        <FieldInput
+          id="settings_emby_base_url"
+          label="Emby 地址"
+          type="url"
+          placeholder="http://192.168.1.100:8096"
+          hint="首页「最近入库」的跳转链接也用它拼成，所以你的浏览器也要能打开。"
+        />
+        <FieldSecret
+          id="settings_emby_api_key"
+          label="API Key"
+          placeholder="在 Emby 管理后台生成"
+        />
+      </CfgGroup>
 
-      <CfgSection title="连接" :collapsible="false">
-        <p class="cfg-sec-desc">
-          通知由 Emby 推送触发，不需要这里的地址和 Key，不填也能收到通知。它们用于本服务主动访问
-          Emby：拼海报和背景图地址、缺横图时回查、首页统计和「最近入库」、媒体去重扫描。
-        </p>
-        <div class="cfg-grid">
-          <FieldInput
-            id="settings_emby_base_url"
-            label="Emby 地址"
-            type="url"
-            placeholder="http://192.168.1.100:8096"
-            hint="可以省略 http://，末尾的 / 会自动去掉。首页「最近入库」的跳转链接也用它拼成，所以还要能在你的浏览器里打开。"
-          />
-          <FieldSecret
-            id="settings_emby_api_key"
-            label="API Key"
-            placeholder="在 Emby 管理后台生成"
-          />
-        </div>
-      </CfgSection>
-
-      <CfgSection title="横图等待" :meta="waitMeta" open>
+      <CfgGroup title="横图等待" :meta="waitMeta">
         <FieldSwitch
           id="settings_emby_wait_image"
           :fallback="true"
           label="等待 Emby 生成横图"
-          desc="本地 fanart、Emby 背景图、TMDB 背景图都没有时才会等待：默认每 3 秒查一次 Emby 是否已有背景图，超时就改用海报发出通知。只等横图，不等海报，也不会让 Emby 去抓取。"
+          desc="本地 fanart、Emby 背景图和 TMDB 背景图都没有时，每 3 秒查一次 Emby；超时就改用海报发出通知。"
         />
         <FieldInput
           id="settings_emby_wait_image_max"
@@ -149,12 +125,10 @@ async function onTest(): Promise<void> {
           suffix="秒"
           integer
           strict
-          :presets="WAIT_PRESETS"
           :disabled="!waitEnabled"
-          :hint="`0 或负数表示不等待。等待期间占用一个通知协程（当前共 ${workerCount} 个），设得太长会拖慢其他通知；每次查询最多 8 秒，实际耗时可能比设定值多几秒。`"
+          :hint="`0 表示不等待。等待期间占用一个通知协程（共 ${workerCount} 个），设得太长会拖慢其他通知。`"
         />
-        <CfgNote>这一面板的设置保存后立即生效，不需要重启。</CfgNote>
-      </CfgSection>
+      </CfgGroup>
     </div>
   </article>
 </template>

@@ -3,18 +3,17 @@
 // 这 4 项只保护 POST /emby/webhook（core/webhook_security.py verify_emby_webhook）：
 // 先比对来源 IP（可选），再比对查询参数 ?token=（可选）。不是签名，也不读请求头。
 // /notify/mediahelp、/cd2/task、TG Bot webhook 各用各的密钥，不受这里影响。
-// 概览卡的风险提示按表单当前值实时计算；侧栏状态点按已保存的配置计算（store.buildWebhookDerivedState）。
+// 顶部的风险提示按表单当前值实时计算；侧栏状态点按已保存的配置计算（store.buildWebhookDerivedState）。
 
 import { computed } from 'vue'
 import { storeToRefs } from 'pinia'
 import FieldSecret from '../FieldSecret.vue'
 import FieldSwitch from '../FieldSwitch.vue'
 import FieldTags from '../FieldTags.vue'
-import CfgSection from '../CfgSection.vue'
+import CfgGroup from '../CfgGroup.vue'
 import CfgNote from '../CfgNote.vue'
 import CfgCopy from '../CfgCopy.vue'
-import PanelHeader from '../PanelHeader.vue'
-import ProbeCard, { type ProbeFact } from '../ProbeCard.vue'
+import CfgHero, { type HeroFact } from '../CfgHero.vue'
 import { useConfigStore } from '../../store'
 import { isPhantom } from '../../utils'
 
@@ -72,12 +71,12 @@ const risks = computed<string[]>(() => {
     out.push('既没有 Secret 也没有 IP 白名单：任何能访问本服务的来源都可以调用。')
   }
   if (trustProxy.value && trustedCount.value === 0) {
-    out.push('开了「信任代理头」，但可信代理列表为空：这个开关目前不起作用。')
+    out.push('开了「信任代理头」，但可信代理为空：这个开关目前不起作用。')
   }
   return out
 })
 
-const facts = computed<ProbeFact[]>(() => [
+const facts = computed<HeroFact[]>(() => [
   {
     label: 'Token 校验',
     value: secretOn.value ? '开' : '关',
@@ -102,95 +101,75 @@ const proxyMeta = computed(() =>
 
 <template>
   <article class="svc-panel cfg-panel" data-panel="webhook">
-    <PanelHeader
+    <CfgHero
       :icon="WEBHOOK_ICON"
-      service="webhook"
       title="Webhook 安全"
       subtitle="Emby 回调鉴权"
-      :show-status-pill="false"
-    />
+      :tone="risks.length ? 'warn' : 'ok'"
+      :label="risks.length ? '有风险' : '已防护'"
+      :facts="facts"
+    >
+      <CfgNote v-for="r in risks" :key="r" tone="warn">{{ r }}</CfgNote>
+    </CfgHero>
     <div class="svc-panel-body">
-      <div class="cfg-overview">
-        <ProbeCard
-          :tone="risks.length ? 'warn' : 'ok'"
-          :label="risks.length ? '有风险' : '已防护'"
-          :facts="facts"
-        >
-          <CfgCopy
-            label="在 Emby 里填写的回调地址"
-            code-id="webhook-callback"
-            :value="callback.show"
-            :copy-value="callback.copy"
-            :badge="callback.badge"
-            :badge-tone="callback.tone"
-          />
-          <ul v-if="risks.length" class="webhook-risks" role="status">
-            <li v-for="r in risks" :key="r">{{ r }}</li>
-          </ul>
-          <template #note>
-            地址按当前浏览器访问的地址拼成；Emby
-            访问本服务用的地址可能不同，请按实际情况替换。风险提示按表单当前值实时计算；左侧状态点按已保存的配置计算。
-          </template>
-        </ProbeCard>
-      </div>
+      <CfgGroup title="回调地址">
+        <CfgCopy
+          label="填到 Emby 里的地址"
+          desc="按当前浏览器访问的地址拼成；Emby 访问本服务用的地址不同时请替换。"
+          code-id="webhook-callback"
+          :value="callback.show"
+          :copy-value="callback.copy"
+          :badge="callback.badge"
+          :badge-tone="callback.tone"
+        />
+      </CfgGroup>
 
-      <CfgSection title="Token 校验" :collapsible="false">
+      <CfgGroup
+        title="Token 校验"
+        footnote="服务端只比对查询参数 ?token=，不是签名，也不读请求头。保存后立即生效。"
+      >
         <FieldSecret
           id="settings_webhook_secret"
           label="Webhook Secret"
           placeholder="留空表示不校验"
-          hint="在 Emby 里填的回调地址要带 ?token=<Secret>；服务端只比对这个查询参数，不是签名，也不读请求头。"
+          hint="Emby 里的回调地址要带 ?token=<Secret>。"
         />
-        <CfgNote tone="warn"> Secret 放在 URL 里，会出现在 Emby、反向代理和访问日志中。 </CfgNote>
-        <p class="cfg-sec-desc">这一面板的 4 项保存后立即生效，每次请求都会重新读取配置。</p>
-      </CfgSection>
+        <CfgNote tone="warn">Secret 放在 URL 里，会出现在 Emby、反向代理和访问日志中。</CfgNote>
+      </CfgGroup>
 
-      <CfgSection title="来源 IP" :collapsible="false">
+      <CfgGroup
+        title="来源 IP"
+        footnote="比对的是直接连上来的地址。部署在反向代理或 Docker 网关后面时，这里看到的是代理的地址，要配合下面的反向代理设置。"
+      >
         <FieldTags
           id="settings_webhook_allowed_ips"
           label="允许的来源 IP"
           kind="ip"
-          placeholder="例如 192.168.1.10 或 10.0.0.0/8，回车添加"
+          placeholder="192.168.1.10 或 10.0.0.0/8，回车添加"
           :invalid-hint="IP_INVALID_HINT"
-          empty-text="留空表示不限制来源。"
-          hint="支持单个 IPv4、IPv6 和 CIDR。"
+          empty-text="留空表示不限制来源。支持 IPv4、IPv6 和 CIDR。"
+          hint="支持 IPv4、IPv6 和 CIDR。"
         />
-        <CfgNote>
-          比对的是直接连上来的地址。部署在反向代理或 Docker
-          网关后面时，这里看到的是代理的地址，要配合下面的反向代理设置。
-        </CfgNote>
-      </CfgSection>
+      </CfgGroup>
 
-      <CfgSection title="反向代理" :meta="proxyMeta">
+      <CfgGroup title="反向代理" :meta="proxyMeta">
         <FieldSwitch
           id="settings_webhook_trust_proxy"
           label="信任代理头"
-          desc="只有直连地址属于下面的可信代理时，才采用 X-Forwarded-For 最左边的地址（没有时用 X-Real-IP）。单独打开没有效果。"
+          desc="直连地址属于可信代理时，改用 X-Forwarded-For 最左边的地址（没有时用 X-Real-IP）。"
         />
         <FieldTags
           id="settings_webhook_trusted_proxy_ips"
           label="可信代理 IP"
           kind="ip"
-          placeholder="例如 172.17.0.1，回车添加"
+          placeholder="172.17.0.1，回车添加"
           :invalid-hint="IP_INVALID_HINT"
           hint="反向代理或 Docker 网关的地址，支持 CIDR。"
         />
         <CfgNote v-if="trustProxy && !trustedCount" tone="warn">
-          已开启「信任代理头」，但可信代理列表为空：后端会忽略代理头，按直连地址比对。
+          可信代理为空：后端会忽略代理头，按直连地址比对。
         </CfgNote>
-      </CfgSection>
+      </CfgGroup>
     </div>
   </article>
 </template>
-
-<style scoped>
-.webhook-risks {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding-left: 18px;
-  font-size: var(--fs-sm);
-  line-height: 1.55;
-  color: var(--state-warning);
-}
-</style>
