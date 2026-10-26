@@ -42,7 +42,9 @@ Rapid 九个分享来源目前只能手贴 Cookie/令牌，小白难以完成。
 - 一次性的确认结果（百度临时 BDUSS、天翼 redirectURL 与会话）存进会话 state，后续交换临时失败时只重试交换；上游明确拒绝时直接失败，提示重新扫码。
 - 百度 `unicast` 无事件时挂起约 30 秒返回 `errno=1`：读超时 35 秒并视为继续等待，前端单次轮询超时放宽到 45 秒。
 - 跟随跳转一律手动、只在本网盘域名内（`*.baidu.com`、`*.189.cn`）；Cookie 用 jar 自身的域名/路径规则计算，避免混入通行证域的同名 Cookie。
-- 实测范围：七个来源均用官方端点完成取码 + 首轮轮询（pending）；天翼 `ssoLogin` / `getSessionForPC` 的拒绝形态用无效参数实测。未做任何真实扫码登录，扫码后的交换步骤以协议测试覆盖。
+- 实测范围：七个来源均用官方端点完成取码 + 首轮轮询（pending）；天翼 `ssoLogin` / `getSessionForPC` 的拒绝形态用无效参数实测。
+- 真机扫码（2026-10-26/27）：百度成功。天翼手机确认、`getSessionForPC` 成功，但 `ssoLogin` 换不到 `COOKIE_LOGIN_USER`：跟完跳转后实测逐跳为 `302 ssoLogin → 301 / → 301 /web → 200 /web/`，全程无 Set-Cookie（会话被接受，但不下发网页 Cookie；无效 sessionKey 才回 400 `InvalidSessionKey`）。
+- 天翼网页 Cookie 现为两步：先试 `ssoLogin`（跟随 189.cn 内跳转）；拿不到再走网页端 SSO——`loginUrl.action → unifyAccountLogin → callbackUnify`，凭扫码确认响应下发的 `SSON` 自动登录并下发 `COOKIE_LOGIN_USER`（ChenyangGao/p189client：`login_qrcode_state` 收确认响应 Cookie、`login_with_sso_cookie` 凭 SSON 登录）。两步都失败时日志记两段逐跳（状态码 / 主机+路径 / Cookie 名 / 上游错误码）和 jar 里有无 SSON，不含 Cookie 值与查询串。待真机复测。
 
 ## 不变量与风险
 

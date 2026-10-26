@@ -437,32 +437,82 @@ async def test_baidu_qr_image_must_come_from_passport_and_be_png() -> None:
 
 _UUID_URL = "https://open.e.189.cn/api/account/qrClient?uuid=U1"
 _PC_REDIRECT = "https://m.cloud.189.cn/zhuanti/2020/loginErrorPc/index.html?token=synthetic"
+_189_LOGIN_PAGE = "/api/logbox/separate/web/index.html?appId=9317140619&lt=LT1&reqId=REQ1&encryptUrl=x"
 
 
-def _cloud189_routes(states: list[dict], *, session: httpx.Response | None = None, sso: httpx.Response | None = None, seen: list | None = None):
+def _redirect(location: str):
+    return lambda _request: httpx.Response(302, headers={"location": location})
+
+
+def _html(content_type: str | None = "text/html"):
+    return lambda _request: httpx.Response(200, text="<html></html>", headers={"content-type": content_type} if content_type else None)
+
+
+def _assert_logbox_headers(request: httpx.Request) -> None:
+    assert (request.headers["lt"], request.headers["reqId"]) == ("LT1", "REQ1")
+
+
+def _189_unify_account(request: httpx.Request) -> httpx.Response:
+    # 统一认证：带着扫码确认时下发的 SSON 就直接回调网页端（SSO），没有就落到登录页。
+    if "SSON=" in request.headers.get("cookie", ""):
+        return httpx.Response(302, headers={"location": "https://cloud.189.cn/api/portal/callbackUnify.do?paras=synthetic"})
+    return httpx.Response(302, headers={"location": _189_LOGIN_PAGE})
+
+
+def _189_callback_unify(_request: httpx.Request) -> httpx.Response:
+    web_cookie = "COOKIE_LOGIN_USER=FROMSSO; Domain=cloud.189.cn; Path=/; HttpOnly"
+    return httpx.Response(302, headers={"location": "https://cloud.189.cn/web/redirect.html", "set-cookie": web_cookie})
+
+
+def _189_app_conf(request: httpx.Request) -> httpx.Response:
+    _assert_logbox_headers(request)
+    assert parse_qs(request.content.decode())["appKey"] == ["9317140619"]
+    return _json({"result": "0", "data": {"paramId": "P1", "returnUrl": "https://m.cloud.189.cn/zhuanti/2020/loginErrorPc/index.html"}})
+
+
+def _189_get_uuid(request: httpx.Request) -> httpx.Response:
+    _assert_logbox_headers(request)
+    return _json({"result": 0, "uuid": _UUID_URL, "encryuuid": "E1"})
+
+
+# 与用例参数无关的天翼端点（登录页、网页 SSO 链路、取码），按路径分发。
+_189_STATIC = {
+    "/api/portal/unifyLoginForPC.action": _redirect("https://open.e.189.cn/api/logbox/oauth2/unifyAccountLogin.do?appId=9317140619"),
+    "/api/portal/loginUrl.action": _redirect("https://open.e.189.cn/api/logbox/oauth2/unifyAccountLogin.do?appId=cloud"),
+    "/api/logbox/oauth2/unifyAccountLogin.do": _189_unify_account,
+    "/api/portal/callbackUnify.do": _189_callback_unify,
+    "/": _html(),
+    "/web/redirect.html": _html(),
+    "/api/logbox/separate/web/index.html": _html(None),
+    "/api/logbox/oauth2/appConf.do": _189_app_conf,
+    "/api/logbox/oauth2/getUUID.do": _189_get_uuid,
+}
+
+
+def _cloud189_routes(
+    states: list[dict],
+    *,
+    session: httpx.Response | None = None,
+    sso: httpx.Response | None = None,
+    landing: httpx.Response | None = None,
+    seen: list | None = None,
+):
     remaining = iter(states)
 
     def handler(request: httpx.Request) -> httpx.Response:
         if seen is not None:
             seen.append(request)
         path = request.url.path
-        form = parse_qs(request.content.decode()) if request.method == "POST" else {}
-        if path == "/api/portal/unifyLoginForPC.action":
-            return httpx.Response(302, headers={"location": "https://open.e.189.cn/api/logbox/oauth2/unifyAccountLogin.do?appId=9317140619"})
-        if path == "/api/logbox/oauth2/unifyAccountLogin.do":
-            return httpx.Response(302, headers={"location": "/api/logbox/separate/web/index.html?appId=9317140619&lt=LT1&reqId=REQ1&encryptUrl=x"})
-        if path == "/api/logbox/separate/web/index.html":
-            return httpx.Response(200, text="<html></html>")
-        if path.startswith("/api/logbox/oauth2/"):
-            assert (request.headers["lt"], request.headers["reqId"]) == ("LT1", "REQ1")
-        if path == "/api/logbox/oauth2/appConf.do":
-            assert form["appKey"] == ["9317140619"]
-            return _json({"result": "0", "data": {"paramId": "P1", "returnUrl": "https://m.cloud.189.cn/zhuanti/2020/loginErrorPc/index.html"}})
-        if path == "/api/logbox/oauth2/getUUID.do":
-            return _json({"result": 0, "uuid": _UUID_URL, "encryuuid": "E1"})
+        static = _189_STATIC.get(path)
+        if static is not None:
+            return static(request)
         if path == "/api/logbox/oauth2/qrcodeLoginState.do":
+            _assert_logbox_headers(request)
+            form = parse_qs(request.content.decode())
             assert (form["uuid"], form["encryuuid"], form["paramId"]) == ([_UUID_URL], ["E1"], ["P1"])
-            return _json(next(remaining))
+            state = dict(next(remaining))
+            set_cookie = state.pop("set_cookie", None)
+            return _json(state, headers={"set-cookie": set_cookie} if set_cookie else None)
         if path == "/getSessionForPC.action":
             assert parse_qs(urlsplit(str(request.url)).query)["redirectURL"] == [_PC_REDIRECT]
             assert request.headers["accept"].startswith("application/json")
@@ -473,6 +523,8 @@ def _cloud189_routes(states: list[dict], *, session: httpx.Response | None = Non
                 302,
                 headers={"location": "https://cloud.189.cn/main.action", "set-cookie": "COOKIE_LOGIN_USER=WEBCOOKIE; Domain=cloud.189.cn; Path=/; HttpOnly"},
             )
+        if path == "/main.action":
+            return landing or httpx.Response(200, text="<html></html>", headers={"content-type": "text/html"})
         raise AssertionError(request.url)
 
     return handler
@@ -524,6 +576,83 @@ async def test_cloud189_exchange_rejections_fail_without_saving(broken: dict) ->
     assert result.status == "failed"
     assert result.values == {}
     assert "synthetic" not in (result.message or "")
+
+
+async def test_cloud189_web_cookie_set_on_a_later_sso_hop_is_collected() -> None:
+    # 真机扫码（2026-10-26）：手机确认、getSessionForPC 成功，但 ssoLogin 首个响应没带 COOKIE_LOGIN_USER。
+    # tickstep/cloudpan189-api 与 bookstairs/bookhunter 都是跟完 ssoLogin 的跳转后才从 jar 取 Cookie。
+    sso = httpx.Response(302, headers={"location": "https://cloud.189.cn/main.action"})
+    landing = httpx.Response(
+        200, text="<html></html>", headers={"content-type": "text/html", "set-cookie": "COOKIE_LOGIN_USER=LATERHOP; Domain=cloud.189.cn; Path=/; HttpOnly"}
+    )
+    seen: list[httpx.Request] = []
+    handler = _cloud189_routes([{"status": 0, "redirectUrl": _PC_REDIRECT}], sso=sso, landing=landing, seen=seen)
+    adapter = Cloud189QrLogin()
+    async with _client(handler) as client:
+        challenge = await adapter.start(client)
+        done = await adapter.poll(client, challenge.state)
+    assert done.status == "authorized"
+    assert done.values["cookie"] == "COOKIE_LOGIN_USER=LATERHOP"
+    assert [r.url.path for r in seen][-2:] == ["/api/portal/ssoLogin.action", "/main.action"]
+
+
+async def test_cloud189_falls_back_to_web_sso_with_the_qr_sson_cookie() -> None:
+    # 真机扫码（2026-10-27）逐跳：ssoLogin 302 → cloud.189.cn/ → /web → /web/ 200，全程无 Set-Cookie（会话被接受但不下发网页 Cookie）。
+    # 兜底按 ChenyangGao/p189client：扫码确认响应会下发 SSON，网页端 loginUrl → unifyAccountLogin 凭它直接回调 callbackUnify 下发 COOKIE_LOGIN_USER。
+    sso = httpx.Response(302, headers={"location": "https://cloud.189.cn/"})
+    confirmed = {"status": 0, "redirectUrl": _PC_REDIRECT, "set_cookie": "SSON=QRSSON; Domain=e.189.cn; Path=/; HttpOnly"}
+    seen: list[httpx.Request] = []
+    adapter = Cloud189QrLogin()
+    async with _client(_cloud189_routes([confirmed], sso=sso, seen=seen)) as client:
+        challenge = await adapter.start(client)
+        done = await adapter.poll(client, challenge.state)
+    assert done.status == "authorized"
+    assert done.values == {"cookie": "COOKIE_LOGIN_USER=FROMSSO", "session_key": "SK", "session_secret": "SS"}
+    unify = [r for r in seen if r.url.path == "/api/logbox/oauth2/unifyAccountLogin.do"]
+    assert "SSON=QRSSON" in unify[-1].headers.get("cookie", "")
+    assert all(r.url.host.endswith("189.cn") for r in seen)
+
+
+async def test_cloud189_sso_never_follows_a_redirect_off_189() -> None:
+    sso = httpx.Response(302, headers={"location": "https://evil.example.com/collect"})
+    seen: list[httpx.Request] = []
+    adapter = Cloud189QrLogin()
+    async with _client(_cloud189_routes([{"status": 0, "redirectUrl": _PC_REDIRECT}], sso=sso, seen=seen)) as client:
+        challenge = await adapter.start(client)
+        result = await adapter.poll(client, challenge.state)
+    assert result.status == "failed"
+    assert all(r.url.host.endswith("189.cn") for r in seen)
+
+
+async def test_cloud189_missing_web_cookie_logs_safe_diagnostics(caplog: pytest.LogCaptureFixture) -> None:
+    # 之前只记一句"凭据交换未完成"，看不出卡在哪一跳；诊断要有状态码/路径/Cookie 名/上游错误码，但不能有值和查询串。
+    session = _json({"res_code": 0, "sessionKey": "SECRETKEY189", "sessionSecret": "SECRETSEC189"})
+    sso = httpx.Response(
+        400,
+        json={"errorCode": "InvalidSessionKey", "errorMsg": "cookieUserSession is null or invalid"},
+        headers={"set-cookie": "COOKIE_LOGIN_USER=; Max-Age=0; Domain=cloud.189.cn; Path=/"},
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/portal/ssoLogin.action":
+            assert parse_qs(urlsplit(str(request.url)).query)["sessionKey"] == ["SECRETKEY189"]
+            return sso
+        return _cloud189_routes([{"status": 0, "redirectUrl": _PC_REDIRECT}], session=session)(request)
+
+    caplog.set_level("WARNING", logger="services.netdisk_rapid.login.cloud189")
+    adapter = Cloud189QrLogin()
+    async with _client(handler) as client:
+        challenge = await adapter.start(client)
+        result = await adapter.poll(client, challenge.state)
+    assert result.status == "failed"
+    text = "\n".join(r.getMessage() for r in caplog.records if r.name == "services.netdisk_rapid.login.cloud189")
+    assert "400" in text and "/api/portal/ssoLogin.action" in text
+    assert "InvalidSessionKey" in text and "COOKIE_LOGIN_USER" in text
+    # 网页 SSO 兜底也要留痕：落到登录页、且 Cookie jar 里没有 SSON，下一步该查什么一眼可见。
+    assert "/api/portal/loginUrl.action" in text and "/api/logbox/separate/web/index.html" in text
+    assert "SSON" in text
+    assert "SECRETKEY189" not in text and "SECRETSEC189" not in text and "sessionKey=" not in text
+    assert "lt=" not in text and "reqId=" not in text
 
 
 async def test_cloud189_transient_session_error_retries_exchange_only() -> None:
