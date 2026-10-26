@@ -244,3 +244,76 @@ describe('Native share API', () => {
     unmount()
   })
 })
+
+describe('Source login API', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  it('login.start/poll/cancel 走 login-sessions 资源并解包 envelope', async () => {
+    const session = {
+      session_id: 'sid/1',
+      provider_id: 'aliyun',
+      method: 'qr',
+      status: 'pending',
+      message: null,
+      expires_at: '2026-01-01T00:02:00+00:00',
+      configured: false,
+    }
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        jsonResponse({ success: true, data: { ...session, qr_image: 'data:x' } }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({ success: true, data: { ...session, status: 'scanned' } }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({ success: true, data: { session_id: 'sid/1', cancelled: true } }),
+      )
+    const { api, unmount } = withRapidApi(fetchMock)
+
+    await expect(api.login.start('aliyun', 'qr')).resolves.toMatchObject({ qr_image: 'data:x' })
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/netdisk-rapid/login-sessions')
+    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({
+      method: 'POST',
+      body: JSON.stringify({ provider_id: 'aliyun', method: 'qr' }),
+    })
+
+    await expect(api.login.poll('sid/1')).resolves.toMatchObject({ status: 'scanned' })
+    expect(fetchMock.mock.calls[1]?.[0]).toBe('/api/netdisk-rapid/login-sessions/sid%2F1')
+
+    await api.login.cancel('sid/1')
+    expect(fetchMock.mock.calls[2]?.[0]).toBe('/api/netdisk-rapid/login-sessions/sid%2F1')
+    expect(fetchMock.mock.calls[2]?.[1]).toMatchObject({ method: 'DELETE' })
+    unmount()
+  })
+
+  it('login.poll 容忍约 30 秒的上游长轮询（百度），45 秒才判超时', async () => {
+    vi.useFakeTimers()
+    try {
+      const fetchMock = vi.fn<typeof fetch>(
+        (_input, init) =>
+          new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () =>
+              reject(new DOMException('aborted', 'AbortError')),
+            )
+          }),
+      )
+      const { api, unmount } = withRapidApi(fetchMock)
+      const outcome = api.login.poll('sid').then(
+        () => 'resolved',
+        (error: Error) => error.name,
+      )
+      await vi.advanceTimersByTimeAsync(40_000)
+      const early = await Promise.race([outcome, Promise.resolve('still-waiting')])
+      expect(early).toBe('still-waiting')
+      await vi.advanceTimersByTimeAsync(6_000)
+      await expect(outcome).resolves.toBe('TimeoutError')
+      unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})

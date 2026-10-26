@@ -32,6 +32,13 @@ class RapidSourceConfigureRequest(BaseModel):
     values: dict[str, str]
 
 
+class RapidSourceLoginStartRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    provider_id: str = Field(min_length=1, max_length=32)
+    method: Literal["qr"]
+
+
 class RapidShareRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
