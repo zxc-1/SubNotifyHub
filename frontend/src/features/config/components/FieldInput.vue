@@ -3,11 +3,10 @@
 // 旧版蓝本：static/admin_config/src/components/fieldInput.js + styles/forms.css
 // 可选：suffix（单位）、presets（快捷值）、integer（只收整数）。
 // strict=true 表示 min/max/integer 和后端 Settings 校验一致：越界时就地提示「保存会失败」。
-// 排版交给 CfgField：在 CfgSection 里是一张设置卡片（hint 是卡片底部的说明）。
+// 排版交给 CfgField：标签 → 输入框 → 说明；wide 表示在两列表单里占满一行。
 
 import { computed } from 'vue'
 import { useConfigStore } from '../store'
-import { useTileLayout } from '../layout'
 import CfgField from './CfgField.vue'
 
 interface Preset {
@@ -40,7 +39,6 @@ interface Props {
 const props = withDefaults(defineProps<Props>(), { type: 'text', icon: '', error: '' })
 
 const store = useConfigStore()
-const tile = useTileLayout()
 
 const value = computed({
   get: () => {
@@ -81,8 +79,8 @@ const numberError = computed<string>(() => {
 })
 
 const errorText = computed(() => props.error || numberError.value)
-// 设置卡片里说明和错误各占一行，可以同时显示；上下排列时出错就只显示错误。
-const hintShown = computed(() => (props.hint ? tile || !errorText.value : false))
+// 出错时只显示错误，不同时显示说明。
+const hintShown = computed(() => !!props.hint && !errorText.value)
 const describedBy = computed(() => {
   const ids = [
     errorText.value ? `${props.id}__error` : '',
@@ -108,7 +106,7 @@ function applyPreset(p: Preset): void {
     :required="required"
     :desc="hintShown ? hint : ''"
     :desc-id="`${id}__hint`"
-    :wide="wide"
+    :class="{ 'cfg-span': wide }"
     :disabled="disabled"
   >
     <div class="field-input-wrap" :class="{ 'has-icon': !!icon, 'has-suffix': !!suffix }">

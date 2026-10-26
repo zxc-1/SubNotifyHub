@@ -1,12 +1,11 @@
 <script setup lang="ts">
-// features/config/components/FieldTune.vue —— 数值设置卡片
-// 标题行右侧是当前值的人话读数（强调色），下面是快捷值胶囊 + 自定义输入，或一条带刻度的滑杆。
+// features/config/components/FieldTune.vue —— 数值字段：标签行右侧是当前值的人话写法，下面是快捷值 + 输入框
+// range=true 时换成一条带刻度的滑杆：只在后端有明确上下限、取值连续的字段上用。
 // strict=true 表示 min/max/integer 和后端 Settings 校验一致：越界时就地提示「保存会失败」。
-// 只在服务面板（CfgSection 里）使用；Rapid 面板和弹窗仍用 FieldInput。
+// compact=true 用在面板自己的窄卡片里：不显示快捷值，只有一个带单位的小输入框。
 
 import { computed } from 'vue'
 import { useConfigStore } from '../store'
-import CfgTile from './CfgTile.vue'
 
 interface Preset {
   value: number
@@ -23,14 +22,14 @@ interface Props {
   integer?: boolean
   strict?: boolean
   presets?: Preset[]
-  // 滑杆模式：只在后端有明确上下限、取值连续的字段上用
   range?: boolean
   scale?: Preset[]
-  // 读数的写法；不传时是「值 + 单位」
+  // 当前值的写法；不传时是「值 + 单位」
   format?: (n: number) => string
   hint?: string
   disabled?: boolean
-  disabledReadout?: string
+  disabledText?: string
+  compact?: boolean
   wide?: boolean
 }
 const props = withDefaults(defineProps<Props>(), {
@@ -38,14 +37,13 @@ const props = withDefaults(defineProps<Props>(), {
   presets: () => [],
   scale: () => [],
   hint: '',
-  disabledReadout: '',
+  disabledText: '',
 })
 
 const store = useConfigStore()
 
-const raw = computed(() => store.current[props.id])
 const num = computed<number | null>(() => {
-  const v = raw.value
+  const v = store.current[props.id]
   if (v == null || v === '') return null
   const n = Number(v)
   return Number.isFinite(n) ? n : null
@@ -60,8 +58,8 @@ const error = computed(() => {
   return ''
 })
 
-const readout = computed(() => {
-  if (props.disabled && props.disabledReadout) return props.disabledReadout
+const valueText = computed(() => {
+  if (props.disabled && props.disabledText) return props.disabledText
   if (num.value == null) return '未设置'
   if (props.format) return props.format(num.value)
   return `${num.value}${props.unit ? ` ${props.unit}` : ''}`
@@ -72,7 +70,6 @@ const describedBy = computed(() => {
   return ids.filter(Boolean).join(' ') || undefined
 })
 
-// 滑杆填充：0–1；首尾刻度与滑块在 min/max 时的中心对齐（见 CSS --thumb）。
 const lo = computed(() => props.min ?? 0)
 const hi = computed(() => props.max ?? 100)
 const fill = computed(() => {
@@ -97,16 +94,13 @@ function pick(p: Preset): void {
 </script>
 
 <template>
-  <CfgTile
-    :label="label"
-    :label-for="id"
-    :readout="readout"
-    :readout-tone="disabled ? 'muted' : 'accent'"
-    :hint="hint"
-    :hint-id="`${id}__hint`"
-    :wide="wide"
-    :disabled="disabled"
-  >
+  <div class="form-group cfg-tune" :class="{ 'is-disabled': disabled, compact, 'cfg-span': wide }">
+    <div class="cfg-field-head">
+      <label class="form-label" :for="id">{{ label }}</label>
+      <span v-if="!compact" class="cfg-tune-value" :class="{ muted: disabled || num == null }">{{
+        valueText
+      }}</span>
+    </div>
     <template v-if="range">
       <input
         :id="id"
@@ -118,7 +112,7 @@ function pick(p: Preset): void {
         :value="num ?? lo"
         :style="{ '--fill': String(fill) }"
         :disabled="disabled"
-        :aria-valuetext="readout"
+        :aria-valuetext="valueText"
         :aria-describedby="describedBy"
         @input="setNumber(($event.target as HTMLInputElement).value)"
       />
@@ -132,43 +126,37 @@ function pick(p: Preset): void {
         >
       </div>
     </template>
-    <template v-else>
-      <div v-if="presets.length" class="cfg-chips" role="group" :aria-label="`${label}预设`">
-        <button
-          v-for="p in presets"
-          :key="p.value"
-          type="button"
-          class="cfg-chip"
-          :aria-pressed="num === p.value ? 'true' : 'false'"
+    <div v-else class="cfg-tune-row">
+      <button
+        v-for="p in compact ? [] : presets"
+        :key="p.value"
+        type="button"
+        class="cfg-chip"
+        :aria-pressed="num === p.value ? 'true' : 'false'"
+        :disabled="disabled"
+        @click="pick(p)"
+      >
+        {{ p.label }}
+      </button>
+      <span class="cfg-numbox" :class="{ invalid: !!error }">
+        <input
+          :id="id"
+          type="number"
+          :inputmode="integer ? 'numeric' : 'decimal'"
+          :min="min"
+          :max="max"
+          :step="step ?? (integer ? 1 : 'any')"
+          :value="num ?? ''"
           :disabled="disabled"
-          @click="pick(p)"
-        >
-          {{ p.label }}
-        </button>
-      </div>
-      <div class="cfg-custom">
-        <span v-if="presets.length" class="cfg-custom-label" aria-hidden="true">自定义</span>
-        <span class="cfg-numbox" :class="{ invalid: !!error }">
-          <input
-            :id="id"
-            type="number"
-            :inputmode="integer ? 'numeric' : 'decimal'"
-            :min="min"
-            :max="max"
-            :step="step ?? (integer ? 1 : 'any')"
-            :value="num ?? ''"
-            :disabled="disabled"
-            :aria-invalid="error ? 'true' : undefined"
-            :aria-describedby="describedBy"
-            autocomplete="off"
-            @input="setNumber(($event.target as HTMLInputElement).value)"
-          />
-          <span v-if="unit" class="cfg-numbox-unit" aria-hidden="true">{{ unit }}</span>
-        </span>
-      </div>
-    </template>
-    <template v-if="error" #below>
-      <span :id="`${id}__error`" class="form-error" role="alert">{{ error }}</span>
-    </template>
-  </CfgTile>
+          :aria-invalid="error ? 'true' : undefined"
+          :aria-describedby="describedBy"
+          autocomplete="off"
+          @input="setNumber(($event.target as HTMLInputElement).value)"
+        />
+        <span v-if="unit" class="cfg-numbox-unit" aria-hidden="true">{{ unit }}</span>
+      </span>
+    </div>
+    <span v-if="error" :id="`${id}__error`" class="form-error" role="alert">{{ error }}</span>
+    <span v-if="hint" :id="`${id}__hint`" class="form-hint">{{ hint }}</span>
+  </div>
 </template>

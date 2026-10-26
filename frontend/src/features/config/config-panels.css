@@ -1,25 +1,44 @@
-/* config-panels.css —— 九个服务面板（Rapid 除外）的面板级样式
+/* config-panels.css —— 九个服务面板（Rapid 除外）共用的基础样式
  * 选择器全部限定在 .cfg-panel 下：Rapid 面板由另一个工作树负责，这里不影响它。
- * 结构：CfgHero（头部）→ 概览链路 CfgFlow → 若干 CfgSection（标题 + 两列设置卡片 CfgTile）。
- * 视觉语言和 Rapid 面板一致：强调色读数、胶囊快捷值、带刻度的滑杆、开启时点亮的卡片。
+ * 每个面板的主体（服务器卡、凭证卡、流水线、拓扑图……）各自设计，样式写在面板的 scoped 里；
+ * 这里只放它们共用的零件：卡片外壳、表单栅格、徽标、快捷值、数值框、滑杆、次要分区。
  */
 
 .legacy-page-config .cfg-panel {
-  --thumb: 20px;
+  --thumb: 18px;
   /* 卡片按内容高度显示，不再拉伸到和左侧 rail 等高。 */
   flex: 0 0 auto;
 }
 
-/* ===== 概览 ===== */
-.legacy-page-config .cfg-panel .cfg-overview {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding-top: 18px;
+/* shared-base 给 .form-label 加了大写，中英混排会出现「EMBY 地址」。 */
+.legacy-page-config .cfg-panel .form-label {
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: var(--fs-base);
+  font-weight: 500;
+  color: var(--text-strong);
+}
+.legacy-page-config .cfg-panel .form-group + .form-group {
+  margin-top: 0;
+}
+.legacy-page-config .cfg-panel .form-hint {
+  line-height: 1.6;
+  color: var(--text-faint);
+}
+.legacy-page-config .cfg-panel .form-hint code,
+.legacy-page-config .cfg-panel .cfg-section-desc code,
+.legacy-page-config .cfg-panel .cfg-section-foot code,
+.legacy-page-config .cfg-panel .cfg-note code,
+.legacy-page-config .cfg-panel .cfg-switch-desc code {
+  font-family: 'SFMono-Regular', 'Menlo', monospace;
+  font-size: 0.92em;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+  color: var(--text);
 }
 
-/* ===== 顶部状态胶囊：浅色底、无描边 =====
- * 写在这里而不是 CfgHero 的 scoped 里：Forward 面板经插槽传入自己的胶囊，scoped 样式命中不到。 */
+/* ===== 头部 ===== */
 .legacy-page-config .cfg-panel .status-pill.cfg-hero-pill {
   height: 30px;
   padding: 0 12px;
@@ -38,14 +57,13 @@
 .legacy-page-config .cfg-panel .status-pill.cfg-hero-pill.loading {
   background: color-mix(in srgb, var(--accent) 12%, transparent);
 }
-
-/* 头部主操作：低调描边胶囊，和 Rapid 面板头部的「刷新状态」同款。
- * 写在这里：HDHive 经插槽传入同款按钮。 */
+/* 主操作按钮：低调描边胶囊。写在这里：有的面板把按钮放在自己的卡片里，或经插槽传给头部。 */
 .legacy-page-config .cfg-panel .cfg-hero-btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
-  height: 30px;
+  height: 32px;
   padding: 0 14px;
   border-radius: var(--radius-pill);
   font-size: var(--fs-sm);
@@ -56,7 +74,8 @@
   white-space: nowrap;
   transition:
     color var(--motion-fast) var(--easing),
-    border-color var(--motion-fast) var(--easing);
+    border-color var(--motion-fast) var(--easing),
+    background-color var(--motion-fast) var(--easing);
 }
 .legacy-page-config .cfg-panel .cfg-hero-btn:hover:not(:disabled) {
   color: var(--text-strong);
@@ -75,126 +94,60 @@
   height: 14px;
 }
 
-/* ===== 分区 ===== */
-.legacy-page-config .cfg-panel .cfg-section .svc-section-meta {
-  margin-left: auto;
+/* ===== 面板主体的卡片外壳：--brand 是这个服务的品牌色，只用来染边角，不铺满 =====
+ * --brand 由各面板在 scoped 里给；这里不设默认值，否则会压过 scoped 里的设置。 */
+.legacy-page-config .cfg-panel .cfg-card {
+  position: relative;
+  min-width: 0;
+  border-radius: 16px;
+  border: 1px solid var(--border);
+  background:
+    radial-gradient(
+      620px 220px at 0% 0%,
+      color-mix(in srgb, var(--brand, var(--accent)) 10%, transparent),
+      transparent 70%
+    ),
+    var(--surface-2);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 4%, transparent);
 }
-.legacy-page-config .cfg-panel .cfg-section-actions {
+.legacy-page-config .cfg-panel .cfg-card .form-input,
+.legacy-page-config .cfg-panel .cfg-card .form-select,
+.legacy-page-config .cfg-panel .cfg-card .cfg-tags,
+.legacy-page-config .cfg-panel .cfg-card .cfg-copy-row,
+.legacy-page-config .cfg-panel .cfg-card .cfg-numbox {
+  background: var(--surface-1);
+}
+.legacy-page-config .cfg-panel .cfg-eyebrow {
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: var(--text-faint);
+}
+
+/* ===== 表单栅格 ===== */
+.legacy-page-config .cfg-panel .cfg-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 20px;
+  align-items: start;
+}
+.legacy-page-config .cfg-panel .cfg-form > .cfg-span,
+.legacy-page-config .cfg-panel .cfg-form > .cfg-note {
+  grid-column: 1 / -1;
+}
+.legacy-page-config .cfg-panel .cfg-field-head {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-left: 12px;
+  min-width: 0;
 }
-.legacy-page-config .cfg-panel .svc-section-title + .cfg-section-actions {
+.legacy-page-config .cfg-panel .cfg-field-head .cfg-badge {
   margin-left: auto;
-}
-/* 折叠分区：标题撑开，取值摘要和箭头靠右 */
-.legacy-page-config .cfg-panel details.cfg-section > summary {
-  font-size: var(--fs-xs);
-}
-.legacy-page-config .cfg-panel details.cfg-section > summary .cfg-section-name {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-.legacy-page-config .cfg-panel details.cfg-section > summary::after {
-  margin-left: 10px;
-}
-.legacy-page-config .cfg-panel .cfg-section-meta {
-  min-width: 0;
-  font-size: var(--fs-sm);
-  font-weight: 400;
-  letter-spacing: 0;
-  text-transform: none;
-  color: var(--text-faint);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.legacy-page-config .cfg-panel .cfg-section-desc {
-  margin: -2px 0 12px;
-  font-size: var(--fs-sm);
-  line-height: 1.6;
-  color: var(--text-faint);
-}
-.legacy-page-config .cfg-panel .cfg-section-foot {
-  margin-top: 12px;
-  font-size: var(--fs-sm);
-  line-height: 1.6;
-  color: var(--text-faint);
-}
-.legacy-page-config .cfg-panel .cfg-section-foot ul {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  padding-left: 16px;
-  list-style: disc;
 }
 
-/* ===== 设置卡片 ===== */
-.legacy-page-config .cfg-panel .cfg-tiles {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-}
-.legacy-page-config .cfg-panel .cfg-tile {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 16px;
-  border-radius: 14px;
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-}
-.legacy-page-config .cfg-panel .cfg-tile.wide,
-.legacy-page-config .cfg-panel .cfg-tiles > .cfg-note,
-.legacy-page-config .cfg-panel .cfg-switch-tile.wide {
-  grid-column: 1 / -1;
-}
-.legacy-page-config .cfg-panel .cfg-tile-head {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  min-width: 0;
-}
-.legacy-page-config .cfg-panel .cfg-tile-head > :nth-child(2) {
-  margin-left: auto;
-}
-.legacy-page-config .cfg-panel .cfg-tile-label {
-  min-width: 0;
-  font-size: var(--fs-base);
-  font-weight: 600;
-  color: var(--text-strong);
-}
-.legacy-page-config .cfg-panel .cfg-tile-label .required {
-  margin-left: 3px;
-  color: var(--state-error);
-}
-.legacy-page-config .cfg-panel .cfg-tile-readout {
-  font-size: 20px;
-  font-weight: 700;
-  line-height: 1.1;
-  letter-spacing: -0.01em;
-  color: var(--accent-text);
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-.legacy-page-config .cfg-panel .cfg-tile-readout[data-tone='muted'] {
-  font-size: var(--fs-lg);
-  color: var(--muted);
-}
-.legacy-page-config .cfg-panel .cfg-tile-readout[data-tone='ok'] {
-  color: var(--state-success);
-}
-.legacy-page-config .cfg-panel .cfg-tile-readout[data-tone='warn'] {
-  color: var(--state-warning);
-}
-.legacy-page-config .cfg-panel .cfg-tile-readout[data-tone='err'] {
-  color: var(--state-error);
-}
-.legacy-page-config .cfg-panel .cfg-tile-badge {
+/* ===== 徽标 ===== */
+.legacy-page-config .cfg-panel .cfg-badge {
   flex: 0 0 auto;
-  align-self: center;
   height: 20px;
   padding: 0 8px;
   border-radius: var(--radius-pill);
@@ -205,67 +158,45 @@
   color: var(--muted);
   background: color-mix(in srgb, var(--text) 8%, transparent);
 }
-.legacy-page-config .cfg-panel .cfg-tile-badge[data-tone='ok'] {
+.legacy-page-config .cfg-panel .cfg-badge[data-tone='ok'] {
   color: var(--state-success);
   background: color-mix(in srgb, var(--state-success) 13%, transparent);
 }
-.legacy-page-config .cfg-panel .cfg-tile-badge[data-tone='warn'] {
+.legacy-page-config .cfg-panel .cfg-badge[data-tone='warn'] {
   color: var(--state-warning);
   background: color-mix(in srgb, var(--state-warning) 13%, transparent);
 }
-.legacy-page-config .cfg-panel .cfg-tile-badge[data-tone='err'] {
+.legacy-page-config .cfg-panel .cfg-badge[data-tone='err'] {
   color: var(--state-error);
   background: color-mix(in srgb, var(--state-error) 13%, transparent);
 }
-.legacy-page-config .cfg-panel .cfg-tile-badge[data-tone='accent'] {
+.legacy-page-config .cfg-panel .cfg-badge[data-tone='accent'] {
   color: var(--accent-text);
   background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
-.legacy-page-config .cfg-panel .cfg-tile-body {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-width: 0;
-}
-.legacy-page-config .cfg-panel .cfg-tile-hint {
-  margin-top: auto;
-  font-size: var(--fs-sm);
-  line-height: 1.6;
-  color: var(--text-faint);
-  text-wrap: pretty;
-}
-.legacy-page-config .cfg-panel .cfg-tile.disabled .cfg-tile-body {
-  opacity: 0.5;
-}
-.legacy-page-config .cfg-panel .cfg-tile .form-error {
-  font-size: var(--fs-sm);
-  line-height: 1.5;
-}
-/* 卡片里的输入框比卡片深一层，像嵌进去的 */
-.legacy-page-config .cfg-panel .cfg-tile .form-input,
-.legacy-page-config .cfg-panel .cfg-tile .form-select,
-.legacy-page-config .cfg-panel .cfg-tile .cfg-tags,
-.legacy-page-config .cfg-panel .cfg-tile .cfg-copy-row {
-  background: var(--surface-1);
-}
-.legacy-page-config .cfg-panel .cfg-tile-hint code,
-.legacy-page-config .cfg-panel .cfg-section-desc code,
-.legacy-page-config .cfg-panel .cfg-section-foot code,
-.legacy-page-config .cfg-panel .cfg-note code,
-.legacy-page-config .cfg-panel .cfg-switch-desc code {
-  font-family: 'SFMono-Regular', 'Menlo', monospace;
-  font-size: 0.92em;
-  padding: 0 4px;
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--text) 9%, transparent);
-  color: var(--text);
-}
 
-/* ===== 快捷值胶囊 + 自定义数值 ===== */
-.legacy-page-config .cfg-panel .cfg-chips {
+/* ===== 数值：当前值 + 快捷值 + 输入框 ===== */
+.legacy-page-config .cfg-panel .cfg-tune-value {
+  margin-left: auto;
+  font-size: var(--fs-base);
+  font-weight: 600;
+  color: var(--accent-text);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.legacy-page-config .cfg-panel .cfg-tune-value.muted {
+  color: var(--text-faint);
+  font-weight: 500;
+}
+.legacy-page-config .cfg-panel .cfg-tune-row {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
+}
+.legacy-page-config .cfg-panel .cfg-tune.is-disabled .cfg-tune-row,
+.legacy-page-config .cfg-panel .cfg-tune.is-disabled .cfg-range {
+  opacity: 0.5;
 }
 .legacy-page-config .cfg-panel .cfg-chip {
   height: 30px;
@@ -298,14 +229,6 @@
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
-.legacy-page-config .cfg-panel .cfg-custom {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-  font-size: var(--fs-sm);
-  color: var(--text-faint);
-}
 .legacy-page-config .cfg-panel .cfg-numbox {
   display: inline-flex;
   align-items: center;
@@ -314,7 +237,7 @@
   padding: 0 10px;
   border-radius: 9px;
   border: 1px solid var(--border);
-  background: var(--surface-1);
+  background: var(--surface-2);
   transition: border-color var(--motion-fast) var(--easing);
 }
 .legacy-page-config .cfg-panel .cfg-numbox:focus-within {
@@ -324,7 +247,7 @@
   border-color: var(--state-error);
 }
 .legacy-page-config .cfg-panel .cfg-numbox input {
-  width: 84px;
+  width: 72px;
   border: 0;
   background: transparent;
   color: var(--text-strong);
@@ -345,8 +268,29 @@
   margin: 0;
 }
 .legacy-page-config .cfg-panel .cfg-numbox-unit {
+  font-size: var(--fs-sm);
   color: var(--text-faint);
   white-space: nowrap;
+}
+/* 窄卡片里的数值：标签和输入框同一行 */
+.legacy-page-config .cfg-panel .cfg-tune.compact {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 10px;
+  row-gap: 4px;
+}
+.legacy-page-config .cfg-panel .cfg-tune.compact .cfg-field-head .form-label {
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--muted);
+}
+.legacy-page-config .cfg-panel .cfg-tune.compact .cfg-numbox input {
+  width: 56px;
+}
+.legacy-page-config .cfg-panel .cfg-tune.compact .form-error,
+.legacy-page-config .cfg-panel .cfg-tune.compact .form-hint {
+  grid-column: 1 / -1;
 }
 
 /* ===== 滑杆：输入框本身就是 6px 轨道，背景渐变画出填充；填充终点 = 滑块中心 ===== */
@@ -355,7 +299,7 @@
   -webkit-appearance: none;
   width: 100%;
   height: 6px;
-  margin: 7px 0;
+  margin: 8px 0 4px;
   border-radius: 3px;
   cursor: pointer;
   background:
@@ -374,7 +318,6 @@
   background: #fff;
   border: 3px solid var(--accent);
   box-shadow: 0 2px 10px var(--accent-glow);
-  transition: transform var(--motion-fast) var(--easing);
 }
 .legacy-page-config .cfg-panel .cfg-range::-moz-range-thumb {
   box-sizing: border-box;
@@ -385,10 +328,6 @@
   border: 3px solid var(--accent);
   box-shadow: 0 2px 10px var(--accent-glow);
 }
-.legacy-page-config .cfg-panel .cfg-range:hover::-webkit-slider-thumb,
-.legacy-page-config .cfg-panel .cfg-range:active::-webkit-slider-thumb {
-  transform: scale(1.1);
-}
 .legacy-page-config .cfg-panel .cfg-range:focus-visible {
   outline: none;
 }
@@ -397,13 +336,9 @@
     0 0 0 4px color-mix(in srgb, var(--accent) 30%, transparent),
     0 2px 10px var(--accent-glow);
 }
-.legacy-page-config .cfg-panel .cfg-range:disabled {
-  cursor: not-allowed;
-}
 .legacy-page-config .cfg-panel .cfg-range-scale {
   position: relative;
   height: 16px;
-  margin-top: -6px;
 }
 .legacy-page-config .cfg-panel .cfg-range-scale span {
   position: absolute;
@@ -420,62 +355,62 @@
   font-weight: 700;
 }
 
-/* ===== 开关卡片：整张卡片可点，开启时点亮 ===== */
-.legacy-page-config .cfg-panel .cfg-switch.cfg-switch-tile {
-  align-items: flex-start;
-  gap: 16px;
-  min-width: 0;
-  padding: 16px;
-  border-radius: 14px;
-  border: 1px solid var(--border);
-  background: var(--surface-2);
+/* ===== 次要分区 ===== */
+.legacy-page-config .cfg-panel .cfg-section .svc-section-meta {
+  margin-left: auto;
 }
-.legacy-page-config .cfg-panel .cfg-switch.cfg-switch-tile:hover:not(:disabled) {
-  border-color: var(--border-strong);
-}
-.legacy-page-config .cfg-panel .cfg-switch.cfg-switch-tile.on {
-  border-color: color-mix(in srgb, var(--accent) 38%, var(--border));
-  background:
-    radial-gradient(
-      280px 120px at 0% 0%,
-      color-mix(in srgb, var(--accent) 11%, transparent),
-      transparent 75%
-    ),
-    var(--surface-2);
-}
-.legacy-page-config .cfg-panel .cfg-switch.cfg-switch-tile.tone-warn.on {
-  border-color: color-mix(in srgb, var(--state-warning) 45%, var(--border));
-  background:
-    radial-gradient(
-      280px 120px at 0% 0%,
-      color-mix(in srgb, var(--state-warning) 12%, transparent),
-      transparent 75%
-    ),
-    var(--surface-2);
-}
-.legacy-page-config .cfg-panel .cfg-switch.cfg-switch-tile:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-.legacy-page-config .cfg-panel .cfg-switch-tile .cfg-switch-text {
+.legacy-page-config .cfg-panel .cfg-section-actions {
+  display: flex;
+  align-items: center;
   gap: 8px;
+  margin-left: 12px;
 }
-.legacy-page-config .cfg-panel .cfg-switch-tile .cfg-switch-label {
-  font-size: var(--fs-base);
-  font-weight: 600;
-  color: var(--text-strong);
+.legacy-page-config .cfg-panel .svc-section-title + .cfg-section-actions {
+  margin-left: auto;
 }
-.legacy-page-config .cfg-panel .cfg-switch-tile.tone-warn.on .cfg-switch-label {
-  color: var(--state-warning);
+.legacy-page-config .cfg-panel details.cfg-section > summary {
+  font-size: var(--fs-xs);
 }
-.legacy-page-config .cfg-panel .cfg-switch-tile .cfg-switch-desc {
+.legacy-page-config .cfg-panel details.cfg-section > summary .cfg-section-name {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.legacy-page-config .cfg-panel details.cfg-section > summary::after {
+  margin-left: 10px;
+}
+.legacy-page-config .cfg-panel .cfg-section-meta {
+  min-width: 0;
+  font-size: var(--fs-sm);
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--text-faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.legacy-page-config .cfg-panel .cfg-section-desc {
+  margin: -2px 0 14px;
   font-size: var(--fs-sm);
   line-height: 1.6;
   color: var(--text-faint);
 }
+.legacy-page-config .cfg-panel .cfg-section-foot {
+  margin-top: 14px;
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  color: var(--text-faint);
+}
+.legacy-page-config .cfg-panel .cfg-section-foot ul {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-left: 16px;
+  list-style: disc;
+}
 
-@media (max-width: 640px) {
-  .legacy-page-config .cfg-panel .cfg-tiles {
+@media (max-width: 720px) {
+  .legacy-page-config .cfg-panel .cfg-form {
     grid-template-columns: minmax(0, 1fr);
   }
   .legacy-page-config .cfg-panel .cfg-section-meta,

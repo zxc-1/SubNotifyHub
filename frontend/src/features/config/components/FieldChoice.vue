@@ -1,20 +1,19 @@
 <script setup lang="ts">
 // features/config/components/FieldChoice.vue —— 枚举字段的分段单选
-// 在 CfgSection 里是一张设置卡片：选项是一排胶囊，卡片底部的说明跟着当前选中项变（option.desc）。
-// 不在 CfgSection 里时选项 ≤4 是等宽分段、选中块滑动；更多时换成可换行的选项块。
+// 默认：选项 ≤4 是等宽分段、选中块滑动；更多时换成可换行的选项块。variant="chips" 是一排胶囊。
+// 下方的说明跟着当前选中项变（option.desc），没有时用 hint。
 // 当前值不在选项里时原样显示为一个额外选项，不改写数据。
 
 import { computed, ref } from 'vue'
 import { useConfigStore } from '../store'
-import { useTileLayout } from '../layout'
 import CfgField from './CfgField.vue'
 
 export interface ChoiceOption {
   value: string
   label: string
-  // 选项上的短提示：上下排列时显示在标签下面，设置卡片里作为悬停提示
+  // 选项上的短提示：分段控件里显示在选项名下面，胶囊里作为悬停提示
   hint?: string
-  // 选中时显示在设置卡片底部的说明
+  // 选中时显示在控件下方的说明
   desc?: string
 }
 
@@ -28,11 +27,16 @@ interface Props {
   unknownHint?: string
   disabled?: boolean
   wide?: boolean
+  variant?: 'segmented' | 'chips'
 }
-const props = withDefaults(defineProps<Props>(), { fallback: '', unknownHint: '' })
+const props = withDefaults(defineProps<Props>(), {
+  fallback: '',
+  unknownHint: '',
+  variant: 'segmented',
+})
 
 const store = useConfigStore()
-const row = useTileLayout()
+const chips = computed(() => props.variant === 'chips')
 const groupRef = ref<HTMLElement | null>(null)
 
 const value = computed<string>(() => {
@@ -53,7 +57,7 @@ const items = computed<ChoiceOption[]>(() => {
 })
 
 const activeIndex = computed(() => items.value.findIndex((o) => o.value === value.value))
-const segmented = computed(() => items.value.length <= 4)
+const segmented = computed(() => !chips.value && items.value.length <= 4)
 const rowDesc = computed(() => items.value[activeIndex.value]?.desc || props.hint || '')
 
 function pick(v: string): void {
@@ -78,27 +82,21 @@ function onKeydown(e: KeyboardEvent): void {
   <CfgField
     :label="label"
     :label-id="`${id}__label`"
-    :desc="row ? rowDesc : hint"
-    :wide="wide"
+    :desc="rowDesc"
+    :class="{ 'cfg-span': wide }"
     :disabled="disabled"
   >
     <div
       ref="groupRef"
       class="cfg-choice"
-      :class="{ chips: row, segmented: !row && segmented, wrap: !row && !segmented, disabled }"
+      :class="{ chips, segmented, wrap: !chips && !segmented, disabled }"
       role="radiogroup"
       :aria-labelledby="`${id}__label`"
       :data-field="id"
-      :style="
-        !row && segmented ? { '--n': items.length, '--i': Math.max(activeIndex, 0) } : undefined
-      "
+      :style="segmented ? { '--n': items.length, '--i': Math.max(activeIndex, 0) } : undefined"
       @keydown="onKeydown"
     >
-      <span
-        v-if="!row && segmented && activeIndex >= 0"
-        class="cfg-choice-thumb"
-        aria-hidden="true"
-      />
+      <span v-if="segmented && activeIndex >= 0" class="cfg-choice-thumb" aria-hidden="true" />
       <button
         v-for="(o, i) in items"
         :key="o.value"
@@ -108,12 +106,12 @@ function onKeydown(e: KeyboardEvent): void {
         :class="{ active: i === activeIndex }"
         :aria-checked="i === activeIndex"
         :tabindex="i === Math.max(activeIndex, 0) ? 0 : -1"
-        :title="row && o.hint ? o.hint : undefined"
+        :title="chips && o.hint ? o.hint : undefined"
         :disabled="disabled"
         @click="pick(o.value)"
       >
         <span class="cfg-choice-label">{{ o.label }}</span>
-        <span v-if="!row && o.hint" class="cfg-choice-hint">{{ o.hint }}</span>
+        <span v-if="!chips && o.hint" class="cfg-choice-hint">{{ o.hint }}</span>
       </button>
     </div>
   </CfgField>
@@ -193,7 +191,7 @@ function onKeydown(e: KeyboardEvent): void {
   color: var(--muted);
 }
 
-/* 设置卡片里的胶囊：一排可换行的选项，选中项用强调色描边和浅底 */
+/* 胶囊：一排可换行的选项，选中项用强调色描边和浅底 */
 .cfg-choice.chips {
   display: flex;
   flex-wrap: wrap;

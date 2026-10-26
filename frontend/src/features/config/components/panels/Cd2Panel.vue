@@ -1,5 +1,7 @@
 <script setup lang="ts">
 // features/config/components/panels/Cd2Panel.vue —— CloudDrive2（cd2）投递
+// 主体是「怎么连」的二选一：两张方式卡（CloudAPI 账号登录 / gRPC 预签发 Token），选中的那张下面展开要填的字段，
+// 底部一条测试结果；再下面是「存到哪」，把保存路径画成一串目录。
 // CD2 是 NSFW 爬虫的两个离线投递目标之一（另一个是 115）。投递写入任务表，
 // 后台循环把磁力链接提交给 CD2 并轮询进度；每一轮都重新读配置，所以字段改动不用重启。
 // 两种连接方式底层都是不加密的 gRPC（integrations/cd2_transport.py），区别只在登录方式：
@@ -14,12 +16,10 @@ import { useToast } from '@/composables/useToast'
 import FieldInput from '../FieldInput.vue'
 import FieldSecret from '../FieldSecret.vue'
 import FieldSwitch from '../FieldSwitch.vue'
-import FieldChoice from '../FieldChoice.vue'
 import CfgSection from '../CfgSection.vue'
 import CfgNote from '../CfgNote.vue'
 import CfgCopy from '../CfgCopy.vue'
 import CfgHero from '../CfgHero.vue'
-import CfgFlow, { type FlowNode } from '../CfgFlow.vue'
 import { useConfigStore } from '../../store'
 import { useProbe } from '../../probe'
 import { ICON } from '../../icons'
@@ -27,15 +27,22 @@ import { isPhantom } from '../../utils'
 
 const CD2_ICON = `<svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/><path d="M9 13l2 2 4-4"/></svg>`
 
-const MODE_OPTIONS = [
+const MODES = [
   {
     value: 'cloudapi',
-    label: 'CloudAPI',
-    hint: '账号登录',
-    desc: '用 CloudDrive2 的用户名和密码登录。',
+    title: 'CloudAPI',
+    sub: '账号登录',
+    icon: ICON.user,
+    points: ['填 CloudDrive2 的用户名和密码', '测试时真正登录一次'],
   },
-  { value: 'grpc', label: 'gRPC', hint: 'Token', desc: '用 CloudDrive2 预先签发的 API Token。' },
-]
+  {
+    value: 'grpc',
+    title: 'gRPC',
+    sub: '预签发 Token',
+    icon: ICON.key,
+    points: ['填 Token 和 gRPC 地址', '测试时只看填没填，不真正连上去'],
+  },
+] as const
 
 const store = useConfigStore()
 const crawlerApi = useCrawlerApi()
@@ -54,11 +61,6 @@ function text(id: string): string {
 const enabled = computed(() => truthy(current.value.crawler_cd2_enabled))
 const mode = computed(() => (text('crawler_cd2_mode') === 'grpc' ? 'grpc' : 'cloudapi'))
 const testing = computed(() => services.value.cd2?.status === 'loading')
-// CRAWLER_DELIVER_CD2_AUTO_MKDIR 后端默认 True：字段缺失时按开启显示。
-const autoMkdir = computed(() => {
-  const v = current.value.crawler_cd2_auto_mkdir
-  return v == null || v === '' ? true : truthy(v)
-})
 
 // 和后端 cd2_client._norm_path 一致：补开头的 /，去末尾的 /。
 const savePathPreview = computed(() => {
@@ -94,80 +96,30 @@ const missing = computed<string[]>(() => {
   return out
 })
 
-// 概览：爬虫投递 → CloudDrive2 → 保存到哪个目录。
-const nodes = computed<FlowNode[]>(() => {
+const rawMode = computed(() => text('crawler_cd2_mode'))
+const unknownMode = computed(() => !!rawMode.value && !['cloudapi', 'grpc'].includes(rawMode.value))
+
+function pickMode(v: string): void {
+  if (v !== mode.value || unknownMode.value) store.setField('crawler_cd2_mode', v)
+}
+
+const pathParts = computed(() => savePathPreview.value.split('/').filter(Boolean))
+
+const result = computed(() => {
   const p = probe.value
-  const conn: FlowNode = {
-    key: 'cd2',
-    label: 'CLOUDDRIVE2',
-    icon: ICON.cloud,
-    focus: enabled.value,
-    text: true,
-    value:
-      p.status === 'ok'
-        ? '登录成功'
-        : p.status === 'warn'
-          ? '配置完整 · 未连接'
-          : p.status === 'err'
-            ? '不可用'
-            : p.status === 'loading'
-              ? '检测中…'
-              : missing.value.length
-                ? '配置不完整'
-                : '未测试',
-    tone:
-      p.status === 'ok'
-        ? 'ok'
-        : p.status === 'warn'
-          ? 'warn'
-          : p.status === 'err'
-            ? 'err'
-            : missing.value.length && enabled.value
-              ? 'warn'
-              : undefined,
-    lines: [
-      {
-        text: mode.value === 'grpc' ? 'gRPC · 预签发 Token' : 'CloudAPI · 账号登录',
-        tone: 'accent',
-      },
-      { text: target.value || '未填写地址' },
-    ],
+  if (p.status === 'ok') {
+    return {
+      tone: 'ok',
+      text: ['登录成功', p.latency != null ? `${p.latency}ms` : '', p.when]
+        .filter(Boolean)
+        .join(' · '),
+    }
   }
-  if (p.message) conn.lines!.push({ text: p.message, tone: p.status === 'err' ? 'err' : 'warn' })
-  else if (missing.value.length)
-    conn.lines!.push({ text: `还缺：${missing.value.join('、')}`, tone: 'warn' })
-  return [
-    {
-      key: 'source',
-      label: 'NSFW 投递',
-      icon: ICON.download,
-      text: true,
-      value: enabled.value ? '已启用' : '已关闭',
-      tone: enabled.value ? 'ok' : 'warn',
-      lines: enabled.value
-        ? [
-            { text: '爬虫的磁力链接提交到 CD2', tone: 'accent' },
-            { text: '后台轮询进度，每一轮重新读配置' },
-          ]
-        : [{ text: '拒绝新的投递；已排队的任务保持原状态', tone: 'warn' }],
-    },
-    conn,
-    {
-      key: 'path',
-      label: '保存到',
-      icon: ICON.folder,
-      text: true,
-      value: savePathPreview.value || '未填写',
-      tone: savePathPreview.value ? undefined : 'warn',
-      lines: [
-        {
-          text: autoMkdir.value ? '目录不存在时自动创建' : '目录要事先建好',
-          tone: autoMkdir.value ? 'accent' : undefined,
-        },
-        { text: 'CD2 虚拟目录里的路径' },
-      ],
-    },
-  ]
+  if (p.status === 'warn' || p.status === 'err')
+    return { tone: p.status, text: p.message || '测试失败' }
+  if (p.status === 'loading') return { tone: 'loading', text: '正在测试…' }
+  if (missing.value.length) return { tone: 'idle', text: `还缺：${missing.value.join('、')}` }
+  return { tone: 'idle', text: '还没测试' }
 })
 
 // 测试证明了什么：放在按钮的悬停提示里。
@@ -246,10 +198,6 @@ async function onTest(): Promise<void> {
       service="cd2"
       ok-text="登录成功"
       warn-text="配置完整 · 未连接"
-      :action-text="mode === 'grpc' ? '检查配置' : '测试登录'"
-      :action-title="testNote"
-      :action-busy="testing"
-      @action="onTest"
     >
       <template #switch>
         <FieldSwitch
@@ -260,75 +208,134 @@ async function onTest(): Promise<void> {
       </template>
     </CfgHero>
     <div class="svc-panel-body">
-      <section class="svc-section cfg-overview">
-        <CfgFlow :nodes="nodes" label="NSFW 离线投递经过 CloudDrive2 的路径" />
+      <section class="svc-section cd2-body">
+        <CfgNote v-if="!enabled" tone="warn">
+          投递已关闭：拒绝新的 CD2
+          投递；已经排队或已提交的任务保持原状态，不会变成失败，重新开启后继续处理。
+        </CfgNote>
+
+        <div class="cfg-card cd2-conn">
+          <div class="cd2-conn-head">
+            <h3 id="cd2-mode-label">怎么连到 CloudDrive2</h3>
+            <span>两种方式都是不加密的 gRPC，只建议在本机或可信内网使用</span>
+          </div>
+          <div class="cd2-modes" role="radiogroup" aria-labelledby="cd2-mode-label">
+            <button
+              v-for="m in MODES"
+              :key="m.value"
+              type="button"
+              role="radio"
+              class="cd2-mode"
+              :class="{ active: mode === m.value }"
+              :aria-checked="mode === m.value"
+              @click="pickMode(m.value)"
+            >
+              <span class="cd2-mode-icon" aria-hidden="true" v-html="m.icon" />
+              <span class="cd2-mode-text">
+                <b>{{ m.title }}</b>
+                <small>{{ m.sub }}</small>
+              </span>
+              <span class="cd2-mode-radio" aria-hidden="true" />
+              <ul class="cd2-mode-points">
+                <li v-for="pt in m.points" :key="pt">{{ pt }}</li>
+              </ul>
+            </button>
+          </div>
+          <CfgNote v-if="unknownMode" tone="warn">
+            当前配置值 <code>{{ rawMode }}</code> 无法识别，后端会按 CloudAPI 处理。
+          </CfgNote>
+          <div class="cd2-fields">
+            <FieldInput
+              id="crawler_cd2_base_url"
+              label="服务地址"
+              type="url"
+              placeholder="http://127.0.0.1:19798"
+              :required="mode === 'cloudapi'"
+              :hint="
+                mode === 'grpc'
+                  ? 'gRPC 地址留空时，用这里的 host:port。'
+                  : '写成 https:// 也不会加密。'
+              "
+            />
+            <FieldInput
+              v-if="mode === 'grpc'"
+              id="crawler_cd2_grpc_addr"
+              label="gRPC 地址"
+              placeholder="127.0.0.1:19798"
+              hint="会去掉协议头和路径，只保留 host:port。"
+            />
+            <template v-if="mode === 'cloudapi'">
+              <FieldInput
+                id="crawler_cd2_username"
+                label="用户名"
+                placeholder="CloudDrive2 登录账号"
+                required
+              />
+              <FieldSecret
+                id="crawler_cd2_password"
+                label="密码"
+                placeholder="CloudDrive2 登录密码"
+              />
+            </template>
+            <FieldSecret
+              v-else
+              id="crawler_cd2_token"
+              label="Token"
+              placeholder="预先签发的 API Token"
+            />
+          </div>
+          <div class="cd2-result" :data-tone="result.tone">
+            <i />
+            <span>{{ result.text }}</span>
+            <button
+              type="button"
+              class="cfg-hero-btn"
+              :title="testNote"
+              :disabled="testing"
+              @click="onTest"
+            >
+              {{ testing ? '检测中…' : mode === 'grpc' ? '检查配置' : '测试登录' }}
+            </button>
+          </div>
+          <p class="cd2-foot">切换方式时，另一种方式的字段会隐藏，但已填的值保留。</p>
+        </div>
+
+        <div class="cfg-card cd2-dest">
+          <div class="cd2-conn-head">
+            <h3>存到哪</h3>
+            <span>爬虫的磁力链接会离线下载到 CD2 虚拟目录里的这个位置</span>
+          </div>
+          <div class="cd2-crumbs" :data-empty="!pathParts.length" aria-hidden="true">
+            <span class="cd2-crumb root" v-html="ICON.cloud" />
+            <template v-for="(seg, i) in pathParts" :key="i">
+              <span class="cd2-crumb-sep">›</span>
+              <span class="cd2-crumb" :class="{ last: i === pathParts.length - 1 }">
+                <span v-html="ICON.folder" />{{ seg }}
+              </span>
+            </template>
+            <span v-if="!pathParts.length" class="cd2-crumb-empty">还没填保存路径</span>
+          </div>
+          <div class="cd2-dest-fields">
+            <FieldInput
+              id="crawler_cd2_save_path"
+              label="保存路径"
+              placeholder="/115/NSFW"
+              required
+              :hint="
+                savePathPreview
+                  ? '只影响之后入队的任务；已排队的任务用入队时记下的路径。'
+                  : '会自动补上开头的 /、去掉末尾的 /。'
+              "
+            />
+            <FieldSwitch
+              id="crawler_cd2_auto_mkdir"
+              :fallback="true"
+              label="自动创建目录"
+              desc="提交前逐级查找目录，缺的就创建。"
+            />
+          </div>
+        </div>
       </section>
-
-      <CfgSection
-        title="连接"
-        :meta="mode === 'grpc' ? 'gRPC · Token' : 'CloudAPI · 账号登录'"
-        footnote="两种方式都是不加密的 gRPC，地址写成 https:// 也不会加密，只建议在本机或可信内网使用。切换方式时另一种方式的字段会隐藏，已填的值保留。"
-      >
-        <FieldChoice
-          id="crawler_cd2_mode"
-          label="连接方式"
-          :options="MODE_OPTIONS"
-          fallback="cloudapi"
-          unknown-hint="后端会按 CloudAPI 处理"
-        />
-        <FieldInput
-          id="crawler_cd2_base_url"
-          label="服务地址"
-          type="url"
-          placeholder="http://127.0.0.1:19798"
-          :required="mode === 'cloudapi'"
-          :hint="
-            mode === 'grpc' ? 'gRPC 地址留空时，用这里的 host:port。' : 'CloudDrive2 的访问地址。'
-          "
-        />
-        <FieldInput
-          v-if="mode === 'grpc'"
-          id="crawler_cd2_grpc_addr"
-          label="gRPC 地址"
-          placeholder="127.0.0.1:19798"
-          hint="会去掉协议头和路径，只保留 host:port。"
-        />
-        <template v-if="mode === 'cloudapi'">
-          <FieldInput
-            id="crawler_cd2_username"
-            label="用户名"
-            placeholder="CloudDrive2 登录账号"
-            required
-          />
-          <FieldSecret id="crawler_cd2_password" label="密码" placeholder="CloudDrive2 登录密码" />
-        </template>
-        <FieldSecret
-          v-else
-          id="crawler_cd2_token"
-          label="Token"
-          placeholder="预先签发的 API Token"
-        />
-      </CfgSection>
-
-      <CfgSection title="投递目标">
-        <FieldInput
-          id="crawler_cd2_save_path"
-          label="保存路径"
-          placeholder="/115/NSFW"
-          required
-          :hint="
-            savePathPreview
-              ? `实际使用 ${savePathPreview}。只影响之后入队的任务，已排队的任务用入队时记下的路径。`
-              : 'CD2 虚拟目录里的目标目录，会自动补上开头的 /、去掉末尾的 /。'
-          "
-        />
-        <FieldSwitch
-          id="crawler_cd2_auto_mkdir"
-          :fallback="true"
-          label="自动创建目录"
-          desc="提交前逐级查找目录，缺的就创建。"
-        />
-      </CfgSection>
 
       <CfgSection
         title="任务进度查询"
@@ -354,7 +361,6 @@ async function onTest(): Promise<void> {
           id="crawler_cd2_webhook_secret"
           label="回调 Secret"
           placeholder="留空表示不鉴权"
-          wide
           hint="保护 POST /cd2/task：调用方把 token 放在 X-CD2-Token 请求头或 ?token= 参数里。"
         />
         <CfgNote v-if="secretMissing" tone="warn">
@@ -364,3 +370,258 @@ async function onTest(): Promise<void> {
     </div>
   </article>
 </template>
+
+<style scoped>
+.cd2-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-top: 20px;
+}
+.cd2-conn,
+.cd2-dest {
+  --brand: #4f8cff;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 22px 24px;
+}
+.cd2-conn-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 16px;
+}
+.cd2-conn-head h3 {
+  font-size: var(--fs-md);
+  font-weight: 650;
+  color: var(--text-strong);
+}
+.cd2-conn-head span {
+  font-size: var(--fs-sm);
+  color: var(--text-faint);
+}
+/* 两张方式卡：选中的描边点亮，右上角一个单选圆点 */
+.cd2-modes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.cd2-mode {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas: 'icon text radio' 'points points points';
+  align-items: center;
+  gap: 12px 12px;
+  padding: 16px;
+  text-align: left;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--surface-1);
+  cursor: pointer;
+  transition: border-color var(--motion-fast) var(--easing);
+}
+.cd2-mode:hover {
+  border-color: var(--border-strong);
+}
+.cd2-mode.active {
+  border-color: color-mix(in srgb, #4f8cff 60%, transparent);
+  background:
+    radial-gradient(
+      300px 120px at 0% 0%,
+      color-mix(in srgb, #4f8cff 13%, transparent),
+      transparent 75%
+    ),
+    var(--surface-1);
+}
+.cd2-mode:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.cd2-mode-icon {
+  grid-area: icon;
+  display: inline-grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  color: var(--muted);
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+}
+.cd2-mode.active .cd2-mode-icon {
+  color: #7aa7ff;
+  background: color-mix(in srgb, #4f8cff 16%, transparent);
+}
+.cd2-mode-icon :deep(svg) {
+  width: 18px;
+  height: 18px;
+}
+.cd2-mode-text {
+  grid-area: text;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.cd2-mode-text b {
+  font-size: var(--fs-md);
+  font-weight: 650;
+  color: var(--text-strong);
+}
+.cd2-mode-text small {
+  font-size: var(--fs-sm);
+  color: var(--text-faint);
+}
+.cd2-mode-radio {
+  grid-area: radio;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 2px var(--border-strong);
+}
+.cd2-mode.active .cd2-mode-radio {
+  box-shadow:
+    inset 0 0 0 2px #4f8cff,
+    inset 0 0 0 5px var(--surface-1),
+    inset 0 0 0 9px #4f8cff;
+}
+.cd2-mode-points {
+  grid-area: points;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-left: 52px;
+  list-style: none;
+  font-size: var(--fs-sm);
+  color: var(--text-faint);
+}
+.cd2-mode.active .cd2-mode-points {
+  color: var(--muted);
+}
+.cd2-fields,
+.cd2-dest-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 20px;
+  align-items: start;
+}
+/* 测试结果条 */
+.cd2-result {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 10px 10px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-1);
+  font-size: var(--fs-sm);
+  color: var(--muted);
+}
+.cd2-result i {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--state-idle);
+}
+.cd2-result span {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.cd2-result[data-tone='ok'] {
+  color: var(--state-success);
+  border-color: color-mix(in srgb, var(--state-success) 35%, var(--border));
+}
+.cd2-result[data-tone='ok'] i {
+  background: var(--state-success);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--state-success) 70%, transparent);
+}
+.cd2-result[data-tone='warn'] {
+  color: var(--state-warning);
+  border-color: color-mix(in srgb, var(--state-warning) 35%, var(--border));
+}
+.cd2-result[data-tone='warn'] i {
+  background: var(--state-warning);
+}
+.cd2-result[data-tone='err'] {
+  color: var(--state-error);
+  border-color: color-mix(in srgb, var(--state-error) 35%, var(--border));
+}
+.cd2-result[data-tone='err'] i {
+  background: var(--state-error);
+}
+.cd2-foot {
+  margin-top: -6px;
+  font-size: var(--fs-xs);
+  color: var(--text-faint);
+}
+/* 保存路径：一串目录 */
+.cd2-crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 16px;
+  border-radius: 13px;
+  border: 1px dashed var(--border-strong);
+  background: var(--surface-1);
+}
+.cd2-crumb {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 9px;
+  font-size: var(--fs-base);
+  font-weight: 500;
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+.cd2-crumb :deep(svg) {
+  width: 14px;
+  height: 14px;
+  color: var(--text-faint);
+}
+.cd2-crumb.root {
+  width: 32px;
+  padding: 0;
+  justify-content: center;
+  color: #7aa7ff;
+  background: color-mix(in srgb, #4f8cff 14%, transparent);
+}
+.cd2-crumb.root :deep(svg) {
+  color: #7aa7ff;
+}
+.cd2-crumb.last {
+  color: var(--text-strong);
+  background: color-mix(in srgb, #4f8cff 16%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, #4f8cff 40%, transparent);
+}
+.cd2-crumb.last :deep(svg) {
+  color: #7aa7ff;
+}
+.cd2-crumb-sep {
+  color: var(--text-faint);
+}
+.cd2-crumb-empty {
+  font-size: var(--fs-sm);
+  color: var(--state-warning);
+}
+@media (max-width: 720px) {
+  .cd2-modes,
+  .cd2-fields,
+  .cd2-dest-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .cd2-conn,
+  .cd2-dest {
+    padding: 18px;
+  }
+  .cd2-mode-points {
+    padding-left: 0;
+  }
+}
+</style>

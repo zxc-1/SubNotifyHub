@@ -1,12 +1,11 @@
 <script setup lang="ts">
 // features/config/components/FieldSwitch.vue —— 布尔字段的开关行
 // 整行是一个 role="switch" 按钮：标题作为可访问名，说明作为可访问描述。
-// 在 CfgSection 里是一张设置卡片（整张卡片可点，开启时卡片点亮）；compact 用于面板头部的总开关。
+// 默认是一张描边卡片；plain 是无边框的一行（放进面板自己的卡片里用）；compact 用于面板头部的总开关。
 // tone="warn" 用于放宽安全限制的开关：开启时整行用警示色。
 
 import { computed } from 'vue'
 import { useConfigStore } from '../store'
-import { useTileLayout } from '../layout'
 import SwitchTrack from './SwitchTrack.vue'
 
 interface Props {
@@ -19,11 +18,11 @@ interface Props {
   // 字段缺失时按什么显示：和后端 Settings 默认值一致（例如 FORWARD_BRIDGE_ENABLED 默认 True）
   fallback?: boolean
   wide?: boolean
+  plain?: boolean
 }
 const props = withDefaults(defineProps<Props>(), { desc: '', tone: 'default', fallback: false })
 
 const store = useConfigStore()
-const tile = useTileLayout()
 
 function truthy(v: unknown): boolean {
   return v === true || v === 'true' || v === 1 || v === '1'
@@ -49,8 +48,8 @@ function toggle(): void {
     :class="{
       on,
       compact,
-      'cfg-switch-tile': tile && !compact,
-      wide: tile && wide,
+      plain: plain && !compact,
+      'cfg-span': wide,
       'tone-warn': tone === 'warn',
     }"
     :aria-checked="on"
@@ -71,7 +70,7 @@ function toggle(): void {
 </template>
 
 <style scoped>
-/* 不在 CfgSection 里时是独立的描边卡片；设置卡片的样式在 config-panels.css（.cfg-switch-tile）。 */
+/* 默认是独立的描边卡片；开启时卡片轻微点亮。 */
 .cfg-switch {
   display: flex;
   align-items: center;
@@ -120,9 +119,31 @@ function toggle(): void {
   background: var(--surface-3);
   color: var(--text);
 }
-.cfg-switch.tone-warn.on:not(.cfg-switch-tile) {
+.cfg-switch.tone-warn.on:not(.plain) {
   border-color: color-mix(in srgb, var(--state-warning) 45%, var(--border));
   background: color-mix(in srgb, var(--state-warning) 7%, var(--surface-1));
+}
+
+.cfg-switch.on:not(.compact):not(.plain):not(.tone-warn) {
+  border-color: color-mix(in srgb, var(--accent) 30%, var(--border));
+}
+/* plain：放进面板自己的卡片里，只是一行文字 + 开关 */
+.cfg-switch.plain {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.cfg-switch.plain:hover:not(:disabled) {
+  border-color: transparent;
+}
+.cfg-switch.plain:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+  border-radius: 6px;
+}
+.cfg-switch.plain.tone-warn.on .cfg-switch-label {
+  color: var(--state-warning);
 }
 
 /* 头部总开关：只有标签和轨道，不占一整行。 */

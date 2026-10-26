@@ -21,7 +21,7 @@ const props = withDefaults(defineProps<Props>(), {
   badgeTone: 'idle',
   desc: '',
   badge: '',
-  wide: true,
+  wide: false,
 })
 
 const toast = useToast()
@@ -33,7 +33,13 @@ async function copy(): Promise<void> {
 </script>
 
 <template>
-  <CfgField :label="label" :desc="desc" :badge="badge" :badge-tone="badgeTone" :wide="wide">
+  <CfgField
+    :label="label"
+    :desc="desc"
+    :badge="badge"
+    :badge-tone="badgeTone"
+    :class="{ 'cfg-span': wide }"
+  >
     <div class="cfg-copy-row">
       <code :id="codeId" class="cfg-copy-value">{{ value }}</code>
       <button type="button" class="cfg-copy-btn" :aria-label="`复制${label}`" @click="copy">

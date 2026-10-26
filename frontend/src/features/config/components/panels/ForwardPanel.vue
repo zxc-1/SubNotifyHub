@@ -1,5 +1,7 @@
 <script setup lang="ts">
 // features/config/components/panels/ForwardPanel.vue —— Forward / Rex 共享订阅桥
+// 主体是一张拓扑图：左边两个客户端（Forward 用 Token，Rex 用登录会话）汇进中间的订阅桥，桥再连到上游 MediaHelp。
+// 接入地址直接写在客户端节点上；下面是共享的订阅行为和四组低频设置。
 // 旧版蓝本：static/admin_config/src/pages/forward.js render()
 // 说明句多数被 ForwardPanel.test.ts 逐句锁定：这里只改外观和补缺失的内容，不改原有措辞。
 // 总开关 FORWARD_BRIDGE_ENABLED 关闭后，/forward 和 /rex 返回 503（/forward/ping 除外），
@@ -14,12 +16,12 @@ import FieldSwitch from '../FieldSwitch.vue'
 import FieldTune from '../FieldTune.vue'
 import CfgSection from '../CfgSection.vue'
 import CfgNote from '../CfgNote.vue'
-import CfgCopy from '../CfgCopy.vue'
 import CfgHero from '../CfgHero.vue'
-import CfgFlow, { type FlowNode } from '../CfgFlow.vue'
+import BrandMark from '../BrandMark.vue'
 import { useConfigStore } from '../../store'
 import { formatSeconds } from '../../probe'
 import { ICON } from '../../icons'
+import { copyText } from '../../copy'
 
 const store = useConfigStore()
 const { services } = storeToRefs(store)
@@ -96,65 +98,20 @@ const cacheTtl = computed(() => {
   return Number.isFinite(n) && n > 0 ? n : 600
 })
 
-// 概览：两个客户端 → 共享订阅桥 → 上游 MediaHelp。
-const nodes = computed<FlowNode[]>(() => {
-  const s = forwardState.value
-  const ms = Number.isFinite(s.latency_ms) ? Math.max(1, Math.round(s.latency_ms as number)) : null
-  return [
-    {
-      key: 'clients',
-      label: '客户端',
-      icon: ICON.phone,
-      text: true,
-      value: 'Forward · Rex',
-      tone: forwardAllowsAnonymous.value ? 'warn' : undefined,
-      lines: [
-        forwardAllowsAnonymous.value
-          ? { text: 'Forward 允许无 Token 访问', tone: 'warn' }
-          : { text: 'Forward 用 X-Forward-Token', tone: 'accent' },
-        { text: 'Rex 用登录会话' },
-      ],
-    },
-    {
-      key: 'bridge',
-      label: '共享订阅桥',
-      icon: ICON.repeat,
-      focus: bridgeEnabled.value,
-      text: true,
-      value: bridgeEnabled.value ? '已启用' : '已停用',
-      tone: bridgeEnabled.value ? 'ok' : 'warn',
-      lines: bridgeEnabled.value
-        ? [
-            { text: `订阅缓存 ${formatSeconds(cacheTtl.value)}`, tone: 'accent' },
-            { text: truthy(store.current.forward_season_filter) ? '按季订阅' : '按整部剧订阅' },
-          ]
-        : [{ text: '/forward 和 /rex 返回 503', tone: 'warn' }],
-    },
-    {
-      key: 'upstream',
-      label: '上游',
-      brand: 'mediahelp',
-      text: true,
-      value:
-        s.status === 'ok'
-          ? 'MediaHelp 已连接'
-          : s.status === 'err'
-            ? '连接失败'
-            : s.status === 'loading'
-              ? '检测中…'
-              : fieldText('forward_mediahelp_base')
-                ? 'MediaHelp 未测试'
-                : '未填写地址',
-      tone: s.status === 'ok' ? 'ok' : s.status === 'err' ? 'err' : undefined,
-      lines:
-        s.status === 'ok'
-          ? [{ text: ms != null ? `订阅接口正常 · ${ms}ms` : '订阅接口正常', tone: 'ok' }]
-          : s.status === 'err'
-            ? [{ text: String(s.message ?? '未知错误'), tone: 'err' }]
-            : [{ text: '共用一个上游账号和 Token' }],
-    },
-  ]
+const upstreamHost = computed(() =>
+  fieldText('forward_mediahelp_base')
+    .replace(/^[a-z]+:\/\//i, '')
+    .replace(/\/.*$/, ''),
+)
+const upstreamTone = computed(() => {
+  const st = forwardState.value.status
+  return st === 'ok' ? 'ok' : st === 'err' ? 'err' : st === 'loading' ? 'loading' : 'idle'
 })
+
+async function copyEndpoint(url: string): Promise<void> {
+  if (await copyText(url)) toast.info('已复制到剪贴板')
+  else toast.error('复制失败：浏览器拒绝访问剪贴板，请手动选中复制')
+}
 
 async function onTest(): Promise<void> {
   store.setServiceState('forward', { status: 'loading' })
@@ -227,39 +184,88 @@ async function onTest(): Promise<void> {
       </template>
     </CfgHero>
     <div class="svc-panel-body">
-      <section class="svc-section cfg-overview">
-        <CfgFlow :nodes="nodes" label="客户端经过订阅桥访问上游 MediaHelp" />
+      <section class="svc-section fwd-body">
         <CfgNote v-if="!bridgeEnabled" tone="warn">
           订阅桥已停用：<code>/forward</code> 和 <code>/rex</code> 返回 503。
           <code>/forward/ping</code> 和 MediaHelp 通知回调不受影响。
         </CfgNote>
-      </section>
 
-      <CfgSection
-        title="客户端接入"
-        meta="地址按当前站点生成"
-        footnote="经反向代理访问时，请核对对外地址和这两个入口的转发规则。"
-      >
-        <template v-if="bridgeEnabled" #desc>
-          关闭头部的总开关后，<code>/forward</code> 和 <code>/rex</code> 返回 503。
-          <code>/forward/ping</code> 和 MediaHelp 通知回调不受影响。
-        </template>
-        <CfgCopy
-          label="Forward 接入地址"
-          code-id="forward-endpoint"
-          :wide="false"
-          :value="`${clientOrigin}/forward`"
-          :badge="forwardAllowsAnonymous ? '匿名可访问' : '需 X-Forward-Token'"
-          :badge-tone="forwardAllowsAnonymous ? 'warn' : 'idle'"
-        />
-        <CfgCopy
-          label="Rex 接入地址"
-          code-id="rex-endpoint"
-          :wide="false"
-          :value="`${clientOrigin}/rex`"
-          badge="登录会话"
-        />
-      </CfgSection>
+        <div class="cfg-card fwd-topo" :class="{ off: !bridgeEnabled }">
+          <div class="fwd-clients">
+            <div class="fwd-client" :data-warn="forwardAllowsAnonymous">
+              <span class="fwd-client-icon" aria-hidden="true" v-html="ICON.phone" />
+              <div class="fwd-client-name">
+                <b>Forward</b>
+                <small>{{ forwardAllowsAnonymous ? '匿名可访问' : '需 X-Forward-Token' }}</small>
+              </div>
+              <div class="fwd-url">
+                <code id="forward-endpoint">{{ `${clientOrigin}/forward` }}</code>
+                <button
+                  type="button"
+                  aria-label="复制 Forward 接入地址"
+                  @click="copyEndpoint(`${clientOrigin}/forward`)"
+                >
+                  复制
+                </button>
+              </div>
+            </div>
+            <div class="fwd-client">
+              <span class="fwd-client-icon" aria-hidden="true" v-html="ICON.monitor" />
+              <div class="fwd-client-name">
+                <b>Rex</b>
+                <small>登录会话</small>
+              </div>
+              <div class="fwd-url">
+                <code id="rex-endpoint">{{ `${clientOrigin}/rex` }}</code>
+                <button
+                  type="button"
+                  aria-label="复制 Rex 接入地址"
+                  @click="copyEndpoint(`${clientOrigin}/rex`)"
+                >
+                  复制
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="fwd-wire in" aria-hidden="true">
+            <svg viewBox="0 0 60 100" preserveAspectRatio="none">
+              <path d="M0 25 C 34 25, 26 50, 60 50" />
+              <path d="M0 75 C 34 75, 26 50, 60 50" />
+            </svg>
+          </div>
+
+          <div class="fwd-hub">
+            <span class="fwd-hub-icon" aria-hidden="true" v-html="ICON.repeat" />
+            <b>共享订阅桥</b>
+            <small :data-on="bridgeEnabled">{{
+              bridgeEnabled ? '已启用' : '已停用 · 返回 503'
+            }}</small>
+            <span class="fwd-hub-facts">
+              <i>缓存 {{ formatSeconds(cacheTtl) }}</i>
+              <i>{{ truthy(store.current.forward_season_filter) ? '按季订阅' : '按整部剧订阅' }}</i>
+            </span>
+          </div>
+
+          <div class="fwd-wire out" aria-hidden="true">
+            <svg viewBox="0 0 60 100" preserveAspectRatio="none">
+              <path d="M0 50 L 60 50" />
+            </svg>
+          </div>
+
+          <div class="fwd-up" :data-tone="upstreamTone">
+            <span class="fwd-up-mark"><BrandMark name="mediahelp" /></span>
+            <b>MediaHelp</b>
+            <small>{{ upstreamStatus.replace('MediaHelp ', '') }}</small>
+            <code>{{ upstreamHost || '未填写地址' }}</code>
+          </div>
+        </div>
+        <p class="fwd-foot">
+          地址按当前站点生成；经反向代理访问时，请核对对外地址和这两个入口的转发规则。关闭头部的总开关后
+          <code>/forward</code> 和 <code>/rex</code> 返回 503，<code>/forward/ping</code> 和
+          MediaHelp 通知回调不受影响。
+        </p>
+      </section>
 
       <CfgSection title="共享订阅行为" desc="Forward 与 Rex 共用上游账号、订阅缓存和季度设置。">
         <FieldSwitch id="forward_debug" label="调试模式">
@@ -278,7 +284,6 @@ async function onTest(): Promise<void> {
           unit="秒"
           integer
           strict
-          wide
           :presets="CACHE_PRESETS"
           :format="(n) => (n <= 0 ? '按 600 秒' : formatSeconds(n))"
           hint="订阅、取消和登录后会立即刷新缓存；填 0 不会关闭缓存，按 600 秒处理。"
@@ -410,8 +415,266 @@ async function onTest(): Promise<void> {
   color: var(--state-warning, #f59e0b);
   background: color-mix(in srgb, var(--state-warning, #f59e0b) 13%, transparent);
 }
+.fwd-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 20px;
+}
 
-/* 测试结果：卡片网格里一条通栏状态带，紧贴 MediaHelp 配置。 */
+/* 拓扑：客户端 → 订阅桥 → 上游 */
+.fwd-topo {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) 64px minmax(0, 0.8fr) 52px minmax(0, 0.8fr);
+  align-items: stretch;
+  padding: 22px;
+}
+.fwd-clients {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 12px;
+  min-width: 0;
+}
+.fwd-client {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 10px 12px;
+  padding: 14px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--surface-1);
+}
+.fwd-client[data-warn='true'] {
+  border-color: color-mix(in srgb, var(--state-warning) 45%, var(--border));
+}
+.fwd-client-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+  color: var(--muted);
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+}
+.fwd-client-icon :deep(svg) {
+  width: 17px;
+  height: 17px;
+}
+.fwd-client-name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.fwd-client-name b {
+  font-size: var(--fs-md);
+  font-weight: 650;
+  color: var(--text-strong);
+}
+.fwd-client-name small {
+  font-size: var(--fs-sm);
+  color: var(--text-faint);
+}
+.fwd-client[data-warn='true'] .fwd-client-name small {
+  color: var(--state-warning);
+}
+.fwd-url {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: stretch;
+  height: 32px;
+  overflow: hidden;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+.fwd-url code {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  padding: 0 10px;
+  font-family: 'SFMono-Regular', 'Menlo', monospace;
+  font-size: var(--fs-sm);
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fwd-url button {
+  flex: 0 0 auto;
+  padding: 0 12px;
+  white-space: nowrap;
+  border-left: 1px solid var(--border);
+  font-size: var(--fs-sm);
+  color: var(--muted);
+  cursor: pointer;
+}
+.fwd-url button:hover {
+  color: var(--text-strong);
+  background: var(--surface-3);
+}
+/* 连线：虚线流动表示请求方向 */
+.fwd-wire {
+  position: relative;
+}
+.fwd-wire svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.fwd-wire path {
+  fill: none;
+  stroke: color-mix(in srgb, var(--accent) 65%, transparent);
+  stroke-width: 2;
+  stroke-dasharray: 5 6;
+  vector-effect: non-scaling-stroke;
+  animation: fwd-flow 1s linear infinite;
+}
+@keyframes fwd-flow {
+  to {
+    stroke-dashoffset: -11;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fwd-wire path {
+    animation: none;
+  }
+}
+.fwd-topo.off .fwd-wire path {
+  stroke: var(--border-strong);
+  animation: none;
+}
+.fwd-hub,
+.fwd-up {
+  align-self: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 20px 12px;
+  text-align: center;
+  border-radius: 18px;
+}
+.fwd-hub {
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border));
+  background:
+    radial-gradient(
+      200px 120px at 50% 0%,
+      color-mix(in srgb, var(--accent) 16%, transparent),
+      transparent 75%
+    ),
+    var(--surface-1);
+  box-shadow: 0 16px 34px -22px var(--accent-glow);
+}
+.fwd-topo.off .fwd-hub {
+  border-color: var(--border);
+  background: var(--surface-1);
+  box-shadow: none;
+}
+.fwd-hub-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  margin-bottom: 6px;
+  border-radius: 15px;
+  color: var(--text-on-accent);
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  box-shadow: 0 8px 20px -8px var(--accent-glow);
+}
+.fwd-topo.off .fwd-hub-icon {
+  color: var(--text-faint);
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+  box-shadow: none;
+}
+.fwd-hub-icon :deep(svg) {
+  width: 22px;
+  height: 22px;
+}
+.fwd-hub b,
+.fwd-up b {
+  font-size: var(--fs-md);
+  font-weight: 650;
+  color: var(--text-strong);
+}
+.fwd-hub small {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--state-warning);
+}
+.fwd-hub small[data-on='true'] {
+  color: var(--state-success);
+}
+.fwd-hub-facts {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 4px;
+}
+.fwd-hub-facts i {
+  font-style: normal;
+  font-size: var(--fs-xs);
+  color: var(--text-faint);
+}
+.fwd-up {
+  border: 1px solid var(--border);
+  background: var(--surface-1);
+}
+.fwd-up[data-tone='ok'] {
+  border-color: color-mix(in srgb, var(--state-success) 40%, var(--border));
+}
+.fwd-up[data-tone='err'] {
+  border-color: color-mix(in srgb, var(--state-error) 40%, var(--border));
+}
+.fwd-up-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  margin-bottom: 6px;
+  border-radius: 15px;
+  background: var(--surface-2);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.fwd-up small {
+  font-size: var(--fs-sm);
+  color: var(--text-faint);
+}
+.fwd-up[data-tone='ok'] small {
+  color: var(--state-success);
+}
+.fwd-up[data-tone='err'] small {
+  color: var(--state-error);
+}
+.fwd-up code {
+  max-width: 100%;
+  margin-top: 4px;
+  font-family: 'SFMono-Regular', 'Menlo', monospace;
+  font-size: var(--fs-xs);
+  color: var(--text-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fwd-foot {
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  color: var(--text-faint);
+}
+.fwd-foot code {
+  font-family: 'SFMono-Regular', 'Menlo', monospace;
+  font-size: 0.92em;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+}
+
+/* 测试结果：紧贴 MediaHelp 配置的一条状态带。 */
 .fwd-test-result {
   grid-column: 1 / -1;
   display: flex;
@@ -438,7 +701,6 @@ async function onTest(): Promise<void> {
 }
 .fwd-test-result[data-tone='ok'] .fwd-test-dot {
   background: var(--state-success, #22c55e);
-  box-shadow: 0 0 6px color-mix(in srgb, var(--state-success, #22c55e) 60%, transparent);
 }
 .fwd-test-result[data-tone='err'] {
   color: var(--state-error, #ef4444);
@@ -447,5 +709,39 @@ async function onTest(): Promise<void> {
 }
 .fwd-test-result[data-tone='err'] .fwd-test-dot {
   background: var(--state-error, #ef4444);
+}
+
+@media (max-width: 980px) {
+  .fwd-topo {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  .fwd-clients {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .fwd-wire {
+    height: 28px;
+  }
+  .fwd-wire svg {
+    display: none;
+  }
+  .fwd-wire::before {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 4px;
+    bottom: 4px;
+    border-left: 2px dashed color-mix(in srgb, var(--accent) 60%, transparent);
+  }
+  .fwd-hub,
+  .fwd-up {
+    align-self: stretch;
+  }
+}
+@media (max-width: 560px) {
+  .fwd-clients {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 </style>

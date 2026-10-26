@@ -1,5 +1,7 @@
 <script setup lang="ts">
 // features/config/components/panels/HdhivePanel.vue —— HDHive
+// 主体两块：上面是账号卡片（每个账号上次签到的结果、能不能立即签到）；
+// 下面是自动签到：一个 24 小时表盘，把随机窗口画成一段弧、Cron 画成一个点，旁边是开关和时间设置。
 // 旧版蓝本：static/admin_config/src/pages/hdhive.js render() + renderAccountModal()
 // 手动签到的结果由后端写进 KV（hdhive:checkin:last:<用户名>），不在 .env 里：
 //   这里只更新显示（store.applyHdhiveCheckinResults），不制造「未保存」。
@@ -20,9 +22,7 @@ import FieldChoice from '../FieldChoice.vue'
 import FieldTune from '../FieldTune.vue'
 import CfgSection from '../CfgSection.vue'
 import CfgNote from '../CfgNote.vue'
-import CfgTile from '../CfgTile.vue'
 import CfgHero from '../CfgHero.vue'
-import CfgFlow, { type FlowNode } from '../CfgFlow.vue'
 import { useConfigStore } from '../../store'
 import { formatSeconds } from '../../probe'
 import { ICON } from '../../icons'
@@ -214,13 +214,6 @@ const windowRange = computed(() => {
   const b = toMinutes(randomWindowEnd.value)
   return { a, b, ok: a != null && b != null && a < b }
 })
-const windowBar = computed(() => {
-  const { a, b, ok } = windowRange.value
-  if (a == null || b == null) return { left: '0%', width: '0%', ok: false }
-  const lo = Math.min(a, b)
-  const hi = Math.max(a, b)
-  return { left: `${(lo / 1440) * 100}%`, width: `${((hi - lo) / 1440) * 100}%`, ok }
-})
 
 const cronErr = computed(() => cronError(String(store.current.hdhive_checkin_cron ?? '')))
 
@@ -231,85 +224,79 @@ const scheduleMeta = computed(() => {
   return `每天 ${randomWindowStart.value}–${randomWindowEnd.value} 随机一次`
 })
 
-// 概览：账号 → 自动签到的调度 → 下次签到。
-const nodes = computed<FlowNode[]>(() => {
-  const { total, ok, err, warn } = summary.value
-  const accountsNode: FlowNode = {
-    key: 'accounts',
-    label: '账号',
-    icon: ICON.users,
-    value: String(total),
-    unit: '个账号',
-    tone: total ? (overviewTone.value === 'idle' ? undefined : overviewTone.value) : undefined,
-    lines: total
-      ? [
-          {
-            text: `成功 ${ok} · 异常 ${err} · 需人工验证 ${warn}`,
-            tone: err ? 'err' : warn ? 'warn' : ok ? 'ok' : undefined,
-          },
-          {
-            text: unlockAccount.value
-              ? `TG 解锁用 ${unlockAccount.value}`
-              : '没有可用于 TG 解锁的账号',
-          },
-        ]
-      : [{ text: '还没有账号：点下面的「新增账号」' }],
+// ============ 24 小时表盘 ============
+// 0 点在正上方，顺时针一圈是 24 小时。
+const R = 70
+function pointAt(minutes: number, r = R): { x: number; y: number } {
+  const a = (minutes / 1440) * Math.PI * 2 - Math.PI / 2
+  return { x: 90 + r * Math.cos(a), y: 90 + r * Math.sin(a) }
+}
+function arcPath(m0: number, m1: number): string {
+  const p0 = pointAt(m0)
+  const p1 = pointAt(m1)
+  const large = m1 - m0 > 720 ? 1 : 0
+  return `M ${p0.x.toFixed(2)} ${p0.y.toFixed(2)} A ${R} ${R} 0 ${large} 1 ${p1.x.toFixed(2)} ${p1.y.toFixed(2)}`
+}
+// 只认「分 时」都是数字的 Cron（例如 5 9 * * *），其余写法不画点。
+const cronMinutes = computed<number | null>(() => {
+  const m = String(store.current.hdhive_checkin_cron ?? '').trim() || '5 9 * * *'
+  const parts = m.split(/\s+/)
+  if (parts.length !== 5 || !/^\d+$/.test(parts[0]) || !/^\d+$/.test(parts[1])) return null
+  const mm = Number(parts[0])
+  const hh = Number(parts[1])
+  return hh <= 23 && mm <= 59 ? hh * 60 + mm : null
+})
+const dial = computed(() => {
+  const ticks = [0, 6, 12, 18].map((h) => {
+    const o = pointAt(h * 60, R + 14)
+    return { h, x: o.x, y: o.y }
+  })
+  const hourMarks = Array.from({ length: 24 }, (_, h) => {
+    const a = pointAt(h * 60, R - 8)
+    const b = pointAt(h * 60, R - (h % 6 === 0 ? 14 : 11))
+    return { h, a, b }
+  })
+  if (scheduleMode.value === 'cron') {
+    const at = cronMinutes.value
+    return {
+      ticks,
+      hourMarks,
+      arc: '',
+      dot: at == null ? null : pointAt(at),
+      ok: cronErr.value === '',
+    }
   }
-  const changed = checkinOn.value !== checkinOnSaved.value
-  const scheduleNode: FlowNode = {
-    key: 'schedule',
-    label: '自动签到',
-    icon: ICON.calendar,
-    focus: checkinOn.value,
-    text: true,
-    value: !checkinOn.value
-      ? '未开启'
-      : scheduleMode.value === 'cron'
-        ? `Cron ${String(store.current.hdhive_checkin_cron ?? '') || '5 9 * * *'}`
-        : `${randomWindowStart.value}–${randomWindowEnd.value}`,
-    tone: changed ? 'warn' : undefined,
-    lines: changed
-      ? [{ text: `保存后还要重启服务才会${checkinOn.value ? '开始排期' : '停止'}`, tone: 'warn' }]
-      : checkinOn.value
-        ? [
-            {
-              text: scheduleMode.value === 'cron' ? '按 Cron 固定时间签到' : '每天在窗口内随机一次',
-              tone: 'accent',
-            },
-          ]
-        : [{ text: '关闭时仍可手动签到' }],
+  const { a, b, ok } = windowRange.value
+  if (a == null || b == null || !ok) return { ticks, hourMarks, arc: '', dot: null, ok: false }
+  return { ticks, hourMarks, arc: arcPath(a, b), dot: null, ok: true }
+})
+const nextDot = computed(() => {
+  if (!checkinOnSaved.value) return null
+  const next = Date.parse(String(store.current.hdhive_checkin_next_run_at ?? ''))
+  if (!Number.isFinite(next)) return null
+  const d = new Date(next)
+  return pointAt(d.getHours() * 60 + d.getMinutes())
+})
+const dialCenter = computed(() => {
+  if (!checkinOn.value) return { big: '未开启', small: '仍可手动签到' }
+  if (scheduleMode.value === 'cron') {
+    const at = cronMinutes.value
+    const text =
+      at == null
+        ? 'Cron'
+        : `${String(Math.floor(at / 60)).padStart(2, '0')}:${String(at % 60).padStart(2, '0')}`
+    return { big: text, small: '每天固定时间' }
   }
+  return windowRange.value.ok
+    ? { big: `${randomWindowStart.value}`, small: `到 ${randomWindowEnd.value} 之间随机` }
+    : { big: '无效', small: '开始要早于结束' }
+})
+const nextText = computed(() => {
+  if (!checkinOnSaved.value) return '自动签到未开启'
   const next = String(store.current.hdhive_checkin_next_run_at ?? '').trim()
+  if (!next) return '还没有排期：开启后需重启服务，Worker 才会排期'
   const day = String(store.current.hdhive_checkin_planned_for_date ?? '').trim()
-  const nextNode: FlowNode = !checkinOnSaved.value
-    ? {
-        key: 'next',
-        label: '下次签到',
-        icon: ICON.clock,
-        text: true,
-        value: '—',
-        lines: [{ text: '自动签到未开启' }],
-      }
-    : !next
-      ? {
-          key: 'next',
-          label: '下次签到',
-          icon: ICON.clock,
-          text: true,
-          value: '还没有排期',
-          tone: 'warn',
-          lines: [{ text: '开启后需重启服务，Worker 才会排期', tone: 'warn' }],
-        }
-      : {
-          key: 'next',
-          label: '下次签到',
-          icon: ICON.clock,
-          text: true,
-          value: fmtTs(next),
-          tone: 'ok',
-          lines: day ? [{ text: `计划日期 ${day}` }] : [],
-        }
-  return [accountsNode, scheduleNode, nextNode]
+  return day ? `下次 ${fmtTs(next)}（计划日期 ${day}）` : `下次 ${fmtTs(next)}`
 })
 
 // ============ Account Modal ============
@@ -470,31 +457,24 @@ async function runCheckinOne(username: string): Promise<void> {
       subtitle="账号 · 自动签到"
       :tone="overviewTone"
       :label="overviewLabel"
-    >
-      <template #actions>
-        <button
-          type="button"
-          class="cfg-hero-btn"
-          :disabled="checkinAllBusy || !accounts.length"
-          data-action="hdhive-run-checkin-all"
-          @click="runCheckinAll"
-        >
-          <span class="hd-btn-icon" v-html="PLAY_ICON" />
-          {{ checkinAllBusy ? '签到中…' : '全部立即签到' }}
-        </button>
-      </template>
-    </CfgHero>
+    />
     <div class="svc-panel-body">
-      <section class="svc-section cfg-overview">
-        <CfgFlow :nodes="nodes" label="账号、自动签到和下次签到时间" />
-      </section>
-
       <CfgSection
         title="账号"
         meta="密码不会回显"
-        footnote="手动签到的结果只更新这里的显示，不改配置；账号的增删改要点页面底部的「保存」才生效。"
+        footnote="手动签到的结果只更新这里的显示，不改配置；账号的增删改要点页面底部的「保存」才生效。TG Bot 解锁资源时用第一个已保存、有密码的账号，扣它的积分。"
       >
         <template #actions>
+          <button
+            type="button"
+            class="cfg-hero-btn"
+            :disabled="checkinAllBusy || !accounts.length"
+            data-action="hdhive-run-checkin-all"
+            @click="runCheckinAll"
+          >
+            <span class="hd-btn-icon" v-html="PLAY_ICON" />
+            {{ checkinAllBusy ? '签到中…' : '全部立即签到' }}
+          </button>
           <button
             type="button"
             class="btn btn-sm btn-primary"
@@ -594,85 +574,115 @@ async function runCheckinOne(username: string): Promise<void> {
         </div>
       </CfgSection>
 
-      <CfgSection
-        title="自动签到"
-        :meta="scheduleMeta"
-        footnote="修改调度方式或时间窗口后，从下一轮排期开始生效。"
-      >
-        <FieldSwitch
-          id="hdhive_checkin_enabled"
-          label="每日自动签到"
-          desc="开启和关闭都要重启服务才生效；关闭后仍可手动签到。"
-        />
-        <FieldChoice
-          id="hdhive_checkin_schedule_mode"
-          label="调度方式"
-          :options="SCHEDULE_OPTIONS"
-          fallback="random"
-        />
-        <CfgNote v-if="checkinOn !== checkinOnSaved" tone="warn">
-          保存后还要重启服务，自动签到才会{{ checkinOn ? '开始排期' : '停止' }}。
-        </CfgNote>
-        <CfgTile
-          v-if="scheduleMode === 'random'"
-          label="时间窗口"
-          label-for="hdhive_checkin_random_window_start"
-          :readout="windowRange.ok ? `${randomWindowStart}–${randomWindowEnd}` : '无效'"
-          :readout-tone="windowRange.ok ? 'accent' : 'err'"
-          wide
-          hint="每天在这个时间段里随机签到一次，按容器本地时区计算；不支持跨午夜。"
-        >
-          <div id="hdhiveRandomWindowGroup" class="hd-window">
-            <div class="hd-window-inputs">
-              <input
-                id="hdhive_checkin_random_window_start"
-                v-model="randomWindowStart"
-                type="time"
-                class="form-input hd-time"
-                :class="{ 'input-error': !windowRange.ok }"
-                aria-label="随机窗口开始时间"
+      <section class="svc-section">
+        <div class="svc-section-head">
+          <span class="svc-section-title">自动签到</span>
+          <span class="svc-section-meta">{{ scheduleMeta }}</span>
+        </div>
+        <div class="cfg-card hd-sched" :class="{ off: !checkinOn }">
+          <div class="hd-dial">
+            <svg viewBox="0 0 180 180" aria-hidden="true">
+              <defs>
+                <linearGradient id="hdArc" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0" stop-color="var(--accent-2)" />
+                  <stop offset="1" stop-color="var(--accent)" />
+                </linearGradient>
+              </defs>
+              <circle class="hd-dial-ring" cx="90" cy="90" :r="R" />
+              <line
+                v-for="m in dial.hourMarks"
+                :key="m.h"
+                class="hd-dial-mark"
+                :class="{ major: m.h % 6 === 0 }"
+                :x1="m.a.x"
+                :y1="m.a.y"
+                :x2="m.b.x"
+                :y2="m.b.y"
               />
-              <span class="hd-window-sep" aria-hidden="true">至</span>
-              <input
-                id="hdhive_checkin_random_window_end"
-                v-model="randomWindowEnd"
-                type="time"
-                class="form-input hd-time"
-                :class="{ 'input-error': !windowRange.ok }"
-                aria-label="随机窗口结束时间"
-              />
-            </div>
-            <div class="hd-bar" aria-hidden="true">
-              <span
-                class="hd-bar-fill"
-                :class="{ bad: !windowBar.ok }"
-                :style="{ left: windowBar.left, width: windowBar.width }"
-              />
-            </div>
-            <div class="hd-bar-ticks" aria-hidden="true">
-              <span>0:00</span><span>6:00</span><span>12:00</span><span>18:00</span
-              ><span>24:00</span>
+              <path v-if="dial.arc" class="hd-dial-arc" :d="dial.arc" />
+              <circle v-if="dial.dot" class="hd-dial-dot" :cx="dial.dot.x" :cy="dial.dot.y" r="7" />
+              <circle v-if="nextDot" class="hd-dial-next" :cx="nextDot.x" :cy="nextDot.y" r="4" />
+              <text
+                v-for="t in dial.ticks"
+                :key="t.h"
+                class="hd-dial-hour"
+                :x="t.x"
+                :y="t.y"
+                text-anchor="middle"
+                dominant-baseline="central"
+              >
+                {{ t.h }}
+              </text>
+            </svg>
+            <div class="hd-dial-center">
+              <b :class="{ bad: checkinOn && !dial.ok }">{{ dialCenter.big }}</b>
+              <small>{{ dialCenter.small }}</small>
             </div>
           </div>
-          <template v-if="!windowRange.ok" #below>
-            <p class="form-error" role="alert">
-              开始时间必须早于结束时间。窗口无效时自动签到不会执行（每 10 分钟报错重试）。
+
+          <div class="hd-sched-form">
+            <FieldSwitch
+              id="hdhive_checkin_enabled"
+              label="每日自动签到"
+              desc="开启和关闭都要重启服务才生效；关闭后仍可手动签到。"
+            />
+            <CfgNote v-if="checkinOn !== checkinOnSaved" tone="warn">
+              保存后还要重启服务，自动签到才会{{ checkinOn ? '开始排期' : '停止' }}。
+            </CfgNote>
+            <FieldChoice
+              id="hdhive_checkin_schedule_mode"
+              label="调度方式"
+              :options="SCHEDULE_OPTIONS"
+              fallback="random"
+            />
+            <div v-if="scheduleMode === 'random'" id="hdhiveRandomWindowGroup" class="form-group">
+              <label class="form-label" for="hdhive_checkin_random_window_start">时间窗口</label>
+              <div class="hd-window-inputs">
+                <input
+                  id="hdhive_checkin_random_window_start"
+                  v-model="randomWindowStart"
+                  type="time"
+                  class="form-input hd-time"
+                  :class="{ 'input-error': !windowRange.ok }"
+                  aria-label="随机窗口开始时间"
+                />
+                <span class="hd-window-sep" aria-hidden="true">至</span>
+                <input
+                  id="hdhive_checkin_random_window_end"
+                  v-model="randomWindowEnd"
+                  type="time"
+                  class="form-input hd-time"
+                  :class="{ 'input-error': !windowRange.ok }"
+                  aria-label="随机窗口结束时间"
+                />
+              </div>
+              <p v-if="!windowRange.ok" class="form-error" role="alert">
+                开始时间必须早于结束时间，不支持跨午夜。窗口无效时自动签到不会执行（每 10
+                分钟报错重试）。
+              </p>
+              <span v-else class="form-hint">按容器本地时区计算。</span>
+            </div>
+            <div v-else id="hdhiveCronGroup">
+              <FieldInput
+                id="hdhive_checkin_cron"
+                label="Cron 表达式"
+                placeholder="5 9 * * *"
+                mono
+                :presets="CRON_PRESETS"
+                :error="cronErr"
+                hint="分 时 日 月 周，按容器本地时区计算；留空时用 5 9 * * *。表达式无效时，自动签到会停到下次重启。"
+              />
+            </div>
+            <p
+              class="hd-next"
+              :data-on="checkinOnSaved && !!store.current.hdhive_checkin_next_run_at"
+            >
+              <span v-html="ICON.clock" />{{ nextText }}
             </p>
-          </template>
-        </CfgTile>
-        <div v-else id="hdhiveCronGroup" class="hd-contents">
-          <FieldInput
-            id="hdhive_checkin_cron"
-            label="Cron 表达式"
-            placeholder="5 9 * * *"
-            mono
-            wide
-            :presets="CRON_PRESETS"
-            :error="cronErr"
-            hint="分 时 日 月 周，按容器本地时区计算；留空时用 5 9 * * *。表达式无效时，自动签到会停到下次重启。"
-          />
+            <p class="hd-sched-foot">修改调度方式或时间窗口后，从下一轮排期开始生效。</p>
+          </div>
         </div>
-      </CfgSection>
+      </section>
 
       <CfgSection
         v-if="advanced"
@@ -790,9 +800,6 @@ async function runCheckinOne(username: string): Promise<void> {
 .hd-btn-icon :deep(svg) {
   width: 14px;
   height: 14px;
-}
-.hd-contents {
-  display: contents;
 }
 /* 账号卡片：头像 + 名字 + 状态徽标，底部一排操作；状态决定头像右下角的圆点 */
 .hd-grid {
@@ -981,54 +988,157 @@ async function runCheckinOne(username: string): Promise<void> {
   padding-top: 10px;
   border-top: 1px solid var(--border);
 }
-.hd-window {
+/* 自动签到：左边表盘，右边设置 */
+.hd-sched {
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr);
+  overflow: hidden;
+}
+.hd-dial {
+  position: relative;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  border-right: 1px solid var(--border);
+  background: radial-gradient(
+    240px 240px at 50% 50%,
+    color-mix(in srgb, var(--accent) 8%, transparent),
+    transparent 70%
+  );
+}
+.hd-dial svg {
+  width: 200px;
+  height: 200px;
+  overflow: visible;
+}
+.hd-dial-ring {
+  fill: none;
+  stroke: color-mix(in srgb, var(--text) 9%, transparent);
+  stroke-width: 12;
+}
+.hd-dial-mark {
+  stroke: color-mix(in srgb, var(--text) 18%, transparent);
+  stroke-width: 1;
+}
+.hd-dial-mark.major {
+  stroke: color-mix(in srgb, var(--text) 35%, transparent);
+  stroke-width: 1.5;
+}
+.hd-dial-arc {
+  fill: none;
+  stroke: url(#hdArc);
+  stroke-width: 12;
+  stroke-linecap: round;
+  filter: drop-shadow(0 0 6px var(--accent-glow));
+}
+.hd-dial-dot {
+  fill: var(--accent);
+  stroke: var(--surface-2);
+  stroke-width: 3;
+  filter: drop-shadow(0 0 8px var(--accent-glow));
+}
+.hd-dial-next {
+  fill: #fff;
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+.hd-dial-hour {
+  font-size: 10px;
+  font-weight: 600;
+  fill: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+.hd-dial-center {
+  position: absolute;
+  inset: 0;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  pointer-events: none;
+}
+.hd-dial-center b {
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--text-strong);
+  font-variant-numeric: tabular-nums;
+}
+.hd-dial-center b.bad {
+  color: var(--state-error);
+}
+.hd-dial-center small {
+  font-size: var(--fs-xs);
+  color: var(--text-faint);
+}
+.hd-sched.off .hd-dial-arc,
+.hd-sched.off .hd-dial-dot {
+  stroke: color-mix(in srgb, var(--text) 25%, transparent);
+  fill: none;
+  filter: none;
+}
+.hd-sched.off .hd-dial-dot {
+  fill: color-mix(in srgb, var(--text) 25%, transparent);
+}
+.hd-sched.off .hd-dial-center b {
+  color: var(--muted);
+}
+.hd-sched-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  padding: 22px 24px;
 }
 .hd-window-inputs {
   display: flex;
   align-items: center;
   gap: 10px;
-  max-width: 420px;
+  max-width: 360px;
 }
 /* 需要压过全局 .form-input 的 width:100%。 */
 .hd-window-inputs .form-input.hd-time {
   flex: 1 1 0;
   width: auto;
   min-width: 0;
+  background: var(--surface-1);
 }
 .hd-window-sep {
   color: var(--text-faint);
   font-size: var(--fs-sm);
 }
-.hd-bar {
-  position: relative;
-  height: 8px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--text) 10%, transparent);
-  overflow: hidden;
-}
-.hd-bar-fill {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  border-radius: 999px;
-  background: linear-gradient(90deg, var(--accent), var(--accent-2));
-  box-shadow: 0 0 10px -1px var(--accent-glow);
-  transition:
-    left var(--motion-base) var(--easing),
-    width var(--motion-base) var(--easing);
-}
-.hd-bar-fill.bad {
-  background: var(--state-error);
-}
-.hd-bar-ticks {
+.hd-next {
   display: flex;
-  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 11px;
+  font-size: var(--fs-sm);
+  color: var(--text-faint);
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+}
+.hd-next :deep(svg) {
+  width: 14px;
+  height: 14px;
+}
+.hd-next[data-on='true'] {
+  color: var(--accent-text);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.hd-sched-foot {
+  margin-top: -6px;
   font-size: var(--fs-xs);
   color: var(--text-faint);
-  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 860px) {
+  .hd-sched {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .hd-dial {
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
 }
 .hd-modal-body {
   display: flex;

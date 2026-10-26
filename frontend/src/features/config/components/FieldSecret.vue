@@ -11,7 +11,6 @@ import Icon from '@/components/Icon.vue'
 import { useToast } from '@/composables/useToast'
 import { copyText } from '../copy'
 import { useConfigStore } from '../store'
-import { useTileLayout } from '../layout'
 import CfgField from './CfgField.vue'
 
 interface Props {
@@ -32,7 +31,6 @@ const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
 
 const store = useConfigStore()
 const toast = useToast()
-const tile = useTileLayout()
 
 const reveal = ref(false)
 
@@ -74,15 +72,6 @@ const placeholderText = computed(() => {
   return props.placeholder
 })
 
-// 设置卡片右上角的徽标：一眼看出这个密钥是已保存、要更换还是要清除。
-const badge = computed<{ text: string; tone: 'ok' | 'warn' | 'accent' | 'idle' } | null>(() => {
-  if (props.standalone || !tile) return null
-  if (pendingClear.value) return { text: '保存时清除', tone: 'warn' }
-  if (edited.value) return { text: '将更换', tone: 'accent' }
-  if (hasSaved.value) return { text: '已保存', tone: 'ok' }
-  return { text: '未设置', tone: 'idle' }
-})
-
 // 只有本次新输入的明文才可显示、复制；已保存的值前端拿到的只是脱敏串。
 const hasPlainValue = computed(() => value.value !== '')
 
@@ -106,10 +95,31 @@ async function onCopy(): Promise<void> {
     :label-for="id"
     :desc="hint"
     :desc-id="`${id}__hint`"
-    :wide="wide"
-    :badge="badge?.text ?? ''"
-    :badge-tone="badge?.tone ?? 'idle'"
+    :class="{ 'cfg-span': wide }"
   >
+    <template v-if="!standalone && hasSaved" #aside>
+      <!-- 状态写在输入框占位文字里，这一行只放动作，避免同一句话出现两次。 -->
+      <span class="field-secret-state" :class="{ pending: pendingClear }">
+        <button
+          v-if="pendingClear"
+          type="button"
+          data-action="undo-clear-secret"
+          @click="undoClear"
+        >
+          撤销清除
+        </button>
+        <template v-else-if="edited">将更换</template>
+        <button
+          v-else
+          type="button"
+          data-action="clear-secret"
+          :aria-label="`清除${label}`"
+          @click="clearSaved"
+        >
+          清除
+        </button>
+      </span>
+    </template>
     <div class="field-secret">
       <input
         :id="id"
@@ -149,29 +159,6 @@ async function onCopy(): Promise<void> {
         </button>
       </div>
     </div>
-    <template v-if="!standalone && hasSaved && (!tile || !edited)" #below>
-      <!-- 状态写在输入框占位文字里，这一行只放动作，避免同一句话出现两次。 -->
-      <span class="field-secret-state" :class="{ pending: pendingClear }">
-        <button
-          v-if="pendingClear"
-          type="button"
-          data-action="undo-clear-secret"
-          @click="undoClear"
-        >
-          撤销清除
-        </button>
-        <template v-else-if="edited">保存后替换已保存的值</template>
-        <button
-          v-else
-          type="button"
-          data-action="clear-secret"
-          :aria-label="`清除${label}`"
-          @click="clearSaved"
-        >
-          {{ tile ? '清除' : '清除已保存的值' }}
-        </button>
-      </span>
-    </template>
   </CfgField>
 </template>
 
@@ -180,6 +167,7 @@ async function onCopy(): Promise<void> {
    .form-input 基样仍由 shared-base/config.css 全局提供，此处仅 .field-secret 内的定位覆盖。
    button:focus-visible 仍在 config.css 全局共享 a11y 逗号组。 */
 .field-secret-state {
+  margin-left: auto;
   display: inline-flex;
   align-items: baseline;
   gap: 6px;

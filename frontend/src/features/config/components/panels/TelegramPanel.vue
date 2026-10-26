@@ -1,5 +1,7 @@
 <script setup lang="ts">
 // features/config/components/panels/TelegramPanel.vue —— Telegram Bot
+// 主体是「Bot 名片 + 通知会发到哪」：左边是这个 Bot 是谁（getMe 的结果），右边是一个聊天窗口的样子，
+// 标题就是 Chat ID 识别出的目标类型。下面一张卡管 Bot 怎么收消息、谁能用。
 // 测试只调 getMe：证明 Token 有效，不验证 Chat ID 能否送达，也不验证 Bot 是否在群里。
 // 主通知把 TG_CHAT_ID 原样作为 chat_id 发出（notifier/telegram/telegram_notifier.py），只能是一个目标；
 // HDHive 签到汇总按整数列表解析同一个字段（admin/routes_hdhive.py）。
@@ -14,13 +16,11 @@ import FieldSwitch from '../FieldSwitch.vue'
 import FieldChoice from '../FieldChoice.vue'
 import FieldTags from '../FieldTags.vue'
 import FieldTune from '../FieldTune.vue'
-import CfgSection from '../CfgSection.vue'
 import CfgNote from '../CfgNote.vue'
 import CfgHero from '../CfgHero.vue'
-import CfgFlow, { type FlowNode } from '../CfgFlow.vue'
+import BrandMark from '../BrandMark.vue'
 import { useConfigStore } from '../../store'
 import { useBackgroundCheck, useProbe } from '../../probe'
-import { ICON } from '../../icons'
 import { isPhantom } from '../../utils'
 
 const store = useConfigStore()
@@ -84,71 +84,44 @@ const POLL_SCALE = [
 
 const chatId = computed(() => String(current.value.telegram_chat_id ?? '').trim())
 
-const nodes = computed<FlowNode[]>(() => {
+// 聊天窗口标题：Chat ID 像什么类型的目标。
+const chatTitle = computed(() => {
+  const raw = chatId.value
+  if (!raw) return '还没填 Chat ID'
+  if (raw.includes(',')) return '多个目标（会发送失败）'
+  if (/^-100\d+$/.test(raw)) return '频道 / 超级群'
+  if (/^-\d+$/.test(raw)) return '普通群组'
+  if (/^\d+$/.test(raw)) return '私聊'
+  if (/^@\w+$/.test(raw)) return raw
+  return '无法识别的目标'
+})
+
+const bot = computed(() => {
   const p = probe.value
   const f = services.value.telegram?.facts
-  const bot: FlowNode = {
-    key: 'bot',
-    label: 'BOT',
-    brand: 'telegram',
-    text: true,
-    value:
-      p.status === 'ok' && f?.username
-        ? `@${f.username}`
-        : p.status === 'err'
-          ? 'Token 无效'
-          : p.status === 'loading'
-            ? '检测中…'
-            : String(current.value.telegram_bot_token ?? '').trim()
-              ? '已填写 Token'
-              : '未填写 Token',
-    tone: p.status === 'ok' ? 'ok' : p.status === 'err' ? 'err' : undefined,
-    lines: [],
-  }
+  const hasToken = !!String(current.value.telegram_bot_token ?? '').trim()
   if (p.status === 'ok') {
-    const caps = [f?.can_join_groups && '可加入群组', f?.supports_inline_queries && '支持内联查询']
-      .filter(Boolean)
-      .join(' · ')
-    bot.lines!.push({
-      text: [f?.first_name, f?.id != null && f.id !== '' && `ID ${f.id}`]
-        .filter(Boolean)
-        .join(' · '),
+    return {
       tone: 'ok',
-    })
-    if (caps) bot.lines!.push({ text: caps })
-  } else if (p.message) {
-    bot.lines!.push({ text: p.message, tone: 'err' })
-  } else {
-    bot.lines!.push({ text: '点右上角「验证 Token」' })
+      name: String(f?.first_name || '已验证'),
+      handle: f?.username ? `@${f.username}` : '',
+      caps: [
+        f?.can_join_groups && '可加入群组',
+        f?.supports_inline_queries && '支持内联查询',
+      ].filter(Boolean) as string[],
+      id: f?.id != null && f.id !== '' ? String(f.id) : '',
+    }
   }
-  bot.lines!.push({ text: background.value.text, tone: background.value.tone })
-
-  const target: FlowNode = {
-    key: 'target',
-    label: '通知发到',
-    icon: ICON.send,
-    focus: true,
-    text: true,
-    value: chatId.value || '未填写 Chat ID',
-    tone: !chatId.value ? 'warn' : chatKind.value?.tone === 'warn' ? 'warn' : undefined,
-    lines: chatKind.value
-      ? [{ text: chatKind.value.text, tone: chatKind.value.tone === 'warn' ? 'warn' : 'accent' }]
-      : [{ text: '主通知和 HDHive 签到汇总都发到这里', tone: 'warn' }],
+  if (p.status === 'err') return { tone: 'err', name: 'Token 无效', handle: '', caps: [], id: '' }
+  if (p.status === 'loading')
+    return { tone: 'loading', name: '验证中…', handle: '', caps: [], id: '' }
+  return {
+    tone: 'idle',
+    name: hasToken ? '还没验证' : '还没有 Bot',
+    handle: '',
+    caps: [],
+    id: '',
   }
-  const interact: FlowNode = {
-    key: 'interact',
-    label: 'BOT 交互',
-    icon: ICON.message,
-    text: true,
-    value: inbound.value ? (mode.value === 'webhook' ? 'Webhook' : 'Polling') : '入站已关闭',
-    tone: inbound.value && !userCount.value ? 'warn' : undefined,
-    lines: inbound.value
-      ? userCount.value
-        ? [{ text: `白名单 ${userCount.value} 个用户`, tone: 'accent' }]
-        : [{ text: '白名单为空：所有入站交互都会被拒绝', tone: 'warn' }]
-      : [{ text: '不处理私聊命令，通知按钮失效' }],
-  }
-  return [bot, target, interact]
 })
 
 const interactionMeta = computed(() =>
@@ -201,119 +174,383 @@ async function onTest(): Promise<void> {
       subtitle="通知送达 · Bot 交互 · 访问控制"
       service="telegram"
       ok-text="Token 有效"
-      action-text="验证 Token"
-      action-title="调用 Telegram 的 getMe：只证明 Token 有效，不验证 Chat ID 能否送达，也不验证 Bot 是否在群里"
-      :action-busy="services.telegram?.status === 'loading'"
-      @action="onTest"
     />
     <div class="svc-panel-body">
-      <section class="svc-section cfg-overview">
-        <CfgFlow :nodes="nodes" label="Bot、通知目标和入站交互" />
+      <section class="svc-section tg-top">
+        <div class="cfg-card tg-bot" :data-tone="bot.tone">
+          <div class="tg-bot-id">
+            <span class="tg-avatar"><BrandMark name="telegram" /></span>
+            <div class="tg-bot-name">
+              <strong>{{ bot.name }}</strong>
+              <span v-if="bot.handle" class="tg-handle">{{ bot.handle }}</span>
+              <span v-else class="tg-handle muted">{{
+                bot.tone === 'err' ? probe.message || '验证失败' : '填好 Token 后点下面的验证'
+              }}</span>
+            </div>
+          </div>
+          <div v-if="bot.caps.length || bot.id" class="tg-caps">
+            <span v-if="bot.id" class="tg-cap mono">ID {{ bot.id }}</span>
+            <span v-for="c in bot.caps" :key="c" class="tg-cap">{{ c }}</span>
+          </div>
+          <FieldSecret id="telegram_bot_token" label="Bot Token" placeholder="从 @BotFather 获取" />
+          <div class="tg-bot-foot">
+            <span class="tg-bg" :data-tone="background.tone"><i />{{ background.text }}</span>
+            <button
+              type="button"
+              class="cfg-hero-btn"
+              title="调用 Telegram 的 getMe：只证明 Token 有效，不验证 Chat ID 能否送达，也不验证 Bot 是否在群里"
+              :disabled="services.telegram?.status === 'loading'"
+              @click="onTest"
+            >
+              {{ services.telegram?.status === 'loading' ? '验证中…' : '验证 Token' }}
+            </button>
+          </div>
+        </div>
+
+        <div class="cfg-card tg-chat">
+          <div class="tg-window" :data-empty="!chatId" aria-hidden="true">
+            <div class="tg-window-bar">
+              <span class="tg-window-avatar" />
+              <div>
+                <b>{{ chatTitle }}</b>
+                <small>{{ chatId || '主通知和 HDHive 签到汇总会发到这里' }}</small>
+              </div>
+            </div>
+            <div class="tg-window-body">
+              <div class="tg-msg">
+                <span class="tg-msg-poster" />
+                <span class="tg-msg-lines"><i /><i /><i /></span>
+                <span class="tg-msg-meta">12:30 ✓✓</span>
+              </div>
+            </div>
+          </div>
+          <FieldInput
+            id="telegram_chat_id"
+            label="Chat ID"
+            placeholder="例如 -1001234567890"
+            hint="主通知只发到这一个目标；频道和超级群以 -100 开头。"
+          >
+            <template #below>
+              <span v-if="chatKind" class="tg-chat-kind" :data-tone="chatKind.tone">
+                {{ chatKind.text }}
+              </span>
+            </template>
+          </FieldInput>
+        </div>
       </section>
 
-      <CfgSection title="通知送达" meta="主通知只发到一个目标">
-        <FieldSecret
-          id="telegram_bot_token"
-          label="Bot Token"
-          placeholder="从 @BotFather 获取"
-          hint="在 Telegram 里找 @BotFather 创建 Bot 后拿到；填好后点右上角「验证 Token」。"
-        />
-        <FieldInput
-          id="telegram_chat_id"
-          label="Chat ID"
-          placeholder="例如 -1001234567890"
-          hint="主通知只发到这一个目标；HDHive 签到汇总也发到这里。"
-        >
-          <template #below>
-            <span v-if="chatKind" class="tg-chat-kind" :data-tone="chatKind.tone">
-              {{ chatKind.text }}
-            </span>
-          </template>
-        </FieldInput>
-      </CfgSection>
-
-      <CfgSection title="Bot 交互" :meta="interactionMeta">
-        <FieldSwitch
-          id="telegram_inbound_enabled"
-          label="处理入站消息"
-          desc="关闭后不再处理私聊命令，通知上的按钮也会失效；不影响通知发送。"
-        />
-        <FieldChoice
-          id="telegram_bot_mode"
-          label="运行模式"
-          :options="MODE_OPTIONS"
-          fallback="polling"
-        />
-        <FieldTune
-          v-if="mode === 'polling'"
-          id="telegram_poll_timeout"
-          label="长轮询等待"
-          :min="5"
-          :max="60"
-          :step="1"
-          integer
-          strict
-          range
-          wide
-          :scale="POLL_SCALE"
-          :format="(n) => `${n} 秒`"
-          hint="每次向 Telegram 拉取更新时最多挂起多久；越长请求越少，5–60 秒。"
-        />
-        <template v-else>
-          <CfgNote tone="warn">
-            Webhook 模式需要先在 <code>.env</code> 配置 <code>TG_BOT_WEBHOOK_URL</code> 或
-            <code>TG_BOT_WEBHOOK_BASE_URL</code
-            >（这一页不能设置）。入站开启时，地址和回调路径密钥缺一个，保存都会失败并回滚。
-          </CfgNote>
-          <FieldSecret
-            id="telegram_webhook_secret"
-            label="回调路径密钥"
-            placeholder="回调地址的最后一段"
-            wide
-            hint="即 /tg/webhook/<密钥> 的最后一段，必须和回调地址里的一致；会出现在反向代理的访问日志里。"
-          />
-        </template>
-      </CfgSection>
-
-      <CfgSection title="访问控制" :meta="accessMeta">
-        <FieldTags
-          id="telegram_allowed_user_ids"
-          label="用户白名单"
-          kind="int"
-          unit="人"
-          empty-readout="未设置"
-          placeholder="Telegram 用户 ID，回车添加"
-          invalid-hint="不是整数的项保存时会被丢弃"
-          hint="只有名单里的用户能和 Bot 交互。"
-        />
-        <FieldTags
-          id="telegram_allowed_chat_ids"
-          label="群组 / 频道回调白名单"
-          kind="int"
-          unit="个"
-          empty-readout="不限"
-          placeholder="-1001234567890，回车添加"
-          invalid-hint="不是整数的项会被丢弃；全部无效时整次保存被拒绝"
-          hint="只限制群组和频道里通知按钮的点击，群里的文字命令始终不处理。"
-        />
-        <CfgNote v-if="inbound && !userCount" tone="warn">
-          入站已开启，但用户白名单为空：所有入站交互都会被拒绝。
-        </CfgNote>
-      </CfgSection>
-
-      <CfgSection title="高级" collapsible>
-        <FieldSwitch
-          id="telegram_outbox_enabled"
-          label="回复按会话串行发送"
-          wide
-          desc="Bot 回复按会话排队，保证顺序并提供背压；关闭后照常发送，只是不保证顺序。主通知不经过这个队列。"
-        />
-      </CfgSection>
+      <section class="svc-section tg-inter">
+        <div class="cfg-card tg-inter-card">
+          <div class="tg-inter-col">
+            <header>
+              <h3>Bot 怎么收消息</h3>
+              <span>{{ interactionMeta }}</span>
+            </header>
+            <FieldSwitch
+              id="telegram_inbound_enabled"
+              label="处理入站消息"
+              desc="关闭后不再处理私聊命令，通知上的按钮也会失效；不影响通知发送。"
+            />
+            <FieldChoice
+              id="telegram_bot_mode"
+              label="运行模式"
+              :options="MODE_OPTIONS"
+              fallback="polling"
+            />
+            <FieldTune
+              v-if="mode === 'polling'"
+              id="telegram_poll_timeout"
+              label="长轮询等待"
+              :min="5"
+              :max="60"
+              :step="1"
+              integer
+              strict
+              range
+              :scale="POLL_SCALE"
+              :format="(n) => `${n} 秒`"
+              hint="每次向 Telegram 拉取更新时最多挂起多久；越长请求越少。"
+            />
+            <template v-else>
+              <CfgNote tone="warn">
+                Webhook 模式要先在 <code>.env</code> 配置 <code>TG_BOT_WEBHOOK_URL</code> 或
+                <code>TG_BOT_WEBHOOK_BASE_URL</code
+                >（这一页不能设置）。入站开启时，地址和回调路径密钥缺一个，保存都会失败并回滚。
+              </CfgNote>
+              <FieldSecret
+                id="telegram_webhook_secret"
+                label="回调路径密钥"
+                placeholder="回调地址的最后一段"
+                hint="即 /tg/webhook/<密钥> 的最后一段，必须和回调地址里的一致；会出现在反向代理的访问日志里。"
+              />
+            </template>
+            <FieldSwitch
+              id="telegram_outbox_enabled"
+              label="回复按会话串行发送"
+              desc="Bot 回复按会话排队，保证顺序；主通知不经过这个队列。"
+            />
+          </div>
+          <div class="tg-inter-col">
+            <header>
+              <h3>谁能用</h3>
+              <span>{{ accessMeta }}</span>
+            </header>
+            <FieldTags
+              id="telegram_allowed_user_ids"
+              label="用户白名单"
+              kind="int"
+              unit="人"
+              empty-readout="空"
+              placeholder="Telegram 用户 ID，回车添加"
+              invalid-hint="不是整数的项保存时会被丢弃"
+              hint="只有名单里的用户能和 Bot 交互。"
+            />
+            <CfgNote v-if="inbound && !userCount" tone="warn">
+              入站已开启，但用户白名单为空：所有入站交互都会被拒绝。
+            </CfgNote>
+            <FieldTags
+              id="telegram_allowed_chat_ids"
+              label="群组 / 频道回调白名单"
+              kind="int"
+              unit="个"
+              empty-readout="不限"
+              placeholder="-1001234567890，回车添加"
+              invalid-hint="不是整数的项会被丢弃；全部无效时整次保存被拒绝"
+              hint="只限制群组和频道里通知按钮的点击；群里的文字命令始终不处理。"
+            />
+          </div>
+        </div>
+      </section>
     </div>
   </article>
 </template>
 
 <style scoped>
+.tg-top {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 16px;
+  padding-top: 20px;
+}
+/* Bot 名片：蓝色顶光 + 头像 + 名字 + 能力标签 */
+.tg-bot {
+  --brand: #26a5e4;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 22px;
+  background:
+    radial-gradient(
+      420px 180px at 50% -40px,
+      color-mix(in srgb, #26a5e4 22%, transparent),
+      transparent 72%
+    ),
+    var(--surface-2);
+}
+.tg-bot-id {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.tg-avatar {
+  flex: 0 0 auto;
+  display: inline-grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  background: var(--surface-1);
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, #26a5e4 30%, transparent),
+    0 12px 28px -14px #26a5e4;
+}
+.tg-avatar :deep(.brand-mark svg) {
+  width: 80%;
+  height: 80%;
+}
+.tg-bot-name {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.tg-bot-name strong {
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: var(--text-strong);
+}
+.tg-bot[data-tone='err'] .tg-bot-name strong {
+  color: var(--state-error);
+}
+.tg-bot[data-tone='idle'] .tg-bot-name strong {
+  color: var(--muted);
+}
+.tg-handle {
+  font-size: var(--fs-base);
+  color: #4cb8ec;
+  overflow-wrap: anywhere;
+}
+.tg-handle.muted {
+  font-size: var(--fs-sm);
+  color: var(--text-faint);
+}
+.tg-bot[data-tone='err'] .tg-handle.muted {
+  color: var(--state-error);
+}
+.tg-caps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: -4px;
+}
+.tg-cap {
+  height: 24px;
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  line-height: 24px;
+  color: #4cb8ec;
+  background: color-mix(in srgb, #26a5e4 13%, transparent);
+}
+.tg-cap.mono {
+  font-family: 'SFMono-Regular', 'Menlo', monospace;
+}
+.tg-bot-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: auto;
+}
+.tg-bg {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  font-size: var(--fs-sm);
+  color: var(--text-faint);
+}
+.tg-bg i {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--state-idle);
+}
+.tg-bg[data-tone='ok'] i {
+  background: var(--state-success);
+}
+.tg-bg[data-tone='warn'] i {
+  background: var(--state-warning);
+}
+.tg-bg[data-tone='err'] i {
+  background: var(--state-error);
+}
+
+/* 通知会发到哪：一个聊天窗口的样子 */
+.tg-chat {
+  --brand: #26a5e4;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 18px;
+}
+.tg-window {
+  overflow: hidden;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--surface-1);
+}
+.tg-window-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, #26a5e4 8%, transparent);
+}
+.tg-window-avatar {
+  flex: 0 0 auto;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #5bc0f0, #2a8bd4);
+}
+.tg-window[data-empty='true'] .tg-window-avatar {
+  background: color-mix(in srgb, var(--text) 12%, transparent);
+}
+.tg-window-bar div {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.tg-window-bar b {
+  font-size: var(--fs-base);
+  font-weight: 600;
+  color: var(--text-strong);
+}
+.tg-window-bar small {
+  font-size: var(--fs-xs);
+  color: var(--text-faint);
+  font-family: 'SFMono-Regular', 'Menlo', monospace;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tg-window-body {
+  padding: 16px 14px 18px;
+  background-image: radial-gradient(
+    color-mix(in srgb, var(--text) 7%, transparent) 1px,
+    transparent 1px
+  );
+  background-size: 14px 14px;
+}
+.tg-msg {
+  position: relative;
+  display: grid;
+  grid-template-columns: 54px minmax(0, 1fr);
+  gap: 10px;
+  width: min(300px, 92%);
+  padding: 10px 12px 18px 10px;
+  border-radius: 14px 14px 14px 4px;
+  background: var(--surface-3);
+  box-shadow: 0 6px 18px -12px rgba(0, 0, 0, 0.6);
+}
+.tg-msg-poster {
+  height: 72px;
+  border-radius: 8px;
+  background: linear-gradient(160deg, color-mix(in srgb, var(--accent) 55%, #222), #1d2433);
+}
+.tg-msg-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding-top: 4px;
+}
+.tg-msg-lines i {
+  height: 8px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--text) 16%, transparent);
+}
+.tg-msg-lines i:first-child {
+  width: 70%;
+  background: color-mix(in srgb, var(--text) 30%, transparent);
+}
+.tg-msg-lines i:nth-child(2) {
+  width: 92%;
+}
+.tg-msg-lines i:nth-child(3) {
+  width: 55%;
+}
+.tg-msg-meta {
+  position: absolute;
+  right: 10px;
+  bottom: 5px;
+  font-size: 10px;
+  color: #4cb8ec;
+}
 .tg-chat-kind {
   align-self: flex-start;
   font-size: var(--fs-xs);
@@ -331,5 +568,49 @@ async function onTest(): Promise<void> {
 .tg-chat-kind[data-tone='warn'] {
   color: var(--state-warning);
   background: color-mix(in srgb, var(--state-warning) 12%, transparent);
+}
+
+/* 交互：左边怎么收，右边谁能用 */
+.tg-inter-card {
+  --brand: #26a5e4;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+.tg-inter-col {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  padding: 20px 22px 22px;
+}
+.tg-inter-col + .tg-inter-col {
+  border-left: 1px solid var(--border);
+}
+.tg-inter-col header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 2px;
+}
+.tg-inter-col h3 {
+  font-size: var(--fs-md);
+  font-weight: 650;
+  color: var(--text-strong);
+}
+.tg-inter-col header span {
+  font-size: var(--fs-sm);
+  color: var(--text-faint);
+}
+
+@media (max-width: 960px) {
+  .tg-top,
+  .tg-inter-card {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .tg-inter-col + .tg-inter-col {
+    border-left: 0;
+    border-top: 1px solid var(--border);
+  }
 }
 </style>

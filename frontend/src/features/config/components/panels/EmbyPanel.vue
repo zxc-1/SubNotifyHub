@@ -1,8 +1,9 @@
 <script setup lang="ts">
 // features/config/components/panels/EmbyPanel.vue —— Emby Server
-// 通知由 Emby 推送到 POST /emby/webhook 触发，用推送自带的条目数据，不依赖这里的地址和 Key；
-// 地址和 Key 只用于本服务主动访问 Emby：拼海报/背景图地址、缺横图时回查、首页统计和「最近入库」、媒体去重扫描。
-// 概览链路按一条通知的真实顺序：Emby 推送 → 等横图（回查 Emby）→ 进通知器发出。
+// 主体是一张「服务器控制台」：左边是这台 Emby 是谁、连没连上，右边填地址和 Key。
+// 通知由 Emby 推送到 POST /emby/webhook 触发，不依赖这里的地址和 Key；地址和 Key 只用于本服务主动访问 Emby。
+// 下面一张卡把「等横图」画成时间线：推送到达后每 3 秒问一次 Emby，找到背景图就停，超时改用海报
+// （notifier/service/enrich_covers_probe_ops.py wait_for_emby_fanart；间隔 EMBY_WAIT_FOR_IMAGE_INTERVAL 固定 3 秒）。
 
 import { computed } from 'vue'
 import { storeToRefs } from 'pinia'
@@ -11,9 +12,8 @@ import FieldInput from '../FieldInput.vue'
 import FieldSecret from '../FieldSecret.vue'
 import FieldSwitch from '../FieldSwitch.vue'
 import FieldTune from '../FieldTune.vue'
-import CfgSection from '../CfgSection.vue'
 import CfgHero from '../CfgHero.vue'
-import CfgFlow, { type FlowNode } from '../CfgFlow.vue'
+import BrandMark from '../BrandMark.vue'
 import { useConfigStore } from '../../store'
 import { useBackgroundCheck, useProbe } from '../../probe'
 import { ICON } from '../../icons'
@@ -27,11 +27,20 @@ const background = useBackgroundCheck('emby')
 
 const EMBY_ICON = `<svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 10l4.553-2.276A1 1 0 0 1 21 8.618v6.764a1 1 0 0 1-1.447.894L15 14"/><rect x="3" y="6" width="12" height="12" rx="2"/></svg>`
 
+const POLL_INTERVAL = 3
 const WAIT_PRESETS = [
   { value: 0, label: '不等待' },
   { value: 15, label: '15 秒' },
   { value: 30, label: '30 秒' },
   { value: 60, label: '60 秒' },
+]
+
+// 地址和 Key 用在哪：都是本服务主动访问 Emby 的地方。
+const USES = [
+  { key: 'art', icon: ICON.image, title: '海报和背景图', desc: '通知和页面里的图片地址' },
+  { key: 'wait', icon: ICON.clock, title: '缺横图时回查', desc: '就是下面的等横图' },
+  { key: 'home', icon: ICON.film, title: '首页统计', desc: '媒体总数和「最近入库」' },
+  { key: 'dedup', icon: ICON.layers, title: '媒体去重', desc: '扫描媒体库找重复' },
 ]
 
 // 字段缺失时按后端默认值显示（EMBY_WAIT_FOR_IMAGE_ENABLED 默认 True）。
@@ -45,85 +54,49 @@ const waitSeconds = computed(() => {
   const n = Number(current.value.settings_emby_wait_image_max)
   return Number.isFinite(n) ? n : 15
 })
+const waiting = computed(() => waitEnabled.value && waitSeconds.value > 0)
 const workerCount = computed(() => {
   const n = Number(current.value.notifier_notifier_concurrency)
   return Number.isFinite(n) && n > 0 ? n : 3
 })
-const channelText = computed(() => {
-  const v = current.value.notifier_notifier_types
-  const list = (Array.isArray(v) ? v : String(v ?? '').split(','))
-    .map((x) => String(x ?? '').trim())
-    .filter(Boolean)
-  if (!list.length) return 'Telegram'
-  return list.map((t) => (t === 'telegram' ? 'Telegram' : t === 'dummy' ? '演练' : t)).join(' + ')
+
+// 时间线上的刻度：每次询问 Emby 的时刻。太长时只画均匀的点，不标数字。
+const ticks = computed(() => {
+  if (!waiting.value) return []
+  const max = waitSeconds.value
+  const count = Math.min(Math.floor(max / POLL_INTERVAL), 20)
+  const out: Array<{ at: number; label: string }> = []
+  for (let k = 1; k <= count; k++) {
+    const t = max / POLL_INTERVAL <= 20 ? k * POLL_INTERVAL : Math.round((k * max) / count)
+    if (t >= max) break
+    out.push({ at: (t / max) * 100, label: count <= 6 ? `${t}s` : '' })
+  }
+  return out
 })
-const dryRun = computed(() => truthy(current.value.notifier_notifier_dry_run, false))
 
 const host = computed(() => {
   const raw = String(current.value.settings_emby_base_url ?? '').trim()
   return raw.replace(/^[a-z]+:\/\//i, '').replace(/\/.*$/, '')
 })
 
-const nodes = computed<FlowNode[]>(() => {
+const identity = computed(() => {
   const p = probe.value
   const f = services.value.emby?.facts
   const name = String(f?.server_name ?? '')
-  const version = String(f?.version ?? '')
-  const server: FlowNode = {
-    key: 'server',
-    label: 'EMBY 服务器',
-    brand: 'emby',
-    text: true,
-    value:
-      p.status === 'ok'
-        ? name || '已连接'
-        : p.status === 'err'
-          ? '连接失败'
-          : p.status === 'loading'
-            ? '检测中…'
-            : host.value || '未填写地址',
-    tone: p.status === 'ok' ? 'ok' : p.status === 'err' ? 'err' : host.value ? 'idle' : 'warn',
-    lines: [],
-  }
-  if (p.status === 'ok') {
-    server.lines!.push({
-      text: [version && `版本 ${version}`, p.latency != null && `${p.latency}ms`, p.when]
-        .filter(Boolean)
-        .join(' · '),
-      tone: 'ok',
-    })
-  } else if (p.message) {
-    server.lines!.push({ text: p.message, tone: 'err' })
-  } else {
-    server.lines!.push({
-      text: p.edited ? '配置已修改，点右上角重新测试' : '未测试：点右上角「测试连接」',
-    })
-  }
-  server.lines!.push({ text: background.value.text, tone: background.value.tone })
+  if (p.status === 'ok') return { title: name || '已连接', tone: 'ok' }
+  if (p.status === 'err') return { title: '连接失败', tone: 'err' }
+  if (p.status === 'loading') return { title: '检测中…', tone: 'loading' }
+  return { title: host.value ? '未测试' : '还没连接 Emby', tone: 'idle' }
+})
 
-  const wait: FlowNode = {
-    key: 'wait',
-    label: '等待横图',
-    icon: ICON.image,
-    focus: true,
-    value: !waitEnabled.value || waitSeconds.value <= 0 ? '不等' : String(waitSeconds.value),
-    unit: !waitEnabled.value || waitSeconds.value <= 0 ? '' : '秒',
-    lines: [
-      { text: '本地 fanart、Emby 和 TMDB 背景图都没有时才等', tone: 'accent' },
-      { text: '每 3 秒问一次 Emby，超时改用海报' },
-    ],
-  }
-  const notify: FlowNode = {
-    key: 'notify',
-    label: '发出通知',
-    icon: ICON.send,
-    text: true,
-    value: dryRun.value ? '演练（不发送）' : channelText.value,
-    tone: dryRun.value ? 'warn' : undefined,
-    lines: [{ text: '先经过通知器的去重和剧集聚合' }],
-    cta: '通知器设置',
-  }
-  return [server, wait, notify]
+const facts = computed(() => {
+  const p = probe.value
+  const f = services.value.emby?.facts
+  return [
+    { k: '地址', v: host.value || '未填写', mono: !!host.value },
+    { k: '版本', v: p.status === 'ok' && f?.version ? String(f.version) : '—', mono: true },
+    { k: '延迟', v: p.latency != null ? `${p.latency} ms` : '—', mono: true },
+  ]
 })
 
 async function onTest(): Promise<void> {
@@ -157,64 +130,451 @@ async function onTest(): Promise<void> {
 
 <template>
   <article class="svc-panel cfg-panel" data-panel="emby">
-    <CfgHero
-      :icon="EMBY_ICON"
-      title="Emby Server"
-      subtitle="媒体库 · 封面 · 首页"
-      service="emby"
-      action-text="测试连接"
-      action-title="用表单里的地址和 Key 请求 /Users 和 /System/Info/Public：证明本服务连得上 Emby、Key 有效，不证明你的浏览器能打开这个地址"
-      :action-busy="services.emby?.status === 'loading'"
-      @action="onTest"
-    />
+    <CfgHero :icon="EMBY_ICON" title="Emby Server" subtitle="媒体库 · 封面 · 首页" service="emby" />
     <div class="svc-panel-body">
-      <section class="svc-section cfg-overview">
-        <CfgFlow
-          :nodes="nodes"
-          label="一条入库通知的处理顺序"
-          @cta="store.setActiveService('notifier')"
-        />
+      <section class="svc-section emby-body">
+        <div class="cfg-card emby-console">
+          <div class="emby-id" :data-tone="identity.tone">
+            <span class="emby-id-mark"><BrandMark name="emby" /></span>
+            <span class="cfg-eyebrow">EMBY 服务器</span>
+            <strong class="emby-id-name">{{ identity.title }}</strong>
+            <dl class="emby-facts">
+              <template v-for="f in facts" :key="f.k">
+                <dt>{{ f.k }}</dt>
+                <dd :class="{ mono: f.mono }">{{ f.v }}</dd>
+              </template>
+            </dl>
+            <p v-if="probe.message" class="emby-id-msg">{{ probe.message }}</p>
+            <p class="emby-id-bg" :data-tone="background.tone">
+              <span class="emby-dot" />{{ background.text }}
+            </p>
+            <button
+              type="button"
+              class="cfg-hero-btn emby-test"
+              title="用表单里的地址和 Key 请求 /Users 和 /System/Info/Public：证明本服务连得上 Emby、Key 有效，不证明你的浏览器能打开这个地址"
+              :disabled="services.emby?.status === 'loading'"
+              @click="onTest"
+            >
+              {{ services.emby?.status === 'loading' ? '检测中…' : '测试连接' }}
+            </button>
+          </div>
+          <div class="emby-connect">
+            <FieldInput
+              id="settings_emby_base_url"
+              label="Emby 地址"
+              type="url"
+              placeholder="http://192.168.1.100:8096"
+              hint="首页「最近入库」的跳转链接也用它拼成，所以你的浏览器也要能打开。"
+            />
+            <FieldSecret
+              id="settings_emby_api_key"
+              label="API Key"
+              placeholder="在 Emby 管理后台生成"
+            />
+            <p class="emby-note">
+              通知由 Emby 推送触发，不填这两项也能收到；它们只用于本服务主动访问 Emby：
+            </p>
+            <ul class="emby-uses">
+              <li v-for="u in USES" :key="u.key">
+                <span class="emby-use-icon" aria-hidden="true" v-html="u.icon" />
+                <span class="emby-use-text">
+                  <b>{{ u.title }}</b>
+                  <small>{{ u.desc }}</small>
+                </span>
+              </li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="cfg-card emby-wait">
+          <div class="emby-wait-head">
+            <div>
+              <h3>横图等待</h3>
+              <p>
+                入库时本地 fanart、Emby 和 TMDB 背景图都没有，就先等 Emby
+                生成横图再发通知。只等横图，不会让 Emby 去抓取；保存后立即生效。
+              </p>
+            </div>
+            <FieldSwitch
+              id="settings_emby_wait_image"
+              :fallback="true"
+              plain
+              :label="waitEnabled ? '等待' : '不等待'"
+            />
+          </div>
+
+          <div class="emby-timeline" :class="{ off: !waiting }" aria-hidden="true">
+            <div class="emby-tl-end start">
+              <span class="emby-tl-node" v-html="ICON.inbox" />
+              <b>推送到达</b>
+              <small>0 秒</small>
+            </div>
+            <div class="emby-tl-track">
+              <span class="emby-tl-caption">{{
+                waiting
+                  ? `每 ${POLL_INTERVAL} 秒问一次 Emby，有横图就立刻发`
+                  : '不等待：直接用海报发出'
+              }}</span>
+              <span class="emby-tl-line" />
+              <span
+                v-for="t in ticks"
+                :key="t.at"
+                class="emby-tl-tick"
+                :style="{ left: `${t.at}%` }"
+              >
+                <i />
+                <small v-if="t.label">{{ t.label }}</small>
+              </span>
+            </div>
+            <div class="emby-tl-end stop">
+              <span class="emby-tl-node" v-html="ICON.image" />
+              <b>改用海报</b>
+              <small>{{ waiting ? `${waitSeconds} 秒后` : '立即' }}</small>
+            </div>
+          </div>
+
+          <FieldTune
+            id="settings_emby_wait_image_max"
+            label="最长等待"
+            unit="秒"
+            integer
+            :presets="WAIT_PRESETS"
+            :format="(n) => (n <= 0 ? '不等待' : `${n} 秒`)"
+            :disabled="!waitEnabled"
+            disabled-text="已关闭"
+            :hint="`等待期间占用一个通知协程（共 ${workerCount} 个），设得太长会拖慢其他通知；需要上面的地址和 Key，否则直接用海报。`"
+          />
+        </div>
       </section>
-
-      <CfgSection
-        title="连接"
-        meta="不填也能收到通知"
-        desc="地址和 Key 用于本服务主动访问 Emby：拼海报和背景图、缺横图时回查、首页统计和「最近入库」、媒体去重扫描。"
-      >
-        <FieldInput
-          id="settings_emby_base_url"
-          label="Emby 地址"
-          type="url"
-          placeholder="http://192.168.1.100:8096"
-          hint="首页「最近入库」的跳转链接也用它拼成，所以你的浏览器也要能打开。"
-        />
-        <FieldSecret
-          id="settings_emby_api_key"
-          label="API Key"
-          placeholder="在 Emby 管理后台生成"
-          hint="在 Emby 管理后台生成；填好后点右上角「测试连接」。"
-        />
-      </CfgSection>
-
-      <CfgSection title="横图等待" meta="保存后立即生效">
-        <FieldSwitch
-          id="settings_emby_wait_image"
-          :fallback="true"
-          label="等待 Emby 生成横图"
-          desc="入库时还没有横图，就先等一会儿再发通知；关闭后直接用海报。只等横图，不会让 Emby 去抓取。"
-        />
-        <FieldTune
-          id="settings_emby_wait_image_max"
-          label="最长等待"
-          unit="秒"
-          integer
-          :presets="WAIT_PRESETS"
-          :format="(n) => (n <= 0 ? '不等待' : `${n} 秒`)"
-          :disabled="!waitEnabled"
-          disabled-readout="已关闭"
-          :hint="`等待期间占用一个通知协程（共 ${workerCount} 个），设得太长会拖慢其他通知。`"
-        />
-      </CfgSection>
     </div>
   </article>
 </template>
+
+<style scoped>
+.emby-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-top: 20px;
+}
+
+/* 服务器控制台：左边身份，右边连接表单 */
+.emby-console {
+  --brand: #52b54b;
+  display: grid;
+  grid-template-columns: 300px minmax(0, 1fr);
+  overflow: hidden;
+}
+.emby-id {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 22px;
+  border-right: 1px solid var(--border);
+  background: linear-gradient(
+    160deg,
+    color-mix(in srgb, var(--brand) 13%, transparent),
+    transparent 62%
+  );
+}
+.emby-id-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  margin-bottom: 8px;
+  border-radius: 15px;
+  background: var(--surface-1);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--brand) 30%, var(--border)),
+    0 10px 24px -14px color-mix(in srgb, var(--brand) 70%, transparent);
+}
+.emby-id-name {
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  line-height: 1.2;
+  color: var(--text-strong);
+  overflow-wrap: anywhere;
+}
+.emby-id[data-tone='err'] .emby-id-name {
+  color: var(--state-error);
+}
+.emby-id[data-tone='idle'] .emby-id-name {
+  color: var(--muted);
+}
+.emby-facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px 14px;
+  width: 100%;
+  margin-top: 10px;
+  font-size: var(--fs-sm);
+}
+.emby-facts dt {
+  color: var(--text-faint);
+}
+.emby-facts dd {
+  min-width: 0;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.emby-facts dd.mono {
+  font-family: 'SFMono-Regular', 'Menlo', monospace;
+  font-size: 0.95em;
+}
+.emby-id-msg {
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  color: var(--state-error);
+  overflow-wrap: anywhere;
+}
+.emby-id-bg {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 4px;
+  font-size: var(--fs-sm);
+  color: var(--text-faint);
+}
+.emby-dot {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--state-idle);
+}
+.emby-id-bg[data-tone='ok'] .emby-dot {
+  background: var(--state-success);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--state-success) 70%, transparent);
+}
+.emby-id-bg[data-tone='warn'] .emby-dot {
+  background: var(--state-warning);
+}
+.emby-id-bg[data-tone='err'] .emby-dot {
+  background: var(--state-error);
+}
+.emby-test {
+  width: 100%;
+  margin-top: 16px;
+}
+
+.emby-connect {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  padding: 22px 24px;
+}
+.emby-note {
+  margin-top: 2px;
+  font-size: var(--fs-sm);
+  color: var(--text-faint);
+}
+.emby-uses {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: -6px;
+  list-style: none;
+}
+.emby-uses li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px;
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+}
+.emby-use-icon {
+  flex: 0 0 auto;
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  color: var(--brand);
+  background: color-mix(in srgb, var(--brand) 14%, transparent);
+}
+.emby-use-icon :deep(svg) {
+  width: 14px;
+  height: 14px;
+}
+.emby-use-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.emby-use-text b {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text);
+}
+.emby-use-text small {
+  font-size: var(--fs-xs);
+  color: var(--text-faint);
+}
+
+/* 横图等待：时间线 */
+.emby-wait {
+  --brand: #52b54b;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 20px 22px 22px;
+}
+.emby-wait-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 24px;
+}
+.emby-wait-head h3 {
+  font-size: var(--fs-md);
+  font-weight: 650;
+  color: var(--text-strong);
+}
+.emby-wait-head p {
+  max-width: 640px;
+  margin-top: 4px;
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  color: var(--text-faint);
+}
+.emby-wait-head :deep(.cfg-switch) {
+  flex: 0 0 auto;
+  width: auto;
+  gap: 10px;
+}
+.emby-timeline {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr) 96px;
+  align-items: center;
+  gap: 10px;
+  padding: 18px 16px 14px;
+  border-radius: 13px;
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+}
+.emby-tl-end {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  text-align: center;
+}
+.emby-tl-end b {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text);
+}
+.emby-tl-end small {
+  font-size: var(--fs-xs);
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+.emby-tl-node {
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  color: var(--brand);
+  background: color-mix(in srgb, var(--brand) 14%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--brand) 35%, transparent);
+}
+.emby-tl-end.stop .emby-tl-node {
+  color: var(--accent-text);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent);
+}
+.emby-tl-node :deep(svg) {
+  width: 15px;
+  height: 15px;
+}
+.emby-tl-track {
+  position: relative;
+  height: 54px;
+}
+.emby-tl-caption {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: var(--fs-xs);
+  color: var(--text-faint);
+  white-space: nowrap;
+}
+.emby-tl-line {
+  position: absolute;
+  top: 26px;
+  left: 0;
+  right: 0;
+  height: 2px;
+  border-radius: 1px;
+  background: linear-gradient(90deg, var(--brand), var(--accent));
+  opacity: 0.85;
+}
+.emby-tl-tick {
+  position: absolute;
+  top: 26px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  transform: translate(-50%, -4px);
+}
+.emby-tl-tick i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--surface-1);
+  border: 2px solid color-mix(in srgb, var(--brand) 80%, var(--accent));
+}
+.emby-tl-tick small {
+  margin-top: 6px;
+  font-size: var(--fs-xs);
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+.emby-timeline.off .emby-tl-line {
+  background: color-mix(in srgb, var(--text) 14%, transparent);
+}
+.emby-timeline.off .emby-tl-end.start .emby-tl-node {
+  color: var(--text-faint);
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  box-shadow: none;
+}
+
+@media (max-width: 1100px) {
+  .emby-uses {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 860px) {
+  .emby-console {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .emby-id {
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+}
+@media (max-width: 560px) {
+  .emby-timeline {
+    grid-template-columns: 64px minmax(0, 1fr) 64px;
+    padding: 14px 10px 10px;
+  }
+  .emby-tl-caption {
+    white-space: normal;
+    width: 100%;
+    text-align: center;
+  }
+  .emby-wait-head {
+    flex-direction: column;
+    gap: 12px;
+  }
+}
+</style>

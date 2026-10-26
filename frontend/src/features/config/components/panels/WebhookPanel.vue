@@ -3,19 +3,17 @@
 // 这 4 项只保护 POST /emby/webhook（core/webhook_security.py verify_emby_webhook）：
 // 先比对来源 IP（可选），再比对查询参数 ?token=（可选）。不是签名，也不读请求头。
 // /notify/mediahelp、/cd2/task、TG Bot webhook 各用各的密钥，不受这里影响。
-// 概览链路按一次回调的校验顺序显示，风险按表单当前值实时计算；
-// 侧栏状态点按已保存的配置计算（store.buildWebhookDerivedState）。
+// 主体是一张「防护等级」卡：两道关（来源 IP、Token）各开没开、合起来是什么等级；
+// 下面按校验顺序并排两道关的设置。风险按表单当前值实时计算；侧栏状态点按已保存的配置计算。
 
 import { computed } from 'vue'
 import { storeToRefs } from 'pinia'
 import FieldSecret from '../FieldSecret.vue'
 import FieldSwitch from '../FieldSwitch.vue'
 import FieldTags from '../FieldTags.vue'
-import CfgSection from '../CfgSection.vue'
 import CfgNote from '../CfgNote.vue'
 import CfgCopy from '../CfgCopy.vue'
 import CfgHero from '../CfgHero.vue'
-import CfgFlow, { type FlowNode } from '../CfgFlow.vue'
 import { useConfigStore } from '../../store'
 import { ICON } from '../../icons'
 import { isPhantom } from '../../utils'
@@ -73,45 +71,39 @@ const wideOpen = computed(() => !secretOn.value && allowedCount.value === 0)
 const proxyIneffective = computed(() => trustProxy.value && trustedCount.value === 0)
 const risky = computed(() => wideOpen.value || proxyIneffective.value)
 
-const nodes = computed<FlowNode[]>(() => [
-  {
-    key: 'emby',
-    label: 'EMBY 回调',
-    brand: 'emby',
-    text: true,
-    value: 'POST /emby/webhook',
-    lines: [{ text: '新条目入库时 Emby 推过来' }, { text: '只有这一个入口受这里保护' }],
-  },
-  {
-    key: 'ip',
-    label: '来源 IP',
-    icon: ICON.globe,
-    value: allowedCount.value ? String(allowedCount.value) : '不限',
-    unit: allowedCount.value ? '条规则' : '',
-    tone: allowedCount.value ? 'ok' : undefined,
-    lines: [
-      trustProxy.value
-        ? proxyIneffective.value
-          ? { text: '信任代理头，但可信代理为空：不起作用', tone: 'warn' }
-          : { text: `可信代理 ${trustedCount.value} 个：按 X-Forwarded-For 比对`, tone: 'accent' }
-        : { text: '按直连地址比对，不读代理头' },
-    ],
-  },
-  {
-    key: 'token',
-    label: 'TOKEN 校验',
-    icon: ICON.shield,
-    focus: !wideOpen.value,
-    text: true,
-    value: secretOn.value ? '?token= 校验开' : '不校验',
-    tone: secretOn.value ? 'ok' : wideOpen.value ? 'warn' : undefined,
-    lines: secretOn.value
-      ? [{ text: '不对就拒绝，不是签名', tone: 'accent' }]
-      : wideOpen.value
-        ? [{ text: '没有 Secret 也没有 IP 白名单', tone: 'warn' }]
-        : [{ text: '只靠来源 IP 限制' }],
-  },
-])
+const ipOn = computed(() => allowedCount.value > 0)
+const level = computed(() => {
+  if (ipOn.value && secretOn.value) {
+    return {
+      n: 3,
+      tone: 'ok',
+      title: '两道关都开着',
+      text: '只接受来源 IP 在白名单里、并且带对 ?token= 的请求。',
+    }
+  }
+  if (secretOn.value) {
+    return {
+      n: 2,
+      tone: 'ok',
+      title: '只校验 Token',
+      text: '带对 ?token= 才放行；再加 IP 白名单可以挡住拿到地址的外部请求。',
+    }
+  }
+  if (ipOn.value) {
+    return {
+      n: 2,
+      tone: 'warn',
+      title: '只限制来源 IP',
+      text: '白名单里的地址不用任何凭证就能调用；建议再加一个 Secret。',
+    }
+  }
+  return {
+    n: 1,
+    tone: 'err',
+    title: '完全开放',
+    text: '任何能访问本服务的来源都可以调用这个接口，伪造入库通知。',
+  }
+})
 </script>
 
 <template>
@@ -124,71 +116,350 @@ const nodes = computed<FlowNode[]>(() => [
       :label="risky ? '有风险' : '已防护'"
     />
     <div class="svc-panel-body">
-      <section class="svc-section cfg-overview">
-        <CfgFlow :nodes="nodes" label="一次 Emby 回调经过的校验" />
-        <CfgNote v-if="wideOpen" tone="warn">
-          既没有 Secret 也没有 IP 白名单：任何能访问本服务的来源都可以调用这个接口。
-        </CfgNote>
-      </section>
-
-      <CfgSection title="Token 校验" meta="保存后立即生效">
+      <section class="svc-section wh-top">
+        <div class="cfg-card wh-shield" :data-tone="level.tone">
+          <span class="wh-shield-icon" aria-hidden="true">
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.6"
+              stroke-linejoin="round"
+            >
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+              <polyline v-if="level.n === 3" points="8.5 12 11 14.5 15.5 9.5" stroke-width="2" />
+              <line v-else-if="level.n === 1" x1="12" y1="8" x2="12" y2="13" stroke-width="2" />
+            </svg>
+          </span>
+          <div class="wh-shield-text">
+            <span class="cfg-eyebrow">POST /emby/webhook 的防护</span>
+            <strong>{{ level.title }}</strong>
+            <p>{{ level.text }}</p>
+            <div class="wh-gates">
+              <span class="wh-gate" :data-on="ipOn">
+                <span v-html="ipOn ? ICON.lock : ICON.unlock" />
+                第一道 · 来源 IP {{ ipOn ? `${allowedCount} 条` : '不限' }}
+              </span>
+              <span class="wh-gate" :data-on="secretOn">
+                <span v-html="secretOn ? ICON.lock : ICON.unlock" />
+                第二道 · Token {{ secretOn ? '校验' : '不校验' }}
+              </span>
+            </div>
+          </div>
+          <div class="wh-meter" :aria-label="`防护等级 ${level.n} / 3`">
+            <i v-for="k in 3" :key="k" :class="{ on: k <= level.n }" />
+            <small>{{ ['开放', '一道', '两道'][level.n - 1] }}</small>
+          </div>
+        </div>
         <CfgCopy
           label="填到 Emby 里的回调地址"
-          desc="按当前浏览器访问的地址拼成；Emby 访问本服务用的地址不同时请替换。"
+          desc="按当前浏览器访问的地址拼成；Emby 访问本服务用的地址不同时请替换。保存后立即生效，每次请求都重新读配置。"
           code-id="webhook-callback"
+          wide
           :value="callback.show"
           :copy-value="callback.copy"
           :badge="callback.badge"
           :badge-tone="callback.tone"
         />
-        <FieldSecret
-          id="settings_webhook_secret"
-          label="Webhook Secret"
-          placeholder="留空表示不校验"
-          wide
-          hint="Emby 里的回调地址要带 ?token=<Secret>；服务端只比对这个查询参数，不是签名，也不读请求头。"
-        />
-        <CfgNote tone="warn">Secret 放在 URL 里，会出现在 Emby、反向代理和访问日志中。</CfgNote>
-      </CfgSection>
+      </section>
 
-      <CfgSection title="来源 IP">
-        <FieldTags
-          id="settings_webhook_allowed_ips"
-          label="允许的来源 IP"
-          kind="ip"
-          wide
-          unit="条"
-          empty-readout="不限"
-          placeholder="192.168.1.10 或 10.0.0.0/8，回车添加"
-          :invalid-hint="IP_INVALID_HINT"
-          empty-text="留空表示不限制来源。支持 IPv4、IPv6 和 CIDR。"
-          hint="比对的是直接连上来的地址。部署在反向代理或 Docker 网关后面时，看到的是代理的地址，要配合下面的反向代理设置。"
-        />
-      </CfgSection>
+      <section class="svc-section wh-layers">
+        <div class="cfg-card wh-layer" :data-on="ipOn">
+          <header>
+            <span class="wh-layer-no">1</span>
+            <div>
+              <h3>来源 IP</h3>
+              <p>先比对连上来的地址</p>
+            </div>
+            <span class="wh-layer-lock" v-html="ipOn ? ICON.lock : ICON.unlock" />
+          </header>
+          <FieldTags
+            id="settings_webhook_allowed_ips"
+            label="允许的来源 IP"
+            kind="ip"
+            unit="条"
+            empty-readout="不限"
+            placeholder="192.168.1.10 或 10.0.0.0/8，回车添加"
+            :invalid-hint="IP_INVALID_HINT"
+            empty-text="留空表示不限制来源。支持 IPv4、IPv6 和 CIDR。"
+            hint="支持 IPv4、IPv6 和 CIDR。"
+          />
+          <div class="wh-proxy">
+            <FieldSwitch
+              id="settings_webhook_trust_proxy"
+              plain
+              label="部署在反向代理后面"
+              desc="直连地址属于下面的可信代理时，改用 X-Forwarded-For 最左边的地址（没有时用 X-Real-IP）。"
+            />
+            <FieldTags
+              v-if="trustProxy"
+              id="settings_webhook_trusted_proxy_ips"
+              label="可信代理 IP"
+              kind="ip"
+              unit="个"
+              placeholder="172.17.0.1，回车添加"
+              :invalid-hint="IP_INVALID_HINT"
+              hint="反向代理或 Docker 网关的地址，支持 CIDR。"
+            />
+            <CfgNote v-if="proxyIneffective" tone="warn">
+              可信代理为空：后端会忽略代理头，按直连地址比对，这个开关目前不起作用。
+            </CfgNote>
+          </div>
+        </div>
 
-      <CfgSection
-        title="反向代理"
-        :meta="trustProxy ? `信任 ${trustedCount} 个代理` : '不信任代理头'"
-      >
-        <FieldSwitch
-          id="settings_webhook_trust_proxy"
-          label="信任代理头"
-          desc="直连地址属于可信代理时，改用 X-Forwarded-For 最左边的地址（没有时用 X-Real-IP）。单独打开没有效果。"
-        />
-        <FieldTags
-          id="settings_webhook_trusted_proxy_ips"
-          label="可信代理 IP"
-          kind="ip"
-          unit="个"
-          empty-readout="无"
-          placeholder="172.17.0.1，回车添加"
-          :invalid-hint="IP_INVALID_HINT"
-          hint="反向代理或 Docker 网关的地址，支持 CIDR。"
-        />
-        <CfgNote v-if="proxyIneffective" tone="warn">
-          可信代理为空：后端会忽略代理头，按直连地址比对。
-        </CfgNote>
-      </CfgSection>
+        <div class="cfg-card wh-layer" :data-on="secretOn">
+          <header>
+            <span class="wh-layer-no">2</span>
+            <div>
+              <h3>Token</h3>
+              <p>再比对查询参数 ?token=</p>
+            </div>
+            <span class="wh-layer-lock" v-html="secretOn ? ICON.lock : ICON.unlock" />
+          </header>
+          <FieldSecret
+            id="settings_webhook_secret"
+            label="Webhook Secret"
+            placeholder="留空表示不校验"
+            hint="Emby 里的回调地址要带 ?token=<Secret>。服务端只比对这个查询参数，不是签名，也不读请求头。"
+          />
+          <CfgNote tone="warn">Secret 放在 URL 里，会出现在 Emby、反向代理和访问日志中。</CfgNote>
+          <p class="wh-scope">
+            只保护 Emby 回调。<code>/notify/mediahelp</code>、<code>/cd2/task</code>、TG Bot
+            回调各用各的密钥，不受这里影响。
+          </p>
+        </div>
+      </section>
     </div>
   </article>
 </template>
+
+<style scoped>
+.wh-top {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-top: 20px;
+}
+/* 防护等级卡：盾牌 + 结论 + 两道关 + 三格等级 */
+.wh-shield {
+  --tone: var(--state-error);
+  --brand: var(--tone);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 24px;
+  padding: 24px 26px;
+}
+.wh-shield[data-tone='ok'] {
+  --tone: var(--state-success);
+}
+.wh-shield[data-tone='warn'] {
+  --tone: var(--state-warning);
+}
+.wh-shield-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 84px;
+  height: 84px;
+  border-radius: 24px;
+  color: var(--tone);
+  background: color-mix(in srgb, var(--tone) 12%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tone) 30%, transparent);
+}
+.wh-shield-icon svg {
+  width: 44px;
+  height: 44px;
+}
+.wh-shield-text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.wh-shield-text strong {
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: var(--text-strong);
+}
+.wh-shield-text p {
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  color: var(--muted);
+}
+.wh-gates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.wh-gate {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: var(--radius-pill);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--text-faint);
+  border: 1px dashed var(--border-strong);
+}
+.wh-gate :deep(svg) {
+  width: 13px;
+  height: 13px;
+}
+.wh-gate[data-on='true'] {
+  color: var(--state-success);
+  border-style: solid;
+  border-color: color-mix(in srgb, var(--state-success) 40%, transparent);
+  background: color-mix(in srgb, var(--state-success) 9%, transparent);
+}
+.wh-meter {
+  display: grid;
+  grid-template-columns: repeat(3, 14px);
+  grid-template-rows: 56px auto;
+  align-items: end;
+  column-gap: 5px;
+  row-gap: 8px;
+  justify-items: center;
+}
+.wh-meter i {
+  width: 14px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+}
+.wh-meter i:nth-child(1) {
+  height: 22px;
+}
+.wh-meter i:nth-child(2) {
+  height: 38px;
+}
+.wh-meter i:nth-child(3) {
+  height: 56px;
+}
+.wh-meter i.on {
+  background: var(--tone);
+  box-shadow: 0 0 12px -2px color-mix(in srgb, var(--tone) 70%, transparent);
+}
+.wh-meter small {
+  grid-column: 1 / -1;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--tone);
+  white-space: nowrap;
+}
+
+/* 两道关并排：按校验顺序 */
+.wh-layers {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.wh-layer {
+  --brand: var(--state-idle);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 20px;
+}
+.wh-layer[data-on='true'] {
+  --brand: var(--state-success);
+}
+.wh-layer header {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+}
+.wh-layer-no {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  font-size: var(--fs-sm);
+  font-weight: 700;
+  color: var(--text);
+  box-shadow: inset 0 0 0 2px var(--border-strong);
+}
+.wh-layer[data-on='true'] .wh-layer-no {
+  color: var(--state-success);
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--state-success) 60%, transparent);
+}
+.wh-layer h3 {
+  font-size: var(--fs-md);
+  font-weight: 650;
+  color: var(--text-strong);
+}
+.wh-layer header p {
+  font-size: var(--fs-sm);
+  color: var(--text-faint);
+}
+.wh-layer-lock {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  color: var(--text-faint);
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+.wh-layer[data-on='true'] .wh-layer-lock {
+  color: var(--state-success);
+  background: color-mix(in srgb, var(--state-success) 12%, transparent);
+}
+.wh-layer-lock :deep(svg) {
+  width: 15px;
+  height: 15px;
+}
+.wh-proxy {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+}
+.wh-scope {
+  margin-top: auto;
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  color: var(--text-faint);
+}
+.wh-scope code {
+  font-family: 'SFMono-Regular', 'Menlo', monospace;
+  font-size: 0.92em;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+}
+
+@media (max-width: 860px) {
+  .wh-layers {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .wh-shield {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .wh-meter {
+    display: none;
+  }
+}
+@media (max-width: 560px) {
+  .wh-shield {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+    padding: 18px;
+  }
+  .wh-shield-icon {
+    width: 60px;
+    height: 60px;
+    border-radius: 18px;
+  }
+  .wh-shield-icon svg {
+    width: 32px;
+    height: 32px;
+  }
+}
+</style>

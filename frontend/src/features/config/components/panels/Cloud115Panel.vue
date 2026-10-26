@@ -1,5 +1,7 @@
 <script setup lang="ts">
 // features/config/components/panels/Cloud115Panel.vue —— 115 网盘
+// 主体是一条「账号横幅」（登没登录、UID、默认离线目录、谁在用这个 Cookie），
+// 下面是登录方式：先选用哪个 115 客户端扫码，再扫码；也可以从 MediaHelp 同步或手动粘贴。
 // 「检查 Cookie」检查的是已保存的 Cookie（services/cloud115/usecases.py test_cookie）；
 // 这个 Cookie 由媒体去重、Rapid 目标盘、NSFW 投递和 TG 离线下载、分享、账号共用。
 // 扫码：开始时后端立即把所选方式写入 .env；状态 0 等待、1 已扫码待确认、2 完成、-1/-2 失效。
@@ -18,12 +20,10 @@ import FieldChoice from '../FieldChoice.vue'
 import FieldTune from '../FieldTune.vue'
 import CfgSection from '../CfgSection.vue'
 import CfgNote from '../CfgNote.vue'
-import CfgTile from '../CfgTile.vue'
 import CfgHero from '../CfgHero.vue'
-import CfgFlow, { type FlowNode } from '../CfgFlow.vue'
+import BrandMark from '../BrandMark.vue'
 import { useConfigStore } from '../../store'
 import { useBackgroundCheck, useProbe } from '../../probe'
-import { ICON } from '../../icons'
 import {
   QR_WAITING_TEXT,
   describeQrPayload,
@@ -44,14 +44,15 @@ const QR_ICON = `<svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" s
 
 // 和后端 services/cloud115/usecases.py allowed_apps / CLOUD115_QR_APP_LABELS 一致
 const QR_APP_OPTIONS = [
-  { value: 'alipaymini', label: '支付宝生活' },
-  { value: 'wechatmini', label: '微信生活' },
-  { value: 'android', label: 'Android' },
-  { value: 'ios', label: 'iOS' },
-  { value: 'tv', label: 'TV' },
-  { value: 'harmony', label: 'Harmony' },
-  { value: 'web', label: 'Web' },
+  { value: 'alipaymini', label: '支付宝生活', mark: '支', color: '#1677ff' },
+  { value: 'wechatmini', label: '微信生活', mark: '微', color: '#07c160' },
+  { value: 'android', label: 'Android', mark: 'A', color: '#3ddc84' },
+  { value: 'ios', label: 'iOS', mark: '', color: '#a1a1aa' },
+  { value: 'tv', label: 'TV', mark: 'TV', color: '#8b5cf6' },
+  { value: 'harmony', label: 'Harmony', mark: 'H', color: '#e63b3b' },
+  { value: 'web', label: 'Web', mark: 'W', color: '#2196f3' },
 ]
+const CONSUMERS = ['媒体去重', 'Rapid 目标盘', 'NSFW 投递', 'TG 离线下载和分享']
 const DUP_WINDOW_PRESETS = [
   { value: 0, label: '关闭' },
   { value: 10, label: '10 分钟' },
@@ -96,81 +97,38 @@ const qrApp = computed<string>({
 const qrAppOptions = computed(() =>
   QR_APP_OPTIONS.some((o) => o.value === qrApp.value)
     ? QR_APP_OPTIONS
-    : [...QR_APP_OPTIONS, { value: qrApp.value, label: `${qrApp.value}（当前配置值）` }],
+    : [
+        ...QR_APP_OPTIONS,
+        { value: qrApp.value, label: `${qrApp.value}（当前配置值）`, mark: '?', color: '#71717a' },
+      ],
 )
 
-// 概览：扫码登录 → 得到 Cookie → 被这些功能共用。
-// 「账号默认离线目录」是 115 账号自己的设置，不是本系统投递的目标目录。
-const nodes = computed<FlowNode[]>(() => {
+// 账号横幅：「账号默认离线目录」是 115 账号自己的设置，不是本系统投递的目标目录。
+const account = computed(() => {
   const p = probe.value
   const f = services.value.cloud115?.facts
   const hasSaved = !!String(original.value.cloud115_cookie ?? '').trim()
-  const appLabel = qrAppOptions.value.find((o) => o.value === qrApp.value)?.label ?? qrApp.value
-  const login: FlowNode = {
-    key: 'login',
-    label: '登录方式',
-    icon: ICON.qr,
-    text: true,
-    value: `扫码 · ${appLabel}`,
-    lines: [
-      { text: '开始扫码时立即写入所选方式', tone: 'accent' },
-      { text: '也可以从 MediaHelp 同步' },
-    ],
-  }
-  const cookie: FlowNode = {
-    key: 'cookie',
-    label: '115 COOKIE',
-    brand: 'cloud115',
-    focus: true,
-    text: true,
-    value:
-      p.status === 'ok'
-        ? 'Cookie 可用'
-        : p.status === 'err'
-          ? 'Cookie 不可用'
-          : p.status === 'loading'
-            ? '检查中…'
-            : hasSaved
-              ? 'Cookie 已保存'
-              : '未登录',
-    tone: p.status === 'ok' ? 'ok' : p.status === 'err' ? 'err' : hasSaved ? undefined : 'warn',
-    lines: [],
-    cta: p.status === 'ok' ? undefined : '扫码登录',
-  }
+  const uid = String(f?.uid ?? '')
   if (p.status === 'ok') {
-    const uid = String(f?.uid ?? '')
-    cookie.lines!.push({
-      text: [
-        uid && uid !== '<unknown>' ? `UID ${uid}` : '',
-        p.latency != null ? `${p.latency}ms` : '',
-        p.when,
-      ]
-        .filter(Boolean)
-        .join(' · '),
+    return {
       tone: 'ok',
-    })
-    const count = f?.downpath_count != null ? `（共 ${f.downpath_count} 个）` : ''
-    cookie.lines!.push({ text: `账号默认离线目录：${String(f?.selected || '未设置')}${count}` })
-  } else if (p.message) {
-    cookie.lines!.push({ text: p.message, tone: 'err' })
-  } else {
-    cookie.lines!.push({ text: hasSaved ? '点右上角「检查 Cookie」' : '扫码或从 MediaHelp 同步' })
+      title: 'Cookie 可用',
+      uid: uid && uid !== '<unknown>' ? uid : '未知',
+      dir: String(f?.selected || '未设置'),
+      dirs: f?.downpath_count != null ? `共 ${f.downpath_count} 个离线目录` : '',
+    }
   }
-  cookie.lines!.push({ text: background.value.text, tone: background.value.tone })
-  const shared: FlowNode = {
-    key: 'shared',
-    label: '共用这个 COOKIE',
-    icon: ICON.share,
-    value: '4',
-    unit: '处',
-    lines: [{ text: '媒体去重 · Rapid 目标盘' }, { text: 'NSFW 投递 · TG 离线下载和分享' }],
+  if (p.status === 'err') return { tone: 'err', title: 'Cookie 不可用', uid: '', dir: '', dirs: '' }
+  if (p.status === 'loading')
+    return { tone: 'loading', title: '检查中…', uid: '', dir: '', dirs: '' }
+  return {
+    tone: hasSaved ? 'idle' : 'warn',
+    title: hasSaved ? '已保存 Cookie' : '还没登录',
+    uid: '',
+    dir: '',
+    dirs: '',
   }
-  return [login, cookie, shared]
 })
-
-function onFlowCta(key: string): void {
-  if (key === 'cookie') void openQrLogin()
-}
 
 async function onTest(): Promise<void> {
   store.setServiceState('cloud115', { status: 'loading' })
@@ -456,31 +414,98 @@ function startQrPolling(qid: string, qtoken: string, session: number): void {
       subtitle="Cookie · 扫码登录 · Bot 离线提交"
       service="cloud115"
       ok-text="Cookie 可用"
-      action-text="检查 Cookie"
-      action-title="检查的是已保存的 Cookie，不是输入框里还没保存的值"
-      :action-busy="services.cloud115?.status === 'loading'"
-      @action="onTest"
     />
     <div class="svc-panel-body">
-      <section class="svc-section cfg-overview">
-        <CfgFlow :nodes="nodes" label="115 Cookie 从哪来、给谁用" @cta="onFlowCta" />
+      <section class="svc-section c115-body">
+        <div class="cfg-card c115-account" :data-tone="account.tone">
+          <span class="c115-cloud"><BrandMark name="cloud115" /></span>
+          <div class="c115-account-main">
+            <span class="cfg-eyebrow">115 账号</span>
+            <strong>{{ account.title }}</strong>
+            <dl v-if="account.uid" class="c115-facts">
+              <div>
+                <dt>UID</dt>
+                <dd class="mono">{{ account.uid }}</dd>
+              </div>
+              <div title="115 账号自己的设置，不是本系统投递的目标目录">
+                <dt>账号默认离线目录</dt>
+                <dd>{{ account.dir }}</dd>
+              </div>
+              <div v-if="account.dirs">
+                <dt>离线目录</dt>
+                <dd>{{ account.dirs }}</dd>
+              </div>
+            </dl>
+            <p v-else-if="probe.message" class="c115-msg">{{ probe.message }}</p>
+            <p v-else class="c115-sub">
+              {{
+                account.tone === 'warn'
+                  ? '扫码登录或从 MediaHelp 同步后保存。'
+                  : '点右边检查这个 Cookie 还能不能用。'
+              }}
+            </p>
+            <div class="c115-used">
+              <span>这个 Cookie 也给</span>
+              <i v-for="c in CONSUMERS" :key="c">{{ c }}</i>
+              <span>用，更换后一起受影响。</span>
+            </div>
+          </div>
+          <div class="c115-account-side">
+            <button
+              type="button"
+              class="cfg-hero-btn"
+              title="检查的是已保存的 Cookie，不是输入框里还没保存的值"
+              :disabled="services.cloud115?.status === 'loading'"
+              @click="onTest"
+            >
+              {{ services.cloud115?.status === 'loading' ? '检查中…' : '检查 Cookie' }}
+            </button>
+            <span class="c115-bg" :data-tone="background.tone"><i />{{ background.text }}</span>
+          </div>
+        </div>
         <CfgNote v-if="cookieDirty" tone="warn">
           Cookie 有未保存的修改；「检查 Cookie」检查的仍是已保存的那个。
         </CfgNote>
-      </section>
 
-      <CfgSection title="登录凭据" meta="扫码、同步或粘贴后都要点「保存」">
-        <CfgTile
-          label="扫码登录"
-          label-for="cloud115_qr_app"
-          hint="选你要用来扫码的 115 客户端。开始扫码时会立即把所选方式写入配置。"
-        >
-          <div class="c115-qr-row">
-            <select id="cloud115_qr_app" v-model="qrApp" class="form-select c115-app">
-              <option v-for="o in qrAppOptions" :key="o.value" :value="o.value">
-                {{ o.label }}
-              </option>
-            </select>
+        <div class="cfg-card c115-login">
+          <div class="c115-login-head">
+            <span id="cloud115_qr_app_label" class="c115-step">1</span>
+            <div>
+              <h3>用哪个 115 客户端扫码</h3>
+              <p>开始扫码时会立即把所选方式写入配置。</p>
+            </div>
+          </div>
+          <div class="c115-apps" role="radiogroup" aria-labelledby="cloud115_qr_app_label">
+            <button
+              v-for="o in qrAppOptions"
+              :key="o.value"
+              type="button"
+              role="radio"
+              class="c115-app"
+              :class="{ active: qrApp === o.value }"
+              :aria-checked="qrApp === o.value"
+              :style="{ '--c': o.color }"
+              @click="qrApp = o.value"
+            >
+              <span class="c115-app-mark" aria-hidden="true">
+                <svg v-if="o.value === 'ios'" viewBox="0 0 24 24" fill="currentColor">
+                  <path
+                    d="M16.37 12.6c-.02-2.1 1.72-3.12 1.8-3.17-.98-1.43-2.5-1.63-3.04-1.65-1.29-.13-2.52.76-3.18.76-.65 0-1.66-.74-2.73-.72-1.4.02-2.7.82-3.42 2.08-1.46 2.53-.37 6.28 1.05 8.33.7 1 1.52 2.13 2.6 2.09 1.05-.04 1.44-.67 2.7-.67 1.26 0 1.62.67 2.72.65 1.13-.02 1.84-1.02 2.52-2.03.8-1.16 1.12-2.29 1.14-2.35-.03-.01-2.18-.84-2.2-3.32zM14.3 6.43c.57-.7.96-1.66.85-2.63-.83.03-1.83.55-2.42 1.24-.53.61-1 1.6-.87 2.54.92.07 1.87-.47 2.44-1.15z"
+                  />
+                </svg>
+                <template v-else>{{ o.mark }}</template>
+              </span>
+              <span class="c115-app-name">{{ o.label }}</span>
+            </button>
+          </div>
+          <div class="c115-login-head">
+            <span class="c115-step">2</span>
+            <div>
+              <h3>扫码，或者用别的方式拿到 Cookie</h3>
+              <p>扫码、同步、粘贴之后都要点页面底部的「保存」才生效。</p>
+            </div>
+          </div>
+          <div class="c115-actions">
             <button
               class="btn btn-primary"
               type="button"
@@ -490,13 +515,6 @@ function startQrPolling(qid: string, qtoken: string, session: number): void {
               <span class="c115-btn-icon" v-html="QR_ICON" />
               扫码登录
             </button>
-          </div>
-        </CfgTile>
-        <CfgTile
-          label="从 MediaHelp 同步"
-          hint="取 MediaHelp 默认 115 账号的 Cookie，检查可用后填入下面的输入框。"
-        >
-          <div class="c115-sync-row">
             <button
               class="btn btn-secondary"
               type="button"
@@ -506,16 +524,11 @@ function startQrPolling(qid: string, qtoken: string, session: number): void {
             >
               {{ mhSyncing ? '同步中…' : '从 MediaHelp 同步' }}
             </button>
+            <span class="c115-or">取 MediaHelp 默认 115 账号的 Cookie，检查可用后填入</span>
           </div>
-        </CfgTile>
-        <FieldSecret
-          id="cloud115_cookie"
-          label="Cookie"
-          placeholder="扫码、同步或手动粘贴"
-          wide
-          hint="这个 Cookie 由媒体去重、Rapid 目标盘、NSFW 投递和 TG 离线下载、分享、账号共用，更换后这些功能会同时受影响。"
-        />
-      </CfgSection>
+          <FieldSecret id="cloud115_cookie" label="Cookie" placeholder="扫码、同步或手动粘贴" />
+        </div>
+      </section>
 
       <CfgSection
         title="Bot 离线提交"
@@ -539,13 +552,12 @@ function startQrPolling(qid: string, qtoken: string, session: number): void {
           :presets="DUP_WINDOW_PRESETS"
           :format="(n) => (n <= 0 ? '关闭' : n % 60 === 0 ? `${n / 60} 小时` : `${n} 分钟`)"
           :disabled="dupMode === 'count'"
-          disabled-readout="计数模式不用"
+          disabled-text="计数模式不用"
           hint="同一链接在窗口内再次提交会被跳过；0 表示关闭。"
         />
         <FieldSwitch
           id="cloud115_poll_on_submit"
           label="提交后确认入队"
-          wide
           desc="提交后最多查 3 次离线任务列表，结果写进回执；不跟踪下载进度。"
         />
       </CfgSection>
@@ -559,7 +571,6 @@ function startQrPolling(qid: string, qtoken: string, session: number): void {
         <FieldSwitch
           id="cloud115_health_enabled"
           label="定时检查 Cookie"
-          wide
           desc="每 6 小时检查一次，连续 2 次失败后私聊通知 Bot 白名单用户，恢复时再通知一次。"
         />
       </CfgSection>
@@ -609,28 +620,280 @@ function startQrPolling(qid: string, qtoken: string, session: number): void {
 </template>
 
 <style scoped>
-.c115-qr-row {
+.c115-body {
   display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-top: 20px;
+}
+/* 账号横幅：一朵大云 + 结论 + 事实 + 用在哪 */
+.c115-account {
+  --brand: #2196f3;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
+  gap: 22px;
+  padding: 22px 24px;
+  background:
+    radial-gradient(
+      560px 200px at 0% 50%,
+      color-mix(in srgb, #2196f3 16%, transparent),
+      transparent 70%
+    ),
+    var(--surface-2);
+}
+.c115-cloud {
+  display: inline-grid;
+  place-items: center;
+  width: 76px;
+  height: 76px;
+  border-radius: 22px;
+  background: var(--surface-1);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, #2196f3 30%, var(--border)),
+    0 14px 30px -16px #2196f3;
+}
+.c115-cloud :deep(.brand-mark svg) {
+  width: 70%;
+  height: 70%;
+}
+.c115-account-main {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.c115-account-main strong {
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: var(--text-strong);
+}
+.c115-account[data-tone='ok'] strong {
+  color: var(--state-success);
+}
+.c115-account[data-tone='err'] strong {
+  color: var(--state-error);
+}
+.c115-account[data-tone='warn'] strong {
+  color: var(--state-warning);
+}
+.c115-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 24px;
+}
+.c115-facts div {
+  display: flex;
+  align-items: baseline;
   gap: 8px;
 }
-/* 需要压过全局 .form-select 的 width:100% */
-.c115-qr-row .form-select.c115-app {
-  flex: 1 1 auto;
-  width: auto;
-  min-width: 0;
-  height: 36px;
-  color-scheme: dark;
+.c115-facts dt {
+  font-size: var(--fs-sm);
+  color: var(--text-faint);
 }
-.c115-qr-row .btn,
-.c115-sync-row .btn {
-  flex: 0 0 auto;
+.c115-facts dd {
+  font-size: var(--fs-base);
+  font-weight: 500;
+  color: var(--text);
 }
-.c115-sync-row {
+.c115-facts dd.mono {
+  font-family: 'SFMono-Regular', 'Menlo', monospace;
+}
+.c115-sub,
+.c115-msg {
+  font-size: var(--fs-sm);
+  color: var(--text-faint);
+}
+.c115-msg {
+  color: var(--state-error);
+  overflow-wrap: anywhere;
+}
+.c115-used {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: var(--fs-sm);
+  color: var(--text-faint);
 }
-:root[data-theme='light'] .c115-qr-row .form-select.c115-app {
-  color-scheme: light;
+.c115-used i {
+  font-style: normal;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: var(--radius-pill);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  line-height: 22px;
+  color: #5ab2f6;
+  background: color-mix(in srgb, #2196f3 13%, transparent);
+}
+.c115-account-side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 10px;
+}
+.c115-bg {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: var(--fs-xs);
+  color: var(--text-faint);
+  white-space: nowrap;
+}
+.c115-bg i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--state-idle);
+}
+.c115-bg[data-tone='ok'] i {
+  background: var(--state-success);
+}
+.c115-bg[data-tone='warn'] i {
+  background: var(--state-warning);
+}
+.c115-bg[data-tone='err'] i {
+  background: var(--state-error);
+}
+
+/* 登录：第 1 步选客户端（7 个图块），第 2 步扫码或别的方式 */
+.c115-login {
+  --brand: #2196f3;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 22px 24px 24px;
+}
+.c115-login-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.c115-step {
+  flex: 0 0 auto;
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  font-size: var(--fs-sm);
+  font-weight: 700;
+  color: #5ab2f6;
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, #2196f3 55%, transparent);
+}
+.c115-login-head h3 {
+  font-size: var(--fs-md);
+  font-weight: 650;
+  color: var(--text-strong);
+}
+.c115-login-head p {
+  font-size: var(--fs-sm);
+  color: var(--text-faint);
+}
+.c115-apps {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 10px;
+  padding-left: 38px;
+}
+.c115-app {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 6px 12px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--surface-1);
+  cursor: pointer;
+  transition:
+    border-color var(--motion-fast) var(--easing),
+    transform var(--motion-fast) var(--easing);
+}
+.c115-app:hover {
+  border-color: var(--border-strong);
+  transform: translateY(-1px);
+}
+.c115-app.active {
+  border-color: color-mix(in srgb, var(--c) 70%, transparent);
+  background: color-mix(in srgb, var(--c) 10%, var(--surface-1));
+  box-shadow: 0 10px 22px -16px var(--c);
+}
+.c115-app:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.c115-app-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  font-size: var(--fs-md);
+  font-weight: 700;
+  color: #fff;
+  background: var(--c);
+  opacity: 0.85;
+}
+.c115-app.active .c115-app-mark {
+  opacity: 1;
+}
+.c115-app-mark svg {
+  width: 20px;
+  height: 20px;
+}
+.c115-app-name {
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.c115-app.active .c115-app-name {
+  color: var(--text-strong);
+  font-weight: 600;
+}
+.c115-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding-left: 38px;
+}
+.c115-or {
+  font-size: var(--fs-sm);
+  color: var(--text-faint);
+}
+.c115-login > :deep(.form-group) {
+  margin-left: 38px;
+}
+@media (max-width: 980px) {
+  .c115-apps {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+@media (max-width: 720px) {
+  .c115-account {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .c115-account-side {
+    grid-column: 1 / -1;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .c115-apps,
+  .c115-actions {
+    padding-left: 0;
+  }
+  .c115-login > :deep(.form-group) {
+    margin-left: 0;
+  }
+  .c115-apps {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 .c115-btn-icon {
   display: inline-flex;

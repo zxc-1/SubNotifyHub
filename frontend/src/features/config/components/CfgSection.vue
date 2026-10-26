@@ -1,10 +1,8 @@
 <script setup lang="ts">
-// features/config/components/CfgSection.vue —— 面板里的一个分区
-// 标题沿用面板通用的 .svc-section-title（强调色短线 + 字距），内容是两列的设置卡片网格。
-// collapsible 时是 <details class="svc-section">：summary 里是标题和取值摘要，不展开也能看出配了什么。
-// 分区里的字段会渲染成设置卡片（见 layout.ts）。
-
-import { provideTileLayout } from '../layout'
+// features/config/components/CfgSection.vue —— 面板里的次要分区（低频设置）
+// 标题沿用面板通用的 .svc-section-title；内容是两列表单（.cfg-form）。
+// collapsible 时是 <details class="svc-section">：summary 里只有标题和取值摘要。
+// 每个面板的主体由面板自己设计，这里只承接那些不值得单独设计的设置。
 
 interface Props {
   title: string
@@ -21,8 +19,6 @@ withDefaults(defineProps<Props>(), {
   collapsible: false,
   open: false,
 })
-
-provideTileLayout()
 </script>
 
 <template>
@@ -34,7 +30,7 @@ provideTileLayout()
     <p v-if="desc || $slots.desc" class="cfg-section-desc">
       <slot name="desc">{{ desc }}</slot>
     </p>
-    <div class="cfg-tiles"><slot /></div>
+    <div class="cfg-form"><slot /></div>
     <div v-if="footnote || $slots.footnote" class="cfg-section-foot">
       <slot name="footnote">{{ footnote }}</slot>
     </div>
@@ -48,7 +44,7 @@ provideTileLayout()
     <p v-if="desc || $slots.desc" class="cfg-section-desc">
       <slot name="desc">{{ desc }}</slot>
     </p>
-    <div class="cfg-tiles"><slot /></div>
+    <div class="cfg-form"><slot /></div>
     <div v-if="footnote || $slots.footnote" class="cfg-section-foot">
       <slot name="footnote">{{ footnote }}</slot>
     </div>

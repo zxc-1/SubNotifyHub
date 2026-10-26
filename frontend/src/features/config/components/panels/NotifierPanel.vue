@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // features/config/components/panels/NotifierPanel.vue —— 通知器
 // 一条通知依次经过：去重 → 队列 → 剧集聚合 → 渠道（notifier/notifier_factory.py、notifier/worker.py）。
+// 主体就是这条流水线：四列，每列放这一环自己的设置；下面一张柱状图画出失败后每次重试前的真实等待。
 // NOTIFIER_TYPES 后端是逗号分隔的 str：前端按列表编辑，提交时由 fieldRegistry 拼成字符串。
 // 已注册的渠道只有 telegram 和 dummy；严格模式下含未注册渠道会让通知器重建失败，保存整体回滚。
 
@@ -10,11 +11,8 @@ import { useToast } from '@/composables/useToast'
 import FieldSwitch from '../FieldSwitch.vue'
 import FieldChoice from '../FieldChoice.vue'
 import FieldTune from '../FieldTune.vue'
-import CfgSection from '../CfgSection.vue'
 import CfgNote from '../CfgNote.vue'
-import CfgTile from '../CfgTile.vue'
 import CfgHero from '../CfgHero.vue'
-import CfgFlow, { type FlowNode } from '../CfgFlow.vue'
 import BrandMark from '../BrandMark.vue'
 import SwitchTrack from '../SwitchTrack.vue'
 import { useConfigStore } from '../../store'
@@ -32,73 +30,6 @@ const CHANNELS = [
   { value: 'dummy', label: '演练渠道 dummy', desc: '不发送，只把正文写进 detail 日志。' },
 ]
 const KNOWN = new Set(CHANNELS.map((c) => c.value))
-
-const QUEUE_PRESETS = [
-  { value: 200, label: '200' },
-  { value: 800, label: '800' },
-  { value: 2000, label: '2000' },
-]
-const WORKER_PRESETS = [
-  { value: 1, label: '1' },
-  { value: 3, label: '3' },
-  { value: 5, label: '5' },
-  { value: 8, label: '8' },
-]
-const ENQUEUE_PRESETS = [
-  { value: 0, label: '不等' },
-  { value: 2, label: '2 秒' },
-  { value: 5, label: '5 秒' },
-]
-const RETRY_PRESETS = [
-  { value: 0, label: '不重试' },
-  { value: 3, label: '3 次' },
-  { value: 5, label: '5 次' },
-]
-const BASE_PRESETS = [
-  { value: 1, label: '1 秒' },
-  { value: 2, label: '2 秒' },
-  { value: 5, label: '5 秒' },
-]
-const CAP_PRESETS = [
-  { value: 0, label: '不封顶' },
-  { value: 60, label: '1 分钟' },
-  { value: 300, label: '5 分钟' },
-]
-const JITTER_SCALE = [
-  { value: 0, label: '0%' },
-  { value: 0.1, label: '10%' },
-  { value: 0.2, label: '20%' },
-  { value: 0.3, label: '30%' },
-  { value: 0.4, label: '40%' },
-  { value: 0.5, label: '50%' },
-]
-const AGG_PRESETS = [
-  { value: 0, label: '关闭' },
-  { value: 30, label: '30 秒' },
-  { value: 60, label: '1 分钟' },
-  { value: 300, label: '5 分钟' },
-]
-const AGG_MAX_PRESETS = [
-  { value: 10, label: '10 集' },
-  { value: 20, label: '20 集' },
-  { value: 50, label: '50 集' },
-]
-const TTL_PRESETS = [
-  { value: 0, label: '关闭' },
-  { value: 600, label: '10 分钟' },
-  { value: 3600, label: '1 小时' },
-  { value: -1, label: '永不过期' },
-]
-const SIZE_PRESETS = [
-  { value: 5000, label: '5000' },
-  { value: 20000, label: '2 万' },
-  { value: 0, label: '不限' },
-]
-const TIMEOUT_PRESETS = [
-  { value: 0, label: '不限时' },
-  { value: 15, label: '15 秒' },
-  { value: 30, label: '30 秒' },
-]
 
 const DEDUP_STRATEGIES = [
   { value: 'series', label: '按剧集', desc: '按剧集 + 季 + 集判断是否重复，只影响剧集单集。' },
@@ -146,79 +77,46 @@ function removeType(value: string): void {
 }
 
 const ttl = computed(() => num('notifier_dedup_ttl', 600))
-const strategyLabel = computed(() =>
-  String(current.value.notifier_episode_dedup_strategy ?? 'series') === 'path'
-    ? '按路径'
-    : '按剧集',
-)
 const aggWindow = computed(() => num('notifier_notifier_agg_window', 30))
-const aggMax = computed(() => num('notifier_notifier_agg_max', 20))
 const queueSize = computed(() => num('notifier_notifier_queue_size', 800))
-const concurrency = computed(() => num('notifier_notifier_concurrency', 3))
 const maxRetry = computed(() => num('notifier_notifier_max_retry', 3))
 const backoffBase = computed(() => num('notifier_notifier_backoff_base', 2))
 const backoffMax = computed(() => num('notifier_notifier_backoff_max', 60))
 const jitter = computed(() => num('notifier_notifier_jitter', 0.1))
 
-const channelText = computed(() =>
-  types.value.length
-    ? types.value.map((t) => CHANNELS.find((c) => c.value === t)?.label ?? t).join(' + ')
-    : 'Telegram',
-)
-
-const nodes = computed<FlowNode[]>(() => [
+// 每一列标题右侧的读数：数字和单位分开排。
+function split(text: string): { n: string; u: string } {
+  const m = text.match(/^([-\d.]+)\s*(.*)$/)
+  return m ? { n: m[1], u: m[2] } : { n: text, u: '' }
+}
+const stages = computed(() => [
   {
     key: 'dedup',
-    label: '去重',
-    icon: ICON.filter,
-    text: ttl.value === 0 || ttl.value < 0,
-    value: ttl.value === 0 ? '已关闭' : ttl.value < 0 ? '永不过期' : formatSeconds(ttl.value),
-    lines: [
-      { text: `${strategyLabel.value}判断重复`, tone: ttl.value === 0 ? undefined : 'accent' },
-      { text: '同一条在有效期内只发一次' },
-    ],
+    no: 1,
+    title: '去重',
+    value:
+      ttl.value === 0
+        ? { n: '关闭', u: '' }
+        : ttl.value < 0
+          ? { n: '永久', u: '' }
+          : split(formatSeconds(ttl.value)),
   },
-  {
-    key: 'queue',
-    label: '队列',
-    icon: ICON.inbox,
-    value: String(queueSize.value),
-    unit: '条',
-    lines: [
-      { text: `${concurrency.value} 个协程并发发送`, tone: 'accent' },
-      { text: retryMeta.value },
-    ],
-  },
+  { key: 'queue', no: 2, title: '队列', value: { n: String(queueSize.value), u: '条' } },
   {
     key: 'agg',
-    label: '剧集聚合',
-    icon: ICON.layers,
-    text: aggWindow.value <= 0,
-    value: aggWindow.value > 0 ? formatSeconds(aggWindow.value) : '已关闭',
-    lines:
-      aggWindow.value > 0
-        ? [
-            { text: `同一剧集攒一批，最多 ${aggMax.value} 集`, tone: 'accent' },
-            { text: '电影直接发送' },
-          ]
-        : [{ text: '每集单独发送' }],
+    no: 3,
+    title: '剧集聚合',
+    value: aggWindow.value > 0 ? split(formatSeconds(aggWindow.value)) : { n: '关闭', u: '' },
   },
   {
     key: 'channel',
-    label: '渠道',
-    icon: ICON.send,
-    focus: !dryRun.value,
-    text: true,
-    value: dryRun.value ? '演练（不发送）' : channelText.value,
-    tone: dryRun.value ? 'warn' : undefined,
-    lines: dryRun.value
-      ? [{ text: '正文写进 detail 日志', tone: 'warn' }]
-      : [
-          {
-            text: types.value.length ? '按选择的渠道发送' : '没选渠道时默认 Telegram',
-            tone: 'accent',
-          },
-        ],
+    no: 4,
+    title: '渠道',
+    value: dryRun.value
+      ? { n: '演练', u: '' }
+      : types.value.length > 1
+        ? { n: String(types.value.length), u: '个' }
+        : { n: types.value[0] === 'dummy' ? 'dummy' : 'Telegram', u: '' },
   },
 ])
 
@@ -235,17 +133,23 @@ const timeline = computed(() => {
   const n = Math.max(0, Math.min(Math.floor(maxRetry.value), 8))
   const cap = backoffMax.value > 0 ? backoffMax.value : null
   const jr = Math.min(Math.max(jitter.value, 0), 1)
-  const out: Array<{ k: number; text: string }> = []
+  const out: Array<{ k: number; lo: number; hi: number; text: string }> = []
   for (let k = 1; k <= n; k++) {
     let b = backoffBase.value * 2 ** (k - 1)
     if (cap != null) b = Math.min(b, cap)
     const lo = Math.max(0, b * (1 - jr))
     let hi = b * (1 + jr)
     if (cap != null) hi = Math.min(hi, cap)
-    out.push({ k, text: jr > 0 ? fmtRange(lo, hi) : fmtRange(b, b) })
+    out.push({
+      k,
+      lo: jr > 0 ? lo : b,
+      hi: jr > 0 ? hi : b,
+      text: jr > 0 ? fmtRange(lo, hi) : fmtRange(b, b),
+    })
   }
   return out
 })
+const tallest = computed(() => Math.max(1, ...timeline.value.map((t) => t.hi)))
 
 // 全部重试都失败时，从首次发送到写入死信最多等多久（按抖动上限算）。
 const worstWait = computed(() => {
@@ -260,12 +164,6 @@ const worstWait = computed(() => {
     total += hi
   }
   return total
-})
-
-const retryMeta = computed(() => {
-  if (maxRetry.value <= 0) return '不重试'
-  const cap = backoffMax.value > 0 ? ` · ${backoffMax.value} 秒封顶` : ' · 不封顶'
-  return `最多重试 ${maxRetry.value} 次 · ${backoffBase.value} 秒起${cap}`
 })
 
 // 自检结果只用状态胶囊表达：链路已经按表单值列出渠道和队列，再列一遍「保存时」的值是重复信息；
@@ -302,286 +200,402 @@ async function onTest(): Promise<void> {
       @action="onTest"
     />
     <div class="svc-panel-body">
-      <section class="svc-section cfg-overview">
-        <CfgFlow :nodes="nodes" label="一条通知经过的环节（按表单当前值）" />
+      <section class="svc-section ntf-body">
         <CfgNote v-if="dryRun" tone="warn">
-          演练模式已开启：主通知不会真正发出，正文写进 detail 日志。
+          演练模式已开启：主通知不会真正发出，正文写进 detail
+          日志；去重、聚合、写入最近入库照常执行。
         </CfgNote>
-      </section>
 
-      <CfgSection
-        title="送达渠道"
-        meta="可多选 · 不选时默认 Telegram"
-        :footnote="
-          multiChannel
-            ? '多个渠道时，「要求全部成功」开启后任一渠道失败整条通知都会重试，已成功的渠道会再收一次。'
-            : '只有一个渠道时，并行发送、要求全部成功、单个渠道超时不生效，所以没有显示。'
-        "
-      >
-        <button
-          v-for="c in CHANNELS"
-          :key="c.value"
-          type="button"
-          role="switch"
-          class="ntf-channel"
-          :class="{ on: types.includes(c.value) }"
-          :aria-checked="types.includes(c.value)"
-          :aria-labelledby="`ntf-ch-${c.value}`"
-          :aria-describedby="`ntf-ch-${c.value}-desc`"
-          @click="toggleChannel(c.value)"
-        >
-          <span class="ntf-channel-logo" aria-hidden="true">
-            <BrandMark v-if="c.value === 'telegram'" name="telegram" />
-            <span v-else class="ntf-channel-glyph" v-html="ICON.terminal" />
-          </span>
-          <span class="ntf-channel-text">
-            <span :id="`ntf-ch-${c.value}`" class="ntf-channel-name">{{ c.label }}</span>
-            <span :id="`ntf-ch-${c.value}-desc`" class="ntf-channel-desc">{{ c.desc }}</span>
-          </span>
-          <SwitchTrack :on="types.includes(c.value)" />
-        </button>
-        <CfgNote v-if="unknownTypes.length" tone="danger">
-          这些渠道没有注册：保存时通知器重建失败，整次保存会回滚。请删除后再保存。
-          <span class="ntf-unknown">
-            <span v-for="t in unknownTypes" :key="t" class="ntf-unknown-tag">
-              {{ t }}
-              <button type="button" :aria-label="`删除未注册渠道 ${t}`" @click="removeType(t)">
-                ×
+        <div class="cfg-card ntf-pipe" :class="{ dry: dryRun }" aria-label="一条通知经过的四个环节">
+          <div v-for="st in stages" :key="st.key" class="ntf-stage" :data-stage="st.key">
+            <header class="ntf-stage-head">
+              <span class="ntf-stage-no">{{ st.no }}</span>
+              <span class="ntf-stage-title">{{ st.title }}</span>
+              <span class="ntf-stage-value">
+                <b>{{ st.value.n }}</b
+                ><small v-if="st.value.u">{{ st.value.u }}</small>
+              </span>
+            </header>
+
+            <div v-if="st.key === 'dedup'" class="ntf-stage-body">
+              <FieldChoice
+                id="notifier_episode_dedup_strategy"
+                label="剧集识别方式"
+                variant="chips"
+                :options="DEDUP_STRATEGIES"
+                fallback="series"
+              />
+              <FieldTune
+                id="notifier_dedup_ttl"
+                label="有效期"
+                unit="秒"
+                integer
+                strict
+                compact
+                hint="0 关闭去重，负数永不过期。"
+              />
+              <FieldTune
+                id="notifier_dedup_max_size"
+                label="缓存上限"
+                unit="条"
+                integer
+                strict
+                compact
+                hint="只在内存模式下生效；≤0 不限。"
+              />
+              <FieldSwitch
+                id="notifier_dedup_persistent"
+                plain
+                label="持久化到 SQLite"
+                desc="重启后不丢记录；入队层要等 worker 重启才切换。"
+              />
+            </div>
+
+            <div v-else-if="st.key === 'queue'" class="ntf-stage-body">
+              <FieldTune
+                id="notifier_notifier_queue_size"
+                label="队列容量"
+                unit="条"
+                :min="10"
+                integer
+                strict
+                compact
+                hint="最多积压这么多条，至少 10。"
+              />
+              <FieldTune
+                id="notifier_notifier_concurrency"
+                label="并发发送"
+                :min="1"
+                integer
+                strict
+                compact
+                hint="Emby 等横图时也会占一个。"
+              />
+              <FieldTune
+                id="notifier_notifier_enqueue_timeout"
+                label="入队等待"
+                unit="秒"
+                :min="0"
+                strict
+                compact
+                hint="队列满时最多等这么久，超时写入死信。"
+              />
+              <p class="ntf-warn">保存容量和并发会重启通知 worker：等待中的延迟重试会写入死信。</p>
+            </div>
+
+            <div v-else-if="st.key === 'agg'" class="ntf-stage-body">
+              <FieldTune
+                id="notifier_notifier_agg_window"
+                label="聚合窗口"
+                unit="秒"
+                integer
+                compact
+                hint="0 关闭；从第一集到达起算，不顺延。"
+              />
+              <FieldTune
+                id="notifier_notifier_agg_max"
+                label="单批上限"
+                unit="集"
+                :min="2"
+                integer
+                strict
+                compact
+                hint="攒满立刻发送，至少 2。"
+              />
+              <p class="ntf-note">只合并同一剧集的多集；电影和其他类型直接发送。</p>
+            </div>
+
+            <div v-else class="ntf-stage-body">
+              <button
+                v-for="c in CHANNELS"
+                :key="c.value"
+                type="button"
+                role="switch"
+                class="ntf-channel"
+                :class="{ on: types.includes(c.value) }"
+                :aria-checked="types.includes(c.value)"
+                :aria-labelledby="`ntf-ch-${c.value}`"
+                :aria-describedby="`ntf-ch-${c.value}-desc`"
+                @click="toggleChannel(c.value)"
+              >
+                <span class="ntf-channel-logo" aria-hidden="true">
+                  <BrandMark v-if="c.value === 'telegram'" name="telegram" />
+                  <span v-else class="ntf-channel-glyph" v-html="ICON.terminal" />
+                </span>
+                <span class="ntf-channel-text">
+                  <span :id="`ntf-ch-${c.value}`" class="ntf-channel-name">{{ c.label }}</span>
+                  <span :id="`ntf-ch-${c.value}-desc`" class="ntf-channel-desc">{{ c.desc }}</span>
+                </span>
+                <SwitchTrack :on="types.includes(c.value)" />
               </button>
-            </span>
-          </span>
-        </CfgNote>
-        <FieldSwitch
-          id="notifier_notifier_dry_run"
-          label="演练模式"
-          tone="warn"
-          wide
-          desc="只拦截主通知，正文写进 detail 日志；去重、聚合、写入最近入库照常执行。去重报告、HDHive 签到、Bot 回复不受影响。"
-        />
-        <template v-if="multiChannel">
-          <FieldSwitch
-            id="notifier_notifier_parallel"
-            label="并行发送"
-            desc="同时发往所有渠道；关闭时按顺序逐个发送。"
-          />
-          <FieldSwitch
-            id="notifier_notifier_require_all"
-            label="要求全部成功"
-            desc="关闭后至少一个渠道成功即可。"
-          />
-          <FieldTune
-            id="notifier_notifier_timeout"
-            label="单个渠道超时"
-            unit="秒"
-            :min="0"
-            :max="120"
-            strict
-            wide
-            :presets="TIMEOUT_PRESETS"
-            :format="(n) => (n === 0 ? '不限时' : `${n} 秒`)"
-            hint="0 表示不限时，最多 120 秒。"
-          />
-        </template>
-      </CfgSection>
+              <p v-if="!types.length" class="ntf-note">一个都不选时默认发到 Telegram。</p>
+              <CfgNote v-if="unknownTypes.length" tone="danger">
+                这些渠道没有注册：保存时通知器重建失败，整次保存会回滚。
+                <span class="ntf-unknown">
+                  <span v-for="t in unknownTypes" :key="t" class="ntf-unknown-tag">
+                    {{ t }}
+                    <button
+                      type="button"
+                      :aria-label="`删除未注册渠道 ${t}`"
+                      @click="removeType(t)"
+                    >
+                      ×
+                    </button>
+                  </span>
+                </span>
+              </CfgNote>
+              <FieldSwitch
+                id="notifier_notifier_dry_run"
+                plain
+                tone="warn"
+                label="演练模式"
+                desc="只拦截主通知，正文写进 detail 日志。"
+              />
+              <template v-if="multiChannel">
+                <FieldSwitch
+                  id="notifier_notifier_parallel"
+                  plain
+                  label="并行发送"
+                  desc="关闭时按顺序逐个发。"
+                />
+                <FieldSwitch
+                  id="notifier_notifier_require_all"
+                  plain
+                  label="要求全部成功"
+                  desc="任一渠道失败整条重试，已成功的会再收一次。"
+                />
+                <FieldTune
+                  id="notifier_notifier_timeout"
+                  label="单渠道超时"
+                  unit="秒"
+                  :min="0"
+                  :max="120"
+                  strict
+                  compact
+                  hint="0 不限时，最多 120。"
+                />
+              </template>
+            </div>
+          </div>
+        </div>
 
-      <CfgSection title="队列" :meta="`容量 ${queueSize} · ${concurrency} 个协程`" collapsible>
-        <FieldTune
-          id="notifier_notifier_queue_size"
-          label="队列容量"
-          unit="条"
-          :min="10"
-          integer
-          strict
-          :presets="QUEUE_PRESETS"
-          hint="最多积压这么多条待发通知，至少 10。"
-        />
-        <FieldTune
-          id="notifier_notifier_concurrency"
-          label="消费协程数"
-          unit="个协程"
-          :min="1"
-          integer
-          strict
-          :presets="WORKER_PRESETS"
-          hint="同时发送的通知数；Emby 等横图时也会占一个。"
-        />
-        <CfgNote tone="warn">
-          保存这两项会重启通知 worker：正在等待的延迟重试会被取消并写入死信。
-        </CfgNote>
-        <FieldTune
-          id="notifier_notifier_enqueue_timeout"
-          label="入队等待"
-          unit="秒"
-          :min="0"
-          strict
-          wide
-          :presets="ENQUEUE_PRESETS"
-          :format="(n) => (n === 0 ? '不等' : `${n} 秒`)"
-          hint="队列满时最多等这么久；超时或填 0 时直接写入死信，不会静默丢弃。"
-        />
-      </CfgSection>
-
-      <CfgSection
-        title="失败重试"
-        :meta="retryMeta"
-        collapsible
-        footnote="4xx 错误和缺少 Token、Chat ID 这类配置错误不重试，直接写入死信。对方返回 Retry-After 时，等待不少于它（同样受封顶限制）。"
-      >
-        <FieldTune
-          id="notifier_notifier_max_retry"
-          label="重试次数"
-          unit="次"
-          :min="0"
-          integer
-          strict
-          :presets="RETRY_PRESETS"
-          :format="(n) => (n === 0 ? '不重试' : `${n} 次`)"
-          hint="首次发送之外再试几次；0 表示失败即写入死信。"
-        />
-        <FieldTune
-          id="notifier_notifier_backoff_base"
-          label="退避基数"
-          unit="秒"
-          :min="0"
-          :step="0.5"
-          strict
-          :presets="BASE_PRESETS"
-          hint="第 k 次重试前等待 基数 × 2^(k−1)。"
-        />
-        <FieldTune
-          id="notifier_notifier_backoff_max"
-          label="退避封顶"
-          unit="秒"
-          :min="0"
-          :max="3600"
-          strict
-          :presets="CAP_PRESETS"
-          :format="(n) => (n === 0 ? '不封顶' : formatSeconds(n))"
-          hint="单次等待最长这么久；0 表示不封顶，最多 3600 秒。"
-        />
-        <FieldTune
-          id="notifier_notifier_jitter"
-          label="抖动比例"
-          :min="0"
-          :max="0.5"
-          :step="0.05"
-          strict
-          range
-          :scale="JITTER_SCALE"
-          :format="(n) => `±${Math.round(n * 100)}%`"
-          hint="每次等待随机上下浮动这个比例，避免多条通知同时重试。"
-        />
-        <CfgTile
-          v-if="timeline.length"
-          label="实际等待"
-          :readout="`最多 ${formatSeconds(Math.round(worstWait))}`"
-          wide
-          hint="按上面的参数算出的每次重试前的等待（含抖动范围）；全部失败后写入死信。"
-        >
-          <ol class="ntf-timeline" aria-label="每次重试前的等待">
-            <li class="ntf-step is-first">首次发送</li>
-            <li v-for="t in timeline" :key="t.k" class="ntf-step">
-              <span class="ntf-step-k">第 {{ t.k }} 次</span>
-              <span class="ntf-step-v">{{ t.text }}</span>
-            </li>
-            <li class="ntf-step is-last">死信</li>
-          </ol>
-        </CfgTile>
-      </CfgSection>
-
-      <CfgSection
-        title="剧集聚合"
-        :meta="aggWindow > 0 ? `${aggWindow} 秒窗口 · 最多 ${aggMax} 集` : '已关闭'"
-        collapsible
-        footnote="只合并同一剧集的多集，电影和其他类型直接发送。"
-      >
-        <FieldTune
-          id="notifier_notifier_agg_window"
-          label="聚合窗口"
-          unit="秒"
-          integer
-          :presets="AGG_PRESETS"
-          :format="(n) => (n <= 0 ? '关闭' : formatSeconds(n))"
-          hint="从第一集到达开始计时，后续到达不顺延；0 表示关闭。"
-        />
-        <FieldTune
-          id="notifier_notifier_agg_max"
-          label="单批上限"
-          unit="集"
-          :min="2"
-          integer
-          strict
-          :presets="AGG_MAX_PRESETS"
-          hint="攒满立刻发送，至少 2。"
-        />
-      </CfgSection>
-
-      <CfgSection title="去重" :meta="nodes[0].value" collapsible>
-        <FieldChoice
-          id="notifier_episode_dedup_strategy"
-          label="剧集识别方式"
-          :options="DEDUP_STRATEGIES"
-          fallback="series"
-        />
-        <FieldSwitch
-          id="notifier_dedup_persistent"
-          label="持久化到 SQLite"
-          desc="重启后不丢去重记录。入口层保存后立即生效；入队层要等通知 worker 重启后才切换。"
-        />
-        <FieldTune
-          id="notifier_dedup_ttl"
-          label="有效期"
-          unit="秒"
-          integer
-          strict
-          :presets="TTL_PRESETS"
-          :format="(n) => (n === 0 ? '关闭去重' : n < 0 ? '永不过期' : formatSeconds(n))"
-          hint="同一条在有效期内只发一次；0 关闭去重，负数永不过期。"
-        />
-        <FieldTune
-          id="notifier_dedup_max_size"
-          label="缓存上限"
-          unit="条"
-          integer
-          strict
-          :presets="SIZE_PRESETS"
-          :format="(n) => (n <= 0 ? '不限' : `${n} 条`)"
-          hint="只在内存模式下生效；0 或负数表示不限。"
-        />
-      </CfgSection>
+        <div class="cfg-card ntf-retry">
+          <div class="ntf-retry-chart">
+            <div class="ntf-retry-head">
+              <h3>失败后怎么重试</h3>
+              <span v-if="timeline.length">
+                全部失败时最多等 <b>{{ formatSeconds(Math.round(worstWait)) }}</b> 后写入死信
+              </span>
+              <span v-else>失败即写入死信，不重试</span>
+            </div>
+            <ol class="ntf-bars" aria-label="每次重试前的等待">
+              <li class="ntf-bar-end">
+                <span class="ntf-bar-cap">首次发送</span>
+              </li>
+              <li v-for="t in timeline" :key="t.k" class="ntf-bar">
+                <span class="ntf-bar-area">
+                  <span
+                    class="ntf-bar-col"
+                    :style="{ height: Math.max(6, (t.hi / tallest) * 100) + '%' }"
+                  >
+                    <span class="ntf-bar-val">{{ t.text }}</span>
+                    <i :style="{ height: t.hi > 0 ? (t.lo / t.hi) * 100 + '%' : '100%' }" />
+                  </span>
+                </span>
+                <span class="ntf-bar-k">第 {{ t.k }} 次</span>
+              </li>
+              <li class="ntf-bar-end dead">
+                <span class="ntf-bar-cap">死信</span>
+              </li>
+            </ol>
+            <p class="ntf-note">
+              4xx 错误和缺少 Token、Chat ID 这类配置错误不重试，直接写入死信。对方返回 Retry-After
+              时，等待不少于它（同样受封顶限制）。
+            </p>
+          </div>
+          <div class="ntf-retry-fields">
+            <FieldTune
+              id="notifier_notifier_max_retry"
+              label="重试次数"
+              unit="次"
+              :min="0"
+              integer
+              strict
+              compact
+              hint="首次发送之外再试几次。"
+            />
+            <FieldTune
+              id="notifier_notifier_backoff_base"
+              label="退避基数"
+              unit="秒"
+              :min="0"
+              :step="0.5"
+              strict
+              compact
+              hint="第 k 次前等 基数×2^(k−1)。"
+            />
+            <FieldTune
+              id="notifier_notifier_backoff_max"
+              label="退避封顶"
+              unit="秒"
+              :min="0"
+              :max="3600"
+              strict
+              compact
+              hint="0 不封顶，最多 3600。"
+            />
+            <FieldTune
+              id="notifier_notifier_jitter"
+              label="抖动比例"
+              :min="0"
+              :max="0.5"
+              :step="0.05"
+              strict
+              compact
+              hint="0–0.5，避免一起重试。"
+            />
+          </div>
+        </div>
+      </section>
     </div>
   </article>
 </template>
 
 <style scoped>
-/* 渠道卡片：品牌标识 + 名称 + 说明，整张卡片是一个开关；选中时强调色描边 */
+.ntf-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-top: 20px;
+}
+
+/* 流水线：四列，列与列之间一个箭头 */
+.ntf-pipe {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.ntf-stage {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border-left: 1px solid var(--border);
+}
+.ntf-stage:first-child {
+  border-left: 0;
+}
+.ntf-stage + .ntf-stage::before {
+  content: '';
+  position: absolute;
+  left: -9px;
+  top: 30px;
+  z-index: 1;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--surface-2) center / 10px no-repeat;
+  box-shadow: 0 0 0 1px var(--border);
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23e85d04' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'><polyline points='9 18 15 12 9 6'/></svg>");
+}
+.ntf-stage-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas: 'no title' 'value value';
+  align-items: center;
+  column-gap: 10px;
+  row-gap: 10px;
+  padding: 18px 18px 16px;
+  border-bottom: 1px solid var(--border);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--accent) 6%, transparent),
+    transparent
+  );
+}
+.ntf-stage-no {
+  grid-area: no;
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  color: var(--accent-text);
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+}
+.ntf-stage-title {
+  grid-area: title;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--muted);
+}
+.ntf-stage-value {
+  grid-area: value;
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+}
+.ntf-stage-value b {
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  color: var(--text-strong);
+  font-variant-numeric: tabular-nums;
+}
+.ntf-stage-value small {
+  font-size: var(--fs-sm);
+  color: var(--text-faint);
+}
+.ntf-pipe.dry [data-stage='channel'] .ntf-stage-value b {
+  color: var(--state-warning);
+}
+.ntf-stage-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px 18px 18px;
+}
+.ntf-stage-body :deep(.cfg-switch.plain .cfg-switch-label) {
+  font-size: var(--fs-sm);
+}
+.ntf-stage-body :deep(.cfg-switch.plain .cfg-switch-desc) {
+  font-size: var(--fs-xs);
+}
+.ntf-stage-body :deep(.cfg-choice.chips .cfg-choice-item) {
+  min-height: 28px;
+  padding: 0 11px;
+}
+.ntf-warn,
+.ntf-note {
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+  color: var(--text-faint);
+}
+.ntf-warn {
+  color: color-mix(in srgb, var(--state-warning) 75%, var(--text));
+}
+
+/* 渠道：窄行，品牌标识 + 名字 + 开关 */
 .ntf-channel {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   min-width: 0;
-  padding: 14px 16px;
+  padding: 10px 11px;
   text-align: left;
-  border-radius: 14px;
+  border-radius: 12px;
   border: 1px solid var(--border);
-  background: var(--surface-2);
+  background: var(--surface-1);
   cursor: pointer;
-  transition:
-    border-color var(--motion-fast) var(--easing),
-    background-color var(--motion-fast) var(--easing);
+  transition: border-color var(--motion-fast) var(--easing);
 }
 .ntf-channel:hover {
   border-color: var(--border-strong);
 }
 .ntf-channel.on {
   border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
-  background:
-    radial-gradient(
-      280px 110px at 0% 0%,
-      color-mix(in srgb, var(--accent) 11%, transparent),
-      transparent 75%
-    ),
-    var(--surface-2);
 }
 .ntf-channel:focus-visible {
   outline: 2px solid var(--accent);
@@ -591,34 +605,33 @@ async function onTest(): Promise<void> {
   flex: 0 0 auto;
   display: inline-grid;
   place-items: center;
-  width: 40px;
-  height: 40px;
-  border-radius: 11px;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
   background: var(--surface-3);
-  box-shadow: inset 0 0 0 1px var(--border);
   color: var(--muted);
 }
 .ntf-channel-glyph {
   display: inline-flex;
 }
 .ntf-channel-glyph :deep(svg) {
-  width: 18px;
-  height: 18px;
+  width: 15px;
+  height: 15px;
 }
 .ntf-channel-text {
   flex: 1 1 auto;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 1px;
 }
 .ntf-channel-name {
-  font-size: var(--fs-md);
+  font-size: var(--fs-sm);
   font-weight: 600;
   color: var(--text-strong);
 }
 .ntf-channel-desc {
-  font-size: var(--fs-sm);
+  font-size: var(--fs-xs);
   color: var(--text-faint);
 }
 .ntf-unknown {
@@ -646,56 +659,185 @@ async function onTest(): Promise<void> {
   color: inherit;
   cursor: pointer;
 }
-/* 重试时间线：首次发送 → 每次重试前的等待 → 死信，用箭头串起来 */
-.ntf-timeline {
+
+/* 重试：左边柱状图，右边参数 */
+.ntf-retry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 280px;
+}
+.ntf-retry-chart {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  padding: 20px 22px;
+}
+.ntf-retry-head {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 0;
-  list-style: none;
-}
-.ntf-step {
-  display: inline-flex;
   align-items: baseline;
-  gap: 6px;
-  height: 30px;
-  padding: 0 12px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--border);
-  background: var(--surface-1);
-  line-height: 28px;
+  justify-content: space-between;
+  gap: 6px 16px;
+}
+.ntf-retry-head h3 {
+  font-size: var(--fs-md);
+  font-weight: 650;
+  color: var(--text-strong);
+}
+.ntf-retry-head span {
   font-size: var(--fs-sm);
-  color: var(--muted);
-}
-.ntf-step + .ntf-step {
-  margin-left: 26px;
-  position: relative;
-}
-.ntf-step + .ntf-step::before {
-  content: '';
-  position: absolute;
-  left: -21px;
-  top: 50%;
-  width: 16px;
-  height: 2px;
-  margin-top: -1px;
-  border-radius: 1px;
-  background: color-mix(in srgb, var(--accent) 55%, transparent);
-}
-.ntf-step.is-first {
-  color: var(--text);
-}
-.ntf-step.is-last {
-  color: var(--state-error);
-  border-color: color-mix(in srgb, var(--state-error) 35%, transparent);
-}
-.ntf-step-k {
-  font-size: var(--fs-xs);
   color: var(--text-faint);
 }
-.ntf-step-v {
+.ntf-retry-head b {
+  color: var(--accent-text);
+  font-weight: 700;
+}
+.ntf-bars {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  gap: 12px;
+  height: 170px;
+  list-style: none;
+}
+/* 基线：柱子底部 */
+.ntf-bars::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 24px;
+  height: 1px;
+  background: var(--border-strong);
+}
+.ntf-bar {
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.ntf-bar-area {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding-top: 22px;
+}
+.ntf-bar-col {
+  position: relative;
+  width: min(48px, 100%);
+  min-height: 6px;
+  border-radius: 8px 8px 2px 2px;
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
+}
+.ntf-bar-col i {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  border-radius: inherit;
+  background: linear-gradient(180deg, var(--accent-2), var(--accent));
+  box-shadow: 0 0 14px -4px var(--accent-glow);
+}
+.ntf-bar-val {
+  position: absolute;
+  bottom: calc(100% + 5px);
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: var(--fs-xs);
   font-weight: 700;
   color: var(--accent-text);
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
+}
+.ntf-bar-k {
+  flex: 0 0 24px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  font-size: var(--fs-xs);
+  color: var(--text-faint);
+  white-space: nowrap;
+}
+.ntf-bar-end {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  padding-bottom: 19px;
+}
+.ntf-bar-end::before {
+  content: '';
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 10px var(--accent-glow);
+}
+.ntf-bar-end.dead::before {
+  border-radius: 3px;
+  background: var(--state-error);
+  box-shadow: none;
+}
+.ntf-bar-cap {
+  writing-mode: vertical-rl;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  color: var(--text-faint);
+}
+.ntf-bar-end.dead .ntf-bar-cap {
+  color: var(--state-error);
+}
+.ntf-retry-chart > .ntf-note {
+  margin-top: 18px;
+}
+.ntf-retry-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 20px;
+  border-left: 1px solid var(--border);
+  background: color-mix(in srgb, var(--text) 2.5%, transparent);
+}
+
+@media (max-width: 1180px) {
+  .ntf-pipe {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ntf-stage:nth-child(3) {
+    border-left: 0;
+  }
+  .ntf-stage:nth-child(n + 3) {
+    border-top: 1px solid var(--border);
+  }
+  .ntf-stage:nth-child(3)::before {
+    display: none;
+  }
+}
+@media (max-width: 900px) {
+  .ntf-retry {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ntf-retry-fields {
+    border-left: 0;
+    border-top: 1px solid var(--border);
+  }
+}
+@media (max-width: 640px) {
+  .ntf-pipe {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ntf-stage {
+    border-left: 0;
+  }
+  .ntf-stage + .ntf-stage {
+    border-top: 1px solid var(--border);
+  }
+  .ntf-stage + .ntf-stage::before {
+    display: none;
+  }
 }
 </style>

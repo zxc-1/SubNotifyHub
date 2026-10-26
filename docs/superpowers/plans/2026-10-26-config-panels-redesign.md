@@ -22,7 +22,7 @@
    - 115 扫码失败原因不丢失（`api.test.ts`），status 1 显示「已扫码，请在手机上确认」（新 `cloud115Qr.test.ts`）。
    - Forward 头部有总开关（`ForwardPanel.test.ts`）。
    - 数值下限和后端一致（新 `panelBounds.test.ts`）。
-2. **共享组件**：`FieldSwitch`、`FieldChoice`、`FieldTags`、`FieldInput` 扩展、`FieldSecret` 重写、`ProbeCard`、`CfgSection`（第三轮换成 `CfgHero`、`CfgFlow`、`CfgSection`、`CfgTile`、`FieldTune`，见设计文档末节）、`CfgNote`、`CfgCopy`，后台检查 `useServiceHealth`，`ServiceState.facts`。各自补单测。
+2. **共享组件**：`FieldSwitch`、`FieldChoice`、`FieldTags`、`FieldInput` 扩展、`FieldSecret` 重写、`ProbeCard`、`CfgSection`（第四轮起每个面板的主体单独设计，共用 `CfgHero`、`CfgField`、`CfgSection`、`FieldTune`，见设计文档末节）、`CfgNote`、`CfgCopy`，后台检查 `useServiceHealth`，`ServiceState.facts`。各自补单测。
 3. **面板**：按 Emby → TMDB → Webhook → CD2 → 通知器 → Telegram → 115 → Forward → HDHive 的顺序重写，每个面板完成后跑 config 单测。
 4. **验证**：`vitest run`（全量）、`pnpm typecheck`、`pnpm lint`、`pnpm build`、e2e（config / config-deep / rapid / mobile，先清 4173/5173 端口）、暗色和亮色在 1440/1024/390 截图。
 5. **收尾**：删 `/tmp/snh-shots`；`git status --short`、`git diff --check`；分步本地提交（设计和计划文档要 `git add -f`）。
