@@ -15,11 +15,14 @@ import FieldInput from '../FieldInput.vue'
 import FieldSecret from '../FieldSecret.vue'
 import FieldSwitch from '../FieldSwitch.vue'
 import FieldChoice from '../FieldChoice.vue'
-import CfgGroup from '../CfgGroup.vue'
+import CfgSection from '../CfgSection.vue'
 import CfgNote from '../CfgNote.vue'
 import CfgCopy from '../CfgCopy.vue'
-import CfgHero, { type HeroFact } from '../CfgHero.vue'
+import CfgHero from '../CfgHero.vue'
+import CfgFlow, { type FlowNode } from '../CfgFlow.vue'
 import { useConfigStore } from '../../store'
+import { useProbe } from '../../probe'
+import { ICON } from '../../icons'
 import { isPhantom } from '../../utils'
 
 const CD2_ICON = `<svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/><path d="M9 13l2 2 4-4"/></svg>`
@@ -38,6 +41,7 @@ const store = useConfigStore()
 const crawlerApi = useCrawlerApi()
 const toast = useToast()
 const { current, original, services } = storeToRefs(store)
+const probe = useProbe('cd2')
 
 function truthy(v: unknown): boolean {
   return v === true || v === 'true' || v === 1 || v === '1'
@@ -50,6 +54,11 @@ function text(id: string): string {
 const enabled = computed(() => truthy(current.value.crawler_cd2_enabled))
 const mode = computed(() => (text('crawler_cd2_mode') === 'grpc' ? 'grpc' : 'cloudapi'))
 const testing = computed(() => services.value.cd2?.status === 'loading')
+// CRAWLER_DELIVER_CD2_AUTO_MKDIR 后端默认 True：字段缺失时按开启显示。
+const autoMkdir = computed(() => {
+  const v = current.value.crawler_cd2_auto_mkdir
+  return v == null || v === '' ? true : truthy(v)
+})
 
 // 和后端 cd2_client._norm_path 一致：补开头的 /，去末尾的 /。
 const savePathPreview = computed(() => {
@@ -85,11 +94,81 @@ const missing = computed<string[]>(() => {
   return out
 })
 
-const facts = computed<HeroFact[]>(() => [
-  { label: '连接方式', value: mode.value === 'grpc' ? 'gRPC · Token' : 'CloudAPI · 账号登录' },
-  { label: '目标地址', value: target.value || '未填写', mono: !!target.value },
-  { label: '保存路径', value: savePathPreview.value || '未填写', mono: !!savePathPreview.value },
-])
+// 概览：爬虫投递 → CloudDrive2 → 保存到哪个目录。
+const nodes = computed<FlowNode[]>(() => {
+  const p = probe.value
+  const conn: FlowNode = {
+    key: 'cd2',
+    label: 'CLOUDDRIVE2',
+    icon: ICON.cloud,
+    focus: enabled.value,
+    text: true,
+    value:
+      p.status === 'ok'
+        ? '登录成功'
+        : p.status === 'warn'
+          ? '配置完整 · 未连接'
+          : p.status === 'err'
+            ? '不可用'
+            : p.status === 'loading'
+              ? '检测中…'
+              : missing.value.length
+                ? '配置不完整'
+                : '未测试',
+    tone:
+      p.status === 'ok'
+        ? 'ok'
+        : p.status === 'warn'
+          ? 'warn'
+          : p.status === 'err'
+            ? 'err'
+            : missing.value.length && enabled.value
+              ? 'warn'
+              : undefined,
+    lines: [
+      {
+        text: mode.value === 'grpc' ? 'gRPC · 预签发 Token' : 'CloudAPI · 账号登录',
+        tone: 'accent',
+      },
+      { text: target.value || '未填写地址' },
+    ],
+  }
+  if (p.message) conn.lines!.push({ text: p.message, tone: p.status === 'err' ? 'err' : 'warn' })
+  else if (missing.value.length)
+    conn.lines!.push({ text: `还缺：${missing.value.join('、')}`, tone: 'warn' })
+  return [
+    {
+      key: 'source',
+      label: 'NSFW 投递',
+      icon: ICON.download,
+      text: true,
+      value: enabled.value ? '已启用' : '已关闭',
+      tone: enabled.value ? 'ok' : 'warn',
+      lines: enabled.value
+        ? [
+            { text: '爬虫的磁力链接提交到 CD2', tone: 'accent' },
+            { text: '后台轮询进度，每一轮重新读配置' },
+          ]
+        : [{ text: '拒绝新的投递；已排队的任务保持原状态', tone: 'warn' }],
+    },
+    conn,
+    {
+      key: 'path',
+      label: '保存到',
+      icon: ICON.folder,
+      text: true,
+      value: savePathPreview.value || '未填写',
+      tone: savePathPreview.value ? undefined : 'warn',
+      lines: [
+        {
+          text: autoMkdir.value ? '目录不存在时自动创建' : '目录要事先建好',
+          tone: autoMkdir.value ? 'accent' : undefined,
+        },
+        { text: 'CD2 虚拟目录里的路径' },
+      ],
+    },
+  ]
+})
 
 // 测试证明了什么：放在按钮的悬停提示里。
 const testNote = computed(() => {
@@ -167,7 +246,6 @@ async function onTest(): Promise<void> {
       service="cd2"
       ok-text="登录成功"
       warn-text="配置完整 · 未连接"
-      :facts="facts"
       :action-text="mode === 'grpc' ? '检查配置' : '测试登录'"
       :action-title="testNote"
       :action-busy="testing"
@@ -180,14 +258,15 @@ async function onTest(): Promise<void> {
           compact
         />
       </template>
-      <CfgNote v-if="!enabled" tone="warn">
-        投递已关闭：拒绝新的 CD2 投递；已经排队或已提交的任务保持原状态，重新开启后继续处理。
-      </CfgNote>
-      <CfgNote v-else-if="missing.length" tone="warn">还缺：{{ missing.join('、') }}。</CfgNote>
     </CfgHero>
     <div class="svc-panel-body">
-      <CfgGroup
+      <section class="svc-section cfg-overview">
+        <CfgFlow :nodes="nodes" label="NSFW 离线投递经过 CloudDrive2 的路径" />
+      </section>
+
+      <CfgSection
         title="连接"
+        :meta="mode === 'grpc' ? 'gRPC · Token' : 'CloudAPI · 账号登录'"
         footnote="两种方式都是不加密的 gRPC，地址写成 https:// 也不会加密，只建议在本机或可信内网使用。切换方式时另一种方式的字段会隐藏，已填的值保留。"
       >
         <FieldChoice
@@ -203,7 +282,9 @@ async function onTest(): Promise<void> {
           type="url"
           placeholder="http://127.0.0.1:19798"
           :required="mode === 'cloudapi'"
-          :hint="mode === 'grpc' ? 'gRPC 地址留空时，用这里的 host:port。' : ''"
+          :hint="
+            mode === 'grpc' ? 'gRPC 地址留空时，用这里的 host:port。' : 'CloudDrive2 的访问地址。'
+          "
         />
         <FieldInput
           v-if="mode === 'grpc'"
@@ -227,9 +308,9 @@ async function onTest(): Promise<void> {
           label="Token"
           placeholder="预先签发的 API Token"
         />
-      </CfgGroup>
+      </CfgSection>
 
-      <CfgGroup title="投递目标">
+      <CfgSection title="投递目标">
         <FieldInput
           id="crawler_cd2_save_path"
           label="保存路径"
@@ -243,27 +324,28 @@ async function onTest(): Promise<void> {
         />
         <FieldSwitch
           id="crawler_cd2_auto_mkdir"
+          :fallback="true"
           label="自动创建目录"
           desc="提交前逐级查找目录，缺的就创建。"
         />
-      </CfgGroup>
+      </CfgSection>
 
-      <CfgGroup
+      <CfgSection
         title="任务进度查询"
         collapsible
         footnote="只在查询任务进度的最后一级兜底里使用：某些 CD2 gRPC 版本要填了才能查到离线任务进度。和提交无关。"
       >
-        <FieldInput id="crawler_cd2_cloud_name" label="云盘名称" placeholder="例如 115" size="md" />
+        <FieldInput id="crawler_cd2_cloud_name" label="云盘名称" placeholder="例如 115" />
         <FieldInput
           id="crawler_cd2_cloud_account_id"
           label="云盘账号 ID"
           placeholder="cloud account id"
-          size="md"
         />
-      </CfgGroup>
+      </CfgSection>
 
-      <CfgGroup
+      <CfgSection
         title="回调鉴权"
+        :meta="secretMissing ? '未设置 Secret' : '已设置 Secret'"
         collapsible
         footnote="任务完成主要靠后台轮询发现；CD2 不一定会调用这个接口，回调只是补充。"
       >
@@ -272,12 +354,13 @@ async function onTest(): Promise<void> {
           id="crawler_cd2_webhook_secret"
           label="回调 Secret"
           placeholder="留空表示不鉴权"
+          wide
           hint="保护 POST /cd2/task：调用方把 token 放在 X-CD2-Token 请求头或 ?token= 参数里。"
         />
         <CfgNote v-if="secretMissing" tone="warn">
           没有设置 Secret：任何能访问这个接口的人都能伪造任务状态并触发通知。
         </CfgNote>
-      </CfgGroup>
+      </CfgSection>
     </div>
   </article>
 </template>

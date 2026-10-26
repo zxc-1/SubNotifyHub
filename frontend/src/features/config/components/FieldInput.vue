@@ -3,12 +3,12 @@
 // 旧版蓝本：static/admin_config/src/components/fieldInput.js + styles/forms.css
 // 可选：suffix（单位）、presets（快捷值）、integer（只收整数）。
 // strict=true 表示 min/max/integer 和后端 Settings 校验一致：越界时就地提示「保存会失败」。
-// 排版交给 CfgRow：在 CfgGroup 里是一行设置（hint 是标签下的一句说明），数字框默认窄列。
+// 排版交给 CfgField：在 CfgSection 里是一张设置卡片（hint 是卡片底部的说明）。
 
 import { computed } from 'vue'
 import { useConfigStore } from '../store'
-import { useRowLayout } from '../layout'
-import CfgRow from './CfgRow.vue'
+import { useTileLayout } from '../layout'
+import CfgField from './CfgField.vue'
 
 interface Preset {
   value: number | string
@@ -34,13 +34,13 @@ interface Props {
   disabled?: boolean
   // 面板自己算出的校验结果（例如时间窗口、Cron），优先于内建的数值校验
   error?: string
-  size?: 'sm' | 'md' | 'lg' | 'xl'
+  wide?: boolean
   mono?: boolean
 }
 const props = withDefaults(defineProps<Props>(), { type: 'text', icon: '', error: '' })
 
 const store = useConfigStore()
-const row = useRowLayout()
+const tile = useTileLayout()
 
 const value = computed({
   get: () => {
@@ -57,8 +57,6 @@ const value = computed({
     }
   },
 })
-
-const controlSize = computed(() => props.size ?? (props.type === 'number' ? 'sm' : 'lg'))
 
 const inputmode = computed(() => {
   if (props.type === 'tel') return 'tel'
@@ -83,8 +81,8 @@ const numberError = computed<string>(() => {
 })
 
 const errorText = computed(() => props.error || numberError.value)
-// 设置行里说明和错误各在一边，可以同时显示；上下排列时出错就只显示错误。
-const hintShown = computed(() => (props.hint ? row || !errorText.value : false))
+// 设置卡片里说明和错误各占一行，可以同时显示；上下排列时出错就只显示错误。
+const hintShown = computed(() => (props.hint ? tile || !errorText.value : false))
 const describedBy = computed(() => {
   const ids = [
     errorText.value ? `${props.id}__error` : '',
@@ -104,13 +102,13 @@ function applyPreset(p: Preset): void {
 </script>
 
 <template>
-  <CfgRow
+  <CfgField
     :label="label"
     :label-for="id"
     :required="required"
     :desc="hintShown ? hint : ''"
     :desc-id="`${id}__hint`"
-    :size="controlSize"
+    :wide="wide"
     :disabled="disabled"
   >
     <div class="field-input-wrap" :class="{ 'has-icon': !!icon, 'has-suffix': !!suffix }">
@@ -166,7 +164,7 @@ function applyPreset(p: Preset): void {
         errorText
       }}</span>
     </template>
-  </CfgRow>
+  </CfgField>
 </template>
 
 <style scoped>

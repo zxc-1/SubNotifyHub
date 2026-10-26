@@ -5,7 +5,7 @@
 
 import { useToast } from '@/composables/useToast'
 import { copyText } from '../copy'
-import CfgRow from './CfgRow.vue'
+import CfgField from './CfgField.vue'
 
 interface Props {
   label: string
@@ -15,8 +15,14 @@ interface Props {
   desc?: string
   badge?: string
   badgeTone?: 'ok' | 'warn' | 'idle'
+  wide?: boolean
 }
-const props = withDefaults(defineProps<Props>(), { badgeTone: 'idle', desc: '' })
+const props = withDefaults(defineProps<Props>(), {
+  badgeTone: 'idle',
+  desc: '',
+  badge: '',
+  wide: true,
+})
 
 const toast = useToast()
 
@@ -27,10 +33,7 @@ async function copy(): Promise<void> {
 </script>
 
 <template>
-  <CfgRow :label="label" :desc="desc" size="xl">
-    <template v-if="badge" #label-extra>
-      <span class="cfg-copy-badge" :data-tone="badgeTone">{{ badge }}</span>
-    </template>
+  <CfgField :label="label" :desc="desc" :badge="badge" :badge-tone="badgeTone" :wide="wide">
     <div class="cfg-copy-row">
       <code :id="codeId" class="cfg-copy-value">{{ value }}</code>
       <button type="button" class="cfg-copy-btn" :aria-label="`复制${label}`" @click="copy">
@@ -51,31 +54,10 @@ async function copy(): Promise<void> {
         复制
       </button>
     </div>
-  </CfgRow>
+  </CfgField>
 </template>
 
 <style scoped>
-.cfg-copy-badge {
-  display: inline-flex;
-  align-items: center;
-  height: 18px;
-  margin-left: 8px;
-  padding: 0 7px;
-  border-radius: 999px;
-  vertical-align: 1px;
-  font-size: var(--fs-xs);
-  font-weight: 500;
-  color: var(--muted);
-  background: color-mix(in srgb, var(--text-strong) 7%, transparent);
-}
-.cfg-copy-badge[data-tone='ok'] {
-  color: var(--state-success);
-  background: color-mix(in srgb, var(--state-success) 13%, transparent);
-}
-.cfg-copy-badge[data-tone='warn'] {
-  color: var(--state-warning);
-  background: color-mix(in srgb, var(--state-warning) 13%, transparent);
-}
 .cfg-copy-row {
   display: flex;
   align-items: stretch;

@@ -17,11 +17,15 @@ import FieldInput from '../FieldInput.vue'
 import FieldSecret from '../FieldSecret.vue'
 import FieldSwitch from '../FieldSwitch.vue'
 import FieldChoice from '../FieldChoice.vue'
-import CfgGroup from '../CfgGroup.vue'
+import FieldTune from '../FieldTune.vue'
+import CfgSection from '../CfgSection.vue'
 import CfgNote from '../CfgNote.vue'
-import CfgRow from '../CfgRow.vue'
-import CfgHero, { type HeroFact } from '../CfgHero.vue'
+import CfgTile from '../CfgTile.vue'
+import CfgHero from '../CfgHero.vue'
+import CfgFlow, { type FlowNode } from '../CfgFlow.vue'
 import { useConfigStore } from '../../store'
+import { formatSeconds } from '../../probe'
+import { ICON } from '../../icons'
 import { cronError } from '../../validators'
 
 interface HdhiveAccount {
@@ -46,6 +50,11 @@ const PLUS_ICON = `<svg width="1em" height="1em" viewBox="0 0 24 24" fill="none"
 const SCHEDULE_OPTIONS = [
   { value: 'random', label: '随机窗口', desc: '每天在时间窗口内随机签到一次。' },
   { value: 'cron', label: 'Cron', desc: '按 Cron 表达式在固定时间签到。' },
+]
+const DISCOVERY_TTL_PRESETS = [
+  { value: 86400, label: '1 天' },
+  { value: 604800, label: '7 天' },
+  { value: 2592000, label: '30 天' },
 ]
 const CRON_PRESETS = [
   { value: '5 9 * * *', label: '每天 09:05' },
@@ -159,36 +168,13 @@ const summary = computed(() => {
 const checkinOn = computed(() => truthy(store.current.hdhive_checkin_enabled))
 const checkinOnSaved = computed(() => truthy(store.original.hdhive_checkin_enabled))
 
-const nextRun = computed<{ text: string; tone: Tone }>(() => {
-  if (!checkinOnSaved.value) return { text: '自动签到未开启', tone: 'idle' }
-  const next = String(store.current.hdhive_checkin_next_run_at ?? '').trim()
-  if (!next) return { text: '还没有排期：开启后需重启服务，Worker 才会排期', tone: 'warn' }
-  const day = String(store.current.hdhive_checkin_planned_for_date ?? '').trim()
-  return { text: day ? `${fmtTs(next)}（计划日期 ${day}）` : fmtTs(next), tone: 'ok' }
-})
-
-const facts = computed<HeroFact[]>(() => [
-  {
-    label: '签到结果',
-    value: `成功 ${summary.value.ok} · 异常 ${summary.value.err} · 需人工验证 ${summary.value.warn}`,
-    tone: summary.value.err
-      ? 'err'
-      : summary.value.warn
-        ? 'warn'
-        : summary.value.ok
-          ? 'ok'
-          : 'idle',
-  },
-  { label: '下次自动签到', value: nextRun.value.text, tone: nextRun.value.tone },
-])
-
 const overviewTone = computed<Tone>(() => {
   if (!summary.value.total) return 'idle'
   if (summary.value.err) return 'err'
   if (summary.value.warn) return 'warn'
   return summary.value.ok ? 'ok' : 'idle'
 })
-// 胶囊直接说出最需要处理的事；具体分布在旁边的「签到结果」里。
+// 胶囊直接说出最需要处理的事；具体分布在概览的「账号」节点里。
 const overviewLabel = computed(() => {
   const { total, err, warn } = summary.value
   if (!total) return '暂无账号'
@@ -243,6 +229,87 @@ const scheduleMeta = computed(() => {
   if (scheduleMode.value === 'cron')
     return `Cron · ${String(store.current.hdhive_checkin_cron ?? '') || '5 9 * * *'}`
   return `每天 ${randomWindowStart.value}–${randomWindowEnd.value} 随机一次`
+})
+
+// 概览：账号 → 自动签到的调度 → 下次签到。
+const nodes = computed<FlowNode[]>(() => {
+  const { total, ok, err, warn } = summary.value
+  const accountsNode: FlowNode = {
+    key: 'accounts',
+    label: '账号',
+    icon: ICON.users,
+    value: String(total),
+    unit: '个账号',
+    tone: total ? (overviewTone.value === 'idle' ? undefined : overviewTone.value) : undefined,
+    lines: total
+      ? [
+          {
+            text: `成功 ${ok} · 异常 ${err} · 需人工验证 ${warn}`,
+            tone: err ? 'err' : warn ? 'warn' : ok ? 'ok' : undefined,
+          },
+          {
+            text: unlockAccount.value
+              ? `TG 解锁用 ${unlockAccount.value}`
+              : '没有可用于 TG 解锁的账号',
+          },
+        ]
+      : [{ text: '还没有账号：点下面的「新增账号」' }],
+  }
+  const changed = checkinOn.value !== checkinOnSaved.value
+  const scheduleNode: FlowNode = {
+    key: 'schedule',
+    label: '自动签到',
+    icon: ICON.calendar,
+    focus: checkinOn.value,
+    text: true,
+    value: !checkinOn.value
+      ? '未开启'
+      : scheduleMode.value === 'cron'
+        ? `Cron ${String(store.current.hdhive_checkin_cron ?? '') || '5 9 * * *'}`
+        : `${randomWindowStart.value}–${randomWindowEnd.value}`,
+    tone: changed ? 'warn' : undefined,
+    lines: changed
+      ? [{ text: `保存后还要重启服务才会${checkinOn.value ? '开始排期' : '停止'}`, tone: 'warn' }]
+      : checkinOn.value
+        ? [
+            {
+              text: scheduleMode.value === 'cron' ? '按 Cron 固定时间签到' : '每天在窗口内随机一次',
+              tone: 'accent',
+            },
+          ]
+        : [{ text: '关闭时仍可手动签到' }],
+  }
+  const next = String(store.current.hdhive_checkin_next_run_at ?? '').trim()
+  const day = String(store.current.hdhive_checkin_planned_for_date ?? '').trim()
+  const nextNode: FlowNode = !checkinOnSaved.value
+    ? {
+        key: 'next',
+        label: '下次签到',
+        icon: ICON.clock,
+        text: true,
+        value: '—',
+        lines: [{ text: '自动签到未开启' }],
+      }
+    : !next
+      ? {
+          key: 'next',
+          label: '下次签到',
+          icon: ICON.clock,
+          text: true,
+          value: '还没有排期',
+          tone: 'warn',
+          lines: [{ text: '开启后需重启服务，Worker 才会排期', tone: 'warn' }],
+        }
+      : {
+          key: 'next',
+          label: '下次签到',
+          icon: ICON.clock,
+          text: true,
+          value: fmtTs(next),
+          tone: 'ok',
+          lines: day ? [{ text: `计划日期 ${day}` }] : [],
+        }
+  return [accountsNode, scheduleNode, nextNode]
 })
 
 // ============ Account Modal ============
@@ -403,12 +470,11 @@ async function runCheckinOne(username: string): Promise<void> {
       subtitle="账号 · 自动签到"
       :tone="overviewTone"
       :label="overviewLabel"
-      :facts="accounts.length ? facts : []"
     >
       <template #actions>
         <button
           type="button"
-          class="btn btn-secondary"
+          class="cfg-hero-btn"
           :disabled="checkinAllBusy || !accounts.length"
           data-action="hdhive-run-checkin-all"
           @click="runCheckinAll"
@@ -419,7 +485,11 @@ async function runCheckinOne(username: string): Promise<void> {
       </template>
     </CfgHero>
     <div class="svc-panel-body">
-      <CfgGroup
+      <section class="svc-section cfg-overview">
+        <CfgFlow :nodes="nodes" label="账号、自动签到和下次签到时间" />
+      </section>
+
+      <CfgSection
         title="账号"
         meta="密码不会回显"
         footnote="手动签到的结果只更新这里的显示，不改配置；账号的增删改要点页面底部的「保存」才生效。"
@@ -435,8 +505,9 @@ async function runCheckinOne(username: string): Promise<void> {
             新增账号
           </button>
         </template>
-        <div id="hdhiveAccountsGrid" class="hd-list" aria-label="HDHive 账号列表">
+        <div id="hdhiveAccountsGrid" class="hd-grid" aria-label="HDHive 账号列表">
           <div v-if="!accounts.length" class="hd-empty">
+            <span class="hd-empty-icon" aria-hidden="true" v-html="ICON.users" />
             <span class="hd-empty-title">还没有 HDHive 账号</span>
             <span class="hd-empty-desc"
               >点右上角「新增账号」，添加后即可参与每日自动签到和手动立即签到。</span
@@ -448,36 +519,38 @@ async function runCheckinOne(username: string): Promise<void> {
             :key="acc.username"
             class="hdhive-acc"
             :data-username="acc.username"
+            :data-tone="accountStatus(acc).tone"
           >
-            <span class="hd-avatar" :data-tone="accountStatus(acc).tone" aria-hidden="true">{{
-              avatarFor(String(acc.username))
-            }}</span>
-            <div class="hd-acc-id">
-              <span class="hd-acc-name">
-                {{ acc.username }}
-                <span
-                  v-if="acc.username === unlockAccount"
-                  class="hd-unlock-tag"
-                  title="Bot 解锁资源时用这个账号登录，扣它的积分"
-                  >TG 解锁使用</span
-                >
+            <header class="hd-acc-head">
+              <span class="hd-avatar" aria-hidden="true">{{
+                avatarFor(String(acc.username))
+              }}</span>
+              <span class="hd-acc-id">
+                <span class="hd-acc-name">{{ acc.username }}</span>
+                <span class="hd-acc-remark">{{ acc.remark || '未填备注' }}</span>
               </span>
-              <span class="hd-acc-remark">{{ acc.remark || '未填备注' }}</span>
-            </div>
-            <div class="hd-acc-state">
               <span class="hd-acc-status" :data-tone="accountStatus(acc).tone">{{
                 accountStatus(acc).label
               }}</span>
-              <span v-if="accountStatus(acc).detail || accountStatus(acc).ts" class="hd-acc-meta">
-                <span v-if="accountStatus(acc).detail" :data-tone="accountStatus(acc).tone">{{
-                  accountStatus(acc).detail
-                }}</span>
-                <span v-if="accountStatus(acc).ts" class="hd-acc-ts">{{
-                  accountStatus(acc).ts
-                }}</span>
+            </header>
+            <p class="hd-acc-meta">
+              <span v-if="accountStatus(acc).detail" :data-tone="accountStatus(acc).tone">{{
+                accountStatus(acc).detail
+              }}</span>
+              <span v-if="accountStatus(acc).ts" class="hd-acc-ts">{{
+                accountStatus(acc).ts
+              }}</span>
+              <span v-if="!accountStatus(acc).detail && !accountStatus(acc).ts" class="hd-acc-ts">
+                还没有签到记录
               </span>
-            </div>
-            <div class="hd-acc-actions">
+            </p>
+            <span
+              v-if="acc.username === unlockAccount"
+              class="hd-unlock-tag"
+              title="Bot 解锁资源时用这个账号登录，扣它的积分"
+              >TG 解锁使用</span
+            >
+            <footer class="hd-acc-actions">
               <button
                 v-if="isPersisted(String(acc.username))"
                 type="button"
@@ -516,12 +589,12 @@ async function runCheckinOne(username: string): Promise<void> {
               >
                 删除
               </button>
-            </div>
+            </footer>
           </article>
         </div>
-      </CfgGroup>
+      </CfgSection>
 
-      <CfgGroup
+      <CfgSection
         title="自动签到"
         :meta="scheduleMeta"
         footnote="修改调度方式或时间窗口后，从下一轮排期开始生效。"
@@ -531,21 +604,23 @@ async function runCheckinOne(username: string): Promise<void> {
           label="每日自动签到"
           desc="开启和关闭都要重启服务才生效；关闭后仍可手动签到。"
         />
-        <CfgNote v-if="checkinOn !== checkinOnSaved" tone="warn">
-          保存后还要重启服务，自动签到才会{{ checkinOn ? '开始排期' : '停止' }}。
-        </CfgNote>
         <FieldChoice
           id="hdhive_checkin_schedule_mode"
           label="调度方式"
           :options="SCHEDULE_OPTIONS"
           fallback="random"
         />
-        <CfgRow
+        <CfgNote v-if="checkinOn !== checkinOnSaved" tone="warn">
+          保存后还要重启服务，自动签到才会{{ checkinOn ? '开始排期' : '停止' }}。
+        </CfgNote>
+        <CfgTile
           v-if="scheduleMode === 'random'"
           label="时间窗口"
           label-for="hdhive_checkin_random_window_start"
-          desc="每天在这个时间段里随机签到一次，按容器本地时区计算。"
-          size="lg"
+          :readout="windowRange.ok ? `${randomWindowStart}–${randomWindowEnd}` : '无效'"
+          :readout-tone="windowRange.ok ? 'accent' : 'err'"
+          wide
+          hint="每天在这个时间段里随机签到一次，按容器本地时区计算；不支持跨午夜。"
         >
           <div id="hdhiveRandomWindowGroup" class="hd-window">
             <div class="hd-window-inputs">
@@ -581,70 +656,74 @@ async function runCheckinOne(username: string): Promise<void> {
           </div>
           <template v-if="!windowRange.ok" #below>
             <p class="form-error" role="alert">
-              开始时间必须早于结束时间，不支持跨午夜。窗口无效时自动签到不会执行（每 10
-              分钟报错重试）。
+              开始时间必须早于结束时间。窗口无效时自动签到不会执行（每 10 分钟报错重试）。
             </p>
           </template>
-        </CfgRow>
-        <FieldInput
-          v-else
-          id="hdhive_checkin_cron"
-          label="Cron 表达式"
-          placeholder="5 9 * * *"
-          mono
-          :presets="CRON_PRESETS"
-          :error="cronErr"
-          hint="分 时 日 月 周，按容器本地时区计算；留空时用 5 9 * * *。表达式无效时，自动签到会停到下次重启。"
-        />
-      </CfgGroup>
+        </CfgTile>
+        <div v-else id="hdhiveCronGroup" class="hd-contents">
+          <FieldInput
+            id="hdhive_checkin_cron"
+            label="Cron 表达式"
+            placeholder="5 9 * * *"
+            mono
+            wide
+            :presets="CRON_PRESETS"
+            :error="cronErr"
+            hint="分 时 日 月 周，按容器本地时区计算；留空时用 5 9 * * *。表达式无效时，自动签到会停到下次重启。"
+          />
+        </div>
+      </CfgSection>
 
-      <section v-if="advanced" id="hdhiveAdvancedBox" class="hd-advanced">
-        <CfgGroup title="高级（排障用）">
-          <p class="cfg-group-desc">
-            仅在 URL 加 <code>?advanced=1</code> 时显示。普通使用不需要改这里。
-          </p>
-          <FieldSwitch
-            id="hdhive_login_discovery_enabled"
-            :fallback="true"
-            label="自动发现登录动作 ID"
-            desc="推荐开启。关闭时使用下面的覆盖值或内置值。"
-          />
-          <FieldInput
-            id="hdhive_login_action_id_override"
-            label="登录动作 ID（十六进制）"
-            placeholder="留空表示自动发现或使用内置值"
-            mono
-          />
-          <FieldInput
-            id="hdhive_login_discovery_ttl_sec"
-            label="登录动作 ID 缓存时长"
-            type="number"
-            suffix="秒"
-            placeholder="2592000"
-            hint="默认 30 天。"
-          />
-          <FieldSwitch
-            id="hdhive_checkin_discovery_enabled"
-            :fallback="true"
-            label="自动发现签到动作 ID"
-            desc="推荐开启。关闭时使用下面的覆盖值或内置值。"
-          />
-          <FieldInput
-            id="hdhive_checkin_action_id_override"
-            label="签到动作 ID（十六进制）"
-            placeholder="留空表示自动发现或使用内置值"
-            mono
-          />
-          <FieldInput
-            id="hdhive_checkin_discovery_ttl_sec"
-            label="签到动作 ID 缓存时长"
-            type="number"
-            suffix="秒"
-            placeholder="2592000"
-            hint="默认 30 天。"
-          />
-        </CfgGroup>
-      </section>
+      <CfgSection
+        v-if="advanced"
+        id="hdhiveAdvancedBox"
+        title="高级（排障用）"
+        meta="仅在 URL 加 ?advanced=1 时显示"
+        desc="普通使用不需要改这里。"
+      >
+        <FieldSwitch
+          id="hdhive_login_discovery_enabled"
+          :fallback="true"
+          label="自动发现登录动作 ID"
+          desc="推荐开启。关闭时使用下面的覆盖值或内置值。"
+        />
+        <FieldSwitch
+          id="hdhive_checkin_discovery_enabled"
+          :fallback="true"
+          label="自动发现签到动作 ID"
+          desc="推荐开启。关闭时使用下面的覆盖值或内置值。"
+        />
+        <FieldInput
+          id="hdhive_login_action_id_override"
+          label="登录动作 ID（十六进制）"
+          placeholder="留空表示自动发现或使用内置值"
+          mono
+        />
+        <FieldInput
+          id="hdhive_checkin_action_id_override"
+          label="签到动作 ID（十六进制）"
+          placeholder="留空表示自动发现或使用内置值"
+          mono
+        />
+        <FieldTune
+          id="hdhive_login_discovery_ttl_sec"
+          label="登录动作 ID 缓存时长"
+          unit="秒"
+          integer
+          :presets="DISCOVERY_TTL_PRESETS"
+          :format="formatSeconds"
+          hint="默认 30 天。"
+        />
+        <FieldTune
+          id="hdhive_checkin_discovery_ttl_sec"
+          label="签到动作 ID 缓存时长"
+          unit="秒"
+          integer
+          :presets="DISCOVERY_TTL_PRESETS"
+          :format="formatSeconds"
+          hint="默认 30 天。"
+        />
+      </CfgSection>
     </div>
 
     <Modal
@@ -712,18 +791,40 @@ async function runCheckinOne(username: string): Promise<void> {
   width: 14px;
   height: 14px;
 }
-/* 账号列表：一行一个账号，行与行之间是细线 */
-.hd-list {
-  display: flex;
-  flex-direction: column;
+.hd-contents {
+  display: contents;
+}
+/* 账号卡片：头像 + 名字 + 状态徽标，底部一排操作；状态决定头像右下角的圆点 */
+.hd-grid {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
 }
 .hd-empty {
+  grid-column: 1 / -1;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   padding: 28px 20px;
   text-align: center;
+  border-radius: 14px;
+  border: 1px dashed var(--border-strong);
+}
+.hd-empty-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  margin-bottom: 4px;
+  border-radius: 12px;
+  color: var(--accent-text);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.hd-empty-icon :deep(svg) {
+  width: 18px;
+  height: 18px;
 }
 .hd-empty-title {
   font-size: var(--fs-md);
@@ -732,61 +833,80 @@ async function runCheckinOne(username: string): Promise<void> {
 }
 .hd-empty-desc {
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-faint);
 }
 .hdhive-acc {
-  display: grid;
-  grid-template-columns: 36px minmax(0, 1.1fr) minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 14px;
-  padding: 14px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  transition: border-color var(--motion-fast) var(--easing);
 }
-.hdhive-acc + .hdhive-acc {
-  border-top: 1px solid var(--cfg-line, var(--border));
+.hdhive-acc:hover {
+  border-color: var(--border-strong);
+}
+.hdhive-acc[data-tone='ok'] {
+  border-color: color-mix(in srgb, var(--state-success) 28%, var(--border));
+}
+.hdhive-acc[data-tone='warn'] {
+  border-color: color-mix(in srgb, var(--state-warning) 35%, var(--border));
+}
+.hdhive-acc[data-tone='err'] {
+  border-color: color-mix(in srgb, var(--state-error) 35%, var(--border));
+}
+.hd-acc-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
 }
 .hd-avatar {
   position: relative;
-  width: 36px;
-  height: 36px;
+  flex: 0 0 auto;
+  width: 40px;
+  height: 40px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: 10px;
-  background: var(--surface-3);
-  color: var(--text-strong);
+  border-radius: 11px;
+  font-size: var(--fs-lg);
   font-weight: 700;
+  color: var(--text-on-accent);
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  box-shadow: 0 4px 12px -4px var(--accent-glow);
 }
 .hd-avatar::after {
   content: '';
   position: absolute;
-  right: -2px;
-  bottom: -2px;
-  width: 10px;
-  height: 10px;
+  right: -3px;
+  bottom: -3px;
+  width: 12px;
+  height: 12px;
   border-radius: 50%;
-  border: 2px solid var(--glass-bg, #14141a);
+  border: 2px solid var(--surface-2);
   background: var(--state-idle);
 }
-.hd-avatar[data-tone='ok']::after {
+.hdhive-acc[data-tone='ok'] .hd-avatar::after {
   background: var(--state-success);
 }
-.hd-avatar[data-tone='warn']::after {
+.hdhive-acc[data-tone='warn'] .hd-avatar::after {
   background: var(--state-warning);
 }
-.hd-avatar[data-tone='err']::after {
+.hdhive-acc[data-tone='err'] .hd-avatar::after {
   background: var(--state-error);
 }
-.hd-acc-id,
-.hd-acc-state {
+.hd-acc-id {
+  flex: 1 1 auto;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 2px;
-  min-width: 0;
 }
 .hd-acc-name {
-  display: flex;
-  align-items: center;
-  gap: 8px;
   font-size: var(--fs-md);
   font-weight: 600;
   color: var(--text-strong);
@@ -794,36 +914,35 @@ async function runCheckinOne(username: string): Promise<void> {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.hd-unlock-tag {
-  flex: 0 0 auto;
-  padding: 0 7px;
-  border-radius: 999px;
-  font-size: var(--fs-xs);
-  font-weight: 500;
-  line-height: 18px;
-  color: var(--muted);
-  background: color-mix(in srgb, var(--text-strong) 7%, transparent);
-}
 .hd-acc-remark {
   font-size: var(--fs-sm);
-  color: var(--faint);
+  color: var(--text-faint);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .hd-acc-status {
-  font-size: var(--fs-base);
-  font-weight: 500;
+  flex: 0 0 auto;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: var(--radius-pill);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  line-height: 22px;
   color: var(--muted);
+  background: color-mix(in srgb, var(--text) 8%, transparent);
 }
 .hd-acc-status[data-tone='ok'] {
   color: var(--state-success);
+  background: color-mix(in srgb, var(--state-success) 13%, transparent);
 }
 .hd-acc-status[data-tone='warn'] {
   color: var(--state-warning);
+  background: color-mix(in srgb, var(--state-warning) 13%, transparent);
 }
 .hd-acc-status[data-tone='err'] {
   color: var(--state-error);
+  background: color-mix(in srgb, var(--state-error) 13%, transparent);
 }
 .hd-acc-meta {
   display: flex;
@@ -832,6 +951,9 @@ async function runCheckinOne(username: string): Promise<void> {
   font-size: var(--fs-sm);
   color: var(--muted);
 }
+.hd-acc-meta [data-tone='ok'] {
+  color: var(--state-success);
+}
 .hd-acc-meta [data-tone='err'] {
   color: var(--state-error);
 }
@@ -839,36 +961,36 @@ async function runCheckinOne(username: string): Promise<void> {
   color: var(--state-warning);
 }
 .hd-acc-ts {
-  color: var(--faint);
+  color: var(--text-faint);
+}
+.hd-unlock-tag {
+  align-self: flex-start;
+  padding: 0 8px;
+  border-radius: var(--radius-pill);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  line-height: 20px;
+  color: var(--accent-text);
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
 }
 .hd-acc-actions {
   display: flex;
   flex-wrap: wrap;
-  justify-content: flex-end;
   gap: 6px;
-}
-@media (max-width: 860px) {
-  .hdhive-acc {
-    grid-template-columns: 36px minmax(0, 1fr);
-    row-gap: 10px;
-  }
-  .hd-acc-state {
-    grid-column: 2;
-  }
-  .hd-acc-actions {
-    grid-column: 1 / -1;
-    justify-content: flex-start;
-  }
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
 }
 .hd-window {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
 .hd-window-inputs {
   display: flex;
   align-items: center;
   gap: 10px;
+  max-width: 420px;
 }
 /* 需要压过全局 .form-input 的 width:100%。 */
 .hd-window-inputs .form-input.hd-time {
@@ -877,14 +999,14 @@ async function runCheckinOne(username: string): Promise<void> {
   min-width: 0;
 }
 .hd-window-sep {
-  color: var(--faint);
+  color: var(--text-faint);
   font-size: var(--fs-sm);
 }
 .hd-bar {
   position: relative;
-  height: 6px;
+  height: 8px;
   border-radius: 999px;
-  background: var(--surface-3);
+  background: color-mix(in srgb, var(--text) 10%, transparent);
   overflow: hidden;
 }
 .hd-bar-fill {
@@ -892,7 +1014,8 @@ async function runCheckinOne(username: string): Promise<void> {
   top: 0;
   bottom: 0;
   border-radius: 999px;
-  background: var(--accent);
+  background: linear-gradient(90deg, var(--accent), var(--accent-2));
+  box-shadow: 0 0 10px -1px var(--accent-glow);
   transition:
     left var(--motion-base) var(--easing),
     width var(--motion-base) var(--easing);
@@ -904,11 +1027,8 @@ async function runCheckinOne(username: string): Promise<void> {
   display: flex;
   justify-content: space-between;
   font-size: var(--fs-xs);
-  color: var(--faint);
+  color: var(--text-faint);
   font-variant-numeric: tabular-nums;
-}
-.hd-advanced {
-  display: contents;
 }
 .hd-modal-body {
   display: flex;

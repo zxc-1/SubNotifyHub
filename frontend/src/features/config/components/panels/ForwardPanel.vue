@@ -11,11 +11,15 @@ import { useToast } from '@/composables/useToast'
 import FieldInput from '../FieldInput.vue'
 import FieldSecret from '../FieldSecret.vue'
 import FieldSwitch from '../FieldSwitch.vue'
-import CfgGroup from '../CfgGroup.vue'
+import FieldTune from '../FieldTune.vue'
+import CfgSection from '../CfgSection.vue'
 import CfgNote from '../CfgNote.vue'
 import CfgCopy from '../CfgCopy.vue'
 import CfgHero from '../CfgHero.vue'
+import CfgFlow, { type FlowNode } from '../CfgFlow.vue'
 import { useConfigStore } from '../../store'
+import { formatSeconds } from '../../probe'
+import { ICON } from '../../icons'
 
 const store = useConfigStore()
 const { services } = storeToRefs(store)
@@ -33,6 +37,18 @@ function fieldText(id: string): string {
 }
 
 const clientOrigin = window.location.origin
+
+const CACHE_PRESETS = [
+  { value: 300, label: '5 分钟' },
+  { value: 600, label: '10 分钟' },
+  { value: 1800, label: '30 分钟' },
+]
+const REX_TTL_PRESETS = [
+  { value: 7, label: '7 天' },
+  { value: 30, label: '30 天' },
+  { value: 90, label: '90 天' },
+  { value: 365, label: '1 年' },
+]
 
 // FORWARD_BRIDGE_ENABLED 后端默认 True：字段缺失时按开启显示。
 const bridgeEnabled = computed(() => {
@@ -73,6 +89,71 @@ const testResult = computed<{ tone: string; text: string } | null>(() => {
   if (s.status === 'err') return { tone: 'err', text: `连接失败：${s.message ?? '未知错误'}` }
   if (s.status === 'loading') return { tone: 'idle', text: '正在测试 MediaHelp 连接…' }
   return null
+})
+
+const cacheTtl = computed(() => {
+  const n = Number(store.current.forward_sub_cache_ttl)
+  return Number.isFinite(n) && n > 0 ? n : 600
+})
+
+// 概览：两个客户端 → 共享订阅桥 → 上游 MediaHelp。
+const nodes = computed<FlowNode[]>(() => {
+  const s = forwardState.value
+  const ms = Number.isFinite(s.latency_ms) ? Math.max(1, Math.round(s.latency_ms as number)) : null
+  return [
+    {
+      key: 'clients',
+      label: '客户端',
+      icon: ICON.phone,
+      text: true,
+      value: 'Forward · Rex',
+      tone: forwardAllowsAnonymous.value ? 'warn' : undefined,
+      lines: [
+        forwardAllowsAnonymous.value
+          ? { text: 'Forward 允许无 Token 访问', tone: 'warn' }
+          : { text: 'Forward 用 X-Forward-Token', tone: 'accent' },
+        { text: 'Rex 用登录会话' },
+      ],
+    },
+    {
+      key: 'bridge',
+      label: '共享订阅桥',
+      icon: ICON.repeat,
+      focus: bridgeEnabled.value,
+      text: true,
+      value: bridgeEnabled.value ? '已启用' : '已停用',
+      tone: bridgeEnabled.value ? 'ok' : 'warn',
+      lines: bridgeEnabled.value
+        ? [
+            { text: `订阅缓存 ${formatSeconds(cacheTtl.value)}`, tone: 'accent' },
+            { text: truthy(store.current.forward_season_filter) ? '按季订阅' : '按整部剧订阅' },
+          ]
+        : [{ text: '/forward 和 /rex 返回 503', tone: 'warn' }],
+    },
+    {
+      key: 'upstream',
+      label: '上游',
+      brand: 'mediahelp',
+      text: true,
+      value:
+        s.status === 'ok'
+          ? 'MediaHelp 已连接'
+          : s.status === 'err'
+            ? '连接失败'
+            : s.status === 'loading'
+              ? '检测中…'
+              : fieldText('forward_mediahelp_base')
+                ? 'MediaHelp 未测试'
+                : '未填写地址',
+      tone: s.status === 'ok' ? 'ok' : s.status === 'err' ? 'err' : undefined,
+      lines:
+        s.status === 'ok'
+          ? [{ text: ms != null ? `订阅接口正常 · ${ms}ms` : '订阅接口正常', tone: 'ok' }]
+          : s.status === 'err'
+            ? [{ text: String(s.message ?? '未知错误'), tone: 'err' }]
+            : [{ text: '共用一个上游账号和 Token' }],
+    },
+  ]
 })
 
 async function onTest(): Promise<void> {
@@ -146,23 +227,27 @@ async function onTest(): Promise<void> {
       </template>
     </CfgHero>
     <div class="svc-panel-body">
-      <CfgGroup
-        title="客户端接入"
-        collapsible
-        open
-        footnote="地址按当前站点生成；经反向代理访问时，请核对对外地址和这两个入口的转发规则。"
-      >
+      <section class="svc-section cfg-overview">
+        <CfgFlow :nodes="nodes" label="客户端经过订阅桥访问上游 MediaHelp" />
         <CfgNote v-if="!bridgeEnabled" tone="warn">
           订阅桥已停用：<code>/forward</code> 和 <code>/rex</code> 返回 503。
           <code>/forward/ping</code> 和 MediaHelp 通知回调不受影响。
         </CfgNote>
-        <p v-else class="cfg-group-desc">
+      </section>
+
+      <CfgSection
+        title="客户端接入"
+        meta="地址按当前站点生成"
+        footnote="经反向代理访问时，请核对对外地址和这两个入口的转发规则。"
+      >
+        <template v-if="bridgeEnabled" #desc>
           关闭头部的总开关后，<code>/forward</code> 和 <code>/rex</code> 返回 503。
           <code>/forward/ping</code> 和 MediaHelp 通知回调不受影响。
-        </p>
+        </template>
         <CfgCopy
           label="Forward 接入地址"
           code-id="forward-endpoint"
+          :wide="false"
           :value="`${clientOrigin}/forward`"
           :badge="forwardAllowsAnonymous ? '匿名可访问' : '需 X-Forward-Token'"
           :badge-tone="forwardAllowsAnonymous ? 'warn' : 'idle'"
@@ -170,13 +255,13 @@ async function onTest(): Promise<void> {
         <CfgCopy
           label="Rex 接入地址"
           code-id="rex-endpoint"
+          :wide="false"
           :value="`${clientOrigin}/rex`"
           badge="登录会话"
         />
-      </CfgGroup>
+      </CfgSection>
 
-      <CfgGroup title="共享订阅行为" collapsible open>
-        <p class="cfg-group-desc">Forward 与 Rex 共用上游账号、订阅缓存和季度设置。</p>
+      <CfgSection title="共享订阅行为" desc="Forward 与 Rex 共用上游账号、订阅缓存和季度设置。">
         <FieldSwitch id="forward_debug" label="调试模式">
           开放
           <code>/forward/debug/sub-cache</code>，可查看订阅缓存（tmdb_id、名称、季度）；这个接口只受
@@ -187,31 +272,31 @@ async function onTest(): Promise<void> {
           label="启用季度过滤"
           desc="开启后可按季追加订阅和取消；关闭时按整部剧订阅。"
         />
-        <FieldInput
+        <FieldTune
           id="forward_sub_cache_ttl"
           label="订阅缓存 TTL"
-          type="number"
-          suffix="秒"
+          unit="秒"
           integer
           strict
+          wide
+          :presets="CACHE_PRESETS"
+          :format="(n) => (n <= 0 ? '按 600 秒' : formatSeconds(n))"
           hint="订阅、取消和登录后会立即刷新缓存；填 0 不会关闭缓存，按 600 秒处理。"
         />
-      </CfgGroup>
+      </CfgSection>
 
-      <CfgGroup
+      <CfgSection
         title="上游 MediaHelp"
         collapsible
+        desc="测试仅检查上游订阅接口；缺少上游 Token 时会先登录。不验证 Rex 登录会话或 Telegram 消息送达。"
         footnote="还没有上游 Token 时，测试会用这里的账号登录、把 Token 写入配置，并发出一条登录成功通知。"
       >
-        <p class="cfg-group-desc">
-          测试仅检查上游订阅接口；缺少上游 Token 时会先登录。不验证 Rex 登录会话或 Telegram
-          消息送达。
-        </p>
         <FieldInput
           id="forward_mediahelp_base"
           label="MediaHelp 地址"
           type="url"
           placeholder="http://192.168.1.100:8000"
+          wide
         />
         <CfgNote v-if="insecureBase" tone="warn">
           MediaHelp 地址是明文 http，用户名与密码将不加密传输。仅本机/内网可接受，公网请改用 https。
@@ -231,9 +316,9 @@ async function onTest(): Promise<void> {
           <span class="fwd-test-dot" />
           {{ testResult.text }}
         </p>
-      </CfgGroup>
+      </CfgSection>
 
-      <CfgGroup title="Forward 鉴权" collapsible>
+      <CfgSection title="Forward 鉴权" collapsible>
         <FieldSecret
           id="forward_token"
           label="Forward Token"
@@ -249,23 +334,24 @@ async function onTest(): Promise<void> {
         <CfgNote v-if="forwardAllowsAnonymous" tone="warn">
           未配置 Forward Token 时，此开关允许 /forward 接收未鉴权请求。Rex 仍须使用登录会话。
         </CfgNote>
-      </CfgGroup>
+      </CfgSection>
 
-      <CfgGroup title="Rex 会话" collapsible>
-        <p class="cfg-group-desc">
+      <CfgSection title="Rex 会话" collapsible>
+        <template #desc>
           在 Rex 自建服务中选择账号密码模式，使用上方配置的 MediaHelp
           用户名及其密码登录；只绑定一个上游账号。登录成功后自动签发 Bearer 会话。
-        </p>
-        <FieldInput
+        </template>
+        <FieldTune
           id="forward_rex_session_ttl_days"
           label="Rex 会话有效期"
-          type="number"
-          suffix="天"
+          unit="天"
           :min="1"
           :max="365"
           :step="1"
           integer
           strict
+          :presets="REX_TTL_PRESETS"
+          :format="(n) => `${n} 天`"
           hint="默认 30 天，可设为 1–365 天；保存后用于新登录和下一次自动续期。"
         />
         <FieldSwitch
@@ -275,7 +361,7 @@ async function onTest(): Promise<void> {
           desc="有效会话在剩余有效期不超过一半时，随请求续满设定天数；关闭后保留已有到期时间。已经过期的会话仍须重新登录。会话自动续期不会发送登录成功通知。"
         />
         <template #footnote>
-          <ul class="fwd-points">
+          <ul>
             <li>Rex 保存了正确账号密码时，会在请求失败后尝试自动重登。</li>
             <li>修改上游账号、地址或已保存密码后，请在 Rex 重新登录。</li>
             <li>
@@ -287,15 +373,17 @@ async function onTest(): Promise<void> {
             </li>
           </ul>
         </template>
-      </CfgGroup>
+      </CfgSection>
 
-      <CfgGroup title="MediaHelp 通知回调" collapsible>
-        <p class="cfg-group-desc">
-          /notify/mediahelp 使用 MediaHelp Token 校验上游通知，不控制 Forward / Rex 客户端鉴权。
-        </p>
+      <CfgSection
+        title="MediaHelp 通知回调"
+        collapsible
+        desc="/notify/mediahelp 使用 MediaHelp Token 校验上游通知，不控制 Forward / Rex 客户端鉴权。"
+      >
         <FieldSwitch
           id="forward_allow_public_notify"
           tone="warn"
+          wide
           label="允许公开通知回调"
           desc="仅在未配置 MediaHelp Token 时生效；已配置时仍须校验 Token。"
         />
@@ -303,7 +391,7 @@ async function onTest(): Promise<void> {
           公开回调开关已开启；仅当服务端未配置 MediaHelp Token 时允许未鉴权通知，请核对服务端 Token
           配置。
         </CfgNote>
-      </CfgGroup>
+      </CfgSection>
     </div>
   </article>
 </template>
@@ -323,12 +411,15 @@ async function onTest(): Promise<void> {
   background: color-mix(in srgb, var(--state-warning, #f59e0b) 13%, transparent);
 }
 
-/* 测试结果：卡片里的一条通栏状态带，紧贴 MediaHelp 配置。 */
+/* 测试结果：卡片网格里一条通栏状态带，紧贴 MediaHelp 配置。 */
 .fwd-test-result {
+  grid-column: 1 / -1;
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 11px 20px;
+  padding: 11px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
   font-size: var(--fs-sm);
   font-weight: 500;
   color: var(--muted);
@@ -342,6 +433,7 @@ async function onTest(): Promise<void> {
 }
 .fwd-test-result[data-tone='ok'] {
   color: var(--state-success, #22c55e);
+  border-color: color-mix(in srgb, var(--state-success, #22c55e) 35%, transparent);
   background: color-mix(in srgb, var(--state-success, #22c55e) 7%, transparent);
 }
 .fwd-test-result[data-tone='ok'] .fwd-test-dot {
@@ -350,6 +442,7 @@ async function onTest(): Promise<void> {
 }
 .fwd-test-result[data-tone='err'] {
   color: var(--state-error, #ef4444);
+  border-color: color-mix(in srgb, var(--state-error, #ef4444) 35%, transparent);
   background: color-mix(in srgb, var(--state-error, #ef4444) 7%, transparent);
 }
 .fwd-test-result[data-tone='err'] .fwd-test-dot {

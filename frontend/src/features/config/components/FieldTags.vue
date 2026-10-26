@@ -6,8 +6,8 @@
 import { computed, ref } from 'vue'
 import { useConfigStore } from '../store'
 import { isIntToken, isIpOrCidr } from '../validators'
-import { useRowLayout } from '../layout'
-import CfgRow from './CfgRow.vue'
+import { useTileLayout } from '../layout'
+import CfgField from './CfgField.vue'
 
 interface Props {
   id: string
@@ -18,16 +18,22 @@ interface Props {
   // 有无效项时显示的后果说明（各字段后端处理方式不同）
   invalidHint?: string
   emptyText?: string
+  // 设置卡片右上角的读数：有几项；为空时显示 emptyReadout（例如「不限」）
+  unit?: string
+  emptyReadout?: string
+  wide?: boolean
 }
 const props = withDefaults(defineProps<Props>(), {
   kind: 'text',
   placeholder: '输入后回车',
   invalidHint: '',
   emptyText: '',
+  unit: '项',
+  emptyReadout: '',
 })
 
 const store = useConfigStore()
-const row = useRowLayout()
+const row = useTileLayout()
 const draft = ref('')
 const inputRef = ref<HTMLInputElement | null>(null)
 
@@ -46,10 +52,15 @@ function isValid(token: string): boolean {
 
 const invalidCount = computed(() => items.value.filter((t) => !isValid(String(t))).length)
 
-// 说明：列表为空时换成 emptyText。设置行里说明和错误各在一边，上下排列时出错就只显示错误。
+// 说明：列表为空时换成 emptyText。设置卡片里说明和错误各占一行，上下排列时出错就只显示错误。
 const descText = computed(() => {
   if (invalidCount.value && !row) return ''
   return !items.value.length && props.emptyText ? props.emptyText : (props.hint ?? '')
+})
+const readout = computed(() => {
+  if (!row) return ''
+  if (!items.value.length) return props.emptyReadout
+  return `${items.value.length} ${props.unit}`
 })
 const describedBy = computed(() => {
   const ids = [
@@ -116,12 +127,14 @@ function onPaste(e: ClipboardEvent): void {
 </script>
 
 <template>
-  <CfgRow
+  <CfgField
     :label="label"
     :label-for="`${id}__input`"
     :desc="descText"
     :desc-id="`${id}__hint`"
-    size="xl"
+    :readout="readout"
+    :readout-tone="items.length ? 'accent' : 'muted'"
+    :wide="wide"
   >
     <div class="cfg-tags" :class="{ 'has-invalid': invalidCount > 0 }" :data-field="id">
       <span
@@ -156,7 +169,7 @@ function onPaste(e: ClipboardEvent): void {
         {{ invalidCount }} 项格式不正确{{ invalidHint ? `：${invalidHint}` : '' }}
       </span>
     </template>
-  </CfgRow>
+  </CfgField>
 </template>
 
 <style scoped>

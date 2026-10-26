@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // features/config/components/CfgNote.vue —— 面板内的提醒
 // warn：生效有前提或有副作用；danger：会放开安全限制或丢数据；info / ok：补充说明。
-// 放在 CfgGroup 里是一条通栏的浅色带；放在设置行的 after 插槽里是一行彩色小字。
+// 放在分区的卡片网格里时占满整行；放在概览下方时是一条浅色提醒带。
 
 interface Props {
   tone?: 'info' | 'warn' | 'danger' | 'ok'

@@ -1,12 +1,12 @@
 <script setup lang="ts">
 // features/config/components/FieldSwitch.vue —— 布尔字段的开关行
 // 整行是一个 role="switch" 按钮：标题作为可访问名，说明作为可访问描述。
-// 在 CfgGroup 里是一行设置（和其他行共用细线分隔）；compact 用于面板头部的总开关。
+// 在 CfgSection 里是一张设置卡片（整张卡片可点，开启时卡片点亮）；compact 用于面板头部的总开关。
 // tone="warn" 用于放宽安全限制的开关：开启时整行用警示色。
 
 import { computed } from 'vue'
 import { useConfigStore } from '../store'
-import { useRowLayout } from '../layout'
+import { useTileLayout } from '../layout'
 import SwitchTrack from './SwitchTrack.vue'
 
 interface Props {
@@ -18,11 +18,12 @@ interface Props {
   disabled?: boolean
   // 字段缺失时按什么显示：和后端 Settings 默认值一致（例如 FORWARD_BRIDGE_ENABLED 默认 True）
   fallback?: boolean
+  wide?: boolean
 }
 const props = withDefaults(defineProps<Props>(), { desc: '', tone: 'default', fallback: false })
 
 const store = useConfigStore()
-const row = useRowLayout()
+const tile = useTileLayout()
 
 function truthy(v: unknown): boolean {
   return v === true || v === 'true' || v === 1 || v === '1'
@@ -48,7 +49,8 @@ function toggle(): void {
     :class="{
       on,
       compact,
-      'cfg-switch-row': row && !compact,
+      'cfg-switch-tile': tile && !compact,
+      wide: tile && wide,
       'tone-warn': tone === 'warn',
     }"
     :aria-checked="on"
@@ -69,7 +71,7 @@ function toggle(): void {
 </template>
 
 <style scoped>
-/* 不在 CfgGroup 里时是独立的描边卡片；设置行的样式在 config-panels.css（.cfg-switch-row）。 */
+/* 不在 CfgSection 里时是独立的描边卡片；设置卡片的样式在 config-panels.css（.cfg-switch-tile）。 */
 .cfg-switch {
   display: flex;
   align-items: center;
@@ -118,7 +120,7 @@ function toggle(): void {
   background: var(--surface-3);
   color: var(--text);
 }
-.cfg-switch.tone-warn.on:not(.cfg-switch-row) {
+.cfg-switch.tone-warn.on:not(.cfg-switch-tile) {
   border-color: color-mix(in srgb, var(--state-warning) 45%, var(--border));
   background: color-mix(in srgb, var(--state-warning) 7%, var(--surface-1));
 }

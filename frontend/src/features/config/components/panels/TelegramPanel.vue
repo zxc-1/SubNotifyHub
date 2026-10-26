@@ -13,15 +13,21 @@ import FieldSecret from '../FieldSecret.vue'
 import FieldSwitch from '../FieldSwitch.vue'
 import FieldChoice from '../FieldChoice.vue'
 import FieldTags from '../FieldTags.vue'
-import CfgGroup from '../CfgGroup.vue'
+import FieldTune from '../FieldTune.vue'
+import CfgSection from '../CfgSection.vue'
 import CfgNote from '../CfgNote.vue'
-import CfgHero, { type HeroFact } from '../CfgHero.vue'
+import CfgHero from '../CfgHero.vue'
+import CfgFlow, { type FlowNode } from '../CfgFlow.vue'
 import { useConfigStore } from '../../store'
+import { useBackgroundCheck, useProbe } from '../../probe'
+import { ICON } from '../../icons'
 import { isPhantom } from '../../utils'
 
 const store = useConfigStore()
 const toast = useToast()
 const { current, services } = storeToRefs(store)
+const probe = useProbe('telegram')
+const background = useBackgroundCheck('telegram')
 
 const TELEGRAM_ICON = `<svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 2L11 13"/><polygon points="22 2 15 22 11 13 2 9 22 2" fill="currentColor" fill-opacity="0.18"/></svg>`
 
@@ -68,21 +74,81 @@ const chatKind = computed<{ text: string; tone: 'ok' | 'warn' | 'idle' } | null>
   return { text: '无法识别的格式', tone: 'warn' }
 })
 
-const facts = computed<HeroFact[]>(() => {
+const POLL_SCALE = [
+  { value: 5, label: '5' },
+  { value: 15, label: '15' },
+  { value: 25, label: '25' },
+  { value: 40, label: '40' },
+  { value: 60, label: '60 秒' },
+]
+
+const chatId = computed(() => String(current.value.telegram_chat_id ?? '').trim())
+
+const nodes = computed<FlowNode[]>(() => {
+  const p = probe.value
   const f = services.value.telegram?.facts
-  if (!f) return []
-  const out: HeroFact[] = []
-  if (f.username) out.push({ label: 'Bot', value: `@${f.username}` })
-  if (f.first_name) out.push({ label: '显示名', value: String(f.first_name) })
-  if (f.id != null && f.id !== '') out.push({ label: 'ID', value: String(f.id), mono: true })
-  const caps = [
-    f.can_join_groups ? '可加入群组' : '',
-    f.supports_inline_queries ? '支持内联查询' : '',
-  ]
-    .filter(Boolean)
-    .join(' · ')
-  out.push({ label: '能力', value: caps || '无' })
-  return out
+  const bot: FlowNode = {
+    key: 'bot',
+    label: 'BOT',
+    brand: 'telegram',
+    text: true,
+    value:
+      p.status === 'ok' && f?.username
+        ? `@${f.username}`
+        : p.status === 'err'
+          ? 'Token 无效'
+          : p.status === 'loading'
+            ? '检测中…'
+            : String(current.value.telegram_bot_token ?? '').trim()
+              ? '已填写 Token'
+              : '未填写 Token',
+    tone: p.status === 'ok' ? 'ok' : p.status === 'err' ? 'err' : undefined,
+    lines: [],
+  }
+  if (p.status === 'ok') {
+    const caps = [f?.can_join_groups && '可加入群组', f?.supports_inline_queries && '支持内联查询']
+      .filter(Boolean)
+      .join(' · ')
+    bot.lines!.push({
+      text: [f?.first_name, f?.id != null && f.id !== '' && `ID ${f.id}`]
+        .filter(Boolean)
+        .join(' · '),
+      tone: 'ok',
+    })
+    if (caps) bot.lines!.push({ text: caps })
+  } else if (p.message) {
+    bot.lines!.push({ text: p.message, tone: 'err' })
+  } else {
+    bot.lines!.push({ text: '点右上角「验证 Token」' })
+  }
+  bot.lines!.push({ text: background.value.text, tone: background.value.tone })
+
+  const target: FlowNode = {
+    key: 'target',
+    label: '通知发到',
+    icon: ICON.send,
+    focus: true,
+    text: true,
+    value: chatId.value || '未填写 Chat ID',
+    tone: !chatId.value ? 'warn' : chatKind.value?.tone === 'warn' ? 'warn' : undefined,
+    lines: chatKind.value
+      ? [{ text: chatKind.value.text, tone: chatKind.value.tone === 'warn' ? 'warn' : 'accent' }]
+      : [{ text: '主通知和 HDHive 签到汇总都发到这里', tone: 'warn' }],
+  }
+  const interact: FlowNode = {
+    key: 'interact',
+    label: 'BOT 交互',
+    icon: ICON.message,
+    text: true,
+    value: inbound.value ? (mode.value === 'webhook' ? 'Webhook' : 'Polling') : '入站已关闭',
+    tone: inbound.value && !userCount.value ? 'warn' : undefined,
+    lines: inbound.value
+      ? userCount.value
+        ? [{ text: `白名单 ${userCount.value} 个用户`, tone: 'accent' }]
+        : [{ text: '白名单为空：所有入站交互都会被拒绝', tone: 'warn' }]
+      : [{ text: '不处理私聊命令，通知按钮失效' }],
+  }
+  return [bot, target, interact]
 })
 
 const interactionMeta = computed(() =>
@@ -134,17 +200,24 @@ async function onTest(): Promise<void> {
       title="Telegram Bot"
       subtitle="通知送达 · Bot 交互 · 访问控制"
       service="telegram"
-      background="telegram"
       ok-text="Token 有效"
-      :facts="facts"
       action-text="验证 Token"
       action-title="调用 Telegram 的 getMe：只证明 Token 有效，不验证 Chat ID 能否送达，也不验证 Bot 是否在群里"
       :action-busy="services.telegram?.status === 'loading'"
       @action="onTest"
     />
     <div class="svc-panel-body">
-      <CfgGroup title="通知送达">
-        <FieldSecret id="telegram_bot_token" label="Bot Token" placeholder="从 @BotFather 获取" />
+      <section class="svc-section cfg-overview">
+        <CfgFlow :nodes="nodes" label="Bot、通知目标和入站交互" />
+      </section>
+
+      <CfgSection title="通知送达" meta="主通知只发到一个目标">
+        <FieldSecret
+          id="telegram_bot_token"
+          label="Bot Token"
+          placeholder="从 @BotFather 获取"
+          hint="在 Telegram 里找 @BotFather 创建 Bot 后拿到；填好后点右上角「验证 Token」。"
+        />
         <FieldInput
           id="telegram_chat_id"
           label="Chat ID"
@@ -157,9 +230,9 @@ async function onTest(): Promise<void> {
             </span>
           </template>
         </FieldInput>
-      </CfgGroup>
+      </CfgSection>
 
-      <CfgGroup title="Bot 交互" :meta="interactionMeta">
+      <CfgSection title="Bot 交互" :meta="interactionMeta">
         <FieldSwitch
           id="telegram_inbound_enabled"
           label="处理入站消息"
@@ -171,17 +244,20 @@ async function onTest(): Promise<void> {
           :options="MODE_OPTIONS"
           fallback="polling"
         />
-        <FieldInput
+        <FieldTune
           v-if="mode === 'polling'"
           id="telegram_poll_timeout"
           label="长轮询等待"
-          type="number"
-          suffix="秒"
           :min="5"
           :max="60"
+          :step="1"
           integer
           strict
-          hint="每次向 Telegram 拉取更新时最多等待的时间，5–60 秒。"
+          range
+          wide
+          :scale="POLL_SCALE"
+          :format="(n) => `${n} 秒`"
+          hint="每次向 Telegram 拉取更新时最多挂起多久；越长请求越少，5–60 秒。"
         />
         <template v-else>
           <CfgNote tone="warn">
@@ -193,40 +269,46 @@ async function onTest(): Promise<void> {
             id="telegram_webhook_secret"
             label="回调路径密钥"
             placeholder="回调地址的最后一段"
+            wide
             hint="即 /tg/webhook/<密钥> 的最后一段，必须和回调地址里的一致；会出现在反向代理的访问日志里。"
           />
         </template>
-      </CfgGroup>
+      </CfgSection>
 
-      <CfgGroup title="访问控制" :meta="accessMeta">
+      <CfgSection title="访问控制" :meta="accessMeta">
         <FieldTags
           id="telegram_allowed_user_ids"
           label="用户白名单"
           kind="int"
+          unit="人"
+          empty-readout="未设置"
           placeholder="Telegram 用户 ID，回车添加"
           invalid-hint="不是整数的项保存时会被丢弃"
           hint="只有名单里的用户能和 Bot 交互。"
         />
-        <CfgNote v-if="inbound && !userCount" tone="warn">
-          入站已开启，但用户白名单为空：所有入站交互都会被拒绝。
-        </CfgNote>
         <FieldTags
           id="telegram_allowed_chat_ids"
           label="群组 / 频道回调白名单"
           kind="int"
+          unit="个"
+          empty-readout="不限"
           placeholder="-1001234567890，回车添加"
           invalid-hint="不是整数的项会被丢弃；全部无效时整次保存被拒绝"
-          hint="只限制群组和频道里通知按钮的点击，群里的文字命令始终不处理。留空表示不额外限制。"
+          hint="只限制群组和频道里通知按钮的点击，群里的文字命令始终不处理。"
         />
-      </CfgGroup>
+        <CfgNote v-if="inbound && !userCount" tone="warn">
+          入站已开启，但用户白名单为空：所有入站交互都会被拒绝。
+        </CfgNote>
+      </CfgSection>
 
-      <CfgGroup title="高级" collapsible>
+      <CfgSection title="高级" collapsible>
         <FieldSwitch
           id="telegram_outbox_enabled"
           label="回复按会话串行发送"
+          wide
           desc="Bot 回复按会话排队，保证顺序并提供背压；关闭后照常发送，只是不保证顺序。主通知不经过这个队列。"
         />
-      </CfgGroup>
+      </CfgSection>
     </div>
   </article>
 </template>
@@ -235,11 +317,12 @@ async function onTest(): Promise<void> {
 .tg-chat-kind {
   align-self: flex-start;
   font-size: var(--fs-xs);
+  font-weight: 600;
   line-height: 1.5;
   padding: 1px 8px;
   border-radius: 999px;
   color: var(--muted);
-  background: color-mix(in srgb, var(--text-strong) 7%, transparent);
+  background: color-mix(in srgb, var(--text) 8%, transparent);
 }
 .tg-chat-kind[data-tone='ok'] {
   color: var(--state-success);

@@ -1,20 +1,20 @@
 <script setup lang="ts">
 // features/config/components/FieldChoice.vue —— 枚举字段的分段单选
-// 在 CfgGroup 里是一行设置：右边是紧凑的分段控件，左边的说明跟着当前选中项变（option.desc）。
-// 不在 CfgGroup 里时选项 ≤4 是等宽分段、选中块滑动；更多时换成可换行的选项块。
+// 在 CfgSection 里是一张设置卡片：选项是一排胶囊，卡片底部的说明跟着当前选中项变（option.desc）。
+// 不在 CfgSection 里时选项 ≤4 是等宽分段、选中块滑动；更多时换成可换行的选项块。
 // 当前值不在选项里时原样显示为一个额外选项，不改写数据。
 
 import { computed, ref } from 'vue'
 import { useConfigStore } from '../store'
-import { useRowLayout } from '../layout'
-import CfgRow from './CfgRow.vue'
+import { useTileLayout } from '../layout'
+import CfgField from './CfgField.vue'
 
 export interface ChoiceOption {
   value: string
   label: string
-  // 选项上的短提示：上下排列时显示在标签下面，设置行里作为悬停提示
+  // 选项上的短提示：上下排列时显示在标签下面，设置卡片里作为悬停提示
   hint?: string
-  // 选中时显示在设置行左侧的说明
+  // 选中时显示在设置卡片底部的说明
   desc?: string
 }
 
@@ -27,11 +27,12 @@ interface Props {
   fallback?: string
   unknownHint?: string
   disabled?: boolean
+  wide?: boolean
 }
 const props = withDefaults(defineProps<Props>(), { fallback: '', unknownHint: '' })
 
 const store = useConfigStore()
-const row = useRowLayout()
+const row = useTileLayout()
 const groupRef = ref<HTMLElement | null>(null)
 
 const value = computed<string>(() => {
@@ -74,17 +75,17 @@ function onKeydown(e: KeyboardEvent): void {
 </script>
 
 <template>
-  <CfgRow
+  <CfgField
     :label="label"
     :label-id="`${id}__label`"
     :desc="row ? rowDesc : hint"
-    size="auto"
+    :wide="wide"
     :disabled="disabled"
   >
     <div
       ref="groupRef"
       class="cfg-choice"
-      :class="{ compact: row, segmented: !row && segmented, wrap: !row && !segmented, disabled }"
+      :class="{ chips: row, segmented: !row && segmented, wrap: !row && !segmented, disabled }"
       role="radiogroup"
       :aria-labelledby="`${id}__label`"
       :data-field="id"
@@ -115,7 +116,7 @@ function onKeydown(e: KeyboardEvent): void {
         <span v-if="!row && o.hint" class="cfg-choice-hint">{{ o.hint }}</span>
       </button>
     </div>
-  </CfgRow>
+  </CfgField>
 </template>
 
 <style scoped>
@@ -192,37 +193,39 @@ function onKeydown(e: KeyboardEvent): void {
   color: var(--muted);
 }
 
-/* 设置行里的紧凑分段：宽度跟内容走，选中项是一块浮起的底色 */
-.cfg-choice.compact {
-  display: inline-flex;
+/* 设置卡片里的胶囊：一排可换行的选项，选中项用强调色描边和浅底 */
+.cfg-choice.chips {
+  display: flex;
   flex-wrap: wrap;
-  gap: 2px;
-  padding: 3px;
-  border-radius: 10px;
-  background: var(--surface-2);
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
 }
-.cfg-choice.compact .cfg-choice-item {
+.cfg-choice.chips .cfg-choice-item {
   min-height: 30px;
-  padding: 0 14px;
-  border-radius: 7px;
+  padding: 0 13px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-1);
 }
-.cfg-choice.compact .cfg-choice-label {
+.cfg-choice.chips .cfg-choice-label {
   font-size: var(--fs-sm);
-  font-weight: 500;
-}
-.cfg-choice.compact .cfg-choice-item:hover:not(:disabled):not(.active) {
-  background: color-mix(in srgb, var(--text-strong) 5%, transparent);
-}
-.cfg-choice.compact .cfg-choice-item.active {
-  background: var(--surface-3);
-  box-shadow:
-    0 0 0 1px var(--border-strong),
-    0 1px 3px rgba(0, 0, 0, 0.18);
-}
-.cfg-choice.compact .cfg-choice-item.active .cfg-choice-label {
   font-weight: 600;
 }
-
+.cfg-choice.chips .cfg-choice-item:hover:not(:disabled):not(.active) {
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+.cfg-choice.chips .cfg-choice-item.active {
+  color: var(--accent-text);
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.cfg-choice.chips .cfg-choice-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 .cfg-choice.disabled {
   opacity: 0.55;
 }

@@ -11,7 +11,8 @@ import Icon from '@/components/Icon.vue'
 import { useToast } from '@/composables/useToast'
 import { copyText } from '../copy'
 import { useConfigStore } from '../store'
-import CfgRow from './CfgRow.vue'
+import { useTileLayout } from '../layout'
+import CfgField from './CfgField.vue'
 
 interface Props {
   id: string
@@ -21,17 +22,17 @@ interface Props {
   allowCopy?: boolean
   standalone?: boolean
   modelValue?: string
-  size?: 'md' | 'lg' | 'xl'
+  wide?: boolean
 }
 const props = withDefaults(defineProps<Props>(), {
   allowCopy: true,
   standalone: false,
-  size: 'lg',
 })
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
 
 const store = useConfigStore()
 const toast = useToast()
+const tile = useTileLayout()
 
 const reveal = ref(false)
 
@@ -73,6 +74,15 @@ const placeholderText = computed(() => {
   return props.placeholder
 })
 
+// 设置卡片右上角的徽标：一眼看出这个密钥是已保存、要更换还是要清除。
+const badge = computed<{ text: string; tone: 'ok' | 'warn' | 'accent' | 'idle' } | null>(() => {
+  if (props.standalone || !tile) return null
+  if (pendingClear.value) return { text: '保存时清除', tone: 'warn' }
+  if (edited.value) return { text: '将更换', tone: 'accent' }
+  if (hasSaved.value) return { text: '已保存', tone: 'ok' }
+  return { text: '未设置', tone: 'idle' }
+})
+
 // 只有本次新输入的明文才可显示、复制；已保存的值前端拿到的只是脱敏串。
 const hasPlainValue = computed(() => value.value !== '')
 
@@ -91,7 +101,15 @@ async function onCopy(): Promise<void> {
 </script>
 
 <template>
-  <CfgRow :label="label" :label-for="id" :desc="hint" :desc-id="`${id}__hint`" :size="size">
+  <CfgField
+    :label="label"
+    :label-for="id"
+    :desc="hint"
+    :desc-id="`${id}__hint`"
+    :wide="wide"
+    :badge="badge?.text ?? ''"
+    :badge-tone="badge?.tone ?? 'idle'"
+  >
     <div class="field-secret">
       <input
         :id="id"
@@ -131,7 +149,7 @@ async function onCopy(): Promise<void> {
         </button>
       </div>
     </div>
-    <template v-if="!standalone && hasSaved" #below>
+    <template v-if="!standalone && hasSaved && (!tile || !edited)" #below>
       <!-- 状态写在输入框占位文字里，这一行只放动作，避免同一句话出现两次。 -->
       <span class="field-secret-state" :class="{ pending: pendingClear }">
         <button
@@ -150,11 +168,11 @@ async function onCopy(): Promise<void> {
           :aria-label="`清除${label}`"
           @click="clearSaved"
         >
-          清除已保存的值
+          {{ tile ? '清除' : '清除已保存的值' }}
         </button>
       </span>
     </template>
-  </CfgRow>
+  </CfgField>
 </template>
 
 <style scoped>

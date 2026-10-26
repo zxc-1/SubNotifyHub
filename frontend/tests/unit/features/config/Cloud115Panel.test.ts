@@ -81,7 +81,7 @@ describe('Cloud115Panel', () => {
     expect(state.title).toBe('尚未配置 MediaHelp')
   })
 
-  it('shows the cookie check result (UID, default offline path) in the panel header', async () => {
+  it('shows the cookie check result (UID, default offline path) in the overview flow', async () => {
     route({
       '/test/cloud115': {
         success: true,
@@ -95,7 +95,7 @@ describe('Cloud115Panel', () => {
     await flushPromises()
 
     expect(store.services.cloud115.status).toBe('ok')
-    const card = wrapper.get('.cfg-hero')
+    const card = wrapper.get('.cfg-flow')
     expect(card.text()).toContain('12345')
     expect(card.text()).toContain('云下载')
   })
