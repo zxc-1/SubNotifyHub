@@ -1,0 +1,119 @@
+/* config-panels.css —— 九个服务面板（Rapid 除外）的面板级样式
+ * 选择器全部限定在 .cfg-panel 下：Rapid 面板由另一个工作树负责，这里不影响它。
+ * 字段级样式各自在组件 scoped 里；这里只管分区、栅格、标签和面板高度。
+ */
+
+/* 卡片按内容高度显示，不再拉伸到和左侧 rail 等高。 */
+.legacy-page-config .cfg-panel {
+  flex: 0 0 auto;
+}
+
+/* shared-base 给 .form-label 加了大写，中英混排会出现「EMBY 地址」。 */
+.legacy-page-config .cfg-panel .form-label {
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--text-strong);
+}
+.legacy-page-config .cfg-panel .form-group + .form-group {
+  margin-top: 0;
+}
+
+/* 面板顶部：概览卡 */
+/* 左右 24px 和分区内容对齐 */
+.legacy-page-config .cfg-panel .cfg-overview {
+  padding: 20px 24px 16px;
+}
+
+/* 分区：标题正常大小写，右侧是取值摘要 */
+.legacy-page-config .cfg-panel .svc-section.cfg-sec {
+  padding: 16px 24px 20px;
+}
+.legacy-page-config .cfg-panel details.cfg-sec > summary {
+  gap: 10px;
+  padding: 4px 0;
+  font-size: var(--fs-base);
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--text-strong);
+}
+.legacy-page-config .cfg-panel details.cfg-sec > summary::before {
+  display: none;
+}
+.legacy-page-config .cfg-panel details.cfg-sec > summary::after {
+  margin-left: 4px;
+  color: var(--faint);
+}
+.legacy-page-config .cfg-panel details.cfg-sec[open] > summary {
+  margin-bottom: 16px;
+}
+.legacy-page-config .cfg-panel .cfg-sec-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: var(--fs-base);
+  font-weight: 600;
+  color: var(--text-strong);
+}
+.legacy-page-config .cfg-panel .cfg-sec-meta {
+  flex: 0 1 auto;
+  min-width: 0;
+  font-size: var(--fs-sm);
+  font-weight: 400;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.legacy-page-config .cfg-panel .cfg-sec-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+.legacy-page-config .cfg-panel .cfg-sec-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.legacy-page-config .cfg-panel .cfg-sec-desc {
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  color: var(--muted);
+}
+.legacy-page-config .cfg-panel .cfg-sec-desc code,
+.legacy-page-config .cfg-panel .form-hint code {
+  font-family: 'SFMono-Regular', 'Menlo', monospace;
+  font-size: 0.92em;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+/* 两列栅格：行距交给 gap，窄屏单列 */
+.legacy-page-config .cfg-panel .cfg-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.legacy-page-config .cfg-panel .cfg-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+@media (max-width: 720px) {
+  .legacy-page-config .cfg-panel .cfg-overview {
+    padding: 14px 12px 12px;
+  }
+  .legacy-page-config .cfg-panel .svc-section.cfg-sec {
+    padding: 14px 16px 16px;
+  }
+  .legacy-page-config .cfg-panel .cfg-grid {
+    grid-template-columns: 1fr;
+  }
+  .legacy-page-config .cfg-panel .cfg-sec-meta {
+    display: none;
+  }
+}

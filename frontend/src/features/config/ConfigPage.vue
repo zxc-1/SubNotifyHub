@@ -27,6 +27,7 @@ import { usePrompt } from '@/composables/usePrompt'
 import '@/styles/shared-base.css'
 import './config.css'
 import './config-local-topbar.css'
+import './config-panels.css'
 
 const store = useConfigStore()
 const toast = useToast()

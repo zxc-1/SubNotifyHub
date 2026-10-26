@@ -1,8 +1,12 @@
 <script setup lang="ts">
 // features/config/components/panels/Cloud115Panel.vue —— 115 网盘
-// 旧版蓝本：static/admin_config/src/pages/cloud115.js render() + templates/pages/admin_config.html #cloud115QrModal
+// 「检查 Cookie」检查的是已保存的 Cookie（services/cloud115/usecases.py test_cookie）；
+// 这个 Cookie 由媒体去重、Rapid 目标盘、NSFW 投递和 TG 离线下载、分享、账号共用。
+// 扫码：开始时后端立即把所选方式写入 .env；状态 0 等待、1 已扫码待确认、2 完成、-1/-2 失效。
+// 后端的 {ok:false} 经信封层变成抛错，所以「MediaHelp 未配置」要在 catch 里分辨。
 
-import { onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { storeToRefs } from 'pinia'
 import { useToast } from '@/composables/useToast'
 import { useConfirm } from '@/composables/useConfirm'
 import { useWebSocket } from '@/composables/useWebSocket'
@@ -10,40 +14,94 @@ import Modal from '@/components/Modal.vue'
 import type { Cloud115QrPoll } from '../../api'
 import FieldInput from '../FieldInput.vue'
 import FieldSecret from '../FieldSecret.vue'
-import FieldSegment from '../FieldSegment.vue'
-import FieldCheckbox from '../FieldCheckbox.vue'
+import FieldSwitch from '../FieldSwitch.vue'
+import FieldChoice from '../FieldChoice.vue'
+import CfgSection from '../CfgSection.vue'
+import CfgNote from '../CfgNote.vue'
 import PanelHeader from '../PanelHeader.vue'
+import ProbeCard, { type ProbeFact } from '../ProbeCard.vue'
 import { useConfigStore } from '../../store'
-import { isPhantom } from '../../utils'
+import {
+  QR_WAITING_TEXT,
+  describeQrPayload,
+  isTerminalQrPollError,
+  type QrStep,
+} from '../../cloud115Qr'
 
 const store = useConfigStore()
 const toast = useToast()
 const { confirm } = useConfirm()
 const ws = useWebSocket()
+const { current, original, services } = storeToRefs(store)
 
 const CLOUD_ICON = `<svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg>`
 const QR_ICON = `<svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><line x1="14" y1="14" x2="14" y2="21"/><line x1="18" y1="14" x2="21" y2="14"/><line x1="14" y1="18" x2="18" y2="18"/><line x1="18" y1="18" x2="18" y2="21"/></svg>`
 
+// 和后端 services/cloud115/usecases.py allowed_apps / CLOUD115_QR_APP_LABELS 一致
 const QR_APP_OPTIONS = [
-  { value: 'alipaymini', label: '支付宝小程序' },
-  { value: 'web', label: 'Web 浏览器' },
+  { value: 'alipaymini', label: '支付宝生活' },
+  { value: 'wechatmini', label: '微信生活' },
   { value: 'android', label: 'Android' },
   { value: 'ios', label: 'iOS' },
+  { value: 'tv', label: 'TV' },
+  { value: 'harmony', label: 'Harmony' },
+  { value: 'web', label: 'Web' },
 ]
 const DUP_MODE_OPTIONS = [
-  { value: '', label: '默认' },
-  { value: 'count', label: '计数模式' },
-  { value: 'window', label: '时间窗口模式' },
+  { value: '', label: '默认', hint: '同时间窗口' },
+  { value: 'window', label: '时间窗口' },
+  { value: 'count', label: '计数' },
 ]
+
+function truthy(v: unknown): boolean {
+  return v === true || v === 'true' || v === 1 || v === '1'
+}
+
+const dupMode = computed(() => {
+  const v = String(current.value.cloud115_dup_mode ?? '')
+    .trim()
+    .toLowerCase()
+  return ['count', 'counter', 'cnt'].includes(v) ? 'count' : 'window'
+})
+const dupWindow = computed(() => Number(current.value.cloud115_dup_window ?? 0) || 0)
+const dupMeta = computed(() => {
+  if (dupMode.value === 'count') return '计数'
+  return dupWindow.value > 0 ? `时间窗口 · ${dupWindow.value} 分钟` : '时间窗口 · 已关闭'
+})
+const cookieDirty = computed(
+  () =>
+    String(current.value.cloud115_cookie ?? '') !== String(original.value.cloud115_cookie ?? ''),
+)
+
+const facts = computed<ProbeFact[]>(() => {
+  const f = services.value.cloud115?.facts
+  if (!f) return []
+  const uid = String(f.uid ?? '')
+  const out: ProbeFact[] = [
+    { label: 'UID', value: !uid || uid === '<unknown>' ? '未知' : uid, mono: true },
+  ]
+  out.push({ label: '115 默认离线保存路径', value: String(f.selected || '未设置') })
+  if (f.downpath_count != null) out.push({ label: '保存路径条数', value: String(f.downpath_count) })
+  return out
+})
 
 async function onTest(): Promise<void> {
   store.setServiceState('cloud115', { status: 'loading' })
   const t0 = performance.now()
   try {
-    const data = (await store.api.tests.cloud115()) as { uid?: string | number; message?: string }
+    const data = await store.api.tests.cloud115()
     const ms = performance.now() - t0
     const uid = data?.uid ? `UID=${data.uid}` : '在线'
-    store.setServiceState('cloud115', { status: 'ok', latency_ms: ms, message: uid })
+    store.setServiceState('cloud115', {
+      status: 'ok',
+      latency_ms: ms,
+      message: uid,
+      facts: {
+        uid: String(data?.uid ?? ''),
+        selected: String(data?.selected?.name ?? ''),
+        downpath_count: typeof data?.downpath_count === 'number' ? data.downpath_count : null,
+      },
+    })
     toast.success(`115 云盘可用 · ${uid}`)
   } catch (err) {
     const msg = err instanceof Error ? err.message : '测试失败'
@@ -51,6 +109,8 @@ async function onTest(): Promise<void> {
     toast.error(`115 云盘不可用：${msg}`)
   }
 }
+
+// ============ 从 MediaHelp 同步 ============
 
 const mhSyncing = ref(false)
 
@@ -76,25 +136,21 @@ async function syncFromMediahelp(): Promise<void> {
   mhSyncing.value = true
   try {
     const data = await store.api.cloud115.syncFromMediahelp()
-    const detail = String(data.detail ?? '').trim()
-    if (data.ok === false) {
-      if (isMediahelpNotConfigured(detail)) {
-        await promptGoConfigureMediahelp(detail)
-      } else {
-        toast.error(detail || '从 MediaHelp 同步失败')
-      }
-      return
-    }
     const cookie = String(data.cookie ?? '').trim()
     if (!cookie) {
-      toast.error(detail || '未从 MediaHelp 获取到 115 Cookie')
+      toast.error(String(data.detail ?? '').trim() || '未从 MediaHelp 获取到 115 Cookie')
       return
     }
     store.setField('cloud115_cookie', cookie)
     const name = data.account_name ? `（${data.account_name}）` : ''
-    toast.success(`已从 MediaHelp 同步 115 Cookie${name}，请点击保存`)
+    toast.success(`已从 MediaHelp 同步 115 Cookie${name}，保存后生效`)
   } catch (err) {
     const msg = err instanceof Error ? err.message : '同步失败'
+    if (isMediahelpNotConfigured(msg)) {
+      mhSyncing.value = false
+      await promptGoConfigureMediahelp(msg)
+      return
+    }
     toast.error(`从 MediaHelp 同步失败：${msg}`)
   } finally {
     mhSyncing.value = false
@@ -103,12 +159,21 @@ async function syncFromMediahelp(): Promise<void> {
 
 // ============ QR 扫码登录 ============
 
+const QR_STEPS: Array<{ key: Exclude<QrStep, 'failed'>; label: string }> = [
+  { key: 'waiting', label: '扫码' },
+  { key: 'scanned', label: '在手机上确认' },
+  { key: 'done', label: '获取 Cookie' },
+]
+
 const qrOpen = ref(false)
 const qrImage = ref<string>('')
-const qrStatus = ref<string>('')
+const qrStep = ref<QrStep>('waiting')
+const qrReached = ref(0)
+const qrText = ref<string>('')
 let qrAborted = false
 let qrSessionId = 0
 let qrPollTimer: ReturnType<typeof setTimeout> | null = null
+let qrTimeoutTimer: ReturnType<typeof setTimeout> | null = null
 let qrWsUnsubscribe: (() => void) | null = null
 let qrWsDegradedUnsubscribe: (() => void) | null = null
 
@@ -121,6 +186,10 @@ function stopQrPolling(): void {
 
 function cleanupQrRealtime(): void {
   stopQrPolling()
+  if (qrTimeoutTimer != null) {
+    clearTimeout(qrTimeoutTimer)
+    qrTimeoutTimer = null
+  }
   if (qrWsUnsubscribe != null) {
     qrWsUnsubscribe()
     qrWsUnsubscribe = null
@@ -142,34 +211,39 @@ onBeforeUnmount(() => {
   cleanupQrRealtime()
 })
 
-function applyQrPayload(payload: Cloud115QrPoll): boolean {
-  const st = Number(payload.status ?? 0)
-  const detail = String(payload.detail ?? payload.message ?? '')
-  const cookie = String(payload.cookie ?? '')
+function failQr(text: string): void {
+  qrStep.value = 'failed'
+  qrText.value = text
+  cleanupQrRealtime()
+}
 
-  if (st === 2 && cookie) {
-    store.setField('cloud115_cookie', cookie)
-    qrStatus.value = '扫码成功，Cookie 已自动填入（请点击保存）'
+// 返回 true 表示已到终态，调用方不再轮询。
+function applyQrPayload(payload: Cloud115QrPoll): boolean {
+  const view = describeQrPayload(payload)
+  if (view.step === 'done' && view.cookie) {
+    store.setField('cloud115_cookie', view.cookie)
+    qrStep.value = 'done'
+    qrReached.value = 2
+    qrText.value = view.text
     toast.success('扫码成功，Cookie 已填入')
     cleanupQrRealtime()
     qrOpen.value = false
     return true
   }
-  if (st === 2 && !cookie) {
-    qrStatus.value = `扫码完成，但未拿到 Cookie：${detail || 'unknown'}`
-    toast.error('扫码完成但未获取到 Cookie')
-    cleanupQrRealtime()
+  if (view.step === 'failed') {
+    failQr(view.text)
+    toast.error(`扫码失败：${view.text}`)
     return true
   }
-  if (st === -1 || st === -2) {
-    qrStatus.value = `扫码失败：${detail || '已过期/已取消'}`
-    toast.error(`扫码失败：${detail || '已过期/已取消'}`)
-    cleanupQrRealtime()
-    return true
-  }
-  if (detail) qrStatus.value = detail
+  qrStep.value = view.step
+  qrReached.value = Math.max(qrReached.value, view.step === 'scanned' ? 1 : 0)
+  qrText.value = view.text
   return false
 }
+
+const stepIndex = computed(() =>
+  qrStep.value === 'failed' ? qrReached.value : QR_STEPS.findIndex((s) => s.key === qrStep.value),
+)
 
 async function openQrLogin(): Promise<void> {
   cleanupQrRealtime()
@@ -178,9 +252,11 @@ async function openQrLogin(): Promise<void> {
   const session = qrSessionId
   qrOpen.value = true
   qrImage.value = ''
-  qrStatus.value = '正在生成二维码…'
+  qrStep.value = 'waiting'
+  qrReached.value = 0
+  qrText.value = '正在生成二维码…'
 
-  const app = String(store.current.cloud115_qr_app ?? 'alipaymini').trim() || 'alipaymini'
+  const app = String(current.value.cloud115_qr_app ?? 'alipaymini').trim() || 'alipaymini'
 
   let qid = ''
   let channel = ''
@@ -193,27 +269,36 @@ async function openQrLogin(): Promise<void> {
     channel = String(data.channel ?? '')
     if (data.png_base64) qrImage.value = 'data:image/png;base64,' + String(data.png_base64)
     else if (data.image) qrImage.value = String(data.image)
-    qrStatus.value = '请使用 115 App 扫码（二维码有效期较短，请尽快完成）'
+    qrText.value = QR_WAITING_TEXT
   } catch (err) {
     if (qrAborted || session !== qrSessionId) return
     const msg = err instanceof Error ? err.message : '生成失败'
-    qrStatus.value = `生成二维码失败：${msg}`
+    failQr(`生成二维码失败：${msg}`)
     toast.error(`扫码登录失败：${msg}`)
     return
   }
 
   if (!qid) {
-    qrStatus.value = '生成二维码失败：未获取到 qid'
+    failQr('生成二维码失败：未获取到 qid')
     toast.error('扫码登录失败：未获取到 qid')
     return
   }
+
+  // 前端等待上限 2 分钟；二维码本身可能更早失效，那时后端会推送 -1。
+  qrTimeoutTimer = setTimeout(
+    () => {
+      if (!qrAborted && session === qrSessionId && qrOpen.value && qrStep.value !== 'failed') {
+        failQr('等待超时，请重新生成二维码')
+      }
+    },
+    2 * 60 * 1000,
+  )
 
   // 优先使用后端返回的 channel，fallback 到硬拼（兼容旧版本后端）
   const wsChannel = channel || `config.cloud115.qr.${qid}`
 
   // WebSocket 降级：如果 ws 已标记 degraded，直接启动轮询 fallback
   if (ws.state.degraded) {
-    qrStatus.value = '实时推送不可用，使用轮询模式…'
     startQrPolling(qid, qtoken, session)
     return
   }
@@ -227,7 +312,6 @@ async function openQrLogin(): Promise<void> {
   qrWsDegradedUnsubscribe = ws.onDegradedChange((degraded) => {
     if (!degraded || qrAborted || session !== qrSessionId || !qrOpen.value) return
     stopQrPolling()
-    qrStatus.value = '实时推送中断，切换到轮询模式…'
     startQrPolling(qid, qtoken, session)
   })
 
@@ -239,152 +323,276 @@ async function openQrLogin(): Promise<void> {
     }
   })
 
-  // 超时保护（2 分钟）
-  setTimeout(
-    () => {
-      if (!qrAborted && session === qrSessionId && qrOpen.value) {
-        qrStatus.value = '扫码超时，请关闭后重试'
-        cleanupQrRealtime()
-      }
-    },
-    2 * 60 * 1000,
-  )
-
   // 即使 WebSocket 连接未显式降级，也可能因为频道订阅/服务端推送缺失而收不到扫码状态。
   // 2 秒内没有实时事件时启动轮询兜底；若实时事件先返回，cleanupQrRealtime 会取消该 timer。
   qrPollTimer = setTimeout(() => {
     qrPollTimer = null
     if (qrAborted || session !== qrSessionId || !qrOpen.value) return
-    qrStatus.value = '实时推送未返回，使用轮询模式…'
     startQrPolling(qid, qtoken, session)
   }, 2000)
 }
 
-// 轮询 fallback（WebSocket 降级时使用）
+// 轮询 fallback：后端明确回绝就停（会话不存在或已过期）；网络、超时和 5xx 继续重试。
 function startQrPolling(qid: string, qtoken: string, session: number): void {
   if (qrPollTimer != null) return
   const pollInterval = 2000
-  let pollCount = 0
-  const maxPolls = 60 // 2 分钟超时
 
   const poll = async () => {
     if (qrAborted || session !== qrSessionId || !qrOpen.value) return
-    if (pollCount >= maxPolls) {
-      qrStatus.value = '轮询超时，请关闭后重试'
-      stopQrPolling()
-      return
-    }
-
-    pollCount++
     try {
       qrPollTimer = null
       const result = await store.api.cloud115.pollQrRaw(qid, qtoken)
       if (qrAborted || session !== qrSessionId || !qrOpen.value) return
-
-      if (applyQrPayload(result)) {
-        return
-      }
-
-      // 继续轮询
+      if (applyQrPayload(result)) return
       qrPollTimer = setTimeout(poll, pollInterval)
     } catch (err) {
       qrPollTimer = null
       if (qrAborted || session !== qrSessionId || !qrOpen.value) return
       const msg = err instanceof Error ? err.message : '轮询失败'
-      qrStatus.value = `轮询失败：${msg}`
-      // 失败后继续重试
+      if (isTerminalQrPollError(err)) {
+        failQr(msg)
+        return
+      }
       qrPollTimer = setTimeout(poll, pollInterval)
     }
   }
 
   void poll()
 }
-
-void isPhantom // suppress unused
 </script>
 
 <template>
-  <article class="svc-panel" data-panel="cloud115">
+  <article class="svc-panel cfg-panel" data-panel="cloud115">
     <PanelHeader
       :icon="CLOUD_ICON"
       service="cloud115"
       title="115 网盘"
-      subtitle="Cookie · 扫码登录 · 去重策略"
-      can-test
-      test-text="健康检查"
-      @test="onTest"
+      subtitle="Cookie · 扫码登录 · Bot 离线提交"
+      :show-status-pill="false"
     />
     <div class="svc-panel-body">
-      <section class="svc-section">
-        <div class="svc-section-head">
-          <span class="svc-section-title">凭证</span>
-        </div>
+      <div class="cfg-overview">
+        <ProbeCard
+          service="cloud115"
+          background="cloud115"
+          ok-text="Cookie 可用"
+          :facts="facts"
+          action-text="检查 Cookie"
+          :action-busy="services.cloud115?.status === 'loading'"
+          @action="onTest"
+        >
+          <template #actions>
+            <button
+              class="btn btn-primary"
+              type="button"
+              data-action="show-qr-login"
+              @click="openQrLogin"
+            >
+              <span class="c115-btn-icon" v-html="QR_ICON" />
+              扫码登录
+            </button>
+            <button
+              class="btn btn-secondary"
+              type="button"
+              data-action="sync-from-mediahelp"
+              :disabled="mhSyncing"
+              @click="syncFromMediahelp"
+            >
+              {{ mhSyncing ? '同步中…' : '从 MediaHelp 同步' }}
+            </button>
+          </template>
+          <CfgNote v-if="cookieDirty" tone="warn">
+            Cookie 有未保存的修改；「检查 Cookie」检查的仍是已保存的那个。
+          </CfgNote>
+          <template #note>
+            检查的是<strong>已保存</strong>的 Cookie。这个 Cookie 由媒体去重、Rapid 目标盘、NSFW
+            投递和 TG 离线下载、分享、账号共用，更换后这些功能会同时受影响。「115
+            默认离线保存路径」是 115 账号自己的设置，不是本系统投递的目标目录。
+          </template>
+        </ProbeCard>
+      </div>
+
+      <CfgSection title="登录凭据" :collapsible="false">
+        <FieldChoice
+          id="cloud115_qr_app"
+          label="扫码方式"
+          :options="QR_APP_OPTIONS"
+          fallback="alipaymini"
+          unknown-hint="当前配置值"
+          hint="选你要用来扫码的 115 客户端。开始扫码时会立即把所选方式写入配置。"
+        />
         <FieldSecret
           id="cloud115_cookie"
           label="115 Cookie"
-          placeholder="115 登录 Cookie"
-          hint="可从浏览器开发者工具复制；或使用下方扫码登录自动填入"
+          placeholder="扫码、从 MediaHelp 同步或手动粘贴"
+          hint="填入后要保存才生效。"
         />
-        <div class="svc-grid-2">
-          <FieldSegment id="cloud115_qr_app" label="扫码登录方式" :options="QR_APP_OPTIONS" />
-          <div class="form-group">
-            <label class="form-label">登录操作</label>
-            <div style="display: flex; gap: 8px">
-              <button
-                class="btn btn-secondary"
-                type="button"
-                style="flex: 1; justify-content: center"
-                data-action="show-qr-login"
-                @click="openQrLogin"
-              >
-                <span v-html="QR_ICON" />
-                扫码登录
-              </button>
-              <button
-                class="btn btn-secondary"
-                type="button"
-                style="flex: 1; justify-content: center"
-                data-action="sync-from-mediahelp"
-                :disabled="mhSyncing"
-                @click="syncFromMediahelp"
-              >
-                {{ mhSyncing ? '同步中…' : '从 MediaHelp 同步' }}
-              </button>
-            </div>
-          </div>
-        </div>
-      </section>
+      </CfgSection>
 
-      <details class="svc-section">
-        <summary>去重</summary>
-        <div class="svc-grid-2">
-          <FieldSegment id="cloud115_dup_mode" label="去重模式" :options="DUP_MODE_OPTIONS" />
-          <FieldInput id="cloud115_dup_window" label="去重窗口（分钟）" type="number" :min="1" />
-        </div>
-        <div class="form-check-group">
-          <FieldCheckbox id="cloud115_health_enabled" label="启用健康检查" />
-          <FieldCheckbox id="cloud115_poll_on_submit" label="提交后轮询状态" />
-        </div>
-      </details>
+      <CfgSection title="Bot 离线提交" :meta="dupMeta">
+        <p class="cfg-sec-desc">只影响 Telegram Bot 提交的离线链接（磁力、ed2k 等）。</p>
+        <FieldChoice
+          id="cloud115_dup_mode"
+          label="重复提交检查"
+          :options="DUP_MODE_OPTIONS"
+          unknown-hint="当前配置值"
+        />
+        <FieldInput
+          id="cloud115_dup_window"
+          label="去重窗口"
+          type="number"
+          suffix="分钟"
+          :min="0"
+          integer
+          strict
+          :disabled="dupMode === 'count'"
+          :hint="
+            dupMode === 'count'
+              ? '计数模式下不使用时间窗口。'
+              : '同一链接在窗口内再次提交会被跳过；0 表示关闭。'
+          "
+        />
+        <CfgNote v-if="dupMode === 'count'">
+          计数模式：同一链接第 2 次自动跳过，第 3 次起询问是否仍要提交；计数不过期。
+        </CfgNote>
+        <FieldSwitch
+          id="cloud115_poll_on_submit"
+          label="提交后确认入队"
+          desc="提交后最多查 3 次离线任务列表，结果写进回执；不跟踪下载进度。"
+        />
+      </CfgSection>
+
+      <CfgSection
+        title="后台健康检查"
+        :meta="truthy(current.cloud115_health_enabled) ? '开' : '关'"
+      >
+        <FieldSwitch
+          id="cloud115_health_enabled"
+          label="定时检查 Cookie"
+          desc="每 6 小时检查一次 Cookie，连续 2 次失败后私聊通知 Bot 白名单用户，恢复时再通知一次。"
+        />
+        <CfgNote tone="warn">修改后需要重启服务才能立即生效。</CfgNote>
+      </CfgSection>
     </div>
 
-    <Modal :open="qrOpen" id="cloud115QrModal" feature="config" title="115 扫码登录" @close="closeQr">
-      <div class="form-hint" style="margin-bottom: 12px">{{ qrStatus }}</div>
-      <div style="display: flex; justify-content: center">
-        <img
-          v-if="qrImage"
-          :src="qrImage"
-          alt="115 QR"
-          style="max-width: 260px; width: 100%; border-radius: 12px; background: #fff"
-        />
+    <Modal
+      :open="qrOpen"
+      id="cloud115QrModal"
+      feature="config"
+      title="115 扫码登录"
+      @close="closeQr"
+    >
+      <ol class="c115-steps" :data-failed="qrStep === 'failed'">
+        <li
+          v-for="(s, i) in QR_STEPS"
+          :key="s.key"
+          :class="{
+            done: i < stepIndex || (qrStep === 'done' && i === stepIndex),
+            current: i === stepIndex && qrStep !== 'done',
+          }"
+        >
+          <span class="c115-step-dot" aria-hidden="true" />
+          {{ s.label }}
+        </li>
+      </ol>
+      <p class="c115-qr-text" :data-tone="qrStep === 'failed' ? 'err' : 'idle'" role="status">
+        {{ qrText }}
+      </p>
+      <div v-if="qrImage && qrStep !== 'failed'" class="c115-qr-image">
+        <img :src="qrImage" alt="115 扫码登录二维码" />
       </div>
-      <div class="form-hint" style="margin-top: 12px">
-        扫码成功后会自动把 Cookie 填入上方输入框（请记得点击应用变更保存）。
-      </div>
+      <p class="form-hint">扫码成功后 Cookie 会自动填入上方输入框，点页面底部的「保存」后生效。</p>
 
       <template #footer>
+        <button
+          v-if="qrStep === 'failed'"
+          class="btn btn-primary"
+          type="button"
+          @click="openQrLogin"
+        >
+          重新生成
+        </button>
         <button class="btn btn-secondary" type="button" @click="closeQr">关闭</button>
       </template>
     </Modal>
   </article>
 </template>
+
+<style scoped>
+.c115-btn-icon {
+  display: inline-flex;
+}
+.c115-btn-icon :deep(svg) {
+  width: 14px;
+  height: 14px;
+}
+.c115-steps {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  list-style: none;
+  flex-wrap: wrap;
+}
+.c115-steps li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-sm);
+  color: var(--faint);
+}
+.c115-steps li + li::before {
+  content: '';
+  width: 18px;
+  height: 1px;
+  background: var(--border-strong);
+  margin-right: 2px;
+}
+.c115-step-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--border-strong);
+}
+.c115-steps li.done {
+  color: var(--state-success);
+}
+.c115-steps li.done .c115-step-dot {
+  background: var(--state-success);
+}
+.c115-steps li.current {
+  color: var(--text-strong);
+  font-weight: 600;
+}
+.c115-steps li.current .c115-step-dot {
+  background: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent);
+}
+.c115-steps[data-failed='true'] li.current {
+  color: var(--state-error);
+}
+.c115-steps[data-failed='true'] li.current .c115-step-dot {
+  background: var(--state-error);
+  box-shadow: none;
+}
+.c115-qr-text {
+  margin-bottom: 12px;
+  font-size: var(--fs-base);
+  line-height: 1.55;
+  color: var(--text);
+}
+.c115-qr-text[data-tone='err'] {
+  color: var(--state-error);
+}
+.c115-qr-image {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 12px;
+}
+.c115-qr-image img {
+  max-width: 260px;
+  width: 100%;
+  border-radius: 12px;
+  background: #fff;
+}
+</style>

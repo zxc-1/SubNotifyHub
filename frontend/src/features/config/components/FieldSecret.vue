@@ -1,11 +1,15 @@
 <script setup lang="ts">
-// features/config/components/FieldSecret.vue —— 密码字段：显隐切换 + 复制
+// features/config/components/FieldSecret.vue —— 密钥字段：显隐切换 + 复制 + 清除
 // 旧版蓝本：static/admin_config/src/components/fieldSecret.js + styles/forms.css .field-secret
-// 区块：.form-group > .form-label + .field-secret(input.form-input + .field-secret-actions(2 button)) + .form-hint
+// 已保存的密钥（original 非空，通常是后端脱敏串）：输入框保持为空，占位文字写「已设置」。
+//   - 输入新值 = 更换；把输入删光 = 回到「保持不变」，store 写回原值，不会删除。
+//   - 只有点「清除」才把值置空（保存时删除），保存前可以撤销。
+// standalone 模式不接 store（例如 HDHive 账号弹窗里的密码框），行为同普通输入框。
 
 import { computed, ref } from 'vue'
 import Icon from '@/components/Icon.vue'
 import { useToast } from '@/composables/useToast'
+import { copyText } from '../copy'
 import { useConfigStore } from '../store'
 
 interface Props {
@@ -25,41 +29,102 @@ const toast = useToast()
 
 const reveal = ref(false)
 
+function text(v: unknown): string {
+  return v == null ? '' : String(v)
+}
+
+const savedRaw = computed(() => (props.standalone ? '' : text(store.original[props.id])))
+const currentRaw = computed(() =>
+  props.standalone ? (props.modelValue ?? '') : text(store.current[props.id]),
+)
+const hasSaved = computed(() => savedRaw.value.trim().length > 0)
+const pendingClear = computed(() => hasSaved.value && currentRaw.value === '')
+const edited = computed(
+  () => hasSaved.value && currentRaw.value !== '' && currentRaw.value !== savedRaw.value,
+)
+
 const value = computed({
   get: () => {
-    if (props.standalone) return props.modelValue ?? ''
-    const v = store.current[props.id]
-    return v == null ? '' : String(v)
+    if (props.standalone || !hasSaved.value) return currentRaw.value
+    return edited.value ? currentRaw.value : ''
   },
   set: (v: string) => {
-    if (props.standalone) emit('update:modelValue', v)
-    else store.setField(props.id, v)
+    if (props.standalone) {
+      emit('update:modelValue', v)
+      return
+    }
+    if (hasSaved.value && v === '') {
+      store.setField(props.id, savedRaw.value)
+      return
+    }
+    store.setField(props.id, v)
   },
 })
 
+const placeholderText = computed(() => {
+  if (pendingClear.value) return '将在保存时清除'
+  if (hasSaved.value && !edited.value) return '已设置，留空则保持不变'
+  return props.placeholder
+})
+
+// 只有本次新输入的明文才可显示、复制；已保存的值前端拿到的只是脱敏串。
+const hasPlainValue = computed(() => value.value !== '')
+
+function clearSaved(): void {
+  store.setField(props.id, '')
+}
+
+function undoClear(): void {
+  store.setField(props.id, savedRaw.value)
+}
+
 async function onCopy(): Promise<void> {
-  try {
-    await navigator.clipboard.writeText(value.value || '')
-    toast.info('已复制到剪贴板')
-  } catch {
-    toast.error('复制失败：浏览器拒绝访问剪贴板')
-  }
+  if (await copyText(value.value || '')) toast.info('已复制到剪贴板')
+  else toast.error('复制失败：浏览器拒绝访问剪贴板')
 }
 </script>
 
 <template>
   <div class="form-group">
-    <label class="form-label" :for="id">{{ label }}</label>
+    <div class="field-secret-head">
+      <label class="form-label" :for="id">{{ label }}</label>
+      <span
+        v-if="!standalone && hasSaved"
+        class="field-secret-state"
+        :class="{ pending: pendingClear }"
+      >
+        <!-- 状态写在输入框占位文字里，这一行只放动作，避免同一句话出现两次。 -->
+        <button
+          v-if="pendingClear"
+          type="button"
+          data-action="undo-clear-secret"
+          @click="undoClear"
+        >
+          撤销清除
+        </button>
+        <template v-else-if="edited">将更换</template>
+        <button
+          v-else
+          type="button"
+          data-action="clear-secret"
+          :aria-label="`清除${label}`"
+          @click="clearSaved"
+        >
+          清除
+        </button>
+      </span>
+    </div>
     <div class="field-secret">
       <input
         :id="id"
         v-model="value"
         :type="reveal ? 'text' : 'password'"
         class="form-input"
-        :placeholder="placeholder"
+        :placeholder="placeholderText"
         autocomplete="off"
         autocapitalize="off"
         spellcheck="false"
+        :aria-describedby="hint ? `${id}__hint` : undefined"
       />
       <div class="field-secret-actions">
         <button
@@ -68,6 +133,7 @@ async function onCopy(): Promise<void> {
           :data-target="id"
           :title="reveal ? '隐藏' : '显示'"
           :aria-label="reveal ? '隐藏' : '显示'"
+          :disabled="!hasPlainValue"
           @click="reveal = !reveal"
         >
           <Icon :name="reveal ? 'eye-off' : 'eye'" :size="14" />
@@ -79,13 +145,14 @@ async function onCopy(): Promise<void> {
           :data-target="id"
           title="复制"
           aria-label="复制"
+          :disabled="!hasPlainValue"
           @click="onCopy"
         >
           <Icon name="copy" :size="14" />
         </button>
       </div>
     </div>
-    <span v-if="hint" class="form-hint">{{ hint }}</span>
+    <span v-if="hint" :id="`${id}__hint`" class="form-hint">{{ hint }}</span>
   </div>
 </template>
 
@@ -93,6 +160,30 @@ async function onCopy(): Promise<void> {
 /* 密钥字段（显隐/复制按钮）私有样式（从 config.css 迁入，去 .legacy-page-config 前缀）。
    .form-input 基样仍由 shared-base/config.css 全局提供，此处仅 .field-secret 内的定位覆盖。
    button:focus-visible 仍在 config.css 全局共享 a11y 逗号组。 */
+.field-secret-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.field-secret-state {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: var(--fs-xs);
+  color: var(--faint);
+  white-space: nowrap;
+}
+.field-secret-state.pending {
+  color: var(--state-warning);
+}
+.field-secret-state button {
+  font-size: var(--fs-xs);
+  color: var(--accent-text);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
 .field-secret {
   position: relative;
 }
@@ -124,9 +215,13 @@ async function onCopy(): Promise<void> {
   inset: -8px;
   border-radius: inherit;
 }
-.field-secret-actions button:hover {
+.field-secret-actions button:hover:not(:disabled) {
   background: var(--surface-1);
   color: var(--text);
+}
+.field-secret-actions button:disabled {
+  opacity: 0.35;
+  cursor: default;
 }
 .field-secret-actions svg {
   width: 14px;

@@ -82,6 +82,28 @@ describe('useConfigApi Cloud115 QR', () => {
     })
     unmount()
   })
+
+  it('pollQrRaw 在 payload 不带 detail 时用 error.message 补回失败原因', async () => {
+    // 后端 {ok:false, status:2, detail:"…"} 经信封中间件后，detail 被挪到 error.message，
+    // details.payload 只剩 {status:2}；不补回的话，弹窗只能显示 unknown。
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+      jsonResponse({
+        success: false,
+        error: {
+          code: 'HTTP_ERROR',
+          message: 'cookie 获取失败：timeout',
+          details: { http_status: 200, payload: { status: 2 } },
+        },
+      }),
+    )
+    const { api, unmount } = withConfigApi(fetchMock)
+
+    await expect(api.cloud115.pollQrRaw('qid-3', 'qt-3')).resolves.toEqual({
+      status: 2,
+      detail: 'cookie 获取失败：timeout',
+    })
+    unmount()
+  })
 })
 
 describe('useConfigApi 迁移 export/import', () => {

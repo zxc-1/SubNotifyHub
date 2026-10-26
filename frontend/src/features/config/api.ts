@@ -49,6 +49,11 @@ function unwrap<T>(raw: unknown): T {
   return raw as T
 }
 
+function withQrDetail(payload: Cloud115QrPoll, message: string | undefined): Cloud115QrPoll {
+  if (payload.detail || payload.message || !message) return payload
+  return { ...payload, detail: message }
+}
+
 function toQrPollPayload(result: Cloud115QrPoll | Cloud115QrPollEnvelope): Cloud115QrPoll {
   if (
     result &&
@@ -59,7 +64,8 @@ function toQrPollPayload(result: Cloud115QrPoll | Cloud115QrPollEnvelope): Cloud
     const env = result as Cloud115QrPollEnvelope
     if (env.success === false) {
       const payload = env.error?.details?.payload
-      return payload ?? { status: -1, detail: env.error?.message ?? '扫码状态异常' }
+      if (payload) return withQrDetail(payload, env.error?.message)
+      return { status: -1, detail: env.error?.message ?? '扫码状态异常' }
     }
     return env.data ?? {}
   }
@@ -83,12 +89,17 @@ export type ServiceId =
 export type ServiceStatus = 'idle' | 'loading' | 'ok' | 'warn' | 'err'
 export type ServiceStateSource = 'manual' | 'auto' | 'edit'
 
+// 测试成功时记下的结构化事实（服务器名、版本、Bot 身份等），和状态一起持久化，
+// 刷新页面后概览卡仍能显示上次测试的结果。只允许标量值。
+export type ServiceFacts = Record<string, string | number | boolean | null>
+
 export interface ServiceState {
   status: ServiceStatus
   latency_ms?: number
   message?: string
   ts?: number
   source?: ServiceStateSource
+  facts?: ServiceFacts
 }
 
 export interface ConfigSnapshot {
@@ -102,15 +113,38 @@ export interface SaveResult {
   [key: string]: unknown
 }
 
-// Emby
+// Emby（admin/routes_config.py test_emby_connection）
 export interface EmbyTestResult {
-  server?: { server_name?: string; version?: string }
+  server?: { server_name?: string; version?: string; id?: string }
   [key: string]: unknown
 }
 
-// Telegram
+// Telegram（getMe 结果已被路由拍平到顶层）
 export interface TelegramGetMe {
-  bot?: { username?: string; first_name?: string }
+  username?: string
+  first_name?: string
+  id?: number | string
+  can_join_groups?: boolean
+  supports_inline_queries?: boolean
+  [key: string]: unknown
+}
+
+// 115 Cookie 检查（services/cloud115/usecases.py _test_cookie_probe）
+export interface Cloud115TestResult {
+  uid?: string
+  downpath_count?: number
+  selected?: { name?: string; file_id?: string | number } | null
+  [key: string]: unknown
+}
+
+// 通知器自检（admin/routes_config.py config_test_notifier）
+export interface NotifierTestResult {
+  configured_types?: string[]
+  available_types?: string[]
+  queue_capacity?: number
+  concurrency?: number
+  dry_run?: boolean
+  parallel?: boolean
   [key: string]: unknown
 }
 
@@ -147,10 +181,21 @@ export interface Cloud115QrPollEnvelope {
   [key: string]: unknown
 }
 
-// HDHive
+// HDHive（admin/routes_hdhive.py；kind 见 tg_bot/features/hdhive/checkin.py）
+export interface HdhiveCheckinItem {
+  username?: string
+  ok?: boolean
+  kind?: string
+  message?: string
+  description?: string
+  points?: number | null
+  ts?: string
+  [key: string]: unknown
+}
+
 export interface HdhiveCheckinResult {
   ok?: boolean
-  results?: Array<{ username?: string; ok?: boolean; message?: string }>
+  results?: HdhiveCheckinItem[]
   [key: string]: unknown
 }
 
@@ -223,7 +268,7 @@ export function useConfigApi() {
         return P<EmbyTestResult>('/test/emby', input)
       },
       cloud115() {
-        return G<{ ok?: boolean; message?: string }>('/test/cloud115')
+        return G<Cloud115TestResult>('/test/cloud115')
       },
       mediahelp(input?: MediaHelpTestInput) {
         if (input) return P<{ ok?: boolean; message?: string }>('/test/mediahelp', input)
@@ -233,7 +278,7 @@ export function useConfigApi() {
         return P<TelegramGetMe>('/test/telegram', input ?? {})
       },
       notifier() {
-        return G<{ ok?: boolean; message?: string }>('/test/notifier')
+        return G<NotifierTestResult>('/test/notifier')
       },
       webhook() {
         return G<{ ok?: boolean; message?: string }>('/test/webhook')
@@ -247,6 +292,8 @@ export function useConfigApi() {
         return G<Cloud115QrPoll>('/cloud115/qrcode/poll', { qid, qtoken })
       },
       // 返回业务 payload；兼容 ApiClient 已解开的成功响应与 success=false 的 details.payload。
+      // 后端 {ok:false, status, detail} 经信封中间件后，detail 被挪到 error.message，
+      // payload 里只剩 status，所以这里把 message 补回 detail，弹窗才能显示真实原因。
       async pollQrRaw(qid: string | number, qtoken: string): Promise<Cloud115QrPoll> {
         try {
           const result = await api.get<Cloud115QrPoll | Cloud115QrPollEnvelope>(
@@ -256,7 +303,7 @@ export function useConfigApi() {
         } catch (err) {
           if (err instanceof ApiError) {
             const payload = (err.details as { payload?: Cloud115QrPoll } | undefined)?.payload
-            if (payload) return payload
+            if (payload) return withQrDetail(payload, err.message)
           }
           throw err
         }

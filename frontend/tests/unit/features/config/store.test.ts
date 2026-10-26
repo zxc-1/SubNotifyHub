@@ -270,6 +270,25 @@ describe('useConfigStore', () => {
       expect(reloadedStore.services.emby.message).toBeUndefined()
     })
 
+    it('开了信任代理头但没有可信代理 IP 时，Webhook 侧栏状态为 warn', async () => {
+      currentMockApi.mocks.configLoad.mockResolvedValue({
+        config: {
+          settings: {
+            webhook_secret: '***',
+            webhook_allowed_ips: ['10.0.0.0/8'],
+            webhook_trust_proxy: true,
+            webhook_trusted_proxy_ips: [],
+          },
+        },
+      })
+
+      const store = await getStore()
+      await store.loadConfig()
+
+      expect(store.services.webhook.status).toBe('warn')
+      expect(store.services.webhook.message).toContain('可信代理')
+    })
+
     it('保存 Webhook Secret 后立即按配置自检点亮，不停留未测试灰态', async () => {
       currentMockApi.mocks.configLoad.mockResolvedValue({
         config: { settings: { webhook_secret: '', webhook_allowed_ips: [] } },

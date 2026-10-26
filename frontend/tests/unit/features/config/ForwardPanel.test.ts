@@ -218,6 +218,27 @@ describe('Forward / Rex shared subscription panel', () => {
     expect(wrapper.text()).toContain('不验证 Rex 登录会话或 Telegram 消息送达')
   })
 
+  it('renders the forward_enabled master switch in the header so it can be turned back on', async () => {
+    const { wrapper, store } = await mountPanel({ forward_enabled: true })
+    const master = wrapper.get('.svc-panel-head [role="switch"]')
+
+    expect(master.attributes('aria-checked')).toBe('true')
+    await master.trigger('click')
+    expect(store.current.forward_enabled).toBe(false)
+    expect(store.dirtyByServiceMap.get('forward')).toBe(1)
+    expect(wrapper.text()).toContain('/forward/ping')
+  })
+
+  it('describes debug mode as exposing the sub-cache endpoint, not as extra logging', async () => {
+    const { wrapper } = await mountPanel()
+    const toggle = wrapper
+      .findAll('[role="switch"]')
+      .find((button) => button.text().includes('调试模式'))!
+
+    expect(toggle.text()).toContain('/forward/debug/sub-cache')
+    expect(toggle.text()).not.toContain('记录共享订阅流程的详细日志')
+  })
+
   it('updates rail and change-preview names while preserving the forward group and secret masking', async () => {
     const { pinia, global } = mountOptions()
     const Fixture = defineComponent({

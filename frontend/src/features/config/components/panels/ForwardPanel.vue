@@ -1,12 +1,19 @@
 <script setup lang="ts">
 // features/config/components/panels/ForwardPanel.vue —— Forward / Rex 共享订阅桥
 // 旧版蓝本：static/admin_config/src/pages/forward.js render()
+// 说明句多数被 ForwardPanel.test.ts 逐句锁定：这里只改外观和补缺失的内容，不改原有措辞。
+// 总开关 FORWARD_BRIDGE_ENABLED 关闭后，/forward 和 /rex 返回 503（/forward/ping 除外），
+// 不影响 MediaHelp 通知回调（forward_bridge/route_dependencies.py ensure_enabled）。
 
 import { computed } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useToast } from '@/composables/useToast'
 import FieldInput from '../FieldInput.vue'
 import FieldSecret from '../FieldSecret.vue'
+import FieldSwitch from '../FieldSwitch.vue'
+import CfgSection from '../CfgSection.vue'
+import CfgNote from '../CfgNote.vue'
+import CfgCopy from '../CfgCopy.vue'
 import PanelHeader from '../PanelHeader.vue'
 import { useConfigStore } from '../../store'
 
@@ -25,21 +32,13 @@ function fieldText(id: string): string {
   return value == null ? '' : String(value).trim()
 }
 
-// 行为开关：带说明的卡片行，与 Rapid 的开关行视觉一致。
-const BEHAVIOR_TOGGLES = [
-  {
-    id: 'forward_debug',
-    label: '调试模式',
-    desc: '记录共享订阅流程的详细日志，便于排障；生产环境建议关闭。',
-  },
-  {
-    id: 'forward_season_filter',
-    label: '启用季度过滤',
-    desc: '开启后可按季追加订阅和取消；关闭时按整部剧订阅。',
-  },
-] as const
-
 const clientOrigin = window.location.origin
+
+// FORWARD_BRIDGE_ENABLED 后端默认 True：字段缺失时按开启显示。
+const bridgeEnabled = computed(() => {
+  const v = store.current.forward_enabled
+  return v == null || v === '' ? true : truthy(v)
+})
 
 // 密钥编辑框留空表示不修改，已保存的脱敏 Token 仍代表已配置。
 const forwardTokenConfigured = computed(() =>
@@ -96,7 +95,7 @@ async function onTest(): Promise<void> {
 </script>
 
 <template>
-  <article class="svc-panel" data-panel="forward">
+  <article class="svc-panel cfg-panel" data-panel="forward">
     <PanelHeader
       :icon="FORWARD_ICON"
       service="forward"
@@ -108,6 +107,12 @@ async function onTest(): Promise<void> {
       @test="onTest"
     >
       <template #actions>
+        <FieldSwitch
+          id="forward_enabled"
+          :fallback="true"
+          :label="bridgeEnabled ? '订阅桥已启用' : '订阅桥已停用'"
+          compact
+        />
         <span
           class="status-pill"
           :class="forwardState.status"
@@ -138,86 +143,78 @@ async function onTest(): Promise<void> {
       </template>
     </PanelHeader>
     <div class="svc-panel-body">
-      <details class="svc-section" open>
-        <summary>客户端接入</summary>
-        <dl class="fwd-endpoints">
-          <div>
-            <dt>Forward 接入地址</dt>
-            <dd>
-              <code id="forward-endpoint">{{ clientOrigin }}/forward</code>
-            </dd>
-          </div>
-          <div>
-            <dt>Rex 接入地址</dt>
-            <dd>
-              <code id="rex-endpoint">{{ clientOrigin }}/rex</code>
-            </dd>
-          </div>
-        </dl>
+      <CfgSection title="客户端接入" open>
+        <CfgNote v-if="!bridgeEnabled" tone="warn">
+          订阅桥已停用：<code>/forward</code> 和 <code>/rex</code> 返回 503。
+          <code>/forward/ping</code> 和 MediaHelp 通知回调不受影响。
+        </CfgNote>
+        <p v-else class="cfg-sec-desc">
+          关闭头部的总开关后，<code>/forward</code> 和 <code>/rex</code> 返回 503。
+          <code>/forward/ping</code> 和 MediaHelp 通知回调不受影响。
+        </p>
+        <div class="cfg-grid">
+          <CfgCopy
+            label="Forward 接入地址"
+            code-id="forward-endpoint"
+            :value="`${clientOrigin}/forward`"
+            :badge="forwardAllowsAnonymous ? '匿名可访问' : '需 X-Forward-Token'"
+            :badge-tone="forwardAllowsAnonymous ? 'warn' : 'idle'"
+          />
+          <CfgCopy
+            label="Rex 接入地址"
+            code-id="rex-endpoint"
+            :value="`${clientOrigin}/rex`"
+            badge="登录会话"
+          />
+        </div>
         <p class="form-hint">
           地址按当前站点生成；经反向代理访问时，请核对对外地址和这两个入口的转发规则。
         </p>
-      </details>
+      </CfgSection>
 
-      <details class="svc-section" open>
-        <summary>共享订阅行为</summary>
-        <p class="form-hint fwd-section-hint">Forward 与 Rex 共用上游账号、订阅缓存和季度设置。</p>
-        <div class="fwd-toggles">
-          <button
-            v-for="t in BEHAVIOR_TOGGLES"
-            :key="t.id"
-            type="button"
-            class="fwd-toggle"
-            role="switch"
-            :class="{ on: truthy(store.current[t.id]) }"
-            :aria-checked="truthy(store.current[t.id])"
-            @click="store.setField(t.id, !truthy(store.current[t.id]))"
-          >
-            <span class="fwd-toggle-text">
-              <span class="fwd-toggle-label">{{ t.label }}</span>
-              <span class="fwd-toggle-desc">{{ t.desc }}</span>
-            </span>
-            <span class="fwd-toggle-switch" aria-hidden="true"
-              ><span class="fwd-toggle-knob"
-            /></span>
-          </button>
+      <CfgSection title="共享订阅行为" open>
+        <p class="cfg-sec-desc">Forward 与 Rex 共用上游账号、订阅缓存和季度设置。</p>
+        <div class="cfg-stack">
+          <FieldSwitch id="forward_debug" label="调试模式">
+            开放
+            <code>/forward/debug/sub-cache</code
+            >，可查看订阅缓存（tmdb_id、名称、季度）；这个接口只受 Forward Token 保护。
+          </FieldSwitch>
+          <FieldSwitch
+            id="forward_season_filter"
+            label="启用季度过滤"
+            desc="开启后可按季追加订阅和取消；关闭时按整部剧订阅。"
+          />
         </div>
-        <FieldInput id="forward_sub_cache_ttl" label="订阅缓存 TTL（秒）" type="number" :min="0" />
-      </details>
+        <FieldInput
+          id="forward_sub_cache_ttl"
+          label="订阅缓存 TTL"
+          type="number"
+          suffix="秒"
+          integer
+          strict
+          hint="订阅、取消和登录后会立即刷新缓存；填 0 不会关闭缓存，按 600 秒处理。"
+        />
+      </CfgSection>
 
-      <details class="svc-section">
-        <summary>上游 MediaHelp</summary>
-        <p class="form-hint fwd-section-hint">
+      <CfgSection title="上游 MediaHelp">
+        <p class="cfg-sec-desc">
           测试仅检查上游订阅接口；缺少上游 Token 时会先登录。不验证 Rex 登录会话或 Telegram
           消息送达。
         </p>
+        <CfgNote>
+          还没有上游 Token 时，测试会用这里的账号登录、把 Token 写入配置，并发出一条登录成功通知。
+        </CfgNote>
         <FieldInput
           id="forward_mediahelp_base"
           label="MediaHelp 地址"
           type="url"
           placeholder="http://192.168.1.100:8000"
         />
-        <p v-if="insecureBase" class="fwd-insecure-hint">
-          <svg
-            width="14"
-            height="14"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-          >
-            <path
-              d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"
-            />
-            <line x1="12" y1="9" x2="12" y2="13" />
-            <line x1="12" y1="17" x2="12.01" y2="17" />
-          </svg>
+        <CfgNote v-if="insecureBase" tone="warn">
           MediaHelp 地址是明文 http，用户名与密码将不加密传输。仅本机/内网可接受，公网请改用 https。
-        </p>
-        <div class="svc-grid-2">
+        </CfgNote>
+        <div class="cfg-grid">
           <FieldInput
             id="forward_mediahelp_username"
             label="MediaHelp 用户名"
@@ -234,239 +231,92 @@ async function onTest(): Promise<void> {
           <span class="fwd-test-dot" />
           {{ testResult.text }}
         </p>
-      </details>
+      </CfgSection>
 
-      <details class="svc-section">
-        <summary>Forward 鉴权</summary>
+      <CfgSection title="Forward 鉴权">
         <FieldSecret
           id="forward_token"
           label="Forward Token"
           placeholder="留空表示不修改"
           hint="仅用于 /forward 的 X-Forward-Token 请求头；Rex 不使用此 Token。"
         />
-        <div class="fwd-toggles">
-          <button
-            type="button"
-            class="fwd-toggle fwd-toggle-danger"
-            role="switch"
-            :class="{ on: truthy(store.current.forward_allow_no_token) }"
-            :aria-checked="truthy(store.current.forward_allow_no_token)"
-            @click="
-              store.setField(
-                'forward_allow_no_token',
-                !truthy(store.current.forward_allow_no_token),
-              )
-            "
-          >
-            <span class="fwd-toggle-text">
-              <span class="fwd-toggle-label">允许 Forward 无 Token 访问</span>
-              <span class="fwd-toggle-desc"
-                >仅在未配置 Forward Token 时生效；已配置时仍须提供 X-Forward-Token。</span
-              >
-            </span>
-            <span class="fwd-toggle-switch" aria-hidden="true"
-              ><span class="fwd-toggle-knob"
-            /></span>
-          </button>
-        </div>
+        <FieldSwitch
+          id="forward_allow_no_token"
+          tone="warn"
+          label="允许 Forward 无 Token 访问"
+          desc="仅在未配置 Forward Token 时生效；已配置时仍须提供 X-Forward-Token。"
+        />
         <p v-if="forwardAllowsAnonymous" class="fwd-auth-warn">
           未配置 Forward Token 时，此开关允许 /forward 接收未鉴权请求。Rex 仍须使用登录会话。
         </p>
-      </details>
+      </CfgSection>
 
-      <details class="svc-section">
-        <summary>Rex 会话</summary>
-        <p class="form-hint fwd-section-hint">
-          在 Rex 自建服务中选择账号密码模式，使用上方配置的 MediaHelp
-          用户名及其密码登录；只绑定一个上游账号。
-        </p>
+      <CfgSection title="Rex 会话">
+        <ul class="fwd-points">
+          <li>
+            在 Rex 自建服务中选择账号密码模式，使用上方配置的 MediaHelp
+            用户名及其密码登录；只绑定一个上游账号。
+          </li>
+          <li>登录成功后自动签发 Bearer 会话。已经过期的会话仍须重新登录。</li>
+          <li>Rex 保存了正确账号密码时，会在请求失败后尝试自动重登。</li>
+          <li>修改上游账号、地址或已保存密码后，请在 Rex 重新登录。</li>
+        </ul>
         <FieldInput
           id="forward_rex_session_ttl_days"
-          label="Rex 会话有效期（天）"
+          label="Rex 会话有效期"
           type="number"
+          suffix="天"
           :min="1"
           :max="365"
           :step="1"
+          integer
+          strict
           hint="默认 30 天，可设为 1–365 天；保存后用于新登录和下一次自动续期。"
         />
-        <div class="fwd-toggles">
-          <button
-            type="button"
-            class="fwd-toggle"
-            role="switch"
-            :class="{ on: truthy(store.current.forward_rex_session_auto_renew) }"
-            :aria-checked="truthy(store.current.forward_rex_session_auto_renew)"
-            @click="
-              store.setField(
-                'forward_rex_session_auto_renew',
-                !truthy(store.current.forward_rex_session_auto_renew),
-              )
-            "
-          >
-            <span class="fwd-toggle-text">
-              <span class="fwd-toggle-label">自动续期</span>
-              <span class="fwd-toggle-desc"
-                >有效会话在剩余有效期不超过一半时，随请求续满设定天数；关闭后保留已有到期时间。</span
-              >
-            </span>
-            <span class="fwd-toggle-switch" aria-hidden="true"
-              ><span class="fwd-toggle-knob"
-            /></span>
-          </button>
-        </div>
-        <p class="form-hint fwd-section-hint">
-          登录成功后自动签发 Bearer 会话。已经过期的会话仍须重新登录；Rex
-          保存了正确账号密码时，会在请求失败后尝试自动重登。 修改上游账号、地址或已保存密码后，请在
-          Rex 重新登录。
-        </p>
-        <p class="form-hint fwd-section-hint">
-          此有效期只控制 Rex 会话；Forward / Rex 访问 MediaHelp 时，仍共用上游 Token
-          和过期自动重登机制。 会话自动续期不会发送登录成功通知。
-        </p>
-        <p class="form-hint">
-          Rex 的订阅查询与增删均须使用登录会话，不受 Forward 无 Token 或公开回调开关影响。
-        </p>
-      </details>
+        <FieldSwitch
+          id="forward_rex_session_auto_renew"
+          :fallback="true"
+          label="自动续期"
+          desc="有效会话在剩余有效期不超过一半时，随请求续满设定天数；关闭后保留已有到期时间。"
+        />
+        <ul class="fwd-points">
+          <li>
+            此有效期只控制 Rex 会话；Forward / Rex 访问 MediaHelp 时，仍共用上游 Token
+            和过期自动重登机制。
+          </li>
+          <li>会话自动续期不会发送登录成功通知。</li>
+          <li>Rex 的订阅查询与增删均须使用登录会话，不受 Forward 无 Token 或公开回调开关影响。</li>
+        </ul>
+      </CfgSection>
 
-      <details class="svc-section">
-        <summary>MediaHelp 通知回调</summary>
-        <p class="form-hint fwd-section-hint">
+      <CfgSection title="MediaHelp 通知回调">
+        <p class="cfg-sec-desc">
           /notify/mediahelp 使用 MediaHelp Token 校验上游通知，不控制 Forward / Rex 客户端鉴权。
         </p>
-        <div class="fwd-toggles">
-          <button
-            type="button"
-            class="fwd-toggle fwd-toggle-danger"
-            role="switch"
-            :class="{ on: truthy(store.current.forward_allow_public_notify) }"
-            :aria-checked="truthy(store.current.forward_allow_public_notify)"
-            @click="
-              store.setField(
-                'forward_allow_public_notify',
-                !truthy(store.current.forward_allow_public_notify),
-              )
-            "
-          >
-            <span class="fwd-toggle-text">
-              <span class="fwd-toggle-label">允许公开通知回调</span>
-              <span class="fwd-toggle-desc"
-                >仅在未配置 MediaHelp Token 时生效；已配置时仍须校验 Token。</span
-              >
-            </span>
-            <span class="fwd-toggle-switch" aria-hidden="true"
-              ><span class="fwd-toggle-knob"
-            /></span>
-          </button>
-        </div>
+        <FieldSwitch
+          id="forward_allow_public_notify"
+          tone="warn"
+          label="允许公开通知回调"
+          desc="仅在未配置 MediaHelp Token 时生效；已配置时仍须校验 Token。"
+        />
         <p v-if="truthy(store.current.forward_allow_public_notify)" class="fwd-auth-warn">
           公开回调开关已开启；仅当服务端未配置 MediaHelp Token 时允许未鉴权通知，请核对服务端 Token
           配置。
         </p>
-      </details>
+      </CfgSection>
     </div>
   </article>
 </template>
 
 <style scoped>
-.fwd-endpoints {
-  display: grid;
-  gap: 12px;
-  margin: 0 0 12px;
-}
-.fwd-endpoints dt {
-  margin-bottom: 4px;
+.fwd-points {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-left: 18px;
   font-size: var(--fs-sm);
+  line-height: 1.6;
   color: var(--muted);
-}
-.fwd-endpoints dd {
-  margin: 0;
-  color: var(--text);
-  overflow-wrap: anywhere;
-}
-.fwd-section-hint {
-  margin: 0 0 12px;
-}
-
-/* 行为/鉴权开关行：与 Rapid toggle 同款轨道。 */
-.fwd-toggles {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-bottom: 14px;
-}
-.fwd-toggle {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  width: 100%;
-  text-align: left;
-  padding: 12px 14px;
-  border: 1px solid var(--border, #2a2f3a);
-  border-radius: 11px;
-  background: var(--surface-2, #1a1e27);
-  cursor: pointer;
-  transition: all var(--motion-fast, 0.15s) var(--easing, ease);
-}
-.fwd-toggle:hover {
-  border-color: var(--border-strong, #3a4150);
-}
-.fwd-toggle.on {
-  border-color: color-mix(in srgb, var(--accent, #7c5cff) 45%, var(--border, #2a2f3a));
-}
-.fwd-toggle-text {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-  flex: 1 1 auto;
-}
-.fwd-toggle-label {
-  font-size: var(--fs-base, 0.95rem);
-  font-weight: 600;
-  color: var(--text, #d0d4dc);
-}
-.fwd-toggle.on .fwd-toggle-label {
-  color: var(--text-strong, #fff);
-}
-.fwd-toggle-desc {
-  font-size: var(--fs-sm, 0.85rem);
-  line-height: 1.45;
-  color: var(--faint, #9699a6);
-}
-.fwd-toggle-switch {
-  flex: 0 0 40px;
-  width: 40px;
-  height: 22px;
-  border-radius: 999px;
-  background: var(--border-strong, #3a4150);
-  position: relative;
-  transition: background var(--motion-fast, 0.15s) var(--easing, ease);
-}
-.fwd-toggle.on .fwd-toggle-switch {
-  background: var(--accent, #7c5cff);
-}
-.fwd-toggle-knob {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  background: #fff;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
-  transition: transform var(--motion-fast, 0.15s) var(--easing, ease);
-}
-.fwd-toggle.on .fwd-toggle-knob {
-  transform: translateX(18px);
-}
-
-/* 危险开关：开启态用警示色描边/轨道，区别于普通行为开关。 */
-.fwd-toggle-danger.on {
-  border-color: color-mix(in srgb, var(--state-warning, #f59e0b) 55%, var(--border, #2a2f3a));
-  background: color-mix(in srgb, var(--state-warning, #f59e0b) 8%, var(--surface-2, #1a1e27));
-}
-.fwd-toggle-danger.on .fwd-toggle-switch {
-  background: var(--state-warning, #f59e0b);
 }
 
 /* header 警示徽章：鉴权放开时常驻。 */
@@ -483,25 +333,15 @@ async function onTest(): Promise<void> {
   border: 1px solid color-mix(in srgb, var(--state-warning, #f59e0b) 35%, transparent);
 }
 
-/* 明文 http 提示 + 鉴权放开警告：黄色注意条。 */
-.fwd-insecure-hint,
+/* 鉴权放开警告：黄色注意条。 */
 .fwd-auth-warn {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  margin: 10px 0 0;
   padding: 10px 12px;
-  font-size: 12px;
-  line-height: 1.5;
+  font-size: var(--fs-sm);
+  line-height: 1.55;
   color: var(--state-warning, #f59e0b);
   background: color-mix(in srgb, var(--state-warning, #f59e0b) 8%, transparent);
   border: 1px solid color-mix(in srgb, var(--state-warning, #f59e0b) 30%, transparent);
   border-radius: 10px;
-}
-.fwd-insecure-hint svg,
-.fwd-auth-warn svg {
-  flex: 0 0 auto;
-  margin-top: 1px;
 }
 
 /* 测试结果内联条：紧贴 MediaHelp 配置。 */
@@ -509,9 +349,8 @@ async function onTest(): Promise<void> {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin: 12px 0 0;
   padding: 9px 12px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   font-weight: 500;
   border-radius: 10px;
   background: var(--surface-2, rgb(127 127 127 / 6%));
