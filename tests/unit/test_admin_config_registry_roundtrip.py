@@ -134,6 +134,8 @@ def test_cloud115_public_config_exposes_netdisk_rapid_fields() -> None:
         "rapid_temp_resource_ttl_seconds",
         "rapid_cleanup_interval_seconds",
         "rapid_cleanup_batch_size",
+        "rapid_spool_max_bytes",
+        "rapid_spool_min_free_bytes",
     }
 
     assert rapid_fields <= set(FIELD_REGISTRY["cloud115"])
@@ -149,6 +151,8 @@ def test_cloud115_public_config_exposes_netdisk_rapid_fields() -> None:
         assert retired not in config["cloud115"]
     assert config["cloud115"]["rapid_cleanup_interval_seconds"] == 300
     assert config["cloud115"]["rapid_cleanup_batch_size"] == 20
+    assert config["cloud115"]["rapid_spool_max_bytes"] == 100 * 1024**3
+    assert config["cloud115"]["rapid_spool_min_free_bytes"] == 1024**3
 
 
 def test_cloud115_settings_and_public_projection_do_not_expose_dynamic_provider_config() -> None:
