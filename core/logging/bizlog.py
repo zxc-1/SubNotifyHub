@@ -21,6 +21,7 @@ from uuid import uuid4
 
 from core.env_utils import env_bool, env_int, env_str
 
+from .callsite import caller_stacklevel
 from .logctx import get_phase, get_span_id, inc_indent, set_phase, set_span, set_step
 
 logger = logging.getLogger(__name__)
@@ -283,13 +284,15 @@ class BizLogger:
     ) -> None:
         merged = _kv_merge(kv, more_kv)
         extra = {"kind": kind, "kv": merged, "__biz_raw_message__": str(biz_raw_message if biz_raw_message is not None else msg)}
+        # Location column: point at the business call site, not at this _emit frame.
+        stacklevel = caller_stacklevel(sys._getframe())
         if exc is not None:
             # Use the provided exception traceback (not only the current one).
             merged.setdefault("err", f"{type(exc).__name__}: {exc}")
             tb = getattr(exc, "__traceback__", None)
-            self._logger.log(level, "%s", msg, extra=extra, exc_info=(type(exc), exc, tb))
+            self._logger.log(level, "%s", msg, extra=extra, exc_info=(type(exc), exc, tb), stacklevel=stacklevel)
         else:
-            self._logger.log(level, "%s", msg, extra=extra)
+            self._logger.log(level, "%s", msg, extra=extra, stacklevel=stacklevel)
 
         if count:
             _inc_counter(kind)

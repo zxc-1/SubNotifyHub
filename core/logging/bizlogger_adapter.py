@@ -24,10 +24,12 @@ summary lines and counters.
 from __future__ import annotations
 
 import logging
+import sys
 from collections.abc import MutableMapping
 from typing import Any, Dict, Optional
 
 from .bizlog import is_detail_enabled
+from .callsite import caller_stacklevel
 from .logctx import get_kind
 
 # One-shot warning keys to avoid spamming repetitive, low-signal warnings.
@@ -48,6 +50,13 @@ def _avoid_record_attr_clash(extra: Dict[str, Any]) -> Dict[str, Any]:
             name += "_"
         out[name] = value
     return out
+
+
+def _requested_stacklevel(kwargs: MutableMapping[str, Any]) -> int:
+    try:
+        return max(1, int(kwargs.get("stacklevel") or 1))
+    except (TypeError, ValueError):
+        return 1
 
 
 def _ensure_extra(kwargs: MutableMapping[str, Any]) -> Dict[str, Any]:
@@ -99,6 +108,9 @@ class BizLoggerAdapter(logging.LoggerAdapter):
         call_extra = kwargs.get("extra")
         merged = {**(self.extra or {}), **(call_extra if isinstance(call_extra, dict) else {})}
         kwargs["extra"] = _avoid_record_attr_clash(merged)
+        # Report the business call site, not this adapter's frames. A caller's own stacklevel keeps
+        # stdlib meaning ("N-1 more frames up from where I called"), so it is added on top.
+        kwargs["stacklevel"] = caller_stacklevel(sys._getframe(1)) + _requested_stacklevel(kwargs) - 1
         return msg, kwargs
 
     def _move_custom_kwargs_to_extra(self, kwargs: MutableMapping[str, Any]) -> None:
