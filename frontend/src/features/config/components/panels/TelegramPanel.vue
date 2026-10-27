@@ -6,6 +6,8 @@
 // 主通知把 TG_CHAT_ID 原样作为 chat_id 发出（notifier/telegram/telegram_notifier.py），只能是一个目标；
 // HDHive 签到汇总按整数列表解析同一个字段（admin/routes_hdhive.py）。
 // webhook 模式且入站开启时，保存走严格校验：TG_BOT_WEBHOOK_URL 和 TG_BOT_WEBHOOK_SECRET 缺一个就回滚。
+// 「现在的效果」按 tg_bot/app/auth.py 和 dispatch_message.py 推出：入站开、用户在白名单里才放行；
+// 私聊命令只认私聊，群和频道里的按钮在配置了群白名单时还要求群在名单里。
 
 import { computed } from 'vue'
 import { storeToRefs } from 'pinia'
@@ -22,6 +24,7 @@ import BrandMark from '../BrandMark.vue'
 import { useConfigStore } from '../../store'
 import { useBackgroundCheck, useProbe } from '../../probe'
 import { isPhantom } from '../../utils'
+import { ICON } from '../../icons'
 
 const store = useConfigStore()
 const toast = useToast()
@@ -58,6 +61,45 @@ const userCount = computed(() => {
   const v = current.value.telegram_allowed_user_ids
   return Array.isArray(v) ? v.length : 0
 })
+const chatCount = computed(() => {
+  const v = current.value.telegram_allowed_chat_ids
+  return Array.isArray(v) ? v.length : 0
+})
+
+// 同一个 Bot Token 发的消息：前两项发到 Chat ID，Cookie 告警私聊白名单用户。
+const DUTIES = [
+  { key: 'notify', icon: ICON.send, text: '入库通知', to: '发到 Chat ID' },
+  { key: 'hdhive', icon: ICON.calendar, text: 'HDHive 签到汇总', to: '发到 Chat ID' },
+  { key: 'cookie', icon: ICON.alert, text: '115 Cookie 告警', to: '私聊白名单用户' },
+  { key: 'reply', icon: ICON.message, text: '命令和按钮回复', to: '回到对话里' },
+]
+
+const access = computed(() => {
+  if (!inbound.value) {
+    const off = { text: '入站已关闭', tone: 'idle' }
+    return [
+      { key: 'dm', label: '私聊命令和按钮', ...off },
+      { key: 'group', label: '群 / 频道里的按钮', ...off },
+    ]
+  }
+  if (!userCount.value) {
+    const deny = { text: '全部拒绝', tone: 'warn' }
+    return [
+      { key: 'dm', label: '私聊命令和按钮', ...deny },
+      { key: 'group', label: '群 / 频道里的按钮', ...deny },
+    ]
+  }
+  const users = `名单里的 ${userCount.value} 人`
+  return [
+    { key: 'dm', label: '私聊命令和按钮', text: users, tone: 'ok' },
+    {
+      key: 'group',
+      label: '群 / 频道里的按钮',
+      text: chatCount.value ? `${users}，限 ${chatCount.value} 个群` : `${users}，任何群`,
+      tone: 'ok',
+    },
+  ]
+})
 
 const chatKind = computed<{ text: string; tone: 'ok' | 'warn' | 'idle' } | null>(() => {
   const raw = String(current.value.telegram_chat_id ?? '').trim()
@@ -79,7 +121,7 @@ const POLL_SCALE = [
   { value: 15, label: '15' },
   { value: 25, label: '25' },
   { value: 40, label: '40' },
-  { value: 60, label: '60 秒' },
+  { value: 60, label: '60' },
 ]
 
 const chatId = computed(() => String(current.value.telegram_chat_id ?? '').trim())
@@ -177,7 +219,11 @@ async function onTest(): Promise<void> {
     />
     <div class="svc-panel-body">
       <section class="svc-section tg-top">
-        <div class="cfg-card tg-bot" :data-tone="bot.tone">
+        <div
+          class="cfg-card tg-bot"
+          :data-tone="bot.tone"
+          :data-token="!!String(current.telegram_bot_token ?? '').trim()"
+        >
           <div class="tg-bot-id">
             <span class="tg-avatar"><BrandMark name="telegram" /></span>
             <div class="tg-bot-name">
@@ -193,6 +239,16 @@ async function onTest(): Promise<void> {
             <span v-for="c in bot.caps" :key="c" class="tg-cap">{{ c }}</span>
           </div>
           <FieldSecret id="telegram_bot_token" label="Bot Token" placeholder="从 @BotFather 获取" />
+          <div class="tg-duties">
+            <span class="cfg-eyebrow">这个 BOT 负责</span>
+            <ul>
+              <li v-for="d in DUTIES" :key="d.key">
+                <span class="tg-duty-icon" aria-hidden="true" v-html="d.icon" />
+                <b>{{ d.text }}</b>
+                <small>{{ d.to }}</small>
+              </li>
+            </ul>
+          </div>
           <div class="tg-bot-foot">
             <span class="tg-bg" :data-tone="background.tone"><i />{{ background.text }}</span>
             <button
@@ -217,10 +273,17 @@ async function onTest(): Promise<void> {
               </div>
             </div>
             <div class="tg-window-body">
+              <span class="tg-day">今天</span>
               <div class="tg-msg">
                 <span class="tg-msg-poster" />
                 <span class="tg-msg-lines"><i /><i /><i /></span>
-                <span class="tg-msg-meta">12:30 ✓✓</span>
+                <span class="tg-msg-meta">
+                  12:30
+                  <svg viewBox="0 0 18 10" aria-hidden="true">
+                    <polyline points="1 5.5 4 8.5 10.5 1.5" />
+                    <polyline points="7 7.5 8 8.5 14.5 1.5" />
+                  </svg>
+                </span>
               </div>
             </div>
           </div>
@@ -248,6 +311,8 @@ async function onTest(): Promise<void> {
             </header>
             <FieldSwitch
               id="telegram_inbound_enabled"
+              class="tg-row first"
+              plain
               label="处理入站消息"
               desc="关闭后不再处理私聊命令，通知上的按钮也会失效；不影响通知发送。"
             />
@@ -286,6 +351,8 @@ async function onTest(): Promise<void> {
             </template>
             <FieldSwitch
               id="telegram_outbox_enabled"
+              class="tg-row last"
+              plain
               label="回复按会话串行发送"
               desc="Bot 回复按会话排队，保证顺序；主通知不经过这个队列。"
             />
@@ -318,6 +385,15 @@ async function onTest(): Promise<void> {
               invalid-hint="不是整数的项会被丢弃；全部无效时整次保存被拒绝"
               hint="只限制群组和频道里通知按钮的点击；群里的文字命令始终不处理。"
             />
+            <div class="tg-access">
+              <span class="cfg-eyebrow">现在的效果</span>
+              <dl>
+                <div v-for="a in access" :key="a.key" :data-tone="a.tone">
+                  <dt>{{ a.label }}</dt>
+                  <dd><i />{{ a.text }}</dd>
+                </div>
+              </dl>
+            </div>
           </div>
         </div>
       </section>
@@ -338,7 +414,7 @@ async function onTest(): Promise<void> {
   display: flex;
   flex-direction: column;
   gap: 16px;
-  padding: 22px;
+  padding: 22px 22px 0;
   background:
     radial-gradient(
       420px 180px at 50% -40px,
@@ -367,6 +443,21 @@ async function onTest(): Promise<void> {
 .tg-avatar :deep(.brand-mark svg) {
   width: 80%;
   height: 80%;
+  transition:
+    filter var(--motion-base) var(--easing),
+    opacity var(--motion-base) var(--easing);
+}
+/* 没有 Token：头像是一个灰色占位；有 Token 但没验证：半饱和 */
+.tg-bot[data-token='false'] .tg-avatar {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--text) 8%, transparent);
+}
+.tg-bot[data-token='false'] .tg-avatar :deep(.brand-mark svg) {
+  filter: grayscale(1);
+  opacity: 0.35;
+}
+.tg-bot[data-token='true'][data-tone='idle'] .tg-avatar :deep(.brand-mark svg) {
+  filter: saturate(0.45);
+  opacity: 0.8;
 }
 .tg-bot-name {
   display: flex;
@@ -417,12 +508,69 @@ async function onTest(): Promise<void> {
 .tg-cap.mono {
   font-family: 'SFMono-Regular', 'Menlo', monospace;
 }
+/* 这个 Bot 负责的几件事：两列小格 */
+.tg-duties {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.tg-duties ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 8px;
+  list-style: none;
+}
+.tg-duties li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas: 'icon text' 'icon to';
+  align-items: center;
+  column-gap: 10px;
+  padding: 9px 11px;
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--text) 3.5%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 5%, transparent);
+}
+.tg-duty-icon {
+  grid-area: icon;
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  color: #4cb8ec;
+  background: color-mix(in srgb, #26a5e4 13%, transparent);
+}
+.tg-duty-icon :deep(svg) {
+  width: 14px;
+  height: 14px;
+}
+.tg-duties b {
+  grid-area: text;
+  min-width: 0;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tg-duties small {
+  grid-area: to;
+  font-size: var(--fs-xs);
+  color: var(--text-faint);
+}
+/* 底栏：贴着卡片下沿的一条，后台检查 + 验证按钮 */
 .tg-bot-foot {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin-top: auto;
+  margin: auto -22px 0;
+  padding: 12px 22px;
+  border-top: 1px solid var(--border);
+  border-radius: 0 0 15px 15px;
+  background: color-mix(in srgb, var(--text) 2.5%, transparent);
 }
 .tg-bg {
   display: inline-flex;
@@ -441,6 +589,7 @@ async function onTest(): Promise<void> {
 }
 .tg-bg[data-tone='ok'] i {
   background: var(--state-success);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--state-success) 70%, transparent);
 }
 .tg-bg[data-tone='warn'] i {
   background: var(--state-warning);
@@ -457,7 +606,11 @@ async function onTest(): Promise<void> {
   gap: 16px;
   padding: 18px;
 }
+/* 窗口跟着卡片拉高；消息贴在底部，像真的聊天窗口 */
 .tg-window {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
   overflow: hidden;
   border-radius: 14px;
   border: 1px solid var(--border);
@@ -500,12 +653,25 @@ async function onTest(): Promise<void> {
   white-space: nowrap;
 }
 .tg-window-body {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 12px;
   padding: 16px 14px 18px;
   background-image: radial-gradient(
     color-mix(in srgb, var(--text) 7%, transparent) 1px,
     transparent 1px
   );
   background-size: 14px 14px;
+}
+.tg-day {
+  align-self: center;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  color: var(--muted);
+  background: color-mix(in srgb, var(--surface-3) 85%, transparent);
 }
 .tg-msg {
   position: relative;
@@ -548,8 +714,21 @@ async function onTest(): Promise<void> {
   position: absolute;
   right: 10px;
   bottom: 5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   font-size: 10px;
   color: #4cb8ec;
+  font-variant-numeric: tabular-nums;
+}
+.tg-msg-meta svg {
+  width: 14px;
+  height: 8px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 .tg-chat-kind {
   align-self: flex-start;
@@ -598,11 +777,87 @@ async function onTest(): Promise<void> {
   font-weight: 650;
   color: var(--text-strong);
 }
+/* 现在的效果：按入站开关和两个白名单推出来的结果 */
+.tg-access {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+.tg-access dl {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.tg-access div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: var(--fs-sm);
+}
+.tg-access dt {
+  color: var(--muted);
+}
+.tg-access dd {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 600;
+  color: var(--text);
+  text-align: right;
+}
+.tg-access dd i {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--state-idle);
+}
+.tg-access [data-tone='ok'] dd i {
+  background: var(--state-success);
+}
+.tg-access [data-tone='warn'] dd {
+  color: var(--state-warning);
+}
+.tg-access [data-tone='warn'] dd i {
+  background: var(--state-warning);
+}
+.tg-access [data-tone='idle'] dd {
+  color: var(--text-faint);
+}
+/* 列里的两个开关：不套卡片，用细线和上下内容隔开 */
+.tg-inter-col :deep(.cfg-switch.tg-row) {
+  padding: 12px 0;
+}
+.tg-inter-col :deep(.cfg-switch.tg-row.first) {
+  padding-top: 0;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+}
+.tg-inter-col :deep(.cfg-switch.tg-row.last) {
+  margin-top: 2px;
+  padding-top: 14px;
+  padding-bottom: 0;
+  border-top: 1px solid var(--border);
+}
 .tg-inter-col header span {
   font-size: var(--fs-sm);
   color: var(--text-faint);
 }
 
+@media (max-width: 480px) {
+  .tg-access div {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+  }
+  .tg-access dd {
+    text-align: left;
+  }
+}
 @media (max-width: 960px) {
   .tg-top,
   .tg-inter-card {

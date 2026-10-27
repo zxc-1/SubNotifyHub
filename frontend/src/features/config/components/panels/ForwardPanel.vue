@@ -267,7 +267,11 @@ async function onTest(): Promise<void> {
         </p>
       </section>
 
-      <CfgSection title="共享订阅行为" desc="Forward 与 Rex 共用上游账号、订阅缓存和季度设置。">
+      <CfgSection
+        class="fwd-shared"
+        title="共享订阅行为"
+        desc="Forward 与 Rex 共用上游账号、订阅缓存和季度设置。"
+      >
         <FieldSwitch id="forward_debug" label="调试模式">
           开放
           <code>/forward/debug/sub-cache</code>，可查看订阅缓存（tmdb_id、名称、季度）；这个接口只受
@@ -292,6 +296,7 @@ async function onTest(): Promise<void> {
 
       <CfgSection
         title="上游 MediaHelp"
+        :icon="ICON.server"
         collapsible
         desc="测试仅检查上游订阅接口；缺少上游 Token 时会先登录。不验证 Rex 登录会话或 Telegram 消息送达。"
         footnote="还没有上游 Token 时，测试会用这里的账号登录、把 Token 写入配置，并发出一条登录成功通知。"
@@ -323,7 +328,7 @@ async function onTest(): Promise<void> {
         </p>
       </CfgSection>
 
-      <CfgSection title="Forward 鉴权" collapsible>
+      <CfgSection title="Forward 鉴权" :icon="ICON.shield" collapsible>
         <FieldSecret
           id="forward_token"
           label="Forward Token"
@@ -341,7 +346,7 @@ async function onTest(): Promise<void> {
         </CfgNote>
       </CfgSection>
 
-      <CfgSection title="Rex 会话" collapsible>
+      <CfgSection title="Rex 会话" :icon="ICON.user" collapsible>
         <template #desc>
           在 Rex 自建服务中选择账号密码模式，使用上方配置的 MediaHelp
           用户名及其密码登录；只绑定一个上游账号。登录成功后自动签发 Bearer 会话。
@@ -382,6 +387,7 @@ async function onTest(): Promise<void> {
 
       <CfgSection
         title="MediaHelp 通知回调"
+        :icon="ICON.bell"
         collapsible
         desc="/notify/mediahelp 使用 MediaHelp Token 校验上游通知，不控制 Forward / Rex 客户端鉴权。"
       >
@@ -420,6 +426,10 @@ async function onTest(): Promise<void> {
   flex-direction: column;
   gap: 12px;
   padding-top: 20px;
+}
+/* 并排的两个开关卡片等高（多一个类名，压过全局 .cfg-form 的 align-items: start） */
+.svc-section.fwd-shared :deep(.cfg-form) {
+  align-items: stretch;
 }
 
 /* 拓扑：客户端 → 订阅桥 → 上游 */

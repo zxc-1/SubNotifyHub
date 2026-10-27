@@ -99,7 +99,7 @@ const providersEmpty = computed(
       <section class="svc-section tmdb-top">
         <div class="cfg-card tmdb-pass" :class="{ empty: !keyFilled }">
           <div class="tmdb-pass-head">
-            <span class="tmdb-pass-logo" aria-hidden="true">TMDB</span>
+            <span class="tmdb-pass-logo" aria-hidden="true">TMDB<i /></span>
             <span class="tmdb-pass-chip" :data-on="keyFilled">
               {{ keyFilled ? '已填写 v3 Key' : '未填写' }}
             </span>
@@ -114,18 +114,27 @@ const providersEmpty = computed(
             这个值以 <code>eyJ</code> 开头，像是 v4 读取令牌，不是 v3 API Key。
           </CfgNote>
           <p class="tmdb-pass-foot">
-            后端没有测试接口，填了也无法在线验证。缺 Key 后补上时，别名补全会停用 30 分钟、Rapid
-            的未匹配结果缓存 1 小时、热榜里失败的条目按退避重试，所以不会马上全部恢复。
+            <span class="tmdb-pass-foot-icon" aria-hidden="true" v-html="ICON.clock" />
+            <span>
+              后端没有测试接口，填了也无法在线验证。缺 Key 后补上时，别名补全会停用 30 分钟、Rapid
+              的未匹配结果缓存 1 小时、热榜里失败的条目按退避重试，所以不会马上全部恢复。
+            </span>
           </p>
         </div>
 
         <div class="cfg-card tmdb-uses">
-          <span class="cfg-eyebrow">用到这个 KEY 的地方</span>
+          <div class="tmdb-uses-head">
+            <span class="cfg-eyebrow">用到这个 KEY 的地方</span>
+            <span class="tmdb-uses-sum" :data-on="keyFilled">
+              {{ keyFilled ? `${USES.length} 处都可用` : `缺 Key 时这 ${USES.length} 处受影响` }}
+            </span>
+          </div>
           <ul>
             <li v-for="u in USES" :key="u.key" :data-missing="!keyFilled">
               <span class="tmdb-use-icon" aria-hidden="true" v-html="u.icon" />
               <span class="tmdb-use-name">{{ u.name }}</span>
-              <span class="tmdb-use-state">{{ keyFilled ? '可用' : u.missing }}</span>
+              <span v-if="keyFilled" class="tmdb-use-ok" title="可用" v-html="ICON.check" />
+              <span v-else class="tmdb-use-state">{{ u.missing }}</span>
             </li>
           </ul>
         </div>
@@ -261,14 +270,28 @@ const providersEmpty = computed(
   justify-content: space-between;
   gap: 12px;
 }
+/* TMDB 字标：渐变字 + 右边一截同色的圆角条（TMDB 标志的样子） */
 .tmdb-pass-logo {
-  font-size: 22px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 21px;
   font-weight: 800;
-  letter-spacing: 0.04em;
-  background: linear-gradient(90deg, #90cea1, #01b4e4);
+  line-height: 1;
+  letter-spacing: 0.05em;
+  background: linear-gradient(90deg, #90cea1, #3cbec9 60%, #01b4e4);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
+}
+.tmdb-pass-logo i {
+  width: 34px;
+  height: 13px;
+  border-radius: 7px;
+  background: linear-gradient(90deg, #3cbec9, #01b4e4);
+}
+.tmdb-pass.empty .tmdb-pass-logo i {
+  background: color-mix(in srgb, var(--text) 16%, transparent);
 }
 .tmdb-pass-chip {
   height: 24px;
@@ -284,21 +307,51 @@ const providersEmpty = computed(
   color: #4fc8ea;
   background: color-mix(in srgb, #01b4e4 14%, transparent);
 }
+/* 底注压在卡片底边：浅底小块，和上面的表单分开 */
 .tmdb-pass-foot {
+  display: flex;
+  gap: 10px;
   margin-top: auto;
-  padding-top: 14px;
-  border-top: 1px dashed var(--border);
+  padding: 12px 14px;
+  border-radius: 12px;
   font-size: var(--fs-sm);
   line-height: 1.6;
   color: var(--text-faint);
+  background: color-mix(in srgb, var(--text) 3.5%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 5%, transparent);
+  text-wrap: pretty;
+}
+.tmdb-pass-foot-icon {
+  flex: 0 0 auto;
+  display: inline-flex;
+  padding-top: 3px;
+  color: var(--muted);
+}
+.tmdb-pass-foot-icon :deep(svg) {
+  width: 13px;
+  height: 13px;
 }
 
 /* 用到 Key 的地方 */
 .tmdb-uses {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
   padding: 20px;
+}
+.tmdb-uses-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.tmdb-uses-sum {
+  font-size: var(--fs-xs);
+  color: var(--state-warning);
+  white-space: nowrap;
+}
+.tmdb-uses-sum[data-on='true'] {
+  color: var(--state-success);
 }
 .tmdb-uses ul {
   display: flex;
@@ -339,14 +392,26 @@ const providersEmpty = computed(
   justify-self: end;
   text-align: right;
   font-size: var(--fs-sm);
+  color: var(--state-warning);
+}
+.tmdb-use-ok {
+  justify-self: end;
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
   color: var(--state-success);
+  background: color-mix(in srgb, var(--state-success) 13%, transparent);
+}
+.tmdb-use-ok :deep(svg) {
+  width: 11px;
+  height: 11px;
+  stroke-width: 3;
 }
 .tmdb-uses li[data-missing='true'] .tmdb-use-icon {
   color: var(--state-warning);
   background: color-mix(in srgb, var(--state-warning) 12%, transparent);
-}
-.tmdb-uses li[data-missing='true'] .tmdb-use-state {
-  color: var(--state-warning);
 }
 
 /* 匹配流程：竖排步骤，序号之间连一条线 */
@@ -358,21 +423,21 @@ const providersEmpty = computed(
 .tmdb-step {
   position: relative;
   display: grid;
-  grid-template-columns: 36px minmax(0, 1fr);
+  grid-template-columns: 32px minmax(0, 1fr);
   gap: 16px;
   padding-bottom: 22px;
 }
 .tmdb-step::before {
   content: '';
   position: absolute;
-  left: 17px;
-  top: 36px;
+  left: 15.5px;
+  top: 32px;
   bottom: 0;
-  width: 2px;
+  width: 1px;
   background: linear-gradient(
     180deg,
-    color-mix(in srgb, #01b4e4 55%, transparent),
-    color-mix(in srgb, #90cea1 35%, transparent)
+    color-mix(in srgb, #01b4e4 70%, transparent),
+    color-mix(in srgb, #90cea1 45%, transparent)
   );
 }
 .tmdb-step.last {
@@ -386,14 +451,15 @@ const providersEmpty = computed(
   z-index: 1;
   display: inline-grid;
   place-items: center;
-  width: 36px;
-  height: 36px;
+  width: 32px;
+  height: 32px;
   border-radius: 50%;
-  font-size: var(--fs-md);
+  font-size: var(--fs-sm);
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
   color: #4fc8ea;
-  background: var(--surface-2);
-  box-shadow: inset 0 0 0 2px color-mix(in srgb, #01b4e4 60%, transparent);
+  background: color-mix(in srgb, #01b4e4 10%, var(--surface-2));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, #01b4e4 55%, transparent);
 }
 .tmdb-step.last .tmdb-step-no {
   color: #0d1a14;
@@ -405,7 +471,7 @@ const providersEmpty = computed(
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding-top: 7px;
+  padding-top: 5px;
 }
 .tmdb-step-head b {
   font-size: var(--fs-md);
@@ -413,10 +479,11 @@ const providersEmpty = computed(
   color: var(--text-strong);
 }
 .tmdb-step-main > p {
-  max-width: 760px;
+  max-width: 820px;
   font-size: var(--fs-sm);
   line-height: 1.6;
   color: var(--text-faint);
+  text-wrap: pretty;
 }
 .tmdb-step-opt {
   display: flex;
@@ -440,7 +507,8 @@ const providersEmpty = computed(
 }
 .tmdb-step.off .tmdb-step-no {
   color: var(--text-faint);
-  box-shadow: inset 0 0 0 2px var(--border-strong);
+  background: var(--surface-2);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
 }
 .tmdb-step.off::before {
   background: repeating-linear-gradient(180deg, var(--border-strong) 0 4px, transparent 4px 8px);
@@ -456,10 +524,10 @@ const providersEmpty = computed(
     grid-template-columns: minmax(0, 1fr);
   }
   .tmdb-uses li {
-    grid-template-columns: 30px minmax(0, 1fr);
+    grid-template-columns: 30px minmax(0, 1fr) auto;
   }
   .tmdb-use-state {
-    grid-column: 2;
+    grid-column: 2 / -1;
     justify-self: start;
     text-align: left;
   }

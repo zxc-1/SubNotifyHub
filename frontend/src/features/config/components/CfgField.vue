@@ -12,7 +12,7 @@ interface Props {
   required?: boolean
   disabled?: boolean
   badge?: string
-  badgeTone?: 'ok' | 'warn' | 'err' | 'idle' | 'accent'
+  badgeTone?: 'ok' | 'warn' | 'err' | 'idle' | 'accent' | 'strong'
 }
 withDefaults(defineProps<Props>(), { desc: '', badge: '', badgeTone: 'idle' })
 </script>

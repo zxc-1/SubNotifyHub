@@ -153,7 +153,8 @@ function pick(p: Preset): void {
           autocomplete="off"
           @input="setNumber(($event.target as HTMLInputElement).value)"
         />
-        <span v-if="unit" class="cfg-numbox-unit" aria-hidden="true">{{ unit }}</span>
+        <!-- 窄卡片里没有单位也占一格，几个数值框的宽度才对得齐 -->
+        <span v-if="unit || compact" class="cfg-numbox-unit" aria-hidden="true">{{ unit }}</span>
       </span>
     </div>
     <span v-if="error" :id="`${id}__error`" class="form-error" role="alert">{{ error }}</span>

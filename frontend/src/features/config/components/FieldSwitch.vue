@@ -70,7 +70,7 @@ function toggle(): void {
 </template>
 
 <style scoped>
-/* 默认是独立的描边卡片；开启时卡片轻微点亮。 */
+/* 默认是独立的描边卡片。开关状态只由轨道表达；卡片边框不跟着变色，免得一页里到处是橙边。 */
 .cfg-switch {
   display: flex;
   align-items: center;
@@ -124,9 +124,6 @@ function toggle(): void {
   background: color-mix(in srgb, var(--state-warning) 7%, var(--surface-1));
 }
 
-.cfg-switch.on:not(.compact):not(.plain):not(.tone-warn) {
-  border-color: color-mix(in srgb, var(--accent) 30%, var(--border));
-}
 /* plain：放进面板自己的卡片里，只是一行文字 + 开关 */
 .cfg-switch.plain {
   padding: 0;

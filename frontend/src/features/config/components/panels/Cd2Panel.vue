@@ -248,6 +248,7 @@ async function onTest(): Promise<void> {
             <FieldInput
               id="crawler_cd2_base_url"
               label="服务地址"
+              wide
               type="url"
               placeholder="http://127.0.0.1:19798"
               :required="mode === 'cloudapi'"
@@ -305,40 +306,46 @@ async function onTest(): Promise<void> {
             <h3>存到哪</h3>
             <span>爬虫的磁力链接会离线下载到 CD2 虚拟目录里的这个位置</span>
           </div>
-          <div class="cd2-crumbs" :data-empty="!pathParts.length" aria-hidden="true">
-            <span class="cd2-crumb root" v-html="ICON.cloud" />
-            <template v-for="(seg, i) in pathParts" :key="i">
-              <span class="cd2-crumb-sep">›</span>
-              <span class="cd2-crumb" :class="{ last: i === pathParts.length - 1 }">
-                <span v-html="ICON.folder" />{{ seg }}
-              </span>
-            </template>
-            <span v-if="!pathParts.length" class="cd2-crumb-empty">还没填保存路径</span>
-          </div>
-          <div class="cd2-dest-fields">
-            <FieldInput
-              id="crawler_cd2_save_path"
-              label="保存路径"
-              placeholder="/115/NSFW"
-              required
-              :hint="
-                savePathPreview
-                  ? '只影响之后入队的任务；已排队的任务用入队时记下的路径。'
-                  : '会自动补上开头的 /、去掉末尾的 /。'
-              "
-            />
+          <div class="cd2-trail">
+            <div class="cd2-crumbs" :data-empty="!pathParts.length" aria-hidden="true">
+              <span class="cd2-crumb root" v-html="ICON.cloud" />
+              <template v-for="(seg, i) in pathParts" :key="i">
+                <span class="cd2-crumb-sep" v-html="ICON.chevron" />
+                <span class="cd2-crumb" :class="{ last: i === pathParts.length - 1 }">
+                  <span v-html="ICON.folder" />{{ seg }}
+                </span>
+              </template>
+              <template v-if="!pathParts.length">
+                <span class="cd2-crumb-sep" v-html="ICON.chevron" />
+                <span class="cd2-crumb ghost"><span v-html="ICON.folder" />填下面的保存路径</span>
+              </template>
+            </div>
             <FieldSwitch
               id="crawler_cd2_auto_mkdir"
+              class="cd2-mkdir"
               :fallback="true"
+              plain
               label="自动创建目录"
-              desc="提交前逐级查找目录，缺的就创建。"
+              desc="提交前逐级查找，缺的就创建。"
             />
           </div>
+          <FieldInput
+            id="crawler_cd2_save_path"
+            label="保存路径"
+            placeholder="/115/NSFW"
+            required
+            :hint="
+              savePathPreview
+                ? '只影响之后入队的任务；已排队的任务用入队时记下的路径。'
+                : '会自动补上开头的 /、去掉末尾的 /。'
+            "
+          />
         </div>
       </section>
 
       <CfgSection
         title="任务进度查询"
+        :icon="ICON.activity"
         collapsible
         footnote="只在查询任务进度的最后一级兜底里使用：某些 CD2 gRPC 版本要填了才能查到离线任务进度。和提交无关。"
       >
@@ -352,6 +359,7 @@ async function onTest(): Promise<void> {
 
       <CfgSection
         title="回调鉴权"
+        :icon="ICON.key"
         :meta="secretMissing ? '未设置 Secret' : '已设置 Secret'"
         collapsible
         footnote="任务完成主要靠后台轮询发现；CD2 不一定会调用这个接口，回调只是补充。"
@@ -426,7 +434,7 @@ async function onTest(): Promise<void> {
   border-color: var(--border-strong);
 }
 .cd2-mode.active {
-  border-color: color-mix(in srgb, #4f8cff 60%, transparent);
+  border-color: color-mix(in srgb, #4f8cff 50%, transparent);
   background:
     radial-gradient(
       300px 120px at 0% 0%,
@@ -499,12 +507,15 @@ async function onTest(): Promise<void> {
 .cd2-mode.active .cd2-mode-points {
   color: var(--muted);
 }
-.cd2-fields,
-.cd2-dest-fields {
+.cd2-fields {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px 20px;
   align-items: start;
+}
+/* 服务地址独占一行，账号密码（或 gRPC 地址和 Token）两两成对 */
+.cd2-fields > :deep(.cfg-span) {
+  grid-column: 1 / -1;
 }
 /* 测试结果条 */
 .cd2-result {
@@ -531,8 +542,7 @@ async function onTest(): Promise<void> {
   overflow-wrap: anywhere;
 }
 .cd2-result[data-tone='ok'] {
-  color: var(--state-success);
-  border-color: color-mix(in srgb, var(--state-success) 35%, var(--border));
+  color: var(--text);
 }
 .cd2-result[data-tone='ok'] i {
   background: var(--state-success);
@@ -557,16 +567,29 @@ async function onTest(): Promise<void> {
   font-size: var(--fs-xs);
   color: var(--text-faint);
 }
-/* 保存路径：一串目录 */
+/* 保存路径：左边一串目录，右边「缺了就建」的开关 */
+.cd2-trail {
+  display: flex;
+  align-items: center;
+  border-radius: 13px;
+  border: 1px solid var(--border);
+  background: var(--surface-1);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.12);
+}
 .cd2-crumbs {
+  flex: 1 1 auto;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  padding: 16px;
-  border-radius: 13px;
-  border: 1px dashed var(--border-strong);
-  background: var(--surface-1);
+  gap: 6px;
+  min-width: 0;
+  padding: 14px 16px;
+}
+.cd2-trail :deep(.cfg-switch.cd2-mkdir) {
+  flex: 0 0 272px;
+  align-self: stretch;
+  padding: 12px 16px;
+  border-left: 1px solid var(--border);
 }
 .cd2-crumb {
   display: inline-flex;
@@ -604,17 +627,33 @@ async function onTest(): Promise<void> {
   color: #7aa7ff;
 }
 .cd2-crumb-sep {
+  display: inline-flex;
   color: var(--text-faint);
 }
-.cd2-crumb-empty {
+.cd2-crumb-sep :deep(svg) {
+  width: 12px;
+  height: 12px;
+}
+.cd2-crumb.ghost {
   font-size: var(--fs-sm);
-  color: var(--state-warning);
+  font-weight: 400;
+  color: var(--text-faint);
+  background: transparent;
+  border: 1px dashed var(--border-strong);
 }
 @media (max-width: 720px) {
   .cd2-modes,
-  .cd2-fields,
-  .cd2-dest-fields {
+  .cd2-fields {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .cd2-trail {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .cd2-trail :deep(.cfg-switch.cd2-mkdir) {
+    flex: 0 0 auto;
+    border-left: 0;
+    border-top: 1px solid var(--border);
   }
   .cd2-conn,
   .cd2-dest {

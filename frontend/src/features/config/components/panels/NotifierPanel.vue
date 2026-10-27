@@ -83,6 +83,10 @@ const maxRetry = computed(() => num('notifier_notifier_max_retry', 3))
 const backoffBase = computed(() => num('notifier_notifier_backoff_base', 2))
 const backoffMax = computed(() => num('notifier_notifier_backoff_max', 60))
 const jitter = computed(() => num('notifier_notifier_jitter', 0.1))
+const jitterHint = computed(() => {
+  const pct = Math.round(Math.min(Math.max(jitter.value, 0), 1) * 100)
+  return pct > 0 ? `±${pct}% 随机浮动，避免一起重试。` : '0 不抖动，最多 0.5。'
+})
 
 // 每一列标题右侧的读数：数字和单位分开排。
 function split(text: string): { n: string; u: string } {
@@ -208,10 +212,16 @@ async function onTest(): Promise<void> {
 
         <div class="cfg-card ntf-pipe" :class="{ dry: dryRun }" aria-label="一条通知经过的四个环节">
           <div v-for="st in stages" :key="st.key" class="ntf-stage" :data-stage="st.key">
+            <span
+              v-if="st.no > 1"
+              class="ntf-stage-arrow"
+              aria-hidden="true"
+              v-html="ICON.chevron"
+            />
             <header class="ntf-stage-head">
               <span class="ntf-stage-no">{{ st.no }}</span>
               <span class="ntf-stage-title">{{ st.title }}</span>
-              <span class="ntf-stage-value">
+              <span class="ntf-stage-value" :class="{ 'is-text': !/^\d/.test(st.value.n) }">
                 <b>{{ st.value.n }}</b
                 ><small v-if="st.value.u">{{ st.value.u }}</small>
               </span>
@@ -280,7 +290,10 @@ async function onTest(): Promise<void> {
                 compact
                 hint="队列满时最多等这么久，超时写入死信。"
               />
-              <p class="ntf-warn">保存容量和并发会重启通知 worker：等待中的延迟重试会写入死信。</p>
+              <p class="ntf-warn">
+                <span aria-hidden="true" v-html="ICON.alert" />
+                <span>保存容量和并发会重启通知 worker：等待中的延迟重试会写入死信。</span>
+              </p>
             </div>
 
             <div v-else-if="st.key === 'agg'" class="ntf-stage-body">
@@ -390,7 +403,8 @@ async function onTest(): Promise<void> {
             </div>
             <ol class="ntf-bars" aria-label="每次重试前的等待">
               <li class="ntf-bar-end">
-                <span class="ntf-bar-cap">首次发送</span>
+                <span class="ntf-bar-mark" />
+                <span class="ntf-bar-cap">首发</span>
               </li>
               <li v-for="t in timeline" :key="t.k" class="ntf-bar">
                 <span class="ntf-bar-area">
@@ -405,11 +419,13 @@ async function onTest(): Promise<void> {
                 <span class="ntf-bar-k">第 {{ t.k }} 次</span>
               </li>
               <li class="ntf-bar-end dead">
+                <span class="ntf-bar-mark" />
                 <span class="ntf-bar-cap">死信</span>
               </li>
             </ol>
             <p class="ntf-note">
-              4xx 错误和缺少 Token、Chat ID 这类配置错误不重试，直接写入死信。对方返回 Retry-After
+              柱子实色是最短等待，浅色到抖动上限。4xx 错误和缺少 Token、Chat ID
+              这类配置错误不重试，直接写入死信；对方返回 Retry-After
               时，等待不少于它（同样受封顶限制）。
             </p>
           </div>
@@ -452,7 +468,7 @@ async function onTest(): Promise<void> {
               :step="0.05"
               strict
               compact
-              hint="0–0.5，避免一起重试。"
+              :hint="jitterHint"
             />
           </div>
         </div>
@@ -484,18 +500,25 @@ async function onTest(): Promise<void> {
 .ntf-stage:first-child {
   border-left: 0;
 }
-.ntf-stage + .ntf-stage::before {
-  content: '';
+/* 列与列之间压在分隔线上的小箭头；颜色跟随当前强调色 */
+.ntf-stage-arrow {
   position: absolute;
-  left: -9px;
-  top: 30px;
+  left: -10px;
+  top: 29px;
   z-index: 1;
-  width: 16px;
-  height: 16px;
+  display: inline-grid;
+  place-items: center;
+  width: 19px;
+  height: 19px;
   border-radius: 50%;
-  background: var(--surface-2) center / 10px no-repeat;
-  box-shadow: 0 0 0 1px var(--border);
-  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23e85d04' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'><polyline points='9 18 15 12 9 6'/></svg>");
+  color: var(--accent-text);
+  background: var(--surface-2);
+  box-shadow: 0 0 0 1px var(--border-strong);
+}
+.ntf-stage-arrow :deep(svg) {
+  width: 11px;
+  height: 11px;
+  stroke-width: 3;
 }
 .ntf-stage-head {
   display: grid;
@@ -548,6 +571,12 @@ async function onTest(): Promise<void> {
   font-size: var(--fs-sm);
   color: var(--text-faint);
 }
+/* 读数是文字（关闭、Telegram）时小一号，免得比数字还抢眼 */
+.ntf-stage-value.is-text b {
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
 .ntf-pipe.dry [data-stage='channel'] .ntf-stage-value b {
   color: var(--state-warning);
 }
@@ -572,9 +601,25 @@ async function onTest(): Promise<void> {
   font-size: var(--fs-xs);
   line-height: 1.6;
   color: var(--text-faint);
+  text-wrap: pretty;
 }
 .ntf-warn {
-  color: color-mix(in srgb, var(--state-warning) 75%, var(--text));
+  display: flex;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  color: color-mix(in srgb, var(--state-warning) 80%, var(--text));
+  background: color-mix(in srgb, var(--state-warning) 8%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--state-warning) 22%, transparent);
+}
+.ntf-warn > span:first-child {
+  flex: 0 0 auto;
+  display: inline-flex;
+  padding-top: 2px;
+}
+.ntf-warn :deep(svg) {
+  width: 13px;
+  height: 13px;
 }
 
 /* 渠道：窄行，品牌标识 + 名字 + 开关 */
@@ -593,9 +638,6 @@ async function onTest(): Promise<void> {
 }
 .ntf-channel:hover {
   border-color: var(--border-strong);
-}
-.ntf-channel.on {
-  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
 }
 .ntf-channel:focus-visible {
   outline: 2px solid var(--accent);
@@ -725,19 +767,23 @@ async function onTest(): Promise<void> {
 }
 .ntf-bar-col {
   position: relative;
-  width: min(48px, 100%);
+  width: min(40px, 100%);
   min-height: 6px;
-  border-radius: 8px 8px 2px 2px;
-  background: color-mix(in srgb, var(--accent) 26%, transparent);
+  border-radius: 7px 7px 2px 2px;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--accent) 55%, transparent);
 }
 .ntf-bar-col i {
   position: absolute;
   left: 0;
   right: 0;
   bottom: 0;
-  border-radius: inherit;
-  background: linear-gradient(180deg, var(--accent-2), var(--accent));
-  box-shadow: 0 0 14px -4px var(--accent-glow);
+  border-radius: 4px 4px 2px 2px;
+  background: linear-gradient(
+    180deg,
+    var(--accent-2),
+    color-mix(in srgb, var(--accent) 85%, transparent)
+  );
 }
 .ntf-bar-val {
   position: absolute;
@@ -759,34 +805,37 @@ async function onTest(): Promise<void> {
   color: var(--text-faint);
   white-space: nowrap;
 }
+/* 两端：基线上一个点（首发）/ 方块（死信），文字和「第 k 次」在同一行 */
 .ntf-bar-end {
-  flex: 0 0 auto;
+  flex: 0 0 32px;
   display: flex;
-  flex-direction: column-reverse;
+  flex-direction: column;
   align-items: center;
-  justify-content: flex-start;
-  gap: 8px;
-  padding-bottom: 19px;
+  justify-content: flex-end;
 }
-.ntf-bar-end::before {
-  content: '';
-  width: 10px;
-  height: 10px;
+.ntf-bar-mark {
+  width: 9px;
+  height: 9px;
+  margin-bottom: -4.5px;
   border-radius: 50%;
   background: var(--accent);
-  box-shadow: 0 0 10px var(--accent-glow);
+  box-shadow:
+    0 0 0 3px var(--surface-2),
+    0 0 10px var(--accent-glow);
 }
-.ntf-bar-end.dead::before {
-  border-radius: 3px;
+.ntf-bar-end.dead .ntf-bar-mark {
+  border-radius: 2px;
   background: var(--state-error);
-  box-shadow: none;
+  box-shadow: 0 0 0 3px var(--surface-2);
 }
 .ntf-bar-cap {
-  writing-mode: vertical-rl;
+  flex: 0 0 24px;
+  display: flex;
+  align-items: flex-end;
   font-size: var(--fs-xs);
   font-weight: 600;
-  letter-spacing: 0.1em;
-  color: var(--text-faint);
+  color: var(--muted);
+  white-space: nowrap;
 }
 .ntf-bar-end.dead .ntf-bar-cap {
   color: var(--state-error);
@@ -813,7 +862,7 @@ async function onTest(): Promise<void> {
   .ntf-stage:nth-child(n + 3) {
     border-top: 1px solid var(--border);
   }
-  .ntf-stage:nth-child(3)::before {
+  .ntf-stage:nth-child(3) .ntf-stage-arrow {
     display: none;
   }
 }
@@ -836,7 +885,7 @@ async function onTest(): Promise<void> {
   .ntf-stage + .ntf-stage {
     border-top: 1px solid var(--border);
   }
-  .ntf-stage + .ntf-stage::before {
+  .ntf-stage-arrow {
     display: none;
   }
 }

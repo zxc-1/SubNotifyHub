@@ -130,7 +130,7 @@ function onPaste(e: ClipboardEvent): void {
     :desc="descText"
     :desc-id="`${id}__hint`"
     :badge="badge"
-    :badge-tone="items.length ? 'accent' : 'idle'"
+    :badge-tone="items.length ? 'strong' : 'idle'"
     :class="{ 'cfg-span': wide }"
   >
     <div class="cfg-tags" :class="{ 'has-invalid': invalidCount > 0 }" :data-field="id">

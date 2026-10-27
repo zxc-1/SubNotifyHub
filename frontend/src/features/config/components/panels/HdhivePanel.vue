@@ -152,6 +152,14 @@ function avatarFor(username: string): string {
   return (username || '?').slice(0, 1).toUpperCase()
 }
 
+// 头像底色按用户名固定取一个，几个账号并排时一眼分得开。
+const AVATAR_HUES = ['#f97316', '#8b5cf6', '#0ea5e9', '#10b981', '#ec4899', '#eab308']
+function avatarHue(username: string): string {
+  let h = 0
+  for (const ch of String(username)) h = (h * 31 + ch.charCodeAt(0)) >>> 0
+  return AVATAR_HUES[h % AVATAR_HUES.length]
+}
+
 const summary = computed(() => {
   let ok = 0
   let err = 0
@@ -247,9 +255,9 @@ const cronMinutes = computed<number | null>(() => {
   return hh <= 23 && mm <= 59 ? hh * 60 + mm : null
 })
 const dial = computed(() => {
-  const ticks = [0, 6, 12, 18].map((h) => {
-    const o = pointAt(h * 60, R + 14)
-    return { h, x: o.x, y: o.y }
+  const ticks = [0, 3, 6, 9, 12, 15, 18, 21].map((h) => {
+    const o = pointAt(h * 60, R + 15)
+    return { h, x: o.x, y: o.y, major: h % 6 === 0 }
   })
   const hourMarks = Array.from({ length: 24 }, (_, h) => {
     const a = pointAt(h * 60, R - 8)
@@ -275,7 +283,7 @@ const nextDot = computed(() => {
   const next = Date.parse(String(store.current.hdhive_checkin_next_run_at ?? ''))
   if (!Number.isFinite(next)) return null
   const d = new Date(next)
-  return pointAt(d.getHours() * 60 + d.getMinutes())
+  return pointAt(d.getHours() * 60 + d.getMinutes(), R - 21)
 })
 const dialCenter = computed(() => {
   if (!checkinOn.value) return { big: '未开启', small: '仍可手动签到' }
@@ -502,9 +510,12 @@ async function runCheckinOne(username: string): Promise<void> {
             :data-tone="accountStatus(acc).tone"
           >
             <header class="hd-acc-head">
-              <span class="hd-avatar" aria-hidden="true">{{
-                avatarFor(String(acc.username))
-              }}</span>
+              <span
+                class="hd-avatar"
+                aria-hidden="true"
+                :style="{ '--hue': avatarHue(String(acc.username)) }"
+                >{{ avatarFor(String(acc.username)) }}</span
+              >
               <span class="hd-acc-id">
                 <span class="hd-acc-name">{{ acc.username }}</span>
                 <span class="hd-acc-remark">{{ acc.remark || '未填备注' }}</span>
@@ -581,48 +592,64 @@ async function runCheckinOne(username: string): Promise<void> {
         </div>
         <div class="cfg-card hd-sched" :class="{ off: !checkinOn }">
           <div class="hd-dial">
-            <svg viewBox="0 0 180 180" aria-hidden="true">
-              <defs>
-                <linearGradient id="hdArc" x1="0" y1="0" x2="1" y2="1">
-                  <stop offset="0" stop-color="var(--accent-2)" />
-                  <stop offset="1" stop-color="var(--accent)" />
-                </linearGradient>
-              </defs>
-              <circle class="hd-dial-ring" cx="90" cy="90" :r="R" />
-              <line
-                v-for="m in dial.hourMarks"
-                :key="m.h"
-                class="hd-dial-mark"
-                :class="{ major: m.h % 6 === 0 }"
-                :x1="m.a.x"
-                :y1="m.a.y"
-                :x2="m.b.x"
-                :y2="m.b.y"
-              />
-              <path v-if="dial.arc" class="hd-dial-arc" :d="dial.arc" />
-              <circle v-if="dial.dot" class="hd-dial-dot" :cx="dial.dot.x" :cy="dial.dot.y" r="7" />
-              <circle v-if="nextDot" class="hd-dial-next" :cx="nextDot.x" :cy="nextDot.y" r="4" />
-              <text
-                v-for="t in dial.ticks"
-                :key="t.h"
-                class="hd-dial-hour"
-                :x="t.x"
-                :y="t.y"
-                text-anchor="middle"
-                dominant-baseline="central"
-              >
-                {{ t.h }}
-              </text>
-            </svg>
-            <div class="hd-dial-center">
-              <b :class="{ bad: checkinOn && !dial.ok }">{{ dialCenter.big }}</b>
-              <small>{{ dialCenter.small }}</small>
+            <div class="hd-dial-face">
+              <svg viewBox="0 0 180 180" aria-hidden="true">
+                <defs>
+                  <linearGradient id="hdArc" x1="0" y1="0" x2="1" y2="1">
+                    <stop offset="0" stop-color="var(--accent-2)" />
+                    <stop offset="1" stop-color="var(--accent)" />
+                  </linearGradient>
+                </defs>
+                <circle class="hd-dial-ring" cx="90" cy="90" :r="R" />
+                <line
+                  v-for="m in dial.hourMarks"
+                  :key="m.h"
+                  class="hd-dial-mark"
+                  :class="{ major: m.h % 6 === 0 }"
+                  :x1="m.a.x"
+                  :y1="m.a.y"
+                  :x2="m.b.x"
+                  :y2="m.b.y"
+                />
+                <path v-if="dial.arc" class="hd-dial-arc" :d="dial.arc" />
+                <circle
+                  v-if="dial.dot"
+                  class="hd-dial-dot"
+                  :cx="dial.dot.x"
+                  :cy="dial.dot.y"
+                  r="7"
+                />
+                <circle v-if="nextDot" class="hd-dial-next" :cx="nextDot.x" :cy="nextDot.y" r="4" />
+                <text
+                  v-for="t in dial.ticks"
+                  :key="t.h"
+                  class="hd-dial-hour"
+                  :class="{ major: t.major }"
+                  :x="t.x"
+                  :y="t.y"
+                  text-anchor="middle"
+                  dominant-baseline="central"
+                >
+                  {{ t.h }}
+                </text>
+              </svg>
+              <div class="hd-dial-center">
+                <b :class="{ bad: checkinOn && !dial.ok }">{{ dialCenter.big }}</b>
+                <small>{{ dialCenter.small }}</small>
+              </div>
             </div>
+            <ul class="hd-dial-legend" aria-hidden="true">
+              <li v-if="scheduleMode === 'random'"><i class="arc" />签到窗口</li>
+              <li v-else><i class="dot" />签到时刻</li>
+              <li v-if="nextDot"><i class="next" />下次</li>
+            </ul>
           </div>
 
           <div class="hd-sched-form">
             <FieldSwitch
               id="hdhive_checkin_enabled"
+              class="hd-sched-switch"
+              plain
               label="每日自动签到"
               desc="开启和关闭都要重启服务才生效；关闭后仍可手动签到。"
             />
@@ -843,27 +870,41 @@ async function runCheckinOne(username: string): Promise<void> {
   color: var(--text-faint);
 }
 .hdhive-acc {
+  --tone: transparent;
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 10px;
   min-width: 0;
-  padding: 14px 16px;
+  padding: 16px 16px 14px;
   border-radius: 14px;
   border: 1px solid var(--border);
   background: var(--surface-2);
+  box-shadow: var(--cfg-card-shadow);
+  overflow: hidden;
   transition: border-color var(--motion-fast) var(--easing);
 }
 .hdhive-acc:hover {
   border-color: var(--border-strong);
 }
+/* 状态只染卡片顶边一条细线，卡片本身保持中性 */
+.hdhive-acc::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: linear-gradient(90deg, var(--tone), transparent 85%);
+}
 .hdhive-acc[data-tone='ok'] {
-  border-color: color-mix(in srgb, var(--state-success) 28%, var(--border));
+  --tone: var(--state-success);
 }
 .hdhive-acc[data-tone='warn'] {
-  border-color: color-mix(in srgb, var(--state-warning) 35%, var(--border));
+  --tone: var(--state-warning);
 }
 .hdhive-acc[data-tone='err'] {
-  border-color: color-mix(in srgb, var(--state-error) 35%, var(--border));
+  --tone: var(--state-error);
 }
 .hd-acc-head {
   display: flex;
@@ -882,9 +923,15 @@ async function runCheckinOne(username: string): Promise<void> {
   border-radius: 11px;
   font-size: var(--fs-lg);
   font-weight: 700;
-  color: var(--text-on-accent);
-  background: linear-gradient(135deg, var(--accent), var(--accent-2));
-  box-shadow: 0 4px 12px -4px var(--accent-glow);
+  color: #fff;
+  background: linear-gradient(
+    150deg,
+    color-mix(in srgb, var(--hue, var(--accent)) 72%, #fff),
+    var(--hue, var(--accent)) 70%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.25),
+    0 6px 14px -8px var(--hue, var(--accent));
 }
 .hd-avatar::after {
   content: '';
@@ -988,6 +1035,17 @@ async function runCheckinOne(username: string): Promise<void> {
   padding-top: 10px;
   border-top: 1px solid var(--border);
 }
+/* 删除平时是灰字，悬停才变红：一排三个账号时不会有三块红色 */
+.hd-acc-actions .btn.btn-danger-ghost {
+  margin-left: auto;
+  color: var(--text-faint);
+  border-color: transparent;
+}
+.hd-acc-actions .btn.btn-danger-ghost:hover:not(:disabled) {
+  color: var(--state-error);
+  border-color: color-mix(in srgb, var(--state-error) 40%, transparent);
+  background: color-mix(in srgb, var(--state-error) 10%, transparent);
+}
 /* 自动签到：左边表盘，右边设置 */
 .hd-sched {
   display: grid;
@@ -996,8 +1054,11 @@ async function runCheckinOne(username: string): Promise<void> {
 }
 .hd-dial {
   position: relative;
-  display: grid;
-  place-items: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
   padding: 24px;
   border-right: 1px solid var(--border);
   background: radial-gradient(
@@ -1005,6 +1066,11 @@ async function runCheckinOne(username: string): Promise<void> {
     color-mix(in srgb, var(--accent) 8%, transparent),
     transparent 70%
   );
+}
+.hd-dial-face {
+  position: relative;
+  width: 200px;
+  height: 200px;
 }
 .hd-dial svg {
   width: 200px;
@@ -1041,12 +1107,18 @@ async function runCheckinOne(username: string): Promise<void> {
   fill: #fff;
   stroke: var(--accent);
   stroke-width: 2;
+  filter: drop-shadow(0 0 4px var(--accent-glow));
 }
 .hd-dial-hour {
-  font-size: 10px;
-  font-weight: 600;
-  fill: var(--text-faint);
+  font-size: 8.5px;
+  font-weight: 500;
+  fill: color-mix(in srgb, var(--text) 32%, transparent);
   font-variant-numeric: tabular-nums;
+}
+.hd-dial-hour.major {
+  font-size: 10px;
+  font-weight: 650;
+  fill: var(--text-faint);
 }
 .hd-dial-center {
   position: absolute;
@@ -1072,6 +1144,42 @@ async function runCheckinOne(username: string): Promise<void> {
   font-size: var(--fs-xs);
   color: var(--text-faint);
 }
+/* 表盘下面的图例：弧 = 签到窗口，白点 = 下次 */
+.hd-dial-legend {
+  display: flex;
+  gap: 14px;
+  list-style: none;
+  font-size: var(--fs-xs);
+  color: var(--text-faint);
+}
+.hd-dial-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.hd-dial-legend i {
+  width: 14px;
+  height: 6px;
+  border-radius: 3px;
+  background: linear-gradient(90deg, var(--accent-2), var(--accent));
+}
+.hd-dial-legend i.dot,
+.hd-dial-legend i.next {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+.hd-dial-legend i.dot {
+  background: var(--accent);
+}
+.hd-dial-legend i.next {
+  background: #fff;
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+.hd-sched.off .hd-dial-legend i {
+  background: color-mix(in srgb, var(--text) 25%, transparent);
+  box-shadow: none;
+}
 .hd-sched.off .hd-dial-arc,
 .hd-sched.off .hd-dial-dot {
   stroke: color-mix(in srgb, var(--text) 25%, transparent);
@@ -1090,6 +1198,10 @@ async function runCheckinOne(username: string): Promise<void> {
   gap: 16px;
   min-width: 0;
   padding: 22px 24px;
+}
+.hd-sched-form :deep(.cfg-switch.hd-sched-switch) {
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--border);
 }
 .hd-window-inputs {
   display: flex;

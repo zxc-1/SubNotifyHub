@@ -13,7 +13,6 @@ import FieldSecret from '../FieldSecret.vue'
 import FieldSwitch from '../FieldSwitch.vue'
 import FieldTune from '../FieldTune.vue'
 import CfgHero from '../CfgHero.vue'
-import BrandMark from '../BrandMark.vue'
 import { useConfigStore } from '../../store'
 import { useBackgroundCheck, useProbe } from '../../probe'
 import { ICON } from '../../icons'
@@ -37,9 +36,9 @@ const WAIT_PRESETS = [
 
 // 地址和 Key 用在哪：都是本服务主动访问 Emby 的地方。
 const USES = [
-  { key: 'art', icon: ICON.image, title: '海报和背景图', desc: '通知和页面里的图片地址' },
+  { key: 'art', icon: ICON.image, title: '海报和背景图', desc: '通知和页面里的图片' },
   { key: 'wait', icon: ICON.clock, title: '缺横图时回查', desc: '就是下面的等横图' },
-  { key: 'home', icon: ICON.film, title: '首页统计', desc: '媒体总数和「最近入库」' },
+  { key: 'home', icon: ICON.film, title: '首页统计', desc: '媒体总数、最近入库' },
   { key: 'dedup', icon: ICON.layers, title: '媒体去重', desc: '扫描媒体库找重复' },
 ]
 
@@ -60,16 +59,18 @@ const workerCount = computed(() => {
   return Number.isFinite(n) && n > 0 ? n : 3
 })
 
-// 时间线上的刻度：每次询问 Emby 的时刻。太长时只画均匀的点，不标数字。
+// 时间线上的刻度：每次询问 Emby 的时刻。点多时隔几个标一次秒数，最多标 6 个；太长时只画均匀的点。
 const ticks = computed(() => {
   if (!waiting.value) return []
   const max = waitSeconds.value
+  const exact = max / POLL_INTERVAL <= 20
   const count = Math.min(Math.floor(max / POLL_INTERVAL), 20)
+  const every = count <= 8 ? 1 : Math.ceil(count / 6)
   const out: Array<{ at: number; label: string }> = []
   for (let k = 1; k <= count; k++) {
-    const t = max / POLL_INTERVAL <= 20 ? k * POLL_INTERVAL : Math.round((k * max) / count)
+    const t = exact ? k * POLL_INTERVAL : Math.round((k * max) / count)
     if (t >= max) break
-    out.push({ at: (t / max) * 100, label: count <= 6 ? `${t}s` : '' })
+    out.push({ at: (t / max) * 100, label: exact && k % every === 0 ? `${t}s` : '' })
   }
   return out
 })
@@ -134,15 +135,21 @@ async function onTest(): Promise<void> {
     <div class="svc-panel-body">
       <section class="svc-section emby-body">
         <div class="cfg-card emby-console">
-          <div class="emby-id" :data-tone="identity.tone">
-            <span class="emby-id-mark"><BrandMark name="emby" /></span>
+          <div class="emby-id" :data-tone="identity.tone" :data-empty="!host">
+            <span class="emby-app" aria-hidden="true">
+              <svg viewBox="0 0 24 24">
+                <path
+                  d="M8.2 5.3v13.4a.8.8 0 0 0 1.22.68l10.4-6.7a.8.8 0 0 0 0-1.36L9.42 4.62a.8.8 0 0 0-1.22.68z"
+                />
+              </svg>
+            </span>
             <span class="cfg-eyebrow">EMBY 服务器</span>
             <strong class="emby-id-name">{{ identity.title }}</strong>
             <dl class="emby-facts">
-              <template v-for="f in facts" :key="f.k">
+              <div v-for="f in facts" :key="f.k">
                 <dt>{{ f.k }}</dt>
                 <dd :class="{ mono: f.mono }">{{ f.v }}</dd>
-              </template>
+              </div>
             </dl>
             <p v-if="probe.message" class="emby-id-msg">{{ probe.message }}</p>
             <p class="emby-id-bg" :data-tone="background.tone">
@@ -171,9 +178,10 @@ async function onTest(): Promise<void> {
               label="API Key"
               placeholder="在 Emby 管理后台生成"
             />
-            <p class="emby-note">
-              通知由 Emby 推送触发，不填这两项也能收到；它们只用于本服务主动访问 Emby：
-            </p>
+            <div class="emby-uses-head">
+              <b>地址和 Key 只用于本服务主动访问 Emby</b>
+              <small>通知由 Emby 推送触发，不填也能收到</small>
+            </div>
             <ul class="emby-uses">
               <li v-for="u in USES" :key="u.key">
                 <span class="emby-use-icon" aria-hidden="true" v-html="u.icon" />
@@ -278,17 +286,32 @@ async function onTest(): Promise<void> {
     transparent 62%
   );
 }
-.emby-id-mark {
+/* Emby 的应用图标：绿色圆角方块 + 白色播放三角 */
+.emby-app {
   display: inline-grid;
   place-items: center;
   width: 52px;
   height: 52px;
-  margin-bottom: 8px;
+  margin-bottom: 10px;
   border-radius: 15px;
-  background: var(--surface-1);
+  background: linear-gradient(150deg, #6fcf5f, #3f9a3a 72%);
   box-shadow:
-    inset 0 0 0 1px color-mix(in srgb, var(--brand) 30%, var(--border)),
-    0 10px 24px -14px color-mix(in srgb, var(--brand) 70%, transparent);
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.18),
+    0 12px 26px -12px color-mix(in srgb, var(--brand) 80%, transparent);
+}
+/* 还没填地址：图标退成灰色占位 */
+.emby-id[data-empty='true'] .emby-app {
+  filter: grayscale(1);
+  opacity: 0.4;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+.emby-app svg {
+  width: 24px;
+  height: 24px;
+  margin-left: 3px;
+  fill: #fff;
+  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.18));
 }
 .emby-id-name {
   font-size: 22px;
@@ -304,20 +327,29 @@ async function onTest(): Promise<void> {
 .emby-id[data-tone='idle'] .emby-id-name {
   color: var(--muted);
 }
+/* 规格表：一行一项，标签靠左、取值靠右，行间细线 */
 .emby-facts {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 6px 14px;
   width: 100%;
-  margin-top: 10px;
+  margin-top: 12px;
   font-size: var(--fs-sm);
+  border-top: 1px solid var(--border);
+}
+.emby-facts div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
 }
 .emby-facts dt {
+  flex: 0 0 auto;
   color: var(--text-faint);
 }
 .emby-facts dd {
   min-width: 0;
   color: var(--text);
+  text-align: right;
   overflow-wrap: anywhere;
 }
 .emby-facts dd.mono {
@@ -334,7 +366,7 @@ async function onTest(): Promise<void> {
   display: flex;
   align-items: center;
   gap: 7px;
-  margin-top: 4px;
+  margin: 6px 0 16px;
   font-size: var(--fs-sm);
   color: var(--text-faint);
 }
@@ -355,9 +387,10 @@ async function onTest(): Promise<void> {
 .emby-id-bg[data-tone='err'] .emby-dot {
   background: var(--state-error);
 }
+/* 按钮压到底边；上面那行留出至少 16px */
 .emby-test {
   width: 100%;
-  margin-top: 16px;
+  margin-top: auto;
 }
 
 .emby-connect {
@@ -367,33 +400,47 @@ async function onTest(): Promise<void> {
   min-width: 0;
   padding: 22px 24px;
 }
-.emby-note {
-  margin-top: 2px;
+.emby-uses-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-top: 4px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+.emby-uses-head b {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text);
+}
+.emby-uses-head small {
   font-size: var(--fs-sm);
   color: var(--text-faint);
 }
 .emby-uses {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
+  gap: 10px;
   margin-top: -6px;
   list-style: none;
 }
 .emby-uses li {
   display: flex;
-  align-items: flex-start;
-  gap: 8px;
+  flex-direction: column;
+  gap: 10px;
   min-width: 0;
-  padding: 10px;
-  border-radius: 11px;
-  background: color-mix(in srgb, var(--text) 4%, transparent);
+  padding: 12px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--text) 3.5%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 5%, transparent);
 }
 .emby-use-icon {
   flex: 0 0 auto;
   display: inline-grid;
   place-items: center;
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   border-radius: 8px;
   color: var(--brand);
   background: color-mix(in srgb, var(--brand) 14%, transparent);
@@ -405,7 +452,7 @@ async function onTest(): Promise<void> {
 .emby-use-text {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
   min-width: 0;
 }
 .emby-use-text b {
@@ -415,6 +462,7 @@ async function onTest(): Promise<void> {
 }
 .emby-use-text small {
   font-size: var(--fs-xs);
+  line-height: 1.5;
   color: var(--text-faint);
 }
 
@@ -438,11 +486,12 @@ async function onTest(): Promise<void> {
   color: var(--text-strong);
 }
 .emby-wait-head p {
-  max-width: 640px;
+  max-width: 760px;
   margin-top: 4px;
   font-size: var(--fs-sm);
   line-height: 1.6;
   color: var(--text-faint);
+  text-wrap: pretty;
 }
 .emby-wait-head :deep(.cfg-switch) {
   flex: 0 0 auto;
@@ -516,26 +565,27 @@ async function onTest(): Promise<void> {
   height: 2px;
   border-radius: 1px;
   background: linear-gradient(90deg, var(--brand), var(--accent));
-  opacity: 0.85;
+  opacity: 0.7;
 }
+/* 刻度：实心小点 + 一圈底色描边，压在线上像打了孔 */
 .emby-tl-tick {
   position: absolute;
-  top: 26px;
+  top: 27px;
   display: flex;
   flex-direction: column;
   align-items: center;
   transform: translate(-50%, -4px);
 }
 .emby-tl-tick i {
-  width: 10px;
-  height: 10px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
-  background: var(--surface-1);
-  border: 2px solid color-mix(in srgb, var(--brand) 80%, var(--accent));
+  background: color-mix(in srgb, var(--brand) 75%, var(--accent));
+  box-shadow: 0 0 0 3px var(--surface-1);
 }
 .emby-tl-tick small {
-  margin-top: 6px;
-  font-size: var(--fs-xs);
+  margin-top: 7px;
+  font-size: 10.5px;
   color: var(--text-faint);
   font-variant-numeric: tabular-nums;
 }
@@ -567,10 +617,24 @@ async function onTest(): Promise<void> {
     grid-template-columns: 64px minmax(0, 1fr) 64px;
     padding: 14px 10px 10px;
   }
+  /* 说明会折成两行：线和刻度往下挪，刻度不再标秒数 */
+  .emby-tl-track {
+    height: 64px;
+  }
   .emby-tl-caption {
     white-space: normal;
     width: 100%;
+    line-height: 1.35;
     text-align: center;
+  }
+  .emby-tl-line {
+    top: 42px;
+  }
+  .emby-tl-tick {
+    top: 43px;
+  }
+  .emby-tl-tick small {
+    display: none;
   }
   .emby-wait-head {
     flex-direction: column;

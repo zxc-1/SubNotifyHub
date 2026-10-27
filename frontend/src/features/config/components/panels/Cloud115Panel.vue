@@ -24,6 +24,7 @@ import CfgHero from '../CfgHero.vue'
 import BrandMark from '../BrandMark.vue'
 import { useConfigStore } from '../../store'
 import { useBackgroundCheck, useProbe } from '../../probe'
+import { ICON } from '../../icons'
 import {
   QR_WAITING_TEXT,
   describeQrPayload,
@@ -52,6 +53,14 @@ const QR_APP_OPTIONS = [
   { value: 'harmony', label: 'Harmony', mark: 'H', color: '#e63b3b' },
   { value: 'web', label: 'Web', mark: 'W', color: '#2196f3' },
 ]
+// 客户端图块上的白色字形（不是官方标志，只是一眼能认出的样子）；没有的用 mark 文字
+const APP_GLYPHS: Record<string, string> = {
+  wechatmini: `<svg viewBox="0 0 24 24"><ellipse cx="9.2" cy="9.6" rx="6.6" ry="5.6"/><path d="M5.2 13.6 4.4 17l3.6-2z"/><ellipse cx="15.4" cy="14.6" rx="5.4" ry="4.6" style="stroke: var(--c); stroke-width: 1.6"/><path d="m18.6 18.2 1.6 2.6-3.6-1.4z"/><circle cx="7" cy="8.6" r=".95" style="fill: var(--c)"/><circle cx="11.4" cy="8.6" r=".95" style="fill: var(--c)"/><circle cx="13.6" cy="13.8" r=".8" style="fill: var(--c)"/><circle cx="17.2" cy="13.8" r=".8" style="fill: var(--c)"/></svg>`,
+  android: `<svg viewBox="0 0 24 24"><path d="M4 17a8 8 0 0 1 16 0z"/><path d="m7.4 8.4-1.6-2.8m10.8 2.8 1.6-2.8" style="fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round"/><circle cx="8.8" cy="13.2" r="1.05" style="fill: var(--c)"/><circle cx="15.2" cy="13.2" r="1.05" style="fill: var(--c)"/></svg>`,
+  ios: `<svg viewBox="0 0 24 24"><path d="M16.37 12.6c-.02-2.1 1.72-3.12 1.8-3.17-.98-1.43-2.5-1.63-3.04-1.65-1.29-.13-2.52.76-3.18.76-.65 0-1.66-.74-2.73-.72-1.4.02-2.7.82-3.42 2.08-1.46 2.53-.37 6.28 1.05 8.33.7 1 1.52 2.13 2.6 2.09 1.05-.04 1.44-.67 2.7-.67 1.26 0 1.62.67 2.72.65 1.13-.02 1.84-1.02 2.52-2.03.8-1.16 1.12-2.29 1.14-2.35-.03-.01-2.18-.84-2.2-3.32zM14.3 6.43c.57-.7.96-1.66.85-2.63-.83.03-1.83.55-2.42 1.24-.53.61-1 1.6-.87 2.54.92.07 1.87-.47 2.44-1.15z"/></svg>`,
+  tv: `<svg viewBox="0 0 24 24" style="fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round"><rect x="3" y="7" width="18" height="12" rx="2.5"/><path d="m8.5 3 3.5 4 3.5-4M8 21.5h8"/></svg>`,
+  web: `<svg viewBox="0 0 24 24" style="fill: none; stroke: currentColor; stroke-width: 1.8"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.6 2.6 3.8 5.6 3.8 9s-1.2 6.4-3.8 9c-2.6-2.6-3.8-5.6-3.8-9S9.4 5.6 12 3z"/></svg>`,
+}
 const CONSUMERS = ['媒体去重', 'Rapid 目标盘', 'NSFW 投递', 'TG 离线下载和分享']
 const DUP_WINDOW_PRESETS = [
   { value: 0, label: '关闭' },
@@ -115,7 +124,7 @@ const account = computed(() => {
       title: 'Cookie 可用',
       uid: uid && uid !== '<unknown>' ? uid : '未知',
       dir: String(f?.selected || '未设置'),
-      dirs: f?.downpath_count != null ? `共 ${f.downpath_count} 个离线目录` : '',
+      dirs: f?.downpath_count != null ? `共 ${f.downpath_count} 个` : '',
     }
   }
   if (p.status === 'err') return { tone: 'err', title: 'Cookie 不可用', uid: '', dir: '', dirs: '' }
@@ -487,14 +496,13 @@ function startQrPolling(qid: string, qtoken: string, session: number): void {
               :style="{ '--c': o.color }"
               @click="qrApp = o.value"
             >
-              <span class="c115-app-mark" aria-hidden="true">
-                <svg v-if="o.value === 'ios'" viewBox="0 0 24 24" fill="currentColor">
-                  <path
-                    d="M16.37 12.6c-.02-2.1 1.72-3.12 1.8-3.17-.98-1.43-2.5-1.63-3.04-1.65-1.29-.13-2.52.76-3.18.76-.65 0-1.66-.74-2.73-.72-1.4.02-2.7.82-3.42 2.08-1.46 2.53-.37 6.28 1.05 8.33.7 1 1.52 2.13 2.6 2.09 1.05-.04 1.44-.67 2.7-.67 1.26 0 1.62.67 2.72.65 1.13-.02 1.84-1.02 2.52-2.03.8-1.16 1.12-2.29 1.14-2.35-.03-.01-2.18-.84-2.2-3.32zM14.3 6.43c.57-.7.96-1.66.85-2.63-.83.03-1.83.55-2.42 1.24-.53.61-1 1.6-.87 2.54.92.07 1.87-.47 2.44-1.15z"
-                  />
-                </svg>
-                <template v-else>{{ o.mark }}</template>
-              </span>
+              <span
+                v-if="APP_GLYPHS[o.value]"
+                class="c115-app-mark"
+                aria-hidden="true"
+                v-html="APP_GLYPHS[o.value]"
+              />
+              <span v-else class="c115-app-mark" aria-hidden="true">{{ o.mark }}</span>
               <span class="c115-app-name">{{ o.label }}</span>
             </button>
           </div>
@@ -532,6 +540,7 @@ function startQrPolling(qid: string, qtoken: string, session: number): void {
 
       <CfgSection
         title="Bot 离线提交"
+        :icon="ICON.send"
         :meta="dupMeta"
         collapsible
         footnote="只影响 Telegram Bot 提交的离线链接（磁力、ed2k 等）。"
@@ -564,6 +573,7 @@ function startQrPolling(qid: string, qtoken: string, session: number): void {
 
       <CfgSection
         title="后台健康检查"
+        :icon="ICON.activity"
         :meta="truthy(current.cloud115_health_enabled) ? '开' : '关'"
         collapsible
         footnote="修改后需要重启服务才能立即生效。"
@@ -650,12 +660,20 @@ function startQrPolling(qid: string, qtoken: string, session: number): void {
   border-radius: 22px;
   background: var(--surface-1);
   box-shadow:
-    inset 0 0 0 1px color-mix(in srgb, #2196f3 30%, var(--border)),
-    0 14px 30px -16px #2196f3;
+    inset 0 0 0 1px color-mix(in srgb, #2196f3 26%, var(--border)),
+    0 14px 30px -18px color-mix(in srgb, #2196f3 80%, transparent);
 }
 .c115-cloud :deep(.brand-mark svg) {
   width: 70%;
   height: 70%;
+}
+/* 还没有 Cookie：云图标退成灰色占位 */
+.c115-account[data-tone='warn'] .c115-cloud {
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.c115-account[data-tone='warn'] .c115-cloud :deep(.brand-mark svg) {
+  filter: grayscale(1);
+  opacity: 0.4;
 }
 .c115-account-main {
   display: flex;
@@ -669,14 +687,37 @@ function startQrPolling(qid: string, qtoken: string, session: number): void {
   letter-spacing: -0.015em;
   color: var(--text-strong);
 }
-.c115-account[data-tone='ok'] strong {
-  color: var(--state-success);
+/* 结论只在出错时变色；可用 / 未登录用标题前的状态点表达，免得整行一片绿或一片橙 */
+.c115-account-main strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.c115-account-main strong::before {
+  content: '';
+  flex: 0 0 auto;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--state-idle);
+}
+.c115-account[data-tone='ok'] strong::before {
+  background: var(--state-success);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--state-success) 18%, transparent);
+}
+.c115-account[data-tone='warn'] strong::before {
+  background: var(--state-warning);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--state-warning) 18%, transparent);
+}
+.c115-account[data-tone='warn'] strong {
+  color: var(--muted);
 }
 .c115-account[data-tone='err'] strong {
   color: var(--state-error);
 }
-.c115-account[data-tone='warn'] strong {
-  color: var(--state-warning);
+.c115-account[data-tone='err'] strong::before {
+  background: var(--state-error);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--state-error) 18%, transparent);
 }
 .c115-facts {
   display: flex;
@@ -724,10 +765,11 @@ function startQrPolling(qid: string, qtoken: string, session: number): void {
   padding: 0 9px;
   border-radius: var(--radius-pill);
   font-size: var(--fs-xs);
-  font-weight: 600;
+  font-weight: 500;
   line-height: 22px;
-  color: #5ab2f6;
-  background: color-mix(in srgb, #2196f3 13%, transparent);
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 6%, transparent);
 }
 .c115-account-side {
   display: flex;
@@ -751,6 +793,7 @@ function startQrPolling(qid: string, qtoken: string, session: number): void {
 }
 .c115-bg[data-tone='ok'] i {
   background: var(--state-success);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--state-success) 70%, transparent);
 }
 .c115-bg[data-tone='warn'] i {
   background: var(--state-warning);
@@ -800,27 +843,40 @@ function startQrPolling(qid: string, qtoken: string, session: number): void {
   padding-left: 38px;
 }
 .c115-app {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
-  padding: 14px 6px 12px;
+  gap: 9px;
+  padding: 16px 6px 13px;
   border-radius: 14px;
   border: 1px solid var(--border);
   background: var(--surface-1);
   cursor: pointer;
   transition:
     border-color var(--motion-fast) var(--easing),
-    transform var(--motion-fast) var(--easing);
+    background-color var(--motion-fast) var(--easing);
 }
 .c115-app:hover {
   border-color: var(--border-strong);
-  transform: translateY(-1px);
 }
 .c115-app.active {
-  border-color: color-mix(in srgb, var(--c) 70%, transparent);
-  background: color-mix(in srgb, var(--c) 10%, var(--surface-1));
-  box-shadow: 0 10px 22px -16px var(--c);
+  border-color: color-mix(in srgb, var(--c) 65%, transparent);
+  background: color-mix(in srgb, var(--c) 9%, var(--surface-1));
+  box-shadow: 0 10px 22px -18px var(--c);
+}
+/* 选中的图块右上角一个对勾 */
+.c115-app.active::after {
+  content: '';
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--c)
+    url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'><polyline points='20 6 9 17 4 12'/></svg>")
+    center / 10px no-repeat;
 }
 .c115-app:focus-visible {
   outline: 2px solid var(--accent);
@@ -835,15 +891,25 @@ function startQrPolling(qid: string, qtoken: string, session: number): void {
   font-size: var(--fs-md);
   font-weight: 700;
   color: #fff;
-  background: var(--c);
-  opacity: 0.85;
+  background: linear-gradient(160deg, color-mix(in srgb, var(--c) 80%, #fff), var(--c) 60%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 6px 14px -8px var(--c);
+  opacity: 0.92;
+  filter: saturate(0.85);
+  transition:
+    opacity var(--motion-fast) var(--easing),
+    filter var(--motion-fast) var(--easing);
 }
+.c115-app:hover .c115-app-mark,
 .c115-app.active .c115-app-mark {
   opacity: 1;
+  filter: none;
 }
-.c115-app-mark svg {
-  width: 20px;
-  height: 20px;
+.c115-app-mark :deep(svg) {
+  width: 21px;
+  height: 21px;
+  fill: currentColor;
 }
 .c115-app-name {
   font-size: var(--fs-sm);
@@ -893,6 +959,43 @@ function startQrPolling(qid: string, qtoken: string, session: number): void {
   }
   .c115-apps {
     grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+/* 手机：云图标单独一行在上，文字占满宽度；7 个客户端排成 4 + 3 */
+@media (max-width: 560px) {
+  .c115-account {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+    padding: 18px;
+  }
+  .c115-cloud {
+    justify-self: start;
+    width: 56px;
+    height: 56px;
+    border-radius: 16px;
+  }
+  .c115-login {
+    padding: 18px;
+  }
+  .c115-apps {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .c115-app {
+    padding: 12px 2px 10px;
+  }
+  .c115-app-name {
+    font-size: var(--fs-xs);
+    white-space: normal;
+    text-align: center;
+    text-wrap: balance;
+  }
+  .c115-account-side {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+  .c115-bg {
+    white-space: normal;
   }
 }
 .c115-btn-icon {
