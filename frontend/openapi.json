@@ -5861,6 +5861,24 @@
               "title": "Limit",
               "type": "integer"
             }
+          },
+          {
+            "description": "Time window relative to now: 24h | 7d | 30d",
+            "in": "query",
+            "name": "range",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Time window relative to now: 24h | 7d | 30d",
+              "title": "Range"
+            }
           }
         ],
         "responses": {
@@ -11451,6 +11469,16 @@
                 }
               ],
               "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "order",
+            "required": false,
+            "schema": {
+              "default": "asc",
+              "title": "Order",
+              "type": "string"
             }
           }
         ],

@@ -8,6 +8,7 @@ from services.netdisk_rapid.errors import NetdiskRapidError
 from services.netdisk_rapid.models import RapidBatchSubmitReceipt, RapidBatchView, RapidShareListing, RapidSubmitReceipt, RapidTaskView
 from services.netdisk_rapid.options import RapidBatchOptions
 from services.netdisk_rapid.task_service import _identity
+from services.netdisk_rapid.task_store import TaskStatusFilter
 
 TargetType = Literal["115_normal", "115_open"]
 
@@ -399,8 +400,11 @@ class NetdiskRapidFacade:
     async def list_tasks(self, *, limit: int, cursor: str | None = None, status: str | None = None) -> tuple[RapidTaskView, ...]:
         return await self.task_service.list_tasks(limit=limit, cursor=cursor, status=status)
 
-    async def list_task_page(self, *, limit: int, cursor: str | None = None, status: str | None = None):
-        return await self.task_service.list_task_page(limit=limit, cursor=cursor, status=status)
+    async def list_task_page(self, *, limit: int, cursor: str | None = None, status: TaskStatusFilter = None, order: str = "asc"):
+        return await self.task_service.list_task_page(limit=limit, cursor=cursor, status=status, order=order)
+
+    async def count_tasks_by_status(self) -> dict[str, int]:
+        return await self.task_service.count_tasks_by_status()
 
     async def delete_task(self, task_id: str) -> str:
         return await self.task_service.delete_task(task_id)

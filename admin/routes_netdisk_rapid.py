@@ -23,6 +23,7 @@ from services.netdisk_rapid.media_enrichment import resolve_media_infos
 from services.netdisk_rapid.models import TaskStatus
 from services.netdisk_rapid.options import RapidBatchOptions
 from services.netdisk_rapid.sanitization import redact_sensitive_text
+from services.netdisk_rapid.task_store import TASK_LIST_ORDERS
 from settings.runtime import get_settings
 
 from .routes_base import get_admin_user
@@ -200,14 +201,27 @@ async def submit_task(request: Request, payload: RapidTaskCreateRequest):
         return _error(exc)
 
 
+def _task_status_filter(raw: str | None) -> str | tuple[str, ...] | None:
+    """status 支持单值或逗号分隔多值（任一匹配即命中）；单值仍按原样透传，保持既有调用方语义。"""
+    if raw is None:
+        return None
+    values = tuple(dict.fromkeys(raw.split(",")))
+    if any(value not in _TASK_STATUS_VALUES for value in values):
+        raise NetdiskRapidError("VALIDATION_ERROR", f"unknown task status: {raw}")
+    return values[0] if len(values) == 1 else values
+
+
 @router.get("/tasks")
-async def list_tasks(request: Request, limit: int = 50, cursor: str | None = None, status: str | None = None):
-    if status is not None and status not in _TASK_STATUS_VALUES:
-        return error_response("VALIDATION_ERROR", f"unknown task status: {status}", status_code=400)
+async def list_tasks(request: Request, limit: int = 50, cursor: str | None = None, status: str | None = None, order: str = "asc"):
+    if order not in TASK_LIST_ORDERS:
+        return error_response("VALIDATION_ERROR", f"unknown task list order: {order}", status_code=400)
     try:
+        status_filter = _task_status_filter(status)
         facade = _facade(request)
-        items, next_cursor = await facade.list_task_page(limit=max(1, min(limit, 100)), cursor=cursor, status=status)
-        return success_response(_data({"items": list(items), "next_cursor": next_cursor}))
+        items, next_cursor = await facade.list_task_page(limit=max(1, min(limit, 100)), cursor=cursor, status=status_filter, order=order)
+        # status_counts 按全量任务统计，不受 status/cursor/limit 影响，前端切筛选时计数不塌。
+        status_counts = await facade.count_tasks_by_status()
+        return success_response(_data({"items": list(items), "next_cursor": next_cursor, "status_counts": status_counts}))
     except NetdiskRapidError as exc:
         return _error(exc)
 

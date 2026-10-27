@@ -37,7 +37,15 @@ from services.netdisk_rapid.models import (
     TransferTaskRecord,
 )
 from services.netdisk_rapid.sanitization import redact_sensitive_text
-from services.netdisk_rapid.task_store import AsyncInMemoryNetdiskRapidStore, _apply_task_patch, _lifecycle_matches, _resource_not_owned, _task_version_matches
+from services.netdisk_rapid.task_store import (
+    AsyncInMemoryNetdiskRapidStore,
+    TaskStatusFilter,
+    _apply_task_patch,
+    _lifecycle_matches,
+    _resource_not_owned,
+    _status_counts,
+    _task_version_matches,
+)
 from services.netdisk_rapid.temporary_marker import TemporaryMark
 
 try:  # pragma: no cover - exercised in environments with optional dep installed
@@ -191,9 +199,26 @@ class PersistentNetdiskRapidStore(AsyncInMemoryNetdiskRapidStore):
             {("temp_owner", key): {**owner, "active": False, "updated_at": datetime.now(UTC).isoformat()}},
         )
 
-    async def list_tasks(self, *, limit: int, cursor: str | None, status: str | None) -> tuple[tuple[TransferTaskRecord, ...], str | None]:
+    async def list_tasks(
+        self,
+        *,
+        limit: int,
+        cursor: str | None,
+        status: TaskStatusFilter,
+        order: str = "asc",
+    ) -> tuple[tuple[TransferTaskRecord, ...], str | None]:
         await self._load_all_tasks()
-        return await super().list_tasks(limit=limit, cursor=cursor, status=status)
+        return await super().list_tasks(limit=limit, cursor=cursor, status=status, order=order)
+
+    async def count_tasks_by_status(self) -> dict[str, int]:
+        # 直接在库里聚合，避免为了计数再解码一遍全量任务。
+        async with self._connection() as conn:
+            cursor = await conn.execute(
+                "SELECT json_extract(payload, '$.status') AS status, COUNT(*) AS total FROM netdisk_rapid_kv WHERE kind = ? GROUP BY status",
+                ("task",),
+            )
+            rows = await cursor.fetchall()
+        return _status_counts((row["status"], int(row["total"])) for row in rows)
 
     async def _load_all_tasks(self) -> None:
         in_memory = dict(self._tasks)

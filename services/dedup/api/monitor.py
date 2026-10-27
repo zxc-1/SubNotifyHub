@@ -16,7 +16,8 @@ Endpoints:
 
 from __future__ import annotations
 
-from typing import Any, Dict
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
@@ -39,6 +40,8 @@ router = APIRouter(tags=["monitor"])
 
 _VALID_MONITOR_STRATEGIES = {"notify", "merge", "keep_best", "pending"}
 _VALID_BOOL_STRINGS = {"1", "true", "yes", "on", "0", "false", "no", "off"}
+# 监控日志时间窗（相对当前时间），与前端时间轴的 24h / 7d / 30d 切换一一对应。
+_MONITOR_LOG_RANGES = {"24h": timedelta(hours=24), "7d": timedelta(days=7), "30d": timedelta(days=30)}
 
 
 def _monitor_persist_failed_response() -> JSONResponse:
@@ -133,16 +136,24 @@ async def update_monitor_config(
 async def get_monitor_logs(
     request: Request,
     limit: int = Query(50, ge=1, le=200, description="Number of logs to return"),
+    time_range: Optional[str] = Query(None, alias="range", description="Time window relative to now: 24h | 7d | 30d"),
     user: str = Depends(get_admin_user),
 ) -> Dict[str, Any] | JSONResponse:
     """Get ingest monitor logs."""
-    log_fetch(logger, f"获取入库监控日志 - limit={limit}")
+    log_fetch(logger, f"获取入库监控日志 - limit={limit} 时间范围={time_range or '全部'}")
+
+    since: Optional[datetime] = None
+    if time_range is not None:
+        window = _MONITOR_LOG_RANGES.get(time_range)
+        if window is None:
+            return JSONResponse(status_code=400, content=_error_response("dedup.monitor.invalid_range", "入库监控时间范围无效，仅支持 24h、7d、30d"))
+        since = datetime.now(timezone.utc) - window
 
     from services.dedup import get_ingest_monitor
 
     monitor = get_ingest_monitor()
     try:
-        logs = await monitor.get_logs(limit=limit, fail_fast=True)
+        logs, total_count = await monitor.get_log_page(limit=limit, since=since, fail_fast=True)
     except MonitorLogLoadError:
         return _monitor_logs_load_failed_response()
 
@@ -166,7 +177,7 @@ async def get_monitor_logs(
     return _success_response(
         {
             "logs": logs_data,
-            "total_count": len(logs_data),
+            "total_count": total_count,
         }
     )
 

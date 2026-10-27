@@ -15,7 +15,7 @@ from admin.routes_netdisk_rapid import router
 from services.admin_config.field_registry import FIELD_REGISTRY
 from services.netdisk_rapid.credentials import RapidCredentialStore
 from services.netdisk_rapid.errors import NetdiskRapidError
-from services.netdisk_rapid.models import RapidBatchView, RapidSubmitReceipt, RapidTaskView
+from services.netdisk_rapid.models import RapidBatchView, RapidSubmitReceipt, RapidTaskView, TaskStatus
 from services.netdisk_rapid.provider_registry import SUPPORTED_SHARE_PROVIDERS, connection_provider_id
 from services.netdisk_rapid.task_store import AsyncInMemoryNetdiskRapidStore
 from settings.all import Settings
@@ -77,14 +77,23 @@ class FakeFacade:
     async def get_task(self, task_id: str):
         return next(item for item in self.tasks if item.task_id == task_id)
 
-    async def list_task_page(self, *, limit: int, cursor: str | None, status: str | None):
-        rows = [item for item in self.tasks if status is None or item.status == status]
+    async def list_task_page(self, *, limit: int, cursor: str | None, status: str | tuple[str, ...] | None, order: str = "asc"):
+        wanted = (status,) if isinstance(status, str) else status
+        rows = [item for item in self.tasks if wanted is None or item.status in wanted]
+        if order == "desc":
+            rows.reverse()
         if cursor:
             index = next(i for i, item in enumerate(rows) if item.task_id == cursor)
             rows = rows[index + 1 :]
         page = rows[:limit]
         next_cursor = page[-1].task_id if len(rows) > len(page) else None
         return tuple(page), next_cursor
+
+    async def count_tasks_by_status(self) -> dict[str, int]:
+        counts = {status.value: 0 for status in TaskStatus}
+        for item in self.tasks:
+            counts[item.status] += 1
+        return counts
 
     async def retry_task(self, task_id: str):
         return RapidSubmitReceipt(task_id, "task", "pending", datetime.now(UTC))
@@ -344,9 +353,11 @@ def test_submit_and_paginated_list_contract_redacts_sensitive_text() -> None:
         assert resp.json()["data"]["task_id"] == "task-new"
 
         page = client.get("/api/netdisk-rapid/tasks?limit=1&status=success").json()["data"]
-        assert set(page) == {"items", "next_cursor"}
+        assert set(page) == {"items", "next_cursor", "status_counts"}
         assert page["items"][0]["task_id"] == "task-1"
         assert page["next_cursor"] == "task-1"
+        assert page["status_counts"]["success"] == 2
+        assert page["status_counts"]["failed"] == 1
 
         failed_page = client.get("/api/netdisk-rapid/tasks?status=failed").json()["data"]
         body = str(failed_page)

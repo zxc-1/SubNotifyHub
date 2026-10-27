@@ -4,7 +4,7 @@ import asyncio
 import hashlib
 import json
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Iterable
 from copy import deepcopy
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -30,6 +30,11 @@ from services.netdisk_rapid.models import (
     TransferTaskRecord,
 )
 from services.netdisk_rapid.sanitization import redact_sensitive_text
+
+# 任务列表排序：asc = created_at 升序（历史默认），desc = 最新在前；两者都按 (created_at, task_id) 排。
+TASK_LIST_ORDERS = frozenset({"asc", "desc"})
+# 任务列表 status 筛选：单值或多值（任一匹配即命中），None 表示不筛选。
+TaskStatusFilter = str | Collection[str] | None
 
 
 class InMemoryNetdiskRapidStore:
@@ -174,17 +179,23 @@ class AsyncInMemoryNetdiskRapidStore:
         *,
         limit: int,
         cursor: str | None,
-        status: str | None,
+        status: TaskStatusFilter,
+        order: str = "asc",
     ) -> tuple[tuple[TransferTaskRecord, ...], str | None]:
-        ordered = _page_order(self._tasks.values())
-        if status is not None:
-            ordered = [record for record in ordered if record.status.value == status]
+        ordered = _page_order(self._tasks.values(), order)
+        # cursor 在筛选前定位：翻页期间 cursor 任务状态变了、不再命中筛选时，下一页仍从它之后继续，不会回到第一页。
         if cursor is not None:
             cursor_index = next((idx for idx, record in enumerate(ordered) if record.task_id == cursor), -1)
             ordered = ordered[cursor_index + 1 :] if cursor_index >= 0 else ordered
+        wanted = _status_filter(status)
+        if wanted is not None:
+            ordered = [record for record in ordered if record.status.value in wanted]
         page = ordered[: _positive_int(limit)]
         next_cursor = page[-1].task_id if len(ordered) > len(page) else None
         return tuple(page), next_cursor
+
+    async def count_tasks_by_status(self) -> dict[str, int]:
+        return _status_counts((record.status.value, 1) for record in self._tasks.values())
 
     async def append_attempt(self, task_id: str, attempt: TransferAttemptRecord) -> TransferAttemptRecord:
         self._require_task(task_id)
@@ -920,8 +931,24 @@ def _lifecycle_matches(actual: int, expected: object) -> bool:
     return isinstance(expected, int) and not isinstance(expected, bool) and expected >= 0 and actual == expected
 
 
-def _page_order(records) -> list[TransferTaskRecord]:
-    return sorted(records, key=lambda record: (record.created_at, record.task_id))
+def _page_order(records, order: str = "asc") -> list[TransferTaskRecord]:
+    if order not in TASK_LIST_ORDERS:
+        raise NetdiskRapidError("VALIDATION_ERROR", f"unknown task list order: {order}")
+    return sorted(records, key=lambda record: (record.created_at, record.task_id), reverse=order == "desc")
+
+
+def _status_filter(status: TaskStatusFilter) -> frozenset[str] | None:
+    if status is None:
+        return None
+    return frozenset((status,) if isinstance(status, str) else status)
+
+
+def _status_counts(pairs: Iterable[tuple[str, int]]) -> dict[str, int]:
+    """按 TaskStatus 定义顺序给出每个状态的数量（没有的为 0）；未知状态值与 _decode_task 一样直接报错。"""
+    counts = {status.value: 0 for status in TaskStatus}
+    for value, count in pairs:
+        counts[TaskStatus(value).value] += count
+    return counts
 
 
 def _positive_int(value: object, default: int = 1) -> int:
