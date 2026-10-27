@@ -17,6 +17,7 @@ const useTestStore = defineStore('rapid-test-page', {
       filter: 'all',
     },
     visibleItems: [] as RapidTaskView[],
+    tabCounts: { all: 0, running: 0, waiting: 0, failed: 0, success: 0 },
     media: {},
     drawer: {
       open: true,

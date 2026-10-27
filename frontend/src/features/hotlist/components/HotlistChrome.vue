@@ -1,13 +1,13 @@
 <script setup lang="ts">
 // components/HotlistChrome.vue —— 热榜 3 子页共享 chrome
-// 统一导航（MediaNav，含一级 tab + 热榜二级 seg）+ slot 内容。
-// 区块：.legacy-page-hotlist > .hl-page > .hl-inner > MediaNav + <slot>
+// 媒体管理共享页头（MediaShell，含一级模块 tab + 热榜二级分段）+ slot 内容。
+// 区块：.legacy-page-hotlist > .hl-page > .hl-inner > MediaShell + <slot>
 
 import { ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useToast } from '@/composables/useToast'
 import { useHotlistStore } from '../store'
-import MediaNav from '@/features/dedup/components/MediaNav.vue'
+import MediaShell from '@/features/media/components/MediaShell.vue'
 import AddSubModal from './AddSubModal.vue'
 import type { AddSubscriptionInput } from '../api'
 import { loadDeliveryPrefs, type DeliveryPrefs } from '../utils'
@@ -42,9 +42,7 @@ const deliveryPrefs = ref<DeliveryPrefs>(loadDeliveryPrefs())
   <div class="legacy-page legacy-page-hotlist">
     <main class="hl-page">
       <div class="hl-inner">
-        <div class="page-head">
-          <MediaNav />
-        </div>
+        <MediaShell class="hl-head" />
         <slot />
       </div>
     </main>
@@ -67,15 +65,13 @@ const deliveryPrefs = ref<DeliveryPrefs>(loadDeliveryPrefs())
 .hl-page {
   min-height: calc(100dvh - 65px);
 }
-/* .page-head 与内容的间距：hotlist.css 的 .legacy-page-hotlist *{margin:0}
-   通配复位把 shared-base 的 .page-head{margin-bottom:24px} 清零了（同 0,1,0
-   特异度且靠后胜出）。此处 scoped 选择器带 [data-v-*]，特异度更高，
-   统一为三个子页（我的订阅/发现榜单/默认规则）恢复导航与内容的间距。 */
-.page-head {
+/* 页头与内容的间距：hotlist.css 的 .legacy-page-hotlist *{margin:0} 通配复位会清掉外边距，
+   这里 scoped 选择器特异度更高，统一恢复三个子页的页头间距。 */
+.hl-head {
   margin-bottom: 20px;
 }
 /* 顶部 padding 对齐 .dedup-inner（<768→18 / 768–1024→20 / ≥1024→22），
-   避免共享的 MediaNav 在热榜页比其它三页高一截，点「热榜订阅」时整页上跳。
+   避免共享页头在热榜页比其它三页高一截，点「热榜订阅」时整页上跳。
    横向 padding 保持热榜自有梯度。 */
 .hl-inner {
   max-width: 1400px;

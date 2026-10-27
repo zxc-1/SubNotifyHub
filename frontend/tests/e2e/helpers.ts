@@ -51,6 +51,17 @@ export async function authAndMock(page: Page) {
     }),
   )
 
+  // 媒体管理页头在每个媒体子页都会取一次秒传计数快照（GET /api/netdisk-rapid/tasks?limit=1），
+  // 用来点亮「秒传任务」tab 的进行中呼吸点。同上，未 mock 会穿透到真后端触发 401 登出；
+  // 秒传相关 spec 会在 authAndMock 之后注册自己的 tasks 路由覆盖它（后注册者优先）。
+  await page.route('**/api/netdisk-rapid/tasks?**', async (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ success: true, data: { items: [], next_cursor: null, status_counts: {} } }),
+    }),
+  )
+
   const handleMockedApi = async (route: Route) => {
     const url = route.request().url()
     const method = route.request().method()
