@@ -4,6 +4,8 @@ import asyncio
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
+from core.suppress import safe_hash8
+
 ROOT = Path(__file__).resolve().parents[2]
 USECASE_PATH = ROOT / "tg_bot/features/type_hub/type_hub_usecase.py"
 
@@ -66,6 +68,7 @@ def _build_core_modules() -> dict[str, ModuleType]:
         "core.suppress": _make_module(
             "core.suppress",
             suppress=lambda *args, **kwargs: None,
+            safe_hash8=safe_hash8,
         ),
     }
 
