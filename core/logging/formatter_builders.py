@@ -113,7 +113,8 @@ def _format_kv(kv: Optional[Dict[str, Any]]) -> str:
         if value is None:
             continue
         if isinstance(value, (dict, list, tuple)):
-            rendered = _clip(json.dumps(value, ensure_ascii=False, separators=(",", ":")))
+            # Field values may hold exceptions/Paths; render them via str() instead of losing the line in handleError.
+            rendered = _clip(json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=str))
         else:
             rendered = _clip(value)
         parts.append(f"{key}={rendered}")
@@ -281,7 +282,7 @@ class JsonLineFormatter(logging.Formatter):
             payload["kv"] = kv
         if record.exc_info:
             payload["exc_info"] = self.formatException(record.exc_info)
-        return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+        return json.dumps(payload, ensure_ascii=False, separators=(",", ":"), default=str)
 
 
 def build_console_formatter(
