@@ -1,4 +1,16 @@
-import { test, expect } from '@playwright/test'
+import { test, expect, type Page } from '@playwright/test'
+
+// 未 mock 的 /admin/session 会经 preview 代理打到本机开发后端；后端 --reload 重启期间请求挂起，
+// 守卫等不到 401 就不跳登录页（本地偶发超时，CI 没有后端不复现）。未登录场景一律在这里给 401。
+async function mockUnauthenticatedSession(page: Page): Promise<void> {
+  await page.route('**/admin/session', (route) =>
+    route.fulfill({
+      status: 401,
+      contentType: 'application/json',
+      body: JSON.stringify({ success: false, error: { message: 'login_required' } }),
+    }),
+  )
+}
 
 test.describe('SPA smoke', () => {
   test('root path redirects unauthenticated users to /login', async ({ page }) => {
@@ -51,12 +63,14 @@ test.describe('SPA smoke', () => {
   })
 
   test('protected routes (/admin/config) redirect to /login', async ({ page }) => {
+    await mockUnauthenticatedSession(page)
     await page.goto('/admin/config', { waitUntil: 'domcontentloaded' })
 
     await expect(page).toHaveURL(/\/login\?redirect=/)
   })
 
   test('protected /password page redirects to /login without auth', async ({ page }) => {
+    await mockUnauthenticatedSession(page)
     await page.goto('/password', { waitUntil: 'domcontentloaded' })
 
     await expect(page).toHaveURL(/\/login\?redirect=/)
