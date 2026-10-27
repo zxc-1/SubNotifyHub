@@ -183,7 +183,8 @@ class BizTextFormatter(logging.Formatter):
     def format(self, record: logging.LogRecord) -> str:  # noqa: C901
         ts = _format_ts(record, ms=self.ts_ms)
         lvl = record.levelname
-        loc = f"{record.name}:{record.funcName}:{record.lineno}"
+        # A @log_helper was skipped: func/line belong to the caller, so show the caller's module too.
+        loc = f"{getattr(record, '_callsite_module', None) or record.name}:{record.funcName}:{record.lineno}"
         indent = 0
         try:
             indent = int(getattr(record, "indent", 0) or 0)
@@ -277,6 +278,9 @@ class JsonLineFormatter(logging.Formatter):
             "span_id": str(getattr(record, "span_id", "") or get_span_id() or ""),
             "parent_span_id": str(getattr(record, "parent_span_id", "") or get_parent_span_id() or ""),
         }
+        callsite_module = getattr(record, "_callsite_module", None)
+        if callsite_module:
+            payload["callsite_module"] = str(callsite_module)
         kv = getattr(record, "kv", None)
         if isinstance(kv, dict) and kv:
             payload["kv"] = kv

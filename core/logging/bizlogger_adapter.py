@@ -29,7 +29,7 @@ from collections.abc import MutableMapping
 from typing import Any, Dict, Optional
 
 from .bizlog import is_detail_enabled
-from .callsite import caller_stacklevel
+from .callsite import resolve_callsite
 from .logctx import get_kind
 
 # One-shot warning keys to avoid spamming repetitive, low-signal warnings.
@@ -107,10 +107,14 @@ class BizLoggerAdapter(logging.LoggerAdapter):
         self._move_custom_kwargs_to_extra(kwargs)
         call_extra = kwargs.get("extra")
         merged = {**(self.extra or {}), **(call_extra if isinstance(call_extra, dict) else {})}
-        kwargs["extra"] = _avoid_record_attr_clash(merged)
-        # Report the business call site, not this adapter's frames. A caller's own stacklevel keeps
-        # stdlib meaning ("N-1 more frames up from where I called"), so it is added on top.
-        kwargs["stacklevel"] = caller_stacklevel(sys._getframe(1)) + _requested_stacklevel(kwargs) - 1
+        extra = _avoid_record_attr_clash(merged)
+        # Report the business call site, not this adapter's (or a @log_helper's) frames. A caller's own
+        # stacklevel keeps stdlib meaning ("N-1 more frames up from where I called"), so it is added on top.
+        stacklevel, callsite_module = resolve_callsite(sys._getframe(1), _requested_stacklevel(kwargs) - 1)
+        if callsite_module:
+            extra["_callsite_module"] = callsite_module
+        kwargs["extra"] = extra
+        kwargs["stacklevel"] = stacklevel
         return msg, kwargs
 
     def _move_custom_kwargs_to_extra(self, kwargs: MutableMapping[str, Any]) -> None:

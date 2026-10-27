@@ -7,7 +7,7 @@ from typing import Any, Mapping, Optional
 
 from .bizlog import _throttle_allow, is_detail_enabled
 from .bizlogger_adapter import BizLoggerAdapter, _prefix_if_needed
-from .callsite import caller_stacklevel
+from .callsite import resolve_callsite
 from .logctx import get_req_method, get_req_path, get_trace_id
 
 
@@ -71,7 +71,9 @@ def best_effort_log(
         # - 当 BIZ_DETAIL=1 时，输出 detail（含更多上下文）
         # - 否则至少输出 warning，默认日志级别下也能看到问题
         # 位置列指向调用 best_effort_log 的业务代码，而不是本函数。
-        stacklevel = caller_stacklevel(sys._getframe())
+        stacklevel, callsite_module = resolve_callsite(sys._getframe())
+        if callsite_module:
+            log_extra["_callsite_module"] = callsite_module
         if is_detail_enabled():
             log_extra.setdefault("kind", "detail")
             logger.logger.log(logging.INFO, message, exc_info=exc_info, extra=log_extra, stacklevel=stacklevel)
