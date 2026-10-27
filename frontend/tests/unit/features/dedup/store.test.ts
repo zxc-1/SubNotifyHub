@@ -361,6 +361,30 @@ describe('useDedupStore', () => {
       expect(currentMockApi.mocks.groupsDetail).toHaveBeenCalledWith('g-from-scan-1', 'scan-1')
     })
 
+    it('扫描进行中改筛选时继续查当前快照，不带运行中任务的 task_id', async () => {
+      // 运行中的扫描还没建好索引，用它的 task_id 查只会拿到空列表，网格误显「没有发现重复」。
+      currentMockApi.mocks.groupsList.mockResolvedValue({
+        items: [makeGroupItem()],
+        total: 1,
+        page: 1,
+        page_size: 50,
+        task_id: 'scan-prev',
+      })
+      const store = useDedupStore()
+      await store.loadGroups()
+      expect(store.groups.task_id).toBe('scan-prev')
+
+      store.scan.status = 'running'
+      store.scan.task_id = 'scan-running'
+      store.setGroupsFilter('media_type', 'movie')
+      await vi.runAllTicks()
+      await Promise.resolve()
+
+      expect(currentMockApi.mocks.groupsList).toHaveBeenLastCalledWith(
+        expect.objectContaining({ media_type: 'movie', task_id: 'scan-prev' }),
+      )
+    })
+
     it('没有活动扫描时使用列表响应的 task_id 打开详情', async () => {
       const items = [makeGroupItem({ group_id: 'g-from-latest' })]
       currentMockApi.mocks.groupsList.mockResolvedValue({
@@ -380,6 +404,20 @@ describe('useDedupStore', () => {
         expect.objectContaining({ task_id: undefined }),
       )
       expect(currentMockApi.mocks.groupsDetail).toHaveBeenCalledWith('g-from-latest', 'latest-scan')
+    })
+  })
+
+  // ============ monitor logs ============
+
+  describe('monitor logs', () => {
+    it('按所选时间范围请求日志：发 range + limit（后端不认 page / page_size）', async () => {
+      currentMockApi.mocks.monitorLogs.mockResolvedValue({ items: [], total: 0 })
+      const store = useDedupStore()
+
+      store.setMonitorRange('7d')
+      await Promise.resolve()
+
+      expect(currentMockApi.mocks.monitorLogs).toHaveBeenLastCalledWith({ range: '7d', limit: 200 })
     })
   })
 
@@ -505,6 +543,41 @@ describe('useDedupStore', () => {
       currentMockApi.mocks.scanStatus.mockClear()
       await vi.advanceTimersByTimeAsync(3000)
       expect(currentMockApi.mocks.scanStatus).not.toHaveBeenCalled()
+    })
+
+    it('轮询先拿到完成状态时也刷新重复组列表（WS 的 completed 事件可能永远不来）', async () => {
+      currentMockApi.mocks.scanStart.mockResolvedValue(
+        makeScanStatus({ task_id: 'scan-1', status: 'running' }),
+      )
+      currentMockApi.mocks.groupsList.mockResolvedValue({
+        items: [makeGroupItem({ group_id: 'g-new' })],
+        total: 1,
+        page: 1,
+        page_size: 50,
+        task_id: 'scan-1',
+      })
+      const store = useDedupStore()
+      await store.startScan('all')
+      currentMockApi.mocks.groupsList.mockClear()
+
+      currentMockApi.mocks.scanStatus.mockResolvedValue(
+        makeScanStatus({ task_id: 'scan-1', status: 'completed' }),
+      )
+      await vi.advanceTimersByTimeAsync(1500)
+
+      expect(currentMockApi.mocks.groupsList).toHaveBeenCalledTimes(1)
+      expect(currentMockApi.mocks.groupsList).toHaveBeenCalledWith(
+        expect.objectContaining({ task_id: 'scan-1' }),
+      )
+
+      // 之后同一个终态再来一次（WS 迟到或下一次校准），不重复刷新
+      _wsSubscriptions.get('dedup.scan.scan-1')?.({
+        channel: 'dedup.scan.scan-1',
+        type: 'scan.updated',
+        data: { task: { task_id: 'scan-1', status: 'completed' } },
+        ts: Date.now(),
+      })
+      expect(currentMockApi.mocks.groupsList).toHaveBeenCalledTimes(1)
     })
 
     it('stopScanPolling 清除定时器', async () => {

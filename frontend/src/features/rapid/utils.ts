@@ -119,12 +119,34 @@ export function progressPercent(progressBytes: number, totalBytes: number): numb
 }
 
 // ============ 状态筛选 → 后端 status query ============
-// 后端 status 是单值精确匹配；“running”是聚合多态，故 running 走前端过滤、不传后端。
+// 后端 status 支持逗号分隔多值；“running”是聚合多态，故 running 走前端过滤、不传后端。
 
 export function filterToQuery(filter: StatusFilter): string | null {
   if (filter === 'failed') return 'failed'
-  if (filter === 'success') return 'success'
+  if (filter === 'success') return 'success,cleaned' // 与 matchesFilter 同口径：已清理也算成功
   return null // all / running 拉全量后前端过滤
+}
+
+export interface RapidTabCounts {
+  all: number
+  running: number
+  waiting: number
+  failed: number
+  success: number
+}
+
+// tab 计数按后端全量 status_counts 汇总（不随当前筛选变化）；口径与 matchesFilter 一致。
+// 等待确认是唯一需要用户动手的状态，单独计数；它同时也计入 running。
+export function tabCountsFrom(statusCounts: Record<string, number>): RapidTabCounts {
+  const out: RapidTabCounts = { all: 0, running: 0, waiting: 0, failed: 0, success: 0 }
+  for (const [status, n] of Object.entries(statusCounts)) {
+    out.all += n
+    if (isRunningTask(status)) out.running += n
+    if (status === 'awaiting_confirmation') out.waiting += n
+    if (status === 'failed') out.failed += n
+    if (status === 'success' || status === 'cleaned') out.success += n
+  }
+  return out
 }
 
 export function matchesFilter(status: string, filter: StatusFilter): boolean {

@@ -60,7 +60,10 @@ function unwrap<T>(raw: unknown): T {
 export interface ListTasksParams {
   limit?: number
   cursor?: string | null
+  /** 单值或逗号分隔多值，任一匹配即命中 */
   status?: string | null
+  /** desc = 最新在前；后端默认 asc */
+  order?: 'asc' | 'desc'
 }
 
 export interface RapidApi {
@@ -138,6 +141,7 @@ export function useRapidApi(): RapidApi {
         if (params.limit != null) query.limit = params.limit
         if (params.cursor) query.cursor = params.cursor
         if (params.status) query.status = params.status
+        if (params.order) query.order = params.order
         const raw = await api.get(`${PREFIX}/tasks`, query, { signal })
         return unwrap<RapidTaskPage>(raw)
       },

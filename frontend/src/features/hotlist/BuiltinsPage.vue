@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // features/hotlist/BuiltinsPage.vue —— Tab2 发现榜单
 // 旧版蓝本：templates/pages/admin_hotlist.html section#page-builtins + static/admin_hotlist/src/pages/builtins.js
-// 区块：HotlistChrome > builtins-grid(builtin-card * N) + AddSubModal
+// 区块：HotlistChrome > builtins-grid(builtin-card * N)；添加订阅弹窗统一由 HotlistChrome 挂载
 
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { storeToRefs } from 'pinia'
@@ -9,7 +9,6 @@ import { useToast } from '@/composables/useToast'
 import { useConfirm } from '@/composables/useConfirm'
 
 import HotlistChrome from './components/HotlistChrome.vue'
-import AddSubModal from './components/AddSubModal.vue'
 import PosterStrip from './components/PosterStrip.vue'
 import Icon from '@/components/Icon.vue'
 
@@ -23,10 +22,9 @@ import './hotlist.css'
 const store = useHotlistStore()
 const toast = useToast()
 const { confirm } = useConfirm()
-const { builtins, addModal } = storeToRefs(store)
+const { builtins } = storeToRefs(store)
 
 const prefs = ref<DeliveryPrefs>(loadDeliveryPrefs())
-const addSubmitting = ref(false)
 
 interface Decorated extends Builtin {
   subscribed: boolean
@@ -35,10 +33,11 @@ interface Decorated extends Builtin {
 }
 
 const decorated = computed<Decorated[]>(() => {
-  const sk = store.subscribedKeys()
   return builtins.value.map((b) => {
     const meta = inferMeta(b.key)
-    return { ...b, subscribed: sk.has(b.key), type: meta.type, icon: meta.icon }
+    // 「已订阅」只看默认会话：本页的订阅 / 取消订阅都只作用于默认会话那一条
+    const subscribed = !!store.prefSubscription(b.key)
+    return { ...b, subscribed, type: meta.type, icon: meta.icon }
   })
 })
 
@@ -70,7 +69,7 @@ async function onQuickSubscribe(item: Decorated): Promise<void> {
 }
 
 async function onUnsubscribe(item: Decorated): Promise<void> {
-  const sub = store.subs.find((s) => s.list_key === item.key)
+  const sub = store.prefSubscription(item.key)
   if (!sub) return
   const yes = await confirm({
     title: '取消订阅',
@@ -86,23 +85,6 @@ async function onUnsubscribe(item: Decorated): Promise<void> {
   }
   toast.success('已取消订阅')
   await store.loadList()
-}
-
-async function onSubmitAdd(input: AddSubscriptionInput): Promise<void> {
-  if (addSubmitting.value) return
-  addSubmitting.value = true
-  try {
-    const r = await store.addSubscription(input)
-    if (r?.ok === false) {
-      toast.error(`添加失败：${r.detail ?? ''}`)
-      return
-    }
-    toast.success('添加成功')
-    store.closeAddModal()
-    await store.loadList()
-  } finally {
-    addSubmitting.value = false
-  }
 }
 
 function doubanUrl(item: Decorated): string {
@@ -248,16 +230,6 @@ onBeforeUnmount(() => {
         </article>
       </div>
     </section>
-
-    <AddSubModal
-      :open="addModal.open"
-      :pref-chat-id="store.prefChatId"
-      :default-rules="store.defaultRules"
-      :prefs="prefs"
-      :submitting="addSubmitting"
-      @close="store.closeAddModal()"
-      @submit="onSubmitAdd"
-    />
   </HotlistChrome>
 </template>
 

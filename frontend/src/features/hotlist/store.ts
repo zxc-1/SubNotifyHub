@@ -106,11 +106,18 @@ export const useHotlistStore = defineStore('hotlist', () => {
   }
 
   function ignoreCountFor(chatId: number, listKey: string): number {
-    return ignoreCounts.value[`${chatId}:${listKey}`] ?? 0
+    // 键格式与后端 count_ignores_bulk 一致："<chat_id>::<list_key>"
+    return ignoreCounts.value[`${chatId}::${listKey}`] ?? 0
   }
 
   function subscribedKeys(): Set<string> {
     return new Set(subs.value.map((s) => s.list_key))
+  }
+
+  // 发现榜单页只管理默认会话（TG_CHAT_ID）的订阅；同一榜单在其他会话的订阅不算、也不会被它删掉。
+  function prefSubscription(listKey: string): Subscription | undefined {
+    if (!prefChatId.value) return undefined
+    return subs.value.find((s) => s.list_key === listKey && Number(s.chat_id) === prefChatId.value)
   }
 
   async function loadList(): Promise<void> {
@@ -390,6 +397,7 @@ export const useHotlistStore = defineStore('hotlist', () => {
     snapshotFor,
     ignoreCountFor,
     subscribedKeys,
+    prefSubscription,
     loadList,
     addSubscription,
     removeSubscription,

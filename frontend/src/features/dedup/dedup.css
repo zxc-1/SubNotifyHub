@@ -79,7 +79,8 @@
 
 /* ===== dedup/base.css ===== */
 /* base.css —— reset + topbar 浮岛 + page 布局 + page-fade + a11y + theme-toggle */
-.legacy-page-dedup,
+/* Modal.vue 会给弹窗根节点加上本页根类；排除 .modal，否则弹窗被撑满到 max-height */
+.legacy-page-dedup:not(.modal),
 body {
   height: 100%;
   color: var(--text);

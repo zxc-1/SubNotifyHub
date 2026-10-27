@@ -371,13 +371,17 @@ export function useDedupApi() {
         path_filter?: string
         task_id?: string
       }): Promise<GroupListResponse> {
+        // 后端只读 sort_by / sort_order；store 里的 sort 是 'field:dir'，在这里拆开。
+        const { sort, ...rest } = params
+        const [sortBy, sortOrder] = (sort ?? '').split(':')
+        const query = sortBy ? { ...rest, sort_by: sortBy, sort_order: sortOrder || 'desc' } : rest
         const r = await G<{
           groups?: GroupListItem[]
           total_count?: number
           page?: number
           page_size?: number
           task_id?: string | null
-        }>('/groups', params)
+        }>('/groups', query)
         return {
           items: (r.groups ?? []).map((g) => ({
             ...g,
@@ -465,7 +469,8 @@ export function useDedupApi() {
         return PUT<MonitorConfig>('/monitor/config', cfg)
       },
       // 后端返回 { logs, total_count }；归一为 { items, total }。
-      async logs(params: PageQuery & { range?: string; level?: string }) {
+      // range: 24h | 7d | 30d，limit 上限 200（services/dedup/api/monitor.py）
+      async logs(params: { range?: '24h' | '7d' | '30d'; limit?: number }) {
         const r = await G<{ logs?: MonitorLog[]; total_count?: number }>('/monitor/logs', params)
         return { items: r.logs ?? [], total: r.total_count ?? 0 }
       },

@@ -349,6 +349,10 @@ onBeforeUnmount(() => {
         </div>
 
         <button type="button" class="filter-bar-clear" @click="clearFilters">清空</button>
+        <!-- 用豆瓣片单链接添加内置榜单以外的订阅；弹窗由 HotlistChrome 统一挂载 -->
+        <button type="button" class="btn btn-secondary btn-sm" @click="store.openAddModal()">
+          添加订阅
+        </button>
       </div>
 
       <div v-if="store.error" class="empty-state">

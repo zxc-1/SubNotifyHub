@@ -293,6 +293,52 @@ describe('useRapidStore', () => {
     })
   })
 
+  // ============ 列表顺序与计数 ============
+
+  describe('列表顺序与 tab 计数', () => {
+    function pageWithCounts(items: RapidTaskView[], status_counts: Record<string, number>) {
+      return { items, next_cursor: null, status_counts }
+    }
+
+    it('按最新在前请求（order=desc），任务多于一页时新任务不会被挤出', async () => {
+      currentMockApi.mocks.tasksList.mockResolvedValue(pageWithCounts([], {}))
+      const store = await getStore()
+
+      await store.loadTasks()
+
+      expect(currentMockApi.mocks.tasksList).toHaveBeenCalledWith(
+        expect.objectContaining({ order: 'desc' }),
+        expect.anything(),
+      )
+    })
+
+    it('「成功」筛选同时请求 success 与 cleaned', async () => {
+      currentMockApi.mocks.tasksList.mockResolvedValue(pageWithCounts([], {}))
+      const store = await getStore()
+
+      store.setFilter('success')
+      await vi.waitFor(() => expect(currentMockApi.mocks.tasksList).toHaveBeenCalled())
+
+      expect(currentMockApi.mocks.tasksList).toHaveBeenLastCalledWith(
+        expect.objectContaining({ status: 'success,cleaned' }),
+        expect.anything(),
+      )
+    })
+
+    it('tab 计数取后端全量 status_counts，切到「失败」后其他计数不塌陷', async () => {
+      const counts = { success: 4, cleaned: 1, failed: 3, uploading: 1, hashing: 1, pending: 2, awaiting_confirmation: 1, cancelled: 2 }
+      currentMockApi.mocks.tasksList.mockResolvedValue(
+        pageWithCounts([makeTask({ task_id: 'f1', status: 'failed' })], counts),
+      )
+      const store = await getStore()
+
+      store.setFilter('failed')
+      await vi.waitFor(() => expect(store.list.loaded).toBe(true))
+
+      expect(store.tabCounts).toEqual({ all: 15, running: 5, waiting: 1, failed: 3, success: 5 })
+    })
+  })
+
   // ============ 媒体信息装饰 ============
 
   describe('media 装饰加载', () => {

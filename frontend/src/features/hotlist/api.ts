@@ -72,6 +72,7 @@ export interface HotlistListPayload {
   builtins: Builtin[]
   subscriptions: Subscription[]
   snapshots: Record<string, Snapshot>
+  /** 键为 "<chat_id>::<list_key>" */
   ignores?: Record<string, number>
   ignore_counts?: Record<string, number>
   pref_chat_id?: number | string
@@ -116,7 +117,8 @@ export function useHotlistApi() {
     async patchSubscription(
       chat_id: number,
       list_key: string,
-      patch: Partial<SubscriptionFilters>,
+      // 值为 null 的键会被后端删除（用于清掉 top_n 等旧值）
+      patch: { [K in keyof SubscriptionFilters]?: SubscriptionFilters[K] | null },
     ): Promise<MutationResult> {
       return api.post<MutationResult>(`${PREFIX}/patch`, { chat_id, list_key, patch })
     },

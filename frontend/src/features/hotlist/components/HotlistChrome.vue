@@ -5,6 +5,7 @@
 
 import { ref } from 'vue'
 import { storeToRefs } from 'pinia'
+import { useToast } from '@/composables/useToast'
 import { useHotlistStore } from '../store'
 import MediaNav from '@/features/dedup/components/MediaNav.vue'
 import AddSubModal from './AddSubModal.vue'
@@ -12,12 +13,26 @@ import type { AddSubscriptionInput } from '../api'
 import { loadDeliveryPrefs, type DeliveryPrefs } from '../utils'
 
 const store = useHotlistStore()
+const toast = useToast()
 const { addModal } = storeToRefs(store)
+const addSubmitting = ref(false)
 
+// 三个子页共用这一份「添加订阅」弹窗；失败时保留弹窗和已填内容，方便改完重试。
 async function onSubmitAdd(input: AddSubscriptionInput): Promise<void> {
-  await store.addSubscription(input)
-  store.closeAddModal()
-  void store.loadList()
+  if (addSubmitting.value) return
+  addSubmitting.value = true
+  try {
+    const r = await store.addSubscription(input)
+    if (r?.ok === false) {
+      toast.error(`添加失败：${r.detail ?? ''}`)
+      return
+    }
+    toast.success('添加成功')
+    store.closeAddModal()
+    await store.loadList()
+  } finally {
+    addSubmitting.value = false
+  }
 }
 
 const deliveryPrefs = ref<DeliveryPrefs>(loadDeliveryPrefs())
@@ -39,6 +54,7 @@ const deliveryPrefs = ref<DeliveryPrefs>(loadDeliveryPrefs())
       :pref-chat-id="store.prefChatId"
       :default-rules="store.defaultRules"
       :prefs="deliveryPrefs"
+      :submitting="addSubmitting"
       @close="store.closeAddModal()"
       @submit="onSubmitAdd"
     />

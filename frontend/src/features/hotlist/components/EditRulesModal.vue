@@ -16,7 +16,7 @@ interface Props {
 const props = defineProps<Props>()
 const emit = defineEmits<{
   close: []
-  save: [patch: { notify_new_items: boolean; auto_rules: AutoRules; top_n?: number }]
+  save: [patch: { notify_new_items: boolean; auto_rules: AutoRules; top_n: number | null }]
 }>()
 
 const RATING_OPTIONS = [6, 6.5, 7, 7.5, 8, 8.5, 9]
@@ -102,7 +102,7 @@ function toggleBlack(t: string): void {
   else form.value.kwBlack.push(t)
 }
 
-function collect(): { notify_new_items: boolean; auto_rules: AutoRules; top_n?: number } {
+function collect(): { notify_new_items: boolean; auto_rules: AutoRules; top_n: number | null } {
   const f = form.value
   const auto: AutoRules = {}
   const minRating = parseFloat(f.minRating)
@@ -119,12 +119,12 @@ function collect(): { notify_new_items: boolean; auto_rules: AutoRules; top_n?: 
   if (f.kwBlack.length) auto.kw_black = [...f.kwBlack]
   if (f.blockUnrated) auto.block_unrated = true
 
-  const out: { notify_new_items: boolean; auto_rules: AutoRules; top_n?: number } = {
+  return {
     notify_new_items: !!f.notifyNew,
     auto_rules: Object.keys(auto).length ? auto : {},
+    // 「全部」必须显式发 null：后端 patch 只有值为 null 才删键，不发的话旧 top_n 会继续截断
+    top_n: Number.isFinite(topN) ? topN : null,
   }
-  if (Number.isFinite(topN)) out.top_n = topN
-  return out
 }
 
 async function onSubmit(): Promise<void> {

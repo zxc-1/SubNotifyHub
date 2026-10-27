@@ -244,13 +244,13 @@ describe('useHotlistStore', () => {
 
     it('处理 ignore_counts 字段（兼容旧字段名）', async () => {
       currentMockApi.mocks.fetchList.mockResolvedValue(
-        makeListPayload({ ignores: undefined, ignore_counts: { '123:movie_top250': 5 } } as any), // eslint-disable-line @typescript-eslint/no-explicit-any
+        makeListPayload({ ignores: undefined, ignore_counts: { '123::movie_top250': 5 } } as any), // eslint-disable-line @typescript-eslint/no-explicit-any
       )
 
       const store = useHotlistStore()
       await store.loadList()
 
-      expect(store.ignoreCounts).toEqual({ '123:movie_top250': 5 })
+      expect(store.ignoreCounts).toEqual({ '123::movie_top250': 5 })
     })
   })
 
@@ -407,6 +407,28 @@ describe('useHotlistStore', () => {
       expect(keys.size).toBe(2)
     })
 
+    it('prefSubscription 只返回默认会话（pref_chat_id）的那条订阅', async () => {
+      // 同一榜单可能订阅到多个会话；发现榜单页只管理默认会话那条，
+      // 不能按 list_key 取第一条，否则「取消订阅」可能删掉群组里的订阅。
+      currentMockApi.mocks.fetchList.mockResolvedValue(
+        makeListPayload({
+          pref_chat_id: 123,
+          subscriptions: [
+            { chat_id: -100999, list_key: 'movie_top250', mode: 'digest' },
+            { chat_id: 123, list_key: 'movie_top250', mode: 'incremental' },
+            { chat_id: -100999, list_key: 'tv_hot', mode: 'incremental' },
+          ],
+        }),
+      )
+
+      const store = useHotlistStore()
+      await store.loadList()
+
+      expect(store.prefSubscription('movie_top250')?.chat_id).toBe(123)
+      expect(store.prefSubscription('tv_hot')).toBeUndefined()
+      expect(store.prefSubscription('nonexist')).toBeUndefined()
+    })
+
     it('snapshotFor 返回对应快照', async () => {
       currentMockApi.mocks.fetchList.mockResolvedValue(makeListPayload())
 
@@ -417,9 +439,10 @@ describe('useHotlistStore', () => {
       expect(store.snapshotFor('nonexist')).toBeUndefined()
     })
 
-    it('ignoreCountFor 返回忽略计数', async () => {
+    it('ignoreCountFor 按后端的 chat::list 键取忽略计数', async () => {
+      // 键格式以后端为准：douban_hotlist/store_ignore_ops.py count_ignores_bulk 返回 "<chat_id>::<list_key>"
       currentMockApi.mocks.fetchList.mockResolvedValue(
-        makeListPayload({ ignores: { '123:movie_top250': 3 } }),
+        makeListPayload({ ignores: { '123::movie_top250': 3 } }),
       )
 
       const store = useHotlistStore()
