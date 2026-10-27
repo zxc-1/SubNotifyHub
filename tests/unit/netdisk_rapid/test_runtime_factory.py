@@ -303,3 +303,177 @@ async def test_cleanup_loop_cancel_waits_for_inflight_cleanup() -> None:
     finally:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
+
+
+@pytest.mark.parametrize("persistent", [False, True])
+async def test_runtime_restores_native_batches_after_multiple_pages_of_history(tmp_path, monkeypatch, persistent):
+    from services.netdisk_rapid.batch_coordinator import BatchTransferCoordinator
+    from services.netdisk_rapid.models import BatchExpansionStatus, BatchStatus, BatchTaskRecord
+
+    store = PersistentNetdiskRapidStore(tmp_path / "runtime.db") if persistent else AsyncInMemoryNetdiskRapidStore()
+    now = datetime.now(UTC)
+    restored = []
+
+    async def record_expansion(_self, batch_id):
+        restored.append(batch_id)
+
+    monkeypatch.setattr(BatchTransferCoordinator, "start", record_expansion)
+    for index in range(1002):
+        await store.create_batch(
+            BatchTaskRecord(
+                batch_id=f"batch-{index:04d}",
+                status=BatchStatus.SUCCESS if index < 1000 else BatchStatus.PENDING,
+                expansion_status=BatchExpansionStatus.COMPLETED if index < 1000 else BatchExpansionStatus.PENDING,
+                target_type="115_normal",
+                target_cid="0",
+                source_path="/synthetic",
+                created_at=now,
+                updated_at=now,
+                source_type="provider_share_directory",
+                provider="123_share",
+                route_mode="native_only",
+            )
+        )
+    async with running_runtime(tmp_path, store=store) as (runtime, _factory, _app):
+        await asyncio.wait_for(runtime.batch_worker.join(), timeout=2)
+    assert restored == ["batch-1000", "batch-1001"]
+
+
+@pytest.mark.parametrize("configured, expected", [(1, 1), (3, 3), (99, 8), (True, 2), ("invalid", 2)])
+async def test_runtime_factory_applies_global_execution_limit(tmp_path, configured, expected):
+    async with running_runtime(tmp_path, settings=runtime_settings(NETDISK_RAPID_BATCH_MAX_CONCURRENCY=configured)) as (runtime, _factory, _app):
+        assert runtime.worker.max_concurrency == expected
+
+
+async def test_startup_with_full_recovery_queue_does_not_wait_for_running_tasks(tmp_path):
+    started = asyncio.Event()
+    release = asyncio.Event()
+    calls = []
+
+    class BlockedUsecase:
+        async def run_task(self, task_id, _context):
+            calls.append(task_id)
+            started.set()
+            await release.wait()
+
+    now = datetime.now(UTC)
+    store = AsyncInMemoryNetdiskRapidStore()
+    for index in range(103):
+        await store.create_task(
+            TransferTaskRecord(
+                f"task-{index:03d}",
+                "provider_share_entry",
+                "123_share",
+                "synthetic",
+                "/entry",
+                "115_normal",
+                "0",
+                TransferMode.REJECT,
+                MaterialMode.REJECT,
+                SourceStage.NATIVE,
+                TaskStatus.PENDING,
+                now,
+                now,
+                route_mode="native_only",
+            )
+        )
+    factory = NetdiskRapidRuntimeFactory(
+        settings=runtime_settings(), store=store, usecase=BlockedUsecase(), spool_root=tmp_path / "spool", http_client=NoNetwork()
+    )
+    app = FastAPI()
+    startup = asyncio.create_task(factory.startup(app))
+    try:
+        await asyncio.wait_for(started.wait(), timeout=1)
+        await asyncio.wait_for(asyncio.shield(startup), timeout=1)
+        runtime = app.state.netdisk_rapid
+        assert len(calls) == 2
+        release.set()
+        await asyncio.wait_for(runtime.worker.join(), timeout=2)
+        assert len(calls) == 103
+    finally:
+        release.set()
+        await asyncio.gather(startup, return_exceptions=True)
+        await factory.shutdown(app)
+
+
+async def test_cancelled_recovery_read_closes_connection_opened_before_await_returns(tmp_path, monkeypatch):
+    from core.db.aiosqlite_lifecycle import close_aiosqlite_connection
+    from services.netdisk_rapid import persistent_store as store_module
+
+    store = PersistentNetdiskRapidStore(tmp_path / "runtime.db")
+    await store.list_tasks(limit=1, cursor=None, status=None)
+    original_connect = store_module.aiosqlite.connect
+    opening = asyncio.Event()
+    release = asyncio.Event()
+    connections = []
+
+    async def delayed_connect(path):
+        conn = await original_connect(path)
+        connections.append(conn)
+        opening.set()
+        await release.wait()
+        return conn
+
+    monkeypatch.setattr(store_module.aiosqlite, "connect", delayed_connect)
+    pending = asyncio.create_task(store.list_tasks(limit=1, cursor=None, status=None))
+    try:
+        await asyncio.wait_for(opening.wait(), timeout=1)
+        pending.cancel()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await pending
+        assert connections[0]._connection is None
+        assert not connections[0].is_alive()
+    finally:
+        release.set()
+        await asyncio.gather(pending, return_exceptions=True)
+        for conn in connections:
+            await close_aiosqlite_connection(conn)
+
+
+@pytest.mark.parametrize("phase", ["open", "close"])
+async def test_repeated_cancellation_waits_for_recovery_connection_cleanup(tmp_path, monkeypatch, phase):
+    from services.netdisk_rapid import persistent_store as store_module
+
+    store = PersistentNetdiskRapidStore(tmp_path / "runtime.db")
+    await store.list_tasks(limit=1, cursor=None, status=None)
+    original_connect = store_module.aiosqlite.connect
+    original_close = store_module.close_aiosqlite_connection
+    started = asyncio.Event()
+    release = asyncio.Event()
+    connections = []
+
+    async def delayed_connect(path):
+        conn = await original_connect(path)
+        connections.append(conn)
+        started.set()
+        await release.wait()
+        return conn
+
+    async def delayed_close(conn):
+        connections.append(conn)
+        started.set()
+        await release.wait()
+        await original_close(conn)
+
+    if phase == "open":
+        monkeypatch.setattr(store_module.aiosqlite, "connect", delayed_connect)
+    else:
+        monkeypatch.setattr(store_module, "close_aiosqlite_connection", delayed_close)
+    pending = asyncio.create_task(store.list_tasks(limit=1, cursor=None, status=None))
+    try:
+        await asyncio.wait_for(started.wait(), timeout=1)
+        pending.cancel()
+        await asyncio.sleep(0)
+        pending.cancel()
+        await asyncio.sleep(0)
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(pending, timeout=1)
+        assert connections[0]._connection is None
+        assert not connections[0].is_alive()
+    finally:
+        release.set()
+        await asyncio.gather(pending, return_exceptions=True)
+        for conn in connections:
+            await original_close(conn)

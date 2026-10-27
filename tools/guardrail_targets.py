@@ -16,6 +16,8 @@ from tools.guardrail_manifest import (
     CLASSIFICATION_SURFACE_PRECEDENCE,
     DOC_ONLY_PATTERNS,
     GUARDRAIL_TRUTH_SOURCE_SURFACES,
+    INTEGRATION_SURFACE_PATTERNS,
+    PYTHON_TEST_INPUT_PATTERNS,
     STRICT_HOTSPOT_PATHS,
     iter_pr_gate_contract_targets,
 )
@@ -23,6 +25,7 @@ from tools.guardrail_manifest import (
 FLAG_KEYS = (
     "docs_only",
     "python_code",
+    "python_test_inputs",
     "ci_files",
     "guardrail_truth_sources",
     *CLASSIFICATION_SURFACE_PRECEDENCE,
@@ -125,6 +128,15 @@ def _is_python_code_path(path: str) -> bool:
     return normalized.endswith(".py") and not normalized.startswith(".github/workflows/")
 
 
+def _matches_input_patterns(path: str, patterns: Sequence[str]) -> bool:
+    normalized = _normalize_relpath(path)
+    return any(normalized == pattern or (pattern.endswith("/") and normalized.startswith(pattern)) for pattern in patterns)
+
+
+def _is_shared_python_test_input(path: str) -> bool:
+    return _matches_input_patterns(path, PYTHON_TEST_INPUT_PATTERNS)
+
+
 def _is_ci_file_path(path: str) -> bool:
     normalized = _normalize_relpath(path)
     return normalized.startswith(".github/workflows/") or normalized == ".pre-commit-config.yaml"
@@ -149,6 +161,9 @@ def _accumulate_language_surfaces(result: dict[str, Any], path: str) -> None:
     if _is_python_code_path(normalized):
         result["python_code"] = True
         _append_reason(result, "python_code", normalized)
+    if _is_python_code_path(normalized) or _is_shared_python_test_input(normalized):
+        result["python_test_inputs"] = True
+        _append_reason(result, "python_test_inputs", normalized)
     if _is_ci_file_path(normalized):
         result["ci_files"] = True
         _append_reason(result, "ci_files", normalized)
@@ -189,6 +204,7 @@ def _conservative_short_circuit(reason: str) -> dict[str, Any]:
     result = _new_classification_result()
     result["docs_only"] = False
     result["python_code"] = True
+    result["python_test_inputs"] = True
     result["ci_files"] = True
     result["guardrail_truth_sources"] = True
     _append_reason(result, "event_name", reason)
@@ -353,34 +369,8 @@ def _is_tests_only_path(path: str) -> bool:
     return _normalize_relpath(path).startswith("tests/")
 
 
-def _is_python_or_test_config_path(path: str) -> bool:
-    normalized = _normalize_relpath(path)
-    return normalized.endswith(".py") or normalized in {"pytest.ini", "conftest.py", "tests/conftest.py"}
-
-
-def _is_dependency_or_runtime_config_path(path: str) -> bool:
-    normalized = _normalize_relpath(path)
-    return normalized in {"pyproject.toml", "Dockerfile", "docker-compose.yaml"} or normalized.startswith("requirements/")
-
-
 def _touches_integration_surface(path: str) -> bool:
-    normalized = _normalize_relpath(path)
-    return (
-        normalized.startswith(
-            (
-                "api/",
-                "application/",
-                "apps/",
-                "crawler/",
-                "core/",
-                "domain/",
-                "integrations/",
-                "forward_bridge/",
-                "bootstrap/",
-            )
-        )
-        or normalized == "docker-entrypoint.sh"
-    )
+    return _matches_input_patterns(path, INTEGRATION_SURFACE_PATTERNS)
 
 
 def _touches_core_surface(path: str) -> bool:
@@ -412,8 +402,8 @@ def plan_main_full_outputs(  # noqa: C901  # modularity: ignore
     tests_only = bool(normalized_paths) and all(_is_tests_only_path(path) for path in normalized_paths)
 
     touched_tests = any(_is_tests_only_path(path) for path in normalized_paths)
-    touched_python = any(_is_python_or_test_config_path(path) for path in normalized_paths)
-    touched_deps = any(_is_dependency_or_runtime_config_path(path) for path in normalized_paths)
+    touched_python = any(_is_python_code_path(path) for path in normalized_paths)
+    touched_shared_inputs = any(_is_shared_python_test_input(path) for path in normalized_paths)
     touched_integration_surface = any(_touches_integration_surface(path) for path in normalized_paths)
     touched_core = any(_touches_core_surface(path) for path in normalized_paths)
 
@@ -466,7 +456,7 @@ def plan_main_full_outputs(  # noqa: C901  # modularity: ignore
         tests_only = False
     elif not docs_only:
         run_lint = True
-        if ci_only:
+        if ci_only and not touched_shared_inputs:
             run_unit = True
         elif tests_only:
             run_unit = touched_unit_tests
@@ -474,13 +464,13 @@ def plan_main_full_outputs(  # noqa: C901  # modularity: ignore
             run_contract = touched_contract_tests
             run_property = touched_property_tests
         else:
-            if touched_python or touched_deps or touched_tests:
+            if touched_python or touched_shared_inputs or touched_tests:
                 run_unit = True
-            if touched_integration_surface or touched_deps:
+            if touched_integration_surface or touched_shared_inputs:
                 run_integration = True
-            if touched_deps or touched_integration_surface:
+            if touched_shared_inputs or touched_integration_surface:
                 run_contract = True
-            if touched_property_tests or touched_core or touched_deps:
+            if touched_property_tests or touched_core or touched_shared_inputs:
                 run_property = True
 
         if touched_test_support:

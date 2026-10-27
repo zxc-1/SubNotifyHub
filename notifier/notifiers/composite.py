@@ -109,14 +109,18 @@ class CompositeNotifier(Notifier):
         if ok == 0 and first_exc is not None:
             raise first_exc
 
-    def _parallel_tasks(self, content: NotificationContent) -> tuple[list[asyncio.Task], dict[asyncio.Task, str]]:
+    async def _parallel_tasks(self, content: NotificationContent) -> tuple[list[asyncio.Task], dict[asyncio.Task, str]]:
         tasks: list[asyncio.Task] = []
         task_names: dict[asyncio.Task, str] = {}
-        for notifier in self._notifiers:
-            name = self._channel_name(notifier)
-            task = create_task_logged(self._send_one(notifier, content), name=f"notify:{name}")
-            tasks.append(task)
-            task_names[task] = name
+        try:
+            for notifier in self._notifiers:
+                name = self._channel_name(notifier)
+                task = create_task_logged(self._send_one(notifier, content), name=f"notify:{name}")
+                tasks.append(task)
+                task_names[task] = name
+        except BaseException:
+            await self._cancel_pending_parallel_tasks(set(tasks), task_names)
+            raise
         return tasks, task_names
 
     def _warn_parallel_task_exceptions(self, results: list[object]) -> None:
@@ -161,11 +165,21 @@ class CompositeNotifier(Notifier):
     async def _cancel_pending_parallel_tasks(self, pending: set[asyncio.Task], task_names: dict[asyncio.Task, str]) -> None:
         for task in pending:
             try:
-                task.cancel()
+                if not task.done() and not task.cancelling():
+                    task.cancel()
             except (RuntimeError, ValueError) as e:
                 biz.detail(f"取消通知任务失败 - task={task_names.get(task, '')}, 原因={type(e).__name__}")
         if pending:
-            await asyncio.gather(*pending, return_exceptions=True)
+            cleanup = asyncio.gather(*pending, return_exceptions=True)
+            interrupted = False
+            while not cleanup.done():
+                try:
+                    await asyncio.shield(cleanup)
+                except asyncio.CancelledError:
+                    interrupted = True
+            cleanup.result()
+            if interrupted:
+                raise asyncio.CancelledError
 
     async def _send_parallel_require_all(self, tasks: list[asyncio.Task], task_names: dict[asyncio.Task, str]) -> None:
         pending = set(tasks)
@@ -192,8 +206,13 @@ class CompositeNotifier(Notifier):
             raise first_exc
 
     async def _send_parallel(self, content: NotificationContent) -> None:
-        tasks, task_names = self._parallel_tasks(content)
-        if not self._require_all:
-            await self._send_parallel_soft(tasks, task_names)
-            return
-        await self._send_parallel_require_all(tasks, task_names)
+        tasks, task_names = await self._parallel_tasks(content)
+        try:
+            if not self._require_all:
+                await self._send_parallel_soft(tasks, task_names)
+                return
+            await self._send_parallel_require_all(tasks, task_names)
+        finally:
+            # The caller may be persisting a cancelled delivery for replay.
+            # No channel may outlive that delivery and send it a second time.
+            await self._cancel_pending_parallel_tasks(set(tasks), task_names)
