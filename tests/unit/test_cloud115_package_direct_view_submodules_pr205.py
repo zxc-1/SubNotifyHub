@@ -4,6 +4,8 @@ import asyncio
 from pathlib import Path
 from types import ModuleType
 
+from tests.unit.cloud115_package_stub_support import install_cloud115_eager_sibling_fakes
+
 ROOT = Path(__file__).resolve().parents[2]
 PACKAGE_PATH = ROOT / "tg_bot/features/cloud115/__init__.py"
 
@@ -53,6 +55,7 @@ def test_cloud115_package_view_wrappers_use_direct_live_view_submodules(monkeypa
     monkeypatch.setitem(sys_modules, "tg_bot.features.cloud115.dir_browser", live_dir_browser)
     monkeypatch.setitem(sys_modules, "tg_bot.features.cloud115.offdir_picker", live_offdir_picker)
 
+    install_cloud115_eager_sibling_fakes(monkeypatch)
     exec(compile(PACKAGE_PATH.read_text(encoding="utf-8"), str(PACKAGE_PATH), "exec"), package_module.__dict__)
 
     assert asyncio.run(package_module.start_offdir_picker(4, 5, ["u2"], edit_message_id=6)) == (
