@@ -24,6 +24,7 @@ import { useConfigStore } from '../../store'
 import { useProbe } from '../../probe'
 import { ICON } from '../../icons'
 import { isPhantom } from '../../utils'
+import BrandLogo from '@/components/BrandLogo.vue'
 
 const CD2_ICON = `<svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/><path d="M9 13l2 2 4-4"/></svg>`
 
@@ -308,7 +309,7 @@ async function onTest(): Promise<void> {
           </div>
           <div class="cd2-trail">
             <div class="cd2-crumbs" :data-empty="!pathParts.length" aria-hidden="true">
-              <span class="cd2-crumb root" v-html="ICON.cloud" />
+              <BrandLogo class="cd2-crumb-root" name="clouddrive2" :size="32" />
               <template v-for="(seg, i) in pathParts" :key="i">
                 <span class="cd2-crumb-sep" v-html="ICON.chevron" />
                 <span class="cd2-crumb" :class="{ last: i === pathParts.length - 1 }">
@@ -608,15 +609,9 @@ async function onTest(): Promise<void> {
   height: 14px;
   color: var(--text-faint);
 }
-.cd2-crumb.root {
-  width: 32px;
-  padding: 0;
-  justify-content: center;
-  color: #7aa7ff;
-  background: color-mix(in srgb, #4f8cff 14%, transparent);
-}
-.cd2-crumb.root :deep(svg) {
-  color: #7aa7ff;
+/* 目录串的根：CloudDrive2 官方图标，表示这是 CD2 的虚拟目录 */
+.cd2-crumb-root {
+  border-radius: 9px;
 }
 .cd2-crumb.last {
   color: var(--text-strong);

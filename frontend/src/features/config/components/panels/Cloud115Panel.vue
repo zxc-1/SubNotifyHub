@@ -21,7 +21,7 @@ import FieldTune from '../FieldTune.vue'
 import CfgSection from '../CfgSection.vue'
 import CfgNote from '../CfgNote.vue'
 import CfgHero from '../CfgHero.vue'
-import BrandMark from '../BrandMark.vue'
+import BrandLogo, { type BrandName } from '@/components/BrandLogo.vue'
 import { useConfigStore } from '../../store'
 import { useBackgroundCheck, useProbe } from '../../probe'
 import { ICON } from '../../icons'
@@ -44,23 +44,24 @@ const CLOUD_ICON = `<svg width="1em" height="1em" viewBox="0 0 24 24" fill="none
 const QR_ICON = `<svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><line x1="14" y1="14" x2="14" y2="21"/><line x1="18" y1="14" x2="21" y2="14"/><line x1="14" y1="18" x2="18" y2="18"/><line x1="18" y1="18" x2="18" y2="21"/></svg>`
 
 // 和后端 services/cloud115/usecases.py allowed_apps / CLOUD115_QR_APP_LABELS 一致
-const QR_APP_OPTIONS = [
-  { value: 'alipaymini', label: '支付宝生活', mark: '支', color: '#1677ff' },
-  { value: 'wechatmini', label: '微信生活', mark: '微', color: '#07c160' },
-  { value: 'android', label: 'Android', mark: 'A', color: '#3ddc84' },
-  { value: 'ios', label: 'iOS', mark: '', color: '#a1a1aa' },
-  { value: 'tv', label: 'TV', mark: 'TV', color: '#8b5cf6' },
-  { value: 'harmony', label: 'Harmony', mark: 'H', color: '#e63b3b' },
-  { value: 'web', label: 'Web', mark: 'W', color: '#2196f3' },
-]
-// 客户端图块上的白色字形（不是官方标志，只是一眼能认出的样子）；没有的用 mark 文字
-const APP_GLYPHS: Record<string, string> = {
-  wechatmini: `<svg viewBox="0 0 24 24"><ellipse cx="9.2" cy="9.6" rx="6.6" ry="5.6"/><path d="M5.2 13.6 4.4 17l3.6-2z"/><ellipse cx="15.4" cy="14.6" rx="5.4" ry="4.6" style="stroke: var(--c); stroke-width: 1.6"/><path d="m18.6 18.2 1.6 2.6-3.6-1.4z"/><circle cx="7" cy="8.6" r=".95" style="fill: var(--c)"/><circle cx="11.4" cy="8.6" r=".95" style="fill: var(--c)"/><circle cx="13.6" cy="13.8" r=".8" style="fill: var(--c)"/><circle cx="17.2" cy="13.8" r=".8" style="fill: var(--c)"/></svg>`,
-  android: `<svg viewBox="0 0 24 24"><path d="M4 17a8 8 0 0 1 16 0z"/><path d="m7.4 8.4-1.6-2.8m10.8 2.8 1.6-2.8" style="fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round"/><circle cx="8.8" cy="13.2" r="1.05" style="fill: var(--c)"/><circle cx="15.2" cy="13.2" r="1.05" style="fill: var(--c)"/></svg>`,
-  ios: `<svg viewBox="0 0 24 24"><path d="M16.37 12.6c-.02-2.1 1.72-3.12 1.8-3.17-.98-1.43-2.5-1.63-3.04-1.65-1.29-.13-2.52.76-3.18.76-.65 0-1.66-.74-2.73-.72-1.4.02-2.7.82-3.42 2.08-1.46 2.53-.37 6.28 1.05 8.33.7 1 1.52 2.13 2.6 2.09 1.05-.04 1.44-.67 2.7-.67 1.26 0 1.62.67 2.72.65 1.13-.02 1.84-1.02 2.52-2.03.8-1.16 1.12-2.29 1.14-2.35-.03-.01-2.18-.84-2.2-3.32zM14.3 6.43c.57-.7.96-1.66.85-2.63-.83.03-1.83.55-2.42 1.24-.53.61-1 1.6-.87 2.54.92.07 1.87-.47 2.44-1.15z"/></svg>`,
-  tv: `<svg viewBox="0 0 24 24" style="fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round"><rect x="3" y="7" width="18" height="12" rx="2.5"/><path d="m8.5 3 3.5 4 3.5-4M8 21.5h8"/></svg>`,
-  web: `<svg viewBox="0 0 24 24" style="fill: none; stroke: currentColor; stroke-width: 1.8"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.6 2.6 3.8 5.6 3.8 9s-1.2 6.4-3.8 9c-2.6-2.6-3.8-5.6-3.8-9S9.4 5.6 12 3z"/></svg>`,
+// brand：有官方图标的客户端用 BrandLogo；TV 和网页版没有单独的品牌标志，用线性图标。
+interface QrAppOption {
+  value: string
+  label: string
+  color: string
+  brand?: BrandName
+  glyph?: string
+  mark?: string
 }
+const QR_APP_OPTIONS: QrAppOption[] = [
+  { value: 'alipaymini', label: '支付宝生活', color: '#1677ff', brand: 'alipay' },
+  { value: 'wechatmini', label: '微信生活', color: '#07c160', brand: 'wechat' },
+  { value: 'android', label: 'Android', color: '#3ddc84', brand: 'android' },
+  { value: 'ios', label: 'iOS', color: '#a1a1aa', brand: 'apple' },
+  { value: 'tv', label: 'TV', color: '#8b5cf6', glyph: ICON.monitor },
+  { value: 'harmony', label: 'Harmony', color: '#cf0a2c', brand: 'harmonyos' },
+  { value: 'web', label: 'Web', color: '#2196f3', glyph: ICON.globe },
+]
 const CONSUMERS = ['媒体去重', 'Rapid 目标盘', 'NSFW 投递', 'TG 离线下载和分享']
 const DUP_WINDOW_PRESETS = [
   { value: 0, label: '关闭' },
@@ -103,7 +104,7 @@ const qrApp = computed<string>({
   get: () => String(current.value.cloud115_qr_app ?? '').trim() || 'alipaymini',
   set: (v) => store.setField('cloud115_qr_app', v),
 })
-const qrAppOptions = computed(() =>
+const qrAppOptions = computed<QrAppOption[]>(() =>
   QR_APP_OPTIONS.some((o) => o.value === qrApp.value)
     ? QR_APP_OPTIONS
     : [
@@ -427,7 +428,12 @@ function startQrPolling(qid: string, qtoken: string, session: number): void {
     <div class="svc-panel-body">
       <section class="svc-section c115-body">
         <div class="cfg-card c115-account" :data-tone="account.tone">
-          <span class="c115-cloud"><BrandMark name="cloud115" /></span>
+          <BrandLogo
+            class="c115-cloud"
+            name="cloud115"
+            :size="72"
+            :muted="account.tone === 'warn'"
+          />
           <div class="c115-account-main">
             <span class="cfg-eyebrow">115 账号</span>
             <strong>{{ account.title }}</strong>
@@ -496,12 +502,8 @@ function startQrPolling(qid: string, qtoken: string, session: number): void {
               :style="{ '--c': o.color }"
               @click="qrApp = o.value"
             >
-              <span
-                v-if="APP_GLYPHS[o.value]"
-                class="c115-app-mark"
-                aria-hidden="true"
-                v-html="APP_GLYPHS[o.value]"
-              />
+              <BrandLogo v-if="o.brand" class="c115-app-logo" :name="o.brand" :size="38" />
+              <span v-else-if="o.glyph" class="c115-app-mark" aria-hidden="true" v-html="o.glyph" />
               <span v-else class="c115-app-mark" aria-hidden="true">{{ o.mark }}</span>
               <span class="c115-app-name">{{ o.label }}</span>
             </button>
@@ -652,28 +654,9 @@ function startQrPolling(qid: string, qtoken: string, session: number): void {
     ),
     var(--surface-2);
 }
+/* 115 官方应用图标；还没有 Cookie 时 BrandLogo 自己退成灰色 */
 .c115-cloud {
-  display: inline-grid;
-  place-items: center;
-  width: 76px;
-  height: 76px;
-  border-radius: 22px;
-  background: var(--surface-1);
-  box-shadow:
-    inset 0 0 0 1px color-mix(in srgb, #2196f3 26%, var(--border)),
-    0 14px 30px -18px color-mix(in srgb, #2196f3 80%, transparent);
-}
-.c115-cloud :deep(.brand-mark svg) {
-  width: 70%;
-  height: 70%;
-}
-/* 还没有 Cookie：云图标退成灰色占位 */
-.c115-account[data-tone='warn'] .c115-cloud {
-  box-shadow: inset 0 0 0 1px var(--border);
-}
-.c115-account[data-tone='warn'] .c115-cloud :deep(.brand-mark svg) {
-  filter: grayscale(1);
-  opacity: 0.4;
+  align-self: center;
 }
 .c115-account-main {
   display: flex;
@@ -907,9 +890,18 @@ function startQrPolling(qid: string, qtoken: string, session: number): void {
   filter: none;
 }
 .c115-app-mark :deep(svg) {
-  width: 21px;
-  height: 21px;
-  fill: currentColor;
+  width: 20px;
+  height: 20px;
+}
+/* 没选中的官方图标稍微收一点，选中或悬停时恢复 */
+.c115-app-logo {
+  opacity: 0.92;
+  filter: saturate(0.85);
+}
+.c115-app:hover .c115-app-logo,
+.c115-app.active .c115-app-logo {
+  opacity: 1;
+  filter: none;
 }
 .c115-app-name {
   font-size: var(--fs-sm);
@@ -970,9 +962,6 @@ function startQrPolling(qid: string, qtoken: string, session: number): void {
   }
   .c115-cloud {
     justify-self: start;
-    width: 56px;
-    height: 56px;
-    border-radius: 16px;
   }
   .c115-login {
     padding: 18px;

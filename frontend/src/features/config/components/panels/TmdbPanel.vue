@@ -16,6 +16,8 @@ import CfgHero from '../CfgHero.vue'
 import { useConfigStore } from '../../store'
 import { ICON } from '../../icons'
 import { isPhantom } from '../../utils'
+// TMDB 官方标志（themoviedb.org/about/logos-attribution 的 blue_short），按要求原样使用、不改颜色
+import tmdbLogo from '@/assets/brands/tmdb.svg'
 
 const store = useConfigStore()
 const { current, original } = storeToRefs(store)
@@ -99,7 +101,7 @@ const providersEmpty = computed(
       <section class="svc-section tmdb-top">
         <div class="cfg-card tmdb-pass" :class="{ empty: !keyFilled }">
           <div class="tmdb-pass-head">
-            <span class="tmdb-pass-logo" aria-hidden="true">TMDB<i /></span>
+            <img class="tmdb-pass-logo" :src="tmdbLogo" alt="TMDB" draggable="false" />
             <span class="tmdb-pass-chip" :data-on="keyFilled">
               {{ keyFilled ? '已填写 v3 Key' : '未填写' }}
             </span>
@@ -137,6 +139,7 @@ const providersEmpty = computed(
               <span v-else class="tmdb-use-state">{{ u.missing }}</span>
             </li>
           </ul>
+          <p class="tmdb-credit">本产品使用 TMDB API，但未经 TMDB 认可或认证。</p>
         </div>
       </section>
 
@@ -270,28 +273,12 @@ const providersEmpty = computed(
   justify-content: space-between;
   gap: 12px;
 }
-/* TMDB 字标：渐变字 + 右边一截同色的圆角条（TMDB 标志的样子） */
+/* TMDB 官方字标：原样显示；没填 Key 的状态由左边色条和右边徽标表达，不改标志的颜色 */
 .tmdb-pass-logo {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 21px;
-  font-weight: 800;
-  line-height: 1;
-  letter-spacing: 0.05em;
-  background: linear-gradient(90deg, #90cea1, #3cbec9 60%, #01b4e4);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-}
-.tmdb-pass-logo i {
-  width: 34px;
-  height: 13px;
-  border-radius: 7px;
-  background: linear-gradient(90deg, #3cbec9, #01b4e4);
-}
-.tmdb-pass.empty .tmdb-pass-logo i {
-  background: color-mix(in srgb, var(--text) 16%, transparent);
+  display: block;
+  height: 18px;
+  width: auto;
+  user-select: none;
 }
 .tmdb-pass-chip {
   height: 24px;
@@ -344,6 +331,12 @@ const providersEmpty = computed(
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+}
+.tmdb-credit {
+  margin-top: auto;
+  padding-top: 10px;
+  font-size: var(--fs-xs);
+  color: var(--text-faint);
 }
 .tmdb-uses-sum {
   font-size: var(--fs-xs);

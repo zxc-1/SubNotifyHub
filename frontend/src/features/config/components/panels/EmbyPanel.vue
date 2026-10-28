@@ -13,6 +13,7 @@ import FieldSecret from '../FieldSecret.vue'
 import FieldSwitch from '../FieldSwitch.vue'
 import FieldTune from '../FieldTune.vue'
 import CfgHero from '../CfgHero.vue'
+import BrandLogo from '@/components/BrandLogo.vue'
 import { useConfigStore } from '../../store'
 import { useBackgroundCheck, useProbe } from '../../probe'
 import { ICON } from '../../icons'
@@ -135,14 +136,8 @@ async function onTest(): Promise<void> {
     <div class="svc-panel-body">
       <section class="svc-section emby-body">
         <div class="cfg-card emby-console">
-          <div class="emby-id" :data-tone="identity.tone" :data-empty="!host">
-            <span class="emby-app" aria-hidden="true">
-              <svg viewBox="0 0 24 24">
-                <path
-                  d="M8.2 5.3v13.4a.8.8 0 0 0 1.22.68l10.4-6.7a.8.8 0 0 0 0-1.36L9.42 4.62a.8.8 0 0 0-1.22.68z"
-                />
-              </svg>
-            </span>
+          <div class="emby-id" :data-tone="identity.tone">
+            <BrandLogo class="emby-app" name="emby" :size="52" :muted="!host" />
             <span class="cfg-eyebrow">EMBY 服务器</span>
             <strong class="emby-id-name">{{ identity.title }}</strong>
             <dl class="emby-facts">
@@ -286,32 +281,9 @@ async function onTest(): Promise<void> {
     transparent 62%
   );
 }
-/* Emby 的应用图标：绿色圆角方块 + 白色播放三角 */
+/* Emby 官方应用图标；还没填地址时 BrandLogo 自己退成灰色 */
 .emby-app {
-  display: inline-grid;
-  place-items: center;
-  width: 52px;
-  height: 52px;
   margin-bottom: 10px;
-  border-radius: 15px;
-  background: linear-gradient(150deg, #6fcf5f, #3f9a3a 72%);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.28),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.18),
-    0 12px 26px -12px color-mix(in srgb, var(--brand) 80%, transparent);
-}
-/* 还没填地址：图标退成灰色占位 */
-.emby-id[data-empty='true'] .emby-app {
-  filter: grayscale(1);
-  opacity: 0.4;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
-}
-.emby-app svg {
-  width: 24px;
-  height: 24px;
-  margin-left: 3px;
-  fill: #fff;
-  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.18));
 }
 .emby-id-name {
   font-size: 22px;

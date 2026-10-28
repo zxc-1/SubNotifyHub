@@ -13,7 +13,7 @@ import FieldChoice from '../FieldChoice.vue'
 import FieldTune from '../FieldTune.vue'
 import CfgNote from '../CfgNote.vue'
 import CfgHero from '../CfgHero.vue'
-import BrandMark from '../BrandMark.vue'
+import BrandLogo from '@/components/BrandLogo.vue'
 import SwitchTrack from '../SwitchTrack.vue'
 import { useConfigStore } from '../../store'
 import { formatSeconds } from '../../probe'
@@ -331,9 +331,9 @@ async function onTest(): Promise<void> {
                 :aria-describedby="`ntf-ch-${c.value}-desc`"
                 @click="toggleChannel(c.value)"
               >
-                <span class="ntf-channel-logo" aria-hidden="true">
-                  <BrandMark v-if="c.value === 'telegram'" name="telegram" />
-                  <span v-else class="ntf-channel-glyph" v-html="ICON.terminal" />
+                <BrandLogo v-if="c.value === 'telegram'" name="telegram" :size="32" />
+                <span v-else class="ntf-channel-logo" aria-hidden="true">
+                  <span class="ntf-channel-glyph" v-html="ICON.terminal" />
                 </span>
                 <span class="ntf-channel-text">
                   <span :id="`ntf-ch-${c.value}`" class="ntf-channel-name">{{ c.label }}</span>

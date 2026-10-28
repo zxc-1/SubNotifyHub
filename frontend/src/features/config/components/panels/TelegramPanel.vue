@@ -20,7 +20,7 @@ import FieldTags from '../FieldTags.vue'
 import FieldTune from '../FieldTune.vue'
 import CfgNote from '../CfgNote.vue'
 import CfgHero from '../CfgHero.vue'
-import BrandMark from '../BrandMark.vue'
+import BrandLogo from '@/components/BrandLogo.vue'
 import { useConfigStore } from '../../store'
 import { useBackgroundCheck, useProbe } from '../../probe'
 import { isPhantom } from '../../utils'
@@ -225,7 +225,7 @@ async function onTest(): Promise<void> {
           :data-token="!!String(current.telegram_bot_token ?? '').trim()"
         >
           <div class="tg-bot-id">
-            <span class="tg-avatar"><BrandMark name="telegram" /></span>
+            <span class="tg-avatar"><BrandLogo name="telegram" variant="mark" :size="52" /></span>
             <div class="tg-bot-name">
               <strong>{{ bot.name }}</strong>
               <span v-if="bot.handle" class="tg-handle">{{ bot.handle }}</span>
@@ -440,22 +440,16 @@ async function onTest(): Promise<void> {
     0 0 0 3px color-mix(in srgb, #26a5e4 30%, transparent),
     0 12px 28px -14px #26a5e4;
 }
-.tg-avatar :deep(.brand-mark svg) {
-  width: 80%;
-  height: 80%;
-  transition:
-    filter var(--motion-base) var(--easing),
-    opacity var(--motion-base) var(--easing);
-}
+
 /* 没有 Token：头像是一个灰色占位；有 Token 但没验证：半饱和 */
 .tg-bot[data-token='false'] .tg-avatar {
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--text) 8%, transparent);
 }
-.tg-bot[data-token='false'] .tg-avatar :deep(.brand-mark svg) {
+.tg-bot[data-token='false'] .tg-avatar :deep(.brand-mark) {
   filter: grayscale(1);
   opacity: 0.35;
 }
-.tg-bot[data-token='true'][data-tone='idle'] .tg-avatar :deep(.brand-mark svg) {
+.tg-bot[data-token='true'][data-tone='idle'] .tg-avatar :deep(.brand-mark) {
   filter: saturate(0.45);
   opacity: 0.8;
 }

@@ -17,7 +17,7 @@ import FieldTune from '../FieldTune.vue'
 import CfgSection from '../CfgSection.vue'
 import CfgNote from '../CfgNote.vue'
 import CfgHero from '../CfgHero.vue'
-import BrandMark from '../BrandMark.vue'
+import BrandLogo from '@/components/BrandLogo.vue'
 import { useConfigStore } from '../../store'
 import { formatSeconds } from '../../probe'
 import { ICON } from '../../icons'
@@ -254,7 +254,7 @@ async function onTest(): Promise<void> {
           </div>
 
           <div class="fwd-up" :data-tone="upstreamTone">
-            <span class="fwd-up-mark"><BrandMark name="mediahelp" /></span>
+            <BrandLogo class="fwd-up-mark" name="mediahelp" :size="48" />
             <b>MediaHelp</b>
             <small>{{ upstreamStatus.replace('MediaHelp ', '') }}</small>
             <code>{{ upstreamHost || '未填写地址' }}</code>
@@ -642,14 +642,7 @@ async function onTest(): Promise<void> {
   border-color: color-mix(in srgb, var(--state-error) 40%, var(--border));
 }
 .fwd-up-mark {
-  display: inline-grid;
-  place-items: center;
-  width: 48px;
-  height: 48px;
   margin-bottom: 6px;
-  border-radius: 15px;
-  background: var(--surface-2);
-  box-shadow: inset 0 0 0 1px var(--border);
 }
 .fwd-up small {
   font-size: var(--fs-sm);
