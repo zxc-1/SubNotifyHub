@@ -20,7 +20,11 @@ import hashlib
 import logging
 from typing import Any, Optional
 
+# core.log_helper has no dependencies, so this keeps core.suppress importable even if core.logging breaks.
+from core.log_helper import log_helper
 
+
+@log_helper
 def suppress(
     *,
     site: str,

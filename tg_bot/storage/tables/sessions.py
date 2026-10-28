@@ -5,6 +5,7 @@ import time
 from typing import Any, Dict, Optional
 
 from core.logging import get_biz_logger
+from core.suppress import safe_hash8
 
 from .. import db as _db
 from ..schema import init_db
@@ -83,7 +84,7 @@ def get_session(scope: str, token: str) -> Optional[Dict[str, Any]]:
             "可能原因：JSON 格式错误、数据损坏、或数据类型不匹配。"
             "影响：将使用空字典作为会话数据,会话状态将丢失",
             scope=scope,
-            token=token,
+            token_hash=safe_hash8(token),
             error=str(e),
             exc_info=True,
         )

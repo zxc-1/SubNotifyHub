@@ -51,17 +51,21 @@ def pytest_ignore_collect(collection_path: Path, config):  # type: ignore[overri
     Many tests import hypothesis at module scope. When hypothesis is absent (common in
     minimal CI/prod images), pytest would fail during collection. We detect this and
     skip those files proactively.
+
+    Return None (not False) when not skipping: pytest takes the first non-None result and
+    conftest hooks run before pytest's own, so False would disable --ignore, collect_ignore
+    and norecursedirs.
     """
     try:
         import hypothesis  # noqa: F401
 
-        return False
+        return None
     except ModuleNotFoundError:
         file_path = str(collection_path).replace("\\", "/")
         if not file_path.endswith(".py"):
-            return False
+            return None
         if "/tests/" not in file_path:
-            return False
+            return None
         # Fast path: known property-test locations/patterns.
         if "/tests/property/" in file_path or file_path.endswith("_properties.py"):
             return True
@@ -69,8 +73,10 @@ def pytest_ignore_collect(collection_path: Path, config):  # type: ignore[overri
         try:
             content = Path(file_path).read_text(encoding="utf-8", errors="ignore")
         except Exception:
-            return False
-        return ("from hypothesis " in content) or ("import hypothesis" in content)
+            return None
+        if ("from hypothesis " in content) or ("import hypothesis" in content):
+            return True
+        return None
 
 
 # Ensure project root is importable when running tests from repo dir.

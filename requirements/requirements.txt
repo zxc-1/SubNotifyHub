@@ -27,6 +27,9 @@ aiosqlite==0.20.0
 # 115 SDK (for offline magnet + QR login)
 p115client==0.0.9.0.2
 
+# QR rendering for Rapid source scan login (imported directly by services/netdisk_rapid/login/qr.py)
+qrcode==8.2
+
 # Release name parser (optional but recommended for robust TMDB matching)
 guessit==3.8.0
 opencc-python-reimplemented==0.1.7

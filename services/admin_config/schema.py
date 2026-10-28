@@ -64,6 +64,8 @@ DEFAULT_PUBLIC_CONFIG_FIELDS: dict[str, tuple[str, ...]] = {
         "rapid_temp_resource_ttl_seconds",
         "rapid_cleanup_interval_seconds",
         "rapid_cleanup_batch_size",
+        "rapid_spool_max_bytes",
+        "rapid_spool_min_free_bytes",
     ),
     "forward": (
         "rex_session_ttl_days",

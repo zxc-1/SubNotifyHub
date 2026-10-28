@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
 
 from core.http import async_request_with_retry, get_http_client
+from core.log_helper import log_helper
 from core.logging import get_biz_logger
 from ports.settings_provider import get_settings
 
@@ -26,6 +27,7 @@ def _owner_reason(site: str, reason: str) -> str:
     return f"{owner}:{reason}"
 
 
+@log_helper
 def _warn_parse_urls(
     message: str,
     *,

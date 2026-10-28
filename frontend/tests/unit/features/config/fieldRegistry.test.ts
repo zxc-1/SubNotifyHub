@@ -27,11 +27,25 @@ describe('FIELD_REGISTRY', () => {
     // Rapid 转存在 rail 上独立成页（service=rapid），保存/加载 payload 仍走 cloud115 group，
     // 后端契约不变。group 与 service 解耦是这次拆分的核心不变量，回归时不得破坏。
     const rapidIds = Object.keys(FIELD_REGISTRY).filter((id) => id.startsWith('cloud115_rapid_'))
-    expect(rapidIds).toHaveLength(4)
+    expect(rapidIds.sort()).toEqual(
+      [
+        'cloud115_rapid_batch_max_concurrency',
+        'cloud115_rapid_cleanup_batch_size',
+        'cloud115_rapid_cleanup_interval_seconds',
+        'cloud115_rapid_enabled',
+        'cloud115_rapid_spool_max_bytes',
+        'cloud115_rapid_spool_min_free_bytes',
+        'cloud115_rapid_temp_resource_ttl_seconds',
+      ].sort(),
+    )
     for (const id of rapidIds) {
       expect(FIELD_REGISTRY[id]?.service).toBe('rapid')
       expect(FIELD_REGISTRY[id]?.group).toBe('cloud115')
     }
+    expect(FIELD_REGISTRY['cloud115_rapid_spool_max_bytes']).toMatchObject({
+      field: 'rapid_spool_max_bytes',
+      type: 'number',
+    })
   })
 
   it('marks sensitive fields', () => {

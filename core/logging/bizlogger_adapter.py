@@ -24,17 +24,42 @@ summary lines and counters.
 from __future__ import annotations
 
 import logging
+import sys
+from collections.abc import MutableMapping
 from typing import Any, Dict, Optional
 
 from .bizlog import is_detail_enabled
+from .callsite import resolve_callsite
 from .logctx import get_kind
 
 # One-shot warning keys to avoid spamming repetitive, low-signal warnings.
 # This is process-local best-effort throttling (cleared on restart).
 _WARN_ONCE_KEYS: set[str] = set()
 
+# LogRecord's own attribute names: Logger.makeRecord raises KeyError when `extra` reuses one.
+_RECORD_ATTRS = frozenset(logging.LogRecord("", 0, "", 0, "", (), None).__dict__) | {"message", "asctime"}
 
-def _ensure_extra(kwargs: Dict[str, Any]) -> Dict[str, Any]:
+
+def _avoid_record_attr_clash(extra: Dict[str, Any]) -> Dict[str, Any]:
+    """Rename fields that collide with LogRecord attributes (``module=`` → ``module_``), keeping the value."""
+
+    out: Dict[str, Any] = {}
+    for key, value in extra.items():
+        name = str(key)
+        while name in _RECORD_ATTRS or (name != key and name in extra):
+            name += "_"
+        out[name] = value
+    return out
+
+
+def _requested_stacklevel(kwargs: MutableMapping[str, Any]) -> int:
+    try:
+        return max(1, int(kwargs.get("stacklevel") or 1))
+    except (TypeError, ValueError):
+        return 1
+
+
+def _ensure_extra(kwargs: MutableMapping[str, Any]) -> Dict[str, Any]:
     extra = kwargs.get("extra")
     if isinstance(extra, dict):
         return extra
@@ -70,7 +95,29 @@ def _prefix_if_needed(msg: Any, prefix: str) -> Any:
 class BizLoggerAdapter(logging.LoggerAdapter):
     """A LoggerAdapter that injects business-log semantics."""
 
-    def _move_custom_kwargs_to_extra(self, kwargs: Dict[str, Any]) -> None:
+    def process(self, msg: Any, kwargs: MutableMapping[str, Any]) -> tuple[Any, MutableMapping[str, Any]]:
+        """Merge adapter-level and call-site fields instead of dropping the call site's.
+
+        stdlib ``LoggerAdapter.process`` (Python 3.12) replaces ``kwargs["extra"]`` with ``self.extra``,
+        which silently discarded every ``provider=`` / ``reason=`` / ``extra={...}`` passed at call sites.
+        Call-site fields win over adapter-level ones (same as 3.13's ``merge_extra=True``). Running the
+        kwargs move here also covers the levels this class does not override (debug/critical/log).
+        """
+
+        self._move_custom_kwargs_to_extra(kwargs)
+        call_extra = kwargs.get("extra")
+        merged = {**(self.extra or {}), **(call_extra if isinstance(call_extra, dict) else {})}
+        extra = _avoid_record_attr_clash(merged)
+        # Report the business call site, not this adapter's (or a @log_helper's) frames. A caller's own
+        # stacklevel keeps stdlib meaning ("N-1 more frames up from where I called"), so it is added on top.
+        stacklevel, callsite_module = resolve_callsite(sys._getframe(1), _requested_stacklevel(kwargs) - 1)
+        if callsite_module:
+            extra["_callsite_module"] = callsite_module
+        kwargs["extra"] = extra
+        kwargs["stacklevel"] = stacklevel
+        return msg, kwargs
+
+    def _move_custom_kwargs_to_extra(self, kwargs: MutableMapping[str, Any]) -> None:
         """Move non-stdlib logging kwargs into `extra`.
 
         Stdlib logging only accepts a small set of keyword args (exc_info,

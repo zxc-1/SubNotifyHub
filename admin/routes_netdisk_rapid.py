@@ -16,6 +16,7 @@ from services.netdisk_rapid.api_schemas import (
     RapidShareListRequest,
     RapidShareSelectionRequest,
     RapidSourceConfigureRequest,
+    RapidSourceLoginStartRequest,
     RapidTaskCreateRequest,
 )
 from services.netdisk_rapid.errors import NetdiskRapidError
@@ -114,6 +115,63 @@ async def configure_source(request: Request, provider_id: str, payload: RapidSou
         return _error(exc)
     except (CredentialKeyringError, CredentialDecryptError, CredentialEncryptError) as exc:
         return _credential_error(exc)
+
+
+# 来源扫码登录：二维码在服务端生成，凭据由服务端直接写入，浏览器只看到状态。
+_LOGIN_STATUS_CODES = {
+    "LOGIN_SESSION_NOT_FOUND": 404,
+    "LOGIN_QR_RENDER_UNAVAILABLE": 503,
+    "NATIVE_PROVIDER_UNAVAILABLE": 502,
+    "NATIVE_PROVIDER_UPSTREAM_FAILED": 502,
+    "NATIVE_PROVIDER_RESPONSE_INVALID": 502,
+    "NATIVE_PROVIDER_RATE_LIMITED": 429,
+}
+
+
+def _login(request: Request):
+    runtime = getattr(request.app.state, "netdisk_rapid", None)
+    login = getattr(runtime, "login", None)
+    if login is None:
+        raise NetdiskRapidError("NETDISK_RAPID_RUNTIME_UNAVAILABLE", "Python Rapid runtime is unavailable")
+    return login
+
+
+def _login_view(view: dict[str, Any]) -> dict[str, Any]:
+    # qr_image 是自己生成的 data URI，不过脱敏正则；其余字段照常脱敏。
+    image = view.get("qr_image")
+    data = _data({key: value for key, value in view.items() if key != "qr_image"})
+    if image is not None:
+        data["qr_image"] = image
+    return data
+
+
+def _login_error(exc: NetdiskRapidError):
+    return _error(exc, status_code=_LOGIN_STATUS_CODES.get(exc.code, 400))
+
+
+@router.post("/login-sessions")
+async def start_source_login(request: Request, payload: RapidSourceLoginStartRequest):
+    try:
+        return success_response(_login_view(await _login(request).start(payload.provider_id, payload.method)))
+    except NetdiskRapidError as exc:
+        return _login_error(exc)
+
+
+@router.get("/login-sessions/{session_id}")
+async def poll_source_login(request: Request, session_id: str):
+    try:
+        return success_response(_login_view(await _login(request).poll(session_id)))
+    except NetdiskRapidError as exc:
+        return _login_error(exc)
+
+
+@router.delete("/login-sessions/{session_id}")
+async def cancel_source_login(request: Request, session_id: str):
+    try:
+        await _login(request).cancel(session_id)
+        return success_response({"session_id": session_id, "cancelled": True})
+    except NetdiskRapidError as exc:
+        return _login_error(exc)
 
 
 @router.post("/shares/list")

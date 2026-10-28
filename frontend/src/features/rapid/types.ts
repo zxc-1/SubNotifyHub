@@ -142,12 +142,40 @@ export interface RapidBatchSubmitReceipt {
 
 export type RapidCreateReceipt = RapidSubmitReceipt | RapidBatchSubmitReceipt
 
+export interface RapidLoginMethod {
+  method: 'qr'
+  label: string
+}
+
 export interface RapidProviderCapability {
   provider: string
   provider_id: string
   label: string
   configured: boolean
   fields: string[]
+  // 来源支持的引导登录方式（如 App 扫码）；/sources 与旧后端没有该字段。
+  login_methods?: RapidLoginMethod[]
+}
+
+export type RapidLoginStatus =
+  | 'pending'
+  | 'scanned'
+  | 'authorized'
+  | 'expired'
+  | 'failed'
+  | 'cancelled'
+
+// 扫码登录会话视图：凭据由服务端直接写入，这里只有状态，没有任何凭据。
+export interface RapidLoginSessionView {
+  session_id: string
+  provider_id: string
+  method: 'qr'
+  status: RapidLoginStatus
+  message: string | null
+  expires_at: string
+  configured: boolean
+  // 仅 start 返回：服务端生成的二维码 data URI。
+  qr_image?: string
 }
 
 export interface RapidSourceCapabilities {
@@ -233,6 +261,8 @@ export const ERROR_MESSAGES: Record<string, string> = {
   TARGET_TYPE_RETIRED: '当前目标已停用，请使用 115 Cookie',
   CREDENTIAL_KEY_MISSING: '来源凭据加密密钥不可用',
   CREDENTIAL_DECRYPT_FAILED: '来源凭据无法解密',
+  SPOOL_QUOTA_EXCEEDED: '本地缓存已达上限，请调大 Rapid 设置里的缓存上限或等待其它任务完成',
+  SPOOL_DISK_SPACE_LOW: '磁盘剩余空间低于预留值，请清理磁盘或调小预留空间',
   DIRECT_LINK_AVAILABLE_NOT_TRANSFERRED: '已取得源文件直链，但尚未在目标网盘创建文件',
   SOURCE_HASH_UNAVAILABLE: '来源没有可用哈希，无法执行秒传',
   SOURCE_HYBRID_SIZE_LIMIT: '文件超过允许的哈希计算大小',
