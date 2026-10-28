@@ -17,9 +17,10 @@ from core.runtime_env import get_data_fallback_root
 from core.suppress import suppress
 
 try:
-    from PIL import Image  # type: ignore
+    from PIL import Image, ImageChops  # type: ignore
 except ModuleNotFoundError:  # pragma: no cover
     Image = None  # type: ignore
+    ImageChops = None  # type: ignore
 
 
 def _require_pil() -> None:
@@ -148,8 +149,42 @@ def _touch(path: Path) -> None:
 # ----------------------------
 
 
+# DVD 封套（背面 | 书脊 | 正面 的横版拼图，如 DMM 的 pl.jpg，约 800×538）判定。阈值按真实图定：
+# 封套比例 1.48–1.50；书脊竖边在 0.47–0.53 宽处，「整列都是强竖边」的行占比多在 0.65–1.0，两侧中位数 0.11–0.32。
+# 抽样里约九成封套能判出（判不出的照旧居中裁切）；16:9 截图（无码 / 欧美）与 FC2 方图不落在比例带里。
+_JACKET_RATIO_MIN = 1.40
+_JACKET_RATIO_MAX = 1.56
+_JACKET_SPINE_WINDOW = (0.44, 0.56)
+_JACKET_EDGE_DELTA = 18
+_JACKET_MIN_PEAK = 0.6
+_JACKET_MIN_CONTRAST = 0.3
+
+
+def _column_edge_profile(img: Image.Image) -> list[float]:
+    """每列「强竖边」的行占比（缩到 400 宽算）：整列都是强竖边的位置接近 1，书脊就是这样的列。"""
+    iw, ih = img.size
+    gray = img.convert("L").resize((400, max(2, round(ih * 400 / iw))), Image.BILINEAR)
+    gw, gh = gray.size
+    diff = ImageChops.difference(gray.crop((1, 0, gw, gh)), gray.crop((0, 0, gw - 1, gh)))
+    strong = diff.point([255 if v > _JACKET_EDGE_DELTA else 0 for v in range(256)])
+    # 压成一行：每列的值 = 该列强竖边行的占比 × 255
+    return [v / 255 for v in strong.resize((gw - 1, 1), Image.BOX).tobytes()]
+
+
+def _looks_like_dvd_jacket(img: Image.Image) -> bool:
+    """横版拼图的书脊判定：比例落在封套带里，且正中附近有一列几乎整列都是强竖边，明显高于两侧。"""
+    iw, ih = img.size
+    if iw < 200 or ih <= 0 or not _JACKET_RATIO_MIN <= iw / ih <= _JACKET_RATIO_MAX:
+        return False
+    profile = _column_edge_profile(img)
+    lo, hi = (int(len(profile) * f) for f in _JACKET_SPINE_WINDOW)
+    peak = max(profile[lo:hi])
+    sides = sorted(profile[: int(len(profile) * 0.3)] + profile[int(len(profile) * 0.7) :])
+    return peak >= _JACKET_MIN_PEAK and peak - sides[len(sides) // 2] >= _JACKET_MIN_CONTRAST
+
+
 def _resize_cover(img: Image.Image, w: int, h: int) -> Image.Image:
-    """Center-crop to fill (cover)."""
+    """裁满目标尺寸（cover）。默认居中裁切；DVD 封套取右侧正面（日版封套惯例：正面在右）。"""
     img = img.convert("RGB")
     iw, ih = img.size
     if iw <= 0 or ih <= 0:
@@ -161,7 +196,7 @@ def _resize_cover(img: Image.Image, w: int, h: int) -> Image.Image:
     if src_ratio > target_ratio:
         # too wide -> crop width
         new_w = int(ih * target_ratio)
-        left = (iw - new_w) // 2
+        left = iw - new_w if _looks_like_dvd_jacket(img) else (iw - new_w) // 2
         img = img.crop((left, 0, left + new_w, ih))
     else:
         # too tall -> crop height
@@ -178,15 +213,19 @@ def _safe_ext(fmt: str) -> str:
     return fmt
 
 
+# 裁切规则版本：改了 _resize_cover 的取景就加 1。旧版本的缓存文件不再命中（按需重新下载裁切），
+# 由 ensure_cache_limits 的 LRU 按时间淘汰。v2：DVD 封套取右侧正面。
+_CROP_RULE_VERSION = "c2"
+
+
 def _make_cache_relpath(item_id: int | str, w: int, h: int, fmt: str, variant: str = "") -> str:
     # shard by id to avoid huge single directory
     sid = str(item_id or "").replace("-", "")
     shard1 = sid[:2] or "xx"
     shard2 = sid[2:4] or "yy"
     # variant 命名空间：竖封（外部元数据）与本地横图缓存隔离，避免补全竖封后命中旧横图缓存。
-    # variant 为空时路径与竖封引入前逐字节等价，不影响存量缓存。
     name = f"{item_id}.{variant}" if variant else str(item_id)
-    return f"covers/{w}x{h}/{shard1}/{shard2}/{name}.{_safe_ext(fmt)}"
+    return f"covers/{_CROP_RULE_VERSION}/{w}x{h}/{shard1}/{shard2}/{name}.{_safe_ext(fmt)}"
 
 
 def _abs_from_rel(rel: str) -> Path:
