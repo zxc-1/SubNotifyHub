@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 import { authAndMock } from './helpers'
 
 test.describe('admin_crawler 业务流程', () => {
-  test('海报墙加载：KPI + PosterGrid 渲染 mock 海报', async ({ page }) => {
+  test('海报墙加载：区头总数 + PosterGrid 渲染 mock 海报', async ({ page }) => {
     await authAndMock(page)
 
     // 提供包含多条海报的 mock，便于断言筛选行为
@@ -47,9 +47,8 @@ test.describe('admin_crawler 业务流程', () => {
       timeout: 10_000,
     })
 
-    // KPI 区块（meta-chip 替代旧 .kpi）
-    await expect(page.locator('.meta-chip').filter({ hasText: '24h 新增' })).toBeVisible()
-    await expect(page.locator('.meta-chip').filter({ hasText: '已投递' })).toBeVisible()
+    // 区头总数（tab 右侧「共 N 条」取代旧 KPI chips）
+    await expect(page.locator('#wallCount')).toHaveText('2')
 
     // 初始无筛选时 PosterGrid 应有 2 张海报卡
     await expect(page.locator('.poster-card')).toHaveCount(2, { timeout: 5_000 })
@@ -302,10 +301,11 @@ test.describe('admin_crawler 业务流程', () => {
     const modal = page.locator('#posterModal')
     await expect(modal).toBeVisible({ timeout: 5_000 })
 
-    // 番号 + Emby 状态 + rank 分数 + 第三方补全按钮（number 存在时可点）
+    // 番号 + Emby 状态 + rank 分数（在版本选择里）+ 第三方补全按钮（number 存在时可点）
     await expect(modal).toContainText('SSIS-001')
     await expect(modal).toContainText('未入库')
-    await expect(modal).toContainText('86')
+    await modal.locator('[data-test="version-toggle"]').click()
+    await expect(modal.locator('[data-test="candidate-picker"]')).toContainText('86')
     await expect(modal).toContainText('120 分钟')
     await expect(modal).toContainText('导演A')
     await expect(modal).toContainText('发行商A')
@@ -503,7 +503,7 @@ test.describe('admin_crawler 业务流程', () => {
     expect(after).toBe(before)
   })
 
-  test('跳转到任务面板：URL 进入 TasksPage 渲染 hero-status + tasks-table', async ({ page }) => {
+  test('跳转到任务面板：URL 进入 TasksPage 渲染便当格 + 任务卡片墙', async ({ page }) => {
     await authAndMock(page)
     await page.goto('/admin/crawler', { waitUntil: 'domcontentloaded' })
     await expect(page.getByRole('heading', { level: 1, name: '海报墙' })).toBeVisible({
@@ -513,8 +513,8 @@ test.describe('admin_crawler 业务流程', () => {
     // 直接通过 URL 进入任务面板
     await page.goto('/admin/crawler/tasks', { waitUntil: 'domcontentloaded' })
 
-    // TasksPage 主结构：hero-status 区域 + tasks-table-title h2 "任务"
-    await expect(page.locator('#heroStatus')).toBeVisible({ timeout: 10_000 })
+    // TasksPage 主结构：便当格控制中心 + 卡片墙标题 h2 "任务"
+    await expect(page.locator('[data-test="tasks-bento"]')).toBeVisible({ timeout: 10_000 })
     await expect(page.getByRole('heading', { level: 2, name: '任务' })).toBeVisible()
     await expect(page.locator('#btnNewTask')).toBeVisible()
   })

@@ -1,6 +1,7 @@
 <script setup lang="ts">
-// features/crawler/WallPage.vue —— 旧版蓝本：templates/pages/admin_crawler.html #page-wall
-// 结构：.legacy-page-crawler > .page#page-wall > .page-inner > [page-header + filter-bar-compact + poster-grid + empty-state + pager + posterModal]
+// features/crawler/WallPage.vue —— 海报墙
+// 结构：区头（tab + 命中数 + 刷新/导入/设置）→ 搜索 + 时间/Emby 分段 → 板块 rail → 网格（骨架）→ 分页
+// 筛选、分页、投递、导入守卫都走 store 与原有逻辑，本页只负责布局和接线。
 
 import '@/styles/shared-base.css'
 import './crawler.css'
@@ -12,13 +13,17 @@ import { useToast } from '@/composables/useToast'
 import { useDebouncedSync } from '@/composables/useDebouncedSync'
 
 import Icon from '@/components/Icon.vue'
+import EmptyState from '@/components/EmptyState.vue'
+import CrawlerNav from './components/CrawlerNav.vue'
+import CrawlerPager from './components/CrawlerPager.vue'
+import CrawlerSeg from './components/CrawlerSeg.vue'
 import CrawlerSettingsModal from './components/CrawlerSettingsModal.vue'
 import CrawlerImportModal from './components/CrawlerImportModal.vue'
 import PosterDetailModal from './components/PosterDetailModal.vue'
 import PosterGrid from './components/PosterGrid.vue'
 import { useCrawlerStore } from './store'
 import { useCrawlerApi } from './api'
-import { paginate } from './utils'
+import { deliverTargetName } from './utils'
 import type { Poster } from './api'
 
 const store = useCrawlerStore()
@@ -30,45 +35,33 @@ const TIME_OPTIONS = [
   { value: '24h', label: '24 小时' },
   { value: '7d', label: '7 天' },
   { value: 'all', label: '全部' },
-]
+] as const
 const EMBY_OPTIONS = [
   { value: 'all', label: '全部' },
   { value: 'in', label: '已入库' },
   { value: 'out', label: '未入库' },
-]
+] as const
 
-const openChip = ref<'time' | 'emby' | 'section' | null>(null)
-
-const timeLabel = computed(
-  () => TIME_OPTIONS.find((o) => o.value === String(wall.value.filters.time))?.label ?? '全部',
-)
-const embyLabel = computed(
-  () => EMBY_OPTIONS.find((o) => o.value === String(wall.value.filters.emby))?.label ?? '全部',
-)
-const sectionLabel = computed(() => wall.value.filters.section || '全部')
-
-function toggleChip(key: 'time' | 'emby' | 'section'): void {
-  openChip.value = openChip.value === key ? null : key
-}
 function pickTime(v: string): void {
   store.setWallFilter('time', v as 'all' | '24h' | '7d')
-  openChip.value = null
 }
 function pickEmby(v: string): void {
   store.setWallFilter('emby', v as 'all' | 'in' | 'out')
-  openChip.value = null
 }
 function pickSection(v: string): void {
   store.setWallFilter('section', v)
-  openChip.value = null
 }
 
-// 点击外部关闭筛选器
-function onDocClick(e: MouseEvent): void {
-  const target = e.target as HTMLElement
-  if (!target.closest('.filter-chip')) {
-    openChip.value = null
-  }
+// 板块 rail：鼠标滚轮纵向滚动转成横向（触控板的横向手势原样放行）；到头后不吞事件，页面照常滚动。
+function onRailWheel(e: WheelEvent): void {
+  if (Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return
+  const el = e.currentTarget as HTMLElement
+  const max = el.scrollWidth - el.clientWidth
+  if (max <= 0) return
+  const next = Math.max(0, Math.min(max, el.scrollLeft + e.deltaY))
+  if (next === el.scrollLeft) return
+  e.preventDefault()
+  el.scrollLeft = next
 }
 
 const { model: queryModel, flush: flushQuery } = useDebouncedSync(
@@ -77,22 +70,27 @@ const { model: queryModel, flush: flushQuery } = useDebouncedSync(
   300,
 )
 
-// 服务端分页后 wall.posters 只含当前页，故总数用服务端返回的全库命中数 wall.total。
-const kpiTotal = computed(() => wall.value.total)
-// 注意：24h 新增 / 已投递为“当前页内”的统计（服务端分页下无法从一页精确得出全局值）。
-// 如需全局精确值，应由后端统计接口提供；此处保持轻量、仅反映当前页。
-const kpiNew24h = computed(() => {
-  const now = Date.now()
-  return (wall.value.posters ?? []).filter((p) => now - p.ts < 86_400_000).length
+// 服务端分页后 wall.posters 只含当前页，命中数用服务端返回的全库数 wall.total。
+const totalText = computed(() => wall.value.total.toLocaleString())
+
+// 详情主按钮写明投到哪：取设置里的默认目标与 115 目录（设置未加载时留空，按钮退回「投递」）。
+type DeliverDefaults = { target?: string; directory_label_115?: string }
+const deliverDefaults = computed(() => (store.settings?.defaults ?? {}) as DeliverDefaults)
+const deliverTarget = computed(() => deliverTargetName(deliverDefaults.value.target))
+const deliverNote = computed(() => {
+  if (deliverTarget.value === 'CloudDrive2') return '保存位置在「配置 → CloudDrive2」中管理'
+  if (deliverTarget.value === '115') {
+    const label = String(deliverDefaults.value.directory_label_115 ?? '').trim()
+    return label ? `保存至 115 · ${label}` : '保存至 115 默认离线目录'
+  }
+  return ''
 })
-const kpiDelivered = computed(
-  () => (wall.value.posters ?? []).filter((p) => p.status === 'delivered').length,
-)
 
-const pageList = computed<Array<number | '…'>>(() => paginate(wall.value.page, totalPages.value))
+// 刷新保留现有海报（只转刷新图标），首屏 / 翻页 / 换筛选显示骨架。
+const refreshing = ref(false)
+const showSkeleton = computed(() => wall.value.loading && !refreshing.value)
 
-function goto(p: number | '…'): void {
-  if (p === '…') return
+function goto(p: number): void {
   store.setWallPage(p)
   if (typeof window !== 'undefined') {
     window.scrollTo({ top: 0, behavior: 'smooth' })
@@ -100,8 +98,13 @@ function goto(p: number | '…'): void {
 }
 
 async function onRefresh(): Promise<void> {
-  await store.loadPosters(true)
-  toast.success('已刷新海报墙')
+  refreshing.value = true
+  try {
+    await store.loadPosters(true)
+  } finally {
+    refreshing.value = false
+  }
+  if (!wall.value.error) toast.success('已刷新海报墙')
 }
 
 const settingsOpen = ref(false)
@@ -187,15 +190,14 @@ async function onRefreshExternalMeta(id: Poster['id']): Promise<void> {
 }
 
 onMounted(() => {
-  // 海报与设置并行加载：搜索 provider 不依赖用户先打开设置弹窗。
+  // 海报、板块、库存（板块排序用）与设置并行加载：搜索 provider 不依赖用户先打开设置弹窗。
   void store.loadPosters()
   void store.loadSections()
+  void store.loadSectionStock()
   void store.loadSettings()
-  document.addEventListener('click', onDocClick)
 })
 onBeforeUnmount(() => {
   store.dispose()
-  document.removeEventListener('click', onDocClick)
 })
 </script>
 
@@ -203,223 +205,138 @@ onBeforeUnmount(() => {
   <div class="legacy-page-crawler">
     <main class="page" id="page-wall">
       <div class="page-inner">
-        <div class="page-header">
-          <div class="page-header-text">
-            <h1 class="page-title">海报墙</h1>
-            <div class="page-meta-row">
-              <span class="meta-chip"
-                ><b id="wallCount">{{ kpiTotal }}</b> 条</span
-              >
-              <span class="meta-divider"></span>
-              <span class="meta-chip"
-                ><b id="wallNew24h">{{ kpiNew24h }}</b> 24h 新增</span
-              >
-              <span class="meta-divider"></span>
-              <span class="meta-chip success"
-                ><b id="wallDelivered">{{ kpiDelivered }}</b> 已投递</span
-              >
-            </div>
-          </div>
-          <div class="page-header-actions">
-            <router-link to="/admin/crawler/tasks" class="btn btn-secondary" id="btnGotoTasks">
-              <Icon name="layers" />
-              任务
-            </router-link>
-            <button class="btn btn-secondary" id="btnRefresh" type="button" @click="onRefresh">
+        <CrawlerNav active="wall" title="海报墙">
+          <template #actions>
+            <span class="nav-count">共 <b id="wallCount">{{ totalText }}</b> 条</span>
+            <button
+              id="btnRefresh"
+              type="button"
+              class="nav-icon"
+              :class="{ 'is-busy': refreshing }"
+              title="刷新"
+              aria-label="刷新"
+              @click="onRefresh"
+            >
               <Icon name="refresh" />
-              刷新
             </button>
             <button
-              class="btn btn-secondary"
               type="button"
+              class="nav-icon"
               data-test="crawler-import-open"
+              title="导入数据"
               aria-label="导入 NSFW 数据"
               @click="openImport"
             >
-              <Icon name="export" />
-              导入数据
+              <Icon name="import" />
             </button>
-            <button
-              type="button"
-              class="icon-btn"
-              title="设置"
-              aria-label="设置"
-              @click="openSettings"
-            >
+            <button type="button" class="nav-icon" title="设置" aria-label="设置" @click="openSettings">
               <Icon name="settings" />
             </button>
-          </div>
-        </div>
+          </template>
+        </CrawlerNav>
 
-        <div class="filter-bar-compact">
-          <div class="filter-search">
+        <div class="wall-toolbar">
+          <label class="wall-search">
             <Icon name="search" />
             <input
               v-model="queryModel"
               id="searchInput"
               type="text"
-              aria-label="搜索海报（标题 / 番号 / TID）"
-              placeholder="搜索标题 / 番号 / TID..."
+              aria-label="搜索海报（番号 / 标题 / TID）"
+              placeholder="搜索番号、标题或 TID"
               autocomplete="off"
               spellcheck="false"
               @change="flushQuery"
               @keydown.enter.prevent="flushQuery"
             />
-            <span class="kbd-hint">/</span>
-          </div>
-
-          <div
-            class="filter-chip"
-            data-filter="time"
-            tabindex="0"
-            role="button"
-            :class="{ open: openChip === 'time', 'has-value': String(wall.filters.time) !== 'all' }"
-            @click="toggleChip('time')"
-            @keydown.enter.prevent="toggleChip('time')"
-            @keydown.space.prevent="toggleChip('time')"
-          >
-            <span data-label>时间：{{ timeLabel }}</span>
-            <Icon name="caret" class="caret" />
-            <div class="popover" data-popover>
-              <button
-                v-for="opt in TIME_OPTIONS"
-                :key="opt.value"
-                class="popover-item"
-                :class="{ active: String(wall.filters.time) === opt.value }"
-                :data-value="opt.value"
-                type="button"
-                @click.stop="pickTime(opt.value)"
-              >
-                {{ opt.label }}
-              </button>
-            </div>
-          </div>
-
-          <div
-            class="filter-chip"
-            data-filter="emby"
-            tabindex="0"
-            role="button"
-            :class="{ open: openChip === 'emby', 'has-value': String(wall.filters.emby) !== 'all' }"
-            @click="toggleChip('emby')"
-            @keydown.enter.prevent="toggleChip('emby')"
-            @keydown.space.prevent="toggleChip('emby')"
-          >
-            <span data-label>Emby：{{ embyLabel }}</span>
-            <Icon name="caret" class="caret" />
-            <div class="popover" data-popover>
-              <button
-                v-for="opt in EMBY_OPTIONS"
-                :key="opt.value"
-                class="popover-item"
-                :class="{ active: String(wall.filters.emby) === opt.value }"
-                :data-value="opt.value"
-                type="button"
-                @click.stop="pickEmby(opt.value)"
-              >
-                {{ opt.label }}
-              </button>
-            </div>
-          </div>
-
-          <div
-            class="filter-chip"
-            data-filter="section"
-            tabindex="0"
-            role="button"
-            :class="{ open: openChip === 'section', 'has-value': wall.filters.section !== '' }"
-            @click="toggleChip('section')"
-            @keydown.enter.prevent="toggleChip('section')"
-            @keydown.space.prevent="toggleChip('section')"
-          >
-            <span data-label>板块：{{ sectionLabel }}</span>
-            <Icon name="caret" class="caret" />
-            <div class="popover" data-popover>
-              <button
-                class="popover-item"
-                :class="{ active: wall.filters.section === '' }"
-                data-value=""
-                type="button"
-                @click.stop="pickSection('')"
-              >
-                全部
-              </button>
-              <button
-                v-for="opt in wallSections"
-                :key="opt"
-                class="popover-item"
-                :class="{ active: wall.filters.section === opt }"
-                :data-value="opt"
-                type="button"
-                @click.stop="pickSection(opt)"
-              >
-                {{ opt }}
-              </button>
-            </div>
-          </div>
+          </label>
+          <span class="wall-toolbar-gap" aria-hidden="true"></span>
+          <CrawlerSeg
+            class="wall-seg"
+            data-test="wall-time"
+            label="时间范围"
+            :options="TIME_OPTIONS"
+            :model-value="String(wall.filters.time)"
+            @update:model-value="pickTime"
+          />
+          <CrawlerSeg
+            class="wall-seg"
+            data-test="wall-emby"
+            label="Emby 入库状态"
+            prefix="Emby"
+            :options="EMBY_OPTIONS"
+            :model-value="String(wall.filters.emby)"
+            @update:model-value="pickEmby"
+          />
         </div>
 
-        <PosterGrid v-if="filteredPosters.length > 0" @open="onOpen" @deliver="onDeliver" />
-
-        <div v-else-if="!wall.loading" class="empty-state" id="wallEmpty">
-          <svg
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.5"
-            viewBox="0 0 24 24"
-            aria-hidden="true"
+        <div
+          v-if="wallSections.length"
+          class="wall-rail"
+          role="group"
+          aria-label="板块"
+          data-test="section-rail"
+          @wheel="onRailWheel"
+        >
+          <button
+            type="button"
+            class="wall-chip"
+            :class="{ on: wall.filters.section === '' }"
+            :aria-pressed="wall.filters.section === '' ? 'true' : 'false'"
+            data-value=""
+            @click="pickSection('')"
           >
-            <rect x="3" y="3" width="18" height="18" rx="2" />
-            <circle cx="9" cy="9" r="2" />
-            <path d="M21 15l-5-5L5 21" />
-          </svg>
-          <h3>暂无内容</h3>
-          <p>{{ wall.error || '试试切换时间范围、板块，或新建一条抓取任务' }}</p>
+            全部
+          </button>
+          <button
+            v-for="s in wallSections"
+            :key="s"
+            type="button"
+            class="wall-chip"
+            :class="{ on: wall.filters.section === s }"
+            :aria-pressed="wall.filters.section === s ? 'true' : 'false'"
+            :data-value="s"
+            @click="pickSection(s)"
+          >
+            {{ s }}
+          </button>
+        </div>
+
+        <PosterGrid
+          v-if="showSkeleton || filteredPosters.length > 0"
+          class="wall-grid"
+          :skeleton="showSkeleton"
+          @open="onOpen"
+          @deliver="onDeliver"
+        />
+
+        <EmptyState
+          v-else-if="!wall.loading"
+          id="wallEmpty"
+          class="wall-empty"
+          icon="film"
+          :title="wall.error ? '加载失败' : '暂无内容'"
+          :description="wall.error || '试试切换时间范围、板块，或新建一条抓取任务'"
+        >
           <router-link
             v-if="!wall.error"
-            :to="{ path: '/admin/crawler/tasks', query: { new: '1' } }"
-            class="btn btn-primary btn-sm"
             id="btnEmptyNewTask"
-            style="margin-top: 12px"
+            :to="{ path: '/admin/crawler/tasks', query: { new: '1' } }"
+            class="btn btn-primary"
           >
             <Icon name="plus" />
             新建抓取任务
           </router-link>
-        </div>
+        </EmptyState>
 
-        <div v-if="wall.total > 0 && totalPages > 1" class="pager" id="pager">
-          <button
-            class="pager-btn"
-            type="button"
-            :disabled="wall.page <= 1"
-            aria-label="上一页"
-            @click="goto(wall.page - 1)"
-          >
-            ‹
-          </button>
-          <template v-for="(p, i) in pageList" :key="i">
-            <button
-              v-if="p !== '…'"
-              class="pager-btn"
-              type="button"
-              :class="{ active: p === wall.page }"
-              @click="goto(p)"
-            >
-              {{ p }}
-            </button>
-            <span v-else class="pager-ellipsis">…</span>
-          </template>
-          <button
-            class="pager-btn"
-            type="button"
-            :disabled="wall.page >= totalPages"
-            aria-label="下一页"
-            @click="goto(wall.page + 1)"
-          >
-            ›
-          </button>
-          <span class="pager-info">共 {{ wall.total }} 条 · {{ totalPages }} 页</span>
-        </div>
+        <CrawlerPager
+          v-if="wall.total > 0 && totalPages > 1"
+          id="pager"
+          class="wall-pager"
+          :page="wall.page"
+          :total-pages="totalPages"
+          @go="goto"
+        />
       </div>
     </main>
 
@@ -437,6 +354,8 @@ onBeforeUnmount(() => {
       :loading="wall.detailLoading"
       :detail="wall.detail"
       :search-providers="store.searchProviders"
+      :deliver-target="deliverTarget"
+      :deliver-note="deliverNote"
       @close="onClose"
       @deliver="onDeliverFromModal"
       @refresh="onRefreshExternalMeta"
@@ -445,181 +364,117 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-/* poster 详情弹层私有样式（从 crawler.css modals 段迁入，去 .legacy-page-crawler 前缀）。
-   .modal-overlay/.modal/.modal-close|header|body|footer 容器与 @keyframes modalIn 仍由 crawler.css 全局提供（多 modal 共享）。 */
-/* page-header meta-row 统计 chips 私有样式（从 crawler.css base 段迁入）。 */
-.meta-chip {
-  display: inline-flex;
+/* 搜索定宽；时间 / Emby 两组常用筛选外露为分段，免二次点击 */
+.wall-toolbar {
+  display: flex;
   align-items: center;
-  gap: 4px;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 18px;
 }
-.meta-chip b {
+.wall-search {
+  flex: 1 1 320px;
+  max-width: 520px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 16px;
+  border-radius: var(--radius-pill);
+  color: var(--text-faint);
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  transition:
+    border-color var(--motion-fast) var(--easing),
+    background var(--motion-fast) var(--easing);
+}
+.wall-search:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  background: var(--surface-2);
+}
+.wall-search input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  background: transparent;
+  border: 0;
+  outline: 0;
   color: var(--text);
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
   font-size: var(--fs-md);
 }
-.meta-chip.success b {
-  color: var(--state-success);
+.wall-search input::placeholder {
+  color: var(--text-faint);
 }
-.meta-chip.warn b {
-  color: var(--state-warning);
+.wall-toolbar-gap {
+  flex: 1 1 0;
 }
-.meta-chip.danger b {
-  color: var(--state-error);
-}
-.meta-chip.muted b {
-  color: var(--faint);
-}
-.meta-divider {
-  width: 3px;
-  height: 3px;
-  border-radius: 50%;
-  background: var(--faint);
-  opacity: 0.6;
-}
-.modal-poster {
-  max-width: 960px;
-}
-.poster-modal-body {
-  display: grid;
-  grid-template-columns: 360px 1fr;
-  min-height: 480px;
-}
-.poster-modal-img {
-  background: #000;
-  overflow: hidden;
-  aspect-ratio: 2 / 3;
-}
-.poster-modal-img img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-.poster-modal-info {
-  padding: 28px 28px;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  overflow-y: auto;
-  position: relative;
-}
-.poster-modal-meta {
+/* 板块：横向 chip rail（按库存量排序），选中态反白；右缘渐隐提示可滚动 */
+.wall-rail {
   display: flex;
   gap: 8px;
-  flex-wrap: wrap;
+  margin-top: 14px;
+  padding: 2px 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 56px), transparent);
+  mask-image: linear-gradient(90deg, #000 calc(100% - 56px), transparent);
 }
-.poster-modal-title {
-  font-size: 22px;
-  font-weight: 600;
-  line-height: 1.35;
-  color: var(--text);
+.wall-rail::-webkit-scrollbar {
+  display: none;
 }
-.poster-modal-desc {
-  font-size: var(--fs-md);
-  color: var(--muted);
-  line-height: 1.7;
-}
-.poster-modal-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.poster-modal-info-row {
-  display: flex;
-  justify-content: space-between;
-  padding: 8px 0;
-  border-top: 1px solid var(--border);
+.wall-chip {
+  flex: none;
+  height: 32px;
+  padding: 0 14px;
+  border-radius: var(--radius-pill);
   font-size: var(--fs-base);
-}
-.meta-k {
+  white-space: nowrap;
   color: var(--muted);
-}
-.meta-v {
-  color: var(--text);
-  font-family: 'SF Mono', ui-monospace, monospace;
-  font-variant-numeric: tabular-nums;
-}
-.poster-modal-actions {
-  margin-top: auto;
-  padding-top: 16px;
-  padding-bottom: 4px;
-  display: flex;
-  gap: 10px;
-  position: sticky;
-  bottom: 0;
-  background: linear-gradient(to top, var(--glass-bg-strong) 70%, transparent);
-}
-.poster-modal-actions .btn {
-  flex: 1;
-}
-@media (max-width: 720px) {
-  .poster-modal-body {
-    grid-template-columns: 1fr;
-  }
-  .poster-modal-img {
-    aspect-ratio: 3/4;
-  }
-}
-/* filter-bar-compact 紧凑过滤条 + pager-btn 分页按钮私有样式（从 crawler.css forms/responsive 段迁入）。
-   .filter-search 输入框 / .pager|.pager-info 容器基样仍由 crawler.css 全局提供（多组件共享），
-   本块内 .filter-bar-compact .filter-search responsive 覆盖经 scoped data-v 提特异性胜出。 */
-.filter-bar-compact {
-  position: relative;
-  z-index: var(--z-filter-bar);
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  margin-bottom: 22px;
-  flex-wrap: wrap;
-}
-.pager-btn {
-  position: relative;
-  min-width: 36px;
-  height: 36px;
-  padding: 0 10px;
-  background: rgba(255, 255, 255, 0.04);
+  background: var(--surface-1);
   border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  transition:
+    color var(--motion-fast) var(--easing),
+    background var(--motion-fast) var(--easing);
+}
+.wall-chip:hover {
   color: var(--text);
-  font-size: var(--fs-base);
-  transition: all var(--motion-fast) var(--easing);
+  background: var(--surface-2);
 }
-.pager-btn::after {
-  content: '';
-  position: absolute;
-  inset: -6px;
-}
-.pager-btn:hover:not(:disabled):not(.active) {
-  background: rgba(255, 255, 255, 0.08);
-  border-color: var(--border-strong);
-}
-.pager-btn:disabled {
-  opacity: 0.35;
-  cursor: not-allowed;
-}
-.pager-btn.active {
-  background: linear-gradient(135deg, var(--accent), var(--accent2));
-  border-color: transparent;
-  color: var(--text-on-accent);
+.wall-chip.on {
+  color: var(--bg);
   font-weight: 600;
+  background: var(--text);
+  border-color: transparent;
 }
-.pager-ellipsis {
-  color: var(--muted);
-  padding: 0 4px;
+.wall-grid {
+  margin-top: 24px;
 }
-@media (min-width: 768px) and (max-width: 1024px) {
-  .filter-bar-compact {
-    flex-wrap: wrap;
-  }
-  .filter-bar-compact .filter-search {
+.wall-empty {
+  margin-top: 48px;
+}
+.wall-pager {
+  margin-top: 52px;
+}
+/* 中屏：搜索独占一行，两组分段在下一行靠右 */
+@media (max-width: 1100px) {
+  .wall-search {
     flex-basis: 100%;
-    min-width: 0;
+    max-width: none;
   }
 }
-@media (max-width: 768px) {
-  .filter-bar-compact {
+@media (max-width: 767px) {
+  .wall-toolbar {
+    margin-top: 12px;
     gap: 8px;
+  }
+  .wall-toolbar-gap {
+    display: none;
+  }
+  .wall-toolbar :deep(.wall-seg) {
+    flex: 1 1 auto;
+  }
+  .wall-grid {
+    margin-top: 18px;
   }
 }
 </style>

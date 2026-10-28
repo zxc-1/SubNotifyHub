@@ -355,18 +355,187 @@ describe('WallPage 导入数据入口', () => {
       items: [{ id: 1, title: 'A', cover: '', source: 'sehuatang', section: '亚洲', ts: Date.now() }],
       total: 1,
       offset: 0,
-      limit: 25,
+      limit: 28,
     })
     mockApi.posters.sections.mockResolvedValue(['亚洲', '欧美', '动漫原创'])
+    mockApi.stats.sectionStock.mockResolvedValue([])
     const wrapper = mountWall()
     await flushPromises()
 
-    // 板块 chip 的 popover 应包含「全部」+ 端点返回的全部板块（中文排序）
-    const sectionChip = wrapper.find('[data-filter="section"]')
-    expect(sectionChip.exists()).toBe(true)
-    const values = sectionChip
-      .findAll('[data-popover] .popover-item')
+    // 板块 rail 包含「全部」+ 端点返回的全部板块（库存未知时中文排序）
+    const values = wrapper
+      .findAll('[data-test="section-rail"] button')
       .map((b) => b.attributes('data-value'))
     expect(values).toEqual(['', '动漫原创', '欧美', '亚洲'])
+  })
+})
+
+// 网格探针：暴露 skeleton prop，断言首屏骨架 / 刷新不闪骨架。
+const PosterGridProbe = defineComponent({
+  props: { skeleton: { type: Boolean, default: false } },
+  template: '<div data-test="grid" :data-skeleton="String(skeleton)"></div>',
+})
+
+describe('WallPage 重设计：筛选与状态', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+    mockApi.posters.list.mockResolvedValue({ items: [], total: 0, offset: 0, limit: 28 })
+    mockApi.posters.refresh.mockResolvedValue({ items: [], total: 0, offset: 0, limit: 28 })
+    mockApi.posters.sections.mockResolvedValue([])
+    mockApi.stats.sectionStock.mockResolvedValue([])
+    mockApi.settings.load.mockResolvedValue({})
+  })
+
+  it('板块 rail 按全库库存量排序（取 source=all 的库存）', async () => {
+    mockApi.posters.sections.mockResolvedValue(['亚洲', '欧美', '动漫原创'])
+    mockApi.stats.sectionStock.mockResolvedValue([
+      { name: '欧美', value: 10 },
+      { name: '亚洲', value: 500 },
+    ])
+    const wrapper = mountWall()
+    await flushPromises()
+    expect(mockApi.stats.sectionStock).toHaveBeenCalledWith('all')
+    const values = wrapper
+      .findAll('[data-test="section-rail"] button')
+      .map((b) => b.attributes('data-value'))
+    expect(values).toEqual(['', '亚洲', '欧美', '动漫原创'])
+  })
+
+  it('点板块 chip 直接按板块走服务端筛选，选中态随之切换', async () => {
+    mockApi.posters.sections.mockResolvedValue(['亚洲有码'])
+    const wrapper = mountWall()
+    await flushPromises()
+    mockApi.posters.list.mockClear()
+    const chip = wrapper.get('[data-test="section-rail"] button[data-value="亚洲有码"]')
+    await chip.trigger('click')
+    await flushPromises()
+    expect(mockApi.posters.list).toHaveBeenLastCalledWith(
+      expect.objectContaining({ section: '亚洲有码', offset: 0 }),
+    )
+    expect(chip.attributes('aria-pressed')).toBe('true')
+    expect(
+      wrapper.get('[data-test="section-rail"] button[data-value=""]').attributes('aria-pressed'),
+    ).toBe('false')
+  })
+
+  it('时间 / Emby 分段控件一击切换筛选', async () => {
+    const wrapper = mountWall()
+    await flushPromises()
+    mockApi.posters.list.mockClear()
+    await wrapper.get('[data-test="wall-time"] button[data-value="7d"]').trigger('click')
+    await flushPromises()
+    expect(mockApi.posters.list).toHaveBeenLastCalledWith(expect.objectContaining({ range: '7d' }))
+    await wrapper.get('[data-test="wall-emby"] button[data-value="out"]').trigger('click')
+    await flushPromises()
+    expect(mockApi.posters.list).toHaveBeenLastCalledWith(
+      expect.objectContaining({ emby: 'out', range: '7d' }),
+    )
+  })
+
+  it('区头只显示当前筛选的全库命中数，不再展示只统计当前页的 KPI', async () => {
+    mockApi.posters.list.mockResolvedValue({ items: [], total: 4321, offset: 0, limit: 28 })
+    const wrapper = mountWall()
+    await flushPromises()
+    expect(wrapper.get('#wallCount').text()).toBe('4,321')
+    expect(wrapper.text()).not.toContain('24h 新增')
+    expect(wrapper.find('.meta-chip').exists()).toBe(false)
+  })
+
+  it('首屏加载中显示骨架；刷新时保留现有海报，不闪骨架', async () => {
+    let resolveList: (v: unknown) => void = () => {}
+    mockApi.posters.list.mockReturnValue(new Promise((r) => (resolveList = r)))
+    const wrapper = mountWall({ PosterGrid: PosterGridProbe })
+    await flushPromises()
+    expect(wrapper.get('[data-test="grid"]').attributes('data-skeleton')).toBe('true')
+
+    resolveList({
+      items: [{ id: 1, title: 'A', cover: '', source: 'sht', ts: Date.now(), status: 'new' }],
+      total: 1,
+      offset: 0,
+      limit: 28,
+    })
+    await flushPromises()
+    expect(wrapper.get('[data-test="grid"]').attributes('data-skeleton')).toBe('false')
+
+    let resolveRefresh: (v: unknown) => void = () => {}
+    mockApi.posters.refresh.mockReturnValue(new Promise((r) => (resolveRefresh = r)))
+    await wrapper.get('#btnRefresh').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-test="grid"]').attributes('data-skeleton')).toBe('false')
+    resolveRefresh({ items: [], total: 0, offset: 0, limit: 28 })
+    await flushPromises()
+  })
+
+  it('把默认投递目标与保存位置传给详情弹层（主按钮写明投到哪）', async () => {
+    mockApi.settings.load.mockResolvedValue({
+      defaults: { target: '115', directory_cid_115: 101, directory_label_115: '/云下载/NSFW' },
+    })
+    const captured: Record<string, unknown> = {}
+    const CaptureModal = defineComponent({
+      props: { deliverTarget: { type: String, default: '' }, deliverNote: { type: String, default: '' } },
+      setup(props) {
+        return () => {
+          captured.target = props.deliverTarget
+          captured.note = props.deliverNote
+          return null
+        }
+      },
+    })
+    mountWall({ PosterDetailModal: CaptureModal })
+    await flushPromises()
+    expect(captured).toEqual({ target: '115', note: '保存至 115 · /云下载/NSFW' })
+  })
+
+  it('CloudDrive2 目标的保存位置指向配置页；未选 115 目录时写默认离线目录', async () => {
+    const captured: Record<string, unknown> = {}
+    const CaptureModal = defineComponent({
+      props: { deliverTarget: { type: String, default: '' }, deliverNote: { type: String, default: '' } },
+      setup(props) {
+        return () => {
+          captured.target = props.deliverTarget
+          captured.note = props.deliverNote
+          return null
+        }
+      },
+    })
+    mockApi.settings.load.mockResolvedValue({ defaults: { target: 'cd2' } })
+    const first = mountWall({ PosterDetailModal: CaptureModal })
+    await flushPromises()
+    expect(captured).toEqual({ target: 'CloudDrive2', note: '保存位置在「配置 → CloudDrive2」中管理' })
+    first.unmount()
+
+    setActivePinia(createPinia())
+    mockApi.settings.load.mockResolvedValue({ defaults: { target: '115', directory_label_115: '' } })
+    mountWall({ PosterDetailModal: CaptureModal })
+    await flushPromises()
+    expect(captured).toEqual({ target: '115', note: '保存至 115 默认离线目录' })
+  })
+
+  it('空结果显示空态与「新建抓取任务」入口', async () => {
+    const wrapper = mountWall()
+    await flushPromises()
+    expect(wrapper.find('#wallEmpty').exists()).toBe(true)
+    expect(wrapper.find('#btnEmptyNewTask').exists()).toBe(true)
+  })
+
+  it('板块 rail 支持鼠标滚轮横向滚动', async () => {
+    mockApi.posters.sections.mockResolvedValue(['A', 'B', 'C'])
+    const wrapper = mountWall()
+    await flushPromises()
+    const rail = wrapper.get('[data-test="section-rail"]')
+    const el = rail.element as HTMLElement
+    let left = 0
+    Object.defineProperty(el, 'scrollWidth', { configurable: true, value: 1000 })
+    Object.defineProperty(el, 'clientWidth', { configurable: true, value: 300 })
+    Object.defineProperty(el, 'scrollLeft', {
+      configurable: true,
+      get: () => left,
+      set: (v: number) => {
+        left = v
+      },
+    })
+    await rail.trigger('wheel', { deltaY: 120, deltaX: 0 })
+    expect(left).toBe(120)
   })
 })

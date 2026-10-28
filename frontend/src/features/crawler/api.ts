@@ -199,6 +199,17 @@ export interface DeliverRequest {
 
 export type TaskFreq = 'manual' | 'hourly' | 'daily' | 'weekly' | string
 export type TaskHealth = 'success' | 'ready' | 'running' | 'failed' | 'idle' | ''
+/** 最近一次运行的原始状态（run_view_service._ACTIVE/_TERMINAL_*；never = 启用后从未运行） */
+export type TaskRunStatus =
+  | TaskHealth
+  | 'never'
+  | 'pending'
+  | 'queued'
+  | 'done'
+  | 'completed'
+  | 'error'
+  | 'cancelled'
+  | 'timeout'
 
 export interface Task {
   id: string
@@ -212,7 +223,7 @@ export interface Task {
   lastOk?: boolean
   lastCount?: number
   healthStatus?: TaskHealth
-  runStatus?: TaskHealth
+  runStatus?: TaskRunStatus
   spark?: number[]
   page_limit?: number
   [key: string]: unknown
@@ -260,10 +271,21 @@ export interface DashDailyPoint {
   by_source?: Record<string, number>
 }
 
+/** 正在运行的抓取（run_view_service.build_live_run_payload）；progress_text 为「已完成作业 / 总作业」 */
+export interface LiveRun {
+  plan_id?: string
+  plan_name?: string
+  source?: string
+  section?: string
+  progress_text?: string
+  progress_pct?: number
+  [key: string]: unknown
+}
+
 export interface DashboardData {
   range?: DashRange
   rhythm?: number[]
-  live_run?: unknown
+  live_run?: LiveRun | null
   sections: DashSection[]
   daily: DashDailyPoint[]
   [key: string]: unknown

@@ -188,6 +188,19 @@ test.describe('mobile ultra-narrow & landscape', () => {
     await expect.poll(() => horizontalOverflow(page), { timeout: 5_000 }).toBeLessThanOrEqual(1)
   })
 
+  test('Crawler 任务页在 320 超窄屏与横屏下不横向溢出', async ({ page }) => {
+    await authAndMock(page)
+
+    await page.setViewportSize(ULTRA_NARROW)
+    await page.goto('/admin/crawler/tasks', { waitUntil: 'domcontentloaded' })
+    await expect(page.locator('[data-test="tasks-bento"]')).toBeVisible({ timeout: 10_000 })
+    await expect(page.locator('#btnNewTask')).toBeVisible()
+    await expect.poll(() => horizontalOverflow(page), { timeout: 5_000 }).toBeLessThanOrEqual(1)
+
+    await page.setViewportSize(LANDSCAPE)
+    await expect.poll(() => horizontalOverflow(page), { timeout: 5_000 }).toBeLessThanOrEqual(1)
+  })
+
   test('Hotlist 媒体管理在 320 超窄屏与横屏下不横向溢出', async ({ page }) => {
     await authAndMock(page)
 

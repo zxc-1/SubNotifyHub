@@ -726,8 +726,13 @@ describe('useCrawlerStore', () => {
       await flushPromises()
       expect(store.wall.page).toBe(1)
       expect(mockApi.posters.list).toHaveBeenLastCalledWith(
-        expect.objectContaining({ emby: 'in', offset: 0, limit: 25 }),
+        expect.objectContaining({ emby: 'in', offset: 0, limit: 28 }),
       )
+    })
+
+    it('每页 28 张：1400 宽 7 列正好 4 行', () => {
+      const store = useCrawlerStore()
+      expect(store.wall.pageSize).toBe(28)
     })
 
     it('section 筛选走服务端：带 section 参数重新拉取', async () => {
@@ -757,25 +762,101 @@ describe('useCrawlerStore', () => {
       mockApi.posters.list.mockClear()
       store.setWallPage(3)
       await flushPromises()
-      // 第 3 页 → offset=(3-1)*25=50
+      // 第 3 页 → offset=(3-1)*28=56
       expect(mockApi.posters.list).toHaveBeenLastCalledWith(
-        expect.objectContaining({ offset: 50, limit: 25 }),
+        expect.objectContaining({ offset: 56, limit: 28 }),
       )
     })
 
     it('totalPages 由服务端 total 计算', async () => {
       const store = useCrawlerStore()
-      mockApi.posters.list.mockResolvedValue({ items: [], total: 130, offset: 0, limit: 25 })
+      mockApi.posters.list.mockResolvedValue({ items: [], total: 130, offset: 0, limit: 28 })
       await store.loadPosters()
-      // ceil(130 / 25) = 6
-      expect(store.totalPages).toBe(6)
+      // ceil(130 / 28) = 5
+      expect(store.totalPages).toBe(5)
     })
 
     it('exposes wallSections from the /posters/sections endpoint, sorted', () => {
       const store = useCrawlerStore()
-      // 全库板块来自服务端（非当前页派生，非配置硬编码）；按拼音序 ou<ya<zhong。
+      // 全库板块来自服务端（非当前页派生，非配置硬编码）；未拿到库存时按拼音序 ou<ya<zhong。
       store.wall.sections = ['中文字幕', '亚洲有码', '欧美无码']
       expect(store.wallSections).toEqual(['欧美无码', '亚洲有码', '中文字幕'])
+    })
+
+    it('拿到全库库存后板块按库存量降序，库存里没有的排在最后', async () => {
+      mockApi.stats.sectionStock.mockResolvedValue([
+        { name: '中文字幕', value: 49315 },
+        { name: '亚洲有码', value: 147247 },
+      ])
+      const store = useCrawlerStore()
+      store.wall.sections = ['中文字幕', '欧美无码', '亚洲有码']
+      await store.loadSectionStock()
+      expect(mockApi.stats.sectionStock).toHaveBeenCalledWith('all')
+      expect(store.wallSections).toEqual(['亚洲有码', '中文字幕', '欧美无码'])
+    })
+  })
+
+  describe('重设计：任务卡分页与仪表盘数据', () => {
+    it('任务每页 24 个：3 列卡片网格的整数倍', () => {
+      const store = useCrawlerStore()
+      expect(store.tasks.pageSize).toBe(24)
+    })
+
+    it('趋势档位不是 day 时，额外拉一份 range=day 供 24 小时入库与节律钟', async () => {
+      mockApi.dash.get.mockImplementation(async (range: string) => ({
+        range,
+        daily: [{ date: range, total: 1 }],
+        sections: [],
+      }))
+      const store = useCrawlerStore()
+      await store.loadDashboard()
+      expect(mockApi.dash.get).toHaveBeenCalledWith('month')
+      expect(mockApi.dash.get).toHaveBeenCalledWith('day')
+      expect(store.dash.data?.range).toBe('month')
+      expect(store.dash.day?.range).toBe('day')
+    })
+
+    it('趋势档位就是 day 时只请求一次，day 与 data 共用', async () => {
+      mockApi.dash.get.mockImplementation(async (range: string) => ({ range, daily: [], sections: [] }))
+      const store = useCrawlerStore()
+      store.dash.range = 'day'
+      await store.loadDashboard()
+      expect(mockApi.dash.get).toHaveBeenCalledTimes(1)
+      expect(store.dash.day).toEqual(store.dash.data)
+    })
+
+    it('day 请求失败不影响趋势数据，也不报错', async () => {
+      mockApi.dash.get.mockImplementation(async (range: string) => {
+        if (range === 'day') throw new Error('day down')
+        return { range, daily: [], sections: [] }
+      })
+      const store = useCrawlerStore()
+      await store.loadDashboard()
+      expect(store.dash.data?.range).toBe('month')
+      expect(store.dash.day).toBeNull()
+      expect(store.dash.error).toBeNull()
+    })
+
+    it('liveRun 优先取 day 数据里的 live_run，缺失时为 null', async () => {
+      mockApi.dash.get.mockImplementation(async (range: string) => ({
+        range,
+        daily: [],
+        sections: [],
+        live_run: range === 'day' ? { plan_id: 'p1', plan_name: '无码区巡检', progress_pct: 58 } : null,
+      }))
+      const store = useCrawlerStore()
+      expect(store.liveRun).toBeNull()
+      await store.loadDashboard()
+      expect(store.liveRun).toMatchObject({ plan_id: 'p1', progress_pct: 58 })
+    })
+
+    it('库存接口返回非数组（例如空对象）时按空列表处理', async () => {
+      mockApi.stats.sectionStock.mockResolvedValue({})
+      const store = useCrawlerStore()
+      await store.loadDbStock()
+      await store.loadSectionStock()
+      expect(store.dash.dbStock).toEqual([])
+      expect(store.wall.sectionStock).toEqual([])
     })
   })
 

@@ -186,11 +186,15 @@ test.describe('admin_crawler 深度交互', () => {
     await page.locator('#tasksSearch').fill('每日')
     await expect(page.locator('.tasks-row')).toHaveCount(1)
 
-    await page.locator('#tasksSelectAll').check()
+    // 卡片墙：「选择」进入选择模式，底部浮出批量条；全选后批量运行
+    await page.locator('[data-test="tasks-select-mode"]').click()
     await expect(page.locator('#bulkBar')).toBeVisible()
+    await page.locator('#bulkBar [data-bulk="all"]').click()
     await page.locator('#bulkBar [data-bulk="run"]').click()
     await expect.poll(() => runIds, { timeout: 5_000 }).toContain('task-1')
     await expect(page.getByText('批量运行完成')).toBeVisible({ timeout: 5_000 })
+    // 批量操作完成后退出选择模式，卡片行内动作恢复
+    await expect(page.locator('#bulkBar')).toHaveCount(0)
 
     await page.locator('#btnNewTask').click()
     await expect(page.getByRole('heading', { name: '新建任务' })).toBeVisible()

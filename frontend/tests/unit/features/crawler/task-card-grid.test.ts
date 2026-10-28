@@ -1,0 +1,154 @@
+// tests/unit/features/crawler/task-card-grid.test.ts —— 任务卡片墙：标题 / 筛选 / 搜索 / 选择模式与批量条 / 空态 / 分页
+// 用真实 store（只 mock API 与副作用），筛选与分页逻辑走 store 本身。
+
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { reactive } from 'vue'
+import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+
+const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn() }
+vi.mock('@/composables/useToast', () => ({ useToast: () => toast }))
+const confirmMock = vi.fn().mockResolvedValue(true)
+vi.mock('@/composables/useConfirm', () => ({ useConfirm: () => ({ confirm: confirmMock }) }))
+// 去掉防抖：输入同步写回 store（真实实现是 300ms 防抖，这里只验证接线）
+vi.mock('@/composables/useDebouncedSync', async () => {
+  const { ref, watch } = await import('vue')
+  return {
+    useDebouncedSync: (read: () => string, write: (v: string) => void) => {
+      const model = ref(read())
+      watch(model, (v) => write(v), { flush: 'sync' })
+      return { model, flush: () => write(model.value) }
+    },
+  }
+})
+vi.mock('@/stores/app', () => ({ useAppStore: () => ({ markSynced: vi.fn(), onRefresh: vi.fn(() => vi.fn()) }) }))
+const wsState = reactive({ connected: true, degraded: false })
+vi.mock('@/composables/useWebSocket', () => ({
+  useWebSocket: () => ({ state: wsState, subscribe: vi.fn(() => vi.fn()), onDegradedChange: vi.fn(() => vi.fn()) }),
+}))
+
+const mockApi = {
+  tasks: { list: vi.fn(), upsert: vi.fn(), remove: vi.fn(), toggle: vi.fn(), run: vi.fn() },
+  posters: { list: vi.fn(), refresh: vi.fn(), sections: vi.fn(), clearCache: vi.fn() },
+  dash: { get: vi.fn() },
+  stats: { sectionStock: vi.fn() },
+  settings: { load: vi.fn(), save: vi.fn() },
+  meta: vi.fn(),
+  imports: { active: vi.fn() },
+}
+vi.mock('@/features/crawler/api', () => ({ useCrawlerApi: () => mockApi, IMPORT_TIMEOUT_MS: 1 }))
+
+const { useCrawlerStore } = await import('@/features/crawler/store')
+const TaskCardGrid = (await import('@/features/crawler/components/tasks/TaskCardGrid.vue')).default
+
+function mk(id: string, over: Record<string, unknown> = {}) {
+  return {
+    id,
+    name: `任务${id}`,
+    enabled: true,
+    sources: ['sehuatang'],
+    sections: ['亚洲有码'],
+    keywords: [],
+    freq: 'daily',
+    lastRun: Date.now() - 60_000,
+    lastOk: true,
+    lastCount: 3,
+    healthStatus: 'success',
+    runStatus: 'success',
+    spark: [1, 2, 3],
+    ...over,
+  }
+}
+
+function setup(items: ReturnType<typeof mk>[]) {
+  const store = useCrawlerStore()
+  store.tasks.items = items as never
+  const w = mount(TaskCardGrid, { props: { live: null }, global: { stubs: { Icon: true } } })
+  return { store, w }
+}
+
+describe('TaskCardGrid', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+    mockApi.tasks.run.mockResolvedValue({ got: 2 })
+    mockApi.tasks.remove.mockResolvedValue({ ok: true })
+    mockApi.tasks.toggle.mockResolvedValue({ ok: true })
+  })
+
+  it('标题是 h2「任务」（e2e 依赖），计数为全部任务数', () => {
+    const { w } = setup([mk('a'), mk('b')])
+    expect(w.get('h2').text()).toBe('任务')
+    expect(w.get('[data-test="tasks-count"]').text()).toBe('2')
+    expect(w.findAll('[data-test="task-card"]')).toHaveLength(2)
+  })
+
+  it('状态分段走 store 的 filterStatus', async () => {
+    const { store, w } = setup([mk('a'), mk('b', { healthStatus: 'failed', runStatus: 'failed', lastOk: false })])
+    await w.get('[data-test="tasks-filter"] button[data-value="failed"]').trigger('click')
+    expect(store.tasks.filterStatus).toBe('failed')
+    expect(w.findAll('[data-test="task-card"]')).toHaveLength(1)
+  })
+
+  it('搜索框（#tasksSearch）按名称过滤；过滤后为空给「没有匹配的任务」', async () => {
+    const { w } = setup([mk('a'), mk('b')])
+    await w.get('#tasksSearch').setValue('任务b')
+    expect(w.findAll('[data-test="task-card"]')).toHaveLength(1)
+    await w.get('#tasksSearch').setValue('不存在')
+    expect(w.text()).toContain('没有匹配的任务')
+  })
+
+  it('一个任务都没有时提示新建', () => {
+    const { w } = setup([])
+    expect(w.text()).toContain('还没有任务')
+  })
+
+  it('选择模式：出现批量条（#bulkBar），可全选，批量运行逐个跑并提示', async () => {
+    const { store, w } = setup([mk('a'), mk('b')])
+    expect(w.find('#bulkBar').exists()).toBe(false)
+    await w.get('[data-test="tasks-select-mode"]').trigger('click')
+    expect(w.find('#bulkBar').exists()).toBe(true)
+    await w.get('#bulkBar [data-bulk="all"]').trigger('click')
+    expect(store.tasks.selected.size).toBe(2)
+    await w.get('#bulkBar [data-bulk="run"]').trigger('click')
+    await flushPromises()
+    expect(mockApi.tasks.run).toHaveBeenCalledTimes(2)
+    expect(toast.success).toHaveBeenCalledWith('批量运行完成')
+  })
+
+  it('批量删除先确认', async () => {
+    const { w } = setup([mk('a')])
+    await w.get('[data-test="tasks-select-mode"]').trigger('click')
+    await w.get('#bulkBar [data-bulk="all"]').trigger('click')
+    await w.get('#bulkBar [data-bulk="delete"]').trigger('click')
+    await flushPromises()
+    expect(confirmMock).toHaveBeenCalled()
+    expect(mockApi.tasks.remove).toHaveBeenCalledWith('a')
+  })
+
+  it('退出选择模式清空已选', async () => {
+    const { store, w } = setup([mk('a')])
+    await w.get('[data-test="tasks-select-mode"]').trigger('click')
+    await w.get('#bulkBar [data-bulk="all"]').trigger('click')
+    await w.get('[data-test="tasks-select-mode"]').trigger('click')
+    expect(store.tasks.selected.size).toBe(0)
+    expect(w.find('#bulkBar').exists()).toBe(false)
+  })
+
+  it('每页 24 张卡，超出时出现分页', () => {
+    const { w } = setup(Array.from({ length: 30 }, (_, i) => mk(`t${i}`)))
+    expect(w.findAll('[data-test="task-card"]')).toHaveLength(24)
+    expect(w.find('#tasksPager').exists()).toBe(true)
+  })
+
+  it('卡片的运行 / 启用开关走 store 动作并提示结果', async () => {
+    const { w } = setup([mk('a')])
+    await w.get('[data-act="run"]').trigger('click')
+    await flushPromises()
+    expect(mockApi.tasks.run).toHaveBeenCalledWith('a')
+    expect(toast.success).toHaveBeenCalledWith('完成，抓到 2 条')
+    await w.get('input[data-act="toggle"]').setValue(false)
+    await flushPromises()
+    expect(mockApi.tasks.toggle).toHaveBeenCalledWith('a', false)
+  })
+})

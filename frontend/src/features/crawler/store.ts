@@ -19,6 +19,7 @@ import {
   type ImportJob,
   type ImportPreview,
   type ImportPreviewOptions,
+  type LiveRun,
   type Poster,
   type PosterDetail,
   type SectionStockItem,
@@ -44,6 +45,8 @@ interface WallState {
   total: number
   // 全库 DISTINCT 板块（服务端派生，非配置硬编码），供板块筛选下拉使用。
   sections: string[]
+  // 全库（所有来源）板块库存，只用于给板块 rail 排序。
+  sectionStock: SectionStockItem[]
   filters: {
     time: 'all' | '24h' | '7d'
     query: string
@@ -74,6 +77,8 @@ interface TasksState {
 interface DashState {
   range: DashRange
   data: DashboardData | null
+  // range=day 的数据：24 小时入库与节律钟固定用它，不随趋势档位变化。
+  day: DashboardData | null
   dbSource: string
   dbStock: SectionStockItem[]
   loading: boolean
@@ -104,6 +109,10 @@ function describeError(err: unknown): string {
 }
 function isAbort(err: unknown): boolean {
   return err instanceof AbortError
+}
+// 接口偶尔给出非数组（旧后端 / 兜底 mock 返回 {}），一律按空列表处理，避免下游 reduce/sort 抛错。
+function asArray<T>(value: unknown): T[] {
+  return Array.isArray(value) ? (value as T[]) : []
 }
 
 // 导入向导状态机（与旧 CrawlerImportModal 完全一致的状态集）。
@@ -195,9 +204,11 @@ export const useCrawlerStore = defineStore('crawler', () => {
     posters: [],
     total: 0,
     sections: [],
+    sectionStock: [],
     filters: { time: 'all', query: '', emby: 'all', section: '' },
     page: 1,
-    pageSize: 25,
+    // 1400 宽 7 列正好 4 行
+    pageSize: 28,
     loading: false,
     error: null,
     detail: null,
@@ -212,7 +223,8 @@ export const useCrawlerStore = defineStore('crawler', () => {
     filterStatus: '',
     editingId: null,
     page: 1,
-    pageSize: 25,
+    // 卡片网格 3 列（窄屏 2/1 列）的整数倍
+    pageSize: 24,
     loading: false,
     error: null,
   })
@@ -220,6 +232,7 @@ export const useCrawlerStore = defineStore('crawler', () => {
   const dash = reactive<DashState>({
     range: 'month',
     data: null,
+    day: null,
     dbSource: 'sehuatang',
     dbStock: [],
     loading: false,
@@ -240,10 +253,19 @@ export const useCrawlerStore = defineStore('crawler', () => {
   )
 
   // 板块筛选项：全库 DISTINCT section（服务端派生，非配置硬编码，也非仅当前页）。
-  // 后端 /posters/sections 已归一（section→category COALESCE）并去空，此处按中文排序展示。
-  const wallSections = computed<string[]>(() =>
-    wall.sections.slice().sort((a, b) => a.localeCompare(b, 'zh-Hans-CN')),
-  )
+  // 后端 /posters/sections 已归一（section→category COALESCE）并去空。拿到全库库存后按库存量降序
+  // （最常用的在前），库存里没有的排最后；库存未加载时按中文排序兜底。
+  const wallSections = computed<string[]>(() => {
+    const rank = new Map(wall.sectionStock.map((it) => [it.name, it.value]))
+    return wall.sections.slice().sort((a, b) => {
+      const va = rank.get(a)
+      const vb = rank.get(b)
+      if (va !== undefined && vb !== undefined && va !== vb) return vb - va
+      if (va !== undefined && vb === undefined) return -1
+      if (va === undefined && vb !== undefined) return 1
+      return a.localeCompare(b, 'zh-Hans-CN')
+    })
+  })
 
   let detailOpenRequestSeq = 0
   // 请求序号：快速切筛选/防抖搜索会连发多次 loadPosters，只接受最新一次的结果，
@@ -255,6 +277,15 @@ export const useCrawlerStore = defineStore('crawler', () => {
       wall.sections = await api.posters.sections()
     } catch (err) {
       if (!isAbort(err)) console.warn('loadSections failed:', err)
+    }
+  }
+
+  // 全库板块库存只用于板块 rail 排序；后端 home_json 有服务端缓存，前端再缓存 60s。
+  async function loadSectionStock(): Promise<void> {
+    try {
+      wall.sectionStock = asArray<SectionStockItem>(await api.stats.sectionStock('all'))
+    } catch (err) {
+      if (!isAbort(err)) console.warn('loadSectionStock failed:', err)
     }
   }
 
@@ -692,21 +723,37 @@ export const useCrawlerStore = defineStore('crawler', () => {
 
   // ----- dash -----
 
+  // 趋势用所选档位；24 小时入库与节律钟固定用 range=day。档位不是 day 时并行多拉一份，
+  // day 失败只影响那两块，不把趋势卡打成错误态。
   async function loadDashboard(): Promise<void> {
     dash.loading = true
     dash.error = null
+    const range = dash.range
     try {
-      dash.data = await api.dash.get(dash.range)
-    } catch (err) {
-      if (!isAbort(err)) dash.error = describeError(err)
+      const [main, day] = await Promise.allSettled([
+        api.dash.get(range),
+        range === 'day' ? Promise.resolve(null) : api.dash.get('day'),
+      ])
+      if (main.status === 'fulfilled') dash.data = main.value
+      else if (!isAbort(main.reason)) dash.error = describeError(main.reason)
+      if (range === 'day') {
+        if (main.status === 'fulfilled') dash.day = main.value
+      } else if (day.status === 'fulfilled') {
+        dash.day = day.value
+      } else if (main.status === 'fulfilled' && !isAbort(day.reason)) {
+        console.warn('loadDashboard(range=day) failed:', day.reason)
+      }
     } finally {
       dash.loading = false
     }
   }
 
+  // 两份仪表盘里的 live_run 是同一时刻的全局快照，优先用总会加载的 day 数据。
+  const liveRun = computed<LiveRun | null>(() => dash.day?.live_run ?? dash.data?.live_run ?? null)
+
   async function loadDbStock(): Promise<void> {
     try {
-      dash.dbStock = await api.stats.sectionStock(dash.dbSource)
+      dash.dbStock = asArray<SectionStockItem>(await api.stats.sectionStock(dash.dbSource))
     } catch (err) {
       if (!isAbort(err)) console.warn('loadDbStock failed:', err)
     }
@@ -1066,6 +1113,7 @@ export const useCrawlerStore = defineStore('crawler', () => {
     // wall
     loadPosters,
     loadSections,
+    loadSectionStock,
     setWallFilter,
     setWallPage,
     openPosterDetail,
@@ -1083,6 +1131,7 @@ export const useCrawlerStore = defineStore('crawler', () => {
     clearTaskSelect,
     selectAllVisible,
     // dash
+    liveRun,
     loadDashboard,
     loadDbStock,
     setDashRange,
