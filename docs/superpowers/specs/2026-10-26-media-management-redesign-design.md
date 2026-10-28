@@ -57,7 +57,7 @@
 - **扫描中**：统计行下方插入一条细进度条（状态、当前路径、已检查文件数、已发现组数、停止），替代被海报盖住的右下角 Dock。主按钮置灰并显示「扫描中…」。
 - **组详情抽屉**：
   - 版本对比表：每个版本一列，行依次为分辨率、HDR、编码、来源、音轨、大小、质量分（带条）。保留列淡绿底。
-  - 每列顶部是「保留 / 清理」单选，取代「设为推荐」按钮。
+  - 每列顶部是「保留」单选（组内唯一，写回扫描结果）和「清理」勾选（非保留版本默认勾选，可取消以多留一份），取代「设为推荐」按钮。
   - 悬停质量分显示 `score_breakdown` 各项得分。
   - 下方「文件位置」列出完整路径，可复制。
   - 去掉未接通的「导出」。
@@ -157,7 +157,7 @@
 |---|---|---|
 | 去重组片名 / 年份 / 海报 | `media_title` 是清洗后的文件名；`poster_url` 只来自 .strm 目录旁的 poster.jpg，只在 115 网盘里的组恒为 null；`services/dedup/api/groups.py:85` 的 TMDB 兜底 `_poster_url_for_group` 在非测试代码中没有调用方 | 按 `media_id`（`tmdb:693134`、`tmdb:208627\|S01E03`）反查 TMDB，补 `title / year / poster_url`，复用 poster_cache |
 | 去重统计 | 组数取总数，但文件数和可释空间只是当前页求和（`frontend/src/features/dedup/store.ts:325-327`） | `/groups` 响应或单独接口返回全量 `file_count_total / reclaimable_total` 及按类型计数 |
-| 清理部分执行 | 只要有一个文件被判 blocked，整批中止（`frontend/src/features/dedup/store.ts:395-406`）。含 Emby 本地文件的组因此永远清不掉 | execute 只执行 allowed 项，blocked 项在结果里如实返回 |
+| 清理部分执行 | 只要有一个文件被判 blocked，前端就整批中止（`frontend/src/features/dedup/store.ts:395-406`）。含 Emby 本地文件的组因此永远清不掉 | **仅需前端改动**（实施时核实）：后端 `clean_executor._run_item` 已逐项跳过 `allowed=false` 的文件，blocked 项保持 blocked、不影响计划完成状态。前端在预览里如实列出 blocked 项，执行其余 |
 | 秒传目标目录名 | 只有 `target_cid` | 返回目录路径或名称（可缓存）；目录选择器需要列目录接口 |
 | 入库监控单集剧名 | `file_name` 是 Emby Item.Name，单集事件只有「第 12 集」 | 前端从路径目录名还原（原型做法），或后端补 `series_title` |
 | HDR / 音轨标签 | 扫描器从不写 `hdr_type / audio_format`，只体现在评分里 | 扫描时写入，或前端从路径解析（原型做法） |
@@ -175,6 +175,8 @@
 - **ProgressDock 被海报盖住。** Teleport 容器是 `position:fixed` 但没设 z-index（`ProgressDock.vue:73-77`），自成层叠上下文，内部的 z-index 900 不起作用。
 - **规则弹窗、热榜两个弹窗被撑到 90dvh。** `.legacy-page-dedup{height:100%}` 和 hotlist 的同类规则命中了 Modal 根节点（`Modal.vue:71` 会给它加上 feature 类）。
 - **「导出」未接通**，点击只弹「导出功能正在迁移中」（`GroupDrawer.vue:103-105`）。
+- ✔ **「设为推荐」从未生效**（实施时发现）。接口改的是内存 TaskStore 的克隆，页面读的是 SQL 扫描结果，刷新后保留版本原样不变。已改为写入 `result_index_store.set_recommended_file`，同步更新组的可释空间。
+- ✔ **清理后保留版本被重算覆盖**（实施时发现）。`mark_file_cleaned` 在组内还剩多个文件时按评分重选推荐，用户手动选的保留版本会被改掉。现改为保留版本仍在就不动。
 
 ### 7.2 入库监控
 
