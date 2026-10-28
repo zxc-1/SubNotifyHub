@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Tuple
 
+from core.log_helper import log_helper
 from core.logging import get_biz_logger
 
 from .tmdb_match_core import Candidate, _key_tokens, should_auto_pick
@@ -15,6 +16,7 @@ from .tmdb_match_core import Candidate, _key_tokens, should_auto_pick
 biz = get_biz_logger(__name__)
 
 
+@log_helper
 def _warn_autopick_fallback(message: str, *, key: str, exc: Exception, **fields: Any) -> None:
     biz.warn_once(
         f"{message}。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。",

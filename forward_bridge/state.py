@@ -20,6 +20,7 @@ from dataclasses import asdict, dataclass
 from typing import Dict, Optional, Tuple
 
 from core.exceptions import build_degraded_context
+from core.log_helper import log_helper
 from core.logging import get_biz_logger
 from core.task_registry import create_task_logged
 from ports.stores import get_kv_store_async
@@ -51,6 +52,7 @@ class PendingClaim:
     generation: int
 
 
+@log_helper
 def _warn_state_once(message: str, *, key: str, site: str, reason: str, exc_info: bool = True, **kwargs: object) -> None:
     biz.warn_once(
         message,
