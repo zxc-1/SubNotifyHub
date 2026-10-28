@@ -131,6 +131,113 @@ def test_groups_get_building_index_returns_empty_without_scanner(monkeypatch: py
     assert data["index_status"] == "building"
     assert data["groups"] == []
     assert data["total_count"] == 0
+    assert data["snapshot_summary"] == {"groups": 0, "files": 0, "reclaimable_size": 0, "by_media_type": {}}
+
+
+def test_groups_get_snapshot_summary_counts_whole_snapshot_and_ignores_filters(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    store = _install_index_service(monkeypatch, tmp_path / "scan_history.db")
+    movie = _group("movie-1", files=[_media_file("m1", path="/library/a.mkv", size=300), _media_file("m2", path="/library/b.mkv", size=100)])
+    show = _group(
+        "tv-1",
+        files=[
+            _media_file("t1", path="/library/show/S01E01.mkv", size=200),
+            _media_file("t2", path="/library/show/S01E01.v2.mkv", size=50),
+            _media_file("t3", path="/library/show/S01E01.v3.mkv", size=10),
+        ],
+    )
+    show.media_type = "tv"
+    show.media_id = "tmdb:7|S01E01"
+    _run(store.replace_task_snapshot("task-1", [movie, show]))
+
+    with _make_client() as client:
+        response = client.get("/admin/api/dedup/groups?task_id=task-1&media_type=movie&page_size=1")
+
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert [group["group_id"] for group in data["groups"]] == ["movie-1"]
+    assert data["total_count"] == 1
+    # 统计行与筛选 / 分页无关：两组、5 个文件、可释放 100 + 60。
+    assert data["snapshot_summary"] == {"groups": 2, "files": 5, "reclaimable_size": 160, "by_media_type": {"movie": 1, "tv": 1}}
+
+
+def test_groups_list_items_carry_version_files_like_detail(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """列表卡片不打开抽屉就要看出留哪个、删哪个：每组带上自己的文件，字段与组详情一致。"""
+    store = _install_index_service(monkeypatch, tmp_path / "scan_history.db")
+    group = _group(
+        "group-1",
+        files=[
+            _media_file("file-1", path="/library/Movie.2160p.mkv", size=200, quality_score=0.9, resolution="2160p"),
+            _media_file("file-2", path="/library/Movie.1080p.mkv", size=100, quality_score=0.4, resolution="1080p"),
+        ],
+        recommended_file_id="file-1",
+    )
+    _run(store.replace_task_snapshot("task-1", [group]))
+
+    with _make_client() as client:
+        listing = client.get("/admin/api/dedup/groups?task_id=task-1")
+        detail = client.get("/admin/api/dedup/groups/group-1?task_id=task-1")
+
+    assert listing.status_code == 200
+    listed = listing.json()["data"]["groups"][0]["files"]
+    assert listed == detail.json()["data"]["files"]
+    assert [(f["file_id"], f["resolution"], f["is_recommended"]) for f in listed] == [("file-1", "2160p", True), ("file-2", "1080p", False)]
+
+
+def test_file_recommend_persists_keep_choice_to_sql_index(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """「保留」选择必须写进 SQL 索引：组详情、列表和清理计划都读它，只改内存里的扫描结果副本等于没改。"""
+    store = _install_index_service(monkeypatch, tmp_path / "scan_history.db")
+    group = _group(
+        "group-1",
+        files=[
+            _media_file("file-1", path="/library/keep.mkv", size=200, quality_score=0.9),
+            _media_file("file-2", path="/library/other.mkv", size=150, quality_score=0.5),
+        ],
+        recommended_file_id="file-1",
+    )
+    _run(store.replace_task_snapshot("task-1", [group]))
+
+    def _fail_file_ops() -> Any:
+        raise AssertionError("recommend must write the SQL index instead of FileOpsService's in-memory results")
+
+    monkeypatch.setattr(dedup_module, "get_file_ops_service", _fail_file_ops)
+
+    with _make_client() as client:
+        response = client.post("/admin/api/dedup/files/file-2/recommend?task_id=task-1")
+        detail = client.get("/admin/api/dedup/groups/group-1?task_id=task-1").json()["data"]
+        listing = client.get("/admin/api/dedup/groups?task_id=task-1").json()["data"]
+
+    assert response.status_code == 200
+    assert response.json()["data"] == {
+        "file_id": "file-2",
+        "group_id": "group-1",
+        "old_recommended_id": "file-1",
+        "new_reclaimable_size": 200,
+        "message": "已设为推荐版本",
+    }
+    assert detail["recommended_file_id"] == "file-2"
+    assert detail["reclaimable_size"] == 200
+    assert {f["file_id"]: f["is_recommended"] for f in detail["files"]} == {"file-1": False, "file-2": True}
+    assert listing["groups"][0]["recommended_file_id"] == "file-2"
+    assert listing["snapshot_summary"]["reclaimable_size"] == 200
+    # 清理计划靠 IndexService.get_file 的 is_recommended 拦下保留版本
+    service = IndexService(result_store=store)
+    assert _run(service.get_file("task-1", "file-2")).is_recommended is True
+    assert _run(service.get_file("task-1", "file-1")).is_recommended is False
+
+
+def test_file_recommend_returns_404_for_unknown_file_or_unready_snapshot(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    store = _install_index_service(monkeypatch, tmp_path / "scan_history.db")
+    group = _group("group-1", files=[_media_file("file-1", path="/library/a.mkv"), _media_file("file-2", path="/library/b.mkv")])
+    _run(store.replace_task_snapshot("task-1", [group]))
+    _run(store.mark_state("task-2", "building"))
+
+    with _make_client() as client:
+        missing = client.post("/admin/api/dedup/files/file-missing/recommend?task_id=task-1")
+        building = client.post("/admin/api/dedup/files/file-2/recommend?task_id=task-2")
+
+    for response in (missing, building):
+        assert response.status_code == 404
+        assert response.json()["error"]["code"] == "dedup.files.not_found"
 
 
 def test_file_detail_get_reads_sql_index_without_file_ops(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
