@@ -882,6 +882,17 @@ async def test_watch_rapid_multi_task_all_failed_header(monkeypatch: pytest.Monk
 @pytest.mark.asyncio
 async def test_watch_rapid_multi_task_timeout_reports_pending(monkeypatch: pytest.MonkeyPatch) -> None:
     sent: list[tuple[int, str]] = []
+    sleep_calls: list[float] = []
+
+    # 假时钟：每次取时间走 0.6s，timeout=1 时恰好轮询一轮再超时。
+    # 原先用真实时间 + timeout_seconds=0.0001，首次检查前只要耽搁约 0.1ms 就一轮都不跑（CI 上报「进行中 2」）。
+    class FakeLoop:
+        def __init__(self) -> None:
+            self.now = 0.0
+
+        def time(self) -> float:
+            self.now += 0.6
+            return self.now
 
     class FakeFacade:
         async def get_task(self, task_id: str):
@@ -892,8 +903,12 @@ async def test_watch_rapid_multi_task_timeout_reports_pending(monkeypatch: pytes
     async def _fake_send(chat_id: int, text: str, **_kwargs: Any) -> None:
         sent.append((chat_id, text))
 
+    async def _fake_sleep(value: float) -> None:
+        sleep_calls.append(value)
+
     monkeypatch.setattr(service, "tg_send_message", _fake_send, raising=False)
-    monkeypatch.setattr(service.asyncio, "sleep", AsyncMock())
+    monkeypatch.setattr(service.asyncio, "get_running_loop", lambda: FakeLoop())
+    monkeypatch.setattr(service.asyncio, "sleep", _fake_sleep)
 
     await service.watch_rapid_multi_task_terminal_state(
         service.RapidMultiTaskNotificationContext(
@@ -902,10 +917,11 @@ async def test_watch_rapid_multi_task_timeout_reports_pending(monkeypatch: pytes
             target_label="115 默认目录",
         ),
         facade=FakeFacade(),
-        poll_interval=0,
-        timeout_seconds=0.0001,
+        poll_interval=0.1,
+        timeout_seconds=1,
     )
 
+    assert sleep_calls == [0.1]
     assert len(sent) == 1
     _chat_id, text = sent[0]
     assert text.startswith("⚠️ 批量秒传部分完成（仍有进行中）")
