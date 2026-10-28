@@ -3,7 +3,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
-import { AbortError } from '@/api/errors'
+import { AbortError, ApiError } from '@/api/errors'
 import type { DedupApi, GroupListItem, GroupDetail, ScanStatus } from '@/features/dedup/api'
 import { reactive } from 'vue'
 
@@ -64,6 +64,8 @@ function createMockApi() {
     scanCancel: vi.fn(),
     groupsList: vi.fn(),
     groupsDetail: vi.fn(),
+    groupsMedia: vi.fn().mockResolvedValue({}),
+    historyList: vi.fn().mockResolvedValue([]),
     cleanPreview: vi.fn(),
     cleanExecute: vi.fn(),
     monitorConfig: vi.fn(),
@@ -83,6 +85,7 @@ function createMockApi() {
     groups: {
       list: mocks.groupsList,
       detail: mocks.groupsDetail,
+      media: mocks.groupsMedia,
     },
     files: {
       detail: vi.fn(),
@@ -143,6 +146,9 @@ function createMockApi() {
     config: {
       get: vi.fn(),
       status: vi.fn(),
+    },
+    history: {
+      list: mocks.historyList,
     },
     selectPreview: vi.fn(),
     exportSummary: vi.fn(),
@@ -326,18 +332,62 @@ describe('useDedupStore', () => {
       })
     })
 
-    it('kpi 统计 files 和 reclaimable', async () => {
+    it('统计行取全量快照 snapshot_summary，而不是当前页求和', async () => {
+      // 回归：之前文件数 / 可释空间是当前页 items 求和，翻页、筛选都会让顶部数字跳动且偏小。
       const items = [
         makeGroupItem({ file_count: 3, reclaimable_size: 1000 }),
         makeGroupItem({ group_id: 'g2', file_count: 5, reclaimable_size: 2000 }),
       ]
-      currentMockApi.mocks.groupsList.mockResolvedValue({ items, total: 2, page: 1, page_size: 50 })
+      currentMockApi.mocks.groupsList.mockResolvedValue({
+        items,
+        total: 2,
+        page: 1,
+        page_size: 50,
+        snapshot_summary: { groups: 14, files: 31, reclaimable_size: 249_000, by_media_type: { movie: 9, tv: 5 } },
+      })
 
       const store = useDedupStore()
       await store.loadGroups()
 
-      expect(store.kpi.files).toBe(8)
-      expect(store.kpi.reclaimable).toBe(3000)
+      expect(store.kpi).toMatchObject({ groups: 14, files: 31, reclaimable: 249_000, byMediaType: { movie: 9, tv: 5 } })
+    })
+
+    it('没有快照统计时文件数 / 可释空间为未知（null），不退回当前页求和', async () => {
+      currentMockApi.mocks.groupsList.mockResolvedValue({
+        items: [makeGroupItem({ file_count: 3, reclaimable_size: 1000 })],
+        total: 7,
+        page: 1,
+        page_size: 50,
+      })
+
+      const store = useDedupStore()
+      await store.loadGroups()
+
+      expect(store.kpi).toMatchObject({ groups: 7, files: null, reclaimable: null })
+    })
+
+    it('列表加载后按 media_id 批量反查片名 / 海报，同一 id 只查一次，空 id 不查', async () => {
+      currentMockApi.mocks.groupsList.mockResolvedValue({
+        items: [
+          makeGroupItem({ group_id: 'a', media_id: 'tmdb:1' }),
+          makeGroupItem({ group_id: 'b', media_id: 'tmdb:1' }),
+          makeGroupItem({ group_id: 'c', media_id: 'tmdb:2|S01E03' }),
+          makeGroupItem({ group_id: 'd', media_id: '' }),
+        ],
+        total: 4,
+        page: 1,
+        page_size: 50,
+      })
+      const info = { matched: true, kind: 'movie', title: '沙丘2', year: 2024, rating: 8.1, poster_url: '/p', backdrop_url: '/b' }
+      currentMockApi.mocks.groupsMedia.mockResolvedValue({ 'tmdb:1': info })
+
+      const store = useDedupStore()
+      await store.loadGroups()
+      await vi.waitFor(() => expect(store.media['tmdb:1']).toEqual(info))
+      await store.loadGroups()
+
+      expect(currentMockApi.mocks.groupsMedia).toHaveBeenCalledTimes(1)
+      expect(currentMockApi.mocks.groupsMedia).toHaveBeenCalledWith(['tmdb:1', 'tmdb:2|S01E03'])
     })
 
     it('加载列表和打开详情使用同一个扫描 task_id，避免并发扫描后 group_id 漂移', async () => {
@@ -408,6 +458,52 @@ describe('useDedupStore', () => {
   })
 
   // ============ monitor logs ============
+
+  // 统计行「上次扫描 · 范围」：只取与当前快照同一 task_id 的扫描记录，对不上就不显示，不拿别的扫描充数
+  describe('snapshotScan', () => {
+    const entry = (taskId: string, target = 'emby') => ({ task_id: taskId, scan_time: '2026-10-26T08:00:00Z', status: 'completed', options: { target } })
+
+    it('列表快照对应的扫描记录 → 扫描时间与范围', async () => {
+      currentMockApi.mocks.groupsList.mockResolvedValue({ items: [], total: 0, page: 1, page_size: 24, task_id: 'scan-1' })
+      currentMockApi.mocks.historyList.mockResolvedValue([entry('scan-2', 'all'), entry('scan-1', '115')])
+      const store = useDedupStore()
+
+      await store.loadGroups()
+      await vi.waitFor(() => expect(store.snapshotScan).not.toBeNull())
+
+      expect(currentMockApi.mocks.historyList).toHaveBeenCalledWith({ status: 'completed', page_size: 10 })
+      expect(store.snapshotScan).toEqual({ at: '2026-10-26T08:00:00Z', target: '115' })
+    })
+
+    it('找不到同一快照的记录或请求失败：不显示，不拿别的扫描顶替', async () => {
+      currentMockApi.mocks.groupsList.mockResolvedValue({ items: [], total: 0, page: 1, page_size: 24, task_id: 'scan-1' })
+      currentMockApi.mocks.historyList.mockResolvedValue([entry('scan-9')])
+      const store = useDedupStore()
+      await store.loadGroups()
+      await vi.waitFor(() => expect(currentMockApi.mocks.historyList).toHaveBeenCalled())
+      expect(store.snapshotScan).toBeNull()
+
+      currentMockApi.mocks.historyList.mockRejectedValue(new Error('history down'))
+      await store.loadGroups()
+      await vi.waitFor(() => expect(currentMockApi.mocks.historyList).toHaveBeenCalledTimes(2))
+      expect(store.snapshotScan).toBeNull()
+      expect(store.groups.error).toBeNull()
+    })
+
+    it('同一快照翻页 / 改筛选不重复查；查到之前（记录还没写入）下次加载会重试', async () => {
+      currentMockApi.mocks.groupsList.mockResolvedValue({ items: [], total: 0, page: 1, page_size: 24, task_id: 'scan-1' })
+      currentMockApi.mocks.historyList.mockResolvedValueOnce([]).mockResolvedValue([entry('scan-1')])
+      const store = useDedupStore()
+
+      await store.loadGroups()
+      await vi.waitFor(() => expect(currentMockApi.mocks.historyList).toHaveBeenCalledTimes(1))
+      await store.loadGroups()
+      await vi.waitFor(() => expect(store.snapshotScan).not.toBeNull())
+      await store.loadGroups()
+
+      expect(currentMockApi.mocks.historyList).toHaveBeenCalledTimes(2)
+    })
+  })
 
   describe('monitor logs', () => {
     it('按所选时间范围请求日志：发 range + limit（后端不认 page / page_size）', async () => {
@@ -649,7 +745,8 @@ describe('useDedupStore', () => {
       expect(store.drawer.detail).toEqual(detail)
       expect(store.drawer.loading).toBe(false)
       expect(store.drawer.error).toBeNull()
-      expect(store.drawer.selected.size).toBe(0)
+      // 默认选中非保留版本（f1 recommend=keep 是保留项）
+      expect([...store.drawer.selected]).toEqual(['f2'])
     })
 
     it('openGroup 加载失败设置 drawer.error', async () => {
@@ -697,80 +794,186 @@ describe('useDedupStore', () => {
 
   // ============ cleanSelected ============
 
-  describe('cleanSelected', () => {
-    it('无选中文件时返回失败', async () => {
-      const store = useDedupStore()
-      const result = await store.cleanSelected()
+  // 清理分两步：抽屉里选文件 → 预览（逐文件列出后端给的动作）→ 执行。
+  // 预览里不可执行的文件如实列出并跳过，其余照常执行（用户已确认的语义；后端执行器本就逐项跳过 allowed=false）。
+  describe('清理：预览 → 执行', () => {
+    const DETAIL = {
+      group_id: 'g1',
+      file_count: 3,
+      total_size: 3_000_000,
+      reclaimable_size: 2_000_000,
+      recommended_file_id: 'keep',
+      files: [
+        { file_id: 'keep', path: '/a/keep.mkv', size: 1_000_000, is_recommended: true },
+        { file_id: 'drop-115', path: '/b/drop.mkv', size: 1_000_000, data_source: '115' },
+        { file_id: 'drop-local', path: '/c/drop.mkv', size: 1_000_000, data_source: 'emby' },
+      ],
+    }
+    const PLAN = {
+      plan_id: 'plan-1',
+      items: [
+        { file_id: 'drop-115', allowed: true, status: 'planned', remote_action: 'trash', local_action: 'none' },
+        { file_id: 'drop-local', allowed: false, status: 'blocked', remote_action: 'none', local_action: 'none' },
+      ],
+      summary: { executable_items: 1, blocked_items: 1 },
+    }
 
-      expect(result.ok).toBe(false)
-      expect(result.detail).toBe('没有选中文件')
+    async function openedStore() {
+      currentMockApi.mocks.groupsDetail.mockResolvedValue(DETAIL)
+      currentMockApi.mocks.groupsList.mockResolvedValue({ items: [], total: 0, page: 1, page_size: 50, task_id: 'scan-1' })
+      const store = useDedupStore()
+      await store.loadGroups()
+      await store.openGroup('g1')
+      return store
+    }
+
+    it('打开组详情时默认选中所有非保留版本', async () => {
+      const store = await openedStore()
+
+      expect([...store.drawer.selected].sort()).toEqual(['drop-115', 'drop-local'])
+      expect(store.drawer.step).toBe('detail')
     })
 
-    it('清理成功：清空选中、刷新详情和列表', async () => {
-      currentMockApi.mocks.groupsDetail.mockResolvedValue(makeGroupDetail())
-      currentMockApi.mocks.cleanPreview.mockResolvedValue({ plan_id: 'plan-1' })
-      currentMockApi.mocks.cleanExecute.mockResolvedValue({
-        plan_id: 'plan-1',
-        status: 'completed',
-        success_count: 1,
-        failed_count: 0,
-      })
-      currentMockApi.mocks.groupsList.mockResolvedValue({
-        items: [],
-        total: 0,
-        page: 1,
-        page_size: 50,
-      })
+    it('预览：按选中文件请求清理计划，进入预览步骤，不执行', async () => {
+      currentMockApi.mocks.cleanPreview.mockResolvedValue(PLAN)
+      const store = await openedStore()
 
-      const store = useDedupStore()
-      await store.openGroup('g1')
-      store.toggleSelect('f2')
+      await store.previewClean()
 
-      const result = await store.cleanSelected()
-
-      expect(result.ok).toBe(true)
-      expect(store.drawer.selected.size).toBe(0)
       expect(currentMockApi.mocks.cleanPreview).toHaveBeenCalledWith({
-        file_ids: ['f2'],
+        file_ids: ['drop-115', 'drop-local'],
         action: 'trash',
         local_action: 'quarantine',
+        task_id: 'scan-1',
       })
-      expect(currentMockApi.mocks.cleanExecute).toHaveBeenCalledWith({ plan_id: 'plan-1' })
-      // openGroup 和 loadGroups 被再次调用
-      expect(currentMockApi.mocks.groupsDetail).toHaveBeenCalledTimes(2)
-      expect(currentMockApi.mocks.groupsList).toHaveBeenCalled()
-    })
-
-    it('清理失败：返回错误信息', async () => {
-      currentMockApi.mocks.groupsDetail.mockResolvedValue(makeGroupDetail())
-      currentMockApi.mocks.cleanPreview.mockRejectedValue(new Error('清理失败'))
-
-      const store = useDedupStore()
-      await store.openGroup('g1')
-      store.toggleSelect('f1')
-
-      const result = await store.cleanSelected()
-
-      expect(result.ok).toBe(false)
-      expect(result.detail).toBe('清理失败')
-    })
-
-    it('计划包含阻塞项时不执行并提示未清理文件', async () => {
-      currentMockApi.mocks.groupsDetail.mockResolvedValue(makeGroupDetail())
-      currentMockApi.mocks.cleanPreview.mockResolvedValue({
-        plan_id: 'blocked-plan',
-        summary: { executable_items: 0, blocked_items: 1 },
-      })
-
-      const store = useDedupStore()
-      await store.openGroup('g1')
-      store.toggleSelect('f1')
-
-      const result = await store.cleanSelected()
-
-      expect(result.ok).toBe(false)
-      expect(result.detail).toBe('1 个文件无法清理，请刷新扫描结果')
+      expect(store.drawer.step).toBe('preview')
+      expect(store.drawer.plan?.plan_id).toBe('plan-1')
       expect(currentMockApi.mocks.cleanExecute).not.toHaveBeenCalled()
+    })
+
+    it('没有选中文件时不请求预览', async () => {
+      const store = await openedStore()
+      store.toggleSelect('drop-115')
+      store.toggleSelect('drop-local')
+
+      await store.previewClean()
+
+      expect(currentMockApi.mocks.cleanPreview).not.toHaveBeenCalled()
+      expect(store.drawer.step).toBe('detail')
+    })
+
+    it('执行：含不可清理文件时仍执行其余文件，返回成功 / 跳过 / 失败计数并刷新', async () => {
+      currentMockApi.mocks.cleanPreview.mockResolvedValue(PLAN)
+      currentMockApi.mocks.cleanExecute.mockResolvedValue({ plan_id: 'plan-1', status: 'completed', success_count: 1, failed_count: 0 })
+      const store = await openedStore()
+      await store.previewClean()
+      currentMockApi.mocks.groupsDetail.mockClear()
+
+      const result = await store.executeCleanPlan()
+
+      expect(currentMockApi.mocks.cleanExecute).toHaveBeenCalledWith({ plan_id: 'plan-1' })
+      expect(result).toEqual({ ok: true, cleaned: 1, skipped: 1, failed: 0, groupRemoved: false })
+      expect(currentMockApi.mocks.groupsDetail).toHaveBeenCalledTimes(1)
+      expect(store.drawer.step).toBe('detail')
+      expect(store.drawer.open).toBe(true)
+    })
+
+    it('执行后组只剩一个版本被后端删除：关闭抽屉并告知组已消失，而不是显示加载失败', async () => {
+      currentMockApi.mocks.cleanPreview.mockResolvedValue(PLAN)
+      currentMockApi.mocks.cleanExecute.mockResolvedValue({ plan_id: 'plan-1', status: 'completed', success_count: 1, failed_count: 0 })
+      const store = await openedStore()
+      await store.previewClean()
+      currentMockApi.mocks.groupsDetail.mockRejectedValue(new ApiError('重复组 g1 不存在', 404, 'dedup.groups.not_found'))
+
+      const result = await store.executeCleanPlan()
+
+      expect(result).toEqual({ ok: true, cleaned: 1, skipped: 1, failed: 0, groupRemoved: true })
+      expect(store.drawer.open).toBe(false)
+      expect(store.drawer.error).toBeNull()
+    })
+
+    it('计划里没有可执行项时不调用执行接口', async () => {
+      currentMockApi.mocks.cleanPreview.mockResolvedValue({ plan_id: 'p0', items: [PLAN.items[1]], summary: { executable_items: 0, blocked_items: 1 } })
+      const store = await openedStore()
+      await store.previewClean()
+
+      const result = await store.executeCleanPlan()
+
+      expect(result).toEqual({ ok: false, cleaned: 0, skipped: 1, failed: 0, groupRemoved: false, detail: '没有可清理的文件' })
+      expect(currentMockApi.mocks.cleanExecute).not.toHaveBeenCalled()
+    })
+
+    it('执行有失败项时 ok=false 并带回失败数', async () => {
+      currentMockApi.mocks.cleanPreview.mockResolvedValue(PLAN)
+      currentMockApi.mocks.cleanExecute.mockResolvedValue({ plan_id: 'plan-1', status: 'remote_failed', success_count: 0, failed_count: 1 })
+      const store = await openedStore()
+      await store.previewClean()
+
+      const result = await store.executeCleanPlan()
+
+      expect(result).toMatchObject({ ok: false, cleaned: 0, failed: 1 })
+    })
+  })
+
+  // 抽屉内改保留版本 / 清理后的静默刷新：不闪「加载中」，保留用户的勾选意图
+  describe('refreshDrawer', () => {
+    const files = [
+      { file_id: 'a', path: '/m/a.mkv', size: 3, is_recommended: true },
+      { file_id: 'b', path: '/m/b.mkv', size: 2 },
+      { file_id: 'c', path: '/m/c.mkv', size: 1 },
+    ]
+    const detailWithKeep = (keep: string) => ({
+      group_id: 'g1',
+      file_count: 3,
+      total_size: 6,
+      reclaimable_size: 6 - files.find((f) => f.file_id === keep)!.size,
+      recommended_file_id: keep,
+      files: files.map((f) => ({ ...f, is_recommended: f.file_id === keep })),
+    })
+
+    async function openedWithKeep(keep: string) {
+      currentMockApi.mocks.groupsDetail.mockResolvedValue(detailWithKeep(keep))
+      currentMockApi.mocks.groupsList.mockResolvedValue({ items: [], total: 0, page: 1, page_size: 24, task_id: 'scan-1' })
+      const store = useDedupStore()
+      await store.loadGroups()
+      await store.openGroup('g1')
+      return store
+    }
+
+    it('换了保留版本：新保留项移出清理、旧保留项加入清理，用户手动取消的仍不勾', async () => {
+      const store = await openedWithKeep('a')
+      store.toggleSelect('b')
+      expect([...store.drawer.selected].sort()).toEqual(['c'])
+      currentMockApi.mocks.groupsDetail.mockResolvedValue(detailWithKeep('c'))
+
+      const pending = store.refreshDrawer()
+      expect(store.drawer.loading).toBe(false)
+      expect(store.drawer.detail?.recommended_file_id).toBe('a')
+      const status = await pending
+
+      expect(status).toBe('ok')
+      expect(store.drawer.detail?.recommended_file_id).toBe('c')
+      expect([...store.drawer.selected].sort()).toEqual(['a'])
+      expect(currentMockApi.mocks.groupsDetail).toHaveBeenLastCalledWith('g1', 'scan-1')
+    })
+
+    it('组已被后端删除（404）：关闭抽屉，返回 gone', async () => {
+      const store = await openedWithKeep('a')
+      currentMockApi.mocks.groupsDetail.mockRejectedValue(new ApiError('重复组 g1 不存在', 404, 'dedup.groups.not_found'))
+
+      await expect(store.refreshDrawer()).resolves.toBe('gone')
+      expect(store.drawer.open).toBe(false)
+      expect(store.drawer.error).toBeNull()
+    })
+
+    it('其他刷新失败：保留原内容并提示错误，不关闭抽屉', async () => {
+      const store = await openedWithKeep('a')
+      currentMockApi.mocks.groupsDetail.mockRejectedValue(new Error('网络异常'))
+
+      await expect(store.refreshDrawer()).resolves.toBe('failed')
+      expect(store.drawer.open).toBe(true)
+      expect(store.drawer.detail?.recommended_file_id).toBe('a')
+      expect(store.drawer.error).toBe('网络异常')
     })
   })
 

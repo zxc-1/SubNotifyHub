@@ -4,6 +4,7 @@
 
 import { useApi } from '@/composables/useApi'
 import { ApiError } from '@/api/errors'
+import { extractMediaHelpFileName } from './utils'
 
 const PREFIX = '/admin/api/dedup'
 
@@ -38,18 +39,6 @@ function unwrap<T>(raw: unknown): T {
   throw new ApiError(err?.message ?? '操作失败', 400, err?.code, err?.details)
 }
 
-function extractMediaHelpFileName(value: unknown): string | null {
-  const raw = String(value ?? '').trim()
-  if (!raw || !raw.includes('fileName=')) return null
-  const query = raw.includes('?') ? raw.slice(raw.indexOf('?') + 1) : raw
-  try {
-    const fileName = new URLSearchParams(query).get('fileName')?.trim()
-    return fileName || null
-  } catch {
-    return null
-  }
-}
-
 function stripVideoExtension(value: string): string {
   return value.replace(/\.(mkv|mp4|avi|wmv|mov|flv|m4v|ts|m2ts|webm|rmvb|rm|iso)$/i, '')
 }
@@ -58,6 +47,11 @@ function displayTitle(value: unknown): string | undefined {
   const decoded = extractMediaHelpFileName(value)
   const raw = decoded ?? String(value ?? '').trim()
   return raw ? stripVideoExtension(raw) : undefined
+}
+
+// 列表卡片与详情抽屉共用：files[].name → title（STRM 的 name 是 MediaHelp URL，取其 fileName）
+function normalizeFiles(files: GroupFile[] | undefined): GroupFile[] {
+  return (files ?? []).map((f) => ({ ...f, title: displayTitle(f.title ?? f.name ?? f.path) }))
 }
 
 function normalizeScanStatus(raw: ScanStatus | Record<string, unknown> | null | undefined): ScanStatus {
@@ -154,7 +148,17 @@ export interface GroupListItem {
   representative_path?: string
   poster_url?: string
   score_diff?: number
+  /** 本组各版本（与详情同形、同序）；卡片直接列出，不必打开抽屉 */
+  files?: GroupFile[]
   [key: string]: unknown
+}
+
+/** 当前快照的全量统计（与本次请求的筛选 / 分页无关），顶部统计行用 */
+export interface DedupSnapshotSummary {
+  groups: number
+  files: number
+  reclaimable_size: number
+  by_media_type: Record<string, number>
 }
 
 export interface GroupListResponse {
@@ -163,6 +167,26 @@ export interface GroupListResponse {
   page: number
   page_size: number
   task_id?: string | null
+  snapshot_summary?: DedupSnapshotSummary | null
+}
+
+/** POST /groups/media：按 media_id 反查 TMDB 的片名 / 年份 / 海报（纯展示，未命中时 matched=false） */
+export interface DedupMediaInfo {
+  matched: boolean
+  kind: 'movie' | 'tv' | null
+  title: string | null
+  year: number | null
+  rating: number | null
+  poster_url: string | null
+  backdrop_url: string | null
+}
+
+/** GET /scan/history 列表项（只取统计行「上次扫描 · 范围」用到的字段） */
+export interface ScanHistoryEntry {
+  task_id: string
+  scan_time: string
+  status: string
+  options?: { target?: ScanTarget | string }
 }
 
 export interface GroupDetail extends GroupListItem {
@@ -174,8 +198,17 @@ export interface GroupFile {
   file_id: string
   path: string
   size: number
-  source?: '115' | 'emby' | string
+  /** 片源（REMUX / BluRay / WEB-DL…），不是存储位置；存储位置看 data_source */
+  source?: string | null
+  /** 存储来源：115 或 emby（emby 里再按 .strm 区分 STRM / 本地） */
+  data_source?: '115' | 'emby' | string
+  /** 原始文件名；STRM 时是 MediaHelp 播放 URL，画质信息在其 fileName 参数里 */
+  name?: string
   title?: string
+  is_recommended?: boolean
+  quality_score?: number | null
+  score_breakdown?: { total?: number; details?: Record<string, number> } | null
+  codec?: string | null
   resolution?: string
   duration?: number
   rating?: number | string
@@ -381,16 +414,19 @@ export function useDedupApi() {
           page?: number
           page_size?: number
           task_id?: string | null
+          snapshot_summary?: DedupSnapshotSummary | null
         }>('/groups', query)
         return {
           items: (r.groups ?? []).map((g) => ({
             ...g,
             representative_title: displayTitle(g.media_title ?? g.representative_title),
+            files: normalizeFiles(g.files),
           })),
           total: r.total_count ?? 0,
           page: r.page ?? params.page ?? 1,
           page_size: r.page_size ?? params.page_size ?? 50,
           task_id: r.task_id ?? params.task_id ?? null,
+          snapshot_summary: r.snapshot_summary ?? null,
         }
       },
       // detail：media_title → representative_title；files[].name → title。
@@ -402,11 +438,13 @@ export function useDedupApi() {
         return {
           ...r,
           representative_title: displayTitle(r.media_title ?? r.representative_title),
-          files: (r.files ?? []).map((f) => ({
-            ...f,
-            title: displayTitle(f.title ?? (f as { name?: string }).name ?? f.path),
-          })),
+          files: normalizeFiles(r.files),
         }
+      },
+      // 按 media_id 批量反查 TMDB 片名 / 年份 / 海报（≤50 个，纯展示；后端失败的项 matched=false）
+      async media(mediaIds: string[]): Promise<Record<string, DedupMediaInfo>> {
+        const r = await P<{ items?: Record<string, DedupMediaInfo> }>('/groups/media', { media_ids: mediaIds })
+        return r?.items ?? {}
       },
     },
 
@@ -533,6 +571,14 @@ export function useDedupApi() {
       },
       remove(name: string) {
         return DEL<{ ok?: boolean }>(`/templates/${encodeURIComponent(name)}`)
+      },
+    },
+
+    // ===== scan history =====
+    history: {
+      async list(params: { page?: number; page_size?: number; status?: 'completed' | 'failed' | 'cancelled' } = {}) {
+        const r = await G<{ entries?: ScanHistoryEntry[] }>('/scan/history', params)
+        return r?.entries ?? []
       },
     },
 

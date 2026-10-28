@@ -723,6 +723,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/api/dedup/groups/media": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resolve Group Media
+         * @description 按 media_id 批量反查重复组的片名 / 年份 / 评分 / 海报（懒加载，纯展示）。
+         *
+         *     GET /groups 不访问远端；前端拿到列表后按页调用本接口。每个请求的 media_id 都有一项结果，
+         *     单个 id 反查失败或 TMDB 未配置时该项 ``matched=false``，整体仍返回 200。
+         */
+        post: operations["resolve_group_media_admin_api_dedup_groups_media_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/api/dedup/monitor/config": {
         parameters: {
             query?: never;
@@ -2701,6 +2724,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/dedup/groups/media": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resolve Group Media
+         * @description 按 media_id 批量反查重复组的片名 / 年份 / 评分 / 海报（懒加载，纯展示）。
+         *
+         *     GET /groups 不访问远端；前端拿到列表后按页调用本接口。每个请求的 media_id 都有一项结果，
+         *     单个 id 反查失败或 TMDB 未配置时该项 ``matched=false``，整体仍返回 200。
+         */
+        post: operations["resolve_group_media_api_dedup_groups_media_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/dedup/monitor/config": {
         parameters: {
             query?: never;
@@ -4355,6 +4401,18 @@ export interface components {
             /** Timestamp */
             timestamp: string;
         };
+        /** DedupSuccessEnvelope[GroupMediaData] */
+        DedupSuccessEnvelope_GroupMediaData_: {
+            data: components["schemas"]["GroupMediaData"];
+            /**
+             * Success
+             * @default true
+             * @constant
+             */
+            success: true;
+            /** Timestamp */
+            timestamp: string;
+        };
         /** DedupSuccessEnvelope[MonitorConfigData] */
         DedupSuccessEnvelope_MonitorConfigData_: {
             data: components["schemas"]["MonitorConfigData"];
@@ -4878,7 +4936,7 @@ export interface components {
         };
         /**
          * GroupFileItem
-         * @description ``GET /groups/{id}`` ``data.files[]`` 元素。
+         * @description ``GET /groups/{id}`` ``data.files[]`` 元素（``GET /groups`` 列表项的 ``files[]`` 同形）。
          *
          *     base 13 字段 + score_breakdown (Optional) + 6 个 normal/adult 二选三字段 (Optional)。
          *     handler 在 normal 分支返回 hdr_type/audio_format/release_group, 在 adult
@@ -4960,28 +5018,83 @@ export interface components {
             filters: components["schemas"]["GroupFiltersItem"];
             /** Groups */
             groups: components["schemas"]["GroupSummaryItem"][];
+            /** Index Status */
+            index_status: string;
             /** Page */
             page: number;
             /** Page Size */
             page_size: number;
+            snapshot_summary: components["schemas"]["GroupSnapshotSummaryItem"];
             /** Sort By */
             sort_by: string;
             /** Sort Order */
             sort_order: string;
+            /** Task Id */
+            task_id?: string | null;
             /** Total Count */
             total_count: number;
             /** Total Pages */
             total_pages: number;
         };
         /**
+         * GroupMediaData
+         * @description ``POST /groups/media`` 的 ``data``：键为请求里的原始 media_id，每个请求的 media_id 都有一项。
+         */
+        GroupMediaData: {
+            /** Items */
+            items: {
+                [key: string]: components["schemas"]["GroupMediaInfoItem"];
+            };
+        };
+        /**
+         * GroupMediaInfoItem
+         * @description ``POST /groups/media`` 单个 media_id 的反查结果；未匹配时除 ``matched`` 外全为 null。
+         */
+        GroupMediaInfoItem: {
+            /** Backdrop Url */
+            backdrop_url?: string | null;
+            /** Kind */
+            kind?: ("movie" | "tv") | null;
+            /** Matched */
+            matched: boolean;
+            /** Poster Url */
+            poster_url?: string | null;
+            /** Rating */
+            rating?: number | null;
+            /** Title */
+            title?: string | null;
+            /** Year */
+            year?: number | null;
+        };
+        /**
+         * GroupSnapshotSummaryItem
+         * @description ``data.snapshot_summary``：当前快照全量统计，与本次请求的筛选 / 分页无关。
+         *
+         *     快照未就绪（stale / building）时全为 0、``by_media_type`` 为空对象。
+         */
+        GroupSnapshotSummaryItem: {
+            /** By Media Type */
+            by_media_type: {
+                [key: string]: number;
+            };
+            /** Files */
+            files: number;
+            /** Groups */
+            groups: number;
+            /** Reclaimable Size */
+            reclaimable_size: number;
+        };
+        /**
          * GroupSummaryItem
-         * @description ``GET /groups`` 列表元素 (12 字段, groups.py:108-124)。
+         * @description ``GET /groups`` 列表元素：组汇总 13 字段 + 本组文件（卡片直接列出每个版本）。
          */
         GroupSummaryItem: {
             /** Best Score */
             best_score?: number | null;
             /** File Count */
             file_count: number;
+            /** Files */
+            files: components["schemas"]["GroupFileItem"][];
             /** Group Id */
             group_id: string;
             /** Is Exact Duplicate */
@@ -6821,6 +6934,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resolve_group_media_admin_api_dedup_groups_media_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DedupSuccessEnvelope_GroupMediaData_"];
                 };
             };
         };
@@ -9738,6 +9871,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resolve_group_media_api_dedup_groups_media_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DedupSuccessEnvelope_GroupMediaData_"];
                 };
             };
         };

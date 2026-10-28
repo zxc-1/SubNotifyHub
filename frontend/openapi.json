@@ -610,6 +610,29 @@
         "title": "DedupSuccessEnvelope[GroupListData]",
         "type": "object"
       },
+      "DedupSuccessEnvelope_GroupMediaData_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/GroupMediaData"
+          },
+          "success": {
+            "const": true,
+            "default": true,
+            "title": "Success",
+            "type": "boolean"
+          },
+          "timestamp": {
+            "title": "Timestamp",
+            "type": "string"
+          }
+        },
+        "required": [
+          "data",
+          "timestamp"
+        ],
+        "title": "DedupSuccessEnvelope[GroupMediaData]",
+        "type": "object"
+      },
       "DedupSuccessEnvelope_MonitorConfigData_": {
         "properties": {
           "data": {
@@ -1892,7 +1915,7 @@
       },
       "GroupFileItem": {
         "additionalProperties": false,
-        "description": "``GET /groups/{id}`` ``data.files[]`` 元素。\n\nbase 13 字段 + score_breakdown (Optional) + 6 个 normal/adult 二选三字段 (Optional)。\nhandler 在 normal 分支返回 hdr_type/audio_format/release_group, 在 adult\n分支返回 subtitle_type/mosaic_status/studio。Pydantic 用 Optional 接两种。",
+        "description": "``GET /groups/{id}`` ``data.files[]`` 元素（``GET /groups`` 列表项的 ``files[]`` 同形）。\n\nbase 13 字段 + score_breakdown (Optional) + 6 个 normal/adult 二选三字段 (Optional)。\nhandler 在 normal 分支返回 hdr_type/audio_format/release_group, 在 adult\n分支返回 subtitle_type/mosaic_status/studio。Pydantic 用 Optional 接两种。",
         "properties": {
           "audio_format": {
             "anyOf": [
@@ -2149,6 +2172,10 @@
             "title": "Groups",
             "type": "array"
           },
+          "index_status": {
+            "title": "Index Status",
+            "type": "string"
+          },
           "page": {
             "title": "Page",
             "type": "integer"
@@ -2157,6 +2184,9 @@
             "title": "Page Size",
             "type": "integer"
           },
+          "snapshot_summary": {
+            "$ref": "#/components/schemas/GroupSnapshotSummaryItem"
+          },
           "sort_by": {
             "title": "Sort By",
             "type": "string"
@@ -2164,6 +2194,17 @@
           "sort_order": {
             "title": "Sort Order",
             "type": "string"
+          },
+          "task_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Id"
           },
           "total_count": {
             "title": "Total Count",
@@ -2182,14 +2223,152 @@
           "total_pages",
           "sort_by",
           "sort_order",
-          "filters"
+          "filters",
+          "index_status",
+          "snapshot_summary"
         ],
         "title": "GroupListData",
         "type": "object"
       },
+      "GroupMediaData": {
+        "additionalProperties": false,
+        "description": "``POST /groups/media`` 的 ``data``：键为请求里的原始 media_id，每个请求的 media_id 都有一项。",
+        "properties": {
+          "items": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/GroupMediaInfoItem"
+            },
+            "title": "Items",
+            "type": "object"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "GroupMediaData",
+        "type": "object"
+      },
+      "GroupMediaInfoItem": {
+        "additionalProperties": false,
+        "description": "``POST /groups/media`` 单个 media_id 的反查结果；未匹配时除 ``matched`` 外全为 null。",
+        "properties": {
+          "backdrop_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backdrop Url"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "movie",
+                  "tv"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "matched": {
+            "title": "Matched",
+            "type": "boolean"
+          },
+          "poster_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Poster Url"
+          },
+          "rating": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rating"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "year": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Year"
+          }
+        },
+        "required": [
+          "matched"
+        ],
+        "title": "GroupMediaInfoItem",
+        "type": "object"
+      },
+      "GroupSnapshotSummaryItem": {
+        "additionalProperties": false,
+        "description": "``data.snapshot_summary``：当前快照全量统计，与本次请求的筛选 / 分页无关。\n\n快照未就绪（stale / building）时全为 0、``by_media_type`` 为空对象。",
+        "properties": {
+          "by_media_type": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Media Type",
+            "type": "object"
+          },
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "groups": {
+            "title": "Groups",
+            "type": "integer"
+          },
+          "reclaimable_size": {
+            "title": "Reclaimable Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "groups",
+          "files",
+          "reclaimable_size",
+          "by_media_type"
+        ],
+        "title": "GroupSnapshotSummaryItem",
+        "type": "object"
+      },
       "GroupSummaryItem": {
         "additionalProperties": false,
-        "description": "``GET /groups`` 列表元素 (12 字段, groups.py:108-124)。",
+        "description": "``GET /groups`` 列表元素：组汇总 13 字段 + 本组文件（卡片直接列出每个版本）。",
         "properties": {
           "best_score": {
             "anyOf": [
@@ -2205,6 +2384,13 @@
           "file_count": {
             "title": "File Count",
             "type": "integer"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/GroupFileItem"
+            },
+            "title": "Files",
+            "type": "array"
           },
           "group_id": {
             "title": "Group Id",
@@ -2281,7 +2467,8 @@
           "total_size",
           "reclaimable_size",
           "recommended_file_id",
-          "is_exact_duplicate"
+          "is_exact_duplicate",
+          "files"
         ],
         "title": "GroupSummaryItem",
         "type": "object"
@@ -5793,6 +5980,29 @@
           }
         },
         "summary": "Get Duplicate Group Detail",
+        "tags": [
+          "dedup",
+          "groups"
+        ]
+      }
+    },
+    "/admin/api/dedup/groups/media": {
+      "post": {
+        "description": "按 media_id 批量反查重复组的片名 / 年份 / 评分 / 海报（懒加载，纯展示）。\n\nGET /groups 不访问远端；前端拿到列表后按页调用本接口。每个请求的 media_id 都有一项结果，\n单个 id 反查失败或 TMDB 未配置时该项 ``matched=false``，整体仍返回 200。",
+        "operationId": "resolve_group_media_admin_api_dedup_groups_media_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DedupSuccessEnvelope_GroupMediaData_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Resolve Group Media",
         "tags": [
           "dedup",
           "groups"
@@ -9744,6 +9954,29 @@
           }
         },
         "summary": "Get Duplicate Group Detail",
+        "tags": [
+          "dedup",
+          "groups"
+        ]
+      }
+    },
+    "/api/dedup/groups/media": {
+      "post": {
+        "description": "按 media_id 批量反查重复组的片名 / 年份 / 评分 / 海报（懒加载，纯展示）。\n\nGET /groups 不访问远端；前端拿到列表后按页调用本接口。每个请求的 media_id 都有一项结果，\n单个 id 反查失败或 TMDB 未配置时该项 ``matched=false``，整体仍返回 200。",
+        "operationId": "resolve_group_media_api_dedup_groups_media_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DedupSuccessEnvelope_GroupMediaData_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Resolve Group Media",
         "tags": [
           "dedup",
           "groups"
