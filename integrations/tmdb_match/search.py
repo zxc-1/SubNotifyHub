@@ -7,6 +7,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from core.cache import TTLCache
 from core.exceptions import build_degraded_context
+from core.log_helper import log_helper
 from core.logging import get_biz_logger
 
 from .client import candidate_from_mapping, db_cache_key, db_get_json, db_set_json, http_get_json_with_retry
@@ -62,6 +63,7 @@ def _owner_reason(site: str, reason: str) -> str:
     return f"{owner}:{reason}"
 
 
+@log_helper
 def _warn_tmdb_search(
     message: str,
     *,

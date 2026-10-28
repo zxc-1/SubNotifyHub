@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from typing import Any, AsyncIterator, Callable, Iterator, Optional, Tuple, Type, TypeVar
 
 from core.exceptions.mapping import get_exception_category
+from core.log_helper import log_helper
 from core.logging import get_biz_logger, get_biz_logger_adapter, get_span_id, get_trace_id
 from core.runtime_env import env_bool
 
@@ -79,6 +80,7 @@ def _build_error_context(
     )
 
 
+@log_helper
 def _handle_context_exception(
     exc: Exception,
     context_name: str,
@@ -186,6 +188,7 @@ class SafeContextResult:
 
 
 @contextmanager
+@log_helper
 def safe_context(
     *,
     catch: Tuple[Type[Exception], ...] = (Exception,),
@@ -222,6 +225,7 @@ def safe_context(
 
 
 @asynccontextmanager
+@log_helper
 async def async_safe_context(
     *,
     catch: Tuple[Type[Exception], ...] = (Exception,),

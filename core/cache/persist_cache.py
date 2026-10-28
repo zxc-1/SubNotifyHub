@@ -12,6 +12,7 @@ from typing import Any, Optional
 from core.data_paths import resolve_file_with_data_fallback
 from core.db.pool_config import PoolConfig
 from core.db.pool_manager import get_sync_pool, remove_sync_pool
+from core.log_helper import log_helper
 from core.logging import get_biz_logger
 from settings.runtime import get_settings
 from settings.timeouts import TimeoutCategory, get_timeout
@@ -197,6 +198,7 @@ def _ensure_tables(c: sqlite3.Connection) -> None:
     c.execute("CREATE INDEX IF NOT EXISTS idx_kv_cache_exp_ts ON kv_cache(exp_ts);")
 
 
+@log_helper
 def _log_throttled(
     tag: str,
     msg: str,

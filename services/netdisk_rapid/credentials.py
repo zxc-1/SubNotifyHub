@@ -168,7 +168,8 @@ class RapidCredentialStore:
                         material[key] = value.strip()
                     else:
                         material.pop(key, None)
-                normalized = material
+                # 续期写入的 expires_in / token_type 等不在可配置字段里；可配置字段全清空即整体清除。
+                normalized = material if any(material.get(key) for key in allowed) else {}
             await self._save_credential(provider_id, revision + 1, CredentialPayload(normalized, principal), expected=current)
         return {"provider_id": provider_id, "configured": bool(normalized), "revision": revision + 1}
 
@@ -200,7 +201,8 @@ class RapidCredentialStore:
 
     async def get_provider_default(self, provider_id: str) -> str | None:
         provider_id = connection_provider_id(provider_id)
-        return provider_id if await self._get("source_credential", provider_id) else None
+        # 清除凭据后行仍在（保留 revision 供 CAS），但不能再被当成默认账号，否则匿名可读来源会走空凭据租约。
+        return provider_id if _row_configured(await self._get("source_credential", provider_id)) else None
 
     @asynccontextmanager
     async def lease(self, account_id: str):
@@ -213,7 +215,7 @@ class RapidCredentialStore:
             return
         await self.initialize()
         row = await self._get("source_credential", account_id)
-        if row is None:
+        if not _row_configured(row):
             raise NetdiskRapidError("NATIVE_ACCOUNT_UNAVAILABLE", "source credentials are not configured")
         assert self._vault is not None
         material = self._vault.decrypt(_blob(row), provider_id=account_id, account_id=account_id, schema_version=1)
@@ -417,6 +419,11 @@ def _secret_owner_key(record):
 
 def _secret_owner_key_fields(owner_type, owner_id, provider_id):
     return __import__("json").dumps([owner_type, owner_id, provider_id], separators=(",", ":"))
+
+
+def _row_configured(row: dict[str, Any] | None) -> bool:
+    # 早期行没有 configured 标记：只要存在就视为已配置（与 public_sources 的回退一致）。
+    return bool(row) and bool(row.get("configured", True))
 
 
 def _blob(row: dict[str, Any]) -> EncryptedBlob:

@@ -22,6 +22,7 @@ from importlib import import_module
 from types import ModuleType
 from typing import Any, Dict, List, Optional, Set
 
+from core.log_helper import log_helper
 from core.logging import get_biz_logger
 from core.task_registry import create_task_logged
 from ports.settings_provider import get_settings
@@ -51,6 +52,7 @@ def _owner_reason(site: str, reason: str) -> str:
     return f"{owner}:{reason}"
 
 
+@log_helper
 def _warn_http_other(
     message: str,
     *,

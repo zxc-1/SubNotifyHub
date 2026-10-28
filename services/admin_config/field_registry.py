@@ -101,6 +101,8 @@ FIELD_REGISTRY: dict[str, dict[str, AdminConfigField]] = {
         "rapid_temp_resource_ttl_seconds": _field("NETDISK_RAPID_TEMP_RESOURCE_TTL_SECONDS", default=3600, restart_required=False),
         "rapid_cleanup_interval_seconds": _field("NETDISK_RAPID_CLEANUP_INTERVAL_SECONDS", default=300, restart_required=False),
         "rapid_cleanup_batch_size": _field("NETDISK_RAPID_CLEANUP_BATCH_SIZE", default=20, restart_required=False),
+        "rapid_spool_max_bytes": _field("NETDISK_RAPID_SPOOL_MAX_BYTES", default=100 * 1024**3, restart_required=False),
+        "rapid_spool_min_free_bytes": _field("NETDISK_RAPID_SPOOL_MIN_FREE_BYTES", default=1024**3, restart_required=False),
     },
     "crawler_cd2": {
         "enabled": _field("CRAWLER_DELIVER_CD2_ENABLED", default=False, restart_required=False),
