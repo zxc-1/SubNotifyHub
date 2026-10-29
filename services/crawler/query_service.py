@@ -3,10 +3,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
+from urllib.parse import urlsplit
 
 from core.logging import get_biz_logger
 from crawler.config import load_crawler_config
 from crawler.plugins.source_metadata import build_sources_meta_from_config
+from crawler.preview_images import fetch_preview_image
 from services.crawler.admin_runtime_snapshot import build_ui_config
 from services.crawler.candidate_ranker import DeliveryRanking, rank_candidates_for_delivery
 from services.crawler.external_metadata import get_external_meta_for_chain
@@ -34,6 +36,7 @@ from services.crawler.item_query_handlers import (
 from services.crawler.item_query_handlers import (
     query_items_page as _query_items_page,
 )
+from services.crawler.preview_source import PreviewFetchResult, resolve_preview_source
 
 biz = get_biz_logger(__name__)
 
@@ -279,6 +282,22 @@ class CrawlerQueryService:
         item_id_int = self.parse_item_id(item_id)
         res = await get_or_build_cover(pool=pool, item_id=item_id_int, w=360, h=540, static_dir=static_dir)
         return res.path
+
+    async def preview(self, *, request: Any | None = None, item_id: int | str, url: str) -> PreviewFetchResult:
+        request_obj = _resolve_request(request=request, fallback=self.context.request)
+        pool = await self.context.get_pool(request_obj)
+        item_id_int = self.parse_item_id(item_id)
+        source = await resolve_preview_source(pool, article_id=item_id_int, url=url)
+        if source is None:
+            return PreviewFetchResult(allowed=False)
+        image = await fetch_preview_image(source.url, referer=source.referer)
+        if image is None:
+            self.logger.detail(
+                "crawler 预览图代理：上游及镜像都没取到图片，返回 502。",
+                item_id=str(item_id_int),
+                host=urlsplit(source.url).hostname or "",
+            )
+        return PreviewFetchResult(allowed=True, image=image)
 
 
 def build_crawler_query_service(

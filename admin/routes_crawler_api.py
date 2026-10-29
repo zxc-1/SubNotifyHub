@@ -87,6 +87,7 @@ from services.crawler.external_search_config import normalize_search_providers, 
 from services.crawler.run_view_service import build_task_run_view
 
 from .routes_base import get_admin_user
+from .routes_crawler_preview_api import preview_proxy_urls
 
 router = APIRouter(prefix="/admin/crawler/api", tags=["crawler"])
 
@@ -360,7 +361,7 @@ def _rank_to_bff(value: Any) -> dict[str, Any]:
     }
 
 
-def _external_meta_to_bff(value: Any, *, number: str = "") -> dict[str, Any]:
+def _external_meta_to_bff(value: Any, *, item_id: int, number: str = "") -> dict[str, Any]:
     meta = _as_dict(value)
     status = str(meta.get("status") or "missing").strip() or "missing"
     provider = str(meta.get("provider") or "javdb").strip() or "javdb"
@@ -379,7 +380,7 @@ def _external_meta_to_bff(value: Any, *, number: str = "") -> dict[str, Any]:
         "coverUrl": str(meta.get("coverUrl") or meta.get("cover_url") or ""),
         "summary": str(meta.get("summary") or ""),
         "rating": meta.get("rating"),
-        "previewUrls": list(meta.get("previewUrls") or meta.get("preview_urls") or []),
+        "previewUrls": preview_proxy_urls(item_id, meta.get("previewUrls") or meta.get("preview_urls")),
         "providerUrl": str(meta.get("providerUrl") or meta.get("provider_url") or ""),
         "fetchedAt": str(meta.get("fetchedAt") or meta.get("fetched_at") or ""),
         "expiresAt": str(meta.get("expiresAt") or meta.get("expires_at") or ""),
@@ -812,11 +813,11 @@ async def poster_detail(
             "ts": _to_ms_ts(row.get("created_at")),
             "desc": _detail_desc(row),
             "tags": _extract_tags(title),
-            "previewUrls": list(row.get("preview_urls") or []),
+            "previewUrls": preview_proxy_urls(item_id, row.get("preview_urls")),
             "number": str(row.get("number") or ""),
             "emby": _to_bool_flag(row.get("emby")),
             "rank": _rank_to_bff(row.get("rank")),
-            "externalMeta": _external_meta_to_bff(row.get("external_meta"), number=str(row.get("number") or "")),
+            "externalMeta": _external_meta_to_bff(row.get("external_meta"), item_id=item_id, number=str(row.get("number") or "")),
         }
     )
 
@@ -882,7 +883,7 @@ async def refresh_poster_external_meta(
         rate_limiter=_EXTERNAL_METADATA_RATE_LIMITER,
         provider_fetchers=provider_fetchers,
     )
-    return ok_envelope({"externalMeta": _external_meta_to_bff(meta, number=number)})
+    return ok_envelope({"externalMeta": _external_meta_to_bff(meta, item_id=item_id, number=number)})
 
 
 @router.get("/posters/{item_id}/cover")

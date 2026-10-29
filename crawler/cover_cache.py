@@ -15,6 +15,7 @@ from core.env_utils import env_float, env_int, env_str
 from core.preflight_helpers import dir_writable
 from core.runtime_env import get_data_fallback_root
 from core.suppress import suppress
+from crawler.forum_image_mirrors import mirror_candidates, remember_good_host
 
 try:
     from PIL import Image  # type: ignore
@@ -335,14 +336,15 @@ def _resolve_cover_candidate_pairs(
 ) -> list[tuple[str, str | None]]:
     """按优先级组装 (url, referer) 候选：外部竖封（带 provider_url referer 绕防盗链）在前，
     本地封面/预览图（带 detail_url referer）在后，去重保留首次出现。
-    无竖封时退化为纯本地候选，行为与竖封引入前逐项等价。"""
+    无竖封时退化为纯本地候选。论坛图床的本地候选就地展开成同路径的镜像（见 forum_image_mirrors），
+    主域名连不上时由下载循环依次改试镜像。"""
     local_referer = referer or None
     pairs: list[tuple[str, str | None]] = []
     external = str(external_cover_url or "").strip()
     if external:
         pairs.append((external, (external_referer or "").strip() or None))
     for url in _resolve_cover_candidates(cover_url=cover_url, preview_images=preview_images):
-        pairs.append((url, local_referer))
+        pairs.extend((candidate, local_referer) for candidate in mirror_candidates(url))
     seen: set[str] = set()
     deduped: list[tuple[str, str | None]] = []
     for url, ref in pairs:
@@ -471,6 +473,7 @@ async def _download_cover_bytes(*, cover_pairs: list[tuple[str, str | None]]) ->
             continue
         data = await download_image(candidate, referer=candidate_referer)
         if data:
+            remember_good_host(candidate)
             break
         _mark_failed(candidate)
     return selected_url, data

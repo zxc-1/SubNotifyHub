@@ -231,7 +231,8 @@ def test_poster_detail_normalizes_x1080x_legacy_title_link_and_desc(client: Test
     assert data["title"] == "SSIS-001 真正帖子标题"
     assert data["link"] == detail_url
     assert data["desc"] == "这是第一段简介。"
-    assert data["previewUrls"] == ["https://img.example/1.jpg"]
+    # 预览图统一走同源代理（服务端带 referer、换镜像下载），原图地址放在 u 参数里
+    assert data["previewUrls"] == ["/admin/crawler/api/posters/1031190/preview?u=https%3A%2F%2Fimg.example%2F1.jpg"]
 
 
 def test_poster_detail_canonicalizes_x1080x_archiver_detail_url(client: TestClient, stub_uc: StubUsecase) -> None:

@@ -327,6 +327,11 @@ class CrawlerAdminUsecase:
 
         return await item_handlers.cover(item_id=item_id, **self._query_handler_deps().as_kwargs())
 
+    async def preview(self, *, item_id: int | str, url: str) -> Any:
+        from services.crawler import item_handlers
+
+        return await item_handlers.preview(item_id=item_id, url=url, **self._query_handler_deps().as_kwargs())
+
     # -------- config --------
     async def config_get(self) -> dict[str, Any]:
         from services.crawler import config_handlers
