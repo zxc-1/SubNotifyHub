@@ -12,6 +12,7 @@ from importlib import import_module
 from typing import Any, Callable
 from urllib.parse import parse_qs, unquote, urlparse
 
+from core.log_helper import log_helper
 from core.logging import get_biz_logger
 from settings.urls import get_115_share_url
 
@@ -56,6 +57,7 @@ def _owner_reason(site: str, reason: str) -> str:
     return f"{owner}:{reason}"
 
 
+@log_helper
 def _warn_parser_share(
     message: str,
     *,

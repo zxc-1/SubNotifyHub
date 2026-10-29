@@ -16,6 +16,7 @@ from dataclasses import asdict, dataclass
 from typing import Any, Dict, List, Optional, Tuple
 
 from core.exceptions import build_degraded_context
+from core.log_helper import log_helper
 from core.logging import get_biz_logger_adapter
 from core.suppress import safe_float, safe_int, suppress
 
@@ -24,6 +25,7 @@ from .cache_validation import compute_cache_seed_score
 logger = get_biz_logger_adapter(__name__)
 
 
+@log_helper
 def _warn_pre_resolve_support(
     message: str,
     *,

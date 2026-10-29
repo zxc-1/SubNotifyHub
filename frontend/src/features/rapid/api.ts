@@ -8,6 +8,7 @@ import type {
   RapidAttemptView,
   RapidBatchView,
   RapidCreateReceipt,
+  RapidLoginSessionView,
   RapidMediaResolvePage,
   RapidSourceCapabilities,
   RapidProviderCapability,
@@ -74,6 +75,11 @@ export interface RapidApi {
     list(signal?: AbortSignal): Promise<RapidProviderCapability[]>
     configure(providerId: string, values: Record<string, string>): Promise<RapidSourceConfigResult>
   }
+  login: {
+    start(providerId: string, method: 'qr'): Promise<RapidLoginSessionView>
+    poll(sessionId: string, signal?: AbortSignal): Promise<RapidLoginSessionView>
+    cancel(sessionId: string): Promise<{ session_id: string; cancelled: boolean }>
+  }
   shares: {
     list(input: RapidShareListInput, signal?: AbortSignal): Promise<RapidShareListing>
     selection(input: RapidShareSelectionInput): Promise<RapidShareSelectionReceipt>
@@ -123,6 +129,25 @@ export function useRapidApi(): RapidApi {
       async configure(providerId, values) {
         const raw = await api.put(`${PREFIX}/sources/${encodeURIComponent(providerId)}`, { values })
         return unwrap<RapidSourceConfigResult>(raw)
+      },
+    },
+    login: {
+      async start(providerId, method) {
+        const raw = await api.post(`${PREFIX}/login-sessions`, { provider_id: providerId, method })
+        return unwrap<RapidLoginSessionView>(raw)
+      },
+      async poll(sessionId, signal) {
+        // 百度扫码事件走约 30 秒的长轮询，一次轮询可能挂起到上游返回，超时要比默认 15s 宽。
+        const raw = await api.get(
+          `${PREFIX}/login-sessions/${encodeURIComponent(sessionId)}`,
+          undefined,
+          { signal, timeoutMs: 45000 },
+        )
+        return unwrap<RapidLoginSessionView>(raw)
+      },
+      async cancel(sessionId) {
+        const raw = await api.del(`${PREFIX}/login-sessions/${encodeURIComponent(sessionId)}`)
+        return unwrap<{ session_id: string; cancelled: boolean }>(raw)
       },
     },
     shares: {

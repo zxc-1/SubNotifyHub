@@ -32,6 +32,7 @@ from api.responses import ErrorCodes, error_response
 from core.exceptions.base import AppException
 from core.exceptions.policy import normalize_runtime_policy_details
 from core.exceptions.runtime_template import build_runtime_policy_details
+from core.log_helper import log_helper
 from core.logging import get_biz_logger, is_user_path, set_kind, set_request, set_trace_id
 from domain.errors import ConflictError, NotFoundError, ValidationError
 
@@ -135,6 +136,7 @@ async def _domain_conflict_handler(request: Request, exc: ConflictError):
     return error_response(code=ErrorCodes.CONFLICT, message=str(exc), trace_id=_trace_id_or_new(request), status_code=409)
 
 
+@log_helper
 def _log_app_exception(*, request: Request, trace_id: str, status_code: int, message: str, details: dict[str, str]) -> None:
     with (
         set_trace_id(trace_id),

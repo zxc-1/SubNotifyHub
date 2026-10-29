@@ -120,6 +120,7 @@ function createMockApi(): {
       get: mocks.capabilitiesGet,
     },
     sources: { list: vi.fn(), configure: vi.fn() },
+    login: { start: vi.fn(), poll: vi.fn(), cancel: vi.fn() },
     shares: { list: vi.fn(), selection: vi.fn() },
     media: {
       resolve: mocks.mediaResolve,

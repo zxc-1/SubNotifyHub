@@ -6,6 +6,7 @@ import uuid
 from typing import Any, Dict, Optional
 
 from core.logging import get_biz_logger
+from core.suppress import safe_hash8
 
 from .. import db as _db
 from ..schema import init_db
@@ -52,7 +53,7 @@ def get_payload(token: str) -> Optional[Dict[str, Any]]:
             "ℹ️ [Telegram存储]回调令牌过期时间解析失败：无法将过期时间转换为浮点数。"
             "可能原因：数据库中的过期时间格式异常、数据类型错误、或字段为空。"
             "影响：将假设令牌已过期,该令牌将无法使用",
-            token=token,
+            token_hash=safe_hash8(token),
             error=str(e),
             exc_info=True,
         )
@@ -65,7 +66,7 @@ def get_payload(token: str) -> Optional[Dict[str, Any]]:
                 "ℹ️ [Telegram存储]删除过期回调令牌失败：无法从数据库中删除过期的回调令牌。"
                 "可能原因：数据库连接失败、权限不足、或数据库锁定。"
                 "影响：过期令牌将保留在数据库中,占用存储空间",
-                token=token,
+                token_hash=safe_hash8(token),
                 error=str(e),
                 exc_info=True,
             )
@@ -79,7 +80,7 @@ def get_payload(token: str) -> Optional[Dict[str, Any]]:
             "ℹ️ [Telegram存储]回调令牌 payload 解析失败：无法解析回调令牌的 JSON 数据。"
             "可能原因：JSON 格式错误、数据损坏、或数据类型不匹配。"
             "影响：该回调令牌将无法使用,用户操作可能失败",
-            token=token,
+            token_hash=safe_hash8(token),
             error=str(e),
             exc_info=True,
         )

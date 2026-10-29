@@ -18,6 +18,7 @@ from core.context import AppContext
 from core.env_utils import env_str
 from core.exceptions import build_degraded_context
 from core.exceptions.base import ConfigurationError
+from core.log_helper import log_helper
 from core.logging import get_biz_logger, get_biz_logger_adapter, log_ok, log_run
 from core.media_identity import normalize_event
 from core.state_compat import expose_ctx
@@ -34,6 +35,7 @@ biz = get_biz_logger(__name__)
 logger = get_biz_logger_adapter(__name__)
 
 
+@log_helper
 def _warn_bootstrap(
     message: str,
     *,

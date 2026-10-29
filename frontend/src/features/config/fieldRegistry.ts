@@ -286,6 +286,25 @@ export const FIELD_REGISTRY: Record<string, FieldMeta> = {
     service: 'rapid',
     type: 'number',
   },
+  cloud115_rapid_cleanup_interval_seconds: {
+    group: 'cloud115',
+    field: 'rapid_cleanup_interval_seconds',
+    service: 'rapid',
+    type: 'number',
+  },
+  // 本地缓存（spool）：字节数，界面按 GB 展示与输入。
+  cloud115_rapid_spool_max_bytes: {
+    group: 'cloud115',
+    field: 'rapid_spool_max_bytes',
+    service: 'rapid',
+    type: 'number',
+  },
+  cloud115_rapid_spool_min_free_bytes: {
+    group: 'cloud115',
+    field: 'rapid_spool_min_free_bytes',
+    service: 'rapid',
+    type: 'number',
+  },
 
   // ===== CloudDrive2（cd2）投递（独立 rail 入口，后端 group=crawler_cd2 / .env） =====
   crawler_cd2_enabled: { group: 'crawler_cd2', field: 'enabled', service: 'cd2', type: 'checkbox' },

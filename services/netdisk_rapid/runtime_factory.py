@@ -18,6 +18,8 @@ from services.netdisk_rapid.credentials import RapidCredentialStore
 from services.netdisk_rapid.errors import NetdiskRapidError
 from services.netdisk_rapid.facade import NetdiskRapidFacade
 from services.netdisk_rapid.factory import build_runtime_config
+from services.netdisk_rapid.login.adapters import default_login_adapters
+from services.netdisk_rapid.login.service import SourceLoginService
 from services.netdisk_rapid.native.executor import NativeRapidExecutor
 from services.netdisk_rapid.native.models import RouteSnapshot
 from services.netdisk_rapid.native.native_only import NativeOnlyRouteExecutor
@@ -45,8 +47,11 @@ class NetdiskRapidRuntime:
     cleanup_task: asyncio.Task | None = None
     credentials: RapidCredentialStore | None = None
     source_registry: NativeProviderRegistry | None = None
+    login: SourceLoginService | None = None
 
     async def shutdown(self) -> None:
+        if self.login is not None:
+            await self.login.close()
         if self.batch_worker is not None:
             await self.batch_worker.stop_accepting()
         if self.cleanup_task is not None:
@@ -95,12 +100,16 @@ async def _retired_creation_guard():
 
 
 class _NativeCapabilities:
-    def __init__(self, credentials):
+    def __init__(self, credentials, login=None):
         self.credentials = credentials
+        self.login = login
 
     async def get_capabilities(self, *, refresh=False):
         del refresh
-        return {"mode": "native", "checked_at": datetime.now(UTC), "providers": await self.credentials.public_sources()}
+        providers = await self.credentials.public_sources()
+        for item in providers:
+            item["login_methods"] = self.login.methods(item["provider_id"]) if self.login is not None else []
+        return {"mode": "native", "checked_at": datetime.now(UTC), "providers": providers}
 
 
 class NetdiskRapidRuntimeFactory:
@@ -187,8 +196,9 @@ class NetdiskRapidRuntimeFactory:
             )
         )
         task_service.batch_worker = batch_worker
-        facade = NetdiskRapidFacade(task_service, capability_gateway=_NativeCapabilities(credentials), share_lister=lister, legacy_openlist_frozen=True)
-        runtime = NetdiskRapidRuntime(store, worker, task_service, facade, batch_worker, credentials=credentials, source_registry=registry)
+        login = SourceLoginService(credentials, adapters=default_login_adapters())
+        facade = NetdiskRapidFacade(task_service, capability_gateway=_NativeCapabilities(credentials, login), share_lister=lister, legacy_openlist_frozen=True)
+        runtime = NetdiskRapidRuntime(store, worker, task_service, facade, batch_worker, credentials=credentials, source_registry=registry, login=login)
         _wire_realtime_push(store, self.settings)
         try:
             await worker.start()
