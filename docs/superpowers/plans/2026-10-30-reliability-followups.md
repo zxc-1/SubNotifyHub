@@ -16,7 +16,8 @@
    - 改法：`--kind aggregate` 时按当前配置直接走通知渠道（跳过聚合和去重），默认仍只预览；预览逐条列出时间、原始 ts、原因、标题（后台任务里 trace_id 可能为空，用 `--since <ts> --limit 1` 只补一条）。演练模式（`NOTIFIER_DRY_RUN`）下拒绝 `--apply`，免得报出假的 sent=N。默认（webhook）模式跳过 aggregate 记录并提示。写死信时 aggregate 的字符串上限放宽到 8000，免得合并后的长文本被截断。聚合器日志里给的是预览命令，确认后再加 `--apply`。
 4. **`tg_health` 按当前 Token 发**（`bootstrap/lifecycle_hooks.py`、`integrations/telegram_client.py`）
    - 现状：HDHive 签到通知、115 健康通知用启动时的 Token 建 caller；启动时没 Token 就是 None，之后在配置页填了也不发，要重启。
-   - 改法：`TelegramBotCaller` 支持 `token_provider`，每次调用现读 `TG_BOT_TOKEN`；启动时总是创建。没 Token 时安静地返回 None（和原来不发通知一致）。
+   - 改法：`TelegramBotCaller` 支持 `token_provider`，每次调用现读 `TG_BOT_TOKEN`；启动时总是创建。没 Token 时安静地返回 None（和原来不发通知一致）。固定 Token 的调用方不受影响。
+   - 行为变化：完全没配 TG 时，HDHive 签到有通知要发会记一次「未配置有效的 TG_CHAT_ID」警告（每个进程一次）；原来 caller 是 None，直接不发也不记。
 5. **HDHive 签到**（`services/hdhive/checkin_runner.py`、`admin/routes_hdhive.py`、`core/services/hdhive_checkin.py`、HDHive 面板）
    - 手动签到和定时签到共用一把进程内的锁：手动拿不到锁返回 409；定时在线程里等手动这一轮结束再跑，不跳过（已签的账号会返回「已签到」）。
    - 「全部签到」改成后台任务：POST 返回 202 和任务状态，`GET /admin/api/hdhive/checkin/job` 查进度；前端每 2 秒轮询，重新打开面板时接着显示。去掉按账号数放大的超时。单账号签到仍然同步。
@@ -30,7 +31,7 @@
 - [x] 1 聚合重试只认 `not_delivered`：RED → 实现
 - [x] 2 重建通知链时 retarget：RED → 实现
 - [x] 3 重放合并通知死信：RED → 实现
-- [ ] 4 `tg_health` 现读 Token：RED → 实现
+- [x] 4 `tg_health` 现读 Token：RED → 实现
 - [ ] 5 签到共用锁 + 全部签到后台任务 + 前端轮询：RED → 实现
 - [ ] 6 保存报错友好化 + 有错禁用保存：RED → 实现
 - [ ] `npm run pr:gate`、推送、开 PR（base `fix/security-defaults`）

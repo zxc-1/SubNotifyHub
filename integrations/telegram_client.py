@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import random
-from typing import Any, Dict, Mapping, Optional, Tuple
+from typing import Any, Callable, Dict, Mapping, Optional, Tuple
 
 import httpx
 
@@ -44,9 +44,11 @@ class TelegramBotCaller(TelegramCaller):
     This keeps notifier/application code depending on the *port* only.
     """
 
-    def __init__(self, *, token: str, timeout: float = 20.0) -> None:
+    def __init__(self, *, token: str = "", timeout: float = 20.0, token_provider: Callable[[], Any] | None = None) -> None:
         self._token = str(token or "").strip()
         self._timeout = float(timeout or 20.0)
+        # 给了 token_provider 就每次调用现读：配置页改了 Token 不用重启。
+        self._token_provider = token_provider
 
     async def call_json(
         self,
@@ -55,9 +57,15 @@ class TelegramBotCaller(TelegramCaller):
         params: Mapping[str, Any] | None = None,
         files: Mapping[str, Any] | None = None,
     ) -> Any:
+        token = self._token
+        if self._token_provider is not None:
+            token = str(self._token_provider() or "").strip()
+            if not token:
+                # 还没配 Token：和不建 caller 时一样不发，也不在每次调用时报「缺少 token」
+                return None
         return await tg_call_json(
             str(method or "").strip(),
-            token=self._token,
+            token=token,
             json_payload=dict(params or {}) if not files else None,
             data=dict(params or {}) if files else None,
             files=dict(files or {}) if files else None,

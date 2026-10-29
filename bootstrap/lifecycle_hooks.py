@@ -298,6 +298,27 @@ def _register_websocket_dispatch(svc_mgr: Any, bag: Any) -> None:
         )
 
 
+def _build_tg_health_caller() -> Any | None:
+    """115 健康检查、HDHive 签到通知用的 TG caller：总是建，每次发送现读 TG_BOT_TOKEN。
+
+    启动时没填 Token 也建：之后在配置页填上、或改了 Token，不用重启就按新的发。
+    """
+    try:
+        from integrations.telegram_client import TelegramBotCaller
+        from settings.runtime import get_settings
+
+        return TelegramBotCaller(timeout=20.0, token_provider=lambda: getattr(get_settings(), "TG_BOT_TOKEN", ""))
+    except Exception:
+        logger.warn_once(
+            "⚠️ 初始化 Telegram 健康检查客户端失败：已忽略并继续启动。影响：部分健康检查可能不可用。建议：检查 TG_BOT_TOKEN/网络/代理配置。",
+            key="bootstrap.telegram_health.init",
+            exc_info=True,
+            step="bootstrap",
+            phase="services.register",
+        )
+        return None
+
+
 async def _register_services(app: FastAPI, bag: Any) -> None:
     from core.services import PosterCacheEvictService, ServiceManager
 
@@ -332,24 +353,7 @@ async def _register_services(app: FastAPI, bag: Any) -> None:
     from core.services import Cloud115HealthService, HDHiveCheckinService, HotlistService
     from tg_bot.services import TgPollingService
 
-    # Telegram health client is optional (used by Cloud115 health service)
-    tg_health = None
-    try:
-        from integrations.telegram_client import TelegramBotCaller
-        from settings.runtime import get_settings
-
-        token = str(getattr(get_settings(), "TG_BOT_TOKEN", "") or "").strip()
-        if token:
-            tg_health = TelegramBotCaller(token=token, timeout=20.0)
-    except Exception:
-        logger.warn_once(
-            "⚠️ 初始化 Telegram 健康检查客户端失败：已忽略并继续启动。影响：部分健康检查可能不可用。建议：检查 TG_BOT_TOKEN/网络/代理配置。",
-            key="bootstrap.telegram_health.init",
-            exc_info=True,
-            step="bootstrap",
-            phase="services.register",
-        )
-        tg_health = None
+    tg_health = _build_tg_health_caller()
 
     svc_mgr.add(TgPollingService(registry=bag.task_registry), critical=False)
     svc_mgr.add(HotlistService(registry=bag.task_registry), critical=False)
