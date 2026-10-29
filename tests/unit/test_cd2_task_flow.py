@@ -28,7 +28,6 @@ async def test_get_cloudapi_task_accepts_sync_task_response() -> None:
     client = SimpleNamespace(
         cfg=SimpleNamespace(mode="cloudapi"),
         _client=SimpleNamespace(download_tasklist=DownloadTaskList()),
-        _ensure=lambda: None,
     )
 
     out = await cd2_task_flow._get_cloudapi_task(client, "task-1")

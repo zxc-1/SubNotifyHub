@@ -14,6 +14,7 @@ parentId.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import inspect
 import re
@@ -319,9 +320,11 @@ class Cd2Client:
                 return
             return
 
-    def _ensure(self) -> None:
+    async def aconnect(self) -> None:
+        """Connect (and log in for CloudAPI) once; the blocking gRPC work runs in a worker thread."""
+
         if self._client is None:
-            self._connect()
+            await asyncio.to_thread(self._connect)
 
     async def _call_rpc(self, rpc_name: str, req: Any | None) -> Any:
         from integrations import cd2_transport
@@ -329,8 +332,11 @@ class Cd2Client:
         return await cd2_transport.call_rpc(self, rpc_name, req)
 
     async def verify(self) -> dict[str, Any]:
-        await self.stat("/")
-        return {"ok": True}
+        """Really list the default dir (or "/") once; raises Cd2Error with a human-readable reason."""
+
+        from integrations import cd2_transport
+
+        return await cd2_transport.probe_root(self, self.cfg.default_dir or "/")
 
     async def _find_file_by_path(self, parent_path: str, name: str) -> Any:
         CloudDrive_pb2, _ = _get_pb2()
@@ -382,7 +388,7 @@ class Cd2Client:
         }
 
     async def stat(self, path: str) -> dict[str, Any]:
-        self._ensure()
+        await self.aconnect()
         path = _norm_path(path)
         if path == "/":
             # Root always exists.

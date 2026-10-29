@@ -73,6 +73,34 @@ async def handle_cd2_terminal_status(
     await try_notify_delivery(pool, cfg=cfg, task=task, terminal_status=remote_status, message=message, biz=logger)
 
 
+async def record_cd2_poll_error(*, pool: Any, task: dict[str, Any], exc: BaseException) -> None:
+    """Keep the last known remote status, store the reason, and push the next poll out by backoff."""
+
+    attempts = int(task.get("poll_attempts") or 0)
+    await cd2_update_poll_result(
+        pool,
+        task_id=str(task.get("id") or ""),
+        remote_status=str(task.get("remote_status") or "unknown"),
+        remote_error_msg=str(exc)[:500],
+        next_poll_after_sec=delivery_backoff_seconds(attempts + 1, base=5),
+        terminal=False,
+    )
+
+
+async def backoff_cd2_batch(*, pool: Any, tasks: list[dict[str, Any]], exc: BaseException, logger: Any) -> None:
+    """Connect/login failed for the whole round: back off every due task instead of retrying login per task."""
+
+    logger.warn(
+        "⚠️ CD2 轮询跳过本轮：连接或登录 CD2 失败，本批任务已按退避时间顺延，稍后自动重试。",
+        任务数=len(tasks),
+        原因=str(exc)[:200],
+        建议="请检查 CD2 地址、账号/Token 配置，以及 CD2 服务是否在运行。",
+    )
+    for task in tasks:
+        if str(task.get("id") or ""):
+            await record_cd2_poll_error(pool=pool, task=task, exc=exc)
+
+
 async def poll_one_cd2_task(*, pool: Any, cfg: Any, cli: Any, task: dict[str, Any], logger: Any) -> None:
     task_id = str(task.get("id") or "")
     remote_task_id = str(task.get("remote_task_id") or "").strip()
@@ -82,21 +110,14 @@ async def poll_one_cd2_task(*, pool: Any, cfg: Any, cli: Any, task: dict[str, An
     try:
         info = await cli.get_download_task(task_id=remote_task_id)
     except Exception as exc:
-        await cd2_update_poll_result(
-            pool,
-            task_id=task_id,
-            remote_status=str(task.get("remote_status") or "unknown"),
-            remote_error_msg=str(exc)[:500],
-            next_poll_after_sec=delivery_backoff_seconds(attempts + 1, base=5),
-            terminal=False,
-        )
+        await record_cd2_poll_error(pool=pool, task=task, exc=exc)
         return
 
     remote_status = str((info or {}).get("status") or "unknown").lower()
     progress = parse_delivery_progress((info or {}).get("progress"))
     error_text = str((info or {}).get("error") or "")
     terminal = remote_status in ("success", "failed")
-    await cd2_update_poll_result(
+    applied = await cd2_update_poll_result(
         pool,
         task_id=task_id,
         remote_status=remote_status,
@@ -106,7 +127,8 @@ async def poll_one_cd2_task(*, pool: Any, cfg: Any, cli: Any, task: dict[str, An
         next_poll_after_sec=None if terminal else delivery_backoff_seconds(attempts + 1, base=5),
         terminal=terminal,
     )
-    if terminal:
+    # applied=False：任务已被回调先一步置为终态，通知已由那一方发出，这里不再重复。
+    if terminal and applied:
         await handle_cd2_terminal_status(
             pool=pool,
             cfg=cfg,

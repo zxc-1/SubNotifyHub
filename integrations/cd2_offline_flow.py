@@ -402,7 +402,7 @@ async def add_offline_cloudapi(client: Any, magnet: str, save_path: str, title: 
 
 
 async def add_offline(client: Any, magnet: str, save_path: str, title: str = "") -> dict[str, Any]:
-    client._ensure()
+    await client.aconnect()
     normalized_magnet = _require_magnet(magnet)
     normalized_save_path = _resolve_save_path(client, save_path)
     await _ensure_directory(client, normalized_save_path)

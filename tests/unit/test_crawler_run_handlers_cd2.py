@@ -51,13 +51,16 @@ def _install_fake_cd2_module(
     class FakeCd2Client:
         def __init__(self, config) -> None:
             seen["client_config"] = config
+            self.config = config
 
-        async def verify(self) -> None:
+        async def verify(self) -> dict[str, object]:
             seen["verify_called"] = True
             if verify_cd2_error_message is not None:
                 raise FakeCd2Error(verify_cd2_error_message)
             if verify_exc is not None:
                 raise verify_exc
+            # 与真实 Cd2Client.verify 一致：返回实际探测的目录（default_dir，未配置时为 "/"）。
+            return {"ok": True, "path": self.config.kwargs["default_dir"] or "/"}
 
         async def aclose(self) -> None:
             seen["closed"] = True
@@ -116,7 +119,7 @@ async def test_test_cd2_builds_config_with_request_priority_and_success_envelope
         "cloud_name": "request-cloud",
         "cloud_account_id": "request-account",
     }
-    assert resp == _resp_ok({"status": "OK", "message": "✅ CD2 可用：已成功连接并读取根目录"})
+    assert resp == _resp_ok({"status": "OK", "message": "✅ CD2 可用：已连接并读取目录 /global/save/path"})
 
 
 @pytest.mark.asyncio
@@ -145,7 +148,7 @@ async def test_test_cd2_closes_transient_grpc_client_in_finally(monkeypatch: pyt
 
     assert seen["verify_called"] is True
     assert seen["closed"] is True
-    assert resp == _resp_ok({"status": "OK", "message": "✅ CD2 可用：已成功连接并读取根目录"})
+    assert resp == _resp_ok({"status": "OK", "message": "✅ CD2 可用：已连接并读取目录 /global/save/path"})
 
 
 @pytest.mark.asyncio

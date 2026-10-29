@@ -146,7 +146,12 @@ async def cd2_update_poll_result(
     result_paths: Any | None = None,
     next_poll_after_sec: int | None = None,
     terminal: bool = False,
-) -> None:
+) -> bool:
+    """Write a poll/webhook result; returns False when the task was already terminal (row untouched).
+
+    Status guard: only non-terminal tasks may change, so a late or repeated callback can neither
+    rewrite a finished task nor trigger a second terminal notification.
+    """
     # terminal: set status success/failed and finished_at
     sets = [
         "remote_status=$2",
@@ -186,8 +191,19 @@ async def cd2_update_poll_result(
             args.append(int(next_poll_after_sec))
             idx += 1
 
-    sql = f"UPDATE crawler.crawler_delivery_tasks SET {', '.join(sets)} WHERE id=$1"
-    await pool.execute(sql, *args)
+    sql = f"UPDATE crawler.crawler_delivery_tasks SET {', '.join(sets)} WHERE id=$1 AND status NOT IN ('success', 'failed')"
+    return _updated_any_row(await pool.execute(sql, *args))
+
+
+def _updated_any_row(result: Any) -> bool:
+    # SQLitePool.execute returns "UPDATE <rowcount>"; anything else (test doubles) counts as applied.
+    text = str(result or "").strip()
+    if not text.upper().startswith("UPDATE "):
+        return True
+    try:
+        return int(text.split()[-1]) > 0
+    except ValueError:
+        return True
 
 
 def _delivery_task_dict(task_or_id: str | dict[str, Any]) -> dict[str, Any] | None:

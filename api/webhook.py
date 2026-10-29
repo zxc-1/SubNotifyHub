@@ -13,7 +13,7 @@ from application.errors import AppError, TemporaryError
 from application.usecases.ingest_emby_webhook import ingest_emby_webhook
 from core.exceptions.base import ValidationError as AppValidationError
 from core.logging import get_biz_logger, get_trace_id
-from core.webhook_security import get_remote_ip, verify_emby_webhook
+from core.webhook_security import get_remote_ip, secret_matches, verify_emby_webhook
 from notifier.worker import NotificationWorker
 
 biz = get_biz_logger(__name__)
@@ -36,6 +36,8 @@ class Cd2WebhookContext:
     normalized_status: str = "unknown"
     progress_int: int | None = None
     terminal: bool = False
+    # False：本地任务已是终态，这次回调没有改动任何字段（重复/迟到的回调）。
+    applied: bool = True
     title: str = ""
     notify_message: str = ""
 
@@ -261,7 +263,7 @@ async def parse_webhook_request(request: Request) -> Cd2WebhookContext | JSONRes
 
     if secret:
         token = (request.headers.get("X-CD2-Token") or request.query_params.get("token") or "").strip()
-        if token != secret:
+        if not secret_matches(token, secret):
             biz.warn(
                 "⚠️ CD2 Webhook 已拒绝：token 校验失败，当前请求不会更新本地任务。建议检查 X-CD2-Token 或 token 参数是否与配置一致。",
                 reason="cd2_token_mismatch",
@@ -381,7 +383,7 @@ async def apply_task_transition(context: Cd2WebhookContext) -> None:
     context.terminal = context.normalized_status in ("success", "failed")
 
     try:
-        await cd2_update_poll_result(
+        context.applied = await cd2_update_poll_result(
             context.pool,
             task_id=str((context.row or {}).get("id")),
             remote_status=context.normalized_status,
@@ -423,6 +425,14 @@ def _build_cd2_notify_message(context: Cd2WebhookContext) -> str:
 
 
 async def emit_side_effects(context: Cd2WebhookContext) -> None:
+    if not context.applied:
+        biz.info(
+            "ℹ️ CD2 回调已忽略：本地任务已是终态（完成或失败），重复或迟到的回调不会改写状态，也不会再发通知。无需操作。",
+            远端任务ID=context.task_id,
+            回调状态=context.normalized_status,
+            reason="already_terminal",
+        )
+        return
     if not context.terminal:
         biz.info(
             "ℹ️ CD2 任务状态已更新：任务仍在进行中。无需操作。",
@@ -462,6 +472,8 @@ async def emit_side_effects(context: Cd2WebhookContext) -> None:
 
 
 def build_webhook_response(context: Cd2WebhookContext) -> JSONResponse:
+    if not context.applied:
+        return success_response(data={"status": "IGNORED", "reason": "already_terminal"})
     return success_response(
         data={
             "status": "UPDATED",
