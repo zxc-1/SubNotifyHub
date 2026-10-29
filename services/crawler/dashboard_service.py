@@ -35,6 +35,12 @@ _SOURCE_TO_KEY = {
 }
 _DAILY_KEYS = ("sht", "t66y", "x1080x")
 
+# public.article.created_at 有两种写法：爬虫入库是无后缀的 UTC（CURRENT_TIMESTAMP）；导入行保留源库文本，带时区偏移
+# （"2026-04-24 14:01:59.93+02" / "+01:00" / isoformat 的 T 分隔）。SQLite 只认 "+HH:MM" 形式的偏移，把只到小时的
+# "+02" 补成 "+02:00" 后交给 julianday / strftime，二者都会换算成 UTC；无后缀的值原样按 UTC。
+# 旧写法 substr(created_at, 1, 19) 直接丢掉偏移，把导入行的墙钟当 UTC，节奏钟和日桶会偏 1–2 小时。
+_CREATED_AT_UTC = "(CASE WHEN length(created_at) > 10 AND substr(created_at, -3, 1) IN ('+', '-') THEN created_at || ':00' ELSE created_at END)"
+
 
 def _buckets_for(range_: str) -> int:
     if range_ == "week":
@@ -123,14 +129,14 @@ class CrawlerDashboardService:
                 f"""
                 SELECT
                     CAST(
-                        (julianday('now') - julianday(substr(created_at, 1, 19))) / {bucket_days}
+                        (julianday('now') - julianday({_CREATED_AT_UTC})) / {bucket_days}
                         AS INTEGER
                     ) AS bucket_idx,
                     source,
                     COUNT(*)::int AS c
                 FROM public.article
-                WHERE julianday(substr(created_at, 1, 19)) >= julianday('now') - {total_days}
-                  AND julianday(substr(created_at, 1, 19)) < julianday('now') + (1.0 / 86400.0)
+                WHERE julianday({_CREATED_AT_UTC}) >= julianday('now') - {total_days}
+                  AND julianday({_CREATED_AT_UTC}) < julianday('now') + (1.0 / 86400.0)
                 GROUP BY 1, 2
                 """
             )
@@ -160,7 +166,7 @@ class CrawlerDashboardService:
                 SELECT COALESCE(NULLIF(section,''), NULLIF(category,''), '其他') AS name,
                        COUNT(*)::int AS count
                 FROM public.article
-                WHERE julianday(substr(created_at, 1, 19)) >= julianday('now') - {total_days}
+                WHERE julianday({_CREATED_AT_UTC}) >= julianday('now') - {total_days}
                 GROUP BY 1
                 ORDER BY count DESC
                 LIMIT 20
@@ -174,11 +180,11 @@ class CrawlerDashboardService:
         if rng == "day":
             try:
                 rows = await pool.fetchall(
-                    """
-                    SELECT CAST(strftime('%H', substr(created_at, 1, 19)) AS INTEGER) AS h,
+                    f"""
+                    SELECT CAST(strftime('%H', {_CREATED_AT_UTC}) AS INTEGER) AS h,
                            COUNT(*)::int AS c
                     FROM public.article
-                    WHERE julianday(substr(created_at, 1, 19)) >= julianday('now') - 1
+                    WHERE julianday({_CREATED_AT_UTC}) >= julianday('now') - 1
                     GROUP BY 1
                     """
                 )
