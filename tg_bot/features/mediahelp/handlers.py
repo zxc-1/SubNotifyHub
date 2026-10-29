@@ -16,6 +16,7 @@ from forward_bridge.subscriptions import (
     refresh_sub_cache,
 )
 from integrations.tmdb_match import fetch_tmdb_detail, search_candidates_via_tmdb
+from ports.settings_provider import get_settings
 from ports.tg_bot_api import tg_answer_callback, tg_edit_message_kb, tg_send_message
 from settings.timeouts import TimeoutCategory, get_timeout
 from tg_bot.common.outmsg import user_error_text
@@ -717,6 +718,11 @@ async def handle_cmd_search(chat_id: int, user_id: int, query: str, *, do_subscr
     q = (query or "").strip()
     if not q:
         await tg_send_message(chat_id, "用法：/search <关键词> 或 /s <关键词>")
+        return
+
+    # 缺 Key 时搜索恒为空，说明真实原因，别让用户以为只是没搜到
+    if not str(getattr(get_settings(), "TMDB_API_KEY", "") or "").strip():
+        await tg_send_message(chat_id, "⚠️ 未配置 TMDB_API_KEY（TMDB v3 API Key），无法搜索")
         return
 
     # Search TMDB candidates

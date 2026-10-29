@@ -294,6 +294,51 @@ async def test_emby_connection(request: Request, user: str = Depends(get_admin_u
     }
 
 
+def _tmdb_rejected_key_detail(key: str) -> str:
+    if key.startswith("eyJ"):
+        return "TMDB 拒绝了这个 Key：它以 eyJ 开头，是 v4 读取令牌；这里要填 v3 API Key（TMDB 设置 → API 页面里较短的那串）"
+    return "TMDB 拒绝了这个 Key：API Key 无效或已被停用，请到 TMDB 设置 → API 页面核对 v3 API Key"
+
+
+@router.post("/admin/api/config/test/tmdb", response_class=JSONResponse)
+async def test_tmdb_connection(request: Request, user: str = Depends(get_admin_user)) -> Dict[str, Any]:
+    """用 GET /3/authentication 校验 v3 API Key；直接发请求，不走带缓存的 TMDB 网关，结果反映这一刻的 Key。"""
+    try:
+        payload = await request.json()
+    except ValueError as e:
+        raise _routes_base.HTTPException(status_code=400, detail="请求体必须是 JSON 对象") from e
+    if not isinstance(payload, dict):
+        raise _routes_base.HTTPException(status_code=400, detail="请求体必须是 JSON 对象")
+    key = str(payload.get("key") or "").strip()
+    if not key or _is_masked_secret_value(key):
+        key = str(getattr(get_settings(), "TMDB_API_KEY", "") or "").strip()
+    if not key:
+        raise _routes_base.HTTPException(status_code=400, detail="未配置 TMDB_API_KEY（TMDB v3 API Key）")
+
+    import asyncio as _asyncio
+
+    import httpx as _httpx
+
+    from settings.urls import get_tmdb_api_url
+
+    client = await get_http_client()
+    try:
+        resp = await client.get(get_tmdb_api_url("/authentication"), params={"api_key": key}, timeout=10.0)
+    except (_httpx.RequestError, _asyncio.TimeoutError, TimeoutError, OSError) as e:
+        raise _routes_base.HTTPException(status_code=502, detail=f"TMDB 不可达: {type(e).__name__}") from e
+    if resp.status_code == 401:
+        raise _routes_base.HTTPException(status_code=400, detail=_tmdb_rejected_key_detail(key))
+    if resp.status_code != 200:
+        raise _routes_base.HTTPException(status_code=502, detail=f"TMDB 接口异常: HTTP {resp.status_code}")
+    try:
+        body = resp.json()
+    except ValueError as e:
+        raise _routes_base.HTTPException(status_code=502, detail="TMDB 响应不是有效 JSON") from e
+    if not isinstance(body, dict) or body.get("success") is not True:
+        raise _routes_base.HTTPException(status_code=502, detail="TMDB 响应异常：没有确认 Key 有效")
+    return {"ok": True, "message": "TMDB 已接受这个 v3 API Key"}
+
+
 @router.get("/admin/api/config/test/cloud115", response_class=JSONResponse)
 async def config_test_cloud115(user: str = Depends(get_admin_user)) -> Dict[str, Any]:
     return await cloud115_uc.test_cookie()

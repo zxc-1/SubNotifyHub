@@ -1,0 +1,104 @@
+"""TMDB 搜索与 Key：TG /search 缺 Key 直接提示；搜索缓存按 Key 指纹隔离，换 Key 后不再命中旧的空结果。"""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+import integrations.tmdb_match.search as tmdb_search
+import tg_bot.features.mediahelp.handlers as handlers
+
+GOOD_KEY = "good-v3-key"
+BAD_KEY = "bad-v3-key"
+
+
+class _RecordingCache:
+    """Stand-in for the in-process TTL cache; records keys so the test can check no plaintext Key is stored."""
+
+    def __init__(self) -> None:
+        self.data: dict[Any, Any] = {}
+
+    def get(self, key: Any) -> Any:
+        return self.data.get(key)
+
+    def set(self, key: Any, value: Any, ttl: Any = None) -> None:
+        self.data[key] = value
+
+    def clear(self) -> None:
+        self.data.clear()
+
+
+def _settings(api_key: str) -> SimpleNamespace:
+    return SimpleNamespace(
+        TMDB_API_KEY=api_key,
+        TMDB_SEARCH_FETCH_N=20,
+        TMDB_SEARCH_MAX_PAGES=1,
+        TMDB_LANGUAGE="zh-CN",
+        TMDB_ENABLE_DUAL_LANGUAGE_SEARCH=False,
+        TMDB_SEARCH_CACHE_TTL=900,
+        TMDB_NEGATIVE_CACHE_TTL=180,
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("search", [tmdb_search.search_candidates_movie_via_tmdb, tmdb_search.search_candidates_multi_via_tmdb])
+async def test_negative_cache_is_scoped_to_api_key(monkeypatch: pytest.MonkeyPatch, search: Any) -> None:
+    state = {"key": BAD_KEY}
+    db: dict[str, Any] = {}
+    http_calls: list[str] = []
+    memory = _RecordingCache()
+
+    async def _db_get(key: str) -> Any:
+        return db.get(key)
+
+    async def _db_set(key: str, value: Any, *_args: Any, **_kwargs: Any) -> None:
+        db[key] = value
+
+    async def _client() -> object:
+        return object()
+
+    async def _http(_client: Any, _url: str, *, params: dict[str, Any], **_kwargs: Any) -> tuple[int, Any, str]:
+        http_calls.append(params["api_key"])
+        if params["api_key"] != GOOD_KEY:
+            return 401, {"success": False, "status_code": 7}, ""
+        item = {"id": 603, "media_type": "movie", "title": "The Matrix", "release_date": "1999-03-31"}
+        return 200, {"results": [item]}, ""
+
+    monkeypatch.setattr(tmdb_search, "_SEARCH_CACHE", memory)
+    monkeypatch.setattr(tmdb_search, "get_settings", lambda: _settings(state["key"]))
+    monkeypatch.setattr(tmdb_search, "db_get_json", _db_get)
+    monkeypatch.setattr(tmdb_search, "db_set_json", _db_set)
+    monkeypatch.setattr(tmdb_search, "get_http_client", _client)
+    monkeypatch.setattr(tmdb_search, "http_get_json_with_retry", _http)
+
+    assert await search("The Matrix") == []
+    state["key"] = GOOD_KEY
+    found = await search("The Matrix")
+
+    # 换 Key 后重新请求 TMDB，而不是读出旧 Key 下缓存的空结果。
+    assert [c.tmdb_id for c in found] == [603]
+    assert http_calls == [BAD_KEY, GOOD_KEY]
+    stored_keys = repr(list(memory.data)) + repr(list(db))
+    assert BAD_KEY not in stored_keys
+    assert GOOD_KEY not in stored_keys
+
+
+@pytest.mark.asyncio
+async def test_tg_search_without_api_key_says_key_missing(monkeypatch: pytest.MonkeyPatch) -> None:
+    sent: list[tuple[int, str]] = []
+
+    async def _send(chat_id: int, text: str, *_args: Any, **_kwargs: Any) -> None:
+        sent.append((chat_id, text))
+
+    async def _unexpected_search(*_args: Any, **_kwargs: Any) -> list[Any]:
+        raise AssertionError("缺 Key 时不应发起 TMDB 搜索")
+
+    monkeypatch.setattr(handlers, "get_settings", lambda: SimpleNamespace(TMDB_API_KEY="  "), raising=False)
+    monkeypatch.setattr(handlers, "tg_send_message", _send)
+    monkeypatch.setattr(handlers, "search_candidates_via_tmdb", _unexpected_search)
+
+    await handlers.handle_cmd_search(42, 7, "The Matrix", do_subscribe=False)
+
+    assert sent == [(42, "⚠️ 未配置 TMDB_API_KEY（TMDB v3 API Key），无法搜索")]

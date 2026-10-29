@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import re
 import time
 from dataclasses import asdict, dataclass
@@ -23,6 +24,12 @@ biz = get_biz_logger(__name__)
 SearchCacheKey = tuple[Any, ...]
 
 _SEARCH_CACHE: TTLCache[SearchCacheKey, object] = TTLCache(maxsize=2048, default_ttl=900)
+
+
+def _api_key_fingerprint(api_key: str) -> str:
+    """Short hash of the API key for cache keys: a new key never reuses results (esp. empty ones) cached under the old key."""
+
+    return hashlib.sha256(api_key.encode("utf-8")).hexdigest()[:16]
 
 
 @dataclass(frozen=True)
@@ -638,7 +645,16 @@ async def _search_candidates_typed_via_tmdb(
     )
     norm_title = (title or "").strip().lower()
     year_norm = int(year) if year is not None else None
-    cache_key = (kind, norm_title, year_norm, int(options.limit), options.primary_lang.lower(), bool(options.enable_dual), int(options.max_pages))
+    cache_key = (
+        kind,
+        norm_title,
+        year_norm,
+        int(options.limit),
+        options.primary_lang.lower(),
+        bool(options.enable_dual),
+        int(options.max_pages),
+        _api_key_fingerprint(api_key),
+    )
     db_key = db_cache_key(*cache_key)
     cached = await _read_cached_candidates(cache_key=cache_key, db_key=db_key, ttl_s=options.ttl_s, neg_ttl_s=options.neg_ttl_s, site=site)
     if cached is not None:
@@ -755,6 +771,7 @@ async def search_candidates_multi_via_tmdb(
         options.primary_lang.lower(),
         bool(options.enable_dual),
         int(options.max_pages),
+        _api_key_fingerprint(api_key),
     )
     db_key = db_cache_key(*cache_key)
     cached = await _read_cached_candidates(cache_key=cache_key, db_key=db_key, ttl_s=options.ttl_s, neg_ttl_s=options.neg_ttl_s, site=site)
