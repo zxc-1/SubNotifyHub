@@ -152,7 +152,9 @@ async def test_tv_hint_never_shows_the_same_numbered_movie(monkeypatch: pytest.M
         ("   ", "tv", [], None),
     ],
 )
-def test_media_lookup_id_adds_tv_hint_from_scan_type_and_path_structure(media_id: str | None, media_type: str, paths: list[str], expected: str | None) -> None:
+async def test_media_lookup_id_adds_tv_hint_from_scan_type_and_path_structure(
+    media_id: str | None, media_type: str, paths: list[str], expected: str | None
+) -> None:
     assert gme.media_lookup_id(media_id, media_type=media_type, paths=paths) == expected
 
 
