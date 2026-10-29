@@ -66,45 +66,6 @@ def _runtime_policy_log_kwargs(
     return payload
 
 
-# A conservative list of keys we *actively* apply at runtime after config save.
-# Keys outside this set may still take effect if code reads get_settings() each
-# time, but we treat them as "restart recommended" for user-facing messaging.
-_HOT_APPLY_KEYS = {
-    # notifier rebuild
-    "NOTIFIER_TYPES",
-    "PIPELINE_STEPS",
-    "PIPELINE_STEPS_BY_SOURCE",
-    "NOTIFIER_TIMEOUT",
-    "NOTIFIER_ENQUEUE_TIMEOUT",
-    "NOTIFIER_PARALLEL",
-    "NOTIFIER_REQUIRE_ALL",
-    "NOTIFIER_DRY_RUN",
-    "NOTIFIER_MAX_RETRY",
-    "NOTIFIER_RETRY_BACKOFF_BASE",
-    "NOTIFIER_RETRY_BACKOFF_CAP",
-    # worker restart
-    "NOTIFIER_MAX_QUEUE_SIZE",
-    "NOTIFIER_WORKER_CONCURRENCY",
-    # deduper
-    "DEDUP_TTL_SECONDS",
-    "DEDUP_MAX_SIZE",
-    "DEDUP_PERSISTENT",
-    # TG polling immediate start/stop
-    "TG_BOT_TOKEN",
-    "TG_BOT_INBOUND_ENABLED",
-    "TG_BOT_MODE",
-    "TG_BOT_WEBHOOK_URL",
-    "TG_BOT_WEBHOOK_BASE_URL",
-    "TG_BOT_WEBHOOK_SECRET",
-    "TG_BOT_WEBHOOK_DROP_PENDING_UPDATES",
-    "TG_BOT_POLL_OFFSET_PATH",
-    "TG_BOT_POLL_DROP_PENDING_UPDATES",
-    # forward bridge
-    "MEDIAHELP_TOKEN",
-    "MEDIAHELP_BASE",
-}
-
-
 _TG_WEBHOOK_HOT_APPLY_KEYS = {
     "TG_BOT_TOKEN",
     "TG_BOT_INBOUND_ENABLED",
@@ -121,23 +82,6 @@ def _current_task_is_cancelling() -> bool:
     if current is None:
         return False
     return bool(current.cancelling())
-
-
-def restart_required_keys(changed_keys: List[str]) -> List[str]:
-    """Return keys that likely require a process restart.
-
-    This is used by admin UI messaging only.
-    """
-
-    out: List[str] = []
-    for k in changed_keys or []:
-        kk = str(k or "").strip().upper()
-        if not kk:
-            continue
-        if kk in _HOT_APPLY_KEYS:
-            continue
-        out.append(kk)
-    return out
 
 
 async def stop_task(task: asyncio.Task, *, timeout: float = 5.0, log: Any = None) -> None:
@@ -386,11 +330,43 @@ def _expose_ctx_best_effort(app: Any, ctx: Any, *, log: Any, key: str, site: str
         )
 
 
-async def _rebuild_notifier(app: Any, current_settings: Any, *, log: Any) -> None:
+# 构建通知链时读取的配置：渠道（build_base_notifier）、聚合外壳（build_notifier）、Telegram 渠道
+# 构造时缓存的值。其余 NOTIFIER_*（队列、并发、重试、死信目录）由 worker 或发送时现读，
+# 改了不用重建。重建会换掉聚合缓冲，所以只在这些键变化时重建。新增渠道要把它读的键补进来。
+_NOTIFIER_CHAIN_KEYS = frozenset(
+    {
+        "NOTIFIER_DRY_RUN",
+        "NOTIFIER_TYPES",
+        "NOTIFIER_STRICT",
+        "CONFIG_STRICT",
+        "NOTIFIER_SEND_PARALLEL",
+        "NOTIFIER_SEND_REQUIRE_ALL",
+        "NOTIFIER_CHANNEL_TIMEOUT_SEC",
+        "NOTIFIER_AGGREGATE_WINDOW",
+        "TG_BOT_TOKEN",
+        "TG_CHAT_ID",
+        "TG_PARSE_MODE",
+    }
+)
+
+
+def _notifier_chain_changed(changed_keys: List[str]) -> bool:
+    return any(str(key or "").strip().upper() in _NOTIFIER_CHAIN_KEYS for key in changed_keys or [])
+
+
+async def _rebuild_notifier(app: Any, current_settings: Any, changed_keys: List[str], *, log: Any) -> None:
+    if not _notifier_chain_changed(changed_keys):
+        return
     try:
         ctx = getattr(app.state, "ctx", None)
         on_sent = getattr(ctx, "on_sent", None) if ctx is not None else None
-        hooked = HookedNotifier(build_base_notifier(current_settings), on_sent)
+        # 用启动时的注册表：默认注册表没有注入 TG caller，渠道会退回 LocalTelegramFallbackCaller。
+        registry = getattr(app.state, "notifier_registry", None)
+        if registry is not None and "TG_BOT_TOKEN" in changed_keys:
+            from integrations.telegram_caller_deps import inject_telegram_caller
+
+            inject_telegram_caller(registry, current_settings)
+        hooked = HookedNotifier(build_base_notifier(current_settings, registry=registry), on_sent)
         app.state.notifier = build_notifier(current_settings, downstream=hooked, task_registry=getattr(app.state, "task_registry", None))
         if ctx is not None:
             ctx.notifier = app.state.notifier
@@ -588,6 +564,29 @@ async def _sync_mediahelp_token(current_settings: Any, changed_keys: List[str], 
         )
 
 
+async def _reset_hdhive_login_cache(changed_keys: List[str], *, log: Any) -> None:
+    # 签到每次都现读账号列表；TG 解锁却缓存了第一个账号的登录令牌，有效期内不再读列表。
+    # 账号列表变了就清掉，下次解锁按新列表重新登录。
+    if "HDHIVE_ACCOUNTS" not in changed_keys:
+        return
+    try:
+        from tg_bot.features.hdhive.auth import clear_token
+    except ImportError as exc:
+        log.warn(
+            "⚠️ 保存 HDHive 账号后没能清掉 TG 解锁的登录缓存：解锁可能仍用旧账号，直到令牌过期。建议：重启服务。",
+            **_runtime_policy_log_kwargs(
+                key="services.runtime.apply_runtime_settings:hdhive_login_cache_reset_failed",
+                site="services.runtime.apply_runtime_settings.reset_hdhive_login_cache",
+                reason="hdhive_auth_import_failed",
+                exception_policy="degrade-with-log",
+                exc=exc,
+            ),
+        )
+        return
+    # clear_token 要拿登录用的线程锁，登录进行中时会等它结束；放到线程里，不卡事件循环。
+    await asyncio.to_thread(clear_token)
+
+
 async def apply_tg_webhook(app: Any, changed_keys: List[str], *, log: Any = None) -> None:
     """Refresh Telegram webhook registration for runtime-applied webhook settings."""
     del app
@@ -688,11 +687,12 @@ async def apply_runtime_settings(app: Any, changed_keys: List[str], *, log: Any 
     current_settings = get_settings()
     failures: list[str] = []
     _invalidate_pipeline_caches_if_needed(changed_keys, log=log)
-    await _rebuild_notifier(app, current_settings, log=log)
+    await _rebuild_notifier(app, current_settings, changed_keys, log=log)
     await _rebuild_deduper_if_needed(app, current_settings, changed_keys, log=log)
     failures.extend(await _restart_worker_if_needed(app, changed_keys, log=log))
     await apply_tg_polling(app, changed_keys, log=log)
     await apply_tg_webhook(app, changed_keys, log=log)
     await _sync_mediahelp_token(current_settings, changed_keys, log=log)
+    await _reset_hdhive_login_cache(changed_keys, log=log)
     await _rebuild_netdisk_rapid_if_needed(app, changed_keys, log=log)
     return RuntimeApplyResult(failures=failures)

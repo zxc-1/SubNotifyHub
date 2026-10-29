@@ -11,6 +11,7 @@ DEFAULT_PUBLIC_CONFIG_FIELDS: dict[str, tuple[str, ...]] = {
         "emby_api_key",
         "emby_wait_image",
         "emby_wait_image_max",
+        "emby_wait_image_interval",
         "tmdb_api_key",
         "tmdb_safe_early_stop",
         "tmdb_enable_external_id_recall",

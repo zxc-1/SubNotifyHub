@@ -251,13 +251,100 @@ def test_env_codec_reads_string_true_or_empty_bool_field_as_default_true(raw: ob
 
 
 def test_resolve_restart_required_keys_excludes_runtime_notifier_retry_tuning() -> None:
-    assert resolve_restart_required_keys(
-        [
-            "NOTIFIER_RETRY_BACKOFF_MAX_SEC",
-            "NOTIFIER_RETRY_JITTER_RATIO",
-            "EPISODE_DEDUP_STRATEGY",
-        ]
-    ) == ["EPISODE_DEDUP_STRATEGY"]
+    # EPISODE_DEDUP_STRATEGY 每次入库都重新读 get_settings()（application/usecases/ingest_emby_webhook.py），不需要重启。
+    assert (
+        resolve_restart_required_keys(
+            [
+                "NOTIFIER_RETRY_BACKOFF_MAX_SEC",
+                "NOTIFIER_RETRY_JITTER_RATIO",
+                "EPISODE_DEDUP_STRATEGY",
+            ]
+        )
+        == []
+    )
+
+
+# 保存后立即生效的字段：读取方每次都调 get_settings()，或保存流程会就地重建对应组件。
+_HOT_READ_ENV_KEYS = [
+    "EMBY_BASE_URL",
+    "EMBY_API_KEY",
+    "EMBY_WAIT_FOR_IMAGE_ENABLED",
+    "EMBY_WAIT_FOR_IMAGE_MAX_WAIT",
+    "EMBY_COVER_PROBE_IMAGES_ENABLED",
+    "COVERS_FAST_PROBE_ENABLED",
+    "COVERS_FAST_PROBE_BUDGET_MS",
+    "TMDB_API_KEY",
+    "TMDB_SAFE_EARLY_STOP",
+    "TMDB_ENABLE_EXTERNAL_ID_RECALL",
+    "TMDB_EXTERNAL_ID_RECALL_TIMEOUT_SEC",
+    "TMDB_EXTERNAL_ID_RECALL_PROVIDERS",
+    "WEBHOOK_SECRET",
+    "WEBHOOK_ALLOWED_IPS",
+    "WEBHOOK_TRUST_PROXY_HEADERS",
+    "WEBHOOK_TRUSTED_PROXY_IPS",
+    "NOTIFIER_AGGREGATE_WINDOW",
+    "NOTIFIER_AGGREGATE_MAX_ITEMS",
+    "EPISODE_DEDUP_STRATEGY",
+    "TG_CHAT_ID",
+    "CLOUD115_COOKIE",
+    "CLOUD115_OPEN_ACCESS_TOKEN",
+    "CLOUD115_OPEN_REFRESH_TOKEN",
+    "CLOUD115_QR_APP",
+    "CLOUD115_DUP_MODE",
+    "CLOUD115_DUP_WINDOW_MINUTES",
+    "CLOUD115_POLL_ON_SUBMIT",
+    "FORWARD_BRIDGE_ENABLED",
+    "FORWARD_BRIDGE_DEBUG",
+    "ENABLE_SEASON_FILTER",
+    "FORWARD_BRIDGE_SUB_CACHE_TTL",
+    "FORWARD_BRIDGE_TOKEN",
+    "FORWARD_BRIDGE_ALLOW_PUBLIC_NOTIFY",
+    "HDHIVE_LOGIN_DISCOVERY_ENABLED",
+    "HDHIVE_LOGIN_ACTION_ID_OVERRIDE",
+    "HDHIVE_LOGIN_DISCOVERY_TTL_SEC",
+    "HDHIVE_RESOURCE_UNLOCK_DISCOVERY_ENABLED",
+    "HDHIVE_RESOURCE_UNLOCK_ACTION_ID_OVERRIDE",
+    "HDHIVE_RESOURCE_UNLOCK_DISCOVERY_TTL_SEC",
+    "HDHIVE_RESOURCE_URL_DISCOVERY_ENABLED",
+    "HDHIVE_RESOURCE_URL_ACTION_ID_OVERRIDE",
+    "HDHIVE_RESOURCE_URL_DISCOVERY_TTL_SEC",
+    "HDHIVE_ENCRYPT_DISCOVERY_ENABLED",
+    "HDHIVE_ENCRYPT_ACTION_ID_OVERRIDE",
+    "HDHIVE_ENCRYPT_DISCOVERY_TTL_SEC",
+    "HDHIVE_DECRYPT_DISCOVERY_ENABLED",
+    "HDHIVE_DECRYPT_ACTION_ID_OVERRIDE",
+    "HDHIVE_DECRYPT_DISCOVERY_TTL_SEC",
+    "HDHIVE_CHECKIN_DISCOVERY_ENABLED",
+    "HDHIVE_CHECKIN_ACTION_ID_OVERRIDE",
+    "HDHIVE_CHECKIN_DISCOVERY_TTL_SEC",
+    # 签到每次都现读账号列表；TG 解锁缓存的登录令牌在保存时清掉（test_runtime_hdhive_accounts_reload.py）。
+    "HDHIVE_ACCOUNTS",
+]
+
+# 真的要重启（或要等到下一轮）的字段：
+# - CLOUD115_HEALTHCHECK_ENABLED / HDHIVE_CHECKIN_ENABLED 只在服务 start 时读一次；
+# - MEDIAHELP_LOGIN_*：401 自动重登用的是初始化时缓存的账号密码；
+# - HDHIVE_CHECKIN_SCHEDULE_MODE / 窗口 / Cron：planner 按旧计划睡到下一个时间点才重读。
+_RESTART_ENV_KEYS = [
+    "CLOUD115_HEALTHCHECK_ENABLED",
+    "HDHIVE_CHECKIN_ENABLED",
+    "MEDIAHELP_LOGIN_USERNAME",
+    "MEDIAHELP_LOGIN_PASSWORD",
+    "HDHIVE_CHECKIN_SCHEDULE_MODE",
+    "HDHIVE_CHECKIN_RANDOM_WINDOW_START",
+    "HDHIVE_CHECKIN_RANDOM_WINDOW_END",
+    "HDHIVE_CHECKIN_CRON",
+]
+
+
+@pytest.mark.parametrize("env_key", _HOT_READ_ENV_KEYS)
+def test_hot_read_fields_are_not_restart_required(env_key: str) -> None:
+    assert resolve_restart_required_keys([env_key]) == []
+
+
+@pytest.mark.parametrize("env_key", _RESTART_ENV_KEYS)
+def test_fields_read_once_still_require_restart(env_key: str) -> None:
+    assert resolve_restart_required_keys([env_key]) == [env_key]
 
 
 @pytest.mark.asyncio
@@ -870,6 +957,8 @@ def test_build_admin_config_usecase_uses_registry_derived_mapping_and_restart_re
     assert captured["config_key_mapping"] == build_env_key_mapping()
     assert captured["restart_keys_resolver"] is resolve_restart_required_keys
     assert captured["post_apply_hook"] is routes_config._post_apply_config_hook
+    # FORWARD_BRIDGE_ENABLED 每个请求都重新读（forward_bridge/route_dependencies.py），NOTIFIER_TYPES 保存时重建通知器，都不用重启；
+    # HDHIVE_CHECKIN_CRON 要等 planner 下一轮才重读。
     assert captured["restart_keys_resolver"](
         [
             "FORWARD_BRIDGE_ENABLED",
@@ -877,7 +966,6 @@ def test_build_admin_config_usecase_uses_registry_derived_mapping_and_restart_re
             "HDHIVE_CHECKIN_CRON",
         ]
     ) == [
-        "FORWARD_BRIDGE_ENABLED",
         "HDHIVE_CHECKIN_CRON",
     ]
 
@@ -916,3 +1004,11 @@ async def test_post_apply_config_hook_publishes_rebuilt_dedup_runtime(monkeypatc
     await routes_config._post_apply_config_hook(app=app, changed_keys=["CLOUD115_COOKIE"])
 
     assert app.state.dedup_clean_runtime is rebuilt_runtime
+
+
+def test_legacy_restart_required_keys_alias_follows_registry() -> None:
+    # 旧名字 admin.routes_base.restart_required_keys 以前指向 services/runtime 里一份过期的 _HOT_APPLY_KEYS，
+    # 会把热生效的 EMBY_BASE_URL 说成要重启；现在必须和 registry 的判断一致。
+    import admin.routes_base as routes_base
+
+    assert routes_base.restart_required_keys(["EMBY_BASE_URL", "HDHIVE_CHECKIN_ENABLED"]) == ["HDHIVE_CHECKIN_ENABLED"]
