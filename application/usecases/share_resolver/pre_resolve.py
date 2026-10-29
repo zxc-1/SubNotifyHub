@@ -19,6 +19,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from core.bool_flags import parse_bool_flag
 from core.exceptions import build_degraded_context
+from core.log_helper import log_helper
 from core.logging import get_biz_logger_adapter
 
 from .cache_validation import should_disable_bad_mapping
@@ -60,6 +61,7 @@ def _safe_float_zero(value: Any) -> float:
         return 0.0
 
 
+@log_helper
 def _warn_pre_resolve(
     message: str,
     *,

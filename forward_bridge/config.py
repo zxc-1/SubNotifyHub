@@ -6,6 +6,7 @@ from typing import Optional
 from fastapi import Header, HTTPException, Request
 
 from core.bool_flags import parse_bool_flag
+from core.log_helper import log_helper
 from core.logging import get_biz_logger
 from settings.runtime import get_settings
 
@@ -44,6 +45,7 @@ def _kind_for_msg(msg: str) -> str:
     return ""
 
 
+@log_helper
 def log(msg: str) -> None:
     """Forward bridge logger with automatic action coloring."""
     clean = _sanitize_text(str(msg))

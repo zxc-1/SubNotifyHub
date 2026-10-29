@@ -217,6 +217,45 @@ async def test_source_credential_clear_marks_source_unconfigured(tmp_path):
     assert next(row for row in await store.public_sources() if row["provider_id"] == "quark")["configured"] is False
 
 
+async def test_cleared_source_has_no_default_account_and_no_lease(tmp_path):
+    # 清除凭据后来源回到「未配置」：匿名可读来源（UC/123）不能再走账号租约拿到空凭据。
+    from services.netdisk_rapid.credentials import RapidCredentialStore
+    from services.netdisk_rapid.errors import NetdiskRapidError
+
+    store = RapidCredentialStore(PersistentNetdiskRapidStore(tmp_path / "runtime.db"))
+    await store.configure_source("uc", {"cookie": "synthetic", "temp_dir_id": "dir"})
+    assert await store.get_provider_default("uc") == "uc"
+
+    await store.configure_source("uc", {"cookie": "", "temp_dir_id": ""})
+    assert await store.get_provider_default("uc") is None
+    with pytest.raises(NetdiskRapidError) as error:
+        async with store.lease("uc"):
+            pass
+    assert error.value.code == "NATIVE_ACCOUNT_UNAVAILABLE"
+
+    result = await store.configure_source("uc", {"cookie": "again"})
+    assert result["configured"] is True
+    assert await store.get_provider_default("uc") == "uc"
+    async with store.lease("uc") as credential:
+        assert dict(credential.values) == {"cookie": "again"}
+
+
+async def test_clear_drops_refresh_metadata_outside_source_fields(tmp_path):
+    # 续期会把 expires_in / token_type 写进凭据；清除全部可配置字段后，残留元数据不能让来源仍算「已配置」。
+    from domain.netdisk_connections.models import CredentialPayload
+    from services.netdisk_rapid.credentials import SOURCE_FIELDS, RapidCredentialStore
+
+    store = RapidCredentialStore(PersistentNetdiskRapidStore(tmp_path / "runtime.db"))
+    await store.configure_source("guangya", {"refresh_token": "synthetic-refresh", "temp_dir_id": "dir"})
+    rotated = {"access_token": "a", "refresh_token": "r", "temp_dir_id": "dir", "expires_in": 7200, "token_type": "Bearer"}
+    await store.update_credential("guangya", 1, CredentialPayload(rotated))
+
+    result = await store.configure_source("guangya", dict.fromkeys(SOURCE_FIELDS["guangya"], ""))
+    assert result["configured"] is False
+    assert await store.get_provider_default("guangya") is None
+    assert next(row for row in await store.public_sources() if row["provider_id"] == "guangya")["configured"] is False
+
+
 async def test_crashed_secret_replacement_then_retry_removes_all_previous_refs(tmp_path):
     from datetime import UTC, datetime, timedelta
 

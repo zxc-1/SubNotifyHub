@@ -5,6 +5,7 @@ from typing import Any
 
 from core.bool_flags import parse_bool_flag
 from core.exceptions import build_degraded_context
+from core.log_helper import log_helper
 from core.logging import get_biz_logger
 from core.metrics import metrics
 from ports.settings_provider import get_settings
@@ -48,6 +49,7 @@ def _coerce_message_int(value: Any, *, default: int | None) -> int | None:
         return None
 
 
+@log_helper
 def _warn_dispatch_message(
     message: str,
     *,

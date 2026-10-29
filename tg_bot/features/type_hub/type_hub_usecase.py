@@ -20,7 +20,7 @@ from typing import Any, Dict, List, Optional
 
 from core.logging import get_biz_logger
 from core.stage_timer import StageTimer
-from core.suppress import suppress
+from core.suppress import safe_hash8, suppress
 from ports.tg_bot_api import (
     tg_answer_callback,
     tg_clear_keyboard,
@@ -466,7 +466,7 @@ async def _run_action_job(
                 stage="type_hub",
                 action=action,
                 job_id=job_id,
-                token=tok,
+                token_hash=safe_hash8(tok),
             )
             return
 
@@ -484,11 +484,11 @@ async def _run_action_job(
 
     except Exception as e:
         biz.fail(
-            "❌ [类型汇总]后台任务失败：处理用户选择时发生异常。建议：查看日志字段（job_id/action/token）与 traceback 定位失败点后重试。",
+            "❌ [类型汇总]后台任务失败：处理用户选择时发生异常。建议：查看日志字段（job_id/action/token_hash）与 traceback 定位失败点后重试。",
             stage="type_hub",
             action=action,
             job_id=job_id,
-            token=tok,
+            token_hash=safe_hash8(tok),
             chat_id=chat_id,
             user_id=user_id,
             elapsed_ms=st.total_ms(),

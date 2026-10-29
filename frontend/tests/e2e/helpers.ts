@@ -38,7 +38,7 @@ export async function authAndMock(page: Page) {
     }),
   )
 
-  // Rapid 配置面板挂载后会立即探测 PowerList 能力。该请求若穿透到
+  // Rapid 配置面板挂载后会立即读取来源状态。该请求若穿透到
   // 未登录的真后端会返回 401，导致全局鉴权退出并破坏后续页面交互。
   await page.route('**/api/netdisk-rapid/capabilities**', async (route) =>
     route.fulfill({
@@ -46,7 +46,7 @@ export async function authAndMock(page: Page) {
       contentType: 'application/json',
       body: JSON.stringify({
         success: true,
-        data: { mode: 'legacy_create_probe', providers: [] },
+        data: { mode: 'native', checked_at: '2026-01-01T00:00:00Z', providers: [] },
       }),
     }),
   )

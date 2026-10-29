@@ -231,6 +231,13 @@ def test_admin_registry_exposes_all_netdisk_rapid_fields_in_cloud115_group() -> 
     assert fields["rapid_temp_resource_ttl_seconds"].env_key == "NETDISK_RAPID_TEMP_RESOURCE_TTL_SECONDS"
     assert fields["rapid_cleanup_interval_seconds"].env_key == "NETDISK_RAPID_CLEANUP_INTERVAL_SECONDS"
     assert fields["rapid_cleanup_batch_size"].env_key == "NETDISK_RAPID_CLEANUP_BATCH_SIZE"
+    # 本地缓存上限：保存后随 NETDISK_RAPID_ 前缀热重建运行时，不需要重启。
+    assert fields["rapid_spool_max_bytes"].env_key == "NETDISK_RAPID_SPOOL_MAX_BYTES"
+    assert fields["rapid_spool_max_bytes"].default == 100 * 1024**3
+    assert fields["rapid_spool_max_bytes"].restart_required is False
+    assert fields["rapid_spool_min_free_bytes"].env_key == "NETDISK_RAPID_SPOOL_MIN_FREE_BYTES"
+    assert fields["rapid_spool_min_free_bytes"].default == 1024**3
+    assert fields["rapid_spool_min_free_bytes"].restart_required is False
 
 
 def test_router_is_included_by_admin_routes_and_requires_auth() -> None:

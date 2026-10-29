@@ -9,6 +9,7 @@ from importlib import import_module
 from typing import Any, Dict, List, Optional
 
 from core.exceptions import build_degraded_context
+from core.log_helper import log_helper
 from core.logging import get_biz_logger_adapter
 
 from ..batch_group import dedup_by_episode, standard_se_rate
@@ -23,6 +24,7 @@ biz = get_biz_logger_adapter(__name__)
 logger = get_biz_logger_adapter(__name__)
 
 
+@log_helper
 def _warn_hints_support(
     message: str,
     *,
