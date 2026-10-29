@@ -499,6 +499,24 @@ async def _stop_worker(app: FastAPI, bag: Any) -> None:
         bag.forward_bridge_enqueue = None
 
 
+# Docker 默认 10 秒后强杀；留出余量给后面的关闭步骤。
+_NOTIFIER_FLUSH_TIMEOUT_SEC = 8.0
+
+
+async def _flush_notifier(app: FastAPI, bag: Any) -> None:
+    """把聚合器里还在等窗口的通知发出去；必须在 worker 停止之后、task_registry 关闭之前。"""
+    flush = getattr(getattr(app.state, "notifier", None), "flush_pending", None)
+    if not callable(flush):
+        return
+    try:
+        await asyncio.wait_for(flush(), timeout=_NOTIFIER_FLUSH_TIMEOUT_SEC)
+    except TimeoutError:
+        logger.warn(
+            "⚠️ 退出前发送合并通知超时：剩下的组没发出去，会在关闭后台任务时写入死信。建议：检查通知渠道的网络连通性。",
+            超时秒数=_NOTIFIER_FLUSH_TIMEOUT_SEC,
+        )
+
+
 async def _shutdown_netdisk_rapid_runtime(app: FastAPI, bag: Any) -> None:
     from tg_bot.features.rapid.service import set_rapid_facade_provider
 
@@ -615,6 +633,7 @@ def shutdown_hooks() -> List[Hook]:
             title="停止共享订阅状态",
         ),
         Hook("worker: stop", _stop_worker, critical=False),
+        Hook("notifier: flush", _flush_notifier, critical=False, title="发出待合并的通知"),
         Hook("netdisk_rapid: shutdown", _shutdown_netdisk_rapid_runtime, critical=False, title="停止网盘秒传运行时"),
         Hook("crawler_import: shutdown", _shutdown_crawler_import_runtime, critical=False, title="停止爬虫导入运行时"),
         Hook("task_registry: shutdown", _shutdown_task_registry, critical=False),
