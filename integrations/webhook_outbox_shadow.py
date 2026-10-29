@@ -68,6 +68,7 @@ class SQLiteWebhookOutboxShadow:
             biz.warn_once(
                 "⚠️ Webhook outbox shadow 路径不可写：已自动回退到可写目录。",
                 key=f"webhook_outbox_shadow_path_fallback:{configured}",
+                count_repeats=False,
                 原路径=str(configured),
                 备用路径=self._db_path,
                 建议="如需固定路径，请将 WEBHOOK_OUTBOX_DB_PATH 配置到可写目录。",
