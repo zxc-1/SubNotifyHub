@@ -177,6 +177,9 @@
 - **「导出」未接通**，点击只弹「导出功能正在迁移中」（`GroupDrawer.vue:103-105`）。
 - ✔ **「设为推荐」从未生效**（实施时发现）。接口改的是内存 TaskStore 的克隆，页面读的是 SQL 扫描结果，刷新后保留版本原样不变。已改为写入 `result_index_store.set_recommended_file`，同步更新组的可释空间。
 - ✔ **清理后保留版本被重算覆盖**（实施时发现）。`mark_file_cleaned` 在组内还剩多个文件时按评分重选推荐，用户手动选的保留版本会被改掉。现改为保留版本仍在就不动。
+- ✔ **集号不是 SxxExx 的剧集组会显示同号电影的片名**（实施时发现）。这类组的 `media_id` 是裸 `tmdb:<id>`，反查「先 movie 后 tv」会命中同号电影并缓存 24h。列表现在带 `media_lookup_id`：扫描类型是剧集、或路径里有 SxxExx / 第N集 / EPnn / 季目录时为 `tmdb:<id>|tv`，只按 tv 查。
+- ✔ **TMDB 海报在缓存淘汰后 404**（实施时发现）。原先把暖好的 `/poster_cache/` URL 跟着片名缓存 24h，poster_cache 按 7 天 / 500 个 / 200 MB 淘汰后这些 URL 失效。现在缓存只存图床 URL，图片走懒加载端点 `GET /groups/media/image`，每次加载重新暖图并 302 到本地 URL，暖图失败 302 到图床。
+- ⚠ **不同集被并成一个重复组（未修，待拍板）**（实施时发现，扫描器既有问题）。两种路径会触发：① `{tmdb-N}` 目录下的各集共用一个 media_id，`scanner_grouping._split_media_id_groups` 只按 media_id 分组，整季并成一组（带 SxxExx 时 media_id 变成 `|group:<id>`，仍是一组）；② `[tmdbid=N]` 目录 + 「第01集」命名，相似度分组按集分得对，`result_materializer._coalesce_groups` 又按裸 `tmdb:<id>` 把各集合并。清理这样的组会把别的集当重复版本移入回收站。修法：两处都按集号（SxxExx / 第N集 / EPnn）再细分，认不出集号的剧集文件不按 media_id 合并。改的是「哪些文件算重复」，需单独 PR 并先确认。
 
 ### 7.2 入库监控
 
