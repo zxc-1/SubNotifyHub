@@ -150,14 +150,25 @@ def _touch(path: Path) -> None:
 
 
 # DVD 封套（背面 | 书脊 | 正面 的横版拼图，如 DMM 的 pl.jpg，约 800×538）判定。阈值按真实图定：
-# 封套比例 1.48–1.50；书脊竖边在 0.47–0.53 宽处，「整列都是强竖边」的行占比多在 0.65–1.0，两侧中位数 0.11–0.32。
-# 抽样里约九成封套能判出（判不出的照旧居中裁切）；16:9 截图（无码 / 欧美）与 FC2 方图不落在比例带里。
+# 封套比例 1.48–1.50；书脊竖边在 0.47–0.53 宽处，「整列都是强竖边」的行占比多在 0.55–1.0，两侧中位数 0.11–0.32。
+# 峰值门槛 0.5（2026-10-29 实测）：DMM 官方封套 88 张判出 84（0.6 时 80）；DMM 样张裁成 1.5 比例后
+# 186 张误判 7（0.6 时 5）。误判只是把普通照片的取景挪到右侧，漏判会切在书脊上，所以取低门槛。
+# 16:9 截图（无码 / 欧美）与 FC2 方图不落在比例带里。
 _JACKET_RATIO_MIN = 1.40
 _JACKET_RATIO_MAX = 1.56
 _JACKET_SPINE_WINDOW = (0.44, 0.56)
 _JACKET_EDGE_DELTA = 18
-_JACKET_MIN_PEAK = 0.6
+_JACKET_MIN_PEAK = 0.5
 _JACKET_MIN_CONTRAST = 0.3
+
+# 截图拼版（contact sheet）：顶部信息栏 + 等宽 k 列、等高若干行的缩略图，如 1916×1182 的 4×4、1916×3486 的 4×4。
+# 列线落在 j/k 宽处（误差 0.03 内），行线等间距（误差 15% 内，至少 3 条）。2026-10-29 实测：首图里 69 张拼版判出 68，
+# DMM 官方封套 88 张、DMM 样张 255 张都没有误判。帖子大多只有这一张图，没有别的候选可换，所以裁出中间一格当封面。
+_SHEET_LINE_MIN = 0.5
+_SHEET_COL_TOLERANCE = 0.03
+_SHEET_ROW_TOLERANCE = 0.15
+_SHEET_MIN_ROW_GAP = 0.08
+_SHEET_CELL_INSET = 0.04
 
 
 def _column_edge_profile(img: Image.Image) -> list[float]:
@@ -183,9 +194,71 @@ def _looks_like_dvd_jacket(img: Image.Image) -> bool:
     return peak >= _JACKET_MIN_PEAK and peak - sides[len(sides) // 2] >= _JACKET_MIN_CONTRAST
 
 
+def _profile_peaks(profile: list[float]) -> list[float]:
+    """profile 里连续高于 _SHEET_LINE_MIN 的每一段取最高点，返回其位置（0–1）；贴边和挨得太近的不要。"""
+    n, out, i = len(profile), [], 0
+    while i < n:
+        if profile[i] < _SHEET_LINE_MIN:
+            i += 1
+            continue
+        j = i
+        while j + 1 < n and profile[j + 1] >= _SHEET_LINE_MIN:
+            j += 1
+        segment = profile[i : j + 1]
+        pos = (i + segment.index(max(segment))) / n
+        if 0.04 < pos < 0.96 and not (out and pos - out[-1] < 0.02):
+            out.append(pos)
+        i = j + 1
+    return out
+
+
+def _equal_column_lines(peaks: list[float]) -> list[float]:
+    """找出把宽度 k 等分（k=3..6）的整组列线，按位置返回；凑不齐返回空。"""
+    for k in range(3, 7):
+        lines = [min(peaks, key=lambda p, t=j / k: abs(p - t)) for j in range(1, k)] if peaks else []
+        if lines and all(abs(p - j / k) <= _SHEET_COL_TOLERANCE for j, p in enumerate(lines, start=1)):
+            return lines
+    return []
+
+
+def _regular_row_lines(peaks: list[float]) -> list[float]:
+    """最长的一组等间距行线（中间允许夹杂峰），不足 3 条返回空。"""
+    best: list[float] = []
+    for i, start in enumerate(peaks):
+        for second in peaks[i + 1 :]:
+            gap = second - start
+            if gap < _SHEET_MIN_ROW_GAP:
+                continue
+            run = [start, second]
+            while follow := [p for p in peaks if abs(p - run[-1] - gap) <= gap * _SHEET_ROW_TOLERANCE]:
+                run.append(follow[0])
+            if len(run) > len(best):
+                best = run
+    return best if len(best) >= 3 else []
+
+
+def _contact_sheet_cell(img: Image.Image) -> tuple[int, int, int, int] | None:
+    """截图拼版返回中间一格（略往里收，避开格线）的裁切框，不是拼版返回 None。"""
+    cols = _equal_column_lines(_profile_peaks(_column_edge_profile(img)))
+    if not cols:
+        return None
+    rows = _regular_row_lines(_profile_peaks(_column_edge_profile(img.transpose(Image.Transpose.TRANSPOSE))))
+    if not rows:
+        return None
+    iw, ih = img.size
+    c, r = len(cols) // 2, len(rows) // 2
+    left, right = cols[c - 1], cols[c]
+    top, bottom = rows[r - 1], rows[r]
+    dx, dy = (right - left) * _SHEET_CELL_INSET, (bottom - top) * _SHEET_CELL_INSET
+    return int((left + dx) * iw), int((top + dy) * ih), int((right - dx) * iw), int((bottom - dy) * ih)
+
+
 def _resize_cover(img: Image.Image, w: int, h: int) -> Image.Image:
-    """裁满目标尺寸（cover）。默认居中裁切；DVD 封套取右侧正面（日版封套惯例：正面在右）。"""
+    """裁满目标尺寸（cover）。默认居中裁切；DVD 封套取右侧正面（日版封套惯例：正面在右）；截图拼版先裁出中间一格。"""
     img = img.convert("RGB")
+    cell = _contact_sheet_cell(img)
+    if cell is not None:
+        img = img.crop(cell)
     iw, ih = img.size
     if iw <= 0 or ih <= 0:
         return img
@@ -214,8 +287,8 @@ def _safe_ext(fmt: str) -> str:
 
 
 # 裁切规则版本：改了 _resize_cover 的取景就加 1。旧版本的缓存文件不再命中（按需重新下载裁切），
-# 由 ensure_cache_limits 的 LRU 按时间淘汰。v2：DVD 封套取右侧正面。
-_CROP_RULE_VERSION = "c2"
+# 由 ensure_cache_limits 的 LRU 按时间淘汰。v2：DVD 封套取右侧正面。v3：截图拼版裁中间一格；封套峰值门槛降到 0.5。
+_CROP_RULE_VERSION = "c3"
 
 
 def _make_cache_relpath(item_id: int | str, w: int, h: int, fmt: str, variant: str = "") -> str:

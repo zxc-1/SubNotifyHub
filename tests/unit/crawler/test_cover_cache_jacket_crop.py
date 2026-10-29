@@ -11,7 +11,7 @@ import base64
 import random
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageStat
 
 from crawler import cover_cache
 from crawler.cover_cache import _resize_cover, get_or_build_cover
@@ -104,6 +104,47 @@ def test_portrait_source_still_crops_height() -> None:
     img = _textured(400, 900, FRONT, 8)
     out = _resize_cover(img, 360, 540)
     assert out.size == (360, 540)
+
+
+def test_jacket_with_spine_on_only_part_of_the_height_is_still_detected() -> None:
+    # 论坛转存的封套常被压缩或带水印，书脊只在 55% 的行里是强竖边（实测漏判的峰值在 0.53–0.58）
+    img = _jacket()
+    lower = int(img.size[1] * 0.55)
+    img.paste(_textured(img.size[0], img.size[1] - lower, FRONT, 9), (0, lower))
+
+    out = _resize_cover(img, 360, 540)
+
+    assert _share(out, BACK) < 0.02
+
+
+def _contact_sheet(w: int, h: int, *, cols: int = 4, rows: int = 4, header: float = 0.075, gutter: int = 6) -> Image.Image:
+    """截图拼版：顶部一条信息栏，下面 cols×rows 张缩略图，格子之间是深色缝。每格一个灰度，便于判断裁出来的是不是单格。"""
+    rng = random.Random(w * h)
+    img = Image.new("RGB", (w, h), (20, 20, 20))
+    top = int(h * header)
+    cell_w, cell_h = (w - gutter) // cols, (h - top - gutter) // rows
+    for r in range(rows):
+        for c in range(cols):
+            v = rng.randrange(70, 240)
+            img.paste((v, v, v), (gutter + c * cell_w, top + gutter + r * cell_h, (c + 1) * cell_w, top + (r + 1) * cell_h))
+    return img
+
+
+def _single_cell(img: Image.Image) -> bool:
+    stat = ImageStat.Stat(img.convert("L"))
+    return stat.stddev[0] < 6 and stat.mean[0] > 60
+
+
+def test_landscape_contact_sheet_is_cropped_to_one_thumbnail() -> None:
+    # 有码帖子约三分之一的首图是 1916×1182 的 4×4 拼版；居中裁 2:3 会横跨好几格
+    out = _resize_cover(_contact_sheet(1916, 1182), 360, 540)
+    assert out.size == (360, 540)
+    assert _single_cell(out)
+
+
+def test_portrait_contact_sheet_is_cropped_to_one_thumbnail() -> None:
+    out = _resize_cover(_contact_sheet(1916, 3486, header=0.02), 360, 540)
+    assert _single_cell(out)
 
 
 async def _insert_article(pool, *, tid: int, preview_images: str) -> None:
