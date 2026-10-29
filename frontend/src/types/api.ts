@@ -434,7 +434,7 @@ export interface paths {
         put?: never;
         /**
          * Clean Files
-         * @description Execute clean operation on selected files.
+         * @description Reject the legacy one-step destructive endpoint.
          */
         post: operations["clean_files_admin_api_dedup_clean_post"];
         delete?: never;
@@ -491,7 +491,7 @@ export interface paths {
         put?: never;
         /**
          * Clean Preview
-         * @description Compatibility alias for the UI: preview clean operation.
+         * @description Preview clean operation by freezing a provenance-aware clean plan.
          */
         post: operations["clean_preview_admin_api_dedup_clean_preview_post"];
         delete?: never;
@@ -621,9 +621,7 @@ export interface paths {
         put?: never;
         /**
          * Clean Single File
-         * @description Clean a single file.
-         *
-         *     Requirements: 23.2
+         * @description Clean a single file or create a provenance-aware single-file plan.
          */
         post: operations["clean_single_file_admin_api_dedup_files__file_id__clean_post"];
         delete?: never;
@@ -2458,7 +2456,7 @@ export interface paths {
         put?: never;
         /**
          * Clean Files
-         * @description Execute clean operation on selected files.
+         * @description Reject the legacy one-step destructive endpoint.
          */
         post: operations["clean_files_api_dedup_clean_post"];
         delete?: never;
@@ -2515,7 +2513,7 @@ export interface paths {
         put?: never;
         /**
          * Clean Preview
-         * @description Compatibility alias for the UI: preview clean operation.
+         * @description Preview clean operation by freezing a provenance-aware clean plan.
          */
         post: operations["clean_preview_api_dedup_clean_preview_post"];
         delete?: never;
@@ -2645,9 +2643,7 @@ export interface paths {
         put?: never;
         /**
          * Clean Single File
-         * @description Clean a single file.
-         *
-         *     Requirements: 23.2
+         * @description Clean a single file or create a provenance-aware single-file plan.
          */
         post: operations["clean_single_file_api_dedup_files__file_id__clean_post"];
         delete?: never;
@@ -4211,6 +4207,51 @@ export interface components {
             file: string;
         };
         /**
+         * CleanExecutionData
+         * @description ``POST /clean/execute`` 返回的可重试执行账本。
+         */
+        CleanExecutionData: {
+            /** Failed Count */
+            failed_count: number;
+            /** Items */
+            items: components["schemas"]["CleanExecutionItemData"][];
+            /** Plan Id */
+            plan_id: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "planned" | "running" | "completed" | "partial" | "remote_failed" | "local_failed" | "remote_unknown" | "expired";
+            /** Success Count */
+            success_count: number;
+        };
+        /**
+         * CleanExecutionItemData
+         * @description 执行账本中单个文件的 remote/local phase 状态。
+         */
+        CleanExecutionItemData: {
+            /** File Id */
+            file_id: string;
+            /** Local Error Code */
+            local_error_code: string;
+            /**
+             * Local State
+             * @enum {string}
+             */
+            local_state: "none" | "blocked" | "pending" | "running" | "succeeded" | "failed" | "unknown";
+            /** Original Path */
+            original_path: string | null;
+            /** Quarantine Path */
+            quarantine_path: string | null;
+            /** Remote Error Code */
+            remote_error_code: string;
+            /**
+             * Remote State
+             * @enum {string}
+             */
+            remote_state: "none" | "blocked" | "pending" | "running" | "succeeded" | "failed" | "unknown";
+        };
+        /**
          * CleanFailedFileItem
          * @description ``failed_files[]`` 元素 (file_id + error)。
          */
@@ -4219,6 +4260,95 @@ export interface components {
             error: string;
             /** File Id */
             file_id: string;
+        };
+        /**
+         * CleanPlanData
+         * @description ``POST /clean/preview`` 及单文件 clean 返回的冻结计划。
+         */
+        CleanPlanData: {
+            /** Created At */
+            created_at: string;
+            /** Expires At */
+            expires_at: string;
+            /** Items */
+            items: components["schemas"]["CleanPlanItemData"][];
+            /** Plan Id */
+            plan_id: string;
+            request: components["schemas"]["CleanRequestData"];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "planned" | "running" | "completed" | "partial" | "remote_failed" | "local_failed" | "remote_unknown" | "expired";
+            summary: components["schemas"]["CleanPlanSummaryData"];
+            /** Task Id */
+            task_id: string | null;
+        };
+        /**
+         * CleanPlanItemData
+         * @description 单个计划项；严格匹配 ``CleanPlanItem.to_dict()``。
+         */
+        CleanPlanItemData: {
+            /** Allowed */
+            allowed: boolean;
+            /** File Id */
+            file_id: string;
+            /**
+             * Local Action
+             * @enum {string}
+             */
+            local_action: "quarantine" | "blocked" | "none";
+            /** Original Path */
+            original_path: string | null;
+            provenance: components["schemas"]["MediaProvenanceData"];
+            /** Quarantine Path */
+            quarantine_path: string | null;
+            /**
+             * Remote Action
+             * @enum {string}
+             */
+            remote_action: "move" | "trash" | "blocked" | "none";
+            /** Size Bytes */
+            size_bytes: number;
+            source_fingerprint: components["schemas"]["FileFingerprintData"] | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "planned" | "blocked";
+            /** Warnings */
+            warnings: string[];
+        };
+        /** CleanPlanSummaryData */
+        CleanPlanSummaryData: {
+            /** Blocked Items */
+            blocked_items: number;
+            /** Executable Items */
+            executable_items: number;
+            /** Local Items */
+            local_items: number;
+            /** Remote Items */
+            remote_items: number;
+            /** Total Bytes */
+            total_bytes: number;
+            /** Total Items */
+            total_items: number;
+        };
+        /**
+         * CleanRequestData
+         * @description 冻结在 clean plan 中的请求参数。
+         */
+        CleanRequestData: {
+            /** Action */
+            action: string;
+            /** File Ids */
+            file_ids: string[];
+            /** Local Action */
+            local_action: string;
+            /** Target Dir */
+            target_dir: string | null;
+            /** Task Id */
+            task_id: string | null;
         };
         /**
          * CleanResultData
@@ -4313,6 +4443,30 @@ export interface components {
         DedupConfigUpdatedData: {
             /** Message */
             message: string;
+        };
+        /** DedupSuccessEnvelope[CleanExecutionData] */
+        DedupSuccessEnvelope_CleanExecutionData_: {
+            data: components["schemas"]["CleanExecutionData"];
+            /**
+             * Success
+             * @default true
+             * @constant
+             */
+            success: true;
+            /** Timestamp */
+            timestamp: string;
+        };
+        /** DedupSuccessEnvelope[CleanPlanData] */
+        DedupSuccessEnvelope_CleanPlanData_: {
+            data: components["schemas"]["CleanPlanData"];
+            /**
+             * Success
+             * @default true
+             * @constant
+             */
+            success: true;
+            /** Timestamp */
+            timestamp: string;
         };
         /** DedupSuccessEnvelope[CleanResultData] */
         DedupSuccessEnvelope_CleanResultData_: {
@@ -4869,19 +5023,30 @@ export interface components {
         };
         /**
          * FileCleanData
-         * @description ``POST /files/{file_id}/clean`` 的 ``data`` 子结构。
+         * @description ``POST /files/{file_id}/clean`` 返回 provenance-aware clean plan。
+         *
+         *     保留 ``FileCleanData`` 这个公开名称用于兼容历史 import，但字段合同与
+         *     ``CleanPlanData`` 完全一致；旧的 ``file_id/action/released_size`` 形状
+         *     已不再是这个 endpoint 的成功响应。
          */
         FileCleanData: {
-            /** Action */
-            action: string;
-            /** File Id */
-            file_id: string;
-            /** Message */
-            message: string;
-            /** Released Size */
-            released_size: number;
-            /** Target Path */
-            target_path?: string | null;
+            /** Created At */
+            created_at: string;
+            /** Expires At */
+            expires_at: string;
+            /** Items */
+            items: components["schemas"]["CleanPlanItemData"][];
+            /** Plan Id */
+            plan_id: string;
+            request: components["schemas"]["CleanRequestData"];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "planned" | "running" | "completed" | "partial" | "remote_failed" | "local_failed" | "remote_unknown" | "expired";
+            summary: components["schemas"]["CleanPlanSummaryData"];
+            /** Task Id */
+            task_id: string | null;
         };
         /**
          * FileDetailData
@@ -4935,6 +5100,25 @@ export interface components {
             subtitle_type?: string | null;
             /** Thumbnail Url */
             thumbnail_url?: string | null;
+        };
+        /**
+         * FileFingerprintData
+         * @description preview 时冻结的本地文件指纹。
+         *
+         *     ``sha256`` 允许为 ``None``，但 ``FileFingerprint.to_dict()`` 总会带这个
+         *     key；因此这里是可空但必填，避免 response_model 静默补默认值。
+         */
+        FileFingerprintData: {
+            /** Device */
+            device: number;
+            /** Inode */
+            inode: number;
+            /** Mtime Ns */
+            mtime_ns: number;
+            /** Sha256 */
+            sha256: string | null;
+            /** Size */
+            size: number;
         };
         /**
          * FileRecommendData
@@ -5221,6 +5405,34 @@ export interface components {
             connected: boolean;
             /** Message */
             message: string;
+        };
+        /**
+         * MediaProvenanceData
+         * @description STRM/115/Emby 来源与 ownership 事实。
+         */
+        MediaProvenanceData: {
+            /** Cloud115 File Id */
+            cloud115_file_id: string | null;
+            /** Cloud115 Parent Cid */
+            cloud115_parent_cid: number | null;
+            /**
+             * Data Source
+             * @enum {string}
+             */
+            data_source: "115" | "emby" | "local" | "unknown";
+            /** Emby Item Id */
+            emby_item_id: string | null;
+            /**
+             * Ownership
+             * @enum {string}
+             */
+            ownership: "owned" | "shared_reference" | "unresolved" | "not_applicable";
+            /** Playback Identity */
+            playback_identity: string | null;
+            /** Strm Path */
+            strm_path: string | null;
+            /** Verified Account Identity */
+            verified_account_identity: string | null;
         };
         /**
          * MonitorConfigData
@@ -6665,7 +6877,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DedupSuccessEnvelope_CleanResultData_"];
+                    "application/json": components["schemas"]["DedupSuccessEnvelope_CleanExecutionData_"];
                 };
             };
         };
@@ -6685,7 +6897,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DedupSuccessEnvelope_CleanResultData_"];
+                    "application/json": components["schemas"]["DedupSuccessEnvelope_CleanPlanData_"];
                 };
             };
         };
@@ -9634,7 +9846,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DedupSuccessEnvelope_CleanResultData_"];
+                    "application/json": components["schemas"]["DedupSuccessEnvelope_CleanExecutionData_"];
                 };
             };
         };
@@ -9654,7 +9866,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DedupSuccessEnvelope_CleanResultData_"];
+                    "application/json": components["schemas"]["DedupSuccessEnvelope_CleanPlanData_"];
                 };
             };
         };
@@ -10101,6 +10313,8 @@ export interface operations {
             query?: {
                 /** @description Number of logs to return */
                 limit?: number;
+                /** @description Time window relative to now: 24h | 7d | 30d */
+                range?: string | null;
             };
             header?: never;
             path?: never;

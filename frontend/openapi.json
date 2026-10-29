@@ -54,6 +54,131 @@
         "title": "Body_import_preview_admin_crawler_api_import_preview_post",
         "type": "object"
       },
+      "CleanExecutionData": {
+        "additionalProperties": false,
+        "description": "``POST /clean/execute`` 返回的可重试执行账本。",
+        "properties": {
+          "failed_count": {
+            "title": "Failed Count",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CleanExecutionItemData"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "plan_id": {
+            "title": "Plan Id",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "planned",
+              "running",
+              "completed",
+              "partial",
+              "remote_failed",
+              "local_failed",
+              "remote_unknown",
+              "expired"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "success_count": {
+            "title": "Success Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "plan_id",
+          "status",
+          "items",
+          "success_count",
+          "failed_count"
+        ],
+        "title": "CleanExecutionData",
+        "type": "object"
+      },
+      "CleanExecutionItemData": {
+        "additionalProperties": false,
+        "description": "执行账本中单个文件的 remote/local phase 状态。",
+        "properties": {
+          "file_id": {
+            "title": "File Id",
+            "type": "string"
+          },
+          "local_error_code": {
+            "title": "Local Error Code",
+            "type": "string"
+          },
+          "local_state": {
+            "enum": [
+              "none",
+              "blocked",
+              "pending",
+              "running",
+              "succeeded",
+              "failed",
+              "unknown"
+            ],
+            "title": "Local State",
+            "type": "string"
+          },
+          "original_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Path"
+          },
+          "quarantine_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quarantine Path"
+          },
+          "remote_error_code": {
+            "title": "Remote Error Code",
+            "type": "string"
+          },
+          "remote_state": {
+            "enum": [
+              "none",
+              "blocked",
+              "pending",
+              "running",
+              "succeeded",
+              "failed",
+              "unknown"
+            ],
+            "title": "Remote State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file_id",
+          "remote_state",
+          "local_state",
+          "remote_error_code",
+          "local_error_code",
+          "original_path",
+          "quarantine_path"
+        ],
+        "title": "CleanExecutionItemData",
+        "type": "object"
+      },
       "CleanFailedFileItem": {
         "additionalProperties": false,
         "description": "``failed_files[]`` 元素 (file_id + error)。",
@@ -72,6 +197,267 @@
           "error"
         ],
         "title": "CleanFailedFileItem",
+        "type": "object"
+      },
+      "CleanPlanData": {
+        "additionalProperties": false,
+        "description": "``POST /clean/preview`` 及单文件 clean 返回的冻结计划。",
+        "properties": {
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "expires_at": {
+            "title": "Expires At",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CleanPlanItemData"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "plan_id": {
+            "title": "Plan Id",
+            "type": "string"
+          },
+          "request": {
+            "$ref": "#/components/schemas/CleanRequestData"
+          },
+          "status": {
+            "enum": [
+              "planned",
+              "running",
+              "completed",
+              "partial",
+              "remote_failed",
+              "local_failed",
+              "remote_unknown",
+              "expired"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/CleanPlanSummaryData"
+          },
+          "task_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Id"
+          }
+        },
+        "required": [
+          "plan_id",
+          "task_id",
+          "request",
+          "items",
+          "summary",
+          "status",
+          "created_at",
+          "expires_at"
+        ],
+        "title": "CleanPlanData",
+        "type": "object"
+      },
+      "CleanPlanItemData": {
+        "additionalProperties": false,
+        "description": "单个计划项；严格匹配 ``CleanPlanItem.to_dict()``。",
+        "properties": {
+          "allowed": {
+            "title": "Allowed",
+            "type": "boolean"
+          },
+          "file_id": {
+            "title": "File Id",
+            "type": "string"
+          },
+          "local_action": {
+            "enum": [
+              "quarantine",
+              "blocked",
+              "none"
+            ],
+            "title": "Local Action",
+            "type": "string"
+          },
+          "original_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Path"
+          },
+          "provenance": {
+            "$ref": "#/components/schemas/MediaProvenanceData"
+          },
+          "quarantine_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quarantine Path"
+          },
+          "remote_action": {
+            "enum": [
+              "move",
+              "trash",
+              "blocked",
+              "none"
+            ],
+            "title": "Remote Action",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "source_fingerprint": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FileFingerprintData"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "enum": [
+              "planned",
+              "blocked"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "file_id",
+          "provenance",
+          "remote_action",
+          "local_action",
+          "allowed",
+          "warnings",
+          "original_path",
+          "quarantine_path",
+          "source_fingerprint",
+          "size_bytes",
+          "status"
+        ],
+        "title": "CleanPlanItemData",
+        "type": "object"
+      },
+      "CleanPlanSummaryData": {
+        "additionalProperties": false,
+        "properties": {
+          "blocked_items": {
+            "title": "Blocked Items",
+            "type": "integer"
+          },
+          "executable_items": {
+            "title": "Executable Items",
+            "type": "integer"
+          },
+          "local_items": {
+            "title": "Local Items",
+            "type": "integer"
+          },
+          "remote_items": {
+            "title": "Remote Items",
+            "type": "integer"
+          },
+          "total_bytes": {
+            "title": "Total Bytes",
+            "type": "integer"
+          },
+          "total_items": {
+            "title": "Total Items",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total_items",
+          "executable_items",
+          "blocked_items",
+          "remote_items",
+          "local_items",
+          "total_bytes"
+        ],
+        "title": "CleanPlanSummaryData",
+        "type": "object"
+      },
+      "CleanRequestData": {
+        "additionalProperties": false,
+        "description": "冻结在 clean plan 中的请求参数。",
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "file_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "File Ids",
+            "type": "array"
+          },
+          "local_action": {
+            "title": "Local Action",
+            "type": "string"
+          },
+          "target_dir": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Dir"
+          },
+          "task_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Id"
+          }
+        },
+        "required": [
+          "file_ids",
+          "action",
+          "target_dir",
+          "local_action",
+          "task_id"
+        ],
+        "title": "CleanRequestData",
         "type": "object"
       },
       "CleanResultData": {
@@ -286,6 +672,52 @@
           "message"
         ],
         "title": "DedupConfigUpdatedData",
+        "type": "object"
+      },
+      "DedupSuccessEnvelope_CleanExecutionData_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CleanExecutionData"
+          },
+          "success": {
+            "const": true,
+            "default": true,
+            "title": "Success",
+            "type": "boolean"
+          },
+          "timestamp": {
+            "title": "Timestamp",
+            "type": "string"
+          }
+        },
+        "required": [
+          "data",
+          "timestamp"
+        ],
+        "title": "DedupSuccessEnvelope[CleanExecutionData]",
+        "type": "object"
+      },
+      "DedupSuccessEnvelope_CleanPlanData_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CleanPlanData"
+          },
+          "success": {
+            "const": true,
+            "default": true,
+            "title": "Success",
+            "type": "boolean"
+          },
+          "timestamp": {
+            "title": "Timestamp",
+            "type": "string"
+          }
+        },
+        "required": [
+          "data",
+          "timestamp"
+        ],
+        "title": "DedupSuccessEnvelope[CleanPlanData]",
         "type": "object"
       },
       "DedupSuccessEnvelope_CleanResultData_": {
@@ -1428,25 +1860,48 @@
       },
       "FileCleanData": {
         "additionalProperties": false,
-        "description": "``POST /files/{file_id}/clean`` 的 ``data`` 子结构。",
+        "description": "``POST /files/{file_id}/clean`` 返回 provenance-aware clean plan。\n\n保留 ``FileCleanData`` 这个公开名称用于兼容历史 import，但字段合同与\n``CleanPlanData`` 完全一致；旧的 ``file_id/action/released_size`` 形状\n已不再是这个 endpoint 的成功响应。",
         "properties": {
-          "action": {
-            "title": "Action",
+          "created_at": {
+            "title": "Created At",
             "type": "string"
           },
-          "file_id": {
-            "title": "File Id",
+          "expires_at": {
+            "title": "Expires At",
             "type": "string"
           },
-          "message": {
-            "title": "Message",
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CleanPlanItemData"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "plan_id": {
+            "title": "Plan Id",
             "type": "string"
           },
-          "released_size": {
-            "title": "Released Size",
-            "type": "integer"
+          "request": {
+            "$ref": "#/components/schemas/CleanRequestData"
           },
-          "target_path": {
+          "status": {
+            "enum": [
+              "planned",
+              "running",
+              "completed",
+              "partial",
+              "remote_failed",
+              "local_failed",
+              "remote_unknown",
+              "expired"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/CleanPlanSummaryData"
+          },
+          "task_id": {
             "anyOf": [
               {
                 "type": "string"
@@ -1455,14 +1910,18 @@
                 "type": "null"
               }
             ],
-            "title": "Target Path"
+            "title": "Task Id"
           }
         },
         "required": [
-          "file_id",
-          "action",
-          "released_size",
-          "message"
+          "plan_id",
+          "task_id",
+          "request",
+          "items",
+          "summary",
+          "status",
+          "created_at",
+          "expires_at"
         ],
         "title": "FileCleanData",
         "type": "object"
@@ -1691,6 +2150,48 @@
           "is_adult"
         ],
         "title": "FileDetailData",
+        "type": "object"
+      },
+      "FileFingerprintData": {
+        "additionalProperties": false,
+        "description": "preview 时冻结的本地文件指纹。\n\n``sha256`` 允许为 ``None``，但 ``FileFingerprint.to_dict()`` 总会带这个\nkey；因此这里是可空但必填，避免 response_model 静默补默认值。",
+        "properties": {
+          "device": {
+            "title": "Device",
+            "type": "integer"
+          },
+          "inode": {
+            "title": "Inode",
+            "type": "integer"
+          },
+          "mtime_ns": {
+            "title": "Mtime Ns",
+            "type": "integer"
+          },
+          "sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sha256"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "device",
+          "inode",
+          "size",
+          "mtime_ns",
+          "sha256"
+        ],
+        "title": "FileFingerprintData",
         "type": "object"
       },
       "FileRecommendData": {
@@ -2531,6 +3032,110 @@
           "message"
         ],
         "title": "IntegrationItem",
+        "type": "object"
+      },
+      "MediaProvenanceData": {
+        "additionalProperties": false,
+        "description": "STRM/115/Emby 来源与 ownership 事实。",
+        "properties": {
+          "cloud115_file_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cloud115 File Id"
+          },
+          "cloud115_parent_cid": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cloud115 Parent Cid"
+          },
+          "data_source": {
+            "enum": [
+              "115",
+              "emby",
+              "local",
+              "unknown"
+            ],
+            "title": "Data Source",
+            "type": "string"
+          },
+          "emby_item_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Emby Item Id"
+          },
+          "ownership": {
+            "enum": [
+              "owned",
+              "shared_reference",
+              "unresolved",
+              "not_applicable"
+            ],
+            "title": "Ownership",
+            "type": "string"
+          },
+          "playback_identity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Playback Identity"
+          },
+          "strm_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strm Path"
+          },
+          "verified_account_identity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verified Account Identity"
+          }
+        },
+        "required": [
+          "data_source",
+          "strm_path",
+          "playback_identity",
+          "cloud115_file_id",
+          "cloud115_parent_cid",
+          "emby_item_id",
+          "ownership",
+          "verified_account_identity"
+        ],
+        "title": "MediaProvenanceData",
         "type": "object"
       },
       "MonitorConfigData": {
@@ -5274,7 +5879,7 @@
     },
     "/admin/api/dedup/clean": {
       "post": {
-        "description": "Execute clean operation on selected files.",
+        "description": "Reject the legacy one-step destructive endpoint.",
         "operationId": "clean_files_admin_api_dedup_clean_post",
         "responses": {
           "200": {
@@ -5324,7 +5929,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DedupSuccessEnvelope_CleanResultData_"
+                  "$ref": "#/components/schemas/DedupSuccessEnvelope_CleanExecutionData_"
                 }
               }
             },
@@ -5340,14 +5945,14 @@
     },
     "/admin/api/dedup/clean/preview": {
       "post": {
-        "description": "Compatibility alias for the UI: preview clean operation.",
+        "description": "Preview clean operation by freezing a provenance-aware clean plan.",
         "operationId": "clean_preview_admin_api_dedup_clean_preview_post",
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DedupSuccessEnvelope_CleanResultData_"
+                  "$ref": "#/components/schemas/DedupSuccessEnvelope_CleanPlanData_"
                 }
               }
             },
@@ -5644,7 +6249,7 @@
     },
     "/admin/api/dedup/files/{file_id}/clean": {
       "post": {
-        "description": "Clean a single file.\n\nRequirements: 23.2",
+        "description": "Clean a single file or create a provenance-aware single-file plan.",
         "operationId": "clean_single_file_admin_api_dedup_files__file_id__clean_post",
         "parameters": [
           {
@@ -9298,7 +9903,7 @@
     },
     "/api/dedup/clean": {
       "post": {
-        "description": "Execute clean operation on selected files.",
+        "description": "Reject the legacy one-step destructive endpoint.",
         "operationId": "clean_files_api_dedup_clean_post",
         "responses": {
           "200": {
@@ -9348,7 +9953,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DedupSuccessEnvelope_CleanResultData_"
+                  "$ref": "#/components/schemas/DedupSuccessEnvelope_CleanExecutionData_"
                 }
               }
             },
@@ -9364,14 +9969,14 @@
     },
     "/api/dedup/clean/preview": {
       "post": {
-        "description": "Compatibility alias for the UI: preview clean operation.",
+        "description": "Preview clean operation by freezing a provenance-aware clean plan.",
         "operationId": "clean_preview_api_dedup_clean_preview_post",
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DedupSuccessEnvelope_CleanResultData_"
+                  "$ref": "#/components/schemas/DedupSuccessEnvelope_CleanPlanData_"
                 }
               }
             },
@@ -9668,7 +10273,7 @@
     },
     "/api/dedup/files/{file_id}/clean": {
       "post": {
-        "description": "Clean a single file.\n\nRequirements: 23.2",
+        "description": "Clean a single file or create a provenance-aware single-file plan.",
         "operationId": "clean_single_file_api_dedup_files__file_id__clean_post",
         "parameters": [
           {
@@ -10188,6 +10793,24 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "description": "Time window relative to now: 24h | 7d | 30d",
+            "in": "query",
+            "name": "range",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Time window relative to now: 24h | 7d | 30d",
+              "title": "Range"
             }
           }
         ],
