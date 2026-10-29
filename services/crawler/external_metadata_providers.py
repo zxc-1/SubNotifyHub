@@ -233,12 +233,16 @@ def _javdb_rating(soup: Any) -> float | None:
         return None
 
 
+_IMAGE_PATH_RE = re.compile(r"\.(?:jpe?g|png|webp|gif)$", re.IGNORECASE)
+
+
 def _javdb_preview_urls(soup: Any, *, base_url: str) -> list[str]:
+    # .tile-images 是页面下方的「相关影片」，链到 /v/xxx；预览区里还有预告片锚点 #preview-video，都不是图。
     urls: list[str] = []
-    for node in soup.select(".preview-images a.tile-item, .preview-images a, .tile-images a"):
+    for node in soup.select(".preview-images a"):
         for attr in ("href", "data-src"):
             url = _safe_abs_url(node.get(attr), base_url, "previewUrls")
-            if url and url not in urls:
+            if url and _IMAGE_PATH_RE.search(urlsplit(url).path) and url not in urls:
                 urls.append(url)
                 break
     return urls
