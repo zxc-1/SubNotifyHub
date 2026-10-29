@@ -127,6 +127,10 @@ def _isolate_state(request):
     host_guard = sys.modules.get("crawler.public_host_guard")
     if host_guard is not None:
         monkeypatch.setattr(host_guard, "_real_dns_cache", {})
+    # 缓存淘汰的节流时间记在进程里：每个用例的第一次存取都会扫一次自己的 COVER_CACHE_DIR
+    cover_cache = sys.modules.get("crawler.cover_cache")
+    if cover_cache is not None:
+        monkeypatch.setattr(cover_cache, "_last_evict", None)
     monkeypatch.setenv("ENV_PATH", str(tmp_path / ".env"))
     monkeypatch.setenv("ADMIN_SESSION_SECRET_PATH", str(tmp_path / ".admin_session_secret"))
     monkeypatch.setenv("ADMIN_PASSWORD_FILE", str(tmp_path / "admin_password.txt"))

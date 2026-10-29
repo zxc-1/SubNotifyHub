@@ -34,9 +34,10 @@
 6. BFF：详情和外部资料刷新接口里的 `previewUrls` / `externalMeta.previewUrls` 改成上面的代理地址，不可抓取的 URL 直接丢掉。
    前端的 `safeExternalUrl` 已经放行 `/admin/crawler/api/` 前缀，前端不用改。
 
-7. 预览图服务端缓存 `crawler/preview_cache.py`：放在封面缓存目录的 `previews/` 下，与封面共用 LRU 淘汰（淘汰扫描每分钟最多一次）。
+7. 预览图服务端缓存 `crawler/preview_cache.py`：放在封面缓存目录的 `previews/` 下，与封面共用 LRU 淘汰。
    - 取到的图按请求的 URL 存盘，再看同一张不走网络；读到坏文件时删掉重下。
    - 取不到的写失败标记，冷却期（沿用 `COVER_FAIL_COOLDOWN_SEC`，默认 30 分钟）内直接返回 502。
+   - 淘汰要扫整个缓存目录，在事件循环上同步执行，2 万个文件（`COVER_CACHE_MAX_FILES` 默认值）时一次约 0.5 秒。原来封面每次存储和每次缓存命中都扫一遍，墙页每张卡片都请求一次封面。现在封面存储、封面命中、预览图存储共用 `cover_cache.evict_if_due()`，整个进程至多每分钟扫一次。
 8. 解析结果校验 `crawler/public_host_guard.py`：预览图和封面下载都经过它。
    - 每个请求（含每一跳重定向）发出前解析域名，任一应答是回环 / 私网 / 链路本地等非公网地址就拒绝。
    - 直连时把连接钉在校验过的地址上（URL 换成 IP，Host 头和 SNI 用原域名，不复用连接），解析结果在校验后被换掉也连不过去。
@@ -57,3 +58,4 @@
 - fake-IP 下会把图片域名发给上面三家公共 DNS；三家都连不上时，fake-IP 环境里的图片全部取不到（有意不退回 fake-IP）。
 - 钉到真实 IP 后，Surge 按 IP 而不是域名规则分流，个别图床的结果会和按域名走时不同（实测 b221.fijipic.xyz 只有钉真实 IP 能取到）。
 - 预览缓存不设过期：同一 URL 的图基本不变，靠 LRU 淘汰回收空间。
+- 淘汰扫描仍在事件循环上：缓存满 2 万个文件时，每分钟有一次约 0.5 秒的停顿。两次扫描之间新存的文件不受上限约束，缓存会短暂超过 `COVER_CACHE_MAX_FILES` / `COVER_CACHE_MAX_GB`，下一次扫描再删回去。

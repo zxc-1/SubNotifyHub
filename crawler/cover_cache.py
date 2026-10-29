@@ -256,6 +256,25 @@ def ensure_cache_limits() -> None:
             i += 1
 
 
+# 淘汰要扫整个缓存目录（封面 + previews/），2 万个文件时一次约 0.5 秒，还是同步跑在事件循环上；
+# 墙页每张卡片都要一次封面，所以封面和预览图共用这一个节流，至多每分钟扫一次
+_EVICT_INTERVAL_SEC = 60.0
+_last_evict: float | None = None
+
+
+def _monotonic() -> float:
+    return time.monotonic()
+
+
+def evict_if_due() -> None:
+    global _last_evict
+    now = _monotonic()
+    if _last_evict is not None and now - _last_evict < _EVICT_INTERVAL_SEC:
+        return
+    _last_evict = now
+    ensure_cache_limits()
+
+
 @dataclass
 class CoverResult:
     path: Path
@@ -400,7 +419,7 @@ def _store_raw_cover(*, item_id: int | str, w: int, h: int, source_url: str, dat
     tmp.write_bytes(data)
     tmp.replace(path)
     _touch(path)
-    ensure_cache_limits()
+    evict_if_due()
     return CoverResult(path=path, relpath=rel, mime=mime_for_path(path))
 
 
@@ -500,7 +519,7 @@ def _store_processed_cover(*, item_id: int | str, w: int, h: int, data: bytes, s
     img.save(tmp, format=fmt.upper() if fmt != "jpg" else "JPEG", **save_kwargs)
     tmp.replace(desired_abs)
     _touch(desired_abs)
-    ensure_cache_limits()
+    evict_if_due()
     return CoverResult(path=desired_abs, relpath=desired_rel, mime=mime_for_path(desired_abs))
 
 
@@ -549,7 +568,7 @@ async def get_or_build_cover(
     if existing is not None:
         desired_abs, desired_rel = existing
         _touch(desired_abs)
-        ensure_cache_limits()
+        evict_if_due()
         return CoverResult(path=desired_abs, relpath=desired_rel, mime=mime_for_path(desired_abs))
 
     if cover_pairs and all(_in_cooldown(url) for url, _ in cover_pairs) and Image is not None:

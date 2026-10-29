@@ -1,6 +1,6 @@
 """预览图的服务端缓存：取到过的图存在磁盘上，再看同一张不走网络；取不到的在冷却期内不再重试。
 
-放在封面缓存目录的 previews/ 下，与封面共用 ensure_cache_limits 的 LRU 淘汰；冷却时长沿用
+放在封面缓存目录的 previews/ 下，与封面共用同一个 LRU 淘汰和节流（至多每分钟扫一次目录）；冷却时长沿用
 COVER_FAIL_COOLDOWN_SEC。一个 URL 的内容基本不变，缓存不设过期。按调用方请求的 URL 记，
 哪个镜像取到的都存在这个 URL 名下，下次直接命中。
 """
@@ -13,12 +13,8 @@ import time
 from pathlib import Path
 
 from core.suppress import suppress
-from crawler.cover_cache import cache_dir, ensure_cache_limits, fail_cooldown_sec
+from crawler.cover_cache import cache_dir, evict_if_due, fail_cooldown_sec
 from crawler.preview_images import PreviewImage, fetch_preview_image, sniff_image_type
-
-# 淘汰要遍历整个缓存目录，一页预览图有几十张，每存一张都扫一遍太贵
-_EVICT_INTERVAL_SEC = 60.0
-_last_evict = 0.0
 
 
 def _entry(url: str) -> Path:
@@ -56,14 +52,6 @@ def _write_atomic(path: Path, data: bytes) -> None:
     tmp.replace(path)
 
 
-def _maybe_evict() -> None:
-    global _last_evict
-    now = time.monotonic()
-    if now - _last_evict >= _EVICT_INTERVAL_SEC:
-        _last_evict = now
-        ensure_cache_limits()
-
-
 def _store(image_path: Path, fail_path: Path, image: PreviewImage | None) -> None:
     try:
         if image is None:
@@ -71,7 +59,7 @@ def _store(image_path: Path, fail_path: Path, image: PreviewImage | None) -> Non
         else:
             _write_atomic(image_path, image.data)
             fail_path.unlink(missing_ok=True)
-        _maybe_evict()
+        evict_if_due()
     except OSError as exc:
         suppress(site="crawler/preview_cache:store", exc=exc, fallback=None)
 
