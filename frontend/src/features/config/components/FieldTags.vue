@@ -16,6 +16,9 @@ interface Props {
   placeholder?: string
   // 有无效项时显示的后果说明（各字段后端处理方式不同）
   invalidHint?: string
+  // 后端什么时候整次拒绝保存（services/admin_config/env_codec.py validate_field_value）：
+  // any = 有一项无效就拒绝；all = 全部无效才拒绝。不传表示无效项只是被丢弃，不拦保存。
+  rejects?: 'any' | 'all'
   emptyText?: string
   // 标签行右侧的徽标：有几项；为空时显示 emptyReadout（例如「不限」），不传就不显示
   unit?: string
@@ -49,6 +52,19 @@ function isValid(token: string): boolean {
 }
 
 const invalidCount = computed(() => items.value.filter((t) => !isValid(String(t))).length)
+
+if (props.rejects) {
+  const rejects = props.rejects
+  store.registerFieldCheck({
+    ids: [props.id],
+    label: props.label,
+    error: () => {
+      if (!invalidCount.value) return ''
+      if (rejects === 'any') return `${invalidCount.value} 项格式不正确`
+      return invalidCount.value === items.value.length ? '没有一项格式正确' : ''
+    },
+  })
+}
 
 // 说明：列表为空时换成 emptyText；出错时只显示错误。
 const descText = computed(() => {

@@ -79,6 +79,8 @@ const numberError = computed<string>(() => {
 })
 
 const errorText = computed(() => props.error || numberError.value)
+// 这里显示的错误保存时都会被后端拒绝，登记到 store：改过的值还有错时不让保存
+store.registerFieldCheck({ ids: [props.id], label: props.label, error: () => errorText.value })
 // 出错时只显示错误，不同时显示说明。
 const hintShown = computed(() => !!props.hint && !errorText.value)
 const describedBy = computed(() => {

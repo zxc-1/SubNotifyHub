@@ -3,12 +3,15 @@
 // 旧版蓝本：templates/pages/admin_config.html #dirtyDock + static/admin_config/src/styles/dock.css
 // 区块：.dirty-dock[.is-visible] > .dirty-dock-count(<b/>项未保存) + 3 btn (查看变更/放弃/保存)
 // 点击「保存」会先弹 DiffModal 预览所有变更，确认后再真正提交。
+// 改过的字段里还有错（store.fieldIssues）时「保存」禁用，上方提示第一项；点提示切到那个面板、聚焦那个字段。
+// 后端拒绝某个字段时同样切过去聚焦。
 
-import { ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useToast } from '@/composables/useToast'
 import { useConfigStore } from '../store'
 import { describeRestartKeys } from '../restartNotice'
+import { serviceForFieldId } from '../fieldRegistry'
 import DiffModal from './DiffModal.vue'
 import Icon from '@/components/Icon.vue'
 
@@ -16,13 +19,27 @@ const emit = defineEmits<{ discard: [] }>()
 
 const store = useConfigStore()
 const toast = useToast()
-const { dirtyCount, saving, isDirty } = storeToRefs(store)
+const { dirtyCount, saving, isDirty, fieldIssues } = storeToRefs(store)
 
 const previewOpen = ref(false)
+const firstIssue = computed(() => fieldIssues.value[0] ?? null)
 
 function openPreview(): void {
   if (!isDirty.value || saving.value) return
   previewOpen.value = true
+}
+
+// 先等一轮渲染：切面板要等新面板挂上；弹窗关闭时会把焦点还给「保存」，也要等它还完再聚焦字段。
+async function revealField(id: string): Promise<void> {
+  const service = serviceForFieldId(id)
+  if (service) store.setActiveService(service)
+  await nextTick()
+  const el = document.getElementById(id) ?? document.getElementById(`${id}__input`)
+  if (!el) return
+  const section = el.closest('details')
+  if (section) section.open = true
+  el.scrollIntoView?.({ block: 'center' })
+  el.focus({ preventScroll: true })
 }
 
 async function confirmSave(): Promise<void> {
@@ -32,6 +49,7 @@ async function confirmSave(): Promise<void> {
   previewOpen.value = false
   if (!r.ok) {
     toast.error(`保存失败：${r.detail ?? ''}`)
+    if (r.fieldId) await revealField(r.fieldId)
     return
   }
   const notice = describeRestartKeys(r.restartKeys ?? [])
@@ -63,6 +81,20 @@ function onSaveClick(): void {
     aria-label="未保存变更"
     :class="{ 'is-visible': isDirty }"
   >
+    <button
+      v-if="firstIssue"
+      id="dirtyDockIssue"
+      class="dirty-dock-issue"
+      type="button"
+      data-action="reveal-field-issue"
+      @click="revealField(firstIssue.id)"
+    >
+      <Icon name="alert" />
+      <span class="dirty-dock-issue-text">
+        <b>{{ fieldIssues.length }} 项要先改才能保存</b>
+        <span>{{ firstIssue.text }}</span>
+      </span>
+    </button>
     <span class="dirty-dock-count">
       <b id="dirtyCount">{{ dirtyCount }}</b
       >项未保存
@@ -101,7 +133,8 @@ function onSaveClick(): void {
       class="btn btn-sm btn-primary"
       type="button"
       data-action="save-config"
-      :disabled="saving"
+      :disabled="saving || !!firstIssue"
+      :aria-describedby="firstIssue ? 'dirtyDockIssue' : undefined"
       @click="onSaveClick"
     >
       <Icon name="check" />
@@ -111,6 +144,7 @@ function onSaveClick(): void {
   <DiffModal
     :open="previewOpen"
     :saving="saving"
+    :blocked="fieldIssues"
     @close="previewOpen = false"
     @confirm="confirmSave"
   />
@@ -159,6 +193,53 @@ function onSaveClick(): void {
   font-size: var(--fs-lg);
   margin-right: 4px;
 }
+/* 保存条上方的提示：不透明底色，不再叠一层毛玻璃 */
+.dirty-dock-issue {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: max-content;
+  max-width: min(440px, calc(100vw - 48px));
+  padding: 9px 12px;
+  border: 1px solid color-mix(in srgb, var(--state-error) 45%, var(--border));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--state-error) 10%, var(--bg));
+  box-shadow: var(--shadow-md);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  text-align: left;
+  cursor: pointer;
+}
+.dirty-dock-issue:hover {
+  border-color: color-mix(in srgb, var(--state-error) 70%, var(--border));
+}
+.dirty-dock-issue:focus-visible {
+  outline: 2px solid var(--state-error);
+  outline-offset: 2px;
+}
+.dirty-dock-issue > svg {
+  flex: 0 0 auto;
+  margin-top: 2px;
+  color: var(--state-error);
+}
+.dirty-dock-issue-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.dirty-dock-issue-text b {
+  font-weight: 700;
+  color: color-mix(in srgb, var(--state-error) 70%, var(--text-strong));
+}
+.dirty-dock-issue-text span {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
 @media (max-width: 720px) {
   .dirty-dock {
     left: max(12px, env(safe-area-inset-left));
@@ -168,6 +249,11 @@ function onSaveClick(): void {
   }
   .dirty-dock-count {
     flex: 1;
+  }
+  .dirty-dock-issue {
+    left: 0;
+    width: auto;
+    max-width: none;
   }
 }
 </style>

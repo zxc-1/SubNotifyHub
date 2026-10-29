@@ -455,3 +455,61 @@ describe('HdhivePanel 全部签到（后台任务）', () => {
     expect(toast.warn).not.toHaveBeenCalled()
   })
 })
+
+// 时间窗口不是 FieldInput，面板自己把校验登记到 store：改过之后还有错，「保存」就禁用。
+describe('HdhivePanel 签到调度的校验', () => {
+  async function mountSchedule(values: Record<string, unknown>) {
+    const { wrapper, store } = await mountPanel()
+    Object.assign(store.original, values)
+    Object.assign(store.current, values)
+    await flushPromises()
+    return { wrapper, store }
+  }
+
+  const RANDOM = {
+    hdhive_checkin_schedule_mode: 'random',
+    hdhive_checkin_random_window_start: '08:00',
+    hdhive_checkin_random_window_end: '22:00',
+    hdhive_checkin_cron: '',
+  }
+
+  it('开始时间不早于结束时间：算一项要先改', async () => {
+    const { wrapper, store } = await mountSchedule(RANDOM)
+    await wrapper.get('#hdhive_checkin_random_window_start').setValue('23:00')
+
+    expect(store.fieldIssues.map((i) => i.text)).toEqual([
+      '「HDHive」里的「时间窗口」：开始时间必须早于结束时间，不支持跨午夜',
+    ])
+  })
+
+  it('清空了一端：两端都要填', async () => {
+    const { wrapper, store } = await mountSchedule(RANDOM)
+    await wrapper.get('#hdhive_checkin_random_window_end').setValue('')
+
+    expect(store.fieldIssues.map((i) => [i.id, i.message])).toEqual([
+      ['hdhive_checkin_random_window_end', '开始和结束时间都要填'],
+    ])
+  })
+
+  it('改成 Cron 后窗口输入框不显示了，改坏的窗口照样要先改（后端不管调度方式都校验）', async () => {
+    const { wrapper, store } = await mountSchedule(RANDOM)
+    await wrapper.get('#hdhive_checkin_random_window_start').setValue('23:00')
+    store.setField('hdhive_checkin_schedule_mode', 'cron')
+    await flushPromises()
+
+    expect(wrapper.find('#hdhive_checkin_random_window_start').exists()).toBe(false)
+    expect(store.fieldIssues.map((i) => i.label)).toEqual(['时间窗口'])
+  })
+
+  it('Cron 段数不对：算一项要先改', async () => {
+    const { wrapper, store } = await mountSchedule({
+      ...RANDOM,
+      hdhive_checkin_schedule_mode: 'cron',
+    })
+    await wrapper.get('#hdhive_checkin_cron').setValue('5 9 *')
+
+    expect(store.fieldIssues.map((i) => i.text)).toEqual([
+      '「HDHive」里的「Cron 表达式」：需要 5 段（分 时 日 月 周），现在是 3 段',
+    ])
+  })
+})

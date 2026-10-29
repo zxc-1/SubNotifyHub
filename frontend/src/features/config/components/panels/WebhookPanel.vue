@@ -187,6 +187,7 @@ const level = computed(() => {
               unit="条"
               empty-readout="不限"
               placeholder="192.168.1.10 或 10.0.0.0/8，回车添加"
+              rejects="any"
               :invalid-hint="IP_INVALID_HINT"
               empty-text="留空表示不限制来源。支持 IPv4、IPv6 和 CIDR。"
               hint="支持 IPv4、IPv6 和 CIDR。"
@@ -205,6 +206,7 @@ const level = computed(() => {
                 kind="ip"
                 unit="个"
                 placeholder="172.17.0.1，回车添加"
+                rejects="any"
                 :invalid-hint="IP_INVALID_HINT"
                 hint="反向代理或 Docker 网关的地址，支持 CIDR。"
               />

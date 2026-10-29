@@ -57,6 +57,8 @@ const error = computed(() => {
   if (props.max != null && n > props.max) return `不能大于 ${props.max}，保存会失败`
   return ''
 })
+// strict 的越界保存时会被后端拒绝，登记到 store：改过的值还有错时不让保存
+store.registerFieldCheck({ ids: [props.id], label: props.label, error: () => error.value })
 
 const valueText = computed(() => {
   if (props.disabled && props.disabledText) return props.disabledText

@@ -3,7 +3,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
-import { AbortError } from '@/api/errors'
+import { AbortError, ApiError } from '@/api/errors'
 import type { ConfigApi, ServiceState } from '@/features/config/api'
 
 // ============ Mock 工厂 ============
@@ -331,6 +331,220 @@ describe('useConfigStore', () => {
       expect(store.services.webhook.status).toBe('ok')
       expect(store.services.webhook.source).toBe('auto')
       expect(store.services.webhook.message).toContain('Secret 已配')
+    })
+  })
+
+  // ============ 字段校验与保存报错 ============
+
+  describe('field checks', () => {
+    // 后端 save_unified_config 拒绝某个字段时回 {ok:false, detail:'invalid config value: <group>.<field>'}，
+    // 信封中间件转成 {success:false, error:{code:'HTTP_ERROR', message: detail}}，ApiClient 抛 ApiError。
+    function rejectField(path: string) {
+      currentMockApi.mocks.configSave.mockRejectedValue(
+        new ApiError(`invalid config value: ${path}`, 400, 'HTTP_ERROR'),
+      )
+    }
+
+    it('后端拒绝某个字段：换成页面上的叫法，并给出字段 id', async () => {
+      currentMockApi.mocks.configLoad.mockResolvedValue({
+        config: { hdhive: { checkin_cron: '5 9 * * *' } },
+      })
+      const store = await getStore()
+      await store.loadConfig()
+      store.registerFieldCheck({
+        ids: ['hdhive_checkin_cron'],
+        label: 'Cron 表达式',
+        error: () => '',
+      })
+      store.setField('hdhive_checkin_cron', '99 9 * * *')
+      rejectField('hdhive.checkin_cron')
+
+      const result = await store.saveConfig()
+
+      expect(result).toEqual({
+        ok: false,
+        detail: '「HDHive」里的「Cron 表达式」值无效',
+        fieldId: 'hdhive_checkin_cron',
+      })
+    })
+
+    it('两个字段共用一条校验时，后端点名任一个都用这条校验的名字', async () => {
+      currentMockApi.mocks.configLoad.mockResolvedValue({
+        config: {
+          hdhive: { checkin_random_window_start: '08:00', checkin_random_window_end: '22:00' },
+        },
+      })
+      const store = await getStore()
+      await store.loadConfig()
+      store.registerFieldCheck({
+        ids: ['hdhive_checkin_random_window_start', 'hdhive_checkin_random_window_end'],
+        label: '时间窗口',
+        error: () => '',
+      })
+      store.setField('hdhive_checkin_random_window_end', '07:00')
+      rejectField('hdhive.checkin_random_window_start')
+
+      const result = await store.saveConfig()
+
+      expect(result.detail).toBe('「HDHive」里的「时间窗口」值无效')
+      expect(result.fieldId).toBe('hdhive_checkin_random_window_start')
+    })
+
+    it('没在页面上登记过的字段：用后端的字段名', async () => {
+      currentMockApi.mocks.configLoad.mockResolvedValue({
+        config: { forward: { rex_session_ttl_days: 30 } },
+      })
+      const store = await getStore()
+      await store.loadConfig()
+      store.setField('forward_rex_session_ttl_days', 400)
+      rejectField('forward.rex_session_ttl_days')
+
+      const result = await store.saveConfig()
+
+      expect(result.detail).toBe('「Forward / Rex 订阅桥」里的「rex_session_ttl_days」值无效')
+      expect(result.fieldId).toBe('forward_rex_session_ttl_days')
+    })
+
+    it('其它保存失败原样返回，不带字段', async () => {
+      currentMockApi.mocks.configLoad.mockResolvedValue({
+        config: { settings: { emby_base_url: 'http://old.local' } },
+      })
+      const store = await getStore()
+      await store.loadConfig()
+      store.setField('settings_emby_base_url', 'http://new.local')
+      currentMockApi.mocks.configSave.mockRejectedValue(
+        new ApiError('写入配置失败: update_env_file returned false', 400, 'HTTP_ERROR'),
+      )
+
+      const result = await store.saveConfig()
+
+      expect(result).toEqual({ ok: false, detail: '写入配置失败: update_env_file returned false' })
+    })
+
+    it('改过的字段还有错：列进 fieldIssues，保存直接拦下、不发请求', async () => {
+      currentMockApi.mocks.configLoad.mockResolvedValue({
+        config: { forward: { rex_session_ttl_days: 30 } },
+      })
+      const store = await getStore()
+      await store.loadConfig()
+      store.registerFieldCheck({
+        ids: ['forward_rex_session_ttl_days'],
+        label: 'Rex 会话有效期',
+        error: () =>
+          Number(store.current.forward_rex_session_ttl_days) > 365
+            ? '不能大于 365，保存会失败'
+            : '',
+      })
+      expect(store.fieldIssues).toEqual([])
+
+      store.setField('forward_rex_session_ttl_days', 400)
+
+      expect(store.fieldIssues).toEqual([
+        {
+          id: 'forward_rex_session_ttl_days',
+          service: 'forward',
+          label: 'Rex 会话有效期',
+          message: '不能大于 365，保存会失败',
+          text: '「Forward / Rex 订阅桥」里的「Rex 会话有效期」：不能大于 365，保存会失败',
+        },
+      ])
+      const result = await store.saveConfig()
+      expect(result).toEqual({
+        ok: false,
+        detail: '「Forward / Rex 订阅桥」里的「Rex 会话有效期」：不能大于 365，保存会失败',
+        fieldId: 'forward_rex_session_ttl_days',
+      })
+      expect(currentMockApi.mocks.configSave).not.toHaveBeenCalled()
+      expect(store.saving).toBe(false)
+
+      store.setField('forward_rex_session_ttl_days', 90)
+      expect(store.fieldIssues).toEqual([])
+    })
+
+    it('没改过的字段有错不拦保存：后端只校验提交的字段', async () => {
+      currentMockApi.mocks.configLoad.mockResolvedValue({
+        config: {
+          forward: { rex_session_ttl_days: 400 },
+          settings: { emby_base_url: 'http://old.local' },
+        },
+      })
+      const store = await getStore()
+      await store.loadConfig()
+      store.registerFieldCheck({
+        ids: ['forward_rex_session_ttl_days'],
+        label: 'Rex 会话有效期',
+        error: () => '不能大于 365，保存会失败',
+      })
+      store.setField('settings_emby_base_url', 'http://new.local')
+      currentMockApi.mocks.configSave.mockResolvedValue({})
+
+      expect(store.fieldIssues).toEqual([])
+      expect((await store.saveConfig()).ok).toBe(true)
+      expect(currentMockApi.mocks.configSave).toHaveBeenCalledWith({
+        settings: { emby_base_url: 'http://new.local' },
+      })
+    })
+
+    it('两个字段共用一条校验：只算一项，定位到改过的那个字段', async () => {
+      currentMockApi.mocks.configLoad.mockResolvedValue({
+        config: {
+          hdhive: { checkin_random_window_start: '08:00', checkin_random_window_end: '22:00' },
+        },
+      })
+      const store = await getStore()
+      await store.loadConfig()
+      store.registerFieldCheck({
+        ids: ['hdhive_checkin_random_window_start', 'hdhive_checkin_random_window_end'],
+        label: '时间窗口',
+        error: () =>
+          String(store.current.hdhive_checkin_random_window_start) <
+          String(store.current.hdhive_checkin_random_window_end)
+            ? ''
+            : '开始时间必须早于结束时间',
+      })
+
+      store.setField('hdhive_checkin_random_window_end', '07:00')
+      expect(store.fieldIssues.map((i) => i.id)).toEqual(['hdhive_checkin_random_window_end'])
+
+      store.setField('hdhive_checkin_random_window_start', '09:00')
+      expect(store.fieldIssues.map((i) => i.id)).toEqual(['hdhive_checkin_random_window_start'])
+    })
+
+    it('当前面板的问题排在前面，其余按左侧服务列表的顺序', async () => {
+      currentMockApi.mocks.configLoad.mockResolvedValue({ config: {} })
+      const store = await getStore()
+      await store.loadConfig()
+      const broken = (id: string, label: string) =>
+        store.registerFieldCheck({ ids: [id], label, error: () => '无效' })
+      broken('hdhive_checkin_cron', 'Cron 表达式')
+      broken('forward_rex_session_ttl_days', 'Rex 会话有效期')
+      broken('settings_webhook_allowed_ips', '允许的来源 IP')
+      store.setField('hdhive_checkin_cron', 'x')
+      store.setField('forward_rex_session_ttl_days', 0)
+      store.setField('settings_webhook_allowed_ips', ['bad'])
+
+      expect(store.fieldIssues.map((i) => i.service)).toEqual(['webhook', 'forward', 'hdhive'])
+      store.setActiveService('forward')
+      expect(store.fieldIssues.map((i) => i.service)).toEqual(['forward', 'webhook', 'hdhive'])
+    })
+
+    it('同一个字段重新登记（面板重新打开）时替换旧的校验', async () => {
+      currentMockApi.mocks.configLoad.mockResolvedValue({ config: {} })
+      const store = await getStore()
+      await store.loadConfig()
+      store.registerFieldCheck({
+        ids: ['hdhive_checkin_cron'],
+        label: 'Cron 表达式',
+        error: () => '旧',
+      })
+      store.registerFieldCheck({
+        ids: ['hdhive_checkin_cron'],
+        label: 'Cron 表达式',
+        error: () => '新',
+      })
+      store.setField('hdhive_checkin_cron', 'x')
+
+      expect(store.fieldIssues.map((i) => i.message)).toEqual(['新'])
     })
   })
 

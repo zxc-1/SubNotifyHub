@@ -227,6 +227,18 @@ const windowRange = computed(() => {
   return { a, b, ok: a != null && b != null && a < b }
 })
 
+// 和后端一样：每一端都要是 HH:MM（清空也算无效），开始要早于结束；不管调度方式是什么都校验。
+const windowError = computed(() => {
+  const { a, b } = windowRange.value
+  if (a == null || b == null) return '开始和结束时间都要填'
+  return a < b ? '' : '开始时间必须早于结束时间，不支持跨午夜'
+})
+store.registerFieldCheck({
+  ids: ['hdhive_checkin_random_window_start', 'hdhive_checkin_random_window_end'],
+  label: '时间窗口',
+  error: () => windowError.value,
+})
+
 const cronErr = computed(() => cronError(String(store.current.hdhive_checkin_cron ?? '')))
 
 const scheduleMeta = computed(() => {
@@ -809,8 +821,8 @@ onBeforeUnmount(() => {
                   aria-label="随机窗口结束时间"
                 />
               </div>
-              <p v-if="!windowRange.ok" class="form-error" role="alert">
-                开始时间必须早于结束时间，不支持跨午夜，否则保存会失败。
+              <p v-if="windowError" class="form-error" role="alert">
+                {{ windowError }}，否则保存会失败。
               </p>
               <span v-else class="form-hint">按容器本地时区计算。</span>
             </div>

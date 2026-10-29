@@ -579,6 +579,11 @@ export function serviceForFieldId(id: string): ServiceId | null {
   return ID_TO_ENTRY[id]?.service ?? null
 }
 
+/** 后端报错里的 group.field → 前端字段 id */
+export function fieldIdFor(group: string, field: string): string | null {
+  return GROUP_FIELD_TO_ID[`${group}:${field}`] ?? null
+}
+
 export function fieldsForService(serviceId: ServiceId): Array<{ id: string } & FieldMeta> {
   return Object.entries(FIELD_REGISTRY)
     .filter(([, meta]) => meta.service === serviceId)
