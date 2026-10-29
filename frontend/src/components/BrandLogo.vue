@@ -1,9 +1,10 @@
 <script setup lang="ts">
 // components/BrandLogo.vue —— 服务和客户端的品牌图标（纯装饰，aria-hidden）
 // 有官方图标的一律用官方的，首页服务卡和配置页共用这一份，别再各画各的：
-// - 有官方应用图标（App Store 图标，打包为本地资源，不外链）：直接显示。
+// - 有官方应用图标（App Store 图标，打包为本地资源，不外链）：直接显示。Forward、Rex 取自各自官网链到的 App Store 页面。
+// - 官方标志是横版透明底的（MediaHelp，取自它自带 Web 界面的 /icon.png）：整张放在底板上，不按方块裁切。
 // - 只有官方标志、没有应用图标（Android / Apple / HarmonyOS，取自 Simple Icons，CC0）：标志放在品牌色方块上。
-// - 认不出官方标志的（MediaHelp、Forward）：字形 + 渐变方块，和 Rapid 来源图标的回退一致。
+// - 图标加载失败时退回字形 + 渐变方块，和 Rapid 来源图标的回退一致。
 // variant="mark" 只画标志本身（Telegram Bot 头像用），没有标志时退回方块。
 
 import { computed, ref, watch } from 'vue'
@@ -13,6 +14,9 @@ import logoCloud115 from '@/assets/brands/cloud115.png'
 import logoClouddrive2 from '@/assets/brands/clouddrive2.png'
 import logoAlipay from '@/assets/brands/alipay.png'
 import logoWechat from '@/assets/brands/wechat.png'
+import logoMediahelp from '@/assets/brands/mediahelp.png'
+import logoForward from '@/assets/brands/forward.png'
+import logoRex from '@/assets/brands/rex.png'
 
 export type BrandName =
   | 'emby'
@@ -26,9 +30,12 @@ export type BrandName =
   | 'harmonyos'
   | 'mediahelp'
   | 'forward'
+  | 'rex'
 
 interface Brand {
   icon?: string
+  // 图标不是铺满方块的应用图标时，整张放在这个底色上
+  plate?: string
   // 官方标志的 SVG path（24×24），和它在方块上的配色
   mark?: { d: string; color: string; ink: string; bg: string }
   glyph: string
@@ -87,8 +94,16 @@ const BRANDS: Record<BrandName, Brand> = {
     from: '#e63b3b',
     to: '#b51f2e',
   },
-  mediahelp: { glyph: 'M', from: '#ef5350', to: '#c62828' },
-  forward: { glyph: '↗', from: '#ff8f1f', to: '#e65c00' },
+  // 底色取 MediaHelp 自己界面的深色背景（它默认深色主题）
+  mediahelp: {
+    icon: logoMediahelp,
+    plate: '#0d0d10',
+    glyph: 'M',
+    from: '#3969c8',
+    to: '#d856c9',
+  },
+  forward: { icon: logoForward, glyph: 'F', from: '#3a3a3c', to: '#111113' },
+  rex: { icon: logoRex, glyph: 'R', from: '#3a3a3c', to: '#1c1c1e' },
 }
 
 const props = withDefaults(
@@ -105,6 +120,7 @@ watch(
   },
 )
 const showIcon = computed(() => props.variant === 'tile' && !!brand.value.icon && !failed.value)
+const isPlate = computed(() => showIcon.value && !!brand.value.plate)
 const showMark = computed(() => !showIcon.value && !!brand.value.mark)
 const bareMark = computed(() => props.variant === 'mark' && !!brand.value.mark)
 const glyphSize = computed(() => {
@@ -128,12 +144,12 @@ const glyphSize = computed(() => {
   <span
     v-else
     class="brand-logo"
-    :class="{ 'is-muted': muted, 'has-icon': showIcon, 'has-mark': showMark }"
+    :class="{ 'is-muted': muted, 'has-icon': showIcon, 'is-plate': isPlate, 'has-mark': showMark }"
     :style="{
       '--logo-size': `${size}px`,
       '--logo-from': brand.from,
       '--logo-to': brand.to,
-      '--logo-bg': brand.mark?.bg,
+      '--logo-bg': brand.mark?.bg ?? brand.plate,
       '--logo-glyph': `${glyphSize}px`,
     }"
     :data-brand="name"
@@ -196,6 +212,14 @@ const glyphSize = computed(() => {
   height: 100%;
   display: block;
   object-fit: cover;
+}
+.brand-logo.is-plate {
+  background: var(--logo-bg);
+}
+.brand-logo.is-plate img {
+  width: 80%;
+  height: 80%;
+  object-fit: contain;
 }
 .brand-logo svg {
   width: 56%;

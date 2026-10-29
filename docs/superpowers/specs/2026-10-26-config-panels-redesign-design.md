@@ -383,7 +383,10 @@ Forward 的说明句已被单测逐句锁定，所以本面板只改外观，不
 - App Store 图标打包到本地（不外链）：Emby、Telegram、115、CloudDrive2、支付宝、微信。
 - Android、Apple、HarmonyOS 用 Simple Icons（CC0）的官方字形，放在品牌色底块上；Telegram Bot 头像保留圆形官方标。
 - TMDB 用官方字标，不改动，并带上署名句。
-- MediaHelp 和 Forward 找不到可确认的官方标志，保留字形底块，和 Rapid 来源的兜底一致。
+- MediaHelp 用它自带 Web 界面的 `/icon.png`（取自本机部署的 `murongyun574/mh-private` 容器；manifest 里登记的 PWA 图标文件不存在）。这是横版透明底的标志，整张放在深色底板上（`plate`，取 MediaHelp 自己的深色背景色），不按方块裁切。
+- Forward、Rex 用 App Store 图标。Forward 官网 `forward.inch.red` 链到 id6503940939（「Forward - 新视界」），这个页面目前打不开（cn 区 404，iTunes Lookup 各区都查不到），图标取自第三方应用目录引用的 Apple CDN（mzstatic）地址，和官网的 `logo-white.png` 核对过是同一个标志。Rex 官网 `rexnow.tv` 链到 id6801583759（「Rex - 聚合媒体播放器」）。
+- Forward 面板拓扑图的两个客户端节点从线性图标换成这两个官方图标；订阅桥停用时两个客户端变灰，MediaHelp 不变灰（通知回调不受总开关影响）。
+- 图标加载失败时仍退回字形底块，和 Rapid 来源的兜底一致。
 
 ### 后端修复（对应「后续事项」）
 
@@ -424,4 +427,4 @@ Forward 的说明句已被单测逐句锁定，所以本面板只改外观，不
 ### 验证
 
 - 后端：`npm run pr:gate` 通过（ruff、编译、ban-patterns、分层、模块化、静默异常、pyright 基线不变；unit 6235 passed / 2 skipped；contract 98；integration 60）。每条修复先写 RED 测试再改。
-- 前端：vue-tsc、eslint 通过；vitest 995/995；Playwright 67/67；模板里中文换行检查无问题。
+- 前端：vue-tsc、eslint 通过；vitest 995/995；Playwright 67/67；模板里中文换行检查无问题。补上 MediaHelp、Forward、Rex 官方图标后 vitest 1001/1001（新增 `BrandLogo.test.ts` 和 Forward 拓扑图的图标用例），首页服务卡和 Forward 拓扑图在深色、亮色、桥停用、390px 下截图看过。

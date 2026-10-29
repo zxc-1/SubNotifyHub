@@ -90,6 +90,15 @@ describe('Forward / Rex shared subscription panel', () => {
     expect(wrapper.text()).toContain('反向代理')
   })
 
+  it('draws both clients and the upstream with their official app icons', async () => {
+    const { wrapper } = await mountPanel()
+    const brands = wrapper
+      .findAll('.fwd-topo [data-brand]')
+      .map((el) => el.attributes('data-brand'))
+
+    expect(brands).toEqual(['forward', 'rex', 'mediahelp'])
+  })
+
   it('explains the bound Rex account and session separately from Forward and callbacks', async () => {
     const { wrapper } = await mountPanel()
     const sections = wrapper.findAll('details')

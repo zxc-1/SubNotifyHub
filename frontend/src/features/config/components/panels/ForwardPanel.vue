@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // features/config/components/panels/ForwardPanel.vue —— Forward / Rex 共享订阅桥
 // 主体是一张拓扑图：左边两个客户端（Forward 用 Token，Rex 用登录会话）汇进中间的订阅桥，桥再连到上游 MediaHelp。
+// 三个节点都用官方图标（BrandLogo）；桥停用时两个客户端的图标变灰，MediaHelp 回调不受影响所以不变灰。
 // 接入地址直接写在客户端节点上；下面是共享的订阅行为和四组低频设置。
 // 旧版蓝本：static/admin_config/src/pages/forward.js render()
 // 说明句多数被 ForwardPanel.test.ts 逐句锁定：这里只改外观和补缺失的内容，不改原有措辞。
@@ -193,7 +194,7 @@ async function onTest(): Promise<void> {
         <div class="cfg-card fwd-topo" :class="{ off: !bridgeEnabled }">
           <div class="fwd-clients">
             <div class="fwd-client" :data-warn="forwardAllowsAnonymous">
-              <span class="fwd-client-icon" aria-hidden="true" v-html="ICON.phone" />
+              <BrandLogo name="forward" :size="36" :muted="!bridgeEnabled" />
               <div class="fwd-client-name">
                 <b>Forward</b>
                 <small>{{ forwardAllowsAnonymous ? '匿名可访问' : '需 X-Forward-Token' }}</small>
@@ -210,7 +211,7 @@ async function onTest(): Promise<void> {
               </div>
             </div>
             <div class="fwd-client">
-              <span class="fwd-client-icon" aria-hidden="true" v-html="ICON.monitor" />
+              <BrandLogo name="rex" :size="36" :muted="!bridgeEnabled" />
               <div class="fwd-client-name">
                 <b>Rex</b>
                 <small>登录会话</small>
@@ -458,19 +459,6 @@ async function onTest(): Promise<void> {
 }
 .fwd-client[data-warn='true'] {
   border-color: color-mix(in srgb, var(--state-warning) 45%, var(--border));
-}
-.fwd-client-icon {
-  display: inline-grid;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-  border-radius: 11px;
-  color: var(--muted);
-  background: color-mix(in srgb, var(--text) 7%, transparent);
-}
-.fwd-client-icon :deep(svg) {
-  width: 17px;
-  height: 17px;
 }
 .fwd-client-name {
   display: flex;
