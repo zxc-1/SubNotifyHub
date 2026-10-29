@@ -139,6 +139,8 @@ export interface GroupListItem {
   // 后端 GroupSummaryItem 实际字段（services/dedup/api/_schemas/groups.py）
   media_title?: string
   media_id?: string | null
+  /** POST /groups/media 的键：通常等于 media_id；集号不是 SxxExx 的剧集为 tmdb:<id>|tv */
+  media_lookup_id?: string | null
   recommended_file_id?: string
   best_score?: number | null
   worst_score?: number | null

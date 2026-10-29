@@ -13,6 +13,7 @@ from ..models.media import MediaFile
 from ..models.provenance import MediaProvenance
 from ..stores.result_index_store import SORT_COLUMNS, ResultIndexStore
 from .file_ops import FileDetail
+from .group_media_enrichment import media_lookup_id
 
 logger = get_biz_logger_adapter(__name__)
 
@@ -111,6 +112,7 @@ class IndexService:
         if detail is None:
             return None
         group_payload = _group_detail_payload(detail.group, api_prefix=api_prefix)
+        group_payload["media_lookup_id"] = _group_media_lookup_id(detail.group, detail.files)
         group_payload["files"] = [_group_file_payload(file) for file in detail.files]
         return group_payload
 
@@ -238,9 +240,15 @@ def _group_summary_payload(group: IndexedGroup, *, api_prefix: str) -> dict[str,
     }
 
 
+def _group_media_lookup_id(group: IndexedGroup, files: Sequence[IndexedFile]) -> str | None:
+    paths = [path for file in files for path in (_display_path(file), file.path, file.name)]
+    return media_lookup_id(group.media_id, media_type=group.media_type, paths=paths)
+
+
 def _group_listing_payload(group: IndexedGroup, files: Sequence[IndexedFile], *, api_prefix: str) -> dict[str, Any]:
     return {
         **_group_summary_payload(group, api_prefix=api_prefix),
+        "media_lookup_id": _group_media_lookup_id(group, files),
         "files": [_group_file_payload(file) for file in files],
     }
 

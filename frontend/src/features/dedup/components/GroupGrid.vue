@@ -6,6 +6,7 @@ import { storeToRefs } from 'pinia'
 import EmptyState from '@/components/EmptyState.vue'
 import { useDedupStore } from '../store'
 import { formatNumber } from '../utils'
+import { mediaKeyOf } from '../groupView'
 import GroupCard from './GroupCard.vue'
 
 const store = useDedupStore()
@@ -59,7 +60,7 @@ function next(): void {
         v-for="g in groups.items"
         :key="g.group_id"
         :group="g"
-        :media="g.media_id ? media[String(g.media_id)] : undefined"
+        :media="media[mediaKeyOf(g)]"
         :compact="groups.density === 'compact'"
         @open="onOpen"
       />

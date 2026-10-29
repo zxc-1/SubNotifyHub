@@ -67,6 +67,7 @@ _NO_SCHEMA_ROUTES = {
     ("POST", "/api/dedup/select/preview"),
     ("GET", "/api/dedup/export/csv"),
     ("GET", "/api/dedup/poster"),
+    ("GET", "/api/dedup/groups/media/image"),
 }
 _SSE_ROUTE = ("GET", "/api/dedup/scan/{task_id}/sse")
 
@@ -165,10 +166,10 @@ def test_dedup_route_inventory_and_response_model_contract() -> None:
     route_keys = {_route_key(route) for route in routes}
 
     # baseline: whitelist(#210) 删除后 48 条 dedup 路由 + POST /groups/media（重复组媒体信息懒加载）
-    # = 49 条, 其中 45 条带显式 response_model
-    assert len(routes) == 49
-    assert sum(isinstance(route, DedupAPIRoute) for route in routes) == 49
-    assert _count_explicit_response_model_decorators() == 45
+    # + GET /groups/media/image（海报懒加载重定向，无 schema）= 50 条, 其中 46 处显式写了 response_model
+    assert len(routes) == 50
+    assert sum(isinstance(route, DedupAPIRoute) for route in routes) == 50
+    assert _count_explicit_response_model_decorators() == 46
 
     assert _SSE_ROUTE in route_keys
     assert _NO_SCHEMA_ROUTES <= route_keys

@@ -41,6 +41,17 @@ export function episodeMarker(g: Pick<GroupListItem, 'media_id' | 'representativ
   return fromTitle ? fromTitle[0].replace(/[\s._-]+/g, '').toUpperCase() : ''
 }
 
+/** 反查片名 / 海报用的键（store.media 的键）。不用 media_id：「第01集」这类剧集的 media_id 是裸 id，会被同号电影顶掉 */
+export function mediaKeyOf(g: Pick<GroupListItem, 'media_lookup_id'>): string {
+  return String(g.media_lookup_id ?? '').trim()
+}
+
+/** 剧集判定：集号、扫描类型、反查键的 |tv、TMDB 反查结果，任一成立即是剧集 */
+export function isTvGroup(g: GroupListItem, media: DedupMediaInfo | undefined): boolean {
+  if (episodeMarker(g) || g.media_type === 'tv' || g.media_type === 'series') return true
+  return mediaKeyOf(g).endsWith('|tv') || (!!media?.matched && media.kind === 'tv')
+}
+
 export interface GroupDisplay {
   title: string
   year: number | null

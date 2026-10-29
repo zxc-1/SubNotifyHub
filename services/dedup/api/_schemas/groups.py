@@ -58,11 +58,13 @@ class GroupFileItem(_StrictData):
 
 
 class GroupSummaryItem(_StrictData):
-    """``GET /groups`` 列表元素：组汇总 13 字段 + 本组文件（卡片直接列出每个版本）。"""
+    """``GET /groups`` 列表元素：组汇总 13 字段 + 反查键 + 本组文件（卡片直接列出每个版本）。"""
 
     group_id: str
     media_title: str
     media_id: Optional[str] = None
+    # POST /groups/media 的键：通常等于 media_id；裸 tmdb:<id> 但确认是剧集时为 tmdb:<id>|tv
+    media_lookup_id: Optional[str] = None
     media_type: str
     match_type: str
     file_count: int
@@ -113,11 +115,12 @@ class GroupListData(_StrictData):
 
 
 class GroupDetailData(_StrictData):
-    """``GET /groups/{id}`` 的 ``data`` 子结构 (12 + files[])。"""
+    """``GET /groups/{id}`` 的 ``data`` 子结构 (13 + 反查键 + files[])。"""
 
     group_id: str
     media_title: str
     media_id: Optional[str] = None
+    media_lookup_id: Optional[str] = None
     media_type: str
     match_type: str
     file_count: int
@@ -132,7 +135,10 @@ class GroupDetailData(_StrictData):
 
 
 class GroupMediaInfoItem(_StrictData):
-    """``POST /groups/media`` 单个 media_id 的反查结果；未匹配时除 ``matched`` 外全为 null。"""
+    """``POST /groups/media`` 单个反查键的结果；未匹配时除 ``matched`` 外全为 null。
+
+    ``poster_url`` / ``backdrop_url`` 是懒加载端点 ``GET /groups/media/image`` 的 URL，加载时才暖进本地缓存。
+    """
 
     matched: bool
     kind: Optional[Literal["movie", "tv"]] = None
@@ -144,7 +150,7 @@ class GroupMediaInfoItem(_StrictData):
 
 
 class GroupMediaData(_StrictData):
-    """``POST /groups/media`` 的 ``data``：键为请求里的原始 media_id，每个请求的 media_id 都有一项。"""
+    """``POST /groups/media`` 的 ``data``：键为请求里的原始反查键（列表项 ``media_lookup_id``），每个键都有一项。"""
 
     items: Dict[str, GroupMediaInfoItem]
 

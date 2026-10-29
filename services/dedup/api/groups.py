@@ -3,7 +3,8 @@
 
 Endpoints:
 - GET /groups - Get duplicate groups list with pagination, sorting and filtering
-- POST /groups/media - Lazy-resolve TMDB title/year/rating/poster for groups by media_id
+- POST /groups/media - Lazy-resolve TMDB title/year/rating/poster for groups by media_lookup_id
+- GET /groups/media/image - Lazy-load a TMDB poster/backdrop through poster_cache (302 redirect)
 - GET /groups/{group_id} - Get duplicate group detail with all files
 """
 
@@ -11,12 +12,11 @@ from __future__ import annotations
 
 import copy
 import re
-from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 
 from ._schemas import (
     GetGroupDetailResponse,
@@ -329,10 +329,34 @@ async def resolve_group_media(request: Request, user: str = Depends(get_admin_us
         return media_ids
     log_fetch(logger, f"反查重复组媒体信息 - 数量={len(media_ids)}")
 
-    from services.dedup.services.group_media_enrichment import resolve_group_media_infos
+    from services.dedup.services.group_media_enrichment import media_info_payload, resolve_group_media_infos
 
-    infos = await resolve_group_media_infos(media_ids, poster_cache=getattr(request.app.state, "poster_cache", None))
-    return _success_response({"items": {media_id: asdict(info) for media_id, info in infos.items()}})
+    infos = await resolve_group_media_infos(media_ids)
+    return _success_response({"items": media_info_payload(infos, api_prefix=_api_prefix_from_request(request))})
+
+
+@router.get("/groups/media/image", response_class=RedirectResponse, response_model=None)
+async def get_group_media_image(
+    request: Request,
+    media_id: str = Query(..., description="反查键，与 POST /groups/media 的键一致"),
+    variant: str = Query(..., description="poster 或 backdrop"),
+    user: str = Depends(get_admin_user),
+) -> Any:
+    """重复组 TMDB 海报 / 背景图的懒加载入口：每次加载都暖进 poster_cache 并重定向到本地 URL。
+
+    已缓存时暖图只是一次 stat；缓存文件被淘汰后会重新下载，图片不会 404。暖图失败重定向到 TMDB 图床，
+    TMDB 没有该图时 404（前端退回类型占位图）。
+    """
+    del user
+    if variant not in {"poster", "backdrop"}:
+        return JSONResponse(status_code=400, content=_error_response("dedup.groups.invalid_media_image_variant", "variant 只能是 poster 或 backdrop"))
+
+    from services.dedup.services.group_media_enrichment import resolve_media_image
+
+    url = await resolve_media_image(media_id, variant, poster_cache=getattr(request.app.state, "poster_cache", None))
+    if not url:
+        return JSONResponse(status_code=404, content=_error_response("dedup.groups.media_image_not_found", "该作品在 TMDB 没有这张图"))
+    return RedirectResponse(url, status_code=302)
 
 
 @router.get("/groups/{group_id}", response_class=JSONResponse, response_model=GetGroupDetailResponse)

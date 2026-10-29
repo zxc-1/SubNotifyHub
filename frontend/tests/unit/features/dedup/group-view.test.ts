@@ -2,7 +2,8 @@
 // 存储位置要和片源分开：现状把 source（REMUX / WEB-DL）裸放在末尾，看起来像「存在哪里」。
 
 import { describe, expect, it } from 'vitest'
-import { episodeMarker, groupDisplay, isRecommendedFile, sortVersions, storageLocation, versionTags } from '@/features/dedup/groupView'
+import type { GroupListItem } from '@/features/dedup/api'
+import { episodeMarker, groupDisplay, isRecommendedFile, isTvGroup, mediaKeyOf, sortVersions, storageLocation, versionTags } from '@/features/dedup/groupView'
 
 describe('sortVersions', () => {
   it('保留版本在最前，其余按质量分从高到低；同分保持原顺序；不改入参', () => {
@@ -41,6 +42,34 @@ describe('episodeMarker', () => {
     expect(episodeMarker({ media_id: 'tmdb:208627|S01E03', representative_title: '繁花' })).toBe('S01E03')
     expect(episodeMarker({ media_id: 'tmdb:1', representative_title: '小谢尔顿 (2017) – S03E19 – 第 19 集' })).toBe('S03E19')
     expect(episodeMarker({ media_id: 'tmdb:693134', representative_title: '沙丘2 (2024)' })).toBe('')
+  })
+})
+
+describe('mediaKeyOf', () => {
+  const item = (media_id: string, media_lookup_id?: string | null): GroupListItem => ({ group_id: 'g', file_count: 2, total_size: 1, reclaimable_size: 1, media_id, media_lookup_id })
+
+  it('取后端给的反查键（剧集带 |tv），不是 media_id；没有键时为空串', () => {
+    expect(mediaKeyOf(item('tmdb:94029', 'tmdb:94029|tv'))).toBe('tmdb:94029|tv')
+    expect(mediaKeyOf(item('tmdb:1', ' tmdb:1 '))).toBe('tmdb:1')
+    expect(mediaKeyOf(item('', null))).toBe('')
+    expect(mediaKeyOf(item('tmdb:1'))).toBe('')
+  })
+})
+
+describe('isTvGroup', () => {
+  const base = { group_id: 'g', file_count: 2, total_size: 1, reclaimable_size: 1, media_type: 'movie', representative_title: '庆余年 第01集' }
+
+  it('集号、扫描类型、反查键的 |tv、TMDB 判定为剧集，任一成立都算剧集', () => {
+    expect(isTvGroup({ ...base, media_id: 'tmdb:1|S01E01' }, undefined)).toBe(true)
+    expect(isTvGroup({ ...base, media_type: 'tv' }, undefined)).toBe(true)
+    expect(isTvGroup({ ...base, media_type: 'series' }, undefined)).toBe(true)
+    expect(isTvGroup({ ...base, media_lookup_id: 'tmdb:94029|tv' }, undefined)).toBe(true)
+    expect(isTvGroup(base, { matched: true, kind: 'tv', title: '庆余年', year: 2019, rating: null, poster_url: null, backdrop_url: null })).toBe(true)
+  })
+
+  it('都不成立时按电影', () => {
+    expect(isTvGroup({ ...base, media_lookup_id: 'tmdb:693134' }, undefined)).toBe(false)
+    expect(isTvGroup(base, { matched: true, kind: 'movie', title: '沙丘2', year: 2024, rating: null, poster_url: null, backdrop_url: null })).toBe(false)
   })
 })
 

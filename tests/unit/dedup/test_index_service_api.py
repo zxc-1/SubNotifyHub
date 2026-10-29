@@ -183,6 +183,36 @@ def test_groups_list_items_carry_version_files_like_detail(monkeypatch: pytest.M
     assert [(f["file_id"], f["resolution"], f["is_recommended"]) for f in listed] == [("file-1", "2160p", True), ("file-2", "1080p", False)]
 
 
+def test_groups_list_and_detail_carry_media_lookup_id_with_tv_hint(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """集号写成「第01集」的剧集组，扫描结果是裸 tmdb:<id> + movie；反查键要带上 |tv，不能被同号电影顶掉片名。"""
+    store = _install_index_service(monkeypatch, tmp_path / "scan_history.db")
+    movie = _group("movie-1", files=[_media_file("m1", path="/movies/沙丘2 (2024) {tmdb-42}/Dune.Part.Two.2024.2160p.mkv")])
+    show = _group(
+        "show-1",
+        files=[
+            _media_file("s1", path="/tv/庆余年 (2019) {tmdb-94029}/Season 1/庆余年 第01集.2160p.mkv"),
+            _media_file("s2", path="/tv/庆余年 (2019) {tmdb-94029}/Season 1/庆余年 第01集.720p.mkv"),
+        ],
+    )
+    show.media_id = "tmdb:94029"
+    episode = _group("episode-1", files=[_media_file("e1", path="/tv/Show/Season 1/Show.S01E03.mkv")])
+    episode.media_id = "tmdb:7|S01E03"
+    episode.media_type = "tv"
+    unknown = _group("unknown-1", files=[_media_file("u1", path="/library/clip.mkv")])
+    unknown.media_id = ""
+    _run(store.replace_task_snapshot("task-1", [movie, show, episode, unknown]))
+
+    with _make_client() as client:
+        listing = client.get("/admin/api/dedup/groups?task_id=task-1&page_size=10")
+        detail = client.get("/admin/api/dedup/groups/show-1?task_id=task-1")
+
+    assert listing.status_code == 200
+    lookup_ids = {group["group_id"]: group["media_lookup_id"] for group in listing.json()["data"]["groups"]}
+    assert lookup_ids == {"movie-1": "tmdb:42", "show-1": "tmdb:94029|tv", "episode-1": "tmdb:7|S01E03", "unknown-1": None}
+    assert detail.status_code == 200
+    assert detail.json()["data"]["media_lookup_id"] == "tmdb:94029|tv"
+
+
 def test_file_recommend_persists_keep_choice_to_sql_index(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """「保留」选择必须写进 SQL 索引：组详情、列表和清理计划都读它，只改内存里的扫描结果副本等于没改。"""
     store = _install_index_service(monkeypatch, tmp_path / "scan_history.db")

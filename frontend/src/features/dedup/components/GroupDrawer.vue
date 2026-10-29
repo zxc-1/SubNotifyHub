@@ -14,7 +14,7 @@ import { useToast } from '@/composables/useToast'
 import { useDedupStore } from '../store'
 import type { GroupListItem } from '../api'
 import { formatBytes, matchTypeLabel } from '../utils'
-import { episodeMarker, groupDisplay, sortVersions, storageLocation } from '../groupView'
+import { episodeMarker, groupDisplay, isTvGroup, mediaKeyOf, sortVersions, storageLocation } from '../groupView'
 import { planCounts, type CleanPlanItemView } from '../cleanPlanView'
 import VersionCompare from './VersionCompare.vue'
 import CleanPlanPreview from './CleanPlanPreview.vue'
@@ -30,14 +30,14 @@ const currentTaskId = computed(() => store.groups.task_id || store.scan.task_id 
 const group = computed<GroupListItem | null>(
   () => detail.value ?? store.groups.items.find((g) => g.group_id === drawer.value.groupId) ?? null,
 )
-const view = computed(() => {
-  const g = group.value
-  if (!g) return null
-  return groupDisplay(g, g.media_id ? store.media[String(g.media_id)] : undefined)
+const media = computed(() => {
+  const key = group.value ? mediaKeyOf(group.value) : ''
+  return key ? store.media[key] : undefined
 })
+const view = computed(() => (group.value ? groupDisplay(group.value, media.value) : null))
 const heroBg = computed(() => view.value?.backdrop || view.value?.poster || null)
 const episode = computed(() => (group.value ? episodeMarker(group.value) : ''))
-const isTv = computed(() => !!episode.value || group.value?.media_type === 'tv' || group.value?.media_type === 'series')
+const isTv = computed(() => (group.value ? isTvGroup(group.value, media.value) : false))
 const similar = computed(() => detail.value?.match_type === 'similarity')
 
 const MATCH_HINT: Record<string, string> = {

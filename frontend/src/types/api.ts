@@ -746,6 +746,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/api/dedup/groups/media/image": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Group Media Image
+         * @description 重复组 TMDB 海报 / 背景图的懒加载入口：每次加载都暖进 poster_cache 并重定向到本地 URL。
+         *
+         *     已缓存时暖图只是一次 stat；缓存文件被淘汰后会重新下载，图片不会 404。暖图失败重定向到 TMDB 图床，
+         *     TMDB 没有该图时 404（前端退回类型占位图）。
+         */
+        get: operations["get_group_media_image_admin_api_dedup_groups_media_image_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/api/dedup/monitor/config": {
         parameters: {
             query?: never;
@@ -2741,6 +2764,29 @@ export interface paths {
          *     单个 id 反查失败或 TMDB 未配置时该项 ``matched=false``，整体仍返回 200。
          */
         post: operations["resolve_group_media_api_dedup_groups_media_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/dedup/groups/media/image": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Group Media Image
+         * @description 重复组 TMDB 海报 / 背景图的懒加载入口：每次加载都暖进 poster_cache 并重定向到本地 URL。
+         *
+         *     已缓存时暖图只是一次 stat；缓存文件被淘汰后会重新下载，图片不会 404。暖图失败重定向到 TMDB 图床，
+         *     TMDB 没有该图时 404（前端退回类型占位图）。
+         */
+        get: operations["get_group_media_image_api_dedup_groups_media_image_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -4937,7 +4983,7 @@ export interface components {
         };
         /**
          * GroupDetailData
-         * @description ``GET /groups/{id}`` 的 ``data`` 子结构 (12 + files[])。
+         * @description ``GET /groups/{id}`` 的 ``data`` 子结构 (13 + 反查键 + files[])。
          */
         GroupDetailData: {
             /** Best Score */
@@ -4954,6 +5000,8 @@ export interface components {
             match_type: string;
             /** Media Id */
             media_id?: string | null;
+            /** Media Lookup Id */
+            media_lookup_id?: string | null;
             /** Media Title */
             media_title: string;
             /** Media Type */
@@ -5073,7 +5121,7 @@ export interface components {
         };
         /**
          * GroupMediaData
-         * @description ``POST /groups/media`` 的 ``data``：键为请求里的原始 media_id，每个请求的 media_id 都有一项。
+         * @description ``POST /groups/media`` 的 ``data``：键为请求里的原始反查键（列表项 ``media_lookup_id``），每个键都有一项。
          */
         GroupMediaData: {
             /** Items */
@@ -5083,7 +5131,9 @@ export interface components {
         };
         /**
          * GroupMediaInfoItem
-         * @description ``POST /groups/media`` 单个 media_id 的反查结果；未匹配时除 ``matched`` 外全为 null。
+         * @description ``POST /groups/media`` 单个反查键的结果；未匹配时除 ``matched`` 外全为 null。
+         *
+         *     ``poster_url`` / ``backdrop_url`` 是懒加载端点 ``GET /groups/media/image`` 的 URL，加载时才暖进本地缓存。
          */
         GroupMediaInfoItem: {
             /** Backdrop Url */
@@ -5121,7 +5171,7 @@ export interface components {
         };
         /**
          * GroupSummaryItem
-         * @description ``GET /groups`` 列表元素：组汇总 13 字段 + 本组文件（卡片直接列出每个版本）。
+         * @description ``GET /groups`` 列表元素：组汇总 13 字段 + 反查键 + 本组文件（卡片直接列出每个版本）。
          */
         GroupSummaryItem: {
             /** Best Score */
@@ -5138,6 +5188,8 @@ export interface components {
             match_type: string;
             /** Media Id */
             media_id?: string | null;
+            /** Media Lookup Id */
+            media_lookup_id?: string | null;
             /** Media Title */
             media_title: string;
             /** Media Type */
@@ -6999,6 +7051,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DedupSuccessEnvelope_GroupMediaData_"];
+                };
+            };
+        };
+    };
+    get_group_media_image_admin_api_dedup_groups_media_image_get: {
+        parameters: {
+            query: {
+                /** @description 反查键，与 POST /groups/media 的键一致 */
+                media_id: string;
+                /** @description poster 或 backdrop */
+                variant: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            307: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -9936,6 +10020,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DedupSuccessEnvelope_GroupMediaData_"];
+                };
+            };
+        };
+    };
+    get_group_media_image_api_dedup_groups_media_image_get: {
+        parameters: {
+            query: {
+                /** @description 反查键，与 POST /groups/media 的键一致 */
+                media_id: string;
+                /** @description poster 或 backdrop */
+                variant: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            307: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

@@ -1808,7 +1808,7 @@
       },
       "GroupDetailData": {
         "additionalProperties": false,
-        "description": "``GET /groups/{id}`` 的 ``data`` 子结构 (12 + files[])。",
+        "description": "``GET /groups/{id}`` 的 ``data`` 子结构 (13 + 反查键 + files[])。",
         "properties": {
           "best_score": {
             "anyOf": [
@@ -1854,6 +1854,17 @@
               }
             ],
             "title": "Media Id"
+          },
+          "media_lookup_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Media Lookup Id"
           },
           "media_title": {
             "title": "Media Title",
@@ -2232,7 +2243,7 @@
       },
       "GroupMediaData": {
         "additionalProperties": false,
-        "description": "``POST /groups/media`` 的 ``data``：键为请求里的原始 media_id，每个请求的 media_id 都有一项。",
+        "description": "``POST /groups/media`` 的 ``data``：键为请求里的原始反查键（列表项 ``media_lookup_id``），每个键都有一项。",
         "properties": {
           "items": {
             "additionalProperties": {
@@ -2250,7 +2261,7 @@
       },
       "GroupMediaInfoItem": {
         "additionalProperties": false,
-        "description": "``POST /groups/media`` 单个 media_id 的反查结果；未匹配时除 ``matched`` 外全为 null。",
+        "description": "``POST /groups/media`` 单个反查键的结果；未匹配时除 ``matched`` 外全为 null。\n\n``poster_url`` / ``backdrop_url`` 是懒加载端点 ``GET /groups/media/image`` 的 URL，加载时才暖进本地缓存。",
         "properties": {
           "backdrop_url": {
             "anyOf": [
@@ -2368,7 +2379,7 @@
       },
       "GroupSummaryItem": {
         "additionalProperties": false,
-        "description": "``GET /groups`` 列表元素：组汇总 13 字段 + 本组文件（卡片直接列出每个版本）。",
+        "description": "``GET /groups`` 列表元素：组汇总 13 字段 + 反查键 + 本组文件（卡片直接列出每个版本）。",
         "properties": {
           "best_score": {
             "anyOf": [
@@ -2414,6 +2425,17 @@
               }
             ],
             "title": "Media Id"
+          },
+          "media_lookup_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Media Lookup Id"
           },
           "media_title": {
             "title": "Media Title",
@@ -6025,6 +6047,56 @@
           }
         },
         "summary": "Resolve Group Media",
+        "tags": [
+          "dedup",
+          "groups"
+        ]
+      }
+    },
+    "/admin/api/dedup/groups/media/image": {
+      "get": {
+        "description": "重复组 TMDB 海报 / 背景图的懒加载入口：每次加载都暖进 poster_cache 并重定向到本地 URL。\n\n已缓存时暖图只是一次 stat；缓存文件被淘汰后会重新下载，图片不会 404。暖图失败重定向到 TMDB 图床，\nTMDB 没有该图时 404（前端退回类型占位图）。",
+        "operationId": "get_group_media_image_admin_api_dedup_groups_media_image_get",
+        "parameters": [
+          {
+            "description": "反查键，与 POST /groups/media 的键一致",
+            "in": "query",
+            "name": "media_id",
+            "required": true,
+            "schema": {
+              "description": "反查键，与 POST /groups/media 的键一致",
+              "title": "Media Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "poster 或 backdrop",
+            "in": "query",
+            "name": "variant",
+            "required": true,
+            "schema": {
+              "description": "poster 或 backdrop",
+              "title": "Variant",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "307": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Group Media Image",
         "tags": [
           "dedup",
           "groups"
@@ -9999,6 +10071,56 @@
           }
         },
         "summary": "Resolve Group Media",
+        "tags": [
+          "dedup",
+          "groups"
+        ]
+      }
+    },
+    "/api/dedup/groups/media/image": {
+      "get": {
+        "description": "重复组 TMDB 海报 / 背景图的懒加载入口：每次加载都暖进 poster_cache 并重定向到本地 URL。\n\n已缓存时暖图只是一次 stat；缓存文件被淘汰后会重新下载，图片不会 404。暖图失败重定向到 TMDB 图床，\nTMDB 没有该图时 404（前端退回类型占位图）。",
+        "operationId": "get_group_media_image_api_dedup_groups_media_image_get",
+        "parameters": [
+          {
+            "description": "反查键，与 POST /groups/media 的键一致",
+            "in": "query",
+            "name": "media_id",
+            "required": true,
+            "schema": {
+              "description": "反查键，与 POST /groups/media 的键一致",
+              "title": "Media Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "poster 或 backdrop",
+            "in": "query",
+            "name": "variant",
+            "required": true,
+            "schema": {
+              "description": "poster 或 backdrop",
+              "title": "Variant",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "307": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Group Media Image",
         "tags": [
           "dedup",
           "groups"

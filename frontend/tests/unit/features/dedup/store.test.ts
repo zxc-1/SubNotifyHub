@@ -366,15 +366,17 @@ describe('useDedupStore', () => {
       expect(store.kpi).toMatchObject({ groups: 7, files: null, reclaimable: null })
     })
 
-    it('列表加载后按 media_id 批量反查片名 / 海报，同一 id 只查一次，空 id 不查', async () => {
+    it('列表加载后按反查键批量反查片名 / 海报，同一键只查一次，空键不查', async () => {
       currentMockApi.mocks.groupsList.mockResolvedValue({
         items: [
-          makeGroupItem({ group_id: 'a', media_id: 'tmdb:1' }),
-          makeGroupItem({ group_id: 'b', media_id: 'tmdb:1' }),
-          makeGroupItem({ group_id: 'c', media_id: 'tmdb:2|S01E03' }),
-          makeGroupItem({ group_id: 'd', media_id: '' }),
+          makeGroupItem({ group_id: 'a', media_id: 'tmdb:1', media_lookup_id: 'tmdb:1' }),
+          makeGroupItem({ group_id: 'b', media_id: 'tmdb:1', media_lookup_id: 'tmdb:1' }),
+          makeGroupItem({ group_id: 'c', media_id: 'tmdb:2|S01E03', media_lookup_id: 'tmdb:2|S01E03' }),
+          makeGroupItem({ group_id: 'd', media_id: '', media_lookup_id: null }),
+          // 集号写成「第01集」的剧集：media_id 是裸 id，反查键带 |tv（不能按 media_id 查，会命中同号电影）
+          makeGroupItem({ group_id: 'e', media_id: 'tmdb:94029', media_lookup_id: 'tmdb:94029|tv' }),
         ],
-        total: 4,
+        total: 5,
         page: 1,
         page_size: 50,
       })
@@ -387,7 +389,7 @@ describe('useDedupStore', () => {
       await store.loadGroups()
 
       expect(currentMockApi.mocks.groupsMedia).toHaveBeenCalledTimes(1)
-      expect(currentMockApi.mocks.groupsMedia).toHaveBeenCalledWith(['tmdb:1', 'tmdb:2|S01E03'])
+      expect(currentMockApi.mocks.groupsMedia).toHaveBeenCalledWith(['tmdb:1', 'tmdb:2|S01E03', 'tmdb:94029|tv'])
     })
 
     it('加载列表和打开详情使用同一个扫描 task_id，避免并发扫描后 group_id 漂移', async () => {

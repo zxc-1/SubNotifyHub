@@ -8,7 +8,7 @@ import LocationBadge from '@/features/media/components/LocationBadge.vue'
 import Icon from '@/components/Icon.vue'
 import type { DedupMediaInfo, GroupListItem } from '../api'
 import { formatBytes, matchTypeLabel } from '../utils'
-import { episodeMarker, groupDisplay, isRecommendedFile, sortVersions, storageLocation, versionTags } from '../groupView'
+import { episodeMarker, groupDisplay, isRecommendedFile, isTvGroup, sortVersions, storageLocation, versionTags } from '../groupView'
 
 const props = defineProps<{ group: GroupListItem; media?: DedupMediaInfo; compact?: boolean }>()
 const emit = defineEmits<{ open: [groupId: string] }>()
@@ -16,7 +16,7 @@ const emit = defineEmits<{ open: [groupId: string] }>()
 const g = computed(() => props.group)
 const view = computed(() => groupDisplay(g.value, props.media))
 const episode = computed(() => episodeMarker(g.value))
-const isTv = computed(() => !!episode.value || g.value.media_type === 'tv' || g.value.media_type === 'series')
+const isTv = computed(() => isTvGroup(g.value, props.media))
 const similar = computed(() => g.value.match_type === 'similarity')
 const reclaim = computed(() => {
   const [value, unit] = formatBytes(g.value.reclaimable_size).split(' ')

@@ -20,7 +20,7 @@ import {
   type TemplateItem,
 } from './api'
 import { isTerminalScan } from './utils'
-import { isRecommendedFile } from './groupView'
+import { isRecommendedFile, mediaKeyOf } from './groupView'
 
 interface ScanState {
   status: ScanStatus['status']
@@ -420,10 +420,10 @@ export const useDedupStore = defineStore('dedup', () => {
     }
   }
 
-  // 按 media_id 批量反查 TMDB（每批 ≤50，后端上限）。纯展示：失败时这些 id 退出「已请求」，下次加载列表再试。
+  // 按反查键批量反查 TMDB（每批 ≤50，后端上限）。纯展示：失败时这些键退出「已请求」，下次加载列表再试。
   const MEDIA_BATCH = 50
   async function loadMediaFor(items: GroupListItem[]): Promise<void> {
-    const ids = [...new Set(items.map((g) => String(g.media_id ?? '').trim()))].filter(
+    const ids = [...new Set(items.map(mediaKeyOf))].filter(
       (id) => id && !_mediaRequested.has(id),
     )
     for (let i = 0; i < ids.length; i += MEDIA_BATCH) {
