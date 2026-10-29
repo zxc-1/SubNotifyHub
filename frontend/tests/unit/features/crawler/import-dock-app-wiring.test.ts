@@ -3,7 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { flushPromises, mount } from '@vue/test-utils'
 import { reactive } from 'vue'
 
-// 接线契约：导入进度浮岛只挂在登录后的外壳里。登录页（blank 布局）挂上它就会请求
+// 接线契约：导入进度浮岛只挂在需登录的页面（外壳 + 改密页）。登录页挂上它就会请求
 // /admin/crawler/api/import/jobs/active，未登录必然 401，控制台报错。
 
 const route = vi.hoisted(() => ({ name: 'login', query: {}, meta: {} as Record<string, unknown> }))
@@ -57,7 +57,7 @@ async function mountApp(meta: Record<string, unknown>) {
   })
 }
 
-describe('App · ImportDock 只挂在登录后的外壳', () => {
+describe('App · ImportDock 只挂在需登录的页面', () => {
   beforeEach(() => {
     localStorage.clear()
     setActivePinia(createPinia())
@@ -86,6 +86,14 @@ describe('App · ImportDock 只挂在登录后的外壳', () => {
     await flushPromises()
 
     expect(active).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('改密页（blank 布局但需登录）也挂导入浮岛，进行中的导入不会在这一页消失', async () => {
+    const wrapper = await mountApp({ layout: 'blank', title: '修改密码' })
+    await flushPromises()
+
+    expect(active).toHaveBeenCalledTimes(1)
     wrapper.unmount()
   })
 
