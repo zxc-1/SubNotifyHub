@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 from core.logging import get_biz_logger
 from crawler.config import load_crawler_config
 from crawler.plugins.source_metadata import build_sources_meta_from_config
-from crawler.preview_images import fetch_preview_image
+from crawler.preview_cache import fetch_cached_preview
 from services.crawler.admin_runtime_snapshot import build_ui_config
 from services.crawler.candidate_ranker import DeliveryRanking, rank_candidates_for_delivery
 from services.crawler.external_metadata import get_external_meta_for_chain
@@ -290,10 +290,10 @@ class CrawlerQueryService:
         source = await resolve_preview_source(pool, article_id=item_id_int, url=url)
         if source is None:
             return PreviewFetchResult(allowed=False)
-        image = await fetch_preview_image(source.url, referer=source.referer)
+        image = await fetch_cached_preview(source.url, referer=source.referer)
         if image is None:
             self.logger.detail(
-                "crawler 预览图代理：上游及镜像都没取到图片，返回 502。",
+                "crawler 预览图代理：上游及镜像都没取到图片（或仍在失败冷却期），返回 502。",
                 item_id=str(item_id_int),
                 host=urlsplit(source.url).hostname or "",
             )

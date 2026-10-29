@@ -4,14 +4,11 @@
 这里在服务端带帖子 referer 下载、按镜像依次重试，只把魔数确认是位图的字节交给浏览器。
 
 入参 URL 来自爬取内容（不可信）：只接受 http(s)，拒绝 userinfo、localhost 和私网/回环/链路本地等字面 IP，
-重定向手动跟随并逐跳复核。域名解析到私网的情况不拦：本机代理（Surge fake-IP）把所有域名解析到 198.18.0.0/15，
-按解析结果拦会误伤全部请求；入口已由调用方白名单限定为库里存的图床地址。
+重定向手动跟随并逐跳复核；域名解析到非公网地址的由 public_host_guard 在连接前拒绝。
 """
 
 from __future__ import annotations
 
-import ipaddress
-import socket
 from dataclasses import dataclass
 from urllib.parse import urljoin, urlsplit
 
@@ -20,6 +17,7 @@ import httpx
 from core.logging import get_biz_logger
 from crawler.cover_cache import fetch_timeout, user_agent
 from crawler.forum_image_mirrors import mirror_candidates, remember_good_host
+from crawler.public_host_guard import guarded_async_client, is_public_ip, literal_ip
 
 biz = get_biz_logger(__name__)
 
@@ -49,27 +47,12 @@ def sniff_image_type(head: bytes) -> str | None:
     return None
 
 
-def _literal_ip(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
-    """host 是 IP 字面量时返回地址；含 inet_aton 认的十进制 / 十六进制 / 省略段写法（2130706433、0x7f.1）。"""
-    try:
-        return ipaddress.ip_address(host)
-    except ValueError:
-        try:
-            return ipaddress.IPv4Address(socket.inet_aton(host))
-        except OSError:
-            return None
-
-
 def _is_public_host(host: str) -> bool:
     host = host.rstrip(".").lower()
     if not host or host == "localhost" or host.endswith(".localhost"):
         return False
-    ip = _literal_ip(host)
-    if ip is None:
-        return True
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-        ip = ip.ipv4_mapped
-    return ip.is_global and not ip.is_multicast
+    ip = literal_ip(host)
+    return ip is None or is_public_ip(ip)
 
 
 def is_fetchable_image_url(url: str) -> bool:
@@ -88,7 +71,9 @@ def is_fetchable_image_url(url: str) -> bool:
 
 def _http_client(*, transport: httpx.AsyncBaseTransport | None = None) -> httpx.AsyncClient:
     timeout = httpx.Timeout(fetch_timeout(), connect=fetch_timeout())
-    return httpx.AsyncClient(timeout=timeout, follow_redirects=False, transport=transport)
+    if transport is not None:
+        return httpx.AsyncClient(timeout=timeout, follow_redirects=False, transport=transport)
+    return guarded_async_client(timeout=timeout, follow_redirects=False)
 
 
 async def _read_image(response: httpx.Response) -> PreviewImage | None:

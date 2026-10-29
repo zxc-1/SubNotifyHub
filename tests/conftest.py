@@ -118,6 +118,11 @@ def _isolate_state(request):
     clear_settings_provider()
     monkeypatch.setenv("RECENT_STORE_PATH", str(tmp_path / "recent_store.json"))
     monkeypatch.setenv("POSTER_CACHE_DIR", str(tmp_path / "poster_cache"))
+    monkeypatch.setenv("COVER_CACHE_DIR", str(tmp_path / "cover_cache"))
+    # 镜像偏好会落盘：每个用例从自己的 COVER_CACHE_DIR 重新读，不继承前一个用例的进程内状态
+    mirrors = sys.modules.get("crawler.forum_image_mirrors")
+    if mirrors is not None:
+        monkeypatch.setattr(mirrors, "_preferred_hosts", None)
     monkeypatch.setenv("ENV_PATH", str(tmp_path / ".env"))
     monkeypatch.setenv("ADMIN_SESSION_SECRET_PATH", str(tmp_path / ".admin_session_secret"))
     monkeypatch.setenv("ADMIN_PASSWORD_FILE", str(tmp_path / "admin_password.txt"))

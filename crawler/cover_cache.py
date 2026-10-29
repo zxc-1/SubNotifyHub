@@ -15,7 +15,8 @@ from core.env_utils import env_float, env_int, env_str
 from core.preflight_helpers import dir_writable
 from core.runtime_env import get_data_fallback_root
 from core.suppress import suppress
-from crawler.forum_image_mirrors import mirror_candidates, remember_good_host
+from crawler.forum_image_mirrors import MIRROR_STATE_FILE, mirror_candidates, remember_good_host
+from crawler.public_host_guard import guarded_async_client
 
 try:
     from PIL import Image  # type: ignore
@@ -206,7 +207,7 @@ async def download_image(url: str, referer: Optional[str] = None) -> Optional[by
     if referer:
         headers["Referer"] = referer
     try:
-        async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
+        async with guarded_async_client(timeout=timeout, follow_redirects=True) as client:
             r = await client.get(url, headers=headers)
             if r.status_code >= 400:
                 return None
@@ -230,8 +231,8 @@ def ensure_cache_limits() -> None:
     for p in base.rglob("*"):
         if not p.is_file():
             continue
-        # ignore failures.json
-        if p.name == "failures.json":
+        # 失败记录和镜像偏好是状态文件，不参与淘汰
+        if p.name in ("failures.json", MIRROR_STATE_FILE):
             continue
         try:
             st = p.stat()
