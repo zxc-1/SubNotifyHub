@@ -310,7 +310,7 @@ async def test_run_cd2_poll_loop_backs_off_whole_batch_when_connect_fails(monkey
             stop_event.set()
             raise RuntimeError("CD2 登录失败：用户名或密码错误")
 
-        async def get_download_task(self, *, task_id: str) -> dict[str, Any]:
+        async def get_download_task(self, *, task_id: str, save_path: str = "") -> dict[str, Any]:
             calls.append(f"get:{task_id}")
             stop_event.set()
             raise RuntimeError("CD2 登录失败：用户名或密码错误")

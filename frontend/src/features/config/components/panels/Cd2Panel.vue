@@ -64,11 +64,12 @@ const enabled = computed(() => truthy(current.value.crawler_cd2_enabled))
 const mode = computed(() => (text('crawler_cd2_mode') === 'grpc' ? 'grpc' : 'cloudapi'))
 const testing = computed(() => services.value.cd2?.status === 'loading')
 
-// 和后端 cd2_client._norm_path 一致：补开头的 /，去末尾的 /。
+// 和后端 cd2_client._norm_path 一致：补开头的 /，合并连续的 /，去末尾的 /。
 const savePathPreview = computed(() => {
   const raw = text('crawler_cd2_save_path')
   if (!raw) return ''
-  let p = raw.startsWith('/') ? raw : `/${raw}`
+  let p = raw.replace(/\/+/g, '/')
+  if (!p.startsWith('/')) p = `/${p}`
   if (p.length > 1 && p.endsWith('/')) p = p.slice(0, -1)
   return p
 })
@@ -137,7 +138,7 @@ const testNote = computed(() => {
 })
 
 const callbackUrl = `${window.location.origin}/cd2/task`
-// 留空不鉴权的风险只在真的没设置时提示：已保存的 Secret 在输入框里显示为空，但仍然有效。
+// 「回调会被拒绝」只在真的没设置时提示：已保存的 Secret 在输入框里显示为空，但仍然有效。
 const secretMissing = computed(
   () =>
     !text('crawler_cd2_webhook_secret') &&
@@ -331,7 +332,7 @@ async function onTest(): Promise<void> {
             :hint="
               savePathPreview
                 ? '只影响之后入队的任务；已排队的任务用入队时记下的路径。'
-                : '会自动补上开头的 /、去掉末尾的 /。'
+                : '会自动补上开头的 /、合并连续的 /、去掉末尾的 /。'
             "
           />
         </div>
@@ -341,7 +342,7 @@ async function onTest(): Promise<void> {
         title="任务进度查询"
         :icon="ICON.activity"
         collapsible
-        footnote="只在查询任务进度的最后一级兜底里使用：某些 CD2 gRPC 版本要填了才能查到离线任务进度。和提交无关。"
+        footnote="保存目录的离线列表里找不到任务时，用这两项翻整个网盘账号的离线列表。和提交无关。"
       >
         <FieldInput id="crawler_cd2_cloud_name" label="云盘名称" placeholder="例如 115" />
         <FieldInput
@@ -356,17 +357,17 @@ async function onTest(): Promise<void> {
         :icon="ICON.key"
         :meta="secretMissing ? '未设置 Secret' : '已设置 Secret'"
         collapsible
-        footnote="任务完成主要靠后台轮询发现；CD2 不一定会调用这个接口，回调只是补充。"
+        footnote="CD2 自己不会调用这个接口，任务完成靠后台轮询；只有自建脚本上报状态才需要它。"
       >
         <CfgCopy label="回调地址" code-id="cd2-callback" :value="callbackUrl" />
         <FieldSecret
           id="crawler_cd2_webhook_secret"
           label="回调 Secret"
-          placeholder="留空表示不鉴权"
+          placeholder="未设置时拒绝所有回调"
           hint="保护 POST /cd2/task：调用方把 token 放在 X-CD2-Token 请求头或 ?token= 参数里。"
         />
-        <CfgNote v-if="secretMissing" tone="warn">
-          没有设置 Secret：任何能访问这个接口的人都能伪造任务状态并触发通知。
+        <CfgNote v-if="secretMissing">
+          没有设置 Secret：这个接口会拒绝所有回调（返回 403），任务状态仍由后台轮询更新。
         </CfgNote>
       </CfgSection>
     </div>

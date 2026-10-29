@@ -154,3 +154,43 @@ describe('Cd2Panel test action', () => {
     expect(store.services.cd2.message).toContain('需要用户名/密码')
   })
 })
+
+describe('Cd2Panel copy matches backend behaviour', () => {
+  it('says callbacks are rejected (403) while no secret is set, and polling still runs', async () => {
+    const { wrapper } = await mountPanel()
+
+    const secret = wrapper.find('input#crawler_cd2_webhook_secret')
+    expect(secret.attributes('placeholder')).toBe('未设置时拒绝所有回调')
+    expect(wrapper.text()).toContain('这个接口会拒绝所有回调（返回 403）')
+    expect(wrapper.text()).toContain('任务状态仍由后台轮询更新')
+    expect(wrapper.text()).not.toContain('任何能访问这个接口的人都能伪造任务状态')
+    expect(wrapper.text()).toContain('CD2 自己不会调用这个接口')
+  })
+
+  it('drops the no-secret note once a secret is saved', async () => {
+    const { wrapper } = await mountPanel({ crawler_cd2_webhook_secret: 'se****et' })
+
+    expect(wrapper.text()).not.toContain('拒绝所有回调（返回 403）')
+  })
+
+  it('explains the save path normalisation, including repeated slashes', async () => {
+    const { wrapper } = await mountPanel({ crawler_cd2_save_path: '' })
+
+    expect(wrapper.text()).toContain('会自动补上开头的 /、合并连续的 /、去掉末尾的 /。')
+  })
+
+  it('shows the folder trail with repeated slashes collapsed', async () => {
+    const { wrapper } = await mountPanel({ crawler_cd2_save_path: '115//NSFW/' })
+
+    const crumbs = wrapper.findAll('.cd2-crumb').map((c) => c.text())
+    expect(crumbs).toEqual(['115', 'NSFW'])
+  })
+
+  it('describes cloud name / account id as the whole-account fallback lookup', async () => {
+    const { wrapper } = await mountPanel()
+
+    expect(wrapper.text()).toContain(
+      '保存目录的离线列表里找不到任务时，用这两项翻整个网盘账号的离线列表。和提交无关。',
+    )
+  })
+})

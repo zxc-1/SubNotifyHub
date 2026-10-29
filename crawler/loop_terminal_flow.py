@@ -101,16 +101,66 @@ async def backoff_cd2_batch(*, pool: Any, tasks: list[dict[str, Any]], exc: Base
             await record_cd2_poll_error(pool=pool, task=task, exc=exc)
 
 
+async def handle_cd2_missing_task(*, pool: Any, cfg: Any, task: dict[str, Any], remote_task_id: str, attempts: int, logger: Any) -> None:
+    """The task is in neither offline list. Fail it only after enough polls and two misses in a row.
+
+    Twelve polls (about 70 minutes of backoff) give CD2 time to list a fresh submission. Requiring the
+    previous poll to have missed too keeps one empty list from failing a task that was seen running.
+    """
+
+    task_id = str(task.get("id") or "")
+    if attempts < 12 or str(task.get("remote_status") or "") != "not_found":
+        await cd2_update_poll_result(
+            pool,
+            task_id=task_id,
+            remote_status="not_found",
+            next_poll_after_sec=delivery_backoff_seconds(attempts + 1, base=5),
+            terminal=False,
+        )
+        return
+    applied = await cd2_update_poll_result(
+        pool,
+        task_id=task_id,
+        remote_status="failed",
+        remote_error_msg=f"cd2_task_not_found(btih={remote_task_id})",
+        terminal=True,
+    )
+    if not applied:
+        return
+    article_id = _task_article_id(task)
+    title = await fetch_item_title(pool=pool, item_id=article_id, label="CD2", logger=logger)
+    save_path = str(task.get("save_path") or "")
+    logger.fail(
+        "🧨 CD2 投递失败（任务未找到）：CD2 的离线列表里一直没有这个任务，已标记为失败。建议：到 CloudDrive2 的离线下载列表核对，必要时重新投递。",
+        item_id=str(article_id or ""),
+        task_id=task_id,
+        remote_task_id=remote_task_id,
+        save_path=save_path,
+    )
+    await try_notify_delivery(
+        pool,
+        cfg=cfg,
+        task=task,
+        terminal_status="failed",
+        message=f"🧨 CD2 投递失败（任务未找到）\n\n🧩 {title or ''}\n🆔 {remote_task_id}\n📁 {save_path}",
+        biz=logger,
+    )
+
+
 async def poll_one_cd2_task(*, pool: Any, cfg: Any, cli: Any, task: dict[str, Any], logger: Any) -> None:
     task_id = str(task.get("id") or "")
     remote_task_id = str(task.get("remote_task_id") or "").strip()
     if not task_id or not remote_task_id:
         return
     attempts = int(task.get("poll_attempts") or 0)
+    save_path = str(task.get("save_path") or getattr(cfg, "deliver_cd2_save_path", "") or "")
     try:
-        info = await cli.get_download_task(task_id=remote_task_id)
+        info = await cli.get_download_task(task_id=remote_task_id, save_path=save_path)
     except Exception as exc:
         await record_cd2_poll_error(pool=pool, task=task, exc=exc)
+        return
+    if str((info or {}).get("status") or "").lower() == "not_found":
+        await handle_cd2_missing_task(pool=pool, cfg=cfg, task=task, remote_task_id=remote_task_id, attempts=attempts, logger=logger)
         return
 
     remote_status = str((info or {}).get("status") or "unknown").lower()

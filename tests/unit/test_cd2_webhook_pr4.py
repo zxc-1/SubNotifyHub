@@ -120,13 +120,36 @@ async def test_cd2_parse_webhook_request_preserves_error_envelope_for_forbidden(
 
 
 @pytest.mark.asyncio
-async def test_cd2_parse_webhook_request_rejects_non_object_json(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_cd2_parse_webhook_request_rejects_all_callbacks_without_secret(monkeypatch: pytest.MonkeyPatch) -> None:
     from crawler import config as crawler_config
 
     monkeypatch.setattr(crawler_config, "load_crawler_config", lambda: SimpleNamespace(deliver_cd2_webhook_secret=""))
 
     class _Request:
-        headers = {}
+        headers = {"X-CD2-Token": "anything"}
+        query_params = {}
+        app = SimpleNamespace(state=SimpleNamespace(crawler_db_pool=object()))
+
+        async def json(self):
+            raise AssertionError("request body should not be parsed when no secret is configured")
+
+    response = await webhook_module.parse_webhook_request(_Request())
+
+    assert isinstance(response, JSONResponse)
+    assert response.status_code == 403
+    body = _decode_json_response(response)
+    assert body["error"]["code"] == "FORBIDDEN"
+    assert body["error"]["message"] == "webhook_secret_not_configured"
+
+
+@pytest.mark.asyncio
+async def test_cd2_parse_webhook_request_rejects_non_object_json(monkeypatch: pytest.MonkeyPatch) -> None:
+    from crawler import config as crawler_config
+
+    monkeypatch.setattr(crawler_config, "load_crawler_config", lambda: SimpleNamespace(deliver_cd2_webhook_secret="secret-1"))
+
+    class _Request:
+        headers = {"X-CD2-Token": "secret-1"}
         query_params = {}
         app = SimpleNamespace(state=SimpleNamespace(crawler_db_pool=object()))
 
@@ -174,10 +197,10 @@ async def test_parse_cd2_webhook_rejects_when_config_cannot_load(monkeypatch: py
 async def test_cd2_parse_webhook_request_preserves_zero_progress_value(monkeypatch: pytest.MonkeyPatch) -> None:
     from crawler import config as crawler_config
 
-    monkeypatch.setattr(crawler_config, "load_crawler_config", lambda: SimpleNamespace(deliver_cd2_webhook_secret=""))
+    monkeypatch.setattr(crawler_config, "load_crawler_config", lambda: SimpleNamespace(deliver_cd2_webhook_secret="secret-1"))
 
     class _Request:
-        headers = {}
+        headers = {"X-CD2-Token": "secret-1"}
         query_params = {}
         app = SimpleNamespace(state=SimpleNamespace(crawler_db_pool=object()))
 
