@@ -9,7 +9,7 @@
 - 不改后端接口和字段契约；为了修 bug 而调整前端提交格式时，以后端 Settings 类型为准。
 - 保留测试锚点：字段 id、`data-action`、`data-status-pill`、按钮可访问名、Forward 的说明句。确需调整的，同步更新断言，不削弱断言。
 - 不新增生产依赖；共享组件放在 `features/config/components/`；新样式类统一用 `cfg-` 前缀，避免和 shared-base 的 `.chip`、`.tab-seg` 等全局类撞名。
-- 后端问题（重启标记与真实行为不符、默认值漂移、聚合失败静默丢消息等）只列为后续事项，本次不改。
+- 后端问题（重启标记与真实行为不符、默认值漂移、聚合失败静默丢消息等）只列为后续事项，本次不改。（第六轮按用户要求修了，见文末。）
 - 前端新登记的字段，只限后端已经投影到 `/config/get`、并且支持保存的 5 项：`WEBHOOK_TRUSTED_PROXY_IPS`，以及 TMDB 匹配策略的 4 项。`EMBY_WAIT_FOR_IMAGE_INTERVAL`、封面快速探测这类后端没有投影的设置，要改后端才能展示，本次不做。
 
 ## 审计发现（均有 file:line 证据，关键项已对照代码复核）
@@ -74,7 +74,7 @@
 - **横图等待**（展开，摘要「最多等 15 秒」或「不等待」）
   - 开关「等待 Emby 生成横图」（原文案「通知前等待 Emby 抓取封面」不准确）。说明写明：本地 fanart、Emby 背景图、TMDB 背景图都没有时才会等待；期间默认每 3 秒查一次 Emby 是否已有背景图，超时就改用海报发出通知。只等横图，不等海报，也不会让 Emby 去抓取。
   - 最长等待（秒）：只接受整数；0 或负数表示不等待；后端没有上限，去掉前端的 `max=60`，改为快捷值 0／15／30／60。说明写明：等待期间占用一个通知协程（当前配置的协程数从通知器字段读出来显示），设得太长会拖慢其他通知；每次查询最多 8 秒，实际耗时可能比设定值多几秒。开关关闭时置灰。
-- 4 项保存后立即生效。注册表把它们标成「需重启」，和实际不符，见后续事项。
+- 4 项保存后立即生效。注册表把它们标成「需重启」，和实际不符，见后续事项。（第六轮已改正注册表，回查间隔也上了配置页。）
 
 ### TMDB
 
@@ -227,7 +227,7 @@ Forward 的说明句已被单测逐句锁定，所以本面板只改外观，不
   - 开关：开启和关闭都要重启服务才生效；关闭后仍可手动签到。
   - 调度方式（随机窗口／Cron）。
   - 随机窗口：用 24 小时时间条显示窗口范围。开始必须早于结束，不支持跨午夜；不满足时标红，并说明这种情况下自动签到不会执行。
-  - Cron：提供常用预设，做 5 段格式检查。说明写明：按容器本地时区计算，每天最多执行一次；表达式无效时，自动签到会停到下次重启。
+  - Cron：提供常用预设，做 5 段格式检查。说明写明：按容器本地时区计算，每天最多执行一次；表达式无效时，自动签到会停到下次重启。（第六轮起无效 Cron 保存时就被后端拒绝，见文末。）
   - 补充说明：修改调度方式或时间窗口后，从下一轮排期开始生效。
 - **高级**（`?advanced=1`）：「40 位 hex」改为「动作 ID（十六进制）」，留空表示自动发现或使用内置值。
 - 文案修正：「右上角「保存更改」」改为右下角「保存」；115 弹窗里的「应用变更」改为「保存」。
@@ -250,6 +250,8 @@ Forward 的说明句已被单测逐句锁定，所以本面板只改外观，不
 - 截图核对：暗色和亮色两种主题，宽度 1440、1024、390 各截一组。
 
 ## 后续事项（本次不改，交给用户决定）
+
+> 2026-10-29 第六轮已逐条核实并修复，没修的在第六轮「待用户决定」和「新发现」里。下面保留原始记录。
 
 - `field_registry.py` 的 `restart_required` 和 default 有多处和真实行为不一致，例如 Emby、TMDB、Webhook 的字段都标了「需重启」，实际保存后立即生效；前端也没有使用保存响应里的 `restart_required_keys`。本次用逐字段的静态说明代替。
 - 通知聚合：flush 失败只打日志，不重试也不进死信。另外，保存任意服务都会重建通知器，导致聚合缓冲被重置、TG caller 被替换。
@@ -274,7 +276,7 @@ Forward 的说明句已被单测逐句锁定，所以本面板只改外观，不
 - 数值上下限只在后端真的校验的字段上显示（`FieldInput` 的 `strict`）。`DEDUP_MAX_SIZE`、聚合窗口、Emby 最长等待等后端不校验的字段不设下限，所以「保存会失败」的提示总是成立。
 - `notifier_types` 在 store 里仍是数组（方便多选），提交时由 `fieldRegistry` 的 `submitAs: 'csv'` 拼成字符串；TMDB 召回来源本来就是字符串，原样存取。
 - 通知器概览卡不再列「保存时的渠道和队列」：链路已经按表单值列出，重复显示没有信息量。
-- HDHive：随机窗口无效时，后端每 10 分钟报错重试，不是「不执行」；Cron 无效时本轮服务停止，要等重启。Cron 只检查是不是 5 段，各段取值交给后端；不写「每天最多一次」，这只对随机模式成立。
+- HDHive：随机窗口无效时，后端每 10 分钟报错重试，不是「不执行」；Cron 无效时本轮服务停止，要等重启（第六轮已改为每 10 分钟重试）。Cron 只检查是不是 5 段，各段取值交给后端；不写「每天最多一次」，这只对随机模式成立。
 - HDHive 手动签到：同一个账号在 original 和 current 里换成同一个新对象，按引用比较不会被判为已修改。config-deep 的 e2e 改为断言保存体只有扫码得到的 Cookie。
 - 「TG 解锁使用」标在已保存、且有密码的第一个账号上，和 Bot 读取 `.env` 的顺序一致。
 - Telegram 用户白名单按整数校验：后端只用 `int()` 解析，不区分正负。
@@ -369,3 +371,57 @@ Forward 的说明句已被单测逐句锁定，所以本面板只改外观，不
 | HDHive | 账号卡状态只染顶边一条细线；头像按用户名取不同颜色；「删除」平时是灰字、悬停才变红；表盘加 3 小时刻度和图例，下次签到的白点移到环内。 |
 
 验证：vue-tsc、eslint、vitest 910/910、Playwright 64/64；mock 数据下的 9 个面板并排对比、空状态、亮色、390px、320px（9 个面板都不横向溢出）。
+
+## 第六轮：官方图标 + 后端遗留问题修复（2026-10-29）
+
+用户要求：有官方图标的统一用官方图标；「后续事项」里的后端问题核实一遍，修掉。合并了 main（`eeaa5c72`）之后逐条重新核实，全部属实。执行清单在 `docs/superpowers/plans/2026-10-29-config-backend-audit-fixes.md`。
+
+### 官方图标
+
+首页服务卡和配置页共用 `components/BrandLogo.vue`，两处显示同一个图标：
+
+- App Store 图标打包到本地（不外链）：Emby、Telegram、115、CloudDrive2、支付宝、微信。
+- Android、Apple、HarmonyOS 用 Simple Icons（CC0）的官方字形，放在品牌色底块上；Telegram Bot 头像保留圆形官方标。
+- TMDB 用官方字标，不改动，并带上署名句。
+- MediaHelp 和 Forward 找不到可确认的官方标志，保留字形底块，和 Rapid 来源的兜底一致。
+
+### 后端修复（对应「后续事项」）
+
+| 原问题 | 修法 |
+|--------|------|
+| `restart_required` 和 default 与实际不符；前端不用 `restart_required_keys` | 注册表逐字段对照读取方改正，测试锁住 default 必须等于 Settings 默认值；删掉 runtime 里没人用的 `_HOT_APPLY_KEYS`。仍要重启的只剩 8 个键。保存后的提示分两种：启动时才读的写「重启服务后生效」；HDHive 调度方式、时间窗口、Cron 写「从下一轮排期开始生效（重启服务可立即生效）」。 |
+| HDHive 账号列表标成「需重启」 | 签到本来每次都现读；TG 解锁缓存了第一个账号的登录令牌。保存账号列表时清掉这份缓存（`services/runtime/usecases.py` `_reset_hdhive_login_cache`），不用再重启。 |
+| 通知聚合 flush 失败只打日志；保存任意服务都重建通知器 | 合并后的消息按 `NOTIFIER_MAX_RETRY` 和退避参数重试，重试完仍失败或被取消就写死信；退出前先把缓冲里的组发出去（8 秒上限）。只有通知链相关的键变化才重建，重建时复用启动时注入了 TG caller 的注册表。 |
+| 未授权私聊 Bot 时提示里带出白名单 | 不再回显白名单。 |
+| 前端全局超时 15 秒，比同步操作短 | 按接口单独设超时：Emby 30 秒，115 和 MediaHelp 35 秒，HDHive 单账号签到 120 秒，「全部签到」按账号数放大（上限 30 分钟），CD2 测试 30 秒。 |
+| 无效的签到窗口、Cron 不拦截保存 | 后端保存时校验调度方式、HH:MM、开始早于结束（只填一端时和已保存的另一端比）、Cron 表达式，无效就整体回滚并报错。planner 运行时遇到无效 Cron 不再退出，每 10 分钟按最新配置重试。数值越界本来就由后端拒绝；前端仍只标红，不在提交前拦截。 |
+| Emby 横图回查解析失败不等待；间隔不在配置页 | 解析失败是确定性的，再问也一样，改为记一条警告后停止等待、直接用海报；`EMBY_WAIT_FOR_IMAGE_INTERVAL` 登记并投影到配置页，时间线按它画刻度。 |
+| Webhook Secret 用 `!=` 比较 | Emby、MediaHelp、TG、Forward、CD2 回调统一用 `core/webhook_security.py` `secret_matches`（常量时间）。Secret 仍在 URL 查询参数里：本服务的请求日志只记路径、uvicorn 关了访问日志，但 Emby 和反向代理的日志不受这里控制。 |
+| CD2 gRPC 测试不发 RPC | 两种模式都真正调一次 `GetSubFiles`，读已保存的保存路径（没设置时读根目录）。 |
+| CD2 CloudAPI 在事件循环上同步登录 | 登录挪到线程里，带 10 秒超时，CD2 回 `success=false` 视为失败；轮询先连接，连不上整批退避。客户端仍是每批新建，没有做缓存。 |
+| `/cd2/task` 可以伪造终态并触发通知 | 已是终态的任务不再被改写，也不再发通知（返回 `IGNORED`）。没配 Secret 时仍不鉴权，见「待用户决定」。 |
+| TMDB 没有测试接口；TG `/search` 缺 Key 只回「未找到」 | 新增 `POST /admin/api/config/test/tmdb`（请求 TMDB `/3/authentication`，识别出 v4 令牌会提示）和面板上的「测试 Key」；`/search` 缺 Key 时直接说明；负缓存的键带上 Key 指纹，换 Key 后不沿用旧的「没找到」。 |
+| `FieldCheckbox`、`FieldList`、`FieldSegment` 没用了 | 删除，连同只给它们用的样式。 |
+
+另外按同一轮安全核查顺手修了：TG webhook 日志里的地址把 secret 换成 `<hidden>`；指标的 path 标签只用路由模板（`/metrics` 不再暴露 TG secret 路径）；HDHive 账号 JSON 解析失败的日志只记长度和类型；Forward 登录在配置了 `MEDIAHELP_LOGIN_USERNAME` 时要求用户名一致。
+
+### 待用户决定（会改变已部署用户的行为，本轮没改）
+
+1. Forward 没配 Token 时默认拒绝（现在没配 Token 的客户端会立刻 401）；登录限流。
+2. HDHive 账号等明文凭据迁进加密存储（`integrations/netdisk_connections/crypto.py` 已有 AES-GCM，Rapid 在用）；要迁移存量数据，旧镜像无法降级。
+3. `/metrics` 加鉴权；TG webhook 改用 `secret_token` 请求头校验。
+4. `/cd2/task` 没配 Secret 时直接 403。
+
+### 新发现：CD2 投递链路（未修）
+
+用镜像锁定的 `python-clouddrive2==2.0.8.1.2` 在本地核对过 proto 和客户端代码，没有真实 CD2 环境验证：
+
+- **CloudAPI 模式（默认）提交必然失败**：`integrations/cd2_offline_flow.py` `_call_cloudapi_candidate` 先传 `{"urls": [magnet], "savePath": ...}`，而 `AddOfflineFileRequest` 只有字符串 `urls` 和 `toFolder`。库里的 `ParseDict` 抛 `ParseError`，只捕获 `TypeError` 的回退分支接不住，直接失败。
+- **gRPC 模式提交可用**：字段探测落到 `urls` / `toFolder`。响应 `FileOperationResult` 没有任务 ID，任务 ID 取磁力链接的 btih。
+- **两种模式的轮询都到不了终态**（`integrations/cd2_task_flow.py`）：真实 RPC `ListAllOfflineFiles` 只被不带请求体调用；正确的 `OfflineFileListAllRequest` 只配了 proto 里不存在的 RPC 名。CloudAPI 模式先走 `download_tasklist.list()`，那是本地下载列表，匹配不上，最后状态是 `unknown`。即使配对修好，`find_in_list` 先取 `fileId` 再取 `infoHash`，按 btih 也匹配不上；只读第一页。实际只能靠 `/cd2/task` 回调完成任务。
+- `mkdirp` 从 `/` 开始拼路径，得到 `//dl` 这样的双斜杠（`_norm_path` 不合并斜杠）；CD2 服务端是否容忍没有验证。
+
+### 验证
+
+- 后端：`npm run pr:gate` 通过（ruff、编译、ban-patterns、分层、模块化、静默异常、pyright 基线不变；unit 6235 passed / 2 skipped；contract 98；integration 60）。每条修复先写 RED 测试再改。
+- 前端：vue-tsc、eslint 通过；vitest 995/995；Playwright 67/67；模板里中文换行检查无问题。
