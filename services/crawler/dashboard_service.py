@@ -21,6 +21,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from core.logging import get_biz_logger
+from services.crawler.created_at_sql import created_at_utc
 from services.crawler.handler_context import CrawlerHandlerContext, ensure_response_envelope
 from services.crawler.run_view_service import build_live_run_payload
 
@@ -35,11 +36,9 @@ _SOURCE_TO_KEY = {
 }
 _DAILY_KEYS = ("sht", "t66y", "x1080x")
 
-# public.article.created_at 有两种写法：爬虫入库是无后缀的 UTC（CURRENT_TIMESTAMP）；导入行保留源库文本，带时区偏移
-# （"2026-04-24 14:01:59.93+02" / "+01:00" / isoformat 的 T 分隔）。SQLite 只认 "+HH:MM" 形式的偏移，把只到小时的
-# "+02" 补成 "+02:00" 后交给 julianday / strftime，二者都会换算成 UTC；无后缀的值原样按 UTC。
-# 旧写法 substr(created_at, 1, 19) 直接丢掉偏移，把导入行的墙钟当 UTC，节奏钟和日桶会偏 1–2 小时。
-_CREATED_AT_UTC = "(CASE WHEN length(created_at) > 10 AND substr(created_at, -3, 1) IN ('+', '-') THEN created_at || ':00' ELSE created_at END)"
+# 导入行的 created_at 带时区偏移，见 created_at_sql。旧写法 substr(created_at, 1, 19) 直接丢掉偏移，
+# 把导入行的墙钟当 UTC，节奏钟和日桶会偏 1–2 小时。
+_CREATED_AT_UTC = created_at_utc()
 
 
 def _buckets_for(range_: str) -> int:
