@@ -46,3 +46,14 @@
   - `host.docker.internal:18001`：容器里不加校验能连到宿主机开发后端（200），加校验后拒绝。
   - `localtest.me:18001`：两边都能连到 Mac 本机，属于上面的 fake-IP 限制。
 - 单元 + 集成 + 契约测试 10160 个通过。
+
+## 第三轮：fake-IP 下查真实地址（2026-10-30）
+
+- 测试 `test_public_host_guard.py`：假 DNS + 假 DoH（MockTransport），覆盖 DoH 给出回环 / 私网 / fake-IP 段 / 混合时拒绝、钉到真实地址且 Host / SNI 不变、三家都不可用（HTTP 503 / SERVFAIL）时拒绝、一家挂了换下一家、应答格式不对换下一家、没有 A 记录查 AAAA、TTL 下限缓存、失败缓存、代理模式同样查 DoH。
+  - 原来「fake-IP 应答放行并钉在 fake-IP 上」的用例删掉，它断言的正是这个漏洞。
+- 真实网络（生产库副本，同 8 个图床 24 个 URL，改前 / 改后）：
+  - 宿主机自动（走 Surge 系统代理）：14/24 → 14/24。
+  - 宿主机强制直连：14/24 → 17/24；生产镜像一次性容器（无代理，生产走的路径）：14/24 → 17/24。多出的 3 条都是 b221.fijipic.xyz：钉 fake-IP 时连不上，钉真实 IP 能取到。其余 URL 结果相同。
+  - 容器里扩大到 40 个图床 80 个 URL：26/80 → 27/80。唯一少的一条（b23.10xpjmg.com）复测两轮各 12 次，改前改后都是 12/12，属偶发。
+  - `localtest.me:18001`：改前所有模式都是 200（连到 Mac 本机），改后都拒绝（`real DNS answer is non-public 127.0.0.1`）。`host.docker.internal`：容器里仍按本机解析结果拒绝，宿主机上它也是 fake-IP，DoH 查不到，拒绝。
+- Surge 嗅探实测：直连 1.1.1.1:18001、Host 写 `localtest.me` 超时，没被改连到本机；直连 1.1.1.1:443、SNI 写 `localtest.me` 拿到 Cloudflare 证书（主机名不匹配）。所以钉住的真实地址不会被 Surge 按 Host / SNI 换掉。

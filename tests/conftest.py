@@ -123,6 +123,10 @@ def _isolate_state(request):
     mirrors = sys.modules.get("crawler.forum_image_mirrors")
     if mirrors is not None:
         monkeypatch.setattr(mirrors, "_preferred_hosts", None)
+    # fake-IP 背后的真实地址按域名缓存在进程里：每个用例从空缓存开始，不吃前一个用例的假 DNS 应答
+    host_guard = sys.modules.get("crawler.public_host_guard")
+    if host_guard is not None:
+        monkeypatch.setattr(host_guard, "_real_dns_cache", {})
     monkeypatch.setenv("ENV_PATH", str(tmp_path / ".env"))
     monkeypatch.setenv("ADMIN_SESSION_SECRET_PATH", str(tmp_path / ".admin_session_secret"))
     monkeypatch.setenv("ADMIN_PASSWORD_FILE", str(tmp_path / "admin_password.txt"))
