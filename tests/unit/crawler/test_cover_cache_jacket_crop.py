@@ -1,13 +1,15 @@
-"""封面代理裁切：DVD 封套（背面 | 书脊 | 正面 横版拼图）应取右侧正面，其它横图保持居中裁切。
+"""封面代理裁切：横版拼图要裁到正面或单格上，普通照片保持居中裁切。
 
 背景：有码 / 中文字幕板块的首图大多是 DMM 的 ``pl.jpg`` 封套（约 800×538，书脊在 0.47–0.53 宽处），
-居中裁 2:3 正好切在书脊上，左半是背面、右半是正面。无码截图（16:9）、FC2（方图）等没有书脊，居中裁切本来就对。
+居中裁 2:3 正好切在书脊上，左半是背面、右半是正面。mgstage 和论坛转存的封套还有摊平成 16:9 的（840×472），
+以及缩略图拼版。真实画面（无码截图、FC2 方图）里没有整列的强竖边，居中裁切本来就对。
 """
 
 from __future__ import annotations
 
 import asyncio
 import base64
+import json
 import random
 from pathlib import Path
 
@@ -71,14 +73,27 @@ def test_jacket_detection_survives_small_jacket_scans() -> None:
     assert _share(out, BACK) < 0.02
 
 
-def test_widescreen_screenshot_keeps_center_crop() -> None:
-    # 16:9 截图（无码 / 欧美）即使正中有硬边也不是封套：仍居中裁切，左右各占一半
-    img = Image.new("RGB", (800, 450))
-    img.paste(_textured(400, 450, BACK, 3), (0, 0))
-    img.paste(_textured(400, 450, FRONT, 4), (400, 0))
+def test_widescreen_jacket_spread_is_cropped_right_of_the_spine() -> None:
+    # 摊平成 16:9 的封套（mgstage pb_e_ 及论坛转存，840×472）：书脊在 0.43–0.62 宽处，正面在它右边。
+    # 居中裁 2:3 会左右各带一块背面和正面；DMM 样张原图（真实 16:9 画面）78 张里没有一张有这样的整列强竖边。
+    # 正面右边还留着约 5% 的白边（实测正面多止于 0.93–0.95 宽），贴右裁会带进白边，所以取书脊右侧那段的正中
+    img = _jacket(840, 472, spine_from=0.47, spine_to=0.53)
+    img.paste(SPINE, (int(840 * 0.95), 0, 840, 472))
     out = _resize_cover(img, 360, 540)
-    assert 0.35 < _share(out, BACK) < 0.65
-    assert 0.35 < _share(out, FRONT) < 0.65
+    assert _share(out, FRONT) > 0.9
+    assert _share(out, BACK) < 0.02
+    assert _share(out, SPINE, tol=20) < 0.02
+
+
+def test_widescreen_photo_with_partial_edge_keeps_center_crop() -> None:
+    # 16:9 画面里只有半截硬边（门框、桌沿）不算书脊：与原居中裁切逐像素一致
+    img = _textured(800, 450, FRONT, 3)
+    img.paste(_textured(400, 200, BACK, 4), (0, 250))
+    w, h = img.size
+    new_w = int(h * 360 / 540)
+    left = (w - new_w) // 2
+    expected = img.crop((left, 0, left + new_w, h)).resize((360, 540), Image.LANCZOS)
+    assert _resize_cover(img, 360, 540).tobytes() == expected.tobytes()
 
 
 def test_jacket_ratio_without_spine_keeps_center_crop() -> None:
@@ -117,8 +132,9 @@ def test_jacket_with_spine_on_only_part_of_the_height_is_still_detected() -> Non
     assert _share(out, BACK) < 0.02
 
 
-def _contact_sheet(w: int, h: int, *, cols: int = 4, rows: int = 4, header: float = 0.075, gutter: int = 6) -> Image.Image:
-    """截图拼版：顶部一条信息栏，下面 cols×rows 张缩略图，格子之间是深色缝。每格一个灰度，便于判断裁出来的是不是单格。"""
+def _contact_sheet(w: int, h: int, *, cols: int = 4, rows: int = 4, header: float = 0.075, gutter: int = 6, dark_left: float = 0.0) -> Image.Image:
+    """截图拼版：顶部一条信息栏，下面 cols×rows 张缩略图，格子之间是深色缝。每格一个灰度，便于判断裁出来的是不是单格。
+    dark_left：每格左侧这一比例涂成纯黑（缩略图自带的黑边）。"""
     rng = random.Random(w * h)
     img = Image.new("RGB", (w, h), (20, 20, 20))
     top = int(h * header)
@@ -126,7 +142,10 @@ def _contact_sheet(w: int, h: int, *, cols: int = 4, rows: int = 4, header: floa
     for r in range(rows):
         for c in range(cols):
             v = rng.randrange(70, 240)
-            img.paste((v, v, v), (gutter + c * cell_w, top + gutter + r * cell_h, (c + 1) * cell_w, top + (r + 1) * cell_h))
+            x0, y0, x1, y1 = gutter + c * cell_w, top + gutter + r * cell_h, (c + 1) * cell_w, top + (r + 1) * cell_h
+            img.paste((v, v, v), (x0, y0, x1, y1))
+            if dark_left:
+                img.paste((8, 8, 8), (x0, y0, x0 + int((x1 - x0) * dark_left), y1))
     return img
 
 
@@ -144,6 +163,18 @@ def test_landscape_contact_sheet_is_cropped_to_one_thumbnail() -> None:
 
 def test_portrait_contact_sheet_is_cropped_to_one_thumbnail() -> None:
     out = _resize_cover(_contact_sheet(1916, 3486, header=0.02), 360, 540)
+    assert _single_cell(out)
+
+
+def test_two_row_contact_sheet_without_header_is_cropped_to_one_thumbnail() -> None:
+    # 论坛转存的 764×540 竖屏拼版：5 列 × 2 行、没有信息栏，中间只有一条行线，图片上下边要算作行线
+    out = _resize_cover(_contact_sheet(764, 540, cols=5, rows=2, header=0), 360, 540)
+    assert _single_cell(out)
+
+
+def test_black_bar_inside_thumbnail_is_trimmed_before_cropping() -> None:
+    # 实测一张 1916×1182 拼版：裁出的格子左边三分之一是纯黑（缩略图自带的黑边），居中裁 2:3 会在左缘留一条黑边
+    out = _resize_cover(_contact_sheet(1916, 1182, dark_left=1 / 3), 360, 540)
     assert _single_cell(out)
 
 
@@ -188,6 +219,57 @@ def test_cover_cache_from_old_crop_rule_is_not_served(monkeypatch, tmp_path: Pat
         second = await get_or_build_cover(pool=pool, item_id=1, w=360, h=540, static_dir=Path("static"))
         assert calls == ["https://img.example/pl.jpg"], "新规则缓存应被命中，不再重复下载"
         assert second.path == first.path
+        await pool.close()
+
+    asyncio.run(scenario())
+
+
+MG_SPREAD = "https://image.mgstage.com/images/luxutv/259luxu/1408/pb_e_259luxu-1408.jpg"
+MG_FRONT = "https://image.mgstage.com/images/luxutv/259luxu/1408/pf_e_259luxu-1408.jpg"
+FORUM_COPY = "https://tu.example/forum/202105/24/093802.jpg"
+
+
+def _record_downloads(monkeypatch, *, missing: tuple[str, ...] = ()) -> list[str]:
+    calls: list[str] = []
+
+    async def fake_download(url: str, referer=None):  # type: ignore[no-untyped-def]
+        calls.append(url)
+        return None if url in missing else _TINY_PNG
+
+    monkeypatch.setattr(cover_cache, "download_image", fake_download)
+    return calls
+
+
+def test_mgstage_spread_is_replaced_by_official_front_image(monkeypatch, tmp_path: Path) -> None:
+    # mgstage 的 pb_e_ 是摊平的封套，同目录的 pf_e_ 是官方正面（2026-10-30 抽样 30 篇全都有，422×600，与官方小图逐像素一致）
+    async def scenario() -> None:
+        pool = await create_sqlite_pool(str(tmp_path / "crawler.db"))
+        await run_ddl(pool, DDL)
+        await _insert_article(pool, tid=9301, preview_images=json.dumps([f"{MG_SPREAD},{FORUM_COPY}"]))
+        monkeypatch.setenv("COVER_CACHE_DIR", str(tmp_path / "cover_cache"))
+        calls = _record_downloads(monkeypatch)
+
+        res = await get_or_build_cover(pool=pool, item_id=1, w=360, h=540, static_dir=Path("static"))
+
+        assert calls == [MG_FRONT]
+        assert res.relpath
+        await pool.close()
+
+    asyncio.run(scenario())
+
+
+def test_mgstage_spread_is_used_when_front_image_is_missing(monkeypatch, tmp_path: Path) -> None:
+    async def scenario() -> None:
+        pool = await create_sqlite_pool(str(tmp_path / "crawler.db"))
+        await run_ddl(pool, DDL)
+        await _insert_article(pool, tid=9302, preview_images=json.dumps([f"{MG_SPREAD},{FORUM_COPY}"]))
+        monkeypatch.setenv("COVER_CACHE_DIR", str(tmp_path / "cover_cache"))
+        calls = _record_downloads(monkeypatch, missing=(MG_FRONT,))
+
+        res = await get_or_build_cover(pool=pool, item_id=1, w=360, h=540, static_dir=Path("static"))
+
+        assert calls == [MG_FRONT, MG_SPREAD]
+        assert res.relpath
         await pool.close()
 
     asyncio.run(scenario())

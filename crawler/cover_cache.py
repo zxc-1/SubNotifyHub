@@ -153,7 +153,7 @@ def _touch(path: Path) -> None:
 # 封套比例 1.48–1.50；书脊竖边在 0.47–0.53 宽处，「整列都是强竖边」的行占比多在 0.55–1.0，两侧中位数 0.11–0.32。
 # 峰值门槛 0.5（2026-10-29 实测）：DMM 官方封套 88 张判出 84（0.6 时 80）；DMM 样张裁成 1.5 比例后
 # 186 张误判 7（0.6 时 5）。误判只是把普通照片的取景挪到右侧，漏判会切在书脊上，所以取低门槛。
-# 16:9 截图（无码 / 欧美）与 FC2 方图不落在比例带里。
+# FC2 方图不落在比例带里；16:9 的见下面的摊平封套。
 _JACKET_RATIO_MIN = 1.40
 _JACKET_RATIO_MAX = 1.56
 _JACKET_SPINE_WINDOW = (0.44, 0.56)
@@ -161,14 +161,26 @@ _JACKET_EDGE_DELTA = 18
 _JACKET_MIN_PEAK = 0.5
 _JACKET_MIN_CONTRAST = 0.3
 
+# 摊平成 16:9 的封套（mgstage 的 pb_e_ 及论坛转存，多为 840×472）：书脊在 0.43–0.62 宽处，正面在它右边。
+# 2026-10-30 实测（mgstage 横图用同作品的官方正面图定位真值）：可信的 58 张里判出 29，取书脊右侧那段的正中后
+# 27 张裁出的窗口九成以上落在正面里（居中裁切 0 张），2 张正面其实在左边、变差；
+# DMM 样张原图（真实 16:9 画面）78 张零误判；论坛 16:9 首图 43 张判出 12。
+_SPREAD_RATIO_MIN = 1.70
+_SPREAD_RATIO_MAX = 1.82
+_SPREAD_SPINE_WINDOW = (0.42, 0.62)
+_SPREAD_MIN_PEAK = 0.7
+
 # 截图拼版（contact sheet）：顶部信息栏 + 等宽 k 列、等高若干行的缩略图，如 1916×1182 的 4×4、1916×3486 的 4×4。
-# 列线落在 j/k 宽处（误差 0.03 内），行线等间距（误差 15% 内，至少 3 条）。2026-10-29 实测：首图里 69 张拼版判出 68，
-# DMM 官方封套 88 张、DMM 样张 255 张都没有误判。帖子大多只有这一张图，没有别的候选可换，所以裁出中间一格当封面。
+# 列线落在 j/k 宽处（误差 0.03 内），行线等间距（误差 15% 内，至少 3 条；图片上下边也算，没有信息栏的 2 行拼版
+# 中间只有一条线）。2026-10-29 实测：首图里 69 张拼版判出 68，DMM 官方封套 88 张、DMM 样张 255 张都没有误判。
+# 帖子大多只有这一张图，没有别的候选可换，所以裁出中间一格当封面。
+# 格子里的缩略图常自带纯黑边（实测一格 447×248，左边 149 列全黑），先去掉再裁，否则 2:3 窗口边上会留一条黑边。
 _SHEET_LINE_MIN = 0.5
 _SHEET_COL_TOLERANCE = 0.03
 _SHEET_ROW_TOLERANCE = 0.15
 _SHEET_MIN_ROW_GAP = 0.08
 _SHEET_CELL_INSET = 0.04
+_SHEET_DARK_BORDER = 40
 
 
 def _column_edge_profile(img: Image.Image) -> list[float]:
@@ -182,16 +194,33 @@ def _column_edge_profile(img: Image.Image) -> list[float]:
     return [v / 255 for v in strong.resize((gw - 1, 1), Image.BOX).tobytes()]
 
 
+def _spine_peak(img: Image.Image, window: tuple[float, float]) -> tuple[float, float, float]:
+    """window 宽度区间里最强的整列竖边：返回 (峰值, 位置 0–1, 两侧 30% 的中位数)。"""
+    profile = _column_edge_profile(img)
+    n = len(profile)
+    lo, hi = int(n * window[0]), int(n * window[1])
+    segment = profile[lo:hi]
+    peak = max(segment)
+    sides = sorted(profile[: int(n * 0.3)] + profile[int(n * 0.7) :])
+    return peak, (lo + segment.index(peak)) / n, sides[len(sides) // 2]
+
+
 def _looks_like_dvd_jacket(img: Image.Image) -> bool:
     """横版拼图的书脊判定：比例落在封套带里，且正中附近有一列几乎整列都是强竖边，明显高于两侧。"""
     iw, ih = img.size
     if iw < 200 or ih <= 0 or not _JACKET_RATIO_MIN <= iw / ih <= _JACKET_RATIO_MAX:
         return False
-    profile = _column_edge_profile(img)
-    lo, hi = (int(len(profile) * f) for f in _JACKET_SPINE_WINDOW)
-    peak = max(profile[lo:hi])
-    sides = sorted(profile[: int(len(profile) * 0.3)] + profile[int(len(profile) * 0.7) :])
-    return peak >= _JACKET_MIN_PEAK and peak - sides[len(sides) // 2] >= _JACKET_MIN_CONTRAST
+    peak, _pos, side = _spine_peak(img, _JACKET_SPINE_WINDOW)
+    return peak >= _JACKET_MIN_PEAK and peak - side >= _JACKET_MIN_CONTRAST
+
+
+def _spread_spine(img: Image.Image) -> float | None:
+    """摊平成 16:9 的封套返回书脊位置（0–1 宽），不是返回 None。"""
+    iw, ih = img.size
+    if iw < 200 or ih <= 0 or not _SPREAD_RATIO_MIN <= iw / ih <= _SPREAD_RATIO_MAX:
+        return None
+    peak, pos, side = _spine_peak(img, _SPREAD_SPINE_WINDOW)
+    return pos if peak >= _SPREAD_MIN_PEAK and peak - side >= _JACKET_MIN_CONTRAST else None
 
 
 def _profile_peaks(profile: list[float]) -> list[float]:
@@ -242,7 +271,7 @@ def _contact_sheet_cell(img: Image.Image) -> tuple[int, int, int, int] | None:
     cols = _equal_column_lines(_profile_peaks(_column_edge_profile(img)))
     if not cols:
         return None
-    rows = _regular_row_lines(_profile_peaks(_column_edge_profile(img.transpose(Image.Transpose.TRANSPOSE))))
+    rows = _regular_row_lines([0.0, *_profile_peaks(_column_edge_profile(img.transpose(Image.Transpose.TRANSPOSE))), 1.0])
     if not rows:
         return None
     iw, ih = img.size
@@ -253,12 +282,38 @@ def _contact_sheet_cell(img: Image.Image) -> tuple[int, int, int, int] | None:
     return int((left + dx) * iw), int((top + dy) * ih), int((right - dx) * iw), int((bottom - dy) * ih)
 
 
+def _trim_dark_border(img: Image.Image) -> Image.Image:
+    """去掉四边整列 / 整行平均亮度低于 _SHEET_DARK_BORDER 的纯黑边；剩下不到四分之一宽或高时不动。"""
+    gray = img.convert("L")
+    w, h = gray.size
+    cols = [i for i, v in enumerate(gray.resize((w, 1), Image.BOX).tobytes()) if v >= _SHEET_DARK_BORDER]
+    rows = [i for i, v in enumerate(gray.resize((1, h), Image.BOX).tobytes()) if v >= _SHEET_DARK_BORDER]
+    if not cols or not rows:
+        return img
+    box = (cols[0], rows[0], cols[-1] + 1, rows[-1] + 1)
+    if box[2] - box[0] < w / 4 or box[3] - box[1] < h / 4:
+        return img
+    return img.crop(box)
+
+
+def _crop_left(img: Image.Image, new_w: int) -> int:
+    """横图裁成 new_w 宽时的左边界：DVD 封套贴右取正面；16:9 摊平封套取书脊右侧那段的正中；其余居中。"""
+    iw = img.size[0]
+    if _looks_like_dvd_jacket(img):
+        return iw - new_w
+    spine = _spread_spine(img)
+    if spine is not None:
+        return min(iw - new_w, round((spine + 1) / 2 * iw - new_w / 2))
+    return (iw - new_w) // 2
+
+
 def _resize_cover(img: Image.Image, w: int, h: int) -> Image.Image:
-    """裁满目标尺寸（cover）。默认居中裁切；DVD 封套取右侧正面（日版封套惯例：正面在右）；截图拼版先裁出中间一格。"""
+    """裁满目标尺寸（cover）。默认居中裁切；DVD 封套取右侧正面（日版封套惯例：正面在右）；
+    截图拼版先裁出中间一格并去掉格子里的黑边。"""
     img = img.convert("RGB")
     cell = _contact_sheet_cell(img)
     if cell is not None:
-        img = img.crop(cell)
+        img = _trim_dark_border(img.crop(cell))
     iw, ih = img.size
     if iw <= 0 or ih <= 0:
         return img
@@ -269,7 +324,7 @@ def _resize_cover(img: Image.Image, w: int, h: int) -> Image.Image:
     if src_ratio > target_ratio:
         # too wide -> crop width
         new_w = int(ih * target_ratio)
-        left = iw - new_w if _looks_like_dvd_jacket(img) else (iw - new_w) // 2
+        left = _crop_left(img, new_w)
         img = img.crop((left, 0, left + new_w, ih))
     else:
         # too tall -> crop height
@@ -286,9 +341,10 @@ def _safe_ext(fmt: str) -> str:
     return fmt
 
 
-# 裁切规则版本：改了 _resize_cover 的取景就加 1。旧版本的缓存文件不再命中（按需重新下载裁切），
+# 裁切规则版本：改了 _resize_cover 的取景或封面候选就加 1。旧版本的缓存文件不再命中（按需重新下载裁切），
 # 由 ensure_cache_limits 的 LRU 按时间淘汰。v2：DVD 封套取右侧正面。v3：截图拼版裁中间一格；封套峰值门槛降到 0.5。
-_CROP_RULE_VERSION = "c3"
+# v4：mgstage 改用官方正面图；16:9 摊平封套取书脊右侧；没有信息栏的 2 行拼版；拼版格子去黑边。
+_CROP_RULE_VERSION = "c4"
 
 
 def _make_cache_relpath(item_id: int | str, w: int, h: int, fmt: str, variant: str = "") -> str:
@@ -429,12 +485,21 @@ def _parse_cover_urls(preview_images: str) -> list[str]:
     return hxmmdd + imgfor80 + other
 
 
+def _with_official_front(url: str) -> list[str]:
+    """mgstage 的 pb_e_ 是摊平的封套，同目录的 pf_e_ 是官方正面：排在它前面，取不到再用 pb_e_。
+    2026-10-30 抽样 30 篇全都有 pf_e_（约 422×600），与 mgstage 官方小图 pf_o1_ 是同一张。"""
+    parts = urlparse(url)
+    head, _sep, name = parts.path.rpartition("/")
+    if parts.hostname != "image.mgstage.com" or not name.startswith("pb_e_"):
+        return [url]
+    return [parts._replace(path=f"{head}/pf_e_{name[len('pb_e_') :]}").geturl(), url]
+
+
 def _resolve_cover_candidates(*, cover_url: str, preview_images: str) -> list[str]:
     explicit = str(cover_url or "").strip()
     preview_urls = _parse_cover_urls(preview_images)
-    if explicit:
-        return [explicit, *[url for url in preview_urls if url != explicit]]
-    return preview_urls
+    urls = [explicit, *[url for url in preview_urls if url != explicit]] if explicit else preview_urls
+    return [candidate for url in urls for candidate in _with_official_front(url)]
 
 
 def _resolve_cover_candidate_pairs(
