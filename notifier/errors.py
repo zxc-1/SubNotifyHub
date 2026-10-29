@@ -25,10 +25,16 @@ class RetryableNotifyError(RuntimeError):
     explicitly tells us when to retry (e.g. Telegram 429 parameters.retry_after).
 
     The worker will honor this hint by taking the max(retry_after, backoff).
+
+    `not_delivered=True` means the request certainly did not reach Telegram (429,
+    or a failure before the connection was made), so a resend cannot duplicate
+    the message. Timeouts after sending and 5xx leave it False: the message may
+    already be in the chat.
     """
 
-    def __init__(self, message: str, *, retry_after: float | None = None) -> None:
+    def __init__(self, message: str, *, retry_after: float | None = None, not_delivered: bool = False) -> None:
         super().__init__(message)
+        self.not_delivered = bool(not_delivered)
         self.retry_after: float | None = None
         if retry_after is not None:
             try:

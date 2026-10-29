@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import contextlib
+import logging
 from types import SimpleNamespace
 
 import pytest
@@ -95,6 +97,28 @@ async def _drain(notifier: AggregatingNotifier) -> None:
         await asyncio.sleep(0)
 
 
+@contextlib.contextmanager
+def _capture_aggregator_logs():
+    records: list[logging.LogRecord] = []
+
+    class _Capture(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            records.append(record)
+
+    handler = _Capture(level=logging.DEBUG)
+    base = logging.getLogger("notifier.notifiers.aggregator")
+    old_level, old_propagate = base.level, base.propagate
+    base.addHandler(handler)
+    base.setLevel(logging.DEBUG)
+    base.propagate = False
+    try:
+        yield records
+    finally:
+        base.removeHandler(handler)
+        base.setLevel(old_level)
+        base.propagate = old_propagate
+
+
 class _FlakyBase:
     def __init__(self, failures: list[BaseException]) -> None:
         self.failures = list(failures)
@@ -111,7 +135,8 @@ async def test_window_flush_retries_transient_failure_then_delivers(monkeypatch:
     from notifier.errors import RetryableNotifyError
 
     _use_settings(monkeypatch, _agg_settings(tmp_path))
-    base = _FlakyBase([RetryableNotifyError("429"), RetryableNotifyError("502")])
+    # 429、建连失败这类确定没送达的失败才重试
+    base = _FlakyBase([RetryableNotifyError("429", not_delivered=True), RetryableNotifyError("connect refused", not_delivered=True)])
     notifier = AggregatingNotifier(base)
 
     await notifier.send(_episode(1))
@@ -126,7 +151,7 @@ async def test_window_flush_writes_deadletter_after_retries_exhausted(monkeypatc
     from notifier.errors import RetryableNotifyError
 
     _use_settings(monkeypatch, _agg_settings(tmp_path, max_retry=1))
-    base = _FlakyBase([RetryableNotifyError("down")] * 5)
+    base = _FlakyBase([RetryableNotifyError("down", not_delivered=True) for _ in range(5)])
     notifier = AggregatingNotifier(base)
 
     await notifier.send(_episode(1))
@@ -138,6 +163,54 @@ async def test_window_flush_writes_deadletter_after_retries_exhausted(monkeypatc
     assert [r["reason"] for r in records] == ["aggregate_flush_failed"]
     assert records[0]["attempts"] == 2
     assert records[0]["payload"]["text"] == "ep1"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "failure",
+    [
+        pytest.param("server_error", id="telegram-5xx"),
+        pytest.param("read_timeout", id="read-timeout"),
+        pytest.param("channel_timeout", id="composite-wait-for-timeout"),
+    ],
+)
+async def test_window_flush_does_not_resend_when_it_may_have_been_delivered(monkeypatch: pytest.MonkeyPatch, tmp_path, failure: str) -> None:
+    # 5xx、读超时、渠道超时都可能是消息其实已经发出去了：重发会在群里出现两条。
+    from notifier.errors import RetryableNotifyError
+
+    errors = {
+        "server_error": RetryableNotifyError("Telegram transient failure status=502"),
+        "read_timeout": RetryableNotifyError("Telegram 网络异常：ReadTimeout"),
+        "channel_timeout": TimeoutError(),
+    }
+    _use_settings(monkeypatch, _agg_settings(tmp_path))
+    base = _FlakyBase([errors[failure]])
+    notifier = AggregatingNotifier(base)
+
+    with _capture_aggregator_logs() as records:
+        await notifier.send(_episode(1))
+        await _drain(notifier)
+
+    assert len(base.calls) == 1
+    deadletters = _deadletters(tmp_path)
+    assert [r["reason"] for r in deadletters] == ["aggregate_delivery_unknown"]
+    assert deadletters[0]["kind"] == "aggregate"
+    errors_logged = [r.getMessage() for r in records if r.levelname == "ERROR"]
+    assert any("可能" in m and "核对" in m and "replay_deadletter" in m for m in errors_logged), errors_logged
+
+
+@pytest.mark.asyncio
+async def test_window_flush_deadletter_tells_how_to_replay(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    from notifier.errors import PermanentNotifyError
+
+    _use_settings(monkeypatch, _agg_settings(tmp_path))
+    notifier = AggregatingNotifier(_FlakyBase([PermanentNotifyError("chat not found")]))
+
+    with _capture_aggregator_logs() as records:
+        await notifier.send(_episode(1))
+        await _drain(notifier)
+
+    assert any("replay_deadletter --kind aggregate" in r.getMessage() for r in records if r.levelname == "ERROR")
 
 
 @pytest.mark.asyncio

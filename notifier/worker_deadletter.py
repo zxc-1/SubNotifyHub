@@ -15,20 +15,24 @@ from settings.runtime import get_settings
 
 biz = get_biz_logger(__name__)
 
+# 合并通知的死信存的是渲染好、要原样补发的成品，截断会把 HTML 标签切坏；其他死信是原始回调，长字段照旧截断。
+_STR_LIMIT = 2000
+_STR_LIMIT_BY_KIND = {"aggregate": 8000}
 
-def _json_safe_value(value: Any, *, depth: int = 0) -> Any:
+
+def _json_safe_value(value: Any, *, depth: int = 0, max_str: int = _STR_LIMIT) -> Any:
     """Return a JSON-serializable representation for nested deadletter payloads."""
     if depth > 8:
         return repr(value)[:500]
     if value is None or isinstance(value, (int, float, bool)):
         return value
     if isinstance(value, str):
-        return value[:2000] + "…(truncated)" if len(value) > 2000 else value
+        return value[:max_str] + "…(truncated)" if len(value) > max_str else value
     if isinstance(value, dict):
         out: Dict[str, Any] = {}
         for k, v in value.items():
             try:
-                out[str(k)] = _json_safe_value(v, depth=depth + 1)
+                out[str(k)] = _json_safe_value(v, depth=depth + 1, max_str=max_str)
             except Exception:
                 biz.detail(
                     "ℹ️ 序列化 payload 字段失败：无法将 payload 中的某个字段转换为 JSON 格式。"
@@ -40,7 +44,7 @@ def _json_safe_value(value: Any, *, depth: int = 0) -> Any:
                 out[str(k)] = repr(v)[:500]
         return out
     if isinstance(value, (list, tuple, set)):
-        return [_json_safe_value(v, depth=depth + 1) for v in value]
+        return [_json_safe_value(v, depth=depth + 1, max_str=max_str) for v in value]
     return repr(value)[:500]
 
 
@@ -107,17 +111,17 @@ def prune_deadletter_files() -> None:
         )
 
 
-def safe_payload_for_deadletter(payload: Any) -> Any:
+def safe_payload_for_deadletter(payload: Any, *, max_str: int = _STR_LIMIT) -> Any:
     """Best-effort JSON-safe payload for dead-letter files."""
     try:
         if isinstance(payload, dict):
-            return _json_safe_value(payload)
+            return _json_safe_value(payload, max_str=max_str)
         if payload is None or isinstance(payload, (str, int, float, bool)):
-            return _json_safe_value(payload)
+            return _json_safe_value(payload, max_str=max_str)
         # pydantic models
         if hasattr(payload, "model_dump"):
             try:
-                return _json_safe_value(payload.model_dump())
+                return _json_safe_value(payload.model_dump(), max_str=max_str)
             except Exception:
                 biz.detail(
                     "ℹ️ model_dump 失败：无法使用 Pydantic model_dump() 序列化 payload。"
@@ -128,7 +132,7 @@ def safe_payload_for_deadletter(payload: Any) -> Any:
                 pass
         if hasattr(payload, "dict"):
             try:
-                return _json_safe_value(payload.dict())  # type: ignore[attr-defined]
+                return _json_safe_value(payload.dict(), max_str=max_str)  # type: ignore[attr-defined]
             except Exception:
                 biz.detail(
                     "ℹ️ dict() 失败：无法使用 dict() 方法序列化 payload。可能原因：对象的 dict() 方法抛出异常。影响：将使用 repr() 作为最终备选",
@@ -162,7 +166,7 @@ def write_deadletter(*, reason: str, env: TaskEnvelope, exc: BaseException | Non
             "media_sig": str(env.media_sig or ""),
             "dedup_key": str(env.dedup_key or ""),
             "attempts": int(env.attempts or 0),
-            "payload": safe_payload_for_deadletter(env.payload),
+            "payload": safe_payload_for_deadletter(env.payload, max_str=_STR_LIMIT_BY_KIND.get(str(env.kind or ""), _STR_LIMIT)),
         }
         # Stable identifiers for easier grep/filter/replay.
         try:

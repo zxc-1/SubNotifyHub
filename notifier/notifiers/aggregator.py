@@ -245,6 +245,21 @@ def _build_merged_notification(
     )
 
 
+# 给的是预览命令：同一个文件补发两次就会发两次，先看清要补哪几条再加 --apply。
+_REPLAY_HINT = "python -m tools.replay_deadletter --kind aggregate --file <死信文件> 预览，确认后加 --apply（--since <ts> --limit 1 只补一条）"
+_DEADLETTER_MESSAGES = {
+    "aggregate_flush_failed": f"❌ 合并通知未送达：已写入死信文件，不会再自动重试。建议：检查通知渠道配置与网络后补发：{_REPLAY_HINT}。",
+    "aggregate_delivery_unknown": (
+        "❌ 合并通知可能没送达（发送超时或 Telegram 返回 5xx，消息也可能已经发出去了）：为避免重复，没有自动重发，已写入死信文件。"
+        f"建议：先到 TG 群里核对，确实没收到再补发：{_REPLAY_HINT}。"
+    ),
+    "aggregate_flush_cancelled": (
+        "❌ 合并通知可能没送达（服务退出时还在等窗口或正在发送）：已写入死信文件。"
+        f"建议：attempts=0 表示还没发，可以直接补发；否则先到 TG 群里核对再补发：{_REPLAY_HINT}。"
+    ),
+}
+
+
 class AggregatingNotifier(Notifier):
     """
     简单的合并通知 Notifier：
@@ -269,6 +284,13 @@ class AggregatingNotifier(Notifier):
         self._groups: Dict[str, List[NotificationContent]] = {}
         # flush_pending() 之后为 True：不再攒批，也不再后台重试。
         self._closing = False
+
+    def retarget(self, base: Notifier) -> None:
+        """换下游渠道，缓冲和等窗口的定时都不动：之后发出的每一组（含重试）都走新渠道。
+
+        正在发的那一次还走旧渠道，发完就不再用。
+        """
+        self._base = base
 
     def _refresh_config(self) -> None:
         """Refresh window/max_items from the (reloadable) Settings singleton.
@@ -385,8 +407,9 @@ class AggregatingNotifier(Notifier):
                 if exc is None:
                     return
                 max_retry, base, cap, jitter = self._retry_policy()
-                if not retry or self._closing or attempts > max_retry or not should_retry(exc):
-                    await self._write_deadletter(key, payload, attempts=attempts, reason="aggregate_flush_failed", exc=exc)
+                reason = self._deadletter_reason(exc, retry=retry, attempts=attempts, max_retry=max_retry)
+                if reason is not None:
+                    await self._write_deadletter(key, payload, attempts=attempts, reason=reason, exc=exc)
                     return
                 delay = self._retry_delay(exc, attempts=attempts, base=base, cap=cap, jitter=jitter)
                 biz.warn(
@@ -400,6 +423,18 @@ class AggregatingNotifier(Notifier):
             # 退出时正在发或在等重试：可能已经发出去了，也可能没有，记死信方便核对。
             await self._write_deadletter(key, payload, attempts=attempts, reason="aggregate_flush_cancelled", exc=None)
             raise
+
+    def _deadletter_reason(self, exc: Exception, *, retry: bool, attempts: int, max_retry: int) -> str | None:
+        """要写死信时返回原因，还能重试返回 None。
+
+        只有确定没送达（429、建连失败）才重发；5xx、读超时、渠道超时可能已经发出去了，
+        重发会在群里出现两条，所以直接记死信，交给人核对后补发。
+        """
+        if should_retry(exc) and not getattr(exc, "not_delivered", False):
+            return "aggregate_delivery_unknown"
+        if not retry or self._closing or attempts > max_retry or not should_retry(exc):
+            return "aggregate_flush_failed"
+        return None
 
     @staticmethod
     def _retry_policy() -> tuple[int, float, float | None, float]:
@@ -435,7 +470,7 @@ class AggregatingNotifier(Notifier):
         await write_deadletter_async(reason=reason, env=env, exc=exc)
         metrics.inc("notify_aggregate_deadletter")
         biz.fail(
-            "❌ 合并通知未送达：已写入死信文件，不会再自动重试。建议：检查通知渠道配置与网络后，按死信里的内容手动补发。",
+            _DEADLETTER_MESSAGES.get(reason, _DEADLETTER_MESSAGES["aggregate_flush_failed"]),
             key=key,
             reason=reason,
             attempts=attempts,
