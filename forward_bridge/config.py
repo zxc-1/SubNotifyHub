@@ -8,6 +8,7 @@ from fastapi import Header, HTTPException, Request
 from core.bool_flags import parse_bool_flag
 from core.log_helper import log_helper
 from core.logging import get_biz_logger
+from core.webhook_security import secret_matches
 from settings.runtime import get_settings
 
 # 引用全局 Settings 单例（reload_settings 会原地更新它）
@@ -124,6 +125,11 @@ def get_mediahelp_base() -> str:
 def get_forward_bridge_token() -> str:
     tok = getattr(_cur_settings(), "FORWARD_BRIDGE_TOKEN", None)
     return _as_str(tok).strip()
+
+
+def get_mediahelp_login_username() -> str:
+    """Forward 测试登录允许的 MediaHelp 账号；空串表示未绑定（不限制用户名）。"""
+    return _as_str(getattr(_cur_settings(), "MEDIAHELP_LOGIN_USERNAME", None)).strip()
 
 
 def get_mediahelp_token_ttl() -> int:
@@ -284,7 +290,7 @@ async def verify_forward_token(
             host = "?"
         log(f"❌ Forward 鉴权失败: 未配置 FORWARD_BRIDGE_TOKEN 且已显式禁止无 Token (FORWARD_BRIDGE_ALLOW_NO_TOKEN=0) from={host} path={request.url.path}")
         raise HTTPException(status_code=401, detail="forward token not configured and no-token access is disabled")
-    if x_forward_token != token:
+    if not secret_matches(x_forward_token, token):
         try:
             client = getattr(request, "client", None)
             host = getattr(client, "host", "?") if client else "?"

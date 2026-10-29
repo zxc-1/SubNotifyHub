@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hmac
 import ipaddress
 from typing import Optional
 
@@ -24,6 +25,21 @@ def _settings_bool(value: object, *, default: bool = False) -> bool:
     if raw in {"0", "false", "no", "off", ""}:
         return False
     return bool(value)
+
+
+def secret_matches(provided: object, expected: object) -> bool:
+    """常量时间比较密钥，避免逐字符 `!=` 的时序侧信道；任一侧缺失或为空都视为不匹配。
+
+    先统一编码成 bytes：compare_digest 遇到非 ASCII 的 str 会抛 TypeError，
+    surrogatepass 让孤立代理字符也能编码，错误口令只会得到 False，不会变成 500。
+    """
+    if provided is None or expected is None:
+        return False
+    provided_text = str(provided)
+    expected_text = str(expected)
+    if not provided_text or not expected_text:
+        return False
+    return hmac.compare_digest(provided_text.encode("utf-8", "surrogatepass"), expected_text.encode("utf-8", "surrogatepass"))
 
 
 def _ip_in_cidrs(ip: str, cidrs: list[str]) -> bool:
@@ -145,7 +161,7 @@ def verify_emby_webhook(request: Request) -> None:
         biz.warn("⚠️ Webhook 请求被拒绝：缺少 token 查询参数。", 来源IP=remote_ip)
         raise HTTPException(status_code=403, detail="MISSING_TOKEN")
 
-    if q_token != cur_settings.WEBHOOK_SECRET:
+    if not secret_matches(q_token, cur_settings.WEBHOOK_SECRET):
         # Do not log secrets/tokens.
         biz.warn("⚠️ Webhook 请求被拒绝：token 不匹配。", 来源IP=remote_ip)
         raise HTTPException(status_code=403, detail="INVALID_TOKEN")
@@ -214,7 +230,7 @@ def verify_mediahelp_notify(request: Request, provided_token: Optional[str]) -> 
 
     # Prefer explicit tokens; fall back to Authorization only if nothing else is provided.
     provided = _normalize_token((provided_token or hdr_mh or hdr_fw or q_token or auth_candidate or ""))
-    if not provided or provided != expected:
+    if not secret_matches(provided, expected):
         remote_ip = get_remote_ip(request)
         biz.warn("⚠️ MediaHelp 通知请求被拒绝：token 不匹配或缺失。", 来源IP=remote_ip)
         raise HTTPException(status_code=401, detail="invalid or missing mediahelp token")
