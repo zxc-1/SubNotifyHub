@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from crawler.preview_images import PreviewImage, is_fetchable_image_url
-from services.crawler.external_metadata import _json_list, _number_aliases
+from services.crawler.external_metadata import _cached_preview_urls, _number_aliases
 from services.crawler.item_query_handlers import pick_cover_url
 
 
@@ -32,11 +32,11 @@ async def _external_referer(pool: Any, *, number: str, url: str) -> str | None:
     """url 在该番号的第三方预览图里时返回 provider_url（可能为空串）；不在时返回 None。"""
     for alias in _number_aliases(number):
         rows = await pool.fetchall(
-            "SELECT provider_url, preview_urls_json FROM crawler.external_metadata_cache WHERE number = $1",
+            "SELECT provider, provider_url, preview_urls_json FROM crawler.external_metadata_cache WHERE number = $1",
             alias,
         )
         for row in rows:
-            if url in _json_list(row.get("preview_urls_json")):
+            if url in _cached_preview_urls(row):
                 return str(row.get("provider_url") or "")
     return None
 

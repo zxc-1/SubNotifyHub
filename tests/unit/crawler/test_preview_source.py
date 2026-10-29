@@ -13,6 +13,10 @@ LOCAL_COVER = "https://tu.ymawv.la/tupian/forum/9301-0.jpg"
 LOCAL_SHOT = "https://imgfor80.me/images/9301-1.jpg"
 EXTERNAL_SHOT = "https://awsimgsrc.dmm.co.jp/pics_dig/digital/video/ssis00101/ssis00101jp-1.jpg"
 PROVIDER_URL = "https://www.javbus.com/SSIS-101"
+JAVDB_URL = "https://javdb.com/v/abcde"
+JAVDB_SHOT = "https://c0.jdbstatic.com/samples/ab/abcde_l_0.jpg"
+# 旧解析存下的「相关影片」链接，指向 javdb 自己的 HTML 页
+JAVDB_RELATED = "https://javdb.com/v/zzzzz"
 
 
 async def _seed(pool, *, number: str, preview_images: list[str]) -> None:
@@ -33,6 +37,14 @@ async def _seed(pool, *, number: str, preview_images: list[str]) -> None:
         """,
         PROVIDER_URL,
         json.dumps([EXTERNAL_SHOT]),
+    )
+    await pool.execute(
+        """
+        INSERT INTO crawler.external_metadata_cache (provider, number, provider_url, preview_urls_json, status, fetched_at, expires_at)
+        VALUES ('javdb', 'SSIS-101', $1, $2, 'success', now(), '2026-08-01T00:00:00')
+        """,
+        JAVDB_URL,
+        json.dumps([JAVDB_SHOT, JAVDB_RELATED]),
     )
 
 
@@ -70,6 +82,11 @@ def test_urls_not_belonging_to_the_article_are_refused(tmp_path: Path) -> None:
         tmp_path,
         ["https://evil.example/a.jpg", LOCAL_SHOT + "?x=1", ""],
     ) == [None, None, None]
+
+
+def test_javdb_page_links_cached_by_the_old_parser_are_refused(tmp_path: Path) -> None:
+    # 白名单与详情页展示用同一条规则：详情页不再显示的链接，/preview 也不替它去抓 javdb 的 HTML 页
+    assert _resolve_all(tmp_path, [JAVDB_SHOT, JAVDB_RELATED]) == [PreviewSource(url=JAVDB_SHOT, referer=JAVDB_URL), None]
 
 
 def test_external_images_of_another_number_are_refused(tmp_path: Path) -> None:
