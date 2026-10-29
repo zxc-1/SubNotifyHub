@@ -78,7 +78,7 @@ frontend/
 │   │   ├── crawler/          ← 海报墙 + 任务 (api/store/utils + 2 charts)
 │   │   ├── config/           ← 集成总线 (ServiceRail + DirtyDock + 8 panels)
 │   │   │                       含 fieldRegistry.ts (扁平 id ↔ 嵌套 group 映射)
-│   │   ├── dedup/            ← 去重三页 + StatusHero / EventTimeline / …
+│   │   ├── dedup/            ← 重复清理 / 入库监控两页 + GroupCard / MonitorPendingCard / …
 │   │   └── hotlist/          ← MySubsPage / BuiltinsPage / DefaultsPage
 │   ├── api/                  ← ApiClient + errors + cache
 │   ├── stores/               ← Pinia: app（主题/sync） + auth（user）

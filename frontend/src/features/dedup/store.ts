@@ -14,6 +14,8 @@ import {
   type GroupDetail,
   type MonitorConfig,
   type MonitorLog,
+  type MonitorLogRange,
+  type MonitorLogResult,
   type ScanStartInput,
   type ScanStatus,
   type ScanTarget,
@@ -89,12 +91,26 @@ export interface SnapshotScan {
   target: string
 }
 
+interface LogSlice {
+  items: MonitorLog[]
+  /** 截断前的条数（后端 total_count） */
+  total: number
+}
+
+// 入库监控三份数据各取各的：24 小时（统计 + 分布图）、待确认（全部时间）、处理记录（所选范围，不含待确认）
 interface MonitorState {
   config: MonitorConfig | null
-  logs: MonitorLog[]
-  total: number
-  range: '24h' | '7d' | '30d'
+  /** 读取监控设置失败；与日志加载错误分开，日志加载成功不会把它清掉 */
+  configError: string | null
+  day: LogSlice
+  pending: LogSlice
+  history: LogSlice
+  range: MonitorLogRange
+  /** 三份数据至少加载过一次（不论成败）；之后刷新不再显示整页加载态 */
+  loaded: boolean
   loading: boolean
+  historyLoading: boolean
+  /** 三份数据里当前仍失败的那份的错误 */
   error: string | null
 }
 
@@ -122,6 +138,10 @@ function describeError(err: unknown): string {
 
 // 入库监控日志单次最多取多少条（后端上限 200）
 const MONITOR_LOG_LIMIT = 200
+// 处理记录 = 除待确认以外的全部结果
+const MONITOR_DONE_RESULTS: MonitorLogResult[] = ['detected', 'merged', 'kept_new', 'kept_existing', 'ignored']
+type MonitorSliceKey = 'day' | 'pending' | 'history'
+const emptySlice = (): LogSlice => ({ items: [], total: 0 })
 
 export const useDedupStore = defineStore('dedup', () => {
   const api = useDedupApi()
@@ -175,7 +195,7 @@ export const useDedupStore = defineStore('dedup', () => {
     planError: null,
   })
 
-  // media_id → TMDB 片名 / 年份 / 海报（纯展示；未命中或失败时保持缺省，卡片用文件名解析兜底）
+  // 反查键 → TMDB 片名 / 年份 / 海报（重复组与监控记录共用；纯展示，未命中或失败时保持缺省，界面用文件名解析兜底）
   const media = ref<Record<string, DedupMediaInfo>>({})
   const _mediaRequested = new Set<string>()
 
@@ -185,10 +205,14 @@ export const useDedupStore = defineStore('dedup', () => {
 
   const monitor = reactive<MonitorState>({
     config: null,
-    logs: [],
-    total: 0,
-    range: '24h',
+    configError: null,
+    day: emptySlice(),
+    pending: emptySlice(),
+    history: emptySlice(),
+    range: '30d',
+    loaded: false,
     loading: false,
+    historyLoading: false,
     error: null,
   })
 
@@ -389,7 +413,7 @@ export const useDedupStore = defineStore('dedup', () => {
       kpi.byMediaType = summary?.by_media_type ?? {}
       ready.value = true
       appStore.markSynced()
-      void loadMediaFor(r.items)
+      void loadMediaKeys(r.items.map(mediaKeyOf))
       void loadSnapshotScan(groups.task_id)
     } catch (err) {
       if (!isAbort(err)) groups.error = describeError(err)
@@ -420,12 +444,10 @@ export const useDedupStore = defineStore('dedup', () => {
     }
   }
 
-  // 按反查键批量反查 TMDB（每批 ≤50，后端上限）。纯展示：失败时这些键退出「已请求」，下次加载列表再试。
+  // 按反查键批量反查 TMDB（每批 ≤50，后端上限）。纯展示：失败时这些键退出「已请求」，下次加载再试。
   const MEDIA_BATCH = 50
-  async function loadMediaFor(items: GroupListItem[]): Promise<void> {
-    const ids = [...new Set(items.map(mediaKeyOf))].filter(
-      (id) => id && !_mediaRequested.has(id),
-    )
+  async function loadMediaKeys(keys: string[]): Promise<void> {
+    const ids = [...new Set(keys)].filter((id) => id && !_mediaRequested.has(id))
     for (let i = 0; i < ids.length; i += MEDIA_BATCH) {
       const batch = ids.slice(i, i + MEDIA_BATCH)
       batch.forEach((id) => _mediaRequested.add(id))
@@ -434,7 +456,7 @@ export const useDedupStore = defineStore('dedup', () => {
         media.value = { ...media.value, ...found }
       } catch (err) {
         batch.forEach((id) => _mediaRequested.delete(id))
-        if (!isAbort(err)) console.warn('重复组片名 / 海报反查失败，先用文件名展示：', describeError(err))
+        if (!isAbort(err)) console.warn('片名 / 海报反查失败，先用文件名展示：', describeError(err))
       }
     }
   }
@@ -589,8 +611,9 @@ export const useDedupStore = defineStore('dedup', () => {
   async function loadMonitorConfig(): Promise<void> {
     try {
       monitor.config = await api.monitor.config()
+      monitor.configError = null
     } catch (err) {
-      if (!isAbort(err)) monitor.error = describeError(err)
+      if (!isAbort(err)) monitor.configError = describeError(err)
     }
   }
   async function saveMonitorConfig(cfg: MonitorConfig): Promise<{ ok: boolean; detail?: string }> {
@@ -601,25 +624,58 @@ export const useDedupStore = defineStore('dedup', () => {
       return { ok: false, detail: describeError(err) }
     }
   }
-  async function loadMonitorLogs(): Promise<void> {
-    monitor.loading = true
-    monitor.error = null
+
+  // 三份数据各自带序号：只认最后一次请求的结果（快速连切范围时，先发的慢请求不能覆盖后选的）
+  const _monitorSeq: Record<MonitorSliceKey, number> = { day: 0, pending: 0, history: 0 }
+  const _monitorErrors: Record<MonitorSliceKey, string | null> = { day: null, pending: null, history: null }
+  function monitorQuery(key: MonitorSliceKey): { range?: MonitorLogRange; result?: MonitorLogResult[]; limit: number } {
+    // 后端按 range 过滤时间窗、按 result 过滤结果、按 limit 截断（上限 200），不认 page / page_size
+    if (key === 'day') return { range: '24h', limit: MONITOR_LOG_LIMIT }
+    if (key === 'pending') return { result: ['pending'], limit: MONITOR_LOG_LIMIT }
+    return { range: monitor.range, result: MONITOR_DONE_RESULTS, limit: MONITOR_LOG_LIMIT }
+  }
+  async function fetchMonitorSlice(key: MonitorSliceKey): Promise<void> {
+    const seq = ++_monitorSeq[key]
+    if (key === 'history') monitor.historyLoading = true
     try {
-      // 后端按 range 过滤时间窗、按 limit 截断（上限 200），不认 page / page_size
-      const r = await api.monitor.logs({ range: monitor.range, limit: MONITOR_LOG_LIMIT })
-      monitor.logs = r.items
-      monitor.total = r.total
+      const r = await api.monitor.logs(monitorQuery(key))
+      if (seq !== _monitorSeq[key]) return
+      monitor[key] = { items: r.items, total: r.total }
+      _monitorErrors[key] = null
     } catch (err) {
-      if (!isAbort(err)) monitor.error = describeError(err)
+      if (seq === _monitorSeq[key] && !isAbort(err)) _monitorErrors[key] = describeError(err)
     } finally {
-      monitor.loading = false
+      if (seq === _monitorSeq[key]) {
+        if (key === 'history') monitor.historyLoading = false
+        monitor.error = _monitorErrors.day ?? _monitorErrors.pending ?? _monitorErrors.history
+      }
     }
   }
-  function setMonitorRange(range: MonitorState['range']): void {
+  // 只给页面上要显示片名的记录反查（待确认 + 处理记录）；分布图只看数量
+  function loadMonitorMedia(): void {
+    void loadMediaKeys([...monitor.pending.items, ...monitor.history.items].map(mediaKeyOf))
+  }
+  async function loadMonitorLogs(): Promise<void> {
+    monitor.loading = true
+    try {
+      await Promise.all([fetchMonitorSlice('day'), fetchMonitorSlice('pending'), fetchMonitorSlice('history')])
+    } finally {
+      monitor.loading = false
+      monitor.loaded = true
+    }
+    loadMonitorMedia()
+  }
+  async function loadMonitorHistory(): Promise<void> {
+    await fetchMonitorSlice('history')
+    loadMonitorMedia()
+  }
+  function setMonitorRange(range: MonitorLogRange): void {
+    if (monitor.range === range) return
     monitor.range = range
-    void loadMonitorLogs()
+    void loadMonitorHistory()
   }
 
+  // 只改监控记录（以及之后的重复跟哪个版本比），不移动、不删除文件
   async function applyMonitorAction(
     logId: string,
     action: 'keep_new' | 'keep_old' | 'merge' | 'ignore',
@@ -629,11 +685,12 @@ export const useDedupStore = defineStore('dedup', () => {
       else if (action === 'keep_old') await api.monitor.keepOld(logId)
       else if (action === 'merge') await api.monitor.merge(logId)
       else await api.monitor.ignore(logId)
-      await loadMonitorLogs()
-      return { ok: true }
     } catch (err) {
       return { ok: false, detail: describeError(err) }
     }
+    // 操作已成功；刷新失败只在页面上提示，不算操作失败
+    await loadMonitorLogs()
+    return { ok: true }
   }
 
   // ----- settings: templates -----
