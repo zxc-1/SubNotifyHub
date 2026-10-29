@@ -111,13 +111,14 @@ cmd.registerGlobal([
         </router-view>
       </main>
     </div>
+    <!-- 导入浮岛只挂在登录后的外壳：登录页挂上会请求 import/jobs/active，未登录必然 401 -->
+    <ImportDock />
   </template>
 
   <CmdPalette />
   <ConfirmDialog />
   <PromptDialog />
   <ToastStack />
-  <ImportDock />
 </template>
 
 <style scoped>

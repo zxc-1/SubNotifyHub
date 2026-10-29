@@ -19,6 +19,14 @@ async function mockAdminApi(page: import('@playwright/test').Page) {
       })
     }
   })
+  // 登录后外壳挂上导入浮岛会拉 import/jobs/active；不 mock 会经 preview 代理打到本机后端，401 后被登出。
+  await page.route('**/admin/crawler/api/import/jobs/active', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ success: true, data: { active: false, job: null } }),
+    }),
+  )
 }
 
 test.describe('Login flow', () => {
