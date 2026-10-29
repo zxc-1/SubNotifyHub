@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // features/config/components/CfgHero.vue —— 服务面板顶部：图标、名称、状态胶囊、主操作
 // 外观和 PanelHeader（Rapid 面板在用）一致，切换面板时头部不跳动；状态细节放在下面的概览链路里。
-// 有测试入口的服务绑定 store.services[service]；没有测试入口的（TMDB、Webhook、HDHive）由面板直接给 tone/label。
+// 有测试入口的服务绑定 store.services[service]；没有测试入口的（Webhook、HDHive）由面板直接给 tone/label。
 // 测试证明了什么写在按钮的 title 里。
 
 import { computed } from 'vue'

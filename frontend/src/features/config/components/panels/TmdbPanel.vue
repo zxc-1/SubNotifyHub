@@ -1,12 +1,14 @@
 <script setup lang="ts">
 // features/config/components/panels/TmdbPanel.vue —— TMDB
 // 主体两块：左边一张凭证卡（只有一个 v3 API Key），右边列出用到它的地方；下面把匹配流程画成 5 步。
-// 所有调用都用 v3 的 api_key 查询参数（integrations/tmdb_gateway.py）；后端没有测试接口，所以不显示连通状态。
+// 所有调用都用 v3 的 api_key 查询参数（integrations/tmdb_gateway.py）；「测试 Key」调用 /test/tmdb，
+// 后端直接请求 TMDB /3/authentication（不走缓存），结果绑定 store.services.tmdb。
 // 匹配流程按 integrations/tmdb_match/tmdb_match_guess.py 的顺序：标题搜索（可提前停止）→ 别名补全
 // → 外部 ID 兜底召回 → 打分选出最佳；四个开关和参数分别挂在对应的步骤上。
 
 import { computed } from 'vue'
 import { storeToRefs } from 'pinia'
+import { useToast } from '@/composables/useToast'
 import FieldSecret from '../FieldSecret.vue'
 import FieldSwitch from '../FieldSwitch.vue'
 import FieldChoice from '../FieldChoice.vue'
@@ -20,7 +22,8 @@ import { isPhantom } from '../../utils'
 import tmdbLogo from '@/assets/brands/tmdb.svg'
 
 const store = useConfigStore()
-const { current, original } = storeToRefs(store)
+const { current, original, services } = storeToRefs(store)
+const toast = useToast()
 
 const TMDB_ICON = `<svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/><path d="M9 9v12"/></svg>`
 
@@ -59,7 +62,7 @@ const USES = [
     name: 'TG 识别 115 分享',
     missing: '无法自动匹配，要手动 /bind',
   },
-  { key: 'search', icon: ICON.search, name: 'TG /search', missing: '只回复「未找到匹配的条目」' },
+  { key: 'search', icon: ICON.search, name: 'TG /search', missing: '直接提示未配置 Key，不搜索' },
   { key: 'hot', icon: ICON.film, name: '豆瓣热榜订阅', missing: '订阅需要 tmdb_id，匹配失败' },
   {
     key: 'art',
@@ -82,6 +85,26 @@ const looksLikeV4Token = computed(() => {
   return keyText.value !== saved && !isPhantom(keyText.value) && keyText.value.startsWith('eyJ')
 })
 
+async function onTest(): Promise<void> {
+  if (!keyFilled.value) {
+    toast.warn('请先填写 TMDB v3 API Key')
+    return
+  }
+  store.setServiceState('tmdb', { status: 'loading' })
+  const t0 = performance.now()
+  try {
+    // 表单里是脱敏的已保存值时传空串，后端改用已保存的 Key
+    const r = await store.api.tests.tmdb({ key: isPhantom(keyText.value) ? '' : keyText.value })
+    const message = r?.message || 'TMDB 已接受这个 v3 API Key'
+    store.setServiceState('tmdb', { status: 'ok', latency_ms: performance.now() - t0, message })
+    toast.success('TMDB Key 可用')
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '测试失败'
+    store.setServiceState('tmdb', { status: 'err', message: msg })
+    toast.error(`TMDB Key 测试失败：${msg}`)
+  }
+}
+
 const recallOn = computed(() => truthy(current.value.settings_tmdb_enable_external_id_recall, true))
 const providersEmpty = computed(
   () => String(current.value.settings_tmdb_external_id_recall_providers ?? '').trim() === '',
@@ -94,8 +117,14 @@ const providersEmpty = computed(
       :icon="TMDB_ICON"
       title="TMDB"
       subtitle="元数据 · 分享识别 · 热榜"
-      :tone="keyFilled ? 'idle' : 'warn'"
-      :label="keyFilled ? '已填写 · 无法在线验证' : '未填写 API Key'"
+      service="tmdb"
+      :tone="keyFilled ? undefined : 'warn'"
+      :label="keyFilled ? undefined : '未填写 API Key'"
+      ok-text="Key 可用"
+      action-text="测试 Key"
+      action-title="用表单里的 Key（未改动时用已保存的 Key）请求一次 TMDB /3/authentication，确认 TMDB 接受这个 v3 API Key"
+      :action-busy="services.tmdb?.status === 'loading'"
+      @action="onTest"
     />
     <div class="svc-panel-body tmdb">
       <section class="svc-section tmdb-top">
@@ -118,8 +147,9 @@ const providersEmpty = computed(
           <p class="tmdb-pass-foot">
             <span class="tmdb-pass-foot-icon" aria-hidden="true" v-html="ICON.clock" />
             <span>
-              后端没有测试接口，填了也无法在线验证。缺 Key 后补上时，别名补全会停用 30 分钟、Rapid
-              的未匹配结果缓存 1 小时、热榜里失败的条目按退避重试，所以不会马上全部恢复。
+              点右上角「测试 Key」会向 TMDB 发一次校验请求，确认这个 Key 能用。缺 Key
+              后补上时，别名补全会停用 30 分钟、Rapid 的未匹配结果缓存 1
+              小时、热榜里失败的条目按退避重试，所以不会马上全部恢复。
             </span>
           </p>
         </div>

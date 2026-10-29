@@ -39,6 +39,7 @@ const SERVICE_IDS = [
 
 const RESTORABLE_SERVICE_IDS = new Set<ServiceId>([
   'emby',
+  'tmdb',
   'webhook',
   'notifier',
   'telegram',
@@ -314,7 +315,8 @@ export const useConfigStore = defineStore('config', () => {
     }
   }
 
-  async function saveConfig(): Promise<{ ok: boolean; detail?: string }> {
+  // restartKeys：保存成功但不会马上生效的环境变量名（后端 restart_required_keys），文案见 restartNotice.ts
+  async function saveConfig(): Promise<{ ok: boolean; detail?: string; restartKeys?: string[] }> {
     if (!isDirty.value || saving.value) return { ok: true }
     saving.value = true
     try {
@@ -327,7 +329,10 @@ export const useConfigStore = defineStore('config', () => {
         if (serviceId) changedServices.add(serviceId)
       }
       const payload = unflattenPayload(flat)
-      await api.config.save(payload as Record<string, unknown>)
+      const saved = await api.config.save(payload as Record<string, unknown>)
+      const restartKeys = Array.isArray(saved?.restart_required_keys)
+        ? saved.restart_required_keys.map(String)
+        : []
       // 重新拉取以同步后端规范化后的真实值（如 phantom 占位符等）
       await loadConfig()
       for (const serviceId of changedServices) {
@@ -336,7 +341,7 @@ export const useConfigStore = defineStore('config', () => {
         }
       }
       lastSavedAt.value = Date.now()
-      return { ok: true }
+      return { ok: true, restartKeys }
     } catch (err) {
       return { ok: false, detail: describeError(err) }
     } finally {

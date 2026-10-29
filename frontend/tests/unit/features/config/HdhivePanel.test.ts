@@ -103,3 +103,25 @@ describe('HdhivePanel manual check-in', () => {
     expect(wrapper.get('.hdhive-acc[data-username="alice"]').text()).toContain('需人工验证')
   })
 })
+
+describe('HdhivePanel 全部签到', () => {
+  it('按已保存的账号数放宽等待时间', async () => {
+    const post = vi.spyOn(ApiClient.prototype, 'post')
+    fetchMock.mockImplementation(async () => json({ success: true, data: { results: [] } }))
+    const { wrapper, store } = await mountPanel()
+    const saved = [
+      { username: 'alice', has_password: true },
+      { username: 'bob', has_password: true },
+    ]
+    store.original.hdhive_accounts = saved
+    store.current.hdhive_accounts = saved.slice()
+    await nextTick()
+
+    await wrapper.get('[data-action="hdhive-run-checkin-all"]').trigger('click')
+    await flushPromises()
+
+    // 两个账号：2 × 120 秒 + 账号间隔
+    expect(post.mock.calls[0]?.[2]).toEqual(expect.objectContaining({ timeoutMs: 243_000 }))
+    post.mockRestore()
+  })
+})

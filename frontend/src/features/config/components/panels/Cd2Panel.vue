@@ -5,9 +5,10 @@
 // CD2 是 NSFW 爬虫的两个离线投递目标之一（另一个是 115）。投递写入任务表，
 // 后台循环把磁力链接提交给 CD2 并轮询进度；每一轮都重新读配置，所以字段改动不用重启。
 // 两种连接方式底层都是不加密的 gRPC（integrations/cd2_transport.py），区别只在登录方式：
-//   cloudapi：用户名 + 密码，构造客户端时同步调用 GetToken 登录；
-//   grpc：预先签发的 Token，测试时只检查非空、不发 RPC（stat("/") 直接返回）。
-// 测试接口 /admin/crawler/api/settings/test-cd2：成功返回 {status:"OK"}，失败抛带原因的错误。
+//   cloudapi：用户名 + 密码，第一次用到时调用 GetToken 登录（带超时，CD2 回 success=false 视为失败）；
+//   grpc：预先签发的 Token，直接放进请求头。
+// 测试接口 /admin/crawler/api/settings/test-cd2：两种方式都真正调一次 GetSubFiles，读已保存的保存路径
+// （没设置时读根目录）的第一页；成功返回 {status:"OK", message}，失败抛带原因的错误。
 
 import { computed } from 'vue'
 import { storeToRefs } from 'pinia'
@@ -34,14 +35,14 @@ const MODES = [
     title: 'CloudAPI',
     sub: '账号登录',
     icon: ICON.user,
-    points: ['填 CloudDrive2 的用户名和密码', '测试时真正登录一次'],
+    points: ['填 CloudDrive2 的用户名和密码', '测试时真正登录并读一次目录'],
   },
   {
     value: 'grpc',
     title: 'gRPC',
     sub: '预签发 Token',
     icon: ICON.key,
-    points: ['填 Token 和 gRPC 地址', '测试时只看填没填，不真正连上去'],
+    points: ['填 Token 和 gRPC 地址', '测试时带 Token 真正读一次目录'],
   },
 ] as const
 
@@ -106,12 +107,15 @@ function pickMode(v: string): void {
 
 const pathParts = computed(() => savePathPreview.value.split('/').filter(Boolean))
 
+// gRPC 方式没有登录这一步，成功文案按方式区分。
+const okText = computed(() => (mode.value === 'grpc' ? '连接成功' : '登录成功'))
+
 const result = computed(() => {
   const p = probe.value
   if (p.status === 'ok') {
     return {
       tone: 'ok',
-      text: ['登录成功', p.latency != null ? `${p.latency}ms` : '', p.when]
+      text: [okText.value, p.latency != null ? `${p.latency}ms` : '', p.when]
         .filter(Boolean)
         .join(' · '),
     }
@@ -127,9 +131,9 @@ const result = computed(() => {
 const testNote = computed(() => {
   const head =
     mode.value === 'grpc'
-      ? 'gRPC 模式下这一步只检查 Token 和地址不为空，没有真正连接 CD2；实际投递一次才能确认连通。'
-      : '用表单里的地址和账号登录 CD2，登录成功说明两者可用。'
-  return `${head}两种方式都不检查保存路径是否存在。`
+      ? '用表单里的地址和 Token 连接 CD2，读一次目录：成功说明地址可达、Token 有效。'
+      : '用表单里的地址和账号登录 CD2，再读一次目录：成功说明地址可达、账号可用。'
+  return `${head}读的是已保存的保存路径（没设置时读根目录），改了路径要先保存再测。`
 })
 
 const callbackUrl = `${window.location.origin}/cd2/task`
@@ -164,24 +168,14 @@ async function onTest(): Promise<void> {
   if (token) payload.token = token
   try {
     await crawlerApi.settings.testCd2(payload)
-    const ms = performance.now() - t0
-    if (testedMode === 'grpc') {
-      store.setServiceState('cd2', {
-        status: 'warn',
-        latency_ms: ms,
-        message: 'Token 和地址都已填写，但这一步没有真正连接 CD2',
-        facts: { mode: testedMode },
-      })
-      toast.warn('配置完整，但没有真正连接 CD2；实际投递一次才能确认连通')
-    } else {
-      store.setServiceState('cd2', {
-        status: 'ok',
-        latency_ms: ms,
-        message: '登录成功',
-        facts: { mode: testedMode },
-      })
-      toast.success('CloudDrive2 登录成功')
-    }
+    const done = testedMode === 'grpc' ? '连接成功' : '登录成功'
+    store.setServiceState('cd2', {
+      status: 'ok',
+      latency_ms: performance.now() - t0,
+      message: done,
+      facts: { mode: testedMode },
+    })
+    toast.success(`CloudDrive2 ${done}`)
   } catch (err) {
     const msg = err instanceof Error ? err.message : '测试失败'
     store.setServiceState('cd2', { status: 'err', message: msg, facts: { mode: testedMode } })
@@ -197,8 +191,7 @@ async function onTest(): Promise<void> {
       title="CloudDrive2"
       subtitle="NSFW 离线投递 · 连接 · 回调"
       service="cd2"
-      ok-text="登录成功"
-      warn-text="配置完整 · 未连接"
+      :ok-text="okText"
     >
       <template #switch>
         <FieldSwitch
@@ -296,7 +289,7 @@ async function onTest(): Promise<void> {
               :disabled="testing"
               @click="onTest"
             >
-              {{ testing ? '检测中…' : mode === 'grpc' ? '检查配置' : '测试登录' }}
+              {{ testing ? '检测中…' : mode === 'grpc' ? '测试连接' : '测试登录' }}
             </button>
           </div>
           <p class="cd2-foot">切换方式时，另一种方式的字段会隐藏，但已填的值保留。</p>

@@ -2,8 +2,8 @@
 // features/config/components/panels/EmbyPanel.vue —— Emby Server
 // 主体是一张「服务器控制台」：左边是这台 Emby 是谁、连没连上，右边填地址和 Key。
 // 通知由 Emby 推送到 POST /emby/webhook 触发，不依赖这里的地址和 Key；地址和 Key 只用于本服务主动访问 Emby。
-// 下面一张卡把「等横图」画成时间线：推送到达后每 3 秒问一次 Emby，找到背景图就停，超时改用海报
-// （notifier/service/enrich_covers_probe_ops.py wait_for_emby_fanart；间隔 EMBY_WAIT_FOR_IMAGE_INTERVAL 固定 3 秒）。
+// 下面一张卡把「等横图」画成时间线：推送到达后每隔 N 秒问一次 Emby，找到背景图就停，超时改用海报
+// （notifier/service/enrich_covers_probe_ops.py wait_for_emby_fanart；间隔 EMBY_WAIT_FOR_IMAGE_INTERVAL，默认 3 秒，后端按至少 1 秒取整）。
 
 import { computed } from 'vue'
 import { storeToRefs } from 'pinia'
@@ -27,7 +27,11 @@ const background = useBackgroundCheck('emby')
 
 const EMBY_ICON = `<svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 10l4.553-2.276A1 1 0 0 1 21 8.618v6.764a1 1 0 0 1-1.447.894L15 14"/><rect x="3" y="6" width="12" height="12" rx="2"/></svg>`
 
-const POLL_INTERVAL = 3
+const INTERVAL_PRESETS = [
+  { value: 2, label: '2 秒' },
+  { value: 3, label: '3 秒' },
+  { value: 5, label: '5 秒' },
+]
 const WAIT_PRESETS = [
   { value: 0, label: '不等待' },
   { value: 15, label: '15 秒' },
@@ -55,6 +59,12 @@ const waitSeconds = computed(() => {
   return Number.isFinite(n) ? n : 15
 })
 const waiting = computed(() => waitEnabled.value && waitSeconds.value > 0)
+// 和后端一致：int() 取整后至少 1 秒；没填时按默认 3 秒
+const pollInterval = computed(() => {
+  const raw = current.value.settings_emby_wait_image_interval
+  const n = raw == null || raw === '' ? NaN : Math.trunc(Number(raw))
+  return Number.isFinite(n) ? Math.max(1, n) : 3
+})
 const workerCount = computed(() => {
   const n = Number(current.value.notifier_notifier_concurrency)
   return Number.isFinite(n) && n > 0 ? n : 3
@@ -64,12 +74,13 @@ const workerCount = computed(() => {
 const ticks = computed(() => {
   if (!waiting.value) return []
   const max = waitSeconds.value
-  const exact = max / POLL_INTERVAL <= 20
-  const count = Math.min(Math.floor(max / POLL_INTERVAL), 20)
+  const step = pollInterval.value
+  const exact = max / step <= 20
+  const count = Math.min(Math.floor(max / step), 20)
   const every = count <= 8 ? 1 : Math.ceil(count / 6)
   const out: Array<{ at: number; label: string }> = []
   for (let k = 1; k <= count; k++) {
-    const t = exact ? k * POLL_INTERVAL : Math.round((k * max) / count)
+    const t = exact ? k * step : Math.round((k * max) / count)
     if (t >= max) break
     out.push({ at: (t / max) * 100, label: exact && k % every === 0 ? `${t}s` : '' })
   }
@@ -215,7 +226,7 @@ async function onTest(): Promise<void> {
             <div class="emby-tl-track">
               <span class="emby-tl-caption">{{
                 waiting
-                  ? `每 ${POLL_INTERVAL} 秒问一次 Emby，有横图就立刻发`
+                  ? `每 ${pollInterval} 秒问一次 Emby，有横图就立刻发`
                   : '不等待：直接用海报发出'
               }}</span>
               <span class="emby-tl-line" />
@@ -236,17 +247,30 @@ async function onTest(): Promise<void> {
             </div>
           </div>
 
-          <FieldTune
-            id="settings_emby_wait_image_max"
-            label="最长等待"
-            unit="秒"
-            integer
-            :presets="WAIT_PRESETS"
-            :format="(n) => (n <= 0 ? '不等待' : `${n} 秒`)"
-            :disabled="!waitEnabled"
-            disabled-text="已关闭"
-            :hint="`等待期间占用一个通知协程（共 ${workerCount} 个），设得太长会拖慢其他通知；需要上面的地址和 Key，否则直接用海报。`"
-          />
+          <div class="emby-wait-tunes">
+            <FieldTune
+              id="settings_emby_wait_image_max"
+              label="最长等待"
+              unit="秒"
+              integer
+              :presets="WAIT_PRESETS"
+              :format="(n) => (n <= 0 ? '不等待' : `${n} 秒`)"
+              :disabled="!waitEnabled"
+              disabled-text="已关闭"
+              :hint="`等待期间占用一个通知协程（共 ${workerCount} 个），设得太长会拖慢其他通知；需要上面的地址和 Key，否则直接用海报。`"
+            />
+            <FieldTune
+              id="settings_emby_wait_image_interval"
+              label="回查间隔"
+              unit="秒"
+              integer
+              :presets="INTERVAL_PRESETS"
+              :format="(n) => `${Math.max(1, Math.trunc(n))} 秒`"
+              :disabled="!waiting"
+              disabled-text="不等待时不用"
+              hint="每隔多久问一次 Emby；越短越早发出，但请求越多。小于 1 秒按 1 秒算。"
+            />
+          </div>
         </div>
       </section>
     </div>
@@ -446,6 +470,12 @@ async function onTest(): Promise<void> {
   gap: 20px;
   padding: 20px 22px 22px;
 }
+.emby-wait-tunes {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: 16px 24px;
+  align-items: start;
+}
 .emby-wait-head {
   display: flex;
   align-items: flex-start;
@@ -582,6 +612,11 @@ async function onTest(): Promise<void> {
   .emby-id {
     border-right: 0;
     border-bottom: 1px solid var(--border);
+  }
+}
+@media (max-width: 860px) {
+  .emby-wait-tunes {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 @media (max-width: 560px) {

@@ -74,6 +74,7 @@ describe('fieldsForService', () => {
     expect(ids).toContain('settings_emby_api_key')
     expect(ids).toContain('settings_emby_wait_image')
     expect(ids).toContain('settings_emby_wait_image_max')
+    expect(ids).toContain('settings_emby_wait_image_interval')
   })
 })
 

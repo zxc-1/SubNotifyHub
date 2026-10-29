@@ -46,6 +46,12 @@ export const FIELD_REGISTRY: Record<string, FieldMeta> = {
     service: 'emby',
     type: 'number',
   },
+  settings_emby_wait_image_interval: {
+    group: 'settings',
+    field: 'emby_wait_image_interval',
+    service: 'emby',
+    type: 'number',
+  },
 
   // ===== TMDB =====
   settings_tmdb_api_key: {

@@ -3,7 +3,7 @@ import { createApp } from 'vue'
 import type { ApiClient } from '@/api/client'
 import { AbortError } from '@/api/errors'
 import { API_KEY } from '@/composables/useApi'
-import { IMPORT_TIMEOUT_MS, useCrawlerApi } from '@/features/crawler/api'
+import { CD2_TEST_TIMEOUT_MS, IMPORT_TIMEOUT_MS, useCrawlerApi } from '@/features/crawler/api'
 
 function withApiClient<T>(api: Partial<ApiClient>, fn: () => T): T {
   const app = createApp({})
@@ -181,12 +181,10 @@ describe('useCrawlerApi.imports', () => {
   })
 
   it('jobStatus 走 api.get，返回 ImportJob', async () => {
-    const get = vi
-      .fn()
-      .mockResolvedValue({
-        success: true,
-        data: { job_id: 'job_1', status: 'running', phase: 'reading' },
-      })
+    const get = vi.fn().mockResolvedValue({
+      success: true,
+      data: { job_id: 'job_1', status: 'running', phase: 'reading' },
+    })
     const crawlerApi = withApiClient({ get }, () => useCrawlerApi())
 
     const job = await crawlerApi.imports.jobStatus('job_1')
@@ -235,5 +233,21 @@ describe('useCrawlerApi.imports', () => {
     crawlerApi.posters.clearCache()
 
     expect(clearCache).toHaveBeenCalledWith('/admin/crawler/api/posters')
+  })
+})
+
+describe('useCrawlerApi CD2 测试连接', () => {
+  it('testCd2 的超时够 CloudAPI 登录加读目录（各 10 秒）', async () => {
+    const post = vi.fn().mockResolvedValue({ success: true, data: { message: 'ok' } })
+    const crawlerApi = withApiClient({ post }, () => useCrawlerApi())
+
+    await crawlerApi.settings.testCd2({ cd2_mode: 'cloudapi' })
+
+    expect(post).toHaveBeenCalledWith(
+      '/admin/crawler/api/settings/test-cd2',
+      { cd2_mode: 'cloudapi' },
+      { timeoutMs: CD2_TEST_TIMEOUT_MS },
+    )
+    expect(CD2_TEST_TIMEOUT_MS).toBeGreaterThanOrEqual(25_000)
   })
 })

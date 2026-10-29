@@ -45,6 +45,7 @@ function createMockApi(): {
     },
     tests: {
       emby: vi.fn(),
+      tmdb: vi.fn(),
       cloud115: mocks.testsCloud115,
       mediahelp: mocks.testsMediahelp,
       telegram: vi.fn(),
@@ -198,6 +199,25 @@ describe('useConfigStore', () => {
       // 保存后重新加载
       expect(currentMockApi.mocks.configLoad).toHaveBeenCalledTimes(2)
       expect(store.isDirty).toBe(false)
+    })
+
+    it('把后端返回的 restart_required_keys 交给调用方', async () => {
+      currentMockApi.mocks.configLoad.mockResolvedValue({
+        config: { hdhive: { checkin_enabled: false } },
+      })
+
+      const store = await getStore()
+      await store.loadConfig()
+      store.setField('hdhive_checkin_enabled', true)
+
+      currentMockApi.mocks.configSave.mockResolvedValue({
+        flash: { title: '已保存', body: '配置已保存（更新 1 项）' },
+        restart_required_keys: ['HDHIVE_CHECKIN_ENABLED'],
+      })
+      const result = await store.saveConfig()
+
+      expect(result.ok).toBe(true)
+      expect(result.restartKeys).toEqual(['HDHIVE_CHECKIN_ENABLED'])
     })
 
     it('保存失败返回 ok=false 和 detail', async () => {
@@ -465,7 +485,6 @@ describe('useConfigStore', () => {
         'subnotifyhub:config-service-status:v1',
         JSON.stringify({
           emby: { status: 'ok', latency_ms: 88, message: '连接成功', source: 'manual' },
-          tmdb: { status: 'ok', message: '旧缓存误亮', source: 'manual' },
           rapid: { status: 'ok', message: '旧缓存误亮', source: 'manual' },
           hdhive: { status: 'ok', message: '旧缓存误亮', source: 'manual' },
         }),
@@ -474,9 +493,24 @@ describe('useConfigStore', () => {
       const store = await getStore()
 
       expect(store.services.emby.status).toBe('ok')
-      expect(store.services.tmdb.status).toBe('idle')
       expect(store.services.rapid.status).toBe('idle')
       expect(store.services.hdhive.status).toBe('idle')
+    })
+
+    it('TMDB 有了测试接口：手动测试成功后刷新也保留', async () => {
+      const firstStore = await getStore()
+      firstStore.setServiceState('tmdb', {
+        status: 'ok',
+        latency_ms: 120,
+        message: 'TMDB 已接受这个 v3 API Key',
+      })
+
+      setActivePinia(createPinia())
+      currentMockApi = createMockApi()
+      const reloadedStore = await getStore()
+
+      expect(reloadedStore.services.tmdb.status).toBe('ok')
+      expect(reloadedStore.services.tmdb.message).toBe('TMDB 已接受这个 v3 API Key')
     })
 
     it('loading 中间态不覆盖本地已连接快照', async () => {

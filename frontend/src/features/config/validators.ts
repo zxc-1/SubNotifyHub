@@ -37,7 +37,7 @@ export function isIntToken(raw: string): boolean {
 }
 
 // HDHive 自动签到的 Cron：后端 CronSpec.parse 只认 5 段（分 时 日 月 周）。
-// 这里只查段数；各段取值由后端校验。留空时后端用默认值 5 9 * * *。
+// 这里只查段数；各段取值保存时由后端校验，无效就保存失败。留空时后端用默认值 5 9 * * *。
 export function cronError(raw: string): string {
   const expr = String(raw ?? '').trim()
   if (!expr) return ''

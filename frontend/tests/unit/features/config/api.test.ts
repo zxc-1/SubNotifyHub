@@ -194,3 +194,45 @@ describe('useConfigApi 迁移 export/import', () => {
     unmount()
   })
 })
+
+describe('useConfigApi 按接口设超时', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  // ApiClient 默认 15 秒就放弃；这几个接口在后端要等更久，被前端提前判成失败。
+  it.each([
+    ['emby', (api: ConfigApi) => api.tests.emby({ url: 'http://e', key: 'k' }), 30_000],
+    ['cloud115', (api: ConfigApi) => api.tests.cloud115(), 35_000],
+    ['mediahelp', (api: ConfigApi) => api.tests.mediahelp(), 35_000],
+  ])('%s 测试用更长的超时', async (_name, call, timeoutMs) => {
+    const post = vi.spyOn(ApiClient.prototype, 'post')
+    const get = vi.spyOn(ApiClient.prototype, 'get')
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(jsonResponse({ success: true, data: {} }))
+    const { api, unmount } = withConfigApi(fetchMock)
+
+    await call(api)
+
+    const calls = [...post.mock.calls.map((c) => c[2]), ...get.mock.calls.map((c) => c[2])]
+    expect(calls).toContainEqual(expect.objectContaining({ timeoutMs }))
+    unmount()
+  })
+
+  it('HDHive 手动签到按账号数放宽超时', async () => {
+    const post = vi.spyOn(ApiClient.prototype, 'post')
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockImplementation(async () => jsonResponse({ success: true, data: { results: [] } }))
+    const { api, unmount } = withConfigApi(fetchMock)
+
+    await api.hdhive.runCheckin({ username: 'alice' })
+    await api.hdhive.runCheckin({ scope: 'all' }, { accounts: 3 })
+
+    expect(post.mock.calls[0]?.[2]).toEqual(expect.objectContaining({ timeoutMs: 120_000 }))
+    expect(post.mock.calls[1]?.[2]).toEqual(expect.objectContaining({ timeoutMs: 366_000 }))
+    unmount()
+  })
+})

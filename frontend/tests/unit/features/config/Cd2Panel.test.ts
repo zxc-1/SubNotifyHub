@@ -74,7 +74,7 @@ describe('Cd2Panel test action', () => {
     fetchMock.mockResolvedValue(
       json({
         success: true,
-        data: { status: 'OK', message: '✅ CD2 可用：已成功连接并读取根目录' },
+        data: { status: 'OK', message: '✅ CD2 可用：已连接并读取目录 /downloads' },
       }),
     )
     const { wrapper, store } = await mountPanel()
@@ -112,20 +112,29 @@ describe('Cd2Panel test action', () => {
     expect(testRequestBody()).toMatchObject({ password: 'fresh-password' })
   })
 
-  it('in gRPC mode only claims a config check, shown as warn', async () => {
-    fetchMock.mockResolvedValue(json({ success: true, data: { status: 'OK' } }))
+  it('in gRPC mode a passing test means CD2 really answered, shown as ok', async () => {
+    // 后端 gRPC 测试会带 Token 真正读一次目录（GetSubFiles），通过即连通。
+    fetchMock.mockResolvedValue(
+      json({
+        success: true,
+        data: { status: 'OK', message: '✅ CD2 可用：已连接并读取目录 /downloads' },
+      }),
+    )
     const { wrapper, store } = await mountPanel({
       crawler_cd2_mode: 'grpc',
       crawler_cd2_token: 'to****en',
     })
 
     const btn = testButton(wrapper)
-    expect(btn.text()).toContain('检查配置')
+    expect(btn.text()).toContain('测试连接')
+    expect(btn.attributes('title')).not.toContain('没有真正连接')
     await btn.trigger('click')
     await flushPromises()
 
-    expect(store.services.cd2.status).toBe('warn')
-    expect(wrapper.text()).toContain('没有真正连接')
+    expect(store.services.cd2.status).toBe('ok')
+    expect(wrapper.text()).toContain('连接成功')
+    expect(wrapper.text()).not.toContain('没有真正连接')
+    expect(wrapper.text()).not.toContain('只看填没填')
     expect(testRequestBody()).not.toHaveProperty('token')
   })
 

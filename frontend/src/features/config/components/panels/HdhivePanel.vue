@@ -6,7 +6,8 @@
 // 手动签到的结果由后端写进 KV（hdhive:checkin:last:<用户名>），不在 .env 里：
 //   这里只更新显示（store.applyHdhiveCheckinResults），不制造「未保存」。
 // 自动签到服务只在启动时读取开关（core/services/hdhive_checkin.py HDHiveCheckinService.start），
-// 开启和关闭都要重启服务；Cron 无效时本轮服务停止，随机窗口无效时每 10 分钟报错重试。
+// 开启和关闭都要重启服务。调度方式、时间窗口和 Cron 保存时由后端校验（services/admin_config/env_codec.py），
+// 无效就保存失败；运行时才发现无效（例如手改了 .env）时，每 10 分钟报错重试，改对后不用重启。
 // TG Bot 解锁资源用账号列表里第一个有用户名和密码的账号（tg_bot/features/hdhive/auth.py）。
 
 import { computed, ref } from 'vue'
@@ -413,7 +414,13 @@ async function runCheckinAll(): Promise<void> {
   if (checkinAllBusy.value) return
   checkinAllBusy.value = true
   try {
-    const results = resultsOf(await store.api.hdhive.runCheckin({ scope: 'all' }))
+    // 后端按 .env 里已保存的账号逐个签到
+    const results = resultsOf(
+      await store.api.hdhive.runCheckin(
+        { scope: 'all' },
+        { accounts: originalAccounts.value.length },
+      ),
+    )
     store.applyHdhiveCheckinResults(results)
     const okN = results.filter((r) => r?.ok === true).length
     const failN = results.length - okN
@@ -684,8 +691,7 @@ async function runCheckinOne(username: string): Promise<void> {
                 />
               </div>
               <p v-if="!windowRange.ok" class="form-error" role="alert">
-                开始时间必须早于结束时间，不支持跨午夜。窗口无效时自动签到不会执行（每 10
-                分钟报错重试）。
+                开始时间必须早于结束时间，不支持跨午夜，否则保存会失败。
               </p>
               <span v-else class="form-hint">按容器本地时区计算。</span>
             </div>
@@ -697,7 +703,7 @@ async function runCheckinOne(username: string): Promise<void> {
                 mono
                 :presets="CRON_PRESETS"
                 :error="cronErr"
-                hint="分 时 日 月 周，按容器本地时区计算；留空时用 5 9 * * *。表达式无效时，自动签到会停到下次重启。"
+                hint="分 时 日 月 周，按容器本地时区计算；留空时用 5 9 * * *。表达式无效时保存会失败。"
               />
             </div>
             <p
@@ -706,7 +712,9 @@ async function runCheckinOne(username: string): Promise<void> {
             >
               <span v-html="ICON.clock" />{{ nextText }}
             </p>
-            <p class="hd-sched-foot">修改调度方式或时间窗口后，从下一轮排期开始生效。</p>
+            <p class="hd-sched-foot">
+              修改调度方式、时间窗口或 Cron 后，从下一轮排期开始生效；重启服务可立即生效。
+            </p>
           </div>
         </div>
       </section>

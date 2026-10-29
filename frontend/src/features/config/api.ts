@@ -3,6 +3,7 @@
 // 配置全量 envelope + 兼容 ok-shape
 
 import { useApi } from '@/composables/useApi'
+import type { RequestOptions } from '@/api/client'
 import { ApiError } from '@/api/errors'
 
 const PREFIX = '/admin/api/config'
@@ -107,8 +108,11 @@ export interface ConfigSnapshot {
   [key: string]: unknown
 }
 
+// services/admin_config/usecases.py AdminConfigSaveResult.to_response()
 export interface SaveResult {
-  flash?: { type?: string; message?: string }
+  flash?: { title?: string; body?: string }
+  // 保存成功、但要重启服务才生效的环境变量名（按字段登记表的 restart_required）
+  restart_required_keys?: string[]
   ignored_fields?: string[]
   [key: string]: unknown
 }
@@ -235,6 +239,24 @@ export interface ImportInput {
 
 // ============ 主 API 工厂 ============
 
+// ApiClient 默认 15 秒放弃；下面这些接口在后端可能要等更久，按后端最坏耗时放宽，免得把成功判成失败。
+export const CONFIG_TIMEOUTS = {
+  // /test/emby 先后请求 /Users 和 /System/Info/Public，各 12 秒（admin/routes_config.py）
+  emby: 30_000,
+  // /test/cloud115 用 CLOUD115_API_TIMEOUT_SEC，默认 30 秒
+  cloud115: 35_000,
+  // /test/mediahelp 没有 Token 时先登录，再请求订阅列表（15 秒）
+  mediahelp: 35_000,
+  // HDHive 单个账号要登录、找动作 ID、签到，每步 20 秒左右，失败还会重试
+  hdhiveAccount: 120_000,
+} as const
+
+// 全部账号逐个签到，账号之间间隔约 1.2 秒（services/hdhive/checkin_runner.py）；最多等 30 分钟。
+export function hdhiveCheckinTimeoutMs(accounts: number): number {
+  const n = Math.max(1, Math.trunc(accounts) || 1)
+  return Math.min(n * CONFIG_TIMEOUTS.hdhiveAccount + (n - 1) * 3_000, 30 * 60_000)
+}
+
 export function useConfigApi() {
   const api = useApi()
 
@@ -249,10 +271,19 @@ export function useConfigApi() {
     return s ? `?${s}` : ''
   }
 
-  const G = async <T>(path: string, params?: Record<string, unknown>): Promise<T> =>
-    unwrap<T>(await api.get<unknown>(`${PREFIX}${path}` + qs(params)))
-  const P = async <T>(path: string, body?: unknown, params?: Record<string, unknown>): Promise<T> =>
-    unwrap<T>(await api.post<unknown>(`${PREFIX}${path}` + qs(params), body ?? {}))
+  const G = async <T>(
+    path: string,
+    params?: Record<string, unknown>,
+    opts?: RequestOptions,
+  ): Promise<T> =>
+    unwrap<T>(await api.get<unknown>(`${PREFIX}${path}` + qs(params), undefined, opts))
+  const P = async <T>(
+    path: string,
+    body?: unknown,
+    params?: Record<string, unknown>,
+    opts?: RequestOptions,
+  ): Promise<T> =>
+    unwrap<T>(await api.post<unknown>(`${PREFIX}${path}` + qs(params), body ?? {}, opts))
 
   return {
     config: {
@@ -265,14 +296,24 @@ export function useConfigApi() {
     },
     tests: {
       emby(input: { url: string; key: string }) {
-        return P<EmbyTestResult>('/test/emby', input)
+        return P<EmbyTestResult>('/test/emby', input, undefined, {
+          timeoutMs: CONFIG_TIMEOUTS.emby,
+        })
+      },
+      // key 传空串时后端用已保存的 Key（表单里是脱敏值时）
+      tmdb(input: { key: string }) {
+        return P<{ message?: string }>('/test/tmdb', input)
       },
       cloud115() {
-        return G<Cloud115TestResult>('/test/cloud115')
+        return G<Cloud115TestResult>('/test/cloud115', undefined, {
+          timeoutMs: CONFIG_TIMEOUTS.cloud115,
+        })
       },
       mediahelp(input?: MediaHelpTestInput) {
-        if (input) return P<{ ok?: boolean; message?: string }>('/test/mediahelp', input)
-        return G<{ ok?: boolean; message?: string }>('/test/mediahelp')
+        const opts = { timeoutMs: CONFIG_TIMEOUTS.mediahelp }
+        if (input)
+          return P<{ ok?: boolean; message?: string }>('/test/mediahelp', input, undefined, opts)
+        return G<{ ok?: boolean; message?: string }>('/test/mediahelp', undefined, opts)
       },
       telegram(input?: { token?: string }) {
         return P<TelegramGetMe>('/test/telegram', input ?? {})
@@ -319,8 +360,15 @@ export function useConfigApi() {
       },
     },
     hdhive: {
-      runCheckin(input: { scope?: 'all' } | { username: string }) {
-        return unwrap<HdhiveCheckinResult>(api.post('/admin/api/hdhive/checkin/run', input ?? {}))
+      // 全部签到时传已保存的账号数，超时按账号数放宽
+      runCheckin(input: { scope?: 'all' } | { username: string }, opts?: { accounts?: number }) {
+        const timeoutMs =
+          'username' in input
+            ? CONFIG_TIMEOUTS.hdhiveAccount
+            : hdhiveCheckinTimeoutMs(opts?.accounts ?? 1)
+        return unwrap<HdhiveCheckinResult>(
+          api.post('/admin/api/hdhive/checkin/run', input ?? {}, { timeoutMs }),
+        )
       },
     },
     migration: {

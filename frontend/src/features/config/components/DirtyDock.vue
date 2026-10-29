@@ -8,6 +8,7 @@ import { ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useToast } from '@/composables/useToast'
 import { useConfigStore } from '../store'
+import { describeRestartKeys } from '../restartNotice'
 import DiffModal from './DiffModal.vue'
 import Icon from '@/components/Icon.vue'
 
@@ -29,8 +30,19 @@ async function confirmSave(): Promise<void> {
   const count = dirtyCount.value
   const r = await store.saveConfig()
   previewOpen.value = false
-  if (r.ok) toast.success(`已保存 ${count} 处变更`)
-  else toast.error(`保存失败：${r.detail ?? ''}`)
+  if (!r.ok) {
+    toast.error(`保存失败：${r.detail ?? ''}`)
+    return
+  }
+  const notice = describeRestartKeys(r.restartKeys ?? [])
+  if (!notice) {
+    toast.success(`已保存 ${count} 处变更`)
+    return
+  }
+  // 这类提示停留久一点，免得没看清就消失
+  const text = `已保存 ${count} 处变更；${notice.text}`
+  if (notice.needsRestart) toast.warn(text, { duration: 8000 })
+  else toast.info(text, { duration: 8000 })
 }
 
 function onDiscard(): void {
