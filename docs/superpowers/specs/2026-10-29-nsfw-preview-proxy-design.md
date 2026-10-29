@@ -17,7 +17,7 @@
 
 1. `crawler/forum_image_mirrors.py`：镜像组（ymawv / ewrewej / ldkms）。
    - `mirror_candidates(url)` 返回同路径的各镜像 URL，上次成功的域名排第一。
-   - `remember_good_host(url)` 记录成功的域名，状态只放在进程内存（部署只有单容器 APP_ROLE=all）。
+   - `remember_good_host(url)` 记录成功的域名，写进封面缓存目录的 `mirror_hosts.json`，重启后接着用；该文件不参与缓存淘汰。
    - 不在镜像组里的 URL 原样返回。
 2. 封面：`_resolve_cover_candidate_pairs` 为每个候选展开镜像，referer 沿用原候选的；下载成功后记住成功的域名。
 3. `crawler/preview_images.py`：服务端抓预览图。
@@ -34,9 +34,20 @@
 6. BFF：详情和外部资料刷新接口里的 `previewUrls` / `externalMeta.previewUrls` 改成上面的代理地址，不可抓取的 URL 直接丢掉。
    前端的 `safeExternalUrl` 已经放行 `/admin/crawler/api/` 前缀，前端不用改。
 
-## 不做的事
+7. 预览图服务端缓存 `crawler/preview_cache.py`：放在封面缓存目录的 `previews/` 下，与封面共用 LRU 淘汰（淘汰扫描每分钟最多一次）。
+   - 取到的图按请求的 URL 存盘，再看同一张不走网络；读到坏文件时删掉重下。
+   - 取不到的写失败标记，冷却期（沿用 `COVER_FAIL_COOLDOWN_SEC`，默认 30 分钟）内直接返回 502。
+8. 解析结果校验 `crawler/public_host_guard.py`：预览图和封面下载都经过它。
+   - 每个请求（含每一跳重定向）发出前解析域名，任一应答是回环 / 私网 / 链路本地等非公网地址就拒绝。
+   - 直连时把连接钉在校验过的地址上（URL 换成 IP，Host 头和 SNI 用原域名，不复用连接），解析结果在校验后被换掉也连不过去。
+   - 配了 HTTP(S) 代理（开发机的 Surge 系统代理）时由代理解析，钉不住地址，只在发请求前拒绝。
+   - 198.18.0.0/15 只在 DNS 应答里放行：Surge fake-IP 把所有域名解析到这一段。URL 里直接写这一段的 IP 照样拒绝。
+9. javdb 抓取器只从 `.preview-images` 取预览图，且路径必须是图片后缀；不再收 `.tile-images`（相关影片的 `/v/` 链接）、`/login` 和预告片锚点。
 
-- 预览图不做服务端磁盘缓存，靠浏览器缓存。预览只在详情弹窗里按需加载，量不大。
-- DNS 解析出私网地址的 SSRF 不拦截。本机代理（Surge fake-IP）把所有域名解析到 198.18.0.0/15，按解析结果拦截会误伤全部请求。
-  入口已经被白名单限定为库里存的图床地址。
-- javdb 抓取器把 `.tile-images a`（相关影片页链接）也收进了 previewUrls，代理会因魔数不符返回 502，前端移除这些格子。抓取器的修正另开处理。
+## 已知限制
+
+- fake-IP 下看不到真实地址。生产容器和开发机的域名都解析成 198.18.x.x，真实地址由 Surge 解析。公网 DNS 指向 127.0.0.1 的域名（实测 `localtest.me`）照样能连到 Mac 本机端口。
+  - 要在 Surge 里加规则拦住解析到内网的请求，这里拦不住。
+  - 能拦住的：容器内直接解析到内网的名字（实测 `host.docker.internal` → 0.250.250.254 被拒），以及非 fake-IP 环境里的一切内网应答。
+- 预览缓存不设过期：同一 URL 的图基本不变，靠 LRU 淘汰回收空间。
+- 生产库里已有的 javdb 资料还带着旧的坏链接，在详情里点一次刷新资料就会按新规则重抓（现有缓存 8 月已过期）。
