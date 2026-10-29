@@ -89,7 +89,6 @@ describe('RapidPanel', () => {
     ]) {
       expect(text).not.toContain(removed)
     }
-    expect(wrapper.findComponent({ name: 'FieldList' }).exists()).toBe(false)
     expect(wrapper.findComponent({ name: 'FieldSecret' }).exists()).toBe(false)
   })
 

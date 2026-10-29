@@ -243,7 +243,6 @@ body.scrolled .topbar {
 .legacy-page-config .btn-mini:focus-visible,
 .legacy-page-config .btn-sm:focus-visible,
 .legacy-page-config .service-card:focus-visible,
-.legacy-page-config .segment-item:focus-visible,
 .legacy-page-config .field-secret-actions button:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -424,7 +423,7 @@ body.scrolled .topbar {
 }
 
 /* ===== config/forms.css ===== */
-/* forms.css —— 字段原子（label / input / select / textarea / checkbox / segment / list-tag）
+/* forms.css —— 字段原子（label / input / select / textarea / checkbox）
  * 设计：玻璃边框 + accent focus 环 + 统一间距尺度
  */
 .legacy-page-config .form-group {
@@ -504,7 +503,7 @@ body.scrolled .topbar {
   padding-right: 32px;
 } /* 双列 / 三列网格（响应式） */ /* ============ Field Secret（密码 + 显隐切换 + 复制） ============ */
 /* .field-secret(+.form-input/.field-secret-actions+button/::before/hover/svg)私有样式已迁入 FieldSecret.vue scoped；
-   .field-secret-actions button:focus-visible 仍在全局共享 a11y 逗号组（与 service-card/segment-item 同组）。 */ /* ============ Checkbox 行 ============ */
+   .field-secret-actions button:focus-visible 仍在全局共享 a11y 逗号组（与 service-card 同组）。 */ /* ============ Checkbox 行 ============ */
 .legacy-page-config .form-check {
   display: inline-flex;
   align-items: center;
@@ -548,20 +547,7 @@ body.scrolled .topbar {
   flex-direction: column;
   gap: 2px;
   padding: 8px 0;
-} /* ============ Segment（分段选择） ============ */
-.legacy-page-config .segment {
-  display: inline-flex;
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 3px;
-  gap: 2px;
 }
-/* .segment-item(+::before/hover/active)私有样式已迁入 FieldSegment.vue scoped；
-   .segment-item:focus-visible 仍在全局共享 a11y 逗号组。 */
-.legacy-page-config .segment input[type='radio'] {
-  display: none;
-} /* ============ List Input（标签列表） ============ */
 
 /* ===== config/rail.css ===== */
 /* hub-shell —— rail + workspace 两栏布局容器
