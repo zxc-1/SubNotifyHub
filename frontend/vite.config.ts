@@ -35,7 +35,13 @@ export default defineConfig({
       '/admin/api': { target: BACKEND, changeOrigin: true },
       '/admin/crawler/api': { target: BACKEND, changeOrigin: true },
       '/admin/session': { target: BACKEND, changeOrigin: true },
-      '/admin/login': { target: BACKEND, changeOrigin: true },
+      // 只代理登录 POST。后端的 GET /admin/login 渲染 frontend/dist 里的构建产物，开发机没有构建会返回 503
+      // 「SPA 尚未构建」；退出登录（GET /admin/logout）也 302 到这里。GET 改由 Vite 返回 SPA，路由再跳 /login。
+      '/admin/login': {
+        target: BACKEND,
+        changeOrigin: true,
+        bypass: (req) => (req.method === 'GET' ? '/index.html' : undefined),
+      },
       '/admin/logout': { target: BACKEND, changeOrigin: true },
       '/admin/change-password': { target: BACKEND, changeOrigin: true },
       '/admin/reset-password': { target: BACKEND, changeOrigin: true },
