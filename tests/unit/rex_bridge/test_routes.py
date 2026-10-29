@@ -235,6 +235,30 @@ def test_upstream_login_rejection_is_failure(rex_client, rex_env):
     assert "access_token" not in body
 
 
+def test_locked_source_gets_429_whatever_username_it_sends(rex_client, rex_env):
+    rex_env.login.side_effect = None
+    rex_env.login.return_value = False
+    form = {"username": "sample-user", "password": "test-only-password"}
+    assert [rex_client.post("/api/v1/login/access-token", data=form).status_code for _ in range(5)] == [401] * 5
+
+    for username in ("sample-user", "another-user"):
+        response = rex_client.post("/api/v1/login/access-token", data={"username": username, "password": "test-only-password"})
+        assert response.status_code == 429
+        assert int(response.headers["Retry-After"]) > 0
+        assert response.json()["success"] is False
+        assert response.json()["code"] == "LOGIN_RATE_LIMITED"
+    assert rex_env.login.await_count == 5
+
+
+def test_wrong_rex_username_attempts_count_toward_the_lock(rex_client, rex_env):
+    form = {"username": "another-user", "password": "test-only-password"}
+    assert [rex_client.post("/api/v1/login/access-token", data=form).status_code for _ in range(5)] == [401] * 5
+
+    response = rex_client.post("/api/v1/login/access-token", data={"username": "sample-user", "password": "test-only-password"})
+    assert response.status_code == 429
+    rex_env.login.assert_not_awaited()
+
+
 @pytest.mark.parametrize(
     "method,path,kwargs",
     [

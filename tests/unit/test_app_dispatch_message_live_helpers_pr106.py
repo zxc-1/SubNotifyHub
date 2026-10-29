@@ -49,7 +49,8 @@ def test_dispatch_message_helper_wrappers_follow_owner_names(monkeypatch) -> Non
             "🚫 未授权，无法使用机器人入站功能。\n"
             "你的 TG user_id：88\n"
             "请在 UI 管理页 -> Telegram Bot -> 填入 TG_BOT_ALLOWED_USER_IDS 并保存。\n"
-            "如需启用/禁用入站，可在 UI 切换 TG_BOT_INBOUND_ENABLED。",
+            "如需启用/禁用入站，可在 UI 切换 TG_BOT_INBOUND_ENABLED。\n"
+            "（1 小时内不再重复提示）",
         )
     ]
     assert message_module.tg_audit_max_len() == 17
@@ -100,12 +101,13 @@ def test_unauthorized_private_reply_never_reveals_allowlist(monkeypatch) -> None
 
     monkeypatch.setattr(message_module, "tg_send_message", _fake_send_message)
 
-    for raw_allowlist in ("5550001,5550002", ""):
+    # 同一个 user_id 一小时内只提示一次，两种白名单各用一个陌生人。
+    for raw_allowlist, stranger in (("5550001,5550002", 9990003), ("", 9990004)):
         sent.clear()
         denied = asyncio.run(
             message_module.authorize_message_user(
                 chat_id=42,
-                user_id=9990003,
+                user_id=stranger,
                 chat_type="private",
                 settings=SimpleNamespace(TG_BOT_INBOUND_ENABLED=True, TG_BOT_ALLOWED_USER_IDS=raw_allowlist),
             )
@@ -115,7 +117,7 @@ def test_unauthorized_private_reply_never_reveals_allowlist(monkeypatch) -> None
         assert len(sent) == 1
         chat_id, reply = sent[0]
         assert chat_id == 42
-        assert "你的 TG user_id：9990003" in reply
+        assert f"你的 TG user_id：{stranger}" in reply
         assert "TG_BOT_ALLOWED_USER_IDS" in reply
         assert "5550001" not in reply
         assert "5550002" not in reply

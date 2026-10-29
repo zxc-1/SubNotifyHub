@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from .config import get_mediahelp_login_username, verify_forward_token
+from .login_guard import admit_login_attempt, get_login_guard, warn_if_locked
 from .notify_ctx import get_login_notify_ctx
 from .route_dependencies import ensure_enabled
 
@@ -31,6 +32,31 @@ def _reject_unbound_username(routes_module, *, client_name: str, username: str) 
         code="USERNAME_NOT_BOUND",
         username=username,
     )
+    return JSONResponse(routes_module._resp(False, "login to MediaHelp failed", code="MEDIAHELP_LOGIN_FAILED"), status_code=401)
+
+
+async def _reject_failed_login(routes_module, *, key: str, client_name: str, username: str, origin: dict) -> JSONResponse:
+    """MediaHelp 登录未通过：失败次数在放行时已经记过，这里只负责告警和限频通知。"""
+    routes_module.biz.fail(
+        f"❌ {client_name} 测试登录失败：MediaHelp 登录未通过（用户名=%s）。建议检查账号密码与 MediaHelp 服务状态。",
+        username,
+        username=username,
+        status_code=401,
+    )
+    warn_if_locked(key, client_name=client_name)
+    suppressed = get_login_guard().take_notify_slot()
+    if suppressed is not None:
+        payload = {"username": username, "status_code": 401, "reason": "login to MediaHelp failed", **origin}
+        if suppressed:
+            payload["suppressed_failures"] = suppressed
+        try:
+            await routes_module.notify_mediahelp("mediahelp_login_failed", payload)
+        except (ValueError, TypeError, KeyError, RuntimeError) as e:
+            routes_module.biz.warn(
+                "⚠️ 登录失败通知发送失败：无法通知 MediaHelp（%s）。建议检查通知配置/网络连通性。",
+                type(e).__name__,
+                reason=type(e).__name__,
+            )
     return JSONResponse(routes_module._resp(False, "login to MediaHelp failed", code="MEDIAHELP_LOGIN_FAILED"), status_code=401)
 
 
@@ -71,37 +97,21 @@ async def handle_login_access_token(request: Request, *, notify_success: bool = 
                 status_code=422,
             )
 
+        key, limited = admit_login_attempt(request)
+        if limited is not None:
+            return limited
+
         rejected = _reject_unbound_username(routes_module, client_name=client_name, username=username)
         if rejected is not None:
+            warn_if_locked(key, client_name=client_name)
             return rejected
 
         routes_module.biz.step("▶️ 调用 MediaHelp 登录：向 MediaHelp 发起登录请求并缓存 token。失败将返回 401。", i=2, total=4, username=username)
         ok = await routes_module.login_mediahelp(username, password)
         if not ok:
-            routes_module.biz.fail(
-                f"❌ {client_name} 测试登录失败：MediaHelp 登录未通过（用户名=%s）。建议检查账号密码与 MediaHelp 服务状态。",
-                username,
-                username=username,
-                status_code=401,
-            )
-            try:
-                await routes_module.notify_mediahelp(
-                    "mediahelp_login_failed",
-                    {
-                        "username": username,
-                        "status_code": 401,
-                        "reason": "login to MediaHelp failed",
-                        **origin,
-                    },
-                )
-            except (ValueError, TypeError, KeyError, RuntimeError) as e:
-                routes_module.biz.warn(
-                    "⚠️ 登录失败通知发送失败：无法通知 MediaHelp（%s）。建议检查通知配置/网络连通性。",
-                    type(e).__name__,
-                    reason=type(e).__name__,
-                )
-            return JSONResponse(routes_module._resp(False, "login to MediaHelp failed", code="MEDIAHELP_LOGIN_FAILED"), status_code=401)
+            return await _reject_failed_login(routes_module, key=key, client_name=client_name, username=username, origin=origin)
 
+        get_login_guard().reset(key)
         routes_module.biz.ok(
             f"✅ {client_name} 测试登录成功：已通过 MediaHelp 登录并更新 token（用户名=%s）。无需操作。",
             username,

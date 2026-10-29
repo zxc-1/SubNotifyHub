@@ -219,9 +219,10 @@ def test_env_codec_reads_string_false_bool_field_as_false(raw: object) -> None:
 @pytest.mark.parametrize(
     ("section", "field_name", "env_key", "raw", "expected"),
     [
-        ("forward", "allow_no_token", "FORWARD_BRIDGE_ALLOW_NO_TOKEN", "", True),
+        # 未设置按「不允许」显示，和 forward_bridge 的默认拒绝一致
+        ("forward", "allow_no_token", "FORWARD_BRIDGE_ALLOW_NO_TOKEN", "", False),
         ("forward", "allow_no_token", "FORWARD_BRIDGE_ALLOW_NO_TOKEN", "maybe", False),
-        ("forward", "allow_no_token", "FORWARD_BRIDGE_ALLOW_NO_TOKEN", None, True),
+        ("forward", "allow_no_token", "FORWARD_BRIDGE_ALLOW_NO_TOKEN", None, False),
         ("forward", "allow_public_notify", "FORWARD_BRIDGE_ALLOW_PUBLIC_NOTIFY", "", False),
         ("forward", "allow_public_notify", "FORWARD_BRIDGE_ALLOW_PUBLIC_NOTIFY", "maybe", False),
         ("forward", "allow_public_notify", "FORWARD_BRIDGE_ALLOW_PUBLIC_NOTIFY", None, False),
@@ -241,8 +242,8 @@ def test_env_codec_bool_field_falls_back_to_field_default(
     assert value is expected
 
 
-@pytest.mark.parametrize("raw", ["true", "1", "yes", "on", True, "", None])
-def test_env_codec_reads_string_true_or_empty_bool_field_as_default_true(raw: object) -> None:
+@pytest.mark.parametrize("raw", ["true", "1", "yes", "on", True])
+def test_env_codec_reads_string_true_bool_field_as_true(raw: object) -> None:
     settings = SimpleNamespace(FORWARD_BRIDGE_ALLOW_NO_TOKEN=raw)
 
     value = AdminConfigEnvCodec().read_field_value(settings, section="forward", field_name="allow_no_token")

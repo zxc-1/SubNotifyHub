@@ -17,6 +17,8 @@ from tg_bot.app.command_router import handle_command
 from tg_bot.app.dispatch_audit import emit_message_audit_logs, tg_audit_max_len, tg_audit_trim
 from tg_bot.app.dispatch_text_enrichment import enrich_message_text
 from tg_bot.app.text_router import handle_text
+from tg_bot.app.unauthorized_notice import COOLDOWN_SEC as UNAUTHORIZED_NOTICE_COOLDOWN_SEC
+from tg_bot.app.unauthorized_notice import get_unauthorized_notice
 from tg_bot.callbacks.prefixes import CBPrefix
 from tg_bot.common.context import UpdateContext
 from tg_bot.common.parser import parse_incoming_message
@@ -425,12 +427,15 @@ async def authorize_message_user(*, chat_id: int, user_id: int, chat_type: str, 
     allowed_ids = normalize_allowed_user_ids(getattr(settings, "TG_BOT_ALLOWED_USER_IDS", None))
     if allowed_ids and (user_id in allowed_ids):
         return True
-    # 任何人私聊都会收到这条提示，不回显白名单
+    # 任何人私聊都会收到这条提示，不回显白名单；同一个人冷却期内只回一次，免得被刷发送额度。
+    if not get_unauthorized_notice().should_notify(user_id):
+        return False
     tip = (
         "🚫 未授权，无法使用机器人入站功能。\n"
         f"你的 TG user_id：{user_id}\n"
         "请在 UI 管理页 -> Telegram Bot -> 填入 TG_BOT_ALLOWED_USER_IDS 并保存。\n"
-        "如需启用/禁用入站，可在 UI 切换 TG_BOT_INBOUND_ENABLED。"
+        "如需启用/禁用入站，可在 UI 切换 TG_BOT_INBOUND_ENABLED。\n"
+        f"（{int(UNAUTHORIZED_NOTICE_COOLDOWN_SEC // 3600)} 小时内不再重复提示）"
     )
     await tg_send_message(chat_id, tip)
     return False

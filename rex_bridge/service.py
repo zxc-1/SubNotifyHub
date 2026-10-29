@@ -7,6 +7,7 @@ from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from forward_bridge import routes as canonical
+from forward_bridge.login_guard import client_key, get_login_guard, rate_limited_response, warn_if_locked
 from forward_bridge.notify_ctx import defer_login_success_notifications, get_notify_ctx, reset_notify_ctx, set_notify_ctx
 
 from .auth import RexBinding, RexSessions, active_username, current_binding, session_auto_renew, session_ttl
@@ -48,8 +49,15 @@ class RexService:
         username, password = form.get("username"), form.get("password")
         if not isinstance(username, str) or not isinstance(password, str) or not username.strip() or not password.strip():
             raise HTTPException(422, "username and password are required")
+        # 先看限流再比对用户名：锁住的来源不管提交什么用户名都是 429，探不出绑定的账号。
+        key = client_key(request)
+        retry = get_login_guard().retry_after(key)
+        if retry:
+            return rex_reply(read_forward(rate_limited_response(retry)))
         binding = self.binding()
         if username.strip() != binding.username:
+            get_login_guard().record_failure(key)
+            warn_if_locked(key, client_name="Rex 客户端")
             raise HTTPException(401, "invalid credentials")
         ttl = session_ttl()
         # Cache refresh can also reauthenticate upstream before the Rex session exists.

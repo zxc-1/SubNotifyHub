@@ -231,40 +231,21 @@ def get_forward_bridge_debug() -> bool:
 
 
 def get_forward_allow_no_token() -> bool:
-    """Whether Forward Bridge is allowed to run WITHOUT a token.
+    """Whether Forward Bridge may serve requests when FORWARD_BRIDGE_TOKEN is NOT set.
 
-    User requirement:
-    - If FORWARD_BRIDGE_TOKEN is NOT set: default is **ALLOW** (backward compatible).
-    - Operator can explicitly disable by setting FORWARD_BRIDGE_ALLOW_NO_TOKEN=0/false/no/off.
-    - Explicit enable values are: 1/true/yes/on (case-insensitive).
+    Opt-in only: FORWARD_BRIDGE_ALLOW_NO_TOKEN=1/true/yes/on (case-insensitive) allows
+    anonymous access; unset, empty and any other value deny.
 
-    Default: True.
+    Default: False.
     """
     try:
         v = getattr(_cur_settings(), "FORWARD_BRIDGE_ALLOW_NO_TOKEN", None)
     except (ValueError, TypeError, AttributeError) as e:
-        biz.detail("无 token 允许标志读取失败，使用默认值 None", 错误=type(e).__name__)
-        v = None
-
-    # Default allow (backward compatible)
-    if v is None:
-        return True
-
-    try:
-        s = str(v).strip().lower()
-    except (ValueError, TypeError, AttributeError) as e:
-        biz.detail("无 token 允许标志转换失败，使用默认值 True", value=repr(v), 错误=type(e).__name__)
-        return True
-
-    if not s:
-        return True
-    if s in {"1", "true", "yes", "on"}:
-        return True
-    if s in {"0", "false", "no", "off"}:
+        biz.detail("无 token 允许标志读取失败，按不允许处理", 错误=type(e).__name__)
         return False
-    # Unknown explicit values are fail-closed; only an unset/empty flag keeps
-    # the historical default allow behavior.
-    return False
+    if v is None:
+        return False
+    return str(v).strip().lower() in {"1", "true", "yes", "on"}
 
 
 async def verify_forward_token(
@@ -273,10 +254,9 @@ async def verify_forward_token(
 ) -> None:
     """Verify Forward Bridge request token.
 
-      Default behavior (backward compatible):
     - If FORWARD_BRIDGE_TOKEN is set: require `X-Forward-Token: <token>`.
-    - If FORWARD_BRIDGE_TOKEN is NOT set: allow requests by default.
-      Set FORWARD_BRIDGE_ALLOW_NO_TOKEN=0/false/no/off to explicitly deny.
+    - If FORWARD_BRIDGE_TOKEN is NOT set: deny, unless FORWARD_BRIDGE_ALLOW_NO_TOKEN
+      is explicitly enabled (see get_forward_allow_no_token).
     """
     token = get_forward_bridge_token()
     if not token:
@@ -288,7 +268,14 @@ async def verify_forward_token(
         except (ValueError, TypeError, AttributeError) as e:
             biz.detail("客户端信息获取失败，使用默认值", 错误=type(e).__name__)
             host = "?"
-        log(f"❌ Forward 鉴权失败: 未配置 FORWARD_BRIDGE_TOKEN 且已显式禁止无 Token (FORWARD_BRIDGE_ALLOW_NO_TOKEN=0) from={host} path={request.url.path}")
+        # Forward 客户端会持续轮询，每个请求都记会刷屏；进程内只记第一次。
+        biz.warn_once(
+            "⚠️ Forward 请求已拒绝：未配置 FORWARD_BRIDGE_TOKEN，且没有允许无 Token 访问，/forward 的请求都会返回 401。"
+            "建议：在配置页 Forward 面板设置 Forward Token，并在 Forward App 里填同一个值。",
+            key="forward_bridge:token_not_configured",
+            来源IP=host,
+            path=request.url.path,
+        )
         raise HTTPException(status_code=401, detail="forward token not configured and no-token access is disabled")
     if not secret_matches(x_forward_token, token):
         try:

@@ -131,6 +131,28 @@ def _isolate_state(request):
         clear_settings_provider()
 
 
+# 进程内的限流/冷却状态：TestClient 的来源 IP 都是 "testclient"，不清掉会让前一个测试的失败次数锁住后一个测试。
+# 只清已导入的模块，没用到的测试不额外导入。
+_PROCESS_GUARD_RESETS = (
+    ("forward_bridge.login_guard", "reset_login_guard"),
+    ("tg_bot.app.unauthorized_notice", "reset_unauthorized_notice"),
+)
+
+
+def _reset_process_guards() -> None:
+    for module_name, reset_name in _PROCESS_GUARD_RESETS:
+        reset = getattr(sys.modules.get(module_name), reset_name, None)
+        if callable(reset):
+            reset()
+
+
+@pytest.fixture(autouse=True)
+def _reset_process_guard_state():
+    _reset_process_guards()
+    yield
+    _reset_process_guards()
+
+
 _CI_LOG_WATCH_PREFIXES = (
     "core.exceptions.safe_context",
     "application.usecases.share_resolver",

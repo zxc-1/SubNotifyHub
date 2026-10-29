@@ -10,7 +10,7 @@ from application.errors import AppError
 from core.bool_flags import parse_bool_flag
 from core.exceptions.base import ValidationError as AppValidationError
 from core.logging import get_biz_logger, get_trace_id
-from core.webhook_security import secret_matches
+from core.webhook_security import secret_matches, tg_webhook_secret_token
 from ports.settings_provider import get_settings
 from tg_bot.app.dispatcher import process_update
 
@@ -68,6 +68,23 @@ async def tg_webhook(secret: str, request: Request) -> JSONResponse:
             "Not found",
             error_code=ErrorCodes.NOT_FOUND,
             status_code=404,
+        )
+
+    # 路径 secret 对上之后再看 setWebhook 时登记的请求头；没配 TG_BOT_TOKEN 时期望值为空，一律拒绝。
+    expected_header = tg_webhook_secret_token(getattr(s, "TG_BOT_TOKEN", None), s.TG_BOT_WEBHOOK_SECRET)
+    if not secret_matches(request.headers.get("X-Telegram-Bot-Api-Secret-Token"), expected_header):
+        biz.warn(
+            "⚠️ Telegram Webhook 已拒绝：缺少或错误的 X-Telegram-Bot-Api-Secret-Token，返回 403。"
+            "建议：确认已配置 TG_BOT_TOKEN，然后重新保存 TG 配置或重启服务，让 setWebhook 登记新的 secret_token；"
+            "如果 webhook 地址可能泄露，顺便更换 TG_BOT_WEBHOOK_SECRET。",
+            trace_id=trace_id,
+            远端IP=remote_ip,
+            reason="tg_webhook_secret_token_mismatch",
+        )
+        raise AppError(
+            "Forbidden",
+            error_code=ErrorCodes.FORBIDDEN,
+            status_code=403,
         )
 
     try:

@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // features/config/components/panels/WebhookPanel.vue —— Emby 回调鉴权
 // 这 4 项只保护 POST /emby/webhook（core/webhook_security.py verify_emby_webhook）：
-// 先比对来源 IP（可选），再比对查询参数 ?token=（可选）。不是签名，也不读请求头。
+// 先比对来源 IP（可选），再比对 Secret（可选）：X-Webhook-Token 请求头、Authorization: Bearer、
+// 查询参数 ?token=，任一处对上即可。不是签名。Emby 自己只能把 Secret 放进地址，请求头要靠反向代理加。
 // /notify/mediahelp、/cd2/task、TG Bot webhook 各用各的密钥，不受这里影响。
 // 主体是一张「防护等级」卡：两道关（来源 IP、Token）各开没开、合起来是什么等级；
 // 下面按校验顺序并排两道关的设置。风险按表单当前值实时计算；侧栏状态点按已保存的配置计算。
@@ -78,7 +79,7 @@ const level = computed(() => {
       n: 3,
       tone: 'ok',
       title: '两道关都开着',
-      text: '只接受来源 IP 在白名单里、并且带对 ?token= 的请求。',
+      text: '只接受来源 IP 在白名单里、并且带对 Secret 的请求。',
     }
   }
   if (secretOn.value) {
@@ -86,7 +87,7 @@ const level = computed(() => {
       n: 2,
       tone: 'ok',
       title: '只校验 Token',
-      text: '带对 ?token= 才放行；再加 IP 白名单可以挡住拿到地址的外部请求。',
+      text: '带对 Secret 才放行；再加 IP 白名单可以挡住拿到地址的外部请求。',
     }
   }
   if (ipOn.value) {
@@ -221,7 +222,7 @@ const level = computed(() => {
               <span class="wh-layer-no">2</span>
               <div>
                 <h3>Token</h3>
-                <p>再比对查询参数 ?token=</p>
+                <p>再比对地址或请求头里的 Secret</p>
               </div>
               <span class="wh-layer-lock" v-html="secretOn ? ICON.lock : ICON.unlock" />
             </header>
@@ -229,15 +230,18 @@ const level = computed(() => {
               id="settings_webhook_secret"
               label="Webhook Secret"
               placeholder="留空表示不校验"
-              hint="填了之后，Emby 里的回调地址要带 ?token=<Secret>；不是签名，也不读请求头。"
+              hint="填了之后，Emby 里的回调地址要带 ?token=<Secret>；前面有反向代理时，也可以让代理加 X-Webhook-Token 或 Authorization: Bearer 请求头。不是签名。"
             />
             <div class="wh-anatomy" :data-on="secretOn" aria-hidden="true">
               <span class="wh-anatomy-url">
                 <span>/emby/webhook</span><b>?token=</b><i>{{ secretOn ? '••••••' : '不校验' }}</i>
               </span>
-              <small>服务端只比对高亮的这一段</small>
+              <small>地址里带 Secret 时，比对的是高亮的这一段</small>
             </div>
-            <CfgNote tone="warn">Secret 放在 URL 里，会出现在 Emby、反向代理和访问日志中。</CfgNote>
+            <CfgNote tone="warn"
+              >放在 URL 里的 Secret 会出现在 Emby、反向代理和访问日志中；改由反向代理加
+              X-Webhook-Token 请求头，地址里就不用带。</CfgNote
+            >
             <p class="wh-layer-foot">
               缺少：<code>403 MISSING_TOKEN</code>；不对：<code>403 INVALID_TOKEN</code>。
             </p>
