@@ -203,6 +203,18 @@ export interface HdhiveCheckinResult {
   [key: string]: unknown
 }
 
+// 「全部签到」后台任务（admin/routes_hdhive.py _CheckinJob.snapshot）；只存在进程内存里，服务重启就没了。
+export interface HdhiveCheckinJob {
+  id: string
+  status: 'running' | 'done' | 'failed'
+  started_at: string
+  finished_at: string
+  total: number
+  done: number
+  results: HdhiveCheckinItem[]
+  detail: string
+}
+
 // ============ 迁移 export/import ============
 
 // AES-256-GCM 加密信封（口令加密时 payload 的形状）
@@ -250,12 +262,6 @@ export const CONFIG_TIMEOUTS = {
   // HDHive 单个账号要登录、找动作 ID、签到，每步 20 秒左右，失败还会重试
   hdhiveAccount: 120_000,
 } as const
-
-// 全部账号逐个签到，账号之间间隔约 1.2 秒（services/hdhive/checkin_runner.py）；最多等 30 分钟。
-export function hdhiveCheckinTimeoutMs(accounts: number): number {
-  const n = Math.max(1, Math.trunc(accounts) || 1)
-  return Math.min(n * CONFIG_TIMEOUTS.hdhiveAccount + (n - 1) * 3_000, 30 * 60_000)
-}
 
 export function useConfigApi() {
   const api = useApi()
@@ -360,15 +366,27 @@ export function useConfigApi() {
       },
     },
     hdhive: {
-      // 全部签到时传已保存的账号数，超时按账号数放宽
-      runCheckin(input: { scope?: 'all' } | { username: string }, opts?: { accounts?: number }) {
-        const timeoutMs =
-          'username' in input
-            ? CONFIG_TIMEOUTS.hdhiveAccount
-            : hdhiveCheckinTimeoutMs(opts?.accounts ?? 1)
+      // 单账号签到同步返回结果；另一轮签到没结束时后端回 409
+      async runCheckin(input: { username: string }) {
         return unwrap<HdhiveCheckinResult>(
-          api.post('/admin/api/hdhive/checkin/run', input ?? {}, { timeoutMs }),
+          await api.post('/admin/api/hdhive/checkin/run', input, {
+            timeoutMs: CONFIG_TIMEOUTS.hdhiveAccount,
+          }),
         )
+      },
+      // 全部签到在后台跑：马上返回 202 和任务状态，进度用 checkinJob() 查
+      async startCheckinAll() {
+        const data = unwrap<{ job?: HdhiveCheckinJob | null }>(
+          await api.post('/admin/api/hdhive/checkin/run', { scope: 'all' }),
+        )
+        return data?.job ?? null
+      },
+      // 最近一轮全部签到；服务启动后还没跑过时是 null
+      async checkinJob() {
+        const data = unwrap<{ job?: HdhiveCheckinJob | null }>(
+          await api.get('/admin/api/hdhive/checkin/job'),
+        )
+        return data?.job ?? null
       },
     },
     migration: {

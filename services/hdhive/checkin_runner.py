@@ -1,7 +1,38 @@
 from __future__ import annotations
 
+import threading
 import time
-from typing import Any
+from typing import Any, Callable, TypeVar
+
+_T = TypeVar("_T")
+
+# 手动签到（全部 / 单账号）和定时签到共用这把锁：一轮要逐个账号登录，可能跑好几分钟，
+# 两轮同时跑会让同一个账号并发登录、重复发通知。部署只有单进程（APP_ROLE=all），进程内的锁就够。
+# 只在执行签到的线程里获取和释放：协程被取消时线程还会接着跑，锁不能跟着协程提前释放。
+_checkin_lock = threading.Lock()
+
+
+class CheckinBusyError(RuntimeError):
+    """另一轮签到正在进行。"""
+
+
+def checkin_lock_held() -> bool:
+    return _checkin_lock.locked()
+
+
+def run_checkin_exclusive(fn: Callable[[], _T], *, wait: bool, on_wait: Callable[[], None] | None = None) -> _T:
+    """持有签到锁执行 fn。wait=False 时锁被占用就抛 CheckinBusyError；wait=True 时等上一轮结束，先调 on_wait。"""
+
+    if not _checkin_lock.acquire(blocking=False):
+        if not wait:
+            raise CheckinBusyError("另一轮签到正在进行")
+        if on_wait is not None:
+            on_wait()
+        _checkin_lock.acquire()
+    try:
+        return fn()
+    finally:
+        _checkin_lock.release()
 
 
 def _success_result_message(results: list[dict[str, Any]]) -> str:
@@ -12,7 +43,8 @@ def _success_result_message(results: list[dict[str, Any]]) -> str:
     return "完成"
 
 
-def checkin_all_accounts() -> list[dict[str, Any]]:
+def checkin_all_accounts(on_result: Callable[[list[dict[str, Any]], int], None] | None = None) -> list[dict[str, Any]]:
+    """逐个账号签到。on_result(已签完的结果快照, 账号总数) 在开始时调一次，之后每签完一个账号调一次。"""
     from tg_bot.features.hdhive import checkin as feature_checkin
 
     accounts = feature_checkin._parse_accounts_from_settings()
@@ -33,6 +65,8 @@ def checkin_all_accounts() -> list[dict[str, Any]]:
         ]
 
     results: list[dict[str, Any]] = []
+    if on_result is not None:
+        on_result([], len(accounts))
     for idx, acc in enumerate(accounts):
         if idx:
             time.sleep(1.2)
@@ -65,5 +99,7 @@ def checkin_all_accounts() -> list[dict[str, Any]]:
         result["username"] = acc.username
         result["remark"] = acc.remark
         results.append(result)
+        if on_result is not None:
+            on_result(list(results), len(accounts))
 
     return results

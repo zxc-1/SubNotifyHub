@@ -61,6 +61,8 @@ function createMockApi(): {
     },
     hdhive: {
       runCheckin: vi.fn(),
+      startCheckinAll: vi.fn(),
+      checkinJob: vi.fn(),
     },
     migration: {
       export: vi.fn(),

@@ -4,11 +4,15 @@ This router adds lightweight admin actions that are not part of the unified
 config save flow.
 
 - POST /admin/api/hdhive/checkin/run
-    * {"scope":"all"}   -> run check-in for all accounts
-    * {"username":"..."} -> run check-in for a single account
+    * {"scope":"all"}   -> 后台跑全部账号，立即返回 202 和任务状态
+    * {"username":"..."} -> 同步跑单个账号，返回结果
+    * 另一轮签到（手动或定时）正在进行时返回 409
+- GET /admin/api/hdhive/checkin/job
+    * 最近一次「全部签到」任务的进度；没有时 job 为 null
 
 Design notes:
 - Only multi-account (HDHIVE_ACCOUNTS) is supported.
+- 手动签到和定时签到共用 services/hdhive/checkin_runner.py 的锁。
 - No silent swallow: all abnormal cases return an error payload and also log.
 """
 
@@ -16,9 +20,12 @@ from __future__ import annotations
 
 import asyncio
 import threading
+import uuid
 from datetime import datetime
+from functools import partial
 from typing import Any, Dict
 
+from services.hdhive import checkin_runner
 from settings.parsers import parse_env_int_list
 
 from . import routes_base as _routes_base
@@ -32,9 +39,53 @@ logger = _routes_base.logger
 get_trace_id = _routes_base.get_trace_id
 get_settings = _routes_base.get_settings
 
-# 手动签到要逐个账号登录，可能跑好几分钟；同一时间只跑一轮，避免重复点击或前端超时重试时
-# 同一个账号被并发登录、重复发通知。只用非阻塞 acquire，所以不绑定事件循环。
-_manual_checkin_lock = threading.Lock()
+_BUSY_DETAIL = "签到正在进行，请等这一轮结束后再试"
+
+
+class _CheckinJob:
+    """「全部签到」后台任务的进度。签到线程写、接口读，所以加锁；只在进程内，重启后丢失。"""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self.id = uuid.uuid4().hex
+        self.status = "running"
+        self.started_at = datetime.now().isoformat(timespec="seconds")
+        self.finished_at = ""
+        self.total = 0
+        self.results: list[dict[str, Any]] = []
+        self.detail = ""
+
+    def progress(self, results: list[dict[str, Any]], total: int) -> None:
+        with self._lock:
+            self.results = list(results)
+            self.total = int(total)
+
+    def finish(self, results: list[dict[str, Any]] | None, *, detail: str) -> None:
+        with self._lock:
+            if results is not None:
+                self.results = list(results)
+                self.total = max(self.total, len(results))
+            self.status = "failed" if detail else "done"
+            self.detail = detail
+            self.finished_at = datetime.now().isoformat(timespec="seconds")
+
+    def snapshot(self) -> dict[str, Any]:
+        with self._lock:
+            return {
+                "id": self.id,
+                "status": self.status,
+                "started_at": self.started_at,
+                "finished_at": self.finished_at,
+                "total": self.total,
+                "done": len(self.results),
+                "results": [dict(r) for r in self.results],
+                "detail": self.detail,
+            }
+
+
+def _current_checkin_job(request: Request) -> _CheckinJob | None:
+    job = getattr(request.app.state, "hdhive_checkin_job", None)
+    return job if isinstance(job, _CheckinJob) else None
 
 
 def _get_tg_notify_chat_ids() -> list[int]:
@@ -230,7 +281,7 @@ async def _notify_manual_checkin_results(results: list[dict[str, Any]]) -> None:
         logger.warn("⚠️ 手动签到通知失败：已忽略（不影响接口返回）。", trace_id=get_trace_id(), exc_info=True)
 
 
-async def _run_single_hdhive_checkin(username: str, *, user: str) -> Dict[str, Any]:
+async def _run_single_hdhive_checkin(username: str, *, user: str) -> Dict[str, Any] | JSONResponse:
     from tg_bot.features.hdhive.checkin import _parse_accounts_from_settings, checkin_account
 
     accounts = await asyncio.to_thread(_parse_accounts_from_settings)
@@ -239,8 +290,12 @@ async def _run_single_hdhive_checkin(username: str, *, user: str) -> Dict[str, A
         return _single_checkin_not_found(username, user)
 
     logger.info("🔁 触发 HDHive 立即签到（单账号）。", 用户=user or None, 目标账号=username, trace_id=get_trace_id())
+    run = partial(checkin_account, username=account.username, password=account.password)
     try:
-        result = await asyncio.to_thread(checkin_account, username=account.username, password=account.password)
+        result = await asyncio.to_thread(checkin_runner.run_checkin_exclusive, run, wait=False)
+    except checkin_runner.CheckinBusyError:
+        logger.info("ℹ️ 立即签到已拒绝：另一轮签到刚开始。", 用户=user or None, 目标账号=username, trace_id=get_trace_id())
+        return JSONResponse(status_code=409, content={"ok": False, "detail": _BUSY_DETAIL})
     except Exception as e:
         logger.fail(
             "❌ 立即签到异常：执行过程中发生未处理异常。建议：查看堆栈并检查网络/账号密码后重试。",
@@ -258,21 +313,39 @@ async def _run_single_hdhive_checkin(username: str, *, user: str) -> Dict[str, A
     return {"ok": True, "results": [result]}
 
 
-async def _run_all_hdhive_checkin(*, user: str, scope: str) -> Dict[str, Any]:
+async def _run_all_checkin_job(job: _CheckinJob, *, user: str, scope: str) -> None:
     from tg_bot.features.hdhive.checkin import checkin_all_accounts
 
-    logger.info("🔁 触发 HDHive 立即签到（全部账号）。", 用户=user or None, mode=(scope or "all"), trace_id=get_trace_id())
+    logger.info("🔁 触发 HDHive 立即签到（全部账号）。", 用户=user or None, mode=(scope or "all"), 任务=job.id, trace_id=get_trace_id())
+    results: list[dict[str, Any]] | None = None
+    detail = "签到被中断（服务正在停止）"
     try:
-        results = await asyncio.to_thread(checkin_all_accounts)
+        run = partial(checkin_all_accounts, on_result=job.progress)
+        results = await asyncio.to_thread(checkin_runner.run_checkin_exclusive, run, wait=False)
+        detail = ""
+    except checkin_runner.CheckinBusyError:
+        logger.info("ℹ️ 立即签到已跳过：定时签到刚开始，这一轮不再重复签。", 用户=user or None, 任务=job.id, trace_id=get_trace_id())
+        detail = _BUSY_DETAIL
     except Exception as e:
         logger.fail(
             "❌ 立即签到异常：全部账号执行过程中发生未处理异常。建议：查看堆栈并检查网络/账号密码后重试。",
             用户=user or None,
             mode=(scope or "all"),
+            任务=job.id,
             trace_id=get_trace_id(),
             exc=e,
         )
-        return {"ok": False, "detail": f"签到异常：{type(e).__name__}"}
+        detail = f"签到异常：{type(e).__name__}"
+    finally:
+        # 先落任务状态再发 TG 通知：前端轮询不用等通知发完
+        job.finish(results, detail=detail)
+    if results is None:
+        return
+    _log_all_checkin_summary(results, user=user)
+    await _notify_manual_checkin_results(results)
+
+
+def _log_all_checkin_summary(results: list[dict[str, Any]], *, user: str) -> None:
     try:
         logger.info(
             "✅ 立即签到完成（全部账号）。",
@@ -283,9 +356,20 @@ async def _run_all_hdhive_checkin(*, user: str, scope: str) -> Dict[str, Any]:
             trace_id=get_trace_id(),
         )
     except Exception:
-        logger.warn("⚠️ 记录立即签到汇总日志失败：已忽略该异常，不影响接口返回。建议：检查日志字段序列化/输出通道。", trace_id=get_trace_id(), exc_info=True)
-    await _notify_manual_checkin_results(results)
-    return {"ok": True, "results": results}
+        logger.warn("⚠️ 记录立即签到汇总日志失败：已忽略该异常，不影响签到结果。建议：检查日志字段序列化/输出通道。", trace_id=get_trace_id(), exc_info=True)
+
+
+def _checkin_busy(request: Request) -> bool:
+    job = _current_checkin_job(request)
+    return (job is not None and job.status == "running") or checkin_runner.checkin_lock_held()
+
+
+def _start_all_checkin_job(request: Request, *, user: str, scope: str) -> JSONResponse:
+    job = _CheckinJob()
+    request.app.state.hdhive_checkin_job = job
+    # 持有 task 的强引用，免得后台任务没跑完就被回收
+    request.app.state.hdhive_checkin_task = asyncio.create_task(_run_all_checkin_job(job, user=user, scope=scope), name="hdhive-manual-checkin")
+    return JSONResponse(status_code=202, content={"ok": True, "job": job.snapshot()})
 
 
 @router.post("/admin/api/hdhive/checkin/run", response_class=JSONResponse)
@@ -295,15 +379,20 @@ async def admin_hdhive_checkin_run(request: Request, user: str = Depends(get_adm
     username, scope, error_response = await _manual_checkin_payload(request)
     if error_response is not None:
         return error_response
-    if not _manual_checkin_lock.acquire(blocking=False):
-        logger.info("ℹ️ 立即签到已拒绝：上一轮手动签到还没结束。", 用户=user or None, 目标账号=username or None, trace_id=get_trace_id())
-        return JSONResponse(status_code=409, content={"ok": False, "detail": "签到正在进行，请等这一轮结束后再试"})
-    try:
-        if username:
-            return await _run_single_hdhive_checkin(username, user=user)
-        return await _run_all_hdhive_checkin(user=user, scope=scope)
-    finally:
-        _manual_checkin_lock.release()
+    if _checkin_busy(request):
+        logger.info("ℹ️ 立即签到已拒绝：另一轮签到还没结束。", 用户=user or None, 目标账号=username or None, trace_id=get_trace_id())
+        return JSONResponse(status_code=409, content={"ok": False, "detail": _BUSY_DETAIL})
+    if username:
+        return await _run_single_hdhive_checkin(username, user=user)
+    return _start_all_checkin_job(request, user=user, scope=scope)
+
+
+@router.get("/admin/api/hdhive/checkin/job", response_class=JSONResponse)
+async def admin_hdhive_checkin_job(request: Request, user: str = Depends(get_admin_user)) -> Dict[str, Any]:
+    """最近一次「全部签到」后台任务的进度。"""
+
+    job = _current_checkin_job(request)
+    return {"ok": True, "job": job.snapshot() if job is not None else None}
 
 
 __all__ = ["router"]

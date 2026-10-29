@@ -44,10 +44,14 @@ class HDHiveCheckinWorkflowResult:
 
 
 async def _run_hdhive_checkin_in_thread(mode: str) -> list[dict[str, Any]]:
-    from services.hdhive.checkin_runner import _success_result_message, checkin_all_accounts
+    from services.hdhive.checkin_runner import _success_result_message, checkin_all_accounts, run_checkin_exclusive
+
+    def _log_wait() -> None:
+        biz.info("⏳ HDHive 定时签到：手动签到还没结束，等这一轮结束后再签（已签的账号会返回「已签到」）。")
 
     with biz.entry(domain="HDHive", action="自动签到(定时)", mode=mode):
-        results = await asyncio.to_thread(checkin_all_accounts)
+        # 和手动签到共用一把锁；在线程里等，不跳过今天这一轮
+        results = await asyncio.to_thread(run_checkin_exclusive, checkin_all_accounts, wait=True, on_wait=_log_wait)
         result_msg = _success_result_message(results)
         if result_msg:
             biz.set_result("ok", result_msg)

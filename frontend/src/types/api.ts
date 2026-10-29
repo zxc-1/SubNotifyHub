@@ -1341,6 +1341,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/api/hdhive/checkin/job": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Admin Hdhive Checkin Job
+         * @description 最近一次「全部签到」后台任务的进度。
+         */
+        get: operations["admin_hdhive_checkin_job_admin_api_hdhive_checkin_job_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/api/hdhive/checkin/run": {
         parameters: {
             query?: never;
@@ -7797,6 +7817,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DedupSuccessEnvelope_TemplateActivatedData_"];
+                };
+            };
+        };
+    };
+    admin_hdhive_checkin_job_admin_api_hdhive_checkin_job_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
         };

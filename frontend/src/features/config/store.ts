@@ -267,6 +267,9 @@ export const useConfigStore = defineStore('config', () => {
 
   const activeService = ref<ServiceId>('emby')
 
+  // HDHive 面板正在跟的那一轮「全部签到」任务 ID：放在 store 里，切走再切回来的新面板才认得是同一轮。
+  const hdhiveCheckinJobId = ref('')
+
   // 各服务连接状态
   const services = reactive<Record<ServiceId, ServiceState>>({
     ...createInitialServiceStates(),
@@ -453,6 +456,7 @@ export const useConfigStore = defineStore('config', () => {
     current,
     services,
     activeService,
+    hdhiveCheckinJobId,
     dirtyKeys,
     dirtyCount,
     dirtyByServiceMap,
