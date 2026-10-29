@@ -188,6 +188,7 @@
 - **四种策略都不移动文件。** merge 与 keep_best 的实现几乎相同，只改「已知文件」记录（`services/dedup/services/ingest_monitor.py:408-436`）。keep_best 文案里的「其余进待清理」，这个队列并不存在。
 - **阈值显示与含义不符。** 存的是 0–1，界面显示「x / 10」，后端实际比较的是满分 100 的分差，结果只影响 Telegram 推荐措辞（`ingest_monitor.py:332-337`）。
 - **「已自动处理」把人工操作也算了进去**（`StatusHero.vue:52-58`）。
+- ⚠ **生产上没有接线（未修，待拍板）**（实施时发现，既有问题）。`IngestMonitor.on_media_added` 在测试之外没有调用方；`get_ingest_monitor()` 构造单例时不传 scorer 和 notifier（`ingest_monitor.py:866`）。所以生产上不会产生监控记录，页面一直为空；即使接上入库事件，没有 scorer 时新旧分数恒为 0，推荐恒为待确认（`ingest_monitor.py:339-353`），没有 notifier 也不发 Telegram。接线会新增 Telegram 消息并让策略开始改「已知文件」记录，需单独 PR 并先确认。
 
 ### 7.3 热榜订阅
 
