@@ -242,8 +242,8 @@ async def resolve_media_image(media_id: str, variant: str, *, poster_cache: obje
         except _RESOLVE_ERRORS:
             logger.warn(
                 f"[重复清理]图片暖缓存失败：{_canonical_lookup_id(key)} 的{'海报' if variant == 'poster' else '背景图'}下载或写入本地缓存时出错，"
-                "本次直接重定向到 TMDB 图床。"
-                "可能原因：网络异常、海报缓存目录不可写或磁盘已满。影响：浏览器需能直连 TMDB 图床才看得到这张图。",
+                "本次已回退为重定向到 TMDB 图床，浏览器需能直连图床才看得到这张图。"
+                "建议：检查海报缓存目录是否可写、磁盘是否已满，以及容器到 TMDB 图床的网络。",
                 exc_info=True,
             )
             return remote_url
