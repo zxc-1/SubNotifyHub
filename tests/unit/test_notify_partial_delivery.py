@@ -1,0 +1,334 @@
+"""一条通知分几次发（图片+说明算一次，每段文字算一次）：前面已经发出去、后面一段失败时，死信只留没确认送达的部分。
+
+以前后面一段被 Telegram 明确拒绝（4xx）时抛 ExternalServiceError，「前面已经发出去」的信息丢了：
+死信看起来像整条没发，补发会把前面那几段再发一遍。现在死信记录带 partial_sent=true，
+original_payload 存原 payload，payload 换成没确认送达的部分（NotificationContent 形状：text=剩余文字、
+prefer_text_only=True，带原通知的 display_title/series_name），配置页补发只发剩下的。
+
+外部副作用只有 Telegram：用按顺序返回结果的假 caller；发送管线、worker、合并、死信、配置页补发都走真实代码。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, Callable
+
+import pytest
+
+from core.exceptions.base import ExternalServiceError
+from domain.models import NotificationContent
+from notifier.errors import RetryableNotifyError, is_delivery_unknown, unsent_remainder
+from notifier.telegram.telegram_notifier import TelegramNotifier
+
+# 形状和 integrations.telegram_client.tg_call_json 的返回一致
+_OK = {"ok": True, "result": {"message_id": 1}, "_status": 200}
+_REJECTED = {"ok": False, "error_code": 400, "description": "Bad Request: message is too long", "_status": 400}
+_BAD_GATEWAY = {"ok": False, "description": "Bad Gateway", "_status": 502, "_delivery_unknown": True}
+
+# 每段 3000 个字、用换行隔开：超过单条上限（3900），按换行切成一段一段
+PART_A = "甲" * 3000
+PART_B = "乙" * 3000
+PART_C = "丙" * 3000
+TWO_PARTS = f"{PART_A}\n{PART_B}"
+THREE_PARTS = f"{PART_A}\n{PART_B}\n{PART_C}"
+
+
+class _FakeTelegram:
+    """假 Telegram：按顺序返回预设结果，用完就一直成功；记下每次调用。"""
+
+    def __init__(self, *results: dict[str, Any]) -> None:
+        self.results = list(results)
+        self.calls: list[tuple[str, dict[str, Any]]] = []
+
+    async def call_json(self, method: str, *, params: Any = None, files: Any = None) -> dict[str, Any]:
+        self.calls.append((method, dict(params or {})))
+        return dict(self.results.pop(0) if self.results else _OK)
+
+    def texts(self) -> list[str]:
+        return [str(params.get("text") or params.get("caption") or "") for _, params in self.calls]
+
+
+def _notifier(tg: _FakeTelegram) -> TelegramNotifier:
+    settings = SimpleNamespace(TG_BOT_TOKEN="synthetic-token", TG_CHAT_ID="-100123", TG_PARSE_MODE="")
+    return TelegramNotifier(settings=settings, deps={"tg": tg})
+
+
+def _content(text: str, **fields: Any) -> NotificationContent:
+    return NotificationContent(text=text, display_title="三体 S01E01", series_name="三体", media_type="episode", **fields)
+
+
+# ---- 发送管线：哪些算部分送达、剩下的是哪些 ----
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("prefer_text_only", [True, False], ids=["text_only", "text_fallback"])
+async def test_a_later_part_rejected_keeps_only_the_unsent_part(prefer_text_only: bool) -> None:
+    # 第二段被 Telegram 明确拒绝（4xx）：第一段已经在群里了，补发只能发第二段
+    tg = _FakeTelegram(_OK, _REJECTED)
+
+    with pytest.raises(ExternalServiceError) as caught:
+        await _notifier(tg).send(_content(TWO_PARTS, prefer_text_only=prefer_text_only))
+
+    assert len(tg.calls) == 2
+    assert "前面的部分已经发出去了" in str(caught.value)
+    remainder = unsent_remainder(caught.value)
+    assert remainder is not None
+    assert remainder["text"].strip() == PART_B
+    assert remainder["prefer_text_only"] is True
+    assert remainder["display_title"] == "三体 S01E01" and remainder["series_name"] == "三体"
+    # 剩下的部分补发时不能再被合并通知攒进别的组
+    assert "media_type" not in remainder
+
+
+@pytest.mark.asyncio
+async def test_photo_with_caption_counts_as_one_part() -> None:
+    # 图片和说明一起发出去了，后面的文字被拒：剩下的只有那段文字
+    tg = _FakeTelegram(_OK, _REJECTED)
+    text = f"📺 三体 S01E01\n{PART_B}"
+
+    with pytest.raises(ExternalServiceError) as caught:
+        await _notifier(tg).send(_content(text, cover_url="https://img.example.org/poster.jpg"))
+
+    assert [method for method, _ in tg.calls] == ["sendPhoto", "sendMessage"]
+    remainder = unsent_remainder(caught.value)
+    assert remainder is not None
+    assert remainder["text"] == PART_B
+
+
+@pytest.mark.asyncio
+async def test_a_maybe_delivered_part_counts_as_not_confirmed() -> None:
+    # 第二段 5xx：说不准到没到，也算没确认送达，留在剩余部分里由人核对后补发
+    tg = _FakeTelegram(_OK, _BAD_GATEWAY)
+
+    with pytest.raises(RetryableNotifyError) as caught:
+        await _notifier(tg).send(_content(TWO_PARTS, prefer_text_only=True))
+
+    assert is_delivery_unknown(caught.value)
+    remainder = unsent_remainder(caught.value)
+    assert remainder is not None
+    assert remainder["text"].strip() == PART_B
+
+
+@pytest.mark.asyncio
+async def test_everything_from_the_failed_part_on_is_kept() -> None:
+    tg = _FakeTelegram(_OK, _REJECTED)
+
+    with pytest.raises(ExternalServiceError) as caught:
+        await _notifier(tg).send(_content(THREE_PARTS, prefer_text_only=True))
+
+    remainder = unsent_remainder(caught.value)
+    assert remainder is not None
+    assert PART_A not in remainder["text"]
+    assert remainder["text"].strip() == f"{PART_B}\n{PART_C}"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("first", [_REJECTED, _BAD_GATEWAY], ids=["rejected", "bad_gateway"])
+async def test_a_failure_on_the_first_part_is_not_partial(first: dict[str, Any]) -> None:
+    # 什么都没发出去：死信照旧存整条
+    tg = _FakeTelegram(first)
+
+    with pytest.raises((ExternalServiceError, RetryableNotifyError)) as caught:
+        await _notifier(tg).send(_content(TWO_PARTS, prefer_text_only=True))
+
+    assert len(tg.calls) == 1
+    assert unsent_remainder(caught.value) is None
+
+
+# ---- 死信：worker 和合并通知写下的记录 ----
+
+# 一条 Emby 回调；_render 代替解析→渲染（不是这里要测的），得到要发的通知内容
+_CALLBACK = {"Event": "library.new", "Item": {"Id": "ep-1", "Name": "第 1 集", "Type": "Episode"}}
+
+
+def _render(payload: dict[str, Any]) -> NotificationContent:
+    return _content(TWO_PARTS, prefer_text_only=True, item_id=str(payload["Item"]["Id"]))
+
+
+@pytest.fixture
+def dl_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    from settings.runtime import reload_settings
+
+    path = tmp_path / "deadletter"
+    for key, value in {
+        "NOTIFIER_DEADLETTER_DIR": str(path),
+        # 配置页「已处理」记在 KV（SQLite）里：每个测试用自己的库
+        "TG_BOT_DB_PATH": str(tmp_path / "tg_bot.db"),
+        "TG_BOT_TOKEN": "synthetic-token",
+        "TG_CHAT_ID": "-100123",
+        "NOTIFIER_DRY_RUN": "false",
+        "NOTIFIER_TYPES": "telegram",
+        "NOTIFIER_WORKER_CONCURRENCY": "1",
+        "NOTIFIER_ENQUEUE_TIMEOUT": "0",
+        "NOTIFIER_MAX_RETRY": "2",
+        "NOTIFIER_RETRY_BACKOFF_BASE": "0.01",
+        "NOTIFIER_RETRY_BACKOFF_MAX_SEC": "0.02",
+        "NOTIFIER_RETRY_JITTER_RATIO": "0",
+    }.items():
+        monkeypatch.setenv(key, value)
+    reload_settings()
+    return path
+
+
+def _deadletters(dl_dir: Path) -> list[dict[str, Any]]:
+    return [json.loads(line) for p in sorted(dl_dir.glob("*.jsonl")) for line in p.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+async def _wait_until(predicate: Callable[[], bool], *, timeout: float = 3.0) -> None:
+    deadline = asyncio.get_running_loop().time() + timeout
+    while not predicate():
+        if asyncio.get_running_loop().time() > deadline:
+            raise AssertionError("等待超时：条件一直没满足")
+        await asyncio.sleep(0.01)
+
+
+def _worker(notifier: TelegramNotifier) -> Any:
+    """真实 worker；handler 和生产一样：通知内容直接发，Emby 回调先生成通知内容再发。"""
+    from notifier.worker import NotificationWorker
+
+    async def handler(payload: Any) -> None:
+        await notifier.send(payload if isinstance(payload, NotificationContent) else _render(payload))
+
+    return NotificationWorker(handler=handler)
+
+
+async def _deadletter_one_callback(dl_dir: Path, worker: Any) -> None:
+    assert (await worker.enqueue(dict(_CALLBACK))).ok is True
+    await _wait_until(lambda: bool(_deadletters(dl_dir)))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("second", "reason"),
+    [(_REJECTED, "handler_non_retryable"), (_BAD_GATEWAY, "delivery_unknown")],
+    ids=["rejected", "bad_gateway"],
+)
+async def test_worker_deadletter_keeps_only_the_unsent_part(dl_dir: Path, caplog: pytest.LogCaptureFixture, second: dict[str, Any], reason: str) -> None:
+    tg = _FakeTelegram(_OK, second)
+    worker = _worker(_notifier(tg))
+    await worker.start()
+    try:
+        await _deadletter_one_callback(dl_dir, worker)
+    finally:
+        await worker.stop()
+
+    assert len(tg.calls) == 2, "前面那段已经发出去了，不能自动重发"
+    [record] = _deadletters(dl_dir)
+    assert record["reason"] == reason
+    assert record["partial_sent"] is True
+    # 原回调留着核对；标识字段照旧取自原回调
+    assert record["original_payload"]["Item"]["Id"] == "ep-1"
+    assert record["item_id"] == "ep-1"
+    assert record["payload"]["text"].strip() == PART_B
+    assert record["payload"]["prefer_text_only"] is True
+    assert record["payload"]["display_title"] == "三体 S01E01"
+    assert "前面的部分已经发出去了" in record["error"]
+    # 告警指向配置页补发剩下的部分
+    assert any("没发出去的通知" in r.getMessage() and "剩下的部分" in r.getMessage() for r in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_worker_deadletter_keeps_the_whole_callback_when_nothing_was_sent(dl_dir: Path) -> None:
+    worker = _worker(_notifier(_FakeTelegram(_REJECTED)))
+    await worker.start()
+    try:
+        await _deadletter_one_callback(dl_dir, worker)
+    finally:
+        await worker.stop()
+
+    [record] = _deadletters(dl_dir)
+    assert record["reason"] == "handler_non_retryable"
+    assert "partial_sent" not in record and "original_payload" not in record
+    assert record["payload"]["Item"]["Id"] == "ep-1"
+
+
+def _episode(number: int) -> NotificationContent:
+    # 类型、演员两行很长：合并后的那条超过单条上限，在演员这一行前面切成两段
+    text = f"📺 三体 S01E0{number}\n🎭 类型：{'科幻' * 1500}\n👥 演员：{'演员' * 1500}"
+    return NotificationContent(text=text, media_type="episode", series_name="三体", series_id="s-1", season_number=1, episode_number=number)
+
+
+async def _deadletter_one_merged_notification(dl_dir: Path, tg: _FakeTelegram) -> None:
+    from core.task_registry import TaskRegistry
+    from notifier.notifiers.aggregator import AggregatingNotifier
+
+    registry = TaskRegistry()
+    aggregator = AggregatingNotifier(_notifier(tg), task_registry=registry)
+    try:
+        await aggregator.send(_episode(1))
+        await aggregator.send(_episode(2))
+        # 不等合并窗口：立即把攒着的这一组发出去
+        await aggregator.flush_pending()
+    finally:
+        await registry.shutdown(timeout=2)
+
+
+@pytest.mark.asyncio
+async def test_merged_notification_deadletter_keeps_only_the_unsent_part(dl_dir: Path, caplog: pytest.LogCaptureFixture) -> None:
+    tg = _FakeTelegram(_OK, _BAD_GATEWAY)
+
+    await _deadletter_one_merged_notification(dl_dir, tg)
+
+    assert len(tg.calls) == 2
+    [record] = _deadletters(dl_dir)
+    assert record["reason"] == "aggregate_delivery_unknown"
+    assert record["kind"] == "aggregate"
+    assert record["partial_sent"] is True
+    assert "批量入库" in record["original_payload"]["text"]
+    assert "批量入库" not in record["payload"]["text"]
+    assert "👥 演员" in record["payload"]["text"]
+    assert record["payload"]["display_title"] == record["original_payload"]["display_title"]
+    assert record["payload"]["prefer_text_only"] is True
+    assert any("没发出去的通知" in r.getMessage() and "剩下的部分" in r.getMessage() for r in caplog.records)
+
+
+# ---- 配置页补发（services.deadletter.usecases 的公开函数）：只发剩下的部分 ----
+
+
+@pytest.mark.asyncio
+async def test_resending_a_partly_delivered_callback_sends_only_the_rest(dl_dir: Path) -> None:
+    from services.deadletter import usecases
+
+    tg = _FakeTelegram(_OK, _REJECTED)
+    worker = _worker(_notifier(tg))
+    await worker.start()
+    try:
+        await _deadletter_one_callback(dl_dir, worker)
+        [item] = usecases.list_deadletters()["items"]
+        assert item["replay"] == "content"
+        assert item["title"] == "三体 S01E01"
+        sent_before = len(tg.calls)
+
+        result = await usecases.replay_deadletter(SimpleNamespace(state=SimpleNamespace(notifier_worker=worker)), item["id"], user="admin")
+        await _wait_until(lambda: len(tg.calls) > sent_before)
+    finally:
+        await worker.stop()
+
+    assert result == {"ok": True, "action": "requeued"}
+    assert [text.strip() for text in tg.texts()[sent_before:]] == [PART_B], "第一段已经在群里了，补发只发第二段"
+
+
+@pytest.mark.asyncio
+async def test_resending_a_partly_delivered_merged_notification_sends_only_the_rest(dl_dir: Path) -> None:
+    from notifier.notifiers.registry import NotifierRegistry
+    from services.deadletter import usecases
+
+    tg = _FakeTelegram(_OK, _BAD_GATEWAY)
+    await _deadletter_one_merged_notification(dl_dir, tg)
+    [item] = usecases.list_deadletters()["items"]
+    assert item["replay"] == "aggregate"
+    assert item["maybe_delivered"] is True
+    sent_before = len(tg.calls)
+
+    # 配置页补发按当前配置建渠道：注册表里注入同一个假 Telegram
+    registry = NotifierRegistry()
+    registry.set_deps(tg=tg)
+    result = await usecases.replay_deadletter(SimpleNamespace(state=SimpleNamespace(notifier_registry=registry)), item["id"], user="admin")
+
+    assert result == {"ok": True, "action": "resent"}
+    resent = tg.texts()[sent_before:]
+    assert len(resent) == 1
+    assert "👥 演员" in resent[0] and "批量入库" not in resent[0]

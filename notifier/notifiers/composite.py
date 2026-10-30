@@ -9,7 +9,7 @@ from core.metrics import metrics
 from core.task_registry import create_task_logged
 from domain.models import NotificationContent
 
-from ..errors import RetryableNotifyError, is_delivery_unknown
+from ..errors import RetryableNotifyError, is_delivery_unknown, unsent_remainder
 from .base import Notifier
 
 biz = get_biz_logger(__name__)
@@ -127,16 +127,21 @@ class CompositeNotifier(Notifier):
     def _raise_failure(self, sent: list[str], failures: list[tuple[str, BaseException]], *, not_tried: Sequence[str] = ()) -> NoReturn:
         """有渠道失败、这条要算失败时决定抛什么。
 
-        - 已经有渠道发成功：整条重发会让这些渠道再收一条，按送达不明抛（worker 不重发、写死信，人工核对后补发）。
+        - 已经有渠道发成功或只发出去一部分：整条重发会让这些渠道再收一条，按送达不明抛（worker 不重发、写死信，人工核对后补发）。
+          抛的是新异常，不带单个渠道「剩下的部分」：多渠道的死信要留整条，只补剩下的那段会让别的渠道缺前面的部分。
         - 一个都没成功：有「可能已经发出去」的失败就抛它，免得按「确定没发」的错误整条重发。
         """
-        if sent:
+        partly_sent = [name for name, exc in failures if unsent_remainder(exc) is not None]
+        if sent or partly_sent:
             # 这条消息会写进死信的 error 字段：列清哪些渠道收到了、哪些失败、哪些没轮到
-            failed = "，".join(f"{name}（{type(exc).__name__}: {str(exc)[:120]}）" for name, exc in failures)
-            message = f"部分通知渠道已发成功：{'、'.join(sent)}；失败：{failed}"
+            parts = [f"已发成功：{'、'.join(sent)}"] if sent else []
+            if partly_sent:
+                parts.append(f"只发出去一部分：{'、'.join(partly_sent)}")
+            parts.append("失败：" + "，".join(f"{name}（{type(exc).__name__}: {str(exc)[:120]}）" for name, exc in failures))
             if not_tried:
-                message += f"；没轮到：{'、'.join(not_tried)}"
-            raise RetryableNotifyError(f"{message}。整条重发会让已发成功的渠道再收一条，所以不自动重试", not_delivered=False) from failures[0][1]
+                parts.append(f"没轮到：{'、'.join(not_tried)}")
+            message = f"部分通知渠道已收到：{'；'.join(parts)}。整条重发会让收到的渠道再收一条，所以不自动重试"
+            raise RetryableNotifyError(message, not_delivered=False) from failures[0][1]
         maybe_delivered = [exc for _, exc in failures if is_delivery_unknown(exc)]
         raise (maybe_delivered or [failures[0][1]])[0]
 

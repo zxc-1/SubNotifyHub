@@ -13,7 +13,7 @@ from domain.models import NotificationContent
 from settings.runtime import get_settings
 
 from ..episode_agg import format_episode_keys
-from ..errors import should_retry
+from ..errors import should_retry, unsent_remainder
 from ..metrics import metrics
 from ..worker_deadletter import write_deadletter_async
 from ..worker_retry import compute_backoff_seconds, get_retry_after_seconds
@@ -258,6 +258,11 @@ _DEADLETTER_MESSAGES = {
         f"建议：attempts=0 表示还没发，可以直接补发；否则先到 TG 群里核对再补发：{_REPLAY_HINT}。"
     ),
 }
+# 前面的部分已经发出去了：死信 payload 只剩没确认送达的部分（成品在 original_payload），replay_deadletter 不补这种
+_PARTLY_SENT_MESSAGE = (
+    "❌ 合并通知只发出去了一部分（前面的分段已经发出去了，后面的没确认送达）：为避免重复，没有自动重发，"
+    "已写入死信文件（只留没发出去的部分）。建议：先到 TG 群里核对，到配置页「通知器」→「没发出去的通知」补发剩下的部分。"
+)
 
 
 class AggregatingNotifier(Notifier):
@@ -469,8 +474,9 @@ class AggregatingNotifier(Notifier):
         env = TaskEnvelope(payload=payload, trace_id=str(get_trace_id() or ""), kind="aggregate", attempts=attempts, dedup_key=key)
         await write_deadletter_async(reason=reason, env=env, exc=exc)
         metrics.inc("notify_aggregate_deadletter")
+        message = _DEADLETTER_MESSAGES.get(reason, _DEADLETTER_MESSAGES["aggregate_flush_failed"])
         biz.fail(
-            _DEADLETTER_MESSAGES.get(reason, _DEADLETTER_MESSAGES["aggregate_flush_failed"]),
+            _PARTLY_SENT_MESSAGE if unsent_remainder(exc) is not None else message,
             key=key,
             reason=reason,
             attempts=attempts,

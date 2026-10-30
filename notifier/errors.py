@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 from enum import StrEnum
-from typing import Literal
+from typing import Any, Literal, TypeVar
 
 from core.logging import get_biz_logger
 from ports.http_client import HttpRequestError, HttpStatusError, HttpTimeoutError
@@ -107,3 +107,21 @@ def is_delivery_unknown(exc: BaseException) -> bool:
     只认发送层明确抛出的 RetryableNotifyError；生成内容、拉元数据时的超时还没开始发，照常重试。
     """
     return isinstance(exc, RetryableNotifyError) and not exc.not_delivered
+
+
+# 一条通知分几次发（图片+说明算一次，每段文字算一次），前面已经发出去、后面一段失败时挂在异常上：
+# 死信只留没确认送达的部分（见 worker_deadletter），补发不会把前面那几段再发一遍。
+_UNSENT_REMAINDER_ATTR = "unsent_remainder"
+_E = TypeVar("_E", bound=BaseException)
+
+
+def mark_unsent_remainder(exc: _E, *, text: str) -> _E:
+    """记下这条通知还没确认送达的文字（送达不明的那一段也算没确认）；形状同 NotificationContent。"""
+    setattr(exc, _UNSENT_REMAINDER_ATTR, {"text": str(text or ""), "prefer_text_only": True})
+    return exc
+
+
+def unsent_remainder(exc: BaseException | None) -> dict[str, Any] | None:
+    """没确认送达的部分（text=剩余文字、prefer_text_only=True，可能带原通知的标题）；不是部分送达返回 None。"""
+    value = getattr(exc, _UNSENT_REMAINDER_ATTR, None)
+    return value if isinstance(value, dict) else None

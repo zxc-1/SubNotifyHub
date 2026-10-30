@@ -247,3 +247,27 @@ async def test_when_every_channel_failed_a_maybe_delivered_failure_decides(paral
 
     assert is_delivery_unknown(caught.value)
     assert "Telegram 读超时" in str(caught.value)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("parallel", "require_all"),
+    [(False, True), (False, False), (True, True)],
+    ids=["sequential_require_all", "sequential_require_any", "parallel_require_all"],
+)
+async def test_a_partly_sent_channel_keeps_the_whole_notification_for_resend(parallel: bool, require_all: bool) -> None:
+    # telegram 只发出去前一段、bark 一点没收到：死信要是只留 telegram 剩下的那段，补发后 bark 就缺了前一段。
+    # 留整条、按送达不明处理，人工核对后再补
+    from core.exceptions.base import ExternalServiceError
+    from notifier.errors import mark_unsent_remainder, unsent_remainder
+
+    partly_sent = mark_unsent_remainder(ExternalServiceError("Telegram sendMessage failed: too long（这条通知前面的部分已经发出去了）"), text="第二段")
+    channels = [_Channel("telegram", error=partly_sent), _Channel("bark", error=RetryableNotifyError("Bark 返回 503", not_delivered=True))]
+    composite = CompositeNotifier(channels, parallel=parallel, require_all=require_all, timeout_sec=5)
+
+    with pytest.raises(RetryableNotifyError) as caught:
+        await composite.send(_content())
+
+    assert unsent_remainder(caught.value) is None
+    assert is_delivery_unknown(caught.value)
+    assert "只发出去一部分：telegram" in str(caught.value)

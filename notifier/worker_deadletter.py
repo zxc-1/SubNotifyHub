@@ -9,7 +9,7 @@ from typing import Any, Dict
 from core.exceptions.policy import build_runtime_policy_details_if_known
 from core.logging import get_biz_logger
 from core.metrics import metrics
-from notifier.errors import categorize_exc
+from notifier.errors import categorize_exc, unsent_remainder
 from notifier.worker_types import TaskEnvelope
 from settings.runtime import get_settings
 
@@ -18,6 +18,8 @@ biz = get_biz_logger(__name__)
 # 合并通知的死信存的是渲染好、要原样补发的成品，截断会把 HTML 标签切坏；其他死信是原始回调，长字段照旧截断。
 _STR_LIMIT = 2000
 _STR_LIMIT_BY_KIND = {"aggregate": 8000}
+# 部分送达时剩下的那部分也是要原样补发的成品：截断就少发几个字，放宽到够好几段消息
+_UNSENT_STR_LIMIT = 20000
 
 
 def _json_safe_value(value: Any, *, depth: int = 0, max_str: int = _STR_LIMIT) -> Any:
@@ -150,6 +152,20 @@ def safe_payload_for_deadletter(payload: Any, *, max_str: int = _STR_LIMIT) -> A
         return "<unserializable payload>"
 
 
+def _keep_only_unsent_part(record: Dict[str, Any], exc: BaseException | None) -> None:
+    """前面的部分已经发出去了：payload 换成没确认送达的部分（配置页补发只发它），原 payload 挪到 original_payload。
+
+    partial_sent=true 表示这条通知前面的部分（图片+说明、前几段文字）已经发出去了；
+    payload 是 NotificationContent 形状（text=剩下的文字、prefer_text_only=True，带原通知的 display_title/series_name）。
+    """
+    remainder = unsent_remainder(exc)
+    if remainder is None:
+        return
+    record["partial_sent"] = True
+    record["original_payload"] = record.get("payload")
+    record["payload"] = safe_payload_for_deadletter(remainder, max_str=_UNSENT_STR_LIMIT)
+
+
 def write_deadletter(*, reason: str, env: TaskEnvelope, exc: BaseException | None = None) -> None:
     """Append a dead-letter record to a jsonl file (best-effort)."""
     try:
@@ -190,6 +206,7 @@ def write_deadletter(*, reason: str, env: TaskEnvelope, exc: BaseException | Non
                 exc_info=True,
             )
             pass
+        _keep_only_unsent_part(record, exc)
         if exc is not None:
             record.update(
                 {

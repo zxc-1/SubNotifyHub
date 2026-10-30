@@ -9,6 +9,7 @@ from core.exceptions.base import ExternalServiceError
 from core.logging import get_biz_logger
 from core.suppress import suppress
 from domain.models import NotificationContent
+from notifier.errors import mark_unsent_remainder
 from settings.runtime import get_settings
 
 from .flow_types import TelegramSendContext
@@ -277,15 +278,30 @@ async def _send_chunks(
     empty_error: str,
 ) -> None:
     chunks = _build_non_empty_chunks(text, entities_char=entities_char, empty_reason=empty_reason, empty_error=empty_error)
-    for chunk in chunks:
-        ok, err, _ = await transport.send_message(
-            chat_id=str(getattr(notifier, "_chat_id", "") or ""),
-            text=chunk.text,
-            entities=chunk.entities,
-            disable_web_page_preview=True,
-        )
+    for index, chunk in enumerate(chunks):
+        try:
+            ok, err, _ = await transport.send_message(
+                chat_id=str(getattr(notifier, "_chat_id", "") or ""),
+                text=chunk.text,
+                entities=chunk.entities,
+                disable_web_page_preview=True,
+            )
+        except Exception as exc:
+            _mark_unsent_from(exc, transport, chunks[index:])
+            raise
         if not ok:
-            raise ExternalServiceError(f"Telegram sendMessage failed: {err[:120]}")
+            rejected = ExternalServiceError(transport.note_partly_sent(f"Telegram sendMessage failed: {err[:120]}"))
+            raise _mark_unsent_from(rejected, transport, chunks[index:])
+
+
+def _mark_unsent_from(exc: Exception, transport: TelegramTransport, unsent: list[TextChunk]) -> Exception:
+    """前面的图片/分段已经发出去了：死信只留这一段（送达不明也算没确认）和后面的，补发不会把前面的再发一遍。
+
+    分段是原文连续切开的，拼回去就是剩下的原文（链接只剩文字，粗体等标记按原样留着）。
+    """
+    if transport.delivered_any:
+        mark_unsent_remainder(exc, text="".join(chunk.text for chunk in unsent))
+    return exc
 
 
 async def _send_overflow(notifier: Any, transport: TelegramTransport, ft: FormattedText) -> None:

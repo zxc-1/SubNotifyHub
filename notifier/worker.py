@@ -16,7 +16,7 @@ from settings.runtime import get_settings
 
 from . import worker_context, worker_enqueue_flow, worker_lifecycle, worker_runtime_flow
 from .dedup import Deduper
-from .errors import categorize_exc, is_delivery_unknown, should_retry
+from .errors import categorize_exc, is_delivery_unknown, should_retry, unsent_remainder
 from .metrics import metrics
 
 biz = get_biz_logger(__name__)
@@ -37,6 +37,17 @@ def _delivery_unknown_message(payload: Any) -> str:
         )
     # MediaHelp 等直接推送的通知内容：死信里不是 Emby 回调，--kind webhook 发过去生成不了通知，--kind aggregate 又选不中它
     return f"{head}建议：先到 TG 里核对；这条是直接推送的通知内容（如 MediaHelp），replay_deadletter 补不了，确实没收到请手动补发。"
+
+
+# 前面的部分已经发出去了：死信 payload 只剩没确认送达的部分（原回调在 original_payload），replay_deadletter 不补这种
+_PARTLY_SENT_MESSAGE = (
+    "⚠️ 通知只发出去了一部分（前面的图片/分段已经发出去了，后面的没确认送达）：为避免重复，没有自动重发，"
+    "已写入死信文件（只留没发出去的部分）。建议：先到 TG 里核对，到配置页「通知器」→「没发出去的通知」补发剩下的部分。"
+)
+
+
+def _deadletter_message(exc: BaseException, default: str) -> str:
+    return _PARTLY_SENT_MESSAGE if unsent_remainder(exc) is not None else default
 
 
 def _safe_float(value: Any, default: float = 0.0) -> float:
@@ -405,7 +416,7 @@ class NotificationWorker:
             envelope = self._ensure_task_envelope(env, payload, trace_id=trace_id, kind=kind, attempts=attempts)
             await write_deadletter_async(reason="handler_non_retryable", env=envelope, exc=exc)
             biz.warn(
-                "⚠️ 不重试并写入死信：错误类型不可重试，任务已写入死信文件。建议修复问题后重放死信。",
+                _deadletter_message(exc, "⚠️ 不重试并写入死信：错误类型不可重试，任务已写入死信文件。建议修复问题后重放死信。"),
                 原因="handler_non_retryable",
                 category=category,
                 **worker_runtime_policy(trace_id=trace_id),
@@ -540,7 +551,7 @@ class NotificationWorker:
             await write_deadletter_async(reason="delivery_unknown", env=envelope, exc=exc)
             # 用 原因= 而不是 reason=：biz.warn 会把同一 reason 30 秒内的告警节流掉，每条死信都得单独提醒去核对
             biz.warn(
-                _delivery_unknown_message(payload),
+                _deadletter_message(exc, _delivery_unknown_message(payload)),
                 stage="handler_retry",
                 原因="delivery_unknown",
                 attempts=attempts,

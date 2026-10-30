@@ -9,7 +9,7 @@ from ports.telegram import TelegramCaller
 from settings.runtime import get_settings
 from settings.timeouts import TimeoutCategory, get_timeout
 
-from ..errors import PermanentNotifyError
+from ..errors import PermanentNotifyError, unsent_remainder
 from ..notifiers.base import Notifier
 from ..notifiers.registry import register
 from . import telegram_fallback_caller, telegram_send_pipeline
@@ -107,7 +107,25 @@ class TelegramNotifier(Notifier):
         ctx = self.build_send_chunks(ctx)
         resolved_ctx = self.resolve_send_image(ctx)
         ctx = await resolved_ctx if inspect.isawaitable(resolved_ctx) else resolved_ctx
-        sent = await self.try_primary_send(ctx)
-        if not sent:
-            await self.try_degraded_send(ctx)
+        try:
+            sent = await self.try_primary_send(ctx)
+            if not sent:
+                await self.try_degraded_send(ctx)
+        except Exception as exc:
+            _label_unsent_remainder(exc, content)
+            raise
         self.finalize_send_metrics(ctx)
+
+
+def _label_unsent_remainder(exc: Exception, content: NotificationContent) -> None:
+    """部分送达时给剩下的部分带上原通知的标题：配置页死信列表照样显示是哪条通知。
+
+    不带 media_type：补发剩下的部分时不能再被合并通知攒进别的组。
+    """
+    remainder = unsent_remainder(exc)
+    if remainder is None:
+        return
+    for field in ("display_title", "series_name"):
+        value = getattr(content, field, None)
+        if value:
+            remainder[field] = value
