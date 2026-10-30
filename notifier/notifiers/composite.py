@@ -2,14 +2,14 @@ from __future__ import annotations
 
 import asyncio
 import time
-from typing import Iterable, List, Optional, Tuple
+from typing import Iterable, List, NoReturn, Sequence, Tuple
 
 from core.logging import get_biz_logger
 from core.metrics import metrics
 from core.task_registry import create_task_logged
 from domain.models import NotificationContent
 
-from ..errors import RetryableNotifyError
+from ..errors import RetryableNotifyError, is_delivery_unknown
 from .base import Notifier
 
 biz = get_biz_logger(__name__)
@@ -22,6 +22,7 @@ class CompositeNotifier(Notifier):
     - Success criteria is controlled by *require_all*:
         - True: all channels must succeed (raise if any failed)
         - False: at least one channel must succeed (only log failures)
+    - 已经有渠道发成功、别的渠道失败时按送达不明抛（见 _raise_failure）：worker 不会整条重发，成功的渠道不会再收一条
     """
 
     def __init__(
@@ -101,26 +102,43 @@ class CompositeNotifier(Notifier):
             await self._send_sequential(content)
 
     async def _send_sequential(self, content: NotificationContent) -> None:
-        ok = 0
-        first_exc: Optional[BaseException] = None
-        for n in self._notifiers:
+        sent: list[str] = []
+        failures: list[tuple[str, BaseException]] = []
+        for index, n in enumerate(self._notifiers):
+            name = self._channel_name(n)
             try:
                 await self._send_one(n, content)
-                ok += 1
             except Exception as exc:
-                name = self._channel_name(n)
                 biz.fail(
                     "❌ CompositeNotifier 渠道失败（顺序模式）：详情见字段。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。",
                     渠道=name,
                     超时秒=self._timeout_sec,
                     exc_info=True,
                 )
-                if first_exc is None:
-                    first_exc = exc
+                failures.append((name, exc))
                 if self._require_all:
-                    raise
-        if ok == 0 and first_exc is not None:
-            raise first_exc
+                    # 失败就停：后面没轮到的渠道肯定没收到
+                    self._raise_failure(sent, failures, not_tried=[self._channel_name(rest) for rest in self._notifiers[index + 1 :]])
+            else:
+                sent.append(name)
+        if failures and not sent:
+            self._raise_failure(sent, failures)
+
+    def _raise_failure(self, sent: list[str], failures: list[tuple[str, BaseException]], *, not_tried: Sequence[str] = ()) -> NoReturn:
+        """有渠道失败、这条要算失败时决定抛什么。
+
+        - 已经有渠道发成功：整条重发会让这些渠道再收一条，按送达不明抛（worker 不重发、写死信，人工核对后补发）。
+        - 一个都没成功：有「可能已经发出去」的失败就抛它，免得按「确定没发」的错误整条重发。
+        """
+        if sent:
+            # 这条消息会写进死信的 error 字段：列清哪些渠道收到了、哪些失败、哪些没轮到
+            failed = "，".join(f"{name}（{type(exc).__name__}: {str(exc)[:120]}）" for name, exc in failures)
+            message = f"部分通知渠道已发成功：{'、'.join(sent)}；失败：{failed}"
+            if not_tried:
+                message += f"；没轮到：{'、'.join(not_tried)}"
+            raise RetryableNotifyError(f"{message}。整条重发会让已发成功的渠道再收一条，所以不自动重试", not_delivered=False) from failures[0][1]
+        maybe_delivered = [exc for _, exc in failures if is_delivery_unknown(exc)]
+        raise (maybe_delivered or [failures[0][1]])[0]
 
     def _parallel_tasks(self, content: NotificationContent) -> tuple[list[asyncio.Task], dict[asyncio.Task, str]]:
         tasks: list[asyncio.Task] = []
@@ -145,64 +163,40 @@ class CompositeNotifier(Notifier):
         tasks: list[asyncio.Task],
         task_names: dict[asyncio.Task, str],
         results: list[object],
-    ) -> tuple[int, Optional[BaseException], list[tuple[str, str]]]:
-        ok = 0
-        first_exc: Optional[BaseException] = None
-        failures: list[tuple[str, str]] = []
+    ) -> tuple[list[str], list[tuple[str, BaseException]]]:
+        sent: list[str] = []
+        failures: list[tuple[str, BaseException]] = []
         for task, result in zip(tasks, results, strict=False):
             if isinstance(result, BaseException):
-                failures.append((task_names.get(task, ""), type(result).__name__))
-                if first_exc is None:
-                    first_exc = result
+                failures.append((task_names.get(task, ""), result))
             else:
-                ok += 1
-        return ok, first_exc, failures
+                sent.append(task_names.get(task, ""))
+        return sent, failures
 
     async def _send_parallel_soft(self, tasks: list[asyncio.Task], task_names: dict[asyncio.Task, str]) -> None:
         results = await asyncio.gather(*tasks, return_exceptions=True)
         self._warn_parallel_task_exceptions(list(results))
-        ok, first_exc, failures = self._collect_parallel_results(tasks, task_names, list(results))
+        sent, failures = self._collect_parallel_results(tasks, task_names, list(results))
         if failures:
             biz.warn(
                 "⚠️ CompositeNotifier 部分渠道失败（并行模式，require_all=False）：详情见字段。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-                失败列表=failures,
+                失败列表=[(name, type(exc).__name__) for name, exc in failures],
                 超时秒=self._timeout_sec,
             )
-        if ok == 0 and first_exc is not None:
-            raise first_exc
-
-    async def _cancel_pending_parallel_tasks(self, pending: set[asyncio.Task], task_names: dict[asyncio.Task, str]) -> None:
-        for task in pending:
-            try:
-                task.cancel()
-            except (RuntimeError, ValueError) as e:
-                biz.detail(f"取消通知任务失败 - task={task_names.get(task, '')}, 原因={type(e).__name__}")
-        if pending:
-            await asyncio.gather(*pending, return_exceptions=True)
+        if failures and not sent:
+            self._raise_failure(sent, failures)
 
     async def _send_parallel_require_all(self, tasks: list[asyncio.Task], task_names: dict[asyncio.Task, str]) -> None:
-        pending = set(tasks)
-        first_exc: Optional[BaseException] = None
-        failures: list[tuple[str, str]] = []
-        while pending:
-            done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_EXCEPTION)
-            for task in done:
-                try:
-                    _ = task.result()
-                except Exception as exc:
-                    first_exc = exc
-                    failures.append((task_names.get(task, ""), type(exc).__name__))
-            if first_exc is not None:
-                await self._cancel_pending_parallel_tasks(pending, task_names)
-                break
+        # 一个渠道失败也不取消其它渠道：取消发到一半的请求就说不准它有没有发出去；每个渠道都有自己的时限
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+        sent, failures = self._collect_parallel_results(tasks, task_names, list(results))
         if failures:
             biz.fail(
                 "❌ CompositeNotifier 渠道失败（并行模式）：详情见字段。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。",
-                失败列表=failures,
+                失败列表=[(name, type(exc).__name__) for name, exc in failures],
                 超时秒=self._timeout_sec,
             )
-        if first_exc is not None:
-            raise first_exc
+            self._raise_failure(sent, failures)
 
     async def _send_parallel(self, content: NotificationContent) -> None:
         tasks, task_names = self._parallel_tasks(content)

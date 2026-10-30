@@ -1,7 +1,7 @@
 """多渠道发送（CompositeNotifier）：说不准有没有发出去时不能让 worker 整条重发。
 
 - 单个渠道超时：请求可能已经到了下游，按送达不明处理（以前是裸 TimeoutError，worker 当本地 IO 错误重试）
-- require_all：已经有渠道发成功、后面的渠道失败时整条重发会让成功的渠道再收一条
+- require_all：已经有渠道发成功、后面的渠道失败时整条重发会让成功的渠道再收一条；并行时也不能取消还在发的渠道
 
 下游渠道用假的（只记调用、按需失败）；CompositeNotifier、worker 重试、死信都走真实代码。
 """
@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 
 from domain.models import NotificationContent
-from notifier.errors import RetryableNotifyError, is_delivery_unknown, should_retry
+from notifier.errors import PermanentNotifyError, RetryableNotifyError, is_delivery_unknown, should_retry
 from notifier.notifiers.base import Notifier
 from notifier.notifiers.composite import CompositeNotifier
 
@@ -129,3 +129,121 @@ async def test_worker_does_not_resend_after_a_channel_timed_out(monkeypatch: pyt
     records = _deadletters(dl_dir)
     assert [r["reason"] for r in records] == ["delivery_unknown"]
     assert "telegram" in records[0]["error"]
+
+
+# ---- require_all：已经有渠道发成功，后面的渠道失败 ----
+
+_BARK_FAILURES = {
+    "retryable": lambda: RetryableNotifyError("Bark 返回 503", not_delivered=True),
+    "rejected": lambda: PermanentNotifyError("Bark 设备 key 无效"),
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", sorted(_BARK_FAILURES))
+@pytest.mark.parametrize("parallel", [False, True], ids=["sequential", "parallel"])
+async def test_require_all_counts_a_failure_after_another_channel_succeeded_as_maybe_delivered(parallel: bool, failure: str) -> None:
+    # 整条重发会让已经发成功的渠道再收一条：按送达不明抛，worker 不重发、写死信
+    telegram = _Channel("telegram")
+    composite = CompositeNotifier([telegram, _Channel("bark", error=_BARK_FAILURES[failure]())], parallel=parallel, require_all=True, timeout_sec=5)
+
+    with pytest.raises(RetryableNotifyError) as caught:
+        await composite.send(_content())
+
+    assert is_delivery_unknown(caught.value)
+    assert should_retry(caught.value), "仍是可重试类错误，只是 worker 会因为送达不明改写死信"
+    assert "已发成功：telegram" in str(caught.value)
+    assert "bark" in str(caught.value)
+    assert telegram.sent == ["📺 三体 S01E01"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("parallel", [False, True], ids=["sequential", "parallel"])
+async def test_worker_does_not_resend_to_a_channel_that_already_succeeded(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, parallel: bool) -> None:
+    dl_dir = _use_fast_worker_settings(monkeypatch, tmp_path)
+    telegram = _Channel("telegram")
+    bark = _Channel("bark", error=RetryableNotifyError("Bark 返回 503", not_delivered=True))
+    composite = CompositeNotifier([telegram, bark], parallel=parallel, require_all=True, timeout_sec=5)
+
+    calls = await _run_through_worker(composite)
+
+    assert calls == 1
+    assert telegram.sent == ["📺 三体 S01E01"], "telegram 已经收到过，不能再发一次"
+    records = _deadletters(dl_dir)
+    assert [r["reason"] for r in records] == ["delivery_unknown"]
+    assert "已发成功：telegram" in records[0]["error"]
+
+
+@pytest.mark.asyncio
+async def test_parallel_require_all_lets_a_channel_still_sending_finish() -> None:
+    # 取消一个发到一半的渠道就说不准它有没有发出去：等它发完（各自有时限）再按结果判断
+    telegram = _hangs("telegram")
+    bark_failed = asyncio.Event()
+
+    class _FailingBark(_Channel):
+        async def send(self, content: NotificationContent) -> None:
+            bark_failed.set()
+            raise RetryableNotifyError("Bark 返回 503", not_delivered=True)
+
+    async def release_telegram_after_bark_failed() -> None:
+        await bark_failed.wait()
+        await asyncio.sleep(0.05)
+        assert telegram.release is not None
+        telegram.release.set()
+
+    composite = CompositeNotifier([telegram, _FailingBark("bark")], parallel=True, require_all=True, timeout_sec=5)
+    releaser = asyncio.create_task(release_telegram_after_bark_failed())
+
+    with pytest.raises(RetryableNotifyError) as caught:
+        await composite.send(_content())
+    await releaser
+
+    assert telegram.sent == ["📺 三体 S01E01"], "bark 失败时 telegram 还在发，不能取消它"
+    assert is_delivery_unknown(caught.value)
+    assert "已发成功：telegram" in str(caught.value)
+
+
+@pytest.mark.asyncio
+async def test_sequential_require_all_names_the_channels_it_did_not_try() -> None:
+    # 顺序模式失败就停：没轮到的渠道也写进消息，人工核对时知道哪些肯定没收到
+    webhook = _Channel("webhook")
+    channels = [_Channel("telegram"), _Channel("bark", error=PermanentNotifyError("Bark 设备 key 无效")), webhook]
+    composite = CompositeNotifier(channels, require_all=True, timeout_sec=5)
+
+    with pytest.raises(RetryableNotifyError, match="没轮到：webhook"):
+        await composite.send(_content())
+    assert webhook.sent == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("parallel", [False, True], ids=["sequential", "parallel"])
+async def test_require_any_still_succeeds_when_one_channel_got_it(parallel: bool) -> None:
+    # require_all=False：至少一个渠道成功就算发完，行为不变
+    telegram = _Channel("telegram")
+    bark = _Channel("bark", error=RetryableNotifyError("Bark 返回 503", not_delivered=True))
+    composite = CompositeNotifier([bark, telegram], parallel=parallel, require_all=False, timeout_sec=5)
+
+    await composite.send(_content())
+
+    assert telegram.sent == ["📺 三体 S01E01"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("parallel", "require_all"),
+    [(False, False), (True, False), (True, True)],
+    ids=["sequential_require_any", "parallel_require_any", "parallel_require_all"],
+)
+async def test_when_every_channel_failed_a_maybe_delivered_failure_decides(parallel: bool, require_all: bool) -> None:
+    # 全失败但其中一个可能已经发出去：按送达不明抛，不能让「确定没发」的错误带着整条重发
+    channels = [
+        _Channel("bark", error=RetryableNotifyError("Bark 返回 503", not_delivered=True)),
+        _Channel("telegram", error=RetryableNotifyError("Telegram 读超时", not_delivered=False)),
+    ]
+    composite = CompositeNotifier(channels, parallel=parallel, require_all=require_all, timeout_sec=5)
+
+    with pytest.raises(RetryableNotifyError) as caught:
+        await composite.send(_content())
+
+    assert is_delivery_unknown(caught.value)
+    assert "Telegram 读超时" in str(caught.value)
