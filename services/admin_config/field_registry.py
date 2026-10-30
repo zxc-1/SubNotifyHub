@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Iterable
+from typing import Any, Iterable, Literal
+
+MaskMode = Literal["partial", "full"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -10,6 +12,9 @@ class AdminConfigField:
     sensitive: bool = False
     default: Any = None
     restart_required: bool = False
+    # 只对 sensitive 字段生效。partial：首尾各留 4 位（token、API key、cookie，方便核对是哪一个）；
+    # full：整串 "****"（账号密码，不透露任何字符和长度）。
+    mask: MaskMode = "partial"
 
 
 def _field(
@@ -18,12 +23,14 @@ def _field(
     sensitive: bool = False,
     default: Any = None,
     restart_required: bool = False,
+    mask: MaskMode = "partial",
 ) -> AdminConfigField:
     return AdminConfigField(
         env_key=env_key,
         sensitive=sensitive,
         default=default,
         restart_required=restart_required,
+        mask=mask,
     )
 
 
@@ -115,7 +122,7 @@ FIELD_REGISTRY: dict[str, dict[str, AdminConfigField]] = {
         "mode": _field("CRAWLER_DELIVER_CD2_MODE", default="cloudapi", restart_required=False),
         "base_url": _field("CRAWLER_DELIVER_CD2_BASE_URL", default="", restart_required=False),
         "username": _field("CRAWLER_DELIVER_CD2_USERNAME", default="", restart_required=False),
-        "password": _field("CRAWLER_DELIVER_CD2_PASSWORD", sensitive=True, default="", restart_required=False),
+        "password": _field("CRAWLER_DELIVER_CD2_PASSWORD", sensitive=True, default="", restart_required=False, mask="full"),
         "grpc_addr": _field("CRAWLER_DELIVER_CD2_GRPC_ADDR", default="", restart_required=False),
         "token": _field("CRAWLER_DELIVER_CD2_TOKEN", sensitive=True, default="", restart_required=False),
         "cloud_name": _field("CRAWLER_DELIVER_CD2_CLOUD_NAME", default="", restart_required=False),
@@ -132,7 +139,7 @@ FIELD_REGISTRY: dict[str, dict[str, AdminConfigField]] = {
         "rex_session_auto_renew": _field("REX_SESSION_AUTO_RENEW", default=True, restart_required=False),
         "mediahelp_base": _field("MEDIAHELP_BASE", default="", restart_required=False),
         "mediahelp_username": _field("MEDIAHELP_LOGIN_USERNAME", default="", restart_required=True),
-        "mediahelp_password": _field("MEDIAHELP_LOGIN_PASSWORD", sensitive=True, default="", restart_required=True),
+        "mediahelp_password": _field("MEDIAHELP_LOGIN_PASSWORD", sensitive=True, default="", restart_required=True, mask="full"),
         "token": _field("FORWARD_BRIDGE_TOKEN", sensitive=True, default="", restart_required=False),
         "allow_no_token": _field("FORWARD_BRIDGE_ALLOW_NO_TOKEN", default=False, restart_required=False),
         "allow_public_notify": _field("FORWARD_BRIDGE_ALLOW_PUBLIC_NOTIFY", default=False, restart_required=False),

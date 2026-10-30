@@ -5,7 +5,7 @@ import json
 import re
 from typing import Any, Callable, Iterable, Mapping
 
-from core.secret_mask import mask_sensitive
+from core.secret_mask import mask_fully, mask_sensitive
 from crawler.scheduler.cron import validate_cron_expr
 from services.admin_config.field_registry import FIELD_REGISTRY, AdminConfigField
 from services.admin_config.schema import DEFAULT_PUBLIC_CONFIG_FIELDS
@@ -19,6 +19,14 @@ _FALSE_BOOL_VALUES = {"0", "false", "no", "off"}
 
 def _is_list_default(value: Any) -> bool:
     return isinstance(value, (list, tuple, set))
+
+
+def _is_partial_mask_placeholder(raw: Any) -> bool:
+    """mask_sensitive 的输出（例如 "abcd****wxyz"、"****"）：再遮一次还是它自己。"""
+    if not isinstance(raw, str):
+        return False
+    s = raw.strip()
+    return "****" in s and mask_sensitive(s) == s
 
 
 def _split_legacy_list(raw: str) -> list[str]:
@@ -77,6 +85,10 @@ class AdminConfigEnvCodec:
         self._field_registry = registry
         self._sensitive_fields = {(section, field_name) for section, fields in registry.items() for field_name, field in fields.items() if field.sensitive}
         self._sensitive_env_keys = {field.env_key for fields in registry.values() for field in fields.values() if field.sensitive}
+        self._full_mask_fields = {
+            (section, field_name) for section, fields in registry.items() for field_name, field in fields.items() if field.sensitive and field.mask == "full"
+        }
+        self._full_mask_env_keys = {field.env_key for fields in registry.values() for field in fields.values() if field.sensitive and field.mask == "full"}
         self._list_env_keys = {field.env_key for fields in registry.values() for field in fields.values() if _is_list_default(field.default)}
 
     def build_public_config(
@@ -130,7 +142,7 @@ class AdminConfigEnvCodec:
 
         value = self._coerce_scalar(raw, default=field.default)
         if field.sensitive and not reveal_secrets:
-            return self.mask_if_needed(section, field_name, value)
+            return mask_fully(value) if field.mask == "full" else mask_sensitive(value)
         return value
 
     def is_sensitive_field(self, section: str, field_name: str) -> bool:
@@ -160,15 +172,29 @@ class AdminConfigEnvCodec:
         return None
 
     def mask_if_needed(self, section: str, field_name: str, raw: Any) -> Any:
-        if self.is_sensitive_field(section, field_name):
+        """保存/导入时判断提交值是不是遮挡占位串（usecases._should_skip_masked_value 用）。
+
+        整串遮挡的字段遇到首尾各 4 位的旧占位串（改成整串遮挡之前导出的脱敏文件里就是这种）原样返回，
+        让它被识别成「没改」，不会把占位串当成新密码写进去。给页面看的值走 read_field_value，一律 "****"。
+        """
+        if not self.is_sensitive_field(section, field_name):
+            return raw
+        if (str(section or ""), str(field_name or "")) not in self._full_mask_fields:
             return mask_sensitive(raw)
-        return raw
+        if _is_partial_mask_placeholder(raw):
+            return str(raw).strip()
+        return mask_fully(raw)
 
     def mask_env_mapping(self, values: Mapping[str, Any]) -> dict[str, Any]:
         masked: dict[str, Any] = {}
         for key, value in (values or {}).items():
             key0 = str(key or "").strip().upper()
-            masked[str(key)] = mask_sensitive(value) if key0 in self._sensitive_env_keys else value
+            if key0 in self._full_mask_env_keys:
+                masked[str(key)] = mask_fully(value)
+            elif key0 in self._sensitive_env_keys:
+                masked[str(key)] = mask_sensitive(value)
+            else:
+                masked[str(key)] = value
         return masked
 
     def decode_list_value(self, raw: Any, *, env_key: str) -> list[str] | list[int]:

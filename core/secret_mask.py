@@ -27,3 +27,10 @@ def mask_sensitive(value: Any, show_chars: int = 4) -> str:
     if len(s) <= n * 2:
         return s[:1] + "****"
     return f"{s[:n]}****{s[-n:]}"
+
+
+def mask_fully(value: Any) -> str:
+    """整串遮挡（账号密码用）：已设置返回 "****"，未设置或只有空白返回 ""，不透露任何字符和长度。"""
+    if value is None or not str(value).strip():
+        return ""
+    return "****"
