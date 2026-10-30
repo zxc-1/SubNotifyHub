@@ -127,7 +127,7 @@ describe('DeadletterInbox', () => {
     current = []
     const wrapper = await mountInbox()
 
-    expect(wrapper.text()).toContain('没有没发出去的通知')
+    expect(wrapper.text()).toContain('没有要处理的通知')
     expect(wrapper.find('[data-deadletter]').exists()).toBe(false)
   })
 

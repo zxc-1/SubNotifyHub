@@ -173,7 +173,7 @@ onMounted(() => {
 
     <p v-if="loadError" class="dl-error" role="alert">读取失败：{{ loadError }}</p>
     <p v-else-if="loaded && !items.length" class="dl-empty">
-      {{ showHandled ? '保留期内没有死信记录。' : '没有没发出去的通知。' }}
+      {{ showHandled ? '保留期内没有死信记录。' : '没有要处理的通知。' }}
     </p>
     <ul v-else-if="items.length" class="dl-list">
       <li

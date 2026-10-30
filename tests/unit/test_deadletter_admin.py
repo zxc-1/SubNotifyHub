@@ -27,6 +27,10 @@ def dl_dir(monkeypatch) -> Path:
     monkeypatch.setenv("NOTIFIER_DEADLETTER_DIR", str(root / "deadletter"))
     # 「已处理」记在 KV（SQLite）里：每个测试用自己的库
     monkeypatch.setenv("TG_BOT_DB_PATH", str(root / "tg_bot.db"))
+    # 补发前要能建出能用的通知渠道：给一套假的 TG 配置（不会真的发，发送都在各用例里替换掉）
+    monkeypatch.setenv("TG_BOT_TOKEN", "123456:fake-token-for-tests")
+    monkeypatch.setenv("TG_CHAT_ID", "-1000000000001")
+    monkeypatch.setenv("NOTIFIER_DRY_RUN", "0")
     reload_settings()
     path = root / "deadletter"
     path.mkdir()
@@ -300,6 +304,61 @@ async def test_resend_with_a_broken_channel_config_is_a_replay_error(dl_dir: Pat
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("record", ["aggregate", "webhook"])
+async def test_replay_is_refused_while_telegram_is_not_configured(dl_dir: Path, monkeypatch, record: str) -> None:
+    # 以前：合并通知把渠道的英文原话透传给页面；单条通知照样排队，记成「已重新排队」，过一会儿又多一条死信
+    from services.deadletter import usecases
+    from settings.runtime import reload_settings
+
+    _write(dl_dir, "20261030", AGGREGATE if record == "aggregate" else WEBHOOK)
+    monkeypatch.setenv("TG_BOT_TOKEN", "")
+    monkeypatch.setenv("TG_CHAT_ID", "")
+    reload_settings()
+    worker = _Worker()
+    target = next(iter(_pending(dl_dir).values()))["id"]
+
+    with pytest.raises(usecases.DeadletterReplayError, match="Telegram 机器人还没配好") as caught:
+        await usecases.replay_deadletter(SimpleNamespace(state=SimpleNamespace(notifier_worker=worker)), target, user="admin")
+    assert caught.value.code == "DEADLETTER_REPLAY_FAILED"
+    assert "TG_BOT_TOKEN" in str(caught.value) and "missing" not in str(caught.value)
+    assert worker.requeued == []
+    assert usecases.list_deadletters()["pending"] == 1
+
+
+@pytest.mark.asyncio
+async def test_replay_names_only_the_telegram_setting_that_is_missing(dl_dir: Path, monkeypatch) -> None:
+    from services.deadletter import usecases
+    from settings.runtime import reload_settings
+
+    _write(dl_dir, "20261030", WEBHOOK)
+    monkeypatch.setenv("TG_CHAT_ID", "")
+    reload_settings()
+    target = _pending(dl_dir)["delivery_unknown"]["id"]
+
+    with pytest.raises(usecases.DeadletterReplayError) as caught:
+        await usecases.replay_deadletter(SimpleNamespace(state=SimpleNamespace(notifier_worker=_Worker())), target, user="admin")
+    assert "缺 TG_CHAT_ID" in str(caught.value) and "TG_BOT_TOKEN" not in str(caught.value)
+
+
+@pytest.mark.asyncio
+async def test_requeue_is_refused_in_dry_run_mode(dl_dir: Path, monkeypatch) -> None:
+    # 演练模式什么都不发：单条通知照常排队会记成「已重新排队」，其实没发
+    from services.deadletter import usecases
+    from settings.runtime import reload_settings
+
+    _write(dl_dir, "20261030", WEBHOOK)
+    monkeypatch.setenv("NOTIFIER_DRY_RUN", "1")
+    reload_settings()
+    worker = _Worker()
+    target = _pending(dl_dir)["delivery_unknown"]["id"]
+
+    with pytest.raises(usecases.DeadletterReplayError, match="演练模式"):
+        await usecases.replay_deadletter(SimpleNamespace(state=SimpleNamespace(notifier_worker=worker)), target, user="admin")
+    assert worker.requeued == []
+    assert usecases.list_deadletters()["pending"] == 1
+
+
+@pytest.mark.asyncio
 async def test_a_record_already_handled_is_not_replayed_again(dl_dir: Path, monkeypatch) -> None:
     # 两个标签页：一个已经补发，另一个还显示「补发」按钮
     from services.deadletter import usecases
@@ -489,6 +548,64 @@ async def test_after_an_unknown_resend_the_record_can_still_be_resent_or_dismiss
 
     assert sent == ["📺 三体 S01E01-E03"]
     assert usecases.list_deadletters()["pending"] == 0
+
+
+_GATEWAY_HTML = "Telegram transient failure status=502: <html>\n<head><title>502 Bad Gateway</title></head>\n<body>502 Bad Gateway</body></html>"
+
+
+def test_listed_error_drops_gateway_html(dl_dir: Path) -> None:
+    # 网关回的是整页 HTML：原样显示是一串标签
+    from services.deadletter import usecases
+
+    _write(dl_dir, "20261030", {**DIRECT, "error": _GATEWAY_HTML})
+
+    item = usecases.list_deadletters()["items"][0]
+
+    assert "<" not in item["error"] and "\n" not in item["error"]
+    assert item["error"].startswith("Telegram transient failure status=502: 502 Bad Gateway")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reason", ["aggregate_delivery_unknown", "aggregate_flush_failed"])
+async def test_unknown_resend_reads_cleanly_and_says_check_tg_once(dl_dir: Path, monkeypatch, reason: str) -> None:
+    from notifier.errors import RetryableNotifyError
+    from services.deadletter import usecases
+
+    _write(dl_dir, "20261030", {**AGGREGATE, "reason": reason})
+    target = _pending(dl_dir)[reason]["id"]
+
+    class _Gateway:
+        async def send(self, content) -> None:
+            raise RetryableNotifyError(_GATEWAY_HTML, not_delivered=False)
+
+    monkeypatch.setattr(usecases, "_replay_channel", lambda app: _Gateway())
+
+    with pytest.raises(usecases.DeadletterReplayError) as caught:
+        await usecases.replay_deadletter(SimpleNamespace(state=SimpleNamespace()), target, user="admin")
+    assert caught.value.code == "DEADLETTER_RESEND_UNKNOWN"
+    assert "<" not in str(caught.value) and "502 Bad Gateway" in str(caught.value)
+    reason_text = usecases.list_deadletters()["items"][0]["reason_text"]
+    # 原因本来就写了「可能已经送到，先去 TG 核对」的，不再重复一遍
+    assert reason_text.count("先去 TG 核对") == 1
+    assert "上次补发结果" in reason_text and "不明" in reason_text
+
+
+@pytest.mark.asyncio
+async def test_failed_resend_message_drops_gateway_html(dl_dir: Path, monkeypatch) -> None:
+    from notifier.errors import RetryableNotifyError
+    from services.deadletter import usecases
+
+    _write(dl_dir, "20261030", AGGREGATE)
+
+    class _Down:
+        async def send(self, content) -> None:
+            raise RetryableNotifyError(_GATEWAY_HTML, not_delivered=True)
+
+    monkeypatch.setattr(usecases, "_replay_channel", lambda app: _Down())
+
+    with pytest.raises(usecases.DeadletterReplayError) as caught:
+        await usecases.replay_deadletter(SimpleNamespace(state=SimpleNamespace()), _pending(dl_dir)["aggregate_delivery_unknown"]["id"], user="admin")
+    assert str(caught.value) == "补发失败：Telegram transient failure status=502: 502 Bad Gateway 502 Bad Gateway"
 
 
 def test_the_page_waits_longer_for_a_resend_than_the_resend_time_limit() -> None:

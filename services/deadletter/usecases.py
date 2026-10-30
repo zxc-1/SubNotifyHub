@@ -68,6 +68,9 @@ CODE_REPLAY_BUSY = "DEADLETTER_REPLAY_BUSY"
 # 「补发结果不明」不算处理完：仍在待处理里，只是提示先去 TG 核对
 _ACTION_RESEND_UNKNOWN = "resend_unknown"
 _RESEND_UNKNOWN_NOTE = "；上次补发结果不明（超时或 5xx），可能已经送到，先去 TG 核对"
+# 原因本来就写了「可能已经送到，先去 TG 核对」的，只补一句，不重复
+_RESEND_UNKNOWN_NOTE_SHORT = "；上次补发结果也不明（超时或 5xx）"
+_HTML_TAG = re.compile(r"<[^<>]{1,200}>")
 _ALREADY_TEXT = {
     "resent": "这条已经补发过了",
     "requeued": "这条已经重新排队补发过了",
@@ -197,6 +200,15 @@ def _handled_state(record_id: str) -> tuple[Optional[dict[str, Any]], bool]:
     return handled, False
 
 
+def _plain_error(text: object, limit: int) -> str:
+    """网关回的整页 HTML（502 Bad Gateway 之类）去掉标签、压成一行，页面和日志里才看得懂。"""
+    return " ".join(_HTML_TAG.sub(" ", str(text or "")).split())[:limit]
+
+
+def _resend_unknown_note(reason: str) -> str:
+    return _RESEND_UNKNOWN_NOTE_SHORT if reason in _MAYBE_DELIVERED else _RESEND_UNKNOWN_NOTE
+
+
 def _summary(record_id: str, rec: dict[str, Any], handled: Optional[dict[str, Any]], *, resend_unknown: bool = False) -> dict[str, Any]:
     reason = str(rec.get("reason") or "")
     reason_text = _REASON_TEXT.get(reason, reason or "未知原因")
@@ -204,11 +216,11 @@ def _summary(record_id: str, rec: dict[str, Any], handled: Optional[dict[str, An
         "id": record_id,
         "ts": int(rec.get("ts") or 0) if str(rec.get("ts") or "0").isdigit() else 0,
         "reason": reason,
-        "reason_text": reason_text + _RESEND_UNKNOWN_NOTE if resend_unknown else reason_text,
+        "reason_text": reason_text + _resend_unknown_note(reason) if resend_unknown else reason_text,
         "maybe_delivered": resend_unknown or reason in _MAYBE_DELIVERED,
         "title": _title(rec),
         "attempts": int(rec.get("attempts") or 0) if str(rec.get("attempts") or "0").isdigit() else 0,
-        "error": str(rec.get("error") or "")[:300],
+        "error": _plain_error(rec.get("error"), 300),
         "replay": _replay_mode(rec),
         "handled": handled,
     }
@@ -262,10 +274,12 @@ async def replay_deadletter(app: Any, record_id: str, *, user: str) -> dict[str,
     if handled is not None:
         text = _ALREADY_TEXT.get(str(handled.get("action") or ""), "这条已经处理过了")
         raise DeadletterReplayError(f"{text}（可能是在别的页面处理的）", code=CODE_ALREADY_HANDLED)
+    # 单条通知排队后由 worker 发：先按当前配置建一次渠道，发不出去（演练模式、TG 没配好）就别排队，免得记成已补发又多一条死信
+    channel = _replay_channel(app)
     _REPLAYING.add(record_id)
     try:
         if mode == REPLAY_AGGREGATE:
-            await _resend(app, record_id, rec, user=user)
+            await _resend(record_id, rec, channel, user=user)
             action = "resent"
         else:
             _requeue(app, rec, mode)
@@ -294,14 +308,13 @@ def _requeue(app: Any, rec: dict[str, Any], mode: str) -> None:
         raise DeadletterReplayError("通知队列已满，稍后再试")
 
 
-async def _resend(app: Any, record_id: str, rec: dict[str, Any], *, user: str) -> None:
+async def _resend(record_id: str, rec: dict[str, Any], channel: Any, *, user: str) -> None:
     from domain.models import NotificationContent
 
     try:
         content = NotificationContent.model_validate(rec["payload"])
     except ValidationError as exc:
         raise DeadletterReplayError("记下的合并通知不完整，没法补发") from exc
-    channel = _replay_channel(app)
     try:
         await asyncio.wait_for(channel.send(content), timeout=_RESEND_TIMEOUT_SEC)
     except asyncio.CancelledError:
@@ -315,20 +328,21 @@ async def _resend(app: Any, record_id: str, rec: dict[str, Any], *, user: str) -
             biz.warn(
                 "⚠️ 死信补发结果不明：可能已经送到。建议先去 TG 核对，确认没收到再在配置页补发。",
                 记录=record_id,
-                错误=str(exc)[:200] or type(exc).__name__,
+                错误=_plain_error(exc, 200) or type(exc).__name__,
                 用户=user or None,
             )
             raise DeadletterReplayError(
-                f"补发结果不明（{str(exc)[:160] or type(exc).__name__}）：可能已经送到，先去 TG 核对再决定要不要再补发",
+                f"补发结果不明（{_plain_error(exc, 160) or type(exc).__name__}）：可能已经送到，先去 TG 核对再决定要不要再补发",
                 code=CODE_RESEND_UNKNOWN,
             ) from exc
-        raise DeadletterReplayError(f"补发失败：{(str(exc) or type(exc).__name__)[:300]}") from exc
+        raise DeadletterReplayError(f"补发失败：{_plain_error(exc, 300) or type(exc).__name__}") from exc
 
 
 def _replay_channel(app: Any) -> Any:
     """按当前配置建通知渠道（和启动时同一个注册表，带 TG caller）；不套合并和去重，直接发。"""
     from notifier.notifier_factory import build_base_notifier
     from notifier.notifiers.base import DummyNotifier
+    from notifier.telegram.telegram_notifier import TelegramNotifier
 
     registry = getattr(getattr(app, "state", None), "notifier_registry", None)
     try:
@@ -337,6 +351,11 @@ def _replay_channel(app: Any) -> Any:
         raise DeadletterReplayError(f"通知渠道配置有问题，没法补发：{str(exc)[:200]}") from exc
     if isinstance(channel, DummyNotifier):
         raise DeadletterReplayError("现在是演练模式（NOTIFIER_DRY_RUN），什么都不会发出去；关掉后再补发")
+    if isinstance(channel, TelegramNotifier):
+        s = get_settings()
+        missing = [key for key in ("TG_BOT_TOKEN", "TG_CHAT_ID") if not str(getattr(s, key, "") or "").strip()]
+        if missing:
+            raise DeadletterReplayError(f"Telegram 机器人还没配好（缺 {'、'.join(missing)}），没法补发；先在配置页「Telegram Bot」填好再补发")
     return channel
 
 
