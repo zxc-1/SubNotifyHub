@@ -18,6 +18,7 @@ from typing import Any, Dict
 
 import core.storage as storage
 from core.http import get_http_client
+from core.webhook_security import get_proxy_header_hint, proxy_header_hint_text
 from services.admin_config.env_codec import AdminConfigEnvCodec
 from services.admin_config.field_registry import (
     build_env_key_mapping,
@@ -465,6 +466,8 @@ async def config_test_webhook(user: str = Depends(get_admin_user)) -> Dict[str, 
     issues: list[str] = []
     if not secret_set and not allowed_ips:
         issues.append("既无 Secret 也无 IP 白名单：任何来源都可调用 webhook")
+    if proxy_hint := get_proxy_header_hint(settings):
+        issues.append(proxy_header_hint_text(proxy_hint))
     return {
         "ok": True,
         "secret_set": secret_set,

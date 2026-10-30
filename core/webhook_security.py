@@ -3,7 +3,8 @@ from __future__ import annotations
 import hashlib
 import hmac
 import ipaddress
-from typing import Optional
+from datetime import datetime
+from typing import Any, Optional
 
 from fastapi import HTTPException, Request
 
@@ -13,6 +14,13 @@ from settings.runtime import get_settings
 biz = get_biz_logger(__name__)
 
 _WARNED_TRUST_PROXY_NO_ALLOWLIST = False
+
+# 反向代理没配可信时的提示：私网/本机来源带了代理头，但代理头没被采信（所有请求都按代理的 IP 算）。
+# 只留最近一次（进程内，重启清空），给配置页看；同一来源、同一原因只记一条 warn。
+_PROXY_HEADERS = ("X-Forwarded-For", "X-Real-IP", "Forwarded")
+_PROXY_HINT_WARN_KEYS_MAX = 64
+_proxy_header_hint: dict[str, str] | None = None
+_proxy_hint_warned: set[tuple[str, str]] = set()
 
 
 def _settings_bool(value: object, *, default: bool = False) -> bool:
@@ -66,6 +74,86 @@ def _ip_in_cidrs(ip: str, cidrs: list[str]) -> bool:
     return False
 
 
+def _untrusted_proxy_reason(settings: Any, peer: str) -> str | None:
+    if not getattr(settings, "WEBHOOK_TRUST_PROXY_HEADERS", False):
+        return "trust_disabled"
+    trusted = list(getattr(settings, "WEBHOOK_TRUSTED_PROXY_IPS", []) or [])
+    if not trusted or not _ip_in_cidrs(peer, trusted):
+        return "peer_not_trusted"
+    return None
+
+
+def _is_private_or_loopback(peer: str) -> bool:
+    try:
+        ip = ipaddress.ip_address(peer)
+    except (ValueError, TypeError):
+        # testclient、unknown 这类不是 IP 的来源不提示
+        return False
+    mapped = getattr(ip, "ipv4_mapped", None)
+    if mapped is not None:
+        ip = mapped
+    return ip.is_private or ip.is_loopback
+
+
+def proxy_header_hint_text(hint: dict[str, str]) -> str:
+    """给日志和配置页 Webhook 自检共用的说明。"""
+    peer, header = hint["peer"], hint["header"]
+    if hint["reason"] == "trust_disabled":
+        why = "但没打开「部署在反向代理后面」（WEBHOOK_TRUST_PROXY_HEADERS）"
+        fix = f"打开它，并把 {peer} 填进「可信代理 IP」"
+    else:
+        why = "但它不在「可信代理 IP」（WEBHOOK_TRUSTED_PROXY_IPS）里"
+        fix = f"确认 {peer} 是你的反向代理后，把它填进「可信代理 IP」"
+    return f"来自 {peer} 的请求带了 {header}，看起来服务在反向代理后面，{why}：所有请求都按 {peer} 计来源 IP，IP 白名单和登录限流都按它算。请{fix}"
+
+
+def _note_untrusted_proxy_headers(request: Request, client_ip: str, settings: Any) -> None:
+    """代理头没被采信时调用：私网/本机来源带了代理头，多半是反向代理没配可信，记下来给配置页提示。"""
+    headers = getattr(request, "headers", None) or {}
+    header = next((name for name in _PROXY_HEADERS if headers.get(name)), None)
+    if header is None or not _is_private_or_loopback(client_ip):
+        return
+    reason = _untrusted_proxy_reason(settings, client_ip)
+    if reason is None:
+        return
+    global _proxy_header_hint
+    hint = {"peer": client_ip, "header": header, "seen_at": datetime.now().astimezone().isoformat(timespec="seconds"), "reason": reason}
+    _proxy_header_hint = hint
+    key = (reason, client_ip)
+    if key in _proxy_hint_warned or len(_proxy_hint_warned) >= _PROXY_HINT_WARN_KEYS_MAX:
+        return
+    _proxy_hint_warned.add(key)
+    # 字段别叫 reason：BizLogger.warn 会按 reason 全局节流 30 秒，换一个代理就被吞了；频率由上面的去重控制。
+    biz.warn(
+        f"⚠️ 代理头未被采信（配置页 Webhook 面板）：{proxy_header_hint_text(hint)}。建议：只把自己的反向代理填进可信代理，别填客户端网段。",
+        stage="webhook_security",
+        来源IP=client_ip,
+        header=header,
+        判定=reason,
+    )
+
+
+def get_proxy_header_hint(settings: Any) -> dict[str, str] | None:
+    """最近一次「私网/本机来源带了代理头但没被采信」的记录；按当前配置重算，已改成可信就返回 None。
+
+    配置页 GET /admin/api/config/get 的 settings.webhook_proxy_hint 只读投影用，不能保存。
+    """
+    hint = _proxy_header_hint
+    if hint is None:
+        return None
+    reason = _untrusted_proxy_reason(settings, hint["peer"])
+    if reason is None:
+        return None
+    return {**hint, "reason": reason}
+
+
+def reset_proxy_header_hint() -> None:
+    """清掉记录和已提示过的来源（测试用）。"""
+    global _proxy_header_hint
+    _proxy_header_hint = None
+    _proxy_hint_warned.clear()
+
+
 def tg_webhook_secret_token(bot_token: object, path_secret: object) -> str:
     """setWebhook 登记、入站校验共用的 X-Telegram-Bot-Api-Secret-Token。
 
@@ -94,10 +182,12 @@ def get_remote_ip(request: Request) -> str:
 
     s = get_settings()
     if not getattr(s, "WEBHOOK_TRUST_PROXY_HEADERS", False):
+        _note_untrusted_proxy_headers(request, client_ip, s)
         return client_ip
 
     trusted = list(getattr(s, "WEBHOOK_TRUSTED_PROXY_IPS", []) or [])
     if not trusted:
+        _note_untrusted_proxy_headers(request, client_ip, s)
         global _WARNED_TRUST_PROXY_NO_ALLOWLIST
         if not _WARNED_TRUST_PROXY_NO_ALLOWLIST:
             _WARNED_TRUST_PROXY_NO_ALLOWLIST = True
@@ -112,6 +202,7 @@ def get_remote_ip(request: Request) -> str:
 
     # Only trust proxy headers if the direct peer is a trusted proxy
     if not _ip_in_cidrs(client_ip, trusted):
+        _note_untrusted_proxy_headers(request, client_ip, s)
         return client_ip
 
     xff = request.headers.get("X-Forwarded-For") or request.headers.get("X-Real-IP")

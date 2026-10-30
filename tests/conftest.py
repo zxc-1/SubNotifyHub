@@ -139,6 +139,7 @@ def _isolate_state(request):
 _PROCESS_GUARD_RESETS = (
     ("forward_bridge.login_guard", "reset_login_guard"),
     ("admin.routes_auth", "reset_admin_login_limiter"),
+    ("core.webhook_security", "reset_proxy_header_hint"),
     ("tg_bot.app.unauthorized_notice", "reset_unauthorized_notice"),
 )
 
