@@ -50,14 +50,35 @@ const empty: FormState = {
 const form = ref<FormState>({ ...empty })
 const kwInput = ref('')
 const saving = ref(false)
+// 新建任务的页数跟随来源默认值（后端 default_page_limit），用户改过页数或来源后不再自动覆盖
+const pageLimitTouched = ref(false)
+const sourcesTouched = ref(false)
+
+function pageLimitFor(sourceIds: string[]): { max: number; default: number; supports: boolean; label: string } {
+  const all = meta.value.sources ?? []
+  const metas = sourceIds.map((s) => all.find((x) => x.id === s)).filter(Boolean) as SourceMeta[]
+  const supported = metas.filter((s) => s.supports_page_limit)
+  if (!supported.length) {
+    return { max: 1, default: 1, supports: false, label: metas[0]?.label || sourceIds[0] || '' }
+  }
+  const max = Math.max(1, Math.min(...supported.map((s) => Number(s.max_page_limit ?? 1))))
+  return {
+    max,
+    default: Math.max(1, Math.min(max, Number(supported[0].default_page_limit ?? 1))),
+    supports: true,
+    label: supported[0].label || supported[0].id || '',
+  }
+}
+
+function defaultSources(): string[] {
+  const def = (meta.value.defaults?.source as string) ?? ''
+  return def ? [def] : []
+}
 
 function readForm(t: Task | null): FormState {
   if (!t) {
-    const def = (meta.value.defaults?.source as string) ?? ''
-    return {
-      ...empty,
-      sources: def ? [def] : [],
-    }
+    const sources = defaultSources()
+    return { ...empty, sources, page_limit: pageLimitFor(sources).default }
   }
   return {
     name: t.name,
@@ -75,9 +96,21 @@ watch(
     if (props.open) {
       form.value = readForm(props.task)
       kwInput.value = ''
+      pageLimitTouched.value = false
+      sourcesTouched.value = false
     }
   },
   { immediate: true },
+)
+
+// 弹窗先于 meta 打开时（首次进入任务页、网络慢），meta 到了再补上默认来源
+watch(
+  () => meta.value.defaults?.source,
+  () => {
+    if (props.open && !props.task && !sourcesTouched.value && !form.value.sources.length) {
+      form.value.sources = defaultSources()
+    }
+  },
 )
 
 const sourcesList = computed<SourceMeta[]>(() => meta.value.sources ?? [])
@@ -89,26 +122,7 @@ const sectionsByCurrentSources = computed<Record<string, string[]>>(() => {
   return out
 })
 
-const pageLimitMeta = computed(() => {
-  const metas = form.value.sources
-    .map((s) => sourcesList.value.find((x) => x.id === s))
-    .filter(Boolean) as SourceMeta[]
-  const supported = metas.filter((s) => s.supports_page_limit)
-  if (!supported.length) {
-    return {
-      max: 1,
-      default: 1,
-      supports: false,
-      label: metas[0]?.label || form.value.sources[0] || '',
-    }
-  }
-  return {
-    max: Math.min(...supported.map((s) => Number(s.max_page_limit ?? 1))),
-    default: Number(supported[0].default_page_limit ?? 1),
-    supports: true,
-    label: supported[0].label || supported[0].id || '',
-  }
-})
+const pageLimitMeta = computed(() => pageLimitFor(form.value.sources))
 
 const pageLimitHint = computed(() =>
   pageLimitMeta.value.supports
@@ -118,14 +132,20 @@ const pageLimitHint = computed(() =>
 
 watch(pageLimitMeta, (m) => {
   if (!m.supports) form.value.page_limit = 1
+  else if (!props.task && !pageLimitTouched.value) form.value.page_limit = m.default
   else form.value.page_limit = Math.max(1, Math.min(m.max, form.value.page_limit || m.default))
 })
+
+function onPageLimitInput(): void {
+  pageLimitTouched.value = true
+}
 
 function sourceLabel(id: string): string {
   return sourcesList.value.find((x) => x.id === id)?.label || id
 }
 
 function toggleSource(id: string): void {
+  sourcesTouched.value = true
   const set = new Set(form.value.sources)
   if (set.has(id)) {
     set.delete(id)
@@ -295,6 +315,7 @@ async function onDelete(): Promise<void> {
         :max="pageLimitMeta.max"
         step="1"
         :disabled="!pageLimitMeta.supports"
+        @input="onPageLimitInput"
       />
       <div class="form-hint" id="taskPageLimitHint">{{ pageLimitHint }}</div>
     </div>
