@@ -323,14 +323,15 @@ async def run_preview_job(runtime, job_id: str) -> ImportPreview:
     session = runtime.sessions.get(job.import_id)
     if session.source_path is None:
         raise ImportValidationError("IMPORT_SESSION_NOT_READY", "import session has no source file")
-    await runtime.jobs.mark_running(job_id, phase="reading", progress_rows=0, total_rows=session.total_rows)
+    # reading / analyzing 都是一整块重活，中途不推进行数；total_rows=None 让前端走不确定态，
+    # 不报 0/N（停在 0% 十几秒）也不报 N/N（还要分析几十秒就显示 100%）。
+    await runtime.jobs.mark_running(job_id, phase="reading", progress_rows=0, total_rows=None)
     # reading：读源文件 + 纯 Python 一次遍历（normalize/identity/源内冲突/非法行），产出存活行 staging payload。
     # 读文件 + 41万行遍历是纯同步 CPU/IO（实测 15s+），必须放线程池，否则整段焊死事件循环、拖垮轮询。
     read_result, preview, staging_payloads = await asyncio.to_thread(_read_and_pure_pass, session)
-    await runtime.jobs.mark_running(job_id, phase="reading", progress_rows=preview.source_rows, total_rows=preview.source_rows)
     # analyzing：attach staging + 一条批量 JOIN 只读分类，回填 insert/update/skip/stale 与库内 identity 冲突。
     if staging_payloads:
-        await runtime.jobs.mark_running(job_id, phase="analyzing", progress_rows=preview.source_rows, total_rows=preview.source_rows)
+        await runtime.jobs.mark_running(job_id, phase="analyzing", progress_rows=0, total_rows=None)
         await _classify_staging_into_preview(runtime.pool, preview, staging_payloads)
     preview.import_id = job.import_id
     preview.file_name = session.original_filename
@@ -366,7 +367,8 @@ async def run_import_job(runtime, job_id: str) -> ImportApplyResult:
     job = runtime.jobs.get(job_id)
     session = runtime.sessions.get(job.import_id)
     await _ensure_public_import_schema(runtime.pool)
-    await runtime.jobs.mark_running(job_id, phase="reading", progress_rows=0, total_rows=session.total_rows)
+    # reading（含其后重建 staging）中途不推进行数，与 backup / committing 一样不报行数
+    await runtime.jobs.mark_running(job_id, phase="reading", progress_rows=0, total_rows=None)
     # reading 阶段只需纯 Python 段（blocked/source_rows/dup/sources）；insert/update/skip/stale
     # 由 committing 的 _commit_staged_rows 在写事务内重算，无需触发 preview 的只读 DB 分类，
     # 避免 apply 重复建 staging。库内 identity 冲突由 commit 阶段的 _fetch_import_identity_conflicts 兜底。
@@ -376,7 +378,6 @@ async def run_import_job(runtime, job_id: str) -> ImportApplyResult:
     if preview.blocked:
         raise ImportValidationError("IMPORT_PREVIEW_BLOCKED", "import preview has blocking errors")
     source_rows = preview.source_rows
-    await runtime.jobs.mark_running(job_id, phase="reading", progress_rows=source_rows, total_rows=source_rows)
     staging_path = Path(runtime.tmp_dir or Path(runtime.pool.public_db_path).parent / "imports") / f"{job.import_id}-stage.db"
     # staging（重读源文件 + 41 万条 INSERT 建临时库）实测阻塞事件循环 ~24s，同样挪到线程。
     await asyncio.to_thread(_build_apply_staging_file, session, staging_path)
@@ -387,7 +388,8 @@ async def run_import_job(runtime, job_id: str) -> ImportApplyResult:
     # 上会劣化成 O(N²)（每批重扫全量 import_work + 增长的 article 表，全程占写锁数小时），已回退。
     await runtime.jobs.mark_running(job_id, phase="backup", progress_rows=0, total_rows=None)
     try:
-        backup_id, backup_name = _backup_public_db(runtime, import_id=job.import_id)
+        # 整库 backup + integrity_check 是同步重活（50 万行库实测卡事件循环 4 秒），放线程里跑
+        backup_id, backup_name = await asyncio.to_thread(_backup_public_db, runtime, import_id=job.import_id)
     except ImportValidationError:
         raise
     except (OSError, sqlite3.Error, RuntimeError) as exc:
@@ -771,6 +773,9 @@ def _backup_public_db(runtime, *, import_id: str) -> tuple[str, str]:
     dest = sqlite3.connect(backup_path)
     try:
         source.backup(dest)
+        # 线上库是 WAL，备份会带上 WAL 头；改回 rollback 日志，备份就是单个自洽的文件，
+        # 之后只读校验也不会在 backups/ 里留下 -wal / -shm
+        dest.execute("PRAGMA journal_mode=DELETE")
     finally:
         dest.close()
         source.close()

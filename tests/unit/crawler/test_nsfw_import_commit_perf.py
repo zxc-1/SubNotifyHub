@@ -224,3 +224,92 @@ async def test_preview_runs_reading_and_staging_off_event_loop(tmp_path: Path, m
     assert observed["pure_pass"] != loop_thread, "preview reading still blocks the event loop thread"
     assert observed["staging"] != loop_thread, "preview staging still blocks the event loop thread"
     await runtime.shutdown()
+
+
+async def _small_import(tmp_path: Path):
+    pool = await create_sqlite_pool(str(tmp_path / "crawler.db"))
+    await run_ddl(pool, Path("crawler/db/ddl_sqlite.sql"))
+    runtime = ImportRuntime(pool=pool, tmp_dir=tmp_path / "imports", max_bytes=1024 * 1024)
+    await runtime.start()
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(crawler_import=runtime)))
+    upload = UploadFile(
+        filename="legacy.csv",
+        file=BytesIO(
+            b"website,title,tid,magnet,detail_url,sub_type\n"
+            b"sehuatang,Phase Title,3366044,magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567,"
+            b"https://www.sehuatang.org/forum.php?mod=viewthread&tid=3366044,movie\n"
+        ),
+    )
+    return pool, runtime, request, upload
+
+
+async def test_apply_runs_backup_off_event_loop(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """备份是整库 sqlite backup + integrity_check（真实 50 万行库实测把事件循环卡 4 秒），
+    卡住时连 jobStatus 都答不了，前端阶段线永远看不到「备份」。必须在线程里跑。"""
+    loop_thread = threading.get_ident()
+    observed: dict[str, int] = {}
+    real_backup = import_service._backup_public_db
+
+    def _record_backup(runtime, *, import_id):  # noqa: ANN001
+        observed["backup"] = threading.get_ident()
+        return real_backup(runtime, import_id=import_id)
+
+    monkeypatch.setattr(import_service, "_backup_public_db", _record_backup)
+    pool, runtime, request, upload = await _small_import(tmp_path)
+    preview = await _preview_via_job(request, upload)
+    job = await submit_apply_job(runtime, preview.import_id, confirm=True)
+    await runtime.worker.join()
+
+    done = runtime.jobs.get(job.job_id)
+    assert done.status == "succeeded", done.error
+    assert observed.get("backup") not in (None, loop_thread), "backup still blocks the event loop thread"
+    await runtime.shutdown()
+
+
+async def test_backup_is_a_single_self_contained_file(tmp_path: Path) -> None:
+    """public.db 是 WAL 库，备份会带上 WAL 头；只读校验时会在 backups/ 里留下删不掉的 -wal / -shm。
+    备份要是单个自洽的文件：目录里只有它，拷回去就能用。"""
+    pool = await create_sqlite_pool(str(tmp_path / "crawler.db"))
+    await run_ddl(pool, Path("crawler/db/ddl_sqlite.sql"))
+    with open(pool.public_db_path, "rb") as fh:
+        assert fh.read(20)[18:20] == b"\x02\x02", "precondition: public.db should be in WAL mode"
+    runtime = SimpleNamespace(pool=pool, tmp_dir=tmp_path / "imports")
+
+    backup_id, backup_name = import_service._backup_public_db(runtime, import_id="imp_x")
+
+    backup_dir = tmp_path / "imports" / "backups"
+    assert backup_id and sorted(p.name for p in backup_dir.iterdir()) == [backup_name]
+
+
+# ---------------------------------------------------------------------------
+# C. 进度不谎报：reading / analyzing / backup / committing 都没有逐行进度，运行中不报行数。
+# ---------------------------------------------------------------------------
+
+
+async def test_running_phases_report_no_row_progress_they_cannot_measure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """这几段都是一整块同步重活，中途不会推进行数。报 0/N 前端会停在 0% 十几秒，
+    报 N/N 会在还要跑几十秒时就显示 100%；total_rows=None 让进度条走不确定态。
+    以后哪段真做了逐行进度，再按段放开这条断言。"""
+    marks: list[tuple[str, str, int, int | None]] = []
+    pool, runtime, request, upload = await _small_import(tmp_path)
+    real_mark = runtime.jobs.mark_running
+
+    async def _record_mark(job_id, *, phase, progress_rows, total_rows):  # noqa: ANN001
+        marks.append((runtime.jobs.get(job_id).kind, phase, progress_rows, total_rows))
+        return await real_mark(job_id, phase=phase, progress_rows=progress_rows, total_rows=total_rows)
+
+    monkeypatch.setattr(runtime.jobs, "mark_running", _record_mark)
+    preview = await _preview_via_job(request, upload)
+    job = await submit_apply_job(runtime, preview.import_id, confirm=True)
+    await runtime.worker.join()
+
+    assert runtime.jobs.get(job.job_id).status == "succeeded"
+    assert {(kind, phase) for kind, phase, _, _ in marks} >= {
+        ("preview", "reading"),
+        ("preview", "analyzing"),
+        ("apply", "reading"),
+        ("apply", "backup"),
+        ("apply", "committing"),
+    }
+    assert [m for m in marks if m[3] is not None] == []
+    await runtime.shutdown()
