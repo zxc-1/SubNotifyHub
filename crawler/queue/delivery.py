@@ -146,11 +146,13 @@ async def cd2_update_poll_result(
     result_paths: Any | None = None,
     next_poll_after_sec: int | None = None,
     terminal: bool = False,
+    remote_name: str | None = None,
 ) -> bool:
     """Write a poll/webhook result; returns False when the task was already terminal (row untouched).
 
     Status guard: only non-terminal tasks may change, so a late or repeated callback can neither
     rewrite a finished task nor trigger a second terminal notification.
+    remote_name: the name CD2 lists the task under, kept in meta.cd2_name (the task can later vanish from the list).
     """
     # terminal: set status success/failed and finished_at
     sets = [
@@ -176,6 +178,10 @@ async def cd2_update_poll_result(
     if result_paths is not None:
         sets.append(f"result_paths=${idx}::jsonb")
         args.append(json.dumps(result_paths, ensure_ascii=False))
+        idx += 1
+    if remote_name:
+        sets.append(f"meta=json_set(COALESCE(meta, '{{}}'), '$.cd2_name', ${idx})")
+        args.append(str(remote_name))
         idx += 1
     if terminal:
         # map remote terminal to local terminal

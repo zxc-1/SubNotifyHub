@@ -203,6 +203,11 @@ class Cd2Client:
 
         return await cd2_transport.probe_root(self, self.cfg.default_dir or "/")
 
+    async def path_exists(self, path: str) -> bool:
+        """A file or folder exists at this full path (same rule as _folder_exists: only NOT_FOUND / empty mean missing)."""
+
+        return await self._folder_exists(path)
+
     async def _folder_exists(self, path: str) -> bool:
         """FindFileByPath takes the full path. Only NOT_FOUND or an empty reply mean "missing"; auth, network and timeout errors raise."""
 

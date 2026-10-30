@@ -157,12 +157,23 @@ async def test_webhook_rejects_callbacks_when_no_secret_configured(tmp_path: Pat
 
 
 class _NotFoundCli:
-    def __init__(self) -> None:
+    """离线列表里找不到任务；existing 是保存目录里已有的路径（模拟 CD2 的 FindFileByPath）。"""
+
+    def __init__(self, existing: tuple[str, ...] = (), *, lookup_error: Exception | None = None) -> None:
         self.calls: list[tuple[str, str]] = []
+        self.looked_up: list[str] = []
+        self.existing = set(existing)
+        self.lookup_error = lookup_error
 
     async def get_download_task(self, task_id: str, *, save_path: str = "") -> dict[str, Any]:
         self.calls.append((task_id, save_path))
         return {"ok": True, "status": "not_found"}
+
+    async def path_exists(self, path: str) -> bool:
+        self.looked_up.append(path)
+        if self.lookup_error is not None:
+            raise self.lookup_error
+        return path in self.existing
 
 
 def _submitted_task(*, poll_attempts: int, remote_status: str = "pending") -> dict[str, Any]:
@@ -225,3 +236,93 @@ async def test_poll_does_not_fail_running_task_missing_from_one_listing(tmp_path
     assert row["status"] == "submitted"
     assert row["remote_status"] == "not_found"
     assert sent == []
+
+
+async def _task_meta(pool: Any) -> dict[str, Any]:
+    row = await pool.fetchone("SELECT meta, result_paths FROM crawler.crawler_delivery_tasks WHERE id=$1", "task-1")
+    return {"meta": json.loads(row["meta"] or "{}"), "result_paths": json.loads(row["result_paths"]) if row["result_paths"] else None}
+
+
+@pytest.mark.asyncio
+async def test_poll_remembers_the_name_cd2_shows_for_the_task(tmp_path: Path, sent: list[str]) -> None:
+    pool = await _pool_with_task(tmp_path, status="submitted")
+
+    class _Cli:
+        async def get_download_task(self, task_id: str, *, save_path: str = "") -> dict[str, Any]:
+            return {"ok": True, "status": "running", "progress": 40, "name": "Movie.2024.1080p"}
+
+    try:
+        await loop_terminal_flow.poll_one_cd2_task(pool=pool, cfg=None, cli=_Cli(), task=_submitted_task(poll_attempts=1), logger=_SilentLog())
+        saved = await _task_meta(pool)
+    finally:
+        await pool.close()
+
+    assert saved["meta"]["cd2_name"] == "Movie.2024.1080p"
+
+
+@pytest.mark.asyncio
+async def test_task_cleared_from_the_offline_list_counts_as_done_when_its_files_are_there(tmp_path: Path, sent: list[str]) -> None:
+    # 网盘在我们看到「完成」之前就把任务从离线列表里清掉了：文件其实已经下好，不能判失败
+    pool = await _pool_with_task(tmp_path, status="submitted")
+    task = {**_submitted_task(poll_attempts=12, remote_status="not_found"), "meta": json.dumps({"cd2_name": "Movie.2024.1080p"})}
+    cli = _NotFoundCli(existing=("/downloads/Movie.2024.1080p",))
+    try:
+        await loop_terminal_flow.poll_one_cd2_task(pool=pool, cfg=None, cli=cli, task=task, logger=_SilentLog())
+        row = await _task_row(pool)
+        saved = await _task_meta(pool)
+    finally:
+        await pool.close()
+
+    assert row["status"] == "success"
+    assert saved["result_paths"] == ["/downloads/Movie.2024.1080p"]
+    assert len(sent) == 1
+    assert sent[0].startswith("✅ CD2 下载完成")
+
+
+@pytest.mark.asyncio
+async def test_vanished_task_without_a_known_name_is_looked_up_by_the_magnet_display_name(tmp_path: Path, sent: list[str]) -> None:
+    pool = await _pool_with_task(tmp_path, status="submitted")
+    task = {**_submitted_task(poll_attempts=12, remote_status="not_found"), "magnet": "magnet:?xt=urn:btih:abc&dn=Show%20S01"}
+    cli = _NotFoundCli(existing=("/downloads/Show S01",))
+    try:
+        await loop_terminal_flow.poll_one_cd2_task(pool=pool, cfg=None, cli=cli, task=task, logger=_SilentLog())
+        row = await _task_row(pool)
+    finally:
+        await pool.close()
+
+    assert cli.looked_up == ["/downloads/Show S01"]
+    assert row["status"] == "success"
+
+
+@pytest.mark.asyncio
+async def test_vanished_task_is_not_failed_while_the_save_dir_cannot_be_checked(tmp_path: Path, sent: list[str]) -> None:
+    # 查保存目录时 CD2 连不上：这一轮不下结论，按退避再查，不能把可能已下好的任务判失败
+    pool = await _pool_with_task(tmp_path, status="submitted")
+    task = {**_submitted_task(poll_attempts=12, remote_status="not_found"), "meta": json.dumps({"cd2_name": "Movie"})}
+    cli = _NotFoundCli(lookup_error=ConnectionError("cd2 down"))
+    try:
+        await loop_terminal_flow.poll_one_cd2_task(pool=pool, cfg=None, cli=cli, task=task, logger=_SilentLog())
+        row = await _task_row(pool)
+    finally:
+        await pool.close()
+
+    assert row["status"] == "submitted"
+    assert "cd2 down" in str(row["remote_error_msg"])
+    assert sent == []
+
+
+@pytest.mark.asyncio
+async def test_vanished_task_failure_says_the_save_dir_was_checked(tmp_path: Path, sent: list[str]) -> None:
+    pool = await _pool_with_task(tmp_path, status="submitted")
+    task = {**_submitted_task(poll_attempts=12, remote_status="not_found"), "meta": json.dumps({"cd2_name": "Movie"})}
+    cli = _NotFoundCli()
+    try:
+        await loop_terminal_flow.poll_one_cd2_task(pool=pool, cfg=None, cli=cli, task=task, logger=_SilentLog())
+        row = await _task_row(pool)
+    finally:
+        await pool.close()
+
+    assert cli.looked_up == ["/downloads/Movie"]
+    assert row["status"] == "failed"
+    assert "cd2_task_not_found" in str(row["remote_error_msg"])
+    assert "保存目录里也没有" in sent[0]

@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 from crawler.delivery_notify import try_notify_delivery
-from crawler.queue.delivery import cd2_update_poll_result
+from crawler.queue.delivery import _delivery_meta, cd2_update_poll_result
 from crawler.service_runtime import delivery_backoff_seconds, extract_115_task_items, hash_token_bytes, map_115_remote_status, parse_delivery_progress
 
 
@@ -101,11 +102,45 @@ async def backoff_cd2_batch(*, pool: Any, tasks: list[dict[str, Any]], exc: Base
             await record_cd2_poll_error(pool=pool, task=task, exc=exc)
 
 
-async def handle_cd2_missing_task(*, pool: Any, cfg: Any, task: dict[str, Any], remote_task_id: str, attempts: int, logger: Any) -> None:
-    """The task is in neither offline list. Fail it only after enough polls and two misses in a row.
+def _magnet_display_name(magnet: str) -> str:
+    try:
+        values = parse_qs(urlsplit(str(magnet or "")).query).get("dn") or []
+    except ValueError:
+        return ""
+    return str(values[0]).strip() if values else ""
+
+
+def _vanished_task_names(task: dict[str, Any]) -> list[str]:
+    """任务下到保存目录里叫什么：CD2 列出过的任务名；没见过就用磁力链接里的 dn。"""
+    names: list[str] = []
+    for name in (str(_delivery_meta(task).get("cd2_name") or "").strip(), _magnet_display_name(str(task.get("magnet") or ""))):
+        # 带 / 的不是单层文件名，不拼路径
+        if name and "/" not in name and name not in (".", "..") and name not in names:
+            names.append(name)
+    return names
+
+
+async def _find_in_save_dir(cli: Any, save_path: str, names: list[str]) -> str:
+    """保存目录里找到的那个路径，都没有返回空串。CD2 连不上等错误往外抛：这一轮不下结论。"""
+    if not save_path:
+        return ""
+    base = str(save_path).rstrip("/")
+    for name in names:
+        path = f"{base}/{name}"
+        if await cli.path_exists(path):
+            return path
+    return ""
+
+
+async def handle_cd2_missing_task(
+    *, pool: Any, cfg: Any, cli: Any, task: dict[str, Any], remote_task_id: str, attempts: int, save_path: str, logger: Any
+) -> None:
+    """The task is in neither offline list. Decide only after enough polls and two misses in a row.
 
     Twelve polls (about 70 minutes of backoff) give CD2 time to list a fresh submission. Requiring the
     previous poll to have missed too keeps one empty list from failing a task that was seen running.
+    Before failing, look in the save dir: the cloud may clear a finished task from its offline list
+    before we ever saw it finish.
     """
 
     task_id = str(task.get("id") or "")
@@ -118,6 +153,37 @@ async def handle_cd2_missing_task(*, pool: Any, cfg: Any, task: dict[str, Any], 
             terminal=False,
         )
         return
+    names = _vanished_task_names(task)
+    try:
+        found = await _find_in_save_dir(cli, save_path, names)
+    except Exception as exc:
+        await record_cd2_poll_error(pool=pool, task=task, exc=exc)
+        return
+    if found:
+        await _finish_vanished_task(pool=pool, cfg=cfg, task=task, remote_task_id=remote_task_id, found_path=found, logger=logger)
+        return
+    await _fail_vanished_task(pool=pool, cfg=cfg, task=task, remote_task_id=remote_task_id, save_path=save_path, checked=bool(names), logger=logger)
+
+
+async def _finish_vanished_task(*, pool: Any, cfg: Any, task: dict[str, Any], remote_task_id: str, found_path: str, logger: Any) -> None:
+    applied = await cd2_update_poll_result(
+        pool,
+        task_id=str(task.get("id") or ""),
+        remote_status="success",
+        remote_progress=100,
+        result_paths=[found_path],
+        terminal=True,
+    )
+    if not applied:
+        return
+    logger.info("ℹ️ CD2 离线列表里已经没有这个任务，但保存目录里有下好的文件，按下载完成处理。", remote_task_id=remote_task_id, 路径=found_path)
+    await handle_cd2_terminal_status(
+        pool=pool, cfg=cfg, task=task, remote_task_id=remote_task_id, remote_status="success", progress=100, error_text="", logger=logger
+    )
+
+
+async def _fail_vanished_task(*, pool: Any, cfg: Any, task: dict[str, Any], remote_task_id: str, save_path: str, checked: bool, logger: Any) -> None:
+    task_id = str(task.get("id") or "")
     applied = await cd2_update_poll_result(
         pool,
         task_id=task_id,
@@ -127,11 +193,12 @@ async def handle_cd2_missing_task(*, pool: Any, cfg: Any, task: dict[str, Any], 
     )
     if not applied:
         return
+    detail = "保存目录里也没有" if checked else "不知道文件名，没法去保存目录里确认"
     article_id = _task_article_id(task)
     title = await fetch_item_title(pool=pool, item_id=article_id, label="CD2", logger=logger)
-    save_path = str(task.get("save_path") or "")
     logger.fail(
-        "🧨 CD2 投递失败（任务未找到）：CD2 的离线列表里一直没有这个任务，已标记为失败。建议：到 CloudDrive2 的离线下载列表核对，必要时重新投递。",
+        f"🧨 CD2 投递失败（任务未找到）：CD2 的离线列表里一直没有这个任务，{detail}，已标记为失败。"
+        "建议：到 CloudDrive2 的离线下载列表和保存目录核对，必要时重新投递。",
         item_id=str(article_id or ""),
         task_id=task_id,
         remote_task_id=remote_task_id,
@@ -142,7 +209,7 @@ async def handle_cd2_missing_task(*, pool: Any, cfg: Any, task: dict[str, Any], 
         cfg=cfg,
         task=task,
         terminal_status="failed",
-        message=f"🧨 CD2 投递失败（任务未找到）\n\n🧩 {title or ''}\n🆔 {remote_task_id}\n📁 {save_path}",
+        message=f"🧨 CD2 投递失败（任务未找到，{detail}）\n\n🧩 {title or ''}\n🆔 {remote_task_id}\n📁 {save_path}",
         biz=logger,
     )
 
@@ -160,7 +227,9 @@ async def poll_one_cd2_task(*, pool: Any, cfg: Any, cli: Any, task: dict[str, An
         await record_cd2_poll_error(pool=pool, task=task, exc=exc)
         return
     if str((info or {}).get("status") or "").lower() == "not_found":
-        await handle_cd2_missing_task(pool=pool, cfg=cfg, task=task, remote_task_id=remote_task_id, attempts=attempts, logger=logger)
+        await handle_cd2_missing_task(
+            pool=pool, cfg=cfg, cli=cli, task=task, remote_task_id=remote_task_id, attempts=attempts, save_path=save_path, logger=logger
+        )
         return
 
     remote_status = str((info or {}).get("status") or "unknown").lower()
@@ -176,6 +245,7 @@ async def poll_one_cd2_task(*, pool: Any, cfg: Any, cli: Any, task: dict[str, An
         result_paths=(info or {}).get("result_paths") if terminal else None,
         next_poll_after_sec=None if terminal else delivery_backoff_seconds(attempts + 1, base=5),
         terminal=terminal,
+        remote_name=str((info or {}).get("name") or "") or None,
     )
     # applied=False：任务已被回调先一步置为终态，通知已由那一方发出，这里不再重复。
     if terminal and applied:
