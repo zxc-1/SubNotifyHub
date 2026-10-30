@@ -359,8 +359,10 @@ async def update_run_summary(pool, *, run_id: str, summary: dict[str, Any]) -> N
     )
 
 
-async def try_finalize_run(pool, *, run_id: str) -> bool:
+async def try_finalize_run(pool, *, run_id: str, interrupted: bool = False) -> bool:
     """Finalize run when all jobs are terminal.
+
+    interrupted=True：进程崩溃留下的孤儿 run（一个作业都没规划出来），按失败收尾并在汇总里标 interrupted。
 
     Returns True when run is finalized by this call.
     """
@@ -379,6 +381,9 @@ async def try_finalize_run(pool, *, run_id: str) -> bool:
         return False
 
     final_status = "failed" if int(summary.get("jobs_failed") or 0) > 0 else "success"
+    if interrupted:
+        final_status = "failed"
+        summary = {**summary, "interrupted": True}
 
     # Write run terminal state (idempotent via WHERE status='running').
     row = await pool.fetchone_optional(
