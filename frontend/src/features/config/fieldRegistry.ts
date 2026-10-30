@@ -113,6 +113,14 @@ export const FIELD_REGISTRY: Record<string, FieldMeta> = {
     service: 'webhook',
     type: 'list',
   },
+  // /metrics 的 Bearer Token（api/metrics.py）：没配时接口关闭（403），每次请求现读，保存后立即生效
+  settings_metrics_token: {
+    group: 'settings',
+    field: 'metrics_token',
+    service: 'webhook',
+    type: 'string',
+    sensitive: true,
+  },
 
   // ===== Notifier =====
   notifier_notifier_types: {

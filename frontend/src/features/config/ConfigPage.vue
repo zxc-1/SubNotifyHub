@@ -118,20 +118,23 @@ async function exportConfig(): Promise<void> {
     danger: true,
   })
 
-  // 含密钥时强制口令加密，避免明文密钥裸落地。
+  // 含密钥时必须设口令（后端没口令会回 400）：明文密钥不能裸落地。
   let passphrase = ''
   if (includeSecrets) {
     const pw = await prompt({
       title: '设置导出口令',
-      message:
-        '用于 AES-256-GCM 加密导出文件，导入时需输入相同口令。\n留空则不加密、直接明文导出（高危）。',
-      placeholder: '输入口令，留空=不加密',
+      message: '用于 AES-256-GCM 加密导出文件，导入时需输入相同口令。含密钥导出必须设置口令。',
+      placeholder: '输入口令',
       password: true,
       okText: '导出',
       danger: true,
     })
     if (pw === null) return // 用户取消
     passphrase = pw.trim()
+    if (!passphrase) {
+      toast.error('导出失败：含密钥导出必须设置口令')
+      return
+    }
   }
 
   try {

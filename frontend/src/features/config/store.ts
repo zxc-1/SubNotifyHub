@@ -12,6 +12,7 @@ import {
   type ServiceId,
   type ServiceState,
   type UnreadableSecret,
+  type WebhookProxyHint,
 } from './api'
 import { diffKeys, dirtyByService, serviceOf } from './utils'
 import {
@@ -301,6 +302,9 @@ export const useConfigStore = defineStore('config', () => {
   // .env 里解不开的密文（密钥文件丢了或对不上）：这些值在页面上是空的，横幅据此说明
   const unreadableSecrets = ref<UnreadableSecret[]>([])
 
+  // 反向代理没配可信的观察：只读，不进 original/current，不参与「未保存」和提交
+  const webhookProxyHint = ref<WebhookProxyHint | null>(null)
+
   // 各服务连接状态
   const services = reactive<Record<ServiceId, ServiceState>>({
     ...createInitialServiceStates(),
@@ -382,6 +386,9 @@ export const useConfigStore = defineStore('config', () => {
       unreadableSecrets.value = Array.isArray(snap.unreadable_secrets)
         ? snap.unreadable_secrets
         : []
+      const settings = cfg.settings as Record<string, unknown> | undefined
+      const hint = settings?.webhook_proxy_hint as WebhookProxyHint | null | undefined
+      webhookProxyHint.value = hint && typeof hint === 'object' && hint.peer ? hint : null
       setServiceState('webhook', buildWebhookDerivedState(current))
       lastSavedAt.value = Date.now()
       ready.value = true
@@ -560,6 +567,7 @@ export const useConfigStore = defineStore('config', () => {
     activeService,
     hdhiveCheckinJobId,
     unreadableSecrets,
+    webhookProxyHint,
     dirtyKeys,
     dirtyCount,
     dirtyByServiceMap,

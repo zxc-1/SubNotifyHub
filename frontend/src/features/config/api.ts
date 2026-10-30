@@ -118,6 +118,15 @@ export interface ConfigSnapshot {
   [key: string]: unknown
 }
 
+// 反向代理没配可信时的观察（core/webhook_security.py get_proxy_header_hint）：只读，不能保存。
+// GET 配置时在 config.settings.webhook_proxy_hint 返回，按当前配置重算，配好后变成 null。
+export interface WebhookProxyHint {
+  peer: string
+  header: string
+  seen_at: string
+  reason: 'trust_disabled' | 'peer_not_trusted'
+}
+
 // services/admin_config/usecases.py AdminConfigSaveResult.to_response()
 export interface SaveResult {
   flash?: { title?: string; body?: string }
