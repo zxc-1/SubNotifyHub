@@ -138,6 +138,7 @@ def _isolate_state(request):
 # 只清已导入的模块，没用到的测试不额外导入。
 _PROCESS_GUARD_RESETS = (
     ("forward_bridge.login_guard", "reset_login_guard"),
+    ("admin.routes_auth", "reset_admin_login_limiter"),
     ("tg_bot.app.unauthorized_notice", "reset_unauthorized_notice"),
 )
 
