@@ -150,7 +150,7 @@ async def export_admin_config(request: Request, user: str = Depends(get_admin_us
     """导出配置。
 
     body: {"include_secrets": bool, "passphrase"?: str}
-    - include_secrets=true 时返回明文密钥（高危，前端需二次确认）。
+    - include_secrets=true 时必须带非空 passphrase，否则 400：明文密钥不能裸落地。
     - 提供 passphrase 时用 AES-256-GCM 口令加密整个信封后返回（encrypted=true）。
     """
     try:
@@ -162,6 +162,8 @@ async def export_admin_config(request: Request, user: str = Depends(get_admin_us
 
     include_secrets = bool(body.get("include_secrets"))
     passphrase = str(body.get("passphrase") or "")
+    if include_secrets and not passphrase.strip():
+        raise _routes_base.HTTPException(status_code=400, detail="含密钥导出必须设置口令")
 
     envelope = await _build_admin_config_usecase().export_config(include_secrets=include_secrets)
     # export_config 返回 {"ok": True, "meta": ..., "config": ...}；剥掉 ok 只留可迁移的信封。
