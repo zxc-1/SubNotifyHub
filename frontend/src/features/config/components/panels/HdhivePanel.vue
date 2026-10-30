@@ -427,10 +427,11 @@ const checkinAllStarting = ref(false)
 // 正在跑的那一轮「全部签到」；跑完就清空
 const checkinJob = ref<HdhiveCheckinJob | null>(null)
 const checkinAllBusy = computed(
-  () => checkinAllStarting.value || checkinJob.value?.status === 'running',
+  () => checkinAllStarting.value || isUnfinished(checkinJob.value),
 )
 const checkinAllLabel = computed(() => {
   const job = checkinJob.value
+  if (job?.status === 'waiting') return '等定时签到结束…'
   if (job?.status === 'running' && job.total > 0) return `签到中 ${job.done}/${job.total}…`
   return checkinAllBusy.value ? '签到中…' : '全部立即签到'
 })
@@ -447,6 +448,11 @@ function resultsOf(data: { results?: unknown } | null | undefined): HdhiveChecki
 
 function isBusyError(err: unknown): err is ApiError {
   return err instanceof ApiError && err.status === 409
+}
+
+// 还没跑完：在签，或者排在定时签到后面等着
+function isUnfinished(job: HdhiveCheckinJob | null | undefined): boolean {
+  return job?.status === 'running' || job?.status === 'waiting'
 }
 
 function stopJobPolling(): void {
@@ -470,6 +476,7 @@ function announceJob(job: HdhiveCheckinJob): void {
   const okN = results.filter((r) => r?.ok === true).length
   const failN = results.length - okN
   if (job.status === 'failed') toast.error(`全部签到失败：${job.detail || '原因未知，请查看日志'}`)
+  else if (job.status === 'interrupted') toast.warn(`全部签到没跑完：${job.detail || '服务重启过'}`)
   else if (failN) toast.warn(`签到完成：成功 ${okN}，失败 ${failN}`)
   else toast.success(`签到完成：成功 ${okN}`)
 }
@@ -483,7 +490,7 @@ function applyJob(job: HdhiveCheckinJob | null): void {
     checkinJob.value = null
     toast.warn('没拿到这一轮全部签到的结果（服务可能重启过），以每个账号卡片上的「上次签到」为准')
   }
-  if (job?.status === 'running') {
+  if (job && isUnfinished(job)) {
     store.hdhiveCheckinJobId = job.id
     checkinJob.value = job
     store.applyHdhiveCheckinResults(resultsOf(job))

@@ -454,6 +454,43 @@ describe('HdhivePanel 全部签到（后台任务）', () => {
     expect(jobPolls()).toBe(1)
     expect(toast.warn).not.toHaveBeenCalled()
   })
+
+  it('排在定时签到后面（waiting）：按钮说明在等，照样轮询，轮到后接着显示进度', async () => {
+    const { wrapper } = await mountPanel({ accounts: TWO })
+    await startAll(wrapper)
+
+    progress({ status: 'waiting' })
+    await nextPoll()
+    expect(allButton(wrapper).text()).toContain('等定时签到结束')
+    expect(allButton(wrapper).attributes('disabled')).toBeDefined()
+    expect(oneButton(wrapper, 'alice').attributes('disabled')).toBeDefined()
+
+    progress({ done: 1, results: [ALICE_OK] })
+    await nextPoll()
+    expect(allButton(wrapper).text()).toContain('签到中 1/2')
+
+    progress({ status: 'done', done: 2, results: [ALICE_OK, BOB_OK] })
+    await nextPoll()
+    expect(toast.success).toHaveBeenCalledWith('签到完成：成功 2')
+  })
+
+  it('服务重启打断了这一轮（interrupted）：说清停在哪，已签完的账号照样更新', async () => {
+    const { wrapper } = await mountPanel({ accounts: TWO })
+    await startAll(wrapper)
+
+    const detail = '签到被中断（服务重启），已处理 1/2 个账号；没签到的账号再点一次「全部立即签到」'
+    progress({ status: 'interrupted', done: 1, results: [ALICE_OK], detail })
+    await nextPoll()
+    expect(toast.warn).toHaveBeenCalledTimes(1)
+    expect(toast.warn).toHaveBeenCalledWith(`全部签到没跑完：${detail}`)
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(card(wrapper, 'alice').text()).toContain('签到成功')
+    expect(allButton(wrapper).attributes('disabled')).toBeUndefined()
+
+    const polls = jobPolls()
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(jobPolls()).toBe(polls)
+  })
 })
 
 // 时间窗口不是 FieldInput，面板自己把校验登记到 store：改过之后还有错，「保存」就禁用。

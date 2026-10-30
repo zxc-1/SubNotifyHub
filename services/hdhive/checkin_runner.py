@@ -10,6 +10,10 @@ _T = TypeVar("_T")
 # 两轮同时跑会让同一个账号并发登录、重复发通知。部署只有单进程（APP_ROLE=all），进程内的锁就够。
 # 只在执行签到的线程里获取和释放：协程被取消时线程还会接着跑，锁不能跟着协程提前释放。
 _checkin_lock = threading.Lock()
+# 谁拿着锁：接口拒绝手动签到时据此说清是在等定时签到还是另一次手动签到。只在持锁期间有值。
+HOLDER_MANUAL = "manual"
+HOLDER_SCHEDULED = "scheduled"
+_holder = ""
 
 
 class CheckinBusyError(RuntimeError):
@@ -20,18 +24,26 @@ def checkin_lock_held() -> bool:
     return _checkin_lock.locked()
 
 
-def run_checkin_exclusive(fn: Callable[[], _T], *, wait: bool, on_wait: Callable[[], None] | None = None) -> _T:
+def checkin_lock_holder() -> str:
+    """持锁方（HOLDER_MANUAL / HOLDER_SCHEDULED）；没人持锁或持锁方没说明时是空串。"""
+    return _holder if _checkin_lock.locked() else ""
+
+
+def run_checkin_exclusive(fn: Callable[[], _T], *, wait: bool, on_wait: Callable[[], None] | None = None, holder: str = "") -> _T:
     """持有签到锁执行 fn。wait=False 时锁被占用就抛 CheckinBusyError；wait=True 时等上一轮结束，先调 on_wait。"""
 
+    global _holder
     if not _checkin_lock.acquire(blocking=False):
         if not wait:
             raise CheckinBusyError("另一轮签到正在进行")
         if on_wait is not None:
             on_wait()
         _checkin_lock.acquire()
+    _holder = holder
     try:
         return fn()
     finally:
+        _holder = ""
         _checkin_lock.release()
 
 

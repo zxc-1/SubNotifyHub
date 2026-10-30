@@ -72,6 +72,16 @@ def test_waiting_run_starts_after_the_running_checkin_finishes() -> None:
     assert waited == ["waiting"]
 
 
+def test_lock_holder_says_who_is_running_the_checkin() -> None:
+    # 接口据此告诉用户占着锁的是定时签到还是另一次手动签到
+    seen: list[str] = []
+
+    checkin_runner.run_checkin_exclusive(lambda: seen.append(checkin_runner.checkin_lock_holder()), wait=False, holder=checkin_runner.HOLDER_MANUAL)
+
+    assert seen == [checkin_runner.HOLDER_MANUAL]
+    assert checkin_runner.checkin_lock_holder() == ""
+
+
 def test_lock_is_released_after_the_checkin_raises() -> None:
     def _boom() -> list[dict[str, object]]:
         raise RuntimeError("runner failed")
@@ -115,7 +125,7 @@ async def test_scheduled_checkin_waits_for_a_running_manual_checkin(caplog, monk
     order: list[str] = []
 
     def _scheduled_all() -> list[dict[str, object]]:
-        order.append("scheduled")
+        order.append(f"scheduled:{checkin_runner.checkin_lock_holder()}")
         return [{"ok": True, "kind": "success", "username": "dala"}]
 
     monkeypatch.setattr(checkin_runner, "checkin_all_accounts", _scheduled_all)
@@ -133,6 +143,7 @@ async def test_scheduled_checkin_waits_for_a_running_manual_checkin(caplog, monk
         worker.join(timeout=10)
     results = await asyncio.wait_for(task, timeout=10)
 
-    assert order == ["scheduled"]
+    # 定时签到拿锁时记下自己是谁：手动签到被拒时能说清是在等定时签到
+    assert order == [f"scheduled:{checkin_runner.HOLDER_SCHEDULED}"]
     assert results == [{"ok": True, "kind": "success", "username": "dala"}]
     assert any("手动签到还没结束" in r.getMessage() for r in caplog.records)
