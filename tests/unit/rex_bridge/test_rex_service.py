@@ -170,6 +170,22 @@ async def test_unreachable_mediahelp_gets_502_whatever_the_username(rex_env, use
 
 
 @pytest.mark.asyncio
+async def test_mediahelp_rate_limit_passes_how_long_to_wait_to_rex(rex_env):
+    from forward_bridge.auth import MediaHelpLoginOutcome
+
+    rex_env.login.return_value = MediaHelpLoginOutcome(ok=False, failure="rate_limited", status_code=429, reason="http_429", retry_after_sec=90)
+
+    response = await rex_env.service.login(login_request())
+
+    assert response.status_code == 503
+    assert response.headers["retry-after"] == "90"
+    payload = body(response)
+    assert payload["code"] == "MEDIAHELP_RATE_LIMITED"
+    assert payload["message"] == "MediaHelp 在限流：这次不算登录失败。请等 2 分钟后再试。"
+    rex_env.save.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("username,password", [("", "sample-password"), ("sample-user", ""), ("sample-user", "  ")])
 async def test_empty_login_form_rejected_before_touching_upstream(rex_env, username, password):
     with pytest.raises(HTTPException) as exc:

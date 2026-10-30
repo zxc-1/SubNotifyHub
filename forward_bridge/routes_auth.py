@@ -3,7 +3,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from .auth import NOT_A_LOGIN_FAILURE_HINTS, MediaHelpLoginOutcome
+from .auth import MediaHelpLoginOutcome, not_a_login_failure_hint
 from .config import get_mediahelp_login_username, verify_forward_token
 from .login_guard import NOTIFY_INTERVAL_SEC, LoginAttempt, admit_login_attempt, get_login_guard, warn_if_locked
 from .notify_ctx import get_login_notify_ctx
@@ -101,14 +101,19 @@ def _reply_not_a_login_failure(routes_module, *, attempt: LoginAttempt, client_n
     if attempt.stamp is not None:
         get_login_guard().release(attempt.key, attempt.stamp)
     status_code, code, message = _NOT_A_LOGIN_FAILURE_REPLIES[outcome.failure]
-    what, advice = NOT_A_LOGIN_FAILURE_HINTS[outcome.failure]
+    what, advice = not_a_login_failure_hint(outcome.failure, retry_after_sec=outcome.retry_after_sec)
+    headers: dict[str, str] = {}
+    if outcome.failure == "rate_limited" and outcome.retry_after_sec:
+        # MediaHelp 给了 Retry-After：文案写出要等多久，响应也带上同样的 Retry-After
+        message = f"MediaHelp 在限流：这次不算登录失败。请{advice}。"
+        headers["Retry-After"] = str(outcome.retry_after_sec)
     routes_module.biz.warn(
         f"⚠️ {client_name} 测试登录未完成：{what}（{outcome.reason}），不是密码错，不计入登录失败次数，也不发登录失败通知。建议：{advice}。",
         code=code,
         status_code=outcome.status_code,
     )
     routes_module.biz.set_result("warn", f"未完成（{what}，{status_code}，不计入失败次数）", 原因=outcome.reason)
-    return JSONResponse(routes_module._resp(False, message, code=code), status_code=status_code)
+    return JSONResponse(routes_module._resp(False, message, code=code), status_code=status_code, headers=headers or None)
 
 
 async def _reject_failed_login(

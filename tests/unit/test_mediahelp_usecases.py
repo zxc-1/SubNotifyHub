@@ -293,6 +293,26 @@ async def test_admin_login_answers_that_are_not_a_rejection_are_not_reported_as_
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "headers,wait",
+    [({"Retry-After": "90"}, "等 2 分钟后再试"), ({"Retry-After": "45"}, "等 45 秒后再试"), ({}, "稍等几分钟再试")],
+    ids=["90s", "45s", "missing"],
+)
+async def test_admin_login_rate_limit_tells_how_long_to_wait(monkeypatch, headers, wait):
+    from unittest.mock import AsyncMock
+
+    import httpx
+
+    notifications = _patch_login_http(monkeypatch, AsyncMock(return_value=httpx.Response(429, text="slow down", headers=headers)))
+
+    result = await mediahelp_usecases.login({"username": "audit-user", "password": "synthetic-password"})
+
+    assert result["code"] == "MEDIAHELP_RATE_LIMITED"
+    assert wait in result["detail"] and "不算登录失败" in result["detail"]
+    assert notifications == []
+
+
+@pytest.mark.asyncio
 async def test_admin_login_unexpected_error_is_not_reported_as_login_failed(monkeypatch):
     from unittest.mock import AsyncMock
 

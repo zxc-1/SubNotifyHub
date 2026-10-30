@@ -46,10 +46,11 @@ def _capture(name: str):
 
 
 class _LoginResponse:
-    def __init__(self, status_code: int, payload: Any = None) -> None:
+    def __init__(self, status_code: int, payload: Any = None, *, headers: dict[str, str] | None = None) -> None:
         self.status_code = status_code
         self._payload = payload
         self.text = json.dumps(payload) if payload is not None else "error"
+        self.headers = httpx.Headers(headers or {})
 
     def json(self) -> Any:
         if self._payload is None:
@@ -175,6 +176,20 @@ async def test_relogin_answers_that_are_not_a_rejection_are_not_reported_as_logi
     warnings = [r.getMessage() for r in records if r.levelno == logging.WARNING]
     assert any("自动重新登录" in m and "不是密码错" in m for m in warnings), warnings
     assert not any("重新登录 MediaHelp 失败" in r.getMessage() for r in records)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("transport", ["json", "response"])
+async def test_relogin_rate_limited_warning_tells_how_long_to_wait(env: SimpleNamespace, transport: str) -> None:
+    env.login_behavior = _LoginResponse(429, headers={"Retry-After": "45"})
+
+    with _capture("forward_bridge") as records:
+        status = await _call(transport)
+
+    assert status == 401
+    assert env.events == ["mediahelp_not_authenticated"]
+    warnings = [r.getMessage() for r in records if r.levelno == logging.WARNING]
+    assert any("自动重新登录" in m and "MediaHelp 在限流" in m and "等 45 秒后再试" in m for m in warnings), warnings
 
 
 @pytest.mark.asyncio

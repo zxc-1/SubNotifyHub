@@ -59,10 +59,11 @@ def _capture(name: str):
 
 
 class _Response:
-    def __init__(self, status_code: int, payload: Any = None) -> None:
+    def __init__(self, status_code: int, payload: Any = None, *, headers: dict[str, str] | None = None) -> None:
         self.status_code = status_code
         self._payload = payload
         self.text = json.dumps(payload) if payload is not None else "error"
+        self.headers = httpx.Headers(headers or {})
 
     def json(self) -> Any:
         if self._payload is None:
@@ -208,6 +209,71 @@ def test_answers_that_are_not_a_rejection_are_not_counted(handler: SimpleNamespa
     assert "不算登录失败" in body["message"]
     handler.notify.assert_not_awaited()
     assert login_guard.get_login_guard().retry_after(IP) == 0
+
+
+@pytest.mark.parametrize(
+    "retry_after,header,wait",
+    [("90", "90", "等 2 分钟后再试"), ("30", "30", "等 30 秒后再试"), ("30.2", "31", "等 31 秒后再试"), ("60", "60", "等 1 分钟后再试")],
+    ids=["90s", "30s", "fraction", "60s"],
+)
+def test_mediahelp_rate_limit_tells_how_long_to_wait(handler: SimpleNamespace, retry_after: str, header: str, wait: str) -> None:
+    handler.mediahelp.behavior = _Response(429, headers={"Retry-After": retry_after})
+
+    response = _login()
+
+    assert response.status_code == 503
+    assert response.headers.get("retry-after") == header
+    body = json.loads(response.body)
+    assert body["code"] == "MEDIAHELP_RATE_LIMITED"
+    assert wait in body["message"] and "不算登录失败" in body["message"]
+    handler.notify.assert_not_awaited()
+    assert login_guard.get_login_guard().retry_after(IP) == 0
+
+
+@pytest.mark.parametrize("headers", [{}, {"Retry-After": "soon"}, {"Retry-After": "0"}], ids=["missing", "garbage", "zero"])
+def test_mediahelp_rate_limit_without_a_usable_retry_after_keeps_the_old_message(handler: SimpleNamespace, headers: dict[str, str]) -> None:
+    handler.mediahelp.behavior = _Response(429, headers=headers)
+
+    response = _login()
+
+    assert response.status_code == 503
+    assert "retry-after" not in response.headers
+    assert json.loads(response.body)["message"] == "MediaHelp 在限流：这次不算登录失败。请稍等几分钟再试。"
+
+
+@pytest.mark.parametrize(
+    "value,seconds",
+    [("90", 90), ("1.2", 2), ("0", None), ("-5", None), ("soon", None), ("", None), ("inf", None)],
+    ids=["seconds", "fraction_rounds_up", "zero", "negative", "garbage", "empty", "inf"],
+)
+def test_parse_retry_after_seconds(value: str, seconds: int | None) -> None:
+    assert auth.parse_retry_after_seconds(httpx.Headers({"Retry-After": value})) == seconds
+
+
+def test_parse_retry_after_http_date() -> None:
+    from datetime import UTC, datetime
+
+    now = datetime(2015, 10, 21, 7, 28, 0, tzinfo=UTC)
+
+    assert auth.parse_retry_after_seconds(httpx.Headers({"Retry-After": "Wed, 21 Oct 2015 07:30:00 GMT"}), now=now) == 120
+    assert auth.parse_retry_after_seconds(httpx.Headers({"Retry-After": "Wed, 21 Oct 2015 07:27:00 GMT"}), now=now) is None
+    assert auth.parse_retry_after_seconds(httpx.Headers({})) is None
+
+
+@pytest.mark.parametrize(
+    "seconds,advice",
+    [
+        (30, "等 30 秒后再试"),
+        (59, "等 59 秒后再试"),
+        (60, "等 1 分钟后再试"),
+        (61, "等 2 分钟后再试"),
+        (120, "等 2 分钟后再试"),
+        (121, "等 3 分钟后再试"),
+        (None, "稍等几分钟再试"),
+    ],
+)
+def test_rate_limit_advice_rounds_up_to_minutes_and_uses_seconds_under_a_minute(seconds: int | None, advice: str) -> None:
+    assert auth.not_a_login_failure_hint("rate_limited", retry_after_sec=seconds) == ("MediaHelp 在限流", advice)
 
 
 def test_token_store_failure_is_a_server_error_not_a_login_failure(handler: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:

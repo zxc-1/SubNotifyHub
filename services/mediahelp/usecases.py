@@ -8,7 +8,7 @@ import httpx
 from core.http import get_http_client
 from core.logging.admin_ops import log_ok, log_run, logger
 from core.logging.logctx import get_trace_id
-from forward_bridge.auth import NOT_A_LOGIN_FAILURE_HINTS, classify_login_status
+from forward_bridge.auth import classify_login_status, not_a_login_failure_hint, parse_retry_after_seconds
 from forward_bridge.config import get_mediahelp_base
 from forward_bridge.http_client import have_token, mh_request_json, set_mediahelp_token
 from forward_bridge.notifications import notify_mediahelp
@@ -44,9 +44,9 @@ _NOT_A_LOGIN_FAILURE_CODES = {
 }
 
 
-def _not_a_login_failure_result(failure: str, reason: str, *, stage: str) -> Dict[str, Any]:
+def _not_a_login_failure_result(failure: str, reason: str, *, stage: str, retry_after_sec: int | None = None) -> Dict[str, Any]:
     """不是 MediaHelp 明确拒绝（连不上、限流、响应不是预期的登录结果、本地写 token 失败）：不是账号密码的问题，不发「登录失败」通知。"""
-    what, advice = NOT_A_LOGIN_FAILURE_HINTS[failure]
+    what, advice = not_a_login_failure_hint(failure, retry_after_sec=retry_after_sec)
     logger.warn(
         "⚠️ MediaHelp %s未完成：%s（%s），不是账号密码的问题，不算登录失败，也不发登录失败通知。建议：%s。",
         stage,
@@ -101,7 +101,8 @@ async def login(payload: Dict[str, Any] | None) -> Dict[str, Any]:  # noqa: C901
         try:
             failure = classify_login_status(resp.status_code)
             if failure is not None and failure != "rejected":
-                return _not_a_login_failure_result(failure, f"HTTP {resp.status_code}", stage="登录")
+                retry_after_sec = parse_retry_after_seconds(resp.headers) if failure == "rate_limited" else None
+                return _not_a_login_failure_result(failure, f"HTTP {resp.status_code}", stage="登录", retry_after_sec=retry_after_sec)
             if failure == "rejected":
                 try:
                     await notify_mediahelp(

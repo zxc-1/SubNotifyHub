@@ -1,7 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import math
+from collections.abc import Mapping
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from typing import Dict, Literal, Optional
 
 import httpx
@@ -143,6 +147,42 @@ NOT_A_LOGIN_FAILURE_HINTS: dict[str, tuple[str, str]] = {
 }
 
 
+def parse_retry_after_seconds(headers: Mapping[str, str], *, now: datetime | None = None) -> int | None:
+    """读 Retry-After（秒数或 HTTP-date），向上取整成秒；没有、读不懂或不是正数时返回 None。"""
+    raw = str(headers.get("retry-after") or "").strip()
+    if not raw:
+        return None
+    try:
+        seconds = float(raw)
+    except ValueError:
+        try:
+            retry_at = parsedate_to_datetime(raw)
+        except (TypeError, ValueError, IndexError, OverflowError):
+            return None
+        if retry_at.tzinfo is None:
+            retry_at = retry_at.replace(tzinfo=UTC)
+        seconds = (retry_at - (now or datetime.now(UTC))).total_seconds()
+    if not math.isfinite(seconds) or seconds <= 0:
+        return None
+    return math.ceil(seconds)
+
+
+def _rate_limited_advice(retry_after_sec: int | None) -> str:
+    if not retry_after_sec:
+        return NOT_A_LOGIN_FAILURE_HINTS["rate_limited"][1]
+    if retry_after_sec < 60:
+        return f"等 {retry_after_sec} 秒后再试"
+    return f"等 {math.ceil(retry_after_sec / 60)} 分钟后再试"
+
+
+def not_a_login_failure_hint(failure: str, *, retry_after_sec: int | None = None) -> tuple[str, str]:
+    """(发生了什么, 建议)。MediaHelp 限流且给了 Retry-After 时，建议里写出要等多久（不到一分钟写秒，否则向上取整到分钟）。"""
+    what, advice = NOT_A_LOGIN_FAILURE_HINTS[failure]
+    if failure == "rate_limited":
+        advice = _rate_limited_advice(retry_after_sec)
+    return what, advice
+
+
 def classify_login_status(status_code: int) -> LoginFailure | None:
     """按 MediaHelp 登录接口的状态码定性：200 返回 None（还要看响应体），其它返回没成的原因。"""
     if status_code == 200:
@@ -166,6 +206,8 @@ class MediaHelpLoginOutcome:
     reason: str = ""
     # MediaHelp 接受登录时返回的 access_token，等 save_mediahelp_login 决定要不要保存
     token: str = field(default="", repr=False)
+    # MediaHelp 限流（429）时 Retry-After 给的秒数（已向上取整）；没给或读不懂是 None
+    retry_after_sec: int | None = None
 
     @property
     def unreachable(self) -> bool:
@@ -177,13 +219,13 @@ class MediaHelpLoginOutcome:
         return not self.ok and self.failure == "rejected"
 
 
-def _warn_login_status(resp: httpx.Response, failure: LoginFailure) -> None:
+def _warn_login_status(resp: httpx.Response, failure: LoginFailure, *, retry_after_sec: int | None = None) -> None:
     status = resp.status_code
     body_snip = (resp.text or "")[:300]
     if failure == "rejected":
         biz.warn("⚠️ MediaHelp 登录失败：MediaHelp 拒绝了登录（HTTP %s），按密码错处理。建议检查账号密码。", status, status=status, body_snip=body_snip)
         return
-    what, advice = NOT_A_LOGIN_FAILURE_HINTS[failure]
+    what, advice = not_a_login_failure_hint(failure, retry_after_sec=retry_after_sec)
     biz.warn(
         "⚠️ MediaHelp 登录未完成：%s（HTTP %s），不是账号密码的问题，不算登录失败。建议：%s。",
         what,
@@ -245,8 +287,11 @@ async def _request_login(username: str, password: str) -> MediaHelpLoginOutcome:
         failure = classify_login_status(resp.status_code)
         if failure is None:
             return _parse_login_token(resp)
-        _warn_login_status(resp, failure)
-        return MediaHelpLoginOutcome(ok=False, failure=failure, status_code=resp.status_code, reason=f"http_{resp.status_code}")
+        retry_after_sec = parse_retry_after_seconds(resp.headers) if failure == "rate_limited" else None
+        _warn_login_status(resp, failure, retry_after_sec=retry_after_sec)
+        return MediaHelpLoginOutcome(
+            ok=False, failure=failure, status_code=resp.status_code, reason=f"http_{resp.status_code}", retry_after_sec=retry_after_sec
+        )
     finally:
         if resp is not None:
             try:
@@ -318,8 +363,8 @@ async def relogin_mediahelp(username: str, password: str) -> MediaHelpLoginOutco
 
 
 def warn_relogin_not_done(outcome: MediaHelpLoginOutcome) -> None:
-    """401 后自动重新登录没成、但不是密码错（连不上、限流、响应不对、本地写 token 失败）：只记一条说明，不发「登录失败」通知。"""
-    what, advice = NOT_A_LOGIN_FAILURE_HINTS[outcome.failure]
+    """401 后自动重新登录没成、但不是密码错（MediaHelp 5xx、限流、响应不对、本地写 token 失败）：只记一条说明，不发「登录失败」通知。"""
+    what, advice = not_a_login_failure_hint(outcome.failure, retry_after_sec=outcome.retry_after_sec)
     biz.warn(
         "⚠️ MediaHelp 返回 401 后自动重新登录没完成：%s（%s），不是密码错，没有发「登录失败」通知，这次请求按原来的 401 返回。"
         "建议：%s；恢复后下一次请求会自动重新登录。",
