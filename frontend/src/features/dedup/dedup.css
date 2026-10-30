@@ -490,8 +490,8 @@
 /* ===== dedup/hero.css ===== */
 /* hero.css —— 旧「去重 ▾」模块下拉 MediaHero 已删，模块切换并入媒体管理共享页头 features/media/components/MediaShell.vue。
    扫描 CTA（.hero-cta 全家 / popover 覆盖 / target-row）已迁入 FilterBar.vue scoped。
-   此处仅保留 @keyframes livePulse —— 秒传页（rapid.css 状态点，同样引入本文件）引用；
-   只变透明度，与 shell.css 带绿色光环的同名 keyframe 不同，不要合并。 */
+   此处的 @keyframes livePulse 原先给秒传页状态点用；秒传页重设计后不再引入本文件、也不再用它。
+   它只变透明度，加载后会盖掉 shell.css 带绿色光环的同名 keyframe（shell 的 .live-dot），删之前先确认那边的效果。 */
 @keyframes livePulse {
   0%,
   100% {
