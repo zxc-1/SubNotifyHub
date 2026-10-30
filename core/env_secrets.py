@@ -325,11 +325,11 @@ def open_env_values(values: Mapping[str, Any], *, keep_unreadable: bool, key_fil
 
 def _warn_unreadable(env_key: str, exc: EnvSecretError, key_file: Path, *, from_process_env: bool) -> None:
     if from_process_env:
-        where, hint = "容器环境变量", "处理：从备份恢复密钥文件；或把这个环境变量换成明文（或用 tools.env_secrets seal-value 重新生成）后重建容器。"
+        where, hint = "容器环境变量里", "处理：从备份恢复密钥文件；或把这个环境变量换成明文（或用 tools.env_secrets seal-value 重新生成）后重建容器。"
     else:
-        where, hint = ".env", _RECOVERY_HINT
+        where, hint = ".env 里", _RECOVERY_HINT
     biz.warn_once(
-        f"⚠️ {where}里的 {env_key} 解不开：{exc}。这一项按没配置处理（用到它的登录、通知或接口会失败）。{hint}",
+        f"⚠️ {where}的 {env_key} 解不开：{exc}。这一项按没配置处理（用到它的登录、通知或接口会失败）。{hint}",
         key=f"env_secrets:unreadable:{env_key}:{type(exc).__name__}",
         配置项=env_key,
         密钥文件=str(key_file),
