@@ -432,79 +432,7 @@ async function onDelete(): Promise<void> {
   </Modal>
 </template>
 
-<style>
-/* 外壳：与海报详情同一套深底、大圆角、无分隔线的页眉页脚。按 #taskModal 限定，不影响其它弹窗。
-   --tm-* 是随主题切换的面、线、输入框底色，scoped 段统一用它们。 */
-#taskModal.modal-overlay {
-  background: rgba(5, 6, 8, 0.64);
-  backdrop-filter: blur(14px) saturate(1.1);
-  -webkit-backdrop-filter: blur(14px) saturate(1.1);
-}
-#taskModal > .modal {
-  --tm-sheet: #141519;
-  --tm-surface: rgba(255, 255, 255, 0.035);
-  --tm-line: rgba(255, 255, 255, 0.07);
-  --tm-line-strong: rgba(255, 255, 255, 0.14);
-  --tm-field: rgba(255, 255, 255, 0.05);
-  border: 0;
-  border-radius: 20px;
-  background: var(--tm-sheet);
-  box-shadow:
-    0 0 0 1px rgba(255, 255, 255, 0.08),
-    0 40px 120px -20px rgba(0, 0, 0, 0.85);
-}
-#taskModal > .modal > .modal-header {
-  border-bottom: 0;
-  padding: 20px 24px 6px;
-}
-#taskModal > .modal > .modal-header h3 {
-  font-size: 18px;
-  letter-spacing: -0.01em;
-}
-#taskModal > .modal > .modal-body {
-  padding: 12px 24px 8px;
-}
-#taskModal > .modal > .modal-footer {
-  border-top: 0;
-  padding: 14px 24px 20px;
-}
-:root[data-theme='light'] #taskModal.modal-overlay {
-  background: rgba(238, 241, 245, 0.62);
-}
-:root[data-theme='light'] #taskModal > .modal {
-  --tm-sheet: #fbfbfd;
-  --tm-surface: rgba(15, 23, 42, 0.03);
-  --tm-line: rgba(15, 23, 42, 0.08);
-  --tm-line-strong: rgba(15, 23, 42, 0.16);
-  --tm-field: #fff;
-  box-shadow:
-    0 0 0 1px rgba(15, 23, 42, 0.08),
-    0 40px 100px -30px rgba(15, 23, 42, 0.35);
-}
-@media (max-width: 767px) {
-  #taskModal.modal-overlay {
-    padding: 0;
-    align-items: flex-end;
-  }
-  #taskModal > .modal {
-    max-height: 94dvh;
-    border-radius: 18px 18px 0 0;
-  }
-  #taskModal > .modal > .modal-header,
-  #taskModal > .modal > .modal-body,
-  #taskModal > .modal > .modal-footer {
-    padding-left: 18px;
-    padding-right: 18px;
-  }
-}
-@media (prefers-reduced-transparency: reduce) {
-  #taskModal.modal-overlay {
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
-    background: rgba(5, 6, 8, 0.9);
-  }
-}
-</style>
+<style src="../crawler-sheet.css"></style>
 
 <style scoped>
 /* 顶部一句话：来源色晕 + 发丝边，和任务卡同一套光感 */
@@ -517,8 +445,8 @@ async function onDelete(): Promise<void> {
   border: 1px solid transparent;
   background:
     radial-gradient(220px 90px at 0% 0%, color-mix(in srgb, var(--c) var(--tm-glow, 13%), transparent), transparent 80%) padding-box,
-    var(--tm-summary-bg, linear-gradient(180deg, var(--tm-surface), var(--tm-surface))) padding-box,
-    linear-gradient(135deg, color-mix(in srgb, var(--c) var(--tm-edge, 45%), transparent), var(--tm-line) 28%, var(--tm-line)) border-box;
+    var(--tm-summary-bg, linear-gradient(180deg, var(--sheet-surface), var(--sheet-surface))) padding-box,
+    linear-gradient(135deg, color-mix(in srgb, var(--c) var(--tm-edge, 45%), transparent), var(--sheet-line) 28%, var(--sheet-line)) border-box;
   transition: background var(--motion-base) var(--easing);
 }
 :root[data-theme='light'] .tm-summary {
@@ -583,8 +511,8 @@ async function onDelete(): Promise<void> {
   color: var(--muted);
   padding: 3px 10px;
   border-radius: 999px;
-  background: var(--tm-field);
-  box-shadow: inset 0 0 0 1px var(--tm-line);
+  background: var(--sheet-field);
+  box-shadow: inset 0 0 0 1px var(--sheet-line);
 }
 .tm-field {
   margin-bottom: 20px;
@@ -615,8 +543,8 @@ async function onDelete(): Promise<void> {
   padding: 0 14px;
   border-radius: 12px;
   border: 0;
-  background: var(--tm-field);
-  box-shadow: inset 0 0 0 1px var(--tm-line);
+  background: var(--sheet-field);
+  box-shadow: inset 0 0 0 1px var(--sheet-line);
   color: var(--text);
   font-size: 14px;
   transition: box-shadow var(--motion-fast) var(--easing);
@@ -645,8 +573,8 @@ async function onDelete(): Promise<void> {
   border-radius: 14px;
   cursor: pointer;
   user-select: none;
-  background: var(--tm-surface);
-  box-shadow: inset 0 0 0 1px var(--tm-line);
+  background: var(--sheet-surface);
+  box-shadow: inset 0 0 0 1px var(--sheet-line);
   transition:
     box-shadow var(--motion-fast) var(--easing),
     background var(--motion-fast) var(--easing);
@@ -657,12 +585,12 @@ async function onDelete(): Promise<void> {
   pointer-events: none;
 }
 .tm-source:hover {
-  box-shadow: inset 0 0 0 1px var(--tm-line-strong);
+  box-shadow: inset 0 0 0 1px var(--sheet-line-strong);
 }
 .tm-source.is-on {
   background:
     radial-gradient(160px 80px at 0% 0%, color-mix(in srgb, var(--c) 20%, transparent), transparent 75%),
-    var(--tm-surface);
+    var(--sheet-surface);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 60%, transparent);
 }
 .tm-source:focus-within {
@@ -718,8 +646,8 @@ async function onDelete(): Promise<void> {
   --c: var(--accent);
   padding: 12px 14px 14px;
   border-radius: 14px;
-  background: var(--tm-surface);
-  box-shadow: inset 0 0 0 1px var(--tm-line);
+  background: var(--sheet-surface);
+  box-shadow: inset 0 0 0 1px var(--sheet-line);
 }
 .tm-sec-head {
   display: flex;
@@ -762,7 +690,7 @@ async function onDelete(): Promise<void> {
 }
 .tm-sec-acts button:hover {
   color: var(--text);
-  background: var(--tm-field);
+  background: var(--sheet-field);
 }
 .tm-chips {
   display: flex;
@@ -786,7 +714,7 @@ async function onDelete(): Promise<void> {
   border-radius: 999px;
   font-size: 13px;
   color: var(--muted);
-  background: var(--tm-field);
+  background: var(--sheet-field);
   transition:
     color var(--motion-fast) var(--easing),
     background var(--motion-fast) var(--easing),
@@ -823,7 +751,7 @@ async function onDelete(): Promise<void> {
   font-size: 13px;
   color: var(--text-faint);
   text-align: center;
-  background: var(--tm-surface);
+  background: var(--sheet-surface);
 }
 .tm-row {
   display: grid;
@@ -835,8 +763,8 @@ async function onDelete(): Promise<void> {
   align-items: center;
   height: 42px;
   border-radius: 12px;
-  background: var(--tm-field);
-  box-shadow: inset 0 0 0 1px var(--tm-line);
+  background: var(--sheet-field);
+  box-shadow: inset 0 0 0 1px var(--sheet-line);
   overflow: hidden;
 }
 .tm-stepper button {
@@ -852,7 +780,7 @@ async function onDelete(): Promise<void> {
 }
 .tm-stepper button:hover:not(:disabled) {
   color: var(--text);
-  background: var(--tm-surface);
+  background: var(--sheet-surface);
 }
 .tm-stepper button:disabled {
   opacity: 0.35;
@@ -896,8 +824,8 @@ async function onDelete(): Promise<void> {
   min-height: 42px;
   padding: 6px 10px;
   border-radius: 12px;
-  background: var(--tm-field);
-  box-shadow: inset 0 0 0 1px var(--tm-line);
+  background: var(--sheet-field);
+  box-shadow: inset 0 0 0 1px var(--sheet-line);
 }
 .tm-kw:focus-within {
   box-shadow:
@@ -931,7 +859,7 @@ async function onDelete(): Promise<void> {
 .kw-tag-x:hover,
 .kw-tag-x:focus-visible {
   color: var(--text);
-  background: var(--tm-surface);
+  background: var(--sheet-surface);
   outline: none;
 }
 .kw-input {
@@ -953,8 +881,8 @@ async function onDelete(): Promise<void> {
   gap: 4px;
   padding: 4px;
   border-radius: 14px;
-  background: var(--tm-field);
-  box-shadow: inset 0 0 0 1px var(--tm-line);
+  background: var(--sheet-field);
+  box-shadow: inset 0 0 0 1px var(--sheet-line);
 }
 .tm-seg-opt {
   position: relative;

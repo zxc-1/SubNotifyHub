@@ -231,16 +231,14 @@ test.describe('admin_crawler 深度交互', () => {
     await page.getByRole('button', { name: '设置' }).click()
     await expect(page.getByRole('heading', { name: '设置' })).toBeVisible()
     // CloudDrive2 的连接配置与保存路径已迁移到配置页，快捷设置只保留默认目标。
-    await page.locator('#settingsModal .radio-option', { hasText: 'CloudDrive2' }).click()
+    await page.locator('#settingsModal [data-test="settings-target"]', { hasText: 'CloudDrive2' }).click()
     await expect(page.locator('[data-test="crawler-cd2-summary"]')).toBeVisible()
     await expect(page.locator('#settingsSavePath')).toHaveCount(0)
-    await expect(
-      page.locator('#settingsModal .form-hint').filter({ hasText: '配置页' }),
-    ).toContainText('配置页')
+    await expect(page.locator('[data-test="crawler-cd2-summary"]')).toContainText('配置页')
     // 切回 115，选择文件树目录并保存默认目标与通知偏好。
-    await page.locator('#settingsModal .radio-option', { hasText: '115 网盘' }).click()
+    await page.locator('#settingsModal [data-test="settings-target"]', { hasText: '115 网盘' }).click()
     await page.locator('[data-test="crawler-115-root"]').click()
-    await page.locator('#settingsModal .radio-option', { hasText: '开启投递结果通知' }).click()
+    await page.locator('#settingsModal [data-test="settings-notify"]').click()
     await page.locator('#settingsModal').getByRole('button', { name: '保存', exact: true }).click()
     await expect
       .poll(() => settingsPayload, { timeout: 5_000 })
