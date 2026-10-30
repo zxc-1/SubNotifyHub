@@ -22,6 +22,7 @@ DEFAULT_PUBLIC_CONFIG_FIELDS: dict[str, tuple[str, ...]] = {
         "webhook_allowed_ips",
         "webhook_trust_proxy",
         "webhook_trusted_proxy_ips",
+        "metrics_token",
     ),
     "notifier": (
         "notifier_types",

@@ -65,6 +65,8 @@ FIELD_REGISTRY: dict[str, dict[str, AdminConfigField]] = {
         "webhook_allowed_ips": _field("WEBHOOK_ALLOWED_IPS", default=(), restart_required=False),
         "webhook_trust_proxy": _field("WEBHOOK_TRUST_PROXY_HEADERS", default=False, restart_required=False),
         "webhook_trusted_proxy_ips": _field("WEBHOOK_TRUSTED_PROXY_IPS", default=(), restart_required=False),
+        # api/metrics.py 每次请求都调 get_settings() 取 token，保存热重载后立即生效
+        "metrics_token": _field("METRICS_TOKEN", sensitive=True, default="", restart_required=False),
     },
     "notifier": {
         "notifier_types": _field("NOTIFIER_TYPES", default="", restart_required=False),
