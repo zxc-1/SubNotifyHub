@@ -6,9 +6,10 @@ import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
+from admin.routes_base import get_admin_user
 from api.responses import ErrorCodes, error_response, success_response
 from application.errors import AppError
 from core.env_secrets import SEALED_ENV_KEYS
@@ -21,8 +22,6 @@ from ports.settings_provider import get_settings
 biz = get_biz_logger_adapter(__name__)
 logger = get_biz_logger_adapter(__name__)
 
-router = APIRouter(prefix="/debug")
-
 
 def _ensure_debug_enabled() -> None:
     if not get_settings().DEBUG_ENABLE_DEBUG_API:
@@ -31,6 +30,10 @@ def _ensure_debug_enabled() -> None:
             error_code=ErrorCodes.DISABLED,
             status_code=404,
         )
+
+
+# 依赖按顺序执行：开关没开一律 404（不暴露是否需要登录），开了还要管理后台会话，和 /admin/api/* 同一个校验。
+router = APIRouter(prefix="/debug", dependencies=[Depends(_ensure_debug_enabled), Depends(get_admin_user)])
 
 
 @router.post("/render", response_class=JSONResponse)
