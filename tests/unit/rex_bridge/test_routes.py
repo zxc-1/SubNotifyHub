@@ -235,6 +235,27 @@ def test_upstream_login_rejection_is_failure(rex_client, rex_env):
     assert "access_token" not in body
 
 
+def _comparable(response):
+    body = response.json()
+    body.pop("trace_id", None)
+    headers = {key: value for key, value in response.headers.items() if key.lower() not in {"x-trace-id", "content-length"}}
+    return response.status_code, headers, list(body), body
+
+
+def test_wrong_username_and_wrong_password_get_identical_responses(rex_client, rex_env):
+    rex_env.login.side_effect = None
+    rex_env.login.return_value = False
+
+    wrong_password = rex_client.post("/api/v1/login/access-token", data={"username": "sample-user", "password": "wrong-password"})
+    wrong_username = rex_client.post("/api/v1/login/access-token", data={"username": "another-user", "password": "wrong-password"})
+
+    assert _comparable(wrong_username) == _comparable(wrong_password)
+    assert wrong_username.status_code == 401
+    assert wrong_username.json()["success"] is False
+    assert wrong_username.json()["code"] == "MEDIAHELP_LOGIN_FAILED"
+    assert rex_env.login.await_count == 1
+
+
 def test_locked_source_gets_429_whatever_username_it_sends(rex_client, rex_env):
     rex_env.login.side_effect = None
     rex_env.login.return_value = False

@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse
 from forward_bridge import routes as canonical
 from forward_bridge.login_guard import client_key, get_login_guard, rate_limited_response, warn_if_locked
 from forward_bridge.notify_ctx import defer_login_success_notifications, get_notify_ctx, reset_notify_ctx, set_notify_ctx
+from forward_bridge.routes_auth import login_failed_response
 
 from .auth import RexBinding, RexSessions, active_username, current_binding, session_auto_renew, session_ttl
 from .models import RexSubscribePayload, parse_media_id
@@ -58,7 +59,8 @@ class RexService:
         if username.strip() != binding.username:
             get_login_guard().record_failure(key)
             warn_if_locked(key, client_name="Rex 客户端")
-            raise HTTPException(401, "invalid credentials")
+            # 和 MediaHelp 拒绝登录（密码错）同一个状态码和响应体，探不出绑定的用户名
+            return rex_reply(read_forward(login_failed_response()))
         ttl = session_ttl()
         # Cache refresh can also reauthenticate upstream before the Rex session exists.
         with defer_login_success_notifications():

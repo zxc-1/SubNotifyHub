@@ -143,9 +143,11 @@ async def test_login_issues_real_bound_session_after_canonical_login(rex_env):
 
 @pytest.mark.asyncio
 async def test_wrong_login_username_rejected_before_touching_upstream_account(rex_env):
-    with pytest.raises(HTTPException) as exc:
-        await rex_env.service.login(login_request("another-user"))
-    assert exc.value.status_code == 401
+    # 和 MediaHelp 拒绝登录时同一个响应（不再抛 HTTPException 走 rex.http.401），探不出绑定的用户名。
+    response = await rex_env.service.login(login_request("another-user"))
+    assert response.status_code == 401
+    assert body(response)["success"] is False
+    assert body(response)["code"] == "MEDIAHELP_LOGIN_FAILED"
     rex_env.login.assert_not_awaited()
     assert rex_env.upstream.token == "previous-upstream-token"
 

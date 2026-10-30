@@ -18,6 +18,11 @@ def _routes_module():
     return routes_module
 
 
+def login_failed_response() -> JSONResponse:
+    """MediaHelp 拒绝登录时的 401。用户名不一致（Forward、Rex）也回这一个，免得从响应探出绑定的用户名。"""
+    return JSONResponse(_routes_module()._resp(False, "login to MediaHelp failed", code="MEDIAHELP_LOGIN_FAILED"), status_code=401)
+
+
 def _reject_unbound_username(routes_module, *, client_name: str, username: str) -> JSONResponse | None:
     """已配置 MEDIAHELP_LOGIN_USERNAME 时，只允许用该账号测试登录。
 
@@ -33,7 +38,7 @@ def _reject_unbound_username(routes_module, *, client_name: str, username: str) 
         code="USERNAME_NOT_BOUND",
         username=username,
     )
-    return JSONResponse(routes_module._resp(False, "login to MediaHelp failed", code="MEDIAHELP_LOGIN_FAILED"), status_code=401)
+    return login_failed_response()
 
 
 def _reply_unreachable(routes_module, *, attempt: LoginAttempt, client_name: str, outcome: MediaHelpLoginOutcome) -> JSONResponse:
@@ -84,7 +89,7 @@ async def _reject_failed_login(
                 type(e).__name__,
                 reason=type(e).__name__,
             )
-    return JSONResponse(routes_module._resp(False, "login to MediaHelp failed", code="MEDIAHELP_LOGIN_FAILED"), status_code=401)
+    return login_failed_response()
 
 
 async def handle_login_access_token(request: Request, *, notify_success: bool = True):
