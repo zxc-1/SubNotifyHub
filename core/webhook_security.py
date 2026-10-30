@@ -177,10 +177,14 @@ def get_remote_ip(request: Request) -> str:
     Security model:
       - If WEBHOOK_TRUST_PROXY_HEADERS is enabled, we ONLY honor X-Forwarded-For / X-Real-IP
         when the immediate peer (request.client.host) is within WEBHOOK_TRUSTED_PROXY_IPS.
+      - X-Forwarded-For is read right to left, skipping trusted proxies; the first untrusted
+        hop is the client. Its leftmost entries come from the client and are never trusted.
       - If the trusted proxy allowlist is empty, we fall back to the socket peer IP and
         log a warning once.
 
     This prevents attackers from spoofing XFF when the service is reachable directly.
+    The docker entrypoint starts uvicorn with --no-proxy-headers, so request.client is the
+    real socket peer and this function is the only place proxy headers are interpreted.
     """
     client_ip = request.client.host if request.client else "unknown"
 
@@ -209,24 +213,36 @@ def get_remote_ip(request: Request) -> str:
         _note_untrusted_proxy_headers(request, client_ip, s)
         return client_ip
 
-    xff = request.headers.get("X-Forwarded-For") or request.headers.get("X-Real-IP")
-    if not xff:
-        return client_ip
+    return _client_from_forwarded_hops(_forwarded_hops(request), trusted, client_ip)
 
-    forwarded = xff.split(",")[0].strip()
-    if not forwarded:
-        return client_ip
 
-    # Validate forwarded IP
-    try:
-        ipaddress.ip_address(forwarded)
-    except (ValueError, TypeError) as e:
-        biz.warn_once(
-            f"⚠️ 非关键异常已忽略：转发 IP 验证失败（已忽略） - forwarded={forwarded}, 原因={type(e).__name__}。"
-            "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-        )
-        return client_ip
-    return forwarded
+def _forwarded_hops(request: Request) -> list[str]:
+    """X-Forwarded-For 的各段（多行按顺序拼起来），没有时用 X-Real-IP。"""
+    headers = request.headers
+    getlist = getattr(headers, "getlist", None)
+    lines = getlist("X-Forwarded-For") if callable(getlist) else [headers.get("X-Forwarded-For") or ""]
+    hops = [part.strip() for line in lines for part in str(line or "").split(",") if part.strip()]
+    if hops:
+        return hops
+    real_ip = str(headers.get("X-Real-IP") or "").strip()
+    return [real_ip] if real_ip else []
+
+
+def _client_from_forwarded_hops(hops: list[str], trusted: list[str], client_ip: str) -> str:
+    # 代理把来源追加在最右边，最左边是客户端自己写的：从右往左跳过可信代理，第一个不可信的才是来源
+    for index in range(len(hops) - 1, -1, -1):
+        forwarded = hops[index]
+        try:
+            ipaddress.ip_address(forwarded)
+        except (ValueError, TypeError) as e:
+            biz.warn_once(
+                f"⚠️ 非关键异常已忽略：转发 IP 验证失败（已忽略） - forwarded={forwarded}, 原因={type(e).__name__}。"
+                "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+            )
+            return client_ip
+        if index == 0 or not _ip_in_cidrs(forwarded, trusted):
+            return forwarded
+    return client_ip
 
 
 def _emby_token_candidates(request: Request) -> list[str]:

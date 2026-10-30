@@ -67,4 +67,5 @@ case "${APP_ROLE}" in
     ;;
 esac
 
-exec su -s /bin/sh appuser -c 'exec python -m uvicorn "$APP_MODULE" --host 0.0.0.0 --port "$APP_PORT" --workers 1 --no-access-log'
+# --no-proxy-headers：来源 IP 只按配置页的可信代理（WEBHOOK_TRUSTED_PROXY_IPS）解析，uvicorn 不再按 FORWARDED_ALLOW_IPS 另改一遍
+exec su -s /bin/sh appuser -c 'exec python -m uvicorn "$APP_MODULE" --host 0.0.0.0 --port "$APP_PORT" --workers 1 --no-access-log --no-proxy-headers'

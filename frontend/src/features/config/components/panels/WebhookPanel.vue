@@ -231,7 +231,7 @@ const level = computed(() => {
                 id="settings_webhook_trust_proxy"
                 plain
                 label="部署在反向代理后面"
-                desc="直连地址属于下面的可信代理时，改用 X-Forwarded-For 最左边的地址（没有时用 X-Real-IP）。"
+                desc="直连地址属于下面的可信代理时，从 X-Forwarded-For 最右边往左跳过可信代理，取第一个地址（没有这个头时用 X-Real-IP）。"
               />
               <FieldTags
                 v-if="trustProxy"
