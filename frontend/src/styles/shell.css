@@ -1165,6 +1165,8 @@ body.mobile-nav-open .topbar,
   }
 
   .brand-title {
+    /* inline-flex 下 text-overflow 不生效，文字会在字母中间硬切；版本号此宽度已隐藏，改成块级才能出省略号 */
+    display: block;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;

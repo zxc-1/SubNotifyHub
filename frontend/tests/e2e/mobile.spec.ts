@@ -129,6 +129,24 @@ test.describe('mobile ultra-narrow & landscape', () => {
     await expect(nav).not.toHaveClass(/open/)
   })
 
+  // 窄屏下品牌字放不下时要以「…」收尾，不能在字母中间硬切（.brand-title 是 flex 时 text-overflow 不生效）
+  test('顶栏品牌字在 320 / 390 宽放不下时以省略号截断', async ({ page }) => {
+    await authAndMock(page)
+    await page.goto('/dashboard', { waitUntil: 'domcontentloaded' })
+    const title = page.locator('.brand-title')
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: 700 })
+      await expect(title).toBeVisible({ timeout: 10_000 })
+      const m = await title.evaluate((el) => {
+        const s = getComputedStyle(el)
+        return { clipped: el.scrollWidth > el.clientWidth + 1, display: s.display, overflow: s.textOverflow }
+      })
+      if (!m.clipped) continue
+      expect(m.overflow, `${width} 宽品牌字被截断但没有省略号`).toBe('ellipsis')
+      expect(m.display, `${width} 宽 .brand-title 为 ${m.display}，text-overflow 不会生效`).not.toMatch(/flex/)
+    }
+  })
+
   test('Rapid 秒传页在 320 超窄屏下不横向溢出且任务卡渲染', async ({ page }) => {
     await authAndMock(page)
     await page.route('**/api/netdisk-rapid/tasks**', async (route) => {
