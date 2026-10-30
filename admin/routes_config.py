@@ -96,7 +96,8 @@ def _build_admin_config_usecase() -> AdminConfigUsecase:
         settings_provider=get_settings,
         next_run_fetcher=_fetch_hdhive_next_run,
         env_loader=lambda: load_env_file(ENV_PATH) or {},
-        env_updater=lambda changes, verify: storage.update_env_file(changes, verify=verify),
+        # 密钥丢了时要拿到原因显示在配置页，所以让它抛出来，不只返回 False
+        env_updater=lambda changes, verify: storage.update_env_file(changes, verify=verify, raise_secret_errors=True),
         reload_settings_fn=reload_settings,
         runtime_applicator=_apply_runtime_settings,
         post_apply_hook=_post_apply_config_hook,

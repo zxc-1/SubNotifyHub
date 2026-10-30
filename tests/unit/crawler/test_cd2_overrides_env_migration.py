@@ -58,15 +58,18 @@ def test_migrate_moves_cd2_overrides_into_env_and_clears_json(_overrides_path):
     assert env["CRAWLER_DELIVER_CD2_MODE"] == "grpc"
     assert env["CRAWLER_DELIVER_CD2_BASE_URL"] == "http://cd2.local:19798"
     assert env["CRAWLER_DELIVER_CD2_USERNAME"] == "alice"
-    # 账号密码写进 .env 时加密保存（core/env_secrets.py），解密后才是原值
+    # 密码、Token、Webhook 密钥写进 .env 时加密保存（core/env_secrets.py），解密后才是原值
+    opened = open_env_values(env, keep_unreadable=False)
     assert env["CRAWLER_DELIVER_CD2_PASSWORD"].startswith("enc:v1:")
-    assert open_env_values(env, keep_unreadable=False)["CRAWLER_DELIVER_CD2_PASSWORD"] == "pw-secret"
+    assert opened["CRAWLER_DELIVER_CD2_PASSWORD"] == "pw-secret"
     assert env["CRAWLER_DELIVER_CD2_GRPC_ADDR"] == "cd2.local:19797"
-    assert env["CRAWLER_DELIVER_CD2_TOKEN"] == "tk-secret"
+    assert env["CRAWLER_DELIVER_CD2_TOKEN"].startswith("enc:v1:")
+    assert opened["CRAWLER_DELIVER_CD2_TOKEN"] == "tk-secret"
     assert env["CRAWLER_DELIVER_CD2_CLOUD_NAME"] == "115网盘"
     assert env["CRAWLER_DELIVER_CD2_CLOUD_ACCOUNT_ID"] == "acct-1"
     assert env["CRAWLER_DELIVER_CD2_AUTO_MKDIR"] == "0"
-    assert env["CRAWLER_DELIVER_CD2_WEBHOOK_SECRET"] == "hook-secret"
+    assert env["CRAWLER_DELIVER_CD2_WEBHOOK_SECRET"].startswith("enc:v1:")
+    assert opened["CRAWLER_DELIVER_CD2_WEBHOOK_SECRET"] == "hook-secret"
 
     # JSON 的 cd2 块被清除，其它块保留。
     overrides = _read_overrides(_overrides_path)
@@ -92,7 +95,8 @@ def test_migrate_maps_legacy_url_and_api_key_aliases(_overrides_path):
     env = load_env_file(get_env_path())
     # 废弃别名映射到新键。
     assert env["CRAWLER_DELIVER_CD2_BASE_URL"] == "http://legacy.local"
-    assert env["CRAWLER_DELIVER_CD2_TOKEN"] == "legacy-key"
+    assert env["CRAWLER_DELIVER_CD2_TOKEN"].startswith("enc:v1:")
+    assert open_env_values(env, keep_unreadable=False)["CRAWLER_DELIVER_CD2_TOKEN"] == "legacy-key"
 
 
 def test_migrate_does_not_overwrite_existing_env_values(_overrides_path):

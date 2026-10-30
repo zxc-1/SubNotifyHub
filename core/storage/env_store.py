@@ -2,9 +2,9 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Dict, Iterable, Optional
+from typing import Callable, Dict, Iterable, Optional
 
-from core.env_secrets import key_path_for, seal_env_changes
+from core.env_secrets import EnvSecretError, key_path_for, seal_env_changes
 from core.exceptions.base import ConfigurationError
 from core.logging import get_biz_logger
 from core.runtime_env import get_env_path
@@ -113,37 +113,77 @@ def _rollback_env_file(path: Path, old: Dict[str, str] | None) -> None:
         )
 
 
+EnvChangesFn = Callable[[Dict[str, str]], Optional[Dict[str, Optional[str]]]]
+
+
 def update_env_file(
     changes: Dict[str, Optional[str]],
     *,
     remove: Iterable[str] | None = None,
     verify: bool = True,
     seal_secrets: bool = True,
+    raise_secret_errors: bool = False,
 ) -> bool:
     """Update /data/.env atomically-ish.
 
-    seal_secrets=True（默认）时，账号密码（core.env_secrets.SEALED_ENV_KEYS）的明文写成密文；
-    只有解密工具传 False。密钥丢了而 .env 里还有密文依赖它时抛 EnvSecretError，不写文件。
+    seal_secrets=True（默认）时，密钥类配置（core.env_secrets.SEALED_ENV_KEYS）的明文写成密文；只有解密工具传 False。
+    密钥丢了而 .env 里还有密文依赖它时不写文件：默认记警告、返回 False（后台写入方只看返回值）；
+    raise_secret_errors=True 时抛 EnvSecretError，配置页保存据此显示原因。
     """
+    remove_items = list(remove or [])
+    return _locked_update(
+        lambda _cur: dict(changes),
+        remove=remove_items,
+        verify=verify,
+        seal_secrets=seal_secrets,
+        raise_secret_errors=raise_secret_errors,
+    )
+
+
+def transform_env_file(compute: EnvChangesFn, *, verify: bool = True, seal_secrets: bool = True) -> bool:
+    """在 .env 的锁里读出当前内容交给 compute，按它返回的改动写回；返回 None 表示不写。
+
+    读和写在同一把锁里：中间不会有别人写入、又被这次的旧数据覆盖（解密工具用）。
+    compute 抛 OSError、RuntimeError、ConfigurationError 时和写入失败一样记警告、返回 False；抛别的异常（含 EnvSecretError）原样往外抛。两种情况都不改 .env。
+    """
+    return _locked_update(compute, remove=[], verify=verify, seal_secrets=seal_secrets, raise_secret_errors=True)
+
+
+def _locked_update(
+    compute: EnvChangesFn,
+    *,
+    remove: list[str],
+    verify: bool,
+    seal_secrets: bool,
+    raise_secret_errors: bool,
+) -> bool:
     from core.storage.fs import dump_env_file, load_env_file
 
     path = env_path()
     lock_path = path.parent / (path.name + ".lock")
-    remove_items = list(remove or [])
 
     with _file_lock(lock_path):
         old: Dict[str, str] | None = None
         try:
             cur = load_env_file(path)
             old = dict(cur)
+            changes = compute(dict(cur))
+            if changes is None:
+                return False
             if seal_secrets:
-                changes = seal_env_changes(changes, current=cur, remove=remove_items, key_file=key_path_for(path))
-            _apply_env_removals(cur, remove_items)
+                changes = seal_env_changes(changes, current=cur, remove=remove, key_file=key_path_for(path), env_file=path)
+            _apply_env_removals(cur, remove)
             _apply_env_changes(cur, changes)
             dump_env_file(path, cur)
             if verify:
-                _verify_env_update(path, changes, remove_items)
+                _verify_env_update(path, changes, remove)
             return True
+        except EnvSecretError as e:
+            # 还没写文件，不用回滚
+            if raise_secret_errors:
+                raise
+            _warn_secret_write_refused(path, e)
+            return False
         except (OSError, PermissionError, RuntimeError, ConfigurationError) as e:
             # Rollback must happen while still holding the lock, otherwise we can clobber
             # another process's successful update.
@@ -163,6 +203,14 @@ def update_env_file(
                         原因=type(rollback_err).__name__,
                     )
             return False
+
+
+def _warn_secret_write_refused(path: Path, exc: EnvSecretError) -> None:
+    biz.warn(
+        f"⚠️ 写入 .env 已取消：{exc}",
+        文件=str(path),
+        原因=type(exc).__name__,
+    )
 
 
 def update_env_local(

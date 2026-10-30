@@ -6,7 +6,7 @@ from inspect import Parameter, isawaitable, signature
 from typing import Any, Callable, Iterable, Mapping
 
 from core.admin_settings import ENV_PATH
-from core.env_secrets import open_env_values
+from core.env_secrets import EnvSecretError, default_key_path, describe_env_values, open_env_values
 from core.logging.admin_ops import log_fetch, log_ok, log_run, logger
 from core.storage import load_env_file, update_env_file
 from ports.settings_provider import get_settings, reload_settings, reload_settings_strict
@@ -18,6 +18,11 @@ from services.admin_config.schema import DEFAULT_EXPORT_CONFIG_FIELDS, DEFAULT_P
 
 async def _maybe_await(value: Any) -> Any:
     return await value if isawaitable(value) else value
+
+
+def _update_env_for_config_page(changes: Mapping[str, str | None], *, verify: bool) -> bool:
+    # 密钥丢了时让它抛出来，配置页才能告诉用户是哪些值解不开
+    return update_env_file(changes, verify=verify, raise_secret_errors=True)
 
 
 def _runtime_apply_failures(result: Any) -> list[str]:
@@ -77,7 +82,7 @@ class AdminConfigUsecase:
         config_builder: Callable[[Any], dict[str, Any]] | None = None,
         next_run_fetcher: Callable[[], Any] | None = None,
         env_loader: Callable[[], Mapping[str, str]] | None = None,
-        env_updater: Callable[..., Any] = update_env_file,
+        env_updater: Callable[..., Any] = _update_env_for_config_page,
         reload_settings_fn: Callable[[], Any] = reload_settings,
         strict_reload_settings_fn: Callable[[], Any] = reload_settings_strict,
         runtime_applicator: Callable[..., Any] | None = None,
@@ -185,8 +190,31 @@ class AdminConfigUsecase:
                         exc_info=True,
                     )
 
+        unreadable = await self._unreadable_secrets()
         log_ok("✅ 统一配置：读取完成")
-        return {"config": config}
+        return {"config": config, "unreadable_secrets": unreadable}
+
+    async def _unreadable_secrets(self) -> list[dict[str, Any]]:
+        """.env 里解不开的密文（密钥丢了或对不上）。配置页据此提示用户重新填写；只给键名和原因，不给值。"""
+        try:
+            raw = dict(await _maybe_await(self.env_loader()) or {})
+            states = describe_env_values(raw, key_file=default_key_path())
+        except (OSError, ValueError, TypeError, EnvSecretError) as exc:
+            if hasattr(self.logger, "warn_once"):
+                self.logger.warn_once(
+                    "⚠️ 检查 .env 里的密文能否解开失败：配置页不会提示解不开的值。建议：检查 .env 和密钥文件是否可读。",
+                    key="admin:config_unreadable_secrets_check_failed",
+                    错误=type(exc).__name__,
+                )
+            return []
+        locations = {env_key: (group, field_name) for group, fields in self.config_key_mapping.items() for field_name, env_key in fields.items()}
+        entries: list[dict[str, Any]] = []
+        for env_key, state in states.items():
+            if not state.startswith("unreadable:"):
+                continue
+            group, field_name = locations.get(env_key, (None, None))
+            entries.append({"env_key": env_key, "group": group, "field": field_name, "reason": state.removeprefix("unreadable:")})
+        return entries
 
     async def _load_old_env_snapshot(self) -> dict[str, str] | None:
         # 先解密：「密码留空沿用旧密码」、变更判断、脱敏值跳过都按明文比较；解不开的保留密文，回滚时原样写回。
@@ -283,6 +311,15 @@ class AdminConfigUsecase:
     async def _persist_env_changes(self, changes: Mapping[str, str | None]) -> dict[str, Any] | None:
         try:
             persisted = bool(await _maybe_await(self.env_updater(changes, verify=True)))
+        except EnvSecretError as exc:
+            # 不是写盘失败：密钥丢了或对不上，原因里有键名和处理办法，不用堆栈
+            if hasattr(self.logger, "warn"):
+                self.logger.warn(
+                    "⚠️ 保存配置已取消：.env 里的密文用不了，没有写入任何改动。建议：按提示恢复密钥文件，或把列出的值一起重新填写后保存。",
+                    文件=str(self.env_path),
+                    原因=str(exc),
+                )
+            return {"ok": False, "detail": f"保存已取消：{exc}"}
         except Exception as exc:
             if hasattr(self.logger, "fail"):
                 self.logger.fail(
