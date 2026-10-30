@@ -52,7 +52,8 @@ def _capture(name: str):
 @pytest.fixture
 def clock() -> _Clock:
     fake = _Clock()
-    login_guard.reset_login_guard(clock=fake)
+    # 汇总通知的定时器只记下来不触发（见 test_forward_login_failure_summary.py），不起真实定时器
+    login_guard.reset_login_guard(clock=fake, scheduler=lambda _delay, _callback: True)
     return fake
 
 

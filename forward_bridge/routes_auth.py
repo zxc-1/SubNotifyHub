@@ -5,7 +5,7 @@ from fastapi.responses import JSONResponse
 
 from .auth import MediaHelpLoginOutcome
 from .config import get_mediahelp_login_username, verify_forward_token
-from .login_guard import LoginAttempt, admit_login_attempt, get_login_guard, warn_if_locked
+from .login_guard import NOTIFY_INTERVAL_SEC, LoginAttempt, admit_login_attempt, get_login_guard, warn_if_locked
 from .notify_ctx import get_login_notify_ctx
 from .route_dependencies import ensure_enabled
 
@@ -39,6 +39,25 @@ def _reject_unbound_username(routes_module, *, client_name: str, username: str) 
         username=username,
     )
     return login_failed_response()
+
+
+async def _send_suppressed_failures_summary(count: int, origin: dict) -> None:
+    """限频期结束时补发：期间被合并、还没随别的通知带出去的失败次数（login_guard 定时调用）。"""
+    routes_module = _routes_module()
+    minutes = int(NOTIFY_INTERVAL_SEC // 60)
+    reason = f"过去 {minutes} 分钟又有 {count} 次失败（为避免刷屏没有逐条通知），之后没有新的失败。"
+    routes_module.biz.warn(
+        f"⚠️ MediaHelp 测试登录失败汇总：过去 {minutes} 分钟又有 {count} 次失败，已补发一条汇总通知。建议：确认是否有人在猜密码。",
+        失败次数=count,
+    )
+    try:
+        await routes_module.notify_mediahelp("mediahelp_login_failed", {"reason": reason, **origin})
+    except (ValueError, TypeError, KeyError, RuntimeError) as e:
+        routes_module.biz.warn(
+            "⚠️ 登录失败汇总通知发送失败：无法通知 MediaHelp（%s）。建议检查通知配置/网络连通性。",
+            type(e).__name__,
+            原因=type(e).__name__,
+        )
 
 
 def _reply_unreachable(routes_module, *, attempt: LoginAttempt, client_name: str, outcome: MediaHelpLoginOutcome) -> JSONResponse:
@@ -76,7 +95,7 @@ async def _reject_failed_login(
         status_code=401,
     )
     warn_if_locked(key, client_name=client_name)
-    suppressed = get_login_guard().take_notify_slot()
+    suppressed = get_login_guard().take_notify_slot(origin=origin, on_summary=_send_suppressed_failures_summary)
     if suppressed is not None:
         payload = {"username": username, "status_code": 401, "reason": "login to MediaHelp failed", **origin}
         if suppressed:

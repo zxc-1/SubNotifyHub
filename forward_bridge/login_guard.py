@@ -2,13 +2,16 @@
 
 同一来源 IP 在 WINDOW_SEC 内失败 MAX_FAILURES 次后，后续登录直接 429，不再请求 MediaHelp；
 最早一次失败移出窗口后自动解锁，登录成功清零（计数规则在 core.login_rate_limit，和管理后台登录共用，
-但各用各的实例）。失败通知全局 NOTIFY_INTERVAL_SEC 内只发一条，期间被合并的次数随下一条通知带出。
+但各用各的实例）。失败通知全局 NOTIFY_INTERVAL_SEC 内只发一条，期间被合并的次数随下一条通知带出；
+限频期结束时还有没带出去的，补发一条汇总。
 """
 
 from __future__ import annotations
 
+import asyncio
+import contextvars
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from fastapi import Request
@@ -16,6 +19,7 @@ from fastapi.responses import JSONResponse
 
 from core.logging import get_biz_logger
 from core.login_rate_limit import MAX_FAILURES, WINDOW_SEC, LoginRateLimiter
+from core.task_registry import create_task_logged
 from core.webhook_security import get_remote_ip
 
 from .presenters import build_forward_response
@@ -24,24 +28,75 @@ biz = get_biz_logger(__name__)
 
 NOTIFY_INTERVAL_SEC = 600.0
 
+# (delay 秒, 到点要跑的协程函数) -> 是否排上了
+Scheduler = Callable[[float, Callable[[], Awaitable[None]]], bool]
+# (被合并的失败次数, 最后一次被合并的失败的通知来源) -> 发汇总通知
+SummarySender = Callable[[int, dict], Awaitable[None]]
+
+
+def schedule_on_running_loop(delay: float, callback: Callable[[], Awaitable[None]]) -> bool:
+    """默认定时器：挂到当前事件循环上；不在事件循环里（排不上）返回 False。
+
+    到点时在空的 contextvars 上下文里起任务：不继承触发它的那次请求的日志分组和通知来源。
+    """
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        biz.warn("⚠️ 登录失败汇总通知未排上：当前不在事件循环里。被合并的次数会随下一条失败通知带出，无需操作。")
+        return False
+
+    def _fire() -> None:
+        create_task_logged(callback(), name="MediaHelp 登录失败汇总通知", log=biz)
+
+    loop.call_later(max(0.0, delay), _fire, context=contextvars.Context())
+    return True
+
 
 class LoginGuard(LoginRateLimiter):
     """失败限流（见 core.login_rate_limit）之外，再管「MediaHelp 登录失败」通知的全局限频。"""
 
-    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+    def __init__(self, clock: Callable[[], float] = time.monotonic, scheduler: Scheduler = schedule_on_running_loop) -> None:
         super().__init__(clock)
+        self._scheduler = scheduler
         self._last_notify: float | None = None
         self._suppressed = 0
+        self._summary_origin: dict = {}
+        self._summary_scheduled = False
 
-    def take_notify_slot(self) -> int | None:
-        """可以发失败通知时返回此前被合并的次数；还在限频期内返回 None 并计入合并次数。"""
+    def take_notify_slot(self, *, origin: dict | None = None, on_summary: SummarySender | None = None) -> int | None:
+        """可以发失败通知时返回此前被合并的次数；还在限频期内返回 None 并计入合并次数。
+
+        传了 on_summary 时，被合并的次数在限频期结束时用它补发一条汇总（期间又有失败抢到通知就不发，次数随那条带出）。
+        """
         now = self._clock()
         if self._last_notify is not None and now - self._last_notify < NOTIFY_INTERVAL_SEC:
             self._suppressed += 1
+            self._summary_origin = dict(origin or {})
+            if on_summary is not None:
+                self._schedule_summary(on_summary)
             return None
         self._last_notify = now
         suppressed, self._suppressed = self._suppressed, 0
         return suppressed
+
+    def _schedule_summary(self, on_summary: SummarySender) -> None:
+        if self._summary_scheduled or not self._suppressed or self._last_notify is None:
+            return
+        delay = max(0.0, self._last_notify + NOTIFY_INTERVAL_SEC - self._clock())
+
+        async def _flush() -> None:
+            self._summary_scheduled = False
+            if self._last_notify is not None and self._clock() - self._last_notify < NOTIFY_INTERVAL_SEC:
+                # 中途有失败抢到了通知、开了新的限频期：等到这一期结束再看
+                self._schedule_summary(on_summary)
+                return
+            if not self._suppressed:
+                return
+            count, self._suppressed = self._suppressed, 0
+            self._last_notify = self._clock()
+            await on_summary(count, self._summary_origin)
+
+        self._summary_scheduled = self._scheduler(delay, _flush)
 
 
 _guard = LoginGuard()
@@ -51,10 +106,10 @@ def get_login_guard() -> LoginGuard:
     return _guard
 
 
-def reset_login_guard(*, clock: Callable[[], float] | None = None) -> LoginGuard:
-    """换一个全新的限流器（测试用）；clock 为空时用 time.monotonic。"""
+def reset_login_guard(*, clock: Callable[[], float] | None = None, scheduler: Scheduler | None = None) -> LoginGuard:
+    """换一个全新的限流器（测试用）；clock 为空时用 time.monotonic，scheduler 为空时挂到当前事件循环。"""
     global _guard
-    _guard = LoginGuard(clock) if clock is not None else LoginGuard()
+    _guard = LoginGuard(clock or time.monotonic, scheduler or schedule_on_running_loop)
     return _guard
 
 
