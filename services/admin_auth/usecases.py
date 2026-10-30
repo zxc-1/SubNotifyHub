@@ -10,11 +10,13 @@ from core.admin_auth import (
     generate_random_password,
     hash_password,
     is_legacy_hash,
+    is_supported_hash,
     load_admin_credentials,
     load_admin_record,
     save_admin_credentials,
     verify_password,
 )
+from core.exceptions.base import ConfigurationError
 from core.logging import get_biz_logger_adapter, get_trace_id
 from core.logging.best_effort import best_effort_log
 from ports.settings_provider import get_settings
@@ -48,6 +50,9 @@ class AdminAuthUsecase:
             raise RuntimeError("admin credentials not initialized")
 
         _stored_username, stored_hash = creds
+        if not is_supported_hash(stored_hash):
+            # 认不出的哈希永远校验不过：是凭据文件坏了，不能当成密码错（否则会锁住来源 IP）
+            raise ConfigurationError(f"admin credentials file has an unrecognized password_hash: {settings.ADMIN_PASSWORD_FILE}")
         rec = await asyncio.to_thread(load_admin_record, settings=settings) or {}
         must_change_password = bool(rec.get("must_change_password", False))
 

@@ -92,6 +92,24 @@ def is_legacy_hash(hashed: str) -> bool:
     return len(hashed) == 64 and all(c in "0123456789abcdef" for c in hashed.lower())
 
 
+def is_supported_hash(hashed: str) -> bool:
+    """存下来的密码哈希是不是认得的格式（PBKDF2 或旧版 sha256）；认不出说明凭据文件坏了，不是密码错。"""
+    if is_legacy_hash(hashed):
+        return True
+    if not isinstance(hashed, str) or not hashed.startswith(_PBKDF2_PREFIX + "$"):
+        return False
+    parts = hashed.split("$")
+    if len(parts) != 4:
+        return False
+    _, iters_s, salt_hex, dk_hex = parts
+    try:
+        bytes.fromhex(salt_hex)
+        bytes.fromhex(dk_hex)
+    except ValueError:
+        return False
+    return iters_s.isascii() and iters_s.isdigit() and int(iters_s) > 0 and bool(salt_hex) and bool(dk_hex)
+
+
 def dummy_hash_like(hashed: str) -> str:
     """和 hashed 同一种算法、同样代价的假哈希（不会和任何密码匹配）。
 
