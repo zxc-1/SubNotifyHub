@@ -220,3 +220,5 @@ def test_webhook_self_check_adds_one_issue_line_for_the_hint() -> None:
     assert PROXY in added[0]
     assert "X-Forwarded-For" in added[0]
     assert "可信代理" in added[0]
+    # 只是推测：要先确认它是自己的反向代理，不能说成确定在代理后面
+    assert "推测" in added[0] and "确认" in added[0]

@@ -74,6 +74,9 @@ const trustedIps = computed(() =>
     ? (current.value.settings_webhook_trusted_proxy_ips as unknown[]).map(String)
     : [],
 )
+const proxyHintWhy = computed(() =>
+  proxyHint.value?.reason === 'trust_disabled' ? '但没打开上面的开关' : '但它不在可信代理 IP 里',
+)
 const proxyHintFixed = computed(() => {
   const hint = proxyHint.value
   return !!hint && trustProxy.value && trustedIps.value.includes(hint.peer)
@@ -246,14 +249,14 @@ const level = computed(() => {
               </CfgNote>
               <div v-if="proxyHint" class="wh-proxy-hint" data-role="proxy-hint" role="status">
                 <p>
-                  <b>看起来服务在反向代理后面</b>：{{ proxyHintSeen }} 收到来自
+                  <b>可能在反向代理后面</b>：{{ proxyHintSeen }} 收到来自
                   <code>{{ proxyHint.peer }}</code> 的请求，带着 <code>{{ proxyHint.header }}</code
-                  >，{{
-                    proxyHint.reason === 'trust_disabled'
-                      ? '但没打开上面的开关'
-                      : '但它不在可信代理 IP 里'
-                  }}。现在所有请求都按 <code>{{ proxyHint.peer }}</code> 算来源 IP：IP
-                  白名单、登录限流都按它算，一个人输错密码会把所有人锁住。
+                  >，{{ proxyHintWhy }}。
+                </p>
+                <p class="wh-proxy-hint-why">
+                  这是按「私网地址带了代理头」推测的。如果它真是你的反向代理，经它转进来的请求都会按
+                  <code>{{ proxyHint.peer }}</code>
+                  算来源 IP：IP 白名单、登录限流都按它算，一个人连续输错密码，其他人也会被一起限流。
                 </p>
                 <p v-if="proxyHintFixed" class="wh-proxy-hint-done">已在表单里填好，保存后生效。</p>
                 <button
@@ -564,6 +567,9 @@ const level = computed(() => {
   font-family: 'SFMono-Regular', 'Menlo', monospace;
   font-size: 0.92em;
   color: var(--text-strong);
+}
+.wh-proxy-hint-why {
+  font-size: var(--fs-xs);
 }
 .wh-proxy-hint-done {
   color: var(--state-success);

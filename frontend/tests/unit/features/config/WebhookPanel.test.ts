@@ -112,6 +112,9 @@ describe('Webhook 面板：反向代理没配可信的提示', () => {
     expect(hint.text()).toContain('172.18.0.1')
     expect(hint.text()).toContain('X-Forwarded-For')
     expect(hint.text()).toContain('登录限流')
+    // 只是按「私网地址带代理头」推测的，不能说成确定在代理后面
+    expect(hint.text()).toContain('推测')
+    expect(hint.text()).not.toContain('看起来服务在反向代理后面')
 
     await hint.get('[data-action="trust-proxy-peer"]').trigger('click')
     expect(store.current.settings_webhook_trust_proxy).toBe(true)
