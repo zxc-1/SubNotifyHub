@@ -929,6 +929,8 @@ export const useCrawlerStore = defineStore('crawler', () => {
   async function submitImportApply(): Promise<void> {
     if (!importState.preview) return
     importState.status = 'submitting'
+    // 此时 job 还是已完成的预检 job，留着会让提交中先显示 100% 再跳回 0%
+    importState.job = null
     importState.pollRetrying = false
     // 计时起点：提交即开始，供 dock 显示已用时（committing 是最长阶段，用户需要「还在跑」的确定感）。
     importState.startedAt = Date.now()
@@ -961,8 +963,8 @@ export const useCrawlerStore = defineStore('crawler', () => {
       const r = importState.job?.result ?? null
       importState.applyResult = r
       importState.status = 'done'
-      const ins = r?.insert_rows ?? 0
-      const upd = r?.update_rows ?? 0
+      const ins = Number(r?.insert_rows ?? 0).toLocaleString('zh-CN')
+      const upd = Number(r?.update_rows ?? 0).toLocaleString('zh-CN')
       toast.success(`数据导入完成：新增 ${ins} · 更新 ${upd}`)
     } else {
       importState.status = 'applyError'
@@ -1087,6 +1089,10 @@ export const useCrawlerStore = defineStore('crawler', () => {
       if (!r.active || !r.job) return
       const job = r.job
       importState.job = job
+      // 刷新后接上的 job：「已用时」从后端记录的开始时间接着走（不晚于现在，防时钟偏差算出负数）
+      const started = job.started_at ? Date.parse(job.started_at) : Number.NaN
+      importState.startedAt = Number.isFinite(started) ? Math.min(started, Date.now()) : Date.now()
+      importState.endedAt = null
       const mode: ImportPollMode = job.kind === 'preview' ? 'preview' : 'apply'
       importState.status = mode === 'preview' ? 'previewing' : 'polling'
       _startImportPolling(job.job_id, mode)

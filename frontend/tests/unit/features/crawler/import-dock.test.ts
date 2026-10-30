@@ -92,6 +92,27 @@ describe('ImportDock', () => {
     expect(wrapper.get('[data-test="import-dock-elapsed"]').text()).toMatch(/\d/)
   })
 
+  it('进行中的行数带千分位，与导入弹窗一致', async () => {
+    const store = useCrawlerStore()
+    store.importState.status = 'polling'
+    store.importState.job = {
+      job_id: 'j1',
+      import_id: 'i1',
+      status: 'running',
+      phase: 'reading',
+      progress_rows: 1234,
+      total_rows: 423570,
+      started_at: null,
+      finished_at: null,
+      result: null,
+      error: null,
+    } as never
+    const wrapper = mountDock()
+    await flushPromises()
+
+    expect(wrapper.get('[data-test="import-dock"]').text()).toContain('1,234 / 423,570 行')
+  })
+
   it('apply done 终态常驻展示结果统计 + 完成图标，不瞬时消失', async () => {
     const store = useCrawlerStore()
     store.importState.status = 'done'

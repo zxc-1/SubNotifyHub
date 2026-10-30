@@ -1349,5 +1349,77 @@ describe('useCrawlerStore', () => {
       expect(store.importState.endedAt).toBeTypeOf('number')
       vi.useRealTimers()
     })
+
+    it('完成提示里的行数带千分位，与弹窗和浮岛一致', async () => {
+      vi.useFakeTimers()
+      const store = useCrawlerStore()
+      await driveToApplyPolling(store)
+      mockApi.imports.jobStatus.mockResolvedValue(
+        importJob({ status: 'succeeded', phase: 'done', result: { applied: true, insert_rows: 8065, update_rows: 1234, skip_rows: 0 } }),
+      )
+      await vi.advanceTimersByTimeAsync(2000)
+      await flushPromises()
+
+      expect(mockToast.success).toHaveBeenCalledWith('数据导入完成：新增 8,065 · 更新 1,234')
+      vi.useRealTimers()
+    })
+
+    // 写入中刷新页面：浮岛经 /import/jobs/active 接上同一个 job，「已用时」要从后端的开始时间接着走，不能消失
+    it('刷新后接上进行中的写入 job 时，从 job.started_at 恢复计时起点', async () => {
+      vi.useFakeTimers()
+      vi.setSystemTime(new Date('2026-10-31T04:00:30Z'))
+      const store = useCrawlerStore()
+      mockApi.imports.active.mockResolvedValueOnce({
+        active: true,
+        job: importJob({ kind: 'apply', status: 'running', phase: 'committing', started_at: '2026-10-31T04:00:00+00:00' }),
+      })
+      mockApi.imports.jobStatus.mockResolvedValue(importJob({ kind: 'apply', status: 'running', phase: 'committing' }))
+
+      await store.refreshActiveImport()
+      await flushPromises()
+
+      expect(store.importState.status).toBe('polling')
+      expect(store.importState.startedAt).toBe(Date.parse('2026-10-31T04:00:00Z'))
+      store.dismissImportDock()
+      vi.useRealTimers()
+    })
+
+    it('接上的 job 开始时间缺失或晚于本机时间时，计时从现在起算，不出现负数', async () => {
+      vi.useFakeTimers()
+      vi.setSystemTime(new Date('2026-10-31T04:00:30Z'))
+      const store = useCrawlerStore()
+      mockApi.imports.jobStatus.mockResolvedValue(importJob({ kind: 'apply', status: 'running', phase: 'reading' }))
+
+      for (const started_at of ['2026-10-31T04:01:00+00:00', null]) {
+        mockApi.imports.active.mockResolvedValueOnce({ active: true, job: importJob({ kind: 'apply', status: 'running', phase: 'reading', started_at }) })
+        await store.refreshActiveImport()
+        await flushPromises()
+        expect(store.importState.startedAt).toBe(Date.now())
+        store.dismissImportDock()
+      }
+      vi.useRealTimers()
+    })
+
+    // 点确认后到 apply job 回来之前，弹窗进度不能沿用已完成的预检 job（会先显示 100% 再跳回 0%）
+    it('提交写入时清掉预检 job，提交中不显示上一个 job 的进度', async () => {
+      const store = useCrawlerStore()
+      store.importState.preview = { import_id: 'imp_1' } as never
+      store.importState.status = 'previewReady'
+      store.importState.job = importJob({ kind: 'preview', status: 'succeeded', phase: 'done', progress_rows: 9, total_rows: 9 }) as never
+      let release: (job: unknown) => void = () => {}
+      mockApi.imports.apply.mockReturnValueOnce(new Promise((resolve) => (release = resolve)))
+
+      const pending = store.submitImportApply()
+      expect(store.importState.status).toBe('submitting')
+      expect(store.importState.job).toBeNull()
+      expect(store.importJobPct).toBeNull()
+
+      mockApi.imports.jobStatus.mockResolvedValue(importJob({ status: 'running', phase: 'reading' }))
+      release(importJob({ status: 'queued' }))
+      await pending
+      await flushPromises()
+      expect(store.importState.status).toBe('polling')
+      store.dismissImportDock()
+    })
   })
 })

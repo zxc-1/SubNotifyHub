@@ -65,7 +65,7 @@ const phaseLabel = computed(() => {
 const rowsLabel = computed(() => {
   const j = importState.value.job
   if (uploading.value || !j || !j.total_rows) return ''
-  return `${j.progress_rows} / ${j.total_rows} 行`
+  return `${j.progress_rows.toLocaleString('zh-CN')} / ${j.total_rows.toLocaleString('zh-CN')} 行`
 })
 
 // 已用时：runing 期间取 now-startedAt 持续走动；终态取 endedAt-startedAt 冻结。
