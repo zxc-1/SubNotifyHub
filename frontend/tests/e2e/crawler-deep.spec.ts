@@ -203,7 +203,7 @@ test.describe('admin_crawler 深度交互', () => {
     await page.locator('#kwInput').fill('Gamma')
     await page.locator('#kwInput').press('Enter')
     await page.locator('#taskPageLimit').fill('3')
-    await page.locator('.radio-option', { hasText: '仅手动' }).click()
+    await page.locator('#taskModal [data-test="task-freq"]', { hasText: '仅手动' }).click()
     await page.locator('#btnSaveTask').click()
     await expect
       .poll(() => upsertPayload, { timeout: 5_000 })
