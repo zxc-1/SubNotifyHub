@@ -288,8 +288,7 @@ async function onDelete(): Promise<void> {
     <section class="tm-summary" :style="{ '--c': summary?.scopes[0]?.color }" aria-live="polite">
       <div class="tm-eyebrow">这个任务会</div>
       <p v-if="summary" class="tm-sentence">
-        <b>{{ summary.when }}</b>抓取
-        <template v-for="(s, i) in summary.scopes" :key="s.id">
+        <b>{{ summary.when }}</b>抓取<template v-for="(s, i) in summary.scopes" :key="s.id">
           <span v-if="i" class="tm-and">和</span>
           <span class="tm-src" :style="{ '--c': s.color }"><i></i>{{ s.label }}</span>的<b
             ><template v-for="(w, j) in s.words" :key="w"><template v-if="j">{{ w.startsWith('等 ') ? ' ' : '、' }}</template><span class="tm-word">{{ w }}</span></template></b

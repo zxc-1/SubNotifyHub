@@ -106,3 +106,21 @@ describe('TasksModal 抓取页数默认值', () => {
     expect(pageLimit(wrapper)).toBe('1')
   })
 })
+
+// 模板里中文之间的换行会被编译成一个空格（vue-template 的 whitespace: 'condense'），
+// 「抓取」和来源标签之间多出一格、「的」前面却没有，句子读起来是断的。
+describe('TasksModal 任务摘要句', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+  })
+
+  it('「抓取」和来源标签之间不多出空格', async () => {
+    useCrawlerStore().meta = META as never
+    const wrapper = mountModal(SAVED_TASK)
+    await flushPromises()
+
+    const sentence = wrapper.get('.tm-sentence').element.textContent ?? ''
+    expect(sentence).toContain('色花堂的亚洲有码')
+    expect(sentence).not.toMatch(/抓取\s/)
+  })
+})
