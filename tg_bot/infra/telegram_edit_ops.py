@@ -72,6 +72,50 @@ def edit_completed(response: Optional[Dict[str, Any]]) -> bool:
     return "message is not modified" in str(response.get("description") or "").lower()
 
 
+# 编辑的结果：改好了 / Telegram 明确拒绝（4xx，消息删了、改不了）/ 说不准（5xx、限流、没有响应，编辑可能已经生效）
+_EDIT_DONE = "done"
+_EDIT_REJECTED = "rejected"
+_EDIT_UNCLEAR = "unclear"
+
+
+def _tg_status(response: Dict[str, Any]) -> Optional[int]:
+    """Telegram 的错误码优先（error_code），没有就用 HTTP 状态码（_status）；都没有返回 None。"""
+    for key in ("error_code", "_status"):
+        try:
+            if response.get(key) is not None:
+                return int(response.get(key) or 0)
+        except (TypeError, ValueError):
+            continue
+    return None
+
+
+def _edit_outcome(response: Optional[Dict[str, Any]]) -> str:
+    if edit_completed(response):
+        return _EDIT_DONE
+    if not response:
+        return _EDIT_UNCLEAR
+    status = _tg_status(response)
+    # 只带 description 的失败结果（没有状态码）按明确拒绝处理，和以前一样接着回退
+    if status is None or (400 <= status < 500 and status != 429):
+        return _EDIT_REJECTED
+    return _EDIT_UNCLEAR
+
+
+def _warn_edit_unclear(request: EditMessageInput, method: str, response: Optional[Dict[str, Any]]) -> None:
+    status = _tg_status(response) if response else None
+    reason = "没有响应" if not response else ("限流" if status == 429 else f"状态码 {status or 0}")
+    # 用 原因= 而不是 reason=：biz.warn 会把同一 reason 30 秒内的告警节流掉，每次说不准都要单独记
+    biz.warn(
+        "⚠️ TG 编辑结果不明：Telegram 没有明确返回结果，编辑可能已经生效，为避免重复，没有改发新消息。建议：到聊天里看这条消息有没有更新，没有就再操作一次。",
+        stage="tg_api",
+        chat_id=int(request.chat_id),
+        message_id=int(request.message_id),
+        method=method,
+        原因=reason,
+        描述=str((response or {}).get("description") or "")[:200],
+    )
+
+
 async def try_primary_edit(request: EditMessageInput) -> Optional[Dict[str, Any]]:
     return await core_api._tg_call_json_ordered(
         request.chat_id,
@@ -100,6 +144,34 @@ async def fallback_send_new_message(request: EditMessageInput) -> bool:
     return True
 
 
+async def _caption_edit_outcome(request: EditMessageInput) -> str:
+    try:
+        response = await core_api._tg_call_json_ordered(
+            request.chat_id,
+            "editMessageCaption",
+            json_payload=edit_caption_payload(request),
+            **tg_api_retry_options(log_ctx="tg:editMessageCaption"),
+        )
+    except Exception:
+        biz.detail("ℹ️ 编辑消息说明失败：editMessageCaption 调用异常，编辑结果说不准，不改发新消息。")
+        return _EDIT_UNCLEAR
+    return _edit_outcome(response)
+
+
+async def _after_text_edit_failed(request: EditMessageInput, response: Optional[Dict[str, Any]]) -> Optional[bool]:
+    """改文字没成功：说不准就停；明确拒绝（可能是图片消息）改说明，说明也被明确拒绝才改发新消息。"""
+    if _edit_outcome(response) == _EDIT_UNCLEAR:
+        _warn_edit_unclear(request, "editMessageText", response)
+        return None
+    outcome = await _caption_edit_outcome(request)
+    if outcome == _EDIT_DONE:
+        return True
+    if outcome == _EDIT_UNCLEAR:
+        _warn_edit_unclear(request, "editMessageCaption", None)
+        return None
+    return await fallback_send_new_message(request)
+
+
 async def tg_edit_message(chat_id: int, message_id: int, text: TelegramTextLike) -> Optional[bool]:
     if not chat_id:
         return False
@@ -114,14 +186,7 @@ async def tg_edit_message(chat_id: int, message_id: int, text: TelegramTextLike)
     response = await try_primary_edit(request)
     if edit_completed(response):
         return True
-    if response is None:
-        return None
-    if await try_markup_edit(
-        request,
-        detail_message="ℹ️ 编辑消息标题失败：editMessageCaption API 调用异常。可能原因：消息不是媒体类型或已被删除。影响：将回退到发送新消息",
-    ):
-        return True
-    return await fallback_send_new_message(request)
+    return await _after_text_edit_failed(request, response)
 
 
 async def tg_edit_message_kb(
@@ -140,16 +205,7 @@ async def tg_edit_message_kb(
     response = await try_primary_edit(request)
     if edit_completed(response):
         return True
-    if response is None:
-        return None
-    if await try_markup_edit(
-        request,
-        detail_message=(
-            "ℹ️ 编辑消息标题（带键盘）失败：editMessageCaption API 调用异常。可能原因：消息不是媒体类型、已被删除或键盘格式错误。影响：将回退到发送新消息"
-        ),
-    ):
-        return True
-    return await fallback_send_new_message(request)
+    return await _after_text_edit_failed(request, response)
 
 
 async def tg_edit_message_caption_kb(
@@ -195,39 +251,40 @@ async def tg_edit_message_caption_kb(
         json_payload=payload,
         **tg_api_retry_options(log_ctx="tg:editMessageCaption"),
     )
-    if response is None:
-        return None
-    if response and response.get("ok") is True:
+    outcome = _edit_outcome(response)
+    if outcome == _EDIT_DONE:
         return True
-    if response:
-        desc = str(response.get("description") or "")
-        if "message is not modified" in desc.lower():
-            return True
-        lowered = desc.lower()
-        if (
-            "no caption" in lowered
-            or "there is no caption" in lowered
-            or "message is not a media" in lowered
-            or "can't edit caption" in lowered
-            or "can\\u0027t edit caption" in lowered
-        ):
-            return await tg_edit_message_kb(chat_id, message_id, text2, reply_markup=rm2)
-        try:
-            biz.warn(
-                "⚠️ TG 编辑标题失败：将回退为发送新消息。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-                stage="tg_api",
-                chat_id=int(chat_id),
-                message_id=int(message_id),
-                method="editMessageCaption",
-                desc=desc[:200],
-            )
-        except Exception as exc:
-            from core.suppress import suppress
+    if outcome == _EDIT_REJECTED and _has_no_caption(response):
+        # 不是图片消息：改文字
+        return await tg_edit_message_kb(chat_id, message_id, text2, reply_markup=rm2)
+    request = normalize_edit_input(chat_id, message_id, text2, rm2)
+    if outcome == _EDIT_UNCLEAR:
+        _warn_edit_unclear(request, "editMessageCaption", response)
+        return None
+    _warn_caption_fallback(request, str((response or {}).get("description") or ""))
+    return await fallback_send_new_message(request)
 
-            suppress(site="tg_api:edit_caption:fallback_warn", exc=exc, logger=biz, fallback=None)
 
-    await core_api.tg_send_message(chat_id, text2, reply_markup=rm2)
-    return True
+def _has_no_caption(response: Optional[Dict[str, Any]]) -> bool:
+    lowered = str((response or {}).get("description") or "").lower()
+    markers = ("no caption", "there is no caption", "message is not a media", "can't edit caption", "can\\u0027t edit caption")
+    return any(marker in lowered for marker in markers)
+
+
+def _warn_caption_fallback(request: EditMessageInput, desc: str) -> None:
+    try:
+        biz.warn(
+            "⚠️ TG 编辑标题失败：将回退为发送新消息。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+            stage="tg_api",
+            chat_id=int(request.chat_id),
+            message_id=int(request.message_id),
+            method="editMessageCaption",
+            desc=desc[:200],
+        )
+    except Exception as exc:
+        from core.suppress import suppress
+
+        suppress(site="tg_api:edit_caption:fallback_warn", exc=exc, logger=biz, fallback=None)
 
 
 async def tg_edit_message_caption_clear_kb(chat_id: int, message_id: int, text: TelegramTextLike) -> Optional[bool]:
