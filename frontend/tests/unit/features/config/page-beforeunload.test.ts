@@ -27,6 +27,7 @@ const mockStore = {
   isDirty,
   saving: ref(false),
   lastSavedAt: ref(Date.now()),
+  unreadableSecrets: ref([]),
   loadConfig: vi.fn(),
   probeAll: vi.fn(),
   saveConfig: vi.fn(),
@@ -58,6 +59,7 @@ vi.mock('pinia', async (importOriginal) => {
       isDirty: store.isDirty,
       saving: store.saving,
       lastSavedAt: store.lastSavedAt,
+      unreadableSecrets: store.unreadableSecrets,
     }),
   }
 })

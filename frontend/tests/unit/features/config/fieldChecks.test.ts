@@ -89,12 +89,12 @@ const ttlField = () =>
     strict: true,
   })
 const embyField = () => h(FieldInput, { id: 'settings_emby_base_url', label: 'Emby 地址' })
-// 和 HdhivePanel 一样：面板自己算出 Cron 的错误，交给 FieldInput 显示
-const cronField = (store: ConfigStore) =>
+// 和 HdhivePanel 一样：面板把 Cron 的校验函数交给 FieldInput
+const cronField = () =>
   h(FieldInput, {
     id: 'hdhive_checkin_cron',
     label: 'Cron 表达式',
-    error: cronError(String(store.current.hdhive_checkin_cron ?? '')),
+    validate: (value: unknown) => cronError(String(value ?? '')),
   })
 
 beforeEach(() => {
@@ -309,5 +309,73 @@ describe('列表字段：按后端的处理方式决定拦不拦保存', () => {
     expect(issueButton(wrapper).text()).toContain(
       '「Telegram Bot」里的「群组 / 频道回调白名单」：没有一项格式正确',
     )
+  })
+})
+
+describe('列表字段：和后端 int() 一样解析', () => {
+  it('+123、1_000、全角数字都算有效，存成数字，同一个数不重复', async () => {
+    const { wrapper, store } = await mountPage(
+      { telegram: () => h(TelegramPanel) },
+      { telegram_allowed_user_ids: [], telegram_allowed_chat_ids: [] },
+      'telegram',
+    )
+    const input = wrapper.get('#telegram_allowed_user_ids__input')
+    await input.setValue('+123 1_000 １２３')
+    await input.trigger('keydown', { key: 'Enter' })
+
+    expect(store.current.telegram_allowed_user_ids).toEqual([123, 1000])
+    expect(wrapper.text()).not.toContain('格式不正确')
+  })
+})
+
+// 改坏之后被别的选项藏起来的字段：照样拦保存（后端也会拒绝），但要能就地恢复，不用先切回原来的设置
+describe('改坏的字段被藏起来了', () => {
+  const hideableTtl = (store: ConfigStore) => (store.current.forward_debug ? null : ttlField())
+  const VALUES = { forward_rex_session_ttl_days: 30, forward_debug: false }
+
+  async function breakThenHide() {
+    const page = await mountPage({ forward: hideableTtl }, VALUES, 'forward')
+    await page.wrapper.get('#forward_rex_session_ttl_days').setValue('400')
+    page.store.setField('forward_debug', true)
+    await nextTick()
+    expect(page.wrapper.find('#forward_rex_session_ttl_days').exists()).toBe(false)
+    return page
+  }
+
+  it('保存条上的提示能「恢复原值」：只撤这一项，别的改动还在，恢复后能保存', async () => {
+    const { wrapper, store } = await breakThenHide()
+
+    await wrapper.get('#dirtyDock [data-action="revert-field-issue"]').trigger('click')
+    await nextTick()
+
+    expect(store.current.forward_rex_session_ttl_days).toBe(30)
+    expect(store.current.forward_debug).toBe(true)
+    expect(issueButton(wrapper).exists()).toBe(false)
+    expect(saveButton(wrapper).attributes('disabled')).toBeUndefined()
+  })
+
+  it('点提示时字段不在页面上：说明被别的选项藏起来了，并指出可以恢复原值', async () => {
+    const { wrapper } = await breakThenHide()
+
+    await issueButton(wrapper).trigger('click')
+    await flushPromises()
+
+    const messages = toast.items.map((t) => t.message)
+    expect(messages).toHaveLength(1)
+    expect(messages[0]).toContain('隐藏')
+    expect(messages[0]).toContain('恢复原值')
+  })
+
+  it('「查看变更」预览里的待改项也能逐项恢复原值', async () => {
+    const { wrapper, store } = await breakThenHide()
+    await wrapper.get('#dirtyDock [data-action="open-diff"]').trigger('click')
+    await nextTick()
+
+    await wrapper.get('.diff-blocked [data-action="revert-field-issue"]').trigger('click')
+    await nextTick()
+
+    expect(store.current.forward_rex_session_ttl_days).toBe(30)
+    expect(wrapper.find('.diff-blocked').exists()).toBe(false)
+    expect(wrapper.get('#btnDiffApply').attributes('disabled')).toBeUndefined()
   })
 })

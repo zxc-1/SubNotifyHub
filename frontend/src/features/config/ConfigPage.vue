@@ -9,6 +9,7 @@ import { storeToRefs } from 'pinia'
 import ServiceRail from './components/ServiceRail.vue'
 import Icon from '@/components/Icon.vue'
 import DirtyDock from './components/DirtyDock.vue'
+import UnreadableSecretsBanner from './components/UnreadableSecretsBanner.vue'
 import EmbyPanel from './components/panels/EmbyPanel.vue'
 import TmdbPanel from './components/panels/TmdbPanel.vue'
 import WebhookPanel from './components/panels/WebhookPanel.vue'
@@ -274,6 +275,7 @@ onBeforeUnmount(() => {
         </template>
       </ServiceRail>
       <section class="workspace" id="workspace" aria-live="polite">
+        <UnreadableSecretsBanner />
         <component :is="activePanel" v-if="activePanel" />
       </section>
     </main>

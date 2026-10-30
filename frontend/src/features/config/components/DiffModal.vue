@@ -95,7 +95,18 @@ const totalCount = computed(() => dirtyKeys.value.length)
       <div v-if="props.blocked.length" class="diff-blocked" role="alert">
         <b>{{ props.blocked.length }} 项要先改才能保存</b>
         <ul>
-          <li v-for="issue in props.blocked" :key="issue.id">{{ issue.text }}</li>
+          <li v-for="issue in props.blocked" :key="issue.id">
+            <span>{{ issue.text }}</span>
+            <button
+              class="diff-blocked-revert"
+              type="button"
+              data-action="revert-field-issue"
+              :aria-label="`把「${issue.label}」恢复原值`"
+              @click="store.revertFields(issue.ids)"
+            >
+              恢复原值
+            </button>
+          </li>
         </ul>
       </div>
       <div v-if="totalCount === 0" class="cmd-empty">没有未保存的更改</div>
@@ -156,6 +167,29 @@ const totalCount = computed(() => dirtyKeys.value.length)
 .diff-blocked ul {
   margin: 4px 0 0;
   padding-left: 18px;
+}
+.diff-blocked li + li {
+  margin-top: 4px;
+}
+.diff-blocked-revert {
+  margin-left: 8px;
+  padding: 1px 9px;
+  border: 1px solid color-mix(in srgb, var(--state-error) 35%, var(--border));
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--text-strong);
+  font: inherit;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.diff-blocked-revert:hover {
+  border-color: color-mix(in srgb, var(--state-error) 65%, var(--border));
+}
+.diff-blocked-revert:focus-visible {
+  outline: 2px solid var(--state-error);
+  outline-offset: 2px;
 }
 .diff-list {
   display: flex;

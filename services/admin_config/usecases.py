@@ -5,6 +5,8 @@ from datetime import datetime, timezone
 from inspect import Parameter, isawaitable, signature
 from typing import Any, Callable, Iterable, Mapping
 
+from pydantic import ValidationError as PydanticValidationError
+
 from core.admin_settings import ENV_PATH
 from core.env_secrets import EnvSecretError, default_key_path, describe_env_values, open_env_values
 from core.logging.admin_ops import log_fetch, log_ok, log_run, logger
@@ -207,7 +209,7 @@ class AdminConfigUsecase:
                     错误=type(exc).__name__,
                 )
             return []
-        locations = {env_key: (group, field_name) for group, fields in self.config_key_mapping.items() for field_name, env_key in fields.items()}
+        locations = self._env_key_locations()
         entries: list[dict[str, Any]] = []
         for env_key, state in states.items():
             if not state.startswith("unreadable:"):
@@ -333,6 +335,30 @@ class AdminConfigUsecase:
             return {"ok": False, "detail": "写入配置失败: update_env_file returned false"}
         return None
 
+    def _env_key_locations(self) -> dict[str, tuple[str, str]]:
+        """环境变量名 → 配置页上的 (group, field)。"""
+        return {env_key: (group, field_name) for group, fields in self.config_key_mapping.items() for field_name, env_key in fields.items()}
+
+    def _rejected_field(self, exc: PydanticValidationError, changed_keys: list[str]) -> str | None:
+        """Settings 拒绝的值对应到配置页字段 group.field：先找这次改过的键，找不到再找别的；都不在配置页上返回 None。"""
+        locations = self._env_key_locations()
+        rejected = [str(err["loc"][0]) for err in exc.errors() if err.get("loc")]
+        for env_key in sorted(rejected, key=lambda key: key not in changed_keys):
+            if env_key in locations:
+                group, field_name = locations[env_key]
+                return f"{group}.{field_name}"
+        return None
+
+    def _log_reload_failed(self, exc: Exception) -> None:
+        if hasattr(self.logger, "fail"):
+            self.logger.fail(
+                "❌ 保存配置后校验失败：新配置无法生效，正在回滚到旧配置。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。"
+                "可能原因：配置格式错误（列表/数字/URL 等）或缺少必需项。"
+                "建议：检查刚修改的字段并重新保存。",
+                错误类型=type(exc).__name__,
+                exc_info=True,
+            )
+
     async def _apply_runtime_changes(self, *, app: Any | None, changed_keys: list[str]) -> dict[str, Any] | None:
         try:
             await _maybe_await(self.strict_reload_settings_fn())
@@ -354,15 +380,15 @@ class AdminConfigUsecase:
                         failures=detail,
                     )
                 return {"ok": False, "detail": f"配置热应用失败: {detail}"}
+        except PydanticValidationError as exc:
+            self._log_reload_failed(exc)
+            # 点名字段：前端换成「「通知器」里的「队列容量」值无效」并切过去聚焦（完整原因在日志里）
+            rejected = self._rejected_field(exc, changed_keys)
+            if rejected:
+                return {"ok": False, "detail": f"invalid config value: {rejected}"}
+            return {"ok": False, "detail": f"配置校验失败: {type(exc).__name__}: {exc}"}
         except Exception as exc:
-            if hasattr(self.logger, "fail"):
-                self.logger.fail(
-                    "❌ 保存配置后校验失败：新配置无法生效，正在回滚到旧配置。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。"
-                    "可能原因：配置格式错误（列表/数字/URL 等）或缺少必需项。"
-                    "建议：检查刚修改的字段并重新保存。",
-                    错误类型=type(exc).__name__,
-                    exc_info=True,
-                )
+            self._log_reload_failed(exc)
             return {"ok": False, "detail": f"配置校验失败: {type(exc).__name__}: {exc}"}
         return None
 

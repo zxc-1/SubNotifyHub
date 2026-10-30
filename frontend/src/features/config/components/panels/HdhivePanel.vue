@@ -239,7 +239,10 @@ store.registerFieldCheck({
   error: () => windowError.value,
 })
 
-const cronErr = computed(() => cronError(String(store.current.hdhive_checkin_cron ?? '')))
+function cronErrorOf(value: unknown): string {
+  return cronError(String(value ?? ''))
+}
+const cronErr = computed(() => cronErrorOf(store.current.hdhive_checkin_cron))
 
 const scheduleMeta = computed(() => {
   if (!checkinOn.value) return '未开启'
@@ -426,9 +429,7 @@ const checkinBusy = ref<Set<string>>(new Set())
 const checkinAllStarting = ref(false)
 // 正在跑的那一轮「全部签到」；跑完就清空
 const checkinJob = ref<HdhiveCheckinJob | null>(null)
-const checkinAllBusy = computed(
-  () => checkinAllStarting.value || isUnfinished(checkinJob.value),
-)
+const checkinAllBusy = computed(() => checkinAllStarting.value || isUnfinished(checkinJob.value))
 const checkinAllLabel = computed(() => {
   const job = checkinJob.value
   if (job?.status === 'waiting') return '等定时签到结束…'
@@ -840,7 +841,7 @@ onBeforeUnmount(() => {
                 placeholder="5 9 * * *"
                 mono
                 :presets="CRON_PRESETS"
-                :error="cronErr"
+                :validate="cronErrorOf"
                 hint="分 时 日 月 周，按容器本地时区计算；留空时用 5 9 * * *。表达式无效时保存会失败。"
               />
             </div>

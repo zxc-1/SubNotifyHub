@@ -103,8 +103,18 @@ export interface ServiceState {
   facts?: ServiceFacts
 }
 
+// .env 里解不开的密文（services/admin_config/usecases.py _unreadable_secrets）：只有键名和原因，没有值。
+// 不在配置页上的键（如自动刷新的 Token）group / field 为 null。
+export interface UnreadableSecret {
+  env_key: string
+  group: string | null
+  field: string | null
+  reason: string
+}
+
 export interface ConfigSnapshot {
   config: Record<string, unknown>
+  unreadable_secrets?: UnreadableSecret[]
   [key: string]: unknown
 }
 

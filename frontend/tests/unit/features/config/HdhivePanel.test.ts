@@ -549,4 +549,34 @@ describe('HdhivePanel 签到调度的校验', () => {
       '「HDHive」里的「Cron 表达式」：需要 5 段（分 时 日 月 周），现在是 3 段',
     ])
   })
+
+  it('面板关了之后值又变了（导入、恢复原值）：按现在的值校验，不沿用关之前的结果', async () => {
+    const { wrapper, store } = await mountSchedule(RANDOM)
+    await wrapper.get('#hdhive_checkin_random_window_start').setValue('23:00')
+    store.setField('hdhive_checkin_schedule_mode', 'cron')
+    await flushPromises()
+    await wrapper.get('#hdhive_checkin_cron').setValue('5 9 *')
+    expect(store.fieldIssues.map((i) => i.label).sort()).toEqual(['Cron 表达式', '时间窗口'])
+    unmountPanel(wrapper)
+
+    store.setField('hdhive_checkin_cron', '0 8 * * *')
+    store.setField('hdhive_checkin_random_window_start', '09:00')
+
+    expect(store.isDirty).toBe(true)
+    expect(store.fieldIssues).toEqual([])
+  })
+
+  it('恢复原值把同一项校验里的两端都恢复', async () => {
+    const { wrapper, store } = await mountSchedule(RANDOM)
+    await wrapper.get('#hdhive_checkin_random_window_start').setValue('23:00')
+    await wrapper.get('#hdhive_checkin_random_window_end').setValue('21:00')
+    const [issue] = store.fieldIssues
+
+    store.revertFields(issue!.ids)
+
+    expect(store.current.hdhive_checkin_random_window_start).toBe('08:00')
+    expect(store.current.hdhive_checkin_random_window_end).toBe('22:00')
+    expect(store.fieldIssues).toEqual([])
+    expect(store.isDirty).toBe(false)
+  })
 })

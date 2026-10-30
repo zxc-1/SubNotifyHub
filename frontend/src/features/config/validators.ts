@@ -10,10 +10,12 @@ function isIpv4(value: string): boolean {
 }
 
 function isIpv6(value: string): boolean {
-  if (!value.includes(':')) return false
+  // Python 接受带 zone 的写法（fe80::1%eth0），浏览器的 URL 解析器不认：先拆掉 zone，zone 不能为空。
+  const [addr, zone, extra] = value.split('%')
+  if (!addr?.includes(':') || zone === '' || extra !== undefined) return false
   try {
     // 借浏览器的 URL 解析器校验 IPv6 字面量，比手写正则可靠。
-    new URL(`http://[${value}]/`)
+    new URL(`http://[${addr}]/`)
     return true
   } catch {
     return false
@@ -32,8 +34,32 @@ export function isIpOrCidr(raw: string): boolean {
   return v4 && isIpv4(prefix)
 }
 
+// Python int(str)：可带正负号；数字可以是任意文字的十进制数字（全角、阿拉伯-印度数字等）；
+// 下划线只能单个夹在数字之间（1_000）；前后可以有空白。
+const PY_INT = /^[+-]?\p{Nd}+(?:_\p{Nd}+)*$/u
+
+// Unicode 的十进制数字都是 0–9 连续排列的一段：往前数到这一段的 0，就是它的数值
+function digitValue(ch: string): number {
+  const code = ch.codePointAt(0) ?? 0
+  let zero = code
+  while (zero > 0 && /^\p{Nd}$/u.test(String.fromCodePoint(zero - 1)) && code - zero < 9) zero -= 1
+  return code - zero
+}
+
+/** 按后端 int() 的规则解析一个 ID；不是整数（或超出 JS 安全整数范围）时返回 null */
+export function parseIntToken(raw: string): number | null {
+  const text = String(raw ?? '').trim()
+  if (!PY_INT.test(text)) return null
+  const negative = text.startsWith('-')
+  let n = 0
+  for (const ch of text.replace(/^[+-]/, '').replace(/_/g, '')) n = n * 10 + digitValue(ch)
+  if (!Number.isSafeInteger(n)) return null
+  // -0 存成 0：和后端 int('-0') 一样，也免得和 0 比较时不相等
+  return negative && n !== 0 ? -n : n
+}
+
 export function isIntToken(raw: string): boolean {
-  return /^-?\d+$/.test(String(raw ?? '').trim())
+  return parseIntToken(raw) !== null
 }
 
 // HDHive 自动签到的 Cron：后端 CronSpec.parse 只认 5 段（分 时 日 月 周）。
