@@ -265,3 +265,30 @@ test.describe('mobile ultra-narrow & landscape', () => {
     await expect(dock).toBeInViewport()
   })
 })
+
+// 媒体管理页头的当前模块 tab 被 tab 栏裁掉的像素（tab 栏窄屏下横向滚动，裁掉 = 看不到自己在哪页）。
+async function currentTabClip(page: import('@playwright/test').Page): Promise<number> {
+  return page.evaluate(() => {
+    const nav = document.querySelector('.media-tabs-primary')
+    const cur = nav?.querySelector('[aria-current="page"]')
+    if (!nav || !cur) return Number.POSITIVE_INFINITY
+    const n = nav.getBoundingClientRect()
+    const c = cur.getBoundingClientRect()
+    return Math.max(0, n.left - c.left, c.right - n.right)
+  })
+}
+
+test.describe('media management header on phones', () => {
+  // 页头右侧的操作按钮曾和 tab 挤一行：390 宽下「热榜订阅」整个被挤出 tab 栏，320 宽下四个页面的当前 tab 都被裁
+  for (const size of [{ width: 390, height: 844 }, ULTRA_NARROW]) {
+    test(`${size.width} 宽下当前模块 tab 完整露出`, async ({ page }) => {
+      await authAndMock(page)
+      await page.setViewportSize(size)
+      for (const path of ['/admin/dedup', '/admin/dedup/monitor', '/admin/hotlist', '/admin/hotlist/builtins', '/admin/rapid']) {
+        await page.goto(path, { waitUntil: 'domcontentloaded' })
+        await expect(page.locator('.media-tabs-primary [aria-current="page"]')).toBeVisible({ timeout: 10_000 })
+        await expect.poll(() => currentTabClip(page), { timeout: 5_000, message: path }).toBeLessThanOrEqual(1)
+      }
+    })
+  }
+})
