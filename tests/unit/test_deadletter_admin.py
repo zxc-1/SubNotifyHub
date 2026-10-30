@@ -1,0 +1,597 @@
+"""死信处理（services/deadletter/usecases.py + admin/routes_deadletter.py）。
+
+送达不明、重试用完的通知写进 /data/deadletter/notify_deadletter_YYYYMMDD.jsonl；以前只能进容器跑
+tools.replay_deadletter。配置页「通知器」面板列出来，逐条补发或标记已处理。
+外部副作用只有发 TG：合并通知的补发渠道用假的，单条补发只看有没有进 worker 队列。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+from urllib.parse import quote
+
+import pytest
+
+from core.runtime_env import get_env_path
+
+
+@pytest.fixture
+def dl_dir(monkeypatch) -> Path:
+    from settings.runtime import reload_settings
+
+    root = get_env_path().parent
+    monkeypatch.setenv("NOTIFIER_DEADLETTER_DIR", str(root / "deadletter"))
+    # 「已处理」记在 KV（SQLite）里：每个测试用自己的库
+    monkeypatch.setenv("TG_BOT_DB_PATH", str(root / "tg_bot.db"))
+    reload_settings()
+    path = root / "deadletter"
+    path.mkdir()
+    return path
+
+
+def _write(dl_dir: Path, day: str, *records: dict[str, Any]) -> None:
+    with (dl_dir / f"notify_deadletter_{day}.jsonl").open("a", encoding="utf-8") as handle:
+        for rec in records:
+            handle.write(json.dumps(rec, ensure_ascii=False) + "\n")
+
+
+WEBHOOK = {
+    "ts": 1761800000,
+    "reason": "delivery_unknown",
+    "trace_id": "t-webhook",
+    "kind": "webhook",
+    "attempts": 1,
+    "item_name": "沙丘 2",
+    "error": "ReadTimeout",
+    "payload": {"Event": "library.new", "Item": {"Id": "42", "Name": "沙丘 2"}, "_trace_id": "t-webhook", "_kind": "webhook"},
+}
+AGGREGATE = {
+    "ts": 1761803600,
+    "reason": "aggregate_delivery_unknown",
+    "trace_id": "",
+    "kind": "aggregate",
+    "attempts": 2,
+    "payload": {"text": "📺 三体 S01E01-E03", "display_title": "三体", "series_name": "三体"},
+}
+DIRECT = {
+    "ts": 1761801000,
+    "reason": "max_retries_exceeded",
+    "trace_id": "t-direct",
+    "kind": "",
+    "attempts": 4,
+    "payload": {"text": "MediaHelp：订阅已添加"},
+}
+
+
+def _pending(dl_dir: Path) -> dict[str, dict[str, Any]]:
+    from services.deadletter import usecases
+
+    return {item["reason"]: item for item in usecases.list_deadletters()["items"]}
+
+
+def test_list_shows_newest_first_with_readable_reasons_and_no_payload(dl_dir: Path) -> None:
+    from services.deadletter import usecases
+
+    _write(dl_dir, "20261029", WEBHOOK)
+    _write(dl_dir, "20261030", DIRECT, AGGREGATE)
+
+    data = usecases.list_deadletters()
+
+    assert [item["reason"] for item in data["items"]] == ["aggregate_delivery_unknown", "max_retries_exceeded", "delivery_unknown"]
+    assert data["pending"] == 3 and data["truncated"] is False
+    by_reason = {item["reason"]: item for item in data["items"]}
+    assert by_reason["aggregate_delivery_unknown"]["title"] == "三体"
+    assert by_reason["delivery_unknown"]["title"] == "沙丘 2"
+    # 送达不明的要先去 TG 核对，免得补发出第二条
+    assert by_reason["delivery_unknown"]["maybe_delivered"] is True
+    assert by_reason["max_retries_exceeded"]["maybe_delivered"] is False
+    assert "可能已经送到" in by_reason["delivery_unknown"]["reason_text"]
+    assert {item["replay"] for item in data["items"]} == {"aggregate", "content", "webhook"}
+    # 列表不带原始回调内容
+    assert all("payload" not in item for item in data["items"])
+
+
+def test_dismissed_record_is_hidden_unless_asked_for(dl_dir: Path) -> None:
+    from services.deadletter import usecases
+
+    _write(dl_dir, "20261030", WEBHOOK, DIRECT)
+    target = _pending(dl_dir)["delivery_unknown"]["id"]
+
+    usecases.dismiss_deadletter(target, user="admin")
+
+    assert [item["reason"] for item in usecases.list_deadletters()["items"]] == ["max_retries_exceeded"]
+    everything = {item["id"]: item for item in usecases.list_deadletters(include_handled=True)["items"]}
+    assert everything[target]["handled"]["action"] == "dismissed"
+    assert everything[target]["handled"]["user"] == "admin"
+    assert usecases.list_deadletters()["pending"] == 1
+
+
+class _Worker:
+    def __init__(self, accept: bool = True) -> None:
+        self.requeued: list[Any] = []
+        self.accept = accept
+
+    def requeue_for_replay(self, payload: Any) -> bool:
+        self.requeued.append(payload)
+        return self.accept
+
+
+@pytest.mark.asyncio
+async def test_replaying_a_webhook_record_puts_its_payload_back_on_the_queue(dl_dir: Path) -> None:
+    from services.deadletter import usecases
+
+    _write(dl_dir, "20261030", WEBHOOK)
+    worker = _Worker()
+    app = SimpleNamespace(state=SimpleNamespace(notifier_worker=worker))
+
+    result = await usecases.replay_deadletter(app, _pending(dl_dir)["delivery_unknown"]["id"], user="admin")
+
+    assert result == {"ok": True, "action": "requeued"}
+    assert len(worker.requeued) == 1
+    assert worker.requeued[0]["Item"] == {"Id": "42", "Name": "沙丘 2"}
+    assert usecases.list_deadletters()["pending"] == 0
+
+
+@pytest.mark.asyncio
+async def test_direct_notification_content_is_requeued_as_content_not_as_a_webhook(dl_dir: Path) -> None:
+    # MediaHelp 这类直接推送的通知：以前工具补不了；按通知内容放回队列，worker 直接发
+    from domain.models import NotificationContent
+    from services.deadletter import usecases
+
+    _write(dl_dir, "20261030", DIRECT)
+    worker = _Worker()
+    app = SimpleNamespace(state=SimpleNamespace(notifier_worker=worker))
+
+    await usecases.replay_deadletter(app, _pending(dl_dir)["max_retries_exceeded"]["id"], user="admin")
+
+    assert isinstance(worker.requeued[0], NotificationContent)
+    assert worker.requeued[0].text == "MediaHelp：订阅已添加"
+
+
+@pytest.mark.asyncio
+async def test_replay_refuses_when_the_queue_is_not_running_or_full(dl_dir: Path) -> None:
+    from services.deadletter import usecases
+
+    _write(dl_dir, "20261030", WEBHOOK)
+    target = _pending(dl_dir)["delivery_unknown"]["id"]
+
+    with pytest.raises(usecases.DeadletterReplayError, match="通知队列"):
+        await usecases.replay_deadletter(SimpleNamespace(state=SimpleNamespace(notifier_worker=None)), target, user="admin")
+    with pytest.raises(usecases.DeadletterReplayError, match="队列已满"):
+        await usecases.replay_deadletter(SimpleNamespace(state=SimpleNamespace(notifier_worker=_Worker(accept=False))), target, user="admin")
+    # 没补发成功：仍在待处理里
+    assert usecases.list_deadletters()["pending"] == 1
+
+
+@pytest.mark.asyncio
+async def test_merged_notification_is_resent_straight_to_the_channel(dl_dir: Path, monkeypatch) -> None:
+    from services.deadletter import usecases
+
+    _write(dl_dir, "20261030", AGGREGATE)
+    sent: list[str] = []
+
+    class _Channel:
+        async def send(self, content) -> None:
+            sent.append(content.text)
+
+    monkeypatch.setattr(usecases, "_replay_channel", lambda app: _Channel())
+
+    result = await usecases.replay_deadletter(SimpleNamespace(state=SimpleNamespace()), _pending(dl_dir)["aggregate_delivery_unknown"]["id"], user="admin")
+
+    assert result == {"ok": True, "action": "resent"}
+    assert sent == ["📺 三体 S01E01-E03"]
+    assert usecases.list_deadletters()["pending"] == 0
+
+
+@pytest.mark.asyncio
+async def test_failed_resend_keeps_the_record_pending(dl_dir: Path, monkeypatch) -> None:
+    from notifier.errors import RetryableNotifyError
+    from services.deadletter import usecases
+
+    _write(dl_dir, "20261030", AGGREGATE)
+
+    class _Down:
+        async def send(self, content) -> None:
+            raise RetryableNotifyError("telegram 502", not_delivered=True)
+
+    monkeypatch.setattr(usecases, "_replay_channel", lambda app: _Down())
+
+    with pytest.raises(usecases.DeadletterReplayError, match="telegram 502"):
+        await usecases.replay_deadletter(SimpleNamespace(state=SimpleNamespace()), _pending(dl_dir)["aggregate_delivery_unknown"]["id"], user="admin")
+    assert usecases.list_deadletters()["pending"] == 1
+
+
+@pytest.mark.asyncio
+async def test_resend_is_refused_in_dry_run_mode(dl_dir: Path, monkeypatch) -> None:
+    # 演练模式什么都不发：照常跑会显示「已补发」，其实没发
+    from services.deadletter import usecases
+    from settings.runtime import reload_settings
+
+    _write(dl_dir, "20261030", AGGREGATE)
+    monkeypatch.setenv("NOTIFIER_DRY_RUN", "1")
+    reload_settings()
+
+    with pytest.raises(usecases.DeadletterReplayError, match="演练模式"):
+        await usecases.replay_deadletter(SimpleNamespace(state=SimpleNamespace()), _pending(dl_dir)["aggregate_delivery_unknown"]["id"], user="admin")
+
+
+def test_record_with_a_unicode_line_separator_is_still_listed_and_found(dl_dir: Path) -> None:
+    # 死信按 ensure_ascii=False 写：简介里带 U+2028 时原样落盘；str.splitlines() 会把这一行劈成两段坏 JSON，这条就丢了
+    from services.deadletter import usecases
+
+    odd = {**DIRECT, "payload": {"text": "MediaHelp：订阅已添加\u2028第二行"}}
+    _write(dl_dir, "20261030", odd, WEBHOOK)
+
+    data = usecases.list_deadletters()
+
+    assert data["pending"] == 2
+    target = next(item["id"] for item in data["items"] if item["reason"] == "max_retries_exceeded")
+    usecases.dismiss_deadletter(target, user="admin")
+    assert usecases.list_deadletters()["pending"] == 1
+
+
+@pytest.mark.asyncio
+async def test_resend_rejected_by_the_channel_is_a_replay_error_and_stays_pending(dl_dir: Path, monkeypatch) -> None:
+    # Telegram 明确拒绝（4xx）抛的是 ExternalServiceError（不是 RuntimeError）：以前漏到全局处理器成了 502
+    from core.exceptions.base import ExternalServiceError
+    from services.deadletter import usecases
+
+    _write(dl_dir, "20261030", AGGREGATE)
+
+    class _Rejects:
+        async def send(self, content) -> None:
+            raise ExternalServiceError("Telegram sendMessage failed: Bad Request: chat not found")
+
+    monkeypatch.setattr(usecases, "_replay_channel", lambda app: _Rejects())
+
+    with pytest.raises(usecases.DeadletterReplayError, match="chat not found") as caught:
+        await usecases.replay_deadletter(SimpleNamespace(state=SimpleNamespace()), _pending(dl_dir)["aggregate_delivery_unknown"]["id"], user="admin")
+    assert caught.value.code == "DEADLETTER_REPLAY_FAILED"
+    assert usecases.list_deadletters()["pending"] == 1
+
+
+@pytest.mark.asyncio
+async def test_resend_with_an_unknown_outcome_asks_to_check_tg_before_trying_again(dl_dir: Path, monkeypatch) -> None:
+    # 补发时又超时 / 5xx：可能已经到了。不能当成「没发出去」，否则再点一次不会再确认，群里出现两条
+    from notifier.errors import RetryableNotifyError
+    from services.deadletter import usecases
+
+    flushed = {**AGGREGATE, "reason": "aggregate_flush_failed"}
+    _write(dl_dir, "20261030", flushed)
+    target = _pending(dl_dir)["aggregate_flush_failed"]["id"]
+    assert _pending(dl_dir)["aggregate_flush_failed"]["maybe_delivered"] is False
+
+    class _TimesOut:
+        async def send(self, content) -> None:
+            raise RetryableNotifyError("Telegram 网络异常：ReadTimeout", not_delivered=False)
+
+    monkeypatch.setattr(usecases, "_replay_channel", lambda app: _TimesOut())
+
+    with pytest.raises(usecases.DeadletterReplayError, match="TG") as caught:
+        await usecases.replay_deadletter(SimpleNamespace(state=SimpleNamespace()), target, user="admin")
+
+    assert caught.value.code == "DEADLETTER_RESEND_UNKNOWN"
+    item = _pending(dl_dir)["aggregate_flush_failed"]
+    assert item["handled"] is None
+    assert item["maybe_delivered"] is True
+    assert "补发" in item["reason_text"]
+
+
+@pytest.mark.asyncio
+async def test_resend_with_a_broken_channel_config_is_a_replay_error(dl_dir: Path, monkeypatch) -> None:
+    from services.deadletter import usecases
+    from settings.runtime import reload_settings
+
+    _write(dl_dir, "20261030", AGGREGATE)
+    monkeypatch.setenv("NOTIFIER_DRY_RUN", "0")
+    monkeypatch.setenv("NOTIFIER_TYPES", "nosuchchannel")
+    monkeypatch.setenv("NOTIFIER_STRICT", "1")
+    reload_settings()
+
+    with pytest.raises(usecases.DeadletterReplayError, match="nosuchchannel"):
+        await usecases.replay_deadletter(SimpleNamespace(state=SimpleNamespace()), _pending(dl_dir)["aggregate_delivery_unknown"]["id"], user="admin")
+    assert usecases.list_deadletters()["pending"] == 1
+
+
+@pytest.mark.asyncio
+async def test_a_record_already_handled_is_not_replayed_again(dl_dir: Path, monkeypatch) -> None:
+    # 两个标签页：一个已经补发，另一个还显示「补发」按钮
+    from services.deadletter import usecases
+
+    _write(dl_dir, "20261030", AGGREGATE)
+    target = _pending(dl_dir)["aggregate_delivery_unknown"]["id"]
+    sent: list[str] = []
+
+    class _Channel:
+        async def send(self, content) -> None:
+            sent.append(content.text)
+
+    monkeypatch.setattr(usecases, "_replay_channel", lambda app: _Channel())
+    app = SimpleNamespace(state=SimpleNamespace())
+    await usecases.replay_deadletter(app, target, user="admin")
+
+    with pytest.raises(usecases.DeadletterReplayError, match="已经") as caught:
+        await usecases.replay_deadletter(app, target, user="admin")
+    assert caught.value.code == "DEADLETTER_ALREADY_HANDLED"
+    assert len(sent) == 1
+
+
+@pytest.mark.asyncio
+async def test_two_replays_of_the_same_record_at_once_send_only_once(dl_dir: Path, monkeypatch) -> None:
+    from services.deadletter import usecases
+
+    _write(dl_dir, "20261030", AGGREGATE)
+    target = _pending(dl_dir)["aggregate_delivery_unknown"]["id"]
+    sent: list[str] = []
+    release = asyncio.Event()
+
+    class _Slow:
+        async def send(self, content) -> None:
+            sent.append(content.text)
+            await release.wait()
+
+    monkeypatch.setattr(usecases, "_replay_channel", lambda app: _Slow())
+    app = SimpleNamespace(state=SimpleNamespace())
+    first = asyncio.create_task(usecases.replay_deadletter(app, target, user="admin"))
+    for _ in range(50):
+        if sent:
+            break
+        await asyncio.sleep(0.01)
+    assert sent, "第一次补发没开始"
+
+    try:
+        with pytest.raises(usecases.DeadletterReplayError, match="正在补发") as caught:
+            await asyncio.wait_for(usecases.replay_deadletter(app, target, user="admin"), timeout=2)
+        assert caught.value.code == "DEADLETTER_REPLAY_BUSY"
+    finally:
+        release.set()
+        await first
+    assert len(sent) == 1
+
+
+@pytest.mark.asyncio
+async def test_dismissing_a_record_that_was_already_resent_keeps_the_resend(dl_dir: Path, monkeypatch) -> None:
+    from services.deadletter import usecases
+
+    _write(dl_dir, "20261030", AGGREGATE)
+    target = _pending(dl_dir)["aggregate_delivery_unknown"]["id"]
+
+    class _Channel:
+        async def send(self, content) -> None:
+            return None
+
+    monkeypatch.setattr(usecases, "_replay_channel", lambda app: _Channel())
+    await usecases.replay_deadletter(SimpleNamespace(state=SimpleNamespace()), target, user="admin")
+
+    usecases.dismiss_deadletter(target, user="other")
+
+    handled = {item["id"]: item for item in usecases.list_deadletters(include_handled=True)["items"]}[target]["handled"]
+    assert handled["action"] == "resent" and handled["user"] == "admin"
+
+
+@pytest.mark.asyncio
+async def test_a_channel_timeout_during_resend_counts_as_maybe_delivered(dl_dir: Path, monkeypatch) -> None:
+    # 多渠道发送给每个渠道限时（asyncio.wait_for）：超时抛的是裸 TimeoutError，请求可能已经到了 TG
+    from notifier.notifiers.composite import CompositeNotifier
+    from services.deadletter import usecases
+
+    flushed = {**AGGREGATE, "reason": "aggregate_flush_failed"}
+    _write(dl_dir, "20261030", flushed)
+
+    class _Slow:
+        async def send(self, content) -> None:
+            await asyncio.sleep(5)
+
+    class _Fast:
+        async def send(self, content) -> None:
+            return None
+
+    channel = CompositeNotifier([_Slow(), _Fast()], timeout_sec=0.05)
+    monkeypatch.setattr(usecases, "_replay_channel", lambda app: channel)
+
+    with pytest.raises(usecases.DeadletterReplayError, match="TimeoutError") as caught:
+        await usecases.replay_deadletter(SimpleNamespace(state=SimpleNamespace()), _pending(dl_dir)["aggregate_flush_failed"]["id"], user="admin")
+    assert caught.value.code == "DEADLETTER_RESEND_UNKNOWN"
+    assert _pending(dl_dir)["aggregate_flush_failed"]["maybe_delivered"] is True
+
+
+@pytest.mark.asyncio
+async def test_a_resend_that_takes_too_long_stops_waiting_and_counts_as_maybe_delivered(dl_dir: Path, monkeypatch) -> None:
+    # 补发有总时限：不能让这一条一直「正在补发」，前端也要在它之前拿到结果
+    from services.deadletter import usecases
+
+    flushed = {**AGGREGATE, "reason": "aggregate_flush_failed"}
+    _write(dl_dir, "20261030", flushed)
+    monkeypatch.setattr(usecases, "_RESEND_TIMEOUT_SEC", 0.05)
+
+    class _Stuck:
+        async def send(self, content) -> None:
+            await asyncio.sleep(2)
+
+    monkeypatch.setattr(usecases, "_replay_channel", lambda app: _Stuck())
+
+    with pytest.raises(usecases.DeadletterReplayError) as caught:
+        await asyncio.wait_for(
+            usecases.replay_deadletter(SimpleNamespace(state=SimpleNamespace()), _pending(dl_dir)["aggregate_flush_failed"]["id"], user="admin"),
+            timeout=1,
+        )
+    assert caught.value.code == "DEADLETTER_RESEND_UNKNOWN"
+    assert _pending(dl_dir)["aggregate_flush_failed"]["maybe_delivered"] is True
+
+
+@pytest.mark.asyncio
+async def test_resend_interrupted_midway_is_recorded_as_maybe_delivered(dl_dir: Path, monkeypatch) -> None:
+    # 请求被打断（服务在停）：可能已经到了 TG，下次补发要先核对；也不能一直卡在「正在补发」
+    from services.deadletter import usecases
+
+    flushed = {**AGGREGATE, "reason": "aggregate_flush_failed"}
+    _write(dl_dir, "20261030", flushed)
+    target = _pending(dl_dir)["aggregate_flush_failed"]["id"]
+    started = asyncio.Event()
+
+    class _Hangs:
+        async def send(self, content) -> None:
+            started.set()
+            await asyncio.Event().wait()
+
+    monkeypatch.setattr(usecases, "_replay_channel", lambda app: _Hangs())
+    app = SimpleNamespace(state=SimpleNamespace())
+    task = asyncio.create_task(usecases.replay_deadletter(app, target, user="admin"))
+    await asyncio.wait_for(started.wait(), timeout=2)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    item = _pending(dl_dir)["aggregate_flush_failed"]
+    assert item["handled"] is None and item["maybe_delivered"] is True
+
+    class _Channel:
+        async def send(self, content) -> None:
+            return None
+
+    monkeypatch.setattr(usecases, "_replay_channel", lambda app: _Channel())
+    assert await usecases.replay_deadletter(app, target, user="admin") == {"ok": True, "action": "resent"}
+
+
+@pytest.mark.asyncio
+async def test_after_an_unknown_resend_the_record_can_still_be_resent_or_dismissed(dl_dir: Path, monkeypatch) -> None:
+    # 结果不明只是提示先核对：核对后没收到可以再补发，收到了可以标记处理
+    from notifier.errors import RetryableNotifyError
+    from services.deadletter import usecases
+
+    flushed = {**AGGREGATE, "reason": "aggregate_flush_failed"}
+    _write(dl_dir, "20261030", AGGREGATE, flushed)
+    ids = {reason: item["id"] for reason, item in _pending(dl_dir).items()}
+    sent: list[str] = []
+    state = {"down": True}
+
+    class _Flaky:
+        async def send(self, content) -> None:
+            if state["down"]:
+                raise RetryableNotifyError("Telegram transient failure status=502", not_delivered=False)
+            sent.append(content.text)
+
+    monkeypatch.setattr(usecases, "_replay_channel", lambda app: _Flaky())
+    app = SimpleNamespace(state=SimpleNamespace())
+    for record_id in ids.values():
+        with pytest.raises(usecases.DeadletterReplayError):
+            await usecases.replay_deadletter(app, record_id, user="admin")
+    state["down"] = False
+
+    assert await usecases.replay_deadletter(app, ids["aggregate_delivery_unknown"], user="admin") == {"ok": True, "action": "resent"}
+    usecases.dismiss_deadletter(ids["aggregate_flush_failed"], user="admin")
+
+    assert sent == ["📺 三体 S01E01-E03"]
+    assert usecases.list_deadletters()["pending"] == 0
+
+
+def test_the_page_waits_longer_for_a_resend_than_the_resend_time_limit() -> None:
+    # 前端先超时的话只能说「没等到结果」；按后端时限多等一会儿，总能拿到补发的真实结果
+    import re
+
+    from services.deadletter import usecases
+
+    api_ts = Path(__file__).resolve().parents[2] / "frontend" / "src" / "features" / "config" / "api.ts"
+    found = re.search(r"deadletterReplay:\s*([\d_]+)", api_ts.read_text(encoding="utf-8"))
+    assert found, "CONFIG_TIMEOUTS.deadletterReplay 不见了"
+    assert int(found.group(1).replace("_", "")) >= (usecases._RESEND_TIMEOUT_SEC + 10) * 1000
+
+
+def test_unknown_or_changed_record_ids_are_not_found(dl_dir: Path) -> None:
+    from services.deadletter import usecases
+
+    _write(dl_dir, "20261030", WEBHOOK)
+    real = _pending(dl_dir)["delivery_unknown"]["id"]
+    day, line, digest = real.split(":")
+
+    for bad in ("../../etc/passwd", f"{day}:{line}:{'0' * len(digest)}", f"{day}:99:{digest}", "20261031:0:abcdef012345"):
+        with pytest.raises(usecases.DeadletterNotFoundError):
+            usecases.dismiss_deadletter(bad, user="admin")
+
+
+@pytest.mark.asyncio
+async def test_worker_requeue_for_replay_skips_the_enqueue_dedup(monkeypatch, tmp_path: Path) -> None:
+    # 原来那次入队已经记了去重：照常入队会被当成重复丢掉。人工确认没收到后补发，不能再被去重挡住
+    from notifier.worker import NotificationWorker
+    from ports.worker import EnqueueStatus
+    from settings.runtime import reload_settings
+
+    handled: list[dict[str, Any]] = []
+    done = asyncio.Event()
+
+    async def handler(payload: dict[str, Any]) -> None:
+        handled.append(payload)
+        if len(handled) == 2:
+            done.set()
+
+    monkeypatch.setenv("NOTIFIER_WORKER_CONCURRENCY", "1")
+    monkeypatch.setenv("NOTIFIER_DEADLETTER_DIR", str(tmp_path / "deadletter"))
+    reload_settings()
+    worker = NotificationWorker(handler=handler)
+    await worker.start()
+    payload = {"Event": "library.new", "Item": {"Id": "42", "Name": "沙丘 2", "Type": "Movie"}}
+    try:
+        first = await worker.enqueue(dict(payload))
+        again = await worker.enqueue(dict(payload))
+        assert worker.requeue_for_replay({**payload, "_trace_id": "old"}) is True
+        await asyncio.wait_for(done.wait(), timeout=2)
+    finally:
+        await worker.stop()
+
+    assert first.status == EnqueueStatus.OK
+    assert again.status == EnqueueStatus.DUPLICATE
+    assert [p["Item"]["Id"] for p in handled] == ["42", "42"]
+    # 补发是新的一次处理，不沿用死信里旧的 trace_id
+    assert handled[1].get("_trace_id") != "old"
+
+
+def _route_app(monkeypatch, *, admin: bool):
+    import admin.routes_deadletter as routes_deadletter
+    from core.bootstrap import create_app
+
+    app = create_app()
+    if admin:
+        app.dependency_overrides[routes_deadletter.get_admin_user] = lambda: "admin"
+    return app
+
+
+def test_deadletter_routes_need_an_admin_session(dl_dir: Path, monkeypatch) -> None:
+    from fastapi.testclient import TestClient
+
+    client = TestClient(_route_app(monkeypatch, admin=False), raise_server_exceptions=False)
+
+    assert client.get("/admin/api/deadletters").status_code == 401
+    assert client.post("/admin/api/deadletters/20261030:0:abcdef012345/dismiss").status_code in (401, 403)
+
+
+def test_deadletter_routes_list_dismiss_and_report_errors(dl_dir: Path, monkeypatch) -> None:
+    from fastapi.testclient import TestClient
+
+    _write(dl_dir, "20261030", WEBHOOK, DIRECT)
+    # 不进 lifespan：通知队列没启动
+    client = TestClient(_route_app(monkeypatch, admin=True), raise_server_exceptions=False)
+
+    listed = client.get("/admin/api/deadletters").json()["data"]
+    assert listed["pending"] == 2
+    target = next(item["id"] for item in listed["items"] if item["reason"] == "delivery_unknown")
+
+    replay = client.post(f"/admin/api/deadletters/{target}/replay")
+    assert replay.status_code == 409
+    assert replay.json()["error"]["code"] == "DEADLETTER_REPLAY_FAILED"
+    assert "通知队列" in replay.json()["error"]["message"]
+
+    # 前端 encodeURIComponent 后发的是 %3A
+    dismissed = client.post(f"/admin/api/deadletters/{quote(target, safe='')}/dismiss")
+    assert dismissed.status_code == 200 and dismissed.json()["success"] is True
+    assert client.get("/admin/api/deadletters").json()["data"]["pending"] == 1
+    # 另一个标签页已经处理过：仍是 409，但错误码不同，前端据此刷新列表而不是报「补发失败」
+    again = client.post(f"/admin/api/deadletters/{target}/replay")
+    assert again.status_code == 409
+    assert again.json()["error"]["code"] == "DEADLETTER_ALREADY_HANDLED"
+    missing = client.post("/admin/api/deadletters/20261030:9:abcdef012345/dismiss")
+    assert missing.status_code == 404
+    assert missing.json()["error"]["code"] == "DEADLETTER_NOT_FOUND"

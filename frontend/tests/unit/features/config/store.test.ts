@@ -28,6 +28,7 @@ function createMockApi(): {
     testsMediahelp: ReturnType<typeof vi.fn>
     testsNotifier: ReturnType<typeof vi.fn>
     testsWebhook: ReturnType<typeof vi.fn>
+    deadletterList: ReturnType<typeof vi.fn>
   }
 } {
   const mocks = {
@@ -37,6 +38,7 @@ function createMockApi(): {
     testsMediahelp: vi.fn(),
     testsNotifier: vi.fn(),
     testsWebhook: vi.fn(),
+    deadletterList: vi.fn(),
   }
   const api: ConfigApi = {
     config: {
@@ -63,6 +65,11 @@ function createMockApi(): {
       runCheckin: vi.fn(),
       startCheckinAll: vi.fn(),
       checkinJob: vi.fn(),
+    },
+    deadletters: {
+      list: mocks.deadletterList,
+      replay: vi.fn(),
+      dismiss: vi.fn(),
     },
     migration: {
       export: vi.fn(),
@@ -1109,6 +1116,31 @@ describe('useConfigStore', () => {
 
       expect(store.current['settings_emby_base_url']).toBe('http://imported.local')
       expect(store.current['unknown_field']).toBeUndefined()
+    })
+  })
+
+  describe('refreshDeadletterPending', () => {
+    it('读到待处理的死信条数', async () => {
+      currentMockApi.mocks.deadletterList.mockResolvedValue({
+        items: [],
+        pending: 4,
+        truncated: false,
+      })
+
+      const store = await getStore()
+      await store.refreshDeadletterPending()
+
+      expect(store.deadletterPending).toBe(4)
+    })
+
+    it('读不到：保持原来的数字，不抛错', async () => {
+      currentMockApi.mocks.deadletterList.mockRejectedValue(new Error('网络异常'))
+
+      const store = await getStore()
+      store.deadletterPending = 2
+      await expect(store.refreshDeadletterPending()).resolves.toBeUndefined()
+
+      expect(store.deadletterPending).toBe(2)
     })
   })
 })

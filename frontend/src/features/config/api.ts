@@ -118,6 +118,27 @@ export interface ConfigSnapshot {
   [key: string]: unknown
 }
 
+// 通知死信（admin/routes_deadletter.py）。replay：webhook / content 放回通知队列重新发；aggregate 直接发；
+// none 没有可补发的内容，只能标记已处理。maybe_delivered：送达不明，可能已经到了，补发前先去 TG 核对。
+export interface DeadletterItem {
+  id: string
+  ts: number
+  reason: string
+  reason_text: string
+  maybe_delivered: boolean
+  title: string
+  attempts: number
+  error: string
+  replay: 'webhook' | 'content' | 'aggregate' | 'none'
+  handled: { action: 'resent' | 'requeued' | 'dismissed'; user: string; at: number } | null
+}
+
+export interface DeadletterList {
+  items: DeadletterItem[]
+  pending: number
+  truncated: boolean
+}
+
 // 反向代理没配可信时的观察（core/webhook_security.py get_proxy_header_hint）：只读，不能保存。
 // GET 配置时在 config.settings.webhook_proxy_hint 返回，按当前配置重算，配好后变成 null。
 export interface WebhookProxyHint {
@@ -281,6 +302,8 @@ export const CONFIG_TIMEOUTS = {
   mediahelp: 35_000,
   // HDHive 单个账号要登录、找动作 ID、签到，每步 20 秒左右，失败还会重试
   hdhiveAccount: 120_000,
+  // 补发合并通知要下载封面、传图、分段发，后端最多等 100 秒（services/deadletter/usecases.py _RESEND_TIMEOUT_SEC）
+  deadletterReplay: 120_000,
 } as const
 
 export function useConfigApi() {
@@ -407,6 +430,29 @@ export function useConfigApi() {
           await api.get('/admin/api/hdhive/checkin/job'),
         )
         return data?.job ?? null
+      },
+    },
+    deadletters: {
+      async list(input: { includeHandled?: boolean } = {}) {
+        return unwrap<DeadletterList>(
+          await api.get(
+            '/admin/api/deadletters',
+            input.includeHandled ? { include_handled: 1 } : undefined,
+          ),
+        )
+      },
+      // 没补发成功时后端回 409，消息里写了原因；错误码见 admin/routes_deadletter.py（DeadletterInbox 按码提示）
+      async replay(id: string) {
+        return unwrap<{ ok?: boolean; action?: 'resent' | 'requeued' }>(
+          await api.post(
+            `/admin/api/deadletters/${encodeURIComponent(id)}/replay`,
+            {},
+            { timeoutMs: CONFIG_TIMEOUTS.deadletterReplay },
+          ),
+        )
+      },
+      async dismiss(id: string) {
+        await api.post(`/admin/api/deadletters/${encodeURIComponent(id)}/dismiss`, {})
       },
     },
     migration: {

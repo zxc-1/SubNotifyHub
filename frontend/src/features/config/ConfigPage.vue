@@ -219,6 +219,7 @@ function importConfig(): void {
 onMounted(() => {
   window.addEventListener('beforeunload', onBeforeUnload)
   void store.loadConfig()
+  void store.refreshDeadletterPending()
 })
 onBeforeUnmount(() => {
   window.removeEventListener('beforeunload', onBeforeUnload)

@@ -18,6 +18,7 @@ from .routes_crawler import router as crawler_router
 from .routes_crawler_api import router as crawler_api_router
 from .routes_crawler_import_api import router as crawler_import_api_router
 from .routes_dashboard_api import router as dashboard_api_router
+from .routes_deadletter import router as deadletter_router
 from .routes_dedup import router as dedup_router
 from .routes_dedup_api import router as dedup_api_router
 from .routes_failed_updates import router as failed_updates_router
@@ -42,6 +43,7 @@ router.include_router(cloud115_router)
 router.include_router(mediahelp_router)
 router.include_router(netdisk_rapid_router)
 router.include_router(failed_updates_router)
+router.include_router(deadletter_router)
 router.include_router(hotlist_router)
 router.include_router(dashboard_api_router)
 router.include_router(dedup_router)

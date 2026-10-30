@@ -29,6 +29,7 @@ const mockStore = {
   lastSavedAt: ref(Date.now()),
   unreadableSecrets: ref([]),
   loadConfig: vi.fn(),
+  refreshDeadletterPending: vi.fn(),
   probeAll: vi.fn(),
   saveConfig: vi.fn(),
   discard: vi.fn(),
@@ -204,6 +205,8 @@ describe('ConfigPage', () => {
       await vi.advanceTimersByTimeAsync(500)
 
       expect(mockStore.probeAll).not.toHaveBeenCalled()
+      // 左侧「通知器」上的死信条数：进页面就读一次，不用先打开通知器面板
+      expect(mockStore.refreshDeadletterPending).toHaveBeenCalledTimes(1)
 
       wrapper.unmount()
     } finally {

@@ -305,6 +305,17 @@ export const useConfigStore = defineStore('config', () => {
   // 反向代理没配可信的观察：只读，不进 original/current，不参与「未保存」和提交
   const webhookProxyHint = ref<WebhookProxyHint | null>(null)
 
+  // 没处理的通知死信条数：左侧「通知器」上显示，不用打开面板也看得到
+  const deadletterPending = ref(0)
+
+  async function refreshDeadletterPending(): Promise<void> {
+    try {
+      deadletterPending.value = Number((await api.deadletters.list())?.pending ?? 0)
+    } catch {
+      // 只是一个提醒数字：读不到就保持原样（初始 0 不显示），不影响配置页
+    }
+  }
+
   // 各服务连接状态
   const services = reactive<Record<ServiceId, ServiceState>>({
     ...createInitialServiceStates(),
@@ -568,6 +579,7 @@ export const useConfigStore = defineStore('config', () => {
     hdhiveCheckinJobId,
     unreadableSecrets,
     webhookProxyHint,
+    deadletterPending,
     dirtyKeys,
     dirtyCount,
     dirtyByServiceMap,
@@ -580,6 +592,7 @@ export const useConfigStore = defineStore('config', () => {
     discard,
     setField,
     revertFields,
+    refreshDeadletterPending,
     setActiveService,
     applyHdhiveCheckinResults,
     setServiceState,

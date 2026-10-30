@@ -239,6 +239,26 @@ class NotificationWorker:
     async def enqueue(self, payload: Any) -> EnqueueResult:
         return await worker_enqueue_flow.enqueue(self, payload)
 
+    def requeue_for_replay(self, payload: Any) -> bool:
+        """把死信里的通知放回队列补发（配置页「补发」）；队列满或已停止返回 False。
+
+        不查入队去重：原来那次入队已经记了，照常入队会被当成重复丢掉。调用方负责让人先确认没收到。
+        不沿用死信里旧的 trace_id：这是新的一次处理。
+        """
+        if self._stopped:
+            return False
+        if isinstance(payload, dict):
+            payload = {key: value for key, value in payload.items() if key != "_trace_id"}
+        state = self.build_worker_state(payload)
+        if state.envelope is None:
+            return False
+        try:
+            self._queue.put_nowait(state.envelope)
+        except asyncio.QueueFull:
+            return False
+        self._record_enqueue_success(state.envelope)
+        return True
+
     async def _delayed_requeue(self, env: TaskEnvelope, delay: float) -> None:
         """Sleep for delay seconds and then re-enqueue the task.
 

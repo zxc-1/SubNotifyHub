@@ -15,6 +15,7 @@ import CfgNote from '../CfgNote.vue'
 import CfgHero from '../CfgHero.vue'
 import BrandLogo from '@/components/BrandLogo.vue'
 import SwitchTrack from '../SwitchTrack.vue'
+import DeadletterInbox from '../DeadletterInbox.vue'
 import { useConfigStore } from '../../store'
 import { formatSeconds } from '../../probe'
 import { ICON } from '../../icons'
@@ -472,6 +473,8 @@ async function onTest(): Promise<void> {
             />
           </div>
         </div>
+
+        <DeadletterInbox />
       </section>
     </div>
   </article>
