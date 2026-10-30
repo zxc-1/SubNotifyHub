@@ -4,6 +4,7 @@ import json
 
 import pytest
 
+from core.env_secrets import open_env_values
 from core.runtime_env import get_env_path
 from core.storage import load_env_file
 
@@ -57,7 +58,9 @@ def test_migrate_moves_cd2_overrides_into_env_and_clears_json(_overrides_path):
     assert env["CRAWLER_DELIVER_CD2_MODE"] == "grpc"
     assert env["CRAWLER_DELIVER_CD2_BASE_URL"] == "http://cd2.local:19798"
     assert env["CRAWLER_DELIVER_CD2_USERNAME"] == "alice"
-    assert env["CRAWLER_DELIVER_CD2_PASSWORD"] == "pw-secret"
+    # 账号密码写进 .env 时加密保存（core/env_secrets.py），解密后才是原值
+    assert env["CRAWLER_DELIVER_CD2_PASSWORD"].startswith("enc:v1:")
+    assert open_env_values(env, keep_unreadable=False)["CRAWLER_DELIVER_CD2_PASSWORD"] == "pw-secret"
     assert env["CRAWLER_DELIVER_CD2_GRPC_ADDR"] == "cd2.local:19797"
     assert env["CRAWLER_DELIVER_CD2_TOKEN"] == "tk-secret"
     assert env["CRAWLER_DELIVER_CD2_CLOUD_NAME"] == "115网盘"

@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse
 
 from api.responses import ErrorCodes, error_response, success_response
 from application.errors import AppError
+from core.env_secrets import SEALED_ENV_KEYS
 from core.exceptions.base import ValidationError as AppValidationError
 from core.logging import get_biz_logger_adapter
 from core.runtime_env import get_env_path
@@ -188,6 +189,9 @@ async def debug_plugins(request: Request) -> JSONResponse:
 
 def _is_sensitive_key(key: str) -> bool:
     k = (key or "").upper()
+    # 加密保存的账号密码一律遮挡：HDHIVE_ACCOUNTS 是带密码的 JSON，键名里没有 PASSWORD
+    if k in SEALED_ENV_KEYS:
+        return True
     return any(
         x in k
         for x in (

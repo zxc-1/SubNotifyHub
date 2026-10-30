@@ -20,7 +20,7 @@ from bootstrap.request_logging import add_request_logging_middleware
 from core.env_utils import env_int
 from core.exceptions.base import ConfigurationError
 from core.exceptions.policy import build_runtime_policy_details, runtime_policy_log_kwargs
-from core.legacy_migrations import migrate_env_local_to_env
+from core.legacy_migrations import migrate_env_local_to_env, seal_plaintext_env_secrets
 from core.logging import get_biz_logger, init_logging, log_ok, log_run
 from core.middleware.response_envelope import add_response_envelope_middleware
 from core.plugins import load_plugins
@@ -275,8 +275,10 @@ def _mount_spa_assets(app: FastAPI, base_dir: Path) -> None:
     )
 
 
-def _run_startup_env_migrations() -> None:
+def _run_startup_env_migrations() -> list[str]:
     """启动期一次性 env 迁移（最佳努力），必须在首次构建 Settings 单例之前完成。
+
+    返回这次改为加密保存的键：这里还没 init_logging，INFO 会被丢掉，由 create_app 在日志就绪后记。
 
     - Backward-compat: v1.5.x used ENV_LOCAL_PATH (.env.local). v1.6.x uses a
       single ENV_PATH (.env). Migrate legacy keys so upgrades don't look like a
@@ -284,6 +286,8 @@ def _run_startup_env_migrations() -> None:
     - cd2 投递配置已迁移到统一配置中心（.env + pydantic Settings）。把历史上存放
       在 crawler_overrides.json 的 deliver_cd2 块一次性搬进 .env（幂等、最佳努力），
       避免已部署用户的 cd2 配置在升级后“看起来被清空”。
+    - 账号密码改为加密保存：把 .env 里还是明文的就地换成密文。放在上面两项之后，
+      它们带进来的明文也一起加密。
     - 上面的迁移会写入 .env。但 import 期的副作用（如 forward_bridge.auth 在模块
       加载时调用 get_settings()）可能已用“迁移前”的 .env 构建并缓存了全局 Settings
       单例。这里强制 best-effort 重载，丢弃陈旧单例、按迁移后的 .env 重建，否则首次
@@ -292,13 +296,27 @@ def _run_startup_env_migrations() -> None:
 
     migrate_env_local_to_env()
     migrate_cd2_overrides_to_env()
+    sealed = seal_plaintext_env_secrets()
     reload_settings()
+    return sealed
+
+
+def _init_logging_after_migrations(log_level: str, sealed_env_keys: list[str]) -> None:
+    """初始化日志，再补记启动迁移的结果：迁移跑在日志初始化之前，当时的 INFO 会被丢掉。"""
+    init_logging(log_level)
+    if not sealed_env_keys:
+        return
+    log_ok(
+        biz,
+        f"✅ 已把 .env 里 {len(sealed_env_keys)} 项账号密码改为加密保存：{'、'.join(sealed_env_keys)}。"
+        "降级到旧镜像前先运行 tools.env_secrets decrypt --apply。",
+    )
 
 
 def create_app() -> FastAPI:
     """Create the FastAPI app (logging, wiring, routers, lifespan)."""
 
-    _run_startup_env_migrations()
+    sealed_env_keys = _run_startup_env_migrations()
 
     s = get_settings()
     # Explicitly bind the singleton instance so all modules share the same object
@@ -307,7 +325,7 @@ def create_app() -> FastAPI:
     # Bind settings provider port (P1): deeper layers depend on ports.settings_provider.
     settings_provider = get_settings
     set_settings_provider(settings_provider)
-    init_logging(s.LOG_LEVEL)
+    _init_logging_after_migrations(s.LOG_LEVEL, sealed_env_keys)
 
     # Forward bridge (optional)
     forward_app_local = None

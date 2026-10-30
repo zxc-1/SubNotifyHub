@@ -6,6 +6,7 @@ from inspect import Parameter, isawaitable, signature
 from typing import Any, Callable, Iterable, Mapping
 
 from core.admin_settings import ENV_PATH
+from core.env_secrets import open_env_values
 from core.logging.admin_ops import log_fetch, log_ok, log_run, logger
 from core.storage import load_env_file, update_env_file
 from ports.settings_provider import get_settings, reload_settings, reload_settings_strict
@@ -188,8 +189,9 @@ class AdminConfigUsecase:
         return {"config": config}
 
     async def _load_old_env_snapshot(self) -> dict[str, str] | None:
+        # 先解密：「密码留空沿用旧密码」、变更判断、脱敏值跳过都按明文比较；解不开的保留密文，回滚时原样写回。
         try:
-            return dict(await _maybe_await(self.env_loader()) or {})
+            return open_env_values(dict(await _maybe_await(self.env_loader()) or {}), keep_unreadable=True)
         except Exception as exc:
             if hasattr(self.logger, "warn"):
                 self.logger.warn(
