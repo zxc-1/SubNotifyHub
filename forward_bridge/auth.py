@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import dataclass
 from typing import Dict, Optional
 
 import httpx
@@ -126,14 +127,59 @@ def mediahelp_headers(with_auth: bool = True) -> Dict[str, str]:
     return headers
 
 
-async def login_mediahelp(username: str, password: str) -> bool:
+@dataclass(frozen=True)
+class MediaHelpLoginOutcome:
+    """一次 MediaHelp 登录的结论。
+
+    unreachable：连接失败、超时、5xx，说明 MediaHelp 没在正常应答，不代表账号密码错；
+    ok=False 且 unreachable=False：MediaHelp 拒绝了这次登录（或回了解析不了的响应），按登录失败处理。
+    """
+
+    ok: bool
+    unreachable: bool = False
+    status_code: int | None = None
+    reason: str = ""
+
+
+async def _store_login_token(resp: httpx.Response, username: str, password: str) -> MediaHelpLoginOutcome:
+    try:
+        j = resp.json()
+    except Exception:
+        biz.warn(
+            "⚠️ MediaHelp 登录失败：响应不是合法 JSON。建议检查 MediaHelp 是否返回了 HTML/错误页或代理拦截。",
+            body_snip=(resp.text or "")[:300],
+        )
+        return MediaHelpLoginOutcome(ok=False, status_code=resp.status_code, reason="invalid_json")
+    token = ((j.get("data") or {}) if isinstance(j, dict) else {}).get("access_token")
+    if not token:
+        biz.warn(
+            "⚠️ MediaHelp 登录失败：响应中缺少 access_token。建议检查 MediaHelp 接口版本与返回结构。",
+            stage="mediahelp_login",
+            reason="missing_access_token",
+        )
+        return MediaHelpLoginOutcome(ok=False, status_code=resp.status_code, reason="missing_access_token")
+
+    token_stored = await asyncio.to_thread(set_mediahelp_token, token, persist=True, source="mediahelp_login")
+    if not token_stored:
+        biz.warn(
+            "⚠️ MediaHelp 登录失败：access_token 已返回但运行时 token 写入失败。建议检查状态文件权限与磁盘可写性。",
+            stage="mediahelp_login",
+            reason="token_store_failed",
+        )
+        return MediaHelpLoginOutcome(ok=False, status_code=resp.status_code, reason="token_store_failed")
+    get_mediahelp_state().set_login_credentials(username, password)
+    return MediaHelpLoginOutcome(ok=True, status_code=resp.status_code)
+
+
+async def _login_mediahelp(username: str, password: str) -> MediaHelpLoginOutcome:
+    """请求 MediaHelp 登录；连接失败、超时照旧抛出（重试用完之后），由调用方决定怎么算。"""
     if not username or not password:
-        return False
+        return MediaHelpLoginOutcome(ok=False, reason="empty_credentials")
 
     url = mh_abs_url("/api/v1/auth/login")
     if not (url.startswith("http://") or url.startswith("https://")):
         log("❌ MediaHelp 登录失败：MEDIAHELP_BASE 未配置或无效，无法构造登录地址。请配置 MEDIAHELP_BASE 后重试。")
-        return False
+        return MediaHelpLoginOutcome(ok=False, reason="invalid_base_url")
 
     client = await get_http_client()
     retry_config = get_retry_config(RetryCategory.EXTERNAL_SERVICE)
@@ -149,6 +195,14 @@ async def login_mediahelp(username: str, password: str) -> bool:
             backoff=retry_config.backoff,
             log_ctx="mediahelp:login",
         )
+        if resp.status_code >= 500:
+            biz.warn(
+                "⚠️ MediaHelp 登录未完成：MediaHelp 返回 %s（服务端错误），不是账号密码的问题。建议检查 MediaHelp 服务状态与日志。",
+                resp.status_code,
+                status=resp.status_code,
+                body_snip=(resp.text or "")[:300],
+            )
+            return MediaHelpLoginOutcome(ok=False, unreachable=True, status_code=resp.status_code, reason=f"http_{resp.status_code}")
         if resp.status_code != 200:
             biz.warn(
                 "⚠️ MediaHelp 登录失败：返回状态码=%s。建议检查账号密码与 MediaHelp 服务状态。",
@@ -156,34 +210,8 @@ async def login_mediahelp(username: str, password: str) -> bool:
                 status=resp.status_code,
                 body_snip=(resp.text or "")[:300],
             )
-            return False
-        try:
-            j = resp.json()
-        except Exception:
-            biz.warn(
-                "⚠️ MediaHelp 登录失败：响应不是合法 JSON。建议检查 MediaHelp 是否返回了 HTML/错误页或代理拦截。",
-                body_snip=(resp.text or "")[:300],
-            )
-            return False
-        token = ((j.get("data") or {}) if isinstance(j, dict) else {}).get("access_token")
-        if not token:
-            biz.warn(
-                "⚠️ MediaHelp 登录失败：响应中缺少 access_token。建议检查 MediaHelp 接口版本与返回结构。",
-                stage="mediahelp_login",
-                reason="missing_access_token",
-            )
-            return False
-
-        token_stored = await asyncio.to_thread(set_mediahelp_token, token, persist=True, source="mediahelp_login")
-        if not token_stored:
-            biz.warn(
-                "⚠️ MediaHelp 登录失败：access_token 已返回但运行时 token 写入失败。建议检查状态文件权限与磁盘可写性。",
-                stage="mediahelp_login",
-                reason="token_store_failed",
-            )
-            return False
-        get_mediahelp_state().set_login_credentials(username, password)
-        return True
+            return MediaHelpLoginOutcome(ok=False, status_code=resp.status_code, reason=f"http_{resp.status_code}")
+        return await _store_login_token(resp, username, password)
     finally:
         if resp is not None:
             try:
@@ -193,4 +221,21 @@ async def login_mediahelp(username: str, password: str) -> bool:
                     "ℹ️ 关闭 HTTP 响应失败：连接释放异常但不影响主流程。建议关注是否存在连接泄漏。",
                     error=type(e).__name__,
                 )
-                pass
+
+
+async def login_mediahelp(username: str, password: str) -> bool:
+    """登录 MediaHelp 并缓存 token。连接失败、超时会抛出；只需要成败的调用方（401 后自动重登）用这个。"""
+    return (await _login_mediahelp(username, password)).ok
+
+
+async def login_mediahelp_outcome(username: str, password: str) -> MediaHelpLoginOutcome:
+    """和 login_mediahelp 一样，但把连接失败、超时、5xx 标成 unreachable，不抛出，测试登录据此区分「连不上」和「密码错」。"""
+    try:
+        return await _login_mediahelp(username, password)
+    except (httpx.RequestError, TimeoutError) as e:
+        biz.warn(
+            "⚠️ MediaHelp 登录未完成：连不上 MediaHelp（%s），不是账号密码的问题。建议检查 MediaHelp 是否在运行、MEDIAHELP_BASE 地址与网络。",
+            type(e).__name__,
+            error=type(e).__name__,
+        )
+        return MediaHelpLoginOutcome(ok=False, unreachable=True, reason=type(e).__name__)

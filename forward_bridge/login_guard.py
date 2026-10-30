@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 
 from fastapi import Request
 from fastapi.responses import JSONResponse
@@ -69,7 +70,15 @@ def rate_limited_response(retry_after: int) -> JSONResponse:
     )
 
 
-def admit_login_attempt(request: Request) -> tuple[str, JSONResponse | None]:
+@dataclass(frozen=True)
+class LoginAttempt:
+    key: str
+    # 放行时记下的那次失败；MediaHelp 连不上这类不怪用户的情况用它撤回（get_login_guard().release）
+    stamp: float | None
+    rejected: JSONResponse | None
+
+
+def admit_login_attempt(request: Request) -> LoginAttempt:
     """放行前先记一次失败，成功后再清零。
 
     检查和占位之间没有 await，同一来源并发的请求最多只有 MAX_FAILURES 个能打到 MediaHelp。
@@ -80,9 +89,8 @@ def admit_login_attempt(request: Request) -> tuple[str, JSONResponse | None]:
     if retry:
         # 只改这一组的结论行（⚠️ 而不是 ✅ 完成），不再单独记一条：被锁期间每个请求都会走到这里。
         biz.set_result("warn", "已拒绝（失败次数过多，429，未请求 MediaHelp）", 来源IP=key, retry_after=retry)
-        return key, rate_limited_response(retry)
-    guard.record_failure(key)
-    return key, None
+        return LoginAttempt(key, None, rate_limited_response(retry))
+    return LoginAttempt(key, guard.record_failure(key), None)
 
 
 def warn_if_locked(key: str, *, client_name: str) -> None:

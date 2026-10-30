@@ -13,6 +13,7 @@ import pytest
 
 from forward_bridge import config as forward_config
 from forward_bridge import login_guard, routes
+from tests.helpers.mediahelp_login import patch_mediahelp_login
 
 
 class _Clock:
@@ -64,7 +65,7 @@ def deps(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         refresh=AsyncMock(return_value=None),
     )
     monkeypatch.setattr(routes, "get_mediahelp_base", lambda: "http://mediahelp.local")
-    monkeypatch.setattr(routes, "login_mediahelp", ns.login)
+    patch_mediahelp_login(monkeypatch, ns.login)
     monkeypatch.setattr(routes, "notify_mediahelp", ns.notify)
     monkeypatch.setattr(routes, "persist_mediahelp_token_to_env", ns.persist)
     monkeypatch.setattr(routes, "refresh_sub_cache", ns.refresh)
