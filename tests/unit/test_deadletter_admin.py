@@ -454,7 +454,7 @@ async def test_a_channel_timeout_during_resend_counts_as_maybe_delivered(dl_dir:
     channel = CompositeNotifier([_Slow(), _Fast()], timeout_sec=0.05)
     monkeypatch.setattr(usecases, "_replay_channel", lambda app: channel)
 
-    with pytest.raises(usecases.DeadletterReplayError, match="TimeoutError") as caught:
+    with pytest.raises(usecases.DeadletterReplayError, match="秒内发完") as caught:
         await usecases.replay_deadletter(SimpleNamespace(state=SimpleNamespace()), _pending(dl_dir)["aggregate_flush_failed"]["id"], user="admin")
     assert caught.value.code == "DEADLETTER_RESEND_UNKNOWN"
     assert _pending(dl_dir)["aggregate_flush_failed"]["maybe_delivered"] is True

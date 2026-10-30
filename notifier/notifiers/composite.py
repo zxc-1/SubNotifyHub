@@ -9,6 +9,7 @@ from core.metrics import metrics
 from core.task_registry import create_task_logged
 from domain.models import NotificationContent
 
+from ..errors import RetryableNotifyError
 from .base import Notifier
 
 biz = get_biz_logger(__name__)
@@ -43,14 +44,26 @@ class CompositeNotifier(Notifier):
             return str(t)
         return n.__class__.__name__.lower()
 
+    async def _send_with_limit(self, n: Notifier, content: NotificationContent, name: str) -> None:
+        """超时（不管是这里的单渠道时限，还是渠道自己抛的）都说不准有没有发出去：按送达不明抛，worker 不会整条重发。
+
+        裸 TimeoutError 是 OSError，原样抛出去会被 worker 当成本地 IO 错误重试，下游可能收到两条。
+        """
+        try:
+            async with asyncio.timeout(self._timeout_sec if self._timeout_sec > 0 else None) as scope:
+                await n.send(content)
+        except TimeoutError as exc:
+            if scope.expired():
+                message = f"通知渠道 {name} 没在 {self._timeout_sec:g} 秒内发完，已不再等待；消息可能已经发出去了"
+            else:
+                message = f"通知渠道 {name} 发送超时；消息可能已经发出去了"
+            raise RetryableNotifyError(message, not_delivered=False) from exc
+
     async def _send_one(self, n: Notifier, content: NotificationContent) -> Tuple[str, float]:
         name = self._channel_name(n)
         t0 = time.perf_counter()
         try:
-            if self._timeout_sec > 0:
-                await asyncio.wait_for(n.send(content), timeout=self._timeout_sec)
-            else:
-                await n.send(content)
+            await self._send_with_limit(n, content, name)
             dt = (time.perf_counter() - t0) * 1000.0
             try:
                 metrics.observe("notify_channel_send_ms", dt, labels={"channel": name})
