@@ -131,7 +131,7 @@ async def _relogin_and_retry(
         biz.warn_once("⚠️ 非关键异常已忽略：发送未认证通知失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。", 状态码=401)
     st = get_mediahelp_state()
     outcome = await login_mediahelp_outcome(st.login_username, st.login_password)  # type: ignore[arg-type]
-    if outcome.unreachable:
+    if not outcome.ok and not outcome.counts_as_login_failure:
         warn_relogin_not_done(outcome)
         return resp
     if not outcome.ok:

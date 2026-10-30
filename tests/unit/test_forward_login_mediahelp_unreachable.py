@@ -1,4 +1,7 @@
-"""MediaHelp 连不上（连接失败、超时、5xx）不算密码错：不计入限流、不发「MediaHelp 登录失败」通知。
+"""只有 MediaHelp 明确拒绝才算登录失败（计入限流、发「MediaHelp 登录失败」通知）。
+
+连不上（连接失败、超时、5xx）、MediaHelp 限流（429）、响应不是预期的登录结果（404 等其它 4xx、200 但不是 JSON）、
+本地写 token 失败，都不算登录失败，各回一个能看懂的原因。
 
 只 mock MediaHelp 的 HTTP（forward_bridge.auth.async_request_with_retry），登录判定和 handler 都走真实代码。
 """
@@ -181,6 +184,57 @@ def test_unreachable_is_logged_as_unreachable_not_as_a_wrong_password(handler: S
     messages = [r.getMessage() for r in records if r.levelno >= logging.WARNING]
     assert any("MediaHelp 连不上" in m and "不计入" in m for m in messages), messages
     assert not any("测试登录失败" in m for m in messages), messages
+
+
+NOT_A_REJECTION = [
+    (_Response(429), 503, "MEDIAHELP_RATE_LIMITED"),
+    (_Response(404), 502, "MEDIAHELP_UNEXPECTED_RESPONSE"),
+    (_Response(405), 502, "MEDIAHELP_UNEXPECTED_RESPONSE"),
+    (_Response(422), 502, "MEDIAHELP_UNEXPECTED_RESPONSE"),
+    (_Response(200), 502, "MEDIAHELP_UNEXPECTED_RESPONSE"),
+]
+NOT_A_REJECTION_IDS = ["http_429", "http_404", "http_405", "http_422", "http_200_not_json"]
+
+
+@pytest.mark.parametrize("behavior,status,code", NOT_A_REJECTION, ids=NOT_A_REJECTION_IDS)
+def test_answers_that_are_not_a_rejection_are_not_counted(handler: SimpleNamespace, behavior: Any, status: int, code: str) -> None:
+    handler.mediahelp.behavior = behavior
+
+    responses = [_login() for _ in range(10)]
+
+    assert [r.status_code for r in responses] == [status] * 10
+    body = json.loads(responses[0].body)
+    assert (body["ok"], body["code"]) == (False, code)
+    assert "不算登录失败" in body["message"]
+    handler.notify.assert_not_awaited()
+    assert login_guard.get_login_guard().retry_after(IP) == 0
+
+
+def test_token_store_failure_is_a_server_error_not_a_login_failure(handler: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    handler.mediahelp.behavior = _Response(200, {"data": {"access_token": "token-1"}})
+    monkeypatch.setattr(auth, "set_mediahelp_token", lambda *_args, **_kwargs: False)
+
+    responses = [_login() for _ in range(6)]
+
+    assert [r.status_code for r in responses] == [500] * 6
+    body = json.loads(responses[0].body)
+    assert (body["ok"], body["code"]) == (False, "MEDIAHELP_TOKEN_STORE_FAILED")
+    assert "不算登录失败" in body["message"] and "/data" in body["message"]
+    handler.notify.assert_not_awaited()
+    assert login_guard.get_login_guard().retry_after(IP) == 0
+
+
+REJECTED = [_Response(400), _Response(401), _Response(403), _Response(200, {"code": 1, "message": "用户名或密码错误", "data": {}})]
+REJECTED_IDS = ["http_400", "http_401", "http_403", "http_200_without_token"]
+
+
+@pytest.mark.parametrize("behavior", REJECTED, ids=REJECTED_IDS)
+def test_explicit_rejection_counts_and_notifies(handler: SimpleNamespace, behavior: Any) -> None:
+    handler.mediahelp.behavior = behavior
+
+    assert [_login().status_code for _ in range(5)] == [401] * 5
+    assert _login().status_code == 429
+    assert handler.notify.await_args_list[0].args[0] == "mediahelp_login_failed"
 
 
 @pytest.mark.asyncio

@@ -267,6 +267,43 @@ async def test_admin_login_rejected_is_reported_as_login_failed(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "status,text,code",
+    [
+        (429, "slow down", "MEDIAHELP_RATE_LIMITED"),
+        (404, "Not Found", "MEDIAHELP_UNEXPECTED_RESPONSE"),
+        (200, "<html>login page</html>", "MEDIAHELP_UNEXPECTED_RESPONSE"),
+    ],
+    ids=["http_429", "http_404", "http_200_not_json"],
+)
+async def test_admin_login_answers_that_are_not_a_rejection_are_not_reported_as_login_failed(monkeypatch, status, text, code):
+    from unittest.mock import AsyncMock
+
+    import httpx
+
+    notifications = _patch_login_http(monkeypatch, AsyncMock(return_value=httpx.Response(status, text=text)))
+
+    result = await mediahelp_usecases.login({"username": "audit-user", "password": "synthetic-password"})
+
+    assert result["ok"] is False
+    assert result["code"] == code
+    assert "不算登录失败" in result["detail"]
+    assert notifications == []
+
+
+@pytest.mark.asyncio
+async def test_admin_login_unexpected_error_is_not_reported_as_login_failed(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    notifications = _patch_login_http(monkeypatch, AsyncMock(side_effect=RuntimeError("boom")))
+
+    result = await mediahelp_usecases.login({"username": "audit-user", "password": "synthetic-password"})
+
+    assert result == {"ok": False, "detail": "boom"}
+    assert notifications == []
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("failure", ["connect_error", "http_503"])
 async def test_admin_test_probe_unreachable_has_the_same_code(monkeypatch, failure):
     import httpx

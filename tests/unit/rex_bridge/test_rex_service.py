@@ -180,7 +180,7 @@ async def test_unreachable_mediahelp_is_reported_as_unreachable_and_not_counted(
     from forward_bridge.auth import MediaHelpLoginOutcome
 
     async def unreachable(_username, _password):
-        return MediaHelpLoginOutcome(ok=False, unreachable=True, reason="ConnectError")
+        return MediaHelpLoginOutcome(ok=False, failure="unreachable", reason="ConnectError")
 
     monkeypatch.setattr(routes, "login_mediahelp_outcome", unreachable)
     issue = AsyncMock(wraps=rex_env.sessions.issue)

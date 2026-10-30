@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
-from typing import Dict, Optional
+from typing import Dict, Literal, Optional
 
 import httpx
 
@@ -127,18 +127,69 @@ def mediahelp_headers(with_auth: bool = True) -> Dict[str, str]:
     return headers
 
 
+# 登录没成的原因。只有 rejected（MediaHelp 明确拒绝）算登录失败：计入限流、发「登录失败」通知；其余都不算。
+LoginFailure = Literal["rejected", "unreachable", "rate_limited", "unexpected_response", "store_failed"]
+
+# MediaHelp 密码错回 401（401 后自动重新登录也按它判断未登录），业务错误回 400 + {code, message}（见 mediahelp_subscription_gateway），
+# 403 是账号被禁用一类，都算拒绝。其它 4xx（404/405/422…）多半是 MEDIAHELP_BASE 地址或版本不对，不是账号密码的问题。
+_REJECTED_STATUSES = frozenset({400, 401, 403})
+
+# 不算登录失败的那几种，各自怎么跟人说：(发生了什么, 建议)
+NOT_A_LOGIN_FAILURE_HINTS: dict[str, tuple[str, str]] = {
+    "unreachable": ("MediaHelp 连不上", "检查 MediaHelp 是否在运行、MEDIAHELP_BASE 地址与网络"),
+    "rate_limited": ("MediaHelp 在限流", "稍等几分钟再试"),
+    "unexpected_response": ("MediaHelp 的响应不是预期的登录结果", "多半是 MEDIAHELP_BASE 地址或 MediaHelp 版本不对，确认地址指向 MediaHelp 本身"),
+    "store_failed": ("MediaHelp 接受了登录，但本地写 token 失败", "检查数据目录（/data）的写权限和磁盘空间"),
+}
+
+
+def classify_login_status(status_code: int) -> LoginFailure | None:
+    """按 MediaHelp 登录接口的状态码定性：200 返回 None（还要看响应体），其它返回没成的原因。"""
+    if status_code == 200:
+        return None
+    if status_code in _REJECTED_STATUSES:
+        return "rejected"
+    if status_code == 429:
+        return "rate_limited"
+    if status_code >= 500:
+        return "unreachable"
+    return "unexpected_response"
+
+
 @dataclass(frozen=True)
 class MediaHelpLoginOutcome:
-    """一次 MediaHelp 登录的结论。
-
-    unreachable：连接失败、超时、5xx，说明 MediaHelp 没在正常应答，不代表账号密码错；
-    ok=False 且 unreachable=False：MediaHelp 拒绝了这次登录（或回了解析不了的响应），按登录失败处理。
-    """
+    """一次 MediaHelp 登录的结论。ok=False 时 failure 说明为什么没成（见 LoginFailure）。"""
 
     ok: bool
-    unreachable: bool = False
+    failure: LoginFailure = "rejected"
     status_code: int | None = None
     reason: str = ""
+
+    @property
+    def unreachable(self) -> bool:
+        return not self.ok and self.failure == "unreachable"
+
+    @property
+    def counts_as_login_failure(self) -> bool:
+        """只有 MediaHelp 明确拒绝才算登录失败。"""
+        return not self.ok and self.failure == "rejected"
+
+
+def _warn_login_status(resp: httpx.Response, failure: LoginFailure) -> None:
+    status = resp.status_code
+    body_snip = (resp.text or "")[:300]
+    if failure == "rejected":
+        biz.warn("⚠️ MediaHelp 登录失败：MediaHelp 拒绝了登录（HTTP %s），按密码错处理。建议检查账号密码。", status, status=status, body_snip=body_snip)
+        return
+    what, advice = NOT_A_LOGIN_FAILURE_HINTS[failure]
+    biz.warn(
+        "⚠️ MediaHelp 登录未完成：%s（HTTP %s），不是账号密码的问题，不算登录失败。建议：%s。",
+        what,
+        status,
+        advice,
+        status=status,
+        body_snip=body_snip,
+    )
 
 
 async def _store_login_token(resp: httpx.Response, username: str, password: str) -> MediaHelpLoginOutcome:
@@ -146,27 +197,30 @@ async def _store_login_token(resp: httpx.Response, username: str, password: str)
         j = resp.json()
     except Exception:
         biz.warn(
-            "⚠️ MediaHelp 登录失败：响应不是合法 JSON。建议检查 MediaHelp 是否返回了 HTML/错误页或代理拦截。",
+            "⚠️ MediaHelp 登录未完成：响应不是 JSON，不是 MediaHelp 登录接口该回的东西，不算登录失败。"
+            "建议确认 MEDIAHELP_BASE 指向 MediaHelp 本身（不是网页、代理的错误页）。",
             body_snip=(resp.text or "")[:300],
+            原因="invalid_json",
         )
-        return MediaHelpLoginOutcome(ok=False, status_code=resp.status_code, reason="invalid_json")
+        return MediaHelpLoginOutcome(ok=False, failure="unexpected_response", status_code=resp.status_code, reason="invalid_json")
     token = ((j.get("data") or {}) if isinstance(j, dict) else {}).get("access_token")
     if not token:
+        # MediaHelp 的响应是 {code, message, data} 信封，业务失败也可能是 HTTP 200：没有 token 按拒绝算
         biz.warn(
-            "⚠️ MediaHelp 登录失败：响应中缺少 access_token。建议检查 MediaHelp 接口版本与返回结构。",
+            "⚠️ MediaHelp 登录失败：响应里没有 access_token，按 MediaHelp 拒绝处理。建议检查账号密码；确认无误时再检查 MediaHelp 接口版本与返回结构。",
             stage="mediahelp_login",
-            reason="missing_access_token",
+            原因="missing_access_token",
         )
         return MediaHelpLoginOutcome(ok=False, status_code=resp.status_code, reason="missing_access_token")
 
     token_stored = await asyncio.to_thread(set_mediahelp_token, token, persist=True, source="mediahelp_login")
     if not token_stored:
         biz.warn(
-            "⚠️ MediaHelp 登录失败：access_token 已返回但运行时 token 写入失败。建议检查状态文件权限与磁盘可写性。",
+            "⚠️ MediaHelp 登录未完成：MediaHelp 接受了登录，但本地写 token 失败，不算登录失败。建议检查数据目录（/data）的写权限与磁盘空间。",
             stage="mediahelp_login",
-            reason="token_store_failed",
+            原因="token_store_failed",
         )
-        return MediaHelpLoginOutcome(ok=False, status_code=resp.status_code, reason="token_store_failed")
+        return MediaHelpLoginOutcome(ok=False, failure="store_failed", status_code=resp.status_code, reason="token_store_failed")
     get_mediahelp_state().set_login_credentials(username, password)
     return MediaHelpLoginOutcome(ok=True, status_code=resp.status_code)
 
@@ -178,8 +232,8 @@ async def _login_mediahelp(username: str, password: str) -> MediaHelpLoginOutcom
 
     url = mh_abs_url("/api/v1/auth/login")
     if not (url.startswith("http://") or url.startswith("https://")):
-        log("❌ MediaHelp 登录失败：MEDIAHELP_BASE 未配置或无效，无法构造登录地址。请配置 MEDIAHELP_BASE 后重试。")
-        return MediaHelpLoginOutcome(ok=False, reason="invalid_base_url")
+        log("⚠️ MediaHelp 登录未完成：MEDIAHELP_BASE 未配置或无效，无法构造登录地址，不算登录失败。请配置 MEDIAHELP_BASE 后重试。")
+        return MediaHelpLoginOutcome(ok=False, failure="unreachable", reason="invalid_base_url")
 
     client = await get_http_client()
     retry_config = get_retry_config(RetryCategory.EXTERNAL_SERVICE)
@@ -195,23 +249,11 @@ async def _login_mediahelp(username: str, password: str) -> MediaHelpLoginOutcom
             backoff=retry_config.backoff,
             log_ctx="mediahelp:login",
         )
-        if resp.status_code >= 500:
-            biz.warn(
-                "⚠️ MediaHelp 登录未完成：MediaHelp 返回 %s（服务端错误），不是账号密码的问题。建议检查 MediaHelp 服务状态与日志。",
-                resp.status_code,
-                status=resp.status_code,
-                body_snip=(resp.text or "")[:300],
-            )
-            return MediaHelpLoginOutcome(ok=False, unreachable=True, status_code=resp.status_code, reason=f"http_{resp.status_code}")
-        if resp.status_code != 200:
-            biz.warn(
-                "⚠️ MediaHelp 登录失败：返回状态码=%s。建议检查账号密码与 MediaHelp 服务状态。",
-                resp.status_code,
-                status=resp.status_code,
-                body_snip=(resp.text or "")[:300],
-            )
-            return MediaHelpLoginOutcome(ok=False, status_code=resp.status_code, reason=f"http_{resp.status_code}")
-        return await _store_login_token(resp, username, password)
+        failure = classify_login_status(resp.status_code)
+        if failure is None:
+            return await _store_login_token(resp, username, password)
+        _warn_login_status(resp, failure)
+        return MediaHelpLoginOutcome(ok=False, failure=failure, status_code=resp.status_code, reason=f"http_{resp.status_code}")
     finally:
         if resp is not None:
             try:
@@ -224,8 +266,8 @@ async def _login_mediahelp(username: str, password: str) -> MediaHelpLoginOutcom
 
 
 async def login_mediahelp_outcome(username: str, password: str) -> MediaHelpLoginOutcome:
-    """登录 MediaHelp 并缓存 token。连接失败、超时、5xx 标成 unreachable，不抛出：
-    测试登录和 401 后自动重新登录都据此区分「连不上」和「密码错」。
+    """登录 MediaHelp 并缓存 token。连接失败、超时不抛出，标成 unreachable：
+    测试登录和 401 后自动重新登录都据 outcome.failure 区分「密码错」和其它没成的原因。
     """
     try:
         return await _login_mediahelp(username, password)
@@ -235,15 +277,18 @@ async def login_mediahelp_outcome(username: str, password: str) -> MediaHelpLogi
             type(e).__name__,
             error=type(e).__name__,
         )
-        return MediaHelpLoginOutcome(ok=False, unreachable=True, reason=type(e).__name__)
+        return MediaHelpLoginOutcome(ok=False, failure="unreachable", reason=type(e).__name__)
 
 
 def warn_relogin_not_done(outcome: MediaHelpLoginOutcome) -> None:
-    """401 后自动重新登录没成、但不是密码错（MediaHelp 连不上）：只记一条说明，不发「登录失败」通知。"""
+    """401 后自动重新登录没成、但不是密码错（连不上、限流、响应不对、本地写 token 失败）：只记一条说明，不发「登录失败」通知。"""
+    what, advice = NOT_A_LOGIN_FAILURE_HINTS[outcome.failure]
     biz.warn(
-        "⚠️ MediaHelp 返回 401 后自动重新登录没完成：MediaHelp 连不上（%s），不是密码错，没有发「登录失败」通知，"
-        "这次请求按原来的 401 返回。建议：检查 MediaHelp 是否在运行、MEDIAHELP_BASE 地址与网络，恢复后下一次请求会自动重新登录。",
+        "⚠️ MediaHelp 返回 401 后自动重新登录没完成：%s（%s），不是密码错，没有发「登录失败」通知，这次请求按原来的 401 返回。"
+        "建议：%s；恢复后下一次请求会自动重新登录。",
+        what,
         outcome.reason,
+        advice,
         原因=outcome.reason,
         status_code=outcome.status_code,
     )

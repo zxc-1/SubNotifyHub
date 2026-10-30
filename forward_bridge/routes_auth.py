@@ -3,7 +3,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from .auth import MediaHelpLoginOutcome
+from .auth import NOT_A_LOGIN_FAILURE_HINTS, MediaHelpLoginOutcome
 from .config import get_mediahelp_login_username, verify_forward_token
 from .login_guard import NOTIFY_INTERVAL_SEC, LoginAttempt, admit_login_attempt, get_login_guard, warn_if_locked
 from .notify_ctx import get_login_notify_ctx
@@ -60,33 +60,48 @@ async def _send_suppressed_failures_summary(count: int, origin: dict) -> None:
         )
 
 
-def _reply_unreachable(routes_module, *, attempt: LoginAttempt, client_name: str, outcome: MediaHelpLoginOutcome) -> JSONResponse:
-    """MediaHelp 连不上（连接失败、超时、5xx）：不是密码错，撤回放行时记的那次失败，也不发「登录失败」通知。"""
+# 不算登录失败时回给客户端的：(HTTP 状态码, code, message)
+_NOT_A_LOGIN_FAILURE_REPLIES: dict[str, tuple[int, str, str]] = {
+    "unreachable": (
+        502,
+        "MEDIAHELP_UNREACHABLE",
+        "MediaHelp 连不上：这次不算登录失败。请确认 MediaHelp 服务在运行、MEDIAHELP_BASE 地址正确后重试。",
+    ),
+    "rate_limited": (503, "MEDIAHELP_RATE_LIMITED", "MediaHelp 在限流：这次不算登录失败。请稍等几分钟再试。"),
+    "unexpected_response": (
+        502,
+        "MEDIAHELP_UNEXPECTED_RESPONSE",
+        "MediaHelp 的响应不是预期的登录结果：这次不算登录失败。多半是 MEDIAHELP_BASE 地址或 MediaHelp 版本不对，请确认地址指向 MediaHelp 本身。",
+    ),
+    "store_failed": (
+        500,
+        "MEDIAHELP_TOKEN_STORE_FAILED",
+        "服务端保存 MediaHelp token 失败：这次不算登录失败。请管理员检查数据目录（/data）的写权限和磁盘空间。",
+    ),
+}
+
+
+def _reply_not_a_login_failure(routes_module, *, attempt: LoginAttempt, client_name: str, outcome: MediaHelpLoginOutcome) -> JSONResponse:
+    """不是 MediaHelp 明确拒绝（连不上、限流、响应不对、本地写 token 失败）：撤回放行时记的那次失败，不发「登录失败」通知。"""
     if attempt.stamp is not None:
         get_login_guard().release(attempt.key, attempt.stamp)
+    status_code, code, message = _NOT_A_LOGIN_FAILURE_REPLIES[outcome.failure]
+    what, advice = NOT_A_LOGIN_FAILURE_HINTS[outcome.failure]
     routes_module.biz.warn(
-        f"⚠️ {client_name} 测试登录未完成：MediaHelp 连不上（{outcome.reason}），不是密码错，不计入登录失败次数，也不发登录失败通知。"
-        "建议：检查 MediaHelp 是否在运行、MEDIAHELP_BASE 地址与网络后重试。",
-        code="MEDIAHELP_UNREACHABLE",
+        f"⚠️ {client_name} 测试登录未完成：{what}（{outcome.reason}），不是密码错，不计入登录失败次数，也不发登录失败通知。建议：{advice}。",
+        code=code,
         status_code=outcome.status_code,
     )
-    routes_module.biz.set_result("warn", "未完成（MediaHelp 连不上，502，不计入失败次数）", 原因=outcome.reason)
-    return JSONResponse(
-        routes_module._resp(
-            False,
-            "MediaHelp 连不上：这次不算登录失败。请确认 MediaHelp 服务在运行、MEDIAHELP_BASE 地址正确后重试。",
-            code="MEDIAHELP_UNREACHABLE",
-        ),
-        status_code=502,
-    )
+    routes_module.biz.set_result("warn", f"未完成（{what}，{status_code}，不计入失败次数）", 原因=outcome.reason)
+    return JSONResponse(routes_module._resp(False, message, code=code), status_code=status_code)
 
 
 async def _reject_failed_login(
     routes_module, *, attempt: LoginAttempt, client_name: str, username: str, origin: dict, outcome: MediaHelpLoginOutcome
 ) -> JSONResponse:
-    """MediaHelp 登录未通过：失败次数在放行时已经记过，这里只负责告警和限频通知。连不上的另走 _reply_unreachable。"""
-    if outcome.unreachable:
-        return _reply_unreachable(routes_module, attempt=attempt, client_name=client_name, outcome=outcome)
+    """MediaHelp 登录未通过：失败次数在放行时已经记过，这里只负责告警和限频通知。不是明确拒绝的另走 _reply_not_a_login_failure。"""
+    if not outcome.counts_as_login_failure:
+        return _reply_not_a_login_failure(routes_module, attempt=attempt, client_name=client_name, outcome=outcome)
     key = attempt.key
     routes_module.biz.fail(
         f"❌ {client_name} 测试登录失败：MediaHelp 登录未通过（用户名=%s）。建议检查账号密码与 MediaHelp 服务状态。",

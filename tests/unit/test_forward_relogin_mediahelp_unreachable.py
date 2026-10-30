@@ -130,6 +130,30 @@ async def test_relogin_unreachable_is_not_reported_as_login_failed(env: SimpleNa
     assert not any("重新登录 MediaHelp 失败" in r.getMessage() for r in records)
 
 
+NOT_A_REJECTION = [_LoginResponse(429), _LoginResponse(404), _LoginResponse(200), _LoginResponse(200, {"data": {"access_token": "token-1"}})]
+NOT_A_REJECTION_IDS = ["http_429", "http_404", "http_200_not_json", "token_store_failed"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("transport", ["json", "response"])
+@pytest.mark.parametrize("behavior", NOT_A_REJECTION, ids=NOT_A_REJECTION_IDS)
+async def test_relogin_answers_that_are_not_a_rejection_are_not_reported_as_login_failed(
+    env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, transport: str, behavior: Any
+) -> None:
+    env.login_behavior = behavior
+    # 只有 token_store_failed 这组会走到写 token：让它写失败
+    monkeypatch.setattr(auth, "set_mediahelp_token", lambda *_args, **_kwargs: False)
+
+    with _capture("forward_bridge") as records:
+        status = await _call(transport)
+
+    assert status == 401
+    assert env.events == ["mediahelp_not_authenticated"]
+    warnings = [r.getMessage() for r in records if r.levelno == logging.WARNING]
+    assert any("自动重新登录" in m and "不是密码错" in m for m in warnings), warnings
+    assert not any("重新登录 MediaHelp 失败" in r.getMessage() for r in records)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("transport", ["json", "response"])
 async def test_relogin_rejected_still_reports_login_failed(env: SimpleNamespace, transport: str) -> None:

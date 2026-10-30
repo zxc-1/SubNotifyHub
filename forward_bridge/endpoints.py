@@ -131,7 +131,7 @@ async def _retry_mediahelp_json_after_401(
     )
     state = get_mediahelp_state()
     outcome = await login_mediahelp_outcome(state.login_username, state.login_password)  # type: ignore[arg-type]
-    if outcome.unreachable:
+    if not outcome.ok and not outcome.counts_as_login_failure:
         warn_relogin_not_done(outcome)
         return status, data_obj, text_snip
     if not outcome.ok:
