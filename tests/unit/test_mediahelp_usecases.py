@@ -78,7 +78,7 @@ async def test_mediahelp_login_preserves_http_error_when_failure_notification_fa
 
     result = await mediahelp_usecases.login({"username": "alice", "password": "secret"})
 
-    assert result == {"ok": False, "detail": "http_401"}
+    assert result == {"ok": False, "detail": "http_401", "code": "MEDIAHELP_LOGIN_FAILED"}
     assert "aclose" in calls
 
 
@@ -178,7 +178,8 @@ async def test_mediahelp_test_refreshes_missing_token_from_saved_credentials_bef
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("outcome", ["ok", "http_error", "missing_token", "network_error"])
+# 连不上（network_error）不发登录通知，见 test_admin_login_unreachable_is_not_reported_as_login_failed
+@pytest.mark.parametrize("outcome", ["ok", "http_error", "missing_token"])
 async def test_admin_login_notifications_use_generic_webui_source(monkeypatch, outcome):
     from unittest.mock import AsyncMock
 
@@ -189,8 +190,6 @@ async def test_admin_login_notifications_use_generic_webui_source(monkeypatch, o
     notifications = []
     response = httpx.Response(401 if outcome == "http_error" else 200, json={"data": {} if outcome == "missing_token" else {"access_token": "synthetic-token"}})
     post = AsyncMock(return_value=response)
-    if outcome == "network_error":
-        post.side_effect = httpx.ConnectError("synthetic network error")
 
     async def notify(event, payload):
         notifications.append((event, payload))
@@ -211,5 +210,82 @@ async def test_admin_login_notifications_use_generic_webui_source(monkeypatch, o
     assert event == ("mediahelp_login_success" if outcome == "ok" else "mediahelp_login_failed")
     assert data["source_tag"] == "Web UI"
     assert data["login_via"] == "webui"
-    if outcome != "network_error":
-        assert response.is_closed
+    assert response.is_closed
+
+
+def _patch_login_http(monkeypatch: pytest.MonkeyPatch, post) -> list:
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    notifications: list = []
+
+    async def notify(event, payload):
+        notifications.append((event, payload))
+
+    monkeypatch.setattr(mediahelp_usecases, "get_mediahelp_base", lambda: "http://audit.invalid")
+    monkeypatch.setattr(mediahelp_usecases, "get_http_client", AsyncMock(return_value=SimpleNamespace(post=post)))
+    monkeypatch.setattr(mediahelp_usecases, "notify_mediahelp", notify)
+    return notifications
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["connect_error", "read_timeout", "http_502", "http_503"])
+async def test_admin_login_unreachable_is_not_reported_as_login_failed(monkeypatch, failure):
+    from unittest.mock import AsyncMock
+
+    import httpx
+
+    post = AsyncMock()
+    if failure == "connect_error":
+        post.side_effect = httpx.ConnectError("synthetic connect error")
+    elif failure == "read_timeout":
+        post.side_effect = httpx.ReadTimeout("synthetic read timeout")
+    else:
+        post.return_value = httpx.Response(int(failure.removeprefix("http_")), text="bad gateway")
+    notifications = _patch_login_http(monkeypatch, post)
+
+    result = await mediahelp_usecases.login({"username": "audit-user", "password": "synthetic-password"})
+
+    assert result["ok"] is False
+    assert result["code"] == "MEDIAHELP_UNREACHABLE"
+    assert "连不上" in result["detail"] and "不算登录失败" in result["detail"]
+    assert notifications == []
+
+
+@pytest.mark.asyncio
+async def test_admin_login_rejected_is_reported_as_login_failed(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    import httpx
+
+    notifications = _patch_login_http(monkeypatch, AsyncMock(return_value=httpx.Response(401, json={"detail": "Incorrect password"})))
+
+    result = await mediahelp_usecases.login({"username": "audit-user", "password": "synthetic-password"})
+
+    assert result == {"ok": False, "detail": "http_401", "code": "MEDIAHELP_LOGIN_FAILED"}
+    assert [event for event, _ in notifications] == ["mediahelp_login_failed"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["connect_error", "http_503"])
+async def test_admin_test_probe_unreachable_has_the_same_code(monkeypatch, failure):
+    import httpx
+
+    class _FakeSettings:
+        MEDIAHELP_TOKEN = "saved-token"
+
+    async def _mh_request_json(method, url, **kwargs):  # type: ignore[no-untyped-def]
+        if failure == "connect_error":
+            raise httpx.ConnectError("synthetic connect error")
+        return 503, None, "HTTP 503", "unavailable"
+
+    monkeypatch.setattr(mediahelp_usecases, "get_mediahelp_base", lambda: "https://mediahelp.example")
+    monkeypatch.setattr(mediahelp_usecases, "get_settings", lambda: _FakeSettings())
+    monkeypatch.setattr(mediahelp_usecases, "have_token", lambda: True)
+    monkeypatch.setattr(mediahelp_usecases, "mh_request_json", _mh_request_json)
+
+    result = await mediahelp_usecases.test()
+
+    assert result["ok"] is False
+    assert result["code"] == "MEDIAHELP_UNREACHABLE"
+    assert "连不上" in result["detail"]

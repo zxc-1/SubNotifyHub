@@ -172,7 +172,7 @@ async def _store_login_token(resp: httpx.Response, username: str, password: str)
 
 
 async def _login_mediahelp(username: str, password: str) -> MediaHelpLoginOutcome:
-    """请求 MediaHelp 登录；连接失败、超时照旧抛出（重试用完之后），由调用方决定怎么算。"""
+    """请求 MediaHelp 登录；连接失败、超时照旧抛出（重试用完之后），由 login_mediahelp_outcome 标成 unreachable。"""
     if not username or not password:
         return MediaHelpLoginOutcome(ok=False, reason="empty_credentials")
 
@@ -223,13 +223,10 @@ async def _login_mediahelp(username: str, password: str) -> MediaHelpLoginOutcom
                 )
 
 
-async def login_mediahelp(username: str, password: str) -> bool:
-    """登录 MediaHelp 并缓存 token。连接失败、超时会抛出；只需要成败的调用方（401 后自动重登）用这个。"""
-    return (await _login_mediahelp(username, password)).ok
-
-
 async def login_mediahelp_outcome(username: str, password: str) -> MediaHelpLoginOutcome:
-    """和 login_mediahelp 一样，但把连接失败、超时、5xx 标成 unreachable，不抛出，测试登录据此区分「连不上」和「密码错」。"""
+    """登录 MediaHelp 并缓存 token。连接失败、超时、5xx 标成 unreachable，不抛出：
+    测试登录和 401 后自动重新登录都据此区分「连不上」和「密码错」。
+    """
     try:
         return await _login_mediahelp(username, password)
     except (httpx.RequestError, TimeoutError) as e:
@@ -239,3 +236,14 @@ async def login_mediahelp_outcome(username: str, password: str) -> MediaHelpLogi
             error=type(e).__name__,
         )
         return MediaHelpLoginOutcome(ok=False, unreachable=True, reason=type(e).__name__)
+
+
+def warn_relogin_not_done(outcome: MediaHelpLoginOutcome) -> None:
+    """401 后自动重新登录没成、但不是密码错（MediaHelp 连不上）：只记一条说明，不发「登录失败」通知。"""
+    biz.warn(
+        "⚠️ MediaHelp 返回 401 后自动重新登录没完成：MediaHelp 连不上（%s），不是密码错，没有发「登录失败」通知，"
+        "这次请求按原来的 401 返回。建议：检查 MediaHelp 是否在运行、MEDIAHELP_BASE 地址与网络，恢复后下一次请求会自动重新登录。",
+        outcome.reason,
+        原因=outcome.reason,
+        status_code=outcome.status_code,
+    )

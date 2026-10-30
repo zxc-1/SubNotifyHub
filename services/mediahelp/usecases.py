@@ -3,6 +3,8 @@ from __future__ import annotations
 import asyncio
 from typing import Any, Dict
 
+import httpx
+
 from core.http import get_http_client
 from core.logging.admin_ops import log_ok, log_run, logger
 from core.logging.logctx import get_trace_id
@@ -31,6 +33,23 @@ def _payload_text(body: Dict[str, Any], *keys: str) -> str:
 def _looks_like_masked_secret(value: Any) -> bool:
     text = _clean_text(value)
     return bool(text) and (set(text) == {"*"} or "****" in text)
+
+
+def _unreachable_result(reason: str, *, stage: str) -> Dict[str, Any]:
+    """MediaHelp 连不上（连接失败、超时、5xx）：不是账号密码的问题，不发「登录失败」通知。"""
+    logger.warn(
+        "⚠️ MediaHelp %s未完成：MediaHelp 连不上（%s），不是账号密码的问题，不算登录失败，也不发登录失败通知。"
+        "建议：确认 MediaHelp 服务在运行、MEDIAHELP_BASE 地址正确后重试。",
+        stage,
+        reason,
+        原因=reason,
+        trace_id=get_trace_id(),
+    )
+    return {
+        "ok": False,
+        "code": "MEDIAHELP_UNREACHABLE",
+        "detail": f"MediaHelp 连不上（{reason}），这次不算登录失败。请确认 MediaHelp 服务在运行、地址正确后重试。",
+    }
 
 
 def _resolve_mediahelp_base(body: Dict[str, Any]) -> str:
@@ -73,6 +92,8 @@ async def login(payload: Dict[str, Any] | None) -> Dict[str, Any]:  # noqa: C901
         client = await get_http_client()
         resp = await client.post(url, json={"username": username, "password": password})
         try:
+            if resp.status_code >= 500:
+                return _unreachable_result(f"HTTP {resp.status_code}", stage="登录")
             if resp.status_code != 200:
                 try:
                     await notify_mediahelp(
@@ -89,7 +110,7 @@ async def login(payload: Dict[str, Any] | None) -> Dict[str, Any]:  # noqa: C901
                     logger.warn_once(
                         "⚠️ 非关键异常已忽略：发送 MediaHelp 登录失败通知失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
                     )
-                return {"ok": False, "detail": f"http_{resp.status_code}"}
+                return {"ok": False, "detail": f"http_{resp.status_code}", "code": "MEDIAHELP_LOGIN_FAILED"}
 
             data = resp.json() or {}
             token = ((data.get("data") or {}) if isinstance(data, dict) else {}).get("access_token")
@@ -109,12 +130,14 @@ async def login(payload: Dict[str, Any] | None) -> Dict[str, Any]:  # noqa: C901
                     logger.warn_once(
                         "⚠️ 非关键异常已忽略：发送 MediaHelp 登录失败通知失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
                     )
-                return {"ok": False, "detail": "no_access_token"}
+                return {"ok": False, "detail": "no_access_token", "code": "MEDIAHELP_LOGIN_FAILED"}
         finally:
             try:
                 await resp.aclose()
             except (RuntimeError, OSError):
                 logger.warn_once("⚠️ 非关键异常已忽略：关闭 HTTP 响应失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。")
+    except (httpx.RequestError, TimeoutError) as e:
+        return _unreachable_result(type(e).__name__, stage="登录")
     except Exception as e:
         logger.fail(
             "❌ MediaHelp 登录失败：请求 MediaHelp 登录接口时发生异常。建议检查 MEDIAHELP_BASE/网络/账号是否正确。", exc_info=True, trace_id=get_trace_id()
@@ -194,9 +217,13 @@ async def test(payload: Dict[str, Any] | None = None) -> Dict[str, Any]:
             params={"page": 1, "page_size": 1},
             timeout=15,
         )
+        if status_code >= 500:
+            return _unreachable_result(f"HTTP {status_code}", stage="连通性测试")
         if status_code != 200:
             return {"ok": False, "detail": f"http_{status_code}"}
         return {"ok": True}
+    except (httpx.RequestError, TimeoutError) as e:
+        return _unreachable_result(type(e).__name__, stage="连通性测试")
     except Exception as e:
         logger.fail("❌ MediaHelp 连通性测试失败：请求订阅列表接口时发生异常。建议检查网络/Token 是否有效。", exc_info=True, trace_id=get_trace_id())
         return {"ok": False, "detail": str(e)}

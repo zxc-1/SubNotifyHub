@@ -214,13 +214,3 @@ async def test_outcome_success_stores_the_token(mediahelp: SimpleNamespace, monk
 
     assert (outcome.ok, outcome.unreachable, outcome.status_code) == (True, False, 200)
     assert auth_state.get_mediahelp_state().login_username == "admin"
-
-
-@pytest.mark.asyncio
-async def test_bool_login_keeps_its_contract_for_the_relogin_paths(mediahelp: SimpleNamespace) -> None:
-    mediahelp.behavior = _Response(503)
-    assert await auth.login_mediahelp("admin", "pw-1") is False
-
-    mediahelp.behavior = httpx.ConnectError("connection refused")
-    with pytest.raises(httpx.ConnectError):
-        await auth.login_mediahelp("admin", "pw-1")
