@@ -40,11 +40,12 @@ _NOT_A_LOGIN_FAILURE_CODES = {
     "unreachable": "MEDIAHELP_UNREACHABLE",
     "rate_limited": "MEDIAHELP_RATE_LIMITED",
     "unexpected_response": "MEDIAHELP_UNEXPECTED_RESPONSE",
+    "store_failed": "MEDIAHELP_TOKEN_STORE_FAILED",
 }
 
 
 def _not_a_login_failure_result(failure: str, reason: str, *, stage: str) -> Dict[str, Any]:
-    """不是 MediaHelp 明确拒绝（连不上、限流、响应不是预期的登录结果）：不是账号密码的问题，不发「登录失败」通知。"""
+    """不是 MediaHelp 明确拒绝（连不上、限流、响应不是预期的登录结果、本地写 token 失败）：不是账号密码的问题，不发「登录失败」通知。"""
     what, advice = NOT_A_LOGIN_FAILURE_HINTS[failure]
     logger.warn(
         "⚠️ MediaHelp %s未完成：%s（%s），不是账号密码的问题，不算登录失败，也不发登录失败通知。建议：%s。",
@@ -155,15 +156,13 @@ async def login(payload: Dict[str, Any] | None) -> Dict[str, Any]:  # noqa: C901
         )
         return {"ok": False, "detail": str(e)}
 
-    # update runtime token
+    # update runtime token：没写进去就不算登录成功（不写 .env、不发通知），也不是账号密码的问题
     try:
-        await asyncio.to_thread(set_mediahelp_token, str(token), persist=True, source="admin")
+        token_stored = await asyncio.to_thread(set_mediahelp_token, str(token), persist=True, source="admin")
     except (OSError, RuntimeError) as e:
-        logger.warn(
-            "⚠️ MediaHelp Token 写入运行时失败：本次登录已成功但 token 可能未生效。建议检查配置持久化与权限后重试。",
-            原因=type(e).__name__,
-            trace_id=get_trace_id(),
-        )
+        return _not_a_login_failure_result("store_failed", type(e).__name__, stage="登录")
+    if not token_stored:
+        return _not_a_login_failure_result("store_failed", "token_store_failed", stage="登录")
 
     # persist to .env (atomic)
     try:

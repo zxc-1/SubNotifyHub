@@ -199,7 +199,8 @@ async def test_admin_login_notifications_use_generic_webui_source(monkeypatch, o
     monkeypatch.setattr(mediahelp_usecases, "get_mediahelp_base", lambda: "http://audit.invalid")
     monkeypatch.setattr(mediahelp_usecases, "get_http_client", AsyncMock(return_value=SimpleNamespace(post=post)))
     monkeypatch.setattr(mediahelp_usecases, "notify_mediahelp", notify)
-    monkeypatch.setattr(mediahelp_usecases, "set_mediahelp_token", lambda *args, **kwargs: None)
+    # 返回 False/None 表示 token 没写进去（见 test_admin_login_token_store_failure_is_not_reported_as_success）
+    monkeypatch.setattr(mediahelp_usecases, "set_mediahelp_token", lambda *args, **kwargs: True)
     monkeypatch.setattr(mediahelp_usecases, "reload_settings", lambda: None)
     monkeypatch.setattr(storage, "update_env_file", lambda *args, **kwargs: True)
 
@@ -300,6 +301,71 @@ async def test_admin_login_unexpected_error_is_not_reported_as_login_failed(monk
     result = await mediahelp_usecases.login({"username": "audit-user", "password": "synthetic-password"})
 
     assert result == {"ok": False, "detail": "boom"}
+    assert notifications == []
+
+
+def _patch_env_writes(monkeypatch: pytest.MonkeyPatch) -> list:
+    import core.storage as storage
+
+    writes: list = []
+    monkeypatch.setattr(storage, "update_env_file", lambda updates, *args, **kwargs: writes.append(("env", updates)) or True)
+    monkeypatch.setattr(mediahelp_usecases, "reload_settings", lambda: writes.append(("reload", None)))
+    return writes
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("store", ["returns_false", "raises"])
+async def test_admin_login_token_store_failure_is_not_reported_as_success(monkeypatch, store):
+    from unittest.mock import AsyncMock
+
+    import httpx
+
+    def set_token(*_args, **_kwargs):
+        if store == "raises":
+            raise RuntimeError("synthetic state lock error")
+        return False
+
+    notifications = _patch_login_http(monkeypatch, AsyncMock(return_value=httpx.Response(200, json={"data": {"access_token": "synthetic-token"}})))
+    monkeypatch.setattr(mediahelp_usecases, "set_mediahelp_token", set_token)
+    writes = _patch_env_writes(monkeypatch)
+
+    result = await mediahelp_usecases.login({"username": "audit-user", "password": "synthetic-password"})
+
+    assert result["ok"] is False
+    assert result["code"] == "MEDIAHELP_TOKEN_STORE_FAILED"
+    assert "写 token 失败" in result["detail"] and "不算登录失败" in result["detail"]
+    assert "synthetic-token" not in str(result)
+    # token 没写进运行时：不写 .env，不发「登录成功」也不发「登录失败」通知
+    assert writes == []
+    assert notifications == []
+
+
+@pytest.mark.asyncio
+async def test_admin_test_stops_with_the_store_failure_when_the_refresh_login_cannot_store_the_token(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    import httpx
+
+    class _FakeSettings:
+        MEDIAHELP_TOKEN = ""
+        MEDIAHELP_LOGIN_USERNAME = "saved-user"
+        MEDIAHELP_LOGIN_PASSWORD = "saved-secret"
+
+    async def _probe(*_args, **_kwargs):
+        raise AssertionError("token 没写进去时不该再探测订阅列表")
+
+    notifications = _patch_login_http(monkeypatch, AsyncMock(return_value=httpx.Response(200, json={"data": {"access_token": "synthetic-token"}})))
+    monkeypatch.setattr(mediahelp_usecases, "get_settings", lambda: _FakeSettings())
+    monkeypatch.setattr(mediahelp_usecases, "have_token", lambda: False)
+    monkeypatch.setattr(mediahelp_usecases, "set_mediahelp_token", lambda *_args, **_kwargs: False)
+    monkeypatch.setattr(mediahelp_usecases, "mh_request_json", _probe)
+    writes = _patch_env_writes(monkeypatch)
+
+    result = await mediahelp_usecases.test()
+
+    assert result["ok"] is False
+    assert result["code"] == "MEDIAHELP_TOKEN_STORE_FAILED"
+    assert writes == []
     assert notifications == []
 
 
