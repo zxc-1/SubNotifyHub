@@ -32,7 +32,7 @@ import './config-panels.css'
 
 const store = useConfigStore()
 const toast = useToast()
-const { confirm } = useConfirm()
+const { confirm, choose } = useConfirm()
 const { prompt } = usePrompt()
 const { activeService, loading, error, ready, isDirty } = storeToRefs(store)
 
@@ -108,15 +108,17 @@ function downloadJson(obj: unknown, includesSecrets: boolean): void {
 }
 
 async function exportConfig(): Promise<void> {
-  // 是否含明文密钥：真实迁移需要明文，但属高危，二次确认。
-  const includeSecrets = await confirm({
+  // 是否含明文密钥：真实迁移需要明文，但属高危，二次确认。两个按钮是两种导出；点 × 或按 Esc 什么都不导。
+  const choice = await choose({
     title: '导出含明文密钥？',
     message:
-      '选择「含密钥」可在另一实例完整迁移（含 Emby/115/Telegram 等密钥明文）。该文件含敏感信息，请妥善保管。\n\n选择「取消」则仅导出脱敏配置（密钥显示为掩码，无法直接迁移）。',
+      '「含密钥导出」可以在另一个实例上完整迁移（含 Emby/115/Telegram 等密钥明文），文件里有敏感信息，请妥善保管；「仅脱敏导出」的密钥只有掩码，不能直接拿去迁移。',
     okText: '含密钥导出',
     cancelText: '仅脱敏导出',
     danger: true,
   })
+  if (choice === 'dismiss') return
+  const includeSecrets = choice === 'ok'
 
   // 含密钥时必须设口令（后端没口令会回 400）：明文密钥不能裸落地。
   let passphrase = ''

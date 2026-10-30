@@ -5,6 +5,7 @@ import { ref } from 'vue'
 const isDirty = ref(false)
 const dirtyCount = ref(0)
 const confirmMock = vi.fn()
+const chooseMock = vi.fn()
 
 const mockStore = {
   activeService: ref('emby'),
@@ -76,7 +77,7 @@ vi.mock('@/composables/useToast', () => ({
 }))
 
 vi.mock('@/composables/useConfirm', () => ({
-  useConfirm: () => ({ confirm: confirmMock }),
+  useConfirm: () => ({ confirm: confirmMock, choose: chooseMock }),
 }))
 
 const promptMock = vi.fn()
@@ -101,6 +102,7 @@ describe('ConfigPage', () => {
     isDirty.value = false
     dirtyCount.value = 0
     confirmMock.mockResolvedValue(false)
+    chooseMock.mockResolvedValue('dismiss')
   })
 
   afterEach(() => {
@@ -252,7 +254,7 @@ describe('ConfigPage', () => {
       attachTo: document.body,
       global: { stubs: { ServiceRail: ServiceRailStub, DirtyDock: true, EmbyPanel: true } },
     })
-    confirmMock.mockResolvedValue(true)
+    chooseMock.mockResolvedValue('ok')
     promptMock.mockResolvedValue('   ')
 
     await wrapper.get('button[aria-label="导出配置"]').trigger('click')
@@ -263,6 +265,48 @@ describe('ConfigPage', () => {
     expect(toastMock.error).toHaveBeenCalledWith('导出失败：含密钥导出必须设置口令')
     const promptText = JSON.stringify(promptMock.mock.calls[0]?.[0] ?? {})
     expect(promptText).not.toContain('留空则不加密')
+
+    wrapper.unmount()
+  })
+
+  it('导出弹窗点 × 或按 Esc 关掉：什么都不导出', async () => {
+    const ConfigPage = (await import('@/features/config/ConfigPage.vue')).default
+    const wrapper = mount(ConfigPage, {
+      attachTo: document.body,
+      global: { stubs: { ServiceRail: ServiceRailStub, DirtyDock: true, EmbyPanel: true } },
+    })
+    chooseMock.mockResolvedValue('dismiss')
+
+    await wrapper.get('button[aria-label="导出配置"]').trigger('click')
+    await new Promise((r) => setTimeout(r, 0))
+
+    expect(mockStore.api.migration.export).not.toHaveBeenCalled()
+    expect(promptMock).not.toHaveBeenCalled()
+    // 文案说的按钮要和弹窗里真有的按钮对得上
+    const message = String(chooseMock.mock.calls[0]?.[0]?.message ?? '')
+    expect(message).toContain('仅脱敏导出')
+    expect(message).not.toContain('「取消」')
+
+    wrapper.unmount()
+  })
+
+  it('点「仅脱敏导出」：不要口令，导出不含密钥的版本', async () => {
+    const ConfigPage = (await import('@/features/config/ConfigPage.vue')).default
+    const wrapper = mount(ConfigPage, {
+      attachTo: document.body,
+      global: { stubs: { ServiceRail: ServiceRailStub, DirtyDock: true, EmbyPanel: true } },
+    })
+    chooseMock.mockResolvedValue('cancel')
+    mockStore.api.migration.export.mockResolvedValue({ payload: {}, encrypted: false })
+    const createUrl = vi.fn(() => 'blob:x')
+    Object.assign(URL, { createObjectURL: createUrl, revokeObjectURL: vi.fn() })
+
+    await wrapper.get('button[aria-label="导出配置"]').trigger('click')
+    await new Promise((r) => setTimeout(r, 0))
+
+    expect(promptMock).not.toHaveBeenCalled()
+    expect(mockStore.api.migration.export).toHaveBeenCalledWith({ include_secrets: false })
+    expect(createUrl).toHaveBeenCalled()
 
     wrapper.unmount()
   })

@@ -18,6 +18,7 @@ import CfgHero from '../CfgHero.vue'
 import { useConfigStore } from '../../store'
 import { ICON } from '../../icons'
 import { isPhantom } from '../../utils'
+import { isIpOrCidr } from '../../validators'
 
 const store = useConfigStore()
 const { current, original } = storeToRefs(store)
@@ -42,7 +43,16 @@ const secretTyped = computed(
   () => secretOn.value && secretNow.value !== secretSaved.value && !isPhantom(secretNow.value),
 )
 
-const allowedCount = computed(() => listCount(current.value.settings_webhook_allowed_ips))
+// 防护等级只算格式对的：有一条格式不对整次保存都会被拒，它不会生效
+const allowedIps = computed(() =>
+  Array.isArray(current.value.settings_webhook_allowed_ips)
+    ? (current.value.settings_webhook_allowed_ips as unknown[])
+        .map((x) => String(x ?? '').trim())
+        .filter(Boolean)
+    : [],
+)
+const allowedCount = computed(() => allowedIps.value.filter((ip) => isIpOrCidr(ip)).length)
+const allowedInvalid = computed(() => allowedIps.value.length - allowedCount.value)
 const trustProxy = computed(() => truthy(current.value.settings_webhook_trust_proxy))
 const trustedCount = computed(() => listCount(current.value.settings_webhook_trusted_proxy_ips))
 
@@ -107,6 +117,11 @@ const proxyIneffective = computed(() => trustProxy.value && trustedCount.value =
 const risky = computed(() => wideOpen.value || proxyIneffective.value)
 
 const ipOn = computed(() => allowedCount.value > 0)
+const ipGateText = computed(() => {
+  const bad = allowedInvalid.value
+  if (!ipOn.value) return bad ? `不限（${bad} 条格式不对）` : '不限'
+  return bad ? `${allowedCount.value} 条（另有 ${bad} 条格式不对）` : `${allowedCount.value} 条`
+})
 const level = computed(() => {
   if (ipOn.value && secretOn.value) {
     return {
@@ -174,7 +189,7 @@ const level = computed(() => {
               <div class="wh-gates">
                 <span class="wh-gate" :data-on="ipOn">
                   <span v-html="ipOn ? ICON.lock : ICON.unlock" />
-                  第一道 · 来源 IP {{ ipOn ? `${allowedCount} 条` : '不限' }}
+                  第一道 · 来源 IP {{ ipGateText }}
                 </span>
                 <span class="wh-gate" :data-on="secretOn">
                   <span v-html="secretOn ? ICON.lock : ICON.unlock" />

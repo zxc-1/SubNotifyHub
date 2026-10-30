@@ -106,6 +106,9 @@ async function replayFailed(err: unknown): Promise<void> {
     })
   } else if (STALE_CODES.has(code)) {
     toast.info(errorText(err))
+  } else if (code === 'DEADLETTER_REPLAY_FAILED') {
+    // 后端的原因已经写了「没法补发」或「补发失败」，原样显示
+    toast.error(errorText(err))
   } else {
     toast.error(`补发失败：${errorText(err)}`)
   }

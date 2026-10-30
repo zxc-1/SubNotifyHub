@@ -180,8 +180,22 @@ describe('DeadletterInbox', () => {
     await row(wrapper, FAILED.id).get('[data-action="replay-deadletter"]').trigger('click')
     await flushPromises()
 
-    expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('演练模式'))
+    expect(toast.error).toHaveBeenCalledWith(
+      '现在是演练模式（NOTIFIER_DRY_RUN），什么都不会发出去；关掉后再补发',
+    )
     expect(wrapper.find(`[data-deadletter="${FAILED.id}"]`).exists()).toBe(true)
+  })
+
+  it('补发时服务出错（不是后端写明的原因）：提示前面加上「补发失败」', async () => {
+    routes.set(`POST /admin/api/deadletters/${FAILED.id}/replay`, () =>
+      conflict('INTERNAL_ERROR', '服务异常', 500),
+    )
+    const wrapper = await mountInbox()
+
+    await row(wrapper, FAILED.id).get('[data-action="replay-deadletter"]').trigger('click')
+    await flushPromises()
+
+    expect(toast.error).toHaveBeenCalledWith('补发失败：服务异常')
   })
 
   it('补发结果不明：提醒先去 TG 核对，刷新后再点补发要先确认', async () => {

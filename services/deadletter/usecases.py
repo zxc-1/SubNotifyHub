@@ -322,7 +322,7 @@ async def _resend(app: Any, record_id: str, rec: dict[str, Any], *, user: str) -
                 f"补发结果不明（{str(exc)[:160] or type(exc).__name__}）：可能已经送到，先去 TG 核对再决定要不要再补发",
                 code=CODE_RESEND_UNKNOWN,
             ) from exc
-        raise DeadletterReplayError((str(exc) or type(exc).__name__)[:300]) from exc
+        raise DeadletterReplayError(f"补发失败：{(str(exc) or type(exc).__name__)[:300]}") from exc
 
 
 def _replay_channel(app: Any) -> Any:

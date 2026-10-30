@@ -251,6 +251,8 @@ async def test_resend_rejected_by_the_channel_is_a_replay_error_and_stays_pendin
     with pytest.raises(usecases.DeadletterReplayError, match="chat not found") as caught:
         await usecases.replay_deadletter(SimpleNamespace(state=SimpleNamespace()), _pending(dl_dir)["aggregate_delivery_unknown"]["id"], user="admin")
     assert caught.value.code == "DEADLETTER_REPLAY_FAILED"
+    # 页面原样显示 DEADLETTER_REPLAY_FAILED 的消息：渠道原话前面要说清是补发失败
+    assert str(caught.value).startswith("补发失败：Telegram sendMessage failed")
     assert usecases.list_deadletters()["pending"] == 1
 
 
