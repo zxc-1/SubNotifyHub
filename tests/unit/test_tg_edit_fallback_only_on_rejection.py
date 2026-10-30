@@ -104,6 +104,35 @@ async def test_a_caption_edit_rejected_by_telegram_still_sends_a_new_message(mon
 
 
 @pytest.mark.asyncio
+async def test_a_caption_edit_that_raises_does_not_send_a_new_message(monkeypatch: pytest.MonkeyPatch) -> None:
+    # 改文字被拒、改说明时调用直接抛异常：请求可能已经到了 Telegram，结果说不准
+    calls, sent = _fake_telegram(monkeypatch, {"editMessageText": _CANT_EDIT})
+
+    async def raising_call(_chat_id: int, method: str, **_kwargs: Any) -> dict[str, Any] | None:
+        calls.append(method)
+        if method == "editMessageCaption":
+            raise RuntimeError("outbox closed")
+        return dict(_CANT_EDIT)
+
+    monkeypatch.setattr(telegram_api, "_tg_call_json_ordered", raising_call)
+
+    assert await telegram_api.tg_edit_message(42, 9, "hello") is None
+    assert sent == []
+    assert calls == ["editMessageText", "editMessageCaption"]
+
+
+@pytest.mark.asyncio
+async def test_a_caption_edit_on_a_text_message_edits_the_text_instead(monkeypatch: pytest.MonkeyPatch) -> None:
+    # 「不是图片消息」类的拒绝：改文字，不发新消息
+    no_caption = {"ok": False, "error_code": 400, "description": "Bad Request: there is no caption in the message to edit", "_status": 400}
+    calls, sent = _fake_telegram(monkeypatch, {"editMessageCaption": no_caption, "editMessageText": _OK})
+
+    assert await telegram_api.tg_edit_message_caption_kb(42, 9, "hello", reply_markup=_KB) is True
+    assert sent == []
+    assert calls == ["editMessageCaption", "editMessageText"]
+
+
+@pytest.mark.asyncio
 async def test_a_successful_edit_sends_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     calls, sent = _fake_telegram(monkeypatch, {"editMessageText": _OK})
 
