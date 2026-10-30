@@ -257,7 +257,9 @@ async function onKeydown(e: KeyboardEvent): Promise<void> {
   border: 1px solid var(--border-strong);
   border-radius: 16px;
   box-shadow: var(--shadow-sm);
-  max-height: calc(100dvh - 100px);
+  /* 扣掉上面的 top 和 .hub-shell 的底部留白（ConfigPage.vue padding-bottom 96px）：
+     放不下时滚到底 sticky 会把列表往上顶，工具条钻到顶栏下面 */
+  max-height: calc(100dvh - 84px - 96px);
   overflow-y: auto;
   overscroll-behavior-y: auto;
   /* 隐藏滚动条本体，保留滚动能力 */
