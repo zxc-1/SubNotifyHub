@@ -218,6 +218,12 @@ class CrawlerAdminUsecase:
         svc = CrawlerDashboardService(context=self._handler_context())
         return await svc.task_dashboard(range=range)
 
+    async def task_live(self) -> dict[str, Any]:
+        """NSFW 任务页「正在抓取」轻量轮询。"""
+        from services.crawler.dashboard_service import CrawlerDashboardService
+
+        return await CrawlerDashboardService(context=self._handler_context()).task_live()
+
     async def import_preview(self, upload_file: Any) -> dict[str, Any]:
         from services.crawler import import_service
         from services.crawler.import_models import ImportValidationError

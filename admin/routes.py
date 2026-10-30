@@ -17,6 +17,7 @@ from .routes_config import router as config_router
 from .routes_crawler import router as crawler_router
 from .routes_crawler_api import router as crawler_api_router
 from .routes_crawler_import_api import router as crawler_import_api_router
+from .routes_crawler_live_api import router as crawler_live_api_router
 from .routes_dashboard_api import router as dashboard_api_router
 from .routes_dedup import router as dedup_router
 from .routes_dedup_api import router as dedup_api_router
@@ -50,6 +51,7 @@ router.include_router(config_router)
 router.include_router(crawler_router)
 router.include_router(crawler_api_router)
 router.include_router(crawler_import_api_router)
+router.include_router(crawler_live_api_router)
 # WebSocket 实时推送端点（/ws）：放在 admin router 内以复用 SessionMiddleware 认证。
 router.include_router(ws_router)
 
