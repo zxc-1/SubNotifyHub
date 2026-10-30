@@ -3,7 +3,7 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
-import { AbortError } from '@/api/errors'
+import { AbortError, ApiError, TimeoutError } from '@/api/errors'
 import type { HotlistApi, HotlistListPayload } from '@/features/hotlist/api'
 import { reactive } from 'vue'
 
@@ -242,6 +242,30 @@ describe('useHotlistStore', () => {
       }
     })
 
+    it('读取运行配置：轮询开关、自动建订阅开关、检查间隔', async () => {
+      currentMockApi.mocks.fetchList.mockResolvedValue(
+        makeListPayload({ hotlist_enabled: false, auto_create_enabled: false, poll_interval_sec: 1800 }),
+      )
+
+      const store = useHotlistStore()
+      await store.loadList()
+
+      expect(store.hotlistEnabled).toBe(false)
+      expect(store.autoCreateEnabled).toBe(false)
+      expect(store.pollIntervalSec).toBe(1800)
+    })
+
+    it('旧后端没有运行配置字段：按后端缺省值（开 / 开 / 3600 秒）', async () => {
+      currentMockApi.mocks.fetchList.mockResolvedValue(makeListPayload())
+
+      const store = useHotlistStore()
+      await store.loadList()
+
+      expect(store.hotlistEnabled).toBe(true)
+      expect(store.autoCreateEnabled).toBe(true)
+      expect(store.pollIntervalSec).toBe(3600)
+    })
+
     it('处理 ignore_counts 字段（兼容旧字段名）', async () => {
       currentMockApi.mocks.fetchList.mockResolvedValue(
         makeListPayload({ ignores: undefined, ignore_counts: { '123::movie_top250': 5 } } as any), // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -289,6 +313,103 @@ describe('useHotlistStore', () => {
       expect(currentMockApi.mocks.patchSubscription).toHaveBeenCalledWith(123, 'movie_top250', {
         notify_new_items: false,
       })
+    })
+  })
+
+  // ============ backfillNext / applyRulesTo ============
+
+  describe('backfillNext', () => {
+    it('成功：带回这一页的补抓结果', async () => {
+      const summary = { start: 20, page_size: 20, fetched: 20, created_ok: 3, created_fail: 0, skipped: 17, next_cursor: 40 }
+      currentMockApi.mocks.backfillNext.mockResolvedValue(summary)
+
+      const store = useHotlistStore()
+      const r = await store.backfillNext(123, 'movie_top250')
+
+      expect(currentMockApi.mocks.backfillNext).toHaveBeenCalledWith(123, 'movie_top250')
+      expect(r).toEqual({ ok: true, result: summary })
+    })
+
+    it('超时：标记 timeout，与真正的失败区分开', async () => {
+      currentMockApi.mocks.backfillNext.mockRejectedValue(new TimeoutError())
+
+      const store = useHotlistStore()
+      const r = await store.backfillNext(123, 'movie_top250')
+
+      expect(r).toEqual({ ok: false, timeout: true })
+    })
+
+    it('后端拒绝：带回后端的原因', async () => {
+      currentMockApi.mocks.backfillNext.mockRejectedValue(new ApiError('全局已关闭自动建订阅（HOTLIST_AUTO_CREATE_SUBS=false）', 409))
+
+      const store = useHotlistStore()
+      const r = await store.backfillNext(123, 'movie_top250')
+
+      expect(r).toEqual({ ok: false, detail: '全局已关闭自动建订阅（HOTLIST_AUTO_CREATE_SUBS=false）' })
+    })
+  })
+
+  describe('applyRulesTo', () => {
+    const subA = {
+      chat_id: 123,
+      list_key: 'movie_top250',
+      filters: { auto_rules: { min_rating: 6, tag_white: ['动画'], region: 'jp' }, top_n: 50 },
+    }
+    const subB = { chat_id: -100999, list_key: 'tv_hot', filters: {} }
+
+    it('逐个写回：表单管的字段换成新规则，类型标签和旧地区原样保留，top_n 同步', async () => {
+      currentMockApi.mocks.patchSubscription.mockResolvedValue({})
+      currentMockApi.mocks.fetchList.mockResolvedValue(makeListPayload())
+      const progress: Array<[number, number]> = []
+
+      const store = useHotlistStore()
+      const r = await store.applyRulesTo([subA, subB], { min_rating: 7.5, auto_top_n: 30 }, (done, total) => progress.push([done, total]))
+
+      expect(currentMockApi.mocks.patchSubscription).toHaveBeenNthCalledWith(1, 123, 'movie_top250', {
+        auto_rules: { min_rating: 7.5, auto_top_n: 30, tag_white: ['动画'], region: 'jp' },
+        top_n: 30,
+      })
+      expect(currentMockApi.mocks.patchSubscription).toHaveBeenNthCalledWith(2, -100999, 'tv_hot', {
+        auto_rules: { min_rating: 7.5, auto_top_n: 30 },
+        top_n: 30,
+      })
+      expect(progress).toEqual([
+        [1, 2],
+        [2, 2],
+      ])
+      expect(r).toEqual({ applied: 2, failed: [] })
+      expect(currentMockApi.mocks.fetchList).toHaveBeenCalledTimes(1)
+    })
+
+    it('新规则不限前 N 名：top_n 发 null 清掉旧值', async () => {
+      currentMockApi.mocks.patchSubscription.mockResolvedValue({})
+      currentMockApi.mocks.fetchList.mockResolvedValue(makeListPayload())
+
+      const store = useHotlistStore()
+      await store.applyRulesTo([subA], { min_rating: 7 })
+
+      expect(currentMockApi.mocks.patchSubscription).toHaveBeenCalledWith(123, 'movie_top250', {
+        auto_rules: { min_rating: 7, tag_white: ['动画'], region: 'jp' },
+        top_n: null,
+      })
+    })
+
+    it('单个失败不中断其余，失败的带原因列出；全部失败不重新加载', async () => {
+      currentMockApi.mocks.patchSubscription.mockRejectedValueOnce(new Error('订阅不存在')).mockResolvedValueOnce({})
+      currentMockApi.mocks.fetchList.mockResolvedValue(makeListPayload())
+
+      const store = useHotlistStore()
+      const r = await store.applyRulesTo([subA, subB], { min_rating: 8 })
+
+      expect(currentMockApi.mocks.patchSubscription).toHaveBeenCalledTimes(2)
+      expect(r.applied).toBe(1)
+      expect(r.failed).toEqual([{ sub: subA, detail: '订阅不存在' }])
+
+      currentMockApi.mocks.fetchList.mockClear()
+      currentMockApi.mocks.patchSubscription.mockRejectedValue(new Error('网络异常'))
+      const all = await store.applyRulesTo([subB], { min_rating: 8 })
+      expect(all).toEqual({ applied: 0, failed: [{ sub: subB, detail: '网络异常' }] })
+      expect(currentMockApi.mocks.fetchList).not.toHaveBeenCalled()
     })
   })
 
@@ -492,16 +613,12 @@ describe('useHotlistStore', () => {
     it('resetFilters 清空所有筛选', () => {
       const store = useHotlistStore()
       store.filters.search = 'test'
-      store.filters.status = 'active'
-      store.filters.media = 'movie'
-      store.filters.mode = 'digest'
+      store.filters.status = 'error'
+      store.filters.kind = 'tv'
 
       store.resetFilters()
 
-      expect(store.filters.search).toBe('')
-      expect(store.filters.status).toBe('')
-      expect(store.filters.media).toBe('')
-      expect(store.filters.mode).toBe('')
+      expect(store.filters).toEqual({ search: '', status: '', kind: '' })
     })
   })
 

@@ -131,7 +131,7 @@ test.describe('admin_hotlist 缺口交互', () => {
     })
 
     await page.goto('/admin/hotlist', { waitUntil: 'domcontentloaded' })
-    await page.getByRole('button', { name: '添加订阅' }).click()
+    await page.getByRole('button', { name: '链接订阅', exact: true }).click()
 
     // 只挂一份弹窗（id 不能重复）
     await expect(page.locator('#addSubModal')).toHaveCount(1)
@@ -152,7 +152,7 @@ test.describe('admin_hotlist 缺口交互', () => {
     })
   })
 
-  test('默认规则编辑器切换分组、改字段、放弃和保存', async ({ page }) => {
+  test('默认规则编辑器改字段、放弃和保存', async ({ page }) => {
     await authAndMock(page)
 
     let savedRules: unknown = null
@@ -176,7 +176,8 @@ test.describe('admin_hotlist 缺口交互', () => {
     })
 
     await page.goto('/admin/hotlist/defaults', { waitUntil: 'domcontentloaded' })
-    await expect(page.getByRole('heading', { level: 2, name: '全局默认规则' })).toBeVisible({
+    // 三组字段一起展开，不再切换分组
+    await expect(page.getByRole('heading', { level: 2, name: '质量门槛' })).toBeVisible({
       timeout: 10_000,
     })
 
@@ -188,10 +189,11 @@ test.describe('admin_hotlist 缺口交互', () => {
     await expect(page.locator('#hlDirtyDock')).not.toHaveClass(/is-visible/, { timeout: 5_000 })
     await expect(page.locator('#dfMinRating')).toHaveValue('7.5')
 
-    await page.getByRole('button', { name: '类型标签' }).click()
-    await expect(page.locator('#dfGenreTags')).toBeVisible()
-    await page.locator('#dfGenreTags .tag-option', { hasText: '科幻' }).click()
+    // 标题关键词：输入后回车成一个词
+    await page.locator('#dfKwWhite').fill('科幻')
+    await page.locator('#dfKwWhite').press('Enter')
     await expect(page.locator('#hlDirtyDock')).toHaveClass(/is-visible/, { timeout: 5_000 })
+    await expect(page.locator('#hlDirtyCount')).toHaveText('1')
 
     await page.locator('#hlDirtyDock [data-action="save-defaults"]').click()
     await expect

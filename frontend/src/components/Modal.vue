@@ -20,7 +20,7 @@ const props = withDefaults(
     /** 功能命名空间：在根上追加 .legacy-page-{feature}，让 slot 内 feature 私有原子
      *  （.form-input/.radio-option/.form-select/.form-group/.form-hint 等只在该命名空间下
      *  定义的样式）命中。不传则只有基座 .legacy-page（仅 .btn/.chip/.form-label 等共享原子）。 */
-    feature?: 'dedup' | 'hotlist' | 'config' | 'crawler' | 'dashboard'
+    feature?: 'dedup' | 'config' | 'crawler' | 'dashboard'
     /** 常用宽度预设：sm=380 / md=560 / lg=820 */
     size?: 'sm' | 'md' | 'lg'
     /** 自定义最大宽度（CSS 长度），优先于 size 预设，透传到 --modal-w */

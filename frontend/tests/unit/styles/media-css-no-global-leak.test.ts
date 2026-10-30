@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
 // 会在用户离开媒体管理后继续改写全站（亮色背景、body 过渡、顶栏滚动阴影等）。
 // 这类全局规则只能放在 styles/shell.css 和 design/base.css。
 
-const FILES = ['src/features/dedup/dedup.css', 'src/features/hotlist/hotlist.css', 'src/features/media/media.css']
+const FILES = ['src/features/dedup/dedup.css', 'src/features/media/media.css']
 
 function globalSelectors(css: string): string[] {
   const clean = css.replace(/\/\*[\s\S]*?\*\//g, '')

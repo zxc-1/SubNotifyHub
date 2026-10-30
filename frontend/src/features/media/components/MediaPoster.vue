@@ -7,13 +7,17 @@ const props = withDefaults(
   defineProps<{
     src?: string | null
     alt?: string
-    /** 占位图标：电影 / 剧集 */
-    kind?: 'movie' | 'tv'
+    /** 占位图标：电影 / 剧集 / 图书 */
+    kind?: 'movie' | 'tv' | 'book'
     /** 榜单排名角标；前三名用亮色 */
     rank?: number | null
+    /** 豆瓣封面带 Referer 会被拒（防盗链），热榜海报传 no-referrer */
+    referrerPolicy?: 'no-referrer'
   }>(),
-  { src: null, alt: '', kind: 'movie', rank: null },
+  { src: null, alt: '', kind: 'movie', rank: null, referrerPolicy: undefined },
 )
+
+const ICON = { movie: 'film', tv: 'tv', book: 'book' } as const
 
 const failed = ref(false)
 watch(
@@ -27,8 +31,8 @@ watch(
 <template>
   <div class="m-poster" :class="{ 'is-empty': !src || failed }">
     <span v-if="rank" class="m-poster-rank" :class="{ 'is-top': rank <= 3 }">{{ rank }}</span>
-    <img v-if="src && !failed" :src="src" :alt="alt" loading="lazy" decoding="async" @error="failed = true" />
-    <Icon v-else :name="kind === 'tv' ? 'tv' : 'film'" :size="26" :stroke-width="1.6" />
+    <img v-if="src && !failed" :src="src" :alt="alt" :referrerpolicy="referrerPolicy" loading="lazy" decoding="async" @error="failed = true" />
+    <Icon v-else :name="ICON[kind]" :size="26" :stroke-width="1.6" />
   </div>
 </template>
 
