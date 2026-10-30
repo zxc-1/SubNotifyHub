@@ -268,9 +268,11 @@ def test_handlers_cloud115_offline_submit_reports_handoff_after_terminal_receipt
     assert handoffs == [91]
 
 
-def test_handlers_cloud115_offline_submit_does_not_report_handoff_when_terminal_receipt_edit_is_unconfirmed(monkeypatch) -> None:
+def test_handlers_cloud115_offline_submit_does_not_report_handoff_when_receipt_edit_is_unconfirmed_and_resend_fails(monkeypatch) -> None:
+    # 编辑结果说不准（None）时会改发一条新回执；新回执也发不出去才按失败处理：不交接，由上层把锚点改成失败提示
     handlers_module, modules = _load_handlers_cloud115_with_fake_modules(monkeypatch)
     handoffs: list[int] = []
+    resent: list[str] = []
 
     async def _return_receipt(*_args, **_kwargs):
         return [modules["tg_bot.common.outmsg"].TgOutMessage.plain("✅ owner receipt")]
@@ -278,9 +280,14 @@ def test_handlers_cloud115_offline_submit_does_not_report_handoff_when_terminal_
     async def _unconfirmed_edit(_chat_id: int, _message_id: int, _text: str) -> None:
         return None
 
+    async def _resend_fails(_chat_id: int, text: str):
+        resent.append(text)
+        return None
+
     modules["tg_bot.storage"].get_lixian_dir_pick_mode = lambda _user_id: "direct"
     modules["tg_bot.features.cloud115"].handle_cloud115_offline = _return_receipt
     handlers_module.tg_edit_message = _unconfirmed_edit
+    handlers_module.tg_send_message_ret = _resend_fails
 
     with pytest.raises(RuntimeError, match="未确认渲染成功"):
         asyncio.run(
@@ -296,6 +303,109 @@ def test_handlers_cloud115_offline_submit_does_not_report_handoff_when_terminal_
         )
 
     assert handoffs == []
+    assert resent == ["✅ owner receipt"]
+
+
+_KB = {"inline_keyboard": [[{"text": "查看", "callback_data": "x"}]]}
+
+
+@pytest.mark.parametrize("with_keyboard", [False, True], ids=["plain", "keyboard"])
+def test_handlers_cloud115_offline_submit_resends_receipt_when_edit_result_is_unclear(monkeypatch, with_keyboard: bool) -> None:
+    # 编辑 5xx/超时时说不准改没改成：任务其实已经提交了，不能抛错让上层把锚点改成「后台提交失败」（用户照提示重试会再提交一次），
+    # 改发一条内容相同的新回执，交接给新消息
+    handlers_module, modules = _load_handlers_cloud115_with_fake_modules(monkeypatch)
+    handoffs: list[int] = []
+    resent: list[tuple[str, object]] = []
+    receipt = SimpleNamespace(text="✅ owner receipt", reply_markup=_KB if with_keyboard else None)
+
+    async def _return_receipt(*_args, **_kwargs):
+        return [receipt]
+
+    async def _unconfirmed_edit(*_args, **_kwargs) -> None:
+        return None
+
+    async def _resend(_chat_id: int, text: str, reply_markup=None):
+        resent.append((text, reply_markup))
+        return 77
+
+    modules["tg_bot.storage"].get_lixian_dir_pick_mode = lambda _user_id: "direct"
+    modules["tg_bot.features.cloud115"].handle_cloud115_offline = _return_receipt
+    handlers_module.tg_edit_message = _unconfirmed_edit
+    handlers_module.tg_edit_message_kb = _unconfirmed_edit
+    handlers_module.tg_send_message_ret = _resend
+
+    result = asyncio.run(
+        handlers_module.run_cloud115_offline_submit(
+            chat_id=10,
+            user_id=20,
+            urls=["magnet:?xt=urn:btih:abc"],
+            wp_path_id_override=None,
+            edit_message_id=91,
+            job_id="job-handoff",
+            on_anchor_handoff=handoffs.append,
+        )
+    )
+
+    assert resent == [("✅ owner receipt", _KB if with_keyboard else None)]
+    assert handoffs == [77]
+    assert result["terminal"] is True and result["error_code"] is None
+
+
+def test_handlers_cloud115_offline_submit_resends_receipt_without_handoff_callback(monkeypatch) -> None:
+    # 没有上层锚点（直接调用）时同样改发：不然用户只看到「正在提交…」，以为没提交又发一次
+    handlers_module, modules = _load_handlers_cloud115_with_fake_modules(monkeypatch)
+    resent: list[str] = []
+
+    async def _return_receipt(*_args, **_kwargs):
+        return [modules["tg_bot.common.outmsg"].TgOutMessage.plain("✅ owner receipt")]
+
+    async def _unconfirmed_edit(*_args, **_kwargs) -> None:
+        return None
+
+    async def _resend(_chat_id: int, text: str):
+        resent.append(text)
+        return 77
+
+    modules["tg_bot.storage"].get_lixian_dir_pick_mode = lambda _user_id: "direct"
+    modules["tg_bot.features.cloud115"].handle_cloud115_offline = _return_receipt
+    handlers_module.tg_edit_message = _unconfirmed_edit
+    handlers_module.tg_send_message_ret = _resend
+
+    asyncio.run(
+        handlers_module.run_cloud115_offline_submit(
+            chat_id=10, user_id=20, urls=["magnet:?xt=urn:btih:abc"], wp_path_id_override=None, edit_message_id=91, job_id="job-1"
+        )
+    )
+
+    assert resent == ["✅ owner receipt"]
+
+
+def test_handlers_cloud115_offline_submit_does_not_resend_when_receipt_edit_succeeded(monkeypatch) -> None:
+    handlers_module, modules = _load_handlers_cloud115_with_fake_modules(monkeypatch)
+    resent: list[str] = []
+
+    async def _return_receipt(*_args, **_kwargs):
+        return [modules["tg_bot.common.outmsg"].TgOutMessage.plain("✅ owner receipt")]
+
+    async def _edit_ok(*_args, **_kwargs) -> bool:
+        return True
+
+    async def _resend(_chat_id: int, text: str):
+        resent.append(text)
+        return 77
+
+    modules["tg_bot.storage"].get_lixian_dir_pick_mode = lambda _user_id: "direct"
+    modules["tg_bot.features.cloud115"].handle_cloud115_offline = _return_receipt
+    handlers_module.tg_edit_message = _edit_ok
+    handlers_module.tg_send_message_ret = _resend
+
+    asyncio.run(
+        handlers_module.run_cloud115_offline_submit(
+            chat_id=10, user_id=20, urls=["magnet:?xt=urn:btih:abc"], wp_path_id_override=None, edit_message_id=91, job_id="job-1"
+        )
+    )
+
+    assert resent == []
 
 
 def test_handlers_cloud115_offline_submit_does_not_report_handoff_before_existing_picker_renders(monkeypatch) -> None:

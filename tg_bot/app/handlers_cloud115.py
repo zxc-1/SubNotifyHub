@@ -240,18 +240,44 @@ def _ensure_receipt_messages(messages: list[Any], error_code: Optional[str]) -> 
     return [_outmsg_cls().plain(_fmt("ℹ️ 已处理（无回执输出）"))], error_code or "empty_receipt"
 
 
+async def _render_first_receipt(*, chat_id: int, mid: int, first: Any) -> Optional[int]:
+    """把首条回执写到处理中的那条消息上，返回回执所在的消息 ID；没显示出来返回 None。
+
+    编辑结果说不准（返回 None：5xx、限流、没有响应）时任务其实已经提交了：改发一条内容相同的新回执，
+    不能让上层把锚点改成「后台提交失败」，用户照提示重试会再提交一次。
+    """
+    if first.reply_markup:
+        edit_ok = await tg_edit_message_kb(chat_id, mid, _fmt(first.text), reply_markup=first.reply_markup)
+    else:
+        edit_ok = await tg_edit_message(chat_id, mid, _fmt(first.text))
+    if edit_ok is True:
+        return mid
+    if edit_ok is not None:
+        return None
+    if first.reply_markup:
+        sent_mid = await tg_send_message_ret(chat_id, _fmt(first.text), reply_markup=first.reply_markup)
+    else:
+        sent_mid = await tg_send_message_ret(chat_id, _fmt(first.text))
+    if sent_mid:
+        biz.warn_once(
+            "⚠️ 离线回执编辑结果不明：已改发一条新回执（原消息可能也已更新，聊天里可能有两条）。无需操作。",
+            key=f"cloud115:receipt_resent:{chat_id}:{mid}",
+            chat_id=int(chat_id),
+            message_id=int(mid),
+            new_message_id=int(sent_mid),
+        )
+    return int(sent_mid) if sent_mid else None
+
+
 async def _deliver_submit_messages(*, chat_id: int, mid: int, messages: list[Any], on_anchor_handoff: Callable[[int], None] | None) -> list[Any]:
     result_messages = list(messages or [])
     pending = list(messages or [])
     handoff_reported = False
     if mid and pending:
         first, pending = pending[0], pending[1:]
-        if first.reply_markup:
-            edit_ok = await tg_edit_message_kb(chat_id, mid, _fmt(first.text), reply_markup=first.reply_markup)
-        else:
-            edit_ok = await tg_edit_message(chat_id, mid, _fmt(first.text))
-        if edit_ok is True:
-            _notify_anchor_handoff(on_anchor_handoff, mid)
+        owner_mid = await _render_first_receipt(chat_id=chat_id, mid=mid, first=first)
+        if owner_mid:
+            _notify_anchor_handoff(on_anchor_handoff, owner_mid)
             handoff_reported = True
         elif on_anchor_handoff is not None:
             raise RuntimeError("离线首条回执未确认渲染成功")
