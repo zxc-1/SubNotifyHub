@@ -791,6 +791,9 @@ export const useCrawlerStore = defineStore('crawler', () => {
     applyResult: null,
   })
 
+  // 导入弹窗是否打开：弹窗本身在显示进度 / 结果，全局浮岛这时让开，避免遮罩后面再叠一份
+  const importModalOpen = ref(false)
+
   let _importPollTimer: ReturnType<typeof setInterval> | null = null
   let _importPreviewAbort: AbortController | null = null
 
@@ -1138,6 +1141,7 @@ export const useCrawlerStore = defineStore('crawler', () => {
     setDbSource,
     // import
     importState,
+    importModalOpen,
     importBusy,
     importActive,
     importUploadPct,

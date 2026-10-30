@@ -46,6 +46,7 @@ vi.mock('@/features/crawler/api', () => ({
 const CrawlerImportModal = (
   await import('@/features/crawler/components/CrawlerImportModal.vue')
 ).default
+const { useCrawlerStore } = await import('@/features/crawler/store')
 
 function mountModal() {
   setActivePinia(createPinia())
@@ -143,6 +144,20 @@ describe('CrawlerImportModal 状态机', () => {
 
   afterEach(() => {
     vi.useRealTimers()
+  })
+
+  it('弹窗开关同步到 store.importModalOpen，供全局浮岛避让', async () => {
+    const wrapper = mountModal()
+    const store = useCrawlerStore()
+    await flushPromises()
+    expect(store.importModalOpen).toBe(true)
+
+    await wrapper.setProps({ open: false })
+    expect(store.importModalOpen).toBe(false)
+
+    await wrapper.setProps({ open: true })
+    wrapper.unmount()
+    expect(store.importModalOpen).toBe(false)
   })
 
   it('说明导入入口支持当前 public.db、旧 nsfw.db 和 CSV', () => {

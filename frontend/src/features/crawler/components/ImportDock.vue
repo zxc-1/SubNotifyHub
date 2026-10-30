@@ -27,7 +27,8 @@ onBeforeUnmount(() => {
   _tick = null
 })
 
-const showDock = computed(() => store.importActive)
+// 导入弹窗开着时它自己在显示同一份进度 / 结果，浮岛让开；关掉弹窗后接着显示
+const showDock = computed(() => store.importActive && !store.importModalOpen)
 
 // 终态：apply 完成/失败。dock 常驻显示结果，由用户手动收起（见设计：终态不再瞬时消失）。
 const isDone = computed(() => importState.value.status === 'done')

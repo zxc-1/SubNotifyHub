@@ -115,12 +115,21 @@ watch(state, (s) => {
   if (s === 'done') emit('imported')
 })
 
-// 关闭 modal：上传中（job 未建）abort，其余交给 store/dock 继续。
+// 关闭 modal：上传中（job 未建）abort，其余交给 store/dock 继续。只在「开 → 关」时触发，
+// 挂载时不调，否则回到海报墙会把浮岛上还在展示的完成结果重置掉。
 watch(
   () => props.open,
   (open) => {
     if (!open) store.onImportModalClosed()
   },
+)
+// 开关同步给全局浮岛：弹窗开着时浮岛让开，关掉后浮岛接着显示进度
+watch(
+  () => props.open,
+  (open) => {
+    store.importModalOpen = open
+  },
+  { immediate: true },
 )
 
 async function onFileChange(e: Event): Promise<void> {
@@ -158,6 +167,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   if (_tick) clearInterval(_tick)
   _tick = null
+  store.importModalOpen = false
   if (typeof window !== 'undefined') window.removeEventListener('beforeunload', onBeforeUnload)
 })
 </script>
