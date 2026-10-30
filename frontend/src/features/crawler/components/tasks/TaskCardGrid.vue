@@ -80,6 +80,29 @@ async function countFailures(ids: string[], fn: (id: string) => Promise<{ ok: bo
   for (const id of ids) if (!(await fn(id)).ok) failed++
   return failed
 }
+// 立即运行等不到结果时抓取仍在后台（store.runTask 返回 running），单独计数，不算失败也不算完成
+async function runAll(ids: string[]): Promise<{ failed: number; running: number }> {
+  let failed = 0
+  let running = 0
+  for (const id of ids) {
+    const r = await store.runTask(id)
+    if (r.running) running++
+    else if (!r.ok) failed++
+  }
+  return { failed, running }
+}
+function reportRuns(total: number, { failed, running }: { failed: number; running: number }): void {
+  if (!failed && !running) {
+    toast.success('批量运行完成')
+    return
+  }
+  const parts = [`${total - failed - running} 个完成`]
+  if (failed) parts.push(`${failed} 个失败`)
+  if (running) parts.push(`${running} 个还在后台抓取`)
+  const msg = `批量运行：${parts.join('，')}`
+  if (failed) toast.error(msg)
+  else toast.info(msg)
+}
 function report(verb: string, total: number, failed: number): void {
   if (failed) toast.error(`${verb}失败 ${failed} 个，成功 ${total - failed} 个`)
   else toast.success(`已${verb} ${total} 个任务`)
@@ -96,9 +119,7 @@ async function onBulk(op: 'enable' | 'disable' | 'run' | 'delete'): Promise<void
   try {
     if (op === 'run') {
       toast.info(`▶ 启动 ${ids.length} 个任务`)
-      const failed = await countFailures(ids, store.runTask)
-      if (failed) toast.error(`批量运行完成，${failed} 个失败`)
-      else toast.success('批量运行完成')
+      reportRuns(ids.length, await runAll(ids))
     } else if (op === 'delete') {
       report('删除', ids.length, await countFailures(ids, store.deleteTask))
     } else {

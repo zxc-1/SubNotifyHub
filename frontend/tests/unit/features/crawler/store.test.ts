@@ -106,8 +106,12 @@ vi.mock('@/composables/useToast', () => ({ useToast: () => mockToast }))
 class MockAbortError extends Error {
   name = 'AbortError'
 }
+class MockTimeoutError extends Error {
+  name = 'TimeoutError'
+}
 vi.mock('@/api/errors', () => ({
   AbortError: MockAbortError,
+  TimeoutError: MockTimeoutError,
   ApiError: class extends Error {},
 }))
 
@@ -660,6 +664,182 @@ describe('useCrawlerStore', () => {
       const result = await store.runTask('t1')
       expect(mockApi.tasks.run).toHaveBeenCalledWith('t1')
       expect(result.got).toBe(5)
+    })
+
+    // 后端同步跑完才返回；等不到结果（超时 / 切页取消）时抓取仍在后台进行，不能报失败
+    it('runTask 请求超时时视为仍在后台运行，并刷新任务与仪表盘', async () => {
+      mockApi.tasks.run.mockRejectedValue(new MockTimeoutError('请求超时'))
+      mockApi.tasks.list.mockResolvedValue([])
+      mockApi.dash.get.mockResolvedValue({ sections: [], daily: [] })
+      const store = useCrawlerStore()
+      await store.loadTasks()
+      await store.loadDashboard()
+      mockApi.tasks.list.mockClear()
+      mockApi.dash.get.mockClear()
+      const result = await store.runTask('t1')
+      expect(result).toEqual({ ok: true, running: true })
+      expect(mockApi.tasks.list).toHaveBeenCalled()
+      expect(mockApi.dash.get).toHaveBeenCalled()
+    })
+
+    // 取消只来自切路由（main.ts 的 router.beforeEach），这时任务页正在卸载：
+    // 不能再拉任务列表，否则列表回来时会在 dispose 之后重新订阅推送
+    it('runTask 请求被切页取消时视为仍在后台运行，且不再刷新、不重新订阅推送', async () => {
+      let rejectRun: (e: unknown) => void = () => {}
+      mockApi.tasks.run.mockReturnValue(new Promise((_, reject) => (rejectRun = reject)))
+      mockApi.tasks.list.mockResolvedValue([])
+      mockApi.dash.get.mockResolvedValue({ sections: [], daily: [] })
+      const store = useCrawlerStore()
+      await store.loadTasks()
+      await store.loadDashboard()
+      mockApi.tasks.list.mockClear()
+      mockApi.dash.get.mockClear()
+      // 真实环境里任务列表要走一趟网络，回来时任务页已经卸载
+      let resolveList: (v: unknown) => void = () => {}
+      mockApi.tasks.list.mockReturnValueOnce(new Promise((resolve) => (resolveList = resolve)))
+
+      const pending = store.runTask('t1')
+      rejectRun(new MockAbortError('请求已取消'))
+      const result = await pending
+      store.dispose()
+      resolveList([])
+      await flushPromises()
+
+      expect(result).toEqual({ ok: true, running: true })
+      expect(wsSubscriptions.has('crawler.tasks')).toBe(false)
+      expect(mockApi.tasks.list).not.toHaveBeenCalled()
+      expect(mockApi.dash.get).not.toHaveBeenCalled()
+    })
+
+    // 批量运行是逐个 await 的，离开任务页后后面的任务还会接着跑完
+    it('离开任务页后才跑完或超时的运行不再刷新任务和仪表盘', async () => {
+      vi.useFakeTimers()
+      try {
+        mockApi.tasks.list.mockResolvedValue([])
+        mockApi.dash.get.mockResolvedValue({ sections: [], daily: [] })
+        const store = useCrawlerStore()
+        await store.loadTasks()
+        await store.loadDashboard()
+        store.dispose()
+        mockApi.tasks.list.mockClear()
+        mockApi.dash.get.mockClear()
+
+        // 跑得比「先行刷新」的 1.5 秒久的一次成功运行
+        let finish: (v: unknown) => void = () => {}
+        mockApi.tasks.run.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)))
+        const first = store.runTask('t1')
+        await vi.advanceTimersByTimeAsync(2_000)
+        finish({ got: 1 })
+        await first
+        mockApi.tasks.run.mockRejectedValueOnce(new MockTimeoutError('请求超时'))
+        expect(await store.runTask('t2')).toEqual({ ok: true, running: true })
+        await vi.advanceTimersByTimeAsync(5_000)
+
+        expect(mockApi.tasks.list).not.toHaveBeenCalled()
+        expect(mockApi.dash.get).not.toHaveBeenCalled()
+        expect(wsSubscriptions.has('crawler.tasks')).toBe(false)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('runTask 后端明确报错时仍返回失败', async () => {
+      mockApi.tasks.run.mockRejectedValue(new Error('plan_not_found'))
+      const store = useCrawlerStore()
+      const result = await store.runTask('t1')
+      expect(result.ok).toBe(false)
+      expect(result.detail).toBe('plan_not_found')
+    })
+
+    it('runTask 成功后刷新仪表盘（24 小时入库、节律钟、正在抓取）', async () => {
+      mockApi.tasks.run.mockResolvedValue({ got: 5 })
+      mockApi.tasks.list.mockResolvedValue([])
+      mockApi.dash.get.mockResolvedValue({ sections: [], daily: [] })
+      const store = useCrawlerStore()
+      await store.loadTasks()
+      await store.loadDashboard()
+      mockApi.dash.get.mockClear()
+      await store.runTask('t1')
+      expect(mockApi.dash.get).toHaveBeenCalled()
+    })
+
+    it('runTask 发出后不等结果先刷新一次仪表盘，「正在抓取」及时出现', async () => {
+      vi.useFakeTimers()
+      try {
+        let finish: (v: unknown) => void = () => {}
+        mockApi.tasks.run.mockReturnValue(new Promise((resolve) => (finish = resolve)))
+        mockApi.tasks.list.mockResolvedValue([])
+        mockApi.dash.get.mockResolvedValue({ sections: [], daily: [] })
+        const store = useCrawlerStore()
+        await store.loadTasks()
+        await store.loadDashboard()
+        mockApi.dash.get.mockClear()
+        const pending = store.runTask('t1')
+        await vi.advanceTimersByTimeAsync(2_000)
+        expect(mockApi.dash.get).toHaveBeenCalled()
+        finish({ got: 1 })
+        await pending
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+  })
+
+  describe('crawler.tasks 推送', () => {
+    // 后端推送的是一次 run 的状态（id = run_id，另带 plan_id / status / summary），不是完整任务
+    const runEvent = (status: string) => ({
+      channel: 'crawler.tasks',
+      type: 'task.updated',
+      ts: Date.now() / 1000,
+      data: { task: { id: 'run-9', plan_id: 't1', status, summary: {} } },
+    })
+
+    it('run 状态推送不会把 run 当成新任务追加，而是重新拉取任务与仪表盘', async () => {
+      vi.useFakeTimers()
+      try {
+        const t1 = { id: 't1', name: 'Task1', enabled: true, sources: ['sht'], sections: [], freq: 'daily' }
+        mockApi.tasks.list.mockResolvedValue([t1])
+        mockApi.dash.get.mockResolvedValue({ sections: [], daily: [] })
+        const store = useCrawlerStore()
+        await store.loadTasks()
+        await store.loadDashboard()
+        mockApi.tasks.list.mockClear()
+        mockApi.dash.get.mockClear()
+
+        const handler = wsSubscriptions.get('crawler.tasks')!
+        handler(runEvent('running'))
+        handler(runEvent('success'))
+        expect(store.tasks.items.map((t) => t.id)).toEqual(['t1'])
+
+        await vi.advanceTimersByTimeAsync(1_000)
+        expect(mockApi.tasks.list).toHaveBeenCalledTimes(1)
+        expect(mockApi.dash.get).toHaveBeenCalled()
+        expect(store.tasks.items.map((t) => t.id)).toEqual(['t1'])
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('推送后紧接着离开任务页，合并窗口里待做的刷新取消', async () => {
+      vi.useFakeTimers()
+      try {
+        mockApi.tasks.list.mockResolvedValue([])
+        mockApi.dash.get.mockResolvedValue({ sections: [], daily: [] })
+        const store = useCrawlerStore()
+        await store.loadTasks()
+        await store.loadDashboard()
+        mockApi.tasks.list.mockClear()
+        mockApi.dash.get.mockClear()
+
+        wsSubscriptions.get('crawler.tasks')!(runEvent('success'))
+        store.dispose()
+        await vi.advanceTimersByTimeAsync(1_000)
+
+        expect(mockApi.tasks.list).not.toHaveBeenCalled()
+        expect(mockApi.dash.get).not.toHaveBeenCalled()
+      } finally {
+        vi.useRealTimers()
+      }
     })
   })
 

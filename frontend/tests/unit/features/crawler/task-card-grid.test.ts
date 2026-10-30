@@ -40,6 +40,7 @@ vi.mock('@/features/crawler/api', () => ({ useCrawlerApi: () => mockApi, IMPORT_
 
 const { useCrawlerStore } = await import('@/features/crawler/store')
 const TaskCardGrid = (await import('@/features/crawler/components/tasks/TaskCardGrid.vue')).default
+const { TimeoutError } = await import('@/api/errors')
 
 function mk(id: string, over: Record<string, unknown> = {}) {
   return {
@@ -139,6 +140,44 @@ describe('TaskCardGrid', () => {
     const { w } = setup(Array.from({ length: 30 }, (_, i) => mk(`t${i}`)))
     expect(w.findAll('[data-test="task-card"]')).toHaveLength(24)
     expect(w.find('#tasksPager').exists()).toBe(true)
+  })
+
+  // 立即运行要等后端跑完；等不到结果时抓取仍在后台进行，提示里不能写「运行失败」
+  it('运行请求超时时提示还在后台抓取，不报失败', async () => {
+    mockApi.tasks.run.mockRejectedValue(new TimeoutError())
+    mockApi.tasks.list.mockResolvedValue([mk('a')])
+    const { w } = setup([mk('a')])
+    await w.get('[data-act="run"]').trigger('click')
+    await flushPromises()
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(toast.info).toHaveBeenLastCalledWith('「任务a」还在后台抓取，跑完后任务卡会自动更新')
+  })
+
+  it('批量运行分开报告完成、失败和仍在后台的个数', async () => {
+    mockApi.tasks.run
+      .mockResolvedValueOnce({ got: 1 })
+      .mockRejectedValueOnce(new TimeoutError())
+      .mockRejectedValueOnce(new Error('boom'))
+    mockApi.tasks.list.mockResolvedValue([mk('a'), mk('b'), mk('c')])
+    const { w } = setup([mk('a'), mk('b'), mk('c')])
+    await w.get('[data-test="tasks-select-mode"]').trigger('click')
+    await w.get('#bulkBar [data-bulk="all"]').trigger('click')
+    await w.get('#bulkBar [data-bulk="run"]').trigger('click')
+    await flushPromises()
+    expect(mockApi.tasks.run).toHaveBeenCalledTimes(3)
+    expect(toast.error).toHaveBeenCalledWith('批量运行：1 个完成，1 个失败，1 个还在后台抓取')
+  })
+
+  it('批量运行没有失败、但有的还在后台时不提示「完成」', async () => {
+    mockApi.tasks.run.mockResolvedValueOnce({ got: 1 }).mockRejectedValueOnce(new TimeoutError())
+    mockApi.tasks.list.mockResolvedValue([mk('a'), mk('b')])
+    const { w } = setup([mk('a'), mk('b')])
+    await w.get('[data-test="tasks-select-mode"]').trigger('click')
+    await w.get('#bulkBar [data-bulk="all"]').trigger('click')
+    await w.get('#bulkBar [data-bulk="run"]').trigger('click')
+    await flushPromises()
+    expect(toast.success).not.toHaveBeenCalledWith('批量运行完成')
+    expect(toast.info).toHaveBeenLastCalledWith('批量运行：1 个完成，1 个还在后台抓取')
   })
 
   it('卡片的运行 / 启用开关走 store 动作并提示结果', async () => {

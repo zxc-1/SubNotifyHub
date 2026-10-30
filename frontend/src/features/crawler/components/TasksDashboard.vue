@@ -3,7 +3,7 @@
 // 显式摆位：正在抓取 2×2，右侧四块 1×1，底行抓取量通栏（自动排布会在 hero 右侧留洞）。
 // 数据由 TasksPage.refreshAll 统一加载；24 小时入库与节律钟固定用 range=day，抓取量跟随档位。
 
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import './tasks/tasks-tiles.css'
 import LiveTile from './tasks/LiveTile.vue'
@@ -43,8 +43,28 @@ let clock: ReturnType<typeof setInterval> | null = null
 onMounted(() => {
   clock = setInterval(() => (now.value = new Date()), 60_000)
 })
+// 有正在抓取的任务时轮询仪表盘：后端只在 run 开始 / 结束时推送，中间的作业进度要拉才会动；
+// 跑完（live_run 变空）时停下并刷新一次任务列表，任务卡拿到终态。
+const LIVE_POLL_MS = 5_000
+let livePoll: ReturnType<typeof setInterval> | null = null
+function stopLivePoll(): void {
+  if (livePoll) clearInterval(livePoll)
+  livePoll = null
+}
+watch(
+  () => liveRun.value != null,
+  (running, was) => {
+    if (running && !livePoll) livePoll = setInterval(() => void store.loadDashboard(), LIVE_POLL_MS)
+    if (!running) {
+      stopLivePoll()
+      if (was) void store.loadTasks()
+    }
+  },
+  { immediate: true },
+)
 onBeforeUnmount(() => {
   if (clock) clearInterval(clock)
+  stopLivePoll()
 })
 const rhythm = computed(() => localRhythm(dash.value.day?.rhythm ?? [], now.value.getTimezoneOffset()))
 

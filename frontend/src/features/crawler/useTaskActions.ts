@@ -11,7 +11,8 @@ export function useTaskActions() {
   async function runTask(task: Pick<Task, 'id' | 'name'>): Promise<void> {
     toast.info(`▶ 任务「${task.name}」已开始`)
     const r = await store.runTask(task.id)
-    if (r.ok) toast.success(`完成，抓到 ${r.got ?? 0} 条`)
+    if (r.running) toast.info(`「${task.name}」还在后台抓取，跑完后任务卡会自动更新`)
+    else if (r.ok) toast.success(`完成，抓到 ${r.got ?? 0} 条`)
     else toast.error(`运行失败：${r.detail ?? '未知错误'}`)
   }
 

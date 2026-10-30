@@ -4,7 +4,7 @@
 import { defineStore } from 'pinia'
 import { computed, reactive, ref } from 'vue'
 import { useAppStore } from '@/stores/app'
-import { AbortError, ApiError } from '@/api/errors'
+import { AbortError, ApiError, TimeoutError } from '@/api/errors'
 import { useWebSocket, type WSEvent } from '@/composables/useWebSocket'
 import { useToast } from '@/composables/useToast'
 import { DEFAULT_SEARCH_PROVIDERS, normalizeSearchProviders, type SearchProvider } from './searchProviders'
@@ -148,6 +148,9 @@ interface ImportStoreState {
 // Crawler 任务状态变更频道（与后端 core/websocket/channels.py 的 CRAWLER_TASKS 对齐）
 const CRAWLER_TASKS_CHANNEL = 'crawler.tasks'
 const CRAWLER_TASKS_DEGRADED_REFRESH_MS = 5_000
+// 立即运行发出后多久先刷新一次仪表盘；run 状态推送的合并窗口
+const RUN_DASH_KICK_MS = 1_500
+const RUN_PUSH_REFRESH_DEBOUNCE_MS = 300
 
 export const useCrawlerStore = defineStore('crawler', () => {
   const api = useCrawlerApi()
@@ -198,6 +201,7 @@ export const useCrawlerStore = defineStore('crawler', () => {
   let _wsOff: (() => void) | null = null
   let _wsDegradedOff: (() => void) | null = null
   let _degradedTaskRefreshTimer: ReturnType<typeof setInterval> | null = null
+  let _runPushRefreshTimer: ReturnType<typeof setTimeout> | null = null
   let _degradedTaskRefreshRunning = false
 
   const wall = reactive<WallState>({
@@ -593,6 +597,12 @@ export const useCrawlerStore = defineStore('crawler', () => {
     if (ws.state.degraded) startDegradedTaskRefresh()
   }
 
+  // 是否还在跟踪任务状态：任务列表加载成功时订阅推送，离开页面时 dispose 退订。
+  // 离开后才跑完的运行（批量运行逐个 await）据此不再刷新，也不会重新订阅。
+  function watchingTasks(): boolean {
+    return _wsOff != null
+  }
+
   function stopRealtimeTaskUpdates(): void {
     if (_wsOff != null) {
       _wsOff()
@@ -601,6 +611,10 @@ export const useCrawlerStore = defineStore('crawler', () => {
     if (_wsDegradedOff != null) {
       _wsDegradedOff()
       _wsDegradedOff = null
+    }
+    if (_runPushRefreshTimer != null) {
+      clearTimeout(_runPushRefreshTimer)
+      _runPushRefreshTimer = null
     }
     stopDegradedTaskRefresh()
   }
@@ -631,21 +645,16 @@ export const useCrawlerStore = defineStore('crawler', () => {
   }
 
   function _onTaskWsEvent(evt: WSEvent): void {
-    // 后端 payload 形如 {task: Task}；type = 'task.updated'
-    const task = (evt.data?.task ?? null) as Task | null
-    if (task == null) return
-    patchTask(task)
-  }
-
-  function patchTask(fresh: Task): void {
-    const idx = tasks.items.findIndex((t) => t.id === fresh.id)
-    if (idx >= 0) {
-      // 合并更新：保留本地字段，只更新后端推送的字段
-      tasks.items[idx] = { ...tasks.items[idx], ...fresh }
-    } else {
-      // 新任务：追加到列表
-      tasks.items = [...tasks.items, fresh]
-    }
+    // 推送的是一次 run 的状态（crawler/websocket_wiring.py：id 是 run_id，另带 plan_id / status /
+    // summary），不是完整任务，不能按 id 合并进任务列表；收到后重新拉取任务和仪表盘。
+    // run 开始和结束各推一次，短时间内连着到时合并成一次刷新。
+    if (evt.data?.task == null) return
+    if (_runPushRefreshTimer != null) clearTimeout(_runPushRefreshTimer)
+    _runPushRefreshTimer = setTimeout(() => {
+      _runPushRefreshTimer = null
+      void loadTasks()
+      void loadDashboard()
+    }, RUN_PUSH_REFRESH_DEBOUNCE_MS)
   }
 
   async function loadMeta(): Promise<void> {
@@ -670,16 +679,33 @@ export const useCrawlerStore = defineStore('crawler', () => {
     }
   }
 
-  async function runTask(id: string): Promise<{ ok: boolean; got?: number; detail?: string }> {
+  // 立即运行：后端同步跑完才返回。running=true 表示没等到结果（超时 / 切页取消），抓取仍在后台进行。
+  async function runTask(id: string): Promise<{ ok: boolean; got?: number; detail?: string; running?: boolean }> {
+    // 不等结果先刷新一次仪表盘，「正在抓取」及时出现（不依赖 WebSocket 推送）
+    const kick = setTimeout(() => {
+      if (watchingTasks()) void loadDashboard()
+    }, RUN_DASH_KICK_MS)
     try {
       const r = await api.tasks.run(id)
       if (r.task) {
         const idx = tasks.items.findIndex((x) => x.id === id)
         if (idx >= 0) tasks.items[idx] = { ...tasks.items[idx], ...r.task }
       }
+      if (watchingTasks()) void loadDashboard()
       return { ok: true, got: r.got }
     } catch (err) {
+      // 取消只来自切路由（main.ts 的 router.beforeEach），任务页正在卸载，回来时整页重新加载
+      if (isAbort(err)) return { ok: true, running: true }
+      if (err instanceof TimeoutError) {
+        if (watchingTasks()) {
+          void loadTasks()
+          void loadDashboard()
+        }
+        return { ok: true, running: true }
+      }
       return { ok: false, detail: describeError(err) }
+    } finally {
+      clearTimeout(kick)
     }
   }
 

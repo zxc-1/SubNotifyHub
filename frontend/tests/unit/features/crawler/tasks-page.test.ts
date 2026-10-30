@@ -1,7 +1,7 @@
 // tests/unit/features/crawler/tasks-page.test.ts —— 任务页「控制中心」：便当格 + 任务卡片墙的接线
 // 只 mock API 与副作用；store 用真实实现。
 
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, reactive } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
@@ -42,13 +42,21 @@ const TasksModalStub = defineComponent({
   template: '<div v-if="open" data-test="task-modal-open"></div>',
 })
 
+// 仪表盘在有正在抓取的任务时会起定时器，每个用例结束都卸载，避免定时器跨用例
+const mounted: Array<ReturnType<typeof mount>> = []
+afterEach(() => {
+  mounted.splice(0).forEach((w) => w.unmount())
+})
+
 function mountPage(errorHandler?: (err: unknown) => void) {
-  return mount(TasksPage, {
+  const w = mount(TasksPage, {
     global: {
       stubs: { RouterLink: RouterLinkStub, Icon: true, TasksModal: TasksModalStub, CrawlerSettingsModal: true },
       config: errorHandler ? { errorHandler } : {},
     },
   })
+  mounted.push(w)
+  return w
 }
 
 const FAILED_TASK = {
@@ -102,6 +110,58 @@ describe('TasksPage', () => {
     expect(mockApi.dash.get).toHaveBeenCalledWith('month')
     expect(mockApi.dash.get).toHaveBeenCalledWith('day')
     expect(mockApi.stats.sectionStock).toHaveBeenCalledWith('sehuatang')
+  })
+
+  // 后端只在 run 开始 / 结束时推送；中间的作业进度要轮询才会动，跑完后要刷新一次任务卡
+  it('有正在抓取的任务时每 5 秒刷新仪表盘，跑完后停止并刷新任务列表', async () => {
+    vi.useFakeTimers()
+    try {
+      mountPage()
+      await vi.advanceTimersByTimeAsync(0)
+      mockApi.dash.get.mockClear()
+      mockApi.tasks.list.mockClear()
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(mockApi.dash.get).toHaveBeenCalled()
+      expect(mockApi.tasks.list).not.toHaveBeenCalled()
+
+      mockApi.dash.get.mockImplementation(async (range: string) => ({ range, daily: [], rhythm: [], sections: [], live_run: null }))
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(mockApi.tasks.list).toHaveBeenCalledTimes(1)
+      mockApi.dash.get.mockClear()
+      await vi.advanceTimersByTimeAsync(15_000)
+      expect(mockApi.dash.get).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('没有正在抓取的任务时不轮询仪表盘', async () => {
+    mockApi.dash.get.mockImplementation(async (range: string) => ({ range, daily: [], rhythm: [], sections: [], live_run: null }))
+    vi.useFakeTimers()
+    try {
+      mountPage()
+      await vi.advanceTimersByTimeAsync(0)
+      mockApi.dash.get.mockClear()
+      await vi.advanceTimersByTimeAsync(15_000)
+      expect(mockApi.dash.get).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('离开任务页后停止轮询', async () => {
+    vi.useFakeTimers()
+    try {
+      const w = mountPage()
+      await vi.advanceTimersByTimeAsync(0)
+      w.unmount()
+      mounted.splice(mounted.indexOf(w), 1)
+      mockApi.dash.get.mockClear()
+      await vi.advanceTimersByTimeAsync(15_000)
+      expect(mockApi.dash.get).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('「需要处理」一键只看失败任务', async () => {
