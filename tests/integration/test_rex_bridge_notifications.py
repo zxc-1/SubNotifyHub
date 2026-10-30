@@ -149,7 +149,7 @@ async def test_rex_does_not_announce_success_before_session_is_stored(notificati
 async def test_login_refresh_reauthentication_does_not_announce_an_unissued_rex_session(notification_env, monkeypatch, session_available):
     env = notification_env
     monkeypatch.setattr(endpoints, "get_mediahelp_state", lambda: SimpleNamespace(login_username="audit-user", login_password="synthetic-password"))
-    monkeypatch.setattr(endpoints, "login_mediahelp_outcome", AsyncMock(return_value=MediaHelpLoginOutcome(ok=True)))
+    monkeypatch.setattr(endpoints, "relogin_mediahelp", AsyncMock(return_value=MediaHelpLoginOutcome(ok=True)))
 
     async def refresh_with_expired_upstream(**kwargs):
         await endpoints._retry_mediahelp_json_after_401(
@@ -290,7 +290,7 @@ async def test_upstream_401_relogin_preserves_rex_origin(notification_env, monke
     env = notification_env
     module = endpoints if transport == "json" else client_module
     monkeypatch.setattr(module, "get_mediahelp_state", lambda: SimpleNamespace(login_username="audit-user", login_password="synthetic-password"))
-    monkeypatch.setattr(module, "login_mediahelp_outcome", AsyncMock(return_value=MediaHelpLoginOutcome(ok=login_ok)))
+    monkeypatch.setattr(module, "relogin_mediahelp", AsyncMock(return_value=MediaHelpLoginOutcome(ok=login_ok)))
     if transport == "response":
         monkeypatch.setattr(module, "get_client", AsyncMock(return_value=object()))
         monkeypatch.setattr(module, "async_request_with_retry", AsyncMock(side_effect=[httpx.Response(401), httpx.Response(200)]))

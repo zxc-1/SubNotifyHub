@@ -294,8 +294,27 @@ async def save_mediahelp_login(outcome: MediaHelpLoginOutcome, username: str, pa
 
 
 async def login_mediahelp_outcome(username: str, password: str) -> MediaHelpLoginOutcome:
-    """请求 MediaHelp 登录，接受了就保存（401 后自动重新登录用：账号密码本来就是绑定的那一对）。"""
+    """请求 MediaHelp 登录，接受了就保存；连接失败、超时也不抛出，标成 unreachable（401 后自动重新登录改用 relogin_mediahelp）。"""
     return await save_mediahelp_login(await request_mediahelp_login(username, password), username, password)
+
+
+async def relogin_mediahelp(username: str, password: str) -> MediaHelpLoginOutcome:
+    """401 后自动重新登录：请求 MediaHelp 登录，接受了就保存（账号密码本来就是绑定的那一对）。
+
+    连接失败、超时（重试用完之后）照样抛出，和原请求连不上一样交给调用方处理：调用方（订阅执行、订阅列表刷新、
+    后台「测试 MediaHelp」……）据此报「连不上 / 执行失败」，不会把它当成一个普通的 401（例如报成执行成功、清空订阅缓存）。
+    """
+    try:
+        outcome = await _request_login(username, password)
+    except (httpx.RequestError, TimeoutError) as e:
+        biz.warn(
+            "⚠️ MediaHelp 返回 401 后自动重新登录没完成：连不上 MediaHelp（%s），不是密码错，没有发「登录失败」通知，这次请求按连不上处理。"
+            "建议：检查 MediaHelp 是否在运行、MEDIAHELP_BASE 地址与网络；恢复后下一次请求会自动重新登录。",
+            type(e).__name__,
+            原因=type(e).__name__,
+        )
+        raise
+    return await save_mediahelp_login(outcome, username, password)
 
 
 def warn_relogin_not_done(outcome: MediaHelpLoginOutcome) -> None:

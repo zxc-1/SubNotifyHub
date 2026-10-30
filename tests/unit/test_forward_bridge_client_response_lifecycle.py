@@ -46,7 +46,7 @@ async def test_mh_request_retries_when_401_response_close_raises_http_error(monk
         return None
 
     monkeypatch.setattr(client, "get_mediahelp_state", lambda: SimpleNamespace(login_username="demo", login_password="secret"))
-    monkeypatch.setattr(client, "login_mediahelp_outcome", fake_login_mediahelp)
+    monkeypatch.setattr(client, "relogin_mediahelp", fake_login_mediahelp)
     monkeypatch.setattr(client, "notify_mediahelp", fake_notify_mediahelp)
     monkeypatch.setattr(client, "async_request_with_retry", fake_request_with_retry)
 
@@ -126,7 +126,7 @@ async def test_mh_request_retries_when_401_notify_raises_http_error(monkeypatch:
     monkeypatch.setattr(client, "mh_abs_url", lambda path: f"http://mediahelp.local{path}")
     monkeypatch.setattr(client, "mediahelp_headers", lambda with_auth=True: {"Authorization": "Bearer fresh"})
     monkeypatch.setattr(client, "get_mediahelp_state", lambda: SimpleNamespace(login_username="demo", login_password="secret"))
-    monkeypatch.setattr(client, "login_mediahelp_outcome", fake_login_mediahelp)
+    monkeypatch.setattr(client, "relogin_mediahelp", fake_login_mediahelp)
     monkeypatch.setattr(client, "notify_mediahelp", fake_notify_mediahelp)
     monkeypatch.setattr(client, "async_request_with_retry", fake_request_with_retry)
 
@@ -172,7 +172,7 @@ async def test_mh_request_retries_when_login_success_notify_raises_http_error(mo
     monkeypatch.setattr(client, "mh_abs_url", lambda path: f"http://mediahelp.local{path}")
     monkeypatch.setattr(client, "mediahelp_headers", lambda with_auth=True: {"Authorization": "Bearer fresh"})
     monkeypatch.setattr(client, "get_mediahelp_state", lambda: SimpleNamespace(login_username="demo", login_password="secret"))
-    monkeypatch.setattr(client, "login_mediahelp_outcome", fake_login_mediahelp)
+    monkeypatch.setattr(client, "relogin_mediahelp", fake_login_mediahelp)
     monkeypatch.setattr(client, "notify_mediahelp", fake_notify_mediahelp)
     monkeypatch.setattr(client, "async_request_with_retry", fake_request_with_retry)
 
@@ -220,7 +220,7 @@ async def test_mh_request_returns_original_401_when_login_failed_notify_raises_h
     monkeypatch.setattr(client, "mh_abs_url", lambda path: f"http://mediahelp.local{path}")
     monkeypatch.setattr(client, "mediahelp_headers", lambda with_auth=True: {"Authorization": "Bearer stale"})
     monkeypatch.setattr(client, "get_mediahelp_state", lambda: SimpleNamespace(login_username="demo", login_password="secret"))
-    monkeypatch.setattr(client, "login_mediahelp_outcome", fake_login_mediahelp)
+    monkeypatch.setattr(client, "relogin_mediahelp", fake_login_mediahelp)
     monkeypatch.setattr(client, "notify_mediahelp", fake_notify_mediahelp)
     monkeypatch.setattr(client, "async_request_with_retry", fake_request_with_retry)
 

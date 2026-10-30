@@ -10,7 +10,7 @@ from core.http import async_request_with_retry, get_http_client
 from core.logging import get_biz_logger
 from core.metrics import metrics
 
-from .auth import login_mediahelp_outcome, mediahelp_headers, warn_relogin_not_done
+from .auth import mediahelp_headers, relogin_mediahelp, warn_relogin_not_done
 from .auth_state import get_mediahelp_state, mh_abs_url
 from .config import log
 from .notifications import notify_mediahelp
@@ -114,6 +114,16 @@ async def mh_request(
     return resp
 
 
+async def _close_stale_response(resp: httpx.Response) -> None:
+    try:
+        await resp.aclose()
+    except (RuntimeError, OSError, httpx.HTTPError):
+        biz.warn_once(
+            "⚠️ 非关键异常已忽略：响应关闭失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+            状态码=getattr(resp, "status_code", "?"),
+        )
+
+
 async def _relogin_and_retry(
     resp: httpx.Response,
     *,
@@ -130,7 +140,12 @@ async def _relogin_and_retry(
     except (ValueError, TypeError, KeyError, RuntimeError, httpx.HTTPError):
         biz.warn_once("⚠️ 非关键异常已忽略：发送未认证通知失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。", 状态码=401)
     st = get_mediahelp_state()
-    outcome = await login_mediahelp_outcome(st.login_username, st.login_password)  # type: ignore[arg-type]
+    try:
+        outcome = await relogin_mediahelp(st.login_username, st.login_password)  # type: ignore[arg-type]
+    except (httpx.RequestError, TimeoutError):
+        # 连不上 MediaHelp：和原请求连不上一样抛给调用方；它拿不到原来那个 401 响应，这里先关掉
+        await _close_stale_response(resp)
+        raise
     if not outcome.ok and not outcome.counts_as_login_failure:
         warn_relogin_not_done(outcome)
         return resp
@@ -155,13 +170,7 @@ async def _relogin_and_retry(
 
     # close before retry to avoid pool leak; if relogin fails, the original
     # still-open response goes back to the caller-owned lifecycle (see above).
-    try:
-        await resp.aclose()
-    except (RuntimeError, OSError, httpx.HTTPError):
-        biz.warn_once(
-            "⚠️ 非关键异常已忽略：响应关闭失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-            状态码=getattr(resp, "status_code", "?"),
-        )
+    await _close_stale_response(resp)
     try:
         await notify_mediahelp(
             "mediahelp_login_success",

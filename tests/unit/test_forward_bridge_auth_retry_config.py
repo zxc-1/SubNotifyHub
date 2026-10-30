@@ -35,7 +35,7 @@ async def test_login_mediahelp_reads_retry_config_at_call_time(monkeypatch: pyte
         lambda _category: SimpleNamespace(max_retries=7, backoff=(0.0, 0.25)),
     )
 
-    assert (await auth.login_mediahelp_outcome("user", "password")).ok is False
+    assert (await auth.relogin_mediahelp("user", "password")).ok is False
 
     assert captured["max_attempts"] == 7
     assert captured["backoff"] == (0.0, 0.25)
@@ -74,7 +74,7 @@ async def test_login_mediahelp_updates_runtime_relogin_credentials(monkeypatch: 
     monkeypatch.setattr(auth, "async_request_with_retry", fake_request_with_retry)
     monkeypatch.setattr(auth, "set_mediahelp_token", fake_set_mediahelp_token)
 
-    assert (await auth.login_mediahelp_outcome("new-user", "new-pass")).ok is True
+    assert (await auth.relogin_mediahelp("new-user", "new-pass")).ok is True
     assert auth_state.get_mediahelp_state().login_username == "new-user"
     assert auth_state.get_mediahelp_state().login_password == "new-pass"
 
@@ -109,7 +109,7 @@ async def test_login_mediahelp_returns_false_when_token_store_fails(monkeypatch:
     monkeypatch.setattr(auth, "async_request_with_retry", fake_request_with_retry)
     monkeypatch.setattr(auth, "set_mediahelp_token", lambda *_args, **_kwargs: False)
 
-    assert (await auth.login_mediahelp_outcome("new-user", "new-pass")).ok is False
+    assert (await auth.relogin_mediahelp("new-user", "new-pass")).ok is False
     assert auth_state.get_mediahelp_state().token is None
     assert auth_state.get_mediahelp_state().login_username == "old-user"
     assert auth_state.get_mediahelp_state().login_password == "old-pass"
@@ -143,7 +143,7 @@ async def test_login_mediahelp_ignores_response_close_runtime_error(monkeypatch:
     monkeypatch.setattr(auth, "async_request_with_retry", fake_request_with_retry)
     monkeypatch.setattr(auth, "set_mediahelp_token", lambda *_args, **_kwargs: True)
 
-    assert (await auth.login_mediahelp_outcome("new-user", "new-pass")).ok is True
+    assert (await auth.relogin_mediahelp("new-user", "new-pass")).ok is True
     assert auth_state.get_mediahelp_state().login_username == "new-user"
     assert auth_state.get_mediahelp_state().login_password == "new-pass"
 
