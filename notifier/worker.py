@@ -16,10 +16,27 @@ from settings.runtime import get_settings
 
 from . import worker_context, worker_enqueue_flow, worker_lifecycle, worker_runtime_flow
 from .dedup import Deduper
-from .errors import categorize_exc, should_retry
+from .errors import categorize_exc, is_delivery_unknown, should_retry
 from .metrics import metrics
 
 biz = get_biz_logger(__name__)
+
+# 死信里是原始 Emby 回调，重放就是再 POST 一次：同一条补两次会发两次，所以先预览。
+_DELIVERY_UNKNOWN_REPLAY_HINT = (
+    "python -m tools.replay_deadletter --reason delivery_unknown --file <死信文件> 预览，"
+    "确认后加 --apply，并用 --endpoint/--token 指向本服务的 Emby 回调地址（--since <ts> --limit 1 只补一条）"
+)
+
+
+def _delivery_unknown_message(payload: Any) -> str:
+    head = "⚠️ 通知可能没送达（发送超时或 Telegram 返回 5xx，消息也可能已经发出去了）：为避免重复，没有自动重发，已写入死信文件。"
+    if isinstance(payload, dict):
+        # 入队去重会记住这条回调：去重窗口内重放会被当成重复丢掉，工具却照样算成功
+        return (
+            f"{head}建议：先到 TG 里核对，确实没收到再补发：{_DELIVERY_UNKNOWN_REPLAY_HINT}；距原通知不到去重窗口（DEDUP_TTL_SECONDS）时重放会被当成重复丢掉。"
+        )
+    # MediaHelp 等直接推送的通知内容：死信里不是 Emby 回调，--kind webhook 发过去生成不了通知，--kind aggregate 又选不中它
+    return f"{head}建议：先到 TG 里核对；这条是直接推送的通知内容（如 MediaHelp），replay_deadletter 补不了，确实没收到请手动补发。"
 
 
 def _safe_float(value: Any, default: float = 0.0) -> float:
@@ -486,6 +503,38 @@ class NotificationWorker:
                 **worker_runtime_policy(trace_id=trace_id),
             )
 
+    async def _handle_delivery_unknown(
+        self,
+        *,
+        exc: Exception,
+        payload: Any,
+        env: Optional[TaskEnvelope],
+        trace_id: str,
+        kind: str,
+        attempts: int,
+    ) -> None:
+        metrics.inc("notify_delivery_unknown")
+        exc = attach_worker_runtime_policy(exc, trace_id=trace_id)
+        try:
+            envelope = self._ensure_task_envelope(env, payload, trace_id=trace_id, kind=kind, attempts=attempts)
+            await write_deadletter_async(reason="delivery_unknown", env=envelope, exc=exc)
+            # 用 原因= 而不是 reason=：biz.warn 会把同一 reason 30 秒内的告警节流掉，每条死信都得单独提醒去核对
+            biz.warn(
+                _delivery_unknown_message(payload),
+                stage="handler_retry",
+                原因="delivery_unknown",
+                attempts=attempts,
+                **worker_runtime_policy(trace_id=trace_id),
+            )
+        except (OSError, RuntimeError):
+            biz.warn(
+                "⚠️ 通知可能没送达且写死信失败：没有自动重发，也没能写入死信文件。建议：先到 TG 里核对，没收到请手动补发，并检查死信目录权限/磁盘空间。",
+                stage="handler_retry",
+                原因="delivery_unknown_deadletter_write_failed",
+                attempts=attempts,
+                **worker_runtime_policy(trace_id=trace_id),
+            )
+
     async def _handle_handler_failure(
         self,
         exc: Exception,
@@ -527,6 +576,9 @@ class NotificationWorker:
                 attempts=attempts,
                 category=category,
             )
+            return
+        if is_delivery_unknown(exc):
+            await self._handle_delivery_unknown(exc=exc, payload=payload, env=env, trace_id=trace_id, kind=kind, attempts=attempts)
             return
         if attempts <= max_attempts:
             await self._schedule_retry(
