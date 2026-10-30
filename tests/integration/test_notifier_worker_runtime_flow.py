@@ -206,9 +206,11 @@ async def test_notifier_worker_runtime_flow_does_not_resend_when_delivery_is_unk
     assert record["error_type"] == "RetryableNotifyError"
     assert record["error_code"] == "worker.notify.delivery_failed"
     warnings = [r.getMessage() for r in logs if r.levelno >= logging.WARNING]
-    hints = [m for m in warnings if "replay_deadletter --reason delivery_unknown" in m]
+    # 指到配置页「没发出去的通知」：那里补发不查入队去重，不用再拼 replay_deadletter --apply 命令
+    hints = [m for m in warnings if "没发出去的通知" in m]
     assert len(hints) == 1, warnings
     assert "核对" in hints[0]
+    assert "--apply" not in hints[0]
 
     # 死信里是原始 Emby payload，现有重放工具按 reason 就能选中（这里只预览，不加 --apply）
     from tools import replay_deadletter
@@ -245,7 +247,7 @@ async def test_notifier_worker_runtime_flow_warns_for_every_notification_whose_d
     assert calls == ["406", "407"]
     assert sorted(r["item_id"] for r in _deadletter_records(dl_dir)) == ["406", "407"]
     warnings = [r.getMessage() for r in logs if r.levelno >= logging.WARNING]
-    hints = [m for m in warnings if "replay_deadletter --reason delivery_unknown" in m]
+    hints = [m for m in warnings if "没发出去的通知" in m]
     assert len(hints) == 2, warnings
 
 

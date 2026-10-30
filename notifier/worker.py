@@ -21,22 +21,12 @@ from .metrics import metrics
 
 biz = get_biz_logger(__name__)
 
-# 死信里是原始 Emby 回调，重放就是再 POST 一次：同一条补两次会发两次，所以先预览。
-_DELIVERY_UNKNOWN_REPLAY_HINT = (
-    "python -m tools.replay_deadletter --reason delivery_unknown --file <死信文件> 预览，"
-    "确认后加 --apply，并用 --endpoint/--token 指向本服务的 Emby 回调地址（--since <ts> --limit 1 只补一条）"
+# Emby 回调和直接推送的通知内容（如 MediaHelp）都到配置页补发：那里按记录补发、不查入队去重，
+# 不用再拼 replay_deadletter 命令（去重窗口内重放会被当成重复丢掉）
+_DELIVERY_UNKNOWN_MESSAGE = (
+    "⚠️ 通知可能没送达（发送超时或 Telegram 返回 5xx，消息也可能已经发出去了）：为避免重复，没有自动重发，已写入死信文件。"
+    "建议：先到 TG 里核对，确实没收到请到配置页「通知器」→「没发出去的通知」补发。"
 )
-
-
-def _delivery_unknown_message(payload: Any) -> str:
-    head = "⚠️ 通知可能没送达（发送超时或 Telegram 返回 5xx，消息也可能已经发出去了）：为避免重复，没有自动重发，已写入死信文件。"
-    if isinstance(payload, dict):
-        # 入队去重会记住这条回调：去重窗口内重放会被当成重复丢掉，工具却照样算成功
-        return (
-            f"{head}建议：先到 TG 里核对，确实没收到再补发：{_DELIVERY_UNKNOWN_REPLAY_HINT}；距原通知不到去重窗口（DEDUP_TTL_SECONDS）时重放会被当成重复丢掉。"
-        )
-    # MediaHelp 等直接推送的通知内容：死信里不是 Emby 回调，replay_deadletter 补不了；配置页能按通知内容放回队列补发
-    return f"{head}建议：先到 TG 里核对；这条是直接推送的通知内容（如 MediaHelp），确实没收到请到配置页「通知器」→「没发出去的通知」补发。"
 
 
 # 前面的部分已经发出去了：死信 payload 只剩没确认送达的部分（原回调在 original_payload），replay_deadletter 不补这种
@@ -551,7 +541,7 @@ class NotificationWorker:
             await write_deadletter_async(reason="delivery_unknown", env=envelope, exc=exc)
             # 用 原因= 而不是 reason=：biz.warn 会把同一 reason 30 秒内的告警节流掉，每条死信都得单独提醒去核对
             biz.warn(
-                _deadletter_message(exc, _delivery_unknown_message(payload)),
+                _deadletter_message(exc, _DELIVERY_UNKNOWN_MESSAGE),
                 stage="handler_retry",
                 原因="delivery_unknown",
                 attempts=attempts,
