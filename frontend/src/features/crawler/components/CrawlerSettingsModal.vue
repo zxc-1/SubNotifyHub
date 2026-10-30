@@ -372,7 +372,7 @@ async function onSave(): Promise<void> {
 </script>
 
 <template>
-  <Modal :open="open" id="settingsModal" title="设置" feature="crawler" max-width="640px" @close="emit('close')">
+  <Modal :open="open" id="settingsModal" title="设置" feature="crawler" max-width="640px" fit-content @close="emit('close')">
     <section class="st-group">
       <header class="st-group-head">
         <h4>默认投递目标</h4>

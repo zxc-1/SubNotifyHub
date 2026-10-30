@@ -31,6 +31,7 @@
   padding: 12px 24px 8px;
 }
 :is(#taskModal, #settingsModal, #crawlerImportModal) > .modal > .modal-footer {
+  flex-wrap: wrap;
   border-top: 0;
   padding: 14px 24px 20px;
 }

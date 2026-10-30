@@ -281,6 +281,7 @@ async function onDelete(): Promise<void> {
     id="taskModal"
     feature="crawler"
     max-width="700px"
+    fit-content
     :title="task ? '编辑任务' : '新建任务'"
     @close="emit('close')"
   >
