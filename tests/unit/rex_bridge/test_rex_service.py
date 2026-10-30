@@ -142,14 +142,31 @@ async def test_login_issues_real_bound_session_after_canonical_login(rex_env):
 
 
 @pytest.mark.asyncio
-async def test_wrong_login_username_rejected_before_touching_upstream_account(rex_env):
-    # 和 MediaHelp 拒绝登录时同一个响应（不再抛 HTTPException 走 rex.http.401），探不出绑定的用户名。
+async def test_wrong_login_username_is_checked_against_mediahelp_but_never_touches_upstream_account(rex_env):
+    # 用户名不对也照样拿提交的账号密码请求 MediaHelp（状态码和耗时都跟用户名对不对无关），
+    # MediaHelp 接受了也回和密码错同一个 401，不保存它返回的 token、不改绑定的凭据。
     response = await rex_env.service.login(login_request("another-user"))
     assert response.status_code == 401
     assert body(response)["success"] is False
     assert body(response)["code"] == "MEDIAHELP_LOGIN_FAILED"
-    rex_env.login.assert_not_awaited()
+    rex_env.login.assert_awaited_once_with("another-user", "sample-password")
+    rex_env.save.assert_not_awaited()
     assert rex_env.upstream.token == "previous-upstream-token"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("username", ["sample-user", "another-user"])
+async def test_unreachable_mediahelp_gets_502_whatever_the_username(rex_env, username):
+    from forward_bridge.auth import MediaHelpLoginOutcome
+
+    rex_env.login.return_value = MediaHelpLoginOutcome(ok=False, failure="unreachable", reason="ConnectError")
+
+    response = await rex_env.service.login(login_request(username))
+
+    assert response.status_code == 502
+    assert body(response)["code"] == "MEDIAHELP_UNREACHABLE"
+    rex_env.login.assert_awaited_once_with(username, "sample-password")
+    rex_env.save.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -179,10 +196,7 @@ async def test_unreachable_mediahelp_is_reported_as_unreachable_and_not_counted(
     from forward_bridge import login_guard
     from forward_bridge.auth import MediaHelpLoginOutcome
 
-    async def unreachable(_username, _password):
-        return MediaHelpLoginOutcome(ok=False, failure="unreachable", reason="ConnectError")
-
-    monkeypatch.setattr(routes, "login_mediahelp_outcome", unreachable)
+    rex_env.login.return_value = MediaHelpLoginOutcome(ok=False, failure="unreachable", reason="ConnectError")
     issue = AsyncMock(wraps=rex_env.sessions.issue)
     monkeypatch.setattr(rex_env.sessions, "issue", issue)
 

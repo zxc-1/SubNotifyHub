@@ -23,22 +23,37 @@ def login_failed_response() -> JSONResponse:
     return JSONResponse(_routes_module()._resp(False, "login to MediaHelp failed", code="MEDIAHELP_LOGIN_FAILED"), status_code=401)
 
 
-def _reject_unbound_username(routes_module, *, client_name: str, username: str) -> JSONResponse | None:
-    """已配置 MEDIAHELP_LOGIN_USERNAME 时，只允许用该账号测试登录。
+def _reject_unbound_username(routes_module, *, attempt: LoginAttempt, client_name: str, username: str) -> JSONResponse:
+    """MediaHelp 接受了这对账号密码，但用户名不是绑定的 MEDIAHELP_LOGIN_USERNAME：回和密码错同一个 401。
 
-    不一致就在请求上游之前拒绝：不改写共享 token、不写 .env、不发通知，只记日志。
-    响应体与上游登录失败相同，避免通过返回内容探出已配置的用户名。
+    不保存它返回的 token、不改绑定的凭据、不写 .env、不发通知，只记日志；放行时记的那次失败保留（照样计入限流）。
     """
-    bound = get_mediahelp_login_username()
-    if not bound or username == bound:
-        return None
     routes_module.biz.warn(
-        f"⚠️ {client_name} 测试登录已拒绝：提交的用户名与已配置的 MEDIAHELP_LOGIN_USERNAME 不一致，未请求 MediaHelp，共享 token 保持不变。"
-        "如需换账号，请先在配置页修改 MediaHelp 用户名。",
+        f"⚠️ {client_name} 测试登录已拒绝：MediaHelp 接受了提交的账号密码，但用户名与已配置的 MEDIAHELP_LOGIN_USERNAME 不一致，"
+        "没有保存它返回的 token，共享 token 和绑定的凭据保持不变，计入登录失败次数。如需换账号，请先在配置页修改 MediaHelp 用户名。",
         code="USERNAME_NOT_BOUND",
         username=username,
     )
+    warn_if_locked(attempt.key, client_name=client_name)
     return login_failed_response()
+
+
+async def _login_with_mediahelp(
+    routes_module, *, attempt: LoginAttempt, client_name: str, username: str, password: str, origin: dict, bound_username: str | None
+) -> JSONResponse | None:
+    """不管用户名对不对，都用提交的账号密码请求 MediaHelp，结论只看 MediaHelp 怎么回，状态码和耗时都探不出绑定的用户名。
+
+    MediaHelp 接受了、且用户名是绑定的那个（或没绑定）才保存 token 和凭据。成功返回 None，否则返回要回给客户端的响应。
+    """
+    outcome = await routes_module.request_mediahelp_login(username, password)
+    bound = get_mediahelp_login_username() if bound_username is None else bound_username.strip()
+    if outcome.ok and bound and username != bound:
+        return _reject_unbound_username(routes_module, attempt=attempt, client_name=client_name, username=username)
+    if outcome.ok:
+        outcome = await routes_module.save_mediahelp_login(outcome, username, password)
+    if outcome.ok:
+        return None
+    return await _reject_failed_login(routes_module, attempt=attempt, client_name=client_name, username=username, origin=origin, outcome=outcome)
 
 
 async def _send_suppressed_failures_summary(count: int, origin: dict) -> None:
@@ -126,10 +141,12 @@ async def _reject_failed_login(
     return login_failed_response()
 
 
-async def handle_login_access_token(request: Request, *, notify_success: bool = True):
+async def handle_login_access_token(request: Request, *, notify_success: bool = True, bound_username: str | None = None):
     """
     Forward 配置页 “测试链接”：POST username/password 过来。
     这里帮它去 MediaHelp 登录，并缓存 token。
+
+    bound_username：只保存这个账号的登录结果；None 时取 MEDIAHELP_LOGIN_USERNAME，为空表示不限制（Rex 传自己的绑定）。
     """
     routes_module = _routes_module()
     origin = get_login_notify_ctx()
@@ -167,17 +184,17 @@ async def handle_login_access_token(request: Request, *, notify_success: bool = 
         if attempt.rejected is not None:
             return attempt.rejected
 
-        rejected = _reject_unbound_username(routes_module, client_name=client_name, username=username)
-        if rejected is not None:
-            warn_if_locked(attempt.key, client_name=client_name)
-            return rejected
-
         routes_module.biz.step(
-            "▶️ 调用 MediaHelp 登录：向 MediaHelp 发起登录请求并缓存 token。密码错返回 401，连不上返回 502。", i=2, total=4, username=username
+            "▶️ 调用 MediaHelp 登录：向 MediaHelp 发起登录请求，用户名是绑定的账号才缓存 token。密码错或用户名不对返回 401，连不上返回 502。",
+            i=2,
+            total=4,
+            username=username,
         )
-        outcome = await routes_module.login_mediahelp_outcome(username, password)
-        if not outcome.ok:
-            return await _reject_failed_login(routes_module, attempt=attempt, client_name=client_name, username=username, origin=origin, outcome=outcome)
+        rejected = await _login_with_mediahelp(
+            routes_module, attempt=attempt, client_name=client_name, username=username, password=password, origin=origin, bound_username=bound_username
+        )
+        if rejected is not None:
+            return rejected
 
         get_login_guard().reset(attempt.key)
         routes_module.biz.ok(

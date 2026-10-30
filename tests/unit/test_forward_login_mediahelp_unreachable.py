@@ -99,20 +99,20 @@ def mediahelp(monkeypatch: pytest.MonkeyPatch, tmp_path) -> SimpleNamespace:
 def handler(monkeypatch: pytest.MonkeyPatch, mediahelp: SimpleNamespace) -> SimpleNamespace:
     clock = _Clock()
     login_guard.reset_login_guard(clock=clock)
-    ns = SimpleNamespace(clock=clock, notify=AsyncMock(return_value=None), mediahelp=mediahelp)
+    ns = SimpleNamespace(clock=clock, notify=AsyncMock(return_value=None), persist=MagicMock(return_value=True), mediahelp=mediahelp)
     monkeypatch.setattr(routes, "get_mediahelp_base", lambda: "https://mediahelp.invalid")
     monkeypatch.setattr(routes, "notify_mediahelp", ns.notify)
-    monkeypatch.setattr(routes, "persist_mediahelp_token_to_env", MagicMock(return_value=True))
+    monkeypatch.setattr(routes, "persist_mediahelp_token_to_env", ns.persist)
     monkeypatch.setattr(routes, "refresh_sub_cache", AsyncMock(return_value=None))
     monkeypatch.setattr(forward_config, "_cur_settings", lambda: SimpleNamespace(MEDIAHELP_LOGIN_USERNAME="admin"))
     return ns
 
 
-def _login(password: str = "pw-1"):
+def _login(password: str = "pw-1", *, username: str = "admin"):
     request = SimpleNamespace(
         client=SimpleNamespace(host=IP),
         headers={},
-        form=AsyncMock(return_value={"username": "admin", "password": password}),
+        form=AsyncMock(return_value={"username": username, "password": password}),
     )
     return asyncio.run(routes.handle_login_access_token(request))
 
@@ -235,6 +235,49 @@ def test_explicit_rejection_counts_and_notifies(handler: SimpleNamespace, behavi
     assert [_login().status_code for _ in range(5)] == [401] * 5
     assert _login().status_code == 429
     assert handler.notify.await_args_list[0].args[0] == "mediahelp_login_failed"
+
+
+# 绑定的用户名是 admin（handler fixture）：状态码只看 MediaHelp 怎么回，跟用户名对不对无关，探不出绑定的账号
+@pytest.mark.parametrize("username", ["admin", "intruder"])
+def test_unreachable_is_502_whatever_the_username(handler: SimpleNamespace, username: str) -> None:
+    handler.mediahelp.behavior = httpx.ConnectError("connection refused")
+
+    response = _login(username=username)
+
+    assert response.status_code == 502
+    assert json.loads(response.body)["code"] == "MEDIAHELP_UNREACHABLE"
+    assert handler.mediahelp.calls == 1
+
+
+@pytest.mark.parametrize("username", ["admin", "intruder"])
+def test_rejection_is_the_same_401_whatever_the_username(handler: SimpleNamespace, username: str) -> None:
+    handler.mediahelp.behavior = _Response(401)
+
+    responses = [_login(username=username) for _ in range(5)]
+
+    assert [r.status_code for r in responses] == [401] * 5
+    body = json.loads(responses[0].body)
+    assert (body["code"], body["message"]) == ("MEDIAHELP_LOGIN_FAILED", "login to MediaHelp failed")
+    assert handler.mediahelp.calls == 5
+    assert _login(username=username).status_code == 429
+
+
+def test_accepted_but_unbound_username_saves_nothing_and_counts(handler: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    set_token = MagicMock(return_value=True)
+    monkeypatch.setattr(auth, "set_mediahelp_token", set_token)
+    handler.mediahelp.behavior = _Response(200, {"code": 0, "data": {"access_token": "intruder-token"}})
+    state = auth_state.get_mediahelp_state()
+
+    responses = [_login(username="intruder") for _ in range(5)]
+
+    assert [r.status_code for r in responses] == [401] * 5
+    assert json.loads(responses[0].body)["code"] == "MEDIAHELP_LOGIN_FAILED"
+    assert handler.mediahelp.calls == 5
+    set_token.assert_not_called()
+    assert (state.token, state.login_username, state.login_password) == (None, None, None)
+    handler.persist.assert_not_called()
+    handler.notify.assert_not_awaited()
+    assert _login(username="admin").status_code == 429
 
 
 @pytest.mark.asyncio

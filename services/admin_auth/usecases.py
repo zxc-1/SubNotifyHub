@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import asyncio
+import hmac
 from dataclasses import dataclass
 
 from core.admin_auth import (
     admin_session_version_from_record,
+    dummy_hash_like,
     generate_random_password,
     hash_password,
     is_legacy_hash,
@@ -49,7 +51,10 @@ class AdminAuthUsecase:
         rec = await asyncio.to_thread(load_admin_record, settings=settings) or {}
         must_change_password = bool(rec.get("must_change_password", False))
 
-        if username != settings.ADMIN_USERNAME or not verify_password(password, stored_hash):
+        # 用户名错也对同样代价的假哈希跑一遍校验：耗时区分不出「用户名错」和「密码错」
+        username_ok = hmac.compare_digest(username.encode("utf-8"), str(settings.ADMIN_USERNAME or "").encode("utf-8"))
+        password_ok = verify_password(password, stored_hash if username_ok else dummy_hash_like(stored_hash))
+        if not (username_ok and password_ok):
             logger.warn("⚠️ 管理员登录失败：用户名或密码不正确，已拒绝登录。建议确认账号信息后重试。", 用户名=username, trace_id=get_trace_id())
             return AdminLoginResult(ok=False)
 

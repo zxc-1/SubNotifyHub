@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Dict, Literal, Optional
 
 import httpx
@@ -164,6 +164,8 @@ class MediaHelpLoginOutcome:
     failure: LoginFailure = "rejected"
     status_code: int | None = None
     reason: str = ""
+    # MediaHelp 接受登录时返回的 access_token，等 save_mediahelp_login 决定要不要保存
+    token: str = field(default="", repr=False)
 
     @property
     def unreachable(self) -> bool:
@@ -192,7 +194,8 @@ def _warn_login_status(resp: httpx.Response, failure: LoginFailure) -> None:
     )
 
 
-async def _store_login_token(resp: httpx.Response, username: str, password: str) -> MediaHelpLoginOutcome:
+def _parse_login_token(resp: httpx.Response) -> MediaHelpLoginOutcome:
+    """HTTP 200 的登录响应：取出 access_token（放进 outcome.token，不在这里保存）。"""
     try:
         j = resp.json()
     except Exception:
@@ -212,21 +215,11 @@ async def _store_login_token(resp: httpx.Response, username: str, password: str)
             原因="missing_access_token",
         )
         return MediaHelpLoginOutcome(ok=False, status_code=resp.status_code, reason="missing_access_token")
-
-    token_stored = await asyncio.to_thread(set_mediahelp_token, token, persist=True, source="mediahelp_login")
-    if not token_stored:
-        biz.warn(
-            "⚠️ MediaHelp 登录未完成：MediaHelp 接受了登录，但本地写 token 失败，不算登录失败。建议检查数据目录（/data）的写权限与磁盘空间。",
-            stage="mediahelp_login",
-            原因="token_store_failed",
-        )
-        return MediaHelpLoginOutcome(ok=False, failure="store_failed", status_code=resp.status_code, reason="token_store_failed")
-    get_mediahelp_state().set_login_credentials(username, password)
-    return MediaHelpLoginOutcome(ok=True, status_code=resp.status_code)
+    return MediaHelpLoginOutcome(ok=True, status_code=resp.status_code, token=str(token))
 
 
-async def _login_mediahelp(username: str, password: str) -> MediaHelpLoginOutcome:
-    """请求 MediaHelp 登录；连接失败、超时照旧抛出（重试用完之后），由 login_mediahelp_outcome 标成 unreachable。"""
+async def _request_login(username: str, password: str) -> MediaHelpLoginOutcome:
+    """请求 MediaHelp 登录并定性，不保存任何东西；连接失败、超时照旧抛出（重试用完之后），由 request_mediahelp_login 标成 unreachable。"""
     if not username or not password:
         return MediaHelpLoginOutcome(ok=False, reason="empty_credentials")
 
@@ -251,7 +244,7 @@ async def _login_mediahelp(username: str, password: str) -> MediaHelpLoginOutcom
         )
         failure = classify_login_status(resp.status_code)
         if failure is None:
-            return await _store_login_token(resp, username, password)
+            return _parse_login_token(resp)
         _warn_login_status(resp, failure)
         return MediaHelpLoginOutcome(ok=False, failure=failure, status_code=resp.status_code, reason=f"http_{resp.status_code}")
     finally:
@@ -265,12 +258,13 @@ async def _login_mediahelp(username: str, password: str) -> MediaHelpLoginOutcom
                 )
 
 
-async def login_mediahelp_outcome(username: str, password: str) -> MediaHelpLoginOutcome:
-    """登录 MediaHelp 并缓存 token。连接失败、超时不抛出，标成 unreachable：
-    测试登录和 401 后自动重新登录都据 outcome.failure 区分「密码错」和其它没成的原因。
+async def request_mediahelp_login(username: str, password: str) -> MediaHelpLoginOutcome:
+    """用这对账号密码请求 MediaHelp 登录，只看结论，不写 token、不改凭据（要保存另调 save_mediahelp_login）。
+
+    连接失败、超时不抛出，标成 unreachable；调用方据 outcome.failure 区分「密码错」和其它没成的原因。
     """
     try:
-        return await _login_mediahelp(username, password)
+        return await _request_login(username, password)
     except (httpx.RequestError, TimeoutError) as e:
         biz.warn(
             "⚠️ MediaHelp 登录未完成：连不上 MediaHelp（%s），不是账号密码的问题。建议检查 MediaHelp 是否在运行、MEDIAHELP_BASE 地址与网络。",
@@ -278,6 +272,30 @@ async def login_mediahelp_outcome(username: str, password: str) -> MediaHelpLogi
             error=type(e).__name__,
         )
         return MediaHelpLoginOutcome(ok=False, failure="unreachable", reason=type(e).__name__)
+
+
+async def save_mediahelp_login(outcome: MediaHelpLoginOutcome, username: str, password: str) -> MediaHelpLoginOutcome:
+    """MediaHelp 接受了登录：写入它返回的 token，并记下这对账号密码供 401 后自动重新登录用。
+
+    本地写 token 失败返回 failure=store_failed（不算登录失败），这时凭据也不改。
+    """
+    if not outcome.ok:
+        return outcome
+    token_stored = await asyncio.to_thread(set_mediahelp_token, outcome.token, persist=True, source="mediahelp_login")
+    if not token_stored:
+        biz.warn(
+            "⚠️ MediaHelp 登录未完成：MediaHelp 接受了登录，但本地写 token 失败，不算登录失败。建议检查数据目录（/data）的写权限与磁盘空间。",
+            stage="mediahelp_login",
+            原因="token_store_failed",
+        )
+        return MediaHelpLoginOutcome(ok=False, failure="store_failed", status_code=outcome.status_code, reason="token_store_failed")
+    get_mediahelp_state().set_login_credentials(username, password)
+    return MediaHelpLoginOutcome(ok=True, status_code=outcome.status_code)
+
+
+async def login_mediahelp_outcome(username: str, password: str) -> MediaHelpLoginOutcome:
+    """请求 MediaHelp 登录，接受了就保存（401 后自动重新登录用：账号密码本来就是绑定的那一对）。"""
+    return await save_mediahelp_login(await request_mediahelp_login(username, password), username, password)
 
 
 def warn_relogin_not_done(outcome: MediaHelpLoginOutcome) -> None:

@@ -92,6 +92,22 @@ def is_legacy_hash(hashed: str) -> bool:
     return len(hashed) == 64 and all(c in "0123456789abcdef" for c in hashed.lower())
 
 
+def dummy_hash_like(hashed: str) -> str:
+    """和 hashed 同一种算法、同样代价的假哈希（不会和任何密码匹配）。
+
+    管理后台登录用户名错时拿它跑一遍 verify_password，耗时和密码错一样，区分不出用户名对不对。
+    PBKDF2 按 hashed 里存的迭代次数和盐长度造（不按当前设置），旧版 sha256 造同长度的；认不出的格式原样返回，走同一条失败路径。
+    """
+    if isinstance(hashed, str) and hashed.startswith(_PBKDF2_PREFIX + "$"):
+        parts = hashed.split("$")
+        if len(parts) == 4:
+            _, iters_s, salt_hex, dk_hex = parts
+            return f"{_PBKDF2_PREFIX}${iters_s}${'0' * len(salt_hex)}${'0' * len(dk_hex)}"
+    if is_legacy_hash(hashed):
+        return "0" * 64
+    return hashed
+
+
 def verify_password(plain: str, hashed: str) -> bool:
     """Verify password against stored hash (supports legacy sha256 and new PBKDF2)."""
     try:
