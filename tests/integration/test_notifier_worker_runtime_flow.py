@@ -276,7 +276,8 @@ async def test_notifier_worker_runtime_flow_delivery_unknown_direct_content_does
     warnings = [r.getMessage() for r in logs if r.levelno >= logging.WARNING]
     hints = [m for m in warnings if "没有自动重发" in m]
     assert len(hints) == 1, warnings
-    assert "手动补发" in hints[0]
+    # 指到配置页「没发出去的通知」：那里能按通知内容补发
+    assert "没发出去的通知" in hints[0]
     assert "--apply" not in hints[0]
 
 

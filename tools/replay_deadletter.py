@@ -25,6 +25,12 @@ Notes:
   - The dead-letter payload may be truncated if it contained huge strings; this tool
     replays what is recorded.
   - If WEBHOOK_ALLOWED_IPS is configured, webhook replays must come from an allowed IP.
+  - A webhook reply of 200 with status=DUPLICATE means enqueue dedup dropped the replay:
+    counted as failed. Resend it from the config page (it skips dedup).
+  - Records with partial_sent=true (the first parts are already in the chat) are never
+    replayed here; resend the remaining part from the config page.
+  - Direct-push notification content (e.g. MediaHelp) is not an Emby payload and is skipped
+    in --kind webhook; resend it from the config page.
 """
 
 from __future__ import annotations
@@ -94,31 +100,58 @@ def _build_url(endpoint: str, token: Optional[str]) -> str:
 
 
 _AGGREGATE_KIND = "aggregate"
+# Emby 回调才有这些键（和配置页 services/deadletter/usecases.py 的判断一致）；直接推送的通知内容没有
+_WEBHOOK_PAYLOAD_KEYS = ("Item", "item", "Event", "event", "NotificationType")
+# 配置页里能补发这几种：按通知内容放回队列、不查去重、部分送达的只补剩下的
+_CONFIG_PAGE_HINT = "到配置页「通知器」→「没发出去的通知」补发"
 
 
 def _is_aggregate(rec: Dict[str, Any]) -> bool:
     return str(rec.get("kind") or "") == _AGGREGATE_KIND
 
 
-def _select(path: Path, args: argparse.Namespace) -> tuple[List[Dict[str, Any]], int]:
-    """按过滤条件和 --kind 取出要处理的记录；webhook 模式顺带数出跳过的合并通知。"""
+def _is_partial(rec: Dict[str, Any]) -> bool:
+    """前面的部分已经发出去了：payload 只剩没确认送达的部分，原 payload 在 original_payload。"""
+    return rec.get("partial_sent") is True
+
+
+def _is_webhook_payload(payload: Dict[str, Any]) -> bool:
+    return any(key in payload for key in _WEBHOOK_PAYLOAD_KEYS)
+
+
+def _refuse_partial(rec: Dict[str, Any]) -> None:
+    sys.stderr.write(
+        f"skipped reason={rec.get('reason')} trace_id={rec.get('trace_id') or '-'}：这条通知只发出去了一部分，"
+        f"重放整条会重复前面的部分，这里不补；{_CONFIG_PAGE_HINT}剩下的部分\n"
+    )
+
+
+def _select(path: Path, args: argparse.Namespace) -> tuple[List[Dict[str, Any]], Dict[str, int]]:
+    """按过滤条件和 --kind 取出要处理的记录；webhook 模式顺带数出跳过的合并通知和不是 Emby 回调的通知内容。
+
+    部分送达的记录照样选中（预览里标出来、补发时拒绝并提示），--since <ts> --limit 1 选中的还是那一条。
+    """
     aggregate = args.kind == _AGGREGATE_KIND
     limit = max(int(args.limit or 0), 1)
     selected: List[Dict[str, Any]] = []
-    skipped_aggregate = 0
+    skipped = {"aggregate": 0, "not_webhook": 0}
     for rec in _iter_jsonl(path):
         if not _match(rec, reason=args.reason, trace_id=args.trace_id, since_ts=args.since):
             continue
-        if not isinstance(rec.get("payload"), dict):
+        payload = rec.get("payload")
+        if not isinstance(payload, dict):
             continue
         if _is_aggregate(rec) != aggregate:
             if not aggregate:
-                skipped_aggregate += 1
+                skipped["aggregate"] += 1
+            continue
+        if not aggregate and not _is_partial(rec) and not _is_webhook_payload(payload):
+            skipped["not_webhook"] += 1
             continue
         selected.append(rec)
         if len(selected) >= limit:
             break
-    return selected, skipped_aggregate
+    return selected, skipped
 
 
 def _title(rec: Dict[str, Any]) -> str:
@@ -137,30 +170,57 @@ def _preview(records: List[Dict[str, Any]]) -> None:
         when = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ts)) if ts else "-"
         # ts 原样打出来：trace_id 可能为空，--since <ts> --limit 1 总能只选中这一条
         fields = f"ts={ts} reason={rec.get('reason') or '-'} attempts={rec.get('attempts') or 0} trace_id={rec.get('trace_id') or '-'}"
+        if _is_partial(rec):
+            fields += " partial_sent=true"
         sys.stdout.write(f"{when}  {fields}  {_title(rec)}\n")
     sys.stdout.write(f"preview matched={len(records)} apply=false\n")
+    partial = sum(1 for rec in records if _is_partial(rec))
+    if partial:
+        sys.stderr.write(f"{partial} 条只发出去了一部分（partial_sent=true）：加 --apply 也不会补，{_CONFIG_PAGE_HINT}剩下的部分\n")
 
 
-def _replay_webhook(records: List[Dict[str, Any]], args: argparse.Namespace) -> tuple[int, int]:
+def _is_duplicate(r: Any) -> bool:
+    """webhook 回 200 但 status=DUPLICATE：入队去重把这次重放挡住了，什么都没补。"""
+    try:
+        body = r.json()
+    except (ValueError, AttributeError, TypeError):
+        return False
+    data = body.get("data") if isinstance(body, dict) else None
+    return isinstance(data, dict) and str(data.get("status") or "") == "DUPLICATE"
+
+
+def _post_one(client: Any, url: str, rec: Dict[str, Any]) -> str:
+    """POST 一条，返回 sent / failed / skipped。"""
+    if _is_partial(rec):
+        _refuse_partial(rec)
+        return "skipped"
+    try:
+        r = client.post(url, json=rec["payload"])
+    except Exception as e:
+        sys.stderr.write(f"replay exception: {type(e).__name__}: {e}\n")
+        return "failed"
+    if not 200 <= r.status_code < 300:
+        sys.stderr.write(f"replay failed status={r.status_code} reason={rec.get('reason')} trace_id={rec.get('trace_id')}\n")
+        return "failed"
+    if _is_duplicate(r):
+        sys.stderr.write(
+            f"replay failed status=DUPLICATE reason={rec.get('reason')} trace_id={rec.get('trace_id') or '-'}："
+            f"被去重挡住了，没补发；{_CONFIG_PAGE_HINT}（那里不查去重）\n"
+        )
+        return "failed"
+    return "sent"
+
+
+def _replay_webhook(records: List[Dict[str, Any]], args: argparse.Namespace) -> tuple[int, int, int]:
     url = _build_url(args.endpoint, args.token)
-    sent = 0
-    failed = 0
+    counts = {"sent": 0, "failed": 0, "skipped": 0}
     with httpx.Client(timeout=args.timeout) as client:
         for rec in records:
-            try:
-                r = client.post(url, json=rec["payload"])
-                if 200 <= r.status_code < 300:
-                    sent += 1
-                else:
-                    failed += 1
-                    sys.stderr.write(f"replay failed status={r.status_code} reason={rec.get('reason')} trace_id={rec.get('trace_id')}\n")
-            except Exception as e:
-                failed += 1
-                sys.stderr.write(f"replay exception: {type(e).__name__}: {e}\n")
-
-            if args.sleep > 0:
+            outcome = _post_one(client, url, rec)
+            counts[outcome] += 1
+            if outcome != "skipped" and args.sleep > 0:
                 time.sleep(args.sleep)
-    return sent, failed
+    return counts["sent"], counts["failed"], counts["skipped"]
 
 
 def _build_channel(settings: Any) -> Any:
@@ -174,14 +234,19 @@ def _build_channel(settings: Any) -> Any:
     return build_base_notifier(settings, registry=registry)
 
 
-async def _send_aggregates(channel: Any, records: List[Dict[str, Any]], *, sleep: float) -> tuple[int, int]:
+async def _send_aggregates(channel: Any, records: List[Dict[str, Any]], *, sleep: float) -> tuple[int, int, int]:
     from core.http import close_http_client
     from domain.models import NotificationContent
 
     sent = 0
     failed = 0
+    skipped = 0
     try:
         for rec in records:
+            if _is_partial(rec):
+                _refuse_partial(rec)
+                skipped += 1
+                continue
             try:
                 await channel.send(NotificationContent.model_validate(rec["payload"]))
                 sent += 1
@@ -194,10 +259,10 @@ async def _send_aggregates(channel: Any, records: List[Dict[str, Any]], *, sleep
     finally:
         # 共享的 HTTP 客户端绑在这个事件循环上，循环结束前关掉
         await close_http_client()
-    return sent, failed
+    return sent, failed, skipped
 
 
-def _replay_aggregates(records: List[Dict[str, Any]], args: argparse.Namespace) -> tuple[int, int] | None:
+def _replay_aggregates(records: List[Dict[str, Any]], args: argparse.Namespace) -> tuple[int, int, int] | None:
     from notifier.notifiers.base import DummyNotifier
     from settings.runtime import get_settings
 
@@ -230,6 +295,15 @@ def _parse_args(argv: Optional[list[str]]) -> argparse.Namespace:
     return p.parse_args(argv)
 
 
+def _report_skipped(skipped: Dict[str, int]) -> None:
+    if skipped["aggregate"]:
+        sys.stderr.write(f"skipped {skipped['aggregate']} aggregate record(s): not webhook payloads, replay them with --kind aggregate\n")
+    if skipped["not_webhook"]:
+        sys.stderr.write(
+            f"skipped {skipped['not_webhook']} record(s)：死信里是直接推送的通知内容（如 MediaHelp），不是 Emby 回调，这个工具补不了；{_CONFIG_PAGE_HINT}\n"
+        )
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     args = _parse_args(argv)
     path = Path(args.file)
@@ -238,9 +312,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     if args.apply and args.kind != _AGGREGATE_KIND:
         _build_url(args.endpoint, args.token)
 
-    records, skipped_aggregate = _select(path, args)
-    if skipped_aggregate:
-        sys.stderr.write(f"skipped {skipped_aggregate} aggregate record(s): not webhook payloads, replay them with --kind aggregate\n")
+    records, skipped = _select(path, args)
+    _report_skipped(skipped)
     if not args.apply:
         _preview(records)
         return 0
@@ -249,11 +322,12 @@ def main(argv: Optional[list[str]] = None) -> int:
         result = _replay_aggregates(records, args)
         if result is None:
             return 2
-        sent, failed = result
+        sent, failed, skipped_partial = result
     else:
-        sent, failed = _replay_webhook(records, args)
-    sys.stdout.write(f"replay done sent={sent} failed={failed}\n")
-    return 0 if failed == 0 else 2
+        sent, failed, skipped_partial = _replay_webhook(records, args)
+    # skipped：只发出去一部分、这里不补的记录，要到配置页补剩下的部分，不算补发成功
+    sys.stdout.write(f"replay done sent={sent} failed={failed} skipped={skipped_partial}\n")
+    return 0 if failed == 0 and skipped_partial == 0 else 2
 
 
 if __name__ == "__main__":

@@ -35,8 +35,8 @@ def _delivery_unknown_message(payload: Any) -> str:
         return (
             f"{head}建议：先到 TG 里核对，确实没收到再补发：{_DELIVERY_UNKNOWN_REPLAY_HINT}；距原通知不到去重窗口（DEDUP_TTL_SECONDS）时重放会被当成重复丢掉。"
         )
-    # MediaHelp 等直接推送的通知内容：死信里不是 Emby 回调，--kind webhook 发过去生成不了通知，--kind aggregate 又选不中它
-    return f"{head}建议：先到 TG 里核对；这条是直接推送的通知内容（如 MediaHelp），replay_deadletter 补不了，确实没收到请手动补发。"
+    # MediaHelp 等直接推送的通知内容：死信里不是 Emby 回调，replay_deadletter 补不了；配置页能按通知内容放回队列补发
+    return f"{head}建议：先到 TG 里核对；这条是直接推送的通知内容（如 MediaHelp），确实没收到请到配置页「通知器」→「没发出去的通知」补发。"
 
 
 # 前面的部分已经发出去了：死信 payload 只剩没确认送达的部分（原回调在 original_payload），replay_deadletter 不补这种
