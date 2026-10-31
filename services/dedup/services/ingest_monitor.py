@@ -7,11 +7,13 @@ Validates: Requirements 5.1, 5.2, 5.3, 5.4, 5.5, 5.6, 5.7, 5.8, 24.1, 24.2, 24.3
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Literal, Optional, cast
 
+from core.logging import get_biz_logger
 from core.suppress import suppress
 from core.time_utils import ensure_utc, parse_iso_datetime_utc
 from services.dedup.models import (
@@ -21,6 +23,8 @@ from services.dedup.models import (
     MonitorLog,
 )
 from services.dedup.services.errors import ConfigPersistenceError, MonitorLogLoadError, MonitorPersistenceError
+
+biz = get_biz_logger(__name__)
 
 
 def _clone_monitor_config(config: MonitorConfig) -> MonitorConfig:
@@ -38,6 +42,11 @@ def _coerce_file_size(value: Any) -> int:
         return max(int(value), 0)
     except (TypeError, ValueError):
         return 0
+
+
+def _path_key(path: Optional[str]) -> str:
+    """路径比较键：统一分隔符、去掉结尾斜杠、忽略大小写（与 Emby 扫描源的同路径去重口径一致）。"""
+    return str(path or "").strip().replace("\\", "/").rstrip("/").lower()
 
 
 def _monitor_log_time_sort_key(log: MonitorLog) -> datetime:
@@ -125,6 +134,10 @@ class IngestMonitor:
 
         # 回调函数
         self._on_duplicate_detected: Optional[Callable[[DuplicateMatch], None]] = None
+
+        # 入库事件串行判重用的锁；单例会跨事件循环复用（测试 / worker 重启），按循环懒建。
+        self._event_lock: Optional[asyncio.Lock] = None
+        self._event_lock_loop: Optional[asyncio.AbstractEventLoop] = None
 
     async def get_config(self) -> MonitorConfig:
         """获取监控配置
@@ -220,51 +233,75 @@ class IngestMonitor:
                 raise MonitorPersistenceError("monitor log was not persisted") from exc
 
     async def on_media_added(self, event: Dict[str, Any]) -> Optional[DuplicateMatch]:
-        """处理 Emby 媒体添加事件
+        """处理 Emby 新入库事件，检测新入库文件是否重复。
 
-        由 webhook.py 调用，检测新入库文件是否重复。
+        由 :mod:`services.dedup.services.ingest_monitor_hook` 在 webhook 入队成功后放到后台调用。
+        幂等：同一路径重复推送不会被判成自己的重复；同一对文件已经记过日志就不再记、不再通知。
 
         Args:
             event: Emby webhook 事件数据
 
         Returns:
-            重复匹配结果，如果没有重复则返回 None
+            新检测到的重复匹配结果；没有重复或已经处理过则返回 None
         """
         config = await self.get_config()
         if not config.enabled:
             return None
 
-        await self._ensure_loaded(fail_fast=True)
-
-        # 从事件中提取文件信息
         file = self._extract_file_from_event(event)
         if not file:
             return None
 
-        # 检查重复
-        match = await self.check_duplicate(file.path, file.name, file)
-        if not match:
-            # 记录为新文件
-            if file.media_id:
-                self._known_files[file.media_id] = file
-                await self._persist_known_file(file)
+        # 判重 + 记日志串行执行，避免同一事件并发重推时两边都以为"还没记过"。
+        async with self._event_lock_for_current_loop():
+            await self._ensure_loaded(fail_fast=True)
+            match = await self._detect_duplicate(file)
+        if match is None:
             return None
 
-        # 记录日志
-        await self._log_detection(match)
-
-        # 根据策略处理
-        await self._auto_process(match)
-
-        # 通知
+        # 通知放在锁外：Telegram 慢不会拖住后面的入库事件。
         if self._notifier and self._config.strategy == "notify":
             await self._notify_duplicate(match)
 
-        # 触发回调
         if self._on_duplicate_detected:
             self._on_duplicate_detected(match)
 
         return match
+
+    async def _detect_duplicate(self, file: MediaFile) -> Optional[DuplicateMatch]:
+        """判重并按策略落日志；首次见到的媒体记为已知文件。调用方需持有 ``_event_lock``。"""
+        media_id = file.media_id or self._extract_media_id(file.name)
+        if not media_id:
+            return None
+        file.media_id = media_id
+
+        existing = self._known_files.get(media_id)
+        if existing is None:
+            self._known_files[media_id] = file
+            await self._persist_known_file(file)
+            return None
+        if _path_key(existing.path) == _path_key(file.path) or self._pair_already_logged(file.path, existing.path):
+            return None
+
+        match = self._build_match(file, existing)
+        await self._log_detection(match)
+        await self._auto_process(match)
+        return match
+
+    def _event_lock_for_current_loop(self) -> asyncio.Lock:
+        loop = asyncio.get_running_loop()
+        if self._event_lock is None or self._event_lock_loop is not loop:
+            self._event_lock = asyncio.Lock()
+            self._event_lock_loop = loop
+        return self._event_lock
+
+    def _pair_already_logged(self, path_a: str, path_b: str) -> bool:
+        """这一对文件（不分新旧方向）是否已有检测日志。
+
+        Emby 会重推同一事件；merge / keep_best 换了基准后旧文件的事件再来，也还是同一对。
+        """
+        pair = {_path_key(path_a), _path_key(path_b)}
+        return any({_path_key(log.file_path), _path_key(log.duplicate_of)} == pair for log in self._logs if log.duplicate_of)
 
     def _extract_file_from_event(self, event: Dict[str, Any]) -> Optional[MediaFile]:
         """从 Emby webhook 事件中提取文件信息"""
@@ -335,7 +372,10 @@ class IngestMonitor:
             await self._persist_known_file(file)
             return None
 
-        # 计算评分
+        return self._build_match(file, existing)
+
+    def _build_match(self, file: MediaFile, existing: MediaFile) -> DuplicateMatch:
+        """给新旧两个版本评分并给出推荐操作；未注入评分器时两边都是 0 分、推荐待确认。"""
         new_score = 0.0
         existing_score = 0.0
 
@@ -836,15 +876,44 @@ class IngestMonitor:
 _ingest_monitor: Optional[IngestMonitor] = None
 
 
+def _build_default_scorer() -> Any:
+    try:
+        from ..core.quality_scorer import get_scorer
+
+        return get_scorer()
+    except Exception as exc:
+        biz.warn(
+            "⚠️ 入库监控评分器初始化失败：本进程内新旧版本评分都记为 0，推荐操作统一为待确认，重复检测与通知照常。建议：检查评分配置后重启服务。",
+            错误=type(exc).__name__,
+            exc_info=True,
+        )
+        return None
+
+
+def _build_default_notifier() -> Any:
+    try:
+        from .notifier import get_dedup_notifier
+
+        return get_dedup_notifier()
+    except Exception as exc:
+        biz.warn(
+            "⚠️ 入库监控通知服务初始化失败：本进程内检测到重复只写监控日志，不发 Telegram。建议：检查媒体管理通知配置文件后重启服务。",
+            错误=type(exc).__name__,
+            exc_info=True,
+        )
+        return None
+
+
 def get_ingest_monitor() -> IngestMonitor:
     """获取入库监控服务单例
 
     自动注入:
     - :class:`ConfigStore`: 让 :class:`MonitorConfig` 跨重启可恢复 (Batch 9 / H1b);
     - :class:`MonitorLogStore` (Batch 5 / H1c): 让 ``_logs`` 与 ``_known_files``
-      跨重启不丢失, 修复进程崩溃后重复告警 / 同一文件被误认为“新”的 bug。
+      跨重启不丢失, 修复进程崩溃后重复告警 / 同一文件被误认为“新”的 bug;
+    - 质量评分器与媒体管理通知服务: 新旧版本有真实分数, 策略为“通知”时发 Telegram。
 
-    任何一个 store 初始化失败都会被吃掉, 让 IngestMonitor 降级为纯内存模式,
+    任何一个依赖初始化失败都会被吃掉, 让 IngestMonitor 降级运行 (纯内存 / 不评分 / 不通知),
     保证测试环境 / aiosqlite 缺失场景不会阻断服务启动。
     """
     global _ingest_monitor
@@ -863,7 +932,12 @@ def get_ingest_monitor() -> IngestMonitor:
         except Exception:
             # 回退到纯内存 (典型场景: aiosqlite 未安装 / DB 目录不可写)
             log_store = None
-        _ingest_monitor = IngestMonitor(config_store=config_store, log_store=log_store)
+        _ingest_monitor = IngestMonitor(
+            scorer=_build_default_scorer(),
+            config_store=config_store,
+            notifier=_build_default_notifier(),
+            log_store=log_store,
+        )
     return cast(IngestMonitor, _ingest_monitor)
 
 

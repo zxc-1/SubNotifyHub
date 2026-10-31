@@ -198,6 +198,8 @@ services/dedup/services/cleaner.py::_hydrate_cache_from_task
 services/dedup/services/cleaner.py::_log_clean_operation
 services/dedup/services/cleaner.py::clean_files
 services/dedup/services/cleaner.py::get_cleaner
+services/dedup/services/ingest_monitor.py::_build_default_notifier
+services/dedup/services/ingest_monitor.py::_build_default_scorer
 services/dedup/services/ingest_monitor.py::_ensure_loaded
 services/dedup/services/ingest_monitor.py::_extract_file_from_event
 services/dedup/services/ingest_monitor.py::_notify_duplicate
@@ -208,6 +210,8 @@ services/dedup/services/ingest_monitor.py::clear_logs_async
 services/dedup/services/ingest_monitor.py::get_config
 services/dedup/services/ingest_monitor.py::get_ingest_monitor
 services/dedup/services/ingest_monitor.py::update_config
+services/dedup/services/ingest_monitor_hook.py::_run_ingest_monitor
+services/dedup/services/ingest_monitor_hook.py::schedule_ingest_monitor
 services/dedup/services/local_quarantine.py::_copy_across_devices
 services/dedup/services/local_quarantine.py::move
 services/dedup/services/notifier.py::_default_config_path
