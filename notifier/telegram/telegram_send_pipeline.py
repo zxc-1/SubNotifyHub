@@ -17,6 +17,7 @@ from .flow_types import TelegramSendContext
 from .telegram_format import (
     build_text_chunks,
     format_notification_text,
+    restore_md_text_links,
     to_tg_entities,
     utf16_unit_count,
 )
@@ -281,7 +282,9 @@ async def _send_chunks(
     empty_error: str,
 ) -> None:
     chunks = _build_non_empty_chunks(text, entities_char=entities_char, empty_reason=empty_reason, empty_error=empty_error)
-    for index, chunk in enumerate(chunks):
+    # 分段是 text 连续切开的：start 是这一段在 text 里的起点
+    start = 0
+    for chunk in chunks:
         try:
             ok, err, _ = await transport.send_message(
                 chat_id=str(getattr(notifier, "_chat_id", "") or ""),
@@ -291,20 +294,21 @@ async def _send_chunks(
             )
         except (Exception, asyncio.CancelledError) as exc:
             # 发到一半被取消（服务退出、强制停止）也一样：前面的已经出去了，取消照样往外抛
-            _mark_unsent_from(exc, transport, chunks[index:])
+            _mark_unsent_from(exc, transport, text=text, entities_char=entities_char, start=start)
             raise
         if not ok:
             rejected = ExternalServiceError(transport.note_partly_sent(f"Telegram sendMessage failed: {err[:120]}"))
-            raise _mark_unsent_from(rejected, transport, chunks[index:])
+            raise _mark_unsent_from(rejected, transport, text=text, entities_char=entities_char, start=start)
+        start += len(chunk.text)
 
 
-def _mark_unsent_from(exc: _Exc, transport: TelegramTransport, unsent: list[TextChunk]) -> _Exc:
+def _mark_unsent_from(exc: _Exc, transport: TelegramTransport, *, text: str, entities_char: list[dict], start: int) -> _Exc:
     """前面的图片/分段已经发出去了：死信只留这一段（送达不明也算没确认）和后面的，补发不会把前面的再发一遍。
 
-    分段是原文连续切开的，拼回去就是剩下的原文（链接只剩文字，粗体等标记按原样留着）。
+    剩下的原文从 start 起；「📎 外链」那行的链接还原成 [文字](链接)，补发时重新转成链接。粗体等标记按原样留着。
     """
     if transport.delivered_any:
-        mark_unsent_remainder(exc, text="".join(chunk.text for chunk in unsent))
+        mark_unsent_remainder(exc, text=restore_md_text_links(text, entities_char, start=start))
     return exc
 
 

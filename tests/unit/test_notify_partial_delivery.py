@@ -34,6 +34,9 @@ PART_B = "乙" * 3000
 PART_C = "丙" * 3000
 TWO_PARTS = f"{PART_A}\n{PART_B}"
 THREE_PARTS = f"{PART_A}\n{PART_B}\n{PART_C}"
+# 第二段带「📎 外链」：发送前 [文字](链接) 转成文字+链接实体，剩下的部分要能还原出链接
+LINK_LINE = "📎 外链：[TMDB](https://www.themoviedb.org/tv/1)"
+TWO_PARTS_WITH_LINK = f"{PART_A}\n{PART_B}\n{LINK_LINE}"
 
 
 class _FakeTelegram:
@@ -49,6 +52,9 @@ class _FakeTelegram:
 
     def texts(self) -> list[str]:
         return [str(params.get("text") or params.get("caption") or "") for _, params in self.calls]
+
+    def link_urls(self, since: int = 0) -> list[str]:
+        return [str(e.get("url")) for _, params in self.calls[since:] for e in (params.get("entities") or []) if e.get("type") == "text_link"]
 
 
 def _notifier(tg: _FakeTelegram) -> TelegramNotifier:
@@ -126,6 +132,34 @@ async def test_everything_from_the_failed_part_on_is_kept() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("failure", [_REJECTED, _BAD_GATEWAY], ids=["rejected", "bad_gateway"])
+async def test_the_rest_keeps_its_links(failure: dict[str, Any]) -> None:
+    # 「📎 外链」那行的 [文字](链接) 发送前已经转成文字+链接实体：剩下的部分还原成原文写法，补发时重新转成链接
+    tg = _FakeTelegram(_OK, failure)
+
+    with pytest.raises((ExternalServiceError, RetryableNotifyError)) as caught:
+        await _notifier(tg).send(_content(TWO_PARTS_WITH_LINK, prefer_text_only=True))
+
+    remainder = unsent_remainder(caught.value)
+    assert remainder is not None
+    assert remainder["text"].strip() == f"{PART_B}\n{LINK_LINE}"
+    assert tg.link_urls() == ["https://www.themoviedb.org/tv/1"], "第二段发的时候带着链接实体"
+
+
+def test_restoring_links_round_trips_with_the_external_link_line() -> None:
+    from notifier.telegram.telegram_format import extract_md_text_links_external_only, restore_md_text_links
+
+    original = "📺 三体\n📎 外链：[TMDB](https://www.themoviedb.org/tv/1) · [维基](https://zh.wikipedia.org/wiki/三体_(电视剧))"
+    plain, ents = extract_md_text_links_external_only(original)
+
+    assert restore_md_text_links(plain, ents) == original
+    assert extract_md_text_links_external_only(restore_md_text_links(plain, ents)) == (plain, ents)
+    # 从链接文字中间切开时，那一个链接不还原（文字照留），后面的照样还原
+    cut = plain.index("TMDB") + 2
+    assert restore_md_text_links(plain, ents, start=cut) == "DB · [维基](https://zh.wikipedia.org/wiki/三体_(电视剧))"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("first", [_REJECTED, _BAD_GATEWAY], ids=["rejected", "bad_gateway"])
 async def test_a_failure_on_the_first_part_is_not_partial(first: dict[str, Any]) -> None:
     # 什么都没发出去：死信照旧存整条
@@ -144,8 +178,8 @@ async def test_a_failure_on_the_first_part_is_not_partial(first: dict[str, Any])
 _CALLBACK = {"Event": "library.new", "Item": {"Id": "ep-1", "Name": "第 1 集", "Type": "Episode"}}
 
 
-def _render(payload: dict[str, Any]) -> NotificationContent:
-    return _content(TWO_PARTS, prefer_text_only=True, item_id=str(payload["Item"]["Id"]))
+def _render(payload: dict[str, Any], text: str = TWO_PARTS) -> NotificationContent:
+    return _content(text, prefer_text_only=True, item_id=str(payload["Item"]["Id"]))
 
 
 @pytest.fixture
@@ -185,12 +219,12 @@ async def _wait_until(predicate: Callable[[], bool], *, timeout: float = 3.0) ->
         await asyncio.sleep(0.01)
 
 
-def _worker(notifier: TelegramNotifier) -> Any:
+def _worker(notifier: TelegramNotifier, text: str = TWO_PARTS) -> Any:
     """真实 worker；handler 和生产一样：通知内容直接发，Emby 回调先生成通知内容再发。"""
     from notifier.worker import NotificationWorker
 
     async def handler(payload: Any) -> None:
-        await notifier.send(payload if isinstance(payload, NotificationContent) else _render(payload))
+        await notifier.send(payload if isinstance(payload, NotificationContent) else _render(payload, text))
 
     return NotificationWorker(handler=handler)
 
@@ -309,6 +343,27 @@ async def test_resending_a_partly_delivered_callback_sends_only_the_rest(dl_dir:
 
     assert result == {"ok": True, "action": "requeued"}
     assert [text.strip() for text in tg.texts()[sent_before:]] == [PART_B], "第一段已经在群里了，补发只发第二段"
+
+
+@pytest.mark.asyncio
+async def test_resending_the_rest_keeps_its_links(dl_dir: Path) -> None:
+    # 配置页补发剩下的部分：「📎 外链」那行照样是可点的链接，不是只剩文字
+    from services.deadletter import usecases
+
+    tg = _FakeTelegram(_OK, _REJECTED)
+    worker = _worker(_notifier(tg), text=TWO_PARTS_WITH_LINK)
+    await worker.start()
+    try:
+        await _deadletter_one_callback(dl_dir, worker)
+        [item] = usecases.list_deadletters()["items"]
+        sent_before = len(tg.calls)
+        await usecases.replay_deadletter(SimpleNamespace(state=SimpleNamespace(notifier_worker=worker)), item["id"], user="admin")
+        await _wait_until(lambda: len(tg.calls) > sent_before)
+    finally:
+        await worker.stop()
+
+    assert [text.strip() for text in tg.texts()[sent_before:]] == [f"{PART_B}\n📎 外链：TMDB"]
+    assert tg.link_urls(since=sent_before) == ["https://www.themoviedb.org/tv/1"]
 
 
 @pytest.mark.asyncio
