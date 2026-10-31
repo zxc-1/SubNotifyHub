@@ -8,11 +8,16 @@ from datetime import datetime, timedelta, timezone
 from inspect import isawaitable
 from typing import Any, Callable
 
+from services.dedup.core.episode_identity import file_episode_identity
 from services.dedup.models.clean_plan import CleanPlan, CleanPlanItem, CleanPlanSummary, CleanRequest
 from services.dedup.models.media import MediaFile
 from services.dedup.models.provenance import MediaProvenance
 from services.dedup.services.local_quarantine import LocalQuarantine, QuarantinePolicyError, QuarantinePreview
 from services.dedup.stores.clean_plan_store import CleanPlanStore
+
+# 修复按集分组之前物化的旧快照里，同一部剧的不同集可能还在一个重复组；重新扫描前清理要拦下别的集。
+# 前端把认不出的 warning 原样展示，这里直接写人话。
+_OTHER_EPISODE_WARNING = "和保留的文件不是同一集，不是重复版本"
 
 
 class CleanPlanValidationError(ValueError):
@@ -65,6 +70,9 @@ class CleanPlanService:
                 items.append(self._blocked_missing_item(file_id))
                 continue
             provenance = await self._resolver.resolve(file, task_id=request.task_id)
+            if await self._is_other_episode_than_kept(request.task_id, file):
+                items.append(self._blocked_other_episode_item(file, provenance))
+                continue
             items.append(await self._plan_item(plan_id=plan_id, file=file, provenance=provenance, request=request))
 
         now = self._clock()
@@ -155,6 +163,33 @@ class CleanPlanService:
             source_fingerprint=local_preview.fingerprint if local_preview else None,
             size_bytes=file.size,
             status="planned" if allowed else "blocked",
+        )
+
+    async def _is_other_episode_than_kept(self, task_id: str | None, file: MediaFile) -> bool:
+        """要清理的文件和组里保留的文件集号都认得出且不同：不是重复版本，是别的集。"""
+        if file.is_recommended:
+            return False
+        kept = await self._index.get_kept_file(task_id, file.file_id)
+        if kept is None or kept.file_id == file.file_id:
+            return False
+        identity = file_episode_identity(file)
+        kept_identity = file_episode_identity(kept)
+        return identity is not None and kept_identity is not None and identity.differs_from(kept_identity)
+
+    @staticmethod
+    def _blocked_other_episode_item(file: MediaFile, provenance: MediaProvenance) -> CleanPlanItem:
+        return CleanPlanItem(
+            file_id=file.file_id,
+            provenance=provenance,
+            remote_action="blocked",
+            local_action="blocked" if provenance.strm_path else "none",
+            allowed=False,
+            warnings=(_OTHER_EPISODE_WARNING,),
+            original_path=None,
+            quarantine_path=None,
+            source_fingerprint=None,
+            size_bytes=file.size,
+            status="blocked",
         )
 
     @staticmethod

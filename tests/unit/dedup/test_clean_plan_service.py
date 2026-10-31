@@ -6,12 +6,16 @@ from types import SimpleNamespace
 
 import pytest
 
+from services.dedup.integrations.cloud115_ops import BatchResult
 from services.dedup.models.clean_plan import CleanRequest
-from services.dedup.models.media import MediaFile
+from services.dedup.models.media import DuplicateGroup, MediaFile
 from services.dedup.models.provenance import MediaProvenance
+from services.dedup.services.clean_executor import CleanExecutor
 from services.dedup.services.clean_plan_service import CleanPlanService, CleanPlanValidationError
+from services.dedup.services.index_service import IndexService
 from services.dedup.services.local_quarantine import LocalQuarantine, QuarantinePolicyError
 from services.dedup.stores.clean_plan_store import CleanPlanStore
+from services.dedup.stores.result_index_store import ResultIndexStore
 
 
 def write_strm(root: Path, name: str, target_url: str) -> Path:
@@ -28,6 +32,10 @@ class FakeIndex:
     async def get_file(self, task_id: str | None, file_id: str) -> MediaFile | None:
         assert task_id == "scan-1"
         return self.files.get(file_id)
+
+    async def get_kept_file(self, task_id: str | None, file_id: str) -> MediaFile | None:
+        assert task_id == "scan-1"
+        return None
 
 
 class FakeResolver:
@@ -292,3 +300,166 @@ def test_validate_request_returns_stable_codes(clean_request: CleanRequest, code
     with pytest.raises(CleanPlanValidationError) as exc_info:
         CleanPlanService._validate_request(clean_request)
     assert exc_info.value.code == code
+
+
+# 修复分组前物化的旧快照里，同一部剧的不同集可能被并成一个重复组；重新扫描前清理必须拦下别的集。
+_OTHER_EPISODE_WARNING = "和保留的文件不是同一集，不是重复版本"
+
+
+def _owned_115_file(file_id: str, path: str, *, recommended: bool = False) -> MediaFile:
+    return MediaFile(file_id=file_id, path=path, name=path.rsplit("/", 1)[-1], size=100, data_source="115", is_recommended=recommended)
+
+
+def _owned_115_provenance(file_id: str) -> MediaProvenance:
+    return MediaProvenance(
+        data_source="115",
+        strm_path=None,
+        playback_identity=None,
+        cloud115_file_id=file_id,
+        cloud115_parent_cid=7,
+        emby_item_id=None,
+        ownership="owned",
+        verified_account_identity="account-a",
+    )
+
+
+class FakeSnapshotIndex(FakeIndex):
+    """旧快照：所有文件在同一个组，组里保留的是 kept。"""
+
+    def __init__(self, kept: MediaFile, others: list[MediaFile]) -> None:
+        super().__init__([kept, *others])
+        self.kept = kept
+
+    async def get_kept_file(self, task_id: str | None, file_id: str) -> MediaFile | None:
+        assert task_id == "scan-1"
+        return self.kept if file_id in self.files else None
+
+
+def _guard_service(tmp_path: Path, kept: MediaFile, others: list[MediaFile]) -> CleanPlanService:
+    files = [kept, *others]
+    return CleanPlanService(
+        index=FakeSnapshotIndex(kept, others),
+        resolver=FakeResolver({file.file_id: _owned_115_provenance(file.file_id) for file in files}),
+        store=CleanPlanStore(tmp_path / "dedup.db"),
+        quarantine=object(),  # type: ignore[arg-type]
+        id_factory=lambda: "plan-guard",
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("kept_path", "other_path"),
+    [
+        ("/tv/Show {tmdb-1399}/Season 1/Show.S01E02.2160p.mkv", "/tv/Show {tmdb-1399}/Season 1/Show.S01E03.1080p.mkv"),
+        ("/tv/庆余年 [tmdbid=94029]/庆余年 第01集.2160p.mkv", "/tv/庆余年 [tmdbid=94029]/庆余年 第02集.1080p.mkv"),
+        ("/tv/庆余年 {tmdb-94029}/Season 1/庆余年 第01集.mkv", "/tv/庆余年 {tmdb-94029}/Season 2/庆余年 第01集.mkv"),
+    ],
+)
+async def test_preview_blocks_file_that_is_another_episode_than_the_kept_file(tmp_path: Path, kept_path: str, other_path: str) -> None:
+    kept = _owned_115_file("1001", kept_path, recommended=True)
+    other = _owned_115_file("1002", other_path)
+    service = _guard_service(tmp_path, kept, [other])
+
+    plan = await service.preview(CleanRequest(file_ids=(other.file_id,), action="trash", local_action="none", task_id="scan-1"))
+
+    item = plan.items[0]
+    assert item.allowed is False
+    assert item.status == "blocked"
+    assert item.remote_action == "blocked"
+    assert item.local_action == "none"
+    assert item.warnings == (_OTHER_EPISODE_WARNING,)
+    assert item.provenance == _owned_115_provenance(other.file_id)
+    assert plan.summary.executable_items == 0
+    assert plan.summary.total_bytes == 0
+
+
+@pytest.mark.asyncio
+async def test_preview_still_allows_other_version_of_the_kept_episode(tmp_path: Path) -> None:
+    kept = _owned_115_file("1001", "/tv/Show {tmdb-1399}/Season 1/Show.S01E02.2160p.mkv", recommended=True)
+    same_episode = _owned_115_file("1002", "/tv/Show {tmdb-1399}/Season 1/Show 第02集.1080p.mkv")
+    service = _guard_service(tmp_path, kept, [same_episode])
+
+    plan = await service.preview(CleanRequest(file_ids=(same_episode.file_id,), action="trash", local_action="none", task_id="scan-1"))
+
+    assert plan.items[0].allowed is True
+    assert plan.items[0].remote_action == "trash"
+    assert plan.items[0].warnings == ()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("kept_path", "other_path"),
+    [
+        ("/movies/Dune (2021) {tmdb-438631}/Dune.2021.2160p.mkv", "/movies/Dune (2021) {tmdb-438631}/Dune.2021.1080p.mkv"),
+        ("/tv/Show {tmdb-1399}/Show.mkv", "/tv/Show {tmdb-1399}/Show.S01E03.mkv"),
+    ],
+)
+async def test_preview_does_not_apply_episode_rule_when_either_side_has_no_episode(tmp_path: Path, kept_path: str, other_path: str) -> None:
+    kept = _owned_115_file("1001", kept_path, recommended=True)
+    other = _owned_115_file("1002", other_path)
+    service = _guard_service(tmp_path, kept, [other])
+
+    plan = await service.preview(CleanRequest(file_ids=(other.file_id,), action="trash", local_action="none", task_id="scan-1"))
+
+    assert plan.items[0].allowed is True
+    assert _OTHER_EPISODE_WARNING not in plan.items[0].warnings
+
+
+class _Recycle115:
+    def __init__(self) -> None:
+        self.deleted: list[str] = []
+
+    async def delete_files_batch(self, file_ids: list[str], *, to_recycle: bool = True) -> BatchResult:
+        assert to_recycle is True
+        self.deleted.extend(file_ids)
+        return BatchResult(total_items=len(file_ids), processed_items=len(file_ids), failed_items=0)
+
+
+@pytest.mark.asyncio
+async def test_stale_merged_season_group_only_cleans_versions_of_the_kept_episode(tmp_path: Path) -> None:
+    """真实 IndexService + CleanExecutor：旧快照把第01、02集并成一组时，执行只删第01集的另一个版本。"""
+    root = "/tv/庆余年 (2019) [tmdbid=94029]"
+    kept = _owned_115_file("1001", f"{root}/庆余年 第01集.2160p.mkv", recommended=True)
+    duplicate = _owned_115_file("1002", f"{root}/庆余年 第01集.1080p.mkv")
+    other_episode = _owned_115_file("1003", f"{root}/庆余年 第02集.2160p.mkv")
+    store = ResultIndexStore(db_path=tmp_path / "index.db")
+    await store.replace_task_snapshot(
+        "scan-1",
+        [
+            DuplicateGroup(
+                group_id="merged-tmdb-94029",
+                media_title="庆余年",
+                media_id="tmdb:94029",
+                media_type="movie",
+                match_type="media_id",
+                file_count=3,
+                total_size=300,
+                reclaimable_size=200,
+                files=[kept, duplicate, other_episode],
+                recommended_file_id=kept.file_id,
+            )
+        ],
+    )
+    index = IndexService(result_store=store)
+    plan_store = CleanPlanStore(tmp_path / "dedup.db")
+    remote = _Recycle115()
+    service = CleanPlanService(
+        index=index,
+        resolver=FakeResolver({file.file_id: _owned_115_provenance(file.file_id) for file in (kept, duplicate, other_episode)}),
+        store=plan_store,
+        quarantine=object(),  # type: ignore[arg-type]
+        id_factory=lambda: "plan-stale",
+    )
+    executor = CleanExecutor(store=plan_store, remote=remote, local=object(), index=index)  # type: ignore[arg-type]
+
+    plan = await service.preview(CleanRequest(file_ids=(duplicate.file_id, other_episode.file_id), action="trash", local_action="none", task_id="scan-1"))
+    result = await executor.execute(plan.plan_id)
+
+    items = {item.file_id: item for item in plan.items}
+    assert items[duplicate.file_id].allowed is True
+    assert items[other_episode.file_id].allowed is False
+    assert items[other_episode.file_id].warnings == (_OTHER_EPISODE_WARNING,)
+    assert remote.deleted == [duplicate.file_id]
+    assert result.status == "completed"
+    assert await index.get_file("scan-1", other_episode.file_id) is not None
+    assert await index.get_file("scan-1", duplicate.file_id) is None
