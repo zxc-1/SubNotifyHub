@@ -1,0 +1,79 @@
+"""从 Emby 入库事件里认出"这是哪部片子 / 哪一集"，给入库监控当判重键。
+
+- 电影 / 视频：用 Item.ProviderIds.Tmdb（没有时由入库监控按文件名番号兜底，行为与历史一致）。
+- 剧集：用「剧集 Id + 季号 + 集号（多集文件带结束集号）」。不用单集的 ProviderIds.Tmdb：
+  有的刮削器把整部剧的 TMDB ID 写进每一集，拿它当键会把同一季的不同集判成重复。
+  拿不到剧集 Id / 季号 / 集号的剧集返回 None，宁可不判，也不从名字里猜番号。
+- 剧、季、合集、音乐等不是单个视频文件的条目返回 None。
+
+同时兼容 Emby 原生 webhook（字段在 Item 里）和插件 / 旧版通知的扁平写法（ItemType / ItemPath 等在顶层）。
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any, Literal, Mapping, Optional
+
+# 没有 Type 的 payload 按历史行为当成电影处理。
+_FILE_ITEM_TYPES = frozenset({"", "movie", "video", "episode"})
+
+
+@dataclass(frozen=True)
+class EventIdentity:
+    kind: Literal["movie", "episode"]
+    media_key: Optional[str]
+    tmdb_id: Optional[str] = None
+    series_id: Optional[str] = None
+    season: Optional[int] = None
+    episode: Optional[int] = None
+    episode_end: Optional[int] = None
+
+
+def event_identity(event: Mapping[str, Any]) -> Optional[EventIdentity]:
+    item_payload = event.get("Item")
+    item = item_payload if isinstance(item_payload, dict) else {}
+    item_type = str(item.get("Type") or event.get("ItemType") or event.get("Type") or "").strip().lower()
+    if item_type not in _FILE_ITEM_TYPES:
+        return None
+    if item_type == "episode":
+        return _episode_identity(item if item else event)
+    tmdb_id = _movie_tmdb_id(item, event)
+    return EventIdentity(kind="movie", media_key=tmdb_id, tmdb_id=tmdb_id)
+
+
+def _movie_tmdb_id(item: Mapping[str, Any], event: Mapping[str, Any]) -> Optional[str]:
+    provider_ids = item.get("ProviderIds") if isinstance(item.get("ProviderIds"), dict) else event.get("ProviderIds")
+    provider_ids = provider_ids if isinstance(provider_ids, dict) else {}
+    tmdb_id = provider_ids.get("Tmdb")
+    return str(tmdb_id) if tmdb_id else None
+
+
+def _episode_identity(fields: Mapping[str, Any]) -> Optional[EventIdentity]:
+    series_id = str(fields.get("SeriesId") or "").strip()
+    season = _non_negative_int(fields.get("ParentIndexNumber"))
+    episode = _non_negative_int(fields.get("IndexNumber"))
+    if not series_id or season is None or episode is None:
+        return None
+    episode_end = _non_negative_int(fields.get("IndexNumberEnd"))
+    if episode_end is not None and episode_end <= episode:
+        episode_end = None
+    suffix = f"-E{episode_end:02d}" if episode_end is not None else ""
+    return EventIdentity(
+        kind="episode",
+        media_key=f"ep:{series_id}:S{season:02d}E{episode:02d}{suffix}",
+        series_id=series_id,
+        season=season,
+        episode=episode,
+        episode_end=episode_end,
+    )
+
+
+def _non_negative_int(value: Any) -> Optional[int]:
+    # 特别篇的季号是 0，不能按真假值判断"缺失"。
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return None
+    return number if number >= 0 else None

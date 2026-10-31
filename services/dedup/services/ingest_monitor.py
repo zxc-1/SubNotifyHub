@@ -23,6 +23,7 @@ from services.dedup.models import (
     MonitorLog,
 )
 from services.dedup.services.errors import ConfigPersistenceError, MonitorLogLoadError, MonitorPersistenceError
+from services.dedup.services.ingest_event_identity import event_identity
 
 biz = get_biz_logger(__name__)
 
@@ -304,7 +305,11 @@ class IngestMonitor:
         return any({_path_key(log.file_path), _path_key(log.duplicate_of)} == pair for log in self._logs if log.duplicate_of)
 
     def _extract_file_from_event(self, event: Dict[str, Any]) -> Optional[MediaFile]:
-        """从 Emby webhook 事件中提取文件信息"""
+        """从 Emby webhook 事件中提取文件信息。
+
+        判重键见 :func:`event_identity`：剧集按剧集 Id + 季集号；拿不到可靠季集号的剧集、
+        以及剧 / 季 / 合集这类文件夹条目返回 None，不进判重。
+        """
         try:
             item_payload = event.get("Item")
             item = item_payload if isinstance(item_payload, dict) else {}
@@ -313,19 +318,16 @@ class IngestMonitor:
 
             if not path:
                 return None
-
-            # 获取 TMDB ID，确保正确处理 None 和空字符串
-            provider_ids = item.get("ProviderIds") if isinstance(item.get("ProviderIds"), dict) else event.get("ProviderIds")
-            provider_ids = provider_ids if isinstance(provider_ids, dict) else {}
-            tmdb_id = provider_ids.get("Tmdb")
-            media_id = str(tmdb_id) if tmdb_id else None
+            identity = event_identity(event)
+            if identity is None:
+                return None
 
             return MediaFile(
                 file_id=str(item.get("Id") or event.get("ItemId") or uuid.uuid4()),
                 path=path,
                 name=name,
                 size=_coerce_file_size(item.get("Size") if "Size" in item else event.get("ItemSize")),
-                media_id=media_id,
+                media_id=identity.media_key,
             )
         except Exception:
             return None
