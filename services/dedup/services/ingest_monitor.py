@@ -11,7 +11,7 @@ import asyncio
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, List, Literal, Optional, cast
+from typing import Any, Awaitable, Callable, Dict, List, Literal, Optional, cast
 
 from core.logging import get_biz_logger
 from core.suppress import suppress
@@ -23,7 +23,9 @@ from services.dedup.models import (
     MonitorLog,
 )
 from services.dedup.services.errors import ConfigPersistenceError, MonitorLogLoadError, MonitorPersistenceError
-from services.dedup.services.ingest_event_identity import event_identity
+from services.dedup.services.ingest_event_identity import EventIdentity, event_identity
+from services.dedup.services.ingest_event_identity import path_key as _path_key
+from services.dedup.services.ingest_library_lookup import lookup_emby_versions
 
 biz = get_biz_logger(__name__)
 
@@ -43,11 +45,6 @@ def _coerce_file_size(value: Any) -> int:
         return max(int(value), 0)
     except (TypeError, ValueError):
         return 0
-
-
-def _path_key(path: Optional[str]) -> str:
-    """路径比较键：统一分隔符、去掉结尾斜杠、忽略大小写（与 Emby 扫描源的同路径去重口径一致）。"""
-    return str(path or "").strip().replace("\\", "/").rstrip("/").lower()
 
 
 def _monitor_log_time_sort_key(log: MonitorLog) -> datetime:
@@ -109,6 +106,7 @@ class IngestMonitor:
         config_store: Any = None,
         notifier: Any = None,
         log_store: Any = None,
+        library_lookup: Optional[Callable[[EventIdentity, MediaFile], Awaitable[Optional[List[MediaFile]]]]] = None,
     ):
         """初始化入库监控服务
 
@@ -120,11 +118,15 @@ class IngestMonitor:
                 注入后, ``_logs`` 与 ``_known_files`` 的所有写入都会同步持久化;
                 进程重启后, 首次访问会通过 :meth:`_ensure_loaded` 暖启动内存缓存。
                 未注入时退化为纯内存模式, 与历史行为完全一致。
+            library_lookup: 媒体库基线查询（可选）。按判重键返回媒体库里这部片子 / 这一集
+                现有的全部版本；返回 None 表示查不了，退回 ``_known_files``。未注入时只比对
+                进程内记住的已知文件，与历史行为一致。
         """
         self._scorer = scorer
         self._config_store = config_store
         self._notifier = notifier
         self._log_store = log_store
+        self._library_lookup = library_lookup
 
         # 内存存储 (热缓存; 持久化由 _log_store 负责)
         self._config = MonitorConfig()
@@ -253,10 +255,12 @@ class IngestMonitor:
         if not file:
             return None
 
-        # 判重 + 记日志串行执行，避免同一事件并发重推时两边都以为"还没记过"。
+        # 查媒体库基线 + 判重 + 记日志串行执行：Emby 同一时刻最多一个查询；
+        # 同一事件并发重推时也不会两边都以为"还没记过"。
         async with self._event_lock_for_current_loop():
             await self._ensure_loaded(fail_fast=True)
-            match = await self._detect_duplicate(file)
+            library = await self._library_versions(event, file)
+            match = await self._detect_duplicate(file, library)
         if match is None:
             return None
 
@@ -269,17 +273,27 @@ class IngestMonitor:
 
         return match
 
-    async def _detect_duplicate(self, file: MediaFile) -> Optional[DuplicateMatch]:
-        """判重并按策略落日志；首次见到的媒体记为已知文件。调用方需持有 ``_event_lock``。"""
+    async def _library_versions(self, event: Dict[str, Any], file: MediaFile) -> Optional[List[MediaFile]]:
+        if self._library_lookup is None:
+            return None
+        identity = event_identity(event)
+        if identity is None:
+            return None
+        return await self._library_lookup(identity, file)
+
+    async def _detect_duplicate(self, file: MediaFile, library: Optional[List[MediaFile]] = None) -> Optional[DuplicateMatch]:
+        """判重并按策略落日志。调用方需持有 ``_event_lock``。
+
+        ``library`` 是媒体库里这部片子 / 这一集现有的全部版本（含新文件自己），有就以它为准；
+        为 None（查不了）时退回进程内记住的已知文件，首次见到的媒体记为已知文件。
+        """
         media_id = file.media_id or self._extract_media_id(file.name)
         if not media_id:
             return None
         file.media_id = media_id
 
-        existing = self._known_files.get(media_id)
+        existing = await self._baseline_for(file, media_id, library)
         if existing is None:
-            self._known_files[media_id] = file
-            await self._persist_known_file(file)
             return None
         if _path_key(existing.path) == _path_key(file.path) or self._pair_already_logged(file.path, existing.path):
             return None
@@ -288,6 +302,37 @@ class IngestMonitor:
         await self._log_detection(match)
         await self._auto_process(match)
         return match
+
+    async def _baseline_for(self, file: MediaFile, media_id: str, library: Optional[List[MediaFile]]) -> Optional[MediaFile]:
+        """新文件要和谁比；没有可比的版本时把新文件记为已知文件并返回 None。"""
+        if library is None:
+            existing = self._known_files.get(media_id)
+            if existing is None:
+                await self._remember_known(media_id, file)
+            return existing
+
+        others = [version for version in library if _path_key(version.path) != _path_key(file.path)]
+        known = self._known_files.get(media_id)
+        if not others:
+            # 媒体库里只有新文件自己：记住的旧文件已经不在库里（被删 / 被升级替换），不能拿它报重复。
+            if known is None or _path_key(known.path) != _path_key(file.path):
+                await self._remember_known(media_id, file)
+            return None
+
+        best = max(others, key=self._version_rank)
+        best.media_id = media_id
+        library_paths = {_path_key(version.path) for version in library}
+        if known is None or _path_key(known.path) not in library_paths:
+            await self._remember_known(media_id, best)
+        return best
+
+    def _version_rank(self, file: MediaFile) -> tuple[float, int]:
+        score = self._scorer.score(file)[0] if self._scorer else 0.0
+        return score, file.size
+
+    async def _remember_known(self, media_id: str, file: MediaFile) -> None:
+        self._known_files[media_id] = file
+        await self._persist_known_file(file)
 
     def _event_lock_for_current_loop(self) -> asyncio.Lock:
         loop = asyncio.get_running_loop()
@@ -913,7 +958,8 @@ def get_ingest_monitor() -> IngestMonitor:
     - :class:`ConfigStore`: 让 :class:`MonitorConfig` 跨重启可恢复 (Batch 9 / H1b);
     - :class:`MonitorLogStore` (Batch 5 / H1c): 让 ``_logs`` 与 ``_known_files``
       跨重启不丢失, 修复进程崩溃后重复告警 / 同一文件被误认为“新”的 bug;
-    - 质量评分器与媒体管理通知服务: 新旧版本有真实分数, 策略为“通知”时发 Telegram。
+    - 质量评分器与媒体管理通知服务: 新旧版本有真实分数, 策略为“通知”时发 Telegram;
+    - Emby 媒体库基线查询: 新入库的版本和库里已有的同一部片子 / 同一集比, 不只认部署后入库的文件。
 
     任何一个依赖初始化失败都会被吃掉, 让 IngestMonitor 降级运行 (纯内存 / 不评分 / 不通知),
     保证测试环境 / aiosqlite 缺失场景不会阻断服务启动。
@@ -939,6 +985,7 @@ def get_ingest_monitor() -> IngestMonitor:
             config_store=config_store,
             notifier=_build_default_notifier(),
             log_store=log_store,
+            library_lookup=lookup_emby_versions,
         )
     return cast(IngestMonitor, _ingest_monitor)
 

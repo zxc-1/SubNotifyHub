@@ -68,6 +68,11 @@ def _episode_identity(fields: Mapping[str, Any]) -> Optional[EventIdentity]:
     )
 
 
+def path_key(path: Optional[str]) -> str:
+    """路径比较键：统一分隔符、去掉结尾斜杠、忽略大小写（与 Emby 扫描源的同路径去重口径一致）。"""
+    return str(path or "").strip().replace("\\", "/").rstrip("/").lower()
+
+
 def _non_negative_int(value: Any) -> Optional[int]:
     # 特别篇的季号是 0，不能按真假值判断"缺失"。
     if value is None or isinstance(value, bool):

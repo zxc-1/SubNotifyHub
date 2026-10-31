@@ -198,6 +198,7 @@ services/dedup/services/cleaner.py::_hydrate_cache_from_task
 services/dedup/services/cleaner.py::_log_clean_operation
 services/dedup/services/cleaner.py::clean_files
 services/dedup/services/cleaner.py::get_cleaner
+services/dedup/services/ingest_library_lookup.py::lookup_emby_versions
 services/dedup/services/ingest_monitor.py::_build_default_notifier
 services/dedup/services/ingest_monitor.py::_build_default_scorer
 services/dedup/services/ingest_monitor.py::_ensure_loaded
