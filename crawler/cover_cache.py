@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import os
+import shutil
 import time
 from dataclasses import dataclass
 from io import BytesIO
@@ -345,6 +347,37 @@ def _safe_ext(fmt: str) -> str:
 # 由 ensure_cache_limits 的 LRU 按时间淘汰。v2：DVD 封套取右侧正面。v3：截图拼版裁中间一格；封套峰值门槛降到 0.5。
 # v4：mgstage 改用官方正面图；16:9 摊平封套取书脊右侧；没有信息栏的 2 行拼版；拼版格子去黑边。
 _CROP_RULE_VERSION = "c4"
+
+# 规则升级后，covers/ 下其它目录（旧版不带版本号的 {w}x{h}/、c2、c3…）再也不会被读到，
+# 原来只能等 LRU 超限才淘汰。进程里第一次取封面时在线程里清一次；都是派生缓存，删了按需重建。
+_stale_layout_purge: "asyncio.Task[list[str]] | None" = None
+
+
+def _purge_stale_cover_layouts() -> list[str]:
+    root = cache_dir() / "covers"
+    removed: list[str] = []
+    try:
+        children = list(root.iterdir())
+    except (FileNotFoundError, NotADirectoryError):
+        return removed
+    except OSError as e:
+        # 这个函数跑在没人 await 的任务里，异常不记日志就只剩退出时的 "Task exception was never retrieved"
+        return suppress(site="crawler/cover_cache:purge_stale_layout_list", exc=e, fallback=removed)
+    for child in children:
+        if not child.is_dir() or child.name == _CROP_RULE_VERSION:
+            continue
+        try:
+            shutil.rmtree(child)
+            removed.append(child.name)
+        except OSError as e:
+            suppress(site="crawler/cover_cache:purge_stale_layout", exc=e, fallback=None)
+    return removed
+
+
+def _schedule_stale_layout_purge() -> None:
+    global _stale_layout_purge
+    if _stale_layout_purge is None:
+        _stale_layout_purge = asyncio.get_running_loop().create_task(asyncio.to_thread(_purge_stale_cover_layouts))
 
 
 def _make_cache_relpath(item_id: int | str, w: int, h: int, fmt: str, variant: str = "") -> str:
@@ -692,6 +725,7 @@ async def get_or_build_cover(
     - cover_url 从 public.article.preview_images 推导（JSON 数组/逗号/空格分隔 best-effort）
     - 缓存文件仍然落到 COVER_CACHE_DIR（不写回数据库）
     """
+    _schedule_stale_layout_purge()
     article_id, w, h = _normalize_cover_request(item_id=item_id, w=w, h=h)
     if article_id is None:
         return _placeholder_result(static_dir)

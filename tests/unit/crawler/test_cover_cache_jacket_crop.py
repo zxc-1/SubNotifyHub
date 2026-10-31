@@ -224,6 +224,63 @@ def test_cover_cache_from_old_crop_rule_is_not_served(monkeypatch, tmp_path: Pat
     asyncio.run(scenario())
 
 
+def test_stale_crop_rule_layouts_are_removed_once_after_upgrade(monkeypatch, tmp_path: Path) -> None:
+    # 裁切规则升级后旧目录再也不会被读到，只能等 LRU 超限才淘汰；有了上限之前会一直占着磁盘
+    async def scenario() -> None:
+        pool = await create_sqlite_pool(str(tmp_path / "crawler.db"))
+        await run_ddl(pool, DDL)
+        await _insert_article(pool, tid=9202, preview_images='["https://img.example/pl.jpg"]')
+        monkeypatch.setenv("COVER_CACHE_DIR", str(tmp_path / "cover_cache"))
+        monkeypatch.setattr(cover_cache, "_stale_layout_purge", None)
+        root = tmp_path / "cover_cache"
+        stale = [root / "covers" / "360x540" / "1" / "yy" / "1.webp", root / "covers" / "c3" / "360x540" / "2" / "yy" / "2.webp"]
+        current = root / "covers" / cover_cache._CROP_RULE_VERSION / "360x540" / "3" / "yy" / "3.webp"
+        keep = [current, root / "previews" / "7b" / "0a" / "p.webp", root / "failures.json"]
+        for path in [*stale, *keep]:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"x")
+        _record_downloads(monkeypatch)
+
+        await get_or_build_cover(pool=pool, item_id=1, w=360, h=540, static_dir=Path("static"))
+        await cover_cache._stale_layout_purge
+
+        assert [p.relative_to(root).as_posix() for p in stale if p.exists()] == []
+        assert [p.relative_to(root).as_posix() for p in keep if not p.exists()] == []
+        assert sorted(d.name for d in (root / "covers").iterdir()) == [cover_cache._CROP_RULE_VERSION]
+        first = cover_cache._stale_layout_purge
+        await get_or_build_cover(pool=pool, item_id=1, w=360, h=540, static_dir=Path("static"))
+        assert cover_cache._stale_layout_purge is first, "每个进程只清一次"
+        await pool.close()
+
+    asyncio.run(scenario())
+
+
+def test_stale_layout_purge_logs_unreadable_cache_instead_of_raising(monkeypatch, tmp_path: Path) -> None:
+    # 清理任务没人 await：异常留在任务上，只会在进程退出时冒一句 "Task exception was never retrieved"
+    monkeypatch.setenv("COVER_CACHE_DIR", str(tmp_path))
+    (tmp_path / "covers" / "c3").mkdir(parents=True)
+
+    def unreadable(self: Path):
+        raise PermissionError(13, "Permission denied", str(self))
+
+    monkeypatch.setattr(Path, "iterdir", unreadable)
+    sites: list[str] = []
+    monkeypatch.setattr(cover_cache, "suppress", lambda *, site, exc=None, fallback=None, **_: sites.append(site) or fallback)
+
+    assert cover_cache._purge_stale_cover_layouts() == []
+    assert sites == ["crawler/cover_cache:purge_stale_layout_list"]
+
+
+def test_stale_layout_purge_is_silent_on_fresh_cache(monkeypatch, tmp_path: Path) -> None:
+    # 新装环境第一次取封面时 covers/ 还没建，这不是故障，不该每次启动都记一条
+    monkeypatch.setenv("COVER_CACHE_DIR", str(tmp_path / "cover_cache"))
+    sites: list[str] = []
+    monkeypatch.setattr(cover_cache, "suppress", lambda *, site, exc=None, fallback=None, **_: sites.append(site) or fallback)
+
+    assert cover_cache._purge_stale_cover_layouts() == []
+    assert sites == []
+
+
 MG_SPREAD = "https://image.mgstage.com/images/luxutv/259luxu/1408/pb_e_259luxu-1408.jpg"
 MG_FRONT = "https://image.mgstage.com/images/luxutv/259luxu/1408/pf_e_259luxu-1408.jpg"
 FORUM_COPY = "https://tu.example/forum/202105/24/093802.jpg"
