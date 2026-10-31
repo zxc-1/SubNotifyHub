@@ -424,6 +424,15 @@ def test_task_dashboard_returns_full_schema(client: TestClient, stub_uc: StubUse
 # ---------------------------------------------------------------------------
 
 
+def test_poster_sections_uses_its_own_query_not_a_wall_page(client: TestClient, stub_uc: StubUsecase) -> None:
+    stub_uc._set("poster_sections", {"ok": True, "data": ["中文字幕", " 亚洲有码 ", ""], "meta": {}, "error": None})
+
+    resp = client.get("/admin/crawler/api/posters/sections")
+    assert resp.status_code == 200, resp.text
+    assert _ok_data(resp.json()) == ["中文字幕", "亚洲有码"]
+    assert [name for name, _ in stub_uc.calls] == ["poster_sections"]
+
+
 def test_list_posters_passes_source_id_through(client: TestClient, stub_uc: StubUsecase) -> None:
     stub_uc._set("items", {"ok": True, "data": {"rows": []}, "meta": {}, "error": None})
     resp = client.get("/admin/crawler/api/posters?source=sehuatang")

@@ -650,18 +650,15 @@ async def list_poster_sections(
     request: Request,
     _user: str = Depends(get_admin_user),
 ) -> dict[str, Any]:
-    """海报墙板块筛选项：全库 DISTINCT section（动态，非配置硬编码）。
+    """海报墙板块筛选项：全库 DISTINCT section（section 为空时用 category；动态，非配置硬编码）。
 
-    复用 ``items`` 查询已算好的 ``meta.sections``（后端已做 section→category
-    的 COALESCE 归一），前端据此列出板块，选中后带 ``section`` 参数走服务端过滤。
+    前端据此列出板块，选中后带 ``section`` 参数走服务端过滤。/posters 不再顺带算这一项。
     """
 
-    resp = await _uc(request).items(limit=1)
-    if not isinstance(resp, dict) or resp.get("ok") is False:
-        _ok, _data, error = _unwrap_uc(resp)
+    ok, data, error = _unwrap_uc(await _uc(request).poster_sections())
+    if not ok:
         return {"success": False, "data": None, "error": error}
-    meta = resp.get("meta") if isinstance(resp.get("meta"), dict) else {}
-    sections = [str(name).strip() for name in (meta.get("sections") or []) if str(name or "").strip()]
+    sections = [str(name).strip() for name in (data or []) if str(name or "").strip()]
     return ok_envelope(sections)
 
 

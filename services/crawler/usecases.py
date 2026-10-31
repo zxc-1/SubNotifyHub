@@ -317,6 +317,13 @@ class CrawlerAdminUsecase:
             **self._query_handler_deps().as_kwargs(),
         )
 
+    async def poster_sections(self) -> dict[str, Any]:
+        """海报墙板块筛选项（全库 DISTINCT）；不再借 items 的一页查询顺带算。"""
+        from services.crawler.item_query_handlers import fetch_poster_sections
+
+        ctx = self._handler_context()
+        return ctx.resp_ok(await fetch_poster_sections(await ctx.get_pool(ctx.request)))
+
     async def item_detail(self, item_id: int | str) -> dict[str, Any]:
         from services.crawler import item_handlers
 

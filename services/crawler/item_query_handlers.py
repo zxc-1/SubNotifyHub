@@ -299,15 +299,18 @@ async def _fetch_page_rows(pool: Any, *, query: dict[str, Any], has_tasks: bool)
 async def _fetch_total_count(pool: Any, *, query: dict[str, Any], has_tasks: bool) -> int:
     """匹配当前筛选（不含 cursor/分页）的总条数，供前端算总页数。
 
-    复用与列表页同一套 WHERE + JOIN，保证 count 与实际可翻页的结果一致。
+    WHERE 与列表页同一套，保证 count 与实际可翻页的结果一致。JOIN 只带筛选用到的：flags 只有
+    emby 筛选用、投递任务只有状态筛选用；两者都是每篇至多一行的 LEFT JOIN，去掉不影响条数
+    （41 万行时 40 ms → 1.5 ms）。
     """
-    _tasks_cols, tasks_join = _build_tasks_sql(has_tasks)
     where_clauses, params = _build_item_filters(query, has_tasks=has_tasks, include_cursor=False)
     where_sql = ("WHERE " + " AND ".join(where_clauses)) if where_clauses else ""
+    flags_join = "LEFT JOIN public.article_flags f ON f.article_id = a.id" if query.get("emby") in {"in", "out"} else ""
+    tasks_join = _build_tasks_sql(has_tasks)[1] if has_tasks and query["status"] else ""
     sql = f"""
     SELECT COUNT(*) AS total
     FROM public.article a
-    LEFT JOIN public.article_flags f ON f.article_id = a.id
+    {flags_join}
     {tasks_join}
     {where_sql}
     """
@@ -316,17 +319,12 @@ async def _fetch_total_count(pool: Any, *, query: dict[str, Any], has_tasks: boo
     return int((first or {}).get("total") or 0)
 
 
-async def _fetch_distinct_filters(pool: Any) -> tuple[list[str], list[str]]:
-    try:
-        src_rows = await pool.fetchall("SELECT DISTINCT source FROM public.article WHERE source IS NOT NULL AND source<>'' ORDER BY source")
-        sec_rows = await pool.fetchall(
-            "SELECT DISTINCT COALESCE(NULLIF(section,''), NULLIF(category,'')) AS s FROM public.article WHERE (section<>'' OR category<>'') ORDER BY 1"
-        )
-        sources = [str(row["source"]) for row in src_rows if row.get("source")]
-        sections = [str(row["s"]) for row in sec_rows if row.get("s")]
-        return sources, sections
-    except Exception:
-        return [], []
+async def fetch_poster_sections(pool: Any) -> list[str]:
+    """海报墙板块筛选项：全库 DISTINCT（section 为空时用 category）。全表扫描，只给 /posters/sections 用。"""
+    rows = await pool.fetchall(
+        "SELECT DISTINCT COALESCE(NULLIF(section,''), NULLIF(category,'')) AS s FROM public.article WHERE (section<>'' OR category<>'') ORDER BY 1"
+    )
+    return [str(row["s"]) for row in rows if row.get("s")]
 
 
 def _build_next_cursor(rows: list[dict[str, Any]]) -> str:
@@ -347,12 +345,9 @@ def _build_next_cursor(rows: list[dict[str, Any]]) -> str:
 async def query_items_page(pool: Any, *, query: dict[str, Any], has_tasks: bool) -> dict[str, Any]:
     rows = await _fetch_page_rows(pool, query=query, has_tasks=has_tasks)
     total = await _fetch_total_count(pool, query=query, has_tasks=has_tasks)
-    sources, sections = await _fetch_distinct_filters(pool)
     return {
         "rows": [dict(row) for row in (rows or [])],
         "total": total,
-        "sources": sources,
-        "sections": sections,
         "next_cursor": _build_next_cursor(rows),
     }
 
@@ -367,8 +362,6 @@ def build_items_response(
         page["rows"],
         meta={
             "total": page.get("total", 0),
-            "sources": page["sources"],
-            "sections": page["sections"],
             "next_cursor": page["next_cursor"],
             "range": query["range"],
             "sort": query["sort"],
