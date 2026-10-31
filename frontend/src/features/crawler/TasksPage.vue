@@ -65,6 +65,7 @@ function maybeOpenNewFromQuery(): void {
 }
 
 onMounted(async () => {
+  store.bindRefresh()
   await refreshAll()
   maybeOpenNewFromQuery()
 })

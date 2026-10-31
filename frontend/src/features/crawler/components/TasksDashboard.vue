@@ -43,28 +43,74 @@ let clock: ReturnType<typeof setInterval> | null = null
 onMounted(() => {
   clock = setInterval(() => (now.value = new Date()), 60_000)
 })
-// 有正在抓取的任务时轮询仪表盘：后端只在 run 开始 / 结束时推送，中间的作业进度要拉才会动；
-// 跑完（live_run 变空）时停下并刷新一次任务列表，任务卡拿到终态。
-const LIVE_POLL_MS = 5_000
-let livePoll: ReturnType<typeof setInterval> | null = null
+// 有正在抓取或排队的任务时轮询「正在抓取」：后端只在 run 开始 / 结束时推送，中间的作业进度要拉才会动。
+// 走只查 run 的 /task-dash/live；进度不动时 5 → 10 → 20 → 30 秒退避（卡住的 run 不会被无限地每 5 秒查一次），
+// 进度一动回到 5 秒；页面在后台时暂停。全部跑完时刷新一次任务列表和整份仪表盘。
+const LIVE_POLL_MIN_MS = 5_000
+const LIVE_POLL_MAX_MS = 30_000
+let livePoll: ReturnType<typeof setTimeout> | null = null
+let liveDelay = LIVE_POLL_MIN_MS
+let liveKey = ''
+let alive = true
+const liveSnapshotKey = (): string => {
+  const r = liveRun.value
+  return r ? `${r.plan_id ?? ''}|${r.progress_text ?? ''}|${r.progress_pct ?? ''}|${dash.value.queued}` : `idle|${dash.value.queued}`
+}
+const shouldPoll = computed(() => liveRun.value != null || dash.value.queued > 0 || store.pendingRuns.size > 0)
 function stopLivePoll(): void {
-  if (livePoll) clearInterval(livePoll)
+  if (livePoll) clearTimeout(livePoll)
   livePoll = null
 }
+function scheduleLivePoll(): void {
+  stopLivePoll()
+  if (!alive || !shouldPoll.value || document.visibilityState === 'hidden') return
+  livePoll = setTimeout(async () => {
+    livePoll = null
+    await store.loadLiveRun()
+    const key = liveSnapshotKey()
+    liveDelay = key === liveKey ? Math.min(liveDelay * 2, LIVE_POLL_MAX_MS) : LIVE_POLL_MIN_MS
+    liveKey = key
+    scheduleLivePoll()
+  }, liveDelay)
+}
 watch(
-  () => liveRun.value != null,
-  (running, was) => {
-    if (running && !livePoll) livePoll = setInterval(() => void store.loadDashboard(), LIVE_POLL_MS)
-    if (!running) {
-      stopLivePoll()
-      if (was) void store.loadTasks()
+  shouldPoll,
+  (on, was) => {
+    if (on) {
+      liveDelay = LIVE_POLL_MIN_MS
+      liveKey = liveSnapshotKey()
+      if (!livePoll) scheduleLivePoll()
+      return
+    }
+    stopLivePoll()
+    if (was) {
+      void store.loadTasks()
+      void store.loadDashboard()
     }
   },
   { immediate: true },
 )
+// 排队的下一个开始跑时，上一个任务已经跑完：刷新任务卡拿到它的终态
+watch(
+  () => liveRun.value?.plan_id,
+  (now, before) => {
+    if (now && before && now !== before) void store.loadTasks()
+  },
+)
+async function onVisibility(): Promise<void> {
+  if (document.visibilityState === 'hidden') return stopLivePoll()
+  if (!shouldPoll.value) return
+  liveDelay = LIVE_POLL_MIN_MS
+  await store.loadLiveRun()
+  liveKey = liveSnapshotKey()
+  scheduleLivePoll()
+}
+document.addEventListener('visibilitychange', onVisibility)
 onBeforeUnmount(() => {
+  alive = false
   if (clock) clearInterval(clock)
   stopLivePoll()
+  document.removeEventListener('visibilitychange', onVisibility)
 })
 const rhythm = computed(() => localRhythm(dash.value.day?.rhythm ?? [], now.value.getTimezoneOffset()))
 
@@ -83,7 +129,7 @@ function onRun(id: string): void {
 <template>
   <section class="bt-grid" data-test="tasks-bento" aria-labelledby="tasksBentoTitle">
     <h2 id="tasksBentoTitle" class="sr-only">抓取概览</h2>
-    <LiveTile class="bt-live" :live="liveRun" :last-task="lastTask" @run="onRun" @create="emit('create')" />
+    <LiveTile class="bt-live" :live="liveRun" :last-task="lastTask" :queued="dash.queued" @run="onRun" @create="emit('create')" />
     <IngestTile class="bt-ingest" :daily="dash.day?.daily ?? []" />
     <AttentionTile class="bt-alert" :tasks="tasks.items" @filter-failed="onFilterFailed" />
     <RhythmTile class="bt-rhythm" :rhythm="rhythm" :now-hour="now.getHours()" />

@@ -30,7 +30,7 @@ vi.mock('@/composables/useWebSocket', () => ({
 const mockApi = {
   tasks: { list: vi.fn(), upsert: vi.fn(), remove: vi.fn(), toggle: vi.fn(), run: vi.fn() },
   posters: { list: vi.fn(), refresh: vi.fn(), sections: vi.fn(), clearCache: vi.fn() },
-  dash: { get: vi.fn() },
+  dash: { get: vi.fn(), live: vi.fn().mockResolvedValue({ live_run: null, queued: 0 }) },
   stats: { sectionStock: vi.fn() },
   settings: { load: vi.fn(), save: vi.fn() },
   meta: vi.fn(),
@@ -104,7 +104,7 @@ describe('TaskCardGrid', () => {
     expect(w.text()).toContain('还没有任务')
   })
 
-  it('选择模式：出现批量条（#bulkBar），可全选，批量运行逐个跑并提示', async () => {
+  it('选择模式：出现批量条（#bulkBar），可全选，批量运行并提示', async () => {
     const { store, w } = setup([mk('a'), mk('b')])
     expect(w.find('#bulkBar').exists()).toBe(false)
     await w.get('[data-test="tasks-select-mode"]').trigger('click')
@@ -151,6 +151,25 @@ describe('TaskCardGrid', () => {
     await flushPromises()
     expect(toast.error).not.toHaveBeenCalled()
     expect(toast.info).toHaveBeenLastCalledWith('「任务a」还在后台抓取，跑完后任务卡会自动更新')
+  })
+
+  // 原来逐个等结果，离开页面后循环还在一个个发请求；现在一次全部提交，后端按到达顺序排队逐个跑
+  it('批量运行一次提交全部任务，没轮到的任务卡显示「已提交，等待开始」', async () => {
+    const finish: Record<string, (v: unknown) => void> = {}
+    mockApi.tasks.run.mockImplementation((id: string) => new Promise((resolve) => (finish[id] = resolve)))
+    const { w } = setup([mk('a'), mk('b'), mk('c')])
+    await w.get('[data-test="tasks-select-mode"]').trigger('click')
+    await w.get('#bulkBar [data-bulk="all"]').trigger('click')
+    await w.get('#bulkBar [data-bulk="run"]').trigger('click')
+    await flushPromises()
+
+    expect(mockApi.tasks.run.mock.calls.map((c) => c[0]).sort()).toEqual(['a', 'b', 'c'])
+    const results = w.findAll('[data-test="task-result"]').map((r) => r.text())
+    expect(results).toEqual(['已提交，等待开始', '已提交，等待开始', '已提交，等待开始'])
+    for (const id of ['a', 'b', 'c']) finish[id]({ got: 1 })
+    await flushPromises()
+    expect(toast.success).toHaveBeenCalledWith('批量运行完成')
+    expect(w.findAll('[data-test="task-result"]').map((r) => r.text())).not.toContain('已提交，等待开始')
   })
 
   it('批量运行分开报告完成、失败和仍在后台的个数', async () => {

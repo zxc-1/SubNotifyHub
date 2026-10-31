@@ -195,6 +195,26 @@ describe('CrawlerImportModal 状态机', () => {
     expect(text).toContain('5')
   })
 
+  // 一行都不用新增 / 更新时写入只会补齐缺失的标记（article_flags），但仍会先备份整个库：
+  // 按钮和提示要写明，不能还是「确认导入」「写入前会先备份现有库」让人以为会导进什么
+  it('预检没有要新增或更新的行时，确认按钮和提示写明只补标记、仍会先备份整库', async () => {
+    const wrapper = mountModal()
+    await selectFileWithPreview(wrapper, previewFixture({ insert_rows: 0, update_rows: 0, skip_rows: 7, stale_rows: 0, conflict_rows: 0 }))
+
+    expect(wrapper.get('[data-test="import-state"]').text()).toContain('previewReady')
+    expect(wrapper.get('[data-test="import-confirm"]').text()).toBe('仍要导入')
+    expect(wrapper.get('[data-test="import-confirm"]').attributes('disabled')).toBeUndefined()
+    expect(wrapper.get('.im-foot-hint').text()).toBe('没有要新增或更新的行，导入只会补齐缺失的标记，但仍会先备份整个库')
+  })
+
+  it('有要写入的行时按钮写行数，提示照旧', async () => {
+    const wrapper = mountModal()
+    await selectFileWithPreview(wrapper, previewFixture({ insert_rows: 1200, update_rows: 34, skip_rows: 7, stale_rows: 0, conflict_rows: 0 }))
+
+    expect(wrapper.get('[data-test="import-confirm"]').text()).toBe('确认导入 1,234 行')
+    expect(wrapper.get('.im-foot-hint').text()).toBe('写入前会先备份现有库')
+  })
+
   it('preview 返回 errors 进入 previewBlocked，确认按钮禁用', async () => {
     const wrapper = mountModal()
     await selectFileWithPreview(

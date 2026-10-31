@@ -81,7 +81,7 @@ const mockApi = {
     toggle: vi.fn(),
     run: vi.fn(),
   },
-  dash: { get: vi.fn() },
+  dash: { get: vi.fn(), live: vi.fn() },
   stats: { sectionStock: vi.fn() },
   settings: { load: vi.fn(), save: vi.fn() },
   imports: {
@@ -763,25 +763,67 @@ describe('useCrawlerStore', () => {
       expect(mockApi.dash.get).toHaveBeenCalled()
     })
 
-    it('runTask 发出后不等结果先刷新一次仪表盘，「正在抓取」及时出现', async () => {
+    it('runTask 发出后不等结果先查一次「正在抓取」（轻量端点，不拉整份仪表盘），及时出现', async () => {
       vi.useFakeTimers()
       try {
         let finish: (v: unknown) => void = () => {}
         mockApi.tasks.run.mockReturnValue(new Promise((resolve) => (finish = resolve)))
         mockApi.tasks.list.mockResolvedValue([])
         mockApi.dash.get.mockResolvedValue({ sections: [], daily: [] })
+        mockApi.dash.live.mockResolvedValue({ live_run: { plan_id: 't1', progress_text: '0 / 2' }, queued: 0 })
         const store = useCrawlerStore()
         await store.loadTasks()
         await store.loadDashboard()
         mockApi.dash.get.mockClear()
         const pending = store.runTask('t1')
         await vi.advanceTimersByTimeAsync(2_000)
-        expect(mockApi.dash.get).toHaveBeenCalled()
+        expect(mockApi.dash.live).toHaveBeenCalledTimes(1)
+        expect(mockApi.dash.get).not.toHaveBeenCalled()
+        expect(store.liveRun?.plan_id).toBe('t1')
         finish({ got: 1 })
         await pending
       } finally {
         vi.useRealTimers()
       }
+    })
+
+    it('同时运行多个任务时只查一次「正在抓取」，没拿到结果的任务记为待处理', async () => {
+      vi.useFakeTimers()
+      try {
+        const finish: Record<string, (v: unknown) => void> = {}
+        mockApi.tasks.run.mockImplementation((id: string) => new Promise((resolve) => (finish[id] = resolve)))
+        mockApi.tasks.list.mockResolvedValue([])
+        mockApi.dash.get.mockResolvedValue({ sections: [], daily: [] })
+        mockApi.dash.live.mockResolvedValue({ live_run: { plan_id: 'a' }, queued: 2 })
+        const store = useCrawlerStore()
+        await store.loadTasks()
+        const runs = ['a', 'b', 'c'].map((id) => store.runTask(id))
+        expect([...store.pendingRuns].sort()).toEqual(['a', 'b', 'c'])
+        await vi.advanceTimersByTimeAsync(2_000)
+        expect(mockApi.dash.live).toHaveBeenCalledTimes(1)
+        expect(store.dash.queued).toBe(2)
+
+        finish.a({ got: 1 })
+        await vi.advanceTimersByTimeAsync(0)
+        expect([...store.pendingRuns].sort()).toEqual(['b', 'c'])
+        finish.b({ got: 1 })
+        finish.c({ got: 1 })
+        await Promise.all(runs)
+        expect(store.pendingRuns.size).toBe(0)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('轻量端点失败时保留上一次的「正在抓取」', async () => {
+      mockApi.dash.live.mockResolvedValueOnce({ live_run: { plan_id: 'a', progress_text: '1 / 3' }, queued: 1 })
+      const store = useCrawlerStore()
+      await store.loadLiveRun()
+      mockApi.dash.live.mockRejectedValueOnce(new Error('404'))
+      await store.loadLiveRun()
+
+      expect(store.liveRun?.progress_text).toBe('1 / 3')
+      expect(store.dash.queued).toBe(1)
     })
   })
 

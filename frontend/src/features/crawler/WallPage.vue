@@ -190,6 +190,7 @@ async function onRefreshExternalMeta(id: Poster['id']): Promise<void> {
 }
 
 onMounted(() => {
+  store.bindRefresh()
   // 海报、板块、库存（板块排序用）与设置并行加载：搜索 provider 不依赖用户先打开设置弹窗。
   void store.loadPosters()
   void store.loadSections()

@@ -277,6 +277,31 @@ describe('WallPage 导入数据入口', () => {
     mockApi.settings.load.mockResolvedValue({})
   })
 
+  // store 常驻：离开海报墙 dispose 会注销顶栏「刷新」，回来时要重新接上
+  it('离开再回到海报墙后，顶栏「刷新」仍然重新加载', async () => {
+    const listeners = new Set<() => void>()
+    mockOnRefresh.mockImplementation(((fn: () => void) => {
+      listeners.add(fn)
+      return () => listeners.delete(fn)
+    }) as never)
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const opts = { global: { plugins: [pinia], stubs: { RouterLink: RouterLinkStub, Icon: true, CrawlerSettingsModal: true, PosterGrid: true, PosterDetailModal: PosterDetailModalStub, CrawlerImportModal: ImportModalStub } } }
+    mount(WallPage, opts).unmount()
+    await flushPromises()
+    const again = mount(WallPage, opts)
+    await flushPromises()
+    mockApi.posters.list.mockClear()
+
+    for (const fn of [...listeners]) fn()
+    await flushPromises()
+
+    expect(listeners.size).toBe(1)
+    expect(mockApi.posters.list).toHaveBeenCalled()
+    again.unmount()
+    mockOnRefresh.mockImplementation((() => vi.fn()) as never)
+  })
+
   it('渲染「导入数据」按钮', async () => {
     const wrapper = mountWall()
     await flushPromises()

@@ -288,6 +288,12 @@ export interface LiveRun {
   [key: string]: unknown
 }
 
+/** GET /task-dash/live：正在跑的 run + 排队等着跑的手动运行个数（不含正在跑的那个） */
+export interface LiveSnapshot {
+  live_run: LiveRun | null
+  queued: number
+}
+
 export interface DashboardData {
   range?: DashRange
   rhythm?: number[]
@@ -514,6 +520,10 @@ export function useCrawlerApi() {
     dash: {
       get(range: DashRange = 'day') {
         return G<DashboardData>('/task-dash', { range })
+      },
+      // 「正在抓取」轮询：只查正在跑的 run 和排队个数，不重算整份仪表盘
+      live() {
+        return G<LiveSnapshot>('/task-dash/live')
       },
     },
     stats: {

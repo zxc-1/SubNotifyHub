@@ -9,7 +9,17 @@ import { createPinia, setActivePinia } from 'pinia'
 const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn() }
 vi.mock('@/composables/useToast', () => ({ useToast: () => toast }))
 vi.mock('@/composables/useConfirm', () => ({ useConfirm: () => ({ confirm: vi.fn().mockResolvedValue(true) }) }))
-vi.mock('@/stores/app', () => ({ useAppStore: () => ({ markSynced: vi.fn(), onRefresh: vi.fn(() => vi.fn()) }) }))
+// 顶栏「刷新」的监听表：真实的注册 / 注销语义，用来测离开再回来后刷新还管不管用
+const refreshListeners = vi.hoisted(() => new Set<() => void>())
+vi.mock('@/stores/app', () => ({
+  useAppStore: () => ({
+    markSynced: vi.fn(),
+    onRefresh: (fn: () => void) => {
+      refreshListeners.add(fn)
+      return () => refreshListeners.delete(fn)
+    },
+  }),
+}))
 const wsState = reactive({ connected: true, degraded: false })
 vi.mock('@/composables/useWebSocket', () => ({
   useWebSocket: () => ({ state: wsState, subscribe: vi.fn(() => vi.fn()), onDegradedChange: vi.fn(() => vi.fn()) }),
@@ -22,7 +32,7 @@ vi.mock('vue-router', () => ({ useRoute: () => route, useRouter: () => router })
 const mockApi = {
   tasks: { list: vi.fn(), upsert: vi.fn(), remove: vi.fn(), toggle: vi.fn(), run: vi.fn() },
   posters: { list: vi.fn(), refresh: vi.fn(), sections: vi.fn(), clearCache: vi.fn() },
-  dash: { get: vi.fn() },
+  dash: { get: vi.fn(), live: vi.fn() },
   stats: { sectionStock: vi.fn() },
   settings: { load: vi.fn(), save: vi.fn() },
   meta: vi.fn(),
@@ -79,6 +89,7 @@ describe('TasksPage', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
+    refreshListeners.clear()
     route.query = {}
     mockApi.tasks.list.mockResolvedValue([FAILED_TASK, OK_TASK])
     mockApi.meta.mockResolvedValue({ sources: [{ id: 'sehuatang', label: 'SHT' }] })
@@ -89,6 +100,11 @@ describe('TasksPage', () => {
       rhythm: [],
       sections: [],
       live_run: { plan_id: 'o1', plan_name: '每日有码新片', progress_text: '1 / 2', progress_pct: 50 },
+    }))
+    let step = 1
+    mockApi.dash.live.mockImplementation(async () => ({
+      live_run: { plan_id: 'o1', plan_name: '每日有码新片', progress_text: `${Math.min(step++, 2)} / 3`, progress_pct: 50 },
+      queued: 0,
     }))
   })
 
@@ -112,8 +128,9 @@ describe('TasksPage', () => {
     expect(mockApi.stats.sectionStock).toHaveBeenCalledWith('sehuatang')
   })
 
-  // 后端只在 run 开始 / 结束时推送；中间的作业进度要轮询才会动，跑完后要刷新一次任务卡
-  it('有正在抓取的任务时每 5 秒刷新仪表盘，跑完后停止并刷新任务列表', async () => {
+  // 后端只在 run 开始 / 结束时推送；中间的作业进度要轮询才会动。轮询走只查正在跑的 run 的
+  // /task-dash/live，不再每 5 秒重算 41 万行的整份仪表盘；跑完后刷新一次任务卡和仪表盘。
+  it('有正在抓取的任务时每 5 秒轮询轻量端点，不拉整份仪表盘；跑完后停止并各刷新一次', async () => {
     vi.useFakeTimers()
     try {
       mountPage()
@@ -121,21 +138,163 @@ describe('TasksPage', () => {
       mockApi.dash.get.mockClear()
       mockApi.tasks.list.mockClear()
       await vi.advanceTimersByTimeAsync(5_000)
-      expect(mockApi.dash.get).toHaveBeenCalled()
+      expect(mockApi.dash.live).toHaveBeenCalledTimes(1)
+      expect(mockApi.dash.get).not.toHaveBeenCalled()
       expect(mockApi.tasks.list).not.toHaveBeenCalled()
 
+      mockApi.dash.live.mockResolvedValue({ live_run: null, queued: 0 })
       mockApi.dash.get.mockImplementation(async (range: string) => ({ range, daily: [], rhythm: [], sections: [], live_run: null }))
       await vi.advanceTimersByTimeAsync(5_000)
       expect(mockApi.tasks.list).toHaveBeenCalledTimes(1)
+      expect(mockApi.dash.get).toHaveBeenCalledWith('month')
+      mockApi.dash.live.mockClear()
       mockApi.dash.get.mockClear()
-      await vi.advanceTimersByTimeAsync(15_000)
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(mockApi.dash.live).not.toHaveBeenCalled()
       expect(mockApi.dash.get).not.toHaveBeenCalled()
     } finally {
       vi.useRealTimers()
     }
   })
 
-  it('没有正在抓取的任务时不轮询仪表盘', async () => {
+  // run 卡住（进度一直不动）时退避到 30 秒一次，不再无限地每 5 秒查一次；进度一动就回到 5 秒
+  it('进度不动时轮询退避到 30 秒一次，进度变化后回到 5 秒', async () => {
+    mockApi.dash.live.mockResolvedValue({ live_run: { plan_id: 'o1', progress_text: '1 / 3' }, queued: 0 })
+    vi.useFakeTimers()
+    try {
+      mountPage()
+      await vi.advanceTimersByTimeAsync(0)
+      mockApi.dash.live.mockClear()
+      await vi.advanceTimersByTimeAsync(120_000)
+      // 5 → 10 → 20 → 30 → 30 → 30（累计 125 秒）；不退避的话是 24 次
+      expect(mockApi.dash.live.mock.calls.length).toBeLessThanOrEqual(6)
+
+      // 进度开始变：退避后的下一次轮询发现变化，之后回到每 5 秒一次
+      let done = 1
+      mockApi.dash.live.mockImplementation(async () => ({ live_run: { plan_id: 'o1', progress_text: `${++done} / 99` }, queued: 0 }))
+      await vi.advanceTimersByTimeAsync(30_000)
+      mockApi.dash.live.mockClear()
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(mockApi.dash.live).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('页面切到后台时暂停轮询，回到前台立即查一次再接着轮询', async () => {
+    vi.useFakeTimers()
+    let state: DocumentVisibilityState = 'visible'
+    const spy = vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => state)
+    try {
+      mountPage()
+      await vi.advanceTimersByTimeAsync(0)
+      state = 'hidden'
+      document.dispatchEvent(new Event('visibilitychange'))
+      mockApi.dash.live.mockClear()
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(mockApi.dash.live).not.toHaveBeenCalled()
+
+      state = 'visible'
+      document.dispatchEvent(new Event('visibilitychange'))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(mockApi.dash.live).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(mockApi.dash.live).toHaveBeenCalledTimes(2)
+    } finally {
+      spy.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
+  // 点了运行、后端还没开始（排队或规划慢、WebSocket 不通）时也继续轮询，开始跑后「正在抓取」能自己出现
+  it('点运行后还没开始跑也继续轮询，直到「正在抓取」出现', async () => {
+    mockApi.dash.get.mockImplementation(async (range: string) => ({ range, daily: [], rhythm: [], sections: [], live_run: null }))
+    mockApi.dash.live.mockResolvedValue({ live_run: null, queued: 0 })
+    mockApi.tasks.run.mockReturnValue(new Promise(() => {}))
+    vi.useFakeTimers()
+    try {
+      const w = mountPage()
+      await vi.advanceTimersByTimeAsync(0)
+      await w.get('[data-act="run"][data-id="o1"]').trigger('click')
+      await vi.advanceTimersByTimeAsync(2_000)
+      expect(w.get('[data-test="tile-live"]').text()).not.toContain('正在抓取每日有码新片')
+      mockApi.dash.live.mockResolvedValue({ live_run: { plan_id: 'o1', plan_name: '每日有码新片', progress_text: '0 / 2' }, queued: 0 })
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(w.get('[data-test="live-name"]').text()).toBe('每日有码新片')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('排队的下一个任务开始跑时刷新任务卡（上一个已跑完）', async () => {
+    vi.useFakeTimers()
+    try {
+      mountPage()
+      await vi.advanceTimersByTimeAsync(0)
+      mockApi.tasks.list.mockClear()
+      mockApi.dash.live.mockResolvedValue({ live_run: { plan_id: 'f1', plan_name: 'FC2 精选', progress_text: '0 / 1' }, queued: 0 })
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(mockApi.tasks.list).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('「正在抓取」显示后面还有几个手动运行在排队', async () => {
+    mockApi.dash.live.mockResolvedValue({ live_run: { plan_id: 'o1', plan_name: '每日有码新片', progress_text: '1 / 2' }, queued: 2 })
+    vi.useFakeTimers()
+    try {
+      const w = mountPage()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(w.find('[data-test="live-queued"]').exists()).toBe(false)
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(w.get('[data-test="live-queued"]').text()).toBe('后面还有 2 个排队')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('轮询请求还没回来时切到后台，回来后不再排下一次', async () => {
+    vi.useFakeTimers()
+    let state: DocumentVisibilityState = 'visible'
+    const spy = vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => state)
+    try {
+      mountPage()
+      await vi.advanceTimersByTimeAsync(0)
+      let release: (v: unknown) => void = () => {}
+      mockApi.dash.live.mockReturnValueOnce(new Promise((resolve) => (release = resolve)))
+      await vi.advanceTimersByTimeAsync(5_000)
+      state = 'hidden'
+      document.dispatchEvent(new Event('visibilitychange'))
+      release({ live_run: { plan_id: 'o1', progress_text: '2 / 3' }, queued: 0 })
+      mockApi.dash.live.mockClear()
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(mockApi.dash.live).not.toHaveBeenCalled()
+    } finally {
+      spy.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
+  // store 是常驻的：原来「刷新」监听只在建 store 时注册一次，离开页面 dispose 时注销后再也不注册，
+  // 回到任务页后点顶栏「刷新」没反应
+  it('离开再回到任务页后，顶栏「刷新」仍然重新加载', async () => {
+    const first = mountPage()
+    await flushPromises()
+    first.unmount()
+    mounted.splice(mounted.indexOf(first), 1)
+    mountPage()
+    await flushPromises()
+    mockApi.tasks.list.mockClear()
+
+    for (const fn of [...refreshListeners]) fn()
+    await flushPromises()
+
+    expect(refreshListeners.size).toBe(1)
+    expect(mockApi.tasks.list).toHaveBeenCalledTimes(1)
+  })
+
+  it('没有正在抓取的任务时不轮询', async () => {
     mockApi.dash.get.mockImplementation(async (range: string) => ({ range, daily: [], rhythm: [], sections: [], live_run: null }))
     vi.useFakeTimers()
     try {
@@ -144,6 +303,7 @@ describe('TasksPage', () => {
       mockApi.dash.get.mockClear()
       await vi.advanceTimersByTimeAsync(15_000)
       expect(mockApi.dash.get).not.toHaveBeenCalled()
+      expect(mockApi.dash.live).not.toHaveBeenCalled()
     } finally {
       vi.useRealTimers()
     }
@@ -157,8 +317,10 @@ describe('TasksPage', () => {
       w.unmount()
       mounted.splice(mounted.indexOf(w), 1)
       mockApi.dash.get.mockClear()
+      mockApi.dash.live.mockClear()
       await vi.advanceTimersByTimeAsync(15_000)
       expect(mockApi.dash.get).not.toHaveBeenCalled()
+      expect(mockApi.dash.live).not.toHaveBeenCalled()
     } finally {
       vi.useRealTimers()
     }

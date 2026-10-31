@@ -83,6 +83,10 @@ interface DashState {
   dbStock: SectionStockItem[]
   loading: boolean
   error: string | null
+  // 正在跑的 run：整份仪表盘和轻量轮询（/task-dash/live）都会更新它
+  live: LiveRun | null
+  // 后端排队等着跑的手动运行个数（只有轻量轮询带回来）
+  queued: number
 }
 
 function describeError(err: unknown): string {
@@ -202,6 +206,7 @@ export const useCrawlerStore = defineStore('crawler', () => {
   let _wsDegradedOff: (() => void) | null = null
   let _degradedTaskRefreshTimer: ReturnType<typeof setInterval> | null = null
   let _runPushRefreshTimer: ReturnType<typeof setTimeout> | null = null
+  let _liveKickTimer: ReturnType<typeof setTimeout> | null = null
   let _degradedTaskRefreshRunning = false
 
   const wall = reactive<WallState>({
@@ -241,6 +246,8 @@ export const useCrawlerStore = defineStore('crawler', () => {
     dbStock: [],
     loading: false,
     error: null,
+    live: null,
+    queued: 0,
   })
 
   // ----- wall -----
@@ -616,6 +623,10 @@ export const useCrawlerStore = defineStore('crawler', () => {
       clearTimeout(_runPushRefreshTimer)
       _runPushRefreshTimer = null
     }
+    if (_liveKickTimer != null) {
+      clearTimeout(_liveKickTimer)
+      _liveKickTimer = null
+    }
     stopDegradedTaskRefresh()
   }
 
@@ -679,12 +690,17 @@ export const useCrawlerStore = defineStore('crawler', () => {
     }
   }
 
-  // 立即运行：后端同步跑完才返回。running=true 表示没等到结果（超时 / 切页取消），抓取仍在后台进行。
+  // 立即运行：后端同步跑完才返回，同一进程里的手动运行按到达顺序排队逐个跑。
+  // running=true 表示没等到结果（超时 / 切页取消），抓取仍在后台进行或排队。
   async function runTask(id: string): Promise<{ ok: boolean; got?: number; detail?: string; running?: boolean }> {
-    // 不等结果先刷新一次仪表盘，「正在抓取」及时出现（不依赖 WebSocket 推送）
-    const kick = setTimeout(() => {
-      if (watchingTasks()) void loadDashboard()
-    }, RUN_DASH_KICK_MS)
+    pendingRuns.add(id)
+    // 不等结果先查一次「正在抓取」，及时出现（不依赖 WebSocket 推送）；同时点多个只查一次
+    if (_liveKickTimer == null) {
+      _liveKickTimer = setTimeout(() => {
+        _liveKickTimer = null
+        if (watchingTasks()) void loadLiveRun()
+      }, RUN_DASH_KICK_MS)
+    }
     try {
       const r = await api.tasks.run(id)
       if (r.task) {
@@ -705,7 +721,8 @@ export const useCrawlerStore = defineStore('crawler', () => {
       }
       return { ok: false, detail: describeError(err) }
     } finally {
-      clearTimeout(kick)
+      // 超时 / 取消时后端仍会跑完；排队个数以后端的 queued 为准，这里不再挂着
+      pendingRuns.delete(id)
     }
   }
 
@@ -769,13 +786,29 @@ export const useCrawlerStore = defineStore('crawler', () => {
       } else if (main.status === 'fulfilled' && !isAbort(day.reason)) {
         console.warn('loadDashboard(range=day) failed:', day.reason)
       }
+      // 两份仪表盘里的 live_run 是同一时刻的全局快照，优先用总会加载的 day 数据
+      const fresh = day.status === 'fulfilled' && day.value ? day.value : main.status === 'fulfilled' ? main.value : null
+      if (fresh) dash.live = fresh.live_run ?? null
     } finally {
       dash.loading = false
     }
   }
 
-  // 两份仪表盘里的 live_run 是同一时刻的全局快照，优先用总会加载的 day 数据。
-  const liveRun = computed<LiveRun | null>(() => dash.day?.live_run ?? dash.data?.live_run ?? null)
+  // 「正在抓取」轻量轮询：失败（含旧后端没有这个端点）时保留上一次的状态，下次再试
+  async function loadLiveRun(): Promise<void> {
+    try {
+      const r = await api.dash.live()
+      dash.live = r?.live_run ?? null
+      dash.queued = Math.max(0, Number(r?.queued) || 0)
+    } catch (err) {
+      if (!isAbort(err)) console.warn('loadLiveRun failed:', err)
+    }
+  }
+
+  const liveRun = computed<LiveRun | null>(() => dash.live)
+
+  // 已点了「立即运行」、还没拿到结果的任务；后端按到达顺序逐个跑，没轮到的在任务卡上显示排队中
+  const pendingRuns = reactive(new Set<string>())
 
   async function loadDbStock(): Promise<void> {
     try {
@@ -1114,15 +1147,19 @@ export const useCrawlerStore = defineStore('crawler', () => {
     ])
   }
 
-  const offRefresh = appStore.onRefresh(() => {
-    void refreshAll()
-  })
+  // 顶栏「刷新」：store 常驻，页面每次挂载都要重新接上（离开页面 dispose 时会注销）
+  let _offRefresh: (() => void) | null = null
+  function bindRefresh(): void {
+    if (_offRefresh == null) _offRefresh = appStore.onRefresh(() => void refreshAll())
+  }
+  bindRefresh()
 
   function dispose(): void {
     stopRealtimeTaskUpdates()
     // 注意：不在此停 import 轮询——ImportDock 是全局挂载（App.vue），导入进度须跨页面存活；
     // 离开 WallPage 不应冻结导入。轮询在 job 进终态时自然停止。
-    offRefresh()
+    _offRefresh?.()
+    _offRefresh = null
   }
 
   return {
@@ -1167,6 +1204,9 @@ export const useCrawlerStore = defineStore('crawler', () => {
     selectAllVisible,
     // dash
     liveRun,
+    pendingRuns,
+    loadLiveRun,
+    bindRefresh,
     loadDashboard,
     loadDbStock,
     setDashRange,

@@ -13,6 +13,8 @@ import { sourceColor, STATE_COLORS } from '../../tasksPalette'
 const props = defineProps<{
   task: Task
   live: LiveRun | null
+  // 已点运行、后端还没轮到它（手动运行逐个排队）
+  queued?: boolean
   selecting: boolean
   selected: boolean
 }>()
@@ -39,6 +41,7 @@ const progress = computed(() => {
 })
 
 const resultText = computed(() => {
+  if (props.queued && !liveMatch.value) return '已提交，等待开始'
   switch (state.value) {
     case 'running':
       return '运行中'

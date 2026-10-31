@@ -16,6 +16,8 @@ import { ringDash } from '../../tasksViz'
 const props = defineProps<{
   live: LiveRun | null
   lastTask: Task | null
+  // 后端排队等着跑的手动运行个数（不含正在跑的这个）
+  queued?: number
 }>()
 const emit = defineEmits<{ run: [id: string]; create: [] }>()
 
@@ -96,6 +98,7 @@ const lastResult = computed(() => {
           </span>
           <b>{{ progressText }}</b>
         </div>
+        <div v-if="queued" class="lt-queued" data-test="live-queued">后面还有 {{ queued }} 个排队</div>
       </template>
       <template v-else-if="lastTask">
         <div class="lt-kicker">上次抓取</div>
@@ -316,6 +319,11 @@ const lastResult = computed(() => {
 .lt-progress b {
   color: var(--text);
   font-weight: 600;
+}
+.lt-queued {
+  margin-top: 8px;
+  font-size: var(--fs-sm, 12px);
+  color: var(--muted);
 }
 .lt-pips {
   display: inline-flex;

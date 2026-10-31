@@ -209,9 +209,15 @@ const progressRows = computed(() => {
 
 // 页脚：确认只在写入前出现；进行中提示可以关掉弹窗，进度交给右下角浮岛
 const showConfirm = computed(() => ['idle', 'previewing', 'previewReady', 'previewBlocked', 'previewError'].includes(state.value))
-const confirmText = computed(() => (state.value === 'previewReady' && writeRows.value ? `确认导入 ${fmtNum(writeRows.value)} 行` : '确认导入'))
+// 一行都不用新增 / 更新时，写入只会补齐缺失的标记（article_flags），但仍会先备份整个库：照实说
+const nothingToWrite = computed(() => state.value === 'previewReady' && writeRows.value === 0)
+const confirmText = computed(() => {
+  if (nothingToWrite.value) return '仍要导入'
+  return state.value === 'previewReady' && writeRows.value ? `确认导入 ${fmtNum(writeRows.value)} 行` : '确认导入'
+})
 const footHint = computed(() => {
   if (busy.value) return '可以关掉弹窗，导入在后台继续，进度在右下角'
+  if (nothingToWrite.value) return '没有要新增或更新的行，导入只会补齐缺失的标记，但仍会先备份整个库'
   if (state.value === 'previewReady') return '写入前会先备份现有库'
   return ''
 })
