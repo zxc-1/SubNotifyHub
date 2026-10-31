@@ -5,6 +5,7 @@ import uuid
 from typing import Any, Callable, List, Optional
 from urllib.parse import parse_qs, urlsplit
 
+from ..core.episode_identity import episode_group_key
 from ..models.scoring import ScoreBreakdown
 from . import scanner as core
 
@@ -194,12 +195,14 @@ def _apply_sha1_groups(scanner: Any, sha1_groups: dict[str, List[Any]], remainin
 
 
 def _split_media_id_groups(files: List[Any]) -> tuple[dict[str, List[Any]], List[Any]]:
+    """按 media_id + 集号分组。一整部剧共用一个 tmdb id，不带集号会把整季当成同一作品的多个版本；
+    集号不同、或一个有集号一个没有的文件不会进同一组。"""
     media_id_groups: dict[str, List[Any]] = {}
     remaining: List[Any] = []
     for media_file in files:
         media_id = media_file.media_id or core.extract_media_id_from_path(media_file.path)
         if media_id:
-            media_id_groups.setdefault(media_id, []).append(media_file)
+            media_id_groups.setdefault(f"{media_id}|{episode_group_key(media_file)}", []).append(media_file)
         else:
             remaining.append(media_file)
     return media_id_groups, remaining
@@ -212,7 +215,8 @@ def _apply_media_id_groups(scanner: Any, media_id_groups: dict[str, List[Any]], 
 
 
 def _split_similarity_groups(files: List[Any]) -> dict[str, List[Any]]:
-    """按 归一化标题|年份 分组。同名不同年份是不同作品，不能合并。
+    """按 归一化标题|集号|年份 分组。同名不同年份是不同作品，不能合并；
+    不同季目录里的「第01集」文件名相同，靠集号（含季号 / 所在目录）区分。
     无年份文件先暂存，最后兜底并入同名唯一年份组（仅当该标题只有一个年份，避免歧义归属）。"""
     similarity_groups: dict[str, List[Any]] = {}
     years_by_title: dict[str, set[str]] = {}
@@ -221,6 +225,7 @@ def _split_similarity_groups(files: List[Any]) -> dict[str, List[Any]]:
         normalized = _normalize_similarity_name(media_file)
         if not normalized:
             continue
+        normalized = f"{normalized}|{episode_group_key(media_file)}"
         year = _extract_similarity_year(media_file)
         if year:
             similarity_groups.setdefault(f"{normalized}|{year}", []).append(media_file)

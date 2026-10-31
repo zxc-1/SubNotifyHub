@@ -1,0 +1,309 @@
+"""剧集按集分组：一整部剧共用一个 tmdb id，分组键必须带上集号，否则不同集会被当成重复版本，清理时被误删。
+
+走真实的 scanner_grouping.group_duplicates + result_materializer.materialize_result_groups，
+评分用真实 QualityScorer；只替换扫描任务的进度存储（外部副作用）。
+"""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from services.dedup.core.quality_scorer import QualityScorer
+from services.dedup.models.media import DuplicateGroup, MediaFile
+from services.dedup.models.provenance import MediaProvenance
+from services.dedup.services import scanner_grouping
+from services.dedup.services.result_materializer import materialize_result_groups
+
+
+class _TaskStore:
+    async def update_task(self, task_id: str, **kwargs: Any) -> None:
+        del task_id, kwargs
+
+    async def get_task(self, task_id: str) -> None:
+        del task_id
+        return None
+
+
+def _file(file_id: str, path: str, *, size: int = 100) -> MediaFile:
+    return MediaFile(file_id=file_id, path=path, name=path.rsplit("/", 1)[-1], size=size, data_source="115")
+
+
+async def _scan_and_materialize(files: list[MediaFile]) -> list[Any]:
+    scanner = SimpleNamespace(_quality_scorer=QualityScorer(), _task_store=_TaskStore())
+    groups = await scanner_grouping.group_duplicates(scanner, "task-episode", files, SimpleNamespace())
+    return materialize_result_groups(groups, [])
+
+
+def _members(groups: list[Any]) -> list[list[str]]:
+    return sorted(sorted(file.file_id for file in group.files) for group in groups)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "paths",
+    [
+        # {tmdb-N} 目录 + 季目录 + SxxExx：各集 media_id 都是 tmdb:N
+        [f"/tv/Show (2020) {{tmdb-1399}}/Season 1/Show.S01E0{n}.1080p.mkv" for n in (1, 2, 3)],
+        # {tmdb-N} 目录直接放文件：media_id 是 code:TMDB-N，同样是整部剧共用
+        [f"/tv/Show (2020) {{tmdb-1399}}/Show.S01E0{n}.1080p.mkv" for n in (1, 2, 3)],
+        [f"/tv/庆余年 (2019) {{tmdb-94029}}/Season 1/庆余年 第0{n}集.2160p.mkv" for n in (1, 2, 3)],
+        [f"/tv/庆余年 (2019) {{tmdb-94029}}/庆余年 第0{n}集.2160p.mkv" for n in (1, 2, 3)],
+        [f"/tv/庆余年 (2019) {{tmdb-94029}}/庆余年 第0{n}话.2160p.mkv" for n in (1, 2, 3)],
+        [f"/tv/Show (2020) {{tmdb-1399}}/Show.EP0{n}.1080p.mkv" for n in (1, 2, 3)],
+        [f"/tv/Show (2020) {{tmdb-1399}}/Show.E0{n}.1080p.mkv" for n in (1, 2, 3)],
+    ],
+)
+async def test_different_episodes_in_tmdb_directory_are_not_grouped(paths: list[str]) -> None:
+    files = [_file(f"ep{index}", path) for index, path in enumerate(paths, start=1)]
+
+    groups = await _scan_and_materialize(files)
+
+    assert groups == []
+
+
+@pytest.mark.asyncio
+async def test_tmdbid_directory_episode_groups_are_not_merged_by_materializer() -> None:
+    root = "/tv/庆余年 (2019) [tmdbid=94029]"
+    files = [
+        _file("e1-2160", f"{root}/庆余年 第01集.2160p.mkv", size=200),
+        _file("e1-1080", f"{root}/庆余年 第01集.1080p.mkv", size=100),
+        _file("e2-2160", f"{root}/庆余年 第02集.2160p.mkv", size=200),
+        _file("e2-1080", f"{root}/庆余年 第02集.1080p.mkv", size=100),
+    ]
+
+    groups = await _scan_and_materialize(files)
+
+    assert _members(groups) == [["e1-1080", "e1-2160"], ["e2-1080", "e2-2160"]]
+    # 季号不明：media_id 保持裸 tmdb id（反查与展示照旧），靠 group_id 区分两个组。
+    assert {group.media_id for group in groups} == {"tmdb:94029"}
+    assert len({group.group_id for group in groups}) == 2
+    assert {group.recommended_file_id for group in groups} == {"e1-2160", "e2-2160"}
+
+
+@pytest.mark.asyncio
+async def test_episode_groups_in_season_directory_keep_episode_marker() -> None:
+    root = "/tv/庆余年 (2019) [tmdbid=94029]/Season 1"
+    files = [
+        _file("e1-2160", f"{root}/庆余年 第01集.2160p.mkv", size=200),
+        _file("e1-1080", f"{root}/庆余年 第01集.1080p.mkv", size=100),
+        _file("e2-2160", f"{root}/庆余年 第02集.2160p.mkv", size=200),
+        _file("e2-1080", f"{root}/庆余年 第02集.1080p.mkv", size=100),
+    ]
+
+    groups = await _scan_and_materialize(files)
+
+    assert _members(groups) == [["e1-1080", "e1-2160"], ["e2-1080", "e2-2160"]]
+    assert sorted(group.media_id for group in groups) == ["tmdb:94029|S01E01", "tmdb:94029|S01E02"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "paths",
+    [
+        [
+            "/tv/Show (2020) {tmdb-1399}/Season 1/Show.S01E02.2160p.mkv",
+            "/tv/Show (2020) {tmdb-1399}/Season 1/Show.S01E02.1080p.mkv",
+        ],
+        [
+            "/tv/Show (2020) {tmdb-1399}/Show.S01E02.2160p.mkv",
+            "/tv/Show (2020) {tmdb-1399}/Show.S01E02.1080p.mkv",
+        ],
+        [
+            "/tv/庆余年 (2019) {tmdb-94029}/庆余年 第02集.2160p.mkv",
+            "/tv/庆余年 (2019) {tmdb-94029}/庆余年 第02集.1080p.mkv",
+        ],
+        [
+            "/tv/庆余年 (2019) {tmdb-94029}/Season 1/庆余年 第02集.2160p.mkv",
+            "/tv/庆余年 (2019) {tmdb-94029}/Season 1/庆余年 第02集.1080p.mkv",
+        ],
+    ],
+)
+async def test_versions_of_the_same_episode_are_still_grouped(paths: list[str]) -> None:
+    files = [_file("hi", paths[0], size=200), _file("lo", paths[1], size=100)]
+
+    groups = await _scan_and_materialize(files)
+
+    assert _members(groups) == [["hi", "lo"]]
+    assert groups[0].recommended_file_id == "hi"
+
+
+@pytest.mark.asyncio
+async def test_same_episode_kept_while_other_episodes_split_out_of_season() -> None:
+    root = "/tv/Show (2020) {tmdb-1399}/Season 1"
+    files = [
+        _file("e1", f"{root}/Show.S01E01.1080p.mkv"),
+        _file("e2-2160", f"{root}/Show.S01E02.2160p.mkv", size=200),
+        _file("e2-1080", f"{root}/Show.S01E02.1080p.mkv", size=100),
+        _file("e3", f"{root}/Show.S01E03.1080p.mkv"),
+    ]
+
+    groups = await _scan_and_materialize(files)
+
+    assert _members(groups) == [["e2-1080", "e2-2160"]]
+    assert groups[0].media_id == "tmdb:1399|S01E02"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "paths",
+    [
+        [
+            "/tv/庆余年 (2019) {tmdb-94029}/Season 1/庆余年 第01集.2160p.mkv",
+            "/tv/庆余年 (2019) {tmdb-94029}/Season 2/庆余年 第01集.2160p.mkv",
+        ],
+        [
+            "/tv/庆余年 (2019) {tmdb-94029}/第一季/庆余年 第01集.2160p.mkv",
+            "/tv/庆余年 (2019) {tmdb-94029}/第二季/庆余年 第01集.2160p.mkv",
+        ],
+        # 认不出季号的分季目录：集号相同也不能跨目录合并
+        [
+            "/tv/庆余年 (2019) {tmdb-94029}/第一部/庆余年 第01集.2160p.mkv",
+            "/tv/庆余年 (2019) {tmdb-94029}/第二部/庆余年 第01集.2160p.mkv",
+        ],
+    ],
+)
+async def test_same_episode_number_in_different_seasons_is_not_grouped(paths: list[str]) -> None:
+    files = [_file("s1", paths[0]), _file("s2", paths[1])]
+
+    groups = await _scan_and_materialize(files)
+
+    assert groups == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("paths", "media_id", "match_type"),
+    [
+        (
+            [
+                "/movies/沙丘2 (2024) {tmdb-693134}/Dune.Part.Two.2024.2160p.REMUX.mkv",
+                "/movies/沙丘2 (2024) {tmdb-693134}/Dune.Part.Two.2024.1080p.WEB-DL.mkv",
+            ],
+            "code:TMDB-693134",
+            "media_id",
+        ),
+        (
+            ["/movies/WALL-E (2008) {tmdb-10681}/WALL-E.2008.2160p.mkv", "/movies/WALL-E (2008) {tmdb-10681}/WALL-E.2008.1080p.mkv"],
+            "code:TMDB-10681",
+            "media_id",
+        ),
+        (
+            [
+                "/movies/Star Wars Episode IV (1977)/Star.Wars.Episode.IV.1977.2160p.mkv",
+                "/movies/Star Wars Episode IV (1977)/Star.Wars.Episode.IV.1977.1080p.mkv",
+            ],
+            "",
+            "similarity",
+        ),
+        (
+            ["/movies/沙丘2 (2024) [tmdbid=693134]/沙丘2 (2024) 2160p.mkv", "/movies/沙丘2 (2024) [tmdbid=693134]/沙丘2 (2024) 1080p.mkv"],
+            "tmdb:693134",
+            "similarity",
+        ),
+    ],
+)
+async def test_movie_grouping_is_unchanged(paths: list[str], media_id: str, match_type: str) -> None:
+    files = [_file("hi", paths[0], size=200), _file("lo", paths[1], size=100)]
+
+    groups = await _scan_and_materialize(files)
+
+    assert _members(groups) == [["hi", "lo"]]
+    assert groups[0].media_id == media_id
+    assert groups[0].match_type == match_type
+    assert groups[0].media_type == "movie"
+    assert groups[0].recommended_file_id == "hi"
+
+
+def _strm_file(file_id: str, strm_path: str, *, size: int = 100, quality_score: float = 50.0) -> MediaFile:
+    play_url = f"https://media.example/play?fileId={file_id}"
+    return MediaFile(
+        file_id=file_id,
+        path=play_url,
+        name=play_url,
+        size=size,
+        data_source="emby",
+        quality_score=quality_score,
+        provenance=MediaProvenance(
+            data_source="emby",
+            strm_path=strm_path,
+            playback_identity=f":{file_id}",
+            cloud115_file_id=None,
+            cloud115_parent_cid=None,
+            emby_item_id=file_id,
+            ownership="unresolved",
+        ),
+    )
+
+
+def _raw_group(group_id: str, files: list[MediaFile]) -> DuplicateGroup:
+    return DuplicateGroup(
+        group_id=group_id,
+        media_title="庆余年",
+        media_id="",
+        media_type="movie",
+        match_type="similarity",
+        file_count=len(files),
+        total_size=sum(file.size for file in files),
+        files=files,
+        recommended_file_id=files[0].file_id,
+    )
+
+
+def test_materializer_splits_group_whose_strm_paths_are_different_seasons() -> None:
+    """Emby 扫描只拿到播放 URL，扫描阶段看不到季目录；物化时按 .strm 路径能认出季号，必须拆开。"""
+    root = "/media/庆余年 (2019) [tmdbid=94029]"
+    group = _raw_group(
+        "raw-mixed",
+        [
+            _strm_file("s1-2160", f"{root}/Season 1/庆余年 第01集.2160p.mkv.strm", size=200, quality_score=90),
+            _strm_file("s1-1080", f"{root}/Season 1/庆余年 第01集.1080p.mkv.strm", size=100, quality_score=60),
+            _strm_file("s2-2160", f"{root}/Season 2/庆余年 第01集.2160p.mkv.strm", size=200, quality_score=90),
+            _strm_file("s2-1080", f"{root}/Season 2/庆余年 第01集.1080p.mkv.strm", size=100, quality_score=60),
+        ],
+    )
+
+    result = materialize_result_groups([group], [])
+
+    assert _members(result) == [["s1-1080", "s1-2160"], ["s2-1080", "s2-2160"]]
+    assert sorted(item.media_id for item in result) == ["tmdb:94029|S01E01", "tmdb:94029|S02E01"]
+    assert len({item.group_id for item in result}) == 2
+    by_id = {item.media_id: item for item in result}
+    first = by_id["tmdb:94029|S01E01"]
+    assert first.recommended_file_id == "s1-2160"
+    assert first.file_count == 2
+    assert first.total_size == 300
+    assert first.reclaimable_size == 100
+    assert [file.is_recommended for file in sorted(first.files, key=lambda file: file.file_id)] == [False, True]
+
+
+def test_materializer_drops_split_parts_that_have_no_other_version() -> None:
+    root = "/media/庆余年 (2019) [tmdbid=94029]"
+    group = _raw_group(
+        "raw-two-seasons",
+        [
+            _strm_file("s1", f"{root}/Season 1/庆余年 第01集.mkv.strm"),
+            _strm_file("s2", f"{root}/Season 2/庆余年 第01集.mkv.strm"),
+        ],
+    )
+
+    assert materialize_result_groups([group], []) == []
+
+
+def test_materializer_does_not_merge_chinese_episode_groups_of_the_same_series() -> None:
+    root = "/media/庆余年 (2019) [tmdbid=94029]"
+    first = _raw_group(
+        "raw-e1",
+        [_strm_file("e1-a", f"{root}/庆余年 第01集.2160p.mkv.strm"), _strm_file("e1-b", f"{root}/庆余年 第01集.1080p.mkv.strm")],
+    )
+    second = _raw_group(
+        "raw-e2",
+        [_strm_file("e2-a", f"{root}/庆余年 第02集.2160p.mkv.strm"), _strm_file("e2-b", f"{root}/庆余年 第02集.1080p.mkv.strm")],
+    )
+
+    result = materialize_result_groups([first, second], [])
+
+    assert _members(result) == [["e1-a", "e1-b"], ["e2-a", "e2-b"]]
+    assert {item.media_id for item in result} == {"tmdb:94029"}
