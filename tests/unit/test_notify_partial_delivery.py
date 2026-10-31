@@ -332,3 +332,92 @@ async def test_resending_a_partly_delivered_merged_notification_sends_only_the_r
     resent = tg.texts()[sent_before:]
     assert len(resent) == 1
     assert "👥 演员" in resent[0] and "批量入库" not in resent[0]
+
+
+# ---- 发送途中被取消（服务退出、强制停止）：前面的部分已经发出去了也只记剩下的部分；取消原样往外抛 ----
+
+
+class _HangingTelegram(_FakeTelegram):
+    """第一段照常成功，后面的一直等（被取消时正在发）。"""
+
+    async def call_json(self, method: str, *, params: Any = None, files: Any = None) -> dict[str, Any]:
+        if self.calls:
+            self.calls.append((method, dict(params or {})))
+            await asyncio.Event().wait()
+        return await super().call_json(method, params=params, files=files)
+
+
+class _CancelledTelegram(_FakeTelegram):
+    """第一段照常成功，第二段发到一半被取消：Task.cancel 就是把 CancelledError 抛进正在等的这一步。"""
+
+    async def call_json(self, method: str, *, params: Any = None, files: Any = None) -> dict[str, Any]:
+        if self.calls:
+            self.calls.append((method, dict(params or {})))
+            raise asyncio.CancelledError()
+        return await super().call_json(method, params=params, files=files)
+
+
+@pytest.mark.asyncio
+async def test_a_send_cancelled_after_the_first_part_keeps_the_rest_and_propagates() -> None:
+    tg = _CancelledTelegram()
+
+    with pytest.raises(asyncio.CancelledError) as caught:
+        await _notifier(tg).send(_content(TWO_PARTS, prefer_text_only=True))
+
+    assert len(tg.calls) == 2
+    remainder = unsent_remainder(caught.value)
+    assert remainder is not None
+    assert remainder["text"].strip() == PART_B
+    assert remainder["display_title"] == "三体 S01E01"
+
+
+@pytest.mark.asyncio
+async def test_merged_notification_cancelled_mid_send_keeps_only_the_rest(dl_dir: Path) -> None:
+    # 退出时 flush_pending 有时限（bootstrap 8 秒）：超时取消正在发的这一组，前面的分段已经在群里了
+    from core.task_registry import TaskRegistry
+    from notifier.notifiers.aggregator import AggregatingNotifier
+
+    tg = _HangingTelegram()
+    registry = TaskRegistry()
+    aggregator = AggregatingNotifier(_notifier(tg), task_registry=registry)
+    try:
+        await aggregator.send(_episode(1))
+        await aggregator.send(_episode(2))
+        # wait_for 只有里面真的被取消（取消没被吞掉）才报超时
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(aggregator.flush_pending(), timeout=0.2)
+    finally:
+        await registry.shutdown(timeout=2)
+
+    assert len(tg.calls) == 2
+    [record] = _deadletters(dl_dir)
+    # 正在发的那一段说不准到没到：按送达不明记，补发前要先去 TG 核对
+    assert record["reason"] == "aggregate_delivery_unknown"
+    assert record["partial_sent"] is True
+    assert "被取消" in record["error"]
+    assert "批量入库" in record["original_payload"]["text"]
+    assert "批量入库" not in record["payload"]["text"] and "👥 演员" in record["payload"]["text"]
+
+
+@pytest.mark.asyncio
+async def test_worker_cancelled_mid_send_keeps_only_the_rest(dl_dir: Path) -> None:
+    # 强制停止（stop() 放不进停止信号时、进程退出时）会直接取消 worker 任务：正在发的这条前面已经出去了，剩下的要记进死信
+    tg = _HangingTelegram()
+    worker = _worker(_notifier(tg))
+    await worker.start()
+    assert (await worker.enqueue(dict(_CALLBACK))).ok is True
+    await _wait_until(lambda: len(tg.calls) == 2)
+
+    for task in worker._workers:
+        task.cancel()
+    # 取消被吞掉的话 worker 会回去等下一条，这里就会超时
+    await asyncio.wait_for(asyncio.gather(*worker._workers, return_exceptions=True), timeout=5)
+
+    assert all(task.cancelled() for task in worker._workers), "取消要原样往外抛，worker 任务应以取消结束"
+    [record] = _deadletters(dl_dir)
+    assert record["reason"] == "delivery_unknown"
+    assert record["partial_sent"] is True
+    assert "被取消" in record["error"]
+    assert record["original_payload"]["Item"]["Id"] == "ep-1"
+    assert record["payload"]["text"].strip() == PART_B
+    assert record["payload"]["display_title"] == "三体 S01E01"

@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 from urllib.parse import urlsplit
 
 from core.exceptions.base import ExternalServiceError
@@ -24,6 +25,8 @@ from .telegram_transport import TelegramTransport
 from .types import FormattedText, PhotoBytes, TextChunk
 
 biz = get_biz_logger(__name__)
+
+_Exc = TypeVar("_Exc", bound=BaseException)
 
 
 @dataclass(frozen=True)
@@ -286,7 +289,8 @@ async def _send_chunks(
                 entities=chunk.entities,
                 disable_web_page_preview=True,
             )
-        except Exception as exc:
+        except (Exception, asyncio.CancelledError) as exc:
+            # 发到一半被取消（服务退出、强制停止）也一样：前面的已经出去了，取消照样往外抛
             _mark_unsent_from(exc, transport, chunks[index:])
             raise
         if not ok:
@@ -294,7 +298,7 @@ async def _send_chunks(
             raise _mark_unsent_from(rejected, transport, chunks[index:])
 
 
-def _mark_unsent_from(exc: Exception, transport: TelegramTransport, unsent: list[TextChunk]) -> Exception:
+def _mark_unsent_from(exc: _Exc, transport: TelegramTransport, unsent: list[TextChunk]) -> _Exc:
     """前面的图片/分段已经发出去了：死信只留这一段（送达不明也算没确认）和后面的，补发不会把前面的再发一遍。
 
     分段是原文连续切开的，拼回去就是剩下的原文（链接只剩文字，粗体等标记按原样留着）。

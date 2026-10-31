@@ -7,7 +7,7 @@ from typing import Any, List, Optional
 from core.bool_flags import parse_bool_flag
 from core.logging import get_biz_logger, set_kind, set_trace_id
 from core.task_registry import create_task_logged
-from notifier.worker_deadletter import write_deadletter_async
+from notifier.worker_deadletter import write_deadletter, write_deadletter_async
 from notifier.worker_failure_policy import attach_worker_runtime_policy, worker_failure_exception, worker_runtime_policy
 from notifier.worker_retry import compute_backoff_seconds, get_retry_after_seconds
 from notifier.worker_types import Handler, NotifierWorkerState, TaskEnvelope
@@ -16,7 +16,7 @@ from settings.runtime import get_settings
 
 from . import worker_context, worker_enqueue_flow, worker_lifecycle, worker_runtime_flow
 from .dedup import Deduper
-from .errors import categorize_exc, is_delivery_unknown, should_retry, unsent_remainder
+from .errors import cancelled_mid_send_error, categorize_exc, is_delivery_unknown, should_retry, unsent_remainder
 from .metrics import metrics
 
 biz = get_biz_logger(__name__)
@@ -556,6 +556,38 @@ class NotificationWorker:
                 **worker_runtime_policy(trace_id=trace_id),
             )
 
+    def _deadletter_cancelled_partial(
+        self,
+        cancelled: asyncio.CancelledError,
+        *,
+        payload: Any,
+        env: Optional[TaskEnvelope],
+        trace_id: str,
+        kind: str,
+    ) -> None:
+        """发到一半被取消（强制停止）且前面的部分已经发出去了：只记剩下的部分；什么都没发出去时照旧不记。
+
+        同步写：已经在取消里了，再 await 可能又被打断，死信就丢了。这里不抛异常，取消由调用方原样往外抛。
+        """
+        note = cancelled_mid_send_error(cancelled)
+        if note is None:
+            return
+        metrics.inc("notify_delivery_unknown")
+        try:
+            envelope = self._ensure_task_envelope(env, payload, trace_id=trace_id, kind=kind, attempts=self._next_attempt(env, payload))
+            # 正在发的那一段说不准到没到：按送达不明记，补发前先去 TG 核对
+            write_deadletter(reason="delivery_unknown", env=envelope, exc=attach_worker_runtime_policy(note, trace_id=trace_id))
+            biz.warn(_PARTLY_SENT_MESSAGE, stage="handler_cancelled", 原因="delivery_unknown_cancelled", **worker_runtime_policy(trace_id=trace_id))
+        except (OSError, RuntimeError, ValueError, TypeError, AttributeError):
+            biz.warn(
+                "⚠️ 通知发到一半被取消且写死信失败：前面的部分已经发出去了，剩下的没记下来。"
+                "建议：先到 TG 里核对，没收到的部分请手动补发，并检查死信目录权限/磁盘空间。",
+                stage="handler_cancelled",
+                原因="delivery_unknown_cancelled_deadletter_write_failed",
+                exc_info=True,
+                **worker_runtime_policy(trace_id=trace_id),
+            )
+
     async def _handle_handler_failure(
         self,
         exc: Exception,
@@ -652,7 +684,8 @@ class NotificationWorker:
                 started_at = time.monotonic()
                 try:
                     await self._handler(payload)
-                except asyncio.CancelledError:
+                except asyncio.CancelledError as cancelled:
+                    self._deadletter_cancelled_partial(cancelled, payload=payload, env=env, trace_id=trace_id, kind=kind)
                     raise
                 except Exception as exc:
                     await self._handle_handler_failure(exc, payload=payload, env=env, trace_id=trace_id, kind=kind)

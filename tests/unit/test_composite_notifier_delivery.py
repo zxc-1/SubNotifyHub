@@ -271,3 +271,20 @@ async def test_a_partly_sent_channel_keeps_the_whole_notification_for_resend(par
     assert unsent_remainder(caught.value) is None
     assert is_delivery_unknown(caught.value)
     assert "只发出去一部分：telegram" in str(caught.value)
+
+
+@pytest.mark.asyncio
+async def test_a_channel_cancelled_mid_send_does_not_leave_its_remainder_for_the_whole_notification() -> None:
+    # 多渠道时取消原样往外抛，但不能带着 telegram「剩下的部分」：死信只留那一段，bark 就缺了整条
+    from notifier.errors import mark_unsent_remainder, unsent_remainder
+
+    class _CancelledMidSend(_Channel):
+        async def send(self, content: NotificationContent) -> None:
+            raise mark_unsent_remainder(asyncio.CancelledError(), text="第二段")
+
+    composite = CompositeNotifier([_CancelledMidSend("telegram"), _Channel("bark")], require_all=True, timeout_sec=5)
+
+    with pytest.raises(asyncio.CancelledError) as caught:
+        await composite.send(_content())
+
+    assert unsent_remainder(caught.value) is None

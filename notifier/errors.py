@@ -125,3 +125,22 @@ def unsent_remainder(exc: BaseException | None) -> dict[str, Any] | None:
     """没确认送达的部分（text=剩余文字、prefer_text_only=True，可能带原通知的标题）；不是部分送达返回 None。"""
     value = getattr(exc, _UNSENT_REMAINDER_ATTR, None)
     return value if isinstance(value, dict) else None
+
+
+def cancelled_mid_send_error(cancelled: BaseException) -> RetryableNotifyError | None:
+    """发送途中被取消、前面的部分已经发出去了：给死信用的送达不明错误，带着同样的剩余部分；不是部分送达返回 None。
+
+    CancelledError 的消息是空的、也不是 Exception：死信里 error 一栏会是空白。取消本身照样由调用方原样往外抛。
+    """
+    remainder = unsent_remainder(cancelled)
+    if remainder is None:
+        return None
+    note = RetryableNotifyError("发送途中被取消（服务退出或强制停止）：这条通知前面的部分已经发出去了，正在发的那一段说不准到没到", not_delivered=False)
+    setattr(note, _UNSENT_REMAINDER_ATTR, dict(remainder))
+    return note
+
+
+def clear_unsent_remainder(exc: BaseException) -> None:
+    """去掉记下的剩余部分：异常要原样往外抛（比如取消），但这里的剩余部分不能代表整条通知时用。"""
+    if hasattr(exc, _UNSENT_REMAINDER_ATTR):
+        delattr(exc, _UNSENT_REMAINDER_ATTR)

@@ -9,7 +9,7 @@ from core.metrics import metrics
 from core.task_registry import create_task_logged
 from domain.models import NotificationContent
 
-from ..errors import RetryableNotifyError, is_delivery_unknown, unsent_remainder
+from ..errors import RetryableNotifyError, clear_unsent_remainder, is_delivery_unknown, unsent_remainder
 from .base import Notifier
 
 biz = get_biz_logger(__name__)
@@ -53,6 +53,10 @@ class CompositeNotifier(Notifier):
         try:
             async with asyncio.timeout(self._timeout_sec if self._timeout_sec > 0 else None) as scope:
                 await n.send(content)
+        except asyncio.CancelledError as cancelled:
+            # 取消原样往外抛；单个渠道「剩下的部分」不代表多渠道的整条通知，去掉，死信留整条
+            clear_unsent_remainder(cancelled)
+            raise
         except TimeoutError as exc:
             if scope.expired():
                 message = f"通知渠道 {name} 没在 {self._timeout_sec:g} 秒内发完，已不再等待；消息可能已经发出去了"

@@ -13,7 +13,7 @@ from domain.models import NotificationContent
 from settings.runtime import get_settings
 
 from ..episode_agg import format_episode_keys
-from ..errors import should_retry, unsent_remainder
+from ..errors import cancelled_mid_send_error, should_retry, unsent_remainder
 from ..metrics import metrics
 from ..worker_deadletter import write_deadletter_async
 from ..worker_retry import compute_backoff_seconds, get_retry_after_seconds
@@ -424,9 +424,14 @@ class AggregatingNotifier(Notifier):
                     reason="aggregate_flush_retry",
                 )
                 await asyncio.sleep(delay)
-        except asyncio.CancelledError:
+        except asyncio.CancelledError as cancelled:
             # 退出时正在发或在等重试：可能已经发出去了，也可能没有，记死信方便核对。
-            await self._write_deadletter(key, payload, attempts=attempts, reason="aggregate_flush_cancelled", exc=None)
+            # 前面的分段已经发出去了：只记剩下的部分；正在发的那段说不准到没到，按送达不明记
+            note = cancelled_mid_send_error(cancelled)
+            if note is not None:
+                await self._write_deadletter(key, payload, attempts=attempts, reason="aggregate_delivery_unknown", exc=note)
+            else:
+                await self._write_deadletter(key, payload, attempts=attempts, reason="aggregate_flush_cancelled", exc=None)
             raise
 
     def _deadletter_reason(self, exc: Exception, *, retry: bool, attempts: int, max_retry: int) -> str | None:

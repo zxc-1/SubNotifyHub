@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import inspect
 from typing import Any
 
@@ -111,13 +112,13 @@ class TelegramNotifier(Notifier):
             sent = await self.try_primary_send(ctx)
             if not sent:
                 await self.try_degraded_send(ctx)
-        except Exception as exc:
+        except (Exception, asyncio.CancelledError) as exc:
             _label_unsent_remainder(exc, content)
             raise
         self.finalize_send_metrics(ctx)
 
 
-def _label_unsent_remainder(exc: Exception, content: NotificationContent) -> None:
+def _label_unsent_remainder(exc: BaseException, content: NotificationContent) -> None:
     """部分送达时给剩下的部分带上原通知的标题：配置页死信列表照样显示是哪条通知。
 
     不带 media_type：补发剩下的部分时不能再被合并通知攒进别的组。
