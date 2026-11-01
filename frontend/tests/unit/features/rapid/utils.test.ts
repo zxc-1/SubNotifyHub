@@ -290,6 +290,15 @@ describe('rapid user-facing labels', () => {
     })
   })
 
+  it('本地缓存上限/预留空间不足给出可操作的中文提示', () => {
+    expect(userFacingError('SPOOL_QUOTA_EXCEEDED', 'spool byte quota would be exceeded')).toBe(
+      '本地缓存已达上限，请调大 Rapid 设置里的缓存上限或等待其它任务完成',
+    )
+    expect(
+      userFacingError('SPOOL_DISK_SPACE_LOW', 'spool minimum free space would be violated'),
+    ).toBe('磁盘剩余空间低于预留值，请清理磁盘或调小预留空间')
+  })
+
   it('未知英文错误不再引用已删除的技术详情', () => {
     expect(userFacingError('E_INTERNAL', 'internal upload failed')).toBe(
       '任务处理失败，请重试或检查相关配置',

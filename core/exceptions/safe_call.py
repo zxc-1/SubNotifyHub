@@ -18,6 +18,7 @@ from functools import wraps
 from typing import Any, Callable, Optional, Tuple, Type, TypeVar, Union, overload
 
 from core.exceptions.mapping import get_exception_category
+from core.log_helper import log_helper
 from core.logging import get_biz_logger, get_biz_logger_adapter, get_span_id, get_trace_id
 
 T = TypeVar("T")
@@ -37,6 +38,7 @@ def _get_function_info(func: Callable[..., Any]) -> Tuple[str, str]:
     return module, name
 
 
+@log_helper
 def _handle_exception(
     exc: Exception,
     func: Union[Callable[..., Any], str],
@@ -144,6 +146,7 @@ def safe_call(
         if inspect.iscoroutinefunction(fn):
 
             @wraps(fn)
+            @log_helper
             async def async_wrapper(*args: Any, **kwargs: Any) -> Any:
                 error_id = _generate_error_id()
                 try:
@@ -163,6 +166,7 @@ def safe_call(
             return async_wrapper  # type: ignore[return-value]
 
         @wraps(fn)
+        @log_helper
         def sync_wrapper(*args: Any, **kwargs: Any) -> Any:
             error_id = _generate_error_id()
             try:

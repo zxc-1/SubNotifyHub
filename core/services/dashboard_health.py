@@ -10,6 +10,7 @@ from typing import Any, Dict, Tuple
 from core.env_utils import env_float
 from core.exceptions import build_degraded_context
 from core.http import get_http_client
+from core.log_helper import log_helper
 from core.logging import get_biz_logger_adapter
 from core.suppress import suppress
 from core.task_registry import TaskRegistry
@@ -34,6 +35,7 @@ def _short_err(e: Exception, limit: int = 220) -> str:
     return f"{type(e).__name__}:{msg}" if msg else type(e).__name__
 
 
+@log_helper
 def _warn_dashboard_health(message: str, *, key: str, site: str, reason: str, exc_info: bool = True) -> None:
     logger.warn_once(
         message,

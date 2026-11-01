@@ -11,8 +11,12 @@ MODULE_PATH = Path(__file__).resolve().parents[2] / "tg_bot/common/parser.py"
 
 
 @pytest.fixture(autouse=True)
-def _restore_parser_after_live_pattern_tests() -> Iterator[None]:
+def _restore_parser_after_live_pattern_tests(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     yield
+    # monkeypatch 由 tests/conftest.py 的 autouse _isolate_state 最先创建，按 LIFO 它的 undo 晚于这里。
+    # 不先 undo 就 reload，parser 会重新绑定仍被替换的假正则（TMDBX / URL_SLOT），污染同一 worker 的后续用例
+    # （xdist 下 tests/unit/tg_bot/test_parser_corpus.py 偶发 tmdb_id=None）。
+    monkeypatch.undo()
     from tg_bot.common import parser as parser_module
 
     importlib.reload(parser_module)

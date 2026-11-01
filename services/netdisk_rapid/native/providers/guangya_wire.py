@@ -9,13 +9,17 @@ from typing import Any
 from domain.netdisk_connections.models import CredentialPayload
 from services.netdisk_rapid.errors import NetdiskRapidError
 
-from .wire import credential_cache_key, credential_values, find_entry, nested_data, request_json, require_mapping
+from .wire import RefreshCredentialTracker, credential_cache_key, credential_values, find_entry, nested_data, request_json, require_mapping
 
 
-class GuangyaWireClient:
+class GuangyaWireClient(RefreshCredentialTracker):
     """光鸭分享树、转存任务和账号文件下载协议。"""
 
     provider_name = "guangya"
+    client_id_default = "aMe-8VSlkrbQXpUR"
+    # The tracker must not opt Guangya into durable native recovery: there is
+    # no Guangya identity verifier, and managed accounts keep their saved access.
+    recover_native_credential = None
     api_base_url = "https://api.guangyapan.com"
     account_url = "https://account.guangyapan.com/v1/auth/token"
     share_access_token_url = f"{api_base_url}/userres/v1/get_share_access_token"
@@ -32,6 +36,7 @@ class GuangyaWireClient:
 
     def __init__(self, transport: Any, provider: Any | None = None) -> None:
         del provider
+        super().__init__()
         self.transport = transport
         self._access_token_cache: dict[str, str] = {}
         self._share_tokens: dict[tuple[str, str], str] = {}
@@ -48,7 +53,8 @@ class GuangyaWireClient:
             "Referer": "https://www.guangyapan.com/",
             "User-Agent": str(values.get("user_agent") or "SubNotifyHub/2"),
         }
-        token = _text(values.get("access_token") or self._access_token_cache.get(credential_cache_key(credential)))
+        # A token refreshed after a 401 replaces the saved one that was rejected.
+        token = _text(self._access_token_cache.get(credential_cache_key(credential)) or values.get("access_token"))
         if account and not token:
             raise NetdiskRapidError("NATIVE_AUTH_REQUIRED", "guangya access token is unavailable")
         if token:
@@ -70,25 +76,58 @@ class GuangyaWireClient:
         credential_key = credential_cache_key(credential)
         if _text(values.get("access_token") or self._access_token_cache.get(credential_key)):
             return credential
-        refresh = _text(values.get("refresh_token"))
-        if not refresh:
+        if not _text(values.get("refresh_token")):
             return credential
+        async with self._credential_refresh_lock(credential):
+            if not self._access_token_cache.get(credential_key):
+                self._access_token_cache[credential_key] = await self._refresh_access_token(credential, lambda: self._exchange_refresh(credential))
+        return credential
+
+    async def _exchange_refresh(self, credential: CredentialPayload | None) -> CredentialPayload:
+        # A rotated refresh token that is not persisted yet replaces the saved one.
+        pending = self.pending_credential_update(credential) if credential is not None else None
+        values = credential_values(pending or credential)
+        device = _text(values.get("device_id"))
+        client_id = _text(values.get("client_id")) or self.client_id_default
         raw = await request_json(
             self.transport,
             "POST",
             self.account_url,
-            headers={"Accept": "application/json", "Content-Type": "application/json", "User-Agent": "SubNotifyHub/2"},
-            json={"client_id": str(values.get("client_id") or ""), "grant_type": "refresh_token", "refresh_token": refresh},
+            headers=account_center_headers(device, client_id=client_id) if device else {"Accept": "application/json", "User-Agent": "SubNotifyHub/2"},
+            json={"client_id": client_id, "grant_type": "refresh_token", "refresh_token": _text(values.get("refresh_token"))},
             provider=self.provider_name,
             credential=credential,
+            allow_status={400, 401},
         )
         payload = require_mapping(raw, self.provider_name)
         data = nested_data(payload, self.provider_name)
-        token = _text(data.get("access_token") or data.get("accessToken"))
-        if not token:
-            raise NetdiskRapidError("NATIVE_AUTH_REQUIRED", "guangya access token is unavailable")
-        self._access_token_cache[credential_key] = token
-        return credential
+        if _text(payload.get("error")) or _text(data.get("error")):
+            raise NetdiskRapidError("NATIVE_AUTH_REQUIRED", "guangya refresh token was rejected")
+        return self._prepare_refreshed_credential(credential, data, self.provider_name)
+
+    async def _account_json(self, method: str, url: str, credential: CredentialPayload | None, **kwargs: Any) -> object:
+        headers = self._headers(credential, account=True)
+        try:
+            return await request_json(self.transport, method, url, headers=headers, provider=self.provider_name, credential=credential, **kwargs)
+        except NetdiskRapidError as exc:
+            # 401/403 is answered before the operation runs, so one replay after
+            # a refresh cannot repeat a copy, restore or delete.
+            if exc.code != "NATIVE_AUTH_REQUIRED" or not await self._refresh_rejected_token(credential, headers["Authorization"]):
+                raise
+        headers = self._headers(credential, account=True)
+        return await request_json(self.transport, method, url, headers=headers, provider=self.provider_name, credential=credential, **kwargs)
+
+    async def _refresh_rejected_token(self, credential: CredentialPayload | None, rejected: str) -> bool:
+        from services.netdisk_connections.native_refresh import current_native_scope
+
+        # Managed accounts under a read lease cannot rotate; they re-authorize.
+        if credential is None or current_native_scope(credential) is not None or not _text(credential_values(credential).get("refresh_token")):
+            return False
+        async with self._credential_refresh_lock(credential):
+            if self._headers(credential, account=True)["Authorization"] == rejected:
+                token = await self._refresh_access_token(credential, lambda: self._exchange_refresh(credential))
+                self._access_token_cache[credential_cache_key(credential)] = token
+        return True
 
     async def resolve_root(self, *, share_id: str, password: str | None, credential: CredentialPayload | None) -> Mapping[str, object]:
         await self._share_access_token(share_id, password, credential)
@@ -192,15 +231,7 @@ class GuangyaWireClient:
             body = {"accessToken": share_token, "fileIds": [file_id], "parentId": parent_id}
         if mutation_checkpoint is not None:
             await mutation_checkpoint(operation="copy" if own_share else "restore", source_file_id=file_id, parent_id=parent_id)
-        raw = await request_json(
-            self.transport,
-            "POST",
-            url,
-            headers=self._headers(active, account=True),
-            json=body,
-            provider=self.provider_name,
-            credential=active,
-        )
+        raw = await self._account_json("POST", url, active, json=body)
         payload = _successful_payload(raw, self.provider_name, "guangya staging was rejected", allow_codes=None if own_share else {219})
         data = nested_data(payload, self.provider_name)
         staged_id = _text(data.get("fileId") or data.get("file_id"))
@@ -222,14 +253,7 @@ class GuangyaWireClient:
         principal = active.principal_key if active is not None else None
         if active is not None and not principal:
             try:
-                identity = await request_json(
-                    self.transport,
-                    "GET",
-                    "https://account.guangyapan.com/v1/user/me",
-                    headers=self._headers(active, account=True),
-                    provider=self.provider_name,
-                    credential=active,
-                )
+                identity = await self._account_json("GET", "https://account.guangyapan.com/v1/user/me", active)
             except NetdiskRapidError as exc:
                 if exc.code == "NATIVE_AUTH_REQUIRED":
                     raise
@@ -264,15 +288,7 @@ class GuangyaWireClient:
         return owner
 
     async def _file_info(self, file_id: str, credential: CredentialPayload | None) -> Mapping[str, object]:
-        raw = await request_json(
-            self.transport,
-            "POST",
-            self.file_info_url,
-            headers=self._headers(credential, account=True),
-            json={"fileId": file_id},
-            provider=self.provider_name,
-            credential=credential,
-        )
+        raw = await self._account_json("POST", self.file_info_url, credential, json={"fileId": file_id})
         payload = _successful_payload(raw, self.provider_name, "guangya account file lookup was rejected")
         return require_mapping(payload.get("data"), self.provider_name)
 
@@ -298,14 +314,8 @@ class GuangyaWireClient:
             raise NetdiskRapidError("NATIVE_TEMP_RESOURCE_NOT_OWNED", "guangya temporary directory is not provably empty")
 
     async def _own_directory_files(self, parent_id: str, credential: CredentialPayload | None) -> tuple[Mapping[str, object], ...]:
-        raw = await request_json(
-            self.transport,
-            "POST",
-            self.own_list_url,
-            headers=self._headers(credential, account=True),
-            json={"parentId": parent_id, "page": 0, "pageSize": 2, "orderBy": 3, "sortType": 1},
-            provider=self.provider_name,
-            credential=credential,
+        raw = await self._account_json(
+            "POST", self.own_list_url, credential, json={"parentId": parent_id, "page": 0, "pageSize": 2, "orderBy": 3, "sortType": 1}
         )
         payload = _successful_payload(raw, self.provider_name, "guangya temporary directory list was rejected")
         data = payload.get("data")
@@ -372,15 +382,7 @@ class GuangyaWireClient:
         file_id = _text(source.get("entry_ref") or source.get("file_id") or source.get("id"))
         if not file_id:
             raise NetdiskRapidError("NATIVE_SOURCE_RESPONSE_INVALID", "guangya staged file metadata is incomplete")
-        raw = await request_json(
-            self.transport,
-            "POST",
-            self.download_url,
-            headers=self._headers(active, account=True),
-            json={"fileId": file_id},
-            provider=self.provider_name,
-            credential=active,
-        )
+        raw = await self._account_json("POST", self.download_url, active, json={"fileId": file_id})
         payload = _successful_payload(raw, self.provider_name, "guangya staged file download was rejected")
         data = nested_data(payload, self.provider_name)
         url = _text(data.get("signedURL") or data.get("downloadUrl") or data.get("download_url"))
@@ -399,16 +401,7 @@ class GuangyaWireClient:
         target = _text(file_id)
         if not target:
             raise NetdiskRapidError("NATIVE_TEMP_RESOURCE_INVALID", "guangya temporary file id is invalid")
-        raw = await request_json(
-            self.transport,
-            "POST",
-            self.delete_url,
-            headers=self._headers(active, account=True),
-            json={"fileIds": [target]},
-            provider=self.provider_name,
-            credential=active,
-            cleanup=True,
-        )
+        raw = await self._account_json("POST", self.delete_url, active, json={"fileIds": [target]}, cleanup=True)
         payload = _successful_payload(raw, self.provider_name, "guangya temporary file deletion was rejected")
         data = nested_data(payload, self.provider_name)
         task_id = _text(data.get("taskId") or data.get("task_id"))
@@ -444,16 +437,7 @@ class GuangyaWireClient:
 
     async def _wait_task(self, task_id: str, credential: CredentialPayload | None, *, cleanup: bool = False) -> None:
         for attempt in range(20):
-            raw = await request_json(
-                self.transport,
-                "POST",
-                self.task_status_url,
-                headers=self._headers(credential, account=True),
-                json={"taskId": task_id},
-                provider=self.provider_name,
-                credential=credential,
-                cleanup=cleanup,
-            )
+            raw = await self._account_json("POST", self.task_status_url, credential, json={"taskId": task_id}, cleanup=cleanup)
             payload = _successful_payload(raw, self.provider_name, "guangya task status was rejected")
             data = nested_data(payload, self.provider_name)
             status = data.get("status")
@@ -473,15 +457,7 @@ class GuangyaWireClient:
         raise NetdiskRapidError("NATIVE_PROVIDER_UPSTREAM_FAILED", "guangya background task timed out")
 
     async def _task_file_id(self, task_id: str, credential: CredentialPayload | None) -> str:
-        raw = await request_json(
-            self.transport,
-            "POST",
-            self.task_info_url,
-            headers=self._headers(credential, account=True),
-            json={"taskId": task_id},
-            provider=self.provider_name,
-            credential=credential,
-        )
+        raw = await self._account_json("POST", self.task_info_url, credential, json={"taskId": task_id})
         payload = _successful_payload(raw, self.provider_name, "guangya staged file lookup was rejected")
         data = nested_data(payload, self.provider_name)
         file_id = _text(data.get("fileId") or data.get("file_id"))
@@ -592,8 +568,23 @@ def _non_negative_int(value: object) -> int:
     return result
 
 
+def account_center_headers(device_id: str, *, client_id: str = GuangyaWireClient.client_id_default) -> dict[str, str]:
+    """账号中心按设备签发令牌：扫码登录与续期都带同一组设备头。"""
+
+    return {
+        "Accept": "application/json",
+        "X-Client-Id": client_id,
+        "X-Device-Id": device_id,
+        "X-Device-Sign": f"wdi10.{device_id}",
+        "X-SDK-Version": "9.0.2",
+        "X-Protocol-Version": "301",
+        "Origin": "https://www.guangyapan.com",
+        "Referer": "https://www.guangyapan.com/",
+    }
+
+
 def _text(value: object) -> str:
     return str(value or "").strip()
 
 
-__all__ = ["GuangyaWireClient"]
+__all__ = ["GuangyaWireClient", "account_center_headers"]

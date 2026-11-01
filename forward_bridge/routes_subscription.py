@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
 
 from core.exceptions.policy import build_runtime_policy_details, runtime_policy_log_kwargs
+from core.log_helper import log_helper
 
 from .config import verify_forward_token
 from .models import ForwardDataResponse, ForwardResponse, ForwardSubscribePayload
@@ -20,6 +21,7 @@ def _routes_module():
     return routes_module
 
 
+@log_helper
 def _log_forward_payload(routes_module: Any, payload: ForwardSubscribePayload, *, title: str, warn_text: str) -> None:
     routes_module.log(title)
     try:
@@ -116,6 +118,7 @@ def _parse_optional_season_or_response(
     return season, None
 
 
+@log_helper
 def _warn_state_operation(routes_module: Any, warn_text: str, exc: Exception, *, key: Any) -> None:
     kwargs = {"key": str(key), "reason": type(exc).__name__}
     if "%s" in warn_text:

@@ -81,6 +81,30 @@ async def test_runtime_graph_wires_native_executor_and_all_nine_providers(tmp_pa
         assert http.calls == []
 
 
+async def test_runtime_shutdown_closes_login_after_stopping_recovery(tmp_path) -> None:
+    closed = []
+    recovery_started = asyncio.Event()
+
+    async def recover() -> None:
+        recovery_started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            closed.append("recovery")
+
+    async def close_login() -> None:
+        assert runtime.recovery_task.done()
+        closed.append("login")
+
+    async with running_runtime(tmp_path) as (runtime, _factory, _app):
+        await runtime.worker.join()
+        runtime.recovery_task = asyncio.create_task(recover())
+        runtime.login = SimpleNamespace(close=close_login)
+        await recovery_started.wait()
+
+    assert closed == ["recovery", "login"]
+
+
 async def test_runtime_graph_allocates_isolated_registry_and_credentials(tmp_path) -> None:
     async with running_runtime(tmp_path / "first") as (first, _factory, _app):
         async with running_runtime(tmp_path / "second") as (second, _factory2, _app2):
