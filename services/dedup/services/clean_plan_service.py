@@ -16,8 +16,8 @@ from services.dedup.services.local_quarantine import LocalQuarantine, Quarantine
 from services.dedup.stores.clean_plan_store import CleanPlanStore
 
 # 修复按集分组之前物化的旧快照里，同一部剧的不同集可能还在一个重复组；重新扫描前清理要拦下别的集。
-# 前端把认不出的 warning 原样展示，这里直接写人话。
-_OTHER_EPISODE_WARNING = "和保留的文件不是同一集，不是重复版本"
+# 和其它拦截原因一样给错误码，中文由前端 cleanPlanView 的 WARNING_TEXT 翻译。
+_OTHER_EPISODE_WARNING = "DIFFERENT_EPISODE_FROM_KEPT"
 
 
 class CleanPlanValidationError(ValueError):

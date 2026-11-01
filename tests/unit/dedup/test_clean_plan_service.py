@@ -303,7 +303,8 @@ def test_validate_request_returns_stable_codes(clean_request: CleanRequest, code
 
 
 # 修复分组前物化的旧快照里，同一部剧的不同集可能被并成一个重复组；重新扫描前清理必须拦下别的集。
-_OTHER_EPISODE_WARNING = "和保留的文件不是同一集，不是重复版本"
+# warning 和其它拦截原因一样给错误码，中文由前端 cleanPlanView 的 WARNING_TEXT 翻译。
+_OTHER_EPISODE_WARNING = "DIFFERENT_EPISODE_FROM_KEPT"
 
 
 def _owned_115_file(file_id: str, path: str, *, recommended: bool = False) -> MediaFile:
