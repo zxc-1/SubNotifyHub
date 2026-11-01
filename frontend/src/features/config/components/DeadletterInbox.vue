@@ -18,6 +18,7 @@ const HANDLED_TEXT: Record<string, string> = {
   resent: '已补发',
   requeued: '已重新排队',
   dismissed: '已标记处理',
+  partially_resent: '已补发一部分，剩下的另记一条',
 }
 
 const items = ref<DeadletterItem[]>([])
@@ -97,7 +98,7 @@ async function replay(item: DeadletterItem): Promise<void> {
 // 不管哪种都刷新列表：结果不明的会带上「先去 TG 核对」，再点补发会先确认；别处处理过的会消失
 async function replayFailed(err: unknown): Promise<void> {
   const code = errorCode(err)
-  if (code === 'DEADLETTER_RESEND_UNKNOWN') {
+  if (code === 'DEADLETTER_RESEND_UNKNOWN' || code === 'DEADLETTER_PARTIALLY_RESENT') {
     toast.warn(errorText(err), { duration: 8000 })
   } else if (err instanceof TimeoutError || err instanceof NetworkError) {
     // 没等到后端的结果，后端可能还在发
@@ -191,6 +192,9 @@ onMounted(() => {
           </div>
           <p class="dl-reason" :data-tone="item.maybe_delivered ? 'warn' : 'err'">
             {{ item.reason_text }}
+          </p>
+          <p v-if="item.partial_sent" class="dl-partial" data-role="partial-sent">
+            前面的部分已经发出去了，补发只发剩下的
           </p>
           <p v-if="item.error" class="dl-detail">
             {{ item.error }}<template v-if="item.attempts"> · 试了 {{ item.attempts }} 次</template>
@@ -353,6 +357,11 @@ onMounted(() => {
 }
 .dl-reason[data-tone='warn'] {
   color: color-mix(in srgb, var(--state-warning) 75%, var(--text-strong));
+}
+.dl-partial {
+  margin-top: 2px;
+  font-size: var(--fs-xs);
+  color: color-mix(in srgb, var(--state-warning) 60%, var(--text-muted));
 }
 .dl-detail {
   margin-top: 2px;

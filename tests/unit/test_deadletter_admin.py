@@ -608,6 +608,98 @@ async def test_failed_resend_message_drops_gateway_html(dl_dir: Path, monkeypatc
     assert str(caught.value) == "补发失败：Telegram transient failure status=502: 502 Bad Gateway 502 Bad Gateway"
 
 
+_PARTIAL = {
+    **AGGREGATE,
+    "reason": "aggregate_flush_failed",
+    "partial_sent": True,
+    "original_payload": {"text": "📺 三体 S01E01-E03\n第一段\n第二段", "display_title": "三体"},
+    "payload": {"text": "第二段", "prefer_text_only": True, "display_title": "三体"},
+}
+
+
+def test_partly_sent_record_says_so_and_is_titled_from_the_remainder(dl_dir: Path) -> None:
+    # notifier 写的「前面的部分已经发出去了」死信：payload 只剩没确认送达的部分
+    from services.deadletter import usecases
+
+    _write(dl_dir, "20261030", _PARTIAL, DIRECT)
+
+    items = {item["reason"]: item for item in usecases.list_deadletters()["items"]}
+
+    assert items["aggregate_flush_failed"]["partial_sent"] is True
+    assert items["aggregate_flush_failed"]["title"] == "三体"
+    assert items["max_retries_exceeded"]["partial_sent"] is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("not_delivered", [True, False])
+async def test_resend_that_again_gets_only_partway_keeps_just_the_rest(dl_dir: Path, monkeypatch, not_delivered: bool) -> None:
+    # 合并通知补发又只发出去一部分：以前只记「补发结果不明」、整条留着，再点补发会把这次发出去的部分再发一遍
+    from notifier.errors import RetryableNotifyError, mark_unsent_remainder
+    from services.deadletter import usecases
+
+    _write(dl_dir, "20261030", AGGREGATE)
+    old_id = _pending(dl_dir)["aggregate_delivery_unknown"]["id"]
+
+    class _Partway:
+        async def send(self, content) -> None:
+            raise mark_unsent_remainder(RetryableNotifyError("telegram 502 on part 2", not_delivered=not_delivered), text="剩下的第二段")
+
+    monkeypatch.setattr(usecases, "_replay_channel", lambda app: _Partway())
+
+    with pytest.raises(usecases.DeadletterReplayError) as caught:
+        await usecases.replay_deadletter(SimpleNamespace(state=SimpleNamespace()), old_id, user="admin")
+    assert caught.value.code == "DEADLETTER_PARTIALLY_RESENT"
+    assert "前面的部分已经发出去了" in str(caught.value)
+
+    data = usecases.list_deadletters()
+    assert data["pending"] == 1
+    remaining = data["items"][0]
+    assert remaining["id"] != old_id and remaining["partial_sent"] is True and remaining["title"] == "三体"
+    assert remaining["reason"] == ("aggregate_flush_failed" if not_delivered else "aggregate_delivery_unknown")
+    assert remaining["maybe_delivered"] is (not not_delivered)
+    assert remaining["attempts"] == AGGREGATE["attempts"] + 1
+    handled = {item["id"]: item["handled"] for item in usecases.list_deadletters(include_handled=True)["items"]}
+    assert handled[old_id]["action"] == "partially_resent"
+
+    sent: list[str] = []
+
+    class _Ok:
+        async def send(self, content) -> None:
+            sent.append(content.text)
+
+    monkeypatch.setattr(usecases, "_replay_channel", lambda app: _Ok())
+    await usecases.replay_deadletter(SimpleNamespace(state=SimpleNamespace()), remaining["id"], user="admin")
+    # 再补发只发剩下的那段
+    assert sent == ["剩下的第二段"]
+    assert usecases.list_deadletters()["pending"] == 0
+
+
+@pytest.mark.asyncio
+async def test_original_stays_pending_when_the_rest_cannot_be_saved(dl_dir: Path, monkeypatch) -> None:
+    # 剩下的部分写不进新死信：原来那条不能标成已处理，否则剩下的就丢了
+    from notifier.errors import RetryableNotifyError, mark_unsent_remainder
+    from services.deadletter import usecases
+
+    _write(dl_dir, "20261030", AGGREGATE)
+    old_id = _pending(dl_dir)["aggregate_delivery_unknown"]["id"]
+
+    class _Partway:
+        async def send(self, content) -> None:
+            raise mark_unsent_remainder(RetryableNotifyError("telegram 502", not_delivered=False), text="剩下的")
+
+    def _disk_full(*_args, **_kwargs):
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(usecases, "_replay_channel", lambda app: _Partway())
+    monkeypatch.setattr(usecases, "_append_record", _disk_full)
+
+    with pytest.raises(usecases.DeadletterReplayError) as caught:
+        await usecases.replay_deadletter(SimpleNamespace(state=SimpleNamespace()), old_id, user="admin")
+    assert caught.value.code == "DEADLETTER_RESEND_UNKNOWN"
+    assert "剩下的部分没存下来" in str(caught.value)
+    assert [item["id"] for item in usecases.list_deadletters()["items"]] == [old_id]
+
+
 def test_the_page_waits_longer_for_a_resend_than_the_resend_time_limit() -> None:
     # 前端先超时的话只能说「没等到结果」；按后端时限多等一会儿，总能拿到补发的真实结果
     import re

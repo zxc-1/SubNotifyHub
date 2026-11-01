@@ -25,7 +25,7 @@ from pydantic import ValidationError
 
 from core.exceptions.base import AppException
 from core.logging import get_biz_logger
-from notifier.errors import is_delivery_unknown
+from notifier.errors import is_delivery_unknown, unsent_remainder
 from settings.runtime import get_settings
 
 biz = get_biz_logger(__name__)
@@ -64,9 +64,13 @@ CODE_REPLAY_FAILED = "DEADLETTER_REPLAY_FAILED"
 CODE_RESEND_UNKNOWN = "DEADLETTER_RESEND_UNKNOWN"
 CODE_ALREADY_HANDLED = "DEADLETTER_ALREADY_HANDLED"
 CODE_REPLAY_BUSY = "DEADLETTER_REPLAY_BUSY"
+CODE_PARTIALLY_RESENT = "DEADLETTER_PARTIALLY_RESENT"
 
 # 「补发结果不明」不算处理完：仍在待处理里，只是提示先去 TG 核对
 _ACTION_RESEND_UNKNOWN = "resend_unknown"
+# 补发又只发出去一部分：剩下的另记一条新死信，原来那条就算处理完了
+_ACTION_PARTIALLY_RESENT = "partially_resent"
+_UNSENT_STR_LIMIT = 20000
 _RESEND_UNKNOWN_NOTE = "；上次补发结果不明（超时或 5xx），可能已经送到，先去 TG 核对"
 # 原因本来就写了「可能已经送到，先去 TG 核对」的，只补一句，不重复
 _RESEND_UNKNOWN_NOTE_SHORT = "；上次补发结果也不明（超时或 5xx）"
@@ -75,6 +79,7 @@ _ALREADY_TEXT = {
     "resent": "这条已经补发过了",
     "requeued": "这条已经重新排队补发过了",
     "dismissed": "这条已经标记处理了",
+    _ACTION_PARTIALLY_RESENT: "这条补发时发出去了一部分，剩下的已经另记成一条",
 }
 
 # 正在补发的记录：同一条同时点两次（两个标签页）只发一次。单进程部署，进程内集合就够
@@ -222,6 +227,8 @@ def _summary(record_id: str, rec: dict[str, Any], handled: Optional[dict[str, An
         "attempts": int(rec.get("attempts") or 0) if str(rec.get("attempts") or "0").isdigit() else 0,
         "error": _plain_error(rec.get("error"), 300),
         "replay": _replay_mode(rec),
+        # 前面的部分已经发出去了（notifier 的 worker_deadletter 写的）：补发只发剩下的
+        "partial_sent": rec.get("partial_sent") is True,
         "handled": handled,
     }
 
@@ -322,6 +329,7 @@ async def _resend(record_id: str, rec: dict[str, Any], channel: Any, *, user: st
         _mark_handled(record_id, action=_ACTION_RESEND_UNKNOWN, user=user)
         raise
     except (RuntimeError, OSError, ValueError, AppException) as exc:
+        _keep_unsent_rest(record_id, rec, exc, user=user)
         # TimeoutError 是 OSError：补发总时限到了、或多渠道发送的单渠道超时，请求可能已经到了 TG
         if is_delivery_unknown(exc) or isinstance(exc, TimeoutError):
             _mark_handled(record_id, action=_ACTION_RESEND_UNKNOWN, user=user)
@@ -336,6 +344,63 @@ async def _resend(record_id: str, rec: dict[str, Any], channel: Any, *, user: st
                 code=CODE_RESEND_UNKNOWN,
             ) from exc
         raise DeadletterReplayError(f"补发失败：{_plain_error(exc, 300) or type(exc).__name__}") from exc
+
+
+def _append_record(record: dict[str, Any]) -> None:
+    root = _dl_dir()
+    root.mkdir(parents=True, exist_ok=True)
+    with (root / f"notify_deadletter_{time.strftime('%Y%m%d')}.jsonl").open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+
+
+def _keep_unsent_rest(record_id: str, rec: dict[str, Any], exc: BaseException, *, user: str) -> None:
+    """补发时前面的部分已经发出去、后面一段失败：剩下的另记一条新死信，原来那条标成已处理；不是这种情况直接返回。"""
+    from notifier.worker_deadletter import safe_payload_for_deadletter
+
+    rest = unsent_remainder(exc)
+    if rest is None:
+        return
+    maybe = is_delivery_unknown(exc) or isinstance(exc, TimeoutError)
+    original = rec.get("payload") if isinstance(rec.get("payload"), dict) else {}
+    rest = {**{k: original[k] for k in ("display_title", "series_name") if original.get(k)}, **rest}
+    record = {
+        "ts": int(time.time()),
+        "reason": "aggregate_delivery_unknown" if maybe else "aggregate_flush_failed",
+        "kind": str(rec.get("kind") or "aggregate"),
+        "dedup_key": str(rec.get("dedup_key") or ""),
+        "attempts": (int(rec.get("attempts") or 0) if str(rec.get("attempts") or "0").isdigit() else 0) + 1,
+        "payload": safe_payload_for_deadletter(rest, max_str=_UNSENT_STR_LIMIT),
+        "partial_sent": True,
+        "original_payload": rec.get("payload"),
+        "error_type": type(exc).__name__,
+        "error": f"{_plain_error(exc, 400)}（补发时前面的部分已经发出去了）",
+    }
+    try:
+        _append_record(record)
+    except OSError as write_exc:
+        # 剩下的没存下来：原来那条不能算处理完，记成补发结果不明，再补发前先去 TG 核对
+        _mark_handled(record_id, action=_ACTION_RESEND_UNKNOWN, user=user)
+        biz.warn(
+            "⚠️ 死信补发只发出去一部分，剩下的部分写不进新死信：原来那条仍在待处理。建议：检查死信目录的写权限和磁盘空间，先去 TG 核对再补发。",
+            记录=record_id,
+            原因=type(write_exc).__name__,
+            用户=user or None,
+        )
+        raise DeadletterReplayError(
+            "补发时前面的部分已经发出去了，但剩下的部分没存下来：这条仍在待处理，再补发会整条重发，先去 TG 核对",
+            code=CODE_RESEND_UNKNOWN,
+        ) from exc
+    _mark_handled(record_id, action=_ACTION_PARTIALLY_RESENT, user=user)
+    biz.warn(
+        "⚠️ 死信补发只发出去一部分：剩下的部分已另记成一条新死信，原来那条已标成处理完。建议：先去 TG 核对，再在配置页补发新的那条。",
+        记录=record_id,
+        错误=_plain_error(exc, 200) or type(exc).__name__,
+        用户=user or None,
+    )
+    raise DeadletterReplayError(
+        "补发时前面的部分已经发出去了，后面的没发成：剩下的部分已另记成一条，列表里只补发它就行",
+        code=CODE_PARTIALLY_RESENT,
+    ) from exc
 
 
 def _replay_channel(app: Any) -> Any:

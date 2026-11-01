@@ -130,7 +130,13 @@ export interface DeadletterItem {
   attempts: number
   error: string
   replay: 'webhook' | 'content' | 'aggregate' | 'none'
-  handled: { action: 'resent' | 'requeued' | 'dismissed'; user: string; at: number } | null
+  // 前面的部分已经发出去了，记录里只剩没确认送达的部分；补发只发剩下的
+  partial_sent?: boolean
+  handled: {
+    action: 'resent' | 'requeued' | 'dismissed' | 'partially_resent'
+    user: string
+    at: number
+  } | null
 }
 
 export interface DeadletterList {

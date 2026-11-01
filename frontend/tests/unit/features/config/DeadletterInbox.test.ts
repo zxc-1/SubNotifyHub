@@ -66,6 +66,8 @@ const FAILED = {
   replay: 'aggregate',
 }
 const NOTHING = { ...FAILED, id: '20261030:5:cccccccccccc', title: '坏记录', replay: 'none' }
+// 通知只发出去一部分：死信里只剩没确认送达的部分（notifier/worker_deadletter.py）
+const PARTIAL = { ...FAILED, id: '20261030:6:dddddddddddd', partial_sent: true }
 
 let current: Array<Record<string, unknown>> = []
 
@@ -390,6 +392,48 @@ describe('DeadletterInbox', () => {
     expect(requests.at(-1)).toContain('include_handled=1')
     expect(row(wrapper, NOTHING.id).text()).toContain('已标记处理')
     expect(row(wrapper, NOTHING.id).find('[data-action="dismiss-deadletter"]').exists()).toBe(false)
+  })
+})
+
+describe('DeadletterInbox：只发出去一部分的通知', () => {
+  it('列表里说明前面的部分已经发出去了、补发只发剩下的', async () => {
+    current = [PARTIAL, UNKNOWN]
+    const wrapper = await mountInbox()
+
+    expect(row(wrapper, PARTIAL.id).get('[data-role="partial-sent"]').text()).toContain(
+      '前面的部分已经发出去了，补发只发剩下的',
+    )
+    expect(row(wrapper, UNKNOWN.id).find('[data-role="partial-sent"]').exists()).toBe(false)
+  })
+
+  it('补发又只发出去一部分：提醒剩下的另记成了一条，刷新后列表里是新的那条', async () => {
+    const REST = { ...PARTIAL, id: '20261031:0:eeeeeeeeeeee' }
+    current = [PARTIAL]
+    routes.set(`POST /admin/api/deadletters/${PARTIAL.id}/replay`, () => {
+      current = [REST]
+      return conflict(
+        'DEADLETTER_PARTIALLY_RESENT',
+        '补发时前面的部分已经发出去了，后面的没发成：剩下的部分已另记成一条，列表里只补发它就行',
+      )
+    })
+    const wrapper = await mountInbox()
+
+    await row(wrapper, PARTIAL.id).get('[data-action="replay-deadletter"]').trigger('click')
+    await flushPromises()
+
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(toast.warn).toHaveBeenCalledWith(expect.stringContaining('剩下的部分已另记成一条'), {
+      duration: 8000,
+    })
+    expect(wrapper.find(`[data-deadletter="${PARTIAL.id}"]`).exists()).toBe(false)
+    expect(wrapper.find(`[data-deadletter="${REST.id}"]`).exists()).toBe(true)
+  })
+
+  it('处理过的显示「已补发一部分」', async () => {
+    current = [{ ...PARTIAL, handled: { action: 'partially_resent', user: 'admin', at: 1 } }]
+    const wrapper = await mountInbox()
+
+    expect(row(wrapper, PARTIAL.id).get('.dl-handled').text()).toContain('已补发一部分')
   })
 })
 
