@@ -129,6 +129,7 @@ function createMockApi(): {
     media: {
       resolve: mocks.mediaResolve,
     },
+    targets: { cloud115Folders: vi.fn() },
   }
   return { api, mocks }
 }

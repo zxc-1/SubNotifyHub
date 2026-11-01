@@ -106,6 +106,45 @@ export interface RapidApi {
       signal?: AbortSignal,
     ): Promise<RapidMediaResolvePage>
   }
+  targets: {
+    // 保存位置选择器：列出某个 115 目录下的子文件夹。
+    cloud115Folders(
+      cid: string,
+      options?: { offset?: number; signal?: AbortSignal },
+    ): Promise<Rapid115FolderPage>
+  }
+}
+
+export interface Rapid115Folder {
+  cid: string
+  name: string
+}
+
+export interface Rapid115FolderPage {
+  folders: Rapid115Folder[]
+  total: number | null
+  /** 还有下一页时给出下一页的 offset，否则为 null */
+  next_offset: number | null
+}
+
+// 目录浏览接口挂在去重的 sources 下（admin/api/dedup），和 Rapid 的 115 目标读同一个 CLOUD115_COOKIE。
+const CLOUD115_FOLDERS_URL = '/admin/api/dedup/sources/115/folders'
+const CLOUD115_FOLDER_PAGE = 200
+
+interface Cloud115FoldersRaw {
+  offset?: number
+  limit?: number
+  total?: number | null
+  folders?: Array<{ cid: number | string; name: string }>
+}
+
+function folderPage(raw: Cloud115FoldersRaw): Rapid115FolderPage {
+  const folders = (raw.folders ?? []).map((f) => ({ cid: String(f.cid), name: String(f.name) }))
+  const offset = Number(raw.offset ?? 0)
+  const limit = Number(raw.limit ?? CLOUD115_FOLDER_PAGE)
+  const total = typeof raw.total === 'number' ? raw.total : null
+  const more = total != null ? offset + limit < total : folders.length >= limit
+  return { folders, total, next_offset: more ? offset + limit : null }
 }
 
 export function useRapidApi(): RapidApi {
@@ -230,6 +269,13 @@ export function useRapidApi(): RapidApi {
           { signal, timeoutMs: 30000 },
         )
         return unwrap<RapidMediaResolvePage>(raw)
+      },
+    },
+    targets: {
+      async cloud115Folders(cid, options = {}) {
+        const query = { cid, offset: options.offset ?? 0, limit: CLOUD115_FOLDER_PAGE }
+        const raw = await api.get(CLOUD115_FOLDERS_URL, query, { signal: options.signal })
+        return folderPage(unwrap<Cloud115FoldersRaw>(raw))
       },
     },
   }
