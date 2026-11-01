@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sqlite3
 import threading
 from io import BytesIO
 from pathlib import Path
@@ -312,4 +313,102 @@ async def test_running_phases_report_no_row_progress_they_cannot_measure(tmp_pat
         ("apply", "committing"),
     }
     assert [m for m in marks if m[3] is not None] == []
+    await runtime.shutdown()
+
+
+# ---------------------------------------------------------------------------
+# D. 没有要写的就不备份：重新导入同一份导出时 41 万行全是「跳过」，原来照样整库备份（530 MB）再占写锁走一遍写入。
+# ---------------------------------------------------------------------------
+
+_LEGACY_ROW = (
+    b"website,title,tid,magnet,detail_url,sub_type\n"
+    b"sehuatang,Phase Title,3366044,magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567,"
+    b"https://www.sehuatang.org/forum.php?mod=viewthread&tid=3366044,movie\n"
+)
+
+
+async def _import_again(runtime: ImportRuntime, request):
+    preview = await _preview_via_job(request, UploadFile(filename="legacy.csv", file=BytesIO(_LEGACY_ROW)))
+    job = await submit_apply_job(runtime, preview.import_id, confirm=True)
+    await runtime.worker.join()
+    return preview, runtime.jobs.get(job.job_id)
+
+
+def _backups(tmp_path: Path) -> list[str]:
+    backup_dir = tmp_path / "imports" / "backups"
+    return sorted(p.name for p in backup_dir.iterdir()) if backup_dir.exists() else []
+
+
+async def test_reimport_with_nothing_to_write_takes_no_backup(tmp_path: Path) -> None:
+    pool, runtime, request, upload = await _small_import(tmp_path)
+    first_preview = await _preview_via_job(request, upload)
+    first = await submit_apply_job(runtime, first_preview.import_id, confirm=True)
+    await runtime.worker.join()
+    assert runtime.jobs.get(first.job_id).result.insert_rows == 1
+    backups_before = _backups(tmp_path)
+    assert len(backups_before) == 1
+
+    preview, done = await _import_again(runtime, request)
+
+    assert (preview.insert_rows, preview.update_rows, preview.flags_missing_rows) == (0, 0, 0)
+    assert done.status == "succeeded", done.error
+    assert (done.result.insert_rows, done.result.update_rows, done.result.skip_rows) == (0, 0, 1)
+    assert (done.result.backup_id, done.result.backup_name) == ("", "")
+    assert _backups(tmp_path) == backups_before
+    assert "backup" not in [entry.phase for entry in runtime.jobs.history(done.job_id)]
+    await runtime.shutdown()
+
+
+async def test_reimport_that_only_restores_missing_flags_still_backs_up(tmp_path: Path) -> None:
+    # 文章本身没变，但缺 article_flags 行：写入会补上这一行，这也是写库，要先备份
+    pool, runtime, request, upload = await _small_import(tmp_path)
+    first_preview = await _preview_via_job(request, upload)
+    await submit_apply_job(runtime, first_preview.import_id, confirm=True)
+    await runtime.worker.join()
+    await pool.execute("DELETE FROM public.article_flags")
+
+    preview, done = await _import_again(runtime, request)
+
+    assert (preview.insert_rows, preview.update_rows, preview.flags_missing_rows) == (0, 0, 1)
+    assert done.status == "succeeded", done.error
+    assert done.result.backup_name and len(_backups(tmp_path)) == 2
+    assert (await pool.fetchone("SELECT COUNT(*) AS n FROM public.article_flags"))["n"] == 1
+    await runtime.shutdown()
+
+
+async def test_backup_holds_the_library_as_it_was_before_the_import(tmp_path: Path) -> None:
+    pool, runtime, request, upload = await _small_import(tmp_path)
+    preview = await _preview_via_job(request, upload)
+    job = await submit_apply_job(runtime, preview.import_id, confirm=True)
+    await runtime.worker.join()
+
+    done = runtime.jobs.get(job.job_id)
+    assert done.status == "succeeded", done.error
+    backup = sqlite3.connect(f"{(tmp_path / 'imports' / 'backups' / done.result.backup_name).resolve().as_uri()}?mode=ro", uri=True)
+    try:
+        assert backup.execute("SELECT COUNT(*) FROM article").fetchone()[0] == 0
+    finally:
+        backup.close()
+    assert (await pool.fetchone("SELECT COUNT(*) AS n FROM public.article"))["n"] == 1
+    await runtime.shutdown()
+
+
+async def test_failed_backup_writes_nothing_and_leaves_the_connection_usable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    pool, runtime, request, upload = await _small_import(tmp_path)
+    real_backup = import_service._backup_public_db
+
+    def _fail_backup(*args: object, **kwargs: object) -> tuple[str, str]:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(import_service, "_backup_public_db", _fail_backup)
+    preview = await _preview_via_job(request, upload)
+    job = await submit_apply_job(runtime, preview.import_id, confirm=True)
+    await runtime.worker.join()
+    assert runtime.jobs.get(job.job_id).error.code == "IMPORT_BACKUP_FAILED"
+    assert (await pool.fetchone("SELECT COUNT(*) AS n FROM public.article"))["n"] == 0
+
+    monkeypatch.setattr(import_service, "_backup_public_db", real_backup)
+    _, done = await _import_again(runtime, request)
+    assert done.status == "succeeded", done.error
+    assert done.result.insert_rows == 1
     await runtime.shutdown()

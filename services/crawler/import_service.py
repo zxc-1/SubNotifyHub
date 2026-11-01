@@ -7,7 +7,7 @@ import json
 import shutil
 import sqlite3
 import tempfile
-from collections.abc import Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
@@ -139,6 +139,7 @@ async def _classify_staging_into_preview(pool, preview: ImportPreview, staging_p
     preview.update_rows += stats["update_rows"]
     preview.skip_rows += stats["skip_rows"]
     preview.stale_rows += stats["stale_rows"]
+    preview.flags_missing_rows += stats["flags_missing_rows"]
 
 
 async def _fetch_article_for_preview(pool, article_id: int) -> dict[str, object]:
@@ -370,7 +371,7 @@ async def run_import_job(runtime, job_id: str) -> ImportApplyResult:
     # reading（含其后重建 staging）中途不推进行数，与 backup / committing 一样不报行数
     await runtime.jobs.mark_running(job_id, phase="reading", progress_rows=0, total_rows=None)
     # reading 阶段只需纯 Python 段（blocked/source_rows/dup/sources）；insert/update/skip/stale
-    # 由 committing 的 _commit_staged_rows 在写事务内重算，无需触发 preview 的只读 DB 分类，
+    # 由 _commit_staged_rows 在写事务内重算，无需触发 preview 的只读 DB 分类，
     # 避免 apply 重复建 staging。库内 identity 冲突由 commit 阶段的 _fetch_import_identity_conflicts 兜底。
     # reading（读源文件 + 纯 Python 遍历）在真实 40 万行库上实测阻塞事件循环 ~16s，挪到线程里跑，
     # 让 committing 期间的 jobStatus 轮询与其它 HTTP 请求不被饿死（asyncio.to_thread 让出事件循环）。
@@ -386,21 +387,27 @@ async def run_import_job(runtime, job_id: str) -> ImportApplyResult:
     # backup / committing 是单条长操作，无逐行进度可报。total_rows=None 让前端进度条走
     # 不确定态动画（而非谎报卡在 100%）。曾尝试单事务内分批推进真百分比，但在真实 40 万行库
     # 上会劣化成 O(N²)（每批重扫全量 import_work + 增长的 article 表，全程占写锁数小时），已回退。
-    await runtime.jobs.mark_running(job_id, phase="backup", progress_rows=0, total_rows=None)
-    try:
-        # 整库 backup + integrity_check 是同步重活（50 万行库实测卡事件循环 4 秒），放线程里跑
-        backup_id, backup_name = await asyncio.to_thread(_backup_public_db, runtime, import_id=job.import_id)
-    except ImportValidationError:
-        raise
-    except (OSError, sqlite3.Error, RuntimeError) as exc:
-        raise ImportValidationError(
-            "IMPORT_BACKUP_FAILED",
-            "import backup failed",
-            details={"import_id": job.import_id},
-        ) from exc
+    # 要不要写只有写事务里算得准，所以备份放进写事务、确定要写之后再做：重新导入同一份导出
+    # （41 万行全是跳过）就不再整库备份。代价是真要写时写锁多占一次备份的时间（50 万行库约 3 秒）。
+    backup: dict[str, str] = {}
 
-    await runtime.jobs.mark_running(job_id, phase="committing", progress_rows=0, total_rows=None)
-    stats = await _commit_staged_rows(runtime.pool, staging_path)
+    async def _backup_before_write() -> None:
+        await runtime.jobs.mark_running(job_id, phase="backup", progress_rows=0, total_rows=None)
+        try:
+            # 整库 backup + integrity_check 是同步重活（50 万行库实测卡事件循环 4 秒），放线程里跑
+            backup["id"], backup["name"] = await asyncio.to_thread(_backup_public_db, runtime, import_id=job.import_id)
+        except ImportValidationError:
+            raise
+        except (OSError, sqlite3.Error, RuntimeError) as exc:
+            raise ImportValidationError(
+                "IMPORT_BACKUP_FAILED",
+                "import backup failed",
+                details={"import_id": job.import_id},
+            ) from exc
+        await runtime.jobs.mark_running(job_id, phase="committing", progress_rows=0, total_rows=None)
+
+    stats = await _commit_staged_rows(runtime.pool, staging_path, before_write=_backup_before_write)
+    backup_id, backup_name = backup.get("id", ""), backup.get("name", "")
     return ImportApplyResult(
         applied=True,
         import_id=job.import_id,
@@ -576,7 +583,9 @@ def _staging_row_payload(row_number: int, normalized, identity) -> dict[str, obj
     }
 
 
-async def _commit_staged_rows(pool, staging_path: str | Path) -> dict[str, int]:
+async def _commit_staged_rows(pool, staging_path: str | Path, *, before_write: Callable[[], Awaitable[None]] | None = None) -> dict[str, int]:
+    """在一个写事务里算出要写什么再写。新增、更新、缺标记都是 0 时回滚、不调 before_write；
+    否则先 await before_write（备份）再写。WAL 下另开连接读到的仍是导入前的库。"""
     staging = Path(staging_path)
     insert_rows = 0
     update_rows = 0
@@ -603,12 +612,20 @@ async def _commit_staged_rows(pool, staging_path: str | Path) -> dict[str, int]:
                 update_rows = int(stat_row["update_rows"] or 0)
                 skip_rows = int(stat_row["skip_rows"] or 0)
                 stale_rows = int(stat_row["stale_rows"] or 0)
-                await _apply_import_work_tables(raw)
+                # 新增 / 更新不为 0 时一定要写，不必再查缺标记
+                written = bool(insert_rows or update_rows) or await _count_missing_flags(raw) > 0
+                if written:
+                    if before_write is not None:
+                        await before_write()
+                    await _apply_import_work_tables(raw)
             except BaseException:
                 await raw.rollback()
                 raise
             else:
-                await raw.commit()
+                if written:
+                    await raw.commit()
+                else:
+                    await raw.rollback()
         finally:
             try:
                 await raw.execute("DETACH DATABASE import_stage")
@@ -641,6 +658,7 @@ async def _classify_staged_rows(pool, staging_path: str | Path) -> dict[str, obj
                     "update_rows": int((stat_row["update_rows"] if stat_row else 0) or 0),
                     "skip_rows": int((stat_row["skip_rows"] if stat_row else 0) or 0),
                     "stale_rows": int((stat_row["stale_rows"] if stat_row else 0) or 0),
+                    "flags_missing_rows": await _count_missing_flags(raw),
                     "conflicts": conflicts,
                 }
             finally:
@@ -657,6 +675,21 @@ async def _prepare_import_work_tables(raw) -> None:
     await raw.create_function("_empty", 1, _sqlite_is_empty)
     await raw.create_function("_json_patch_changes", 2, _sqlite_json_patch_changes)
     await _execute_sql_script(raw, PREPARE_IMPORT_WORK_TABLES_SQL)
+
+
+async def _count_missing_flags(raw) -> int:
+    """匹配到库里文章、但那篇文章没有 article_flags 行的导入行数（写入时 INSERT OR IGNORE 会补上）。"""
+    row = await (
+        await raw.execute(
+            """
+            SELECT COUNT(*) AS n
+            FROM import_work w
+            WHERE w.match_count = 1
+              AND NOT EXISTS (SELECT 1 FROM public.article_flags f WHERE f.article_id = w.target_article_id)
+            """
+        )
+    ).fetchone()
+    return int(row["n"] or 0)
 
 
 async def _fetch_import_identity_conflicts(raw) -> list[dict[str, object]]:
