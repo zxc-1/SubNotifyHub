@@ -6,6 +6,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 import tools.guardrail_targets as guardrail_targets
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -347,6 +349,105 @@ def test_classify_changes_marks_machine_surfaces_and_reasons() -> None:
     assert result["reasons"]["pre_commit_surface"] == [".pre-commit-config.yaml"]
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        "services/runtime/usecases.py",
+        "tests/unit/test_example.py",
+        "requirements/requirements.txt",
+        "requirements/requirements.lock",
+        "requirements/requirements-dev.txt",
+        "requirements/requirements-dev.lock",
+        "pyproject.toml",
+        "pytest.ini",
+        "conftest.py",
+        "Dockerfile",
+        "docker-compose.yaml",
+        "docker-entrypoint.sh",
+        ".github/actions/setup-python-deps/action.yml",
+    ],
+)
+def test_classify_changes_selects_python_tests_for_all_test_inputs(path: str) -> None:
+    result = guardrail_targets.classify_changes([path], read_patch=lambda _path: "")
+
+    assert result.get("python_test_inputs") is True
+    assert result["docs_only"] is False
+    assert result["reasons"]["python_test_inputs"] == [path]
+    assert result["python_code"] is path.endswith(".py")
+
+
+@pytest.mark.parametrize("path", ["README.md", "docs/guide.md", "frontend/pnpm-lock.yaml", "pytest.ini.backup", "requirements-notes.md"])
+def test_classify_changes_keeps_unrelated_paths_out_of_python_test_inputs(path: str) -> None:
+    result = guardrail_targets.classify_changes([path], read_patch=lambda _path: "")
+
+    assert not result.get("python_test_inputs", False)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "requirements/requirements.txt",
+        "requirements/requirements.lock",
+        "requirements/requirements-dev.txt",
+        "requirements/requirements-dev.lock",
+        "pyproject.toml",
+        "pytest.ini",
+        "conftest.py",
+        "Dockerfile",
+        "docker-compose.yaml",
+        "docker-entrypoint.sh",
+        ".github/actions/setup-python-deps/action.yml",
+    ],
+)
+def test_main_full_shared_python_inputs_select_existing_suites(path: str) -> None:
+    result = guardrail_targets.classify_changes([path], read_patch=lambda _path: "")
+    outputs = guardrail_targets.plan_main_full_outputs([path], classification=result)
+
+    for flag in ("run_unit", "run_integration", "run_contract", "run_property"):
+        assert outputs[flag] == "true", (path, flag, outputs)
+    assert outputs["unit_pytest_targets"] == "tests/unit"
+    assert outputs["integration_pytest_targets"]
+    assert outputs["contract_pytest_targets"] == "tests/contract"
+    assert outputs["property_pytest_targets"] == "tests/property"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "services/runtime/usecases.py",
+        "settings/__init__.py",
+        "notifier/worker.py",
+        "tg_bot/app/router.py",
+        "admin/routes.py",
+        "web_access/__init__.py",
+        "douban_hotlist/__init__.py",
+        "ports/__init__.py",
+        "rex_bridge/__init__.py",
+        "app.py",
+        "sitecustomize.py",
+    ],
+)
+def test_main_full_runtime_changes_select_unit_integration_and_contract(path: str) -> None:
+    result = guardrail_targets.classify_changes([path], read_patch=lambda _path: "")
+    outputs = guardrail_targets.plan_main_full_outputs([path], classification=result)
+
+    assert outputs["run_unit"] == "true"
+    assert outputs["run_integration"] == "true"
+    assert outputs["run_contract"] == "true"
+    assert outputs["integration_pytest_targets"]
+    assert outputs["contract_pytest_targets"] == "tests/contract"
+
+
+@pytest.mark.parametrize("paths", [["README.md"], ["docs/guide.md"], ["README.md", "docs/guide.md"]])
+def test_main_full_docs_only_still_skips_test_suites(paths: list[str]) -> None:
+    result = guardrail_targets.classify_changes(paths, read_patch=lambda _path: "")
+    outputs = guardrail_targets.plan_main_full_outputs(paths, classification=result)
+
+    assert outputs["docs_only"] == "true"
+    for flag in ("run_lint", "run_unit", "run_integration", "run_contract", "run_property"):
+        assert outputs[flag] == "false", outputs
+
+
 def test_guardrail_targets_main_dispatches_classify_changes_json(monkeypatch) -> None:
     calls: list[tuple[list[str], bool]] = []
 
@@ -355,6 +456,7 @@ def test_guardrail_targets_main_dispatches_classify_changes_json(monkeypatch) ->
         return {
             "docs_only": False,
             "python_code": False,
+            "python_test_inputs": False,
             "ci_files": False,
             "guardrail_truth_sources": True,
             "workflow_surface": True,
@@ -409,6 +511,7 @@ def test_guardrail_targets_cli_supports_merge_group_short_circuit() -> None:
     payload = json.loads(result.stdout)
     assert payload["flags"]["docs_only"] is False
     assert payload["flags"]["python_code"] is True
+    assert payload["flags"]["python_test_inputs"] is True
     assert payload["flags"]["ci_files"] is True
     assert payload["flags"]["guardrail_truth_sources"] is True
     assert payload["reasons"]["event_name"] == ["merge_group"]
