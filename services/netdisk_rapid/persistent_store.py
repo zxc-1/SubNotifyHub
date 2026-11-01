@@ -15,11 +15,13 @@ from core.data_paths import resolve_file_with_data_fallback
 from core.db.aiosqlite_lifecycle import close_aiosqlite_connection
 from core.logging import get_biz_logger_adapter
 from domain.netdisk_connections.enums import RouteMode
+from services.netdisk_rapid import persistent_batch_state
 from services.netdisk_rapid.errors import NetdiskRapidError
 from services.netdisk_rapid.models import (
     BatchExpansionStatus,
     BatchItemRecord,
     BatchStatus,
+    BatchTaskPatch,
     BatchTaskRecord,
     LinkCacheRecord,
     MaterialCacheKey,
@@ -37,9 +39,11 @@ from services.netdisk_rapid.models import (
     TransferTaskRecord,
 )
 from services.netdisk_rapid.sanitization import redact_sensitive_text
+from services.netdisk_rapid.store_queries import find_batch_task, initialize_query_indexes, query_page
 from services.netdisk_rapid.task_store import (
     AsyncInMemoryNetdiskRapidStore,
     TaskStatusFilter,
+    _apply_batch_patch,
     _apply_task_patch,
     _lifecycle_matches,
     _resource_not_owned,
@@ -164,13 +168,16 @@ class PersistentNetdiskRapidStore(AsyncInMemoryNetdiskRapidStore):
 
     async def update_task(self, task_id: str, patch: TransferTaskPatch) -> TransferTaskRecord:
         async with self._lock_for(f"task:{task_id}"):
-            current = await self.get_task(task_id)
-            if current is None:
-                raise KeyError(task_id)
-            self._tasks[task_id] = current
-            updated = await super().update_task(task_id, patch)
-            await self._put("task", task_id, _task_without_plain_secret(updated))
-            return updated
+            while True:
+                row = await self._get("task", task_id)
+                if row is None:
+                    raise KeyError(task_id)
+                updated = _apply_task_patch(self._decode_task_with_local_secret(row), patch)
+                key = ("task", task_id)
+                if await self._compare_and_update_kv({key: row}, {key: _task_without_plain_secret(updated)}):
+                    self._tasks[task_id] = updated
+                    self._notify_task_change(updated, "task.updated")
+                    return updated
 
     async def compare_and_update_task(self, expected: TransferTaskRecord, patch: TransferTaskPatch, *, kv_expected=None, kv_updates=None) -> TransferTaskRecord:
         row = await self._get("task", expected.task_id)
@@ -207,8 +214,10 @@ class PersistentNetdiskRapidStore(AsyncInMemoryNetdiskRapidStore):
         status: TaskStatusFilter,
         order: str = "asc",
     ) -> tuple[tuple[TransferTaskRecord, ...], str | None]:
-        await self._load_all_tasks()
-        return await super().list_tasks(limit=limit, cursor=cursor, status=status, order=order)
+        # 和内存实现一致：任务列表在状态筛选之前定位 cursor（翻页期间 cursor 任务状态变了，下一页仍从它之后接着走）。
+        async with self._connection() as conn:
+            rows, next_cursor = await query_page(conn, kind="task", limit=limit, cursor=cursor, status=status, order=order, cursor_before_filter=True)
+        return tuple(self._decode_task_with_local_secret(row) for row in rows), next_cursor
 
     async def count_tasks_by_status(self) -> dict[str, int]:
         # 直接在库里聚合，避免为了计数再解码一遍全量任务。
@@ -219,6 +228,20 @@ class PersistentNetdiskRapidStore(AsyncInMemoryNetdiskRapidStore):
             )
             rows = await cursor.fetchall()
         return _status_counts((row["status"], int(row["total"])) for row in rows)
+
+    def _decode_task_with_local_secret(self, payload) -> TransferTaskRecord:
+        record = _decode_task(payload)
+        local = self._tasks.get(record.task_id)
+        if local is not None and local.source_password is not None:
+            record = replace(
+                record, source_password=local.source_password, source_password_required=local.source_password_required or record.source_password_required
+            )
+        return record
+
+    async def find_batch_task(self, *, batch_id: str, source_identity: str, target_type: str, target_cid: str) -> TransferTaskRecord | None:
+        async with self._connection() as conn:
+            row = await find_batch_task(conn, batch_id=batch_id, source_identity=source_identity, target_type=target_type, target_cid=target_cid)
+        return self._decode_task_with_local_secret(row) if row is not None else None
 
     async def _load_all_tasks(self) -> None:
         in_memory = dict(self._tasks)
@@ -278,74 +301,51 @@ class PersistentNetdiskRapidStore(AsyncInMemoryNetdiskRapidStore):
         cursor: str | None,
         status: str | None,
     ) -> tuple[tuple[BatchTaskRecord, ...], str | None]:
-        self._batches = {batch.batch_id: batch for _key, payload in await self._list_kind("batch") if (batch := _decode_batch(payload))}
-        return await super().list_batches(limit=limit, cursor=cursor, status=status)
+        async with self._connection() as conn:
+            rows, next_cursor = await query_page(conn, kind="batch", limit=limit, cursor=cursor, status=status)
+        return tuple(_decode_batch(row) for row in rows), next_cursor
 
     async def update_batch(self, batch_id: str, patch) -> BatchTaskRecord:
         async with self._lock_for(f"batch:{batch_id}"):
-            current = await self.get_batch(batch_id)
-            if current is None:
-                raise KeyError(batch_id)
-            self._batches[batch_id] = current
-            updated = await super().update_batch(batch_id, patch)
-            await self._put("batch", batch_id, updated)
-            return updated
+            while True:
+                row = await self._get("batch", batch_id)
+                if row is None:
+                    raise KeyError(batch_id)
+                updated = _apply_batch_patch(_decode_batch(row), patch)
+                key = ("batch", batch_id)
+                if await self._compare_and_update_kv({key: row}, {key: updated}):
+                    self._batches[batch_id] = updated
+                    return updated
+
+    async def compare_and_update_batch(self, expected: BatchTaskRecord, patch: BatchTaskPatch) -> BatchTaskRecord:
+        row = await self._get("batch", expected.batch_id)
+        if row is None or _decode_batch(row) != expected:
+            raise NetdiskRapidError("BATCH_UPDATE_CONFLICT", "batch changed during submission")
+        updated = _apply_batch_patch(_decode_batch(row), patch)
+        key = ("batch", expected.batch_id)
+        if not await self._compare_and_update_kv({key: row}, {key: updated}):
+            raise NetdiskRapidError("BATCH_UPDATE_CONFLICT", "batch changed during submission")
+        self._batches[expected.batch_id] = updated
+        return updated
 
     async def upsert_batch_item(self, record: BatchItemRecord) -> BatchItemRecord:
-        async with self._lock_for(f"batch:{record.batch_id}"):
-            await self._load_batch_items(record.batch_id)
-            stored = await super().upsert_batch_item(record)
-            await self._put("batch_item", _batch_item_key_text(stored.batch_id, stored.source_identity, stored.target_type, stored.target_cid), stored)
-            return stored
+        return await persistent_batch_state.upsert_batch_item(self, record)
 
     async def list_batch_items(self, batch_id: str) -> tuple[BatchItemRecord, ...]:
-        await self._load_batch_items(batch_id)
-        return await super().list_batch_items(batch_id)
+        async with self._connection() as conn:
+            return await persistent_batch_state.list_batch_items(conn, batch_id)
 
     async def recompute_batch_counters(self, batch_id: str) -> BatchTaskRecord:
-        async with self._lock_for(f"batch:{batch_id}"):
-            batch = await self.get_batch(batch_id)
-            if batch is None:
-                raise KeyError(batch_id)
-            self._batches[batch_id] = batch
-            await self._load_batch_items(batch_id)
-            updated = await super().recompute_batch_counters(batch_id)
-            await self._put("batch", batch_id, updated)
-            return updated
+        return await persistent_batch_state.recompute_batch(self, batch_id, include_status=False)
+
+    async def recompute_batch_status(self, batch_id: str) -> BatchTaskRecord:
+        return await persistent_batch_state.recompute_batch(self, batch_id, include_status=True)
+
+    async def sync_batch_child(self, record: TransferTaskRecord) -> BatchTaskRecord | None:
+        return await persistent_batch_state.sync_batch_child(self, record)
 
     async def reset_retryable_batch_children(self, batch_id: str) -> tuple[BatchItemRecord, ...]:
-        async with self._lock_for(f"batch:{batch_id}"):
-            batch = await self.get_batch(batch_id)
-            if batch is None:
-                raise KeyError(batch_id)
-            self._batches[batch_id] = batch
-            await self._load_batch_items(batch_id)
-            changed: list[BatchItemRecord] = []
-            for key, item in list(self._batch_items.items()):
-                if key[0] != batch_id or item.status not in {TaskStatus.FAILED, TaskStatus.CANCELLED}:
-                    continue
-                updated = BatchItemRecord(
-                    item.batch_id,
-                    item.source_identity,
-                    item.target_type,
-                    item.target_cid,
-                    item.source_path,
-                    TaskStatus.PENDING,
-                    item.created_at,
-                    datetime.now(UTC),
-                    task_id=item.task_id,
-                    size=item.size,
-                    source_entry_ref=item.source_entry_ref,
-                    source_entry_path=item.source_entry_path,
-                )
-                self._batch_items[key] = updated
-                await self._put("batch_item", _batch_item_key_text(updated.batch_id, updated.source_identity, updated.target_type, updated.target_cid), updated)
-                changed.append(updated)
-            await super().recompute_batch_counters(batch_id)
-            batch = self._batches.get(batch_id)
-            if batch is not None:
-                await self._put("batch", batch_id, batch)
-            return tuple(changed)
+        return await persistent_batch_state.reset_retryable_batch_children(self, batch_id)
 
     async def save_material_record(self, record: MaterialCacheRecord) -> MaterialCacheRecord:
         await super().save_material_record(record)
@@ -797,12 +797,6 @@ class PersistentNetdiskRapidStore(AsyncInMemoryNetdiskRapidStore):
             return False
         return True
 
-    async def _load_batch_items(self, batch_id: str) -> None:
-        for _key, payload in await self._list_kind("batch_item"):
-            item = _decode_batch_item(payload)
-            if item.batch_id == batch_id:
-                self._batch_items[(item.batch_id, item.source_identity, item.target_type, item.target_cid)] = item
-
     async def _load_temp_owners(self, resource_id: str | None = None) -> None:
         for _key, payload in await self._list_kind("temp_owner"):
             owner = _decode_owner(payload)
@@ -863,13 +857,42 @@ class PersistentNetdiskRapidStore(AsyncInMemoryNetdiskRapidStore):
             raise RuntimeError("aiosqlite is required for PersistentNetdiskRapidStore")
         await self._ensure_connection_initialized()
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
-        conn = await aiosqlite.connect(self._db_path)
+        conn = await self._open_connection()
         try:
             conn.row_factory = aiosqlite.Row
             await conn.execute("PRAGMA busy_timeout=5000")
             yield conn
         finally:
-            await close_aiosqlite_connection(conn)
+            await self._close_connection(conn)
+
+    async def _open_connection(self):
+        opening = asyncio.ensure_future(aiosqlite.connect(self._db_path))
+        try:
+            return await asyncio.shield(opening)
+        except asyncio.CancelledError:
+            # Opening owns a thread before its await completes. Repeated caller
+            # cancellation must not detach that thread from connection cleanup.
+            while not opening.done():
+                try:
+                    await asyncio.shield(opening)
+                except asyncio.CancelledError:
+                    continue
+            conn = opening.result()
+            await self._close_connection(conn)
+            raise
+
+    @staticmethod
+    async def _close_connection(conn):
+        closing = asyncio.create_task(close_aiosqlite_connection(conn))
+        cancelled = False
+        while not closing.done():
+            try:
+                await asyncio.shield(closing)
+            except asyncio.CancelledError:
+                cancelled = True
+        closing.result()
+        if cancelled:
+            raise asyncio.CancelledError
 
     async def _ensure_connection_initialized(self) -> None:
         if self._connection_initialized:
@@ -878,7 +901,7 @@ class PersistentNetdiskRapidStore(AsyncInMemoryNetdiskRapidStore):
             if self._connection_initialized:
                 return
             self._db_path.parent.mkdir(parents=True, exist_ok=True)
-            conn = await aiosqlite.connect(self._db_path)
+            conn = await self._open_connection()
             try:
                 conn.row_factory = aiosqlite.Row
                 # 先设置 busy_timeout，确保并发首次连接在切换 WAL/建表期间等待而非立即抛 database is locked。
@@ -896,10 +919,11 @@ class PersistentNetdiskRapidStore(AsyncInMemoryNetdiskRapidStore):
                     """
                 )
                 await conn.execute("CREATE INDEX IF NOT EXISTS idx_netdisk_rapid_kv_kind ON netdisk_rapid_kv(kind)")
+                await initialize_query_indexes(conn)
                 await conn.commit()
                 self._connection_initialized = True
             finally:
-                await close_aiosqlite_connection(conn)
+                await self._close_connection(conn)
 
 
 def _encode(value: Any) -> Any:
