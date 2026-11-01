@@ -34,6 +34,47 @@ TargetType = Literal["115_normal", "115_open"]
 
 
 class NativeTaskServiceMixin:
+    async def _compensate_native_submission(self, *, owner_type, owner_id, record, secret_ref, original_error):
+        try:
+            getter = self.store.get_task if owner_type == "task" else self.store.get_batch
+            current = await getter(owner_id)
+            if current is not None:
+                if record is None:
+                    return
+                if owner_type == "task":
+                    await self.store.compare_and_update_task(
+                        record,
+                        TransferTaskPatch(
+                            status=TaskStatus.FAILED,
+                            source_secret_ref=None,
+                            error_code="TASK_SUBMIT_FAILED",
+                            error_message="task could not be scheduled",
+                        ),
+                    )
+                else:
+                    await self.store.compare_and_update_batch(
+                        record,
+                        BatchTaskPatch(
+                            status=BatchStatus.FAILED,
+                            expansion_status=BatchExpansionStatus.FAILED,
+                            source_secret_ref=None,
+                            error_code="BATCH_SUBMIT_FAILED",
+                            error_message="batch could not be scheduled",
+                        ),
+                    )
+        except NetdiskRapidError as exc:
+            if exc.code not in {"TASK_RETRY_CONFLICT", "BATCH_UPDATE_CONFLICT"}:
+                original_error.add_note(f"native submission compensation failed: {type(exc).__name__}")
+            return
+        except BaseException as exc:
+            original_error.add_note(f"native submission compensation failed: {type(exc).__name__}")
+            return
+        if secret_ref is not None and self.task_secret_service is not None:
+            try:
+                await self.task_secret_service.delete(secret_ref)
+            except BaseException as exc:
+                original_error.add_note(f"native submission secret compensation failed: {type(exc).__name__}")
+
     async def _compensate_retry_state(self, record, updated, acquired, cancel_marker):
         if getattr(self, "native_only", False):
             latest = await self.store.get_task(record.task_id)
@@ -310,18 +351,17 @@ class NativeTaskServiceMixin:
                         source_entry_path=source_entry_path,
                     )
                 await self.store.upsert_batch_item(item)
-            await self.store.recompute_batch_counters(batch_id)
             batch_error_code = None
             if failed_children:
                 batch_error_code = "NATIVE_MULTI_TARGET_PARTIAL" if created_task_ids else "NATIVE_MULTI_TARGET_SUBMIT_FAILED"
             await self.store.update_batch(
                 batch_id,
                 BatchTaskPatch(
-                    status=BatchStatus.RUNNING if created_task_ids else BatchStatus.FAILED,
                     error_code=batch_error_code,
                     error_message=("one or more native target tasks could not be created" if failed_children else None),
                 ),
             )
+            await self.store.recompute_batch_status(batch_id)
             if batch_secret_ref is not None and self.task_secret_service is not None:
                 await self.task_secret_service.delete(batch_secret_ref)
                 await self.store.update_batch(batch_id, BatchTaskPatch(source_secret_ref=None))
@@ -364,6 +404,7 @@ class NativeTaskServiceMixin:
         task_id = f"netdisk-rapid-{uuid.uuid4().hex}"
         route = await self._snapshot_route(task_id, provider_id, requested_source_account_id, requested_target_account_id)
         secret_ref = await self._put_task_secret(task_id, provider_id, password)
+        record = None
         try:
             accepted_at = _now()
             record = TransferTaskRecord(
@@ -392,12 +433,11 @@ class NativeTaskServiceMixin:
                 source_credential_revision=getattr(route, "source_credential_revision", None),
                 target_credential_revision=getattr(route, "target_credential_revision", None),
             )
-            await self.store.create_task(record)
+            record = await self.store.create_task(record)
             await self.store.append_attempt(task_id, TransferAttemptRecord(TransferMode.REJECT, phase="submit", run_no=record.run_no))
             await self._enqueue(task_id)
-        except BaseException:
-            if secret_ref is not None and self.task_secret_service is not None:
-                await self.task_secret_service.delete(secret_ref)
+        except BaseException as original_error:
+            await self._compensate_native_submission(owner_type="task", owner_id=task_id, record=record, secret_ref=secret_ref, original_error=original_error)
             raise
         return RapidSubmitReceipt(task_id, "task", "pending", accepted_at)
 
@@ -447,12 +487,11 @@ class NativeTaskServiceMixin:
             concurrency=effective.concurrency,
         )
         try:
-            await self.store.create_batch(batch)
+            batch = await self.store.create_batch(batch)
             if self.batch_worker is not None and hasattr(self.batch_worker, "enqueue_batch"):
                 await self.batch_worker.enqueue_batch(batch_id)
-        except BaseException:
-            if secret_ref is not None and self.task_secret_service is not None:
-                await self.task_secret_service.delete(secret_ref)
+        except BaseException as original_error:
+            await self._compensate_native_submission(owner_type="batch", owner_id=batch_id, record=batch, secret_ref=secret_ref, original_error=original_error)
             raise
         return RapidBatchSubmitReceipt(batch_id, "batch", "pending", "pending", None, 0, accepted_at)
 

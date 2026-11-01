@@ -10,6 +10,8 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from urllib.parse import urlparse
 
+from services.netdisk_rapid.batch_state import RUNNING_TASK_STATUSES as _RUNNING_TASK_STATUSES
+from services.netdisk_rapid.batch_state import batch_item_key, prepare_batch_item, summarize_batch, sync_batch_item
 from services.netdisk_rapid.errors import NetdiskRapidError
 from services.netdisk_rapid.models import (
     UNSET_PATCH_VALUE,
@@ -197,6 +199,14 @@ class AsyncInMemoryNetdiskRapidStore:
     async def count_tasks_by_status(self) -> dict[str, int]:
         return _status_counts((record.status.value, 1) for record in self._tasks.values())
 
+    async def find_batch_task(self, *, batch_id: str, source_identity: str, target_type: str, target_cid: str) -> TransferTaskRecord | None:
+        matches = (
+            record
+            for record in self._tasks.values()
+            if (record.batch_id, record.source_identity, record.target_type, record.target_cid) == (batch_id, source_identity, target_type, target_cid)
+        )
+        return min(matches, key=lambda record: (record.created_at, record.task_id), default=None)
+
     async def append_attempt(self, task_id: str, attempt: TransferAttemptRecord) -> TransferAttemptRecord:
         self._require_task(task_id)
         sanitized = _sanitize_attempt(attempt)
@@ -237,11 +247,22 @@ class AsyncInMemoryNetdiskRapidStore:
         self._batches[batch_id] = updated
         return updated
 
+    async def compare_and_update_batch(self, expected: BatchTaskRecord, patch: BatchTaskPatch) -> BatchTaskRecord:
+        current = self._batches.get(expected.batch_id)
+        if current != expected:
+            raise NetdiskRapidError("BATCH_UPDATE_CONFLICT", "batch changed during submission")
+        updated = _apply_batch_patch(current, patch)
+        self._batches[expected.batch_id] = updated
+        return updated
+
     async def upsert_batch_item(self, record: BatchItemRecord) -> BatchItemRecord:
-        key = _batch_item_key(record.batch_id, record.source_identity, record.target_type, record.target_cid)
+        key = batch_item_key(record)
         current = self._batch_items.get(key)
-        stored = record if current is None else replace(record, created_at=current.created_at)
+        task = self._tasks.get(record.task_id) if record.task_id else None
+        stored = prepare_batch_item(record, current, task)
         self._batch_items[key] = _sanitize_batch_item(stored)
+        if record.batch_id in self._batches:
+            self._summarize_batch(record.batch_id)
         return self._batch_items[key]
 
     async def list_batch_items(self, batch_id: str) -> tuple[BatchItemRecord, ...]:
@@ -253,29 +274,26 @@ class AsyncInMemoryNetdiskRapidStore:
         )
 
     async def recompute_batch_counters(self, batch_id: str) -> BatchTaskRecord:
+        return self._summarize_batch(batch_id, include_status=False)
+
+    async def recompute_batch_status(self, batch_id: str) -> BatchTaskRecord:
+        return self._summarize_batch(batch_id)
+
+    async def sync_batch_child(self, record: TransferTaskRecord) -> BatchTaskRecord | None:
+        latest = self._tasks.get(record.task_id)
+        if latest is None or not latest.batch_id or latest.batch_id != record.batch_id:
+            return None
+        for key, item in tuple(self._batch_items.items()):
+            if item.batch_id == latest.batch_id and item.task_id == latest.task_id:
+                self._batch_items[key] = sync_batch_item(item, latest)
+        if latest.batch_id in self._batches:
+            return self._summarize_batch(latest.batch_id)
+        return None
+
+    def _summarize_batch(self, batch_id: str, *, include_status: bool = True) -> BatchTaskRecord:
         batch = self._require_batch(batch_id)
-        items = await self.list_batch_items(batch_id)
-        discovered = len(items)
-        success = sum(1 for item in items if item.status is TaskStatus.SUCCESS)
-        failed = sum(1 for item in items if item.status is TaskStatus.FAILED)
-        skipped = sum(1 for item in items if item.status is TaskStatus.SKIPPED)
-        running = sum(1 for item in items if item.status in _RUNNING_TASK_STATUSES)
-        cancelled = sum(1 for item in items if item.status is TaskStatus.CANCELLED)
-        total_bytes = sum(_non_negative_int(item.size) for item in items)
-        processed_bytes = sum(_non_negative_int(item.size) for item in items if item.status in _TERMINAL_TASK_STATUSES)
-        updated = replace(
-            batch,
-            discovered_count=discovered,
-            runnable_count=discovered - skipped,
-            success_count=success,
-            failed_count=failed,
-            skipped_count=skipped,
-            running_count=running,
-            cancelled_count=cancelled,
-            total_bytes=total_bytes,
-            processed_bytes=processed_bytes,
-            updated_at=_now(),
-        )
+        items = tuple(item for key, item in self._batch_items.items() if key[0] == batch_id)
+        updated = summarize_batch(batch, items, include_status=include_status)
         self._batches[batch_id] = updated
         return updated
 
@@ -287,7 +305,7 @@ class AsyncInMemoryNetdiskRapidStore:
             updated = replace(item, status=TaskStatus.PENDING, error_code=None, error_message=None, updated_at=_now())
             self._batch_items[key] = updated
             changed.append(updated)
-        await self.recompute_batch_counters(batch_id)
+        self._summarize_batch(batch_id, include_status=False)
         return tuple(changed)
 
     def save_probe_failure(self, provider: str, share_id: str, error_code: str) -> None:
@@ -871,20 +889,6 @@ class AsyncInMemoryNetdiskRapidStore:
         )
 
 
-_RUNNING_TASK_STATUSES = {
-    TaskStatus.DETECTING,
-    TaskStatus.PROBING_NATIVE,
-    TaskStatus.RECEIVING,
-    TaskStatus.RESOLVING_OPENLIST,
-    TaskStatus.PREFLIGHTING,
-    TaskStatus.HASHING,
-    TaskStatus.RAPIDING,
-    TaskStatus.UPLOADING,
-    TaskStatus.MOVING,
-    TaskStatus.CLEANING,
-    TaskStatus.CANCEL_REQUESTED,
-}
-_TERMINAL_TASK_STATUSES = {TaskStatus.SUCCESS, TaskStatus.FAILED, TaskStatus.SKIPPED, TaskStatus.CANCELLED, TaskStatus.CLEANED}
 _TEMP_RESOURCE_HOLDING_TASK_STATUSES = {TaskStatus.PENDING, TaskStatus.AWAITING_CONFIRMATION, *_RUNNING_TASK_STATUSES}
 
 

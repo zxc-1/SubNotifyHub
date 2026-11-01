@@ -3,12 +3,15 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import re
+from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
+from core.exceptions.base import ConfigurationError
 from core.logging import get_biz_logger
 from core.task_registry import TaskRegistry, create_task_logged
 from domain.events import NotificationJob
 from domain.models import NotificationContent
+from notifier.aggregation_delivery import AggregationDelivery
 from settings.runtime import get_settings
 
 from ..episode_agg import format_episode_keys
@@ -240,6 +243,16 @@ def _build_merged_notification(
     )
 
 
+@dataclass(eq=False)
+class _PendingGroup:
+    key: str
+    items: List[NotificationContent]
+    window: float
+    wake: asyncio.Event = field(default_factory=asyncio.Event)
+    delivery: AggregationDelivery | None = None
+    task: asyncio.Task | None = None
+
+
 class AggregatingNotifier(Notifier):
     """
     简单的合并通知 Notifier：
@@ -258,7 +271,10 @@ class AggregatingNotifier(Notifier):
         self._window = float(getattr(s, "NOTIFIER_AGGREGATE_WINDOW", 0.0) or 0.0)
         self._max_items = int(getattr(s, "NOTIFIER_AGGREGATE_MAX_ITEMS", 20) or 20)
         self._lock = asyncio.Lock()
-        self._groups: Dict[str, List[NotificationContent]] = {}
+        self._groups: Dict[str, _PendingGroup] = {}
+        self._pending: set[_PendingGroup] = set()
+        self._closed = False
+        self._close_lock = asyncio.Lock()
 
     def _refresh_config(self) -> None:
         """Refresh window/max_items from the (reloadable) Settings singleton.
@@ -296,97 +312,159 @@ class AggregatingNotifier(Notifier):
         return f"episode:{lib}:{series_key}" if lib else f"episode::{series_key}"
 
     async def send(self, content: NotificationContent) -> None:
+        if self._closed:
+            # A handler may have captured this instance just before a reload.
+            # Keep that content deliverable without creating another timer.
+            await self._base.send(content)
+            return
         self._refresh_config()
         key = self._compute_group_key(content)
         if not key:
             await self._base.send(content)
             return
 
-        items_to_flush: Optional[List[NotificationContent]] = None
-
+        flush_now = False
+        inline = False
         async with self._lock:
             group = self._groups.get(key)
-
-            # First item: start a new group and schedule a flush.
             if group is None:
-                group = [content]
+                group = _PendingGroup(key, [content], self._window)
                 self._groups[key] = group
+                self._pending.add(group)
                 metrics.inc("notify_aggregate_started")
                 biz.detail("开始聚合剧集通知", series=content.series_name, window=f"{self._window:.1f}s")
-                flush_coro = self._flush_later(key)
-                try:
-                    if self._task_registry is not None:
-                        # TaskRegistry will track/cancel tasks on shutdown.
-                        await self._task_registry.create_task(flush_coro, name=f"agg_flush:{key}")
-                    else:
-                        # Best-effort local tracking when registry is not available.
-                        t = create_task_logged(flush_coro, name=f"agg_flush:{key}", log=biz)
-                        self._local_tasks.add(t)
-                        t.add_done_callback(lambda _t: self._local_tasks.discard(_t))
-                except (RuntimeError, ValueError) as e:
-                    try:
-                        flush_coro.close()
-                    except (RuntimeError, AttributeError):
-                        pass
-                    items_to_flush = self._groups.pop(key, None)
-                    biz.detail("创建聚合定时任务失败，已退化为立即发送", key=key, 原因=type(e).__name__)
-                else:
-                    return
+                inline = await self._schedule_group(group)
             else:
-                # Existing group: append and possibly flush immediately.
-                group.append(content)
+                group.items.append(content)
                 metrics.inc("notify_aggregate_appended")
-                biz.detail("聚合剧集追加一集", series=content.series_name, count=len(group))
-                if len(group) >= self._max_items:
-                    items_to_flush = self._groups.pop(key, None)
+                biz.detail("聚合剧集追加一集", series=content.series_name, count=len(group.items))
+                if len(group.items) >= self._max_items:
+                    self._groups.pop(key, None)
+                    group.wake.set()
+                    flush_now = True
+        if inline:
+            assert group.task is not None
+            # Close owns this short-lived send, never its potentially long-lived
+            # caller. A close cancellation is handled by the delivery owner.
+            results = await asyncio.shield(asyncio.gather(group.task, return_exceptions=True))
+            result = results[0]
+            if isinstance(result, asyncio.CancelledError):
+                if group.delivery is None or not group.delivery.resolved:
+                    raise RuntimeError("aggregate immediate delivery cancelled before recovery")
+            elif isinstance(result, BaseException):
+                raise result
+        elif flush_now and group.task is not None:
+            await asyncio.shield(group.task)
+        else:
+            # Start ownership/cancellation handling before acknowledging the item.
+            await asyncio.sleep(0)
 
-        if items_to_flush:
-            await self._flush_group(key, items_to_flush)
-
-    async def _flush_later(self, key: str) -> None:
+    async def _schedule_group(self, group: _PendingGroup) -> bool:
+        """Register a timer, returning whether its caller must await fallback."""
+        flush_coro = self._flush_later(group)
         try:
-            await asyncio.sleep(self._window)
+            if self._task_registry is not None:
+                task = await self._task_registry.create_task(flush_coro, name=f"agg_flush:{group.key}")
+            else:
+                task = create_task_logged(flush_coro, name=f"agg_flush:{group.key}", log=biz)
+            group.task = task
+            self._local_tasks.add(task)
+            task.add_done_callback(self._local_tasks.discard)
+            return False
+        except asyncio.CancelledError:
+            flush_coro.close()
+            self._groups.pop(group.key, None)
+            group.delivery = AggregationDelivery(self._base, _merge_group_items(group.items), group_key=group.key)
+            try:
+                await group.delivery.preserve(reason="aggregate_cancelled")
+            finally:
+                if group.delivery.resolved:
+                    self._pending.discard(group)
+            raise
+        except (ConfigurationError, RuntimeError, ValueError) as exc:
+            flush_coro.close()
+            self._groups.pop(group.key, None)
+            group.wake.set()
+            immediate_coro = self._flush_later(group)
+            try:
+                group.task = asyncio.create_task(immediate_coro, name=f"agg_immediate:{group.key}")
+            except BaseException:
+                immediate_coro.close()
+                raise
+            self._local_tasks.add(group.task)
+            group.task.add_done_callback(self._local_tasks.discard)
+            biz.detail("创建聚合定时任务失败，已退化为立即发送", key=group.key, 原因=type(exc).__name__)
+            return True
+
+    async def _detach_group(self, group: _PendingGroup) -> None:
+        async with self._lock:
+            if self._groups.get(group.key) is group:
+                self._groups.pop(group.key)
+        if group.delivery is None:
+            group.delivery = AggregationDelivery(self._base, _merge_group_items(group.items), group_key=group.key)
+
+    async def _flush_later(self, group: _PendingGroup) -> None:
+        try:
+            try:
+                await asyncio.wait_for(group.wake.wait(), timeout=group.window)
+            except TimeoutError:
+                pass
+            await self._detach_group(group)
+            assert group.delivery is not None
+            await group.delivery.send()
+        except asyncio.CancelledError:
+            await self._detach_group(group)
+            assert group.delivery is not None
+            await group.delivery.preserve(reason="aggregate_cancelled")
+            raise
+        finally:
+            if group.delivery is not None and group.delivery.resolved:
+                self._pending.discard(group)
+
+    async def aclose(self, *, timeout: float = 20.0) -> None:
+        async with self._close_lock:
+            self._closed = True
             async with self._lock:
-                items = self._groups.pop(key, None)
-            if items:
-                await self._flush_group(key, items)
-        except Exception as e:
-            # NOTE: flush runs in a background task; if it fails we must log loudly
-            # otherwise users only see 'notify: sent' but no actual delivery.
-            biz.warn(
-                "⚠️ 聚合通知定时发送失败（可能导致通知未送达）：详情见字段。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-                key=key,
-                原因=type(e).__name__,
-                exc_info=True,
-            )
+                pending = tuple(self._pending)
+                for group in pending:
+                    group.wake.set()
+                self._groups.clear()
+            tasks = {group.task for group in pending if group.task is not None and not group.task.done()}
+            if tasks:
+                try:
+                    _, unfinished = await asyncio.wait(tasks, timeout=max(0, timeout))
+                except asyncio.CancelledError:
+                    for task in tasks:
+                        task.cancel()
+                    await asyncio.gather(*tasks, return_exceptions=True)
+                    raise
+                for task in unfinished:
+                    task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+            # A strict deadletter I/O failure or a task cancelled before startup
+            # keeps the group owned here, so close can retry persistence visibly.
+            for group in tuple(self._pending):
+                await self._detach_group(group)
+                assert group.delivery is not None
+                await group.delivery.preserve(reason="aggregate_shutdown")
+                self._pending.discard(group)
 
-    async def _flush_group(self, key: str, items: List[NotificationContent]) -> None:
-        if not items:
-            return
 
-        if len(items) == 1:
-            await self._base.send(items[0])
-            return
-
-        items_sorted = _sort_episode_items(items)
-        first = items_sorted[0]
-        total = len(items_sorted)
-        series_name = first.series_name or "未知剧集"
-        ep_keys = _extract_episode_keys(items_sorted)
-        details_str: Optional[str] = format_episode_keys(ep_keys) if ep_keys else None
-        text = _build_aggregated_text(first, total=total, details_str=details_str)
-        display_title = _build_display_title(series_name, details_str)
-        merged_media_key = _build_merged_media_key(first, items_sorted, ep_keys, series_name=series_name)
-        merged = _build_merged_notification(
-            first,
-            items_sorted,
-            text=text,
-            display_title=display_title,
-            merged_media_key=merged_media_key,
-        )
-
-        metrics.inc("notify_aggregated_groups")
-        metrics.inc("notify_aggregated_items", len(items_sorted))
-
-        biz.detail("发送聚合通知", series=series_name, total=total)
-        await self._base.send(merged)
+def _merge_group_items(items: List[NotificationContent]) -> NotificationContent:
+    if len(items) == 1:
+        return items[0]
+    items_sorted = _sort_episode_items(items)
+    first = items_sorted[0]
+    series_name = first.series_name or "未知剧集"
+    ep_keys = _extract_episode_keys(items_sorted)
+    details_str = format_episode_keys(ep_keys) if ep_keys else None
+    metrics.inc("notify_aggregated_groups")
+    metrics.inc("notify_aggregated_items", len(items_sorted))
+    biz.detail("发送聚合通知", series=series_name, total=len(items_sorted))
+    return _build_merged_notification(
+        first,
+        items_sorted,
+        text=_build_aggregated_text(first, total=len(items_sorted), details_str=details_str),
+        display_title=_build_display_title(series_name, details_str),
+        merged_media_key=_build_merged_media_key(first, items_sorted, ep_keys, series_name=series_name),
+    )
