@@ -19,10 +19,11 @@ from core.runtime_env import get_data_fallback_root
 from core.suppress import suppress
 
 try:
-    from PIL import Image, ImageChops  # type: ignore
+    from PIL import Image, ImageChops, ImageStat  # type: ignore
 except ModuleNotFoundError:  # pragma: no cover
     Image = None  # type: ignore
     ImageChops = None  # type: ignore
+    ImageStat = None  # type: ignore
 
 
 def _require_pil() -> None:
@@ -183,6 +184,9 @@ _SHEET_ROW_TOLERANCE = 0.15
 _SHEET_MIN_ROW_GAP = 0.08
 _SHEET_CELL_INSET = 0.04
 _SHEET_DARK_BORDER = 40
+# 扫描黑边：取景窗边缘近乎纯黑（平均亮度 <40 且标准差 <8）的整行 / 整列，每边至多去掉 6%；更宽的纯黑多半是画面本身
+_SCAN_BORDER_MAX = 0.06
+_SCAN_BORDER_FLAT = 8
 
 
 def _column_edge_profile(img: Image.Image) -> list[float]:
@@ -298,6 +302,39 @@ def _trim_dark_border(img: Image.Image) -> Image.Image:
     return img.crop(box)
 
 
+def _uniform_dark_run(gray: Image.Image, side: str) -> int:
+    """从 side 这条边往里连续几行 / 列近乎纯黑；超过 _SCAN_BORDER_MAX 时当作画面本身，返回 0。"""
+    w, h = gray.size
+    limit = int((w if side in ("left", "right") else h) * _SCAN_BORDER_MAX)
+    for i in range(limit + 1):
+        box = {"left": (i, 0, i + 1, h), "right": (w - 1 - i, 0, w - i, h), "top": (0, i, w, i + 1), "bottom": (0, h - 1 - i, w, h - i)}[side]
+        stat = ImageStat.Stat(gray.crop(box))
+        if not (stat.mean[0] < _SHEET_DARK_BORDER and stat.stddev[0] < _SCAN_BORDER_FLAT):
+            return i
+    return 0
+
+
+def _trim_scan_border(img: Image.Image) -> Image.Image:
+    """去掉取景窗四边的扫描黑边；没有黑边时返回原对象。"""
+    gray = img.convert("L")
+    w, h = gray.size
+    left, right, top, bottom = (_uniform_dark_run(gray, side) for side in ("left", "right", "top", "bottom"))
+    if not (left or right or top or bottom):
+        return img
+    return img.crop((left, top, w - right, h - bottom))
+
+
+def _center_crop_to_ratio(img: Image.Image, ratio: float) -> Image.Image:
+    iw, ih = img.size
+    if iw / ih > ratio:
+        new_w = int(ih * ratio)
+        left = (iw - new_w) // 2
+        return img.crop((left, 0, left + new_w, ih))
+    new_h = int(iw / ratio)
+    top = (ih - new_h) // 2
+    return img.crop((0, top, iw, top + new_h))
+
+
 def _crop_left(img: Image.Image, new_w: int) -> int:
     """横图裁成 new_w 宽时的左边界：DVD 封套贴右取正面；16:9 摊平封套取书脊右侧那段的正中；其余居中。"""
     iw = img.size[0]
@@ -311,7 +348,7 @@ def _crop_left(img: Image.Image, new_w: int) -> int:
 
 def _resize_cover(img: Image.Image, w: int, h: int) -> Image.Image:
     """裁满目标尺寸（cover）。默认居中裁切；DVD 封套取右侧正面（日版封套惯例：正面在右）；
-    截图拼版先裁出中间一格并去掉格子里的黑边。"""
+    截图拼版先裁出中间一格并去掉格子里的黑边；取景窗边缘的扫描黑边最后去掉。"""
     img = img.convert("RGB")
     cell = _contact_sheet_cell(img)
     if cell is not None:
@@ -334,6 +371,10 @@ def _resize_cover(img: Image.Image, w: int, h: int) -> Image.Image:
         top = (ih - new_h) // 2
         img = img.crop((0, top, iw, top + new_h))
 
+    trimmed = _trim_scan_border(img)
+    if trimmed is not img:
+        # 正面已经取好，去掉黑边后在剩下的画面里居中取最大的 w:h
+        img = _center_crop_to_ratio(trimmed, target_ratio)
     return img.resize((w, h), Image.LANCZOS)
 
 
@@ -346,7 +387,8 @@ def _safe_ext(fmt: str) -> str:
 # 裁切规则版本：改了 _resize_cover 的取景或封面候选就加 1。旧版本的缓存文件不再命中（按需重新下载裁切），
 # 由 ensure_cache_limits 的 LRU 按时间淘汰。v2：DVD 封套取右侧正面。v3：截图拼版裁中间一格；封套峰值门槛降到 0.5。
 # v4：mgstage 改用官方正面图；16:9 摊平封套取书脊右侧；没有信息栏的 2 行拼版；拼版格子去黑边。
-_CROP_RULE_VERSION = "c4"
+# v5：取景窗边缘的扫描黑边去掉（每边至多 6%）。c2–c4 都没上线过。
+_CROP_RULE_VERSION = "c5"
 
 # 规则升级后，covers/ 下其它目录（旧版不带版本号的 {w}x{h}/、c2、c3…）再也不会被读到，
 # 原来只能等 LRU 超限才淘汰。进程里第一次取封面时在线程里清一次；都是派生缓存，删了按需重建。

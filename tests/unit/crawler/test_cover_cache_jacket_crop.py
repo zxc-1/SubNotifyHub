@@ -178,6 +178,63 @@ def test_black_bar_inside_thumbnail_is_trimmed_before_cropping() -> None:
     assert _single_cell(out)
 
 
+def _dark_edges(img: Image.Image) -> list[str]:
+    """四边最外 1.5% 的带里平均亮度低于 40 的边：没去掉的黑边。"""
+    gray = img.convert("L")
+    w, h = gray.size
+    bw, bh = max(1, int(w * 0.015)), max(1, int(h * 0.015))
+    bands = {"left": (0, 0, bw, h), "right": (w - bw, 0, w, h), "top": (0, 0, w, bh), "bottom": (0, h - bh, w, h)}
+    return [side for side, box in bands.items() if ImageStat.Stat(gray.crop(box)).mean[0] < 40]
+
+
+def test_scan_border_on_the_front_panel_is_trimmed() -> None:
+    # 2026-11-01 逐张量验收环境的 112 张封面：4155xx 一批 800×538 封套右、上、下带 7–10 px 的纯黑扫描边，
+    # 取右侧正面后黑边留在封面边缘
+    img = _jacket()
+    w, h = img.size
+    img.paste((6, 6, 6), (w - 10, 0, w, h))
+    img.paste((6, 6, 6), (0, 0, w, 8))
+    img.paste((6, 6, 6), (0, h - 7, w, h))
+
+    out = _resize_cover(img, 360, 540)
+
+    assert out.size == (360, 540)
+    assert _dark_edges(out) == []
+    assert _share(out, FRONT) > 0.9
+    assert _share(out, SPINE, tol=20) < 0.02
+
+
+def test_scan_border_on_a_portrait_front_is_trimmed() -> None:
+    # 竖版正面图（mgstage pf_e_ 约 422×600、外部竖封）也会带黑边：去掉纯黑的行，再在剩下的画面里居中取最大的 2:3
+    img = _textured(422, 600, FRONT, 11)
+    img.paste((6, 6, 6), (0, 0, 422, 9))
+    img.paste((6, 6, 6), (0, 595, 422, 600))
+
+    out = _resize_cover(img, 360, 540)
+
+    assert out.tobytes() == img.crop((16, 9, 406, 595)).resize((360, 540), Image.LANCZOS).tobytes()
+
+
+def test_dark_but_textured_edge_is_not_trimmed() -> None:
+    # 暗部有纹理（夜景、深色衣服）不是黑边：取景与不去黑边时逐像素一致。条宽 15 px，在 6% 上限以内
+    img = _jacket()
+    w, h = img.size
+    img.paste(_textured(15, h, (22, 22, 22), 10), (w - 15, 0))
+    new_w = int(h * 360 / 540)
+
+    assert _resize_cover(img, 360, 540).tobytes() == img.crop((w - new_w, 0, w, h)).resize((360, 540), Image.LANCZOS).tobytes()
+
+
+def test_wide_solid_black_area_is_part_of_the_picture() -> None:
+    # 纯黑超过取景窗 6% 宽多半是画面本身（黑底封面），不当黑边去掉
+    img = _jacket()
+    w, h = img.size
+    img.paste((6, 6, 6), (w - 60, 0, w, h))
+    new_w = int(h * 360 / 540)
+
+    assert _resize_cover(img, 360, 540).tobytes() == img.crop((w - new_w, 0, w, h)).resize((360, 540), Image.LANCZOS).tobytes()
+
+
 async def _insert_article(pool, *, tid: int, preview_images: str) -> None:
     await pool.execute(
         """
