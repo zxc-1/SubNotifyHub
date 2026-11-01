@@ -481,6 +481,7 @@ async def test_a_resend_that_takes_too_long_stops_waiting_and_counts_as_maybe_de
             timeout=1,
         )
     assert caught.value.code == "DEADLETTER_RESEND_UNKNOWN"
+    assert "秒没发完" in str(caught.value) and "TimeoutError" not in str(caught.value)
     assert _pending(dl_dir)["aggregate_flush_failed"]["maybe_delivered"] is True
 
 
@@ -650,6 +651,7 @@ async def test_resend_that_again_gets_only_partway_keeps_just_the_rest(dl_dir: P
         await usecases.replay_deadletter(SimpleNamespace(state=SimpleNamespace()), old_id, user="admin")
     assert caught.value.code == "DEADLETTER_PARTIALLY_RESENT"
     assert "前面的部分已经发出去了" in str(caught.value)
+    assert ("先去 TG 核对" in str(caught.value)) is (not not_delivered)
 
     data = usecases.list_deadletters()
     assert data["pending"] == 1
@@ -697,6 +699,159 @@ async def test_original_stays_pending_when_the_rest_cannot_be_saved(dl_dir: Path
         await usecases.replay_deadletter(SimpleNamespace(state=SimpleNamespace()), old_id, user="admin")
     assert caught.value.code == "DEADLETTER_RESEND_UNKNOWN"
     assert "剩下的部分没存下来" in str(caught.value)
+    assert [item["id"] for item in usecases.list_deadletters()["items"]] == [old_id]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_record_whose_rest_cannot_be_saved_asks_to_check_before_resending(dl_dir: Path, monkeypatch) -> None:
+    # 原来是「肯定没发出去」的那条，补发时前面的部分发出去了、剩下的又存不下来：
+    # 再补发会整条重发，要先提示去 TG 核对（不然第一段会再发一遍）
+    from notifier.errors import RetryableNotifyError, mark_unsent_remainder
+    from services.deadletter import usecases
+
+    flushed = {**AGGREGATE, "reason": "aggregate_flush_failed"}
+    _write(dl_dir, "20261030", flushed)
+    old_id = _pending(dl_dir)["aggregate_flush_failed"]["id"]
+    assert _pending(dl_dir)["aggregate_flush_failed"]["maybe_delivered"] is False
+
+    class _Partway:
+        async def send(self, content) -> None:
+            raise mark_unsent_remainder(RetryableNotifyError("telegram 400 on part 2", not_delivered=True), text="剩下的")
+
+    def _disk_full(*_args, **_kwargs):
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(usecases, "_replay_channel", lambda app: _Partway())
+    monkeypatch.setattr(usecases, "_append_record", _disk_full)
+
+    with pytest.raises(usecases.DeadletterReplayError) as caught:
+        await usecases.replay_deadletter(SimpleNamespace(state=SimpleNamespace()), old_id, user="admin")
+    assert caught.value.code == "DEADLETTER_RESEND_UNKNOWN"
+    item = _pending(dl_dir)["aggregate_flush_failed"]
+    assert item["id"] == old_id and item["handled"] is None and item["maybe_delivered"] is True
+
+
+class _CancelledAfterPartOne:
+    # 和 telegram_send_pipeline 一样：被取消时记下剩下的部分，原样往外抛
+    def __init__(self, started: "asyncio.Event | None" = None) -> None:
+        self.started = started
+
+    async def send(self, content) -> None:
+        from notifier.errors import mark_unsent_remainder
+
+        if self.started is not None:
+            self.started.set()
+        try:
+            await asyncio.sleep(3600)
+        except asyncio.CancelledError as cancelled:
+            mark_unsent_remainder(cancelled, text="剩下的第二段")
+            raise
+
+
+@pytest.mark.asyncio
+async def test_resend_cut_off_by_the_time_limit_after_part_one_keeps_just_the_rest(dl_dir: Path, monkeypatch) -> None:
+    # 补发总时限到了时第一段已经发出去：asyncio 把带着剩余部分的取消换成 TimeoutError（原来的在 __cause__ 里）。
+    # 以前看不到剩余部分，只记「结果不明」、整条留着，再补发会把第一段再发一遍
+    from services.deadletter import usecases
+
+    _write(dl_dir, "20261030", AGGREGATE)
+    old_id = _pending(dl_dir)["aggregate_delivery_unknown"]["id"]
+    monkeypatch.setattr(usecases, "_RESEND_TIMEOUT_SEC", 0.05)
+    monkeypatch.setattr(usecases, "_replay_channel", lambda app: _CancelledAfterPartOne())
+
+    with pytest.raises(usecases.DeadletterReplayError) as caught:
+        await asyncio.wait_for(usecases.replay_deadletter(SimpleNamespace(state=SimpleNamespace()), old_id, user="admin"), timeout=2)
+    assert caught.value.code == "DEADLETTER_PARTIALLY_RESENT"
+    assert "先去 TG 核对" in str(caught.value)
+
+    remaining = usecases.list_deadletters()["items"]
+    assert len(remaining) == 1 and remaining[0]["id"] != old_id
+    assert remaining[0]["partial_sent"] is True and remaining[0]["maybe_delivered"] is True
+    assert "秒没发完" in remaining[0]["error"]
+
+    sent: list[str] = []
+
+    class _Ok:
+        async def send(self, content) -> None:
+            sent.append(content.text)
+
+    monkeypatch.setattr(usecases, "_replay_channel", lambda app: _Ok())
+    await usecases.replay_deadletter(SimpleNamespace(state=SimpleNamespace()), remaining[0]["id"], user="admin")
+    # 再补发只发剩下的那段
+    assert sent == ["剩下的第二段"]
+
+
+@pytest.mark.asyncio
+async def test_resend_interrupted_after_part_one_keeps_just_the_rest(dl_dir: Path, monkeypatch) -> None:
+    # 请求被打断（切走页面、服务在停）时第一段已经发出去：只留剩下的部分，取消照样往外抛
+    from services.deadletter import usecases
+
+    _write(dl_dir, "20261030", AGGREGATE)
+    old_id = _pending(dl_dir)["aggregate_delivery_unknown"]["id"]
+    started = asyncio.Event()
+    monkeypatch.setattr(usecases, "_replay_channel", lambda app: _CancelledAfterPartOne(started))
+
+    task = asyncio.create_task(usecases.replay_deadletter(SimpleNamespace(state=SimpleNamespace()), old_id, user="admin"))
+    await asyncio.wait_for(started.wait(), timeout=2)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    remaining = usecases.list_deadletters()["items"]
+    assert len(remaining) == 1 and remaining[0]["id"] != old_id
+    assert remaining[0]["partial_sent"] is True and remaining[0]["maybe_delivered"] is True
+    assert "请求被打断" in remaining[0]["error"]
+    handled = {item["id"]: item["handled"] for item in usecases.list_deadletters(include_handled=True)["items"]}
+    assert handled[old_id]["action"] == "partially_resent"
+
+
+@pytest.mark.asyncio
+async def test_interrupted_resend_whose_rest_cannot_be_saved_stays_pending(dl_dir: Path, monkeypatch) -> None:
+    # 剩下的部分写不进新死信：原来那条仍待处理、按结果不明提示先核对，取消照样往外抛
+    from services.deadletter import usecases
+
+    flushed = {**AGGREGATE, "reason": "aggregate_flush_failed"}
+    _write(dl_dir, "20261030", flushed)
+    old_id = _pending(dl_dir)["aggregate_flush_failed"]["id"]
+    started = asyncio.Event()
+
+    def _disk_full(*_args, **_kwargs):
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(usecases, "_replay_channel", lambda app: _CancelledAfterPartOne(started))
+    monkeypatch.setattr(usecases, "_append_record", _disk_full)
+
+    task = asyncio.create_task(usecases.replay_deadletter(SimpleNamespace(state=SimpleNamespace()), old_id, user="admin"))
+    await asyncio.wait_for(started.wait(), timeout=2)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    item = _pending(dl_dir)["aggregate_flush_failed"]
+    assert item["id"] == old_id and item["handled"] is None and item["maybe_delivered"] is True
+
+
+@pytest.mark.asyncio
+async def test_a_remainder_behind_a_channel_timeout_is_not_borrowed(dl_dir: Path, monkeypatch) -> None:
+    # 不是这次补发的总时限、而是渠道自己抛的超时（比如多渠道里某一个渠道超时）：里面挂着的剩余部分只代表那一个渠道，
+    # 拿来当整条的剩余，别的渠道就缺了前面的部分；按结果不明处理，整条留着
+    from notifier.errors import mark_unsent_remainder
+    from services.deadletter import usecases
+
+    _write(dl_dir, "20261030", AGGREGATE)
+    old_id = _pending(dl_dir)["aggregate_delivery_unknown"]["id"]
+
+    class _OneChannelTimedOut:
+        async def send(self, content) -> None:
+            inner = mark_unsent_remainder(asyncio.CancelledError(), text="只是某一个渠道剩下的")
+            raise TimeoutError() from inner
+
+    monkeypatch.setattr(usecases, "_replay_channel", lambda app: _OneChannelTimedOut())
+
+    with pytest.raises(usecases.DeadletterReplayError) as caught:
+        await usecases.replay_deadletter(SimpleNamespace(state=SimpleNamespace()), old_id, user="admin")
+    assert caught.value.code == "DEADLETTER_RESEND_UNKNOWN"
+    assert "发送超时" in str(caught.value) and "TimeoutError" not in str(caught.value)
     assert [item["id"] for item in usecases.list_deadletters()["items"]] == [old_id]
 
 

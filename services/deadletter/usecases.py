@@ -315,6 +315,21 @@ def _requeue(app: Any, rec: dict[str, Any], mode: str) -> None:
         raise DeadletterReplayError("通知队列已满，稍后再试")
 
 
+def _maybe_delivered(exc: BaseException) -> bool:
+    # TimeoutError 是 OSError：补发总时限到了、或多渠道发送的单渠道超时，请求可能已经到了 TG
+    return is_delivery_unknown(exc) or isinstance(exc, TimeoutError)
+
+
+def _failure_text(exc: BaseException, limit: int, *, timed_out: bool) -> str:
+    """页面和日志里看的失败原因：总时限到了写多少秒没发完；没有消息的超时不显示英文类名。"""
+    if timed_out:
+        return f"超过 {_RESEND_TIMEOUT_SEC:g} 秒没发完，已不再等待"
+    text = _plain_error(exc, limit)
+    if text:
+        return text
+    return "发送超时" if isinstance(exc, TimeoutError) else type(exc).__name__
+
+
 async def _resend(record_id: str, rec: dict[str, Any], channel: Any, *, user: str) -> None:
     from domain.models import NotificationContent
 
@@ -322,28 +337,35 @@ async def _resend(record_id: str, rec: dict[str, Any], channel: Any, *, user: st
         content = NotificationContent.model_validate(rec["payload"])
     except ValidationError as exc:
         raise DeadletterReplayError("记下的合并通知不完整，没法补发") from exc
+    deadline = asyncio.timeout(_RESEND_TIMEOUT_SEC)
     try:
-        await asyncio.wait_for(channel.send(content), timeout=_RESEND_TIMEOUT_SEC)
-    except asyncio.CancelledError:
-        # 请求被打断时可能已经发出去了：按结果不明记下，下次补发先确认
-        _mark_handled(record_id, action=_ACTION_RESEND_UNKNOWN, user=user)
+        async with deadline:
+            await channel.send(content)
+    except asyncio.CancelledError as cancelled:
+        # 请求被打断（切走页面、服务在停）：前面的部分已经发出去时只留剩下的部分，否则整条按结果不明记下；取消照样往外抛
+        rest = unsent_remainder(cancelled)
+        saved = rest is not None and _save_unsent_rest(
+            record_id, rec, rest, maybe=True, error="请求被打断（补发时前面的部分已经发出去了）", error_type="CancelledError", user=user
+        )
+        if not saved:
+            _mark_handled(record_id, action=_ACTION_RESEND_UNKNOWN, user=user)
         raise
     except (RuntimeError, OSError, ValueError, AppException) as exc:
-        _keep_unsent_rest(record_id, rec, exc, user=user)
-        # TimeoutError 是 OSError：补发总时限到了、或多渠道发送的单渠道超时，请求可能已经到了 TG
-        if is_delivery_unknown(exc) or isinstance(exc, TimeoutError):
+        timed_out = deadline.expired()
+        _keep_unsent_rest(record_id, rec, exc, timed_out=timed_out, user=user)
+        if _maybe_delivered(exc):
             _mark_handled(record_id, action=_ACTION_RESEND_UNKNOWN, user=user)
             biz.warn(
                 "⚠️ 死信补发结果不明：可能已经送到。建议先去 TG 核对，确认没收到再在配置页补发。",
                 记录=record_id,
-                错误=_plain_error(exc, 200) or type(exc).__name__,
+                错误=_failure_text(exc, 200, timed_out=timed_out),
                 用户=user or None,
             )
             raise DeadletterReplayError(
-                f"补发结果不明（{_plain_error(exc, 160) or type(exc).__name__}）：可能已经送到，先去 TG 核对再决定要不要再补发",
+                f"补发结果不明（{_failure_text(exc, 160, timed_out=timed_out)}）：可能已经送到，先去 TG 核对再决定要不要再补发",
                 code=CODE_RESEND_UNKNOWN,
             ) from exc
-        raise DeadletterReplayError(f"补发失败：{_plain_error(exc, 300) or type(exc).__name__}") from exc
+        raise DeadletterReplayError(f"补发失败：{_failure_text(exc, 300, timed_out=timed_out)}") from exc
 
 
 def _append_record(record: dict[str, Any]) -> None:
@@ -353,14 +375,10 @@ def _append_record(record: dict[str, Any]) -> None:
         handle.write(json.dumps(record, ensure_ascii=False) + "\n")
 
 
-def _keep_unsent_rest(record_id: str, rec: dict[str, Any], exc: BaseException, *, user: str) -> None:
-    """补发时前面的部分已经发出去、后面一段失败：剩下的另记一条新死信，原来那条标成已处理；不是这种情况直接返回。"""
+def _save_unsent_rest(record_id: str, rec: dict[str, Any], rest: dict[str, Any], *, maybe: bool, error: str, error_type: str, user: str) -> bool:
+    """剩下的部分另记一条新死信（带原标题、次数加一），原来那条标成「已补发一部分」；写不进去返回 False，原来那条不动。"""
     from notifier.worker_deadletter import safe_payload_for_deadletter
 
-    rest = unsent_remainder(exc)
-    if rest is None:
-        return
-    maybe = is_delivery_unknown(exc) or isinstance(exc, TimeoutError)
     original = rec.get("payload") if isinstance(rec.get("payload"), dict) else {}
     rest = {**{k: original[k] for k in ("display_title", "series_name") if original.get(k)}, **rest}
     record = {
@@ -372,31 +390,52 @@ def _keep_unsent_rest(record_id: str, rec: dict[str, Any], exc: BaseException, *
         "payload": safe_payload_for_deadletter(rest, max_str=_UNSENT_STR_LIMIT),
         "partial_sent": True,
         "original_payload": rec.get("payload"),
-        "error_type": type(exc).__name__,
-        "error": f"{_plain_error(exc, 400)}（补发时前面的部分已经发出去了）",
+        "error_type": error_type,
+        "error": error,
     }
     try:
         _append_record(record)
     except OSError as write_exc:
-        # 剩下的没存下来：原来那条不能算处理完，记成补发结果不明，再补发前先去 TG 核对
-        _mark_handled(record_id, action=_ACTION_RESEND_UNKNOWN, user=user)
         biz.warn(
             "⚠️ 死信补发只发出去一部分，剩下的部分写不进新死信：原来那条仍在待处理。建议：检查死信目录的写权限和磁盘空间，先去 TG 核对再补发。",
             记录=record_id,
             原因=type(write_exc).__name__,
             用户=user or None,
         )
-        raise DeadletterReplayError(
-            "补发时前面的部分已经发出去了，但剩下的部分没存下来：这条仍在待处理，再补发会整条重发，先去 TG 核对",
-            code=CODE_RESEND_UNKNOWN,
-        ) from exc
+        return False
     _mark_handled(record_id, action=_ACTION_PARTIALLY_RESENT, user=user)
     biz.warn(
         "⚠️ 死信补发只发出去一部分：剩下的部分已另记成一条新死信，原来那条已标成处理完。建议：先去 TG 核对，再在配置页补发新的那条。",
         记录=record_id,
-        错误=_plain_error(exc, 200) or type(exc).__name__,
+        错误=error[:200],
         用户=user or None,
     )
+    return True
+
+
+def _keep_unsent_rest(record_id: str, rec: dict[str, Any], exc: BaseException, *, timed_out: bool, user: str) -> None:
+    """补发时前面的部分已经发出去、后面一段失败：剩下的另记一条新死信，原来那条标成已处理；不是这种情况直接返回。"""
+    rest = unsent_remainder(exc)
+    if rest is None and timed_out:
+        # 总时限到了：asyncio 把带着剩余部分的取消换成了 TimeoutError，原来的在 __cause__ 里。
+        # 渠道自己抛的超时不往里找：那里挂的剩余部分可能只代表多渠道里的一个渠道
+        rest = unsent_remainder(exc.__cause__)
+    if rest is None:
+        return
+    maybe = _maybe_delivered(exc)
+    error = f"{_failure_text(exc, 400, timed_out=timed_out)}（补发时前面的部分已经发出去了）"
+    if not _save_unsent_rest(record_id, rec, rest, maybe=maybe, error=error, error_type=type(exc).__name__, user=user):
+        # 剩下的没存下来：原来那条不能算处理完，记成补发结果不明，再补发前先去 TG 核对
+        _mark_handled(record_id, action=_ACTION_RESEND_UNKNOWN, user=user)
+        raise DeadletterReplayError(
+            "补发时前面的部分已经发出去了，但剩下的部分没存下来：这条仍在待处理，再补发会整条重发，先去 TG 核对",
+            code=CODE_RESEND_UNKNOWN,
+        ) from exc
+    if maybe:
+        raise DeadletterReplayError(
+            "补发时前面的部分已经发出去了，正在发的那一段说不准到没到：剩下的部分已另记成一条，先去 TG 核对，确认没收到再补发新的那条",
+            code=CODE_PARTIALLY_RESENT,
+        ) from exc
     raise DeadletterReplayError(
         "补发时前面的部分已经发出去了，后面的没发成：剩下的部分已另记成一条，列表里只补发它就行",
         code=CODE_PARTIALLY_RESENT,
