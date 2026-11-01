@@ -364,6 +364,8 @@ export interface ImportPreview {
   update_rows: number
   skip_rows: number
   stale_rows: number
+  // 已在库里、但缺 article_flags 行的数目（写入会补上）。旧后端不报：那时新增 / 更新都是 0 也照样备份再写
+  flags_missing_rows?: number
   conflict_rows: number
   duplicate_identity_rows: number
   duplicate_source_magnet_groups: number

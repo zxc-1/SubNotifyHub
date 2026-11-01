@@ -40,7 +40,7 @@ const busy = computed(() => store.importBusy)
 // 右下角 dock 继续」（store.onImportModalClosed 在 busy 时保留状态、不停轮询；上传中 job 未建
 // 则 abort）。故关闭路径（遮罩/ESC/X/footer 关闭）恒可用，导入进行中也能关，不再表现为卡死。
 const dismissible = computed(() => true)
-const canConfirm = computed(() => state.value === 'previewReady')
+const canConfirm = computed(() => state.value === 'previewReady' && !upToDate.value)
 const uploadPct = computed(() => store.importUploadPct)
 const jobPct = computed(() => store.importJobPct)
 
@@ -150,6 +150,10 @@ const composition = computed(() => {
   })
 })
 const writeRows = computed(() => (preview.value ? preview.value.insert_rows + preview.value.update_rows : 0))
+// 新增 / 更新都是 0 时：后端报了缺标记数就按数说（0 = 库已是最新，后端不备份也不写）；没报的旧后端照样备份再补标记
+const noRowWrites = computed(() => state.value === 'previewReady' && writeRows.value === 0)
+const flagsMissing = computed(() => preview.value?.flags_missing_rows)
+const upToDate = computed(() => noRowWrites.value && flagsMissing.value === 0)
 
 // 预检问题清单：错误在前、警告在后，带行号 / 来源，默认只露前几条
 const showAllIssues = ref(false)
@@ -209,15 +213,16 @@ const progressRows = computed(() => {
 
 // 页脚：确认只在写入前出现；进行中提示可以关掉弹窗，进度交给右下角浮岛
 const showConfirm = computed(() => ['idle', 'previewing', 'previewReady', 'previewBlocked', 'previewError'].includes(state.value))
-// 一行都不用新增 / 更新时，写入只会补齐缺失的标记（article_flags），但仍会先备份整个库：照实说
-const nothingToWrite = computed(() => state.value === 'previewReady' && writeRows.value === 0)
 const confirmText = computed(() => {
-  if (nothingToWrite.value) return '仍要导入'
+  if (upToDate.value) return '无需导入'
+  if (noRowWrites.value) return flagsMissing.value ? `补齐 ${fmtNum(flagsMissing.value)} 篇的标记` : '仍要导入'
   return state.value === 'previewReady' && writeRows.value ? `确认导入 ${fmtNum(writeRows.value)} 行` : '确认导入'
 })
 const footHint = computed(() => {
   if (busy.value) return '可以关掉弹窗，导入在后台继续，进度在右下角'
-  if (nothingToWrite.value) return '没有要新增或更新的行，导入只会补齐缺失的标记，但仍会先备份整个库'
+  if (upToDate.value) return '库里已经是最新：没有要新增、更新或补标记的行'
+  if (noRowWrites.value && flagsMissing.value) return `没有要新增或更新的行，${fmtNum(flagsMissing.value)} 篇缺标记，写入会补上；写入前会先备份现有库`
+  if (noRowWrites.value) return '没有要新增或更新的行，导入只会补齐缺失的标记，但仍会先备份整个库'
   if (state.value === 'previewReady') return '写入前会先备份现有库'
   return ''
 })

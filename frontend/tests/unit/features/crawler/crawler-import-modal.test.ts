@@ -195,9 +195,8 @@ describe('CrawlerImportModal 状态机', () => {
     expect(text).toContain('5')
   })
 
-  // 一行都不用新增 / 更新时写入只会补齐缺失的标记（article_flags），但仍会先备份整个库：
-  // 按钮和提示要写明，不能还是「确认导入」「写入前会先备份现有库」让人以为会导进什么
-  it('预检没有要新增或更新的行时，确认按钮和提示写明只补标记、仍会先备份整库', async () => {
+  // 旧后端不报 flags_missing_rows，新增 / 更新都是 0 时照样整库备份再补标记：按钮和提示照实说
+  it('后端没报缺标记数、也没有要新增或更新的行时，提示只补标记、仍会先备份整库', async () => {
     const wrapper = mountModal()
     await selectFileWithPreview(wrapper, previewFixture({ insert_rows: 0, update_rows: 0, skip_rows: 7, stale_rows: 0, conflict_rows: 0 }))
 
@@ -205,6 +204,30 @@ describe('CrawlerImportModal 状态机', () => {
     expect(wrapper.get('[data-test="import-confirm"]').text()).toBe('仍要导入')
     expect(wrapper.get('[data-test="import-confirm"]').attributes('disabled')).toBeUndefined()
     expect(wrapper.get('.im-foot-hint').text()).toBe('没有要新增或更新的行，导入只会补齐缺失的标记，但仍会先备份整个库')
+  })
+
+  // 重新导入同一份导出：41 万行全是跳过、也不缺标记，后端不会备份也不会写，确认没有意义
+  it('新增、更新、缺标记都是 0 时说明库已是最新，确认按钮禁用', async () => {
+    const wrapper = mountModal()
+    await selectFileWithPreview(wrapper, previewFixture({ insert_rows: 0, update_rows: 0, skip_rows: 7, flags_missing_rows: 0 }))
+
+    const confirm = wrapper.get('[data-test="import-confirm"]')
+    expect(confirm.text()).toBe('无需导入')
+    expect(confirm.attributes('disabled')).toBeDefined()
+    expect(wrapper.get('.im-foot-hint').text()).toBe('库里已经是最新：没有要新增、更新或补标记的行')
+    await confirm.trigger('click')
+    await flushPromises()
+    expect(imports.apply).not.toHaveBeenCalled()
+  })
+
+  it('只缺标记时，按钮和提示写明要补几篇、写入前会先备份', async () => {
+    const wrapper = mountModal()
+    await selectFileWithPreview(wrapper, previewFixture({ insert_rows: 0, update_rows: 0, skip_rows: 7, flags_missing_rows: 1200 }))
+
+    const confirm = wrapper.get('[data-test="import-confirm"]')
+    expect(confirm.text()).toBe('补齐 1,200 篇的标记')
+    expect(confirm.attributes('disabled')).toBeUndefined()
+    expect(wrapper.get('.im-foot-hint').text()).toBe('没有要新增或更新的行，1,200 篇缺标记，写入会补上；写入前会先备份现有库')
   })
 
   it('有要写入的行时按钮写行数，提示照旧', async () => {
