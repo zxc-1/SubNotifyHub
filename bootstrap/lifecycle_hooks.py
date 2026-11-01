@@ -534,6 +534,13 @@ async def _shutdown_task_registry(app: FastAPI, bag: Any) -> None:
         clear_task_registry(tr)
 
 
+async def _close_notifier(app: FastAPI, bag: Any) -> None:
+    notifier = getattr(app.state, "notifier", None) or getattr(bag, "notifier", None)
+    close = getattr(notifier, "aclose", None)
+    if callable(close):
+        await close()
+
+
 async def _close_recent_store(app: FastAPI, bag: Any) -> None:
     if bag.recent_store is None:
         return
@@ -606,7 +613,6 @@ def shutdown_hooks() -> List[Hook]:
         Hook("plugins: shutdown", _plugin_shutdown_hooks, critical=False),
         Hook("plugins: dispatch_registry", _unregister_plugin_dispatch_registries, critical=False),
         Hook("services: stop", _stop_services, critical=False),
-        Hook("recent_store: stop_accepting", _recent_store_stop_accepting, critical=False),
         Hook(
             "rex_bridge: state stop",
             _shutdown_rex_shared_state,
@@ -617,6 +623,8 @@ def shutdown_hooks() -> List[Hook]:
         Hook("worker: stop", _stop_worker, critical=False),
         Hook("netdisk_rapid: shutdown", _shutdown_netdisk_rapid_runtime, critical=False, title="停止网盘秒传运行时"),
         Hook("crawler_import: shutdown", _shutdown_crawler_import_runtime, critical=False, title="停止爬虫导入运行时"),
+        Hook("notifier: close", _close_notifier, critical=False, title="排空聚合通知"),
+        Hook("recent_store: stop_accepting", _recent_store_stop_accepting, critical=False),
         Hook("task_registry: shutdown", _shutdown_task_registry, critical=False),
         Hook("recent_store: close", _close_recent_store, critical=False),
         Hook("http_client: close", _close_http, critical=False),
