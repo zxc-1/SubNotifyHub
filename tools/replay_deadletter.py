@@ -10,14 +10,27 @@ Example:
 
 Notes:
   - Default mode is preview only; pass --apply to send webhook POST requests.
+  - Aggregate delivery records are excluded from webhook mode. Inspect with
+    --aggregated; add --apply to send the saved notification through locally
+    configured channels (NOTIFIER_DRY_RUN still applies), bypassing aggregation
+    and webhook enqueue dedup. --endpoint and --token only apply to webhook mode.
+  - Aggregate records retain the complete final NotificationContent in the same
+    retention-managed JSONL directory. They exclude raw source events, arbitrary
+    plugin fields and exception text, but notification text/paths/URLs remain
+    private operational data; protect NOTIFIER_DEADLETTER_DIR accordingly.
+  - Recovery is at-least-once: a timeout can follow a successful external send,
+    and repeating --apply can send the same record again. Inspect delivery_id,
+    trace_id, media_sig and channel history before replaying uncertain outcomes.
+    Offline replay does not update the running app's recent-notification list.
   - The dead-letter payload may be truncated if it contained huge strings; this tool
-    replays what is recorded.
+    replays what is recorded. Aggregate notification records are not truncated.
   - If WEBHOOK_ALLOWED_IPS is configured, replays must come from an allowed IP.
 """
 
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import sys
 import time
@@ -42,14 +55,20 @@ def _parse_json_line(line: str) -> Dict[str, Any] | None:
 
 
 def _iter_jsonl(path: Path) -> Iterable[Dict[str, Any]]:
-    with path.open("r", encoding="utf-8") as f:
-        for line in f:
-            line = (line or "").strip()
+    with path.open("rb") as f:
+        for line_number, raw in enumerate(f, start=1):
+            try:
+                line = raw.decode("utf-8").strip()
+            except UnicodeDecodeError:
+                sys.stderr.write(f"deadletter skipped line={line_number} reason=invalid_utf8\n")
+                continue
             if not line:
                 continue
             obj = _parse_json_line(line)
             if obj is not None:
                 yield obj
+            else:
+                sys.stderr.write(f"deadletter skipped line={line_number} reason=invalid_json_object\n")
 
 
 @safe_call(catch=(ValueError, TypeError), default=0, log_level="debug")
@@ -80,6 +99,59 @@ def _build_url(endpoint: str, token: Optional[str]) -> str:
     return ep
 
 
+def _selected_records(path: Path, args) -> Iterable[Dict[str, Any]]:
+    from notifier.aggregation_delivery import AGGREGATION_DEADLETTER_KIND
+
+    matched = 0
+    for record in _iter_jsonl(path):
+        if not _match(record, reason=args.reason, trace_id=args.trace_id, since_ts=args.since):
+            continue
+        if (record.get("kind") == AGGREGATION_DEADLETTER_KIND) != args.aggregated:
+            continue
+        if not isinstance(record.get("payload"), dict):
+            continue
+        yield record
+        matched += 1
+        if matched >= int(args.limit or 0):
+            return
+
+
+async def replay_aggregation_record(record: Dict[str, Any], *, notifier: Any) -> None:
+    from notifier.aggregation_delivery import content_from_deadletter
+
+    await notifier.send(content_from_deadletter(record))
+
+
+async def _replay_aggregated(path: Path, args) -> int:
+    from core.http import close_http_client
+    from integrations.telegram_client import TelegramBotCaller
+    from notifier.notifier_factory import build_base_notifier
+    from notifier.notifiers.registry import NotifierRegistry
+    from settings.runtime import get_settings
+
+    settings = get_settings()
+    registry = NotifierRegistry()
+    token = str(getattr(settings, "TG_BOT_TOKEN", "") or "").strip()
+    if token:
+        registry.set_deps(tg=TelegramBotCaller(token=token, timeout=args.timeout))
+    notifier = build_base_notifier(settings, registry=registry)
+    sent = failed = 0
+    try:
+        for record in _selected_records(path, args):
+            try:
+                await asyncio.wait_for(replay_aggregation_record(record, notifier=notifier), timeout=args.timeout)
+                sent += 1
+            except Exception as exc:
+                failed += 1
+                sys.stderr.write(f"aggregate replay failed: {type(exc).__name__} trace_id={record.get('trace_id')}\n")
+            if args.sleep > 0:
+                await asyncio.sleep(args.sleep)
+    finally:
+        await close_http_client()
+    sys.stdout.write(f"aggregate replay done sent={sent} failed={failed}\n")
+    return 0 if failed == 0 else 2
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     p = argparse.ArgumentParser(description="Replay notify_deadletter_*.jsonl records to webhook")
     p.add_argument("--file", required=True, help="path to notify_deadletter_*.jsonl")
@@ -92,6 +164,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     p.add_argument("--sleep", type=float, default=0.0, help="sleep seconds between requests")
     p.add_argument("--timeout", type=float, default=10.0, help="per request timeout seconds")
     p.add_argument("--apply", action="store_true", help="send matched payloads to the webhook endpoint")
+    p.add_argument("--aggregated", action="store_true", help="select aggregate notification records; --apply sends through locally configured channels")
     args = p.parse_args(argv)
 
     path = Path(args.file)
@@ -104,27 +177,17 @@ def main(argv: Optional[list[str]] = None) -> int:
     matched = 0
 
     if not args.apply:
-        for rec in _iter_jsonl(path):
-            if not _match(rec, reason=args.reason, trace_id=args.trace_id, since_ts=args.since):
-                continue
-
-            payload = rec.get("payload")
-            if not isinstance(payload, dict):
-                continue
+        for _record in _selected_records(path, args):
             matched += 1
-            if matched >= int(args.limit or 0):
-                break
         sys.stdout.write(f"preview matched={matched} apply=false\n")
         return 0
 
-    with httpx.Client(timeout=args.timeout) as client:
-        for rec in _iter_jsonl(path):
-            if not _match(rec, reason=args.reason, trace_id=args.trace_id, since_ts=args.since):
-                continue
+    if args.aggregated:
+        return asyncio.run(_replay_aggregated(path, args))
 
+    with httpx.Client(timeout=args.timeout) as client:
+        for rec in _selected_records(path, args):
             payload = rec.get("payload")
-            if not isinstance(payload, dict):
-                continue
             try:
                 r = client.post(url, json=payload)
                 if 200 <= r.status_code < 300:
@@ -138,9 +201,6 @@ def main(argv: Optional[list[str]] = None) -> int:
 
             if args.sleep > 0:
                 time.sleep(args.sleep)
-
-            if sent + failed >= int(args.limit or 0):
-                break
 
     sys.stdout.write(f"replay done sent={sent} failed={failed}\n")
     return 0 if failed == 0 else 2
