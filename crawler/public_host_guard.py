@@ -1,28 +1,34 @@
 """下载爬取内容里的图片地址时，只连公网主机。
 
 图片 URL 来自论坛帖子和外部元数据，域名可能指向 127.0.0.1、容器网段或宿主机。这里在每次请求
-（含每一跳重定向）发出前解析域名，任一应答落在回环 / 私网 / 链路本地等非公网地址就拒绝：
-- 直连时把连接钉在校验过的地址上（URL 换成 IP，Host 头和 TLS SNI 仍用原域名），解析结果在
-  校验和连接之间被换掉也连不过去。
-- 配了 HTTP(S) 代理时由代理解析，钉不住地址，只在发请求前按解析结果拒绝。
+（含每一跳重定向）发出前解析域名，任一应答落在回环 / 私网 / 链路本地等非公网地址就拒绝，并把连接钉在
+校验过的地址上（URL 换成 IP，Host 头和 TLS SNI 仍用原域名），解析结果在校验和连接之间被换掉也连不过去：
+- 直连时直接连这个地址。
+- 配了 HTTP(S) 代理时，http 和 https 都经 CONNECT 隧道，CONNECT 写这个地址而不是域名，代理没有机会
+  再解析一次；NO_PROXY 排除的主机按直连处理。
 
 198.18.0.0/15 是 Surge / Clash 的 fake-IP 段：生产容器和开发机所有域名都解析到这一段（2026-10-29 实测），
 本机解析看不出真实目的地。应答里出现这一段时，改向公网 DoH 查真实地址，同样逐个校验，查不到就拒绝；
-直连时钉在查到的真实地址上（Surge 对直连真实 IP 不按 Host / SNI 改连，2026-10-30 实测）。
+直连和走代理都钉在查到的真实地址上（Surge 对直连真实 IP 不按 Host / SNI 改连，2026-10-30 实测）。
 URL 里直接写的 fake-IP 段地址一律拒绝。
 """
 
 from __future__ import annotations
 
 import asyncio
+import base64
 import ipaddress
 import socket
 import time
-import urllib.request
 from dataclasses import dataclass
 from typing import Any
 
+import httpcore
 import httpx
+
+# 与 httpx trust_env 读代理的规则一致（环境变量、NO_PROXY，macOS 上还有系统代理设置）。传了 transport 的
+# AsyncClient 不再自己读代理，这里按同一份结果挂载。
+from httpx._utils import get_environment_proxies
 
 _FAKE_IP_NET = ipaddress.ip_network("198.18.0.0/15")
 
@@ -169,7 +175,7 @@ def _host_and_port(url: httpx.URL) -> tuple[str, int]:
 
 
 class PublicHostTransport(httpx.AsyncBaseTransport):
-    """直连：每个请求先校验地址，再把连接钉在这个地址上。"""
+    """每个请求先校验地址，再把连接钉在这个地址上；inner 是直连或代理隧道。"""
 
     def __init__(self, inner: httpx.AsyncBaseTransport) -> None:
         self._inner = inner
@@ -190,25 +196,108 @@ class PublicHostTransport(httpx.AsyncBaseTransport):
         await self._inner.aclose()
 
 
+# 不复用连接：不同域名钉到同一个 IP 时，不能拿着为别的 SNI 握手的 TLS 连接发请求
+_NO_KEEPALIVE = httpx.Limits(max_keepalive_connections=0)
+_CONNECT_REPLY_MAX = 16 * 1024
+
+
 def _direct_transport() -> httpx.AsyncBaseTransport:
-    # 不复用连接：不同域名钉到同一个 IP 时，不能拿着为别的 SNI 握手的 TLS 连接发请求
-    return httpx.AsyncHTTPTransport(limits=httpx.Limits(max_keepalive_connections=0))
+    return httpx.AsyncHTTPTransport(limits=_NO_KEEPALIVE)
 
 
-def _proxy_configured() -> bool:
-    # 与 httpx trust_env 读到的一致：环境变量，macOS 上还有系统代理设置
-    return any(urllib.request.getproxies().get(key) for key in ("http", "https", "all"))
+def _connect_request(host: str, port: int, auth: tuple[str, str] | None) -> bytes:
+    target = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
+    lines = [f"CONNECT {target} HTTP/1.1", f"Host: {target}"]
+    if auth is not None:
+        lines.append("Proxy-Authorization: Basic " + base64.b64encode(f"{auth[0]}:{auth[1]}".encode()).decode("ascii"))
+    return ("\r\n".join(lines) + "\r\n\r\n").encode("utf-8")
 
 
-async def _refuse_internal_answers(request: httpx.Request) -> None:
-    await vetted_address(*_host_and_port(request.url))
+async def _read_connect_reply(stream: httpcore.AsyncNetworkStream, timeout: float | None) -> None:
+    """读完代理对 CONNECT 的应答头；不是 2xx 时抛 ProxyError。"""
+    head = b""
+    while b"\r\n\r\n" not in head:
+        chunk = await stream.read(4096, timeout=timeout)
+        if not chunk:
+            raise httpcore.ProxyError("proxy closed the connection before answering CONNECT")
+        head += chunk
+        if len(head) > _CONNECT_REPLY_MAX:
+            raise httpcore.ProxyError("proxy reply to CONNECT is too long")
+    head, _, early = head.partition(b"\r\n\r\n")
+    status_line = head.split(b"\r\n", 1)[0].decode("latin-1")
+    parts = status_line.split(" ", 2)
+    if len(parts) < 2 or not parts[0].startswith("HTTP/") or not parts[1].isdigit():
+        raise httpcore.ProxyError(f"bad proxy reply to CONNECT: {status_line[:80]!r}")
+    if not 200 <= int(parts[1]) < 300:
+        raise httpcore.ProxyError(" ".join(parts[1:]))
+    if early:
+        # TLS 和 HTTP 都是客户端先发：隧道建好前代理就送来数据，说明它没按协议走
+        raise httpcore.ProxyError("proxy sent data before the tunnel was used")
+
+
+class _ProxyTunnelBackend(httpcore.AsyncNetworkBackend):
+    """把「连 host:port」换成「连代理，CONNECT host:port」。连接池把隧道当普通 TCP 连接用，
+    TLS（SNI 用请求里的 sni_hostname）和 Host 头照旧按原域名走。"""
+
+    def __init__(self, proxy: httpx.Proxy) -> None:
+        self._inner = httpcore.AnyIOBackend()
+        self._proxy_host = proxy.url.raw_host.decode("ascii")
+        self._proxy_port = proxy.url.port or (443 if proxy.url.scheme == "https" else 80)
+        self._proxy_tls = httpx.create_ssl_context() if proxy.url.scheme == "https" else None
+        self._auth = proxy.auth
+
+    async def connect_tcp(self, host: str, port: int, timeout: float | None = None, **kwargs: Any) -> httpcore.AsyncNetworkStream:
+        stream = await self._inner.connect_tcp(self._proxy_host, self._proxy_port, timeout=timeout, **kwargs)
+        try:
+            if self._proxy_tls is not None:
+                stream = await stream.start_tls(self._proxy_tls, server_hostname=self._proxy_host, timeout=timeout)
+            await stream.write(_connect_request(host, port, self._auth), timeout=timeout)
+            await _read_connect_reply(stream, timeout)
+        except BaseException:
+            await stream.aclose()
+            raise
+        return stream
+
+    async def connect_unix_socket(self, path: str, timeout: float | None = None, **kwargs: Any) -> httpcore.AsyncNetworkStream:
+        raise httpcore.ConnectError("unix sockets are not tunneled through a proxy")
+
+    async def sleep(self, seconds: float) -> None:
+        await self._inner.sleep(seconds)
+
+
+class _PinnedProxyTransport(httpx.AsyncHTTPTransport):
+    """经 HTTP(S) 代理连 PublicHostTransport 换好的地址：CONNECT 写 IP，TLS 和 Host 用原域名。
+
+    httpx 自带的代理隧道 CONNECT 目标和 TLS SNI 取同一个 host：URL 换成 IP 后 SNI 也成了 IP（证书校验不过），
+    普通转发又会让代理按 URL 里的 IP 改写 Host。所以只换掉最底下的网络层，其余（异常映射、响应流）沿用 httpx。
+    """
+
+    def __init__(self, proxy: httpx.Proxy) -> None:
+        ssl_context = httpx.create_ssl_context()
+        super().__init__(verify=ssl_context, limits=_NO_KEEPALIVE)
+        self._pool = httpcore.AsyncConnectionPool(
+            ssl_context=ssl_context,
+            max_connections=_NO_KEEPALIVE.max_connections,
+            max_keepalive_connections=_NO_KEEPALIVE.max_keepalive_connections,
+            keepalive_expiry=_NO_KEEPALIVE.keepalive_expiry,
+            network_backend=_ProxyTunnelBackend(proxy),
+        )
+
+
+def _proxy_transport(url: str) -> httpx.AsyncBaseTransport:
+    proxy = httpx.Proxy(url)
+    if proxy.url.scheme in ("http", "https"):
+        return _PinnedProxyTransport(proxy)
+    # SOCKS：httpcore 的 SOCKS 连接会用请求里的 sni_hostname，URL 换成 IP 后本来就钉住了
+    return httpx.AsyncHTTPTransport(proxy=proxy, limits=_NO_KEEPALIVE)
 
 
 def guarded_async_client(**kwargs: Any) -> httpx.AsyncClient:
-    """只连公网主机的 AsyncClient；参数原样交给 httpx.AsyncClient（不要传 transport）。"""
-    if _proxy_configured():
-        return httpx.AsyncClient(event_hooks={"request": [_refuse_internal_answers]}, **kwargs)
-    return httpx.AsyncClient(transport=PublicHostTransport(_direct_transport()), **kwargs)
+    """只连公网主机的 AsyncClient；参数原样交给 httpx.AsyncClient（不要传 transport / mounts / proxy）。"""
+    proxies = get_environment_proxies() if kwargs.get("trust_env", True) else {}
+    # NO_PROXY 排除的主机挂 None：httpx 退回 transport，也就是下面钉住地址的直连
+    mounts = {pattern: None if url is None else PublicHostTransport(_proxy_transport(url)) for pattern, url in proxies.items()}
+    return httpx.AsyncClient(transport=PublicHostTransport(_direct_transport()), mounts=mounts, **kwargs)
 
 
 __all__ = ["PublicHostTransport", "guarded_async_client", "is_public_ip", "literal_ip", "resolve_host", "vetted_address"]

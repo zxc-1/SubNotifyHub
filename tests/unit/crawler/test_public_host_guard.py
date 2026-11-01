@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 from collections.abc import Callable
+from typing import Any
 
+import httpcore
 import httpx
 import pytest
 
@@ -59,6 +62,14 @@ def _resolver(answers: dict[str, list[str]]):
     return resolve
 
 
+def _proxy_env(monkeypatch: pytest.MonkeyPatch, **env: str) -> None:
+    # 先清空再设：环境变量全空时 macOS 会读系统代理（开发机上是 Surge）
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+
+
 def _direct(monkeypatch: pytest.MonkeyPatch, answers: dict[str, list[str]], handler: Callable[[httpx.Request], httpx.Response]) -> list[httpx.Request]:
     """只替换网络层：DNS 应答和真正发出去的连接；地址校验、钉住 IP、逐跳复核走真实代码。"""
     seen: list[httpx.Request] = []
@@ -67,7 +78,7 @@ def _direct(monkeypatch: pytest.MonkeyPatch, answers: dict[str, list[str]], hand
         seen.append(request)
         return handler(request)
 
-    monkeypatch.setattr(public_host_guard, "_proxy_configured", lambda: False)
+    _proxy_env(monkeypatch, NO_PROXY="*")
     monkeypatch.setattr(public_host_guard, "resolve_host", _resolver(answers))
     monkeypatch.setattr(public_host_guard, "_direct_transport", lambda: httpx.MockTransport(record))
     return seen
@@ -266,30 +277,194 @@ def test_every_redirect_hop_is_vetted_again(monkeypatch: pytest.MonkeyPatch) -> 
     assert [r.headers["host"] for r in seen] == ["img.example"]
 
 
-def _via_proxy(monkeypatch: pytest.MonkeyPatch, answers: dict[str, list[str]]) -> None:
-    # 代理指向不存在的本机端口：校验漏放时请求也到不了真实网络
-    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy"):
-        monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:9")
-    monkeypatch.setattr(public_host_guard, "_proxy_configured", lambda: True)
+class _Wire(httpcore.AsyncMockStream):
+    """一条假 TCP 连接：按顺序回放 replies，记下连到哪、发了什么、TLS 握手用的 SNI。"""
+
+    def __init__(self, peer: tuple[str, int], replies: list[bytes]) -> None:
+        super().__init__(list(replies))
+        self.peer = peer
+        self.sent = b""
+        self.sni: list[str | None] = []
+        self.closed = False
+
+    async def write(self, buffer: bytes, timeout: float | None = None) -> None:
+        self.sent += buffer
+
+    async def aclose(self) -> None:
+        self.closed = True
+        await super().aclose()
+
+    async def start_tls(self, ssl_context: Any, server_hostname: str | None = None, timeout: float | None = None) -> httpcore.AsyncNetworkStream:
+        self.sni.append(server_hostname)
+        return self
+
+
+def _wire(monkeypatch: pytest.MonkeyPatch, *replies: bytes) -> list[_Wire]:
+    """只替换最底下的 TCP 连接；代理隧道、地址校验、钉住 IP 走真实代码。每条连接回放同一组 replies。"""
+    wires: list[_Wire] = []
+
+    async def connect_tcp(self: Any, host: str, port: int, **_: Any) -> _Wire:
+        wires.append(_Wire((host, port), list(replies)))
+        return wires[-1]
+
+    monkeypatch.setattr(httpcore.AnyIOBackend, "connect_tcp", connect_tcp)
+    return wires
+
+
+_TUNNEL_OK = b"HTTP/1.1 200 Connection established\r\n\r\n"
+_IMAGE_REPLY = b"HTTP/1.1 200 OK\r\ncontent-type: image/jpeg\r\ncontent-length: %d\r\n\r\n%b" % (len(_JPEG), _JPEG)
+
+
+def _via_proxy(monkeypatch: pytest.MonkeyPatch, answers: dict[str, list[str]], *replies: bytes, **env: str) -> list[_Wire]:
+    _proxy_env(monkeypatch, **(env or {"HTTP_PROXY": "http://127.0.0.1:6152", "HTTPS_PROXY": "http://127.0.0.1:6152"}))
     monkeypatch.setattr(public_host_guard, "resolve_host", _resolver(answers))
+    return _wire(monkeypatch, *replies)
 
 
 def test_with_a_proxy_the_resolved_answers_are_still_vetted(monkeypatch: pytest.MonkeyPatch) -> None:
-    # 走代理时由代理解析、没法钉住 IP，但解析到内网的域名照样在发请求前拒绝
-    _via_proxy(monkeypatch, {"localtest.example": ["127.0.0.1"]})
+    wires = _via_proxy(monkeypatch, {"localtest.example": ["127.0.0.1"]})
 
     with pytest.raises(httpx.ConnectError, match="refusing localtest.example"):
         _get("https://localtest.example/a.jpg")
+    assert wires == []
 
 
 def test_with_a_proxy_fake_ip_answers_are_checked_against_real_dns(monkeypatch: pytest.MonkeyPatch) -> None:
     queries = _doh(monkeypatch, {("localtest.example", _A): [(_A, "127.0.0.1", 300)]})
-    _via_proxy(monkeypatch, {"localtest.example": ["198.18.4.218"]})
+    wires = _via_proxy(monkeypatch, {"localtest.example": ["198.18.4.218"]})
 
     with pytest.raises(httpx.ConnectError, match="refusing localtest.example"):
         _get("https://localtest.example/a.jpg")
     assert [(name, rtype) for _server, name, rtype in queries] == [("localtest.example", _A)]
+    assert wires == []
+
+
+@pytest.mark.parametrize(
+    ("local_answer", "real_dns", "target"),
+    [
+        ("93.184.216.34", {}, "93.184.216.34:443"),
+        ("198.18.4.217", {("img.example", _A): [(_A, "93.184.216.34", 300)]}, "93.184.216.34:443"),
+        ("2606:2800:220:1:248:1893:25c8:1946", {}, "[2606:2800:220:1:248:1893:25c8:1946]:443"),
+    ],
+    ids=["public_answer", "fake_ip_answer", "ipv6_answer"],
+)
+def test_with_a_proxy_the_tunnel_is_opened_to_the_vetted_address(monkeypatch: pytest.MonkeyPatch, local_answer: str, real_dns: DohRecords, target: str) -> None:
+    # CONNECT 写域名的话代理会自己再解析一次，攻击者的 DNS 这时改答 127.0.0.1（DNS rebinding）就绕过了校验
+    _doh(monkeypatch, real_dns)
+    wires = _via_proxy(monkeypatch, {"img.example": [local_answer]}, _TUNNEL_OK, _IMAGE_REPLY)
+
+    response = _get("https://img.example/a.jpg")
+
+    assert response.status_code == 200
+    assert response.content == _JPEG
+    assert str(response.url) == "https://img.example/a.jpg"
+    assert [w.peer for w in wires] == [("127.0.0.1", 6152)]
+    connect, _, tunneled = wires[0].sent.partition(b"\r\n\r\n")
+    assert connect == f"CONNECT {target} HTTP/1.1\r\nHost: {target}".encode()
+    assert wires[0].sni == ["img.example"]  # 隧道里的 TLS 仍按原域名握手、校验证书
+    assert tunneled.startswith(b"GET /a.jpg HTTP/1.1\r\n")
+    assert b"\r\nHost: img.example\r\n" in tunneled
+
+
+def test_with_a_proxy_plain_http_is_tunneled_to_the_vetted_address_too(monkeypatch: pytest.MonkeyPatch) -> None:
+    # 普通转发（GET http://IP/...）会让代理按 URL 里的 IP 改写 Host，虚拟主机就错了；所以 http 也走隧道
+    wires = _via_proxy(monkeypatch, {"img.example": ["93.184.216.34"]}, _TUNNEL_OK, _IMAGE_REPLY)
+
+    response = _get("http://img.example/a.jpg")
+
+    assert response.status_code == 200
+    assert [w.peer for w in wires] == [("127.0.0.1", 6152)]
+    connect, _, tunneled = wires[0].sent.partition(b"\r\n\r\n")
+    assert connect.startswith(b"CONNECT 93.184.216.34:80 HTTP/1.1\r\n")
+    assert wires[0].sni == []
+    assert tunneled.startswith(b"GET /a.jpg HTTP/1.1\r\n")
+    assert b"\r\nHost: img.example\r\n" in tunneled
+
+
+def test_with_a_proxy_a_refused_tunnel_is_a_proxy_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    wires = _via_proxy(monkeypatch, {"img.example": ["93.184.216.34"]}, b"HTTP/1.1 403 Forbidden\r\ncontent-length: 0\r\n\r\n")
+
+    with pytest.raises(httpx.ProxyError, match="403"):
+        _get("https://img.example/a.jpg")
+    assert len(wires) == 1
+    assert wires[0].sent.count(b"\r\n\r\n") == 1  # 只发了 CONNECT
+    assert wires[0].sni == []
+    assert wires[0].closed
+
+
+@pytest.mark.parametrize(
+    ("reply", "error"),
+    [
+        (b"", "closed the connection"),
+        (b"HTTP/1.1 200 OK\r\nx-pad: " + b"a" * 20_000, "too long"),
+        (b"SSH-2.0-OpenSSH_9.6\r\n\r\n", "bad proxy reply"),
+        (b"HTTP/1.1 200 Connection established\r\n\r\n\x16\x03\x01", "before the tunnel was used"),
+    ],
+    ids=["closed_early", "endless_head", "not_http", "early_data"],
+)
+def test_with_a_proxy_a_broken_connect_reply_is_a_proxy_error(monkeypatch: pytest.MonkeyPatch, reply: bytes, error: str) -> None:
+    wires = _via_proxy(monkeypatch, {"img.example": ["93.184.216.34"]}, reply)
+
+    with pytest.raises(httpx.ProxyError, match=error):
+        _get("https://img.example/a.jpg")
+    assert wires[0].sni == []
+    assert wires[0].closed
+
+
+@pytest.mark.parametrize("env", [{"NO_PROXY": "*"}, {"HTTP_PROXY": "http://127.0.0.1:6152", "HTTPS_PROXY": "http://127.0.0.1:6152"}], ids=["direct", "proxy"])
+def test_names_pinned_to_one_address_never_share_a_connection(monkeypatch: pytest.MonkeyPatch, env: dict[str, str]) -> None:
+    # 同一个 CDN IP 上的两个域名：复用连接的话，第二个请求会走在为第一个域名握手的 TLS 上
+    tunnel = (_TUNNEL_OK,) if "HTTPS_PROXY" in env else ()
+    wires = _via_proxy(monkeypatch, {"a.example": ["93.184.216.34"], "b.example": ["93.184.216.34"]}, *tunnel, _IMAGE_REPLY, **env)
+
+    async def run() -> None:
+        async with guarded_async_client(timeout=5.0) as client:
+            assert (await client.get("https://a.example/1.jpg")).status_code == 200
+            assert (await client.get("https://b.example/2.jpg")).status_code == 200
+
+    asyncio.run(run())
+    assert [w.sni for w in wires] == [["a.example"], ["b.example"]]
+
+
+def test_trust_env_false_ignores_the_proxy_but_still_pins(monkeypatch: pytest.MonkeyPatch) -> None:
+    wires = _via_proxy(monkeypatch, {"img.example": ["93.184.216.34"]}, _IMAGE_REPLY)
+
+    async def run() -> httpx.Response:
+        async with guarded_async_client(timeout=5.0, trust_env=False) as client:
+            return await client.get("https://img.example/a.jpg")
+
+    assert asyncio.run(run()).status_code == 200
+    assert [w.peer for w in wires] == [("93.184.216.34", 443)]
+
+
+def test_with_a_proxy_credentials_go_to_the_proxy_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    proxy = "http://user:p%40ss@127.0.0.1:6152"
+    wires = _via_proxy(monkeypatch, {"img.example": ["93.184.216.34"]}, _TUNNEL_OK, _IMAGE_REPLY, HTTP_PROXY=proxy, HTTPS_PROXY=proxy)
+
+    assert _get("https://img.example/a.jpg").status_code == 200
+    connect, _, tunneled = wires[0].sent.partition(b"\r\n\r\n")
+    assert b"\r\nProxy-Authorization: Basic " + base64.b64encode(b"user:p@ss") + b"\r\n" in connect + b"\r\n"
+    assert b"Proxy-Authorization" not in tunneled
+
+
+def test_with_an_https_proxy_tls_to_the_proxy_uses_the_proxy_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    proxy = "https://proxy.example:8443"
+    wires = _via_proxy(monkeypatch, {"img.example": ["93.184.216.34"]}, _TUNNEL_OK, _IMAGE_REPLY, HTTP_PROXY=proxy, HTTPS_PROXY=proxy)
+
+    assert _get("https://img.example/a.jpg").status_code == 200
+    assert [w.peer for w in wires] == [("proxy.example", 8443)]
+    assert wires[0].sni == ["proxy.example", "img.example"]
+    assert wires[0].sent.startswith(b"CONNECT 93.184.216.34:443 HTTP/1.1\r\n")
+
+
+def test_hosts_excluded_by_no_proxy_still_connect_to_the_vetted_address(monkeypatch: pytest.MonkeyPatch) -> None:
+    proxy = "http://127.0.0.1:6152"
+    wires = _via_proxy(monkeypatch, {"img.example": ["93.184.216.34"]}, _IMAGE_REPLY, HTTP_PROXY=proxy, HTTPS_PROXY=proxy, NO_PROXY="img.example")
+
+    assert _get("https://img.example/a.jpg").status_code == 200
+    assert [w.peer for w in wires] == [("93.184.216.34", 443)]
+    assert wires[0].sni == ["img.example"]
+    assert b"\r\nHost: img.example\r\n" in wires[0].sent
 
 
 def test_transport_rejects_without_dns_when_host_is_an_internal_literal() -> None:
