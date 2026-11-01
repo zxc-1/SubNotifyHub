@@ -18,6 +18,7 @@ jobs:
     outputs:
       docs_only: ${{ steps.detect.outputs.docs_only }}
       python_code: ${{ steps.detect.outputs.python_code }}
+      python_test_inputs: ${{ steps.detect.outputs.python_test_inputs }}
       ci_files: ${{ steps.detect.outputs.ci_files }}
       guardrail_truth_sources: ${{ steps.detect.outputs.guardrail_truth_sources }}
       workflow_surface: ${{ steps.detect.outputs.workflow_surface }}
@@ -107,7 +108,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true' && (needs.changes.outputs.python_code == 'true' || needs.changes.outputs.ci_files == 'true' || needs.changes.outputs.guardrail_truth_sources == 'true')
+    if: needs.changes.outputs.docs_only != 'true' && (needs.changes.outputs.python_test_inputs == 'true' || needs.changes.outputs.ci_files == 'true' || needs.changes.outputs.guardrail_truth_sources == 'true')
 
     steps:
       - name: Checkout
@@ -140,7 +141,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.python_code == 'true'
+    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.python_test_inputs == 'true'
 
     steps:
       - name: Checkout
