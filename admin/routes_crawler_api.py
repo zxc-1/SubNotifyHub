@@ -455,20 +455,9 @@ def _needs_poster_detail_backfill(row: dict[str, Any], poster: dict[str, Any]) -
     return source in {"x1080x", "t66y"} and not poster.get("desc")
 
 
-async def _poster_with_detail_backfill(request: Request, row: dict[str, Any]) -> dict[str, Any]:
-    poster = _to_poster(row)
-    if not _needs_poster_detail_backfill(row, poster):
-        return poster
-
-    resp = await _uc(request).item_detail(item_id=row.get("id"))
-    ok, data, _error = _unwrap_uc(resp)
-    if not ok or not isinstance(data, dict):
-        return poster
-
-    detail_row = dict(data or {})
-    title = _poster_title(detail_row)
-    link = _poster_link(detail_row)
-    desc = _detail_desc(detail_row)
+def _apply_detail_backfill(poster: dict[str, Any], row: dict[str, Any], raw: Any) -> None:
+    filled = {**row, "raw": raw}
+    title, link, desc = _poster_title(filled), _poster_link(filled), _detail_desc(filled)
     if title:
         poster["title"] = title
     if link:
@@ -476,7 +465,23 @@ async def _poster_with_detail_backfill(request: Request, row: dict[str, Any]) ->
     if desc:
         poster["desc"] = desc
     poster["tags"] = _extract_tags(poster["title"])
-    return poster
+
+
+async def _posters_with_detail_backfill(request: Request, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """列表行不带 raw；缺标题 / 链接、或 x1080x / t66y 缺简介的行从 article_meta.raw 补。整页一次查完：
+    原来逐行调文章详情（还会算候选评分、读第三方资料，真实库一行约 80 ms，一页 18 行就多 1.4 秒）。
+    补的字段和原来一样只来自文章列与 raw；查不到时保留列表里的值。"""
+    posters = [_to_poster(row) for row in rows]
+    pending = [str(row.get("id")) for row, poster in zip(rows, posters, strict=True) if _needs_poster_detail_backfill(row, poster)]
+    if not pending:
+        return posters
+    ok, data, _error = _unwrap_uc(await _uc(request).poster_raw_meta(item_ids=pending))
+    raw_by_id = data if ok and isinstance(data, dict) else {}
+    for row, poster in zip(rows, posters, strict=True):
+        raw = raw_by_id.get(str(row.get("id")))
+        if raw is not None:
+            _apply_detail_backfill(poster, row, raw)
+    return posters
 
 
 # ---------------------------------------------------------------------------
@@ -607,7 +612,7 @@ async def _posters_page_response(request: Request, resp: dict[str, Any] | None, 
     data = resp.get("data")
     meta = resp.get("meta") if isinstance(resp.get("meta"), dict) else {}
     rows = (data or {}).get("rows") if isinstance(data, dict) else (data if isinstance(data, list) else [])
-    posters = [await _poster_with_detail_backfill(request, dict(row or {})) for row in (rows or [])]
+    posters = await _posters_with_detail_backfill(request, [dict(row or {}) for row in (rows or [])])
     return ok_envelope({"items": posters, "total": int(meta.get("total") or 0), "offset": int(offset or 0), "limit": int(limit or 25)})
 
 

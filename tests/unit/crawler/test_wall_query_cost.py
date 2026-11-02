@@ -7,13 +7,14 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from crawler.db.sqlite import create_sqlite_pool, run_ddl
-from services.crawler.item_query_handlers import fetch_poster_sections, parse_items_query, query_items_page
+from services.crawler.item_query_handlers import fetch_poster_raw_meta, fetch_poster_sections, parse_items_query, query_items_page
 
 pytestmark = pytest.mark.asyncio
 
@@ -86,3 +87,20 @@ async def test_poster_sections_lists_distinct_section_or_category(tmp_path: Path
     pool = await _pool(tmp_path)
 
     assert await fetch_poster_sections(pool) == ["中文字幕", "亚洲有码"]
+
+
+async def test_poster_raw_meta_reads_a_whole_page_in_one_query(tmp_path: Path) -> None:
+    """列表行没有 raw，x1080x / t66y 要补标题、链接、简介。原来每行调一次文章详情（还算候选评分、读第三方资料），
+    一页 18 行这种就多 1.4 秒；现在整页一条查询只取 raw。"""
+    pool = await _pool(tmp_path)
+    ids = [int(row["id"]) for row in await pool.inner.fetchall("SELECT id FROM public.article ORDER BY tid")]
+    await pool.inner.execute("INSERT INTO public.article_meta (article_id, raw) VALUES ($1, $2)", ids[0], '{"summary": "一"}')
+    await pool.inner.execute("INSERT INTO public.article_meta (article_id, raw) VALUES ($1, $2)", ids[2], '{"summary": "三"}')
+    pool.sql.clear()
+
+    raw = await fetch_poster_raw_meta(pool, [str(ids[0]), str(ids[1]), str(ids[2])])
+
+    assert len(pool.sql) == 1
+    assert {key: json.loads(value)["summary"] for key, value in raw.items()} == {str(ids[0]): "一", str(ids[2]): "三"}
+    assert await fetch_poster_raw_meta(pool, []) == {}
+    assert len(pool.sql) == 1

@@ -327,6 +327,16 @@ async def fetch_poster_sections(pool: Any) -> list[str]:
     return [str(row["s"]) for row in rows if row.get("s")]
 
 
+async def fetch_poster_raw_meta(pool: Any, item_ids: list[str]) -> dict[str, Any]:
+    """海报墙要补标题 / 链接 / 简介的那几行的 article_meta.raw，按文章 id（字符串）返回；没有 meta 的行不出现。一页一条查询。"""
+    ids = [int(item_id) for item_id in item_ids if str(item_id).strip().isdigit()]
+    if not ids:
+        return {}
+    placeholders = ", ".join(f"${n}" for n in range(1, len(ids) + 1))
+    rows = await pool.fetchall(f"SELECT article_id, raw FROM public.article_meta WHERE article_id IN ({placeholders})", *ids)
+    return {str(row["article_id"]): row["raw"] for row in rows}
+
+
 def _build_next_cursor(rows: list[dict[str, Any]]) -> str:
     if not rows:
         return ""
