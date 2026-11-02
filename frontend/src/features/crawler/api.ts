@@ -394,7 +394,8 @@ export interface ImportApplyResult {
 }
 
 export type ImportJobStatus = 'queued' | 'running' | 'succeeded' | 'failed'
-// analyzing：preview job 读完源文件后跑批量分类 SQL 的阶段（apply job 不会出现）。
+// analyzing：读完源文件后跑批量分类 SQL 的阶段。preview job 用它出统计；apply job 在写事务里
+// 用它算要写什么，之后才进 backup / committing（没有要写的就直接结束）。
 export type ImportJobPhase =
   | 'reading'
   | 'analyzing'

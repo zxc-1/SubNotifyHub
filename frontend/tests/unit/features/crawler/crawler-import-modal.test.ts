@@ -375,6 +375,27 @@ describe('CrawlerImportModal 状态机', () => {
     vi.useRealTimers()
   })
 
+  it('写入时后端报 analyzing，阶段线停在「分析」，不再挂在「读取」', async () => {
+    // 后端先在写事务里算出要写什么（42 万行库约 18 秒）再决定备份 / 写入，这段报 analyzing。
+    vi.useFakeTimers()
+    const wrapper = mountModal()
+    await selectFileWithPreview(wrapper, previewFixture())
+
+    imports.apply.mockResolvedValueOnce(jobFixture({ status: 'queued' }))
+    imports.jobStatus.mockResolvedValue(jobFixture({ status: 'running', phase: 'analyzing' }))
+
+    await wrapper.get('[data-test="import-confirm"]').trigger('click')
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(2000)
+    await flushPromises()
+
+    const steps = wrapper.findAll('.im-phases li')
+    expect(steps.map((li) => li.text())).toEqual(['提交', '读取', '分析', '备份', '写入'])
+    expect(steps.map((li) => li.classes().find((c) => c.startsWith('is-')))).toEqual(['is-done', 'is-done', 'is-current', 'is-todo', 'is-todo'])
+    expect(wrapper.text()).toContain('正在分析')
+    vi.useRealTimers()
+  })
+
   it('done 终态展示新增/更新/跳过统计 + 耗时（不再只有一个✓）', async () => {
     vi.useFakeTimers()
     const wrapper = mountModal()

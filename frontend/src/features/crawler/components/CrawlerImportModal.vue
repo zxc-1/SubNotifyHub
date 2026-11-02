@@ -172,7 +172,8 @@ const issues = computed(() =>
 const ISSUE_PREVIEW = 4
 const shownIssues = computed(() => (showAllIssues.value ? issues.value : issues.value.slice(0, ISSUE_PREVIEW)))
 // 进度面板的阶段线，与后端 import_service 的 phase 顺序一致：
-// 预检 job：上传 → reading → analyzing；写入 job：提交 → reading → backup → committing
+// 预检 job：上传 → reading → analyzing；写入 job：提交 → reading → analyzing → backup → committing
+// （写入时没有要写的，analyzing 之后直接结束，不经过备份 / 写入）
 const PREVIEW_PHASES = [
   { key: 'upload', label: '上传' },
   { key: 'reading', label: '读取' },
@@ -181,6 +182,7 @@ const PREVIEW_PHASES = [
 const APPLY_PHASES = [
   { key: 'submit', label: '提交' },
   { key: 'reading', label: '读取' },
+  { key: 'analyzing', label: '分析' },
   { key: 'backup', label: '备份' },
   { key: 'committing', label: '写入' },
 ]
