@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import json
+import re
 import sqlite3
 import threading
+from datetime import datetime
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
@@ -34,22 +37,12 @@ async def _preview_via_job(request, upload: UploadFile) -> ImportPreview:
 # ---------------------------------------------------------------------------
 
 
-async def test_inserted_map_plan_uses_article_index_not_full_scan(tmp_path: Path) -> None:
-    """回归 O(N²) 病根：inserted_map 把新插入行映射回 article.id 时，必须让 article
-    走唯一索引（detail_url / source+tid），而不是对 article 做全表 SCAN。
-
-    旧实现在 ON 子句里用 OR 连接 detail_url 与 (source,tid)，SQLite 无法跨 OR 用索引，
-    退化成 41万×41万 的嵌套全扫。这里用 EXPLAIN QUERY PLAN 断言 article 的每次访问都带索引。"""
-    from services.crawler.import_sql import (
-        APPLY_IMPORT_INSERT_SQL,
-        APPLY_IMPORT_INSERTED_MAP_SQL,
-        CREATE_IMPORT_WORK_INDEXES_SQL,
-        PREPARE_IMPORT_WORK_TABLES_SQL,
-    )
+async def _query_plan_after_import_indexes(tmp_path: Path, statement: str) -> list[tuple[object, ...]]:
+    """按 committing 的顺序建好 import_work（一行要插入的数据）、插入、建临时索引，返回某条 apply SQL 的查询计划。"""
+    from services.crawler.import_sql import APPLY_IMPORT_INSERT_SQL, CREATE_IMPORT_WORK_INDEXES_SQL
 
     pool = await create_sqlite_pool(str(tmp_path / "crawler.db"))
     await run_ddl(pool, Path("crawler/db/ddl_sqlite.sql"))
-
     staging_path = tmp_path / "stage.db"
     create_import_staging(
         staging_path,
@@ -65,29 +58,35 @@ async def test_inserted_map_plan_uses_article_index_not_full_scan(tmp_path: Path
             }
         ],
     )
+    try:
+        async with pool.pool.acquire() as conn:
+            raw = conn._raw
+            if getattr(raw, "in_transaction", False):
+                await raw.commit()
+            await raw.execute("ATTACH DATABASE ? AS import_stage", (str(staging_path),))
+            await raw.execute("BEGIN IMMEDIATE")
+            try:
+                await import_service._prepare_import_work_tables(raw)
+                for script in (APPLY_IMPORT_INSERT_SQL, CREATE_IMPORT_WORK_INDEXES_SQL):
+                    await import_service._execute_sql_script(raw, script)
+                cur = await raw.execute("EXPLAIN QUERY PLAN " + statement)
+                return [tuple(r) for r in await cur.fetchall()]
+            finally:
+                await raw.execute("ROLLBACK")
+    finally:
+        await pool.close()
 
-    async with pool.pool.acquire() as conn:
-        raw = conn._raw
-        if getattr(raw, "in_transaction", False):
-            await raw.commit()
-        await raw.execute("ATTACH DATABASE ? AS import_stage", (str(staging_path),))
-        await raw.create_function("_empty", 1, import_service._sqlite_is_empty)
-        await raw.create_function("_json_patch_changes", 2, import_service._sqlite_json_patch_changes)
-        await raw.execute("BEGIN IMMEDIATE")
-        for stmt in PREPARE_IMPORT_WORK_TABLES_SQL.split(";"):
-            if stmt.strip():
-                await raw.execute(stmt)
-        for stmt in APPLY_IMPORT_INSERT_SQL.split(";"):
-            if stmt.strip():
-                await raw.execute(stmt)
-        for stmt in CREATE_IMPORT_WORK_INDEXES_SQL.split(";"):
-            if stmt.strip():
-                await raw.execute(stmt)
 
-        map_stmt = next(s.strip() for s in APPLY_IMPORT_INSERTED_MAP_SQL.split(";") if s.strip())
-        cur = await raw.execute("EXPLAIN QUERY PLAN " + map_stmt)
-        plan_rows = [tuple(r) for r in await cur.fetchall()]
-        await raw.execute("ROLLBACK")
+async def test_inserted_map_plan_uses_article_index_not_full_scan(tmp_path: Path) -> None:
+    """回归 O(N²) 病根：inserted_map 把新插入行映射回 article.id 时，必须让 article
+    走唯一索引（detail_url / source+tid），而不是对 article 做全表 SCAN。
+
+    旧实现在 ON 子句里用 OR 连接 detail_url 与 (source,tid)，SQLite 无法跨 OR 用索引，
+    退化成 41万×41万 的嵌套全扫。这里用 EXPLAIN QUERY PLAN 断言 article 的每次访问都带索引。"""
+    from services.crawler.import_sql import APPLY_IMPORT_INSERTED_MAP_SQL
+
+    map_stmt = next(s.strip() for s in APPLY_IMPORT_INSERTED_MAP_SQL.split(";") if s.strip())
+    plan_rows = await _query_plan_after_import_indexes(tmp_path, map_stmt)
 
     detail = " | ".join(str(c) for row in plan_rows for c in row)
     # O(N²) 的真实签名是 AUTOMATIC 索引：旧 OR-join 无可用索引，SQLite 只能对 w 现建一个
@@ -99,7 +98,27 @@ async def test_inserted_map_plan_uses_article_index_not_full_scan(tmp_path: Path
     # 两条 identity 通道都必须走 article/import_work 的真实索引。
     assert "uq_article_source_tid" in detail, f"source+tid branch does not use uq_article_source_tid: {detail}"
     assert "idx_import_work_incoming_detail_url" in detail, f"detail_url branch does not use idx_import_work_incoming_detail_url: {detail}"
-    await pool.close()
+
+
+async def test_update_subqueries_look_up_import_work_by_index_not_full_scan(tmp_path: Path) -> None:
+    """UPDATE article 每个字段都用相关子查询按 target_article_id 回查 import_work（共 30 多条）。
+    target_article_id 由 MIN(article_id) 建表得来，没有声明类型，和 INTEGER 的 article.id 比较时
+    idx_import_work_target 用不上，每条子查询都整表扫 import_work。真实 42 万行库要更新 6157 篇时，
+    committing 跑了 17 分钟一页都没写完（每篇 32 次全表扫）。相关子查询必须走索引。"""
+    from services.crawler.import_sql import APPLY_IMPORT_REST_SQL
+
+    update_stmt = next(s.strip() for s in APPLY_IMPORT_REST_SQL.split(";") if s.strip().startswith("UPDATE public.article"))
+    plan_rows = await _query_plan_after_import_indexes(tmp_path, update_stmt)
+
+    children: dict[object, list[str]] = {}
+    for _node_id, parent_id, _notused, text in plan_rows:
+        children.setdefault(parent_id, []).append(str(text))
+    correlated = [node_id for node_id, _parent, _notused, text in plan_rows if str(text).startswith("CORRELATED SCALAR SUBQUERY")]
+    lookups = [text for node_id in correlated for text in children.get(node_id, [])]
+    assert correlated, f"expected correlated subqueries in the UPDATE plan: {plan_rows}"
+    full_scans = [text for text in lookups if re.match(r"SCAN (TABLE )?import_work\b", text)]
+    assert full_scans == [], f"{len(full_scans)} correlated subqueries scan the whole import_work table: {plan_rows}"
+    assert all("idx_import_work_target" in text for text in lookups), lookups
 
 
 async def test_commit_maps_inserted_rows_by_both_detail_url_and_source_tid(tmp_path: Path) -> None:
@@ -373,6 +392,40 @@ async def test_reimport_that_only_restores_missing_flags_still_backs_up(tmp_path
     assert done.status == "succeeded", done.error
     assert done.result.backup_name and len(_backups(tmp_path)) == 2
     assert (await pool.fetchone("SELECT COUNT(*) AS n FROM public.article_flags"))["n"] == 1
+    await runtime.shutdown()
+
+
+_LEGACY_ROW_WITH_PREVIEWS = (
+    b"website,title,tid,magnet,detail_url,sub_type,preview_images\n"
+    b"sehuatang,Phase Title,3366044,magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567,"
+    b'https://www.sehuatang.org/forum.php?mod=viewthread&tid=3366044,movie,"[""https://img.example.test/a.jpg"",""https://img.example.test/b.jpg""]"\n'
+)
+
+
+async def test_reimport_where_stored_json_only_differs_in_spacing_is_a_skip(tmp_path: Path) -> None:
+    """库里 preview_images 是 json.dumps 默认的 ", " 分隔，重新导入算出来的是紧凑写法，内容一样。
+    原来逐字比较：真实 42 万行库重新导入同一份导出，有 6157 行因此算成「更新」，照样整库备份，
+    还会把这些文章的 updated_at 改成导入时间。比较要按内容，不按写法。"""
+    pool, runtime, request, _upload = await _small_import(tmp_path)
+    first_preview = await _preview_via_job(request, UploadFile(filename="legacy.csv", file=BytesIO(_LEGACY_ROW_WITH_PREVIEWS)))
+    first = await submit_apply_job(runtime, first_preview.import_id, confirm=True)
+    await runtime.worker.join()
+    assert runtime.jobs.get(first.job_id).result.insert_rows == 1
+    spaced = json.dumps(["https://img.example.test/a.jpg", "https://img.example.test/b.jpg"])
+    await pool.execute("UPDATE public.article SET preview_images = $1, updated_at = '2026-01-01 00:00:00'", spaced)
+    backups_before = _backups(tmp_path)
+
+    preview = await _preview_via_job(request, UploadFile(filename="legacy.csv", file=BytesIO(_LEGACY_ROW_WITH_PREVIEWS)))
+    job = await submit_apply_job(runtime, preview.import_id, confirm=True)
+    await runtime.worker.join()
+    done = runtime.jobs.get(job.job_id)
+
+    assert (preview.update_rows, preview.skip_rows) == (0, 1)
+    assert done.status == "succeeded", done.error
+    assert (done.result.update_rows, done.result.skip_rows, done.result.backup_name) == (0, 1, "")
+    assert _backups(tmp_path) == backups_before
+    row = await pool.fetchone("SELECT preview_images, updated_at FROM public.article")
+    assert (row["preview_images"], row["updated_at"]) == (spaced, datetime(2026, 1, 1))
     await runtime.shutdown()
 
 

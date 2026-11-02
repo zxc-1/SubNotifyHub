@@ -86,7 +86,8 @@ PREPARE_IMPORT_WORK_TABLES_SQL = """
           s.*,
           COALESCE(s.stored_detail_url, s.identity_canonical_detail_url) AS incoming_detail_url,
           COALESCE(ms.match_count, 0) AS match_count,
-          ms.target_article_id,
+          -- MIN() 建出来的列没有声明类型，和 INTEGER 的 article.id 比较时用不上 idx_import_work_target
+          CAST(ms.target_article_id AS INTEGER) AS target_article_id,
           a.title AS existing_title,
           a.magnet AS existing_magnet,
           a.publish_date AS existing_publish_date,
@@ -122,16 +123,16 @@ PREPARE_IMPORT_WORK_TABLES_SQL = """
                     AND COALESCE(s.update_time, s.create_time) < a.updated_at
                   )
                   AND (
-                    (_empty(a.title) = 0 AND _empty(s.title) = 0 AND CAST(a.title AS TEXT) <> CAST(s.title AS TEXT))
-                    OR (_empty(a.magnet) = 0 AND _empty(s.magnet) = 0 AND CAST(a.magnet AS TEXT) <> CAST(s.magnet AS TEXT))
-                    OR (_empty(a.publish_date) = 0 AND _empty(s.publish_date) = 0 AND CAST(a.publish_date AS TEXT) <> CAST(s.publish_date AS TEXT))
-                    OR (_empty(a.magnet_hash) = 0 AND _empty(s.magnet_hash) = 0 AND CAST(a.magnet_hash AS TEXT) <> CAST(s.magnet_hash AS TEXT))
-                    OR (_empty(a.preview_images) = 0 AND _empty(s.preview_images) = 0 AND CAST(a.preview_images AS TEXT) <> CAST(s.preview_images AS TEXT))
-                    OR (_empty(a.size) = 0 AND _empty(s.size) = 0 AND CAST(a.size AS TEXT) <> CAST(s.size AS TEXT))
-                    OR (_empty(a.section) = 0 AND _empty(s.section) = 0 AND CAST(a.section AS TEXT) <> CAST(s.section AS TEXT))
-                    OR (_empty(a.category) = 0 AND _empty(s.category) = 0 AND CAST(a.category AS TEXT) <> CAST(s.category AS TEXT))
-                    OR (_empty(a.sub_type) = 0 AND _empty(s.sub_type) = 0 AND CAST(a.sub_type AS TEXT) <> CAST(s.sub_type AS TEXT))
-                    OR (_empty(a.number) = 0 AND _empty(s.number) = 0 AND CAST(a.number AS TEXT) <> CAST(s.number AS TEXT))
+                    _nonempty_differs(a.title, s.title) = 1
+                    OR _nonempty_differs(a.magnet, s.magnet) = 1
+                    OR _nonempty_differs(a.publish_date, s.publish_date) = 1
+                    OR _nonempty_differs(a.magnet_hash, s.magnet_hash) = 1
+                    OR _nonempty_differs(a.preview_images, s.preview_images) = 1
+                    OR _nonempty_differs(a.size, s.size) = 1
+                    OR _nonempty_differs(a.section, s.section) = 1
+                    OR _nonempty_differs(a.category, s.category) = 1
+                    OR _nonempty_differs(a.sub_type, s.sub_type) = 1
+                    OR _nonempty_differs(a.number, s.number) = 1
                   )
                 )
               ) AS article_changed,
@@ -143,14 +144,14 @@ PREPARE_IMPORT_WORK_TABLES_SQL = """
             AND a.updated_at IS NOT NULL
             AND COALESCE(s.update_time, s.create_time) < a.updated_at
             AND (
-              (_empty(a.title) = 0 AND _empty(s.title) = 0 AND CAST(a.title AS TEXT) <> CAST(s.title AS TEXT))
-              OR (_empty(a.magnet) = 0 AND _empty(s.magnet) = 0 AND CAST(a.magnet AS TEXT) <> CAST(s.magnet AS TEXT))
-              OR (_empty(a.publish_date) = 0 AND _empty(s.publish_date) = 0 AND CAST(a.publish_date AS TEXT) <> CAST(s.publish_date AS TEXT))
-              OR (_empty(a.size) = 0 AND _empty(s.size) = 0 AND CAST(a.size AS TEXT) <> CAST(s.size AS TEXT))
-              OR (_empty(a.section) = 0 AND _empty(s.section) = 0 AND CAST(a.section AS TEXT) <> CAST(s.section AS TEXT))
-              OR (_empty(a.category) = 0 AND _empty(s.category) = 0 AND CAST(a.category AS TEXT) <> CAST(s.category AS TEXT))
-              OR (_empty(a.sub_type) = 0 AND _empty(s.sub_type) = 0 AND CAST(a.sub_type AS TEXT) <> CAST(s.sub_type AS TEXT))
-              OR (_empty(a.number) = 0 AND _empty(s.number) = 0 AND CAST(a.number AS TEXT) <> CAST(s.number AS TEXT))
+              _nonempty_differs(a.title, s.title) = 1
+              OR _nonempty_differs(a.magnet, s.magnet) = 1
+              OR _nonempty_differs(a.publish_date, s.publish_date) = 1
+              OR _nonempty_differs(a.size, s.size) = 1
+              OR _nonempty_differs(a.section, s.section) = 1
+              OR _nonempty_differs(a.category, s.category) = 1
+              OR _nonempty_differs(a.sub_type, s.sub_type) = 1
+              OR _nonempty_differs(a.number, s.number) = 1
             )
           ) AS stale_changed
         FROM import_source_rows s

@@ -674,6 +674,7 @@ async def _classify_staged_rows(pool, staging_path: str | Path) -> dict[str, obj
 async def _prepare_import_work_tables(raw) -> None:
     await raw.create_function("_empty", 1, _sqlite_is_empty)
     await raw.create_function("_json_patch_changes", 2, _sqlite_json_patch_changes)
+    await raw.create_function("_nonempty_differs", 2, _sqlite_nonempty_differs)
     await _execute_sql_script(raw, PREPARE_IMPORT_WORK_TABLES_SQL)
 
 
@@ -1015,6 +1016,14 @@ def _insert_raw_payload(identity, row) -> dict[str, object]:
 
 def _sqlite_is_empty(value: object) -> int:
     return 1 if _is_empty(value) else 0
+
+
+def _sqlite_nonempty_differs(existing: object, incoming: object) -> int:
+    """SQL 里判「两边都有值且内容不同」，规则和逐行路径的 _would_change_nonempty 一样：去掉首尾空白，
+    JSON 数组 / 对象按内容比，只是写法不同（如 preview_images 的 ", " 和 ","）不算变。"""
+    if str(existing).strip() == str(incoming).strip():
+        return 0
+    return 1 if _would_change_nonempty(existing, incoming) else 0
 
 
 def _raw_merge_changes(raw_value: object, extra: dict[str, object]) -> bool:
