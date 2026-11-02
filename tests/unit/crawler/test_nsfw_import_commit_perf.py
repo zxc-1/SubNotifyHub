@@ -429,6 +429,29 @@ async def test_reimport_where_stored_json_only_differs_in_spacing_is_a_skip(tmp_
     await runtime.shutdown()
 
 
+def _phases(runtime: ImportRuntime, job_id: str) -> list[str]:
+    out: list[str] = []
+    for entry in runtime.jobs.history(job_id):
+        if entry.phase and (not out or out[-1] != entry.phase):
+            out.append(entry.phase)
+    return out
+
+
+async def test_apply_reports_analyzing_while_it_works_out_what_to_write(tmp_path: Path) -> None:
+    """写事务里先要算出写什么（真实 42 万行库约 18 秒），这段原来还挂着「正在读取源文件」。
+    要写的走 分析 → 备份 → 写入；重新导入没有要写的，分析完就结束、不出现备份和写入。"""
+    pool, runtime, request, upload = await _small_import(tmp_path)
+    first_preview = await _preview_via_job(request, upload)
+    first = await submit_apply_job(runtime, first_preview.import_id, confirm=True)
+    await runtime.worker.join()
+
+    _, again = await _import_again(runtime, request)
+
+    assert _phases(runtime, first.job_id) == ["reading", "analyzing", "backup", "committing", "done"]
+    assert _phases(runtime, again.job_id) == ["reading", "analyzing", "done"]
+    await runtime.shutdown()
+
+
 async def test_backup_holds_the_library_as_it_was_before_the_import(tmp_path: Path) -> None:
     pool, runtime, request, upload = await _small_import(tmp_path)
     preview = await _preview_via_job(request, upload)

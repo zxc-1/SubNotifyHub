@@ -406,6 +406,8 @@ async def run_import_job(runtime, job_id: str) -> ImportApplyResult:
             ) from exc
         await runtime.jobs.mark_running(job_id, phase="committing", progress_rows=0, total_rows=None)
 
+    # 写事务里先算出要写什么（42 万行库约 18 秒），这段报「分析」，不再挂着「读取」
+    await runtime.jobs.mark_running(job_id, phase="analyzing", progress_rows=0, total_rows=None)
     stats = await _commit_staged_rows(runtime.pool, staging_path, before_write=_backup_before_write)
     backup_id, backup_name = backup.get("id", ""), backup.get("name", "")
     return ImportApplyResult(
