@@ -19,10 +19,12 @@ import CfgSection from '../CfgSection.vue'
 import CfgNote from '../CfgNote.vue'
 import CfgHero from '../CfgHero.vue'
 import BrandLogo from '@/components/BrandLogo.vue'
+import { AbortError } from '@/api/errors'
 import { useConfigStore } from '../../store'
 import { formatSeconds } from '../../probe'
 import { ICON } from '../../icons'
 import { copyText } from '../../copy'
+import { mediahelpFailureState, mediahelpFailureText, mediahelpHeadline } from '../../mediahelpTest'
 
 const store = useConfigStore()
 const { services } = storeToRefs(store)
@@ -84,12 +86,8 @@ const insecureBase = computed<boolean>(() => {
 
 // 兼容原 service key；此状态仅代表 MediaHelp 上游探测结果。
 const forwardState = computed(() => services.value.forward ?? { status: 'idle' })
-const upstreamStatus = computed(() => {
-  if (forwardState.value.status === 'ok') return 'MediaHelp 已连接'
-  if (forwardState.value.status === 'err') return 'MediaHelp 连接失败'
-  if (forwardState.value.status === 'loading') return 'MediaHelp 检测中…'
-  return 'MediaHelp 未测试'
-})
+// 没成时按后端的 code 说是哪一种（登录失败、连不上、没配置……），不再一律说「连接失败」。
+const upstreamStatus = computed(() => mediahelpHeadline(forwardState.value))
 const testResult = computed<{ tone: string; text: string } | null>(() => {
   const s = forwardState.value
   if (s.status === 'ok') {
@@ -98,7 +96,9 @@ const testResult = computed<{ tone: string; text: string } | null>(() => {
       : ''
     return { tone: 'ok', text: `MediaHelp 连接正常${ms}` }
   }
-  if (s.status === 'err') return { tone: 'err', text: `连接失败：${s.message ?? '未知错误'}` }
+  if (s.status === 'err' || s.status === 'warn') {
+    return { tone: s.status, text: mediahelpFailureText(s) }
+  }
   if (s.status === 'loading') return { tone: 'idle', text: '正在测试 MediaHelp 连接…' }
   return null
 })
@@ -115,7 +115,7 @@ const upstreamHost = computed(() =>
 )
 const upstreamTone = computed(() => {
   const st = forwardState.value.status
-  return st === 'ok' ? 'ok' : st === 'err' ? 'err' : st === 'loading' ? 'loading' : 'idle'
+  return st === 'ok' || st === 'warn' || st === 'err' || st === 'loading' ? st : 'idle'
 })
 
 async function copyEndpoint(url: string): Promise<void> {
@@ -124,6 +124,7 @@ async function copyEndpoint(url: string): Promise<void> {
 }
 
 async function onTest(): Promise<void> {
+  const before = { ...forwardState.value }
   store.setServiceState('forward', { status: 'loading' })
   const t0 = performance.now()
   try {
@@ -135,9 +136,18 @@ async function onTest(): Promise<void> {
     store.setServiceState('forward', { status: 'ok', latency_ms: performance.now() - t0 })
     toast.success('MediaHelp 连接成功')
   } catch (err) {
-    const msg = err instanceof Error ? err.message : '连接失败'
-    store.setServiceState('forward', { status: 'err', message: msg })
-    toast.error(`MediaHelp 连接失败：${msg}`)
+    if (err instanceof AbortError) {
+      // 离开配置页时路由守卫取消了请求：这不是 MediaHelp 的结论，放回测试前的状态，不记成失败。
+      // 等待期间改过表单的话，已经是「已修改，待测试」，保持不动。
+      if (forwardState.value.status === 'loading') store.setServiceState('forward', before)
+      return
+    }
+    const state = mediahelpFailureState(err)
+    store.setServiceState('forward', state)
+    const text = mediahelpFailureText(state)
+    // 两种提示都是一整句原因加建议，停留时间一样长
+    if (state.status === 'warn') toast.warn(text, { duration: 5000 })
+    else toast.error(text)
   }
 }
 </script>
@@ -334,7 +344,7 @@ async function onTest(): Promise<void> {
         <!-- 测试结果内联：紧贴 MediaHelp 配置，明确「测的就是这一组」。 -->
         <p v-if="testResult" class="fwd-test-result" :data-tone="testResult.tone">
           <span class="fwd-test-dot" />
-          {{ testResult.text }}
+          <span class="fwd-test-text">{{ testResult.text }}</span>
         </p>
       </CfgSection>
 
@@ -639,6 +649,9 @@ async function onTest(): Promise<void> {
 .fwd-up[data-tone='ok'] {
   border-color: color-mix(in srgb, var(--state-success) 40%, var(--border));
 }
+.fwd-up[data-tone='warn'] {
+  border-color: color-mix(in srgb, var(--state-warning) 40%, var(--border));
+}
 .fwd-up[data-tone='err'] {
   border-color: color-mix(in srgb, var(--state-error) 40%, var(--border));
 }
@@ -651,6 +664,9 @@ async function onTest(): Promise<void> {
 }
 .fwd-up[data-tone='ok'] small {
   color: var(--state-success);
+}
+.fwd-up[data-tone='warn'] small {
+  color: var(--state-warning);
 }
 .fwd-up[data-tone='err'] small {
   color: var(--state-error);
@@ -678,25 +694,32 @@ async function onTest(): Promise<void> {
   background: color-mix(in srgb, var(--text) 9%, transparent);
 }
 
-/* 测试结果：紧贴 MediaHelp 配置的一条状态带。 */
+/* 测试结果：紧贴 MediaHelp 配置的一条状态带。
+ * 没成时显示后端整句原因加建议，常折成两行：圆点对齐第一行，长地址也能断行。 */
 .fwd-test-result {
   grid-column: 1 / -1;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
   padding: 11px 14px;
   border-radius: 12px;
   border: 1px solid var(--border);
   font-size: var(--fs-sm);
   font-weight: 500;
+  line-height: 1.6;
   color: var(--muted);
 }
 .fwd-test-dot {
   flex: 0 0 7px;
   width: 7px;
   height: 7px;
+  margin-top: calc((1.6em - 7px) / 2);
   border-radius: 50%;
   background: var(--state-idle, #64748b);
+}
+.fwd-test-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .fwd-test-result[data-tone='ok'] {
   color: var(--state-success, #22c55e);
@@ -705,6 +728,14 @@ async function onTest(): Promise<void> {
 }
 .fwd-test-result[data-tone='ok'] .fwd-test-dot {
   background: var(--state-success, #22c55e);
+}
+.fwd-test-result[data-tone='warn'] {
+  color: var(--state-warning, #f59e0b);
+  border-color: color-mix(in srgb, var(--state-warning, #f59e0b) 35%, transparent);
+  background: color-mix(in srgb, var(--state-warning, #f59e0b) 7%, transparent);
+}
+.fwd-test-result[data-tone='warn'] .fwd-test-dot {
+  background: var(--state-warning, #f59e0b);
 }
 .fwd-test-result[data-tone='err'] {
   color: var(--state-error, #ef4444);

@@ -36,7 +36,10 @@ async def test_mediahelp_login_returns_original_error_when_post_raises(monkeypat
 
     result = await mediahelp_usecases.login({"username": "alice", "password": "secret"})
 
-    assert result == {"ok": False, "detail": "boom"}
+    assert result["ok"] is False
+    assert result["code"] == "MEDIAHELP_UNEXPECTED_ERROR"
+    # 原始异常的类型和消息照样带给页面
+    assert "RuntimeError" in result["detail"] and "boom" in result["detail"]
     assert calls == [("post", (("https://mediahelp.example/api/v1/auth/login",), {"json": {"username": "alice", "password": "secret"}}))]
 
 
@@ -78,7 +81,9 @@ async def test_mediahelp_login_preserves_http_error_when_failure_notification_fa
 
     result = await mediahelp_usecases.login({"username": "alice", "password": "secret"})
 
-    assert result == {"ok": False, "detail": "http_401", "code": "MEDIAHELP_LOGIN_FAILED"}
+    assert result["ok"] is False and result["code"] == "MEDIAHELP_LOGIN_FAILED"
+    assert "HTTP 401" in result["detail"] and "账号密码" in result["detail"]
+    assert "http_401" not in result["detail"]
     assert "aclose" in calls
 
 
@@ -263,7 +268,8 @@ async def test_admin_login_rejected_is_reported_as_login_failed(monkeypatch):
 
     result = await mediahelp_usecases.login({"username": "audit-user", "password": "synthetic-password"})
 
-    assert result == {"ok": False, "detail": "http_401", "code": "MEDIAHELP_LOGIN_FAILED"}
+    assert result["ok"] is False and result["code"] == "MEDIAHELP_LOGIN_FAILED"
+    assert "HTTP 401" in result["detail"] and "账号密码" in result["detail"]
     assert [event for event, _ in notifications] == ["mediahelp_login_failed"]
 
 
@@ -320,7 +326,8 @@ async def test_admin_login_unexpected_error_is_not_reported_as_login_failed(monk
 
     result = await mediahelp_usecases.login({"username": "audit-user", "password": "synthetic-password"})
 
-    assert result == {"ok": False, "detail": "boom"}
+    assert result["ok"] is False and result["code"] == "MEDIAHELP_UNEXPECTED_ERROR"
+    assert "登录时出了意外错误" in result["detail"] and "boom" in result["detail"]
     assert notifications == []
 
 
@@ -390,7 +397,7 @@ async def test_admin_test_stops_with_the_store_failure_when_the_refresh_login_ca
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("failure", ["connect_error", "http_503"])
+@pytest.mark.parametrize("failure", ["connect_error", "http_500", "http_503"])
 async def test_admin_test_probe_unreachable_has_the_same_code(monkeypatch, failure):
     import httpx
 
@@ -400,7 +407,8 @@ async def test_admin_test_probe_unreachable_has_the_same_code(monkeypatch, failu
     async def _mh_request_json(method, url, **kwargs):  # type: ignore[no-untyped-def]
         if failure == "connect_error":
             raise httpx.ConnectError("synthetic connect error")
-        return 503, None, "HTTP 503", "unavailable"
+        status = int(failure.removeprefix("http_"))
+        return status, None, f"HTTP {status}", "unavailable"
 
     monkeypatch.setattr(mediahelp_usecases, "get_mediahelp_base", lambda: "https://mediahelp.example")
     monkeypatch.setattr(mediahelp_usecases, "get_settings", lambda: _FakeSettings())
@@ -412,3 +420,144 @@ async def test_admin_test_probe_unreachable_has_the_same_code(monkeypatch, failu
     assert result["ok"] is False
     assert result["code"] == "MEDIAHELP_UNREACHABLE"
     assert "连不上" in result["detail"]
+
+
+# ---- 配置页「测试 MediaHelp」：每种没成都带固定的 code 和看得懂的原因，页面按 code 选状态和颜色 ----
+
+
+@pytest.mark.asyncio
+async def test_admin_test_without_an_address_says_it_is_not_configured(monkeypatch):
+    async def _probe(*_args, **_kwargs):
+        raise AssertionError("没填地址时不该请求 MediaHelp")
+
+    monkeypatch.setattr(mediahelp_usecases, "get_mediahelp_base", lambda: "")
+    monkeypatch.setattr(mediahelp_usecases, "mh_request_json", _probe)
+
+    result = await mediahelp_usecases.test({"base": "", "username": "", "password": ""})
+
+    assert result["ok"] is False
+    assert result["code"] == "MEDIAHELP_NOT_CONFIGURED"
+    # 说清楚缺了什么，也说清楚去哪儿补
+    assert "MediaHelp 地址" in result["detail"] and "建议：在「上游 MediaHelp」里填好地址" in result["detail"]
+    assert "MEDIAHELP_BASE missing" not in result["detail"]
+
+
+@pytest.mark.asyncio
+async def test_admin_test_without_a_token_or_account_says_what_to_fill_in(monkeypatch):
+    class _FakeSettings:
+        MEDIAHELP_TOKEN = ""
+        MEDIAHELP_LOGIN_USERNAME = ""
+        MEDIAHELP_LOGIN_PASSWORD = ""
+
+    async def _login(_payload):
+        raise AssertionError("没有账号密码时不该去登录")
+
+    monkeypatch.setattr(mediahelp_usecases, "get_mediahelp_base", lambda: "https://mediahelp.example")
+    monkeypatch.setattr(mediahelp_usecases, "get_settings", lambda: _FakeSettings())
+    monkeypatch.setattr(mediahelp_usecases, "have_token", lambda: False)
+    monkeypatch.setattr(mediahelp_usecases, "login", _login)
+
+    result = await mediahelp_usecases.test({"username": "", "password": ""})
+
+    assert result["ok"] is False
+    assert result["code"] == "MEDIAHELP_NOT_CONFIGURED"
+    # 和单纯缺账号不同：要说清楚测试会先登录拿 Token
+    assert "上游 Token" in result["detail"] and "用户名和密码" in result["detail"]
+    assert "建议：在「上游 MediaHelp」里填好用户名和密码" in result["detail"] and "先登录拿 Token" in result["detail"]
+    assert "MEDIAHELP_TOKEN missing" not in result["detail"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "base,payload,expected",
+    [
+        ("", {"username": "audit-user", "password": "synthetic-password"}, "建议：在「上游 MediaHelp」里填好地址"),
+        ("http://audit.invalid", {"username": "", "password": ""}, "建议：在「上游 MediaHelp」里填好用户名和密码"),
+    ],
+    ids=["no_address", "no_account"],
+)
+async def test_admin_login_with_missing_settings_says_what_to_fill_in(monkeypatch, base, payload, expected):
+    class _FakeSettings:
+        MEDIAHELP_LOGIN_USERNAME = ""
+        MEDIAHELP_LOGIN_PASSWORD = ""
+
+    async def _client():
+        raise AssertionError("缺设置时不该请求 MediaHelp")
+
+    monkeypatch.setattr(mediahelp_usecases, "get_mediahelp_base", lambda: base)
+    monkeypatch.setattr(mediahelp_usecases, "get_settings", lambda: _FakeSettings())
+    monkeypatch.setattr(mediahelp_usecases, "get_http_client", _client)
+
+    result = await mediahelp_usecases.login(payload)
+
+    assert result["ok"] is False
+    assert result["code"] == "MEDIAHELP_NOT_CONFIGURED"
+    assert expected in result["detail"]
+
+
+@pytest.mark.asyncio
+async def test_admin_login_answer_without_a_token_reads_as_a_sentence(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    import httpx
+
+    notifications = _patch_login_http(monkeypatch, AsyncMock(return_value=httpx.Response(200, json={"data": {}})))
+
+    result = await mediahelp_usecases.login({"username": "audit-user", "password": "synthetic-password"})
+
+    assert result["ok"] is False and result["code"] == "MEDIAHELP_LOGIN_FAILED"
+    assert "没有返回 Token" in result["detail"]
+    assert "no_access_token" not in result["detail"]
+    assert [event for event, _ in notifications] == ["mediahelp_login_failed"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "status,code,expected",
+    [
+        (401, "MEDIAHELP_TOKEN_REJECTED", "不认已保存的 Token"),
+        (403, "MEDIAHELP_TOKEN_REJECTED", "不认已保存的 Token"),
+        (429, "MEDIAHELP_RATE_LIMITED", "在限流"),
+        (404, "MEDIAHELP_UNEXPECTED_RESPONSE", "订阅列表"),
+    ],
+    ids=["http_401", "http_403", "http_429", "http_404"],
+)
+async def test_admin_test_probe_answers_say_what_went_wrong(monkeypatch, status, code, expected):
+    class _FakeSettings:
+        MEDIAHELP_TOKEN = "saved-token"
+
+    async def _mh_request_json(method, url, **kwargs):  # type: ignore[no-untyped-def]
+        return status, None, f"HTTP {status}", "denied"
+
+    monkeypatch.setattr(mediahelp_usecases, "get_mediahelp_base", lambda: "https://mediahelp.example")
+    monkeypatch.setattr(mediahelp_usecases, "get_settings", lambda: _FakeSettings())
+    monkeypatch.setattr(mediahelp_usecases, "have_token", lambda: True)
+    monkeypatch.setattr(mediahelp_usecases, "mh_request_json", _mh_request_json)
+
+    result = await mediahelp_usecases.test()
+
+    assert result["ok"] is False
+    assert result["code"] == code
+    assert expected in result["detail"] and f"HTTP {status}" in result["detail"]
+    assert f"http_{status}" not in result["detail"]
+
+
+@pytest.mark.asyncio
+async def test_admin_test_probe_unexpected_error_keeps_the_reason(monkeypatch):
+    class _FakeSettings:
+        MEDIAHELP_TOKEN = "saved-token"
+
+    async def _mh_request_json(method, url, **kwargs):  # type: ignore[no-untyped-def]
+        raise RuntimeError("synthetic probe error")
+
+    monkeypatch.setattr(mediahelp_usecases, "get_mediahelp_base", lambda: "https://mediahelp.example")
+    monkeypatch.setattr(mediahelp_usecases, "get_settings", lambda: _FakeSettings())
+    monkeypatch.setattr(mediahelp_usecases, "have_token", lambda: True)
+    monkeypatch.setattr(mediahelp_usecases, "mh_request_json", _mh_request_json)
+
+    result = await mediahelp_usecases.test()
+
+    assert result["ok"] is False
+    assert result["code"] == "MEDIAHELP_UNEXPECTED_ERROR"
+    assert "连通性测试时出了意外错误" in result["detail"]
+    assert "RuntimeError" in result["detail"] and "synthetic probe error" in result["detail"]

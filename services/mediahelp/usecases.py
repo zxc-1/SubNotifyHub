@@ -59,6 +59,54 @@ def _not_a_login_failure_result(failure: str, reason: str, *, stage: str, retry_
     return {"ok": False, "code": _NOT_A_LOGIN_FAILURE_CODES[failure], "detail": f"{what}（{reason}），这次不算登录失败。建议：{advice}。"}
 
 
+# 配置页「测试 MediaHelp」按 code 选状态和颜色，detail 原样显示给人看：每种没成都要有 code，detail 写成一句话。
+_MISSING_SETTINGS = {
+    "base": ("没填 MediaHelp 地址（MEDIAHELP_BASE）", "在「上游 MediaHelp」里填好地址再测试"),
+    "account": ("没有可用的 MediaHelp 用户名和密码", "在「上游 MediaHelp」里填好用户名和密码再测试"),
+    "token": ("还没有上游 Token，也没有可用来登录的用户名和密码", "在「上游 MediaHelp」里填好用户名和密码再测试，测试会先登录拿 Token"),
+}
+
+
+def _not_configured_result(missing: str, *, stage: str) -> Dict[str, Any]:
+    what, advice = _MISSING_SETTINGS[missing]
+    logger.warn("⚠️ MediaHelp %s没做：%s。建议：%s。", stage, what, advice, 原因=missing, trace_id=get_trace_id())
+    return {"ok": False, "code": "MEDIAHELP_NOT_CONFIGURED", "detail": f"{what}。建议：{advice}。"}
+
+
+def _login_rejected_result(status_code: int) -> Dict[str, Any]:
+    detail = f"MediaHelp 拒绝了这组账号密码（HTTP {status_code}）。建议：核对用户名和密码。"
+    return {"ok": False, "code": "MEDIAHELP_LOGIN_FAILED", "detail": detail}
+
+
+def _login_without_token_result() -> Dict[str, Any]:
+    detail = "MediaHelp 回了登录结果，但没有返回 Token，多半是账号密码不对。建议：核对用户名和密码，并确认 MEDIAHELP_BASE 指向 MediaHelp 本身。"
+    return {"ok": False, "code": "MEDIAHELP_LOGIN_FAILED", "detail": detail}
+
+
+def _unexpected_error_result(exc: BaseException, *, stage: str) -> Dict[str, Any]:
+    text = str(exc).strip()[:200]
+    reason = f"{type(exc).__name__}: {text}" if text else type(exc).__name__
+    return {"ok": False, "code": "MEDIAHELP_UNEXPECTED_ERROR", "detail": f"MediaHelp {stage}时出了意外错误（{reason}）。建议：按服务日志里的堆栈排查。"}
+
+
+def _probe_status_result(status_code: int) -> Dict[str, Any]:
+    """订阅列表接口不是 200：401/403 是 Token 不被认，429 限流，5xx 连不上，其它多半是地址或版本不对。"""
+    if status_code >= 500:
+        return _not_a_login_failure_result("unreachable", f"HTTP {status_code}", stage="连通性测试")
+    if status_code == 429:
+        return _not_a_login_failure_result("rate_limited", f"HTTP {status_code}", stage="连通性测试")
+    if status_code in (401, 403):
+        # 401 且已保存了账号时 mh_request_json 已经自动重新登录过一次，到这里说明那次也没成或没法登
+        advice = "Token 可能已失效；核对「上游 MediaHelp」里的用户名和密码，改过的话保存并重启后再测试（自动重新登录用的是已保存的账号）"
+        logger.warn("⚠️ MediaHelp 连通性测试没通过：MediaHelp 不认已保存的 Token（HTTP %s）。建议：%s。", status_code, advice, trace_id=get_trace_id())
+        detail = f"MediaHelp 不认已保存的 Token（HTTP {status_code}）。建议：{advice}。"
+        return {"ok": False, "code": "MEDIAHELP_TOKEN_REJECTED", "detail": detail}
+    advice = "多半是 MEDIAHELP_BASE 地址或 MediaHelp 版本不对，确认地址指向 MediaHelp 本身"
+    logger.warn("⚠️ MediaHelp 连通性测试没通过：订阅列表接口回了 HTTP %s。建议：%s。", status_code, advice, trace_id=get_trace_id())
+    detail = f"MediaHelp 的订阅列表接口回了意料之外的结果（HTTP {status_code}）。建议：{advice}。"
+    return {"ok": False, "code": "MEDIAHELP_UNEXPECTED_RESPONSE", "detail": detail}
+
+
 def _resolve_mediahelp_base(body: Dict[str, Any]) -> str:
     base = _payload_text(body, "base", "mediahelp_base", "url")
     if not base:
@@ -85,13 +133,11 @@ async def login(payload: Dict[str, Any] | None) -> Dict[str, Any]:  # noqa: C901
     body = _payload_dict(payload)
     base = _resolve_mediahelp_base(body)
     if not base:
-        logger.warn("⚠️ MediaHelp 登录已拒绝：未配置 MEDIAHELP_BASE，无法访问 MediaHelp 服务。建议在设置中配置 MEDIAHELP_BASE 后重试。", trace_id=get_trace_id())
-        return {"ok": False, "detail": "MEDIAHELP_BASE missing"}
+        return _not_configured_result("base", stage="登录")
 
     username, password = _resolve_login_fields(body)
     if not username or not password:
-        logger.warn("⚠️ MediaHelp 登录已拒绝：缺少用户名或密码。建议在登录表单填写完整信息后重试。", trace_id=get_trace_id())
-        return {"ok": False, "detail": "username/password missing"}
+        return _not_configured_result("account", stage="登录")
 
     url = f"{base}/api/v1/auth/login"
     log_run(logger, "▶️ MediaHelp 登录：开始请求 token 并尝试写入运行时/配置。失败将返回错误提示给前端。", step="admin_mediahelp_login", phase="start")
@@ -119,7 +165,7 @@ async def login(payload: Dict[str, Any] | None) -> Dict[str, Any]:  # noqa: C901
                     logger.warn_once(
                         "⚠️ 非关键异常已忽略：发送 MediaHelp 登录失败通知失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
                     )
-                return {"ok": False, "detail": f"http_{resp.status_code}", "code": "MEDIAHELP_LOGIN_FAILED"}
+                return _login_rejected_result(int(resp.status_code))
 
             try:
                 data = resp.json() or {}
@@ -142,7 +188,7 @@ async def login(payload: Dict[str, Any] | None) -> Dict[str, Any]:  # noqa: C901
                     logger.warn_once(
                         "⚠️ 非关键异常已忽略：发送 MediaHelp 登录失败通知失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
                     )
-                return {"ok": False, "detail": "no_access_token", "code": "MEDIAHELP_LOGIN_FAILED"}
+                return _login_without_token_result()
         finally:
             try:
                 await resp.aclose()
@@ -155,7 +201,7 @@ async def login(payload: Dict[str, Any] | None) -> Dict[str, Any]:  # noqa: C901
         logger.fail(
             "❌ MediaHelp 登录没完成：请求 MediaHelp 登录接口时发生意外异常，不算登录失败。建议按日志里的堆栈排查。", exc_info=True, trace_id=get_trace_id()
         )
-        return {"ok": False, "detail": str(e)}
+        return _unexpected_error_result(e, stage="登录")
 
     # update runtime token：没写进去就不算登录成功（不写 .env、不发通知），也不是账号密码的问题
     try:
@@ -195,13 +241,11 @@ async def test(payload: Dict[str, Any] | None = None) -> Dict[str, Any]:
     body = _payload_dict(payload)
     base = _resolve_mediahelp_base(body)
     if not base:
-        logger.warn("⚠️ MediaHelp 连通性测试已拒绝：未配置 MEDIAHELP_BASE。建议先配置后重试。", trace_id=get_trace_id())
-        return {"ok": False, "detail": "MEDIAHELP_BASE missing"}
+        return _not_configured_result("base", stage="连通性测试")
     if not have_token() and not str(getattr(get_settings(), "MEDIAHELP_TOKEN", "") or "").strip():
         username, password = _resolve_login_fields(body)
         if not username or not password:
-            logger.warn("⚠️ MediaHelp 连通性测试已拒绝：未配置 MEDIAHELP_TOKEN。建议先登录或配置 token 后重试。", trace_id=get_trace_id())
-            return {"ok": False, "detail": "MEDIAHELP_TOKEN missing"}
+            return _not_configured_result("token", stage="连通性测试")
         login_result = await login(payload)
         if not bool(login_result.get("ok")):
             return login_result
@@ -215,13 +259,11 @@ async def test(payload: Dict[str, Any] | None = None) -> Dict[str, Any]:
             params={"page": 1, "page_size": 1},
             timeout=15,
         )
-        if status_code >= 500:
-            return _not_a_login_failure_result("unreachable", f"HTTP {status_code}", stage="连通性测试")
         if status_code != 200:
-            return {"ok": False, "detail": f"http_{status_code}"}
+            return _probe_status_result(status_code)
         return {"ok": True}
     except (httpx.RequestError, TimeoutError) as e:
         return _not_a_login_failure_result("unreachable", type(e).__name__, stage="连通性测试")
     except Exception as e:
         logger.fail("❌ MediaHelp 连通性测试失败：请求订阅列表接口时发生异常。建议检查网络/Token 是否有效。", exc_info=True, trace_id=get_trace_id())
-        return {"ok": False, "detail": str(e)}
+        return _unexpected_error_result(e, stage="连通性测试")
