@@ -6,6 +6,7 @@
 
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { storeToRefs } from 'pinia'
+import Icon from '@/components/Icon.vue'
 import { useCrawlerStore } from '../store'
 
 const store = useCrawlerStore()
@@ -27,7 +28,8 @@ onBeforeUnmount(() => {
   _tick = null
 })
 
-const showDock = computed(() => store.importActive)
+// 导入弹窗开着时它自己在显示同一份进度 / 结果，浮岛让开；关掉弹窗后接着显示
+const showDock = computed(() => store.importActive && !store.importModalOpen)
 
 // 终态：apply 完成/失败。dock 常驻显示结果，由用户手动收起（见设计：终态不再瞬时消失）。
 const isDone = computed(() => importState.value.status === 'done')
@@ -60,12 +62,10 @@ const phaseLabel = computed(() => {
   return '处理中…'
 })
 
-const pctLabel = computed(() => (indeterminate.value ? '处理中…' : `${pct.value}%`))
-
 const rowsLabel = computed(() => {
   const j = importState.value.job
   if (uploading.value || !j || !j.total_rows) return ''
-  return `${j.progress_rows} / ${j.total_rows} 行`
+  return `${j.progress_rows.toLocaleString('zh-CN')} / ${j.total_rows.toLocaleString('zh-CN')} 行`
 })
 
 // 已用时：runing 期间取 now-startedAt 持续走动；终态取 endedAt-startedAt 冻结。
@@ -88,10 +88,17 @@ const resultStats = computed(() => {
   const r = importState.value.applyResult
   if (!r) return []
   return [
-    { key: 'insert', label: '新增', value: r.insert_rows },
-    { key: 'update', label: '更新', value: r.update_rows },
-    { key: 'skip', label: '跳过', value: r.skip_rows },
+    { key: 'insert', label: '新增', text: Number(r.insert_rows ?? 0).toLocaleString('zh-CN') },
+    { key: 'update', label: '更新', text: Number(r.update_rows ?? 0).toLocaleString('zh-CN') },
+    { key: 'skip', label: '跳过', text: Number(r.skip_rows ?? 0).toLocaleString('zh-CN') },
   ]
+})
+
+// 进度环：有百分比时按比例画弧；不确定时画一段弧并旋转；终态画满
+const RING_C = 2 * Math.PI * 19
+const ringStyle = computed(() => {
+  const p = isTerminal.value ? 100 : (pct.value ?? 28)
+  return { strokeDasharray: `${RING_C}`, strokeDashoffset: `${RING_C * (1 - p / 100)}` }
 })
 
 const errorText = computed(() => importState.value.errorMessage || '未知错误')
@@ -104,78 +111,53 @@ function onDismiss(): void {
 <template>
   <Teleport to="body">
     <div class="legacy-page legacy-page-crawler progress-dock-portal">
-      <div
-        v-if="showDock"
-        id="importDock"
-        class="progress-dock show"
-        :class="{ 'is-done': isDone, 'is-error': isError }"
-        role="status"
-        aria-live="polite"
-        data-test="import-dock"
-      >
-        <div class="progress-dock-header">
-          <div class="progress-dock-title">
-            <span v-if="isDone" class="term-icon term-ok" aria-hidden="true">✓</span>
-            <span v-else-if="isError" class="term-icon term-err" aria-hidden="true">!</span>
-            <span v-else class="dot" />
-            <span class="title-text">{{ titleText }}</span>
-          </div>
-          <button
-            v-if="isTerminal"
-            type="button"
-            class="dock-dismiss"
-            aria-label="关闭"
-            data-test="import-dock-dismiss"
-            @click="onDismiss"
-          >
-            ✕
-          </button>
-        </div>
-
-        <!-- 终态：完成，展示结果统计 -->
-        <div v-if="isDone" class="progress-dock-body">
-          <div class="dock-stats">
-            <div v-for="s in resultStats" :key="s.key" class="dock-stat">
-              <span class="dock-stat-value">{{ s.value }}</span>
-              <span class="dock-stat-label">{{ s.label }}</span>
-            </div>
-          </div>
-          <div v-if="elapsedLabel" class="progress-dock-meta" data-test="import-dock-elapsed">
-            耗时 {{ elapsedLabel }}
-          </div>
-        </div>
-
-        <!-- 终态：失败 -->
-        <div v-else-if="isError" class="progress-dock-body">
-          <div class="dock-error-text">{{ errorText }}</div>
-          <div v-if="elapsedLabel" class="progress-dock-meta" data-test="import-dock-elapsed">
-            耗时 {{ elapsedLabel }}
-          </div>
-        </div>
-
-        <!-- 运行中 -->
-        <div v-else class="progress-dock-body">
-          <div class="progress-dock-line">
-            <span class="left">{{ phaseLabel }}</span>
-            <span class="right">{{ pctLabel }}</span>
-          </div>
-          <div class="progress-dock-bar" :class="{ indeterminate }">
-            <i :style="indeterminate ? undefined : { transform: `scaleX(${(pct ?? 0) / 100})` }" />
-          </div>
-          <div class="progress-dock-meta-row">
-            <span v-if="rowsLabel" class="progress-dock-meta">{{ rowsLabel }}</span>
-            <span v-if="elapsedLabel" class="progress-dock-meta" data-test="import-dock-elapsed">
-              已用时 {{ elapsedLabel }}
+      <Transition name="dock">
+        <div
+          v-if="showDock"
+          id="importDock"
+          class="progress-dock show"
+          :class="{ 'is-done': isDone, 'is-error': isError }"
+          role="status"
+          aria-live="polite"
+          data-test="import-dock"
+        >
+          <div class="dock-ring" :class="{ 'is-spin': indeterminate && !isTerminal }" aria-hidden="true">
+            <svg viewBox="0 0 44 44">
+              <circle class="dock-ring-track" cx="22" cy="22" r="19" />
+              <circle class="dock-ring-bar" cx="22" cy="22" r="19" :style="ringStyle" />
+            </svg>
+            <span class="dock-ring-label">
+              <Icon v-if="isDone" name="check" :size="16" />
+              <template v-else-if="isError">!</template>
+              <template v-else-if="!indeterminate">{{ pct }}<small>%</small></template>
             </span>
           </div>
+
+          <div class="dock-main">
+            <div class="dock-title">{{ titleText }}</div>
+            <div v-if="isDone" class="dock-stats">
+              <span v-for="s in resultStats" :key="s.key" class="dock-stat" :class="`is-${s.key}`"><b>{{ s.text }}</b>{{ s.label }}</span>
+            </div>
+            <div v-else-if="isError" class="dock-error-text">{{ errorText }}</div>
+            <div v-else class="dock-phase">{{ phaseLabel }}</div>
+            <div v-if="rowsLabel || elapsedLabel" class="dock-meta">
+              <span v-if="rowsLabel && !isTerminal">{{ rowsLabel }}</span>
+              <span v-if="elapsedLabel" data-test="import-dock-elapsed">{{ isTerminal ? '耗时' : '已用时' }} {{ elapsedLabel }}</span>
+            </div>
+          </div>
+
+          <button v-if="isTerminal" type="button" class="dock-dismiss" aria-label="关闭" data-test="import-dock-dismiss" @click="onDismiss">
+            <Icon name="x" :size="14" />
+          </button>
         </div>
-      </div>
+      </Transition>
     </div>
   </Teleport>
 </template>
 
 <style scoped>
-/* 视觉对齐 dedup ProgressDock（右下浮岛）；变量取自全局 tokens。 */
+/* 导入进度浮岛（右下，全局）：进度环 + 阶段 + 行数 / 用时；终态换成结果统计并可收起。
+   玻璃底 + 发丝边，色晕随状态变：进行中强调色、完成绿、失败红。 */
 .progress-dock-portal {
   position: fixed;
   inset: 0;
@@ -188,212 +170,206 @@ function onDismiss(): void {
   position: fixed;
   right: 24px;
   bottom: 24px;
-  width: 320px;
-  max-width: calc(100vw - 48px);
-  background: var(--glass-bg-strong);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-lg);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
+  --dock-c: var(--accent);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 340px;
+  max-width: calc(100vw - 32px);
+  padding: 14px 16px 14px 14px;
+  border-radius: 18px;
+  border: 1px solid transparent;
+  background:
+    radial-gradient(220px 100px at 0% 50%, color-mix(in srgb, var(--dock-c) 16%, transparent), transparent 75%) padding-box,
+    linear-gradient(180deg, rgba(30, 31, 38, 0.92), rgba(18, 19, 24, 0.94)) padding-box,
+    linear-gradient(135deg, color-mix(in srgb, var(--dock-c) 50%, transparent), rgba(255, 255, 255, 0.08) 45%, rgba(255, 255, 255, 0.05)) border-box;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 24px 60px -24px rgba(0, 0, 0, 0.8);
+  backdrop-filter: blur(16px) saturate(1.2);
+  -webkit-backdrop-filter: blur(16px) saturate(1.2);
   z-index: var(--z-dock);
-  transform: translateY(120%);
-  opacity: 0;
+  pointer-events: auto;
+}
+.progress-dock.is-done {
+  --dock-c: #34d399;
+}
+.progress-dock.is-error {
+  --dock-c: #fb7185;
+}
+:root[data-theme='light'] .progress-dock {
+  background:
+    radial-gradient(220px 100px at 0% 50%, color-mix(in srgb, var(--dock-c) 12%, transparent), transparent 75%) padding-box,
+    linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(250, 251, 253, 0.96)) padding-box,
+    linear-gradient(135deg, color-mix(in srgb, var(--dock-c) 45%, transparent), rgba(15, 23, 42, 0.1) 45%, rgba(15, 23, 42, 0.06)) border-box;
+  box-shadow: 0 20px 50px -24px rgba(15, 23, 42, 0.4);
+}
+.dock-enter-active,
+.dock-leave-active {
   transition:
     transform 260ms var(--easing),
     opacity 220ms var(--easing);
-  overflow: hidden;
-  pointer-events: auto;
 }
-.progress-dock.show {
-  transform: translateY(0);
-  opacity: 1;
+.dock-enter-from,
+.dock-leave-to {
+  transform: translateY(16px);
+  opacity: 0;
 }
-.progress-dock-header {
+/* 进度环 */
+.dock-ring {
+  position: relative;
+  width: 46px;
+  height: 46px;
+  flex: none;
+}
+.dock-ring > svg {
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+}
+.dock-ring-track {
+  fill: none;
+  stroke: color-mix(in srgb, var(--text) 10%, transparent);
+  stroke-width: 3.5;
+}
+.dock-ring-bar {
+  fill: none;
+  stroke: var(--dock-c);
+  stroke-width: 3.5;
+  stroke-linecap: round;
+  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--dock-c) 70%, transparent));
+  transition: stroke-dashoffset 0.5s var(--easing);
+}
+.dock-ring.is-spin > svg {
+  animation: dock-spin 1.1s linear infinite;
+}
+@keyframes dock-spin {
+  to {
+    transform: rotate(270deg);
+  }
+}
+.dock-ring-label {
+  position: absolute;
+  inset: 0;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--border);
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
 }
-.progress-dock-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: var(--fs-md);
+.dock-ring-label small {
+  font-size: 9px;
+  margin-left: 1px;
+}
+.progress-dock.is-done .dock-ring-label {
+  color: var(--dock-c);
+}
+.progress-dock.is-error .dock-ring-label {
+  font-size: 16px;
+  color: var(--dock-c);
+}
+.dock-main {
+  flex: 1;
+  min-width: 0;
+}
+.dock-title {
+  font-size: 14px;
   font-weight: 600;
   color: var(--text);
 }
-.progress-dock-title .dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--accent);
-  box-shadow: 0 0 8px var(--accent-glow);
-  animation: importDockPulse 1.4s ease-in-out infinite;
-}
-.progress-dock-body {
-  padding: 14px 16px;
-}
-.progress-dock-line {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  font-size: var(--fs-sm);
+.dock-phase,
+.dock-error-text {
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 1.5;
   color: var(--muted);
-  margin-bottom: 8px;
 }
-.progress-dock-line .left {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.progress-dock-line .right {
-  flex: none;
-  font-variant-numeric: tabular-nums;
-}
-.progress-dock-bar {
-  height: 6px;
-  border-radius: 3px;
-  background: rgba(255, 255, 255, 0.08);
+.dock-error-text {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
 }
-.progress-dock-bar > i {
-  display: block;
-  height: 100%;
-  width: 100%;
-  transform-origin: left center;
-  transform: scaleX(0);
-  background: linear-gradient(90deg, var(--accent), var(--accent2));
-  transition: transform 320ms var(--easing);
-}
-.progress-dock-bar.indeterminate > i {
-  width: 42%;
-  transform: translateX(-110%);
-  animation: importDockIndeterminate 1.35s ease-in-out infinite;
-}
-.progress-dock-meta {
-  margin-top: 10px;
-  font-size: var(--fs-sm);
-  color: var(--faint);
-  font-variant-numeric: tabular-nums;
-}
-/* 运行中 meta 行：行进度 + 已用时并排（committing 无行进度时只剩已用时）。 */
-.progress-dock-meta-row {
+.dock-stats {
   display: flex;
-  justify-content: space-between;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--text-faint);
 }
-.progress-dock-meta-row .progress-dock-meta {
-  margin-top: 10px;
+.dock-stat b {
+  margin-right: 3px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
 }
-
-/* 终态图标（完成 ✓ / 失败 !）：替代进行中的脉冲点。 */
-.term-icon {
-  display: inline-flex;
+.dock-stat.is-insert b {
+  color: #34d399;
+}
+.dock-stat.is-update b {
+  color: #60a5fa;
+}
+:root[data-theme='light'] .dock-stat.is-insert b {
+  color: #059669;
+}
+:root[data-theme='light'] .dock-stat.is-update b {
+  color: #2563eb;
+}
+.dock-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+.dock-dismiss {
+  align-self: flex-start;
+  width: 26px;
+  height: 26px;
+  flex: none;
+  display: flex;
   align-items: center;
   justify-content: center;
-  width: 18px;
-  height: 18px;
+  margin: -4px -6px 0 0;
   border-radius: 50%;
-  font-size: 12px;
-  font-weight: 700;
-  color: #fff;
-  line-height: 1;
-}
-.term-ok {
-  background: var(--state-success);
-}
-.term-err {
-  background: var(--state-error);
-}
-
-/* 终态关闭按钮（右上角 ✕）：仅终态渲染，运行中不显示避免误收起。 */
-.dock-dismiss {
-  border: none;
-  background: transparent;
   color: var(--muted);
-  cursor: pointer;
-  font-size: 14px;
-  line-height: 1;
-  padding: 4px 6px;
-  border-radius: var(--radius-sm);
-  transition: color var(--motion) var(--easing), background var(--motion) var(--easing);
+  background: transparent;
+  transition:
+    color var(--motion-fast) var(--easing),
+    background var(--motion-fast) var(--easing);
 }
 .dock-dismiss:hover {
   color: var(--text);
-  background: rgba(255, 255, 255, 0.08);
+  background: color-mix(in srgb, var(--text) 10%, transparent);
 }
-
-/* 完成结果统计卡：新增/更新/跳过三列。 */
-.dock-stats {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
-}
-.dock-stat {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-  padding: 10px 6px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--glass-bg);
-}
-.dock-stat-value {
-  font-size: var(--fs-md);
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  color: var(--text);
-}
-.dock-stat-label {
-  font-size: var(--fs-xs);
-  color: var(--muted);
-}
-
-/* 失败文案 */
-.dock-error-text {
-  font-size: var(--fs-sm);
-  color: var(--state-error);
-  word-break: break-word;
-}
-@media (max-width: 768px) {
+@media (max-width: 767px) {
   .progress-dock {
     right: 12px;
+    left: 12px;
     bottom: 12px;
-    width: calc(100vw - 24px);
-  }
-}
-@keyframes importDockIndeterminate {
-  0% {
-    transform: translateX(-110%);
-  }
-  55% {
-    transform: translateX(170%);
-  }
-  100% {
-    transform: translateX(170%);
-  }
-}
-@keyframes importDockPulse {
-  0%,
-  100% {
-    opacity: 1;
-    transform: scale(1);
-  }
-  50% {
-    opacity: 0.5;
-    transform: scale(0.82);
+    width: auto;
+    max-width: none;
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .progress-dock-bar.indeterminate > i {
-    transform: translateX(0);
+  .dock-ring.is-spin > svg {
     animation: none;
   }
-  .progress-dock-title .dot {
-    animation: none;
+  .dock-enter-active,
+  .dock-leave-active {
+    transition: none;
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .progress-dock {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
   }
 }
 </style>

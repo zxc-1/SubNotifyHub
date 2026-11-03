@@ -197,6 +197,97 @@ export function rankReasonsText(reasons: string[] | undefined): string {
   return parts.length ? parts.join(' · ') : '基础候选'
 }
 
+// 毫秒 / 秒 / ISO 字符串 → 毫秒；空值与无法解析返回 NaN（0 视为空，与 formatTime 一致）。
+function toMs(ts: number | string | null | undefined): number {
+  if (!ts) return Number.NaN
+  const t = typeof ts === 'string' ? Date.parse(ts) : Number(ts)
+  if (!Number.isFinite(t)) return Number.NaN
+  return t < 1e12 ? t * 1000 : t
+}
+
+/**
+ * 海报卡用的紧凑相对时间：不带「前」字（卡宽有限，避免挤掉番号），
+ * 一周以上给日期（同年 MM-DD，跨年 YYYY-MM）。无效时间返回空串，卡片直接不显示。
+ */
+export function ageShort(ts: number | string | null | undefined, now: number = Date.now()): string {
+  const ms = toMs(ts)
+  if (!Number.isFinite(ms)) return ''
+  const diff = now - ms
+  if (diff < 60_000) return '刚刚'
+  const min = Math.floor(diff / 60_000)
+  if (min < 60) return `${min} 分钟`
+  const h = Math.floor(min / 60)
+  if (h < 24) return `${h} 小时`
+  const d = Math.floor(h / 24)
+  if (d < 7) return `${d} 天`
+  const dt = new Date(ms)
+  const pad = (n: number): string => String(n).padStart(2, '0')
+  if (dt.getFullYear() === new Date(now).getFullYear()) return `${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}`
+  return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}`
+}
+
+export type PosterPill = 'lib' | 'queued' | 'failed' | 'delivered'
+
+/** 卡片角标：一张卡最多一个。已入库优先于投递状态；「新」是默认态，不打标。 */
+export function posterPill(p: Pick<Poster, 'status' | 'emby'>): PosterPill | null {
+  if (p.emby) return 'lib'
+  switch (p.status) {
+    case 'queued':
+      return 'queued'
+    case 'failed':
+      return 'failed'
+    case 'delivered':
+      return 'delivered'
+    default:
+      return null
+  }
+}
+
+const DELIVER_TARGET_NAMES: Readonly<Record<string, string>> = { '115': '115', cd2: 'CloudDrive2' }
+
+/** settings.defaults.target → 展示名；未知目标返回空串，调用方回退通用文案。 */
+export function deliverTargetName(target: string | null | undefined): string {
+  return DELIVER_TARGET_NAMES[String(target ?? '').trim().toLowerCase()] ?? ''
+}
+
+/** 详情主按钮文案：写明投递目标；已投递 / 投递中显示当前状态。卡片 title 仍用 deliverLabel。 */
+export function deliverCtaLabel(p: Pick<Poster, 'status'>, targetName: string): string {
+  if (p.status === 'delivered') return '已投递'
+  if (p.status === 'queued') return '投递中'
+  const verb = p.status === 'failed' ? '重新投递' : '投递'
+  return targetName ? `${verb}到 ${targetName}` : verb
+}
+
+export type TaskState = 'ok' | 'running' | 'fail' | 'off' | 'pending'
+
+/**
+ * 任务卡状态，对齐 run_view_service.build_task_run_view：未启用一律 off；
+ * 启用但 runStatus=never 是「等待首次运行」（pending），不能误标成暂停。
+ * 缺共享状态字段的旧数据按 lastRun / lastOk 推断。
+ */
+export function taskState(task: Task): TaskState {
+  if (!task.enabled) return 'off'
+  const health = taskStatus(task)
+  if (!health) {
+    if (!task.lastRun) return 'pending'
+    return task.lastOk === false ? 'fail' : 'ok'
+  }
+  if (health === 'running') return 'running'
+  if (health === 'failed') return 'fail'
+  if (health === 'idle') return 'off'
+  if (String(task.runStatus ?? '').toLowerCase() === 'never') return 'pending'
+  return 'ok'
+}
+
+/** live_run.progress_text 形如「2 / 3」：已完成作业 / 总作业（run_view_service.build_live_run_payload）。 */
+export function parseJobProgress(text: string | null | undefined): { done: number; total: number } | null {
+  const m = /(\d+)\s*\/\s*(\d+)/.exec(String(text ?? ''))
+  if (!m) return null
+  const total = Number(m[2])
+  if (!total) return null
+  return { done: Math.min(Number(m[1]), total), total }
+}
+
 /** 简单分页器：返回当前页的页号数组（含 '…' 占位符） */
 export function paginate(current: number, total: number): Array<number | '…'> {
   if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1)

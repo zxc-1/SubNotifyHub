@@ -78,6 +78,26 @@ describe('PosterPreviewVideo (P1-A)', () => {
     expect(wrapper.text()).toContain('样片不可用')
   })
 
+  // 查看器舞台是 16:9 黑底：失败态要占满舞台、居中提示，并用封面虚化垫底，不能只剩左上角一行字
+  it('fills the stage with a centred status panel over the blurred poster after an error', async () => {
+    const wrapper = mount(PosterPreviewVideo, { props: { src: SAFE_SRC, poster: SAFE_POSTER } })
+    await wrapper.get('video').trigger('error')
+    const panel = wrapper.get('.poster-preview-video.is-failed')
+    expect(panel.attributes('role')).toBe('status')
+    expect(panel.get('.poster-preview-video-hint').text()).toBe('样片不可用')
+    const backdrop = panel.get('img.poster-preview-video-backdrop')
+    expect(backdrop.attributes('src')).toBe(SAFE_POSTER)
+    expect(backdrop.attributes('alt')).toBe('')
+    expect(backdrop.attributes('referrerpolicy')).toBe('no-referrer')
+  })
+
+  it('keeps the failure panel but drops the backdrop for an unsafe poster', async () => {
+    const wrapper = mount(PosterPreviewVideo, { props: { src: SAFE_SRC, poster: 'javascript:alert(1)' } })
+    await wrapper.get('video').trigger('error')
+    expect(wrapper.find('.poster-preview-video.is-failed').exists()).toBe(true)
+    expect(wrapper.find('img').exists()).toBe(false)
+  })
+
   it('re-renders a fresh video after error when src changes', async () => {
     const wrapper = mount(PosterPreviewVideo, { props: { src: SAFE_SRC } })
     await wrapper.get('video').trigger('error')
