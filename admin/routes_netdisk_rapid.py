@@ -269,16 +269,29 @@ def _task_status_filter(raw: str | None) -> str | tuple[str, ...] | None:
     return values[0] if len(values) == 1 else values
 
 
+_TASK_SEARCH_MAX_CHARS = 100
+
+
+def _task_search(raw: str | None) -> str | None:
+    """q 按名字（source_path 子串）搜索；首尾空白去掉后为空视为不搜索。"""
+    text = (raw or "").strip()
+    if len(text) > _TASK_SEARCH_MAX_CHARS:
+        raise NetdiskRapidError("VALIDATION_ERROR", f"task search is longer than {_TASK_SEARCH_MAX_CHARS} characters")
+    return text or None
+
+
 @router.get("/tasks")
-async def list_tasks(request: Request, limit: int = 50, cursor: str | None = None, status: str | None = None, order: str = "asc"):
+async def list_tasks(request: Request, limit: int = 50, cursor: str | None = None, status: str | None = None, order: str = "asc", q: str | None = None):
     if order not in TASK_LIST_ORDERS:
         return error_response("VALIDATION_ERROR", f"unknown task list order: {order}", status_code=400)
     try:
         status_filter = _task_status_filter(status)
+        search = _task_search(q)
         facade = _facade(request)
-        items, next_cursor = await facade.list_task_page(limit=max(1, min(limit, 100)), cursor=cursor, status=status_filter, order=order)
-        # status_counts 按全量任务统计，不受 status/cursor/limit 影响，前端切筛选时计数不塌。
-        status_counts = await facade.count_tasks_by_status()
+        page_kwargs = {"q": search} if search else {}
+        items, next_cursor = await facade.list_task_page(limit=max(1, min(limit, 100)), cursor=cursor, status=status_filter, order=order, **page_kwargs)
+        # status_counts 不受 status/cursor/limit 影响，前端切筛选时计数不塌；搜索时只数名字命中的任务。
+        status_counts = await facade.count_tasks_by_status(**page_kwargs)
         return success_response(_data({"items": list(items), "next_cursor": next_cursor, "status_counts": status_counts}))
     except NetdiskRapidError as exc:
         return _error(exc)

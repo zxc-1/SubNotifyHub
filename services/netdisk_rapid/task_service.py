@@ -424,13 +424,15 @@ class NetdiskRapidTaskService(NativeTaskServiceMixin, CreationGuardMixin):
         return tuple(task_view(record) for record in rows)
 
     async def list_task_page(
-        self, *, limit: int, cursor: str | None = None, status: TaskStatusFilter = None, order: str = "asc"
+        self, *, limit: int, cursor: str | None = None, status: TaskStatusFilter = None, order: str = "asc", q: str | None = None
     ) -> tuple[tuple[RapidTaskView, ...], str | None]:
-        rows, next_cursor = await self.store.list_tasks(limit=limit, cursor=cursor, status=status, order=order)
+        # q 为空时不传：保持对只认旧参数的 store 实现兼容
+        search = {"q": q} if q else {}
+        rows, next_cursor = await self.store.list_tasks(limit=limit, cursor=cursor, status=status, order=order, **search)
         return tuple(task_view(record) for record in rows), next_cursor
 
-    async def count_tasks_by_status(self) -> dict[str, int]:
-        return await self.store.count_tasks_by_status()
+    async def count_tasks_by_status(self, *, q: str | None = None) -> dict[str, int]:
+        return await self.store.count_tasks_by_status(**({"q": q} if q else {}))
 
     async def delete_task(self, task_id: str) -> str:
         record = await self._task_or_raise(task_id)

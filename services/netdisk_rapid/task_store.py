@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import string
 import uuid
 from collections.abc import Callable, Collection, Iterable
 from copy import deepcopy
@@ -183,6 +184,7 @@ class AsyncInMemoryNetdiskRapidStore:
         cursor: str | None,
         status: TaskStatusFilter,
         order: str = "asc",
+        q: str | None = None,
     ) -> tuple[tuple[TransferTaskRecord, ...], str | None]:
         ordered = _page_order(self._tasks.values(), order)
         # cursor 在筛选前定位：翻页期间 cursor 任务状态变了、不再命中筛选时，下一页仍从它之后继续，不会回到第一页。
@@ -192,12 +194,17 @@ class AsyncInMemoryNetdiskRapidStore:
         wanted = _status_filter(status)
         if wanted is not None:
             ordered = [record for record in ordered if record.status.value in wanted]
+        needle = task_search_needle(q)
+        if needle is not None:
+            ordered = [record for record in ordered if needle in _search_key(record.source_path)]
         page = ordered[: _positive_int(limit)]
         next_cursor = page[-1].task_id if len(ordered) > len(page) else None
         return tuple(page), next_cursor
 
-    async def count_tasks_by_status(self) -> dict[str, int]:
-        return _status_counts((record.status.value, 1) for record in self._tasks.values())
+    async def count_tasks_by_status(self, *, q: str | None = None) -> dict[str, int]:
+        needle = task_search_needle(q)
+        records = self._tasks.values() if needle is None else [r for r in self._tasks.values() if needle in _search_key(r.source_path)]
+        return _status_counts((record.status.value, 1) for record in records)
 
     async def find_batch_task(self, *, batch_id: str, source_identity: str, target_type: str, target_cid: str) -> TransferTaskRecord | None:
         matches = (
@@ -939,6 +946,21 @@ def _page_order(records, order: str = "asc") -> list[TransferTaskRecord]:
     if order not in TASK_LIST_ORDERS:
         raise NetdiskRapidError("VALIDATION_ERROR", f"unknown task list order: {order}")
     return sorted(records, key=lambda record: (record.created_at, record.task_id), reverse=order == "desc")
+
+
+# 任务列表按名字搜索（q）：在 source_path 里找子串，只忽略 ASCII 大小写。
+# SQLite 的 lower() 只转 ASCII，内存实现跟它保持一致，两边结果才能逐页相同。
+_ASCII_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
+
+
+def _search_key(text: str | None) -> str:
+    return (text or "").translate(_ASCII_LOWER)
+
+
+def task_search_needle(q: str | None) -> str | None:
+    """规范化搜索词：去掉首尾空白、ASCII 转小写；空串视为不搜索。"""
+    text = (q or "").strip()
+    return _search_key(text) if text else None
 
 
 def _status_filter(status: TaskStatusFilter) -> frozenset[str] | None:
