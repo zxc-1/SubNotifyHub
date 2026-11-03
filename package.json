@@ -1,7 +1,7 @@
 {
   "scripts": {
     "start": "npm run build:frontend && DEDUP_STRM_ROOTS=${DEDUP_STRM_ROOTS:-${MEDIA_DIR:-$HOME/Desktop/emby-orbstack/strm}} PYTHONPATH=. .venv/bin/python3.12 -m uvicorn app:app --host 0.0.0.0 --port 18001 --log-level warning",
-    "start:dev": "DEDUP_STRM_ROOTS=${DEDUP_STRM_ROOTS:-${MEDIA_DIR:-$HOME/Desktop/emby-orbstack/strm}} PYTHONPATH=. .venv/bin/python3.12 -m uvicorn app:app --host 127.0.0.1 --port 18001 --reload --log-level warning",
+    "start:dev": "mkdir -p .worktrees .claude && DEDUP_STRM_ROOTS=${DEDUP_STRM_ROOTS:-${MEDIA_DIR:-$HOME/Desktop/emby-orbstack/strm}} PYTHONPATH=. .venv/bin/python3.12 -m uvicorn app:app --host 127.0.0.1 --port 18001 --reload --reload-exclude \"$(pwd -P)/.worktrees\" --reload-exclude \"$(pwd -P)/.claude\" --log-level warning",
     "build:frontend": "cd frontend && pnpm build",
     "clean": "bash scripts/ensure_worktree_venv.sh && PYTHONDONTWRITEBYTECODE=1 .venv/bin/python3.12 -m tools.check_tree_clean --mode transients --fix",
     "test": "bash scripts/ensure_worktree_venv.sh && PYTHONDONTWRITEBYTECODE=1 PYTEST_ADDOPTS='-p no:cacheprovider' PYTHONPATH=. .venv/bin/python3.12 -m pytest",
