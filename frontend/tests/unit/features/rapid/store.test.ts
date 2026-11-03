@@ -440,6 +440,33 @@ describe('useRapidStore', () => {
       store.dispose()
     })
 
+    it('按名字搜索：各区请求都带 q；搜索时别处新建的不匹配任务不插进列表；清空后不再带 q', async () => {
+      currentMockApi.mocks.tasksList.mockResolvedValue({
+        items: [makeTask({ task_id: 'dune', status: 'uploading', source_path: '/电影/Dune.2024.mkv' })],
+        next_cursor: null,
+        status_counts: { uploading: 1 },
+      })
+      const store = await getStore()
+      await store.setQuery('  Dune ')
+      expect(store.list.query).toBe('Dune')
+      const calls = currentMockApi.mocks.tasksList.mock.calls
+      expect(calls.length).toBeGreaterThan(0)
+      expect(calls.every((c) => c[0]?.q === 'Dune')).toBe(true)
+
+      const handler = _wsSubscriptions.get('rapid.tasks')!
+      handler({ channel: 'rapid.tasks', type: 'task.created', data: { task: makeTask({ task_id: 'other', status: 'pending', source_path: '/下载/Oppenheimer.mkv' }) }, ts: 1 })
+      handler({ channel: 'rapid.tasks', type: 'task.created', data: { task: makeTask({ task_id: 'dune2', status: 'pending', source_path: '/电影/DUNE.Part.Two.mkv' }) }, ts: 2 })
+      expect(store.list.items.map((t) => t.task_id).sort()).toEqual(['dune', 'dune2'])
+
+      const before = calls.length
+      await store.setQuery('Dune')
+      expect(calls.length).toBe(before)
+      await store.setQuery('')
+      expect(calls.length).toBeGreaterThan(before)
+      expect(calls.slice(before).every((c) => !('q' in (c[0] ?? {})))).toBe(true)
+      store.dispose()
+    })
+
     it('进行中有批量子任务时取批量视图；子任务换状态后重取', async () => {
       const child = makeTask({ task_id: 'e4', batch_id: 'b1', status: 'uploading' })
       currentMockApi.mocks.tasksList.mockResolvedValue(makePage([child]))

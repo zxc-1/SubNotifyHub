@@ -320,6 +320,38 @@ test.describe('admin_rapid 业务流程', () => {
     await expect(page.getByText('已请求取消')).toBeVisible({ timeout: 5_000 })
   })
 
+  test('按名字搜索：请求带 q，只显示命中的任务；没有命中时可一键清空', async ({ page }) => {
+    await authAndMock(page)
+    const queries: Array<string | null> = []
+    await page.route('**/api/netdisk-rapid/tasks**', async (route) => {
+      const url = new URL(route.request().url())
+      const q = url.searchParams.get('q')
+      queries.push(q)
+      const wanted = url.searchParams.get('status')?.split(',') ?? null
+      const matched = TASKS.filter((t) => !q || t.source_path.toLowerCase().includes(q.toLowerCase()))
+      const items = wanted ? matched.filter((t) => wanted.includes(t.status)) : matched
+      const status_counts: Record<string, number> = {}
+      for (const t of matched) status_counts[t.status] = (status_counts[t.status] ?? 0) + 1
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: { items, next_cursor: null, status_counts } }) })
+    })
+
+    await page.goto('/admin/rapid', { waitUntil: 'domcontentloaded' })
+    await expect(page.locator('.rapid-task-card')).toHaveCount(5, { timeout: 10_000 })
+    const search = page.getByRole('searchbox', { name: '按名字搜索转存任务' })
+    await search.fill('running')
+    await expect.poll(() => queries.at(-1), { timeout: 5_000 }).toBe('running')
+    await expect(page.locator('.rapid-task-card')).toHaveCount(1)
+    await expect(page.locator('.rapid-task-card', { hasText: 'Running.mkv' })).toBeVisible()
+
+    await search.fill('不存在的片名')
+    await search.press('Enter')
+    await expect(page.getByText('没有名字含「不存在的片名」的任务')).toBeVisible()
+    await page.getByRole('button', { name: '清空搜索', exact: true }).first().click()
+    await expect.poll(() => queries.at(-1), { timeout: 5_000 }).toBeNull()
+    await expect(page.locator('.rapid-task-card')).toHaveCount(5)
+    await expect(search).toHaveValue('')
+  })
+
   test('新建转存：读取分享、在 115 目录里选保存位置后提交', async ({ page }) => {
     await authAndMock(page)
     const ok = (data: unknown) => ({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data }) })

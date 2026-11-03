@@ -65,6 +65,8 @@ export interface ListTasksParams {
   status?: string | null
   /** desc = 最新在前；后端默认 asc */
   order?: 'asc' | 'desc'
+  /** 按名字搜索：source_path 子串，只忽略 ASCII 大小写；搜索时 status_counts 只数命中的 */
+  q?: string
 }
 
 export interface RapidApi {
@@ -206,6 +208,7 @@ export function useRapidApi(): RapidApi {
         if (params.cursor) query.cursor = params.cursor
         if (params.status) query.status = params.status
         if (params.order) query.order = params.order
+        if (params.q) query.q = params.q
         const raw = await api.get(`${PREFIX}/tasks`, query, { signal })
         return unwrap<RapidTaskPage>(raw)
       },
