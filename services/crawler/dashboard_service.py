@@ -21,6 +21,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from core.logging import get_biz_logger
+from services.crawler.created_at_sql import created_at_utc
 from services.crawler.handler_context import CrawlerHandlerContext, ensure_response_envelope
 from services.crawler.run_view_service import build_live_run_payload
 
@@ -34,6 +35,10 @@ _SOURCE_TO_KEY = {
     "x1080x": "x1080x",
 }
 _DAILY_KEYS = ("sht", "t66y", "x1080x")
+
+# 导入行的 created_at 带时区偏移，见 created_at_sql。旧写法 substr(created_at, 1, 19) 直接丢掉偏移，
+# 把导入行的墙钟当 UTC，节奏钟和日桶会偏 1–2 小时。
+_CREATED_AT_UTC = created_at_utc()
 
 
 async def _query_live_run(pool: Any) -> dict[str, Any] | None:
@@ -154,14 +159,14 @@ class CrawlerDashboardService:
                 f"""
                 SELECT
                     CAST(
-                        (julianday('now') - julianday(substr(created_at, 1, 19))) / {bucket_days}
+                        (julianday('now') - julianday({_CREATED_AT_UTC})) / {bucket_days}
                         AS INTEGER
                     ) AS bucket_idx,
                     source,
                     COUNT(*)::int AS c
                 FROM public.article
-                WHERE julianday(substr(created_at, 1, 19)) >= julianday('now') - {total_days}
-                  AND julianday(substr(created_at, 1, 19)) < julianday('now') + (1.0 / 86400.0)
+                WHERE julianday({_CREATED_AT_UTC}) >= julianday('now') - {total_days}
+                  AND julianday({_CREATED_AT_UTC}) < julianday('now') + (1.0 / 86400.0)
                 GROUP BY 1, 2
                 """
             )
@@ -191,7 +196,7 @@ class CrawlerDashboardService:
                 SELECT COALESCE(NULLIF(section,''), NULLIF(category,''), '其他') AS name,
                        COUNT(*)::int AS count
                 FROM public.article
-                WHERE julianday(substr(created_at, 1, 19)) >= julianday('now') - {total_days}
+                WHERE julianday({_CREATED_AT_UTC}) >= julianday('now') - {total_days}
                 GROUP BY 1
                 ORDER BY count DESC
                 LIMIT 20
@@ -205,11 +210,11 @@ class CrawlerDashboardService:
         if rng == "day":
             try:
                 rows = await pool.fetchall(
-                    """
-                    SELECT CAST(strftime('%H', substr(created_at, 1, 19)) AS INTEGER) AS h,
+                    f"""
+                    SELECT CAST(strftime('%H', {_CREATED_AT_UTC}) AS INTEGER) AS h,
                            COUNT(*)::int AS c
                     FROM public.article
-                    WHERE julianday(substr(created_at, 1, 19)) >= julianday('now') - 1
+                    WHERE julianday({_CREATED_AT_UTC}) >= julianday('now') - 1
                     GROUP BY 1
                     """
                 )
