@@ -87,7 +87,9 @@ describe('CrawlerSettingsModal quick settings closure', () => {
     const wrapper = await openAndSettle()
 
     expect(wrapper.text()).toContain('默认投递目标')
-    expect(wrapper.text()).toContain('开启投递结果通知')
+    expect(wrapper.get('[data-test="settings-notify"]').text()).toContain('投递结果通知')
+    const notifySwitch = wrapper.get('[data-test="settings-notify"] input[role="switch"]').element as HTMLInputElement
+    expect(notifySwitch.checked).toBe(true)
     expect(wrapper.text()).not.toContain('浏览器类型')
     expect(wrapper.text()).not.toContain('CloudDrive2 的连接配置')
     expect(wrapper.find('#settingsSavePath').exists()).toBe(false)
@@ -158,6 +160,36 @@ describe('CrawlerSettingsModal quick settings closure', () => {
     )
   })
 
+  // normalizeSearchProviders 会静默丢掉不合法的行；填了一半的站点不能保存后悄悄消失。
+  it('blocks saving and explains when a filled search provider row is invalid', async () => {
+    const wrapper = await openAndSettle()
+
+    await wrapper.get('[data-test="search-provider-add"]').trigger('click')
+    const rows = wrapper.findAll('[data-test="search-provider-row"]')
+    const newRow = rows[rows.length - 1]
+    await newRow.get('[data-test="search-provider-name"]').setValue('Custom')
+    await newRow.get('[data-test="search-provider-url"]').setValue('https://custom.test/search')
+
+    await wrapper.get('button.btn-primary').trigger('click')
+    await flushPromises()
+
+    expect(storeState.saveSettingsPatch).not.toHaveBeenCalled()
+    expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('搜索站点'))
+    expect(newRow.get('[data-test="search-provider-invalid"]').text()).toContain('%s')
+  })
+
+  it('still saves when the only extra provider row is left completely empty', async () => {
+    const wrapper = await openAndSettle()
+
+    await wrapper.get('[data-test="search-provider-add"]').trigger('click')
+    await wrapper.get('button.btn-primary').trigger('click')
+    await flushPromises()
+
+    expect(storeState.saveSettingsPatch).toHaveBeenCalledTimes(1)
+    const patch = storeState.saveSettingsPatch.mock.calls[0][0] as Record<string, unknown>
+    expect(patch.searchProviders).toEqual([{ name: 'JavDB', url: 'https://javdb.com/search?q=%s&f=all' }])
+  })
+
   it('saves null 115 directory cid when no folder is selected', async () => {
     const wrapper = await openAndSettle()
 
@@ -191,7 +223,8 @@ describe('CrawlerSettingsModal quick settings closure', () => {
     const rows = wrapper.findAll('[data-test="search-provider-row"]')
     const newRow = rows[rows.length - 1]
     await newRow.get('[data-test="search-provider-name"]').setValue('Custom')
-    await newRow.get('[data-test="search-provider-advanced-toggle"]').trigger('click')
+    // 新加的行要填 URL，添加后直接展开 URL 模板，不用再点「高级编辑」
+    expect(newRow.find('[data-test="search-provider-url"]').exists()).toBe(true)
     await newRow.get('[data-test="search-provider-url"]').setValue('https://custom.test/%s')
 
     await wrapper.get('button.btn-primary').trigger('click')

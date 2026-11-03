@@ -417,7 +417,38 @@ async def run_once(
     }
 
 
+class _ManualRunGate:
+    """手动「立即运行」（网页、TG）在本进程里逐个跑：同时点多个任务时按到达顺序排队，不并发抓站。"""
+
+    def __init__(self) -> None:
+        self.lock = asyncio.Lock()
+        self.waiting = 0
+
+
+def _manual_run_gate() -> _ManualRunGate:
+    return loop_local("crawler:runtime:manual_run_gate", _ManualRunGate)
+
+
+def manual_runs_waiting(_app_state: Any | None = None) -> int:
+    """排队等着跑的手动运行个数（不含正在跑的那个），任务页「正在抓取」用。"""
+    return _manual_run_gate().waiting
+
+
 async def run_plan_once(app_state: Any | None = None, *, plan_id: str) -> dict[str, Any]:
+    """对单个计划立即执行一次；同一进程里的手动运行排队逐个跑，预算从轮到它时才开始算。"""
+    gate = _manual_run_gate()
+    gate.waiting += 1
+    try:
+        await gate.lock.acquire()
+    finally:
+        gate.waiting -= 1
+    try:
+        return await _run_plan_once_unlocked(app_state, plan_id=plan_id)
+    finally:
+        gate.lock.release()
+
+
+async def _run_plan_once_unlocked(app_state: Any | None = None, *, plan_id: str) -> dict[str, Any]:
     """Step2 PR2: run one specific plan once.
 
     Behavior:

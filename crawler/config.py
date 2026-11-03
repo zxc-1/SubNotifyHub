@@ -24,6 +24,7 @@ def _overrides_path() -> Path:
         biz.warn_once(
             "⚠️ crawler 覆盖配置路径不可写：已自动回退到可写目录。",
             key=f"crawler_overrides_path_fallback:{configured}",
+            count_repeats=False,
             原路径=str(configured),
             备用路径=str(resolved),
             建议="如需固定路径，请设置 CRAWLER_OVERRIDES_FILE 到可写目录。",
@@ -45,6 +46,7 @@ def _db_path() -> str:
         biz.warn_once(
             "⚠️ crawler SQLite 路径不可写：已自动回退到可写目录。",
             key=f"crawler_db_path_fallback:{configured}",
+            count_repeats=False,
             原路径=str(configured),
             备用路径=str(resolved),
             建议="如需固定路径，请设置 CRAWLER_DB_PATH 到可写目录。",

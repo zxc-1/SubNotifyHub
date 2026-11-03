@@ -4,6 +4,7 @@ import json
 from datetime import datetime
 from typing import Any, Callable
 
+from services.crawler.created_at_sql import created_within_hours
 from services.crawler.numbering import extract_number
 
 # Step 5 decision: item_query_handlers 继续复用为 owner module，收口列表查询与
@@ -225,9 +226,9 @@ def _build_item_filters(query: dict[str, Any], *, has_tasks: bool, include_curso
         params.append(query["section"])
         where_clauses.append(f"COALESCE(NULLIF(a.section,''), NULLIF(a.category,'')) = ${len(params)}")
     if query["range"] == "24h":
-        where_clauses.append("a.created_at >= datetime('now', '-24 hours')")
+        where_clauses.append(created_within_hours("a.created_at", 24))
     elif query["range"] == "7d":
-        where_clauses.append("a.created_at >= datetime('now', '-7 days')")
+        where_clauses.append(created_within_hours("a.created_at", 24 * 7))
     if query.get("emby") == "in":
         where_clauses.append("COALESCE(f.emby, 0) = 1")
     elif query.get("emby") == "out":

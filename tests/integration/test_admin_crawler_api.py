@@ -420,6 +420,17 @@ def test_task_dashboard_returns_full_schema(client: TestClient, stub_uc: StubUse
     assert kwargs == {"range": "day"}
 
 
+def test_task_dash_live_returns_only_live_run_and_queue(client: TestClient, stub_uc: StubUsecase) -> None:
+    # 「正在抓取」轮询用的轻量端点：只回正在跑的 run 和排队个数，不走整份仪表盘
+    live = {"plan_id": "p1", "plan_name": "计划一", "progress_text": "1 / 3"}
+    stub_uc._set("task_live", {"ok": True, "data": {"live_run": live, "queued": 2}, "meta": {}, "error": None})
+
+    resp = client.get("/admin/crawler/api/task-dash/live")
+    assert resp.status_code == 200, resp.text
+    assert _ok_data(resp.json()) == {"live_run": live, "queued": 2}
+    assert [name for name, _ in stub_uc.calls] == ["task_live"]
+
+
 # ---------------------------------------------------------------------------
 # N5：UI 提交后端 id（sehuatang），BFF 不再翻译；short key 在 stats 端口翻译
 # ---------------------------------------------------------------------------

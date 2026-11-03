@@ -56,6 +56,9 @@ class StubUsecase:
     async def task_dashboard(self, *, range: str = "day") -> Any:
         return self._record("task_dashboard", range=range)
 
+    async def task_live(self) -> Any:
+        return self._record("task_live")
+
     async def meta(self) -> Any:
         return self._record("meta")
 
