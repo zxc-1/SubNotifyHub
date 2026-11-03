@@ -134,10 +134,11 @@ that don't reproduce in CI (CI always spins up a fresh webServer).
 ### Running the App
 
 ```bash
-# Activate venv + start on port 18001
-source .venv/bin/activate
-python -m uvicorn app:app --host 0.0.0.0 --port 18001 --log-level warning
+# Dev backend on port 18001 (hot reload); data lives in $HOME/.subnotifyhub/dev-data
+npm run start:dev
 ```
+
+Starting uvicorn by hand without `DATA_FALLBACK_ROOT` falls back to `/tmp/emby_notifier_data`, which macOS wipes (dev DB and `.env` were lost once). Use `npm run start:dev` / `npm start`, or set `DATA_FALLBACK_ROOT` yourself.
 
 ## Work Flow Routing
 
