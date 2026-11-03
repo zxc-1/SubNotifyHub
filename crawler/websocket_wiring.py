@@ -49,7 +49,11 @@ def wire_crawler_realtime_push() -> None:
     bus = get_event_bus()
 
     def _on_run_change(data: dict[str, Any]) -> None:
-        """Crawler run 状态变更回调：转换为前端 Task 格式并推送到 WebSocket。
+        """Crawler run 状态变更回调：把一次 run 的状态推到 WebSocket（crawler.tasks / task.updated）。
+
+        推的是 run 不是任务：payload.task.id 是 run_id，任务 id 在 plan_id；字段也只有下面这些，
+        和 REST /admin/crawler/api/tasks 的任务对象不同构。前端只能拿它当「该刷新了」的信号，
+        不能按 id 合并进任务列表（会多出空任务卡）。
 
         参数 data 包含：
         - run_id: str
@@ -62,7 +66,7 @@ def wire_crawler_realtime_push() -> None:
         if not bus.is_active:
             return
         try:
-            # 转换为前端 Task 格式（与 REST API /admin/crawler/api/tasks 同构）
+            # 一次 run 的状态（id 是 run_id），见上面 docstring
             task_payload = {
                 "id": data["run_id"],
                 "plan_id": data["plan_id"],

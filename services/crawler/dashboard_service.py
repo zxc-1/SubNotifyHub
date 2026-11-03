@@ -36,6 +36,27 @@ _SOURCE_TO_KEY = {
 _DAILY_KEYS = ("sht", "t66y", "x1080x")
 
 
+async def _query_live_run(pool: Any) -> dict[str, Any] | None:
+    """正在跑的 run（最新的一个）；只查 crawler.db 的 runs / jobs，不碰文章表。查询失败照常抛出。"""
+    row = await pool.fetchone_optional(
+        """
+        SELECT
+            r.plan_id::text AS plan_id,
+            r.plan_name_snapshot AS plan_name,
+            j.source AS source,
+            CAST(COALESCE(json_extract(j.params, '$.section'), '') AS TEXT) AS section,
+            r.summary AS summary
+        FROM crawler.crawler_runs r
+        LEFT JOIN crawler.crawler_jobs j
+          ON j.run_id = r.id AND j.status='running'
+        WHERE r.status='running'
+        ORDER BY r.started_at DESC
+        LIMIT 1
+        """
+    )
+    return build_live_run_payload(row) if row else None
+
+
 def _buckets_for(range_: str) -> int:
     if range_ == "week":
         return 8
@@ -86,6 +107,16 @@ def _empty_dashboard(range_: str) -> dict[str, Any]:
 @dataclass(slots=True)
 class CrawlerDashboardService:
     context: CrawlerHandlerContext
+
+    async def task_live(self) -> dict[str, Any]:
+        """「正在抓取」轮询用：正在跑的 run + 排队等着跑的手动运行个数，不重算仪表盘聚合。
+
+        连接池或查询出错照常抛出，由路由的统一错误处理返回失败；前端轮询失败时保留上一次的状态。
+        """
+        from crawler.runtime import manual_runs_waiting
+
+        pool = await self.context.get_pool(self.context.request)
+        return self.context.resp_ok({"live_run": await _query_live_run(pool), "queued": manual_runs_waiting()})
 
     async def task_dashboard(self, *, range: str = "day") -> dict[str, Any]:  # noqa: C901  # modularity: ignore
         rng = (range or "day").strip().lower()
@@ -231,24 +262,7 @@ class CrawlerDashboardService:
             biz.warn("⚠️ task_dashboard plans KPI 查询失败，返回 0：建议：检查 crawler.crawler_plans 表和数据库连接状态。", exc=e)
 
         try:
-            row = await pool.fetchone_optional(
-                """
-                SELECT
-                    r.plan_id::text AS plan_id,
-                    r.plan_name_snapshot AS plan_name,
-                    j.source AS source,
-                    CAST(COALESCE(json_extract(j.params, '$.section'), '') AS TEXT) AS section,
-                    r.summary AS summary
-                FROM crawler.crawler_runs r
-                LEFT JOIN crawler.crawler_jobs j
-                  ON j.run_id = r.id AND j.status='running'
-                WHERE r.status='running'
-                ORDER BY r.started_at DESC
-                LIMIT 1
-                """
-            )
-            if row:
-                live_run = build_live_run_payload(row)
+            live_run = await _query_live_run(pool)
         except Exception as e:
             biz.warn("⚠️ task_dashboard live_run 查询失败，返回空态：建议：检查 crawler.crawler_runs / crawler.crawler_jobs 数据和数据库连接状态。", exc=e)
 
