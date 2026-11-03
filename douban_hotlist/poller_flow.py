@@ -19,6 +19,7 @@ from .rules_eval import (
     read_auto_rules,
     read_flags,
     read_page_size,
+    read_paused,
     read_top_n,
     should_auto_create_item,
     should_auto_create_meta,
@@ -28,6 +29,7 @@ from .store import (
     get_auto_state_bulk,
     get_ignore_sets_bulk,
     get_seen_in_bulk,
+    get_seen_without_catch_up_bulk,
     get_snapshot,
     patch_subscription_filters,
     seen_any,
@@ -158,6 +160,7 @@ def _build_subscriber_config(list_key: str, sub: Dict[str, Any]) -> Optional[Hot
         auto_rules=auto_rules,
         filters=filters,
         baseline_ready=baseline_ready,
+        paused=read_paused(filters),
     )
 
 
@@ -268,6 +271,7 @@ def _build_window_state(ctx: HotlistPollContext, state: HotlistPollState) -> dic
             "unseen_items": [],
         }
     state.seen_map = get_seen_in_bulk(list_key=ctx.list_key, chat_ids=_chat_ids(ctx), subject_ids=list(union_ids))
+    state.seen_without_catch_up = get_seen_without_catch_up_bulk(list_key=ctx.list_key, chat_ids=_chat_ids(ctx), subject_ids=list(union_ids))
     return get_auto_state_bulk(list_key=ctx.list_key, subject_ids=list(union_ids))
 
 
@@ -280,23 +284,31 @@ def _build_unseen_items(
     auto_state_map: dict[str, dict[str, Any]],
 ) -> List[HotlistItem]:
     cfg: HotlistSubscriberConfig = blob.get("cfg")
-    if not cfg.baseline_ready or not cfg.auto_on:
+    # 自动建订阅候选（含失败重试）只从这里来；暂停时一个都不出，seen 由 _advance_seen_and_baseline 照常推进
+    if not cfg.baseline_ready or not cfg.auto_on or cfg.paused:
         return []
     ignore_set = blob.get("ignore") or set()
     seen = blob.get("seen") or set()
-    rules = cfg.auto_rules or {}
+    no_catch_up = blob.get("seen_without_catch_up") or set()
+    pref = _infer_pref_from_rules(list_key, cfg.auto_rules or {})
     unseen: List[HotlistItem] = []
     for item in blob.get("window_items") or []:
         subject_id = str(getattr(item, "subject_id", "") or "").strip()
         if not subject_id or subject_id in ignore_set:
             continue
         if subject_id in seen:
-            pref = _infer_pref_from_rules(list_key, rules)
             state = _lookup_auto_state(auto_state_map, subject_id, pref)
-            if state and not _should_retry_auto(state=state, now_ts=now_ts, settings=settings):
+            if not _should_revisit_seen(state=state, no_catch_up=subject_id in no_catch_up, now_ts=now_ts, settings=settings):
                 continue
         unseen.append(item)
     return unseen
+
+
+def _should_revisit_seen(*, state: dict[str, Any], no_catch_up: bool, now_ts: float, settings: Any) -> bool:
+    """已见条目要不要再处理：尝试过的按重试规则；没尝试过的只在它不是基线 / 手动补抓 / 暂停期间记下的时候补漏。"""
+    if state:
+        return _should_retry_auto(state=state, now_ts=now_ts, settings=settings)
+    return not no_catch_up
 
 
 def _register_auto_candidate(
@@ -344,6 +356,7 @@ def _collect_auto_candidates(
     for chat_id, blob in state.per_chat.items():
         cfg: HotlistSubscriberConfig = blob.get("cfg")
         blob["seen"] = state.seen_map.get(chat_id) or set()
+        blob["seen_without_catch_up"] = state.seen_without_catch_up.get(chat_id) or set()
         if not (auto_enabled_global and cfg.auto_on):
             continue
         unseen_items = _build_unseen_items(list_key=ctx.list_key, settings=settings, now_ts=now_ts, blob=blob, auto_state_map=auto_state_map)
@@ -404,7 +417,7 @@ def _apply_meta_rules(
 ) -> None:
     for _chat_id, blob in state.per_chat.items():
         cfg: HotlistSubscriberConfig = blob.get("cfg")
-        if not (auto_enabled_global and cfg.auto_on and cfg.baseline_ready):
+        if not (auto_enabled_global and cfg.auto_on and cfg.baseline_ready) or cfg.paused:
             continue
         if not needs_subject_meta(cfg.auto_rules):
             continue
@@ -501,7 +514,8 @@ def _advance_seen_and_baseline(ctx: HotlistPollContext, state: HotlistPollState,
         seen = state.seen_map.get(int(chat_id)) or set()
         if all(subject_id in seen for subject_id in window_ids):
             continue
-        add_seen_many(chat_id=chat_id, list_key=ctx.list_key, subject_ids=window_ids, source="poll")
+        # 暂停期间上榜的记成 paused：恢复后不补建，需要时手动补抓
+        add_seen_many(chat_id=chat_id, list_key=ctx.list_key, subject_ids=window_ids, source="paused" if cfg.paused else "poll")
 
 
 async def run_process_one_list(*, list_key: str, list_url: str, task_registry: Any = None) -> None:

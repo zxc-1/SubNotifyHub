@@ -64,6 +64,10 @@ def get_seen_in_bulk(*, list_key: str, chat_ids: Iterable[int], subject_ids: Ite
     return store_seen_auto_ops.get_seen_in_bulk(list_key=list_key, chat_ids=chat_ids, subject_ids=subject_ids)
 
 
+def get_seen_without_catch_up_bulk(*, list_key: str, chat_ids: Iterable[int], subject_ids: Iterable[str]) -> Dict[int, Set[str]]:
+    return store_seen_auto_ops.get_seen_without_catch_up_bulk(list_key=list_key, chat_ids=chat_ids, subject_ids=subject_ids)
+
+
 def get_seen_in(*, chat_id: int, list_key: str, subject_ids: Iterable[str]) -> Set[str]:
     return store_seen_auto_ops.get_seen_in(chat_id=chat_id, list_key=list_key, subject_ids=subject_ids)
 
@@ -142,6 +146,7 @@ __all__ = [
     "get_ignore_sets_bulk",
     "get_seen_in",
     "get_seen_in_bulk",
+    "get_seen_without_catch_up_bulk",
     "get_snapshot",
     "get_subscription",
     "list_distinct_list_keys",

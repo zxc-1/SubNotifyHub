@@ -305,6 +305,7 @@ async def admin_hotlist_json(
     log_fetch(logger, "获取热榜订阅列表")
     try:
         from douban_hotlist.builtins import get_builtin_lists
+        from douban_hotlist.rules_eval import read_paused
         from douban_hotlist.store import count_ignores_bulk, get_snapshot, list_subscriptions
         from settings import get_settings
     except Exception as e:
@@ -355,7 +356,8 @@ async def admin_hotlist_json(
     log_ok(logger, "获取热榜订阅列表成功")
     payload: Dict[str, Any] = {
         "builtins": builtin_lists,
-        "subscriptions": subs,
+        # paused 由后端按 notify_new_items → notify_new → notify 回退链算好，页面直接用，不再自己判断
+        "subscriptions": [{**s, "paused": read_paused(s.get("filters") or {})} for s in subs],
         "snapshots": snaps,
         "ignores": ignores,
         "pref_chat_id": pref_chat_id,

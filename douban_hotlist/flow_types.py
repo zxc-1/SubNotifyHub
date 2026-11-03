@@ -18,6 +18,8 @@ class HotlistSubscriberConfig:
     auto_rules: dict[str, Any] = field(default_factory=dict)
     filters: dict[str, Any] = field(default_factory=dict)
     baseline_ready: bool = True
+    # 暂停：轮询不为这个订阅自动建订阅，seen 照常推进（rules.read_paused）
+    paused: bool = False
 
 
 @dataclass(slots=True)
@@ -37,6 +39,8 @@ class HotlistPollState:
     items_hash: str = ""
     per_chat: dict[int, dict[str, Any]] = field(default_factory=dict)
     seen_map: dict[int, set[str]] = field(default_factory=dict)
+    # seen_map 的子集：基线 / 手动补抓 / 暂停期间记下的已见，轮询不为它们「补漏」
+    seen_without_catch_up: dict[int, set[str]] = field(default_factory=dict)
     auto_need_keys: set[str] = field(default_factory=set)
     auto_reason: dict[str, str] = field(default_factory=dict)
     subj_hints: dict[str, dict[str, Any]] = field(default_factory=dict)

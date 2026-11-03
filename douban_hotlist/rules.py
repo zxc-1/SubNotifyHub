@@ -5,7 +5,7 @@ Rules are stored under subscription.filters_json.
 We intentionally keep schema flexible (JSON) to avoid SQLite migrations.
 
 Key conventions (filters_json):
-  - notify_new_items: bool  (whether to notify new items)
+  - notify_new_items: bool  (False = paused: polling won't auto-create for this subscription; see read_paused)
   - notify_auto_result: bool (whether to notify auto-create result summary)
   - top_n: int (filter for notifications, optional)
   - auto_rules: dict
@@ -98,11 +98,7 @@ def read_flags(filters: Dict[str, Any]) -> Tuple[bool, bool, bool]:
     s = get_settings()
     default_auto = bool(getattr(s, "HOTLIST_AUTO_CREATE_SUBS", True))
 
-    # Backward compatibility:
-    # - step3 used 'notify' for all notifications.
-    # - early Web Admin used 'notify_new' / 'notify_result'.
-    old_notify = _bool(filters.get("notify"), True)
-    old_notify_new = _bool(filters.get("notify_new"), old_notify)
+    old_notify_new = _read_old_notify_new(filters)
     old_notify_result = _bool(filters.get("notify_result"), old_notify_new)
 
     notify_new = _bool(filters.get("notify_new_items"), old_notify_new)
@@ -111,6 +107,23 @@ def read_flags(filters: Dict[str, Any]) -> Tuple[bool, bool, bool]:
     # Per-sub switch removed: always follow global setting.
     auto_on = default_auto
     return notify_new, notify_auto, auto_on
+
+
+def _read_old_notify_new(filters: Dict[str, Any]) -> bool:
+    # Backward compatibility:
+    # - step3 used 'notify' for all notifications.
+    # - early Web Admin used 'notify_new' / 'notify_result'.
+    return _bool(filters.get("notify_new"), _bool(filters.get("notify"), True))
+
+
+def read_paused(filters: Dict[str, Any]) -> bool:
+    """订阅是否暂停：notify_new_items → notify_new → notify 依次回退，值为 False 即暂停。
+
+    暂停时轮询不为这个订阅自动建订阅（seen 照常推进，恢复后从当时的榜单继续跟）；手动补抓不受影响。
+    """
+    if not isinstance(filters, dict):
+        return False
+    return not _bool(filters.get("notify_new_items"), _read_old_notify_new(filters))
 
 
 def read_top_n(filters: Dict[str, Any]) -> Optional[int]:

@@ -6,9 +6,22 @@ from .store_shared import _db, _now, biz, init_db
 
 _LAST_SEEN_GC_TS: float = 0.0
 
+# 这些来源写入的「已见」是有意不自动建订阅的：订阅时的基线、手动补抓已处理过、暂停期间看到的。
+# 轮询的「补漏」只针对其余来源里已见却从没尝试过的条目（例如上次轮询中途中断）。
+NO_CATCH_UP_SEEN_SOURCES = ("baseline", "baseline_poll", "backfill", "paused")
+
 
 def get_seen_in_bulk(*, list_key: str, chat_ids: Iterable[int], subject_ids: Iterable[str]) -> Dict[int, Set[str]]:
     """Return seen subsets for multiple subscribers."""
+    return _seen_in_bulk(list_key=list_key, chat_ids=chat_ids, subject_ids=subject_ids, sources=())
+
+
+def get_seen_without_catch_up_bulk(*, list_key: str, chat_ids: Iterable[int], subject_ids: Iterable[str]) -> Dict[int, Set[str]]:
+    """已见、但来源属于 NO_CATCH_UP_SEEN_SOURCES 的条目（按订阅者分组）：轮询不为它们补建订阅。"""
+    return _seen_in_bulk(list_key=list_key, chat_ids=chat_ids, subject_ids=subject_ids, sources=NO_CATCH_UP_SEEN_SOURCES)
+
+
+def _seen_in_bulk(*, list_key: str, chat_ids: Iterable[int], subject_ids: Iterable[str], sources: tuple[str, ...]) -> Dict[int, Set[str]]:
     init_db()
     lk = str(list_key or "").strip()
     cids = [int(x) for x in (chat_ids or []) if int(x or 0)]
@@ -19,6 +32,7 @@ def get_seen_in_bulk(*, list_key: str, chat_ids: Iterable[int], subject_ids: Ite
     out: Dict[int, Set[str]] = {cid: set() for cid in cids}
     cid_chunk = 100
     sid_chunk = 300
+    source_clause = f" AND source IN ({','.join(['?'] * len(sources))})" if sources else ""
 
     def _chunked(seq, size):
         for i in range(0, len(seq), size):
@@ -34,9 +48,9 @@ def get_seen_in_bulk(*, list_key: str, chat_ids: Iterable[int], subject_ids: Ite
                     f"""
                     SELECT chat_id, subject_id
                     FROM douban_hotlist_seen
-                    WHERE list_key=? AND chat_id IN ({_cqs}) AND subject_id IN ({_sqs})
+                    WHERE list_key=? AND chat_id IN ({_cqs}) AND subject_id IN ({_sqs}){source_clause}
                     """,
-                    [lk, *_cpart, *_spart],
+                    [lk, *_cpart, *_spart, *sources],
                 ).fetchall()
 
             rows = _db._with_retry(_r, retries=2) or []
