@@ -180,6 +180,9 @@ function onDismiss(): void {
   position: fixed;
   inset: 0;
   pointer-events: none;
+  /* fixed 自成层叠上下文，浮岛自身的 z-index 只在层内生效；改密页外壳是 z-index 900 的全屏层，
+     门户要压过它（仍低于抽屉 1100 / 弹窗 1200），否则浮岛整个被盖住。 */
+  z-index: calc(var(--z-dock, 900) + 1);
 }
 .progress-dock {
   position: fixed;

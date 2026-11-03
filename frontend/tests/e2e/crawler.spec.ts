@@ -805,4 +805,38 @@ test.describe('admin_crawler 数据导入向导', () => {
     await selectImportFile(page, 'x1080x.csv')
     await expect(page.locator('[data-test="import-state"]')).toHaveText('previewReady', { timeout: 5_000 })
   })
+
+  test('导入进行中打开改密页：浮岛接回进度，且不被改密页外壳盖住', async ({ page }) => {
+    await authAndMock(page)
+
+    const running = {
+      job_id: 'job_e2e_pw', import_id: 'imp_e2e_pw', status: 'running', kind: 'apply', phase: 'reading',
+      progress_rows: 4, total_rows: 10, started_at: '2026-07-06T15:30:02Z', finished_at: null, result: null, preview: null, error: null,
+    }
+    // jobs/active 也匹配 jobs/**：同一个 handler 按 URL 分派，先注册的路由会被后注册的覆盖。
+    await page.route('**/crawler/api/import/jobs/**', async (route) => {
+      const data = route.request().url().includes('/import/jobs/active') ? { active: true, job: running } : running
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data }) })
+    })
+
+    await page.goto('/password', { waitUntil: 'domcontentloaded' })
+    await expect(page).toHaveURL(/\/password$/)
+
+    const dock = page.locator('[data-test="import-dock"]')
+    await expect(dock).toBeVisible({ timeout: 5_000 })
+    // 浮岛 Teleport 到 body：确认它的中心点没有被改密页的外壳/背景层盖住。
+    const top = await dock.evaluate((el) => {
+      const r = el.getBoundingClientRect()
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+      const describe = (n: Element | null) => {
+        if (!n) return 'null'
+        const s = getComputedStyle(n)
+        return `${n.tagName.toLowerCase()}.${String(n.className).trim().replace(/\s+/g, '.')} z=${s.zIndex} position=${s.position}`
+      }
+      const chain: string[] = []
+      for (let n: Element | null = hit; n && chain.length < 5; n = n.parentElement) chain.push(describe(n))
+      return { onTop: hit !== null && el.contains(hit), hit: chain.join(' < '), dock: describe(el.parentElement) }
+    })
+    expect(top.onTop, `浮岛（父层 ${top.dock}）被盖住：${top.hit}`).toBe(true)
+  })
 })
