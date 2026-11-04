@@ -345,8 +345,9 @@ export function useConfigApi() {
       load() {
         return G<ConfigSnapshot>('/get')
       },
+      // 写操作都带 keepOnLeave：离开配置页也等到后端的结果（见 RequestOptions.keepOnLeave）
       save(payload: Record<string, unknown>) {
-        return P<SaveResult>('/save', payload)
+        return P<SaveResult>('/save', payload, undefined, { keepOnLeave: true })
       },
     },
     tests: {
@@ -420,13 +421,14 @@ export function useConfigApi() {
         return unwrap<HdhiveCheckinResult>(
           await api.post('/admin/api/hdhive/checkin/run', input, {
             timeoutMs: CONFIG_TIMEOUTS.hdhiveAccount,
+            keepOnLeave: true,
           }),
         )
       },
       // 全部签到在后台跑：马上返回 202 和任务状态，进度用 checkinJob() 查
       async startCheckinAll() {
         const data = unwrap<{ job?: HdhiveCheckinJob | null }>(
-          await api.post('/admin/api/hdhive/checkin/run', { scope: 'all' }),
+          await api.post('/admin/api/hdhive/checkin/run', { scope: 'all' }, { keepOnLeave: true }),
         )
         return data?.job ?? null
       },
@@ -453,12 +455,16 @@ export function useConfigApi() {
           await api.post(
             `/admin/api/deadletters/${encodeURIComponent(id)}/replay`,
             {},
-            { timeoutMs: CONFIG_TIMEOUTS.deadletterReplay },
+            { timeoutMs: CONFIG_TIMEOUTS.deadletterReplay, keepOnLeave: true },
           ),
         )
       },
       async dismiss(id: string) {
-        await api.post(`/admin/api/deadletters/${encodeURIComponent(id)}/dismiss`, {})
+        await api.post(
+          `/admin/api/deadletters/${encodeURIComponent(id)}/dismiss`,
+          {},
+          { keepOnLeave: true },
+        )
       },
     },
     migration: {
@@ -471,10 +477,15 @@ export function useConfigApi() {
       },
       // 导入：明文信封或加密信封都由后端识别处理，加密信封需 passphrase 解密。直接落库热重载。
       import(input: ImportInput) {
-        return P<SaveResult>('/import', {
-          file: input.file,
-          ...(input.passphrase ? { passphrase: input.passphrase } : {}),
-        })
+        return P<SaveResult>(
+          '/import',
+          {
+            file: input.file,
+            ...(input.passphrase ? { passphrase: input.passphrase } : {}),
+          },
+          undefined,
+          { keepOnLeave: true },
+        )
       },
     },
   }

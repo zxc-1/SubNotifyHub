@@ -121,6 +121,7 @@ async function onTest(): Promise<void> {
     toast.warn('请先填写 Emby 地址和 API Key')
     return
   }
+  const before = { ...store.services.emby }
   store.setServiceState('emby', { status: 'loading' })
   const t0 = performance.now()
   try {
@@ -134,6 +135,7 @@ async function onTest(): Promise<void> {
     })
     toast.success(`Emby 连接成功${sn ? ' · ' + sn : ''}`)
   } catch (err) {
+    if (store.restoreIfTestCancelled('emby', before, err)) return
     const msg = err instanceof Error ? err.message : '连接失败'
     store.setServiceState('emby', { status: 'err', message: msg })
     toast.error(`Emby 连接失败：${msg}`)

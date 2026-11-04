@@ -913,6 +913,71 @@ describe('useConfigStore', () => {
     })
   })
 
+  // ============ 离开配置页时请求被取消 ============
+  // main.ts 的路由守卫会 abortInflight：测试没等到结果，不是服务的结论。
+  // 保存不会被取消（keepOnLeave），用例在 DirtyDock.test.ts 和 api.test.ts。
+
+  describe('请求被路由切换取消', () => {
+    const STATUS_KEY = 'subnotifyhub:config-service-status:v1'
+    const earlier: ServiceState = {
+      status: 'ok',
+      latency_ms: 42,
+      message: '连接成功',
+      ts: 1,
+      source: 'manual',
+    }
+
+    it('测试被取消：放回测试前的状态并照常保存，不记成失败', async () => {
+      const store = await getStore()
+      store.setServiceState('emby', earlier)
+      const before = { ...store.services.emby }
+      store.setServiceState('emby', { status: 'loading' })
+
+      expect(store.restoreIfTestCancelled('emby', before, new AbortError())).toBe(true)
+
+      expect(store.services.emby).toEqual(earlier)
+      expect(JSON.parse(localStorage.getItem(STATUS_KEY) ?? '{}').emby).toEqual(earlier)
+    })
+
+    it('等待期间改过表单：保持「已修改，待测试」，不放回旧结果', async () => {
+      const store = await getStore()
+      store.setServiceState('emby', earlier)
+      const before = { ...store.services.emby }
+      store.setServiceState('emby', { status: 'loading' })
+      store.setField('settings_emby_base_url', 'http://edited.local')
+
+      expect(store.restoreIfTestCancelled('emby', before, new AbortError())).toBe(true)
+
+      expect(store.services.emby).toMatchObject({ status: 'idle', source: 'edit' })
+    })
+
+    it('真正的失败不算取消：状态不动，交给面板记成失败', async () => {
+      const store = await getStore()
+      const before = { ...store.services.emby }
+      store.setServiceState('emby', { status: 'loading' })
+
+      expect(store.restoreIfTestCancelled('emby', before, new Error('连接超时'))).toBe(false)
+
+      expect(store.services.emby.status).toBe('loading')
+    })
+
+    it('后台批量探测被取消：不记成失败，放回探测前的状态', async () => {
+      currentMockApi.mocks.testsCloud115.mockRejectedValue(new AbortError())
+      currentMockApi.mocks.testsMediahelp.mockResolvedValue({ ok: true })
+      currentMockApi.mocks.testsNotifier.mockResolvedValue({ ok: true })
+      currentMockApi.mocks.testsWebhook.mockResolvedValue({ ok: true })
+      const store = await getStore()
+      store.setServiceState('cloud115', { status: 'warn', message: 'Cookie 快过期了', ts: 1 })
+
+      await store.probeAll()
+
+      expect(store.services.cloud115).toMatchObject({ status: 'warn', message: 'Cookie 快过期了' })
+      expect(JSON.parse(localStorage.getItem(STATUS_KEY) ?? '{}').cloud115).toMatchObject({
+        status: 'warn',
+      })
+    })
+  })
+
   // ============ computed: isDirty / dirtyCount / dirtyKeys ============
 
   describe('computed: dirty state', () => {

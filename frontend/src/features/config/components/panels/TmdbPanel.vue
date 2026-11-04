@@ -90,6 +90,7 @@ async function onTest(): Promise<void> {
     toast.warn('请先填写 TMDB v3 API Key')
     return
   }
+  const before = { ...store.services.tmdb }
   store.setServiceState('tmdb', { status: 'loading' })
   const t0 = performance.now()
   try {
@@ -99,6 +100,7 @@ async function onTest(): Promise<void> {
     store.setServiceState('tmdb', { status: 'ok', latency_ms: performance.now() - t0, message })
     toast.success('TMDB Key 可用')
   } catch (err) {
+    if (store.restoreIfTestCancelled('tmdb', before, err)) return
     const msg = err instanceof Error ? err.message : '测试失败'
     store.setServiceState('tmdb', { status: 'err', message: msg })
     toast.error(`TMDB Key 测试失败：${msg}`)

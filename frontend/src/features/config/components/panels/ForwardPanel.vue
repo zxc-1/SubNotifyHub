@@ -19,7 +19,6 @@ import CfgSection from '../CfgSection.vue'
 import CfgNote from '../CfgNote.vue'
 import CfgHero from '../CfgHero.vue'
 import BrandLogo from '@/components/BrandLogo.vue'
-import { AbortError } from '@/api/errors'
 import { useConfigStore } from '../../store'
 import { formatSeconds } from '../../probe'
 import { ICON } from '../../icons'
@@ -124,7 +123,7 @@ async function copyEndpoint(url: string): Promise<void> {
 }
 
 async function onTest(): Promise<void> {
-  const before = { ...forwardState.value }
+  const before = { ...store.services.forward }
   store.setServiceState('forward', { status: 'loading' })
   const t0 = performance.now()
   try {
@@ -136,12 +135,7 @@ async function onTest(): Promise<void> {
     store.setServiceState('forward', { status: 'ok', latency_ms: performance.now() - t0 })
     toast.success('MediaHelp 连接成功')
   } catch (err) {
-    if (err instanceof AbortError) {
-      // 离开配置页时路由守卫取消了请求：这不是 MediaHelp 的结论，放回测试前的状态，不记成失败。
-      // 等待期间改过表单的话，已经是「已修改，待测试」，保持不动。
-      if (forwardState.value.status === 'loading') store.setServiceState('forward', before)
-      return
-    }
+    if (store.restoreIfTestCancelled('forward', before, err)) return
     const state = mediahelpFailureState(err)
     store.setServiceState('forward', state)
     const text = mediahelpFailureText(state)
