@@ -235,6 +235,29 @@ def test_wide_solid_black_area_is_part_of_the_picture() -> None:
     assert _resize_cover(img, 360, 540).tobytes() == img.crop((w - new_w, 0, w, h)).resize((360, 540), Image.LANCZOS).tobytes()
 
 
+def _spread() -> Image.Image:
+    img = _jacket(840, 472, spine_from=0.47, spine_to=0.53)
+    img.paste(SPINE, (int(840 * 0.95), 0, 840, 472))
+    return img
+
+
+def test_each_picture_is_profiled_once_per_crop(monkeypatch) -> None:
+    # 拼版判定、封套判定、摊平判定都看同一份「每列强竖边占比」；同一张图原来要算 2–3 遍（每遍整图转灰度再缩放），
+    # 封面是现场裁的，首次打开海报墙一页几十张都要走一遍。同一张图只算一次，裁出格子后换了图才再算
+    sizes: list[tuple[int, int]] = []
+    real_profile = cover_cache._column_edge_profile
+
+    def _record(img: Image.Image) -> list[float]:
+        sizes.append(img.size)
+        return real_profile(img)
+
+    monkeypatch.setattr(cover_cache, "_column_edge_profile", _record)
+    for picture in (_jacket(), _spread(), _textured(800, 538, FRONT, 5), _contact_sheet(1916, 1182)):
+        sizes.clear()
+        _resize_cover(picture, 360, 540)
+        assert len(sizes) == len(set(sizes)), f"{picture.size}: profiled {sizes}"
+
+
 async def _insert_article(pool, *, tid: int, preview_images: str) -> None:
     await pool.execute(
         """

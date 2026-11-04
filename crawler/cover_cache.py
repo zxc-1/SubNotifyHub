@@ -200,9 +200,8 @@ def _column_edge_profile(img: Image.Image) -> list[float]:
     return [v / 255 for v in strong.resize((gw - 1, 1), Image.BOX).tobytes()]
 
 
-def _spine_peak(img: Image.Image, window: tuple[float, float]) -> tuple[float, float, float]:
+def _spine_peak(profile: list[float], window: tuple[float, float]) -> tuple[float, float, float]:
     """window 宽度区间里最强的整列竖边：返回 (峰值, 位置 0–1, 两侧 30% 的中位数)。"""
-    profile = _column_edge_profile(img)
     n = len(profile)
     lo, hi = int(n * window[0]), int(n * window[1])
     segment = profile[lo:hi]
@@ -211,21 +210,22 @@ def _spine_peak(img: Image.Image, window: tuple[float, float]) -> tuple[float, f
     return peak, (lo + segment.index(peak)) / n, sides[len(sides) // 2]
 
 
-def _looks_like_dvd_jacket(img: Image.Image) -> bool:
-    """横版拼图的书脊判定：比例落在封套带里，且正中附近有一列几乎整列都是强竖边，明显高于两侧。"""
+def _looks_like_dvd_jacket(img: Image.Image, profile: list[float] | None = None) -> bool:
+    """横版拼图的书脊判定：比例落在封套带里，且正中附近有一列几乎整列都是强竖边，明显高于两侧。
+    profile 是 img 已算好的 _column_edge_profile；不传时比例对上了才现算。"""
     iw, ih = img.size
     if iw < 200 or ih <= 0 or not _JACKET_RATIO_MIN <= iw / ih <= _JACKET_RATIO_MAX:
         return False
-    peak, _pos, side = _spine_peak(img, _JACKET_SPINE_WINDOW)
+    peak, _pos, side = _spine_peak(_column_edge_profile(img) if profile is None else profile, _JACKET_SPINE_WINDOW)
     return peak >= _JACKET_MIN_PEAK and peak - side >= _JACKET_MIN_CONTRAST
 
 
-def _spread_spine(img: Image.Image) -> float | None:
-    """摊平成 16:9 的封套返回书脊位置（0–1 宽），不是返回 None。"""
+def _spread_spine(img: Image.Image, profile: list[float] | None = None) -> float | None:
+    """摊平成 16:9 的封套返回书脊位置（0–1 宽），不是返回 None。profile 同 _looks_like_dvd_jacket。"""
     iw, ih = img.size
     if iw < 200 or ih <= 0 or not _SPREAD_RATIO_MIN <= iw / ih <= _SPREAD_RATIO_MAX:
         return None
-    peak, pos, side = _spine_peak(img, _SPREAD_SPINE_WINDOW)
+    peak, pos, side = _spine_peak(_column_edge_profile(img) if profile is None else profile, _SPREAD_SPINE_WINDOW)
     return pos if peak >= _SPREAD_MIN_PEAK and peak - side >= _JACKET_MIN_CONTRAST else None
 
 
@@ -272,9 +272,9 @@ def _regular_row_lines(peaks: list[float]) -> list[float]:
     return best if len(best) >= 3 else []
 
 
-def _contact_sheet_cell(img: Image.Image) -> tuple[int, int, int, int] | None:
-    """截图拼版返回中间一格（略往里收，避开格线）的裁切框，不是拼版返回 None。"""
-    cols = _equal_column_lines(_profile_peaks(_column_edge_profile(img)))
+def _contact_sheet_cell(img: Image.Image, profile: list[float]) -> tuple[int, int, int, int] | None:
+    """截图拼版返回中间一格（略往里收，避开格线）的裁切框，不是拼版返回 None。profile 是 img 的 _column_edge_profile。"""
+    cols = _equal_column_lines(_profile_peaks(profile))
     if not cols:
         return None
     rows = _regular_row_lines([0.0, *_profile_peaks(_column_edge_profile(img.transpose(Image.Transpose.TRANSPOSE))), 1.0])
@@ -335,12 +335,12 @@ def _center_crop_to_ratio(img: Image.Image, ratio: float) -> Image.Image:
     return img.crop((0, top, iw, top + new_h))
 
 
-def _crop_left(img: Image.Image, new_w: int) -> int:
+def _crop_left(img: Image.Image, new_w: int, profile: list[float] | None) -> int:
     """横图裁成 new_w 宽时的左边界：DVD 封套贴右取正面；16:9 摊平封套取书脊右侧那段的正中；其余居中。"""
     iw = img.size[0]
-    if _looks_like_dvd_jacket(img):
+    if _looks_like_dvd_jacket(img, profile):
         return iw - new_w
-    spine = _spread_spine(img)
+    spine = _spread_spine(img, profile)
     if spine is not None:
         return min(iw - new_w, round((spine + 1) / 2 * iw - new_w / 2))
     return (iw - new_w) // 2
@@ -350,9 +350,12 @@ def _resize_cover(img: Image.Image, w: int, h: int) -> Image.Image:
     """裁满目标尺寸（cover）。默认居中裁切；DVD 封套取右侧正面（日版封套惯例：正面在右）；
     截图拼版先裁出中间一格并去掉格子里的黑边；取景窗边缘的扫描黑边最后去掉。"""
     img = img.convert("RGB")
-    cell = _contact_sheet_cell(img)
+    # 拼版、封套、摊平三种判定共用这一份；裁出格子后换了图，留给 _crop_left 按比例需要时再算
+    profile: list[float] | None = _column_edge_profile(img)
+    cell = _contact_sheet_cell(img, profile)
     if cell is not None:
         img = _trim_dark_border(img.crop(cell))
+        profile = None
     iw, ih = img.size
     if iw <= 0 or ih <= 0:
         return img
@@ -363,7 +366,7 @@ def _resize_cover(img: Image.Image, w: int, h: int) -> Image.Image:
     if src_ratio > target_ratio:
         # too wide -> crop width
         new_w = int(ih * target_ratio)
-        left = _crop_left(img, new_w)
+        left = _crop_left(img, new_w, profile)
         img = img.crop((left, 0, left + new_w, ih))
     else:
         # too tall -> crop height
