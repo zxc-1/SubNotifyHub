@@ -26,6 +26,7 @@ from pydantic import ValidationError
 from core.exceptions.base import AppException
 from core.logging import get_biz_logger
 from notifier.errors import is_delivery_unknown, unsent_remainder
+from notifier.worker_deadletter import is_webhook_payload
 from settings.runtime import get_settings
 
 biz = get_biz_logger(__name__)
@@ -172,7 +173,7 @@ def _replay_mode(rec: dict[str, Any]) -> str:
         return REPLAY_NONE
     if str(rec.get("kind") or "") == REPLAY_AGGREGATE:
         return REPLAY_AGGREGATE
-    if any(key in payload for key in ("Item", "item", "Event", "event", "NotificationType")):
+    if is_webhook_payload(payload):
         return REPLAY_WEBHOOK
     return REPLAY_CONTENT if str(payload.get("text") or "").strip() else REPLAY_NONE
 

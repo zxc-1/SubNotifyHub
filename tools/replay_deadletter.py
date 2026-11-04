@@ -100,8 +100,6 @@ def _build_url(endpoint: str, token: Optional[str]) -> str:
 
 
 _AGGREGATE_KIND = "aggregate"
-# Emby 回调才有这些键（和配置页 services/deadletter/usecases.py 的判断一致）；直接推送的通知内容没有
-_WEBHOOK_PAYLOAD_KEYS = ("Item", "item", "Event", "event", "NotificationType")
 # 配置页里能补发这几种：按通知内容放回队列、不查去重、部分送达的只补剩下的
 _CONFIG_PAGE_HINT = "到配置页「通知器」→「没发出去的通知」补发"
 
@@ -116,7 +114,10 @@ def _is_partial(rec: Dict[str, Any]) -> bool:
 
 
 def _is_webhook_payload(payload: Dict[str, Any]) -> bool:
-    return any(key in payload for key in _WEBHOOK_PAYLOAD_KEYS)
+    # 和配置页 services/deadletter/usecases.py 用同一个判断
+    from notifier.worker_deadletter import is_webhook_payload
+
+    return is_webhook_payload(payload)
 
 
 def _refuse_partial(rec: Dict[str, Any]) -> None:

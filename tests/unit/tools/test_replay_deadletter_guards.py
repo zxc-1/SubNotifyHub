@@ -141,3 +141,28 @@ def test_direct_push_content_is_not_posted_to_the_webhook(monkeypatch: pytest.Mo
     assert "sent=1 failed=0" in captured.out
     assert "不是 Emby 回调" in captured.err
     assert "没发出去的通知" in captured.err
+
+
+@pytest.mark.parametrize("event", [None, "library.new"], ids=["direct_push", "rendered_with_event"])
+def test_notification_content_written_by_the_worker_is_not_posted_to_the_webhook(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys, event: str | None
+) -> None:
+    # worker 写死信时整个 NotificationContent 都存下来了，带着 event 等字段（直接推送的为空、渲染好的入库通知是 library.new）：
+    # 有 text 就是通知内容，不是 Emby 回调。
+    # POST 过去解析不出内容，webhook 照样回 200，就被算成补发成功了
+    from domain.models import NotificationContent
+    from notifier.worker_deadletter import safe_payload_for_deadletter
+    from tools import replay_deadletter
+
+    payload = safe_payload_for_deadletter(NotificationContent(text="MediaHelp：订阅已添加", event=event))
+    assert "event" in payload, "前提：worker 记下的通知内容里有 event 这个键"
+    direct = {"ts": 4, "reason": "max_retries_exceeded", "trace_id": "t-mh", "kind": "", "payload": payload}
+    path = _file(tmp_path, direct, {"ts": 5, "reason": "delivery_unknown", "trace_id": "t-ok", "kind": "webhook", "payload": _CALLBACK})
+    posted = _fake_http(monkeypatch, _ACCEPTED)
+
+    assert replay_deadletter.main(["--apply", "--file", str(path)]) == 0
+
+    assert posted == [_CALLBACK]
+    captured = capsys.readouterr()
+    assert "sent=1 failed=0" in captured.out
+    assert "不是 Emby 回调" in captured.err

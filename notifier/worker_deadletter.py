@@ -152,6 +152,21 @@ def safe_payload_for_deadletter(payload: Any, *, max_str: int = _STR_LIMIT) -> A
         return "<unserializable payload>"
 
 
+# Emby 回调里才有值的键。worker 记下的通知内容（NotificationContent）也有 event 键，只是多半是空的
+_WEBHOOK_PAYLOAD_KEYS = ("Item", "item", "Event", "event", "NotificationType")
+
+
+def is_webhook_payload(payload: Dict[str, Any]) -> bool:
+    """死信 payload 是不是 Emby 回调（补发要重新走解析）；通知内容（有 text）直接发。
+
+    通知内容一定有 text，Emby 回调没有：先看 text。只看「有没有这个键」会把通知内容当成回调，
+    按回调补发生成不出内容，悄悄丢掉还算补发成功。
+    """
+    if str(payload.get("text") or "").strip():
+        return False
+    return any(payload.get(key) for key in _WEBHOOK_PAYLOAD_KEYS)
+
+
 def _keep_only_unsent_part(record: Dict[str, Any], exc: BaseException | None) -> None:
     """前面的部分已经发出去了：payload 换成没确认送达的部分（配置页补发只发它），原 payload 挪到 original_payload。
 

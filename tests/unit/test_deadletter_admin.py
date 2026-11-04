@@ -157,6 +157,47 @@ async def test_direct_notification_content_is_requeued_as_content_not_as_a_webho
 
 
 @pytest.mark.asyncio
+async def test_notification_content_written_by_the_worker_is_requeued_as_content(dl_dir: Path) -> None:
+    # worker 写死信时整个 NotificationContent 都存下来了，带着值为空的 event 等字段：不能因为有 event 这个键就当成 Emby 回调，
+    # 按回调补发会走解析流程、生成不出内容，悄悄丢掉还标记成已补发
+    from domain.models import NotificationContent
+    from notifier.worker_deadletter import write_deadletter
+    from notifier.worker_types import TaskEnvelope
+    from services.deadletter import usecases
+
+    write_deadletter(reason="max_retries_exceeded", env=TaskEnvelope(payload=NotificationContent(text="MediaHelp：订阅已添加"), attempts=4))
+    worker = _Worker()
+    app = SimpleNamespace(state=SimpleNamespace(notifier_worker=worker))
+    [item] = usecases.list_deadletters()["items"]
+    assert item["replay"] == "content"
+
+    await usecases.replay_deadletter(app, item["id"], user="admin")
+
+    assert isinstance(worker.requeued[0], NotificationContent)
+    assert worker.requeued[0].text == "MediaHelp：订阅已添加"
+
+
+def test_rendered_notification_content_with_an_event_is_still_replayed_as_content(dl_dir: Path) -> None:
+    # 渲染好的入库通知带着 event（library.new）和 media_key：有 text 就是通知内容，不是 Emby 回调
+    from domain.models import NotificationContent
+    from notifier.worker_deadletter import write_deadletter
+    from notifier.worker_types import TaskEnvelope
+
+    content = NotificationContent(text="📺 三体 S01E01", event="library.new", media_key="tv:1:1:1", display_title="三体 S01E01")
+    write_deadletter(reason="max_retries_exceeded", env=TaskEnvelope(payload=content, attempts=4))
+
+    assert _pending(dl_dir)["max_retries_exceeded"]["replay"] == "content"
+
+
+def test_a_payload_whose_webhook_keys_are_all_empty_is_not_replayed_as_a_webhook(dl_dir: Path) -> None:
+    # 只看「有没有这个键」：值全是空的也会被当成 Emby 回调，补发时解析不出内容
+    empty = {"ts": 1761802000, "reason": "max_retries_exceeded", "kind": "", "payload": {"Item": None, "Event": "", "event": None, "NotificationType": None}}
+    _write(dl_dir, "20261030", empty)
+
+    assert _pending(dl_dir)["max_retries_exceeded"]["replay"] == "none"
+
+
+@pytest.mark.asyncio
 async def test_replay_refuses_when_the_queue_is_not_running_or_full(dl_dir: Path) -> None:
     from services.deadletter import usecases
 
