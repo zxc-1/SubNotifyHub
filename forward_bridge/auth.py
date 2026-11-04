@@ -260,6 +260,11 @@ def _parse_login_token(resp: httpx.Response) -> MediaHelpLoginOutcome:
     return MediaHelpLoginOutcome(ok=True, status_code=resp.status_code, token=str(token))
 
 
+# 登录只重试 5xx。429 是 MediaHelp 在限流：重试只会更久（通用重试按 Retry-After 每次最多等 30 秒、重试好几轮），
+# 后台「测试 MediaHelp」和 Forward / Rex 客户端会先超时；马上回「在限流、等多久」。
+_LOGIN_RETRY_STATUSES: set[int] = {500, 502, 503, 504}
+
+
 async def _request_login(username: str, password: str) -> MediaHelpLoginOutcome:
     """请求 MediaHelp 登录并定性，不保存任何东西；连接失败、超时照旧抛出（重试用完之后），由 request_mediahelp_login 标成 unreachable。"""
     if not username or not password:
@@ -282,6 +287,7 @@ async def _request_login(username: str, password: str) -> MediaHelpLoginOutcome:
             timeout=get_timeout(TimeoutCategory.MH_API),
             max_attempts=retry_config.max_retries,
             backoff=retry_config.backoff,
+            retry_statuses=_LOGIN_RETRY_STATUSES,
             log_ctx="mediahelp:login",
         )
         failure = classify_login_status(resp.status_code)

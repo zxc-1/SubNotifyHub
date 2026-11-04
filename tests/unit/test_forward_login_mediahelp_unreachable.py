@@ -377,3 +377,49 @@ async def test_outcome_success_stores_the_token(mediahelp: SimpleNamespace, monk
 
     assert (outcome.ok, outcome.unreachable, outcome.status_code) == (True, False, 200)
     assert auth_state.get_mediahelp_state().login_username == "admin"
+
+
+# 限流（429）时重试只会更久：通用重试会按 Retry-After 每次最多等 30 秒、重试好几轮，再把 429 交回来，
+# 后台「测试 MediaHelp」（前端等 35 秒）和 Forward / Rex 客户端可能先超时。登录接口遇到 429 马上回「在限流、等多久」。
+def _real_retry_with_fake_mediahelp(monkeypatch: pytest.MonkeyPatch, answers: list[httpx.Response]) -> SimpleNamespace:
+    import core.http.retry as retry_module
+
+    ns = SimpleNamespace(calls=0, sleeps=[])
+
+    class _Client:
+        async def request(self, *_args: Any, **_kwargs: Any) -> httpx.Response:
+            ns.calls += 1
+            return answers[min(ns.calls, len(answers)) - 1]
+
+    async def fake_client() -> _Client:
+        return _Client()
+
+    async def fake_sleep(seconds: float) -> None:
+        ns.sleeps.append(seconds)
+
+    monkeypatch.setattr(auth, "mh_abs_url", lambda path: f"https://mediahelp.invalid{path}")
+    monkeypatch.setattr(auth, "get_http_client", fake_client)
+    monkeypatch.setattr(auth, "get_retry_config", lambda _category: SimpleNamespace(max_retries=3, backoff=(0.0, 1.0)))
+    monkeypatch.setattr(retry_module.asyncio, "sleep", fake_sleep)
+    return ns
+
+
+def test_login_rate_limit_answers_at_once_without_retrying(monkeypatch: pytest.MonkeyPatch) -> None:
+    ns = _real_retry_with_fake_mediahelp(monkeypatch, [httpx.Response(429, headers={"Retry-After": "90"})])
+
+    outcome = asyncio.run(auth.request_mediahelp_login("admin", "pw-1"))
+
+    assert ns.calls == 1
+    assert ns.sleeps == []
+    assert outcome.failure == "rate_limited" and outcome.retry_after_sec == 90
+
+
+@pytest.mark.parametrize("status", [500, 502, 503, 504])
+def test_login_still_retries_a_temporary_5xx(monkeypatch: pytest.MonkeyPatch, status: int) -> None:
+    ok = httpx.Response(200, json={"data": {"access_token": "synthetic-token"}})
+    ns = _real_retry_with_fake_mediahelp(monkeypatch, [httpx.Response(status), ok])
+
+    outcome = asyncio.run(auth.request_mediahelp_login("admin", "pw-1"))
+
+    assert ns.calls == 2
+    assert outcome.ok is True
