@@ -243,7 +243,7 @@ def _ensure_receipt_messages(messages: list[Any], error_code: Optional[str]) -> 
 async def _render_first_receipt(*, chat_id: int, mid: int, first: Any) -> Optional[int]:
     """把首条回执写到处理中的那条消息上，返回回执所在的消息 ID；没显示出来返回 None。
 
-    编辑结果说不准（返回 None：5xx、限流、没有响应）时任务其实已经提交了：改发一条内容相同的新回执，
+    编辑结果说不准（返回 None：5xx、限流、没有响应）时任务其实已经提交了：改发一条内容相同的新回执、删掉原来那条，
     不能让上层把锚点改成「后台提交失败」，用户照提示重试会再提交一次。
     """
     if first.reply_markup:
@@ -254,19 +254,41 @@ async def _render_first_receipt(*, chat_id: int, mid: int, first: Any) -> Option
         return mid
     if edit_ok is not None:
         return None
+    return await _resend_first_receipt(chat_id=chat_id, mid=mid, first=first)
+
+
+async def _resend_first_receipt(*, chat_id: int, mid: int, first: Any) -> Optional[int]:
     if first.reply_markup:
         sent_mid = await tg_send_message_ret(chat_id, _fmt(first.text), reply_markup=first.reply_markup)
     else:
         sent_mid = await tg_send_message_ret(chat_id, _fmt(first.text))
-    if sent_mid:
+    if not sent_mid:
+        return None
+    biz.warn_once(
+        "⚠️ 离线回执编辑结果不明：已改发一条新回执，接着删掉原来那条消息（它可能已经改成回执，也可能还停在「正在提交…」）。无需操作。",
+        key=f"cloud115:receipt_resent:{chat_id}:{mid}",
+        chat_id=int(chat_id),
+        message_id=int(mid),
+        new_message_id=int(sent_mid),
+    )
+    # 新回执发出去了才删旧的：旧的不管改没改成，留着都是多余的一条（停在「正在提交…」会让人以为没提交又发一次）
+    if int(sent_mid) != int(mid):
+        await _delete_replaced_receipt_anchor(chat_id=chat_id, mid=mid, new_mid=int(sent_mid))
+    return int(sent_mid)
+
+
+async def _delete_replaced_receipt_anchor(*, chat_id: int, mid: int, new_mid: int) -> None:
+    try:
+        await tg_delete_message(int(chat_id), int(mid))
+    except Exception:
         biz.warn_once(
-            "⚠️ 离线回执编辑结果不明：已改发一条新回执（原消息可能也已更新，聊天里可能有两条）。无需操作。",
-            key=f"cloud115:receipt_resent:{chat_id}:{mid}",
+            "⚠️ 改发离线回执后删除原消息失败：聊天里会多一条旧消息，以新发的那条回执为准，任务已经提交，不要重复提交。",
+            key=f"cloud115:receipt_resent_delete_failed:{chat_id}:{mid}",
             chat_id=int(chat_id),
             message_id=int(mid),
-            new_message_id=int(sent_mid),
+            new_message_id=int(new_mid),
+            exc_info=True,
         )
-    return int(sent_mid) if sent_mid else None
 
 
 async def _deliver_submit_messages(*, chat_id: int, mid: int, messages: list[Any], on_anchor_handoff: Callable[[int], None] | None) -> list[Any]:
