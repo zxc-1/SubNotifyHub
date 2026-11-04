@@ -225,6 +225,61 @@ describe('我的订阅页', () => {
     expect(api.fetchList).toHaveBeenCalledTimes(2)
   })
 
+  it('暂停的订阅标「已暂停」并说明不会自动建订阅，一键恢复后写回并刷新', async () => {
+    const paused = { ...S('movie_top250', { notify_new_items: false }), paused: true }
+    const w = await render(payload({ subscriptions: [paused, S('tv_hot')] }))
+    api.patchSubscription.mockResolvedValue({})
+    const s = shelf(w, 'movie_top250')
+    expect(s.attributes('data-paused')).toBe('true')
+    expect(s.get('.hl-paused-status').text()).toBe('已暂停')
+    expect(s.get('.hl-shelf-paused').text()).toContain('暂停期间上榜的不会自动建订阅')
+    expect(shelf(w, 'tv_hot').find('.hl-shelf-paused').exists()).toBe(false)
+
+    await s.get('.hl-shelf-paused button').trigger('click')
+    await flushPromises()
+
+    expect(api.patchSubscription).toHaveBeenCalledWith(123, 'movie_top250', { notify_new_items: true })
+    expect(toast.success).toHaveBeenCalledWith(expect.stringContaining('已恢复'))
+    expect(api.fetchList).toHaveBeenCalledTimes(2)
+  })
+
+  it('「更多」菜单里可以暂停：先确认说明后果，再写回并刷新；暂停的订阅菜单里换成「恢复」', async () => {
+    const w = await render(payload({ subscriptions: [S('tv_hot'), { ...S('movie_top250', { notify_new_items: false }), paused: true }] }))
+    confirm.mockResolvedValue(true)
+    api.patchSubscription.mockResolvedValue({})
+    const s = shelf(w, 'tv_hot')
+    await s.get('button[aria-haspopup="menu"]').trigger('click')
+    await s.findAll('[role="menuitem"]').find((b) => b.text() === '暂停订阅')!.trigger('click')
+    await flushPromises()
+
+    expect(confirm.mock.calls[0][0].message).toContain('恢复后从当时的榜单接着追')
+    expect(api.patchSubscription).toHaveBeenCalledWith(123, 'tv_hot', { notify_new_items: false })
+    expect(toast.success).toHaveBeenCalledWith(expect.stringContaining('已暂停'))
+
+    const p = shelf(w, 'movie_top250')
+    await p.get('button[aria-haspopup="menu"]').trigger('click')
+    const labels = p.findAll('[role="menuitem"]').map((b) => b.text())
+    expect(labels).toContain('恢复订阅')
+    expect(labels).not.toContain('暂停订阅')
+  })
+
+  it('暂停取消不发请求；写回失败直接报原因', async () => {
+    const w = await render(payload({ subscriptions: [S('tv_hot')] }))
+    const s = shelf(w, 'tv_hot')
+    confirm.mockResolvedValue(false)
+    await s.get('button[aria-haspopup="menu"]').trigger('click')
+    await s.findAll('[role="menuitem"]').find((b) => b.text() === '暂停订阅')!.trigger('click')
+    await flushPromises()
+    expect(api.patchSubscription).not.toHaveBeenCalled()
+
+    confirm.mockResolvedValue(true)
+    api.patchSubscription.mockRejectedValue(new Error('数据库忙'))
+    await s.get('button[aria-haspopup="menu"]').trigger('click')
+    await s.findAll('[role="menuitem"]').find((b) => b.text() === '暂停订阅')!.trigger('click')
+    await flushPromises()
+    expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('数据库忙'))
+  })
+
   it('编辑规则抽屉只写回点的那一条并刷新；「查看全部条目」打开条目抽屉', async () => {
     const w = await render()
     api.patchSubscription.mockResolvedValue({})

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // features/hotlist/BuiltinsPage.vue —— 热榜订阅 · 发现榜单
-// 骨架：模块 tab（兼标题）+ 链接订阅 → 全局提示（含没有默认会话）→ 页首说明（复制默认规则、首次检查处理前 N 名）→ 按类型分组的榜单卡。
+// 骨架：模块 tab（兼标题）+ 链接订阅 → 全局提示（含没有默认会话）→ 页首说明（复制默认规则、只追新上榜的）→ 按类型分组的榜单卡。
+// 一键订阅和 Telegram 一样只追之后新上榜的；要连当前榜单一起处理，用「链接订阅」里的「同时处理当前榜单前 N 名」或「补抓」。
 // 一键订阅 / 取消订阅只作用于默认会话（TG_CHAT_ID）；同一榜单订在其他会话的不算「已订阅」，也不会被这里删掉（方案 §4.4）。
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useToast } from '@/composables/useToast'
@@ -15,7 +16,7 @@ import ItemsDrawer from './components/ItemsDrawer.vue'
 import RuleTags from './components/RuleTags.vue'
 import { useHotlistStore } from './store'
 import type { AddSubscriptionInput, Builtin } from './api'
-import { firstRunTop, groupBuiltins, newSubscriptionFilters, ruleTags } from './hotlistView'
+import { ADD_TIMEOUT_TEXT, LONG_TOAST_MS, addResultToast, groupBuiltins, newSubscriptionFilters, ruleTags } from './hotlistView'
 
 const store = useHotlistStore()
 const toast = useToast()
@@ -25,9 +26,8 @@ const groups = computed(() => groupBuiltins(store.builtins))
 const titleOf = (b: Builtin) => b.title || b.key
 const hasDefaults = computed(() => !!newSubscriptionFilters(store.defaultRules))
 const defaultTags = computed(() => ruleTags(store.defaultRules))
-// 两个全局开关都开着，「下次检查」才会真的建订阅；关着时由页面提示说明
+// 两个全局开关都开着，检查时才会真的建订阅；关着时由页面提示说明
 const checking = computed(() => store.hotlistEnabled && store.autoCreateEnabled)
-const firstRunN = computed(() => firstRunTop(store.defaultRules))
 
 // 只锁正在操作的那一张卡
 const busy = reactive(new Set<string>())
@@ -43,11 +43,18 @@ async function onSubscribe(b: Builtin): Promise<void> {
     if (b.url) input.url = b.url
     if (filters) input.filters = filters
     const r = await store.addSubscription(input)
-    if (r?.ok === false) {
+    if (!r.ok && !r.timeout) {
       toast.error(`订阅失败：${r.detail ?? ''}`)
       return
     }
-    toast.success('订阅成功')
+    // 后端发现已订阅过时不覆盖，如实说明；超时时订阅多半已建好，刷新看结果
+    if (r.ok) {
+      const t = addResultToast(r.result, '订阅成功')
+      if (t.long) toast[t.tone](t.text, { duration: LONG_TOAST_MS })
+      else toast[t.tone](t.text)
+    } else {
+      toast.warn(ADD_TIMEOUT_TEXT, { duration: LONG_TOAST_MS })
+    }
     await store.loadList()
   } finally {
     busy.delete(b.key)
@@ -119,10 +126,10 @@ onBeforeUnmount(() => {
       <template v-else>
         <div class="bp-lede">
           <p v-if="hasDefaults">
-            订阅时复制一份<RouterLink to="/admin/hotlist/defaults">新订阅默认规则</RouterLink>，之后再改默认规则不会影响它<template v-if="checking">。下次检查时，榜单前 {{ firstRunN }} 名里符合规则的现有条目也会建订阅，不只是之后新上榜的</template>。
+            订阅时复制一份<RouterLink to="/admin/hotlist/defaults">新订阅默认规则</RouterLink>，之后再改默认规则不会影响它<template v-if="checking">。订阅后只追订阅之后新上榜、符合规则的条目；榜单上现有的不会自动建订阅，要处理就到「我的订阅」里点「补抓」</template>。
           </p>
           <p v-else>
-            还没有默认规则，订阅后不做筛选<template v-if="checking">：下次检查时榜单前 {{ firstRunN }} 名的现有条目都会建订阅</template>。要先筛一筛，去<RouterLink to="/admin/hotlist/defaults">新订阅默认规则</RouterLink>设置。
+            还没有默认规则，订阅后不做筛选<template v-if="checking">：之后新上榜的条目都会建订阅，现有的要处理就去「补抓」</template>。要先筛一筛，去<RouterLink to="/admin/hotlist/defaults">新订阅默认规则</RouterLink>设置。
           </p>
           <RuleTags v-if="hasDefaults" class="bp-lede-rules" :tags="defaultTags" />
         </div>

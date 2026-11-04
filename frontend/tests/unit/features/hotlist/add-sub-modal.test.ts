@@ -1,7 +1,7 @@
-// 用豆瓣链接订阅：只发后端 /add 读的字段（chat_id / url / filters）。
+// 用豆瓣链接订阅：只发后端 /add 读的字段（chat_id / url / filters / include_current）。
 // 勾选「复制默认规则」时 filters 是默认规则的一份拷贝；不勾或没有默认规则时不发 filters。
-// 同一会话已订阅的榜单不能再添加：带 filters 的 upsert 会整份覆盖 filters_json，补抓进度和 Telegram 设的规则都会丢
-// （douban_hotlist/store_subscription_ops.py upsert_subscription）。
+// 新订阅默认只追之后新上榜的；勾「同时处理当前榜单前 N 名」才发 include_current（后端按订阅规则走补抓，1–50）。
+// 同一会话已订阅的榜单在这里先拦下，指向编辑规则（后端也会拒绝覆盖，返回 already_subscribed）。
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mount, type VueWrapper } from '@vue/test-utils'
@@ -137,8 +137,57 @@ describe('AddSubModal', () => {
     expect(submitted(w)).toMatchObject({ chat_id: 456 })
   })
 
-  it('说明下次检查时榜单上现有的条目也会按规则建订阅', () => {
+  it('默认只追之后新上榜的：说明现有条目不会自动建订阅，「带上当前」不勾、名次框置灰', () => {
     const w = mountModal()
-    expect(w.text()).toContain('现有的条目也会按规则建订阅')
+    const box = w.get('#addSubIncludeCurrent').element as HTMLInputElement
+    expect(box.checked).toBe(false)
+    expect((w.get('#addSubIncludeCount').element as HTMLInputElement).disabled).toBe(true)
+    expect((w.get('#addSubIncludeCount').element as HTMLInputElement).value).toBe('10')
+    expect(w.get('.as-note').text()).toContain('只追之后新上榜的')
+    expect(w.get('.as-note').text()).toContain('不会自动建订阅')
+    expect(w.text()).not.toContain('现有的条目也会')
+  })
+
+  it('勾选「同时处理当前榜单前 N 名」：发 include_current，并说明按规则处理、会发 Telegram 汇总', async () => {
+    const w = mountModal()
+    await w.get('#addSubIncludeCurrent').setValue(true)
+    await w.get('#addSubIncludeCount').setValue('20')
+    expect(w.get('.as-note').text()).toContain('前 20 名')
+    expect(w.get('.as-note').text()).toContain('按规则')
+    expect(w.get('.as-note').text()).toContain('Telegram')
+    await w.get('#addSubUrl').setValue(URL)
+    await addBtn(w).trigger('click')
+
+    expect(submitted(w)).toEqual({ chat_id: 123, url: URL, filters: { auto_rules: { min_rating: 7.5 }, notify_new_items: true }, include_current: 20 })
+  })
+
+  it('规则只取前 N 名比要处理的少时提示超出的不会建订阅；不复制规则时说明不做筛选', async () => {
+    const w = mountModal({ defaultRules: { min_rating: 7, auto_top_n: 10 } })
+    await w.get('#addSubIncludeCurrent').setValue(true)
+    await w.get('#addSubIncludeCount').setValue('30')
+    expect(w.get('.as-note').text()).toContain('只取前 10 名')
+    w.unmount()
+
+    const plain = mountModal()
+    await plain.get('#addSubUseDefaultRules').setValue(false)
+    await plain.get('#addSubIncludeCurrent').setValue(true)
+    expect(plain.get('.as-note').text()).toContain('不做筛选')
+  })
+
+  it('名次要是 1–50 的整数，不对时提示并不提交，不悄悄改成别的数', async () => {
+    const w = mountModal()
+    await w.get('#addSubUrl').setValue(URL)
+    await w.get('#addSubIncludeCurrent').setValue(true)
+    for (const bad of ['0', '51', '2.5', '']) {
+      await w.get('#addSubIncludeCount').setValue(bad)
+      await addBtn(w).trigger('click')
+      expect(w.get('#addSubIncludeError').text()).toContain('1–50')
+      expect(w.get('#addSubIncludeCount').attributes('aria-invalid')).toBe('true')
+    }
+    expect(w.emitted('submit')).toBeFalsy()
+
+    await w.get('#addSubIncludeCount').setValue('50')
+    await addBtn(w).trigger('click')
+    expect(submitted(w)).toMatchObject({ include_current: 50 })
   })
 })

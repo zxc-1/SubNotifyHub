@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // features/hotlist/MySubsPage.vue —— 热榜订阅 · 我的订阅
 // 骨架：模块 tab（兼标题）+ 链接订阅 / 订阅榜单 → 全局开关提示 → 工具条（抓取状态 + 计数 / 搜索 / 类型 / 海报与紧凑）→ 货架 → 分页。
-// 这个定制版没有热榜推送：轮询只给新上榜、符合规则的条目建 MediaHelp 订阅，状态只说抓取是否正常（方案 §7.3）。
+// 这个定制版没有热榜推送：轮询只给新上榜、符合规则的条目建 MediaHelp 订阅，状态只说抓取是否正常（方案 §7.3）；
+// 暂停的订阅照常抓取但不自动建订阅，卡片上标「已暂停」并给「恢复」。
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useToast } from '@/composables/useToast'
@@ -154,6 +155,33 @@ async function onBackfill(sub: Subscription): Promise<void> {
   }
 }
 
+// ----- 暂停 / 恢复：写回 notify_new_items（后端 read_paused 读它）。暂停只停自动建订阅，榜单照常抓取 -----
+const toggling = reactive(new Set<string>())
+async function setPaused(sub: Subscription, paused: boolean): Promise<void> {
+  const key = keyOf(sub)
+  if (toggling.has(key)) return
+  toggling.add(key)
+  try {
+    const r = await store.patchSubscription(Number(sub.chat_id), sub.list_key, { notify_new_items: !paused })
+    if (r?.ok === false) {
+      toast.error(`${paused ? '暂停' : '恢复'}失败：${r.detail ?? ''}`)
+      return
+    }
+    toast.success(paused ? `已暂停「${titleOf(sub)}」` : `已恢复「${titleOf(sub)}」，下次检查起接着自动建订阅`)
+    await store.loadList()
+  } finally {
+    toggling.delete(key)
+  }
+}
+async function onPause(sub: Subscription): Promise<void> {
+  const ok = await confirm({
+    title: '暂停订阅',
+    message: `暂停「${titleOf(sub)}」在「${chatText(sub)}」的订阅？暂停期间榜单照常抓取，但新上榜的条目不会自动建订阅；恢复后从当时的榜单接着追，暂停期间上榜的需要手动补抓。已经建好的 MediaHelp 订阅不受影响。`,
+    okText: '暂停',
+  })
+  if (ok) await setPaused(sub, true)
+}
+
 async function onDelete(sub: Subscription): Promise<void> {
   const yes = await confirm({
     title: '删除订阅',
@@ -295,11 +323,14 @@ onBeforeUnmount(() => {
             :pref-chat-id="store.prefChatId"
             :compact="view === 'compact'"
             :busy="backfilling.has(keyOf(r.sub))"
+            :toggling="toggling.has(keyOf(r.sub))"
             :auto-create="store.autoCreateEnabled"
             :poll-text="pollText"
             @backfill="onBackfill(r.sub)"
             @edit="store.openEditing(r.sub.list_key, Number(r.sub.chat_id))"
             @view="store.openDrawer(r.sub.list_key, Number(r.sub.chat_id))"
+            @pause="onPause(r.sub)"
+            @resume="setPaused(r.sub, false)"
             @delete="onDelete(r.sub)"
           />
         </div>

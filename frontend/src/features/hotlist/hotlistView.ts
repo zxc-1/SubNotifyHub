@@ -1,7 +1,7 @@
 // features/hotlist/hotlistView.ts —— 热榜订阅的展示模型（我的订阅货架 / 发现榜单 / 新订阅默认规则 / 条目抽屉共用）
 // 口径依据 douban_hotlist/：这个定制版没有热榜 Telegram 推送（runtime.py），轮询只给新进入窗口、未忽略、
 // 符合 auto_rules 的条目建 MediaHelp 订阅。规则决定的是「哪些条目会自动建订阅」，详见方案 §7.3。
-import type { AutoRules, BackfillResult, Builtin, Snapshot, Subscription } from './api'
+import type { AddSubscriptionResult, AutoRules, BackfillResult, Builtin, Snapshot, Subscription } from './api'
 import { normalizeRules } from './utils'
 
 // ============ 规则 chip ============
@@ -72,14 +72,30 @@ export function ruleTags(rules: AutoRules | null | undefined, opts: { topN?: num
   return tags
 }
 
-/** 订阅卡片的规则 chip：auto_rules + 旧 top_n 兜底；旧的暂停标记轮询不看，标「不生效」 */
+/** 订阅卡片的规则 chip：auto_rules + 旧 top_n 兜底。暂停是订阅状态，由卡片头部和提示条显示，不进 chip */
 export function subscriptionTags(sub: Subscription): RuleTag[] {
   const f = sub.filters ?? {}
-  const tags = ruleTags(f.auto_rules, { topN: Number(f.top_n) || 0 })
-  if (f.notify_new_items === false) {
-    tags.push({ label: '已暂停', off: true, title: '旧版「暂停推送」留下的标记。轮询和补抓都不看它，这个订阅仍会照常自动建订阅。' })
-  }
-  return tags
+  return ruleTags(f.auto_rules, { topN: Number(f.top_n) || 0 })
+}
+
+/** 与 douban_hotlist/rules.py _bool 一致：认 bool 和 "1/true/yes/on"、"0/false/no/off"，其余取 fallback */
+function readBool(v: unknown, fallback: boolean): boolean {
+  if (v === null || v === undefined) return fallback
+  if (typeof v === 'boolean') return v
+  const s = String(v).trim().toLowerCase()
+  if (['1', 'true', 'yes', 'y', 'on'].includes(s)) return true
+  if (['0', 'false', 'no', 'n', 'off'].includes(s)) return false
+  return fallback
+}
+
+/**
+ * 订阅是否暂停：以后端 list 接口算好的 paused 为准（rules.py read_paused）；没有时按
+ * notify_new_items → notify_new → notify 回退，值为 false 即暂停。暂停时轮询不为它自动建订阅，手动补抓不受影响。
+ */
+export function isPaused(sub: Subscription): boolean {
+  if (typeof sub.paused === 'boolean') return sub.paused
+  const f = sub.filters ?? {}
+  return !readBool(f.notify_new_items, readBool(f.notify_new, readBool(f.notify, true)))
 }
 
 /** 不归默认规则管、应用默认规则时原样保留的规则（类型标签在 Telegram 里设置；地区不生效） */
@@ -224,12 +240,29 @@ export function scanWindow(rules: AutoRules | null | undefined, pageSize?: numbe
   return Math.min(100, Math.max(readPageSize(pageSize), Number(rules?.auto_top_n) || 0))
 }
 
-/** 新订阅首次检查会处理的名次（快速订阅 / 链接订阅前的说明）：扫描窗口，再被「只取前 N 名」截断 */
-export function firstRunTop(rules: AutoRules | null | undefined): number {
-  const scanned = scanWindow(rules)
-  const n = Number(rules?.auto_top_n) || 0
-  return n > 0 ? Math.min(n, scanned) : scanned
+// ============ 新增订阅的结果 ============
+
+/** 订阅请求超时：订阅多半已经建好（带上当前前 N 名时后端可能还在处理），不能当失败让人重试 */
+export const ADD_TIMEOUT_TEXT = '没等到订阅结果，后端可能还在处理。稍后刷新看看，先别重复点。'
+
+/**
+ * 新增订阅（快速订阅 / 链接订阅）成功后的提示。后端发现这个会话已订阅过时不覆盖（already_subscribed）；
+ * 带上当前前 N 名时附上这次处理的结果，处理失败时订阅照样建好了。
+ */
+export function addResultToast(
+  r: AddSubscriptionResult | null | undefined,
+  okText: string,
+): { tone: 'success' | 'warn' | 'info'; text: string; long?: true } {
+  if (r?.already_subscribed) return { tone: 'info', text: '这个会话已经订阅过这个榜单，原有进度和规则都保留，没有改动', long: true }
+  const cur = r?.include_current
+  if (!cur) return { tone: 'success', text: okText }
+  if (cur.error) return { tone: 'warn', text: `${okText}，但处理当前榜单没成功：${cur.error}`, long: true }
+  const t = backfillToast(cur)
+  return { tone: t.tone, text: `${okText} · ${t.text}`, long: true }
 }
+
+/** 长提示（带处理结果 / 已订阅过）多停留一会儿，来得及读完 */
+export const LONG_TOAST_MS = 6000
 
 export interface RuleDiffRow {
   label: string

@@ -7,6 +7,7 @@ import { AbortError, TimeoutError } from '@/api/errors'
 import { useWebSocket, type WSEvent } from '@/composables/useWebSocket'
 import {
   useHotlistApi,
+  type AddSubscriptionResult,
   type AutoRules,
   type BackfillResult,
   type Builtin,
@@ -21,7 +22,7 @@ const HOTLIST_DEGRADED_REFRESH_MS = 15_000
 
 interface FilterState {
   search: string
-  /** 抓取状态（没有「暂停」：旧暂停标记后端不读，见 hotlistView subscriptionTags） */
+  /** 抓取状态。暂停不算抓取状态（暂停的订阅照常抓取），由卡片上的「已暂停」显示，见 hotlistView isPaused */
   status: '' | FetchState
   /** 榜单类型（按 list_key 前缀） */
   kind: '' | ListKind
@@ -29,6 +30,10 @@ interface FilterState {
 
 export type BackfillOutcome =
   | { ok: true; result: BackfillResult }
+  | { ok: false; detail?: string; timeout?: boolean }
+
+export type AddOutcome =
+  | { ok: true; result: AddSubscriptionResult }
   | { ok: false; detail?: string; timeout?: boolean }
 
 interface DrawerState {
@@ -250,13 +255,14 @@ export const useHotlistStore = defineStore('hotlist', () => {
   // 4 个 mutation 统一返回 {ok, detail} —— 后端经 envelope 中间件 _strip_ok_field 后
   // 成功体里没有 ok 字段，失败走 HTTPException → ApiError throw；这里 try/catch 兜底，
   // 让 BuiltinsPage / MySubsPage 现有的 r?.ok === false 检查在网络/HTTP 错误时真正生效。
-  async function addSubscription(
-    input: Parameters<typeof api.addSubscription>[0],
-  ): Promise<{ ok: boolean; detail?: string }> {
+  // addSubscription 另把后端结果（是否已订阅过、带上当前前 N 名的处理结果）放在 result 里。
+  async function addSubscription(input: Parameters<typeof api.addSubscription>[0]): Promise<AddOutcome> {
     try {
-      await api.addSubscription(input)
-      return { ok: true }
+      const result = await api.addSubscription(input)
+      return { ok: true, result: result ?? {} }
     } catch (err) {
+      // 超时只是没等到结果：订阅多半已经建好，带上当前前 N 名时后端可能还在处理
+      if (err instanceof TimeoutError) return { ok: false, timeout: true }
       return { ok: false, detail: describeError(err) }
     }
   }
