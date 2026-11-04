@@ -165,6 +165,8 @@ def test_all_mirrors_failing_returns_none(monkeypatch: pytest.MonkeyPatch) -> No
         ("http://10.0.0.8/a.jpg", False),
         ("http://0.0.0.0/a.jpg", False),
         ("http://[::ffff:127.0.0.1]/a.jpg", False),
+        ("http://[64:ff9b::7f00:1]/a.jpg", False),
+        ("http://[::7f00:1]/a.jpg", False),
         ("http://0x7f.1/a.jpg", False),
         ("https://example.com:99999/a.jpg", False),
         ("https:///a.jpg", False),

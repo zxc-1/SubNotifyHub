@@ -31,6 +31,11 @@ import httpx
 from httpx._utils import get_environment_proxies
 
 _FAKE_IP_NET = ipaddress.ip_network("198.18.0.0/15")
+# IPv6 里嵌 IPv4 的两段，Python 的 is_global 都按 IPv6 判成公网：
+# NAT64 / DNS64 的 64:ff9b::/96 经网关连到末 32 位的 IPv4（64:ff9b::7f00:1 就是 127.0.0.1），按那个 IPv4 判断；
+# ::/96 是已废弃的 IPv4 兼容写法（含 :: 和 ::1），没有正当的公网用途，整段拒绝。
+_NAT64_NET = ipaddress.ip_network("64:ff9b::/96")
+_IPV4_COMPAT_NET = ipaddress.ip_network("::/96")
 
 IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
 
@@ -67,8 +72,13 @@ def literal_ip(host: str) -> IPAddress | None:
 
 
 def is_public_ip(ip: IPAddress) -> bool:
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-        ip = ip.ipv4_mapped
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped is not None:
+            ip = ip.ipv4_mapped
+        elif ip in _NAT64_NET:
+            ip = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+        elif ip in _IPV4_COMPAT_NET:
+            return False
     return ip.is_global and not ip.is_multicast
 
 

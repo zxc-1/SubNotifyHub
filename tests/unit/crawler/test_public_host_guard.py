@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import ipaddress
 import json
 from collections.abc import Callable
 from typing import Any
@@ -92,13 +93,34 @@ def _get(url: str) -> httpx.Response:
     return asyncio.run(run())
 
 
-@pytest.mark.parametrize("answer", ["127.0.0.1", "10.0.0.5", "172.17.0.2", "192.168.1.10", "169.254.169.254", "::1", "fd00::1", "::ffff:127.0.0.1"])
+@pytest.mark.parametrize(
+    "answer",
+    ["127.0.0.1", "10.0.0.5", "172.17.0.2", "192.168.1.10", "169.254.169.254", "::1", "fd00::1", "::ffff:127.0.0.1", "64:ff9b::7f00:1", "::7f00:1"],
+)
 def test_names_that_resolve_to_internal_addresses_are_refused_before_connecting(monkeypatch: pytest.MonkeyPatch, answer: str) -> None:
     seen = _direct(monkeypatch, {"img.example": [answer]}, lambda _r: httpx.Response(200, content=_JPEG))
 
     with pytest.raises(httpx.ConnectError):
         _get("https://img.example/a.jpg")
     assert seen == []
+
+
+# IPv6 地址里嵌着 IPv4 时按真正连到的 IPv4 判断：Python 把 64:ff9b::/96 和 ::/96 里的地址都算成 is_global
+@pytest.mark.parametrize(
+    ("address", "public"),
+    [
+        ("64:ff9b::7f00:1", False),  # NAT64 嵌 127.0.0.1
+        ("64:ff9b::a9fe:a9fe", False),  # NAT64 嵌 169.254.169.254
+        ("64:ff9b::a00:5", False),  # NAT64 嵌 10.0.0.5
+        ("64:ff9b::5db8:d822", True),  # DNS64 合成的公网地址照常放行
+        ("64:ff9b:1::7f00:1", False),  # 本地 NAT64 前缀
+        ("::7f00:1", False),  # 已废弃的 IPv4 兼容写法，没有正当的公网用途
+        ("::5db8:d822", False),
+        ("::ffff:93.184.216.34", True),
+    ],
+)
+def test_embedded_ipv4_is_judged_by_the_ipv4_it_reaches(address: str, public: bool) -> None:
+    assert public_host_guard.is_public_ip(ipaddress.ip_address(address)) is public
 
 
 def test_one_internal_answer_among_public_ones_is_enough_to_refuse(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -258,7 +280,10 @@ def test_ipv4_answer_is_preferred_when_both_families_resolve(monkeypatch: pytest
     assert [r.url.host for r in seen] == ["93.184.216.34"]
 
 
-@pytest.mark.parametrize("url", ["https://198.18.0.1/a.jpg", "https://10.0.0.5/a.jpg", "http://2130706433/a.jpg", "http://0x7f.1/a.jpg"])
+@pytest.mark.parametrize(
+    "url",
+    ["https://198.18.0.1/a.jpg", "https://10.0.0.5/a.jpg", "http://2130706433/a.jpg", "http://0x7f.1/a.jpg", "http://[64:ff9b::a9fe:a9fe]/a.jpg"],
+)
 def test_literal_internal_ips_are_refused_even_in_the_fake_ip_range(monkeypatch: pytest.MonkeyPatch, url: str) -> None:
     # 只有 DNS 应答才可能是 fake-IP；URL 里直接写 198.18.x.x 没有正当理由
     seen = _direct(monkeypatch, {}, lambda _r: httpx.Response(200, content=_JPEG))
