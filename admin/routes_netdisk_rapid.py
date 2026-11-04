@@ -435,6 +435,16 @@ async def cancel_batch(request: Request, batch_id: str):
         return _error(exc, status_code=404 if exc.code == "BATCH_NOT_FOUND" else 400)
 
 
+# 图片字段只来自 TMDB 元数据或本地 poster_cache，不含凭据；通用脱敏会把
+# 暖缓存失败时回退的绝对图床 URL 改成 [REDACTED_URL]，前端就成了坏图。
+_MEDIA_IMAGE_FIELDS = frozenset({"poster_url", "backdrop_url"})
+
+
+def _media_view_data(view: RapidMediaInfoView) -> dict[str, Any]:
+    encoded = jsonable_encoder(view)
+    return {key: value if key in _MEDIA_IMAGE_FIELDS else _redact(value) for key, value in encoded.items()}
+
+
 @router.post("/media/resolve")
 async def resolve_media(request: Request, payload: RapidMediaResolveRequest):
     """批量解析任务文件名的媒体信息（标题/年份/海报），纯展示装饰。
@@ -444,18 +454,20 @@ async def resolve_media(request: Request, payload: RapidMediaResolveRequest):
     """
     poster_cache = getattr(request.app.state, "poster_cache", None)
     infos = await resolve_media_infos([item.name for item in payload.items], poster_cache=poster_cache)
-    items: dict[str, RapidMediaInfoView] = {}
+    items: dict[str, dict[str, Any]] = {}
     for item in payload.items:
         info = infos.get(item.name)
         if info is None:
             continue
-        items[item.key] = RapidMediaInfoView(
-            matched=info.matched,
-            kind=info.kind if info.kind in {"movie", "tv", "file"} else "file",
-            title=info.title,
-            year=info.year,
-            rating=info.rating,
-            poster_url=info.poster_url,
-            backdrop_url=info.backdrop_url,
+        items[item.key] = _media_view_data(
+            RapidMediaInfoView(
+                matched=info.matched,
+                kind=info.kind if info.kind in {"movie", "tv", "file"} else "file",
+                title=info.title,
+                year=info.year,
+                rating=info.rating,
+                poster_url=info.poster_url,
+                backdrop_url=info.backdrop_url,
+            )
         )
-    return success_response(_data({"items": items}))
+    return success_response({"items": items})
