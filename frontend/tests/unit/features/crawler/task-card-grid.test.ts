@@ -39,6 +39,7 @@ const mockApi = {
 vi.mock('@/features/crawler/api', () => ({ useCrawlerApi: () => mockApi, IMPORT_TIMEOUT_MS: 1 }))
 
 const { useCrawlerStore } = await import('@/features/crawler/store')
+const { useTaskActions } = await import('@/features/crawler/useTaskActions')
 const TaskCardGrid = (await import('@/features/crawler/components/tasks/TaskCardGrid.vue')).default
 const { ApiError, TimeoutError } = await import('@/api/errors')
 
@@ -153,23 +154,70 @@ describe('TaskCardGrid', () => {
     expect(toast.info).toHaveBeenLastCalledWith('「任务a」还在后台抓取，跑完后任务卡会自动更新')
   })
 
-  // 原来逐个等结果，离开页面后循环还在一个个发请求；现在一次全部提交，后端按到达顺序排队逐个跑
-  it('批量运行一次提交全部任务，没轮到的任务卡显示「已提交，等待开始」', async () => {
+  // 每个运行请求要等后端跑完才返回（后端逐个跑），一次全发出去会占满浏览器对同一站点的 6 个连接：
+  // 排不上的请求还没发出去就计时，超时后被当成「还在后台」其实根本没提交，页面上别的请求也跟着卡住。
+  // 同时最多 2 个请求在路上，按勾选顺序逐个补上；所有勾选的任务卡立即显示「已提交，等待开始」
+  it('批量运行同时最多 2 个请求在路上，按顺序补上，所有任务卡立即显示「已提交，等待开始」', async () => {
     const finish: Record<string, (v: unknown) => void> = {}
     mockApi.tasks.run.mockImplementation((id: string) => new Promise((resolve) => (finish[id] = resolve)))
-    const { w } = setup([mk('a'), mk('b'), mk('c')])
+    const { w } = setup([mk('a'), mk('b'), mk('c'), mk('d')])
     await w.get('[data-test="tasks-select-mode"]').trigger('click')
     await w.get('#bulkBar [data-bulk="all"]').trigger('click')
     await w.get('#bulkBar [data-bulk="run"]').trigger('click')
     await flushPromises()
 
-    expect(mockApi.tasks.run.mock.calls.map((c) => c[0]).sort()).toEqual(['a', 'b', 'c'])
-    const results = w.findAll('[data-test="task-result"]').map((r) => r.text())
-    expect(results).toEqual(['已提交，等待开始', '已提交，等待开始', '已提交，等待开始'])
-    for (const id of ['a', 'b', 'c']) finish[id]({ got: 1 })
+    const sent = () => mockApi.tasks.run.mock.calls.map((c) => c[0])
+    expect(sent()).toEqual(['a', 'b'])
+    expect(w.findAll('[data-test="task-result"]').map((r) => r.text())).toEqual(Array(4).fill('已提交，等待开始'))
+    finish.a({ got: 1 })
+    await flushPromises()
+    expect(sent()).toEqual(['a', 'b', 'c'])
+    finish.b({ got: 1 })
+    await flushPromises()
+    expect(sent()).toEqual(['a', 'b', 'c', 'd'])
+    finish.c({ got: 1 })
+    finish.d({ got: 1 })
     await flushPromises()
     expect(toast.success).toHaveBeenCalledWith('批量运行完成')
     expect(w.findAll('[data-test="task-result"]').map((r) => r.text())).not.toContain('已提交，等待开始')
+  })
+
+  // 已提交、还没拿到结果时再点一次运行，后端会再排一轮同样的抓取
+  it('已提交还没结果的任务，运行按钮不可点，批量运行也不重复提交它', async () => {
+    let finishA: (v: unknown) => void = () => {}
+    mockApi.tasks.run.mockImplementationOnce(() => new Promise((resolve) => (finishA = resolve)))
+    const { w } = setup([mk('a'), mk('b')])
+    await w.get('[data-act="run"][data-id="a"]').trigger('click')
+    await flushPromises()
+    expect(w.get('[data-act="run"][data-id="a"]').attributes('disabled')).toBeDefined()
+    expect(w.get('[data-act="run"][data-id="b"]').attributes('disabled')).toBeUndefined()
+
+    await w.get('[data-test="tasks-select-mode"]').trigger('click')
+    await w.get('#bulkBar [data-bulk="all"]').trigger('click')
+    await w.get('#bulkBar [data-bulk="run"]').trigger('click')
+    await flushPromises()
+    expect(mockApi.tasks.run.mock.calls.map((c) => c[0])).toEqual(['a', 'b'])
+    expect(toast.info).toHaveBeenLastCalledWith('批量运行：1 个完成，1 个还在后台抓取')
+
+    finishA({ got: 1 })
+    await flushPromises()
+    // 批量运行结束时已退出选择模式，卡片动作回来，a 的运行按钮恢复可点
+    expect(w.find('#bulkBar').exists()).toBe(false)
+    expect(w.get('[data-act="run"][data-id="a"]').attributes('disabled')).toBeUndefined()
+  })
+
+  // 「正在抓取」里的「再跑一次」等其它入口不经过任务卡的按钮，同样不能重复提交
+  it('其它入口对已提交还没结果的任务再点运行，只提示，不再发请求', async () => {
+    let finish: (v: unknown) => void = () => {}
+    mockApi.tasks.run.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)))
+    useCrawlerStore()
+    const { runTask } = useTaskActions()
+    const first = runTask({ id: 'a', name: '任务a' })
+    await runTask({ id: 'a', name: '任务a' })
+    expect(mockApi.tasks.run).toHaveBeenCalledTimes(1)
+    expect(toast.info).toHaveBeenLastCalledWith('「任务a」已提交，等待开始')
+    finish({ got: 1 })
+    await first
   })
 
   it('批量运行分开报告完成、失败和仍在后台的个数', async () => {

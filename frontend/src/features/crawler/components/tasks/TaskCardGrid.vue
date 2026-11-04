@@ -80,10 +80,10 @@ async function countFailures(ids: string[], fn: (id: string) => Promise<{ ok: bo
   for (const id of ids) if (!(await fn(id)).ok) failed++
   return failed
 }
-// 一次全部提交：后端按到达顺序排队逐个跑，离开页面也会跑完（原来逐个等，离开页面后循环还在一个个发）。
-// 等不到结果的抓取仍在后台（store.runTask 返回 running），单独计数，不算失败也不算完成。
+// 后端逐个跑；store.runTasks 按顺序提交（同时最多 2 个请求在路上），离开页面也会提交完。
+// 等不到结果的抓取仍在后台（返回 running），单独计数，不算失败也不算完成。
 async function runAll(ids: string[]): Promise<{ failed: number; running: number }> {
-  const results = await Promise.all(ids.map((id) => store.runTask(id)))
+  const results = await store.runTasks(ids)
   return {
     failed: results.filter((r) => !r.running && !r.ok).length,
     running: results.filter((r) => r.running).length,

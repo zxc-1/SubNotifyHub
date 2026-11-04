@@ -155,12 +155,47 @@ const CRAWLER_TASKS_DEGRADED_REFRESH_MS = 5_000
 // 立即运行发出后多久先刷新一次仪表盘；run 状态推送的合并窗口
 const RUN_DASH_KICK_MS = 1_500
 const RUN_PUSH_REFRESH_DEBOUNCE_MS = 300
+// 批量运行同时在路上的请求数：每个请求要等后端跑完才返回，占着一个连接
+const BULK_RUN_CONCURRENCY = 2
+
+/** 同时触发的多次调用合并：进行中时再调用只记一笔，跑完补跑一次（拿最新）；同一时刻最多一个在跑 */
+function coalesced(run: () => Promise<void>): () => Promise<void> {
+  let inflight: Promise<void> | null = null
+  let again = false
+  return () => {
+    if (inflight) {
+      again = true
+      return inflight
+    }
+    inflight = (async () => {
+      try {
+        do {
+          again = false
+          await run()
+        } while (again)
+      } finally {
+        inflight = null
+      }
+    })()
+    return inflight
+  }
+}
 
 /** 定时抓取只在等重试时（PLAN_RUN_BUSY 带回的 details）：几个页面在等、这次提前了几个、最早的还要等几秒 */
 export interface BusyRetry {
   jobs: number
   expedited: number
   inS: number
+}
+
+/** 立即运行的结果：running=true 表示没等到结果，抓取仍在后台进行或排队；busy / retry 见 runTask */
+export interface RunTaskResult {
+  ok: boolean
+  got?: number
+  detail?: string
+  running?: boolean
+  busy?: boolean
+  retry?: BusyRetry
 }
 
 function busyRetryOf(err: ApiError): BusyRetry | undefined {
@@ -222,6 +257,8 @@ export const useCrawlerStore = defineStore('crawler', () => {
   let _runPushRefreshTimer: ReturnType<typeof setTimeout> | null = null
   let _liveKickTimer: ReturnType<typeof setTimeout> | null = null
   let _degradedTaskRefreshRunning = false
+  // 离开页面（dispose）时加一：之前发出、之后才回来的请求据此不再重新订阅推送
+  let _pageEpoch = 0
 
   const wall = reactive<WallState>({
     posters: [],
@@ -589,18 +626,21 @@ export const useCrawlerStore = defineStore('crawler', () => {
     tasks.page = 1
   }
 
-  async function loadTasks(): Promise<void> {
+  // 推送、运行结束、轮询停止都会刷新任务列表：同时触发时合并（见 coalesced），先发的请求
+  // 不会晚回来盖掉后发的结果。离开页面前发出、之后才回来的请求不重新订阅推送。
+  const loadTasks = coalesced(async () => {
+    const epoch = _pageEpoch
     tasks.loading = true
     tasks.error = null
     try {
       tasks.items = await api.tasks.list()
-      startRealtimeTaskUpdates()
+      if (epoch === _pageEpoch) startRealtimeTaskUpdates()
     } catch (err) {
       if (!isAbort(err)) tasks.error = describeError(err)
     } finally {
       tasks.loading = false
     }
-  }
+  })
 
   // ============ 实时推送：WebSocket 订阅任务状态变更 ============
 
@@ -708,7 +748,7 @@ export const useCrawlerStore = defineStore('crawler', () => {
   // running=true 表示没等到结果（超时 / 切页取消），抓取仍在后台进行或排队。
   // busy=true 表示该计划的定时抓取还在进行，后端没有再起一个 run（同样算还在后台抓）；
   // 它只在等重试时后端把重试提前了，retry 带回几个页面、多久后重试。
-  async function runTask(id: string): Promise<{ ok: boolean; got?: number; detail?: string; running?: boolean; busy?: boolean; retry?: BusyRetry }> {
+  async function runTask(id: string): Promise<RunTaskResult> {
     pendingRuns.add(id)
     // 不等结果先查一次「正在抓取」，及时出现（不依赖 WebSocket 推送）；同时点多个只查一次
     if (_liveKickTimer == null) {
@@ -745,6 +785,25 @@ export const useCrawlerStore = defineStore('crawler', () => {
       // 超时 / 取消时后端仍会跑完；排队个数以后端的 queued 为准，这里不再挂着
       pendingRuns.delete(id)
     }
+  }
+
+  // 批量运行：每个请求要等后端跑完才返回（后端逐个跑），一次全发出去会占满浏览器对同一站点的
+  // 连接（HTTP/1.1 下 6 个）：排不上的请求还没发出去就开始计时，超时后被当成「还在后台」其实根本
+  // 没提交，页面上别的请求也跟着排队。同时最多 BULK_RUN_CONCURRENCY 个在路上，按顺序逐个补上；
+  // 离开页面后照样提交完。勾选的任务一开始都记为已提交；已提交还没结果的不重复提交。
+  async function runTasks(ids: string[]): Promise<RunTaskResult[]> {
+    const results: RunTaskResult[] = ids.map(() => ({ ok: true, running: true }))
+    const todo = ids.flatMap((id, index) => (pendingRuns.has(id) ? [] : [index]))
+    for (const index of todo) pendingRuns.add(ids[index])
+    let next = 0
+    async function worker(): Promise<void> {
+      while (next < todo.length) {
+        const index = todo[next++]
+        results[index] = await runTask(ids[index])
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(BULK_RUN_CONCURRENCY, todo.length) }, worker))
+    return results
   }
 
   async function deleteTask(id: string): Promise<{ ok: boolean; detail?: string }> {
@@ -789,7 +848,8 @@ export const useCrawlerStore = defineStore('crawler', () => {
 
   // 趋势用所选档位；24 小时入库与节律钟固定用 range=day。档位不是 day 时并行多拉一份，
   // day 失败只影响那两块，不把趋势卡打成错误态。
-  async function loadDashboard(): Promise<void> {
+  // 每个运行结束、推送、轮询停止都会触发：同时触发时合并（见 coalesced）。
+  const loadDashboard = coalesced(async () => {
     dash.loading = true
     dash.error = null
     const range = dash.range
@@ -798,6 +858,11 @@ export const useCrawlerStore = defineStore('crawler', () => {
         api.dash.get(range),
         range === 'day' ? Promise.resolve(null) : api.dash.get('day'),
       ])
+      // 请求在路上时切了档位：旧档位的结果不写，补跑一轮拿新档位的
+      if (range !== dash.range) {
+        void loadDashboard()
+        return
+      }
       if (main.status === 'fulfilled') dash.data = main.value
       else if (!isAbort(main.reason)) dash.error = describeError(main.reason)
       if (range === 'day') {
@@ -813,7 +878,7 @@ export const useCrawlerStore = defineStore('crawler', () => {
     } finally {
       dash.loading = false
     }
-  }
+  })
 
   // 「正在抓取」轻量轮询：失败（含旧后端没有这个端点）时保留上一次的状态，下次再试
   async function loadLiveRun(): Promise<void> {
@@ -1176,6 +1241,7 @@ export const useCrawlerStore = defineStore('crawler', () => {
   bindRefresh()
 
   function dispose(): void {
+    _pageEpoch++
     stopRealtimeTaskUpdates()
     // 注意：不在此停 import 轮询——ImportDock 是全局挂载（App.vue），导入进度须跨页面存活；
     // 离开 WallPage 不应冻结导入。轮询在 job 进终态时自然停止。
@@ -1218,6 +1284,7 @@ export const useCrawlerStore = defineStore('crawler', () => {
     loadMeta,
     toggleTask,
     runTask,
+    runTasks,
     deleteTask,
     upsertTask,
     toggleTaskSelect,

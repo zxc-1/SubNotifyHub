@@ -20,6 +20,11 @@ export function useTaskActions() {
   const toast = useToast()
 
   async function runTask(task: Pick<Task, 'id' | 'name'>): Promise<void> {
+    // 已提交还没结果时再点，后端会再排一轮同样的抓取（卡片按钮已禁用，这里兜住其它入口）
+    if (store.pendingRuns.has(task.id)) {
+      toast.info(`「${task.name}」已提交，等待开始`)
+      return
+    }
     toast.info(`▶ 任务「${task.name}」已开始`)
     const r = await store.runTask(task.id)
     if (r.busy && r.retry) toast.info(retryNotice(task.name, r.retry))

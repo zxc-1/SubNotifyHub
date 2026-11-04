@@ -606,6 +606,42 @@ describe('useCrawlerStore', () => {
         vi.useRealTimers()
       }
     })
+
+    // 离开任务页前发出的任务列表请求，离开后才回来：不能在 dispose 之后重新订阅推送
+    // （例如最后一个运行结束触发的刷新，切页取消之后才发出，不在被取消之列）
+    it('离开任务页前发出、离开后才回来的任务列表请求不重新订阅推送；回到任务页照常订阅', async () => {
+      let resolveList: (v: unknown) => void = () => {}
+      mockApi.tasks.list.mockReturnValueOnce(new Promise((resolve) => (resolveList = resolve)))
+      const store = useCrawlerStore()
+      const pending = store.loadTasks()
+      store.dispose()
+      resolveList([])
+      await pending
+      expect(wsSubscriptions.has('crawler.tasks')).toBe(false)
+
+      await store.loadTasks()
+      expect(wsSubscriptions.has('crawler.tasks')).toBe(true)
+    })
+
+    // 推送、运行结束、轮询停止都会刷新任务列表：同时触发时合并成一次，再补一次拿最新；
+    // 先发的请求后回来时不能盖掉后发的结果
+    it('同时触发的多次刷新合并成一次请求再补一次，结果以最后一次为准', async () => {
+      const resolvers: Array<(v: unknown) => void> = []
+      mockApi.tasks.list.mockImplementation(() => new Promise((resolve) => resolvers.push(resolve)))
+      const store = useCrawlerStore()
+      const calls = [store.loadTasks(), store.loadTasks(), store.loadTasks()]
+      expect(mockApi.tasks.list).toHaveBeenCalledTimes(1)
+
+      resolvers[0]([{ id: 'old', name: 'Old', enabled: true, sources: [], sections: [], freq: 'daily' }])
+      await flushPromises()
+      expect(mockApi.tasks.list).toHaveBeenCalledTimes(2)
+      resolvers[1]([{ id: 'new', name: 'New', enabled: true, sources: [], sections: [], freq: 'daily' }])
+      await Promise.all(calls)
+
+      expect(mockApi.tasks.list).toHaveBeenCalledTimes(2)
+      expect(store.tasks.items.map((t) => t.id)).toEqual(['new'])
+      expect(store.tasks.loading).toBe(false)
+    })
   })
 
   describe('dash defaults', () => {
@@ -632,6 +668,41 @@ describe('useCrawlerStore', () => {
       const store = useCrawlerStore()
       await store.loadDashboard()
       expect(store.dash.error).toBe('timeout')
+    })
+
+    // 每个运行结束、推送、轮询停止都会整份刷新仪表盘（档位不是 day 时一次两个请求）：同时触发时合并
+    it('同时触发的多次刷新合并成一轮请求，再补一轮拿最新', async () => {
+      const resolvers: Array<(v: unknown) => void> = []
+      mockApi.dash.get.mockImplementation(() => new Promise((resolve) => resolvers.push(resolve)))
+      const store = useCrawlerStore()
+      const calls = [store.loadDashboard(), store.loadDashboard(), store.loadDashboard()]
+      expect(mockApi.dash.get).toHaveBeenCalledTimes(2) // month + day
+
+      resolvers.splice(0).forEach((resolve) => resolve({ sections: [], daily: [] }))
+      await flushPromises()
+      expect(mockApi.dash.get).toHaveBeenCalledTimes(4)
+      resolvers.splice(0).forEach((resolve) => resolve({ sections: [], daily: [] }))
+      await Promise.all(calls)
+      expect(mockApi.dash.get).toHaveBeenCalledTimes(4)
+      expect(store.dash.loading).toBe(false)
+    })
+
+    it('请求在路上时切了档位，旧档位的结果不写进趋势', async () => {
+      const pending: Record<string, Array<(v: unknown) => void>> = {}
+      mockApi.dash.get.mockImplementation((range: string) => new Promise((resolve) => (pending[range] ??= []).push(resolve)))
+      const store = useCrawlerStore()
+      const first = store.loadDashboard() // range=month
+      store.setDashRange('week')
+
+      pending.month.shift()!({ sections: [], daily: [{ date: 'month-data', total: 1 }] })
+      pending.day.shift()!({ sections: [], daily: [] })
+      await flushPromises()
+      expect(store.dash.data?.daily?.[0]?.date).not.toBe('month-data')
+
+      pending.week.shift()!({ sections: [], daily: [{ date: 'week-data', total: 2 }] })
+      pending.day.shift()!({ sections: [], daily: [] })
+      await first
+      expect(store.dash.data?.daily?.[0]?.date).toBe('week-data')
     })
   })
 
