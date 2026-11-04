@@ -17,7 +17,7 @@ import json
 import logging
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Callable
 
 import pytest
 
@@ -128,6 +128,29 @@ async def _drain_background_tasks(timeout: float = 2.0) -> None:
         await asyncio.wait(pending, timeout=timeout)
 
 
+class _HangingEmby:
+    """Emby HTTP 外部边界：请求一直挂着，直到测试放行；放行后按网络失败处理。"""
+
+    def __init__(self) -> None:
+        self.calls: list[dict[str, Any]] = []
+        self.release = asyncio.Event()
+
+    async def get(self, url: str, *, params: dict[str, Any], timeout: float) -> Any:
+        self.calls.append({"url": url, "params": dict(params)})
+        await self.release.wait()
+        raise OSError("emby released")
+
+
+async def _wait_until(predicate: Callable[[], bool], timeout: float = 2.0) -> bool:
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while not predicate():
+        if loop.time() > deadline:
+            return False
+        await asyncio.sleep(0.01)
+    return True
+
+
 @pytest.mark.asyncio
 async def test_emby_new_item_webhook_feeds_ingest_monitor_and_notifies_duplicate(
     production_monitor: Any, telegram_sent: list[str], monkeypatch: pytest.MonkeyPatch
@@ -150,6 +173,36 @@ async def test_emby_new_item_webhook_feeds_ingest_monitor_and_notifies_duplicate
     assert len(telegram_sent) == 1
     assert "检测到重复文件" in telegram_sent[0]
     assert NEW_PATH in telegram_sent[0]
+
+
+@pytest.mark.asyncio
+async def test_webhook_returns_while_item_lookup_is_still_waiting_on_emby(production_monitor: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    import core.http as http_module
+    from settings.runtime import reload_settings
+
+    hanging = _HangingEmby()
+
+    async def _fake_get_http_client() -> _HangingEmby:
+        return hanging
+
+    monkeypatch.setattr(http_module, "get_http_client", _fake_get_http_client)
+    monkeypatch.setenv("EMBY_BASE_URL", "http://emby.local:8096")
+    monkeypatch.setenv("EMBY_API_KEY", "emby-key")
+    reload_settings()
+    monitor = production_monitor()
+    await _enable(monitor)
+    worker = _FakeWorker()
+    _patch_webhook_boundaries(monkeypatch, worker)
+
+    # 事件没带路径和大小：入库监控要回查 Emby，而 Emby 一直不回。
+    status = await asyncio.wait_for(_post_webhook({"Event": "library.new", "Item": {"Id": "emby-new", "Type": "Movie"}}, worker), timeout=1.0)
+
+    assert status == "ACCEPTED"
+    assert len(worker.payloads) == 1
+    assert await _wait_until(lambda: len(hanging.calls) == 1)
+    assert hanging.calls[0]["params"]["Ids"] == "emby-new"
+    hanging.release.set()
+    await _drain_background_tasks()
 
 
 @pytest.mark.asyncio

@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from typing import Any, Literal, Mapping, Optional
 
 # 没有 Type 的 payload 按历史行为当成电影处理。
-_FILE_ITEM_TYPES = frozenset({"", "movie", "video", "episode"})
+FILE_ITEM_TYPES = frozenset({"", "movie", "video", "episode"})
 
 
 @dataclass(frozen=True)
@@ -33,7 +33,7 @@ def event_identity(event: Mapping[str, Any]) -> Optional[EventIdentity]:
     item_payload = event.get("Item")
     item = item_payload if isinstance(item_payload, dict) else {}
     item_type = str(item.get("Type") or event.get("ItemType") or event.get("Type") or "").strip().lower()
-    if item_type not in _FILE_ITEM_TYPES:
+    if item_type not in FILE_ITEM_TYPES:
         return None
     if item_type == "episode":
         return _episode_identity(item if item else event)
@@ -50,11 +50,11 @@ def _movie_tmdb_id(item: Mapping[str, Any], event: Mapping[str, Any]) -> Optiona
 
 def _episode_identity(fields: Mapping[str, Any]) -> Optional[EventIdentity]:
     series_id = str(fields.get("SeriesId") or "").strip()
-    season = _non_negative_int(fields.get("ParentIndexNumber"))
-    episode = _non_negative_int(fields.get("IndexNumber"))
+    season = non_negative_int(fields.get("ParentIndexNumber"))
+    episode = non_negative_int(fields.get("IndexNumber"))
     if not series_id or season is None or episode is None:
         return None
-    episode_end = _non_negative_int(fields.get("IndexNumberEnd"))
+    episode_end = non_negative_int(fields.get("IndexNumberEnd"))
     if episode_end is not None and episode_end <= episode:
         episode_end = None
     suffix = f"-E{episode_end:02d}" if episode_end is not None else ""
@@ -73,12 +73,22 @@ def path_key(path: Optional[str]) -> str:
     return str(path or "").strip().replace("\\", "/").rstrip("/").lower()
 
 
-def _non_negative_int(value: Any) -> Optional[int]:
+def non_negative_int(value: Any) -> Optional[int]:
     # 特别篇的季号是 0，不能按真假值判断"缺失"。
     if value is None or isinstance(value, bool):
         return None
     try:
         number = int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     return number if number >= 0 else None
+
+
+def media_size(value: Any) -> int:
+    """文件字节数；缺失、非数字或负数按 0 处理。"""
+    if isinstance(value, bool):
+        return 0
+    try:
+        return max(int(value), 0)
+    except (TypeError, ValueError, OverflowError):
+        return 0

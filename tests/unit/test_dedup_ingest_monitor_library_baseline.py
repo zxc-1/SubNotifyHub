@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from pathlib import Path
 from typing import Any, Optional
 
@@ -37,27 +38,65 @@ class _Resp:
 
 
 class _FakeEmby:
-    """Emby HTTP 外部边界：按预设返回 /Items，记录每次请求和最大并发。"""
+    """Emby HTTP 外部边界，记录每次请求和最大并发。
+
+    - 带 ``Ids`` 的请求是按条目 ID 回查：从 ``items`` 里按 Id 找（``detail_items`` 可覆盖返回内容）；
+    - 其余是列表查询：服务端不认任何过滤参数（过滤全靠客户端校验），只按 ``paging`` 处理分页：
+      ``honor`` 认 StartIndex / Limit，``ignore`` 一次返回全部，``repeat`` 认 Limit 但不认 StartIndex；
+    - 带 ``SearchTerm`` 的列表查询在设置了 ``search_items`` 时返回它。
+    """
 
     def __init__(self) -> None:
         self.items: list[dict[str, Any]] = []
+        self.search_items: Optional[list[dict[str, Any]]] = None
+        self.detail_items: Optional[list[dict[str, Any]]] = None
         self.status_code = 200
+        self.detail_status = 200
         self.error: Optional[Exception] = None
+        self.hang = False
+        self.delay = 0.0
+        self.paging = "honor"
         self.calls: list[dict[str, Any]] = []
         self._in_flight = 0
         self.max_in_flight = 0
+
+    def detail_calls(self) -> list[dict[str, Any]]:
+        return [call for call in self.calls if "Ids" in call["params"]]
+
+    def listing_calls(self) -> list[dict[str, Any]]:
+        return [call for call in self.calls if "Ids" not in call["params"]]
 
     async def get(self, url: str, *, params: dict[str, Any], timeout: float) -> _Resp:
         self.calls.append({"url": url, "params": dict(params), "timeout": timeout})
         self._in_flight += 1
         self.max_in_flight = max(self.max_in_flight, self._in_flight)
         try:
-            await asyncio.sleep(0)
+            await asyncio.sleep(self.delay)
+            if self.hang:
+                await asyncio.Event().wait()
             if self.error is not None:
                 raise self.error
-            return _Resp({"Items": list(self.items), "TotalRecordCount": len(self.items)}, self.status_code)
+            if "Ids" in params:
+                return self._detail(str(params["Ids"]))
+            return self._listing(params)
         finally:
             self._in_flight -= 1
+
+    def _detail(self, item_id: str) -> _Resp:
+        if self.detail_items is not None:
+            found = list(self.detail_items)
+        else:
+            found = [item for item in self.items if str(item.get("Id")) == item_id]
+        return _Resp({"Items": found, "TotalRecordCount": len(found)}, self.detail_status)
+
+    def _listing(self, params: dict[str, Any]) -> _Resp:
+        pool = self.search_items if "SearchTerm" in params and self.search_items is not None else self.items
+        total = len(pool)
+        if self.paging == "ignore" or "Limit" not in params:
+            return _Resp({"Items": list(pool), "TotalRecordCount": total}, self.status_code)
+        limit = int(params["Limit"])
+        start = 0 if self.paging == "repeat" else int(params.get("StartIndex") or 0)
+        return _Resp({"Items": list(pool[start : start + limit]), "TotalRecordCount": total}, self.status_code)
 
 
 @pytest.fixture
@@ -75,6 +114,18 @@ def emby(monkeypatch: pytest.MonkeyPatch) -> _FakeEmby:
     monkeypatch.setenv("EMBY_API_KEY", "emby-key")
     reload_settings()
     return fake
+
+
+@pytest.fixture(autouse=True)
+def _fresh_warn_throttle() -> None:
+    """biz.warn(reason=...) 按 reason 节流 30 秒；每个用例从干净的节流表开始，告警断言才不受用例顺序影响。"""
+    from core.logging import _throttle_map
+
+    _throttle_map.clear()
+
+
+def _warnings(caplog: pytest.LogCaptureFixture, marker: str) -> list[logging.LogRecord]:
+    return [record for record in caplog.records if record.levelno >= logging.WARNING and marker in record.getMessage()]
 
 
 @pytest.fixture
@@ -234,7 +285,13 @@ async def test_lookup_result_without_the_new_file_is_not_trusted(production_moni
     await monitor.on_media_added(_movie_event("emby-old", OLD_PATH))
     match = await monitor.on_media_added(_movie_event("emby-new", NEW_PATH, size=60 * GB))
 
-    assert len(emby.calls) == 2
+    # 每个事件先按 TMDB ID 查，结果里没有新文件再按片名查一次；两次都没有新文件，才退回已知文件。
+    assert [(call["params"].get("AnyProviderIdEquals"), call["params"].get("SearchTerm")) for call in emby.calls] == [
+        ("tmdb.27205", None),
+        (None, "盗梦空间"),
+        ("tmdb.27205", None),
+        (None, "盗梦空间"),
+    ]
     assert match is not None
     assert match.existing_file.path == OLD_PATH
 
@@ -268,11 +325,15 @@ async def test_episode_baseline_matches_same_episode_only(production_monitor: An
 
     assert match is not None
     assert match.existing_file.path == f"{SHOW_DIR}/S01E01.720p.WEB-DL.x264.mkv"
-    params = emby.calls[0]["params"]
-    assert params["ParentId"] == "series-1399"
-    assert params["IncludeItemTypes"] == "Episode"
-    assert params["ParentIndexNumber"] == 1
-    assert params["Limit"] <= 50
+    # 按剧集的分季接口查这一季，不再靠 /Items 上不一定被认的 ParentIndexNumber / MinIndexNumber。
+    assert len(emby.calls) == 1
+    call = emby.calls[0]
+    assert call["url"] == "http://emby.local:8096/Shows/series-1399/Episodes"
+    assert call["params"]["Season"] == 1
+    assert call["params"]["StartIndex"] == 0
+    assert 0 < call["params"]["Limit"] <= 100
+    assert call["params"]["api_key"] == "emby-key"
+    assert "ParentIndexNumber" not in call["params"] and "MinIndexNumber" not in call["params"]
 
 
 @pytest.mark.asyncio
@@ -325,3 +386,351 @@ def test_library_versions_keep_every_media_source_of_merged_item() -> None:
     assert versions is not None
     assert [(file.path, file.size) for file in versions] == [(OLD_PATH, 2 * GB), (NEW_PATH, 60 * GB)]
     assert all(isinstance(file, MediaFile) and file.media_id == "27205" for file in versions)
+
+
+# ---- 事件缺 Path / Size / 判重键时按条目 ID 回查 Emby 补全 ----
+
+
+def _bare_new_item_event(item_id: str, item_type: str = "Movie") -> dict[str, Any]:
+    """Emby 原生 library.new 只带了条目 ID 和类型：路径、大小、判重键都要回查。"""
+    return {"Event": "library.new", "Item": {"Id": item_id, "Type": item_type}}
+
+
+@pytest.mark.asyncio
+async def test_event_without_path_and_size_is_completed_from_emby_by_item_id(production_monitor: Any, emby: _FakeEmby, telegram_sent: list[str]) -> None:
+    monitor = await production_monitor()
+    emby.items = [_emby_movie("emby-old", OLD_PATH), _emby_movie("emby-new", NEW_PATH, size=60 * GB)]
+
+    match = await monitor.on_media_added(_bare_new_item_event("emby-new"))
+
+    assert match is not None
+    assert (match.new_file.path, match.new_file.size) == (NEW_PATH, 60 * GB)
+    assert match.existing_file.path == OLD_PATH
+    assert len(telegram_sent) == 1
+    # 先按条目 ID 回查一次（带超时），补出的 TMDB ID 再拿去查媒体库基线。
+    detail, baseline = emby.calls
+    assert detail["url"] == "http://emby.local:8096/Items"
+    assert detail["params"]["Ids"] == "emby-new"
+    assert detail["params"]["api_key"] == "emby-key"
+    assert "Path" in detail["params"]["Fields"] and "MediaSources" in detail["params"]["Fields"]
+    assert 0 < detail["timeout"] <= 10
+    assert baseline["params"]["AnyProviderIdEquals"] == "tmdb.27205"
+
+
+@pytest.mark.asyncio
+async def test_episode_event_without_numbers_is_completed_before_matching(production_monitor: Any, emby: _FakeEmby) -> None:
+    monitor = await production_monitor()
+    emby.items = [
+        _emby_episode("e1-720", f"{SHOW_DIR}/S01E01.720p.WEB-DL.x264.mkv", episode=1),
+        _emby_episode("e2-720", f"{SHOW_DIR}/S01E02.720p.WEB-DL.x264.mkv", episode=2),
+        _emby_episode("e1-2160", f"{SHOW_DIR}/S01E01.2160p.BluRay.REMUX.HEVC.mkv", episode=1),
+    ]
+
+    match = await monitor.on_media_added(_bare_new_item_event("e1-2160", "Episode"))
+
+    assert match is not None
+    assert match.new_file.path == f"{SHOW_DIR}/S01E01.2160p.BluRay.REMUX.HEVC.mkv"
+    assert match.existing_file.path == f"{SHOW_DIR}/S01E01.720p.WEB-DL.x264.mkv"
+    assert match.new_file.media_id == "ep:series-1399:S01E01"
+    assert [call["url"] for call in emby.calls] == ["http://emby.local:8096/Items", "http://emby.local:8096/Shows/series-1399/Episodes"]
+
+
+@pytest.mark.asyncio
+async def test_event_with_path_but_no_size_gets_size_from_emby(production_monitor: Any, emby: _FakeEmby) -> None:
+    monitor = await production_monitor()
+    emby.items = [_emby_movie("emby-old", OLD_PATH), _emby_movie("emby-new", NEW_PATH, size=60 * GB)]
+    event = _movie_event("emby-new", NEW_PATH)
+    del event["Item"]["Size"]
+
+    match = await monitor.on_media_added(event)
+
+    assert match is not None
+    assert match.new_file.size == 60 * GB
+    assert match.existing_file.path == OLD_PATH
+    assert len(emby.detail_calls()) == 1
+
+
+@pytest.mark.asyncio
+async def test_flat_payload_without_path_is_completed_by_item_id(production_monitor: Any, emby: _FakeEmby) -> None:
+    # 插件 / 旧版通知把字段放在顶层（ItemId / ItemType），一样按条目 ID 回查。
+    monitor = await production_monitor()
+    emby.items = [_emby_movie("emby-old", OLD_PATH), _emby_movie("emby-new", NEW_PATH, size=60 * GB)]
+
+    match = await monitor.on_media_added({"NotificationType": "ItemAdded", "ItemId": "emby-new", "ItemType": "Movie", "ItemName": "盗梦空间"})
+
+    assert match is not None
+    assert (match.new_file.file_id, match.new_file.path) == ("emby-new", NEW_PATH)
+    assert match.existing_file.path == OLD_PATH
+    assert emby.detail_calls()[0]["params"]["Ids"] == "emby-new"
+
+
+@pytest.mark.asyncio
+async def test_complete_and_folder_events_send_no_item_lookup(production_monitor: Any, emby: _FakeEmby) -> None:
+    monitor = await production_monitor()
+    emby.items = [_emby_movie("emby-new", NEW_PATH)]
+
+    await monitor.on_media_added(_movie_event("emby-new", NEW_PATH))
+    await monitor.on_media_added(_episode_event("e1", f"{SHOW_DIR}/S01E01.mkv"))
+    await monitor.on_media_added({"Event": "library.new", "Item": {"Id": "series-1399", "Type": "Series", "Name": "权力的游戏"}})
+
+    assert emby.detail_calls() == []
+
+
+def _unconfigure_emby(monkeypatch: pytest.MonkeyPatch) -> None:
+    from settings.runtime import reload_settings
+
+    monkeypatch.delenv("EMBY_BASE_URL", raising=False)
+    monkeypatch.delenv("EMBY_API_KEY", raising=False)
+    reload_settings()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("failure", "detail_calls"),
+    [("network", 1), ("http_500", 1), ("not_found", 1), ("other_item", 1), ("emby_not_configured", 0), ("no_item_id", 0)],
+)
+async def test_item_lookup_failure_skips_event_and_explains_why(
+    production_monitor: Any, emby: _FakeEmby, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, failure: str, detail_calls: int
+) -> None:
+    monitor = await production_monitor()
+    emby.items = [_emby_movie("emby-old", OLD_PATH), _emby_movie("emby-new", NEW_PATH, size=60 * GB)]
+    event = _bare_new_item_event("emby-new")
+    if failure == "network":
+        emby.error = OSError("emby unreachable")
+    elif failure == "http_500":
+        emby.detail_status = 500
+    elif failure == "not_found":
+        emby.detail_items = []
+    elif failure == "other_item":
+        emby.detail_items = [_emby_movie("emby-old", OLD_PATH)]
+    elif failure == "emby_not_configured":
+        _unconfigure_emby(monkeypatch)
+    else:
+        del event["Item"]["Id"]
+    caplog.set_level(logging.WARNING)
+
+    assert await monitor.on_media_added(event) is None
+
+    assert await monitor.get_logs() == []
+    assert len(emby.detail_calls()) == detail_calls
+    assert emby.listing_calls() == []
+    records = _warnings(caplog, "入库监控跳过")
+    assert len(records) == 1
+    assert "建议：" in records[0].getMessage()
+    kv = getattr(records[0], "kv", {})
+    assert kv.get("原因") and kv.get("建议") and "文件路径" in str(kv.get("缺少"))
+
+
+@pytest.mark.asyncio
+async def test_size_lookup_failure_still_checks_duplicates_and_explains_why(production_monitor: Any, emby: _FakeEmby, caplog: pytest.LogCaptureFixture) -> None:
+    # 有路径就能判重：大小补不上只影响展示和版本排序，照常判重，但要说明原因。
+    monitor = await production_monitor()
+    emby.items = [_emby_movie("emby-old", OLD_PATH), _emby_movie("emby-new", NEW_PATH, size=60 * GB)]
+    emby.detail_status = 500
+    event = _movie_event("emby-new", NEW_PATH)
+    del event["Item"]["Size"]
+    caplog.set_level(logging.WARNING)
+
+    match = await monitor.on_media_added(event)
+
+    assert match is not None
+    assert match.new_file.size == 0
+    assert match.existing_file.path == OLD_PATH
+    records = _warnings(caplog, "没补全")
+    assert len(records) == 1
+    assert "建议：" in records[0].getMessage()
+    assert "文件大小" in str(getattr(records[0], "kv", {}).get("缺少"))
+    assert _warnings(caplog, "入库监控跳过") == []
+
+
+@pytest.mark.asyncio
+async def test_hanging_item_lookup_times_out_and_skips(
+    production_monitor: Any, emby: _FakeEmby, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from services.dedup.services import ingest_library_lookup
+
+    monkeypatch.setattr(ingest_library_lookup, "LOOKUP_TIMEOUT_SECONDS", 0.05)
+    monitor = await production_monitor()
+    emby.hang = True
+    caplog.set_level(logging.WARNING)
+
+    assert await asyncio.wait_for(monitor.on_media_added(_bare_new_item_event("emby-new")), timeout=2.0) is None
+
+    assert len(emby.detail_calls()) == 1
+    assert emby._in_flight == 0
+    records = _warnings(caplog, "入库监控跳过")
+    assert len(records) == 1
+    assert "超时" in str(getattr(records[0], "kv", {}).get("原因"))
+
+
+@pytest.mark.asyncio
+async def test_item_lookups_and_baseline_queries_are_serialized(production_monitor: Any, emby: _FakeEmby) -> None:
+    monitor = await production_monitor()
+    paths = [f"/media/movies/M{i}/M{i}.mkv" for i in range(5)]
+    emby.items = [_emby_movie(f"m{i}", path, tmdb=str(1000 + i)) for i, path in enumerate(paths)]
+
+    await asyncio.gather(*(monitor.on_media_added(_bare_new_item_event(f"m{i}")) for i in range(5)))
+
+    # 每个事件一次回查 + 一次基线查询，Emby 同一时刻最多一个请求。
+    assert len(emby.detail_calls()) == 5
+    assert len(emby.listing_calls()) == 5
+    assert emby.max_in_flight == 1
+
+
+@pytest.mark.asyncio
+async def test_hanging_baseline_query_times_out_and_falls_back_to_known_files(
+    production_monitor: Any, emby: _FakeEmby, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from services.dedup.services import ingest_library_lookup
+
+    monitor = await production_monitor()
+    emby.items = [_emby_movie("emby-old", OLD_PATH)]
+    await monitor.on_media_added(_movie_event("emby-old", OLD_PATH))
+    monkeypatch.setattr(ingest_library_lookup, "LOOKUP_TIMEOUT_SECONDS", 0.05)
+    emby.hang = True
+    caplog.set_level(logging.WARNING)
+
+    match = await asyncio.wait_for(monitor.on_media_added(_movie_event("emby-new", NEW_PATH, size=60 * GB)), timeout=2.0)
+
+    assert match is not None
+    assert match.existing_file.path == OLD_PATH
+    assert emby._in_flight == 0
+    records = _warnings(caplog, "查询 Emby 现有版本失败")
+    assert len(records) == 1
+    assert "超时" in str(getattr(records[0], "kv", {}).get("原因"))
+
+
+@pytest.mark.asyncio
+async def test_season_paging_is_bounded_by_total_lookup_budget(
+    production_monitor: Any, emby: _FakeEmby, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # 每页都不超时，但一页页慢慢回：整次基线查询有总时长上限，不让一个事件一直占着判重锁。
+    from services.dedup.services import ingest_library_lookup
+
+    monkeypatch.setattr(ingest_library_lookup, "LOOKUP_BUDGET_SECONDS", 0.3)
+    monitor = await production_monitor()
+    emby.delay = 0.2
+    new_path = f"{SHOW_DIR}/S01E300.2160p.BluRay.REMUX.HEVC.mkv"
+    emby.items = [*_season(1, 300), _emby_episode("e300-new", new_path, episode=300)]
+    caplog.set_level(logging.WARNING)
+
+    assert await asyncio.wait_for(monitor.on_media_added(_episode_event("e300-new", new_path, episode=300)), timeout=3.0) is None
+
+    assert len(emby.calls) == 2
+    assert emby._in_flight == 0
+    assert len(_warnings(caplog, "查询 Emby 现有版本失败")) == 1
+
+
+# ---- 剧集基线：按 /Shows/{SeriesId}/Episodes?Season=N 分页查，客户端按季集号核对 ----
+
+
+def _season(first: int, last: int, *, season: int = 1, series_id: str = "series-1399") -> list[dict[str, Any]]:
+    return [
+        _emby_episode(f"s{season}e{n}", f"{SHOW_DIR}/S{season:02d}E{n:02d}.mkv", season=season, episode=n, series_id=series_id) for n in range(first, last + 1)
+    ]
+
+
+@pytest.mark.asyncio
+async def test_episode_baseline_drops_other_seasons_when_server_ignores_season_filter(production_monitor: Any, emby: _FakeEmby) -> None:
+    monitor = await production_monitor()
+    new_path = f"{SHOW_DIR}/S01E01.2160p.BluRay.REMUX.HEVC.mkv"
+    emby.items = [_emby_episode("s2e1", "/media/tv/Game of Thrones (2011)/Season 02/S02E01.mkv", season=2, episode=1), _emby_episode("s1e1-new", new_path)]
+
+    assert await monitor.on_media_added(_episode_event("s1e1-new", new_path)) is None
+    assert await monitor.get_logs() == []
+
+
+@pytest.mark.asyncio
+async def test_episode_baseline_pages_through_long_season(production_monitor: Any, emby: _FakeEmby) -> None:
+    monitor = await production_monitor()
+    new_path = f"{SHOW_DIR}/S01E140.2160p.BluRay.REMUX.HEVC.mkv"
+    emby.items = [*_season(1, 150), _emby_episode("e140-new", new_path, episode=140)]
+
+    match = await monitor.on_media_added(_episode_event("e140-new", new_path, episode=140))
+
+    assert match is not None
+    assert match.existing_file.path == f"{SHOW_DIR}/S01E140.mkv"
+    assert [call["params"]["StartIndex"] for call in emby.calls] == [0, 100]
+
+
+@pytest.mark.asyncio
+async def test_episode_baseline_handles_server_that_ignores_paging(production_monitor: Any, emby: _FakeEmby) -> None:
+    monitor = await production_monitor()
+    emby.paging = "ignore"
+    new_path = f"{SHOW_DIR}/S01E140.2160p.BluRay.REMUX.HEVC.mkv"
+    emby.items = [*_season(1, 150), _emby_episode("e140-new", new_path, episode=140)]
+
+    match = await monitor.on_media_added(_episode_event("e140-new", new_path, episode=140))
+
+    assert match is not None
+    assert match.existing_file.path == f"{SHOW_DIR}/S01E140.mkv"
+    assert len(emby.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_episode_baseline_beyond_page_cap_falls_back_and_explains_why(production_monitor: Any, emby: _FakeEmby, caplog: pytest.LogCaptureFixture) -> None:
+    # 绝对集数编排的长篇动画一季上千集：查不全就不当基线，退回已知文件，并说明原因。
+    monitor = await production_monitor()
+    new_path = f"{SHOW_DIR}/S01E600.2160p.BluRay.REMUX.HEVC.mkv"
+    emby.items = [*_season(1, 600), _emby_episode("e600-new", new_path, episode=600)]
+    caplog.set_level(logging.WARNING)
+
+    assert await monitor.on_media_added(_episode_event("e600-new", new_path, episode=600)) is None
+
+    assert len(emby.calls) == 5
+    assert monitor._known_files["ep:series-1399:S01E600"].path == new_path
+    records = _warnings(caplog, "没查全")
+    assert len(records) == 1
+    assert "建议：" in records[0].getMessage()
+
+
+@pytest.mark.asyncio
+async def test_episode_baseline_stops_when_server_repeats_the_same_page(production_monitor: Any, emby: _FakeEmby, caplog: pytest.LogCaptureFixture) -> None:
+    monitor = await production_monitor()
+    emby.paging = "repeat"
+    new_path = f"{SHOW_DIR}/S01E120.2160p.BluRay.REMUX.HEVC.mkv"
+    emby.items = [*_season(1, 120), _emby_episode("e120-new", new_path, episode=120)]
+    caplog.set_level(logging.WARNING)
+
+    assert await monitor.on_media_added(_episode_event("e120-new", new_path, episode=120)) is None
+
+    assert len(emby.calls) == 2
+    assert len(_warnings(caplog, "没查全")) == 1
+
+
+# ---- 电影基线：TMDB ID 查询不可信时按片名再查一次，客户端按 TMDB ID 核对 ----
+
+
+def _unrelated_movies(count: int) -> list[dict[str, Any]]:
+    return [_emby_movie(f"other-{n}", f"/media/movies/Other {n}/Other.{n}.mkv", tmdb=str(500000 + n)) for n in range(count)]
+
+
+@pytest.mark.asyncio
+async def test_movie_baseline_falls_back_to_title_search_when_provider_filter_is_ignored(production_monitor: Any, emby: _FakeEmby) -> None:
+    monitor = await production_monitor()
+    emby.items = [*_unrelated_movies(60), _emby_movie("emby-old", OLD_PATH), _emby_movie("emby-new", NEW_PATH, size=60 * GB)]
+    emby.search_items = [_emby_movie("emby-old", OLD_PATH), _emby_movie("emby-new", NEW_PATH, size=60 * GB), *_unrelated_movies(1)]
+
+    match = await monitor.on_media_added(_movie_event("emby-new", NEW_PATH, size=60 * GB))
+
+    assert match is not None
+    assert match.existing_file.path == OLD_PATH
+    provider_call, title_call = emby.calls
+    assert provider_call["params"]["AnyProviderIdEquals"] == "tmdb.27205"
+    assert title_call["params"]["SearchTerm"] == "盗梦空间"
+    assert "AnyProviderIdEquals" not in title_call["params"]
+    assert title_call["params"]["IncludeItemTypes"] == "Movie,Video"
+
+
+@pytest.mark.asyncio
+async def test_truncated_provider_page_is_not_trusted_as_the_whole_library(production_monitor: Any, emby: _FakeEmby) -> None:
+    # 服务端没认 TMDB ID 过滤、新文件恰好落在第一页而旧版本在后面：不能当成"库里只有新文件"。
+    monitor = await production_monitor()
+    emby.items = [_emby_movie("emby-new", NEW_PATH, size=60 * GB), *_unrelated_movies(60), _emby_movie("emby-old", OLD_PATH)]
+    emby.search_items = [_emby_movie("emby-old", OLD_PATH), _emby_movie("emby-new", NEW_PATH, size=60 * GB)]
+
+    match = await monitor.on_media_added(_movie_event("emby-new", NEW_PATH, size=60 * GB))
+
+    assert match is not None
+    assert match.existing_file.path == OLD_PATH
+    assert len(emby.calls) == 2

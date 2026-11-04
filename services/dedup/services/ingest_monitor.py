@@ -23,9 +23,10 @@ from services.dedup.models import (
     MonitorLog,
 )
 from services.dedup.services.errors import ConfigPersistenceError, MonitorLogLoadError, MonitorPersistenceError
+from services.dedup.services.ingest_event_completion import ItemFetcher, complete_event, missing_event_fields, warn_incomplete_event
 from services.dedup.services.ingest_event_identity import EventIdentity, event_identity
 from services.dedup.services.ingest_event_identity import path_key as _path_key
-from services.dedup.services.ingest_library_lookup import lookup_emby_versions
+from services.dedup.services.ingest_library_lookup import fetch_emby_item, lookup_emby_versions
 
 biz = get_biz_logger(__name__)
 
@@ -107,6 +108,7 @@ class IngestMonitor:
         notifier: Any = None,
         log_store: Any = None,
         library_lookup: Optional[Callable[[EventIdentity, MediaFile], Awaitable[Optional[List[MediaFile]]]]] = None,
+        item_lookup: Optional[ItemFetcher] = None,
     ):
         """初始化入库监控服务
 
@@ -121,12 +123,15 @@ class IngestMonitor:
             library_lookup: 媒体库基线查询（可选）。按判重键返回媒体库里这部片子 / 这一集
                 现有的全部版本；返回 None 表示查不了，退回 ``_known_files``。未注入时只比对
                 进程内记住的已知文件，与历史行为一致。
+            item_lookup: 按条目 ID 回查 Emby（可选）。事件缺文件路径 / 大小 / 判重键时回查一次补上；
+                未注入时缺路径的事件直接跳过、缺大小按 0 记，与历史行为一致。
         """
         self._scorer = scorer
         self._config_store = config_store
         self._notifier = notifier
         self._log_store = log_store
         self._library_lookup = library_lookup
+        self._item_lookup = item_lookup
 
         # 内存存储 (热缓存; 持久化由 _log_store 负责)
         self._config = MonitorConfig()
@@ -240,6 +245,7 @@ class IngestMonitor:
 
         由 :mod:`services.dedup.services.ingest_monitor_hook` 在 webhook 入队成功后放到后台调用。
         幂等：同一路径重复推送不会被判成自己的重复；同一对文件已经记过日志就不再记、不再通知。
+        事件缺文件路径 / 大小 / 判重键时先按条目 ID 回查 Emby 补全（最多一次请求）。
 
         Args:
             event: Emby webhook 事件数据
@@ -251,13 +257,19 @@ class IngestMonitor:
         if not config.enabled:
             return None
 
-        file = self._extract_file_from_event(event)
-        if not file:
+        item_lookup = self._item_lookup
+        missing = missing_event_fields(event) if item_lookup is not None else ()
+        file = None if missing else self._extract_file_from_event(event)
+        if file is None and not missing:
             return None
 
-        # 查媒体库基线 + 判重 + 记日志串行执行：Emby 同一时刻最多一个查询；
+        # 回查补全 + 查媒体库基线 + 判重 + 记日志串行执行：Emby 同一时刻最多一个查询；
         # 同一事件并发重推时也不会两边都以为"还没记过"。
         async with self._event_lock_for_current_loop():
+            if item_lookup is not None and missing:
+                event, file = await self._complete_event(event, item_lookup)
+            if file is None:
+                return None
             await self._ensure_loaded(fail_fast=True)
             library = await self._library_versions(event, file)
             match = await self._detect_duplicate(file, library)
@@ -272,6 +284,13 @@ class IngestMonitor:
             self._on_duplicate_detected(match)
 
         return match
+
+    async def _complete_event(self, event: Dict[str, Any], item_lookup: ItemFetcher) -> tuple[Dict[str, Any], Optional[MediaFile]]:
+        """按条目 ID 回查一次补全事件；补完仍缺的字段写一条带「建议：」的告警。调用方需持有 ``_event_lock``。"""
+        completion = await complete_event(event, item_lookup)
+        file = self._extract_file_from_event(completion.event)
+        warn_incomplete_event(completion.event, completion.cause, skipped=file is None)
+        return completion.event, file
 
     async def _library_versions(self, event: Dict[str, Any], file: MediaFile) -> Optional[List[MediaFile]]:
         if self._library_lookup is None:
@@ -959,7 +978,8 @@ def get_ingest_monitor() -> IngestMonitor:
     - :class:`MonitorLogStore` (Batch 5 / H1c): 让 ``_logs`` 与 ``_known_files``
       跨重启不丢失, 修复进程崩溃后重复告警 / 同一文件被误认为“新”的 bug;
     - 质量评分器与媒体管理通知服务: 新旧版本有真实分数, 策略为“通知”时发 Telegram;
-    - Emby 媒体库基线查询: 新入库的版本和库里已有的同一部片子 / 同一集比, 不只认部署后入库的文件。
+    - Emby 媒体库基线查询: 新入库的版本和库里已有的同一部片子 / 同一集比, 不只认部署后入库的文件;
+    - Emby 条目回查: 入库事件缺文件路径 / 大小 / 判重键时按条目 ID 补全, 不再直接跳过。
 
     任何一个依赖初始化失败都会被吃掉, 让 IngestMonitor 降级运行 (纯内存 / 不评分 / 不通知),
     保证测试环境 / aiosqlite 缺失场景不会阻断服务启动。
@@ -986,6 +1006,7 @@ def get_ingest_monitor() -> IngestMonitor:
             notifier=_build_default_notifier(),
             log_store=log_store,
             library_lookup=lookup_emby_versions,
+            item_lookup=fetch_emby_item,
         )
     return cast(IngestMonitor, _ingest_monitor)
 
