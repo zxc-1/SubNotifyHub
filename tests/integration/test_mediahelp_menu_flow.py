@@ -74,8 +74,9 @@ async def test_mediahelp_menu_flow_matches_workflow_trace(monkeypatch: pytest.Mo
     async def _fake_start_dir_browser(chat_id: int, user_id: int, *, edit_message_id: int | None = None) -> None:
         dir_browser_calls.append((chat_id, user_id, edit_message_id))
 
-    async def _fake_execute_subscription(uuid: str) -> None:
+    async def _fake_execute_subscription(uuid: str) -> tuple[bool, str]:
         execute_calls.append(uuid)
+        return True, "ok"
 
     async def _fake_ensure_sub_title(_ent: dict[str, Any]) -> None:
         return None

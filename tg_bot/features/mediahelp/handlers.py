@@ -707,11 +707,22 @@ async def handle_cmd_run(chat_id: int, args: List[str], *, edit_message_id: Opti
 
     await _reply(f"▶️ 正在执行：{tid} …")
     try:
-        await mh_execute_subscription(uuid)
-        await _reply("✅ 已触发执行")
+        ok, detail = await mh_execute_subscription(uuid)
     except Exception as e:
         biz.warn("⚠️ 媒体订阅执行失败：触发订阅执行时发生异常。建议检查订阅状态与后端服务连通性。", 错误=str(e), exc_info=True)
         await _reply(user_error_text("执行", e))
+        return
+    # MediaHelp 回 5xx、404 这类失败时不抛异常，只返回 (False, 响应片段)：执行其实没成
+    if not ok:
+        biz.warn(
+            "⚠️ 媒体订阅执行失败：MediaHelp 没有接受这次执行。可能原因：订阅已被删除或 MediaHelp 服务异常。建议：在 MediaHelp 里确认这条订阅还在，再重试。",
+            tmdb_id=tid,
+            订阅=uuid,
+            响应=str(detail or "")[:200],
+        )
+        await _reply(user_error_text("执行"))
+        return
+    await _reply("✅ 已触发执行")
 
 
 async def handle_cmd_search(chat_id: int, user_id: int, query: str, *, do_subscribe: bool = True) -> None:
