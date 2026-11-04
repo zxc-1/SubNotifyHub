@@ -68,8 +68,8 @@
 ## 后续 PR（都基于 #303，互不依赖，未合并）
 - `fix/dedup-episode-grouping`（#307）：不同集不再并成一个重复组。部署后要重新扫描，已有的错误分组才会拆开；裸数字集号、日期命名的综艺仍认不出集号
 - `fix/ingest-monitor-wiring`（#308）：入库监控在生产接上 webhook、带上 scorer 和 notifier。会开始发 Telegram、按策略改「已知文件」记录；真实 Emby `library.new` 是否带 Path 还没验证
-- `fix/hotlist-pause-first-round`：暂停真正生效（卡片上暂停 / 恢复）；新订阅和 TG 一样只追新，链接订阅可选同时处理当前前 N 名；重复添加不再覆盖进度和规则
-- `feat/rapid-followups`：上面「第二批」三项
+- `fix/hotlist-pause-first-round`（#313）：暂停真正生效（卡片上暂停 / 恢复）；新订阅和 TG 一样只追新，链接订阅可选同时处理当前前 N 名；重复添加不再覆盖进度和规则
+- `feat/rapid-followups`（#314）：上面「第二批」三项；另修了核对时发现的问题：poster_cache 未配置或暖图失败时，`/media/resolve` 把回退的 TMDB 图床直链脱敏成 `[REDACTED_URL]`，海报和背景图成了坏图
 
 ## 每个 PR 的验证
 - 后端：`PYTHONDONTWRITEBYTECODE=1 PYTEST_ADDOPTS='-p no:cacheprovider' PYTHONPATH=. .venv/bin/python3.12 -m pytest -q <target>`、`ruff check`

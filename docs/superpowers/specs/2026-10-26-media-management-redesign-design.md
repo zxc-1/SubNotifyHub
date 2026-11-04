@@ -216,6 +216,7 @@
 - **齿轮入口落在 Emby 面板。** 配置页默认 `activeService='emby'`（`features/config/store.ts:194`）。（PR6 已修：配置页支持 `?service=`）
 - **WebSocket 推来的 `task.created` 插不进列表**（`store.ts:213-214`）。（PR6 已修）
 - **未映射的错误码会丢掉英文 message**，统一兜底为「任务处理失败…」（`utils.ts:274-280`）。例如 UC 需要 Cookie 这种用户能自己修的情况，提示也被吞掉了。（PR6 部分修：凭据、来源网盘、115 核验这类 13 个常见失败码补了中文，凭据类另给修复入口。后续补齐：后端会写进任务、尝试记录或接口错误的其余 88 个码都有了中文，`error-messages.test.ts` 守护「用户可见码都在 ERROR_MESSAGES 里」，以后新增码不补中文会测试失败）
+- ✔ **海报回退的图床 URL 被脱敏成坏图**（核对时发现，#314 修）。poster_cache 未配置或暖图失败时，`_warm_image` 回退原始 TMDB 图床 URL（`services/netdisk_rapid/media_enrichment.py:99-117`）；`/media/resolve` 的通用脱敏 `_redact` 会把任何 http(s) URL 换成 `[REDACTED_URL]`，前端拿到的海报和背景图都是坏图。现在只放行 `poster_url` / `backdrop_url`（来源是 TMDB 元数据或本地 poster_cache，不含凭据），标题等文本字段仍脱敏。
 
 ### 7.5 样式层
 
