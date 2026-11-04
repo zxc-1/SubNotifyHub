@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { authAndMock } from './helpers'
+import { authAndMock, buttonsCoveredByToastClose, waitForEnterTransition } from './helpers'
 
 const TASKS = [
   {
@@ -312,5 +312,85 @@ test.describe('admin_rapid 业务流程', () => {
       .click()
     await expect.poll(() => cancelCalls, { timeout: 5_000 }).toContain('task-running')
     await expect(page.getByText('已请求取消')).toBeVisible({ timeout: 5_000 })
+  })
+})
+
+// ---- toast：× 要能用鼠标点，但不能盖住抽屉底部的按钮 ----
+
+const TOAST_TASK = {
+  ...TASKS[1],
+  task_id: 'task-toast',
+  batch_id: null,
+  source_path: '/movies/Toast.mkv',
+}
+
+async function mockOneFailedTask(page: import('@playwright/test').Page) {
+  await page.route('**/api/netdisk-rapid/tasks**', async (route) => {
+    const req = route.request()
+    const reply = (data: unknown) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ success: true, data }),
+      })
+    const match = req.url().match(/\/api\/netdisk-rapid\/tasks\/([^/?]+)(?:\/(retry|cancel))?$/)
+    if (req.method() === 'GET' && !match) return reply({ items: [TOAST_TASK], next_cursor: null })
+    if (req.method() === 'GET' && match && !match[2]) return reply(TOAST_TASK)
+    if (req.method() === 'POST' && match?.[2] === 'retry')
+      return reply({ task_id: TOAST_TASK.task_id })
+    return route.fallback()
+  })
+}
+
+async function settledToast(page: import('@playwright/test').Page, text: string) {
+  const toast = page.locator('.toast', { hasText: text })
+  // 等进场动画走完再量位置
+  await waitForEnterTransition(toast)
+  return toast
+}
+
+test.describe('操作提示（toast）', () => {
+  test('× 用鼠标点得到，点了马上关掉', async ({ page }) => {
+    await authAndMock(page)
+    await mockOneFailedTask(page)
+    await page.goto('/admin/rapid', { waitUntil: 'domcontentloaded' })
+    const card = page.locator('.rapid-task-card', { hasText: 'Toast.mkv' })
+    await expect(card).toBeVisible({ timeout: 10_000 })
+
+    await card.getByRole('button', { name: '重试', exact: true }).click()
+    const toast = await settledToast(page, '已重新发起任务')
+
+    // 按坐标点真实鼠标：pointer-events:none 时点击会落到后面的页面上，toast 不会关
+    const box = await toast.getByRole('button', { name: '关闭通知' }).boundingBox()
+    expect(box).not.toBeNull()
+    await page.mouse.click(box!.x + box!.width / 2, box!.y + box!.height / 2)
+    // 自动消失要 3 秒：1 秒内不见了才是点掉的
+    await expect(toast).toHaveCount(0, { timeout: 1_000 })
+  })
+
+  test('提示出现时抽屉底部的「关闭」照样点得到', async ({ page }) => {
+    await authAndMock(page)
+    await mockOneFailedTask(page)
+    await page.goto('/admin/rapid', { waitUntil: 'domcontentloaded' })
+    await page
+      .locator('.rapid-task-card', { hasText: 'Toast.mkv' })
+      .getByRole('button', { name: '详情', exact: true })
+      .click()
+    const drawer = page.locator('.drawer')
+    await expect(drawer).toBeVisible()
+
+    await drawer.getByRole('button', { name: '重试任务', exact: true }).click()
+    await settledToast(page, '已重新发起任务')
+
+    expect(
+      await buttonsCoveredByToastClose(page, '.drawer-footer'),
+      '提示的 × 不能压在抽屉底部的按钮上',
+    ).toEqual([])
+    const close = drawer
+      .locator('.drawer-footer')
+      .getByRole('button', { name: '关闭', exact: true })
+    await expect(close).toBeEnabled()
+    await close.click({ timeout: 2_000 })
+    await expect(drawer).not.toBeVisible()
   })
 })
