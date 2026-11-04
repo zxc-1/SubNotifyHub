@@ -138,7 +138,7 @@ that don't reproduce in CI (CI always spins up a fresh webServer).
 npm run start:dev
 ```
 
-Starting uvicorn by hand without `DATA_FALLBACK_ROOT` falls back to `/tmp/emby_notifier_data`, which macOS wipes (dev DB and `.env` were lost once). Use `npm run start:dev` / `npm start`, or set `DATA_FALLBACK_ROOT` yourself.
+Anything run from the repo checkout without `DATA_FALLBACK_ROOT` (hand-started uvicorn, `tools/cli.py`, `scripts/*`) uses the same `$HOME/.subnotifyhub/dev-data`; only images without `.git` keep the old `/tmp/emby_notifier_data` default, which macOS wipes (dev DB and `.env` were lost once).
 
 ## Work Flow Routing
 
