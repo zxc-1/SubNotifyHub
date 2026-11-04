@@ -53,6 +53,11 @@ CREATE INDEX IF NOT EXISTS public.idx_article_publish_date
 CREATE INDEX IF NOT EXISTS public.idx_article_created_id
   ON article(created_at DESC, id DESC);
 
+-- 板块（section 为空时用 category）：按板块筛选的一页 / 总数、板块下拉的 DISTINCT。
+-- 表达式要和 item_query_handlers 里的写法逐字一致，SQLite 才会用它
+CREATE INDEX IF NOT EXISTS public.idx_article_board_created
+  ON article(COALESCE(NULLIF(section,''), NULLIF(category,'')), created_at DESC, id DESC);
+
 CREATE TABLE IF NOT EXISTS public.article_meta (
   article_id INTEGER PRIMARY KEY REFERENCES article(id) ON DELETE CASCADE,
   raw TEXT NOT NULL DEFAULT '{}',

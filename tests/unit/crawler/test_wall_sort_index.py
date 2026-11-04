@@ -68,3 +68,56 @@ async def test_wall_order_breaks_created_at_ties_by_id(tmp_path: Path) -> None:
 
     assert [row["tid"] for row in newest["rows"]] == [40, 39, 38, 37]
     assert [row["tid"] for row in oldest["rows"]] == [1, 2, 3, 4]
+
+
+class _RecordingPool:
+    """真实连接池，只是把每条 SQL 和参数记下来。"""
+
+    def __init__(self, inner: Any) -> None:
+        self.inner = inner
+        self.calls: list[tuple[str, tuple[Any, ...]]] = []
+
+    async def fetchall(self, sql: str, *args: Any) -> list[dict[str, Any]]:
+        self.calls.append((sql, args))
+        return await self.inner.fetchall(sql, *args)
+
+
+# 板块筛选的海报墙一次加载里所有碰到板块的 SQL：一页、总数、板块下拉（DISTINCT）
+_BOARD_LIST_SQL = "SELECT DISTINCT COALESCE(NULLIF(section,''), NULLIF(category,'')) AS s FROM public.article WHERE (section<>'' OR category<>'') ORDER BY 1"
+
+
+async def test_board_filter_and_board_list_use_the_board_index(tmp_path: Path) -> None:
+    """板块 = COALESCE(NULLIF(section,''), NULLIF(category,''))，原来没有能用的索引：真实 42 万行库按板块数总数
+    67 ms、列出全部板块 145 ms（整表扫 + 临时 B 树去重）。按这个表达式建索引后都在 4 ms 内，建索引约 0.3 秒。"""
+    pool = _RecordingPool(await _seeded_pool(tmp_path))
+
+    page = await query_items_page(pool, query=parse_items_query(limit=10, section="亚洲有码"), has_tasks=True)
+    assert page["total"] == 40
+    statements = [(sql, args) for sql, args in pool.calls if "NULLIF" in sql]
+    statements.append((_BOARD_LIST_SQL, ()))
+    assert len(statements) >= 3
+
+    for sql, args in statements:
+        # 只看外层：投递任务子查询（has_tasks）里自带的临时排序和这里无关
+        plan = await pool.inner.fetchall("EXPLAIN QUERY PLAN " + sql, *args)
+        top_level = [str(row["detail"]) for row in plan if int(row["parent"]) == 0]
+        assert any("idx_article_board_created" in detail for detail in top_level), (sql, top_level)
+        assert not any("USE TEMP B-TREE" in detail for detail in top_level), (sql, top_level)
+        assert not any(detail.startswith("SCAN") and "INDEX" not in detail for detail in top_level), (sql, top_level)
+
+
+async def test_board_index_keeps_section_falls_back_to_category(tmp_path: Path) -> None:
+    pool = await _seeded_pool(tmp_path)
+    await pool.execute(
+        "INSERT INTO public.article (tid, source, title, magnet, detail_url, section, category, created_at) "
+        "VALUES (101, 'sehuatang', 'c1', '', 'https://example.test/c1', '', '国产', '2026-11-01 08:00:00'), "
+        "(102, 'sehuatang', 'c2', '', 'https://example.test/c2', '国产', '别的', '2026-11-01 09:00:00'), "
+        "(103, 'sehuatang', 'c3', '', 'https://example.test/c3', '', '', '2026-11-01 10:00:00')"
+    )
+
+    page = await query_items_page(pool, query=parse_items_query(limit=10, section="国产"), has_tasks=False)
+    boards = [str(row["s"]) for row in await pool.fetchall(_BOARD_LIST_SQL)]
+
+    assert sorted(row["tid"] for row in page["rows"]) == [101, 102]
+    assert page["total"] == 2
+    assert boards == ["亚洲有码", "国产"]
