@@ -5,6 +5,7 @@
 
 import { computed, onBeforeUnmount, onMounted } from 'vue'
 import { storeToRefs } from 'pinia'
+import { onBeforeRouteLeave, type RouteLocationNormalized } from 'vue-router'
 
 import ServiceRail from './components/ServiceRail.vue'
 import Icon from '@/components/Icon.vue'
@@ -34,7 +35,7 @@ const store = useConfigStore()
 const toast = useToast()
 const { confirm, choose } = useConfirm()
 const { prompt } = usePrompt()
-const { activeService, loading, error, ready, isDirty } = storeToRefs(store)
+const { activeService, loading, error, ready, isDirty, saving, dirtyCount } = storeToRefs(store)
 
 const activePanel = computed(() => {
   switch (activeService.value) {
@@ -68,6 +69,21 @@ function onBeforeUnload(e: BeforeUnloadEvent): void {
   e.preventDefault()
   e.returnValue = ''
 }
+
+// 关标签页由 beforeunload 拦；在应用内切到别的页面要在这里问：回来时 loadConfig 会用服务器上的配置
+// 覆盖表单，没保存的改动就没了。正在保存时不问（保存会等到结果再提示）；去公开页（登录页：登录过期、
+// 退出登录）也不问，免得和强制跳转卡住。
+onBeforeRouteLeave(async (to: RouteLocationNormalized) => {
+  if (!isDirty.value || saving.value) return true
+  if (to.meta?.public === true) return true
+  return await confirm({
+    title: '离开配置页？',
+    message: `有 ${dirtyCount.value} 处改动还没保存。离开后这些改动会丢掉，回来时显示的是服务器上的配置。`,
+    okText: '放弃改动并离开',
+    cancelText: '继续编辑',
+    danger: true,
+  })
+})
 
 async function reloadConfigWithDirtyGuard(): Promise<void> {
   if (isDirty.value) {
