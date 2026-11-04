@@ -7,7 +7,7 @@ import json
 import shutil
 import sqlite3
 import tempfile
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
@@ -17,7 +17,7 @@ from services.crawler.import_backups import backup_public_db as _backup_public_d
 from services.crawler.import_backups import prune_old_backups as _prune_old_backups
 from services.crawler.import_job_models import ImportApplyResult, ImportJob
 from services.crawler.import_mapper import build_import_identity, extra_meta_fields, normalize_legacy_row
-from services.crawler.import_models import ImportIssue, ImportPreview, ImportValidationError, LegacyNsfwRow
+from services.crawler.import_models import ImportIdentity, ImportIssue, ImportPreview, ImportValidationError, LegacyNsfwRow, NormalizedLegacyRow
 from services.crawler.import_readers import read_legacy_nsfw_csv, read_legacy_nsfw_sqlite
 from services.crawler.import_sql import (
     APPLY_IMPORT_INSERT_SQL,
@@ -40,23 +40,60 @@ async def preview_legacy_rows(pool, rows: Iterable[LegacyNsfwRow]) -> ImportPrev
        (`PREPARE_IMPORT_WORK_TABLES_SQL`) 只读算出 insert/update/skip/stale 与库内 identity 冲突，
        不执行任何写入。取代旧的逐行 `_match_article_ids`（O(N) 连接，30 万行外推数百分钟）。
     """
-    preview, staging_payloads = _preview_pure_pass(rows)
-    if staging_payloads:
-        await _classify_staging_into_preview(pool, preview, staging_payloads)
+    with _preview_staging_path() as staging_path:
+        preview, staged_rows = await asyncio.to_thread(_stage_preview_survivors, rows, staging_path)
+        if staged_rows:
+            await _classify_staging_into_preview(pool, preview, staging_path)
     return preview
 
 
-def _preview_pure_pass(rows: Iterable[LegacyNsfwRow]) -> tuple[ImportPreview, list[dict[str, object]]]:
-    """预检第一段：纯 Python 一次遍历，不查库。
+def _preview_pure_pass(rows: Iterable[LegacyNsfwRow]) -> ImportPreview:
+    """预检第一段，只要计数：apply 的 reading 阶段用它判 blocked、重复与来源分布。
 
-    产出 preview 的 total/valid/invalid/sources/duplicate 计数与源文件内部冲突，
-    以及存活行的 staging payload 列表。apply 的 reading 阶段只需这一段（blocked/
-    source_rows/dup/sources/warnings），insert/update/skip/stale 由 commit 阶段的
-    批量 SQL 重算，无需触发 preview 的 DB 分类，避免 apply 重复建 staging。"""
+    insert/update/skip/stale 由 commit 阶段的批量 SQL 重算，存活行的 staging 由
+    _build_apply_staging_file 重读源文件时再拼，这里一行都不留。"""
     preview = ImportPreview(import_id=str(uuid4()))
-    source_identities: dict[tuple[object, ...], tuple[int, str]] = {}
+    for _survivor in _scan_source_rows(rows, preview):
+        pass
+    return preview
+
+
+def _stage_preview_survivors(rows: Iterable[LegacyNsfwRow], staging_path: Path) -> tuple[ImportPreview, int]:
+    """预检第一段，边读边把存活行写进临时 staging 库，返回 (preview, 写入行数)。
+
+    存活行不攒成列表：42 万行的 staging 内容攒在内存里要 1 GB 多。"""
+    preview = ImportPreview(import_id=str(uuid4()))
+    staged_rows = 0
+
+    def _payloads() -> Iterator[dict[str, object]]:
+        nonlocal staged_rows
+        for row_number, normalized, identity in _scan_source_rows(rows, preview):
+            staged_rows += 1
+            yield _staging_row_payload(row_number, normalized, identity)
+
+    create_import_staging(staging_path, _payloads())
+    return preview, staged_rows
+
+
+@contextlib.contextmanager
+def _preview_staging_path() -> Iterator[Path]:
+    staging_dir = Path(tempfile.mkdtemp(prefix="import-preview-"))
+    staging_path = staging_dir / "preview-stage.db"
+    try:
+        yield staging_path
+    finally:
+        staging_path.unlink(missing_ok=True)
+        with contextlib.suppress(OSError):
+            staging_dir.rmdir()
+
+
+def _scan_source_rows(rows: Iterable[LegacyNsfwRow], preview: ImportPreview) -> Iterator[tuple[int, NormalizedLegacyRow, ImportIdentity]]:
+    """纯 Python 一次遍历，不查库：normalize/identity、源文件内部同一身份的重复与不等价冲突、
+    magnet 组、非法行、sources 分布，计数写进 preview；每个存活行 yield 一次。
+
+    preview 的计数要等生成器走完才齐。判断同一身份的两行是否等价只留每行内容的摘要。"""
+    source_identities: dict[tuple[object, ...], tuple[int, bytes]] = {}
     source_magnets: dict[tuple[str, str], int] = {}
-    staging_payloads: list[dict[str, object]] = []
     for row in rows:
         preview.total_rows += 1
         try:
@@ -101,27 +138,17 @@ def _preview_pure_pass(rows: Iterable[LegacyNsfwRow]) -> tuple[ImportPreview, li
             continue
         for identity_key in identity_keys:
             source_identities[identity_key] = (row.row_number, payload_key)
-        staging_payloads.append(_staging_row_payload(row.row_number, normalized, identity))
+        yield row.row_number, normalized, identity
 
     preview.source_rows = preview.total_rows
     preview.valid_rows = preview.total_rows - preview.invalid_rows
     preview.duplicate_source_magnet_groups = sum(1 for count in source_magnets.values() if count > 1)
-    return preview, staging_payloads
 
 
-async def _classify_staging_into_preview(pool, preview: ImportPreview, staging_payloads: list[dict[str, object]]) -> None:
-    """把存活行落成临时 staging.db，只读跑批量分类 SQL，回填 preview 的
+async def _classify_staging_into_preview(pool, preview: ImportPreview, staging_path: Path) -> None:
+    """对已写好存活行的临时 staging.db 只读跑批量分类 SQL，回填 preview 的
     insert/update/skip/stale 与库内 identity 冲突。全程 O(1) 次 DB 连接、不写库。"""
-    staging_dir = Path(tempfile.mkdtemp(prefix="import-preview-"))
-    staging_path = staging_dir / "preview-stage.db"
-    try:
-        # 建 staging.db 是同步 sqlite 批量写（存活行可达数十万），放线程池避免阻塞事件循环。
-        await asyncio.to_thread(create_import_staging, staging_path, staging_payloads)
-        stats = await _classify_staged_rows(pool, staging_path)
-    finally:
-        staging_path.unlink(missing_ok=True)
-        with contextlib.suppress(OSError):
-            staging_dir.rmdir()
+    stats = await _classify_staged_rows(pool, staging_path)
     conflicts = stats.get("conflicts") or []
     for conflict in conflicts:
         preview.conflict_rows += 1
@@ -245,7 +272,13 @@ def _source_identity_keys(*, source: str, identity) -> list[tuple[object, ...]]:
     return keys
 
 
-def _normalized_payload_key(row, identity) -> str:
+def _normalized_payload_key(row, identity) -> bytes:
+    """一行规范化内容的 16 字节摘要，只用来比源文件里同一身份的两行是否等价。
+    原来直接存整行 JSON，42 万行读取阶段要多占 800 MB 多。"""
+    return hashlib.blake2b(_normalized_payload_text(row, identity).encode("utf-8", "surrogatepass"), digest_size=16).digest()
+
+
+def _normalized_payload_text(row, identity) -> str:
     return json.dumps(
         {
             "source": row.source,
@@ -329,13 +362,14 @@ async def run_preview_job(runtime, job_id: str) -> ImportPreview:
     # reading / analyzing 都是一整块重活，中途不推进行数；total_rows=None 让前端走不确定态，
     # 不报 0/N（停在 0% 十几秒）也不报 N/N（还要分析几十秒就显示 100%）。
     await runtime.jobs.mark_running(job_id, phase="reading", progress_rows=0, total_rows=None)
-    # reading：读源文件 + 纯 Python 一次遍历（normalize/identity/源内冲突/非法行），产出存活行 staging payload。
-    # 读文件 + 41万行遍历是纯同步 CPU/IO（实测 15s+），必须放线程池，否则整段焊死事件循环、拖垮轮询。
-    read_result, preview, staging_payloads = await asyncio.to_thread(_read_and_pure_pass, session)
-    # analyzing：attach staging + 一条批量 JOIN 只读分类，回填 insert/update/skip/stale 与库内 identity 冲突。
-    if staging_payloads:
-        await runtime.jobs.mark_running(job_id, phase="analyzing", progress_rows=0, total_rows=None)
-        await _classify_staging_into_preview(runtime.pool, preview, staging_payloads)
+    with _preview_staging_path() as staging_path:
+        # reading：读源文件 + 纯 Python 一次遍历（normalize/identity/源内冲突/非法行），存活行边读边写进临时 staging。
+        # 读文件 + 41万行遍历是纯同步 CPU/IO（实测 15s+），必须放线程池，否则整段焊死事件循环、拖垮轮询。
+        read_result, preview, staged_rows = await asyncio.to_thread(_read_and_stage_preview, session, staging_path)
+        # analyzing：attach staging + 一条批量 JOIN 只读分类，回填 insert/update/skip/stale 与库内 identity 冲突。
+        if staged_rows:
+            await runtime.jobs.mark_running(job_id, phase="analyzing", progress_rows=0, total_rows=None)
+            await _classify_staging_into_preview(runtime.pool, preview, staging_path)
     preview.import_id = job.import_id
     preview.file_name = session.original_filename
     preview.file_type = session.file_type
@@ -776,23 +810,23 @@ def _read_session_rows(session) -> Iterable[LegacyNsfwRow]:
     return _read_session_result(session).rows
 
 
-def _read_and_pure_pass(session):
-    """preview 侧的同步重活：读源文件 + 纯 Python 一次遍历。整段在线程里跑（见 run_preview_job）。
+def _read_and_stage_preview(session, staging_path: Path):
+    """preview 侧的同步重活：读源文件 + 纯 Python 一次遍历，存活行边读边写进 staging_path。
+    整段在线程里跑（见 run_preview_job）。
 
-    返回 (read_result, preview, staging_payloads)：read_result 供 warnings 回填，
-    preview/staging_payloads 供后续 analyzing 分类。生成器一次消费到底，线程内完成。"""
+    返回 (read_result, preview, staged_rows)：read_result 供 warnings 回填，staged_rows 为 0 时不用分类。"""
     read_result = _read_session_result(session)
-    preview, staging_payloads = _preview_pure_pass(read_result.rows)
-    return read_result, preview, staging_payloads
+    preview, staged_rows = _stage_preview_survivors(read_result.rows, staging_path)
+    return read_result, preview, staged_rows
 
 
 def _read_and_pure_pass_for_apply(session):
     """apply 侧的同步重活：读源文件 + 纯 Python 一次遍历，返回 (preview, warnings)。
 
-    apply 只需 preview 的 blocked/source_rows/dup/sources 与 read 警告，不需要 staging_payloads
+    apply 只需 preview 的 blocked/source_rows/dup/sources 与 read 警告，不拼 staging 内容
     （staging 由 _build_apply_staging_file 另行重读源文件构建）。整段在线程里跑（见 run_import_job）。"""
     read_result = _read_session_result(session)
-    preview, _ = _preview_pure_pass(read_result.rows)
+    preview = _preview_pure_pass(read_result.rows)
     return preview, list(read_result.warnings)
 
 

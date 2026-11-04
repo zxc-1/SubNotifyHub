@@ -208,22 +208,23 @@ async def test_apply_runs_reading_and_staging_off_event_loop(tmp_path: Path, mon
 
 
 async def test_preview_runs_reading_and_staging_off_event_loop(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """同理 preview job：reading(_preview_pure_pass) + 分类前的 create_import_staging 也不得阻塞事件循环。"""
+    """同理 preview job：reading(_scan_source_rows，边读边写 staging) + create_import_staging 也不得阻塞事件循环。"""
     loop_thread = threading.get_ident()
     observed: dict[str, int] = {}
 
-    real_pure_pass = import_service._preview_pure_pass
+    real_scan = import_service._scan_source_rows
     real_create_staging = import_service.create_import_staging
 
-    def _record_pure_pass(rows):  # noqa: ANN001
+    def _record_scan(rows, preview):  # noqa: ANN001
+        # 生成器：在真正开始逐行读取时记线程，而不是在拿到生成器对象时
         observed["pure_pass"] = threading.get_ident()
-        return real_pure_pass(rows)
+        yield from real_scan(rows, preview)
 
     def _record_create_staging(path, rows):  # noqa: ANN001
         observed["staging"] = threading.get_ident()
         return real_create_staging(path, rows)
 
-    monkeypatch.setattr(import_service, "_preview_pure_pass", _record_pure_pass)
+    monkeypatch.setattr(import_service, "_scan_source_rows", _record_scan)
     monkeypatch.setattr(import_service, "create_import_staging", _record_create_staging)
 
     pool = await create_sqlite_pool(str(tmp_path / "crawler.db"))
@@ -576,3 +577,116 @@ async def test_backup_cleanup_failure_does_not_fail_the_import(tmp_path: Path, m
     # 删不掉的那份留着，其余照删
     assert _backups(tmp_path) == sorted([done.result.backup_name, old[1], old[2], old[3]])
     await runtime.shutdown()
+
+
+# ---------------------------------------------------------------------------
+# F. 读取阶段别把整份导出攒在内存里：真实 42 万行库预检峰值 2.9 GB（拿整行 JSON 当
+#    「源内同一身份是否等价」的比较键，再把存活行的 staging 内容攒成列表），单容器里
+#    能把整个进程挤出内存，GC 一次停顿 300-450 ms 也卡住同进程的接口。
+# ---------------------------------------------------------------------------
+
+
+def _legacy_csv(rows: int, *, title: str = "Title") -> bytes:
+    lines = [b"website,title,tid,magnet,detail_url,sub_type"]
+    for index in range(1, rows + 1):
+        tid = 4_000_000 + index
+        lines.append(
+            f"sehuatang,{title} {index},{tid},magnet:?xt=urn:btih:{index:040x},https://www.sehuatang.org/forum.php?mod=viewthread&tid={tid},movie".encode()
+        )
+    return b"\n".join(lines) + b"\n"
+
+
+async def test_preview_streams_rows_into_staging_while_reading(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """预检要边读边写临时 staging，不先把存活行攒成列表再整批写。"""
+    read_count = 0
+    seen: dict[str, object] = {}
+    real_reader = import_service.read_legacy_nsfw_csv
+    real_create_staging = import_service.create_import_staging
+
+    def _counting_reader(path, *, original_filename):  # noqa: ANN001
+        result = real_reader(path, original_filename=original_filename)
+        inner = result.rows
+
+        def _rows():
+            nonlocal read_count
+            for row in inner:
+                read_count += 1
+                yield row
+
+        result.rows = _rows()
+        return result
+
+    def _spy_create_staging(path, rows):  # noqa: ANN001
+        seen["materialized"] = isinstance(rows, list)
+        iterator = iter(rows)
+        first = next(iterator, None)
+        seen["read_before_first_staged"] = read_count
+        return real_create_staging(path, _chain(first, iterator))
+
+    def _chain(first, iterator):  # noqa: ANN001
+        if first is not None:
+            yield first
+        yield from iterator
+
+    monkeypatch.setattr(import_service, "read_legacy_nsfw_csv", _counting_reader)
+    monkeypatch.setattr(import_service, "create_import_staging", _spy_create_staging)
+    pool = await create_sqlite_pool(str(tmp_path / "crawler.db"))
+    await run_ddl(pool, Path("crawler/db/ddl_sqlite.sql"))
+    runtime = ImportRuntime(pool=pool, tmp_dir=tmp_path / "imports", max_bytes=1024 * 1024)
+    await runtime.start()
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(crawler_import=runtime)))
+
+    preview = await _preview_via_job(request, UploadFile(filename="legacy.csv", file=BytesIO(_legacy_csv(5))))
+
+    assert preview.insert_rows == 5
+    assert seen == {"materialized": False, "read_before_first_staged": 1}
+    await runtime.shutdown()
+
+
+async def test_apply_builds_each_staging_row_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """apply 读取阶段只要计数（重复、冲突、来源分布），staging 内容在建临时库时才拼；
+    原来读取阶段每行先拼一遍 JSON 再整批丢掉。"""
+    pool = await create_sqlite_pool(str(tmp_path / "crawler.db"))
+    await run_ddl(pool, Path("crawler/db/ddl_sqlite.sql"))
+    runtime = ImportRuntime(pool=pool, tmp_dir=tmp_path / "imports", max_bytes=1024 * 1024)
+    await runtime.start()
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(crawler_import=runtime)))
+    preview = await _preview_via_job(request, UploadFile(filename="legacy.csv", file=BytesIO(_legacy_csv(5))))
+    built = 0
+    real_payload = import_service._staging_row_payload
+
+    def _counting_payload(*args, **kwargs):  # noqa: ANN002, ANN003
+        nonlocal built
+        built += 1
+        return real_payload(*args, **kwargs)
+
+    monkeypatch.setattr(import_service, "_staging_row_payload", _counting_payload)
+    job = await submit_apply_job(runtime, preview.import_id, confirm=True)
+    await runtime.worker.join()
+
+    done = runtime.jobs.get(job.job_id)
+    assert done.status == "succeeded", done.error
+    assert done.result.insert_rows == 5
+    assert built == 5
+    await runtime.shutdown()
+
+
+async def test_reading_pass_keeps_a_digest_not_the_whole_row_per_identity(tmp_path: Path) -> None:
+    """判断源文件里同一身份的两行是否等价，只需要留每行内容的摘要，不用留整行。
+    每行 4 KB 标题、2000 行（约 8 MB 内容）读完，Python 侧峰值不该跟着内容涨。"""
+    import tracemalloc
+
+    csv_path = tmp_path / "legacy.csv"
+    csv_path.write_bytes(_legacy_csv(2000, title="x" * 4000))
+    session = SimpleNamespace(source_path=csv_path, file_type="csv", original_filename="legacy.csv")
+
+    tracemalloc.start()
+    try:
+        preview, _warnings = import_service._read_and_pure_pass_for_apply(session)
+        _current, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert preview.valid_rows == 2000
+    assert preview.duplicate_identity_rows == 0 and preview.blocked is False
+    assert peak < 4 * 1024 * 1024, f"reading pass peaked at {peak / 1024 / 1024:.1f} MB for 8 MB of row content"
