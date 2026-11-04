@@ -17,5 +17,5 @@ async def include_current_once_after_subscribe(*, chat_id: int, list_key: str, l
     return await run_include_current_once_after_subscribe(chat_id=chat_id, list_key=list_key, limit=limit)
 
 
-async def backfill_next_page(*, chat_id: int, list_key: str, explicit_start: Optional[int] = None) -> Dict[str, Any]:
-    return await run_backfill_next_page(chat_id=chat_id, list_key=list_key, explicit_start=explicit_start)
+async def backfill_next_page(*, chat_id: int, list_key: str, explicit_start: Optional[int] = None, count: Optional[int] = None) -> Dict[str, Any]:
+    return await run_backfill_next_page(chat_id=chat_id, list_key=list_key, explicit_start=explicit_start, count=count)

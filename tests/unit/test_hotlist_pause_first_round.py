@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -289,3 +290,104 @@ async def test_pause_only_affects_the_paused_subscriber(ext: Externals) -> None:
 
     assert created_before_resume == ["101", "102", "103"], "另一个订阅不受暂停影响，照常建"
     assert sorted(ext.created) == ["101", "102", "103"], "恢复后不重复建：这些条目已由另一个订阅尝试过（尝试记录按榜单+条目共享）"
+
+
+# ---------------------------------------------------------------- 网页新建订阅：首轮只追新、可选带上当前前 N 名、重复添加不覆盖
+
+
+async def _drain_background_tasks() -> None:
+    current = asyncio.current_task()
+    pending = [task for task in asyncio.all_tasks() if task is not current and not task.done()]
+    if pending:
+        await asyncio.gather(*pending, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_web_new_subscription_tracks_only_items_added_after_subscribing(ext: Externals) -> None:
+    from services.hotlist.usecases import HotlistUsecase
+
+    result = await HotlistUsecase().add_subscription(chat_id=CHAT_ID, list_url=LIST_KEY, filters={"auto_rules": {}})
+    await _drain_background_tasks()
+
+    assert result["already_subscribed"] is False
+    filters = _filters()
+    assert filters["sub_policy"] == "new_only"
+    assert filters["baseline_ready"] is True, "基线在后台做完"
+    await _poll()
+    assert ext.created == [], "订阅时已在榜上的条目不建"
+
+    ext.douban.items.append(("104", "订阅后上榜"))
+    await _poll()
+    assert ext.created == ["104"]
+
+
+@pytest.mark.asyncio
+async def test_re_adding_existing_subscription_keeps_progress_and_rules(ext: Externals) -> None:
+    from services.hotlist.usecases import HotlistUsecase
+
+    kept = {"auto_rules": {"media": "movie"}, "backfill_cursor": 40, "page_size": 20, "baseline_ready": True, "notify_new_items": False}
+    _subscribe(dict(kept))
+
+    result = await HotlistUsecase().add_subscription(chat_id=CHAT_ID, list_url=LIST_KEY, filters={"auto_rules": {}}, include_current=5)
+    await _drain_background_tasks()
+
+    assert result["already_subscribed"] is True
+    assert _filters() == kept, "进度、规则和暂停状态都不变"
+    assert ext.created == [], "已订阅时不处理当前榜单"
+
+
+@pytest.mark.asyncio
+async def test_include_current_processes_top_n_through_rules_and_keeps_page_size(ext: Externals) -> None:
+    from services.hotlist.usecases import HotlistUsecase
+
+    result = await HotlistUsecase().add_subscription(chat_id=CHAT_ID, list_url=LIST_KEY, filters={"auto_rules": {}}, include_current=2)
+
+    assert sorted(ext.created) == ["101", "102"]
+    assert result["include_current"]["created_ok"] == 2
+    filters = _filters()
+    assert filters["backfill_cursor"] == 2, "下次补抓从第 3 名接着"
+    assert filters["page_size"] == 20, "前 N 名不改每页条数"
+    assert filters["baseline_ready"] is True
+
+    await _poll()
+    assert sorted(ext.created) == ["101", "102"], "第 3 名属于订阅时的基线，轮询不补建"
+
+
+@pytest.mark.asyncio
+async def test_include_current_follows_subscription_rules(ext: Externals) -> None:
+    from services.hotlist.usecases import HotlistUsecase
+
+    await HotlistUsecase().add_subscription(chat_id=CHAT_ID, list_url=LIST_KEY, filters={"auto_rules": {}, "top_n": 1}, include_current=3)
+
+    assert ext.created == ["101"], "订阅规则只要第 1 名"
+
+
+@pytest.mark.parametrize(("raw", "expected"), [(None, 0), ("", 0), ("abc", 0), (-3, 0), (0, 0), (7, 7), ("12", 12), (80, 50)])
+def test_include_current_is_clamped_to_zero_to_fifty(raw: Any, expected: int) -> None:
+    from services.hotlist.usecases import clamp_include_current
+
+    assert clamp_include_current(raw) == expected
+
+
+def test_add_endpoint_passes_include_current_and_reports_already_subscribed(real_db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HOTLIST_ENABLED", "false")
+    reload_settings()
+    seen_calls: list[dict[str, Any]] = []
+
+    async def _add(self: Any, **kwargs: Any) -> dict[str, Any]:
+        seen_calls.append(kwargs)
+        return {"already_subscribed": True}
+
+    from services.hotlist.usecases import HotlistUsecase
+
+    monkeypatch.setattr(HotlistUsecase, "add_subscription", _add)
+    app = create_app()
+    app.dependency_overrides[get_admin_user] = _admin_user
+    with TestClient(app) as client:
+        resp = client.post("/admin/api/hotlist/add", json={"chat_id": CHAT_ID, "list_key": LIST_KEY, "include_current": 10})
+
+    assert resp.status_code == 200, resp.text
+    payload = resp.json()
+    data = payload["data"] if payload.get("success") is True else payload
+    assert data["already_subscribed"] is True
+    assert seen_calls[0]["include_current"] == 10

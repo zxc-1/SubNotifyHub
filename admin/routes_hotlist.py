@@ -379,7 +379,8 @@ async def admin_hotlist_add(request: Request, user: str = Depends(get_admin_user
     list_url = str(body.get("url") or body.get("list_url") or body.get("list_key") or "")
     mode = str(body.get("mode") or "incremental")
     filters = body.get("filters") if isinstance(body.get("filters"), dict) else None
-    return await _uc.add_subscription(chat_id=chat_id, list_url=list_url, mode=mode, filters=filters)
+    # include_current：新订阅时同时按规则处理当前榜单前 N 名（0 = 只追之后上榜的）；已订阅时忽略
+    return await _uc.add_subscription(chat_id=chat_id, list_url=list_url, mode=mode, filters=filters, include_current=body.get("include_current") or 0)
 
 
 @router.post("/admin/api/hotlist/delete", response_class=JSONResponse)

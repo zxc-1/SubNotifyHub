@@ -15,6 +15,26 @@ _BACKFILL_FAILURES: Dict[str, tuple[int, str]] = {
     "FETCH_FAILED": (status.HTTP_502_BAD_GATEWAY, "抓取榜单失败，请稍后重试"),
 }
 
+# 新订阅的首轮状态，与 TG（tg_bot/features/hotlist/commands.py）一致：只追订阅之后上榜的，先做基线
+_FIRST_ROUND_FILTERS: Dict[str, Any] = {
+    "sub_policy": "new_only",
+    "page_size": 20,
+    "baseline_pages": 1,
+    "backfill_cursor": 0,
+    "baseline_ready": False,
+    "baseline_attempts": 0,
+}
+INCLUDE_CURRENT_MAX = 50
+
+
+def clamp_include_current(raw: Any) -> int:
+    """新订阅时「同时处理当前榜单前 N 名」的 N：非法值按 0（不处理），上限 INCLUDE_CURRENT_MAX。"""
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return 0
+    return max(0, min(INCLUDE_CURRENT_MAX, value))
+
 
 class HotlistUsecase:
     async def list_subscriptions(self, chat_id: int | None) -> Dict[str, Any]:
@@ -27,7 +47,16 @@ class HotlistUsecase:
         log_ok("✅ 热榜订阅：列表获取完成")
         return {"items": subs}
 
-    async def add_subscription(self, *, chat_id: int, list_url: str, mode: str = "incremental", filters: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    async def add_subscription(
+        self,
+        *,
+        chat_id: int,
+        list_url: str,
+        mode: str = "incremental",
+        filters: Optional[Dict[str, Any]] = None,
+        include_current: int = 0,
+    ) -> Dict[str, Any]:
+        """新建订阅：只追之后上榜的（先做基线）；include_current>0 时再按订阅规则处理当前前 N 名。已订阅则原样保留，不覆盖进度和规则。"""
         log_run("▶️ 热榜订阅：新增订阅")
         if not str(list_url or "").strip():
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="missing list_url")
@@ -35,12 +64,22 @@ class HotlistUsecase:
         list_key = extract_list_key(raw) or raw
         normalized_url = canonical_list_url(list_key) or raw
         try:
-            hotlist_store.upsert_subscription(chat_id=chat_id, list_key=list_key, list_url=normalized_url, mode=mode, filters=filters)
+            if hotlist_store.get_subscription(chat_id=chat_id, list_key=list_key):
+                log_ok("✅ 热榜订阅：已订阅过，保留原有进度和规则")
+                return {"already_subscribed": True, "list_key": list_key}
+            first_round = {**dict(filters or {}), **_FIRST_ROUND_FILTERS}
+            hotlist_store.upsert_subscription(chat_id=chat_id, list_key=list_key, list_url=normalized_url, mode=mode, filters=first_round)
         except Exception as e:
             logger.warn_once("热榜订阅：新增订阅失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
             raise HTTPException(status_code=500, detail="failed to add subscription") from e
+        count = clamp_include_current(include_current)
+        result: Dict[str, Any] = {"already_subscribed": False, "list_key": list_key}
+        if count:
+            result["include_current"] = await _run_first_round_with_current(chat_id=chat_id, list_key=list_key, count=count)
+        else:
+            _schedule_baseline(chat_id=chat_id, list_key=list_key)
         log_ok("✅ 热榜订阅：新增成功")
-        return {"ok": True}
+        return result
 
     async def delete_subscription(self, *, chat_id: int, list_key: str) -> Dict[str, Any]:
         log_run("▶️ 热榜订阅：删除订阅")
@@ -84,3 +123,30 @@ class HotlistUsecase:
             raise HTTPException(status_code=code, detail=detail)
         log_ok("✅ 热榜订阅：补抓下一页完成")
         return {key: value for key, value in result.items() if key != "ok"}
+
+
+def _schedule_baseline(*, chat_id: int, list_key: str) -> None:
+    try:
+        from core.task_registry import create_task_logged
+        from douban_hotlist.backfill import init_baseline_after_subscribe
+
+        create_task_logged(init_baseline_after_subscribe(chat_id=chat_id, list_key=list_key), name="hotlist_baseline")
+    except (ImportError, RuntimeError) as e:
+        # 订阅已建好；基线没排上时下一轮轮询会自己补做（baseline_ready=False 的订阅先记已见、不建订阅）
+        logger.warn_once("热榜订阅：基线任务没能排上，已回退为由下一轮轮询补做基线。建议：查看日志里的原因；不影响订阅本身。", exc=e)
+
+
+async def _run_first_round_with_current(*, chat_id: int, list_key: str, count: int) -> Dict[str, Any]:
+    """先做基线（订阅时的榜单都记为已见），再按订阅规则处理当前前 count 名，和「补抓」走同一条路径。"""
+    from douban_hotlist.backfill import backfill_next_page, init_baseline_after_subscribe
+
+    try:
+        await init_baseline_after_subscribe(chat_id=chat_id, list_key=list_key)
+        result = dict(await backfill_next_page(chat_id=chat_id, list_key=list_key, explicit_start=0, count=count) or {})
+    except Exception as e:
+        logger.warn_once("热榜订阅：处理当前前 N 名失败，订阅已建好。建议：稍后在订阅卡片上手动补抓。", exc=e)
+        return {"error": "处理当前榜单失败，订阅已建好，可以稍后手动补抓"}
+    if not result.get("ok"):
+        reason = str(result.get("reason") or "UNKNOWN")
+        return {"error": _BACKFILL_FAILURES.get(reason, (0, f"处理当前榜单失败（{reason}）"))[1]}
+    return {key: value for key, value in result.items() if key != "ok"}

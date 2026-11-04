@@ -536,7 +536,20 @@ async def _process_backfill_candidates(ctx: HotlistBackfillContext) -> Dict[str,
     return {"created_ok": ok, "created_fail": fail, "skipped": skipped, "attempted": attempted}
 
 
-async def run_backfill_next_page(*, chat_id: int, list_key: str, explicit_start: Optional[int] = None) -> Dict[str, Any]:
+def _backfill_done_text(ctx: HotlistBackfillContext, summary: Dict[str, int], *, next_cursor: int, count: Optional[int]) -> str:
+    title = ctx.list_title or ctx.list_key
+    scope = f"范围：{ctx.start + 1}-{ctx.start + len(ctx.items)}"
+    scope += f"（前 {count} 名）" if count is not None else f"（页大小 {ctx.page_size}）"
+    return (
+        f"📥 补历史完成：{title}\n"
+        f"{scope}\n"
+        f"自动建任务：成功 {summary['created_ok']} / 失败 {summary['created_fail']} / 跳过 {summary['skipped']}\n"
+        f"下一页：{next_cursor + 1}-{next_cursor + ctx.page_size}"
+    )
+
+
+async def run_backfill_next_page(*, chat_id: int, list_key: str, explicit_start: Optional[int] = None, count: Optional[int] = None) -> Dict[str, Any]:
+    """补抓下一页。count 指定时只处理从游标起的 count 条（新订阅的「同时处理当前前 N 名」），游标前进 count，不改存的每页条数。"""
     sub, filters = _load_subscription(chat_id, list_key)
     if not sub:
         return {"ok": False, "reason": "SUB_NOT_FOUND"}
@@ -557,12 +570,13 @@ async def run_backfill_next_page(*, chat_id: int, list_key: str, explicit_start:
         page_size=read_page_size(filters),
         start=max(0, int(explicit_start) if explicit_start is not None else read_backfill_cursor(filters)),
     )
+    fetch_count = ctx.page_size if count is None else max(1, int(count))
     try:
         ctx.list_title, ctx.resolved_url, ctx.items = await _fetch_page(
             list_key=ctx.list_key,
             list_url=ctx.list_url,
             start=ctx.start,
-            count=ctx.page_size,
+            count=fetch_count,
         )
     except Exception as e:
         biz.warn_once("热榜补历史拉取失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
@@ -588,7 +602,7 @@ async def run_backfill_next_page(*, chat_id: int, list_key: str, explicit_start:
         add_seen_many(chat_id=chat_id, list_key=list_key, subject_ids=ctx.candidate_ids, source="backfill")
 
     summary = await _process_backfill_candidates(ctx)
-    next_cursor = ctx.start + ctx.page_size
+    next_cursor = ctx.start + fetch_count
     try:
         patch_subscription_filters(chat_id=chat_id, list_key=list_key, patch={"backfill_cursor": next_cursor, "page_size": ctx.page_size})
     except (TypeError, ValueError) as e:
@@ -599,13 +613,7 @@ async def run_backfill_next_page(*, chat_id: int, list_key: str, explicit_start:
             错误=type(e).__name__,
         )
 
-    await _send_text(
-        chat_id,
-        f"📥 补历史完成：{ctx.list_title or list_key}\n"
-        f"范围：{ctx.start + 1}-{ctx.start + len(ctx.items)}（页大小 {ctx.page_size}）\n"
-        f"自动建任务：成功 {summary['created_ok']} / 失败 {summary['created_fail']} / 跳过 {summary['skipped']}\n"
-        f"下一页：{next_cursor + 1}-{next_cursor + ctx.page_size}",
-    )
+    await _send_text(chat_id, _backfill_done_text(ctx, summary, next_cursor=next_cursor, count=count))
     return {
         "ok": True,
         "list_key": list_key,
