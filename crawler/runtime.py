@@ -6,6 +6,7 @@ import socket
 from datetime import datetime, timezone
 from typing import Any
 
+from core.bool_flags import parse_bool_flag
 from core.data_paths import resolve_file_with_data_fallback
 from core.env_utils import env_bool, env_float, env_int
 from core.exceptions.policy import build_runtime_policy_details
@@ -18,7 +19,7 @@ from crawler.db.sqlite import SQLitePool, SQLiteUnavailable, create_sqlite_pool,
 from crawler.pipeline.run_job import next_backoff_sec, run_job
 from crawler.plans.store import get_plan
 from crawler.queue.jobs import mark_done, mark_failed, mark_heartbeat, pick_one_job, pick_one_job_for_run
-from crawler.runs.store import create_run, try_finalize_run
+from crawler.runs.store import create_run, find_live_scheduled_run, run_creation_lock, try_finalize_run
 from crawler.scheduler.planner import plan_tick
 from web_access.asset_service import get_or_create_asset_service
 from web_access.service import get_or_create_page_service
@@ -36,6 +37,16 @@ def _get_global_pool_lock() -> asyncio.Lock:
 
 class PlanNotFoundError(RuntimeError):
     """`run_plan_once` 在采集计划不存在时抛出的显式异常。"""
+
+
+class PlanRunBusyError(RuntimeError):
+    """该计划的定时 run 还在抓，「立即运行」没有启动（不会再建一个 run 一起抓同一批版块）。"""
+
+    def __init__(self, *, plan_id: str, run_id: str, trigger: str) -> None:
+        super().__init__(f"plan {plan_id} 的定时抓取还在进行（run {run_id}，trigger={trigger}），本次立即运行未启动")
+        self.plan_id = plan_id
+        self.run_id = run_id
+        self.trigger = trigger
 
 
 def _parse_run_after(value: Any) -> datetime | None:
@@ -435,7 +446,10 @@ def manual_runs_waiting(_app_state: Any | None = None) -> int:
 
 
 async def run_plan_once(app_state: Any | None = None, *, plan_id: str) -> dict[str, Any]:
-    """对单个计划立即执行一次；同一进程里的手动运行排队逐个跑，预算从轮到它时才开始算。"""
+    """对单个计划立即执行一次；同一进程里的手动运行排队逐个跑，预算从轮到它时才开始算。
+
+    该计划的定时 run 还在抓时不启动，抛 PlanRunBusyError。
+    """
     gate = _manual_run_gate()
     gate.waiting += 1
     try:
@@ -443,9 +457,38 @@ async def run_plan_once(app_state: Any | None = None, *, plan_id: str) -> dict[s
     finally:
         gate.waiting -= 1
     try:
-        return await _run_plan_once_unlocked(app_state, plan_id=plan_id)
+        result = await _run_plan_once_unlocked(app_state, plan_id=plan_id)
     finally:
         gate.lock.release()
+    # 在日志分组外抛：被拒是正常结果，不该在分组里记成带堆栈的失败
+    busy = result.get("busy_run") if isinstance(result, dict) else None
+    if busy:
+        raise PlanRunBusyError(plan_id=str(plan_id), run_id=str(busy.get("id") or ""), trigger=str(busy.get("trigger") or ""))
+    return result
+
+
+def _queue_workers_active(app_state: Any | None, cfg: Any) -> bool:
+    """本进程有在跑的采集 worker（会去领排队作业）：CrawlerService 起了 worker 循环且采集开关开着。"""
+    return bool(getattr(app_state, "crawler_workers_running", False)) and parse_bool_flag(getattr(cfg, "enabled", False), default=False)
+
+
+async def _create_manual_run(pool: SQLitePool, *, app_state: Any | None, plan: dict[str, Any], cfg: Any) -> tuple[str | None, dict[str, Any] | None]:
+    """建手动 run，返回 (run_id, None)；该计划的定时 run 还在跑时不建，返回 (None, 那个定时 run)。
+
+    和定时 run 共用建 run 的锁：查和建之间定时那边插不进来，定时那边也会看到这里刚建的 run 而跳过。
+    """
+    plan_id = str(plan.get("id") or "")
+    async with run_creation_lock():
+        busy = await find_live_scheduled_run(
+            pool,
+            plan_id=plan_id,
+            workers_active=_queue_workers_active(app_state, cfg),
+            stale_after_s=int(getattr(cfg, "job_stale_timeout_s", 180) or 180),
+        )
+        if busy is not None:
+            return None, busy
+        run_id = await create_run(pool, plan=plan, trigger="manual", scheduled_for=None, trace_id=get_trace_id() or "")
+    return run_id, None
 
 
 async def _run_plan_once_unlocked(app_state: Any | None = None, *, plan_id: str) -> dict[str, Any]:
@@ -490,7 +533,10 @@ async def _run_plan_once_unlocked(app_state: Any | None = None, *, plan_id: str)
         ctx = _build_ctx(cfg)
 
         biz.step("创建 Run 记录")
-        run_id = await create_run(pool, plan=plan, trigger="manual", scheduled_for=None, trace_id=get_trace_id() or "")
+        run_id, busy_run = await _create_manual_run(pool, app_state=app_state, plan=plan, cfg=cfg)
+        if busy_run is not None:
+            biz.set_result("warn", "⚠️ 立即运行未启动：该计划的定时抓取还在进行", 定时run=busy_run["id"], 触发=busy_run["trigger"])
+            return {"ok": False, "plan_id": str(plan_id), "busy_run": busy_run}
         if not run_id:
             raise RuntimeError("failed to create run")
         biz.ok("Run 已创建", run_id=run_id)

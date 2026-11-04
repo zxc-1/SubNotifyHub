@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import asyncio
 import uuid
 from datetime import datetime
 from typing import Any, Callable, Optional
 
 from core.logging import get_biz_logger
+from core.loop_local import loop_local
 
 biz = get_biz_logger(__name__)
 
@@ -27,6 +29,11 @@ def set_on_run_status_change(callback: Callable[[dict[str, Any]], None]) -> None
     _on_run_status_change = callback
 
 
+def run_creation_lock() -> asyncio.Lock:
+    """定时和「立即运行」建 run 前都要拿这把锁：查「有没有在跑的 run」和建 run 之间不能让另一边插进来。"""
+    return loop_local("crawler:runs:creation_lock", asyncio.Lock)
+
+
 async def has_running_run(pool, *, plan_id: str) -> bool:
     row = await pool.fetchone_optional(
         """
@@ -38,6 +45,46 @@ async def has_running_run(pool, *, plan_id: str) -> bool:
         plan_id,
     )
     return bool(row)
+
+
+async def find_live_scheduled_run(pool, *, plan_id: str, workers_active: bool, stale_after_s: int) -> dict[str, Any] | None:
+    """该计划还在跑的定时 run（cron / startup），没有返回 None。「立即运行」建 run 前用它避免两个 run 同时抓同一批版块。
+
+    手动 run 不算：同一进程里的手动运行本来就逐个跑，库里残留的 running 手动 run 只会是崩溃留下的。
+    worker 在跑时，有排队或进行中的作业、或刚建好还没规划出作业，都算还在跑；心跳过期的作业会被 reaper 放回重跑，也算。
+    worker 没在跑（采集关着、或本进程没起 worker）时只认心跳新鲜的进行中作业：排队作业没人会去跑，
+    算进去的话关掉采集后定时 run 剩下的作业会把「立即运行」永远挡住。
+    """
+    row = await pool.fetchone_optional(
+        """
+        SELECT r.id AS id, r.trigger AS trigger, r.started_at AS started_at
+        FROM crawler.crawler_runs r
+        WHERE r.plan_id=$1::uuid
+          AND r.status='running'
+          AND COALESCE(r.trigger, 'manual') <> 'manual'
+          AND (
+            EXISTS (
+              SELECT 1 FROM crawler.crawler_jobs j
+              WHERE j.run_id = r.id AND j.status = 'running'
+                AND j.heartbeat_at >= now() - make_interval(secs => $2)
+            )
+            OR ($3 = 1 AND EXISTS (
+              SELECT 1 FROM crawler.crawler_jobs j
+              WHERE j.run_id = r.id AND j.status IN ('pending', 'running')
+            ))
+            OR ($3 = 1 AND r.updated_at >= now() - make_interval(secs => $2)
+                AND NOT EXISTS (SELECT 1 FROM crawler.crawler_jobs j WHERE j.run_id = r.id))
+          )
+        ORDER BY r.started_at DESC
+        LIMIT 1
+        """,
+        plan_id,
+        int(stale_after_s),
+        1 if workers_active else 0,
+    )
+    if not row:
+        return None
+    return {"id": str(row.get("id")), "trigger": str(row.get("trigger") or ""), "started_at": row.get("started_at")}
 
 
 async def create_run(

@@ -692,7 +692,8 @@ export const useCrawlerStore = defineStore('crawler', () => {
 
   // 立即运行：后端同步跑完才返回，同一进程里的手动运行按到达顺序排队逐个跑。
   // running=true 表示没等到结果（超时 / 切页取消），抓取仍在后台进行或排队。
-  async function runTask(id: string): Promise<{ ok: boolean; got?: number; detail?: string; running?: boolean }> {
+  // busy=true 表示该计划的定时抓取还在进行，后端没有再起一个 run（同样算还在后台抓）。
+  async function runTask(id: string): Promise<{ ok: boolean; got?: number; detail?: string; running?: boolean; busy?: boolean }> {
     pendingRuns.add(id)
     // 不等结果先查一次「正在抓取」，及时出现（不依赖 WebSocket 推送）；同时点多个只查一次
     if (_liveKickTimer == null) {
@@ -719,6 +720,8 @@ export const useCrawlerStore = defineStore('crawler', () => {
         }
         return { ok: true, running: true }
       }
+      // 「正在抓取」照常由上面的先行查询刷新，定时 run 跑完时推送会更新任务卡
+      if (err instanceof ApiError && err.code === 'PLAN_RUN_BUSY') return { ok: true, running: true, busy: true }
       return { ok: false, detail: describeError(err) }
     } finally {
       // 超时 / 取消时后端仍会跑完；排队个数以后端的 queued 为准，这里不再挂着

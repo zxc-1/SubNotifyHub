@@ -206,6 +206,33 @@ async def test_plan_run_requires_confirmation_and_runs_bound_plan_id(
 
 
 @pytest.mark.asyncio
+async def test_plan_run_reports_busy_scheduled_run_instead_of_generic_failure(
+    monkeypatch: pytest.MonkeyPatch,
+    capture_tg: tuple[list[dict[str, Any]], list[dict[str, Any]], list[tuple[str, str]]],
+) -> None:
+    # 定时 run 还在抓时不启动：告诉用户原因，而不是「❌ 操作失败，请稍后重试」
+    import crawler.runtime as crawler_runtime
+
+    edits, sends, _answers = capture_tg
+
+    async def _get_plan(plan_id: str) -> dict[str, Any]:
+        return {"id": plan_id, "name": "定时计划", "sources": ["sehuatang"], "sections": {}, "keywords": [], "page_limit": 9, "freq": "daily"}
+
+    async def _busy(plan_id: str) -> dict[str, Any]:
+        raise crawler_runtime.PlanRunBusyError(plan_id=plan_id, run_id="run-cron-1", trigger="cron")
+
+    monkeypatch.setattr(handlers, "_get_plan_for_tg", _get_plan, raising=False)
+    monkeypatch.setattr(handlers, "_run_plan_once_for_tg", _busy, raising=False)
+
+    await handlers.process_crawler_callback(_callback(pack("tgc:", "plan_run", {"id": "plan-1"})))
+
+    assert sends == []
+    assert "定时抓取还在进行" in edits[-1]["text"]
+    assert "定时计划" in edits[-1]["text"]
+    assert "📄 返回计划详情" in str(edits[-1]["reply_markup"])
+
+
+@pytest.mark.asyncio
 async def test_plan_run_paths_never_call_legacy_run_once_none(
     monkeypatch: pytest.MonkeyPatch,
     capture_tg: tuple[list[dict[str, Any]], list[dict[str, Any]], list[tuple[str, str]]],

@@ -126,6 +126,35 @@ async def test_run_plan_once_maps_plan_not_found_to_404(monkeypatch: pytest.Monk
 
 
 @pytest.mark.asyncio
+async def test_run_plan_once_reports_busy_scheduled_run_without_error_or_notification(monkeypatch: pytest.MonkeyPatch) -> None:
+    # 定时 run 还在抓时「立即运行」没有启动：是正常结果（不是 500），也不发「采集完成」通知
+    import crawler.notify as crawler_notify
+    import crawler.runtime as crawler_runtime
+
+    sent: list[str] = []
+
+    async def _busy(_app_state: Any, *, plan_id: str) -> dict[str, Any]:
+        raise crawler_runtime.PlanRunBusyError(plan_id=plan_id, run_id="run-cron-1", trigger="cron")
+
+    async def _fake_send_tg(text: str) -> None:
+        sent.append(text)
+
+    monkeypatch.setattr(crawler_runtime, "run_plan_once", _busy)
+    monkeypatch.setattr(crawler_notify, "send_tg", _fake_send_tg)
+
+    resp = await run_handlers.run_plan_once(
+        run_service=_build_run_service(request=_make_request(), resp_ok=_resp_ok),
+        plan_id="plan-busy",
+    )
+
+    assert resp["ok"] is False
+    assert resp["error"]["code"] == "PLAN_RUN_BUSY"
+    assert "定时抓取还在进行" in resp["error"]["message"]
+    assert resp["error"]["details"] == {"run_id": "run-cron-1", "trigger": "cron"}
+    assert sent == []
+
+
+@pytest.mark.asyncio
 async def test_run_plan_once_maps_runtime_import_failure_to_500(monkeypatch: pytest.MonkeyPatch) -> None:
     original_import = builtins.__import__
 

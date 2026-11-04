@@ -109,10 +109,19 @@ class MockAbortError extends Error {
 class MockTimeoutError extends Error {
   name = 'TimeoutError'
 }
+class MockApiError extends Error {
+  constructor(
+    message: string,
+    public readonly status: number,
+    public readonly code?: string,
+  ) {
+    super(message)
+  }
+}
 vi.mock('@/api/errors', () => ({
   AbortError: MockAbortError,
   TimeoutError: MockTimeoutError,
-  ApiError: class extends Error {},
+  ApiError: MockApiError,
 }))
 
 const { useCrawlerStore } = await import('@/features/crawler/store')
@@ -741,6 +750,14 @@ describe('useCrawlerStore', () => {
       } finally {
         vi.useRealTimers()
       }
+    })
+
+    // 该计划的定时抓取还在进行时后端不再起一个 run 一起抓（PLAN_RUN_BUSY）：不算失败，抓取确实还在后台
+    it('runTask 遇到定时抓取还在进行时视为仍在后台运行，并标记 busy', async () => {
+      mockApi.tasks.run.mockRejectedValue(new MockApiError('该计划的定时抓取还在进行', 400, 'PLAN_RUN_BUSY'))
+      const store = useCrawlerStore()
+      const result = await store.runTask('t1')
+      expect(result).toEqual({ ok: true, running: true, busy: true })
     })
 
     it('runTask 后端明确报错时仍返回失败', async () => {

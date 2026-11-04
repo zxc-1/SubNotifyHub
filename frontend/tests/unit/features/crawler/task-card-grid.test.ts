@@ -40,7 +40,7 @@ vi.mock('@/features/crawler/api', () => ({ useCrawlerApi: () => mockApi, IMPORT_
 
 const { useCrawlerStore } = await import('@/features/crawler/store')
 const TaskCardGrid = (await import('@/features/crawler/components/tasks/TaskCardGrid.vue')).default
-const { TimeoutError } = await import('@/api/errors')
+const { ApiError, TimeoutError } = await import('@/api/errors')
 
 function mk(id: string, over: Record<string, unknown> = {}) {
   return {
@@ -185,6 +185,28 @@ describe('TaskCardGrid', () => {
     await flushPromises()
     expect(mockApi.tasks.run).toHaveBeenCalledTimes(3)
     expect(toast.error).toHaveBeenCalledWith('批量运行：1 个完成，1 个失败，1 个还在后台抓取')
+  })
+
+  // 定时抓取还在进行时后端不重复起 run：提示原因，不报「运行失败」
+  it('定时抓取还在进行时提示不会重复抓取，不报失败', async () => {
+    mockApi.tasks.run.mockRejectedValue(new ApiError('该计划的定时抓取还在进行', 400, 'PLAN_RUN_BUSY'))
+    const { w } = setup([mk('a')])
+    await w.get('[data-act="run"]').trigger('click')
+    await flushPromises()
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(toast.info).toHaveBeenLastCalledWith('「任务a」的定时抓取还在进行，这次不会重复抓，跑完后任务卡会自动更新')
+  })
+
+  it('批量运行里遇到定时抓取还在进行的任务，算作还在后台，不算失败', async () => {
+    mockApi.tasks.run.mockResolvedValueOnce({ got: 1 }).mockRejectedValueOnce(new ApiError('该计划的定时抓取还在进行', 400, 'PLAN_RUN_BUSY'))
+    mockApi.tasks.list.mockResolvedValue([mk('a'), mk('b')])
+    const { w } = setup([mk('a'), mk('b')])
+    await w.get('[data-test="tasks-select-mode"]').trigger('click')
+    await w.get('#bulkBar [data-bulk="all"]').trigger('click')
+    await w.get('#bulkBar [data-bulk="run"]').trigger('click')
+    await flushPromises()
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(toast.info).toHaveBeenLastCalledWith('批量运行：1 个完成，1 个还在后台抓取')
   })
 
   it('批量运行没有失败、但有的还在后台时不提示「完成」', async () => {
