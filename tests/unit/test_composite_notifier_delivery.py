@@ -288,3 +288,237 @@ async def test_a_channel_cancelled_mid_send_does_not_leave_its_remainder_for_the
         await composite.send(_content())
 
     assert unsent_remainder(caught.value) is None
+
+
+# ---- 演练渠道 dummy：只写日志、什么都不发，它「发成功」不算有人收到 ----
+# 仓库里注册的渠道只有 telegram 和 dummy：NOTIFIER_TYPES=telegram,dummy 时，结果要和只配 telegram 一样
+
+
+def _dry_run() -> Notifier:
+    from notifier.notifiers.base import DummyNotifier
+
+    channel = DummyNotifier()
+    channel._notifier_type = "dummy"  # type: ignore[attr-defined]
+    return channel
+
+
+def _dry_run_pairs(telegram: Notifier) -> list[list[Notifier]]:
+    return [[telegram, _dry_run()], [_dry_run(), telegram]]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("order", [0, 1], ids=["telegram_first", "dummy_first"])
+@pytest.mark.parametrize("parallel", [False, True], ids=["sequential", "parallel"])
+async def test_require_all_a_rejection_next_to_dry_run_stays_a_rejection(parallel: bool, order: int) -> None:
+    # dummy「发成功」不代表有人收到：telegram 明确拒绝就是拒绝，不能包成送达不明（不重试、还让人去 TG 核对）
+    rejected = PermanentNotifyError("Telegram 400: chat not found")
+    composite = CompositeNotifier(_dry_run_pairs(_Channel("telegram", error=rejected))[order], parallel=parallel, require_all=True, timeout_sec=5)
+
+    with pytest.raises(PermanentNotifyError) as caught:
+        await composite.send(_content())
+
+    assert caught.value is rejected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("order", [0, 1], ids=["telegram_first", "dummy_first"])
+@pytest.mark.parametrize("parallel", [False, True], ids=["sequential", "parallel"])
+async def test_require_any_a_failure_next_to_dry_run_is_not_a_success(parallel: bool, order: int) -> None:
+    # require_all=False 时 dummy「发成功」会让整条算发完：telegram 失败了也不重试、不进死信，通知就丢了
+    failed = RetryableNotifyError("Telegram 返回 502", not_delivered=True)
+    composite = CompositeNotifier(_dry_run_pairs(_Channel("telegram", error=failed))[order], parallel=parallel, require_all=False, timeout_sec=5)
+
+    with pytest.raises(RetryableNotifyError) as caught:
+        await composite.send(_content())
+
+    assert caught.value is failed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("order", [0, 1], ids=["telegram_first", "dummy_first"])
+@pytest.mark.parametrize(
+    ("parallel", "require_all"),
+    [(False, True), (False, False), (True, True), (True, False)],
+    ids=["sequential_require_all", "sequential_require_any", "parallel_require_all", "parallel_require_any"],
+)
+async def test_a_partly_sent_telegram_next_to_dry_run_keeps_only_the_unsent_part(parallel: bool, require_all: bool, order: int) -> None:
+    # 只有 telegram 真的往外发：死信留整条的话，补发会把 telegram 已经收到的前一段再发一遍
+    from core.exceptions.base import ExternalServiceError
+    from notifier.errors import mark_unsent_remainder, unsent_remainder
+
+    partly_sent = mark_unsent_remainder(ExternalServiceError("Telegram sendMessage failed: too long（这条通知前面的部分已经发出去了）"), text="第二段")
+    composite = CompositeNotifier(_dry_run_pairs(_Channel("telegram", error=partly_sent))[order], parallel=parallel, require_all=require_all, timeout_sec=5)
+
+    with pytest.raises(ExternalServiceError) as caught:
+        await composite.send(_content())
+
+    assert caught.value is partly_sent
+    assert unsent_remainder(caught.value) == {"text": "第二段", "prefer_text_only": True}
+
+
+@pytest.mark.asyncio
+async def test_worker_deadletter_keeps_only_the_unsent_part_when_the_other_channel_is_dry_run(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from core.exceptions.base import ExternalServiceError
+    from notifier.errors import mark_unsent_remainder
+
+    dl_dir = _use_fast_worker_settings(monkeypatch, tmp_path)
+    partly_sent = mark_unsent_remainder(ExternalServiceError("Telegram sendMessage failed: too long（这条通知前面的部分已经发出去了）"), text="第二段")
+    composite = CompositeNotifier([_Channel("telegram", error=partly_sent), _dry_run()], require_all=True, timeout_sec=5)
+
+    calls = await _run_through_worker(composite)
+
+    assert calls == 1
+    [record] = _deadletters(dl_dir)
+    assert record["partial_sent"] is True
+    assert record["payload"]["text"] == "第二段"
+    assert record["original_payload"]["text"] == "📺 三体 S01E01"
+
+
+@pytest.mark.asyncio
+async def test_a_telegram_cancelled_mid_send_next_to_dry_run_keeps_its_remainder() -> None:
+    # 只有 telegram 真的往外发：取消时它「剩下的部分」就是整条通知剩下的，worker 据此只记剩下的部分
+    from notifier.errors import mark_unsent_remainder, unsent_remainder
+
+    class _CancelledMidSend(_Channel):
+        async def send(self, content: NotificationContent) -> None:
+            raise mark_unsent_remainder(asyncio.CancelledError(), text="第二段")
+
+    composite = CompositeNotifier([_CancelledMidSend("telegram"), _dry_run()], require_all=True, timeout_sec=5)
+
+    with pytest.raises(asyncio.CancelledError) as caught:
+        await composite.send(_content())
+
+    assert unsent_remainder(caught.value) == {"text": "第二段", "prefer_text_only": True}
+
+
+@pytest.mark.asyncio
+async def test_two_real_channels_still_keep_the_whole_notification_when_one_partly_sent() -> None:
+    # 对照：另一个渠道真的会收消息时规则不变，死信留整条
+    from core.exceptions.base import ExternalServiceError
+    from notifier.errors import mark_unsent_remainder, unsent_remainder
+
+    partly_sent = mark_unsent_remainder(ExternalServiceError("Telegram sendMessage failed: too long"), text="第二段")
+    composite = CompositeNotifier([_Channel("bark"), _dry_run(), _Channel("telegram", error=partly_sent)], require_all=True, timeout_sec=5)
+
+    with pytest.raises(RetryableNotifyError) as caught:
+        await composite.send(_content())
+
+    assert unsent_remainder(caught.value) is None
+    assert is_delivery_unknown(caught.value)
+    # dummy 什么都没发，不能写成「已发成功」
+    assert "已发成功：bark；" in str(caught.value)
+
+
+class _CancelledTask(_Channel):
+    """并行时这个渠道的子任务被取消（比如被单独 cancel）：gather 把 CancelledError 当一个结果交回来。"""
+
+    async def send(self, content: NotificationContent) -> None:
+        raise asyncio.CancelledError()
+
+
+_CANCEL_PARTNERS = {
+    "dummy": _dry_run,
+    "bark_503": lambda: _Channel("bark", error=RetryableNotifyError("Bark 返回 503", not_delivered=True)),
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("require_all", [True, False], ids=["require_all", "require_any"])
+@pytest.mark.parametrize("partner", sorted(_CANCEL_PARTNERS))
+async def test_parallel_a_cancelled_channel_task_is_not_raised_as_a_bare_cancel(partner: str, require_all: bool) -> None:
+    # 子任务被取消不是 worker 被取消：原样抛 CancelledError，worker 协程会跟着退出，整个通知队列就停了
+    composite = CompositeNotifier([_CancelledTask("telegram"), _CANCEL_PARTNERS[partner]()], parallel=True, require_all=require_all, timeout_sec=5)
+
+    with pytest.raises(RetryableNotifyError) as caught:
+        await composite.send(_content())
+
+    assert is_delivery_unknown(caught.value), "发到一半被取消说不准有没有发出去"
+    assert "telegram" in str(caught.value)
+
+
+@pytest.mark.asyncio
+async def test_worker_keeps_running_after_a_parallel_channel_task_was_cancelled(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from notifier.worker import NotificationWorker
+
+    dl_dir = _use_fast_worker_settings(monkeypatch, tmp_path)
+    bark = _Channel("bark", error=RetryableNotifyError("Bark 返回 503", not_delivered=True))
+    composite = CompositeNotifier([_CancelledTask("telegram"), bark], parallel=True, require_all=True, timeout_sec=5)
+    handled: list[str] = []
+    second_done = asyncio.Event()
+
+    async def handler(payload: NotificationContent) -> None:
+        handled.append(payload.text or "")
+        if len(handled) == 1:
+            await composite.send(payload)
+        else:
+            second_done.set()
+
+    worker = NotificationWorker(handler=handler)
+    await worker.start()
+    try:
+        assert (await worker.enqueue(NotificationContent(text="第一条"))).ok is True
+        assert (await worker.enqueue(NotificationContent(text="第二条"))).ok is True
+        await asyncio.wait_for(second_done.wait(), timeout=2)
+    finally:
+        await worker.stop()
+
+    assert handled == ["第一条", "第二条"], "第一条的渠道子任务被取消后，worker 还要接着处理第二条"
+    assert [r["reason"] for r in _deadletters(dl_dir)] == ["delivery_unknown"]
+
+
+class _CancelledAfterFirstPart(_Channel):
+    """并行时这个渠道的子任务发出第一段后被取消：取消上挂着「剩下的部分」。"""
+
+    async def send(self, content: NotificationContent) -> None:
+        from notifier.errors import mark_unsent_remainder
+
+        raise mark_unsent_remainder(asyncio.CancelledError(), text="第二段")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("require_all", [True, False], ids=["require_all", "require_any"])
+@pytest.mark.parametrize("order", [0, 1], ids=["telegram_first", "dummy_first"])
+async def test_parallel_a_telegram_cancelled_after_its_first_part_next_to_dry_run_keeps_its_remainder(order: int, require_all: bool) -> None:
+    # 和顺序模式一样：只有 telegram 真的往外发，它「剩下的部分」就是整条通知剩下的，死信只留这一段
+    from notifier.errors import unsent_remainder
+
+    composite = CompositeNotifier(_dry_run_pairs(_CancelledAfterFirstPart("telegram"))[order], parallel=True, require_all=require_all, timeout_sec=5)
+
+    with pytest.raises(RetryableNotifyError) as caught:
+        await composite.send(_content())
+
+    assert is_delivery_unknown(caught.value), "正在发的那一段说不准到没到"
+    assert unsent_remainder(caught.value) == {"text": "第二段", "prefer_text_only": True}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bark", ["bark_ok", "bark_503"])
+async def test_parallel_a_cancelled_telegram_next_to_another_real_channel_keeps_the_whole_notification(bark: str) -> None:
+    # 对照：bark 也真的会收消息，telegram「剩下的部分」代表不了整条通知，死信要留整条
+    from notifier.errors import unsent_remainder
+
+    partner = _Channel("bark") if bark == "bark_ok" else _Channel("bark", error=RetryableNotifyError("Bark 返回 503", not_delivered=True))
+    composite = CompositeNotifier([_CancelledAfterFirstPart("telegram"), partner], parallel=True, require_all=True, timeout_sec=5)
+
+    with pytest.raises(RetryableNotifyError) as caught:
+        await composite.send(_content())
+
+    assert is_delivery_unknown(caught.value)
+    assert unsent_remainder(caught.value) is None
+
+
+@pytest.mark.asyncio
+async def test_worker_deadletter_keeps_only_the_remainder_of_a_parallel_telegram_cancelled_next_to_dry_run(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    dl_dir = _use_fast_worker_settings(monkeypatch, tmp_path)
+    composite = CompositeNotifier([_CancelledAfterFirstPart("telegram"), _dry_run()], parallel=True, require_all=True, timeout_sec=5)
+
+    calls = await _run_through_worker(composite)
+
+    assert calls == 1, "送达不明不自动重发"
+    [record] = _deadletters(dl_dir)
+    assert record["reason"] == "delivery_unknown"
+    assert record["partial_sent"] is True
+    assert record["payload"]["text"] == "第二段"
+    assert record["original_payload"]["text"] == "📺 三体 S01E01"

@@ -21,6 +21,7 @@ import pytest
 from core.exceptions.base import ExternalServiceError
 from domain.models import NotificationContent
 from notifier.errors import RetryableNotifyError, is_delivery_unknown, unsent_remainder
+from notifier.notifiers.base import Notifier
 from notifier.telegram.telegram_notifier import TelegramNotifier
 
 # 形状和 integrations.telegram_client.tg_call_json 的返回一致
@@ -219,7 +220,7 @@ async def _wait_until(predicate: Callable[[], bool], *, timeout: float = 3.0) ->
         await asyncio.sleep(0.01)
 
 
-def _worker(notifier: TelegramNotifier, text: str = TWO_PARTS) -> Any:
+def _worker(notifier: Notifier, text: str = TWO_PARTS) -> Any:
     """真实 worker；handler 和生产一样：通知内容直接发，Emby 回调先生成通知内容再发。"""
     from notifier.worker import NotificationWorker
 
@@ -473,6 +474,37 @@ async def test_worker_cancelled_mid_send_keeps_only_the_rest(dl_dir: Path) -> No
     assert record["reason"] == "delivery_unknown"
     assert record["partial_sent"] is True
     assert "被取消" in record["error"]
+    assert record["original_payload"]["Item"]["Id"] == "ep-1"
+    assert record["payload"]["text"].strip() == PART_B
+    assert record["payload"]["display_title"] == "三体 S01E01"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("parallel", [False, True], ids=["sequential", "parallel"])
+async def test_worker_cancelled_mid_send_next_to_dry_run_keeps_only_the_rest(dl_dir: Path, parallel: bool) -> None:
+    # NOTIFIER_TYPES=telegram,dummy：dummy 只写日志，结果要和只配 telegram 一样。
+    # 并行时 gather 往外抛的是它新建的 CancelledError，telegram 挂在原来那个上的「剩下的部分」不能丢
+    from notifier.notifiers.base import DummyNotifier
+    from notifier.notifiers.composite import CompositeNotifier
+
+    tg = _HangingTelegram()
+    telegram = _notifier(tg)
+    telegram._notifier_type = "telegram"  # type: ignore[attr-defined]
+    dry_run = DummyNotifier()
+    dry_run._notifier_type = "dummy"  # type: ignore[attr-defined]
+    worker = _worker(CompositeNotifier([telegram, dry_run], parallel=parallel, require_all=True, timeout_sec=30))
+    await worker.start()
+    assert (await worker.enqueue(dict(_CALLBACK))).ok is True
+    await _wait_until(lambda: len(tg.calls) == 2)
+
+    for task in worker._workers:
+        task.cancel()
+    await asyncio.wait_for(asyncio.gather(*worker._workers, return_exceptions=True), timeout=5)
+
+    assert all(task.cancelled() for task in worker._workers), "取消要原样往外抛，worker 任务应以取消结束"
+    [record] = _deadletters(dl_dir)
+    assert record["reason"] == "delivery_unknown"
+    assert record["partial_sent"] is True
     assert record["original_payload"]["Item"]["Id"] == "ep-1"
     assert record["payload"]["text"].strip() == PART_B
     assert record["payload"]["display_title"] == "三体 S01E01"

@@ -144,3 +144,10 @@ def clear_unsent_remainder(exc: BaseException) -> None:
     """去掉记下的剩余部分：异常要原样往外抛（比如取消），但这里的剩余部分不能代表整条通知时用。"""
     if hasattr(exc, _UNSENT_REMAINDER_ATTR):
         delattr(exc, _UNSENT_REMAINDER_ATTR)
+
+
+def carry_unsent_remainder(src: BaseException, dst: BaseException) -> None:
+    """往外抛的换成了另一个异常（比如 gather 新建的 CancelledError）：把 src 记下的剩余部分原样挂到 dst 上；src 没有就不动 dst。"""
+    remainder = unsent_remainder(src)
+    if remainder is not None:
+        setattr(dst, _UNSENT_REMAINDER_ATTR, dict(remainder))
