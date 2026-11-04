@@ -290,6 +290,7 @@ input:focus:not(:focus-visible),
  */
 @media (prefers-reduced-transparency: reduce) {
   .topbar,
+  .topbar::before,
   .user-dropdown,
   .nav,
   .iframe-error-inner {
@@ -331,6 +332,33 @@ input:focus:not(:focus-visible),
 
 body.scrolled .topbar {
   box-shadow: var(--shadow-topbar-scrolled);
+}
+
+/* 滚动后的顶部遮罩：顶栏本身无底（#136 起是透明浮岛），内容滚到胶囊之间会和品牌字叠在一起。
+ * 只在 body.scrolled 时淡入一层与页面底色同源的渐隐 + 轻模糊；静止态与原设计逐像素一致。
+ * fixed 铺满视口宽度，z-index:-1 落在顶栏自身内容之下、页面内容之上。 */
+.topbar::before {
+  content: '';
+  position: fixed;
+  inset: 0 0 auto 0;
+  height: calc(env(safe-area-inset-top) + var(--topbar-inset) + var(--control-h) + var(--topbar-padding-y) * 2 + 28px);
+  z-index: -1;
+  pointer-events: none;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--bg) 88%, transparent) 0%,
+    color-mix(in srgb, var(--bg) 70%, transparent) 64%,
+    transparent 100%
+  );
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  -webkit-mask-image: linear-gradient(180deg, #000 64%, transparent);
+  mask-image: linear-gradient(180deg, #000 64%, transparent);
+  opacity: 0;
+  transition: opacity var(--motion-base) var(--easing);
+}
+body.scrolled .topbar::before {
+  opacity: 1;
 }
 
 body.mobile-nav-open .topbar,
@@ -1137,6 +1165,8 @@ body.mobile-nav-open .topbar,
   }
 
   .brand-title {
+    /* inline-flex 下 text-overflow 不生效，文字会在字母中间硬切；版本号此宽度已隐藏，改成块级才能出省略号 */
+    display: block;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;

@@ -35,6 +35,7 @@ from services.netdisk_rapid.native_task_service import NativeTaskServiceMixin, _
 from services.netdisk_rapid.options import RapidBatchOptions, RapidGlobalOptions, build_effective_batch_options
 from services.netdisk_rapid.provider_detector import ShareProviderDetector
 from services.netdisk_rapid.provider_registry import connection_provider_id, require_dynamic_openlist_provider
+from services.netdisk_rapid.recovery import resume_pending_and_interrupted
 from services.netdisk_rapid.task_views import attempt_view, batch_view, batch_view_with_items, task_view
 
 TargetType = Literal["115_normal", "115_open"]
@@ -690,8 +691,10 @@ class NetdiskRapidTaskService(NativeTaskServiceMixin, CreationGuardMixin):
                 item.task_id,
                 TransferAttemptRecord(TransferMode.REJECT, phase="retry_batch", run_no=task.run_no),
             )
-            await self._enqueue(item.task_id)
-            state.enqueued_task_ids.add(item.task_id)
+            await self.store.sync_batch_child(task)
+        # Publish the new batch only after every retry child has its new run.
+        # A delayed old-run sync then reads the prepared child, never an old
+        # cancellation capable of terminating the newly published batch.
         updated = await self.store.update_batch(
             batch.batch_id,
             BatchTaskPatch(
@@ -707,6 +710,13 @@ class NetdiskRapidTaskService(NativeTaskServiceMixin, CreationGuardMixin):
             ),
         )
         state.batch_updated = True
+        for item in reset_items:
+            if not item.task_id:
+                continue
+            await self._enqueue(item.task_id)
+            state.enqueued_task_ids.add(item.task_id)
+        if updated.expansion_status is BatchExpansionStatus.COMPLETED:
+            updated = await self.store.recompute_batch_status(batch.batch_id)
         if self.batch_worker is not None and hasattr(self.batch_worker, "enqueue_batch"):
             await self.batch_worker.enqueue_batch(batch.batch_id)
         return updated
@@ -769,20 +779,16 @@ class NetdiskRapidTaskService(NativeTaskServiceMixin, CreationGuardMixin):
             await self._delete_secret_ref(batch.source_secret_ref)
         return batch_view(updated)
 
-    async def resume_pending_and_interrupted(self) -> tuple[str, ...]:
-        resumed: list[str] = []
-        async for record in self._iter_all_tasks():
-            try:
-                if await self._resume_record(record):
-                    resumed.append(record.task_id)
-            except NetdiskRapidError as exc:
-                await self.store.update_task(record.task_id, TransferTaskPatch(status=TaskStatus.FAILED, error_code=exc.code, error_message=exc.message))
-                await self.store.append_attempt(
-                    record.task_id, TransferAttemptRecord(TransferMode.REJECT, exc.code, exc.message, phase="resume_failed", run_no=record.run_no)
-                )
-        return tuple(resumed)
+    async def resume_pending_and_interrupted(self, *, started_at: datetime | None = None) -> tuple[str, ...]:
+        return await resume_pending_and_interrupted(self, started_at=started_at)
 
     async def _resume_record(self, record) -> bool:
+        owns_run = getattr(self.worker, "owns_run", None)
+        if callable(owns_run) and owns_run(record.task_id, record.run_no):
+            return False
+        latest = await self.store.get_task(record.task_id)
+        if latest != record:
+            return False
         if getattr(self, "native_only", False) and (
             record.source_type != "provider_share_entry"
             or record.target_type != "115_normal"
@@ -1118,15 +1124,7 @@ class NetdiskRapidTaskService(NativeTaskServiceMixin, CreationGuardMixin):
         target_type: TargetType,
         target_cid: str,
     ) -> TransferTaskRecord | None:
-        async for record in self._iter_all_tasks():
-            if (
-                record.batch_id == batch_id
-                and record.source_identity == source_identity
-                and record.target_type == target_type
-                and record.target_cid == target_cid
-            ):
-                return record
-        return None
+        return await self.store.find_batch_task(batch_id=batch_id, source_identity=source_identity, target_type=target_type, target_cid=target_cid)
 
     async def _cancel_batch_children(self, batch_id: str) -> None:
         async for record in self._iter_all_tasks():

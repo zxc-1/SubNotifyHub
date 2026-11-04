@@ -70,6 +70,7 @@ class SpoolStore:
         self.max_bytes = _non_negative_int(max_bytes, "spool max bytes")
         self.min_free_bytes = _non_negative_int(min_free_bytes, "spool minimum free bytes")
         self._disk_usage = disk_usage
+        self._reservations: dict[Path, int] = {}
 
     async def materialize(self, task_id: str, source: ContentHandle, expected_size: int) -> SpoolReady:
         task_dir, part_path, ready_path, metadata_path = self._paths(task_id)
@@ -84,9 +85,7 @@ class SpoolStore:
         self._reject_existing(metadata_path.with_suffix(".json.part"))
         source_size = getattr(source, "size", -1)
         _validate_materialization_sizes(source_size, expected_size)
-        baseline = self._usage_bytes()
-        if expected_size >= 0:
-            self._ensure_capacity(baseline, expected_size)
+        self._reserve(part_path, max(0, expected_size))
 
         written = 0
         digest = hashlib.sha1()
@@ -103,7 +102,9 @@ class SpoolStore:
                         continue
                     if expected_size >= 0 and written + len(data) > expected_size:
                         raise NetdiskRapidError("SPOOL_SIZE_MISMATCH", "source exceeded expected spool size")
-                    self._ensure_capacity(baseline + written, len(data))
+                    if written + len(data) > self._reservations[part_path]:
+                        self._reserve(part_path, written + len(data))
+                    self._ensure_capacity(0, len(data))
                     stream.write(data)
                     digest.update(data)
                     written += len(data)
@@ -125,6 +126,8 @@ class SpoolStore:
             if ready_created and not metadata_path.exists():
                 self._unlink_regular(ready_path, missing_ok=True)
             raise
+        finally:
+            self._reservations.pop(part_path, None)
 
     async def open_ready(self, task_id: str) -> BinaryIO:
         _task_dir, _part_path, ready_path, metadata_path = self._paths(task_id)
@@ -213,6 +216,19 @@ class SpoolStore:
         free = int(self._disk_usage(self.root).free)
         if free - self.min_free_bytes < additional_bytes:
             raise NetdiskRapidError("SPOOL_DISK_SPACE_LOW", "spool minimum free space would be violated")
+
+    def _reserve(self, path: Path, total_bytes: int) -> None:
+        usage = self._usage_bytes()
+        outstanding = 0
+        for active_path, reserved in self._reservations.items():
+            persisted = active_path.stat().st_size if active_path.exists() else 0
+            outstanding += max(0, reserved - persisted)
+        additional = max(0, total_bytes - self._reservations.get(path, 0))
+        self._ensure_capacity(usage + outstanding, additional)
+        free = int(self._disk_usage(self.root).free)
+        if free - self.min_free_bytes < outstanding + additional:
+            raise NetdiskRapidError("SPOOL_DISK_SPACE_LOW", "spool minimum free space would be violated")
+        self._reservations[path] = total_bytes
 
     def _usage_bytes(self) -> int:
         total = 0

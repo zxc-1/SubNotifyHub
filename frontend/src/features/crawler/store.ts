@@ -4,7 +4,7 @@
 import { defineStore } from 'pinia'
 import { computed, reactive, ref } from 'vue'
 import { useAppStore } from '@/stores/app'
-import { AbortError, ApiError } from '@/api/errors'
+import { AbortError, ApiError, TimeoutError } from '@/api/errors'
 import { useWebSocket, type WSEvent } from '@/composables/useWebSocket'
 import { useToast } from '@/composables/useToast'
 import { DEFAULT_SEARCH_PROVIDERS, normalizeSearchProviders, type SearchProvider } from './searchProviders'
@@ -19,6 +19,7 @@ import {
   type ImportJob,
   type ImportPreview,
   type ImportPreviewOptions,
+  type LiveRun,
   type Poster,
   type PosterDetail,
   type SectionStockItem,
@@ -44,6 +45,8 @@ interface WallState {
   total: number
   // 全库 DISTINCT 板块（服务端派生，非配置硬编码），供板块筛选下拉使用。
   sections: string[]
+  // 全库（所有来源）板块库存，只用于给板块 rail 排序。
+  sectionStock: SectionStockItem[]
   filters: {
     time: 'all' | '24h' | '7d'
     query: string
@@ -74,10 +77,16 @@ interface TasksState {
 interface DashState {
   range: DashRange
   data: DashboardData | null
+  // range=day 的数据：24 小时入库与节律钟固定用它，不随趋势档位变化。
+  day: DashboardData | null
   dbSource: string
   dbStock: SectionStockItem[]
   loading: boolean
   error: string | null
+  // 正在跑的 run：整份仪表盘和轻量轮询（/task-dash/live）都会更新它
+  live: LiveRun | null
+  // 后端排队等着跑的手动运行个数（只有轻量轮询带回来）
+  queued: number
 }
 
 function describeError(err: unknown): string {
@@ -104,6 +113,10 @@ function describeError(err: unknown): string {
 }
 function isAbort(err: unknown): boolean {
   return err instanceof AbortError
+}
+// 接口偶尔给出非数组（旧后端 / 兜底 mock 返回 {}），一律按空列表处理，避免下游 reduce/sort 抛错。
+function asArray<T>(value: unknown): T[] {
+  return Array.isArray(value) ? (value as T[]) : []
 }
 
 // 导入向导状态机（与旧 CrawlerImportModal 完全一致的状态集）。
@@ -139,6 +152,9 @@ interface ImportStoreState {
 // Crawler 任务状态变更频道（与后端 core/websocket/channels.py 的 CRAWLER_TASKS 对齐）
 const CRAWLER_TASKS_CHANNEL = 'crawler.tasks'
 const CRAWLER_TASKS_DEGRADED_REFRESH_MS = 5_000
+// 立即运行发出后多久先刷新一次仪表盘；run 状态推送的合并窗口
+const RUN_DASH_KICK_MS = 1_500
+const RUN_PUSH_REFRESH_DEBOUNCE_MS = 300
 
 export const useCrawlerStore = defineStore('crawler', () => {
   const api = useCrawlerApi()
@@ -189,15 +205,19 @@ export const useCrawlerStore = defineStore('crawler', () => {
   let _wsOff: (() => void) | null = null
   let _wsDegradedOff: (() => void) | null = null
   let _degradedTaskRefreshTimer: ReturnType<typeof setInterval> | null = null
+  let _runPushRefreshTimer: ReturnType<typeof setTimeout> | null = null
+  let _liveKickTimer: ReturnType<typeof setTimeout> | null = null
   let _degradedTaskRefreshRunning = false
 
   const wall = reactive<WallState>({
     posters: [],
     total: 0,
     sections: [],
+    sectionStock: [],
     filters: { time: 'all', query: '', emby: 'all', section: '' },
     page: 1,
-    pageSize: 25,
+    // 1400 宽 7 列正好 4 行
+    pageSize: 28,
     loading: false,
     error: null,
     detail: null,
@@ -212,7 +232,8 @@ export const useCrawlerStore = defineStore('crawler', () => {
     filterStatus: '',
     editingId: null,
     page: 1,
-    pageSize: 25,
+    // 卡片网格 3 列（窄屏 2/1 列）的整数倍
+    pageSize: 24,
     loading: false,
     error: null,
   })
@@ -220,10 +241,13 @@ export const useCrawlerStore = defineStore('crawler', () => {
   const dash = reactive<DashState>({
     range: 'month',
     data: null,
+    day: null,
     dbSource: 'sehuatang',
     dbStock: [],
     loading: false,
     error: null,
+    live: null,
+    queued: 0,
   })
 
   // ----- wall -----
@@ -240,10 +264,19 @@ export const useCrawlerStore = defineStore('crawler', () => {
   )
 
   // 板块筛选项：全库 DISTINCT section（服务端派生，非配置硬编码，也非仅当前页）。
-  // 后端 /posters/sections 已归一（section→category COALESCE）并去空，此处按中文排序展示。
-  const wallSections = computed<string[]>(() =>
-    wall.sections.slice().sort((a, b) => a.localeCompare(b, 'zh-Hans-CN')),
-  )
+  // 后端 /posters/sections 已归一（section→category COALESCE）并去空。拿到全库库存后按库存量降序
+  // （最常用的在前），库存里没有的排最后；库存未加载时按中文排序兜底。
+  const wallSections = computed<string[]>(() => {
+    const rank = new Map(wall.sectionStock.map((it) => [it.name, it.value]))
+    return wall.sections.slice().sort((a, b) => {
+      const va = rank.get(a)
+      const vb = rank.get(b)
+      if (va !== undefined && vb !== undefined && va !== vb) return vb - va
+      if (va !== undefined && vb === undefined) return -1
+      if (va === undefined && vb !== undefined) return 1
+      return a.localeCompare(b, 'zh-Hans-CN')
+    })
+  })
 
   let detailOpenRequestSeq = 0
   // 请求序号：快速切筛选/防抖搜索会连发多次 loadPosters，只接受最新一次的结果，
@@ -255,6 +288,15 @@ export const useCrawlerStore = defineStore('crawler', () => {
       wall.sections = await api.posters.sections()
     } catch (err) {
       if (!isAbort(err)) console.warn('loadSections failed:', err)
+    }
+  }
+
+  // 全库板块库存只用于板块 rail 排序；后端 home_json 有服务端缓存，前端再缓存 60s。
+  async function loadSectionStock(): Promise<void> {
+    try {
+      wall.sectionStock = asArray<SectionStockItem>(await api.stats.sectionStock('all'))
+    } catch (err) {
+      if (!isAbort(err)) console.warn('loadSectionStock failed:', err)
     }
   }
 
@@ -562,6 +604,12 @@ export const useCrawlerStore = defineStore('crawler', () => {
     if (ws.state.degraded) startDegradedTaskRefresh()
   }
 
+  // 是否还在跟踪任务状态：任务列表加载成功时订阅推送，离开页面时 dispose 退订。
+  // 离开后才跑完的运行（批量运行逐个 await）据此不再刷新，也不会重新订阅。
+  function watchingTasks(): boolean {
+    return _wsOff != null
+  }
+
   function stopRealtimeTaskUpdates(): void {
     if (_wsOff != null) {
       _wsOff()
@@ -570,6 +618,14 @@ export const useCrawlerStore = defineStore('crawler', () => {
     if (_wsDegradedOff != null) {
       _wsDegradedOff()
       _wsDegradedOff = null
+    }
+    if (_runPushRefreshTimer != null) {
+      clearTimeout(_runPushRefreshTimer)
+      _runPushRefreshTimer = null
+    }
+    if (_liveKickTimer != null) {
+      clearTimeout(_liveKickTimer)
+      _liveKickTimer = null
     }
     stopDegradedTaskRefresh()
   }
@@ -600,21 +656,16 @@ export const useCrawlerStore = defineStore('crawler', () => {
   }
 
   function _onTaskWsEvent(evt: WSEvent): void {
-    // 后端 payload 形如 {task: Task}；type = 'task.updated'
-    const task = (evt.data?.task ?? null) as Task | null
-    if (task == null) return
-    patchTask(task)
-  }
-
-  function patchTask(fresh: Task): void {
-    const idx = tasks.items.findIndex((t) => t.id === fresh.id)
-    if (idx >= 0) {
-      // 合并更新：保留本地字段，只更新后端推送的字段
-      tasks.items[idx] = { ...tasks.items[idx], ...fresh }
-    } else {
-      // 新任务：追加到列表
-      tasks.items = [...tasks.items, fresh]
-    }
+    // 推送的是一次 run 的状态（crawler/websocket_wiring.py：id 是 run_id，另带 plan_id / status /
+    // summary），不是完整任务，不能按 id 合并进任务列表；收到后重新拉取任务和仪表盘。
+    // run 开始和结束各推一次，短时间内连着到时合并成一次刷新。
+    if (evt.data?.task == null) return
+    if (_runPushRefreshTimer != null) clearTimeout(_runPushRefreshTimer)
+    _runPushRefreshTimer = setTimeout(() => {
+      _runPushRefreshTimer = null
+      void loadTasks()
+      void loadDashboard()
+    }, RUN_PUSH_REFRESH_DEBOUNCE_MS)
   }
 
   async function loadMeta(): Promise<void> {
@@ -639,16 +690,39 @@ export const useCrawlerStore = defineStore('crawler', () => {
     }
   }
 
-  async function runTask(id: string): Promise<{ ok: boolean; got?: number; detail?: string }> {
+  // 立即运行：后端同步跑完才返回，同一进程里的手动运行按到达顺序排队逐个跑。
+  // running=true 表示没等到结果（超时 / 切页取消），抓取仍在后台进行或排队。
+  async function runTask(id: string): Promise<{ ok: boolean; got?: number; detail?: string; running?: boolean }> {
+    pendingRuns.add(id)
+    // 不等结果先查一次「正在抓取」，及时出现（不依赖 WebSocket 推送）；同时点多个只查一次
+    if (_liveKickTimer == null) {
+      _liveKickTimer = setTimeout(() => {
+        _liveKickTimer = null
+        if (watchingTasks()) void loadLiveRun()
+      }, RUN_DASH_KICK_MS)
+    }
     try {
       const r = await api.tasks.run(id)
       if (r.task) {
         const idx = tasks.items.findIndex((x) => x.id === id)
         if (idx >= 0) tasks.items[idx] = { ...tasks.items[idx], ...r.task }
       }
+      if (watchingTasks()) void loadDashboard()
       return { ok: true, got: r.got }
     } catch (err) {
+      // 取消只来自切路由（main.ts 的 router.beforeEach），任务页正在卸载，回来时整页重新加载
+      if (isAbort(err)) return { ok: true, running: true }
+      if (err instanceof TimeoutError) {
+        if (watchingTasks()) {
+          void loadTasks()
+          void loadDashboard()
+        }
+        return { ok: true, running: true }
+      }
       return { ok: false, detail: describeError(err) }
+    } finally {
+      // 超时 / 取消时后端仍会跑完；排队个数以后端的 queued 为准，这里不再挂着
+      pendingRuns.delete(id)
     }
   }
 
@@ -692,21 +766,53 @@ export const useCrawlerStore = defineStore('crawler', () => {
 
   // ----- dash -----
 
+  // 趋势用所选档位；24 小时入库与节律钟固定用 range=day。档位不是 day 时并行多拉一份，
+  // day 失败只影响那两块，不把趋势卡打成错误态。
   async function loadDashboard(): Promise<void> {
     dash.loading = true
     dash.error = null
+    const range = dash.range
     try {
-      dash.data = await api.dash.get(dash.range)
-    } catch (err) {
-      if (!isAbort(err)) dash.error = describeError(err)
+      const [main, day] = await Promise.allSettled([
+        api.dash.get(range),
+        range === 'day' ? Promise.resolve(null) : api.dash.get('day'),
+      ])
+      if (main.status === 'fulfilled') dash.data = main.value
+      else if (!isAbort(main.reason)) dash.error = describeError(main.reason)
+      if (range === 'day') {
+        if (main.status === 'fulfilled') dash.day = main.value
+      } else if (day.status === 'fulfilled') {
+        dash.day = day.value
+      } else if (main.status === 'fulfilled' && !isAbort(day.reason)) {
+        console.warn('loadDashboard(range=day) failed:', day.reason)
+      }
+      // 两份仪表盘里的 live_run 是同一时刻的全局快照，优先用总会加载的 day 数据
+      const fresh = day.status === 'fulfilled' && day.value ? day.value : main.status === 'fulfilled' ? main.value : null
+      if (fresh) dash.live = fresh.live_run ?? null
     } finally {
       dash.loading = false
     }
   }
 
+  // 「正在抓取」轻量轮询：失败（含旧后端没有这个端点）时保留上一次的状态，下次再试
+  async function loadLiveRun(): Promise<void> {
+    try {
+      const r = await api.dash.live()
+      dash.live = r?.live_run ?? null
+      dash.queued = Math.max(0, Number(r?.queued) || 0)
+    } catch (err) {
+      if (!isAbort(err)) console.warn('loadLiveRun failed:', err)
+    }
+  }
+
+  const liveRun = computed<LiveRun | null>(() => dash.live)
+
+  // 已点了「立即运行」、还没拿到结果的任务；后端按到达顺序逐个跑，没轮到的在任务卡上显示排队中
+  const pendingRuns = reactive(new Set<string>())
+
   async function loadDbStock(): Promise<void> {
     try {
-      dash.dbStock = await api.stats.sectionStock(dash.dbSource)
+      dash.dbStock = asArray<SectionStockItem>(await api.stats.sectionStock(dash.dbSource))
     } catch (err) {
       if (!isAbort(err)) console.warn('loadDbStock failed:', err)
     }
@@ -743,6 +849,9 @@ export const useCrawlerStore = defineStore('crawler', () => {
     endedAt: null,
     applyResult: null,
   })
+
+  // 导入弹窗是否打开：弹窗本身在显示进度 / 结果，全局浮岛这时让开，避免遮罩后面再叠一份
+  const importModalOpen = ref(false)
 
   let _importPollTimer: ReturnType<typeof setInterval> | null = null
   let _importPreviewAbort: AbortController | null = null
@@ -853,6 +962,8 @@ export const useCrawlerStore = defineStore('crawler', () => {
   async function submitImportApply(): Promise<void> {
     if (!importState.preview) return
     importState.status = 'submitting'
+    // 此时 job 还是已完成的预检 job，留着会让提交中先显示 100% 再跳回 0%
+    importState.job = null
     importState.pollRetrying = false
     // 计时起点：提交即开始，供 dock 显示已用时（committing 是最长阶段，用户需要「还在跑」的确定感）。
     importState.startedAt = Date.now()
@@ -885,8 +996,8 @@ export const useCrawlerStore = defineStore('crawler', () => {
       const r = importState.job?.result ?? null
       importState.applyResult = r
       importState.status = 'done'
-      const ins = r?.insert_rows ?? 0
-      const upd = r?.update_rows ?? 0
+      const ins = Number(r?.insert_rows ?? 0).toLocaleString('zh-CN')
+      const upd = Number(r?.update_rows ?? 0).toLocaleString('zh-CN')
       toast.success(`数据导入完成：新增 ${ins} · 更新 ${upd}`)
     } else {
       importState.status = 'applyError'
@@ -1011,6 +1122,10 @@ export const useCrawlerStore = defineStore('crawler', () => {
       if (!r.active || !r.job) return
       const job = r.job
       importState.job = job
+      // 刷新后接上的 job：「已用时」从后端记录的开始时间接着走（不晚于现在，防时钟偏差算出负数）
+      const started = job.started_at ? Date.parse(job.started_at) : Number.NaN
+      importState.startedAt = Number.isFinite(started) ? Math.min(started, Date.now()) : Date.now()
+      importState.endedAt = null
       const mode: ImportPollMode = job.kind === 'preview' ? 'preview' : 'apply'
       importState.status = mode === 'preview' ? 'previewing' : 'polling'
       _startImportPolling(job.job_id, mode)
@@ -1032,15 +1147,19 @@ export const useCrawlerStore = defineStore('crawler', () => {
     ])
   }
 
-  const offRefresh = appStore.onRefresh(() => {
-    void refreshAll()
-  })
+  // 顶栏「刷新」：store 常驻，页面每次挂载都要重新接上（离开页面 dispose 时会注销）
+  let _offRefresh: (() => void) | null = null
+  function bindRefresh(): void {
+    if (_offRefresh == null) _offRefresh = appStore.onRefresh(() => void refreshAll())
+  }
+  bindRefresh()
 
   function dispose(): void {
     stopRealtimeTaskUpdates()
     // 注意：不在此停 import 轮询——ImportDock 是全局挂载（App.vue），导入进度须跨页面存活；
     // 离开 WallPage 不应冻结导入。轮询在 job 进终态时自然停止。
-    offRefresh()
+    _offRefresh?.()
+    _offRefresh = null
   }
 
   return {
@@ -1066,6 +1185,7 @@ export const useCrawlerStore = defineStore('crawler', () => {
     // wall
     loadPosters,
     loadSections,
+    loadSectionStock,
     setWallFilter,
     setWallPage,
     openPosterDetail,
@@ -1083,12 +1203,17 @@ export const useCrawlerStore = defineStore('crawler', () => {
     clearTaskSelect,
     selectAllVisible,
     // dash
+    liveRun,
+    pendingRuns,
+    loadLiveRun,
+    bindRefresh,
     loadDashboard,
     loadDbStock,
     setDashRange,
     setDbSource,
     // import
     importState,
+    importModalOpen,
     importBusy,
     importActive,
     importUploadPct,

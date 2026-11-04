@@ -28,6 +28,12 @@ function buildPosterParams(query: PosterQuery): Record<string, unknown> {
 /** 大文件导入上传专用长超时：40 万行 + 一致性备份耗时以分钟计。 */
 export const IMPORT_TIMEOUT_MS = 15 * 60 * 1000
 
+/**
+ * 立即运行：后端同步跑完 run-once 才返回，预算是 CRAWLER_RUN_ONCE_MAX_SECONDS（默认 120 秒），
+ * 预算只在作业之间检查，最后一个作业会跑完。超过这里仍没返回时由 store 按「仍在后台运行」处理。
+ */
+export const TASK_RUN_TIMEOUT_MS = 180 * 1000
+
 // ============ envelope ============
 
 interface SuccessEnvelope<T> {
@@ -199,6 +205,17 @@ export interface DeliverRequest {
 
 export type TaskFreq = 'manual' | 'hourly' | 'daily' | 'weekly' | string
 export type TaskHealth = 'success' | 'ready' | 'running' | 'failed' | 'idle' | ''
+/** 最近一次运行的原始状态（run_view_service._ACTIVE/_TERMINAL_*；never = 启用后从未运行） */
+export type TaskRunStatus =
+  | TaskHealth
+  | 'never'
+  | 'pending'
+  | 'queued'
+  | 'done'
+  | 'completed'
+  | 'error'
+  | 'cancelled'
+  | 'timeout'
 
 export interface Task {
   id: string
@@ -212,7 +229,7 @@ export interface Task {
   lastOk?: boolean
   lastCount?: number
   healthStatus?: TaskHealth
-  runStatus?: TaskHealth
+  runStatus?: TaskRunStatus
   spark?: number[]
   page_limit?: number
   [key: string]: unknown
@@ -260,10 +277,27 @@ export interface DashDailyPoint {
   by_source?: Record<string, number>
 }
 
+/** 正在运行的抓取（run_view_service.build_live_run_payload）；progress_text 为「已完成作业 / 总作业」 */
+export interface LiveRun {
+  plan_id?: string
+  plan_name?: string
+  source?: string
+  section?: string
+  progress_text?: string
+  progress_pct?: number
+  [key: string]: unknown
+}
+
+/** GET /task-dash/live：正在跑的 run + 排队等着跑的手动运行个数（不含正在跑的那个） */
+export interface LiveSnapshot {
+  live_run: LiveRun | null
+  queued: number
+}
+
 export interface DashboardData {
   range?: DashRange
   rhythm?: number[]
-  live_run?: unknown
+  live_run?: LiveRun | null
   sections: DashSection[]
   daily: DashDailyPoint[]
   [key: string]: unknown
@@ -330,6 +364,8 @@ export interface ImportPreview {
   update_rows: number
   skip_rows: number
   stale_rows: number
+  // 已在库里、但缺 article_flags 行的数目（写入会补上）。旧后端不报：那时新增 / 更新都是 0 也照样备份再写
+  flags_missing_rows?: number
   conflict_rows: number
   duplicate_identity_rows: number
   duplicate_source_magnet_groups: number
@@ -358,7 +394,8 @@ export interface ImportApplyResult {
 }
 
 export type ImportJobStatus = 'queued' | 'running' | 'succeeded' | 'failed'
-// analyzing：preview job 读完源文件后跑批量分类 SQL；apply job 在写事务里算要写什么时也报这一阶段。
+// analyzing：读完源文件后跑批量分类 SQL 的阶段。preview job 用它出统计；apply job 在写事务里
+// 用它算要写什么，之后才进 backup / committing（没有要写的就直接结束）。
 export type ImportJobPhase =
   | 'reading'
   | 'analyzing'
@@ -479,13 +516,17 @@ export function useCrawlerApi() {
       toggle(id: string, enabled: boolean) {
         return P<{ ok?: boolean }>('/tasks/toggle', null, { id, enabled })
       },
-      run(id: string) {
-        return P<TaskRunResult>('/tasks/run', null, { id })
+      async run(id: string) {
+        return unwrap<TaskRunResult>(await api.post<unknown>(`${PREFIX}/tasks/run` + qs({ id }), null, { timeoutMs: TASK_RUN_TIMEOUT_MS }))
       },
     },
     dash: {
       get(range: DashRange = 'day') {
         return G<DashboardData>('/task-dash', { range })
+      },
+      // 「正在抓取」轮询：只查正在跑的 run 和排队个数，不重算整份仪表盘
+      live() {
+        return G<LiveSnapshot>('/task-dash/live')
       },
     },
     stats: {
