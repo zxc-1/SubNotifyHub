@@ -482,6 +482,28 @@ def test_with_an_https_proxy_tls_to_the_proxy_uses_the_proxy_name(monkeypatch: p
     assert wires[0].sent.startswith(b"CONNECT 93.184.216.34:443 HTTP/1.1\r\n")
 
 
+def test_proxy_transport_refuses_to_build_when_httpx_no_longer_keeps_its_pool_in_pool(monkeypatch: pytest.MonkeyPatch) -> None:
+    # 钉住地址靠替换 httpx 内部的 self._pool。哪天 httpx 改了属性名，替换就落空：请求会走 httpx 自己的连接池，
+    # CONNECT 写回域名、代理重新解析。这时要当场报错，不能悄悄放行
+    real_init = httpx.AsyncHTTPTransport.__init__
+
+    def _renamed_pool(self: httpx.AsyncHTTPTransport, *args: Any, **kwargs: Any) -> None:
+        real_init(self, *args, **kwargs)
+        self._connection_pool = self.__dict__.pop("_pool")
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "__init__", _renamed_pool)
+
+    with pytest.raises(RuntimeError, match="httpx"):
+        public_host_guard._PinnedProxyTransport(httpx.Proxy("http://127.0.0.1:6152"))
+
+
+def test_proxy_transport_pool_uses_the_tunnel_backend() -> None:
+    transport = public_host_guard._PinnedProxyTransport(httpx.Proxy("http://127.0.0.1:6152"))
+
+    assert isinstance(transport._pool, httpcore.AsyncConnectionPool)
+    assert isinstance(transport._pool._network_backend, public_host_guard._ProxyTunnelBackend)
+
+
 def test_hosts_excluded_by_no_proxy_still_connect_to_the_vetted_address(monkeypatch: pytest.MonkeyPatch) -> None:
     proxy = "http://127.0.0.1:6152"
     wires = _via_proxy(monkeypatch, {"img.example": ["93.184.216.34"]}, _IMAGE_REPLY, HTTP_PROXY=proxy, HTTPS_PROXY=proxy, NO_PROXY="img.example")

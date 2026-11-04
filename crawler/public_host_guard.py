@@ -285,6 +285,10 @@ class _PinnedProxyTransport(httpx.AsyncHTTPTransport):
     def __init__(self, proxy: httpx.Proxy) -> None:
         ssl_context = httpx.create_ssl_context()
         super().__init__(verify=ssl_context, limits=_NO_KEEPALIVE)
+        # 替换的是 httpx 内部属性（0.28 叫 _pool）。升级后改了名，赋值会落空，请求走 httpx 自己的池、
+        # CONNECT 写回域名，地址就没钉住；这时宁可建不出客户端也不放行
+        if not isinstance(self.__dict__.get("_pool"), httpcore.AsyncConnectionPool):
+            raise RuntimeError("httpx.AsyncHTTPTransport no longer keeps its connection pool in _pool; refusing to build an unpinned proxy transport")
         self._pool = httpcore.AsyncConnectionPool(
             ssl_context=ssl_context,
             max_connections=_NO_KEEPALIVE.max_connections,
