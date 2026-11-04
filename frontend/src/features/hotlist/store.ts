@@ -11,6 +11,7 @@ import {
   type AutoRules,
   type BackfillResult,
   type Builtin,
+  type MutationResult,
   type Snapshot,
   type Subscription,
 } from './api'
@@ -283,10 +284,11 @@ export const useHotlistStore = defineStore('hotlist', () => {
     chatId: number,
     listKey: string,
     patch: Parameters<typeof api.patchSubscription>[2],
-  ): Promise<{ ok: boolean; detail?: string }> {
+  ): Promise<{ ok: boolean; detail?: string; result?: MutationResult }> {
     try {
-      await api.patchSubscription(chatId, listKey, patch)
-      return { ok: true }
+      // result 里有恢复时的补抓提示（backfill_reset / paused_pending），页面据此提示
+      const result = await api.patchSubscription(chatId, listKey, patch)
+      return { ok: true, result: result ?? {} }
     } catch (err) {
       return { ok: false, detail: describeError(err) }
     }

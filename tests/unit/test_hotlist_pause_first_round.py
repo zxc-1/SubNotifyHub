@@ -460,3 +460,275 @@ def test_add_endpoint_passes_include_current_and_reports_already_subscribed(real
     data = payload["data"] if payload.get("success") is True else payload
     assert data["already_subscribed"] is True
     assert seen_calls[0]["include_current"] == 10
+
+
+# ---------------------------------------------------------------- 补抓：已建过的不重复建；游标到底回到第 1 名；恢复时回退游标
+
+
+@pytest.mark.asyncio
+async def test_backfill_rewalk_skips_items_already_created(ext: Externals) -> None:
+    from services.hotlist.usecases import HotlistUsecase
+
+    _subscribe({})
+    await HotlistUsecase().backfill_next(chat_id=CHAT_ID, list_key=LIST_KEY)
+    hotlist_store.patch_subscription_filters(chat_id=CHAT_ID, list_key=LIST_KEY, patch={"backfill_cursor": 0})
+    ext.douban.items.insert(0, ("100", "新上榜"))
+
+    result = await HotlistUsecase().backfill_next(chat_id=CHAT_ID, list_key=LIST_KEY)
+
+    assert sorted(ext.created) == ["100", "101", "102", "103"], "重走同一段名次时，之前已建成功的不再调 MediaHelp（否则又推一条「已订阅」）"
+    assert result["created_ok"] == 1
+    assert result["already"] == 3
+    assert result["skipped"] == 0, "已建过的不算「不符合规则」"
+
+
+@pytest.mark.asyncio
+async def test_backfill_rewalk_retries_items_that_failed_before(ext: Externals, monkeypatch: pytest.MonkeyPatch) -> None:
+    from services.hotlist.usecases import HotlistUsecase
+
+    fail = {"102"}
+    attempts = _failing_resolver(monkeypatch, ext, fail)
+    _subscribe({})
+    await HotlistUsecase().backfill_next(chat_id=CHAT_ID, list_key=LIST_KEY)
+    fail.clear()
+    hotlist_store.patch_subscription_filters(chat_id=CHAT_ID, list_key=LIST_KEY, patch={"backfill_cursor": 0})
+
+    result = await HotlistUsecase().backfill_next(chat_id=CHAT_ID, list_key=LIST_KEY)
+
+    assert attempts.count("102") == 2, "上次失败的条目，手动补抓时照样再试"
+    assert result["created_ok"] == 1
+    assert result["already"] == 2
+
+
+@pytest.mark.asyncio
+async def test_backfill_past_the_end_wraps_cursor_back_to_first_rank(ext: Externals) -> None:
+    from services.hotlist.usecases import HotlistUsecase
+
+    _subscribe({"backfill_cursor": 40})
+
+    result = await HotlistUsecase().backfill_next(chat_id=CHAT_ID, list_key=LIST_KEY)
+
+    assert result["empty"] is True
+    assert result["wrapped"] is True
+    assert result["next_cursor"] == 0
+    assert _filters()["backfill_cursor"] == 0, "到了榜单末尾，游标回到第 1 名；排名变动后挤到前面的条目还能补抓到"
+    assert ext.created == []
+
+    again = await HotlistUsecase().backfill_next(chat_id=CHAT_ID, list_key=LIST_KEY)
+    assert again["start"] == 0
+    assert sorted(ext.created) == ["101", "102", "103"]
+
+
+@pytest.mark.asyncio
+async def test_backfill_of_empty_list_from_first_rank_does_not_report_wrap(ext: Externals) -> None:
+    from services.hotlist.usecases import HotlistUsecase
+
+    ext.douban.items = []
+    _subscribe({})
+
+    result = await HotlistUsecase().backfill_next(chat_id=CHAT_ID, list_key=LIST_KEY)
+
+    assert result["empty"] is True
+    assert result["wrapped"] is False
+    assert _filters().get("backfill_cursor", 0) == 0, "从第 1 名起就是空榜，游标不动"
+
+
+@pytest.mark.asyncio
+async def test_resume_rewinds_backfill_so_items_listed_while_paused_are_reachable(ext: Externals) -> None:
+    from services.hotlist.usecases import HotlistUsecase
+
+    ext.douban.items = [("101", "电影101")]
+    _subscribe({"notify_new_items": False})
+    await _poll()
+    ext.douban.items.insert(0, ("105", "暂停期间上榜"))
+    await _poll()
+    assert ext.created == []
+    hotlist_store.patch_subscription_filters(chat_id=CHAT_ID, list_key=LIST_KEY, patch={"backfill_cursor": 20})
+
+    result = await HotlistUsecase().patch_subscription(chat_id=CHAT_ID, list_key=LIST_KEY, patch={"notify_new_items": True})
+
+    assert result["backfill_reset"] is True
+    assert result["paused_pending"] == 2
+    assert _filters()["backfill_cursor"] == 0, "暂停期间上榜的排在游标前面也要补抓得到"
+    await HotlistUsecase().backfill_next(chat_id=CHAT_ID, list_key=LIST_KEY)
+    assert sorted(ext.created) == ["101", "105"]
+
+
+@pytest.mark.asyncio
+async def test_resume_keeps_cursor_when_nothing_was_listed_while_paused(ext: Externals) -> None:
+    from services.hotlist.usecases import HotlistUsecase
+
+    _subscribe({"notify_new_items": False, "backfill_cursor": 20})
+
+    result = await HotlistUsecase().patch_subscription(chat_id=CHAT_ID, list_key=LIST_KEY, patch={"notify_new_items": True})
+
+    assert result["backfill_reset"] is False
+    assert _filters()["backfill_cursor"] == 20
+
+
+@pytest.mark.asyncio
+async def test_resume_keeps_cursor_when_paused_items_were_already_created(ext: Externals) -> None:
+    from services.hotlist.usecases import HotlistUsecase
+
+    _subscribe({"notify_new_items": False})
+    await _poll()
+    await HotlistUsecase().backfill_next(chat_id=CHAT_ID, list_key=LIST_KEY)
+    assert sorted(ext.created) == ["101", "102", "103"]
+
+    result = await HotlistUsecase().patch_subscription(chat_id=CHAT_ID, list_key=LIST_KEY, patch={"notify_new_items": True})
+
+    assert result["backfill_reset"] is False, "暂停期间上榜的都已手动补抓建好，恢复时不用回退"
+    assert _filters()["backfill_cursor"] == 20
+
+
+@pytest.mark.asyncio
+async def test_non_resume_patch_does_not_touch_cursor(ext: Externals) -> None:
+    from services.hotlist.usecases import HotlistUsecase
+
+    _subscribe({"notify_new_items": False})
+    await _poll()
+    hotlist_store.patch_subscription_filters(chat_id=CHAT_ID, list_key=LIST_KEY, patch={"backfill_cursor": 20})
+
+    result = await HotlistUsecase().patch_subscription(chat_id=CHAT_ID, list_key=LIST_KEY, patch={"auto_rules": {"min_rating": 7}})
+
+    assert result["backfill_reset"] is False
+    assert _filters()["backfill_cursor"] == 20
+
+
+@pytest.mark.asyncio
+async def test_backfill_passes_title_and_media_hints_to_resolver(ext: Externals, monkeypatch: pytest.MonkeyPatch) -> None:
+    from services.hotlist.usecases import HotlistUsecase
+
+    calls: dict[str, dict[str, Any]] = {}
+
+    async def _resolve(subject_id: str, **kwargs: Any) -> tuple[bool, str]:
+        calls[str(subject_id)] = kwargs
+        return True, "ok"
+
+    monkeypatch.setattr(backfill_flow, "resolve_and_subscribe", _resolve)
+    _subscribe({})
+
+    await HotlistUsecase().backfill_next(chat_id=CHAT_ID, list_key=LIST_KEY)
+
+    assert calls["101"]["title_hint"] == "电影101", "和轮询一样带上标题，TMDB 按标题兜底时才认得准"
+    assert calls["101"]["prefer_media_type"] == "movie"
+
+
+# ---------------------------------------------------------------- TG：重新订阅不重置进度；「包含当前」按订阅规则、和基线串行
+
+
+TG_PROGRESS = {
+    "auto_rules": {"min_rating": 7},
+    "backfill_cursor": 40,
+    "page_size": 20,
+    "baseline_ready": True,
+    "baseline_attempts": 1,
+    "sub_policy": "new_only",
+}
+
+
+def _capture_tasks(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, Any]]:
+    import core.task_registry as task_registry
+
+    scheduled: list[tuple[str, Any]] = []
+
+    def _create_task_logged(coro: Any, *, name: str | None = None, log: Any = None) -> None:
+        scheduled.append((str(name or ""), coro))
+
+    monkeypatch.setattr(task_registry, "create_task_logged", _create_task_logged)
+    return scheduled
+
+
+def _panel_harness(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, list[str]]:
+    from tg_bot.features.hotlist import ui_router_flow as flow
+
+    answers: list[str] = []
+
+    async def _answer(_cb_id: str, text: str, *_args: Any, **_kwargs: Any) -> None:
+        answers.append(str(text))
+
+    async def _render(*_args: Any, **_kwargs: Any) -> None:
+        return None
+
+    monkeypatch.setattr(flow, "tg_answer_callback", _answer)
+    monkeypatch.setattr(flow, "_render_panel", _render)
+    return flow, answers
+
+
+async def _press(flow: Any, action: str) -> None:
+    ctx = flow.HotlistCallbackContext(
+        cb_id="cb-1", chat_id=CHAT_ID, user_id=7, message_id=9, token="t", action=flow.HotlistAction(name=action), view="main", chat_type="private"
+    )
+    view_state = flow.HotlistViewState(
+        owner_id=CHAT_ID, chat_type="private", list_key=LIST_KEY, list_url=canonical_list_url(LIST_KEY), panel_back_token=None, token="t", view="main"
+    )
+    await flow._handle_subscribe_action(ctx, view_state)
+
+
+@pytest.mark.asyncio
+async def test_tg_command_re_add_keeps_progress_and_rules(ext: Externals, monkeypatch: pytest.MonkeyPatch) -> None:
+    from tg_bot.features.hotlist import commands
+
+    _subscribe(dict(TG_PROGRESS))
+    texts: list[str] = []
+
+    async def _send(_chat_id: int, text: str, **_kwargs: Any) -> None:
+        texts.append(str(text))
+
+    monkeypatch.setattr(commands, "tg_send_message", _send)
+    monkeypatch.setattr(commands, "_owner_chat_id", lambda chat_id: chat_id)
+    scheduled = _capture_tasks(monkeypatch)
+
+    await commands.handle_cmd_hotlist_add(CHAT_ID, 7, "private", f"/hotlist_add {canonical_list_url(LIST_KEY)}")
+
+    assert _filters() == TG_PROGRESS, "重新订阅不重置补抓游标、基线和规则"
+    assert scheduled == []
+    assert len(texts) == 1 and "已经订阅过" in texts[0] and "进度和规则都保留" in texts[0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", ["sub", "sub_include"])
+async def test_tg_panel_re_subscribe_keeps_progress_and_rules(ext: Externals, monkeypatch: pytest.MonkeyPatch, action: str) -> None:
+    _subscribe(dict(TG_PROGRESS))
+    flow, answers = _panel_harness(monkeypatch)
+    scheduled = _capture_tasks(monkeypatch)
+
+    await _press(flow, action)
+
+    assert _filters() == TG_PROGRESS, "面板上的旧「订阅」按钮再点一次，也不重置进度"
+    assert scheduled == [], "已订阅时不重做基线、不再处理当前榜单"
+    assert answers and "已经订阅过" in answers[0]
+
+
+@pytest.mark.asyncio
+async def test_tg_subscribe_include_current_runs_baseline_then_rules_in_one_task(ext: Externals, monkeypatch: pytest.MonkeyPatch) -> None:
+    flow, answers = _panel_harness(monkeypatch)
+    scheduled = _capture_tasks(monkeypatch)
+
+    await _press(flow, "sub_include")
+
+    names = [name for name, _coro in scheduled]
+    assert names == ["hotlist_first_round"], "基线和处理当前榜单放在同一个任务里先后跑，不再并发两个任务"
+    assert answers == ["✅ 已订阅"]
+    # 订阅建好、任务还没跑时规则已生效：「包含当前」要按订阅规则走，不是固定建前 10 名
+    hotlist_store.patch_subscription_filters(chat_id=CHAT_ID, list_key=LIST_KEY, patch={"top_n": 1})
+    await scheduled[0][1]
+
+    assert ext.created == ["101"]
+    filters = _filters()
+    assert filters["baseline_ready"] is True
+    await _poll()
+    assert ext.created == ["101"], "其余当前在榜的属于订阅时的基线，轮询不补建"
+
+
+@pytest.mark.asyncio
+async def test_tg_plain_subscribe_only_builds_baseline(ext: Externals, monkeypatch: pytest.MonkeyPatch) -> None:
+    flow, _answers = _panel_harness(monkeypatch)
+    scheduled = _capture_tasks(monkeypatch)
+
+    await _press(flow, "sub")
+
+    assert [name for name, _coro in scheduled] == ["hotlist_baseline"]
+    await scheduled[0][1]
+    assert ext.created == []
+    assert _filters()["baseline_ready"] is True

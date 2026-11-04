@@ -22,6 +22,7 @@ import type { AutoRules, Subscription } from './api'
 import { getListTitle, slicePage } from './utils'
 import {
   FETCH_STATE,
+  LONG_TOAST_MS,
   backfillRange,
   backfillToast,
   chatLabel,
@@ -29,6 +30,7 @@ import {
   filterSubRows,
   listKind,
   pollIntervalText,
+  resumeToast,
   subKindOptions,
   subStatusCounts,
   type FetchState,
@@ -167,7 +169,13 @@ async function setPaused(sub: Subscription, paused: boolean): Promise<void> {
       toast.error(`${paused ? '暂停' : '恢复'}失败：${r.detail ?? ''}`)
       return
     }
-    toast.success(paused ? `已暂停「${titleOf(sub)}」` : `已恢复「${titleOf(sub)}」，下次检查起接着自动建订阅`)
+    if (paused) {
+      toast.success(`已暂停「${titleOf(sub)}」`)
+    } else {
+      const t = resumeToast(titleOf(sub), r.result)
+      if (t.long) toast.success(t.text, { duration: LONG_TOAST_MS })
+      else toast.success(t.text)
+    }
     await store.loadList()
   } finally {
     toggling.delete(key)

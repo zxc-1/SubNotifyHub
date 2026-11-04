@@ -66,6 +66,24 @@ def _seen_in_bulk(*, list_key: str, chat_ids: Iterable[int], subject_ids: Iterab
     return out
 
 
+def list_seen_by_source(*, chat_id: int, list_key: str, source: str) -> list[str]:
+    """这个订阅里来源为 source 的已见条目，例如暂停期间看到的（source="paused"）。"""
+    init_db()
+    lk = str(list_key or "").strip()
+    src = str(source or "")[:32]
+    if not lk or not src:
+        return []
+
+    def _r(c):
+        return c.execute(
+            "SELECT subject_id FROM douban_hotlist_seen WHERE chat_id=? AND list_key=? AND source=?",
+            (int(chat_id), lk, src),
+        ).fetchall()
+
+    rows = _db._with_retry(_r, retries=2) or []
+    return [str(row[0]).strip() for row in rows if row and str(row[0] or "").strip()]
+
+
 def get_seen_in(*, chat_id: int, list_key: str, subject_ids: Iterable[str]) -> Set[str]:
     """Return the subset of subject_ids that are already seen for this subscriber."""
     init_db()

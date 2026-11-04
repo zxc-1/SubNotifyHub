@@ -72,6 +72,10 @@ def get_seen_in(*, chat_id: int, list_key: str, subject_ids: Iterable[str]) -> S
     return store_seen_auto_ops.get_seen_in(chat_id=chat_id, list_key=list_key, subject_ids=subject_ids)
 
 
+def list_seen_by_source(*, chat_id: int, list_key: str, source: str) -> list[str]:
+    return store_seen_auto_ops.list_seen_by_source(chat_id=chat_id, list_key=list_key, source=source)
+
+
 def add_seen_many(*, chat_id: int, list_key: str, subject_ids: Iterable[str], source: str = "") -> int:
     return store_seen_auto_ops.add_seen_many(chat_id=chat_id, list_key=list_key, subject_ids=subject_ids, source=source)
 
@@ -151,6 +155,7 @@ __all__ = [
     "get_subscription",
     "list_distinct_list_keys",
     "list_ignores",
+    "list_seen_by_source",
     "list_subscribers",
     "list_subscriptions",
     "patch_subscription_filters",

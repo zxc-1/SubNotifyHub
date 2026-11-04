@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sqlite3
 from typing import Any, Dict, Optional
 
 from fastapi import HTTPException, status
@@ -94,16 +95,19 @@ class HotlistUsecase:
         return {"ok": True}
 
     async def patch_subscription(self, *, chat_id: int, list_key: str, patch: Dict[str, Any]) -> Dict[str, Any]:
+        """写回订阅配置。暂停 → 恢复时，暂停期间上榜、还没建订阅的条目可能排在补抓游标前面，游标回到第 1 名。"""
         log_run("▶️ 热榜订阅：更新订阅配置")
         if not str(list_key or "").strip():
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="missing list_key")
+        was_paused = _paused_before_patch(chat_id=chat_id, list_key=list_key)
         try:
             hotlist_store.patch_subscription_filters(chat_id=chat_id, list_key=list_key, patch=patch)
         except Exception as e:
             logger.warn_once("热榜订阅：更新订阅失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
             raise HTTPException(status_code=500, detail="failed to patch subscription") from e
+        result: Dict[str, Any] = {"ok": True, **_rewind_if_resumed(chat_id=chat_id, list_key=list_key, was_paused=was_paused)}
         log_ok("✅ 热榜订阅：更新成功")
-        return {"ok": True}
+        return result
 
     async def backfill_next(self, *, chat_id: int, list_key: str) -> Dict[str, Any]:
         """补抓下一页：同步执行完再返回这一页的范围与新建 / 失败 / 跳过数；失败按原因返回 4xx / 5xx。"""
@@ -136,13 +140,37 @@ def _schedule_baseline(*, chat_id: int, list_key: str) -> None:
         logger.warn_once("热榜订阅：基线任务没能排上，已回退为由下一轮轮询补做基线。建议：查看日志里的原因；不影响订阅本身。", exc=e)
 
 
+def _paused_before_patch(*, chat_id: int, list_key: str) -> bool:
+    try:
+        from douban_hotlist.backfill import is_subscription_paused
+
+        return is_subscription_paused(chat_id=chat_id, list_key=list_key)
+    except (sqlite3.Error, OSError, TypeError, ValueError) as e:
+        logger.warn_once("热榜订阅：读取暂停状态失败，这次恢复不会回退补抓游标。建议：查看日志里的原因；不影响本次修改。", exc=e)
+        return False
+
+
+def _rewind_if_resumed(*, chat_id: int, list_key: str, was_paused: bool) -> Dict[str, Any]:
+    """只在「改之前暂停、改之后没暂停」时回退游标；见 douban_hotlist/backfill_flow.rewind_backfill_after_resume。"""
+    if not was_paused:
+        return {"backfill_reset": False}
+    try:
+        from douban_hotlist.backfill import is_subscription_paused, rewind_after_resume
+
+        if is_subscription_paused(chat_id=chat_id, list_key=list_key):
+            return {"backfill_reset": False}
+        return dict(rewind_after_resume(chat_id=chat_id, list_key=list_key) or {"backfill_reset": False})
+    except (sqlite3.Error, OSError, TypeError, ValueError) as e:
+        logger.warn_once("热榜订阅：订阅已恢复，但回退补抓游标失败。建议：查看日志里的原因后再暂停、恢复一次。", exc=e)
+        return {"backfill_reset": False}
+
+
 async def _run_first_round_with_current(*, chat_id: int, list_key: str, count: int) -> Dict[str, Any]:
-    """先做基线（订阅时的榜单都记为已见），再按订阅规则处理当前前 count 名，和「补抓」走同一条路径。"""
-    from douban_hotlist.backfill import backfill_next_page, init_baseline_after_subscribe
+    """先做基线（订阅时的榜单都记为已见），再按订阅规则处理当前前 count 名；和 TG「订阅（包含当前）」同一条路径。"""
+    from douban_hotlist.backfill import first_round_with_current
 
     try:
-        await init_baseline_after_subscribe(chat_id=chat_id, list_key=list_key)
-        result = dict(await backfill_next_page(chat_id=chat_id, list_key=list_key, explicit_start=0, count=count) or {})
+        result = dict(await first_round_with_current(chat_id=chat_id, list_key=list_key, count=count) or {})
     except Exception as e:
         logger.warn_once("热榜订阅：处理当前前 N 名失败，订阅已建好。建议：稍后在订阅卡片上手动补抓。", exc=e)
         return {"error": "处理当前榜单失败，订阅已建好，可以稍后手动补抓"}

@@ -243,6 +243,20 @@ describe('我的订阅页', () => {
     expect(api.fetchList).toHaveBeenCalledTimes(2)
   })
 
+  it('恢复时后端报告暂停期间漏掉的条目：提示补抓（长提示），不是只说「已恢复」', async () => {
+    const paused = { ...S('movie_top250', { notify_new_items: false }), paused: true }
+    const w = await render(payload({ subscriptions: [paused] }))
+    api.patchSubscription.mockResolvedValue({ ok: true, backfill_reset: true, paused_pending: 3 })
+
+    await shelf(w, 'movie_top250').get('.hl-shelf-paused button').trigger('click')
+    await flushPromises()
+
+    const [text, opts] = toast.success.mock.calls.at(-1)!
+    expect(text).toContain('暂停期间上榜的 3 个还没建订阅')
+    expect(text).toContain('从第 1 名起')
+    expect(opts).toEqual({ duration: 6000 })
+  })
+
   it('「更多」菜单里可以暂停：先确认说明后果，再写回并刷新；暂停的订阅菜单里换成「恢复」', async () => {
     const w = await render(payload({ subscriptions: [S('tv_hot'), { ...S('movie_top250', { notify_new_items: false }), paused: true }] }))
     confirm.mockResolvedValue(true)

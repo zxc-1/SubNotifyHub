@@ -137,6 +137,10 @@ export interface BackfillResult {
   created_fail?: number
   /** 不符合规则 */
   skipped?: number
+  /** 之前已建成功、这次跳过的（重走同一段名次时不再调 MediaHelp） */
+  already?: number
+  /** 从中间起抓到了榜单末尾：游标已回到第 1 名 */
+  wrapped?: boolean
   next_cursor?: number
   [key: string]: unknown
 }
@@ -144,6 +148,10 @@ export interface BackfillResult {
 export interface MutationResult {
   ok?: boolean
   detail?: string
+  /** 暂停 → 恢复时补抓游标回到了第 1 名（暂停期间上榜的排在游标前面） */
+  backfill_reset?: boolean
+  /** 暂停期间上榜、还没建订阅的条目数（只在从暂停恢复时给） */
+  paused_pending?: number
   [key: string]: unknown
 }
 

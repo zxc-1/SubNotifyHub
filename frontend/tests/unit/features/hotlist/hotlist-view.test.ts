@@ -5,6 +5,7 @@ import {
   addResultToast,
   backfillLabel,
   backfillToast,
+  resumeToast,
   chatLabel,
   fetchError,
   fetchState,
@@ -156,6 +157,34 @@ describe('backfillLabel / backfillToast', () => {
     expect(backfillToast({ start: 0, fetched: 20, created_ok: 1, created_fail: 2, skipped: 0 }).tone).toBe('warn')
     expect(backfillToast({ start: 0, fetched: 20, created_ok: 0, created_fail: 0, skipped: 0 }).text).toBe('第 1–20 名：没有符合规则的条目')
     expect(backfillToast({ empty: true, start: 240, count: 0 })).toEqual({ tone: 'info', text: '第 240 名之后没有条目了，已到榜单末尾' })
+  })
+
+  it('之前已建过的单独计数，不算成「不符合规则」；全都建过时直说', () => {
+    expect(backfillToast({ start: 0, fetched: 4, created_ok: 1, created_fail: 0, skipped: 0, already: 3 }).text).toBe('第 1–4 名：订阅成功 1 个，之前已建过 3 个')
+    expect(backfillToast({ start: 0, fetched: 3, created_ok: 0, created_fail: 0, skipped: 0, already: 3 })).toEqual({ tone: 'success', text: '第 1–3 名：都已建过订阅' })
+  })
+
+  it('游标到底回到第 1 名时说明下次从头补抓、已建过的会跳过', () => {
+    expect(backfillToast({ empty: true, wrapped: true, start: 40, next_cursor: 0 })).toEqual({
+      tone: 'info',
+      text: '第 40 名之后没有条目了，下次补抓从第 1 名重新开始，已建过订阅的会跳过',
+    })
+  })
+})
+
+describe('resumeToast', () => {
+  it('暂停期间上榜、还没建订阅的有几个就说几个，并指向补抓；游标回退了要说从第 1 名起', () => {
+    expect(resumeToast('电影榜', { backfill_reset: true, paused_pending: 2 })).toEqual({
+      text: '已恢复「电影榜」。暂停期间上榜的 2 个还没建订阅，点「补抓」从第 1 名起按规则补上，已建过的会跳过',
+      long: true,
+    })
+    expect(resumeToast('电影榜', { backfill_reset: false, paused_pending: 2 }).text).toContain('暂停期间上榜的 2 个还没建订阅')
+    expect(resumeToast('电影榜', { backfill_reset: false, paused_pending: 2 }).text).not.toContain('从第 1 名起')
+  })
+
+  it('暂停期间没有漏掉的条目时只报恢复', () => {
+    expect(resumeToast('电影榜', { backfill_reset: false, paused_pending: 0 })).toEqual({ text: '已恢复「电影榜」，下次检查起接着自动建订阅' })
+    expect(resumeToast('电影榜', undefined)).toEqual({ text: '已恢复「电影榜」，下次检查起接着自动建订阅' })
   })
 })
 

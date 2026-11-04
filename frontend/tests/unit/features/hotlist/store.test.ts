@@ -321,11 +321,12 @@ describe('useHotlistStore', () => {
       currentMockApi.mocks.patchSubscription.mockResolvedValue({ ok: true })
 
       const store = useHotlistStore()
-      await store.patchSubscription(123, 'movie_top250', { notify_new_items: false })
+      const r = await store.patchSubscription(123, 'movie_top250', { notify_new_items: false })
 
       expect(currentMockApi.mocks.patchSubscription).toHaveBeenCalledWith(123, 'movie_top250', {
         notify_new_items: false,
       })
+      expect(r).toEqual({ ok: true, result: { ok: true } })
     })
   })
 

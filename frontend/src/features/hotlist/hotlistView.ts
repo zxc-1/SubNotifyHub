@@ -1,7 +1,7 @@
 // features/hotlist/hotlistView.ts —— 热榜订阅的展示模型（我的订阅货架 / 发现榜单 / 新订阅默认规则 / 条目抽屉共用）
 // 口径依据 douban_hotlist/：这个定制版没有热榜 Telegram 推送（runtime.py），轮询只给新进入窗口、未忽略、
 // 符合 auto_rules 的条目建 MediaHelp 订阅。规则决定的是「哪些条目会自动建订阅」，详见方案 §7.3。
-import type { AddSubscriptionResult, AutoRules, BackfillResult, Builtin, Snapshot, Subscription } from './api'
+import type { AddSubscriptionResult, AutoRules, BackfillResult, Builtin, MutationResult, Snapshot, Subscription } from './api'
 import { normalizeRules } from './utils'
 
 // ============ 规则 chip ============
@@ -180,14 +180,25 @@ export function backfillLabel(sub: Subscription): string {
 export function backfillToast(r: BackfillResult): { tone: 'success' | 'warn' | 'info'; text: string } {
   const start = Number(r.start) || 0
   if (r.empty) {
+    if (r.wrapped) return { tone: 'info', text: `第 ${start} 名之后没有条目了，下次补抓从第 1 名重新开始，已建过订阅的会跳过` }
     return { tone: 'info', text: start > 0 ? `第 ${start} 名之后没有条目了，已到榜单末尾` : '这个榜单现在没有条目' }
   }
   const range = `第 ${start + 1}–${start + (Number(r.fetched) || 0)} 名`
   const ok = Number(r.created_ok) || 0
   const fail = Number(r.created_fail) || 0
   const skipped = Number(r.skipped) || 0
-  const parts = [ok && `订阅成功 ${ok} 个`, fail && `失败 ${fail} 个`, skipped && `不符合规则 ${skipped} 个`].filter(Boolean)
+  const already = Number(r.already) || 0
+  if (already && !ok && !fail && !skipped) return { tone: 'success', text: `${range}：都已建过订阅` }
+  const parts = [ok && `订阅成功 ${ok} 个`, fail && `失败 ${fail} 个`, skipped && `不符合规则 ${skipped} 个`, already && `之前已建过 ${already} 个`].filter(Boolean)
   return { tone: fail ? 'warn' : 'success', text: `${range}：${parts.length ? parts.join('，') : '没有符合规则的条目'}` }
+}
+
+/** 从暂停恢复的提示：暂停期间上榜、还没建订阅的有几个就说几个，并指向补抓（后端已把游标退回第 1 名时说明从头补） */
+export function resumeToast(title: string, r: MutationResult | null | undefined): { text: string; long?: true } {
+  const pending = Number(r?.paused_pending) || 0
+  if (!pending) return { text: `已恢复「${title}」，下次检查起接着自动建订阅` }
+  const how = r?.backfill_reset ? '点「补抓」从第 1 名起按规则补上，已建过的会跳过' : '可以点「补抓」按规则补上，已建过的会跳过'
+  return { text: `已恢复「${title}」。暂停期间上榜的 ${pending} 个还没建订阅，${how}`, long: true }
 }
 
 // ============ 规则表单：合并 / 新订阅 / 差异 ============
