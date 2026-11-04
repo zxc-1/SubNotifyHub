@@ -275,12 +275,52 @@ async def _run_submit_result(chat_id: int, message_id: int, text: str, urls: Lis
     pending = list(msgs or [])
     if message_id and pending:
         first, pending = pending[0], pending[1:]
-        if first.reply_markup:
-            await tg_api.tg_edit_message_kb(chat_id, message_id, first.text, reply_markup=first.reply_markup)
-        else:
-            await tg_api.tg_edit_message(chat_id, message_id, first.text)
+        await _render_submit_receipt(tg_api, chat_id, message_id, first)
     for msg in pending:
         await tg_api.tg_send_message_ret(chat_id, msg.text, reply_markup=msg.reply_markup)
+
+
+async def _render_submit_receipt(tg_api: Any, chat_id: int, message_id: int, first: Any) -> None:
+    """首条回执写回占位消息。编辑结果说不准（返回 None）时任务已经提交了：改发一条新回执、删掉占位消息，
+    不然占位消息可能一直停在「正在提交…」，用户以为没提交又点一次。"""
+    if first.reply_markup:
+        edit_ok = await tg_api.tg_edit_message_kb(chat_id, message_id, first.text, reply_markup=first.reply_markup)
+    else:
+        edit_ok = await tg_api.tg_edit_message(chat_id, message_id, first.text)
+    if edit_ok is not None:
+        return
+    sent_mid = await tg_api.tg_send_message_ret(chat_id, first.text, reply_markup=first.reply_markup)
+    if not sent_mid:
+        biz.warn_once(
+            "⚠️ 离线回执编辑结果不明，改发新回执也没发出去：任务已经提交，占位消息可能还停在「正在提交…」。建议：用 /queue 看离线队列，不要重复提交。",
+            key=f"cloud115:offdir_receipt_resend_failed:{chat_id}:{message_id}",
+            chat_id=int(chat_id),
+            message_id=int(message_id),
+        )
+        return
+    biz.warn_once(
+        "⚠️ 离线回执编辑结果不明：已改发一条新回执，接着删掉占位消息（它可能已经改成回执，也可能还停在「正在提交…」）。无需操作。",
+        key=f"cloud115:offdir_receipt_resent:{chat_id}:{message_id}",
+        chat_id=int(chat_id),
+        message_id=int(message_id),
+        new_message_id=int(sent_mid),
+    )
+    if int(sent_mid) != int(message_id):
+        await _delete_replaced_placeholder(tg_api, chat_id, message_id, int(sent_mid))
+
+
+async def _delete_replaced_placeholder(tg_api: Any, chat_id: int, message_id: int, new_message_id: int) -> None:
+    try:
+        await tg_api.tg_delete_message(chat_id, message_id)
+    except Exception:
+        biz.warn_once(
+            "⚠️ 改发离线回执后删除占位消息失败：聊天里会多一条旧消息，以新发的那条回执为准；不影响已经提交的任务，不要重复提交。",
+            key=f"cloud115:offdir_receipt_resent_delete_failed:{chat_id}:{message_id}",
+            chat_id=int(chat_id),
+            message_id=int(message_id),
+            new_message_id=int(new_message_id),
+            exc_info=True,
+        )
 
 
 async def _guarded_offdir_action(ctx: Cloud115OffdirContext, *, action: str, ttl_sec: float, handler) -> None:

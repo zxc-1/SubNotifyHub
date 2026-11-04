@@ -282,7 +282,7 @@ async def _delete_replaced_receipt_anchor(*, chat_id: int, mid: int, new_mid: in
         await tg_delete_message(int(chat_id), int(mid))
     except Exception:
         biz.warn_once(
-            "⚠️ 改发离线回执后删除原消息失败：聊天里会多一条旧消息，以新发的那条回执为准，任务已经提交，不要重复提交。",
+            "⚠️ 改发离线回执后删除原消息失败：聊天里会多一条旧消息，以新发的那条回执为准；不影响已经提交的任务，不要重复提交。",
             key=f"cloud115:receipt_resent_delete_failed:{chat_id}:{mid}",
             chat_id=int(chat_id),
             message_id=int(mid),
