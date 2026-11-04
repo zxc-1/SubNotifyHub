@@ -203,7 +203,7 @@ def _build_tasks_sql(has_tasks: bool) -> tuple[str, str]:
     )
 
 
-def _build_item_filters(query: dict[str, Any], *, has_tasks: bool, include_cursor: bool = True) -> tuple[list[str], list[Any]]:
+def _build_item_filters(query: dict[str, Any], *, has_tasks: bool, include_cursor: bool = True, for_count: bool = False) -> tuple[list[str], list[Any]]:
     where_clauses: list[str] = []
     params: list[Any] = []
     if query["q"]:
@@ -229,7 +229,8 @@ def _build_item_filters(query: dict[str, Any], *, has_tasks: bool, include_curso
     elif query["range"] == "7d":
         where_clauses.append("a.created_at >= datetime('now', '-7 days')")
     if query.get("emby") == "in":
-        where_clauses.append("COALESCE(f.emby, 0) = 1")
+        # COUNT 用内连接 + 等值条件，从 flags 的 emby 索引出发；列表页按排序索引读到够一页就停，保持原样
+        where_clauses.append("f.emby = 1" if for_count else "COALESCE(f.emby, 0) = 1")
     elif query.get("emby") == "out":
         where_clauses.append("COALESCE(f.emby, 0) = 0")
 
@@ -302,10 +303,14 @@ async def _fetch_total_count(pool: Any, *, query: dict[str, Any], has_tasks: boo
     WHERE 与列表页同一套，保证 count 与实际可翻页的结果一致。JOIN 只带筛选用到的：flags 只有
     emby 筛选用、投递任务只有状态筛选用；两者都是每篇至多一行的 LEFT JOIN，去掉不影响条数
     （41 万行时 40 ms → 1.5 ms）。
+
+    「在 Emby」用内连接 + f.emby = 1：左连接再按 COALESCE 过滤只能整表扫 article 逐行查 flags（42 万行 95 ms），
+    内连接从 flags 的 emby 索引出发只碰在 Emby 的那些行（5 ms）。「不在 Emby」要算上没有标记行的文章，仍是左连接。
     """
-    where_clauses, params = _build_item_filters(query, has_tasks=has_tasks, include_cursor=False)
+    where_clauses, params = _build_item_filters(query, has_tasks=has_tasks, include_cursor=False, for_count=True)
     where_sql = ("WHERE " + " AND ".join(where_clauses)) if where_clauses else ""
-    flags_join = "LEFT JOIN public.article_flags f ON f.article_id = a.id" if query.get("emby") in {"in", "out"} else ""
+    emby = query.get("emby")
+    flags_join = {"in": "JOIN public.article_flags f ON f.article_id = a.id", "out": "LEFT JOIN public.article_flags f ON f.article_id = a.id"}.get(emby, "")
     tasks_join = _build_tasks_sql(has_tasks)[1] if has_tasks and query["status"] else ""
     sql = f"""
     SELECT COUNT(*) AS total

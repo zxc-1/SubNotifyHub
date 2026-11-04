@@ -25,9 +25,11 @@ class _RecordingPool:
     def __init__(self, inner: Any) -> None:
         self.inner = inner
         self.sql: list[str] = []
+        self.args: list[tuple[Any, ...]] = []
 
     async def fetchall(self, sql: str, *args: Any) -> list[dict[str, Any]]:
         self.sql.append(" ".join(sql.split()))
+        self.args.append(args)
         return await self.inner.fetchall(sql, *args)
 
 
@@ -81,6 +83,40 @@ async def test_wall_count_joins_only_what_the_filters_use(tmp_path: Path) -> Non
     assert "COUNT(*)" in count_sql and "article_flags" not in count_sql and "crawler_delivery_tasks" not in count_sql
     assert "article_flags" in emby_count_sql
     assert "crawler_delivery_tasks" in status_count_sql
+
+
+async def _count_plan(pool: _RecordingPool) -> list[str]:
+    """最近一条（COUNT）SQL 的执行计划，按同样的参数。"""
+    plan = await pool.inner.fetchall("EXPLAIN QUERY PLAN " + pool.sql[-1], *pool.args[-1])
+    return [str(row["detail"]) for row in plan]
+
+
+async def test_emby_in_count_starts_from_the_emby_flag_index(tmp_path: Path) -> None:
+    """「在 Emby」的 COUNT 原来左连接 flags 再按 COALESCE(f.emby, 0) = 1 过滤，只能整表扫 article 逐行查 flags：
+    真实 42 万行库 95 ms（加关键词 135 ms）。内连接加等值条件后从 flags 的 emby 索引出发只碰 9 千多行，5–7 ms。"""
+    pool = await _pool(tmp_path)
+
+    page = await query_items_page(pool, query=parse_items_query(limit=2, emby="in"), has_tasks=True)
+
+    assert [row["tid"] for row in page["rows"]] == [1, 3]
+    plan = await _count_plan(pool)
+    # 按 emby 等值查索引（SEARCH ... emby=?），不是整个扫一遍 flags 索引或 article
+    assert any(detail.startswith("SEARCH f") and "idx_article_flags_emby" in detail and "emby=?" in detail for detail in plan), plan
+    assert not any(detail.startswith("SCAN") for detail in plan), plan
+
+
+async def test_emby_counts_match_the_rows_shown(tmp_path: Path) -> None:
+    # 没有标记行的文章不在 Emby：「在」不算它，「不在」要算它
+    pool = await _pool(tmp_path)
+    await pool.inner.execute(
+        "INSERT INTO public.article (tid, source, title, magnet, section, created_at, updated_at) "
+        "VALUES (5, 'sehuatang', 'T5', 'magnet:?xt=urn:btih:5', '中文字幕', '2026-10-29 10:00:00', '2026-10-29 10:00:00')"
+    )
+
+    for emby, section, expected in (("in", "", [1, 3]), ("out", "", [2, 4, 5]), ("in", "中文字幕", [1, 3]), ("out", "中文字幕", [5])):
+        page = await query_items_page(pool, query=parse_items_query(limit=10, emby=emby, section=section), has_tasks=True)
+        assert [row["tid"] for row in page["rows"]] == expected, (emby, section)
+        assert page["total"] == len(expected), (emby, section)
 
 
 async def test_poster_sections_lists_distinct_section_or_category(tmp_path: Path) -> None:
