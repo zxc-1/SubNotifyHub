@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from forward_bridge import sub_cache
+from forward_bridge.errors import MediaHelpSubscriptionListUnavailable
 
 
 def test_is_season_subscribed_defaults_filter_off_when_settings_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -158,7 +159,9 @@ async def test_refresh_sub_cache_force_preserves_existing_cache_when_list_respon
     sub_cache.SUB_CACHE_TIME = 0.0
     sub_cache.SUB_CACHE_LAST_REFRESH_ATTEMPT = -100.0
     try:
-        await sub_cache._refresh_sub_cache_impl(force=True)
+        # 强制刷新的调用方要知道这次没刷新成（见 test_forward_bridge_sub_cache_incomplete_listing.py）
+        with pytest.raises(MediaHelpSubscriptionListUnavailable):
+            await sub_cache._refresh_sub_cache_impl(force=True)
         assert sub_cache.SUB_CACHE == {404: {"name": "existing"}}
     finally:
         sub_cache.SUB_CACHE.clear()

@@ -5,6 +5,7 @@ from typing import Any, Dict, Optional, Tuple
 from core.bool_flags import parse_bool_flag
 from core.logging import get_biz_logger
 from forward_bridge.config import log
+from forward_bridge.errors import MediaHelpSubscriptionListUnavailable
 from forward_bridge.http_client import mh_execute_subscription, mh_request_json
 from forward_bridge.notify_ctx import set_notify_ctx
 from forward_bridge.subscriptions import SUB_CACHE, parse_selected_seasons, refresh_sub_cache
@@ -13,6 +14,9 @@ from ports.settings_provider import get_settings
 from settings.timeouts import TimeoutCategory, get_timeout
 
 biz = get_biz_logger(__name__)
+
+# 不能用 subscription_not_found：已存在订阅的分支见到它会去重建订阅
+SUBSCRIPTION_LIST_UNAVAILABLE_DETAIL = "MediaHelp 订阅列表这次没读全，查不到这个订阅；稍后重发这个分享链接即可补上"
 
 
 def _safe_log(message: str) -> None:
@@ -266,7 +270,11 @@ async def _mh_update_subscription_and_add_link(
             "ℹ️ 设置通知上下文失败：无法为当前请求设置来源标签。可能原因：上下文管理器异常。影响：系统通知可能无法正确归因到分享链接来源",
             exc_info=True,
         )
-    entry = await _load_subscription_entry(int(tmdb_id), entry)
+    try:
+        entry = await _load_subscription_entry(int(tmdb_id), entry)
+    except MediaHelpSubscriptionListUnavailable:
+        _safe_log(f"⚠️ Share 更新订阅: 订阅列表没读全，找不到 tmdb_id={tmdb_id} 的订阅，本次不加链接")
+        return False, SUBSCRIPTION_LIST_UNAVAILABLE_DETAIL
     if not entry:
         return False, "subscription_not_found"
 
