@@ -621,12 +621,12 @@ async def _run_plan_and_report(ctx: dict[str, Any], *, plan: dict[str, Any] | No
     h = _handlers()
     try:
         summary = await h._run_plan_once_for_tg(plan_id)
-    except PlanRunBusyError:
+    except PlanRunBusyError as busy:
         name = str((plan or {}).get("name") or "未命名计划")
         await h.tg_edit_message_kb(
             ctx["chat_id"],
             ctx["message_id"],
-            f"⏳ 计划「{name}」的定时抓取还在进行，本次立即运行没有启动（不会重复抓取）。\n\n稍后在计划详情里看这一轮的结果。",
+            f"⏳ 计划「{name}」：{busy.user_message().removeprefix('该计划的')}。\n\n稍后在计划详情里看这一轮的结果。",
             reply_markup=_plan_run_summary_kb(plan_id),
         )
         return

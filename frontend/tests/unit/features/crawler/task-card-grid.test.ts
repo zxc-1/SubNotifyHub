@@ -197,6 +197,20 @@ describe('TaskCardGrid', () => {
     expect(toast.info).toHaveBeenLastCalledWith('「任务a」的定时抓取还在进行，这次不会重复抓，跑完后任务卡会自动更新')
   })
 
+  // 定时抓取只在等重试：后端把重试提前了，提示说几个页面、多久后重试，而不是「还在进行」
+  it.each([
+    [{ retry_jobs: 3, expedited_jobs: 3, retry_in_s: 0 }, '「任务a」的定时抓取有 3 个页面抓失败在等重试，已改为马上重试，这次不会重复抓'],
+    [{ retry_jobs: 2, expedited_jobs: 2, retry_in_s: 150 }, '「任务a」的定时抓取有 2 个页面抓失败在等重试，已提前到约 3 分钟后重试，这次不会重复抓'],
+    [{ retry_jobs: 1, expedited_jobs: 0, retry_in_s: 30 }, '「任务a」的定时抓取有 1 个页面抓失败在等重试，约 30 秒后重试，这次不会重复抓'],
+  ])('定时抓取在等重试时说清多久后重试 %#', async (retry, text) => {
+    mockApi.tasks.run.mockRejectedValue(new ApiError('定时抓取在等重试', 200, 'PLAN_RUN_BUSY', { run_id: 'r1', trigger: 'cron', ...retry }))
+    const { w } = setup([mk('a')])
+    await w.get('[data-act="run"]').trigger('click')
+    await flushPromises()
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(toast.info).toHaveBeenLastCalledWith(text)
+  })
+
   it('批量运行里遇到定时抓取还在进行的任务，算作还在后台，不算失败', async () => {
     mockApi.tasks.run.mockResolvedValueOnce({ got: 1 }).mockRejectedValueOnce(new ApiError('该计划的定时抓取还在进行', 400, 'PLAN_RUN_BUSY'))
     mockApi.tasks.list.mockResolvedValue([mk('a'), mk('b')])

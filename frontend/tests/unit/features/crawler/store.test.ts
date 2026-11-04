@@ -114,6 +114,7 @@ class MockApiError extends Error {
     message: string,
     public readonly status: number,
     public readonly code?: string,
+    public readonly details?: unknown,
   ) {
     super(message)
   }
@@ -758,6 +759,15 @@ describe('useCrawlerStore', () => {
       const store = useCrawlerStore()
       const result = await store.runTask('t1')
       expect(result).toEqual({ ok: true, running: true, busy: true })
+    })
+
+    // 定时 run 只在等重试时后端把重试提前（仍是 PLAN_RUN_BUSY）：带上几个页面、多久后重试，提示要说清
+    it('runTask 遇到定时抓取在等重试时带回重试信息', async () => {
+      const details = { run_id: 'r1', trigger: 'cron', retry_jobs: 2, expedited_jobs: 2, retry_in_s: 150 }
+      mockApi.tasks.run.mockRejectedValue(new MockApiError('定时抓取有 2 个页面抓失败在等重试', 200, 'PLAN_RUN_BUSY', details))
+      const store = useCrawlerStore()
+      const result = await store.runTask('t1')
+      expect(result).toEqual({ ok: true, running: true, busy: true, retry: { jobs: 2, expedited: 2, inS: 150 } })
     })
 
     it('runTask 后端明确报错时仍返回失败', async () => {

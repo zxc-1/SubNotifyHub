@@ -164,6 +164,112 @@ async def test_run_now_proceeds_past_scheduled_leftover_nobody_will_pick(
     assert await _runs(pool) == [("cron", "running"), ("manual", "success")]
 
 
+# ---------------------------------------------------------------------------
+# 定时 run 只在等重试（作业抓失败、正在退避）时并没有在抓。立即运行不另起 run，把这些作业的重试提前，
+# 但不早于「最近一次失败 + 熔断冷却」：冷却期内网关直接按 circuit_open 失败，提前了只会白烧一次重试。
+# ---------------------------------------------------------------------------
+
+
+async def _retry_job(pool, run_id: str, *, attempt: int, failed_s_ago: int, retry_in_s: int) -> str:
+    job_id = str(uuid.uuid4())
+    await pool.execute(
+        "INSERT INTO crawler.crawler_jobs (id, queue, source, kind, run_id, plan_id, dedup_key, status, attempt, run_after, updated_at, last_error) "
+        "VALUES ($1, 'http', 'sehuatang', 'discover', $2, 'p1', $1, 'pending', $3, datetime('now', $4), datetime('now', $5), 'timeout')",
+        job_id,
+        run_id,
+        attempt,
+        f"+{retry_in_s} seconds",
+        f"-{failed_s_ago} seconds",
+    )
+    return job_id
+
+
+async def _job_state(pool, job_id: str) -> dict[str, Any]:
+    row = await pool.fetchone(
+        "SELECT status, attempt, CAST(ROUND((julianday(run_after) - julianday('now')) * 86400) AS INTEGER) AS due_in_s, "
+        "CAST(ROUND((julianday('now') - julianday(updated_at)) * 86400) AS INTEGER) AS updated_s_ago FROM crawler.crawler_jobs WHERE id=$1",
+        job_id,
+    )
+    return dict(row)
+
+
+async def _run_now_busy(pool, monkeypatch: pytest.MonkeyPatch) -> crawler_runtime.PlanRunBusyError:
+    _wire_runtime(monkeypatch, pool)
+    with pytest.raises(crawler_runtime.PlanRunBusyError) as exc_info:
+        await crawler_runtime.run_plan_once(SimpleNamespace(crawler_workers_running=True), plan_id="p1")
+    return exc_info.value
+
+
+async def test_run_now_pulls_scheduled_retries_forward_instead_of_waiting(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # 第 6 次失败退避 640 秒：上次失败已过了熔断冷却，点立即运行就该马上重试
+    pool = await _pool(tmp_path)
+    cron_run = await _run(pool, trigger="cron")
+    job = await _retry_job(pool, cron_run, attempt=6, failed_s_ago=600, retry_in_s=40)
+    late = await _retry_job(pool, cron_run, attempt=6, failed_s_ago=600, retry_in_s=1200)
+
+    busy = await _run_now_busy(pool, monkeypatch)
+
+    assert (busy.run_id, busy.retry_jobs, busy.expedited_jobs, busy.retry_in_s) == (cron_run, 2, 2, 0)
+    for job_id in (job, late):
+        state = await _job_state(pool, job_id)
+        assert state["due_in_s"] <= 0
+        # 重试次数不变；「最近一次失败」的时间也不改，连点不会把冷却下限往后推
+        assert (state["status"], state["attempt"]) == ("pending", 6)
+        assert state["updated_s_ago"] >= 599
+    assert await _runs(pool) == [("cron", "running")]
+
+
+async def test_run_now_waits_out_the_circuit_cooldown_after_a_fresh_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    pool = await _pool(tmp_path)
+    cron_run = await _run(pool, trigger="cron")
+    job = await _retry_job(pool, cron_run, attempt=6, failed_s_ago=30, retry_in_s=610)
+
+    busy = await _run_now_busy(pool, monkeypatch)
+
+    expected = run_store.RETRY_COOLDOWN_FLOOR_S - 30
+    assert (busy.retry_jobs, busy.expedited_jobs) == (1, 1)
+    assert abs(busy.retry_in_s - expected) <= 3
+    assert abs((await _job_state(pool, job))["due_in_s"] - expected) <= 3
+
+
+async def test_run_now_never_pushes_a_sooner_retry_later(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    pool = await _pool(tmp_path)
+    cron_run = await _run(pool, trigger="cron")
+    job = await _retry_job(pool, cron_run, attempt=2, failed_s_ago=10, retry_in_s=30)
+
+    busy = await _run_now_busy(pool, monkeypatch)
+
+    assert (busy.retry_jobs, busy.expedited_jobs) == (1, 0)
+    assert abs(busy.retry_in_s - 30) <= 3
+    assert abs((await _job_state(pool, job))["due_in_s"] - 30) <= 3
+
+
+@pytest.mark.parametrize(("status", "hb_age_s"), [("running", 10), ("pending", None)], ids=["job-running", "job-ready"])
+async def test_run_now_leaves_backoff_alone_while_the_scheduled_run_is_really_crawling(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: str, hb_age_s: int | None
+) -> None:
+    pool = await _pool(tmp_path)
+    cron_run = await _run(pool, trigger="cron")
+    await _job(pool, cron_run, status=status, hb_age_s=hb_age_s)
+    waiting = await _retry_job(pool, cron_run, attempt=6, failed_s_ago=600, retry_in_s=1200)
+
+    busy = await _run_now_busy(pool, monkeypatch)
+
+    assert (busy.retry_jobs, busy.expedited_jobs, busy.retry_in_s) == (0, 0, None)
+    assert abs((await _job_state(pool, waiting))["due_in_s"] - 1200) <= 3
+
+
+def test_retry_cooldown_floor_covers_every_web_access_profile() -> None:
+    # 冷却下限要不短于网关所有 profile 的熔断冷却，否则提前的重试会撞上 circuit_open
+    import yaml
+
+    from web_access.constants import DEFAULT_CIRCUIT_BREAKER_COOLDOWN_SEC
+
+    profiles = yaml.safe_load(Path("web_access/profiles.yaml").read_text(encoding="utf-8"))["profiles"]
+    cooldowns = [int(spec.get("circuit_breaker_cooldown_sec", DEFAULT_CIRCUIT_BREAKER_COOLDOWN_SEC)) for spec in profiles.values()]
+    assert run_store.RETRY_COOLDOWN_FLOOR_S >= max([DEFAULT_CIRCUIT_BREAKER_COOLDOWN_SEC, *cooldowns])
+
+
 async def test_scheduler_rechecks_under_lock_and_skips_when_run_now_got_there_first(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     pool = await _pool(tmp_path)
     prechecked = asyncio.Event()

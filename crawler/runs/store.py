@@ -87,6 +87,61 @@ async def find_live_scheduled_run(pool, *, plan_id: str, workers_active: bool, s
     return {"id": str(row.get("id")), "trigger": str(row.get("trigger") or ""), "started_at": row.get("started_at")}
 
 
+# 网关熔断冷却（web_access/profiles.yaml 的 circuit_breaker_cooldown_sec）里最长的：冷却期内请求直接按 circuit_open 失败，
+# 重试提前到这之前只会白烧一次重试。有测试守着它不短于配置里的任何一个 profile。
+RETRY_COOLDOWN_FLOOR_S = 180
+
+
+async def expedite_retry_waits(pool, *, run_id: str, cooldown_floor_s: int = RETRY_COOLDOWN_FLOOR_S) -> dict[str, int | None] | None:
+    """run 只在等重试（没有进行中、也没有能领的排队作业，只剩抓失败后退避中的作业）时，把这些作业的重试提前。
+
+    提前到 max(现在, 本 run 最近一次失败 + cooldown_floor_s)，且不晚于原来的 run_after；不改 attempt，
+    也不改 updated_at（「最近一次失败」靠它算，只在 meta.expedited_at 记一笔）。run 其实在抓时返回 None、什么都不动。
+    返回 {"retry_jobs": 等重试的作业数, "expedited_jobs": 这次提前了几个, "retry_in_s": 最早的重试还要等几秒}。
+    """
+    state = await pool.fetchone_optional(
+        """
+        SELECT
+          SUM(CASE WHEN status='running' OR (status='pending' AND run_after <= now()) THEN 1 ELSE 0 END) AS active,
+          SUM(CASE WHEN status='pending' AND attempt > 0 AND run_after > now() THEN 1 ELSE 0 END) AS waiting,
+          MAX(CASE WHEN attempt > 0 THEN updated_at END) AS last_failed_at
+        FROM crawler.crawler_jobs
+        WHERE run_id=$1::uuid
+        """,
+        run_id,
+    )
+    if not state or int(state.get("active") or 0) > 0 or int(state.get("waiting") or 0) <= 0:
+        return None
+    moved = await pool.fetch(
+        """
+        UPDATE crawler.crawler_jobs
+        SET run_after = MAX(datetime('now'), datetime($2, '+' || $3 || ' seconds')),
+            meta = json_set(COALESCE(meta, '{}'), '$.expedited_at', datetime('now'))
+        WHERE run_id=$1::uuid
+          AND status='pending' AND attempt > 0
+          AND run_after > MAX(datetime('now'), datetime($2, '+' || $3 || ' seconds'))
+        RETURNING id
+        """,
+        run_id,
+        str(state.get("last_failed_at")),
+        int(cooldown_floor_s),
+    )
+    due = await pool.fetchone_optional(
+        """
+        SELECT COUNT(*) AS waiting,
+               MAX(0, CAST(ROUND((julianday(MIN(run_after)) - julianday('now')) * 86400) AS INTEGER)) AS retry_in_s
+        FROM crawler.crawler_jobs
+        WHERE run_id=$1::uuid AND status='pending' AND attempt > 0
+        """,
+        run_id,
+    )
+    return {
+        "retry_jobs": int((due or {}).get("waiting") or 0),
+        "expedited_jobs": len(moved),
+        "retry_in_s": int((due or {}).get("retry_in_s") or 0),
+    }
+
+
 async def create_run(
     pool,
     *,

@@ -155,6 +155,26 @@ async def test_run_plan_once_reports_busy_scheduled_run_without_error_or_notific
 
 
 @pytest.mark.asyncio
+async def test_run_plan_once_reports_scheduled_retries_pulled_forward(monkeypatch: pytest.MonkeyPatch) -> None:
+    # 定时 run 只在等重试：没有另起一轮，但重试已提前；提示要说清几个页面、多久后重试，前端据此提示
+    import crawler.runtime as crawler_runtime
+
+    async def _busy(_app_state: Any, *, plan_id: str) -> dict[str, Any]:
+        raise crawler_runtime.PlanRunBusyError(plan_id=plan_id, run_id="run-cron-1", trigger="cron", retry_jobs=3, expedited_jobs=3, retry_in_s=0)
+
+    monkeypatch.setattr(crawler_runtime, "run_plan_once", _busy)
+
+    resp = await run_handlers.run_plan_once(
+        run_service=_build_run_service(request=_make_request(), resp_ok=_resp_ok),
+        plan_id="plan-busy",
+    )
+
+    assert resp["error"]["code"] == "PLAN_RUN_BUSY"
+    assert resp["error"]["details"] == {"run_id": "run-cron-1", "trigger": "cron", "retry_jobs": 3, "expedited_jobs": 3, "retry_in_s": 0}
+    assert "3 个页面" in resp["error"]["message"] and "马上重试" in resp["error"]["message"]
+
+
+@pytest.mark.asyncio
 async def test_run_plan_once_maps_runtime_import_failure_to_500(monkeypatch: pytest.MonkeyPatch) -> None:
     original_import = builtins.__import__
 
