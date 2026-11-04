@@ -49,6 +49,10 @@ CREATE INDEX IF NOT EXISTS public.idx_article_magnet_hash
 CREATE INDEX IF NOT EXISTS public.idx_article_publish_date
   ON article(publish_date DESC);
 
+-- 海报墙 / 列表默认排序和游标翻页：ORDER BY created_at, id（正反向都能用）
+CREATE INDEX IF NOT EXISTS public.idx_article_created_id
+  ON article(created_at DESC, id DESC);
+
 CREATE TABLE IF NOT EXISTS public.article_meta (
   article_id INTEGER PRIMARY KEY REFERENCES article(id) ON DELETE CASCADE,
   raw TEXT NOT NULL DEFAULT '{}',

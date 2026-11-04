@@ -283,7 +283,8 @@ def _build_items_sql(*, has_tasks: bool, query: dict[str, Any]) -> tuple[str, li
     """
     where_sql = ("WHERE " + " AND ".join(where_clauses)) if where_clauses else ""
     order_dir = "DESC" if query["sort"] == "newest" else "ASC"
-    order_sql = f"ORDER BY COALESCE(a.created_at, '') {order_dir}, a.id {order_dir}"
+    # created_at 是 NOT NULL；不要包 COALESCE，否则用不上 idx_article_created_id，41.5 万行要整表排序。
+    order_sql = f"ORDER BY a.created_at {order_dir}, a.id {order_dir}"
     return f"{base_sql}{where_sql} {order_sql}", params
 
 
