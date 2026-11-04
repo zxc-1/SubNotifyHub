@@ -13,6 +13,8 @@ from pathlib import Path
 from uuid import uuid4
 
 from core.logging import get_biz_logger
+from services.crawler.import_backups import backup_public_db as _backup_public_db
+from services.crawler.import_backups import prune_old_backups as _prune_old_backups
 from services.crawler.import_job_models import ImportApplyResult, ImportJob
 from services.crawler.import_mapper import build_import_identity, extra_meta_fields, normalize_legacy_row
 from services.crawler.import_models import ImportIssue, ImportPreview, ImportValidationError, LegacyNsfwRow
@@ -410,6 +412,9 @@ async def run_import_job(runtime, job_id: str) -> ImportApplyResult:
     await runtime.jobs.mark_running(job_id, phase="analyzing", progress_rows=0, total_rows=None)
     stats = await _commit_staged_rows(runtime.pool, staging_path, before_write=_backup_before_write)
     backup_id, backup_name = backup.get("id", ""), backup.get("name", "")
+    if backup_name:
+        # 写入已提交才清旧备份；写入失败时旧备份一份不动
+        await _prune_old_backups(runtime, keep_name=backup_name)
     return ImportApplyResult(
         applied=True,
         import_id=job.import_id,
@@ -794,48 +799,6 @@ def _read_and_pure_pass_for_apply(session):
 def _build_apply_staging_file(session, staging_path) -> None:
     """apply 侧的同步重活：重读源文件 + 41 万条 INSERT 建 staging 临时库。整段在线程里跑。"""
     create_import_staging(staging_path, _staging_rows(_read_session_rows(session)))
-
-
-def _backup_public_db(runtime, *, import_id: str) -> tuple[str, str]:
-    public_db_path = Path(str(getattr(runtime.pool, "public_db_path", "") or ""))
-    if not public_db_path:
-        raise ImportValidationError("IMPORT_BACKUP_INVALID", "public database path is not configured")
-    backup_id = f"backup_{uuid4().hex}"
-    backup_name = f"{backup_id}-{import_id}-public.db"
-    backup_dir = Path(runtime.tmp_dir or public_db_path.parent / "imports") / "backups"
-    backup_dir.mkdir(parents=True, exist_ok=True)
-    backup_path = backup_dir / backup_name
-    source = sqlite3.connect(f"{public_db_path.resolve().as_uri()}?mode=ro", uri=True)
-    dest = sqlite3.connect(backup_path)
-    try:
-        source.backup(dest)
-        # 线上库是 WAL，备份会带上 WAL 头；改回 rollback 日志，备份就是单个自洽的文件，
-        # 之后只读校验也不会在 backups/ 里留下 -wal / -shm
-        dest.execute("PRAGMA journal_mode=DELETE")
-    finally:
-        dest.close()
-        source.close()
-    _validate_backup_file(backup_path)
-    return backup_id, backup_name
-
-
-def _validate_backup_file(path: Path) -> None:
-    conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
-    try:
-        try:
-            integrity = conn.execute("PRAGMA integrity_check").fetchone()
-            if not integrity or integrity[0] != "ok":
-                raise ImportValidationError("IMPORT_BACKUP_INVALID", "backup integrity check failed")
-            fk_rows = conn.execute("PRAGMA foreign_key_check").fetchall()
-            if fk_rows:
-                raise ImportValidationError("IMPORT_BACKUP_INVALID", "backup foreign key check failed")
-            conn.execute("SELECT COUNT(*) FROM article").fetchone()
-        except ImportValidationError:
-            raise
-        except sqlite3.DatabaseError as exc:
-            raise ImportValidationError("IMPORT_BACKUP_INVALID", "backup validation failed") from exc
-    finally:
-        conn.close()
 
 
 async def _commit_rows(pool, rows: list[LegacyNsfwRow]) -> dict[str, int]:

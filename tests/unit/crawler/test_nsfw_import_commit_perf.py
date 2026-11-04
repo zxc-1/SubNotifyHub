@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import sqlite3
 import threading
@@ -487,4 +488,91 @@ async def test_failed_backup_writes_nothing_and_leaves_the_connection_usable(tmp
     _, done = await _import_again(runtime, request)
     assert done.status == "succeeded", done.error
     assert done.result.insert_rows == 1
+    await runtime.shutdown()
+
+
+# ---------------------------------------------------------------------------
+# E. 备份只留最近几份：每次有写入的导入都整库备份一份（生产库约 500 MB），原来一份都不删，
+#    导入几次就能把 /data 写满。成功写入后只留最近 3 份，失败的导入不删旧备份。
+# ---------------------------------------------------------------------------
+
+
+def _seed_old_backups(tmp_path: Path, count: int) -> list[str]:
+    """按真实命名放几份旧备份，mtime 从旧到新依次排开（都早于这次导入）。"""
+    backup_dir = tmp_path / "imports" / "backups"
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    names: list[str] = []
+    for index in range(count):
+        name = f"backup_{index:032x}-imp_old{index}-public.db"
+        path = backup_dir / name
+        path.write_bytes(b"old backup")
+        stamp = 1_700_000_000 + index * 3600
+        os.utime(path, (stamp, stamp))
+        names.append(name)
+    return names
+
+
+async def test_successful_write_keeps_only_the_newest_three_backups(tmp_path: Path) -> None:
+    old = _seed_old_backups(tmp_path, 4)
+    backup_dir = tmp_path / "imports" / "backups"
+    # 早期版本的备份是 WAL 头，校验时留下了 -wal / -shm；删备份要连它们一起删
+    (backup_dir / f"{old[0]}-wal").write_bytes(b"")
+    (backup_dir / f"{old[0]}-shm").write_bytes(b"")
+    # 留下的旧备份的 -wal 里可能还有没并进主文件的页，不能动
+    (backup_dir / f"{old[3]}-wal").write_bytes(b"")
+    # 不是导入备份的文件不碰
+    (backup_dir / "notes.txt").write_text("keep me")
+    pool, runtime, request, upload = await _small_import(tmp_path)
+
+    preview = await _preview_via_job(request, upload)
+    job = await submit_apply_job(runtime, preview.import_id, confirm=True)
+    await runtime.worker.join()
+
+    done = runtime.jobs.get(job.job_id)
+    assert done.status == "succeeded", done.error
+    assert _backups(tmp_path) == sorted([done.result.backup_name, old[2], old[3], f"{old[3]}-wal", "notes.txt"])
+    await runtime.shutdown()
+
+
+async def test_failed_import_does_not_delete_old_backups(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    old = _seed_old_backups(tmp_path, 4)
+
+    async def _fail_apply(raw) -> None:  # noqa: ANN001
+        raise sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr(import_service, "_apply_import_work_tables", _fail_apply)
+    pool, runtime, request, upload = await _small_import(tmp_path)
+
+    preview = await _preview_via_job(request, upload)
+    job = await submit_apply_job(runtime, preview.import_id, confirm=True)
+    await runtime.worker.join()
+
+    assert runtime.jobs.get(job.job_id).status == "failed"
+    assert (await pool.fetchone("SELECT COUNT(*) AS n FROM public.article"))["n"] == 0
+    assert set(old) <= set(_backups(tmp_path))
+    await runtime.shutdown()
+
+
+async def test_backup_cleanup_failure_does_not_fail_the_import(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    old = _seed_old_backups(tmp_path, 4)
+    real_unlink = Path.unlink
+
+    def _unlink(self: Path, missing_ok: bool = False) -> None:
+        # old[1] 比 old[0] 新，会先删；它删不掉时 old[0] 也要照删
+        if self.name == old[1]:
+            raise PermissionError("read-only")
+        real_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", _unlink)
+    pool, runtime, request, upload = await _small_import(tmp_path)
+
+    preview = await _preview_via_job(request, upload)
+    job = await submit_apply_job(runtime, preview.import_id, confirm=True)
+    await runtime.worker.join()
+
+    done = runtime.jobs.get(job.job_id)
+    assert done.status == "succeeded", done.error
+    assert done.result.insert_rows == 1
+    # 删不掉的那份留着，其余照删
+    assert _backups(tmp_path) == sorted([done.result.backup_name, old[1], old[2], old[3]])
     await runtime.shutdown()
