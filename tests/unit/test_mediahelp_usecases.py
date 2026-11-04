@@ -331,6 +331,20 @@ async def test_admin_login_unexpected_error_is_not_reported_as_login_failed(monk
     assert notifications == []
 
 
+@pytest.mark.asyncio
+async def test_admin_login_unexpected_error_keeps_only_the_first_200_characters(monkeypatch):
+    # 原因会显示在配置页的状态带里：异常文本很长（例如整页 HTML）时只保留前 200 个字
+    from unittest.mock import AsyncMock
+
+    long_text = "a" * 200 + "TAIL-NOT-SHOWN"
+    _patch_login_http(monkeypatch, AsyncMock(side_effect=RuntimeError(long_text)))
+
+    result = await mediahelp_usecases.login({"username": "audit-user", "password": "synthetic-password"})
+
+    assert f"RuntimeError: {'a' * 200}）" in result["detail"]
+    assert "TAIL-NOT-SHOWN" not in result["detail"]
+
+
 def _patch_env_writes(monkeypatch: pytest.MonkeyPatch) -> list:
     import core.storage as storage
 
@@ -365,6 +379,80 @@ async def test_admin_login_token_store_failure_is_not_reported_as_success(monkey
     # token 没写进运行时：不写 .env，不发「登录成功」也不发「登录失败」通知
     assert writes == []
     assert notifications == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("env_write", ["returns_false", "raises"])
+async def test_admin_login_env_write_failure_is_not_reported_as_success(monkeypatch, env_write):
+    # token 进了运行时、这次能用，但没写进 .env：重启后就没了。不能报「登录成功」，要说清是写盘失败、重启后要重新登录
+    from unittest.mock import AsyncMock
+
+    import httpx
+
+    import core.storage as storage
+
+    notifications = _patch_login_http(monkeypatch, AsyncMock(return_value=httpx.Response(200, json={"data": {"access_token": "synthetic-token"}})))
+    monkeypatch.setattr(mediahelp_usecases, "set_mediahelp_token", lambda *_args, **_kwargs: True)
+
+    def update_env_file(_updates, *_args, **_kwargs):
+        if env_write == "raises":
+            raise OSError("synthetic read-only file system")
+        return False
+
+    reloads: list = []
+    monkeypatch.setattr(storage, "update_env_file", update_env_file)
+    monkeypatch.setattr(mediahelp_usecases, "reload_settings", lambda: reloads.append(1))
+
+    result = await mediahelp_usecases.login({"username": "audit-user", "password": "synthetic-password"})
+
+    assert result["ok"] is False
+    assert result["code"] == "MEDIAHELP_TOKEN_STORE_FAILED"
+    assert "没写进 .env" in result["detail"] and "重启后要重新登录" in result["detail"]
+    assert "synthetic-token" not in str(result)
+    assert reloads == []
+    # 不发「登录成功」，也不发「登录失败」通知
+    assert notifications == []
+
+
+@pytest.mark.asyncio
+async def test_admin_login_success_writes_env_then_reloads_settings(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    import httpx
+
+    notifications = _patch_login_http(monkeypatch, AsyncMock(return_value=httpx.Response(200, json={"data": {"access_token": "synthetic-token"}})))
+    monkeypatch.setattr(mediahelp_usecases, "set_mediahelp_token", lambda *_args, **_kwargs: True)
+    writes = _patch_env_writes(monkeypatch)
+
+    result = await mediahelp_usecases.login({"username": "audit-user", "password": "synthetic-password"})
+
+    assert result == {"ok": True}
+    # 先写 .env，再让进程内的配置读到新 token
+    assert writes == [("env", {"MEDIAHELP_TOKEN": "synthetic-token"}), ("reload", None)]
+    assert [name for name, _payload in notifications] == ["mediahelp_login_success"]
+
+
+@pytest.mark.asyncio
+async def test_admin_login_still_succeeds_when_only_reloading_settings_fails(monkeypatch):
+    # .env 已经写进去了，重启后照样在；只是进程内重新读配置失败，不算没写进去
+    from unittest.mock import AsyncMock
+
+    import httpx
+
+    notifications = _patch_login_http(monkeypatch, AsyncMock(return_value=httpx.Response(200, json={"data": {"access_token": "synthetic-token"}})))
+    monkeypatch.setattr(mediahelp_usecases, "set_mediahelp_token", lambda *_args, **_kwargs: True)
+    writes = _patch_env_writes(monkeypatch)
+
+    def reload_fails():
+        raise RuntimeError("synthetic reload error")
+
+    monkeypatch.setattr(mediahelp_usecases, "reload_settings", reload_fails)
+
+    result = await mediahelp_usecases.login({"username": "audit-user", "password": "synthetic-password"})
+
+    assert result == {"ok": True}
+    assert writes == [("env", {"MEDIAHELP_TOKEN": "synthetic-token"})]
+    assert [name for name, _payload in notifications] == ["mediahelp_login_success"]
 
 
 @pytest.mark.asyncio

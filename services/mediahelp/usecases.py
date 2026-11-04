@@ -128,6 +128,30 @@ def _resolve_login_fields(body: Dict[str, Any]) -> tuple[str, str]:
     return username, password
 
 
+async def _persist_token_to_env(token: str) -> str:
+    """把 token 写进 .env（启动时从这里读）。写进去了返回空串，否则返回原因。
+
+    update_env_file 写失败、校验失败、密钥丢了不让写时都返回 False（原因已记日志）；重新读配置失败不算没写进去。
+    """
+    from core.storage import update_env_file
+
+    try:
+        written = await asyncio.to_thread(update_env_file, {"MEDIAHELP_TOKEN": token})
+    except (OSError, RuntimeError, ValueError) as e:
+        return type(e).__name__
+    if not written:
+        return "写入失败，原因见服务日志"
+    try:
+        await asyncio.to_thread(reload_settings)
+    except (OSError, RuntimeError, ValueError) as e:
+        logger.warn(
+            "⚠️ MEDIAHELP_TOKEN 已写入 .env，但重新读取配置失败：进程内的配置要到重启后才更新，这次登录拿到的 token 照常可用。建议：按日志原因排查配置文件。",
+            原因=type(e).__name__,
+            trace_id=get_trace_id(),
+        )
+    return ""
+
+
 async def login(payload: Dict[str, Any] | None) -> Dict[str, Any]:  # noqa: C901  # modularity: ignore
     """Login MediaHelp and persist MEDIAHELP_TOKEN."""
     body = _payload_dict(payload)
@@ -211,21 +235,12 @@ async def login(payload: Dict[str, Any] | None) -> Dict[str, Any]:  # noqa: C901
     if not token_stored:
         return _not_a_login_failure_result("store_failed", "token_store_failed", stage="登录")
 
-    # persist to .env (atomic)
-    try:
-        from core.storage import update_env_file
+    env_write_failure = await _persist_token_to_env(str(token))
+    if env_write_failure:
+        # token 已在运行时，这次能用；但启动时读的是 .env，没写进去重启后就没了，所以不报成功
+        return _not_a_login_failure_result("store_failed", f"token 没写进 .env：{env_write_failure}；这次能用，重启后要重新登录", stage="登录")
 
-        ok = await asyncio.to_thread(update_env_file, {"MEDIAHELP_TOKEN": str(token)})
-        if ok:
-            await asyncio.to_thread(reload_settings)
-    except (OSError, RuntimeError, ValueError) as e:
-        logger.warn(
-            "⚠️ 持久化 MEDIAHELP_TOKEN 失败：已登录但无法写入 .env（重启后可能失效）。建议检查 ENV 挂载路径与写权限。",
-            原因=type(e).__name__,
-            trace_id=get_trace_id(),
-        )
-
-    log_ok(logger, "✅ MediaHelp 登录成功：token 已写入运行时并已尝试持久化。无需操作。")
+    log_ok(logger, "✅ MediaHelp 登录成功：token 已写入运行时和 .env。无需操作。")
 
     try:
         await notify_mediahelp(
