@@ -126,6 +126,31 @@ def read_paused(filters: Dict[str, Any]) -> bool:
     return not _bool(filters.get("notify_new_items"), _read_old_notify_new(filters))
 
 
+def auto_state_pref_from_list_key(list_key: str) -> str:
+    """按榜单前缀推断自动订阅的媒体类型：movie_ → movie，tv_ / show_ → tv，其余为空。"""
+    normalized = str(list_key or "").strip().lower()
+    if normalized.startswith("movie_"):
+        return "movie"
+    if normalized.startswith("tv_") or normalized.startswith("show_"):
+        return "tv"
+    return ""
+
+
+def auto_state_pref(list_key: str, rules: Dict[str, Any]) -> str:
+    """自动订阅尝试记录（douban_hotlist_auto_state_v2）的 prefer_media_type：规则里的 media 优先，否则按榜单前缀。
+
+    轮询、手动补抓、TG「包含当前」写尝试记录时都用它，轮询查记录才对得上同一个键。
+    """
+    pref = str((rules or {}).get("media") or "").strip().lower()
+    if pref not in ("movie", "tv"):
+        pref = auto_state_pref_from_list_key(list_key)
+    return pref if pref in ("movie", "tv") else ""
+
+
+def auto_state_key(subject_id: str, prefer_media_type: str) -> str:
+    return f"{str(subject_id or '').strip()}::{str(prefer_media_type or '').strip().lower()}"
+
+
 def read_top_n(filters: Dict[str, Any]) -> Optional[int]:
     tn = _int(filters.get("top_n"))
     if tn and tn > 0:

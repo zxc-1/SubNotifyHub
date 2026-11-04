@@ -292,6 +292,75 @@ async def test_pause_only_affects_the_paused_subscriber(ext: Externals) -> None:
     assert sorted(ext.created) == ["101", "102", "103"], "恢复后不重复建：这些条目已由另一个订阅尝试过（尝试记录按榜单+条目共享）"
 
 
+# ---------------------------------------------------------------- 手动补抓 / TG「包含当前」失败的条目：交给轮询按退避重试
+
+
+def _failing_resolver(monkeypatch: pytest.MonkeyPatch, ext: Externals, fail: set[str]) -> list[str]:
+    """fail 里的条目返回可重试的失败原因；其余照常建。返回每次尝试的 subject_id。"""
+    attempts: list[str] = []
+
+    async def _resolve(subject_id: str, **_kwargs: Any) -> tuple[bool, str]:
+        attempts.append(str(subject_id))
+        if str(subject_id) in fail:
+            return False, "exception:MediaHelp timeout"
+        ext.created.append(str(subject_id))
+        return True, "ok"
+
+    monkeypatch.setattr(poll_auto_create, "resolve_and_subscribe", _resolve)
+    monkeypatch.setattr(backfill_flow, "resolve_and_subscribe", _resolve)
+    return attempts
+
+
+def _make_retry_due(subject_id: str) -> None:
+    storage_db._with_retry(
+        lambda c: c.execute(
+            "UPDATE douban_hotlist_auto_state_v2 SET next_retry_ts=1 WHERE list_key=? AND subject_id=?",
+            (LIST_KEY, subject_id),
+        )
+    )
+
+
+@pytest.mark.asyncio
+async def test_manual_backfill_failures_are_retried_by_polls_once_due(ext: Externals, monkeypatch: pytest.MonkeyPatch) -> None:
+    from services.hotlist.usecases import HotlistUsecase
+
+    fail = {"102"}
+    attempts = _failing_resolver(monkeypatch, ext, fail)
+    _subscribe({})
+    await HotlistUsecase().backfill_next(chat_id=CHAT_ID, list_key=LIST_KEY)
+    assert sorted(ext.created) == ["101", "103"]
+
+    await _poll()
+    assert attempts.count("102") == 1, "退避时间没到，不立刻重试"
+
+    fail.clear()
+    _make_retry_due("102")
+    await _poll()
+
+    assert attempts.count("102") == 2, "补抓失败的条目要交给轮询按退避重试（原来靠误补漏碰巧重试）"
+    assert sorted(ext.created) == ["101", "102", "103"], "补抓成功的条目不会被轮询再建一次"
+    states = hotlist_store.get_auto_state_bulk(list_key=LIST_KEY, subject_ids=["101", "102", "103"])
+    assert {key.split("::")[0] for key in states} == {"101", "102", "103"}, "补抓尝试过的条目都留下尝试记录"
+    assert all(s.get("last_ok") for s in states.values())
+
+
+@pytest.mark.asyncio
+async def test_tg_include_current_failures_are_retried_by_polls_once_due(ext: Externals, monkeypatch: pytest.MonkeyPatch) -> None:
+    fail = {"101"}
+    attempts = _failing_resolver(monkeypatch, ext, fail)
+    _subscribe(dict(TG_FIRST_ROUND))
+    await backfill_flow.run_init_baseline_after_subscribe(chat_id=CHAT_ID, list_key=LIST_KEY)
+    await backfill_flow.run_include_current_once_after_subscribe(chat_id=CHAT_ID, list_key=LIST_KEY, limit=10)
+    assert sorted(ext.created) == ["102", "103"]
+
+    fail.clear()
+    _make_retry_due("101")
+    await _poll()
+
+    assert attempts.count("101") == 2, "「包含当前」里失败的条目同样交给轮询重试，不因为记成基线就再也不管"
+    assert sorted(ext.created) == ["101", "102", "103"]
+
+
 # ---------------------------------------------------------------- 网页新建订阅：首轮只追新、可选带上当前前 N 名、重复添加不覆盖
 
 

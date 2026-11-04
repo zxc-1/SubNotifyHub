@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import sqlite3
 from collections import defaultdict
 from datetime import timezone
 from typing import Any, Dict, List, Optional, Tuple
@@ -15,6 +16,7 @@ from .flow_types import HotlistBackfillContext
 from .parser import compute_items_hash, parse_hotlist_api_items, parse_hotlist_page
 from .resolver import resolve_and_subscribe, resolve_subject_meta
 from .rules import (
+    auto_state_pref,
     needs_subject_meta,
     read_auto_rules,
     read_backfill_cursor,
@@ -32,9 +34,33 @@ from .store import (
     list_ignores,
     patch_subscription_filters,
     update_snapshot_success,
+    upsert_auto_state,
 )
 
 biz = get_biz_logger(__name__)
+
+
+def _record_auto_attempt(*, list_key: str, subject_id: str, filters: Dict[str, Any], ok: bool, reason: str) -> None:
+    """记一次自动订阅尝试（与轮询同一张表、同一个键）。
+
+    手动补抓和 TG「包含当前」处理过的条目，seen 来源记的是 backfill / baseline，轮询不再当漏订补建；
+    失败的靠这条记录交给轮询按退避重试（_should_retry_auto），成功的不会被轮询再建一次。
+    """
+    try:
+        upsert_auto_state(
+            list_key=list_key,
+            subject_id=subject_id,
+            prefer_media_type=auto_state_pref(list_key, read_auto_rules(filters)),
+            ok=bool(ok),
+            reason=str(reason or ""),
+        )
+    except (sqlite3.Error, OSError) as e:
+        biz.warn_once(
+            "⚠️ 自动订阅尝试记录写入失败：本次订阅结果不受影响，但失败的条目不会被轮询自动重试。建议：检查数据库锁 / 权限；必要时手动补抓。",
+            list_key=list_key,
+            subject_id=subject_id,
+            错误=type(e).__name__,
+        )
 
 
 async def _fetch_page(*, list_key: str, list_url: str, start: int, count: int) -> Tuple[str, str, List[Any]]:
@@ -247,6 +273,8 @@ async def _resolve_include_current_items(ctx: HotlistBackfillContext) -> Dict[st
                 )
                 message = str(getattr(e, "message", "") or str(e) or "").strip()
                 ok, reason = (False, f"exception:{message[:120]}") if message else (False, "exception")
+        # 这批条目已记成基线、轮询不会当漏订补建；失败的靠尝试记录交给轮询按退避重试
+        _record_auto_attempt(list_key=ctx.list_key, subject_id=subject_id, filters=ctx.filters, ok=bool(ok), reason=str(reason or ""))
         if ok:
             ok_cnt += 1
             biz.ok("✅ 条目解析成功", subject_id=subject_id)
@@ -478,6 +506,26 @@ def _collect_backfill_candidates(items: List[Any], *, ignore: set[str]) -> tuple
     return candidates, candidate_ids
 
 
+async def _subscribe_backfill_item(ctx: HotlistBackfillContext, subject_id: str) -> bool:
+    """补抓里给一个条目建订阅，并记下这次尝试：失败的交给轮询按退避重试。"""
+    try:
+        created, reason = await resolve_and_subscribe(
+            subject_id,
+            source_tag="🔥 热榜订阅",
+            source_label="榜单",
+            source_value=str(ctx.list_title or ctx.list_key),
+        )
+    except (TypeError, ValueError) as e:
+        biz.warn_once(
+            "⚠️ 非关键异常已忽略：解析并订阅失败，已记为失败、交给轮询重试。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+            subject_id=subject_id,
+            错误=type(e).__name__,
+        )
+        created, reason = False, f"exception:{type(e).__name__}"
+    _record_auto_attempt(list_key=ctx.list_key, subject_id=subject_id, filters=ctx.filters, ok=bool(created), reason=str(reason or ""))
+    return bool(created)
+
+
 async def _process_backfill_candidates(ctx: HotlistBackfillContext) -> Dict[str, int]:
     ok = 0
     fail = 0
@@ -512,21 +560,7 @@ async def _process_backfill_candidates(ctx: HotlistBackfillContext) -> Dict[str,
                 return
         async with sem:
             attempted += 1
-            try:
-                created, _reason = await resolve_and_subscribe(
-                    subject_id,
-                    source_tag="🔥 热榜订阅",
-                    source_label="榜单",
-                    source_value=str(ctx.list_title or ctx.list_key),
-                )
-            except (TypeError, ValueError) as e:
-                biz.warn_once(
-                    "⚠️ 非关键异常已忽略：解析并订阅失败，已忽略。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-                    subject_id=subject_id,
-                    错误=type(e).__name__,
-                )
-                fail += 1
-                return
+            created = await _subscribe_backfill_item(ctx, subject_id)
         if created:
             ok += 1
         else:

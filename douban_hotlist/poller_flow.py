@@ -14,6 +14,8 @@ from .flow_types import HotlistPollContext, HotlistPollState, HotlistSubscriberC
 from .models import HotlistItem, HotlistResult
 from .parser import compute_items_hash
 from .resolver import resolve_subject_meta
+from .rules import auto_state_key as _auto_state_key
+from .rules import auto_state_pref as _infer_pref_from_rules
 from .rules_eval import (
     needs_subject_meta,
     read_auto_rules,
@@ -212,26 +214,6 @@ async def _fetch_poll_state(ctx: HotlistPollContext) -> Optional[HotlistPollStat
     metrics.observe("hotlist_poll_ms", (_mono() - started_at) * 1000.0)
     biz.ok("抓取完成", items=len(state.items), list_title=str(state.result.list_title or ""))
     return state
-
-
-def _auto_state_key(subject_id: str, prefer_media_type: str) -> str:
-    return f"{str(subject_id or '').strip()}::{str(prefer_media_type or '').strip().lower()}"
-
-
-def _infer_pref_from_list_key(list_key: str) -> str:
-    normalized = str(list_key or "").strip().lower()
-    if normalized.startswith("movie_"):
-        return "movie"
-    if normalized.startswith("tv_") or normalized.startswith("show_"):
-        return "tv"
-    return ""
-
-
-def _infer_pref_from_rules(list_key: str, rules: dict[str, Any]) -> str:
-    pref = str((rules or {}).get("media") or "").strip().lower()
-    if pref not in ("movie", "tv"):
-        pref = _infer_pref_from_list_key(list_key)
-    return pref if pref in ("movie", "tv") else ""
 
 
 def _lookup_auto_state(auto_state_map: dict[str, dict[str, Any]], subject_id: str, prefer_media_type: str) -> dict[str, Any]:
