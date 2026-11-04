@@ -42,9 +42,11 @@ REPLAY_AGGREGATE = "aggregate"
 REPLAY_NONE = "none"
 
 # 可能已经送到 TG 的：补发前要先去 TG 核对，免得发出第二条
-_MAYBE_DELIVERED = {"delivery_unknown", "aggregate_delivery_unknown"}
+_MAYBE_DELIVERED = {"delivery_unknown", "aggregate_delivery_unknown", "worker_cancelled_in_flight"}
 _REASON_TEXT = {
     "delivery_unknown": "送达不明（5xx 或超时）：可能已经送到，先去 TG 核对",
+    "worker_cancelled_in_flight": "服务停止时正在处理：可能已经送到，先去 TG 核对",
+    "worker_stopped_queued": "服务停止时还在队列里，没发出去",
     "aggregate_delivery_unknown": "合并通知送达不明：可能已经送到，先去 TG 核对",
     "aggregate_flush_failed": "合并通知没发出去",
     "aggregate_flush_cancelled": "服务停止时合并通知还没发",

@@ -181,8 +181,11 @@ def _keep_only_unsent_part(record: Dict[str, Any], exc: BaseException | None) ->
     record["payload"] = safe_payload_for_deadletter(remainder, max_str=_UNSENT_STR_LIMIT)
 
 
-def write_deadletter(*, reason: str, env: TaskEnvelope, exc: BaseException | None = None) -> None:
-    """Append a dead-letter record to a jsonl file (best-effort)."""
+def write_deadletter(*, reason: str, env: TaskEnvelope, exc: BaseException | None = None) -> bool:
+    """Append a dead-letter record to a jsonl file (best-effort); returns whether it was written.
+
+    写失败只记日志和指标、不往外抛：调用方要根据返回值说清「已写入死信」还是「没记下来」。
+    """
     try:
         dl_dir = Path(str(get_settings().NOTIFIER_DEADLETTER_DIR or "/data/deadletter"))
         dl_dir.mkdir(parents=True, exist_ok=True)
@@ -236,9 +239,11 @@ def write_deadletter(*, reason: str, env: TaskEnvelope, exc: BaseException | Non
         with path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(record, ensure_ascii=False) + "\n")
         metrics.inc("notify_deadletter_written")
+        return True
     except Exception:
         metrics.inc("notify_deadletter_write_failed")
         biz.warn("⚠️ 写入死信文件失败：详情见字段。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。", exc_info=True)
+        return False
 
 
 async def write_deadletter_async(*, reason: str, env: TaskEnvelope, exc: BaseException | None = None) -> None:

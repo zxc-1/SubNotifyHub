@@ -99,4 +99,8 @@ async def stop(worker) -> None:
         await asyncio.gather(*worker._workers, return_exceptions=True)
         worker_count = len(worker._workers)
         worker._workers.clear()
+        # 强制取消时队列里没开始处理的通知没人消费了：记进死信，不然就悄悄丢了（正常停止时这里是空的）
+        deadletter_leftover = getattr(worker, "deadletter_queued_after_forced_stop", None)
+        if callable(deadletter_leftover):
+            deadletter_leftover()
         biz.ok(f"✅ Worker 停止完成：已停止 {worker_count} 个 Worker 协程。无需操作。")
