@@ -8,6 +8,10 @@ import { reactive } from 'vue'
 
 const route = vi.hoisted(() => ({ name: 'login', query: {}, meta: {} as Record<string, unknown> }))
 const active = vi.hoisted(() => vi.fn())
+// 顶栏「刷新」在别的页面不该触发抓取页的加载与任务推送订阅
+const tasksList = vi.hoisted(() => vi.fn())
+const postersList = vi.hoisted(() => vi.fn())
+const wsSubscribe = vi.hoisted(() => vi.fn(() => vi.fn()))
 
 vi.mock('vue-router', () => ({
   useRoute: () => route,
@@ -18,7 +22,7 @@ vi.mock('vue-router', () => ({
 vi.mock('@/composables/useWebSocket', () => ({
   useWebSocket: () => ({
     state: reactive({ connected: true, degraded: false }),
-    subscribe: vi.fn(() => vi.fn()),
+    subscribe: wsSubscribe,
     unsubscribe: vi.fn(),
     onDegradedChange: vi.fn(() => vi.fn()),
   }),
@@ -28,8 +32,8 @@ vi.mock('@/features/crawler/api', () => ({
   useCrawlerApi: () => ({
     imports: { active },
     meta: vi.fn(),
-    posters: {},
-    tasks: {},
+    posters: { list: postersList, sections: vi.fn() },
+    tasks: { list: tasksList },
     dash: {},
     stats: {},
     settings: {},
@@ -63,6 +67,11 @@ describe('App · ImportDock 只挂在需登录的页面', () => {
     setActivePinia(createPinia())
     active.mockReset()
     active.mockResolvedValue({ active: false, job: null })
+    tasksList.mockReset()
+    tasksList.mockResolvedValue([])
+    postersList.mockReset()
+    postersList.mockResolvedValue({ items: [], total: 0, offset: 0, limit: 28 })
+    wsSubscribe.mockClear()
     vi.stubGlobal(
       'matchMedia',
       vi.fn((q: string) => ({
@@ -102,6 +111,22 @@ describe('App · ImportDock 只挂在需登录的页面', () => {
     await flushPromises()
 
     expect(active).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  // 浮岛在每个登录后的页面都会建抓取 store；在仪表盘、配置页点顶栏「刷新」不能顺带拉海报墙、
+  // 任务列表，也不能因此订阅任务推送（之后每个 run 的开始 / 结束都会在这些页面拉一遍）
+  it('在别的页面点顶栏「刷新」不加载抓取页的数据，也不订阅任务推送', async () => {
+    const wrapper = await mountApp({ title: '首页' })
+    await flushPromises()
+    const { useAppStore } = await import('@/stores/app')
+
+    useAppStore().triggerRefresh()
+    await flushPromises()
+
+    expect(tasksList).not.toHaveBeenCalled()
+    expect(postersList).not.toHaveBeenCalled()
+    expect(wsSubscribe).not.toHaveBeenCalledWith('crawler.tasks', expect.anything())
     wrapper.unmount()
   })
 })

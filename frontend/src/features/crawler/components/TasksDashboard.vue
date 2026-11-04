@@ -45,7 +45,7 @@ onMounted(() => {
 })
 // 有正在抓取或排队的任务时轮询「正在抓取」：后端只在 run 开始 / 结束时推送，中间的作业进度要拉才会动。
 // 走只查 run 的 /task-dash/live；进度不动时 5 → 10 → 20 → 30 秒退避（卡住的 run 不会被无限地每 5 秒查一次），
-// 进度一动回到 5 秒；页面在后台时暂停。全部跑完时刷新一次任务列表和整份仪表盘。
+// 进度一动回到 5 秒；页面在后台时暂停。全部跑完时由 store 决定要不要补刷新（结束推送已经拉过整份就不再拉）。
 const LIVE_POLL_MIN_MS = 5_000
 const LIVE_POLL_MAX_MS = 30_000
 let livePoll: ReturnType<typeof setTimeout> | null = null
@@ -83,10 +83,7 @@ watch(
       return
     }
     stopLivePoll()
-    if (was) {
-      void store.loadTasks()
-      void store.loadDashboard()
-    }
+    if (was) store.refreshAfterLivePollStops()
   },
   { immediate: true },
 )

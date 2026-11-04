@@ -152,9 +152,9 @@ interface ImportStoreState {
 // Crawler 任务状态变更频道（与后端 core/websocket/channels.py 的 CRAWLER_TASKS 对齐）
 const CRAWLER_TASKS_CHANNEL = 'crawler.tasks'
 const CRAWLER_TASKS_DEGRADED_REFRESH_MS = 5_000
-// 立即运行发出后多久先刷新一次仪表盘；run 状态推送的合并窗口
+// 立即运行发出后多久先查一次「正在抓取」；run 状态推送、立即运行的结果、轮询停止三处刷新的合并窗口
 const RUN_DASH_KICK_MS = 1_500
-const RUN_PUSH_REFRESH_DEBOUNCE_MS = 300
+const RUN_REFRESH_MERGE_MS = 300
 // 批量运行同时在路上的请求数：每个请求要等后端跑完才返回，占着一个连接
 const BULK_RUN_CONCURRENCY = 2
 
@@ -254,7 +254,11 @@ export const useCrawlerStore = defineStore('crawler', () => {
   let _wsOff: (() => void) | null = null
   let _wsDegradedOff: (() => void) | null = null
   let _degradedTaskRefreshTimer: ReturnType<typeof setInterval> | null = null
-  let _runPushRefreshTimer: ReturnType<typeof setTimeout> | null = null
+  let _runRefreshTimer: ReturnType<typeof setTimeout> | null = null
+  // 合并窗口里是否有一处要拉整份仪表盘（run 结束才要；开始 / 超时只看「正在抓取」）
+  let _runRefreshFull = false
+  // 「正在抓取」最近一次是谁写的：整份仪表盘（true）还是轻量端点（false），见 refreshAfterLivePollStops
+  let _liveFromFullLoad = false
   let _liveKickTimer: ReturnType<typeof setTimeout> | null = null
   let _degradedTaskRefreshRunning = false
   // 离开页面（dispose）时加一：之前发出、之后才回来的请求据此不再重新订阅推送
@@ -673,10 +677,11 @@ export const useCrawlerStore = defineStore('crawler', () => {
       _wsDegradedOff()
       _wsDegradedOff = null
     }
-    if (_runPushRefreshTimer != null) {
-      clearTimeout(_runPushRefreshTimer)
-      _runPushRefreshTimer = null
+    if (_runRefreshTimer != null) {
+      clearTimeout(_runRefreshTimer)
+      _runRefreshTimer = null
     }
+    _runRefreshFull = false
     if (_liveKickTimer != null) {
       clearTimeout(_liveKickTimer)
       _liveKickTimer = null
@@ -709,17 +714,29 @@ export const useCrawlerStore = defineStore('crawler', () => {
     }
   }
 
+  // run 开始 / 结束的推送、立即运行的结果、轮询停止都要刷新：放进同一个合并窗口，窗口里有一处
+  // 要整份仪表盘就拉整份，否则只查「正在抓取」。整份仪表盘要按入库表重算（41 万行），只在 run
+  // 结束时拉；开始时入库量、节律、板块都没变。
+  function scheduleRunRefresh(full: boolean): void {
+    if (full) _runRefreshFull = true
+    if (_runRefreshTimer != null) clearTimeout(_runRefreshTimer)
+    _runRefreshTimer = setTimeout(() => {
+      _runRefreshTimer = null
+      const wantFull = _runRefreshFull
+      _runRefreshFull = false
+      void loadTasks()
+      if (wantFull) void loadDashboard()
+      else void loadLiveRun()
+    }, RUN_REFRESH_MERGE_MS)
+  }
+
   function _onTaskWsEvent(evt: WSEvent): void {
     // 推送的是一次 run 的状态（crawler/websocket_wiring.py：id 是 run_id，另带 plan_id / status /
-    // summary），不是完整任务，不能按 id 合并进任务列表；收到后重新拉取任务和仪表盘。
-    // run 开始和结束各推一次，短时间内连着到时合并成一次刷新。
-    if (evt.data?.task == null) return
-    if (_runPushRefreshTimer != null) clearTimeout(_runPushRefreshTimer)
-    _runPushRefreshTimer = setTimeout(() => {
-      _runPushRefreshTimer = null
-      void loadTasks()
-      void loadDashboard()
-    }, RUN_PUSH_REFRESH_DEBOUNCE_MS)
+    // summary），不是完整任务，不能按 id 合并进任务列表；收到后重新拉取。
+    // status 是 running 表示刚开始，其余（success / failed）表示跑完。
+    const run = evt.data?.task as { status?: unknown } | null | undefined
+    if (run == null) return
+    scheduleRunRefresh(run.status !== 'running')
   }
 
   async function loadMeta(): Promise<void> {
@@ -763,16 +780,15 @@ export const useCrawlerStore = defineStore('crawler', () => {
         const idx = tasks.items.findIndex((x) => x.id === id)
         if (idx >= 0) tasks.items[idx] = { ...tasks.items[idx], ...r.task }
       }
-      if (watchingTasks()) void loadDashboard()
+      // 结束推送几乎同时到：并进同一次整份刷新
+      if (watchingTasks()) scheduleRunRefresh(true)
       return { ok: true, got: r.got }
     } catch (err) {
       // 取消只来自切路由（main.ts 的 router.beforeEach），任务页正在卸载，回来时整页重新加载
       if (isAbort(err)) return { ok: true, running: true }
+      // 只是没等到结果，抓取多半还在跑或在排队：先刷新任务卡和「正在抓取」，跑完时再拉整份
       if (err instanceof TimeoutError) {
-        if (watchingTasks()) {
-          void loadTasks()
-          void loadDashboard()
-        }
+        if (watchingTasks()) scheduleRunRefresh(false)
         return { ok: true, running: true }
       }
       // 「正在抓取」照常由上面的先行查询刷新，定时 run 跑完时推送会更新任务卡
@@ -848,7 +864,8 @@ export const useCrawlerStore = defineStore('crawler', () => {
 
   // 趋势用所选档位；24 小时入库与节律钟固定用 range=day。档位不是 day 时并行多拉一份，
   // day 失败只影响那两块，不把趋势卡打成错误态。
-  // 每个运行结束、推送、轮询停止都会触发：同时触发时合并（见 coalesced）。
+  // run 结束（推送 / 立即运行的结果 / 轮询发现）先经 scheduleRunRefresh 合并成一次；同时触发的
+  // 其余调用（挂载、刷新、切档位）也合并（见 coalesced）。
   const loadDashboard = coalesced(async () => {
     dash.loading = true
     dash.error = null
@@ -874,7 +891,10 @@ export const useCrawlerStore = defineStore('crawler', () => {
       }
       // 两份仪表盘里的 live_run 是同一时刻的全局快照，优先用总会加载的 day 数据
       const fresh = day.status === 'fulfilled' && day.value ? day.value : main.status === 'fulfilled' ? main.value : null
-      if (fresh) dash.live = fresh.live_run ?? null
+      if (fresh) {
+        dash.live = fresh.live_run ?? null
+        _liveFromFullLoad = true
+      }
     } finally {
       dash.loading = false
     }
@@ -886,9 +906,19 @@ export const useCrawlerStore = defineStore('crawler', () => {
       const r = await api.dash.live()
       dash.live = r?.live_run ?? null
       dash.queued = Math.max(0, Number(r?.queued) || 0)
+      _liveFromFullLoad = false
     } catch (err) {
       if (!isAbort(err)) console.warn('loadLiveRun failed:', err)
     }
+  }
+
+  // 任务页「正在抓取」轮询停下（跑完、排队清空、点的运行都有了结果）时调用。最后一次是整份仪表盘
+  // 写的「正在抓取」，说明结束推送或立即运行的结果已经拉过整份，看到的就是跑完的状态，不再重复拉；
+  // 是轻量端点先看到跑完（结束推送还没到）时补拉一次，和随后到的推送并进同一个合并窗口。
+  // 没订阅推送（任务列表没加载成功）时收不到结束推送，照旧补一次。
+  function refreshAfterLivePollStops(): void {
+    if (watchingTasks() && _liveFromFullLoad) return
+    scheduleRunRefresh(true)
   }
 
   const liveRun = computed<LiveRun | null>(() => dash.live)
@@ -1233,12 +1263,13 @@ export const useCrawlerStore = defineStore('crawler', () => {
     ])
   }
 
-  // 顶栏「刷新」：store 常驻，页面每次挂载都要重新接上（离开页面 dispose 时会注销）
+  // 顶栏「刷新」：store 常驻，海报墙 / 任务页每次挂载时接上，离开（dispose）时注销。
+  // 建 store 时不注册：导入浮岛（App.vue 全局挂载）在每个登录后的页面都会建这个 store，
+  // 注册了的话在仪表盘、配置页点「刷新」也会拉海报墙和任务列表，还会订阅任务推送。
   let _offRefresh: (() => void) | null = null
   function bindRefresh(): void {
     if (_offRefresh == null) _offRefresh = appStore.onRefresh(() => void refreshAll())
   }
-  bindRefresh()
 
   function dispose(): void {
     _pageEpoch++
@@ -1294,6 +1325,7 @@ export const useCrawlerStore = defineStore('crawler', () => {
     liveRun,
     pendingRuns,
     loadLiveRun,
+    refreshAfterLivePollStops,
     bindRefresh,
     loadDashboard,
     loadDbStock,
