@@ -331,6 +331,8 @@ async def _process_backfill_candidates(ctx: HotlistBackfillContext, *, current: 
         counts["created_ok" if created else "created_fail"] += 1
 
     await asyncio.gather(*[_one(item) for item in effective])
+    # 排在「只取前 N 名」之外的也是不符合规则，算进跳过，汇总才和页面上的「不符合规则 N 个」对得上
+    counts["skipped"] += len(ctx.candidates) - len(effective)
     return counts
 
 

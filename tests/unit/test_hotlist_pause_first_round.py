@@ -732,3 +732,15 @@ async def test_tg_plain_subscribe_only_builds_baseline(ext: Externals, monkeypat
     await scheduled[0][1]
     assert ext.created == []
     assert _filters()["baseline_ready"] is True
+
+
+@pytest.mark.asyncio
+async def test_items_beyond_top_n_are_counted_as_skipped(ext: Externals) -> None:
+    from services.hotlist.usecases import HotlistUsecase
+
+    _subscribe({"top_n": 1})
+
+    result = await HotlistUsecase().backfill_next(chat_id=CHAT_ID, list_key=LIST_KEY)
+
+    assert ext.created == ["101"]
+    assert result["skipped"] == 2, "排在「只取前 N 名」之外的也是不符合规则，汇总里要算进跳过（真实豆瓣跑出来是「跳过 0」）"
