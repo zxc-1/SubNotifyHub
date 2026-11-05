@@ -255,10 +255,16 @@ def get_data_fallback_root() -> Path:
     """Fallback root directory for data storage when primary is unavailable.
 
     Returns:
-        Path to fallback data root, defaults to /tmp/emby_notifier_data
+        DATA_FALLBACK_ROOT when set. Otherwise $HOME/.subnotifyhub/dev-data when running
+        from the git checkout (same default as `npm run start:dev`; macOS wipes /tmp),
+        else /tmp/emby_notifier_data (container images have no .git).
     """
     configured = env_str("DATA_FALLBACK_ROOT", "").strip()
-    return Path(configured or "/tmp/emby_notifier_data")
+    if configured:
+        return Path(configured)
+    if _running_from_project_repo():
+        return Path.home() / ".subnotifyhub" / "dev-data"
+    return Path("/tmp/emby_notifier_data")
 
 
 # 本进程里「配置在 /data 下、写不了而改写到兜底目录」的存储：配置路径 -> 兜底路径。
