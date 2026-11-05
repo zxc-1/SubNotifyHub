@@ -189,7 +189,11 @@
 - **四种策略都不移动文件。** merge 与 keep_best 的实现几乎相同，只改「已知文件」记录（`services/dedup/services/ingest_monitor.py:408-436`）。keep_best 文案里的「其余进待清理」，这个队列并不存在。
 - **阈值显示与含义不符。** 存的是 0–1，界面显示「x / 10」，后端实际比较的是满分 100 的分差，结果只影响 Telegram 推荐措辞（`ingest_monitor.py:332-337`）。
 - **「已自动处理」把人工操作也算了进去**（`StatusHero.vue:52-58`）。
-- ⚠ **生产上没有接线（未修，待拍板）**（实施时发现，既有问题）。`IngestMonitor.on_media_added` 在测试之外没有调用方；`get_ingest_monitor()` 构造单例时不传 scorer 和 notifier（`ingest_monitor.py:866`）。所以生产上不会产生监控记录，页面一直为空；即使接上入库事件，没有 scorer 时新旧分数恒为 0，推荐恒为待确认（`ingest_monitor.py:339-353`），没有 notifier 也不发 Telegram。接线会新增 Telegram 消息并让策略开始改「已知文件」记录，需单独 PR 并先确认。
+- ✔ **生产上没有接线**（实施时发现，既有问题）。`IngestMonitor.on_media_added` 在测试之外没有调用方；`get_ingest_monitor()` 构造单例时不传 scorer 和 notifier（`ingest_monitor.py:866`）。所以生产上不会产生监控记录，页面一直为空；即使接上入库事件，没有 scorer 时新旧分数恒为 0，推荐恒为待确认（`ingest_monitor.py:339-353`），没有 notifier 也不发 Telegram。（后续修好，`fix/ingest-monitor-wiring`，2026-10-31 起：）webhook 入队成功后，`library.new` / `ItemAdded` 事件放到后台任务交给入库监控，普通入库通知的入队、去重和重试不变；单例注入评分器和通知服务，任一构造失败记 warn 后降级。打开监控、策略为「通知」、且媒体管理通知开了总开关和「检测到重复」（两者默认开）的用户，会开始收到「检测到重复文件」的 Telegram 消息（静默时段内不发）；四种策略仍不移动文件。
+  - 判重键：剧集按 `ep:<SeriesId>:S<季>E<集>`（多集文件带结束集号，特别篇季号 0 有效），拿不到剧集 Id / 季号 / 集号的剧集不判、不再按名字猜番号；剧、季、合集等文件夹条目不进判重。电影仍按 TMDB ID，没有时按番号兜底。
+  - 比对基线：每个新入库事件按判重键查一次 Emby 现有媒体库（电影按 TMDB ID，没查到新文件或结果被截断时再按片名查；剧集按 `/Shows/{SeriesId}/Episodes?Season=N` 分页，最多 5 页），客户端按同一套判重规则核对，合并版本按 MediaSource 各算一个文件。Emby 未配置、请求失败或服务端没认过滤参数时，退回进程内记住的已知文件。每个请求硬超时，整次查询另有 30 秒上限。
+  - 事件不全（之后补修，2026-11-05）：据 Emby 社区反馈，`library.new` 常在刮削完成前就推送，剧集没有季集号、`ProviderIds` 为空（[Webhook Payload](https://emby.media/community/topic/114187-webhook-payload/)、[Giving Webhooks Some Attention](https://emby.media/community/topic/113134-giving-webhooks-some-attention/)）。缺路径 / 大小 / 判重字段时按条目 ID 回查 Emby；回查失败，或回查后剧集仍没有季集号、电影既没有 TMDB ID 文件名里也没有番号时，按 30 秒 / 2 分钟 / 10 分钟各重查一次，期间不告警，三次都补不上才记一条带「建议：」的跳过告警。同一条目重推时取消等待中的重查重新算；最多同时等 500 条，满了直接跳过并按原因节流告警；Emby 未配置、事件没有条目 ID 时不重查；停服时取消等待中的重查。只缺大小、文件夹条目、带番号的电影不重查。
+  - 仍没做：跨媒体库的同一部剧 SeriesId 不同，不互相比对；没有 TMDB ID、按番号兜底的电影查不了 Emby，只和部署后入库的文件比；等待中的重查只在内存里，进程重启就丢，这些条目之后不会再判重；剧集 ProviderIds 缓存、基线查询熔断、按番号搜 Emby 当基线都没做。
 
 ### 7.3 热榜订阅
 
