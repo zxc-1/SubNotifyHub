@@ -143,6 +143,19 @@ def _isolate_state(request):
     clear_settings_provider()
     monkeypatch.setenv("RECENT_STORE_PATH", str(tmp_path / "recent_store.json"))
     monkeypatch.setenv("POSTER_CACHE_DIR", str(tmp_path / "poster_cache"))
+    monkeypatch.setenv("COVER_CACHE_DIR", str(tmp_path / "cover_cache"))
+    # 镜像偏好会落盘：每个用例从自己的 COVER_CACHE_DIR 重新读，不继承前一个用例的进程内状态
+    mirrors = sys.modules.get("crawler.forum_image_mirrors")
+    if mirrors is not None:
+        monkeypatch.setattr(mirrors, "_preferred_hosts", None)
+    # fake-IP 背后的真实地址按域名缓存在进程里：每个用例从空缓存开始，不吃前一个用例的假 DNS 应答
+    host_guard = sys.modules.get("crawler.public_host_guard")
+    if host_guard is not None:
+        monkeypatch.setattr(host_guard, "_real_dns_cache", {})
+    # 缓存淘汰的节流时间记在进程里：每个用例的第一次存取都会扫一次自己的 COVER_CACHE_DIR
+    cover_cache = sys.modules.get("crawler.cover_cache")
+    if cover_cache is not None:
+        monkeypatch.setattr(cover_cache, "_last_evict", None)
     monkeypatch.setenv("ENV_PATH", str(tmp_path / ".env"))
     monkeypatch.setenv("ADMIN_SESSION_SECRET_PATH", str(tmp_path / ".admin_session_secret"))
     monkeypatch.setenv("ADMIN_PASSWORD_FILE", str(tmp_path / "admin_password.txt"))

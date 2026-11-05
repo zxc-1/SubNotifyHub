@@ -119,7 +119,7 @@ def test_poster_detail_keeps_actions_and_exposes_number_emby_rank(client: TestCl
 
     assert data["link"] == "https://example.test/t/123"
     assert data["status"] == "new"
-    assert data["previewUrls"] == ["https://img.example/1.jpg"]
+    assert data["previewUrls"] == ["/admin/crawler/api/posters/123/preview?u=https%3A%2F%2Fimg.example%2F1.jpg"]
     assert data["number"] == "SSIS-001"
     assert data["emby"] is False
     assert data["rank"]["bestArticleId"] == "456"
@@ -188,7 +188,7 @@ def test_poster_detail_maps_external_meta_to_camel_case(client: TestClient, stub
         "coverUrl": "https://img.example/cover.jpg",
         "summary": "剧情简介",
         "rating": 8.6,
-        "previewUrls": ["https://img.example/1.jpg"],
+        "previewUrls": ["/admin/crawler/api/posters/123/preview?u=https%3A%2F%2Fimg.example%2F1.jpg"],
         "providerUrl": "https://javdb.example/v/ssis001",
         "fetchedAt": "2026-07-05T10:00:00Z",
         "expiresAt": "2026-07-12T10:00:00Z",

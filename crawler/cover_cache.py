@@ -17,6 +17,8 @@ from core.data_paths import resolve_file_with_data_fallback
 from core.env_utils import env_float, env_int, env_str
 from core.logging import get_biz_logger
 from core.suppress import suppress
+from crawler.forum_image_mirrors import MIRROR_STATE_FILE, mirror_candidates, remember_good_host
+from crawler.public_host_guard import guarded_async_client
 
 try:
     from PIL import Image, ImageChops, ImageStat  # type: ignore
@@ -467,7 +469,7 @@ async def download_image(url: str, referer: Optional[str] = None) -> Optional[by
     if referer:
         headers["Referer"] = referer
     try:
-        async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
+        async with guarded_async_client(timeout=timeout, follow_redirects=True) as client:
             r = await client.get(url, headers=headers)
             if r.status_code >= 400:
                 return None
@@ -532,8 +534,8 @@ def ensure_cache_limits() -> None:
     for p in base.rglob("*"):
         if not p.is_file():
             continue
-        # ignore failures.json
-        if p.name == "failures.json":
+        # 失败记录和镜像偏好是状态文件，不参与淘汰
+        if p.name in ("failures.json", MIRROR_STATE_FILE):
             continue
         try:
             st = p.stat()
@@ -556,6 +558,25 @@ def ensure_cache_limits() -> None:
                 suppress(site="crawler/cover_cache:evict_unlink", exc=e, fallback=None)
             total -= sz
             i += 1
+
+
+# 淘汰要扫整个缓存目录（封面 + previews/），2 万个文件时一次约 0.5 秒，还是同步跑在事件循环上；
+# 墙页每张卡片都要一次封面，所以封面和预览图共用这一个节流，至多每分钟扫一次
+_EVICT_INTERVAL_SEC = 60.0
+_last_evict: float | None = None
+
+
+def _monotonic() -> float:
+    return time.monotonic()
+
+
+def evict_if_due() -> None:
+    global _last_evict
+    now = _monotonic()
+    if _last_evict is not None and now - _last_evict < _EVICT_INTERVAL_SEC:
+        return
+    _last_evict = now
+    ensure_cache_limits()
 
 
 @dataclass
@@ -648,14 +669,15 @@ def _resolve_cover_candidate_pairs(
 ) -> list[tuple[str, str | None]]:
     """按优先级组装 (url, referer) 候选：外部竖封（带 provider_url referer 绕防盗链）在前，
     本地封面/预览图（带 detail_url referer）在后，去重保留首次出现。
-    无竖封时退化为纯本地候选，行为与竖封引入前逐项等价。"""
+    无竖封时退化为纯本地候选。论坛图床的本地候选就地展开成同路径的镜像（见 forum_image_mirrors），
+    主域名连不上时由下载循环依次改试镜像。"""
     local_referer = referer or None
     pairs: list[tuple[str, str | None]] = []
     external = str(external_cover_url or "").strip()
     if external:
         pairs.append((external, (external_referer or "").strip() or None))
     for url in _resolve_cover_candidates(cover_url=cover_url, preview_images=preview_images):
-        pairs.append((url, local_referer))
+        pairs.extend((candidate, local_referer) for candidate in mirror_candidates(url))
     seen: set[str] = set()
     deduped: list[tuple[str, str | None]] = []
     for url, ref in pairs:
@@ -710,7 +732,7 @@ def _store_raw_cover(*, item_id: int | str, w: int, h: int, source_url: str, dat
     tmp.write_bytes(data)
     tmp.replace(path)
     _touch(path)
-    ensure_cache_limits()
+    evict_if_due()
     return CoverResult(path=path, relpath=rel, mime=mime_for_path(path))
 
 
@@ -784,6 +806,7 @@ async def _download_cover_bytes(*, cover_pairs: list[tuple[str, str | None]]) ->
             continue
         data = await download_image(candidate, referer=candidate_referer)
         if data:
+            remember_good_host(candidate)
             break
         _mark_failed(candidate)
     return selected_url, data
@@ -809,7 +832,7 @@ def _store_processed_cover(*, item_id: int | str, w: int, h: int, data: bytes, s
     img.save(tmp, format=fmt.upper() if fmt != "jpg" else "JPEG", **save_kwargs)
     tmp.replace(desired_abs)
     _touch(desired_abs)
-    ensure_cache_limits()
+    evict_if_due()
     return CoverResult(path=desired_abs, relpath=desired_rel, mime=mime_for_path(desired_abs))
 
 
@@ -859,7 +882,7 @@ async def get_or_build_cover(
     if existing is not None:
         desired_abs, desired_rel = existing
         _touch(desired_abs)
-        ensure_cache_limits()
+        evict_if_due()
         return CoverResult(path=desired_abs, relpath=desired_rel, mime=mime_for_path(desired_abs))
 
     if cover_pairs and all(_in_cooldown(url) for url, _ in cover_pairs) and Image is not None:

@@ -144,3 +144,13 @@ async def cover(
     query_service: Any,
 ) -> Any:
     return await query_service.cover(request=request, item_id=item_id)
+
+
+async def preview(
+    *,
+    request: Any | None = None,
+    item_id: int | str,
+    url: str,
+    query_service: Any,
+) -> Any:
+    return await query_service.preview(request=request, item_id=item_id, url=url)
