@@ -40,8 +40,9 @@ class _Resp:
 class _FakeEmby:
     """Emby HTTP 外部边界，记录每次请求和最大并发。
 
-    - 带 ``Ids`` 的请求是按条目 ID 回查：从 ``items`` 里按 Id 找（``detail_items`` 可覆盖返回内容）；
-    - 其余是列表查询：服务端不认任何过滤参数（过滤全靠客户端校验），只按 ``paging`` 处理分页：
+    - 带 ``Ids`` 的请求是按条目 ID 回查：从 ``items`` 里按 Id 找（``detail_items`` 可覆盖返回内容；
+      ``detail_sequence`` 依次给出每次回查的返回，模拟 Emby 刮削前后的两次查询）；
+      其余是列表查询：服务端不认任何过滤参数（过滤全靠客户端校验），只按 ``paging`` 处理分页：
       ``honor`` 认 StartIndex / Limit，``ignore`` 一次返回全部，``repeat`` 认 Limit 但不认 StartIndex；
     - 带 ``SearchTerm`` 的列表查询在设置了 ``search_items`` 时返回它。
     """
@@ -50,6 +51,7 @@ class _FakeEmby:
         self.items: list[dict[str, Any]] = []
         self.search_items: Optional[list[dict[str, Any]]] = None
         self.detail_items: Optional[list[dict[str, Any]]] = None
+        self.detail_sequence: list[list[dict[str, Any]]] = []
         self.status_code = 200
         self.detail_status = 200
         self.error: Optional[Exception] = None
@@ -83,7 +85,9 @@ class _FakeEmby:
             self._in_flight -= 1
 
     def _detail(self, item_id: str) -> _Resp:
-        if self.detail_items is not None:
+        if self.detail_sequence:
+            found = list(self.detail_sequence.pop(0))
+        elif self.detail_items is not None:
             found = list(self.detail_items)
         else:
             found = [item for item in self.items if str(item.get("Id")) == item_id]
@@ -122,6 +126,14 @@ def _fresh_warn_throttle() -> None:
     from core.logging import _throttle_map
 
     _throttle_map.clear()
+
+
+@pytest.fixture
+def instant_retries(monkeypatch: pytest.MonkeyPatch) -> None:
+    """重查不等 30 秒 / 2 分钟 / 10 分钟，次数不变。"""
+    from services.dedup.services import ingest_event_retry
+
+    monkeypatch.setattr(ingest_event_retry, "RETRY_DELAYS_SECONDS", (0.0, 0.0, 0.0))
 
 
 def _warnings(caplog: pytest.LogCaptureFixture, marker: str) -> list[logging.LogRecord]:
@@ -343,8 +355,10 @@ async def test_movie_without_tmdb_id_skips_emby_lookup(production_monitor: Any, 
     await monitor.on_media_added(_movie_event("jav-1", "/media/av/SSIS-123/SSIS-123.mp4", tmdb=None, name="SSIS-123"))
     match = await monitor.on_media_added(_movie_event("jav-2", "/media/av/SSIS-123/SSIS-123-C.mp4", tmdb=None, name="SSIS-123"))
 
+    # 有番号就按番号判重：不回查、不重查。
     assert emby.calls == []
     assert match is not None
+    assert monitor.pending_retry_count() == 0
 
 
 @pytest.mark.asyncio
@@ -486,11 +500,20 @@ def _unconfigure_emby(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("failure", "detail_calls"),
-    [("network", 1), ("http_500", 1), ("not_found", 1), ("other_item", 1), ("emby_not_configured", 0), ("no_item_id", 0)],
+    ("failure", "detail_calls", "retried"),
+    # 查不到 / 网络失败 / 5xx：Emby 多半还没入库完，按退避重查 3 次，第 4 次回查仍失败才跳过；
+    # 没配置 Emby、事件里没有条目 ID：再查也没用，立刻跳过。
+    [("network", 4, 3), ("http_500", 4, 3), ("not_found", 4, 3), ("other_item", 4, 3), ("emby_not_configured", 0, 0), ("no_item_id", 0, 0)],
 )
 async def test_item_lookup_failure_skips_event_and_explains_why(
-    production_monitor: Any, emby: _FakeEmby, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, failure: str, detail_calls: int
+    production_monitor: Any,
+    emby: _FakeEmby,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    instant_retries: None,
+    failure: str,
+    detail_calls: int,
+    retried: int,
 ) -> None:
     monitor = await production_monitor()
     emby.items = [_emby_movie("emby-old", OLD_PATH), _emby_movie("emby-new", NEW_PATH, size=60 * GB)]
@@ -510,15 +533,19 @@ async def test_item_lookup_failure_skips_event_and_explains_why(
     caplog.set_level(logging.WARNING)
 
     assert await monitor.on_media_added(event) is None
+    await monitor.wait_for_retries()
 
     assert await monitor.get_logs() == []
     assert len(emby.detail_calls()) == detail_calls
     assert emby.listing_calls() == []
+    assert monitor.pending_retry_count() == 0
+    # 重查期间不告警，次数用完只说一次。
     records = _warnings(caplog, "入库监控跳过")
     assert len(records) == 1
     assert "建议：" in records[0].getMessage()
     kv = getattr(records[0], "kv", {})
     assert kv.get("原因") and kv.get("建议") and "文件路径" in str(kv.get("缺少"))
+    assert kv.get("已重查") == (f"{retried} 次" if retried else None)
 
 
 @pytest.mark.asyncio
@@ -536,6 +563,9 @@ async def test_size_lookup_failure_still_checks_duplicates_and_explains_why(prod
     assert match is not None
     assert match.new_file.size == 0
     assert match.existing_file.path == OLD_PATH
+    # 只缺大小不重查：一次回查，照常判重。
+    assert len(emby.detail_calls()) == 1
+    assert monitor.pending_retry_count() == 0
     records = _warnings(caplog, "没补全")
     assert len(records) == 1
     assert "建议：" in records[0].getMessage()
@@ -545,7 +575,7 @@ async def test_size_lookup_failure_still_checks_duplicates_and_explains_why(prod
 
 @pytest.mark.asyncio
 async def test_hanging_item_lookup_times_out_and_skips(
-    production_monitor: Any, emby: _FakeEmby, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    production_monitor: Any, emby: _FakeEmby, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, instant_retries: None
 ) -> None:
     from services.dedup.services import ingest_library_lookup
 
@@ -555,8 +585,10 @@ async def test_hanging_item_lookup_times_out_and_skips(
     caplog.set_level(logging.WARNING)
 
     assert await asyncio.wait_for(monitor.on_media_added(_bare_new_item_event("emby-new")), timeout=2.0) is None
+    await asyncio.wait_for(monitor.wait_for_retries(), timeout=2.0)
 
-    assert len(emby.detail_calls()) == 1
+    # 每次回查都按超时收尾：一次首查 + 3 次重查，没有挂着的请求。
+    assert len(emby.detail_calls()) == 4
     assert emby._in_flight == 0
     records = _warnings(caplog, "入库监控跳过")
     assert len(records) == 1
@@ -734,3 +766,196 @@ async def test_truncated_provider_page_is_not_trusted_as_the_whole_library(produ
     assert match is not None
     assert match.existing_file.path == OLD_PATH
     assert len(emby.calls) == 2
+
+
+# ---- Emby 还没刮削完：按退避重查 ----
+
+
+def _unscraped_episode(item_id: str, path: str) -> dict[str, Any]:
+    """library.new 推来时 Emby 还没刮削完：没有季集号、ProviderIds 是空列表。"""
+    item = _emby_episode(item_id, path)
+    item.update({"ParentIndexNumber": None, "IndexNumber": None, "ProviderIds": []})
+    return item
+
+
+def _unscraped_episode_event(item_id: str, path: str) -> dict[str, Any]:
+    return {
+        "Event": "library.new",
+        "Item": {"Id": item_id, "Name": "S01E01", "Type": "Episode", "Path": path, "SeriesId": "series-1399", "ProviderIds": []},
+    }
+
+
+@pytest.mark.asyncio
+async def test_unscraped_episode_is_retried_silently_until_emby_has_numbers(
+    production_monitor: Any, emby: _FakeEmby, telegram_sent: list[str], caplog: pytest.LogCaptureFixture, instant_retries: None
+) -> None:
+    monitor = await production_monitor()
+    old_path = f"{SHOW_DIR}/S01E01.720p.WEB-DL.x264.mkv"
+    new_path = f"{SHOW_DIR}/S01E01.2160p.BluRay.REMUX.HEVC.mkv"
+    emby.items = [_emby_episode("e1-720", old_path, episode=1), _emby_episode("e1-2160", new_path, episode=1)]
+    emby.detail_sequence = [[_unscraped_episode("e1-2160", new_path)]]
+    caplog.set_level(logging.WARNING)
+
+    assert await monitor.on_media_added(_unscraped_episode_event("e1-2160", new_path)) is None
+    await monitor.wait_for_retries()
+
+    # 第一次回查还没有季集号：不告警、不判重，等下一次；第二次回查补上后照常判重、只通知一次。
+    logs = await monitor.get_logs()
+    assert [(log.file_path, log.duplicate_of) for log in logs] == [(new_path, old_path)]
+    assert len(telegram_sent) == 1
+    assert len(emby.detail_calls()) == 2
+    assert monitor.pending_retry_count() == 0
+    assert _warnings(caplog, "入库监控跳过") == []
+    assert _warnings(caplog, "没补全") == []
+
+
+@pytest.mark.asyncio
+async def test_episode_still_without_numbers_after_all_retries_is_skipped_with_advice(
+    production_monitor: Any, emby: _FakeEmby, telegram_sent: list[str], caplog: pytest.LogCaptureFixture, instant_retries: None
+) -> None:
+    monitor = await production_monitor()
+    new_path = f"{SHOW_DIR}/S01E01.2160p.BluRay.REMUX.HEVC.mkv"
+    emby.detail_items = [_unscraped_episode("e1-2160", new_path)]
+    caplog.set_level(logging.WARNING)
+
+    assert await monitor.on_media_added(_unscraped_episode_event("e1-2160", new_path)) is None
+    await monitor.wait_for_retries()
+
+    assert len(emby.detail_calls()) == 4
+    assert emby.listing_calls() == []
+    assert await monitor.get_logs() == []
+    assert telegram_sent == []
+    records = _warnings(caplog, "入库监控跳过")
+    assert len(records) == 1
+    assert "建议：" in records[0].getMessage()
+    kv = getattr(records[0], "kv", {})
+    assert "季号" in str(kv.get("缺少")) and "集号" in str(kv.get("缺少"))
+    assert kv.get("已重查") == "3 次"
+    assert kv.get("建议")
+
+
+@pytest.mark.asyncio
+async def test_movie_without_tmdb_or_code_is_retried_until_emby_matches_it(
+    production_monitor: Any, emby: _FakeEmby, telegram_sent: list[str], caplog: pytest.LogCaptureFixture, instant_retries: None
+) -> None:
+    # 片名里没有番号，又还没匹配 TMDB：没有判重键，等 Emby 匹配上再查。
+    monitor = await production_monitor()
+    emby.items = [_emby_movie("emby-old", OLD_PATH), _emby_movie("emby-new", NEW_PATH, size=60 * GB)]
+    unmatched = {**_emby_movie("emby-new", NEW_PATH, size=60 * GB), "ProviderIds": {}}
+    emby.detail_sequence = [[unmatched]]
+    caplog.set_level(logging.WARNING)
+
+    assert await monitor.on_media_added(_movie_event("emby-new", NEW_PATH, tmdb=None, size=60 * GB, name="Inception")) is None
+    await monitor.wait_for_retries()
+
+    logs = await monitor.get_logs()
+    assert [(log.file_path, log.duplicate_of) for log in logs] == [(NEW_PATH, OLD_PATH)]
+    assert len(telegram_sent) == 1
+    assert len(emby.detail_calls()) == 2
+    assert _warnings(caplog, "入库监控跳过") == []
+
+
+@pytest.mark.asyncio
+async def test_redelivery_replaces_the_waiting_retry_and_notifies_once(
+    production_monitor: Any, emby: _FakeEmby, telegram_sent: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from services.dedup.services import ingest_event_retry
+
+    gate = asyncio.Event()
+
+    async def _gated_backoff(_seconds: float) -> None:
+        await gate.wait()
+
+    monkeypatch.setattr(ingest_event_retry, "_backoff", _gated_backoff)
+    monitor = await production_monitor()
+    old_path = f"{SHOW_DIR}/S01E01.720p.WEB-DL.x264.mkv"
+    new_path = f"{SHOW_DIR}/S01E01.2160p.BluRay.REMUX.HEVC.mkv"
+    emby.items = [_emby_episode("e1-720", old_path, episode=1), _emby_episode("e1-2160", new_path, episode=1)]
+    emby.detail_sequence = [[_unscraped_episode("e1-2160", new_path)], [_unscraped_episode("e1-2160", new_path)]]
+    event = _unscraped_episode_event("e1-2160", new_path)
+
+    await monitor.on_media_added(event)
+    assert monitor.pending_retry_count() == 1
+    # Emby 重推同一条目：顶替还在等待的那一路，不会并行两路。
+    await monitor.on_media_added(dict(event))
+    assert monitor.pending_retry_count() == 1
+
+    gate.set()
+    await monitor.wait_for_retries()
+
+    assert len(emby.detail_calls()) == 3
+    assert len(await monitor.get_logs()) == 1
+    assert len(telegram_sent) == 1
+    assert monitor.pending_retry_count() == 0
+
+
+@pytest.mark.asyncio
+async def test_full_retry_queue_skips_the_event_and_explains_why(
+    production_monitor: Any, emby: _FakeEmby, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from services.dedup.services import ingest_event_retry
+
+    monkeypatch.setattr(ingest_event_retry, "MAX_PENDING_RETRIES", 1)
+    monitor = await production_monitor()
+    caplog.set_level(logging.WARNING)
+
+    await monitor.on_media_added(_unscraped_episode_event("e1", f"{SHOW_DIR}/S01E01.mkv"))
+    await monitor.on_media_added(_unscraped_episode_event("e2", f"{SHOW_DIR}/S01E02.mkv"))
+
+    assert monitor.pending_retry_count() == 1
+    records = _warnings(caplog, "入库监控跳过")
+    assert len(records) == 1
+    kv = getattr(records[0], "kv", {})
+    assert kv.get("条目ID") == "e2"
+    assert kv.get("原因") == "等待重查的入库事件已满"
+    assert "重复扫描" in str(kv.get("建议"))
+    await monitor.shutdown_retries()
+
+
+@pytest.mark.asyncio
+async def test_shutdown_cancels_waiting_retries(production_monitor: Any, emby: _FakeEmby, caplog: pytest.LogCaptureFixture) -> None:
+    monitor = await production_monitor()
+    caplog.set_level(logging.WARNING)
+
+    await monitor.on_media_added(_unscraped_episode_event("e1", f"{SHOW_DIR}/S01E01.mkv"))
+    assert monitor.pending_retry_count() == 1
+
+    await asyncio.wait_for(ingest_monitor_module.shutdown_ingest_monitor(), timeout=1.0)
+
+    assert monitor.pending_retry_count() == 0
+    assert len(emby.detail_calls()) == 1
+    assert _warnings(caplog, "入库监控") == []
+
+
+@pytest.mark.asyncio
+async def test_retry_failure_is_logged_with_advice(
+    production_monitor: Any, emby: _FakeEmby, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, instant_retries: None
+) -> None:
+    # 重查时监控日志库读不出来：记一条带「建议：」的告警，不再往外抛。
+    monitor = await production_monitor()
+    new_path = f"{SHOW_DIR}/S01E01.2160p.BluRay.REMUX.HEVC.mkv"
+    emby.items = [_emby_episode("e1-2160", new_path, episode=1)]
+    emby.detail_sequence = [[_unscraped_episode("e1-2160", new_path)]]
+    store = monitor_log_store_module._monitor_log_store
+
+    async def _broken_list_logs(*_args: Any, **_kwargs: Any) -> Any:
+        raise OSError("disk unreadable")
+
+    monkeypatch.setattr(store, "list_logs", _broken_list_logs)
+    caplog.set_level(logging.WARNING)
+
+    await monitor.on_media_added(_unscraped_episode_event("e1-2160", new_path))
+    await monitor.wait_for_retries()
+
+    records = _warnings(caplog, "重查失败")
+    assert len(records) == 1
+    assert "建议：" in records[0].getMessage()
+    assert getattr(records[0], "kv", {}).get("条目ID") == "e1-2160"
+
+
+def test_shutdown_hook_stops_ingest_monitor_after_webhook_worker() -> None:
+    from bootstrap.lifecycle_hooks import shutdown_hooks
+
+    names = [hook.name for hook in shutdown_hooks()]
+
+    assert names.index("worker: stop") < names.index("dedup_ingest_monitor: stop") < names.index("task_registry: shutdown")

@@ -522,6 +522,15 @@ async def _shutdown_crawler_import_runtime(app: FastAPI, bag: Any) -> None:
     bag.crawler_import = None
 
 
+async def _shutdown_dedup_ingest_monitor(app: FastAPI, bag: Any) -> None:
+    """取消入库监控还在后台判重的事件，以及等 Emby 刮削完再查的重查。"""
+    from services.dedup.services.ingest_monitor import shutdown_ingest_monitor
+    from services.dedup.services.ingest_monitor_hook import shutdown_pending_events
+
+    await shutdown_pending_events()
+    await shutdown_ingest_monitor()
+
+
 async def _shutdown_task_registry(app: FastAPI, bag: Any) -> None:
     tr = getattr(app.state, "task_registry", None)
     if tr is None:
@@ -615,6 +624,7 @@ def shutdown_hooks() -> List[Hook]:
             title="停止共享订阅状态",
         ),
         Hook("worker: stop", _stop_worker, critical=False),
+        Hook("dedup_ingest_monitor: stop", _shutdown_dedup_ingest_monitor, critical=False, title="停止入库监控重查"),
         Hook("netdisk_rapid: shutdown", _shutdown_netdisk_rapid_runtime, critical=False, title="停止网盘秒传运行时"),
         Hook("crawler_import: shutdown", _shutdown_crawler_import_runtime, critical=False, title="停止爬虫导入运行时"),
         Hook("task_registry: shutdown", _shutdown_task_registry, critical=False),

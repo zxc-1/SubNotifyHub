@@ -78,3 +78,14 @@ def _schedule(payload: dict[str, Any]) -> Optional[asyncio.Task[None]]:
     _pending.add(task)
     task.add_done_callback(_pending.discard)
     return task
+
+
+async def shutdown_pending_events() -> None:
+    """停服：取消还在后台判重的入库事件并等它们退出（别的事件循环里的任务已经跑不了，直接丢掉）。"""
+    loop = asyncio.get_running_loop()
+    tasks = [task for task in _pending if not task.done() and task.get_loop() is loop]
+    _pending.clear()
+    for task in tasks:
+        task.cancel()
+    if tasks:
+        await asyncio.gather(*tasks, return_exceptions=True)

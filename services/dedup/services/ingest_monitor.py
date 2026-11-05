@@ -23,10 +23,21 @@ from services.dedup.models import (
     MonitorLog,
 )
 from services.dedup.services.errors import ConfigPersistenceError, MonitorLogLoadError, MonitorPersistenceError
-from services.dedup.services.ingest_event_completion import ItemFetcher, complete_event, missing_event_fields, warn_incomplete_event
+from services.dedup.services.ingest_event_completion import (
+    RETRY_QUEUE_FULL,
+    SIZE,
+    TMDB_OR_CODE,
+    ItemFetcher,
+    complete_event,
+    event_item_id,
+    is_movie_event,
+    missing_event_fields,
+    warn_incomplete_event,
+)
 from services.dedup.services.ingest_event_identity import EventIdentity, event_identity
 from services.dedup.services.ingest_event_identity import path_key as _path_key
-from services.dedup.services.ingest_library_lookup import fetch_emby_item, lookup_emby_versions
+from services.dedup.services.ingest_event_retry import EventRetryQueue
+from services.dedup.services.ingest_library_lookup import NOT_CONFIGURED, fetch_emby_item, lookup_emby_versions
 
 biz = get_biz_logger(__name__)
 
@@ -124,6 +135,7 @@ class IngestMonitor:
                 现有的全部版本；返回 None 表示查不了，退回 ``_known_files``。未注入时只比对
                 进程内记住的已知文件，与历史行为一致。
             item_lookup: 按条目 ID 回查 Emby（可选）。事件缺文件路径 / 大小 / 判重键时回查一次补上；
+                Emby 还没刮削完、补完仍没有判重键时按退避重查（见 ingest_event_retry）。
                 未注入时缺路径的事件直接跳过、缺大小按 0 记，与历史行为一致。
         """
         self._scorer = scorer
@@ -132,6 +144,7 @@ class IngestMonitor:
         self._log_store = log_store
         self._library_lookup = library_lookup
         self._item_lookup = item_lookup
+        self._retries = EventRetryQueue()
 
         # 内存存储 (热缓存; 持久化由 _log_store 负责)
         self._config = MonitorConfig()
@@ -240,57 +253,105 @@ class IngestMonitor:
             if fail_fast:
                 raise MonitorPersistenceError("monitor log was not persisted") from exc
 
-    async def on_media_added(self, event: Dict[str, Any]) -> Optional[DuplicateMatch]:
+    async def on_media_added(self, event: Dict[str, Any], *, attempt: int = 0) -> Optional[DuplicateMatch]:
         """处理 Emby 新入库事件，检测新入库文件是否重复。
 
         由 :mod:`services.dedup.services.ingest_monitor_hook` 在 webhook 入队成功后放到后台调用。
         幂等：同一路径重复推送不会被判成自己的重复；同一对文件已经记过日志就不再记、不再通知。
-        事件缺文件路径 / 大小 / 判重键时先按条目 ID 回查 Emby 补全（最多一次请求）。
+        事件缺文件路径 / 大小 / 判重键时先按条目 ID 回查 Emby 补全（每次最多一次请求）；Emby 还没刮削完、
+        补完仍没有判重键时按退避重查，次数用完才跳过并说明原因。
 
         Args:
             event: Emby webhook 事件数据
+            attempt: 第几次重查；0 是 webhook 推来的新事件（会顶替这个条目还在等待的重查）
 
         Returns:
-            新检测到的重复匹配结果；没有重复或已经处理过则返回 None
+            新检测到的重复匹配结果；没有重复、已经处理过、或在等待重查则返回 None
         """
         config = await self.get_config()
         if not config.enabled:
             return None
+        if attempt == 0 and self._item_lookup is not None:
+            self._retries.cancel(event_item_id(event))
 
-        item_lookup = self._item_lookup
-        missing = missing_event_fields(event) if item_lookup is not None else ()
+        missing = missing_event_fields(event) if self._item_lookup is not None else ()
         file = None if missing else self._extract_file_from_event(event)
-        if file is None and not missing:
+        needs_lookup = self._item_lookup is not None and (attempt > 0 or bool(missing) or bool(file is not None and self._blocking_fields(event, file)))
+        if file is None and not needs_lookup:
             return None
 
         # 回查补全 + 查媒体库基线 + 判重 + 记日志串行执行：Emby 同一时刻最多一个查询；
         # 同一事件并发重推时也不会两边都以为"还没记过"。
         async with self._event_lock_for_current_loop():
-            if item_lookup is not None and missing:
-                event, file = await self._complete_event(event, item_lookup)
-            if file is None:
-                return None
-            await self._ensure_loaded(fail_fast=True)
-            library = await self._library_versions(event, file)
-            match = await self._detect_duplicate(file, library)
-        if match is None:
-            return None
+            match = await self._match_event(event, file, needs_lookup=needs_lookup, attempt=attempt)
+        if match is not None:
+            await self._announce(match)
+        return match
 
+    async def _match_event(self, event: Dict[str, Any], file: Optional[MediaFile], *, needs_lookup: bool, attempt: int) -> Optional[DuplicateMatch]:
+        """补全（需要时）后判重。调用方需持有 ``_event_lock``。"""
+        completed, cause = event, None
+        if needs_lookup and self._item_lookup is not None:
+            completion = await complete_event(event, self._item_lookup)
+            completed, cause = completion.event, completion.cause
+            file = self._extract_file_from_event(completed)
+        if not self._ready_for_matching(event, completed, file, cause, attempt):
+            return None
+        assert file is not None
+        await self._ensure_loaded(fail_fast=True)
+        library = await self._library_versions(completed, file)
+        return await self._detect_duplicate(file, library)
+
+    def _ready_for_matching(self, event: Dict[str, Any], completed: Dict[str, Any], file: Optional[MediaFile], cause: Optional[str], attempt: int) -> bool:
+        """有判重键就能判重（缺的大小等写一条说明）；没有就安排重查，或者在次数用完时说明为什么跳过。"""
+        if self._item_lookup is None:
+            return file is not None
+        blocking = self._blocking_fields(completed, file)
+        if not blocking:
+            if file is not None:
+                warn_incomplete_event(completed, cause, skipped=False)
+            return file is not None
+        self._retry_or_explain(event, completed, cause, attempt, blocking)
+        return False
+
+    def _retry_or_explain(self, event: Dict[str, Any], completed: Dict[str, Any], cause: Optional[str], attempt: int, blocking: tuple[str, ...]) -> None:
+        """Emby 多半还没刮削完：按条目 ID 隔一段时间再查；查不了（没配置 Emby、没有条目 ID）、次数用完或排满时说明原因。"""
+        item_id = event_item_id(event)
+        if item_id and cause != NOT_CONFIGURED:
+            status = self._retries.schedule(item_id, attempt + 1, lambda next_attempt: self.on_media_added(event, attempt=next_attempt))
+            if status == "scheduled":
+                return
+            if status == "queue_full":
+                cause = RETRY_QUEUE_FULL
+        warn_incomplete_event(completed, cause, skipped=True, missing=blocking, attempts=attempt)
+
+    def _blocking_fields(self, event: Dict[str, Any], file: Optional[MediaFile]) -> tuple[str, ...]:
+        """拿不到判重键的原因；空表示可以判重。只缺文件大小不算（按 0 记照常判重）。"""
+        if file is None:
+            # 剧 / 季 / 合集这类文件夹条目没有缺失项：不判重，也不重查。
+            return tuple(field for field in missing_event_fields(event) if field != SIZE)
+        if file.media_id or not is_movie_event(event) or self._extract_media_id(file.name):
+            return ()
+        return (TMDB_OR_CODE,)
+
+    async def _announce(self, match: DuplicateMatch) -> None:
         # 通知放在锁外：Telegram 慢不会拖住后面的入库事件。
         if self._notifier and self._config.strategy == "notify":
             await self._notify_duplicate(match)
-
         if self._on_duplicate_detected:
             self._on_duplicate_detected(match)
 
-        return match
+    def pending_retry_count(self) -> int:
+        """还在等待重查的入库事件数。"""
+        return self._retries.pending_count()
 
-    async def _complete_event(self, event: Dict[str, Any], item_lookup: ItemFetcher) -> tuple[Dict[str, Any], Optional[MediaFile]]:
-        """按条目 ID 回查一次补全事件；补完仍缺的字段写一条带「建议：」的告警。调用方需持有 ``_event_lock``。"""
-        completion = await complete_event(event, item_lookup)
-        file = self._extract_file_from_event(completion.event)
-        warn_incomplete_event(completion.event, completion.cause, skipped=file is None)
-        return completion.event, file
+    async def wait_for_retries(self) -> None:
+        """等所有重查跑完（含重查里再安排的下一次）。"""
+        await self._retries.drain()
+
+    async def shutdown_retries(self) -> None:
+        """停服时取消所有等待中的重查。"""
+        await self._retries.shutdown()
 
     async def _library_versions(self, event: Dict[str, Any], file: MediaFile) -> Optional[List[MediaFile]]:
         if self._library_lookup is None:
@@ -1015,3 +1076,9 @@ def reset_ingest_monitor() -> None:
     """重置单例 (仅用于测试)"""
     global _ingest_monitor
     _ingest_monitor = None
+
+
+async def shutdown_ingest_monitor() -> None:
+    """停服：取消单例里所有等待中的重查；单例从没建过时什么都不做（不为停服去构造依赖）。"""
+    if _ingest_monitor is not None:
+        await _ingest_monitor.shutdown_retries()

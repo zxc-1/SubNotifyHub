@@ -202,6 +202,10 @@ async def test_webhook_returns_while_item_lookup_is_still_waiting_on_emby(produc
     assert await _wait_until(lambda: len(hanging.calls) == 1)
     assert hanging.calls[0]["params"]["Ids"] == "emby-new"
     hanging.release.set()
+    # 放行后按网络失败处理：Emby 可能还没入库完，排一次退避重查（后台等待，不占 webhook）；停服时取消。
+    assert await _wait_until(lambda: monitor.pending_retry_count() == 1)
+    await ingest_monitor_module.shutdown_ingest_monitor()
+    assert monitor.pending_retry_count() == 0
     await _drain_background_tasks()
 
 
