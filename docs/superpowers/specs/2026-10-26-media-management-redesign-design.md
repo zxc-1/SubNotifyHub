@@ -181,7 +181,7 @@
 - ✔ **清理后保留版本被重算覆盖**（实施时发现）。`mark_file_cleaned` 在组内还剩多个文件时按评分重选推荐，用户手动选的保留版本会被改掉。现改为保留版本仍在就不动。
 - ✔ **集号不是 SxxExx 的剧集组会显示同号电影的片名**（实施时发现）。这类组的 `media_id` 是裸 `tmdb:<id>`，反查「先 movie 后 tv」会命中同号电影并缓存 24h。列表现在带 `media_lookup_id`：扫描类型是剧集、或路径里有 SxxExx / 第N集 / EPnn / 季目录时为 `tmdb:<id>|tv`，只按 tv 查。
 - ✔ **TMDB 海报在缓存淘汰后 404**（实施时发现）。原先把暖好的 `/poster_cache/` URL 跟着片名缓存 24h，poster_cache 按 7 天 / 500 个 / 200 MB 淘汰后这些 URL 失效。现在缓存只存图床 URL，图片走懒加载端点 `GET /groups/media/image`，每次加载重新暖图并 302 到本地 URL，暖图失败 302 到图床。
-- ⚠ **不同集被并成一个重复组（修复见 #307，未合并；合并部署后要重新扫描，已有的错误分组才会拆开）**（实施时发现，扫描器既有问题）。两种路径会触发：① `{tmdb-N}` 目录下的各集共用一个 media_id，`scanner_grouping._split_media_id_groups` 只按 media_id 分组，整季并成一组（带 SxxExx 时 media_id 变成 `|group:<id>`，仍是一组）；② `[tmdbid=N]` 目录 + 「第01集」命名，相似度分组按集分得对，`result_materializer._coalesce_groups` 又按裸 `tmdb:<id>` 把各集合并。清理这样的组会把别的集当重复版本移入回收站。修法：两处都按集号（SxxExx / 第N集 / EPnn）再细分，认不出集号的剧集文件不按 media_id 合并。改的是「哪些文件算重复」，需单独 PR 并先确认。
+- ⚠ **不同集被并成一个重复组（未修，待拍板）**（实施时发现，扫描器既有问题）。两种路径会触发：① `{tmdb-N}` 目录下的各集共用一个 media_id，`scanner_grouping._split_media_id_groups` 只按 media_id 分组，整季并成一组（带 SxxExx 时 media_id 变成 `|group:<id>`，仍是一组）；② `[tmdbid=N]` 目录 + 「第01集」命名，相似度分组按集分得对，`result_materializer._coalesce_groups` 又按裸 `tmdb:<id>` 把各集合并。清理这样的组会把别的集当重复版本移入回收站。修法：两处都按集号（SxxExx / 第N集 / EPnn）再细分，认不出集号的剧集文件不按 media_id 合并。改的是「哪些文件算重复」，需单独 PR 并先确认。
 
 ### 7.2 入库监控
 
@@ -190,7 +190,7 @@
 - **四种策略都不移动文件。** merge 与 keep_best 的实现几乎相同，只改「已知文件」记录（`services/dedup/services/ingest_monitor.py:408-436`）。keep_best 文案里的「其余进待清理」，这个队列并不存在。
 - **阈值显示与含义不符。** 存的是 0–1，界面显示「x / 10」，后端实际比较的是满分 100 的分差，结果只影响 Telegram 推荐措辞（`ingest_monitor.py:332-337`）。
 - **「已自动处理」把人工操作也算了进去**（`StatusHero.vue:52-58`）。
-- ⚠ **生产上没有接线（接线见 #308，未合并；真实 Emby 的 `library.new` 是否带 Path 还没验证）**（实施时发现，既有问题）。`IngestMonitor.on_media_added` 在测试之外没有调用方；`get_ingest_monitor()` 构造单例时不传 scorer 和 notifier（`ingest_monitor.py:866`）。所以生产上不会产生监控记录，页面一直为空；即使接上入库事件，没有 scorer 时新旧分数恒为 0，推荐恒为待确认（`ingest_monitor.py:339-353`），没有 notifier 也不发 Telegram。接线会新增 Telegram 消息并让策略开始改「已知文件」记录，需单独 PR 并先确认。
+- ⚠ **生产上没有接线（未修，待拍板）**（实施时发现，既有问题）。`IngestMonitor.on_media_added` 在测试之外没有调用方；`get_ingest_monitor()` 构造单例时不传 scorer 和 notifier（`ingest_monitor.py:866`）。所以生产上不会产生监控记录，页面一直为空；即使接上入库事件，没有 scorer 时新旧分数恒为 0，推荐恒为待确认（`ingest_monitor.py:339-353`），没有 notifier 也不发 Telegram。接线会新增 Telegram 消息并让策略开始改「已知文件」记录，需单独 PR 并先确认。
 
 ### 7.3 热榜订阅
 
