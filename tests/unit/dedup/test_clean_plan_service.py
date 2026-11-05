@@ -455,6 +455,7 @@ _UNVERIFIED_WARNING = "EPISODE_UNVERIFIED_AGAINST_KEPT"
         # 番号片的另一张光盘、FC2 的另一段，和正片放在一起的 -trailer
         ("/av/SSIS-001/SSIS-001-cd1.mp4", "/av/SSIS-001/SSIS-001-cd2.mp4"),
         ("/av/FC2-PPV-1234567/FC2-PPV-1234567-1.mp4", "/av/FC2-PPV-1234567/FC2-PPV-1234567-2.mp4"),
+        ("/av/SSIS-001/SSIS-001-A.mp4", "/av/SSIS-001/SSIS-001-B.mp4"),
         ("/movies/Dune (2021) {tmdb-438631}/Dune (2021).mkv", "/movies/Dune (2021) {tmdb-438631}/Dune (2021)-trailer.mkv"),
     ],
 )

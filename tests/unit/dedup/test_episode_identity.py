@@ -526,6 +526,14 @@ def test_version_key_of_recognized_episode_is_its_group_key() -> None:
         ("/av/SSIS-001/SSIS-001-cd1.mp4", "/av/SSIS-001/SSIS-001.mp4"),
         ("/av/SSIS-001/SSIS-001.part1.mp4", "/av/SSIS-001/SSIS-001.part2.mp4"),
         ("/av/FC2-PPV-1234567/FC2-PPV-1234567-1.mp4", "/av/FC2-PPV-1234567/FC2-PPV-1234567-2.mp4"),
+        # 番号后面单个字母的分段（-A / -B / 123B）；番号目录里不带番号的文件名照常比剩下的数字
+        ("/av/SSIS-001/SSIS-001-A.mp4", "/av/SSIS-001/SSIS-001-B.mp4"),
+        ("/av/SSIS-001/SSIS-001-A.mp4", "/av/SSIS-001/SSIS-001.mp4"),
+        ("/av/ABP-123/ABP-123A.mp4", "/av/ABP-123/ABP-123B.mp4"),
+        ("/av/SSIS-001/1.mp4", "/av/SSIS-001/2.mp4"),
+        ("/av/SSIS-001/SSIS-001.mp4", "/av/SSIS-001/1.mp4"),
+        # 厂牌不在已知列表、也不在 /av/ 下的番号片走普通分支，字母分段照样算
+        ("/downloads/ABF-123/ABF-123A.mp4", "/downloads/ABF-123/ABF-123B.mp4"),
         # 和正片放在同一目录的附加内容（Jellyfin / Plex 的文件名后缀写法）
         ("/movies/Inception (2010) {tmdb-27205}/Inception (2010).mkv", "/movies/Inception (2010) {tmdb-27205}/Inception (2010)-trailer.mkv"),
         ("/movies/Inception (2010) {tmdb-27205}/Inception (2010).mkv", "/movies/Inception (2010) {tmdb-27205}/Inception (2010)-behindthescenes.mkv"),
@@ -564,6 +572,11 @@ def test_version_key_differs_when_files_may_be_different_content(first: str, sec
         ("/av/SSIS-001/SSIS-001-C.mp4", "/av/SSIS-001/SSIS-001.mp4"),
         ("/av/SSIS-001/SSIS-001-cd1.mp4", "/av/SSIS-001/SSIS-001-cd1-4K.mp4"),
         ("/av/FC2-PPV-1234567/FC2-PPV-1234567-1.mp4", "/av/FC2-PPV-1234567/FC2-PPV-1234567_1 1080p.mp4"),
+        # 中字 -C、无码 -U 是同一部片子的版本；分段 A 的中字版还是分段 A；番号目录里只写了分辨率的文件
+        ("/av/SSIS-001/SSIS-001-U.mp4", "/av/SSIS-001/SSIS-001.mp4"),
+        ("/av/SSIS-001/SSIS-001-A.mp4", "/av/SSIS-001/SSIS-001-A-C.mp4"),
+        ("/av/SSIS-001/SSIS-001.mp4", "/av/SSIS-001/1080p.mp4"),
+        ("/av/ABP-123/ABP-123C.mp4", "/av/ABP-123/ABP-123.mp4"),
         # 文件名里带不带 tmdb / imdb 标签、字幕组标签：同一部片子
         ("/movies/Fight Club (1999) {tmdb-550}/Fight Club (1999) {tmdb-550}.mkv", "/movies/Fight Club (1999) {tmdb-550}/Fight.Club.1999.2160p.mkv"),
         ("/movies/Fight Club (1999) [tmdbid=550]/Fight Club (1999) [tmdbid=550] 1080p.mkv", "/movies/Fight Club (1999) [tmdbid=550]/Fight.Club.1999.2160p.mkv"),

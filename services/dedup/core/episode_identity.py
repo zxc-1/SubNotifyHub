@@ -17,7 +17,7 @@
 全角数字和字母先转成半角；小数集号（总集篇 12.5）不认，避免和第 12 集并成一组。
 
 认不出集号的文件用 :func:`version_key` 判断是不是同一份内容的不同版本：季目录 / Specials 里、或直接放在
-Extras / Trailers 这类目录里的文件比去掉剧名后剩下的文字；番号片只比光盘 / 分段号（CD2 / Part 2 / FC2 的 -2）；
+Extras / Trailers 这类目录里的文件比去掉剧名后剩下的文字；文件名带番号的番号片只比光盘 / 分段号（CD2 / Part 2 / FC2 的 -2 / -B）；
 其余比去掉剧名、技术参数、年份和番号后剩下的数字（Part 1 / CD2 / 裸集号），再加上花絮、预告、-trailer 这类标记。
 键不同就不按 tmdb id / 番号合并，清理时也不当成保留文件的重复版本。
 """
@@ -138,6 +138,10 @@ _EXTRA_SUFFIX_RE = re.compile(
 )
 # FC2 的分段号 FC2-PPV-1234567-1 / _2；普通番号的 -1 已经算进番号本身（SSIS-001-1）
 _FC2_PART_RE = re.compile(r"fc2[\s_-]*(?:ppv[\s_-]*)?\d{5,9}[\s_-]+(\d{1,2})(?![A-Za-z0-9])", re.IGNORECASE)
+# 番号后面紧跟的单个字母分段 SSIS-001-A / ABP-123B；C（中字）、U（无码）是版本后缀，不算分段
+_AV_LETTER_PART_RE = re.compile(r"[A-Za-z]{2,6}[\s_-]*\d{3,7}[\s_-]*([ABD-TV-Zabd-tv-z])(?![A-Za-z0-9])")
+# 文件名里紧跟单个字母的番号（ABP-123A / ABP-123C）：extract_code 要求数字后是词边界，认不出这种写法
+_GLUED_CODE_RE = re.compile(r"(?<![A-Za-z0-9])([A-Za-z]{2,6})[\s_-]+(\d{3,7})[A-Za-z](?![A-Za-z0-9])")
 
 
 @dataclass(frozen=True, slots=True)
@@ -237,7 +241,7 @@ def version_key(file_obj: Any) -> str:
     file_index = len(segments) - 1
     containers = segments[max(0, file_index - 2) : file_index][::-1]
     stem = _ID_TAG_RE.sub(" ", _clean_stem(segments[file_index]))
-    if is_av_style("/".join(segments), segments[-1]):
+    if is_av_style("/".join(segments), segments[-1]) and _stem_code(stem):
         return _part_signature(stem)
     if _in_structure_dir(containers):
         return _residual_key(stem, containers)
@@ -271,10 +275,20 @@ def _media_code(file_obj: Any) -> str:
     return extract_code(str(getattr(file_obj, "path", "") or ""))
 
 
+def _stem_code(stem: str) -> str:
+    """文件名本身带的番号；番号写在目录名里、文件名只有 1.mp4 / video.mp4 时为空。"""
+    code = extract_code("", stem)
+    if code:
+        return code
+    match = _GLUED_CODE_RE.search(stem)
+    return f"{match.group(1).upper()}-{match.group(2)}" if match else ""
+
+
 def _part_signature(stem: str) -> str:
-    """番号片按番号判重：只区分光盘 / 分段（CD1 / Part 2 / FC2-PPV-1234567-2），中字、4K 这类后缀照旧当成版本。"""
-    parts = sorted({int(number) for number in (*_DISC_PART_RE.findall(stem), *_FC2_PART_RE.findall(stem))})
-    return "#" + ".".join(f"p{number}" for number in parts) if parts else ""
+    """番号片按番号判重：只区分光盘 / 分段（CD1 / Part 2 / FC2-PPV-1234567-2 / SSIS-001-B），中字 -C、无码 -U、4K 这类后缀照旧当成版本。"""
+    numbers = sorted({int(number) for number in (*_DISC_PART_RE.findall(stem), *_FC2_PART_RE.findall(stem))})
+    parts = [f"p{number}" for number in numbers] + sorted({f"p{letter.lower()}" for letter in _AV_LETTER_PART_RE.findall(stem)})
+    return "#" + ".".join(parts) if parts else ""
 
 
 def _residual_key(stem: str, containers: list[str]) -> str:
@@ -286,14 +300,17 @@ def _residual_key(stem: str, containers: list[str]) -> str:
 
 
 def _number_signature(stem: str, containers: list[str], code: str) -> str:
-    """去掉字幕组、剧名、技术参数、年份后剩下的数字，加上花絮 / -trailer 这类标记；番号里的数字、
-    目录名里片名带的数字（Toy Story 3）不算。"""
-    excluded = {int(number) for number in _SIGNATURE_NUMBER_RE.findall(code)}
+    """去掉字幕组、剧名、技术参数、年份后剩下的数字，加上花絮 / -trailer 这类标记；目录名里片名带的数字
+    （Toy Story 3）不算。文件名带着这一组的番号时（番号片放在 /av/ 之外），番号里的数字不算，-B 这类分段算。"""
+    own_code = code if code and _stem_code(stem) == code else ""
+    excluded = {int(number) for number in _SIGNATURE_NUMBER_RE.findall(own_code)}
     excluded.update(
         int(number) for folder in containers if _TITLE_FOLDER_RE.search(folder) for number in _SIGNATURE_NUMBER_RE.findall(_TITLE_TAG_RE.sub(" ", folder))
     )
     text = " ".join(_drop_title(_bare_tokens(_LEADING_GROUP_TAG_RE.sub(" ", stem, count=1)), containers))
     parts = [f"p{int(number)}" for number in _DISC_PART_RE.findall(text)]
+    if own_code:
+        parts += sorted({f"p{letter.lower()}" for letter in _AV_LETTER_PART_RE.findall(stem)})
     leftover = _SIGNATURE_NUMBER_RE.findall(_DISC_PART_RE.sub(" ", text))
     numbers = [str(int(number)) for number in leftover if not _is_year(number) and int(number) not in excluded]
     signature = ".".join([*parts, *numbers])

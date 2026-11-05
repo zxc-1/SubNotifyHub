@@ -406,6 +406,7 @@ def test_materializer_does_not_merge_chinese_episode_groups_of_the_same_series()
         ["/movies/Dune (2021) {tmdb-438631}/Dune.2021.1080p.mkv", "/movies/Dune (2021) {tmdb-438631}/Dune.2021.Sample.1080p.mkv"],
         [f"/av/SSIS-001/SSIS-001-cd{n}.mp4" for n in (1, 2)],
         [f"/av/FC2-PPV-1234567/FC2-PPV-1234567-{n}.mp4" for n in (1, 2)],
+        [f"/av/SSIS-001/SSIS-001-{part}.mp4" for part in ("A", "B")],
     ],
 )
 async def test_unrecognized_content_sharing_a_media_id_is_not_grouped(paths: list[str]) -> None:
