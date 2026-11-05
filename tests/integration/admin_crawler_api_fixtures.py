@@ -26,6 +26,12 @@ class StubUsecase:
     async def items(self, **kwargs: Any) -> Any:
         return self._record("items", **kwargs)
 
+    async def poster_sections(self) -> Any:
+        return self._record("poster_sections")
+
+    async def poster_raw_meta(self, *, item_ids: list[str]) -> Any:
+        return self._record("poster_raw_meta", item_ids=item_ids)
+
     async def item_detail(self, *, item_id: int | str) -> Any:
         return self._record("item_detail", item_id=item_id)
 

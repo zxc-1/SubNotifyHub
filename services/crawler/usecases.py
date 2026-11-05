@@ -323,6 +323,20 @@ class CrawlerAdminUsecase:
             **self._query_handler_deps().as_kwargs(),
         )
 
+    async def poster_sections(self) -> dict[str, Any]:
+        """海报墙板块筛选项（全库 DISTINCT）；不再借 items 的一页查询顺带算。"""
+        from services.crawler.item_query_handlers import fetch_poster_sections
+
+        ctx = self._handler_context()
+        return ctx.resp_ok(await fetch_poster_sections(await ctx.get_pool(ctx.request)))
+
+    async def poster_raw_meta(self, *, item_ids: list[str]) -> dict[str, Any]:
+        """海报墙补标题 / 链接 / 简介用：一页里要补的行一次取 article_meta.raw，不再逐行查文章详情。"""
+        from services.crawler.item_query_handlers import fetch_poster_raw_meta
+
+        ctx = self._handler_context()
+        return ctx.resp_ok(await fetch_poster_raw_meta(await ctx.get_pool(ctx.request), item_ids))
+
     async def item_detail(self, item_id: int | str) -> dict[str, Any]:
         from services.crawler import item_handlers
 

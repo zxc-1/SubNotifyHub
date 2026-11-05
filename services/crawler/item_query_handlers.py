@@ -204,7 +204,7 @@ def _build_tasks_sql(has_tasks: bool) -> tuple[str, str]:
     )
 
 
-def _build_item_filters(query: dict[str, Any], *, has_tasks: bool, include_cursor: bool = True) -> tuple[list[str], list[Any]]:
+def _build_item_filters(query: dict[str, Any], *, has_tasks: bool, include_cursor: bool = True, for_count: bool = False) -> tuple[list[str], list[Any]]:
     where_clauses: list[str] = []
     params: list[Any] = []
     if query["q"]:
@@ -230,7 +230,8 @@ def _build_item_filters(query: dict[str, Any], *, has_tasks: bool, include_curso
     elif query["range"] == "7d":
         where_clauses.append(created_within_hours("a.created_at", 24 * 7))
     if query.get("emby") == "in":
-        where_clauses.append("COALESCE(f.emby, 0) = 1")
+        # COUNT 用内连接 + 等值条件，从 flags 的 emby 索引出发；列表页按排序索引读到够一页就停，保持原样
+        where_clauses.append("f.emby = 1" if for_count else "COALESCE(f.emby, 0) = 1")
     elif query.get("emby") == "out":
         where_clauses.append("COALESCE(f.emby, 0) = 0")
 
@@ -300,15 +301,22 @@ async def _fetch_page_rows(pool: Any, *, query: dict[str, Any], has_tasks: bool)
 async def _fetch_total_count(pool: Any, *, query: dict[str, Any], has_tasks: bool) -> int:
     """匹配当前筛选（不含 cursor/分页）的总条数，供前端算总页数。
 
-    复用与列表页同一套 WHERE + JOIN，保证 count 与实际可翻页的结果一致。
+    WHERE 与列表页同一套，保证 count 与实际可翻页的结果一致。JOIN 只带筛选用到的：flags 只有
+    emby 筛选用、投递任务只有状态筛选用；两者都是每篇至多一行的 LEFT JOIN，去掉不影响条数
+    （41 万行时 40 ms → 1.5 ms）。
+
+    「在 Emby」用内连接 + f.emby = 1：左连接再按 COALESCE 过滤只能整表扫 article 逐行查 flags（42 万行 95 ms），
+    内连接从 flags 的 emby 索引出发只碰在 Emby 的那些行（5 ms）。「不在 Emby」要算上没有标记行的文章，仍是左连接。
     """
-    _tasks_cols, tasks_join = _build_tasks_sql(has_tasks)
-    where_clauses, params = _build_item_filters(query, has_tasks=has_tasks, include_cursor=False)
+    where_clauses, params = _build_item_filters(query, has_tasks=has_tasks, include_cursor=False, for_count=True)
     where_sql = ("WHERE " + " AND ".join(where_clauses)) if where_clauses else ""
+    emby = query.get("emby")
+    flags_join = {"in": "JOIN public.article_flags f ON f.article_id = a.id", "out": "LEFT JOIN public.article_flags f ON f.article_id = a.id"}.get(emby, "")
+    tasks_join = _build_tasks_sql(has_tasks)[1] if has_tasks and query["status"] else ""
     sql = f"""
     SELECT COUNT(*) AS total
     FROM public.article a
-    LEFT JOIN public.article_flags f ON f.article_id = a.id
+    {flags_join}
     {tasks_join}
     {where_sql}
     """
@@ -317,17 +325,22 @@ async def _fetch_total_count(pool: Any, *, query: dict[str, Any], has_tasks: boo
     return int((first or {}).get("total") or 0)
 
 
-async def _fetch_distinct_filters(pool: Any) -> tuple[list[str], list[str]]:
-    try:
-        src_rows = await pool.fetchall("SELECT DISTINCT source FROM public.article WHERE source IS NOT NULL AND source<>'' ORDER BY source")
-        sec_rows = await pool.fetchall(
-            "SELECT DISTINCT COALESCE(NULLIF(section,''), NULLIF(category,'')) AS s FROM public.article WHERE (section<>'' OR category<>'') ORDER BY 1"
-        )
-        sources = [str(row["source"]) for row in src_rows if row.get("source")]
-        sections = [str(row["s"]) for row in sec_rows if row.get("s")]
-        return sources, sections
-    except Exception:
-        return [], []
+async def fetch_poster_sections(pool: Any) -> list[str]:
+    """海报墙板块筛选项：全库 DISTINCT（section 为空时用 category）。全表扫描，只给 /posters/sections 用。"""
+    rows = await pool.fetchall(
+        "SELECT DISTINCT COALESCE(NULLIF(section,''), NULLIF(category,'')) AS s FROM public.article WHERE (section<>'' OR category<>'') ORDER BY 1"
+    )
+    return [str(row["s"]) for row in rows if row.get("s")]
+
+
+async def fetch_poster_raw_meta(pool: Any, item_ids: list[str]) -> dict[str, Any]:
+    """海报墙要补标题 / 链接 / 简介的那几行的 article_meta.raw，按文章 id（字符串）返回；没有 meta 的行不出现。一页一条查询。"""
+    ids = [int(item_id) for item_id in item_ids if str(item_id).strip().isdigit()]
+    if not ids:
+        return {}
+    placeholders = ", ".join(f"${n}" for n in range(1, len(ids) + 1))
+    rows = await pool.fetchall(f"SELECT article_id, raw FROM public.article_meta WHERE article_id IN ({placeholders})", *ids)
+    return {str(row["article_id"]): row["raw"] for row in rows}
 
 
 def _build_next_cursor(rows: list[dict[str, Any]]) -> str:
@@ -348,12 +361,9 @@ def _build_next_cursor(rows: list[dict[str, Any]]) -> str:
 async def query_items_page(pool: Any, *, query: dict[str, Any], has_tasks: bool) -> dict[str, Any]:
     rows = await _fetch_page_rows(pool, query=query, has_tasks=has_tasks)
     total = await _fetch_total_count(pool, query=query, has_tasks=has_tasks)
-    sources, sections = await _fetch_distinct_filters(pool)
     return {
         "rows": [dict(row) for row in (rows or [])],
         "total": total,
-        "sources": sources,
-        "sections": sections,
         "next_cursor": _build_next_cursor(rows),
     }
 
@@ -368,8 +378,6 @@ def build_items_response(
         page["rows"],
         meta={
             "total": page.get("total", 0),
-            "sources": page["sources"],
-            "sections": page["sections"],
             "next_cursor": page["next_cursor"],
             "range": query["range"],
             "sort": query["sort"],

@@ -332,20 +332,11 @@ def test_list_posters_backfills_t66y_desc_from_detail_when_list_row_has_no_raw(c
         },
     )
     stub_uc._set(
-        "item_detail",
+        "poster_raw_meta",
         {
             "ok": True,
             "data": {
-                "id": "7261777",
-                "tid": "7261777",
-                "title": "[MP4/1.29G] [中文字幕] HMN-788 被住在垃圾屋裡的隱居不潔 香水純",
-                "source": "t66y",
-                "section": "高清中文字幕",
-                "cover_url": "https://qpic.ws/images/demo.jpg",
-                "detail_url": detail_url,
-                "status": "undelivered",
-                "created_at": "2026-05-17 00:00:00",
-                "raw": json.dumps(
+                "7261777": json.dumps(
                     {
                         "summary": "【格式類型】：MP4",
                         "content": "【影片名稱】：HMN-788\n【格式類型】：MP4\n【影片大小】：1.29G",
@@ -362,6 +353,7 @@ def test_list_posters_backfills_t66y_desc_from_detail_when_list_row_has_no_raw(c
     assert resp.status_code == 200, resp.text
     poster = _ok_posters(resp.json())[0]
     assert poster["desc"] == "【格式類型】：MP4"
+    assert [name for name, _ in stub_uc.calls] == ["items", "poster_raw_meta"]
 
 
 def test_cover_endpoint_is_served_by_official_api(client: TestClient, stub_uc: StubUsecase, tmp_path: Any) -> None:
@@ -434,6 +426,15 @@ def test_task_dash_live_returns_only_live_run_and_queue(client: TestClient, stub
 # ---------------------------------------------------------------------------
 # N5：UI 提交后端 id（sehuatang），BFF 不再翻译；short key 在 stats 端口翻译
 # ---------------------------------------------------------------------------
+
+
+def test_poster_sections_uses_its_own_query_not_a_wall_page(client: TestClient, stub_uc: StubUsecase) -> None:
+    stub_uc._set("poster_sections", {"ok": True, "data": ["中文字幕", " 亚洲有码 ", ""], "meta": {}, "error": None})
+
+    resp = client.get("/admin/crawler/api/posters/sections")
+    assert resp.status_code == 200, resp.text
+    assert _ok_data(resp.json()) == ["中文字幕", "亚洲有码"]
+    assert [name for name, _ in stub_uc.calls] == ["poster_sections"]
 
 
 def test_list_posters_passes_source_id_through(client: TestClient, stub_uc: StubUsecase) -> None:
