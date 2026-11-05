@@ -34,8 +34,14 @@ def _load(monkeypatch, *, job, answer_raises=False, edit_raises=False):
         if edit_raises:
             raise RuntimeError("boom-edit")
 
+    async def _clear_keyboard(_chat_id, _message_id, *a, **k):
+        del a, k
+        if edit_raises:
+            raise RuntimeError("boom-clear-keyboard")
+
     tg_bot_api_module.tg_answer_callback = _answer_callback
     tg_bot_api_module.tg_edit_message_kb = _edit_message_kb
+    tg_bot_api_module.tg_clear_keyboard = _clear_keyboard
 
     prefixes_module = ModuleType("tg_bot.callbacks.prefixes")
     prefixes_module.CBPrefix = SimpleNamespace(JOB="job:")
