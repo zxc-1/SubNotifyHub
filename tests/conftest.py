@@ -1,13 +1,26 @@
 import asyncio
+import atexit
 import os
 import re
+import shutil
 import sys
+import tempfile
 import warnings
 from pathlib import Path
 
 import pytest
 
-from core.logging import get_biz_logger_adapter
+# 从仓库跑时 /data 不可写，数据路径都兜底到 DATA_FALLBACK_ROOT，本机开发后端也用同一个默认目录。
+# 测试没单独指定路径的（如全局去重调度器、扫描历史）会写进去，开发环境里就多出假的「上次扫描成功」
+# 和重复组；浏览器会话目录（默认 /tmp/web_access_sessions）同理，开发后端的真实登录态也在那里。
+# 每个测试进程改用自己的临时目录（外面已设的值也覆盖），退出时删掉；
+# 要在导入项目模块之前设好，模块导入时算路径的也不会落到开发目录。
+_TEST_DATA_FALLBACK_ROOT = tempfile.mkdtemp(prefix="snh-test-data-")
+os.environ["DATA_FALLBACK_ROOT"] = _TEST_DATA_FALLBACK_ROOT
+os.environ["WEB_ACCESS_SESSION_ROOT"] = os.path.join(_TEST_DATA_FALLBACK_ROOT, "web_access_sessions")
+atexit.register(shutil.rmtree, _TEST_DATA_FALLBACK_ROOT, ignore_errors=True)
+
+from core.logging import get_biz_logger_adapter  # noqa: E402
 
 logger = get_biz_logger_adapter(__name__)
 
