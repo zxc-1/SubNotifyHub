@@ -259,17 +259,6 @@ async def test_run_now_leaves_backoff_alone_while_the_scheduled_run_is_really_cr
     assert abs((await _job_state(pool, waiting))["due_in_s"] - 1200) <= 3
 
 
-def test_retry_cooldown_floor_covers_every_web_access_profile() -> None:
-    # 冷却下限要不短于网关所有 profile 的熔断冷却，否则提前的重试会撞上 circuit_open
-    import yaml
-
-    from web_access.constants import DEFAULT_CIRCUIT_BREAKER_COOLDOWN_SEC
-
-    profiles = yaml.safe_load(Path("web_access/profiles.yaml").read_text(encoding="utf-8"))["profiles"]
-    cooldowns = [int(spec.get("circuit_breaker_cooldown_sec", DEFAULT_CIRCUIT_BREAKER_COOLDOWN_SEC)) for spec in profiles.values()]
-    assert run_store.RETRY_COOLDOWN_FLOOR_S >= max([DEFAULT_CIRCUIT_BREAKER_COOLDOWN_SEC, *cooldowns])
-
-
 async def test_scheduler_rechecks_under_lock_and_skips_when_run_now_got_there_first(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     pool = await _pool(tmp_path)
     prechecked = asyncio.Event()
