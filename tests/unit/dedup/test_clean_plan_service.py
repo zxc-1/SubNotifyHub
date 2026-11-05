@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -413,11 +414,17 @@ async def test_preview_still_allows_other_version_of_the_kept_episode(tmp_path: 
 @pytest.mark.parametrize(
     ("kept_path", "other_path"),
     [
+        # 电影的不同版本：两边都没有集号，剩下的数字也一样
         ("/movies/Dune (2021) {tmdb-438631}/Dune.2021.2160p.mkv", "/movies/Dune (2021) {tmdb-438631}/Dune.2021.1080p.mkv"),
-        ("/tv/Show {tmdb-1399}/Show.mkv", "/tv/Show {tmdb-1399}/Show.S01E03.mkv"),
+        ("/movies/Toy Story 3 (2010) {tmdb-10193}/Toy Story 3 (2010) 2160p.mkv", "/movies/Toy Story 3 (2010) {tmdb-10193}/玩具总动员3.1080p.mkv"),
+        # 认不出集号、但只差分辨率的同名花絮
+        ("/tv/Show {tmdb-1399}/Season 1/Show Preview 2160p.mkv", "/tv/Show {tmdb-1399}/Season 1/Show.Preview.1080p.mkv"),
+        # 番号片的中字版和普通版、文件名带不带 tmdb 标签的同一部电影
+        ("/av/SSIS-001/SSIS-001-C.mp4", "/av/SSIS-001/SSIS-001.mp4"),
+        ("/movies/Fight Club (1999) {tmdb-550}/Fight Club (1999) {tmdb-550}.mkv", "/movies/Fight Club (1999) {tmdb-550}/Fight.Club.1999.1080p.mkv"),
     ],
 )
-async def test_preview_does_not_apply_episode_rule_when_either_side_has_no_episode(tmp_path: Path, kept_path: str, other_path: str) -> None:
+async def test_preview_allows_other_version_when_neither_side_has_an_episode(tmp_path: Path, kept_path: str, other_path: str) -> None:
     kept = _owned_115_file("1001", kept_path, recommended=True)
     other = _owned_115_file("1002", other_path)
     service = _guard_service(tmp_path, kept, [other])
@@ -425,7 +432,70 @@ async def test_preview_does_not_apply_episode_rule_when_either_side_has_no_episo
     plan = await service.preview(CleanRequest(file_ids=(other.file_id,), action="trash", local_action="none", task_id="scan-1"))
 
     assert plan.items[0].allowed is True
-    assert _OTHER_EPISODE_WARNING not in plan.items[0].warnings
+    assert plan.items[0].warnings == ()
+
+
+# 旧快照里认不出集号的文件也可能被按 tmdb id 并进组：断定不了是同一份内容时不清理，中文由前端翻译。
+_UNVERIFIED_WARNING = "EPISODE_UNVERIFIED_AGAINST_KEPT"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("kept_path", "other_path"),
+    [
+        # 一边认得出集号、一边认不出：没法断定是同一集（修复前这种会被放行）
+        ("/tv/Show {tmdb-1399}/Show.mkv", "/tv/Show {tmdb-1399}/Show.S01E03.mkv"),
+        ("/tv/Show {tmdb-1399}/Season 1/Show.S01E12.mkv", "/tv/Show {tmdb-1399}/Season 1/Show.S01E12.5.mkv"),
+        # 两边都认不出集号，剩下的数字 / 文字不同：裸集号、第N回、CD2、季目录里的不同花絮
+        ("/anime/芙莉莲 {tmdb-209867}/芙莉莲 01.mp4", "/anime/芙莉莲 {tmdb-209867}/芙莉莲 02.mp4"),
+        ("/tv/庆余年 {tmdb-94029}/庆余年 第01回.mkv", "/tv/庆余年 {tmdb-94029}/庆余年 第02回.mkv"),
+        ("/movies/Kill Bill (2003) {tmdb-24}/Kill.Bill.CD1.mkv", "/movies/Kill Bill (2003) {tmdb-24}/Kill.Bill.CD2.mkv"),
+        ("/tv/Show {tmdb-1399}/Season 1/Show Preview.mkv", "/tv/Show {tmdb-1399}/Season 1/Show Recap.mkv"),
+        ("/movies/Dune (2021) {tmdb-438631}/Dune (2021).mkv", "/movies/Dune (2021) {tmdb-438631}/Extras/Trailer.mkv"),
+        # 番号片的另一张光盘、FC2 的另一段，和正片放在一起的 -trailer
+        ("/av/SSIS-001/SSIS-001-cd1.mp4", "/av/SSIS-001/SSIS-001-cd2.mp4"),
+        ("/av/FC2-PPV-1234567/FC2-PPV-1234567-1.mp4", "/av/FC2-PPV-1234567/FC2-PPV-1234567-2.mp4"),
+        ("/movies/Dune (2021) {tmdb-438631}/Dune (2021).mkv", "/movies/Dune (2021) {tmdb-438631}/Dune (2021)-trailer.mkv"),
+    ],
+)
+async def test_preview_blocks_file_that_cannot_be_matched_to_the_kept_episode(tmp_path: Path, kept_path: str, other_path: str) -> None:
+    kept = _owned_115_file("1001", kept_path, recommended=True)
+    other = _owned_115_file("1002", other_path)
+    service = _guard_service(tmp_path, kept, [other])
+
+    plan = await service.preview(CleanRequest(file_ids=(other.file_id,), action="trash", local_action="none", task_id="scan-1"))
+
+    item = plan.items[0]
+    assert item.allowed is False
+    assert item.status == "blocked"
+    assert item.remote_action == "blocked"
+    assert item.warnings == (_UNVERIFIED_WARNING,)
+    assert plan.summary.executable_items == 0
+
+
+@pytest.mark.asyncio
+async def test_preview_allows_byte_identical_copy_even_without_episode(tmp_path: Path) -> None:
+    kept = replace(_owned_115_file("1001", "/tv/Show {tmdb-1399}/Show.S01E03.mkv", recommended=True), sha1="A" * 40)
+    copy = replace(_owned_115_file("1002", "/tv/Show {tmdb-1399}/Show (1).mkv"), sha1="A" * 40)
+    service = _guard_service(tmp_path, kept, [copy])
+
+    plan = await service.preview(CleanRequest(file_ids=(copy.file_id,), action="trash", local_action="none", task_id="scan-1"))
+
+    assert plan.items[0].allowed is True
+    assert plan.items[0].warnings == ()
+
+
+@pytest.mark.asyncio
+async def test_preview_still_blocks_byte_identical_file_named_as_another_episode(tmp_path: Path) -> None:
+    # 文件名标的集号不同，说明有一份名字标错了：照旧拦下，让用户自己看
+    kept = replace(_owned_115_file("1001", "/tv/Show {tmdb-1399}/Season 1/Show.S01E02.mkv", recommended=True), sha1="A" * 40)
+    other = replace(_owned_115_file("1002", "/tv/Show {tmdb-1399}/Season 1/Show.S01E03.mkv"), sha1="A" * 40)
+    service = _guard_service(tmp_path, kept, [other])
+
+    plan = await service.preview(CleanRequest(file_ids=(other.file_id,), action="trash", local_action="none", task_id="scan-1"))
+
+    assert plan.items[0].allowed is False
+    assert plan.items[0].warnings == (_OTHER_EPISODE_WARNING,)
 
 
 class _Recycle115:

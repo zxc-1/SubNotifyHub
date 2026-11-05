@@ -3,7 +3,7 @@
 一整部剧共用一个 tmdb id，只按 media_id 分组会把不同的集当成同一作品的多个版本，
 清理时把别的集移进回收站。这里从文件名（必要时从所在目录）认出季号和集号：
 
-- SxxExx（S01E02 / s1e2 / S01.E02 / S01 E02），多集合一 S01E01-E02 / S01E01E02 / S01E01-02
+- SxxExx（S01E02 / s1e2 / S01.E02 / S01 E02），多集合一 S01E01-E02 / S01E01E02 / S01E01-02；1x02 / 01x02
 - 第N集 / 第N话 / 第N話 / 第N期（N 可以是阿拉伯数字或中文数字），第01-02集，第N期上 / 中 / 下
 - EPnn / Enn（前面不能紧贴字母，避免 WALL-E、REMUX 这类误判），EP01-02
 - 按日期编号：20190504 / 2019-05-04 / 2019.5.4 / 2019年5月4日；「第N期」带日期时集号和日期都记
@@ -14,15 +14,24 @@
 认不出季号时用所在目录名区分（如「第一部 / 第二部」），同一集号在不同目录不当成同一集。
 花絮、预告、SP、OVA 这类附加内容记成变体，和同号正片不是同一份内容。裸数字只在去掉分辨率、
 编码、声道、年份和剧名里的数字后恰好剩一个候选时才认：宁可认不出，也不把两集认成同一集。
+全角数字和字母先转成半角；小数集号（总集篇 12.5）不认，避免和第 12 集并成一组。
+
+认不出集号的文件用 :func:`version_key` 判断是不是同一份内容的不同版本：季目录 / Specials 里、或直接放在
+Extras / Trailers 这类目录里的文件比去掉剧名后剩下的文字；番号片只比光盘 / 分段号（CD2 / Part 2 / FC2 的 -2）；
+其余比去掉剧名、技术参数、年份和番号后剩下的数字（Part 1 / CD2 / 裸集号），再加上花絮、预告、-trailer 这类标记。
+键不同就不按 tmdb id / 番号合并，清理时也不当成保留文件的重复版本。
 """
 
 from __future__ import annotations
 
 import calendar
 import re
+import unicodedata
 from dataclasses import dataclass, replace
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
+
+from core.media_identity import extract_code, is_av_style
 
 _CN_NUMERALS = "零〇一二两三四五六七八九十百千"
 _CN_DIGIT_VALUES = {"零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
@@ -31,7 +40,16 @@ _CN_NUMBER = r"\d{1,4}|[" + _CN_NUMERALS + r"]{1,6}"
 # 多集合一的最后一集最多比第一集大这么多，超出的（S01E01-2023）当成年份等别的数字
 _MAX_RANGE_SPAN = 100
 
-_SXXEXX_RE = re.compile(r"[Ss](\d{1,3})[\s._-]*[Ee](\d{1,4})")
+# 集号后面紧跟「.5」这种小数（总集篇 12.5）不算集号；.1080p / .4K 后面还连着字母数字、.5.1 是声道，都不受影响
+_NOT_DECIMAL = r"(?!\.\d(?![A-Za-z0-9]|\.\d))"
+_SXXEXX_RE = re.compile(r"[Ss](\d{1,3})[\s._-]*[Ee](\d{1,4})(?!\d)" + _NOT_DECIMAL)
+# 1x02 / 01x02；1920x1080、720x480 前后的位数对不上，x264 前面没有数字
+_NXNN_RE = re.compile(r"(?<![A-Za-z0-9])(\d{1,2})[xX](\d{2,3})(?![A-Za-z0-9])" + _NOT_DECIMAL)
+# 小数集号：S01E12.5 / EP12.5 / 1x12.5，整份文件当成认不出，弱规则也不再拿里面的数字当集号
+_DECIMAL_EPISODE_RE = re.compile(
+    r"(?:[Ss]\d{1,3}[\s._-]*[Ee]|(?<![A-Za-z])(?:EP[\s._-]*|E)|(?<![A-Za-z0-9])\d{1,2}[xX])\d{1,4}\.\d(?![A-Za-z0-9]|\.\d)",
+    re.IGNORECASE,
+)
 # 「第一集团军」这类片名里的「集团」不是集号
 _CN_EPISODE_RE = re.compile(r"第\s*(" + _CN_NUMBER + r")(?:\s*[-~至到]\s*(" + _CN_NUMBER + r"))?\s*([集话話期])(?!团)")
 _EPISODE_RE = re.compile(r"(?<![A-Za-z])(?:EP[\s._-]*|E)(\d{1,4})(?![A-Za-z0-9])", re.IGNORECASE)
@@ -86,6 +104,13 @@ _SEASON_DIR_RE = re.compile(
     re.IGNORECASE,
 )
 _SPECIALS_DIR_RE = re.compile(r"(?:.*?[\s._-])?(?:Specials?|SPs?|特别篇|特別篇|番外篇?)", re.IGNORECASE)
+# Emby / Jellyfin / Plex 的附加内容目录（整个目录名就是这个词）；里面的文件是花絮、预告，不是正片的版本
+_EXTRAS_DIR_RE = re.compile(
+    r"(?:Extras?|Featurettes?|Behind[\s._-]?the[\s._-]?Scenes|Deleted[\s._-]?Scenes|Interviews?|Scenes|Shorts|Trailers?|Samples?|Clips?|Others?|Backdrops|Bonus|"
+    + _CJK_VARIANT_WORDS
+    + r")",
+    re.IGNORECASE,
+)
 # 裸数字之外的技术参数：分辨率、编码、位深、帧率、体积、码率、尺寸、声道（AAC2.0 / DDP5.1 / 7.1.4）
 _TECH_RE = re.compile(
     r"(?<![A-Za-z0-9])(?:\d{3,4}[pi]|[248]k|[xh]\.?26[45]|\d{1,2}-?bit|\d{2,3}(?:\.\d{1,3})?fps|\d+(?:\.\d+)?(?:gb|mb|mbps|kbps)|\d{3,4}x\d{3,4})"
@@ -96,6 +121,23 @@ _VERSION_RE = re.compile(r"(?<=\d)v\d{1,2}(?![A-Za-z0-9])", re.IGNORECASE)
 _SEASON_TOKEN_RE = re.compile(r"(?<![A-Za-z0-9])(?:Season[\s._-]*\d{1,3}|S\d{1,3})(?![A-Za-z0-9])|" + _CN_SEASON, re.IGNORECASE)
 _CJK_DIGIT_BOUNDARY_RE = re.compile(r"(?<=[一-鿿])(?=\d)|(?<=\d)(?=[一-鿿])")
 _TOKEN_SPLIT_RE = re.compile(r"[\s._\[\]()【】（）{}]+")
+# 版本键里的数字：前后不贴字母数字（SSIS-001、Frieren-01 里的数字算，AC3、x264、HDR10 不算）
+_SIGNATURE_NUMBER_RE = re.compile(r"(?<![A-Za-z0-9])(\d{1,4})(?![A-Za-z0-9])")
+# 分段 / 光盘：Part 1、Pt.2、CD1、Disc 2（DVD5 / DVD9 是光盘容量，不是第几张）
+_DISC_PART_RE = re.compile(r"(?<![A-Za-z])(?:CD|Disc|Disk|Part|Pt)\s*(\d{1,2})(?![A-Za-z0-9])", re.IGNORECASE)
+# 片名带数字的目录（Toy Story 3 (2010) / 玩具总动员3 {tmdb-10193}）：目录名要带年份或 tmdb / imdb 标签才算片名目录
+_TITLE_FOLDER_RE = re.compile(r"\(\d{4}\)|（\d{4}）|\{(?:tmdb|imdb)[-_=]?\w+\}|\[(?:tmdb|imdb)id=\w+\]", re.IGNORECASE)
+# 开头的字幕组标签 [Group]；纯数字的 [01] 是集号，不去
+_LEADING_GROUP_TAG_RE = re.compile(r"^\s*[\[【](?=[^\]】]*[^\d\s\]】])[^\]】]*[\]】]")
+# 文件名里的 {tmdb-550} / [tmdbid=550] / {imdb-tt0137523}：里面的数字不是版本号
+_ID_TAG_RE = re.compile(r"[\[{](?:tmdb|imdb|tvdb)(?:id)?[-_=]?\w+[\]}]", re.IGNORECASE)
+# Jellyfin / Plex 用文件名后缀标出的附加内容（Movie (2010)-trailer.mkv、-behindthescenes、-deletedscene），后面可带编号
+_EXTRA_SUFFIX_RE = re.compile(
+    r"(?:[\s._-](trailer|sample)|-(scene|clip|interview|behindthescenes|deletedscene|deleted|featurette|short|other|extra))(\d{0,2})$",
+    re.IGNORECASE,
+)
+# FC2 的分段号 FC2-PPV-1234567-1 / _2；普通番号的 -1 已经算进番号本身（SSIS-001-1）
+_FC2_PART_RE = re.compile(r"fc2[\s_-]*(?:ppv[\s_-]*)?\d{5,9}[\s_-]+(\d{1,2})(?![A-Za-z0-9])", re.IGNORECASE)
 
 
 @dataclass(frozen=True, slots=True)
@@ -179,6 +221,97 @@ def episode_group_key(file_obj: Any) -> str:
     return identity.group_key if identity is not None else ""
 
 
+def version_key(file_obj: Any) -> str:
+    """同一个 tmdb id / 番号下，两份文件的键相同才可能是同一份内容的不同版本。
+
+    认得出集号时就是 :attr:`EpisodeIdentity.group_key`。认不出集号时：番号片按番号判重，只区分光盘 / 分段；
+    季目录 / Specials 里、或直接放在 Extras 这类目录里的文件比去掉剧名、技术参数和年份后剩下的文字（花絮和预告不是同一份）；
+    其余比剩下的数字（Part 1 / CD2 / 没有季目录的「剧名 01」）和花絮、-trailer 这类标记，都不剩时键为空，电影的不同版本照旧合并。
+    """
+    identity = file_episode_identity(file_obj)
+    if identity is not None:
+        return identity.group_key
+    segments = _version_segments(file_obj)
+    if not segments:
+        return ""
+    file_index = len(segments) - 1
+    containers = segments[max(0, file_index - 2) : file_index][::-1]
+    stem = _ID_TAG_RE.sub(" ", _clean_stem(segments[file_index]))
+    if is_av_style("/".join(segments), segments[-1]):
+        return _part_signature(stem)
+    if _in_structure_dir(containers):
+        return _residual_key(stem, containers)
+    return _number_signature(stem, containers, _media_code(file_obj))
+
+
+def _version_segments(file_obj: Any) -> list[str]:
+    """优先本地 .strm 路径（有真实目录），其次文件自己的路径 / 文件名。"""
+    for value in (_strm_path(getattr(file_obj, "provenance", None)), getattr(file_obj, "path", ""), getattr(file_obj, "name", "")):
+        segments = _segments(str(value or ""))
+        if segments:
+            return segments
+    return []
+
+
+def _in_structure_dir(containers: list[str]) -> bool:
+    """季目录（中间可隔一层 Disc 1）、Specials，或文件直接放在 Extras / Trailers 这类目录里：认不出集号的文件多半是
+    不同的集或花絮。附加内容目录只看文件所在的那一层，分类目录叫 Other 的电影照旧按版本合并。"""
+    if any(_season_dir(folder) is not None for folder in containers):
+        return True
+    return bool(containers) and bool(_EXTRAS_DIR_RE.fullmatch(" ".join(containers[0].split())))
+
+
+def _media_code(file_obj: Any) -> str:
+    """文件的番号：media_id 是 code: 开头时就是它，没有 media_id 时和扫描分组一样按路径认。同一组文件番号相同。"""
+    media_id = str(getattr(file_obj, "media_id", "") or "")
+    if media_id.startswith("code:"):
+        return media_id[len("code:") :].split("|", 1)[0]
+    if media_id:
+        return ""
+    return extract_code(str(getattr(file_obj, "path", "") or ""))
+
+
+def _part_signature(stem: str) -> str:
+    """番号片按番号判重：只区分光盘 / 分段（CD1 / Part 2 / FC2-PPV-1234567-2），中字、4K 这类后缀照旧当成版本。"""
+    parts = sorted({int(number) for number in (*_DISC_PART_RE.findall(stem), *_FC2_PART_RE.findall(stem))})
+    return "#" + ".".join(f"p{number}" for number in parts) if parts else ""
+
+
+def _residual_key(stem: str, containers: list[str]) -> str:
+    """去掉字幕组、剧名、技术参数和年份后剩下的文字，加上所在目录（同名花絮不跨季）。"""
+    tokens = _drop_title(_bare_tokens(_LEADING_GROUP_TAG_RE.sub(" ", stem, count=1)), containers)
+    rest = " ".join(token.lower() for token in tokens if not _is_year(token))
+    scope = "/".join(" ".join(folder.split()).lower() for folder in containers)
+    return f"?{scope}:{rest}"
+
+
+def _number_signature(stem: str, containers: list[str], code: str) -> str:
+    """去掉字幕组、剧名、技术参数、年份后剩下的数字，加上花絮 / -trailer 这类标记；番号里的数字、
+    目录名里片名带的数字（Toy Story 3）不算。"""
+    excluded = {int(number) for number in _SIGNATURE_NUMBER_RE.findall(code)}
+    excluded.update(
+        int(number) for folder in containers if _TITLE_FOLDER_RE.search(folder) for number in _SIGNATURE_NUMBER_RE.findall(_TITLE_TAG_RE.sub(" ", folder))
+    )
+    text = " ".join(_drop_title(_bare_tokens(_LEADING_GROUP_TAG_RE.sub(" ", stem, count=1)), containers))
+    parts = [f"p{int(number)}" for number in _DISC_PART_RE.findall(text)]
+    leftover = _SIGNATURE_NUMBER_RE.findall(_DISC_PART_RE.sub(" ", text))
+    numbers = [str(int(number)) for number in leftover if not _is_year(number) and int(number) not in excluded]
+    signature = ".".join([*parts, *numbers])
+    labels = _extra_labels(text, stem)
+    if labels:
+        signature = f"{signature}~{'+'.join(labels)}"
+    return f"#{signature}" if signature else ""
+
+
+def _extra_labels(text: str, stem: str) -> list[str]:
+    """去掉片名后剩下的花絮 / 预告 / Sample，和文件名末尾的 -trailer2、-behindthescenes 这类后缀（带编号时编号也算）。"""
+    labels = {_normalize_variant(label) for label in _variant_matches(text)}
+    suffix = _EXTRA_SUFFIX_RE.search(stem.rstrip())
+    if suffix:
+        labels.add(f"{(suffix.group(1) or suffix.group(2)).lower()}{suffix.group(3)}")
+    return sorted(labels)
+
+
 def _strm_path(provenance: Any) -> str:
     if isinstance(provenance, dict):
         return str(provenance.get("strm_path") or "")
@@ -189,7 +322,8 @@ def _segments(value: str) -> list[str]:
     raw = str(value or "").strip()
     if "://" in raw:
         raw = _path_from_url(raw)
-    return [segment for segment in re.split(r"[\\/]", raw) if segment.strip()]
+    # 全角数字 / 字母 / 括号转半角（Ｓ０１Ｅ０２ → S01E02）；先切目录再转，全角斜杠不会多切出一层
+    return [unicodedata.normalize("NFKC", segment) for segment in re.split(r"[\\/]", raw) if segment.strip()]
 
 
 def _path_from_url(url: str) -> str:
@@ -238,6 +372,8 @@ def _clean_stem(segment: str) -> str:
 
 def _file_identity(stem: str, containers: list[str]) -> EpisodeIdentity | None:
     # 字幕组裸集号排在日期前面：番剧文件名里带的首播日期不能顶掉集号（同一天连播两集）
+    if _DECIMAL_EPISODE_RE.search(stem):
+        return None
     return (
         _strong_identity(stem, containers)
         or _dash_identity(stem, containers)
@@ -248,11 +384,16 @@ def _file_identity(stem: str, containers: list[str]) -> EpisodeIdentity | None:
 
 
 def _strong_identity(text: str, containers: list[str]) -> EpisodeIdentity | None:
-    """明确写出集号的写法：SxxExx、第N集 / 话 / 期、EPnn；这几种不认附加内容标记。"""
+    """明确写出集号的写法：SxxExx、1x02、第N集 / 话 / 期、EPnn；这几种不认附加内容标记。"""
+    if _DECIMAL_EPISODE_RE.search(text):
+        return None
     match = _SXXEXX_RE.search(text)
     if match:
         season, episode = int(match.group(1)), int(match.group(2))
         return EpisodeIdentity(episode=episode, season=season, last_episode=_range_end(text, match.end(), episode, season))
+    match = _NXNN_RE.search(text)
+    if match:
+        return EpisodeIdentity(episode=int(match.group(2)), season=int(match.group(1)))
     return _cn_identity(text, containers) or _ep_identity(text)
 
 
@@ -488,4 +629,4 @@ def _cn_number(token: str) -> int | None:
     return (total + digit) or None
 
 
-__all__ = ["EpisodeIdentity", "episode_group_key", "file_episode_identity", "parse_episode_identity"]
+__all__ = ["EpisodeIdentity", "episode_group_key", "file_episode_identity", "parse_episode_identity", "version_key"]

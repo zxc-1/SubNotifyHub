@@ -440,3 +440,160 @@ def test_new_key_formats() -> None:
 def test_episode_identity_needs_episode_or_air_date() -> None:
     with pytest.raises(ValueError):
         EpisodeIdentity()
+
+
+# ---- 1x02、全角数字、小数集号 ----
+
+
+@pytest.mark.parametrize(
+    ("path", "season", "episode"),
+    [
+        ("/tv/Show/Show.1x02.1080p.mkv", 1, 2),
+        ("/tv/Show/Show 01x02.mkv", 1, 2),
+        ("/tv/Show/Show - 2x105 - Title.mkv", 2, 105),
+        # 全角数字和字母先转半角再认
+        ("/tv/Show/Show.Ｓ０１Ｅ０２.mkv", 1, 2),
+        ("/tv/庆余年/庆余年 第０３集.mkv", None, 3),
+        ("/tv/Show/Season 1/０１.mp4", 1, 1),
+        # 声道写在集号后面不影响
+        ("/tv/Show/Season 1/Show.S01E01.DDP5.1.mkv", 1, 1),
+        ("/tv/Show/Season 1/Show.S01E01.4K.mkv", 1, 1),
+    ],
+)
+def test_parse_episode_identity_reads_nxnn_and_fullwidth(path: str, season: int | None, episode: int) -> None:
+    identity = parse_episode_identity(path)
+
+    assert identity is not None
+    assert (identity.season, identity.episode) == (season, episode)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        # 分辨率、编码不是 NxNN
+        "/movies/Movie (2019)/Movie.1920x1080.mkv",
+        "/movies/Movie (2019)/Movie.720x480.x264.mkv",
+        # 小数集号（总集篇 12.5）不是第 12 集：宁可认不出，也不和第 12 集并成一组
+        "/tv/Show/Season 1/Show.S01E12.5.mkv",
+        "/tv/Show/Show.EP12.5.mkv",
+        "/tv/Show/Show.1x12.5.mkv",
+        # 一集一个目录时目录名里的小数集号同样不认
+        "/tv/Show/Show.S01E12.5/video.mkv",
+    ],
+)
+def test_parse_episode_identity_skips_resolutions_and_decimal_episodes(path: str) -> None:
+    assert parse_episode_identity(path) is None
+
+
+# ---- 认不出集号时的版本键：同一个 tmdb / 番号下，键不同就不是同一份内容的不同版本 ----
+
+
+def _version(path: str, *, strm_path: str | None = None, media_id: str | None = None) -> str:
+    from services.dedup.core import episode_identity
+
+    provenance = SimpleNamespace(strm_path=strm_path) if strm_path else None
+    return episode_identity.version_key(SimpleNamespace(path=path, name=path.rsplit("/", 1)[-1], provenance=provenance, media_id=media_id))
+
+
+def test_version_key_of_recognized_episode_is_its_group_key() -> None:
+    assert _version("/tv/Show {tmdb-1}/Season 1/Show.S01E02.mkv") == "S01E02"
+    assert _version("/tv/庆余年 {tmdb-2}/庆余年 第01集.mkv") == _key("/tv/庆余年 {tmdb-2}/庆余年 第01集.mkv")
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        # 没有季目录的裸集号
+        ("/anime/Frieren {tmdb-209867}/Frieren 01.mkv", "/anime/Frieren {tmdb-209867}/Frieren 02.mkv"),
+        ("/anime/Frieren {tmdb-209867}/01.mp4", "/anime/Frieren {tmdb-209867}/02.mp4"),
+        ("/anime/Frieren {tmdb-209867}/Frieren-01.mkv", "/anime/Frieren {tmdb-209867}/Frieren-02.mkv"),
+        ("/tv/庆余年 {tmdb-94029}/庆余年 第01回.mkv", "/tv/庆余年 {tmdb-94029}/庆余年 第02回.mkv"),
+        # 电影的分段、光盘
+        ("/movies/Movie (2019) {tmdb-1}/Movie.Part.1.mkv", "/movies/Movie (2019) {tmdb-1}/Movie.Part.2.mkv"),
+        ("/movies/Movie (2019) {tmdb-1}/Movie.CD1.mkv", "/movies/Movie (2019) {tmdb-1}/Movie.CD2.mkv"),
+        # 季目录、Extras 目录里认不出集号的文件：剩下的文字不同就是不同内容
+        ("/tv/Show {tmdb-1}/Season 1/Show Preview.mkv", "/tv/Show {tmdb-1}/Season 1/Show Recap.mkv"),
+        ("/movies/Movie (2019) {tmdb-1}/Extras/Trailer.mkv", "/movies/Movie (2019) {tmdb-1}/Extras/Interview.mkv"),
+        ("/movies/Movie (2019) {tmdb-1}/Extras/Trailer.mkv", "/movies/Movie (2019) {tmdb-1}/Movie (2019).mkv"),
+        # 同一目录的季目录换了一层：同名的花絮也不跨季
+        ("/tv/Show {tmdb-1}/Season 1/Show Preview.mkv", "/tv/Show {tmdb-1}/Season 2/Show Preview.mkv"),
+        # 认得出集号和认不出集号的两份文件，不能断定是同一集
+        ("/tv/Show {tmdb-1}/Show.S01E03.mkv", "/tv/Show {tmdb-1}/Show.mkv"),
+        # 带编号的副本「(1)」和原名：分不清是副本还是另一集，宁可不当成同一份
+        ("/anime/Frieren {tmdb-209867}/Frieren.mkv", "/anime/Frieren {tmdb-209867}/Frieren (1).mkv"),
+        # 番号片的光盘 / 分段、FC2 的 -1 / -2：同一个番号的不同部分
+        ("/av/SSIS-001/SSIS-001-cd1.mp4", "/av/SSIS-001/SSIS-001-cd2.mp4"),
+        ("/av/SSIS-001/SSIS-001-cd1.mp4", "/av/SSIS-001/SSIS-001.mp4"),
+        ("/av/SSIS-001/SSIS-001.part1.mp4", "/av/SSIS-001/SSIS-001.part2.mp4"),
+        ("/av/FC2-PPV-1234567/FC2-PPV-1234567-1.mp4", "/av/FC2-PPV-1234567/FC2-PPV-1234567-2.mp4"),
+        # 和正片放在同一目录的附加内容（Jellyfin / Plex 的文件名后缀写法）
+        ("/movies/Inception (2010) {tmdb-27205}/Inception (2010).mkv", "/movies/Inception (2010) {tmdb-27205}/Inception (2010)-trailer.mkv"),
+        ("/movies/Inception (2010) {tmdb-27205}/Inception (2010).mkv", "/movies/Inception (2010) {tmdb-27205}/Inception (2010)-behindthescenes.mkv"),
+        ("/movies/Inception (2010) {tmdb-27205}/Inception (2010).mkv", "/movies/Inception (2010) {tmdb-27205}/Inception (2010)-scene.mkv"),
+        ("/movies/Inception (2010) {tmdb-27205}/Inception (2010).mkv", "/movies/Inception (2010) {tmdb-27205}/Inception (2010)-deletedscene.mkv"),
+        ("/movies/Inception (2010) {tmdb-27205}/Inception.2010.1080p.mkv", "/movies/Inception (2010) {tmdb-27205}/Inception.2010.Sample.1080p.mkv"),
+        ("/movies/Inception (2010) {tmdb-27205}/Inception (2010)-trailer1.mkv", "/movies/Inception (2010) {tmdb-27205}/Inception (2010)-trailer2.mkv"),
+        ("/movies/让子弹飞 (2010)/让子弹飞 (2010).mkv", "/movies/让子弹飞 (2010)/让子弹飞 (2010) 花絮.mkv"),
+        # Jellyfin 的 clips / other 目录
+        ("/movies/Inception (2010) {tmdb-27205}/Clips/Inception (2010).mkv", "/movies/Inception (2010) {tmdb-27205}/Inception (2010).mkv"),
+        ("/movies/Inception (2010) {tmdb-27205}/Other/Inception (2010).mkv", "/movies/Inception (2010) {tmdb-27205}/Inception (2010).mkv"),
+    ],
+)
+def test_version_key_differs_when_files_may_be_different_content(first: str, second: str) -> None:
+    assert _version(first) != _version(second)
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        # 电影只差分辨率、编码、来源、年份写法：还是同一部片子的不同版本
+        (
+            "/movies/Toy Story 3 (2010) {tmdb-10193}/Toy Story 3 (2010) 2160p.mkv",
+            "/movies/Toy Story 3 (2010) {tmdb-10193}/Toy.Story.3.2010.1080p.x264.DTS-HD.MA.5.1.mkv",
+        ),
+        ("/movies/Toy Story 3 (2010) {tmdb-10193}/Toy Story 3 (2010) 2160p.mkv", "/movies/Toy Story 3 (2010) {tmdb-10193}/玩具总动员3.1080p.mkv"),
+        ("/movies/Dune (2021) {tmdb-438631}/[GroupA] Dune - 2021 [2160p].mkv", "/movies/Dune (2021) {tmdb-438631}/Dune.2021.1080p.10bit.60fps.DDP5.1.mkv"),
+        ("/movies/1917 (2019)/1917.2019.2160p.mkv", "/movies/1917 (2019)/1917.2019.1080p.mkv"),
+        # 裸集号相同的两个版本
+        ("/anime/Frieren {tmdb-209867}/Frieren 01 2160p.mkv", "/anime/Frieren {tmdb-209867}/Frieren 01 1080p.mkv"),
+        # 季目录里同名的花絮，只差分辨率
+        ("/tv/Show {tmdb-1}/Season 1/Show Preview 2160p.mkv", "/tv/Show {tmdb-1}/Season 1/Show.Preview.1080p.mkv"),
+        # 番号片放在像季目录的厂牌目录（S1）里：按番号判重，照旧
+        ("/av/S1/SSIS-001.mp4", "/av/S1/SSIS-001.1080p.mp4"),
+        # 番号片带中字 / 4K 后缀、光盘号相同、FC2 分段号写法不同：同一部分的不同版本
+        ("/av/SSIS-001/SSIS-001-C.mp4", "/av/SSIS-001/SSIS-001.mp4"),
+        ("/av/SSIS-001/SSIS-001-cd1.mp4", "/av/SSIS-001/SSIS-001-cd1-4K.mp4"),
+        ("/av/FC2-PPV-1234567/FC2-PPV-1234567-1.mp4", "/av/FC2-PPV-1234567/FC2-PPV-1234567_1 1080p.mp4"),
+        # 文件名里带不带 tmdb / imdb 标签、字幕组标签：同一部片子
+        ("/movies/Fight Club (1999) {tmdb-550}/Fight Club (1999) {tmdb-550}.mkv", "/movies/Fight Club (1999) {tmdb-550}/Fight.Club.1999.2160p.mkv"),
+        ("/movies/Fight Club (1999) [tmdbid=550]/Fight Club (1999) [tmdbid=550] 1080p.mkv", "/movies/Fight Club (1999) [tmdbid=550]/Fight.Club.1999.2160p.mkv"),
+        ("/movies/Fight Club (1999)/Fight Club (1999) {imdb-tt0137523}.mkv", "/movies/Fight Club (1999)/Fight.Club.1999.2160p.mkv"),
+        # 片名里带「Interview」这类附加内容关键字：去掉片名后再认，字幕组标签也先去掉
+        ("/movies/The Interview (2014)/[Group] The Interview (2014) 2160p.mkv", "/movies/The Interview (2014)/The.Interview.2014.1080p.mkv"),
+        # 分类目录叫 Other 不算附加内容目录：只看文件所在的那一层
+        ("/media/Other/Movie (2020)/Movie (2020) 2160p.mkv", "/media/Other/Movie (2020)/Movie.2020.1080p.BluRay.mkv"),
+    ],
+)
+def test_version_key_is_equal_for_versions_of_the_same_content(first: str, second: str) -> None:
+    assert _version(first) == _version(second)
+
+
+def test_version_key_of_code_media_does_not_depend_on_the_folder() -> None:
+    # 同一个番号一份在 /av/ 里、一份在下载目录里（厂牌不在已知列表）：按番号判重，键要一致
+    assert _version("/av/ABF-001.mp4", media_id="code:ABF-001") == _version("/downloads/ABF-001.mp4", media_id="code:ABF-001")
+    assert _version("/av/ABF-001-cd2.mp4", media_id="code:ABF-001") == _version("/downloads/ABF-001-cd2.mp4", media_id="code:ABF-001")
+    # 没有 media_id 时按路径认番号，和扫描分组时用的一样
+    assert _version("/av/ABF-001.mp4") == _version("/downloads/ABF-001.mp4")
+
+
+def test_version_key_only_skips_numbers_of_the_files_own_code() -> None:
+    # media_id 是 tmdb 时，文件名里像番号的 ABC-101 / ABC-102 不是这一组共用的番号，里面的数字照样区分版本
+    root = "/movies/Agent (2020) {tmdb-1399}"
+    assert _version(f"{root}/Agent ABC-101.mkv", media_id="tmdb:1399") != _version(f"{root}/Agent ABC-102.mkv", media_id="tmdb:1399")
+
+
+def test_version_key_prefers_strm_path_directories() -> None:
+    url = "https://media.example/play?fileId=1"
+    assert _version(url, strm_path="/media/Show {tmdb-1}/Season 1/Show Preview.strm") != _version(
+        url, strm_path="/media/Show {tmdb-1}/Season 1/Show Recap.strm"
+    )

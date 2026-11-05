@@ -7,11 +7,13 @@ import hashlib
 import re
 from typing import Any, Iterable, Sequence
 
-from ..core.episode_identity import EpisodeIdentity, file_episode_identity
+from ..core.episode_identity import EpisodeIdentity, file_episode_identity, version_key
 from ..models.media import DuplicateGroup
 
 # sha1 完全一致的组是同一份字节，文件名标的集号不同也不拆；这种组单独成桶，不和别的组合并。
 _MIXED_EPISODES = "group:"
+# sha1 一致、但都认不出集号且版本键不一致的组：同样单独成桶，media_id 保持裸 id（反查片名照旧）。
+_SOLO = "solo:"
 
 
 def materialize_result_groups(groups: Sequence[Any], catalog_rows: Iterable[Any]) -> list[Any]:
@@ -31,10 +33,11 @@ def materialize_result_groups(groups: Sequence[Any], catalog_rows: Iterable[Any]
 
 
 def _coalesce_groups(groups: Sequence[Any]) -> list[Any]:
-    """按 media_id + 集号合并同一集的扫描组；同一部剧的不同集共用一个 tmdb id，不能合并。
+    """按 media_id + 版本键合并同一集的扫描组；同一部剧的不同集共用一个 tmdb id，不能合并。
 
     扫描阶段拿不到 .strm 路径（Emby 只有播放 URL），这里按 .strm 的季目录再认一次集号：
-    组里集号不一致的先拆开，拆出来只剩一个文件、也没和别的组合并的部分不再算重复组。
+    组里版本键不一致的先拆开，拆出来只剩一个文件、也没和别的组合并的部分不再算重复组。
+    认不出集号的组也按版本键（剩下的数字 / 文字）合并，不再按裸 tmdb id 把各集并起来。
     """
     buckets: dict[tuple[str, str], list[Any]] = {}
     identities: dict[tuple[str, str], EpisodeIdentity | None] = {}
@@ -64,15 +67,21 @@ def _coalesce_groups(groups: Sequence[Any]) -> list[Any]:
 
 
 def _bucket_key(group: Any) -> tuple[tuple[str, str], EpisodeIdentity | None]:
-    """(media_id 主体, 集号分组键)；主体为空的组不参与合并。"""
-    identities = [identity for file_obj in getattr(group, "files", ()) or () if (identity := file_episode_identity(file_obj)) is not None]
+    """(media_id 主体, 版本键)；主体为空的组不参与合并。"""
+    files = list(getattr(group, "files", ()) or ())
+    identities = [identity for file_obj in files if (identity := file_episode_identity(file_obj)) is not None]
     keys = {identity.group_key for identity in identities}
     configured = _base_media_id(getattr(group, "media_id", ""))
     if len(keys) > 1:
-        # 只有 sha1 组会走到这里（其余组已按集号拆开）
+        # 只有 sha1 组会走到这里（其余组已按版本键拆开）
         return (configured, f"{_MIXED_EPISODES}{getattr(group, 'group_id', '')}"), None
     base_id = configured or _common_file_media_id(group)
-    return (base_id, next(iter(keys), "")), identities[0] if identities else None
+    versions = {version_key(file_obj) for file_obj in files}
+    if len(versions) > 1:
+        # sha1 组里一份认得出集号、一份认不出，或者认不出的几份剩下的文字不同：同一份字节，组内照旧，
+        # 但不和别的组合并。合并后的组里版本键都一致，清理预览不会拿认不出的那份去和别的版本比。
+        return (base_id, f"{_SOLO}{getattr(group, 'group_id', '')}"), None
+    return (base_id, next(iter(versions), "")), identities[0] if identities else None
 
 
 def _bucket_media_id(key: tuple[str, str], identity: EpisodeIdentity | None) -> str:
@@ -80,6 +89,8 @@ def _bucket_media_id(key: tuple[str, str], identity: EpisodeIdentity | None) -> 
     base_id, episode_key = key
     if episode_key.startswith(_MIXED_EPISODES):
         return f"{base_id}|{episode_key}"
+    if episode_key.startswith(_SOLO):
+        return base_id
     if identity is not None and identity.marker:
         return f"{base_id}|{identity.marker}"
     return base_id
@@ -118,13 +129,12 @@ def _tmdb_id_from_path(path: str) -> str:
 
 
 def _split_by_episode(group: Any) -> list[Any]:
-    """组里的文件集号不一致时按集号拆开；sha1 完全一致的组是同一份字节，不拆。"""
+    """组里的文件版本键不一致时按版本键拆开；sha1 完全一致的组是同一份字节，不拆。"""
     if str(getattr(group, "match_type", "") or "") in {"exact", "sha1"}:
         return [group]
     files_by_key: dict[str, list[Any]] = {}
     for file_obj in getattr(group, "files", ()) or ():
-        identity = file_episode_identity(file_obj)
-        files_by_key.setdefault(identity.group_key if identity is not None else "", []).append(file_obj)
+        files_by_key.setdefault(version_key(file_obj), []).append(file_obj)
     if len(files_by_key) <= 1:
         return [group]
     return [_rebuild_group(group, files, index) for index, files in enumerate(files_by_key.values(), start=1)]

@@ -378,3 +378,118 @@ def test_materializer_does_not_merge_chinese_episode_groups_of_the_same_series()
 
     assert _members(result) == [["e1-a", "e1-b"], ["e2-a", "e2-b"]]
     assert {item.media_id for item in result} == {"tmdb:94029"}
+
+
+# ---- 认不出集号的文件：同一个 tmdb id 下不再按 id 并成一组 ----
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "paths",
+    [
+        # 1x02、全角数字、小数集号（总集篇 12.5 不是第 12 集）
+        [f"/tv/Show (2020) {{tmdb-1399}}/Show.1x0{n}.1080p.mkv" for n in (1, 2, 3)],
+        ["/tv/Show (2020) {tmdb-1399}/Show.Ｓ０１Ｅ０１.mkv", "/tv/Show (2020) {tmdb-1399}/Show.Ｓ０１Ｅ０２.mkv"],
+        ["/tv/Show (2020) {tmdb-1399}/Season 1/Show.S01E12.mkv", "/tv/Show (2020) {tmdb-1399}/Season 1/Show.S01E12.5.mkv"],
+        # 没有季目录的裸集号、第N回
+        [f"/anime/葬送的芙莉莲 {{tmdb-209867}}/葬送的芙莉莲 0{n}.mp4" for n in (1, 2, 3)],
+        [f"/anime/葬送的芙莉莲 {{tmdb-209867}}/0{n}.mp4" for n in (1, 2, 3)],
+        [f"/tv/庆余年 (2019) {{tmdb-94029}}/庆余年 第0{n}回.mkv" for n in (1, 2, 3)],
+        # 电影分段 / 光盘
+        [f"/movies/Kill Bill (2003) {{tmdb-24}}/Kill.Bill.CD{n}.mkv" for n in (1, 2)],
+        # 季目录 / Extras 里认不出集号的花絮、预告，和正片
+        ["/tv/Show (2020) {tmdb-1399}/Season 1/Show Preview.mkv", "/tv/Show (2020) {tmdb-1399}/Season 1/Show Recap.mkv"],
+        ["/movies/Dune (2021) {tmdb-438631}/Extras/Trailer.mkv", "/movies/Dune (2021) {tmdb-438631}/Extras/Interview.mkv"],
+        ["/movies/Dune (2021) {tmdb-438631}/Extras/Trailer.mkv", "/movies/Dune (2021) {tmdb-438631}/Dune (2021).mkv"],
+        # 和正片放在同一目录的 -trailer / Sample、番号片的不同光盘、FC2 的不同分段
+        ["/movies/Dune (2021) {tmdb-438631}/Dune (2021).mkv", "/movies/Dune (2021) {tmdb-438631}/Dune (2021)-trailer.mkv"],
+        ["/movies/Dune (2021) {tmdb-438631}/Dune.2021.1080p.mkv", "/movies/Dune (2021) {tmdb-438631}/Dune.2021.Sample.1080p.mkv"],
+        [f"/av/SSIS-001/SSIS-001-cd{n}.mp4" for n in (1, 2)],
+        [f"/av/FC2-PPV-1234567/FC2-PPV-1234567-{n}.mp4" for n in (1, 2)],
+    ],
+)
+async def test_unrecognized_content_sharing_a_media_id_is_not_grouped(paths: list[str]) -> None:
+    files = [_file(f"f{index}", path) for index, path in enumerate(paths, start=1)]
+
+    groups = await _scan_and_materialize(files)
+
+    assert groups == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "paths",
+    [
+        ["/tv/Show (2020) {tmdb-1399}/Show.1x02.2160p.mkv", "/tv/Show (2020) {tmdb-1399}/Show.S01E02.1080p.mkv"],
+        ["/anime/葬送的芙莉莲 {tmdb-209867}/葬送的芙莉莲 01 2160p.mp4", "/anime/葬送的芙莉莲 {tmdb-209867}/葬送的芙莉莲 01 1080p.mp4"],
+        ["/tv/Show (2020) {tmdb-1399}/Season 1/Show Preview 2160p.mkv", "/tv/Show (2020) {tmdb-1399}/Season 1/Show.Preview.1080p.mkv"],
+        ["/movies/Kill Bill (2003) {tmdb-24}/Kill.Bill.CD1.2160p.mkv", "/movies/Kill Bill (2003) {tmdb-24}/Kill.Bill.CD1.1080p.mkv"],
+        ["/movies/Toy Story 3 (2010) {tmdb-10193}/Toy Story 3 (2010) 2160p.mkv", "/movies/Toy Story 3 (2010) {tmdb-10193}/玩具总动员3.1080p.mkv"],
+        # 番号片放在像季目录的厂牌目录（S1）里，照旧按番号判重
+        ["/av/S1/SSIS-001.2160p.mp4", "/av/S1/SSIS-001.mp4"],
+        # 番号片的中字版、同一张光盘的两个版本；同一个番号一份在 /av/、一份在下载目录（厂牌不在已知列表）
+        ["/av/SSIS-001/SSIS-001-C.mp4", "/av/SSIS-001/SSIS-001.mp4"],
+        ["/av/SSIS-001/SSIS-001-cd1-4K.mp4", "/av/SSIS-001/SSIS-001-cd1.mp4"],
+        ["/av/ABF-001.mp4", "/downloads/ABF-001.mp4"],
+        # 文件名带不带 tmdb 标签的同一部电影（tmdb id 只有三位，曾被当成版本号）
+        ["/movies/Fight Club (1999) {tmdb-550}/Fight Club (1999) {tmdb-550}.mkv", "/movies/Fight Club (1999) {tmdb-550}/Fight.Club.1999.1080p.mkv"],
+    ],
+)
+async def test_versions_of_unrecognized_content_are_still_grouped(paths: list[str]) -> None:
+    files = [_file("hi", paths[0], size=200), _file("lo", paths[1], size=100)]
+
+    groups = await _scan_and_materialize(files)
+
+    assert _members(groups) == [["hi", "lo"]]
+
+
+def _sha1_group(group_id: str, files: list[MediaFile]) -> DuplicateGroup:
+    return DuplicateGroup(
+        group_id=group_id,
+        media_title="Show",
+        media_id="",
+        media_type="movie",
+        match_type="sha1",
+        file_count=len(files),
+        total_size=sum(file.size for file in files),
+        files=files,
+        recommended_file_id=files[0].file_id,
+        is_exact_duplicate=True,
+    )
+
+
+def test_materializer_does_not_merge_unrecognized_episode_groups_by_tmdb_id() -> None:
+    """Emby 扫描按文件名相似度把同一集的版本分成组；认不出集号时，物化不能按 .strm 目录的 tmdb id 把各集并起来。"""
+    root = "/media/庆余年 (2019) [tmdbid=94029]"
+    first = _raw_group("raw-e1", [_strm_file("e1-a", f"{root}/庆余年 第01回 2160p.strm", size=200), _strm_file("e1-b", f"{root}/庆余年 第01回 1080p.strm")])
+    second = _raw_group("raw-e2", [_strm_file("e2-a", f"{root}/庆余年 第02回 2160p.strm", size=200), _strm_file("e2-b", f"{root}/庆余年 第02回 1080p.strm")])
+
+    groups = materialize_result_groups([first, second], [])
+
+    assert _members(groups) == [["e1-a", "e1-b"], ["e2-a", "e2-b"]]
+    assert {group.media_id for group in groups} == {"tmdb:94029"}
+
+
+def test_materializer_keeps_byte_identical_groups_of_different_extras_apart() -> None:
+    root = "/media/Show (2020) [tmdbid=1399]/Season 1"
+    preview = _sha1_group("sha-preview", [_strm_file("p1", f"{root}/Show Preview.strm"), _strm_file("p2", f"{root}/Show.Preview.1080p.strm")])
+    recap = _sha1_group("sha-recap", [_strm_file("r1", f"{root}/Show Recap.strm"), _strm_file("r2", f"{root}/Show.Recap.1080p.strm")])
+    # 同一份字节、但一份叫 Preview 一份叫 Recap：断定不了是哪一个，单独成组，不并进任何一边
+    mixed = _sha1_group("sha-mixed", [_strm_file("m1", f"{root}/Show Preview 2160p.strm"), _strm_file("m2", f"{root}/Show Recap 2160p.strm")])
+
+    groups = materialize_result_groups([preview, recap, mixed], [])
+
+    assert _members(groups) == [["m1", "m2"], ["p1", "p2"], ["r1", "r2"]]
+    assert {group.media_id for group in groups} == {"tmdb:1399"}
+
+
+def test_materializer_does_not_merge_byte_identical_group_whose_files_disagree_on_episode() -> None:
+    """sha1 组里一份认得出集号、一份认不出：并进同一集的别的组后，清理预览会拿认不出的那份和保留文件比，
+    sha1 不同、版本键也不同，被拦下，定时清理整批中止。这种组单独成组，合并后的组里版本键都一致。"""
+    root = "/media/Show (2020) [tmdbid=1399]/Season 1"
+    pure = _sha1_group("sha-pure", [_strm_file("a1", f"{root}/Show.S01E02.2160p.strm", size=200), _strm_file("a2", f"{root}/Show.S01E02.REMUX.strm", size=200)])
+    mixed = _sha1_group("sha-mixed", [_strm_file("b1", f"{root}/Show.S01E02.1080p.strm"), _strm_file("b2", f"{root}/Show.Sample.strm")])
+
+    groups = materialize_result_groups([pure, mixed], [])
+
+    assert _members(groups) == [["a1", "a2"], ["b1", "b2"]]

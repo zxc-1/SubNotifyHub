@@ -5,7 +5,7 @@ import uuid
 from typing import Any, Callable, List, Optional
 from urllib.parse import parse_qs, urlsplit
 
-from ..core.episode_identity import episode_group_key
+from ..core.episode_identity import episode_group_key, version_key
 from ..models.scoring import ScoreBreakdown
 from . import scanner as core
 
@@ -195,14 +195,14 @@ def _apply_sha1_groups(scanner: Any, sha1_groups: dict[str, List[Any]], remainin
 
 
 def _split_media_id_groups(files: List[Any]) -> tuple[dict[str, List[Any]], List[Any]]:
-    """按 media_id + 集号分组。一整部剧共用一个 tmdb id，不带集号会把整季当成同一作品的多个版本；
-    集号不同、或一个有集号一个没有的文件不会进同一组。"""
+    """按 media_id + 版本键分组。一整部剧共用一个 tmdb id，不带集号会把整季当成同一作品的多个版本；
+    集号不同、一个有集号一个没有、认不出集号但剩下的数字 / 文字不同（裸集号、CD2、花絮）的文件不会进同一组。"""
     media_id_groups: dict[str, List[Any]] = {}
     remaining: List[Any] = []
     for media_file in files:
         media_id = media_file.media_id or core.extract_media_id_from_path(media_file.path)
         if media_id:
-            media_id_groups.setdefault(f"{media_id}|{episode_group_key(media_file)}", []).append(media_file)
+            media_id_groups.setdefault(f"{media_id}|{version_key(media_file)}", []).append(media_file)
         else:
             remaining.append(media_file)
     return media_id_groups, remaining
