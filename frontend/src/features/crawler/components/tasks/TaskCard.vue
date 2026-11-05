@@ -129,7 +129,16 @@ function onToggle(e: Event): void {
     <div class="tc-top">
       <span v-for="s in sources" :key="s.label" class="tc-src"><i :style="{ background: s.color }"></i>{{ s.label }}</span>
       <div v-if="!selecting" class="tc-acts">
-        <button type="button" class="tc-icon" data-act="run" :data-id="task.id" title="立即运行" :aria-label="`立即运行「${task.name}」`" @click="emit('run')">
+        <button
+          type="button"
+          class="tc-icon"
+          data-act="run"
+          :data-id="task.id"
+          :disabled="queued"
+          :title="queued ? '已提交，等待结果' : '立即运行'"
+          :aria-label="queued ? `「${task.name}」已提交，等待结果` : `立即运行「${task.name}」`"
+          @click="emit('run')"
+        >
           <Icon name="play" :size="13" />
         </button>
         <button type="button" class="tc-icon" data-act="edit" :data-id="task.id" title="编辑" :aria-label="`编辑「${task.name}」`" @click="emit('edit')">
@@ -311,9 +320,16 @@ function onToggle(e: Event): void {
     color var(--motion-fast) var(--easing),
     background var(--motion-fast) var(--easing);
 }
-.tc-icon:hover {
+.tc-icon:hover:not(:disabled) {
   color: var(--text);
   background: var(--surface-3);
+}
+.tc-icon:disabled {
+  cursor: not-allowed;
+}
+.tc:hover .tc-icon:disabled,
+.tc:focus-within .tc-icon:disabled {
+  opacity: 0.4;
 }
 .tc:hover .tc-icon,
 .tc:focus-within .tc-icon {
@@ -322,6 +338,9 @@ function onToggle(e: Event): void {
 @media (hover: none) {
   .tc-icon {
     opacity: 1;
+  }
+  .tc-icon:disabled {
+    opacity: 0.4;
   }
 }
 .tc-switch {

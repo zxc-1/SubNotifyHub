@@ -39,8 +39,9 @@ const mockApi = {
 vi.mock('@/features/crawler/api', () => ({ useCrawlerApi: () => mockApi, IMPORT_TIMEOUT_MS: 1 }))
 
 const { useCrawlerStore } = await import('@/features/crawler/store')
+const { useTaskActions } = await import('@/features/crawler/useTaskActions')
 const TaskCardGrid = (await import('@/features/crawler/components/tasks/TaskCardGrid.vue')).default
-const { TimeoutError } = await import('@/api/errors')
+const { ApiError, TimeoutError } = await import('@/api/errors')
 
 function mk(id: string, over: Record<string, unknown> = {}) {
   return {
@@ -153,23 +154,70 @@ describe('TaskCardGrid', () => {
     expect(toast.info).toHaveBeenLastCalledWith('「任务a」还在后台抓取，跑完后任务卡会自动更新')
   })
 
-  // 原来逐个等结果，离开页面后循环还在一个个发请求；现在一次全部提交，后端按到达顺序排队逐个跑
-  it('批量运行一次提交全部任务，没轮到的任务卡显示「已提交，等待开始」', async () => {
+  // 每个运行请求要等后端跑完才返回（后端逐个跑），一次全发出去会占满浏览器对同一站点的 6 个连接：
+  // 排不上的请求还没发出去就计时，超时后被当成「还在后台」其实根本没提交，页面上别的请求也跟着卡住。
+  // 同时最多 2 个请求在路上，按勾选顺序逐个补上；所有勾选的任务卡立即显示「已提交，等待开始」
+  it('批量运行同时最多 2 个请求在路上，按顺序补上，所有任务卡立即显示「已提交，等待开始」', async () => {
     const finish: Record<string, (v: unknown) => void> = {}
     mockApi.tasks.run.mockImplementation((id: string) => new Promise((resolve) => (finish[id] = resolve)))
-    const { w } = setup([mk('a'), mk('b'), mk('c')])
+    const { w } = setup([mk('a'), mk('b'), mk('c'), mk('d')])
     await w.get('[data-test="tasks-select-mode"]').trigger('click')
     await w.get('#bulkBar [data-bulk="all"]').trigger('click')
     await w.get('#bulkBar [data-bulk="run"]').trigger('click')
     await flushPromises()
 
-    expect(mockApi.tasks.run.mock.calls.map((c) => c[0]).sort()).toEqual(['a', 'b', 'c'])
-    const results = w.findAll('[data-test="task-result"]').map((r) => r.text())
-    expect(results).toEqual(['已提交，等待开始', '已提交，等待开始', '已提交，等待开始'])
-    for (const id of ['a', 'b', 'c']) finish[id]({ got: 1 })
+    const sent = () => mockApi.tasks.run.mock.calls.map((c) => c[0])
+    expect(sent()).toEqual(['a', 'b'])
+    expect(w.findAll('[data-test="task-result"]').map((r) => r.text())).toEqual(Array(4).fill('已提交，等待开始'))
+    finish.a({ got: 1 })
+    await flushPromises()
+    expect(sent()).toEqual(['a', 'b', 'c'])
+    finish.b({ got: 1 })
+    await flushPromises()
+    expect(sent()).toEqual(['a', 'b', 'c', 'd'])
+    finish.c({ got: 1 })
+    finish.d({ got: 1 })
     await flushPromises()
     expect(toast.success).toHaveBeenCalledWith('批量运行完成')
     expect(w.findAll('[data-test="task-result"]').map((r) => r.text())).not.toContain('已提交，等待开始')
+  })
+
+  // 已提交、还没拿到结果时再点一次运行，后端会再排一轮同样的抓取
+  it('已提交还没结果的任务，运行按钮不可点，批量运行也不重复提交它', async () => {
+    let finishA: (v: unknown) => void = () => {}
+    mockApi.tasks.run.mockImplementationOnce(() => new Promise((resolve) => (finishA = resolve)))
+    const { w } = setup([mk('a'), mk('b')])
+    await w.get('[data-act="run"][data-id="a"]').trigger('click')
+    await flushPromises()
+    expect(w.get('[data-act="run"][data-id="a"]').attributes('disabled')).toBeDefined()
+    expect(w.get('[data-act="run"][data-id="b"]').attributes('disabled')).toBeUndefined()
+
+    await w.get('[data-test="tasks-select-mode"]').trigger('click')
+    await w.get('#bulkBar [data-bulk="all"]').trigger('click')
+    await w.get('#bulkBar [data-bulk="run"]').trigger('click')
+    await flushPromises()
+    expect(mockApi.tasks.run.mock.calls.map((c) => c[0])).toEqual(['a', 'b'])
+    expect(toast.info).toHaveBeenLastCalledWith('批量运行：1 个完成，1 个还在后台抓取')
+
+    finishA({ got: 1 })
+    await flushPromises()
+    // 批量运行结束时已退出选择模式，卡片动作回来，a 的运行按钮恢复可点
+    expect(w.find('#bulkBar').exists()).toBe(false)
+    expect(w.get('[data-act="run"][data-id="a"]').attributes('disabled')).toBeUndefined()
+  })
+
+  // 「正在抓取」里的「再跑一次」等其它入口不经过任务卡的按钮，同样不能重复提交
+  it('其它入口对已提交还没结果的任务再点运行，只提示，不再发请求', async () => {
+    let finish: (v: unknown) => void = () => {}
+    mockApi.tasks.run.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)))
+    useCrawlerStore()
+    const { runTask } = useTaskActions()
+    const first = runTask({ id: 'a', name: '任务a' })
+    await runTask({ id: 'a', name: '任务a' })
+    expect(mockApi.tasks.run).toHaveBeenCalledTimes(1)
+    expect(toast.info).toHaveBeenLastCalledWith('「任务a」已提交，等待开始')
+    finish({ got: 1 })
+    await first
   })
 
   it('批量运行分开报告完成、失败和仍在后台的个数', async () => {
@@ -185,6 +233,42 @@ describe('TaskCardGrid', () => {
     await flushPromises()
     expect(mockApi.tasks.run).toHaveBeenCalledTimes(3)
     expect(toast.error).toHaveBeenCalledWith('批量运行：1 个完成，1 个失败，1 个还在后台抓取')
+  })
+
+  // 定时抓取还在进行时后端不重复起 run：提示原因，不报「运行失败」
+  it('定时抓取还在进行时提示不会重复抓取，不报失败', async () => {
+    mockApi.tasks.run.mockRejectedValue(new ApiError('该计划的定时抓取还在进行', 400, 'PLAN_RUN_BUSY'))
+    const { w } = setup([mk('a')])
+    await w.get('[data-act="run"]').trigger('click')
+    await flushPromises()
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(toast.info).toHaveBeenLastCalledWith('「任务a」的定时抓取还在进行，这次不会重复抓，跑完后任务卡会自动更新')
+  })
+
+  // 定时抓取只在等重试：后端把重试提前了，提示说几个页面、多久后重试，而不是「还在进行」
+  it.each([
+    [{ retry_jobs: 3, expedited_jobs: 3, retry_in_s: 0 }, '「任务a」的定时抓取有 3 个页面抓失败在等重试，已改为马上重试，这次不会重复抓'],
+    [{ retry_jobs: 2, expedited_jobs: 2, retry_in_s: 150 }, '「任务a」的定时抓取有 2 个页面抓失败在等重试，已提前到约 3 分钟后重试，这次不会重复抓'],
+    [{ retry_jobs: 1, expedited_jobs: 0, retry_in_s: 30 }, '「任务a」的定时抓取有 1 个页面抓失败在等重试，约 30 秒后重试，这次不会重复抓'],
+  ])('定时抓取在等重试时说清多久后重试 %#', async (retry, text) => {
+    mockApi.tasks.run.mockRejectedValue(new ApiError('定时抓取在等重试', 200, 'PLAN_RUN_BUSY', { run_id: 'r1', trigger: 'cron', ...retry }))
+    const { w } = setup([mk('a')])
+    await w.get('[data-act="run"]').trigger('click')
+    await flushPromises()
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(toast.info).toHaveBeenLastCalledWith(text)
+  })
+
+  it('批量运行里遇到定时抓取还在进行的任务，算作还在后台，不算失败', async () => {
+    mockApi.tasks.run.mockResolvedValueOnce({ got: 1 }).mockRejectedValueOnce(new ApiError('该计划的定时抓取还在进行', 400, 'PLAN_RUN_BUSY'))
+    mockApi.tasks.list.mockResolvedValue([mk('a'), mk('b')])
+    const { w } = setup([mk('a'), mk('b')])
+    await w.get('[data-test="tasks-select-mode"]').trigger('click')
+    await w.get('#bulkBar [data-bulk="all"]').trigger('click')
+    await w.get('#bulkBar [data-bulk="run"]').trigger('click')
+    await flushPromises()
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(toast.info).toHaveBeenLastCalledWith('批量运行：1 个完成，1 个还在后台抓取')
   })
 
   it('批量运行没有失败、但有的还在后台时不提示「完成」', async () => {

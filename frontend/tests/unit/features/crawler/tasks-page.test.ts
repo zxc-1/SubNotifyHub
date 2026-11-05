@@ -21,8 +21,18 @@ vi.mock('@/stores/app', () => ({
   }),
 }))
 const wsState = reactive({ connected: true, degraded: false })
+// 记下各频道的推送回调，用来模拟后端推 run 状态
+type WsHandler = (evt: { channel: string; type: string; data: Record<string, unknown>; ts: number }) => void
+const wsHandlers = new Map<string, WsHandler>()
 vi.mock('@/composables/useWebSocket', () => ({
-  useWebSocket: () => ({ state: wsState, subscribe: vi.fn(() => vi.fn()), onDegradedChange: vi.fn(() => vi.fn()) }),
+  useWebSocket: () => ({
+    state: wsState,
+    subscribe: (channel: string, handler: WsHandler) => {
+      wsHandlers.set(channel, handler)
+      return () => wsHandlers.delete(channel)
+    },
+    onDegradedChange: vi.fn(() => vi.fn()),
+  }),
 }))
 
 const route = reactive<{ path: string; query: Record<string, string> }>({ path: '/admin/crawler/tasks', query: {} })
@@ -90,6 +100,7 @@ describe('TasksPage', () => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
     refreshListeners.clear()
+    wsHandlers.clear()
     route.query = {}
     mockApi.tasks.list.mockResolvedValue([FAILED_TASK, OK_TASK])
     mockApi.meta.mockResolvedValue({ sources: [{ id: 'sehuatang', label: 'SHT' }] })
@@ -145,13 +156,48 @@ describe('TasksPage', () => {
       mockApi.dash.live.mockResolvedValue({ live_run: null, queued: 0 })
       mockApi.dash.get.mockImplementation(async (range: string) => ({ range, daily: [], rhythm: [], sections: [], live_run: null }))
       await vi.advanceTimersByTimeAsync(5_000)
+      // 轮询发现跑完：补刷新等一个合并窗口（随后到的结束推送并进同一次）
+      await vi.advanceTimersByTimeAsync(1_000)
       expect(mockApi.tasks.list).toHaveBeenCalledTimes(1)
+      expect(mockApi.dash.get).toHaveBeenCalledTimes(2)
       expect(mockApi.dash.get).toHaveBeenCalledWith('month')
       mockApi.dash.live.mockClear()
       mockApi.dash.get.mockClear()
       await vi.advanceTimersByTimeAsync(60_000)
       expect(mockApi.dash.live).not.toHaveBeenCalled()
       expect(mockApi.dash.get).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  // 结束推送已经拉过整份仪表盘、看到跑完了：轮询随之停下，不再重复拉一遍任务和仪表盘
+  it('结束推送拉回的仪表盘已显示跑完时，轮询停止后不重复刷新', async () => {
+    vi.useFakeTimers()
+    try {
+      mountPage()
+      await vi.advanceTimersByTimeAsync(0)
+      mockApi.dash.live.mockResolvedValue({ live_run: null, queued: 0 })
+      mockApi.dash.get.mockImplementation(async (range: string) => ({ range, daily: [], rhythm: [], sections: [], live_run: null }))
+      mockApi.dash.get.mockClear()
+      mockApi.dash.live.mockClear()
+      mockApi.tasks.list.mockClear()
+
+      wsHandlers.get('crawler.tasks')!({
+        channel: 'crawler.tasks',
+        type: 'task.updated',
+        ts: Date.now() / 1000,
+        data: { task: { id: 'run-1', plan_id: 'o1', status: 'success', summary: {} } },
+      })
+      await vi.advanceTimersByTimeAsync(2_000)
+      expect(mockApi.tasks.list).toHaveBeenCalledTimes(1)
+      expect(mockApi.dash.get).toHaveBeenCalledTimes(2)
+      expect(mockApi.dash.live).not.toHaveBeenCalled()
+
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(mockApi.tasks.list).toHaveBeenCalledTimes(1)
+      expect(mockApi.dash.get).toHaveBeenCalledTimes(2)
+      expect(mockApi.dash.live).not.toHaveBeenCalled()
     } finally {
       vi.useRealTimers()
     }

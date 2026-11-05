@@ -615,14 +615,31 @@ async def _edit_plan_run_summary(ctx: dict[str, Any], *, summary: dict[str, Any]
     )
 
 
+async def _run_plan_and_report(ctx: dict[str, Any], *, plan: dict[str, Any] | None, plan_id: str) -> None:
+    from crawler.runtime import PlanRunBusyError
+
+    h = _handlers()
+    try:
+        summary = await h._run_plan_once_for_tg(plan_id)
+    except PlanRunBusyError as busy:
+        name = str((plan or {}).get("name") or "未命名计划")
+        await h.tg_edit_message_kb(
+            ctx["chat_id"],
+            ctx["message_id"],
+            f"⏳ 计划「{name}」：{busy.user_message().removeprefix('该计划的')}。\n\n稍后在计划详情里看这一轮的结果。",
+            reply_markup=_plan_run_summary_kb(plan_id),
+        )
+        return
+    await _edit_plan_run_summary(ctx, summary=summary, plan=plan, plan_id=plan_id)
+
+
 async def _crawler_plan_save_run(ctx: dict[str, Any]) -> None:
     h = _handlers()
     plan_id = await _save_active_plan_draft(ctx)
     if not plan_id:
         return
     plan = await h._get_plan_for_tg(plan_id)
-    summary = await h._run_plan_once_for_tg(plan_id)
-    await _edit_plan_run_summary(ctx, summary=summary, plan=plan, plan_id=plan_id)
+    await _run_plan_and_report(ctx, plan=plan, plan_id=plan_id)
 
 
 async def _crawler_plan_run_confirm(ctx: dict[str, Any], plan_id: str) -> None:
@@ -650,8 +667,7 @@ async def _crawler_plan_run(ctx: dict[str, Any], plan_id: str) -> None:
     if not plan:
         await h._crawler_plan_detail(ctx, plan_id)
         return
-    summary = await h._run_plan_once_for_tg(plan_id)
-    await _edit_plan_run_summary(ctx, summary=summary, plan=plan, plan_id=plan_id)
+    await _run_plan_and_report(ctx, plan=plan, plan_id=plan_id)
 
 
 async def _dispatch_plan_new(ctx: dict[str, Any], params: Dict[str, Any]) -> None:
