@@ -180,7 +180,9 @@
 - ✔ **清理后保留版本被重算覆盖**（实施时发现）。`mark_file_cleaned` 在组内还剩多个文件时按评分重选推荐，用户手动选的保留版本会被改掉。现改为保留版本仍在就不动。
 - ✔ **集号不是 SxxExx 的剧集组会显示同号电影的片名**（实施时发现）。这类组的 `media_id` 是裸 `tmdb:<id>`，反查「先 movie 后 tv」会命中同号电影并缓存 24h。列表现在带 `media_lookup_id`：扫描类型是剧集、或路径里有 SxxExx / 第N集 / EPnn / 季目录时为 `tmdb:<id>|tv`，只按 tv 查。
 - ✔ **TMDB 海报在缓存淘汰后 404**（实施时发现）。原先把暖好的 `/poster_cache/` URL 跟着片名缓存 24h，poster_cache 按 7 天 / 500 个 / 200 MB 淘汰后这些 URL 失效。现在缓存只存图床 URL，图片走懒加载端点 `GET /groups/media/image`，每次加载重新暖图并 302 到本地 URL，暖图失败 302 到图床。
-- ⚠ **不同集被并成一个重复组（未修，待拍板）**（实施时发现，扫描器既有问题）。两种路径会触发：① `{tmdb-N}` 目录下的各集共用一个 media_id，`scanner_grouping._split_media_id_groups` 只按 media_id 分组，整季并成一组（带 SxxExx 时 media_id 变成 `|group:<id>`，仍是一组）；② `[tmdbid=N]` 目录 + 「第01集」命名，相似度分组按集分得对，`result_materializer._coalesce_groups` 又按裸 `tmdb:<id>` 把各集合并。清理这样的组会把别的集当重复版本移入回收站。修法：两处都按集号（SxxExx / 第N集 / EPnn）再细分，认不出集号的剧集文件不按 media_id 合并。改的是「哪些文件算重复」，需单独 PR 并先确认。
+- ✔ **不同集被并成一个重复组**（实施时发现，扫描器既有问题）。两种路径会触发：① `{tmdb-N}` 目录下的各集共用一个 media_id，`scanner_grouping._split_media_id_groups` 只按 media_id 分组，整季并成一组（带 SxxExx 时 media_id 变成 `|group:<id>`，仍是一组）；② `[tmdbid=N]` 目录 + 「第01集」命名，相似度分组按集分得对，`result_materializer._coalesce_groups` 又按裸 `tmdb:<id>` 把各集合并。清理这样的组会把别的集当重复版本移入回收站。（后续修好，`fix/dedup-episode-grouping`，2026-10-31 起：）新增 `services/dedup/core/episode_identity.py` 统一认集号，扫描分组和物化都按「media_id + 集号」分；清理预览拦下和保留文件不是同一集的文件（`DIFFERENT_EPISODE_FROM_KEPT`），旧快照重新扫描前也删不到别的集。
+  - 之后补修（同一分支，2026-11-05）：只认 SxxExx / 第N集 / EPnn 时，其他命名的文件仍认不出、还会被并组。现在还认字幕组「剧名 - 01」「[剧名][01]」（含 SP / OVA、v2、END，CRC32 先去掉）；季目录（Season 1 / S01 / 第二季 / Specials）里的裸数字「01.mp4」「剧名 01.mkv」，去掉分辨率、编码、声道、年份和数字剧名后要恰好剩一个候选；按日期编号的综艺（20190504 / 2019-05-04 / 2019.5.4 / 2019年5月4日，日期要真实存在）；第N期上 / 中 / 下、多集合一（S01E01-E02 / 第01-02集）、花絮 / 预告 / SP / OVA 这类附加内容，和单集正片不同键。普通单集的 SxxExx 分组键和 media_id 后缀不变。
+  - 仍认不出（同一 tmdb 目录里认不出集号的文件仍共用一个桶）：`1x02`、小数集号、光盘分卷和 Extras 目录、一个文件名里有两个以上候选数字（含「剧名 01 (1)」这种副本名）、六位日期、全角数字、不带「第」的「03集」、合集范围、`Season 2019` 目录。带完整日期的电影名会被当成按日期编号，只会漏判重复、不会误删。部署后要重新扫描，旧快照才会按集拆开。
 
 ### 7.2 入库监控
 

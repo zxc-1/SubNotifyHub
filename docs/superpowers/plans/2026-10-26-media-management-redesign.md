@@ -32,6 +32,7 @@
 ## PR3 `feat/media-dedup-redesign`：重复清理（含后端补齐）（#287，CI 绿，待合并）
 - [x] 后端：按 media_id 反查 TMDB（片名 / 年份 / 海报）、全量统计、清理只执行 allowed 项
 - [x] 前端：组卡片、扫描条、版本对比抽屉、清理预览
+- [x] 后续 PR `fix/dedup-episode-grouping`（#307）：剧集按集分组、清理预览拦下不是同一集的文件；之后补认字幕组裸集号、季目录裸数字、按日期编号、上下期、多集合一和附加内容。部署后要重新扫描。详见方案 §7.1
 
 ## PR4 `feat/media-monitor-redesign`：入库监控（#296，CI 绿，待合并）
 - [x] 后端：日志三个读接口补派生字段 `media_lookup_id`（反查片名 / 海报）、`decided_by`（auto / manual / null）；`GET /monitor/logs` 支持可重复的 `result` 筛选，先过滤再截断
