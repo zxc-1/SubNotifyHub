@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import time
 from dataclasses import dataclass
 from io import BytesIO
@@ -13,6 +14,7 @@ import httpx
 
 from core.data_paths import resolve_file_with_data_fallback
 from core.env_utils import env_float, env_int, env_str
+from core.logging import get_biz_logger
 from core.suppress import suppress
 
 try:
@@ -28,6 +30,8 @@ def _require_pil() -> None:
 
 
 DEFAULT_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
+
+biz = get_biz_logger(__name__)
 
 # ----------------------------
 # Config
@@ -59,6 +63,15 @@ def max_gb() -> float:
         return env_float("COVER_CACHE_MAX_GB", 20.0, min_value=0.1)
     except Exception:
         return 20.0
+
+
+# 缓存和 crawler 库、NSFW 导入共用 /data 这块盘；预览图按原图大小缓存，只看上面两个上限能把盘写满。
+# 剩余空间低于这个值（GB，0 关闭）时按最久没用的先删。默认 5 GB 留够一次导入：源文件 + public.db + WAL + 64 MB。
+def min_free_gb() -> float:
+    try:
+        return env_float("COVER_CACHE_MIN_FREE_GB", 5.0, min_value=0.0)
+    except Exception:
+        return 5.0
 
 
 def fetch_timeout() -> float:
@@ -221,6 +234,47 @@ async def download_image(url: str, referer: Optional[str] = None) -> Optional[by
         return None
 
 
+# 这段时间内写过或读过的文件不为腾空间而删：刚写进缓存、正要返回给浏览器的封面删了，本次请求就拿不到图。
+_FREE_SPACE_GRACE_SEC = 120.0
+
+
+def _evict_for_free_space(base: Path, files: list, total: int) -> tuple[list, int]:
+    """剩余空间低于 min_free_gb() 时，从最久没用的删起，删够差额为止。返回剩下的文件和总大小。"""
+    reserve = int(min_free_gb() * (1024**3))
+    if reserve <= 0:
+        return files, total
+    try:
+        free = int(shutil.disk_usage(base).free)
+    except Exception as e:
+        return suppress(site="crawler/cover_cache:disk_usage", exc=e, fallback=(files, total))
+    deficit = reserve - free
+    if deficit <= 0:
+        return files, total
+    files = sorted(files, key=lambda t: t[0])  # oldest first
+    cutoff = time.time() - _FREE_SPACE_GRACE_SEC
+    freed = 0
+    i = 0
+    while i < len(files) and freed < deficit and files[i][0] < cutoff:
+        _, sz, p = files[i]
+        try:
+            p.unlink(missing_ok=True)
+        except Exception as e:
+            suppress(site="crawler/cover_cache:evict_free_space", exc=e, fallback=None)
+        freed += sz
+        i += 1
+    if i:
+        biz.warn(
+            "⚠️ 封面缓存清理：磁盘剩余空间低于下限，已删除最久没用的封面和预览图（之后按需重新下载）。"
+            "建议：清理或扩容数据盘；COVER_CACHE_MIN_FREE_GB 是给数据库和导入留的空间，不要为了多缓存而调低。",
+            删除文件数=i,
+            释放空间=f"{freed / 1024**2:.1f} MB",
+            清理前剩余空间=f"{free / 1024**3:.2f} GB",
+            剩余空间下限=f"{reserve / 1024**3:.2f} GB",
+            reason="cover_cache_disk_low",
+        )
+    return files[i:], total - freed
+
+
 def ensure_cache_limits() -> None:
     """LRU eviction by atime/mtime. Cheap and effective."""
     base = cache_dir()
@@ -244,6 +298,7 @@ def ensure_cache_limits() -> None:
         at = getattr(st, "st_atime", st.st_mtime)
         files.append((at, st.st_size, p))
 
+    files, total = _evict_for_free_space(base, files, total)
     if (max_f and len(files) > max_f) or (max_b and total > max_b):
         files.sort(key=lambda t: t[0])  # oldest first
         # delete until under both limits
