@@ -115,16 +115,8 @@ def _db_path() -> str:
             f"从配置获取数据库路径失败，使用默认值：{type(e).__name__}",
             exc_type=type(e).__name__,
         )
-    resolved, used_fallback = resolve_file_with_data_fallback(configured, fallback_name="tg_bot.db")
-    if used_fallback:
-        biz.warn_once(
-            "⚠️ persist_cache 数据库路径不可写：已自动回退到可写目录。",
-            key=f"persist_cache_db_path_fallback:{configured}",
-            count_repeats=False,
-            原路径=str(configured),
-            备用路径=str(resolved),
-            建议="如需固定数据库路径，请将 TG_BOT_DB_PATH 设置为可写位置。",
-        )
+    # 真兜底由 core.data_paths 的兜底登记表告警（每个兜底一条）；从仓库跑时的强制本地兜底是有意的，不告警。
+    resolved, _used_fallback = resolve_file_with_data_fallback(configured, fallback_name="tg_bot.db")
     return str(resolved)
 
 

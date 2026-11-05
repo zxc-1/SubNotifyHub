@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 from typing import Any, Dict, Tuple
 
-from core.data_paths import data_fallback_labels, is_project_local_data_path, project_repo_root, running_from_project_repo
+from core.data_paths import is_project_local_data_path, log_new_data_fallbacks, project_repo_root, report_data_fallback, running_from_project_repo
 from core.env_utils import env_str
 from core.exceptions.base import ConfigurationError
 from core.logging import get_biz_logger
@@ -40,12 +40,12 @@ def compute_runtime_paths() -> Tuple[Path, Path, Path]:
     # Only fall back when the user did not explicitly set a custom path (i.e., still under /data).
     if is_path_under(poster_cache_dir, "/data") and not dir_writable(poster_cache_dir):
         fallback = data_fallback_root / "poster_cache"
-        biz.warn("⚠️ /data 目录不可写：海报缓存将使用备用路径。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。", 备用路径=str(fallback))
+        report_data_fallback(poster_cache_dir, fallback)
         poster_cache_dir = fallback
 
     if is_path_under(recent_store_path, "/data") and not dir_writable(recent_store_path.parent):
         fallback = data_fallback_root / "recent_entries.json"
-        biz.warn("⚠️ /data 目录不可写：最近入库记录将使用备用路径。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。", 备用路径=str(fallback))
+        report_data_fallback(recent_store_path, fallback)
         recent_store_path = fallback
 
     return poster_cache_dir, recent_store_path, data_fallback_root
@@ -263,24 +263,12 @@ def _collect_guardrail_paths(settings: Any, poster_cache_dir: Path, recent_store
     }
 
 
-def _report_data_fallback(warnings: list[str], guardrail_paths: dict[str, Path]) -> None:
-    labels = data_fallback_labels(guardrail_paths)
-    if not labels:
-        return
-    warnings.extend(f"storage_data_fallback: {label} -> {guardrail_paths[label]}" for label in labels)
-    biz.warn(
-        "⚠️ 部分存储项落在兜底目录：配置在 /data 下的路径不可写，数据改写到兜底目录，重建容器后可能丢失。"
-        "建议：检查 /data 卷是否只读挂载、属主是否为容器内运行用户（uid 1000）。",
-        兜底的存储项=", ".join(labels),
-        兜底目录=str(get_data_fallback_root()),
-    )
-
-
 def _check_storage_targets(preflight: Dict[str, Any], warnings: list[str], guardrail_paths: dict[str, Path]) -> None:
     _reject_project_repo_data_paths(guardrail_paths)
     for label, path in guardrail_paths.items():
         _check_path_writable_collect(preflight, warnings, label, path, is_dir=label in {"deadletter_dir", "poster_cache_dir"})
-    _report_data_fallback(warnings, guardrail_paths)
+    # 兜底不进 health_warnings（/health 实时读登记表），这里只把解析上面这些路径时登记的兜底打进启动日志。
+    log_new_data_fallbacks()
 
 
 def _enforce_role_all_guard(settings: Any) -> None:

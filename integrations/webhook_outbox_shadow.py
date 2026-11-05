@@ -56,23 +56,14 @@ class SQLiteWebhookOutboxShadow:
             configured = str(getattr(settings, "TG_BOT_DB_PATH", "") or "").strip() or "/data/tg_bot.db"
 
         fallback_name = Path(configured).name or "tg_bot.db"
-        resolved, used_fallback = resolve_file_with_data_fallback(configured, fallback_name=fallback_name)
+        # 真兜底由 core.data_paths 的兜底登记表告警（每个兜底一条）；从仓库跑时的强制本地兜底是有意的，不告警。
+        resolved, _used_fallback = resolve_file_with_data_fallback(configured, fallback_name=fallback_name)
         self._db_path = str(resolved)
         self._max_payload_bytes = int(getattr(settings, "WEBHOOK_OUTBOX_MAX_PAYLOAD_BYTES", 128 * 1024) or (128 * 1024))
         self._max_payload_bytes = max(1024, min(2 * 1024 * 1024, self._max_payload_bytes))
         self._db_connect_timeout = float(db_connect_timeout)
         self._schema_ready = False
         self._schema_lock = threading.Lock()
-
-        if used_fallback:
-            biz.warn_once(
-                "⚠️ Webhook outbox shadow 路径不可写：已自动回退到可写目录。",
-                key=f"webhook_outbox_shadow_path_fallback:{configured}",
-                count_repeats=False,
-                原路径=str(configured),
-                备用路径=self._db_path,
-                建议="如需固定路径，请将 WEBHOOK_OUTBOX_DB_PATH 配置到可写目录。",
-            )
 
     @property
     def db_path(self) -> str:

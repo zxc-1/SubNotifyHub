@@ -11,9 +11,8 @@ from urllib.parse import urlparse
 
 import httpx
 
+from core.data_paths import resolve_file_with_data_fallback
 from core.env_utils import env_float, env_int, env_str
-from core.preflight_helpers import dir_writable
-from core.runtime_env import get_data_fallback_root
 from core.suppress import suppress
 
 try:
@@ -35,12 +34,17 @@ DEFAULT_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Ge
 # ----------------------------
 
 
+# 默认放 /data 卷：重建容器不丢。旧默认 /app/data/cover_cache 在镜像里写不了（/app 属 root），
+# 一直静默落进 DATA_FALLBACK_ROOT（容器 /tmp）。显式配成 /app/ 下的旧值照旧兜底，但会登记、在 /health 报出来。
+DEFAULT_COVER_CACHE_DIR = "/data/cover_cache"
+_LEGACY_MANAGED_PREFIX = "/app"
+
+
 def cache_dir() -> Path:
-    configured = Path(env_str("COVER_CACHE_DIR", "/app/data/cover_cache")).resolve()
-    if str(configured).startswith("/app/") and not dir_writable(configured):
-        fallback = (get_data_fallback_root() / "cover_cache").resolve()
-        return fallback
-    return configured
+    configured = (env_str("COVER_CACHE_DIR", DEFAULT_COVER_CACHE_DIR) or "").strip() or DEFAULT_COVER_CACHE_DIR
+    prefix = _LEGACY_MANAGED_PREFIX if configured.startswith(_LEGACY_MANAGED_PREFIX + "/") else "/data"
+    resolved, _used_fallback = resolve_file_with_data_fallback(configured, fallback_name="cover_cache", managed_prefix=prefix, is_dir=True)
+    return resolved
 
 
 def max_files() -> int:

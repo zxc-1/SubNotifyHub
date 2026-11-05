@@ -5,7 +5,8 @@ ui_prefs 运行时写 get_ui_prefs_path()：从仓库跑时兜底到 DATA_FALLBA
 开发环境的 /health 因此一直报 storage_not_writable: ui_prefs；validate-config 的 admin_session_secret 同理。
 
 改查真实路径后，容器里 /data 不可写时各项都兜底写进 DATA_FALLBACK_ROOT（默认在容器 /tmp，重建即丢），
-逐项可写检查全都通过，所以另报 storage_data_fallback；从仓库跑时兜底是有意的，不报。
+逐项可写检查全都通过，所以兜底另由登记表报 storage_data_fallback（/health 实时读，见
+test_storage_data_fallback_registry.py）；从仓库跑时兜底是有意的，不报。
 """
 
 from __future__ import annotations
@@ -18,21 +19,19 @@ from types import SimpleNamespace
 import pytest
 
 from bootstrap import bootstrap_preflight as preflight_mod
-from core import data_paths as data_paths_mod
-from core import preflight_helpers
-from core import runtime_env as runtime_env_mod
-from core.data_paths import clear_data_path_cache
+from core.data_paths import clear_data_path_cache, data_fallback_health_warnings, reset_data_fallback_state
 from settings.runtime import reload_settings
+from tests.unit.storage_fallback_support import DATA_ROOT as _DATA_ROOT
+from tests.unit.storage_fallback_support import install_writability as _install_writability
+from tests.unit.storage_fallback_support import set_repo_runtime as _set_repo_runtime
 from tools import cli as cli_mod
-
-_DATA_ROOT = Path("/data")
 
 
 @pytest.fixture(autouse=True)
 def _reset_data_path_cache():
-    clear_data_path_cache()
+    reset_data_fallback_state()
     yield
-    clear_data_path_cache()
+    reset_data_fallback_state()
 
 
 @pytest.fixture
@@ -40,37 +39,8 @@ def fallback_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     root = tmp_path / "debug-data"
     monkeypatch.setenv("DATA_FALLBACK_ROOT", str(root))
     monkeypatch.delenv("UI_PREFS_PATH", raising=False)
+    monkeypatch.setattr(cli_mod, "MANAGED_DATA_ROOT", tmp_path / "no-such-data-root", raising=False)
     return root
-
-
-def _under(path: Path, roots: tuple[Path, ...]) -> bool:
-    return any(path.is_relative_to(root) for root in roots)
-
-
-def _install_writability(monkeypatch: pytest.MonkeyPatch, *, blocked: tuple[Path, ...], writable: tuple[Path, ...] = ()) -> None:
-    """写权限探测换成假的：blocked 下不可写，writable 下可写，其余（都在 tmp_path 里）走真实探测，真实 /data 碰不到。"""
-
-    def fake(path: Path, *, is_dir: bool = False) -> bool:
-        target = Path(path) if is_dir else Path(path).parent
-        if _under(target, blocked):
-            return False
-        if _under(target, writable):
-            return True
-        return preflight_helpers.path_writable(Path(path), is_dir=is_dir)
-
-    for module in (preflight_mod, cli_mod, data_paths_mod):
-        monkeypatch.setattr(module, "path_writable", fake)
-    monkeypatch.setattr(runtime_env_mod, "_path_writable", fake)
-
-
-def _set_repo_runtime(monkeypatch: pytest.MonkeyPatch, *, from_repo: bool) -> None:
-    """from_repo=True 模拟从仓库跑（开发环境），False 模拟容器。"""
-    repo_root = Path(__file__).resolve().parents[2]
-    monkeypatch.setattr(runtime_env_mod, "_running_from_project_repo", lambda: from_repo)
-    monkeypatch.setattr(runtime_env_mod, "_project_repo_root", lambda: repo_root)
-    for module in (data_paths_mod, preflight_mod):
-        monkeypatch.setattr(module, "running_from_project_repo", lambda: from_repo)
-        monkeypatch.setattr(module, "project_repo_root", lambda: repo_root)
 
 
 def _storage_findings(tmp_path: Path) -> tuple[list[str], list[dict]]:
@@ -117,14 +87,18 @@ def test_dev_preflight_reports_unwritable_fallback_ui_prefs_path(tmp_path: Path,
 
 
 def test_container_preflight_reports_data_fallback_when_data_unwritable(tmp_path: Path, fallback_root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """容器里 /data 不可写：运行时兜底写进 DATA_FALLBACK_ROOT，逐项可写检查通过，但要另报兜底（重建容器会丢）。"""
+    """容器里 /data 不可写：运行时兜底写进 DATA_FALLBACK_ROOT，逐项可写检查通过，但要另报兜底（重建容器会丢）。
+
+    兜底由登记表报（/health 实时读），启动自检不再自己拼一份，免得 /health 里同一项报两遍。
+    """
     _set_repo_runtime(monkeypatch, from_repo=False)
     _install_writability(monkeypatch, blocked=(_DATA_ROOT,))
 
     warnings, issues = _storage_findings(tmp_path)
 
-    assert warnings == [f"storage_data_fallback: ui_prefs -> {fallback_root / 'ui_prefs.json'}"]
+    assert warnings == []
     assert issues == []
+    assert data_fallback_health_warnings() == [f"storage_data_fallback: /data/ui_prefs.json -> {fallback_root / 'ui_prefs.json'}"]
 
 
 def test_container_preflight_reports_both_when_fallback_also_unwritable(tmp_path: Path, fallback_root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -135,8 +109,9 @@ def test_container_preflight_reports_both_when_fallback_also_unwritable(tmp_path
     warnings, issues = _storage_findings(tmp_path)
 
     expected = fallback_root / "ui_prefs.json"
-    assert warnings == [f"storage_not_writable: ui_prefs -> {expected}", f"storage_data_fallback: ui_prefs -> {expected}"]
+    assert warnings == [f"storage_not_writable: ui_prefs -> {expected}"]
     assert issues == [{"label": "ui_prefs", "path": str(expected), "writable": False}]
+    assert data_fallback_health_warnings() == [f"storage_data_fallback: /data/ui_prefs.json -> {expected}"]
 
 
 def test_container_preflight_checks_data_path_when_data_writable(tmp_path: Path, fallback_root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -148,6 +123,7 @@ def test_container_preflight_checks_data_path_when_data_writable(tmp_path: Path,
 
     assert warnings == []
     assert issues == []
+    assert data_fallback_health_warnings() == []
 
 
 @pytest.mark.parametrize("from_repo", [False, True], ids=["container", "dev"])
@@ -161,12 +137,13 @@ def test_preflight_logs_data_fallback_only_in_container(
 
     _storage_findings(tmp_path)
 
-    records = [r for r in caplog.records if r.levelno == logging.WARNING and str(fallback_root) in str((getattr(r, "kv", None) or {}).get("兜底目录", ""))]
+    expected = str(fallback_root / "ui_prefs.json")
+    records = [r for r in caplog.records if r.levelno == logging.WARNING and (getattr(r, "kv", None) or {}).get("兜底路径") == expected]
     if from_repo:
         assert records == []
     else:
         assert len(records) == 1
-        assert records[0].kv["兜底的存储项"] == "ui_prefs"
+        assert records[0].kv["配置路径"] == "/data/ui_prefs.json"
 
 
 @pytest.mark.parametrize("fallback_writable", [True, False], ids=["fallback-writable", "fallback-unwritable"])
@@ -213,6 +190,15 @@ def test_validate_config_fails_when_container_storage_falls_back(
 
     assert f"[OK] writable:ui_prefs - {fallback_root / 'ui_prefs.json'}" in lines
     fallback_lines = [line for line in lines if "storage:data_fallback" in line]
-    labels = "admin_password_file, admin_session_secret, deadletter_dir, tg_bot_db, tg_bot_poll_offset, ui_prefs"
     assert len(fallback_lines) == 1
-    assert fallback_lines[0].startswith(f"[FAIL] storage:data_fallback - {labels} -> {fallback_root}")
+    assert fallback_lines[0].startswith("[FAIL] storage:data_fallback - ")
+    expected_pairs = {
+        "/data/.admin_session_secret": fallback_root / ".admin_session_secret",
+        "/data/emby_notifier_admin.json": fallback_root / "emby_notifier_admin.json",
+        "/data/deadletter": fallback_root / "deadletter",
+        "/data/tg_bot.db": fallback_root / "tg_bot.db",
+        "/data/tg_bot_offset.json": fallback_root / "tg_bot_offset.json",
+        "/data/ui_prefs.json": fallback_root / "ui_prefs.json",
+    }
+    for configured, fallback in expected_pairs.items():
+        assert f"{configured} -> {fallback}" in fallback_lines[0]

@@ -183,7 +183,9 @@ def _resolve_file_with_data_fallback(
     writable = _path_writable_checked(p, is_dir=is_dir)
     if writable:
         return p
-    return get_data_fallback_root() / fallback_name
+    fallback = get_data_fallback_root() / fallback_name
+    record_data_fallback(raw, fallback)
+    return fallback
 
 
 def _managed_runtime_path(env_key: str, default_path: str, *, fallback_name: str, is_dir: bool = False) -> Path:
@@ -257,6 +259,27 @@ def get_data_fallback_root() -> Path:
     """
     configured = env_str("DATA_FALLBACK_ROOT", "").strip()
     return Path(configured or "/tmp/emby_notifier_data")
+
+
+# 本进程里「配置在 /data 下、写不了而改写到兜底目录」的存储：配置路径 -> 兜底路径。
+# 只记真实兜底；从仓库跑时的强制本地兜底是有意的，不记。记下后保留到进程重启，因为数据已经写进兜底目录。
+# 本模块只能用标准库（tests/contract/test_runtime_env_purity.py），打日志和对外告警在 core.data_paths。
+_DATA_FALLBACK_RECORDS: dict[str, str] = {}
+
+
+def record_data_fallback(configured: str | Path, fallback: str | Path) -> None:
+    """Record that a managed path was redirected to the data fallback root."""
+    _DATA_FALLBACK_RECORDS[str(configured)] = str(fallback)
+
+
+def data_fallback_records() -> list[tuple[str, str]]:
+    """Return recorded (configured, fallback) pairs, sorted by configured path."""
+    return sorted(_DATA_FALLBACK_RECORDS.items())
+
+
+def reset_data_fallback_records() -> None:
+    """Forget recorded fallbacks (tests only)."""
+    _DATA_FALLBACK_RECORDS.clear()
 
 
 # =============================================================================

@@ -97,6 +97,18 @@ warnings.filterwarnings(
 
 
 @pytest.fixture(autouse=True)
+def _reset_data_fallback_registry():
+    # 兜底登记表是进程级的：模拟容器的用例记下的兜底不能漏到同 worker 后面的用例（/health 告警会多出来）。
+    from core.data_paths import reset_data_fallback_state
+
+    reset_data_fallback_state()
+    try:
+        yield
+    finally:
+        reset_data_fallback_state()
+
+
+@pytest.fixture(autouse=True)
 def _isolate_state(request):
     if request.node.get_closest_marker("no_state_isolation") is not None:
         yield

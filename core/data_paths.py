@@ -1,10 +1,15 @@
 from __future__ import annotations
 
+import logging
+import threading
 from functools import lru_cache
 from pathlib import Path
 
+from core.logging import get_biz_logger
 from core.preflight_helpers import path_writable
-from core.runtime_env import get_data_fallback_root
+from core.runtime_env import data_fallback_records, get_data_fallback_root, record_data_fallback, reset_data_fallback_records
+
+biz = get_biz_logger(__name__)
 
 _DEF_MANAGED_PREFIX = "/data"
 _PROJECT_LOCAL_MANAGED_PREFIX = "data"
@@ -89,6 +94,7 @@ def _resolve_file_path_uncached(raw_path: str, fallback_name: str, managed_prefi
     if _path_writable_checked(p, is_dir=is_dir):
         return str(p), False
     fallback = get_data_fallback_root() / fallback_name
+    report_data_fallback(raw_path, fallback)
     return str(fallback), True
 
 
@@ -131,13 +137,49 @@ def clear_data_path_cache() -> None:
     _resolve_file_path_cached.cache_clear()
 
 
-def data_fallback_labels(label_to_path: dict[str, Path]) -> list[str]:
-    """返回落在 DATA_FALLBACK_ROOT 里的存储项（按传入顺序）。
+# 已打过告警的 (配置路径, 兜底路径)：每个兜底只打一条，反复解析、反复探活都不重复。
+_LOGGED_DATA_FALLBACKS: set[tuple[str, str]] = set()
+_LOGGED_DATA_FALLBACKS_LOCK = threading.Lock()
 
-    容器里配置在 /data 下的路径写不了时，运行时静默兜底到 DATA_FALLBACK_ROOT（默认在容器 /tmp，重建即丢）。
-    兜底路径本身可写，逐项可写检查发现不了，所以单独报。从仓库跑时兜底是有意的，不算。
-    """
-    if running_from_project_repo():
-        return []
-    root = str(get_data_fallback_root())
-    return [label for label, path in label_to_path.items() if _is_path_under(Path(path), root)]
+
+def report_data_fallback(configured: str | Path, fallback: str | Path) -> None:
+    """登记一次真实兜底（配置的存储路径写不了、改写到兜底目录），并当场打告警。"""
+    record_data_fallback(configured, fallback)
+    log_new_data_fallbacks()
+
+
+def _logging_ready() -> bool:
+    # 设置校验器在 init_logging 之前就解析存储路径；那时根 logger 没有 handler，告警走 logging.lastResort，
+    # 只剩一行裸文本、路径字段全丢。先不打也不记「已打」，等日志就绪后由启动自检 / 探活补打。
+    return logging.getLogger(__name__).hasHandlers()
+
+
+def log_new_data_fallbacks() -> None:
+    """登记表里还没打过日志的兜底各打一条告警（core.runtime_env 不能打日志，它登记的兜底在这里补打）。"""
+    if not _logging_ready():
+        return
+    for configured, fallback in data_fallback_records():
+        with _LOGGED_DATA_FALLBACKS_LOCK:
+            if (configured, fallback) in _LOGGED_DATA_FALLBACKS:
+                continue
+            _LOGGED_DATA_FALLBACKS.add((configured, fallback))
+        biz.warn(
+            "⚠️ 存储落在兜底目录：配置的存储路径不可写，数据改写到兜底目录，重建容器后可能丢失。"
+            "建议：检查 /data 卷或该路径是否只读挂载、属主是否为容器内运行用户（uid 1000），或把对应的路径配置改到可写目录。",
+            配置路径=configured,
+            兜底路径=fallback,
+        )
+
+
+def data_fallback_health_warnings() -> list[str]:
+    """/health 与 /readyz 用的兜底告警，每个兜底一条；顺带补打还没打过的日志。"""
+    log_new_data_fallbacks()
+    return [f"storage_data_fallback: {configured} -> {fallback}" for configured, fallback in data_fallback_records()]
+
+
+def reset_data_fallback_state() -> None:
+    """清空兜底登记、已打日志记录和路径解析缓存（测试用；缓存不清的话命中缓存就不会再登记）。"""
+    reset_data_fallback_records()
+    with _LOGGED_DATA_FALLBACKS_LOCK:
+        _LOGGED_DATA_FALLBACKS.clear()
+    clear_data_path_cache()

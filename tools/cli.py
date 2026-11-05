@@ -6,14 +6,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, List, Optional, Tuple
 
-from core.data_paths import data_fallback_labels
+from core.data_paths import data_fallback_records, running_from_project_repo
 from core.exceptions import safe_call
 from core.logging import get_biz_logger
 from core.preflight_helpers import path_writable
 from core.runtime_env import (
     allow_multi_worker,
     get_admin_session_secret_path,
-    get_data_fallback_root,
     get_env_path,
     get_poster_cache_dir,
     get_recent_store_path,
@@ -51,7 +50,7 @@ _STORAGE_DIR_LABELS = frozenset({"deadletter_dir", "poster_cache_dir"})
 
 def _storage_targets(s: Any) -> dict[str, Path]:
     return {
-        "admin_password_file": Path(str(getattr(s, "ADMIN_PASSWORD_FILE", "/data/admin_password.txt"))),
+        "admin_password_file": Path(str(getattr(s, "ADMIN_PASSWORD_FILE", "/data/emby_notifier_admin.json"))),
         "admin_session_secret": get_admin_session_secret_path(),
         "deadletter_dir": Path(str(getattr(s, "NOTIFIER_DEADLETTER_DIR", "/data/deadletter"))),
         "tg_bot_db": Path(str(getattr(s, "TG_BOT_DB_PATH", "/data/tg_bot.db"))),
@@ -63,13 +62,34 @@ def _storage_targets(s: Any) -> dict[str, Path]:
     }
 
 
+# 按需解析的存储（爬虫库、去重、秒传、Blob、死信……）各自的 /data 子目录。validate-config 进程不会去解析这些存储，
+# 子目录单独只读挂载时登记表里看不到，所以对已存在的子目录直接探测可写。新增 /data/<子目录> 默认路径时补进来（有测试守着）。
+MANAGED_DATA_ROOT = Path("/data")
+MANAGED_DATA_SUBDIRS = ("blob_store", "cover_cache", "crawler", "deadletter", "dedup", "netdisk_rapid", "poster_cache")
+
+
+def _check_managed_data_subdirs() -> List[CheckResult]:
+    if running_from_project_repo():
+        return []
+    dirs = (MANAGED_DATA_ROOT / name for name in MANAGED_DATA_SUBDIRS)
+    return [_check_path_writable(f"data_subdir:{path.name}", path, is_dir=True) for path in dirs if path.is_dir()]
+
+
+def _check_data_fallback() -> List[CheckResult]:
+    records = data_fallback_records()
+    if not records:
+        return []
+    pairs = "; ".join(f"{configured} -> {fallback}" for configured, fallback in records)
+    reason = "configured paths are not writable; data written to the fallback dir may be lost when the container is recreated"
+    return [CheckResult(False, "storage:data_fallback", f"{pairs} ({reason})")]
+
+
 def _check_storage(s: Any) -> List[CheckResult]:
     targets = _storage_targets(s)
     results = [_check_path_writable(label, path, is_dir=label in _STORAGE_DIR_LABELS) for label, path in targets.items()]
-    fallback = data_fallback_labels(targets)
-    if fallback:
-        reason = "paths under /data are not writable; data there may be lost when the container is recreated"
-        results.append(CheckResult(False, "storage:data_fallback", f"{', '.join(fallback)} -> {get_data_fallback_root()} ({reason})"))
+    results.extend(_check_managed_data_subdirs())
+    # 登记表放最后读：上面解析各项路径时登记的兜底（以及本进程早先登记的）都在里面。
+    results.extend(_check_data_fallback())
     return results
 
 
