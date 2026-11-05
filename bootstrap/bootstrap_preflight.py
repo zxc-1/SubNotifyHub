@@ -16,6 +16,7 @@ from core.runtime_env import (
     get_env_path,
     get_poster_cache_dir,
     get_recent_store_path,
+    get_ui_prefs_path,
     get_web_concurrency_raw,
 )
 
@@ -255,7 +256,7 @@ def _collect_guardrail_paths(settings: Any, poster_cache_dir: Path, recent_store
         "deadletter_dir": Path(str(getattr(settings, "NOTIFIER_DEADLETTER_DIR", "/data/deadletter"))),
         "tg_bot_db": Path(str(getattr(settings, "TG_BOT_DB_PATH", "/data/tg_bot.db"))),
         "tg_bot_poll_offset": Path(str(getattr(settings, "TG_BOT_POLL_OFFSET_PATH", "/data/tg_bot_offset.json"))),
-        "ui_prefs": Path(os.getenv("UI_PREFS_PATH", "/data/ui_prefs.json")),
+        "ui_prefs": get_ui_prefs_path(),
         "env": get_env_path(),
         "recent_store": recent_store_path,
         "poster_cache_dir": poster_cache_dir,

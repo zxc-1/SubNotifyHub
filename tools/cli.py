@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, List, Optional, Tuple
@@ -12,9 +11,11 @@ from core.logging import get_biz_logger
 from core.preflight_helpers import path_writable
 from core.runtime_env import (
     allow_multi_worker,
+    get_admin_session_secret_path,
     get_env_path,
     get_poster_cache_dir,
     get_recent_store_path,
+    get_ui_prefs_path,
     get_web_concurrency_raw,
 )
 from settings.runtime import get_settings
@@ -120,11 +121,11 @@ def cmd_validate_config(_: argparse.Namespace) -> int:
     results.extend(
         [
             _check_path_writable("admin_password_file", Path(str(getattr(s, "ADMIN_PASSWORD_FILE", "/data/admin_password.txt")))),
-            _check_path_writable("admin_session_secret", Path(os.getenv("ADMIN_SESSION_SECRET_PATH", "/data/.admin_session_secret"))),
+            _check_path_writable("admin_session_secret", get_admin_session_secret_path()),
             _check_path_writable("deadletter_dir", Path(str(getattr(s, "NOTIFIER_DEADLETTER_DIR", "/data/deadletter"))), is_dir=True),
             _check_path_writable("tg_bot_db", Path(str(getattr(s, "TG_BOT_DB_PATH", "/data/tg_bot.db")))),
             _check_path_writable("tg_bot_poll_offset", Path(str(getattr(s, "TG_BOT_POLL_OFFSET_PATH", "/data/tg_bot_offset.json")))),
-            _check_path_writable("ui_prefs", Path(os.getenv("UI_PREFS_PATH", "/data/ui_prefs.json"))),
+            _check_path_writable("ui_prefs", get_ui_prefs_path()),
             _check_path_writable("env", get_env_path()),
             _check_path_writable("recent_store", get_recent_store_path()),
             _check_path_writable("poster_cache_dir", get_poster_cache_dir(), is_dir=True),
