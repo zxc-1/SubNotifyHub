@@ -129,3 +129,15 @@ def resolve_file_with_data_fallback(
 
 def clear_data_path_cache() -> None:
     _resolve_file_path_cached.cache_clear()
+
+
+def data_fallback_labels(label_to_path: dict[str, Path]) -> list[str]:
+    """返回落在 DATA_FALLBACK_ROOT 里的存储项（按传入顺序）。
+
+    容器里配置在 /data 下的路径写不了时，运行时静默兜底到 DATA_FALLBACK_ROOT（默认在容器 /tmp，重建即丢）。
+    兜底路径本身可写，逐项可写检查发现不了，所以单独报。从仓库跑时兜底是有意的，不算。
+    """
+    if running_from_project_repo():
+        return []
+    root = str(get_data_fallback_root())
+    return [label for label, path in label_to_path.items() if _is_path_under(Path(path), root)]

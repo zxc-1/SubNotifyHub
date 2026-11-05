@@ -6,12 +6,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, List, Optional, Tuple
 
+from core.data_paths import data_fallback_labels
 from core.exceptions import safe_call
 from core.logging import get_biz_logger
 from core.preflight_helpers import path_writable
 from core.runtime_env import (
     allow_multi_worker,
     get_admin_session_secret_path,
+    get_data_fallback_root,
     get_env_path,
     get_poster_cache_dir,
     get_recent_store_path,
@@ -42,6 +44,33 @@ def _dir_writable(path: Path) -> bool:
 def _check_path_writable(label: str, path: Path, *, is_dir: bool = False) -> CheckResult:
     ok = path_writable(path, is_dir=is_dir)
     return CheckResult(ok=ok, title=f"writable:{label}", detail=str(path))
+
+
+_STORAGE_DIR_LABELS = frozenset({"deadletter_dir", "poster_cache_dir"})
+
+
+def _storage_targets(s: Any) -> dict[str, Path]:
+    return {
+        "admin_password_file": Path(str(getattr(s, "ADMIN_PASSWORD_FILE", "/data/admin_password.txt"))),
+        "admin_session_secret": get_admin_session_secret_path(),
+        "deadletter_dir": Path(str(getattr(s, "NOTIFIER_DEADLETTER_DIR", "/data/deadletter"))),
+        "tg_bot_db": Path(str(getattr(s, "TG_BOT_DB_PATH", "/data/tg_bot.db"))),
+        "tg_bot_poll_offset": Path(str(getattr(s, "TG_BOT_POLL_OFFSET_PATH", "/data/tg_bot_offset.json"))),
+        "ui_prefs": get_ui_prefs_path(),
+        "env": get_env_path(),
+        "recent_store": get_recent_store_path(),
+        "poster_cache_dir": get_poster_cache_dir(),
+    }
+
+
+def _check_storage(s: Any) -> List[CheckResult]:
+    targets = _storage_targets(s)
+    results = [_check_path_writable(label, path, is_dir=label in _STORAGE_DIR_LABELS) for label, path in targets.items()]
+    fallback = data_fallback_labels(targets)
+    if fallback:
+        reason = "paths under /data are not writable; data there may be lost when the container is recreated"
+        results.append(CheckResult(False, "storage:data_fallback", f"{', '.join(fallback)} -> {get_data_fallback_root()} ({reason})"))
+    return results
 
 
 @safe_call(catch=(TypeError, ValueError), default="<error>", log_level="debug")
@@ -118,19 +147,7 @@ def cmd_validate_config(_: argparse.Namespace) -> int:
         results.append(CheckResult(False, "pipeline:config", f"invalid: {type(e).__name__}: {e}"))
 
     # Storage paths
-    results.extend(
-        [
-            _check_path_writable("admin_password_file", Path(str(getattr(s, "ADMIN_PASSWORD_FILE", "/data/admin_password.txt")))),
-            _check_path_writable("admin_session_secret", get_admin_session_secret_path()),
-            _check_path_writable("deadletter_dir", Path(str(getattr(s, "NOTIFIER_DEADLETTER_DIR", "/data/deadletter"))), is_dir=True),
-            _check_path_writable("tg_bot_db", Path(str(getattr(s, "TG_BOT_DB_PATH", "/data/tg_bot.db")))),
-            _check_path_writable("tg_bot_poll_offset", Path(str(getattr(s, "TG_BOT_POLL_OFFSET_PATH", "/data/tg_bot_offset.json")))),
-            _check_path_writable("ui_prefs", get_ui_prefs_path()),
-            _check_path_writable("env", get_env_path()),
-            _check_path_writable("recent_store", get_recent_store_path()),
-            _check_path_writable("poster_cache_dir", get_poster_cache_dir(), is_dir=True),
-        ]
-    )
+    results.extend(_check_storage(s))
 
     # Multi-worker warning (same logic as bootstrap, but do not fail by default)
     try:
