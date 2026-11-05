@@ -412,6 +412,38 @@ async def test_finish_with_kb_keeps_message_and_keyboard_when_final_edit_succeed
     assert result == 2
 
 
+async def test_finish_with_kb_without_title_writes_body_verbatim_and_resends_same_text(monkeypatch: pytest.MonkeyPatch) -> None:
+    # 结果本身就是一页完整内容（HDHive 链接页）：不要在「✅ 获取成功」上面再挂「⏳ 获取资源链接中」。
+    progress = _final_progress(monkeypatch)
+    clears, kb_edits = _record_edits(monkeypatch, result=None)
+    sends, deletes = _record_resend(monkeypatch)
+    keyboard = {"inline_keyboard": [[{"text": "⬅️ 返回资源列表", "callback_data": "hdhive:pan:t:quark"}]]}
+
+    result = await progress.finish_with_kb("  ✅ 获取成功\n🔗 链接:\nhttps://example.test/s/1\n", keyboard, keep_title=False)
+
+    final_text = "✅ 获取成功\n🔗 链接:\nhttps://example.test/s/1"
+    assert clears == []
+    assert kb_edits == [(final_text, keyboard)]
+    assert sends == [(final_text, keyboard)]
+    assert deletes == [(1, 2)]
+    assert result == 77
+
+
+async def test_finish_with_kb_without_title_falls_back_to_title_when_body_empty(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Telegram 不接受空消息：没有正文时仍写标题。
+    progress = _final_progress(monkeypatch)
+    clears, kb_edits = _record_edits(monkeypatch)
+    sends, deletes = _record_resend(monkeypatch)
+
+    result = await progress.finish_with_kb("  \n", None, keep_title=False)
+
+    assert clears == []
+    assert kb_edits == [("任务", None)]
+    assert sends == []
+    assert deletes == []
+    assert result == 2
+
+
 async def test_final_edit_exception_counts_as_unclear_and_resends(monkeypatch: pytest.MonkeyPatch) -> None:
     progress = _final_progress(monkeypatch)
     _clears, kb_edits = _record_edits(monkeypatch)

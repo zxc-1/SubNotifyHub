@@ -208,11 +208,14 @@ class TgProgressMessage:
         body = f"❌ {str(desc).strip()}\n总耗时：{self._elapsed_s()}s"
         return await self._finish(body, None, with_keyboard=False)
 
-    async def finish_with_kb(self, body: str, reply_markup: dict | None) -> Optional[int]:
-        """把 body 和键盘作为最终回执写进进度消息（结果里带链接或按钮时用它，别用 set_with_kb 再 done_ok）。"""
-        return await self._finish(body, reply_markup, with_keyboard=True)
+    async def finish_with_kb(self, body: str, reply_markup: dict | None, *, keep_title: bool = True) -> Optional[int]:
+        """把 body 和键盘作为最终回执写进进度消息（结果里带链接或按钮时用它，别用 set_with_kb 再 done_ok）。
 
-    async def _finish(self, body: str, reply_markup: dict | None, *, with_keyboard: bool) -> Optional[int]:
+        keep_title=False：body 本身就是一页完整结果，不再在上面挂「⏳ …中」标题；body 为空时仍写标题。
+        """
+        return await self._finish(body, reply_markup, with_keyboard=True, keep_title=keep_title)
+
+    async def _finish(self, body: str, reply_markup: dict | None, *, with_keyboard: bool, keep_title: bool = True) -> Optional[int]:
         """写最终回执，返回承载回执的消息 ID（None 表示聊天里没有可靠的回执，原因已由 deliver_receipt 记告警）。
 
         只写一次：第二次调用直接返回 None。标记在拿锁之前打上，正在排队的进度更新拿到锁后看到标记就放弃。
@@ -225,7 +228,8 @@ class TgProgressMessage:
             )
             return None
         self._finished = True
-        text0 = self._fmt(title=self.title, job_id=self.job_id, body=body)
+        bare = "" if keep_title else str(body or "").strip()
+        text0 = bare or self._fmt(title=self.title, job_id=self.job_id, body=body)
         chat_id, message_id = int(self.chat_id), int(self.message_id or 0)
 
         async def _edit() -> Optional[bool]:
