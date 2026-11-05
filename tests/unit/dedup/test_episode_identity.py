@@ -124,8 +124,319 @@ def test_group_key_prefers_strm_path_from_provenance() -> None:
         # 一边季号不明：只按集号比较，不能断定不是同一集
         (EpisodeIdentity(episode=2, season=1), EpisodeIdentity(episode=2, scope="庆余年"), False),
         (EpisodeIdentity(episode=2, scope="第一部"), EpisodeIdentity(episode=2, scope="第二部"), False),
+        # 多集合一文件和单集不是同一份内容
+        (EpisodeIdentity(episode=1, last_episode=2, season=1), EpisodeIdentity(episode=1, season=1), True),
+        (EpisodeIdentity(episode=1, last_episode=2, season=1), EpisodeIdentity(episode=1, last_episode=3, season=1), True),
+        (EpisodeIdentity(episode=1, last_episode=2, season=1), EpisodeIdentity(episode=1, last_episode=2, season=1), False),
+        # 上下集、整期和半期都不是同一份内容
+        (EpisodeIdentity(episode=3, part="上"), EpisodeIdentity(episode=3, part="下"), True),
+        (EpisodeIdentity(episode=3, part="上"), EpisodeIdentity(episode=3), True),
+        (EpisodeIdentity(episode=3, part="上"), EpisodeIdentity(episode=3, part="上", scope="综艺"), False),
+        # 按日期编号：日期不同就是另一期；一边只有日期、一边只有集号时无法断定
+        (EpisodeIdentity(air_date="2024-05-03"), EpisodeIdentity(air_date="2024-05-10"), True),
+        (EpisodeIdentity(air_date="2024-05-03"), EpisodeIdentity(air_date="2024-05-03", scope="综艺"), False),
+        (EpisodeIdentity(episode=3, air_date="2024-05-03"), EpisodeIdentity(episode=3, air_date="2024-05-04"), True),
+        (EpisodeIdentity(air_date="2024-05-03"), EpisodeIdentity(episode=3), False),
+        (EpisodeIdentity(air_date="2024-05-03", season=1), EpisodeIdentity(episode=3, season=2), True),
+        # 花絮、SP 这类附加内容和正片不是同一份内容
+        (EpisodeIdentity(episode=1, variant="sp"), EpisodeIdentity(episode=1), True),
+        (EpisodeIdentity(air_date="2024-05-03", variant="花絮"), EpisodeIdentity(air_date="2024-05-03"), True),
+        (EpisodeIdentity(episode=1, variant="花絮"), EpisodeIdentity(episode=1, variant="花絮", scope="综艺"), False),
     ],
 )
 def test_differs_from_only_when_provably_another_episode(left: EpisodeIdentity, right: EpisodeIdentity, differs: bool) -> None:
     assert left.differs_from(right) is differs
     assert right.differs_from(left) is differs
+
+
+# ---- 裸数字集号：字幕组「- 01」「[01]」，以及季目录里的「01.mp4」「剧名 01.mkv」 ----
+
+
+@pytest.mark.parametrize(
+    ("path", "season", "episode"),
+    [
+        ("/anime/葬送的芙莉莲/[Nekomoe kissaten] 葬送的芙莉莲 - 01 [1080p][CHS].mp4", None, 1),
+        ("/anime/Frieren/[SubsPlease] Sousou no Frieren - 28 (1080p) [A1B2C3D4].mkv", None, 28),
+        ("/anime/Frieren/Sousou no Frieren - 01v2.mkv", None, 1),
+        ("/anime/Frieren/[Group] Frieren - 12 END [1080p].mkv", None, 12),
+        # 分辨率都带 p；方括号里的裸 1080 是集号
+        ("/anime/海贼王/[Skytree][海贼王][1080][GB][1080P].mp4", None, 1080),
+        ("/anime/芙莉莲/[桜都字幕组][葬送的芙莉莲][01][1080P][简体内嵌].mp4", None, 1),
+        ("/anime/芙莉莲/【喵萌奶茶屋】★10月新番★[葬送的芙莉莲][05][1080p].mp4", None, 5),
+        ("/anime/Frieren/[Lilith-Raws] Sousou no Frieren [01][Baha][WEB-DL][1080p].mp4", None, 1),
+        ("/anime/芙莉莲/[Group] 葬送的芙莉莲 S2 - 03 [1080p].mkv", 2, 3),
+        ("/tv/Show/Season 1/01.mp4", 1, 1),
+        ("/tv/Show/Season 1/Show 01.mkv", 1, 1),
+        ("/tv/Show/Season 1/Show.01.1080p.WEB-DL.H.264.AAC2.0.mkv", 1, 1),
+        ("/tv/Show/Season 2/Show 12 1080p 10bit 60fps DDP5.1.mkv", 2, 12),
+        ("/tv/Show/Season 1/Show 01v2.mkv", 1, 1),
+        ("/tv/Show/S01/Show.2019.03.mkv", 1, 3),
+        ("/tv/庆余年/第二季/庆余年 03.mkv", 2, 3),
+        ("/tv/庆余年/第二季/庆余年03.mp4", 2, 3),
+        ("/tv/庆余年/庆余年 第二季/庆余年 03 4K.mp4", 2, 3),
+        ("/tv/Show/Specials/01.mkv", 0, 1),
+        # 剧名本身是数字：去掉剧名再数
+        ("/tv/24/Season 3/24 05.mkv", 3, 5),
+        ("/tv/1883 (2021)/Season 1/1883 03.mkv", 1, 3),
+        ("/tv/Show 2 (2020)/Season 1/Show 2 01.mkv", 1, 1),
+    ],
+)
+def test_parse_episode_identity_reads_bare_episode_numbers(path: str, season: int | None, episode: int) -> None:
+    identity = parse_episode_identity(path)
+
+    assert identity is not None
+    assert (identity.season, identity.episode) == (season, episode)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        # 电影名里的数字、年份、分辨率 / 编码 / 码率 / 帧率 / 声道都不是集号
+        "/movies/Toy Story 3 (2010)/Toy Story 3 (2010).mkv",
+        "/movies/1917 (2019)/1917.2019.2160p.mkv",
+        "/movies/2012 (2009)/2012.mkv",
+        "/movies/Blade Runner 2049 (2017)/Blade Runner - 2049.mkv",
+        "/movies/Ocean's 11 (2001)/Ocean's 11.mkv",
+        "/movies/Avengers - 4.mkv",
+        "/movies/生化危机6 (2016)/生化危机6：终章.mkv",
+        "/movies/复仇者联盟4/复仇者联盟4 终局之战 1080p.mkv",
+        "/movies/Dune (2021)/Dune [2021] [1080p] [x264].mkv",
+        "/movies/Dune (2021)/Dune.2021.1080p.10bit.60fps.DDP5.1.mkv",
+        "/movies/Dune (2021)/[Group] Dune - 2021 [1080p].mkv",
+        "/movies/Dune (2021)/Dune - 1080p.mkv",
+        "/movies/Dune (2021)/Dune - x264.mkv",
+        "/movies/Movie (2019)/01.mp4",
+        "/movies/Movie (2019)/Movie 01.mkv",
+        "/movies/Collection/[01] Movie.mkv",
+        # 字幕组文件名里的 CRC32 校验码不是集号
+        "/movies/Demo [1234E567].mkv",
+    ],
+)
+def test_parse_episode_identity_bare_numbers_skip_movies(path: str) -> None:
+    assert parse_episode_identity(path) is None
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        # 不在季目录里（光盘分卷、花絮目录）、有两个以上候选数字、小数集号：宁可认不出
+        "/tv/Show/S01/Disc 1/03.mkv",
+        "/tv/Show/Extras/01.mp4",
+        "/tv/Show/Season 1/Show 01 02.mkv",
+        "/tv/Show/Season 1/Show 12.5.mkv",
+        "/anime/Frieren/[Group] Frieren - 01 - 02 [1080p].mkv",
+        "/anime/Frieren/[Group][Frieren][01][02][1080p].mkv",
+    ],
+)
+def test_parse_episode_identity_leaves_ambiguous_bare_numbers_unrecognized(path: str) -> None:
+    assert parse_episode_identity(path) is None
+
+
+# ---- 花絮、SP、OVA 这类附加内容：和同号正片不同键 ----
+
+
+@pytest.mark.parametrize(
+    ("extra", "regular"),
+    [
+        ("/anime/Frieren/[Group] Frieren - SP01 [1080p].mkv", "/anime/Frieren/[Group] Frieren - 01 [1080p].mkv"),
+        ("/anime/Frieren/[Group] Frieren - OVA 01 [1080p].mkv", "/anime/Frieren/[Group] Frieren - 01 [1080p].mkv"),
+        ("/anime/Frieren/[Group][Frieren][OVA][01][1080p].mkv", "/anime/Frieren/[Group][Frieren][01][1080p].mkv"),
+        ("/tv/快乐大本营/快乐大本营 20190504 花絮.mp4", "/tv/快乐大本营/快乐大本营 20190504.mp4"),
+        ("/tv/综艺/综艺 第3期 加更.mp4", "/tv/综艺/综艺 第3期.mp4"),
+        ("/tv/庆余年/庆余年 第03集 花絮.mp4", "/tv/庆余年/庆余年 第03集.mp4"),
+        ("/tv/Show/Season 1/Show 01 Preview.mkv", "/tv/Show/Season 1/Show 01.mkv"),
+    ],
+)
+def test_extras_do_not_share_key_with_regular_episode(extra: str, regular: str) -> None:
+    extra_key = _key(extra)
+
+    assert extra_key
+    assert extra_key != _key(regular) != ""
+
+
+def test_variant_keywords_in_show_title_or_group_tag_are_not_extras() -> None:
+    # 剧名「幕后之王」、字幕组「SP-Raws」里的关键字不算花絮 / SP
+    assert _key("/tv/幕后之王/Season 1/幕后之王 第01集.mkv") == _key("/tv/幕后之王/Season 1/幕后之王.S01E01.mkv") == "S01E01"
+    assert _key("/anime/Frieren/[SP-Raws] Frieren - 01 [1080p].mkv") == _key("/anime/Frieren/[Group] Frieren - 01 [1080p].mkv")
+
+
+def test_sxxexx_names_never_get_an_extras_label() -> None:
+    # 现有 SxxExx / EP 命名的分组键不受新规则影响
+    assert _key("/tv/Show/Season 1/Show.S01E01.Preview.mkv") == "S01E01"
+    assert _key("/tv/Show/Season 1/Show.EP01.Interview.mkv") == "S01E01"
+
+
+# ---- 按日期编号的综艺：YYYYMMDD / YYYY-MM-DD / YYYY.MM.DD / YYYY年MM月DD日 ----
+
+
+@pytest.mark.parametrize(
+    ("path", "air_date"),
+    [
+        ("/tv/快乐大本营/快乐大本营 20190504.mp4", "2019-05-04"),
+        ("/tv/快乐大本营/快乐大本营.2019-05-04.1080p.mp4", "2019-05-04"),
+        ("/tv/快乐大本营/快乐大本营 2019.05.04 期.mp4", "2019-05-04"),
+        ("/tv/快乐大本营/快乐大本营 2019年5月4日.mp4", "2019-05-04"),
+        ("/tv/快乐大本营/快乐大本营 2019.5.4.mp4", "2019-05-04"),
+        ("/tv/Daily Show/The.Daily.Show.2024.05.03.1080p.WEB.mkv", "2024-05-03"),
+    ],
+)
+def test_parse_episode_identity_reads_air_date(path: str, air_date: str) -> None:
+    identity = parse_episode_identity(path)
+
+    assert identity is not None
+    assert identity.air_date == air_date
+    assert identity.episode is None
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/tv/快乐大本营/快乐大本营 20191304.mp4",
+        "/tv/快乐大本营/快乐大本营 2019-02-31.mp4",
+        "/movies/Movie (2019)/Movie.2019.1080p.mkv",
+    ],
+)
+def test_parse_episode_identity_ignores_invalid_dates(path: str) -> None:
+    assert parse_episode_identity(path) is None
+
+
+def test_sxxexx_wins_over_air_date() -> None:
+    identity = parse_episode_identity("/tv/Show/Show.S01E05.2019.05.04.1080p.mkv")
+
+    assert identity is not None
+    assert (identity.season, identity.episode, identity.air_date) == (1, 5, None)
+    assert identity.group_key == "S01E05"
+
+
+def test_episode_number_and_air_date_both_go_into_the_key() -> None:
+    regular = _key("/tv/综艺/综艺 第3期 20240503.mp4")
+    other_day = _key("/tv/综艺/综艺 第3期 20240504.mp4")
+
+    assert regular and other_day
+    assert regular != other_day
+    assert regular == _key("/cloud/综艺/综艺.第3期.2024-05-03.1080p.mp4")
+
+
+def test_air_date_episode_keeps_its_part() -> None:
+    identity = parse_episode_identity("/tv/快乐大本营/快乐大本营 20190504期上.mp4")
+
+    assert identity is not None
+    assert (identity.air_date, identity.part) == ("2019-05-04", "上")
+    keys = {identity.group_key, _key("/tv/快乐大本营/快乐大本营 20190504期下.mp4"), _key("/tv/快乐大本营/快乐大本营 20190504.mp4")}
+    assert len(keys) == 3
+
+
+def test_air_date_keys_split_by_date_and_match_across_formats() -> None:
+    first = _key("/tv/快乐大本营/快乐大本营 20190504.mp4")
+
+    assert first
+    assert first != _key("/tv/快乐大本营/快乐大本营 20190511.mp4")
+    assert first == _key("/cloud/快乐大本营/快乐大本营.2019-05-04.1080p.mp4")
+
+
+# ---- 第N期上 / 中 / 下 ----
+
+
+@pytest.mark.parametrize(
+    ("path", "episode", "part"),
+    [
+        ("/tv/综艺/综艺 第3期上.mp4", 3, "上"),
+        ("/tv/综艺/综艺 第3期下.mp4", 3, "下"),
+        ("/tv/综艺/综艺 第3期中 1080p.mp4", 3, "中"),
+        ("/tv/综艺/综艺 第3期(上).mp4", 3, "上"),
+        ("/tv/综艺/综艺 第3期（下）.mp4", 3, "下"),
+        ("/tv/综艺/综艺 第3期【上】.mp4", 3, "上"),
+        ("/tv/综艺/综艺 第3期上集.mp4", 3, "上"),
+        ("/tv/综艺/综艺 第三期 下半场.mp4", 3, "下"),
+        ("/tv/综艺/综艺 第3期（上集）.mp4", 3, "上"),
+        # 中间隔着分辨率 / 日期也认得出
+        ("/tv/综艺/综艺 第3期 1080p 上.mp4", 3, "上"),
+        ("/tv/综艺/综艺 第3期 20240503 下.mp4", 3, "下"),
+        ("/tv/综艺/综艺 第3期.2024-05-03.(上).mp4", 3, "上"),
+        # 「上海站」「中国」「下午茶」不是上下集
+        ("/tv/综艺/综艺 第3期上海站.mp4", 3, ""),
+        ("/tv/综艺/综艺 第3期 中国行.mp4", 3, ""),
+        ("/tv/综艺/综艺 第3期下午茶.mp4", 3, ""),
+        ("/tv/综艺/综艺 第3期 1080p 中字.mp4", 3, ""),
+    ],
+)
+def test_parse_episode_identity_reads_episode_part(path: str, episode: int, part: str) -> None:
+    identity = parse_episode_identity(path)
+
+    assert identity is not None
+    assert (identity.episode, identity.part) == (episode, part)
+
+
+def test_episode_parts_are_not_grouped_together() -> None:
+    upper = _key("/tv/综艺/综艺 第3期上.mp4")
+    lower = _key("/tv/综艺/综艺 第3期下.mp4")
+    whole = _key("/tv/综艺/综艺 第3期.mp4")
+
+    assert len({upper, lower, whole}) == 3
+    assert upper == _key("/cloud/综艺/综艺 第3期(上).1080p.mp4")
+
+
+# ---- 多集合一文件 ----
+
+
+@pytest.mark.parametrize(
+    ("path", "season", "first", "last"),
+    [
+        ("/tv/Show/Show.S01E01-E02.1080p.mkv", 1, 1, 2),
+        ("/tv/Show/Show.S01E01E02.mkv", 1, 1, 2),
+        ("/tv/Show/Show.S01E01-02.mkv", 1, 1, 2),
+        ("/tv/Show/Show.S01E01-E02-E03.mkv", 1, 1, 3),
+        ("/tv/Show/Show.S01E09.E10.mkv", 1, 9, 10),
+        ("/tv/Show/Show.S01E01.S01E02.mkv", 1, 1, 2),
+        ("/tv/Show/Show.S01E01-S01E02.mkv", 1, 1, 2),
+        ("/tv/Show/Season 1/Show.EP01-02.mkv", 1, 1, 2),
+        ("/tv/庆余年/庆余年 第01-02集.mkv", None, 1, 2),
+        # 后面是分辨率 / 年份 / 码率：不是范围
+        ("/tv/Show/Show.S01E01-1080p.mkv", 1, 1, None),
+        ("/tv/Show/Show.S01E01-2023.mkv", 1, 1, None),
+        ("/tv/Show/Show.S01E01.10bit.mkv", 1, 1, None),
+        ("/tv/Show/Show.S01E01.5.1.mkv", 1, 1, None),
+        ("/tv/Show/Show.S01E01v2.mkv", 1, 1, None),
+        ("/tv/Show/Show.S01E05-E03.mkv", 1, 5, None),
+    ],
+)
+def test_parse_episode_identity_reads_multi_episode_range(path: str, season: int | None, first: int, last: int | None) -> None:
+    identity = parse_episode_identity(path)
+
+    assert identity is not None
+    assert (identity.season, identity.episode, identity.last_episode) == (season, first, last)
+
+
+def test_multi_episode_file_is_not_grouped_with_single_episode() -> None:
+    double = _key("/tv/Show/Season 1/Show.S01E01-E02.mkv")
+
+    assert double
+    assert double != _key("/tv/Show/Season 1/Show.S01E01.mkv")
+    assert double == _key("/tv/Show/Season 1/Show.S01E01E02.2160p.mkv") == _key("/tv/Show/Season 1/Show.S01E01-02.mkv")
+
+
+def test_plain_episode_keys_and_markers_are_unchanged() -> None:
+    """旧快照的 media_id（tmdb:N|S01E02）和分组键沿用原格式，普通单集不因新规则变键。"""
+    assert parse_episode_identity("/tv/Show/Season 1/Show.S01E02.mkv") == EpisodeIdentity(episode=2, season=1)
+    assert _key("/tv/Show/Season 1/Show.S01E02.mkv") == "S01E02"
+    assert _key("/tv/Show/第一部/Show 第01集.mkv") == "E01@第一部"
+    assert EpisodeIdentity(episode=2, season=1).marker == "S01E02"
+    # 范围 / 上下集 / 日期不是单个 SxxExx，media_id 不带后缀，靠 group_id 区分
+    assert EpisodeIdentity(episode=1, last_episode=2, season=1).marker == ""
+    assert EpisodeIdentity(episode=3, season=1, part="上").marker == ""
+    assert EpisodeIdentity(air_date="2024-05-03", season=1).marker == ""
+    assert EpisodeIdentity(episode=3, season=1, variant="sp").marker == ""
+
+
+def test_new_key_formats() -> None:
+    """新键只在原键后追加片段，季号认不出时仍以「@目录」收尾。"""
+    assert EpisodeIdentity(episode=1, last_episode=2, season=1).group_key == "S01E01-E02"
+    assert EpisodeIdentity(air_date="2019-05-04", scope="快乐大本营").group_key == "D2019-05-04@快乐大本营"
+    assert EpisodeIdentity(episode=3, air_date="2024-05-03", scope="综艺").group_key == "E03.D2024-05-03@综艺"
+    assert EpisodeIdentity(episode=3, part="上", scope="综艺").group_key == "E03-上@综艺"
+    assert EpisodeIdentity(episode=1, variant="sp", scope="frieren").group_key == "E01#sp@frieren"
+
+
+def test_episode_identity_needs_episode_or_air_date() -> None:
+    with pytest.raises(ValueError):
+        EpisodeIdentity()

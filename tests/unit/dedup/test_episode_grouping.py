@@ -54,6 +54,16 @@ def _members(groups: list[Any]) -> list[list[str]]:
         [f"/tv/庆余年 (2019) {{tmdb-94029}}/庆余年 第0{n}话.2160p.mkv" for n in (1, 2, 3)],
         [f"/tv/Show (2020) {{tmdb-1399}}/Show.EP0{n}.1080p.mkv" for n in (1, 2, 3)],
         [f"/tv/Show (2020) {{tmdb-1399}}/Show.E0{n}.1080p.mkv" for n in (1, 2, 3)],
+        # 字幕组裸集号、季目录里的裸数字、按日期编号的综艺
+        [f"/anime/葬送的芙莉莲 {{tmdb-209867}}/[Nekomoe kissaten] 葬送的芙莉莲 - 0{n} [1080p][CHS].mp4" for n in (1, 2, 3)],
+        [f"/anime/葬送的芙莉莲 {{tmdb-209867}}/[桜都字幕组][葬送的芙莉莲][0{n}][1080P].mp4" for n in (1, 2, 3)],
+        [f"/tv/Show (2020) {{tmdb-1399}}/Season 1/0{n}.mp4" for n in (1, 2, 3)],
+        [f"/tv/Show (2020) {{tmdb-1399}}/Season 1/Show 0{n}.1080p.mkv" for n in (1, 2, 3)],
+        [f"/tv/快乐大本营 {{tmdb-1000}}/快乐大本营 2019050{n}.mp4" for n in (4, 5, 6)],
+        # 上下期和整期、多集合一和单集、SP / OVA 和同号正片
+        [f"/tv/综艺 {{tmdb-1000}}/综艺 第3期{part}.mp4" for part in ("上", "下", "")],
+        [f"/tv/Show (2020) {{tmdb-1399}}/Season 1/Show.{ep}.1080p.mkv" for ep in ("S01E01-E02", "S01E01", "S01E02")],
+        [f"/anime/葬送的芙莉莲 {{tmdb-209867}}/[Group] 葬送的芙莉莲 - {ep} [1080p].mkv" for ep in ("01", "SP01", "OVA 01")],
     ],
 )
 async def test_different_episodes_in_tmdb_directory_are_not_grouped(paths: list[str]) -> None:
@@ -81,6 +91,26 @@ async def test_tmdbid_directory_episode_groups_are_not_merged_by_materializer() 
     assert {group.media_id for group in groups} == {"tmdb:94029"}
     assert len({group.group_id for group in groups}) == 2
     assert {group.recommended_file_id for group in groups} == {"e1-2160", "e2-2160"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "template",
+    [
+        "/tv/Show (2020) [tmdbid=1399]/Season 1/Show {ep:02d} {res}.mkv",
+        "/anime/葬送的芙莉莲 [tmdbid=209867]/[Group] 葬送的芙莉莲 - {ep:02d} [{res}].mkv",
+        "/tv/快乐大本营 [tmdbid=1000]/快乐大本营.201905{ep:02d}.{res}.mp4",
+    ],
+)
+async def test_tmdbid_directory_bare_number_groups_are_not_merged_by_materializer(template: str) -> None:
+    # [tmdbid=N] 目录的组按 tmdb id 合并；认不出集号时两集落进同一个桶，会被并成一组
+    files = [_file(f"e{ep}-{res}", template.format(ep=ep, res=res), size=200 if res == "2160p" else 100) for ep in (4, 11) for res in ("2160p", "1080p")]
+
+    groups = await _scan_and_materialize(files)
+
+    assert _members(groups) == [["e11-1080p", "e11-2160p"], ["e4-1080p", "e4-2160p"]]
+    assert len({group.group_id for group in groups}) == 2
+    assert {group.recommended_file_id for group in groups} == {"e4-2160p", "e11-2160p"}
 
 
 @pytest.mark.asyncio
@@ -118,6 +148,31 @@ async def test_episode_groups_in_season_directory_keep_episode_marker() -> None:
         [
             "/tv/庆余年 (2019) {tmdb-94029}/Season 1/庆余年 第02集.2160p.mkv",
             "/tv/庆余年 (2019) {tmdb-94029}/Season 1/庆余年 第02集.1080p.mkv",
+        ],
+        # 同一集的不同命名：季目录裸数字 vs SxxExx、字幕组 v2 / 方括号 vs 横杠、日期写法、范围写法、上下期写法
+        [
+            "/tv/Show (2020) {tmdb-1399}/Season 1/Show.S01E01.2160p.mkv",
+            "/tv/Show (2020) {tmdb-1399}/Season 1/01.mp4",
+        ],
+        [
+            "/anime/葬送的芙莉莲 {tmdb-209867}/[Nekomoe kissaten] 葬送的芙莉莲 - 05v2 [2160p].mkv",
+            "/anime/葬送的芙莉莲 {tmdb-209867}/[Nekomoe kissaten] 葬送的芙莉莲 - 05 [1080p].mkv",
+        ],
+        [
+            "/anime/葬送的芙莉莲 {tmdb-209867}/[Group] 葬送的芙莉莲 - 05 [2160p].mkv",
+            "/anime/葬送的芙莉莲 {tmdb-209867}/[桜都字幕组][葬送的芙莉莲][05][1080P].mp4",
+        ],
+        [
+            "/tv/快乐大本营 {tmdb-1000}/快乐大本营 20190504.2160p.mp4",
+            "/tv/快乐大本营 {tmdb-1000}/快乐大本营.2019-05-04.1080p.mp4",
+        ],
+        [
+            "/tv/Show (2020) {tmdb-1399}/Season 1/Show.S01E01-E02.2160p.mkv",
+            "/tv/Show (2020) {tmdb-1399}/Season 1/Show.S01E01E02.1080p.mkv",
+        ],
+        [
+            "/tv/综艺 {tmdb-1000}/综艺 第3期上.2160p.mp4",
+            "/tv/综艺 {tmdb-1000}/综艺 第3期(上).1080p.mp4",
         ],
     ],
 )
@@ -202,6 +257,22 @@ async def test_same_episode_number_in_different_seasons_is_not_grouped(paths: li
             ["/movies/沙丘2 (2024) [tmdbid=693134]/沙丘2 (2024) 2160p.mkv", "/movies/沙丘2 (2024) [tmdbid=693134]/沙丘2 (2024) 1080p.mkv"],
             "tmdb:693134",
             "similarity",
+        ),
+        # 片名里的数字、年份、字幕组式「- 年份」不能被当成集号拆开
+        (
+            ["/movies/Toy Story 3 (2010) {tmdb-10193}/Toy Story 3 (2010) 2160p.mkv", "/movies/Toy Story 3 (2010) {tmdb-10193}/Toy Story 3 (2010) 1080p.mkv"],
+            "code:TMDB-10193",
+            "media_id",
+        ),
+        (
+            ["/movies/1917 (2019)/1917.2019.2160p.mkv", "/movies/1917 (2019)/1917.2019.1080p.mkv"],
+            "",
+            "similarity",
+        ),
+        (
+            ["/movies/Dune (2021) [tmdbid=438631]/[GroupA] Dune - 2021 [2160p].mkv", "/movies/Dune (2021) [tmdbid=438631]/[GroupB] Dune - 2021 [1080p].mkv"],
+            "code:DUNE-2021",
+            "media_id",
         ),
     ],
 )

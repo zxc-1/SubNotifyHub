@@ -354,6 +354,17 @@ def _guard_service(tmp_path: Path, kept: MediaFile, others: list[MediaFile]) -> 
         ("/tv/Show {tmdb-1399}/Season 1/Show.S01E02.2160p.mkv", "/tv/Show {tmdb-1399}/Season 1/Show.S01E03.1080p.mkv"),
         ("/tv/庆余年 [tmdbid=94029]/庆余年 第01集.2160p.mkv", "/tv/庆余年 [tmdbid=94029]/庆余年 第02集.1080p.mkv"),
         ("/tv/庆余年 {tmdb-94029}/Season 1/庆余年 第01集.mkv", "/tv/庆余年 {tmdb-94029}/Season 2/庆余年 第01集.mkv"),
+        # 多集合一 vs 单集、上 vs 下、整期 vs 上、日期不同
+        ("/tv/Show {tmdb-1399}/Season 1/Show.S01E01-E02.2160p.mkv", "/tv/Show {tmdb-1399}/Season 1/Show.S01E01.1080p.mkv"),
+        ("/tv/综艺 {tmdb-1000}/综艺 第3期上.mp4", "/tv/综艺 {tmdb-1000}/综艺 第3期下.mp4"),
+        ("/tv/综艺 {tmdb-1000}/综艺 第3期.mp4", "/tv/综艺 {tmdb-1000}/综艺 第3期上.mp4"),
+        ("/tv/快乐大本营 {tmdb-1000}/快乐大本营 20190504.mp4", "/tv/快乐大本营 {tmdb-1000}/快乐大本营 20190511.mp4"),
+        # 字幕组裸集号、季目录裸数字、正片 vs SP / 花絮
+        ("/anime/芙莉莲 {tmdb-209867}/[Group] 芙莉莲 - 01 [1080p].mkv", "/anime/芙莉莲 {tmdb-209867}/[Group] 芙莉莲 - 02 [1080p].mkv"),
+        ("/anime/芙莉莲 {tmdb-209867}/[Group][芙莉莲][01][1080P].mp4", "/anime/芙莉莲 {tmdb-209867}/[Group][芙莉莲][02][1080P].mp4"),
+        ("/tv/Show {tmdb-1399}/Season 1/01.mp4", "/tv/Show {tmdb-1399}/Season 1/02.mp4"),
+        ("/anime/芙莉莲 {tmdb-209867}/[Group] 芙莉莲 - 01 [1080p].mkv", "/anime/芙莉莲 {tmdb-209867}/[Group] 芙莉莲 - SP01 [1080p].mkv"),
+        ("/tv/快乐大本营 {tmdb-1000}/快乐大本营 20190504.mp4", "/tv/快乐大本营 {tmdb-1000}/快乐大本营 20190504 花絮.mp4"),
     ],
 )
 async def test_preview_blocks_file_that_is_another_episode_than_the_kept_file(tmp_path: Path, kept_path: str, other_path: str) -> None:
@@ -375,9 +386,20 @@ async def test_preview_blocks_file_that_is_another_episode_than_the_kept_file(tm
 
 
 @pytest.mark.asyncio
-async def test_preview_still_allows_other_version_of_the_kept_episode(tmp_path: Path) -> None:
-    kept = _owned_115_file("1001", "/tv/Show {tmdb-1399}/Season 1/Show.S01E02.2160p.mkv", recommended=True)
-    same_episode = _owned_115_file("1002", "/tv/Show {tmdb-1399}/Season 1/Show 第02集.1080p.mkv")
+@pytest.mark.parametrize(
+    ("kept_path", "other_path"),
+    [
+        ("/tv/Show {tmdb-1399}/Season 1/Show.S01E02.2160p.mkv", "/tv/Show {tmdb-1399}/Season 1/Show 第02集.1080p.mkv"),
+        # 同一集换了命名：季目录裸数字、字幕组方括号 vs 横杠、日期写法、范围写法
+        ("/tv/Show {tmdb-1399}/Season 1/Show.S01E01.2160p.mkv", "/tv/Show {tmdb-1399}/Season 1/01.mp4"),
+        ("/anime/芙莉莲 {tmdb-209867}/[Group] 芙莉莲 - 05 [2160p].mkv", "/anime/芙莉莲 {tmdb-209867}/[Group][芙莉莲][05][1080P].mp4"),
+        ("/tv/快乐大本营 {tmdb-1000}/快乐大本营 20190504.mp4", "/tv/快乐大本营 {tmdb-1000}/快乐大本营.2019-05-04.1080p.mp4"),
+        ("/tv/Show {tmdb-1399}/Season 1/Show.S01E01-E02.2160p.mkv", "/tv/Show {tmdb-1399}/Season 1/Show.S01E01E02.1080p.mkv"),
+    ],
+)
+async def test_preview_still_allows_other_version_of_the_kept_episode(tmp_path: Path, kept_path: str, other_path: str) -> None:
+    kept = _owned_115_file("1001", kept_path, recommended=True)
+    same_episode = _owned_115_file("1002", other_path)
     service = _guard_service(tmp_path, kept, [same_episode])
 
     plan = await service.preview(CleanRequest(file_ids=(same_episode.file_id,), action="trash", local_action="none", task_id="scan-1"))

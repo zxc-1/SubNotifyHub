@@ -3,61 +3,160 @@
 一整部剧共用一个 tmdb id，只按 media_id 分组会把不同的集当成同一作品的多个版本，
 清理时把别的集移进回收站。这里从文件名（必要时从所在目录）认出季号和集号：
 
-- SxxExx（S01E02 / s1e2 / S01.E02 / S01 E02）
-- 第N集 / 第N话 / 第N話 / 第N期（N 可以是阿拉伯数字或中文数字）
-- EPnn / Enn（前面不能紧贴字母，避免 WALL-E、REMUX 这类误判）
+- SxxExx（S01E02 / s1e2 / S01.E02 / S01 E02），多集合一 S01E01-E02 / S01E01E02 / S01E01-02
+- 第N集 / 第N话 / 第N話 / 第N期（N 可以是阿拉伯数字或中文数字），第01-02集，第N期上 / 中 / 下
+- EPnn / Enn（前面不能紧贴字母，避免 WALL-E、REMUX 这类误判），EP01-02
+- 按日期编号：20190504 / 2019-05-04 / 2019.5.4 / 2019年5月4日；「第N期」带日期时集号和日期都记
+- 字幕组裸集号：「剧名 - 01 [1080p]」「[剧名][01][1080P]」，含 SP / OVA 前缀
+- 季目录（Season 1 / S01 / 第二季 / Specials）里只有裸数字的文件：「01.mp4」「剧名 01.mkv」
 - 季号：文件名里的 Sxx / Season x / 第x季，其次所在目录与上一层目录
 
 认不出季号时用所在目录名区分（如「第一部 / 第二部」），同一集号在不同目录不当成同一集。
+花絮、预告、SP、OVA 这类附加内容记成变体，和同号正片不是同一份内容。裸数字只在去掉分辨率、
+编码、声道、年份和剧名里的数字后恰好剩一个候选时才认：宁可认不出，也不把两集认成同一集。
 """
 
 from __future__ import annotations
 
+import calendar
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
 
 _CN_NUMERALS = "零〇一二两三四五六七八九十百千"
 _CN_DIGIT_VALUES = {"零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
 _CN_UNIT_VALUES = {"十": 10, "百": 100, "千": 1000}
+_CN_NUMBER = r"\d{1,4}|[" + _CN_NUMERALS + r"]{1,6}"
+# 多集合一的最后一集最多比第一集大这么多，超出的（S01E01-2023）当成年份等别的数字
+_MAX_RANGE_SPAN = 100
 
 _SXXEXX_RE = re.compile(r"[Ss](\d{1,3})[\s._-]*[Ee](\d{1,4})")
 # 「第一集团军」这类片名里的「集团」不是集号
-_CN_EPISODE_RE = re.compile(r"第\s*(\d{1,4}|[" + _CN_NUMERALS + r"]{1,6})\s*[集话話期](?!团)")
+_CN_EPISODE_RE = re.compile(r"第\s*(" + _CN_NUMBER + r")(?:\s*[-~至到]\s*(" + _CN_NUMBER + r"))?\s*([集话話期])(?!团)")
 _EPISODE_RE = re.compile(r"(?<![A-Za-z])(?:EP[\s._-]*|E)(\d{1,4})(?![A-Za-z0-9])", re.IGNORECASE)
 # DTS5.1 这类音轨标记前面紧贴字母，不能当成季号
 _SEASON_RE = re.compile(r"(?<![A-Za-z0-9])(?:Season[\s._-]*|S)(\d{1,3})(?!\d)", re.IGNORECASE)
 _CN_SEASON_RE = re.compile(r"第\s*(\d{1,3}|[" + _CN_NUMERALS + r"]{1,4})\s*季")
+# 多集合一文件后半段：-E02 / E02 / -02 / .E10 / -S01E02 / .S01E02；后面紧跟字母或数字的（-1080p、-10bit）不算
+_RANGE_TAIL_RE = re.compile(r"(?:[-~]|\.(?=[SsEe]\d)|(?=[Ee]\d))(?:[Ss](\d{1,3})[\s._-]*)?(?:[Ee][Pp]?)?(\d{1,4})(?:v\d+)?(?![A-Za-z0-9])")
+# 第N期上 / 第N期(上) / 第N期（上集）/ 第N期 下半场；「上海站」「中国行」「下午茶」不是上下集
+_PART_RE = re.compile(r"[\s._-]*(?:[(（【\[]\s*([上中下])\s*集?\s*[)）】\]]|([上中下])(?:集|半场|半部|篇)?(?![一-鿿]))")
+# 中间隔着分辨率、日期时（第3期 1080p 上 / 第3期 20240503 下），前后都不贴着汉字的上 / 中 / 下也算：
+# 认漏了上下集会把两半当成同一集的两个版本，宁可多拆一组
+_LOOSE_PART_RE = re.compile(r"[(（【\[]\s*([上中下])\s*集?\s*[)）】\]]|(?<![一-鿿])([上中下])(?:集|半场|半部|篇)?(?![一-鿿])")
+_AIR_DATE_SUFFIX_RE = re.compile(r"^\s*期")
+_COMPACT_DATE_RE = re.compile(r"(?<!\d)(?P<year>(?:19|20)\d{2})(?P<month>0[1-9]|1[0-2])(?P<day>0[1-9]|[12]\d|3[01])(?!\d)")
+_SEPARATED_DATE_RE = re.compile(r"(?<!\d)(?P<year>(?:19|20)\d{2})(?P<sep>[-._])(?P<month>1[0-2]|0?[1-9])(?P=sep)(?P<day>3[01]|[12]\d|0?[1-9])(?!\d)")
+_CN_DATE_RE = re.compile(r"(?P<year>(?:19|20)\d{2})\s*年\s*(?P<month>\d{1,2})\s*月\s*(?P<day>\d{1,2})\s*[日号號]")
+_AIR_DATE_PATTERNS = (_COMPACT_DATE_RE, _SEPARATED_DATE_RE, _CN_DATE_RE)
+
+_VIDEO_EXT_RE = re.compile(r"\.(?:mkv|mp4|avi|ts|m2ts|rmvb|flv|wmv|mov|webm|iso|strm)(?:\.strm)?$", re.IGNORECASE)
+# 字幕组的 CRC32 校验码（[A1B2C3D4]）：至少有一个字母，纯数字的（[20190504]）可能是日期
+_CRC_RE = re.compile(r"[\[(](?=[0-9A-Fa-f]{0,7}[A-Fa-f])[0-9A-Fa-f]{8}[\])]")
+# 字幕组裸集号「剧名 - 01 [1080p]」「剧名 - SP01」「剧名 - 12 END」
+_DASH_NUMBER_RE = re.compile(r"(?<=\s)-\s+(?:(SP|OVA|OAD|ONA)\s*)?(\d{1,4})(?:v\d+)?(?:\s*END)?(?=\s|[\[(【（]|$)", re.IGNORECASE)
+# 方括号裸集号「[剧名][01][1080P]」；分辨率都带 p，方括号里的裸 1080 是集号
+_BRACKET_NUMBER_RE = re.compile(r"[\[【]\s*(?:(SP|OVA|OAD|ONA)\s*)?(\d{1,4})(?:v\d+)?(?:\s*END)?\s*[\]】]", re.IGNORECASE)
+# 合集「- 01 ~ 12」不是单集
+_BATCH_TAIL_RE = re.compile(r"\s*[~～]\s*\d")
+
+_CJK_VARIANT_WORDS = "花絮|彩蛋|预告|預告|片花|加更|番外|特辑|特輯|特别篇|特別篇|幕后|幕後|纯享|純享|精华|精華|精编|会员|會員|先导"
+_EN_VARIANT_WORDS = (
+    r"SP|OVA|OAD|ONA|NCOP|NCED|Specials?|Extras?|Bonus|Menu|Preview|Trailer|Teaser|Sample|Featurette|Interview|Deleted"
+    r"|Behind[\s._-]?the[\s._-]?Scenes"
+)
+_CJK_VARIANT_RE = re.compile("(" + _CJK_VARIANT_WORDS + ")")
+_EN_VARIANT_RE = re.compile(r"(?<![A-Za-z])(" + _EN_VARIANT_WORDS + r")(?![A-Za-z])", re.IGNORECASE)
+# 整个方括号就是附加内容标记：[OVA] / [SP] / [花絮]；[幕后之王] 这种剧名不算
+_VARIANT_TAG_RE = re.compile(r"\s*(?:" + _CJK_VARIANT_WORDS + "|" + _EN_VARIANT_WORDS + r")\s*", re.IGNORECASE)
+_VARIANT_ALIASES = {"預告": "预告", "特輯": "特辑", "特別篇": "特别篇", "幕後": "幕后", "純享": "纯享", "精華": "精华", "會員": "会员"}
+
+_LEADING_TAG_RE = re.compile(r"^\s*[\[【][^\]】]*[\]】]")
+_TAG_RE = re.compile(r"[\[【]([^\]】]*)[\]】]")
+# 目录名里的年份、tmdb id、[tmdbid=…] 这类标签，比对剧名前去掉
+_TITLE_TAG_RE = re.compile(r"[(\[{【（][^)\]}】）]*[)\]}】）]")
+_TITLE_SPLIT_RE = re.compile(r"[\s._-]+")
+
+_CN_SEASON = r"第\s*(?:\d{1,3}|[" + _CN_NUMERALS + r"]{1,4})\s*季"
+# 季目录：Season 1 / S01 / 第二季，前面可带剧名，后面可带（年份）/ [标签]；Disc 1、Extras 不是
+_SEASON_DIR_RE = re.compile(
+    r"(?:.*?(?:[\s._-]|(?=第)))?(?:Season[\s._-]*\d{1,3}|S\d{1,3}|" + _CN_SEASON + r")"
+    r"(?:[\s._-]*(?:\(\d{4}\)|（\d{4}）|\[[^\]]*\]|【[^】]*】))*",
+    re.IGNORECASE,
+)
+_SPECIALS_DIR_RE = re.compile(r"(?:.*?[\s._-])?(?:Specials?|SPs?|特别篇|特別篇|番外篇?)", re.IGNORECASE)
+# 裸数字之外的技术参数：分辨率、编码、位深、帧率、体积、码率、尺寸、声道（AAC2.0 / DDP5.1 / 7.1.4）
+_TECH_RE = re.compile(
+    r"(?<![A-Za-z0-9])(?:\d{3,4}[pi]|[248]k|[xh]\.?26[45]|\d{1,2}-?bit|\d{2,3}(?:\.\d{1,3})?fps|\d+(?:\.\d+)?(?:gb|mb|mbps|kbps)|\d{3,4}x\d{3,4})"
+    r"(?![A-Za-z0-9])|(?<!\d)(?<!\d\.)\d\.\d(?:\.\d)?(?!\d)|\d+帧",
+    re.IGNORECASE,
+)
+_VERSION_RE = re.compile(r"(?<=\d)v\d{1,2}(?![A-Za-z0-9])", re.IGNORECASE)
+_SEASON_TOKEN_RE = re.compile(r"(?<![A-Za-z0-9])(?:Season[\s._-]*\d{1,3}|S\d{1,3})(?![A-Za-z0-9])|" + _CN_SEASON, re.IGNORECASE)
+_CJK_DIGIT_BOUNDARY_RE = re.compile(r"(?<=[一-鿿])(?=\d)|(?<=\d)(?=[一-鿿])")
+_TOKEN_SPLIT_RE = re.compile(r"[\s._\[\]()【】（）{}]+")
 
 
 @dataclass(frozen=True, slots=True)
 class EpisodeIdentity:
-    """一集的身份：集号 + 季号；季号认不出时记下所在目录，用来区分同号的不同分季目录。"""
+    """一集的身份：集号或播出日期 + 季号；季号认不出时记下所在目录，用来区分同号的不同分季目录。
 
-    episode: int
+    last_episode 是多集合一文件的最后一集，part 是「第N期上 / 中 / 下」，variant 是花絮、SP、OVA
+    这类附加内容；三者任意一个不同，都不是同一份内容。
+    """
+
+    episode: int | None = None
     season: int | None = None
     scope: str = ""
+    last_episode: int | None = None
+    air_date: str | None = None
+    part: str = ""
+    variant: str = ""
+
+    def __post_init__(self) -> None:
+        if self.episode is None and self.air_date is None:
+            raise ValueError("EpisodeIdentity 需要集号或播出日期")
 
     @property
     def marker(self) -> str:
-        """SxxExx 标记；季号认不出时为空。"""
-        return f"S{self.season:02d}E{self.episode:02d}" if self.season is not None else ""
+        """单集的 SxxExx 标记；季号认不出、多集合一、按日期、上下集、附加内容时为空。"""
+        if self.season is None or self.episode is None or self.last_episode is not None or self.air_date is not None:
+            return ""
+        if self.part or self.variant:
+            return ""
+        return f"S{self.season:02d}E{self.episode:02d}"
 
     @property
     def group_key(self) -> str:
         """分组键：键相同才可能是同一集的不同版本。"""
-        return self.marker or f"E{self.episode:02d}@{self.scope}"
+        label = self._label()
+        return label if self.season is not None else f"{label}@{self.scope}"
+
+    def _label(self) -> str:
+        label = f"S{self.season:02d}" if self.season is not None else ""
+        if self.episode is not None:
+            label += f"E{self.episode:02d}"
+        if self.last_episode is not None:
+            label += f"-E{self.last_episode:02d}"
+        if self.air_date is not None:
+            label += f"{'.' if self.episode is not None else ''}D{self.air_date}"
+        if self.part:
+            label += f"-{self.part}"
+        if self.variant:
+            label += f"#{self.variant}"
+        return label
 
     def differs_from(self, other: EpisodeIdentity) -> bool:
-        """能断定是另一集：集号不同，或两边季号都认得出且不同。"""
-        if self.episode != other.episode:
-            return True
-        return self.season is not None and other.season is not None and self.season != other.season
+        """能断定是另一集：两边都认得出的季号 / 集号 / 日期不同，或者多集范围、上下集、附加内容不同。"""
+        for mine, theirs in ((self.season, other.season), (self.episode, other.episode), (self.air_date, other.air_date)):
+            if mine is not None and theirs is not None and mine != theirs:
+                return True
+        return (self.last_episode, self.part, self.variant) != (other.last_episode, other.part, other.variant)
 
 
 def parse_episode_identity(path: str, name: str = "") -> EpisodeIdentity | None:
-    """从路径认出集号，路径认不出时再看文件名；都认不出（电影、花絮）返回 None。"""
+    """从路径认出集号，路径认不出时再看文件名；都认不出（电影、没有集号的花絮）返回 None。"""
     identity = _identity_from_segments(_segments(path))
     if identity is None and name and name != path:
         identity = _identity_from_segments(_segments(name))
@@ -104,47 +203,260 @@ def _path_from_url(url: str) -> str:
 
 
 def _identity_from_segments(segments: list[str]) -> EpisodeIdentity | None:
-    # 集号优先认文件名；文件名没有时（一集一个目录，如 Show.S01E02/video.mkv）认所在目录名。
+    # 集号优先认文件名；文件名没有时（一集一个目录，如 Show.S01E02/video.mkv）认所在目录名，
+    # 目录名只认 SxxExx / 第N集 / EPnn 这类明确写出集号的写法。
+    if not segments:
+        return None
     file_index = len(segments) - 1
-    for index in (file_index, file_index - 1):
-        if index < 0:
-            return None
-        season, episode = _season_episode(segments[index])
-        if episode is not None:
-            return _identity(episode, season, segments[max(0, index - 2) : index][::-1])
-    return None
+    containers = segments[max(0, file_index - 2) : file_index][::-1]
+    identity = _file_identity(_clean_stem(segments[file_index]), containers)
+    if identity is not None:
+        return _with_context(identity, containers)
+    if file_index < 1:
+        return None
+    folder_containers = segments[max(0, file_index - 3) : file_index - 1][::-1]
+    identity = _strong_identity(segments[file_index - 1], folder_containers)
+    return _with_context(identity, folder_containers) if identity is not None else None
 
 
-def _identity(episode: int, season: int | None, containers: list[str]) -> EpisodeIdentity:
+def _with_context(identity: EpisodeIdentity, containers: list[str]) -> EpisodeIdentity:
     # 季号优先认文件名，其次往上两层目录（Season 1/、Season 1/Disc 1/）
+    if identity.season is not None:
+        return identity
     for folder in containers:
-        if season is not None:
-            break
         season = _season(folder)
-    if season is not None:
-        return EpisodeIdentity(episode=episode, season=season)
+        if season is not None:
+            return replace(identity, season=season)
     scope = containers[0] if containers else ""
-    return EpisodeIdentity(episode=episode, scope=" ".join(scope.split()).lower())
+    return replace(identity, scope=" ".join(scope.split()).lower())
 
 
-def _season_episode(text: str) -> tuple[int | None, int | None]:
+def _clean_stem(segment: str) -> str:
+    """去掉视频扩展名（含 .mkv.strm）和字幕组 CRC32 校验码。"""
+    return _CRC_RE.sub(" ", _VIDEO_EXT_RE.sub("", segment))
+
+
+def _file_identity(stem: str, containers: list[str]) -> EpisodeIdentity | None:
+    # 字幕组裸集号排在日期前面：番剧文件名里带的首播日期不能顶掉集号（同一天连播两集）
+    return (
+        _strong_identity(stem, containers)
+        or _dash_identity(stem, containers)
+        or _bracket_identity(stem, containers)
+        or _air_date_identity(stem, containers)
+        or _season_dir_identity(stem, containers)
+    )
+
+
+def _strong_identity(text: str, containers: list[str]) -> EpisodeIdentity | None:
+    """明确写出集号的写法：SxxExx、第N集 / 话 / 期、EPnn；这几种不认附加内容标记。"""
     match = _SXXEXX_RE.search(text)
     if match:
-        return int(match.group(1)), int(match.group(2))
-    episode = _episode(text)
-    if episode is None:
-        return None, None
-    return _season(text), episode
+        season, episode = int(match.group(1)), int(match.group(2))
+        return EpisodeIdentity(episode=episode, season=season, last_episode=_range_end(text, match.end(), episode, season))
+    return _cn_identity(text, containers) or _ep_identity(text)
 
 
-def _episode(text: str) -> int | None:
+def _range_end(text: str, pos: int, first: int, season: int | None) -> int | None:
+    """多集合一的最后一集：E01-E02 / E01E02 / E01-02 / E01.S01E02；每一集要比前一集大，跨度不超过上限。"""
+    last: int | None = None
+    previous = first
+    while True:
+        match = _RANGE_TAIL_RE.match(text, pos)
+        if match is None:
+            return last
+        tail_season = match.group(1)
+        number = int(match.group(2))
+        if (tail_season is not None and int(tail_season) != season) or not previous < number <= first + _MAX_RANGE_SPAN:
+            return last
+        last = previous = number
+        pos = match.end()
+
+
+def _cn_identity(text: str, containers: list[str]) -> EpisodeIdentity | None:
     match = _CN_EPISODE_RE.search(text)
-    if match:
-        number = _number(match.group(1))
-        if number is not None:
-            return number
+    if match is None:
+        return None
+    episode = _number(match.group(1))
+    if episode is None:
+        return None
+    tail = text[match.end() :]
+    # 「第N期」常和播出日期一起出现：第3期 20240503 和第3期 20240504 是两期
+    air_date = _find_air_date(text)[0] if match.group(3) == "期" else None
+    return EpisodeIdentity(
+        episode=episode,
+        season=_season(text),
+        last_episode=_cn_range_end(episode, match.group(2)),
+        air_date=air_date,
+        part=_part(tail),
+        variant=_variant_label([*_head_labels(text[: match.start()], containers), *_variant_matches(tail)]),
+    )
+
+
+def _cn_range_end(first: int, token: str | None) -> int | None:
+    last = _number(token) if token else None
+    if last is None or not first < last <= first + _MAX_RANGE_SPAN:
+        return None
+    return last
+
+
+def _ep_identity(text: str) -> EpisodeIdentity | None:
     match = _EPISODE_RE.search(text)
-    return int(match.group(1)) if match else None
+    if match is None:
+        return None
+    episode = int(match.group(1))
+    season = _season(text)
+    return EpisodeIdentity(episode=episode, season=season, last_episode=_range_end(text, match.end(), episode, season))
+
+
+def _air_date_identity(stem: str, containers: list[str]) -> EpisodeIdentity | None:
+    """按日期编号的综艺：快乐大本营 20190504 / 2019-05-04 / 2019年5月4日，后面可带「期」和上下集。"""
+    air_date, match = _find_air_date(stem)
+    if air_date is None or match is None:
+        return None
+    tail = _AIR_DATE_SUFFIX_RE.sub("", stem[match.end() :], count=1)
+    return EpisodeIdentity(
+        air_date=air_date,
+        season=_season(stem),
+        part=_part(tail),
+        variant=_variant_label([*_head_labels(stem[: match.start()], containers), *_variant_matches(tail)]),
+    )
+
+
+def _find_air_date(text: str) -> tuple[str | None, re.Match[str] | None]:
+    for pattern in _AIR_DATE_PATTERNS:
+        for match in pattern.finditer(text):
+            air_date = _valid_date(match)
+            if air_date:
+                return air_date, match
+    return None, None
+
+
+def _valid_date(match: re.Match[str]) -> str:
+    """真实存在的日期才算（20191304、2019-02-31 不算），统一成 YYYY-MM-DD。"""
+    year, month, day = int(match.group("year")), int(match.group("month")), int(match.group("day"))
+    if not 1 <= month <= 12 or not 1 <= day <= calendar.monthrange(year, month)[1]:
+        return ""
+    return f"{year:04d}-{month:02d}-{day:02d}"
+
+
+def _dash_identity(stem: str, containers: list[str]) -> EpisodeIdentity | None:
+    """字幕组裸集号：「剧名 - 01 [1080p]」「剧名 - SP01」「剧名 - 12 END」；合集「- 01 ~ 12」不认。"""
+    matches = list(_DASH_NUMBER_RE.finditer(stem))
+    if any(_BATCH_TAIL_RE.match(stem, match.end()) for match in matches):
+        return None
+    return _bare_identity(stem, [match for match in matches if _plausible_bare(match)], containers)
+
+
+def _bracket_identity(stem: str, containers: list[str]) -> EpisodeIdentity | None:
+    """方括号裸集号：「[剧名][01][1080P]」；最前面的方括号是字幕组或合集序号，不算。"""
+    matches = [match for match in _BRACKET_NUMBER_RE.finditer(stem) if stem[: match.start()].strip() and _plausible_bare(match)]
+    return _bare_identity(stem, matches, containers)
+
+
+def _plausible_bare(match: re.Match[str]) -> bool:
+    """年份不是集号；没有 SP / OVA 前缀的一位数（Avengers - 4）多半是片名的一部分。"""
+    number = match.group(2)
+    return not _is_year(number) and (bool(match.group(1)) or len(number) >= 2)
+
+
+def _bare_identity(stem: str, matches: list[re.Match[str]], containers: list[str]) -> EpisodeIdentity | None:
+    """恰好一个候选（同一集号重复出现算一个）才认；两个以上不同候选时宁可认不出。"""
+    candidates = {(int(match.group(2)), (match.group(1) or "").upper()) for match in matches}
+    if len(candidates) != 1:
+        return None
+    match = matches[0]
+    labels = [match.group(1) or "", *_head_labels(stem[: match.start()], containers), *_variant_matches(stem[match.end() :])]
+    return EpisodeIdentity(episode=int(match.group(2)), season=_season(stem), variant=_variant_label(labels))
+
+
+def _head_labels(head: str, containers: list[str]) -> list[str]:
+    """集号前面的附加内容标记：[OVA] 这种整个方括号，或去掉剧名后剩下的 OVA / 花絮；字幕组和剧名里的关键字不算。"""
+    head = _LEADING_TAG_RE.sub("", head, count=1)
+    labels = [tag for tag in _TAG_RE.findall(head) if _VARIANT_TAG_RE.fullmatch(tag)]
+    plain = _normalized_title(_TAG_RE.sub(" ", head))
+    for folder in containers:
+        title = _normalized_title(_TITLE_TAG_RE.sub(" ", folder))
+        if title and plain.startswith(title):
+            plain = plain[len(title) :]
+            break
+    return labels + _variant_matches(plain)
+
+
+def _normalized_title(text: str) -> str:
+    return " ".join(part for part in _TITLE_SPLIT_RE.split(text.lower()) if part)
+
+
+def _variant_matches(text: str) -> list[str]:
+    return [*_CJK_VARIANT_RE.findall(text), *_EN_VARIANT_RE.findall(text)]
+
+
+def _variant_label(labels: list[str]) -> str:
+    """附加内容标签：统一大小写、繁简和单复数后去重排序，用 + 连起来。"""
+    return "+".join(sorted({_normalize_variant(label) for label in labels if label.strip()}))
+
+
+def _normalize_variant(label: str) -> str:
+    text = re.sub(r"[\s._-]+", "", label).lower()
+    text = _VARIANT_ALIASES.get(text, text)
+    return text[:-1] if text in {"specials", "extras"} else text
+
+
+def _season_dir_identity(stem: str, containers: list[str]) -> EpisodeIdentity | None:
+    """季目录里只有裸数字的文件：「Season 1/01.mp4」「第二季/庆余年 03.mkv」；去掉剧名后要恰好剩一个数字。"""
+    dir_season = _season_dir(containers[0]) if containers else None
+    if dir_season is None:
+        return None
+    tokens = _drop_title(_bare_tokens(stem), containers)
+    numbers = [index for index, token in enumerate(tokens) if _is_bare_number(token)]
+    if len(numbers) != 1:
+        return None
+    index = numbers[0]
+    stem_season = _season(stem)
+    rest = " ".join(tokens[:index] + tokens[index + 1 :])
+    return EpisodeIdentity(
+        episode=int(tokens[index]),
+        season=stem_season if stem_season is not None else dir_season,
+        variant=_variant_label(_variant_matches(rest)),
+    )
+
+
+def _season_dir(folder: str) -> int | None:
+    """季目录的季号：Season 1 / S01 / 第二季 / 剧名 第二季；Specials / SP 是第 0 季。"""
+    name = " ".join(folder.split())
+    if _SPECIALS_DIR_RE.fullmatch(name):
+        return 0
+    if not _SEASON_DIR_RE.fullmatch(name):
+        return None
+    return _season(name)
+
+
+def _drop_title(tokens: list[str], containers: list[str]) -> list[str]:
+    """剧名本身是数字（24、1883）时先去掉剧名再数：比对上一层剧目录名，其次季目录名里季号前面的部分。"""
+    lowered = [token.lower() for token in tokens]
+    for folder in (*containers[1:2], *containers[:1]):
+        title = [token.lower() for token in _bare_tokens(_TITLE_TAG_RE.sub(" ", folder))]
+        if title and lowered[: len(title)] == title:
+            return tokens[len(title) :]
+    return tokens
+
+
+def _bare_tokens(text: str) -> list[str]:
+    """去掉技术参数、版本号和季号后切成词，中文和数字之间也切开（庆余年03 → 庆余年 03）。"""
+    text = _SEASON_TOKEN_RE.sub(" ", _VERSION_RE.sub("", _TECH_RE.sub(" ", text)))
+    return [token for token in _TOKEN_SPLIT_RE.split(_CJK_DIGIT_BOUNDARY_RE.sub(" ", text)) if token]
+
+
+def _is_bare_number(token: str) -> bool:
+    return token.isascii() and token.isdigit() and len(token) <= 4 and not _is_year(token)
+
+
+def _is_year(token: str) -> bool:
+    return len(token) == 4 and token[:2] in {"19", "20"}
+
+
+def _part(text: str) -> str:
+    match = _PART_RE.match(text) or _LOOSE_PART_RE.search(text)
+    return (match.group(1) or match.group(2)) if match else ""
 
 
 def _season(text: str) -> int | None:
