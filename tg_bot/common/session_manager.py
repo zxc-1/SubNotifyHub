@@ -9,6 +9,7 @@ SessionManager centralizes:
 - cleanup policy
 - owner (chat_id/user_id) validation
 - expired => clear keyboard (best-effort)
+- handled (popped) => remembered for 30 minutes, late taps only get "已处理过"
 
 Implementation is intentionally tiny and dependency-light.
 """
@@ -32,7 +33,13 @@ biz = get_biz_logger(__name__)
 
 AnswerFn = Callable[[str, str, bool], Awaitable[None]]
 ClearKbFn = Callable[[int, int], Awaitable[None]]
+ExpiredFn = Callable[[], Awaitable[Any]]
 _MISSING = object()
+
+# 被 pop 删掉的会话记 30 分钟「已处理」（进程内）。删会话的都是「这一步做完了」：提交、取消、登录成功、选好登录方式。
+# 之后排队到的点击不能按过期处理：清键盘会清掉回执上新换的按钮，调用方的「已过期」改写会盖掉回执，原消息已删时还会改发一条新消息。
+HANDLED_TTL_SEC = 30 * 60
+HANDLED_TEXT = "已处理过，无需再点"
 
 
 class _PersistentSessionData(dict):
@@ -105,6 +112,7 @@ class SessionManager:
         scan_cap_per_cleanup: int = 800,
     ) -> None:
         self._items: Dict[str, SessionItem] = {}
+        self._handled: Dict[str, float] = {}
         self._lock = threading.Lock()
         self._cleanup_interval_sec = float(cleanup_interval_sec)
         self._scan_cap_per_cleanup = int(scan_cap_per_cleanup)
@@ -207,6 +215,8 @@ class SessionManager:
         )
         with self._lock:
             self._items[self._key(it.scope, it.token)] = it
+            # 同一个 token 重新建了会话（有的功能按聊天 / 用户生成固定 token），之前的「已处理」作废
+            self._handled.pop(self._key(it.scope, it.token), None)
 
         if self._use_sqlite():
             try:
@@ -353,9 +363,12 @@ class SessionManager:
         return None
 
     def pop(self, scope: str, token: str) -> Optional[SessionItem]:
+        """删掉会话；真删掉了内存里的会话时记为「已处理」（删一个本来就没有的 token 不算）。"""
         k = self._key(str(scope or "").strip() or "default", str(token or "").strip())
         with self._lock:
             it = self._items.pop(k, None)
+            if it is not None:
+                self._mark_handled_locked(k)
         if self._use_sqlite():
             try:
                 sessions_tbl.delete_session(str(scope or "").strip() or "default", str(token or "").strip())
@@ -366,6 +379,19 @@ class SessionManager:
                 )
                 pass
         return it
+
+    def _mark_handled_locked(self, key: str) -> None:
+        now = self._now()
+        for stale in [k for k, at in self._handled.items() if now - at > HANDLED_TTL_SEC]:
+            self._handled.pop(stale, None)
+        self._handled[key] = now
+
+    def was_handled(self, scope: str, token: str) -> bool:
+        """会话是不是在 30 分钟内被 pop 删掉的（已处理），而不是过期或从没建过。"""
+        k = self._key(str(scope or "").strip() or "default", str(token or "").strip())
+        with self._lock:
+            at = self._handled.get(k)
+        return at is not None and self._now() - at <= HANDLED_TTL_SEC
 
     def set_data(self, scope: str, token: str, data: Dict[str, Any]) -> bool:
         it = self.get_item(scope, token, touch=True)
@@ -421,67 +447,39 @@ class SessionManager:
         clear_on_expire: bool = True,
         touch: bool = True,
         show_alert: bool = False,
+        on_expired: Optional[ExpiredFn] = None,
     ) -> Optional[Dict[str, Any]]:
         """Validate session for a callback query.
 
-        - missing/expired: answer + (optional) clear keyboard
-        - owner mismatch: answer forbid
+        拿不到会话时返回 None，并且已经回过提示：
+        - 没有 token：回「无效」；
+        - 已处理（30 分钟内被 pop 删掉的）：只回「已处理过，无需再点」，不清键盘、不调 on_expired；
+        - 过期 / 从没建过：回 expire_text，按 clear_on_expire 清键盘，再调 on_expired（调用方要把消息改成过期提示就放这里）；
+        - 别人点的：弹 forbid_text，不碰消息。
         """
+        reply = _CallbackReply(qid=str(qid or ""), answer_cb=answer_cb, clear_keyboard=clear_keyboard, chat_id=chat_id, message_id=message_id)
         tok = str(token or "").strip()
         if not tok:
-            try:
-                await answer_cb(str(qid or ""), "无效", bool(show_alert))
-            except Exception:
-                biz.detail(
-                    "ℹ️ 回调应答失败：无法向用户发送无效会话提示。可能原因：网络连接问题或 Telegram API 限流。影响：用户可能看不到提示信息",
-                    exc_info=True,
-                )
-                pass
+            await reply.answer("无效", show_alert, failure=_INVALID_ANSWER_FAILED)
             return None
 
         it = self.get_item(scope, tok, touch=False)
         if not it:
-            try:
-                await answer_cb(str(qid or ""), str(expire_text or "已过期"), bool(show_alert))
-            except Exception:
-                biz.detail(
-                    "ℹ️ 过期回调应答失败：无法向用户发送会话过期提示。可能原因：网络连接问题或 Telegram API 限流。影响：用户可能看不到过期提示",
-                    exc_info=True,
-                )
-                pass
-            if clear_on_expire:
-                try:
-                    await clear_keyboard(int(chat_id or 0), int(message_id or 0))
-                except Exception:
-                    biz.detail(
-                        "ℹ️ 清除过期会话键盘失败：无法移除消息的内联键盘。可能原因：消息已被删除或不是机器人发送的消息。影响：过期的按钮可能仍然可点击",
-                        exc_info=True,
-                    )
-                    pass
+            await self._reject_missing(
+                scope, tok, reply, expire_text=expire_text, clear_on_expire=clear_on_expire, show_alert=show_alert, on_expired=on_expired
+            )
             return None
 
         if int(it.chat_id or 0) != int(chat_id or 0) or int(it.user_id or 0) != int(user_id or 0):
-            try:
-                await answer_cb(str(qid or ""), str(forbid_text or "无权限"), True)
-            except Exception:
-                biz.detail(
-                    "ℹ️ 权限拒绝回调应答失败：无法向用户发送无权限提示。可能原因：网络连接问题或 Telegram API 限流。影响：用户可能看不到权限拒绝提示",
-                    exc_info=True,
-                )
-                pass
+            await reply.answer(str(forbid_text or "无权限"), True, failure=_FORBID_ANSWER_FAILED)
             return None
 
         if touch:
             touched = self.get_item(scope, tok, touch=True)
             if not touched:
-                try:
-                    await answer_cb(str(qid or ""), str(expire_text or "已过期"), bool(show_alert))
-                except Exception:
-                    biz.detail(
-                        "ℹ️ 过期回调应答失败：无法向用户发送会话过期提示。可能原因：网络连接问题或 Telegram API 限流。影响：用户可能看不到过期提示",
-                        exc_info=True,
-                    )
-                    pass
+                await self._reject_missing(
+                    scope, tok, reply, expire_text=expire_text, clear_on_expire=clear_on_expire, show_alert=show_alert, on_expired=on_expired
+                )
                 return None
             it = touched
 
@@ -491,6 +489,56 @@ class SessionManager:
             it.message_id = int(message_id)
 
         return _PersistentSessionData(self, it.scope, it.token, it.data)
+
+    async def _reject_missing(
+        self,
+        scope: str,
+        token: str,
+        reply: "_CallbackReply",
+        *,
+        expire_text: str,
+        clear_on_expire: bool,
+        show_alert: bool,
+        on_expired: Optional[ExpiredFn],
+    ) -> None:
+        if self.was_handled(scope, token):
+            await reply.answer(HANDLED_TEXT, show_alert, failure=_HANDLED_ANSWER_FAILED)
+            return
+        await reply.answer(str(expire_text or "已过期"), show_alert, failure=_EXPIRED_ANSWER_FAILED)
+        if clear_on_expire:
+            await reply.clear()
+        if on_expired is not None:
+            await on_expired()
+
+
+_INVALID_ANSWER_FAILED = "ℹ️ 回调应答失败：无法向用户发送无效会话提示。可能原因：网络连接问题或 Telegram API 限流。影响：用户可能看不到提示信息"
+_EXPIRED_ANSWER_FAILED = "ℹ️ 过期回调应答失败：无法向用户发送会话过期提示。可能原因：网络连接问题或 Telegram API 限流。影响：用户可能看不到过期提示"
+_HANDLED_ANSWER_FAILED = "ℹ️ 已处理回调应答失败：无法告诉用户这一步已经处理过。可能原因：网络连接问题或 Telegram API 限流。影响：用户只看到转圈，结果不受影响"
+_FORBID_ANSWER_FAILED = "ℹ️ 权限拒绝回调应答失败：无法向用户发送无权限提示。可能原因：网络连接问题或 Telegram API 限流。影响：用户可能看不到权限拒绝提示"
+
+
+@dataclass(frozen=True)
+class _CallbackReply:
+    qid: str
+    answer_cb: AnswerFn
+    clear_keyboard: ClearKbFn
+    chat_id: int
+    message_id: int
+
+    async def answer(self, text: str, show_alert: bool, *, failure: str) -> None:
+        try:
+            await self.answer_cb(self.qid, text, bool(show_alert))
+        except Exception:
+            biz.detail(failure, exc_info=True)
+
+    async def clear(self) -> None:
+        try:
+            await self.clear_keyboard(int(self.chat_id or 0), int(self.message_id or 0))
+        except Exception:
+            biz.detail(
+                "ℹ️ 清除过期会话键盘失败：无法移除消息的内联键盘。可能原因：消息已被删除或不是机器人发送的消息。影响：过期的按钮可能仍然可点击",
+                exc_info=True,
+            )
 
 
 # One global manager for all scopes.
