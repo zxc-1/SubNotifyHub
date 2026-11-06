@@ -45,6 +45,7 @@ class _FakeProgress:
         self.infos: list[str] = []
         self.done_fails: list[str] = []
         self.set_with_kb_calls: list[tuple[str, dict[str, Any] | None, int]] = []
+        self.finish_calls: list[tuple[str, dict[str, Any] | None, bool]] = []
         self.heartbeat_task = _FakeTask()
         self.heartbeat_stop = asyncio.Event()
         self.heartbeat_hint = ""
@@ -60,6 +61,10 @@ class _FakeProgress:
 
     async def set_with_kb(self, body: str, reply_markup: dict[str, Any] | None, *, throttle_ms: int = 900) -> None:
         self.set_with_kb_calls.append((body, reply_markup, throttle_ms))
+
+    async def finish_with_kb(self, body: str, reply_markup: dict[str, Any] | None, *, keep_title: bool = True) -> int:
+        self.finish_calls.append((body, reply_markup, keep_title))
+        return 11
 
     def start_heartbeat(self, *, interval_sec: float = 4.0, hint: str = "仍在处理中…") -> tuple[_FakeTask, asyncio.Event]:
         self.heartbeat_hint = hint
@@ -364,7 +369,11 @@ async def test_share_pick_commit_job_quick_sub_success_cleans_up_runtime(monkeyp
         share_code_hash="hash123",
     )
 
-    assert progress.set_with_kb_calls[0][0].startswith("✅ 已创建订阅")
+    # 结果作为最终回执写一次（之后心跳不再改它），不挂「⏳ 处理中」标题
+    assert progress.set_with_kb_calls == []
+    assert len(progress.finish_calls) == 1
+    assert progress.finish_calls[0][0].startswith("✅ 已创建订阅")
+    assert progress.finish_calls[0][1:] == ({"inline_keyboard": []}, False)
     assert progress.heartbeat_stop.is_set()
     assert progress.heartbeat_task.cancelled is True
     assert budget_task.cancelled is True
