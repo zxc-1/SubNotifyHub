@@ -36,6 +36,8 @@ class RapidPickJob:
     # bridge 整目录「整传」预览确认态：待确认的目录 ref/名称（None = 无待确认整传）。
     pending_dir_ref: str | None = None
     pending_dir_label: str | None = None
+    # 正在提交（提交 / 确认整传 / 整传）：这时清单上别的按钮一律不处理，免得重复提交、或把回执改回清单
+    claimed: bool = False
     created_at: float = field(default_factory=time.monotonic)
     updated_at: float = field(default_factory=time.monotonic)
 
@@ -73,6 +75,27 @@ def get_pick_job(token: str) -> RapidPickJob | None:
 
 def delete_pick_job(token: str) -> None:
     _JOBS.pop(str(token or ""), None)
+
+
+def claim_pick_job(token: str) -> bool:
+    """开始提交前占住选择会话；已经有人在提交（或会话不在了）返回 False。
+
+    检查和置位之间没有 await，同一事件循环里的两次点击不会同时拿到。
+    """
+    job = _JOBS.get(str(token or ""))
+    if job is None or job.claimed:
+        return False
+    job.claimed = True
+    _touch(job)
+    return True
+
+
+def release_pick_job(token: str) -> None:
+    """没有真正提交（只出了确认提示，或提交前就出错）时放开选择会话，让用户接着操作。"""
+    job = _JOBS.get(str(token or ""))
+    if job is not None:
+        job.claimed = False
+        _touch(job)
 
 
 def toggle_selection(token: str, ref: str) -> None:

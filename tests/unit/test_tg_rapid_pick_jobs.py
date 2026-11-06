@@ -75,3 +75,21 @@ async def test_selection_survives_directory_navigation() -> None:
     pick_jobs.toggle_selection(token, "sub-file")
 
     assert pick_jobs.get_pick_job(token).selected == {"root-file", "sub-file"}
+
+
+async def test_claim_succeeds_once_until_released() -> None:
+    token = pick_jobs.create_pick_job(chat_id=1, user_id=2, url="u", password=None)
+
+    assert pick_jobs.claim_pick_job(token) is True
+    assert pick_jobs.get_pick_job(token).claimed is True
+    assert pick_jobs.claim_pick_job(token) is False
+
+    pick_jobs.release_pick_job(token)
+    assert pick_jobs.get_pick_job(token).claimed is False
+    assert pick_jobs.claim_pick_job(token) is True
+
+
+async def test_claim_and_release_of_missing_job() -> None:
+    assert pick_jobs.claim_pick_job("missing") is False
+    pick_jobs.release_pick_job("missing")  # 会话已经没了：放开是空操作，不抛异常
+    assert pick_jobs.get_pick_job("missing") is None

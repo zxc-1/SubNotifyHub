@@ -56,8 +56,9 @@ def _patch_common(monkeypatch: pytest.MonkeyPatch, edits: list, sends: list) -> 
     async def _fake_answer(*_args: Any, **_kwargs: Any) -> None:
         return None
 
-    async def _fake_edit(chat_id: int, message_id: int, text: str, **kwargs: Any) -> None:
+    async def _fake_edit(chat_id: int, message_id: int, text: str, **kwargs: Any) -> bool:
         edits.append((text, kwargs.get("reply_markup")))
+        return True
 
     async def _fake_send(chat_id: int, text: str, **_kwargs: Any) -> None:
         sends.append(text)
@@ -302,8 +303,9 @@ async def test_guangya_picker_drills_into_dynamic_directory(monkeypatch: pytest.
     async def _fake_answer(*_args: Any, **_kwargs: Any) -> None:
         return None
 
-    async def _fake_edit(_chat_id: int, _message_id: int, text: str, **kwargs: Any) -> None:
+    async def _fake_edit(_chat_id: int, _message_id: int, text: str, **kwargs: Any) -> bool:
         edits.append((text, kwargs.get("reply_markup")))
+        return True
 
     async def _fake_probe(_raw_url: str, *, cid: str = "0", **_kwargs: Any) -> service.RapidProbeOutcome:
         probe_cids.append(cid)
@@ -346,8 +348,9 @@ async def test_guangya_picker_submits_one_selected_file(monkeypatch: pytest.Monk
     async def _fake_answer(*_args: Any, **_kwargs: Any) -> None:
         return None
 
-    async def _fake_edit(_chat_id: int, _message_id: int, text: str, **kwargs: Any) -> None:
+    async def _fake_edit(_chat_id: int, _message_id: int, text: str, **kwargs: Any) -> bool:
         edits.append((text, kwargs.get("reply_markup")))
+        return True
 
     async def _fake_schedule(chat_id: int, task_id: str, **kwargs: Any) -> None:
         scheduled.append((chat_id, task_id, kwargs.get("provider")))
@@ -485,8 +488,9 @@ async def test_dall_submits_directory_for_path_ref_provider(monkeypatch: pytest.
     async def _fake_answer(*_args: Any, **_kwargs: Any) -> None:
         return None
 
-    async def _fake_edit(chat_id: int, message_id: int, text: str, **kwargs: Any) -> None:
+    async def _fake_edit(chat_id: int, message_id: int, text: str, **kwargs: Any) -> bool:
         edits.append((text, kwargs.get("reply_markup")))
+        return True
 
     async def _fake_send(chat_id: int, text: str, **_kwargs: Any) -> None:
         sends.append(text)
@@ -561,8 +565,9 @@ async def test_dall_dynamic_directory_previews_before_submit(monkeypatch: pytest
     async def _fake_answer(*_a: Any, **_k: Any) -> None:
         return None
 
-    async def _fake_edit(_c: int, _m: int, text: str, **kwargs: Any) -> None:
+    async def _fake_edit(_c: int, _m: int, text: str, **kwargs: Any) -> bool:
         edits.append((text, kwargs.get("reply_markup")))
+        return True
 
     async def _fake_send(_c: int, text: str, **_k: Any) -> None:
         sends.append(text)
@@ -621,8 +626,9 @@ async def test_dcfm_routes_dynamic_providers_through_managed_directory_submit(
     async def _fake_answer(*_a: Any, **_k: Any) -> None:
         return None
 
-    async def _fake_edit(_c: int, _m: int, text: str, **kwargs: Any) -> None:
+    async def _fake_edit(_c: int, _m: int, text: str, **kwargs: Any) -> bool:
         edits.append((text, kwargs.get("reply_markup")))
+        return True
 
     async def _fake_send(_c: int, text: str, **_k: Any) -> None:
         sends.append(text)
@@ -670,8 +676,9 @@ async def test_go_submits_selected_dynamic_files_per_path(monkeypatch: pytest.Mo
     async def _fake_answer(*_a: Any, **_k: Any) -> None:
         return None
 
-    async def _fake_edit(_c: int, _m: int, text: str, **kwargs: Any) -> None:
+    async def _fake_edit(_c: int, _m: int, text: str, **kwargs: Any) -> bool:
         edits.append((text, kwargs.get("reply_markup")))
+        return True
 
     async def _fake_send(_c: int, text: str, **_k: Any) -> None:
         sends.append(text)
