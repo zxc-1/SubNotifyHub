@@ -9,7 +9,7 @@ from tg_bot.features.share import callbacks as cb
 
 
 def _ctx(**kw: Any) -> SimpleNamespace:
-    base = dict(chat_id=1, message_id=2, user_id=3, token="tok", data="x", callback_id="cbid")
+    base = dict(chat_id=1, message_id=2, user_id=3, token="tok", data="x", callback_id="cbid", action="0")
     base.update(kw)
     return SimpleNamespace(**base)
 
@@ -26,10 +26,14 @@ def _install_deps(monkeypatch, *, pending: dict | None) -> dict[str, Any]:
     def _get_pending(token: str) -> dict | None:
         return pending
 
+    async def _answer(cbid: str, text: str, *args: Any) -> None:
+        calls.setdefault("answers", []).append(text)
+
     deps = SimpleNamespace(
         init_db=lambda: None,
         get_pending_choice=_get_pending,
         delete_pending_choice=lambda t: None,
+        tg_answer_callback=_answer,
         tg_clear_keyboard=_clear,
         tg_edit_message_kb=_edit_kb,
         tg_edit_message=_edit_kb,

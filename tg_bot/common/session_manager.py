@@ -543,3 +543,11 @@ class _CallbackReply:
 
 # One global manager for all scopes.
 SESSION_MANAGER = SessionManager()
+
+
+def reset_handled_sessions() -> None:
+    """清空全局会话管理器的「已处理」记录（测试隔离用；会话本身不动）。测试把 SESSION_MANAGER 换成替身时不处理。"""
+    manager = SESSION_MANAGER
+    if isinstance(manager, SessionManager):
+        with manager._lock:
+            manager._handled.clear()

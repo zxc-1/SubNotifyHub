@@ -131,6 +131,11 @@ def _was_handled(token: str) -> bool:
     return at is not None and _monotonic() - at <= _HANDLED_TTL_SECONDS
 
 
+def reset_handled_prompts() -> None:
+    """清空「已处理」记录（测试隔离用）。"""
+    _HANDLED.clear()
+
+
 async def _drop_pending(token: str) -> None:
     """结果已定：先记为已处理，再删待确认记录；删不掉不影响回执，也不会让晚到的点击重跑。"""
     _mark_handled(token)
