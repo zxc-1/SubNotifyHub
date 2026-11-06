@@ -541,6 +541,7 @@ def test_version_key_of_recognized_episode_is_its_group_key() -> None:
         ("/movies/Inception (2010) {tmdb-27205}/Inception (2010).mkv", "/movies/Inception (2010) {tmdb-27205}/Inception (2010)-deletedscene.mkv"),
         ("/movies/Inception (2010) {tmdb-27205}/Inception.2010.1080p.mkv", "/movies/Inception (2010) {tmdb-27205}/Inception.2010.Sample.1080p.mkv"),
         ("/movies/Inception (2010) {tmdb-27205}/Inception (2010)-trailer1.mkv", "/movies/Inception (2010) {tmdb-27205}/Inception (2010)-trailer2.mkv"),
+        ("/movies/Inception (2010) {tmdb-27205}/Inception (2010)-interview1.mkv", "/movies/Inception (2010) {tmdb-27205}/Inception (2010)-interview2.mkv"),
         ("/movies/让子弹飞 (2010)/让子弹飞 (2010).mkv", "/movies/让子弹飞 (2010)/让子弹飞 (2010) 花絮.mkv"),
         # Jellyfin 的 clips / other 目录
         ("/movies/Inception (2010) {tmdb-27205}/Clips/Inception (2010).mkv", "/movies/Inception (2010) {tmdb-27205}/Inception (2010).mkv"),
@@ -561,6 +562,28 @@ def test_version_key_of_recognized_episode_is_its_group_key() -> None:
         ("/movies/Movie (2019) {tmdb-1}/Movie (2019) P1.mkv", "/movies/Movie (2019) {tmdb-1}/Movie (2019) Part 1.mkv"),
         # 紧贴字母的数字和文件名里的年份一起出现：年份不算一个词
         ("/movies/Movie {tmdb-1}/Movie 2019 video1.mkv", "/movies/Movie {tmdb-1}/Movie 2019 video2.mkv"),
+        # 紧贴字母的数字旁边还有别的词：分段词（video / clip / Vol…）、紧贴剧名的集号、补了零的编号照样算
+        ("/av/SSIS-001/video1 中字.mp4", "/av/SSIS-001/video2 中字.mp4"),
+        ("/anime/Show {tmdb-1}/Show01.x264-GRP.mkv", "/anime/Show {tmdb-1}/Show02.x264-GRP.mkv"),
+        ("/anime/Show {tmdb-1}/Show1.x264-GRP.mkv", "/anime/Show {tmdb-1}/Show2.x264-GRP.mkv"),
+        ("/anime/Demon Slayer {tmdb-85937}/Kimetsunoyaiba01 x264-GRP.mkv", "/anime/Demon Slayer {tmdb-85937}/Kimetsunoyaiba02 x264-GRP.mkv"),
+        ("/music/Concert (2019) {tmdb-1}/Concert (2019) Vol1 Remastered.mkv", "/music/Concert (2019) {tmdb-1}/Concert (2019) Vol2 Remastered.mkv"),
+        # 文件名带番号、番号后面紧跟分段词：番号片分支和番号片放在 /av/ 之外两条路都算
+        ("/av/SSIS-001/SSIS-001-video1.mp4", "/av/SSIS-001/SSIS-001-video2.mp4"),
+        ("/av/SSIS-001/SSIS-001.mp4", "/av/SSIS-001/SSIS-001-video1.mp4"),
+        ("/downloads/ABF-123/ABF-123-video1.mp4", "/downloads/ABF-123/ABF-123-video2.mp4"),
+        # 番号写成 FC2-PPV、分段词后面紧贴中文、番号在文件名里出现两次：照样看番号后面的分段词
+        ("/av/FC2-PPV-1234567/FC2-PPV-1234567-video1.mp4", "/av/FC2-PPV-1234567/FC2-PPV-1234567-video2.mp4"),
+        ("/av/SSIS-001/SSIS-001-video1中字.mp4", "/av/SSIS-001/SSIS-001-video2中字.mp4"),
+        ("/av/SSIS-001/SSIS-001-video1 [SSIS-001].mp4", "/av/SSIS-001/SSIS-001-video2 [SSIS-001].mp4"),
+        # 番号后面补了零的编号，字母不是分段词也算
+        ("/av/SSIS-001/SSIS-001-foo01.mp4", "/av/SSIS-001/SSIS-001-foo02.mp4"),
+        # 分段词用连字符贴着片名，切词后只有一个词：照样算
+        ("/movies/Movie (2019) {tmdb-1}/Movie-video1.mkv", "/movies/Movie (2019) {tmdb-1}/Movie-video2.mkv"),
+        ("/movies/Movie (2019) {tmdb-1}/Movie.2019-clip1.mkv", "/movies/Movie (2019) {tmdb-1}/Movie.2019-clip2.mkv"),
+        # 年份、只有标点的词不算「旁边的词」：去掉后只剩一个紧贴字母的词，什么字母都算
+        ("/movies/Movie {tmdb-1}/Movie 2019 Frob1.mkv", "/movies/Movie {tmdb-1}/Movie 2019 Frob2.mkv"),
+        ("/music/Concert (2019) {tmdb-1}/Concert - Frob1.mkv", "/music/Concert (2019) {tmdb-1}/Concert - Frob2.mkv"),
     ],
 )
 def test_version_key_differs_when_files_may_be_different_content(first: str, second: str) -> None:
@@ -611,6 +634,25 @@ def test_version_key_differs_when_files_may_be_different_content(first: str, sec
         ("/movies/Movie (2019) {tmdb-1}/Movie.CD1.mkv", "/movies/Movie (2019) {tmdb-1}/Movie Disc1.mkv"),
         # 剩下好几个词时不看紧贴字母的数字（下载站水印 ygdy8）
         ("/movies/Movie (2019) {tmdb-1}/Movie.2019.1080p.阳光电影.www.ygdy8.com.mkv", "/movies/Movie (2019) {tmdb-1}/Movie.2019.2160p.mkv"),
+        # 旁边还有别的词时，只看分段词、紧贴剧名的集号和补了零的编号：发布组名 GRP1、紧贴的技术参数 AV01、
+        # 番号前面的站点前缀、写成 SSIS001 的番号本身都不算；同一个分段词换个位置还是同一份
+        ("/movies/Movie (2019) {tmdb-1}/Movie.2019.1080p.x264-GRP1.mkv", "/movies/Movie (2019) {tmdb-1}/Movie.2019.2160p.x265-GRP2.mkv"),
+        ("/movies/Movie (2019) {tmdb-1}/Movie (2019) AV01 Opus.mkv", "/movies/Movie (2019) {tmdb-1}/Movie (2019) x265 AAC.mkv"),
+        ("/av/SSIS-001/hhd800.com@SSIS-001.mp4", "/av/SSIS-001/SSIS-001.mp4"),
+        ("/downloads/ABF-123/sis001.com@ABF-123.mp4", "/downloads/ABF-123/ABF-123.mp4"),
+        ("/av/SSIS-001/SSIS001 中字.mp4", "/av/SSIS-001/SSIS-001 中字.mp4"),
+        ("/av/SSIS-001/video1 中字.mp4", "/av/SSIS-001/中字 video1.mp4"),
+        ("/av/SSIS-001/SSIS-001-cd01.mp4", "/av/SSIS-001/SSIS-001-cd1.mp4"),
+        # 番号后面的发布组名、又写了一遍的番号，和只写一位 0 的编号：都不是分段
+        ("/av/SSIS-001/SSIS-001-GRP1.mp4", "/av/SSIS-001/SSIS-001.mp4"),
+        ("/av/SSIS-001/SSIS-001 ssis001.mp4", "/av/SSIS-001/SSIS-001.mp4"),
+        ("/movies/Movie (2019) {tmdb-1}/Movie (2019) GRP0 Opus.mkv", "/movies/Movie (2019) {tmdb-1}/Movie (2019) AAC Opus.mkv"),
+        # 网址水印里补了零的站名（sis001.com）不是编号：番号前后、普通文件名里都一样
+        ("/av/SSIS-001/SSIS-001@sis001.com.mp4", "/av/SSIS-001/SSIS-001.mp4"),
+        ("/downloads/ABF-123/ABF-123@sis001.com.mp4", "/downloads/ABF-123/ABF-123.mp4"),
+        # 番号片放在 /av/ 之外，番号前面贴着补了零的站点前缀（不是网址）：只看番号后面，不算编号
+        ("/downloads/ABF-123/site001@ABF-123 中字.mp4", "/downloads/ABF-123/ABF-123 中字.mp4"),
+        ("/movies/Movie (2019) {tmdb-1}/Movie.2019.1080p.www.sis001.com.mkv", "/movies/Movie (2019) {tmdb-1}/Movie.2019.2160p.mkv"),
     ],
 )
 def test_version_key_is_equal_for_versions_of_the_same_content(first: str, second: str) -> None:
@@ -659,6 +701,8 @@ def test_version_key_of_code_media_does_not_depend_on_the_folder() -> None:
     # 同一个番号一份在 /av/ 里、一份在下载目录里（厂牌不在已知列表）：按番号判重，键要一致
     assert _version("/av/ABF-001.mp4", media_id="code:ABF-001") == _version("/downloads/ABF-001.mp4", media_id="code:ABF-001")
     assert _version("/av/ABF-001-cd2.mp4", media_id="code:ABF-001") == _version("/downloads/ABF-001-cd2.mp4", media_id="code:ABF-001")
+    # 番号后面带分段词、番号目录名和文件名开头相同时也一致
+    assert _version("/av/ABF-123/ABF-123 video1.mp4", media_id="code:ABF-123") == _version("/downloads/ABF-123/ABF-123 video1.mp4", media_id="code:ABF-123")
     # 没有 media_id 时按路径认番号，和扫描分组时用的一样
     assert _version("/av/ABF-001.mp4") == _version("/downloads/ABF-001.mp4")
 

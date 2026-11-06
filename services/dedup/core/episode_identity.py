@@ -17,9 +17,10 @@
 全角数字和字母先转成半角；小数集号（总集篇 12.5）不认，避免和第 12 集并成一组。
 
 认不出集号的文件用 :func:`version_key` 判断是不是同一份内容的不同版本：季目录 / Specials 里、或直接放在
-Extras / Trailers 这类目录里的文件比去掉剧名后剩下的文字；文件名带番号的番号片只比光盘 / 分段号（CD2 / Part 2 / FC2 的 -2 / -B）；
+Extras / Trailers 这类目录里的文件比去掉剧名后剩下的文字；
+文件名带番号的番号片只比光盘 / 分段号（CD2 / Part 2 / FC2 的 -2 / -B）和番号后面的分段词（SSIS-001-video1）；
 其余比去掉剧名、技术参数、年份和番号后剩下的数字（Part 1 / CD2 / 裸集号），再加上花絮、预告、-trailer 这类标记；
-只剩一个数字紧贴字母的词（video1 / Vol2 / Frieren01）时也比这个词。
+数字紧贴字母的词也比：只剩这一个词时什么字母都算（Frieren01），旁边还有别的词时只算分段词、紧贴剧名的集号和补了零的编号。
 键不同就不按 tmdb id / 番号合并，清理时也不当成保留文件的重复版本。
 """
 
@@ -124,7 +125,7 @@ _CJK_DIGIT_BOUNDARY_RE = re.compile(r"(?<=[一-鿿])(?=\d)|(?<=\d)(?=[一-鿿])"
 _TOKEN_SPLIT_RE = re.compile(r"[\s._\[\]()【】（）{}]+")
 # 版本键里的数字：前后不贴字母数字（SSIS-001、Frieren-01 里的数字算，AC3、x264、HDR10 不算）
 _SIGNATURE_NUMBER_RE = re.compile(r"(?<![A-Za-z0-9])(\d{1,4})(?![A-Za-z0-9])")
-# 去掉片名后只剩一个数字紧贴字母的词（video1 / v2 / Vol1 / Frieren01 / DVD1）：这个词就是分段号或集号
+# 数字紧贴字母的词（video1 / v2 / Vol1 / Frieren01 / DVD1）：可能是分段号或集号，什么时候算见 _sequence_word
 _SEQUENCE_WORD_RE = re.compile(r"([A-Za-z]+)(\d{1,3})")
 # 紧贴字母的数字是技术参数时不算分段（HDR10 / AV1 / BIG5 / Rec709 / BD50 容量）；DVD5 / DVD9 也可能是盒装的第 5 / 9 张，照样算
 _TECH_WORD_NUMBERS: dict[str, frozenset[int]] = {
@@ -142,7 +143,40 @@ _TECH_WORD_NUMBERS: dict[str, frozenset[int]] = {
     "rec": frozenset({601, 709}),
     "bd": frozenset({25, 50, 66, 100}),
 }
+# 旁边还有别的词时只认这些分段词后面紧贴的编号（video1 中字 / SSIS-001-video1）；发布组名 GRP1、下载站 ygdy8 不在里面
+_SEQUENCE_LETTERS = frozenset(
+    {
+        "video",
+        "vid",
+        "clip",
+        "vol",
+        "volume",
+        "scene",
+        "reel",
+        "side",
+        "file",
+        "chapter",
+        "episode",
+        "ep",
+        "pv",
+        "cm",
+        "op",
+        "ed",
+        "ncop",
+        "nced",
+        "trailer",
+        "teaser",
+        "dvd",
+    }
+)
+_WORD_PIECE_SPLIT_RE = re.compile(r"[\W_]+")
+# 文件名里的网址水印（www.sis001.com / @hhd800.com）：站名里的数字不是编号；主机名要带字母，1.cc 这种不算
+_WEB_HOST_RE = re.compile(
+    r"(?<![A-Za-z0-9])(?:www\.)?[A-Za-z0-9]*[A-Za-z][A-Za-z0-9]*\.(?:com|net|org|cc|la|xyz|top|vip|info|club|cn)(?![A-Za-z0-9])",
+    re.IGNORECASE,
+)
 _NON_ALNUM_RE = re.compile(r"[^0-9a-z]+")
+_NON_LETTER_RE = re.compile(r"[^a-z]+")
 _DIGITS_RE = re.compile(r"\d+")
 # 分段 / 光盘：Part 1、Pt.2、CD1、Disc 2（DVD5 / DVD9 分不清是容量还是第几张，这里不认；只剩这一个词时见 _sequence_word）
 _DISC_PART_RE = re.compile(r"(?<![A-Za-z])(?:CD|Disc|Disk|Part|Pt)\s*(\d{1,2})(?![A-Za-z0-9])", re.IGNORECASE)
@@ -249,9 +283,9 @@ def episode_group_key(file_obj: Any) -> str:
 def version_key(file_obj: Any) -> str:
     """同一个 tmdb id / 番号下，两份文件的键相同才可能是同一份内容的不同版本。
 
-    认得出集号时就是 :attr:`EpisodeIdentity.group_key`。认不出集号时：番号片按番号判重，只区分光盘 / 分段；
+    认得出集号时就是 :attr:`EpisodeIdentity.group_key`。认不出集号时：番号片按番号判重，只区分光盘 / 分段和番号后面的分段词；
     季目录 / Specials 里、或直接放在 Extras 这类目录里的文件比去掉剧名、技术参数和年份后剩下的文字（花絮和预告不是同一份）；
-    其余比剩下的数字（Part 1 / CD2 / 没有季目录的「剧名 01」）、只剩一个数字紧贴字母的词（video1）和花絮、-trailer 这类标记，
+    其余比剩下的数字（Part 1 / CD2 / 没有季目录的「剧名 01」）、数字紧贴字母的分段词或集号（video1 / Show01）和花絮、-trailer 这类标记，
     都不剩时键为空，电影的不同版本照旧合并。
     """
     identity = file_episode_identity(file_obj)
@@ -307,9 +341,11 @@ def _stem_code(stem: str) -> str:
 
 
 def _part_signature(stem: str) -> str:
-    """番号片按番号判重：只区分光盘 / 分段（CD1 / Part 2 / FC2-PPV-1234567-2 / SSIS-001-B），中字 -C、无码 -U、4K 这类后缀照旧当成版本。"""
+    """番号片按番号判重：只区分光盘 / 分段（CD1 / Part 2 / FC2-PPV-1234567-2 / SSIS-001-B）和番号后面的分段词（SSIS-001-video1），
+    中字 -C、无码 -U、4K 这类后缀照旧当成版本。番号前面的内容（hhd800.com@ 这类站点前缀）不看。"""
     numbers = sorted({int(number) for number in (*_DISC_PART_RE.findall(stem), *_FC2_PART_RE.findall(stem))})
     parts = [f"p{number}" for number in numbers] + sorted({f"p{letter.lower()}" for letter in _AV_LETTER_PART_RE.findall(stem)})
+    parts += _code_tail_marks(stem, _stem_code(stem))
     return "#" + ".".join(parts) if parts else ""
 
 
@@ -324,46 +360,119 @@ def _residual_key(stem: str, containers: list[str]) -> str:
 def _number_signature(stem: str, containers: list[str], code: str) -> str:
     """去掉字幕组、剧名、技术参数、年份后剩下的数字，加上花絮 / -trailer 这类标记；目录名里片名带的数字
     （Toy Story 3）不算。文件名带着这一组的番号时（番号片放在 /av/ 之外），番号里的数字不算，-B 这类分段算。
-    只剩一个数字紧贴字母的词（video1 / Vol2）时这个词也算，见 :func:`_sequence_word`。"""
+    数字紧贴字母的词（video1 / Vol2 / Show01）也算，见 :func:`_sequence_word`；文件名带着这一组的番号时只看番号后面的，
+    见 :func:`_code_tail_marks`。"""
     own_code = code if code and _stem_code(stem) == code else ""
     excluded = {int(number) for number in _SIGNATURE_NUMBER_RE.findall(own_code)}
     excluded.update(
         int(number) for folder in containers if _TITLE_FOLDER_RE.search(folder) for number in _SIGNATURE_NUMBER_RE.findall(_TITLE_TAG_RE.sub(" ", folder))
     )
-    text = " ".join(_drop_title(_bare_tokens(_LEADING_GROUP_TAG_RE.sub(" ", stem, count=1)), containers))
+    text = " ".join(_drop_title(_bare_tokens(_WEB_HOST_RE.sub(" ", _LEADING_GROUP_TAG_RE.sub(" ", stem, count=1))), containers))
     parts = [f"p{int(number)}" for number in _DISC_PART_RE.findall(text)]
     if own_code:
         parts += sorted({f"p{letter.lower()}" for letter in _AV_LETTER_PART_RE.findall(stem)})
     rest = _DISC_PART_RE.sub(" ", text)
     leftover = _SIGNATURE_NUMBER_RE.findall(rest)
     numbers = [str(int(number)) for number in leftover if not _is_year(number) and int(number) not in excluded]
-    signature = ".".join([*parts, *numbers, *_sequence_word(rest, containers, code)])
+    marks = set(_sequence_word(rest, containers, code, scan_neighbours=not own_code))
+    if own_code:
+        marks.update(_code_tail_marks(stem, own_code))
+    signature = ".".join([*parts, *numbers, *sorted(marks)])
     labels = _extra_labels(text, stem)
     if labels:
         signature = f"{signature}~{'+'.join(labels)}"
     return f"#{signature}" if signature else ""
 
 
-def _sequence_word(rest: str, containers: list[str], code: str) -> list[str]:
-    """去掉片名、技术参数和年份后只剩一个数字紧贴字母的词（video1 / v2 / Vol1 / Frieren01 / DVD1）：这个词就是分段号或集号。
+def _sequence_word(rest: str, containers: list[str], code: str, *, scan_neighbours: bool = True) -> list[str]:
+    """去掉片名、技术参数和年份后数字紧贴字母的词（video1 / v2 / Vol1 / Frieren01 / DVD1）：这个词就是分段号或集号。
 
-    这种数字前面贴着字母，上面按数字比的时候看不到，video1 和 video2 的键会一样。技术参数（HDR10 / BIG5 / BD50）
-    和这一组的番号、目录名本身（SSIS001 / ToyStory3）不算。剩好几个词时不看（多半是下载站水印、发布组名）。
+    这种数字前面贴着字母，上面按数字比的时候看不到，video1 和 video2 的键会一样。整段只剩这一个词时什么字母都算；
+    旁边还有别的词（video1 中字 / Show01.x264-GRP）或用连字符连着别的词时（Movie-video1）只算分段词、紧贴剧名的集号和补了零的编号，
+    见 :func:`_neighbour_marks`。技术参数（HDR10 / BIG5 / BD50）和这一组的番号、目录名本身（SSIS001 / ToyStory3）都不算。
     键里带 @，和原来的键都不一样：只会把原来并在一起的文件拆开，不会把原来分开的并到一起。
     """
     words = [token for token in rest.split() if any(char.isalnum() for char in token) and not _is_year(token)]
-    if len(words) != 1:
-        return []
-    match = _SEQUENCE_WORD_RE.fullmatch(words[0])
+    excluded = _excluded_keys(code, containers)
+    match = _SEQUENCE_WORD_RE.fullmatch(words[0]) if len(words) == 1 else None
     if match is None:
+        return _neighbour_marks(words, containers, excluded) if scan_neighbours else []
+    key = _glued_key(match.group(1), match.group(2), excluded)
+    return [f"@{key}"] if key else []
+
+
+def _neighbour_marks(words: list[str], containers: list[str], excluded: set[str]) -> list[str]:
+    """好几个词里挑出分段词（video / clip / Vol…）、紧贴剧名的集号（Show01）和补了零的编号（Kimetsunoyaiba01）。
+
+    发布组名 GRP1、下载站水印 ygdy8 这类字母不认识、数字也没补零的词不算。番号片不走这里：番号前面的站点前缀
+    （sis001.com@）会被当成补了零的编号，番号片只看番号后面的，见 :func:`_code_tail_marks`。
+    """
+    titles = {_NON_LETTER_RE.sub("", _TITLE_TAG_RE.sub(" ", folder).lower()) for folder in containers} - {""}
+    marks = {
+        f"@{key}"
+        for letters, digits in _glued_pieces(" ".join(words))
+        if letters in _SEQUENCE_LETTERS or letters in titles or _zero_padded(digits)
+        if (key := _glued_key(letters, digits, excluded))
+    }
+    return sorted(marks)
+
+
+def _code_tail_marks(stem: str, code: str) -> list[str]:
+    """文件名里番号后面紧跟的分段词（SSIS-001-video1 / ABF-123 clip02）；光盘号先去掉（CD01 已经算成 p1）。
+
+    只看番号第一次出现之后：番号前面常是 hhd800.com@ 这类站点前缀，同一部片子带不带前缀不能拆开。
+    """
+    end = _code_end(stem, code)
+    if end is None:
         return []
-    letters, number = match.group(1).lower(), int(match.group(2))
+    tail = _CJK_DIGIT_BOUNDARY_RE.sub(" ", _DISC_PART_RE.sub(" ", _WEB_HOST_RE.sub(" ", stem[end:])))
+    excluded = {_alnum_key(code)}
+    marks = {
+        f"@{key}"
+        for letters, digits in _glued_pieces(tail)
+        if letters in _SEQUENCE_LETTERS or _zero_padded(digits)
+        if (key := _glued_key(letters, digits, excluded))
+    }
+    return sorted(marks)
+
+
+def _code_end(stem: str, code: str) -> int | None:
+    """番号在文件名里第一次出现的结尾位置；写法不同（SSIS-001 / ssis_1 / FC2-PPV-1234567）都认，找不到时为 None。"""
+    prefix, _, rest = code.partition("-")
+    number = rest.split("-", 1)[0]
+    if not prefix or not number.isdigit():
+        return None
+    pattern = re.compile(rf"(?<![A-Za-z0-9]){re.escape(prefix)}[\s_-]*(?:ppv[\s_-]*)?0*{int(number)}(?!\d)", re.IGNORECASE)
+    match = pattern.search(stem)
+    return match.end() if match else None
+
+
+def _glued_pieces(text: str) -> list[tuple[str, str]]:
+    """把文字按非字母数字切开，挑出整段就是「字母 + 数字」的片段（video1 / Show01），字母转小写。"""
+    pieces = []
+    for piece in _WORD_PIECE_SPLIT_RE.split(text):
+        match = _SEQUENCE_WORD_RE.fullmatch(piece)
+        if match:
+            pieces.append((match.group(1).lower(), match.group(2)))
+    return pieces
+
+
+def _glued_key(letters: str, digits: str, excluded: set[str]) -> str:
+    """紧贴字母的编号的键（video01 → video1）；技术参数（HDR10 / AV1）或番号、目录名本身时为空。"""
+    letters, number = letters.lower(), int(digits)
     if number in _TECH_WORD_NUMBERS.get(letters, frozenset()):
-        return []
+        return ""
     key = f"{letters}{number}"
-    if key in {_alnum_key(code), *(_alnum_key(_TITLE_TAG_RE.sub(" ", folder)) for folder in containers)}:
-        return []
-    return [f"@{key}"]
+    return "" if key in excluded else key
+
+
+def _excluded_keys(code: str, containers: list[str]) -> set[str]:
+    """这一组的番号和目录名本身（SSIS001 / ToyStory3），比 :func:`_alnum_key`。"""
+    return {_alnum_key(code), *(_alnum_key(_TITLE_TAG_RE.sub(" ", folder)) for folder in containers)}
+
+
+def _zero_padded(digits: str) -> bool:
+    return len(digits) > 1 and digits.startswith("0")
 
 
 def _alnum_key(text: str) -> str:
