@@ -41,10 +41,18 @@ export const useAppStore = defineStore('app', () => {
 
   // 落 data-theme 用 effectiveTheme;但 localStorage 仍写用户基础 theme,
   // 避免 spark 的强制 light 污染偏好,保证切回 classic 能还原。
+  // 切换时给 <html> 挂一会儿 .theme-switching，颜色才渐变（base.css）；首屏直接落值不过渡
+  let themeSwitchTimer: number | undefined
   watch(
     effectiveTheme,
-    (v) => {
-      document.documentElement.setAttribute('data-theme', v)
+    (v, prev) => {
+      const root = document.documentElement
+      if (prev !== undefined && prev !== v) {
+        root.classList.add('theme-switching')
+        window.clearTimeout(themeSwitchTimer)
+        themeSwitchTimer = window.setTimeout(() => root.classList.remove('theme-switching'), 500)
+      }
+      root.setAttribute('data-theme', v)
     },
     { immediate: true },
   )

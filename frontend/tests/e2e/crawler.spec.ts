@@ -93,6 +93,112 @@ test.describe('admin_crawler 业务流程', () => {
     await expect(page.locator('.poster-card')).toHaveCount(2, { timeout: 3_000 })
   })
 
+  test('筛选和页码写进 URL：刷新后还在同一屏，换筛选不把页面拉回顶部', async ({ page }) => {
+    await authAndMock(page)
+    const seen: string[] = []
+    await page.route(/\/crawler\/api\/posters(\?|$)/, async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback()
+      const url = new URL(route.request().url())
+      seen.push(url.search)
+      const offset = Number(url.searchParams.get('offset') ?? 0)
+      const items = Array.from({ length: 28 }, (_, i) => ({
+        id: `u-${offset + i}`,
+        title: `Url Movie ${offset + i}`,
+        cover: '',
+        source: 'sht',
+        status: 'new',
+        ts: Date.now(),
+        tags: [],
+      }))
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ success: true, data: { items, total: 280, offset, limit: 28 } }),
+      })
+    })
+
+    await page.goto('/admin/crawler', { waitUntil: 'domcontentloaded' })
+    await expect(page.locator('.poster-card')).toHaveCount(28, { timeout: 5_000 })
+
+    // 用 DOM click：Playwright 的 click 会先把按钮滚进视口，测不出路由有没有动滚动位置
+    await page.evaluate(() => window.scrollTo(0, 100))
+    await page.locator('[data-test="wall-emby"] button[data-value="out"]').evaluate((el) => (el as HTMLElement).click())
+    await expect(page).toHaveURL(/[?&]emby=out/)
+    await expect(page.locator('.poster-card').first()).toBeVisible()
+    expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0)
+
+    await page.locator('#pager button', { hasText: /^2$/ }).click()
+    await expect(page).toHaveURL(/[?&]page=2/)
+
+    seen.length = 0
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await expect(page.locator('.poster-card').first()).toContainText('Url Movie 28')
+    await expect(page.locator('[data-test="wall-emby"] button[data-value="out"]')).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    expect(seen.length).toBe(1)
+    expect(seen[0]).toContain('emby=out')
+    expect(seen[0]).toContain('offset=28')
+  })
+
+  test('详情里用方向键切换到下一张，跨页也能接着看', async ({ page }) => {
+    await authAndMock(page)
+    const poster = (i: number) => ({
+      id: `k-${i}`,
+      title: `Key Movie ${i}`,
+      cover: '',
+      source: 'sht',
+      status: 'new',
+      ts: Date.now(),
+      tags: [],
+    })
+    await page.route(/\/crawler\/api\/posters\/k-\d+$/, async (route) => {
+      const i = Number(new URL(route.request().url()).pathname.split('-').pop())
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ success: true, data: poster(i) }),
+      })
+    })
+    await page.route(/\/crawler\/api\/posters(\?|$)/, async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback()
+      const offset = Number(new URL(route.request().url()).searchParams.get('offset') ?? 0)
+      const items = Array.from({ length: 28 }, (_, i) => poster(offset + i))
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ success: true, data: { items, total: 56, offset, limit: 28 } }),
+      })
+    })
+
+    await page.goto('/admin/crawler', { waitUntil: 'domcontentloaded' })
+    await expect(page.locator('.poster-card')).toHaveCount(28, { timeout: 5_000 })
+    await page.locator('.poster-card[data-id="k-26"] .poster-hit').click()
+    const title = page.locator('#posterModal .poster-detail-title')
+    await expect(title).toHaveText('Key Movie 26')
+
+    await page.keyboard.press('ArrowRight')
+    await expect(title).toHaveText('Key Movie 27')
+    await page.keyboard.press('ArrowRight')
+    await expect(title).toHaveText('Key Movie 28')
+    await expect(page).toHaveURL(/[?&]page=2/)
+    await page.keyboard.press('ArrowLeft')
+    await expect(title).toHaveText('Key Movie 27')
+  })
+
+  test('浅色主题下海报卡保留自己的悬浮过渡（颜色过渡只在切主题时生效）', async ({ page }) => {
+    await authAndMock(page)
+    await page.addInitScript(() => localStorage.setItem('snh_theme', 'light'))
+    await page.goto('/admin/crawler', { waitUntil: 'domcontentloaded' })
+    await expect(page.locator('.poster-card').first()).toBeVisible({ timeout: 5_000 })
+    const props = await page
+      .locator('.poster-frame')
+      .first()
+      .evaluate((el) => getComputedStyle(el).transitionProperty)
+    expect(props).toContain('transform')
+  })
+
   test('从中段打开并关闭详情时保持海报墙滚动位置', async ({ page }) => {
     await authAndMock(page)
 

@@ -47,20 +47,8 @@
   --glass-bg: rgba(255, 255, 255, 0.85);
   --glass-bg-strong: rgba(255, 255, 255, 0.95);
 }
-:root[data-theme='light'] body {
-  background:
-    radial-gradient(1200px 600px at 80% -10%, color-mix(in srgb, var(--accent) 5%, transparent), transparent 60%),
-    radial-gradient(900px 500px at -10% 110%, color-mix(in srgb, var(--accent-2) 4%, transparent), transparent 55%), var(--bg);
-}
 :root[data-theme='light'] .legacy-page-config .topbar {
   background: rgba(255, 255, 255, 0.78);
-}
-:root[data-theme='light'] body,
-:root[data-theme='light'] .legacy-page-config * {
-  transition:
-    background-color var(--motion) var(--easing),
-    color var(--motion) var(--easing),
-    border-color var(--motion) var(--easing);
 }
 
 /* ===== config/base.css ===== */
@@ -72,7 +60,7 @@ body {
   height: 100%;
   min-height: 100dvh;
   color: var(--text);
-  font-family: 'Outfit', 'SF Pro Display', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  font-family: var(--font-sans);
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   font-variant-numeric: tabular-nums;

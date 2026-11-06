@@ -6,9 +6,9 @@
 import '@/styles/shared-base.css'
 import './crawler.css'
 
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
-import { onBeforeRouteLeave } from 'vue-router'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { useToast } from '@/composables/useToast'
 import { useDebouncedSync } from '@/composables/useDebouncedSync'
 
@@ -24,12 +24,45 @@ import PosterGrid from './components/PosterGrid.vue'
 import { useCrawlerStore } from './store'
 import { useCrawlerApi } from './api'
 import { deliverTargetName } from './utils'
+import { parseWallRoute, serializeWallRoute } from './wallQuery'
 import type { Poster } from './api'
 
 const store = useCrawlerStore()
 const api = useCrawlerApi()
 const toast = useToast()
 const { wall, filteredPosters, totalPages, wallSections } = storeToRefs(store)
+const route = useRoute()
+const router = useRouter()
+
+// 筛选和页码放进 URL：刷新、分享、从别的页面后退都回到同一屏。URL 没带筛选时保留 store 里的（在站内来回切不丢）。
+const wallPath = route.path
+const wallRouteState = computed(() => ({
+  query: wall.value.filters.query,
+  section: wall.value.filters.section,
+  time: wall.value.filters.time,
+  emby: wall.value.filters.emby,
+  page: wall.value.page,
+}))
+const queryKey = (q: Record<string, string>): string => JSON.stringify(Object.entries(q).sort())
+const routeQuery = (): Record<string, string> => serializeWallRoute(parseWallRoute(route.query))
+if (Object.keys(routeQuery()).length) store.hydrateWall(parseWallRoute(route.query))
+
+function syncUrl(): void {
+  const next = serializeWallRoute(wallRouteState.value)
+  if (queryKey(next) !== queryKey(route.query as Record<string, string>))
+    void router.replace({ query: next })
+}
+watch(wallRouteState, syncUrl)
+watch(
+  () => route.query,
+  () => {
+    // 正在离开海报墙时 query 也会变，那不是在改筛选
+    if (route.path !== wallPath) return
+    if (queryKey(routeQuery()) === queryKey(serializeWallRoute(wallRouteState.value))) return
+    store.hydrateWall(parseWallRoute(route.query))
+    void store.loadPosters()
+  },
+)
 
 const TIME_OPTIONS = [
   { value: '24h', label: '24 小时' },
@@ -51,6 +84,26 @@ function pickEmby(v: string): void {
 function pickSection(v: string): void {
   store.setWallFilter('section', v)
 }
+
+// 板块 rail 两端的渐隐只在那一侧还有内容时出现，滚到头就收掉
+const railEl = ref<HTMLElement | null>(null)
+const railFade = ref({ start: false, end: false })
+function updateRailFade(): void {
+  const el = railEl.value
+  if (!el) return
+  const max = el.scrollWidth - el.clientWidth
+  railFade.value = { start: el.scrollLeft > 1, end: max - el.scrollLeft > 1 }
+}
+let railObserver: ResizeObserver | null = null
+watch(railEl, (el) => {
+  railObserver?.disconnect()
+  if (el && typeof ResizeObserver !== 'undefined') {
+    railObserver = new ResizeObserver(updateRailFade)
+    railObserver.observe(el)
+  }
+  updateRailFade()
+})
+watch(wallSections, () => void nextTick(updateRailFade))
 
 // 板块 rail：鼠标滚轮纵向滚动转成横向（触控板的横向手势原样放行）；到头后不吞事件，页面照常滚动。
 function onRailWheel(e: WheelEvent): void {
@@ -190,6 +243,7 @@ async function onRefreshExternalMeta(id: Poster['id']): Promise<void> {
 }
 
 onMounted(() => {
+  syncUrl()
   store.bindRefresh()
   // 海报、板块、库存（板块排序用）与设置并行加载：搜索 provider 不依赖用户先打开设置弹窗。
   void store.loadPosters()
@@ -198,6 +252,7 @@ onMounted(() => {
   void store.loadSettings()
 })
 onBeforeUnmount(() => {
+  railObserver?.disconnect()
   store.dispose()
 })
 </script>
@@ -273,11 +328,14 @@ onBeforeUnmount(() => {
 
         <div
           v-if="wallSections.length"
+          ref="railEl"
           class="wall-rail"
+          :class="{ 'fade-start': railFade.start, 'fade-end': railFade.end }"
           role="group"
           aria-label="板块"
           data-test="section-rail"
           @wheel="onRailWheel"
+          @scroll.passive="updateRailFade"
         >
           <button
             type="button"
@@ -357,6 +415,9 @@ onBeforeUnmount(() => {
       :search-providers="store.searchProviders"
       :deliver-target="deliverTarget"
       :deliver-note="deliverNote"
+      :can-prev="store.canStepDetail(-1)"
+      :can-next="store.canStepDetail(1)"
+      @step="store.stepPosterDetail($event)"
       @close="onClose"
       @deliver="onDeliverFromModal"
       @refresh="onRefreshExternalMeta"
@@ -409,7 +470,7 @@ onBeforeUnmount(() => {
 .wall-toolbar-gap {
   flex: 1 1 0;
 }
-/* 板块：横向 chip rail（按库存量排序），选中态反白；右缘渐隐提示可滚动 */
+/* 板块：横向 chip rail（按库存量排序），选中态反白；还能滚的那一侧渐隐 */
 .wall-rail {
   display: flex;
   gap: 8px;
@@ -417,8 +478,28 @@ onBeforeUnmount(() => {
   padding: 2px 0;
   overflow-x: auto;
   scrollbar-width: none;
-  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 56px), transparent);
-  mask-image: linear-gradient(90deg, #000 calc(100% - 56px), transparent);
+  --rail-fade-start: 0px;
+  --rail-fade-end: 0px;
+  -webkit-mask-image: linear-gradient(
+    90deg,
+    transparent,
+    #000 var(--rail-fade-start),
+    #000 calc(100% - var(--rail-fade-end)),
+    transparent
+  );
+  mask-image: linear-gradient(
+    90deg,
+    transparent,
+    #000 var(--rail-fade-start),
+    #000 calc(100% - var(--rail-fade-end)),
+    transparent
+  );
+}
+.wall-rail.fade-start {
+  --rail-fade-start: 40px;
+}
+.wall-rail.fade-end {
+  --rail-fade-end: 56px;
 }
 .wall-rail::-webkit-scrollbar {
   display: none;
