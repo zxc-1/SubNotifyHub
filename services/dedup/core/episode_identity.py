@@ -18,7 +18,8 @@
 
 认不出集号的文件用 :func:`version_key` 判断是不是同一份内容的不同版本：季目录 / Specials 里、或直接放在
 Extras / Trailers 这类目录里的文件比去掉剧名后剩下的文字；文件名带番号的番号片只比光盘 / 分段号（CD2 / Part 2 / FC2 的 -2 / -B）；
-其余比去掉剧名、技术参数、年份和番号后剩下的数字（Part 1 / CD2 / 裸集号），再加上花絮、预告、-trailer 这类标记。
+其余比去掉剧名、技术参数、年份和番号后剩下的数字（Part 1 / CD2 / 裸集号），再加上花絮、预告、-trailer 这类标记；
+只剩一个数字紧贴字母的词（video1 / Vol2 / Frieren01）时也比这个词。
 键不同就不按 tmdb id / 番号合并，清理时也不当成保留文件的重复版本。
 """
 
@@ -123,7 +124,27 @@ _CJK_DIGIT_BOUNDARY_RE = re.compile(r"(?<=[一-鿿])(?=\d)|(?<=\d)(?=[一-鿿])"
 _TOKEN_SPLIT_RE = re.compile(r"[\s._\[\]()【】（）{}]+")
 # 版本键里的数字：前后不贴字母数字（SSIS-001、Frieren-01 里的数字算，AC3、x264、HDR10 不算）
 _SIGNATURE_NUMBER_RE = re.compile(r"(?<![A-Za-z0-9])(\d{1,4})(?![A-Za-z0-9])")
-# 分段 / 光盘：Part 1、Pt.2、CD1、Disc 2（DVD5 / DVD9 是光盘容量，不是第几张）
+# 去掉片名后只剩一个数字紧贴字母的词（video1 / v2 / Vol1 / Frieren01 / DVD1）：这个词就是分段号或集号
+_SEQUENCE_WORD_RE = re.compile(r"([A-Za-z]+)(\d{1,3})")
+# 紧贴字母的数字是技术参数时不算分段（HDR10 / AV1 / BIG5 / Rec709 / BD50 容量）；DVD5 / DVD9 也可能是盒装的第 5 / 9 张，照样算
+_TECH_WORD_NUMBERS: dict[str, frozenset[int]] = {
+    "hdr": frozenset({10}),
+    "av": frozenset({1}),
+    "vp": frozenset({8, 9}),
+    "vc": frozenset({1}),
+    "mpeg": frozenset({1, 2, 4}),
+    "ac": frozenset({3, 4}),
+    "eac": frozenset({3}),
+    "hi": frozenset({10}),
+    "main": frozenset({10}),
+    "big": frozenset({5}),
+    "bt": frozenset({601, 709}),
+    "rec": frozenset({601, 709}),
+    "bd": frozenset({25, 50, 66, 100}),
+}
+_NON_ALNUM_RE = re.compile(r"[^0-9a-z]+")
+_DIGITS_RE = re.compile(r"\d+")
+# 分段 / 光盘：Part 1、Pt.2、CD1、Disc 2（DVD5 / DVD9 分不清是容量还是第几张，这里不认；只剩这一个词时见 _sequence_word）
 _DISC_PART_RE = re.compile(r"(?<![A-Za-z])(?:CD|Disc|Disk|Part|Pt)\s*(\d{1,2})(?![A-Za-z0-9])", re.IGNORECASE)
 # 片名带数字的目录（Toy Story 3 (2010) / 玩具总动员3 {tmdb-10193}）：目录名要带年份或 tmdb / imdb 标签才算片名目录
 _TITLE_FOLDER_RE = re.compile(r"\(\d{4}\)|（\d{4}）|\{(?:tmdb|imdb)[-_=]?\w+\}|\[(?:tmdb|imdb)id=\w+\]", re.IGNORECASE)
@@ -230,7 +251,8 @@ def version_key(file_obj: Any) -> str:
 
     认得出集号时就是 :attr:`EpisodeIdentity.group_key`。认不出集号时：番号片按番号判重，只区分光盘 / 分段；
     季目录 / Specials 里、或直接放在 Extras 这类目录里的文件比去掉剧名、技术参数和年份后剩下的文字（花絮和预告不是同一份）；
-    其余比剩下的数字（Part 1 / CD2 / 没有季目录的「剧名 01」）和花絮、-trailer 这类标记，都不剩时键为空，电影的不同版本照旧合并。
+    其余比剩下的数字（Part 1 / CD2 / 没有季目录的「剧名 01」）、只剩一个数字紧贴字母的词（video1）和花絮、-trailer 这类标记，
+    都不剩时键为空，电影的不同版本照旧合并。
     """
     identity = file_episode_identity(file_obj)
     if identity is not None:
@@ -301,7 +323,8 @@ def _residual_key(stem: str, containers: list[str]) -> str:
 
 def _number_signature(stem: str, containers: list[str], code: str) -> str:
     """去掉字幕组、剧名、技术参数、年份后剩下的数字，加上花絮 / -trailer 这类标记；目录名里片名带的数字
-    （Toy Story 3）不算。文件名带着这一组的番号时（番号片放在 /av/ 之外），番号里的数字不算，-B 这类分段算。"""
+    （Toy Story 3）不算。文件名带着这一组的番号时（番号片放在 /av/ 之外），番号里的数字不算，-B 这类分段算。
+    只剩一个数字紧贴字母的词（video1 / Vol2）时这个词也算，见 :func:`_sequence_word`。"""
     own_code = code if code and _stem_code(stem) == code else ""
     excluded = {int(number) for number in _SIGNATURE_NUMBER_RE.findall(own_code)}
     excluded.update(
@@ -311,13 +334,41 @@ def _number_signature(stem: str, containers: list[str], code: str) -> str:
     parts = [f"p{int(number)}" for number in _DISC_PART_RE.findall(text)]
     if own_code:
         parts += sorted({f"p{letter.lower()}" for letter in _AV_LETTER_PART_RE.findall(stem)})
-    leftover = _SIGNATURE_NUMBER_RE.findall(_DISC_PART_RE.sub(" ", text))
+    rest = _DISC_PART_RE.sub(" ", text)
+    leftover = _SIGNATURE_NUMBER_RE.findall(rest)
     numbers = [str(int(number)) for number in leftover if not _is_year(number) and int(number) not in excluded]
-    signature = ".".join([*parts, *numbers])
+    signature = ".".join([*parts, *numbers, *_sequence_word(rest, containers, code)])
     labels = _extra_labels(text, stem)
     if labels:
         signature = f"{signature}~{'+'.join(labels)}"
     return f"#{signature}" if signature else ""
+
+
+def _sequence_word(rest: str, containers: list[str], code: str) -> list[str]:
+    """去掉片名、技术参数和年份后只剩一个数字紧贴字母的词（video1 / v2 / Vol1 / Frieren01 / DVD1）：这个词就是分段号或集号。
+
+    这种数字前面贴着字母，上面按数字比的时候看不到，video1 和 video2 的键会一样。技术参数（HDR10 / BIG5 / BD50）
+    和这一组的番号、目录名本身（SSIS001 / ToyStory3）不算。剩好几个词时不看（多半是下载站水印、发布组名）。
+    键里带 @，和原来的键都不一样：只会把原来并在一起的文件拆开，不会把原来分开的并到一起。
+    """
+    words = [token for token in rest.split() if any(char.isalnum() for char in token) and not _is_year(token)]
+    if len(words) != 1:
+        return []
+    match = _SEQUENCE_WORD_RE.fullmatch(words[0])
+    if match is None:
+        return []
+    letters, number = match.group(1).lower(), int(match.group(2))
+    if number in _TECH_WORD_NUMBERS.get(letters, frozenset()):
+        return []
+    key = f"{letters}{number}"
+    if key in {_alnum_key(code), *(_alnum_key(_TITLE_TAG_RE.sub(" ", folder)) for folder in containers)}:
+        return []
+    return [f"@{key}"]
+
+
+def _alnum_key(text: str) -> str:
+    """只留小写字母和数字、数字去掉前导零：SSIS-001 / ssis001 / SSIS 1 都是 ssis1，Toy Story 3 是 toystory3。"""
+    return _DIGITS_RE.sub(lambda match: str(int(match.group())), _NON_ALNUM_RE.sub("", text.lower()))
 
 
 def _extra_labels(text: str, stem: str) -> list[str]:

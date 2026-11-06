@@ -545,6 +545,22 @@ def test_version_key_of_recognized_episode_is_its_group_key() -> None:
         # Jellyfin 的 clips / other 目录
         ("/movies/Inception (2010) {tmdb-27205}/Clips/Inception (2010).mkv", "/movies/Inception (2010) {tmdb-27205}/Inception (2010).mkv"),
         ("/movies/Inception (2010) {tmdb-27205}/Other/Inception (2010).mkv", "/movies/Inception (2010) {tmdb-27205}/Inception (2010).mkv"),
+        # 去掉片名后只剩一个数字紧贴字母的词：番号目录里的 video1 / v1 / clip1、字幕组的 Frieren01、Vol1、多张光盘的 DVD1
+        ("/av/SSIS-001/video1.mp4", "/av/SSIS-001/video2.mp4"),
+        ("/av/SSIS-001/v1.mp4", "/av/SSIS-001/v2.mp4"),
+        ("/av/SSIS-001/clip1.mp4", "/av/SSIS-001/clip2.mp4"),
+        ("/av/SSIS-001/SSIS-001.mp4", "/av/SSIS-001/video1.mp4"),
+        ("/anime/Frieren {tmdb-209867}/Frieren01.mkv", "/anime/Frieren {tmdb-209867}/Frieren02.mkv"),
+        ("/anime/Demon Slayer {tmdb-85937}/Kimetsunoyaiba01.mkv", "/anime/Demon Slayer {tmdb-85937}/Kimetsunoyaiba02.mkv"),
+        ("/music/Concert (2019) {tmdb-1}/Concert (2019) Vol1.mkv", "/music/Concert (2019) {tmdb-1}/Concert (2019) Vol2.mkv"),
+        ("/music/Concert (2019) {tmdb-1}/Concert - Vol1.mkv", "/music/Concert (2019) {tmdb-1}/Concert - Vol2.mkv"),
+        ("/movies/Movie (2019) {tmdb-1}/Movie (2019) DVD1.mkv", "/movies/Movie (2019) {tmdb-1}/Movie (2019) DVD2.mkv"),
+        # DVD5 / DVD9 分不清是光盘容量还是盒装的第 5 / 9 张：宁可不当成同一份
+        ("/movies/Movie (2019) {tmdb-1}/Movie (2019) DVD9.mkv", "/movies/Movie (2019) {tmdb-1}/Movie (2019) DVD5.mkv"),
+        # 紧贴字母的词和 Part 1 / CD1 不比：P1 分不清是第 1 部分还是别的编号，宁可不当成同一份
+        ("/movies/Movie (2019) {tmdb-1}/Movie (2019) P1.mkv", "/movies/Movie (2019) {tmdb-1}/Movie (2019) Part 1.mkv"),
+        # 紧贴字母的数字和文件名里的年份一起出现：年份不算一个词
+        ("/movies/Movie {tmdb-1}/Movie 2019 video1.mkv", "/movies/Movie {tmdb-1}/Movie 2019 video2.mkv"),
     ],
 )
 def test_version_key_differs_when_files_may_be_different_content(first: str, second: str) -> None:
@@ -585,10 +601,58 @@ def test_version_key_differs_when_files_may_be_different_content(first: str, sec
         ("/movies/The Interview (2014)/[Group] The Interview (2014) 2160p.mkv", "/movies/The Interview (2014)/The.Interview.2014.1080p.mkv"),
         # 分类目录叫 Other 不算附加内容目录：只看文件所在的那一层
         ("/media/Other/Movie (2020)/Movie (2020) 2160p.mkv", "/media/Other/Movie (2020)/Movie.2020.1080p.BluRay.mkv"),
+        # 紧贴字母的数字是光盘容量（BD50）、就是番号或片名本身（SSIS001 / ToyStory3），或者 01 和 1 的写法不同：照旧是同一份
+        ("/movies/Movie (2019) {tmdb-1}/Movie (2019) BD50.mkv", "/movies/Movie (2019) {tmdb-1}/Movie (2019) BD25.mkv"),
+        ("/av/SSIS-001/SSIS001.mp4", "/av/SSIS-001/SSIS-001.mp4"),
+        ("/movies/Toy Story 3 (2010) {tmdb-10193}/ToyStory3.mkv", "/movies/Toy Story 3 (2010) {tmdb-10193}/Toy Story 3 (2010).mkv"),
+        ("/av/SSIS-001/video01.mp4", "/av/SSIS-001/video1.mp4"),
+        # 片名后面贴着年份（Movie2019）不是分段；Disc 1 和 CD1 都是第一张光盘
+        ("/movies/Movie (2019) {tmdb-1}/Movie2019.mkv", "/movies/Movie (2019) {tmdb-1}/Movie (2019).mkv"),
+        ("/movies/Movie (2019) {tmdb-1}/Movie.CD1.mkv", "/movies/Movie (2019) {tmdb-1}/Movie Disc1.mkv"),
+        # 剩下好几个词时不看紧贴字母的数字（下载站水印 ygdy8）
+        ("/movies/Movie (2019) {tmdb-1}/Movie.2019.1080p.阳光电影.www.ygdy8.com.mkv", "/movies/Movie (2019) {tmdb-1}/Movie.2019.2160p.mkv"),
     ],
 )
 def test_version_key_is_equal_for_versions_of_the_same_content(first: str, second: str) -> None:
     assert _version(first) == _version(second)
+
+
+@pytest.mark.parametrize(
+    "tech",
+    [
+        "HDR10",
+        "AV1",
+        "VP8",
+        "VP9",
+        "VC1",
+        "MPEG1",
+        "MPEG2",
+        "MPEG4",
+        "AC3",
+        "AC4",
+        "EAC3",
+        "Hi10",
+        "Main10",
+        "BIG5",
+        "BT601",
+        "BT709",
+        "Rec601",
+        "Rec709",
+        "BD25",
+        "BD50",
+        "BD66",
+        "BD100",
+    ],
+)
+def test_version_key_ignores_glued_technical_parameters(tech: str) -> None:
+    # 文件名只多了一个紧贴数字的技术参数（HDR10 / AV1 / BIG5 / BD50）：还是同一部片子
+    root = "/movies/Movie (2019) {tmdb-1}"
+    assert _version(f"{root}/Movie (2019) {tech}.mkv") == _version(f"{root}/Movie (2019).mkv")
+
+
+def test_version_key_treats_a_code_written_without_dash_as_the_code_itself() -> None:
+    # 番号片放在下载目录里，一份写 SSIS001、一份写 SSIS-001：都是这一组的番号，不是分段
+    assert _version("/downloads/SSIS001.mp4", media_id="code:SSIS-001") == _version("/downloads/SSIS-001.mp4", media_id="code:SSIS-001")
 
 
 def test_version_key_of_code_media_does_not_depend_on_the_folder() -> None:
