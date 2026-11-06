@@ -8,6 +8,7 @@ from ports.tg_bot_api import tg_answer_callback, tg_edit_message_kb, tg_send_mes
 
 from . import pick_jobs
 from .service import (
+    RapidNotice,
     RapidOperationOutcome,
     RapidTaskPage,
     build_config_check_text,
@@ -223,10 +224,13 @@ async def _handle_picker_action(action: str, arg: str | None, *, chat_id: int, m
     token, index = _parse_picker_arg(arg)
     job = pick_jobs.get_pick_job(token)
     if job is None:
-        await tg_edit_message_kb(chat_id, message_id, "⚠️ 选择会话已过期，请重新发送分享链接。", reply_markup=None)
+        await _reply_session_gone(chat_id, message_id, token)
         return
     if job.claimed:
         # 正在提交：这一下不处理（取消也不行，提交已经发出去了），消息马上会换成提交结果
+        return
+    if action == "dcfm" and not job.pending_dir_ref:
+        # 整传已经取消（提示已改成「已取消整传」）以后才到的「确认整传」：不提交，也不改消息
         return
     submitter = _SUBMITTERS.get(action)
     if submitter is not None:
@@ -239,13 +243,21 @@ async def _handle_picker_action(action: str, arg: str | None, *, chat_id: int, m
             await _rerender_picker(chat_id, message_id, token)
         return
     if action == "pcancel":
-        pick_jobs.delete_pick_job(token)
+        pick_jobs.finish_pick_job(token)
         await tg_edit_message_kb(chat_id, message_id, "❌ 已取消选择。", reply_markup=None)
         return
     if action == "dcxl":
         pick_jobs.clear_pending_dir(token)
         await tg_edit_message_kb(chat_id, message_id, "❌ 已取消整传。", reply_markup=None)
         return
+
+
+async def _reply_session_gone(chat_id: int, message_id: int, token: str) -> None:
+    """会话不在了。自己结束的（已提交 / 已取消）：这一下是晚到的重复点击，消息已经是结果，不再改；
+    过期清掉 / 重启丢了的：提示重新发链接。"""
+    if pick_jobs.pick_job_finished(token):
+        return
+    await tg_edit_message_kb(chat_id, message_id, "⚠️ 选择会话已过期，请重新发送分享链接。", reply_markup=None)
 
 
 async def _claimed_call(token: str, call: Awaitable[Any]) -> Any:
@@ -270,22 +282,30 @@ async def _deliver_picker_receipt(chat_id: int, message_id: int, text: str) -> N
     await _receipt_module().deliver_receipt(chat_id=chat_id, message_id=message_id, text=text, edit=_edit, scope="rapid.picker")
 
 
+async def _finish_submission(token: str, chat_id: int, message_id: int, outcome: str) -> None:
+    if isinstance(outcome, RapidNotice):
+        # 还没交给网盘（没勾文件 / 预览不出东西 / 运行时没就绪）：清单留着能接着选，提示另发一条
+        pick_jobs.release_pick_job(token)
+        await tg_send_message(chat_id, outcome)
+        return
+    # 交给网盘了，成功失败都结束会话（失败时可能已经建了一部分任务，不能让人原样再交一次）；
+    # 先记下结束，晚到的点击就不会改消息；再用真实结果替换清单并去掉按钮，免得失败时还显示「已提交」
+    pick_jobs.finish_pick_job(token)
+    await _deliver_picker_receipt(chat_id, message_id, outcome)
+
+
 async def _submit_go(token: str, _index: int | None, chat_id: int, message_id: int) -> None:
     from . import service
 
     outcome = await _claimed_call(token, service.submit_rapid_selection(token, dir_index=None))
-    # 用真实结果替换选择清单，同时移除键盘，避免失败时仍显示“已提交”。
-    await _deliver_picker_receipt(chat_id, message_id, outcome)
-    pick_jobs.delete_pick_job(token)
+    await _finish_submission(token, chat_id, message_id, outcome)
 
 
 async def _submit_confirmed_directory(token: str, _index: int | None, chat_id: int, message_id: int) -> None:
     from . import service
 
     outcome = await _claimed_call(token, service.submit_confirmed_rapid_directory(token))
-    await tg_edit_message_kb(chat_id, message_id, "✅ 已确认整传。", reply_markup=None)
-    await tg_send_message(chat_id, outcome)
-    pick_jobs.delete_pick_job(token)
+    await _finish_submission(token, chat_id, message_id, outcome)
 
 
 async def _submit_whole_directory(token: str, index: int | None, chat_id: int, message_id: int) -> None:
@@ -300,8 +320,7 @@ async def _submit_whole_directory(token: str, index: int | None, chat_id: int, m
         finally:
             pick_jobs.release_pick_job(token)
         return
-    await tg_send_message(chat_id, text)
-    pick_jobs.delete_pick_job(token)
+    await _finish_submission(token, chat_id, message_id, text)
 
 
 _SUBMITTERS: dict[str, Callable[[str, int | None, int, int], Awaitable[None]]] = {

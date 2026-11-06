@@ -256,16 +256,16 @@ async def test_go_receipt_resent_when_edit_result_unclear(monkeypatch: pytest.Mo
     assert tg.calls[2] == ("delete", CHAT, MID)
 
 
-# 三种提交按钮各自调用的 service 函数、成功时的返回值，以及回执落在哪儿（编辑原消息 / 另发一条）
+# 三种提交按钮各自调用的 service 函数、成功时的返回值；回执都写进点按钮的那条消息
 _SUBMIT_CASES = [
-    ("go", "", "submit_rapid_selection", "⚡ 已提交所选 1 个文件的秒传", "edit"),
-    ("dcfm", "", "submit_confirmed_rapid_directory", "⚡ 已提交整目录批量秒传", "send"),
-    ("dall", ":2", "preview_or_submit_rapid_directory", ("⚡ 已提交整目录批量秒传", None), "send"),
+    ("go", "", "submit_rapid_selection", "⚡ 已提交所选 1 个文件的秒传"),
+    ("dcfm", "", "submit_confirmed_rapid_directory", "⚡ 已提交整目录批量秒传"),
+    ("dall", ":2", "preview_or_submit_rapid_directory", ("⚡ 已提交整目录批量秒传", None)),
 ]
 
 
-@pytest.mark.parametrize(("action", "suffix", "func", "result", "lands"), _SUBMIT_CASES, ids=["go", "dcfm", "dall"])
-async def test_submit_exception_releases_claim_for_retry(monkeypatch: pytest.MonkeyPatch, action: str, suffix: str, func: str, result: Any, lands: str) -> None:
+@pytest.mark.parametrize(("action", "suffix", "func", "result"), _SUBMIT_CASES, ids=["go", "dcfm", "dall"])
+async def test_submit_exception_releases_claim_for_retry(monkeypatch: pytest.MonkeyPatch, action: str, suffix: str, func: str, result: Any) -> None:
     tg = _Tg()
     _setup(monkeypatch, tg)
     calls: list[str] = []
@@ -285,8 +285,8 @@ async def test_submit_exception_releases_claim_for_retry(monkeypatch: pytest.Mon
     await callbacks.process_rapid_callback(_cb(action, f"{token}{suffix}"))
 
     assert calls == [token, token]
-    landed = [c[3] for c in tg.calls if c[0] == lands]
-    assert landed and "已提交" in landed[-1]
+    assert tg.kinds() == ["edit"]
+    assert tg.calls[0][4] is None and "已提交" in tg.edits()[0]
 
 
 def _blocking_confirm(monkeypatch: pytest.MonkeyPatch) -> tuple[list[str], asyncio.Event, asyncio.Event]:
@@ -318,7 +318,7 @@ async def test_double_tap_confirm_directory_submits_once(monkeypatch: pytest.Mon
     await asyncio.gather(first, second)
 
     assert calls == [token]
-    assert sum("批量秒传" in c[3] for c in tg.calls if c[0] == "send") == 1
+    assert sum("批量秒传" in t for t in tg.edits()) == 1
     assert pick_jobs.get_pick_job(token) is None
 
 
@@ -367,7 +367,7 @@ async def test_directory_preview_releases_claim_so_confirm_still_works(monkeypat
     await callbacks.process_rapid_callback(_cb("dcfm", token))
 
     assert tg.calls[0][3:] == ("📁 整传确认", _PROMPT_KB)
-    assert any(c[0] == "send" and "批量秒传" in c[3] for c in tg.calls)
+    assert tg.edits() == ["📁 整传确认", "⚡ 已提交整目录批量秒传"]
     assert pick_jobs.get_pick_job(token) is None
 
 
@@ -442,4 +442,205 @@ async def test_double_tap_whole_directory_submits_once(monkeypatch: pytest.Monke
     await asyncio.gather(first, second)
 
     assert calls == [f"{token}:2"]
+    assert pick_jobs.get_pick_job(token) is None
+
+
+# —— 会话结束以后才到的点击：polling 一条一条处理更新，连点两下时第二下要等第一下处理完、会话删掉以后才轮到 ——
+
+
+async def test_late_taps_after_go_keep_receipt(monkeypatch: pytest.MonkeyPatch) -> None:
+    tg, facade = _Tg(), _BlockingFacade()
+    facade.gate.set()
+    _setup(monkeypatch, tg, facade)
+    token = _token("fa")
+
+    await callbacks.process_rapid_callback(_cb("go", token))
+    for action, suffix in [("go", ""), ("pick", ":1"), ("pcancel", ""), ("ppage", ":1"), ("dall", ":2")]:
+        await callbacks.process_rapid_callback(_cb(action, f"{token}{suffix}"))
+
+    assert facade.submits == [["fa"]]
+    assert tg.kinds() == ["edit"]
+    assert "已提交所选 1 个文件" in tg.edits()[0]
+
+
+async def test_late_taps_after_cancel_keep_cancel_notice(monkeypatch: pytest.MonkeyPatch) -> None:
+    tg, facade = _Tg(), _BlockingFacade()
+    facade.gate.set()
+    _setup(monkeypatch, tg, facade)
+    token = _token("fa")
+
+    await callbacks.process_rapid_callback(_cb("pcancel", token))
+    for action, suffix in [("go", ""), ("pick", ":0"), ("pcancel", "")]:
+        await callbacks.process_rapid_callback(_cb(action, f"{token}{suffix}"))
+
+    assert facade.submits == []
+    assert tg.edits() == ["❌ 已取消选择。"]
+
+
+async def test_late_confirm_after_directory_cancel_is_ignored(monkeypatch: pytest.MonkeyPatch) -> None:
+    tg = _Tg()
+    _setup(monkeypatch, tg)
+    calls, gate, _entered = _blocking_confirm(monkeypatch)
+    gate.set()
+    token = _token()
+    pick_jobs.set_pending_dir(token, "ds", label="season1")
+
+    await callbacks.process_rapid_callback(_cb("dcxl", token))
+    await callbacks.process_rapid_callback(_cb("dcfm", token))
+
+    assert calls == []
+    assert tg.edits() == ["❌ 已取消整传。"]
+    job = pick_jobs.get_pick_job(token)
+    assert job is not None and not job.claimed
+
+
+async def test_late_taps_after_directory_confirm_keep_outcome(monkeypatch: pytest.MonkeyPatch) -> None:
+    tg = _Tg()
+    _setup(monkeypatch, tg)
+    calls, gate, _entered = _blocking_confirm(monkeypatch)
+    gate.set()
+    token = _token()
+    pick_jobs.set_pending_dir(token, "ds", label="season1")
+
+    await callbacks.process_rapid_callback(_cb("dcfm", token))
+    await callbacks.process_rapid_callback(_cb("dcfm", token))
+    await callbacks.process_rapid_callback(_cb("dcxl", token))
+
+    assert calls == [token]
+    # 结果直接写进确认提示那条消息：成功、失败都看得到真实结果，不再固定显示「✅ 已确认整传」
+    assert tg.kinds() == ["edit"]
+    assert tg.edits() == ["⚡ 已提交整目录批量秒传"]
+
+
+def _patch_mount_directory_share(monkeypatch: pytest.MonkeyPatch, called: dict[str, Any]) -> None:
+    """来源认不出、目录 ref 是挂载路径：整传不出确认提示，直接建批任务。"""
+
+    async def _probe(_raw_url: str, **_kwargs: Any) -> service.RapidProbeOutcome:
+        listing = RapidShareListing(entries=(RapidShareEntry(name="season1", size=0, is_dir=True, ref="/mount/season1"),), total=1)
+        return service.RapidProbeOutcome(ok=True, provider="baidu_share", listing=listing)
+
+    class _MountFacade:
+        async def submit_dynamic_directory(self, *, path: str, **_kwargs: Any) -> SimpleNamespace:
+            called.setdefault("paths", []).append(path)
+            return SimpleNamespace(batch_id="batch-1")
+
+    monkeypatch.setattr(callbacks, "probe_rapid_share", _probe)
+    monkeypatch.setattr(service, "probe_rapid_share", _probe)
+    monkeypatch.setattr(service, "get_rapid_facade", lambda: _MountFacade())
+    monkeypatch.setattr(service, "schedule_rapid_batch_terminal_notification", _noop)
+
+
+async def test_direct_whole_directory_result_lands_in_picker(monkeypatch: pytest.MonkeyPatch) -> None:
+    tg = _Tg()
+    _setup(monkeypatch, tg)
+    called: dict[str, Any] = {}
+    _patch_mount_directory_share(monkeypatch, called)
+    token = _token()
+
+    await callbacks.process_rapid_callback(_cb("dall", f"{token}:0"))
+    await callbacks.process_rapid_callback(_cb("dall", f"{token}:0"))
+    await callbacks.process_rapid_callback(_cb("pick", f"{token}:0"))
+
+    assert called["paths"] == ["/mount/season1"]
+    # 结果写进清单那条消息、去掉按钮；不再另发一条、把还能点的旧清单留在上面
+    assert tg.kinds() == ["edit"]
+    assert tg.calls[0][4] is None and "批量秒传" in tg.edits()[0]
+
+
+async def test_tap_on_unknown_session_still_says_expired(monkeypatch: pytest.MonkeyPatch) -> None:
+    tg = _Tg()
+    _setup(monkeypatch, tg)
+    token = _token("fa")
+    pick_jobs.delete_pick_job(token)  # 不是自己结束的（过期清掉 / 重启丢了）
+
+    await callbacks.process_rapid_callback(_cb("go", token))
+    await callbacks.process_rapid_callback(_cb("pick", "nosuchtoken:0"))
+
+    assert tg.edits() == ["⚠️ 选择会话已过期，请重新发送分享链接。"] * 2
+
+
+# —— 什么都没交给网盘（没勾文件 / 整传预览不出东西 / 运行时没就绪）：清单留着能接着选，提示另发一条 ——
+
+
+async def test_go_without_selection_keeps_picker(monkeypatch: pytest.MonkeyPatch) -> None:
+    tg, facade = _Tg(), _BlockingFacade()
+    facade.gate.set()
+    _setup(monkeypatch, tg, facade)
+    token = _token()
+
+    await callbacks.process_rapid_callback(_cb("go", token))
+
+    assert facade.submits == []
+    assert tg.kinds() == ["send"] and "尚未选择任何文件" in tg.calls[0][3]
+    job = pick_jobs.get_pick_job(token)
+    assert job is not None and not job.claimed
+
+    await callbacks.process_rapid_callback(_cb("pick", f"{token}:0"))
+    await callbacks.process_rapid_callback(_cb("go", token))
+    assert facade.submits == [["fa"]]
+    assert "已提交所选 1 个文件" in tg.edits()[-1]
+
+
+class _EmptyDirectoryFacade(_BlockingFacade):
+    """整传预览展开后一个文件都没有。"""
+
+    async def preview_bridge_selection(self, **_kwargs: Any) -> tuple[int, int]:
+        return 0, 0
+
+
+async def test_empty_directory_preview_keeps_picker(monkeypatch: pytest.MonkeyPatch) -> None:
+    tg, facade = _Tg(), _EmptyDirectoryFacade()
+    facade.gate.set()
+    _setup(monkeypatch, tg, facade)
+    token = _token("fa")
+
+    await callbacks.process_rapid_callback(_cb("dall", f"{token}:2"))
+
+    assert tg.kinds() == ["send"] and "没有可秒传的文件" in tg.calls[0][3]
+    job = pick_jobs.get_pick_job(token)
+    assert job is not None and not job.claimed and job.selected == {"fa"}
+
+    await callbacks.process_rapid_callback(_cb("go", token))
+    assert facade.submits == [["fa"]]
+
+
+async def test_confirm_directory_while_runtime_unavailable_keeps_prompt(monkeypatch: pytest.MonkeyPatch) -> None:
+    tg, facade = _Tg(), _BlockingFacade()
+    facade.gate.set()
+    _setup(monkeypatch, tg)
+    monkeypatch.setattr(service, "get_rapid_facade", lambda: None)
+    token = _token()
+    pick_jobs.set_pending_dir(token, "ds", label="season1")
+
+    await callbacks.process_rapid_callback(_cb("dcfm", token))
+
+    assert tg.kinds() == ["send"] and "秒传运行时未就绪" in tg.calls[0][3]
+    job = pick_jobs.get_pick_job(token)
+    assert job is not None and not job.claimed and job.pending_dir_ref == "ds"
+
+    monkeypatch.setattr(service, "get_rapid_facade", lambda: facade)
+    await callbacks.process_rapid_callback(_cb("dcfm", token))
+    assert facade.submits == [["ds"]]
+    assert "已提交所选" in tg.edits()[-1]
+
+
+class _FailingSubmitFacade(_BlockingFacade):
+    """交给网盘那一步报错：可能已经建了一部分任务。"""
+
+    async def submit_selection(self, *, refs: list[str], **_kwargs: Any) -> list[SimpleNamespace]:
+        self.submits.append(sorted(refs))
+        raise RuntimeError("quark save failed")
+
+
+async def test_submit_failure_still_ends_session(monkeypatch: pytest.MonkeyPatch) -> None:
+    """交给网盘以后才失败，不当「没提交」处理：会话结束、结果写进清单，再点不会再交一次。"""
+    tg, facade = _Tg(), _FailingSubmitFacade()
+    _setup(monkeypatch, tg, facade)
+    token = _token("fa")
+
+    await callbacks.process_rapid_callback(_cb("go", token))
+    await callbacks.process_rapid_callback(_cb("go", token))
+
+    assert facade.submits == [["fa"]]
+    assert tg.kinds() == ["edit"] and "秒传所选文件失败" in tg.edits()[0]
     assert pick_jobs.get_pick_job(token) is None

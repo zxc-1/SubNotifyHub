@@ -266,7 +266,9 @@ async def test_dcfm_confirms_bridge_directory_and_submits(
 
     assert selected_refs == ["ds"]
     assert pick_jobs.get_pick_job(token) is None
-    assert any("已提交所选" in s for s in sends)
+    # 结果写进确认提示那条消息（成功失败都是真实结果），不再先写「✅ 已确认整传」再另发一条
+    assert any("已提交所选" in text for text, _kb in edits)
+    assert sends == []
 
 
 async def test_guangya_probe_preserves_password_and_directory_ref() -> None:
@@ -523,7 +525,8 @@ async def test_dall_submits_directory_for_path_ref_provider(monkeypatch: pytest.
 
     assert called["path"] == "/mount/season1"
     assert pick_jobs.get_pick_job(token) is None
-    assert any("批量秒传" in s for s in sends)
+    assert any("批量秒传" in text for text, _kb in edits)
+    assert sends == []
 
 
 def _dynamic_dir_facade(
@@ -655,7 +658,8 @@ async def test_dcfm_routes_dynamic_providers_through_managed_directory_submit(
         "options": service.RapidBatchOptions(recursive=True),
     }
     assert pick_jobs.get_pick_job(token) is None
-    assert any("批量秒传" in s for s in sends)
+    assert any("批量秒传" in text for text, _kb in edits)
+    assert sends == []
 
 
 def _dynamic_listing() -> RapidShareListing:
