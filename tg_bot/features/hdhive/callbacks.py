@@ -12,7 +12,7 @@ from typing import Any, Dict
 
 from core.logging import get_biz_logger
 from core.stage_timer import StageTimer
-from ports.tg_bot_api import tg_answer_callback, tg_edit_message_kb
+from ports.tg_bot_api import tg_answer_callback, tg_clear_keyboard, tg_edit_message_kb
 from tg_bot.common.bg_tasks import spawn_bg_task
 from tg_bot.common.callback_guard import CALLBACK_GUARD
 from tg_bot.common.progress import TgProgressMessage
@@ -393,6 +393,29 @@ async def _spawn_fetch_job(
                 _INFLIGHT_JOBS.pop(resource_key, None)
 
 
+async def _answer_expired(cbid: str, chat_id: int, message_id: int) -> None:
+    """会话过期：弹窗提示、只清掉按钮，原文不动。
+
+    这条消息常常是结果页（「✅ 获取成功 … 🔗 链接」+「⬅️ 返回资源列表」），改成「会话已过期」会把花积分换来的链接一起盖掉。
+    """
+    try:
+        await tg_answer_callback(cbid, "会话已过期，请重新发送链接", True)
+    except Exception:
+        biz.warn_once(
+            "⚠️ 发送会话过期提示失败：已忽略。建议：检查 Telegram API/网络连通性。",
+            key=f"hdhive:answer_expired:{chat_id}:{message_id}",
+            exc_info=True,
+        )
+    try:
+        await tg_clear_keyboard(chat_id, message_id)
+    except Exception:
+        biz.warn_once(
+            "⚠️ 清除过期按钮失败：消息原文不受影响，按钮点了也只会再提示一次过期。建议：检查 Telegram API/网络连通性。",
+            key=f"hdhive:clear_expired:{chat_id}:{message_id}",
+            exc_info=True,
+        )
+
+
 async def process_hdhive_callback(cb: Dict[str, Any]) -> None:  # noqa: C901  # modularity: ignore
     data = str(cb.get("data") or "").strip()
     cbid = str(cb.get("id") or "").strip()
@@ -432,15 +455,7 @@ async def process_hdhive_callback(cb: Dict[str, Any]) -> None:  # noqa: C901  # 
 
     it = SESSION_MANAGER.get_item(HDHIVE_SCOPE, tok, touch=True)
     if not it:
-        try:
-            await tg_answer_callback(cbid, "会话已过期，请重新发送链接")
-            await tg_edit_message_kb(chat_id, message_id, "⏳ 会话已过期，请重新发送链接", reply_markup=None)
-        except Exception:
-            biz.warn_once(
-                "⚠️ 更新过期提示失败：已忽略。建议：检查 Telegram API/网络连通性。",
-                key=f"hdhive:edit_expired:{chat_id}:{message_id}",
-                exc_info=True,
-            )
+        await _answer_expired(cbid, chat_id, message_id)
         return
     if int(it.chat_id or 0) != int(chat_id or 0) or int(it.user_id or 0) != int(user_id or 0):
         try:
