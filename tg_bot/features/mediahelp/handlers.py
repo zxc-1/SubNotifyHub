@@ -676,11 +676,20 @@ async def _send_run_menu(chat_id: int, user_id: int, *, page: int = 1, edit_mess
 async def handle_cmd_run(chat_id: int, args: List[str], *, edit_message_id: Optional[int] = None) -> None:
     # edit_message_id 存在时（按钮路径）原地编辑同一条消息，避免"正在执行"+"已触发"发成两条独立聊天消息。
     # 命令路径（/run）无原消息可编辑，edit_message_id=None 时保持发送新消息。
-    async def _reply(text: str) -> None:
-        if edit_message_id:
-            await tg_edit_message_kb(chat_id, int(edit_message_id), text, reply_markup=None)
-        else:
+    async def _reply(text: str, *, final: bool = False) -> None:
+        if not edit_message_id:
             await tg_send_message(chat_id, text)
+            return
+        mid = int(edit_message_id)
+
+        async def _edit() -> Any:
+            return await tg_edit_message_kb(chat_id, mid, text, reply_markup=None)
+
+        if not final:
+            await _edit()
+            return
+        # 「▶️ 正在执行」之后的结果是最终回执：编辑说不准时改发，免得消息停在「正在执行」、用户再点一次又执行一遍
+        await import_module("tg_bot.common.receipt").deliver_receipt(chat_id=chat_id, message_id=mid, text=text, edit=_edit, scope="mediahelp.run")
 
     if not args:
         await _reply("用法：/run <tmdb_id>")
@@ -710,7 +719,7 @@ async def handle_cmd_run(chat_id: int, args: List[str], *, edit_message_id: Opti
         ok, detail = await mh_execute_subscription(uuid)
     except Exception as e:
         biz.warn("⚠️ 媒体订阅执行失败：触发订阅执行时发生异常。建议检查订阅状态与后端服务连通性。", 错误=str(e), exc_info=True)
-        await _reply(user_error_text("执行", e))
+        await _reply(user_error_text("执行", e), final=True)
         return
     # MediaHelp 回 5xx、404 这类失败时不抛异常，只返回 (False, 响应片段)：执行其实没成
     if not ok:
@@ -720,9 +729,9 @@ async def handle_cmd_run(chat_id: int, args: List[str], *, edit_message_id: Opti
             订阅=uuid,
             响应=str(detail or "")[:200],
         )
-        await _reply(user_error_text("执行"))
+        await _reply(user_error_text("执行"), final=True)
         return
-    await _reply("✅ 已触发执行")
+    await _reply("✅ 已触发执行", final=True)
 
 
 async def handle_cmd_search(chat_id: int, user_id: int, query: str, *, do_subscribe: bool = True) -> None:

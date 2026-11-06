@@ -14,6 +14,7 @@ def _patch_common(monkeypatch, *, execute_ok: bool = True, execute_result: tuple
 
     async def _fake_edit(chat_id, message_id, text, *, reply_markup=None):
         calls["edit"].append((chat_id, message_id, text, reply_markup))
+        return True  # 编辑成功；None 表示说不准，最终结果会改发
 
     async def _fake_answer(cbid, text, *args, **kwargs):
         calls["answer"].append((cbid, text))
