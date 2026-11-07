@@ -113,16 +113,17 @@ def _new_job_id() -> str:
         return str(int(time.time() * 1000))[-12:]
 
 
-# 同一个聊天里的同一个资源（chat_id, 网盘, slug）同时只跑一个获取/解锁任务，不管是从哪份菜单点的（同一个链接发两次就有两份）。
+# 同一个资源（网盘, slug）同时只跑一个获取/解锁任务：机器人只用一个 HDHive 账号，不管在哪个聊天、从哪份菜单点的
+# （同一个链接发两次就有两份，别人私聊或群里也可能发同一个），并发再解锁一次都可能再扣一次积分。
 # CALLBACK_GUARD 只罩住「建进度消息 + 调度任务」那一小段，任务一调度出去锁就放了：网络慢时再点一次「确认解锁」，
 # 会再发一次解锁请求、再扣一次积分。
 # 值是（登记时间, 任务协程的弱引用）：协程跑完、被关闭或被回收就算空闲，不用等任务主动注销；
 # 弱引用为 None 表示进度消息还在建、任务还没创建。超过 TTL 的登记一律作废，防止卡死的任务永远占着资源。
 _INFLIGHT_TTL_SEC = 15 * 60
-_INFLIGHT_JOBS: Dict[tuple[int, str, str], tuple[float, Any]] = {}
+_INFLIGHT_JOBS: Dict[tuple[str, str], tuple[float, Any]] = {}
 
 
-def _inflight_busy(key: tuple[int, str, str] | None) -> bool:
+def _inflight_busy(key: tuple[str, str] | None) -> bool:
     if key is None:
         return False
     entry = _INFLIGHT_JOBS.get(key)
@@ -142,7 +143,7 @@ def _inflight_sweep() -> None:
         _INFLIGHT_JOBS.pop(key, None)
 
 
-def _resource_key_for(action: str, parts: list[str], chat_id: int, group_data: Any) -> tuple[int, str, str] | None:
+def _resource_key_for(action: str, parts: list[str], group_data: Any) -> tuple[str, str] | None:
     """res / unlock 回调对应的资源登记键；其它操作或找不到资源时返回 None。"""
     pan_type = parts[2] if len(parts) >= 3 else ""
     slug = ""
@@ -159,7 +160,7 @@ def _resource_key_for(action: str, parts: list[str], chat_id: int, group_data: A
             slug = str(resources[idx].get("slug") or "")
     if not slug:
         return None
-    return (int(chat_id), str(pan_type), slug)
+    return (str(pan_type), slug)
 
 
 def _stop_heartbeat(hb_task: Any, hb_stop: Any) -> None:
@@ -203,6 +204,10 @@ def _remember_resource_url(tok: str, pan_type: str, slug: str, url: str) -> None
             key=f"hdhive:remember_url:{tok}:{slug}",
             exc_info=error,
         )
+
+
+def _back_to_list_kb(tok: str, pan_type: str) -> dict:
+    return {"inline_keyboard": [[{"text": "⬅️ 返回资源列表", "callback_data": f"{_hdhive_cb_prefix()}pan:{tok}:{pan_type}"}]]}
 
 
 async def _hdhive_fetch_job(  # noqa: C901  # modularity: ignore
@@ -256,11 +261,7 @@ async def _hdhive_fetch_job(  # noqa: C901  # modularity: ignore
         t3 = time.perf_counter()
         if service.is_115_url(url):
             tip = views.build_115_auto_message(url, media_info)
-            kb = {
-                "inline_keyboard": [
-                    [{"text": "⬅️ 返回资源列表", "callback_data": f"{_hdhive_cb_prefix()}pan:{tok}:{pan_type}"}],
-                ]
-            }
+            kb = _back_to_list_kb(tok, pan_type)
             # Single-message UX: reuse the same progress message for share recognition.
             # 交接消息不走节流：节流窗口内这次编辑会被丢掉，用户看不到链接和「已进入分享识别流程」。写完再停心跳：
             # 心跳正在编辑时这次写入会等它的编辑结束（同一把锁），先取消心跳反而可能打断已经发出去的请求，两次编辑先后不定。
@@ -341,7 +342,8 @@ async def _hdhive_fetch_job(  # noqa: C901  # modularity: ignore
         if len(reason) > 180:
             reason = reason[:178] + "…"
         try:
-            await pm.done_fail(f"处理失败：{reason}（已记录日志）。建议：检查登录状态/网络后重试。")
+            # 留着「返回资源列表」：返回再点同一个资源就能重试，不用重发链接（任务结束后资源登记已经空出来）。
+            await pm.done_fail(f"处理失败：{reason}（已记录日志）。建议：检查登录状态/网络后重试。", reply_markup=_back_to_list_kb(tok, pan_type))
         except Exception as exc:
             biz.warn_once(
                 "⚠️ HDHive 进度消息失败态更新失败：已忽略（不影响回调结束）。建议：检查 Telegram 出站/消息是否已失效。",
@@ -507,7 +509,7 @@ async def process_hdhive_callback(cb: Dict[str, Any]) -> None:  # noqa: C901  # 
     # 同一个资源的获取 / 解锁任务还在跑：只回「正在处理中」，不 ACK「已收到」、不改消息。
     # 必须在 ACK 之前（Telegram 只认每个回调的第一次 answer）；也不能让付费资源的按钮把进度消息改回「确认解锁」页。
     session_group_data = it.data.get("group_data") if isinstance(it.data, dict) else None
-    resource_key = _resource_key_for(action, parts, chat_id, session_group_data)
+    resource_key = _resource_key_for(action, parts, session_group_data)
     if _inflight_busy(resource_key):
         await tg_answer_callback(cbid, "正在处理中，请勿重复点击")
         return

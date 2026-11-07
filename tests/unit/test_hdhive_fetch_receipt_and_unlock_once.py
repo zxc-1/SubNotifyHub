@@ -357,8 +357,8 @@ async def test_stale_claim_expires_and_is_swept(monkeypatch: pytest.MonkeyPatch)
     fake = _Service(QUARK_URL)
     env = _install(monkeypatch, fake, pan_type="quark", resources=[_paid()])
     stale_at = time.monotonic() - callbacks._INFLIGHT_TTL_SEC - 1
-    stuck_key = (100, "quark", "s1")
-    other_key = (100, "quark", "s9")
+    stuck_key = ("quark", "s1")
+    other_key = ("quark", "s9")
     callbacks._INFLIGHT_JOBS[stuck_key] = (stale_at, None)
     callbacks._INFLIGHT_JOBS[other_key] = (stale_at, None)
 
@@ -380,6 +380,59 @@ async def test_empty_link_is_not_written_back(monkeypatch: pytest.MonkeyPatch) -
 
     assert env.session.saved == []
     assert "未获取到链接" in env.edits[-1][1]
+
+
+async def test_empty_link_page_does_not_say_success(monkeypatch: pytest.MonkeyPatch) -> None:
+    # 以前空链接页顶上是「✅ 获取成功」、底下是「⚠️ 未获取到链接」，自相矛盾。
+    env = _install(monkeypatch, _Service(""), pan_type="quark", resources=[_paid()])
+
+    await callbacks.process_hdhive_callback(_cb("unlock:tok-1:quark:s1", "cb-1"))
+    await _drain(env)
+
+    kind, text, markup = env.edits[-1]
+    assert kind == "kb"
+    assert text.startswith("⚠️ 未获取到链接")
+    assert "✅" not in text and text.count("未获取到链接") == 1
+    assert markup["inline_keyboard"][0][0]["callback_data"] == "hdhive:pan:tok-1:quark"
+
+
+async def test_failure_receipt_keeps_back_to_list_button(monkeypatch: pytest.MonkeyPatch) -> None:
+    # 以前失败回执清掉键盘，想重试只能重发链接；现在留着「⬅️ 返回资源列表」，返回再点同一个资源就能重试。
+    fake = _Service(QUARK_URL)
+    fake.fail_next_unlock = True
+    env = _install(monkeypatch, fake, pan_type="quark", resources=[_paid()])
+
+    await callbacks.process_hdhive_callback(_cb("unlock:tok-1:quark:s1", "cb-1"))
+    await _drain(env)
+
+    kind, text, markup = env.edits[-1]
+    assert kind == "kb"
+    assert text.startswith("❌ 处理失败：HDHive 暂时不可用")
+    assert markup == {"inline_keyboard": [[{"text": "⬅️ 返回资源列表", "callback_data": "hdhive:pan:tok-1:quark"}]]}
+
+
+async def test_same_resource_unlocking_in_another_chat_is_not_unlocked_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    # 机器人只用一个 HDHive 账号：另一个聊天（别人私聊、群里）同一个资源正在解锁时再点，也只回「正在处理中」，不再扣一次积分。
+    fake = _Service(QUARK_URL)
+    fake.unlock_gate = threading.Event()
+    env = _install(monkeypatch, fake, pan_type="quark", resources=[_paid()])
+    other = env.session._menu(301, "quark", [_paid()])
+    other.chat_id, other.user_id = 101, 201
+    env.session.items["tok-2"] = other
+    other_tap = {"data": "hdhive:unlock:tok-2:quark:s1", "id": "cb-2", "message": {"chat": {"id": 101}, "message_id": 301}, "from": {"id": 201}}
+
+    try:
+        await callbacks.process_hdhive_callback(_cb("unlock:tok-1:quark:s1", "cb-1"))
+        await _wait_until(lambda: fake.unlock_calls == 1)
+        await callbacks.process_hdhive_callback(other_tap)
+    finally:
+        fake.unlock_gate.set()
+    tasks = list(env.tasks)
+    await _drain(env)
+
+    assert fake.unlock_calls == 1
+    assert len(tasks) == 1
+    assert [text for cbid, text in env.answers if cbid == "cb-2"] == ["正在处理中，请勿重复点击"]
 
 
 async def test_second_tap_on_free_resource_while_fetching_does_not_start_another_job(monkeypatch: pytest.MonkeyPatch) -> None:
