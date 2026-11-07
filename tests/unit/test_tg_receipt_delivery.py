@@ -31,6 +31,8 @@ class _FakeTg:
         self.calls.append(("edit",))
         if self._edit_error is not None:
             raise self._edit_error
+        if isinstance(self._edit_result, list):
+            return self._edit_result.pop(0)
         return self._edit_result
 
     async def send(self, chat_id, text, reply_markup=None):
@@ -116,9 +118,35 @@ def test_failed_resend_keeps_original_and_warns(monkeypatch) -> None:
     tg = _FakeTg(edit_result=None, send_result=None)
     result, warns = _deliver(monkeypatch, tg)
     assert result is None
-    assert tg.calls == [("edit",), ("send", 9, _TEXT, _KB)]
+    # 改发没发出去时再编辑一次原消息（编辑是幂等的：第一次其实已经改好时 Telegram 回「not modified」也算改好）
+    assert tg.calls == [("edit",), ("send", 9, _TEXT, _KB), ("edit",)]
     assert warns.keys() == ["demo:receipt_resend_failed:9:5"]
     assert warns.records[0][0] == "warn_once"
+
+
+def test_failed_resend_then_confirmed_second_edit_keeps_original(monkeypatch) -> None:
+    # Telegram 一时连不上：第一次编辑说不准、改发也失败，过一会再编辑原消息成功了，回执就在原消息里
+    tg = _FakeTg(edit_result=[None, True], send_result=None)
+    result, warns = _deliver(monkeypatch, tg)
+    assert result == 5
+    assert tg.calls == [("edit",), ("send", 9, _TEXT, _KB), ("edit",)]
+    assert warns.keys() == ["demo:receipt_resend_retried_edit:9:5"]
+    assert warns.records[0][0] == "warn_once"
+
+
+def test_failed_resend_then_raising_second_edit_still_warns(monkeypatch) -> None:
+    class _SecondEditRaises(_FakeTg):
+        async def edit(self):
+            self.calls.append(("edit",))
+            if len(self.calls) > 1:
+                raise RuntimeError("still down")
+            return None
+
+    tg = _SecondEditRaises(send_result=None)
+    result, warns = _deliver(monkeypatch, tg)
+    assert result is None
+    assert tg.calls == [("edit",), ("send", 9, _TEXT, _KB), ("edit",)]
+    assert warns.keys() == ["demo:receipt_resend_failed:9:5"]
 
 
 def test_resend_exception_counts_as_failed_resend(monkeypatch) -> None:
@@ -126,7 +154,7 @@ def test_resend_exception_counts_as_failed_resend(monkeypatch) -> None:
     tg = _FakeTg(edit_result=None, send_error=boom)
     result, warns = _deliver(monkeypatch, tg)
     assert result is None
-    assert tg.calls == [("edit",), ("send", 9, _TEXT, _KB)]
+    assert tg.calls == [("edit",), ("send", 9, _TEXT, _KB), ("edit",)]
     assert warns.keys() == ["demo:receipt_resend_failed:9:5"]
     assert warns.fields(0).get("exc_info") is boom
 
@@ -224,6 +252,6 @@ def test_missing_send_port_is_reported_as_failed_resend(monkeypatch) -> None:
     monkeypatch.setattr(ports, "tg_delete_message", tg.delete)
     result, warns = _deliver(monkeypatch, tg, use_defaults=True)
     assert result is None
-    assert tg.calls == [("edit",)]
+    assert tg.calls == [("edit",), ("edit",)]
     assert warns.keys() == ["demo:receipt_resend_failed:9:5"]
     assert isinstance(warns.fields(0).get("exc_info"), LookupError)

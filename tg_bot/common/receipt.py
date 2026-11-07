@@ -93,13 +93,24 @@ async def _send_fresh(target: _Target, send: Optional[SendFn]) -> Optional[int]:
     return None
 
 
-async def _resend(target: _Target, send: Optional[SendFn], delete: Optional[DeleteFn], edit_exc: Optional[BaseException]) -> Optional[int]:
+async def _resend(target: _Target, send: Optional[SendFn], delete: Optional[DeleteFn], edit: EditThunk, edit_exc: Optional[BaseException]) -> Optional[int]:
     sent, send_exc = await _try_send(send, target)
     if not sent:
+        # 改发也没发出去，多半是 Telegram 一时连不上：再编辑一次原消息。编辑是幂等的，第一次其实已经改好时
+        # Telegram 回「not modified」也算改好，不会多出一条回执。
+        retried, retry_exc = await _try_edit(edit)
+        if retried is True:
+            biz.warn_once(
+                "⚠️ 回执编辑结果不明、改发也失败，再编辑一次原消息成功了：回执在原消息里。无需操作。",
+                key=target.key("receipt_resend_retried_edit"),
+                exc_info=send_exc or edit_exc,
+                **target.fields(),
+            )
+            return target.message_id
         biz.warn_once(
             "⚠️ 回执编辑结果不明，改发新回执也没发出去：操作已经执行，原消息可能还停在处理中的提示。建议：到对应功能里确认结果，不要重复提交。",
             key=target.key("receipt_resend_failed"),
-            exc_info=send_exc or edit_exc,
+            exc_info=send_exc or edit_exc or retry_exc,
             **target.fields(),
         )
         return None
@@ -130,7 +141,8 @@ async def deliver_receipt(
 
     edit 是调用方准备好的编辑动作（不带参数的协程函数），返回编辑接口的原始结果：
     True 已改好；False 被明确拒绝（只有 chat_id 为空时出现），不改发；None 或抛异常都算说不准，
-    改发一条新回执并删掉原消息。message_id 为空时没有可编辑的消息，直接发送。
+    改发一条新回执并删掉原消息；改发也没发出去时再编辑一次原消息（编辑是幂等的）。
+    message_id 为空时没有可编辑的消息，直接发送。
     send / delete 省略时从 ports.tg_bot_api 现取 tg_send_message_ret / tg_delete_message。
     """
     target = _Target(chat_id=int(chat_id or 0), message_id=int(message_id or 0), text=text, reply_markup=reply_markup, scope=str(scope))
@@ -143,4 +155,4 @@ async def deliver_receipt(
     if result is False:
         return None
     delete_fn = delete if delete is not None else _port("tg_delete_message")
-    return await _resend(target, send_fn, delete_fn, edit_exc)
+    return await _resend(target, send_fn, delete_fn, edit, edit_exc)

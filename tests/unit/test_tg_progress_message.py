@@ -491,7 +491,8 @@ async def test_failed_final_receipt_still_blocks_later_progress_updates(monkeypa
 
     final_text = "✅ 已完成\n总耗时：3s"
     assert result is None
-    assert clears == [final_text]
+    # 改发失败后回执自己再编辑一次原消息（同样的文本）；之后的进度更新不再改这条消息
+    assert clears == [final_text, final_text]
     assert kb_edits == []
     assert sends == [(final_text, None)]
     assert deletes == []
