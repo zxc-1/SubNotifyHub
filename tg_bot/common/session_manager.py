@@ -529,7 +529,10 @@ class _CallbackReply:
         try:
             await self.answer_cb(self.qid, text, bool(show_alert))
         except Exception:
-            biz.detail(failure, exc_info=True)
+            biz.detail(
+                failure,
+                exc_info=True,
+            )
 
     async def clear(self) -> None:
         try:
