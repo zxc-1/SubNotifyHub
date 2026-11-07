@@ -36,7 +36,7 @@ from services.dedup.services.ingest_event_completion import (
     persistable_event,
     warn_incomplete_event,
 )
-from services.dedup.services.ingest_event_identity import EventIdentity, event_identity
+from services.dedup.services.ingest_event_identity import EventIdentity, event_identity, media_code
 from services.dedup.services.ingest_event_identity import path_key as _path_key
 from services.dedup.services.ingest_event_retry import EventRetryQueue, RetryJournal
 from services.dedup.services.ingest_library_lookup import NOT_CONFIGURED, fetch_emby_item, lookup_emby_versions
@@ -399,6 +399,12 @@ class IngestMonitor:
         identity = event_identity(event)
         if identity is None:
             return None
+        if identity.kind == "movie" and not identity.media_key:
+            # 没有 TMDB ID 的电影按片名里的番号查库（Emby 侧按番号搜、本地核对番号）。
+            code = self._extract_media_id(file.name)
+            if not code:
+                return None
+            identity = EventIdentity(kind="movie", media_key=code)
         return await self._library_lookup(identity, file)
 
     async def _detect_duplicate(self, file: MediaFile, library: Optional[List[MediaFile]] = None) -> Optional[DuplicateMatch]:
@@ -571,23 +577,8 @@ class IngestMonitor:
         )
 
     def _extract_media_id(self, name: str) -> Optional[str]:
-        """从文件名提取媒体标识"""
-        import re
-
-        # 尝试提取番号（成人内容）
-        # 注意：FC2-PPV 必须在通用模式之前，否则会被错误匹配
-        adult_patterns = [
-            r"(FC2-PPV-\d+)",  # FC2-PPV-1234567（优先匹配）
-            r"(\d{6}[-_]\d{3})",  # 123456-123
-            r"([A-Z]{2,6}-?\d{3,5})",  # ABC-123, SSIS-123
-        ]
-
-        for pattern in adult_patterns:
-            match = re.search(pattern, name, re.IGNORECASE)
-            if match:
-                return match.group(1).upper()
-
-        return None
+        """从文件名提取媒体标识（番号）。"""
+        return media_code(name)
 
     async def get_logs(self, limit: int = 50, *, fail_fast: bool = False) -> List[MonitorLog]:
         """获取监控日志

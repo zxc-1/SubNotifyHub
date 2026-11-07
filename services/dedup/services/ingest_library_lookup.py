@@ -2,12 +2,19 @@
 
 都走现有的 HTTP 客户端和 Emby 配置，每个请求都有硬超时（连同读响应体）；不扫全库、不在启动时预热。
 
+Emby 停机 / 连不上时熔断：连续 :data:`BREAKER_THRESHOLD` 次超时、传输失败或 5xx 后，
+:data:`BREAKER_COOLDOWN_SECONDS` 秒内不再请求 Emby（直接返回 :data:`BREAKER_OPEN`），到点后只放一个请求试探，
+成功就恢复，失败再暂停一轮。整季导入时不会每条事件都等满超时、一直占着判重锁；回查失败的事件照常排退避重查。
+4xx 说明 Emby 本身在正常响应（配置或条目的问题），不计入。
+
 媒体库基线不依赖服务端认不认过滤参数：
 - 电影先按 TMDB ID（AnyProviderIdEquals）查；结果里没有新文件、或结果被截断（服务端没认过滤），
-  再按片名（SearchTerm）查一次；
-- 剧集按 /Shows/{SeriesId}/Episodes?Season=N 分页查这一季；
+  再按片名（SearchTerm）查一次；没有 TMDB ID、只有番号的电影按番号（SearchTerm）查；
+- 剧集按 /Shows/{SeriesId}/Episodes?Season=N 分页查这一季；同一部剧放在别的媒体库里时 Emby 另建了一个剧集条目，
+  按剧集的 TMDB / TVDB ID（AnyProviderIdEquals）找出这些条目（本地核对 ID 和季集编排方式，最多 3 个），
+  各查同一季，只留同季同集的；找出的剧集按剧集 Id 缓存 10 分钟，整季导入时不每集重复查；
 - 查回来的每个条目都在本地用和事件相同的 :func:`event_identity` 再核对一次（电影比 TMDB ID，
-  剧集比剧集 Id + 季集号），对不上的丢掉。服务端忽略了某个参数只会少判，不会误判。
+  剧集比剧集 Id + 季集号；只有番号的电影比片名 / 文件名 / 所在目录名里的番号），对不上的丢掉。服务端忽略了某个参数只会少判，不会误判。
 
 基线返回值约定：
 - ``None``：查不了（Emby 未配置 / 请求失败或超时 / 结果不全 / 结果里连新文件自己都没有，
@@ -19,6 +26,8 @@ from __future__ import annotations
 
 import asyncio
 import os
+import time
+from dataclasses import replace
 from typing import Any, Iterator, Mapping, Optional
 from urllib.parse import quote
 
@@ -27,7 +36,7 @@ import httpx
 from core.logging import get_biz_logger
 from ports.settings_provider import get_settings
 from services.dedup.models import MediaFile
-from services.dedup.services.ingest_event_identity import EventIdentity, event_identity, media_size, path_key
+from services.dedup.services.ingest_event_identity import EventIdentity, code_key, event_identity, media_code, media_size, path_key
 
 biz = get_biz_logger(__name__)
 
@@ -39,6 +48,12 @@ MOVIE_LOOKUP_LIMIT = 50
 EPISODE_PAGE_SIZE = 100
 EPISODE_MAX_PAGES = 5
 _FIELDS = "Path,MediaSources,ProviderIds"
+_SERIES_FIELDS = "ProviderIds,DisplayOrder"
+# 别的媒体库里的同一部剧：最多比几个、按剧集 Id 缓存多久；按这些 ID 认同一部剧（依次取第一个有的）。
+SIBLING_SERIES_LIMIT = 3
+SIBLING_SERIES_CACHE_SECONDS = 600.0
+_SERIES_PROVIDERS = ("Tmdb", "Tvdb")
+_SIBLING_CACHE_MAX = 1000
 
 # 查询失败的原因（写进日志字段）。
 NOT_CONFIGURED = "未配置 Emby 地址或 API Key"
@@ -47,6 +62,12 @@ _TIMEOUT = "请求超时"
 _BAD_RESPONSE = "响应格式不对"
 _PAGE_CAP = "这一季超过分页上限"
 _PAGING_IGNORED = "服务端不认分页参数"
+_SERIES_SEARCH_TRUNCATED = "按 ID 找剧集的结果被截断（服务端多半没认过滤参数）"
+BREAKER_OPEN = "Emby 连续请求失败，暂停查询中"
+
+# 连续这么多次 Emby 请求超时 / 连不上 / 5xx 后暂停查询，暂停多久后放一个请求试探。
+BREAKER_THRESHOLD = 3
+BREAKER_COOLDOWN_SECONDS = 60.0
 
 # 请求 Emby 时预期会出现的失败：传输层 / 地址非法 / 系统网络错误 / 客户端已关闭 / 响应体不是 JSON。
 _TRANSPORT_ERRORS = (httpx.HTTPError, httpx.InvalidURL, OSError, RuntimeError, ValueError)
@@ -61,8 +82,85 @@ def _emby_connection() -> Optional[_Connection]:
     return (base, api_key) if base and api_key else None
 
 
+def _monotonic() -> float:
+    return time.monotonic()
+
+
+class _LookupBreaker:
+    """Emby 请求熔断（进程内单例；换了 Emby 地址就重新计数）。"""
+
+    def __init__(self) -> None:
+        self.reset()
+
+    def reset(self, base: str = "") -> None:
+        self.base = base
+        self.failures = 0
+        self.open_until: Optional[float] = None
+        self.probing = False
+
+    def allow(self, base: str) -> bool:
+        if base != self.base:
+            self.reset(base)
+        if self.open_until is None:
+            return True
+        if self.probing or _monotonic() < self.open_until:
+            return False
+        self.probing = True
+        return True
+
+    def record(self, emby_down: bool, cause: Optional[str]) -> None:
+        self.probing = False
+        if not emby_down:
+            self.failures = 0
+            self.open_until = None
+            return
+        self.failures += 1
+        if self.failures < BREAKER_THRESHOLD:
+            return
+        # 试探失败时计数早已过阈值：再暂停一轮，但同一次停机只告警一次。
+        was_open = self.open_until is not None
+        self.open_until = _monotonic() + BREAKER_COOLDOWN_SECONDS
+        if not was_open:
+            biz.warn(
+                "⚠️ Emby 连续请求失败，入库监控暂停查询 Emby：暂停期间入库事件的回查直接按失败处理、排进退避重查，"
+                "媒体库基线退回进程内记住的已知文件。建议：检查 Emby 是否在运行、地址和网络是否可达；恢复后自动接着查。",
+                连续失败=self.failures,
+                最近错误=cause,
+                暂停秒数=int(BREAKER_COOLDOWN_SECONDS),
+                reason="ingest_monitor_emby_breaker_open",
+            )
+
+    def release(self) -> None:
+        self.probing = False
+
+
+_BREAKER = _LookupBreaker()
+# (Emby 地址, 剧集 Id) → (过期时间, 别的媒体库里同一部剧的剧集 Id)
+_SIBLING_CACHE: dict[tuple[str, str], tuple[float, tuple[str, ...]]] = {}
+
+
+def reset_lookup_breaker() -> None:
+    """清掉熔断状态和剧集跨库缓存（测试 / 改了 Emby 配置后用）。"""
+    _BREAKER.reset()
+    _SIBLING_CACHE.clear()
+
+
 async def _emby_get(conn: _Connection, path: str, params: Mapping[str, Any]) -> tuple[Any, Optional[str]]:
-    """GET 一次 Emby；返回 (JSON, None) 或 (None, 失败原因)。"""
+    """GET 一次 Emby；返回 (JSON, None) 或 (None, 失败原因)。熔断打开时不发请求，原因是 :data:`BREAKER_OPEN`。"""
+    if not _BREAKER.allow(conn[0]):
+        return None, BREAKER_OPEN
+    try:
+        payload, cause, emby_down = await _emby_request(conn, path, params)
+    except BaseException:
+        # 被取消（总时长上限 / 停服）：这次不算成功也不算失败，只让出试探名额。
+        _BREAKER.release()
+        raise
+    _BREAKER.record(emby_down, cause)
+    return payload, cause
+
+
+async def _emby_request(conn: _Connection, path: str, params: Mapping[str, Any]) -> tuple[Any, Optional[str], bool]:
+    """返回 (JSON, 失败原因, Emby 是否像是停机了)。"""
     base, api_key = conn
     try:
         from core.http import get_http_client
@@ -72,12 +170,12 @@ async def _emby_get(conn: _Connection, path: str, params: Mapping[str, Any]) -> 
         resp = await asyncio.wait_for(request, timeout=LOOKUP_TIMEOUT_SECONDS)
         status = int(resp.status_code)
         if status >= 400:
-            return None, f"HTTP {status}"
-        return resp.json(), None
+            return None, f"HTTP {status}", status >= 500
+        return resp.json(), None, False
     except (TimeoutError, httpx.TimeoutException):
-        return None, _TIMEOUT
+        return None, _TIMEOUT, True
     except _TRANSPORT_ERRORS as exc:
-        return None, type(exc).__name__
+        return None, type(exc).__name__, True
 
 
 async def fetch_emby_item(item_id: str) -> tuple[Optional[dict[str, Any]], Optional[str]]:
@@ -116,7 +214,7 @@ async def lookup_emby_versions(identity: EventIdentity, new_file: MediaFile) -> 
 
 def _can_query(identity: EventIdentity) -> bool:
     if identity.kind == "movie":
-        return bool(identity.tmdb_id)
+        return bool(identity.tmdb_id or identity.media_key)
     return bool(identity.series_id) and identity.season is not None and identity.episode is not None
 
 
@@ -144,6 +242,10 @@ async def _movie_versions(conn: _Connection, identity: EventIdentity, new_file: 
 
 def _movie_queries(identity: EventIdentity, new_file: MediaFile) -> Iterator[dict[str, Any]]:
     base = {"Recursive": "true", "IncludeItemTypes": "Movie,Video", "Fields": _FIELDS, "Limit": MOVIE_LOOKUP_LIMIT}
+    if not identity.tmdb_id:
+        # 只有番号：Emby 按片名模糊搜，结果由 _verified_versions 本地核对番号。
+        yield {**base, "SearchTerm": identity.media_key}
+        return
     yield {**base, "AnyProviderIdEquals": f"tmdb.{identity.tmdb_id}"}
     title = _search_title(new_file)
     if title:
@@ -178,7 +280,105 @@ async def _episode_versions(conn: _Connection, identity: EventIdentity, new_file
             _warn_lookup_failed(cause or _BAD_RESPONSE)
         return None
     versions = _verified_versions(items, identity)
-    return versions if _contains(versions, new_file) else None
+    if not _contains(versions, new_file):
+        return None
+    return versions + await _sibling_episode_versions(conn, identity)
+
+
+async def _sibling_episode_versions(conn: _Connection, identity: EventIdentity) -> list[MediaFile]:
+    """别的媒体库里同一部剧的同一集；查不了时告警并只比本库（和以前一样），不影响本库的结果。"""
+    sibling_ids, cause = await _sibling_series(conn, str(identity.series_id))
+    if cause is not None:
+        _warn_sibling_lookup_failed(cause)
+        return []
+    found: list[MediaFile] = []
+    for series_id in sibling_ids:
+        items, cause = await _season_items(conn, replace(identity, series_id=series_id))
+        if items is None:
+            _warn_sibling_lookup_failed(cause or _BAD_RESPONSE)
+            return found
+        # 两个媒体库指向同一个目录时，新文件自己也会出现在别的库里：路径相同的由调用方排除，不会判成自己的重复。
+        found.extend(file for item in items if _same_episode(item, identity, series_id) for file in _item_files(item, identity.media_key))
+    return found
+
+
+def _same_episode(item: Mapping[str, Any], identity: EventIdentity, series_id: str) -> bool:
+    found = event_identity({"Item": item})
+    return (
+        found is not None
+        and found.kind == "episode"
+        and found.series_id == series_id
+        and (found.season, found.episode, found.episode_end) == (identity.season, identity.episode, identity.episode_end)
+    )
+
+
+async def _sibling_series(conn: _Connection, series_id: str) -> tuple[tuple[str, ...], Optional[str]]:
+    """别的媒体库里同一部剧的剧集 Id（不含自己）；返回 (剧集 Id, None) 或 ((), 失败原因)。"""
+    key = (conn[0], series_id)
+    cached = _SIBLING_CACHE.get(key)
+    if cached is not None and _monotonic() < cached[0]:
+        return cached[1], None
+    payload, cause = await _emby_get(conn, "/Items", {"Ids": series_id, "Fields": _SERIES_FIELDS})
+    items = None if cause is not None else _payload_items(payload)
+    if items is None:
+        return (), cause or _BAD_RESPONSE
+    series = next((item for item in items if str(item.get("Id") or "") == series_id), None)
+    provider = _series_provider(series) if series is not None else None
+    siblings: tuple[str, ...] = ()
+    if series is not None and provider is not None:
+        params = {"Recursive": "true", "IncludeItemTypes": "Series", "Fields": _SERIES_FIELDS, "Limit": MOVIE_LOOKUP_LIMIT}
+        payload, cause = await _emby_get(conn, "/Items", {**params, "AnyProviderIdEquals": f"{provider[0].lower()}.{provider[1]}"})
+        found = None if cause is not None else _payload_items(payload)
+        if found is None:
+            return (), cause or _BAD_RESPONSE
+        if not _is_complete_page(payload):
+            # 查不全就不比；结果照样缓存（记为没有），服务端一直不认过滤时不每集重复查。
+            _remember_siblings(key, ())
+            return (), _SERIES_SEARCH_TRUNCATED
+        siblings = tuple(str(item.get("Id")) for item in found if _same_series(item, series, series_id, provider))[:SIBLING_SERIES_LIMIT]
+    _remember_siblings(key, siblings)
+    return siblings, None
+
+
+def _remember_siblings(key: tuple[str, str], siblings: tuple[str, ...]) -> None:
+    now = _monotonic()
+    if len(_SIBLING_CACHE) >= _SIBLING_CACHE_MAX:
+        for stale in [cache_key for cache_key, (expires, _ids) in _SIBLING_CACHE.items() if expires <= now] or list(_SIBLING_CACHE):
+            del _SIBLING_CACHE[stale]
+    _SIBLING_CACHE[key] = (now + SIBLING_SERIES_CACHE_SECONDS, siblings)
+
+
+def _series_provider(series: Mapping[str, Any]) -> Optional[tuple[str, str]]:
+    provider_ids = _provider_ids(series)
+    for name in _SERIES_PROVIDERS:
+        value = provider_ids.get(name.lower())
+        if value:
+            return name, value
+    return None
+
+
+def _provider_ids(item: Mapping[str, Any]) -> dict[str, str]:
+    raw = item.get("ProviderIds")
+    if not isinstance(raw, dict):
+        return {}
+    return {str(name).lower(): str(value).strip() for name, value in raw.items() if value is not None and str(value).strip()}
+
+
+def _same_series(item: Mapping[str, Any], series: Mapping[str, Any], series_id: str, provider: tuple[str, str]) -> bool:
+    """是不是同一部剧的另一个剧集条目：ID 相同、季集编排方式相同（不同编排下同一个 S01E01 不是同一集）。"""
+    item_id = str(item.get("Id") or "")
+    return (
+        bool(item_id)
+        and item_id != series_id
+        and str(item.get("Type") or "").strip().lower() == "series"
+        and _provider_ids(item).get(provider[0].lower()) == provider[1]
+        and _display_order(item) == _display_order(series)
+    )
+
+
+def _display_order(series: Mapping[str, Any]) -> str:
+    # Emby 默认按播出顺序，没写 DisplayOrder 和写了 Aired 是一回事。
+    return str(series.get("DisplayOrder") or "").strip().lower() or "aired"
 
 
 async def _season_items(conn: _Connection, identity: EventIdentity) -> tuple[Optional[list[dict[str, Any]]], Optional[str]]:
@@ -237,11 +437,26 @@ def _verified_versions(items: list[dict[str, Any]], identity: EventIdentity) -> 
     """只留和事件同一部片子 / 同一集的条目（判重键与事件相同）。"""
     versions: list[MediaFile] = []
     for item in items:
+        if identity.kind == "movie" and not identity.tmdb_id:
+            if _has_code(item, str(identity.media_key)):
+                versions.extend(_item_files(item, identity.media_key))
+            continue
         found = event_identity({"Item": item})
         if found is None or found.kind != identity.kind or found.media_key != identity.media_key:
             continue
         versions.extend(_item_files(item, identity.media_key))
     return versions
+
+
+def _has_code(item: Mapping[str, Any], code: str) -> bool:
+    """Emby 条目是不是这个番号：看片名、文件名和所在目录名（刮削后片名常常只剩标题）。"""
+    if str(item.get("Type") or "").strip().lower() not in ("", "movie", "video"):
+        return False
+    path = str(item.get("Path") or "").replace("\\", "/")
+    parts = path.rstrip("/").split("/")
+    candidates = (str(item.get("Name") or ""), parts[-1] if parts else "", parts[-2] if len(parts) > 1 else "")
+    wanted = code_key(code)
+    return any((found := media_code(text)) is not None and code_key(found) == wanted for text in candidates)
 
 
 def _item_files(item: Mapping[str, Any], media_key: Optional[str]) -> list[MediaFile]:
@@ -269,10 +484,23 @@ def _item_files(item: Mapping[str, Any], media_key: Optional[str]) -> list[Media
 
 
 def _warn_lookup_failed(cause: str) -> None:
+    if cause == BREAKER_OPEN:
+        return  # 熔断打开时已经告警过一次：不再每条事件说一遍
     biz.warn(
         "⚠️ 入库监控查询 Emby 现有版本失败：本条入库事件改用进程内记住的已知文件比对，可能漏判。建议：检查 Emby 地址、API Key 与网络连通性。",
         原因=cause,
         reason="ingest_monitor_emby_lookup_failed",
+    )
+
+
+def _warn_sibling_lookup_failed(cause: str) -> None:
+    if cause == BREAKER_OPEN:
+        return
+    biz.warn(
+        "⚠️ 入库监控没查到别的媒体库里的同一部剧：这一集只和本库里的版本比，放在别的库里的同一集可能漏判。"
+        "建议：检查 Emby 地址与网络连通性；服务端不认 AnyProviderIdEquals 时属已知限制，可在媒体管理里跑一次重复扫描补上。",
+        原因=cause,
+        reason="ingest_monitor_emby_sibling_series_failed",
     )
 
 

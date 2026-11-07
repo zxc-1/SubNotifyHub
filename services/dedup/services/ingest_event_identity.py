@@ -1,6 +1,6 @@
 """从 Emby 入库事件里认出"这是哪部片子 / 哪一集"，给入库监控当判重键。
 
-- 电影 / 视频：用 Item.ProviderIds.Tmdb（没有时由入库监控按文件名番号兜底，行为与历史一致）。
+- 电影 / 视频：用 Item.ProviderIds.Tmdb（没有时由入库监控按片名里的番号兜底，见 :func:`media_code`）。
 - 剧集：用「剧集 Id + 季号 + 集号（多集文件带结束集号）」。不用单集的 ProviderIds.Tmdb：
   有的刮削器把整部剧的 TMDB ID 写进每一集，拿它当键会把同一季的不同集判成重复。
   拿不到剧集 Id / 季号 / 集号的剧集返回 None，宁可不判，也不从名字里猜番号。
@@ -11,11 +11,23 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any, Literal, Mapping, Optional
 
 # 没有 Type 的 payload 按历史行为当成电影处理。
 FILE_ITEM_TYPES = frozenset({"", "movie", "video", "episode"})
+
+# 片名里的番号；FC2-PPV 必须在通用写法之前，否则会被错认成 PPV-xxx。
+_CODE_PATTERNS = tuple(
+    re.compile(pattern, re.IGNORECASE)
+    for pattern in (
+        r"(FC2-PPV-\d+)",  # FC2-PPV-1234567
+        r"(\d{6}[-_]\d{3})",  # 123456-123
+        r"([A-Z]{2,6}-?\d{3,5})",  # ABC-123, SSIS123
+    )
+)
+_CODE_PARTS_RE = re.compile(r"[A-Z]+|\d+")
 
 
 @dataclass(frozen=True)
@@ -66,6 +78,20 @@ def _episode_identity(fields: Mapping[str, Any]) -> Optional[EventIdentity]:
         episode=episode,
         episode_end=episode_end,
     )
+
+
+def media_code(name: str) -> Optional[str]:
+    """片名 / 文件名里的番号（大写，保留原来的分隔符写法）；没有时返回 None。"""
+    for pattern in _CODE_PATTERNS:
+        match = pattern.search(name or "")
+        if match:
+            return match.group(1).upper()
+    return None
+
+
+def code_key(code: str) -> str:
+    """番号比较键：不分大小写、不管分隔符和数字的前导零（SSIS-0123 / ssis123 / SSIS-123 是同一部）。"""
+    return "-".join(part.lstrip("0") or "0" if part.isdigit() else part for part in _CODE_PARTS_RE.findall(code.upper()))
 
 
 def path_key(path: Optional[str]) -> str:

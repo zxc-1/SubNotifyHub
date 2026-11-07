@@ -193,7 +193,8 @@
   - 判重键：剧集按 `ep:<SeriesId>:S<季>E<集>`（多集文件带结束集号，特别篇季号 0 有效），拿不到剧集 Id / 季号 / 集号的剧集不判、不再按名字猜番号；剧、季、合集等文件夹条目不进判重。电影仍按 TMDB ID，没有时按番号兜底。
   - 比对基线：每个新入库事件按判重键查一次 Emby 现有媒体库（电影按 TMDB ID，没查到新文件或结果被截断时再按片名查；剧集按 `/Shows/{SeriesId}/Episodes?Season=N` 分页，最多 5 页），客户端按同一套判重规则核对，合并版本按 MediaSource 各算一个文件。Emby 未配置、请求失败或服务端没认过滤参数时，退回进程内记住的已知文件。每个请求硬超时，整次查询另有 30 秒上限。
   - 事件不全（之后补修，2026-11-05）：据 Emby 社区反馈，`library.new` 常在刮削完成前就推送，剧集没有季集号、`ProviderIds` 为空（[Webhook Payload](https://emby.media/community/topic/114187-webhook-payload/)、[Giving Webhooks Some Attention](https://emby.media/community/topic/113134-giving-webhooks-some-attention/)）。缺路径 / 大小 / 判重字段时按条目 ID 回查 Emby；回查失败，或回查后剧集仍没有季集号、电影既没有 TMDB ID 文件名里也没有番号时，按 30 秒 / 2 分钟 / 10 分钟各重查一次，期间不告警，三次都补不上才记一条带「建议：」的跳过告警。同一条目重推时取消等待中的重查重新算；最多同时等 500 条，满了直接跳过并按原因节流告警；Emby 未配置、事件没有条目 ID 时不重查；停服时取消等待中的重查。只缺大小、文件夹条目、带番号的电影不重查。
-  - 仍没做：跨媒体库的同一部剧 SeriesId 不同，不互相比对；没有 TMDB ID、按番号兜底的电影查不了 Emby，只和部署后入库的文件比；等待中的重查只在内存里，进程重启就丢，这些条目之后不会再判重；剧集 ProviderIds 缓存、基线查询熔断、按番号搜 Emby 当基线都没做。
+  - 之后补修（2026-11-07）：等待中的重查记进媒体管理配置目录（`ingest_monitor_pending_retries`），重启后由启动 hook 接着查，第几次照旧、等待时间按剩下的算，入库监控已关闭时丢掉；连续 3 次超时 / 连不上 / 5xx 后 60 秒内不再请求 Emby（4xx 不算），到点只放一个请求试探，暂停期间回查按失败处理、照常排重查，只告警一次；没有 TMDB ID 的电影按番号搜 Emby（`SearchTerm`），本地按片名 / 文件名 / 所在目录名核对番号（不分大小写、分隔符和前导零）；同一部剧在别的媒体库里时按剧集的 TMDB / TVDB ID 找出那几个剧集条目（`AnyProviderIdEquals`，本地核对 ID、类型和季集编排方式，最多 3 个，按剧集 Id 缓存 10 分钟），各查同一季、只留同季同集；查不了别的库时只比本库并告警。
+  - 仍没做 / 已知限制：没在真实 Emby 上验证 `library.new` 实际字段和 `AnyProviderIdEquals` / `SearchTerm` / `Season` 是否被服务端认（据社区反馈 `AnyProviderIdEquals=tmdb.<id>` 配合 `Recursive=true` 可用，参数拼错时服务端返回全部条目，由客户端核对兜底）；`SearchTerm` 只搜名字不搜路径，库里那一份的片名不带番号时按番号搜不到，退回已知文件；别的媒体库里的同一部剧没有 TMDB / TVDB ID、编排方式不同或超过 3 个时不比。
 
 ### 7.3 热榜订阅
 

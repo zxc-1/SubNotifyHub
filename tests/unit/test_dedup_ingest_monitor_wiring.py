@@ -24,6 +24,7 @@ import pytest
 from api import webhook as webhook_api
 from ports.worker import EnqueueResult
 from services.dedup.models import MonitorConfig
+from services.dedup.services import ingest_library_lookup
 from services.dedup.services import ingest_monitor as ingest_monitor_module
 from services.dedup.services import notifier as dedup_notifier_module
 from services.dedup.services.ingest_monitor import IngestMonitor
@@ -189,6 +190,7 @@ async def test_webhook_returns_while_item_lookup_is_still_waiting_on_emby(produc
     monkeypatch.setenv("EMBY_BASE_URL", "http://emby.local:8096")
     monkeypatch.setenv("EMBY_API_KEY", "emby-key")
     reload_settings()
+    ingest_library_lookup.reset_lookup_breaker()
     monitor = production_monitor()
     await _enable(monitor)
     worker = _FakeWorker()

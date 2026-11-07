@@ -14,6 +14,7 @@ from typing import Any, Optional
 import pytest
 
 from services.dedup.models import MediaFile, MonitorConfig
+from services.dedup.services import ingest_library_lookup
 from services.dedup.services import ingest_monitor as ingest_monitor_module
 from services.dedup.services import notifier as dedup_notifier_module
 from services.dedup.services.notifier import DedupNotifier
@@ -62,8 +63,16 @@ class _FakeEmby:
         self._in_flight = 0
         self.max_in_flight = 0
 
+    def series_lookups(self) -> list[dict[str, Any]]:
+        """按剧集 Id 取剧集的 TMDB / TVDB ID（找别的媒体库里的同一部剧用）。"""
+        return [call for call in self.calls if "Ids" in call["params"] and call["params"].get("Fields") == "ProviderIds,DisplayOrder"]
+
     def detail_calls(self) -> list[dict[str, Any]]:
-        return [call for call in self.calls if "Ids" in call["params"]]
+        """按条目 ID 回查入库事件里缺的字段（不含 :meth:`series_lookups`）。"""
+        return [call for call in self.calls if "Ids" in call["params"] and call not in self.series_lookups()]
+
+    def season_calls(self) -> list[dict[str, Any]]:
+        return [call for call in self.calls if call["url"].endswith("/Episodes")]
 
     def listing_calls(self) -> list[dict[str, Any]]:
         return [call for call in self.calls if "Ids" not in call["params"]]
@@ -117,6 +126,8 @@ def emby(monkeypatch: pytest.MonkeyPatch) -> _FakeEmby:
     monkeypatch.setenv("EMBY_BASE_URL", "http://emby.local:8096")
     monkeypatch.setenv("EMBY_API_KEY", "emby-key")
     reload_settings()
+    # 熔断状态是进程内单例：每个用例从没失败过的 Emby 开始
+    ingest_library_lookup.reset_lookup_breaker()
     return fake
 
 
@@ -130,10 +141,16 @@ def _fresh_warn_throttle() -> None:
 
 @pytest.fixture
 def instant_retries(monkeypatch: pytest.MonkeyPatch) -> None:
-    """重查不等 30 秒 / 2 分钟 / 10 分钟，次数不变。"""
+    """重查不真的等 30 秒 / 2 分钟 / 10 分钟，次数不变；查 Emby 的熔断计时照样走过这段时间。"""
     from services.dedup.services import ingest_event_retry
 
-    monkeypatch.setattr(ingest_event_retry, "RETRY_DELAYS_SECONDS", (0.0, 0.0, 0.0))
+    elapsed = [0.0]
+
+    async def _skip_wait(seconds: float) -> None:
+        elapsed[0] += seconds
+
+    monkeypatch.setattr(ingest_event_retry, "_backoff", _skip_wait)
+    monkeypatch.setattr(ingest_library_lookup, "_monotonic", lambda: 1000.0 + elapsed[0])
 
 
 def _warnings(caplog: pytest.LogCaptureFixture, marker: str) -> list[logging.LogRecord]:
@@ -337,9 +354,12 @@ async def test_episode_baseline_matches_same_episode_only(production_monitor: An
 
     assert match is not None
     assert match.existing_file.path == f"{SHOW_DIR}/S01E01.720p.WEB-DL.x264.mkv"
-    # 按剧集的分季接口查这一季，不再靠 /Items 上不一定被认的 ParentIndexNumber / MinIndexNumber。
-    assert len(emby.calls) == 1
-    call = emby.calls[0]
+    # 按剧集的分季接口查这一季，不再靠 /Items 上不一定被认的 ParentIndexNumber / MinIndexNumber；
+    # 另有一次按剧集 Id 取剧集信息（找别的媒体库里的同一部剧，这里没有）。
+    assert len(emby.season_calls()) == 1
+    assert [call["params"]["Ids"] for call in emby.series_lookups()] == ["series-1399"]
+    assert len(emby.calls) == 2
+    call = emby.season_calls()[0]
     assert call["url"] == "http://emby.local:8096/Shows/series-1399/Episodes"
     assert call["params"]["Season"] == 1
     assert call["params"]["StartIndex"] == 0
@@ -349,14 +369,15 @@ async def test_episode_baseline_matches_same_episode_only(production_monitor: An
 
 
 @pytest.mark.asyncio
-async def test_movie_without_tmdb_id_skips_emby_lookup(production_monitor: Any, emby: _FakeEmby) -> None:
+async def test_movie_without_tmdb_id_uses_its_code_without_item_lookup(production_monitor: Any, emby: _FakeEmby) -> None:
     monitor = await production_monitor()
 
     await monitor.on_media_added(_movie_event("jav-1", "/media/av/SSIS-123/SSIS-123.mp4", tmdb=None, name="SSIS-123"))
     match = await monitor.on_media_added(_movie_event("jav-2", "/media/av/SSIS-123/SSIS-123-C.mp4", tmdb=None, name="SSIS-123"))
 
-    # 有番号就按番号判重：不回查、不重查。
-    assert emby.calls == []
+    # 有番号就按番号判重：不按条目 ID 回查、不重查；媒体库基线按番号搜（这里搜不到，退回记住的已知文件）。
+    assert emby.detail_calls() == []
+    assert [call["params"].get("SearchTerm") for call in emby.listing_calls()] == ["SSIS-123", "SSIS-123"]
     assert match is not None
     assert monitor.pending_retry_count() == 0
 
@@ -446,7 +467,12 @@ async def test_episode_event_without_numbers_is_completed_before_matching(produc
     assert match.new_file.path == f"{SHOW_DIR}/S01E01.2160p.BluRay.REMUX.HEVC.mkv"
     assert match.existing_file.path == f"{SHOW_DIR}/S01E01.720p.WEB-DL.x264.mkv"
     assert match.new_file.media_id == "ep:series-1399:S01E01"
-    assert [call["url"] for call in emby.calls] == ["http://emby.local:8096/Items", "http://emby.local:8096/Shows/series-1399/Episodes"]
+    assert [call["url"] for call in emby.calls] == [
+        "http://emby.local:8096/Items",
+        "http://emby.local:8096/Shows/series-1399/Episodes",
+        "http://emby.local:8096/Items",
+    ]
+    assert emby.calls[2] in emby.series_lookups()
 
 
 @pytest.mark.asyncio
@@ -682,7 +708,7 @@ async def test_episode_baseline_pages_through_long_season(production_monitor: An
 
     assert match is not None
     assert match.existing_file.path == f"{SHOW_DIR}/S01E140.mkv"
-    assert [call["params"]["StartIndex"] for call in emby.calls] == [0, 100]
+    assert [call["params"]["StartIndex"] for call in emby.season_calls()] == [0, 100]
 
 
 @pytest.mark.asyncio
@@ -696,7 +722,7 @@ async def test_episode_baseline_handles_server_that_ignores_paging(production_mo
 
     assert match is not None
     assert match.existing_file.path == f"{SHOW_DIR}/S01E140.mkv"
-    assert len(emby.calls) == 1
+    assert len(emby.season_calls()) == 1
 
 
 @pytest.mark.asyncio
