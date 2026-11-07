@@ -1,17 +1,25 @@
 from __future__ import annotations
 
+import asyncio
 from importlib import import_module
 from typing import Any, Dict
 
 from core.bool_flags import parse_bool_flag
+from core.logging import get_biz_logger
 from crawler.config import load_crawler_config
 from crawler.plugins.source_metadata import build_sources_meta_from_config, clamp_page_limit_for_sources
+from tg_bot.common.bg_tasks import spawn_bg_task
 from tg_bot.common.callback_codec import pack
 from tg_bot.common.session_manager import SESSION_MANAGER
+
+biz = get_biz_logger(__name__)
 
 _DRAFT_SCOPE = "crawler_plan_draft"
 _DRAFT_TTL_SEC = 30 * 60
 _FREQ_OPTIONS = ("manual", "hourly", "daily", "weekly")
+# 正在后台跑的计划和发起它的消息：plan_id -> (chat_id, message_id)。部署是单进程，进程内记录就够
+_PLAN_RUNS_IN_FLIGHT: dict[str, tuple[int, int]] = {}
+_PLAN_RUN_INTERRUPTED_TEXT = "⚠️ 执行途中服务停止：这一轮可能只跑了一部分。到计划详情看结果，需要的话再执行一次。"
 
 
 def _handlers():
@@ -633,13 +641,75 @@ async def _run_plan_and_report(ctx: dict[str, Any], *, plan: dict[str, Any] | No
     await _edit_plan_run_summary(ctx, summary=summary, plan=plan, plan_id=plan_id)
 
 
+async def _report_plan_run_interrupted(ctx: dict[str, Any], *, plan_id: str) -> None:
+    """停服打断这一轮时改一次消息（不改发，不拖慢停机）。"""
+    h = _handlers()
+    try:
+        await h.tg_edit_message_kb(ctx["chat_id"], ctx["message_id"], _PLAN_RUN_INTERRUPTED_TEXT, reply_markup=_plan_run_summary_kb(plan_id))
+    except Exception as exc:
+        biz.warn_once("⚠️ 采集计划执行途中停服，改写消息失败：消息还停在「正在执行」。建议：到计划详情看这一轮的结果。", exc=exc)
+
+
+async def _plan_run_job(ctx: dict[str, Any], *, plan: dict[str, Any] | None, plan_id: str) -> None:
+    """后台跑一轮。回调入口的异常兜底管不到这里：出错和停服都要把「正在执行」改掉，不然消息一直停在那。"""
+    h = _handlers()
+    try:
+        await _run_plan_and_report(ctx, plan=plan, plan_id=plan_id)
+    except asyncio.CancelledError:
+        await _report_plan_run_interrupted(ctx, plan_id=plan_id)
+        raise
+    except Exception as exc:
+        biz.warn("⚠️ 采集计划后台执行失败：这一轮中止了。建议：查看错误字段和服务端日志，处理后再执行一次。", 计划=plan_id, 错误=str(exc), exc_info=True)
+        await h.tg_edit_message_kb(ctx["chat_id"], ctx["message_id"], h.user_error_text("执行", exc), reply_markup=_plan_run_summary_kb(plan_id))
+    finally:
+        _PLAN_RUNS_IN_FLIGHT.pop(plan_id, None)
+
+
+async def _start_plan_run(ctx: dict[str, Any], *, plan: dict[str, Any] | None, plan_id: str) -> None:
+    """把这一轮交给后台，回调马上返回。
+
+    一轮最多跑 120 秒：等它跑完的话，轮询模式逐条处理 update，这段时间机器人对谁都不回，连点也排在后面、跑完再跑一轮；
+    webhook 请求挂这么久 Telegram 可能重投同一个 update。回调不等以后，连点都在这一轮跑着的时候到，这里挡掉就够。
+    """
+    h = _handlers()
+    name = str((plan or {}).get("name") or "未命名计划")
+    origin = (int(ctx["chat_id"]), int(ctx["message_id"]))
+    running_at = _PLAN_RUNS_IN_FLIGHT.get(plan_id)
+    if running_at == origin:
+        return
+    if running_at is not None:
+        await h.tg_edit_message_kb(
+            ctx["chat_id"], ctx["message_id"], f"⏳ 计划「{name}」已经在执行：结果会更新在发起的那条消息里。", reply_markup=_plan_run_summary_kb(plan_id)
+        )
+        return
+    _PLAN_RUNS_IN_FLIGHT[plan_id] = origin
+    try:
+        await h.tg_edit_message_kb(
+            ctx["chat_id"], ctx["message_id"], f"⏳ 正在执行计划「{name}」…\n\n完成后这条消息会更新。", reply_markup={"inline_keyboard": []}
+        )
+        await spawn_bg_task(
+            _plan_run_job(ctx, plan=plan, plan_id=plan_id),
+            name=f"tg_crawler_plan_run:{plan_id}",
+            domain="TG采集",
+            action="立即运行",
+            plan_id=plan_id,
+            chat_id=ctx["chat_id"],
+        )
+    except BaseException:
+        _PLAN_RUNS_IN_FLIGHT.pop(plan_id, None)
+        raise
+
+
 async def _crawler_plan_save_run(ctx: dict[str, Any]) -> None:
     h = _handlers()
+    if (int(ctx["chat_id"]), int(ctx["message_id"])) in _PLAN_RUNS_IN_FLIGHT.values():
+        # 连点：第一下已经保存并开跑，草稿也清了，这一下再走保存只会报「没有正在编辑的计划」，把「正在执行」盖掉
+        return
     plan_id = await _save_active_plan_draft(ctx)
     if not plan_id:
         return
     plan = await h._get_plan_for_tg(plan_id)
-    await _run_plan_and_report(ctx, plan=plan, plan_id=plan_id)
+    await _start_plan_run(ctx, plan=plan, plan_id=plan_id)
 
 
 async def _crawler_plan_run_confirm(ctx: dict[str, Any], plan_id: str) -> None:
@@ -667,7 +737,7 @@ async def _crawler_plan_run(ctx: dict[str, Any], plan_id: str) -> None:
     if not plan:
         await h._crawler_plan_detail(ctx, plan_id)
         return
-    await _run_plan_and_report(ctx, plan=plan, plan_id=plan_id)
+    await _start_plan_run(ctx, plan=plan, plan_id=plan_id)
 
 
 async def _dispatch_plan_new(ctx: dict[str, Any], params: Dict[str, Any]) -> None:
