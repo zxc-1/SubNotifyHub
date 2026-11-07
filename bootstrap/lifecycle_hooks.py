@@ -409,6 +409,13 @@ async def _start_services(app: FastAPI, bag: Any) -> None:
     await svc_mgr.start_all(continue_on_error=True)
 
 
+async def _resume_dedup_ingest_monitor(app: FastAPI, bag: Any) -> None:
+    """接着跑上次停服前还在等待的入库监控重查；没有记录时什么都不做。"""
+    from services.dedup.services.ingest_monitor import resume_ingest_retries
+
+    await resume_ingest_retries()
+
+
 def startup_hooks() -> List[Hook]:
     return [
         Hook("http_client: init", _init_http_client, critical=True, title="初始化 HTTP 客户端"),
@@ -436,6 +443,7 @@ def startup_hooks() -> List[Hook]:
         Hook("services: register", _register_services, critical=True, title="注册服务"),
         Hook("tg_webhook: ensure", _ensure_tg_webhook_if_needed, critical=False, when=lambda _a, _b: is_api_role(), title="确保 TG Webhook"),
         Hook("services: start", _start_services, critical=True, title="启动服务"),
+        Hook("dedup_ingest_monitor: resume", _resume_dedup_ingest_monitor, critical=False, title="接着跑入库监控重查"),
     ]
 
 

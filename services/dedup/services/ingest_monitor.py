@@ -22,6 +22,7 @@ from services.dedup.models import (
     MonitorConfig,
     MonitorLog,
 )
+from services.dedup.services import ingest_event_retry
 from services.dedup.services.errors import ConfigPersistenceError, MonitorLogLoadError, MonitorPersistenceError
 from services.dedup.services.ingest_event_completion import (
     RETRY_QUEUE_FULL,
@@ -32,11 +33,12 @@ from services.dedup.services.ingest_event_completion import (
     event_item_id,
     is_movie_event,
     missing_event_fields,
+    persistable_event,
     warn_incomplete_event,
 )
 from services.dedup.services.ingest_event_identity import EventIdentity, event_identity
 from services.dedup.services.ingest_event_identity import path_key as _path_key
-from services.dedup.services.ingest_event_retry import EventRetryQueue
+from services.dedup.services.ingest_event_retry import EventRetryQueue, RetryJournal
 from services.dedup.services.ingest_library_lookup import NOT_CONFIGURED, fetch_emby_item, lookup_emby_versions
 
 biz = get_biz_logger(__name__)
@@ -144,7 +146,9 @@ class IngestMonitor:
         self._log_store = log_store
         self._library_lookup = library_lookup
         self._item_lookup = item_lookup
-        self._retries = EventRetryQueue()
+        # 有配置存储时等待中的重查记进磁盘，重启后由 resume_retries 接着查。
+        self._journal = RetryJournal(config_store) if config_store is not None else None
+        self._retries = EventRetryQueue(self._journal)
 
         # 内存存储 (热缓存; 持久化由 _log_store 负责)
         self._config = MonitorConfig()
@@ -318,7 +322,9 @@ class IngestMonitor:
         """Emby 多半还没刮削完：按条目 ID 隔一段时间再查；查不了（没配置 Emby、没有条目 ID）、次数用完或排满时说明原因。"""
         item_id = event_item_id(event)
         if item_id and cause != NOT_CONFIGURED:
-            status = self._retries.schedule(item_id, attempt + 1, lambda next_attempt: self.on_media_added(event, attempt=next_attempt))
+            status = self._retries.schedule(
+                item_id, attempt + 1, lambda next_attempt: self.on_media_added(event, attempt=next_attempt), event=persistable_event(event)
+            )
             if status == "scheduled":
                 return
             if status == "queue_full":
@@ -350,8 +356,42 @@ class IngestMonitor:
         await self._retries.drain()
 
     async def shutdown_retries(self) -> None:
-        """停服时取消所有等待中的重查。"""
+        """停服时取消所有等待中的重查（记录留着，重启后接着查）。"""
         await self._retries.shutdown()
+
+    async def flush_retry_journal(self) -> None:
+        """等重查记录写进磁盘。"""
+        if self._journal is not None:
+            await self._journal.flush()
+
+    async def resume_retries(self) -> int:
+        """接着跑上次停服前还在等待的重查（第几次照旧，等待时间按剩下的算）；入库监控已关闭时丢掉这些记录。
+
+        Returns:
+            重新安排上的重查数
+        """
+        if self._journal is None or self._item_lookup is None:
+            return 0
+        entries = await self._journal.load()
+        if not entries:
+            return 0
+        if not (await self.get_config()).enabled:
+            self._journal.clear()
+            await self._journal.flush()
+            return 0
+        now = ingest_event_retry._now()
+        resumed = 0
+        for item_id, entry in sorted(entries.items(), key=lambda pair: pair[1]["due_at"]):
+            event = entry["event"]
+            status = self._retries.schedule(
+                item_id,
+                entry["attempt"],
+                lambda next_attempt, event=event: self.on_media_added(event, attempt=next_attempt),
+                event=event,
+                delay=entry["due_at"] - now,
+            )
+            resumed += status == "scheduled"
+        return resumed
 
     async def _library_versions(self, event: Dict[str, Any], file: MediaFile) -> Optional[List[MediaFile]]:
         if self._library_lookup is None:
@@ -1076,6 +1116,18 @@ def reset_ingest_monitor() -> None:
     """重置单例 (仅用于测试)"""
     global _ingest_monitor
     _ingest_monitor = None
+
+
+async def resume_ingest_retries() -> int:
+    """启动时接着跑上次停服前还在等待的重查。没有记录时什么都不做，也不为此构造入库监控和它的依赖。
+
+    配置存储起不来时直接抛出：启动 hook 不是关键项，失败会记进启动报告，不影响服务启动。
+    """
+    from ..stores.config_store import get_config_store
+
+    if not await RetryJournal(get_config_store()).load():
+        return 0
+    return await get_ingest_monitor().resume_retries()
 
 
 async def shutdown_ingest_monitor() -> None:

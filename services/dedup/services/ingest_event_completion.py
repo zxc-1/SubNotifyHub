@@ -103,6 +103,17 @@ def missing_event_fields(event: Mapping[str, Any]) -> tuple[str, ...]:
     return tuple(missing)
 
 
+# 等待重查时记进磁盘的条目字段：判重和回查要用的这些就够了，MediaStreams / 服务器信息这类不存。
+_PERSISTED_ITEM_KEYS = ("Id", "Type", "Name", "Path", "Size", "ProviderIds", "ProductionYear", *_EPISODE_KEYS)
+
+
+def persistable_event(event: Mapping[str, Any]) -> dict[str, Any]:
+    """精简后的事件（统一成 Item 写法），给重查记录存盘用；重查时会再按条目 ID 回查 Emby 补全。"""
+    fields = _item_fields(event)
+    item = {key: fields[key] for key in _PERSISTED_ITEM_KEYS if _present(fields.get(key))}
+    return {"Event": "library.new", "Item": item}
+
+
 def event_item_id(event: Mapping[str, Any]) -> str:
     """事件里的条目 ID（Item.Id，扁平写法是 ItemId）；没有时为空串。"""
     return str(_item_fields(event).get("Id") or "").strip()
