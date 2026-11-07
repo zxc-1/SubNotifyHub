@@ -63,6 +63,10 @@ def _receipt_module():
     return import_module("tg_bot.common.receipt")
 
 
+def _submit_flow_module():
+    return import_module("tg_bot.features.cloud115.offline_submit_flow")
+
+
 def _dup_cb_prefix() -> str:
     return str(_prefixes_module().CBPrefix.C115_DUP)
 
@@ -167,8 +171,31 @@ async def _deliver_final(ctx: Cloud115DupCallbackContext, text: str, *, reply_ma
 def _resolve_title(row: Dict[str, Any]) -> tuple[str, str, int]:
     url = str(row.get("url") or "").strip()
     cnt = int(row.get("cnt") or 0)
-    title, brief = _extract_module()._offline_title_and_brief(url)
+    try:
+        title, brief = _extract_module()._offline_title_and_brief(url)
+    except Exception:
+        # 以前这里抛出就整个回调失败：确认按钮留着，点多少次都一样
+        biz.warn_once("⚠️ 非关键异常已忽略：从链接解析标题失败，回执里的标题留空。", exc_info=True)
+        title, brief = "", ""
     return title, brief, cnt
+
+
+def _render_card(**fields: Any) -> str:
+    """渲染回执卡片；出错时退回几行纯文本：结果已定（已经提交或已经跳过），不能因为排版出错就没有回执。"""
+    try:
+        return _templates_module()._render_magnet_receipt_card(**fields)
+    except Exception:
+        biz.warn_once("⚠️ 非关键异常已忽略：回执卡片渲染失败，改用纯文本回执。", exc_info=True)
+        return "\n".join(str(fields.get(name) or "") for name in ("top1", "top2", "url") if fields.get(name))
+
+
+def _copy_kb(url: str, chat_id: int, user_id: int) -> Optional[Dict[str, Any]]:
+    """「复制链接」按钮（要登记一个会话）；登记失败只少这个按钮，回执照发。"""
+    try:
+        return _templates_module()._copy_link_kb(url, chat_id, user_id)
+    except Exception:
+        biz.warn_once("⚠️ 非关键异常已忽略：生成「复制链接」按钮失败，回执不带这个按钮。", exc_info=True)
+        return None
 
 
 async def _resolve_force_wp_path_id(client: Any, row: Dict[str, Any]) -> Optional[int]:
@@ -222,7 +249,7 @@ async def _handle_skip(ctx: Cloud115DupCallbackContext, *, token: str, row: Dict
     await tg_api.tg_answer_callback(ctx.qid, "已跳过")
     await _deliver_final(
         ctx,
-        _templates_module()._render_magnet_receipt_card(
+        _render_card(
             top1="⏭️ 已跳过重复链接",
             top2=f"🧾 重复第{cnt}次，已跳过",
             title=title,
@@ -232,7 +259,7 @@ async def _handle_skip(ctx: Cloud115DupCallbackContext, *, token: str, row: Dict
             user_id=ctx.user_id,
             dedup_text=(f"第{cnt}次已跳过" if cnt else "已跳过"),
         ),
-        reply_markup=_templates_module()._copy_link_kb(url, ctx.chat_id, ctx.user_id),
+        reply_markup=_copy_kb(url, ctx.chat_id, ctx.user_id),
     )
 
 
@@ -262,16 +289,25 @@ async def _close_client(client: Any) -> None:
         biz.warn_once("⚠️ 非关键异常已忽略：关闭 115 客户端失败，不影响已显示的结果。", exc_info=True)
 
 
-async def _submit_force(cookie: str, url: str, row: Dict[str, Any]) -> tuple[Any, str]:
-    """提交到 115，返回 (响应, 失败原因)；失败原因为空即提交成功。客户端构造和目录解析出错也算提交失败。"""
+async def _submit_force(cookie: str, url: str, row: Dict[str, Any]) -> tuple[Any, str, bool]:
+    """提交到 115，返回 (响应, 失败原因, 结果不确定)；失败原因为空即提交成功。客户端构造和目录解析出错也算提交失败。
+
+    链接交给 115 以后超时算结果不确定：请求可能已经到了 115，任务可能已经建上。
+    """
     client: Optional[Cloud115Client] = None
+    handed_over = False
     try:
         client = Cloud115Client(cookie)
         wp_path_id = await _resolve_force_wp_path_id(client, row)
-        return await client.add_offline_url(url, wp_path_id=wp_path_id), ""
+        handed_over = True
+        return await client.add_offline_url(url, wp_path_id=wp_path_id), "", False
     except Exception as e:
+        flow = _submit_flow_module()
+        if handed_over and flow.is_uncertain_submit_error(e):
+            biz.warn("⚠️ 强制提交重复链接时 115 没有及时回应：任务可能已经建上，回执请用户先到 115 离线列表确认。", 原因=type(e).__name__)
+            return None, flow.UNCERTAIN_SUBMIT_REASON, True
         biz.warn("⚠️ 强制提交重复链接失败：原因已写进回执。建议：按回执里的原因检查 115 登录状态和网络后，再重新发送链接。", 原因=type(e).__name__)
-        return None, _failure_reason(e)
+        return None, _failure_reason(e), False
     finally:
         if client is not None:
             await _close_client(client)
@@ -299,7 +335,7 @@ async def _handle_force(ctx: Cloud115DupCallbackContext, *, token: str, row: Dic
     title, brief, cnt = _resolve_title(row)
 
     def _card(card_title: str, *, top1: str, top2: str, dedup_text: str) -> str:
-        return _templates_module()._render_magnet_receipt_card(
+        return _render_card(
             top1=top1,
             top2=top2,
             title=card_title,
@@ -310,27 +346,38 @@ async def _handle_force(ctx: Cloud115DupCallbackContext, *, token: str, row: Dic
             dedup_text=dedup_text,
         )
 
-    def _copy_kb() -> Dict[str, Any]:
+    def _copy_kb_now() -> Optional[Dict[str, Any]]:
         # 复制链接按钮从生成键盘时起 15 分钟有效，最终回执重新生成一次
-        return _templates_module()._copy_link_kb(url, ctx.chat_id, ctx.user_id)
+        return _copy_kb(url, ctx.chat_id, ctx.user_id)
 
     await tg_api.tg_answer_callback(ctx.qid, "提交中…")
     progress = _card(title, top1=f"📥 正在强制提交（重复第{cnt}次）…", top2="请稍候", dedup_text=f"重复第{cnt}次，强制中")
-    await _safe_edit_message(ctx, progress, reply_markup=_copy_kb())
+    await _safe_edit_message(ctx, progress, reply_markup=_copy_kb_now())
     cookie = _persistence_module().current_cloud115_cookie()
     if not cookie:
         await _handle_missing_cookie(ctx, token=token)
         return
-    response, reason = await _submit_force(cookie, url, row)
+    try:
+        response, reason, uncertain = await _submit_force(cookie, url, row)
+    except asyncio.CancelledError:
+        # 只有服务停止时提交才会被取消：115 可能已经收到，不能说成功也不能说失败。只编辑一次、不改发，不拖慢停机。
+        interrupted = _card(
+            title, top1="⚠️ 提交途中服务停止", top2="不确定 115 有没有收到：先到 115 离线列表看看，没有再重发链接", dedup_text=f"重复第{cnt}次，结果不确定"
+        )
+        await _safe_edit_message(ctx, interrupted, reply_markup=_copy_kb_now())
+        raise
     if reason:
         await _drop_pending(token)
-        failed = _card(title, top1="❌ 强制提交失败", top2=f"⚠️ 原因：{reason}", dedup_text=f"重复第{cnt}次，强制失败")
-        await _deliver_final(ctx, failed, reply_markup=_copy_kb())
+        if uncertain:
+            failed = _card(title, top1="⚠️ 提交结果不确定", top2=f"⚠️ {reason}", dedup_text=f"重复第{cnt}次，结果不确定")
+        else:
+            failed = _card(title, top1="❌ 强制提交失败", top2=f"⚠️ 原因：{reason}", dedup_text=f"重复第{cnt}次，强制失败")
+        await _deliver_final(ctx, failed, reply_markup=_copy_kb_now())
         return
     task_hint, shown_title = _describe_submission(response, title)
     await _drop_pending(token)
     done = _card(shown_title, top1="✅ 已提交离线任务（强制）", top2=f"➕ 已创建离线任务（{task_hint}）", dedup_text=f"重复第{cnt}次，强制")
-    await _deliver_final(ctx, done, reply_markup=_copy_kb())
+    await _deliver_final(ctx, done, reply_markup=_copy_kb_now())
 
 
 async def _process_115dup_callback_impl(cb: Dict[str, Any]) -> None:

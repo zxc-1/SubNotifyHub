@@ -497,3 +497,114 @@ async def test_rejected_tap_leaves_prompt_open(monkeypatch: pytest.MonkeyPatch, 
     assert cloud.inits == []
     await _run(_cb("skip", qid="owner"))
     assert ("answer", "owner", "已跳过") in tg.calls
+
+
+# 结果说不准的几种：链接已经交给 115 以后超时、服务停止打断提交。不能报成功也不能报失败，请用户先去 115 离线列表看。
+UNCERTAIN = "115 没有及时回应，可能已经提交：先到 115 离线列表看看，没有再重发"
+ReadTimeout = type("ReadTimeout", (Exception,), {})
+
+
+@pytest.mark.parametrize("error", [TimeoutError("cloud115 add_url timeout after 30.0s"), ReadTimeout("timed out")], ids=["wait-for", "sdk-read-timeout"])
+async def test_submit_timeout_says_result_unknown(monkeypatch: pytest.MonkeyPatch, error: BaseException) -> None:
+    tg, pending, cloud = _fresh(monkeypatch)
+    cloud.submit_error = error
+
+    await _run(_cb("force"))
+
+    assert tg.edits()[-1] == f"⚠️ 提交结果不确定|⚠️ {UNCERTAIN}|Demo.Movie|重复第3次，结果不确定"
+    assert tg.last_edit_markup() == _copy_kb(URL, CHAT, USER)
+    assert pending.deleted == [TOKEN]
+    await _late_tap_is_quiet(tg, cloud)
+
+
+async def test_timeout_before_handing_link_to_115_is_a_plain_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    tg, _pending, cloud = _fresh(monkeypatch)
+
+    async def _slow(_client: Any) -> tuple[str, str, str]:
+        raise TimeoutError("cloud115 downpath timeout after 30.0s")
+
+    monkeypatch.setattr("tg_bot.features.cloud115.persistence._cloud115_resolve_wp_path_id", _slow)
+
+    await _run(_cb("force"))
+
+    assert tg.edits()[-1] == "❌ 强制提交失败|⚠️ 原因：cloud115 downpath timeout after 30.0s|Demo.Movie|重复第3次，强制失败"
+    assert cloud.submits == []
+
+
+async def test_service_stop_mid_submit_says_interrupted_and_keeps_cancelling(monkeypatch: pytest.MonkeyPatch) -> None:
+    # 只编辑一次（编辑说不准也不改发，不拖慢停机），取消照常往上抛
+    tg, _pending, cloud = _fresh(monkeypatch, tg=_Tg(final=None))
+    cloud.gate = asyncio.Event()
+
+    task = asyncio.create_task(_run(_cb("force")))
+    await _reached(cloud.entered)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert tg.edits()[-1] == "⚠️ 提交途中服务停止|不确定 115 有没有收到：先到 115 离线列表看看，没有再重发链接|Demo.Movie|重复第3次，结果不确定"
+    assert tg.last_edit_markup() == _copy_kb(URL, CHAT, USER)
+    assert [c for c in tg.calls if c[0] in {"send", "delete"}] == []
+    assert cloud.closed == 1
+
+
+@pytest.mark.parametrize(
+    ("action", "broken", "receipt"),
+    [
+        ("force", "✅", f"✅ 已提交离线任务（强制）\n➕ 已创建离线任务（id=77）\n{URL}"),
+        ("skip", "⏭️", f"⏭️ 已跳过重复链接\n🧾 重复第3次，已跳过\n{URL}"),
+    ],
+    ids=["force", "skip"],
+)
+async def test_receipt_card_failure_falls_back_to_plain_text(monkeypatch: pytest.MonkeyPatch, action: str, broken: str, receipt: str) -> None:
+    # 结果已定（已经提交或已经跳过）：卡片排版出错也要有回执，不能停在「正在强制提交…」或确认按钮上
+    tg, pending, _cloud = _fresh(monkeypatch)
+
+    def _card_or_boom(**fields: Any) -> str:
+        if str(fields["top1"]).startswith(broken):
+            raise ValueError("bad template")
+        return _card(**fields)
+
+    monkeypatch.setattr("tg_bot.features.cloud115.templates._render_magnet_receipt_card", _card_or_boom)
+
+    await _run(_cb(action))
+
+    assert tg.edits()[-1] == receipt
+    assert pending.deleted == [TOKEN]
+
+
+async def test_copy_button_failure_still_leaves_receipt(monkeypatch: pytest.MonkeyPatch) -> None:
+    tg, _pending, cloud = _fresh(monkeypatch)
+
+    def _boom(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        raise RuntimeError("session db locked")
+
+    monkeypatch.setattr("tg_bot.features.cloud115.templates._copy_link_kb", _boom)
+
+    await _run(_cb("force"))
+
+    assert tg.edits()[-1] == "✅ 已提交离线任务（强制）|➕ 已创建离线任务（id=77）|响应标题|重复第3次，强制"
+    assert tg.last_edit_markup() == {"inline_keyboard": []}
+    assert len(cloud.submits) == 1
+
+
+@pytest.mark.parametrize(
+    ("action", "receipt"),
+    [
+        ("skip", "⏭️ 已跳过重复链接|🧾 重复第3次，已跳过||第3次已跳过"),
+        ("force", "✅ 已提交离线任务（强制）|➕ 已创建离线任务（id=77）|响应标题|重复第3次，强制"),
+    ],
+    ids=["skip", "force"],
+)
+async def test_title_parse_failure_still_handles_the_tap(monkeypatch: pytest.MonkeyPatch, action: str, receipt: str) -> None:
+    tg, pending, _cloud = _fresh(monkeypatch)
+
+    def _boom(_url: str) -> tuple[str, str]:
+        raise ValueError("odd url")
+
+    monkeypatch.setattr("integrations.cloud115.extract._offline_title_and_brief", _boom)
+
+    await _run(_cb(action))
+
+    assert tg.edits()[-1] == receipt
+    assert pending.deleted == [TOKEN]

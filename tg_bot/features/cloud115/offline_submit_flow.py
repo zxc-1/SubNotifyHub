@@ -64,7 +64,21 @@ async def resolve_target_directory(
         state.label = "115 默认目录"
 
 
+# 链接已经交给 115 以后超时：请求可能已经到了 115、任务已经建上，回执不能说成「提交失败」让人重发
+# （磁力重发会被回「任务已存在」再报一次失败，HTTP 链接可能建出第二个任务）。
+UNCERTAIN_SUBMIT_REASON = "115 没有及时回应，可能已经提交：先到 115 离线列表看看，没有再重发"
+_UNCERTAIN_GROUP = "115 没有及时回应（可能已经提交，先到 115 离线列表看看）"
+# 请求发出去以后的超时：客户端的总时限（TimeoutError）、SDK 的读 / 写超时。连接超时时请求还没发出去，照常算失败。
+_SENT_TIMEOUT_NAMES = frozenset({"ReadTimeout", "WriteTimeout"})
+
+
+def is_uncertain_submit_error(exc: BaseException) -> bool:
+    return isinstance(exc, TimeoutError) or type(exc).__name__ in _SENT_TIMEOUT_NAMES
+
+
 def _parse_submit_error(exc: Exception) -> str:
+    if is_uncertain_submit_error(exc):
+        return UNCERTAIN_SUBMIT_REASON
     reason = ""
     try:
         if isinstance(exc, OSError) and len(getattr(exc, "args", [])) >= 2 and isinstance(exc.args[1], dict):
@@ -178,6 +192,8 @@ def magnet_btih_snippet(url: str) -> str:
 
 def failed_reason_group(reason: str) -> tuple[str, str]:
     normalized = (reason or "").strip()
+    if normalized == UNCERTAIN_SUBMIT_REASON:
+        return _UNCERTAIN_GROUP, "可能已经提交"
     lowered = normalized.lower()
     if ("btih" in lowered and "长度" in normalized) or ("长度异常" in normalized):
         return "BTIH 长度不对（应为 40HEX 或 32Base32）", normalized
