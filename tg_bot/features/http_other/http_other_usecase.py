@@ -892,9 +892,10 @@ async def _run_h_offline_job(job_id: str) -> None:  # noqa: C901  # modularity: 
             await _send_later_receipt(chat_id, _CANCEL_TOO_LATE_NOTE, None, scope="http_other.job")
 
     except _asyncio.CancelledError:
-        # 只有服务停止时才会走到这里（用户点的取消在开始前检查）。已经交出去的消息不动，回执以已经发出的为准
+        # 只有服务停止时才会走到这里（用户点的取消在开始前检查）。已经交出去的消息不动，回执以已经发出的为准。
+        # 处理完照常往上抛：任务算被取消，不算正常结束
         if handed_off:
-            return
+            raise
         try:
             jobs_tbl.update_job(job_id, status="cancelled", progress=1.0, message="interrupted")
         except (RuntimeError, ValueError) as e:
@@ -920,6 +921,7 @@ async def _run_h_offline_job(job_id: str) -> None:  # noqa: C901  # modularity: 
                 message_id=message_id,
             )
             pass
+        raise
     except Exception as e:
         if handed_off:
             _warn_http_other(

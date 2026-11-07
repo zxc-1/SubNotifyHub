@@ -312,3 +312,45 @@ def test_job_callbacks_source_does_not_freeze_prefix() -> None:
 
     assert "from tg_bot.callbacks.prefixes import CBPrefix" not in source
     assert "JOB_PREFIX = CBPrefix.JOB" not in source
+
+
+def _owner_cancel_cb(job_id: str) -> dict:
+    return {"data": f"job:cancel:{job_id}", "id": "cb-race", "from": {"id": 7}, "message": {"chat": {"id": 1}, "message_id": 9, "text": "job"}}
+
+
+@pytest.mark.parametrize("status", ["done", "failed", "cancelled"])
+def test_job_callbacks_job_finishing_during_cancel_keeps_receipt_buttons(monkeypatch, status: str) -> None:
+    """读任务时还在跑、写完取消标记时已经结束：这条消息已经是最终回执（可能带「复制链接」等按钮），不清它的键盘。"""
+    module, _prefixes_module, answers, edits, cancel_requests = _load_job_callbacks_with_fake_prefix_modules(monkeypatch)
+    reads = {"n": 0}
+
+    def _get_job(job_id):
+        reads["n"] += 1
+        return {"job_id": job_id, "chat_id": 1, "user_id": 7, "status": "running" if reads["n"] == 1 else status}
+
+    module.jobs_tbl.get_job = _get_job
+
+    asyncio.run(module.on_job_callback(_owner_cancel_cb("race-1")))
+
+    assert cancel_requests == ["race-1"]
+    assert answers == [module.CANCEL_REQUESTED_TEXT]
+    assert edits == []
+
+
+def test_job_callbacks_recheck_failure_still_clears_keyboard(monkeypatch) -> None:
+    """取消标记写进去以后再读任务失败：照旧收起取消按钮（任务多半还没结束）。"""
+    module, _prefixes_module, answers, edits, cancel_requests = _load_job_callbacks_with_fake_prefix_modules(monkeypatch)
+    reads = {"n": 0}
+
+    def _get_job(job_id):
+        reads["n"] += 1
+        if reads["n"] > 1:
+            raise RuntimeError("database is locked")
+        return {"job_id": job_id, "chat_id": 1, "user_id": 7, "status": "running"}
+
+    module.jobs_tbl.get_job = _get_job
+
+    asyncio.run(module.on_job_callback(_owner_cancel_cb("race-2")))
+
+    assert cancel_requests == ["race-2"]
+    assert edits == [{"chat_id": 1, "message_id": 9, "kind": "clear_keyboard"}]

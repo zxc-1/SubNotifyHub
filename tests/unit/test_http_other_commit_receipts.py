@@ -368,7 +368,9 @@ async def test_job_shutdown_during_submit_does_not_claim_nothing_was_submitted(m
     env = _setup(monkeypatch, tg, _Offline(error=asyncio.CancelledError()))
     jid = _make_job(env)
 
-    await usecase._run_h_offline_job(jid)
+    # 停服的取消处理完以后照常往上抛：任务算被取消，不算正常结束
+    with pytest.raises(asyncio.CancelledError):
+        await usecase._run_h_offline_job(jid)
 
     assert env.jobs.rows[jid]["status"] == "cancelled"
     assert len(tg.calls) == 1 and tg.calls[0][0] == "edit"
@@ -381,7 +383,8 @@ async def test_job_shutdown_after_submit_keeps_delivered_receipts(monkeypatch: p
     env = _setup(monkeypatch, tg, _Offline([TgOutMessage("卡片A"), TgOutMessage("卡片B")]))
     jid = _make_job(env)
 
-    await usecase._run_h_offline_job(jid)
+    with pytest.raises(asyncio.CancelledError):
+        await usecase._run_h_offline_job(jid)
 
     assert env.jobs.rows[jid]["status"] == "done"
     assert [(c[0], c[3]) for c in tg.calls] == [("edit", "卡片A")]
@@ -447,7 +450,8 @@ async def test_job_shutdown_during_picker_says_nothing_was_submitted(monkeypatch
     monkeypatch.setattr(usecase, "start_offdir_picker", _picker_interrupted)
     jid = _make_job(env, ask_each=True)
 
-    await usecase._run_h_offline_job(jid)
+    with pytest.raises(asyncio.CancelledError):
+        await usecase._run_h_offline_job(jid)
 
     assert env.jobs.rows[jid]["status"] == "cancelled"
     assert len(tg.calls) == 1 and "没有提交任何链接" in tg.calls[0][3]

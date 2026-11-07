@@ -74,7 +74,20 @@ async def _handle_cancel_job(*, cb_id: str, job_id: str, chat_id: int, actor_id:
         return
 
     await _answer_best_effort(cb_id, CANCEL_REQUESTED_TEXT, key="job_callbacks:answer_cancel_ok_failed")
+    if _finished_meanwhile(job_id):
+        # 读任务到现在这段时间里任务已经结束：这条消息已经是最终回执，键盘是回执自带的（比如「复制链接」），不清
+        return
     await _clear_cancel_keyboard(chat_id, message_id)
+
+
+def _finished_meanwhile(job_id: str) -> bool:
+    try:
+        job = jobs_tbl.get_job(job_id)
+    except Exception as e:
+        # 再读失败按还没结束处理：照旧收起取消按钮
+        biz.warn_once(_WARN_READ_FAILED, key="job_callbacks:recheck_job_failed", exc=e)
+        return False
+    return str((job or {}).get("status") or "") in _FINISHED_STATUSES
 
 
 async def on_job_callback(cb: Dict[str, Any]) -> None:
