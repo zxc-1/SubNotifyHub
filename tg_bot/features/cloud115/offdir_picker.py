@@ -227,6 +227,9 @@ async def _render_offdir_browser(chat_id: int, user_id: int, *, edit_message_id:
     except Exception as e:
         rendered = await _reply_offdir_message(chat_id, edit_message_id=edit_message_id, text=f"❌ 获取目录失败：{e}")
         return int(edit_message_id) if rendered and edit_message_id else None
+    if edit_message_id and SESSION_MANAGER.get_item(OFFDIR_SCOPE, token, touch=False) is None:
+        # 等目录列表期间用户点了提交 / 取消：这条消息已经归「正在提交…」或回执，不能再把目录清单画回去
+        return None
     cache_visible_folder_names(meta, folders)
     head = (
         "📂 请选择本次离线任务保存目录\n"
