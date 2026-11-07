@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from importlib import import_module
 from typing import Any
 
+from core.logging import get_biz_logger
 from ports.tg_bot_api import tg_answer_callback, tg_edit_message_kb, tg_send_message
 
 from . import pick_jobs
@@ -20,6 +22,8 @@ from .service import (
     schedule_rapid_task_terminal_notification_for_id,
 )
 from .views import build_picker_keyboard, build_picker_text
+
+biz = get_biz_logger(__name__)
 
 # 选择清单（picker）回调动作：token 存于 pick_jobs，callback_data 只带短 token[:idx]。
 # dcfm/dcxl：bridge（夸克/UC）整目录「整传」的确认/取消——整传前先只读展开预览再确认，避免盲提交。
@@ -267,10 +271,26 @@ async def _reply_session_gone(chat_id: int, message_id: int, token: str) -> None
     await tg_edit_message_kb(chat_id, message_id, "⚠️ 选择会话已过期，请重新发送分享链接。", reply_markup=None)
 
 
-async def _claimed_call(token: str, call: Awaitable[Any]) -> Any:
-    """跑占住会话后的那次服务调用；抛异常说明没提交成功，放开会话让用户能再点一次。"""
+_INTERRUPTED_SUBMIT_TEXT = "⚠️ 提交途中服务停止：不确定有没有交给网盘。先到网盘里看看，没有再重新发送分享链接。"
+
+
+async def _claimed_call(token: str, call: Awaitable[Any], *, chat_id: int, message_id: int) -> Any:
+    """跑占住会话后的那次服务调用；抛异常说明没提交成功，放开会话让用户能再点一次。
+
+    被取消（只有服务停止时才会）不一样：提交可能已经交给网盘了，放开会话的话排队的点击会再提交一次。
+    这时按已结束处理，把清单改成「不确定」（只编辑一次、不改发，不拖慢停机），取消照常往上抛。
+    整传那一步也这样处理：多数来源只是只读预览，但挂载路径的来源会直接提交，事先分不出来；
+    预览被打断的代价只是重发一次链接（会话本来就只在内存里，重启后也没了）。
+    """
     try:
         return await call
+    except asyncio.CancelledError:
+        pick_jobs.finish_pick_job(token)
+        try:
+            await tg_edit_message_kb(chat_id, message_id, _INTERRUPTED_SUBMIT_TEXT, reply_markup=None)
+        except Exception as exc:
+            biz.warn_once("⚠️ 秒传提交途中服务停止，改写选择清单失败：清单可能还在，会话已结束，再点只会提示过期。", exc=exc)
+        raise
     except BaseException:
         pick_jobs.release_pick_job(token)
         raise
@@ -304,14 +324,14 @@ async def _finish_submission(token: str, chat_id: int, message_id: int, outcome:
 async def _submit_go(token: str, _index: int | None, chat_id: int, message_id: int) -> None:
     from . import service
 
-    outcome = await _claimed_call(token, service.submit_rapid_selection(token, dir_index=None))
+    outcome = await _claimed_call(token, service.submit_rapid_selection(token, dir_index=None), chat_id=chat_id, message_id=message_id)
     await _finish_submission(token, chat_id, message_id, outcome)
 
 
 async def _submit_confirmed_directory(token: str, _index: int | None, chat_id: int, message_id: int) -> None:
     from . import service
 
-    outcome = await _claimed_call(token, service.submit_confirmed_rapid_directory(token))
+    outcome = await _claimed_call(token, service.submit_confirmed_rapid_directory(token), chat_id=chat_id, message_id=message_id)
     await _finish_submission(token, chat_id, message_id, outcome)
 
 
@@ -319,7 +339,9 @@ async def _submit_whole_directory(token: str, index: int | None, chat_id: int, m
     # 目录「整传」：bridge 先只读展开预览 + 确认键盘（不立即提交）；dynamic/native 直提。
     from . import service
 
-    text, keyboard = await _claimed_call(token, service.preview_or_submit_rapid_directory(token, index if index is not None else -1))
+    text, keyboard = await _claimed_call(
+        token, service.preview_or_submit_rapid_directory(token, index if index is not None else -1), chat_id=chat_id, message_id=message_id
+    )
     if keyboard is not None:
         # 只出了确认提示，还没提交：提示写进原消息以后再放开会话，等用户确认（写之前放开，旧清单还能被点）
         shown: Any = None

@@ -737,3 +737,61 @@ async def test_confirm_prompt_edit_exception_does_not_lock_the_picker(monkeypatc
 
     job = pick_jobs.get_pick_job(token)
     assert job is not None and job.pending_dir_ref is None and not job.claimed
+
+
+INTERRUPTED = "⚠️ 提交途中服务停止：不确定有没有交给网盘。先到网盘里看看，没有再重新发送分享链接。"
+
+
+_INTERRUPTIBLE_SUBMITS = [("go", "", "submit_rapid_selection"), ("dcfm", "", "submit_confirmed_rapid_directory")]
+
+
+@pytest.mark.parametrize(("action", "suffix", "func"), _INTERRUPTIBLE_SUBMITS, ids=["go", "dcfm"])
+async def test_service_stop_mid_submit_ends_session_and_says_unknown(monkeypatch: pytest.MonkeyPatch, action: str, suffix: str, func: str) -> None:
+    # 停服打断提交时，提交可能已经交给网盘：会话按已结束处理（排队的再点不会重复提交），消息改成「不确定」，取消照常往上抛
+    tg = _Tg(lambda _text: None)
+    _setup(monkeypatch, tg)
+    entered = asyncio.Event()
+
+    async def _hang(*_args: Any, **_kwargs: Any) -> Any:
+        entered.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(service, func, _hang)
+    token = _token("fa")
+    if action == "dcfm":
+        pick_jobs.set_pending_dir(token, "ds", label="season1")
+
+    task = asyncio.create_task(callbacks.process_rapid_callback(_cb(action, f"{token}{suffix}")))
+    await asyncio.wait_for(entered.wait(), timeout=5)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert pick_jobs.get_pick_job(token) is None and pick_jobs.pick_job_finished(token)
+    # 只编辑一次（就是点按钮的那条清单）：说不准也不改发，不拖慢停机
+    assert tg.calls == [("edit", CHAT, MID, INTERRUPTED, None)]
+    await callbacks.process_rapid_callback(_cb(action, f"{token}{suffix}"))
+    assert tg.kinds() == ["edit"]
+
+
+async def test_service_stop_during_whole_directory_step_ends_session(monkeypatch: pytest.MonkeyPatch) -> None:
+    # 整传这一步对挂载路径的来源是直接提交，事先分不出来：被打断时和提交一样按已结束、结果不确定处理
+    tg = _Tg()
+    _setup(monkeypatch, tg)
+    entered = asyncio.Event()
+
+    async def _hang(*_args: Any, **_kwargs: Any) -> Any:
+        entered.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(service, "preview_or_submit_rapid_directory", _hang)
+    token = _token("fa")
+
+    task = asyncio.create_task(callbacks.process_rapid_callback(_cb("dall", f"{token}:2")))
+    await asyncio.wait_for(entered.wait(), timeout=5)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert pick_jobs.get_pick_job(token) is None and pick_jobs.pick_job_finished(token)
+    assert tg.calls == [("edit", CHAT, MID, INTERRUPTED, None)]
