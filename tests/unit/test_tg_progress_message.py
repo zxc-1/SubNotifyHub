@@ -226,6 +226,7 @@ async def test_tg_send_message_with_token_returns_none_when_later_chunk_fails(mo
 
 
 # 最终回执（done_ok / done_fail / finish_with_kb）：只写一次，编辑结果说不准就改发；写完以后进度更新不再改这条消息。
+# done_ok / done_fail 的回执不挂进度标题：标题都是「⏳ …中」这种进行时，挂在「✅ / ❌」结果上面像是还没完。
 
 _FINAL_NOW_MS = 10_000
 
@@ -288,7 +289,7 @@ async def test_done_ok_resends_and_deletes_original_when_final_edit_result_unkno
 
     result = await progress.done_ok("已完成")
 
-    final_text = "任务\n\n✅ 已完成\n总耗时：3s"
+    final_text = "✅ 已完成\n总耗时：3s"
     assert clears == [final_text]
     assert kb_edits == []
     assert sends == [(final_text, None)]
@@ -304,7 +305,7 @@ async def test_done_ok_keeps_message_when_final_edit_succeeds(monkeypatch: pytes
 
     result = await progress.done_ok("已完成")
 
-    assert clears == ["任务\n\n✅ 已完成\n总耗时：3s"]
+    assert clears == ["✅ 已完成\n总耗时：3s"]
     assert sends == []
     assert deletes == []
     assert result == 2
@@ -322,7 +323,7 @@ async def test_progress_updates_after_final_receipt_do_not_touch_message(monkeyp
     await progress.step(2, 3, "下一步", throttle_ms=0)
     await progress.info("预算提示")
 
-    assert clears == ["任务\n\n✅ 已完成\n总耗时：3s"]
+    assert clears == ["✅ 已完成\n总耗时：3s"]
     assert kb_edits == []
 
 
@@ -337,7 +338,7 @@ async def test_second_final_receipt_is_ignored(monkeypatch: pytest.MonkeyPatch) 
 
     assert second is None
     assert third is None
-    assert clears == ["任务\n\n✅ 已完成\n总耗时：3s"]
+    assert clears == ["✅ 已完成\n总耗时：3s"]
     assert kb_edits == []
     assert sends == []
 
@@ -378,7 +379,7 @@ async def test_progress_update_queued_behind_final_receipt_is_dropped(monkeypatc
     gate.set()
     await asyncio.gather(first, final, late)
 
-    assert applied == ["任务\n\n进度A", "任务\n\n✅ 已完成\n总耗时：3s"]
+    assert applied == ["任务\n\n进度A", "✅ 已完成\n总耗时：3s"]
 
 
 async def test_finish_with_kb_resends_with_keyboard_when_final_edit_result_unknown(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -456,7 +457,7 @@ async def test_final_edit_exception_counts_as_unclear_and_resends(monkeypatch: p
 
     result = await progress.done_fail("后台提交失败：网络错误")
 
-    final_text = "任务\n\n❌ 后台提交失败：网络错误\n总耗时：3s"
+    final_text = "❌ 后台提交失败：网络错误\n总耗时：3s"
     assert kb_edits == []
     assert sends == [(final_text, None)]
     assert deletes == [(1, 2)]
@@ -474,7 +475,7 @@ async def test_final_receipt_without_placeholder_sends_fresh_message(monkeypatch
 
     assert clears == []
     assert kb_edits == []
-    assert sends == [("任务\n\n❌ 后台提交失败：网络错误\n总耗时：3s", None)]
+    assert sends == [("❌ 后台提交失败：网络错误\n总耗时：3s", None)]
     assert deletes == []
     assert result == 55
     assert progress.message_id == 55
@@ -488,7 +489,7 @@ async def test_failed_final_receipt_still_blocks_later_progress_updates(monkeypa
     result = await progress.done_ok("已完成")
     await progress.set("仍在处理中…", throttle_ms=0)
 
-    final_text = "任务\n\n✅ 已完成\n总耗时：3s"
+    final_text = "✅ 已完成\n总耗时：3s"
     assert result is None
     assert clears == [final_text]
     assert kb_edits == []
@@ -514,4 +515,49 @@ async def test_heartbeat_stops_after_final_receipt(monkeypatch: pytest.MonkeyPat
             await task
 
     assert task in done
-    assert clears == ["任务\n\n✅ 已完成\n总耗时：3s"]
+    assert clears == ["✅ 已完成\n总耗时：3s"]
+
+
+@pytest.mark.parametrize(
+    ("method", "final_text"),
+    [("done_ok", "✅ 已完成\n总耗时：3s"), ("done_fail", "❌ 已完成\n总耗时：3s")],
+    ids=["ok", "fail"],
+)
+async def test_final_receipt_drops_in_progress_title(monkeypatch: pytest.MonkeyPatch, method: str, final_text: str) -> None:
+    progress = _final_progress(monkeypatch)
+    progress.title = "⏳ 115 分享处理中"
+    clears, kb_edits = _record_edits(monkeypatch)
+    sends, deletes = _record_resend(monkeypatch)
+
+    await getattr(progress, method)("已完成")
+
+    assert clears == [final_text]
+    assert kb_edits == [] and sends == [] and deletes == []
+
+
+async def test_done_fail_with_keyboard_keeps_buttons(monkeypatch: pytest.MonkeyPatch) -> None:
+    progress = _final_progress(monkeypatch)
+    clears, kb_edits = _record_edits(monkeypatch)
+    sends, deletes = _record_resend(monkeypatch)
+    keyboard = {"inline_keyboard": [[{"text": "⬅️ 返回资源列表", "callback_data": "hdhive:pan:t:quark"}]]}
+
+    result = await progress.done_fail("处理失败：网络错误", reply_markup=keyboard)
+
+    assert kb_edits == [("❌ 处理失败：网络错误\n总耗时：3s", keyboard)]
+    assert clears == [] and sends == [] and deletes == []
+    assert result == 2
+
+
+async def test_done_fail_with_keyboard_resends_with_buttons_when_unclear(monkeypatch: pytest.MonkeyPatch) -> None:
+    progress = _final_progress(monkeypatch)
+    clears, kb_edits = _record_edits(monkeypatch, result=None)
+    sends, deletes = _record_resend(monkeypatch)
+    keyboard = {"inline_keyboard": [[{"text": "⬅️ 返回资源列表", "callback_data": "hdhive:pan:t:quark"}]]}
+
+    result = await progress.done_fail("处理失败：网络错误", reply_markup=keyboard)
+
+    assert kb_edits == [("❌ 处理失败：网络错误\n总耗时：3s", keyboard)]
+    assert sends == [("❌ 处理失败：网络错误\n总耗时：3s", keyboard)]
+    assert deletes == [(1, 2)]
+    assert clears == []
+    assert result == 77

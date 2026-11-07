@@ -200,13 +200,15 @@ class TgProgressMessage:
         body = f"{str(desc).strip()}\n已耗时：{self._elapsed_s()}s"
         await self.set(body)
 
+    # done_ok / done_fail 的回执不挂进度标题：标题都是「⏳ …中」这种进行时，挂在「✅ / ❌」结果上面像是还没完。
     async def done_ok(self, desc: str) -> Optional[int]:
         body = f"✅ {str(desc).strip()}\n总耗时：{self._elapsed_s()}s"
-        return await self._finish(body, None, with_keyboard=False)
+        return await self._finish(body, None, with_keyboard=False, keep_title=False)
 
-    async def done_fail(self, desc: str) -> Optional[int]:
+    async def done_fail(self, desc: str, *, reply_markup: dict | None = None) -> Optional[int]:
+        """失败回执。给了 reply_markup 就保留这些按钮（比如「返回列表」好重试），不给就清掉键盘。"""
         body = f"❌ {str(desc).strip()}\n总耗时：{self._elapsed_s()}s"
-        return await self._finish(body, None, with_keyboard=False)
+        return await self._finish(body, reply_markup, with_keyboard=reply_markup is not None, keep_title=False)
 
     async def finish_with_kb(self, body: str, reply_markup: dict | None, *, keep_title: bool = True) -> Optional[int]:
         """把 body 和键盘作为最终回执写进进度消息（结果里带链接或按钮时用它，别用 set_with_kb 再 done_ok）。
