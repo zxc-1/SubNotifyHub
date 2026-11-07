@@ -27,13 +27,19 @@ _NAS_LOCAL = "NAS 本地文件不支持自动清理，需要手动删除"
 
 
 class _Index:
-    def __init__(self, files: list[MediaFile]) -> None:
+    def __init__(self, files: list[MediaFile], kept: dict[str, MediaFile] | None = None) -> None:
         self.files = {file.file_id: file for file in files}
+        self.kept = kept or {}
         self.cleaned: list[str] = []
 
     async def get_file(self, task_id: str | None, file_id: str) -> MediaFile | None:
         assert task_id == "scan-1"
         return self.files.get(file_id)
+
+    async def get_kept_file(self, task_id: str | None, file_id: str) -> MediaFile | None:
+        """文件所在重复组的保留版本（与 IndexService 同名接口一致；剧集分组修复 #307 的清理预览会用到）。"""
+        assert task_id == "scan-1"
+        return self.kept.get(file_id)
 
     async def mark_file_cleaned(self, task_id: str | None, file_id: str, *, plan_id: str) -> None:
         self.cleaned.append(file_id)
@@ -441,3 +447,18 @@ def test_every_execution_failure_code_has_a_readable_reason() -> None:
 
     assert "CLOUD115_OPERATION_FAILED" in codes and "LOCAL_QUARANTINE_FAILED" in codes
     assert codes - set(FAILURE_REASON_TEXT) == set()
+
+
+@pytest.mark.parametrize(
+    ("code", "text"),
+    [
+        ("DIFFERENT_EPISODE_FROM_KEPT", "和保留的文件不是同一集，不是重复版本"),
+        ("EPISODE_UNVERIFIED_AGAINST_KEPT", "认不出和保留的文件是不是同一集 / 同一段，先不清理"),
+        ("SOMETHING_NEW", "不能安全清理（SOMETHING_NEW）"),
+    ],
+)
+def test_skip_reason_explains_episode_blocks_in_chinese(code: str, text: str) -> None:
+    # 剧集分组修复（#307）的清理预览会用这两个码拦下「不是同一集」的文件：定时清理的通知要写成中文原因。
+    from services.dedup.services.scheduled_clean import _skip_reason
+
+    assert _skip_reason(SimpleNamespace(warnings=(code,))) == text
