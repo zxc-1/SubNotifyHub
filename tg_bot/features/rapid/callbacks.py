@@ -289,7 +289,7 @@ async def _claimed_call(token: str, call: Awaitable[Any], *, chat_id: int, messa
         try:
             await tg_edit_message_kb(chat_id, message_id, _INTERRUPTED_SUBMIT_TEXT, reply_markup=None)
         except Exception as exc:
-            biz.warn_once("⚠️ 秒传提交途中服务停止，改写选择清单失败：清单可能还在，会话已结束，再点只会提示过期。", exc=exc)
+            biz.warn_once("⚠️ 秒传提交途中停服，改写选择清单失败：会话已结束。建议：到网盘确认有没有提交，没有再重发分享链接。", exc=exc)
         raise
     except BaseException:
         pick_jobs.release_pick_job(token)
