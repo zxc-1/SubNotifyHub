@@ -218,6 +218,8 @@ async def _resolve_entry_ref(token: str, index: int | None) -> tuple[str | None,
 
 # 纯导航动作（改 job 状态后重渲染当前层，不提交任务）。
 _PICKER_NAV_ACTIONS = frozenset({"pick", "din", "pup", "ppage", "pall", "pclr"})
+# 整传确认提示上的两个按钮：等待确认期间只处理它们。
+_DIR_CONFIRM_ACTIONS = frozenset({"dcfm", "dcxl"})
 
 
 async def _handle_picker_action(action: str, arg: str | None, *, chat_id: int, message_id: int) -> None:
@@ -231,6 +233,10 @@ async def _handle_picker_action(action: str, arg: str | None, *, chat_id: int, m
         return
     if action == "dcfm" and not job.pending_dir_ref:
         # 整传已经取消（消息已经回到选择清单）以后才到的「确认整传」：不提交，也不改消息
+        return
+    if job.pending_dir_ref and action not in _DIR_CONFIRM_ACTIONS:
+        # 整传确认提示在等用户点：旧清单上排队的点击不处理。勾选 / 翻页会把清单画回来盖掉确认提示，
+        # 「提交」会把勾选的文件交出去，用户以为在确认整传
         return
     submitter = _SUBMITTERS.get(action)
     if submitter is not None:
@@ -316,9 +322,13 @@ async def _submit_whole_directory(token: str, index: int | None, chat_id: int, m
     text, keyboard = await _claimed_call(token, service.preview_or_submit_rapid_directory(token, index if index is not None else -1))
     if keyboard is not None:
         # 只出了确认提示，还没提交：提示写进原消息以后再放开会话，等用户确认（写之前放开，旧清单还能被点）
+        shown: Any = None
         try:
-            await tg_edit_message_kb(chat_id, message_id, text, reply_markup=keyboard)
+            shown = await tg_edit_message_kb(chat_id, message_id, text, reply_markup=keyboard)
         finally:
+            if shown is not True:
+                # 确认提示没确认写进消息：用户看到的可能还是清单，不能因为「在等确认」让清单点不动（等确认期间清单按钮不处理）
+                pick_jobs.clear_pending_dir(token)
             pick_jobs.release_pick_job(token)
         return
     await _finish_submission(token, chat_id, message_id, text)

@@ -278,7 +278,9 @@ async def test_submit_exception_releases_claim_for_retry(monkeypatch: pytest.Mon
 
     monkeypatch.setattr(service, func, _flaky)
     token = _token("fa")
-    pick_jobs.set_pending_dir(token, "ds", label="season1")
+    if action == "dcfm":
+        # 只有「确认整传」需要待确认目录；它在的时候清单上的其它按钮不处理（见 test_stale_picker_tap_…）
+        pick_jobs.set_pending_dir(token, "ds", label="season1")
 
     with pytest.raises(RuntimeError):
         await callbacks.process_rapid_callback(_cb(action, f"{token}{suffix}"))
@@ -665,3 +667,73 @@ async def test_submit_failure_still_ends_session(monkeypatch: pytest.MonkeyPatch
     assert facade.submits == [["fa"]]
     assert tg.kinds() == ["edit"] and "秒传所选文件失败" in tg.edits()[0]
     assert pick_jobs.get_pick_job(token) is None
+
+
+def _preview_prompt(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """整传预览：记住待确认目录、返回确认提示（和真实 bridge 预览一样）。"""
+    previews: list[str] = []
+
+    async def _preview(token: str, _index: int) -> tuple[str, dict[str, Any]]:
+        previews.append(token)
+        pick_jobs.set_pending_dir(token, "ds", label="season1")
+        return "📁 整传确认", {"inline_keyboard": [[{"text": "✅ 确认整传（3）", "callback_data": f"{_prefix()}dcfm:{token}"}]]}
+
+    monkeypatch.setattr(service, "preview_or_submit_rapid_directory", _preview)
+    return previews
+
+
+# 整传确认提示在等用户点的时候，旧清单上排队的点击（连点、轮询模式排在后面的那几下）：以前勾选 / 翻页会把清单画回来、
+# 盖掉确认提示和它的按钮；「提交」会把勾选的文件交出去，用户以为在确认整传。
+_STALE_PICKER_TAPS = [("pick", ":1"), ("ppage", ":0"), ("din", ":2"), ("pall", ""), ("pclr", ""), ("go", ""), ("dall", ":2"), ("pcancel", "")]
+
+
+@pytest.mark.parametrize(("action", "suffix"), _STALE_PICKER_TAPS, ids=[a for a, _s in _STALE_PICKER_TAPS])
+async def test_stale_picker_tap_while_directory_confirm_is_pending_is_ignored(monkeypatch: pytest.MonkeyPatch, action: str, suffix: str) -> None:
+    tg, facade = _Tg(), _BlockingFacade()
+    facade.gate.set()
+    _setup(monkeypatch, tg, facade)
+    previews = _preview_prompt(monkeypatch)
+    token = _token("fa")
+
+    await callbacks.process_rapid_callback(_cb("dall", f"{token}:2"))
+    calls_before = list(tg.calls)
+    await callbacks.process_rapid_callback(_cb(action, f"{token}{suffix}"))
+
+    assert tg.calls == calls_before
+    assert tg.edits() == ["📁 整传确认"]
+    assert previews == [token]
+    assert facade.submits == []
+    job = pick_jobs.get_pick_job(token)
+    assert job is not None and job.pending_dir_ref == "ds" and job.selected == {"fa"}
+
+
+async def test_unclear_confirm_prompt_edit_does_not_lock_the_picker(monkeypatch: pytest.MonkeyPatch) -> None:
+    # 确认提示没写进消息（编辑说不准）：用户看到的可能还是清单，不能因为「在等确认」就让清单点不动
+    tg = _Tg(lambda text: None if "整传确认" in text else True)
+    _setup(monkeypatch, tg)
+    _preview_prompt(monkeypatch)
+    token = _token()
+
+    await callbacks.process_rapid_callback(_cb("dall", f"{token}:2"))
+    await callbacks.process_rapid_callback(_cb("pick", f"{token}:1"))
+
+    job = pick_jobs.get_pick_job(token)
+    assert job is not None and job.pending_dir_ref is None and job.selected == {"fb"}
+    assert len(tg.edits()) == 2 and tg.edits()[-1] == callbacks.build_picker_text(job, _listing())
+
+
+async def test_confirm_prompt_edit_exception_does_not_lock_the_picker(monkeypatch: pytest.MonkeyPatch) -> None:
+    tg = _Tg()
+    _setup(monkeypatch, tg)
+    _preview_prompt(monkeypatch)
+    token = _token()
+
+    async def _boom(chat_id: int, message_id: int, text: Any, reply_markup: Any = None) -> Optional[bool]:
+        raise RuntimeError("telegram down")
+
+    monkeypatch.setattr(callbacks, "tg_edit_message_kb", _boom)
+    with pytest.raises(RuntimeError):
+        await callbacks.process_rapid_callback(_cb("dall", f"{token}:2"))
+
+    job = pick_jobs.get_pick_job(token)
+    assert job is not None and job.pending_dir_ref is None and not job.claimed
