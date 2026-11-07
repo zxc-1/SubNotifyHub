@@ -292,17 +292,21 @@ async def _close_client(client: Any) -> None:
 async def _submit_force(cookie: str, url: str, row: Dict[str, Any]) -> tuple[Any, str, bool]:
     """提交到 115，返回 (响应, 失败原因, 结果不确定)；失败原因为空即提交成功。客户端构造和目录解析出错也算提交失败。
 
+    提交的链接和正常提交一样规范过（磁力只留 btih）；磁力里找不到 btih 时不提交，直接算失败。
     链接交给 115 以后超时算结果不确定：请求可能已经到了 115，任务可能已经建上。
     """
+    flow = _submit_flow_module()
+    submit_url, _key, bad_link = flow.canonical_submit_url(url)
+    if bad_link:
+        return None, bad_link, False
     client: Optional[Cloud115Client] = None
     handed_over = False
     try:
         client = Cloud115Client(cookie)
         wp_path_id = await _resolve_force_wp_path_id(client, row)
         handed_over = True
-        return await client.add_offline_url(url, wp_path_id=wp_path_id), "", False
+        return await client.add_offline_url(submit_url, wp_path_id=wp_path_id), "", False
     except Exception as e:
-        flow = _submit_flow_module()
         if handed_over and flow.is_uncertain_submit_error(e):
             biz.warn("⚠️ 强制提交重复链接时 115 没有及时回应：任务可能已经建上，回执请用户先到 115 离线列表确认。", 原因=type(e).__name__)
             return None, flow.UNCERTAIN_SUBMIT_REASON, True

@@ -27,6 +27,8 @@ USER = 33
 MID = 22
 TOKEN = "tok-1"
 URL = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=Demo.Movie"
+# 交给 115 的是规范过的磁力（只留 btih），和正常提交一样
+SUBMITTED_URL = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567"
 HANDLED_ANSWER = "已处理过，无需再点"
 BUSY_ANSWER = "处理中，请勿重复点击"
 
@@ -218,7 +220,7 @@ async def test_force_receipt_shows_task_and_response_title(monkeypatch: pytest.M
         "📥 正在强制提交（重复第3次）…|请稍候|Demo.Movie|重复第3次，强制中",
         "✅ 已提交离线任务（强制）|➕ 已创建离线任务（id=77）|响应标题|重复第3次，强制",
     ]
-    assert cloud.submits == [(URL, None)]
+    assert cloud.submits == [(SUBMITTED_URL, None)]
     assert cloud.closed == 1
     assert ("answer", "q", "提交中…") in tg.calls
 
@@ -607,4 +609,30 @@ async def test_title_parse_failure_still_handles_the_tap(monkeypatch: pytest.Mon
     await _run(_cb(action))
 
     assert tg.edits()[-1] == receipt
+    assert pending.deleted == [TOKEN]
+
+
+BTIH = "0123456789abcdef0123456789abcdef01234567"
+
+
+async def test_force_submits_the_same_canonical_magnet_as_regular_flow(monkeypatch: pytest.MonkeyPatch) -> None:
+    # 主流程把磁力规范成 magnet:?xt=urn:btih:<hash> 再提交（tr / dn 等参数和 TG 拆出来的空格都去掉）；以前「仍然提交」原样提交待确认记录里的链接
+    tg, pending, cloud = _fresh(monkeypatch)
+    raw = f"magnet:?xt=urn:btih:{BTIH.upper()}&dn=Demo.Movie&tr=udp://tracker.example:80"
+    pending.rows[TOKEN]["url"] = raw
+
+    await _run(_cb("force"))
+
+    assert cloud.submits == [(f"magnet:?xt=urn:btih:{BTIH}", None)]
+    assert tg.edits()[-1].startswith("✅ 已提交离线任务（强制）")
+
+
+async def test_force_with_broken_magnet_fails_without_submitting(monkeypatch: pytest.MonkeyPatch) -> None:
+    tg, pending, cloud = _fresh(monkeypatch)
+    pending.rows[TOKEN]["url"] = "magnet:?dn=no-hash-here"
+
+    await _run(_cb("force"))
+
+    assert cloud.submits == []
+    assert tg.edits()[-1].startswith("❌ 强制提交失败|⚠️ 原因：错误的链接（")
     assert pending.deleted == [TOKEN]

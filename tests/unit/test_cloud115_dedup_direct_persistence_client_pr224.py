@@ -194,6 +194,13 @@ def _build_dedup_test_modules(events: list[tuple[str, object]]) -> dict[str, Mod
             "tg_bot.features.cloud115.offline_submit_resp",
             extract_title_from_resp=lambda _response: "响应标题",
         ),
+        # 提交前的链接规范化和「结果不确定」判断由真实的 offline_submit_flow 负责（有自己的测试）；这里只验证 persistence / client 现取
+        "tg_bot.features.cloud115.offline_submit_flow": _make_module(
+            "tg_bot.features.cloud115.offline_submit_flow",
+            canonical_submit_url=lambda url: (url, url, ""),
+            is_uncertain_submit_error=lambda _exc: False,
+            UNCERTAIN_SUBMIT_REASON="不确定",
+        ),
         "tg_bot.features.cloud115.persistence": _make_live_persistence_module(events),
         "tg_bot.features.cloud115.dedup": _make_dedup_module(),
         "ports": _make_package("ports"),

@@ -114,6 +114,21 @@ def _build_success_item(*, url: str, submit_url: str, key: str, title: str, brie
     }
 
 
+def canonical_submit_url(url: str) -> tuple[str, str, str]:
+    """交给 115 的链接和去重键：磁力只留 btih（tr / dn 等参数和 TG 拆出来的空格都去掉）。
+
+    返回 (提交用的链接, 去重键, 错误)；错误不为空时这条链接不能提交（错误已写成回执里的原因）。
+    重复确认的「仍然提交」也用它，和正常提交交给 115 的是同一个链接。
+    """
+    original_url = str(url or "").strip()
+    if original_url.lower().startswith("magnet"):
+        btih, reason = _extract_magnet_btih_with_reason(original_url)
+        if not btih:
+            return "", "", f"错误的链接（{reason}）"
+        return f"magnet:?xt=urn:btih:{btih}", f"magnet:{btih.lower()}", ""
+    return original_url, _offline_key(original_url), ""
+
+
 async def submit_filtered_urls(
     client: Cloud115Client,
     *,
@@ -126,15 +141,10 @@ async def submit_filtered_urls(
         original_url = str(url or "").strip()
         if not original_url:
             continue
-        key = _offline_key(original_url)
-        submit_url = original_url
-        if original_url.lower().startswith("magnet"):
-            btih, reason = _extract_magnet_btih_with_reason(original_url)
-            if not btih:
-                state.failed.append((original_url, f"错误的链接（{reason}）"))
-                continue
-            submit_url = f"magnet:?xt=urn:btih:{btih}"
-            key = f"magnet:{btih.lower()}"
+        submit_url, key, bad_link = canonical_submit_url(original_url)
+        if bad_link:
+            state.failed.append((original_url, bad_link))
+            continue
         try:
             response = await client.add_offline_url(submit_url, wp_path_id=state.wp_path_id)
             task_hint = _extract_task_hint_from_resp(response)
