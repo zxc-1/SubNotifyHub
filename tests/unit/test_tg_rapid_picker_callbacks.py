@@ -416,7 +416,8 @@ async def test_dcxl_cancels_pending_directory(monkeypatch: pytest.MonkeyPatch) -
     job = pick_jobs.get_pick_job(token)
     assert job is not None
     assert job.pending_dir_ref is None
-    assert any("取消整传" in text for text, _kb in edits)
+    # 回到选择清单：清单文字和按钮都在，不再只剩「❌ 已取消整传。」
+    assert edits == [(callbacks.build_picker_text(job, _mixed_listing()), callbacks.build_picker_keyboard(job, _mixed_listing()))]
 
 
 async def test_go_quark_files_route_through_bridge_selection(monkeypatch: pytest.MonkeyPatch) -> None:

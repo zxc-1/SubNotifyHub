@@ -230,7 +230,7 @@ async def _handle_picker_action(action: str, arg: str | None, *, chat_id: int, m
         # 正在提交：这一下不处理（取消也不行，提交已经发出去了），消息马上会换成提交结果
         return
     if action == "dcfm" and not job.pending_dir_ref:
-        # 整传已经取消（提示已改成「已取消整传」）以后才到的「确认整传」：不提交，也不改消息
+        # 整传已经取消（消息已经回到选择清单）以后才到的「确认整传」：不提交，也不改消息
         return
     submitter = _SUBMITTERS.get(action)
     if submitter is not None:
@@ -247,8 +247,9 @@ async def _handle_picker_action(action: str, arg: str | None, *, chat_id: int, m
         await tg_edit_message_kb(chat_id, message_id, "❌ 已取消选择。", reply_markup=None)
         return
     if action == "dcxl":
+        # 取消整传回到选择清单（会话还在），可以改成逐个勾选；以前只剩一句「❌ 已取消整传。」，想换个选法只能重发链接
         pick_jobs.clear_pending_dir(token)
-        await tg_edit_message_kb(chat_id, message_id, "❌ 已取消整传。", reply_markup=None)
+        await _rerender_picker(chat_id, message_id, token)
         return
 
 

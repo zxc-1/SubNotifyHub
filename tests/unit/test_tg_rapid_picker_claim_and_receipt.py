@@ -489,9 +489,30 @@ async def test_late_confirm_after_directory_cancel_is_ignored(monkeypatch: pytes
     await callbacks.process_rapid_callback(_cb("dcfm", token))
 
     assert calls == []
-    assert tg.edits() == ["❌ 已取消整传。"]
+    # 取消整传回到选择清单（同一个会话，按钮照常能点）；晚到的「确认整传」不提交，也不再改消息
     job = pick_jobs.get_pick_job(token)
     assert job is not None and not job.claimed
+    assert tg.kinds() == ["edit"]
+    assert tg.edits() == [callbacks.build_picker_text(job, _listing())]
+    assert tg.calls[0][4] == callbacks.build_picker_keyboard(job, _listing())
+
+
+async def test_directory_cancel_returns_to_picker_and_picking_continues(monkeypatch: pytest.MonkeyPatch) -> None:
+    # 以前取消整传只剩一句「❌ 已取消整传。」，没有按钮，想换成逐个勾选只能重发链接
+    tg = _Tg()
+    facade = _BlockingFacade()
+    facade.gate.set()
+    _setup(monkeypatch, tg, facade)
+    token = _token()
+    pick_jobs.set_pending_dir(token, "ds", label="season1")
+
+    await callbacks.process_rapid_callback(_cb("dcxl", token))
+    await callbacks.process_rapid_callback(_cb("pick", f"{token}:1"))
+    await callbacks.process_rapid_callback(_cb("go", token))
+
+    assert "取消整传" not in "".join(tg.edits())
+    assert len(facade.submits) == 1
+    assert pick_jobs.get_pick_job(token) is None
 
 
 async def test_late_taps_after_directory_confirm_keep_outcome(monkeypatch: pytest.MonkeyPatch) -> None:
