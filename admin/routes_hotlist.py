@@ -274,6 +274,15 @@ def _body_chat_id(body: Dict[str, Any]) -> int:
         return 0
 
 
+def _hotlist_runtime_flags(settings: Any) -> Dict[str, Any]:
+    """热榜的运行配置，页面据此写文案；读法与 douban_hotlist/poller.py、poller_flow.py 一致。"""
+    return {
+        "hotlist_enabled": bool(getattr(settings, "HOTLIST_ENABLED", True)),
+        "auto_create_enabled": bool(getattr(settings, "HOTLIST_AUTO_CREATE_SUBS", True)),
+        "poll_interval_sec": int(getattr(settings, "HOTLIST_POLL_INTERVAL_SEC", 3600) or 3600),
+    }
+
+
 def admin_hotlist_page(request: Request, user: str = Depends(get_admin_user)):
     """订阅热榜入口 — Vue Router 接管渲染 MySubsPage / BuiltinsPage / DefaultsPage."""
     from ._spa_html import render_spa_html
@@ -351,6 +360,7 @@ async def admin_hotlist_json(
         "ignores": ignores,
         "pref_chat_id": pref_chat_id,
         "default_rules": load_default_rules(),
+        **_hotlist_runtime_flags(cur_settings),
     }
     if degraded:
         payload["degraded"] = True

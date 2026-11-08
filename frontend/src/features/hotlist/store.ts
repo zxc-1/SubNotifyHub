@@ -3,26 +3,33 @@
 import { defineStore } from 'pinia'
 import { ref, computed, reactive } from 'vue'
 import { useAppStore } from '@/stores/app'
-import { AbortError } from '@/api/errors'
+import { AbortError, TimeoutError } from '@/api/errors'
 import { useWebSocket, type WSEvent } from '@/composables/useWebSocket'
 import {
   useHotlistApi,
   type AutoRules,
+  type BackfillResult,
   type Builtin,
   type Snapshot,
   type Subscription,
 } from './api'
 import { countRulesDiff, normalizeRules } from './utils'
+import { rulesPatch, type FetchState, type ListKind } from './hotlistView'
 
 const HOTLIST_SNAPSHOTS_CHANNEL = 'hotlist.snapshots'
 const HOTLIST_DEGRADED_REFRESH_MS = 15_000
 
 interface FilterState {
   search: string
-  status: '' | 'active' | 'paused' | 'error'
-  media: '' | 'movie' | 'tv'
-  mode: '' | 'incremental' | 'digest'
+  /** 抓取状态（没有「暂停」：旧暂停标记后端不读，见 hotlistView subscriptionTags） */
+  status: '' | FetchState
+  /** 榜单类型（按 list_key 前缀） */
+  kind: '' | ListKind
 }
+
+export type BackfillOutcome =
+  | { ok: true; result: BackfillResult }
+  | { ok: false; detail?: string; timeout?: boolean }
 
 interface DrawerState {
   open: boolean
@@ -70,6 +77,10 @@ export const useHotlistStore = defineStore('hotlist', () => {
   const ignoreCounts = ref<Record<string, number>>({})
   const defaultRules = ref<AutoRules>({})
   const prefChatId = ref<number>(0)
+  // 运行配置（后端缺省值）：页面据此写「多久检查一次」「会不会建订阅」，不写死
+  const hotlistEnabled = ref(true)
+  const autoCreateEnabled = ref(true)
+  const pollIntervalSec = ref(3600)
 
   const ready = ref(false)
   const loading = ref(false)
@@ -84,8 +95,7 @@ export const useHotlistStore = defineStore('hotlist', () => {
   const filters = reactive<FilterState>({
     search: '',
     status: '',
-    media: '',
-    mode: '',
+    kind: '',
   })
 
   const drawer = reactive<DrawerState>({ open: false, listKey: null, chatId: null })
@@ -132,6 +142,9 @@ export const useHotlistStore = defineStore('hotlist', () => {
       ignoreCounts.value = data.ignores ?? data.ignore_counts ?? {}
       defaultRules.value = data.default_rules ?? {}
       prefChatId.value = Number(data.pref_chat_id ?? 0) || 0
+      hotlistEnabled.value = data.hotlist_enabled !== false
+      autoCreateEnabled.value = data.auto_create_enabled !== false
+      pollIntervalSec.value = Number(data.poll_interval_sec) > 0 ? Number(data.poll_interval_sec) : 3600
       if (!dirty.initialized) {
         dirty.original = deepClone(defaultRules.value)
         dirty.current = deepClone(defaultRules.value)
@@ -273,16 +286,33 @@ export const useHotlistStore = defineStore('hotlist', () => {
     }
   }
 
-  async function backfillNext(
-    chatId: number,
-    listKey: string,
-  ): Promise<{ ok: boolean; detail?: string }> {
+  async function backfillNext(chatId: number, listKey: string): Promise<BackfillOutcome> {
     try {
-      await api.backfillNext(chatId, listKey)
-      return { ok: true }
+      const result = await api.backfillNext(chatId, listKey)
+      return { ok: true, result: result ?? {} }
     } catch (err) {
+      // 超时只是没等到结果：后端还在跑，这一页可能已经建了订阅、游标也可能已推进
+      if (err instanceof TimeoutError) return { ok: false, timeout: true }
       return { ok: false, detail: describeError(err) }
     }
+  }
+
+  // 后端没有批量 patch：逐个写回，失败的记下来给页面列出，不中断其余；表单不管的规则（类型标签等）原样保留
+  async function applyRulesTo(
+    targets: Subscription[],
+    managed: AutoRules,
+    onProgress?: (done: number, total: number) => void,
+  ): Promise<{ applied: number; failed: Array<{ sub: Subscription; detail: string }> }> {
+    const failed: Array<{ sub: Subscription; detail: string }> = []
+    let applied = 0
+    for (const [i, sub] of targets.entries()) {
+      const r = await patchSubscription(Number(sub.chat_id), sub.list_key, rulesPatch(sub.filters?.auto_rules, managed))
+      if (r.ok) applied += 1
+      else failed.push({ sub, detail: r.detail ?? '保存失败' })
+      onProgress?.(i + 1, targets.length)
+    }
+    if (applied) await loadList()
+    return { applied, failed }
   }
 
   function setDirtyField<K extends keyof AutoRules>(
@@ -342,8 +372,7 @@ export const useHotlistStore = defineStore('hotlist', () => {
   function resetFilters(): void {
     filters.search = ''
     filters.status = ''
-    filters.media = ''
-    filters.mode = ''
+    filters.kind = ''
     subsPage.value = 1
   }
 
@@ -379,6 +408,9 @@ export const useHotlistStore = defineStore('hotlist', () => {
     ignoreCounts,
     defaultRules,
     prefChatId,
+    hotlistEnabled,
+    autoCreateEnabled,
+    pollIntervalSec,
     ready,
     loading,
     error,
@@ -403,6 +435,7 @@ export const useHotlistStore = defineStore('hotlist', () => {
     removeSubscription,
     patchSubscription,
     backfillNext,
+    applyRulesTo,
     setDirtyField,
     discardDirty,
     saveDirty,
