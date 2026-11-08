@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { enableAutoUnmount, flushPromises, mount, RouterLinkStub, type VueWrapper } from '@vue/test-utils'
 import { reactive } from 'vue'
+import { TimeoutError } from '@/api/errors'
 import type { HotlistListPayload, SnapshotItem, Subscription } from '@/features/hotlist/api'
 
 const api = {
@@ -240,17 +241,52 @@ describe('发现榜单页', () => {
     expect(subs.every((b) => b.attributes('disabled') !== undefined)).toBe(true)
   })
 
-  it('页首说明订阅会复制默认规则、首次检查会处理前 N 名里符合规则的现有条目', async () => {
+  it('页首说明订阅会复制默认规则、只追之后新上榜的，现有条目要处理就去补抓', async () => {
     const w = await render(payload({ default_rules: { min_rating: 7.5, auto_top_n: 10 } }))
     const lede = w.get('.bp-lede')
-    expect(lede.text()).toContain('下次检查时，榜单前 10 名里符合规则的现有条目也会建订阅')
+    expect(lede.text()).toContain('只追订阅之后新上榜、符合规则的条目')
+    expect(lede.text()).toContain('补抓')
+    expect(lede.text()).not.toContain('现有条目也会建订阅')
     expect(lede.text()).toContain('7.5')
     expect(lede.findAllComponents(RouterLinkStub).map((l: VueWrapper) => (l.props() as { to: unknown }).to)).toContain('/admin/hotlist/defaults')
   })
 
   it('没有默认规则时说明不做筛选', async () => {
     const w = await render(payload({ default_rules: {} }))
-    expect(w.get('.bp-lede').text()).toContain('还没有默认规则，订阅后不做筛选：下次检查时榜单前 20 名的现有条目都会建订阅')
+    expect(w.get('.bp-lede').text()).toContain('还没有默认规则，订阅后不做筛选：之后新上榜的条目都会建订阅')
+  })
+
+  it('后端说这个会话已经订阅过（列表还没刷新）：如实提示原有进度和规则都保留，并刷新', async () => {
+    const w = await render()
+    api.addSubscription.mockResolvedValueOnce({ already_subscribed: true, list_key: 'movie_real_time_hotest' })
+    await btn(w, 'movie_real_time_hotest', '订阅')!.trigger('click')
+    await flushPromises()
+    expect(toast.info).toHaveBeenCalledWith(expect.stringContaining('原有进度和规则都保留'), { duration: 6000 })
+    expect(toast.success).not.toHaveBeenCalled()
+    expect(api.fetchList).toHaveBeenCalledTimes(2)
+  })
+
+  it('订阅请求超时不当失败：提示稍后刷新看看、先别重复点，并刷新', async () => {
+    const w = await render()
+    api.addSubscription.mockRejectedValueOnce(new TimeoutError())
+    await btn(w, 'movie_real_time_hotest', '订阅')!.trigger('click')
+    await flushPromises()
+    expect(toast.warn).toHaveBeenCalledWith(expect.stringContaining('先别重复'), { duration: 6000 })
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(api.fetchList).toHaveBeenCalledTimes(2)
+  })
+
+  it('链接订阅带上当前前 N 名：提示附上处理结果，关掉弹窗并刷新', async () => {
+    const w = await render()
+    api.addSubscription.mockResolvedValueOnce({ already_subscribed: false, list_key: 'movie_showing', include_current: { start: 0, fetched: 10, created_ok: 3, created_fail: 0, skipped: 7 } })
+    await w.findAll('button').find((b) => b.text() === '链接订阅')!.trigger('click')
+    const modal = w.getComponent({ name: 'AddSubModal' })
+    modal.vm.$emit('submit', { chat_id: 123, url: 'https://m.douban.com/subject_collection/movie_showing/', include_current: 10 })
+    await flushPromises()
+    expect(api.addSubscription).toHaveBeenCalledWith({ chat_id: 123, url: 'https://m.douban.com/subject_collection/movie_showing/', include_current: 10 })
+    expect(toast.success).toHaveBeenCalledWith('添加成功 · 第 1–10 名：订阅成功 3 个，不符合规则 7 个', { duration: 6000 })
+    expect(modal.props('open')).toBe(false)
+    expect(api.fetchList).toHaveBeenCalledTimes(2)
   })
 
   it('榜单检查关闭时页首不说「下次检查」，由页面提示说明', async () => {

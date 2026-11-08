@@ -281,17 +281,30 @@ describe('useHotlistStore', () => {
   // ============ subscribe / unsubscribe ============
 
   describe('addSubscription / removeSubscription', () => {
-    it('addSubscription 调用 API', async () => {
-      currentMockApi.mocks.addSubscription.mockResolvedValue({ ok: true })
+    it('addSubscription 调用 API，把后端结果（是否已订阅过、带上当前前 N 名的处理结果）交给页面', async () => {
+      const data = { already_subscribed: false, list_key: 'tv_hot', include_current: { start: 0, fetched: 10, created_ok: 2 } }
+      currentMockApi.mocks.addSubscription.mockResolvedValue(data)
 
       const store = useHotlistStore()
-      const result = await store.addSubscription({ chat_id: 123, list_key: 'tv_hot' })
+      const result = await store.addSubscription({ chat_id: 123, list_key: 'tv_hot', include_current: 10 })
 
       expect(currentMockApi.mocks.addSubscription).toHaveBeenCalledWith({
         chat_id: 123,
         list_key: 'tv_hot',
+        include_current: 10,
       })
-      expect(result).toEqual({ ok: true })
+      expect(result).toEqual({ ok: true, result: data })
+    })
+
+    it('addSubscription 超时单独标出：订阅可能已经建好，页面不能当失败让人重试', async () => {
+      currentMockApi.mocks.addSubscription.mockRejectedValue(new TimeoutError())
+      const store = useHotlistStore()
+      const r = await store.addSubscription({ chat_id: 123, list_key: 'tv_hot', include_current: 10 })
+      expect(r).toMatchObject({ ok: false, timeout: true })
+
+      currentMockApi.mocks.addSubscription.mockRejectedValue(new ApiError('missing list_url', 400))
+      const bad = await store.addSubscription({ chat_id: 123, list_key: '' })
+      expect(bad).toEqual({ ok: false, detail: 'missing list_url' })
     })
 
     it('removeSubscription 调用 API', async () => {
@@ -308,11 +321,12 @@ describe('useHotlistStore', () => {
       currentMockApi.mocks.patchSubscription.mockResolvedValue({ ok: true })
 
       const store = useHotlistStore()
-      await store.patchSubscription(123, 'movie_top250', { notify_new_items: false })
+      const r = await store.patchSubscription(123, 'movie_top250', { notify_new_items: false })
 
       expect(currentMockApi.mocks.patchSubscription).toHaveBeenCalledWith(123, 'movie_top250', {
         notify_new_items: false,
       })
+      expect(r).toEqual({ ok: true, result: { ok: true } })
     })
   })
 

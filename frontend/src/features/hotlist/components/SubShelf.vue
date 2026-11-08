@@ -1,13 +1,14 @@
 <script setup lang="ts">
 // features/hotlist/components/SubShelf.vue —— 我的订阅：一个订阅 = 一条货架
-// 头部：类型图标 · 榜单名 + 抓取状态 · 会话 / 更新时间 / 已忽略；右侧「补抓第 N–M 名」+ 编辑 + 更多（查看全部 / 删除）。
-// 下方：规则 chip、抓取失败提示条、海报排。紧凑视图只留头部和规则。
-// 这个定制版没有热榜推送：状态只说抓取是否正常；旧的暂停标记与地区规则由 subscriptionTags 标「不生效」。
+// 头部：类型图标 · 榜单名 + 抓取状态（暂停时再加「已暂停」）· 会话 / 更新时间 / 已忽略；
+// 右侧「补抓第 N–M 名」+ 编辑 + 更多（查看全部 / 暂停或恢复 / 删除）。
+// 下方：规则 chip、暂停提示条（带「恢复」）、抓取失败提示条、海报排。紧凑视图只留头部、规则和提示条。
+// 这个定制版没有热榜推送：暂停只停自动建订阅，榜单照常抓取；地区规则由 subscriptionTags 标「不生效」。
 import { computed } from 'vue'
 import Icon from '@/components/Icon.vue'
 import type { Snapshot, Subscription } from '../api'
 import { relativeTime } from '../utils'
-import { FETCH_STATE, backfillLabel, backfillRange, chatLabel, fetchError, fetchState, listKind, posterKind, subscriptionTags } from '../hotlistView'
+import { FETCH_STATE, backfillLabel, backfillRange, chatLabel, fetchError, fetchState, isPaused, listKind, posterKind, subscriptionTags } from '../hotlistView'
 import RuleTags from './RuleTags.vue'
 import PosterRail from './PosterRail.vue'
 import MoreMenu, { type MoreMenuItem } from './MoreMenu.vue'
@@ -26,11 +27,14 @@ const props = withDefaults(
     autoCreate?: boolean
     /** 「约每小时」：抓取失败 / 未抓取时说明下一次什么时候；空串表示榜单检查已关闭（HOTLIST_ENABLED） */
     pollText?: string
+    /** 这一条正在暂停 / 恢复 */
+    toggling?: boolean
   }>(),
-  { snapshot: null, ignoreCount: 0, prefChatId: 0, compact: false, busy: false, autoCreate: true, pollText: '约每小时' },
+  { snapshot: null, ignoreCount: 0, prefChatId: 0, compact: false, busy: false, autoCreate: true, pollText: '约每小时', toggling: false },
 )
-const emit = defineEmits<{ backfill: []; edit: []; view: []; delete: [] }>()
+const emit = defineEmits<{ backfill: []; edit: []; view: []; delete: []; pause: []; resume: [] }>()
 
+const paused = computed(() => isPaused(props.sub))
 const kind = computed(() => listKind(props.sub.list_key))
 const state = computed(() => fetchState(props.snapshot))
 const stateInfo = computed(() => FETCH_STATE[state.value])
@@ -46,23 +50,34 @@ const backfillTitle = computed(() => {
   return `处理榜单第 ${from}–${to} 名：给符合规则的条目建订阅，并往该会话发一条 Telegram 汇总`
 })
 
-const MENU: MoreMenuItem[] = [
+const menu = computed<MoreMenuItem[]>(() => [
   { key: 'view', label: '查看全部条目', icon: 'eye' },
+  paused.value ? { key: 'resume', label: '恢复订阅', icon: 'play' } : { key: 'pause', label: '暂停订阅', icon: 'pause' },
   { key: 'delete', label: '删除订阅', icon: 'trash', danger: true, ariaLabel: '删除订阅' },
-]
+])
 function onMenu(key: string): void {
   if (key === 'view') emit('view')
+  else if (key === 'pause') emit('pause')
+  else if (key === 'resume') emit('resume')
   else if (key === 'delete') emit('delete')
 }
 </script>
 
 <template>
-  <article class="sub-card hl-shelf m-card" :class="[`is-${state}`, { 'is-compact': compact }]" :data-key="sub.list_key" :data-chat="String(sub.chat_id)" :data-state="state">
+  <article
+    class="sub-card hl-shelf m-card"
+    :class="[`is-${state}`, { 'is-compact': compact }]"
+    :data-key="sub.list_key"
+    :data-chat="String(sub.chat_id)"
+    :data-state="state"
+    :data-paused="String(paused)"
+  >
     <header class="hl-shelf-head">
       <span class="hl-kind" :title="kind.label" aria-hidden="true"><Icon :name="kind.icon" :size="18" /></span>
       <div class="hl-shelf-title">
         <h3>
           <span class="hl-shelf-name" :title="title">{{ title }}</span>
+          <span v-if="paused" class="m-status tone-warn hl-paused-status" title="暂停中：榜单照常抓取，不自动建订阅">已暂停</span>
           <span class="m-status" :class="stateInfo.tone">{{ stateInfo.text }}</span>
         </h3>
         <p class="sub-card-meta">
@@ -87,12 +102,22 @@ function onMenu(key: string): void {
         <button type="button" class="m-btn m-btn-ghost hl-icon-btn" aria-label="编辑规则" title="编辑规则" @click="emit('edit')">
           <Icon name="edit" :size="15" />
         </button>
-        <MoreMenu :items="MENU" :label="`更多操作：${title}`" @select="onMenu" />
+        <MoreMenu :items="menu" :label="`更多操作：${title}`" @select="onMenu" />
       </div>
     </header>
 
     <div class="hl-shelf-body">
       <RuleTags class="hl-shelf-rules" :tags="tags" />
+
+      <div v-if="paused" class="hl-shelf-paused" role="status">
+        <Icon name="pause" :size="15" />
+        <p>
+          <b>已暂停</b> · 榜单照常抓取，暂停期间上榜的不会自动建订阅；恢复后从当时的榜单接着追。手动补抓不受影响。
+        </p>
+        <button type="button" class="m-btn m-btn-glass m-btn-sm" :disabled="toggling" :aria-busy="toggling || undefined" @click="emit('resume')">
+          <Icon name="play" :size="13" />{{ toggling ? '恢复中…' : '恢复' }}
+        </button>
+      </div>
 
       <div v-if="err && snapshot" class="hl-shelf-alert" role="status">
         <Icon name="alert" :size="16" />
@@ -209,8 +234,36 @@ function onMenu(key: string): void {
 .hl-shelf.is-compact .hl-shelf-rules {
   margin-bottom: 0;
 }
-.hl-shelf.is-compact .hl-shelf-alert {
+.hl-shelf.is-compact .hl-shelf-alert,
+.hl-shelf.is-compact .hl-shelf-paused {
   margin: 12px 0 0;
+}
+/* 暂停不是异常：用警示色做底和图标，文字保持中性 */
+.hl-shelf-paused {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 14px;
+  padding: 8px 10px 8px 12px;
+  border-radius: var(--radius-md);
+  font-size: var(--fs-sm);
+  color: var(--m-text-2);
+  background: linear-gradient(90deg, color-mix(in srgb, var(--state-warning) 13%, transparent), color-mix(in srgb, var(--state-warning) 3%, transparent));
+}
+.hl-shelf-paused > svg {
+  flex-shrink: 0;
+  color: var(--state-warning);
+}
+.hl-shelf-paused p {
+  flex: 1;
+  min-width: 0;
+}
+.hl-shelf-paused b {
+  font-weight: 600;
+  color: var(--m-text);
+}
+.hl-shelf-paused .m-btn {
+  flex-shrink: 0;
 }
 .hl-shelf-alert {
   display: flex;
@@ -276,6 +329,16 @@ function onMenu(key: string): void {
   }
   .hl-shelf-body {
     margin-left: 0;
+  }
+  /* 窄屏：说明占一行，「恢复」按钮换到下一行靠右 */
+  .hl-shelf-paused {
+    flex-wrap: wrap;
+  }
+  .hl-shelf-paused p {
+    flex-basis: calc(100% - 30px);
+  }
+  .hl-shelf-paused .m-btn {
+    margin-left: auto;
   }
 }
 @media (prefers-reduced-motion: reduce) {

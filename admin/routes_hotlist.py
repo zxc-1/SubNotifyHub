@@ -305,6 +305,7 @@ async def admin_hotlist_json(
     log_fetch(logger, "获取热榜订阅列表")
     try:
         from douban_hotlist.builtins import get_builtin_lists
+        from douban_hotlist.rules_eval import read_paused
         from douban_hotlist.store import count_ignores_bulk, get_snapshot, list_subscriptions
         from settings import get_settings
     except Exception as e:
@@ -355,7 +356,8 @@ async def admin_hotlist_json(
     log_ok(logger, "获取热榜订阅列表成功")
     payload: Dict[str, Any] = {
         "builtins": builtin_lists,
-        "subscriptions": subs,
+        # paused 由后端按 notify_new_items → notify_new → notify 回退链算好，页面直接用，不再自己判断
+        "subscriptions": [{**s, "paused": read_paused(s.get("filters") or {})} for s in subs],
         "snapshots": snaps,
         "ignores": ignores,
         "pref_chat_id": pref_chat_id,
@@ -377,7 +379,8 @@ async def admin_hotlist_add(request: Request, user: str = Depends(get_admin_user
     list_url = str(body.get("url") or body.get("list_url") or body.get("list_key") or "")
     mode = str(body.get("mode") or "incremental")
     filters = body.get("filters") if isinstance(body.get("filters"), dict) else None
-    return await _uc.add_subscription(chat_id=chat_id, list_url=list_url, mode=mode, filters=filters)
+    # include_current：新订阅时同时按规则处理当前榜单前 N 名（0 = 只追之后上榜的）；已订阅时忽略
+    return await _uc.add_subscription(chat_id=chat_id, list_url=list_url, mode=mode, filters=filters, include_current=body.get("include_current") or 0)
 
 
 @router.post("/admin/api/hotlist/delete", response_class=JSONResponse)
