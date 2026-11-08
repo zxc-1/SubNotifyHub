@@ -39,7 +39,7 @@ from services.netdisk_rapid.models import (
     TransferTaskRecord,
 )
 from services.netdisk_rapid.sanitization import redact_sensitive_text
-from services.netdisk_rapid.store_queries import find_batch_task, initialize_query_indexes, query_page
+from services.netdisk_rapid.store_queries import count_task_statuses, find_batch_task, initialize_query_indexes, query_page
 from services.netdisk_rapid.task_store import (
     AsyncInMemoryNetdiskRapidStore,
     TaskStatusFilter,
@@ -213,21 +213,18 @@ class PersistentNetdiskRapidStore(AsyncInMemoryNetdiskRapidStore):
         cursor: str | None,
         status: TaskStatusFilter,
         order: str = "asc",
+        q: str | None = None,
     ) -> tuple[tuple[TransferTaskRecord, ...], str | None]:
-        # 和内存实现一致：任务列表在状态筛选之前定位 cursor（翻页期间 cursor 任务状态变了，下一页仍从它之后接着走）。
+        # 和内存实现一致：任务列表在状态 / 名字筛选之前定位 cursor（翻页期间 cursor 任务状态变了，下一页仍从它之后接着走）。
         async with self._connection() as conn:
-            rows, next_cursor = await query_page(conn, kind="task", limit=limit, cursor=cursor, status=status, order=order, cursor_before_filter=True)
+            rows, next_cursor = await query_page(conn, kind="task", limit=limit, cursor=cursor, status=status, order=order, cursor_before_filter=True, q=q)
         return tuple(self._decode_task_with_local_secret(row) for row in rows), next_cursor
 
-    async def count_tasks_by_status(self) -> dict[str, int]:
+    async def count_tasks_by_status(self, *, q: str | None = None) -> dict[str, int]:
         # 直接在库里聚合，避免为了计数再解码一遍全量任务。
         async with self._connection() as conn:
-            cursor = await conn.execute(
-                "SELECT json_extract(payload, '$.status') AS status, COUNT(*) AS total FROM netdisk_rapid_kv WHERE kind = ? GROUP BY status",
-                ("task",),
-            )
-            rows = await cursor.fetchall()
-        return _status_counts((row["status"], int(row["total"])) for row in rows)
+            pairs = await count_task_statuses(conn, q=q)
+        return _status_counts(pairs)
 
     def _decode_task_with_local_secret(self, payload) -> TransferTaskRecord:
         record = _decode_task(payload)

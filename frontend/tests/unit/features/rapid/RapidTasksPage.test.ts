@@ -10,6 +10,7 @@ const dispose = vi.hoisted(() => vi.fn())
 // pinia 会把 actions 包一层，断言要对原始 mock
 const acts = vi.hoisted(() => ({
   setFilter: vi.fn(),
+  setQuery: vi.fn(),
   loadMore: vi.fn(),
   retryTask: vi.fn(),
   cancelTask: vi.fn(),
@@ -30,6 +31,7 @@ const useTestStore = defineStore('rapid-test-page', {
       loaded: true,
       error: null as string | null,
       filter: 'all',
+      query: '',
     },
     sections: [] as Section[],
     visibleItems: [] as RapidTaskView[],
@@ -190,6 +192,53 @@ describe('秒传任务页', () => {
     expect(empty.text()).toContain('还没有转存任务')
     await empty.get('button').trigger('click')
     expect(w.findComponent({ name: 'RapidNewTransferDrawer' }).props('open')).toBe(true)
+  })
+
+  it('按名字搜索：输入停顿后才搜、回车立刻搜；有关键词时可一键清空', async () => {
+    vi.useFakeTimers()
+    try {
+      const store = useTestStore()
+      const w = mountPage()
+      const input = w.get('[data-test="rapid-search"]')
+      expect(input.attributes('placeholder')).toContain('文件名')
+      await input.setValue('Du')
+      await input.setValue('Dune')
+      expect(acts.setQuery).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(400)
+      expect(acts.setQuery).toHaveBeenCalledTimes(1)
+      expect(acts.setQuery).toHaveBeenLastCalledWith('Dune')
+
+      await input.setValue('庆余年')
+      await input.trigger('keydown', { key: 'Enter' })
+      expect(acts.setQuery).toHaveBeenLastCalledWith('庆余年')
+      await vi.advanceTimersByTimeAsync(400)
+      expect(acts.setQuery).toHaveBeenCalledTimes(2)
+
+      store.list.query = '庆余年'
+      await w.vm.$nextTick()
+      await w.get('[data-test="rapid-search-clear"]').trigger('click')
+      expect(acts.setQuery).toHaveBeenLastCalledWith('')
+      expect((input.element as HTMLInputElement).value).toBe('')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('搜索没有命中时说明是哪个关键词，并可清空搜索；不显示「还没有转存任务」', async () => {
+    const store = useTestStore()
+    store.list.query = '沙丘'
+    store.sections = [section('active', [], 0), section('attention', [], 0), section('done', [], 0)]
+    const w = mountPage()
+    const empty = w.get('.rapid-empty')
+    expect(empty.text()).toContain('没有名字含「沙丘」的任务')
+    expect(empty.text()).not.toContain('还没有转存任务')
+    await empty.get('button').trigger('click')
+    expect(acts.setQuery).toHaveBeenLastCalledWith('')
+
+    store.list.filter = 'failed'
+    store.sections = [section('attention', [], 0)]
+    await w.vm.$nextTick()
+    expect(w.get('[data-section="attention"]').text()).toContain('没有名字含「沙丘」的失败任务')
   })
 
   it('只看一种状态时只显示对应的区，标题跟着筛选走；没有任务时写明是哪一类没有', () => {

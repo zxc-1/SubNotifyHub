@@ -63,7 +63,13 @@
 - [x] 测试：虚拟列表断言换成分页断言（mobile.spec 首屏条数 + 加载更多 + 翻页游标），删除只为虚拟行高服务的 card-height-source 契约与随之无用的 useVirtualList
 - [x] 删除旧组件 RapidTaskCard / RapidToolbar；RapidShareSelection 改名 RapidNewTransferDrawer（内容改为抽屉）；秒传页不再引入 dedup.css
 - [x] 窄屏：行内操作位置写死在标题右侧（自动排位曾把操作列塞进 40px 海报列，「取消」只露 13%，e2e 在 393 / 320 宽断言完整露出）；单任务行收起「详情」改为整行可点；画质徽标整组换行，不再从中间截断
-- [ ] 第二批：保存位置的目录选择器（后端要先有列 115 目录的接口）；列表搜索（原型有搜索框，后端列表接口没有按名称查询的参数，这次没做）
+- [x] 第二批（在后续 PR `feat/rapid-followups` 里做）：保存位置改为浏览 115 目录挑选（复用去重的 115 目录接口，不用新接口）；列表按名字搜索（后端列表接口加 `q`）；其余 88 个用户可见错误码补中文
+
+## 后续 PR（都基于 #303，互不依赖，未合并）
+- `fix/dedup-episode-grouping`（#307）：不同集、认不出集号的不同内容不再并成一个重复组，清理预览拦下认不出是同一集的文件。部署后要重新扫描，已有的错误分组才会拆开
+- `fix/ingest-monitor-wiring`（#308）：入库监控在生产接上 webhook、带上 scorer 和 notifier。会开始发 Telegram、按策略改「已知文件」记录；真实 Emby `library.new` 是否带 Path 还没验证
+- `fix/hotlist-pause-first-round`（#313）：暂停真正生效（卡片上暂停 / 恢复）；新订阅和 TG 一样只追新，链接订阅可选同时处理当前前 N 名；重复添加不再覆盖进度和规则
+- `feat/rapid-followups`（#314）：上面「第二批」三项；另修了核对时发现的问题：poster_cache 未配置或暖图失败时，`/media/resolve` 把回退的 TMDB 图床直链脱敏成 `[REDACTED_URL]`，海报和背景图成了坏图
 
 ## 每个 PR 的验证
 - 后端：`PYTHONDONTWRITEBYTECODE=1 PYTEST_ADDOPTS='-p no:cacheprovider' PYTHONPATH=. .venv/bin/python3.12 -m pytest -q <target>`、`ruff check`

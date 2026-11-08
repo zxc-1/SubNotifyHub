@@ -4,7 +4,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 
 const http = vi.hoisted(() => ({ list: vi.fn(), selection: vi.fn() }))
-vi.mock('@/features/rapid/api', () => ({ useRapidApi: () => ({ shares: http }) }))
+const targets = vi.hoisted(() => ({ cloud115Folders: vi.fn() }))
+vi.mock('@/features/rapid/api', () => ({ useRapidApi: () => ({ shares: http, targets }) }))
 vi.mock('@/components/Drawer.vue', () => ({
   default: {
     props: ['open'],
@@ -34,6 +35,11 @@ beforeEach(() => {
   http.selection.mockResolvedValue([
     { task_id: 't-1', kind: 'task', status: 'pending', accepted_at: '' },
   ])
+  targets.cloud115Folders.mockImplementation(async (cid: string) => ({
+    folders: cid === '0' ? [{ cid: '11', name: '电影' }] : [],
+    total: null,
+    next_offset: null,
+  }))
 })
 describe('RapidNewTransferDrawer', () => {
   it('浏览分享并将所选文件提交至 115 Cookie 目标', async () => {
@@ -85,9 +91,26 @@ describe('RapidNewTransferDrawer', () => {
     expect(wrapper.text()).toContain('目录任务已提交')
   })
 
+  it('在保存位置里选 115 目录后，提交用所选目录 ID', async () => {
+    const wrapper = await mountBrowser()
+    expect(wrapper.get('[data-test="target-path"]').text()).toBe('115 根目录')
+    await wrapper.get('[data-test="toggle-target"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-test="target-folder"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-test="pick-target"]').trigger('click')
+    expect(wrapper.get('[data-test="target-path"]').text()).toBe('电影')
+    await wrapper.get('[data-ref="file-ref"] input[type="checkbox"]').setValue(true)
+    await wrapper.get('[data-test="submit-files"]').trigger('click')
+    await flushPromises()
+    expect(http.selection).toHaveBeenCalledWith(expect.objectContaining({ refs: ['file-ref'], target_cid: '11', target_type: '115_normal' }))
+  })
+
   it('拒绝无效目标目录，不将网络错误细节或提取码显示在错误消息', async () => {
     const wrapper = await mountBrowser()
     await wrapper.get('[data-ref="file-ref"] input[type="checkbox"]').setValue(true)
+    await wrapper.get('[data-test="toggle-target"]').trigger('click')
+    await flushPromises()
     await wrapper.get('[name="target_cid"]').setValue('invalid')
     await wrapper.get('[data-test="submit-files"]').trigger('click')
     expect(http.selection).not.toHaveBeenCalled()

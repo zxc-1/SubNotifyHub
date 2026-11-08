@@ -1,11 +1,12 @@
 <script setup lang="ts">
 // features/rapid/components/RapidNewTransferDrawer.vue —— 新建转存：粘贴分享链接 → 读取 → 选文件或整目录 → 转存到 115
 // 链接一粘贴就显示认出的网盘（rapidView.providerFromShareUrl，只做展示，真正识别以后端为准）。
-// 保存位置暂时仍填 115 目录 ID（目录选择器在后续批次）；使用 115 网盘配置页保存的 Cookie。
+// 保存位置用 Rapid115TargetPicker 浏览 115 目录挑选，也可以直接填目录 ID；使用 115 网盘配置页保存的 Cookie。
 // 关上抽屉不清空：可以接着从同一个分享里再选别的文件提交。
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import Drawer from '@/components/Drawer.vue'
 import Icon from '@/components/Icon.vue'
+import Rapid115TargetPicker from './Rapid115TargetPicker.vue'
 import { useRapidApi } from '../api'
 import type { RapidShareEntry, RapidShareSelectionInput, RapidShareSelectionReceipt } from '../types'
 import { formatBytes, providerLabel } from '../utils'
@@ -202,12 +203,8 @@ onBeforeUnmount(() => {
     <p v-else-if="!loading" class="nt-hint">支持{{ supported }}的分享链接。读取后可以勾选文件，或者把整个目录转存。</p>
 
     <h3 class="nt-section">保存到</h3>
-    <label class="nt-target">
-      <Icon name="folder" :size="16" />
-      <span class="nt-target-label">115 目录 ID</span>
-      <input v-model="targetCid" name="target_cid" inputmode="numeric" autocomplete="off" :disabled="busy" />
-    </label>
-    <p class="nt-target-hint">0 是 115 根目录。使用 115 网盘配置页保存的 Cookie。</p>
+    <Rapid115TargetPicker v-model="targetCid" :disabled="busy" />
+    <p class="nt-target-hint">存到 115 网盘配置页保存的 Cookie 对应的账号。</p>
 
     <template #footer>
       <div class="nt-foot">
@@ -489,41 +486,6 @@ onBeforeUnmount(() => {
   font-size: var(--fs-sm);
   font-weight: 600;
   color: var(--m-text-2);
-}
-.nt-target {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 0 12px;
-  height: 44px;
-  border-radius: 12px;
-  border: 1px solid var(--m-line);
-  background: var(--m-fill-1);
-  font-size: var(--fs-base);
-  color: var(--m-text-2);
-}
-.nt-target:focus-within {
-  border-color: color-mix(in srgb, var(--accent) 55%, var(--m-line-2));
-}
-.nt-target > svg {
-  flex-shrink: 0;
-  color: var(--m-loc-115);
-}
-.nt-target-label {
-  flex-shrink: 0;
-}
-.nt-target input {
-  flex: 1;
-  min-width: 0;
-  height: 100%;
-  padding: 0;
-  font-size: var(--fs-base);
-  font-variant-numeric: tabular-nums;
-  color: var(--m-text);
-  text-align: right;
-  background: none;
-  border: 0;
-  outline: 0;
 }
 .nt-target-hint {
   margin-top: 8px;

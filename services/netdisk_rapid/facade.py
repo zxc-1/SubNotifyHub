@@ -400,11 +400,11 @@ class NetdiskRapidFacade:
     async def list_tasks(self, *, limit: int, cursor: str | None = None, status: str | None = None) -> tuple[RapidTaskView, ...]:
         return await self.task_service.list_tasks(limit=limit, cursor=cursor, status=status)
 
-    async def list_task_page(self, *, limit: int, cursor: str | None = None, status: TaskStatusFilter = None, order: str = "asc"):
-        return await self.task_service.list_task_page(limit=limit, cursor=cursor, status=status, order=order)
+    async def list_task_page(self, *, limit: int, cursor: str | None = None, status: TaskStatusFilter = None, order: str = "asc", q: str | None = None):
+        return await self.task_service.list_task_page(limit=limit, cursor=cursor, status=status, order=order, **({"q": q} if q else {}))
 
-    async def count_tasks_by_status(self) -> dict[str, int]:
-        return await self.task_service.count_tasks_by_status()
+    async def count_tasks_by_status(self, *, q: str | None = None) -> dict[str, int]:
+        return await self.task_service.count_tasks_by_status(**({"q": q} if q else {}))
 
     async def delete_task(self, task_id: str) -> str:
         return await self.task_service.delete_task(task_id)
