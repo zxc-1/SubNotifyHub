@@ -800,7 +800,7 @@ export interface paths {
         };
         /**
          * Get Monitor Logs
-         * @description Get ingest monitor logs.
+         * @description Get ingest monitor logs. 先按时间窗与结果过滤再截断，``total_count`` 是截断前的数量。
          */
         get: operations["get_monitor_logs_admin_api_dedup_monitor_logs_get"];
         put?: never;
@@ -2822,7 +2822,7 @@ export interface paths {
         };
         /**
          * Get Monitor Logs
-         * @description Get ingest monitor logs.
+         * @description Get ingest monitor logs. 先按时间窗与结果过滤再截断，``total_count`` 是截断前的数量。
          */
         get: operations["get_monitor_logs_api_dedup_monitor_logs_get"];
         put?: never;
@@ -5514,11 +5514,13 @@ export interface components {
         };
         /**
          * MonitorLogDetailData
-         * @description ``GET /monitor/logs/{log_id}`` 的 ``data`` 子结构 (10 字段, 含 ``log_id`` + ``action_taken``)。
+         * @description ``GET /monitor/logs/{log_id}`` 的 ``data`` 子结构 (12 字段, 含 ``log_id`` + ``action_taken``)。
          */
         MonitorLogDetailData: {
             /** Action Taken */
             action_taken?: string | null;
+            /** Decided By */
+            decided_by?: ("auto" | "manual") | null;
             /** Duplicate Of */
             duplicate_of?: string | null;
             /** Existing Score */
@@ -5531,6 +5533,8 @@ export interface components {
             log_id: string;
             /** Media Id */
             media_id?: string | null;
+            /** Media Lookup Id */
+            media_lookup_id?: string | null;
             /** New Score */
             new_score?: number | null;
             /** Result */
@@ -5541,10 +5545,15 @@ export interface components {
         /**
          * MonitorLogItem
          * @description ``/monitor/logs`` ``data.logs[]`` 列表元素。
+         *
+         *     ``media_lookup_id``：POST /groups/media 的反查键（剧集取剧目录的 tmdbid 标签，补 ``|tv``），无法反查为 null。
+         *     ``decided_by``：auto = 策略自动处理，manual = 页面上手动处理，null = 还没处理（待确认 / 仅通知）。
          */
         MonitorLogItem: {
             /** Action Taken */
             action_taken?: string | null;
+            /** Decided By */
+            decided_by?: ("auto" | "manual") | null;
             /** Duplicate Of */
             duplicate_of?: string | null;
             /** Existing Score */
@@ -5557,6 +5566,8 @@ export interface components {
             log_id: string;
             /** Media Id */
             media_id?: string | null;
+            /** Media Lookup Id */
+            media_lookup_id?: string | null;
             /** New Score */
             new_score?: number | null;
             /** Result */
@@ -5566,9 +5577,11 @@ export interface components {
         };
         /**
          * MonitorLogPendingItem
-         * @description ``GET /monitor/logs/pending`` ``items[]`` 元素 (9 字段, 含 ``log_id``, 不含 ``action_taken``)。
+         * @description ``GET /monitor/logs/pending`` ``items[]`` 元素 (11 字段, 含 ``log_id``, 不含 ``action_taken``)。
          */
         MonitorLogPendingItem: {
+            /** Decided By */
+            decided_by?: ("auto" | "manual") | null;
             /** Duplicate Of */
             duplicate_of?: string | null;
             /** Existing Score */
@@ -5581,6 +5594,8 @@ export interface components {
             log_id: string;
             /** Media Id */
             media_id?: string | null;
+            /** Media Lookup Id */
+            media_lookup_id?: string | null;
             /** New Score */
             new_score?: number | null;
             /** Result */
@@ -7346,6 +7361,8 @@ export interface operations {
                 limit?: number;
                 /** @description Time window relative to now: 24h | 7d | 30d */
                 range?: string | null;
+                /** @description 只返回这些结果的日志（可重复），取值见 MonitorLog.result */
+                result?: string[] | null;
             };
             header?: never;
             path?: never;
@@ -10315,6 +10332,8 @@ export interface operations {
                 limit?: number;
                 /** @description Time window relative to now: 24h | 7d | 30d */
                 range?: string | null;
+                /** @description 只返回这些结果的日志（可重复），取值见 MonitorLog.result */
+                result?: string[] | null;
             };
             header?: never;
             path?: never;

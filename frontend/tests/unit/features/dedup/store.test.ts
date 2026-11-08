@@ -4,7 +4,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
 import { AbortError, ApiError } from '@/api/errors'
-import type { DedupApi, GroupListItem, GroupDetail, ScanStatus } from '@/features/dedup/api'
+import type { DedupApi, GroupListItem, GroupDetail, MonitorLog, ScanStatus } from '@/features/dedup/api'
 import { reactive } from 'vue'
 
 // ============ Mock useWebSocket ============
@@ -507,15 +507,128 @@ describe('useDedupStore', () => {
     })
   })
 
+  // 入库监控三份数据：24 小时（统计 + 分布）、待确认（全部时间）、处理记录（所选范围，不含待确认）
   describe('monitor logs', () => {
-    it('按所选时间范围请求日志：发 range + limit（后端不认 page / page_size）', async () => {
-      currentMockApi.mocks.monitorLogs.mockResolvedValue({ items: [], total: 0 })
+    const DONE = ['detected', 'merged', 'kept_new', 'kept_existing', 'ignored']
+    const log = (id: string, extra: Partial<MonitorLog> = {}): MonitorLog => ({ log_id: id, timestamp: '2026-10-27T08:00:00+00:00', result: 'pending', ...extra })
+    const page = (ids: string[], total = ids.length, extra: Partial<MonitorLog> = {}) => ({ items: ids.map((id) => log(id, extra)), total })
+    const deferred = <T,>() => {
+      let resolve!: (v: T) => void
+      const promise = new Promise<T>((r) => (resolve = r))
+      return { promise, resolve }
+    }
+    type LogsParams = { range?: string; result?: string[]; limit?: number }
+    function routeLogs(by: { day?: ReturnType<typeof page>; pending?: ReturnType<typeof page>; history?: ReturnType<typeof page> }) {
+      currentMockApi.mocks.monitorLogs.mockImplementation(async (p: LogsParams) => {
+        if (p.result?.length === 1 && p.result[0] === 'pending') return by.pending ?? page([])
+        if (p.range === '24h' && !p.result) return by.day ?? page([])
+        return by.history ?? page([])
+      })
+    }
+
+    it('一次刷新发三个请求：24 小时全部、待确认（不限时间）、处理记录（默认 30 天、不含待确认），都带 limit=200', async () => {
+      routeLogs({ day: page(['d1', 'd2'], 7), pending: page(['p1'], 3), history: page(['h1'], 12) })
+      const store = useDedupStore()
+
+      await store.loadMonitorLogs()
+
+      const calls = currentMockApi.mocks.monitorLogs.mock.calls.map((c) => c[0])
+      expect(calls).toHaveLength(3)
+      expect(calls).toEqual(
+        expect.arrayContaining([
+          { range: '24h', limit: 200 },
+          { result: ['pending'], limit: 200 },
+          { range: '30d', result: DONE, limit: 200 },
+        ]),
+      )
+      expect(store.monitor.day).toEqual({ items: [log('d1'), log('d2')], total: 7 })
+      expect(store.monitor.pending.total).toBe(3)
+      expect(store.monitor.history.total).toBe(12)
+      expect(store.monitor.loaded).toBe(true)
+      expect(store.monitor.error).toBeNull()
+    })
+
+    it('切换处理记录的时间范围只重拉处理记录，24 小时统计与待确认不动', async () => {
+      routeLogs({ day: page(['d1']), pending: page(['p1']), history: page(['h1']) })
+      const store = useDedupStore()
+      await store.loadMonitorLogs()
+      currentMockApi.mocks.monitorLogs.mockClear()
+
+      store.setMonitorRange('7d')
+      await vi.waitFor(() => expect(store.monitor.historyLoading).toBe(false))
+
+      expect(currentMockApi.mocks.monitorLogs).toHaveBeenCalledTimes(1)
+      expect(currentMockApi.mocks.monitorLogs).toHaveBeenCalledWith({ range: '7d', result: DONE, limit: 200 })
+      expect(store.monitor.range).toBe('7d')
+      expect(store.monitor.day.items.map((l) => l.log_id)).toEqual(['d1'])
+      expect(store.monitor.pending.items.map((l) => l.log_id)).toEqual(['p1'])
+    })
+
+    it('快速连切范围：先发的慢请求后返回，不能覆盖后选范围的结果', async () => {
+      const slow = deferred<ReturnType<typeof page>>()
+      currentMockApi.mocks.monitorLogs.mockImplementationOnce(() => slow.promise).mockImplementationOnce(async () => page(['h-30d']))
       const store = useDedupStore()
 
       store.setMonitorRange('7d')
+      store.setMonitorRange('30d')
+      await vi.waitFor(() => expect(store.monitor.history.items.map((l) => l.log_id)).toEqual(['h-30d']))
+      slow.resolve(page(['h-7d']))
+      await slow.promise
       await Promise.resolve()
 
-      expect(currentMockApi.mocks.monitorLogs).toHaveBeenLastCalledWith({ range: '7d', limit: 200 })
+      expect(store.monitor.range).toBe('30d')
+      expect(store.monitor.history.items.map((l) => l.log_id)).toEqual(['h-30d'])
+    })
+
+    it('处理一条记录后三份数据一起刷新：待确认少一条、处理记录多一条、统计跟着变', async () => {
+      routeLogs({ day: page(['p1']), pending: page(['p1']), history: page([]) })
+      const store = useDedupStore()
+      await store.loadMonitorLogs()
+      vi.mocked(currentMockApi.api.monitor.keepNew).mockResolvedValue({ ok: true })
+      routeLogs({ day: page(['p1'], 1, { result: 'kept_new', decided_by: 'manual' }), pending: page([]), history: page(['p1'], 1, { result: 'kept_new' }) })
+      currentMockApi.mocks.monitorLogs.mockClear()
+
+      const r = await store.applyMonitorAction('p1', 'keep_new')
+
+      expect(r).toEqual({ ok: true })
+      expect(currentMockApi.api.monitor.keepNew).toHaveBeenCalledWith('p1')
+      expect(currentMockApi.mocks.monitorLogs).toHaveBeenCalledTimes(3)
+      expect(store.monitor.pending).toEqual({ items: [], total: 0 })
+      expect(store.monitor.history.items.map((l) => l.result)).toEqual(['kept_new'])
+    })
+
+    it('监控设置读取失败的提示不会被随后成功的日志加载清掉；重试成功后才消失', async () => {
+      routeLogs({})
+      currentMockApi.mocks.monitorConfig.mockRejectedValueOnce(new Error('配置读取失败'))
+      const store = useDedupStore()
+
+      await store.loadMonitorConfig()
+      await store.loadMonitorLogs()
+      expect(store.monitor.configError).toBe('配置读取失败')
+      expect(store.monitor.error).toBeNull()
+
+      currentMockApi.mocks.monitorConfig.mockResolvedValueOnce({ enabled: true, strategy: 'pending', score_threshold: 0.8 })
+      await store.loadMonitorConfig()
+      expect(store.monitor.configError).toBeNull()
+      expect(store.monitor.config?.strategy).toBe('pending')
+    })
+
+    it('待确认与处理记录按反查键批量反查片名 / 海报：去重、跳过空键、已查过的不再查；只进分布图的记录不查', async () => {
+      routeLogs({
+        day: page(['d9'], 1, { media_lookup_id: 'tmdb:9' }),
+        pending: { items: [log('p1', { media_lookup_id: 'tmdb:1' }), log('p2', { media_lookup_id: 'tmdb:1' }), log('p3', { media_lookup_id: null })], total: 3 },
+        history: { items: [log('h1', { media_lookup_id: 'tmdb:2|S01E03', result: 'merged' })], total: 1 },
+      })
+      const info = { matched: true, kind: 'movie', title: '沙丘2', year: 2024, rating: 8.1, poster_url: '/p', backdrop_url: '/b' }
+      currentMockApi.mocks.groupsMedia.mockResolvedValue({ 'tmdb:1': info })
+      const store = useDedupStore()
+
+      await store.loadMonitorLogs()
+      await vi.waitFor(() => expect(store.media['tmdb:1']).toEqual(info))
+      await store.loadMonitorLogs()
+
+      expect(currentMockApi.mocks.groupsMedia).toHaveBeenCalledTimes(1)
+      expect(currentMockApi.mocks.groupsMedia).toHaveBeenCalledWith(['tmdb:1', 'tmdb:2|S01E03'])
     })
   })
 

@@ -45,6 +45,22 @@ def _monitor_log_time_sort_key(log: MonitorLog) -> datetime:
     return parsed if parsed is not None else datetime.min
 
 
+# action_taken 的两套写法：策略自动处理时写结果值（_auto_process → _update_log_result），
+# 页面手动处理时写动作名（merge_versions / keep_new / keep_old / ignore_log → _apply_log_action）。
+_AUTO_ACTIONS = frozenset({"merged", "kept_new", "kept_existing"})
+_MANUAL_ACTIONS = frozenset({"merge_versions", "keep_new", "keep_old", "ignore"})
+
+
+def monitor_log_decided_by(log: MonitorLog) -> Optional[Literal["auto", "manual"]]:
+    """这条记录是谁处理的：策略自动处理为 auto，页面上手动处理为 manual，还没处理（待确认 / 仅通知）为 None。"""
+    action = str(log.action_taken or "")
+    if action in _AUTO_ACTIONS:
+        return "auto"
+    if action in _MANUAL_ACTIONS:
+        return "manual"
+    return None
+
+
 @dataclass
 class LogActionResult:
     """监控记录操作结果"""
@@ -383,11 +399,12 @@ class IngestMonitor:
         limit: int = 50,
         *,
         since: Optional[datetime] = None,
+        results: Optional[frozenset[str]] = None,
         fail_fast: bool = False,
     ) -> tuple[List[MonitorLog], int]:
-        """按时间倒序获取监控日志，可选只取 ``since`` 之后（含）的日志。
+        """按时间倒序获取监控日志，可选只取 ``since`` 之后（含）、结果在 ``results`` 里的日志。
 
-        先按时间窗过滤再截断；返回 ``(logs, total)``，``total`` 是过滤后、截断前的数量。
+        先过滤再截断；返回 ``(logs, total)``，``total`` 是过滤后、截断前的数量。
         时间解析与排序共用 ``_monitor_log_time_sort_key``；无法解析时间的日志不落入任何时间窗。
         """
         await self._ensure_loaded(fail_fast=fail_fast)
@@ -400,6 +417,8 @@ class IngestMonitor:
             # 排序键是 naive UTC，下界统一换算成同一口径再比较。
             cutoff = ensure_utc(since).replace(tzinfo=None)
             sorted_logs = [log for log in sorted_logs if _monitor_log_time_sort_key(log) >= cutoff]
+        if results is not None:
+            sorted_logs = [log for log in sorted_logs if log.result in results]
         return [_clone_monitor_log(log) for log in sorted_logs[:limit]], len(sorted_logs)
 
     async def _log_detection(self, match: DuplicateMatch) -> None:
