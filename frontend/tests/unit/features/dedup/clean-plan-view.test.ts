@@ -55,6 +55,18 @@ describe('describePlanItem', () => {
     })
   })
 
+  it('和保留的文件不是同一集（按集分组前的旧快照）：说明不是重复版本', () => {
+    expect(
+      describePlanItem({ file_id: 'ep', allowed: false, remote_action: 'blocked', local_action: 'blocked', warnings: ['DIFFERENT_EPISODE_FROM_KEPT'] }),
+    ).toEqual({ tone: 'block', action: '不会清理', note: '和保留的文件不是同一集，不是重复版本' })
+  })
+
+  it('认不出集号、断定不了和保留的文件是同一份：说明为什么不清理、怎么办', () => {
+    expect(
+      describePlanItem({ file_id: 'ep', allowed: false, remote_action: 'blocked', local_action: 'blocked', warnings: ['EPISODE_UNVERIFIED_AGAINST_KEPT'] }),
+    ).toEqual({ tone: 'block', action: '不会清理', note: '认不出和保留的文件是不是同一集 / 同一段，先不清理；重新扫描后会分开' })
+  })
+
   it('Emby 本地文件：没有任何可执行动作，提示手动删除', () => {
     expect(describePlanItem({ file_id: 'd', allowed: false, remote_action: 'none', local_action: 'none' })).toEqual({
       tone: 'block',

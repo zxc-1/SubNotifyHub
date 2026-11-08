@@ -39,6 +39,8 @@ const WARNING_TEXT: Record<string, string> = {
   QUARANTINE_PATH_NOT_STRM: '隔离目标不是 .strm',
   QUARANTINE_COPY_VERIFY_FAILED: '隔离副本校验失败',
   FILE_NOT_IN_INDEX: '扫描结果里已没有这个文件，请重新扫描',
+  DIFFERENT_EPISODE_FROM_KEPT: '和保留的文件不是同一集，不是重复版本',
+  EPISODE_UNVERIFIED_AGAINST_KEPT: '认不出和保留的文件是不是同一集 / 同一段，先不清理；重新扫描后会分开',
 }
 
 function isExecutable(item: CleanPlanItemView): boolean {
