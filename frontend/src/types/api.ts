@@ -11620,6 +11620,7 @@ export interface operations {
                 cursor?: string | null;
                 status?: string | null;
                 order?: string;
+                q?: string | null;
             };
             header?: never;
             path?: never;

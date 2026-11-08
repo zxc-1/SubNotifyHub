@@ -108,3 +108,50 @@ def test_list_tasks_status_counts_cover_all_tasks_regardless_of_filter_and_page(
     assert unfiltered["status_counts"] == expected
     assert filtered["status_counts"] == expected
     assert set(unfiltered) == {"items", "next_cursor", "status_counts"}
+
+
+_SEARCH_SEED = (
+    replace(_record("task-a", 1, TaskStatus.SUCCESS), source_path="/电影/Dune.Part.Two.2024.2160p.mkv"),
+    replace(_record("task-b", 2, TaskStatus.FAILED), source_path="/剧集/庆余年 第二季/第01集.mkv"),
+    replace(_record("task-c", 3, TaskStatus.SUCCESS), source_path="/电影/dune.1984.mkv"),
+    replace(_record("task-d", 4, TaskStatus.UPLOADING), source_path="/下载/Oppenheimer.mkv"),
+)
+
+
+def test_list_tasks_q_matches_source_path_substring_ignoring_ascii_case() -> None:
+    with _client(_SEARCH_SEED) as client:
+        dune = client.get("/api/netdisk-rapid/tasks?q=DUNE&order=desc").json()["data"]
+        chinese = client.get("/api/netdisk-rapid/tasks?q=庆余年").json()["data"]
+        with_status = client.get("/api/netdisk-rapid/tasks?q=dune&status=failed").json()["data"]
+        page = client.get("/api/netdisk-rapid/tasks?q=dune&order=desc&limit=1").json()["data"]
+        rest = client.get(f"/api/netdisk-rapid/tasks?q=dune&order=desc&limit=1&cursor={page['next_cursor']}").json()["data"]
+        blank = client.get("/api/netdisk-rapid/tasks?q=%20%20").json()["data"]
+
+    assert [item["task_id"] for item in dune["items"]] == ["task-c", "task-a"]
+    assert [item["task_id"] for item in chinese["items"]] == ["task-b"]
+    assert with_status["items"] == []
+    assert [item["task_id"] for item in page["items"]] == ["task-c"]
+    assert page["next_cursor"] == "task-c"
+    assert [item["task_id"] for item in rest["items"]] == ["task-a"]
+    assert rest["next_cursor"] is None
+    assert len(blank["items"]) == 4
+
+
+def test_list_tasks_status_counts_follow_q_but_not_status_or_page() -> None:
+    expected = {status.value: 0 for status in TaskStatus}
+    expected.update({"success": 2})
+
+    with _client(_SEARCH_SEED) as client:
+        searched = client.get("/api/netdisk-rapid/tasks?q=dune&status=failed&limit=1").json()["data"]
+        unsearched = client.get("/api/netdisk-rapid/tasks?status=failed").json()["data"]
+
+    assert searched["status_counts"] == expected
+    assert sum(unsearched["status_counts"].values()) == 4
+
+
+def test_list_tasks_rejects_overlong_q() -> None:
+    with _client(_SEARCH_SEED) as client:
+        resp = client.get("/api/netdisk-rapid/tasks", params={"q": "x" * 101})
+
+    assert resp.status_code == 400
+    assert resp.json()["error"]["code"] == "VALIDATION_ERROR"

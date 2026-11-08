@@ -86,6 +86,14 @@ function appendTasks(current: RapidTaskView[], incoming: RapidTaskView[]): Rapid
   return [...out.values()]
 }
 
+// 与后端搜索口径一致：source_path 子串，只忽略 ASCII 大小写（SQLite lower() 只转 ASCII）
+function asciiLower(text: string): string {
+  return text.replace(/[A-Z]/g, (c) => c.toLowerCase())
+}
+function matchesQuery(task: RapidTaskView, query: string): boolean {
+  return !query || asciiLower(String(task.source_path ?? '')).includes(asciiLower(query))
+}
+
 const POLL_INTERVAL_MS = 2000
 // 所有秒传任务状态变更都推到这一个频道（与后端 core/websocket/channels.py 的 RAPID_TASKS 对齐）。
 const RAPID_TASKS_CHANNEL = 'rapid.tasks'
@@ -103,6 +111,8 @@ export const useRapidStore = defineStore('rapid', () => {
     items: [] as RapidTaskView[],
     nextCursor: { active: null, attention: null, done: null } as Record<SectionKey, string | null>,
     filter: 'all' as StatusFilter,
+    /** 按名字搜索的关键词（已去掉首尾空白）；空串表示不搜索 */
+    query: '',
     loading: false,
     error: null as string | null,
     loaded: false,
@@ -202,7 +212,8 @@ export const useRapidStore = defineStore('rapid', () => {
 
   async function fetchSection(q: SectionQuery, cursor: string | null, signal?: AbortSignal) {
     // 最新在前：后端默认按创建时间升序，任务多于一页时新任务（含进行中的）会被挤出列表
-    return api.tasks.list({ limit: q.pageSize, cursor, status: q.statuses.join(','), order: 'desc' }, signal)
+    const search = list.query ? { q: list.query } : {}
+    return api.tasks.list({ limit: q.pageSize, cursor, status: q.statuses.join(','), order: 'desc', ...search }, signal)
   }
 
   async function loadTasks(): Promise<void> {
@@ -265,6 +276,14 @@ export const useRapidStore = defineStore('rapid', () => {
     void loadTasks()
   }
 
+  // 按名字搜索：首尾空白去掉；和上次一样就不重新取数
+  function setQuery(raw: string): Promise<void> {
+    const next = raw.trim()
+    if (next === list.query) return Promise.resolve()
+    list.query = next
+    return loadTasks()
+  }
+
   // ============ 实时推送：WebSocket 主，轮询兜底 ============
 
   function startRealtime(): void {
@@ -289,10 +308,11 @@ export const useRapidStore = defineStore('rapid', () => {
     // 后端 payload 形如 {task: RapidTaskView}；type ∈ {task.created, task.updated}。
     const task = (evt.data?.task ?? null) as RapidTaskView | null
     if (task == null) return
-    // 新建的任务（TG 机器人等别处提交的）直接插进列表，按状态落到对应区；
+    // 新建的任务（TG 机器人等别处提交的）直接插进列表，按状态落到对应区；搜索时不匹配的不插。
     // 列表里没有的 task.updated 不插：可能只是不在已加载的页里，插进来会重复计数
-    if (evt.type === 'task.created' && !list.items.some((t) => t.task_id === task.task_id)) insertTask(task)
-    else patchTask(task)
+    const isNew = evt.type === 'task.created' && !list.items.some((t) => t.task_id === task.task_id)
+    if (isNew && matchesQuery(task, list.query)) insertTask(task)
+    else if (!isNew) patchTask(task)
     void loadMediaFor([task])
     if (!hasRunning()) stopRealtime()
   }
@@ -479,6 +499,7 @@ export const useRapidStore = defineStore('rapid', () => {
     loadMore,
     loadMediaFor,
     setFilter,
+    setQuery,
     openTask,
     closeDrawer,
     retryTask,
