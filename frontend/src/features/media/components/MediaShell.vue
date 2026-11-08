@@ -2,7 +2,7 @@
 // features/media/components/MediaShell.vue —— 媒体管理共享页头
 // 大号模块 tab 兼作页面标题（不再另起标题行，避免与 tab 重复）；热榜追加二级分段。
 // 主操作（actions）与统计行（stats）由各页通过插槽注入；统计与筛选计数二选一，每个数字只出现一次。
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { useMediaActivity } from '../useMediaActivity'
 import '../media.css'
@@ -14,8 +14,23 @@ interface Props {
 const props = withDefaults(defineProps<Props>(), { live: () => ({}) })
 
 const activity = useMediaActivity()
+const tabsRef = ref<HTMLElement | null>(null)
+
+// 窄屏下 tab 栏横向滚动，最右边的模块（秒传任务）默认在可见区外；只动 tab 栏自己的 scrollLeft，不碰页面滚动。
+// 多留 12px 给 tab 右上角的进行中小圆点
+function revealCurrentTab(): void {
+  const nav = tabsRef.value
+  const cur = nav?.querySelector<HTMLElement>('[aria-current="page"]')
+  if (!nav || !cur || nav.scrollWidth <= nav.clientWidth) return
+  const n = nav.getBoundingClientRect()
+  const c = cur.getBoundingClientRect()
+  if (c.right > n.right) nav.scrollLeft += c.right - n.right + 12
+  else if (c.left < n.left) nav.scrollLeft -= n.left - c.left
+}
+
 onMounted(() => {
   void activity.refresh()
+  revealCurrentTab()
 })
 const rapidLive = computed(() => props.live.rapid ?? activity.rapid.value)
 
@@ -48,7 +63,7 @@ const isCurrent = (item: NavItem) => item.match(route.path)
 <template>
   <header class="media-head">
     <div class="media-head-row">
-      <nav class="media-tabs-primary" aria-label="媒体管理">
+      <nav ref="tabsRef" class="media-tabs-primary" aria-label="媒体管理">
         <router-link
           v-for="m in modules"
           :key="m.to"
@@ -155,12 +170,14 @@ const isCurrent = (item: NavItem) => item.match(route.path)
 }
 
 @media (max-width: 768px) {
+  /* tab 独占一行，操作按钮换到下一行：挤在同一行时 390 宽下「热榜订阅」整个被挤出 tab 栏 */
   .media-head-row {
+    flex-wrap: wrap;
     align-items: center;
-    gap: 10px;
+    gap: 6px 10px;
   }
   .media-tabs-primary {
-    flex: 1;
+    flex: 1 1 100%;
     gap: 18px;
     overflow-x: auto;
     scrollbar-width: none;
@@ -173,6 +190,8 @@ const isCurrent = (item: NavItem) => item.match(route.path)
     padding-bottom: 8px;
   }
   .media-head-actions {
+    flex-wrap: wrap;
+    margin-left: 0;
     padding-bottom: 6px;
   }
   .media-subnav {
