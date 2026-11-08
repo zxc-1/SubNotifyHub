@@ -217,6 +217,14 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+/* 亮色主题的 body 背景：渐光比暗色更淡。只在这里定义一次，
+   页面 CSS 不再各写一份（它们全局加载、不卸载，会互相覆盖、随访问顺序变化）。 */
+:root[data-theme='light'] body {
+  background:
+    radial-gradient(1200px 600px at 80% -10%, color-mix(in srgb, var(--accent) 5%, transparent), transparent 60%),
+    radial-gradient(900px 500px at -10% 110%, color-mix(in srgb, var(--accent-2) 4%, transparent), transparent 55%), var(--bg);
+}
+
 body.modal-open {
   overflow: hidden;
 }

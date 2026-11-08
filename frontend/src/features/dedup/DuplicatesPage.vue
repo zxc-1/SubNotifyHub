@@ -6,7 +6,7 @@ import { onBeforeUnmount, onMounted } from 'vue'
 import { storeToRefs } from 'pinia'
 import AsyncState from '@/components/AsyncState.vue'
 
-import MediaNav from './components/MediaNav.vue'
+import MediaShell from '@/features/media/components/MediaShell.vue'
 import ProgressDock from './components/ProgressDock.vue'
 import FilterBar from './components/FilterBar.vue'
 import GroupGrid from './components/GroupGrid.vue'
@@ -32,9 +32,7 @@ onBeforeUnmount(() => {
   <div class="legacy-page legacy-page-dedup">
     <main class="dedup-page">
       <div class="dedup-inner">
-        <div class="page-head">
-          <MediaNav />
-        </div>
+        <MediaShell />
 
         <section id="page-duplicates" class="dedup-tab-panel" role="tabpanel">
           <FilterBar />
