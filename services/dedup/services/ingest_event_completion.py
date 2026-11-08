@@ -197,10 +197,14 @@ def warn_incomplete_event(
     """
     event_missing = missing_event_fields(event)
     missing = (*event_missing, *(field for field in missing if field not in event_missing))
-    if not missing:
-        return
     fields = _item_fields(event)
     reason = cause or STILL_MISSING
+    if reason == STILL_MISSING and str(fields.get("Path") or "").lower().endswith(".strm"):
+        # Emby 正常回答了、只是没有大小：.strm 在提取远程媒体信息前本来就不知道大小（实测 .strm 电影 87%、单集 47% 没有），
+        # 不是能在 Emby 里补的元数据，不提示；回查失败导致的缺失照常提示。
+        missing = tuple(field for field in missing if field != SIZE)
+    if not missing:
+        return
     kv: dict[str, Any] = {
         "条目ID": str(fields.get("Id") or ""),
         "条目名称": str(fields.get("Name") or "")[:120],

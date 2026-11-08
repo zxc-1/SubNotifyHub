@@ -140,3 +140,65 @@ def test_multi_version_strm_size_is_unknown_rather_than_guessed() -> None:
     merged = merge_fetched_item({"Event": "library.new", "Item": {"Id": "shared", "Type": "Movie"}}, fetched)
 
     assert merged["Item"]["Size"] == 0
+
+
+def _sizeless(item: dict[str, Any]) -> dict[str, Any]:
+    # 真实库里 .strm 电影 87%、单集 47% 没有大小（Emby 没提取远程媒体信息前不知道）
+    return {**item, "MediaSources": [{**source, "Size": None} for source in item["MediaSources"]]}
+
+
+@pytest.mark.asyncio
+async def test_strm_without_size_in_emby_is_normal_and_not_warned(production_monitor: Any, emby: _FakeEmby, caplog: pytest.LogCaptureFixture) -> None:
+    import logging
+
+    from tests.unit.test_dedup_ingest_monitor_library_baseline import _warnings
+
+    monitor = await production_monitor()
+    emby.items = [_sizeless(_strm_movie("own", OWN)), _sizeless(_strm_movie("shared", SHARED))]
+    event = _event(_strm_movie("shared", SHARED))
+    del event["Item"]["Size"]
+    caplog.set_level(logging.WARNING)
+
+    match = await monitor.on_media_added(event)
+
+    assert match is not None and match.new_file.size == 0
+    assert _warnings(caplog, "没补全") == []
+
+
+@pytest.mark.asyncio
+async def test_strm_size_missing_because_emby_failed_is_still_warned(production_monitor: Any, emby: _FakeEmby, caplog: pytest.LogCaptureFixture) -> None:
+    import logging
+
+    from tests.unit.test_dedup_ingest_monitor_library_baseline import _warnings
+
+    monitor = await production_monitor()
+    emby.detail_status = 500
+    event = _event(_strm_movie("shared", SHARED))
+    del event["Item"]["Size"]
+    caplog.set_level(logging.WARNING)
+
+    await monitor.on_media_added(event)
+
+    records = _warnings(caplog, "没补全")
+    assert len(records) == 1 and "文件大小" in str(getattr(records[0], "kv", {}).get("缺少"))
+
+
+def test_only_the_strm_size_is_exempt_from_the_reminder(caplog: pytest.LogCaptureFixture) -> None:
+    import logging
+
+    from core.logging import _throttle_map
+    from services.dedup.services.ingest_event_completion import warn_incomplete_event
+    from tests.unit.test_dedup_ingest_monitor_library_baseline import _warnings
+
+    caplog.set_level(logging.WARNING)
+    local = {"Event": "library.new", "Item": {"Id": "m", "Type": "Movie", "Path": "/m/Dune.2021.mkv", "ProviderIds": {"Tmdb": "1"}}}
+    warn_incomplete_event(local, None, skipped=False)
+    assert "文件大小" in str(getattr(_warnings(caplog, "没补全")[-1], "kv", {}).get("缺少"))
+
+    _throttle_map.clear()
+    caplog.clear()
+    strm_without_ids = {"Event": "library.new", "Item": {"Id": "s", "Type": "Movie", "Path": SHARED}}
+    warn_incomplete_event(strm_without_ids, None, skipped=False)
+    missing = str(getattr(_warnings(caplog, "没补全")[-1], "kv", {}).get("缺少"))
+    assert "ProviderIds" in missing or "TMDB" in missing
+    assert "文件大小" not in missing
