@@ -409,6 +409,13 @@ async def _start_services(app: FastAPI, bag: Any) -> None:
     await svc_mgr.start_all(continue_on_error=True)
 
 
+async def _resume_dedup_ingest_monitor(app: FastAPI, bag: Any) -> None:
+    """接着跑上次停服前还在等待的入库监控重查；没有记录时什么都不做。"""
+    from services.dedup.services.ingest_monitor import resume_ingest_retries
+
+    await resume_ingest_retries()
+
+
 def startup_hooks() -> List[Hook]:
     return [
         Hook("http_client: init", _init_http_client, critical=True, title="初始化 HTTP 客户端"),
@@ -436,6 +443,7 @@ def startup_hooks() -> List[Hook]:
         Hook("services: register", _register_services, critical=True, title="注册服务"),
         Hook("tg_webhook: ensure", _ensure_tg_webhook_if_needed, critical=False, when=lambda _a, _b: is_api_role(), title="确保 TG Webhook"),
         Hook("services: start", _start_services, critical=True, title="启动服务"),
+        Hook("dedup_ingest_monitor: resume", _resume_dedup_ingest_monitor, critical=False, title="接着跑入库监控重查"),
     ]
 
 
@@ -520,6 +528,15 @@ async def _shutdown_crawler_import_runtime(app: FastAPI, bag: Any) -> None:
     if getattr(app.state, "crawler_import", None) is runtime:
         delattr(app.state, "crawler_import")
     bag.crawler_import = None
+
+
+async def _shutdown_dedup_ingest_monitor(app: FastAPI, bag: Any) -> None:
+    """取消入库监控还在后台判重的事件，以及等 Emby 刮削完再查的重查。"""
+    from services.dedup.services.ingest_monitor import shutdown_ingest_monitor
+    from services.dedup.services.ingest_monitor_hook import shutdown_pending_events
+
+    await shutdown_pending_events()
+    await shutdown_ingest_monitor()
 
 
 async def _shutdown_task_registry(app: FastAPI, bag: Any) -> None:
@@ -621,6 +638,7 @@ def shutdown_hooks() -> List[Hook]:
             title="停止共享订阅状态",
         ),
         Hook("worker: stop", _stop_worker, critical=False),
+        Hook("dedup_ingest_monitor: stop", _shutdown_dedup_ingest_monitor, critical=False, title="停止入库监控重查"),
         Hook("netdisk_rapid: shutdown", _shutdown_netdisk_rapid_runtime, critical=False, title="停止网盘秒传运行时"),
         Hook("crawler_import: shutdown", _shutdown_crawler_import_runtime, critical=False, title="停止爬虫导入运行时"),
         Hook("notifier: close", _close_notifier, critical=False, title="排空聚合通知"),
