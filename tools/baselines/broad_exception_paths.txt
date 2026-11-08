@@ -228,6 +228,7 @@ services/dedup/services/scanner_sources_cloud115.py::scan_cloud115_source
 services/dedup/services/scanner_sources_emby.py::scan_emby_source
 services/dedup/services/scheduler.py::_execute_scheduled_task
 services/dedup/services/scheduler.py::_load_from_store
+services/dedup/services/scheduler.py::_notify_run
 services/dedup/services/scheduler.py::_persist_state
 services/dedup/services/scheduler.py::_scheduler_loop
 services/dedup/services/scheduler.py::get_scheduler
