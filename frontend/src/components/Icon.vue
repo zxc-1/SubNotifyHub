@@ -54,6 +54,8 @@ const ICONS: Record<string, string> = {
   external: '<path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M19 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   bars: '<path d="M6 20V11"/><path d="M12 20V5"/><path d="M18 20v-6"/>',
+  shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
+  minus: '<line x1="5" y1="12" x2="19" y2="12"/>',
 }
 
 const body = computed(() => ICONS[props.name] ?? '')

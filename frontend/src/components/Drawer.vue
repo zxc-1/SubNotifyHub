@@ -57,10 +57,15 @@ function onBackdrop(): void {
         :style="{ '--drawer-w': width }"
         role="dialog"
         aria-modal="true"
-        :aria-labelledby="title ? titleId : undefined"
+        :aria-labelledby="title || $slots.hero ? titleId : undefined"
         tabindex="-1"
       >
-        <header class="drawer-header">
+        <!-- hero：整块替换标题行（如海报虚化横幅）；插槽内用 titleId 标注自己的标题，关闭按钮浮在右上角 -->
+        <header v-if="$slots.hero" class="drawer-header drawer-header-hero">
+          <slot name="hero" :title-id="titleId" />
+          <IconButton class="drawer-close-float" icon="x" aria-label="关闭" @click="emit('close')" />
+        </header>
+        <header v-else class="drawer-header">
           <h3 v-if="title" :id="titleId" class="drawer-title">{{ title }}</h3>
           <slot name="header" />
           <IconButton icon="x" aria-label="关闭" @click="emit('close')" />
@@ -116,6 +121,18 @@ function onBackdrop(): void {
   align-items: center;
   gap: 12px;
   flex-shrink: 0;
+}
+.drawer-header-hero {
+  position: relative;
+  display: block;
+  padding: 0;
+  overflow: hidden;
+}
+.drawer-close-float {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 2;
 }
 .drawer-title {
   font-size: var(--fs-lg);

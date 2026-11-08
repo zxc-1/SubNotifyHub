@@ -5,9 +5,11 @@ import { defineStore } from 'pinia'
 import { ref, reactive, computed } from 'vue'
 import { useAppStore } from '@/stores/app'
 import { useWebSocket, type WSEvent } from '@/composables/useWebSocket'
-import { AbortError } from '@/api/errors'
+import { AbortError, ApiError } from '@/api/errors'
 import {
   useDedupApi,
+  type CleanPlan,
+  type DedupMediaInfo,
   type GroupListItem,
   type GroupDetail,
   type MonitorConfig,
@@ -18,6 +20,7 @@ import {
   type TemplateItem,
 } from './api'
 import { isTerminalScan } from './utils'
+import { isRecommendedFile, mediaKeyOf } from './groupView'
 
 interface ScanState {
   status: ScanStatus['status']
@@ -56,9 +59,34 @@ interface DrawerState {
   open: boolean
   groupId: string | null
   detail: GroupDetail | null
+  /** 要清理的文件；打开详情时默认 = 所有非保留版本 */
   selected: Set<string>
   loading: boolean
   error: string | null
+  /** detail：版本对比与选择；preview：逐文件列出清理计划，确认前不改动任何文件 */
+  step: 'detail' | 'preview'
+  plan: CleanPlan | null
+  planBusy: boolean
+  planError: string | null
+}
+
+export interface CleanOutcome {
+  ok: boolean
+  cleaned: number
+  skipped: number
+  failed: number
+  /** 清理后组里只剩一个版本，后端已删除该组（抽屉随之关闭） */
+  groupRemoved: boolean
+  detail?: string
+}
+
+/** 静默刷新抽屉的结果：gone = 组已被后端删除（只剩一个版本） */
+export type DrawerRefresh = 'ok' | 'gone' | 'failed'
+
+/** 当前列表快照对应的那次扫描：扫描时间（ISO）与范围（all / 115 / emby） */
+export interface SnapshotScan {
+  at: string
+  target: string
 }
 
 interface MonitorState {
@@ -75,10 +103,12 @@ interface SettingsState {
   active_template: string | null
 }
 
+// 顶部统计行：来自后端全量快照统计（与筛选 / 分页无关）；拿不到时为 null，界面显示「—」，不拿当前页求和冒充
 interface KpiState {
   groups: number
-  files: number
-  reclaimable: number
+  files: number | null
+  reclaimable: number | null
+  byMediaType: Record<string, number>
   last_scan_at: number
 }
 
@@ -122,7 +152,8 @@ export const useDedupStore = defineStore('dedup', () => {
     items: [],
     task_id: null,
     page: 1,
-    page_size: 50,
+    // 卡片是两列，每页 24 组正好排满；首屏只请求一次（不再按列数对齐后重发）
+    page_size: 24,
     total: 0,
     sort: 'reclaimable_size:desc',
     filters: { media_type: '', match_type: '', path_filter: '' },
@@ -138,7 +169,19 @@ export const useDedupStore = defineStore('dedup', () => {
     selected: new Set(),
     loading: false,
     error: null,
+    step: 'detail',
+    plan: null,
+    planBusy: false,
+    planError: null,
   })
+
+  // media_id → TMDB 片名 / 年份 / 海报（纯展示；未命中或失败时保持缺省，卡片用文件名解析兜底）
+  const media = ref<Record<string, DedupMediaInfo>>({})
+  const _mediaRequested = new Set<string>()
+
+  // 当前列表快照来自哪次扫描（统计行「上次扫描 · 范围」）；对不上就是 null，不拿别的扫描顶替
+  const snapshotScan = ref<SnapshotScan | null>(null)
+  let _snapshotScanFor: string | null = null
 
   const monitor = reactive<MonitorState>({
     config: null,
@@ -154,7 +197,7 @@ export const useDedupStore = defineStore('dedup', () => {
     active_template: null,
   })
 
-  const kpi = reactive<KpiState>({ groups: 0, files: 0, reclaimable: 0, last_scan_at: 0 })
+  const kpi = reactive<KpiState>({ groups: 0, files: null, reclaimable: null, byMediaType: {}, last_scan_at: 0 })
 
   // ----- scan -----
   let _scanPoll: ReturnType<typeof setInterval> | null = null
@@ -339,15 +382,60 @@ export const useDedupStore = defineStore('dedup', () => {
       groups.items = r.items
       groups.task_id = r.task_id ?? taskId
       groups.total = r.total
-      kpi.groups = r.total
-      kpi.files = r.items.reduce((acc, g) => acc + (g.file_count ?? 0), 0)
-      kpi.reclaimable = r.items.reduce((acc, g) => acc + (g.reclaimable_size ?? 0), 0)
+      const summary = r.snapshot_summary
+      kpi.groups = summary?.groups ?? r.total
+      kpi.files = summary?.files ?? null
+      kpi.reclaimable = summary?.reclaimable_size ?? null
+      kpi.byMediaType = summary?.by_media_type ?? {}
       ready.value = true
       appStore.markSynced()
+      void loadMediaFor(r.items)
+      void loadSnapshotScan(groups.task_id)
     } catch (err) {
       if (!isAbort(err)) groups.error = describeError(err)
     } finally {
       groups.loading = false
+    }
+  }
+
+  // 同一快照只查一次；没查到（扫描记录可能晚于结果索引写入）则下次加载列表再试
+  async function loadSnapshotScan(taskId: string | null): Promise<void> {
+    if (!taskId) {
+      snapshotScan.value = null
+      _snapshotScanFor = null
+      return
+    }
+    if (_snapshotScanFor === taskId) return
+    _snapshotScanFor = taskId
+    try {
+      const entries = await api.history.list({ status: 'completed', page_size: 10 })
+      if (_snapshotScanFor !== taskId) return
+      const hit = entries.find((e) => e.task_id === taskId)
+      snapshotScan.value = hit ? { at: hit.scan_time, target: String(hit.options?.target ?? 'all') } : null
+      if (!hit) _snapshotScanFor = null
+    } catch (err) {
+      if (_snapshotScanFor === taskId) _snapshotScanFor = null
+      snapshotScan.value = null
+      if (!isAbort(err)) console.warn('读取扫描记录失败，统计行不显示上次扫描：', describeError(err))
+    }
+  }
+
+  // 按反查键批量反查 TMDB（每批 ≤50，后端上限）。纯展示：失败时这些键退出「已请求」，下次加载列表再试。
+  const MEDIA_BATCH = 50
+  async function loadMediaFor(items: GroupListItem[]): Promise<void> {
+    const ids = [...new Set(items.map(mediaKeyOf))].filter(
+      (id) => id && !_mediaRequested.has(id),
+    )
+    for (let i = 0; i < ids.length; i += MEDIA_BATCH) {
+      const batch = ids.slice(i, i + MEDIA_BATCH)
+      batch.forEach((id) => _mediaRequested.add(id))
+      try {
+        const found = await api.groups.media(batch)
+        media.value = { ...media.value, ...found }
+      } catch (err) {
+        batch.forEach((id) => _mediaRequested.delete(id))
+        if (!isAbort(err)) console.warn('重复组片名 / 海报反查失败，先用文件名展示：', describeError(err))
+      }
     }
   }
 
@@ -376,6 +464,13 @@ export const useDedupStore = defineStore('dedup', () => {
   }
 
   // ----- drawer -----
+  // 默认清理 = 除保留版本外的全部；用户可在抽屉里取消勾选想一起留下的版本
+  function defaultSelection(detail: GroupDetail | null): Set<string> {
+    if (!detail) return new Set()
+    const rid = detail.recommended_file_id ?? null
+    return new Set((detail.files ?? []).filter((f) => !isRecommendedFile(f, rid)).map((f) => f.file_id))
+  }
+
   async function openGroup(groupId: string): Promise<void> {
     drawer.open = true
     drawer.groupId = groupId
@@ -383,8 +478,12 @@ export const useDedupStore = defineStore('dedup', () => {
     drawer.selected = new Set()
     drawer.loading = true
     drawer.error = null
+    drawer.step = 'detail'
+    drawer.plan = null
+    drawer.planError = null
     try {
       drawer.detail = await api.groups.detail(groupId, groups.task_id || scan.task_id)
+      drawer.selected = defaultSelection(drawer.detail)
     } catch (err) {
       if (!isAbort(err)) drawer.error = describeError(err)
     } finally {
@@ -394,58 +493,95 @@ export const useDedupStore = defineStore('dedup', () => {
   function closeDrawer(): void {
     drawer.open = false
   }
+
+  // 改保留版本 / 清理之后重新拉详情：不清空内容、不闪「加载中」。
+  // 勾选沿用用户的意图：新保留项移出清理，旧保留项（若还在）加入清理，其余保持原样。
+  async function refreshDrawer(): Promise<DrawerRefresh> {
+    const groupId = drawer.groupId
+    if (!groupId) return 'failed'
+    const prevKeep = drawer.detail?.recommended_file_id ?? null
+    try {
+      const next = await api.groups.detail(groupId, groups.task_id || scan.task_id)
+      if (drawer.groupId !== groupId) return 'failed'
+      const ids = new Set((next.files ?? []).map((f) => f.file_id))
+      const keep = new Set((next.files ?? []).filter((f) => isRecommendedFile(f, next.recommended_file_id)).map((f) => f.file_id))
+      const selected = new Set([...drawer.selected].filter((id) => ids.has(id) && !keep.has(id)))
+      if (prevKeep && ids.has(prevKeep) && !keep.has(prevKeep)) selected.add(prevKeep)
+      drawer.detail = next
+      drawer.selected = selected
+      drawer.error = null
+      return 'ok'
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) {
+        drawer.open = false
+        return 'gone'
+      }
+      if (!isAbort(err)) drawer.error = describeError(err)
+      return 'failed'
+    }
+  }
   function toggleSelect(fileId: string): void {
     if (drawer.selected.has(fileId)) drawer.selected.delete(fileId)
     else drawer.selected.add(fileId)
     drawer.selected = new Set(drawer.selected)
   }
 
-  async function executeTrashPlan(fileIds: string[]): Promise<void> {
-    const taskId = groups.task_id || scan.task_id || undefined
-    const plan = await api.clean.preview({
-      file_ids: fileIds,
-      action: 'trash',
-      local_action: 'quarantine',
-      ...(taskId ? { task_id: taskId } : {}),
-    })
-    if (!plan?.plan_id) throw new Error('清理计划创建失败：缺少 plan_id')
-    const summary = plan.summary ?? {}
-    const blockedFromItems = (plan.items ?? []).filter(
-      (item) => item.allowed === false || item.status === 'blocked',
-    ).length
-    const blockedCount = Math.max(
-      Number(summary.blocked_items ?? 0),
-      blockedFromItems,
-      fileIds.length - Number(summary.executable_items ?? fileIds.length),
-    )
-    if (blockedCount > 0) {
-      throw new Error(`${blockedCount} 个文件无法清理，请刷新扫描结果`)
-    }
-    const result = await api.clean.execute({ plan_id: plan.plan_id })
-    const successCount = Number(result?.success_count ?? 0)
-    const failedCount = Number(result?.failed_count ?? 0)
-    if (result?.status !== 'completed' || successCount < 1 || failedCount > 0) {
-      throw new Error(`清理失败：${failedCount > 0 ? `${failedCount} 个文件未清理` : '没有可清理的文件'}`)
-    }
-  }
-
-  async function cleanFiles(fileIds: string[]): Promise<void> {
-    const normalized = fileIds.map((fileId) => String(fileId).trim()).filter(Boolean)
-    if (!normalized.length) throw new Error('没有可清理的文件')
-    await executeTrashPlan(normalized)
-  }
-
-  async function cleanSelected(): Promise<{ ok: boolean; detail?: string }> {
+  // ----- 清理：预览 → 执行 -----
+  // 预览只建计划（后端逐文件给出远端 / 本地动作与能否执行），确认前不改动任何文件。
+  // 执行时不可执行的文件被后端跳过、不影响其余文件（clean_executor 逐项跳过 allowed=false），
+  // 所以这里不再因为有 blocked 项就整批中止——那会让含 Emby 本地文件的组永远清不掉。
+  async function previewClean(): Promise<void> {
     const ids = Array.from(drawer.selected)
-    if (!ids.length) return { ok: false, detail: '没有选中文件' }
+    if (!ids.length || drawer.planBusy) return
+    const taskId = groups.task_id || scan.task_id || undefined
+    drawer.planBusy = true
+    drawer.planError = null
     try {
-      await cleanFiles(ids)
-      drawer.selected = new Set()
-      await openGroup(drawer.groupId!)
-      await loadGroups()
-      return { ok: true }
+      const plan = await api.clean.preview({
+        file_ids: ids,
+        action: 'trash',
+        local_action: 'quarantine',
+        ...(taskId ? { task_id: taskId } : {}),
+      })
+      if (!plan?.plan_id) throw new Error('清理计划创建失败：缺少 plan_id')
+      drawer.plan = plan
+      drawer.step = 'preview'
     } catch (err) {
-      return { ok: false, detail: describeError(err) }
+      drawer.planError = describeError(err)
+    } finally {
+      drawer.planBusy = false
+    }
+  }
+
+  function backToDetail(): void {
+    drawer.step = 'detail'
+    drawer.plan = null
+    drawer.planError = null
+  }
+
+  async function executeCleanPlan(): Promise<CleanOutcome> {
+    const plan = drawer.plan
+    if (!plan) return { ok: false, cleaned: 0, skipped: 0, failed: 0, groupRemoved: false, detail: '还没有清理计划' }
+    const items = (plan.items ?? []) as Array<{ allowed?: boolean; status?: string }>
+    const executable = items.filter((it) => it.allowed !== false && it.status !== 'blocked').length
+    const skipped = items.length - executable
+    if (!executable) return { ok: false, cleaned: 0, skipped, failed: 0, groupRemoved: false, detail: '没有可清理的文件' }
+    drawer.planBusy = true
+    drawer.planError = null
+    try {
+      const result = await api.clean.execute({ plan_id: plan.plan_id })
+      const cleaned = Number(result?.success_count ?? 0)
+      const failed = Number(result?.failed_count ?? 0)
+      backToDetail()
+      const groupRemoved = (await refreshDrawer()) === 'gone'
+      void loadGroups()
+      const ok = failed === 0 && cleaned > 0
+      return { ok, cleaned, skipped, failed, groupRemoved, ...(ok ? {} : { detail: `${failed} 个文件清理失败` }) }
+    } catch (err) {
+      drawer.planError = describeError(err)
+      return { ok: false, cleaned: 0, skipped, failed: executable, groupRemoved: false, detail: describeError(err) }
+    } finally {
+      drawer.planBusy = false
     }
   }
 
@@ -538,6 +674,8 @@ export const useDedupStore = defineStore('dedup', () => {
     scan,
     groups,
     drawer,
+    media,
+    snapshotScan,
     monitor,
     settings,
     kpi,
@@ -559,9 +697,11 @@ export const useDedupStore = defineStore('dedup', () => {
     // drawer
     openGroup,
     closeDrawer,
+    refreshDrawer,
     toggleSelect,
-    cleanFiles,
-    cleanSelected,
+    previewClean,
+    executeCleanPlan,
+    backToDetail,
     // monitor
     loadMonitorConfig,
     saveMonitorConfig,

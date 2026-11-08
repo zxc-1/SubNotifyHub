@@ -67,6 +67,7 @@ _NO_SCHEMA_ROUTES = {
     ("POST", "/api/dedup/select/preview"),
     ("GET", "/api/dedup/export/csv"),
     ("GET", "/api/dedup/poster"),
+    ("GET", "/api/dedup/groups/media/image"),
 }
 _SSE_ROUTE = ("GET", "/api/dedup/scan/{task_id}/sse")
 
@@ -164,17 +165,19 @@ def test_dedup_route_inventory_and_response_model_contract() -> None:
     routes = _dedup_api_routes()
     route_keys = {_route_key(route) for route in routes}
 
-    # baseline: whitelist(#210) 删除后现存 48 条 dedup 路由, 其中 44 条带显式 response_model
-    assert len(routes) == 48
-    assert sum(isinstance(route, DedupAPIRoute) for route in routes) == 48
-    assert _count_explicit_response_model_decorators() == 44
+    # baseline: whitelist(#210) 删除后 48 条 dedup 路由 + POST /groups/media（重复组媒体信息懒加载）
+    # + GET /groups/media/image（海报懒加载重定向，无 schema）= 50 条, 其中 46 处显式写了 response_model
+    assert len(routes) == 50
+    assert sum(isinstance(route, DedupAPIRoute) for route in routes) == 50
+    assert _count_explicit_response_model_decorators() == 46
 
     assert _SSE_ROUTE in route_keys
     assert _NO_SCHEMA_ROUTES <= route_keys
+    assert ("POST", "/api/dedup/groups/media") in route_keys
 
     no_schema_routes = {_route_key(route) for route in routes if route.response_model is None}
     assert no_schema_routes == _NO_SCHEMA_ROUTES
-    assert sum(route.response_model is not None for route in routes) == 44
+    assert sum(route.response_model is not None for route in routes) == 45
 
     sse_route = next(route for route in routes if _route_key(route) == _SSE_ROUTE)
     assert sse_route.response_model is Any
@@ -336,6 +339,7 @@ def test_groups_no_result_envelope_baseline(monkeypatch: pytest.MonkeyPatch) -> 
                 },
                 "index_status": "stale",
                 "task_id": kwargs["task_id"],
+                "snapshot_summary": {"groups": 0, "files": 0, "reclaimable_size": 0, "by_media_type": {}},
             }
 
     monkeypatch.setattr(dedup_module, "get_index_service", lambda: _IndexService(), raising=False)
@@ -347,10 +351,25 @@ def test_groups_no_result_envelope_baseline(monkeypatch: pytest.MonkeyPatch) -> 
     _assert_success_envelope(payload)
     _assert_data_keys(
         payload,
-        {"groups", "total_count", "page", "page_size", "total_pages", "sort_by", "sort_order", "filters", "index_status", "task_id"},
+        {"groups", "total_count", "page", "page_size", "total_pages", "sort_by", "sort_order", "filters", "index_status", "task_id", "snapshot_summary"},
     )
-    # filters 子对象顶层键也是契约一部分
+    # filters / snapshot_summary 子对象顶层键也是契约一部分
     assert set(payload["data"]["filters"].keys()) == {"media_type", "match_type", "path_filter"}
+    assert set(payload["data"]["snapshot_summary"].keys()) == {"groups", "files", "reclaimable_size", "by_media_type"}
+
+
+def test_group_media_unmatched_envelope_baseline() -> None:
+    """``POST /groups/media`` 非 TMDB media_id 走本地短路 (零 stub、不发网络), ``data`` 固定 1 键 ``items``,
+    每个 item 固定 7 键。"""
+    with _make_client() as client:
+        response = client.post("/admin/api/dedup/groups/media", json={"media_ids": ["code:SSIS-123"]})
+    assert response.status_code == 200
+    payload = response.json()
+    _assert_success_envelope(payload)
+    _assert_data_keys(payload, {"items"})
+    item = payload["data"]["items"]["code:SSIS-123"]
+    assert set(item.keys()) == {"matched", "kind", "title", "year", "rating", "poster_url", "backdrop_url"}
+    assert item["matched"] is False
 
 
 # ============================================================================

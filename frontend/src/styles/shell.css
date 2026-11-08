@@ -174,14 +174,17 @@ html {
   scrollbar-width: thin;
 }
 
+/* .m-page：媒体管理重设计后的页面根（features/media/media.css），与 legacy 页面根同等对待 */
 html:has(body .legacy-page-config),
 html:has(body .legacy-page-crawler),
 html:has(body .legacy-page-dedup),
 html:has(body .legacy-page-hotlist),
+html:has(body .m-page),
 body:has(.legacy-page-config),
 body:has(.legacy-page-crawler),
 body:has(.legacy-page-dedup),
-body:has(.legacy-page-hotlist) {
+body:has(.legacy-page-hotlist),
+body:has(.m-page) {
   scrollbar-width: none;
   -ms-overflow-style: none;
 }
@@ -189,8 +192,10 @@ body:has(.legacy-page-hotlist) {
 /* 页面到达文档底部后不再向父级传递触控板/滚轮回弹，避免用户看到“还能继续滚”的空白尾巴。 */
 html:has(body .legacy-page-crawler),
 html:has(body .legacy-page-dedup),
+html:has(body .m-page),
 body:has(.legacy-page-crawler),
-body:has(.legacy-page-dedup) {
+body:has(.legacy-page-dedup),
+body:has(.m-page) {
   overscroll-behavior-y: none;
 }
 
@@ -198,10 +203,12 @@ html:has(body .legacy-page-config)::-webkit-scrollbar,
 html:has(body .legacy-page-crawler)::-webkit-scrollbar,
 html:has(body .legacy-page-dedup)::-webkit-scrollbar,
 html:has(body .legacy-page-hotlist)::-webkit-scrollbar,
+html:has(body .m-page)::-webkit-scrollbar,
 body:has(.legacy-page-config)::-webkit-scrollbar,
 body:has(.legacy-page-crawler)::-webkit-scrollbar,
 body:has(.legacy-page-dedup)::-webkit-scrollbar,
-body:has(.legacy-page-hotlist)::-webkit-scrollbar {
+body:has(.legacy-page-hotlist)::-webkit-scrollbar,
+body:has(.m-page)::-webkit-scrollbar {
   display: none;
 }
 
