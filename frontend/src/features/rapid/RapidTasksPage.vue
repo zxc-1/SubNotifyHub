@@ -1,95 +1,111 @@
 <script setup lang="ts">
-// features/rapid/RapidTasksPage.vue —— 秒传任务监控主页
-// 复用 dedup 页面外壳（.legacy-page-dedup）+ 媒体管理共享页头（MediaShell）+ 自有列表/筛选/抽屉。
-
+// features/rapid/RapidTasksPage.vue —— 秒传任务
+// 「全部」分三区，各区按状态单独向后端取数、各自「加载更多」（store.sections）：
+//   进行中：紧凑行，同一批量聚合成一行；需要处理：失败 / 等待确认卡片；最近完成：海报网格。
+// 只看一种状态时只显示对应的区。页头：齿轮直达配置页的秒传面板，主按钮「新建转存」。
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { storeToRefs } from 'pinia'
-import { useRapidStore } from './store'
-import {
-  RAPID_CARD_GAP,
-  RAPID_CARD_HEIGHT,
-  RAPID_CARD_HEIGHT_NARROW,
-  RAPID_CARD_NARROW_QUERY,
-} from './utils'
-import { useToast } from '@/composables/useToast'
+import EmptyState from '@/components/EmptyState.vue'
+import ErrorCard from '@/components/ErrorCard.vue'
+import Icon from '@/components/Icon.vue'
+import LoadingCard from '@/components/LoadingCard.vue'
 import { useConfirm } from '@/composables/useConfirm'
-import { useVirtualList } from '@/composables/useVirtualList'
-import AsyncState from '@/components/AsyncState.vue'
-
-import RapidToolbar from './components/RapidToolbar.vue'
-import RapidTaskCard from './components/RapidTaskCard.vue'
-import RapidTaskDetail from './components/RapidTaskDetail.vue'
-import RapidShareSelection from './components/RapidShareSelection.vue'
+import { useToast } from '@/composables/useToast'
 import MediaShell from '@/features/media/components/MediaShell.vue'
+import { useRapidStore } from './store'
+import type { StatusFilter } from './types'
+import type { SectionKey } from './utils'
+import { groupActive } from './rapidView'
+import RapidAttentionCard from './components/RapidAttentionCard.vue'
+import RapidBatchRow from './components/RapidBatchRow.vue'
+import RapidDoneItem from './components/RapidDoneItem.vue'
+import RapidNewTransferDrawer from './components/RapidNewTransferDrawer.vue'
+import RapidRunRow from './components/RapidRunRow.vue'
+import RapidSection from './components/RapidSection.vue'
+import RapidTaskDetail from './components/RapidTaskDetail.vue'
 
+// 详情抽屉（RapidTaskDetail）还用 legacy 的 .btn / .chip：抽屉根节点带 .legacy-page，样式来自 shared-base.css
 import '@/styles/shared-base.css'
-// 秒传页复用媒体管理页的容器体系（.legacy-page-dedup / .dedup-page / .dedup-inner），
-// 这些规则住在 dedup.css，须显式 import；否则仅在先访问过 dedup 页时靠残留样式生效。
-import '../dedup/dedup.css'
 import './rapid.css'
 
 const store = useRapidStore()
 const toast = useToast()
 const { confirm } = useConfirm()
-const { list, visibleItems } = storeToRefs(store)
-const deletingTaskIds = ref(new Set<string>())
+const { list, sections, media, batchViews, tabCounts } = storeToRefs(store)
 
-// 窄屏卡片会换行变高（rapid.css 同一断点下 --rapid-card-h 变大），虚拟行高必须跟着变，
-// 否则每行都按桌面高度定位，累积偏移会让卡片和滚动位置错开。
-const isNarrow = ref(false)
-let narrowMql: MediaQueryList | null = null
-function syncNarrow(): void {
-  isNarrow.value = !!narrowMql?.matches
+const FILTERS: Array<{ key: StatusFilter; label: string }> = [
+  { key: 'all', label: '全部' },
+  { key: 'running', label: '进行中' },
+  { key: 'waiting', label: '待确认' },
+  { key: 'failed', label: '失败' },
+  { key: 'success', label: '已入库' },
+]
+// 只有需要用户动手的两类在有货时上色
+function filterTone(key: StatusFilter): string | undefined {
+  if (key === 'waiting' && tabCounts.value.waiting > 0) return 'tone-warn'
+  if (key === 'failed' && tabCounts.value.failed > 0) return 'tone-err'
+  return undefined
 }
-const cardHeight = computed(() => (isNarrow.value ? RAPID_CARD_HEIGHT_NARROW : RAPID_CARD_HEIGHT))
 
-const {
-  containerRef: virtualTaskContainerRef,
-  containerStyle: virtualTaskContainerStyle,
-  wrapperStyle: virtualTaskWrapperStyle,
-  visibleItems: virtualTaskItems,
-} = useVirtualList({
-  items: visibleItems,
-  // 卡片高度是固定值，与 RapidTaskCard 的 --rapid-card-h 同源；
-  // 两边一旦漂移，虚拟行的 padding 位移就会和真实卡片错位。
-  itemHeight: cardHeight,
-  itemGap: RAPID_CARD_GAP,
-  overscan: 4,
+// 「全部」时三区各有名字；只看一种状态时区名就是那个筛选
+const SECTION_TITLE: Record<SectionKey, string> = { active: '进行中', attention: '需要处理', done: '最近完成' }
+const SECTION_EMPTY: Record<SectionKey, string> = { active: '没有进行中的任务', attention: '没有需要处理的任务', done: '还没有完成的任务' }
+const FILTER_TITLE: Record<Exclude<StatusFilter, 'all'>, string> = { running: '进行中', waiting: '待确认', failed: '失败', success: '已入库' }
+const FILTER_EMPTY: Record<Exclude<StatusFilter, 'all'>, string> = {
+  running: '没有进行中的任务',
+  waiting: '没有等待确认的任务',
+  failed: '没有失败的任务',
+  success: '还没有已入库的任务',
+}
+
+// 「全部」里空的区不显示（有下一页的除外）；只看一种状态时总是显示那一区，空了写明是哪一类没有
+const viewSections = computed(() => {
+  const f = list.value.filter
+  return sections.value
+    .filter((s) => f !== 'all' || s.items.length > 0 || s.hasMore)
+    .map((s) => ({
+      ...s,
+      title: f === 'all' ? SECTION_TITLE[s.key] : FILTER_TITLE[f],
+      emptyText: f === 'all' ? SECTION_EMPTY[s.key] : FILTER_EMPTY[f],
+    }))
 })
+const nothing = computed(() => list.value.filter === 'all' && viewSections.value.length === 0)
+const activeEntries = computed(() => groupActive(sections.value.find((s) => s.key === 'active')?.items ?? []))
 
-// tab 计数来自后端全量 status_counts（见 store.tabCounts），切换筛选不会塌陷
-const counts = computed(() => store.tabCounts)
-// 本页有实时任务流，页头呼吸点直接用它（等待确认是需要用户处理，不算「正在跑」）
-const rapidLive = computed(() => counts.value.running - counts.value.waiting > 0)
+// 页头 tab 的呼吸点：有在跑的任务（等待确认是要用户处理，计数里本来就分开）
+const rapidLive = computed(() => tabCounts.value.running > 0)
 
-// 最近一次任务状态变更时间：给 hero 一个「系统还在动」的时间锚点。
-const latestUpdatedAt = computed(() => {
-  let newest = 0
-  for (const t of list.value.items) {
-    const ms = Date.parse(String(t.updated_at ?? ''))
-    if (Number.isFinite(ms) && ms > newest) newest = ms
-  }
-  return newest
-})
+const newOpen = ref(false)
 
-async function onRetry(taskId: string): Promise<void> {
+// 正在操作的任务：按钮置灰，避免连点
+const busyIds = ref(new Set<string>())
+async function run(taskId: string, action: () => Promise<unknown>, ok: string, fail: string): Promise<void> {
+  busyIds.value.add(taskId)
   try {
-    await store.retryTask(taskId)
-    toast.success('已重新发起任务')
+    await action()
+    toast.success(ok)
   } catch (err) {
-    toast.error(err instanceof Error ? err.message : '重试失败')
+    toast.error(err instanceof Error ? err.message : fail)
+  } finally {
+    busyIds.value.delete(taskId)
   }
 }
 
-async function onCancel(taskId: string): Promise<void> {
-  try {
-    await store.cancelTask(taskId)
-    toast.success('已请求取消')
-  } catch (err) {
-    toast.error(err instanceof Error ? err.message : '取消失败')
-  }
+function onRetry(taskId: string): Promise<void> {
+  return run(taskId, () => store.retryTask(taskId), '已重新发起任务', '重试失败')
 }
-
+function onCancel(taskId: string): Promise<void> {
+  return run(taskId, () => store.cancelTask(taskId), '已请求取消', '取消失败')
+}
+// 继续入库、删除记录与详情抽屉里同一套确认文案
+async function onConfirm(taskId: string): Promise<void> {
+  const ok = await confirm({
+    title: '继续入库？',
+    message: '继续后将先尝试 115 秒传；未命中则通过 PowerList 传输。',
+    okText: '继续入库',
+  })
+  if (ok) await run(taskId, () => store.confirmTask(taskId), '已确认，任务将继续入库', '确认失败')
+}
 async function onDelete(taskId: string): Promise<void> {
   const ok = await confirm({
     title: '删除失败记录？',
@@ -97,82 +113,160 @@ async function onDelete(taskId: string): Promise<void> {
     okText: '删除记录',
     danger: true,
   })
-  if (!ok) return
-  deletingTaskIds.value.add(taskId)
-  try {
-    await store.deleteTask(taskId)
-    toast.success('已删除失败记录')
-  } catch (err) {
-    toast.error(err instanceof Error ? err.message : '删除失败')
-  } finally {
-    deletingTaskIds.value.delete(taskId)
-  }
+  if (ok) await run(taskId, () => store.deleteTask(taskId), '已删除失败记录', '删除失败')
 }
 
 onMounted(() => {
-  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
-    narrowMql = window.matchMedia(RAPID_CARD_NARROW_QUERY)
-    syncNarrow()
-    narrowMql.addEventListener('change', syncNarrow)
-  }
   void store.loadTasks()
 })
 onBeforeUnmount(() => {
-  narrowMql?.removeEventListener('change', syncNarrow)
-  narrowMql = null
   store.dispose()
 })
 </script>
 
 <template>
-  <div class="legacy-page legacy-page-dedup">
-    <main class="dedup-page">
-      <div class="dedup-inner">
-        <MediaShell :live="{ rapid: rapidLive }" />
-        <section id="page-rapid" class="dedup-tab-panel" role="tabpanel">
-          <RapidToolbar
-            :counts="counts"
-            :active="list.filter"
-            :latest-at="latestUpdatedAt"
-            @change="store.setFilter"
-          />
+  <main class="m-page rapid-page">
+    <div class="m-page-inner">
+      <MediaShell :live="{ rapid: rapidLive }">
+        <template #actions>
+          <RouterLink to="/admin/config?service=rapid" class="m-btn m-btn-ghost rapid-icon-btn" aria-label="秒传来源配置" title="秒传来源配置"><Icon name="sliders" :size="16" /></RouterLink>
+          <button type="button" class="m-btn m-btn-primary" data-test="new-transfer" @click="newOpen = true"><Icon name="plus" :size="15" />新建转存</button>
+        </template>
+      </MediaShell>
 
-          <RapidShareSelection @submitted="store.loadTasks()" />
-
-          <AsyncState
-            :loading="list.loading && !list.loaded"
-            :error="list.error"
-            :empty="!visibleItems.length"
-            loading-message="加载任务列表…"
-            empty-title="暂无任务"
-            empty-description="通过 TG 机器人或分享链接提交秒传后，任务会出现在这里。"
-            :retry="() => store.loadTasks()"
+      <div class="m-toolbar rapid-toolbar">
+        <div class="rapid-qf-group" role="group" aria-label="按状态筛选">
+          <button
+            v-for="f in FILTERS"
+            :key="f.key"
+            type="button"
+            class="m-qf"
+            :class="[{ 'is-active': list.filter === f.key }, filterTone(f.key)]"
+            :aria-pressed="list.filter === f.key"
+            @click="store.setFilter(f.key)"
           >
-            <div
-              ref="virtualTaskContainerRef"
-              class="rapid-task-list rapid-task-list-virtual"
-              :style="virtualTaskContainerStyle"
-            >
-              <div class="rapid-task-list-virtual-inner" :style="virtualTaskWrapperStyle">
-                <RapidTaskCard
-                  v-for="{ index, data: t } in virtualTaskItems"
-                  :key="t.task_id"
-                  :task="t"
-                  :media="store.media[t.task_id] ?? null"
-                  :busy="deletingTaskIds.has(t.task_id)"
-                  :data-index="index"
-                  @open="store.openTask"
-                  @retry="onRetry"
-                  @cancel="onCancel"
-                  @delete="onDelete"
-                />
-              </div>
-            </div>
-          </AsyncState>
-        </section>
+            {{ f.label }}<span class="m-qf-n m-num">{{ tabCounts[f.key] }}</span>
+          </button>
+        </div>
       </div>
-    </main>
+
+      <ErrorCard v-if="list.error" :message="list.error" :retry="() => store.loadTasks()" />
+      <LoadingCard v-if="list.loading && !list.loaded" message="加载任务列表…" />
+      <template v-else-if="list.loaded">
+        <EmptyState v-if="nothing" class="rapid-empty" icon="link" title="还没有转存任务" description="粘贴网盘分享链接新建转存，或者在 Telegram 机器人里发送分享链接；提交后任务会出现在这里。">
+          <button type="button" class="m-btn m-btn-primary m-btn-sm" @click="newOpen = true"><Icon name="plus" :size="14" />新建转存</button>
+        </EmptyState>
+
+        <RapidSection
+          v-for="s in viewSections"
+          :key="s.key"
+          :section-key="s.key"
+          :title="s.title"
+          :total="s.total"
+          :shown="s.items.length"
+          :has-more="s.hasMore"
+          :loading-more="s.loadingMore"
+          :empty-text="s.emptyText"
+          @more="store.loadMore(s.key)"
+        >
+          <ul v-if="s.key === 'active'" class="rapid-run-list m-card">
+            <template v-for="e in activeEntries" :key="e.kind === 'batch' ? `batch:${e.batchId}` : e.task.task_id">
+              <RapidBatchRow
+                v-if="e.kind === 'batch'"
+                :batch-id="e.batchId"
+                :tasks="e.tasks"
+                :view="batchViews[e.batchId] ?? null"
+                :media="media"
+                :busy-ids="busyIds"
+                @open="store.openTask"
+                @cancel="onCancel"
+              />
+              <RapidRunRow v-else :task="e.task" :media="media[e.task.task_id] ?? null" :busy="busyIds.has(e.task.task_id)" @open="store.openTask" @cancel="onCancel" />
+            </template>
+          </ul>
+          <div v-else-if="s.key === 'attention'" class="rapid-attn-grid">
+            <RapidAttentionCard
+              v-for="t in s.items"
+              :key="t.task_id"
+              :task="t"
+              :media="media[t.task_id] ?? null"
+              :busy="busyIds.has(t.task_id)"
+              @open="store.openTask"
+              @retry="onRetry"
+              @confirm="onConfirm"
+              @cancel="onCancel"
+              @delete="onDelete"
+            />
+          </div>
+          <ul v-else class="rapid-done-grid">
+            <RapidDoneItem v-for="t in s.items" :key="t.task_id" :task="t" :media="media[t.task_id] ?? null" @open="store.openTask" />
+          </ul>
+        </RapidSection>
+      </template>
+    </div>
 
     <RapidTaskDetail />
-  </div>
+    <RapidNewTransferDrawer :open="newOpen" @close="newOpen = false" @submitted="store.loadTasks()" />
+  </main>
 </template>
+
+<style scoped>
+.m-btn.m-btn.rapid-icon-btn {
+  width: 36px;
+  padding: 0;
+  justify-content: center;
+}
+.rapid-toolbar {
+  margin-top: 6px;
+}
+.rapid-qf-group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.m-qf {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.rapid-attn-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.rapid-done-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 18px 14px;
+}
+@media (max-width: 1280px) {
+  .rapid-done-grid {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+}
+@media (max-width: 1024px) {
+  .rapid-attn-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .rapid-done-grid {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+@media (max-width: 768px) {
+  /* 状态按钮一行横向滑动，不换行挤成两行 */
+  .rapid-qf-group {
+    flex: 1 1 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .rapid-qf-group::-webkit-scrollbar {
+    display: none;
+  }
+  .rapid-done-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px 10px;
+  }
+}
+</style>

@@ -1,15 +1,27 @@
+// 新建转存抽屉：粘贴分享链接 → 读取 → 选文件或整目录 → 转存到 115 Cookie 目标。
+// 链接一粘贴就显示认出的网盘（只做展示，真正识别以后端为准）；粘底条写已选几个文件、共多大。
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
-import RapidShareSelection from '@/features/rapid/components/RapidShareSelection.vue'
 
 const http = vi.hoisted(() => ({ list: vi.fn(), selection: vi.fn() }))
 vi.mock('@/features/rapid/api', () => ({ useRapidApi: () => ({ shares: http }) }))
+vi.mock('@/components/Drawer.vue', () => ({
+  default: {
+    props: ['open'],
+    emits: ['close'],
+    template: '<div v-if="open"><slot name="hero" title-id="t" /><slot /><slot name="footer" /></div>',
+  },
+}))
+
+const { default: RapidNewTransferDrawer } = await import('@/features/rapid/components/RapidNewTransferDrawer.vue')
+
+const GB = 1024 ** 3
 const entries = [
   { name: 'Movie.mkv', size: 1024, is_dir: false, ref: 'file-ref' },
   { name: 'Series', size: 0, is_dir: true, ref: 'dir-ref' },
 ]
 async function mountBrowser() {
-  const wrapper = mount(RapidShareSelection)
+  const wrapper = mount(RapidNewTransferDrawer, { props: { open: true } })
   await wrapper.get('[name="raw_url"]').setValue('https://share.test/id')
   await wrapper.get('[name="password"]').setValue('code')
   await wrapper.get('[data-test="list-share"]').trigger('submit')
@@ -23,7 +35,7 @@ beforeEach(() => {
     { task_id: 't-1', kind: 'task', status: 'pending', accepted_at: '' },
   ])
 })
-describe('RapidShareSelection', () => {
+describe('RapidNewTransferDrawer', () => {
   it('浏览分享并将所选文件提交至 115 Cookie 目标', async () => {
     const wrapper = await mountBrowser()
     expect(http.list).toHaveBeenCalledWith(
@@ -86,5 +98,41 @@ describe('RapidShareSelection', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('提交失败')
     expect(wrapper.text()).not.toContain('secret')
+  })
+
+  it('粘贴链接即显示认出的网盘；认不出不显示', async () => {
+    const wrapper = mount(RapidNewTransferDrawer, { props: { open: true } })
+    expect(wrapper.find('.nt-source').exists()).toBe(false)
+    await wrapper.get('[name="raw_url"]').setValue('https://pan.quark.cn/s/5c1f0a7e9b2d')
+    expect(wrapper.get('.nt-source').text()).toBe('夸克')
+    await wrapper.get('[name="raw_url"]').setValue('https://share.test/id')
+    expect(wrapper.find('.nt-source').exists()).toBe(false)
+  })
+
+  it('目录行没有勾选框，只有「进入」和「整目录转存」；粘底条写已选几个文件、共多大', async () => {
+    http.list.mockResolvedValue({
+      entries: [
+        { name: 'Extras', size: 0, is_dir: true, ref: 'd1' },
+        { name: 'Dune.Part.Two.2160p.mkv', size: 68.7 * GB, is_dir: false, ref: 'f1' },
+        { name: 'Dune.Part.Two.1080p.mkv', size: 9.8 * GB, is_dir: false, ref: 'f2' },
+      ],
+      total: 3,
+    })
+    const wrapper = await mountBrowser()
+    expect(wrapper.find('[data-ref="d1"] input[type="checkbox"]').exists()).toBe(false)
+    expect(wrapper.get('[data-ref="d1"] [data-test="enter-directory"]').attributes('aria-label')).toBe('打开目录 Extras')
+    expect(wrapper.get('[data-ref="d1"] [data-test="submit-directory"]').text()).toBe('整目录转存')
+    expect(wrapper.get('.nt-crumb').text()).toContain('分享根目录')
+    expect(wrapper.get('.nt-crumb').text()).toContain('3 项')
+
+    const sum = () => wrapper.get('.nt-sum').text()
+    expect(sum()).toContain('勾选要转存的文件')
+    expect(wrapper.get('[data-test="submit-files"]').attributes('disabled')).toBeDefined()
+    await wrapper.get('[data-ref="f1"] input[type="checkbox"]').setValue(true)
+    await wrapper.get('[data-ref="f2"] input[type="checkbox"]').setValue(true)
+    expect(sum()).toBe('已选 2 个文件 · 78.5 GB')
+    expect(wrapper.get('[data-ref="f1"]').classes()).toContain('is-on')
+    expect(wrapper.get('[data-ref="d1"]').classes()).not.toContain('is-on')
+    expect(wrapper.get('[data-test="submit-files"]').attributes('disabled')).toBeUndefined()
   })
 })

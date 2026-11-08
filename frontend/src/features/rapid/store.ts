@@ -15,12 +15,14 @@ import type {
   StatusFilter,
 } from './types'
 import {
-  filterToQuery,
   isRunningTask,
   isTerminalTask,
-  matchesFilter,
+  sectionOf,
+  sectionQueries,
   tabCountsFrom,
   taskFileName,
+  type SectionKey,
+  type SectionQuery,
 } from './utils'
 
 function isAbort(err: unknown): boolean {
@@ -43,8 +45,48 @@ function attemptContextChanged(previous: RapidTaskView, fresh: RapidTaskView): b
   )
 }
 
+function updatedMs(t: RapidTaskView): number {
+  const ms = Date.parse(String(t.updated_at ?? ''))
+  return Number.isFinite(ms) ? ms : 0
+}
+
+function createdMs(t: RapidTaskView): number {
+  const ms = Date.parse(String(t.created_at ?? ''))
+  return Number.isFinite(ms) ? ms : 0
+}
+
+// 与后端 _page_order(desc) 同序：created_at 降序，同一时刻按 task_id 降序
+function byNewest(a: RapidTaskView, b: RapidTaskView): number {
+  return createdMs(b) - createdMs(a) || (a.task_id < b.task_id ? 1 : a.task_id > b.task_id ? -1 : 0)
+}
+
+// 同一任务的两份视图：实时推送可能比在途的列表请求新，取更新时间较新的那份
+function newer(existing: RapidTaskView, incoming: RapidTaskView): RapidTaskView {
+  return updatedMs(existing) > updatedMs(incoming) ? existing : incoming
+}
+
+/** 整页重载：以这次取回的为准（按 task_id 去重），之前已有的同一任务若更新，保留之前那份 */
+function replaceTasks(previous: RapidTaskView[], incoming: RapidTaskView[]): RapidTaskView[] {
+  const prev = new Map(previous.map((t) => [t.task_id, t]))
+  const out = new Map<string, RapidTaskView>()
+  for (const t of incoming) {
+    const seen = out.get(t.task_id) ?? prev.get(t.task_id)
+    out.set(t.task_id, seen ? newer(seen, t) : t)
+  }
+  return [...out.values()]
+}
+
+/** 加载更多：追加没见过的任务；已经在列表里的（可能已换区）取较新的那份 */
+function appendTasks(current: RapidTaskView[], incoming: RapidTaskView[]): RapidTaskView[] {
+  const out = new Map(current.map((t) => [t.task_id, t]))
+  for (const t of incoming) {
+    const seen = out.get(t.task_id)
+    out.set(t.task_id, seen ? newer(seen, t) : t)
+  }
+  return [...out.values()]
+}
+
 const POLL_INTERVAL_MS = 2000
-const DEFAULT_LIMIT = 50
 // 所有秒传任务状态变更都推到这一个频道（与后端 core/websocket/channels.py 的 RAPID_TASKS 对齐）。
 const RAPID_TASKS_CHANNEL = 'rapid.tasks'
 // 媒体解析单批上限（与后端 RapidMediaResolveRequest 的 max_length=50 对齐）。
@@ -56,14 +98,16 @@ export const useRapidStore = defineStore('rapid', () => {
   const ws = useWebSocket()
 
   // —— 列表状态 ——
+  // items 是各区已加载任务的并集（按 task_id 去重）；分区由状态派生，任务变状态时自动换区
   const list = reactive({
     items: [] as RapidTaskView[],
-    nextCursor: null as string | null,
+    nextCursor: { active: null, attention: null, done: null } as Record<SectionKey, string | null>,
     filter: 'all' as StatusFilter,
     loading: false,
     error: null as string | null,
     loaded: false,
   })
+  const loadingMore = reactive<Record<SectionKey, boolean>>({ active: false, attention: false, done: false })
   // 全量任务按状态计数（后端 status_counts），tab 计数据此汇总，不随当前筛选塌陷
   const statusCounts = ref<Record<string, number>>({})
   const tabCounts = computed(() => tabCountsFrom(statusCounts.value))
@@ -88,6 +132,31 @@ export const useRapidStore = defineStore('rapid', () => {
   // 已请求过（含在途/失败）的 task_id：失败不自动重试，避免 TMDB 不可用时反复打后端。
   const _mediaRequested = new Set<string>()
 
+  // —— 批量视图（batch_id → RapidBatchView）：进行中区的批量行按它画分段计数；取不到时按已加载的子任务汇总 ——
+  const batchViews = ref<Record<string, RapidBatchView>>({})
+  const _batchInflight = new Set<string>()
+
+  async function refreshBatch(batchId: string): Promise<void> {
+    if (_batchInflight.has(batchId)) return
+    _batchInflight.add(batchId)
+    try {
+      const view = await api.batches.get(batchId)
+      if (view && typeof view === 'object') batchViews.value = { ...batchViews.value, [batchId]: view }
+    } catch (err) {
+      // 纯展示：取不到就按已加载的子任务汇总
+      if (!isAbort(err)) console.warn('rapid batch view load failed:', err)
+    } finally {
+      _batchInflight.delete(batchId)
+    }
+  }
+
+  function ensureBatchViews(): Promise<unknown> {
+    const ids = new Set(
+      list.items.filter((t) => t.batch_id && sectionOf(String(t.status)) === 'active').map((t) => t.batch_id as string),
+    )
+    return Promise.all([...ids].filter((id) => !batchViews.value[id]).map((id) => refreshBatch(id)))
+  }
+
   async function loadMediaFor(tasks: RapidTaskView[]): Promise<void> {
     const pending = tasks.filter((t) => !_mediaRequested.has(t.task_id))
     if (!pending.length) return
@@ -108,11 +177,19 @@ export const useRapidStore = defineStore('rapid', () => {
     }
   }
 
-  // 按筛选展示的列表（running/all 走前端过滤）
-  const visibleItems = ref<RapidTaskView[]>([])
-  function recomputeVisible(): void {
-    visibleItems.value = list.items.filter((t) => matchesFilter(String(t.status), list.filter))
-  }
+  // —— 分区：当前筛选下要显示的区，每区的任务（最新在前，与后端 created_at desc 同序）、全量计数、能否加载更多 ——
+  const queries = computed<SectionQuery[]>(() => sectionQueries(list.filter))
+  const sections = computed(() =>
+    queries.value.map((q) => ({
+      key: q.key,
+      items: list.items.filter((t) => q.statuses.includes(String(t.status))).sort(byNewest),
+      total: q.statuses.reduce((n, s) => n + (statusCounts.value[s] ?? 0), 0),
+      hasMore: list.nextCursor[q.key] != null,
+      loadingMore: loadingMore[q.key],
+    })),
+  )
+  // 当前筛选下可见的全部任务（按区的顺序拼起来）
+  const visibleItems = computed(() => sections.value.flatMap((s) => s.items))
 
   function hasRunning(): boolean {
     return list.items.some((t) => isRunningTask(String(t.status)))
@@ -120,30 +197,65 @@ export const useRapidStore = defineStore('rapid', () => {
 
   // ============ 列表加载 ============
 
+  // 每次整页重载递增；加载更多的结果回来时代数变了就丢弃，免得把旧筛选的数据并进来
+  let _generation = 0
+
+  async function fetchSection(q: SectionQuery, cursor: string | null, signal?: AbortSignal) {
+    // 最新在前：后端默认按创建时间升序，任务多于一页时新任务（含进行中的）会被挤出列表
+    return api.tasks.list({ limit: q.pageSize, cursor, status: q.statuses.join(','), order: 'desc' }, signal)
+  }
+
   async function loadTasks(): Promise<void> {
     _listAbort?.abort()
     _listAbort = new AbortController()
+    const generation = ++_generation
+    const plan = queries.value
     list.loading = true
     list.error = null
     try {
-      // 最新在前：后端默认按创建时间升序，任务多于一页时新任务（含进行中的）会被挤出列表
-      const page = await api.tasks.list(
-        { limit: DEFAULT_LIMIT, status: filterToQuery(list.filter), order: 'desc' },
-        _listAbort.signal,
+      const pages = await Promise.all(plan.map((q) => fetchSection(q, null, _listAbort!.signal)))
+      const wanted = new Set(plan.flatMap((q) => q.statuses))
+      list.items = replaceTasks(
+        list.items,
+        pages.flatMap((p) => (p.items ?? []).filter((t) => wanted.has(String(t.status)))),
       )
-      list.items = page.items ?? []
-      list.nextCursor = page.next_cursor ?? null
-      statusCounts.value = page.status_counts ?? {}
+      for (const key of ['active', 'attention', 'done'] as const) list.nextCursor[key] = null
+      plan.forEach((q, i) => (list.nextCursor[q.key] = pages[i].next_cursor ?? null))
+      statusCounts.value = pages.at(-1)?.status_counts ?? {}
       list.loaded = true
-      recomputeVisible()
       appStore.markSynced()
       void loadMediaFor(list.items)
+      void ensureBatchViews()
       if (hasRunning()) startRealtime()
       else stopRealtime()
     } catch (err) {
-      if (!isAbort(err)) list.error = describeError(err)
+      if (!isAbort(err) && generation === _generation) list.error = describeError(err)
     } finally {
-      list.loading = false
+      if (generation === _generation) list.loading = false
+    }
+  }
+
+  async function loadMore(key: SectionKey): Promise<void> {
+    const q = queries.value.find((x) => x.key === key)
+    const cursor = list.nextCursor[key]
+    if (!q || cursor == null || loadingMore[key]) return
+    const generation = _generation
+    loadingMore[key] = true
+    try {
+      const page = await fetchSection(q, cursor)
+      if (generation !== _generation) return
+      const wanted = new Set(q.statuses)
+      const fresh = (page.items ?? []).filter((t) => wanted.has(String(t.status)))
+      list.items = appendTasks(list.items, fresh)
+      list.nextCursor[key] = page.next_cursor ?? null
+      if (page.status_counts) statusCounts.value = page.status_counts
+      void loadMediaFor(fresh)
+      void ensureBatchViews()
+      if (hasRunning()) startRealtime()
+    } catch (err) {
+      if (!isAbort(err) && generation === _generation) list.error = describeError(err)
+    } finally {
+      loadingMore[key] = false
     }
   }
 
@@ -177,10 +289,18 @@ export const useRapidStore = defineStore('rapid', () => {
     // 后端 payload 形如 {task: RapidTaskView}；type ∈ {task.created, task.updated}。
     const task = (evt.data?.task ?? null) as RapidTaskView | null
     if (task == null) return
-    patchTask(task)
-    recomputeVisible()
+    // 新建的任务（TG 机器人等别处提交的）直接插进列表，按状态落到对应区；
+    // 列表里没有的 task.updated 不插：可能只是不在已加载的页里，插进来会重复计数
+    if (evt.type === 'task.created' && !list.items.some((t) => t.task_id === task.task_id)) insertTask(task)
+    else patchTask(task)
     void loadMediaFor([task])
     if (!hasRunning()) stopRealtime()
+  }
+
+  function insertTask(task: RapidTaskView): void {
+    list.items = [task, ...list.items]
+    bumpStatusCount(String(task.status), 1)
+    if (task.batch_id && sectionOf(String(task.status)) === 'active') void refreshBatch(task.batch_id)
   }
 
   // ============ Fallback 轮询：只刷新运行中的任务 ============
@@ -215,7 +335,6 @@ export const useRapidStore = defineStore('rapid', () => {
         }
       }),
     )
-    recomputeVisible()
     if (!hasRunning()) stopRealtime()
   }
 
@@ -232,6 +351,8 @@ export const useRapidStore = defineStore('rapid', () => {
     if (idx >= 0 && list.items[idx].status !== fresh.status) {
       bumpStatusCount(String(list.items[idx].status), -1)
       bumpStatusCount(String(fresh.status), 1)
+      // 批量子任务换了状态，批量行的分段计数要跟着变
+      if (fresh.batch_id) void refreshBatch(fresh.batch_id)
     }
     if (idx >= 0) list.items[idx] = fresh
     if (drawer.taskId === fresh.task_id) {
@@ -290,7 +411,6 @@ export const useRapidStore = defineStore('rapid', () => {
     await api.tasks.retry(taskId)
     const fresh = await api.tasks.get(taskId)
     patchTask(fresh)
-    recomputeVisible()
     if (isRunningTask(String(fresh.status)) || fresh.status === 'pending') startRealtime()
   }
 
@@ -298,14 +418,12 @@ export const useRapidStore = defineStore('rapid', () => {
     await api.tasks.confirm(taskId)
     const fresh = await api.tasks.get(taskId)
     patchTask(fresh)
-    recomputeVisible()
     if (isRunningTask(String(fresh.status)) || fresh.status === 'pending') startRealtime()
   }
 
   async function cancelTask(taskId: string): Promise<void> {
     const updated = await api.tasks.cancel(taskId)
     patchTask(updated)
-    recomputeVisible()
     if (isTerminalTask(String(updated.status)) && !hasRunning()) {
       stopRealtime()
     }
@@ -321,7 +439,6 @@ export const useRapidStore = defineStore('rapid', () => {
     media.value = nextMedia
     _mediaRequested.delete(taskId)
     if (drawer.taskId === taskId) closeDrawer()
-    recomputeVisible()
     if (!hasRunning()) stopRealtime()
   }
 
@@ -353,10 +470,13 @@ export const useRapidStore = defineStore('rapid', () => {
     list,
     drawer,
     media,
+    sections,
     visibleItems,
+    batchViews,
     statusCounts,
     tabCounts,
     loadTasks,
+    loadMore,
     loadMediaFor,
     setFilter,
     openTask,

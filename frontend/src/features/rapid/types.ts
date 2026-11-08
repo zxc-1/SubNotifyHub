@@ -221,7 +221,7 @@ export type RapidShareSelectionReceipt = RapidSubmitReceipt[] | RapidBatchSubmit
 
 // ============ 列表筛选 ============
 
-export type StatusFilter = 'all' | 'running' | 'failed' | 'success'
+export type StatusFilter = 'all' | 'running' | 'waiting' | 'failed' | 'success'
 
 // ============ 媒体信息装饰（POST /media/resolve，纯展示） ============
 
@@ -273,6 +273,20 @@ export const ERROR_MESSAGES: Record<string, string> = {
   OPENLIST_AUTH_FAILED: '历史任务的来源授权失败',
   OPENLIST_DYNAMIC_STORAGE_CREATE_FAILED: '历史任务的临时来源创建失败',
   OPENLIST_RESPONSE_INVALID: '历史任务的来源响应异常',
+  // 凭据与来源网盘的常见失败：后端只给英文原因，这里说清是哪一方出了问题
+  TARGET_AUTH_MISSING: '115 Cookie 未填写或已失效',
+  NATIVE_ACCOUNT_UNAVAILABLE: '没有可用的来源网盘账号，请先登录这个来源',
+  NATIVE_AUTH_REQUIRED: '来源网盘登录已失效，请重新登录这个来源',
+  NATIVE_PROVIDER_UNAVAILABLE: '来源网盘暂时连不上，请稍后重试',
+  NATIVE_PROVIDER_UPSTREAM_FAILED: '来源网盘服务出错，请稍后重试',
+  NATIVE_PROVIDER_RATE_LIMITED: '来源网盘限制了请求频率，请稍后重试',
+  NATIVE_PROVIDER_RESPONSE_INVALID: '来源网盘返回了无法识别的数据，请稍后重试',
+  NATIVE_SOURCE_RESPONSE_INVALID: '来源网盘返回了无法识别的数据，请稍后重试',
+  NATIVE_CAPTCHA_REQUIRED: '来源网盘要求输入验证码，暂时无法自动处理，请稍后重试',
+  NATIVE_DOWNLOAD_CAPABILITY_UNAVAILABLE: '没有拿到源文件的下载地址，请稍后重试',
+  NATIVE_SOURCE_METADATA_CHANGED: '分享里的文件已经变了，请重新提交分享链接',
+  NATIVE_SELECTION_LOCATOR_NOT_FOUND: '分享里找不到所选文件，请重新选择后提交',
+  TARGET_UPLOAD_VERIFY_FAILED: '115 上的文件核验没有通过，请到 115 确认文件是否完整',
 }
 
 export function translateError(code: string | null | undefined, message?: string | null): string {
