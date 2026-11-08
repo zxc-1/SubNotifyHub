@@ -217,3 +217,51 @@ async def test_a_forced_stop_whose_deadletters_could_not_be_written_says_so(unwr
     assert any("队列里有通知写死信失败" in m for m in messages), "还在队列里的那 10 条"
     assert not any("已写入死信文件" in m for m in messages), "没写进去就不能说已写入"
     assert worker.deadletter_queued_after_forced_stop() == 0, "队列已经清空：再调一次什么都不剩"
+
+
+@pytest.mark.asyncio
+async def test_stop_gives_up_draining_after_the_time_limit_and_keeps_the_rest(dl_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # 正常停止会等队列发完，以前没有上限：卡住或队列很长时 Docker 到点 SIGKILL，剩下的既没发也没进死信。
+    # 现在排空有时限（和 docker-compose 的 stop_grace_period 配套），到点取消，交给上面那套死信。
+    import notifier.worker_lifecycle as lifecycle
+    from notifier.worker import NotificationWorker
+
+    monkeypatch.setattr(lifecycle, "STOP_DRAIN_TIMEOUT_SEC", 0.2)
+    handler = _HangingHandler()
+    worker = NotificationWorker(handler=handler)
+    await worker.start()
+    for index in range(3):
+        assert (await worker.enqueue(_content(index))).ok is True
+    await asyncio.wait_for(handler.started.wait(), timeout=2)
+
+    await asyncio.wait_for(worker.stop(), timeout=5)
+
+    assert all(task.done() for task in worker._workers)
+    by_reason: dict[str, list[str]] = {}
+    for record in _deadletters(dl_dir):
+        by_reason.setdefault(record["reason"], []).append(record["payload"]["text"])
+    assert by_reason == {
+        "worker_cancelled_in_flight": ["📺 第 0 条通知"],
+        "worker_stopped_queued": ["📺 第 1 条通知", "📺 第 2 条通知"],
+    }
+
+
+@pytest.mark.asyncio
+async def test_stop_still_waits_for_a_queue_that_drains_within_the_limit(dl_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import notifier.worker_lifecycle as lifecycle
+    from notifier.worker import NotificationWorker
+
+    warned: list[str] = []
+    monkeypatch.setattr(lifecycle.biz, "warn", lambda message, **_fields: warned.append(message))
+    handler = _HangingHandler()
+    handler.release.set()
+    worker = NotificationWorker(handler=handler)
+    await worker.start()
+    for index in range(3):
+        assert (await worker.enqueue(_content(index))).ok is True
+
+    await asyncio.wait_for(worker.stop(), timeout=5)
+
+    assert handler.handled == [f"📺 第 {index} 条通知" for index in range(3)]
+    assert _deadletters(dl_dir) == []
+    assert warned == []
