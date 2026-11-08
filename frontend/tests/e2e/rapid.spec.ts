@@ -130,12 +130,15 @@ test.describe('admin_rapid 业务流程', () => {
         const status = url.searchParams.get('status')
         listStatuses.push(status)
         const liveTasks = TASKS.filter((task) => !deletedTaskIds.has(task.task_id))
-        const items =
-          status === 'failed' ? liveTasks.filter((task) => task.status === 'failed') : liveTasks
+        // 与后端合同一致：status 可为逗号分隔多值；status_counts 按全量统计，不受筛选影响
+        const wanted = status ? new Set(status.split(',')) : null
+        const items = wanted ? liveTasks.filter((task) => wanted.has(task.status)) : liveTasks
+        const status_counts: Record<string, number> = {}
+        for (const task of liveTasks) status_counts[task.status] = (status_counts[task.status] ?? 0) + 1
         return route.fulfill({
           status: 200,
           contentType: 'application/json',
-          body: JSON.stringify({ success: true, data: { items, next_cursor: null } }),
+          body: JSON.stringify({ success: true, data: { items, next_cursor: null, status_counts } }),
         })
       }
       if (matchTask) {

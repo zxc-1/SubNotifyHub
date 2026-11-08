@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Literal, Optional, cast
 
 from core.suppress import suppress
-from core.time_utils import parse_iso_datetime_utc
+from core.time_utils import ensure_utc, parse_iso_datetime_utc
 from services.dedup.models import (
     DuplicateMatch,
     MediaFile,
@@ -375,14 +375,32 @@ class IngestMonitor:
         Returns:
             监控日志列表（按时间倒序）
         """
+        logs, _total = await self.get_log_page(limit=limit, fail_fast=fail_fast)
+        return logs
+
+    async def get_log_page(
+        self,
+        limit: int = 50,
+        *,
+        since: Optional[datetime] = None,
+        fail_fast: bool = False,
+    ) -> tuple[List[MonitorLog], int]:
+        """按时间倒序获取监控日志，可选只取 ``since`` 之后（含）的日志。
+
+        先按时间窗过滤再截断；返回 ``(logs, total)``，``total`` 是过滤后、截断前的数量。
+        时间解析与排序共用 ``_monitor_log_time_sort_key``；无法解析时间的日志不落入任何时间窗。
+        """
         await self._ensure_loaded(fail_fast=fail_fast)
-        # 按时间倒序排序
         sorted_logs = sorted(
             self._logs,
             key=_monitor_log_time_sort_key,
             reverse=True,
         )
-        return [_clone_monitor_log(log) for log in sorted_logs[:limit]]
+        if since is not None:
+            # 排序键是 naive UTC，下界统一换算成同一口径再比较。
+            cutoff = ensure_utc(since).replace(tzinfo=None)
+            sorted_logs = [log for log in sorted_logs if _monitor_log_time_sort_key(log) >= cutoff]
+        return [_clone_monitor_log(log) for log in sorted_logs[:limit]], len(sorted_logs)
 
     async def _log_detection(self, match: DuplicateMatch) -> None:
         """记录检测日志"""

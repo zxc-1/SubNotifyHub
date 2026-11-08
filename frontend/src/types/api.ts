@@ -6915,6 +6915,8 @@ export interface operations {
             query?: {
                 /** @description Number of logs to return */
                 limit?: number;
+                /** @description Time window relative to now: 24h | 7d | 30d */
+                range?: string | null;
             };
             header?: never;
             path?: never;
@@ -11115,6 +11117,7 @@ export interface operations {
                 limit?: number;
                 cursor?: string | null;
                 status?: string | null;
+                order?: string;
             };
             header?: never;
             path?: never;

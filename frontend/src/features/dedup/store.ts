@@ -90,6 +90,9 @@ function describeError(err: unknown): string {
   return String(err)
 }
 
+// 入库监控日志单次最多取多少条（后端上限 200）
+const MONITOR_LOG_LIMIT = 200
+
 export const useDedupStore = defineStore('dedup', () => {
   const api = useDedupApi()
   const appStore = useAppStore()
@@ -178,6 +181,7 @@ export const useDedupStore = defineStore('dedup', () => {
   }
 
   function applyScanStatus(status: ScanStatus): void {
+    const wasCompleted = scan.status === 'completed'
     scan.status = status.status
     scan.task_id = status.task_id ?? scan.task_id
     if (status.total != null) scan.total = status.total
@@ -188,6 +192,8 @@ export const useDedupStore = defineStore('dedup', () => {
     if (isTerminalScan(status)) {
       stopScanPolling()
       kpi.last_scan_at = Date.now()
+      // 轮询可能比 WS 先拿到终态；它会取消 WS 订阅，WS 的 completed 分支就不会再触发，所以这里也要刷新。
+      if (status.status === 'completed' && !wasCompleted) void loadGroups()
     }
   }
 
@@ -224,10 +230,14 @@ export const useDedupStore = defineStore('dedup', () => {
     // 后端 payload 形如 {task: ScanTaskStatus.to_dict()}；type = scan.updated。
     const data = (evt.data?.task ?? null) as Record<string, unknown> | null
     if (data == null) return
+    const wasCompleted = scan.status === 'completed'
     _applySseProgress(data)
     const status = String(data.status ?? scan.status)
     scan.status = status
-    if (status === 'completed') {
+    if (status === 'completed' && wasCompleted) {
+      // 轮询已经处理过这个终态并刷新了列表
+      stopScanPolling()
+    } else if (status === 'completed') {
       stopScanPolling()
       kpi.last_scan_at = Date.now()
       void loadGroups()
@@ -305,10 +315,17 @@ export const useDedupStore = defineStore('dedup', () => {
   }
 
   // ----- groups -----
+  // 扫描进行中时，运行中的任务还没有索引，按它的 task_id 查只会拿到空列表；
+  // 这时继续查当前展示的快照（没有的话交给后端取最近一次就绪的快照）。
+  function groupsQueryTaskId(): string | null {
+    const running = !!scan.status && scan.status !== 'idle' && !isTerminalScan(scan as ScanStatus)
+    return running ? groups.task_id : scan.task_id
+  }
+
   async function loadGroups(): Promise<void> {
     groups.loading = true
     groups.error = null
-    const taskId = scan.task_id
+    const taskId = groupsQueryTaskId()
     try {
       const r = await api.groups.list({
         page: groups.page,
@@ -452,7 +469,8 @@ export const useDedupStore = defineStore('dedup', () => {
     monitor.loading = true
     monitor.error = null
     try {
-      const r = await api.monitor.logs({ range: monitor.range, page: 1, page_size: 100 })
+      // 后端按 range 过滤时间窗、按 limit 截断（上限 200），不认 page / page_size
+      const r = await api.monitor.logs({ range: monitor.range, limit: MONITOR_LOG_LIMIT })
       monitor.logs = r.items
       monitor.total = r.total
     } catch (err) {

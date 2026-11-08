@@ -36,6 +36,7 @@ from services.netdisk_rapid.options import RapidBatchOptions, RapidGlobalOptions
 from services.netdisk_rapid.provider_detector import ShareProviderDetector
 from services.netdisk_rapid.provider_registry import connection_provider_id, require_dynamic_openlist_provider
 from services.netdisk_rapid.recovery import resume_pending_and_interrupted
+from services.netdisk_rapid.task_store import TaskStatusFilter
 from services.netdisk_rapid.task_views import attempt_view, batch_view, batch_view_with_items, task_view
 
 TargetType = Literal["115_normal", "115_open"]
@@ -422,9 +423,14 @@ class NetdiskRapidTaskService(NativeTaskServiceMixin, CreationGuardMixin):
         rows, _next = await self.store.list_tasks(limit=limit, cursor=cursor, status=status)
         return tuple(task_view(record) for record in rows)
 
-    async def list_task_page(self, *, limit: int, cursor: str | None = None, status: str | None = None) -> tuple[tuple[RapidTaskView, ...], str | None]:
-        rows, next_cursor = await self.store.list_tasks(limit=limit, cursor=cursor, status=status)
+    async def list_task_page(
+        self, *, limit: int, cursor: str | None = None, status: TaskStatusFilter = None, order: str = "asc"
+    ) -> tuple[tuple[RapidTaskView, ...], str | None]:
+        rows, next_cursor = await self.store.list_tasks(limit=limit, cursor=cursor, status=status, order=order)
         return tuple(task_view(record) for record in rows), next_cursor
+
+    async def count_tasks_by_status(self) -> dict[str, int]:
+        return await self.store.count_tasks_by_status()
 
     async def delete_task(self, task_id: str) -> str:
         record = await self._task_or_raise(task_id)

@@ -108,6 +108,30 @@ async def test_sqlite_matches_memory_time_order_filters_and_cursor_boundaries(tm
         assert await persistent.list_tasks(limit=2, cursor="x", status=None) == await memory.list_tasks(limit=2, cursor="x", status=None)
 
 
+async def test_sqlite_task_pages_match_memory_for_desc_order_status_sets_and_cursor_outside_filter(tmp_path):
+    # 任务列表的 SQL 分页要和内存实现逐页一致：最新在前、多状态筛选、cursor 指向不再命中筛选的任务。
+    memory = AsyncInMemoryNetdiskRapidStore()
+    persistent = PersistentNetdiskRapidStore(tmp_path / "runtime.db")
+    now = datetime(2026, 10, 26, 12, 0, 0, tzinfo=UTC)
+    statuses = [TaskStatus.SUCCESS, TaskStatus.FAILED, TaskStatus.CLEANED, TaskStatus.PENDING, TaskStatus.SUCCESS, TaskStatus.UPLOADING]
+    for store in (memory, persistent):
+        for index, status in enumerate(statuses):
+            await store.create_task(make_task(f"t{index}", created_at=now + timedelta(seconds=index), status=status))
+    for cursor, filter_status, order, limit in (
+        (None, None, "desc", 2),
+        ("t4", None, "desc", 2),
+        (None, ("success", "cleaned"), "desc", 2),
+        ("t4", ("success", "cleaned"), "desc", 1),
+        ("t3", ("success", "cleaned"), "desc", 5),
+        ("t3", ("success", "cleaned"), "asc", 5),
+        (None, (), "desc", 5),
+        ("missing", "success", "desc", 5),
+    ):
+        expected = await memory.list_tasks(limit=limit, cursor=cursor, status=filter_status, order=order)
+        actual = await persistent.list_tasks(limit=limit, cursor=cursor, status=filter_status, order=order)
+        assert actual == expected, (cursor, filter_status, order, limit)
+
+
 @pytest.mark.parametrize("persistent", [False, True])
 async def test_batch_identity_lookup_does_not_scan_task_pages(tmp_path, persistent):
     base_store = PersistentNetdiskRapidStore if persistent else AsyncInMemoryNetdiskRapidStore

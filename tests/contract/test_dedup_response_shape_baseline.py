@@ -266,8 +266,8 @@ def test_monitor_logs_include_log_id_for_actionable_rows(monkeypatch: pytest.Mon
     from services.dedup.models import MonitorLog
 
     class _Monitor:
-        async def get_logs(self, limit: int = 50, *, fail_fast: bool = False):  # noqa: ARG002
-            return [
+        async def get_log_page(self, limit: int = 50, *, since: Any = None, fail_fast: bool = False):  # noqa: ARG002
+            logs = [
                 MonitorLog(
                     log_id="log-actionable-1",
                     timestamp="2026-05-05T00:00:00+00:00",
@@ -281,6 +281,7 @@ def test_monitor_logs_include_log_id_for_actionable_rows(monkeypatch: pytest.Mon
                     result="pending",
                 )
             ]
+            return logs, len(logs)
 
     monkeypatch.setattr(dedup_module, "get_ingest_monitor", lambda: _Monitor())
 

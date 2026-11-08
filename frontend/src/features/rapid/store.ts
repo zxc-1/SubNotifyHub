@@ -2,7 +2,7 @@
 // WebSocket 实时推送（主）+ 轮询兜底
 
 import { defineStore } from 'pinia'
-import { reactive, ref } from 'vue'
+import { computed, reactive, ref } from 'vue'
 import { AbortError } from '@/api/errors'
 import { useWebSocket, type WSEvent } from '@/composables/useWebSocket'
 import { useAppStore } from '@/stores/app'
@@ -14,7 +14,14 @@ import type {
   RapidTaskView,
   StatusFilter,
 } from './types'
-import { filterToQuery, isRunningTask, isTerminalTask, matchesFilter, taskFileName } from './utils'
+import {
+  filterToQuery,
+  isRunningTask,
+  isTerminalTask,
+  matchesFilter,
+  tabCountsFrom,
+  taskFileName,
+} from './utils'
 
 function isAbort(err: unknown): boolean {
   return err instanceof AbortError
@@ -57,6 +64,9 @@ export const useRapidStore = defineStore('rapid', () => {
     error: null as string | null,
     loaded: false,
   })
+  // 全量任务按状态计数（后端 status_counts），tab 计数据此汇总，不随当前筛选塌陷
+  const statusCounts = ref<Record<string, number>>({})
+  const tabCounts = computed(() => tabCountsFrom(statusCounts.value))
 
   // —— 详情抽屉 ——
   const drawer = reactive({
@@ -116,12 +126,14 @@ export const useRapidStore = defineStore('rapid', () => {
     list.loading = true
     list.error = null
     try {
+      // 最新在前：后端默认按创建时间升序，任务多于一页时新任务（含进行中的）会被挤出列表
       const page = await api.tasks.list(
-        { limit: DEFAULT_LIMIT, status: filterToQuery(list.filter) },
+        { limit: DEFAULT_LIMIT, status: filterToQuery(list.filter), order: 'desc' },
         _listAbort.signal,
       )
       list.items = page.items ?? []
       list.nextCursor = page.next_cursor ?? null
+      statusCounts.value = page.status_counts ?? {}
       list.loaded = true
       recomputeVisible()
       appStore.markSynced()
@@ -207,10 +219,20 @@ export const useRapidStore = defineStore('rapid', () => {
     if (!hasRunning()) stopRealtime()
   }
 
+  // 本地状态变化（实时推送 / 删除）同步到计数，避免要等下一次整页刷新才更新
+  function bumpStatusCount(status: string, delta: number): void {
+    const next = (statusCounts.value[status] ?? 0) + delta
+    statusCounts.value = { ...statusCounts.value, [status]: Math.max(0, next) }
+  }
+
   function patchTask(fresh: RapidTaskView | undefined): void {
     if (!fresh) return
     const previousDrawerTask = drawer.taskId === fresh.task_id ? drawer.task : null
     const idx = list.items.findIndex((t) => t.task_id === fresh.task_id)
+    if (idx >= 0 && list.items[idx].status !== fresh.status) {
+      bumpStatusCount(String(list.items[idx].status), -1)
+      bumpStatusCount(String(fresh.status), 1)
+    }
     if (idx >= 0) list.items[idx] = fresh
     if (drawer.taskId === fresh.task_id) {
       drawer.task = fresh
@@ -291,6 +313,8 @@ export const useRapidStore = defineStore('rapid', () => {
 
   async function deleteTask(taskId: string): Promise<void> {
     await api.tasks.delete(taskId)
+    const removed = list.items.find((task) => task.task_id === taskId)
+    if (removed) bumpStatusCount(String(removed.status), -1)
     list.items = list.items.filter((task) => task.task_id !== taskId)
     const nextMedia = { ...media.value }
     delete nextMedia[taskId]
@@ -330,6 +354,8 @@ export const useRapidStore = defineStore('rapid', () => {
     drawer,
     media,
     visibleItems,
+    statusCounts,
+    tabCounts,
     loadTasks,
     loadMediaFor,
     setFilter,

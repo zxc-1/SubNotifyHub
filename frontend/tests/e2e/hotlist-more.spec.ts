@@ -99,6 +99,59 @@ test.describe('admin_hotlist 缺口交互', () => {
     await expect(page.getByText('已取消订阅')).toBeVisible({ timeout: 5_000 })
   })
 
+  test('我的订阅可以用链接添加订阅，失败时弹窗保留并提示', async ({ page }) => {
+    await authAndMock(page)
+
+    const addPayloads: unknown[] = []
+    let failNext = true
+    await page.route('**/admin/api/hotlist/list', async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback()
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(listPayload(false)),
+      })
+    })
+    await page.route('**/admin/api/hotlist/add', async (route) => {
+      if (route.request().method() !== 'POST') return route.fallback()
+      addPayloads.push(JSON.parse(route.request().postData() ?? '{}'))
+      if (failNext) {
+        failNext = false
+        return route.fulfill({
+          status: 400,
+          contentType: 'application/json',
+          body: JSON.stringify({ success: false, error: { code: 'BAD_REQUEST', message: '无法识别的豆瓣链接' } }),
+        })
+      }
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ success: true, data: null }),
+      })
+    })
+
+    await page.goto('/admin/hotlist', { waitUntil: 'domcontentloaded' })
+    await page.getByRole('button', { name: '添加订阅' }).click()
+
+    // 只挂一份弹窗（id 不能重复）
+    await expect(page.locator('#addSubModal')).toHaveCount(1)
+    await expect(page.locator('#addSubChatId')).toHaveValue('123456')
+    await page.locator('#addSubUrl').fill('https://m.douban.com/subject_collection/movie_showing/')
+
+    await page.locator('#addSubModal').getByRole('button', { name: '添加', exact: true }).click()
+    await expect(page.getByText(/添加失败/)).toBeVisible({ timeout: 5_000 })
+    await expect(page.locator('#addSubModal')).toBeVisible()
+
+    await page.locator('#addSubModal').getByRole('button', { name: '添加', exact: true }).click()
+    await expect(page.getByText('添加成功')).toBeVisible({ timeout: 5_000 })
+    await expect(page.locator('#addSubModal')).toHaveCount(0)
+    expect(addPayloads).toHaveLength(2)
+    expect(addPayloads[1]).toMatchObject({
+      chat_id: 123456,
+      url: 'https://m.douban.com/subject_collection/movie_showing/',
+    })
+  })
+
   test('默认规则编辑器切换分组、改字段、放弃和保存', async ({ page }) => {
     await authAndMock(page)
 

@@ -138,6 +138,29 @@ describe('useDedupApi', () => {
     })
   })
 
+  it('groups.list 把 sort=field:dir 拆成后端认的 sort_by / sort_order', async () => {
+    // 后端 GET /groups 只读 sort_by + sort_order（services/dedup/api/groups.py），
+    // 原样发 sort=field:dir 会被忽略，所有排序选项都退化成默认的可释空间降序。
+    const get = vi.fn().mockResolvedValue({ success: true, data: { groups: [], total_count: 0 } })
+    const dedupApi = withApiClient({ get }, () => useDedupApi())
+
+    await dedupApi.groups.list({ page: 1, page_size: 20, sort: 'file_count:desc' })
+    await dedupApi.groups.list({ page: 1, page_size: 20, sort: 'reclaimable_size:asc' })
+
+    expect(get).toHaveBeenNthCalledWith(
+      1,
+      '/admin/api/dedup/groups',
+      { page: 1, page_size: 20, sort_by: 'file_count', sort_order: 'desc' },
+      undefined,
+    )
+    expect(get).toHaveBeenNthCalledWith(
+      2,
+      '/admin/api/dedup/groups',
+      { page: 1, page_size: 20, sort_by: 'reclaimable_size', sort_order: 'asc' },
+      undefined,
+    )
+  })
+
   it('groups.list 解码 MediaHelp shareVideoPlayUrl 的 fileName 作为可读标题', async () => {
     const get = vi.fn().mockResolvedValue({
       success: true,

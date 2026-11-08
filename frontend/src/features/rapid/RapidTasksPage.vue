@@ -10,7 +10,6 @@ import {
   RAPID_CARD_HEIGHT,
   RAPID_CARD_HEIGHT_NARROW,
   RAPID_CARD_NARROW_QUERY,
-  isRunningTask,
 } from './utils'
 import { useToast } from '@/composables/useToast'
 import { useConfirm } from '@/composables/useConfirm'
@@ -58,17 +57,8 @@ const {
   overscan: 4,
 })
 
-const counts = computed(() => {
-  const all = list.value.items.length
-  const running = list.value.items.filter((t) => isRunningTask(String(t.status))).length
-  const failed = list.value.items.filter((t) => t.status === 'failed').length
-  const success = list.value.items.filter(
-    (t) => t.status === 'success' || t.status === 'cleaned',
-  ).length
-  // 等待确认是唯一需要用户动手的状态，hero 单独提出来；它同时也计入 running。
-  const waiting = list.value.items.filter((t) => t.status === 'awaiting_confirmation').length
-  return { all, running, waiting, failed, success }
-})
+// tab 计数来自后端全量 status_counts（见 store.tabCounts），切换筛选不会塌陷
+const counts = computed(() => store.tabCounts)
 
 // 最近一次任务状态变更时间：给 hero 一个「系统还在动」的时间锚点。
 const latestUpdatedAt = computed(() => {

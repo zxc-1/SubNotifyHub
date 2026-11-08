@@ -114,6 +114,8 @@ export interface RapidAttemptView {
 export interface RapidTaskPage {
   items: RapidTaskView[]
   next_cursor: string | null
+  /** 全量任务按状态计数，不受 status / cursor / limit 影响 */
+  status_counts?: Record<string, number>
 }
 
 export interface RapidSubmitReceipt {

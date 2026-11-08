@@ -50,6 +50,9 @@ watch(
   { immediate: true },
 )
 
+// 配置没加载成功时表单里只有默认值，此时保存会把默认值写回后端、覆盖真实配置，所以整表锁住。
+const loaded = computed(() => !!monitor.value.config)
+
 const dirty = computed(() => {
   return (
     current.value.enabled !== initial.value.enabled ||
@@ -71,7 +74,7 @@ function onSlider(e: Event): void {
 }
 
 async function onSave(): Promise<void> {
-  if (!dirty.value || saving.value) return
+  if (!loaded.value || !dirty.value || saving.value) return
   saving.value = true
   try {
     const next: MonitorConfig = {
@@ -108,11 +111,23 @@ onMounted(() => {
         <span v-show="dirty" class="mc-dirty" id="mc-dirty">有未保存改动</span>
       </template>
 
+      <p v-if="!loaded" class="mc-unloaded" role="status">
+        {{ monitor.error ? '监控配置加载失败，暂不能修改。' : '正在加载监控配置…' }}
+        <button
+          v-if="monitor.error"
+          type="button"
+          class="btn btn-ghost btn-sm"
+          @click="store.loadMonitorConfig()"
+        >
+          重试
+        </button>
+      </p>
       <div class="mc-row">
         <label class="form-check">
           <input
             type="checkbox"
             id="mc-enabled"
+            :disabled="!loaded"
             :checked="current.enabled"
             @change="current.enabled = ($event.target as HTMLInputElement).checked"
           />
@@ -130,6 +145,7 @@ onMounted(() => {
             :class="{ active: current.strategy === s.value }"
             :data-value="s.value"
             :title="s.desc"
+            :disabled="!loaded"
             @click="current.strategy = s.value"
           >
             {{ s.label }}
@@ -153,6 +169,7 @@ onMounted(() => {
           max="10"
           step="0.5"
           :value="thresholdTenths"
+          :disabled="!loaded"
           :style="{ '--range-pct': rangePct }"
           @input="onSlider"
         />
@@ -174,7 +191,7 @@ onMounted(() => {
           class="btn btn-primary btn-sm"
           id="mc-save"
           type="button"
-          :disabled="!dirty || saving"
+          :disabled="!loaded || !dirty || saving"
           @click="onSave"
         >
           {{ saving ? '保存中…' : '保存配置' }}
@@ -196,6 +213,18 @@ onMounted(() => {
   justify-content: space-between;
   gap: 12px;
   padding: 6px 0;
+}
+.monitor-config-form .mc-unloaded {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 10px;
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  font-size: var(--fs-sm);
+  color: var(--state-warning);
+  background: color-mix(in srgb, var(--state-warning) 10%, transparent);
 }
 .monitor-config-form .mc-actions {
   display: flex;
