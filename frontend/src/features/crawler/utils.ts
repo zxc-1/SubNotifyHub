@@ -226,6 +226,71 @@ export function ageShort(ts: number | string | null | undefined, now: number = D
   return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}`
 }
 
+export interface PosterDayGroup<T> {
+  key: string
+  /** 完整说法，读屏用：今天 / 昨天 / 11月2日 周一 / 2025年12月31日 / 时间未知 */
+  label: string
+  /** 日历牌上的三段：顶部小字、中间大数字、星期 */
+  top: string
+  big: string
+  weekday: string
+  items: T[]
+}
+
+const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
+
+/**
+ * 海报墙按入库那天分组（本地时区）。只合并相邻的同一天：服务端按时间排序，
+ * 正常每天只出现一段；没有时间的归到最后的「时间未知」。
+ */
+export function groupPostersByDay<T extends { ts?: unknown }>(items: readonly T[], now: number = Date.now()): PosterDayGroup<T>[] {
+  const today = new Date(now)
+  today.setHours(0, 0, 0, 0)
+  const groups: PosterDayGroup<T>[] = []
+  const unknown: T[] = []
+  for (const item of items) {
+    const raw = item.ts
+    const ms = typeof raw === 'number' || typeof raw === 'string' ? toMs(raw) : NaN
+    if (!Number.isFinite(ms) || ms <= 0) {
+      unknown.push(item)
+      continue
+    }
+    const d = new Date(ms)
+    d.setHours(0, 0, 0, 0)
+    const day = `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`
+    const last = groups[groups.length - 1]
+    if (last && last.key.split('#')[0] === day) {
+      last.items.push(item)
+      continue
+    }
+    const diffDays = Math.round((today.getTime() - d.getTime()) / 86_400_000)
+    let label: string
+    if (diffDays === 0) label = '今天'
+    else if (diffDays === 1) label = '昨天'
+    else if (d.getFullYear() === today.getFullYear()) label = `${d.getMonth() + 1}月${d.getDate()}日 ${WEEKDAYS[d.getDay()]}`
+    else label = `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`
+    const repeat = groups.filter((g) => g.key.split('#')[0] === day).length
+    const top =
+      diffDays === 0
+        ? '今天'
+        : diffDays === 1
+          ? '昨天'
+          : d.getFullYear() === today.getFullYear()
+            ? `${d.getMonth() + 1}月`
+            : `${d.getFullYear()}年${d.getMonth() + 1}月`
+    groups.push({
+      key: repeat ? `${day}#${repeat}` : day,
+      label,
+      top,
+      big: String(d.getDate()),
+      weekday: WEEKDAYS[d.getDay()],
+      items: [item],
+    })
+  }
+  if (unknown.length) groups.push({ key: 'unknown', label: '时间未知', top: '时间未知', big: '—', weekday: '', items: unknown })
+  return groups
+}
+
 export type PosterPill = 'lib' | 'queued' | 'failed' | 'delivered'
 
 /** 卡片角标：一张卡最多一个。已入库优先于投递状态；「新」是默认态，不打标。 */

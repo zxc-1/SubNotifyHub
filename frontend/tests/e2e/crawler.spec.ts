@@ -47,7 +47,7 @@ test.describe('admin_crawler 业务流程', () => {
       timeout: 10_000,
     })
 
-    // 区头总数（tab 右侧「共 N 条」取代旧 KPI chips）
+    // 头部大号总数
     await expect(page.locator('#wallCount')).toHaveText('2')
 
     // 初始无筛选时 PosterGrid 应有 2 张海报卡
