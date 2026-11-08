@@ -26,6 +26,9 @@ class _FakeCd2(pb2_grpc.CloudDriveFileSrvServicer):
         self.login_ok = True
         self.login_delay = 0.0
         self.list_delay = 0.0
+        # None：任何目录都在；给了集合：不在里面的目录按真实 CD2 回 NOT_FOUND
+        self.existing_dirs: set[str] | None = None
+        self.fail_paths: dict[str, grpc.StatusCode] = {}
 
     def GetToken(self, request: Any, context: Any) -> Any:
         self.calls.append(("GetToken", request.userName))
@@ -42,6 +45,15 @@ class _FakeCd2(pb2_grpc.CloudDriveFileSrvServicer):
         auth = dict(context.invocation_metadata()).get("authorization", "")
         if auth != f"Bearer {self.token}":
             context.abort(grpc.StatusCode.UNAUTHENTICATED, "invalid token")
+        if request.path in self.fail_paths:
+            context.abort(self.fail_paths[request.path], "forced failure")
+        if self.existing_dirs is not None and request.path not in self.existing_dirs:
+            context.abort(grpc.StatusCode.NOT_FOUND, f'find by path: "{request.path}" not found')
+        if self.existing_dirs is not None:
+            prefix = request.path.rstrip("/") + "/"
+            children = sorted(d[len(prefix) :] for d in self.existing_dirs if d.startswith(prefix) and "/" not in d[len(prefix) :] and d != prefix)
+            yield pb2.SubFilesReply(subFiles=[pb2.CloudDriveFile(name=name, fullPathName=prefix + name) for name in children])
+            return
         yield pb2.SubFilesReply(subFiles=[pb2.CloudDriveFile(name="a.mkv", fullPathName=f"{request.path}/a.mkv")])
 
 
@@ -58,8 +70,8 @@ def fake_cd2():
         server.stop(0)
 
 
-def _grpc_cfg(addr: str, *, token: str = "good-token", default_dir: str = "") -> Cd2Config:
-    return Cd2Config(mode="grpc", base_url="", grpc_addr=addr, token=token, default_dir=default_dir)
+def _grpc_cfg(addr: str, *, token: str = "good-token", default_dir: str = "", auto_mkdir: bool = True) -> Cd2Config:
+    return Cd2Config(mode="grpc", base_url="", grpc_addr=addr, token=token, default_dir=default_dir, auto_mkdir=auto_mkdir)
 
 
 def _cloudapi_cfg(addr: str, *, default_dir: str = "") -> Cd2Config:
@@ -194,3 +206,63 @@ async def test_cloudapi_poll_stops_at_rejected_login(fake_cd2) -> None:
         await cli.aclose()
 
     assert servicer.calls == [("GetToken", "admin")]
+
+
+@pytest.mark.asyncio
+async def test_verify_reads_nearest_existing_parent_when_save_dir_will_be_created(fake_cd2) -> None:
+    # 真实 CD2 上实测：新的保存目录还没建、开着自动建目录时，「测试 CD2」以前直接报 NOT_FOUND，其实第一次投递会建好
+    servicer, addr = fake_cd2
+    servicer.existing_dirs = {"/", "/115open"}
+
+    out = await _verify(_grpc_cfg(addr, default_dir="/115open/新目录/子目录"))
+
+    assert out == {"ok": True, "path": "/115open", "missing_dir": "/115open/新目录/子目录"}
+    assert servicer.calls == [("GetSubFiles", "/115open/新目录/子目录"), ("GetSubFiles", "/115open/新目录"), ("GetSubFiles", "/115open")]
+
+
+@pytest.mark.asyncio
+async def test_verify_says_save_dir_is_missing_when_auto_mkdir_is_off(fake_cd2) -> None:
+    servicer, addr = fake_cd2
+    servicer.existing_dirs = {"/", "/115open"}
+
+    with pytest.raises(Cd2Error, match="保存目录 /115open/新目录 在 CD2 里不存在") as exc_info:
+        await _verify(_grpc_cfg(addr, default_dir="/115open/新目录", auto_mkdir=False))
+
+    assert "自动建目录" in str(exc_info.value)
+    assert servicer.calls == [("GetSubFiles", "/115open/新目录")]
+
+
+@pytest.mark.asyncio
+async def test_verify_rejects_save_dir_outside_any_mounted_drive(fake_cd2) -> None:
+    # 自动建目录建不了挂载点：/115 写错成不存在的网盘名时，投递一定失败，测试不能说可用
+    servicer, addr = fake_cd2
+    servicer.existing_dirs = {"/", "/115open"}
+
+    with pytest.raises(Cd2Error, match="CD2 根目录下没有「115」") as exc_info:
+        await _verify(_grpc_cfg(addr, default_dir="/115/电影"))
+
+    assert "115open" in str(exc_info.value)
+
+
+@pytest.mark.asyncio
+async def test_verify_does_not_hide_auth_errors_behind_missing_dir(fake_cd2) -> None:
+    servicer, addr = fake_cd2
+    servicer.existing_dirs = {"/"}
+
+    with pytest.raises(Cd2Error, match="Token"):
+        await _verify(_grpc_cfg(addr, token="wrong-token", default_dir="/115open/新目录"))
+
+    assert servicer.calls == [("GetSubFiles", "/115open/新目录")]
+
+
+@pytest.mark.asyncio
+async def test_verify_reports_other_errors_while_looking_for_a_parent(fake_cd2) -> None:
+    # 找上级目录时遇到的不是「不存在」（权限、超时）：照实报，不能当成没有这一层继续往上找
+    servicer, addr = fake_cd2
+    servicer.existing_dirs = {"/", "/115open"}
+    servicer.fail_paths = {"/115open": grpc.StatusCode.PERMISSION_DENIED}
+
+    with pytest.raises(Cd2Error, match="Token"):
+        await _verify(_grpc_cfg(addr, default_dir="/115open/新目录"))
+
+    assert servicer.calls == [("GetSubFiles", "/115open/新目录"), ("GetSubFiles", "/115open")]

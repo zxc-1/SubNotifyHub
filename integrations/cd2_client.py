@@ -197,11 +197,40 @@ class Cd2Client:
         return await cd2_transport.call_rpc(self, rpc_name, req)
 
     async def verify(self) -> dict[str, Any]:
-        """Really list the default dir (or "/") once; raises Cd2Error with a human-readable reason."""
+        """Really list the default dir (or "/") once; raises Cd2Error with a human-readable reason.
+
+        保存目录还没建、开着自动建目录时第一次投递会建好：改读最近一层已有的上级目录，结果里带 missing_dir。
+        自动建目录建不了挂载点，缺的是根目录下那一层（网盘名写错）时照样报错。
+        """
 
         from integrations import cd2_transport
 
-        return await cd2_transport.probe_root(self, self.cfg.default_dir or "/")
+        target = _norm_path(self.cfg.default_dir or "/")
+        try:
+            return await cd2_transport.probe_root(self, target)
+        except Cd2RpcError as exc:
+            if exc.code != "NOT_FOUND" or target == "/":
+                raise
+            missing = exc
+        if not self.cfg.auto_mkdir:
+            raise Cd2Error(f"保存目录 {target} 在 CD2 里不存在：先在 CloudDrive2 里建好，或打开「自动建目录」") from missing
+        return await self._verify_nearest_parent(target)
+
+    async def _verify_nearest_parent(self, target: str) -> dict[str, Any]:
+        from integrations import cd2_transport
+
+        parts = _split_parts(target)
+        for depth in range(len(parts) - 1, 0, -1):
+            parent = _norm_path("/" + "/".join(parts[:depth]))
+            try:
+                found = await cd2_transport.probe_root(self, parent)
+            except Cd2RpcError as exc:
+                if exc.code == "NOT_FOUND":
+                    continue
+                raise
+            return {**found, "missing_dir": target}
+        mounts = await cd2_transport.first_page_names(self, "/")
+        raise Cd2Error(f"CD2 根目录下没有「{parts[0]}」：保存目录要放在已挂载的网盘下面（现在挂着：{'、'.join(mounts) or '没有网盘'}）")
 
     async def path_exists(self, path: str) -> bool:
         """A file or folder exists at this full path (same rule as _folder_exists: only NOT_FOUND / empty mean missing)."""
