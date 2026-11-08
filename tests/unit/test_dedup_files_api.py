@@ -217,20 +217,19 @@ def test_file_detail_returns_stable_load_failed_when_index_is_failed(monkeypatch
 def test_file_recommend_strips_task_id_before_service(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: dict[str, Any] = {}
 
-    class _FileOps:
-        async def set_recommended(self, file_id: str, task_id: Any) -> Any:
+    class _IndexService:
+        async def set_recommended_file(self, task_id: Any, file_id: str) -> Any:
             seen["file_id"] = file_id
             seen["task_id"] = task_id
             return SimpleNamespace(
-                success=True,
                 file_id=file_id,
                 group_id="group-1",
                 old_recommended_id="old",
                 new_reclaimable_size=123,
-                message="ok",
+                changed=True,
             )
 
-    monkeypatch.setattr(dedup_module, "get_file_ops_service", lambda: _FileOps())
+    monkeypatch.setattr(dedup_module, "get_index_service", lambda: _IndexService(), raising=False)
 
     with _make_client() as client:
         response = client.post("/admin/api/dedup/files/file-1/recommend?task_id=%20task-1%20")
@@ -337,7 +336,17 @@ def test_files_endpoints_reject_invalid_task_id_before_service_access(
             calls.append("clean_file")
             return SimpleNamespace(success=True, file_id=file_id, action=action, released_size=0, target_path=target_dir)
 
+    class _IndexService:
+        async def get_file_detail(self, task_id: Any, file_id: str) -> Any:  # noqa: ARG002
+            calls.append("index.get_file_detail")
+            return None
+
+        async def set_recommended_file(self, task_id: Any, file_id: str) -> Any:  # noqa: ARG002
+            calls.append("index.set_recommended_file")
+            return None
+
     monkeypatch.setattr(dedup_module, "get_file_ops_service", lambda: _FileOps())
+    monkeypatch.setattr(dedup_module, "get_index_service", lambda: _IndexService(), raising=False)
 
     with _make_client() as client:
         request = getattr(client, method)
@@ -351,11 +360,11 @@ def test_files_endpoints_reject_invalid_task_id_before_service_access(
 
 
 def test_set_file_recommended_maps_not_found_to_404(monkeypatch: pytest.MonkeyPatch) -> None:
-    class _FileOps:
-        async def set_recommended(self, file_id: str, task_id: Any) -> Any:  # noqa: ARG002
-            return SimpleNamespace(success=False, file_id=file_id, group_id="", message="文件不存在")
+    class _IndexService:
+        async def set_recommended_file(self, task_id: Any, file_id: str) -> Any:  # noqa: ARG002
+            return None
 
-    monkeypatch.setattr(dedup_module, "get_file_ops_service", lambda: _FileOps())
+    monkeypatch.setattr(dedup_module, "get_index_service", lambda: _IndexService(), raising=False)
 
     with _make_client() as client:
         response = client.post("/admin/api/dedup/files/missing-file/recommend")

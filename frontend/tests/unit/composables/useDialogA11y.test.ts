@@ -130,6 +130,34 @@ describe('useDialogA11y', () => {
     wrapper.unmount()
   })
 
+  it('lets the locked body grow to its content height so a page scrolled past one screen stays visible', async () => {
+    // 全局 CSS 给 html/body 写了 height:100%：body 变 fixed 后盒子只有一屏高，上移 scrollY 后视口落在盒子外，
+    // overflow:hidden 会把遮罩后面的页面整片裁掉。锁定期间改成 height:auto，解锁后还原。
+    const open = ref(false)
+    const Harness = defineComponent({
+      setup() {
+        const root = ref<HTMLElement | null>(null)
+        useDialogA11y({
+          isOpen: () => open.value,
+          container: root,
+          onClose: () => undefined,
+        })
+        return () => h('div', { ref: root, tabindex: '-1' }, 'dialog')
+      },
+    })
+
+    Object.defineProperty(window, 'scrollY', { configurable: true, value: 1528 })
+    const wrapper = mount(Harness, { attachTo: document.body })
+    open.value = true
+    await nextTick()
+    expect(document.body.style.height).toBe('auto')
+
+    open.value = false
+    await nextTick()
+    expect(document.body.style.height).toBe('')
+    wrapper.unmount()
+  })
+
   it('keeps a shared scroll lock until the last nested dialog closes', async () => {
     const firstOpen = ref(false)
     const secondOpen = ref(false)

@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
-from typing import Any, Literal
+from dataclasses import dataclass, field
+from typing import Any, Literal, Mapping
 
 IndexStatus = Literal["building", "ready", "failed", "stale"]
 GroupSortBy = Literal["reclaimable_size", "file_count", "score_diff", "total_size"]
@@ -234,6 +234,16 @@ class GroupPageQuery:
 
 
 @dataclass(frozen=True, slots=True)
+class SnapshotSummary:
+    """整份快照的聚合统计（与列表筛选 / 分页无关），口径与列表行一致。"""
+
+    groups: int = 0
+    files: int = 0
+    reclaimable_size: int = 0
+    by_media_type: Mapping[str, int] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
 class GroupPage:
     items: list[IndexedGroup]
     total_count: int
@@ -242,3 +252,17 @@ class GroupPage:
     total_pages: int
     index_status: str
     task_id: str | None
+    summary: SnapshotSummary
+    # 本页各组的文件（与组详情同序），卡片不打开抽屉就能列出每个版本
+    files_by_group: Mapping[str, tuple[IndexedFile, ...]] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class RecommendedFileChange:
+    """把某个文件设为组内保留版本后的结果；``changed=False`` 表示它本来就是保留版本。"""
+
+    file_id: str
+    group_id: str
+    old_recommended_id: str
+    new_reclaimable_size: int
+    changed: bool

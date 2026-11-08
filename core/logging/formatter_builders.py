@@ -6,6 +6,7 @@ from datetime import datetime
 from typing import Any, Dict, Optional
 
 from core.env_utils import env_bool, env_str
+from core.secret_mask import redact_secrets_in_text
 
 from .logctx import (
     get_kind,
@@ -180,7 +181,11 @@ class BizTextFormatter(logging.Formatter):
             return f"{_ANSI['red']}{exc_output}{_ANSI['reset']}"
         return exc_output
 
-    def format(self, record: logging.LogRecord) -> str:  # noqa: C901
+    def format(self, record: logging.LogRecord) -> str:
+        # 兜底：消息、字段、异常堆栈里带密钥的 URL（如 httpx 异常里的请求地址）都在最终输出上脱敏
+        return redact_secrets_in_text(self._format_line(record))
+
+    def _format_line(self, record: logging.LogRecord) -> str:  # noqa: C901
         ts = _format_ts(record, ms=self.ts_ms)
         lvl = record.levelname
         # A @log_helper was skipped: func/line belong to the caller, so show the caller's module too.
@@ -286,7 +291,7 @@ class JsonLineFormatter(logging.Formatter):
             payload["kv"] = kv
         if record.exc_info:
             payload["exc_info"] = self.formatException(record.exc_info)
-        return json.dumps(payload, ensure_ascii=False, separators=(",", ":"), default=str)
+        return redact_secrets_in_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":"), default=str))
 
 
 def build_console_formatter(

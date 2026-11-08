@@ -30,7 +30,7 @@ test.describe('admin_hotlist 业务流程', () => {
         body: JSON.stringify({
           builtins: [],
           subscriptions: [MOCK_SUB],
-          snapshots: { '123456:douban_movie_top250': MOCK_SNAPSHOT },
+          snapshots: { douban_movie_top250: MOCK_SNAPSHOT },
           ignore_counts: {},
           pref_chat_id: 123456,
           default_rules: {},
@@ -41,12 +41,15 @@ test.describe('admin_hotlist 业务流程', () => {
     await page.goto('/admin/hotlist', { waitUntil: 'domcontentloaded' })
     await expect(page.locator('.media-tabs-primary')).toBeVisible({ timeout: 10_000 })
 
-    // SubCard 渲染（class sub-card）
+    // 订阅货架（SubShelf，根节点 class sub-card）：默认会话显示成「默认会话」，悬停看 Chat ID；快照按 list_key 取
     await expect(page.locator('.sub-card')).toHaveCount(1)
-    await expect(page.locator('.sub-card .sub-card-meta')).toContainText('Chat 123456')
+    const meta = page.locator('.sub-card .sub-card-meta')
+    await expect(meta).toContainText('默认会话')
+    await expect(meta.getByTitle('Chat ID 123456')).toBeVisible()
+    await expect(page.locator('.sub-card')).toHaveAttribute('data-state', 'ok')
   })
 
-  test('删除订阅：点击删除 icon → 确认对话框 → POST /hotlist/delete 拦截 body', async ({
+  test('删除订阅：更多菜单 → 删除订阅 → 确认对话框 → POST /hotlist/delete 拦截 body', async ({
     page,
   }) => {
     await authAndMock(page)
@@ -59,7 +62,7 @@ test.describe('admin_hotlist 业务流程', () => {
         body: JSON.stringify({
           builtins: [],
           subscriptions: [MOCK_SUB],
-          snapshots: { '123456:douban_movie_top250': MOCK_SNAPSHOT },
+          snapshots: { douban_movie_top250: MOCK_SNAPSHOT },
           ignore_counts: {},
           pref_chat_id: 123456,
           default_rules: {},
@@ -83,8 +86,9 @@ test.describe('admin_hotlist 业务流程', () => {
     await page.goto('/admin/hotlist', { waitUntil: 'domcontentloaded' })
     await expect(page.locator('.sub-card')).toHaveCount(1, { timeout: 10_000 })
 
-    // 点击 SubCard 的删除 icon button
-    await page.locator('.sub-card button[aria-label="删除订阅"]').click()
+    // 删除收在货架右上角的「更多操作」菜单里
+    await page.locator('.sub-card').getByRole('button', { name: /^更多操作/ }).click()
+    await page.getByRole('menuitem', { name: '删除订阅' }).click()
 
     // ConfirmDialog 弹出
     await expect(page.getByRole('heading', { name: '删除订阅' })).toBeVisible()

@@ -1,6 +1,6 @@
 import { mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ref } from 'vue'
+import { nextTick, reactive, ref } from 'vue'
 
 const isDirty = ref(false)
 const dirtyCount = ref(0)
@@ -32,6 +32,7 @@ const mockStore = {
   saveConfig: vi.fn(),
   discard: vi.fn(),
   dispose: vi.fn(),
+  setActiveService: vi.fn(),
   api: {
     migration: {
       export: vi.fn(),
@@ -43,6 +44,10 @@ const mockStore = {
 vi.mock('@/features/config/store', () => ({
   useConfigStore: () => mockStore,
 }))
+
+// 别的页面用 /admin/config?service=<id> 直达某个服务面板（秒传页的齿轮、失败卡片的「去配置」）
+const route = reactive({ path: '/admin/config', query: {} as Record<string, string> })
+vi.mock('vue-router', () => ({ useRoute: () => route }))
 
 vi.mock('pinia', async (importOriginal) => {
   const actual = await importOriginal<typeof import('pinia')>()
@@ -96,6 +101,7 @@ describe('ConfigPage', () => {
     isDirty.value = false
     dirtyCount.value = 0
     confirmMock.mockResolvedValue(false)
+    route.query = {}
   })
 
   afterEach(() => {
@@ -235,6 +241,43 @@ describe('ConfigPage', () => {
     expect(wrapper.get('button[aria-label="导出配置"] [data-icon]').attributes('data-icon')).toBe(
       'export',
     )
+
+    wrapper.unmount()
+  })
+
+  it('opens the service panel named in ?service= and ignores unknown ids', async () => {
+    route.query = { service: 'rapid' }
+    const ConfigPage = (await import('@/features/config/ConfigPage.vue')).default
+    const wrapper = mount(ConfigPage, {
+      attachTo: document.body,
+      global: {
+        stubs: {
+          ServiceRail: ServiceRailStub,
+          DirtyDock: true,
+          EmbyPanel: true,
+          TmdbPanel: true,
+          WebhookPanel: true,
+          NotifierPanel: true,
+          TelegramPanel: true,
+          ForwardPanel: true,
+          Cloud115Panel: true,
+          RapidPanel: true,
+          Cd2Panel: true,
+          HdhivePanel: true,
+        },
+      },
+    })
+    expect(mockStore.setActiveService).toHaveBeenCalledWith('rapid')
+
+    // 已在配置页时再次跳转（只换参数、不重新挂载）也要跟着切
+    route.query = { service: 'cloud115' }
+    await nextTick()
+    expect(mockStore.setActiveService).toHaveBeenLastCalledWith('cloud115')
+
+    mockStore.setActiveService.mockClear()
+    route.query = { service: 'not-a-service' }
+    await nextTick()
+    expect(mockStore.setActiveService).not.toHaveBeenCalled()
 
     wrapper.unmount()
   })

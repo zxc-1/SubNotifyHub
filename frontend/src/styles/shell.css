@@ -174,14 +174,15 @@ html {
   scrollbar-width: thin;
 }
 
+/* .m-page：媒体管理重设计后的页面根（features/media/media.css），与 legacy 页面根同等对待 */
 html:has(body .legacy-page-config),
 html:has(body .legacy-page-crawler),
 html:has(body .legacy-page-dedup),
-html:has(body .legacy-page-hotlist),
+html:has(body .m-page),
 body:has(.legacy-page-config),
 body:has(.legacy-page-crawler),
 body:has(.legacy-page-dedup),
-body:has(.legacy-page-hotlist) {
+body:has(.m-page) {
   scrollbar-width: none;
   -ms-overflow-style: none;
 }
@@ -189,19 +190,21 @@ body:has(.legacy-page-hotlist) {
 /* 页面到达文档底部后不再向父级传递触控板/滚轮回弹，避免用户看到“还能继续滚”的空白尾巴。 */
 html:has(body .legacy-page-crawler),
 html:has(body .legacy-page-dedup),
+html:has(body .m-page),
 body:has(.legacy-page-crawler),
-body:has(.legacy-page-dedup) {
+body:has(.legacy-page-dedup),
+body:has(.m-page) {
   overscroll-behavior-y: none;
 }
 
 html:has(body .legacy-page-config)::-webkit-scrollbar,
 html:has(body .legacy-page-crawler)::-webkit-scrollbar,
 html:has(body .legacy-page-dedup)::-webkit-scrollbar,
-html:has(body .legacy-page-hotlist)::-webkit-scrollbar,
+html:has(body .m-page)::-webkit-scrollbar,
 body:has(.legacy-page-config)::-webkit-scrollbar,
 body:has(.legacy-page-crawler)::-webkit-scrollbar,
 body:has(.legacy-page-dedup)::-webkit-scrollbar,
-body:has(.legacy-page-hotlist)::-webkit-scrollbar {
+body:has(.m-page)::-webkit-scrollbar {
   display: none;
 }
 
@@ -215,6 +218,14 @@ body {
   line-height: 1.5;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
+}
+
+/* 亮色主题的 body 背景：渐光比暗色更淡。只在这里定义一次，
+   页面 CSS 不再各写一份（它们全局加载、不卸载，会互相覆盖、随访问顺序变化）。 */
+:root[data-theme='light'] body {
+  background:
+    radial-gradient(1200px 600px at 80% -10%, color-mix(in srgb, var(--accent) 5%, transparent), transparent 60%),
+    radial-gradient(900px 500px at -10% 110%, color-mix(in srgb, var(--accent-2) 4%, transparent), transparent 55%), var(--bg);
 }
 
 body.modal-open {
