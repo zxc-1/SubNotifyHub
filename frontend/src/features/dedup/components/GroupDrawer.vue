@@ -202,6 +202,8 @@ async function onCopyPath(path: string): Promise<void> {
   z-index: -2;
   width: calc(100% + 80px);
   height: calc(100% + 80px);
+  /* 全局 img 有 max-width: 100%，不解开右边会缺一条 */
+  max-width: none;
   object-fit: cover;
   filter: blur(36px) saturate(1.15) brightness(0.55);
 }
