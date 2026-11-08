@@ -422,3 +422,73 @@ describe('PosterDetailModal 前后切换与氛围底', () => {
     expect(wrapper.find('.poster-detail-backdrop').exists()).toBe(true)
   })
 })
+
+describe('PosterDetailModal 重设计布局', () => {
+  function press(key: string) {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+  }
+
+  it('投递、版本、原帖、搜索和入库状态都集中在右侧操作面板', () => {
+    const wrapper = mountModal(sampleDetail, { deliverNote: '保存至 115 · /云下载/NSFW' })
+    const rail = wrapper.get('.pd-rail')
+    expect(rail.find('[data-test="poster-deliver"]').exists()).toBe(true)
+    expect(rail.find('.poster-cta-note').exists()).toBe(true)
+    expect(rail.find('[data-test="version-toggle"]').exists()).toBe(true)
+    expect(rail.find('a.poster-ghost').attributes('href')).toBe(sampleDetail.link)
+    expect(rail.find('[data-test="poster-local-status"]').exists()).toBe(true)
+    // 简介 / 预览在左栏，不进操作面板
+    expect(rail.find('.poster-previews').exists()).toBe(false)
+    expect(wrapper.get('.pd-main').find('.poster-previews').exists()).toBe(true)
+  })
+
+  it('切换上一张 / 下一张时把弹层的滚动容器拉回顶部', async () => {
+    const wrapper = mountModal(sampleDetail, { canPrev: true, canNext: true })
+    const body = wrapper.get('.modal-body').element as HTMLElement
+    const scrollTo = vi.fn()
+    body.scrollTo = scrollTo as unknown as HTMLElement['scrollTo']
+    press('ArrowRight')
+    expect(wrapper.emitted('step')).toEqual([[1]])
+    expect(scrollTo).toHaveBeenCalledWith({ top: 0 })
+  })
+
+  it('预览拼贴最多 9 格，多出来的在最后一格标 +N，点它从那一张打开查看器', async () => {
+    const urls = Array.from({ length: 12 }, (_, i) => `https://img.example/p${i + 1}.jpg`)
+    const wrapper = mountModal({ ...sampleDetail, previewUrls: urls })
+    const thumbs = wrapper.findAll('.poster-preview-thumb')
+    expect(thumbs).toHaveLength(9)
+    expect(thumbs[8].get('.poster-preview-more').text()).toBe('+3')
+    expect(wrapper.get('.poster-cap-row').text()).toContain('12 张')
+    await thumbs[8].trigger('click')
+    expect(wrapper.get('.poster-gallery-stage img').attributes('src')).toBe('https://img.example/p9.jpg')
+  })
+
+  it('拼贴格位：3 张以上第一格是主图，末行不满时拉宽补齐', () => {
+    const layout = (n: number) =>
+      mountModal({ ...sampleDetail, previewUrls: Array.from({ length: n }, (_, i) => `https://img.example/q${i}.jpg`) })
+        .findAll('.poster-preview-thumb')
+        .map((t) => ['feature', 'w3', 'w6'].find((c) => t.classes().includes(c)) ?? '-')
+    expect(layout(1)).toEqual(['w6'])
+    expect(layout(2)).toEqual(['w3', 'w3'])
+    expect(layout(3)).toEqual(['feature', '-', '-'])
+    expect(layout(4)).toEqual(['feature', '-', '-', 'w6'])
+    expect(layout(5)).toEqual(['feature', '-', '-', 'w3', 'w3'])
+    expect(layout(6)).toEqual(['feature', '-', '-', '-', '-', '-'])
+  })
+
+  it('预览不超过 9 张时不出现 +N', () => {
+    expect(mountModal().find('.poster-preview-more').exists()).toBe(false)
+  })
+
+  it('没有封面时舞台仍在（只剩色晕，不画模糊底）', () => {
+    const wrapper = mountModal({ ...sampleDetail, cover: '' })
+    expect(wrapper.find('.pd-stage').exists()).toBe(true)
+    expect(wrapper.find('.poster-detail-backdrop').exists()).toBe(false)
+  })
+
+  it('查看器打开时舞台和两栏都收起', async () => {
+    const wrapper = mountModal()
+    await wrapper.get('.poster-detail-poster').trigger('click')
+    expect(wrapper.find('.pd-stage').exists()).toBe(false)
+    expect(wrapper.find('.pd-rail').exists()).toBe(false)
+  })
+})
