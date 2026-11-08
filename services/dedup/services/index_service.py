@@ -143,6 +143,21 @@ class IndexService:
         group = await self._result_store.get_group(normalized_task_id, indexed_file.group_id)
         return _file_detail_from_index(indexed_file, group.group.media_title if group else None)
 
+    async def get_kept_file(self, task_id: str | None, file_id: str) -> MediaFile | None:
+        """文件所在重复组当前的保留版本；清理预览用它确认要清理的是同一作品的另一个版本。"""
+        state = await self._result_store.state(task_id)
+        _raise_if_failed(state)
+        if state.status != "ready" or state.task_id is None:
+            return None
+        indexed_file = await self._result_store.get_file(state.task_id, file_id)
+        if indexed_file is None:
+            return None
+        detail = await self._result_store.get_group(state.task_id, indexed_file.group_id)
+        if detail is None:
+            return None
+        kept = next((file for file in detail.files if file.file_id == detail.group.recommended_file_id), None)
+        return _media_file_from_indexed_file(kept) if kept is not None else None
+
     async def mark_file_cleaned(self, task_id: str | None, file_id: str, *, plan_id: str) -> None:
         await self._result_store.mark_file_cleaned(task_id, file_id, plan_id=plan_id)
 
