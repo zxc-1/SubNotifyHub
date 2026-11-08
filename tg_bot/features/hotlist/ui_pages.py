@@ -301,7 +301,8 @@ async def show_hotlist_add_help(*, chat_id: int, user_id: int, chat_type: str, m
         "把豆瓣榜单链接（subject_collection）直接发给我，会弹出订阅面板。\n\n"
         "订阅按钮只有两个：\n"
         "• 订阅（追新）：从现在开始只处理后续新上榜条目\n"
-        "• 订阅（包含当前）：订阅时额外处理一次当前榜单（默认 10 条），之后仍然追新\n"
+        "• 订阅（包含当前）：订阅时按订阅规则额外处理一次当前榜单前 10 名，之后仍然追新\n"
+        "已经订阅过的榜单再点订阅不会重置进度和规则。\n"
     )
     kb = [[{"text": "🏠 首页", "callback_data": f"{prefix}root:{tok}"}]]
 

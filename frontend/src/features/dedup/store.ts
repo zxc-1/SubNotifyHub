@@ -5,19 +5,24 @@ import { defineStore } from 'pinia'
 import { ref, reactive, computed } from 'vue'
 import { useAppStore } from '@/stores/app'
 import { useWebSocket, type WSEvent } from '@/composables/useWebSocket'
-import { AbortError } from '@/api/errors'
+import { AbortError, ApiError } from '@/api/errors'
 import {
   useDedupApi,
+  type CleanPlan,
+  type DedupMediaInfo,
   type GroupListItem,
   type GroupDetail,
   type MonitorConfig,
   type MonitorLog,
+  type MonitorLogRange,
+  type MonitorLogResult,
   type ScanStartInput,
   type ScanStatus,
   type ScanTarget,
   type TemplateItem,
 } from './api'
 import { isTerminalScan } from './utils'
+import { isRecommendedFile, mediaKeyOf } from './groupView'
 
 interface ScanState {
   status: ScanStatus['status']
@@ -56,17 +61,56 @@ interface DrawerState {
   open: boolean
   groupId: string | null
   detail: GroupDetail | null
+  /** 要清理的文件；打开详情时默认 = 所有非保留版本 */
   selected: Set<string>
   loading: boolean
   error: string | null
+  /** detail：版本对比与选择；preview：逐文件列出清理计划，确认前不改动任何文件 */
+  step: 'detail' | 'preview'
+  plan: CleanPlan | null
+  planBusy: boolean
+  planError: string | null
 }
 
+export interface CleanOutcome {
+  ok: boolean
+  cleaned: number
+  skipped: number
+  failed: number
+  /** 清理后组里只剩一个版本，后端已删除该组（抽屉随之关闭） */
+  groupRemoved: boolean
+  detail?: string
+}
+
+/** 静默刷新抽屉的结果：gone = 组已被后端删除（只剩一个版本） */
+export type DrawerRefresh = 'ok' | 'gone' | 'failed'
+
+/** 当前列表快照对应的那次扫描：扫描时间（ISO）与范围（all / 115 / emby） */
+export interface SnapshotScan {
+  at: string
+  target: string
+}
+
+interface LogSlice {
+  items: MonitorLog[]
+  /** 截断前的条数（后端 total_count） */
+  total: number
+}
+
+// 入库监控三份数据各取各的：24 小时（统计 + 分布图）、待确认（全部时间）、处理记录（所选范围，不含待确认）
 interface MonitorState {
   config: MonitorConfig | null
-  logs: MonitorLog[]
-  total: number
-  range: '24h' | '7d' | '30d'
+  /** 读取监控设置失败；与日志加载错误分开，日志加载成功不会把它清掉 */
+  configError: string | null
+  day: LogSlice
+  pending: LogSlice
+  history: LogSlice
+  range: MonitorLogRange
+  /** 三份数据至少加载过一次（不论成败）；之后刷新不再显示整页加载态 */
+  loaded: boolean
   loading: boolean
+  historyLoading: boolean
+  /** 三份数据里当前仍失败的那份的错误 */
   error: string | null
 }
 
@@ -75,10 +119,12 @@ interface SettingsState {
   active_template: string | null
 }
 
+// 顶部统计行：来自后端全量快照统计（与筛选 / 分页无关）；拿不到时为 null，界面显示「—」，不拿当前页求和冒充
 interface KpiState {
   groups: number
-  files: number
-  reclaimable: number
+  files: number | null
+  reclaimable: number | null
+  byMediaType: Record<string, number>
   last_scan_at: number
 }
 
@@ -89,6 +135,13 @@ function describeError(err: unknown): string {
   if (err instanceof Error) return err.message
   return String(err)
 }
+
+// 入库监控日志单次最多取多少条（后端上限 200）
+const MONITOR_LOG_LIMIT = 200
+// 处理记录 = 除待确认以外的全部结果
+const MONITOR_DONE_RESULTS: MonitorLogResult[] = ['detected', 'merged', 'kept_new', 'kept_existing', 'ignored']
+type MonitorSliceKey = 'day' | 'pending' | 'history'
+const emptySlice = (): LogSlice => ({ items: [], total: 0 })
 
 export const useDedupStore = defineStore('dedup', () => {
   const api = useDedupApi()
@@ -119,7 +172,8 @@ export const useDedupStore = defineStore('dedup', () => {
     items: [],
     task_id: null,
     page: 1,
-    page_size: 50,
+    // 卡片是两列，每页 24 组正好排满；首屏只请求一次（不再按列数对齐后重发）
+    page_size: 24,
     total: 0,
     sort: 'reclaimable_size:desc',
     filters: { media_type: '', match_type: '', path_filter: '' },
@@ -135,14 +189,30 @@ export const useDedupStore = defineStore('dedup', () => {
     selected: new Set(),
     loading: false,
     error: null,
+    step: 'detail',
+    plan: null,
+    planBusy: false,
+    planError: null,
   })
+
+  // 反查键 → TMDB 片名 / 年份 / 海报（重复组与监控记录共用；纯展示，未命中或失败时保持缺省，界面用文件名解析兜底）
+  const media = ref<Record<string, DedupMediaInfo>>({})
+  const _mediaRequested = new Set<string>()
+
+  // 当前列表快照来自哪次扫描（统计行「上次扫描 · 范围」）；对不上就是 null，不拿别的扫描顶替
+  const snapshotScan = ref<SnapshotScan | null>(null)
+  let _snapshotScanFor: string | null = null
 
   const monitor = reactive<MonitorState>({
     config: null,
-    logs: [],
-    total: 0,
-    range: '24h',
+    configError: null,
+    day: emptySlice(),
+    pending: emptySlice(),
+    history: emptySlice(),
+    range: '30d',
+    loaded: false,
     loading: false,
+    historyLoading: false,
     error: null,
   })
 
@@ -151,7 +221,7 @@ export const useDedupStore = defineStore('dedup', () => {
     active_template: null,
   })
 
-  const kpi = reactive<KpiState>({ groups: 0, files: 0, reclaimable: 0, last_scan_at: 0 })
+  const kpi = reactive<KpiState>({ groups: 0, files: null, reclaimable: null, byMediaType: {}, last_scan_at: 0 })
 
   // ----- scan -----
   let _scanPoll: ReturnType<typeof setInterval> | null = null
@@ -178,6 +248,7 @@ export const useDedupStore = defineStore('dedup', () => {
   }
 
   function applyScanStatus(status: ScanStatus): void {
+    const wasCompleted = scan.status === 'completed'
     scan.status = status.status
     scan.task_id = status.task_id ?? scan.task_id
     if (status.total != null) scan.total = status.total
@@ -188,6 +259,8 @@ export const useDedupStore = defineStore('dedup', () => {
     if (isTerminalScan(status)) {
       stopScanPolling()
       kpi.last_scan_at = Date.now()
+      // 轮询可能比 WS 先拿到终态；它会取消 WS 订阅，WS 的 completed 分支就不会再触发，所以这里也要刷新。
+      if (status.status === 'completed' && !wasCompleted) void loadGroups()
     }
   }
 
@@ -224,10 +297,14 @@ export const useDedupStore = defineStore('dedup', () => {
     // 后端 payload 形如 {task: ScanTaskStatus.to_dict()}；type = scan.updated。
     const data = (evt.data?.task ?? null) as Record<string, unknown> | null
     if (data == null) return
+    const wasCompleted = scan.status === 'completed'
     _applySseProgress(data)
     const status = String(data.status ?? scan.status)
     scan.status = status
-    if (status === 'completed') {
+    if (status === 'completed' && wasCompleted) {
+      // 轮询已经处理过这个终态并刷新了列表
+      stopScanPolling()
+    } else if (status === 'completed') {
       stopScanPolling()
       kpi.last_scan_at = Date.now()
       void loadGroups()
@@ -305,10 +382,17 @@ export const useDedupStore = defineStore('dedup', () => {
   }
 
   // ----- groups -----
+  // 扫描进行中时，运行中的任务还没有索引，按它的 task_id 查只会拿到空列表；
+  // 这时继续查当前展示的快照（没有的话交给后端取最近一次就绪的快照）。
+  function groupsQueryTaskId(): string | null {
+    const running = !!scan.status && scan.status !== 'idle' && !isTerminalScan(scan as ScanStatus)
+    return running ? groups.task_id : scan.task_id
+  }
+
   async function loadGroups(): Promise<void> {
     groups.loading = true
     groups.error = null
-    const taskId = scan.task_id
+    const taskId = groupsQueryTaskId()
     try {
       const r = await api.groups.list({
         page: groups.page,
@@ -322,15 +406,58 @@ export const useDedupStore = defineStore('dedup', () => {
       groups.items = r.items
       groups.task_id = r.task_id ?? taskId
       groups.total = r.total
-      kpi.groups = r.total
-      kpi.files = r.items.reduce((acc, g) => acc + (g.file_count ?? 0), 0)
-      kpi.reclaimable = r.items.reduce((acc, g) => acc + (g.reclaimable_size ?? 0), 0)
+      const summary = r.snapshot_summary
+      kpi.groups = summary?.groups ?? r.total
+      kpi.files = summary?.files ?? null
+      kpi.reclaimable = summary?.reclaimable_size ?? null
+      kpi.byMediaType = summary?.by_media_type ?? {}
       ready.value = true
       appStore.markSynced()
+      void loadMediaKeys(r.items.map(mediaKeyOf))
+      void loadSnapshotScan(groups.task_id)
     } catch (err) {
       if (!isAbort(err)) groups.error = describeError(err)
     } finally {
       groups.loading = false
+    }
+  }
+
+  // 同一快照只查一次；没查到（扫描记录可能晚于结果索引写入）则下次加载列表再试
+  async function loadSnapshotScan(taskId: string | null): Promise<void> {
+    if (!taskId) {
+      snapshotScan.value = null
+      _snapshotScanFor = null
+      return
+    }
+    if (_snapshotScanFor === taskId) return
+    _snapshotScanFor = taskId
+    try {
+      const entries = await api.history.list({ status: 'completed', page_size: 10 })
+      if (_snapshotScanFor !== taskId) return
+      const hit = entries.find((e) => e.task_id === taskId)
+      snapshotScan.value = hit ? { at: hit.scan_time, target: String(hit.options?.target ?? 'all') } : null
+      if (!hit) _snapshotScanFor = null
+    } catch (err) {
+      if (_snapshotScanFor === taskId) _snapshotScanFor = null
+      snapshotScan.value = null
+      if (!isAbort(err)) console.warn('读取扫描记录失败，统计行不显示上次扫描：', describeError(err))
+    }
+  }
+
+  // 按反查键批量反查 TMDB（每批 ≤50，后端上限）。纯展示：失败时这些键退出「已请求」，下次加载再试。
+  const MEDIA_BATCH = 50
+  async function loadMediaKeys(keys: string[]): Promise<void> {
+    const ids = [...new Set(keys)].filter((id) => id && !_mediaRequested.has(id))
+    for (let i = 0; i < ids.length; i += MEDIA_BATCH) {
+      const batch = ids.slice(i, i + MEDIA_BATCH)
+      batch.forEach((id) => _mediaRequested.add(id))
+      try {
+        const found = await api.groups.media(batch)
+        media.value = { ...media.value, ...found }
+      } catch (err) {
+        batch.forEach((id) => _mediaRequested.delete(id))
+        if (!isAbort(err)) console.warn('片名 / 海报反查失败，先用文件名展示：', describeError(err))
+      }
     }
   }
 
@@ -359,6 +486,13 @@ export const useDedupStore = defineStore('dedup', () => {
   }
 
   // ----- drawer -----
+  // 默认清理 = 除保留版本外的全部；用户可在抽屉里取消勾选想一起留下的版本
+  function defaultSelection(detail: GroupDetail | null): Set<string> {
+    if (!detail) return new Set()
+    const rid = detail.recommended_file_id ?? null
+    return new Set((detail.files ?? []).filter((f) => !isRecommendedFile(f, rid)).map((f) => f.file_id))
+  }
+
   async function openGroup(groupId: string): Promise<void> {
     drawer.open = true
     drawer.groupId = groupId
@@ -366,8 +500,12 @@ export const useDedupStore = defineStore('dedup', () => {
     drawer.selected = new Set()
     drawer.loading = true
     drawer.error = null
+    drawer.step = 'detail'
+    drawer.plan = null
+    drawer.planError = null
     try {
       drawer.detail = await api.groups.detail(groupId, groups.task_id || scan.task_id)
+      drawer.selected = defaultSelection(drawer.detail)
     } catch (err) {
       if (!isAbort(err)) drawer.error = describeError(err)
     } finally {
@@ -377,58 +515,95 @@ export const useDedupStore = defineStore('dedup', () => {
   function closeDrawer(): void {
     drawer.open = false
   }
+
+  // 改保留版本 / 清理之后重新拉详情：不清空内容、不闪「加载中」。
+  // 勾选沿用用户的意图：新保留项移出清理，旧保留项（若还在）加入清理，其余保持原样。
+  async function refreshDrawer(): Promise<DrawerRefresh> {
+    const groupId = drawer.groupId
+    if (!groupId) return 'failed'
+    const prevKeep = drawer.detail?.recommended_file_id ?? null
+    try {
+      const next = await api.groups.detail(groupId, groups.task_id || scan.task_id)
+      if (drawer.groupId !== groupId) return 'failed'
+      const ids = new Set((next.files ?? []).map((f) => f.file_id))
+      const keep = new Set((next.files ?? []).filter((f) => isRecommendedFile(f, next.recommended_file_id)).map((f) => f.file_id))
+      const selected = new Set([...drawer.selected].filter((id) => ids.has(id) && !keep.has(id)))
+      if (prevKeep && ids.has(prevKeep) && !keep.has(prevKeep)) selected.add(prevKeep)
+      drawer.detail = next
+      drawer.selected = selected
+      drawer.error = null
+      return 'ok'
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) {
+        drawer.open = false
+        return 'gone'
+      }
+      if (!isAbort(err)) drawer.error = describeError(err)
+      return 'failed'
+    }
+  }
   function toggleSelect(fileId: string): void {
     if (drawer.selected.has(fileId)) drawer.selected.delete(fileId)
     else drawer.selected.add(fileId)
     drawer.selected = new Set(drawer.selected)
   }
 
-  async function executeTrashPlan(fileIds: string[]): Promise<void> {
-    const taskId = groups.task_id || scan.task_id || undefined
-    const plan = await api.clean.preview({
-      file_ids: fileIds,
-      action: 'trash',
-      local_action: 'quarantine',
-      ...(taskId ? { task_id: taskId } : {}),
-    })
-    if (!plan?.plan_id) throw new Error('清理计划创建失败：缺少 plan_id')
-    const summary = plan.summary ?? {}
-    const blockedFromItems = (plan.items ?? []).filter(
-      (item) => item.allowed === false || item.status === 'blocked',
-    ).length
-    const blockedCount = Math.max(
-      Number(summary.blocked_items ?? 0),
-      blockedFromItems,
-      fileIds.length - Number(summary.executable_items ?? fileIds.length),
-    )
-    if (blockedCount > 0) {
-      throw new Error(`${blockedCount} 个文件无法清理，请刷新扫描结果`)
-    }
-    const result = await api.clean.execute({ plan_id: plan.plan_id })
-    const successCount = Number(result?.success_count ?? 0)
-    const failedCount = Number(result?.failed_count ?? 0)
-    if (result?.status !== 'completed' || successCount < 1 || failedCount > 0) {
-      throw new Error(`清理失败：${failedCount > 0 ? `${failedCount} 个文件未清理` : '没有可清理的文件'}`)
-    }
-  }
-
-  async function cleanFiles(fileIds: string[]): Promise<void> {
-    const normalized = fileIds.map((fileId) => String(fileId).trim()).filter(Boolean)
-    if (!normalized.length) throw new Error('没有可清理的文件')
-    await executeTrashPlan(normalized)
-  }
-
-  async function cleanSelected(): Promise<{ ok: boolean; detail?: string }> {
+  // ----- 清理：预览 → 执行 -----
+  // 预览只建计划（后端逐文件给出远端 / 本地动作与能否执行），确认前不改动任何文件。
+  // 执行时不可执行的文件被后端跳过、不影响其余文件（clean_executor 逐项跳过 allowed=false），
+  // 所以这里不再因为有 blocked 项就整批中止——那会让含 Emby 本地文件的组永远清不掉。
+  async function previewClean(): Promise<void> {
     const ids = Array.from(drawer.selected)
-    if (!ids.length) return { ok: false, detail: '没有选中文件' }
+    if (!ids.length || drawer.planBusy) return
+    const taskId = groups.task_id || scan.task_id || undefined
+    drawer.planBusy = true
+    drawer.planError = null
     try {
-      await cleanFiles(ids)
-      drawer.selected = new Set()
-      await openGroup(drawer.groupId!)
-      await loadGroups()
-      return { ok: true }
+      const plan = await api.clean.preview({
+        file_ids: ids,
+        action: 'trash',
+        local_action: 'quarantine',
+        ...(taskId ? { task_id: taskId } : {}),
+      })
+      if (!plan?.plan_id) throw new Error('清理计划创建失败：缺少 plan_id')
+      drawer.plan = plan
+      drawer.step = 'preview'
     } catch (err) {
-      return { ok: false, detail: describeError(err) }
+      drawer.planError = describeError(err)
+    } finally {
+      drawer.planBusy = false
+    }
+  }
+
+  function backToDetail(): void {
+    drawer.step = 'detail'
+    drawer.plan = null
+    drawer.planError = null
+  }
+
+  async function executeCleanPlan(): Promise<CleanOutcome> {
+    const plan = drawer.plan
+    if (!plan) return { ok: false, cleaned: 0, skipped: 0, failed: 0, groupRemoved: false, detail: '还没有清理计划' }
+    const items = (plan.items ?? []) as Array<{ allowed?: boolean; status?: string }>
+    const executable = items.filter((it) => it.allowed !== false && it.status !== 'blocked').length
+    const skipped = items.length - executable
+    if (!executable) return { ok: false, cleaned: 0, skipped, failed: 0, groupRemoved: false, detail: '没有可清理的文件' }
+    drawer.planBusy = true
+    drawer.planError = null
+    try {
+      const result = await api.clean.execute({ plan_id: plan.plan_id })
+      const cleaned = Number(result?.success_count ?? 0)
+      const failed = Number(result?.failed_count ?? 0)
+      backToDetail()
+      const groupRemoved = (await refreshDrawer()) === 'gone'
+      void loadGroups()
+      const ok = failed === 0 && cleaned > 0
+      return { ok, cleaned, skipped, failed, groupRemoved, ...(ok ? {} : { detail: `${failed} 个文件清理失败` }) }
+    } catch (err) {
+      drawer.planError = describeError(err)
+      return { ok: false, cleaned: 0, skipped, failed: executable, groupRemoved: false, detail: describeError(err) }
+    } finally {
+      drawer.planBusy = false
     }
   }
 
@@ -436,8 +611,9 @@ export const useDedupStore = defineStore('dedup', () => {
   async function loadMonitorConfig(): Promise<void> {
     try {
       monitor.config = await api.monitor.config()
+      monitor.configError = null
     } catch (err) {
-      if (!isAbort(err)) monitor.error = describeError(err)
+      if (!isAbort(err)) monitor.configError = describeError(err)
     }
   }
   async function saveMonitorConfig(cfg: MonitorConfig): Promise<{ ok: boolean; detail?: string }> {
@@ -448,24 +624,58 @@ export const useDedupStore = defineStore('dedup', () => {
       return { ok: false, detail: describeError(err) }
     }
   }
-  async function loadMonitorLogs(): Promise<void> {
-    monitor.loading = true
-    monitor.error = null
+
+  // 三份数据各自带序号：只认最后一次请求的结果（快速连切范围时，先发的慢请求不能覆盖后选的）
+  const _monitorSeq: Record<MonitorSliceKey, number> = { day: 0, pending: 0, history: 0 }
+  const _monitorErrors: Record<MonitorSliceKey, string | null> = { day: null, pending: null, history: null }
+  function monitorQuery(key: MonitorSliceKey): { range?: MonitorLogRange; result?: MonitorLogResult[]; limit: number } {
+    // 后端按 range 过滤时间窗、按 result 过滤结果、按 limit 截断（上限 200），不认 page / page_size
+    if (key === 'day') return { range: '24h', limit: MONITOR_LOG_LIMIT }
+    if (key === 'pending') return { result: ['pending'], limit: MONITOR_LOG_LIMIT }
+    return { range: monitor.range, result: MONITOR_DONE_RESULTS, limit: MONITOR_LOG_LIMIT }
+  }
+  async function fetchMonitorSlice(key: MonitorSliceKey): Promise<void> {
+    const seq = ++_monitorSeq[key]
+    if (key === 'history') monitor.historyLoading = true
     try {
-      const r = await api.monitor.logs({ range: monitor.range, page: 1, page_size: 100 })
-      monitor.logs = r.items
-      monitor.total = r.total
+      const r = await api.monitor.logs(monitorQuery(key))
+      if (seq !== _monitorSeq[key]) return
+      monitor[key] = { items: r.items, total: r.total }
+      _monitorErrors[key] = null
     } catch (err) {
-      if (!isAbort(err)) monitor.error = describeError(err)
+      if (seq === _monitorSeq[key] && !isAbort(err)) _monitorErrors[key] = describeError(err)
     } finally {
-      monitor.loading = false
+      if (seq === _monitorSeq[key]) {
+        if (key === 'history') monitor.historyLoading = false
+        monitor.error = _monitorErrors.day ?? _monitorErrors.pending ?? _monitorErrors.history
+      }
     }
   }
-  function setMonitorRange(range: MonitorState['range']): void {
+  // 只给页面上要显示片名的记录反查（待确认 + 处理记录）；分布图只看数量
+  function loadMonitorMedia(): void {
+    void loadMediaKeys([...monitor.pending.items, ...monitor.history.items].map(mediaKeyOf))
+  }
+  async function loadMonitorLogs(): Promise<void> {
+    monitor.loading = true
+    try {
+      await Promise.all([fetchMonitorSlice('day'), fetchMonitorSlice('pending'), fetchMonitorSlice('history')])
+    } finally {
+      monitor.loading = false
+      monitor.loaded = true
+    }
+    loadMonitorMedia()
+  }
+  async function loadMonitorHistory(): Promise<void> {
+    await fetchMonitorSlice('history')
+    loadMonitorMedia()
+  }
+  function setMonitorRange(range: MonitorLogRange): void {
+    if (monitor.range === range) return
     monitor.range = range
-    void loadMonitorLogs()
+    void loadMonitorHistory()
   }
 
+  // 只改监控记录（以及之后的重复跟哪个版本比），不移动、不删除文件
   async function applyMonitorAction(
     logId: string,
     action: 'keep_new' | 'keep_old' | 'merge' | 'ignore',
@@ -475,11 +685,12 @@ export const useDedupStore = defineStore('dedup', () => {
       else if (action === 'keep_old') await api.monitor.keepOld(logId)
       else if (action === 'merge') await api.monitor.merge(logId)
       else await api.monitor.ignore(logId)
-      await loadMonitorLogs()
-      return { ok: true }
     } catch (err) {
       return { ok: false, detail: describeError(err) }
     }
+    // 操作已成功；刷新失败只在页面上提示，不算操作失败
+    await loadMonitorLogs()
+    return { ok: true }
   }
 
   // ----- settings: templates -----
@@ -520,6 +731,8 @@ export const useDedupStore = defineStore('dedup', () => {
     scan,
     groups,
     drawer,
+    media,
+    snapshotScan,
     monitor,
     settings,
     kpi,
@@ -541,9 +754,11 @@ export const useDedupStore = defineStore('dedup', () => {
     // drawer
     openGroup,
     closeDrawer,
+    refreshDrawer,
     toggleSelect,
-    cleanFiles,
-    cleanSelected,
+    previewClean,
+    executeCleanPlan,
+    backToDetail,
     // monitor
     loadMonitorConfig,
     saveMonitorConfig,

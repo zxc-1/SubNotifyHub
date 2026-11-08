@@ -29,11 +29,12 @@ describe('theme switch transition', () => {
     expect(base).toMatch(/html\.theme-switching\s+\*/)
   })
 
-  it('light body background is defined once, in base.css', () => {
+  it('light body background is defined once, in shell.css', () => {
+    // 页面 CSS 全局加载、不卸载，各写一份会互相覆盖、随访问顺序变化
     const owners = files
       .filter((f) => /:root\[data-theme='light'\]\s+body\s*\{/.test(f.text))
       .map((f) => f.path)
-    expect(owners).toEqual([])
+    expect(owners).toEqual(['styles/shell.css'])
   })
 })
 

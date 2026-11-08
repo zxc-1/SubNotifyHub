@@ -12,6 +12,10 @@ def read_flags(filters: Dict[str, Any]) -> Tuple[bool, bool, bool]:
     return _rules.read_flags(filters)
 
 
+def read_paused(filters: Dict[str, Any]) -> bool:
+    return _rules.read_paused(filters)
+
+
 def read_top_n(filters: Dict[str, Any]) -> Optional[int]:
     return _rules.read_top_n(filters)
 
@@ -55,6 +59,7 @@ __all__ = [
     "read_baseline_pages",
     "read_flags",
     "read_page_size",
+    "read_paused",
     "read_sub_policy",
     "read_top_n",
     "should_auto_create_item",

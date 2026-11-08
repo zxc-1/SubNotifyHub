@@ -42,7 +42,7 @@ interface ScrollLockSnapshot {
   html: StyleSnapshot
 }
 
-const BODY_LOCK_PROPERTIES = ['position', 'top', 'left', 'right', 'width', 'overflow'] as const
+const BODY_LOCK_PROPERTIES = ['position', 'top', 'left', 'right', 'width', 'height', 'overflow'] as const
 const HTML_LOCK_PROPERTIES = ['overflow'] as const
 let scrollLockDepth = 0
 let scrollLockSnapshot: ScrollLockSnapshot | null = null
@@ -101,6 +101,10 @@ function acquireScrollLock(): ScrollLockSnapshot {
   body.style.setProperty('left', `-${position.left}px`)
   body.style.setProperty('right', '0')
   body.style.setProperty('width', '100%')
+  // The global `html, body { height: 100% }` would cap the fixed body at one
+  // viewport; shifted up by scrollY, its overflow:hidden then clips the page
+  // under the overlay to blank.  Let the box grow with its content instead.
+  body.style.setProperty('height', 'auto')
   body.style.setProperty('overflow', 'hidden')
   // Keep html as the scroll root.  Setting html overflow here makes Chromium
   // reset scrollY before the fixed body can preserve the background pixels.

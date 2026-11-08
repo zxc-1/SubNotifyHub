@@ -24,6 +24,7 @@ from services.netdisk_rapid.media_enrichment import resolve_media_infos
 from services.netdisk_rapid.models import TaskStatus
 from services.netdisk_rapid.options import RapidBatchOptions
 from services.netdisk_rapid.sanitization import redact_sensitive_text
+from services.netdisk_rapid.task_store import TASK_LIST_ORDERS
 from settings.runtime import get_settings
 
 from .routes_base import get_admin_user
@@ -258,14 +259,40 @@ async def submit_task(request: Request, payload: RapidTaskCreateRequest):
         return _error(exc)
 
 
+def _task_status_filter(raw: str | None) -> str | tuple[str, ...] | None:
+    """status 支持单值或逗号分隔多值（任一匹配即命中）；单值仍按原样透传，保持既有调用方语义。"""
+    if raw is None:
+        return None
+    values = tuple(dict.fromkeys(raw.split(",")))
+    if any(value not in _TASK_STATUS_VALUES for value in values):
+        raise NetdiskRapidError("VALIDATION_ERROR", f"unknown task status: {raw}")
+    return values[0] if len(values) == 1 else values
+
+
+_TASK_SEARCH_MAX_CHARS = 100
+
+
+def _task_search(raw: str | None) -> str | None:
+    """q 按名字（source_path 子串）搜索；首尾空白去掉后为空视为不搜索。"""
+    text = (raw or "").strip()
+    if len(text) > _TASK_SEARCH_MAX_CHARS:
+        raise NetdiskRapidError("VALIDATION_ERROR", f"task search is longer than {_TASK_SEARCH_MAX_CHARS} characters")
+    return text or None
+
+
 @router.get("/tasks")
-async def list_tasks(request: Request, limit: int = 50, cursor: str | None = None, status: str | None = None):
-    if status is not None and status not in _TASK_STATUS_VALUES:
-        return error_response("VALIDATION_ERROR", f"unknown task status: {status}", status_code=400)
+async def list_tasks(request: Request, limit: int = 50, cursor: str | None = None, status: str | None = None, order: str = "asc", q: str | None = None):
+    if order not in TASK_LIST_ORDERS:
+        return error_response("VALIDATION_ERROR", f"unknown task list order: {order}", status_code=400)
     try:
+        status_filter = _task_status_filter(status)
+        search = _task_search(q)
         facade = _facade(request)
-        items, next_cursor = await facade.list_task_page(limit=max(1, min(limit, 100)), cursor=cursor, status=status)
-        return success_response(_data({"items": list(items), "next_cursor": next_cursor}))
+        page_kwargs = {"q": search} if search else {}
+        items, next_cursor = await facade.list_task_page(limit=max(1, min(limit, 100)), cursor=cursor, status=status_filter, order=order, **page_kwargs)
+        # status_counts 不受 status/cursor/limit 影响，前端切筛选时计数不塌；搜索时只数名字命中的任务。
+        status_counts = await facade.count_tasks_by_status(**page_kwargs)
+        return success_response(_data({"items": list(items), "next_cursor": next_cursor, "status_counts": status_counts}))
     except NetdiskRapidError as exc:
         return _error(exc)
 
@@ -408,6 +435,16 @@ async def cancel_batch(request: Request, batch_id: str):
         return _error(exc, status_code=404 if exc.code == "BATCH_NOT_FOUND" else 400)
 
 
+# 图片字段只来自 TMDB 元数据或本地 poster_cache，不含凭据；通用脱敏会把
+# 暖缓存失败时回退的绝对图床 URL 改成 [REDACTED_URL]，前端就成了坏图。
+_MEDIA_IMAGE_FIELDS = frozenset({"poster_url", "backdrop_url"})
+
+
+def _media_view_data(view: RapidMediaInfoView) -> dict[str, Any]:
+    encoded = jsonable_encoder(view)
+    return {key: value if key in _MEDIA_IMAGE_FIELDS else _redact(value) for key, value in encoded.items()}
+
+
 @router.post("/media/resolve")
 async def resolve_media(request: Request, payload: RapidMediaResolveRequest):
     """批量解析任务文件名的媒体信息（标题/年份/海报），纯展示装饰。
@@ -417,18 +454,20 @@ async def resolve_media(request: Request, payload: RapidMediaResolveRequest):
     """
     poster_cache = getattr(request.app.state, "poster_cache", None)
     infos = await resolve_media_infos([item.name for item in payload.items], poster_cache=poster_cache)
-    items: dict[str, RapidMediaInfoView] = {}
+    items: dict[str, dict[str, Any]] = {}
     for item in payload.items:
         info = infos.get(item.name)
         if info is None:
             continue
-        items[item.key] = RapidMediaInfoView(
-            matched=info.matched,
-            kind=info.kind if info.kind in {"movie", "tv", "file"} else "file",
-            title=info.title,
-            year=info.year,
-            rating=info.rating,
-            poster_url=info.poster_url,
-            backdrop_url=info.backdrop_url,
+        items[item.key] = _media_view_data(
+            RapidMediaInfoView(
+                matched=info.matched,
+                kind=info.kind if info.kind in {"movie", "tv", "file"} else "file",
+                title=info.title,
+                year=info.year,
+                rating=info.rating,
+                poster_url=info.poster_url,
+                backdrop_url=info.backdrop_url,
+            )
         )
-    return success_response(_data({"items": items}))
+    return success_response({"items": items})

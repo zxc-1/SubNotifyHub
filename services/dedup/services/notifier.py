@@ -24,6 +24,7 @@ if TYPE_CHECKING:
         DuplicateMatch,
         ScanTaskStatus,
     )
+    from services.dedup.services.scheduled_clean import ScheduledCleanReport
 
 biz = get_biz_logger(__name__)
 
@@ -213,6 +214,22 @@ class DedupNotifier:
         message = self._format_clean_message(result)
         return await self._send_telegram(message)
 
+    async def notify_scheduled_clean(self, report: "ScheduledCleanReport") -> bool:
+        """通知定时自动清理的结果：清理了多少、跳过了哪些文件和原因。
+
+        和手动清理共用「清理完成」开关与静默时段。
+        """
+        config = await self.get_config()
+        if not config.enabled or not config.on_clean_complete:
+            biz.detail("ℹ️ 清理完成通知已禁用")
+            return False
+
+        if self._is_quiet_hours(config):
+            biz.detail("ℹ️ 当前处于静默时段，跳过通知")
+            return False
+
+        return await self._send_telegram(self._format_scheduled_clean_message(report))
+
     async def notify_duplicate_detected(self, match: "DuplicateMatch") -> bool:
         """通知检测到重复
 
@@ -335,6 +352,35 @@ class DedupNotifier:
             if len(result.failed_files) > 5:
                 lines.append(f"  ... 还有 {len(result.failed_files) - 5} 个")
 
+        return "\n".join(lines)
+
+    def _format_scheduled_clean_message(self, report: "ScheduledCleanReport") -> str:
+        """格式化定时清理结果：跳过的文件按原因分组，每组最多列 5 个，最多列 6 种原因。"""
+        from services.dedup.services.scheduled_clean import clip_head, clip_tail, group_by_reason
+
+        title = "🧹 *定时清理完成*" if report.cleaned or not report.skipped else "⚠️ *定时清理：没有可以清理的文件*"
+        lines = [
+            title,
+            "",
+            "📊 清理统计：",
+            f"  • 选中：{report.selected} 个文件",
+            f"  • 已清理：{report.cleaned} 个（{self._format_size(report.cleaned_bytes)}）",
+            f"  • 跳过：{len(report.skipped)} 个",
+        ]
+        if not report.skipped:
+            return "\n".join(lines)
+
+        lines.extend(["", "⏭️ 跳过的文件（不能安全清理，没有动）："])
+        groups = group_by_reason(report.skipped)
+        for reason, entries in groups[:6]:
+            lines.append(f"  • {clip_head(reason, 50)}（{len(entries)} 个）")
+            lines.extend(f"      {clip_tail(entry.name, 60)}" for entry in entries[:5])
+            if len(entries) > 5:
+                lines.append(f"      …还有 {len(entries) - 5} 个")
+        if len(groups) > 6:
+            rest = sum(len(entries) for _reason, entries in groups[6:])
+            lines.append(f"  …另有 {len(groups) - 6} 种原因，共 {rest} 个文件")
+        lines.extend(["", "可以在「媒体管理 → 重复清理」查看这些文件。"])
         return "\n".join(lines)
 
     def _format_duplicate_message(self, match: "DuplicateMatch") -> str:

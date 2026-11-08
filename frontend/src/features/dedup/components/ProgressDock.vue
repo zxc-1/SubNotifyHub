@@ -73,6 +73,8 @@ async function onCancel(): Promise<void> {
 .progress-dock-portal {
   position: fixed;
   inset: 0;
+  /* fixed 容器自成层叠上下文：z-index 必须加在容器上，否则网格海报会画在浮岛上面 */
+  z-index: var(--z-dock);
   pointer-events: none;
 }
 .progress-dock {
