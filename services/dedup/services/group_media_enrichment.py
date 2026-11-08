@@ -54,6 +54,9 @@ _SEASON_DIR_RE = re.compile(r"Season[\s._-]*\d{1,3}|S\d{1,3}|第\s*[0-9一二三
 
 _IMAGE_VARIANTS = ("poster", "backdrop")
 
+# 路径里的 TMDB 标签：Emby「[tmdbid=1]」、Jellyfin「[tmdbid-1]」、Plex「{tmdb-1}」
+_PATH_TMDB_TAG_RE = re.compile(r"[\[{]\s*tmdb(?:id)?\s*[=_-]\s*(\d+)\s*[\]}]", re.IGNORECASE)
+
 # 单项反查可预期的失败：TMDB 返回结构异常（ValueError / TypeError / LookupError / AttributeError）、
 # 暖图落盘 IO（OSError）、事件循环或运行时状态异常（RuntimeError）。只降级该项并记日志。
 _RESOLVE_ERRORS = (ValueError, TypeError, LookupError, AttributeError, OSError, RuntimeError)
@@ -109,6 +112,28 @@ def _has_tv_structure(paths: Iterable[str]) -> bool:
         if any(_SEASON_DIR_RE.fullmatch(segment) for segment in segments[:-1]):
             return True
     return False
+
+
+def path_media_lookup_id(path: str, *, provider_tmdb_id: str | None) -> str | None:
+    """入库监控日志的反查键：优先取路径里的 tmdbid 标签（取离文件最近的一个），剧集补 ``|tv``。
+
+    Emby 给单集的 ProviderIds.Tmdb 是这一集自己的 id，拿去查剧会查不到或查错，所以只有电影才用它兜底；
+    路径为空时认不出是不是剧集，也不兜底。
+    """
+    text = unquote(str(path or ""))
+    if not text.strip():
+        return None
+    is_tv = _has_tv_structure([text])
+    tags = _PATH_TMDB_TAG_RE.findall(text)
+    if tags:
+        tmdb_id = tags[-1]
+        return f"tmdb:{tmdb_id}|tv" if is_tv else f"tmdb:{tmdb_id}"
+    provider = str(provider_tmdb_id or "").strip()
+    if provider.lower().startswith("tmdb:"):
+        provider = provider[len("tmdb:") :]
+    if is_tv or not provider.isdecimal():
+        return None
+    return f"tmdb:{provider}"
 
 
 def media_lookup_id(media_id: str | None, *, media_type: str | None, paths: Sequence[str]) -> str | None:

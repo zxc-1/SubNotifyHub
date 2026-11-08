@@ -272,13 +272,18 @@ export function cleanPlanBlockedCount(plan: CleanPlan, expectedCount: number): n
   )
 }
 
+export type MonitorStrategy = 'notify' | 'merge' | 'keep_best' | 'pending'
+/** 监控记录的处理结果（services/dedup/api/monitor.py _VALID_MONITOR_LOG_RESULTS） */
+export type MonitorLogResult = 'detected' | 'pending' | 'merged' | 'kept_new' | 'kept_existing' | 'ignored'
+export type MonitorLogRange = '24h' | '7d' | '30d'
+
 export interface MonitorConfig {
   enabled: boolean
   watch_paths?: string[]
   exclude_paths?: string[]
   emby_libraries?: string[]
   action_default?: 'keep_new' | 'keep_old' | 'merge' | 'ignore' | 'pending'
-  strategy?: 'notify' | 'merge' | 'keep_best' | 'pending'
+  strategy?: MonitorStrategy
   score_threshold?: number
   notify?: boolean
   [key: string]: unknown
@@ -302,6 +307,10 @@ export interface MonitorLog {
   result?: string
   decision?: 'keep_new' | 'keep_old' | 'merge' | 'ignore' | 'pending'
   notes?: string
+  /** 反查片名 / 海报用的键（store.media 的键），剧集带 |SxxExx 或 |tv */
+  media_lookup_id?: string | null
+  /** 谁处理的：策略自动处理 / 页面手动处理；待确认与仅通知为 null */
+  decided_by?: 'auto' | 'manual' | null
   [key: string]: unknown
 }
 
@@ -508,9 +517,9 @@ export function useDedupApi() {
       saveConfig(cfg: MonitorConfig) {
         return PUT<MonitorConfig>('/monitor/config', cfg)
       },
-      // 后端返回 { logs, total_count }；归一为 { items, total }。
-      // range: 24h | 7d | 30d，limit 上限 200（services/dedup/api/monitor.py）
-      async logs(params: { range?: '24h' | '7d' | '30d'; limit?: number }) {
+      // 后端返回 { logs, total_count }；归一为 { items, total }。total 是截断前的条数。
+      // range: 24h | 7d | 30d（不传 = 全部时间），result 可多选（重复键），limit 上限 200（services/dedup/api/monitor.py）
+      async logs(params: { range?: MonitorLogRange; result?: MonitorLogResult[]; limit?: number }) {
         const r = await G<{ logs?: MonitorLog[]; total_count?: number }>('/monitor/logs', params)
         return { items: r.logs ?? [], total: r.total_count ?? 0 }
       },

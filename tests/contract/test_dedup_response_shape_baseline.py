@@ -269,7 +269,7 @@ def test_monitor_logs_include_log_id_for_actionable_rows(monkeypatch: pytest.Mon
     from services.dedup.models import MonitorLog
 
     class _Monitor:
-        async def get_log_page(self, limit: int = 50, *, since: Any = None, fail_fast: bool = False):  # noqa: ARG002
+        async def get_log_page(self, limit: int = 50, *, since: Any = None, results: Any = None, fail_fast: bool = False):  # noqa: ARG002
             logs = [
                 MonitorLog(
                     log_id="log-actionable-1",
@@ -307,7 +307,12 @@ def test_monitor_logs_include_log_id_for_actionable_rows(monkeypatch: pytest.Mon
         "existing_score",
         "action_taken",
         "result",
+        "media_lookup_id",
+        "decided_by",
     }
+    # 派生字段：media_id 是 Emby 的裸 TMDB id；路径没有剧集结构 → 按电影反查；action_taken=pending → 还没处理
+    assert log["media_lookup_id"] == "tmdb:1"
+    assert log["decided_by"] is None
 
 
 # ============================================================================

@@ -341,20 +341,8 @@
   50% {
     opacity: 0.35;
   }
-} /* ============ Segmented control ============ */
-.legacy-page-dedup .seg {
-  display: inline-flex;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  padding: 3px;
-  gap: 2px;
 }
-/* .seg-item(+hover/active) 私有样式已迁入 ConfigForm.vue scoped；.seg 容器留全局（DedupTabSeg 共享）。 */
-:root[data-theme='light'] .legacy-page-dedup .seg {
-  background: rgba(15, 23, 42, 0.04);
-}
-/* :root[light] .seg-item.active 已随 .seg-item 迁入 ConfigForm.vue scoped */
+/* 分段控件 .seg / .seg-item 随旧监控配置卡一起删除；媒体页统一用 media.css 的 .m-seg。 */
 .legacy-page-dedup .form-hint {
   font-size: var(--fs-sm);
   color: var(--faint);
@@ -403,8 +391,7 @@
   background-repeat: no-repeat;
   background-position: right 12px center;
   padding-right: 36px;
-} /* Range slider */
-/* .form-range(滑块+webkit/moz track/thumb)私有样式已迁入 ConfigForm.vue scoped */ /* Input with suffix */ /* ============ Chip ============ */
+}
 /* ===== dedup/modals.css ===== */
 /* modals.css —— modal-overlay / modal / cmd-palette / toast */ /* ============ Modal overlay ============ */
 .legacy-page-dedup .modal-overlay {
@@ -503,7 +490,8 @@
 /* ===== dedup/hero.css ===== */
 /* hero.css —— 旧「去重 ▾」模块下拉 MediaHero 已删，模块切换并入媒体管理共享页头 features/media/components/MediaShell.vue。
    扫描 CTA（.hero-cta 全家 / popover 覆盖 / target-row）已迁入 FilterBar.vue scoped。
-   此处仅保留 @keyframes livePulse —— monitor 段 .msh-live .live-dot（约 1030 行）亦引用。 */
+   此处仅保留 @keyframes livePulse —— 秒传页（rapid.css 状态点，同样引入本文件）引用；
+   只变透明度，与 shell.css 带绿色光环的同名 keyframe 不同，不要合并。 */
 @keyframes livePulse {
   0%,
   100% {
@@ -541,42 +529,8 @@
 } /* ============ Tree picker (115 / Emby) ============ */ /* ============ Group drawer body ============ */
 
 /* ===== dedup/monitor.css ===== */
-/* monitor.css —— Tab2 入库监控私有样式已迁入各 scoped SFC：
-   StatusHero.vue（.monitor-status-hero / .msh-*）、MonitorPage.vue（.monitor-grid 双栏）、
-   ConfigForm.vue（.monitor-config-form / .mc-* / .seg 覆盖）、EventTimeline.vue（.monitor-timeline / .evt-* / .score-*）。
-   .monitor-events 原为空规则已删；@keyframes livePulse 仍由本文件全局层提供（StatusHero .msh-live .live-dot 引用）。 */
-
-/* ===== dedup/evt-shared.css ===== */
-/* evt-shared —— .evt-title / .evt-path / .evt-meta / .evt-meta .pip 由 EventTimeline 使用，
-   保留在 dedup.css 全局层；EventTimeline 私有的 .monitor-timeline / .evt-row / .evt-meta code / .score-* 等已迁其 scoped。 */
-.legacy-page-dedup .evt-title {
-  font-weight: 600;
-  color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  margin-bottom: 2px;
-}
-.legacy-page-dedup .evt-path {
-  font-size: var(--fs-sm);
-  color: var(--faint);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.legacy-page-dedup .evt-meta {
-  margin-top: 6px;
-  font-size: var(--fs-sm);
-  color: var(--muted);
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  align-items: baseline;
-}
-.legacy-page-dedup .evt-meta .pip {
-  color: var(--faint);
-}
+/* monitor.css —— 入库监控已重做为 MonitorPage.vue + components/Monitor*.vue（各自 scoped，共享原子在 media.css），
+   旧的监控状态条 / 配置卡 / 事件时间轴及其全局 .evt-* 规则已删。 */
 
 /* ===== dedup/settings.css ===== */
 /* settings.css —— 原 Tab3 设置已整体删除（规则模板迁入重复清理工具栏的「规则」弹窗，
