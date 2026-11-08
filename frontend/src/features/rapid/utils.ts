@@ -11,17 +11,6 @@ import {
 
 export { formatBytes, formatNumber, relativeTime, formatDateTime } from '../dedup/utils'
 
-// ============ 卡片行高（虚拟滚动单一真源） ============
-// 任务卡是固定高度的：卡片 CSS 用 --rapid-card-h，虚拟列表用同一常量做 itemHeight。
-// 两边必须同源，否则行高与实际卡高一漂移，列表就会出现重叠/空隙（历史 bug）。
-// 数值即 rapid.css 中 --rapid-card-h 的实测渲染高度（含 1px 上下边框）：
-// 桌面 172px（海报行布局：标题+文件名副行）/ ≤768px 窄屏 200px（标题可换两行）。
-export const RAPID_CARD_HEIGHT = 172
-export const RAPID_CARD_HEIGHT_NARROW = 200
-export const RAPID_CARD_GAP = 12
-// 与 rapid.css 里切换 --rapid-card-h 的媒体查询同一个断点。
-export const RAPID_CARD_NARROW_QUERY = '(max-width: 768px)'
-
 // ============ 状态配置表 ============
 
 export interface StatusMeta {
@@ -118,13 +107,48 @@ export function progressPercent(progressBytes: number, totalBytes: number): numb
   return Math.max(0, Math.min(100, Math.round((progressBytes / totalBytes) * 100)))
 }
 
-// ============ 状态筛选 → 后端 status query ============
-// 后端 status 支持逗号分隔多值；“running”是聚合多态，故 running 走前端过滤、不传后端。
+// ============ 分区：进行中 / 需要处理 / 最近完成 ============
+// 每个状态只归一个区。「全部」三区各按自己的状态向后端取数、各自翻页：
+// 单列表按创建时间截一页时，排在后面的进行中 / 失败任务会被挤出页面（status 支持逗号多值，cursor 在筛选前定位）。
 
-export function filterToQuery(filter: StatusFilter): string | null {
-  if (filter === 'failed') return 'failed'
-  if (filter === 'success') return 'success,cleaned' // 与 matchesFilter 同口径：已清理也算成功
-  return null // all / running 拉全量后前端过滤
+export type SectionKey = 'active' | 'attention' | 'done'
+
+const ATTENTION_STATUSES = ['awaiting_confirmation', 'failed'] as const
+const DONE_STATUSES = ['success', 'skipped', 'cancelled', 'cleaned'] as const
+const ACTIVE_STATUSES = ['pending', ...[...RUNNING_STATES].filter((s) => s !== 'awaiting_confirmation')]
+
+export function sectionOf(status: string | null | undefined): SectionKey {
+  const s = String(status || '')
+  if ((ATTENTION_STATUSES as readonly string[]).includes(s)) return 'attention'
+  if (s === 'pending' || RUNNING_STATES.has(s)) return 'active'
+  return 'done'
+}
+
+export interface SectionQuery {
+  key: SectionKey
+  statuses: readonly string[]
+  pageSize: number
+}
+
+// 进行中一页 50 条（与后端 SSE 拉取的条数一致）；卡片区和海报网格按整行取
+const PAGE_SIZE: Record<SectionKey, number> = { active: 50, attention: 20, done: 24 }
+const SECTION_STATUSES: Record<SectionKey, readonly string[]> = {
+  active: ACTIVE_STATUSES,
+  attention: ATTENTION_STATUSES,
+  done: DONE_STATUSES,
+}
+
+export function sectionQueries(filter: StatusFilter): SectionQuery[] {
+  const q = (key: SectionKey, statuses: readonly string[] = SECTION_STATUSES[key]): SectionQuery => ({
+    key,
+    statuses,
+    pageSize: PAGE_SIZE[key],
+  })
+  if (filter === 'running') return [q('active')]
+  if (filter === 'waiting') return [q('attention', ['awaiting_confirmation'])]
+  if (filter === 'failed') return [q('attention', ['failed'])]
+  if (filter === 'success') return [q('done', ['success', 'cleaned'])]
+  return [q('active'), q('attention'), q('done')]
 }
 
 export interface RapidTabCounts {
@@ -135,13 +159,13 @@ export interface RapidTabCounts {
   success: number
 }
 
-// tab 计数按后端全量 status_counts 汇总（不随当前筛选变化）；口径与 matchesFilter 一致。
-// 等待确认是唯一需要用户动手的状态，单独计数；它同时也计入 running。
+// tab 计数按后端全量 status_counts 汇总（不随当前筛选变化），口径与 sectionQueries 一致；
+// 进行中与待确认互斥：待确认是需要用户动手的状态，不算「正在跑」。
 export function tabCountsFrom(statusCounts: Record<string, number>): RapidTabCounts {
   const out: RapidTabCounts = { all: 0, running: 0, waiting: 0, failed: 0, success: 0 }
   for (const [status, n] of Object.entries(statusCounts)) {
     out.all += n
-    if (isRunningTask(status)) out.running += n
+    if (sectionOf(status) === 'active') out.running += n
     if (status === 'awaiting_confirmation') out.waiting += n
     if (status === 'failed') out.failed += n
     if (status === 'success' || status === 'cleaned') out.success += n
@@ -150,11 +174,7 @@ export function tabCountsFrom(statusCounts: Record<string, number>): RapidTabCou
 }
 
 export function matchesFilter(status: string, filter: StatusFilter): boolean {
-  if (filter === 'all') return true
-  if (filter === 'failed') return status === 'failed'
-  if (filter === 'success') return status === 'success' || status === 'cleaned'
-  if (filter === 'running') return isRunningTask(status)
-  return true
+  return sectionQueries(filter).some((q) => q.statuses.includes(status))
 }
 
 // ============ source_type 中文 ============

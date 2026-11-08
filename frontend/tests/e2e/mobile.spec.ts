@@ -27,46 +27,67 @@ test.describe('mobile viewport smoke', () => {
     page,
   }) => {
     await authAndMock(page)
+    const tasks = Array.from({ length: 40 }, (_, i) => ({
+      task_id: `task-${String(i).padStart(2, '0')}`,
+      batch_id: null,
+      parent_task_id: null,
+      source_type: 'share_url',
+      provider: '115',
+      source_identity: `share-${i}`,
+      source_path: `/mobile/${i}.mkv`,
+      target_type: '115_normal',
+      target_cid: '0',
+      status: i % 3 === 0 ? 'rapiding' : 'success',
+      transfer_mode: null,
+      material_mode: null,
+      source_stage: null,
+      progress_bytes: i * 10,
+      total_bytes: 1000,
+      error_code: null,
+      error_message: null,
+      created_at: '2026-01-01T00:00:00Z',
+      updated_at: '2026-01-01T00:00:00Z',
+    }))
+    const status_counts = { rapiding: 14, success: 26 }
+    const cursors: string[] = []
+    // 与后端合同一致：status 逗号多值筛选、limit 截页、cursor 接着上一页、status_counts 按全量
     await page.route('**/api/netdisk-rapid/tasks**', async (route) => {
       if (route.request().method() !== 'GET') return route.fallback()
+      const url = new URL(route.request().url())
+      const one = url.pathname.match(/\/tasks\/([^/]+)$/)
+      if (one) {
+        const task = tasks.find((t) => t.task_id === one[1])
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: task }) })
+      }
+      const wanted = new Set((url.searchParams.get('status') ?? '').split(',').filter(Boolean))
+      const matched = tasks.filter((t) => !wanted.size || wanted.has(t.status))
+      const cursor = url.searchParams.get('cursor')
+      if (cursor) cursors.push(cursor)
+      const start = cursor ? Number(cursor) : 0
+      const limit = Number(url.searchParams.get('limit') ?? 50)
+      const items = matched.slice(start, start + limit)
+      const next_cursor = start + limit < matched.length ? String(start + limit) : null
       return route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify({
-          success: true,
-          data: {
-            items: Array.from({ length: 40 }, (_, i) => ({
-              task_id: `task-${i}`,
-              batch_id: null,
-              parent_task_id: null,
-              source_type: 'share_url',
-              provider: '115',
-              source_identity: `share-${i}`,
-              source_path: `/mobile/${i}.mkv`,
-              target_type: '115_normal',
-              target_cid: '0',
-              status: i % 3 === 0 ? 'rapiding' : 'success',
-              transfer_mode: null,
-              material_mode: null,
-              source_stage: null,
-              progress_bytes: i * 10,
-              total_bytes: 1000,
-              error_code: null,
-              error_message: null,
-              created_at: '2026-01-01T00:00:00Z',
-              updated_at: '2026-01-01T00:00:00Z',
-            })),
-            next_cursor: null,
-          },
-        }),
+        body: JSON.stringify({ success: true, data: { items, next_cursor, status_counts } }),
       })
     })
 
+    // 不再用虚拟列表：每区按页取数，最近完成一页 24 个，剩下的点「加载更多」
     await page.goto('/admin/rapid', { waitUntil: 'domcontentloaded' })
-    await expect(page.locator('.rapid-task-list-virtual')).toBeVisible({ timeout: 10_000 })
-    const renderedCards = await page.locator('.rapid-task-card').count()
-    expect(renderedCards).toBeGreaterThan(0)
-    expect(renderedCards).toBeLessThan(40)
+    const active = page.locator('[data-section="active"]')
+    const done = page.locator('[data-section="done"]')
+    await expect(active.locator('.rapid-task-card')).toHaveCount(14, { timeout: 10_000 })
+    // 行内操作不被挤出：取消整个露在屏幕里（网格自动排位曾把操作列塞进 40px 的海报列，被列表裁掉大半）
+    await expect(active.locator('.rapid-task-card').first().getByRole('button', { name: '取消' })).toBeInViewport({ ratio: 1 })
+    await expect(done.locator('.rapid-task-card')).toHaveCount(24)
+    await expect(done).toContainText('已显示 24 / 26')
+    await done.getByRole('button', { name: '加载更多' }).click()
+    await expect(done.locator('.rapid-task-card')).toHaveCount(26)
+    await expect(done.getByRole('button', { name: '加载更多' })).toHaveCount(0)
+    expect(cursors).toEqual(['24'])
+    await expect.poll(() => horizontalOverflow(page), { timeout: 5_000 }).toBeLessThanOrEqual(1)
 
     await page.goto('/admin/dedup', { waitUntil: 'domcontentloaded' })
     await expect(page.locator('.media-tabs-primary')).toBeVisible({ timeout: 10_000 })
@@ -189,6 +210,8 @@ test.describe('mobile ultra-narrow & landscape', () => {
     await page.goto('/admin/rapid', { waitUntil: 'domcontentloaded' })
     await expect(page.locator('.rapid-task-card').first()).toBeVisible({ timeout: 10_000 })
     await expect.poll(() => horizontalOverflow(page), { timeout: 5_000 }).toBeLessThanOrEqual(1)
+    const firstActive = page.locator('[data-section="active"] .rapid-task-card').first()
+    await expect(firstActive.getByRole('button', { name: '取消' })).toBeInViewport({ ratio: 1 })
   })
 
   test('Crawler 海报墙在 320 超窄屏与横屏下不横向溢出', async ({ page }) => {

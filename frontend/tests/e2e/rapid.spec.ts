@@ -246,9 +246,11 @@ test.describe('admin_rapid 业务流程', () => {
     await page.goto('/admin/rapid', { waitUntil: 'domcontentloaded' })
     await expect(page.locator('.rapid-task-card')).toHaveCount(5, { timeout: 10_000 })
 
-    // 媒体命中的卡片：主标题换成「标题 (年份)」+ 海报出图；未命中的显示占位卡
-    const successCard = page.locator('.rapid-task-card', { hasText: 'Success.mkv' })
-    await expect(successCard).toContainText('成功电影 (2024)', { timeout: 5_000 })
+    // 媒体命中的格子：标题换成片名 + 年份、海报出图，原始文件名留在悬停提示里；未命中的显示占位
+    const successCard = page.locator('.rapid-task-card[data-task-id="task-success"]')
+    await expect(successCard).toContainText('成功电影', { timeout: 5_000 })
+    await expect(successCard).toContainText('2024')
+    await expect(successCard.getByTitle('Success.mkv')).toBeVisible()
     await expect(successCard.locator('.rapid-poster img')).toBeVisible()
     await expect(
       page
@@ -256,7 +258,8 @@ test.describe('admin_rapid 业务流程', () => {
         .locator('.rapid-poster-placeholder'),
     ).toBeVisible()
 
-    await page.getByRole('tab', { name: /失败/ }).click()
+    const filters = page.getByRole('group', { name: '按状态筛选' })
+    await filters.getByRole('button', { name: /失败/ }).click()
     await expect.poll(() => listStatuses.at(-1), { timeout: 5_000 }).toBe('failed')
     await expect(page.locator('.rapid-task-card')).toHaveCount(3)
 
@@ -307,7 +310,7 @@ test.describe('admin_rapid 业务流程', () => {
       .click()
     await expect(drawer).not.toBeVisible()
 
-    await page.getByRole('tab', { name: /全部/ }).click()
+    await filters.getByRole('button', { name: /全部/ }).click()
     await expect(page.locator('.rapid-task-card')).toHaveCount(3, { timeout: 5_000 })
     await page
       .locator('.rapid-task-card', { hasText: 'Running.mkv' })

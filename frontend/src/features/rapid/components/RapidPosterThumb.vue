@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // features/rapid/components/RapidPosterThumb.vue —— 秒传任务海报缩略图
-// 有 poster_url：懒加载出图，加载失败自动降级；无 poster_url：accent 渐变占位卡
-// （影视用胶片/电视图标，非视频文件用扩展名角标）。尺寸由父级容器约束（2:3）。
+// 有 poster_url：懒加载出图，加载失败自动降级；无 poster_url：类型图标占位
+// （影视用胶片/电视图标，非视频文件下面写扩展名）。尺寸由使用方约束（2:3）。
+// 默认插槽放海报上的角标（最近完成的集号），跟着海报圆角裁切、一起去色。
 
 import { computed, ref, watch } from 'vue'
 import Icon from '@/components/Icon.vue'
@@ -14,7 +15,7 @@ const props = defineProps<{
 }>()
 
 const failed = ref(false)
-// 同一张卡在虚拟列表里会被复用渲染不同任务，海报换了要重置失败态。
+// 同一个组件实例换了任务（列表按 key 复用、详情抽屉换任务）时海报也会换，要重置失败态。
 watch(
   () => props.media?.poster_url,
   () => {
@@ -33,7 +34,8 @@ const ext = computed(() => {
 </script>
 
 <template>
-  <div class="rapid-poster" :class="{ 'has-image': !!posterUrl }">
+  <!-- span 而不是 div：最近完成的海报格整格是一个按钮，按钮里只能放行内内容 -->
+  <span class="rapid-poster" :class="{ 'has-image': !!posterUrl }">
     <img
       v-if="posterUrl"
       :src="posterUrl"
@@ -42,9 +44,10 @@ const ext = computed(() => {
       referrerpolicy="no-referrer"
       @error="failed = true"
     />
-    <div v-else class="rapid-poster-placeholder">
+    <span v-else class="rapid-poster-placeholder">
       <Icon :name="kind === 'tv' ? 'tv' : 'film'" :size="22" :stroke-width="1.6" />
       <span v-if="ext" class="rapid-poster-ext">{{ ext }}</span>
-    </div>
-  </div>
+    </span>
+    <slot />
+  </span>
 </template>

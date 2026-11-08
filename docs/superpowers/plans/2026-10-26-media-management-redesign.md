@@ -39,7 +39,7 @@
 - [x] 前端：设置收进抽屉，阈值按「分」显示（与后端比较的分差一致）；读取设置失败时锁住保存；监控关闭时页面顶部提示
 - [x] 删除旧的 ConfigForm / EventTimeline / StatusHero / EventStripe
 - [ ] ⚠ 生产没接线（既有问题，未修，待拍板）：`on_media_added` 在测试之外没有调用方，`get_ingest_monitor()` 构造时不带 scorer / notifier。页面在生产上会一直为空，即使接上分数也恒为 0、不会发 Telegram。接线需单独 PR 并先确认
-## PR5 `feat/media-hotlist-redesign`：热榜三页（默认规则改名 + 应用到已有订阅；移除地区 / 每日摘要 / 推送策略）
+## PR5 `feat/media-hotlist-redesign`：热榜三页（默认规则改名 + 应用到已有订阅；移除地区 / 每日摘要 / 推送策略）（#301，CI 绿，待合并）
 实施前核对后端，方案 §7.3 补了 4 条：这个定制版没有热榜 Telegram 推送，轮询只给新上榜、符合规则的条目建 MediaHelp 订阅；「暂停推送」不生效；「立即补抓」是按页补历史；Web 端新订阅首轮会处理当前窗口里的条目。
 - [x] 后端：`POST /hotlist/backfill-next` 返回补抓结果（范围、新建 / 失败 / 跳过数）；订阅不存在、全局关了建订阅、抓取失败分别返回 404 / 409 / 502，不再一律 `{ok:true}`
 - [x] 后端：`GET /hotlist/list` 带 `auto_create_enabled`、`poll_interval_sec`，页面按真实配置写文案
@@ -54,6 +54,16 @@
 - [x] 实施时发现的共用问题（各带回归测试）：弹窗滚动锁定后页面翻过一屏时遮罩后面整片空白（body 锁成 fixed 仍是 `height:100%`）；虚化底图被全局 `img { max-width: 100% }` 截短、右边露一条（含 #287 的去重分组抽屉）；窄屏页头的操作按钮把当前模块 tab 挤出 tab 栏（390 宽下「热榜订阅」整个看不到）
 - [ ] ⚠ 待拍板（未修）：暂停不生效；Web 端新订阅首轮会处理当前窗口里的条目（TG 端订阅只追新）
 ## PR6 `feat/media-rapid-redesign`：秒传（三区 + 分页加载 + 新建转存抽屉；目录选择器放第二批）
+实施前核对：`/media/resolve` 命中 TMDB 后海报恒为 null（`fetch_tmdb_detail` 不带图片路径），新设计以海报为主，先修；列表接口 `status` 多值、`order=desc`、`cursor` 在筛选前定位、`limit` 上限 100，前端按区分别取数即可，不用改后端。
+- [x] 后端：秒传媒体信息按 (类型, TMDB id) 反查海报和背景图
+- [x] 前端：「全部」分三区，各区按状态单独取数、各自「加载更多」（进行中一页 50、需要处理 20、最近完成 24）：进行中（紧凑行，同一 batch 聚合成一行、分段进度条、展开后子行按文件名自然序）、需要处理（失败 / 等待确认卡片，人话错误；只有 115 Cookie、来源账号这类在配置页能修的错误带修复入口；主按钮重试 / 继续入库）、最近完成（海报网格，剧集在海报角上标集号；已跳过 / 已取消去色，已清理算已入库不去色）。不再用虚拟列表，单区一页 50 条的上限随之去掉
+- [x] 前端：状态筛选改为全部 / 进行中 / 待确认 / 失败 / 已入库，计数互斥、取全量 `status_counts`；页头主按钮「新建转存」，齿轮直达配置页秒传面板（配置页支持 `?service=`）
+- [x] 前端：新建转存抽屉：粘贴链接即显示来源（与后端 provider_registry 的域名表一致，有同步测试）、自定义勾选框、目录行（点名字进入，右侧「整目录转存」）、粘底条「已选 N 个文件 · 大小」；保存位置暂仍填 115 目录 ID
+- [x] 前端：WebSocket 推来的 `task.created` 插入列表；凭据、来源网盘、115 核验这类常见失败码补中文（13 个；其余未映射的英文原因仍落到通用兜底）
+- [x] 测试：虚拟列表断言换成分页断言（mobile.spec 首屏条数 + 加载更多 + 翻页游标），删除只为虚拟行高服务的 card-height-source 契约与随之无用的 useVirtualList
+- [x] 删除旧组件 RapidTaskCard / RapidToolbar；RapidShareSelection 改名 RapidNewTransferDrawer（内容改为抽屉）；秒传页不再引入 dedup.css
+- [x] 窄屏：行内操作位置写死在标题右侧（自动排位曾把操作列塞进 40px 海报列，「取消」只露 13%，e2e 在 393 / 320 宽断言完整露出）；单任务行收起「详情」改为整行可点；画质徽标整组换行，不再从中间截断
+- [ ] 第二批：保存位置的目录选择器（后端要先有列 115 目录的接口）；列表搜索（原型有搜索框，后端列表接口没有按名称查询的参数，这次没做）
 
 ## 每个 PR 的验证
 - 后端：`PYTHONDONTWRITEBYTECODE=1 PYTEST_ADDOPTS='-p no:cacheprovider' PYTHONPATH=. .venv/bin/python3.12 -m pytest -q <target>`、`ruff check`
