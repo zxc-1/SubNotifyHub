@@ -685,12 +685,3 @@
     flex-shrink: 0;
   }
 }
-
-/* ===== Page Head（模块标题下拉 + 子页 tab 同行） ===== */
-.page-head {
-  display: flex;
-  align-items: center;
-  gap: 20px;
-  flex-wrap: wrap;
-  margin-bottom: 24px;
-}

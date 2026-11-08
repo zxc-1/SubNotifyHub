@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // features/rapid/RapidTasksPage.vue —— 秒传任务监控主页
-// 复用 dedup 页面外壳（.legacy-page-dedup + MediaNav 统一导航）+ 自有列表/筛选/抽屉。
+// 复用 dedup 页面外壳（.legacy-page-dedup）+ 媒体管理共享页头（MediaShell）+ 自有列表/筛选/抽屉。
 
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { storeToRefs } from 'pinia'
@@ -20,7 +20,7 @@ import RapidToolbar from './components/RapidToolbar.vue'
 import RapidTaskCard from './components/RapidTaskCard.vue'
 import RapidTaskDetail from './components/RapidTaskDetail.vue'
 import RapidShareSelection from './components/RapidShareSelection.vue'
-import MediaNav from '../dedup/components/MediaNav.vue'
+import MediaShell from '@/features/media/components/MediaShell.vue'
 
 import '@/styles/shared-base.css'
 // 秒传页复用媒体管理页的容器体系（.legacy-page-dedup / .dedup-page / .dedup-inner），
@@ -59,6 +59,8 @@ const {
 
 // tab 计数来自后端全量 status_counts（见 store.tabCounts），切换筛选不会塌陷
 const counts = computed(() => store.tabCounts)
+// 本页有实时任务流，页头呼吸点直接用它（等待确认是需要用户处理，不算「正在跑」）
+const rapidLive = computed(() => counts.value.running - counts.value.waiting > 0)
 
 // 最近一次任务状态变更时间：给 hero 一个「系统还在动」的时间锚点。
 const latestUpdatedAt = computed(() => {
@@ -126,9 +128,7 @@ onBeforeUnmount(() => {
   <div class="legacy-page legacy-page-dedup">
     <main class="dedup-page">
       <div class="dedup-inner">
-        <div class="page-head">
-          <MediaNav />
-        </div>
+        <MediaShell :live="{ rapid: rapidLive }" />
         <section id="page-rapid" class="dedup-tab-panel" role="tabpanel">
           <RapidToolbar
             :counts="counts"

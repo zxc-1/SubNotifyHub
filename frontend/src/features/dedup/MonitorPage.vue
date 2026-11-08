@@ -8,7 +8,7 @@ import ErrorCard from '@/components/ErrorCard.vue'
 import LoadingCard from '@/components/LoadingCard.vue'
 import CardShell from '@/components/CardShell.vue'
 
-import MediaNav from './components/MediaNav.vue'
+import MediaShell from '@/features/media/components/MediaShell.vue'
 import ProgressDock from './components/ProgressDock.vue'
 import StatusHero from './components/StatusHero.vue'
 import ConfigForm from './components/ConfigForm.vue'
@@ -40,9 +40,7 @@ onBeforeUnmount(() => {
 
     <main class="dedup-page">
       <div class="dedup-inner">
-        <div class="page-head">
-          <MediaNav />
-        </div>
+        <MediaShell />
         <section id="page-monitor" class="dedup-tab-panel" role="tabpanel">
           <ErrorCard v-if="monitor.error" :message="monitor.error" :retry="reload" />
 
