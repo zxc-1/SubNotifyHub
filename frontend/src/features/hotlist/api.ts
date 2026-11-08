@@ -2,7 +2,8 @@
 // 后端：admin/routes_hotlist.py
 //   GET  /admin/api/hotlist/list            -> { builtins, subscriptions, snapshots, ignores, pref_chat_id, default_rules,
 //                                                hotlist_enabled, auto_create_enabled, poll_interval_sec, degraded? }
-//   POST /admin/api/hotlist/add             -> { chat_id, url|list_url|list_key, filters? }（后端只读这几个键，mode 缺省为 incremental）
+//   POST /admin/api/hotlist/add             -> { chat_id, url|list_url|list_key, filters?, include_current? }（mode 缺省为 incremental）
+//                                              返回 AddSubscriptionResult；已订阅过时不覆盖，返回 already_subscribed
 //   POST /admin/api/hotlist/delete          -> { chat_id, list_key }
 //   POST /admin/api/hotlist/patch           -> { chat_id, list_key, patch }
 //   POST /admin/api/hotlist/backfill-next   -> { chat_id, list_key }：同步补抓下一页，返回 BackfillResult；失败为 404 / 409 / 502
@@ -63,7 +64,10 @@ export interface AutoRules {
 
 export interface SubscriptionFilters {
   auto_rules?: AutoRules
-  /** 旧版「暂停推送」标记：轮询和补抓都不读（方案 §7.3） */
+  /**
+   * 暂停标记（沿用旧版「暂停推送」的键）：false 为暂停，轮询不为这个订阅自动建订阅，手动补抓不受影响。
+   * 更早的数据写在 notify_new / notify 上，后端按 notify_new_items → notify_new → notify 回退（rules.py read_paused）
+   */
   notify_new_items?: boolean
   top_n?: number
   /** 补抓游标与页大小（backfill_flow.py 维护） */
@@ -76,6 +80,8 @@ export interface Subscription {
   chat_id: number
   list_key: string
   filters?: SubscriptionFilters
+  /** 后端按 read_paused 算好的暂停状态（list 接口返回） */
+  paused?: boolean
   [key: string]: unknown
 }
 
@@ -103,7 +109,22 @@ export interface AddSubscriptionInput {
   url?: string
   list_key?: string
   filters?: SubscriptionFilters
+  /** 同时处理当前榜单前 N 名（1–50，按订阅规则走补抓）；不发时新订阅只追之后新上榜的 */
+  include_current?: number
 }
+
+/** /add 的结果（services/hotlist/usecases.py add_subscription，去掉 ok） */
+export interface AddSubscriptionResult {
+  /** 这个会话已经订阅过这个榜单：什么都没改，原有补抓进度和规则保留 */
+  already_subscribed?: boolean
+  list_key?: string
+  /** 带上当前前 N 名时的处理结果：与补抓同一形状；处理失败时只有 error（订阅已建好） */
+  include_current?: BackfillResult & { error?: string }
+  [key: string]: unknown
+}
+
+/** 带上当前前 N 名时 /add 同步跑完补抓才返回，和补抓一样给足时间 */
+export const ADD_WITH_CURRENT_TIMEOUT_MS = 180_000
 
 /** 补抓下一页的结果（backfill_flow.py run_backfill_next_page，去掉 ok） */
 export interface BackfillResult {
@@ -116,6 +137,10 @@ export interface BackfillResult {
   created_fail?: number
   /** 不符合规则 */
   skipped?: number
+  /** 之前已建成功、这次跳过的（重走同一段名次时不再调 MediaHelp） */
+  already?: number
+  /** 从中间起抓到了榜单末尾：游标已回到第 1 名 */
+  wrapped?: boolean
   next_cursor?: number
   [key: string]: unknown
 }
@@ -123,6 +148,10 @@ export interface BackfillResult {
 export interface MutationResult {
   ok?: boolean
   detail?: string
+  /** 暂停 → 恢复时补抓游标回到了第 1 名（暂停期间上榜的排在游标前面） */
+  backfill_reset?: boolean
+  /** 暂停期间上榜、还没建订阅的条目数（只在从暂停恢复时给） */
+  paused_pending?: number
   [key: string]: unknown
 }
 
@@ -135,8 +164,9 @@ export function useHotlistApi() {
       return api.get<HotlistListPayload>(`${PREFIX}/list`, params, { cacheMs: 0 })
     },
 
-    async addSubscription(input: AddSubscriptionInput): Promise<MutationResult> {
-      return api.post<MutationResult>(`${PREFIX}/add`, input)
+    async addSubscription(input: AddSubscriptionInput): Promise<AddSubscriptionResult> {
+      const opts = input.include_current ? { timeoutMs: ADD_WITH_CURRENT_TIMEOUT_MS } : undefined
+      return api.post<AddSubscriptionResult>(`${PREFIX}/add`, input, opts)
     },
 
     async deleteSubscription(chat_id: number, list_key: string): Promise<MutationResult> {

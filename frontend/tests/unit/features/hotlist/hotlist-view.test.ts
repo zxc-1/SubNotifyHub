@@ -2,14 +2,16 @@
 // 口径见 hotlistView.ts 顶部注释与方案 §7.3（没有热榜推送，规则决定哪些条目会自动建订阅）。
 import { describe, expect, it } from 'vitest'
 import {
+  addResultToast,
   backfillLabel,
   backfillToast,
+  resumeToast,
   chatLabel,
   fetchError,
   fetchState,
   filterSubRows,
-  firstRunTop,
   groupBuiltins,
+  isPaused,
   keptRuleTags,
   listKind,
   newSubscriptionFilters,
@@ -86,11 +88,21 @@ describe('ruleTags', () => {
 })
 
 describe('subscriptionTags', () => {
-  it('旧的暂停标记（notify_new_items=false）轮询不看：标「不生效」并说明仍会照常建订阅', () => {
+  it('暂停是订阅状态（卡片头部和提示条显示），不再作为「不生效」的规则 chip', () => {
     const tags = subscriptionTags(sub({ notify_new_items: false, auto_rules: { min_rating: 9 } }))
-    expect(tags.map(text)).toEqual(['评分 ≥ 9', '已暂停'])
-    expect(tags[1].off).toBe(true)
-    expect(tags[1].title).toContain('照常')
+    expect(tags.map(text)).toEqual(['评分 ≥ 9'])
+  })
+})
+
+describe('isPaused', () => {
+  it('以后端算好的 paused 为准；旧数据没有 paused 时按 notify_new_items → notify_new → notify 回退', () => {
+    expect(isPaused({ ...sub({ notify_new_items: true }), paused: true })).toBe(true)
+    expect(isPaused({ ...sub({ notify_new_items: false }), paused: false })).toBe(false)
+    expect(isPaused(sub({ notify_new_items: false }))).toBe(true)
+    expect(isPaused(sub({ notify_new: false }))).toBe(true)
+    expect(isPaused(sub({ notify: false }))).toBe(true)
+    expect(isPaused(sub({ notify_new: false, notify_new_items: true }))).toBe(false)
+    expect(isPaused(sub({}))).toBe(false)
   })
 })
 
@@ -146,6 +158,34 @@ describe('backfillLabel / backfillToast', () => {
     expect(backfillToast({ start: 0, fetched: 20, created_ok: 0, created_fail: 0, skipped: 0 }).text).toBe('第 1–20 名：没有符合规则的条目')
     expect(backfillToast({ empty: true, start: 240, count: 0 })).toEqual({ tone: 'info', text: '第 240 名之后没有条目了，已到榜单末尾' })
   })
+
+  it('之前已建过的单独计数，不算成「不符合规则」；全都建过时直说', () => {
+    expect(backfillToast({ start: 0, fetched: 4, created_ok: 1, created_fail: 0, skipped: 0, already: 3 }).text).toBe('第 1–4 名：订阅成功 1 个，之前已建过 3 个')
+    expect(backfillToast({ start: 0, fetched: 3, created_ok: 0, created_fail: 0, skipped: 0, already: 3 })).toEqual({ tone: 'success', text: '第 1–3 名：都已建过订阅' })
+  })
+
+  it('游标到底回到第 1 名时说明下次从头补抓、已建过的会跳过', () => {
+    expect(backfillToast({ empty: true, wrapped: true, start: 40, next_cursor: 0 })).toEqual({
+      tone: 'info',
+      text: '第 40 名之后没有条目了，下次补抓从第 1 名重新开始，已建过订阅的会跳过',
+    })
+  })
+})
+
+describe('resumeToast', () => {
+  it('暂停期间上榜、还没建订阅的有几个就说几个，并指向补抓；游标回退了要说从第 1 名起', () => {
+    expect(resumeToast('电影榜', { backfill_reset: true, paused_pending: 2 })).toEqual({
+      text: '已恢复「电影榜」。暂停期间上榜的 2 个还没建订阅，点「补抓」从第 1 名起按规则补上，已建过的会跳过',
+      long: true,
+    })
+    expect(resumeToast('电影榜', { backfill_reset: false, paused_pending: 2 }).text).toContain('暂停期间上榜的 2 个还没建订阅')
+    expect(resumeToast('电影榜', { backfill_reset: false, paused_pending: 2 }).text).not.toContain('从第 1 名起')
+  })
+
+  it('暂停期间没有漏掉的条目时只报恢复', () => {
+    expect(resumeToast('电影榜', { backfill_reset: false, paused_pending: 0 })).toEqual({ text: '已恢复「电影榜」，下次检查起接着自动建订阅' })
+    expect(resumeToast('电影榜', undefined)).toEqual({ text: '已恢复「电影榜」，下次检查起接着自动建订阅' })
+  })
 })
 
 describe('rulesPatch / newSubscriptionFilters / scanWindow', () => {
@@ -176,12 +216,32 @@ describe('rulesPatch / newSubscriptionFilters / scanWindow', () => {
     expect(scanWindow({ auto_top_n: 300 }, 500)).toBe(100)
   })
 
-  it('新订阅首次检查处理的名次：扫描窗口，再被「只取前 N 名」截断', () => {
-    expect(firstRunTop({})).toBe(20)
-    expect(firstRunTop(undefined)).toBe(20)
-    expect(firstRunTop({ auto_top_n: 10 })).toBe(10)
-    expect(firstRunTop({ min_rating: 7, auto_top_n: 50 })).toBe(50)
-    expect(firstRunTop({ auto_top_n: 300 })).toBe(100)
+})
+
+describe('addResultToast', () => {
+  it('普通新增只报成功；后端说已订阅过时如实说明原有进度和规则都保留', () => {
+    expect(addResultToast(undefined, '订阅成功')).toEqual({ tone: 'success', text: '订阅成功' })
+    expect(addResultToast({ already_subscribed: false, list_key: 'tv_hot' }, '添加成功')).toEqual({ tone: 'success', text: '添加成功' })
+    const again = addResultToast({ already_subscribed: true, list_key: 'tv_hot' }, '订阅成功')
+    expect(again.tone).toBe('info')
+    expect(again.text).toContain('已经订阅过')
+    expect(again.text).toContain('原有进度和规则都保留')
+    expect(again.long).toBe(true)
+  })
+
+  it('带上当前前 N 名：附上这次处理的结果（长提示）；处理失败时订阅照样建好', () => {
+    expect(addResultToast({ include_current: { start: 0, fetched: 10, created_ok: 3, created_fail: 0, skipped: 7 } }, '添加成功')).toEqual({
+      tone: 'success',
+      text: '添加成功 · 第 1–10 名：订阅成功 3 个，不符合规则 7 个',
+      long: true,
+    })
+    expect(addResultToast({ include_current: { start: 0, fetched: 10, created_ok: 1, created_fail: 2, skipped: 7 } }, '添加成功').tone).toBe('warn')
+    expect(addResultToast({ include_current: { empty: true, start: 0 } }, '添加成功')).toEqual({ tone: 'info', text: '添加成功 · 这个榜单现在没有条目', long: true })
+    expect(addResultToast({ include_current: { error: '抓取榜单失败，请稍后重试' } }, '添加成功')).toEqual({
+      tone: 'warn',
+      text: '添加成功，但处理当前榜单没成功：抓取榜单失败，请稍后重试',
+      long: true,
+    })
   })
 })
 

@@ -5,7 +5,7 @@ from typing import Any, Dict, List, Optional
 from core.logging import get_biz_logger_adapter
 
 from .flow_types import HotlistPollContext, HotlistSubscriberConfig
-from .rules_eval import read_auto_rules, read_flags, read_page_size, read_top_n
+from .rules_eval import read_auto_rules, read_flags, read_page_size, read_paused, read_top_n
 from .store import get_snapshot, list_subscribers, patch_subscription_filters, seen_any
 from .utils import canonical_list_url, normalize_mode
 
@@ -65,6 +65,7 @@ def build_subscriber_config(list_key: str, sub: Dict[str, Any]) -> Optional[Hotl
         auto_rules=auto_rules,
         filters=filters,
         baseline_ready=baseline_ready,
+        paused=read_paused(filters),
     )
 
 

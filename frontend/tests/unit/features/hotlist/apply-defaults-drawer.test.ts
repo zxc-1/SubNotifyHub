@@ -43,6 +43,15 @@ afterEach(() => {
 })
 
 describe('ApplyDefaultsDrawer', () => {
+  it('如实说明新规则管到哪些条目：订阅后新上榜的重新判断，订阅时就在榜上 / 补抓过 / 暂停期间上榜的要手动补抓', () => {
+    const { w } = mountDrawer()
+    const lede = w.get('.ad-lede').text()
+    expect(lede).toContain('订阅后新上榜的会按新规则重新判断')
+    expect(lede).toContain('暂停期间上榜的')
+    expect(lede).toContain('手动补抓')
+    expect(lede).toContain('已经建好的订阅不受影响')
+  })
+
   it('只列与默认规则有差别的订阅，逐项写出会改什么；已一致的单独汇总；默认全选', () => {
     const { w } = mountDrawer()
 

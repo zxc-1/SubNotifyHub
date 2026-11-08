@@ -10,6 +10,7 @@ import MediaShell from '@/features/media/components/MediaShell.vue'
 import Icon from '@/components/Icon.vue'
 import AddSubModal from './AddSubModal.vue'
 import type { AddSubscriptionInput } from '../api'
+import { ADD_TIMEOUT_TEXT, LONG_TOAST_MS, addResultToast } from '../hotlistView'
 
 // 抽屉 / 弹窗根节点带 .legacy-page，token 与复位来自 shared-base.css
 import '@/styles/shared-base.css'
@@ -21,17 +22,23 @@ const toast = useToast()
 const { addModal } = storeToRefs(store)
 const addSubmitting = ref(false)
 
-// 失败时保留弹窗和已填内容，方便改完重试
+// 失败时保留弹窗和已填内容，方便改完重试；超时时订阅多半已建好，关掉弹窗刷新，免得重复提交
 async function onSubmitAdd(input: AddSubscriptionInput): Promise<void> {
   if (addSubmitting.value) return
   addSubmitting.value = true
   try {
     const r = await store.addSubscription(input)
-    if (r?.ok === false) {
+    if (!r.ok && !r.timeout) {
       toast.error(`添加失败：${r.detail ?? ''}`)
       return
     }
-    toast.success('添加成功')
+    if (r.ok) {
+      const t = addResultToast(r.result, '添加成功')
+      if (t.long) toast[t.tone](t.text, { duration: LONG_TOAST_MS })
+      else toast[t.tone](t.text)
+    } else {
+      toast.warn(ADD_TIMEOUT_TEXT, { duration: LONG_TOAST_MS })
+    }
     store.closeAddModal()
     await store.loadList()
   } finally {

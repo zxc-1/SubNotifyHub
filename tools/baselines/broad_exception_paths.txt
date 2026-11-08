@@ -267,6 +267,7 @@ services/dedup/stores/template_store.py::update_template
 services/dedup/utils/retry.py::execute
 services/forward/usecases.py::get_status
 services/hdhive/checkin_runner.py::checkin_all_accounts
+services/hotlist/usecases.py::_run_first_round_with_current
 services/hotlist/usecases.py::add_subscription
 services/hotlist/usecases.py::backfill_next
 services/hotlist/usecases.py::delete_subscription

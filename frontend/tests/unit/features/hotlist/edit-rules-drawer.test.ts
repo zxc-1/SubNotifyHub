@@ -1,4 +1,4 @@
-// 编辑规则抽屉：只改表单管的字段，TG 端设的类型标签、旧的地区与暂停标记原样保留。
+// 编辑规则抽屉：只改表单管的字段，TG 端设的类型标签、旧的地区标记与暂停状态原样保留。
 // 「只取前 N 名」改回「全部」时必须显式清掉旧的 top_n：
 // 后端 patch 按键合并、值为 null 才删键（douban_hotlist/store_subscription_ops.py）；
 // 不发 top_n 时旧值留在库里，还会作为 auto_top_n 的兜底继续截断（douban_hotlist/rules.py）。
@@ -16,7 +16,7 @@ vi.mock('@/components/Drawer.vue', () => ({
 
 const { default: EditRulesDrawer } = await import('@/features/hotlist/components/EditRulesDrawer.vue')
 
-// 旧订阅：前 N 名只存在旧 top_n 里；类型标签在 Telegram 设的；地区与暂停标记后端不读
+// 旧订阅：前 N 名只存在旧 top_n 里；类型标签在 Telegram 设的；地区后端不读；notify_new_items=false 为暂停中
 const SUB: Subscription = {
   chat_id: 123,
   list_key: 'movie_weekly_best',
@@ -80,17 +80,28 @@ describe('EditRulesDrawer', () => {
     expect(saveBtn(w).attributes('disabled')).toBeDefined()
   })
 
-  it('列出这里改不了、保存时原样保留的规则；旧暂停标记说明不生效', () => {
+  it('列出这里改不了、保存时原样保留的规则；暂停是订阅状态，不混在里面', () => {
     const w = mountDrawer()
     const kept = w.find('.er-kept')
     expect(kept.text()).toContain('类型含')
     expect(kept.text()).toContain('动画')
     expect(kept.text()).toContain('地区')
-    expect(kept.text()).toContain('已暂停')
-    expect(kept.text()).toContain('不影响轮询和补抓')
+    expect(kept.text()).not.toContain('已暂停')
     w.unmount()
 
     const plain = mountDrawer({ chat_id: 123, list_key: 'tv_hot', filters: {} })
     expect(plain.find('.er-kept').exists()).toBe(false)
+  })
+
+  it('暂停中的订阅提示规则在恢复后才用于自动建订阅，手动补抓照常按规则走', () => {
+    const w = mountDrawer()
+    const note = w.get('.er-paused')
+    expect(note.text()).toContain('这个订阅已暂停')
+    expect(note.text()).toContain('恢复后')
+    expect(note.text()).toContain('手动补抓')
+    w.unmount()
+
+    const active = mountDrawer({ ...SUB, filters: { ...SUB.filters, notify_new_items: true } })
+    expect(active.find('.er-paused').exists()).toBe(false)
   })
 })

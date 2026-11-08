@@ -457,6 +457,11 @@ async def route_subscription_action(ctx: HotlistCallbackContext, payload: dict[s
 
 async def _handle_subscribe_action(ctx: HotlistCallbackContext, view_state: HotlistViewState) -> None:
     was = get_subscription(chat_id=view_state.owner_id, list_key=view_state.list_key)
+    if was:
+        # 旧面板上的「订阅」按钮再点一次：和网页 /add 一样什么都不改，不重置补抓游标、基线和规则
+        await tg_answer_callback(ctx.cb_id, "ℹ️ 已经订阅过，原有补抓进度和规则都保留")
+        await _render_panel(ctx, view_state, use_network=False)
+        return
     upsert_subscription(
         chat_id=view_state.owner_id,
         list_key=view_state.list_key,
@@ -477,20 +482,18 @@ async def _handle_subscribe_action(ctx: HotlistCallbackContext, view_state: Hotl
     )
     await tg_answer_callback(ctx.cb_id, "✅ 已订阅")
     await _render_panel(ctx, view_state, use_network=False)
-    if was:
-        return
     try:
         from core.task_registry import create_task_logged
-        from douban_hotlist.backfill import init_baseline_after_subscribe
+        from douban_hotlist.backfill import first_round_with_current, init_baseline_after_subscribe
 
-        create_task_logged(init_baseline_after_subscribe(chat_id=view_state.owner_id, list_key=view_state.list_key), name="hotlist_baseline")
         if ctx.action.name == "sub_include":
-            from douban_hotlist.backfill import include_current_once_after_subscribe
-
+            # 先做基线、再按订阅规则处理当前前 10 名，串在同一个任务里；和网页链接订阅「带上当前」同一条路径
             create_task_logged(
-                include_current_once_after_subscribe(chat_id=view_state.owner_id, list_key=view_state.list_key, limit=10),
-                name="hotlist_include_current",
+                first_round_with_current(chat_id=view_state.owner_id, list_key=view_state.list_key, count=10),
+                name="hotlist_first_round",
             )
+        else:
+            create_task_logged(init_baseline_after_subscribe(chat_id=view_state.owner_id, list_key=view_state.list_key), name="hotlist_baseline")
     except Exception as exc:
         biz.warn_once("热榜任务调度失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=exc)
 

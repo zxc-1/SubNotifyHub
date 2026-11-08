@@ -27,6 +27,14 @@ describe('RuleFields', () => {
     w.unmount()
   })
 
+  it('预设选项：评分 6–9 分，前 N 名到 100（后端扫描窗口上限）；首项都是「不限」', () => {
+    const w = mountFields({})
+    const values = (id: string) => w.findAll(`#${id} option`).map((o) => (o.element as HTMLOptionElement).value)
+    expect(values('dfMinRating')).toEqual(['', '6', '6.5', '7', '7.5', '8', '8.5', '9'])
+    expect(values('dfTopN')).toEqual(['', '5', '10', '20', '30', '50', '100'])
+    w.unmount()
+  })
+
   it('预设之外的旧值补进选项，下拉框不显示成「不限」', () => {
     const w = mountFields({ min_rating: 7.3, auto_top_n: 15, year_min: 1940 })
     expect((w.find('#dfMinRating').element as HTMLSelectElement).value).toBe('7.3')
