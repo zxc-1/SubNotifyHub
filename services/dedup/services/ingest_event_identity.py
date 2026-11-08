@@ -94,6 +94,19 @@ def code_key(code: str) -> str:
     return "-".join(part.lstrip("0") or "0" if part.isdigit() else part for part in _CODE_PARTS_RE.findall(code.upper()))
 
 
+def is_remote_path(path: Any) -> bool:
+    """MediaSource 里的远程播放地址（.strm 指向的 URL，Emby 4.9.3 实测），不是媒体库里的文件路径。"""
+    return "://" in str(path or "")
+
+
+def source_path(source: Mapping[str, Any], item: Mapping[str, Any]) -> str:
+    """一个版本在媒体库里的文件路径：MediaSource 的 Path 是远程播放地址时用条目自己的 Path（.strm 文件）。"""
+    path = str(source.get("Path") or "").strip()
+    if not path or is_remote_path(path):
+        path = str(item.get("Path") or "").strip()
+    return "" if is_remote_path(path) else path
+
+
 def path_key(path: Optional[str]) -> str:
     """路径比较键：统一分隔符、去掉结尾斜杠、忽略大小写（与 Emby 扫描源的同路径去重口径一致）。"""
     return str(path or "").strip().replace("\\", "/").rstrip("/").lower()

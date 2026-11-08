@@ -10,7 +10,9 @@ Emby 停机 / 连不上时熔断：连续 :data:`BREAKER_THRESHOLD` 次超时、
 媒体库基线不依赖服务端认不认过滤参数：
 - 电影先按 TMDB ID（AnyProviderIdEquals）查；结果里没有新文件、或结果被截断（服务端没认过滤），
   再按片名（SearchTerm）查一次；没有 TMDB ID、只有番号的电影按番号（SearchTerm）查；
-- 剧集按 /Shows/{SeriesId}/Episodes?Season=N 分页查这一季；同一部剧放在别的媒体库里时 Emby 另建了一个剧集条目，
+- 剧集按 /Shows/{SeriesId}/Episodes?Season=N 查这一季：服务端不认按集号过滤（Emby 4.9.3 实测 MinIndexNumber /
+  IndexNumber 都被忽略），但列表按集号排序，先按集号算出位置只取附近一段；这一段两头夹住了目标集号、排序单调时
+  就够了，否则退回整季分页；同一部剧放在别的媒体库里时 Emby 另建了一个剧集条目，
   按剧集的 TMDB / TVDB ID（AnyProviderIdEquals）找出这些条目（本地核对 ID 和季集编排方式，最多 3 个），
   各查同一季，只留同季同集的；找出的剧集按剧集 Id 缓存 10 分钟，整季导入时不每集重复查；
 - 查回来的每个条目都在本地用和事件相同的 :func:`event_identity` 再核对一次（电影比 TMDB ID，
@@ -36,7 +38,16 @@ import httpx
 from core.logging import get_biz_logger
 from ports.settings_provider import get_settings
 from services.dedup.models import MediaFile
-from services.dedup.services.ingest_event_identity import EventIdentity, code_key, event_identity, media_code, media_size, path_key
+from services.dedup.services.ingest_event_identity import (
+    EventIdentity,
+    code_key,
+    event_identity,
+    media_code,
+    media_size,
+    non_negative_int,
+    path_key,
+    source_path,
+)
 
 biz = get_biz_logger(__name__)
 
@@ -47,6 +58,10 @@ MOVIE_LOOKUP_LIMIT = 50
 # 一季最多查 EPISODE_PAGE_SIZE * EPISODE_MAX_PAGES 集（500）；改动时同步 _warn_season_incomplete 的文案。
 EPISODE_PAGE_SIZE = 100
 EPISODE_MAX_PAGES = 5
+# 按集号取一段：从「集号 - 1 - EPISODE_WINDOW_BEFORE」这个位置取 EPISODE_WINDOW_SIZE 条。真实库里位置和集号的偏差
+# 来自缺集、续接编号、同一集多个条目（2026-11-08 抽查 109 季最大 24），一段夹不住时退回整季分页。
+EPISODE_WINDOW_BEFORE = 100
+EPISODE_WINDOW_SIZE = 200
 _FIELDS = "Path,MediaSources,ProviderIds"
 _SERIES_FIELDS = "ProviderIds,DisplayOrder"
 # 别的媒体库里的同一部剧：最多比几个、按剧集 Id 缓存多久；按这些 ID 认同一部剧（依次取第一个有的）。
@@ -272,7 +287,7 @@ def _contains(versions: list[MediaFile], file: MediaFile) -> bool:
 
 
 async def _episode_versions(conn: _Connection, identity: EventIdentity, new_file: MediaFile) -> Optional[list[MediaFile]]:
-    items, cause = await _season_items(conn, identity)
+    items, cause = await _episode_items(conn, identity)
     if items is None:
         if cause in (_PAGE_CAP, _PAGING_IGNORED):
             _warn_season_incomplete(cause)
@@ -293,7 +308,7 @@ async def _sibling_episode_versions(conn: _Connection, identity: EventIdentity) 
         return []
     found: list[MediaFile] = []
     for series_id in sibling_ids:
-        items, cause = await _season_items(conn, replace(identity, series_id=series_id))
+        items, cause = await _episode_items(conn, replace(identity, series_id=series_id))
         if items is None:
             _warn_sibling_lookup_failed(cause or _BAD_RESPONSE)
             return found
@@ -381,6 +396,35 @@ def _display_order(series: Mapping[str, Any]) -> str:
     return str(series.get("DisplayOrder") or "").strip().lower() or "aired"
 
 
+async def _episode_items(conn: _Connection, identity: EventIdentity) -> tuple[Optional[list[dict[str, Any]]], Optional[str]]:
+    """这一季里可能和目标集同集号的全部单集：先取目标集号附近一段，证明不了查全时整季分页。"""
+    episode = int(identity.episode or 0)
+    start = max(0, episode - 1 - EPISODE_WINDOW_BEFORE)
+    path = f"/Shows/{quote(str(identity.series_id), safe='')}/Episodes"
+    params = {"Season": identity.season, "Fields": _FIELDS, "StartIndex": start, "Limit": EPISODE_WINDOW_SIZE}
+    payload, cause = await _emby_get(conn, path, params)
+    if cause is not None:
+        return None, cause
+    items = _payload_items(payload)
+    if items is None:
+        return None, _BAD_RESPONSE
+    if _window_covers(items, start, _total_count(payload), episode):
+        return items, None
+    return await _season_items(conn, identity)
+
+
+def _window_covers(items: list[dict[str, Any]], start: int, total: Optional[int], episode: int) -> bool:
+    """这一段是否包含了集号等于 ``episode`` 的全部单集：一次拿到了整季；或集号单调不减、两头都越过了目标集号（或到了这一季的头 / 尾）。"""
+    if total is not None and len(items) >= total:
+        return True
+    known = [number for number in (non_negative_int(item.get("IndexNumber")) for item in items) if number is not None]
+    if not known or any(left > right for left, right in zip(known, known[1:], strict=False)):
+        return False
+    reaches_start = start == 0 or known[0] < episode
+    reaches_end = known[-1] > episode or (total is not None and start + len(items) >= total)
+    return reaches_start and reaches_end
+
+
 async def _season_items(conn: _Connection, identity: EventIdentity) -> tuple[Optional[list[dict[str, Any]]], Optional[str]]:
     """分页取这一季的全部单集；服务端不认 Season 过滤时多拿到的别季单集由客户端核对丢掉。"""
     path = f"/Shows/{quote(str(identity.series_id), safe='')}/Episodes"
@@ -460,14 +504,18 @@ def _has_code(item: Mapping[str, Any], code: str) -> bool:
 
 
 def _item_files(item: Mapping[str, Any], media_key: Optional[str]) -> list[MediaFile]:
-    """一个 Emby 条目可能合并了多个版本（多个 MediaSource），每个版本算一个文件。"""
+    """一个 Emby 条目可能合并了多个版本（多个 MediaSource），每个版本算一个文件。
+
+    .strm 条目的 MediaSource 路径是远程播放地址，换成条目的 .strm 路径（几个版本落到同一个路径时，调用方按路径排除新文件自己，
+    不会判成自己的重复）。
+    """
     item_id = str(item.get("Id") or "")
     sources = [source for source in (item.get("MediaSources") or []) if isinstance(source, dict)]
     if not sources:
         sources = [{"Id": item_id, "Path": item.get("Path"), "Size": item.get("Size")}]
     files: list[MediaFile] = []
     for source in sources:
-        path = str(source.get("Path") or item.get("Path") or "").strip()
+        path = source_path(source, item)
         if not path:
             continue
         files.append(

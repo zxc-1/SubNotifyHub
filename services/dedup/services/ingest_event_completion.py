@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Mapping, Optional
 
 from core.logging import get_biz_logger
-from services.dedup.services.ingest_event_identity import FILE_ITEM_TYPES, media_size, non_negative_int, path_key
+from services.dedup.services.ingest_event_identity import FILE_ITEM_TYPES, media_size, non_negative_int, path_key, source_path
 from services.dedup.services.ingest_library_lookup import ITEM_NOT_FOUND, NOT_CONFIGURED
 
 biz = get_biz_logger(__name__)
@@ -133,7 +133,8 @@ def merge_fetched_item(event: Mapping[str, Any], fetched: Mapping[str, Any]) -> 
         merged["ProviderIds"] = {**_as_dict(fetched.get("ProviderIds")), **_as_dict(current.get("ProviderIds"))}
     sources = _media_sources(fetched)
     if not _present(merged.get("Path")) and len(sources) == 1:
-        merged["Path"] = sources[0].get("Path")
+        # .strm 条目的版本路径是远程播放地址，不能当文件路径用
+        merged["Path"] = source_path(sources[0], fetched) or None
     current_size = media_size(current.get("Size"))
     merged["Size"] = current_size if current_size > 0 else _size_for_path(fetched, sources, merged.get("Path"))
     return {**event, "Item": merged}
@@ -149,7 +150,10 @@ def _media_sources(item: Mapping[str, Any]) -> list[Mapping[str, Any]]:
 
 
 def _size_for_path(fetched: Mapping[str, Any], sources: list[Mapping[str, Any]], path: Any) -> int:
-    """新文件的大小：优先取路径相同的那个版本；条目只有一个版本时就是它（路径写法不同也取它的大小）。"""
+    """新文件的大小：优先取路径相同的那个版本；条目只有一个版本时就是它（路径写法不同、.strm 的版本路径是播放地址时也取它的大小）。
+
+    多个版本又都对不上路径（多版本 .strm）时分不清哪个是新文件，按 0 记。
+    """
     key = path_key(path)
     for candidate in (*sources, fetched):
         if path_key(candidate.get("Path")) == key and media_size(candidate.get("Size")) > 0:

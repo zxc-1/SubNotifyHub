@@ -354,7 +354,7 @@ async def test_episode_baseline_matches_same_episode_only(production_monitor: An
 
     assert match is not None
     assert match.existing_file.path == f"{SHOW_DIR}/S01E01.720p.WEB-DL.x264.mkv"
-    # 按剧集的分季接口查这一季，不再靠 /Items 上不一定被认的 ParentIndexNumber / MinIndexNumber；
+    # 按剧集的分季接口查这一季附近一段，不靠服务端不认的 MinIndexNumber / IndexNumber（Emby 4.9.3 实测）；
     # 另有一次按剧集 Id 取剧集信息（找别的媒体库里的同一部剧，这里没有）。
     assert len(emby.season_calls()) == 1
     assert [call["params"]["Ids"] for call in emby.series_lookups()] == ["series-1399"]
@@ -363,7 +363,7 @@ async def test_episode_baseline_matches_same_episode_only(production_monitor: An
     assert call["url"] == "http://emby.local:8096/Shows/series-1399/Episodes"
     assert call["params"]["Season"] == 1
     assert call["params"]["StartIndex"] == 0
-    assert 0 < call["params"]["Limit"] <= 100
+    assert call["params"]["Limit"] == ingest_library_lookup.EPISODE_WINDOW_SIZE
     assert call["params"]["api_key"] == "emby-key"
     assert "ParentIndexNumber" not in call["params"] and "MinIndexNumber" not in call["params"]
 
@@ -698,8 +698,35 @@ async def test_episode_baseline_drops_other_seasons_when_server_ignores_season_f
     assert await monitor.get_logs() == []
 
 
+def _sorted_season_with(new_item: dict[str, Any], last: int) -> list[dict[str, Any]]:
+    """真实 Emby 的分季列表按集号排序（2026-11-08 在 4.9.3 上实测 109 季全部单调）：新版本排在同集号旁边。"""
+    items = _season(1, last)
+    episode = int(new_item["IndexNumber"])
+    return [*items[:episode], new_item, *items[episode:]]
+
+
 @pytest.mark.asyncio
-async def test_episode_baseline_pages_through_long_season(production_monitor: Any, emby: _FakeEmby) -> None:
+@pytest.mark.parametrize(("episode", "last"), [(140, 150), (1400, 2465), (3, 2465), (2465, 2465)])
+async def test_episode_baseline_reads_one_window_around_the_episode(production_monitor: Any, emby: _FakeEmby, episode: int, last: int) -> None:
+    # 服务端不认 MinIndexNumber / IndexNumber（4.9.3 实测）：按集号算出位置，只取附近一段，不翻整季。
+    monitor = await production_monitor()
+    new_path = f"{SHOW_DIR}/S01E{episode:02d}.2160p.BluRay.REMUX.HEVC.mkv"
+    emby.items = _sorted_season_with(_emby_episode("new", new_path, episode=episode), last)
+
+    match = await monitor.on_media_added(_episode_event("new", new_path, episode=episode))
+
+    assert match is not None
+    assert match.existing_file.path == f"{SHOW_DIR}/S01E{episode:02d}.mkv"
+    calls = emby.season_calls()
+    assert len(calls) == 1
+    assert calls[0]["params"]["Season"] == 1
+    assert calls[0]["params"]["StartIndex"] == max(0, episode - 1 - ingest_library_lookup.EPISODE_WINDOW_BEFORE)
+    assert calls[0]["params"]["Limit"] == ingest_library_lookup.EPISODE_WINDOW_SIZE
+
+
+@pytest.mark.asyncio
+async def test_window_that_does_not_bracket_the_episode_falls_back_to_paging(production_monitor: Any, emby: _FakeEmby) -> None:
+    # 集号前面缺了很多集（窗口里全是更大的集号）或列表没按集号排：窗口证明不了查全，退回整季翻页。
     monitor = await production_monitor()
     new_path = f"{SHOW_DIR}/S01E140.2160p.BluRay.REMUX.HEVC.mkv"
     emby.items = [*_season(1, 150), _emby_episode("e140-new", new_path, episode=140)]
@@ -708,7 +735,63 @@ async def test_episode_baseline_pages_through_long_season(production_monitor: An
 
     assert match is not None
     assert match.existing_file.path == f"{SHOW_DIR}/S01E140.mkv"
-    assert [call["params"]["StartIndex"] for call in emby.season_calls()] == [0, 100]
+    assert [call["params"]["StartIndex"] for call in emby.season_calls()] == [39, 0, 100]
+
+
+@pytest.mark.parametrize(
+    ("numbers", "start", "total", "covers"),
+    [
+        ([9, 10, 11], 5, 100, True),
+        ([9, 10, 10], 5, 100, False),  # 窗口最后一条就是目标集：后面可能还有它的另一个版本
+        ([10, 10, 11], 5, 100, False),  # 第一条就是目标集：前面可能还有
+        ([12, 13], 5, 100, False),  # 整段都比目标大：目标在前面
+        ([10, 10, 11], 0, 100, True),  # 从这一季开头取的
+        ([9, 10, 10], 98, 100, True),  # 取到了这一季末尾
+        ([9, 11, 10], 5, 100, False),  # 没按集号排
+        ([], 5, 100, False),
+    ],
+)
+def test_window_covers(numbers: list[int], start: int, total: int, covers: bool) -> None:
+    items = [{"IndexNumber": number} for number in numbers]
+
+    assert ingest_library_lookup._window_covers(items, start, total, 10) is covers
+
+
+@pytest.mark.asyncio
+async def test_failed_window_request_is_not_retried_by_paging(production_monitor: Any, emby: _FakeEmby) -> None:
+    monitor = await production_monitor()
+    new_path = f"{SHOW_DIR}/S01E05.2160p.mkv"
+    emby.items = _sorted_season_with(_emby_episode("new", new_path, episode=5), 10)
+    emby.status_code = 500
+
+    assert await monitor.on_media_added(_episode_event("new", new_path, episode=5)) is None
+
+    assert len(emby.season_calls()) == 1
+
+
+@pytest.mark.asyncio
+async def test_whole_season_in_one_response_is_used_even_if_unsorted(production_monitor: Any, emby: _FakeEmby) -> None:
+    monitor = await production_monitor()
+    new_path = f"{SHOW_DIR}/S01E05.2160p.mkv"
+    emby.items = [*reversed(_season(1, 10)), _emby_episode("new", new_path, episode=5)]
+
+    match = await monitor.on_media_added(_episode_event("new", new_path, episode=5))
+
+    assert match is not None and match.existing_file.path == f"{SHOW_DIR}/S01E05.mkv"
+    assert len(emby.season_calls()) == 1
+
+
+@pytest.mark.asyncio
+async def test_window_after_missing_episodes_falls_back_to_paging(production_monitor: Any, emby: _FakeEmby) -> None:
+    # 这一季从第 400 集开始编号（续接上一季）：按集号算出的位置越过了整季，窗口为空，退回翻页。
+    monitor = await production_monitor()
+    new_path = f"{SHOW_DIR}/S01E450.2160p.mkv"
+    emby.items = [*_season(400, 449), _emby_episode("e450-old", f"{SHOW_DIR}/S01E450.mkv", episode=450), _emby_episode("new", new_path, episode=450)]
+
+    match = await monitor.on_media_added(_episode_event("new", new_path, episode=450))
+
+    assert match is not None and match.existing_file.path == f"{SHOW_DIR}/S01E450.mkv"
+    assert [call["params"]["StartIndex"] for call in emby.season_calls()] == [349, 0]
 
 
 @pytest.mark.asyncio
@@ -729,13 +812,14 @@ async def test_episode_baseline_handles_server_that_ignores_paging(production_mo
 async def test_episode_baseline_beyond_page_cap_falls_back_and_explains_why(production_monitor: Any, emby: _FakeEmby, caplog: pytest.LogCaptureFixture) -> None:
     # 绝对集数编排的长篇动画一季上千集：查不全就不当基线，退回已知文件，并说明原因。
     monitor = await production_monitor()
+    # 列表没按集号排（窗口证明不了查全），只能整季翻页，又超过了分页上限。
     new_path = f"{SHOW_DIR}/S01E600.2160p.BluRay.REMUX.HEVC.mkv"
-    emby.items = [*_season(1, 600), _emby_episode("e600-new", new_path, episode=600)]
+    emby.items = [*reversed(_season(1, 600)), _emby_episode("e600-new", new_path, episode=600)]
     caplog.set_level(logging.WARNING)
 
     assert await monitor.on_media_added(_episode_event("e600-new", new_path, episode=600)) is None
 
-    assert len(emby.calls) == 5
+    assert len(emby.season_calls()) == 1 + 5
     assert monitor._known_files["ep:series-1399:S01E600"].path == new_path
     records = _warnings(caplog, "没查全")
     assert len(records) == 1
@@ -746,13 +830,14 @@ async def test_episode_baseline_beyond_page_cap_falls_back_and_explains_why(prod
 async def test_episode_baseline_stops_when_server_repeats_the_same_page(production_monitor: Any, emby: _FakeEmby, caplog: pytest.LogCaptureFixture) -> None:
     monitor = await production_monitor()
     emby.paging = "repeat"
-    new_path = f"{SHOW_DIR}/S01E120.2160p.BluRay.REMUX.HEVC.mkv"
-    emby.items = [*_season(1, 120), _emby_episode("e120-new", new_path, episode=120)]
+    new_path = f"{SHOW_DIR}/S01E300.2160p.BluRay.REMUX.HEVC.mkv"
+    emby.items = _sorted_season_with(_emby_episode("e300-new", new_path, episode=300), 400)
     caplog.set_level(logging.WARNING)
 
-    assert await monitor.on_media_added(_episode_event("e120-new", new_path, episode=120)) is None
+    assert await monitor.on_media_added(_episode_event("e300-new", new_path, episode=300)) is None
 
-    assert len(emby.calls) == 2
+    # 一段（总在第一页）夹不住第 300 集 → 整季分页，第二页和第一页一样 → 停下说明原因
+    assert len(emby.season_calls()) == 3
     assert len(_warnings(caplog, "没查全")) == 1
 
 
