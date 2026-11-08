@@ -18,10 +18,11 @@ describe('GroupDrawer local path display', () => {
   it('routes every destructive action through the frozen clean-plan store flow', () => {
     const source = readFileSync(componentPath, 'utf-8')
 
-    expect(source).toContain('store.cleanFiles([fid])')
-    expect(source).toContain('store.cleanFiles(targets)')
-    expect(source).not.toContain('store.api.files.clean(fid)')
-    expect(source).not.toContain('store.api.clean.execute({ file_ids: targets })')
+    // 先 preview 冻结计划，再按 plan_id 执行；组件里不直接调任何清理接口
+    expect(source).toContain('store.previewClean()')
+    expect(source).toContain('store.executeCleanPlan()')
+    expect(source).not.toContain('store.api.files.clean(')
+    expect(source).not.toContain('store.api.clean.')
   })
 
   it('sets recommendation against the same task snapshot as the drawer detail', () => {

@@ -59,12 +59,16 @@ from .files import (
 )
 from .groups import (
     GetGroupDetailResponse,
+    GetGroupMediaResponse,
     GetGroupsListResponse,
     GroupDetailData,
     GroupFileItem,
     GroupFileScoreBreakdownItem,
     GroupFiltersItem,
     GroupListData,
+    GroupMediaData,
+    GroupMediaInfoItem,
+    GroupSnapshotSummaryItem,
     GroupSummaryItem,
 )
 from .history import (
@@ -232,12 +236,16 @@ __all__ = [
     # groups
     "GroupSummaryItem",
     "GroupFiltersItem",
+    "GroupSnapshotSummaryItem",
     "GroupListData",
     "GroupFileScoreBreakdownItem",
     "GroupFileItem",
     "GroupDetailData",
+    "GroupMediaInfoItem",
+    "GroupMediaData",
     "GetGroupsListResponse",
     "GetGroupDetailResponse",
+    "GetGroupMediaResponse",
     # config
     "IntegrationItem",
     "ConfigStatusData",

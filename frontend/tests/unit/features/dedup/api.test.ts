@@ -129,13 +129,43 @@ describe('useDedupApi', () => {
           reclaimable_size: 40,
           media_title: '片名',
           representative_title: '片名',
+          files: [],
         },
       ],
       total: 1,
       page: 2,
       page_size: 10,
       task_id: 'scan-from-response',
+      snapshot_summary: null,
     })
+  })
+
+  it('groups.list 的版本文件与详情同样归一 title（STRM 取 MediaHelp URL 里的 fileName）', async () => {
+    const strmName = 'https://mh.example/play?fileName=Dune.2021.2160p.WEB-DL.mkv&token=x'
+    const get = vi.fn().mockResolvedValue({
+      success: true,
+      data: {
+        groups: [
+          {
+            group_id: 'g1',
+            file_count: 2,
+            total_size: 100,
+            reclaimable_size: 40,
+            media_title: 'Dune',
+            files: [
+              { file_id: 'a', path: '/m/Dune.2021.1080p.mkv', name: 'Dune.2021.1080p.mkv', size: 60 },
+              { file_id: 'b', path: '/m/Dune.strm', name: strmName, size: 40 },
+            ],
+          },
+        ],
+        total_count: 1,
+      },
+    })
+    const dedupApi = withApiClient({ get }, () => useDedupApi())
+
+    const [group] = (await dedupApi.groups.list({})).items
+
+    expect(group.files?.map((f) => f.title)).toEqual(['Dune.2021.1080p', 'Dune.2021.2160p.WEB-DL'])
   })
 
   it('groups.list 把 sort=field:dir 拆成后端认的 sort_by / sort_order', async () => {

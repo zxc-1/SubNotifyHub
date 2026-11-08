@@ -8,11 +8,12 @@ from urllib.parse import quote
 
 from core.logging import get_biz_logger_adapter
 
-from ..models.index import GroupPageQuery, IndexedFile, IndexedGroup, IndexState
+from ..models.index import GroupPageQuery, IndexedFile, IndexedGroup, IndexState, RecommendedFileChange, SnapshotSummary
 from ..models.media import MediaFile
 from ..models.provenance import MediaProvenance
 from ..stores.result_index_store import SORT_COLUMNS, ResultIndexStore
 from .file_ops import FileDetail
+from .group_media_enrichment import media_lookup_id
 
 logger = get_biz_logger_adapter(__name__)
 
@@ -62,6 +63,7 @@ class IndexService:
         if page_data.index_status == "failed":
             raise IndexUnavailableError(f"result index failed: {page_data.task_id or task_id or 'unknown'}")
         if page_data.index_status != "ready":
+            # 未就绪快照对外不可见：统计与列表一样按空处理，避免顶部统计行露出半成品数字。
             return {
                 "groups": [],
                 "total_count": 0,
@@ -77,8 +79,9 @@ class IndexService:
                 },
                 "index_status": page_data.index_status,
                 "task_id": page_data.task_id,
+                "snapshot_summary": _snapshot_summary_payload(SnapshotSummary()),
             }
-        groups = [_group_summary_payload(group, api_prefix=api_prefix) for group in page_data.items]
+        groups = [_group_listing_payload(group, page_data.files_by_group.get(group.group_id, ()), api_prefix=api_prefix) for group in page_data.items]
         return {
             "groups": groups,
             "total_count": page_data.total_count,
@@ -94,6 +97,7 @@ class IndexService:
             },
             "index_status": page_data.index_status,
             "task_id": page_data.task_id,
+            "snapshot_summary": _snapshot_summary_payload(page_data.summary),
         }
 
     async def get_group_detail(self, task_id: str | None, group_id: str, *, api_prefix: str) -> dict[str, Any] | None:
@@ -108,6 +112,7 @@ class IndexService:
         if detail is None:
             return None
         group_payload = _group_detail_payload(detail.group, api_prefix=api_prefix)
+        group_payload["media_lookup_id"] = _group_media_lookup_id(detail.group, detail.files)
         group_payload["files"] = [_group_file_payload(file) for file in detail.files]
         return group_payload
 
@@ -140,6 +145,14 @@ class IndexService:
 
     async def mark_file_cleaned(self, task_id: str | None, file_id: str, *, plan_id: str) -> None:
         await self._result_store.mark_file_cleaned(task_id, file_id, plan_id=plan_id)
+
+    async def set_recommended_file(self, task_id: str | None, file_id: str) -> RecommendedFileChange | None:
+        """设为组内保留版本；快照失败抛 IndexUnavailableError，未就绪或文件不存在返回 None。"""
+        state = await self._result_store.state(task_id)
+        _raise_if_failed(state)
+        if state.status != "ready" or state.task_id is None:
+            return None
+        return await self._result_store.set_recommended_file(state.task_id, file_id)
 
 
 def _normalize_task_id(value: str | None) -> str | None:
@@ -224,6 +237,28 @@ def _group_summary_payload(group: IndexedGroup, *, api_prefix: str) -> dict[str,
         "worst_score": group.worst_score,
         "is_exact_duplicate": bool(payload.get("is_exact_duplicate", group.match_type == "sha1")),
         "poster_url": _poster_url_from_path(group.poster_path, api_prefix=api_prefix),
+    }
+
+
+def _group_media_lookup_id(group: IndexedGroup, files: Sequence[IndexedFile]) -> str | None:
+    paths = [path for file in files for path in (_display_path(file), file.path, file.name)]
+    return media_lookup_id(group.media_id, media_type=group.media_type, paths=paths)
+
+
+def _group_listing_payload(group: IndexedGroup, files: Sequence[IndexedFile], *, api_prefix: str) -> dict[str, Any]:
+    return {
+        **_group_summary_payload(group, api_prefix=api_prefix),
+        "media_lookup_id": _group_media_lookup_id(group, files),
+        "files": [_group_file_payload(file) for file in files],
+    }
+
+
+def _snapshot_summary_payload(summary: SnapshotSummary) -> dict[str, Any]:
+    return {
+        "groups": summary.groups,
+        "files": summary.files,
+        "reclaimable_size": summary.reclaimable_size,
+        "by_media_type": dict(summary.by_media_type),
     }
 
 

@@ -96,6 +96,36 @@
   --m-rank-top-fg: #fff;
 }
 
+/* ============ 页面容器（重设计后的媒体页根；尺寸与 legacy 的 .dedup-inner / .hl-inner 一致，切页时页头不跳）============ */
+.m-page {
+  min-height: calc(100dvh - 65px);
+  color: var(--m-text);
+}
+.m-page-inner {
+  max-width: 1400px;
+  margin: 0 auto;
+  padding: 22px 32px 60px;
+}
+@media (max-width: 1280px) {
+  .m-page-inner {
+    padding: 22px 24px 60px;
+  }
+}
+@media (max-width: 1024px) {
+  .m-page-inner {
+    padding: 20px 18px 60px;
+  }
+}
+@media (max-width: 768px) {
+  .m-page-inner {
+    padding: 18px 12px 60px;
+  }
+}
+
+/* 交互原子用「类名重复」把特异度提到 (0,2,0)：
+   抽屉 / 弹窗根节点自带 .legacy-page，其 `.legacy-page button { background:none; border:none }`（0,1,1）
+   否则会盖掉这里的按钮外观。 */
+
 /* ============ 原子：卡片 / 数字 / 分区标题 ============ */
 .m-card {
   position: relative;
@@ -144,7 +174,7 @@
 }
 
 /* ============ 原子：按钮（主 / 玻璃 / 幽灵 / 危险）============ */
-.m-btn {
+.m-btn.m-btn {
   height: 36px;
   padding: 0 16px;
   border-radius: var(--radius-md);
@@ -166,24 +196,24 @@
     border-color var(--motion-fast) var(--easing),
     box-shadow var(--motion) var(--easing);
 }
-.m-btn:disabled,
-.m-btn[aria-disabled='true'] {
+.m-btn.m-btn:disabled,
+.m-btn.m-btn[aria-disabled='true'] {
   opacity: 0.5;
   cursor: not-allowed;
   pointer-events: none;
 }
-.m-btn:focus-visible {
+.m-btn.m-btn:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
-.m-btn-sm {
+.m-btn.m-btn-sm {
   height: 30px;
   padding: 0 12px;
   border-radius: var(--radius-sm);
   font-size: var(--fs-sm);
 }
 /* 主按钮：实色渐变，光晕收在按钮下方，hover 才加强 */
-.m-btn-primary {
+.m-btn.m-btn-primary {
   color: var(--text-on-accent);
   font-weight: 600;
   background: linear-gradient(135deg, var(--accent-2), var(--accent) 120%);
@@ -191,29 +221,29 @@
     inset 0 1px 0 rgba(255, 255, 255, 0.35),
     0 8px 22px -10px var(--accent);
 }
-.m-btn-primary:hover {
+.m-btn.m-btn-primary:hover {
   transform: translateY(-1px);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.35),
     0 12px 28px -10px var(--accent);
 }
-.m-btn-glass {
+.m-btn.m-btn-glass {
   background: var(--m-fill-2);
   border-color: var(--m-line);
 }
-.m-btn-glass:hover {
+.m-btn.m-btn-glass:hover {
   background: var(--m-fill-3);
   border-color: var(--m-line-2);
 }
-.m-btn-ghost {
+.m-btn.m-btn-ghost {
   color: var(--m-text-2);
 }
-.m-btn-ghost:hover {
+.m-btn.m-btn-ghost:hover {
   color: var(--m-text);
   background: var(--m-fill-2);
 }
 /* 危险色只出现在确认步骤 */
-.m-btn-danger {
+.m-btn.m-btn-danger {
   color: #fff;
   font-weight: 600;
   background: linear-gradient(135deg, var(--state-error), color-mix(in srgb, var(--state-error) 80%, #000));
@@ -221,7 +251,7 @@
 }
 
 /* ============ 原子：分段控件 / 快速筛选 / 搜索 / 工具条 ============ */
-.m-seg {
+.m-seg.m-seg {
   display: inline-flex;
   gap: 2px;
   padding: 3px;
@@ -229,8 +259,8 @@
   background: var(--m-fill-1);
   border: 1px solid var(--m-line);
 }
-.m-seg > a,
-.m-seg > button {
+.m-seg.m-seg > a,
+.m-seg.m-seg > button {
   height: 30px;
   padding: 0 14px;
   border-radius: var(--radius-pill);
@@ -248,26 +278,26 @@
     background var(--motion-fast) var(--easing),
     color var(--motion-fast) var(--easing);
 }
-.m-seg > a:hover,
-.m-seg > button:hover {
+.m-seg.m-seg > a:hover,
+.m-seg.m-seg > button:hover {
   color: var(--m-text);
 }
 /* 选中为浅亮块，不用 accent 填充 */
-.m-seg > .is-active {
+.m-seg.m-seg > .is-active {
   color: var(--m-text);
   font-weight: 600;
   background: var(--m-fill-3);
   box-shadow: inset 0 1px 0 color-mix(in srgb, var(--m-text) 8%, transparent);
 }
-.m-seg.is-sm > a,
-.m-seg.is-sm > button {
+.m-seg.m-seg.is-sm > a,
+.m-seg.m-seg.is-sm > button {
   height: 28px;
   padding: 0 12px;
   font-size: var(--fs-sm);
 }
 
 /* 状态快速筛选：文字按钮 + 计数；计数即统计，不再另起状态条 */
-.m-qf {
+.m-qf.m-qf {
   height: 34px;
   padding: 0 12px;
   border-radius: var(--radius-md);
@@ -281,25 +311,25 @@
   border: 0;
   cursor: pointer;
 }
-.m-qf:hover {
+.m-qf.m-qf:hover {
   color: var(--m-text);
   background: var(--m-fill-2);
 }
-.m-qf.is-active {
+.m-qf.m-qf.is-active {
   color: var(--m-text);
   font-weight: 600;
   background: var(--m-fill-3);
 }
-.m-qf .m-qf-n {
+.m-qf.m-qf .m-qf-n {
   font-size: var(--fs-sm);
   font-weight: 500;
   color: var(--m-text-3);
 }
-.m-qf.tone-err .m-qf-n {
+.m-qf.m-qf.tone-err .m-qf-n {
   color: var(--state-error);
   font-weight: 600;
 }
-.m-qf.tone-warn .m-qf-n {
+.m-qf.m-qf.tone-warn .m-qf-n {
   color: var(--state-warning);
   font-weight: 600;
 }
@@ -314,7 +344,7 @@
 .m-toolbar .m-spacer {
   flex: 1;
 }
-.m-search {
+.m-search.m-search {
   flex: 0 1 340px;
   height: 36px;
   display: flex;
@@ -326,11 +356,11 @@
   border: 1px solid var(--m-line);
   color: var(--m-text-3);
 }
-.m-search:focus-within {
+.m-search.m-search:focus-within {
   border-color: var(--m-line-2);
   background: var(--m-fill-2);
 }
-.m-search input {
+.m-search.m-search input {
   flex: 1;
   min-width: 0;
   background: none;
@@ -340,7 +370,7 @@
   font-size: var(--fs-base);
   color: var(--m-text);
 }
-.m-search input::placeholder {
+.m-search.m-search input::placeholder {
   color: var(--m-text-3);
 }
 
