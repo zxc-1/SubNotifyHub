@@ -11,7 +11,12 @@ from core.logging import get_biz_logger, get_trace_id
 from settings.runtime_reload import get_settings_bus
 from settings.timeouts import TimeoutCategory, get_timeout
 
+from . import proxy_tunnel_fix
+
 biz = get_biz_logger(__name__)
+
+# 走 HTTP 代理时 TLS 握手失败的隧道连接不会还回连接池，占满后所有请求 PoolTimeout（见 proxy_tunnel_fix）
+proxy_tunnel_fix.install()
 
 # NOTE: asyncio/httpx objects are event-loop bound.
 # Uvicorn typically runs a single loop per process, but tools/tests may import
