@@ -29,6 +29,8 @@ class _FakeCd2(pb2_grpc.CloudDriveFileSrvServicer):
         # None：任何目录都在；给了集合：不在里面的目录按真实 CD2 回 NOT_FOUND
         self.existing_dirs: set[str] | None = None
         self.fail_paths: dict[str, grpc.StatusCode] = {}
+        # None：看到的是 CD2 真根目录；(目录名, 所在网盘)：API Token 设了根目录，"/" 就是这个目录
+        self.token_root: tuple[str, str] | None = None
 
     def GetToken(self, request: Any, context: Any) -> Any:
         self.calls.append(("GetToken", request.userName))
@@ -37,6 +39,19 @@ class _FakeCd2(pb2_grpc.CloudDriveFileSrvServicer):
         if not self.login_ok:
             return pb2.JWTToken(success=False, errorMessage="用户名或密码错误")
         return pb2.JWTToken(success=True, token=self.token)
+
+    def FindFileByPath(self, request: Any, context: Any) -> Any:
+        # 只答根目录自身，字段照 2026-11-10 对真实 CD2 的实测：真根目录 isRoot；令牌根目录回那个目录（名字、所在网盘）
+        self.calls.append(("FindFileByPath", request.path))
+        auth = dict(context.invocation_metadata()).get("authorization", "")
+        if auth != f"Bearer {self.token}":
+            context.abort(grpc.StatusCode.UNAUTHENTICATED, "invalid token")
+        if request.path != "/":
+            context.abort(grpc.StatusCode.UNIMPLEMENTED, "fake only answers /")
+        if self.token_root is None:
+            return pb2.CloudDriveFile(name="/", fullPathName="/", isRoot=True, CloudAPI=pb2.CloudAPI(name="BaseFsApi"))
+        name, drive = self.token_root
+        return pb2.CloudDriveFile(name=name, fullPathName="/", isCloudRoot=name == drive, isCloudDirectory=True, CloudAPI=pb2.CloudAPI(name=drive))
 
     def GetSubFiles(self, request: Any, context: Any) -> Any:
         self.calls.append(("GetSubFiles", request.path))
@@ -242,6 +257,33 @@ async def test_verify_rejects_save_dir_outside_any_mounted_drive(fake_cd2) -> No
         await _verify(_grpc_cfg(addr, default_dir="/115/电影"))
 
     assert "115open" in str(exc_info.value)
+
+
+@pytest.mark.asyncio
+async def test_verify_tells_rooted_token_users_to_drop_the_drive_name(fake_cd2) -> None:
+    # 2026-11-10 真实 CD2：API Token 的根目录设在 /115open，保存目录照 CD2 网页写成 /115open/…，
+    # 以前报「根目录下没有 115open（现在挂着：…）」，把 115open 里的文件夹说成挂载的网盘
+    servicer, addr = fake_cd2
+    servicer.token_root = ("115open", "115open")
+    servicer.existing_dirs = {"/", "/SubNotifyHub-CD2测试", "/emby"}
+
+    with pytest.raises(Cd2Error, match="这个 API Token 设了根目录「115open」") as exc_info:
+        await _verify(_grpc_cfg(addr, default_dir="/115open/SubNotifyHub-CD2测试"))
+
+    assert "改成 /SubNotifyHub-CD2测试" in str(exc_info.value)
+    assert "现在挂着" not in str(exc_info.value)
+
+
+@pytest.mark.asyncio
+async def test_verify_accepts_new_first_folder_under_a_rooted_token(fake_cd2) -> None:
+    # 令牌根目录下的第一层是网盘里的普通文件夹，第一次投递时自动建
+    servicer, addr = fake_cd2
+    servicer.token_root = ("115open", "115open")
+    servicer.existing_dirs = {"/", "/emby"}
+
+    out = await _verify(_grpc_cfg(addr, default_dir="/SubNotifyHub/电影"))
+
+    assert out == {"ok": True, "path": "/", "missing_dir": "/SubNotifyHub/电影"}
 
 
 @pytest.mark.asyncio

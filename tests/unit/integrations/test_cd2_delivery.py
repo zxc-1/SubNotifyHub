@@ -38,6 +38,10 @@ class _FakeCd2(pb2_grpc.CloudDriveFileSrvServicer):
         self.add_status: grpc.StatusCode | None = None
         self.add_details = ""
         self.list_error: grpc.StatusCode | None = None
+        # None：看到的是 CD2 真根目录；(目录名, 所在网盘)：API Token 设了根目录，"/" 就是这个目录
+        self.token_root: tuple[str, str] | None = None
+        # 不认识的 CD2 版本：真根目录只给名字「/」不带 isRoot（name_only），或只带 isRoot 换了名字（flag_only），都按真根目录处理
+        self.root_variant = "real"
         self.delay = 0.0
         self.by_path: list[Any] = []
         self.all_pages: list[Any] = []
@@ -60,6 +64,16 @@ class _FakeCd2(pb2_grpc.CloudDriveFileSrvServicer):
         if self.find_error is not None:
             context.abort(self.find_error, "denied")
         full = request.path
+        if full == "/":
+            # 字段照 2026-11-10 对真实 CD2 的实测
+            if self.root_variant == "name_only":
+                return pb2.CloudDriveFile(name="/", fullPathName="/")
+            if self.root_variant == "flag_only":
+                return pb2.CloudDriveFile(name="CloudDrive", fullPathName="/", isRoot=True)
+            if self.token_root is None:
+                return pb2.CloudDriveFile(name="/", fullPathName="/", isRoot=True, isDirectory=True, CloudAPI=pb2.CloudAPI(name="BaseFsApi"))
+            name, drive = self.token_root
+            return pb2.CloudDriveFile(name=name, fullPathName="/", isDirectory=True, isCloudRoot=name == drive, CloudAPI=pb2.CloudAPI(name=drive))
         if full not in self.folders:
             if self.find_returns_empty:
                 return pb2.CloudDriveFile()
@@ -79,6 +93,13 @@ class _FakeCd2(pb2_grpc.CloudDriveFileSrvServicer):
             folderCreated=pb2.CloudDriveFile(name=request.folderName, fullPathName=full, isDirectory=True),
             result=pb2.FileOperationResult(success=True),
         )
+
+    def GetSubFiles(self, request: Any, context: Any) -> Any:
+        self._auth(context)
+        self.calls.append(("GetSubFiles", request.path))
+        prefix = request.path.rstrip("/") + "/"
+        names = sorted(f[len(prefix) :] for f in self.folders if f.startswith(prefix) and f != prefix and "/" not in f[len(prefix) :])
+        yield pb2.SubFilesReply(subFiles=[pb2.CloudDriveFile(name=name, fullPathName=prefix + name, isDirectory=True) for name in names])
 
     def AddOfflineFiles(self, request: Any, context: Any) -> Any:
         self._auth(context)
@@ -547,6 +568,121 @@ async def test_mkdirp_treats_empty_find_result_as_missing(fake_cd2) -> None:
         await cli.aclose()
 
     assert _calls(servicer, "CreateFolder") == [("/dl", "new")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", MODES)
+async def test_mkdirp_does_not_create_a_drive_at_cd2_root(fake_cd2, mode: str) -> None:
+    # CD2 真根目录下只有挂载的网盘：第一层不存在就是网盘名写错了，自动建目录建不出网盘，和「测试 CD2」一样照实报
+    servicer, addr = fake_cd2
+    servicer.folders = {"/", "/115open"}
+    cli = Cd2Client(_cfg(mode, addr))
+    try:
+        with pytest.raises(Cd2Error, match="CD2 根目录下没有「115opne」") as caught:
+            await cli.mkdirp("/115opne/电影")
+    finally:
+        await cli.aclose()
+
+    assert "现在挂着：115open" in str(caught.value)
+    assert _calls(servicer, "CreateFolder") == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("variant", ["name_only", "flag_only"])
+async def test_mkdirp_treats_either_root_signal_as_cd2_root(fake_cd2, variant: str) -> None:
+    servicer, addr = fake_cd2
+    servicer.root_variant = variant
+    servicer.folders = {"/", "/115open"}
+    cli = Cd2Client(_cfg("grpc", addr))
+    try:
+        with pytest.raises(Cd2Error, match="CD2 根目录下没有「115opne」"):
+            await cli.mkdirp("/115opne/电影")
+    finally:
+        await cli.aclose()
+
+    assert _calls(servicer, "CreateFolder") == []
+
+
+@pytest.mark.asyncio
+async def test_mkdirp_does_not_nest_the_token_root_name_inside_itself(fake_cd2) -> None:
+    # 令牌根目录是 /115open/emby，保存目录写成 /emby/电影：多写了根目录自己这一层
+    servicer, addr = fake_cd2
+    servicer.token_root = ("emby", "115open")
+    servicer.folders = {"/"}
+    cli = Cd2Client(_cfg("grpc", addr))
+    try:
+        with pytest.raises(Cd2Error, match="不要从「emby」写起：改成 /电影"):
+            await cli.mkdirp("/emby/电影")
+    finally:
+        await cli.aclose()
+
+    assert _calls(servicer, "CreateFolder") == []
+
+
+@pytest.mark.asyncio
+async def test_submit_does_not_nest_the_drive_name_under_a_rooted_token(fake_cd2) -> None:
+    # 2026-11-10 真实 CD2：API Token 的根目录设在 /115open 时路径都相对它。照 CD2 网页抄成 /115open/xxx，
+    # 以前开着自动建目录会在令牌根目录下再建一个「115open」，文件投到 /115open/115open/xxx
+    servicer, addr = fake_cd2
+    servicer.token_root = ("115open", "115open")
+    servicer.folders = {"/", "/SubNotifyHub-CD2测试"}
+    cli = Cd2Client(_cfg("grpc", addr, auto_mkdir=True))
+    try:
+        with pytest.raises(Cd2Error, match="这个 API Token 设了根目录「115open」") as caught:
+            await cli.add_offline(MAGNET, "/115open/SubNotifyHub-CD2测试")
+    finally:
+        await cli.aclose()
+
+    assert "改成 /SubNotifyHub-CD2测试" in str(caught.value)
+    assert _calls(servicer, "CreateFolder") == []
+    assert _calls(servicer, "AddOfflineFiles") == []
+
+
+@pytest.mark.asyncio
+async def test_mkdirp_suggests_path_relative_to_a_deeper_token_root(fake_cd2) -> None:
+    servicer, addr = fake_cd2
+    servicer.token_root = ("emby", "115open")
+    servicer.folders = {"/"}
+    cli = Cd2Client(_cfg("grpc", addr))
+    try:
+        with pytest.raises(Cd2Error, match="这个 API Token 设了根目录「emby」（在网盘「115open」里）") as caught:
+            await cli.mkdirp("/115open/emby/电影/新片")
+    finally:
+        await cli.aclose()
+
+    assert "改成 /电影/新片" in str(caught.value)
+    assert _calls(servicer, "CreateFolder") == []
+
+
+@pytest.mark.asyncio
+async def test_mkdirp_names_the_only_reachable_folder_when_path_is_outside_token_root(fake_cd2) -> None:
+    servicer, addr = fake_cd2
+    servicer.token_root = ("emby", "115open")
+    servicer.folders = {"/"}
+    cli = Cd2Client(_cfg("grpc", addr))
+    try:
+        with pytest.raises(Cd2Error, match="只能访问「emby」里面的目录") as caught:
+            await cli.mkdirp("/115open/电影")
+    finally:
+        await cli.aclose()
+
+    assert "改成" not in str(caught.value)
+    assert _calls(servicer, "CreateFolder") == []
+
+
+@pytest.mark.asyncio
+async def test_mkdirp_creates_new_first_folder_under_a_rooted_token(fake_cd2) -> None:
+    # 令牌根目录下的第一层是网盘里的普通文件夹，照常建
+    servicer, addr = fake_cd2
+    servicer.token_root = ("115open", "115open")
+    servicer.folders = {"/", "/emby"}
+    cli = Cd2Client(_cfg("grpc", addr))
+    try:
+        await cli.mkdirp("/SubNotifyHub/电影")
+    finally:
+        await cli.aclose()
+
+    assert _calls(servicer, "CreateFolder") == [("/", "SubNotifyHub"), ("/SubNotifyHub", "电影")]
 
 
 @pytest.mark.asyncio
