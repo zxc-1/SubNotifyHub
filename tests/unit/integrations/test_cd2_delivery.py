@@ -34,6 +34,10 @@ class _FakeCd2(pb2_grpc.CloudDriveFileSrvServicer):
         self.create_error: grpc.StatusCode | None = None
         self.add_ok = True
         self.add_error = ""
+        # 真实 CD2 把 115 那边的拒绝当 gRPC 错误回来（比如「任务已存在」是 INTERNAL），不是 success=false
+        self.add_status: grpc.StatusCode | None = None
+        self.add_details = ""
+        self.list_error: grpc.StatusCode | None = None
         self.delay = 0.0
         self.by_path: list[Any] = []
         self.all_pages: list[Any] = []
@@ -81,6 +85,8 @@ class _FakeCd2(pb2_grpc.CloudDriveFileSrvServicer):
         if self.delay:
             time.sleep(self.delay)
         self.calls.append(("AddOfflineFiles", (request.urls, request.toFolder)))
+        if self.add_status is not None:
+            context.abort(self.add_status, self.add_details)
         if not self.add_ok:
             return pb2.FileOperationResult(success=False, errorMessage=self.add_error)
         return pb2.FileOperationResult(success=True)
@@ -88,6 +94,8 @@ class _FakeCd2(pb2_grpc.CloudDriveFileSrvServicer):
     def ListOfflineFilesByPath(self, request: Any, context: Any) -> Any:
         self._auth(context)
         self.calls.append(("ListOfflineFilesByPath", (request.path, request.forceRefresh)))
+        if self.list_error is not None:
+            context.abort(self.list_error, "list exploded")
         return pb2.OfflineFileListResult(offlineFiles=self.by_path)
 
     def ListAllOfflineFiles(self, request: Any, context: Any) -> Any:
@@ -181,6 +189,115 @@ async def test_submit_treats_task_already_in_offline_list_as_submitted(fake_cd2,
 
     assert out["ok"] is True
     assert out["task_id"] == BTIH
+
+
+# 2026-11-09 对真实 CD2（115open）重复投递同一个磁力时 gRPC 回的原文，账号号换成了假的
+DUPLICATE_DETAILS = "api error Cloud 115open(1001) api error: code: 10008, message: 任务已存在，请勿输入重复的链接地址"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", MODES)
+async def test_submit_treats_duplicate_reported_as_grpc_error_as_submitted(fake_cd2, mode: str) -> None:
+    # 上次提交其实已受理、这次是重试：CD2 回 INTERNAL「任务已存在」，任务就在保存目录的离线列表里
+    servicer, addr = fake_cd2
+    servicer.add_status = grpc.StatusCode.INTERNAL
+    servicer.add_details = DUPLICATE_DETAILS
+    servicer.by_path = [_offline(BTIH.upper(), pb2.OfflineFileStatus_OFFLINE_DOWNLOADING)]
+    cli = Cd2Client(_cfg(mode, addr))
+    try:
+        out = await cli.add_offline(MAGNET, "/dl")
+    finally:
+        await cli.aclose()
+
+    assert out == {"ok": True, "task_id": BTIH}
+    assert [path for path, _force in _calls(servicer, "ListOfflineFilesByPath")] == ["/dl"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", MODES)
+async def test_submit_reports_grpc_error_when_task_is_not_in_offline_list(fake_cd2, mode: str) -> None:
+    # 同一个磁力的任务在 115 别的目录里：保存目录的离线列表里没有它，照实报 CD2 的原话
+    servicer, addr = fake_cd2
+    servicer.add_status = grpc.StatusCode.INTERNAL
+    servicer.add_details = DUPLICATE_DETAILS
+    servicer.by_path = [_offline(OTHER_BTIH, pb2.OfflineFileStatus_OFFLINE_DOWNLOADING)]
+    cli = Cd2Client(_cfg(mode, addr))
+    try:
+        with pytest.raises(Cd2RpcError, match="任务已存在，请勿输入重复的链接地址") as caught:
+            await cli.add_offline(MAGNET, "/dl")
+    finally:
+        await cli.aclose()
+
+    assert caught.value.code == "INTERNAL"
+    assert "核对离线列表也失败了" not in str(caught.value)
+
+
+@pytest.mark.asyncio
+async def test_submit_names_both_failures_when_offline_list_check_also_fails(fake_cd2) -> None:
+    servicer, addr = fake_cd2
+    servicer.add_status = grpc.StatusCode.INTERNAL
+    servicer.add_details = DUPLICATE_DETAILS
+    servicer.list_error = grpc.StatusCode.INTERNAL
+    cli = Cd2Client(_cfg("grpc", addr))
+    try:
+        with pytest.raises(Cd2RpcError, match="任务已存在.*核对离线列表也失败了.*list exploded") as caught:
+            await cli.add_offline(MAGNET, "/dl")
+    finally:
+        await cli.aclose()
+
+    assert caught.value.code == "INTERNAL"
+
+
+@pytest.mark.asyncio
+async def test_submit_rereads_offline_list_after_grpc_error(fake_cd2) -> None:
+    # 同一个客户端先查过保存目录（当时还没有这个任务），提交报错后核对要重新读列表，不能用旧的
+    servicer, addr = fake_cd2
+    cli = Cd2Client(_cfg("grpc", addr))
+    try:
+        assert (await cli.get_download_task(BTIH, save_path="/dl"))["status"] == "not_found"
+        servicer.add_status = grpc.StatusCode.INTERNAL
+        servicer.add_details = DUPLICATE_DETAILS
+        servicer.by_path = [_offline(BTIH.upper(), pb2.OfflineFileStatus_OFFLINE_DOWNLOADING)]
+        out = await cli.add_offline(MAGNET, "/dl")
+    finally:
+        await cli.aclose()
+
+    assert out == {"ok": True, "task_id": BTIH}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [grpc.StatusCode.UNAUTHENTICATED, grpc.StatusCode.PERMISSION_DENIED, grpc.StatusCode.UNAVAILABLE])
+async def test_submit_skips_offline_list_check_when_request_never_got_through(fake_cd2, status: grpc.StatusCode) -> None:
+    # Token 被拒、连不上：离线列表一样查不了，再查一次只会多等一轮、多报一句「核对也失败了」
+    servicer, addr = fake_cd2
+    servicer.add_status = status
+    servicer.add_details = "rejected"
+    servicer.by_path = [_offline(BTIH.upper(), pb2.OfflineFileStatus_OFFLINE_DOWNLOADING)]
+    cli = Cd2Client(_cfg("grpc", addr))
+    try:
+        with pytest.raises(Cd2RpcError) as caught:
+            await cli.add_offline(MAGNET, "/dl")
+    finally:
+        await cli.aclose()
+
+    assert caught.value.code == status.name
+    assert _calls(servicer, "ListOfflineFilesByPath") == []
+
+
+@pytest.mark.asyncio
+async def test_submit_treats_timed_out_request_as_submitted_when_task_is_listed(fake_cd2, monkeypatch: pytest.MonkeyPatch) -> None:
+    # 提交超时但 CD2 其实已经受理：离线列表里有这个任务就算已提交，不报失败让人重发
+    servicer, addr = fake_cd2
+    servicer.delay = 1.0
+    servicer.by_path = [_offline(BTIH.upper(), pb2.OfflineFileStatus_OFFLINE_DOWNLOADING)]
+    monkeypatch.setattr(cd2_transport, "RPC_TIMEOUT_SEC", 0.2, raising=False)
+    cli = Cd2Client(_cfg("grpc", addr))
+    try:
+        out = await cli.add_offline(MAGNET, "/dl")
+    finally:
+        await cli.aclose()
+
+    assert out == {"ok": True, "task_id": BTIH}
 
 
 @pytest.mark.asyncio
