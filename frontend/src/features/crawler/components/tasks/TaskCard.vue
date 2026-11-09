@@ -165,7 +165,7 @@ function onToggle(e: Event): void {
       <template v-if="keywords.length">
         <span v-for="k in keywords" :key="k" class="tc-kw">#{{ k }}</span>
       </template>
-      <span v-else class="tc-kw-plain">按来源与板块抓取</span>
+      <span v-else class="tc-kw is-any" data-test="task-kw-any" title="没有设关键词：按来源与板块抓取全部帖子">不限关键词</span>
     </div>
 
     <div class="tc-bot">
@@ -432,9 +432,15 @@ function onToggle(e: Event): void {
 :root[data-theme='light'] .tc-kw {
   color: #b45309;
 }
-.tc-kw-plain {
-  align-self: center;
-  font-size: var(--fs-xs);
+/* 没设关键词：同一枚标签的虚线空心版，读作「这一栏没有筛选」，不再写一句每张卡都一样的说明 */
+.tc-kw.is-any {
+  padding: 0 7px;
+  font-weight: 500;
+  color: var(--text-faint);
+  background: none;
+  border: 1px dashed color-mix(in srgb, var(--text-faint) 50%, transparent);
+}
+:root[data-theme='light'] .tc-kw.is-any {
   color: var(--text-faint);
 }
 

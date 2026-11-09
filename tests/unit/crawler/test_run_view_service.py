@@ -56,7 +56,43 @@ def test_build_live_run_payload_tolerates_dirty_numeric_summary() -> None:
         "healthStatus": "running",
         "progress_text": "",
         "progress_pct": 0,
+        "jobs_total": 0,
+        "jobs_running": 0,
+        "jobs_failed": 0,
+        "saved": 0,
+        "started_ms": None,
     }
+
+
+def test_build_live_run_payload_reports_job_counts_saved_and_start_time() -> None:
+    """任务页「正在抓取」要显示本次已入库、失败作业数和已运行时长：汇总在每个作业结束时刷新。"""
+    payload = build_live_run_payload(
+        {
+            "plan_id": "p-2",
+            "plan_name": "计划 B",
+            "source": "x1080x",
+            "section": "",
+            "started_at": "2026-11-09 08:00:00",
+            "summary": {
+                "jobs_total": 12,
+                "jobs_pending": 4,
+                "jobs_running": 1,
+                "jobs_done": 6,
+                "jobs_failed": 1,
+                "saved": 37,
+            },
+        }
+    )
+
+    assert payload is not None
+    assert payload["progress_text"] == "7 / 12"
+    assert payload["progress_pct"] == 58
+    assert payload["jobs_total"] == 12
+    assert payload["jobs_running"] == 1
+    assert payload["jobs_failed"] == 1
+    assert payload["saved"] == 37
+    # SQLite 的 CURRENT_TIMESTAMP 是不带时区的 UTC
+    assert payload["started_ms"] == 1794211200000
 
 
 def test_build_task_run_view_places_single_run_at_rightmost_spark_slot() -> None:
