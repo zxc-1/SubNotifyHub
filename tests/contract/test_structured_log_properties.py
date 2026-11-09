@@ -185,14 +185,21 @@ if HAS_HYPOTHESIS:
         "taskName",
     }
 
-    # Strategy for valid kv keys (identifiers, not reserved, not starting with underscore)
+    def _unchanged_by_log_redaction(text: str) -> bool:
+        # 格式化输出会把 api_key=… / password=… 这类字段和 URL 里的 token 换成 ***（core.secret_mask）。
+        # Hypothesis 会从源码里挖出这些名字当生成值，生成到它们时「原样出现在输出里」本来就不成立，脱敏另有专门的测试。
+        from core.secret_mask import redact_secrets_in_text
+
+        return redact_secrets_in_text(text) == text
+
+    # Strategy for valid kv keys (identifiers, not reserved, not starting with underscore, not a redacted secret name)
     valid_kv_key_strategy = st.text(alphabet=st.characters(whitelist_categories=("L", "N"), whitelist_characters="_"), min_size=1, max_size=20).filter(
-        lambda x: x.isidentifier() and x not in _RESERVED_KV_KEYS and not x.startswith("_")
+        lambda x: x.isidentifier() and x not in _RESERVED_KV_KEYS and not x.startswith("_") and _unchanged_by_log_redaction(f"{x}=v")
     )
 
     # Strategy for valid kv values
     valid_kv_value_strategy = st.one_of(
-        st.text(max_size=50).filter(lambda x: "\x00" not in x and "\n" not in x),
+        st.text(max_size=50).filter(lambda x: "\x00" not in x and "\n" not in x and _unchanged_by_log_redaction(x)),
         st.integers(min_value=-10000, max_value=10000),
         st.floats(allow_nan=False, allow_infinity=False, min_value=-1e6, max_value=1e6),
         st.booleans(),
