@@ -64,8 +64,16 @@ def get_seen_in_bulk(*, list_key: str, chat_ids: Iterable[int], subject_ids: Ite
     return store_seen_auto_ops.get_seen_in_bulk(list_key=list_key, chat_ids=chat_ids, subject_ids=subject_ids)
 
 
+def get_seen_without_catch_up_bulk(*, list_key: str, chat_ids: Iterable[int], subject_ids: Iterable[str]) -> Dict[int, Set[str]]:
+    return store_seen_auto_ops.get_seen_without_catch_up_bulk(list_key=list_key, chat_ids=chat_ids, subject_ids=subject_ids)
+
+
 def get_seen_in(*, chat_id: int, list_key: str, subject_ids: Iterable[str]) -> Set[str]:
     return store_seen_auto_ops.get_seen_in(chat_id=chat_id, list_key=list_key, subject_ids=subject_ids)
+
+
+def list_seen_by_source(*, chat_id: int, list_key: str, source: str) -> list[str]:
+    return store_seen_auto_ops.list_seen_by_source(chat_id=chat_id, list_key=list_key, source=source)
 
 
 def add_seen_many(*, chat_id: int, list_key: str, subject_ids: Iterable[str], source: str = "") -> int:
@@ -142,10 +150,12 @@ __all__ = [
     "get_ignore_sets_bulk",
     "get_seen_in",
     "get_seen_in_bulk",
+    "get_seen_without_catch_up_bulk",
     "get_snapshot",
     "get_subscription",
     "list_distinct_list_keys",
     "list_ignores",
+    "list_seen_by_source",
     "list_subscribers",
     "list_subscriptions",
     "patch_subscription_filters",

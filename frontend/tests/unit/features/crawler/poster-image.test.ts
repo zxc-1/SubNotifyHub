@@ -48,4 +48,20 @@ describe('PosterImage', () => {
     expect(src).not.toBe('https://bad.example/cover.jpg')
     expect(src.length).toBeGreaterThan(0)
   })
+
+  it('emits failed only after every source is exhausted (fallback tried first)', async () => {
+    const wrapper = mount(PosterImage, {
+      props: { src: 'https://bad.example/cover.jpg', fallbackSrc: '/also-bad.jpg' },
+    })
+    await wrapper.get('img').trigger('error')
+    expect(wrapper.emitted('failed')).toBeUndefined()
+    await wrapper.get('img').trigger('error')
+    expect(wrapper.emitted('failed')).toHaveLength(1)
+  })
+
+  it('emits failed once when the only source fails', async () => {
+    const wrapper = mount(PosterImage, { props: { src: 'https://bad.example/p.jpg' } })
+    await wrapper.get('img').trigger('error')
+    expect(wrapper.emitted('failed')).toHaveLength(1)
+  })
 })

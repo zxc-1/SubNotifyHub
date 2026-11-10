@@ -60,7 +60,8 @@
 
 /* ===== crawler/base.css ===== */
 /* base.css —— reset / topbar / page / a11y / icons / page-fade / theme-toggle */
-.legacy-page-crawler,
+/* Modal.vue 会给弹窗根节点加上本页根类；排除 .modal，否则弹窗被撑满到 max-height */
+.legacy-page-crawler:not(.modal),
 body {
   height: 100%;
   color: var(--text);
@@ -73,9 +74,6 @@ body {
 } /* —— 移动端 / reduce-transparency 降级：取消所有 backdrop-filter 改用半透明实色 */
 @media (max-width: 768px), (prefers-reduced-transparency: reduce) {
   .legacy-page-crawler .topbar,
-  .legacy-page-crawler .filter-search,
-  .legacy-page-crawler .filter-chip,
-  .legacy-page-crawler .chart-card,
   .legacy-page-crawler .modal,
   .legacy-page-crawler .modal-overlay,
   .legacy-page-crawler .poster-quick {
@@ -160,21 +158,7 @@ body.scrolled .topbar {
   background: var(--border);
   margin: 0 4px;
 }
-.legacy-page-crawler .icon-btn {
-  width: 38px;
-  height: 38px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--muted);
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  transition: all var(--motion-fast) var(--easing);
-}
-:root[data-theme='light'] .legacy-page-crawler .icon-btn {
-  background: var(--surface-2);
-}/* ============ Page ============ */
+/* ============ Page ============ */
 .legacy-page-crawler .page {
   min-height: calc(100dvh - 65px);
 }
@@ -183,67 +167,9 @@ body.scrolled .topbar {
   margin: 0 auto;
   padding: 22px 32px 60px;
 }
-.legacy-page-crawler .page-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-end;
-  gap: 16px;
-  margin-bottom: 22px;
-}
-.legacy-page-crawler .page-header-text {
-  min-width: 0;
-}
-.legacy-page-crawler .page-title {
-  font-size: 24px;
-  font-weight: 700;
-  letter-spacing: -0.4px;
-  line-height: 1.2;
-  background: linear-gradient(135deg, #fff 0%, #d6d6da 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  transition: font-size var(--motion-base) var(--easing);
-}
-@media (prefers-contrast: more), (forced-colors: active) {
-  .legacy-page-crawler .page-title {
-    background: none;
-    color: var(--text);
-    -webkit-text-fill-color: var(--text);
-  }
-}
-:root[data-theme='light'] .legacy-page-crawler .page-title {
-  background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-}
-.legacy-page-crawler .page-header-actions {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-shrink: 0;
-} /* page-header meta-row：标题下方的统计 chips */
-.legacy-page-crawler .page-meta-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-top: 8px;
-  flex-wrap: wrap;
-  font-size: var(--fs-base);
-  color: var(--muted);
-}
-/* .meta-chip(+success|warn|danger|muted)/.meta-divider 私有样式已迁入 WallPage.vue scoped */ /* 趋势小标记：↑12 / ↓3 */ /* 任务页：仪表盘工具条（page-header 与 KPI 之间） */ /* sticky 压缩态：滚动后 page-title 缩小，meta/副标题隐藏 */
-body.header-compact .page-title {
-  font-size: 18px;
-  letter-spacing: -0.2px;
-}
-
-body.header-compact .page-meta-row {
-  display: none;
-} /* ============ Empty state ============ */
+/* ============ Empty state ============ */
 /* :focus-visible 顶层基础块（outline 2px / offset 2px）与 shared-base.css 逐字节重复已删；
    shared-base 先加载提供同规则。下方 offset 3px 组合块含 crawler 私有 .poster-quick，保留。 */
-.legacy-page-crawler .filter-chip:focus-visible,
-.legacy-page-crawler .icon-btn:focus-visible,
 .legacy-page-crawler .btn:focus-visible,
 .legacy-page-crawler .poster-quick:focus-visible {
   outline: 2px solid var(--accent);
@@ -303,7 +229,7 @@ body.header-compact .page-meta-row {
 }
 
 /* ===== crawler/buttons.css ===== */
-/* buttons.css —— btn / icon-btn / switch */ /* ============ Buttons ============ */
+/* buttons.css —— btn */ /* ============ Buttons ============ */
 /* .btn 基础块（display/height/padding/font/radius/transition…）与 shared-base.css 同值重复已删；
    shared-base 先加载且含 border:1px solid transparent，crawler 仅保留下方私有覆盖。 */
 .legacy-page-crawler .btn:disabled {
@@ -326,198 +252,11 @@ body.header-compact .page-meta-row {
 .legacy-page-crawler .btn-danger-ghost:hover {
   background: rgba(239, 68, 68, 0.1);
   border-color: #ef4444;
-}.legacy-page-crawler .switch {
-  position: relative;
-  display: inline-block;
-  width: 36px;
-  height: 20px;
-  flex-shrink: 0;
-}
-.legacy-page-crawler .switch input {
-  opacity: 0;
-  width: 0;
-  height: 0;
-}
-.legacy-page-crawler .switch-slider {
-  position: absolute;
-  inset: 0;
-  cursor: pointer;
-  background: rgba(255, 255, 255, 0.12);
-  border-radius: var(--radius-pill);
-  transition: background var(--motion-fast) var(--easing);
-}
-.legacy-page-crawler .switch-slider::before {
-  content: '';
-  position: absolute;
-  width: 14px;
-  height: 14px;
-  left: 3px;
-  top: 3px;
-  background: #fff;
-  border-radius: 50%;
-  transition: transform var(--motion-fast) var(--easing);
-}
-.legacy-page-crawler .switch input:checked + .switch-slider {
-  background: linear-gradient(135deg, var(--accent), var(--accent2));
-}
-.legacy-page-crawler .switch input:checked + .switch-slider::before {
-  transform: translateX(16px);
 }
 
 /* ===== crawler/forms.css ===== */
-/* forms.css */ /* ============ C10: 紧凑过滤栏 ============ */
-/* .filter-bar-compact(主体+responsive)私有样式已迁入 WallPage.vue scoped */ /* 不让打开的 chip 的 stacking 被兄弟压住 */
-.legacy-page-crawler .filter-chip.open {
-  z-index: var(--z-popover);
-}
-.legacy-page-crawler .filter-search {
-  flex: 1;
-  min-width: 280px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  height: 42px;
-  padding: 0 12px 0 14px;
-  background: var(--glass-bg);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-pill);
-  transition: border-color var(--motion-fast) var(--easing);
-}
-.legacy-page-crawler .filter-search:focus-within {
-  border-color: var(--accent);
-}
-.legacy-page-crawler .filter-search svg {
-  width: 16px;
-  height: 16px;
-  color: var(--muted);
-  flex-shrink: 0;
-}
-.legacy-page-crawler .filter-search input {
-  flex: 1;
-  height: 100%;
-  background: transparent;
-  border: none;
-  outline: none;
-  color: var(--text);
-  font-size: var(--fs-md);
-}
-.legacy-page-crawler .filter-search input::placeholder {
-  color: var(--faint);
-}
-.legacy-page-crawler .kbd-hint {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 6px;
-  font-size: var(--fs-xs);
-  font-family: 'SF Mono', ui-monospace, monospace;
-  color: var(--muted);
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  flex-shrink: 0;
-} /* Filter chip + popover */
-.legacy-page-crawler .filter-chip {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 42px;
-  padding: 0 14px;
-  background: var(--glass-bg);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-pill);
-  color: var(--text);
-  font-size: var(--fs-base);
-  cursor: pointer;
-  white-space: nowrap;
-  transition: all var(--motion-fast) var(--easing);
-}
-.legacy-page-crawler .filter-chip:hover {
-  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
-}
-.legacy-page-crawler .filter-chip.has-value {
-  border-color: var(--accent);
-  color: var(--accent-text);
-}
-.legacy-page-crawler .filter-chip.open {
-  z-index: var(--z-popover);
-}
-.legacy-page-crawler .filter-chip svg.caret {
-  width: 12px;
-  height: 12px;
-  opacity: 0.6;
-}
-.legacy-page-crawler .popover {
-  position: absolute;
-  top: calc(100% + 6px);
-  left: 0;
-  z-index: var(--z-popover);
-  min-width: 160px;
-  max-height: 320px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: none; /* Firefox */
-  -ms-overflow-style: none; /* 旧 Edge/IE */
-  padding: 6px;
-  background: var(--glass-bg-strong);
-  backdrop-filter: blur(12px) saturate(1.3);
-  -webkit-backdrop-filter: blur(12px) saturate(1.3);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-md);
-  display: none;
-}
-.legacy-page-crawler .popover::-webkit-scrollbar {
-  display: none; /* Chrome/Safari：隐藏滚动条但保留滚动 */
-}
-.legacy-page-crawler .filter-chip.open .popover {
-  display: block;
-}
-.legacy-page-crawler .popover-item {
-  display: block;
-  width: 100%;
-  padding: 8px 12px;
-  font-size: var(--fs-base);
-  color: var(--text);
-  border-radius: var(--radius-sm);
-  text-align: left;
-  cursor: pointer;
-}
-.legacy-page-crawler .popover-item:hover,
-.legacy-page-crawler .popover-item:focus-visible {
-  background: rgba(255, 255, 255, 0.06);
-  outline: none;
-}
-.legacy-page-crawler .popover-item.active {
-  background: color-mix(in srgb, var(--accent) 18%, transparent);
-  color: var(--accent-text);
-} /* ============ Pager ============ */
-.legacy-page-crawler .pager {
-  margin-top: 28px;
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-.legacy-page-crawler .pager:empty {
-  display: none;
-} /* 窄屏（无足够空间）回退居中 */
-@media (max-width: 640px) {
-  .legacy-page-crawler .pager {
-    justify-content: center;
-  }
-}
-/* .pager-btn(+::after|hover|disabled|active)/.pager-ellipsis 私有样式已迁入 WallPage.vue scoped；.pager/.pager-info 容器留全局（WallPage 分页复用）。 */
-.legacy-page-crawler .pager-info {
-  margin-left: 12px;
-  color: var(--muted);
-  font-size: var(--fs-base);
-} /* ============ Form ============ */
+/* forms.css */
+/* ============ Form ============ */
 .legacy-page-crawler .form-group {
   margin-bottom: 18px;
 }
@@ -603,57 +342,7 @@ body.header-compact .page-meta-row {
    死代码 @keyframes pulseSuccess / pulseFail（无引用）与重复 @keyframes spin（shell.css 已全局提供）一并删除。 */
 
 /* ===== crawler/tasks.css ===== */
-/* tasks.css —— Mission Control 任务页
-   ======================================================
-   段落顺序：
-     1. Hero LIVE 状态条
-     2. Insights row（趋势 + 健康/库存）
-     3. Tasks 数据表（含批量操作条）
-   ====================================================== */
-
-/* ===== crawler/tasks-hero.css ===== */
-/* tasks-hero.css —— Hero LIVE 状态条私有样式已迁入 TasksDashboard.vue scoped
-   （.hero-status* / .live-indicator|.live-dot[本地 @keyframes livePulse 2s scale 覆盖 shell.css 全局]
-   / .status-title* / .sim-* / .now-running|.nr-* / .rhythm-*[本地 @keyframes rhythmNow] + ≤880px 堆叠覆盖）。 */
-
-/* ===== crawler/tasks-insights.css ===== */
-/* tasks-insights.css —— Insights row 私有样式已迁入 TasksDashboard.vue scoped
-   （.insights-row / .insight-trend|aside / .aside-* / .health-* / .hc-item / .db-stock-mini / .dsm-*
-   + ≤1100px insights-row 单列覆盖）。.insight-trend|aside 同元素的 .chart-card 容器骨架也已迁入 TasksDashboard scoped。 */
-
-
-/* ===== crawler/tasks-table.css ===== */
-/* tasks-table.css —— Tasks 数据表私有样式已迁入 TasksTable.vue scoped
-   （.tasks-table-card / .tasks-table-head|title / .tasks-count-pill / .tasks-search
-   / .bulk-action-bar|count|divider[@keyframes bulkSlideIn] / .tasks-table|tr|thead|th / .tasks-row*
-   / .row-status-*|name-*|spark|action[.flash 用 @keyframes rowFlash] / col-* + ≤1280/1024/768px 响应式）。
-   .switch/.switch-slider 行内覆盖随表迁入；.area-chart 容器仍由 charts 段提供。 */
-/* ========== 4. 面积图（替代堆叠柱） ========== */
-.legacy-page-crawler .area-chart {
-  width: 100%;
-  height: 200px;
-  position: relative;
-}
-.legacy-page-crawler .area-chart svg {
-  width: 100%;
-  height: 100%;
-  display: block;
-  overflow: visible;
-}
-
-/* ===== crawler/charts.css ===== */
-/* charts.css */ /* ============================================================
-   ============ Dashboard ============
-   ============================================================ */ /* Range switch (24h / 7d / 30d) */
-/* .range-switch(+light/.range-btn 家族/data-enhanced 兜底) 私有样式已迁入 TasksDashboard.vue scoped */ /* KPI grid */ /* 紧凑型（任务页顶部专用） */ /* hover 重画：柱子从底部长出 —— 仅在 .fresh 时播一次，避免每次 hover 重放 */
-/* Chart cards row */ /* 任务页双图：堆叠柱占多些（按 3:2） */
-/* .chart-card/.chart-head(+h3)/.chart-sub/.chart-legend(+.lg-item/.dot/pattern) 私有样式已迁入 TasksDashboard.vue scoped；
-   .chart-card 在 line-72 prefers-reduced-transparency 横切组的 backdrop 关闭引用仍留全局（!important，多元素共享）。 */ /* chart-head 顶部一行：左标题 + 右视图切换 */
-/* TasksDashboard 独占的 .chart-head-row|text / .section-bars / .sb-* 私有样式已迁入 TasksDashboard.vue scoped。
-   死代码 @keyframes sparkRise / kpiPop（零 animation 引用）一并删除。 */
-/* range-switch 紧凑版（图表内嵌） */
-/* .range-switch-sm(+.range-btn) 图表内嵌紧凑版私有样式已迁入 TasksDashboard.vue scoped */   /* Fail table */ /* —— KPI progress ring（第 4 卡专用，替代空 sparkline） */ /* —— KPI 数字入场（透明 → 1） */
-/* —— Donut segment hover */ /* —— Rank empty state CTA 强化 */
+/* 任务页「控制中心」（便当格 + 任务卡片墙）样式全部在 TasksDashboard.vue / components/tasks/*.vue scoped 内。 */
 
 /* ===== crawler/modals.css ===== */
 /* modals.css —— modal-overlay / modal / poster-modal / toast */ /* ============ Modal ============ */
@@ -761,7 +450,7 @@ body.header-compact .page-meta-row {
 
 
 /* ===== crawler/responsive.css ===== */
-/* responsive.css */ /* ============ Responsive ============ */ /* —— filter bar 中间断点：搜索独占第一行，chip 第二行排齐 */
+/* responsive.css */ /* ============ Responsive ============ */
 @media (max-width: 768px) {
   .legacy-page-crawler .topbar {
     margin: 8px 8px 0;
@@ -772,21 +461,6 @@ body.header-compact .page-meta-row {
   }
   .legacy-page-crawler .page-inner {
     padding: 20px 16px 60px;
-  }
-  .legacy-page-crawler .page-header {
-    flex-direction: column;
-    align-items: flex-start;
-  }
-  .legacy-page-crawler .page-header-actions {
-    flex-wrap: wrap;
-    min-width: 0;
-    max-width: 100%;
-  }
-  .legacy-page-crawler .page-header-actions .btn {
-    min-width: 0;
-  }
-  .legacy-page-crawler .filter-search {
-    min-width: 100%;
   }
   /* .poster-grid ≤768px 网格已迁 PosterGrid.vue scoped */
     }

@@ -136,6 +136,36 @@ def test_external_meta_ignores_cached_provider_url_only_success(tmp_path: Path) 
     asyncio.run(scenario())
 
 
+def test_external_meta_drops_non_image_links_cached_by_the_old_javdb_parser(tmp_path: Path) -> None:
+    # 旧解析把「相关影片」的 /v/xxx 和未登录的 /login 也存成了预览图；这些行过期前一直按旧数据显示，读取时按现行规则再筛一遍
+    async def scenario() -> None:
+        from services.crawler.external_metadata import _write_success
+
+        pool = await create_sqlite_pool(str(tmp_path / "javdb-old-previews.db"))
+        await run_ddl(pool, Path("crawler/db/ddl_sqlite.sql"))
+        samples = ["https://c0.jdbstatic.com/samples/ab/sample_0.jpg", "https://c0.jdbstatic.com/samples/ab/sample_1.webp"]
+        await _write_success(
+            pool,
+            ExternalMetadata(
+                number="SSIS-001",
+                provider="javdb",
+                provider_url="https://javdb.com/v/abcde",
+                title="片名",
+                preview_urls=[samples[0], "https://javdb.com/v/zzzzz", "https://javdb.com/login", samples[1]],
+            ),
+            fetched_at=NOW - timedelta(days=90),
+            expires_at=NOW - timedelta(days=60),
+        )
+
+        cached = await get_external_meta_for_chain(pool, "SSIS-001", ("javdb",), now=NOW)
+
+        assert cached["status"] == "stale"
+        assert cached["previewUrls"] == samples
+        await pool.close()
+
+    asyncio.run(scenario())
+
+
 def test_external_meta_failure_without_old_success_returns_failed(tmp_path: Path) -> None:
     async def scenario() -> None:
         pool = await create_sqlite_pool(str(tmp_path / "failed.db"))

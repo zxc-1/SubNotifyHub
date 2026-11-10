@@ -3,10 +3,11 @@
 // 只渲染已通过后端 sanitizer 且前端 safeExternalUrl 复核的 http(s) 样片 URL。
 // 安全约束：controls + muted + preload=none + referrerpolicy=no-referrer；
 // 不 autoplay/loop、不 crossorigin=use-credentials。volume 非 HTML attr，
-// 经 clamp(0..1) 写入 element。error 后隐藏视频并显示一行灰字提示；
+// 经 clamp(0..1) 写入 element。error 后隐藏视频，换成占满舞台的失败态（封面虚化垫底 + 居中提示）；
 // src 变化重置 error 状态并重新应用 volume。
 
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import Icon from '@/components/Icon.vue'
 import { safeExternalUrl } from '../searchProviders'
 
 interface Props {
@@ -68,9 +69,13 @@ watch([videoEl, () => props.volume], applyVolume, { flush: 'post' })
       @error="onError"
     />
   </div>
-  <p v-else-if="enabled !== false && !!safeSrc && failed" class="form-hint poster-preview-video-hint">
-    样片不可用
-  </p>
+  <div v-else-if="enabled !== false && !!safeSrc && failed" class="poster-preview-video is-failed" role="status">
+    <img v-if="safePoster" class="poster-preview-video-backdrop" :src="safePoster" alt="" referrerpolicy="no-referrer" />
+    <span class="poster-preview-video-hint">
+      <Icon name="film" :size="15" />
+      样片不可用
+    </span>
+  </div>
 </template>
 
 <style scoped>
@@ -86,7 +91,44 @@ watch([videoEl, () => props.volume], applyVolume, { flush: 'post' })
   background: #000;
   border-radius: var(--radius-md, 8px);
 }
+.poster-preview-video.is-failed {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background: #000;
+  border-radius: var(--radius-md, 8px);
+}
+/* 父级查看器对舞台里的 img 统一 contain；背景图要铺满并虚化，选择器加一级压过它 */
+.poster-preview-video.is-failed .poster-preview-video-backdrop {
+  position: absolute;
+  top: -24px;
+  left: -24px;
+  width: calc(100% + 48px);
+  height: calc(100% + 48px);
+  /* 全局 img { max-width: 100% }（design/base.css）会把宽度截回 100%，右边露出 24px 没虚化的竖边 */
+  max-width: none;
+  max-height: none;
+  object-fit: cover;
+  filter: blur(22px) brightness(0.45) saturate(1.2);
+  border-radius: 0;
+}
 .poster-preview-video-hint {
-  margin: 0;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 16px;
+  border-radius: var(--radius-pill);
+  font-size: var(--fs-base);
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.9);
+  background: rgba(10, 10, 12, 0.55);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
 }
 </style>

@@ -16,13 +16,16 @@ Endpoints:
 
 from __future__ import annotations
 
-from typing import Any, Dict
+from datetime import datetime, timedelta, timezone
+from typing import Annotated, Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 
 from core.bool_flags import parse_bool_flag
 from services.dedup.services.errors import ConfigPersistenceError, MonitorLogLoadError, MonitorPersistenceError
+from services.dedup.services.group_media_enrichment import path_media_lookup_id
+from services.dedup.services.ingest_monitor import monitor_log_decided_by
 
 from ._schemas import (
     GetMonitorConfigResponse,
@@ -39,6 +42,10 @@ router = APIRouter(tags=["monitor"])
 
 _VALID_MONITOR_STRATEGIES = {"notify", "merge", "keep_best", "pending"}
 _VALID_BOOL_STRINGS = {"1", "true", "yes", "on", "0", "false", "no", "off"}
+# 监控日志时间窗（相对当前时间），与前端时间轴的 24h / 7d / 30d 切换一一对应。
+_MONITOR_LOG_RANGES = {"24h": timedelta(hours=24), "7d": timedelta(days=7), "30d": timedelta(days=30)}
+# MonitorLog.result 的全部取值
+_VALID_MONITOR_LOG_RESULTS = frozenset({"detected", "pending", "merged", "kept_new", "kept_existing", "ignored"})
 
 
 def _monitor_persist_failed_response() -> JSONResponse:
@@ -129,46 +136,73 @@ async def update_monitor_config(
     )
 
 
+def _monitor_log_payload(log: Any, *, with_action: bool = True) -> Dict[str, Any]:
+    """读日志接口的单条输出；``media_lookup_id`` / ``decided_by`` 是派生字段，不落库。"""
+    payload: Dict[str, Any] = {
+        "log_id": log.log_id,
+        "timestamp": log.timestamp,
+        "file_path": log.file_path,
+        "file_name": log.file_name,
+        "media_id": log.media_id,
+        "duplicate_of": log.duplicate_of,
+        "new_score": log.new_score,
+        "existing_score": log.existing_score,
+    }
+    if with_action:
+        payload["action_taken"] = log.action_taken
+    payload["result"] = log.result
+    payload["media_lookup_id"] = path_media_lookup_id(log.file_path, provider_tmdb_id=log.media_id)
+    payload["decided_by"] = monitor_log_decided_by(log)
+    return payload
+
+
+def _monitor_log_since_or_response(time_range: Optional[str]) -> Optional[datetime] | JSONResponse:
+    if time_range is None:
+        return None
+    window = _MONITOR_LOG_RANGES.get(time_range)
+    if window is None:
+        return JSONResponse(status_code=400, content=_error_response("dedup.monitor.invalid_range", "入库监控时间范围无效，仅支持 24h、7d、30d"))
+    return datetime.now(timezone.utc) - window
+
+
+def _monitor_log_results_or_response(results: Optional[List[str]]) -> Optional[frozenset[str]] | JSONResponse:
+    if results is None:
+        return None
+    if any(value not in _VALID_MONITOR_LOG_RESULTS for value in results):
+        return JSONResponse(
+            status_code=400,
+            content=_error_response("dedup.monitor.invalid_result", "入库监控结果筛选无效，仅支持 detected、pending、merged、kept_new、kept_existing、ignored"),
+        )
+    return frozenset(results)
+
+
 @router.get("/monitor/logs", response_class=JSONResponse, response_model=GetMonitorLogsResponse)
 async def get_monitor_logs(
     request: Request,
     limit: int = Query(50, ge=1, le=200, description="Number of logs to return"),
+    time_range: Optional[str] = Query(None, alias="range", description="Time window relative to now: 24h | 7d | 30d"),
+    results: Annotated[Optional[List[str]], Query(alias="result", description="只返回这些结果的日志（可重复），取值见 MonitorLog.result")] = None,
     user: str = Depends(get_admin_user),
 ) -> Dict[str, Any] | JSONResponse:
-    """Get ingest monitor logs."""
-    log_fetch(logger, f"获取入库监控日志 - limit={limit}")
+    """Get ingest monitor logs. 先按时间窗与结果过滤再截断，``total_count`` 是截断前的数量。"""
+    log_fetch(logger, f"获取入库监控日志 - limit={limit} 时间范围={time_range or '全部'} 结果={','.join(results) if results else '全部'}")
+
+    since = _monitor_log_since_or_response(time_range)
+    if isinstance(since, JSONResponse):
+        return since
+    result_filter = _monitor_log_results_or_response(results)
+    if isinstance(result_filter, JSONResponse):
+        return result_filter
 
     from services.dedup import get_ingest_monitor
 
     monitor = get_ingest_monitor()
     try:
-        logs = await monitor.get_logs(limit=limit, fail_fast=True)
+        logs, total_count = await monitor.get_log_page(limit=limit, since=since, results=result_filter, fail_fast=True)
     except MonitorLogLoadError:
         return _monitor_logs_load_failed_response()
 
-    logs_data = []
-    for log in logs:
-        logs_data.append(
-            {
-                "log_id": log.log_id,
-                "timestamp": log.timestamp,
-                "file_path": log.file_path,
-                "file_name": log.file_name,
-                "media_id": log.media_id,
-                "duplicate_of": log.duplicate_of,
-                "new_score": log.new_score,
-                "existing_score": log.existing_score,
-                "action_taken": log.action_taken,
-                "result": log.result,
-            }
-        )
-
-    return _success_response(
-        {
-            "logs": logs_data,
-            "total_count": len(logs_data),
-        }
-    )
+    return _success_response({"logs": [_monitor_log_payload(log) for log in logs], "total_count": total_count})
 
 
 @router.get("/monitor/logs/pending", response_class=JSONResponse, response_model=GetMonitorLogsPendingResponse)
@@ -193,20 +227,7 @@ async def get_pending_monitor_logs(
 
     return _success_response(
         {
-            "items": [
-                {
-                    "log_id": log.log_id,
-                    "timestamp": log.timestamp,
-                    "file_path": log.file_path,
-                    "file_name": log.file_name,
-                    "media_id": log.media_id,
-                    "duplicate_of": log.duplicate_of,
-                    "new_score": log.new_score,
-                    "existing_score": log.existing_score,
-                    "result": log.result,
-                }
-                for log in logs
-            ],
+            "items": [_monitor_log_payload(log, with_action=False) for log in logs],
             "total_count": len(logs),
         }
     )
@@ -235,20 +256,7 @@ async def get_monitor_log_detail(
     if log is None:
         return JSONResponse(status_code=404, content=_error_response("dedup.monitor.log_not_found", f"日志记录 {log_id} 不存在"))
 
-    return _success_response(
-        {
-            "log_id": log.log_id,
-            "timestamp": log.timestamp,
-            "file_path": log.file_path,
-            "file_name": log.file_name,
-            "media_id": log.media_id,
-            "duplicate_of": log.duplicate_of,
-            "new_score": log.new_score,
-            "existing_score": log.existing_score,
-            "action_taken": log.action_taken,
-            "result": log.result,
-        }
-    )
+    return _success_response(_monitor_log_payload(log))
 
 
 @router.post("/monitor/logs/{log_id}/merge", response_class=JSONResponse, response_model=MonitorLogActionResponse)

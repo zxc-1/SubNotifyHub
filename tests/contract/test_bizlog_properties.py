@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import ast
+import inspect
+
 import pytest
 
+import core.logging.bizlog as bizlog_module
 from core.logging import get_biz_logger
 from tests.helpers.log_assertions import LogCapture
 
@@ -213,7 +217,8 @@ if HAS_HYPOTHESIS:
         lambda x: x.strip() == x and len(x) > 0
     )
 
-    _RESERVED_KV_KEYS = {"kind", "kv", "exc", "count", "i", "total", "msg", "level", "domain", "action", "group_title"}
+    # 方法签名参数 + logging 兼容参数（extra / exc_info 会被先 pop 掉，不进 record.kv）
+    _RESERVED_KV_KEYS = {"kind", "kv", "exc", "count", "i", "total", "msg", "level", "domain", "action", "group_title", "extra", "exc_info"}
 
     valid_kv_strategy = st.dictionaries(
         keys=st.text(min_size=1, max_size=20).filter(lambda x: x.isidentifier() and x not in _RESERVED_KV_KEYS),
@@ -229,3 +234,27 @@ if HAS_HYPOTHESIS:
 
     def test_valid_kv_strategy_excludes_context_manager_signature_keys():
         assert {"domain", "action", "group_title"}.issubset(_RESERVED_KV_KEYS)
+
+    def _bizlog_intercepted_kv_keys() -> set[str]:
+        """BizLogger 方法先从 **kv 里 pop 走的键（logging 兼容参数），它们不会进 record.kv。"""
+        keys: set[str] = set()
+        for node in ast.walk(ast.parse(inspect.getsource(bizlog_module))):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "pop"
+                and isinstance(node.func.value, ast.Name)
+                and node.func.value.id == "kv"
+                and node.args
+                and isinstance(node.args[0], ast.Constant)
+                and isinstance(node.args[0].value, str)
+            ):
+                keys.add(node.args[0].value)
+        return keys
+
+    def test_valid_kv_strategy_excludes_keys_bizlog_pops_from_kv():
+        # hypothesis 会把被测模块里的字符串常量当作生成值，于是 "extra" / "exc_info" 会被造成 kv 键；
+        # fail()/info() 等先把它们 pop 掉，属性测试再断言「每个键都进了 record.kv」就会偶发失败。
+        intercepted = _bizlog_intercepted_kv_keys()
+        assert {"extra", "exc_info"} <= intercepted, "扫描没找到 kv.pop 调用，检查 bizlog.py 的写法是否变了"
+        assert intercepted <= _RESERVED_KV_KEYS

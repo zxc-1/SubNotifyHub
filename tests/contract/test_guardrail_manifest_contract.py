@@ -64,6 +64,7 @@ def test_guardrail_manifest_exports_pr_gate_contract_targets() -> None:
     assert "tests/contract/test_netdisk_rapid_admin_api_contract.py" in targets
     assert "tests/contract/test_netdisk_rapid_openlist_contract.py" in targets
     assert "tests/contract/test_netdisk_rapid_e2e_contract.py" in targets
+    assert "tests/contract/test_ci_python_inputs_contract.py" in targets
 
 
 def test_pr_gate_contract_targets_exclude_retired_ignored_docs_contracts() -> None:

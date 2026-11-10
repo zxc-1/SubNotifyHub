@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import pytest
 
+import notifier.metadata.tmdb_client as tmdb_client
 import services.netdisk_rapid.media_enrichment as me
+from domain.models import TmdbMeta
 
 pytestmark = pytest.mark.asyncio
 
@@ -80,21 +82,33 @@ async def test_numeric_name_with_strong_signal_still_uses_tmdb(monkeypatch: pyte
     assert set(calls) == set(names)
 
 
+async def _real_shape_detail(tmdb_id: int, **kwargs):
+    # integrations/tmdb_match 的 fetch_tmdb_detail 真实返回形状：只有标题 / 年份 / 评分 / 季集数，没有图片路径
+    return {"tmdb_id": tmdb_id, "media_type": "movie", "title": "X", "year": 2020, "original_title": "X", "rating": 8.0, "vote_count": 10}
+
+
+def _patch_images(monkeypatch: pytest.MonkeyPatch, meta: TmdbMeta | None, calls: list[tuple[str, int]] | None = None) -> None:
+    async def _meta(media_type: str, tmdb_id: int):
+        if calls is not None:
+            calls.append((media_type, tmdb_id))
+        return meta
+
+    monkeypatch.setattr(me, "fetch_tmdb_detail", _real_shape_detail, raising=False)
+    monkeypatch.setattr(tmdb_client, "fetch_tmdb_meta_by_id", _meta)
+
+
 async def test_matched_flow_warms_poster_via_cache(monkeypatch: pytest.MonkeyPatch):
     async def _guess(name: str, *, mode: str = "full"):
         assert mode == "light"
         return _guess_result(picked={"tmdb_id": 693134, "title": "沙丘2", "year": 2024, "media_type": "movie", "rating": 8.2})
 
-    async def _detail(tmdb_id: int, *, prefer_media_type: str | None = None, **kwargs):
-        assert tmdb_id == 693134
-        assert prefer_media_type == "movie"
-        return {"poster_path": "/p.jpg", "backdrop_path": "/b.jpg"}
-
-    poster_url = f"{me._TMDB_IMAGE_BASE}/{me._POSTER_SIZE}/p.jpg"
-    backdrop_url = f"{me._TMDB_IMAGE_BASE}/{me._BACKDROP_SIZE}/b.jpg"
+    poster_url = "https://image.tmdb.org/t/p/w500/p.jpg"
+    backdrop_url = "https://image.tmdb.org/t/p/w500/b.jpg"
+    calls: list[tuple[str, int]] = []
     cache = _FakePosterCache({poster_url: "/poster_cache/p.jpg", backdrop_url: "/poster_cache/b.jpg"})
     monkeypatch.setattr(me, "guess_tmdb_from_filename", _guess)
-    monkeypatch.setattr(me, "fetch_tmdb_detail", _detail)
+    # 图片按 (类型, TMDB id) 反查；fetch_tmdb_detail 不带图片路径，不能靠它出图
+    _patch_images(monkeypatch, TmdbMeta(title="沙丘2", poster_url=poster_url, backdrop_url=backdrop_url), calls)
 
     infos = await me.resolve_media_infos(["Dune.Part.Two.2024.2160p.mkv"], poster_cache=cache)
 
@@ -107,6 +121,7 @@ async def test_matched_flow_warms_poster_via_cache(monkeypatch: pytest.MonkeyPat
     assert info.poster_url == "/poster_cache/p.jpg"
     assert info.backdrop_url == "/poster_cache/b.jpg"
     assert cache.requested == [poster_url, backdrop_url]
+    assert calls == [("movie", 693134)]
 
 
 async def test_unmatched_keeps_parsed_title(monkeypatch: pytest.MonkeyPatch):
@@ -157,16 +172,28 @@ async def test_poster_cache_missing_falls_back_to_tmdb_url(monkeypatch: pytest.M
     async def _guess(name: str, *, mode: str = "full"):
         return _guess_result(picked={"tmdb_id": 1, "title": "X", "year": 2020, "media_type": "movie"})
 
-    async def _detail(tmdb_id: int, **kwargs):
-        return {"poster_path": "/p.jpg", "backdrop_path": None}
-
     monkeypatch.setattr(me, "guess_tmdb_from_filename", _guess)
-    monkeypatch.setattr(me, "fetch_tmdb_detail", _detail)
+    _patch_images(monkeypatch, TmdbMeta(title="X", poster_url="https://image.tmdb.org/t/p/w500/p.jpg", backdrop_url=None))
 
     infos = await me.resolve_media_infos(["X.2020.mkv"], poster_cache=None)
 
     info = infos["X.2020.mkv"]
-    assert info.poster_url == f"{me._TMDB_IMAGE_BASE}/{me._POSTER_SIZE}/p.jpg"
+    assert info.poster_url == "https://image.tmdb.org/t/p/w500/p.jpg"
+    assert info.backdrop_url is None
+
+
+async def test_image_lookup_miss_keeps_matched_title(monkeypatch: pytest.MonkeyPatch):
+    async def _guess(name: str, *, mode: str = "full"):
+        return _guess_result(picked={"tmdb_id": 1, "title": "X", "year": 2020, "media_type": "movie"})
+
+    monkeypatch.setattr(me, "guess_tmdb_from_filename", _guess)
+    _patch_images(monkeypatch, None)
+
+    info = (await me.resolve_media_infos(["X.2020.mkv"], poster_cache=_FakePosterCache()))["X.2020.mkv"]
+
+    assert info.matched is True
+    assert info.title == "X"
+    assert info.poster_url is None
     assert info.backdrop_url is None
 
 

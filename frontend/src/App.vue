@@ -22,6 +22,8 @@ useBodyScrollState({ scrolled: 8 })
 const route = useRoute()
 const router = useRouter()
 const isBlankLayout = computed(() => route.meta?.layout === 'blank')
+// 导入浮岛只挂在需登录的页面（外壳 + 改密页）：登录页挂上会请求 import/jobs/active，未登录必然 401
+const showImportDock = computed(() => !route.meta?.public)
 
 // 背景 variant：仅 dashboard 用 hero（流动海报墙主视觉），
 // 其余内容页用 dim（模糊静止氛围底噪，不抢前景内容）。
@@ -117,7 +119,7 @@ cmd.registerGlobal([
   <ConfirmDialog />
   <PromptDialog />
   <ToastStack />
-  <ImportDock />
+  <ImportDock v-if="showImportDock" />
 </template>
 
 <style scoped>

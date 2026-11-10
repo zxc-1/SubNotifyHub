@@ -342,6 +342,127 @@ def test_list_groups_filters_by_file_path_and_rejects_unsafe_query_values(tmp_pa
             _run(store.list_groups(invalid_query))
 
 
+def test_list_groups_summary_covers_whole_snapshot_regardless_of_filters_and_paging(tmp_path: Path) -> None:
+    """顶部统计行用全量快照口径：切筛选 / 翻页时 summary 不能跟着变，也不能混入别的快照。"""
+    store = ResultIndexStore(db_path=tmp_path / "scan_history.db")
+    movie_files = [_media_file("m1", path="/movies/a.mkv", size=300), _media_file("m2", path="/movies/a2.mkv", size=100)]
+    tv_files = [
+        _media_file("t1", path="/tv/s01e01.mkv", size=200),
+        _media_file("t2", path="/tv/s01e01b.mkv", size=150),
+        _media_file("t3", path="/tv/s01e01c.mkv", size=50),
+    ]
+    adult_files = [_media_file("x1", path="/adult/ABC-123.mp4", size=500), _media_file("x2", path="/adult/ABC-123b.mp4", size=400)]
+    _run(
+        store.replace_task_snapshot(
+            "task-1",
+            [
+                _group("movie", media_title="Movie", files=movie_files, reclaimable_size=100),
+                _group("tv", media_title="Show", media_type="tv", files=tv_files, reclaimable_size=200),
+                _group("adult", media_title="ABC-123", media_type="adult", match_type="similar", files=adult_files, reclaimable_size=400),
+            ],
+        )
+    )
+    _run(store.replace_task_snapshot("task-other", [_group("other", media_title="Other", files=[_media_file("o1", path="/o.mkv")], reclaimable_size=999)]))
+
+    page = _run(store.list_groups(_query(task_id="task-1", media_type="tv", page=1, page_size=1)))
+    paged = _run(store.list_groups(_query(task_id="task-1", page=2, page_size=1)))
+
+    assert [item.group_id for item in page.items] == ["tv"]
+    assert page.summary.groups == 3
+    assert page.summary.files == 7
+    assert page.summary.reclaimable_size == 700
+    assert dict(page.summary.by_media_type) == {"movie": 1, "tv": 1, "adult": 1}
+    assert paged.summary == page.summary
+
+
+def test_list_groups_summary_is_empty_when_no_snapshot_exists(tmp_path: Path) -> None:
+    store = ResultIndexStore(db_path=tmp_path / "scan_history.db")
+
+    page = _run(store.list_groups(_query(task_id=None)))
+
+    assert page.task_id is None
+    assert (page.summary.groups, page.summary.files, page.summary.reclaimable_size) == (0, 0, 0)
+    assert dict(page.summary.by_media_type) == {}
+
+
+def test_list_groups_attaches_files_of_each_listed_group_only(tmp_path: Path) -> None:
+    """卡片直接列出每个版本：列表页带上本页各组的文件，顺序与组详情一致，不混入其他组 / 快照。"""
+    store = ResultIndexStore(db_path=tmp_path / "scan_history.db")
+    big = [_media_file("b2", path="/library/Big/2.mkv", size=300), _media_file("b1", path="/library/Big/1.mkv", size=200)]
+    small = [_media_file("s1", path="/library/Small/1.mkv", size=20), _media_file("s2", path="/library/Small/2.mkv", size=10)]
+    _run(
+        store.replace_task_snapshot(
+            "task-1",
+            [
+                _group("big", media_title="Big", files=big, recommended_file_id="b2", reclaimable_size=200),
+                _group("small", media_title="Small", files=small, recommended_file_id="s1", reclaimable_size=10),
+            ],
+        )
+    )
+    other_snapshot = [_media_file("x1", path="/x/1.mkv"), _media_file("x2", path="/x/2.mkv")]
+    _run(store.replace_task_snapshot("task-2", [_group("big", media_title="Big", files=other_snapshot)]))
+
+    page = _run(store.list_groups(_query(task_id="task-1", page=1, page_size=1)))
+
+    assert [item.group_id for item in page.items] == ["big"]
+    assert {group_id: [file.file_id for file in files] for group_id, files in page.files_by_group.items()} == {"big": ["b1", "b2"]}
+    detail = _run(store.get_group("task-1", "big"))
+    assert detail is not None
+    assert [file.file_id for file in page.files_by_group["big"]] == [file.file_id for file in detail.files]
+
+
+def test_set_recommended_file_persists_keep_choice_into_snapshot(tmp_path: Path) -> None:
+    """抽屉里改「保留」要落到索引：组详情、列表和清理计划都从这里读，只改内存等于没改。"""
+    store = ResultIndexStore(db_path=tmp_path / "scan_history.db")
+    files = [
+        _media_file("file-a", path="/library/Movie/a.mkv", size=200, quality_score=0.9),
+        _media_file("file-b", path="/library/Movie/b.mkv", size=150, quality_score=0.5),
+        _media_file("file-c", path="/library/Movie/c.mkv", size=50, quality_score=0.1),
+    ]
+    other = [_media_file("o1", path="/library/Other/a.mkv", size=10), _media_file("o2", path="/library/Other/b.mkv", size=5)]
+    _run(
+        store.replace_task_snapshot(
+            "task-1",
+            [
+                _group("group-1", media_title="Movie", files=files, recommended_file_id="file-a", reclaimable_size=200),
+                _group("group-2", media_title="Other", files=other, recommended_file_id="o1", reclaimable_size=5),
+            ],
+        )
+    )
+    state_before = _run(store.state("task-1"))
+
+    change = _run(store.set_recommended_file("task-1", "file-b"))
+
+    assert change is not None
+    assert (change.group_id, change.old_recommended_id, change.new_reclaimable_size, change.changed) == ("group-1", "file-a", 250, True)
+    detail = _run(store.get_group("task-1", "group-1"))
+    assert detail is not None
+    assert detail.group.recommended_file_id == "file-b"
+    assert detail.group.reclaimable_size == 250
+    assert {file.file_id: file.is_recommended for file in detail.files} == {"file-a": False, "file-b": True, "file-c": False}
+    untouched = _run(store.get_group("task-1", "group-2"))
+    assert untouched is not None
+    assert (untouched.group.recommended_file_id, untouched.group.reclaimable_size) == ("o1", 5)
+    assert _run(store.state("task-1")) == state_before
+
+
+def test_set_recommended_file_is_noop_for_current_keep_and_none_when_missing_or_not_ready(tmp_path: Path) -> None:
+    store = ResultIndexStore(db_path=tmp_path / "scan_history.db")
+    files = [_media_file("file-a", path="/library/Movie/a.mkv", size=200), _media_file("file-b", path="/library/Movie/b.mkv", size=100)]
+    _run(store.replace_task_snapshot("task-1", [_group("group-1", media_title="Movie", files=files, recommended_file_id="file-a", reclaimable_size=100)]))
+
+    same = _run(store.set_recommended_file("task-1", "file-a"))
+    assert same is not None
+    assert (same.old_recommended_id, same.new_reclaimable_size, same.changed) == ("file-a", 100, False)
+    assert _run(store.set_recommended_file("task-1", "file-missing")) is None
+
+    _run(store.mark_state("task-1", "building"))
+    assert _run(store.set_recommended_file("task-1", "file-b")) is None
+    detail = _run(store.get_group("task-1", "group-1"))
+    assert detail is not None
+    assert detail.group.recommended_file_id == "file-a"
+
+
 @pytest.mark.parametrize(
     ("include_second_duplicate", "expected_group_present", "expected_file_count", "expected_total_size", "expected_reclaimable_size"),
     [
@@ -400,6 +521,26 @@ def test_mark_file_cleaned_updates_or_deletes_ready_group(
     assert detail.group.recommended_file_id == "file-keep"
     assert detail.group.best_score == pytest.approx(0.95)
     assert detail.group.worst_score == pytest.approx(0.4)
+
+
+def test_mark_file_cleaned_keeps_user_chosen_keep_version(tmp_path: Path) -> None:
+    """用户改过保留版本后清理别的版本：保留选择不能被按评分重新挑回去，只有保留版本被清掉时才重选。"""
+    store = ResultIndexStore(db_path=tmp_path / "scan_history.db")
+    files = [
+        _media_file("file-a", path="/library/Movie/a.mkv", size=300, quality_score=0.9),
+        _media_file("file-b", path="/library/Movie/b.mkv", size=200, quality_score=0.5),
+        _media_file("file-c", path="/library/Movie/c.mkv", size=100, quality_score=0.1),
+    ]
+    _run(store.replace_task_snapshot("task-1", [_group("group-1", media_title="Movie", files=files, recommended_file_id="file-a", reclaimable_size=300)]))
+    _run(store.set_recommended_file("task-1", "file-b"))
+
+    _run(store.mark_file_cleaned("task-1", "file-c", plan_id="plan-1"))
+
+    detail = _run(store.get_group("task-1", "group-1"))
+    assert detail is not None
+    assert detail.group.recommended_file_id == "file-b"
+    assert detail.group.reclaimable_size == 300
+    assert {file.file_id: file.is_recommended for file in detail.files} == {"file-a": False, "file-b": True}
 
 
 @pytest.mark.parametrize("status", ["building", "failed", "stale"])

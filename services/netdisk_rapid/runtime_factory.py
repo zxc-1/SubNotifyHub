@@ -47,9 +47,13 @@ class NetdiskRapidRuntime:
     cleanup_task: asyncio.Task | None = None
     credentials: RapidCredentialStore | None = None
     source_registry: NativeProviderRegistry | None = None
+    recovery_task: asyncio.Task | None = None
     login: SourceLoginService | None = None
 
     async def shutdown(self) -> None:
+        if self.recovery_task is not None:
+            self.recovery_task.cancel()
+            await asyncio.gather(self.recovery_task, return_exceptions=True)
         if self.login is not None:
             await self.login.close()
         if self.batch_worker is not None:
@@ -187,7 +191,7 @@ class NetdiskRapidRuntimeFactory:
         runner = self._usecase or NetdiskRapidTaskRunner(
             store=store, ingest_executor=NativeOnlyRouteExecutor(native_executor=executor, task_secret_service=secrets)
         )
-        worker = NetdiskRapidWorker(usecase=runner)
+        worker = NetdiskRapidWorker(usecase=runner, store=store, max_concurrency=task_service.global_options.batch_max_concurrency)
         task_service.worker = worker
         task_service.native_executor = executor
         batch_worker = BatchExpansionWorker(
@@ -200,19 +204,16 @@ class NetdiskRapidRuntimeFactory:
         facade = NetdiskRapidFacade(task_service, capability_gateway=_NativeCapabilities(credentials, login), share_lister=lister, legacy_openlist_frozen=True)
         runtime = NetdiskRapidRuntime(store, worker, task_service, facade, batch_worker, credentials=credentials, source_registry=registry, login=login)
         _wire_realtime_push(store, self.settings)
+        recovery_started_at = datetime.now(UTC)
         try:
             await worker.start()
             await batch_worker.start()
-            await task_service.resume_pending_and_interrupted()
-            batches, _ = await store.list_batches(limit=500, cursor=None, status=None)
-            for batch in batches:
-                if (
-                    batch.source_type == "provider_share_directory"
-                    and batch.target_type == "115_normal"
-                    and str(getattr(batch.route_mode, "value", batch.route_mode)) == "native_only"
-                    and batch.status.value in {"pending", "running"}
-                ):
-                    await batch_worker.enqueue_batch(batch.batch_id)
+            await _resume_native_batches(store, batch_worker)
+            runtime.recovery_task = asyncio.create_task(
+                task_service.resume_pending_and_interrupted(started_at=recovery_started_at), name="netdisk-rapid-recovery"
+            )
+            runtime.recovery_task.add_done_callback(_report_recovery_failure)
+            worker.track_recovery(runtime.recovery_task)
             cleanup = NativeTempResourceCleanupService(
                 store=store,
                 provider_registry=registry,
@@ -242,6 +243,41 @@ class NetdiskRapidRuntimeFactory:
             await runtime.shutdown()
             self._runtime = None
             app.state.netdisk_rapid = None
+
+
+def _report_recovery_failure(task: asyncio.Task) -> None:
+    if task.cancelled():
+        return
+    error = task.exception()
+    if error is not None:
+        logger = _get_factory_logger()
+        if logger is not None:
+            logger.fail(
+                "Rapid 任务恢复中断：尚未排队的任务保留在存储中。请检查数据库和恢复错误后重新启动。",
+                key="netdisk_rapid.recovery.failed",
+                error_type=type(error).__name__,
+            )
+
+
+async def _resume_native_batches(store, batch_worker) -> None:
+    cursor = None
+    seen_cursors = set()
+    while True:
+        batches, next_cursor = await store.list_batches(limit=500, cursor=cursor, status=None)
+        for batch in batches:
+            if (
+                batch.source_type == "provider_share_directory"
+                and batch.target_type == "115_normal"
+                and str(getattr(batch.route_mode, "value", batch.route_mode)) == "native_only"
+                and batch.status.value in {"pending", "running"}
+            ):
+                await batch_worker.enqueue_batch(batch.batch_id)
+        if not next_cursor:
+            return
+        if next_cursor in seen_cursors:
+            raise RuntimeError("batch recovery pagination did not advance")
+        seen_cursors.add(next_cursor)
+        cursor = next_cursor
 
 
 def _build_source_registry(http_client, credentials, store, settings):

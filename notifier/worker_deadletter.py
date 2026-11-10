@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Dict
 
@@ -14,6 +17,68 @@ from notifier.worker_types import TaskEnvelope
 from settings.runtime import get_settings
 
 biz = get_biz_logger(__name__)
+_append_lock = threading.Lock()
+
+
+@contextmanager
+def _deadletter_file_lock(path: Path):
+    # Recovery rollback must exclude every writer, including other processes.
+    # Unsupported locking is a visible persistence failure, never a no-op.
+    with path.with_suffix(".lock").open("a+b") as stream:
+        if os.name == "nt":
+            import msvcrt
+
+            stream.seek(0, os.SEEK_END)
+            if stream.tell() == 0:
+                stream.write(b"\0")
+                stream.flush()
+            stream.seek(0)
+            msvcrt.locking(stream.fileno(), msvcrt.LK_LOCK, 1)
+            try:
+                yield
+            finally:
+                stream.seek(0)
+                msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
+
+
+def _append_deadletter(path: Path, line: str) -> None:
+    with _append_lock, _deadletter_file_lock(path):
+        start = path.stat().st_size if path.exists() else 0
+        prefix = ""
+        if start:
+            with path.open("rb") as stream:
+                stream.seek(-1, os.SEEK_END)
+                if stream.read(1) != b"\n":
+                    # Preserve an interrupted historical tail without allowing
+                    # it to consume this otherwise valid recovery record.
+                    prefix = "\n"
+        text = prefix + line
+        try:
+            with path.open("a", encoding="utf-8") as stream:
+                if stream.write(text) != len(text):
+                    raise OSError("incomplete deadletter append")
+                stream.flush()
+                os.fsync(stream.fileno())
+        except BaseException as exc:
+            try:
+                # The append stream is closed before truncating, so buffered
+                # bytes cannot be flushed back after rollback.
+                if path.exists():
+                    with path.open("r+b") as stream:
+                        stream.truncate(start)
+                        stream.flush()
+                        os.fsync(stream.fileno())
+            except OSError as rollback_error:
+                exc.add_note(f"deadletter rollback failed: {type(rollback_error).__name__}")
+            raise
 
 
 def _json_safe_value(value: Any, *, depth: int = 0) -> Any:
@@ -146,8 +211,12 @@ def safe_payload_for_deadletter(payload: Any) -> Any:
         return "<unserializable payload>"
 
 
-def write_deadletter(*, reason: str, env: TaskEnvelope, exc: BaseException | None = None) -> None:
-    """Append a dead-letter record to a jsonl file (best-effort)."""
+def write_deadletter(*, reason: str, env: TaskEnvelope, exc: BaseException | None = None, strict: bool = False, preserve_payload: bool = False) -> None:
+    """Append a dead-letter record; strict callers retain ownership on I/O failure.
+
+    preserve_payload is for already validated, JSON-safe recovery payloads.
+    Ordinary webhook deadletters keep their existing bounded serialization.
+    """
     try:
         dl_dir = Path(str(get_settings().NOTIFIER_DEADLETTER_DIR or "/data/deadletter"))
         dl_dir.mkdir(parents=True, exist_ok=True)
@@ -162,7 +231,7 @@ def write_deadletter(*, reason: str, env: TaskEnvelope, exc: BaseException | Non
             "media_sig": str(env.media_sig or ""),
             "dedup_key": str(env.dedup_key or ""),
             "attempts": int(env.attempts or 0),
-            "payload": safe_payload_for_deadletter(env.payload),
+            "payload": env.payload if preserve_payload else safe_payload_for_deadletter(env.payload),
         }
         # Stable identifiers for easier grep/filter/replay.
         try:
@@ -197,19 +266,25 @@ def write_deadletter(*, reason: str, env: TaskEnvelope, exc: BaseException | Non
         runtime_policy = build_runtime_policy_details_if_known(getattr(exc, "error_code", None), trace_id=str(env.trace_id or ""))
         if runtime_policy is not None:
             record.update(runtime_policy)
-        with path.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(record, ensure_ascii=False) + "\n")
+        _append_deadletter(path, json.dumps(record, ensure_ascii=False) + "\n")
         metrics.inc("notify_deadletter_written")
     except Exception:
         metrics.inc("notify_deadletter_write_failed")
         biz.warn("⚠️ 写入死信文件失败：详情见字段。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。", exc_info=True)
+        if strict:
+            raise
 
 
-async def write_deadletter_async(*, reason: str, env: TaskEnvelope, exc: BaseException | None = None) -> None:
+async def write_deadletter_async(
+    *, reason: str, env: TaskEnvelope, exc: BaseException | None = None, strict: bool = False, preserve_payload: bool = False
+) -> None:
     """Write dead-letter in a thread to avoid blocking the asyncio event loop."""
     try:
-        await asyncio.to_thread(write_deadletter, reason=reason, env=env, exc=exc)
+        options = {"strict": strict, "preserve_payload": preserve_payload} if strict or preserve_payload else {}
+        await asyncio.to_thread(write_deadletter, reason=reason, env=env, exc=exc, **options)
     except Exception:
+        if strict:
+            raise
         biz.detail(
             "ℹ️ 异步写入死信文件失败：无法在后台线程中完成死信文件写入。可能原因：线程池繁忙或 I/O 操作失败。影响：该失败任务的信息可能丢失，无法后续重放",
             exc_info=True,

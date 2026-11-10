@@ -109,10 +109,10 @@ test.describe('admin_dedup 业务流程', () => {
       .toBeGreaterThanOrEqual(1)
 
     const before = { ...counts }
-    // MonitorPage 内 dedup-card-actions 里的 #monitorRefresh 按钮
+    // MonitorPage 页头操作区里的 #monitorRefresh 按钮
     await page.locator('#monitorRefresh').click()
 
-    // 刷新只重新拉 logs（不重拉 config）
+    // 刷新会重拉 logs（三份记录）
     await expect.poll(() => counts.logs - before.logs, { timeout: 5_000 }).toBeGreaterThanOrEqual(1)
   })
 })
