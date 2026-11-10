@@ -148,10 +148,10 @@ def _get_pool() -> Any:
     except Exception as e:
         biz.warn_once("persist_cache: 创建数据库目录失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", db_path=db_path, exc=e)
 
-    # 使用自定义配置
+    # 与 tg_bot.storage 共用 TG_BOT_DB_PATH；配置不同会让全局管理器关闭另一方仍在使用的池。
     config = PoolConfig(
-        min_size=0,
-        max_size=10,
+        min_size=2,
+        max_size=20,
         max_idle_time=300.0,
         connection_timeout=get_timeout(TimeoutCategory.DB_CONNECT),
     )

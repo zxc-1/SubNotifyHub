@@ -341,12 +341,12 @@ async def _submit_to_resolved_path(
     return _build_submit_contract(job_id=job_id, error_code=error_code, messages=result_messages, processing_message_id=(mid or None), terminal=True)
 
 
-async def _should_ask_each(user_id: int) -> bool:
+async def _should_ask_each(user_id: int) -> bool | None:
     try:
         return await asyncio.to_thread(get_lixian_dir_pick_mode, int(user_id)) == "ask"
     except Exception as exc:
-        biz.warn_once("⚠️ 获取离线目录选择模式失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=exc)
-        return False
+        biz.warn_once("⚠️ 获取离线目录选择模式失败：本次未提交到 115。建议：检查数据库状态后重试。", exc=exc)
+        return None
 
 
 def _active_picker_message_id(*, chat_id: int, user_id: int) -> int | None:
@@ -508,7 +508,23 @@ async def run_cloud115_offline_submit(
             job_id=job_id,
             on_anchor_handoff=on_anchor_handoff,
         )
-    if await _should_ask_each(user_id):
+    ask_each = await _should_ask_each(user_id)
+    if ask_each is None:
+        messages = [_outmsg_cls().plain("❌ 无法读取离线目录设置，本次未提交到 115。请稍后重试；如持续失败，请联系管理员检查数据库。")]
+        delivered = await _deliver_submit_messages(
+            chat_id=chat_id,
+            mid=int(edit_message_id or 0),
+            messages=messages,
+            on_anchor_handoff=on_anchor_handoff,
+        )
+        return _build_submit_contract(
+            job_id=job_id,
+            error_code="directory_mode_unavailable",
+            messages=delivered,
+            processing_message_id=edit_message_id,
+            terminal=True,
+        )
+    if ask_each:
         return await _start_directory_picker(
             chat_id=chat_id,
             user_id=user_id,
