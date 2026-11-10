@@ -122,7 +122,6 @@ services/crawler/delivery_handlers.py::_ensure_article_id_column
 services/crawler/delivery_handlers.py::_ensure_delivery_table_ready
 services/crawler/item_handlers.py::home_json
 services/crawler/item_query_handlers.py::_build_next_cursor
-services/crawler/item_query_handlers.py::_fetch_distinct_filters
 services/crawler/item_query_handlers.py::_parse_preview_images
 services/crawler/item_query_handlers.py::parse_items_query
 services/crawler/query_service.py::item_detail
@@ -198,6 +197,10 @@ services/dedup/services/cleaner.py::_hydrate_cache_from_task
 services/dedup/services/cleaner.py::_log_clean_operation
 services/dedup/services/cleaner.py::clean_files
 services/dedup/services/cleaner.py::get_cleaner
+services/dedup/services/ingest_event_retry.py::_wait_then_run
+services/dedup/services/ingest_library_lookup.py::lookup_emby_versions
+services/dedup/services/ingest_monitor.py::_build_default_notifier
+services/dedup/services/ingest_monitor.py::_build_default_scorer
 services/dedup/services/ingest_monitor.py::_ensure_loaded
 services/dedup/services/ingest_monitor.py::_extract_file_from_event
 services/dedup/services/ingest_monitor.py::_notify_duplicate
@@ -208,6 +211,8 @@ services/dedup/services/ingest_monitor.py::clear_logs_async
 services/dedup/services/ingest_monitor.py::get_config
 services/dedup/services/ingest_monitor.py::get_ingest_monitor
 services/dedup/services/ingest_monitor.py::update_config
+services/dedup/services/ingest_monitor_hook.py::_run_ingest_monitor
+services/dedup/services/ingest_monitor_hook.py::schedule_ingest_monitor
 services/dedup/services/local_quarantine.py::_copy_across_devices
 services/dedup/services/local_quarantine.py::move
 services/dedup/services/notifier.py::_default_config_path
@@ -229,6 +234,7 @@ services/dedup/services/scanner_sources_cloud115.py::scan_cloud115_source
 services/dedup/services/scanner_sources_emby.py::scan_emby_source
 services/dedup/services/scheduler.py::_execute_scheduled_task
 services/dedup/services/scheduler.py::_load_from_store
+services/dedup/services/scheduler.py::_notify_run
 services/dedup/services/scheduler.py::_persist_state
 services/dedup/services/scheduler.py::_scheduler_loop
 services/dedup/services/scheduler.py::get_scheduler
@@ -261,6 +267,7 @@ services/dedup/stores/template_store.py::update_template
 services/dedup/utils/retry.py::execute
 services/forward/usecases.py::get_status
 services/hdhive/checkin_runner.py::checkin_all_accounts
+services/hotlist/usecases.py::_run_first_round_with_current
 services/hotlist/usecases.py::add_subscription
 services/hotlist/usecases.py::backfill_next
 services/hotlist/usecases.py::delete_subscription

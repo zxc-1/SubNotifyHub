@@ -41,6 +41,41 @@ CLASSIFICATION_SURFACE_PRECEDENCE = (
     "active_guardrail_docs_surface",
 )
 
+# Shared dependency, test configuration and runtime inputs affect every Python suite.
+PYTHON_TEST_INPUT_PATTERNS = (
+    "requirements/",
+    "pyproject.toml",
+    "pytest.ini",
+    "conftest.py",
+    "Dockerfile",
+    "docker-compose.yaml",
+    "docker-entrypoint.sh",
+    ".github/actions/setup-python-deps/",
+)
+
+INTEGRATION_SURFACE_PATTERNS = (
+    "admin/",
+    "api/",
+    "application/",
+    "apps/",
+    "bootstrap/",
+    "core/",
+    "crawler/",
+    "domain/",
+    "douban_hotlist/",
+    "forward_bridge/",
+    "integrations/",
+    "notifier/",
+    "ports/",
+    "rex_bridge/",
+    "services/",
+    "settings/",
+    "tg_bot/",
+    "web_access/",
+    "app.py",
+    "sitecustomize.py",
+)
+
 GUARDRAIL_TRUTH_SOURCE_SURFACES = {
     "workflow_surface": (".github/workflows/",),
     "pre_commit_surface": (".pre-commit-config.yaml",),
@@ -63,6 +98,7 @@ ACTIVE_GUARDRAIL_DOC_MARKERS: dict[str, tuple[str, ...]] = {}
 CONTRACT_GUARDRAIL_TESTS = (
     "tests/contract/test_admin_auth_surface_contract.py",
     "tests/contract/test_backend_hardening_guardrails.py",
+    "tests/contract/test_ci_python_inputs_contract.py",
     "tests/contract/test_tmdb_hotspot_scorecard_contract.py",
     "tests/contract/test_no_broad_exception_outside_boundaries.py",
     "tests/contract/test_warn_fail_has_next_steps.py",

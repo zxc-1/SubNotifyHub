@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import asyncio
 import uuid
 from datetime import datetime
 from typing import Any, Callable, Optional
 
 from core.logging import get_biz_logger
+from core.loop_local import loop_local
 
 biz = get_biz_logger(__name__)
 
@@ -27,6 +29,11 @@ def set_on_run_status_change(callback: Callable[[dict[str, Any]], None]) -> None
     _on_run_status_change = callback
 
 
+def run_creation_lock() -> asyncio.Lock:
+    """定时和「立即运行」建 run 前都要拿这把锁：查「有没有在跑的 run」和建 run 之间不能让另一边插进来。"""
+    return loop_local("crawler:runs:creation_lock", asyncio.Lock)
+
+
 async def has_running_run(pool, *, plan_id: str) -> bool:
     row = await pool.fetchone_optional(
         """
@@ -38,6 +45,101 @@ async def has_running_run(pool, *, plan_id: str) -> bool:
         plan_id,
     )
     return bool(row)
+
+
+async def find_live_scheduled_run(pool, *, plan_id: str, workers_active: bool, stale_after_s: int) -> dict[str, Any] | None:
+    """该计划还在跑的定时 run（cron / startup），没有返回 None。「立即运行」建 run 前用它避免两个 run 同时抓同一批版块。
+
+    手动 run 不算：同一进程里的手动运行本来就逐个跑，库里残留的 running 手动 run 只会是崩溃留下的。
+    worker 在跑时，有排队或进行中的作业、或刚建好还没规划出作业，都算还在跑；心跳过期的作业会被 reaper 放回重跑，也算。
+    worker 没在跑（采集关着、或本进程没起 worker）时只认心跳新鲜的进行中作业：排队作业没人会去跑，
+    算进去的话关掉采集后定时 run 剩下的作业会把「立即运行」永远挡住。
+    """
+    row = await pool.fetchone_optional(
+        """
+        SELECT r.id AS id, r.trigger AS trigger, r.started_at AS started_at
+        FROM crawler.crawler_runs r
+        WHERE r.plan_id=$1::uuid
+          AND r.status='running'
+          AND COALESCE(r.trigger, 'manual') <> 'manual'
+          AND (
+            EXISTS (
+              SELECT 1 FROM crawler.crawler_jobs j
+              WHERE j.run_id = r.id AND j.status = 'running'
+                AND j.heartbeat_at >= now() - make_interval(secs => $2)
+            )
+            OR ($3 = 1 AND EXISTS (
+              SELECT 1 FROM crawler.crawler_jobs j
+              WHERE j.run_id = r.id AND j.status IN ('pending', 'running')
+            ))
+            OR ($3 = 1 AND r.updated_at >= now() - make_interval(secs => $2)
+                AND NOT EXISTS (SELECT 1 FROM crawler.crawler_jobs j WHERE j.run_id = r.id))
+          )
+        ORDER BY r.started_at DESC
+        LIMIT 1
+        """,
+        plan_id,
+        int(stale_after_s),
+        1 if workers_active else 0,
+    )
+    if not row:
+        return None
+    return {"id": str(row.get("id")), "trigger": str(row.get("trigger") or ""), "started_at": row.get("started_at")}
+
+
+# 网关熔断冷却（web_access/profiles.yaml 的 circuit_breaker_cooldown_sec）里最长的：冷却期内请求直接按 circuit_open 失败，
+# 重试提前到这之前只会白烧一次重试。有测试守着它不短于配置里的任何一个 profile。
+RETRY_COOLDOWN_FLOOR_S = 180
+
+
+async def expedite_retry_waits(pool, *, run_id: str, cooldown_floor_s: int = RETRY_COOLDOWN_FLOOR_S) -> dict[str, int | None] | None:
+    """run 只在等重试（没有进行中、也没有能领的排队作业，只剩抓失败后退避中的作业）时，把这些作业的重试提前。
+
+    提前到 max(现在, 本 run 最近一次失败 + cooldown_floor_s)，且不晚于原来的 run_after；不改 attempt，
+    也不改 updated_at（「最近一次失败」靠它算，只在 meta.expedited_at 记一笔）。run 其实在抓时返回 None、什么都不动。
+    返回 {"retry_jobs": 等重试的作业数, "expedited_jobs": 这次提前了几个, "retry_in_s": 最早的重试还要等几秒}。
+    """
+    state = await pool.fetchone_optional(
+        """
+        SELECT
+          SUM(CASE WHEN status='running' OR (status='pending' AND run_after <= now()) THEN 1 ELSE 0 END) AS active,
+          SUM(CASE WHEN status='pending' AND attempt > 0 AND run_after > now() THEN 1 ELSE 0 END) AS waiting,
+          MAX(CASE WHEN attempt > 0 THEN updated_at END) AS last_failed_at
+        FROM crawler.crawler_jobs
+        WHERE run_id=$1::uuid
+        """,
+        run_id,
+    )
+    if not state or int(state.get("active") or 0) > 0 or int(state.get("waiting") or 0) <= 0:
+        return None
+    moved = await pool.fetch(
+        """
+        UPDATE crawler.crawler_jobs
+        SET run_after = MAX(datetime('now'), datetime($2, '+' || $3 || ' seconds')),
+            meta = json_set(COALESCE(meta, '{}'), '$.expedited_at', datetime('now'))
+        WHERE run_id=$1::uuid
+          AND status='pending' AND attempt > 0
+          AND run_after > MAX(datetime('now'), datetime($2, '+' || $3 || ' seconds'))
+        RETURNING id
+        """,
+        run_id,
+        str(state.get("last_failed_at")),
+        int(cooldown_floor_s),
+    )
+    due = await pool.fetchone_optional(
+        """
+        SELECT COUNT(*) AS waiting,
+               MAX(0, CAST(ROUND((julianday(MIN(run_after)) - julianday('now')) * 86400) AS INTEGER)) AS retry_in_s
+        FROM crawler.crawler_jobs
+        WHERE run_id=$1::uuid AND status='pending' AND attempt > 0
+        """,
+        run_id,
+    )
+    return {
+        "retry_jobs": int((due or {}).get("waiting") or 0),
+        "expedited_jobs": len(moved),
+        "retry_in_s": int((due or {}).get("retry_in_s") or 0),
+    }
 
 
 async def create_run(
@@ -359,8 +461,10 @@ async def update_run_summary(pool, *, run_id: str, summary: dict[str, Any]) -> N
     )
 
 
-async def try_finalize_run(pool, *, run_id: str) -> bool:
+async def try_finalize_run(pool, *, run_id: str, interrupted: bool = False) -> bool:
     """Finalize run when all jobs are terminal.
+
+    interrupted=True：进程崩溃留下的孤儿 run（一个作业都没规划出来），按失败收尾并在汇总里标 interrupted。
 
     Returns True when run is finalized by this call.
     """
@@ -379,6 +483,9 @@ async def try_finalize_run(pool, *, run_id: str) -> bool:
         return False
 
     final_status = "failed" if int(summary.get("jobs_failed") or 0) > 0 else "success"
+    if interrupted:
+        final_status = "failed"
+        summary = {**summary, "interrupted": True}
 
     # Write run terminal state (idempotent via WHERE status='running').
     row = await pool.fetchone_optional(

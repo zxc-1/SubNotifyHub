@@ -21,6 +21,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from core.logging import get_biz_logger
+from services.crawler.created_at_sql import created_at_utc
 from services.crawler.handler_context import CrawlerHandlerContext, ensure_response_envelope
 from services.crawler.run_view_service import build_live_run_payload
 
@@ -34,6 +35,31 @@ _SOURCE_TO_KEY = {
     "x1080x": "x1080x",
 }
 _DAILY_KEYS = ("sht", "t66y", "x1080x")
+
+# 导入行的 created_at 带时区偏移，见 created_at_sql。旧写法 substr(created_at, 1, 19) 直接丢掉偏移，
+# 把导入行的墙钟当 UTC，节奏钟和日桶会偏 1–2 小时。
+_CREATED_AT_UTC = created_at_utc()
+
+
+async def _query_live_run(pool: Any) -> dict[str, Any] | None:
+    """正在跑的 run（最新的一个）；只查 crawler.db 的 runs / jobs，不碰文章表。查询失败照常抛出。"""
+    row = await pool.fetchone_optional(
+        """
+        SELECT
+            r.plan_id::text AS plan_id,
+            r.plan_name_snapshot AS plan_name,
+            j.source AS source,
+            CAST(COALESCE(json_extract(j.params, '$.section'), '') AS TEXT) AS section,
+            r.summary AS summary
+        FROM crawler.crawler_runs r
+        LEFT JOIN crawler.crawler_jobs j
+          ON j.run_id = r.id AND j.status='running'
+        WHERE r.status='running'
+        ORDER BY r.started_at DESC
+        LIMIT 1
+        """
+    )
+    return build_live_run_payload(row) if row else None
 
 
 def _buckets_for(range_: str) -> int:
@@ -87,6 +113,16 @@ def _empty_dashboard(range_: str) -> dict[str, Any]:
 class CrawlerDashboardService:
     context: CrawlerHandlerContext
 
+    async def task_live(self) -> dict[str, Any]:
+        """「正在抓取」轮询用：正在跑的 run + 排队等着跑的手动运行个数，不重算仪表盘聚合。
+
+        连接池或查询出错照常抛出，由路由的统一错误处理返回失败；前端轮询失败时保留上一次的状态。
+        """
+        from crawler.runtime import manual_runs_waiting
+
+        pool = await self.context.get_pool(self.context.request)
+        return self.context.resp_ok({"live_run": await _query_live_run(pool), "queued": manual_runs_waiting()})
+
     async def task_dashboard(self, *, range: str = "day") -> dict[str, Any]:  # noqa: C901  # modularity: ignore
         rng = (range or "day").strip().lower()
         if rng not in {"day", "week", "month"}:
@@ -123,14 +159,14 @@ class CrawlerDashboardService:
                 f"""
                 SELECT
                     CAST(
-                        (julianday('now') - julianday(substr(created_at, 1, 19))) / {bucket_days}
+                        (julianday('now') - julianday({_CREATED_AT_UTC})) / {bucket_days}
                         AS INTEGER
                     ) AS bucket_idx,
                     source,
                     COUNT(*)::int AS c
                 FROM public.article
-                WHERE julianday(substr(created_at, 1, 19)) >= julianday('now') - {total_days}
-                  AND julianday(substr(created_at, 1, 19)) < julianday('now') + (1.0 / 86400.0)
+                WHERE julianday({_CREATED_AT_UTC}) >= julianday('now') - {total_days}
+                  AND julianday({_CREATED_AT_UTC}) < julianday('now') + (1.0 / 86400.0)
                 GROUP BY 1, 2
                 """
             )
@@ -160,7 +196,7 @@ class CrawlerDashboardService:
                 SELECT COALESCE(NULLIF(section,''), NULLIF(category,''), '其他') AS name,
                        COUNT(*)::int AS count
                 FROM public.article
-                WHERE julianday(substr(created_at, 1, 19)) >= julianday('now') - {total_days}
+                WHERE julianday({_CREATED_AT_UTC}) >= julianday('now') - {total_days}
                 GROUP BY 1
                 ORDER BY count DESC
                 LIMIT 20
@@ -174,11 +210,11 @@ class CrawlerDashboardService:
         if rng == "day":
             try:
                 rows = await pool.fetchall(
-                    """
-                    SELECT CAST(strftime('%H', substr(created_at, 1, 19)) AS INTEGER) AS h,
+                    f"""
+                    SELECT CAST(strftime('%H', {_CREATED_AT_UTC}) AS INTEGER) AS h,
                            COUNT(*)::int AS c
                     FROM public.article
-                    WHERE julianday(substr(created_at, 1, 19)) >= julianday('now') - 1
+                    WHERE julianday({_CREATED_AT_UTC}) >= julianday('now') - 1
                     GROUP BY 1
                     """
                 )
@@ -231,24 +267,7 @@ class CrawlerDashboardService:
             biz.warn("⚠️ task_dashboard plans KPI 查询失败，返回 0：建议：检查 crawler.crawler_plans 表和数据库连接状态。", exc=e)
 
         try:
-            row = await pool.fetchone_optional(
-                """
-                SELECT
-                    r.plan_id::text AS plan_id,
-                    r.plan_name_snapshot AS plan_name,
-                    j.source AS source,
-                    CAST(COALESCE(json_extract(j.params, '$.section'), '') AS TEXT) AS section,
-                    r.summary AS summary
-                FROM crawler.crawler_runs r
-                LEFT JOIN crawler.crawler_jobs j
-                  ON j.run_id = r.id AND j.status='running'
-                WHERE r.status='running'
-                ORDER BY r.started_at DESC
-                LIMIT 1
-                """
-            )
-            if row:
-                live_run = build_live_run_payload(row)
+            live_run = await _query_live_run(pool)
         except Exception as e:
             biz.warn("⚠️ task_dashboard live_run 查询失败，返回空态：建议：检查 crawler.crawler_runs / crawler.crawler_jobs 数据和数据库连接状态。", exc=e)
 

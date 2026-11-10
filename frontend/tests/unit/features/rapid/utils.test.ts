@@ -299,6 +299,29 @@ describe('rapid user-facing labels', () => {
     ).toBe('磁盘剩余空间低于预留值，请清理磁盘或调小预留空间')
   })
 
+  it('凭据、来源网盘、115 核验这些常见失败给出中文原因，不落到通用兜底', () => {
+    const cases: Array<[string, string, RegExp]> = [
+      ['TARGET_AUTH_MISSING', '115 Cookie is not configured', /115.*Cookie/],
+      ['NATIVE_ACCOUNT_UNAVAILABLE', 'source credentials are not configured', /来源网盘账号/],
+      ['NATIVE_AUTH_REQUIRED', 'thunder access token is unavailable', /重新登录/],
+      ['NATIVE_PROVIDER_UNAVAILABLE', '123pan download resolution failed', /稍后重试/],
+      ['NATIVE_PROVIDER_UPSTREAM_FAILED', 'cloud189 login request failed', /稍后重试/],
+      ['NATIVE_PROVIDER_RATE_LIMITED', 'rate limited', /频率/],
+      ['NATIVE_PROVIDER_RESPONSE_INVALID', 'unexpected payload', /无法识别/],
+      ['NATIVE_SOURCE_RESPONSE_INVALID', 'unexpected payload', /无法识别/],
+      ['NATIVE_CAPTCHA_REQUIRED', 'thunder share captcha is unavailable', /验证码/],
+      ['NATIVE_DOWNLOAD_CAPABILITY_UNAVAILABLE', '123pan download URL is unavailable', /下载地址/],
+      ['NATIVE_SOURCE_METADATA_CHANGED', 'guangya source metadata changed', /重新提交/],
+      ['NATIVE_SELECTION_LOCATOR_NOT_FOUND', 'selection locator not found', /重新选择/],
+      ['TARGET_UPLOAD_VERIFY_FAILED', '115 target metadata is unavailable', /核验/],
+    ]
+    for (const [code, message, expected] of cases) {
+      const text = userFacingError(code, message)
+      expect(text, code).toMatch(expected)
+      expect(text, code).not.toBe('任务处理失败，请重试或检查相关配置')
+    }
+  })
+
   it('未知英文错误不再引用已删除的技术详情', () => {
     expect(userFacingError('E_INTERNAL', 'internal upload failed')).toBe(
       '任务处理失败，请重试或检查相关配置',

@@ -186,11 +186,15 @@ test.describe('admin_crawler 深度交互', () => {
     await page.locator('#tasksSearch').fill('每日')
     await expect(page.locator('.tasks-row')).toHaveCount(1)
 
-    await page.locator('#tasksSelectAll').check()
+    // 卡片墙：「选择」进入选择模式，底部浮出批量条；全选后批量运行
+    await page.locator('[data-test="tasks-select-mode"]').click()
     await expect(page.locator('#bulkBar')).toBeVisible()
+    await page.locator('#bulkBar [data-bulk="all"]').click()
     await page.locator('#bulkBar [data-bulk="run"]').click()
     await expect.poll(() => runIds, { timeout: 5_000 }).toContain('task-1')
     await expect(page.getByText('批量运行完成')).toBeVisible({ timeout: 5_000 })
+    // 批量操作完成后退出选择模式，卡片行内动作恢复
+    await expect(page.locator('#bulkBar')).toHaveCount(0)
 
     await page.locator('#btnNewTask').click()
     await expect(page.getByRole('heading', { name: '新建任务' })).toBeVisible()
@@ -199,7 +203,7 @@ test.describe('admin_crawler 深度交互', () => {
     await page.locator('#kwInput').fill('Gamma')
     await page.locator('#kwInput').press('Enter')
     await page.locator('#taskPageLimit').fill('3')
-    await page.locator('.radio-option', { hasText: '仅手动' }).click()
+    await page.locator('#taskModal [data-test="task-freq"]', { hasText: '仅手动' }).click()
     await page.locator('#btnSaveTask').click()
     await expect
       .poll(() => upsertPayload, { timeout: 5_000 })
@@ -227,16 +231,14 @@ test.describe('admin_crawler 深度交互', () => {
     await page.getByRole('button', { name: '设置' }).click()
     await expect(page.getByRole('heading', { name: '设置' })).toBeVisible()
     // CloudDrive2 的连接配置与保存路径已迁移到配置页，快捷设置只保留默认目标。
-    await page.locator('#settingsModal .radio-option', { hasText: 'CloudDrive2' }).click()
+    await page.locator('#settingsModal [data-test="settings-target"]', { hasText: 'CloudDrive2' }).click()
     await expect(page.locator('[data-test="crawler-cd2-summary"]')).toBeVisible()
     await expect(page.locator('#settingsSavePath')).toHaveCount(0)
-    await expect(
-      page.locator('#settingsModal .form-hint').filter({ hasText: '配置页' }),
-    ).toContainText('配置页')
+    await expect(page.locator('[data-test="crawler-cd2-summary"]')).toContainText('配置页')
     // 切回 115，选择文件树目录并保存默认目标与通知偏好。
-    await page.locator('#settingsModal .radio-option', { hasText: '115 网盘' }).click()
+    await page.locator('#settingsModal [data-test="settings-target"]', { hasText: '115 网盘' }).click()
     await page.locator('[data-test="crawler-115-root"]').click()
-    await page.locator('#settingsModal .radio-option', { hasText: '开启投递结果通知' }).click()
+    await page.locator('#settingsModal [data-test="settings-notify"]').click()
     await page.locator('#settingsModal').getByRole('button', { name: '保存', exact: true }).click()
     await expect
       .poll(() => settingsPayload, { timeout: 5_000 })
