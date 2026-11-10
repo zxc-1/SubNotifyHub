@@ -21,6 +21,13 @@ from core.suppress import suppress
 from core.task_registry import create_task_logged
 from core.time_utils import parse_iso_datetime_utc
 from services.dedup.services.errors import ConfigPersistenceError, ScheduleConfigLoadError
+from services.dedup.services.scheduled_clean import (
+    ScheduledCleanError,
+    ScheduledCleanReport,
+    format_scheduled_clean_failure,
+    run_scheduled_clean,
+    summarize_clean_report,
+)
 
 biz = get_biz_logger(__name__)
 
@@ -87,6 +94,16 @@ def _clone_config(config: ScheduleConfig) -> ScheduleConfig:
 
 def _clone_status(status: ScheduleStatus) -> ScheduleStatus:
     return ScheduleStatus.from_dict(status.to_dict())
+
+
+@dataclass
+class _RunOutcome:
+    """一次定时运行的结果，交给通知回调：失败时 detail 是真实原因，clean_report 是清理明细。"""
+
+    task_id: Optional[str] = None
+    result: str = "failed"
+    detail: str = ""
+    clean_report: Optional[ScheduledCleanReport] = None
 
 
 class CronParser:
@@ -458,63 +475,25 @@ class DedupScheduler:
         """执行定时任务"""
         self._status.running = True
         self._status.total_runs += 1
-
-        task_id = None
-        result = "failed"
+        outcome = _RunOutcome()
 
         try:
             biz.detail("🕐 开始执行定时扫描任务")
-
-            # 执行扫描
-            if self._scan_callback is None:
-                raise RuntimeError("dedup scheduler scan callback is not configured")
-            task_id = await self._scan_callback(
-                target=self._config.scan_target,
-                incremental=self._config.use_incremental,
-            )
-            if not task_id:
-                raise RuntimeError("dedup scheduler scan callback did not return a task_id")
-            self._status.last_run_task_id = str(task_id)
-
-            # 如果启用自动清理
-            if self._config.auto_clean:
-                if self._clean_callback is None:
-                    raise RuntimeError("dedup scheduler clean callback is not configured")
-                biz.detail("🧹 执行自动清理")
-                await self._clean_callback(
-                    task_id=str(task_id),
-                    mode=self._config.clean_mode,
-                )
-
-            result = "success"
+            await self._run_scan_and_clean(outcome)
+            outcome.result = "success"
             biz.detail("✅ 定时任务执行成功")
 
         except Exception as e:
-            result = "failed"
-            biz.detail(f"❌ 定时任务执行失败: {e}")
+            outcome.result = "failed"
+            outcome.detail = str(e) or type(e).__name__
+            if isinstance(e, ScheduledCleanError):
+                outcome.clean_report = e.report
+            biz.detail(f"❌ 定时任务执行失败: {outcome.detail}")
 
         finally:
             # 通知发送属于本次调度交付的一部分；如果扫描/清理成功但通知失败，
             # 本次 run 也应标记为 failed，避免状态页把用户不可见的交付失败记成成功。
-            if self._config.notify_on_complete and self._notify_callback:
-                try:
-                    await self._notify_callback(
-                        task_id=task_id,
-                        result=result,
-                    )
-                except Exception as e:
-                    result = "failed"
-                    biz.detail(f"⚠️ 发送通知失败: {e}")
-
-            if result == "success":
-                self._status.successful_runs += 1
-            else:
-                self._status.failed_runs += 1
-
-            self._status.running = False
-            self._status.last_run_time = _scheduler_now().isoformat()
-            self._status.last_run_result = result
-            self._update_next_run_time()
+            self._record_run(await self._notify_run(outcome))
 
             # 持久化状态变更 (Batch 9 / H1b): 进程重启后 last_run_time/total_runs 等
             # 计数器仍可恢复, 避免间隔模式重启即立刻补跑。
@@ -522,6 +501,53 @@ class DedupScheduler:
                 await self._persist_state()
             except ConfigPersistenceError:
                 pass
+
+    async def _run_scan_and_clean(self, outcome: _RunOutcome) -> None:
+        if self._scan_callback is None:
+            raise RuntimeError("dedup scheduler scan callback is not configured")
+        task_id = await self._scan_callback(
+            target=self._config.scan_target,
+            incremental=self._config.use_incremental,
+        )
+        if not task_id:
+            raise RuntimeError("dedup scheduler scan callback did not return a task_id")
+        outcome.task_id = task_id
+        self._status.last_run_task_id = str(task_id)
+
+        # 自动清理：不能安全清理的文件跳过，原因写进 clean_report，由通知告诉用户
+        if not self._config.auto_clean:
+            return
+        if self._clean_callback is None:
+            raise RuntimeError("dedup scheduler clean callback is not configured")
+        biz.detail("🧹 执行自动清理")
+        outcome.clean_report = await self._clean_callback(task_id=str(task_id), mode=self._config.clean_mode)
+        if outcome.clean_report is not None:
+            biz.detail(f"🧹 自动清理完成：{summarize_clean_report(outcome.clean_report)}")
+
+    async def _notify_run(self, outcome: _RunOutcome) -> str:
+        if not (self._config.notify_on_complete and self._notify_callback):
+            return outcome.result
+        try:
+            await self._notify_callback(
+                task_id=outcome.task_id,
+                result=outcome.result,
+                detail=outcome.detail,
+                clean_report=outcome.clean_report,
+            )
+        except Exception as e:
+            biz.detail(f"⚠️ 发送通知失败: {e}")
+            return "failed"
+        return outcome.result
+
+    def _record_run(self, result: str) -> None:
+        if result == "success":
+            self._status.successful_runs += 1
+        else:
+            self._status.failed_runs += 1
+        self._status.running = False
+        self._status.last_run_time = _scheduler_now().isoformat()
+        self._status.last_run_result = result
+        self._update_next_run_time()
 
     async def trigger_now(self) -> Optional[str]:
         """手动触发任务
@@ -632,99 +658,60 @@ async def _default_scan_callback(*, target: str, incremental: bool) -> str:
         await asyncio.sleep(_SCHEDULE_SCAN_POLL_SECONDS)
 
 
-async def _default_clean_callback(*, task_id: str, mode: str) -> None:
-    """Clean non-recommended files through the provenance-aware plan ledger."""
-    from services.dedup.models.clean_plan import CleanRequest
-    from services.dedup.services.batch_ops import get_batch_ops_service
-    from services.dedup.services.clean_executor import get_clean_executor
-    from services.dedup.services.clean_plan_service import get_clean_plan_service
-    from services.dedup.services.scanner import get_media_scanner
+async def _default_clean_callback(*, task_id: str, mode: str) -> ScheduledCleanReport | None:
+    """Clean non-recommended files through the provenance-aware plan ledger.
 
-    scanner = get_media_scanner()
-    groups = await scanner.get_duplicate_groups(task_id)
-    if groups is None:
-        raise RuntimeError(f"scheduled clean cannot find scan results: {task_id}")
-    clean_mode = str(mode or "trash")
-    if clean_mode not in {"move", "trash"}:
-        raise RuntimeError(f"scheduled clean mode is unsupported: {clean_mode}")
-
-    target_dir: str | None = None
-    if clean_mode == "move":
-        from services.dedup.stores.config_store import get_config_store
-
-        config = await get_config_store().get_config()
-        raw_target_dir = getattr(config, "clean_target_dir", None)
-        normalized_target_dir = str(raw_target_dir).strip() if raw_target_dir is not None else ""
-        if not normalized_target_dir:
-            raise RuntimeError("scheduled clean move target_dir must be a numeric cid")
-        try:
-            int(normalized_target_dir)
-        except (TypeError, ValueError) as exc:
-            raise RuntimeError("scheduled clean move target_dir must be a numeric cid") from exc
-        target_dir = normalized_target_dir
-
-    # Group selection remains a read-only concern of BatchOpsService. The
-    # destructive operation must be frozen by the same plan/executor used by
-    # the interactive UI, otherwise a scheduled run could bypass provenance.
-    selection = get_batch_ops_service().select_all_non_recommended(groups)
-    selected_files = tuple(getattr(selection, "selected_files", ()) or ())
-    file_ids = tuple(str(getattr(file, "file_id", "") or "").strip() for file in selected_files)
-    file_ids = tuple(file_id for file_id in file_ids if file_id)
-    if not file_ids:
-        return
-
-    plan_service = get_clean_plan_service()
-    executor = get_clean_executor()
-    if plan_service is None or executor is None:
-        raise RuntimeError("dedup scheduled clean runtime is not configured")
-
-    plan = await plan_service.preview(
-        CleanRequest(
-            file_ids=file_ids,
-            action=clean_mode,
-            target_dir=target_dir,
-            local_action="quarantine",
-            task_id=str(task_id),
-        )
-    )
-    blocked_items = tuple(item for item in getattr(plan, "items", ()) if not bool(getattr(item, "allowed", False)))
-    if blocked_items:
-        blocked_ids = ", ".join(str(getattr(item, "file_id", "")) for item in blocked_items)
-        raise RuntimeError(f"scheduled clean plan contains blocked files: {blocked_ids}")
-
-    result = await executor.execute(plan.plan_id)
-    failed_count = int(getattr(result, "failed_count", 0) or 0)
-    success_count = int(getattr(result, "success_count", 0) or 0)
-    status = str(getattr(result, "status", "") or "")
-    if status != "completed" or failed_count > 0 or success_count < len(file_ids):
-        raise RuntimeError(f"scheduled clean failed: status={status or 'unknown'} success={success_count} failed={failed_count}")
+    Files the plan cannot clean safely are skipped and reported; the rest are cleaned.
+    """
+    return await run_scheduled_clean(task_id=task_id, mode=mode)
 
 
-async def _default_notify_callback(*, task_id: str | None, result: str) -> None:
-    """Send the existing dedup notification for scheduled scan completion/failure."""
+async def _default_notify_callback(
+    *,
+    task_id: str | None,
+    result: str,
+    detail: str = "",
+    clean_report: ScheduledCleanReport | None = None,
+) -> None:
+    """Send the dedup notifications for a scheduled run: scan summary + clean report, or the real failure."""
     from services.dedup.services.notifier import get_dedup_notifier
     from services.dedup.services.scanner import get_media_scanner
 
     notifier = get_dedup_notifier()
     scanner = get_media_scanner()
     status = await scanner.get_task_status(task_id) if task_id else None
-    if result == "success" and status is None:
-        return
-    if status is not None and result == "success":
-        sent = await notifier.notify_scan_complete(status)
+    if result != "success":
+        sent = await notifier.notify_error("dedup.schedule", _failure_message(detail, status, result, clean_report))
         if not sent:
-            get_config = getattr(notifier, "get_config", None)
-            if callable(get_config):
-                config = await get_config()
-                is_quiet_hours = getattr(notifier, "_is_quiet_hours", None)
-                if not config.enabled or not config.on_scan_complete or (callable(is_quiet_hours) and is_quiet_hours(config)):
-                    return
-            raise RuntimeError("dedup schedule notification failed: scan_complete")
+            raise RuntimeError("dedup schedule notification failed: error")
         return
-    message = status.error_message if status is not None and status.error_message else result
-    sent = await notifier.notify_error("dedup.schedule", message)
-    if not sent:
-        raise RuntimeError("dedup schedule notification failed: error")
+    if status is not None:
+        await _deliver(notifier, await notifier.notify_scan_complete(status), switch="on_scan_complete", kind="scan_complete")
+    if clean_report is not None:
+        await _deliver(notifier, await notifier.notify_scheduled_clean(clean_report), switch="on_clean_complete", kind="clean_complete")
+
+
+def _failure_message(detail: str, status: Any, result: str, clean_report: ScheduledCleanReport | None) -> str:
+    reason = detail or (status.error_message if status is not None and status.error_message else "") or result
+    if clean_report is None:
+        return reason
+    return f"{reason}\n{format_scheduled_clean_failure(clean_report)}"
+
+
+async def _deliver(notifier: Any, sent: bool, *, switch: str, kind: str) -> None:
+    """发送失败要让本次运行记为失败；用户关掉了这类通知或处在静默时段则不算失败。"""
+    if sent or await _notification_suppressed(notifier, switch):
+        return
+    raise RuntimeError(f"dedup schedule notification failed: {kind}")
+
+
+async def _notification_suppressed(notifier: Any, switch: str) -> bool:
+    get_config = getattr(notifier, "get_config", None)
+    if not callable(get_config):
+        return False
+    config = await get_config()
+    is_quiet_hours = getattr(notifier, "_is_quiet_hours", None)
+    return bool(not config.enabled or not getattr(config, switch) or (callable(is_quiet_hours) and is_quiet_hours(config)))
 
 
 def reset_scheduler() -> None:

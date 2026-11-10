@@ -494,16 +494,22 @@ class BizLogger:
         text = _normalize_bizlog_marker(text, "⚠️")
         self._emit(logging.WARNING, text, kind="warn", biz_raw_message=self._fmt_msg(msg, args), exc=exc, **_sanitize_emit_kwargs(kv))
 
-    def warn_once(self, msg: Any, *args: Any, key: Optional[str] = None, **kv: Any) -> None:
+    def warn_once(self, msg: Any, *args: Any, key: Optional[str] = None, count_repeats: bool = True, **kv: Any) -> None:
         """Emit a warning at most once per-process for a given key.
 
         Use for defensive "suppressed" handlers where we still want
         observability but avoid spamming.
+
+        Suppressed repeats still count as a skip in the enclosing group by
+        default. Pass ``count_repeats=False`` for static environment notices
+        (e.g. the dev-host /data path fallback, re-resolved on every request);
+        otherwise every later group summary turns into "完成（含跳过）".
         """
         try:
             k = str(key or f"{self._logger.name}|{msg}")
             if k in _WARN_ONCE_KEYS:
-                _inc_counter("warn")
+                if count_repeats:
+                    _inc_counter("warn")
                 return
             _WARN_ONCE_KEYS.add(k)
             if len(_WARN_ONCE_KEYS) > 4096:

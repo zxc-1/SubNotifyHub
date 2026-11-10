@@ -7,11 +7,8 @@ from pydantic import AliasChoices, Field, field_validator
 
 from core.data_paths import resolve_file_with_data_fallback
 from core.exceptions.base import ValidationError
-from core.logging import get_biz_logger
 
 from .parsers import parse_env_int_list, parse_env_str_list
-
-biz = get_biz_logger(__name__)
 
 
 def _configured_list_value(v: Any) -> bool:
@@ -154,30 +151,15 @@ class TgSettings:
     @classmethod
     def _normalize_tg_bot_db_path(cls, v: Any) -> str:
         configured = str(v or "/data/tg_bot.db").strip() or "/data/tg_bot.db"
-        resolved, used_fallback = resolve_file_with_data_fallback(configured, fallback_name="tg_bot.db")
-        if used_fallback:
-            biz.warn_once(
-                "⚠️ TG_BOT_DB_PATH 不可写：已自动回退到可写目录。",
-                key=f"settings_tg_bot_db_path_fallback:{configured}",
-                原路径=str(configured),
-                备用路径=str(resolved),
-                建议="如需固定路径，请将 TG_BOT_DB_PATH 设置为可写位置。",
-            )
+        # 真兜底由 core.data_paths 的兜底登记表告警（每个兜底一条）；从仓库跑时的强制本地兜底是有意的，不告警。
+        resolved, _used_fallback = resolve_file_with_data_fallback(configured, fallback_name="tg_bot.db")
         return str(resolved)
 
     @field_validator("TG_BOT_POLL_OFFSET_PATH", mode="before")
     @classmethod
     def _normalize_tg_bot_poll_offset_path(cls, v: Any) -> str:
         configured = str(v or "/data/tg_bot_offset.json").strip() or "/data/tg_bot_offset.json"
-        resolved, used_fallback = resolve_file_with_data_fallback(configured, fallback_name="tg_bot_offset.json")
-        if used_fallback:
-            biz.warn_once(
-                "⚠️ TG_BOT_POLL_OFFSET_PATH 不可写：已自动回退到可写目录。",
-                key=f"settings_tg_bot_poll_offset_path_fallback:{configured}",
-                原路径=str(configured),
-                备用路径=str(resolved),
-                建议="如需固定路径，请将 TG_BOT_POLL_OFFSET_PATH 设置为可写位置。",
-            )
+        resolved, _used_fallback = resolve_file_with_data_fallback(configured, fallback_name="tg_bot_offset.json")
         return str(resolved)
 
     # ---------------------------------------------------------------------

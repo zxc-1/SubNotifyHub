@@ -195,18 +195,7 @@ async def find_115_task(*, client: Any, task_id: str, btih: str, attempts: int, 
     target_bytes = hash_token_bytes(btih)
     target_text = btih.strip().lower()
     for page in range(1, 4):
-        try:
-            resp = await client.fetch_task_list(page=page)
-        except Exception as exc:
-            await cd2_update_poll_result(
-                pool,
-                task_id=task_id,
-                remote_status="unknown",
-                remote_error_msg=str(exc)[:500],
-                next_poll_after_sec=delivery_backoff_seconds(attempts + 1, base=10),
-                terminal=False,
-            )
-            return None
+        resp = await client.fetch_task_list(page=page)
         if not resp:
             break
         for item in extract_115_task_items(resp):
@@ -314,7 +303,18 @@ async def poll_one_115_task(*, pool: Any, cfg: Any, client: Any, task: dict[str,
             terminal=False,
         )
         return
-    found = await find_115_task(client=client, task_id=task_id, btih=btih, attempts=attempts, pool=pool)
+    try:
+        found = await find_115_task(client=client, task_id=task_id, btih=btih, attempts=attempts, pool=pool)
+    except Exception as exc:
+        await cd2_update_poll_result(
+            pool,
+            task_id=task_id,
+            remote_status="unknown",
+            remote_error_msg=str(exc)[:500],
+            next_poll_after_sec=delivery_backoff_seconds(attempts + 1, base=10),
+            terminal=False,
+        )
+        return
     if found is None:
         await handle_115_missing_task(pool=pool, cfg=cfg, task=task, btih=btih, attempts=attempts, logger=logger)
         return

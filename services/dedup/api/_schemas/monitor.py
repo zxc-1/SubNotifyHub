@@ -16,7 +16,7 @@
 
 from __future__ import annotations
 
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 from ._envelope import DedupSuccessEnvelope, _StrictData
 
@@ -36,7 +36,11 @@ class MonitorConfigUpdateData(MonitorConfigData):
 
 
 class MonitorLogItem(_StrictData):
-    """``/monitor/logs`` ``data.logs[]`` 列表元素。"""
+    """``/monitor/logs`` ``data.logs[]`` 列表元素。
+
+    ``media_lookup_id``：POST /groups/media 的反查键（剧集取剧目录的 tmdbid 标签，补 ``|tv``），无法反查为 null。
+    ``decided_by``：auto = 策略自动处理，manual = 页面上手动处理，null = 还没处理（待确认 / 仅通知）。
+    """
 
     log_id: str
     timestamp: str
@@ -48,6 +52,8 @@ class MonitorLogItem(_StrictData):
     existing_score: Optional[float] = None
     action_taken: Optional[str] = None
     result: str
+    media_lookup_id: Optional[str] = None
+    decided_by: Optional[Literal["auto", "manual"]] = None
 
 
 class MonitorLogsData(_StrictData):
@@ -58,7 +64,7 @@ class MonitorLogsData(_StrictData):
 
 
 class MonitorLogPendingItem(_StrictData):
-    """``GET /monitor/logs/pending`` ``items[]`` 元素 (9 字段, 含 ``log_id``, 不含 ``action_taken``)。"""
+    """``GET /monitor/logs/pending`` ``items[]`` 元素 (11 字段, 含 ``log_id``, 不含 ``action_taken``)。"""
 
     log_id: str
     timestamp: str
@@ -69,6 +75,8 @@ class MonitorLogPendingItem(_StrictData):
     new_score: Optional[float] = None
     existing_score: Optional[float] = None
     result: str
+    media_lookup_id: Optional[str] = None
+    decided_by: Optional[Literal["auto", "manual"]] = None
 
 
 class MonitorLogsPendingData(_StrictData):
@@ -79,7 +87,7 @@ class MonitorLogsPendingData(_StrictData):
 
 
 class MonitorLogDetailData(_StrictData):
-    """``GET /monitor/logs/{log_id}`` 的 ``data`` 子结构 (10 字段, 含 ``log_id`` + ``action_taken``)。"""
+    """``GET /monitor/logs/{log_id}`` 的 ``data`` 子结构 (12 字段, 含 ``log_id`` + ``action_taken``)。"""
 
     log_id: str
     timestamp: str
@@ -91,6 +99,8 @@ class MonitorLogDetailData(_StrictData):
     existing_score: Optional[float] = None
     action_taken: Optional[str] = None
     result: str
+    media_lookup_id: Optional[str] = None
+    decided_by: Optional[Literal["auto", "manual"]] = None
 
 
 class MonitorLogActionData(_StrictData):

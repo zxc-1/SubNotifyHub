@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from core.data_paths import data_fallback_health_warnings
 from core.roles import get_app_role
 from settings.runtime import get_settings_load_errors, in_safe_mode
 
@@ -87,6 +88,7 @@ def _collect_runtime_warnings(app: Any) -> list[str]:
         warnings.append("safe_mode: rescue_mode_enabled")
     warnings.extend(_collect_optional_service_reasons(app))
     warnings.extend(_collect_degraded_hook_reasons(_coerce_report(getattr(app.state, "startup_report", None))))
+    warnings.extend(data_fallback_health_warnings())
     return _dedupe_strings(warnings)
 
 

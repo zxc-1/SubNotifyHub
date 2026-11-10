@@ -218,6 +218,12 @@ class CrawlerAdminUsecase:
         svc = CrawlerDashboardService(context=self._handler_context())
         return await svc.task_dashboard(range=range)
 
+    async def task_live(self) -> dict[str, Any]:
+        """NSFW 任务页「正在抓取」轻量轮询。"""
+        from services.crawler.dashboard_service import CrawlerDashboardService
+
+        return await CrawlerDashboardService(context=self._handler_context()).task_live()
+
     async def import_preview(self, upload_file: Any) -> dict[str, Any]:
         from services.crawler import import_service
         from services.crawler.import_models import ImportValidationError
@@ -317,6 +323,20 @@ class CrawlerAdminUsecase:
             **self._query_handler_deps().as_kwargs(),
         )
 
+    async def poster_sections(self) -> dict[str, Any]:
+        """海报墙板块筛选项（全库 DISTINCT）；不再借 items 的一页查询顺带算。"""
+        from services.crawler.item_query_handlers import fetch_poster_sections
+
+        ctx = self._handler_context()
+        return ctx.resp_ok(await fetch_poster_sections(await ctx.get_pool(ctx.request)))
+
+    async def poster_raw_meta(self, *, item_ids: list[str]) -> dict[str, Any]:
+        """海报墙补标题 / 链接 / 简介用：一页里要补的行一次取 article_meta.raw，不再逐行查文章详情。"""
+        from services.crawler.item_query_handlers import fetch_poster_raw_meta
+
+        ctx = self._handler_context()
+        return ctx.resp_ok(await fetch_poster_raw_meta(await ctx.get_pool(ctx.request), item_ids))
+
     async def item_detail(self, item_id: int | str) -> dict[str, Any]:
         from services.crawler import item_handlers
 
@@ -326,6 +346,11 @@ class CrawlerAdminUsecase:
         from services.crawler import item_handlers
 
         return await item_handlers.cover(item_id=item_id, **self._query_handler_deps().as_kwargs())
+
+    async def preview(self, *, item_id: int | str, url: str) -> Any:
+        from services.crawler import item_handlers
+
+        return await item_handlers.preview(item_id=item_id, url=url, **self._query_handler_deps().as_kwargs())
 
     # -------- config --------
     async def config_get(self) -> dict[str, Any]:

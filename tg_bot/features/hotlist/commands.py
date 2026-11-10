@@ -69,6 +69,10 @@ def _command_args(text: str, command_name: str) -> list[str]:
     return parts
 
 
+def already_subscribed_text(list_key: str) -> str:
+    return f"ℹ️ 已经订阅过：{list_key}\n原有的补抓进度和规则都保留，没有改动。想从头开始，先 /hotlist_del 再重新订阅。"
+
+
 async def _send_disabled_if_needed(chat_id: int) -> bool:
     if is_hotlist_enabled():
         return False
@@ -218,6 +222,10 @@ async def handle_cmd_hotlist_add(chat_id: int, user_id: int, chat_type: str, tex
         return
     mode = _default_mode(chat_type)
     was = get_subscription(chat_id=owner_id, list_key=lk)
+    if was:
+        # 和网页 /add 一样：已订阅时什么都不改，不重置补抓游标、基线和规则
+        await tg_send_message(chat_id, already_subscribed_text(lk))
+        return
     upsert_subscription(chat_id=owner_id, list_key=lk, list_url=canonical_list_url(lk), mode=mode)
     # Defaults: only act on items added after subscription time.
     try:

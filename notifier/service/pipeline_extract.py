@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any, Dict, Optional
 
 from core.logging import get_biz_logger
+from core.secret_mask import redact_secrets_in_text
 from domain.events import MetaContext, SourceEvent
 from domain.models import EmbyItem, NfoMeta
 from notifier.errors import categorize_exc
@@ -74,7 +75,7 @@ def _populate_emby_cover_urls(local_meta, item_raw: Dict[str, Any], item: EmbyIt
     if local_meta.emby_primary_url:
         biz.ok(
             "✅ 构建 Emby 海报 URL 成功：已得到 Primary 图片地址，可用于 poster 兜底。无需操作。",
-            地址=str(local_meta.emby_primary_url)[:260],
+            地址=redact_secrets_in_text(str(local_meta.emby_primary_url))[:260],
         )
         local_meta.emby_image_url = local_meta.emby_primary_url
     else:
@@ -83,7 +84,7 @@ def _populate_emby_cover_urls(local_meta, item_raw: Dict[str, Any], item: EmbyIt
     if local_meta.emby_backdrop_url:
         biz.ok(
             "✅ 构建 Emby 背景图 URL 成功：已得到 Backdrop 图片地址，可用于 fanart 候选。无需操作。",
-            地址=str(local_meta.emby_backdrop_url)[:260],
+            地址=redact_secrets_in_text(str(local_meta.emby_backdrop_url))[:260],
         )
     else:
         biz.info("ℹ️ 构建 Emby 背景图 URL 未命中：该条目未提供 Backdrop 地址。后续将尝试 TMDB/本地 fanart。")

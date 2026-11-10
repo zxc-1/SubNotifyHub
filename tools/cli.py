@@ -2,19 +2,21 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, List, Optional, Tuple
 
+from core.data_paths import data_fallback_records, running_from_project_repo
 from core.exceptions import safe_call
 from core.logging import get_biz_logger
 from core.preflight_helpers import path_writable
 from core.runtime_env import (
     allow_multi_worker,
+    get_admin_session_secret_path,
     get_env_path,
     get_poster_cache_dir,
     get_recent_store_path,
+    get_ui_prefs_path,
     get_web_concurrency_raw,
 )
 from settings.runtime import get_settings
@@ -41,6 +43,54 @@ def _dir_writable(path: Path) -> bool:
 def _check_path_writable(label: str, path: Path, *, is_dir: bool = False) -> CheckResult:
     ok = path_writable(path, is_dir=is_dir)
     return CheckResult(ok=ok, title=f"writable:{label}", detail=str(path))
+
+
+_STORAGE_DIR_LABELS = frozenset({"deadletter_dir", "poster_cache_dir"})
+
+
+def _storage_targets(s: Any) -> dict[str, Path]:
+    return {
+        "admin_password_file": Path(str(getattr(s, "ADMIN_PASSWORD_FILE", "/data/emby_notifier_admin.json"))),
+        "admin_session_secret": get_admin_session_secret_path(),
+        "deadletter_dir": Path(str(getattr(s, "NOTIFIER_DEADLETTER_DIR", "/data/deadletter"))),
+        "tg_bot_db": Path(str(getattr(s, "TG_BOT_DB_PATH", "/data/tg_bot.db"))),
+        "tg_bot_poll_offset": Path(str(getattr(s, "TG_BOT_POLL_OFFSET_PATH", "/data/tg_bot_offset.json"))),
+        "ui_prefs": get_ui_prefs_path(),
+        "env": get_env_path(),
+        "recent_store": get_recent_store_path(),
+        "poster_cache_dir": get_poster_cache_dir(),
+    }
+
+
+# 按需解析的存储（爬虫库、去重、秒传、Blob、死信……）各自的 /data 子目录。validate-config 进程不会去解析这些存储，
+# 子目录单独只读挂载时登记表里看不到，所以对已存在的子目录直接探测可写。新增 /data/<子目录> 默认路径时补进来（有测试守着）。
+MANAGED_DATA_ROOT = Path("/data")
+MANAGED_DATA_SUBDIRS = ("blob_store", "cover_cache", "crawler", "deadletter", "dedup", "netdisk_rapid", "poster_cache")
+
+
+def _check_managed_data_subdirs() -> List[CheckResult]:
+    if running_from_project_repo():
+        return []
+    dirs = (MANAGED_DATA_ROOT / name for name in MANAGED_DATA_SUBDIRS)
+    return [_check_path_writable(f"data_subdir:{path.name}", path, is_dir=True) for path in dirs if path.is_dir()]
+
+
+def _check_data_fallback() -> List[CheckResult]:
+    records = data_fallback_records()
+    if not records:
+        return []
+    pairs = "; ".join(f"{configured} -> {fallback}" for configured, fallback in records)
+    reason = "configured paths are not writable; data written to the fallback dir may be lost when the container is recreated"
+    return [CheckResult(False, "storage:data_fallback", f"{pairs} ({reason})")]
+
+
+def _check_storage(s: Any) -> List[CheckResult]:
+    targets = _storage_targets(s)
+    results = [_check_path_writable(label, path, is_dir=label in _STORAGE_DIR_LABELS) for label, path in targets.items()]
+    results.extend(_check_managed_data_subdirs())
+    # 登记表放最后读：上面解析各项路径时登记的兜底（以及本进程早先登记的）都在里面。
+    results.extend(_check_data_fallback())
+    return results
 
 
 @safe_call(catch=(TypeError, ValueError), default="<error>", log_level="debug")
@@ -117,19 +167,7 @@ def cmd_validate_config(_: argparse.Namespace) -> int:
         results.append(CheckResult(False, "pipeline:config", f"invalid: {type(e).__name__}: {e}"))
 
     # Storage paths
-    results.extend(
-        [
-            _check_path_writable("admin_password_file", Path(str(getattr(s, "ADMIN_PASSWORD_FILE", "/data/admin_password.txt")))),
-            _check_path_writable("admin_session_secret", Path(os.getenv("ADMIN_SESSION_SECRET_PATH", "/data/.admin_session_secret"))),
-            _check_path_writable("deadletter_dir", Path(str(getattr(s, "NOTIFIER_DEADLETTER_DIR", "/data/deadletter"))), is_dir=True),
-            _check_path_writable("tg_bot_db", Path(str(getattr(s, "TG_BOT_DB_PATH", "/data/tg_bot.db")))),
-            _check_path_writable("tg_bot_poll_offset", Path(str(getattr(s, "TG_BOT_POLL_OFFSET_PATH", "/data/tg_bot_offset.json")))),
-            _check_path_writable("ui_prefs", Path(os.getenv("UI_PREFS_PATH", "/data/ui_prefs.json"))),
-            _check_path_writable("env", get_env_path()),
-            _check_path_writable("recent_store", get_recent_store_path()),
-            _check_path_writable("poster_cache_dir", get_poster_cache_dir(), is_dir=True),
-        ]
-    )
+    results.extend(_check_storage(s))
 
     # Multi-worker warning (same logic as bootstrap, but do not fail by default)
     try:

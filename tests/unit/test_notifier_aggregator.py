@@ -62,8 +62,11 @@ def _agg_settings(tmp_path, *, window: float = 0.01, max_items: int = 20, max_re
 
 def _use_settings(monkeypatch: pytest.MonkeyPatch, settings: SimpleNamespace) -> None:
     from notifier import worker_deadletter
+    from settings import runtime
 
+    # 窗口在聚合器里读，重试策略在 AggregationDelivery 里经 settings.runtime 读，死信目录在 worker_deadletter 里读
     monkeypatch.setattr(aggregator, "get_settings", lambda: settings)
+    monkeypatch.setattr(runtime, "get_settings", lambda: settings)
     monkeypatch.setattr(worker_deadletter, "get_settings", lambda: settings)
 
 
@@ -135,9 +138,9 @@ async def test_window_flush_writes_deadletter_after_retries_exhausted(monkeypatc
     # 首发 + 1 次重试
     assert len(base.calls) == 2
     records = _deadletters(tmp_path)
-    assert [r["reason"] for r in records] == ["aggregate_flush_failed"]
+    assert [r["reason"] for r in records] == ["aggregate_max_retries_exceeded"]
     assert records[0]["attempts"] == 2
-    assert records[0]["payload"]["text"] == "ep1"
+    assert records[0]["payload"]["content"]["text"] == "ep1"
 
 
 @pytest.mark.asyncio
@@ -152,7 +155,7 @@ async def test_window_flush_does_not_retry_permanent_failure(monkeypatch: pytest
     await _drain(notifier)
 
     assert len(base.calls) == 1
-    assert [r["reason"] for r in _deadletters(tmp_path)] == ["aggregate_flush_failed"]
+    assert [r["reason"] for r in _deadletters(tmp_path)] == ["aggregate_non_retryable"]
 
 
 @pytest.mark.asyncio
@@ -171,13 +174,13 @@ async def test_full_group_failure_keeps_whole_group(monkeypatch: pytest.MonkeyPa
     assert len(base.calls) == 1
     assert "共 2 集" in base.calls[0].text
     records = _deadletters(tmp_path)
-    assert [r["reason"] for r in records] == ["aggregate_flush_failed"]
-    assert "共 2 集" in records[0]["payload"]["text"]
+    assert [r["reason"] for r in records] == ["aggregate_non_retryable"]
+    assert "共 2 集" in records[0]["payload"]["content"]["text"]
     assert notifier._groups == {}
 
 
 @pytest.mark.asyncio
-async def test_flush_pending_sends_buffered_groups_before_shutdown(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+async def test_close_sends_buffered_groups_before_shutdown(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
     # 退出时 TaskRegistry 会取消还在等窗口的 flush 任务；先把攒着的发出去。
     _use_settings(monkeypatch, _agg_settings(tmp_path, window=30.0))
     base = _FlakyBase([])
@@ -187,18 +190,16 @@ async def test_flush_pending_sends_buffered_groups_before_shutdown(monkeypatch: 
     await notifier.send(_episode(2))
     assert base.calls == []
 
-    await notifier.flush_pending()
+    await notifier.aclose()
 
     assert len(base.calls) == 1
     assert "共 2 集" in base.calls[0].text
     assert notifier._groups == {}
-    # 开始退出之后新来的通知不再攒批，直接发。
+    # 关闭之后新来的通知不再攒批，直接发。
     await notifier.send(_episode(3))
     assert [c.text for c in base.calls[1:]] == ["ep3"]
-    # 被提前发掉的组，原来那个等窗口的任务醒来后什么也不做；这里直接取消，不等 30 秒。
-    for task in list(notifier._local_tasks):
-        task.cancel()
-    await _drain(notifier)
+    # 被提前发掉的组不会在原来的窗口到点时再发一次：关闭时它的任务已经收掉了。
+    assert not notifier._local_tasks
     assert _deadletters(tmp_path) == []
 
 
@@ -220,13 +221,13 @@ async def test_cancelled_window_flush_writes_deadletter(monkeypatch: pytest.Monk
 
     assert base.calls == []
     records = _deadletters(tmp_path)
-    assert [r["reason"] for r in records] == ["aggregate_flush_cancelled"]
-    assert records[0]["payload"]["text"] == "ep1"
+    assert [r["reason"] for r in records] == ["aggregate_cancelled"]
+    assert records[0]["payload"]["content"]["text"] == "ep1"
 
 
 @pytest.mark.asyncio
-async def test_flush_pending_cancelled_midway_leaves_unsent_groups_for_their_flush_tasks(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
-    # 退出前发送被超时取消：正在发的那组记死信，没轮到的组留在缓冲里，由各自等窗口的任务在被取消时记死信。
+async def test_close_cancelled_midway_still_saves_every_unsent_group(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    # 退出前排空被超时取消：正在发的组和没发完的组都要记死信，一组都不能丢。
     import asyncio
 
     _use_settings(monkeypatch, _agg_settings(tmp_path, window=30.0))
@@ -242,15 +243,12 @@ async def test_flush_pending_cancelled_midway_leaves_unsent_groups_for_their_flu
     await notifier.send(NotificationContent(text="other", media_type="Episode", series_name="Other", series_id="series-2", season_number=1, episode_number=1))
     await asyncio.sleep(0)
 
-    flush = asyncio.create_task(notifier.flush_pending())
+    close = asyncio.create_task(notifier.aclose())
     await started.wait()
-    flush.cancel()
-    await asyncio.gather(flush, return_exceptions=True)
-    assert len(notifier._groups) == 1
-
-    for task in list(notifier._local_tasks):
-        task.cancel()
+    close.cancel()
+    await asyncio.gather(close, return_exceptions=True)
     await _drain(notifier)
 
-    assert sorted(r["reason"] for r in _deadletters(tmp_path)) == ["aggregate_flush_cancelled", "aggregate_flush_cancelled"]
+    assert sorted(r["reason"] for r in _deadletters(tmp_path)) == ["aggregate_cancelled", "aggregate_cancelled"]
     assert notifier._groups == {}
+    assert not notifier._pending

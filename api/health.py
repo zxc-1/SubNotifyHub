@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse
 
 from api.responses import success_response
 from core.context import AppContext
+from core.data_paths import data_fallback_health_warnings
 from core.logging import get_biz_logger_adapter
 from core.metrics import metrics
 from core.roles import get_app_role
@@ -55,6 +56,7 @@ def _build_health_runtime_data(request: Request) -> dict[str, Any]:
         warnings.extend(f"config_error: {item}" for item in get_settings_load_errors() or [])
         if in_safe_mode():
             warnings.append("safe_mode: rescue_mode_enabled")
+        warnings.extend(data_fallback_health_warnings())
     except Exception:
         logger.warn_once(
             "⚠️ 非关键异常已忽略：合并 settings 错误信息到 /health 失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",

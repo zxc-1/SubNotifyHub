@@ -148,19 +148,11 @@ def test_list_posters_backfills_x1080x_fields_from_detail_when_list_row_is_legac
         },
     )
     stub_uc._set(
-        "item_detail",
+        "poster_raw_meta",
         {
             "ok": True,
             "data": {
-                "id": "1031191",
-                "tid": "1031191",
-                "title": "",
-                "source": "x1080x",
-                "section": "中文字幕",
-                "detail_url": "",
-                "status": "undelivered",
-                "created_at": "2026-05-16 12:45:56",
-                "raw": {
+                "1031191": {
                     "summary": "列表详情回填摘要。",
                     "article_identity": {"canonical_detail_url": detail_url},
                     "raw": {
@@ -169,8 +161,6 @@ def test_list_posters_backfills_x1080x_fields_from_detail_when_list_row_is_legac
                         "fetch_meta": {"challenge_title_after": "ABP-123 真实标题"},
                     },
                 },
-                "preview_urls": [],
-                "delivery_tasks": [],
             },
             "meta": {},
             "error": None,
@@ -183,7 +173,47 @@ def test_list_posters_backfills_x1080x_fields_from_detail_when_list_row_is_legac
     assert poster["title"] == "ABP-123 真实标题"
     assert poster["link"] == detail_url
     assert poster["desc"] == "列表详情回填摘要。"
-    assert ("item_detail", {"item_id": "1031191"}) in stub_uc.calls
+    assert stub_uc.calls[1:] == [("poster_raw_meta", {"item_ids": ["1031191"]})]
+
+
+def test_list_posters_backfills_a_whole_page_with_one_raw_query(client: TestClient, stub_uc: StubUsecase) -> None:
+    """一页里要补的行一次查完，不再每行调一次文章详情（详情还会算候选评分、读第三方资料）。"""
+    rows = [
+        {"id": "11", "tid": "11", "title": "", "source": "x1080x", "detail_url": "", "created_at": "2026-05-16 12:00:03"},
+        {"id": "12", "tid": "12", "title": "已有标题", "source": "sehuatang", "detail_url": "https://example.test/t/12", "created_at": "2026-05-16 12:00:02"},
+        {"id": "13", "tid": "13", "title": "T66Y 标题", "source": "t66y", "detail_url": "https://example.test/t/13", "created_at": "2026-05-16 12:00:01"},
+    ]
+    stub_uc._set("items", {"ok": True, "data": {"rows": rows}, "meta": {}, "error": None})
+    raw = {
+        "11": {
+            "summary": "十一的简介",
+            "article_identity": {"canonical_detail_url": "https://example.test/t/11"},
+            "raw": {"fetch_meta": {"title": "十一的标题"}},
+        },
+        "13": json.dumps({"summary": "十三的简介"}, ensure_ascii=False),
+    }
+    stub_uc._set("poster_raw_meta", {"ok": True, "data": raw, "meta": {}, "error": None})
+
+    resp = client.get("/admin/crawler/api/posters")
+
+    assert resp.status_code == 200, resp.text
+    posters = {p["id"]: p for p in _ok_posters(resp.json())}
+    assert (posters["11"]["title"], posters["11"]["link"], posters["11"]["desc"]) == ("十一的标题", "https://example.test/t/11", "十一的简介")
+    assert (posters["12"]["title"], posters["12"]["desc"]) == ("已有标题", "")
+    assert posters["13"]["desc"] == "十三的简介"
+    assert stub_uc.calls[1:] == [("poster_raw_meta", {"item_ids": ["11", "13"]})]
+
+
+def test_list_posters_keeps_list_fields_when_raw_backfill_fails(client: TestClient, stub_uc: StubUsecase) -> None:
+    rows = [{"id": "21", "tid": "21", "title": "列表标题", "source": "t66y", "detail_url": "https://example.test/t/21", "created_at": "2026-05-16 12:00:00"}]
+    stub_uc._set("items", {"ok": True, "data": {"rows": rows}, "meta": {}, "error": None})
+    stub_uc._set("poster_raw_meta", {"ok": False, "data": None, "meta": {}, "error": {"code": "INTERNAL", "message": "boom"}})
+
+    resp = client.get("/admin/crawler/api/posters")
+
+    assert resp.status_code == 200, resp.text
+    poster = _ok_posters(resp.json())[0]
+    assert (poster["title"], poster["link"], poster["desc"]) == ("列表标题", "https://example.test/t/21", "")
 
 
 def test_poster_detail_prefers_article_cover_url_over_preview_images(client: TestClient, stub_uc: StubUsecase) -> None:

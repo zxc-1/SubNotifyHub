@@ -231,7 +231,8 @@ def test_poster_detail_normalizes_x1080x_legacy_title_link_and_desc(client: Test
     assert data["title"] == "SSIS-001 真正帖子标题"
     assert data["link"] == detail_url
     assert data["desc"] == "这是第一段简介。"
-    assert data["previewUrls"] == ["https://img.example/1.jpg"]
+    # 预览图统一走同源代理（服务端带 referer、换镜像下载），原图地址放在 u 参数里
+    assert data["previewUrls"] == ["/admin/crawler/api/posters/1031190/preview?u=https%3A%2F%2Fimg.example%2F1.jpg"]
 
 
 def test_poster_detail_canonicalizes_x1080x_archiver_detail_url(client: TestClient, stub_uc: StubUsecase) -> None:
@@ -331,20 +332,11 @@ def test_list_posters_backfills_t66y_desc_from_detail_when_list_row_has_no_raw(c
         },
     )
     stub_uc._set(
-        "item_detail",
+        "poster_raw_meta",
         {
             "ok": True,
             "data": {
-                "id": "7261777",
-                "tid": "7261777",
-                "title": "[MP4/1.29G] [中文字幕] HMN-788 被住在垃圾屋裡的隱居不潔 香水純",
-                "source": "t66y",
-                "section": "高清中文字幕",
-                "cover_url": "https://qpic.ws/images/demo.jpg",
-                "detail_url": detail_url,
-                "status": "undelivered",
-                "created_at": "2026-05-17 00:00:00",
-                "raw": json.dumps(
+                "7261777": json.dumps(
                     {
                         "summary": "【格式類型】：MP4",
                         "content": "【影片名稱】：HMN-788\n【格式類型】：MP4\n【影片大小】：1.29G",
@@ -361,6 +353,7 @@ def test_list_posters_backfills_t66y_desc_from_detail_when_list_row_has_no_raw(c
     assert resp.status_code == 200, resp.text
     poster = _ok_posters(resp.json())[0]
     assert poster["desc"] == "【格式類型】：MP4"
+    assert [name for name, _ in stub_uc.calls] == ["items", "poster_raw_meta"]
 
 
 def test_cover_endpoint_is_served_by_official_api(client: TestClient, stub_uc: StubUsecase, tmp_path: Any) -> None:
@@ -419,9 +412,29 @@ def test_task_dashboard_returns_full_schema(client: TestClient, stub_uc: StubUse
     assert kwargs == {"range": "day"}
 
 
+def test_task_dash_live_returns_only_live_run_and_queue(client: TestClient, stub_uc: StubUsecase) -> None:
+    # 「正在抓取」轮询用的轻量端点：只回正在跑的 run 和排队个数，不走整份仪表盘
+    live = {"plan_id": "p1", "plan_name": "计划一", "progress_text": "1 / 3"}
+    stub_uc._set("task_live", {"ok": True, "data": {"live_run": live, "queued": 2}, "meta": {}, "error": None})
+
+    resp = client.get("/admin/crawler/api/task-dash/live")
+    assert resp.status_code == 200, resp.text
+    assert _ok_data(resp.json()) == {"live_run": live, "queued": 2}
+    assert [name for name, _ in stub_uc.calls] == ["task_live"]
+
+
 # ---------------------------------------------------------------------------
 # N5：UI 提交后端 id（sehuatang），BFF 不再翻译；short key 在 stats 端口翻译
 # ---------------------------------------------------------------------------
+
+
+def test_poster_sections_uses_its_own_query_not_a_wall_page(client: TestClient, stub_uc: StubUsecase) -> None:
+    stub_uc._set("poster_sections", {"ok": True, "data": ["中文字幕", " 亚洲有码 ", ""], "meta": {}, "error": None})
+
+    resp = client.get("/admin/crawler/api/posters/sections")
+    assert resp.status_code == 200, resp.text
+    assert _ok_data(resp.json()) == ["中文字幕", "亚洲有码"]
+    assert [name for name, _ in stub_uc.calls] == ["poster_sections"]
 
 
 def test_list_posters_passes_source_id_through(client: TestClient, stub_uc: StubUsecase) -> None:

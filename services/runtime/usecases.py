@@ -367,7 +367,12 @@ async def _rebuild_notifier(app: Any, current_settings: Any, changed_keys: List[
 
             inject_telegram_caller(registry, current_settings)
         hooked = HookedNotifier(build_base_notifier(current_settings, registry=registry), on_sent)
-        app.state.notifier = build_notifier(current_settings, downstream=hooked, task_registry=getattr(app.state, "task_registry", None))
+        previous = getattr(app.state, "notifier", None)
+        replacement = build_notifier(current_settings, downstream=hooked, task_registry=getattr(app.state, "task_registry", None))
+        close = getattr(previous, "aclose", None)
+        if callable(close):
+            await close()
+        app.state.notifier = replacement
         if ctx is not None:
             ctx.notifier = app.state.notifier
             _expose_ctx_best_effort(

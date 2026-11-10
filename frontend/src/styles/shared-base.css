@@ -1,13 +1,12 @@
 /* shared-base.css —— 所有 legacy feature 页面的公共基础样式
  * 包含：reset、buttons、chips、tabs、forms、empty-state、icon-btn
  * 来源：从各 feature 的 legacy CSS 中提取的通用部分
- * 适用命名空间：.legacy-page, .legacy-page-dashboard, .legacy-page-hotlist,
+ * 适用命名空间：.legacy-page, .legacy-page-dashboard,
  *               .legacy-page-config, .legacy-page-dedup, .legacy-page-crawler
  */
 
 .legacy-page,
 .legacy-page-dashboard,
-.legacy-page-hotlist,
 .legacy-page-config,
 .legacy-page-dedup,
 .legacy-page-crawler {
@@ -59,7 +58,6 @@
 /* ============ Light 主题公共覆盖（10 个 feature 间字节相同的 light token）============ */
 :root[data-theme='light'] .legacy-page,
 :root[data-theme='light'] .legacy-page-dashboard,
-:root[data-theme='light'] .legacy-page-hotlist,
 :root[data-theme='light'] .legacy-page-config,
 :root[data-theme='light'] .legacy-page-dedup,
 :root[data-theme='light'] .legacy-page-crawler {
@@ -86,7 +84,6 @@
 
 .legacy-page ::selection,
 .legacy-page-dashboard ::selection,
-.legacy-page-hotlist ::selection,
 .legacy-page-config ::selection,
 .legacy-page-dedup ::selection,
 .legacy-page-crawler ::selection {
@@ -96,7 +93,6 @@
 
 .legacy-page button,
 .legacy-page-dashboard button,
-.legacy-page-hotlist button,
 .legacy-page-config button,
 .legacy-page-dedup button,
 .legacy-page-crawler button {
@@ -113,9 +109,6 @@
 .legacy-page-dashboard input,
 .legacy-page-dashboard select,
 .legacy-page-dashboard textarea,
-.legacy-page-hotlist input,
-.legacy-page-hotlist select,
-.legacy-page-hotlist textarea,
 .legacy-page-config input,
 .legacy-page-config select,
 .legacy-page-config textarea,
@@ -131,7 +124,6 @@
 
 .legacy-page a,
 .legacy-page-dashboard a,
-.legacy-page-hotlist a,
 .legacy-page-config a,
 .legacy-page-dedup a,
 .legacy-page-crawler a {
@@ -141,7 +133,6 @@
 
 .legacy-page [hidden],
 .legacy-page-dashboard [hidden],
-.legacy-page-hotlist [hidden],
 .legacy-page-config [hidden],
 .legacy-page-dedup [hidden],
 .legacy-page-crawler [hidden] {
@@ -151,7 +142,6 @@
 /* Empty state */
 .legacy-page .empty-state,
 .legacy-page-dashboard .empty-state,
-.legacy-page-hotlist .empty-state,
 .legacy-page-config .empty-state,
 .legacy-page-dedup .empty-state,
 .legacy-page-crawler .empty-state {
@@ -161,7 +151,6 @@
 }
 .legacy-page .empty-state svg,
 .legacy-page-dashboard .empty-state svg,
-.legacy-page-hotlist .empty-state svg,
 .legacy-page-config .empty-state svg,
 .legacy-page-dedup .empty-state svg,
 .legacy-page-crawler .empty-state svg {
@@ -172,7 +161,6 @@
 }
 .legacy-page .empty-state h3,
 .legacy-page-dashboard .empty-state h3,
-.legacy-page-hotlist .empty-state h3,
 .legacy-page-config .empty-state h3,
 .legacy-page-dedup .empty-state h3,
 .legacy-page-crawler .empty-state h3 {
@@ -182,7 +170,6 @@
 }
 .legacy-page .empty-state p,
 .legacy-page-dashboard .empty-state p,
-.legacy-page-hotlist .empty-state p,
 .legacy-page-config .empty-state p,
 .legacy-page-dedup .empty-state p,
 .legacy-page-crawler .empty-state p {
@@ -192,7 +179,6 @@
 /* Icon button */
 .legacy-page .icon-btn,
 .legacy-page-dashboard .icon-btn,
-.legacy-page-hotlist .icon-btn,
 .legacy-page-config .icon-btn,
 .legacy-page-dedup .icon-btn,
 .legacy-page-crawler .icon-btn {
@@ -207,7 +193,6 @@
 }
 .legacy-page .icon-btn:hover,
 .legacy-page-dashboard .icon-btn:hover,
-.legacy-page-hotlist .icon-btn:hover,
 .legacy-page-config .icon-btn:hover,
 .legacy-page-dedup .icon-btn:hover,
 .legacy-page-crawler .icon-btn:hover {
@@ -216,7 +201,6 @@
 }
 .legacy-page .icon-btn svg,
 .legacy-page-dashboard .icon-btn svg,
-.legacy-page-hotlist .icon-btn svg,
 .legacy-page-config .icon-btn svg,
 .legacy-page-dedup .icon-btn svg,
 .legacy-page-crawler .icon-btn svg {
@@ -225,7 +209,6 @@
 }
 :root[data-theme='light'] .legacy-page .icon-btn:hover,
 :root[data-theme='light'] .legacy-page-dashboard .icon-btn:hover,
-:root[data-theme='light'] .legacy-page-hotlist .icon-btn:hover,
 :root[data-theme='light'] .legacy-page-config .icon-btn:hover,
 :root[data-theme='light'] .legacy-page-dedup .icon-btn:hover,
 :root[data-theme='light'] .legacy-page-crawler .icon-btn:hover {
@@ -235,7 +218,6 @@
 /* A11y */
 .legacy-page :focus-visible,
 .legacy-page-dashboard :focus-visible,
-.legacy-page-hotlist :focus-visible,
 .legacy-page-config :focus-visible,
 .legacy-page-dedup :focus-visible,
 .legacy-page-crawler :focus-visible {
@@ -246,8 +228,6 @@
 .legacy-page .btn:focus-visible,
 .legacy-page-dashboard .icon-btn:focus-visible,
 .legacy-page-dashboard .btn:focus-visible,
-.legacy-page-hotlist .icon-btn:focus-visible,
-.legacy-page-hotlist .btn:focus-visible,
 .legacy-page-config .icon-btn:focus-visible,
 .legacy-page-config .btn:focus-visible,
 .legacy-page-dedup .icon-btn:focus-visible,
@@ -262,7 +242,6 @@
 
 .legacy-page .btn,
 .legacy-page-dashboard .btn,
-.legacy-page-hotlist .btn,
 .legacy-page-config .btn,
 .legacy-page-dedup .btn,
 .legacy-page-crawler .btn {
@@ -282,7 +261,6 @@
 }
 .legacy-page .btn svg,
 .legacy-page-dashboard .btn svg,
-.legacy-page-hotlist .btn svg,
 .legacy-page-config .btn svg,
 .legacy-page-dedup .btn svg,
 .legacy-page-crawler .btn svg {
@@ -293,8 +271,6 @@
 .legacy-page .btn[aria-disabled='true'],
 .legacy-page-dashboard .btn:disabled,
 .legacy-page-dashboard .btn[aria-disabled='true'],
-.legacy-page-hotlist .btn:disabled,
-.legacy-page-hotlist .btn[aria-disabled='true'],
 .legacy-page-config .btn:disabled,
 .legacy-page-config .btn[aria-disabled='true'],
 .legacy-page-dedup .btn:disabled,
@@ -308,7 +284,6 @@
 
 .legacy-page .btn-primary,
 .legacy-page-dashboard .btn-primary,
-.legacy-page-hotlist .btn-primary,
 .legacy-page-config .btn-primary,
 .legacy-page-dedup .btn-primary,
 .legacy-page-crawler .btn-primary {
@@ -318,7 +293,6 @@
 }
 .legacy-page .btn-primary:hover,
 .legacy-page-dashboard .btn-primary:hover,
-.legacy-page-hotlist .btn-primary:hover,
 .legacy-page-config .btn-primary:hover,
 .legacy-page-dedup .btn-primary:hover,
 .legacy-page-crawler .btn-primary:hover {
@@ -328,7 +302,6 @@
 
 .legacy-page .btn-secondary,
 .legacy-page-dashboard .btn-secondary,
-.legacy-page-hotlist .btn-secondary,
 .legacy-page-config .btn-secondary,
 .legacy-page-dedup .btn-secondary,
 .legacy-page-crawler .btn-secondary {
@@ -338,7 +311,6 @@
 }
 .legacy-page .btn-secondary:hover,
 .legacy-page-dashboard .btn-secondary:hover,
-.legacy-page-hotlist .btn-secondary:hover,
 .legacy-page-config .btn-secondary:hover,
 .legacy-page-dedup .btn-secondary:hover,
 .legacy-page-crawler .btn-secondary:hover {
@@ -348,7 +320,6 @@
 
 .legacy-page .btn-ghost,
 .legacy-page-dashboard .btn-ghost,
-.legacy-page-hotlist .btn-ghost,
 .legacy-page-config .btn-ghost,
 .legacy-page-dedup .btn-ghost,
 .legacy-page-crawler .btn-ghost {
@@ -357,7 +328,6 @@
 }
 .legacy-page .btn-ghost:hover,
 .legacy-page-dashboard .btn-ghost:hover,
-.legacy-page-hotlist .btn-ghost:hover,
 .legacy-page-config .btn-ghost:hover,
 .legacy-page-dedup .btn-ghost:hover,
 .legacy-page-crawler .btn-ghost:hover {
@@ -367,7 +337,6 @@
 
 .legacy-page .btn-danger,
 .legacy-page-dashboard .btn-danger,
-.legacy-page-hotlist .btn-danger,
 .legacy-page-config .btn-danger,
 .legacy-page-dedup .btn-danger,
 .legacy-page-crawler .btn-danger {
@@ -377,7 +346,6 @@
 }
 .legacy-page .btn-danger:hover,
 .legacy-page-dashboard .btn-danger:hover,
-.legacy-page-hotlist .btn-danger:hover,
 .legacy-page-config .btn-danger:hover,
 .legacy-page-dedup .btn-danger:hover,
 .legacy-page-crawler .btn-danger:hover {
@@ -387,7 +355,6 @@
 
 .legacy-page .btn-sm,
 .legacy-page-dashboard .btn-sm,
-.legacy-page-hotlist .btn-sm,
 .legacy-page-config .btn-sm,
 .legacy-page-dedup .btn-sm,
 .legacy-page-crawler .btn-sm {
@@ -397,7 +364,6 @@
 }
 .legacy-page .btn-xs,
 .legacy-page-dashboard .btn-xs,
-.legacy-page-hotlist .btn-xs,
 .legacy-page-config .btn-xs,
 .legacy-page-dedup .btn-xs,
 .legacy-page-crawler .btn-xs {
@@ -408,7 +374,6 @@
 }
 .legacy-page .btn-block,
 .legacy-page-dashboard .btn-block,
-.legacy-page-hotlist .btn-block,
 .legacy-page-config .btn-block,
 .legacy-page-dedup .btn-block,
 .legacy-page-crawler .btn-block {
@@ -419,7 +384,6 @@
 
 .legacy-page .chip,
 .legacy-page-dashboard .chip,
-.legacy-page-hotlist .chip,
 .legacy-page-config .chip,
 .legacy-page-dedup .chip,
 .legacy-page-crawler .chip {
@@ -437,7 +401,6 @@
 }
 .legacy-page .chip.success,
 .legacy-page-dashboard .chip.success,
-.legacy-page-hotlist .chip.success,
 .legacy-page-config .chip.success,
 .legacy-page-dedup .chip.success,
 .legacy-page-crawler .chip.success {
@@ -447,7 +410,6 @@
 }
 .legacy-page .chip.warning,
 .legacy-page-dashboard .chip.warning,
-.legacy-page-hotlist .chip.warning,
 .legacy-page-config .chip.warning,
 .legacy-page-dedup .chip.warning,
 .legacy-page-crawler .chip.warning {
@@ -457,7 +419,6 @@
 }
 .legacy-page .chip.error,
 .legacy-page-dashboard .chip.error,
-.legacy-page-hotlist .chip.error,
 .legacy-page-config .chip.error,
 .legacy-page-dedup .chip.error,
 .legacy-page-crawler .chip.error {
@@ -467,7 +428,6 @@
 }
 .legacy-page .chip.info,
 .legacy-page-dashboard .chip.info,
-.legacy-page-hotlist .chip.info,
 .legacy-page-config .chip.info,
 .legacy-page-dedup .chip.info,
 .legacy-page-crawler .chip.info {
@@ -477,7 +437,6 @@
 }
 .legacy-page .chip.accent,
 .legacy-page-dashboard .chip.accent,
-.legacy-page-hotlist .chip.accent,
 .legacy-page-config .chip.accent,
 .legacy-page-dedup .chip.accent,
 .legacy-page-crawler .chip.accent {
@@ -490,7 +449,6 @@
 
 .legacy-page .tab-seg,
 .legacy-page-dashboard .tab-seg,
-.legacy-page-hotlist .tab-seg,
 .legacy-page-config .tab-seg,
 .legacy-page-dedup .tab-seg,
 .legacy-page-crawler .tab-seg {
@@ -508,7 +466,6 @@
 }
 .legacy-page .tab-seg-wrap,
 .legacy-page-dashboard .tab-seg-wrap,
-.legacy-page-hotlist .tab-seg-wrap,
 .legacy-page-config .tab-seg-wrap,
 .legacy-page-dedup .tab-seg-wrap,
 .legacy-page-crawler .tab-seg-wrap {
@@ -518,7 +475,6 @@
 }
 .legacy-page .tab-seg-btn,
 .legacy-page-dashboard .tab-seg-btn,
-.legacy-page-hotlist .tab-seg-btn,
 .legacy-page-config .tab-seg-btn,
 .legacy-page-dedup .tab-seg-btn,
 .legacy-page-crawler .tab-seg-btn {
@@ -537,7 +493,6 @@
 }
 .legacy-page .tab-seg-btn svg,
 .legacy-page-dashboard .tab-seg-btn svg,
-.legacy-page-hotlist .tab-seg-btn svg,
 .legacy-page-config .tab-seg-btn svg,
 .legacy-page-dedup .tab-seg-btn svg,
 .legacy-page-crawler .tab-seg-btn svg {
@@ -546,7 +501,6 @@
 }
 .legacy-page .tab-seg-btn:hover,
 .legacy-page-dashboard .tab-seg-btn:hover,
-.legacy-page-hotlist .tab-seg-btn:hover,
 .legacy-page-config .tab-seg-btn:hover,
 .legacy-page-dedup .tab-seg-btn:hover,
 .legacy-page-crawler .tab-seg-btn:hover {
@@ -555,7 +509,6 @@
 }
 :root[data-theme='light'] .legacy-page .tab-seg-btn:hover,
 :root[data-theme='light'] .legacy-page-dashboard .tab-seg-btn:hover,
-:root[data-theme='light'] .legacy-page-hotlist .tab-seg-btn:hover,
 :root[data-theme='light'] .legacy-page-config .tab-seg-btn:hover,
 :root[data-theme='light'] .legacy-page-dedup .tab-seg-btn:hover,
 :root[data-theme='light'] .legacy-page-crawler .tab-seg-btn:hover {
@@ -563,7 +516,6 @@
 }
 .legacy-page .tab-seg-btn[aria-selected='true'],
 .legacy-page-dashboard .tab-seg-btn[aria-selected='true'],
-.legacy-page-hotlist .tab-seg-btn[aria-selected='true'],
 .legacy-page-config .tab-seg-btn[aria-selected='true'],
 .legacy-page-dedup .tab-seg-btn[aria-selected='true'],
 .legacy-page-crawler .tab-seg-btn[aria-selected='true'] {
@@ -574,7 +526,6 @@
 }
 .legacy-page .tab-seg-btn[aria-selected='true'] svg,
 .legacy-page-dashboard .tab-seg-btn[aria-selected='true'] svg,
-.legacy-page-hotlist .tab-seg-btn[aria-selected='true'] svg,
 .legacy-page-config .tab-seg-btn[aria-selected='true'] svg,
 .legacy-page-dedup .tab-seg-btn[aria-selected='true'] svg,
 .legacy-page-crawler .tab-seg-btn[aria-selected='true'] svg {
@@ -585,7 +536,6 @@
 
 .legacy-page .form-field,
 .legacy-page-dashboard .form-field,
-.legacy-page-hotlist .form-field,
 .legacy-page-config .form-field,
 .legacy-page-dedup .form-field,
 .legacy-page-crawler .form-field {
@@ -596,7 +546,6 @@
 }
 .legacy-page .form-label,
 .legacy-page-dashboard .form-label,
-.legacy-page-hotlist .form-label,
 .legacy-page-config .form-label,
 .legacy-page-dedup .form-label,
 .legacy-page-crawler .form-label {
@@ -608,7 +557,6 @@
 }
 .legacy-page .form-check,
 .legacy-page-dashboard .form-check,
-.legacy-page-hotlist .form-check,
 .legacy-page-config .form-check,
 .legacy-page-dedup .form-check,
 .legacy-page-crawler .form-check {
@@ -622,7 +570,6 @@
 }
 .legacy-page .form-check input,
 .legacy-page-dashboard .form-check input,
-.legacy-page-hotlist .form-check input,
 .legacy-page-config .form-check input,
 .legacy-page-dedup .form-check input,
 .legacy-page-crawler .form-check input {
@@ -635,7 +582,6 @@
 
 .legacy-page .pip,
 .legacy-page-dashboard .pip,
-.legacy-page-hotlist .pip,
 .legacy-page-config .pip,
 .legacy-page-dedup .pip,
 .legacy-page-crawler .pip {
@@ -647,7 +593,6 @@
 @media (max-width: 768px) {
   .legacy-page .tab-seg-wrap,
   .legacy-page-dashboard .tab-seg-wrap,
-  .legacy-page-hotlist .tab-seg-wrap,
   .legacy-page-config .tab-seg-wrap,
   .legacy-page-dedup .tab-seg-wrap,
   .legacy-page-crawler .tab-seg-wrap {
@@ -660,7 +605,6 @@
   }
   .legacy-page .tab-seg-wrap::-webkit-scrollbar,
   .legacy-page-dashboard .tab-seg-wrap::-webkit-scrollbar,
-  .legacy-page-hotlist .tab-seg-wrap::-webkit-scrollbar,
   .legacy-page-config .tab-seg-wrap::-webkit-scrollbar,
   .legacy-page-dedup .tab-seg-wrap::-webkit-scrollbar,
   .legacy-page-crawler .tab-seg-wrap::-webkit-scrollbar {
@@ -668,7 +612,6 @@
   }
   .legacy-page .tab-seg,
   .legacy-page-dashboard .tab-seg,
-  .legacy-page-hotlist .tab-seg,
   .legacy-page-config .tab-seg,
   .legacy-page-dedup .tab-seg,
   .legacy-page-crawler .tab-seg {
@@ -677,20 +620,10 @@
   }
   .legacy-page .tab-seg-btn,
   .legacy-page-dashboard .tab-seg-btn,
-  .legacy-page-hotlist .tab-seg-btn,
   .legacy-page-config .tab-seg-btn,
   .legacy-page-dedup .tab-seg-btn,
   .legacy-page-crawler .tab-seg-btn {
     white-space: nowrap;
     flex-shrink: 0;
   }
-}
-
-/* ===== Page Head（模块标题下拉 + 子页 tab 同行） ===== */
-.page-head {
-  display: flex;
-  align-items: center;
-  gap: 20px;
-  flex-wrap: wrap;
-  margin-bottom: 24px;
 }

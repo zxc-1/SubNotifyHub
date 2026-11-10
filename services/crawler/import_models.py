@@ -93,6 +93,8 @@ class ImportPreview:
     update_rows: int = 0
     skip_rows: int = 0
     stale_rows: int = 0
+    # 文章已在库里、但缺 article_flags 行的数目：写入会补上，所以新增 / 更新都是 0 时也不是「没有要写的」
+    flags_missing_rows: int = 0
     invalid_rows: int = 0
     conflict_rows: int = 0
     duplicate_identity_rows: int = 0

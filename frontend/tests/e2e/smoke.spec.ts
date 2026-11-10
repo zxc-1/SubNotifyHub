@@ -42,6 +42,27 @@ test.describe('SPA smoke', () => {
     expect(protectedBackgroundRequests).toBe(0)
   })
 
+  test('login page does not call protected crawler APIs', async ({ page }) => {
+    // 导入进度浮岛曾全局挂载：未登录打开登录页就请求 import/jobs/active，必然 401 + 控制台报错。
+    const crawlerRequests: string[] = []
+    await mockUnauthenticatedSession(page)
+    await page.route('**/admin/crawler/api/**', (route) => {
+      crawlerRequests.push(new URL(route.request().url()).pathname)
+      return route.fulfill({
+        status: 401,
+        contentType: 'application/json',
+        body: JSON.stringify({ success: false, error: { message: 'login_required' } }),
+      })
+    })
+
+    await page.goto('/login', { waitUntil: 'domcontentloaded' })
+    await expect(page.getByRole('dialog', { name: '管理员登录' })).toBeVisible()
+    // 浮岛在 onMounted 里发请求；留一点余量，确认登录页渲染完后也没有补发。
+    await page.waitForTimeout(500)
+
+    expect(crawlerRequests).toEqual([])
+  })
+
   test('login page renders core form elements', async ({ page }) => {
     await page.goto('/login', { waitUntil: 'domcontentloaded' })
 

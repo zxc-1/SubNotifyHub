@@ -279,6 +279,30 @@ def test_parse_javdb_metadata_html_extracts_safe_metadata() -> None:
     assert meta.rating == 4.32
 
 
+def test_parse_javdb_preview_urls_keeps_only_sample_images() -> None:
+    """详情页下方的「相关影片」(.tile-images) 链到 /v/xxx，未登录时还有 /login，都不是预览图。"""
+    html = """
+    <html><body>
+      <div class="preview-images">
+        <a class="preview-video-container" href="#preview-video"><img src="https://c0.jdbstatic.com/samples/ab/cover_s.jpg"></a>
+        <a class="tile-item" href="https://c0.jdbstatic.com/samples/ab/sample_0.jpg"><img src="https://c0.jdbstatic.com/samples/ab/sample_0_s.jpg"></a>
+        <a class="tile-item" href="https://c0.jdbstatic.com/samples/ab/sample_1.jpg"></a>
+      </div>
+      <div class="tile-images tile-small">
+        <div class="tile-item"><a href="/v/zzzzz"><img src="https://c0.jdbstatic.com/covers/zz/zzzzz.jpg"></a></div>
+        <a href="/login">登入後查看更多</a>
+      </div>
+    </body></html>
+    """
+
+    meta = _parse_javdb_metadata_html("SSIS-001", html, base_url="https://javdb.com")
+
+    assert meta.preview_urls == [
+        "https://c0.jdbstatic.com/samples/ab/sample_0.jpg",
+        "https://c0.jdbstatic.com/samples/ab/sample_1.jpg",
+    ]
+
+
 def test_fc2_article_id_accepts_common_number_variants() -> None:
     assert _fc2_article_id("FC2-PPV-4885918") == "4885918"
     assert _fc2_article_id("FC2PPV4885918") == "4885918"

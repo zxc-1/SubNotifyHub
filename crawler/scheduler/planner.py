@@ -13,7 +13,7 @@ from core.suppress import suppress
 from crawler.config import CrawlerConfig, load_crawler_config
 from crawler.db.sqlite import SQLitePool
 from crawler.plans.store import _norm_keywords, list_enabled_cron_plans
-from crawler.runs.store import create_run, has_running_run
+from crawler.runs.store import create_run, has_running_run, run_creation_lock
 from crawler.scheduler.cron import next_run_after
 
 biz = get_biz_logger(__name__)
@@ -252,6 +252,13 @@ async def _finalize_planner_run(pool: SQLitePool, run_id: str) -> None:
         )
 
 
+async def _skip_running_plan(pool: SQLitePool, *, plan: dict[str, Any], pid: str) -> bool:
+    if not await has_running_run(pool, plan_id=pid):
+        return False
+    biz.info("⏭️ 跳过：该计划已有运行中的 Run", plan_id=pid, plan_name=str(plan.get("name") or ""))
+    return True
+
+
 async def _process_due_plan(
     pool: SQLitePool,
     *,
@@ -263,8 +270,7 @@ async def _process_due_plan(
     pid, cron_expr, after = _plan_last_run_after(plan, now=now)
     if not pid or not cron_expr:
         return
-    if await has_running_run(pool, plan_id=pid):
-        biz.info("⏭️ 跳过：该计划已有运行中的 Run", plan_id=pid, plan_name=str(plan.get("name") or ""))
+    if await _skip_running_plan(pool, plan=plan, pid=pid):
         return
 
     try:
@@ -282,13 +288,17 @@ async def _process_due_plan(
     if not (force_all or (nxt <= now)):
         return
 
-    run_id = await create_run(
-        pool,
-        plan=plan,
-        trigger=trigger,
-        scheduled_for=(nxt if trigger == "cron" else None),
-        trace_id=get_trace_id() or "",
-    )
+    # 和「立即运行」共用建 run 的锁，锁里再查一次：等锁期间那边可能刚建好 run
+    async with run_creation_lock():
+        if await _skip_running_plan(pool, plan=plan, pid=pid):
+            return
+        run_id = await create_run(
+            pool,
+            plan=plan,
+            trigger=trigger,
+            scheduled_for=(nxt if trigger == "cron" else None),
+            trace_id=get_trace_id() or "",
+        )
     if not run_id:
         biz.info(
             "⏭️ 跳过：该计划在同一 scheduled_for 已存在 Run（去重命中）。",
