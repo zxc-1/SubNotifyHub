@@ -912,3 +912,116 @@ async def test_legacy_false_exhaustion_pending_recovers_without_new_list_evidenc
     await poll()
     assert env["created"] == ["42"], "旧元数据计数导致的假耗尽必须能从已持久化待办恢复"
     assert pending() == {}
+
+
+def _seed_legacy_real_pending(attempts=12, *, shared_success=False):
+    from douban_hotlist import pending_store
+
+    for chat_id in (1, 2):
+        sub({"auto_rules": {}}, chat_id=chat_id)
+        pending_store.put_pending(chat_id=chat_id, list_key=KEY, item=HotlistItem("42", "电影42", "", year=2026, media_type="movie"), source="poll")
+    pending_store.update_pending(chat_id=1, list_key=KEY, subject_id="42", patch={"create_attempts": attempts})
+    for _ in range(attempts):
+        store.upsert_auto_state(list_key=KEY, subject_id="42", prefer_media_type="movie", ok=shared_success, reason="submitted")
+
+
+def _second_user_permit():
+    from douban_hotlist import pending_store
+
+    current = store.get_subscription(chat_id=2, list_key=KEY)
+    return pending_store.authorize_pending(
+        chat_id=2,
+        list_key=KEY,
+        subject_id="42",
+        expected_generation=current["generation"],
+        expected_version=current["rules_version"],
+        manual=False,
+        action="create",
+        media_type="movie",
+        tmdb_id=42,
+    )
+
+
+@pytest.mark.asyncio
+async def test_normal_consumer_preserves_legacy_real_budget_before_rule_rejection_removes_pending(env):
+    from douban_hotlist.pending_flow import consume_pending
+
+    _seed_legacy_real_pending()
+    current = store.get_subscription(chat_id=1, list_key=KEY)
+    result = await consume_pending(chat_id=1, list_key=KEY, subject_id="42", generation=current["generation"], resolver=poll_auto_create.resolve_and_subscribe)
+    assert result["reason"] == "create_budget_exhausted"
+    state = store.get_auto_state_bulk(list_key=KEY, subject_ids=["42"])["42::movie"]
+    evidence = json.loads(state["last_reason"])
+    assert evidence["create_attempts"] == 12
+    assert evidence["legacy_attempt_count"] == 12
+    assert evidence["legacy_reason"] == "submitted"
+    assert state["attempt_count"] == 12
+    store.patch_subscription_filters(chat_id=1, list_key=KEY, patch={"auto_rules": {"year_min": 2030}})
+    result = await consume_pending(chat_id=1, list_key=KEY, subject_id="42", generation=current["generation"], resolver=poll_auto_create.resolve_and_subscribe)
+    assert result["category"] == "rule_rejected"
+    assert pending(1) == {}
+    assert _second_user_permit() == "create_budget_exhausted", "真实consumer提前终止也必须保留旧真实12次预算"
+    assert env["created"] == []
+
+
+@pytest.mark.parametrize("transition", ["remove_pending", "delete_subscription", "patch_media", "upsert_media"])
+def test_legacy_real_budget_survives_pending_or_subscription_removal_and_media_rule_change(env, transition):
+    from douban_hotlist import pending_store
+
+    _seed_legacy_real_pending()
+    if transition == "remove_pending":
+        pending_store.remove_pending(chat_id=1, list_key=KEY, subject_id="42")
+    elif transition == "delete_subscription":
+        store.delete_subscription(chat_id=1, list_key=KEY)
+    elif transition == "patch_media":
+        store.patch_subscription_filters(chat_id=1, list_key=KEY, patch={"auto_rules": {"media": "tv"}})
+        pending_store.remove_pending(chat_id=1, list_key=KEY, subject_id="42")
+    else:
+        store.upsert_subscription(chat_id=1, list_key=KEY, filters={"auto_rules": {"media": "tv"}})
+        pending_store.remove_pending(chat_id=1, list_key=KEY, subject_id="42")
+    assert _second_user_permit() == "create_budget_exhausted", "旧真实预算必须在证据失去旧身份关联前保全"
+
+
+@pytest.mark.asyncio
+async def test_legacy_real_budget_preservation_keeps_shared_success(env):
+    from douban_hotlist.pending_flow import consume_pending
+
+    _seed_legacy_real_pending(shared_success=True)
+    current = store.get_subscription(chat_id=1, list_key=KEY)
+    result = await consume_pending(chat_id=1, list_key=KEY, subject_id="42", generation=current["generation"], resolver=poll_auto_create.resolve_and_subscribe)
+    assert result["category"] == "already_subscribed"
+    assert _second_user_permit() == "already_subscribed"
+    assert store.get_auto_state_bulk(list_key=KEY, subject_ids=["42"])["42::movie"]["last_ok"] is True
+
+
+@pytest.mark.parametrize("converted", [False, True])
+def test_permit_preservation_skips_ledger_queries_without_unconverted_real_history(env, converted):
+    from douban_hotlist import pending_store
+
+    _seed_legacy_real_pending(attempts=0)
+    current = filters()
+    row = current["_hotlist_state"]["pending"]["42"]
+    if converted:
+        row.update(create_attempts=12, permit_ledger_saved=True)
+    statements = []
+    with sqlite3.connect(db._db_path()) as connection:
+        connection.set_trace_callback(statements.append)
+        pending_store.preserve_pending_permits(connection, filters=current, list_key=KEY)
+    assert statements == [], "零真实历史或已转换条目不应触发逐项ledger查询或全订阅扫描"
+
+
+def test_permit_preservation_rolls_back_with_failed_rule_save(env, monkeypatch):
+    from douban_hotlist import store_subscription_ops
+
+    _seed_legacy_real_pending()
+
+    def failed(*_args, **_kwargs):
+        raise sqlite3.OperationalError("rule commit unavailable")
+
+    monkeypatch.setattr(store_subscription_ops, "_save_filters", failed)
+    with pytest.raises(sqlite3.OperationalError):
+        store.patch_subscription_filters(chat_id=1, list_key=KEY, patch={"auto_rules": {"media": "tv"}})
+    state = store.get_auto_state_bulk(list_key=KEY, subject_ids=["42"])["42::movie"]
+    assert state["last_reason"] == "submitted"
+    assert pending(1)["42"].get("permit_ledger_saved") is not True
+    assert filters()["auto_rules"] == {}

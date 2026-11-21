@@ -114,6 +114,12 @@ def _apply_user_filters(filters: dict[str, Any], patch: dict[str, Any]) -> None:
         filters.pop("top_n", None)
 
 
+def _preserve_pending_permits(conn, filters, list_key):
+    from .pending_store import preserve_pending_permits
+
+    preserve_pending_permits(conn, filters=filters, list_key=list_key)
+
+
 def _check_legacy_rule_fields(filters: dict[str, Any], patch: dict[str, Any]) -> None:
     rules = patch.get("auto_rules") or {}
     old_rules = filters.get("auto_rules") or {}
@@ -178,6 +184,7 @@ def upsert_subscription(
         current = decode_filters(row[0]) if row else {}
         state = ensure_state(current, generation=_legacy_generation(chat_id, lk, row[1]) if row else None)
         _check_expected(current, expected_version, expected_generation)
+        _preserve_pending_permits(c, current, lk)
         previous = json.dumps(current, sort_keys=True)
         if normalized is not None:
             _check_legacy_rule_fields(current, normalized)
@@ -210,6 +217,7 @@ def patch_subscription_filters(
         filters, _row = _load_locked(c, chat_id=chat_id, list_key=lk)
         _check_expected(filters, expected_version, expected_generation)
         _check_legacy_rule_fields(filters, normalized)
+        _preserve_pending_permits(c, filters, lk)
         previous = json.dumps(filters, sort_keys=True)
         _apply_user_filters(filters, normalized)
         state = ensure_state(filters)
@@ -233,6 +241,10 @@ def delete_subscription(*, chat_id: int, list_key: str, cleanup: bool = True) ->
         return
 
     def _w(c):
+        c.execute("BEGIN IMMEDIATE")
+        row = c.execute("SELECT filters_json FROM douban_hotlist_subscription WHERE chat_id=? AND list_key=?", (int(chat_id), lk)).fetchone()
+        if row:
+            _preserve_pending_permits(c, decode_filters(row[0]), lk)
         if cleanup:
             c.execute("DELETE FROM douban_hotlist_ignore WHERE chat_id=? AND list_key=?", (int(chat_id), lk))
             c.execute("DELETE FROM douban_hotlist_seen WHERE chat_id=? AND list_key=?", (int(chat_id), lk))

@@ -152,7 +152,8 @@ def refresh_pending_items(*, chat_id: int, list_key: str, items: list[HotlistIte
 
 
 def remove_pending(*, chat_id: int, list_key: str, subject_id: str, expected_generation: str | None = None):
-    def mutate(_conn, filters):
+    def mutate(conn, filters):
+        preserve_pending_permits(conn, filters=filters, list_key=list_key, subject_id=subject_id)
         _pending(filters).pop(subject_id, None)
         _status(filters)
 
@@ -225,6 +226,32 @@ def _permit_evidence(conn, *, list_key, subject_id, pref, shared):
     }
 
 
+def _save_permit_evidence(conn, *, list_key, subject_id, pref, evidence):
+    conn.execute(
+        """INSERT INTO douban_hotlist_auto_state_v2(list_key,subject_id,prefer_media_type,last_try_ts,attempt_count,last_ok,last_reason)
+        VALUES(?,?,?,?,0,0,?) ON CONFLICT(list_key,subject_id,prefer_media_type) DO UPDATE SET last_reason=excluded.last_reason""",
+        (list_key, subject_id, pref, _now(), json.dumps(evidence, ensure_ascii=False)),
+    )
+
+
+def preserve_pending_permits(conn, *, filters, list_key, subject_id=None):
+    """Transfer proven legacy counts before removing their old identity evidence."""
+    entries = _pending(filters)
+    rows = entries.items() if subject_id is None else ((subject_id, entries.get(subject_id)),)
+    pref = auto_state_pref(list_key, read_auto_rules(filters))
+    for sid, row in rows:
+        if not row or row.get("permit_ledger_saved") or int(row.get("create_attempts") or 0) <= 0:
+            continue
+        shared = conn.execute(
+            "SELECT last_ok,attempt_count,last_reason FROM douban_hotlist_auto_state_v2 WHERE list_key=? AND subject_id=? AND prefer_media_type=?",
+            (list_key, sid, pref),
+        ).fetchone()
+        evidence = _permit_evidence(conn, list_key=list_key, subject_id=sid, pref=pref, shared=shared)
+        evidence["create_attempts"] = max(int(evidence["create_attempts"]), int(row["create_attempts"]))
+        _save_permit_evidence(conn, list_key=list_key, subject_id=sid, pref=pref, evidence=evidence)
+        row["permit_ledger_saved"] = True
+
+
 def authorize_pending(
     *,
     chat_id: int,
@@ -261,14 +288,11 @@ def authorize_pending(
         attempts = max(int(pending.get("create_attempts") or 0), int(evidence["create_attempts"]))
         if attempts >= 12:
             evidence["create_attempts"] = attempts
-            conn.execute(
-                """INSERT INTO douban_hotlist_auto_state_v2(list_key,subject_id,prefer_media_type,last_try_ts,attempt_count,last_ok,last_reason)
-                VALUES(?,?,?,?,0,0,?) ON CONFLICT(list_key,subject_id,prefer_media_type) DO UPDATE SET last_reason=excluded.last_reason""",
-                (list_key, subject_id, pref, _now(), json.dumps(evidence, ensure_ascii=False)),
-            )
+            _save_permit_evidence(conn, list_key=list_key, subject_id=subject_id, pref=pref, evidence=evidence)
             return "create_budget_exhausted"
         evidence["create_attempts"] = attempts + 1
         pending["create_attempts"] = int(pending.get("create_attempts") or 0) + 1
+        pending["permit_ledger_saved"] = True
         pending["permit"] = {"action": action, "media_type": media_type, "tmdb_id": tmdb_id, "ts": _now(), "rules_version": expected_version}
         conn.execute(
             """INSERT INTO douban_hotlist_auto_state_v2(list_key,subject_id,prefer_media_type,last_try_ts,attempt_count,last_ok,last_reason)
@@ -318,6 +342,7 @@ def finish_pending(
         row = _pending(filters).get(subject_id)
         if row is None:
             return
+        preserve_pending_permits(conn, filters=filters, list_key=list_key, subject_id=subject_id)
         status = _status(filters)
         if record_status:
             if category in COUNTERS:
