@@ -5,9 +5,11 @@ from typing import Any, Awaitable, Callable
 
 from core.logging import get_biz_logger
 
+from . import pending_store, store
 from .flow_types import HotlistPollContext, HotlistPollState
+from .pending_flow import consume_pending, gather_finished
 from .resolver import resolve_and_subscribe
-from .store import upsert_auto_state
+from .rules import auto_state_pref, read_auto_rules
 
 biz = get_biz_logger(__name__)
 
@@ -43,44 +45,32 @@ def _log_auto_reason_hint(key: str, *, state: HotlistPollState) -> None:
 
 async def execute_one_auto_subscription(key: str, *, ctx: HotlistPollContext, state: HotlistPollState) -> None:
     subject_id, prefer_media_type = _split_auto_key(key)
-    hint = state.subj_hints.get(key) or {}
-    if not prefer_media_type:
-        prefer_media_type = str(hint.get("prefer_media_type") or "")
-    _log_auto_reason_hint(key, state=state)
-    try:
-        ok, reason = await resolve_and_subscribe(
-            subject_id,
-            title_hint=(str(hint.get("title") or "")[:120] or None),
-            prefer_media_type=(prefer_media_type or None),
-            source_tag="🔥 热榜订阅",
-            source_label="榜单",
-            source_value=str((state.result.list_title if state.result else "") or ctx.list_key),
+    results = []
+    for cfg in ctx.subscribers:
+        if not cfg.baseline_ready:
+            continue
+        sub = store.get_subscription(chat_id=cfg.chat_id, list_key=ctx.list_key)
+        if not sub or auto_state_pref(ctx.list_key, read_auto_rules(sub["filters"])) != prefer_media_type:
+            continue
+        blob = state.per_chat.get(cfg.chat_id) or {}
+        items = blob.get("unseen_items") or blob.get("window_items") or state.items
+        item = next((value for value in items if value.subject_id == subject_id), None)
+        if item is None:
+            continue
+        pending_store.put_pending(chat_id=cfg.chat_id, list_key=ctx.list_key, item=item, source="poll", expected_generation=sub["generation"])
+        results.append(
+            await consume_pending(
+                chat_id=cfg.chat_id,
+                list_key=ctx.list_key,
+                subject_id=subject_id,
+                generation=sub["generation"],
+                resolver=resolve_and_subscribe,
+                source_value=(state.result.list_title if state.result else ctx.list_key),
+            )
         )
-    except Exception as exc:
-        biz.warn(
-            "自动订阅失败：详情见字段。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-            subject_id=subject_id or key,
-            原因=f"{type(exc).__name__}: {str(exc)[:80]}",
-        )
-        ok, reason = False, "exception"
-    state.auto_results[key] = (bool(ok), str(reason or "")[:160])
-    try:
-        upsert_auto_state(
-            list_key=ctx.list_key,
-            subject_id=subject_id,
-            prefer_media_type=prefer_media_type,
-            ok=bool(ok),
-            reason=str(reason or ""),
-        )
-    except Exception:
-        biz.warn_once(
-            "⚠️ 自动订阅状态写入失败：已忽略（不影响本次订阅结果），但可能影响后续重试/统计。建议：检查数据库锁/权限。",
-            key="douban_hotlist:auto_state_upsert_failed",
-            list_key=ctx.list_key,
-            subject_id=subject_id,
-            prefer_media_type=prefer_media_type,
-            exc_info=True,
-        )
+    ok = any(result.get("category") in ("created_ok", "already_subscribed") for result in results)
+    reason = str(results[-1].get("reason") or "") if results else "no_eligible_subscriber"
+    state.auto_results[key] = (ok, reason)
 
 
 def log_auto_results(state: HotlistPollState) -> None:
@@ -132,13 +122,10 @@ async def execute_auto_subscriptions(
         async with sem:
             await executor(key)
 
-    try:
-        results = await asyncio.gather(*[_one(key) for key in sorted(list(state.auto_need_keys))], return_exceptions=True)
-    except Exception:
-        return 0, 0
+    results = await gather_finished(_one(key) for key in sorted(state.auto_need_keys))
     for result in results:
-        if not isinstance(result, Exception) or isinstance(result, asyncio.CancelledError):
-            continue
+        if isinstance(result, Exception):
+            raise result
     on_complete()
     ok_count = sum(1 for key in state.auto_need_keys if state.auto_results.get(key, (False, ""))[0])
     fail_count = int(len(state.auto_need_keys)) - int(ok_count)

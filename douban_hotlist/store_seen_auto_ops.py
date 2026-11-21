@@ -294,13 +294,14 @@ def upsert_auto_state(
             return None
 
     def _w(c):
+        c.execute("BEGIN IMMEDIATE")
         row = c.execute(
-            "SELECT attempt_count FROM douban_hotlist_auto_state_v2 WHERE list_key=? AND subject_id=? AND prefer_media_type=? LIMIT 1",
+            "SELECT attempt_count,last_ok,last_reason FROM douban_hotlist_auto_state_v2 WHERE list_key=? AND subject_id=? AND prefer_media_type=? LIMIT 1",
             (lk, sid, pref),
         ).fetchone()
-        cur_n = int(row[0] or 0) if row else 0
-        n2 = cur_n + 1
-        next_retry_ts = _compute_next_retry_ts(attempt_count=n2)
+        n2 = (int(row[0] or 0) if row else 0) + 1
+        already_ok = bool(row and row[1])
+        next_retry_ts = None if ok or already_ok else _compute_next_retry_ts(attempt_count=n2)
         c.execute(
             """
             INSERT INTO douban_hotlist_auto_state_v2(
@@ -310,22 +311,14 @@ def upsert_auto_state(
             ON CONFLICT(list_key, subject_id, prefer_media_type) DO UPDATE SET
                 last_try_ts=excluded.last_try_ts,
                 attempt_count=excluded.attempt_count,
-                last_ok=excluded.last_ok,
+                last_ok=MAX(douban_hotlist_auto_state_v2.last_ok,excluded.last_ok),
                 last_reason=excluded.last_reason,
                 next_retry_ts=excluded.next_retry_ts
             """,
-            (lk, sid, pref, ts, n2, ok_i, rs, next_retry_ts),
+            (lk, sid, pref, ts, n2, ok_i, str(row[2] or "") if already_ok and not ok else rs, next_retry_ts),
         )
 
-    try:
-        _db._with_retry(_w, retries=2)
-    except Exception as e:
-        biz.warn_once(
-            "⚠️ 非关键异常已忽略：auto_state 写入失败，已忽略。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-            list_key=lk,
-            subject_id=sid,
-            错误=type(e).__name__,
-        )
+    _db._with_retry(_w, retries=2)
 
 
 def seen_any(*, chat_id: int, list_key: str) -> bool:

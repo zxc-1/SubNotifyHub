@@ -1,0 +1,302 @@
+"""持久待办的共享消费入口；不在数据库事务内执行网络 await。"""
+
+from __future__ import annotations
+
+import asyncio
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Awaitable, Callable
+from uuid import uuid4
+
+from forward_bridge.subscription_coordination import coordination_guard
+from tg_bot.storage import db
+
+from . import pending_store, store
+from .evaluation import evaluate_item
+from .models import HotlistItem
+from .rules import auto_state_pref, read_auto_rules, read_top_n
+from .store_shared import biz
+
+Resolver = Callable[..., Awaitable[tuple[bool, str]]]
+
+
+@dataclass
+class StatusRound:
+    chat_id: int
+    list_key: str
+    generation: str
+    source: str
+    run_id: str = field(default_factory=lambda: uuid4().hex)
+    counts: dict[str, int] = field(default_factory=lambda: {key: 0 for key in pending_store.COUNTERS})
+    reason: str = ""
+
+
+_status_round: ContextVar[StatusRound | None] = ContextVar("hotlist_status_round", default=None)
+
+
+def new_status_round(sub, source):
+    return StatusRound(sub["chat_id"], sub["list_key"], sub["generation"], source)
+
+
+@contextmanager
+def use_status_round(round_state):
+    token = _status_round.set(round_state)
+    try:
+        yield round_state
+    finally:
+        _status_round.reset(token)
+
+
+def publish_status_round(round_state):
+    def mutate(_conn, filters):
+        status = pending_store._status(filters)
+        # Keep only the last completed poll and backfill; pending summaries and
+        # successful external effects come from the latest locked state.
+        runs = {key: value for key, value in (status.get("runs") or {}).items() if key in ("poll", "backfill")}
+        snapshot = {**round_state.counts, "run_id": round_state.run_id, "reason": round_state.reason, "completed_ts": pending_store._now()}
+        runs[round_state.source] = snapshot
+        status.update(round_state.counts)
+        status.update(run_id=round_state.run_id, source=round_state.source, runs=runs)
+        if not status["pending_count"]:
+            status["reason"] = round_state.reason
+
+    try:
+        store.mutate_subscription_filters(
+            chat_id=round_state.chat_id, list_key=round_state.list_key, mutator=mutate, expected_generation=round_state.generation
+        )
+    except (store.SubscriptionConflictError, store.SubscriptionNotFoundError):
+        return
+
+
+@contextmanager
+def status_round(sub, source):
+    round_state = new_status_round(sub, source)
+    try:
+        with use_status_round(round_state):
+            yield round_state
+    finally:
+        publish_status_round(round_state)
+
+
+def set_round_fetched(*, chat_id, list_key, fetched, expected_generation):
+    current = _status_round.get()
+    if current is not None:
+        current.counts["fetched"] = fetched
+    else:
+        pending_store.set_fetched(chat_id=chat_id, list_key=list_key, fetched=fetched, expected_generation=expected_generation)
+
+
+def subscription_guard(namespace: str, key: str):
+    return coordination_guard(namespace, key, root=Path(db._db_path()).parent / ".hotlist-locks")
+
+
+async def gather_finished(awaitables):
+    tasks = [asyncio.create_task(value) for value in awaitables]
+    try:
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+    except asyncio.CancelledError:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        raise
+    for result in results:
+        if isinstance(result, asyncio.CancelledError):
+            raise result
+    return results
+
+
+def result_counts(results: list[dict[str, Any]]) -> dict[str, int]:
+    counts = {key: 0 for key in pending_store.COUNTERS if key != "fetched"}
+    for result in results:
+        category = result.get("category")
+        if category in counts:
+            counts[category] += 1
+    counts.update(
+        already=counts["already_subscribed"],
+        skipped=counts["rule_rejected"],
+        attempted=counts["created_ok"] + counts["created_fail"],
+    )
+    return counts
+
+
+def _load_row(chat_id, list_key, subject_id, generation):
+    sub = store.get_subscription(chat_id=chat_id, list_key=list_key)
+    if not sub or sub["generation"] != generation:
+        return None, None
+    row = ((sub["filters"].get("_hotlist_state") or {}).get("pending") or {}).get(subject_id)
+    return sub, row
+
+
+def _record_round_result(category, reason):
+    current = _status_round.get()
+    if current is not None:
+        if category in current.counts:
+            current.counts[category] += 1
+        current.reason = reason
+
+
+def _finish(chat_id, list_key, subject_id, generation, category, reason, **kwargs):
+    current = _status_round.get()
+    pending_store.finish_pending(
+        chat_id=chat_id,
+        list_key=list_key,
+        subject_id=subject_id,
+        generation=generation,
+        category=category,
+        reason=reason,
+        record_status=current is None,
+        **kwargs,
+    )
+    _record_round_result(category, reason)
+    return {"category": category, "reason": reason}
+
+
+def _blocked(sub, *, subject_id, manual):
+    def read(conn, filters):
+        return pending_store.blocked_reason(conn, filters, chat_id=sub["chat_id"], list_key=sub["list_key"], subject_id=subject_id, manual=manual)
+
+    return store.mutate_subscription_filters(chat_id=sub["chat_id"], list_key=sub["list_key"], mutator=read, expected_generation=sub["generation"])
+
+
+async def _resolve(item, sub, *, manual, resolver, source_value):
+    from forward_bridge.subscription_mutation import observe_subscription_mutations
+
+    def authorize(action, media_type, tmdb_id):
+        return pending_store.authorize_pending(
+            chat_id=sub["chat_id"],
+            list_key=sub["list_key"],
+            subject_id=item.subject_id,
+            expected_generation=sub["generation"],
+            expected_version=sub["rules_version"],
+            manual=manual,
+            action=action,
+            media_type=media_type,
+            tmdb_id=tmdb_id,
+        )
+
+    with observe_subscription_mutations(authorize) as observation:
+        try:
+            ok, reason = await resolver(
+                item.subject_id,
+                title_hint=item.title or None,
+                year_hint=item.year,
+                media_type_hint=item.media_type or None,
+                prefer_media_type=auto_state_pref(sub["list_key"], read_auto_rules(sub["filters"])) or None,
+                source_tag="🔥 热榜订阅",
+                source_label="榜单",
+                source_value=source_value or sub["list_key"],
+            )
+        except Exception as exc:
+            ok, reason = False, f"exception:{type(exc).__name__}"
+    return ok, observation.denied_reason or reason, observation.submitted
+
+
+def _precheck(sub, row, *, subject_id, manual, finish):
+    if pending_store.shared_success(list_key=sub["list_key"], subject_id=subject_id, filters=sub["filters"]):
+        return finish("already_subscribed", "already_subscribed", terminal=True)
+    blocked = _blocked(sub, subject_id=subject_id, manual=manual)
+    if blocked:
+        return finish("rule_rejected" if blocked == "ignored" else "metadata_pending", blocked, terminal=blocked == "ignored")
+    if int(row.get("create_attempts") or 0) >= 12:
+        return finish("metadata_pending", "create_budget_exhausted")
+    return None
+
+
+def _resolution_result(sub, *, ok, reason, submitted, finish):
+    if reason == "state_write_failed":
+        return {**finish("metadata_pending", reason), "state_write_failed": True}
+    if ok:
+        return finish(
+            "created_ok" if submitted else "already_subscribed",
+            reason,
+            terminal=True,
+            success=True,
+            prefer_media_type=auto_state_pref(sub["list_key"], read_auto_rules(sub["filters"])),
+        )
+    if reason == "already_subscribed":
+        return finish("already_subscribed", reason, terminal=True)
+    return finish(
+        "created_fail" if submitted else "metadata_pending", reason or "unresolved", metadata_attempt=not submitted, rules_version=sub["rules_version"]
+    )
+
+
+def _apply_metadata(item, meta):
+    if item.year is None:
+        item.year = meta.get("year")
+    if not item.media_type:
+        item.media_type = meta.get("media_type_hint")
+
+
+async def _consume_locked(*, chat_id, list_key, subject_id, generation, resolver, manual, source_value):
+    for _ in range(4):
+        sub, row = _load_row(chat_id, list_key, subject_id, generation)
+        if not sub or not row:
+            return {"category": "", "reason": "subscription_changed"}
+
+        def finish(category, reason, **kwargs):
+            return _finish(chat_id, list_key, subject_id, generation, category, reason, **kwargs)
+
+        precheck = _precheck(sub, row, subject_id=subject_id, manual=manual, finish=finish)
+        if precheck is not None:
+            return precheck
+        item = HotlistItem(**row["item"])
+        item.rank = row.get("admitted_rank")
+        try:
+            decision, meta = await evaluate_item(item, rules=read_auto_rules(sub["filters"]), fallback_top_n=read_top_n(sub["filters"]))
+        except Exception as exc:
+            return finish("metadata_pending", f"metadata:{type(exc).__name__}", metadata_attempt=True, rules_version=sub["rules_version"])
+        current, _row = _load_row(chat_id, list_key, subject_id, generation)
+        if not current:
+            return {"category": "", "reason": "subscription_changed"}
+        if current["rules_version"] != sub["rules_version"]:
+            continue
+        if decision.status == "reject":
+            return finish("rule_rejected", ",".join(decision.reasons), terminal=True)
+        if decision.status == "defer":
+            return finish("metadata_pending", ",".join(decision.reasons), metadata_attempt=True, rules_version=sub["rules_version"])
+        _apply_metadata(item, meta)
+        ok, reason, submitted = await _resolve(item, sub, manual=manual, resolver=resolver, source_value=source_value)
+        if reason == "reevaluate":
+            continue
+        return _resolution_result(sub, ok=ok, reason=reason, submitted=submitted, finish=finish)
+    return _finish(chat_id, list_key, subject_id, generation, "metadata_pending", "reevaluate")
+
+
+async def consume_pending(
+    *, chat_id: int, list_key: str, subject_id: str, generation: str, resolver: Resolver, manual: bool = False, source_value: str = ""
+) -> dict[str, Any]:
+    try:
+        async with subscription_guard("hotlist_pending", f"{chat_id}:{list_key}:{generation}:{subject_id}"):
+            return await _consume_locked(
+                chat_id=chat_id, list_key=list_key, subject_id=subject_id, generation=generation, resolver=resolver, manual=manual, source_value=source_value
+            )
+    except (store.SubscriptionConflictError, store.SubscriptionNotFoundError):
+        return {"category": "", "reason": "subscription_changed"}
+    except Exception as exc:
+        # The pending row remains authoritative when the final local write fails.
+        biz.warn("热榜待办处理未能完成", list_key=list_key, subject_id=subject_id, 原因=type(exc).__name__)
+        try:
+            pending_store.update_pending(
+                chat_id=chat_id, list_key=list_key, subject_id=subject_id, patch={"reason": "state_write_failed"}, expected_generation=generation
+            )
+        except Exception as state_error:
+            biz.warn("热榜待办的失败原因未能写入", list_key=list_key, subject_id=subject_id, 原因=type(state_error).__name__)
+        _record_round_result("metadata_pending", "state_write_failed")
+        return {"category": "metadata_pending", "reason": "state_write_failed", "state_write_failed": True}
+
+
+async def consume_due(*, chat_id: int, list_key: str, resolver: Resolver, reset: bool = True):
+    sub = store.get_subscription(chat_id=chat_id, list_key=list_key)
+    if not sub:
+        return []
+    if reset and _status_round.get() is None:
+        pending_store.reset_status(chat_id=chat_id, list_key=list_key, expected_generation=sub["generation"])
+    results = []
+    for row in pending_store.list_due_pending(chat_id=chat_id, list_key=list_key):
+        result = await consume_pending(
+            chat_id=chat_id, list_key=list_key, subject_id=row["item"]["subject_id"], generation=sub["generation"], resolver=resolver
+        )
+        results.append({**result, "subject_id": row["item"]["subject_id"]})
+    return results
