@@ -29,6 +29,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from core.logging import get_biz_logger_adapter
 from settings.runtime import get_settings
 
+from .config_state import effective_top_n
 from .models import HotlistItem
 
 logger = get_biz_logger_adapter(__name__)
@@ -152,10 +153,7 @@ def auto_state_key(subject_id: str, prefer_media_type: str) -> str:
 
 
 def read_top_n(filters: Dict[str, Any]) -> Optional[int]:
-    tn = _int(filters.get("top_n"))
-    if tn and tn > 0:
-        return tn
-    return None
+    return effective_top_n(filters)
 
 
 def read_auto_rules(filters: Dict[str, Any]) -> Dict[str, Any]:
@@ -177,6 +175,8 @@ def read_auto_rules(filters: Dict[str, Any]) -> Dict[str, Any]:
     atn = _int(r.get("auto_top_n"))
     if atn is not None and int(atn) > 0:
         out["auto_top_n"] = int(atn)
+    elif "auto_top_n" in r and r["auto_top_n"] is None:
+        out["auto_top_n"] = None
 
     out["kw_black"] = normalize_keywords(r.get("kw_black"))
     out["kw_white"] = normalize_keywords(r.get("kw_white"))
@@ -335,15 +335,7 @@ def should_auto_create_meta(meta: Dict[str, Any], *, rules: Dict[str, Any]) -> b
 
 
 def _parse_auto_top_n(rules: Dict[str, Any], *, fallback_top_n: Optional[int]) -> Optional[int]:
-    auto_top_n = rules.get("auto_top_n")
-    try:
-        auto_top_n_i = int(auto_top_n) if auto_top_n is not None else None
-    except (ValueError, TypeError) as e:
-        logger.detail(f"自动 TopN 解析失败（视为无限制） - value={auto_top_n}, 原因={type(e).__name__}")
-        auto_top_n_i = None
-    if auto_top_n_i:
-        return auto_top_n_i
-    return int(fallback_top_n) if fallback_top_n else None
+    return effective_top_n({"auto_rules": rules, "top_n": fallback_top_n})
 
 
 def _match_item_rank(it: HotlistItem, *, rules: Dict[str, Any], fallback_top_n: Optional[int]) -> bool:
