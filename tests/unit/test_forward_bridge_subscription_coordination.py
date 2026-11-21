@@ -162,6 +162,55 @@ async def test_concurrent_workflows_create_once_then_union_seasons(remote_workfl
 
 
 @pytest.mark.asyncio
+async def test_failed_preparation_allows_retry_before_any_post(remote_workflow, monkeypatch):
+    from forward_bridge import mediahelp_subscription_gateway as gateway
+    from forward_bridge.subscription_receipts import load_state
+
+    build, payload, _, calls, _ = remote_workflow
+
+    async def unavailable():
+        raise OSError("settings temporarily unavailable")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(gateway, "mh_get_defaults", unavailable)
+        assert not (await build().ensure_subscription(payload()))[0]
+    assert calls == []
+    assert load_state("tv", 42) is None
+    assert (await build().ensure_subscription(payload()))[0]
+
+
+@pytest.mark.asyncio
+async def test_mutation_checks_current_rules_only_at_send(remote_workflow):
+    from forward_bridge.subscription_mutation import observe_subscription_mutations
+    from forward_bridge.subscription_receipts import load_state
+
+    build, payload, _, calls, _ = remote_workflow
+    checks = []
+
+    def reject(action, kind, tmdb_id):
+        checks.append((action, kind, tmdb_id))
+        return "reevaluate"
+
+    with observe_subscription_mutations(reject) as first:
+        assert await build().ensure_subscription(payload()) == (False, "reevaluate")
+    assert first.denied_reason == "reevaluate" and first.submitted == 0
+    assert load_state("tv", 42) is None
+    with observe_subscription_mutations(lambda *_: None) as permitted:
+        assert (await build().ensure_subscription(payload()))[0]
+    assert permitted.submitted == 1
+    with observe_subscription_mutations(reject) as existing:
+        assert (await build().ensure_subscription(payload()))[0]
+    assert existing.submitted == 0 and not existing.denied_reason
+    with observe_subscription_mutations(reject) as update:
+        assert await build().ensure_subscription(payload(2)) == (False, "reevaluate")
+    assert update.submitted == 0 and update.denied_reason == "reevaluate"
+    assert load_state("tv", 42) is None
+    assert checks == [("create", "tv", 42), ("update_seasons", "tv", 42)]
+    assert [method for method, _ in calls] == ["POST"]
+    assert (await build().ensure_subscription(payload(2)))[0]
+
+
+@pytest.mark.asyncio
 async def test_uncertain_post_never_blindly_repeats(remote_workflow, monkeypatch) -> None:
     from forward_bridge import mediahelp_subscription_gateway as gateway
 
@@ -238,6 +287,270 @@ async def test_share_put_and_season_update_share_fresh_params(remote_workflow, m
     assert all(ok for ok, _ in results)
     assert remote[("tv", 42)]["params"]["selected_seasons"] == [1, 2, 3]
     assert remote[("tv", 42)]["params"]["user_custom_links"] == ["old", "new-link"]
+
+
+def _read_update_barrier_process(root: str, rows: list[dict], queue) -> None:
+    from forward_bridge import sub_cache, subscription_receipts
+    from forward_bridge.subscription_identity import SubscriptionStateUnavailable
+    from forward_bridge.subscription_state_repo import SubscriptionStateRepo
+
+    subscription_receipts.coordination_root = lambda: Path(root)
+    sub_cache.have_token = lambda: True
+
+    async def listing(*, strict=False):
+        return rows
+
+    sub_cache.mh_list_subscriptions = listing
+
+    async def run():
+        try:
+            await SubscriptionStateRepo().refresh_entry(42, "tv")
+        except SubscriptionStateUnavailable as exc:
+            queue.put(str(exc))
+        else:
+            queue.put("unsafe: stale params accepted")
+
+    asyncio.run(run())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("season", [2, None])
+async def test_share_receipt_confirmation_failure_blocks_stale_next_write(remote_workflow, monkeypatch, tmp_path, season) -> None:
+    import copy
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from forward_bridge import sub_cache, sub_ops
+    from forward_bridge import subscription_receipts as receipts
+    from forward_bridge.subscription_identity import SubscriptionStateUnavailable
+    from tg_bot.features.share import share_mh
+
+    build, payload, remote, calls, _ = remote_workflow
+    remote[("tv", 42)] = {"uuid": "tv-42", "params": {"tmdb_id": 42, "media_type": "tv", "selected_seasons": [1], "user_custom_links": ["old"]}}
+    stale = copy.deepcopy(list(remote.values()))
+
+    async def lagged_list(*, strict=False):
+        return copy.deepcopy(stale)
+
+    write_state = receipts._write_state
+
+    def fail_confirmation(kind, number, state):
+        if state["state"] == "confirmed":
+            raise SubscriptionStateUnavailable("state_unavailable: receipt write OSError")
+        write_state(kind, number, state)
+
+    monkeypatch.setattr(sub_cache, "mh_list_subscriptions", lagged_list)
+    monkeypatch.setattr(share_mh, "mh_request_json", sub_ops.mh_request_json)
+    monkeypatch.setattr(share_mh, "get_settings", lambda: SimpleNamespace(ENABLE_SEASON_FILTER=True, MEDIAHELP_BASE=""))
+    execute = AsyncMock(return_value=(True, "ok"))
+    monkeypatch.setattr(share_mh, "mh_execute_subscription", execute)
+    with monkeypatch.context() as storage_failure:
+        storage_failure.setattr(receipts, "_write_state", fail_confirmation)
+        first = await share_mh._mh_update_subscription_and_add_link(42, "new-link", season=season, media_type="tv")
+    assert first[0] is False and "state_unavailable" in first[1]
+    execute.assert_not_awaited()
+    state = receipts.load_state("tv", 42)
+    assert state is not None and state["state"] == "updating"
+    assert "params" not in state and "new-link" not in (tmp_path / "tv-42.json").read_text()
+    ctx = multiprocessing.get_context("spawn")
+    queue = ctx.Queue()
+    process = ctx.Process(target=_read_update_barrier_process, args=(str(tmp_path), stale, queue))
+    process.start()
+    try:
+        assert "state_unavailable" in await asyncio.to_thread(queue.get, True, 15)
+    finally:
+        await asyncio.to_thread(process.join, 10)
+        if process.is_alive():
+            process.terminate()
+            process.join()
+    assert process.exitcode == 0
+    next_request = await build().ensure_subscription(payload(3))
+    assert next_request[0] is False and "state_unavailable" in next_request[1]
+    assert [method for method, _ in calls] == ["PUT"]
+    assert remote[("tv", 42)]["params"]["selected_seasons"] == ([1, 2] if season else [1])
+    assert remote[("tv", 42)]["params"]["user_custom_links"] == ["old", "new-link"]
+    stale[:] = copy.deepcopy(list(remote.values()))
+    assert (await build().ensure_subscription(payload(3)))[0]
+    assert remote[("tv", 42)]["params"]["selected_seasons"] == ([1, 2, 3] if season else [1, 3])
+    assert remote[("tv", 42)]["params"]["user_custom_links"] == ["old", "new-link"]
+
+
+@pytest.mark.asyncio
+async def test_share_receipt_storage_failure_happens_before_put(remote_workflow, monkeypatch) -> None:
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from forward_bridge import sub_ops
+    from forward_bridge import subscription_receipts as receipts
+    from forward_bridge.subscription_identity import SubscriptionStateUnavailable
+    from tg_bot.features.share import share_mh
+
+    _, _, remote, calls, _ = remote_workflow
+    remote[("tv", 42)] = {"uuid": "tv-42", "params": {"tmdb_id": 42, "media_type": "tv", "selected_seasons": [1]}}
+    monkeypatch.setattr(share_mh, "mh_request_json", sub_ops.mh_request_json)
+    monkeypatch.setattr(share_mh, "get_settings", lambda: SimpleNamespace(ENABLE_SEASON_FILTER=True, MEDIAHELP_BASE=""))
+    monkeypatch.setattr(receipts, "_write_state", Mock(side_effect=SubscriptionStateUnavailable("state_unavailable: receipt write OSError")))
+    result = await share_mh._mh_update_subscription_and_add_link(42, "new-link", season=2, media_type="tv")
+    assert result[0] is False and "state_unavailable" in result[1]
+    assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_share_confirmed_receipt_blocks_lagged_link_params(remote_workflow, monkeypatch) -> None:
+    import copy
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from forward_bridge import sub_cache, sub_ops
+    from tg_bot.features.share import share_mh
+
+    build, payload, remote, calls, _ = remote_workflow
+    remote[("tv", 42)] = {"uuid": "tv-42", "params": {"tmdb_id": 42, "media_type": "tv", "selected_seasons": [1], "user_custom_links": ["old"]}}
+    stale = copy.deepcopy(list(remote.values()))
+
+    async def lagged_list(*, strict=False):
+        return copy.deepcopy(stale)
+
+    monkeypatch.setattr(sub_cache, "mh_list_subscriptions", lagged_list)
+    monkeypatch.setattr(share_mh, "mh_request_json", sub_ops.mh_request_json)
+    monkeypatch.setattr(share_mh, "get_settings", lambda: SimpleNamespace(ENABLE_SEASON_FILTER=True, MEDIAHELP_BASE=""))
+    monkeypatch.setattr(share_mh, "mh_execute_subscription", AsyncMock(return_value=(True, "ok")))
+    assert (await share_mh._mh_update_subscription_and_add_link(42, "new-link", media_type="tv"))[0]
+    result = await build().ensure_subscription(payload(3))
+    assert result[0] is False and "complete remote params" in result[1]
+    assert [method for method, _ in calls] == ["PUT"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [403, 200])
+async def test_share_definite_rejection_clears_barrier_for_retry(remote_workflow, monkeypatch, status) -> None:
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from forward_bridge import sub_ops
+    from forward_bridge.subscription_receipts import load_state
+    from tg_bot.features.share import share_mh
+
+    _, _, remote, calls, _ = remote_workflow
+    remote[("tv", 42)] = {"uuid": "tv-42", "params": {"tmdb_id": 42, "media_type": "tv", "selected_seasons": [1]}}
+
+    async def reject(method, url, **kwargs):
+        calls.append((method, kwargs.get("json")))
+        return status, {"code": 403}, "", "denied"
+
+    monkeypatch.setattr(share_mh, "get_settings", lambda: SimpleNamespace(ENABLE_SEASON_FILTER=True, MEDIAHELP_BASE=""))
+    execute = AsyncMock(return_value=(True, "ok"))
+    monkeypatch.setattr(share_mh, "mh_execute_subscription", execute)
+    with monkeypatch.context() as rejected:
+        rejected.setattr(share_mh, "mh_request_json", reject)
+        assert not (await share_mh._mh_update_subscription_and_add_link(42, "new-link", media_type="tv"))[0]
+    execute.assert_not_awaited()
+    assert load_state("tv", 42) is None
+    monkeypatch.setattr(share_mh, "mh_request_json", sub_ops.mh_request_json)
+    assert (await share_mh._mh_update_subscription_and_add_link(42, "new-link", media_type="tv"))[0]
+
+
+@pytest.mark.asyncio
+async def test_season_put_confirmation_failure_blocks_stale_next_write(remote_workflow, monkeypatch) -> None:
+    import copy
+
+    from forward_bridge import sub_cache
+    from forward_bridge import subscription_receipts as receipts
+    from forward_bridge.subscription_identity import SubscriptionStateUnavailable
+
+    build, payload, remote, calls, _ = remote_workflow
+    remote[("tv", 42)] = {"uuid": "tv-42", "params": {"tmdb_id": 42, "media_type": "tv", "selected_seasons": [1], "user_custom_links": ["old"]}}
+    stale = copy.deepcopy(list(remote.values()))
+
+    async def lagged_list(*, strict=False):
+        return copy.deepcopy(stale)
+
+    write_state = receipts._write_state
+
+    def fail_confirmation(kind, number, state):
+        if state["state"] == "confirmed":
+            raise SubscriptionStateUnavailable("state_unavailable: receipt write OSError")
+        write_state(kind, number, state)
+
+    monkeypatch.setattr(sub_cache, "mh_list_subscriptions", lagged_list)
+    with monkeypatch.context() as storage_failure:
+        storage_failure.setattr(receipts, "_write_state", fail_confirmation)
+        first = await build().ensure_subscription(payload(2))
+    assert first[0] is False
+    second = await build().ensure_subscription(payload(3))
+    assert second[0] is False and "state_unavailable" in second[1]
+    assert [method for method, _ in calls] == ["PUT"]
+    assert receipts.load_state("tv", 42)["state"] == "updating"
+    stale[:] = copy.deepcopy(list(remote.values()))
+    assert (await build().ensure_subscription(payload(3)))[0]
+    assert remote[("tv", 42)]["params"]["selected_seasons"] == [1, 2, 3]
+
+
+@pytest.mark.asyncio
+async def test_season_put_receipt_storage_failure_happens_before_transport(remote_workflow, monkeypatch) -> None:
+    from unittest.mock import Mock
+
+    from forward_bridge import subscription_receipts as receipts
+    from forward_bridge.subscription_identity import SubscriptionStateUnavailable
+
+    build, payload, remote, calls, _ = remote_workflow
+    remote[("tv", 42)] = {"uuid": "tv-42", "params": {"tmdb_id": 42, "media_type": "tv", "selected_seasons": [1]}}
+    with monkeypatch.context() as storage_failure:
+        storage_failure.setattr(receipts, "_write_state", Mock(side_effect=SubscriptionStateUnavailable("state_unavailable: receipt write OSError")))
+        assert not (await build().ensure_subscription(payload(2)))[0]
+    assert calls == []
+    assert (await build().ensure_subscription(payload(2)))[0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [403, 200])
+async def test_season_put_definite_rejection_clears_barrier_for_retry(remote_workflow, monkeypatch, status) -> None:
+    from forward_bridge import sub_ops
+    from forward_bridge.subscription_receipts import load_state
+
+    build, payload, remote, calls, _ = remote_workflow
+    remote[("tv", 42)] = {"uuid": "tv-42", "params": {"tmdb_id": 42, "media_type": "tv", "selected_seasons": [1]}}
+
+    async def reject(method, url, **kwargs):
+        calls.append((method, kwargs.get("json")))
+        return status, {"code": 403}, "", "denied"
+
+    with monkeypatch.context() as rejected:
+        rejected.setattr(sub_ops, "mh_request_json", reject)
+        assert not (await build().ensure_subscription(payload(2)))[0]
+    assert load_state("tv", 42) is None
+    assert (await build().ensure_subscription(payload(2)))[0]
+
+
+@pytest.mark.asyncio
+async def test_season_put_unknown_outcome_waits_for_remote_reconciliation(remote_workflow, monkeypatch) -> None:
+    import copy
+
+    import httpx
+
+    from forward_bridge import sub_cache, sub_ops
+
+    build, payload, remote, calls, _ = remote_workflow
+    remote[("tv", 42)] = {"uuid": "tv-42", "params": {"tmdb_id": 42, "media_type": "tv", "selected_seasons": [1]}}
+    stale = copy.deepcopy(list(remote.values()))
+    request = sub_ops.mh_request_json
+
+    async def lagged_list(*, strict=False):
+        return copy.deepcopy(stale)
+
+    async def timeout_after_write(method, url, **kwargs):
+        await request(method, url, **kwargs)
+        raise httpx.ReadTimeout("unknown update result")
+
+    monkeypatch.setattr(sub_cache, "mh_list_subscriptions", lagged_list)
+    with monkeypatch.context() as timeout:
+        timeout.setattr(sub_ops, "mh_request_json", timeout_after_write)
+        assert not (await build().ensure_subscription(payload(2)))[0]
+    assert not (await build().ensure_subscription(payload(3)))[0]
+    assert [method for method, _ in calls] == ["PUT"]
+    stale[:] = copy.deepcopy(list(remote.values()))
+    assert (await build().ensure_subscription(payload(3)))[0]
+    assert remote[("tv", 42)]["params"]["selected_seasons"] == [1, 2, 3]
 
 
 def test_pending_keys_include_media_type() -> None:

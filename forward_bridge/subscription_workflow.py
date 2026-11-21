@@ -15,7 +15,8 @@ from .sub_cache import confirm_sub_entry
 from .subscription_coordination import subscription_guard
 from .subscription_events import SubscriptionEvents
 from .subscription_identity import SubscriptionStateUnavailable, entry_media_type, normalize_media_type, payload_media_type
-from .subscription_receipts import begin_create, clear_state, confirm_subscription, load_state
+from .subscription_mutation import SubscriptionMutationDenied
+from .subscription_receipts import clear_state, confirm_subscription, load_state
 from .subscription_state_repo import SubscriptionStateRepo
 from .subscriptions_core import (
     _parse_selected_seasons,
@@ -81,6 +82,8 @@ class SubscriptionWorkflow:
                 if load_state(media_type, tmdb_id):
                     raise SubscriptionStateUnavailable("state_unavailable: uncertain creation; remote reconciliation required")
                 return await self._handle_create(resolved, tmdb_id=tmdb_id, media_type=media_type, ctx_notify=ctx_notify)
+        except SubscriptionMutationDenied as exc:
+            return False, str(exc)
         except (SubscriptionStateUnavailable, httpx.HTTPError, OSError, RuntimeError, ValueError, TypeError) as exc:
             detail = str(exc) if isinstance(exc, SubscriptionStateUnavailable) else f"state_unavailable: {exc}"
             metrics.inc("forwardbridge_sub_create_failed")
@@ -196,7 +199,6 @@ class SubscriptionWorkflow:
         ctx_notify: dict[str, Any],
     ) -> tuple[bool, str]:
         selected_seasons = _selected_seasons_for_create(payload, media_type)
-        begin_create(media_type, tmdb_id)
         state, detail, fields = await self._gateway.create_subscription(
             payload,
             tmdb_id=tmdb_id,

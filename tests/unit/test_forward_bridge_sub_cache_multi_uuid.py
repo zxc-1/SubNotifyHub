@@ -81,3 +81,70 @@ async def test_strict_list_rejects_incomplete_pagination(monkeypatch, bad_page) 
     monkeypatch.setattr(mh_api, "mh_request_json", request)
     with pytest.raises(SubscriptionStateUnavailable, match="state_unavailable"):
         await mh_api.mh_list_subscriptions(strict=True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("field", ["items", "subscriptions", "rows", "list"])
+@pytest.mark.parametrize("nested", [False, True])
+async def test_strict_list_uses_the_validated_container(monkeypatch, field, nested) -> None:
+    from forward_bridge import mh_api
+
+    row = {"uuid": "tv-42", "params": {"tmdb_id": 42, "media_type": "tv", "selected_seasons": [1]}}
+    container = {field: [row], "total": 1, "page_size": 20}
+    root = {"code": 200, "data": container} if nested else {"code": 200, **container}
+
+    async def request(*args, **kwargs):
+        return 200, root, "", ""
+
+    monkeypatch.setattr(mh_api, "mh_request_json", request)
+    assert await mh_api.mh_list_subscriptions(strict=True) == [row]
+
+
+@pytest.mark.asyncio
+async def test_strict_list_does_not_replace_explicit_empty_primary_container(monkeypatch) -> None:
+    from forward_bridge import mh_api
+
+    async def request(*args, **kwargs):
+        return 200, {"data": {"items": [], "subscriptions": [{"uuid": "unselected"}]}}, "", ""
+
+    monkeypatch.setattr(mh_api, "mh_request_json", request)
+    assert await mh_api.mh_list_subscriptions(strict=True) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "metadata",
+    [{"total": 2}, {"total": "invalid"}, {"total": -1}, {"total": True}, {"page_size": 0}, {"page_size": -1}, {"page_size": "bad"}],
+)
+@pytest.mark.parametrize("nested", [False, True])
+async def test_strict_list_rejects_unverifiable_pagination_metadata(monkeypatch, metadata, nested) -> None:
+    from forward_bridge import mh_api
+    from forward_bridge.subscription_identity import SubscriptionStateUnavailable
+
+    container = {"items": [{"uuid": "one-row"}], **metadata}
+    root = {"data": container} if nested else container
+
+    async def request(*args, **kwargs):
+        return 200, root, "", ""
+
+    monkeypatch.setattr(mh_api, "mh_request_json", request)
+    with pytest.raises(SubscriptionStateUnavailable, match="state_unavailable"):
+        await mh_api.mh_list_subscriptions(strict=True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", [{"code": 500}, {"success": False}, {"error": "unavailable"}, {"errors": ["unavailable"]}])
+@pytest.mark.parametrize("nested", [False, True])
+async def test_strict_list_rejects_explicit_failure_with_empty_items(monkeypatch, failure, nested) -> None:
+    from forward_bridge import mh_api
+    from forward_bridge.subscription_identity import SubscriptionStateUnavailable
+
+    container = {"items": [], **failure}
+    root = {"code": 200, "data": container} if nested else container
+
+    async def request(*args, **kwargs):
+        return 200, root, "", ""
+
+    monkeypatch.setattr(mh_api, "mh_request_json", request)
+    with pytest.raises(SubscriptionStateUnavailable, match="state_unavailable"):
+        await mh_api.mh_list_subscriptions(strict=True)

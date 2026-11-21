@@ -18,6 +18,10 @@ from douban_hotlist import client, poll_fetch
         ("", "application/json"),
         ("<html>bad</html>", "text/html"),
         ('{"items": {}}', "application/json"),
+        ('{"code": 500, "items": []}', "application/json"),
+        ('{"error": "upstream failed", "items": []}', "application/json"),
+        ('{"errors": ["unavailable"], "subject_collection_items": []}', "application/json"),
+        ('{"success": false, "items": []}', "application/json"),
     ],
 )
 async def test_fetch_json_rejects_invalid_payload_and_closes_response(monkeypatch, body, content_type):

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import tempfile
@@ -28,7 +29,7 @@ def load_state(media_type: str, tmdb_id: int) -> dict | None:
             not isinstance(state, dict)
             or state.get("media_type") != kind
             or state.get("tmdb_id") != number
-            or state.get("state") not in {"uncertain", "confirmed"}
+            or state.get("state") not in {"uncertain", "updating", "confirmed"}
         ):
             raise ValueError("invalid receipt identity/state")
         return state
@@ -67,7 +68,34 @@ def begin_create(media_type: str, tmdb_id: int) -> None:
     _write_state(kind, number, {"media_type": kind, "tmdb_id": number, "state": "uncertain", "time": time.time()})
 
 
-def confirm_subscription(media_type: str, tmdb_id: int, uuid: str, seasons: list[int]) -> None:
+def _params_digest(params: dict) -> str:
+    try:
+        payload = json.dumps(params, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+    except (ValueError, TypeError) as exc:
+        raise SubscriptionStateUnavailable("state_unavailable: unverifiable subscription params") from exc
+
+
+def begin_update(media_type: str, tmdb_id: int, uuid: str, params: dict) -> None:
+    kind, number = subscription_identity(media_type, tmdb_id)
+    if not isinstance(uuid, str) or not uuid.strip():
+        raise SubscriptionStateUnavailable("state_unavailable: update UUID missing")
+    _write_state(
+        kind,
+        number,
+        {"media_type": kind, "tmdb_id": number, "state": "updating", "uuid": uuid, "params_digest": _params_digest(params), "time": time.time()},
+    )
+
+
+def params_match_entry(state: dict, entry: dict | None) -> bool:
+    if not entry or entry.get("uuid") != state.get("uuid"):
+        return False
+    raw = entry.get("raw")
+    params = raw.get("params") if isinstance(raw, dict) else None
+    return isinstance(params, dict) and _params_digest(params) == state.get("params_digest")
+
+
+def confirm_subscription(media_type: str, tmdb_id: int, uuid: str, seasons: list[int], *, params: dict | None = None) -> None:
     kind, number = subscription_identity(media_type, tmdb_id)
     if not isinstance(uuid, str) or not uuid.strip():
         raise SubscriptionStateUnavailable("state_unavailable: confirmation UUID missing")
@@ -80,6 +108,7 @@ def confirm_subscription(media_type: str, tmdb_id: int, uuid: str, seasons: list
             "state": "confirmed",
             "uuid": uuid,
             "selected_seasons": list(seasons),
+            **({"params_digest": _params_digest(params)} if params is not None else {}),
             "time": time.time(),
         },
     )

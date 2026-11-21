@@ -374,22 +374,39 @@ async def _request_subscription_page(page: int, page_size: int) -> tuple[dict[st
     return (root, True) if isinstance(root, dict) else (None, False)
 
 
-def _extract_subscription_items(root: dict[str, Any], page_size: int) -> tuple[list[dict], Optional[int], int]:
-    data = root.get("data")
-    total: Optional[int] = None
-    next_page_size = page_size
+def _subscription_page_int(data: dict, key: str, fallback: Optional[int], *, minimum: int, strict: bool) -> Optional[int]:
+    from .subscription_identity import SubscriptionStateUnavailable
 
+    if key not in data:
+        return fallback
+    raw = data[key]
+    value = _page_int(raw)
+    if strict and (isinstance(raw, bool) or not isinstance(raw, (int, str)) or value is None or value < minimum):
+        raise SubscriptionStateUnavailable(f"state_unavailable: invalid subscription {key}")
+    return value if value is not None and value >= minimum else fallback
+
+
+def _extract_subscription_items(root: dict[str, Any], page_size: int, *, strict: bool = False) -> tuple[list[dict], Optional[int], int]:
+    from .subscription_identity import SubscriptionStateUnavailable
+
+    data = root.get("data", root)
+    for envelope in (root, data):
+        if strict and isinstance(envelope, dict):
+            if envelope.get("code") not in (None, 0, 200) or envelope.get("success") is False or envelope.get("error") or envelope.get("errors"):
+                raise SubscriptionStateUnavailable("state_unavailable: subscription list rejected")
     if isinstance(data, list):
         items_obj = data
     elif isinstance(data, dict):
-        items_obj = data.get("items") or data.get("subscriptions") or data.get("rows") or data.get("list") or []
-        total = _page_int(data.get("total"))
-        next_page_size = int(_page_int(data.get("page_size"), page_size) or page_size)
+        items_obj = next((data[key] for key in ("items", "subscriptions", "rows", "list") if key in data), None)
     else:
-        items_obj = root.get("items") or root.get("subscriptions") or []
-
+        items_obj = None
+    if strict and (not isinstance(items_obj, list) or any(not isinstance(item, dict) for item in items_obj)):
+        raise SubscriptionStateUnavailable("state_unavailable: invalid subscription list structure")
+    metadata = data if isinstance(data, dict) else root
+    total = _subscription_page_int(metadata, "total", None, minimum=0, strict=strict)
+    next_size = _subscription_page_int(metadata, "page_size", page_size, minimum=1, strict=strict)
     items = [item for item in items_obj if isinstance(item, dict)] if isinstance(items_obj, list) else []
-    return items, total, next_page_size
+    return items, total, int(next_size or page_size)
 
 
 def _append_unique_subscriptions(out: List[dict], seen: set[str], items: List[dict]) -> None:
@@ -408,22 +425,6 @@ def _is_last_subscription_page(items: List[dict], out: List[dict], *, page_size:
     return bool(total is not None and len(out) >= total)
 
 
-def _validate_subscription_page(root: dict) -> None:
-    from .subscription_identity import SubscriptionStateUnavailable
-
-    if root.get("code") not in (None, 0, 200) or root.get("success") is False:
-        raise SubscriptionStateUnavailable("state_unavailable: subscription list rejected")
-    data = root.get("data", root)
-    if isinstance(data, list):
-        items = data
-    elif isinstance(data, dict):
-        items = next((data[key] for key in ("items", "subscriptions", "rows", "list") if key in data), None)
-    else:
-        items = None
-    if not isinstance(items, list) or any(not isinstance(item, dict) for item in items):
-        raise SubscriptionStateUnavailable("state_unavailable: invalid subscription list structure")
-
-
 async def mh_list_subscriptions(*, strict: bool = False) -> List[dict]:
     """List subscriptions; strict callers require complete validated pagination."""
     from .subscription_identity import SubscriptionStateUnavailable
@@ -437,9 +438,7 @@ async def mh_list_subscriptions(*, strict: bool = False) -> List[dict]:
             if strict:
                 raise SubscriptionStateUnavailable("state_unavailable: subscription page request failed")
             return out
-        if strict:
-            _validate_subscription_page(root)
-        items, total, page_size = _extract_subscription_items(root, page_size)
+        items, total, page_size = _extract_subscription_items(root, page_size, strict=strict)
         before = len(out)
         _append_unique_subscriptions(out, seen, items)
         if _is_last_subscription_page(items, out, page_size=page_size, total=total):

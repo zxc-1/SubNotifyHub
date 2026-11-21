@@ -113,13 +113,17 @@ def _map_json_hotlist_item(idx: int, payload: dict[str, Any]) -> Optional[Hotlis
     return _map_api_hotlist_item(start=0, idx=idx, payload=payload)
 
 
+def _validate_hotlist_response(data: Any) -> None:
+    if not isinstance(data, dict) or data.get("error") or data.get("errors") or data.get("code") not in (None, 0, 200) or data.get("success") is False:
+        raise DoubanFetchError("invalid_payload")
+
+
 def _next_data_collection_root(html: str) -> Optional[dict[str, Any]]:
     data = _find_next_data_json(html or "")
     if not isinstance(data, dict):
         return None
     root = _resolve_next_data_root(data)
-    if root.get("error") or root.get("errors") or root.get("code") not in (None, 0, 200):
-        raise DoubanFetchError("invalid_payload")
+    _validate_hotlist_response(root)
     if not {"items", "subject_collection_items"}.intersection(root):
         if "subject_collection" in root:
             raise DoubanFetchError("invalid_payload")
@@ -243,8 +247,7 @@ def _extract_api_title(data: Any, list_key: str) -> str:
 
 
 def _iter_api_raw_items(data: Any) -> list[dict[str, Any]]:
-    if not isinstance(data, dict):
-        raise DoubanFetchError("invalid_payload")
+    _validate_hotlist_response(data)
     raw_items = data.get("subject_collection_items") if "subject_collection_items" in data else data.get("items")
     if not isinstance(raw_items, list) or any(not isinstance(it, dict) for it in raw_items):
         raise DoubanFetchError("invalid_payload")

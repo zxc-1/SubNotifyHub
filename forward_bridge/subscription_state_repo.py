@@ -8,8 +8,8 @@ from core.logging import get_biz_logger
 from core.task_registry import create_task_logged
 
 from .sub_cache import SUB_CACHE, refresh_sub_cache, refresh_sub_cache_strict
-from .subscription_identity import lookup_entry
-from .subscription_receipts import clear_state, load_state, receipt_entry
+from .subscription_identity import SubscriptionStateUnavailable, lookup_entry
+from .subscription_receipts import clear_state, load_state, params_match_entry, receipt_entry
 
 biz = get_biz_logger(__name__)
 
@@ -73,15 +73,24 @@ class SubscriptionStateRepo:
         if not media_type:
             return entry
         state = load_state(media_type, tmdb_int)
+        if state and state.get("state") == "updating":
+            if not params_match_entry(state, entry):
+                raise SubscriptionStateUnavailable("state_unavailable: subscription update requires remote params reconciliation")
+            clear_state(media_type, tmdb_int)
+            return entry
         receipt = receipt_entry(state)
         if receipt and (not entry or not _entry_covers_receipt(entry, receipt)):
             return receipt
+        if state and state.get("params_digest") and not params_match_entry(state, entry):
+            raise SubscriptionStateUnavailable("state_unavailable: subscription params reconciliation required")
         if entry and state and isinstance(entry.get("uuid"), str) and entry["uuid"].strip():
             clear_state(media_type, tmdb_int)
         return entry
 
 
 def _entry_covers_receipt(entry: dict, receipt: dict) -> bool:
+    if receipt.get("params_digest") and not params_match_entry(receipt, entry):
+        return False
     if str(entry.get("uuid")) != str(receipt.get("uuid")):
         return False
     actual, confirmed = entry.get("selected_seasons") or [], receipt.get("selected_seasons") or []

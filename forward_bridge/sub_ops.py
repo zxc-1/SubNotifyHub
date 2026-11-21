@@ -17,7 +17,8 @@ from .sub_cache import confirm_sub_entry, remove_sub_uuid
 from .sub_cache import refresh_sub_cache as refresh_sub_cache
 from .subscription_coordination import subscription_guard
 from .subscription_identity import SubscriptionStateUnavailable, entry_media_type, normalize_media_type
-from .subscription_receipts import clear_state, confirm_subscription
+from .subscription_mutation import before_subscription_mutation
+from .subscription_receipts import begin_update, clear_state, confirm_subscription
 
 
 async def _notify_mediahelp_best_effort(event: str, payload: dict[str, Any], *, action: str) -> None:
@@ -89,7 +90,7 @@ def _response_error(operation: str, status: int, data: Any, err: Any, text: str)
     return ""
 
 
-async def _mutate(method: str, uuid: str, body: dict | None = None) -> tuple[bool, str, str]:
+async def _mutate(method: str, uuid: str, body: dict | None = None) -> tuple[bool, str, str, bool]:
     operation = "update" if method == "PUT" else "delete"
     kwargs = {"json": body} if body is not None else {}
     status, data, err, text = await mh_request_json(
@@ -101,7 +102,9 @@ async def _mutate(method: str, uuid: str, body: dict | None = None) -> tuple[boo
         **kwargs,
     )
     message = _response_error(operation, status, data, err, text)
-    return not bool(message), text or message, message
+    rejected_codes = (400, 401, 403, 404, 405, 410, 422)
+    definitely_rejected = status in rejected_codes or (status == 200 and isinstance(data, dict) and data.get("code") in rejected_codes)
+    return not bool(message), text or message, message, definitely_rejected
 
 
 async def resolve_mutation_type(tmdb_id: int, media_type: str = "") -> str:
@@ -161,8 +164,16 @@ async def update_seasons_locked(
         return await _failed("update", tmdb_id, "state_unavailable: complete remote params required before PUT", ctx, entry)
     _, seasons = parse_selected_seasons(new_seasons)
     params["selected_seasons"] = seasons
-    ok, detail, message = await _mutate("PUT", uuid, {"name": name, "cron": cron, "params": params})
+    begin_update(media_type, tmdb_id, uuid, params)
+    try:
+        before_subscription_mutation("update_seasons", media_type, tmdb_id)
+    except Exception:
+        clear_state(media_type, tmdb_id)
+        raise
+    ok, detail, message, definitely_rejected = await _mutate("PUT", uuid, {"name": name, "cron": cron, "params": params})
     if not ok:
+        if definitely_rejected:
+            clear_state(media_type, tmdb_id)
         await _failed("update", tmdb_id, message, ctx, entry)
         return False, detail
     entry["selected_seasons"] = seasons
@@ -173,7 +184,7 @@ async def update_seasons_locked(
         if record.get("uuid") == uuid:
             record.update(selected_seasons=seasons, raw=raw)
     confirm_sub_entry(tmdb_id, media_type, entry)
-    confirm_subscription(media_type, tmdb_id, uuid, seasons)
+    confirm_subscription(media_type, tmdb_id, uuid, seasons, params=params)
     await _notify_mediahelp_best_effort(
         "mediahelp_sub_updated_seasons",
         {**ctx, "tmdb_id": tmdb_id, "title": name, "selected_seasons": seasons},
@@ -214,7 +225,7 @@ async def delete_subscription_locked(tmdb_id: int, *, media_type: str, entry: di
         return await _failed("delete", tmdb_id, "identity_unavailable: type mismatch", ctx, entry)
     if not uuid:
         return await _failed("delete", tmdb_id, f"subscription uuid missing for tmdb_id={tmdb_id}", ctx, entry)
-    ok, detail, message = await _mutate("DELETE", uuid)
+    ok, detail, message, _ = await _mutate("DELETE", uuid)
     if not ok:
         await _failed("delete", tmdb_id, message, ctx, entry)
         return False, detail

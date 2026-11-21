@@ -12,6 +12,8 @@ from settings.timeouts import TimeoutCategory, get_timeout
 from settings.urls import get_tmdb_image_url
 
 from .models import ForwardSubscribePayload
+from .subscription_mutation import before_subscription_mutation
+from .subscription_receipts import begin_create, clear_state
 from .subscriptions_core import (
     _tmdb_title,
     _url_create_sub,
@@ -91,6 +93,13 @@ class MediaHelpSubscriptionGateway:
             quality_pref=quality_pref,
             selected_seasons=selected_seasons,
         )
+        begin_create(media_type, tmdb_id)
+        try:
+            before_subscription_mutation("create", media_type, tmdb_id)
+        except Exception:
+            # No request has been sent while checking the caller's current rules.
+            clear_state(media_type, tmdb_id)
+            raise
         return await self._submit_create_request(body=body, title=title, selected_seasons=selected_seasons)
 
     async def execute_subscription(self, uuid: str) -> tuple[bool, str]:

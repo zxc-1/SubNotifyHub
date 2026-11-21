@@ -11,7 +11,7 @@ from forward_bridge.sub_cache import confirm_sub_entry, get_sub_entry, invalidat
 from forward_bridge.sub_ops import resolve_mutation_type
 from forward_bridge.subscription_coordination import subscription_guard
 from forward_bridge.subscription_identity import SubscriptionStateUnavailable
-from forward_bridge.subscription_receipts import confirm_subscription
+from forward_bridge.subscription_receipts import begin_update, clear_state, confirm_subscription
 from forward_bridge.subscription_state_repo import SubscriptionStateRepo
 from forward_bridge.subscriptions import SUB_CACHE as SUB_CACHE
 from forward_bridge.subscriptions import parse_selected_seasons
@@ -182,7 +182,6 @@ def _patch_subscription_cache(tmdb_id: int, *, links: list[str], params: Dict[st
             cache_entry["selected_seasons"] = [] if is_all else list(seasons or [])
         kind = str(cache_entry.get("media_type") or params.get("media_type") or "")
         confirm_sub_entry(tmdb_id, kind, cache_entry)
-        confirm_subscription(kind, tmdb_id, str(cache_entry["uuid"]), cache_entry.get("selected_seasons") or [])
     except Exception:
         biz.detail(
             "ℹ️ 更新缓存失败：无法将最新的订阅参数同步到本地缓存。可能原因：缓存结构异常或并发访问冲突。影响：后续操作可能使用旧的参数值",
@@ -262,9 +261,17 @@ async def _update_subscription_and_add_link_locked(
     if changed:
         body = {"name": name, "cron": cron, "params": params}
         _safe_log(f"📩 Share PUT 更新订阅: tmdb_id={tmdb_id} uuid={uuid}")
+        kind = str(media_type or entry.get("media_type") or "")
+        begin_update(kind, int(tmdb_id), str(uuid), params)
         ok_put, detail, _data, _err, uuid = await _put_subscription_update(tmdb_id=int(tmdb_id), uuid=str(uuid), body=body)
         if not ok_put:
+            if detail == "subscription_not_found" or detail in {
+                f"{prefix}_{code}" for prefix in ("http", "code") for code in (400, 401, 403, 404, 405, 410, 422)
+            }:
+                clear_state(kind, int(tmdb_id))
             return False, detail
+        _, seasons = parse_selected_seasons(params.get("selected_seasons"))
+        confirm_subscription(kind, int(tmdb_id), str(uuid), seasons, params=params)
         _patch_subscription_cache(int(tmdb_id), links=links, params=params)
 
     if not changed:
