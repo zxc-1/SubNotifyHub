@@ -27,8 +27,8 @@ def _aka_confirms_season(aka_list: List[str], season: int) -> bool:
     return resolver_context_ops._aka_confirms_season(aka_list, season)
 
 
-async def resolve_subject_meta(subject_id: str) -> Dict[str, Any]:
-    return await resolver_context_ops.resolve_subject_meta(subject_id)
+async def resolve_subject_meta(subject_id: str, *, required_fields: set[str] | None = None) -> Dict[str, Any]:
+    return await resolver_context_ops.resolve_subject_meta(subject_id, required_fields=required_fields)
 
 
 async def resolve_subject_aka(subject_id: str) -> List[str]:
