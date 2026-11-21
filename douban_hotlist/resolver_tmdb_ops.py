@@ -22,6 +22,13 @@ def normalize_tmdb_prefer_media_type(prefer_media_type: str) -> str:
     return resolver_context_ops._normalize_tmdb_prefer_media_type(prefer_media_type)
 
 
+def _tmdb_identity_year(ctx: HotlistResolveContext, year_hint: Optional[int]) -> Optional[int]:
+    # A later season's release year cannot constrain the series' first-air year.
+    if ctx.prefer_media_type == "tv" and isinstance(ctx.season_hint, int) and ctx.season_hint > 1:
+        return None
+    return year_hint
+
+
 async def resolve_tmdb_by_imdb(imdb_id: str, *, prefer_media_type: str = "") -> Optional[Dict[str, Any]]:
     imdb = str(imdb_id or "").strip()
     biz.detail_step("IMDb→TMDB 外部ID映射", i=1, total=2, imdb_id=imdb, prefer_media_type=prefer_media_type)
@@ -262,7 +269,7 @@ def _score_tmdb_title_candidate(
         score, coverage, matched = score_fn(scoring_title, (int(year) if isinstance(year, int) else None), candidate)
         if not (float(score) >= TITLE_MATCH_MIN_SCORE and float(coverage) >= TITLE_MATCH_MIN_COVERAGE):
             return None, ""
-        if not matched or not resolver_context_ops.title_numbers_consistent(query_title, str(matched)):
+        if not matched or not resolver_context_ops.title_consistent(query_title, str(matched)):
             return None, ""
     except (TypeError, ValueError, AttributeError) as e:
         logger.warn_once(
@@ -445,7 +452,7 @@ async def resolve_tmdb_from_imdb(ctx: HotlistResolveContext, *, detail: bool) ->
     if ctx.tmdb:
         actual_type = normalize_tmdb_prefer_media_type(ctx.tmdb.get("media_type"))
         actual_year = ctx.tmdb.get("year")
-        expected_year = ctx.meta.get("year")
+        expected_year = _tmdb_identity_year(ctx, ctx.meta.get("year"))
         if (
             not actual_type
             or (ctx.prefer_media_type and actual_type != ctx.prefer_media_type)
@@ -480,6 +487,7 @@ async def resolve_tmdb_from_title(ctx: HotlistResolveContext, *, year_hint: Opti
     query_title = resolver_context_ops.expected_title(ctx)
     if not query_title:
         return
+    year_hint = _tmdb_identity_year(ctx, year_hint)
     if detail:
         biz.detail_step("标题→TMDB", i=3, total=4, query_title=query_title[:80], year=year_hint, prefer_media_type=ctx.prefer_media_type or None)
     ctx.tmdb = await resolve_tmdb_by_title(query_title, year=year_hint, prefer_media_type=ctx.prefer_media_type)
@@ -509,7 +517,7 @@ async def maybe_retry_tv_title_search(ctx: HotlistResolveContext, *, year_hint: 
     )
     query_title = resolver_context_ops.expected_title(ctx)
     ctx.tmdb = None
-    tmdb_payload = await resolve_tmdb_by_title(query_title, year=year_hint, prefer_media_type="tv") if query_title else None
+    tmdb_payload = await resolve_tmdb_by_title(query_title, year=_tmdb_identity_year(ctx, year_hint), prefer_media_type="tv") if query_title else None
     if tmdb_payload and tmdb_payload.get("tmdb_id") and tmdb_payload.get("media_type") == "tv":
         ctx.tmdb = tmdb_payload
 
@@ -520,13 +528,14 @@ def resolved_identity_error(ctx: HotlistResolveContext, *, year_hint: Optional[i
     media_type = normalize_tmdb_prefer_media_type(payload.get("media_type"))
     if not media_type or (ctx.prefer_media_type and media_type != ctx.prefer_media_type) or (ctx.season_hint and media_type != "tv"):
         return "media_type_mismatch"
+    year_hint = _tmdb_identity_year(ctx, year_hint)
     resolved_year = payload.get("year")
     if isinstance(year_hint, int) and isinstance(resolved_year, int) and abs(year_hint - resolved_year) > TITLE_MATCH_MAX_YEAR_DELTA:
         return "year_mismatch"
     expected = resolver_context_ops.expected_title(ctx)
     if ctx.season_hint:
         expected = f"{expected} Season {ctx.season_hint}"
-    if not resolver_context_ops.title_numbers_consistent(expected, str(payload.get("name") or "")):
+    if not resolver_context_ops.title_consistent(expected, str(payload.get("name") or "")):
         return "title_mismatch"
     return None
 

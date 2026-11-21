@@ -334,4 +334,10 @@ def title_numbers_consistent(expected_title: str, resolved_name: str) -> bool:
 
 
 def title_consistent(expected_title: str, resolved_name: str) -> bool:
-    return title_numbers_consistent(expected_title, resolved_name) and _title_consistent(expected_title, resolved_name)
+    if not title_numbers_consistent(expected_title, resolved_name):
+        return False
+    expected_clean, _ = extract_season_and_clean_title(expected_title)
+    actual_clean, _ = extract_season_and_clean_title(resolved_name)
+    expected_base, _, _ = infer_season_candidate_from_suffix(expected_clean.upper())
+    actual_base, _, _ = infer_season_candidate_from_suffix(actual_clean.upper())
+    return _title_consistent(expected_base, actual_base)

@@ -303,5 +303,136 @@ def test_roman_title_numbers_cannot_match_different_sequel() -> None:
 
 @pytest.mark.parametrize("sequel", ["2", "ii", "Ⅱ"])
 def test_equivalent_roman_and_arabic_sequel_numbers_are_consistent(sequel: str) -> None:
-    result = pick([Candidate(1, "movie", f"The Silent Orchid Returns Forever {sequel}", 2026)], title="The Silent Orchid Returns Forever II")
+    expected = "The Silent Orchid Returns Forever II"
+    actual = f"The Silent Orchid Returns Forever {sequel}"
+    assert resolver_context_ops.title_consistent(expected, actual)
+    result = pick([Candidate(1, "movie", actual, 2026)], title=expected)
     assert result is not None and result["tmdb_id"] == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("route", ["title", "imdb"])
+async def test_resolver_matches_later_season_to_earlier_series_year(monkeypatch: pytest.MonkeyPatch, store: MemoryStore, route: str) -> None:
+    from integrations.tmdb_match import tmdb_match_api
+
+    created = []
+    search_years = []
+    imdb_calls = []
+
+    async def html(subject_id: str):
+        imdb = '<div id="info">IMDb: tt1234567</div>' if route == "imdb" else ""
+        return '<meta property="og:type" content="tv"><span class="year">(2026)</span>' + imdb
+
+    async def find(imdb: str, **kwargs: Any):
+        imdb_calls.append(imdb)
+        return [Candidate(1, "tv", "Unseen Orchid", 2022)]
+
+    async def search(query: str, **kwargs: Any):
+        search_years.append(kwargs.get("year"))
+        return [Candidate(1, "tv", "Unseen Orchid", 2022)]
+
+    async def create(**kwargs: Any):
+        created.append(kwargs)
+        return True, "ok"
+
+    monkeypatch.setattr(resolver_context_ops, "fetch_subject_html", html)
+    monkeypatch.setattr(tmdb_match_api, "find_by_external_id", find)
+    monkeypatch.setattr(tmdb_match_api, "search_candidates_multi_via_tmdb", search)
+    monkeypatch.setattr(resolver, "ensure_auto_subscription", create)
+    assert await resolver.resolve_and_subscribe("1", title_hint="Unseen Orchid Season 2", prefer_media_type="tv") == (True, "ok")
+    assert [(row["media_type"], row["tmdb_id"], row["season"], row["year"]) for row in created] == [("tv", 1, 2, 2026)]
+    assert (await resolver.resolve_subject_meta("1"))["year"] == 2026
+    assert search_years == ([None] if route == "title" else [])
+    assert imdb_calls == (["tt1234567"] if route == "imdb" else [])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("route", ["title", "imdb", "cached"])
+@pytest.mark.parametrize("media_type", ["movie", "tv"])
+async def test_resolver_keeps_known_year_gate_without_later_season(monkeypatch: pytest.MonkeyPatch, store: MemoryStore, route: str, media_type: str) -> None:
+    from integrations.tmdb_match import tmdb_match_api
+
+    created = []
+    search_years = []
+    if route == "cached":
+        store.values[resolver._build_title_tmdb_cache_key("Unseen Orchid", year=2026, prefer_media_type=media_type)] = {
+            "tmdb_id": 1,
+            "media_type": media_type,
+            "name": "Unseen Orchid",
+            "year": 2022,
+        }
+
+    async def html(subject_id: str):
+        imdb = '<div id="info">IMDb: tt1234567</div>' if route == "imdb" else ""
+        return f'<meta property="og:type" content="{media_type}"><span class="year">(2026)</span>' + imdb
+
+    async def find(imdb: str, **kwargs: Any):
+        return [Candidate(1, media_type, "Unseen Orchid", 2022)]
+
+    async def search(query: str, **kwargs: Any):
+        search_years.append(kwargs.get("year"))
+        return [Candidate(1, media_type, "Unseen Orchid", 2022)] if route == "title" else []
+
+    async def create(**kwargs: Any):
+        created.append(kwargs)
+        return True, "ok"
+
+    monkeypatch.setattr(resolver_context_ops, "fetch_subject_html", html)
+    monkeypatch.setattr(tmdb_match_api, "find_by_external_id", find)
+    monkeypatch.setattr(tmdb_match_api, "search_candidates_multi_via_tmdb", search)
+    monkeypatch.setattr(resolver, "ensure_auto_subscription", create)
+    ok, _ = await resolver.resolve_and_subscribe("1", title_hint="Unseen Orchid", prefer_media_type=media_type)
+    assert ok is False
+    assert created == []
+    if route == "cached":
+        assert search_years == []
+    else:
+        assert search_years[0] == 2026
+
+
+def test_high_score_with_different_text_is_not_qualified() -> None:
+    title = "红色 蓝色 黄色 绿色 紫色"
+    candidate = Candidate(7, "movie", "红色 蓝色 黄色 绿色 黑色", 2026)
+    score, coverage, matched = score_candidate_meta(title, 2026, candidate)
+    assert score >= resolver_tmdb_ops.TITLE_MATCH_MIN_SCORE
+    assert coverage >= resolver_tmdb_ops.TITLE_MATCH_MIN_COVERAGE
+    assert not resolver_context_ops.title_consistent(title, matched)
+    assert pick([candidate], title=title) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cached", [False, True])
+async def test_resolver_rejects_different_text_before_creation(monkeypatch: pytest.MonkeyPatch, store: MemoryStore, cached: bool) -> None:
+    from integrations.tmdb_match import tmdb_match_api
+
+    title = "红色 蓝色 黄色 绿色 紫色"
+    actual = "红色 蓝色 黄色 绿色 黑色"
+    created = []
+    search_calls = []
+    if cached:
+        store.values[resolver._build_title_tmdb_cache_key(title, year=2026, prefer_media_type="movie")] = {
+            "tmdb_id": 7,
+            "media_type": "movie",
+            "name": actual,
+            "year": 2026,
+        }
+
+    async def html(subject_id: str):
+        return '<meta property="og:type" content="movie"><span class="year">(2026)</span>'
+
+    async def search(query: str, **kwargs: Any):
+        search_calls.append(query)
+        return [Candidate(7, "movie", actual, 2026)]
+
+    async def create(**kwargs: Any):
+        created.append(kwargs)
+        return True, "ok"
+
+    monkeypatch.setattr(resolver_context_ops, "fetch_subject_html", html)
+    monkeypatch.setattr(tmdb_match_api, "search_candidates_multi_via_tmdb", search)
+    monkeypatch.setattr(resolver, "ensure_auto_subscription", create)
+    ok, reason = await resolver.resolve_and_subscribe("1", title_hint=title)
+    assert ok is False
+    assert created == []
+    assert reason == ("title_mismatch" if cached else "no_imdb_no_title_match")
+    assert bool(search_calls) is not cached
