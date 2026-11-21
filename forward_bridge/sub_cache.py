@@ -14,6 +14,8 @@ import copy
 import time
 from typing import Any, Dict, Optional
 
+import httpx
+
 from core.logging import get_biz_logger
 from core.loop_local import loop_local
 from core.task_registry import create_task_logged
@@ -23,12 +25,13 @@ from .http_client import have_token
 from .mh_api import mh_list_subscriptions
 from .seasons import _parse_selected_seasons
 from .sub_models import SubCacheEntryModel
+from .subscription_identity import SubscriptionStateUnavailable, lookup_entry, normalize_media_type
 
 biz = get_biz_logger(__name__)
 
 
 # 订阅缓存：tmdb_id -> { uuid, name, cron, selected_seasons, raw }
-SUB_CACHE: Dict[int, Dict[str, Any]] = {}
+SUB_CACHE: Dict[tuple[str, int], Dict[str, Any]] = {}
 SUB_CACHE_TIME: float = 0.0
 SUB_CACHE_LAST_REFRESH_ATTEMPT: float = 0.0
 
@@ -47,10 +50,10 @@ def get_subscriptions_snapshot() -> dict:
         return {}
 
 
-def get_sub_entry(tmdb_id: int) -> dict | None:
+def get_sub_entry(tmdb_id: int, media_type: str = "") -> dict | None:
     """Read a single entry from the subscription cache (no mutation)."""
     try:
-        entry = (SUB_CACHE or {}).get(int(tmdb_id))
+        entry = lookup_entry(SUB_CACHE, int(tmdb_id), media_type)
         return copy.deepcopy(entry) if entry is not None else None
     except (ValueError, TypeError, RecursionError) as e:
         biz.detail(
@@ -147,7 +150,7 @@ def _extract_sub_name(item: Dict[str, Any], params: Dict[str, Any], sub_info: Di
 
 
 def _extract_media_type(item: Dict[str, Any], params: Dict[str, Any], sub_info: Dict[str, Any]) -> str:
-    return _first_text_value(sources=(sub_info, params, item), keys=("media_type", "type")).lower()
+    return normalize_media_type(_first_text_value(sources=(sub_info, params, item), keys=("media_type", "type")))
 
 
 def _extract_year(item: Dict[str, Any], params: Dict[str, Any], sub_info: Dict[str, Any]) -> str:
@@ -196,6 +199,7 @@ def _sub_record(
     selected: list[int],
 ) -> Dict[str, Any]:
     return {
+        "tmdb_id": _parse_tmdb_id(item, params, sub_info),
         "uuid": sub_info.get("uuid") or item.get("uuid"),
         "name": _extract_sub_name(item, params, sub_info),
         "cron": params.get("cron") or sub_info.get("cron"),
@@ -238,7 +242,7 @@ def _sub_cache_entry(item: Dict[str, Any], params: Dict[str, Any], sub_info: Dic
         return entry
 
 
-def _add_subscription_item(new_cache: Dict[int, Dict[str, Any]], item: Dict[str, Any]) -> None:
+def _add_subscription_item(new_cache: Dict[tuple[str, int], Dict[str, Any]], item: Dict[str, Any]) -> None:
     params = item.get("params") or {}
     if not isinstance(params, dict):
         params = {}
@@ -250,22 +254,23 @@ def _add_subscription_item(new_cache: Dict[int, Dict[str, Any]], item: Dict[str,
         return
     is_all, seasons_int = _parse_selected_seasons(params.get("selected_seasons"))
     selected = [] if is_all else seasons_int
-    if existing := new_cache.get(tmdb_id):
+    key = (_extract_media_type(item, params, sub_info), tmdb_id)
+    if existing := new_cache.get(key):
         _merge_selected_seasons(existing, is_all=is_all, seasons_int=seasons_int)
         _append_subscription_identity(existing, _sub_record(item, params, sub_info, selected))
         return
-    new_cache[tmdb_id] = _sub_cache_entry(item, params, sub_info, selected)
+    new_cache[key] = _sub_cache_entry(item, params, sub_info, selected)
 
 
-def _build_subscription_cache(items: list[Dict[str, Any]]) -> Dict[int, Dict[str, Any]]:
-    new_cache: Dict[int, Dict[str, Any]] = {}
+def _build_subscription_cache(items: list[Dict[str, Any]]) -> Dict[tuple[str, int], Dict[str, Any]]:
+    new_cache: Dict[tuple[str, int], Dict[str, Any]] = {}
     for item in items:
         if isinstance(item, dict):
             _add_subscription_item(new_cache, item)
     return new_cache
 
 
-def _commit_subscription_cache(new_cache: Dict[int, Dict[str, Any]], *, now: float, force: bool) -> None:
+def _commit_subscription_cache(new_cache: Dict[tuple[str, int], Dict[str, Any]], *, now: float, force: bool) -> None:
     global SUB_CACHE_TIME
     if not new_cache and SUB_CACHE and not force:
         log("⚠️ SUB_CACHE 刷新结果为空，保留旧缓存（可能是临时异常或返回结构变化）")
@@ -307,7 +312,7 @@ async def _refresh_sub_cache_impl(force: bool = False) -> None:
         _commit_subscription_cache(_build_subscription_cache(items), now=now, force=force)
 
 
-def is_season_subscribed_from_cache(tmdb_id: int, season: Optional[int]) -> bool:
+def is_season_subscribed_from_cache(tmdb_id: int, season: Optional[int], media_type: str = "") -> bool:
     try:
         tmdb_num = int(tmdb_id)
     except (ValueError, TypeError) as e:
@@ -320,7 +325,7 @@ def is_season_subscribed_from_cache(tmdb_id: int, season: Optional[int]) -> bool
         )
         return False
 
-    entry = SUB_CACHE.get(tmdb_num)
+    entry = get_sub_entry(tmdb_num, media_type)
     if not entry:
         return False
 
@@ -373,3 +378,48 @@ def get_cached_count() -> int:
             exc_info=True,
         )
         return 0
+
+
+async def refresh_sub_cache_strict() -> None:
+    """Only a complete validated remote list can prove subscription absence."""
+    if not have_token():
+        raise SubscriptionStateUnavailable("state_unavailable: MediaHelp token missing")
+    async with _get_sub_cache_lock():
+        try:
+            items = await mh_list_subscriptions(strict=True)
+        except (httpx.HTTPError, OSError, RuntimeError, ValueError, TypeError) as exc:
+            raise SubscriptionStateUnavailable(f"state_unavailable: strict subscription refresh failed ({type(exc).__name__})") from exc
+        if not isinstance(items, list):
+            raise SubscriptionStateUnavailable("state_unavailable: invalid subscription list")
+        for item in items:
+            if not isinstance(item, dict):
+                raise SubscriptionStateUnavailable("state_unavailable: invalid remote subscription record")
+            params = item.get("params") or {}
+            info = item.get("subscription_info") or {}
+            if not isinstance(params, dict) or not isinstance(info, dict) or _parse_tmdb_id(item, params, info) is None:
+                raise SubscriptionStateUnavailable("state_unavailable: unverifiable remote subscription record")
+        _commit_subscription_cache(_build_subscription_cache(items), now=time.time(), force=True)
+
+
+def confirm_sub_entry(tmdb_id: int, media_type: str, entry: dict) -> None:
+    verified = copy.deepcopy(entry)
+    verified.update(tmdb_id=int(tmdb_id), media_type=media_type)
+    SUB_CACHE[(media_type, int(tmdb_id))] = verified
+
+
+def invalidate_sub_entry(tmdb_id: int, media_type: str = "") -> None:
+    """Invalidate only local cache; durable creation state remains intact."""
+    for key, entry in list(SUB_CACHE.items()):
+        number = key[1] if isinstance(key, tuple) else key
+        if number == int(tmdb_id) and (not media_type or entry.get("media_type") == media_type):
+            SUB_CACHE.pop(key, None)
+
+
+def remove_sub_uuid(tmdb_id: int, media_type: str, uuid: str) -> None:
+    entry = get_sub_entry(tmdb_id, media_type) or {}
+    records = entry.get("subscriptions") or [entry]
+    remaining = [record for record in records if record.get("uuid") != uuid]
+    invalidate_sub_entry(tmdb_id, media_type)
+    if remaining:
+        cache = _build_subscription_cache([record["raw"] for record in remaining])
+        SUB_CACHE.update(cache)

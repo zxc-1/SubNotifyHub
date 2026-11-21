@@ -7,7 +7,9 @@ from typing import Any
 from core.logging import get_biz_logger
 from core.task_registry import create_task_logged
 
-from .subscriptions_core import SUB_CACHE, refresh_sub_cache
+from .sub_cache import SUB_CACHE, refresh_sub_cache, refresh_sub_cache_strict
+from .subscription_identity import lookup_entry
+from .subscription_receipts import clear_state, load_state, receipt_entry
 
 biz = get_biz_logger(__name__)
 
@@ -31,12 +33,12 @@ def _parse_tmdb_id(tmdb_id: int) -> int | None:
 class SubscriptionStateRepo:
     """订阅状态读取边界。"""
 
-    async def get_entry(self, tmdb_id: int) -> dict[str, Any] | None:
+    async def get_entry(self, tmdb_id: int, media_type: str = "") -> dict[str, Any] | None:
         tmdb_int = _parse_tmdb_id(tmdb_id)
         if tmdb_int is None:
             return None
 
-        entry = SUB_CACHE.get(tmdb_int)
+        entry = lookup_entry(SUB_CACHE, tmdb_int, media_type)
         if entry is not None:
             return _copy_entry(entry)
 
@@ -50,7 +52,7 @@ class SubscriptionStateRepo:
                 原因=type(e).__name__,
             )
 
-        entry = SUB_CACHE.get(tmdb_int)
+        entry = lookup_entry(SUB_CACHE, tmdb_int, media_type)
         if entry is not None:
             return _copy_entry(entry)
 
@@ -58,13 +60,29 @@ class SubscriptionStateRepo:
             create_task_logged(refresh_sub_cache(), name="refresh_sub_cache", log=biz)
         except (RuntimeError, ValueError):
             pass
-        return _copy_entry(SUB_CACHE.get(tmdb_int))
+        return _copy_entry(lookup_entry(SUB_CACHE, tmdb_int, media_type))
 
-    async def refresh_entry(self, tmdb_id: int) -> dict[str, Any] | None:
+    async def refresh_entry(self, tmdb_id: int, media_type: str = "") -> dict[str, Any] | None:
         """强制刷新远端订阅缓存后读取指定条目。"""
         tmdb_int = _parse_tmdb_id(tmdb_id)
         if tmdb_int is None:
             return None
 
-        await refresh_sub_cache(force=True)
-        return _copy_entry(SUB_CACHE.get(tmdb_int))
+        await refresh_sub_cache_strict()
+        entry = _copy_entry(lookup_entry(SUB_CACHE, tmdb_int, media_type, strict=True))
+        if not media_type:
+            return entry
+        state = load_state(media_type, tmdb_int)
+        receipt = receipt_entry(state)
+        if receipt and (not entry or not _entry_covers_receipt(entry, receipt)):
+            return receipt
+        if entry and state and isinstance(entry.get("uuid"), str) and entry["uuid"].strip():
+            clear_state(media_type, tmdb_int)
+        return entry
+
+
+def _entry_covers_receipt(entry: dict, receipt: dict) -> bool:
+    if str(entry.get("uuid")) != str(receipt.get("uuid")):
+        return False
+    actual, confirmed = entry.get("selected_seasons") or [], receipt.get("selected_seasons") or []
+    return not actual or (bool(confirmed) and set(confirmed).issubset(actual))

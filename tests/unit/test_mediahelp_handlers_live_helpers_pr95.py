@@ -196,7 +196,7 @@ def test_mediahelp_handlers_subscription_keyboards_use_live_menu_prefix(monkeypa
     asyncio.run(handlers.send_sub_menu(42, 7, page=1, edit_message_id=None))
 
     keyboard = sent[0][2]["inline_keyboard"]
-    assert keyboard[0][0]["callback_data"] == "menu_new:sub:101:1"
+    assert keyboard[0][0]["callback_data"] == "menu_new:sub:t101:1"
     assert keyboard[-1][0]["callback_data"] == "menu_new:go:link"
 
 

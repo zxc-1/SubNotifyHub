@@ -31,7 +31,7 @@ async def test_get_entry_degrades_when_short_refresh_raises(monkeypatch) -> None
 @pytest.mark.asyncio
 async def test_get_entry_returns_copy_of_cached_entry() -> None:
     subscription_state_repo.SUB_CACHE.clear()
-    subscription_state_repo.SUB_CACHE[1396] = {"name": "original", "raw": {"title": "raw-original"}}
+    subscription_state_repo.SUB_CACHE[1396] = {"media_type": "tv", "uuid": "sub-tv", "name": "original", "raw": {"title": "raw-original"}}
     try:
         entry = await subscription_state_repo.SubscriptionStateRepo().get_entry(1396)
         assert entry is not None
@@ -46,12 +46,11 @@ async def test_get_entry_returns_copy_of_cached_entry() -> None:
 
 @pytest.mark.asyncio
 async def test_refresh_entry_returns_copy_of_cached_entry(monkeypatch) -> None:
-    async def _refresh_sub_cache(*, force: bool = False) -> None:
-        assert force is True
-        subscription_state_repo.SUB_CACHE[1396] = {"name": "original", "raw": {"title": "raw-original"}}
+    async def _strict_refresh() -> None:
+        subscription_state_repo.SUB_CACHE[1396] = {"media_type": "tv", "uuid": "sub-tv", "name": "original", "raw": {"title": "raw-original"}}
 
     subscription_state_repo.SUB_CACHE.clear()
-    monkeypatch.setattr(subscription_state_repo, "refresh_sub_cache", _refresh_sub_cache)
+    monkeypatch.setattr(subscription_state_repo, "refresh_sub_cache_strict", _strict_refresh)
     try:
         entry = await subscription_state_repo.SubscriptionStateRepo().refresh_entry(1396)
         assert entry is not None
@@ -100,3 +99,26 @@ async def test_refresh_entry_returns_none_for_unparseable_tmdb_id(monkeypatch) -
 
     assert entry is None
     assert events == []
+
+
+@pytest.mark.asyncio
+async def test_strict_refresh_rejects_unknown_identity(monkeypatch) -> None:
+    from forward_bridge import sub_cache
+    from forward_bridge.subscription_identity import SubscriptionStateUnavailable
+
+    async def refresh() -> None:
+        sub_cache.SUB_CACHE.clear()
+        sub_cache.SUB_CACHE.update(
+            sub_cache._build_subscription_cache(
+                [
+                    {"uuid": "unknown", "params": {"tmdb_id": 42}},
+                ]
+            )
+        )
+
+    monkeypatch.setattr(subscription_state_repo, "refresh_sub_cache_strict", refresh, raising=False)
+    try:
+        with pytest.raises(SubscriptionStateUnavailable, match="identity_unavailable"):
+            await subscription_state_repo.SubscriptionStateRepo().refresh_entry(42, "tv")
+    finally:
+        sub_cache.SUB_CACHE.clear()

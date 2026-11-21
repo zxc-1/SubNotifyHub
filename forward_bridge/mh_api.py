@@ -408,24 +408,49 @@ def _is_last_subscription_page(items: List[dict], out: List[dict], *, page_size:
     return bool(total is not None and len(out) >= total)
 
 
-async def mh_list_subscriptions() -> List[dict]:
-    """List MediaHelp subscriptions, handling common envelope + pagination."""
-    page = 1
-    page_size = 20
+def _validate_subscription_page(root: dict) -> None:
+    from .subscription_identity import SubscriptionStateUnavailable
+
+    if root.get("code") not in (None, 0, 200) or root.get("success") is False:
+        raise SubscriptionStateUnavailable("state_unavailable: subscription list rejected")
+    data = root.get("data", root)
+    if isinstance(data, list):
+        items = data
+    elif isinstance(data, dict):
+        items = next((data[key] for key in ("items", "subscriptions", "rows", "list") if key in data), None)
+    else:
+        items = None
+    if not isinstance(items, list) or any(not isinstance(item, dict) for item in items):
+        raise SubscriptionStateUnavailable("state_unavailable: invalid subscription list structure")
+
+
+async def mh_list_subscriptions(*, strict: bool = False) -> List[dict]:
+    """List subscriptions; strict callers require complete validated pagination."""
+    from .subscription_identity import SubscriptionStateUnavailable
+
+    page, page_size = 1, 20
     out: List[dict] = []
     seen: set[str] = set()
-
-    for _ in range(1, 51):
+    for _ in range(50):
         root, ok = await _request_subscription_page(page, page_size)
         if not ok or root is None:
-            break
-
+            if strict:
+                raise SubscriptionStateUnavailable("state_unavailable: subscription page request failed")
+            return out
+        if strict:
+            _validate_subscription_page(root)
         items, total, page_size = _extract_subscription_items(root, page_size)
+        before = len(out)
         _append_unique_subscriptions(out, seen, items)
         if _is_last_subscription_page(items, out, page_size=page_size, total=total):
-            break
+            if strict and total is not None and len(out) < total:
+                raise SubscriptionStateUnavailable("state_unavailable: incomplete subscription list")
+            return out
+        if strict and len(out) == before:
+            raise SubscriptionStateUnavailable("state_unavailable: repeated subscription page")
         page += 1
-
+    if strict:
+        raise SubscriptionStateUnavailable("state_unavailable: subscription pagination limit")
     return out
 
 

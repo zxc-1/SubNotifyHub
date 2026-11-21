@@ -6,8 +6,11 @@ from typing import Any, Dict, Optional
 
 from core.logging import get_biz_logger
 from forward_bridge.http_client import have_token
+from forward_bridge.sub_cache import get_sub_entry, invalidate_sub_entry
 from forward_bridge.subscriptions import (
-    SUB_CACHE,
+    SUB_CACHE as SUB_CACHE,
+)
+from forward_bridge.subscriptions import (
     build_subscribe_payload,
     create_mediahelp_sub_task,
     refresh_sub_cache,
@@ -282,7 +285,7 @@ async def _recreate_deleted_subscription(
     auto_matched: bool,
 ) -> Optional[TgOutMessage]:
     try:
-        SUB_CACHE.pop(int(tmdb_id), None)
+        invalidate_sub_entry(int(tmdb_id), mt)
     except Exception:
         biz.detail(
             "ℹ️ 清除缓存失败：无法从本地缓存中移除过期的订阅条目。可能原因：缓存操作异常。影响：可能导致重复的 404 错误，但不影响重建流程",
@@ -534,10 +537,10 @@ async def handle_share_link(
     share_title = await _best_effort_fetch_share_title(share_code, receive_code, share_url, share_title_hint)
     mt, inferred_mt = await _infer_media_type(int(tmdb_id), media_type)
 
-    exists = SUB_CACHE.get(int(tmdb_id))
+    exists = get_sub_entry(int(tmdb_id), mt)
     if not exists:
         await refresh_sub_cache(force=True)
-        exists = SUB_CACHE.get(int(tmdb_id))
+        exists = get_sub_entry(int(tmdb_id), mt)
     if exists:
         return await _handle_existing_subscription(
             tmdb_id=int(tmdb_id),

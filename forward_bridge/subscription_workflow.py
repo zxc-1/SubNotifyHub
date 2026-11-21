@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import httpx
+
 from core.metrics import metrics
 
 from .catalog_resolver import CatalogResolver
@@ -9,11 +11,14 @@ from .config import get_enable_season_filter
 from .mediahelp_subscription_gateway import MediaHelpSubscriptionGateway
 from .models import ForwardSubscribePayload
 from .payload_normalizer import PayloadNormalizer
+from .sub_cache import confirm_sub_entry
+from .subscription_coordination import subscription_guard
 from .subscription_events import SubscriptionEvents
+from .subscription_identity import SubscriptionStateUnavailable, entry_media_type, normalize_media_type, payload_media_type
+from .subscription_receipts import begin_create, clear_state, confirm_subscription, load_state
 from .subscription_state_repo import SubscriptionStateRepo
 from .subscriptions_core import (
     _parse_selected_seasons,
-    guess_media_type,
 )
 
 
@@ -52,6 +57,9 @@ class SubscriptionWorkflow:
     async def ensure_subscription(self, payload: ForwardSubscribePayload) -> tuple[bool, str]:
         normalized = self._payload_normalizer.normalize(payload)
         resolved = await self._catalog_resolver.enrich_payload(normalized)
+        strong_type = normalize_media_type(getattr(normalized, "type", ""))
+        if strong_type:
+            resolved = resolved.model_copy(update={"type": strong_type})
 
         try:
             tmdb_id = int(resolved.tmdbid)
@@ -61,12 +69,25 @@ class SubscriptionWorkflow:
             await self._events.emit_failure("invalid_tmdbid", resolved, tmdb_id=None, title=resolved.name or "", detail=detail)
             return False, detail
 
-        media_type = guess_media_type(resolved)
+        media_type = payload_media_type(resolved)
         ctx_notify = _build_notify_context(resolved, media_type)
-        entry = await self._state_repo.get_entry(tmdb_id)
-        if entry:
-            return await self._handle_existing(resolved, tmdb_id=tmdb_id, media_type=media_type, entry=entry, ctx_notify=ctx_notify)
-        return await self._handle_create(resolved, tmdb_id=tmdb_id, media_type=media_type, ctx_notify=ctx_notify)
+        try:
+            async with subscription_guard(media_type, tmdb_id):
+                entry = await self._state_repo.refresh_entry(tmdb_id, media_type)
+                if entry:
+                    if entry_media_type(entry) != media_type or not entry.get("uuid"):
+                        raise SubscriptionStateUnavailable("identity_unavailable: verified type/UUID required")
+                    return await self._handle_existing(resolved, tmdb_id=tmdb_id, media_type=media_type, entry=entry, ctx_notify=ctx_notify)
+                if load_state(media_type, tmdb_id):
+                    raise SubscriptionStateUnavailable("state_unavailable: uncertain creation; remote reconciliation required")
+                return await self._handle_create(resolved, tmdb_id=tmdb_id, media_type=media_type, ctx_notify=ctx_notify)
+        except (SubscriptionStateUnavailable, httpx.HTTPError, OSError, RuntimeError, ValueError, TypeError) as exc:
+            detail = str(exc) if isinstance(exc, SubscriptionStateUnavailable) else f"state_unavailable: {exc}"
+            metrics.inc("forwardbridge_sub_create_failed")
+            await self._events.emit_failure(
+                "create_failed", resolved, tmdb_id=tmdb_id, title=resolved.name or "", media_type=media_type, detail=detail, reason="state_unavailable"
+            )
+            return False, detail
 
     async def _handle_existing(
         self,
@@ -130,7 +151,9 @@ class SubscriptionWorkflow:
             return True, "already subscribed this season"
 
         new_seasons = sorted(set(seasons_int + [season_int]))
-        ok, detail = await self._gateway.update_seasons(tmdb_id, new_seasons, ctx_notify=ctx_notify)
+        if entry.get("receipt_only"):
+            raise SubscriptionStateUnavailable("state_unavailable: complete remote params required before PUT")
+        ok, detail = await self._gateway.update_seasons(tmdb_id, new_seasons, media_type=media_type, entry=entry, ctx_notify=ctx_notify)
         if not ok:
             metrics.inc("forwardbridge_sub_create_failed")
             return ok, detail
@@ -173,6 +196,7 @@ class SubscriptionWorkflow:
         ctx_notify: dict[str, Any],
     ) -> tuple[bool, str]:
         selected_seasons = _selected_seasons_for_create(payload, media_type)
+        begin_create(media_type, tmdb_id)
         state, detail, fields = await self._gateway.create_subscription(
             payload,
             tmdb_id=tmdb_id,
@@ -182,13 +206,43 @@ class SubscriptionWorkflow:
         )
 
         if state == "created":
-            await self._events.emit_success("created", payload, tmdb_id=tmdb_id, media_type=media_type, **fields)
+            uuid = fields.get("uuid")
+            entry = None
+            if not uuid:
+                entry = await self._state_repo.refresh_entry(tmdb_id, media_type)
+                uuid = (entry or {}).get("uuid")
+                if entry and isinstance(uuid, str) and uuid.strip():
+                    confirm_subscription(media_type, tmdb_id, uuid, entry.get("selected_seasons") or [])
+                    return await self._handle_existing(
+                        payload,
+                        tmdb_id=tmdb_id,
+                        media_type=media_type,
+                        entry=entry,
+                        ctx_notify=ctx_notify,
+                    )
+            if not isinstance(uuid, str) or not uuid.strip():
+                raise SubscriptionStateUnavailable("state_unavailable: uncertain create response has no verified UUID")
+            confirm_subscription(media_type, tmdb_id, uuid, selected_seasons)
+            confirm_sub_entry(
+                tmdb_id,
+                media_type,
+                entry
+                or {
+                    "uuid": uuid,
+                    "name": fields.get("title") or payload.name or "",
+                    "selected_seasons": selected_seasons,
+                    "receipt_only": True,
+                    "raw": {},
+                },
+            )
+            event_fields = {key: value for key, value in fields.items() if key != "uuid"}
+            await self._events.emit_success("created", payload, tmdb_id=tmdb_id, media_type=media_type, **event_fields)
             return True, detail
 
         if state == "exists":
             refresh_error: Exception | None = None
             try:
-                refreshed_entry = await self._state_repo.refresh_entry(tmdb_id)
+                refreshed_entry = await self._state_repo.refresh_entry(tmdb_id, media_type)
             except Exception as exc:
                 refresh_error = exc
                 refreshed_entry = None
@@ -218,6 +272,8 @@ class SubscriptionWorkflow:
             )
             return False, failure_detail
 
+        if fields.get("definitely_rejected"):
+            clear_state(media_type, tmdb_id)
         metrics.inc("forwardbridge_sub_create_failed")
         await self._events.emit_failure(
             "create_failed",
