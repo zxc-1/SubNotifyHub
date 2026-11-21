@@ -1,0 +1,307 @@
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from domain.tmdb_match.scoring import score_candidate_meta
+from domain.tmdb_match.types import Candidate
+from douban_hotlist import resolver, resolver_context_ops, resolver_tmdb_ops
+
+
+class MemoryStore:
+    def __init__(self) -> None:
+        self.values: dict[str, Any] = {}
+        self.writes: list[tuple[str, Any, int]] = []
+
+    async def get_json(self, key: str) -> Any:
+        return self.values.get(key)
+
+    async def set_json(self, key: str, payload: Any, ttl_sec: int) -> None:
+        self.values[key] = payload
+        self.writes.append((key, payload, ttl_sec))
+
+
+@pytest.fixture
+def store(monkeypatch: pytest.MonkeyPatch) -> MemoryStore:
+    value = MemoryStore()
+    monkeypatch.setattr(resolver_tmdb_ops, "get_kv_store_async", lambda: value)
+    monkeypatch.setattr(resolver_context_ops, "get_kv_store_async", lambda: value)
+    return value
+
+
+def pick(candidates: list[Candidate], *, title: str = "Unseen Orchid", year: int | None = 2026, prefer: str = "movie"):
+    return resolver_tmdb_ops._pick_best_tmdb_title_candidate(
+        candidates, query_title=title, year=year, prefer_media_type=prefer, score_fn=score_candidate_meta, detail=False
+    )[0]
+
+
+def test_unrelated_popular_candidate_cannot_win() -> None:
+    exact = Candidate(1, "movie", "Unseen Orchid", 2026, vote_count=0)
+    wrong = Candidate(2, "movie", "A Completely Different Film", 2026, vote_count=50000)
+    assert pick([exact, wrong])["tmdb_id"] == 1
+
+
+@pytest.mark.parametrize("title", ["A Completely Different Film", "Unseen Orchids"])
+def test_unqualified_title_is_not_a_match(title: str) -> None:
+    assert pick([Candidate(2, "movie", title, 2026, vote_count=50000)]) is None
+
+
+def test_qualified_similar_title_is_accepted() -> None:
+    assert pick([Candidate(1, "movie", "Unseen Orchid Chronicles", 2026)])["tmdb_id"] == 1
+
+
+def test_same_title_year_different_ids_are_ambiguous() -> None:
+    assert pick([Candidate(1, "movie", "Unseen Orchid", 2026), Candidate(2, "movie", "Unseen Orchid", 2026, vote_count=50000)]) is None
+
+
+def test_duplicate_same_identity_is_not_ambiguous() -> None:
+    assert pick([Candidate(1, "movie", "Unseen Orchid", 2026), Candidate(1, "movie", "Unseen Orchid", 2026)])["tmdb_id"] == 1
+
+
+def test_same_numeric_id_in_different_media_types_is_ambiguous() -> None:
+    assert pick([Candidate(1, "movie", "Unseen Orchid", 2026), Candidate(1, "tv", "Unseen Orchid", 2026)], prefer="") is None
+
+
+@pytest.mark.parametrize("year", [2025, 2026, 2027])
+def test_release_year_tolerance(year: int) -> None:
+    assert pick([Candidate(1, "movie", "Unseen Orchid", year)])["tmdb_id"] == 1
+
+
+@pytest.mark.parametrize("year", [2012, 2024, 2028])
+def test_known_incompatible_year_is_rejected(year: int) -> None:
+    assert pick([Candidate(1, "movie", "Unseen Orchid", year)]) is None
+
+
+def test_exact_year_disambiguates_unknown_year() -> None:
+    assert pick([Candidate(1, "movie", "Unseen Orchid", 2026), Candidate(2, "movie", "Unseen Orchid", None, vote_count=50000)])["tmdb_id"] == 1
+
+
+def test_exact_title_disambiguates_close_prefix_title() -> None:
+    assert (
+        pick(
+            [Candidate(1, "movie", "The Silent Garden", 2026), Candidate(2, "movie", "The Silent Garden Chronicles", 2026, vote_count=50000)],
+            title="The Silent Garden",
+        )["tmdb_id"]
+        == 1
+    )
+
+
+@pytest.mark.parametrize("candidate_title", ["Orchid", "Orchid 3", "Orchid 2 Season 3"])
+def test_title_numbers_and_season_must_not_conflict(candidate_title: str) -> None:
+    assert pick([Candidate(1, "tv", candidate_title, 2026)], title="Orchid 2 Season 2", prefer="tv") is None
+
+
+@pytest.mark.asyncio
+async def test_variants_continue_after_wrong_type(monkeypatch: pytest.MonkeyPatch, store: MemoryStore) -> None:
+    from integrations.tmdb_match import tmdb_match_api
+
+    calls = []
+
+    async def search(query: str, **kwargs: Any):
+        calls.append(query)
+        media_type = "movie" if query == "Unseen Orchid (2026)" else "tv"
+        return [Candidate(1, media_type, "Unseen Orchid", 2026)]
+
+    monkeypatch.setattr(tmdb_match_api, "search_candidates_multi_via_tmdb", search)
+    result = await resolver.resolve_tmdb_by_title("Unseen Orchid (2026)", year=2026, prefer_media_type="tv")
+    assert result is not None and result["media_type"] == "tv"
+    assert "Unseen Orchid" in calls
+
+
+@pytest.mark.asyncio
+async def test_search_error_does_not_become_cached_empty_result(monkeypatch: pytest.MonkeyPatch, store: MemoryStore) -> None:
+    from integrations.tmdb_match import tmdb_match_api
+
+    async def search(query: str, **kwargs: Any):
+        raise RuntimeError("search unavailable")
+
+    monkeypatch.setattr(tmdb_match_api, "search_candidates_multi_via_tmdb", search)
+    with pytest.raises(RuntimeError, match="search unavailable"):
+        await resolver.resolve_tmdb_by_title("Unseen Orchid", year=2026)
+    assert store.writes == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cached", [False, True])
+async def test_imdb_rejects_wrong_type(monkeypatch: pytest.MonkeyPatch, store: MemoryStore, cached: bool) -> None:
+    from integrations.tmdb_match import tmdb_match_api
+
+    wrong = {"tmdb_id": 1, "media_type": "movie", "name": "Unseen Orchid", "year": 2026}
+    if cached:
+
+        async def get_json(key: str):
+            return wrong
+
+        monkeypatch.setattr(store, "get_json", get_json)
+
+    async def find(imdb: str, **kwargs: Any):
+        return [Candidate(1, "movie", "Unseen Orchid", 2026)]
+
+    monkeypatch.setattr(tmdb_match_api, "find_by_external_id", find)
+    assert await resolver.resolve_tmdb_by_imdb("tt1234567", prefer_media_type=" TV ") is None
+    assert all(not payload.get("tmdb_id") for _, payload, _ in store.writes)
+
+
+@pytest.mark.asyncio
+async def test_imdb_cache_is_partitioned_by_normalized_type(monkeypatch: pytest.MonkeyPatch, store: MemoryStore) -> None:
+    from integrations.tmdb_match import tmdb_match_api
+
+    calls = []
+
+    async def find(imdb: str, **kwargs: Any):
+        calls.append(imdb)
+        return [Candidate(1, "movie", "Unseen Orchid", 2026), Candidate(1, "tv", "Unseen Orchid", 2026)]
+
+    monkeypatch.setattr(tmdb_match_api, "find_by_external_id", find)
+    movie = await resolver.resolve_tmdb_by_imdb("tt1234567", prefer_media_type="movie")
+    tv = await resolver.resolve_tmdb_by_imdb("tt1234567", prefer_media_type=" TV ")
+    assert movie["media_type"] == "movie"
+    assert tv["media_type"] == "tv"
+    assert len(calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_legacy_title_match_cache_is_not_reused(monkeypatch: pytest.MonkeyPatch, store: MemoryStore) -> None:
+    from integrations.tmdb_match import tmdb_match_api
+
+    store.values["hotlist:tmdb:title:unseen orchid:2026:movie"] = {"tmdb_id": 2, "media_type": "movie", "name": "Wrong", "year": 2026}
+
+    async def search(query: str, **kwargs: Any):
+        return [Candidate(1, "movie", "Unseen Orchid", 2026)]
+
+    monkeypatch.setattr(tmdb_match_api, "search_candidates_multi_via_tmdb", search)
+    assert (await resolver.resolve_tmdb_by_title("Unseen Orchid", year=2026, prefer_media_type="movie"))["tmdb_id"] == 1
+
+
+@pytest.mark.asyncio
+async def test_failed_tv_correction_discards_movie(monkeypatch: pytest.MonkeyPatch, store: MemoryStore) -> None:
+    from integrations.tmdb_match import tmdb_match_api
+
+    async def search(query: str, **kwargs: Any):
+        return [Candidate(1, "movie", "Unseen Orchid", 2026)]
+
+    monkeypatch.setattr(tmdb_match_api, "search_candidates_multi_via_tmdb", search)
+    ctx = resolver._build_resolve_context(
+        "1", title_hint="Unseen Orchid Season 2", prefer_media_type="tv", source_tag=None, source_label=None, source_value=None
+    )
+    ctx.tmdb = {"tmdb_id": 1, "media_type": "movie", "name": "Unseen Orchid", "year": 2026}
+    await resolver._maybe_retry_tv_title_search(ctx, year_hint=2026)
+    assert ctx.tmdb is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("prefer,meta_type", [("movie", "movie"), (None, "movie")])
+async def test_resolver_rejects_movie_season_conflict_before_subscription(
+    monkeypatch: pytest.MonkeyPatch, store: MemoryStore, prefer: str | None, meta_type: str
+) -> None:
+    from integrations.tmdb_match import tmdb_match_api
+
+    created = []
+
+    async def html(subject_id: str):
+        return f'<meta property="og:type" content="{meta_type}"><span class="year">(2026)</span>'
+
+    async def search(query: str, **kwargs: Any):
+        return [Candidate(1, prefer or "tv", "Unseen Orchid", 2026)]
+
+    async def create(**kwargs: Any):
+        created.append(kwargs)
+        return True, "ok"
+
+    monkeypatch.setattr(resolver_context_ops, "fetch_subject_html", html)
+    monkeypatch.setattr(tmdb_match_api, "search_candidates_multi_via_tmdb", search)
+    monkeypatch.setattr(resolver, "ensure_auto_subscription", create)
+    ok, reason = await resolver.resolve_and_subscribe("1", title_hint="Unseen Orchid Season 2", prefer_media_type=prefer)
+    assert ok is False
+    assert "media_type" in reason
+    assert created == []
+
+
+@pytest.mark.asyncio
+async def test_actual_resolver_subscribes_only_qualified_identity(monkeypatch: pytest.MonkeyPatch, store: MemoryStore) -> None:
+    from integrations.tmdb_match import tmdb_match_api
+
+    created = []
+
+    async def html(subject_id: str):
+        return '<meta property="og:type" content="movie"><span class="year">(2026)</span>'
+
+    async def search(query: str, **kwargs: Any):
+        return [Candidate(1, "movie", "Unseen Orchid", 2026), Candidate(2, "movie", "A Completely Different Film", 2026, vote_count=50000)]
+
+    async def create(**kwargs: Any):
+        created.append(kwargs)
+        return True, "ok"
+
+    monkeypatch.setattr(resolver_context_ops, "fetch_subject_html", html)
+    monkeypatch.setattr(tmdb_match_api, "search_candidates_multi_via_tmdb", search)
+    monkeypatch.setattr(resolver, "ensure_auto_subscription", create)
+    assert await resolver.resolve_and_subscribe("1", title_hint="Unseen Orchid") == (True, "ok")
+    assert [(row["media_type"], row["tmdb_id"]) for row in created] == [("movie", 1)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("candidate_title,candidate_year", [("Unseen Orchid", 2012), ("Unseen Orchid 3", 2026)])
+async def test_resolver_rejects_incompatible_imdb_identity(
+    monkeypatch: pytest.MonkeyPatch, store: MemoryStore, candidate_title: str, candidate_year: int
+) -> None:
+    from integrations.tmdb_match import tmdb_match_api
+
+    created = []
+
+    async def html(subject_id: str):
+        return '<meta property="og:type" content="movie"><span class="year">(2026)</span><div id="info">IMDb: tt1234567</div>'
+
+    async def find(imdb: str, **kwargs: Any):
+        return [Candidate(1, "movie", candidate_title, candidate_year)]
+
+    async def search(query: str, **kwargs: Any):
+        return []
+
+    async def create(**kwargs: Any):
+        created.append(kwargs)
+        return True, "ok"
+
+    monkeypatch.setattr(resolver_context_ops, "fetch_subject_html", html)
+    monkeypatch.setattr(tmdb_match_api, "find_by_external_id", find)
+    monkeypatch.setattr(tmdb_match_api, "search_candidates_multi_via_tmdb", search)
+    monkeypatch.setattr(resolver, "ensure_auto_subscription", create)
+    ok, _ = await resolver.resolve_and_subscribe("1", title_hint="Unseen Orchid")
+    assert ok is False
+    assert created == []
+
+
+@pytest.mark.asyncio
+async def test_confirmed_suffix_season_cannot_override_known_movie(monkeypatch: pytest.MonkeyPatch, store: MemoryStore) -> None:
+    from integrations.tmdb_match import tmdb_match_api
+
+    created = []
+
+    async def html(subject_id: str):
+        return '<meta property="og:type" content="movie"><span class="year">(2026)</span><span>又名:</span> Unseen Orchid Season 2<br>'
+
+    async def search(query: str, **kwargs: Any):
+        return [Candidate(1, "tv", "Unseen Orchid", 2026)]
+
+    async def create(**kwargs: Any):
+        created.append(kwargs)
+        return True, "ok"
+
+    monkeypatch.setattr(resolver_context_ops, "fetch_subject_html", html)
+    monkeypatch.setattr(tmdb_match_api, "search_candidates_multi_via_tmdb", search)
+    monkeypatch.setattr(resolver, "ensure_auto_subscription", create)
+    ok, reason = await resolver.resolve_and_subscribe("1", title_hint="Unseen Orchid 2", prefer_media_type="tv")
+    assert ok is False
+    assert reason == "media_type_season_conflict"
+    assert created == []
+
+
+def test_roman_title_numbers_cannot_match_different_sequel() -> None:
+    assert pick([Candidate(1, "movie", "The Silent Orchid Returns Forever III", 2026)], title="The Silent Orchid Returns Forever II") is None
+
+
+@pytest.mark.parametrize("sequel", ["2", "ii", "Ⅱ"])
+def test_equivalent_roman_and_arabic_sequel_numbers_are_consistent(sequel: str) -> None:
+    result = pick([Candidate(1, "movie", f"The Silent Orchid Returns Forever {sequel}", 2026)], title="The Silent Orchid Returns Forever II")
+    assert result is not None and result["tmdb_id"] == 1

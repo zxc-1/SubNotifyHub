@@ -11,6 +11,12 @@ from .flow_types import HotlistResolveContext
 logger = get_biz_logger_adapter("douban_hotlist.resolver")
 biz = get_biz_logger("douban_hotlist.resolver")
 
+TITLE_MATCH_MIN_SCORE = 0.7
+TITLE_MATCH_MIN_COVERAGE = 0.8
+TITLE_MATCH_AMBIGUITY_MARGIN = 0.05
+TITLE_MATCH_MAX_YEAR_DELTA = 1
+TMDB_MATCH_CACHE_VERSION = "v2"
+
 
 def normalize_tmdb_prefer_media_type(prefer_media_type: str) -> str:
     return resolver_context_ops._normalize_tmdb_prefer_media_type(prefer_media_type)
@@ -22,10 +28,16 @@ async def resolve_tmdb_by_imdb(imdb_id: str, *, prefer_media_type: str = "") -> 
     if not imdb:
         return None
 
-    cache_key = f"hotlist:tmdb:imdb:{imdb}"
+    pref = normalize_tmdb_prefer_media_type(prefer_media_type)
+    cache_key = f"hotlist:tmdb:imdb:{TMDB_MATCH_CACHE_VERSION}:{imdb}:{pref or 'any'}"
     try:
         cached = await get_kv_store_async().get_json(cache_key)
-        if isinstance(cached, dict) and cached.get("tmdb_id"):
+        if (
+            isinstance(cached, dict)
+            and cached.get("tmdb_id")
+            and cached.get("media_type") in ("movie", "tv")
+            and (not pref or cached.get("media_type") == pref)
+        ):
             biz.detail("IMDb→TMDB 缓存命中", imdb_id=imdb)
             return cached
     except (TypeError, ValueError, KeyError) as e:
@@ -42,14 +54,22 @@ async def resolve_tmdb_by_imdb(imdb_id: str, *, prefer_media_type: str = "") -> 
             await get_kv_store_async().set_json(cache_key, {"tmdb_id": 0}, ttl_sec=24 * 3600)
             return None
 
-        candidate = candidates[0]
-        pref = str(prefer_media_type or "").lower().strip()
-        if pref in ("movie", "tv"):
-            for item in candidates:
-                media_type = getattr(item, "media_type", None) or getattr(item, "type", None) or ""
-                if str(media_type).lower() == pref:
-                    candidate = item
-                    break
+        qualified = [
+            item
+            for item in candidates
+            if normalize_tmdb_prefer_media_type(getattr(item, "media_type", None) or getattr(item, "type", None))
+            and (not pref or normalize_tmdb_prefer_media_type(getattr(item, "media_type", None) or getattr(item, "type", None)) == pref)
+        ]
+        identities = {
+            (
+                normalize_tmdb_prefer_media_type(getattr(item, "media_type", None) or getattr(item, "type", None)),
+                getattr(item, "tmdb_id", None) or getattr(item, "id", None),
+            )
+            for item in qualified
+        }
+        if len(identities) != 1:
+            return None
+        candidate = qualified[0]
 
         tmdb_id = getattr(candidate, "tmdb_id", None) or getattr(candidate, "id", None)
         media_type = getattr(candidate, "media_type", None) or getattr(candidate, "type", None)
@@ -62,7 +82,7 @@ async def resolve_tmdb_by_imdb(imdb_id: str, *, prefer_media_type: str = "") -> 
 
         payload = {
             "tmdb_id": int(tmdb_id),
-            "media_type": str(media_type or ""),
+            "media_type": normalize_tmdb_prefer_media_type(media_type),
             "name": str(name or ""),
             "year": int(year) if isinstance(year, int) else None,
         }
@@ -80,7 +100,8 @@ async def resolve_tmdb_by_imdb(imdb_id: str, *, prefer_media_type: str = "") -> 
 
 
 def _build_title_tmdb_cache_key(title: str, *, year: Optional[int], prefer_media_type: str) -> str:
-    return f"hotlist:tmdb:title:{title.lower()}:{year or 0}:{prefer_media_type or 'any'}"
+    pref = normalize_tmdb_prefer_media_type(prefer_media_type)
+    return f"hotlist:tmdb:title:{TMDB_MATCH_CACHE_VERSION}:{title.lower()}:{year or 0}:{pref or 'any'}"
 
 
 async def _read_title_tmdb_cache(
@@ -165,7 +186,7 @@ async def _search_tmdb_title_variant(search_fn: Any, query_title: str, *, year: 
                 year,
                 exc_info=True,
             )
-        return []
+        raise
 
 
 async def _search_tmdb_title_candidates(
@@ -174,8 +195,15 @@ async def _search_tmdb_title_candidates(
     query_title: str,
     year: Optional[int],
     detail: bool,
+    prefer_media_type: str = "",
+    score_fn: Any = None,
 ) -> tuple[list[Any], List[str]]:
+    if score_fn is None:
+        from domain.tmdb_match.scoring import score_candidate_meta
+
+        score_fn = score_candidate_meta
     tried: List[str] = []
+    collected: list[Any] = []
     search_year = int(year) if isinstance(year, int) else None
     variants = _build_title_query_variants(query_title)
     if detail:
@@ -184,19 +212,24 @@ async def _search_tmdb_title_candidates(
     for idx, variant in enumerate(variants, start=1):
         if not variant:
             continue
-        tried.append(f"{variant}|y={search_year or 0}")
         if detail:
             biz.detail_item("尝试查询", i=idx, total=len(variants), query=variant, year=search_year or 0)
-        candidates = await _search_tmdb_title_variant(search_fn, variant, year=search_year)
-        if candidates:
-            return candidates, tried
-        if search_year is None:
-            continue
-        tried.append(f"{variant}|y=0")
-        candidates = await _search_tmdb_title_variant(search_fn, variant, year=None, fallback=True)
-        if candidates:
-            return candidates, tried
-    return [], tried
+        years = [search_year, None] if search_year is not None else [None]
+        for variant_year in years:
+            tried.append(f"{variant}|y={variant_year or 0}")
+            candidates = await _search_tmdb_title_variant(search_fn, variant, year=variant_year, fallback=variant_year != search_year)
+            collected.extend(candidates)
+            resolved, _ = _pick_best_tmdb_title_candidate(
+                collected,
+                query_title=query_title,
+                year=year,
+                prefer_media_type=prefer_media_type,
+                score_fn=score_fn,
+                detail=False,
+            )
+            if resolved is not None:
+                return collected, tried
+    return collected, tried
 
 
 def _candidate_vote_count(candidate: Any) -> int:
@@ -217,16 +250,26 @@ def _score_tmdb_title_candidate(
     prefer_media_type: str,
     score_fn: Any,
 ) -> tuple[Optional[float], str]:
+    pref = normalize_tmdb_prefer_media_type(prefer_media_type)
+    media_type = normalize_tmdb_prefer_media_type(getattr(candidate, "media_type", ""))
+    if not media_type or (pref and media_type != pref):
+        return None, ""
+    candidate_year = getattr(candidate, "year", None)
+    if isinstance(year, int) and isinstance(candidate_year, int) and abs(year - candidate_year) > TITLE_MATCH_MAX_YEAR_DELTA:
+        return None, ""
     try:
-        score, _coverage, matched = score_fn(query_title, (int(year) if isinstance(year, int) else None), candidate)
+        scoring_title = resolver_context_ops.normalize_title_for_tmdb_search(query_title) or query_title
+        score, coverage, matched = score_fn(scoring_title, (int(year) if isinstance(year, int) else None), candidate)
+        if not (float(score) >= TITLE_MATCH_MIN_SCORE and float(coverage) >= TITLE_MATCH_MIN_COVERAGE):
+            return None, ""
+        if not matched or not resolver_context_ops.title_numbers_consistent(query_title, str(matched)):
+            return None, ""
     except (TypeError, ValueError, AttributeError) as e:
         logger.warn_once(
             f"⚠️ 非关键异常已忽略：评分候选失败（已忽略） - 原因={type(e).__name__}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
         )
         return None, ""
-    bonus = 0.06 if (prefer_media_type and str(getattr(candidate, "media_type", "")).lower() == prefer_media_type) else 0.0
-    vote_score = 0.00002 * min(_candidate_vote_count(candidate), 50000)
-    return float(score) + float(bonus) + vote_score, str(matched or "")
+    return float(score), str(matched)
 
 
 def _log_tmdb_top_candidates(scored: List[Tuple[float, Any]]) -> None:
@@ -256,16 +299,13 @@ def _pick_best_tmdb_title_candidate(
     score_fn: Any,
     detail: bool,
 ) -> tuple[Optional[Dict[str, Any]], float]:
-    best = None
-    best_name = ""
-    best_score = -1.0
-    scored: List[Tuple[float, Any]] = []
+    # Multiple search variants may return the same identity with different names.
+    ranked: dict[tuple[str, int], tuple[float, Any, str, tuple[int, int]]] = {}
+    normalized_query = resolver_context_ops.normalize_title_for_tmdb_search(query_title).casefold().replace(" ", "")
     if detail:
-        biz.detail_step("候选评分", i=2, total=3, candidates=len(list(candidates or [])))
+        biz.detail_step("候选评分", i=2, total=3, candidates=len(candidates))
 
     for candidate in candidates:
-        if prefer_media_type and str(getattr(candidate, "media_type", "") or "").strip().lower() != prefer_media_type:
-            continue
         score, matched_name = _score_tmdb_title_candidate(
             candidate,
             query_title=query_title,
@@ -275,23 +315,40 @@ def _pick_best_tmdb_title_candidate(
         )
         if score is None:
             continue
-        if detail:
-            scored.append((float(score), candidate))
-        if score > best_score:
-            best_score = score
-            best = candidate
-            best_name = matched_name
+        try:
+            identity = (normalize_tmdb_prefer_media_type(getattr(candidate, "media_type", "")), int(getattr(candidate, "tmdb_id", 0) or 0))
+        except (TypeError, ValueError):
+            continue
+        if identity[1] <= 0:
+            continue
+        normalized_name = resolver_context_ops.normalize_title_for_tmdb_search(matched_name).casefold().replace(" ", "")
+        exact = bool(normalized_query and normalized_query == normalized_name and resolver_context_ops.title_consistent(query_title, matched_name))
+        candidate_year = getattr(candidate, "year", None)
+        year_evidence = 0
+        if isinstance(year, int) and isinstance(candidate_year, int):
+            year_evidence = 2 if year == candidate_year else 1
+        evidence = (int(exact), year_evidence)
+        previous = ranked.get(identity)
+        if previous is None or (score, evidence, _candidate_vote_count(candidate)) > (previous[0], previous[3], _candidate_vote_count(previous[1])):
+            ranked[identity] = (score, candidate, matched_name, evidence)
 
-    if not best:
+    if not ranked:
         return None, -1.0
+    ordered = sorted(ranked.values(), key=lambda row: row[0], reverse=True)
     if detail:
-        _log_tmdb_top_candidates(scored)
+        _log_tmdb_top_candidates([(row[0], row[1]) for row in ordered])
+    close = [row for row in ordered if ordered[0][0] - row[0] < TITLE_MATCH_AMBIGUITY_MARGIN]
+    best_evidence = max(row[3] for row in close)
+    distinguished = [row for row in close if row[3] == best_evidence]
+    if len(distinguished) != 1:
+        return None, -1.0
+    best_score, best, best_name, _ = distinguished[0]
     return (
         {
-            "tmdb_id": int(getattr(best, "tmdb_id", 0) or 0),
-            "media_type": str(getattr(best, "media_type", "") or ""),
-            "name": str(best_name or getattr(best, "title", "") or ""),
-            "year": int(getattr(best, "year", 0)) if isinstance(getattr(best, "year", None), int) else None,
+            "tmdb_id": int(best.tmdb_id),
+            "media_type": normalize_tmdb_prefer_media_type(getattr(best, "media_type", "")),
+            "name": best_name,
+            "year": int(best.year) if isinstance(getattr(best, "year", None), int) else None,
         },
         best_score,
     )
@@ -339,7 +396,9 @@ async def resolve_tmdb_by_title(title: str, *, year: Optional[int] = None, prefe
     if search_fn is None or score_fn is None:
         return None
 
-    candidates, tried = await _search_tmdb_title_candidates(search_fn, query_title=query_title, year=year, detail=detail)
+    candidates, tried = await _search_tmdb_title_candidates(
+        search_fn, query_title=query_title, year=year, detail=detail, prefer_media_type=prefer_media_type, score_fn=score_fn
+    )
     if not candidates:
         _log_title_tmdb_no_candidates(
             query_title=query_title,
@@ -383,6 +442,17 @@ async def resolve_tmdb_from_imdb(ctx: HotlistResolveContext, *, detail: bool) ->
     if detail:
         biz.detail_step("IMDb→TMDB 外部ID映射", i=2, total=4, imdb_id=ctx.imdb_id, prefer_media_type=ctx.prefer_media_type or None)
     ctx.tmdb = await resolve_tmdb_by_imdb(ctx.imdb_id, prefer_media_type=ctx.prefer_media_type)
+    if ctx.tmdb:
+        actual_type = normalize_tmdb_prefer_media_type(ctx.tmdb.get("media_type"))
+        actual_year = ctx.tmdb.get("year")
+        expected_year = ctx.meta.get("year")
+        if (
+            not actual_type
+            or (ctx.prefer_media_type and actual_type != ctx.prefer_media_type)
+            or (ctx.season_hint and actual_type != "tv")
+            or (isinstance(actual_year, int) and isinstance(expected_year, int) and abs(actual_year - expected_year) > TITLE_MATCH_MAX_YEAR_DELTA)
+        ):
+            ctx.tmdb = None
     if ctx.tmdb and ctx.tmdb.get("tmdb_id"):
         biz.ok(
             "✅ IMDb→TMDB 匹配成功",
@@ -438,9 +508,27 @@ async def maybe_retry_tv_title_search(ctx: HotlistResolveContext, *, year_hint: 
         season=int(ctx.season_hint) if isinstance(ctx.season_hint, int) else None,
     )
     query_title = resolver_context_ops.expected_title(ctx)
+    ctx.tmdb = None
     tmdb_payload = await resolve_tmdb_by_title(query_title, year=year_hint, prefer_media_type="tv") if query_title else None
-    if tmdb_payload and tmdb_payload.get("tmdb_id"):
+    if tmdb_payload and tmdb_payload.get("tmdb_id") and tmdb_payload.get("media_type") == "tv":
         ctx.tmdb = tmdb_payload
+
+
+def resolved_identity_error(ctx: HotlistResolveContext, *, year_hint: Optional[int]) -> Optional[str]:
+    """Validate the final identity before the subscription side effect."""
+    payload = ctx.tmdb or {}
+    media_type = normalize_tmdb_prefer_media_type(payload.get("media_type"))
+    if not media_type or (ctx.prefer_media_type and media_type != ctx.prefer_media_type) or (ctx.season_hint and media_type != "tv"):
+        return "media_type_mismatch"
+    resolved_year = payload.get("year")
+    if isinstance(year_hint, int) and isinstance(resolved_year, int) and abs(year_hint - resolved_year) > TITLE_MATCH_MAX_YEAR_DELTA:
+        return "year_mismatch"
+    expected = resolver_context_ops.expected_title(ctx)
+    if ctx.season_hint:
+        expected = f"{expected} Season {ctx.season_hint}"
+    if not resolver_context_ops.title_numbers_consistent(expected, str(payload.get("name") or "")):
+        return "title_mismatch"
+    return None
 
 
 def resolve_tmdb_failure(ctx: HotlistResolveContext) -> Tuple[bool, str]:

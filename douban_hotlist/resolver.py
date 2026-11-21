@@ -90,12 +90,16 @@ async def _search_tmdb_title_candidates(
     query_title: str,
     year: Optional[int],
     detail: bool,
+    prefer_media_type: str = "",
+    score_fn: Any = None,
 ) -> tuple[list[Any], List[str]]:
     return await resolver_tmdb_ops._search_tmdb_title_candidates(
         search_fn,
         query_title=query_title,
         year=year,
         detail=detail,
+        prefer_media_type=prefer_media_type,
+        score_fn=score_fn,
     )
 
 
@@ -266,11 +270,15 @@ async def resolve_and_subscribe(
     )
     if not ctx.subject_id:
         return False, "empty_subject_id"
+    if ctx.season_hint and ctx.prefer_media_type == "movie":
+        return False, "media_type_season_conflict"
 
     detail = is_detail_enabled()
     _log_resolve_start(ctx)
     year_hint = await _load_resolve_meta(ctx, detail=detail)
     await _maybe_confirm_suffix_season(ctx)
+    if ctx.season_hint and _normalize_tmdb_prefer_media_type(ctx.meta.get("media_type_hint")) == "movie":
+        return False, "media_type_season_conflict"
     await _resolve_tmdb_from_imdb(ctx, detail=detail)
     if not ctx.tmdb:
         await _resolve_tmdb_from_title(ctx, year_hint=year_hint, detail=detail)
@@ -287,11 +295,16 @@ async def resolve_and_subscribe(
         )
         return False, "no_tmdb"
 
+    identity_error = resolver_tmdb_ops.resolved_identity_error(ctx, year_hint=year_hint)
+    if identity_error:
+        return False, identity_error
+    media_type = _normalize_tmdb_prefer_media_type(ctx.tmdb.get("media_type"))
+
     if detail:
         biz.detail_step("创建订阅", i=4, total=4, tmdb_id=tmdb_id, media_type=str(ctx.tmdb.get("media_type") or "") or ctx.prefer_media_type)
     sub_ok, sub_detail = await ensure_auto_subscription(
         tmdb_id=tmdb_id,
-        media_type=(str(ctx.tmdb.get("media_type") or "") or ctx.prefer_media_type),
+        media_type=media_type,
         name=str(ctx.tmdb.get("name") or ""),
         year=_resolve_subscription_year(ctx, year_hint=year_hint),
         season=(int(ctx.season_hint) if isinstance(ctx.season_hint, int) and ctx.season_hint > 0 else None),

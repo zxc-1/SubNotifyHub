@@ -208,7 +208,7 @@ def build_resolve_context(
     source_value: Optional[str],
 ) -> HotlistResolveContext:
     clean_title, season_hint = extract_season_and_clean_title(str(title_hint or ""))
-    prefer = str(prefer_media_type or "").strip().lower()
+    prefer = _normalize_tmdb_prefer_media_type(prefer_media_type)
     if season_hint and not prefer:
         prefer = "tv"
     return HotlistResolveContext(
@@ -319,5 +319,19 @@ def log_imdb_title_mismatch(ctx: HotlistResolveContext, tmdb_payload: Dict[str, 
     )
 
 
+def title_numbers_consistent(expected_title: str, resolved_name: str) -> bool:
+    expected_clean, expected_season = extract_season_and_clean_title(expected_title)
+    actual_clean, actual_season = extract_season_and_clean_title(resolved_name)
+    if expected_season and actual_season and expected_season != actual_season:
+        return False
+    expected_clean, expected_suffix, _ = infer_season_candidate_from_suffix(expected_clean.upper())
+    actual_clean, actual_suffix, _ = infer_season_candidate_from_suffix(actual_clean.upper())
+    if expected_suffix != actual_suffix:
+        return False
+    expected_numbers = re.findall(r"\d+", normalize_title_for_tmdb_search(expected_clean))
+    actual_numbers = re.findall(r"\d+", normalize_title_for_tmdb_search(actual_clean))
+    return expected_numbers == actual_numbers
+
+
 def title_consistent(expected_title: str, resolved_name: str) -> bool:
-    return _title_consistent(expected_title, resolved_name)
+    return title_numbers_consistent(expected_title, resolved_name) and _title_consistent(expected_title, resolved_name)

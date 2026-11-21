@@ -48,7 +48,8 @@ async def test_resolve_tmdb_by_title_hard_filters_preferred_tv(monkeypatch: pyte
     resolved = await resolver_tmdb_ops.resolve_tmdb_by_title("龙之家族", prefer_media_type="tv")
 
     assert resolved == {"tmdb_id": 94997, "media_type": "tv", "name": "权力的游戏前传：龙族", "year": 2022}
-    assert cache_writes["hotlist:tmdb:title:龙之家族:0:tv"]["media_type"] == "tv"
+    cache_key = resolver_tmdb_ops._build_title_tmdb_cache_key("龙之家族", year=None, prefer_media_type="tv")
+    assert cache_writes[cache_key]["media_type"] == "tv"
 
 
 @pytest.mark.asyncio
