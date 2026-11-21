@@ -364,6 +364,21 @@ describe('useHotlistStore', () => {
   })
 
   describe('applyRulesTo', () => {
+    it('批量按目标打开时版本与 generation 写回；409不中断其余且保留失败目标', async () => {
+      const a = { chat_id: 123, list_key: 'movie_top250', rules_version: 0, generation: 'old', filters: {} }
+      const b = { chat_id: 123, list_key: 'tv_hot', rules_version: 3, generation: 'tv', filters: {} }
+      currentMockApi.mocks.patchSubscription.mockRejectedValueOnce(new ApiError('版本冲突', 409)).mockResolvedValueOnce({})
+      currentMockApi.mocks.fetchList.mockResolvedValue(makeListPayload())
+      const store = useHotlistStore()
+      const r = await store.applyRulesTo([a, b], { min_rating: 8 })
+      expect(currentMockApi.mocks.patchSubscription).toHaveBeenNthCalledWith(1, 123, 'movie_top250', { auto_rules: { min_rating: 8 }, top_n: null }, { expected_version: 0, expected_generation: 'old' })
+      expect(currentMockApi.mocks.patchSubscription).toHaveBeenNthCalledWith(2, 123, 'tv_hot', { auto_rules: { min_rating: 8 }, top_n: null }, { expected_version: 3, expected_generation: 'tv' })
+      expect(r.applied).toBe(1)
+      expect(r.failed[0].sub).toEqual(a)
+      expect(r.failed[0].detail).toContain('重新加载')
+      expect(r.failed[0].detail).toContain('关闭批量抽屉')
+    })
+
     const subA = {
       chat_id: 123,
       list_key: 'movie_top250',

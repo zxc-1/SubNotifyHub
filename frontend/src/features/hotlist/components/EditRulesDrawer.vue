@@ -8,8 +8,8 @@ import Drawer from '@/components/Drawer.vue'
 import Icon from '@/components/Icon.vue'
 import RuleFields from './RuleFields.vue'
 import RuleTags from './RuleTags.vue'
-import type { AutoRules, Subscription } from '../api'
-import { chatLabel, isPaused, keptRuleTags, listKind, MANAGED_RULE_KEYS, rulesPatch, type RuleTag } from '../hotlistView'
+import type { AutoRules, Subscription, SubscriptionPrecondition } from '../api'
+import { chatLabel, isPaused, keptRuleTags, listKind, MANAGED_RULE_KEYS, rulesPatch, ruleValidationErrors, subscriptionPrecondition, type RuleTag } from '../hotlistView'
 import { countRulesDiff } from '../utils'
 
 const props = withDefaults(
@@ -19,44 +19,53 @@ const props = withDefaults(
     title: string
     prefChatId?: number | string | null
     saving?: boolean
+    saveError?: string
+    conflict?: boolean
+    deleted?: boolean
+    reloadKey?: number
   }>(),
-  { prefChatId: null, saving: false },
+  { prefChatId: null, saving: false, saveError: '', conflict: false, deleted: false, reloadKey: 0 },
 )
-const emit = defineEmits<{ close: []; save: [patch: { auto_rules: AutoRules; top_n: number | null }] }>()
+const emit = defineEmits<{ close: []; reload: []; save: [patch: { auto_rules: AutoRules; top_n: number | null }, expected?: SubscriptionPrecondition] }>()
 
-// 表单只装表单管的字段；前 N 名按实际生效值：auto_top_n 为空时旧 top_n 兜底（rules.py _parse_auto_top_n）
+// 表单只装表单管的字段；前 N 名仅在没有 auto_top_n 时读取旧 top_n，显式 null 表示不限。
 function managedOf(sub: Subscription | null): AutoRules {
   const rules = (sub?.filters?.auto_rules ?? {}) as Record<string, unknown>
   const out: Record<string, unknown> = {}
   for (const k of MANAGED_RULE_KEYS) if (rules[k] != null) out[k] = rules[k]
   const legacyTopN = Number(sub?.filters?.top_n)
-  if (!(Number(out.auto_top_n) > 0) && legacyTopN > 0) out.auto_top_n = legacyTopN
+  if (!Object.prototype.hasOwnProperty.call(rules, 'auto_top_n') && legacyTopN > 0) out.auto_top_n = legacyTopN
   return out as AutoRules
 }
 
 const initial = ref<AutoRules>({})
 const form = ref<AutoRules>({})
+const base = ref<Subscription | null>(null)
+const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T
+const identity = (sub: Subscription | null) => sub ? `${sub.chat_id}::${sub.list_key}` : ''
+const dirty = computed(() => countRulesDiff(initial.value, form.value) > 0)
+const invalid = computed(() => ruleValidationErrors(rulesPatch(base.value?.filters?.auto_rules, form.value).auto_rules))
 function reset(): void {
-  initial.value = managedOf(props.sub)
-  form.value = { ...initial.value }
+  base.value = clone(props.sub)
+  initial.value = managedOf(base.value)
+  form.value = clone(initial.value)
 }
 // 每次打开都从订阅当前的规则重来，关掉抽屉不留半截改动
 watch(
-  () => [props.open, props.sub] as const,
-  ([open]) => {
-    if (open) reset()
+  () => [props.open, props.sub, props.reloadKey] as const,
+  ([open, sub, reloadKey], previous) => {
+    if (open && (!previous?.[0] || identity(sub) !== identity(base.value) || reloadKey !== previous?.[2] || !dirty.value)) reset()
   },
   { immediate: true },
 )
 
-const dirty = computed(() => countRulesDiff(initial.value, form.value) > 0)
 const kind = computed(() => listKind(props.sub?.list_key ?? ''))
 const chat = computed(() => (props.sub ? chatLabel(props.sub.chat_id, props.prefChatId) : null))
 const pageSize = computed(() => Number(props.sub?.filters?.page_size) || null)
 const paused = computed(() => (props.sub ? isPaused(props.sub) : false))
-const hasRegion = computed(() => !!props.sub?.filters?.auto_rules?.region)
+const hasRegion = computed(() => !!base.value?.filters?.auto_rules?.region)
 // 说明放在下方一句话里，chip 本身不带 title，读屏不重复念
-const kept = computed<RuleTag[]>(() => (props.sub ? keptRuleTags(props.sub) : []))
+const kept = computed<RuleTag[]>(() => (base.value ? keptRuleTags(base.value) : []))
 
 function setField(field: keyof AutoRules, value: AutoRules[keyof AutoRules] | undefined): void {
   const next = { ...form.value } as Record<string, unknown>
@@ -66,8 +75,8 @@ function setField(field: keyof AutoRules, value: AutoRules[keyof AutoRules] | un
 }
 
 function onSave(): void {
-  if (!props.sub || !dirty.value || props.saving) return
-  emit('save', rulesPatch(props.sub.filters?.auto_rules, form.value))
+  if (!base.value || !dirty.value || props.saving || props.conflict || props.deleted || invalid.value.length) return
+  emit('save', rulesPatch(base.value.filters?.auto_rules, form.value), subscriptionPrecondition(base.value))
 }
 </script>
 
@@ -91,13 +100,20 @@ function onSave(): void {
       <span>这个订阅已暂停：规则保存后，恢复后的轮询才会按它自动建订阅；手动补抓现在就按这里的规则走。</span>
     </p>
 
+    <div v-if="saveError" class="er-paused" role="alert">
+      <p>{{ saveError }}</p>
+      <button v-if="conflict" type="button" class="m-btn m-btn-ghost m-btn-sm" data-action="reload-rules" :disabled="saving" @click="emit('reload')">重新加载规则…</button>
+    </div>
+
+    <p v-if="invalid.length" class="er-paused" role="alert">{{ invalid.join('；') }}。请修正后再保存；类型标签需在 Telegram 中修正。</p>
+
     <RuleFields :rules="form" id-prefix="edit" variant="plain" :page-size="pageSize" @set="setField" />
 
     <div v-if="kept.length" class="er-kept">
       <h3>这里改不了的规则</h3>
       <p>在 Telegram 里设置或旧版本留下，保存时原样保留。</p>
       <RuleTags :tags="kept" />
-      <p v-if="hasRegion" class="er-note">标「不生效」的：后端不支持按地区过滤。</p>
+      <p v-if="hasRegion" class="er-note">标「不生效」的旧地区标记仅展示，不参与筛选。</p>
     </div>
 
     <template #footer>
@@ -105,7 +121,7 @@ function onSave(): void {
         <span v-show="dirty" class="er-dirty">有未保存的改动</span>
         <span class="er-spacer" />
         <button type="button" class="m-btn m-btn-ghost" :disabled="saving" @click="emit('close')">取消</button>
-        <button type="button" class="m-btn m-btn-primary" :disabled="!dirty || saving" @click="onSave">{{ saving ? '保存中…' : '保存' }}</button>
+        <button type="button" class="m-btn m-btn-primary" :disabled="!dirty || saving || conflict || deleted || !!invalid.length" @click="onSave">{{ saving ? '保存中…' : '保存' }}</button>
       </div>
     </template>
   </Drawer>

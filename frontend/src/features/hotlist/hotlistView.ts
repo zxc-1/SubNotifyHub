@@ -1,7 +1,8 @@
 // features/hotlist/hotlistView.ts —— 热榜订阅的展示模型（我的订阅货架 / 发现榜单 / 新订阅默认规则 / 条目抽屉共用）
 // 口径依据 douban_hotlist/：这个定制版没有热榜 Telegram 推送（runtime.py），轮询只给新进入窗口、未忽略、
 // 符合 auto_rules 的条目建 MediaHelp 订阅。规则决定的是「哪些条目会自动建订阅」，详见方案 §7.3。
-import type { AddSubscriptionResult, AutoRules, BackfillResult, Builtin, MutationResult, Snapshot, Subscription } from './api'
+import type { AddSubscriptionResult, AutoRules, BackfillResult, Builtin, MutationResult, Snapshot, Subscription, SubscriptionPrecondition } from './api'
+import { formatDateTime } from '@/utils/format'
 import { normalizeRules } from './utils'
 
 // ============ 规则 chip ============
@@ -44,7 +45,7 @@ function yearTag(min: number | undefined, max: number | undefined): RuleTag | nu
 }
 
 /**
- * 规则 chip，顺序与判断顺序一致。topN 是订阅上旧的 top_n：auto_top_n 为空时它兜底生效（rules.py _parse_auto_top_n）。
+ * 规则 chip，顺序与判断顺序一致。topN 是订阅上旧的 top_n：仅当没有 auto_top_n 时兜底，null 明确不限。
  * 「拦截无评分」只在设了最低评分时起作用（_match_min_rating），没设就不列。
  */
 export function ruleTags(rules: AutoRules | null | undefined, opts: { topN?: number | null } = {}): RuleTag[] {
@@ -54,7 +55,7 @@ export function ruleTags(rules: AutoRules | null | undefined, opts: { topN?: num
     tags.push({ label: '评分', value: `≥ ${r.min_rating}` })
     if (r.block_unrated) tags.push({ label: '拦截无评分', title: '还没有豆瓣评分的条目也不建订阅' })
   }
-  const topN = r.auto_top_n || opts.topN || 0
+  const topN = Object.prototype.hasOwnProperty.call(rules ?? {}, 'auto_top_n') ? Number(r.auto_top_n) || 0 : opts.topN || 0
   if (topN > 0) tags.push({ label: '前', value: String(topN), suffix: '名', title: `只处理榜单前 ${topN} 名` })
   if (r.media === 'movie') tags.push({ label: '仅电影' })
   else if (r.media === 'tv') tags.push({ label: '仅剧集' })
@@ -67,7 +68,7 @@ export function ruleTags(rules: AutoRules | null | undefined, opts: { topN?: num
   if (r.strict_meta === false && needsMeta(r)) tags.push({ label: '详情缺失时放行', title: '抓不到条目详情时，类型 / 年份 / 类型标签规则直接放行' })
   if (!tags.length) tags.push({ label: '无过滤 · 新上榜条目都会建订阅', none: true })
   if (r.region) {
-    tags.push({ label: '地区', value: REGION_LABELS[r.region] ?? r.region, off: true, title: '后端不支持按地区过滤，这条规则不生效' })
+    tags.push({ label: '地区', value: REGION_LABELS[r.region] ?? r.region, off: true, title: '旧地区标记仅展示，不参与筛选' })
   }
   return tags
 }
@@ -186,11 +187,57 @@ export function backfillToast(r: BackfillResult): { tone: 'success' | 'warn' | '
   const range = `第 ${start + 1}–${start + (Number(r.fetched) || 0)} 名`
   const ok = Number(r.created_ok) || 0
   const fail = Number(r.created_fail) || 0
-  const skipped = Number(r.skipped) || 0
-  const already = Number(r.already) || 0
-  if (already && !ok && !fail && !skipped) return { tone: 'success', text: `${range}：都已建过订阅` }
-  const parts = [ok && `订阅成功 ${ok} 个`, fail && `失败 ${fail} 个`, skipped && `不符合规则 ${skipped} 个`, already && `之前已建过 ${already} 个`].filter(Boolean)
-  return { tone: fail ? 'warn' : 'success', text: `${range}：${parts.length ? parts.join('，') : '没有符合规则的条目'}` }
+  const skipped = Number(r.rule_rejected ?? r.skipped) || 0
+  const already = Number(r.already_subscribed ?? r.already) || 0
+  const pending = Number(r.metadata_pending) || 0
+  if (already && !ok && !fail && !skipped && !pending) return { tone: 'success', text: `${range}：都已建过订阅` }
+  const parts = [ok && `订阅成功 ${ok} 个`, fail && `失败 ${fail} 个`, skipped && `不符合规则 ${skipped} 个`, already && `之前已建过 ${already} 个`, pending && `待补资料 ${pending} 个，符合条件后由后续轮询尝试`].filter(Boolean)
+  return { tone: fail || pending ? 'warn' : 'success', text: `${range}：${parts.length ? parts.join('，') : '没有符合规则的条目'}` }
+}
+
+/** 0 是有效版本；缺少版本的旧响应保持兼容，由服务端拒绝没有前置条件的写入。 */
+export function subscriptionPrecondition(sub: Subscription | null): SubscriptionPrecondition | undefined {
+  if (sub?.rules_version == null) return undefined
+  return { expected_version: sub.rules_version, ...(sub.generation != null ? { expected_generation: sub.generation } : {}) }
+}
+
+/** 秒级 UTC 时间戳按全站既有的浏览器本地时间显示。 */
+export function hotlistTimestamp(ts: number | string | null | undefined): string {
+  if (!ts) return '—'
+  const n = Number(ts)
+  return formatDateTime(Number.isFinite(n) ? (n < 1e12 ? n * 1000 : n) : ts)
+}
+
+export function pendingReason(reason?: string): string {
+  if (!reason) return '资料尚未补齐，暂时无法判断是否符合规则'
+  const fields: Record<string, string> = { year: '年份', media_type_hint: '电影或剧集类型', tags: '类型标签' }
+  const missing = [...reason.matchAll(/missing:([a-z_]+)/g)].map(m => fields[m[1]]).filter(Boolean)
+  if (missing.length) return `缺少${missing.join('、')}资料，暂时无法判断是否符合规则`
+  if (/captcha|blocked|rate_limit|cooldown|403|429/.test(reason)) return '资料来源暂时限制访问，等待后续重试'
+  if (/uncertain/.test(reason)) return '上次订阅结果尚未确认，需要核对后再重试'
+  if (/budget_exhausted/.test(reason)) return '多次订阅未成功，需要人工核对后再处理'
+  return '资料获取或订阅处理尚未完成，等待后续重试'
+}
+
+/** 与 config_validation.validate_auto_rules 的数字范围和黑白名单冲突校验保持一致。 */
+export function ruleValidationErrors(rules: AutoRules): string[] {
+  const errors: string[] = []
+  const validNumber = (value: unknown, min: number, max: number, integer = false) => {
+    const n = Number(value)
+    return typeof value !== 'boolean' && (typeof value === 'number' || (typeof value === 'string' && value.trim() !== '')) && Number.isFinite(n) && n >= min && n <= max && (!integer || Number.isInteger(n))
+  }
+  if (rules.min_rating != null && !validNumber(rules.min_rating, 0, 10)) errors.push('评分必须在 0–10 之间')
+  if (rules.auto_top_n != null && !validNumber(rules.auto_top_n, 1, 100, true)) errors.push('前 N 名必须是 1–100 的整数')
+  if ([rules.year_min, rules.year_max].some(v => v != null && !validNumber(v, 1, 9999, true))) errors.push('年份必须是 1–9999 的整数')
+  if (rules.year_min != null && rules.year_max != null && Number(rules.year_min) > Number(rules.year_max)) errors.push('起始年份不能晚于结束年份')
+  for (const [white, black, name] of [[rules.kw_white, rules.kw_black, '标题'], [rules.tag_white, rules.tag_black, '类型']] as const) {
+    // 上下转换展开 ß / 连字等大小写等价形式；保留没有大写对应的土耳其语 dotless i。
+    const folded = (v: string) => v.split('ı').map(part => part.toUpperCase().toLowerCase()).join('ı')
+    const blocked = new Set(list(black).map(folded))
+    if (list(white).some(v => blocked.has(folded(v)))) errors.push(`${name}黑白名单不能包含相同关键词`)
+  }
+  if (rules.media != null && !['movie', 'tv'].includes(rules.media)) errors.push('类型只能选择电影或剧集')
+  return errors
 }
 
 /** 从暂停恢复的提示：暂停期间上榜、还没建订阅的有几个就说几个，并指向补抓（后端已把游标退回第 1 名时说明从头补） */
@@ -292,7 +339,7 @@ const sameWords = (a: unknown, b: unknown) => JSON.stringify([...list(a)].sort()
 export function ruleDiff(sub: Subscription, defaults: AutoRules | null | undefined): RuleDiffRow[] {
   const cur = normalizeRules(sub.filters?.auto_rules)
   const next = normalizeRules(defaults)
-  const curTopN = cur.auto_top_n || Number(sub.filters?.top_n) || null
+  const curTopN = Object.prototype.hasOwnProperty.call(sub.filters?.auto_rules ?? {}, 'auto_top_n') ? cur.auto_top_n || null : Number(sub.filters?.top_n) || null
   const rows: RuleDiffRow[] = []
   const push = (label: string, same: boolean, from: string, to: string) => {
     if (!same) rows.push({ label, from, to })

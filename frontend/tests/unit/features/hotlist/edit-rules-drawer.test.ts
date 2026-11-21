@@ -37,6 +37,67 @@ afterEach(() => {
 })
 
 describe('EditRulesDrawer', () => {
+  it('明确不限 auto_top_n:null 不读取残留旧 top_n，保存其他规则时清掉旧名次限制', async () => {
+    const w = mountDrawer({ ...SUB, filters: { top_n: 50, auto_rules: { min_rating: 7, auto_top_n: null } } })
+    expect((w.get('#editTopN').element as HTMLSelectElement).value).toBe('')
+    await w.get('#editMinRating').setValue('9')
+    await saveBtn(w).trigger('click')
+    expect(patchOf(w).top_n).toBeNull()
+    expect(patchOf(w).auto_rules).not.toHaveProperty('auto_top_n')
+  })
+
+  it('保留的不可编辑标签存在冲突时说明原因，不让禁用保存变成无提示', async () => {
+    const w = mountDrawer({ ...SUB, filters: { auto_rules: { tag_white: ['动画'], tag_black: ['动画'] } } })
+    await w.get('#editMinRating').setValue('9')
+    expect(saveBtn(w).attributes('disabled')).toBeDefined()
+    expect(w.text()).toContain('类型黑白名单不能包含相同关键词')
+    expect(w.text()).toContain('Telegram')
+  })
+
+  it('列表同内容刷新不覆盖草稿；服务器改变规则或删除重建也保留打开时的完整快照与零版本', async () => {
+    const sub = { ...SUB, rules_version: 0, generation: 'original' }
+    const w = mountDrawer(sub)
+    await w.get('#editMinRating').setValue('9')
+    await w.setProps({ sub: { ...sub, filters: structuredClone(sub.filters) } })
+    expect((w.get('#editMinRating').element as HTMLSelectElement).value).toBe('9')
+    expect(w.get('.er-dirty').isVisible()).toBe(true)
+    await w.setProps({ sub: { ...sub, rules_version: 4, generation: 'recreated', filters: { auto_rules: { min_rating: 8, tag_white: ['新标签'] } } } })
+    await saveBtn(w).trigger('click')
+    expect(patchOf(w).auto_rules).toEqual({ min_rating: 9, auto_top_n: 10, tag_white: ['动画'], region: 'jp' })
+    expect(w.emitted('save')!.at(-1)![1]).toEqual({ expected_version: 0, expected_generation: 'original' })
+  })
+
+  it('同一订阅未修改时更新快照；切换会话或关闭重开重新初始化', async () => {
+    const w = mountDrawer()
+    const fresh = { ...SUB, rules_version: 2, generation: 'g', filters: { auto_rules: { min_rating: 8 } } }
+    await w.setProps({ sub: fresh })
+    expect((w.get('#editMinRating').element as HTMLSelectElement).value).toBe('8')
+    await w.get('#editMinRating').setValue('9')
+    await w.setProps({ sub: { ...fresh, chat_id: 456 } })
+    expect((w.get('#editMinRating').element as HTMLSelectElement).value).toBe('8')
+  })
+
+  it('无效年份区间禁用保存并说明修正方式', async () => {
+    const w = mountDrawer()
+    await w.get('#editYearMin').setValue('2024')
+    await w.get('#editYearMax').setValue('2020')
+    expect(saveBtn(w).attributes('disabled')).toBeDefined()
+    expect(w.text()).toContain('起始年份不能晚于结束年份')
+    await saveBtn(w).trigger('click')
+    expect(w.emitted('save')).toBeUndefined()
+  })
+
+  it('保存冲突保留草稿并提供需要确认的重新加载入口', async () => {
+    const w = mountDrawer()
+    await w.get('#editMinRating').setValue('9')
+    await w.setProps({ saveError: '规则已变化，草稿已保留', conflict: true })
+    expect((w.get('#editMinRating').element as HTMLSelectElement).value).toBe('9')
+    expect(w.text()).toContain('草稿已保留')
+    expect(saveBtn(w).attributes('disabled')).toBeDefined()
+    await w.get('[data-action="reload-rules"]').trigger('click')
+    expect(w.emitted('reload')).toHaveLength(1)
+  })
+
   it('表单按订阅当前生效的规则初始化：前 N 名取旧 top_n 兜底；没改动不能保存', () => {
     const w = mountDrawer()
     expect((w.find('#editMinRating').element as HTMLSelectElement).value).toBe('7')

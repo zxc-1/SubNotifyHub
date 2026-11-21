@@ -47,7 +47,8 @@ export interface Snapshot {
 /** douban_hotlist/rules.py read_auto_rules 认的键；region 后端不读（保留旧数据，界面标「不生效」） */
 export interface AutoRules {
   min_rating?: number
-  auto_top_n?: number
+  /** null 明确不限；只有没有这个键时才读旧 top_n。 */
+  auto_top_n?: number | null
   year_min?: number
   year_max?: number
   media?: 'movie' | 'tv'
@@ -82,7 +83,28 @@ export interface Subscription {
   filters?: SubscriptionFilters
   /** 后端按 read_paused 算好的暂停状态（list 接口返回） */
   paused?: boolean
+  rules_version?: number
+  generation?: string
+  status?: SubscriptionStatus
   [key: string]: unknown
+}
+
+export interface SubscriptionStatus {
+  fetched?: number
+  already_subscribed?: number
+  rule_rejected?: number
+  metadata_pending?: number
+  created_ok?: number
+  created_fail?: number
+  last_subscription_success?: number | string | null
+  next_retry_ts?: number | string | null
+  reason?: string
+  pending_count?: number
+}
+
+export interface SubscriptionPrecondition {
+  expected_version: number
+  expected_generation?: string
 }
 
 export interface HotlistListPayload {
@@ -139,6 +161,9 @@ export interface BackfillResult {
   skipped?: number
   /** 之前已建成功、这次跳过的（重走同一段名次时不再调 MediaHelp） */
   already?: number
+  already_subscribed?: number
+  rule_rejected?: number
+  metadata_pending?: number
   /** 从中间起抓到了榜单末尾：游标已回到第 1 名 */
   wrapped?: boolean
   next_cursor?: number
@@ -178,8 +203,9 @@ export function useHotlistApi() {
       list_key: string,
       // 值为 null 的键会被后端删除（用于清掉 top_n 等旧值）
       patch: { [K in keyof SubscriptionFilters]?: SubscriptionFilters[K] | null },
+      expected?: SubscriptionPrecondition,
     ): Promise<MutationResult> {
-      return api.post<MutationResult>(`${PREFIX}/patch`, { chat_id, list_key, patch })
+      return api.post<MutationResult>(`${PREFIX}/patch`, { chat_id, list_key, patch, ...expected })
     },
 
     // 同步执行：一页最多 100 条，每条都要解析豆瓣 → TMDB → 建订阅，默认 15s 超时不够
