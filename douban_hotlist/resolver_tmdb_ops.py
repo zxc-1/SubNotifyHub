@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional, Tuple
 
 from core.logging import get_biz_logger, get_biz_logger_adapter, is_detail_enabled
+from integrations.tmdb_match.search_result import TmdbSearchError
 from ports.stores import get_kv_store_async
 
 from . import resolver_context_ops
@@ -16,6 +17,7 @@ TITLE_MATCH_MIN_COVERAGE = 0.8
 TITLE_MATCH_AMBIGUITY_MARGIN = 0.05
 TITLE_MATCH_MAX_YEAR_DELTA = 1
 TMDB_MATCH_CACHE_VERSION = "v2"
+TMDB_TITLE_MATCH_CACHE_VERSION = "v3"
 
 
 def normalize_tmdb_prefer_media_type(prefer_media_type: str) -> str:
@@ -108,7 +110,7 @@ async def resolve_tmdb_by_imdb(imdb_id: str, *, prefer_media_type: str = "") -> 
 
 def _build_title_tmdb_cache_key(title: str, *, year: Optional[int], prefer_media_type: str) -> str:
     pref = normalize_tmdb_prefer_media_type(prefer_media_type)
-    return f"hotlist:tmdb:title:{TMDB_MATCH_CACHE_VERSION}:{title.lower()}:{year or 0}:{pref or 'any'}"
+    return f"hotlist:tmdb:title:{TMDB_TITLE_MATCH_CACHE_VERSION}:{title.lower()}:{year or 0}:{pref or 'any'}"
 
 
 async def _read_title_tmdb_cache(
@@ -178,7 +180,11 @@ def _build_title_query_variants(query_title: str) -> List[str]:
 
 async def _search_tmdb_title_variant(search_fn: Any, query_title: str, *, year: Optional[int], fallback: bool = False) -> list[Any]:
     try:
-        return await search_fn(query_title, year=year, limit=12)
+        candidates = await search_fn(query_title, year=year, limit=12)
+        if not getattr(candidates, "complete", True):
+            biz.detail("标题→TMDB 搜索结果不完整，等待重试", query_title=query_title, candidates=len(candidates), errors=getattr(candidates, "errors", ()))
+            raise TmdbSearchError("search_incomplete")
+        return candidates
     except Exception:
         if fallback:
             logger.fail(
