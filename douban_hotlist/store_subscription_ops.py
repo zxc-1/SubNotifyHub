@@ -1,10 +1,16 @@
 from __future__ import annotations
 
 import json
-from typing import Any, Dict, Optional
+import sqlite3
+from collections.abc import Callable
+from typing import Any, Dict, Optional, TypeVar
 
+from .config_state import SubscriptionConflictError, SubscriptionNotFoundError, decode_filters, ensure_state, subscription_metadata
+from .config_validation import SYSTEM_FIELDS, validate_user_filters
 from .store_shared import _db, _now, biz, init_db
 from .utils import canonical_list_url, extract_list_key, normalize_mode
+
+T = TypeVar("T")
 
 
 def _normalize_lookup_key(value: str) -> str:
@@ -20,6 +26,134 @@ def _normalize_identity(list_key: str, list_url: Optional[str] = None) -> tuple[
     return key, url
 
 
+def _legacy_generation(chat_id: int, list_key: str, created_ts: Any) -> str:
+    return f"legacy:{chat_id}:{list_key}:{created_ts}"
+
+
+def _load_locked(c, *, chat_id: int, list_key: str):
+    c.execute("BEGIN IMMEDIATE")
+    row = c.execute(
+        "SELECT filters_json, created_ts, mode FROM douban_hotlist_subscription WHERE chat_id=? AND list_key=? LIMIT 1",
+        (int(chat_id), list_key),
+    ).fetchone()
+    if not row:
+        raise SubscriptionNotFoundError("订阅不存在，可能已被删除")
+    filters = decode_filters(row[0])
+    ensure_state(filters, generation=_legacy_generation(chat_id, list_key, row[1]))
+    return filters, row
+
+
+def _check_expected(filters, expected_version, expected_generation):
+    metadata = subscription_metadata(filters)
+    if expected_version is not None and (
+        isinstance(expected_version, bool) or not isinstance(expected_version, int) or expected_version != metadata["rules_version"]
+    ):
+        raise SubscriptionConflictError("规则已更新，请刷新后重试")
+    if expected_generation is not None and expected_generation != metadata["generation"]:
+        raise SubscriptionConflictError("订阅已重新创建，请刷新后重试")
+
+
+def _save_filters(c, *, chat_id: int, list_key: str, filters: dict[str, Any]) -> None:
+    cursor = c.execute(
+        "UPDATE douban_hotlist_subscription SET filters_json=?, updated_ts=? WHERE chat_id=? AND list_key=?",
+        (json.dumps(filters, ensure_ascii=False, separators=(",", ":"), allow_nan=False), _now(), int(chat_id), list_key),
+    )
+    if cursor.rowcount != 1:
+        raise SubscriptionNotFoundError("订阅不存在，可能已被删除")
+
+
+def mutate_subscription_filters(
+    *,
+    chat_id: int,
+    list_key: str,
+    mutator: Callable[[sqlite3.Connection, dict[str, Any]], T],
+    expected_version: int | None = None,
+    expected_generation: str | None = None,
+) -> T:
+    """Run an internal read/modify/write on one locked connection; never cross await.
+
+    The callback may update pending, baseline or permit state and use the same
+    connection for related rows. System mutations preserve the rules version.
+    Exceptions roll back through the connection-pool context manager.
+    """
+    init_db()
+    lk = _normalize_lookup_key(list_key)
+
+    def work(c):
+        filters, _row = _load_locked(c, chat_id=chat_id, list_key=lk)
+        _check_expected(filters, expected_version, expected_generation)
+        original = subscription_metadata(filters)
+        result = mutator(c, filters)
+        state = ensure_state(filters)
+        state.update(version=original["rules_version"], generation=original["generation"])
+        _save_filters(c, chat_id=chat_id, list_key=lk, filters=filters)
+        return result
+
+    return _db._with_retry(work, retries=2)
+
+
+def patch_subscription_system_filters(*, chat_id: int, list_key: str, patch: Dict[str, Any], expected_generation: str | None = None) -> int:
+    def mutate(_connection, filters):
+        _merge_filters(filters, patch)
+        return subscription_metadata(filters)["rules_version"]
+
+    return mutate_subscription_filters(chat_id=chat_id, list_key=list_key, mutator=mutate, expected_generation=expected_generation)
+
+
+def _merge_filters(filters: dict[str, Any], patch: dict[str, Any]) -> None:
+    for key, value in patch.items():
+        if value is None:
+            filters.pop(key, None)
+        else:
+            filters[key] = value
+
+
+def _apply_user_filters(filters: dict[str, Any], patch: dict[str, Any]) -> None:
+    _merge_filters(filters, patch)
+    if "auto_rules" in patch:
+        filters.pop("top_n", None)
+
+
+def _check_legacy_rule_fields(filters: dict[str, Any], patch: dict[str, Any]) -> None:
+    rules = patch.get("auto_rules") or {}
+    old_rules = filters.get("auto_rules") or {}
+    if "region" in rules and ("region" not in old_rules or rules["region"] != old_rules["region"]):
+        raise ValueError("region 仅兼容旧数据展示，不参与筛选，请使用有效规则字段")
+
+
+def create_subscription(
+    *,
+    chat_id: int,
+    list_key: str,
+    list_url: str | None = None,
+    mode: str = "incremental",
+    filters: Dict[str, Any] | None = None,
+    system_filters: Dict[str, Any] | None = None,
+) -> bool:
+    """Initialize one new subscription and its first-round state atomically."""
+    init_db()
+    lk, lu = _normalize_identity(list_key, list_url)
+    if not lk:
+        raise ValueError("missing list_key")
+    initial = {}
+    _check_legacy_rule_fields(initial, filters or {})
+    _apply_user_filters(initial, validate_user_filters(filters or {}))
+    _merge_filters(initial, system_filters or {})
+    ensure_state(initial)
+
+    def work(c):
+        c.execute("BEGIN IMMEDIATE")
+        ts = _now()
+        cursor = c.execute(
+            """INSERT INTO douban_hotlist_subscription(chat_id,list_key,list_url,mode,filters_json,created_ts,updated_ts)
+               VALUES(?,?,?,?,?,?,?) ON CONFLICT(chat_id,list_key) DO NOTHING""",
+            (int(chat_id), lk, lu, normalize_mode(mode), json.dumps(initial, ensure_ascii=False, allow_nan=False), ts, ts),
+        )
+        return cursor.rowcount == 1
+
+    return bool(_db._with_retry(work, retries=2))
+
+
 def upsert_subscription(
     *,
     chat_id: int,
@@ -27,96 +161,64 @@ def upsert_subscription(
     list_url: Optional[str] = None,
     mode: str = "incremental",
     filters: Optional[Dict[str, Any]] = None,
+    expected_version: int | None = None,
+    expected_generation: str | None = None,
 ) -> None:
-    """Insert/update subscription.
-
-    NOTE: `filters=None` means **preserve existing filters** (so UI toggles aren't wiped when switching mode).
-    Use `filters={}` to explicitly clear filters.
-    """
+    """None preserves filters; {} clears user configuration while preserving state."""
     init_db()
     lk, lu = _normalize_identity(list_key, list_url)
     if not lk:
-        return
+        raise ValueError("missing list_key")
+    normalized = validate_user_filters(filters) if filters is not None else None
     m = normalize_mode(mode)
 
-    eff_filters: Dict[str, Any]
-    if filters is None:
-        try:
-            row = _db._with_retry(
-                lambda c: c.execute(
-                    "SELECT filters_json FROM douban_hotlist_subscription WHERE chat_id=? AND list_key=? LIMIT 1",
-                    (int(chat_id), lk),
-                ).fetchone(),
-                retries=2,
-            )
-            if row and row[0]:
-                eff_filters = json.loads(row[0]) if isinstance(row[0], str) else {}
-                if not isinstance(eff_filters, dict):
-                    eff_filters = {}
-            else:
-                eff_filters = {}
-        except (ValueError, TypeError, json.JSONDecodeError, AttributeError) as e:
-            biz.detail("过滤器读取失败，使用空字典", 聊天ID=chat_id, list_key=lk, 错误=type(e).__name__)
-            eff_filters = {}
-    else:
-        eff_filters = dict(filters or {})
-
-    fj = json.dumps(eff_filters, ensure_ascii=False, separators=(",", ":"))
-    ts = _now()
-
-    def _w(c):
-        c.execute(
-            """
-            INSERT INTO douban_hotlist_subscription(chat_id, list_key, list_url, mode, filters_json, created_ts, updated_ts)
-            VALUES(?,?,?,?,?,?,?)
-            ON CONFLICT(chat_id, list_key) DO UPDATE SET
-                list_url=excluded.list_url,
-                mode=excluded.mode,
-                filters_json=excluded.filters_json,
-                updated_ts=excluded.updated_ts
-            """,
-            (int(chat_id), lk, lu, m, fj, ts, ts),
-        )
-
-    _db._with_retry(_w, retries=2)
-
-
-def patch_subscription_filters(*, chat_id: int, list_key: str, patch: Dict[str, Any]) -> None:
-    """Merge a patch dict into existing filters_json."""
-    init_db()
-    lk = _normalize_lookup_key(list_key)
-    if not lk:
-        return
-
-    def _rw(c):
-        row = c.execute(
-            "SELECT filters_json FROM douban_hotlist_subscription WHERE chat_id=? AND list_key=? LIMIT 1",
-            (int(chat_id), lk),
-        ).fetchone()
-        cur: Dict[str, Any] = {}
-        try:
-            if row and row[0]:
-                cur = json.loads(row[0] or "{}")
-            if not isinstance(cur, dict):
-                cur = {}
-        except (ValueError, TypeError, json.JSONDecodeError) as e:
-            biz.detail("当前过滤器解析失败，使用空字典", 聊天ID=chat_id, list_key=lk, 错误=type(e).__name__)
-            cur = {}
-
-        for k, v in (patch or {}).items():
-            if v is None:
-                cur.pop(str(k), None)
-            else:
-                cur[str(k)] = v
-
-        fj = json.dumps(cur, ensure_ascii=False, separators=(",", ":"))
+    def work(c):
+        c.execute("BEGIN IMMEDIATE")
+        row = c.execute("SELECT filters_json, created_ts, mode FROM douban_hotlist_subscription WHERE chat_id=? AND list_key=?", (int(chat_id), lk)).fetchone()
+        current = decode_filters(row[0]) if row else {}
+        state = ensure_state(current, generation=_legacy_generation(chat_id, lk, row[1]) if row else None)
+        _check_expected(current, expected_version, expected_generation)
+        previous = json.dumps(current, sort_keys=True)
+        if normalized is not None:
+            _check_legacy_rule_fields(current, normalized)
+            for key in list(current):
+                if key not in SYSTEM_FIELDS:
+                    current.pop(key)
+            _apply_user_filters(current, normalized)
+        if row and (previous != json.dumps(current, sort_keys=True) or row[2] != m):
+            state["version"] += 1
         ts = _now()
         c.execute(
-            "UPDATE douban_hotlist_subscription SET filters_json=?, updated_ts=? WHERE chat_id=? AND list_key=?",
-            (fj, ts, int(chat_id), lk),
+            """INSERT INTO douban_hotlist_subscription(chat_id,list_key,list_url,mode,filters_json,created_ts,updated_ts)
+               VALUES(?,?,?,?,?,?,?) ON CONFLICT(chat_id,list_key) DO UPDATE SET
+               list_url=excluded.list_url,mode=excluded.mode,filters_json=excluded.filters_json,updated_ts=excluded.updated_ts""",
+            (int(chat_id), lk, lu, m, json.dumps(current, ensure_ascii=False, allow_nan=False), ts, ts),
         )
 
-    _db._with_retry(_rw, retries=2)
+    _db._with_retry(work, retries=2)
+
+
+def patch_subscription_filters(
+    *, chat_id: int, list_key: str, patch: Dict[str, Any], expected_version: int | None = None, expected_generation: str | None = None
+) -> int:
+    """Apply one validated user patch with compare-and-swap, preserving internal state."""
+    normalized = validate_user_filters(patch)
+    init_db()
+    lk = _normalize_lookup_key(list_key)
+
+    def work(c):
+        filters, _row = _load_locked(c, chat_id=chat_id, list_key=lk)
+        _check_expected(filters, expected_version, expected_generation)
+        _check_legacy_rule_fields(filters, normalized)
+        previous = json.dumps(filters, sort_keys=True)
+        _apply_user_filters(filters, normalized)
+        state = ensure_state(filters)
+        if previous != json.dumps(filters, sort_keys=True):
+            state["version"] += 1
+        _save_filters(c, chat_id=chat_id, list_key=lk, filters=filters)
+        return int(state["version"])
+
+    return _db._with_retry(work, retries=2)
 
 
 def delete_subscription(*, chat_id: int, list_key: str, cleanup: bool = True) -> None:
@@ -186,6 +288,7 @@ def get_subscription(*, chat_id: int, list_key: str) -> Optional[Dict[str, Any]]
         "list_url": row[2],
         "mode": row[3] or "incremental",
         "filters": filters,
+        **subscription_metadata(filters, legacy_generation=_legacy_generation(int(row[0]), str(row[1]), row[5] if len(row) > 5 else "")),
         "created_ts": float(row[5] or 0),
         "updated_ts": float(row[6] or 0),
     }
@@ -229,6 +332,7 @@ def list_subscriptions(*, chat_id: Optional[int] = None) -> list[Dict[str, Any]]
                 "list_url": row[2],
                 "mode": row[3] or "incremental",
                 "filters": filters,
+                **subscription_metadata(filters, legacy_generation=_legacy_generation(int(row[0]), str(row[1]), row[5] if len(row) > 5 else "")),
                 "created_ts": float(row[5] or 0),
                 "updated_ts": float(row[6] or 0),
             }
@@ -260,7 +364,7 @@ def list_subscribers(list_key: str) -> list[Dict[str, Any]]:
     def _r(c):
         return c.execute(
             """
-            SELECT chat_id, list_key, list_url, mode, filters_json
+            SELECT chat_id, list_key, list_url, mode, filters_json, created_ts, updated_ts
             FROM douban_hotlist_subscription WHERE list_key=?
             """,
             (lk,),
@@ -283,6 +387,7 @@ def list_subscribers(list_key: str) -> list[Dict[str, Any]]:
                 "list_url": str(row[2] or ""),
                 "mode": str(row[3] or "incremental"),
                 "filters": filters,
+                **subscription_metadata(filters, legacy_generation=_legacy_generation(int(row[0]), str(row[1]), row[5] if len(row) > 5 else "")),
             }
         )
     return out
