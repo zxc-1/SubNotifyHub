@@ -113,12 +113,25 @@ def _map_json_hotlist_item(idx: int, payload: dict[str, Any]) -> Optional[Hotlis
     return _map_api_hotlist_item(start=0, idx=idx, payload=payload)
 
 
-def _parse_hotlist_items_from_next_data(html: str) -> tuple[list[HotlistItem], str]:
+def _next_data_collection_root(html: str) -> Optional[dict[str, Any]]:
     data = _find_next_data_json(html or "")
     if not isinstance(data, dict):
+        return None
+    root = _resolve_next_data_root(data)
+    if root.get("error") or root.get("errors") or root.get("code") not in (None, 0, 200):
+        raise DoubanFetchError("invalid_payload")
+    if not {"items", "subject_collection_items"}.intersection(root):
+        if "subject_collection" in root:
+            raise DoubanFetchError("invalid_payload")
+        return None
+    return root
+
+
+def _parse_hotlist_items_from_next_data(html: str) -> tuple[list[HotlistItem], str]:
+    root = _next_data_collection_root(html)
+    if root is None:
         return [], ""
 
-    root = _resolve_next_data_root(data)
     # An explicit collection items container distinguishes a list from incidental links.
     raw = _iter_api_raw_items(root)
     items: list[HotlistItem] = []
@@ -184,8 +197,8 @@ class _HotlistHTMLParser(HTMLParser):
 
 
 def _parse_hotlist_items_from_html(html: str) -> list[HotlistItem]:
-    data = _find_next_data_json(html or "")
-    if isinstance(data, dict) and not _iter_api_raw_items(_resolve_next_data_root(data)):
+    root = _next_data_collection_root(html)
+    if root is not None and not _iter_api_raw_items(root):
         return []
     document = _HotlistHTMLParser()
     document.feed(html or "")

@@ -143,6 +143,8 @@ async def _refresh_subject(sid: str) -> Dict[str, Any]:
     async def refresh() -> Dict[str, Any]:
         previous = _normalize_meta(await _cache_read(f"hotlist:meta:{sid}"))
         parsed = parse_subject_meta(await fetch_subject_html(sid))
+        # A queued/fetching request may cross the independently recorded AKA expiry.
+        previous = _normalize_meta(previous)
         known = set(previous["known_fields"])
         sources = dict(previous["field_sources"])
         for field in parsed["known_fields"]:
@@ -157,8 +159,12 @@ async def _refresh_subject(sid: str) -> Dict[str, Any]:
         previous["fetched_at"] = time.time()
         previous["refresh_after"] = time.time() + ttl
         await _cache_write(f"hotlist:meta:{sid}", previous, ttl)
-        if "aka" in known:
-            await _cache_write(f"hotlist:aka:{sid}", {"schema_version": 2, "known": True, "aka": previous["aka"]}, 30 * 24 * 3600 if previous["aka"] else 300)
+        if "aka" in parsed["known_fields"]:
+            await _cache_write(
+                f"hotlist:aka:{sid}",
+                {"schema_version": 2, "known": True, "aka": previous["aka"], "refresh_after": previous["aka_refresh_after"]},
+                30 * 24 * 3600 if previous["aka"] else 300,
+            )
         if previous["imdb_id"]:
             await _cache_write(f"hotlist:imdb:{sid}", previous["imdb_id"], 90 * 24 * 3600)
         return previous
@@ -191,8 +197,11 @@ async def resolve_subject_aka(subject_id: str) -> List[str]:
     if isinstance(cached, list) and cached and all(isinstance(value, str) for value in cached):
         return _uniq(cached)
     if isinstance(cached, dict) and cached.get("schema_version") == 2 and cached.get("known") is True and isinstance(cached.get("aka"), list):
-        return _uniq(cached["aka"])
-    if _recent_document(meta):
+        expires = cached.get("refresh_after", meta.get("aka_refresh_after"))
+        if expires is None or (isinstance(expires, (int, float)) and time.time() < expires):
+            return _uniq(cached["aka"])
+    expired_aka = meta.get("aka_refresh_after", float("inf")) <= time.time()
+    if _recent_document(meta) and not expired_aka:
         return []
     return (await _refresh_subject(sid))["aka"]
 

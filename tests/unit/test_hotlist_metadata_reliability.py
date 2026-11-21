@@ -178,6 +178,41 @@ def test_valid_dom_list_uses_explicit_item_fields_and_single_quoted_links():
     assert [(item.subject_id, item.title, item.year, item.media_type) for item in result.items] == [("12345", "Example", 2026, "tv")]
 
 
+@pytest.mark.parametrize(
+    "data",
+    [
+        {"subject": {"id": "12345", "name": "Unrelated"}},
+        {"props": {"pageProps": {"hydration": {"theme": "dark"}}}},
+    ],
+)
+def test_unrelated_next_data_preserves_valid_dom_collection(data):
+    script = '<script id="__NEXT_DATA__">' + json.dumps(data) + "</script>"
+    dom = "<ul class='subject-list'><li><a href='https://movie.douban.com/subject/12345/' data-year='2026' data-type='tv'>Example</a></li></ul>"
+    result = parser.parse_hotlist_page("https://m.douban.com/subject_collection/movie_hot", script + dom)
+    assert [(item.subject_id, item.year, item.media_type) for item in result.items] == [("12345", 2026, "tv")]
+    with pytest.raises(Exception, match="invalid_payload"):
+        parser.parse_hotlist_page("https://m.douban.com/subject_collection/movie_hot", script)
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        {"items": {}},
+        {"items": [None]},
+        {"items": [{"id": "12345"}]},
+        {"subject_collection": {"title": "Broken"}},
+        {"code": 500},
+        {"error": "upstream failure"},
+        {"code": 500, "items": []},
+    ],
+)
+def test_invalid_next_collection_or_explicit_error_cannot_be_masked_by_dom(data):
+    script = '<script id="__NEXT_DATA__">' + json.dumps(data) + "</script>"
+    dom = '<ul class="subject-list"><li><a href="https://movie.douban.com/subject/12345/">Example</a></li></ul>'
+    with pytest.raises(Exception, match="invalid_payload"):
+        parser.parse_hotlist_page("https://m.douban.com/subject_collection/movie_hot", script + dom)
+
+
 def test_collection_structure_does_not_make_outside_recommendations_trustworthy():
     html = '<ul class="subject-list"></ul><footer><a href="https://movie.douban.com/subject/12345/">Try this</a></footer>'
     with pytest.raises(Exception, match="invalid_payload"):
@@ -291,3 +326,80 @@ async def test_explicit_empty_aka_is_refreshed_after_300_seconds_even_with_compl
     data.pop("hotlist:aka:12345")
     assert await subject.resolve_subject_aka("12345") == ["Example"]
     assert fetch.await_count == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("refresh_at", [200.0, 401.0])
+async def test_refreshing_other_fields_does_not_extend_empty_aka_or_revive_expired_aka(monkeypatch, refresh_at):
+    from core.storage.blob_store import AsyncMemoryKVStore
+
+    now = [100.0]
+    store = AsyncMemoryKVStore()
+    monkeypatch.setattr(subject, "get_kv_store_async", lambda: store)
+    monkeypatch.setattr(subject.time, "time", lambda: now[0])
+    full = '<meta property="og:type" content="movie"><div id="info"><span class="year">(2026)</span>'
+    full += '<span property="v:genre">剧情</span>IMDb: tt1234567<br/>又名:<br/></div>'
+    initial = full.replace("IMDb: tt1234567<br/>", "") if refresh_at < 400 else full
+    fetch = AsyncMock(side_effect=[initial, full.replace("又名:<br/>", ""), full.replace("又名:<br/>", "又名: Example<br/>")])
+    monkeypatch.setattr(subject, "fetch_subject_html", fetch)
+    assert await subject.resolve_subject_aka("12345") == []
+    cached = await store.get_json("hotlist:meta:12345")
+    assert cached["aka_refresh_after"] == 400
+    now[0] = refresh_at
+    meta = await subject.resolve_subject_meta("12345", required_fields={"imdb_id" if refresh_at < 400 else "aka"})
+    assert meta["imdb_id"] == "tt1234567" and meta["aka_refresh_after"] == 400
+    assert ("aka" in meta["known_fields"]) is (refresh_at < 400)
+    now[0] = max(401.0, refresh_at + 1)
+    assert await store.get_json("hotlist:aka:12345") is None
+    assert await subject.resolve_subject_aka("12345") == ["Example"]
+    assert fetch.await_count == 3
+
+
+@pytest.mark.asyncio
+async def test_expired_standalone_aka_cannot_restore_known_meta_after_unrelated_refresh(monkeypatch):
+    now = [100.0]
+    data = {}
+    store = SimpleNamespace(get_json=AsyncMock(side_effect=data.get), set_json=AsyncMock(side_effect=lambda k, v, **kw: data.update({k: v})))
+    monkeypatch.setattr(subject, "get_kv_store_async", lambda: store)
+    monkeypatch.setattr(subject.time, "time", lambda: now[0])
+    full = '<meta property="og:type" content="movie"><div id="info"><span class="year">(2026)</span>'
+    full += '<span property="v:genre">剧情</span>IMDb: tt1234567<br/>又名:<br/></div>'
+    fetch = AsyncMock(
+        side_effect=[full.replace("IMDb: tt1234567<br/>", ""), full.replace("又名:<br/>", ""), full.replace("又名:<br/>", "又名: Recovered<br/>")]
+    )
+    monkeypatch.setattr(subject, "fetch_subject_html", fetch)
+    assert await subject.resolve_subject_aka("12345") == []
+    now[0] = 200
+    await subject.resolve_subject_meta("12345", required_fields={"imdb_id"})
+    now[0] = 401
+    # This store keeps expired payloads visible so the reader must enforce the recorded deadline.
+    assert data["hotlist:aka:12345"]["refresh_after"] == 400
+    assert await subject.resolve_subject_aka("12345") == ["Recovered"]
+    assert fetch.await_count == 3
+
+
+@pytest.mark.asyncio
+async def test_aka_expiring_during_other_field_fetch_is_not_merged_as_known(monkeypatch):
+    now = [100.0]
+    data = {}
+    store = SimpleNamespace(get_json=AsyncMock(side_effect=data.get), set_json=AsyncMock(side_effect=lambda k, v, **kw: data.update({k: v})))
+    monkeypatch.setattr(subject, "get_kv_store_async", lambda: store)
+    monkeypatch.setattr(subject.time, "time", lambda: now[0])
+    full = '<meta property="og:type" content="movie"><div id="info"><span class="year">(2026)</span>'
+    full += '<span property="v:genre">剧情</span>IMDb: tt1234567<br/>又名:<br/></div>'
+    calls = []
+
+    async def fetch(sid):
+        calls.append(sid)
+        if len(calls) == 1:
+            return full.replace("IMDb: tt1234567<br/>", "")
+        now[0] = 401
+        return full.replace("又名:<br/>", "")
+
+    monkeypatch.setattr(subject, "fetch_subject_html", fetch)
+    assert await subject.resolve_subject_aka("12345") == []
+    now[0] = 399
+    meta = await subject.resolve_subject_meta("12345", required_fields={"imdb_id"})
+    assert meta["imdb_id"] == "tt1234567" and meta["aka_refresh_after"] == 400
+    assert "aka" not in meta["known_fields"]
+    assert data["hotlist:aka:12345"]["refresh_after"] == 400
