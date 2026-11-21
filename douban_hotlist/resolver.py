@@ -14,6 +14,7 @@ from core.logging import get_biz_logger, get_biz_logger_adapter, is_detail_enabl
 
 from . import resolver_context_ops, resolver_subscription_ops, resolver_tmdb_ops
 from .flow_types import HotlistResolveContext
+from .parser_hotlist_ops import _trusted_media_type, _trusted_year
 
 logger = get_biz_logger_adapter(__name__)
 biz = get_biz_logger(__name__)
@@ -28,6 +29,8 @@ def _aka_confirms_season(aka_list: List[str], season: int) -> bool:
 
 
 async def resolve_subject_meta(subject_id: str, *, required_fields: set[str] | None = None) -> Dict[str, Any]:
+    if required_fields is None:
+        return await resolver_context_ops.resolve_subject_meta(subject_id)
     return await resolver_context_ops.resolve_subject_meta(subject_id, required_fields=required_fields)
 
 
@@ -199,8 +202,10 @@ def _build_resolve_context(
     source_tag: Optional[str],
     source_label: Optional[str],
     source_value: Optional[str],
+    year_hint: Optional[int] = None,
+    media_type_hint: Optional[str] = None,
 ) -> HotlistResolveContext:
-    return resolver_context_ops.build_resolve_context(
+    ctx = resolver_context_ops.build_resolve_context(
         subject_id,
         title_hint=title_hint,
         prefer_media_type=prefer_media_type,
@@ -208,6 +213,11 @@ def _build_resolve_context(
         source_label=source_label,
         source_value=source_value,
     )
+    ctx.year_hint = _trusted_year(year_hint)
+    ctx.media_type_hint = _trusted_media_type(media_type_hint) or ""
+    if ctx.media_type_hint and not ctx.prefer_media_type:
+        ctx.prefer_media_type = ctx.media_type_hint
+    return ctx
 
 
 def _log_resolve_start(ctx: HotlistResolveContext) -> None:
@@ -215,7 +225,17 @@ def _log_resolve_start(ctx: HotlistResolveContext) -> None:
 
 
 async def _load_resolve_meta(ctx: HotlistResolveContext, *, detail: bool) -> Optional[int]:
-    return await resolver_context_ops.load_resolve_meta(ctx, detail=detail)
+    if ctx.year_hint is not None and ctx.media_type_hint and _expected_title(ctx):
+        ctx.meta = {"year": ctx.year_hint, "media_type_hint": ctx.media_type_hint, "known_fields": ["year", "media_type_hint"]}
+        return ctx.year_hint
+    year = await resolver_context_ops.load_resolve_meta(ctx, detail=detail)
+    if ctx.year_hint is not None:
+        ctx.meta["year"] = ctx.year_hint
+        year = ctx.year_hint
+    if ctx.media_type_hint:
+        ctx.meta["media_type_hint"] = ctx.media_type_hint
+        ctx.prefer_media_type = ctx.media_type_hint
+    return year
 
 
 async def _maybe_confirm_suffix_season(ctx: HotlistResolveContext) -> None:
@@ -231,6 +251,9 @@ def _log_imdb_title_mismatch(ctx: HotlistResolveContext, tmdb_payload: Dict[str,
 
 
 async def _resolve_tmdb_from_imdb(ctx: HotlistResolveContext, *, detail: bool) -> None:
+    # 完整的豆瓣身份足够走严格标题匹配，无须再为可选 IMDb 抓详情。
+    if not ctx.meta.get("imdb_id") and _expected_title(ctx) and _trusted_year(ctx.meta.get("year")) and _trusted_media_type(ctx.meta.get("media_type_hint")):
+        return
     await resolver_tmdb_ops.resolve_tmdb_from_imdb(ctx, detail=detail)
 
 
@@ -258,6 +281,8 @@ async def resolve_and_subscribe(
     source_tag: Optional[str] = None,
     source_label: Optional[str] = None,
     source_value: Optional[str] = None,
+    year_hint: Optional[int] = None,
+    media_type_hint: Optional[str] = None,
 ) -> Tuple[bool, str]:
     """Resolve a Douban subject to TMDB and create MediaHelp subscription."""
     ctx = _build_resolve_context(
@@ -267,11 +292,15 @@ async def resolve_and_subscribe(
         source_tag=source_tag,
         source_label=source_label,
         source_value=source_value,
+        year_hint=year_hint,
+        media_type_hint=media_type_hint,
     )
     if not ctx.subject_id:
         return False, "empty_subject_id"
-    if ctx.season_hint and ctx.prefer_media_type == "movie":
+    if ctx.season_hint and (ctx.prefer_media_type == "movie" or ctx.media_type_hint == "movie"):
         return False, "media_type_season_conflict"
+    if ctx.media_type_hint and ctx.prefer_media_type != ctx.media_type_hint:
+        return False, "media_type_hint_conflict"
 
     detail = is_detail_enabled()
     _log_resolve_start(ctx)

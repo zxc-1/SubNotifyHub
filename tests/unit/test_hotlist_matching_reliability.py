@@ -436,3 +436,135 @@ async def test_resolver_rejects_different_text_before_creation(monkeypatch: pyte
     assert created == []
     assert reason == ("title_mismatch" if cached else "no_imdb_no_title_match")
     assert bool(search_calls) is not cached
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("with_hints", [False, True])
+async def test_trusted_movie_identity_reaches_title_matching_without_implicit_imdb_request(
+    monkeypatch: pytest.MonkeyPatch, store: MemoryStore, with_hints: bool
+) -> None:
+    from douban_hotlist.request_control import DoubanFetchError
+    from integrations.tmdb_match import tmdb_match_api
+
+    if not with_hints:
+        store.values["hotlist:meta:1"] = {"year": 2026, "media_type_hint": "movie"}
+    requests, searched, created = [], [], []
+
+    async def html(subject_id: str):
+        requests.append(subject_id)
+        raise DoubanFetchError("challenge")
+
+    async def search(query: str, **kwargs: Any):
+        searched.append((query, kwargs.get("year")))
+        return [Candidate(1, "movie", "Unseen Orchid", 2026)]
+
+    async def create(**kwargs: Any):
+        created.append(kwargs)
+        return True, "ok"
+
+    monkeypatch.setattr(resolver_context_ops, "fetch_subject_html", html)
+    monkeypatch.setattr(tmdb_match_api, "search_candidates_multi_via_tmdb", search)
+    monkeypatch.setattr(resolver, "ensure_auto_subscription", create)
+    hints = {"year_hint": 2026, "media_type_hint": "movie"} if with_hints else {}
+    assert await resolver.resolve_and_subscribe("1", title_hint="Unseen Orchid", **hints) == (True, "ok")
+    assert requests == []
+    assert searched == [("Unseen Orchid", 2026)]
+    assert [(row["media_type"], row["tmdb_id"], row["year"]) for row in created] == [("movie", 1, 2026)]
+
+
+@pytest.mark.asyncio
+async def test_untrusted_missing_identity_still_propagates_detail_challenge(monkeypatch: pytest.MonkeyPatch, store: MemoryStore) -> None:
+    from douban_hotlist.request_control import DoubanFetchError
+
+    async def html(subject_id: str):
+        raise DoubanFetchError("challenge")
+
+    monkeypatch.setattr(resolver_context_ops, "fetch_subject_html", html)
+    with pytest.raises(DoubanFetchError, match="challenge"):
+        await resolver.resolve_and_subscribe("1", title_hint="Unseen Orchid")
+
+
+@pytest.mark.asyncio
+async def test_trusted_type_hint_cannot_override_explicit_media_preference(monkeypatch: pytest.MonkeyPatch, store: MemoryStore) -> None:
+    from integrations.tmdb_match import tmdb_match_api
+
+    created = []
+
+    async def search(query: str, **kwargs: Any):
+        return [Candidate(1, "tv", "Unseen Orchid", 2026)]
+
+    async def create(**kwargs: Any):
+        created.append(kwargs)
+        return True, "ok"
+
+    monkeypatch.setattr(tmdb_match_api, "search_candidates_multi_via_tmdb", search)
+    monkeypatch.setattr(resolver, "ensure_auto_subscription", create)
+    ok, reason = await resolver.resolve_and_subscribe("1", title_hint="Unseen Orchid", year_hint=2026, media_type_hint="tv", prefer_media_type="movie")
+    assert ok is False
+    assert "media_type" in reason
+    assert created == []
+
+
+@pytest.mark.asyncio
+async def test_trusted_movie_hint_preserves_season_conflict_reason(store: MemoryStore) -> None:
+    assert await resolver.resolve_and_subscribe("1", title_hint="Unseen Orchid Season 2", year_hint=2026, media_type_hint="movie") == (
+        False,
+        "media_type_season_conflict",
+    )
+
+
+@pytest.mark.asyncio
+async def test_trusted_later_season_keeps_series_identity_and_subscription_year(monkeypatch: pytest.MonkeyPatch, store: MemoryStore) -> None:
+    from integrations.tmdb_match import tmdb_match_api
+
+    searched, created = [], []
+
+    async def html(subject_id: str):
+        raise AssertionError("trusted explicit season does not require subject detail")
+
+    async def search(query: str, **kwargs: Any):
+        searched.append(kwargs.get("year"))
+        return [Candidate(1, "tv", "Unseen Orchid", 2022)]
+
+    async def create(**kwargs: Any):
+        created.append(kwargs)
+        return True, "ok"
+
+    monkeypatch.setattr(resolver_context_ops, "fetch_subject_html", html)
+    monkeypatch.setattr(tmdb_match_api, "search_candidates_multi_via_tmdb", search)
+    monkeypatch.setattr(resolver, "ensure_auto_subscription", create)
+    assert await resolver.resolve_and_subscribe("1", title_hint="Unseen Orchid Season 2", year_hint=2026, media_type_hint="tv") == (True, "ok")
+    assert searched == [None]
+    assert [(row["media_type"], row["tmdb_id"], row["season"], row["year"]) for row in created] == [("tv", 1, 2, 2026)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "candidates",
+    [
+        [Candidate(1, "tv", "Unseen Orchid", 2026)],
+        [Candidate(1, "movie", "Unseen Orchid", 2012)],
+        [Candidate(1, "movie", "Unseen Orchid", 2026), Candidate(2, "movie", "Unseen Orchid", 2026)],
+    ],
+)
+async def test_trusted_list_hints_keep_strict_tmdb_matching(monkeypatch: pytest.MonkeyPatch, store: MemoryStore, candidates: list[Candidate]) -> None:
+    from integrations.tmdb_match import tmdb_match_api
+
+    created = []
+
+    async def html(subject_id: str):
+        raise AssertionError("unnecessary subject request")
+
+    async def search(query: str, **kwargs: Any):
+        return candidates
+
+    async def create(**kwargs: Any):
+        created.append(kwargs)
+        return True, "ok"
+
+    monkeypatch.setattr(resolver_context_ops, "fetch_subject_html", html)
+    monkeypatch.setattr(tmdb_match_api, "search_candidates_multi_via_tmdb", search)
+    monkeypatch.setattr(resolver, "ensure_auto_subscription", create)
+    ok, _ = await resolver.resolve_and_subscribe("1", title_hint="Unseen Orchid", year_hint=2026, media_type_hint="movie")
+    assert ok is False
+    assert created == []
