@@ -13,6 +13,7 @@ from settings.runtime import get_settings
 from . import store
 from .config_state import ensure_state, subscription_metadata
 from .models import HotlistItem
+from .parser_hotlist_ops import _trusted_media_type, _trusted_year
 from .rules import auto_state_pref, read_auto_rules, read_flags, read_paused, read_top_n
 from .store_shared import _now
 
@@ -103,6 +104,53 @@ def update_pending(*, chat_id: int, list_key: str, subject_id: str, patch: dict[
     return store.mutate_subscription_filters(chat_id=chat_id, list_key=list_key, mutator=mutate, expected_generation=expected_generation)
 
 
+def refresh_pending_items(*, chat_id: int, list_key: str, items: list[HotlistItem], expected_generation: str):
+    """Merge newly proven fields without changing admission or retry bookkeeping."""
+    from .evaluation import evaluate_rules
+
+    def mutate(_conn, filters):
+        entries = _pending(filters)
+        rules, top_n = read_auto_rules(filters), read_top_n(filters)
+        for incoming in items:
+            row = entries.get(str(incoming.subject_id))
+            if row is None:
+                continue
+            saved = row["item"]
+            before = HotlistItem(**saved)
+            before.rank = row.get("admitted_rank")
+            old_decision = evaluate_rules(before, rules=rules, fallback_top_n=top_n)
+            changed = False
+            values = incoming.to_dict()
+            values["year"] = _trusted_year(incoming.year)
+            values["media_type"] = _trusted_media_type(incoming.media_type)
+            for field in ("title", "url", "rating", "cover", "year", "media_type"):
+                current = saved.get(field)
+                missing = current is None or current == ""
+                if field == "year":
+                    missing = _trusted_year(current) is None
+                elif field == "media_type":
+                    missing = _trusted_media_type(current) is None
+                if missing and values[field] is not None and values[field] != "":
+                    saved[field] = values[field]
+                    changed = True
+            if not changed:
+                continue
+            after = HotlistItem(**saved)
+            after.rank = row.get("admitted_rank")
+            decision = evaluate_rules(after, rules=rules, fallback_top_n=top_n)
+            # Rank changes and empty fields are not new evaluation evidence.
+            if (
+                decision.status == "reject"
+                or decision.missing_fields < old_decision.missing_fields
+                or before.year != after.year
+                or before.media_type != after.media_type
+            ):
+                row["evidence_pending"] = True
+        _status(filters)
+
+    store.mutate_subscription_filters(chat_id=chat_id, list_key=list_key, mutator=mutate, expected_generation=expected_generation)
+
+
 def remove_pending(*, chat_id: int, list_key: str, subject_id: str, expected_generation: str | None = None):
     def mutate(_conn, filters):
         _pending(filters).pop(subject_id, None)
@@ -119,10 +167,23 @@ def list_due_pending(*, chat_id: int, list_key: str, now: float | None = None) -
     version = sub["rules_version"]
     ts = _now() if now is None else now
     entries = (filters.get("_hotlist_state") or {}).get("pending") or {}
+    legacy_exhausted = {sid for sid, row in entries.items() if row.get("reason") == "create_budget_exhausted" and int(row.get("create_attempts") or 0) < 12}
+    states = store.get_auto_state_bulk(list_key=list_key, subject_ids=legacy_exhausted) if legacy_exhausted else {}
+    pref = auto_state_pref(list_key, read_auto_rules(filters))
+
+    def reconsider_budget(row):
+        sid = str(row["item"]["subject_id"])
+        if sid not in legacy_exhausted:
+            return False
+        evidence = _decode_permit_evidence((states.get(f"{sid}::{pref}") or {}).get("last_reason"))
+        return evidence is None or int(evidence["create_attempts"]) < 12
+
     return [
         copy.deepcopy(row)
         for row in entries.values()
-        if row.get("rules_version") != version
+        if row.get("evidence_pending")
+        or reconsider_budget(row)
+        or row.get("rules_version") != version
         or (row.get("next_retry_ts") is not None and float(row["next_retry_ts"]) <= ts)
         or row.get("reason") in ("paused", "global_auto_off", "auto_off")
     ]
@@ -134,8 +195,48 @@ def shared_success(*, list_key: str, subject_id: str, filters: dict[str, Any]) -
     return bool((states.get(f"{subject_id}::{pref}") or {}).get("last_ok"))
 
 
+def _decode_permit_evidence(reason):
+    try:
+        evidence = json.loads(reason)
+    except (ValueError, TypeError):
+        evidence = None
+    if isinstance(evidence, dict) and evidence.get("hotlist_create_permits_version") == 1:
+        return evidence
+    return None
+
+
+def _permit_evidence(conn, *, list_key, subject_id, pref, shared):
+    """Legacy attempt_count includes metadata failures; only permits prove POSTs."""
+    reason = str(shared[2] or "") if shared else ""
+    evidence = _decode_permit_evidence(reason)
+    if evidence is not None:
+        return evidence
+    attempts = 0
+    for (payload,) in conn.execute("SELECT filters_json FROM douban_hotlist_subscription WHERE list_key=?", (list_key,)):
+        filters = json.loads(payload or "{}")
+        if auto_state_pref(list_key, read_auto_rules(filters)) == pref:
+            row = ((filters.get("_hotlist_state") or {}).get("pending") or {}).get(subject_id) or {}
+            attempts += int(row.get("create_attempts") or 0)
+    return {
+        "hotlist_create_permits_version": 1,
+        "create_attempts": attempts,
+        "legacy_attempt_count": int(shared[1] or 0) if shared else 0,
+        "legacy_reason": reason,
+    }
+
+
 def authorize_pending(
-    *, chat_id: int, list_key: str, subject_id: str, expected_generation: str, expected_version: int, manual: bool, action: str, media_type: str, tmdb_id: int
+    *,
+    chat_id: int,
+    list_key: str,
+    subject_id: str,
+    expected_generation: str,
+    expected_version: int,
+    manual: bool,
+    action: str,
+    media_type: str,
+    tmdb_id: int,
+    expected_item: dict[str, Any] | None = None,
 ) -> str | None:
     def mutate(conn, filters):
         metadata = subscription_metadata(filters)
@@ -144,25 +245,36 @@ def authorize_pending(
         pending = _pending(filters).get(subject_id)
         if pending is None:
             return "pending_missing"
+        if expected_item is not None and pending["item"] != expected_item:
+            return "reevaluate"
         reason = blocked_reason(conn, filters, chat_id=chat_id, list_key=list_key, subject_id=subject_id, manual=manual)
         if reason:
             return reason
         pref = auto_state_pref(list_key, read_auto_rules(filters))
         shared = conn.execute(
-            "SELECT last_ok,attempt_count FROM douban_hotlist_auto_state_v2 WHERE list_key=? AND subject_id=? AND prefer_media_type=?",
+            "SELECT last_ok,attempt_count,last_reason FROM douban_hotlist_auto_state_v2 WHERE list_key=? AND subject_id=? AND prefer_media_type=?",
             (list_key, subject_id, pref),
         ).fetchone()
         if shared and shared[0]:
             return "already_subscribed"
-        if max(int(pending.get("create_attempts") or 0), int(shared[1] or 0) if shared else 0) >= 12:
+        evidence = _permit_evidence(conn, list_key=list_key, subject_id=subject_id, pref=pref, shared=shared)
+        attempts = max(int(pending.get("create_attempts") or 0), int(evidence["create_attempts"]))
+        if attempts >= 12:
+            evidence["create_attempts"] = attempts
+            conn.execute(
+                """INSERT INTO douban_hotlist_auto_state_v2(list_key,subject_id,prefer_media_type,last_try_ts,attempt_count,last_ok,last_reason)
+                VALUES(?,?,?,?,0,0,?) ON CONFLICT(list_key,subject_id,prefer_media_type) DO UPDATE SET last_reason=excluded.last_reason""",
+                (list_key, subject_id, pref, _now(), json.dumps(evidence, ensure_ascii=False)),
+            )
             return "create_budget_exhausted"
+        evidence["create_attempts"] = attempts + 1
         pending["create_attempts"] = int(pending.get("create_attempts") or 0) + 1
         pending["permit"] = {"action": action, "media_type": media_type, "tmdb_id": tmdb_id, "ts": _now(), "rules_version": expected_version}
         conn.execute(
             """INSERT INTO douban_hotlist_auto_state_v2(list_key,subject_id,prefer_media_type,last_try_ts,attempt_count,last_ok,last_reason)
-            VALUES(?,?,?,?,1,0,'submitted') ON CONFLICT(list_key,subject_id,prefer_media_type) DO UPDATE SET
-            attempt_count=attempt_count+1,last_try_ts=excluded.last_try_ts""",
-            (list_key, subject_id, pref, _now()),
+            VALUES(?,?,?,?,1,0,?) ON CONFLICT(list_key,subject_id,prefer_media_type) DO UPDATE SET
+            attempt_count=attempt_count+1,last_try_ts=excluded.last_try_ts,last_reason=excluded.last_reason""",
+            (list_key, subject_id, pref, _now(), json.dumps(evidence, ensure_ascii=False)),
         )
         return None
 
@@ -213,11 +325,17 @@ def finish_pending(
             status["reason"] = reason
         if success:
             pref = prefer_media_type if prefer_media_type is not None else auto_state_pref(list_key, read_auto_rules(filters))
+            shared = conn.execute(
+                "SELECT last_ok,attempt_count,last_reason FROM douban_hotlist_auto_state_v2 WHERE list_key=? AND subject_id=? AND prefer_media_type=?",
+                (list_key, subject_id, pref),
+            ).fetchone()
+            evidence = _permit_evidence(conn, list_key=list_key, subject_id=subject_id, pref=pref, shared=shared)
+            evidence["reason"] = reason
             conn.execute(
                 """INSERT INTO douban_hotlist_auto_state_v2(list_key,subject_id,prefer_media_type,last_try_ts,attempt_count,last_ok,last_reason)
                 VALUES(?,?,?,?,0,1,?) ON CONFLICT(list_key,subject_id,prefer_media_type) DO UPDATE SET
                 last_ok=1,last_reason=excluded.last_reason,next_retry_ts=NULL""",
-                (list_key, subject_id, pref, _now(), reason),
+                (list_key, subject_id, pref, _now(), json.dumps(evidence, ensure_ascii=False)),
             )
             if category == "created_ok":
                 status["last_subscription_success"] = max(float(status.get("last_subscription_success") or 0), _now())

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import sqlite3
 from pathlib import Path
 from typing import Any
@@ -40,7 +41,8 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
             {
                 "subject_collection": {"name": "实时热门电影"},
                 "subject_collection_items": [
-                    {"id": sid, "title": "电影" + sid, "url": f"https://movie.douban.com/subject/{sid}/"} for sid in state["items"][start : start + count]
+                    {"id": sid, "title": "电影" + sid, "url": f"https://movie.douban.com/subject/{sid}/", **state.get("api_fields", {})}
+                    for sid in state["items"][start : start + count]
                 ],
             },
             "",
@@ -48,6 +50,9 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
     async def meta(_sid, **_kwargs):
         return {"year": state["year"], "media_type_hint": "movie", "tags": []}
+
+    async def unavailable_html(*_args, **_kwargs):
+        raise RuntimeError("offline HTML boundary")
 
     async def subscribe(sid, **_kwargs):
         from forward_bridge.subscription_mutation import before_subscription_mutation
@@ -61,6 +66,7 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
     monkeypatch.setattr(backfill_flow, "fetch_hotlist_api_page", fetch)
     monkeypatch.setattr(poll_fetch, "fetch_collection_items", fetch)
+    monkeypatch.setattr(poll_fetch, "fetch_text", unavailable_html)
     monkeypatch.setattr(resolver, "resolve_subject_meta", meta)
     monkeypatch.setattr(backfill_flow, "resolve_subject_meta", meta)
     monkeypatch.setattr(backfill_flow, "resolve_and_subscribe", subscribe)
@@ -701,3 +707,208 @@ async def test_interleaved_round_publication_preserves_current_pending_and_monot
     assert status["next_retry_ts"] == pending()["44"]["next_retry_ts"]
     assert set(status["runs"]) == {"poll", "backfill"}
     assert status["runs"]["backfill"]["metadata_pending"] == 1
+
+
+@pytest.mark.asyncio
+async def test_legacy_metadata_attempts_do_not_exhaust_real_creation_budget(env):
+    sub({"auto_rules": {}})
+    for _ in range(12):
+        store.upsert_auto_state(list_key=KEY, subject_id="42", prefer_media_type="movie", ok=False, reason="no_tmdb")
+    await poll()
+    assert env["created"] == ["42"], "旧资料失败不能消耗真实创建许可"
+    assert pending() == {}
+    state = store.get_auto_state_bulk(list_key=KEY, subject_ids=["42"])["42::movie"]
+    assert state["last_ok"] is True
+    assert state["attempt_count"] == 13, "保留旧诊断计数，真实预算使用独立许可证据"
+    assert "hotlist_create_permits_version" in state["last_reason"], "成功结果也需保留真实许可和旧失败诊断"
+    evidence = json.loads(state["last_reason"])
+    assert evidence["create_attempts"] == 1
+    assert evidence["legacy_attempt_count"] == 12
+    assert evidence["legacy_reason"] == "no_tmdb"
+
+
+def test_real_permit_budget_is_shared_across_users_and_retains_existing_pending_evidence(env):
+    from douban_hotlist import pending_store
+
+    for chat_id, attempts in ((1, 5), (2, 6)):
+        sub({"auto_rules": {}}, chat_id=chat_id)
+        pending_store.put_pending(chat_id=chat_id, list_key=KEY, item=HotlistItem("42", "电影", ""), source="poll")
+        pending_store.update_pending(chat_id=chat_id, list_key=KEY, subject_id="42", patch={"create_attempts": attempts})
+    for _ in range(12):
+        store.upsert_auto_state(list_key=KEY, subject_id="42", prefer_media_type="movie", ok=False, reason="no_tmdb")
+
+    def authorize(chat_id):
+        current = store.get_subscription(chat_id=chat_id, list_key=KEY)
+        return pending_store.authorize_pending(
+            chat_id=chat_id,
+            list_key=KEY,
+            subject_id="42",
+            expected_generation=current["generation"],
+            expected_version=current["rules_version"],
+            manual=False,
+            action="create",
+            media_type="movie",
+            tmdb_id=42,
+        )
+
+    assert authorize(2) is None, "已有 11 次真实许可仍允许第12次"
+    store.patch_subscription_filters(chat_id=1, list_key=KEY, patch={"auto_rules": {"strict_meta": False}})
+    assert authorize(1) == "create_budget_exhausted"
+    assert pending(1)["42"]["create_attempts"] == 5
+    assert pending(2)["42"]["create_attempts"] == 7
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("year,created,reason", [(2026, ["42"], ""), (2019, [], "year_min")])
+async def test_current_trusted_list_evidence_reassesses_pending_during_metadata_backoff(env, monkeypatch, year, created, reason):
+    from douban_hotlist import pending_store
+
+    sub()
+    monkeypatch.setattr(pending_store, "_now", lambda: env["now"])
+    await backfill_flow.run_backfill_next_page(chat_id=1, list_key=KEY)
+    original = pending()["42"]
+    assert original["item"]["year"] is None
+    assert original["next_retry_ts"] > env["now"]
+    env["api_fields"] = {"year": year, "type": "movie"}
+
+    async def unexpected_detail(*_args, **_kwargs):
+        pytest.fail("当前榜单已有足够可信证据，不应再补详情")
+
+    monkeypatch.setattr(resolver, "resolve_subject_meta", unexpected_detail)
+    await poll()
+    assert env["created"] == created
+    assert pending() == {}
+    status = filters()["_hotlist_state"]["status"]
+    assert status["created_ok"] == len(created)
+    assert status["metadata_pending"] == 0
+    assert status["rule_rejected"] == bool(reason)
+    if reason:
+        assert reason in status["reason"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("api_fields", [{}, {"year": "", "type": ""}, {"year": 0}, {"year": None}])
+async def test_empty_list_fields_and_rank_moves_preserve_pending_backoff(env, monkeypatch, api_fields):
+    from douban_hotlist import pending_store
+
+    sub()
+    monkeypatch.setattr(pending_store, "_now", lambda: env["now"])
+    await backfill_flow.run_backfill_next_page(chat_id=1, list_key=KEY)
+    original = pending()["42"]
+    env.update(items=["43", "42"], api_fields=api_fields)
+
+    async def unresolved(*_args, **_kwargs):
+        return False, "no_tmdb"
+
+    monkeypatch.setattr(poll_auto_create, "resolve_and_subscribe", unresolved)
+    await poll()
+    assert pending()["42"] == original
+
+
+@pytest.mark.asyncio
+async def test_new_list_fields_preserve_submitted_retry_backoff_and_admission(env, monkeypatch):
+    from douban_hotlist import pending_store
+
+    sub()
+    monkeypatch.setattr(pending_store, "_now", lambda: env["now"])
+    pending_store.put_pending(chat_id=1, list_key=KEY, item=HotlistItem("42", "原名", "", rank=9), source="backfill")
+    pending_store.update_pending(chat_id=1, list_key=KEY, subject_id="42", patch={"create_attempts": 1, "reason": "uncertain", "next_retry_ts": 9000.0})
+    original = pending()["42"]
+    env["api_fields"] = {"year": 2026, "type": "movie"}
+    await poll()
+    row = pending()["42"]
+    assert row["item"]["year"] == 2026
+    assert row["item"]["media_type"] == "movie"
+    assert row["item"]["title"] == "原名"
+    for field in ("source", "admitted_rank", "admitted_at", "create_attempts", "metadata_attempts", "next_retry_ts", "reason"):
+        assert row[field] == original[field]
+    assert env["created"] == []
+
+
+@pytest.mark.asyncio
+async def test_new_rejecting_list_evidence_during_resolver_is_checked_before_post(env, monkeypatch):
+    from douban_hotlist import pending_store
+
+    sub({"auto_rules": {"year_min": 2020, "strict_meta": False}})
+    entered, release = asyncio.Event(), asyncio.Event()
+    original = poll_auto_create.resolve_and_subscribe
+
+    async def slow(*args, **kwargs):
+        entered.set()
+        await release.wait()
+        return await original(*args, **kwargs)
+
+    monkeypatch.setattr(poll_auto_create, "resolve_and_subscribe", slow)
+    worker = asyncio.create_task(poll())
+    await entered.wait()
+    try:
+        current = store.get_subscription(chat_id=1, list_key=KEY)
+        pending_store.refresh_pending_items(
+            chat_id=1, list_key=KEY, items=[HotlistItem("42", "电影42", "", year=2019, media_type="movie")], expected_generation=current["generation"]
+        )
+    finally:
+        release.set()
+        await worker
+    assert env["created"] == [], "真实POST前必须重查异步解析期间补入的拒绝证据"
+    assert pending() == {}
+    assert filters()["_hotlist_state"]["status"]["rule_rejected"] == 1
+
+
+def test_shared_exhausted_permit_evidence_survives_removing_old_pending(env):
+    from douban_hotlist import pending_store
+
+    for chat_id in (1, 2):
+        sub({"auto_rules": {}}, chat_id=chat_id)
+        pending_store.put_pending(chat_id=chat_id, list_key=KEY, item=HotlistItem("42", "电影", ""), source="poll")
+    pending_store.update_pending(chat_id=1, list_key=KEY, subject_id="42", patch={"create_attempts": 12})
+    current = store.get_subscription(chat_id=2, list_key=KEY)
+
+    def authorize():
+        return pending_store.authorize_pending(
+            chat_id=2,
+            list_key=KEY,
+            subject_id="42",
+            expected_generation=current["generation"],
+            expected_version=current["rules_version"],
+            manual=False,
+            action="create",
+            media_type="movie",
+            tmdb_id=42,
+        )
+
+    assert authorize() == "create_budget_exhausted"
+    pending_store.remove_pending(chat_id=1, list_key=KEY, subject_id="42")
+    assert authorize() == "create_budget_exhausted", "共享已证实预算不能随旧用户待办删除而丢失"
+
+
+def test_list_refresh_preserves_trusted_fields_and_original_admission(env):
+    from douban_hotlist import pending_store
+
+    sub()
+    pending_store.put_pending(
+        chat_id=1, list_key=KEY, item=HotlistItem("42", "原名", "原地址", rating=9.0, rank=8, year=2024, media_type="movie"), source="backfill"
+    )
+    original = pending()["42"]
+    current = store.get_subscription(chat_id=1, list_key=KEY)
+    pending_store.refresh_pending_items(
+        chat_id=1,
+        list_key=KEY,
+        items=[HotlistItem("42", "新名", "新地址", rating=5.0, rank=1, year=2019, media_type="tv")],
+        expected_generation=current["generation"],
+    )
+    assert pending()["42"] == original
+
+
+@pytest.mark.asyncio
+async def test_legacy_false_exhaustion_pending_recovers_without_new_list_evidence(env):
+    from douban_hotlist import pending_store
+
+    sub({"auto_rules": {}})
+    for _ in range(12):
+        store.upsert_auto_state(list_key=KEY, subject_id="42", prefer_media_type="movie", ok=False, reason="no_tmdb")
+    pending_store.put_pending(chat_id=1, list_key=KEY, item=HotlistItem("42", "电影42", "https://movie.douban.com/subject/42/", rank=1), source="poll")
+    pending_store.update_pending(chat_id=1, list_key=KEY, subject_id="42", patch={"reason": "create_budget_exhausted", "next_retry_ts": None})
+    env["failure"] = True
+    await poll()
+    assert env["created"] == ["42"], "旧元数据计数导致的假耗尽必须能从已持久化待办恢复"
+    assert pending() == {}

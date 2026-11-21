@@ -510,6 +510,7 @@ async def run_process_one_list(*, list_key: str, list_url: str, task_registry: A
     # Durable retries do not depend on the current list, snapshot hash, or rank.
     consumed, rounds = {}, {}
     try:
+        state = await _fetch_poll_state(ctx)
         for cfg in ctx.subscribers:
             sub = store.get_subscription(chat_id=cfg.chat_id, list_key=ctx.list_key)
             if not sub:
@@ -517,9 +518,10 @@ async def run_process_one_list(*, list_key: str, list_url: str, task_registry: A
             round_state = new_status_round(sub, "poll")
             rounds[cfg.chat_id] = round_state
             with use_status_round(round_state):
+                if state is not None:
+                    pending_store.refresh_pending_items(chat_id=cfg.chat_id, list_key=ctx.list_key, items=state.items, expected_generation=sub["generation"])
                 results = await consume_due(chat_id=cfg.chat_id, list_key=ctx.list_key, resolver=poll_auto_create.resolve_and_subscribe)
             consumed[cfg.chat_id] = {result["subject_id"] for result in results}
-        state = await _fetch_poll_state(ctx)
         if state is None:
             return
         for chat_id, round_state in rounds.items():

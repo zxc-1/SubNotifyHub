@@ -6,6 +6,7 @@ import asyncio
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 from uuid import uuid4
@@ -14,7 +15,7 @@ from forward_bridge.subscription_coordination import coordination_guard
 from tg_bot.storage import db
 
 from . import pending_store, store
-from .evaluation import evaluate_item
+from .evaluation import evaluate_item, evaluate_rules
 from .models import HotlistItem
 from .rules import auto_state_pref, read_auto_rules, read_top_n
 from .store_shared import biz
@@ -160,7 +161,7 @@ def _blocked(sub, *, subject_id, manual):
     return store.mutate_subscription_filters(chat_id=sub["chat_id"], list_key=sub["list_key"], mutator=read, expected_generation=sub["generation"])
 
 
-async def _resolve(item, sub, *, manual, resolver, source_value):
+async def _resolve(item, sub, *, manual, resolver, source_value, expected_item):
     from forward_bridge.subscription_mutation import observe_subscription_mutations
 
     def authorize(action, media_type, tmdb_id):
@@ -174,6 +175,7 @@ async def _resolve(item, sub, *, manual, resolver, source_value):
             action=action,
             media_type=media_type,
             tmdb_id=tmdb_id,
+            expected_item=expected_item,
         )
 
     with observe_subscription_mutations(authorize) as observation:
@@ -199,8 +201,6 @@ def _precheck(sub, row, *, subject_id, manual, finish):
     blocked = _blocked(sub, subject_id=subject_id, manual=manual)
     if blocked:
         return finish("rule_rejected" if blocked == "ignored" else "metadata_pending", blocked, terminal=blocked == "ignored")
-    if int(row.get("create_attempts") or 0) >= 12:
-        return finish("metadata_pending", "create_budget_exhausted")
     return None
 
 
@@ -229,20 +229,43 @@ def _apply_metadata(item, meta):
         item.media_type = meta.get("media_type_hint")
 
 
-async def _consume_locked(*, chat_id, list_key, subject_id, generation, resolver, manual, source_value):
+def _defer_retry(sub, row, *, subject_id, decision, respect_retry):
+    attempts = int(row.get("create_attempts") or 0)
+    unchanged = row.get("rules_version") == sub["rules_version"]
+    legacy_exhaustion = row.get("reason") == "create_budget_exhausted" and attempts < 12
+    retry = row.get("next_retry_ts")
+    waiting = (
+        respect_retry
+        and unchanged
+        and row.get("reason") not in ("paused", "global_auto_off", "auto_off")
+        and not legacy_exhaustion
+        and (retry is None or float(retry) > pending_store._now())
+    )
+    if not row.get("evidence_pending"):
+        return waiting
+    pending_store.update_pending(
+        chat_id=sub["chat_id"], list_key=sub["list_key"], subject_id=subject_id, patch={"evidence_pending": False}, expected_generation=sub["generation"]
+    )
+    return waiting and attempts > 0 and decision.status != "reject"
+
+
+async def _consume_locked(*, chat_id, list_key, subject_id, generation, resolver, manual, source_value, respect_retry):
+    finish = partial(_finish, chat_id, list_key, subject_id, generation)
     for _ in range(4):
         sub, row = _load_row(chat_id, list_key, subject_id, generation)
         if not sub or not row:
             return {"category": "", "reason": "subscription_changed"}
-
-        def finish(category, reason, **kwargs):
-            return _finish(chat_id, list_key, subject_id, generation, category, reason, **kwargs)
 
         precheck = _precheck(sub, row, subject_id=subject_id, manual=manual, finish=finish)
         if precheck is not None:
             return precheck
         item = HotlistItem(**row["item"])
         item.rank = row.get("admitted_rank")
+        known = evaluate_rules(item, rules=read_auto_rules(sub["filters"]), fallback_top_n=read_top_n(sub["filters"]))
+        if _defer_retry(sub, row, subject_id=subject_id, decision=known, respect_retry=respect_retry):
+            return {"category": "", "reason": "backoff"}
+        if int(row.get("create_attempts") or 0) >= 12 and known.status != "reject":
+            return finish("metadata_pending", "create_budget_exhausted")
         try:
             decision, meta = await evaluate_item(item, rules=read_auto_rules(sub["filters"]), fallback_top_n=read_top_n(sub["filters"]))
         except Exception as exc:
@@ -250,14 +273,14 @@ async def _consume_locked(*, chat_id, list_key, subject_id, generation, resolver
         current, _row = _load_row(chat_id, list_key, subject_id, generation)
         if not current:
             return {"category": "", "reason": "subscription_changed"}
-        if current["rules_version"] != sub["rules_version"]:
+        if current["rules_version"] != sub["rules_version"] or (_row and _row["item"] != row["item"]):
             continue
         if decision.status == "reject":
             return finish("rule_rejected", ",".join(decision.reasons), terminal=True)
         if decision.status == "defer":
             return finish("metadata_pending", ",".join(decision.reasons), metadata_attempt=True, rules_version=sub["rules_version"])
         _apply_metadata(item, meta)
-        ok, reason, submitted = await _resolve(item, sub, manual=manual, resolver=resolver, source_value=source_value)
+        ok, reason, submitted = await _resolve(item, sub, manual=manual, resolver=resolver, source_value=source_value, expected_item=row["item"])
         if reason == "reevaluate":
             continue
         return _resolution_result(sub, ok=ok, reason=reason, submitted=submitted, finish=finish)
@@ -265,12 +288,27 @@ async def _consume_locked(*, chat_id, list_key, subject_id, generation, resolver
 
 
 async def consume_pending(
-    *, chat_id: int, list_key: str, subject_id: str, generation: str, resolver: Resolver, manual: bool = False, source_value: str = ""
+    *,
+    chat_id: int,
+    list_key: str,
+    subject_id: str,
+    generation: str,
+    resolver: Resolver,
+    manual: bool = False,
+    source_value: str = "",
+    respect_retry: bool = False,
 ) -> dict[str, Any]:
     try:
         async with subscription_guard("hotlist_pending", f"{chat_id}:{list_key}:{generation}:{subject_id}"):
             return await _consume_locked(
-                chat_id=chat_id, list_key=list_key, subject_id=subject_id, generation=generation, resolver=resolver, manual=manual, source_value=source_value
+                chat_id=chat_id,
+                list_key=list_key,
+                subject_id=subject_id,
+                generation=generation,
+                resolver=resolver,
+                manual=manual,
+                source_value=source_value,
+                respect_retry=respect_retry,
             )
     except (store.SubscriptionConflictError, store.SubscriptionNotFoundError):
         return {"category": "", "reason": "subscription_changed"}
@@ -296,7 +334,7 @@ async def consume_due(*, chat_id: int, list_key: str, resolver: Resolver, reset:
     results = []
     for row in pending_store.list_due_pending(chat_id=chat_id, list_key=list_key):
         result = await consume_pending(
-            chat_id=chat_id, list_key=list_key, subject_id=row["item"]["subject_id"], generation=sub["generation"], resolver=resolver
+            chat_id=chat_id, list_key=list_key, subject_id=row["item"]["subject_id"], generation=sub["generation"], resolver=resolver, respect_retry=True
         )
         results.append({**result, "subject_id": row["item"]["subject_id"]})
     return results
