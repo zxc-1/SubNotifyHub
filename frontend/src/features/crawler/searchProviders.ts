@@ -33,6 +33,24 @@ function countPlaceholders(url: string): number {
  * 规则镜像后端：name trim 1-24、name/url 禁控制字符、url trim ≤1024、
  * 必须 http(s):// 开头、必须且只能一个 %s，拒 javascript:/data:/file:/空/无或多占位。
  */
+export const MAX_SEARCH_PROVIDERS = MAX_PROVIDERS
+
+/** 与 normalizeSearchProvider 同一套规则，说清楚这一行为什么会被丢掉；合法时返回 null。 */
+export function searchProviderProblem(raw: { name?: unknown; url?: unknown }): string | null {
+  const rawName = typeof raw.name === 'string' ? raw.name : ''
+  const rawUrl = typeof raw.url === 'string' ? raw.url : ''
+  if (CONTROL_CHARS.test(rawName) || CONTROL_CHARS.test(rawUrl)) return '名称或 URL 里有换行等控制字符'
+  const name = rawName.trim()
+  const url = rawUrl.trim()
+  if (name.length < NAME_MIN) return '缺站点名称'
+  if (name.length > NAME_MAX) return `名称最多 ${NAME_MAX} 个字`
+  if (!url) return '缺 URL 模板'
+  if (url.length > URL_MAX) return 'URL 太长'
+  if (!/^https?:\/\//i.test(url)) return 'URL 要以 http:// 或 https:// 开头'
+  if (countPlaceholders(url) !== 1) return 'URL 里要有且只有一个 %s（打开时换成番号）'
+  return null
+}
+
 export function normalizeSearchProvider(raw: unknown): SearchProvider | null {
   if (typeof raw !== 'object' || raw === null) return null
   const obj = raw as Record<string, unknown>

@@ -8,11 +8,18 @@ from datetime import datetime, timedelta, timezone
 from inspect import isawaitable
 from typing import Any, Callable
 
+from services.dedup.core.episode_identity import file_episode_identity, version_key
 from services.dedup.models.clean_plan import CleanPlan, CleanPlanItem, CleanPlanSummary, CleanRequest
 from services.dedup.models.media import MediaFile
 from services.dedup.models.provenance import MediaProvenance
 from services.dedup.services.local_quarantine import LocalQuarantine, QuarantinePolicyError, QuarantinePreview
 from services.dedup.stores.clean_plan_store import CleanPlanStore
+
+# 修复按集分组之前物化的旧快照里，同一部剧的不同集可能还在一个重复组；重新扫描前清理要拦下别的集。
+# 和其它拦截原因一样给错误码，中文由前端 cleanPlanView 的 WARNING_TEXT 翻译。
+_OTHER_EPISODE_WARNING = "DIFFERENT_EPISODE_FROM_KEPT"
+# 认不出集号的文件同样可能是别的集（1x02、裸集号、CD2、花絮）：和保留的文件版本键不同、又不是同一份字节时也拦下。
+_UNVERIFIED_EPISODE_WARNING = "EPISODE_UNVERIFIED_AGAINST_KEPT"
 
 
 class CleanPlanValidationError(ValueError):
@@ -65,6 +72,10 @@ class CleanPlanService:
                 items.append(self._blocked_missing_item(file_id))
                 continue
             provenance = await self._resolver.resolve(file, task_id=request.task_id)
+            episode_warning = await self._episode_block_reason(request.task_id, file)
+            if episode_warning is not None:
+                items.append(self._blocked_episode_item(file, provenance, episode_warning))
+                continue
             items.append(await self._plan_item(plan_id=plan_id, file=file, provenance=provenance, request=request))
 
         now = self._clock()
@@ -155,6 +166,41 @@ class CleanPlanService:
             source_fingerprint=local_preview.fingerprint if local_preview else None,
             size_bytes=file.size,
             status="planned" if allowed else "blocked",
+        )
+
+    async def _episode_block_reason(self, task_id: str | None, file: MediaFile) -> str | None:
+        """要清理的文件不是保留文件的重复版本时给出拦截原因。
+
+        两边集号都认得出：不同就是别的集。至少一边认不出：同一份字节（sha1 一致）照旧放行；
+        版本键不同（一边有集号、裸集号 / CD 号 / 花絮名不同）断定不了是同一份内容，拦下。
+        """
+        if file.is_recommended:
+            return None
+        kept = await self._index.get_kept_file(task_id, file.file_id)
+        if kept is None or kept.file_id == file.file_id:
+            return None
+        identity = file_episode_identity(file)
+        kept_identity = file_episode_identity(kept)
+        if identity is not None and kept_identity is not None:
+            return _OTHER_EPISODE_WARNING if identity.differs_from(kept_identity) else None
+        if file.sha1 and file.sha1 == kept.sha1:
+            return None
+        return _UNVERIFIED_EPISODE_WARNING if version_key(file) != version_key(kept) else None
+
+    @staticmethod
+    def _blocked_episode_item(file: MediaFile, provenance: MediaProvenance, warning: str) -> CleanPlanItem:
+        return CleanPlanItem(
+            file_id=file.file_id,
+            provenance=provenance,
+            remote_action="blocked",
+            local_action="blocked" if provenance.strm_path else "none",
+            allowed=False,
+            warnings=(warning,),
+            original_path=None,
+            quarantine_path=None,
+            source_fingerprint=None,
+            size_bytes=file.size,
+            status="blocked",
         )
 
     @staticmethod

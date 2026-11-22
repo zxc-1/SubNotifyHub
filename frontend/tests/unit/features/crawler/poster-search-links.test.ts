@@ -82,6 +82,14 @@ describe('PosterSearchLinks', () => {
     expect(wrapper.findAll('a')).toHaveLength(0)
   })
 
+  it('降级为一行文字链接：有番号时写「在其他站点查找」，只能按标题时写明「按标题查找」', () => {
+    const byNumber = mount(PosterSearchLinks, { props: { number: 'SSIS-001', title: 'x' } })
+    expect(byNumber.get('.poster-search-label').text()).toBe('在其他站点查找')
+    expect(byNumber.findAll('a.poster-search-link').length).toBeGreaterThan(0)
+    const byTitle = mount(PosterSearchLinks, { props: { number: '', title: '影片标题' } })
+    expect(byTitle.get('.poster-search-label').text()).toBe('按标题查找')
+  })
+
   it('drops a provider whose built url is unsafe', () => {
     const wrapper = mount(PosterSearchLinks, {
       props: {

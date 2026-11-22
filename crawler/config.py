@@ -19,15 +19,8 @@ def _env_str(key: str, default: str = "") -> str:
 def _overrides_path() -> Path:
     # Keep consistent with admin/routes_crawler.py
     configured = env_str("CRAWLER_OVERRIDES_FILE", "/data/crawler_overrides.json")
-    resolved, used_fallback = resolve_file_with_data_fallback(configured, fallback_name="crawler_overrides.json")
-    if used_fallback:
-        biz.warn_once(
-            "⚠️ crawler 覆盖配置路径不可写：已自动回退到可写目录。",
-            key=f"crawler_overrides_path_fallback:{configured}",
-            原路径=str(configured),
-            备用路径=str(resolved),
-            建议="如需固定路径，请设置 CRAWLER_OVERRIDES_FILE 到可写目录。",
-        )
+    # 真兜底由 core.data_paths 的兜底登记表告警（每个兜底一条）；从仓库跑时的强制本地兜底是有意的，不告警。
+    resolved, _used_fallback = resolve_file_with_data_fallback(configured, fallback_name="crawler_overrides.json")
     return resolved
 
 
@@ -40,15 +33,7 @@ def _db_path() -> str:
     Explicit paths outside `/data` are kept verbatim (fail-fast).
     """
     configured = _env_str("CRAWLER_DB_PATH", "/data/crawler/crawler.db")
-    resolved, used_fallback = resolve_file_with_data_fallback(configured, fallback_name="crawler/crawler.db")
-    if used_fallback:
-        biz.warn_once(
-            "⚠️ crawler SQLite 路径不可写：已自动回退到可写目录。",
-            key=f"crawler_db_path_fallback:{configured}",
-            原路径=str(configured),
-            备用路径=str(resolved),
-            建议="如需固定路径，请设置 CRAWLER_DB_PATH 到可写目录。",
-        )
+    resolved, _used_fallback = resolve_file_with_data_fallback(configured, fallback_name="crawler/crawler.db")
     return str(resolved)
 
 

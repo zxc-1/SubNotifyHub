@@ -67,7 +67,8 @@
 /* base.css —— reset / body / topbar 浮岛 / page 容器 / 滚动反馈 / 动画
  * 与 NSFW base.css 视觉对齐：暗底 + 双径向渐光 + 玻璃浮岛 topbar
  */
-.legacy-page-config,
+/* Modal.vue 会给弹窗根节点加上本页根类；排除 .modal，否则弹窗被撑满到 max-height */
+.legacy-page-config:not(.modal),
 body {
   height: 100%;
   min-height: 100dvh;

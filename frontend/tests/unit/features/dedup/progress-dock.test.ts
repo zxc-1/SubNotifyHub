@@ -15,6 +15,14 @@ describe('ProgressDock scan status contract', () => {
     expect(component).toContain("'paused'")
   })
 
+  it('Teleport 容器自带 z-index，浮岛不被网格里的海报盖住', () => {
+    // .progress-dock-portal 是 position:fixed，会自成层叠上下文；它自己没有 z-index 时，
+    // 内部 .progress-dock 的 z-index 只在容器内比较，网格里 z-index:1 的海报图会画在浮岛上面。
+    const portalRule = source().match(/\.progress-dock-portal\s*\{[^}]*\}/s)?.[0] ?? ''
+
+    expect(portalRule).toMatch(/z-index:\s*var\(--z-dock\)/)
+  })
+
   it('total 未知时显示采集中不确定进度条动画', () => {
     const component = source()
 

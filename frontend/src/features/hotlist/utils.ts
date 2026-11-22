@@ -1,6 +1,6 @@
 // features/hotlist/utils.ts —— 规则/标题/格式化的纯函数（脱离 DOM）
 
-import type { AutoRules, Builtin, Snapshot, Subscription } from './api'
+import type { AutoRules, Builtin, Snapshot } from './api'
 
 // 纯分页切片：page 从 1 起，page<1 视为第 1 页，越界返回空数组。
 export function slicePage<T>(items: T[], page: number, pageSize: number): T[] {
@@ -11,6 +11,8 @@ export function slicePage<T>(items: T[], page: number, pageSize: number): T[] {
 }
 
 
+// read_auto_rules 认的全部键（region 后端不读，但旧数据里有，保留以便如实显示）；
+// tag_white / tag_black 只能在 Telegram 里改，网页保存时不能丢（strict_meta 是表单里的「详情缺失时拦截」）。
 export const RULE_FIELD_KEYS: ReadonlyArray<keyof AutoRules> = [
   'min_rating',
   'auto_top_n',
@@ -21,6 +23,9 @@ export const RULE_FIELD_KEYS: ReadonlyArray<keyof AutoRules> = [
   'kw_white',
   'kw_black',
   'block_unrated',
+  'tag_white',
+  'tag_black',
+  'strict_meta',
 ] as const
 
 export function normalizeRules(rules: AutoRules | null | undefined): AutoRules {
@@ -35,58 +40,7 @@ export function normalizeRules(rules: AutoRules | null | undefined): AutoRules {
   return out as AutoRules
 }
 
-const REGION_LABELS: Record<string, string> = {
-  cn: '中国',
-  us: '美国',
-  kr: '韩国',
-  jp: '日本',
-  uk: '英国',
-}
-
-export function regionLabel(code: string | undefined): string {
-  if (!code) return ''
-  return REGION_LABELS[code] ?? code
-}
-
-export function summarizeRules(rules: AutoRules | null | undefined): string[] {
-  const r = normalizeRules(rules)
-  const tags: string[] = []
-  if (r.min_rating) tags.push(`评分≥${r.min_rating}`)
-  if (r.year_min || r.year_max) tags.push(`${r.year_min ?? '—'}-${r.year_max ?? '—'}年`)
-  if (r.media === 'movie') tags.push('电影')
-  else if (r.media === 'tv') tags.push('剧集')
-  if (r.region) tags.push(regionLabel(r.region))
-  if (r.kw_white && r.kw_white.length) tags.push(`含 ${r.kw_white.length} 词`)
-  if (r.kw_black && r.kw_black.length) tags.push(`排除 ${r.kw_black.length} 词`)
-  if (r.auto_top_n) tags.push(`前 ${r.auto_top_n} 条`)
-  if (r.block_unrated) tags.push('过滤无评分')
-  return tags
-}
-
-export function isInheriting(sub: Subscription): boolean {
-  const rules = sub?.filters?.auto_rules
-  return !rules || Object.keys(rules).length === 0
-}
-
-export function countInheriting(subs: Subscription[] | null | undefined): number {
-  return (subs ?? []).filter(isInheriting).length
-}
-
 // ---------- list meta ----------
-
-interface TypeHint {
-  re: RegExp
-  type: string
-  icon: string
-}
-
-const TYPE_HINTS: TypeHint[] = [
-  { re: /^movie_/, type: '电影', icon: 'film' },
-  { re: /^tv_/, type: '剧集', icon: 'tv' },
-  { re: /^show_/, type: '综艺', icon: 'tv' },
-  { re: /^book_/, type: '图书', icon: 'book' },
-  { re: /^subject_/, type: '综合', icon: 'fire' },
-]
 
 export function getListTitle(
   key: string,
@@ -101,14 +55,6 @@ export function getListTitle(
     if (hit && hit.title) return String(hit.title)
   }
   return key
-}
-
-export function inferMeta(key: string): { type: string; icon: string } {
-  const k = String(key || '')
-  for (const h of TYPE_HINTS) {
-    if (h.re.test(k)) return { type: h.type, icon: h.icon }
-  }
-  return { type: '榜单', icon: 'fire' }
 }
 
 // ---------- formatting ----------
@@ -135,39 +81,23 @@ export function relativeTime(ts: number | string | null | undefined): string {
   return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}`
 }
 
-export function ratingClass(score: number | string | null | undefined): string {
-  const v = Number(score)
-  if (!Number.isFinite(v)) return ''
-  if (v >= 8) return 'high'
-  if (v >= 6) return 'mid'
-  return 'low'
-}
-
-export function ratingText(score: number | string | null | undefined): string {
-  const v = Number(score)
-  if (!Number.isFinite(v)) return '—'
-  return v.toFixed(1)
-}
-
-// ---------- status derivation ----------
-
-export type SubStatus = 'active' | 'paused' | 'error'
-
-export function deriveStatus(sub: Subscription, snapshot: Snapshot | null | undefined): SubStatus {
-  if (sub?.filters?.notify_new_items === false) return 'paused'
-  if (snapshot) {
-    const lastErr = Number(snapshot.last_error_ts ?? 0)
-    const lastOk = Number(snapshot.last_success_ts ?? 0)
-    if (lastErr && lastErr > lastOk) return 'error'
-  }
-  return 'active'
-}
-
 // ---------- diff helpers (defaults editor) ----------
 
+// 只用于比较：去掉与缺省等价的显式值（block_unrated 缺省放行、strict_meta 缺省拦截，rules.py），
+// 关键词按集合比较。保存的数据不经过这里。
+function comparableRules(rules: AutoRules): Record<string, unknown> {
+  const out = normalizeRules(rules) as Record<string, unknown>
+  if (out.block_unrated === false) delete out.block_unrated
+  if (out.strict_meta === true) delete out.strict_meta
+  for (const k of ['kw_white', 'kw_black', 'tag_white', 'tag_black']) {
+    if (Array.isArray(out[k])) out[k] = [...(out[k] as string[])].sort()
+  }
+  return out
+}
+
 export function countRulesDiff(a: AutoRules, b: AutoRules): number {
-  const ax = normalizeRules(a) as Record<string, unknown>
-  const bx = normalizeRules(b) as Record<string, unknown>
+  const ax = comparableRules(a)
+  const bx = comparableRules(b)
   const keys = new Set<string>([
     ...Object.keys(ax),
     ...Object.keys(bx),
@@ -180,35 +110,4 @@ export function countRulesDiff(a: AutoRules, b: AutoRules): number {
     if (av !== bv) n++
   }
   return n
-}
-
-// ---------- delivery prefs (browser-local) ----------
-
-const DELIVERY_KEY = 'snh_hotlist_delivery_prefs'
-
-export interface DeliveryPrefs {
-  mode: 'incremental' | 'digest'
-  sub_policy: 'new_only' | 'paged'
-}
-
-export function loadDeliveryPrefs(): DeliveryPrefs {
-  try {
-    const raw = localStorage.getItem(DELIVERY_KEY)
-    if (!raw) return { mode: 'incremental', sub_policy: 'new_only' }
-    const v = JSON.parse(raw) as Partial<DeliveryPrefs>
-    return {
-      mode: v.mode === 'digest' ? 'digest' : 'incremental',
-      sub_policy: v.sub_policy === 'paged' ? 'paged' : 'new_only',
-    }
-  } catch {
-    return { mode: 'incremental', sub_policy: 'new_only' }
-  }
-}
-
-export function saveDeliveryPrefs(prefs: DeliveryPrefs): void {
-  try {
-    localStorage.setItem(DELIVERY_KEY, JSON.stringify(prefs))
-  } catch {
-    /* quota / private mode */
-  }
 }

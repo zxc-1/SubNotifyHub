@@ -6,6 +6,7 @@ from urllib.parse import urlsplit
 
 _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]+")
 _HTML_RE = re.compile(r"</?(?:html|body|head|script|div|span|p|br|pre|table|title)\b", re.IGNORECASE)
+_IMAGE_PATH_RE = re.compile(r"\.(?:jpe?g|png|webp|gif)$", re.IGNORECASE)
 _SECRET_PATTERNS = (
     re.compile(r"(?i)\bauthorization\s*:\s*[^\s;]+(?:\s+[^\s;]+)?"),
     re.compile(r"(?i)\bset-cookie\s*:\s*[^\s;]+"),
@@ -33,6 +34,14 @@ def sanitize_external_meta_url(value: Any, purpose: str = "") -> str:
     if parsed.username or parsed.password:
         return ""
     return text
+
+
+def is_image_path_url(url: str) -> bool:
+    try:
+        path = urlsplit(url).path
+    except ValueError:
+        return False
+    return bool(_IMAGE_PATH_RE.search(path))
 
 
 def sanitize_external_meta_error(exc_or_text: Any) -> str:
