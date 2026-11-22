@@ -10,6 +10,7 @@ from settings.runtime import get_settings
 from .client import fetch_collection_items, fetch_text
 from .models import HotlistResult
 from .parser import parse_hotlist_api_items, parse_hotlist_page
+from .request_control import DoubanFetchError
 
 logger = get_biz_logger_adapter(__name__)
 biz = get_biz_logger(__name__)
@@ -36,6 +37,8 @@ async def fetch_and_parse_page(*, list_key: str, list_url: str, count: int = 20)
             logger.detail(f"hotlist: API 抓取成功 - 榜单={lk}, 条目数={len(list(result.items or []))}, 标题={result.list_title or ''}")
             return result
         logger.detail(f"hotlist: API 返回异常状态 - 榜单={lk}, 状态码={status}")
+    except DoubanFetchError:
+        raise
     except Exception as exc:
         logger.warn_once(
             f"hotlist: API 抓取失败：榜单={lk}，原因={type(exc).__name__}。建议：请检查网络/代理配置与目标站点可用性，系统将自动重试并降级到 HTML 抓取。",
@@ -51,6 +54,8 @@ async def fetch_and_parse_page(*, list_key: str, list_url: str, count: int = 20)
         result = parse_hotlist_page(lu, html)
         logger.detail(f"hotlist: HTML 解析成功 - 榜单={lk}, 条目数={len(list(result.items or []))}, 标题={result.list_title or ''}")
         return result
+    except DoubanFetchError:
+        raise
     except Exception as exc:
         logger.warn_once(
             f"hotlist: HTML 解析失败：榜单={lk}，原因={type(exc).__name__}。建议：请检查目标页面结构是否变更；如频繁出现可更新解析器或暂时关闭该榜单。",

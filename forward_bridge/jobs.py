@@ -4,6 +4,7 @@ from typing import Any, Optional
 
 from .models import ForwardSubscribePayload
 from .notify_ctx import accepted_failure_count
+from .subscription_identity import payload_media_type
 
 
 def _routes_module():
@@ -38,7 +39,7 @@ async def ensure_sub_job(payload: ForwardSubscribePayload, tmdb_id: int, season:
     """Run real subscribe work in background."""
     routes_module = _routes_module()
 
-    key = routes_module._pending_key(tmdb_id, season)
+    key = routes_module._pending_key(tmdb_id, season, payload_media_type(payload))
     failures_before = accepted_failure_count()
     try:
         ok, detail = await routes_module.ensure_mediahelp_subscription_from_payload(payload)
@@ -77,19 +78,19 @@ async def ensure_sub_job(payload: ForwardSubscribePayload, tmdb_id: int, season:
             )
 
 
-async def ensure_unsub_job(tmdb_id: int, season: Optional[int]) -> None:
+async def ensure_unsub_job(tmdb_id: int, season: Optional[int], media_type: str = "") -> None:
     """Background unsubscribe for Forward."""
     routes_module = _routes_module()
 
-    key = routes_module._pending_key(tmdb_id, season)
+    key = routes_module._pending_key(tmdb_id, season, media_type)
     failures_before = accepted_failure_count()
     try:
         if season is not None:
-            result = await routes_module.unsubscribe_with_season(int(tmdb_id), int(season))
+            result = await routes_module.unsubscribe_with_season(int(tmdb_id), int(season), media_type=media_type)
             ok = bool(result.get("ok"))
             detail = result.get("detail") or result.get("message") or ""
         else:
-            ok, detail = await routes_module.mh_delete_subscription(int(tmdb_id))
+            ok, detail = await routes_module.mh_delete_subscription(int(tmdb_id), media_type=media_type)
 
         if not ok:
             await _clear_pending_best_effort(routes_module, key)

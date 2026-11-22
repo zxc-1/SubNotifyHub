@@ -15,6 +15,7 @@ from core.loop_local import loop_local
 from ports.stores import get_kv_store_async
 
 from .runtime_config import get_tmdb_match_runtime
+from .search_result import is_valid_search_response
 from .tmdb_match_core import (
     Candidate,
     async_request_with_retry,
@@ -290,7 +291,8 @@ async def _http_get_json_with_retry(  # noqa: C901  # modularity: ignore
     log_ctx: str = "tmdb",
 ) -> HttpJsonResult:
     """HTTP GET with retry, in-flight de-dup and a tiny raw cache."""
-    cache_key: HttpRawCacheKey = (url, tuple(sorted((params or {}).items())))
+    cache_url = f"search:v2:{url}" if log_ctx == "tmdb_search" else url
+    cache_key: HttpRawCacheKey = (cache_url, tuple(sorted((params or {}).items())))
     cached = _HTTP_RAW_CACHE.get(cache_key)
     if isinstance(cached, tuple) and len(cached) == 3:
         try:
@@ -392,7 +394,8 @@ async def _http_get_json_with_retry(  # noqa: C901  # modularity: ignore
     try:
         r = await _do()
         try:
-            _HTTP_RAW_CACHE.set(cache_key, r, ttl=60)
+            if log_ctx != "tmdb_search" or is_valid_search_response(r[0], r[1]):
+                _HTTP_RAW_CACHE.set(cache_key, r, ttl=60)
         except (ValueError, TypeError):
             biz.detail(
                 "ℹ️ [TMDB客户端]HTTP 原始缓存写入失败：无法将 HTTP 响应写入原始缓存。"

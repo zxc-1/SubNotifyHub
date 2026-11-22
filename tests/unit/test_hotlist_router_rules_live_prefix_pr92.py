@@ -84,9 +84,14 @@ def _load_ui_router_flow_with_fake_prefix_modules(monkeypatch):
     parser_module = ModuleType("douban_hotlist.parser")
     parser_module.parse_hotlist_page = object()
 
+    config_state_module = ModuleType("douban_hotlist.config_state")
+    config_state_module.CONFIG_WRITE_ERRORS = (ValueError, LookupError)
+    config_state_module.SubscriptionNotFoundError = LookupError
+
     store_module = ModuleType("douban_hotlist.store")
     store_module.add_ignore = object()
     store_module.count_ignores = object()
+    store_module.create_subscription = object()
     store_module.delete_subscription = object()
     store_module.get_snapshot = object()
     store_module.get_subscription = object()
@@ -153,6 +158,7 @@ def _load_ui_router_flow_with_fake_prefix_modules(monkeypatch):
         "ports": ports_pkg,
         "core.logging": logging_module,
         "douban_hotlist.client": client_module,
+        "douban_hotlist.config_state": config_state_module,
         "douban_hotlist.models": models_module,
         "douban_hotlist.notify": notify_module,
         "douban_hotlist.parser": parser_module,

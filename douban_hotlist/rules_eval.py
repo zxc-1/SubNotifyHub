@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any, Dict, Optional, Tuple
 
 from . import rules as _rules
+from .evaluation import RuleDecision, evaluate_item, evaluate_rules
 from .models import HotlistItem
 
 
@@ -53,6 +54,9 @@ def should_auto_create_item(item: HotlistItem, rules: Dict[str, Any], fallback_t
 
 
 __all__ = [
+    "RuleDecision",
+    "evaluate_item",
+    "evaluate_rules",
     "needs_subject_meta",
     "read_auto_rules",
     "read_backfill_cursor",
