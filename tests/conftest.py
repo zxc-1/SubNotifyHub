@@ -1,13 +1,26 @@
 import asyncio
+import atexit
 import os
 import re
+import shutil
 import sys
+import tempfile
 import warnings
 from pathlib import Path
 
 import pytest
 
-from core.logging import get_biz_logger_adapter
+# 从仓库跑时 /data 不可写，数据路径都兜底到 DATA_FALLBACK_ROOT，本机开发后端也用同一个默认目录。
+# 测试没单独指定路径的（如全局去重调度器、扫描历史）会写进去，开发环境里就多出假的「上次扫描成功」
+# 和重复组；浏览器会话目录（默认 /tmp/web_access_sessions）同理，开发后端的真实登录态也在那里。
+# 每个测试进程改用自己的临时目录（外面已设的值也覆盖），退出时删掉；
+# 要在导入项目模块之前设好，模块导入时算路径的也不会落到开发目录。
+_TEST_DATA_FALLBACK_ROOT = tempfile.mkdtemp(prefix="snh-test-data-")
+os.environ["DATA_FALLBACK_ROOT"] = _TEST_DATA_FALLBACK_ROOT
+os.environ["WEB_ACCESS_SESSION_ROOT"] = os.path.join(_TEST_DATA_FALLBACK_ROOT, "web_access_sessions")
+atexit.register(shutil.rmtree, _TEST_DATA_FALLBACK_ROOT, ignore_errors=True)
+
+from core.logging import get_biz_logger_adapter  # noqa: E402
 
 logger = get_biz_logger_adapter(__name__)
 
@@ -51,17 +64,21 @@ def pytest_ignore_collect(collection_path: Path, config):  # type: ignore[overri
     Many tests import hypothesis at module scope. When hypothesis is absent (common in
     minimal CI/prod images), pytest would fail during collection. We detect this and
     skip those files proactively.
+
+    Return None (not False) when not skipping: pytest takes the first non-None result and
+    conftest hooks run before pytest's own, so False would disable --ignore, collect_ignore
+    and norecursedirs.
     """
     try:
         import hypothesis  # noqa: F401
 
-        return False
+        return None
     except ModuleNotFoundError:
         file_path = str(collection_path).replace("\\", "/")
         if not file_path.endswith(".py"):
-            return False
+            return None
         if "/tests/" not in file_path:
-            return False
+            return None
         # Fast path: known property-test locations/patterns.
         if "/tests/property/" in file_path or file_path.endswith("_properties.py"):
             return True
@@ -69,8 +86,10 @@ def pytest_ignore_collect(collection_path: Path, config):  # type: ignore[overri
         try:
             content = Path(file_path).read_text(encoding="utf-8", errors="ignore")
         except Exception:
-            return False
-        return ("from hypothesis " in content) or ("import hypothesis" in content)
+            return None
+        if ("from hypothesis " in content) or ("import hypothesis" in content):
+            return True
+        return None
 
 
 # Ensure project root is importable when running tests from repo dir.
@@ -88,6 +107,18 @@ warnings.filterwarnings(
     message=r".*swap memory stats couldn't be determined.*",
     category=RuntimeWarning,
 )
+
+
+@pytest.fixture(autouse=True)
+def _reset_data_fallback_registry():
+    # 兜底登记表是进程级的：模拟容器的用例记下的兜底不能漏到同 worker 后面的用例（/health 告警会多出来）。
+    from core.data_paths import reset_data_fallback_state
+
+    reset_data_fallback_state()
+    try:
+        yield
+    finally:
+        reset_data_fallback_state()
 
 
 @pytest.fixture(autouse=True)
@@ -112,6 +143,19 @@ def _isolate_state(request):
     clear_settings_provider()
     monkeypatch.setenv("RECENT_STORE_PATH", str(tmp_path / "recent_store.json"))
     monkeypatch.setenv("POSTER_CACHE_DIR", str(tmp_path / "poster_cache"))
+    monkeypatch.setenv("COVER_CACHE_DIR", str(tmp_path / "cover_cache"))
+    # 镜像偏好会落盘：每个用例从自己的 COVER_CACHE_DIR 重新读，不继承前一个用例的进程内状态
+    mirrors = sys.modules.get("crawler.forum_image_mirrors")
+    if mirrors is not None:
+        monkeypatch.setattr(mirrors, "_preferred_hosts", None)
+    # fake-IP 背后的真实地址按域名缓存在进程里：每个用例从空缓存开始，不吃前一个用例的假 DNS 应答
+    host_guard = sys.modules.get("crawler.public_host_guard")
+    if host_guard is not None:
+        monkeypatch.setattr(host_guard, "_real_dns_cache", {})
+    # 缓存淘汰的节流时间记在进程里：每个用例的第一次存取都会扫一次自己的 COVER_CACHE_DIR
+    cover_cache = sys.modules.get("crawler.cover_cache")
+    if cover_cache is not None:
+        monkeypatch.setattr(cover_cache, "_last_evict", None)
     monkeypatch.setenv("ENV_PATH", str(tmp_path / ".env"))
     monkeypatch.setenv("ADMIN_SESSION_SECRET_PATH", str(tmp_path / ".admin_session_secret"))
     monkeypatch.setenv("ADMIN_PASSWORD_FILE", str(tmp_path / "admin_password.txt"))

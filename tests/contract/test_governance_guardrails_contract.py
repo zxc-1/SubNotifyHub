@@ -183,6 +183,7 @@ def test_tests_fast_job_stays_reachable_for_baseline_only_guardrail_changes() ->
     baseline_only_outputs = {
         "docs_only": "false",
         "python_code": "false",
+        "python_test_inputs": "false",
         "ci_files": "false",
         "guardrail_truth_sources": "true",
     }
@@ -191,6 +192,7 @@ def test_tests_fast_job_stays_reachable_for_baseline_only_guardrail_changes() ->
     docs_only_outputs = {
         "docs_only": "true",
         "python_code": "false",
+        "python_test_inputs": "false",
         "ci_files": "false",
         "guardrail_truth_sources": "false",
     }

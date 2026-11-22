@@ -292,35 +292,7 @@ class BatchTransferCoordinator:
         )
 
     async def recompute_batch_status(self, batch_id: str):
-        await self.store.recompute_batch_counters(batch_id)
-        items = await self.store.list_batch_items(batch_id)
-        if not items:
-            return await self.store.update_batch(batch_id, BatchTaskPatch(status=BatchStatus.FAILED))
-        statuses = {item.status for item in items}
-        nonterminal = {
-            TaskStatus.PENDING,
-            TaskStatus.DETECTING,
-            TaskStatus.PROBING_NATIVE,
-            TaskStatus.RECEIVING,
-            TaskStatus.RESOLVING_OPENLIST,
-            TaskStatus.PREFLIGHTING,
-            TaskStatus.HASHING,
-            TaskStatus.RAPIDING,
-            TaskStatus.UPLOADING,
-            TaskStatus.CANCEL_REQUESTED,
-            TaskStatus.CLEANING,
-        }
-        if statuses & nonterminal:
-            return await self.store.update_batch(batch_id, BatchTaskPatch(status=BatchStatus.RUNNING))
-        if statuses <= {TaskStatus.SUCCESS}:
-            return await self.store.update_batch(batch_id, BatchTaskPatch(status=BatchStatus.SUCCESS))
-        if statuses <= {TaskStatus.CANCELLED}:
-            return await self.store.update_batch(batch_id, BatchTaskPatch(status=BatchStatus.CANCELLED))
-        if TaskStatus.SUCCESS in statuses:
-            return await self.store.update_batch(batch_id, BatchTaskPatch(status=BatchStatus.PARTIAL_SUCCESS))
-        if statuses <= {TaskStatus.SKIPPED}:
-            return await self.store.update_batch(batch_id, BatchTaskPatch(status=BatchStatus.PARTIAL_SUCCESS))
-        return await self.store.update_batch(batch_id, BatchTaskPatch(status=BatchStatus.FAILED))
+        return await self.store.recompute_batch_status(batch_id)
 
     async def _expand_path(self, batch_id: str, path: str, *, recursive: bool, per_page: int) -> None:
         page_no = 1

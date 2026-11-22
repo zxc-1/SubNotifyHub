@@ -193,8 +193,8 @@ async def debug_plugins(request: Request) -> JSONResponse:
 
 def _is_sensitive_key(key: str) -> bool:
     k = (key or "").upper()
-    # 加密保存的账号密码一律遮挡：HDHIVE_ACCOUNTS 是带密码的 JSON，键名里没有 PASSWORD
-    if k in SEALED_ENV_KEYS:
+    # 加密保存的账号密码一律遮挡：HDHIVE_ACCOUNTS 是带密码的 JSON，键名里没有 PASSWORD（#306 也单独点了它的名）
+    if k in SEALED_ENV_KEYS or k == "HDHIVE_ACCOUNTS":
         return True
     return any(
         x in k
@@ -216,16 +216,21 @@ def _is_sensitive_key(key: str) -> bool:
 def _mask_value(key: str, value: Any) -> Any:
     if value is None:
         return None
-    if not _is_sensitive_key(key):
-        return value
-    # 和配置页的账号密码一样整串遮挡：已设置回 "****"，没设置回空，不透露长度和首尾字符
-    if isinstance(value, (list, tuple, set, dict)):
-        return "****" if value else value
-    try:
-        return mask_fully(value)
-    except (ValueError, TypeError) as e:
-        logger.detail(f"值转字符串失败（按已设置遮挡） - value类型={type(value).__name__}, 原因={type(e).__name__}")
-        return "****"
+    if _is_sensitive_key(key):
+        # 和配置页的账号密码一样整串遮挡：已设置回 "****"，没设置回空，不透露长度和首尾字符
+        if isinstance(value, (list, tuple, set, dict)):
+            return "****" if value else value
+        try:
+            return mask_fully(value)
+        except (ValueError, TypeError) as e:
+            logger.detail(f"值转字符串失败（按已设置遮挡） - value类型={type(value).__name__}, 原因={type(e).__name__}")
+            return "****"
+    # 不敏感的 dict / list 逐层看：里面的键可能是密钥（#306）
+    if isinstance(value, dict):
+        return {k: _mask_value(str(k), v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_mask_value("", item) for item in value]
+    return value
 
 
 def _load_dotenv_sources() -> Tuple[Dict[str, str], str]:

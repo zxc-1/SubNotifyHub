@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from core.logging import best_effort_log, get_biz_logger_adapter
+from core.secret_mask import redact_secrets_in_text
 
 logger = get_biz_logger_adapter("emby_notifier.admin")
 
@@ -207,7 +208,8 @@ def _fill_posters(urls: List[str], target: int = 24) -> List[str]:
     seen: set[str] = set()
     for raw in urls or []:
         u = str(raw or "").strip()
-        if not u or u in seen:
+        # 带 Emby api_key 这类密钥的地址不发给浏览器（Emby 最近入库查不了时会退回推送记录里的原始海报地址）
+        if not u or u in seen or redact_secrets_in_text(u) != u:
             continue
         seen.add(u)
         out.append(u)

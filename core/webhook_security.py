@@ -181,6 +181,10 @@ def get_remote_ip(request: Request) -> str:
         hop is the client. Its leftmost entries come from the client and are never trusted.
       - If the trusted proxy allowlist is empty, we fall back to the socket peer IP and
         log a warning once.
+      - X-Forwarded-For is validated in full, then traversed from right to left until
+        the first untrusted address. Client-supplied prefixes are never trusted.
+      - Repeated XFF headers form one ordered chain. Malformed/ambiguous headers or
+        a chain without a client address return "unknown", which fails IP allowlists.
 
     This prevents attackers from spoofing XFF when the service is reachable directly.
     The docker entrypoint starts uvicorn with --no-proxy-headers, so request.client is the
@@ -213,36 +217,30 @@ def get_remote_ip(request: Request) -> str:
         _note_untrusted_proxy_headers(request, client_ip, s)
         return client_ip
 
-    return _client_from_forwarded_hops(_forwarded_hops(request), trusted, client_ip)
-
-
-def _forwarded_hops(request: Request) -> list[str]:
-    """X-Forwarded-For 的各段（多行按顺序拼起来），没有时用 X-Real-IP。"""
-    headers = request.headers
-    getlist = getattr(headers, "getlist", None)
-    lines = getlist("X-Forwarded-For") if callable(getlist) else [headers.get("X-Forwarded-For") or ""]
-    hops = [part.strip() for line in lines for part in str(line or "").split(",") if part.strip()]
-    if hops:
-        return hops
-    real_ip = str(headers.get("X-Real-IP") or "").strip()
-    return [real_ip] if real_ip else []
-
-
-def _client_from_forwarded_hops(hops: list[str], trusted: list[str], client_ip: str) -> str:
-    # 代理把来源追加在最右边，最左边是客户端自己写的：从右往左跳过可信代理，第一个不可信的才是来源
-    for index in range(len(hops) - 1, -1, -1):
-        forwarded = hops[index]
-        try:
-            ipaddress.ip_address(forwarded)
-        except (ValueError, TypeError) as e:
-            biz.warn_once(
-                f"⚠️ 非关键异常已忽略：转发 IP 验证失败（已忽略） - forwarded={forwarded}, 原因={type(e).__name__}。"
-                "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-            )
+    xff_values = request.headers.getlist("X-Forwarded-For")
+    real_ip_values = request.headers.getlist("X-Real-IP")
+    if len(real_ip_values) > 1:
+        biz.warn_once("转发请求包含多个 X-Real-IP 头：无法确认客户端来源。请检查代理头配置。")
+        return "unknown"
+    if xff_values:
+        forwarded_ips = [part.strip() for value in xff_values for part in value.split(",")]
+    else:
+        if not real_ip_values:
             return client_ip
-        if index == 0 or not _ip_in_cidrs(forwarded, trusted):
+        forwarded_ips = [real_ip_values[0].strip()]
+
+    # Do not skip malformed hops or fall back to another header after an invalid XFF.
+    try:
+        for forwarded in forwarded_ips:
+            ipaddress.ip_address(forwarded)
+    except (ValueError, TypeError) as e:
+        biz.warn_once(f"转发 IP 链验证失败：无法确认客户端来源，原因={type(e).__name__}。请检查代理头配置。")
+        return "unknown"
+    for forwarded in reversed(forwarded_ips):
+        if not _ip_in_cidrs(forwarded, trusted):
             return forwarded
-    return client_ip
+    biz.warn_once("转发 IP 链仅包含可信代理：无法确认客户端来源。请检查代理头配置。")
+    return "unknown"
 
 
 def _emby_token_candidates(request: Request) -> list[str]:

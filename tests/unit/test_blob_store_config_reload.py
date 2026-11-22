@@ -5,11 +5,14 @@ from pathlib import Path
 
 def test_get_blob_store_rebuilds_when_blob_store_dir_changes(tmp_path, monkeypatch) -> None:
     from core.storage import blob_store
+    from ports import app_context
     from settings.all import Settings
     from settings.runtime import set_settings
 
     first_dir = tmp_path / "first"
     second_dir = tmp_path / "second"
+    # 别的用例起过 lifespan 没收尾时，进程级 ctx 还挂着旧的 blob_store，get_blob_store() 会直接返回它。
+    monkeypatch.setattr(app_context, "_CTX_SINGLETON", None)
     monkeypatch.setattr(blob_store, "_BLOB_SINGLETON", None)
 
     try:

@@ -55,7 +55,7 @@ async def test_mediahelp_menu_flow_matches_workflow_trace(monkeypatch: pytest.Mo
         message_id: int,
         text: str,
         reply_markup: dict[str, Any] | None = None,
-    ) -> None:
+    ) -> bool:
         edited_messages.append(
             {
                 "chat_id": chat_id,
@@ -64,6 +64,8 @@ async def test_mediahelp_menu_flow_matches_workflow_trace(monkeypatch: pytest.Mo
                 "reply_markup": reply_markup,
             }
         )
+        # 和真实接口一样：确认编辑成功返回 True（返回 None 表示说不准，最终回执会改发一条）
+        return True
 
     async def _fake_answer_callback(cb_id: str, text: str) -> None:
         callback_answers.append((cb_id, text))

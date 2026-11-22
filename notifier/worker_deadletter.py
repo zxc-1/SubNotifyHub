@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Dict
 
@@ -15,11 +18,72 @@ from settings.runtime import get_settings
 
 biz = get_biz_logger(__name__)
 
-# 合并通知的死信存的是渲染好、要原样补发的成品，截断会把 HTML 标签切坏；其他死信是原始回调，长字段照旧截断。
+# 合并通知的死信由 AggregationDelivery 写成校验过的恢复格式（preserve_payload，不截断）；其他死信是原始回调，长字段照旧截断。
 _STR_LIMIT = 2000
-_STR_LIMIT_BY_KIND = {"aggregate": 8000}
 # 部分送达时剩下的那部分也是要原样补发的成品：截断就少发几个字，放宽到够好几段消息
 _UNSENT_STR_LIMIT = 20000
+_append_lock = threading.Lock()
+
+
+@contextmanager
+def _deadletter_file_lock(path: Path):
+    # Recovery rollback must exclude every writer, including other processes.
+    # Unsupported locking is a visible persistence failure, never a no-op.
+    with path.with_suffix(".lock").open("a+b") as stream:
+        if os.name == "nt":
+            import msvcrt
+
+            stream.seek(0, os.SEEK_END)
+            if stream.tell() == 0:
+                stream.write(b"\0")
+                stream.flush()
+            stream.seek(0)
+            msvcrt.locking(stream.fileno(), msvcrt.LK_LOCK, 1)
+            try:
+                yield
+            finally:
+                stream.seek(0)
+                msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
+
+
+def _append_deadletter(path: Path, line: str) -> None:
+    with _append_lock, _deadletter_file_lock(path):
+        start = path.stat().st_size if path.exists() else 0
+        prefix = ""
+        if start:
+            with path.open("rb") as stream:
+                stream.seek(-1, os.SEEK_END)
+                if stream.read(1) != b"\n":
+                    # Preserve an interrupted historical tail without allowing
+                    # it to consume this otherwise valid recovery record.
+                    prefix = "\n"
+        text = prefix + line
+        try:
+            with path.open("a", encoding="utf-8") as stream:
+                if stream.write(text) != len(text):
+                    raise OSError("incomplete deadletter append")
+                stream.flush()
+                os.fsync(stream.fileno())
+        except BaseException as exc:
+            try:
+                # The append stream is closed before truncating, so buffered
+                # bytes cannot be flushed back after rollback.
+                if path.exists():
+                    with path.open("r+b") as stream:
+                        stream.truncate(start)
+                        stream.flush()
+                        os.fsync(stream.fileno())
+            except OSError as rollback_error:
+                exc.add_note(f"deadletter rollback failed: {type(rollback_error).__name__}")
+            raise
 
 
 def _json_safe_value(value: Any, *, depth: int = 0, max_str: int = _STR_LIMIT) -> Any:
@@ -167,24 +231,35 @@ def is_webhook_payload(payload: Dict[str, Any]) -> bool:
     return any(payload.get(key) for key in _WEBHOOK_PAYLOAD_KEYS)
 
 
-def _keep_only_unsent_part(record: Dict[str, Any], exc: BaseException | None) -> None:
-    """前面的部分已经发出去了：payload 换成没确认送达的部分（配置页补发只发它），原 payload 挪到 original_payload。
+def _keep_only_unsent_part(record: Dict[str, Any], unsent_payload: Any) -> None:
+    """前面的部分已经发出去了：payload 换成没确认送达的部分（补发只发它），原 payload 挪到 original_payload。
 
-    partial_sent=true 表示这条通知前面的部分（图片+说明、前几段文字）已经发出去了；
-    payload 是 NotificationContent 形状（text=剩下的文字、prefer_text_only=True，带原通知的 display_title/series_name）。
+    partial_sent=true 表示这条通知前面的部分（图片+说明、前几段文字）已经发出去了。
+    worker 记的 payload 是 NotificationContent 形状（text=剩下的文字、prefer_text_only=True，带原通知的 display_title/series_name）；
+    合并通知记的 payload 还是恢复格式，只是 content 换成了剩下的那部分。
     """
-    remainder = unsent_remainder(exc)
-    if remainder is None:
+    if unsent_payload is None:
         return
     record["partial_sent"] = True
     record["original_payload"] = record.get("payload")
-    record["payload"] = safe_payload_for_deadletter(remainder, max_str=_UNSENT_STR_LIMIT)
+    record["payload"] = unsent_payload
 
 
-def write_deadletter(*, reason: str, env: TaskEnvelope, exc: BaseException | None = None) -> bool:
-    """Append a dead-letter record to a jsonl file (best-effort); returns whether it was written.
+def write_deadletter(
+    *,
+    reason: str,
+    env: TaskEnvelope,
+    exc: BaseException | None = None,
+    strict: bool = False,
+    preserve_payload: bool = False,
+    unsent_payload: Any = None,
+) -> bool:
+    """Append a dead-letter record to a jsonl file; returns whether it was written.
 
-    写失败只记日志和指标、不往外抛：调用方要根据返回值说清「已写入死信」还是「没记下来」。
+    写失败默认只记日志和指标、不往外抛：调用方要根据返回值说清「已写入死信」还是「没记下来」。
+    strict=True 的调用方（合并通知的恢复记录）写失败时要自己继续持有这条通知，所以原样往外抛。
+    preserve_payload 用于已经校验过、能直接写成 JSON 的恢复记录（不截断）；普通 Emby 回调死信照旧有长度上限。
+    unsent_payload 是调用方算好的「没确认送达的部分」（合并通知用）；不传时从 exc 上取（worker 用）。
     """
     try:
         dl_dir = Path(str(get_settings().NOTIFIER_DEADLETTER_DIR or "/data/deadletter"))
@@ -200,7 +275,7 @@ def write_deadletter(*, reason: str, env: TaskEnvelope, exc: BaseException | Non
             "media_sig": str(env.media_sig or ""),
             "dedup_key": str(env.dedup_key or ""),
             "attempts": int(env.attempts or 0),
-            "payload": safe_payload_for_deadletter(env.payload, max_str=_STR_LIMIT_BY_KIND.get(str(env.kind or ""), _STR_LIMIT)),
+            "payload": env.payload if preserve_payload else safe_payload_for_deadletter(env.payload),
         }
         # Stable identifiers for easier grep/filter/replay.
         try:
@@ -224,7 +299,10 @@ def write_deadletter(*, reason: str, env: TaskEnvelope, exc: BaseException | Non
                 exc_info=True,
             )
             pass
-        _keep_only_unsent_part(record, exc)
+        if unsent_payload is None:
+            remainder = unsent_remainder(exc)
+            unsent_payload = None if remainder is None else safe_payload_for_deadletter(remainder, max_str=_UNSENT_STR_LIMIT)
+        _keep_only_unsent_part(record, unsent_payload)
         if exc is not None:
             record.update(
                 {
@@ -236,21 +314,35 @@ def write_deadletter(*, reason: str, env: TaskEnvelope, exc: BaseException | Non
         runtime_policy = build_runtime_policy_details_if_known(getattr(exc, "error_code", None), trace_id=str(env.trace_id or ""))
         if runtime_policy is not None:
             record.update(runtime_policy)
-        with path.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(record, ensure_ascii=False) + "\n")
+        _append_deadletter(path, json.dumps(record, ensure_ascii=False) + "\n")
         metrics.inc("notify_deadletter_written")
         return True
     except Exception:
         metrics.inc("notify_deadletter_write_failed")
         biz.warn("⚠️ 写入死信文件失败：详情见字段。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。", exc_info=True)
+        if strict:
+            raise
         return False
 
 
-async def write_deadletter_async(*, reason: str, env: TaskEnvelope, exc: BaseException | None = None) -> None:
+async def write_deadletter_async(
+    *,
+    reason: str,
+    env: TaskEnvelope,
+    exc: BaseException | None = None,
+    strict: bool = False,
+    preserve_payload: bool = False,
+    unsent_payload: Any = None,
+) -> None:
     """Write dead-letter in a thread to avoid blocking the asyncio event loop."""
     try:
-        await asyncio.to_thread(write_deadletter, reason=reason, env=env, exc=exc)
+        options: Dict[str, Any] = {"strict": strict, "preserve_payload": preserve_payload} if strict or preserve_payload else {}
+        if unsent_payload is not None:
+            options["unsent_payload"] = unsent_payload
+        await asyncio.to_thread(write_deadletter, reason=reason, env=env, exc=exc, **options)
     except Exception:
+        if strict:
+            raise
         biz.detail(
             "ℹ️ 异步写入死信文件失败：无法在后台线程中完成死信文件写入。可能原因：线程池繁忙或 I/O 操作失败。影响：该失败任务的信息可能丢失，无法后续重放",
             exc_info=True,

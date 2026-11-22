@@ -18,6 +18,8 @@ from services.crawler.import_models import ImportIssue, ImportPreview, ImportVal
 ApplyRunner = Callable[["ImportRuntime", str], Awaitable[ImportApplyResult]]
 PreviewRunner = Callable[["ImportRuntime", str], Awaitable[ImportPreview]]
 
+_SQLITE_SIDECAR_SUFFIXES = ("-wal", "-shm")
+
 
 @dataclass(slots=True)
 class ImportSession:
@@ -422,6 +424,9 @@ def _cleanup_session_files(session: ImportSession) -> None:
     for path in (session.staging_path, session.source_path):
         if path is not None:
             path.unlink(missing_ok=True)
+            # WAL 库只读打开后会留下 -wal / -shm，主文件删了它们也没用了
+            for suffix in _SQLITE_SIDECAR_SUFFIXES:
+                Path(f"{path}{suffix}").unlink(missing_ok=True)
 
 
 def _ensure_apply_disk_space(runtime: ImportRuntime, session: ImportSession) -> None:
@@ -483,4 +488,6 @@ def _cleanup_orphan_import_files(tmp_dir: Path) -> None:
         if not path.is_file() or not path.name.startswith("imp_"):
             continue
         if path.name.endswith("-stage.db") or path.suffix.lower() in {".csv", ".db", ".sqlite", ".sqlite3"}:
+            path.unlink(missing_ok=True)
+        elif path.name.endswith(_SQLITE_SIDECAR_SUFFIXES):
             path.unlink(missing_ok=True)

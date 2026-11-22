@@ -151,6 +151,8 @@ def _iter_public_article_rows(path: Path, *, original_filename: str, table_name:
     has_flags = _table_exists(conn, "article_flags")
     emby_expr = "f.emby" if has_flags else "NULL"
     join_flags = "LEFT JOIN article_flags f ON f.article_id = a.id" if has_flags else ""
+    # 只取能映射进 article 的列。cover_url / status / first_seen_at / last_seen_at 是库自己的记账列，
+    # 读进来会落进 extra、并进 article_meta.raw，库里已有的文章即使没变也全被算成「更新」。
     try:
         sql = f"""
             SELECT
@@ -168,11 +170,7 @@ def _iter_public_article_rows(path: Path, *, original_filename: str, table_name:
               a.created_at AS create_time,
               a.updated_at AS update_time,
               a.sub_type,
-              {emby_expr} AS emby,
-              a.cover_url,
-              a.status,
-              a.first_seen_at,
-              a.last_seen_at
+              {emby_expr} AS emby
             FROM {article} a
             {join_flags}
             ORDER BY a.id

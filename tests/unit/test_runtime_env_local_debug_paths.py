@@ -69,10 +69,40 @@ def test_data_fallback_root_trims_env_value(monkeypatch: pytest.MonkeyPatch, tmp
     assert runtime_env_mod.get_data_fallback_root() == root
 
 
-def test_blank_data_fallback_root_uses_default(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_blank_data_fallback_root_defaults_to_home_dev_data_when_running_from_repo(
+    fake_local_repo_runtime: None,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    # 从仓库跑（手动起 uvicorn、tools/cli.py、scripts/*）和 npm run start:dev 落到同一个目录；
+    # /tmp 会被 macOS 定期清掉（11-01 丢过一次开发库和 .env）
     monkeypatch.setenv("DATA_FALLBACK_ROOT", "  ")
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+
+    assert runtime_env_mod.get_data_fallback_root() == tmp_path / "home" / ".subnotifyhub" / "dev-data"
+
+
+def test_blank_data_fallback_root_keeps_tmp_default_outside_repo(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    # 容器里没有 .git（.dockerignore 排除），默认值不变
+    monkeypatch.setattr(runtime_env_mod, "_running_from_project_repo", lambda: False)
+    monkeypatch.setenv("DATA_FALLBACK_ROOT", "  ")
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
 
     assert runtime_env_mod.get_data_fallback_root() == Path("/tmp/emby_notifier_data")
+
+
+def test_tools_without_data_root_env_use_the_dev_backend_env_file(
+    fake_local_repo_runtime: None,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    # 没设 DATA_FALLBACK_ROOT 时 tools/cli.py doctor 等工具原来去 /tmp/emby_notifier_data/.env，
+    # 和 npm 起的开发后端不是同一份配置
+    monkeypatch.delenv("DATA_FALLBACK_ROOT", raising=False)
+    monkeypatch.delenv("ENV_PATH", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+
+    assert get_env_path() == tmp_path / "home" / ".subnotifyhub" / "dev-data" / ".env"
 
 
 def test_runtime_env_blank_env_path_uses_default_container_path(monkeypatch: pytest.MonkeyPatch) -> None:

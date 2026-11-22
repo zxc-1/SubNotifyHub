@@ -53,13 +53,18 @@ WEBHOOK = {
     "error": "ReadTimeout",
     "payload": {"Event": "library.new", "Item": {"Id": "42", "Name": "沙丘 2"}, "_trace_id": "t-webhook", "_kind": "webhook"},
 }
+# 合并通知的死信：AggregationDelivery 写的恢复格式，成品在 payload.content 里
 AGGREGATE = {
     "ts": 1761803600,
     "reason": "aggregate_delivery_unknown",
     "trace_id": "",
-    "kind": "aggregate",
+    "kind": "aggregate_notification",
     "attempts": 2,
-    "payload": {"text": "📺 三体 S01E01-E03", "display_title": "三体", "series_name": "三体"},
+    "payload": {
+        "schema": "notification_content.v1",
+        "delivery_id": "d-agg",
+        "content": {"text": "📺 三体 S01E01-E03", "display_title": "三体", "series_name": "三体"},
+    },
 }
 DIRECT = {
     "ts": 1761801000,
@@ -307,10 +312,10 @@ async def test_resend_with_an_unknown_outcome_asks_to_check_tg_before_trying_aga
     from notifier.errors import RetryableNotifyError
     from services.deadletter import usecases
 
-    flushed = {**AGGREGATE, "reason": "aggregate_flush_failed"}
+    flushed = {**AGGREGATE, "reason": "aggregate_non_retryable"}
     _write(dl_dir, "20261030", flushed)
-    target = _pending(dl_dir)["aggregate_flush_failed"]["id"]
-    assert _pending(dl_dir)["aggregate_flush_failed"]["maybe_delivered"] is False
+    target = _pending(dl_dir)["aggregate_non_retryable"]["id"]
+    assert _pending(dl_dir)["aggregate_non_retryable"]["maybe_delivered"] is False
 
     class _TimesOut:
         async def send(self, content) -> None:
@@ -322,7 +327,7 @@ async def test_resend_with_an_unknown_outcome_asks_to_check_tg_before_trying_aga
         await usecases.replay_deadletter(SimpleNamespace(state=SimpleNamespace()), target, user="admin")
 
     assert caught.value.code == "DEADLETTER_RESEND_UNKNOWN"
-    item = _pending(dl_dir)["aggregate_flush_failed"]
+    item = _pending(dl_dir)["aggregate_non_retryable"]
     assert item["handled"] is None
     assert item["maybe_delivered"] is True
     assert "补发" in item["reason_text"]
@@ -481,7 +486,7 @@ async def test_a_channel_timeout_during_resend_counts_as_maybe_delivered(dl_dir:
     from notifier.notifiers.composite import CompositeNotifier
     from services.deadletter import usecases
 
-    flushed = {**AGGREGATE, "reason": "aggregate_flush_failed"}
+    flushed = {**AGGREGATE, "reason": "aggregate_non_retryable"}
     _write(dl_dir, "20261030", flushed)
 
     class _Slow:
@@ -496,9 +501,9 @@ async def test_a_channel_timeout_during_resend_counts_as_maybe_delivered(dl_dir:
     monkeypatch.setattr(usecases, "_replay_channel", lambda app: channel)
 
     with pytest.raises(usecases.DeadletterReplayError, match="秒内发完") as caught:
-        await usecases.replay_deadletter(SimpleNamespace(state=SimpleNamespace()), _pending(dl_dir)["aggregate_flush_failed"]["id"], user="admin")
+        await usecases.replay_deadletter(SimpleNamespace(state=SimpleNamespace()), _pending(dl_dir)["aggregate_non_retryable"]["id"], user="admin")
     assert caught.value.code == "DEADLETTER_RESEND_UNKNOWN"
-    assert _pending(dl_dir)["aggregate_flush_failed"]["maybe_delivered"] is True
+    assert _pending(dl_dir)["aggregate_non_retryable"]["maybe_delivered"] is True
 
 
 @pytest.mark.asyncio
@@ -506,7 +511,7 @@ async def test_a_resend_that_takes_too_long_stops_waiting_and_counts_as_maybe_de
     # 补发有总时限：不能让这一条一直「正在补发」，前端也要在它之前拿到结果
     from services.deadletter import usecases
 
-    flushed = {**AGGREGATE, "reason": "aggregate_flush_failed"}
+    flushed = {**AGGREGATE, "reason": "aggregate_non_retryable"}
     _write(dl_dir, "20261030", flushed)
     monkeypatch.setattr(usecases, "_RESEND_TIMEOUT_SEC", 0.05)
 
@@ -518,12 +523,12 @@ async def test_a_resend_that_takes_too_long_stops_waiting_and_counts_as_maybe_de
 
     with pytest.raises(usecases.DeadletterReplayError) as caught:
         await asyncio.wait_for(
-            usecases.replay_deadletter(SimpleNamespace(state=SimpleNamespace()), _pending(dl_dir)["aggregate_flush_failed"]["id"], user="admin"),
+            usecases.replay_deadletter(SimpleNamespace(state=SimpleNamespace()), _pending(dl_dir)["aggregate_non_retryable"]["id"], user="admin"),
             timeout=1,
         )
     assert caught.value.code == "DEADLETTER_RESEND_UNKNOWN"
     assert "秒没发完" in str(caught.value) and "TimeoutError" not in str(caught.value)
-    assert _pending(dl_dir)["aggregate_flush_failed"]["maybe_delivered"] is True
+    assert _pending(dl_dir)["aggregate_non_retryable"]["maybe_delivered"] is True
 
 
 @pytest.mark.asyncio
@@ -531,9 +536,9 @@ async def test_resend_interrupted_midway_is_recorded_as_maybe_delivered(dl_dir: 
     # 请求被打断（服务在停）：可能已经到了 TG，下次补发要先核对；也不能一直卡在「正在补发」
     from services.deadletter import usecases
 
-    flushed = {**AGGREGATE, "reason": "aggregate_flush_failed"}
+    flushed = {**AGGREGATE, "reason": "aggregate_non_retryable"}
     _write(dl_dir, "20261030", flushed)
-    target = _pending(dl_dir)["aggregate_flush_failed"]["id"]
+    target = _pending(dl_dir)["aggregate_non_retryable"]["id"]
     started = asyncio.Event()
 
     class _Hangs:
@@ -549,7 +554,7 @@ async def test_resend_interrupted_midway_is_recorded_as_maybe_delivered(dl_dir: 
     with pytest.raises(asyncio.CancelledError):
         await task
 
-    item = _pending(dl_dir)["aggregate_flush_failed"]
+    item = _pending(dl_dir)["aggregate_non_retryable"]
     assert item["handled"] is None and item["maybe_delivered"] is True
 
     class _Channel:
@@ -566,7 +571,7 @@ async def test_after_an_unknown_resend_the_record_can_still_be_resent_or_dismiss
     from notifier.errors import RetryableNotifyError
     from services.deadletter import usecases
 
-    flushed = {**AGGREGATE, "reason": "aggregate_flush_failed"}
+    flushed = {**AGGREGATE, "reason": "aggregate_non_retryable"}
     _write(dl_dir, "20261030", AGGREGATE, flushed)
     ids = {reason: item["id"] for reason, item in _pending(dl_dir).items()}
     sent: list[str] = []
@@ -586,7 +591,7 @@ async def test_after_an_unknown_resend_the_record_can_still_be_resent_or_dismiss
     state["down"] = False
 
     assert await usecases.replay_deadletter(app, ids["aggregate_delivery_unknown"], user="admin") == {"ok": True, "action": "resent"}
-    usecases.dismiss_deadletter(ids["aggregate_flush_failed"], user="admin")
+    usecases.dismiss_deadletter(ids["aggregate_non_retryable"], user="admin")
 
     assert sent == ["📺 三体 S01E01-E03"]
     assert usecases.list_deadletters()["pending"] == 0
@@ -608,7 +613,7 @@ def test_listed_error_drops_gateway_html(dl_dir: Path) -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("reason", ["aggregate_delivery_unknown", "aggregate_flush_failed"])
+@pytest.mark.parametrize("reason", ["aggregate_delivery_unknown", "aggregate_non_retryable"])
 async def test_unknown_resend_reads_cleanly_and_says_check_tg_once(dl_dir: Path, monkeypatch, reason: str) -> None:
     from notifier.errors import RetryableNotifyError
     from services.deadletter import usecases
@@ -652,10 +657,10 @@ async def test_failed_resend_message_drops_gateway_html(dl_dir: Path, monkeypatc
 
 _PARTIAL = {
     **AGGREGATE,
-    "reason": "aggregate_flush_failed",
+    "reason": "aggregate_non_retryable",
     "partial_sent": True,
-    "original_payload": {"text": "📺 三体 S01E01-E03\n第一段\n第二段", "display_title": "三体"},
-    "payload": {"text": "第二段", "prefer_text_only": True, "display_title": "三体"},
+    "original_payload": {**AGGREGATE["payload"], "content": {"text": "📺 三体 S01E01-E03\n第一段\n第二段", "display_title": "三体"}},
+    "payload": {**AGGREGATE["payload"], "content": {"text": "第二段", "prefer_text_only": True, "display_title": "三体"}},
 }
 
 
@@ -667,8 +672,8 @@ def test_partly_sent_record_says_so_and_is_titled_from_the_remainder(dl_dir: Pat
 
     items = {item["reason"]: item for item in usecases.list_deadletters()["items"]}
 
-    assert items["aggregate_flush_failed"]["partial_sent"] is True
-    assert items["aggregate_flush_failed"]["title"] == "三体"
+    assert items["aggregate_non_retryable"]["partial_sent"] is True
+    assert items["aggregate_non_retryable"]["title"] == "三体"
     assert items["max_retries_exceeded"]["partial_sent"] is False
 
 
@@ -698,7 +703,7 @@ async def test_resend_that_again_gets_only_partway_keeps_just_the_rest(dl_dir: P
     assert data["pending"] == 1
     remaining = data["items"][0]
     assert remaining["id"] != old_id and remaining["partial_sent"] is True and remaining["title"] == "三体"
-    assert remaining["reason"] == ("aggregate_flush_failed" if not_delivered else "aggregate_delivery_unknown")
+    assert remaining["reason"] == ("aggregate_non_retryable" if not_delivered else "aggregate_delivery_unknown")
     assert remaining["maybe_delivered"] is (not not_delivered)
     assert remaining["attempts"] == AGGREGATE["attempts"] + 1
     handled = {item["id"]: item["handled"] for item in usecases.list_deadletters(include_handled=True)["items"]}
@@ -750,10 +755,10 @@ async def test_a_failed_record_whose_rest_cannot_be_saved_asks_to_check_before_r
     from notifier.errors import RetryableNotifyError, mark_unsent_remainder
     from services.deadletter import usecases
 
-    flushed = {**AGGREGATE, "reason": "aggregate_flush_failed"}
+    flushed = {**AGGREGATE, "reason": "aggregate_non_retryable"}
     _write(dl_dir, "20261030", flushed)
-    old_id = _pending(dl_dir)["aggregate_flush_failed"]["id"]
-    assert _pending(dl_dir)["aggregate_flush_failed"]["maybe_delivered"] is False
+    old_id = _pending(dl_dir)["aggregate_non_retryable"]["id"]
+    assert _pending(dl_dir)["aggregate_non_retryable"]["maybe_delivered"] is False
 
     class _Partway:
         async def send(self, content) -> None:
@@ -768,7 +773,7 @@ async def test_a_failed_record_whose_rest_cannot_be_saved_asks_to_check_before_r
     with pytest.raises(usecases.DeadletterReplayError) as caught:
         await usecases.replay_deadletter(SimpleNamespace(state=SimpleNamespace()), old_id, user="admin")
     assert caught.value.code == "DEADLETTER_RESEND_UNKNOWN"
-    item = _pending(dl_dir)["aggregate_flush_failed"]
+    item = _pending(dl_dir)["aggregate_non_retryable"]
     assert item["id"] == old_id and item["handled"] is None and item["maybe_delivered"] is True
 
 
@@ -851,9 +856,9 @@ async def test_interrupted_resend_whose_rest_cannot_be_saved_stays_pending(dl_di
     # 剩下的部分写不进新死信：原来那条仍待处理、按结果不明提示先核对，取消照样往外抛
     from services.deadletter import usecases
 
-    flushed = {**AGGREGATE, "reason": "aggregate_flush_failed"}
+    flushed = {**AGGREGATE, "reason": "aggregate_non_retryable"}
     _write(dl_dir, "20261030", flushed)
-    old_id = _pending(dl_dir)["aggregate_flush_failed"]["id"]
+    old_id = _pending(dl_dir)["aggregate_non_retryable"]["id"]
     started = asyncio.Event()
 
     def _disk_full(*_args, **_kwargs):
@@ -868,7 +873,7 @@ async def test_interrupted_resend_whose_rest_cannot_be_saved_stays_pending(dl_di
     with pytest.raises(asyncio.CancelledError):
         await task
 
-    item = _pending(dl_dir)["aggregate_flush_failed"]
+    item = _pending(dl_dir)["aggregate_non_retryable"]
     assert item["id"] == old_id and item["handled"] is None and item["maybe_delivered"] is True
 
 
@@ -1002,3 +1007,45 @@ def test_deadletter_routes_list_dismiss_and_report_errors(dl_dir: Path, monkeypa
     missing = client.post("/admin/api/deadletters/20261030:9:abcdef012345/dismiss")
     assert missing.status_code == 404
     assert missing.json()["error"]["code"] == "DEADLETTER_NOT_FOUND"
+
+
+@pytest.mark.parametrize(
+    ("reason", "attempts", "maybe"),
+    [("aggregate_cancelled", 0, False), ("aggregate_cancelled", 1, True), ("aggregate_shutdown", 0, False), ("aggregate_shutdown", 2, True)],
+)
+def test_a_merged_notification_stopped_by_shutdown_may_be_delivered_only_once_sending_started(dl_dir: Path, reason: str, attempts: int, maybe: bool) -> None:
+    # 服务停止时合并通知的死信：attempts=0 是还在等窗口、没发；已经开始发的说不准有没有送到
+    from services.deadletter import usecases
+
+    _write(dl_dir, "20261030", {**AGGREGATE, "reason": reason, "attempts": attempts})
+
+    [item] = usecases.list_deadletters()["items"]
+    assert item["maybe_delivered"] is maybe
+    assert ("先去 TG 核对" in item["reason_text"]) is maybe
+    assert item["title"] == "三体"
+    assert item["replay"] == "aggregate"
+
+
+@pytest.mark.asyncio
+async def test_the_rest_is_kept_even_if_todays_file_ends_with_a_torn_line(dl_dir: Path, monkeypatch) -> None:
+    # 当天的死信文件最后一行没写完（进程被杀）：另记剩下的部分时要另起一行，接在半行后面会变成一行坏 JSON，剩下的部分就丢了
+    import time
+
+    from notifier.errors import RetryableNotifyError, mark_unsent_remainder
+    from services.deadletter import usecases
+
+    _write(dl_dir, "20261030", AGGREGATE)
+    old_id = _pending(dl_dir)["aggregate_delivery_unknown"]["id"]
+    with (dl_dir / f"notify_deadletter_{time.strftime('%Y%m%d')}.jsonl").open("a", encoding="utf-8") as handle:
+        handle.write('{"ts": 1, "reason": "torn')
+
+    class _Partway:
+        async def send(self, content) -> None:
+            raise mark_unsent_remainder(RetryableNotifyError("telegram 502 on part 2", not_delivered=False), text="剩下的第二段")
+
+    monkeypatch.setattr(usecases, "_replay_channel", lambda app: _Partway())
+    with pytest.raises(usecases.DeadletterReplayError):
+        await usecases.replay_deadletter(SimpleNamespace(state=SimpleNamespace()), old_id, user="admin")
+
+    [item] = usecases.list_deadletters()["items"]
+    assert item["id"] != old_id and item["partial_sent"] is True and item["title"] == "三体"

@@ -10,7 +10,7 @@ from fastapi import FastAPI
 from bootstrap import lifecycle_hooks
 from crawler.db.sqlite import create_sqlite_pool, run_ddl
 from services.crawler.import_job_models import ImportApplyResult
-from services.crawler.import_runtime import ImportRuntime, build_crawler_import_runtime
+from services.crawler.import_runtime import ImportRuntime, ImportSessionStore, build_crawler_import_runtime
 
 
 @pytest.mark.asyncio
@@ -52,6 +52,42 @@ async def test_build_crawler_import_runtime_cleans_orphan_source_and_staging_fil
     assert orphan_stage.exists() is False
     assert backup_file.exists() is True
     await runtime.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_build_crawler_import_runtime_cleans_orphan_sqlite_sidecars(tmp_path: Path) -> None:
+    # 上传的 public.db 多是 WAL 库，只读打开会在旁边留下 -wal / -shm；主文件被清掉后它们也要一起清
+    pool = await create_sqlite_pool(str(tmp_path / "crawler.db"))
+    await run_ddl(pool, Path("crawler/db/ddl_sqlite.sql"))
+    tmp_dir = tmp_path / "imports"
+    tmp_dir.mkdir()
+    sidecars = [tmp_dir / "imp_orphan.db-wal", tmp_dir / "imp_orphan.db-shm", tmp_dir / "imp_gone.db-shm"]
+    unrelated = tmp_dir / "notes.db-shm"
+    for path in [*sidecars, unrelated]:
+        path.write_bytes(b"")
+    app = FastAPI()
+    settings = SimpleNamespace(CRAWLER_IMPORT_TMP_DIR=str(tmp_dir), NSFW_IMPORT_MAX_BYTES=12345)
+
+    runtime = await build_crawler_import_runtime(app, settings=settings, pool=pool)
+
+    assert [path.name for path in sidecars if path.exists()] == []
+    assert unrelated.exists() is True
+    await runtime.shutdown()
+
+
+def test_finished_import_session_removes_sqlite_sidecars_with_its_files(tmp_path: Path) -> None:
+    source = tmp_path / "imp_done.db"
+    staging = tmp_path / "imp_done-stage.db"
+    files = [source, Path(f"{source}-wal"), Path(f"{source}-shm"), staging, Path(f"{staging}-wal"), Path(f"{staging}-shm")]
+    for path in files:
+        path.write_bytes(b"")
+    sessions = ImportSessionStore()
+    sessions.create_preview(import_id="imp_done", total_rows=1, source_path=source)
+    sessions.mark_staging("imp_done", staging)
+
+    sessions.mark_succeeded("imp_done")
+
+    assert [path.name for path in files if path.exists()] == []
 
 
 def test_lifecycle_hooks_start_and_stop_crawler_import_before_db_close() -> None:

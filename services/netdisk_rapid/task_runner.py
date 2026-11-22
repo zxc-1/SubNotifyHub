@@ -7,7 +7,6 @@ from services.netdisk_rapid.async_utils import maybe_await
 from services.netdisk_rapid.errors import NetdiskRapidError
 from services.netdisk_rapid.execution import TransferUsecaseResult
 from services.netdisk_rapid.models import (
-    BatchItemRecord,
     MaterialMode,
     SourceStage,
     TaskStatus,
@@ -176,70 +175,11 @@ class NetdiskRapidTaskRunner:
             await maybe_await(release_task(record))
 
     async def _sync_batch_child(self, record: TransferTaskRecord) -> None:
-        if not record.batch_id or not hasattr(self.store, "list_batch_items") or not hasattr(self.store, "upsert_batch_item"):
-            return
-        for item in await maybe_await(self.store.list_batch_items(record.batch_id)):
-            if item.task_id != record.task_id:
-                continue
-            await maybe_await(
-                self.store.upsert_batch_item(
-                    BatchItemRecord(
-                        item.batch_id,
-                        item.source_identity,
-                        item.target_type,
-                        item.target_cid,
-                        item.source_path,
-                        record.status,
-                        item.created_at,
-                        record.updated_at,
-                        task_id=item.task_id,
-                        size=item.size,
-                        error_code=record.error_code,
-                        error_message=record.error_message,
-                    )
-                )
-            )
-            break
-        if hasattr(self.store, "recompute_batch_counters"):
-            await maybe_await(self.store.recompute_batch_counters(record.batch_id))
-        await self._recompute_batch_status(record.batch_id)
+        if record.batch_id:
+            await maybe_await(self.store.sync_batch_child(record))
 
     async def _recompute_batch_status(self, batch_id: str) -> None:
-        if not hasattr(self.store, "list_batch_items") or not hasattr(self.store, "update_batch"):
-            return
-        items = await maybe_await(self.store.list_batch_items(batch_id))
-        if not items:
-            return
-        statuses = {item.status for item in items}
-        nonterminal = {
-            TaskStatus.PENDING,
-            TaskStatus.DETECTING,
-            TaskStatus.PROBING_NATIVE,
-            TaskStatus.RECEIVING,
-            TaskStatus.RESOLVING_OPENLIST,
-            TaskStatus.PREFLIGHTING,
-            TaskStatus.HASHING,
-            TaskStatus.RAPIDING,
-            TaskStatus.UPLOADING,
-            TaskStatus.MOVING,
-            TaskStatus.CANCEL_REQUESTED,
-            TaskStatus.CLEANING,
-            # 待确认子任务视为未终结：批量保持 RUNNING，等用户确认后再继续。
-            TaskStatus.AWAITING_CONFIRMATION,
-        }
-        from services.netdisk_rapid.models import BatchStatus, BatchTaskPatch
-
-        if statuses & nonterminal:
-            status = BatchStatus.RUNNING
-        elif statuses <= {TaskStatus.SUCCESS}:
-            status = BatchStatus.SUCCESS
-        elif statuses <= {TaskStatus.CANCELLED}:
-            status = BatchStatus.CANCELLED
-        elif TaskStatus.SUCCESS in statuses:
-            status = BatchStatus.PARTIAL_SUCCESS
-        else:
-            status = BatchStatus.FAILED
-        await maybe_await(self.store.update_batch(batch_id, BatchTaskPatch(status=status)))
+        await maybe_await(self.store.recompute_batch_status(batch_id))
 
     def _cancel_requested(self, context: Any) -> bool:
         checker = getattr(context, "cancel_requested", None)

@@ -158,6 +158,7 @@ def test_groups_list_strips_task_id_before_index_lookup(monkeypatch) -> None:
                 "filters": {"media_type": None, "match_type": None, "path_filter": None},
                 "index_status": "stale",
                 "task_id": task_id,
+                "snapshot_summary": {"groups": 0, "files": 0, "reclaimable_size": 0, "by_media_type": {}},
             }
 
     monkeypatch.setattr(dedup_module, "get_index_service", lambda: _IndexService(), raising=False)

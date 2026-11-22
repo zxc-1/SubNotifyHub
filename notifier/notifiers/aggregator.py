@@ -3,21 +3,19 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import re
-from typing import Any, Coroutine, Dict, List, Optional
+from dataclasses import dataclass, field
+from typing import Dict, List, Optional
 
 from core.exceptions.base import ConfigurationError
-from core.logging import get_biz_logger, get_trace_id
+from core.logging import get_biz_logger
 from core.task_registry import TaskRegistry, create_task_logged
 from domain.events import NotificationJob
 from domain.models import NotificationContent
+from notifier.aggregation_delivery import AggregationDelivery
 from settings.runtime import get_settings
 
 from ..episode_agg import format_episode_keys
-from ..errors import cancelled_mid_send_error, should_retry, unsent_remainder
 from ..metrics import metrics
-from ..worker_deadletter import write_deadletter_async
-from ..worker_retry import compute_backoff_seconds, get_retry_after_seconds
-from ..worker_types import TaskEnvelope
 from .base import Notifier
 
 biz = get_biz_logger(__name__)
@@ -245,24 +243,14 @@ def _build_merged_notification(
     )
 
 
-# 给的是预览命令：同一个文件补发两次就会发两次，先看清要补哪几条再加 --apply。
-_REPLAY_HINT = "python -m tools.replay_deadletter --kind aggregate --file <死信文件> 预览，确认后加 --apply（--since <ts> --limit 1 只补一条）"
-_DEADLETTER_MESSAGES = {
-    "aggregate_flush_failed": f"❌ 合并通知未送达：已写入死信文件，不会再自动重试。建议：检查通知渠道配置与网络后补发：{_REPLAY_HINT}。",
-    "aggregate_delivery_unknown": (
-        "❌ 合并通知可能没送达（发送超时或 Telegram 返回 5xx，消息也可能已经发出去了）：为避免重复，没有自动重发，已写入死信文件。"
-        f"建议：先到 TG 群里核对，确实没收到再补发：{_REPLAY_HINT}。"
-    ),
-    "aggregate_flush_cancelled": (
-        "❌ 合并通知可能没送达（服务退出时还在等窗口或正在发送）：已写入死信文件。"
-        f"建议：attempts=0 表示还没发，可以直接补发；否则先到 TG 群里核对再补发：{_REPLAY_HINT}。"
-    ),
-}
-# 前面的部分已经发出去了：死信 payload 只剩没确认送达的部分（成品在 original_payload），replay_deadletter 不补这种
-_PARTLY_SENT_MESSAGE = (
-    "❌ 合并通知只发出去了一部分（前面的分段已经发出去了，后面的没确认送达）：为避免重复，没有自动重发，"
-    "已写入死信文件（只留没发出去的部分）。建议：先到 TG 群里核对，到配置页「通知器」→「没发出去的通知」补发剩下的部分。"
-)
+@dataclass(eq=False)
+class _PendingGroup:
+    key: str
+    items: List[NotificationContent]
+    window: float
+    wake: asyncio.Event = field(default_factory=asyncio.Event)
+    delivery: AggregationDelivery | None = None
+    task: asyncio.Task | None = None
 
 
 class AggregatingNotifier(Notifier):
@@ -272,9 +260,6 @@ class AggregatingNotifier(Notifier):
     - 在 NOTIFIER_AGGREGATE_WINDOW 秒内，同一剧集的多条通知会合并为一条
     - 超过 NOTIFIER_AGGREGATE_MAX_ITEMS 时立即合并发送
     - 其他情况直接透传到底层 Notifier
-
-    合并后的那一条在后台任务里发，worker 的重试和死信管不到它，所以这里自己按
-    NOTIFIER_MAX_RETRY / NOTIFIER_RETRY_* 重试，重试用完或被取消就写死信，不再静默丢掉。
     """
 
     def __init__(self, base: Notifier, task_registry: TaskRegistry | None = None) -> None:
@@ -286,9 +271,10 @@ class AggregatingNotifier(Notifier):
         self._window = float(getattr(s, "NOTIFIER_AGGREGATE_WINDOW", 0.0) or 0.0)
         self._max_items = int(getattr(s, "NOTIFIER_AGGREGATE_MAX_ITEMS", 20) or 20)
         self._lock = asyncio.Lock()
-        self._groups: Dict[str, List[NotificationContent]] = {}
-        # flush_pending() 之后为 True：不再攒批，也不再后台重试。
-        self._closing = False
+        self._groups: Dict[str, _PendingGroup] = {}
+        self._pending: set[_PendingGroup] = set()
+        self._closed = False
+        self._close_lock = asyncio.Lock()
 
     def retarget(self, base: Notifier) -> None:
         """换下游渠道，缓冲和等窗口的定时都不动：之后发出的每一组（含重试）都走新渠道。
@@ -296,6 +282,9 @@ class AggregatingNotifier(Notifier):
         正在发的那一次还走旧渠道，发完就不再用。
         """
         self._base = base
+        for group in self._pending:
+            if group.delivery is not None and not group.delivery.resolved:
+                group.delivery.base = base
 
     def _refresh_config(self) -> None:
         """Refresh window/max_items from the (reloadable) Settings singleton.
@@ -318,7 +307,7 @@ class AggregatingNotifier(Notifier):
             biz.detail("刷新聚合配置失败", 原因=type(e).__name__)
 
     def _compute_group_key(self, content: NotificationContent) -> Optional[str]:
-        if self._window <= 0 or self._closing:
+        if self._window <= 0:
             return None
         media_type = (content.media_type or "").lower()
         if media_type != "episode":
@@ -333,199 +322,159 @@ class AggregatingNotifier(Notifier):
         return f"episode:{lib}:{series_key}" if lib else f"episode::{series_key}"
 
     async def send(self, content: NotificationContent) -> None:
+        if self._closed:
+            # A handler may have captured this instance just before a reload.
+            # Keep that content deliverable without creating another timer.
+            await self._base.send(content)
+            return
         self._refresh_config()
         key = self._compute_group_key(content)
         if not key:
             await self._base.send(content)
             return
 
-        full_group: Optional[List[NotificationContent]] = None
+        flush_now = False
+        inline = False
         async with self._lock:
             group = self._groups.get(key)
-
-            # First item: start a new group and schedule a flush.
             if group is None:
-                self._groups[key] = [content]
+                group = _PendingGroup(key, [content], self._window)
+                self._groups[key] = group
+                self._pending.add(group)
                 metrics.inc("notify_aggregate_started")
                 biz.detail("开始聚合剧集通知", series=content.series_name, window=f"{self._window:.1f}s")
-                if await self._spawn(self._flush_later(key), name=f"agg_flush:{key}"):
-                    return
-                # 排不了定时任务：退化为立即发送，失败照常交给 worker 重试。
-                self._groups.pop(key, None)
+                inline = await self._schedule_group(group)
             else:
-                # Existing group: append and possibly flush immediately.
-                group.append(content)
+                group.items.append(content)
                 metrics.inc("notify_aggregate_appended")
-                biz.detail("聚合剧集追加一集", series=content.series_name, count=len(group))
-                if len(group) < self._max_items:
-                    return
-                full_group = self._groups.pop(key, None)
+                biz.detail("聚合剧集追加一集", series=content.series_name, count=len(group.items))
+                if len(group.items) >= self._max_items:
+                    self._groups.pop(key, None)
+                    group.wake.set()
+                    flush_now = True
+        if inline:
+            assert group.task is not None
+            # Close owns this short-lived send, never its potentially long-lived
+            # caller. A close cancellation is handled by the delivery owner.
+            results = await asyncio.shield(asyncio.gather(group.task, return_exceptions=True))
+            result = results[0]
+            if isinstance(result, asyncio.CancelledError):
+                if group.delivery is None or not group.delivery.resolved:
+                    raise RuntimeError("aggregate immediate delivery cancelled before recovery")
+            elif isinstance(result, BaseException):
+                raise result
+        elif flush_now and group.task is not None:
+            await asyncio.shield(group.task)
+        else:
+            # Start ownership/cancellation handling before acknowledging the item.
+            await asyncio.sleep(0)
 
-        if full_group is None:
-            await self._base.send(content)
-            return
-        # 攒满的一组整体发送、整体重试：worker 只会重试触发的这一集，前面攒的几集会丢。
-        if not await self._spawn(self._deliver(key, full_group), name=f"agg_send:{key}"):
-            await self._deliver(key, full_group, retry=False)
-
-    async def _spawn(self, coro: Coroutine[Any, Any, None], *, name: str) -> bool:
+    async def _schedule_group(self, group: _PendingGroup) -> bool:
+        """Register a timer, returning whether its caller must await fallback."""
+        flush_coro = self._flush_later(group)
         try:
             if self._task_registry is not None:
-                # TaskRegistry will track/cancel tasks on shutdown.
-                await self._task_registry.create_task(coro, name=name)
+                task = await self._task_registry.create_task(flush_coro, name=f"agg_flush:{group.key}")
             else:
-                # Best-effort local tracking when registry is not available.
-                t = create_task_logged(coro, name=name, log=biz)
-                self._local_tasks.add(t)
-                t.add_done_callback(lambda _t: self._local_tasks.discard(_t))
-        except (RuntimeError, ValueError, ConfigurationError) as e:
-            coro.close()
-            biz.detail("创建聚合后台任务失败，已退化为立即发送", task=name, 原因=type(e).__name__)
+                task = create_task_logged(flush_coro, name=f"agg_flush:{group.key}", log=biz)
+            group.task = task
+            self._local_tasks.add(task)
+            task.add_done_callback(self._local_tasks.discard)
             return False
-        return True
-
-    async def _flush_later(self, key: str) -> None:
-        try:
-            await asyncio.sleep(self._window)
         except asyncio.CancelledError:
-            # 退出时还在等窗口：flush_pending 正常会先发掉；走到这里说明没来得及，记死信再退出。
-            items = self._groups.pop(key, None)
-            if items:
-                await self._write_deadletter(key, self._merge(items), attempts=0, reason="aggregate_flush_cancelled", exc=None)
-            raise
-        async with self._lock:
-            items = self._groups.pop(key, None)
-        if items:
-            await self._deliver(key, items)
-
-    async def _deliver(self, key: str, items: List[NotificationContent], *, retry: bool = True) -> None:
-        payload = self._merge(items)
-        if len(items) > 1:
-            metrics.inc("notify_aggregated_groups")
-            metrics.inc("notify_aggregated_items", len(items))
-            biz.detail("发送聚合通知", series=payload.series_name or "未知剧集", total=len(items))
-        attempts = 0
-        try:
-            while True:
-                attempts += 1
-                exc = await self._try_send(payload)
-                if exc is None:
-                    return
-                max_retry, base, cap, jitter = self._retry_policy()
-                reason = self._deadletter_reason(exc, retry=retry, attempts=attempts, max_retry=max_retry)
-                if reason is not None:
-                    await self._write_deadletter(key, payload, attempts=attempts, reason=reason, exc=exc)
-                    return
-                delay = self._retry_delay(exc, attempts=attempts, base=base, cap=cap, jitter=jitter)
-                biz.warn(
-                    f"⚠️ 合并通知发送失败：{round(delay, 2)} 秒后重试（第 {attempts}/{max_retry} 次）。无需操作。",
-                    key=key,
-                    错误=type(exc).__name__,
-                    reason="aggregate_flush_retry",
-                )
-                await asyncio.sleep(delay)
-        except asyncio.CancelledError as cancelled:
-            # 退出时正在发或在等重试：可能已经发出去了，也可能没有，记死信方便核对。
-            # 前面的分段已经发出去了：只记剩下的部分；正在发的那段说不准到没到，按送达不明记
-            note = cancelled_mid_send_error(cancelled)
-            if note is not None:
-                await self._write_deadletter(key, payload, attempts=attempts, reason="aggregate_delivery_unknown", exc=note)
-            else:
-                await self._write_deadletter(key, payload, attempts=attempts, reason="aggregate_flush_cancelled", exc=None)
-            raise
-
-    def _deadletter_reason(self, exc: Exception, *, retry: bool, attempts: int, max_retry: int) -> str | None:
-        """要写死信时返回原因，还能重试返回 None。
-
-        只有确定没送达（429、建连失败）才重发；5xx、读超时、渠道超时可能已经发出去了，
-        重发会在群里出现两条，所以直接记死信，交给人核对后补发。
-        """
-        if should_retry(exc) and not getattr(exc, "not_delivered", False):
-            return "aggregate_delivery_unknown"
-        if not retry or self._closing or attempts > max_retry or not should_retry(exc):
-            return "aggregate_flush_failed"
-        return None
-
-    @staticmethod
-    def _retry_policy() -> tuple[int, float, float | None, float]:
-        """和 worker 用同一组重试配置；每次现读，配置页改了立即生效。"""
-        try:
-            s = get_settings()
-            max_retry = int(getattr(s, "NOTIFIER_MAX_RETRY", 3) or 0)
-            base = float(getattr(s, "NOTIFIER_RETRY_BACKOFF_BASE", 2.0) or 0.0)
-            cap = float(getattr(s, "NOTIFIER_RETRY_BACKOFF_MAX_SEC", 60.0) or 0.0)
-            jitter = float(getattr(s, "NOTIFIER_RETRY_JITTER_RATIO", 0.1) or 0.0)
-        except (ValueError, TypeError, AttributeError) as e:
-            biz.detail("读取聚合重试配置失败，使用默认值", 原因=type(e).__name__)
-            max_retry, base, cap, jitter = 3, 2.0, 60.0, 0.1
-        return max_retry, base, (cap if cap > 0 else None), jitter
-
-    @staticmethod
-    def _retry_delay(exc: Exception, *, attempts: int, base: float, cap: float | None, jitter: float) -> float:
-        retry_after = get_retry_after_seconds(exc)
-        if cap is not None and retry_after is not None:
-            retry_after = min(float(retry_after), cap)
-        return compute_backoff_seconds(attempts=attempts, base_backoff=base, cap=cap, jitter_ratio=jitter, retry_after=retry_after)
-
-    async def _try_send(self, payload: NotificationContent) -> Exception | None:
-        """发一次；失败把异常交回给 _deliver 决定重试还是写死信。"""
-        try:
-            await self._base.send(payload)
-        except Exception as exc:
-            return exc
-        return None
-
-    async def _write_deadletter(self, key: str, payload: NotificationContent, *, attempts: int, reason: str, exc: Exception | None) -> None:
-        env = TaskEnvelope(payload=payload, trace_id=str(get_trace_id() or ""), kind="aggregate", attempts=attempts, dedup_key=key)
-        await write_deadletter_async(reason=reason, env=env, exc=exc)
-        metrics.inc("notify_aggregate_deadletter")
-        message = _DEADLETTER_MESSAGES.get(reason, _DEADLETTER_MESSAGES["aggregate_flush_failed"])
-        biz.fail(
-            _PARTLY_SENT_MESSAGE if unsent_remainder(exc) is not None else message,
-            key=key,
-            reason=reason,
-            attempts=attempts,
-            错误=(type(exc).__name__ if exc is not None else None),
-        )
-
-    async def flush_pending(self) -> None:
-        """退出前把还在等窗口的组立即发出去。
-
-        TaskRegistry 关闭时会取消还在等窗口的 flush 任务；不先发掉，这些通知就丢了。
-        之后的通知不再攒批；发送失败直接写死信，不再后台重试（马上就要退出）。
-        """
-        self._closing = True
-        while True:
-            # 一次取一组：被超时取消时，没轮到的组还留在缓冲里，由各自等窗口的任务在被取消时写死信。
-            async with self._lock:
-                if not self._groups:
-                    return
-                key = next(iter(self._groups))
-                items = self._groups.pop(key)
+            flush_coro.close()
+            self._groups.pop(group.key, None)
+            group.delivery = AggregationDelivery(self._base, _merge_group_items(group.items), group_key=group.key)
             try:
-                await self._deliver(key, items, retry=False)
-            except Exception:
-                # 一组出错不影响后面的组
-                biz.warn("⚠️ 退出前发送合并通知失败：这一组通知可能未送达。建议：查看 traceback。", key=key, exc_info=True)
+                await group.delivery.preserve(reason="aggregate_cancelled")
+            finally:
+                if group.delivery.resolved:
+                    self._pending.discard(group)
+            raise
+        except (ConfigurationError, RuntimeError, ValueError) as exc:
+            flush_coro.close()
+            self._groups.pop(group.key, None)
+            group.wake.set()
+            immediate_coro = self._flush_later(group)
+            try:
+                group.task = asyncio.create_task(immediate_coro, name=f"agg_immediate:{group.key}")
+            except BaseException:
+                immediate_coro.close()
+                raise
+            self._local_tasks.add(group.task)
+            group.task.add_done_callback(self._local_tasks.discard)
+            biz.detail("创建聚合定时任务失败，已退化为立即发送", key=group.key, 原因=type(exc).__name__)
+            return True
 
-    @staticmethod
-    def _merge(items: List[NotificationContent]) -> NotificationContent:
-        if len(items) == 1:
-            return items[0]
+    async def _detach_group(self, group: _PendingGroup) -> None:
+        async with self._lock:
+            if self._groups.get(group.key) is group:
+                self._groups.pop(group.key)
+        if group.delivery is None:
+            group.delivery = AggregationDelivery(self._base, _merge_group_items(group.items), group_key=group.key)
 
-        items_sorted = _sort_episode_items(items)
-        first = items_sorted[0]
-        total = len(items_sorted)
-        series_name = first.series_name or "未知剧集"
-        ep_keys = _extract_episode_keys(items_sorted)
-        details_str: Optional[str] = format_episode_keys(ep_keys) if ep_keys else None
-        text = _build_aggregated_text(first, total=total, details_str=details_str)
-        display_title = _build_display_title(series_name, details_str)
-        merged_media_key = _build_merged_media_key(first, items_sorted, ep_keys, series_name=series_name)
-        return _build_merged_notification(
-            first,
-            items_sorted,
-            text=text,
-            display_title=display_title,
-            merged_media_key=merged_media_key,
-        )
+    async def _flush_later(self, group: _PendingGroup) -> None:
+        try:
+            try:
+                await asyncio.wait_for(group.wake.wait(), timeout=group.window)
+            except TimeoutError:
+                pass
+            await self._detach_group(group)
+            assert group.delivery is not None
+            await group.delivery.send()
+        except asyncio.CancelledError:
+            await self._detach_group(group)
+            assert group.delivery is not None
+            await group.delivery.preserve(reason="aggregate_cancelled")
+            raise
+        finally:
+            if group.delivery is not None and group.delivery.resolved:
+                self._pending.discard(group)
+
+    async def aclose(self, *, timeout: float = 20.0) -> None:
+        async with self._close_lock:
+            self._closed = True
+            async with self._lock:
+                pending = tuple(self._pending)
+                for group in pending:
+                    group.wake.set()
+                self._groups.clear()
+            tasks = {group.task for group in pending if group.task is not None and not group.task.done()}
+            if tasks:
+                try:
+                    _, unfinished = await asyncio.wait(tasks, timeout=max(0, timeout))
+                except asyncio.CancelledError:
+                    for task in tasks:
+                        task.cancel()
+                    await asyncio.gather(*tasks, return_exceptions=True)
+                    raise
+                for task in unfinished:
+                    task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+            # A strict deadletter I/O failure or a task cancelled before startup
+            # keeps the group owned here, so close can retry persistence visibly.
+            for group in tuple(self._pending):
+                await self._detach_group(group)
+                assert group.delivery is not None
+                await group.delivery.preserve(reason="aggregate_shutdown")
+                self._pending.discard(group)
+
+
+def _merge_group_items(items: List[NotificationContent]) -> NotificationContent:
+    if len(items) == 1:
+        return items[0]
+    items_sorted = _sort_episode_items(items)
+    first = items_sorted[0]
+    series_name = first.series_name or "未知剧集"
+    ep_keys = _extract_episode_keys(items_sorted)
+    details_str = format_episode_keys(ep_keys) if ep_keys else None
+    metrics.inc("notify_aggregated_groups")
+    metrics.inc("notify_aggregated_items", len(items_sorted))
+    biz.detail("发送聚合通知", series=series_name, total=len(items_sorted))
+    return _build_merged_notification(
+        first,
+        items_sorted,
+        text=_build_aggregated_text(first, total=len(items_sorted), details_str=details_str),
+        display_title=_build_display_title(series_name, details_str),
+        merged_media_key=_build_merged_media_key(first, items_sorted, ep_keys, series_name=series_name),
+    )

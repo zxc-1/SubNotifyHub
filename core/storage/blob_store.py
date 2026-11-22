@@ -27,7 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional, Protocol, runtime_checkable
 
-from core.data_paths import resolve_file_with_data_fallback
+from core.data_paths import report_data_fallback, resolve_file_with_data_fallback
 from core.logging import get_biz_logger
 
 if TYPE_CHECKING:
@@ -354,6 +354,8 @@ _ASYNC_KV_SINGLETON_KEY: str | None = None
 _ASYNC_KV_SINGLETON_BACKEND: str | None = None  # legacy test/reset alias
 _BLOB_SINGLETON: BlobStore | None = None
 _BLOB_SINGLETON_ROOT: str | None = None
+# 配置的 Blob 目录（含 DATA_FALLBACK_ROOT 兜底）建不出来、写不了时的最后一级目录。
+_LAST_RESORT_BLOB_DIR = Path("/tmp/emby_notifier_blob_store")
 
 
 def get_kv_store() -> KVStore:
@@ -522,7 +524,7 @@ def get_blob_store() -> BlobStore:
         test.write_text("ok", encoding="utf-8")
         test.unlink(missing_ok=True)
     except Exception:
-        fallback = Path("/tmp/emby_notifier_blob_store")
+        fallback = _LAST_RESORT_BLOB_DIR
         try:
             fallback.mkdir(parents=True, exist_ok=True)
         except (OSError, PermissionError) as e:
@@ -530,13 +532,8 @@ def get_blob_store() -> BlobStore:
                 f"⚠️ 非关键异常已忽略：备用 Blob 目录创建失败（已忽略）：目录={fallback}，原因={type(e).__name__}。"
                 "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
             )
-        biz.warn(
-            "Blob 存储路径不可写，已回退：详情见字段。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-            stage="blob_store",
-            path=str(p),
-            fallback=str(fallback),
-            reason="not_writable",
-        )
+        # 进兜底登记表：/health、/readyz、validate-config 都能看到，每个兜底只打一条告警。
+        report_data_fallback(p, fallback)
         p = fallback
 
     global _BLOB_SINGLETON, _BLOB_SINGLETON_ROOT

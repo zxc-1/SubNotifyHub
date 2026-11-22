@@ -10,6 +10,7 @@ Endpoints:
 
 from __future__ import annotations
 
+import sqlite3
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -18,6 +19,7 @@ from fastapi.responses import JSONResponse
 from services.dedup.models.clean_plan import CleanRequest as CleanPlanRequest
 from services.dedup.services.clean_plan_service import CleanPlanValidationError, get_clean_plan_service
 from services.dedup.services.errors import OperationLogPersistenceError
+from services.dedup.services.index_service import IndexUnavailableError
 
 from ._schemas import (
     CleanFileResponse,
@@ -232,28 +234,29 @@ async def set_file_recommended(
     """
     log_fetch(logger, f"设置推荐版本 - file_id={file_id}")
 
-    from services.dedup import get_file_ops_service
+    from services.dedup import get_index_service
 
     invalid_task_id_response = _validate_optional_task_id(task_id, present=task_id is not None)
     if invalid_task_id_response is not None:
         return invalid_task_id_response
     normalized_task_id = _normalize_optional_task_id(task_id)
 
-    service = get_file_ops_service()
-    result = await service.set_recommended(file_id, normalized_task_id)
+    # 写 SQL 索引：组详情 / 列表 / 清理计划都从这里读保留版本
+    try:
+        change = await get_index_service().set_recommended_file(normalized_task_id, file_id)
+    except (IndexUnavailableError, sqlite3.Error):
+        return JSONResponse(status_code=500, content=_error_response("dedup.files.set_recommend_failed", "保留版本没有保存，请检查扫描结果存储状态"))
 
-    if not result.success:
-        if getattr(result, "error_code", "") == "not_found" or result.message == "文件不存在":
-            return JSONResponse(status_code=404, content=_error_response("dedup.files.not_found", f"文件 {file_id} 不存在"))
-        return JSONResponse(status_code=400, content=_error_response("dedup.files.set_recommend_failed", result.message))
+    if change is None:
+        return JSONResponse(status_code=404, content=_error_response("dedup.files.not_found", f"文件 {file_id} 不存在"))
 
     return _success_response(
         {
-            "file_id": result.file_id,
-            "group_id": result.group_id,
-            "old_recommended_id": result.old_recommended_id,
-            "new_reclaimable_size": result.new_reclaimable_size,
-            "message": result.message,
+            "file_id": change.file_id,
+            "group_id": change.group_id,
+            "old_recommended_id": change.old_recommended_id,
+            "new_reclaimable_size": change.new_reclaimable_size,
+            "message": "已设为推荐版本" if change.changed else "文件已是推荐版本",
         }
     )
 

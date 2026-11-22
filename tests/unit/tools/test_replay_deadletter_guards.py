@@ -89,16 +89,22 @@ _PARTIAL = {
         "payload": _REMAINDER,
         "original_payload": _CALLBACK,
     },
+    # 合并通知的死信是恢复格式：只有 content 换成剩下的部分
     "aggregate": {
         "ts": 3,
         "reason": "aggregate_delivery_unknown",
         "trace_id": "",
-        "kind": "aggregate",
+        "kind": "aggregate_notification",
         "partial_sent": True,
-        "payload": _REMAINDER,
-        "original_payload": {"text": "第一段\n剩下的第二段", "display_title": "三体 S01E01"},
+        "payload": {"schema": "notification_content.v1", "delivery_id": "d-1", "content": _REMAINDER},
+        "original_payload": {
+            "schema": "notification_content.v1",
+            "delivery_id": "d-1",
+            "content": {"text": "第一段\n剩下的第二段", "display_title": "三体 S01E01"},
+        },
     },
 }
+_MODE_ARGS = {"webhook": [], "aggregate": ["--aggregated"]}
 
 
 @pytest.mark.parametrize("kind", ["webhook", "aggregate"])
@@ -114,10 +120,10 @@ def test_a_partly_sent_record_is_not_replayed(monkeypatch: pytest.MonkeyPatch, t
 
     monkeypatch.setattr(replay_deadletter, "_build_channel", lambda _settings: SimpleNamespace(send=_send))
 
-    assert replay_deadletter.main(["--kind", kind, "--file", str(path)]) == 0
+    assert replay_deadletter.main([*_MODE_ARGS[kind], "--file", str(path)]) == 0
     assert "partial_sent=true" in capsys.readouterr().out
 
-    assert replay_deadletter.main(["--kind", kind, "--apply", "--file", str(path)]) == 2
+    assert replay_deadletter.main([*_MODE_ARGS[kind], "--apply", "--file", str(path)]) == 2
 
     assert posted == [] and sent == [], "前面的部分已经发出去了：重放整条会重复，也不能在这里只补剩下的"
     captured = capsys.readouterr()

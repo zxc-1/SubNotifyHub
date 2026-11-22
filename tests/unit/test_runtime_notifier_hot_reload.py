@@ -196,7 +196,7 @@ async def test_chat_change_sends_buffered_episodes_to_new_chat(usecases, agg_env
 
 
 async def test_disabling_aggregation_still_flushes_buffer_on_shutdown(usecases, agg_env: _AggEnv) -> None:
-    from bootstrap.lifecycle_hooks import _flush_notifier
+    from bootstrap.lifecycle_hooks import _close_notifier
 
     app = _started_app(agg_env)
     first = app.state.notifier
@@ -206,7 +206,7 @@ async def test_disabling_aggregation_still_flushes_buffer_on_shutdown(usecases, 
     # 关掉合并之后的通知直接发，不再攒批
     await app.state.notifier.send(_episode(2))
     # 退出时要把关掉合并之前攒的那一集发掉，而不是等后台任务被取消后记成死信
-    await _flush_notifier(app, SimpleNamespace())
+    await _close_notifier(app, SimpleNamespace())
     await _drain(first, app.state.notifier)
 
     old, new = agg_env.channels["-1001"], agg_env.channels["-1002"]
