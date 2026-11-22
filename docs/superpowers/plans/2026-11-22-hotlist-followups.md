@@ -24,4 +24,5 @@
 
 ### Task 5: 集成与交付
 
+- 自动订阅入口登记并消费待办，由 `pending_store.authorize_pending` 和 `finish_pending` 提交许可与结果。Telegram 单年份输入保存时携带订阅版本和标识。`validate-config` 探测已存在的 `/data/hotlist` 与 `/data/forward_bridge` 目录。[模块归属契约](../../../tests/contract/test_plan3_alignment_contract.py) · [目录探测契约](../../../tests/unit/test_storage_data_fallback_registry.py)
 - [x] 热榜、TMDB、MediaHelp 及共享调用方共 242 个 Python 测试文件、1,473 项通过。前端 140 个测试文件、1,537 项通过。Vue 类型检查、ESLint、全仓 Ruff 检查和格式检查通过。[交付记录](../reviews/2026-11-21-hotlist-module-audit.md#复核问题的修复验证)

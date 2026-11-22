@@ -532,7 +532,7 @@ async def run_process_one_list(*, list_key: str, list_url: str, task_registry: A
                         await _process_subscriber_items(sub=sub, items=state.items, fetched_count=ctx.wanted_count, consumed_ids=consumed[chat_id])
                     except pending_store.PendingCapacityError:
                         round_state.reason = "pending_capacity"
-                        biz.warn("热榜订阅待办已满，下轮继续", chat_id=chat_id, list_key=list_key)
+                        biz.warn("热榜订阅待办已满：本轮将继续处理其他订阅", chat_id=chat_id, list_key=list_key)
                     except (store.SubscriptionConflictError, store.SubscriptionNotFoundError):
                         round_state.reason = "subscription_changed"
     finally:

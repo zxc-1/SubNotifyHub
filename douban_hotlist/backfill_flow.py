@@ -222,7 +222,7 @@ async def _run_backfill_locked(*, sub, explicit_start, count):
     try:
         ctx.list_title, ctx.resolved_url, ctx.items = await _fetch_page(list_key=list_key, list_url=ctx.list_url, start=ctx.start, count=fetch_count)
     except Exception as exc:
-        biz.warn("热榜补抓拉取失败", list_key=list_key, 原因=type(exc).__name__)
+        biz.warn("热榜补抓拉取失败：本页未完成，请稍后重试", list_key=list_key, 原因=type(exc).__name__)
         return {"ok": False, "reason": "FETCH_FAILED"}
     # All admissions commit before seen or a cursor can advance.
     set_round_fetched(chat_id=chat_id, list_key=list_key, fetched=len(ctx.items), expected_generation=sub["generation"])
@@ -278,5 +278,5 @@ async def run_backfill_next_page(*, chat_id: int, list_key: str, explicit_start:
     except (store.SubscriptionConflictError, store.SubscriptionNotFoundError):
         return {"ok": False, "reason": "SUBSCRIPTION_CHANGED"}
     except Exception as exc:
-        biz.warn("热榜补抓状态提交失败", list_key=list_key, 原因=type(exc).__name__)
+        biz.warn("热榜补抓状态提交失败：请检查状态存储后重试本页", list_key=list_key, 原因=type(exc).__name__)
         return {"ok": False, "reason": "STATE_WRITE_FAILED"}

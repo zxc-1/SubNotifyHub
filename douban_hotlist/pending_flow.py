@@ -339,13 +339,13 @@ async def consume_pending(
         return {"category": "", "reason": "subscription_changed"}
     except Exception as exc:
         # The pending row remains authoritative when the final local write fails.
-        biz.warn("热榜待办处理未能完成", list_key=list_key, subject_id=subject_id, 原因=type(exc).__name__)
+        biz.warn("热榜待办处理未能完成：请检查条目状态及异常原因", list_key=list_key, subject_id=subject_id, 原因=type(exc).__name__)
         try:
             pending_store.update_pending(
                 chat_id=chat_id, list_key=list_key, subject_id=subject_id, patch={"reason": "state_write_failed"}, expected_generation=generation
             )
         except Exception as state_error:
-            biz.warn("热榜待办的失败原因未能写入", list_key=list_key, subject_id=subject_id, 原因=type(state_error).__name__)
+            biz.warn("热榜待办的失败原因未能写入：请检查状态存储是否可写", list_key=list_key, subject_id=subject_id, 原因=type(state_error).__name__)
         _record_round_result("metadata_pending", "state_write_failed")
         return {"category": "metadata_pending", "reason": "state_write_failed", "state_write_failed": True}
 

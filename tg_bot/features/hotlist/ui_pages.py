@@ -158,7 +158,7 @@ async def _render_hotlist_panel_in_message(
         res = parse_hotlist_page(list_url, html_txt)
     except Exception as exc:
         res = None
-        biz.warn("热榜预览未能获取最新榜单", list_key=list_key, exc=exc)
+        biz.warn("热榜预览未能获取最新榜单：将回退到本地快照（如有）", list_key=list_key, exc=exc)
     if res and res.items:
         await _render(list(res.items), str(res.list_title or list_key), str(res.list_url or list_url))
         return

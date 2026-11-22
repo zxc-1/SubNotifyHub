@@ -128,7 +128,7 @@ async def _cache_read(key: str) -> Any:
     try:
         return await get_kv_store_async().get_json(key)
     except Exception as exc:
-        logger.warn_once(f"豆瓣缓存读取失败 - 原因={type(exc).__name__}")
+        logger.warn_once(f"豆瓣缓存读取失败：本次查询将继续按缓存未命中处理（{type(exc).__name__}）")
         return None
 
 
@@ -136,7 +136,7 @@ async def _cache_write(key: str, payload: Any, ttl: int) -> None:
     try:
         await get_kv_store_async().set_json(key, payload, ttl_sec=ttl)
     except Exception as exc:
-        logger.warn_once(f"豆瓣缓存写入失败 - 原因={type(exc).__name__}")
+        logger.warn_once(f"豆瓣缓存写入失败：不影响本次查询结果（{type(exc).__name__}）")
 
 
 async def _refresh_subject(sid: str) -> Dict[str, Any]:
