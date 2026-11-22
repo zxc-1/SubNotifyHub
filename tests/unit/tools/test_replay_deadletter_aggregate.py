@@ -1,11 +1,13 @@
 """合并通知死信的重放。
 
 合并通知的死信里存的是渲染好的通知内容，不是 Emby 回调；以前工具把每条死信都 POST 到
-/emby/webhook，合并通知的死信重放不了，日志提示里的 --kind aggregate 也不存在。
+/emby/webhook，合并通知的死信重放不了。死信格式和选择参数用 main 上 #306 的：
+kind=aggregate_notification、payload={schema, content}，用 --aggregated 选中。
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -21,15 +23,16 @@ def _episode(n: int) -> NotificationContent:
 
 
 def _write_aggregate_deadletter(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, trace_id: str = "t-agg") -> Path:
-    """用聚合器真实的合并结果和死信写入函数生成一条记录。"""
+    """用聚合器真实的合并结果和 AggregationDelivery 的死信写入生成一条记录。"""
     from notifier import worker_deadletter
-    from notifier.notifiers.aggregator import AggregatingNotifier
-    from notifier.worker_types import TaskEnvelope
+    from notifier.aggregation_delivery import AggregationDelivery
+    from notifier.notifiers.aggregator import _merge_group_items
 
     monkeypatch.setattr(worker_deadletter, "get_settings", lambda: SimpleNamespace(NOTIFIER_DEADLETTER_DIR=str(tmp_path)))
-    payload = AggregatingNotifier._merge([_episode(1), _episode(2)])
-    env = TaskEnvelope(payload=payload, trace_id=trace_id, kind="aggregate", attempts=1, dedup_key="episode::series-1")
-    worker_deadletter.write_deadletter(reason="aggregate_delivery_unknown", env=env)
+    delivery = AggregationDelivery(None, _merge_group_items([_episode(1), _episode(2)]), group_key="episode::series-1")
+    delivery.envelope.trace_id = trace_id
+    delivery.envelope.attempts = 1
+    asyncio.run(delivery.preserve(reason="aggregate_delivery_unknown"))
     return next(tmp_path.glob("notify_deadletter_*.jsonl"))
 
 
@@ -65,7 +68,7 @@ def test_aggregate_preview_lists_records_without_sending(monkeypatch: pytest.Mon
     monkeypatch.setattr(replay_deadletter, "_build_channel", _unexpected)
     monkeypatch.setattr(replay_deadletter.httpx, "Client", _unexpected)
 
-    assert replay_deadletter.main(["--kind", "aggregate", "--file", str(path)]) == 0
+    assert replay_deadletter.main(["--aggregated", "--file", str(path)]) == 0
 
     out = capsys.readouterr().out
     # 后台任务里 trace_id 可能为空，预览要给出 --since 能用的原始 ts
@@ -85,7 +88,7 @@ def test_aggregate_apply_resends_merged_notification_through_channel(monkeypatch
     channel = _Channel()
     monkeypatch.setattr(replay_deadletter, "_build_channel", lambda _settings: channel)
 
-    assert replay_deadletter.main(["--kind", "aggregate", "--apply", "--file", str(path)]) == 0
+    assert replay_deadletter.main(["--aggregated", "--apply", "--file", str(path)]) == 0
 
     assert len(channel.sent) == 1
     sent = channel.sent[0]
@@ -104,7 +107,7 @@ def test_aggregate_apply_reports_failures(monkeypatch: pytest.MonkeyPatch, tmp_p
     channel = _Channel(fail_first=1)
     monkeypatch.setattr(replay_deadletter, "_build_channel", lambda _settings: channel)
 
-    assert replay_deadletter.main(["--kind", "aggregate", "--apply", "--file", str(path)]) == 2
+    assert replay_deadletter.main(["--aggregated", "--apply", "--file", str(path)]) == 2
 
     captured = capsys.readouterr()
     assert "sent=1 failed=1" in captured.out
@@ -120,7 +123,7 @@ def test_aggregate_apply_refuses_dry_run_channel(monkeypatch: pytest.MonkeyPatch
     monkeypatch.setattr(replay_deadletter, "_build_channel", lambda _settings: DummyNotifier())
 
     # DummyNotifier 什么都不发，照常跑会报 sent=1，看起来像补发成功了
-    assert replay_deadletter.main(["--kind", "aggregate", "--apply", "--file", str(path)]) == 2
+    assert replay_deadletter.main(["--aggregated", "--apply", "--file", str(path)]) == 2
     assert "NOTIFIER_DRY_RUN" in capsys.readouterr().err
 
 
@@ -166,22 +169,22 @@ def test_webhook_mode_skips_aggregate_records(monkeypatch: pytest.MonkeyPatch, t
     assert posted == [{"Event": "library.new"}]
     captured = capsys.readouterr()
     assert "sent=1 failed=0" in captured.out
-    assert "--kind aggregate" in captured.err
+    assert "--aggregated" in captured.err
 
 
 def test_aggregate_deadletter_keeps_long_text(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     from notifier import worker_deadletter
+    from notifier.aggregation_delivery import AggregationDelivery
     from notifier.worker_types import TaskEnvelope
 
     monkeypatch.setattr(worker_deadletter, "get_settings", lambda: SimpleNamespace(NOTIFIER_DEADLETTER_DIR=str(tmp_path)))
     long_text = "x" * 5000
-    for kind in ("aggregate", "emby"):
-        env = TaskEnvelope(payload=NotificationContent(text=long_text), kind=kind)
-        worker_deadletter.write_deadletter(reason="unit", env=env)
+    asyncio.run(AggregationDelivery(None, NotificationContent(text=long_text), group_key="g").preserve(reason="aggregate_shutdown"))
+    worker_deadletter.write_deadletter(reason="unit", env=TaskEnvelope(payload=NotificationContent(text=long_text), kind="emby"))
 
     path = next(tmp_path.glob("notify_deadletter_*.jsonl"))
     records = {r["kind"]: r for r in map(json.loads, path.read_text(encoding="utf-8").splitlines())}
     # 合并通知的死信存的是要原样补发的成品，截断会把 HTML 标签切坏
-    assert records["aggregate"]["payload"]["text"] == long_text
+    assert records["aggregate_notification"]["payload"]["content"]["text"] == long_text
     # 其他死信是原始回调，长字段照旧截断
     assert records["emby"]["payload"]["text"].endswith("…(truncated)")

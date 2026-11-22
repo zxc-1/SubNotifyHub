@@ -3,8 +3,9 @@
 // 结构：.legacy-page-config > .hub-shell(ServiceRail[含顶部工具：重载/导入/导出] + workspace) + DirtyDock
 // 顶部大 hero 已删除：保存统一走右下 DirtyDock；全局动作（重载/导入/导出）下沉到 ServiceRail 顶部工具条。
 
-import { computed, onBeforeUnmount, onMounted } from 'vue'
+import { computed, onBeforeUnmount, onMounted, watch } from 'vue'
 import { storeToRefs } from 'pinia'
+import { useRoute } from 'vue-router'
 
 import ServiceRail from './components/ServiceRail.vue'
 import Icon from '@/components/Icon.vue'
@@ -23,6 +24,7 @@ import { useConfigStore } from './store'
 import { useToast } from '@/composables/useToast'
 import { useConfirm } from '@/composables/useConfirm'
 import { usePrompt } from '@/composables/usePrompt'
+import type { ServiceId } from './api'
 
 import '@/styles/shared-base.css'
 import './config.css'
@@ -33,7 +35,19 @@ const store = useConfigStore()
 const toast = useToast()
 const { confirm } = useConfirm()
 const { prompt } = usePrompt()
-const { activeService, loading, error, ready, isDirty } = storeToRefs(store)
+const { activeService, loading, error, ready, isDirty, services } = storeToRefs(store)
+const route = useRoute()
+
+// 别的页面用 /admin/config?service=<id> 直达某个服务面板（如秒传页的齿轮、失败任务的「去配置」）；
+// 认不出的 id 不理会，停在当前面板。已在配置页时只换参数不会重新挂载，所以用 watch 而不是 onMounted。
+watch(
+  () => route.query.service,
+  (raw) => {
+    const id = typeof raw === 'string' ? raw : ''
+    if (id && Object.prototype.hasOwnProperty.call(services.value, id)) store.setActiveService(id as ServiceId)
+  },
+  { immediate: true },
+)
 
 const activePanel = computed(() => {
   switch (activeService.value) {

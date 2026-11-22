@@ -7,23 +7,33 @@ Example:
       --endpoint http://127.0.0.1:8080/emby/webhook --token "$WEBHOOK_SECRET" --limit 50
   python -m tools.replay_deadletter --apply --file /data/deadletter/notify_deadletter_20260101.jsonl \
       --endpoint http://127.0.0.1:8080/emby/webhook --token "$WEBHOOK_SECRET" --limit 50
-  # merged episode notifications (kind=aggregate): preview, then resend one group
+  # merged episode notifications (kind=aggregate_notification): preview, then resend one group
   # (ts comes from the preview line; --trace-id works too when it is not empty)
-  python -m tools.replay_deadletter --kind aggregate --file /data/deadletter/notify_deadletter_20260101.jsonl
-  python -m tools.replay_deadletter --kind aggregate --apply --since <ts> --limit 1 \
+  python -m tools.replay_deadletter --aggregated --file /data/deadletter/notify_deadletter_20260101.jsonl
+  python -m tools.replay_deadletter --aggregated --apply --since <ts> --limit 1 \
       --file /data/deadletter/notify_deadletter_20260101.jsonl
 
 Notes:
   - Default mode is preview only (lists each matched record); pass --apply to send.
-  - --kind webhook (default) POSTs the recorded Emby payload to the webhook endpoint and
-    skips aggregate records: they hold a rendered notification, not a webhook payload.
-  - --kind aggregate sends the recorded notification straight to the notifier channel
-    built from the current settings (no aggregation, no dedup). Run it inside the
-    container so it reads the same config as the service. Records stay in the file:
-    applying the same selection twice sends twice. Add --sleep 3 when resending many
-    to one chat (Telegram rate-limits bursts).
+  - Webhook mode (default) POSTs the recorded Emby payload to the webhook endpoint and
+    skips aggregate notification records: they hold a rendered notification, not a
+    webhook payload. --endpoint and --token only apply to webhook mode.
+  - --aggregated sends the saved notification straight to the notifier channel built
+    from the current settings, bypassing aggregation and webhook enqueue dedup. Run it
+    inside the container so it reads the same config as the service. It refuses to run
+    while NOTIFIER_DRY_RUN is on (nothing would be sent). Add --sleep 3 when resending
+    many to one chat (Telegram rate-limits bursts).
+  - Aggregate records retain the complete final NotificationContent in the same
+    retention-managed JSONL directory. They exclude raw source events, arbitrary
+    plugin fields and exception text, but notification text/paths/URLs remain
+    private operational data; protect NOTIFIER_DEADLETTER_DIR accordingly.
+  - Recovery is at-least-once: records stay in the file, a timeout can follow a
+    successful external send, and repeating --apply sends the same record again.
+    Inspect delivery_id, trace_id, media_sig and channel history before replaying
+    uncertain outcomes. Offline replay does not update the running app's
+    recent-notification list.
   - The dead-letter payload may be truncated if it contained huge strings; this tool
-    replays what is recorded.
+    replays what is recorded. Aggregate notification records are not truncated.
   - If WEBHOOK_ALLOWED_IPS is configured, webhook replays must come from an allowed IP.
 """
 
@@ -55,14 +65,20 @@ def _parse_json_line(line: str) -> Dict[str, Any] | None:
 
 
 def _iter_jsonl(path: Path) -> Iterable[Dict[str, Any]]:
-    with path.open("r", encoding="utf-8") as f:
-        for line in f:
-            line = (line or "").strip()
+    with path.open("rb") as f:
+        for line_number, raw in enumerate(f, start=1):
+            try:
+                line = raw.decode("utf-8").strip()
+            except UnicodeDecodeError:
+                sys.stderr.write(f"deadletter skipped line={line_number} reason=invalid_utf8\n")
+                continue
             if not line:
                 continue
             obj = _parse_json_line(line)
             if obj is not None:
                 yield obj
+            else:
+                sys.stderr.write(f"deadletter skipped line={line_number} reason=invalid_json_object\n")
 
 
 @safe_call(catch=(ValueError, TypeError), default=0, log_level="debug")
@@ -93,16 +109,14 @@ def _build_url(endpoint: str, token: Optional[str]) -> str:
     return ep
 
 
-_AGGREGATE_KIND = "aggregate"
-
-
 def _is_aggregate(rec: Dict[str, Any]) -> bool:
-    return str(rec.get("kind") or "") == _AGGREGATE_KIND
+    from notifier.aggregation_delivery import AGGREGATION_DEADLETTER_KIND
+
+    return rec.get("kind") == AGGREGATION_DEADLETTER_KIND
 
 
 def _select(path: Path, args: argparse.Namespace) -> tuple[List[Dict[str, Any]], int]:
-    """按过滤条件和 --kind 取出要处理的记录；webhook 模式顺带数出跳过的合并通知。"""
-    aggregate = args.kind == _AGGREGATE_KIND
+    """按过滤条件和 --aggregated 取出要处理的记录；webhook 模式顺带数出跳过的合并通知。"""
     limit = max(int(args.limit or 0), 1)
     selected: List[Dict[str, Any]] = []
     skipped_aggregate = 0
@@ -111,8 +125,8 @@ def _select(path: Path, args: argparse.Namespace) -> tuple[List[Dict[str, Any]],
             continue
         if not isinstance(rec.get("payload"), dict):
             continue
-        if _is_aggregate(rec) != aggregate:
-            if not aggregate:
+        if _is_aggregate(rec) != args.aggregated:
+            if not args.aggregated:
                 skipped_aggregate += 1
             continue
         selected.append(rec)
@@ -124,10 +138,12 @@ def _select(path: Path, args: argparse.Namespace) -> tuple[List[Dict[str, Any]],
 def _title(rec: Dict[str, Any]) -> str:
     payload = rec.get("payload")
     payload = payload if isinstance(payload, dict) else {}
-    for value in (payload.get("display_title"), payload.get("series_name"), rec.get("item_name")):
+    # 合并通知的成品在 payload.content 里；其余记录的 payload 就是原始内容
+    content = payload.get("content") if isinstance(payload.get("content"), dict) else payload
+    for value in (content.get("display_title"), content.get("series_name"), rec.get("item_name")):
         if value:
             return str(value)
-    lines = str(payload.get("text") or "").strip().splitlines()
+    lines = str(content.get("text") or "").strip().splitlines()
     return lines[0][:80] if lines else "-"
 
 
@@ -163,6 +179,12 @@ def _replay_webhook(records: List[Dict[str, Any]], args: argparse.Namespace) -> 
     return sent, failed
 
 
+async def replay_aggregation_record(record: Dict[str, Any], *, notifier: Any) -> None:
+    from notifier.aggregation_delivery import content_from_deadletter
+
+    await notifier.send(content_from_deadletter(record))
+
+
 def _build_channel(settings: Any) -> Any:
     """按当前配置建通知渠道，注入 TG caller 的方式和服务启动时一样；不套聚合和去重，直接发。"""
     from integrations.telegram_caller_deps import inject_telegram_caller
@@ -174,21 +196,21 @@ def _build_channel(settings: Any) -> Any:
     return build_base_notifier(settings, registry=registry)
 
 
-async def _send_aggregates(channel: Any, records: List[Dict[str, Any]], *, sleep: float) -> tuple[int, int]:
+async def _send_aggregates(channel: Any, records: List[Dict[str, Any]], *, sleep: float, timeout: float) -> tuple[int, int]:
     from core.http import close_http_client
-    from domain.models import NotificationContent
 
     sent = 0
     failed = 0
     try:
         for rec in records:
             try:
-                await channel.send(NotificationContent.model_validate(rec["payload"]))
+                await asyncio.wait_for(replay_aggregation_record(rec, notifier=channel), timeout=timeout)
                 sent += 1
-            except Exception as e:
-                # 一条失败不影响后面的；trace_id 打出来，修好后可以用 --trace-id 单独补这一条
+            except Exception as exc:
+                # 一条失败不影响后面的；trace_id 打出来，修好后可以用 --trace-id 单独补这一条。
+                # 不打异常正文：TG 请求的 URL 里带 Bot Token
                 failed += 1
-                sys.stderr.write(f"replay failed reason={rec.get('reason')} trace_id={rec.get('trace_id')}: {type(e).__name__}: {e}\n")
+                sys.stderr.write(f"replay failed reason={rec.get('reason')} trace_id={rec.get('trace_id')}: {type(exc).__name__}\n")
             if sleep > 0:
                 await asyncio.sleep(sleep)
     finally:
@@ -206,26 +228,25 @@ def _replay_aggregates(records: List[Dict[str, Any]], args: argparse.Namespace) 
         # 演练模式什么都不发，照常跑会报成功，像是补发过了
         sys.stderr.write("refused: NOTIFIER_DRY_RUN is on, nothing would be sent. Turn it off and retry.\n")
         return None
-    return asyncio.run(_send_aggregates(channel, records, sleep=args.sleep))
+    return asyncio.run(_send_aggregates(channel, records, sleep=args.sleep, timeout=args.timeout))
 
 
 def _parse_args(argv: Optional[list[str]]) -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Replay notify_deadletter_*.jsonl records")
     p.add_argument("--file", required=True, help="path to notify_deadletter_*.jsonl")
     p.add_argument(
-        "--kind",
-        choices=("webhook", _AGGREGATE_KIND),
-        default="webhook",
-        help="webhook: POST Emby payloads to --endpoint; aggregate: resend merged notifications via the current notifier channel",
+        "--aggregated",
+        action="store_true",
+        help="select aggregate notification records; --apply sends them through the current notifier channel",
     )
-    p.add_argument("--endpoint", default="http://127.0.0.1:8080/emby/webhook", help="webhook endpoint (--kind webhook)")
-    p.add_argument("--token", default=None, help="WEBHOOK_SECRET token (query param, --kind webhook)")
+    p.add_argument("--endpoint", default="http://127.0.0.1:8080/emby/webhook", help="webhook endpoint (webhook mode)")
+    p.add_argument("--token", default=None, help="WEBHOOK_SECRET token (query param, webhook mode)")
     p.add_argument("--reason", default=None, help="filter by reason")
     p.add_argument("--trace-id", default=None, help="filter by trace_id")
     p.add_argument("--since", type=int, default=None, help="filter by ts >= since (unix seconds)")
     p.add_argument("--limit", type=int, default=100, help="max matching records to inspect or replay")
     p.add_argument("--sleep", type=float, default=0.0, help="sleep seconds between requests")
-    p.add_argument("--timeout", type=float, default=10.0, help="per request timeout seconds (--kind webhook)")
+    p.add_argument("--timeout", type=float, default=10.0, help="per request timeout seconds")
     p.add_argument("--apply", action="store_true", help="send matched records (default: preview only)")
     return p.parse_args(argv)
 
@@ -235,17 +256,17 @@ def main(argv: Optional[list[str]] = None) -> int:
     path = Path(args.file)
     if not path.exists():
         raise SystemExit(f"file not found: {path}")
-    if args.apply and args.kind != _AGGREGATE_KIND:
+    if args.apply and not args.aggregated:
         _build_url(args.endpoint, args.token)
 
     records, skipped_aggregate = _select(path, args)
     if skipped_aggregate:
-        sys.stderr.write(f"skipped {skipped_aggregate} aggregate record(s): not webhook payloads, replay them with --kind aggregate\n")
+        sys.stderr.write(f"skipped {skipped_aggregate} aggregate notification record(s): not webhook payloads, replay them with --aggregated\n")
     if not args.apply:
         _preview(records)
         return 0
 
-    if args.kind == _AGGREGATE_KIND:
+    if args.aggregated:
         result = _replay_aggregates(records, args)
         if result is None:
             return 2

@@ -14,6 +14,8 @@ interface Props {
   lazy?: boolean
 }
 const props = withDefaults(defineProps<Props>(), { alt: '', lazy: true })
+// 主图与 fallbackSrc 都失败、落到内置占位时发出（调用方可据此把这张图移出列表）
+const emit = defineEmits<{ failed: [] }>()
 
 // 内置占位：内联 data-URI SVG，绝不引外部资源，避免占位图本身再 404
 const PLACEHOLDER =
@@ -57,7 +59,10 @@ function onError(): void {
     stage.value = 2
   }
   // 占位图不需要淡入骨架，直接标记已加载避免卡在 skeleton
-  if (stage.value === 2) loaded.value = true
+  if (stage.value === 2) {
+    loaded.value = true
+    emit('failed')
+  }
 }
 </script>
 

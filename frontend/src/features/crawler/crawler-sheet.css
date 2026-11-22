@@ -1,0 +1,71 @@
+/* crawler 表单类弹窗（任务、设置、导入）的共用外壳：与海报详情同一套深底、大圆角、页眉页脚无分隔线，
+   手机上从底部弹出。按弹窗 id 限定，不影响其它功能的弹窗。各组件用 <style src> 引入；
+   --sheet-* 是随主题切换的面、线、输入框底色，组件 scoped 样式统一用它们。 */
+:is(#taskModal, #settingsModal, #crawlerImportModal).modal-overlay {
+  background: rgba(5, 6, 8, 0.64);
+  backdrop-filter: blur(14px) saturate(1.1);
+  -webkit-backdrop-filter: blur(14px) saturate(1.1);
+}
+:is(#taskModal, #settingsModal, #crawlerImportModal) > .modal {
+  --sheet-bg: #141519;
+  --sheet-surface: rgba(255, 255, 255, 0.035);
+  --sheet-line: rgba(255, 255, 255, 0.07);
+  --sheet-line-strong: rgba(255, 255, 255, 0.14);
+  --sheet-field: rgba(255, 255, 255, 0.05);
+  border: 0;
+  border-radius: 20px;
+  background: var(--sheet-bg);
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.08),
+    0 40px 120px -20px rgba(0, 0, 0, 0.85);
+}
+:is(#taskModal, #settingsModal, #crawlerImportModal) > .modal > .modal-header {
+  border-bottom: 0;
+  padding: 20px 24px 6px;
+}
+:is(#taskModal, #settingsModal, #crawlerImportModal) > .modal > .modal-header h3 {
+  font-size: 18px;
+  letter-spacing: -0.01em;
+}
+:is(#taskModal, #settingsModal, #crawlerImportModal) > .modal > .modal-body {
+  padding: 12px 24px 8px;
+}
+:is(#taskModal, #settingsModal, #crawlerImportModal) > .modal > .modal-footer {
+  flex-wrap: wrap;
+  border-top: 0;
+  padding: 14px 24px 20px;
+}
+:root[data-theme='light'] :is(#taskModal, #settingsModal, #crawlerImportModal).modal-overlay {
+  background: rgba(238, 241, 245, 0.62);
+}
+:root[data-theme='light'] :is(#taskModal, #settingsModal, #crawlerImportModal) > .modal {
+  --sheet-bg: #fbfbfd;
+  --sheet-surface: rgba(15, 23, 42, 0.03);
+  --sheet-line: rgba(15, 23, 42, 0.08);
+  --sheet-line-strong: rgba(15, 23, 42, 0.16);
+  --sheet-field: #fff;
+  box-shadow:
+    0 0 0 1px rgba(15, 23, 42, 0.08),
+    0 40px 100px -30px rgba(15, 23, 42, 0.35);
+}
+@media (max-width: 767px) {
+  :is(#taskModal, #settingsModal, #crawlerImportModal).modal-overlay {
+    padding: 0;
+    align-items: flex-end;
+  }
+  :is(#taskModal, #settingsModal, #crawlerImportModal) > .modal {
+    max-height: 94dvh;
+    border-radius: 18px 18px 0 0;
+  }
+  :is(#taskModal, #settingsModal, #crawlerImportModal) > .modal > :is(.modal-header, .modal-body, .modal-footer) {
+    padding-left: 18px;
+    padding-right: 18px;
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  :is(#taskModal, #settingsModal, #crawlerImportModal).modal-overlay {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background: rgba(5, 6, 8, 0.9);
+  }
+}

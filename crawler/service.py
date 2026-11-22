@@ -207,6 +207,8 @@ class CrawlerService:
                 name="crawler_115_poll",
             )
         )
+        # 「立即运行」据此判断定时 run 剩下的排队作业有没有 worker 会去跑（crawler.runtime._queue_workers_active）
+        self.app.state.crawler_workers_running = True
 
     async def start(self) -> None:
         cfg = load_crawler_config()
@@ -232,6 +234,7 @@ class CrawlerService:
 
     async def stop(self) -> None:
         self._stop_event.set()
+        self.app.state.crawler_workers_running = False
         await self._stop_background_loops()
         try:
             web_access_service = getattr(self.app.state, "crawler_web_access_service", None)

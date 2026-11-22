@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 import { authAndMock } from './helpers'
 
 test.describe('admin_crawler 业务流程', () => {
-  test('海报墙加载：KPI + PosterGrid 渲染 mock 海报', async ({ page }) => {
+  test('海报墙加载：区头总数 + PosterGrid 渲染 mock 海报', async ({ page }) => {
     await authAndMock(page)
 
     // 提供包含多条海报的 mock，便于断言筛选行为
@@ -47,9 +47,8 @@ test.describe('admin_crawler 业务流程', () => {
       timeout: 10_000,
     })
 
-    // KPI 区块（meta-chip 替代旧 .kpi）
-    await expect(page.locator('.meta-chip').filter({ hasText: '24h 新增' })).toBeVisible()
-    await expect(page.locator('.meta-chip').filter({ hasText: '已投递' })).toBeVisible()
+    // 区头总数（tab 右侧「共 N 条」取代旧 KPI chips）
+    await expect(page.locator('#wallCount')).toHaveText('2')
 
     // 初始无筛选时 PosterGrid 应有 2 张海报卡
     await expect(page.locator('.poster-card')).toHaveCount(2, { timeout: 5_000 })
@@ -302,10 +301,11 @@ test.describe('admin_crawler 业务流程', () => {
     const modal = page.locator('#posterModal')
     await expect(modal).toBeVisible({ timeout: 5_000 })
 
-    // 番号 + Emby 状态 + rank 分数 + 第三方补全按钮（number 存在时可点）
+    // 番号 + Emby 状态 + rank 分数（在版本选择里）+ 第三方补全按钮（number 存在时可点）
     await expect(modal).toContainText('SSIS-001')
     await expect(modal).toContainText('未入库')
-    await expect(modal).toContainText('86')
+    await modal.locator('[data-test="version-toggle"]').click()
+    await expect(modal.locator('[data-test="candidate-picker"]')).toContainText('86')
     await expect(modal).toContainText('120 分钟')
     await expect(modal).toContainText('导演A')
     await expect(modal).toContainText('发行商A')
@@ -503,7 +503,7 @@ test.describe('admin_crawler 业务流程', () => {
     expect(after).toBe(before)
   })
 
-  test('跳转到任务面板：URL 进入 TasksPage 渲染 hero-status + tasks-table', async ({ page }) => {
+  test('跳转到任务面板：URL 进入 TasksPage 渲染便当格 + 任务卡片墙', async ({ page }) => {
     await authAndMock(page)
     await page.goto('/admin/crawler', { waitUntil: 'domcontentloaded' })
     await expect(page.getByRole('heading', { level: 1, name: '海报墙' })).toBeVisible({
@@ -513,8 +513,8 @@ test.describe('admin_crawler 业务流程', () => {
     // 直接通过 URL 进入任务面板
     await page.goto('/admin/crawler/tasks', { waitUntil: 'domcontentloaded' })
 
-    // TasksPage 主结构：hero-status 区域 + tasks-table-title h2 "任务"
-    await expect(page.locator('#heroStatus')).toBeVisible({ timeout: 10_000 })
+    // TasksPage 主结构：便当格控制中心 + 卡片墙标题 h2 "任务"
+    await expect(page.locator('[data-test="tasks-bento"]')).toBeVisible({ timeout: 10_000 })
     await expect(page.getByRole('heading', { level: 2, name: '任务' })).toBeVisible()
     await expect(page.locator('#btnNewTask')).toBeVisible()
   })
@@ -804,5 +804,39 @@ test.describe('admin_crawler 数据导入向导', () => {
     // 第二份：再次预检可回到 previewReady
     await selectImportFile(page, 'x1080x.csv')
     await expect(page.locator('[data-test="import-state"]')).toHaveText('previewReady', { timeout: 5_000 })
+  })
+
+  test('导入进行中打开改密页：浮岛接回进度，且不被改密页外壳盖住', async ({ page }) => {
+    await authAndMock(page)
+
+    const running = {
+      job_id: 'job_e2e_pw', import_id: 'imp_e2e_pw', status: 'running', kind: 'apply', phase: 'reading',
+      progress_rows: 4, total_rows: 10, started_at: '2026-07-06T15:30:02Z', finished_at: null, result: null, preview: null, error: null,
+    }
+    // jobs/active 也匹配 jobs/**：同一个 handler 按 URL 分派，先注册的路由会被后注册的覆盖。
+    await page.route('**/crawler/api/import/jobs/**', async (route) => {
+      const data = route.request().url().includes('/import/jobs/active') ? { active: true, job: running } : running
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data }) })
+    })
+
+    await page.goto('/password', { waitUntil: 'domcontentloaded' })
+    await expect(page).toHaveURL(/\/password$/)
+
+    const dock = page.locator('[data-test="import-dock"]')
+    await expect(dock).toBeVisible({ timeout: 5_000 })
+    // 浮岛 Teleport 到 body：确认它的中心点没有被改密页的外壳/背景层盖住。
+    const top = await dock.evaluate((el) => {
+      const r = el.getBoundingClientRect()
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+      const describe = (n: Element | null) => {
+        if (!n) return 'null'
+        const s = getComputedStyle(n)
+        return `${n.tagName.toLowerCase()}.${String(n.className).trim().replace(/\s+/g, '.')} z=${s.zIndex} position=${s.position}`
+      }
+      const chain: string[] = []
+      for (let n: Element | null = hit; n && chain.length < 5; n = n.parentElement) chain.push(describe(n))
+      return { onTop: hit !== null && el.contains(hit), hit: chain.join(' < '), dock: describe(el.parentElement) }
+    })
+    expect(top.onTop, `浮岛（父层 ${top.dock}）被盖住：${top.hit}`).toBe(true)
   })
 })

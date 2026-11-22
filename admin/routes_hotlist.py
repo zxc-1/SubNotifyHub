@@ -274,6 +274,15 @@ def _body_chat_id(body: Dict[str, Any]) -> int:
         return 0
 
 
+def _hotlist_runtime_flags(settings: Any) -> Dict[str, Any]:
+    """热榜的运行配置，页面据此写文案；读法与 douban_hotlist/poller.py、poller_flow.py 一致。"""
+    return {
+        "hotlist_enabled": bool(getattr(settings, "HOTLIST_ENABLED", True)),
+        "auto_create_enabled": bool(getattr(settings, "HOTLIST_AUTO_CREATE_SUBS", True)),
+        "poll_interval_sec": int(getattr(settings, "HOTLIST_POLL_INTERVAL_SEC", 3600) or 3600),
+    }
+
+
 def admin_hotlist_page(request: Request, user: str = Depends(get_admin_user)):
     """订阅热榜入口 — Vue Router 接管渲染 MySubsPage / BuiltinsPage / DefaultsPage."""
     from ._spa_html import render_spa_html
@@ -296,6 +305,7 @@ async def admin_hotlist_json(
     log_fetch(logger, "获取热榜订阅列表")
     try:
         from douban_hotlist.builtins import get_builtin_lists
+        from douban_hotlist.rules_eval import read_paused
         from douban_hotlist.store import count_ignores_bulk, get_snapshot, list_subscriptions
         from settings import get_settings
     except Exception as e:
@@ -346,11 +356,13 @@ async def admin_hotlist_json(
     log_ok(logger, "获取热榜订阅列表成功")
     payload: Dict[str, Any] = {
         "builtins": builtin_lists,
-        "subscriptions": subs,
+        # paused 由后端按 notify_new_items → notify_new → notify 回退链算好，页面直接用，不再自己判断
+        "subscriptions": [{**s, "paused": read_paused(s.get("filters") or {})} for s in subs],
         "snapshots": snaps,
         "ignores": ignores,
         "pref_chat_id": pref_chat_id,
         "default_rules": load_default_rules(),
+        **_hotlist_runtime_flags(cur_settings),
     }
     if degraded:
         payload["degraded"] = True
@@ -367,7 +379,8 @@ async def admin_hotlist_add(request: Request, user: str = Depends(get_admin_user
     list_url = str(body.get("url") or body.get("list_url") or body.get("list_key") or "")
     mode = str(body.get("mode") or "incremental")
     filters = body.get("filters") if isinstance(body.get("filters"), dict) else None
-    return await _uc.add_subscription(chat_id=chat_id, list_url=list_url, mode=mode, filters=filters)
+    # include_current：新订阅时同时按规则处理当前榜单前 N 名（0 = 只追之后上榜的）；已订阅时忽略
+    return await _uc.add_subscription(chat_id=chat_id, list_url=list_url, mode=mode, filters=filters, include_current=body.get("include_current") or 0)
 
 
 @router.post("/admin/api/hotlist/delete", response_class=JSONResponse)

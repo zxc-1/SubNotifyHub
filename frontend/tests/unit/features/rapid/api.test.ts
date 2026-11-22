@@ -317,3 +317,46 @@ describe('Source login API', () => {
     }
   })
 })
+
+describe('115 save-location API', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  it('targets.cloud115Folders 列出某个 115 目录下的子文件夹（与去重同一个 CLOUD115_COOKIE）', async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+      jsonResponse({
+        success: true,
+        data: { cid: 42, offset: 200, limit: 200, total: 201, folders: [{ cid: 7, name: '电影' }] },
+      }),
+    )
+    const { api, unmount } = withRapidApi(fetchMock)
+
+    await expect(api.targets.cloud115Folders('42', { offset: 200 })).resolves.toEqual({
+      folders: [{ cid: '7', name: '电影' }],
+      total: 201,
+      next_offset: null,
+    })
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/admin/api/dedup/sources/115/folders?cid=42&offset=200&limit=200')
+    unmount()
+  })
+
+  it('还有下一页时给出 next_offset；未配置 Cookie 的业务错误映射为 ApiError', async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        jsonResponse({ success: true, data: { cid: 0, offset: 0, limit: 200, total: 450, folders: [{ cid: 1, name: 'A' }] } }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({ success: false, error: { code: 'dedup.sources.cloud115_not_configured', message: '未配置 CLOUD115_COOKIE' } }),
+      )
+    const { api, unmount } = withRapidApi(fetchMock)
+
+    await expect(api.targets.cloud115Folders('0')).resolves.toMatchObject({ next_offset: 200 })
+    const err = await api.targets.cloud115Folders('0').catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(ApiError)
+    expect((err as ApiError).code).toBe('dedup.sources.cloud115_not_configured')
+    unmount()
+  })
+})

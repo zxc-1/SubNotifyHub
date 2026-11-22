@@ -174,14 +174,15 @@ html {
   scrollbar-width: thin;
 }
 
+/* .m-page：媒体管理重设计后的页面根（features/media/media.css），与 legacy 页面根同等对待 */
 html:has(body .legacy-page-config),
 html:has(body .legacy-page-crawler),
 html:has(body .legacy-page-dedup),
-html:has(body .legacy-page-hotlist),
+html:has(body .m-page),
 body:has(.legacy-page-config),
 body:has(.legacy-page-crawler),
 body:has(.legacy-page-dedup),
-body:has(.legacy-page-hotlist) {
+body:has(.m-page) {
   scrollbar-width: none;
   -ms-overflow-style: none;
 }
@@ -189,19 +190,21 @@ body:has(.legacy-page-hotlist) {
 /* 页面到达文档底部后不再向父级传递触控板/滚轮回弹，避免用户看到“还能继续滚”的空白尾巴。 */
 html:has(body .legacy-page-crawler),
 html:has(body .legacy-page-dedup),
+html:has(body .m-page),
 body:has(.legacy-page-crawler),
-body:has(.legacy-page-dedup) {
+body:has(.legacy-page-dedup),
+body:has(.m-page) {
   overscroll-behavior-y: none;
 }
 
 html:has(body .legacy-page-config)::-webkit-scrollbar,
 html:has(body .legacy-page-crawler)::-webkit-scrollbar,
 html:has(body .legacy-page-dedup)::-webkit-scrollbar,
-html:has(body .legacy-page-hotlist)::-webkit-scrollbar,
+html:has(body .m-page)::-webkit-scrollbar,
 body:has(.legacy-page-config)::-webkit-scrollbar,
 body:has(.legacy-page-crawler)::-webkit-scrollbar,
 body:has(.legacy-page-dedup)::-webkit-scrollbar,
-body:has(.legacy-page-hotlist)::-webkit-scrollbar {
+body:has(.m-page)::-webkit-scrollbar {
   display: none;
 }
 
@@ -215,6 +218,14 @@ body {
   line-height: 1.5;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
+}
+
+/* 亮色主题的 body 背景：渐光比暗色更淡。只在这里定义一次，
+   页面 CSS 不再各写一份（它们全局加载、不卸载，会互相覆盖、随访问顺序变化）。 */
+:root[data-theme='light'] body {
+  background:
+    radial-gradient(1200px 600px at 80% -10%, color-mix(in srgb, var(--accent) 5%, transparent), transparent 60%),
+    radial-gradient(900px 500px at -10% 110%, color-mix(in srgb, var(--accent-2) 4%, transparent), transparent 55%), var(--bg);
 }
 
 body.modal-open {
@@ -290,6 +301,7 @@ input:focus:not(:focus-visible),
  */
 @media (prefers-reduced-transparency: reduce) {
   .topbar,
+  .topbar::before,
   .user-dropdown,
   .nav,
   .iframe-error-inner {
@@ -331,6 +343,33 @@ input:focus:not(:focus-visible),
 
 body.scrolled .topbar {
   box-shadow: var(--shadow-topbar-scrolled);
+}
+
+/* 滚动后的顶部遮罩：顶栏本身无底（#136 起是透明浮岛），内容滚到胶囊之间会和品牌字叠在一起。
+ * 只在 body.scrolled 时淡入一层与页面底色同源的渐隐 + 轻模糊；静止态与原设计逐像素一致。
+ * fixed 铺满视口宽度，z-index:-1 落在顶栏自身内容之下、页面内容之上。 */
+.topbar::before {
+  content: '';
+  position: fixed;
+  inset: 0 0 auto 0;
+  height: calc(env(safe-area-inset-top) + var(--topbar-inset) + var(--control-h) + var(--topbar-padding-y) * 2 + 28px);
+  z-index: -1;
+  pointer-events: none;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--bg) 88%, transparent) 0%,
+    color-mix(in srgb, var(--bg) 70%, transparent) 64%,
+    transparent 100%
+  );
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  -webkit-mask-image: linear-gradient(180deg, #000 64%, transparent);
+  mask-image: linear-gradient(180deg, #000 64%, transparent);
+  opacity: 0;
+  transition: opacity var(--motion-base) var(--easing);
+}
+body.scrolled .topbar::before {
+  opacity: 1;
 }
 
 body.mobile-nav-open .topbar,
@@ -1137,6 +1176,8 @@ body.mobile-nav-open .topbar,
   }
 
   .brand-title {
+    /* inline-flex 下 text-overflow 不生效，文字会在字母中间硬切；版本号此宽度已隐藏，改成块级才能出省略号 */
+    display: block;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;

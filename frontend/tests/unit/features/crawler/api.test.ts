@@ -251,3 +251,19 @@ describe('useCrawlerApi CD2 测试连接', () => {
     expect(CD2_TEST_TIMEOUT_MS).toBeGreaterThanOrEqual(25_000)
   })
 })
+
+describe('useCrawlerApi tasks.run', () => {
+  // 后端 /tasks/run 同步跑完整个 run-once 才返回（默认预算 120 秒，单板块 1 页实测 30 秒）；
+  // 用全局 15 秒超时会在抓取还在进行时就报「运行失败：请求超时」
+  it('uses a timeout longer than the backend run-once budget', async () => {
+    const post = vi.fn().mockResolvedValue({ success: true, data: { got: 3 } })
+    const crawlerApi = withApiClient({ post }, () => useCrawlerApi())
+
+    await crawlerApi.tasks.run('plan-1')
+
+    const [path, body, opts] = post.mock.calls[0]
+    expect(path).toBe('/admin/crawler/api/tasks/run?id=plan-1')
+    expect(body).toBeNull()
+    expect(opts?.timeoutMs).toBeGreaterThanOrEqual(130_000)
+  })
+})
