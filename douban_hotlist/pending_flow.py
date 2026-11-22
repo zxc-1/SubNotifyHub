@@ -11,11 +11,14 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable
 from uuid import uuid4
 
+from forward_bridge.mediahelp_instance import assert_mediahelp_target_current, mediahelp_instance_key, mediahelp_target
 from forward_bridge.subscription_coordination import coordination_guard
+from forward_bridge.subscription_identity import SubscriptionStateUnavailable
 from tg_bot.storage import db
 
 from . import pending_store, store
 from .evaluation import evaluate_item, evaluate_rules
+from .instance_state import pending_attempts
 from .models import HotlistItem
 from .rules import auto_state_pref, read_auto_rules, read_top_n
 from .store_shared import biz
@@ -161,8 +164,8 @@ def _blocked(sub, *, subject_id, manual):
     return store.mutate_subscription_filters(chat_id=sub["chat_id"], list_key=sub["list_key"], mutator=read, expected_generation=sub["generation"])
 
 
-async def _resolve(item, sub, *, manual, resolver, source_value, expected_item):
-    from forward_bridge.subscription_mutation import observe_subscription_mutations
+async def _resolve(item, sub, *, manual, resolver, source_value, expected_item, read_only=False):
+    from forward_bridge.subscription_mutation import observe_subscription_mutations, subscription_mutation_target
 
     def authorize(action, media_type, tmdb_id):
         return pending_store.authorize_pending(
@@ -176,9 +179,10 @@ async def _resolve(item, sub, *, manual, resolver, source_value, expected_item):
             media_type=media_type,
             tmdb_id=tmdb_id,
             expected_item=expected_item,
+            target=subscription_mutation_target(media_type, tmdb_id),
         )
 
-    with observe_subscription_mutations(authorize) as observation:
+    with observe_subscription_mutations(authorize, read_only=read_only) as observation:
         try:
             ok, reason = await resolver(
                 item.subject_id,
@@ -196,6 +200,8 @@ async def _resolve(item, sub, *, manual, resolver, source_value, expected_item):
 
 
 def _precheck(sub, row, *, subject_id, manual, finish):
+    if not sub or not row:
+        return {"category": "", "reason": "subscription_changed"}
     if pending_store.shared_success(list_key=sub["list_key"], subject_id=subject_id, filters=sub["filters"]):
         return finish("already_subscribed", "already_subscribed", terminal=True)
     blocked = _blocked(sub, subject_id=subject_id, manual=manual)
@@ -230,13 +236,14 @@ def _apply_metadata(item, meta):
 
 
 def _defer_retry(sub, row, *, subject_id, decision, respect_retry):
-    attempts = int(row.get("create_attempts") or 0)
+    attempts = pending_attempts(row)
     unchanged = row.get("rules_version") == sub["rules_version"]
-    legacy_exhaustion = row.get("reason") == "create_budget_exhausted" and attempts < 12
+    legacy_exhaustion = row.get("reason") == "create_budget_exhausted" and row.get("next_retry_ts") is None
     retry = row.get("next_retry_ts")
     waiting = (
         respect_retry
         and unchanged
+        and row.get("instance_key", mediahelp_instance_key()) == mediahelp_instance_key()
         and row.get("reason") not in ("paused", "global_auto_off", "auto_off")
         and not legacy_exhaustion
         and (retry is None or float(retry) > pending_store._now())
@@ -253,9 +260,6 @@ async def _consume_locked(*, chat_id, list_key, subject_id, generation, resolver
     finish = partial(_finish, chat_id, list_key, subject_id, generation)
     for _ in range(4):
         sub, row = _load_row(chat_id, list_key, subject_id, generation)
-        if not sub or not row:
-            return {"category": "", "reason": "subscription_changed"}
-
         precheck = _precheck(sub, row, subject_id=subject_id, manual=manual, finish=finish)
         if precheck is not None:
             return precheck
@@ -264,8 +268,14 @@ async def _consume_locked(*, chat_id, list_key, subject_id, generation, resolver
         known = evaluate_rules(item, rules=read_auto_rules(sub["filters"]), fallback_top_n=read_top_n(sub["filters"]))
         if _defer_retry(sub, row, subject_id=subject_id, decision=known, respect_retry=respect_retry):
             return {"category": "", "reason": "backoff"}
-        if int(row.get("create_attempts") or 0) >= 12 and known.status != "reject":
-            return finish("metadata_pending", "create_budget_exhausted")
+        read_only = pending_store.creation_budget_exhausted(chat_id=chat_id, list_key=list_key, subject_id=subject_id, generation=generation)
+        if read_only and known.status != "reject":
+            from forward_bridge.subscription_workflow import reconcile_subscription_target
+
+            permit = pending_store.reconciliation_permit(chat_id=chat_id, list_key=list_key, subject_id=subject_id, generation=generation)
+            ok, reason = await reconcile_subscription_target(permit)
+            assert_mediahelp_target_current()
+            return _resolution_result(sub, ok=ok, reason=reason, submitted=0, finish=finish)
         try:
             decision, meta = await evaluate_item(item, rules=read_auto_rules(sub["filters"]), fallback_top_n=read_top_n(sub["filters"]))
         except Exception as exc:
@@ -276,11 +286,22 @@ async def _consume_locked(*, chat_id, list_key, subject_id, generation, resolver
         if current["rules_version"] != sub["rules_version"] or (_row and _row["item"] != row["item"]):
             continue
         if decision.status == "reject":
-            return finish("rule_rejected", ",".join(decision.reasons), terminal=True)
+            try:
+                return finish("rule_rejected", ",".join(decision.reasons), terminal=True, rules_version=sub["rules_version"], expected_item=row["item"])
+            except store.SubscriptionConflictError:
+                continue
         if decision.status == "defer":
-            return finish("metadata_pending", ",".join(decision.reasons), metadata_attempt=True, rules_version=sub["rules_version"])
+            return finish(
+                "metadata_pending",
+                "create_budget_exhausted" if read_only else ",".join(decision.reasons),
+                metadata_attempt=True,
+                rules_version=sub["rules_version"],
+            )
         _apply_metadata(item, meta)
-        ok, reason, submitted = await _resolve(item, sub, manual=manual, resolver=resolver, source_value=source_value, expected_item=row["item"])
+        ok, reason, submitted = await _resolve(
+            item, sub, manual=manual, resolver=resolver, source_value=source_value, expected_item=row["item"], read_only=read_only
+        )
+        assert_mediahelp_target_current()
         if reason == "reevaluate":
             continue
         return _resolution_result(sub, ok=ok, reason=reason, submitted=submitted, finish=finish)
@@ -300,16 +321,20 @@ async def consume_pending(
 ) -> dict[str, Any]:
     try:
         async with subscription_guard("hotlist_pending", f"{chat_id}:{list_key}:{generation}:{subject_id}"):
-            return await _consume_locked(
-                chat_id=chat_id,
-                list_key=list_key,
-                subject_id=subject_id,
-                generation=generation,
-                resolver=resolver,
-                manual=manual,
-                source_value=source_value,
-                respect_retry=respect_retry,
-            )
+            with mediahelp_target():
+                return await _consume_locked(
+                    chat_id=chat_id,
+                    list_key=list_key,
+                    subject_id=subject_id,
+                    generation=generation,
+                    resolver=resolver,
+                    manual=manual,
+                    source_value=source_value,
+                    respect_retry=respect_retry,
+                )
+    except SubscriptionStateUnavailable as exc:
+        _record_round_result("metadata_pending", str(exc))
+        return {"category": "metadata_pending", "reason": str(exc)}
     except (store.SubscriptionConflictError, store.SubscriptionNotFoundError):
         return {"category": "", "reason": "subscription_changed"}
     except Exception as exc:

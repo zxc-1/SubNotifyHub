@@ -480,7 +480,7 @@ async def _process_subscriber_items(*, sub, items, fetched_count, consumed_ids=f
         baseline = await initialize_baseline(sub=sub, fetch_page=_fetch_page, first_items=items, first_count=fetched_count, source="baseline_poll")
         set_round_fetched(chat_id=chat_id, list_key=list_key, fetched=baseline["fetched"], expected_generation=generation)
         return
-    baseline_ids = advance_poll_baseline(sub=sub, items=window)
+    baseline_ids = advance_poll_baseline(sub=sub, items=window, fetched_count=fetched_count)
     set_round_fetched(chat_id=chat_id, list_key=list_key, fetched=len(window), expected_generation=generation)
     current = store.get_subscription(chat_id=chat_id, list_key=list_key)
     if not current or current["generation"] != generation:
@@ -528,7 +528,13 @@ async def run_process_one_list(*, list_key: str, list_url: str, task_registry: A
             sub = store.get_subscription(chat_id=chat_id, list_key=ctx.list_key)
             if sub and sub["generation"] == round_state.generation:
                 with use_status_round(round_state):
-                    await _process_subscriber_items(sub=sub, items=state.items, fetched_count=ctx.wanted_count, consumed_ids=consumed[chat_id])
+                    try:
+                        await _process_subscriber_items(sub=sub, items=state.items, fetched_count=ctx.wanted_count, consumed_ids=consumed[chat_id])
+                    except pending_store.PendingCapacityError:
+                        round_state.reason = "pending_capacity"
+                        biz.warn("热榜订阅待办已满，下轮继续", chat_id=chat_id, list_key=list_key)
+                    except (store.SubscriptionConflictError, store.SubscriptionNotFoundError):
+                        round_state.reason = "subscription_changed"
     finally:
         for round_state in rounds.values():
             publish_status_round(round_state)

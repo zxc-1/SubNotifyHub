@@ -46,8 +46,9 @@ async def test_get_entry_returns_copy_of_cached_entry() -> None:
 
 @pytest.mark.asyncio
 async def test_refresh_entry_returns_copy_of_cached_entry(monkeypatch) -> None:
-    async def _strict_refresh() -> None:
+    async def _strict_refresh() -> dict:
         subscription_state_repo.SUB_CACHE[1396] = {"media_type": "tv", "uuid": "sub-tv", "name": "original", "raw": {"title": "raw-original"}}
+        return dict(subscription_state_repo.SUB_CACHE)
 
     subscription_state_repo.SUB_CACHE.clear()
     monkeypatch.setattr(subscription_state_repo, "refresh_sub_cache_strict", _strict_refresh)
@@ -106,7 +107,7 @@ async def test_strict_refresh_rejects_unknown_identity(monkeypatch) -> None:
     from forward_bridge import sub_cache
     from forward_bridge.subscription_identity import SubscriptionStateUnavailable
 
-    async def refresh() -> None:
+    async def refresh() -> dict:
         sub_cache.SUB_CACHE.clear()
         sub_cache.SUB_CACHE.update(
             sub_cache._build_subscription_cache(
@@ -115,6 +116,7 @@ async def test_strict_refresh_rejects_unknown_identity(monkeypatch) -> None:
                 ]
             )
         )
+        return dict(sub_cache.SUB_CACHE)
 
     monkeypatch.setattr(subscription_state_repo, "refresh_sub_cache_strict", refresh, raising=False)
     try:

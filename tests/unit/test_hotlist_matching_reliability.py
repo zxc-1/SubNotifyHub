@@ -42,6 +42,37 @@ def test_unrelated_popular_candidate_cannot_win() -> None:
     assert pick([exact, wrong])["tmdb_id"] == 1
 
 
+@pytest.mark.parametrize(("title", "year"), [("Amélie", 2001), ("9", 2009)])
+def test_exact_international_and_short_titles_keep_identity_checks(title, year):
+    exact = Candidate(1, "movie", title, year)
+    assert pick([exact], title=title, year=year)["tmdb_id"] == 1
+    assert pick([exact, Candidate(2, "movie", title, year)], title=title, year=year) is None
+    assert pick([exact], title=title, year=year + 5) is None
+    assert pick([exact], title=title, year=year, prefer="tv") is None
+    if title == "9":
+        assert pick([exact], title="9", year=None) is None
+        assert pick([exact], title="9", year=2009, prefer="") is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cache_key", ["hotlist:meta:42", "hotlist:imdb:42"])
+async def test_list_hints_preserve_cached_imdb_without_fetching_detail(store, monkeypatch, cache_key):
+    from unittest.mock import AsyncMock
+
+    from integrations.tmdb_match import tmdb_match_api
+
+    store.values[cache_key] = {"imdb_id": "tt1234567"} if ":meta:" in cache_key else "tt1234567"
+    monkeypatch.setattr(resolver_context_ops, "fetch_subject_html", AsyncMock(side_effect=AssertionError("unexpected detail request")))
+    monkeypatch.setattr(tmdb_match_api, "find_by_external_id", AsyncMock(return_value=[Candidate(101, "movie", "Unseen Orchid", 2026)]))
+    search = AsyncMock(return_value=[Candidate(101, "movie", "Unseen Orchid", 2026), Candidate(202, "movie", "Unseen Orchid", 2026)])
+    monkeypatch.setattr(tmdb_match_api, "search_candidates_multi_via_tmdb", search)
+    create = AsyncMock(return_value=(True, "ok"))
+    monkeypatch.setattr(resolver, "ensure_auto_subscription", create)
+    assert await resolver.resolve_and_subscribe("42", title_hint="Unseen Orchid", year_hint=2026, media_type_hint="movie") == (True, "ok")
+    assert create.await_args.kwargs["tmdb_id"] == 101
+    search.assert_not_awaited()
+
+
 @pytest.mark.parametrize("title", ["A Completely Different Film", "Unseen Orchids"])
 def test_unqualified_title_is_not_a_match(title: str) -> None:
     assert pick([Candidate(2, "movie", title, 2026, vote_count=50000)]) is None

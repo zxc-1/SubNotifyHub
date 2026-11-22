@@ -1,6 +1,8 @@
 # 热榜订阅模块完整核查报告
 
-本次审计在 2026-11-21 核查了基线 `6993e80c`。下文保留当时的复现、代码行号与风险判定。对应修复已在 `codex/hotlist-reliability` 本地实施，尚未部署。[实施与验证记录](../plans/2026-11-21-hotlist-reliability.md)
+2026-11-22 在修复分支 `a7277228` 上复核，又复现 17 项问题，其中 3 项为 P1。触发条件、实测结果与代码位置见[修复后复核](#修复后复核)。
+
+第 1 至 6 节保留 2026-11-21 对基线 `6993e80c` 的审计。对应修复已在 `codex/hotlist-reliability` 本地实施。[实施与验证记录](../plans/2026-11-21-hotlist-reliability.md)
 
 ## 1. 范围与结论
 
@@ -165,3 +167,61 @@ Python 模块测试实际由 `PYTHONDONTWRITEBYTECODE=1 PYTEST_ADDOPTS='-p no:ca
 所有自建临时数据库连接均已关闭，临时数据目录及前端临时缓存已清理；未运行会删除既有产物的全仓清理。唯一原有未跟踪代码文件保持不动。本轮仅新增本报告；报告位于仓库现有忽略的 docs 路径，没有暂存或提交。
 
 未验证项：浏览器 E2E、真实容器重建、真实 MediaHelp 并发 POST 去重、真实豆瓣风控阈值和历史首次验证时间、线上是否已经存在错片/丢季。测试通过证明已有断言通过；本轮诊断同时说明这些错误路径缺乏足够现有回归，不能据通过数认定模块没有缺陷。
+
+## 修复后复核
+
+原始停订发生在 11 月 8 日两张榜单新增“年份 ≥ 2020”之后。旧版丢弃榜单年份，详情页遇到验证又返回空年份，严格筛选随即排除了候选。现场快照中 6 部 2026 年影片被误拦，另有 2 部老片符合排除条件。历史日志不足以确定验证页首次出现的时间和原因。[现场记录](../specs/2026-11-21-hotlist-metadata-reliability-design.md#L17)
+
+以下结果均来自修复分支 `a7277228` 的离线复现。每项给出触发条件和可观察的结果，线上发生次数仍待核对。
+
+### P1
+
+**N16 同榜一个用户的待办满额会中断后续用户的轮询。** 同一榜单建两个订阅，第一个用户已有 1,000 条尚未到期的待办。一个新条目触发 `PendingCapacityError` 时，异常穿过按用户处理的循环。连续执行两轮，第二个用户均未写入该条目的已见记录，也未发起创建。失败范围是该榜单本轮排在后面的用户，外层仍可继续轮询其他榜单。验收时应让满额用户保留待处理进度，同时验证第二个用户可正常订阅。[待办上限](../../../douban_hotlist/pending_store.py#L75) · [同榜循环](../../../douban_hotlist/poller_flow.py#L527)
+
+**N17 “只追新”扩大范围时，会自动处理一直在榜的旧条目。** 固定榜单前 50 名，先记好前 20 名基线。下一轮请求发出后把规则改为前 50 名，该轮实际只读 20 条，却写入 `baseline_coverage=50`。再轮询一次，第 21 至 50 名共 30 部进入创建。另一路径可在升级后的旧订阅触发：已有前 20 名的已见记录、缺少 `baseline_coverage`，此时把 `page_size` 从 20 改成 50，程序用新的页大小推断旧范围，同样发起 30 次创建。两条路径都需要用实际读过的范围建立基线。[抓取后重读规则](../../../douban_hotlist/poller_flow.py#L528) · [旧范围推断与覆盖写入](../../../douban_hotlist/baseline_state.py#L37)
+
+**N18 切换 MediaHelp 实例后，空的新实例也会显示已订阅。** 在 A 创建一部电影，保留热榜数据目录，将 `MEDIAHELP_BASE` 切到空的 B，再次补抓同一条目。结果显示“已订阅 1”，B 收到 0 次列表查询和 0 次创建请求。热榜共享成功记录只按榜单、条目和类型匹配。另行直接调用共用订阅入口，即使刷新得到了 B 的空列表，A 的本地创建回执也能使它返回“已订阅本季”。两层去重均需能识别目标服务。[热榜成功判定](../../../douban_hotlist/pending_store.py#L193) · [本地回执键](../../../forward_bridge/subscription_receipts.py#L18) · [回执读取](../../../forward_bridge/subscription_state_repo.py#L81)
+
+### P2
+
+| 编号 | 触发条件与影响 | 离线复现与代码位置 |
+| --- | --- | --- |
+| N19 | 掉榜条目按旧规则判为拒绝后，放宽规则仍可能丢失待办 | 2026 年影片原本不满足下限 2030。在最后一次版本检查后、拒绝提交前，另一个线程成功把下限改成 2020。拒绝事务仍删除待办并记录 `year_min`，下一轮创建数为 0。[拒绝前的版本检查](../../../douban_hotlist/pending_flow.py#L273) · [终态事务](../../../douban_hotlist/pending_store.py#L382) |
+| N20 | MediaHelp 明确拒绝创建后，修正配置也无法重新提交 | 模拟 `HTTP 200` 且响应体为 `{"code":400,"message":"configuration rejected"}`。首次记录失败，第二次远端已可创建，仍因本地保存“结果未确认”而提前返回。两次调用共 1 次 POST，远端始终为空。[业务码处理](../../../forward_bridge/mediahelp_subscription_gateway.py#L293) · [清理创建意图的条件](../../../forward_bridge/subscription_workflow.py#L277) |
+| N21 | 最后一次允许的创建已在远端成功，响应丢失后不再核对 | 前 11 次请求收到明确拒绝，第 12 次远端保存后模拟读取超时。下一轮列表查询数为 0，本地仍为 `last_ok=False`、`create_budget_exhausted`、无下次重试时间，远端已有 1 条。耗尽创建次数后仍需允许只读核对。[次数检查](../../../douban_hotlist/pending_flow.py#L267) · [待办调度](../../../douban_hotlist/pending_store.py#L378) |
+| N22 | 剧集加季成功、随后的立即执行失败，重试却提前报成功 | 已有 S1，请求 S2。远端选季确实更新为 `[1,2]`，首次立即执行失败。第二次返回“已订阅本季”，两次调用一共只执行过 1 次。能确认丢失的是此次立即执行的重试，后续远端定时任务的结果未知。[已选季提前返回](../../../forward_bridge/subscription_workflow.py#L154) · [立即执行](../../../forward_bridge/subscription_workflow.py#L166) |
+| N23 | 榜单给出片名、年份、类型时，已有 IMDb 映射反而被跳过 | 缓存 IMDb 唯一指向电影 101，标题搜索返回同名同年的 101 和 202。仅给片名时按 IMDb 创建 101，再给年份和电影类型后只走标题搜索，结果为 `no_imdb_no_title_match`、创建 0 次。两组均无需请求豆瓣详情。[元数据捷径](../../../douban_hotlist/resolver.py#L228) · [IMDb 提前返回](../../../douban_hotlist/resolver.py#L253) |
+| N24 | 带变音字母的片名可能无法通过精确匹配 | 唯一同名同年候选《Amélie》的原始评分为 0.993、词元覆盖率为 1。热榜把查询名清洗成 `Am lie` 再评分，最终无候选。[标题清洗](../../../douban_hotlist/parser_subject_ops.py#L192) · [候选评分](../../../douban_hotlist/resolver_tmdb_ops.py#L274) |
+| N25 | 单字符精确片名会被词元覆盖门槛挡住 | 电影《9》的同年唯一候选得分 0.993，但分词器去掉了单字符数字，覆盖率为 0，无法通过门槛。普通多词片名的正对照通过。[短词处理](../../../domain/tmdb_match/similarity.py#L96) · [覆盖率门槛](../../../douban_hotlist/resolver_tmdb_ops.py#L276) |
+| N26 | 历史恢复预览直接接收项目原生快照时，会静默漏掉条目 | 临时库写入一部 2026 年和一部 2012 年影片。用真实 `store.get_snapshot()` 输出作为 `snapshots[list_key]`，无共享状态或待办，预览退出码为 0，结果为 `[]`。仅将 `last_items` 映射到 `items` 后，得到一部“可重评”、一部“明确拒绝”。现有预览可在本地导出副本中做此字段映射，并核对快照条数。[原生快照](../../../douban_hotlist/store_snapshot_ops.py#L50) · [预览读取](../../../tools/hotlist_recovery_preview.py#L22) |
+| N27 | 网页确认补抓的名次与后台执行范围不同 | 真实订阅游标为 40、页大小为 20。列表接口隐藏了游标，网页显示第 1 至 20 名。后台按 `start=40,count=20` 抓取第 41 至 60 名。[公开字段](../../../douban_hotlist/config_state.py#L62) · [页面计算](../../../frontend/src/features/hotlist/hotlistView.ts#L169) · [实际抓取](../../../douban_hotlist/backfill_flow.py#L219) |
+| N28 | 含旧字段 `region` 的默认模板可以读取，网页修改或复制时会失败 | 模板 `min_rating=7, region=jp` 仅把评分改为 9，保存时报未知字段，文件仍为 7。按网页生成的同样规则创建订阅，真实用例返回 HTTP 500，数据库新增 0 条。[模板读取与保存](../../../douban_hotlist/default_rules_store.py#L15) · [网页复制](../../../frontend/src/features/hotlist/hotlistView.ts#L287) · [新订阅校验](../../../douban_hotlist/store_subscription_ops.py#L145) |
+| N29 | 较早发出的列表请求晚返回，会把已暂停的卡片显示成运行中 | 控制两次刷新返回的顺序，先应用版本 1 的“已暂停”，再返回版本 0 的“运行中”。真实 Pinia store 回到版本 0，服务端的暂停状态未被这次读取改写。[列表赋值](../../../frontend/src/features/hotlist/store.ts#L145) |
+| N30 | 默认规则保存期间继续编辑，新增草稿会丢失 | 原值 7，提交 9，在响应前继续输入 8。保存成功后页面回到 9，未保存标记被清除。[提交时取值](../../../frontend/src/features/hotlist/store.ts#L351) · [响应覆盖草稿](../../../frontend/src/features/hotlist/store.ts#L357) |
+| N31 | Telegram 首次打开榜单遇到豆瓣冷却时，有本地快照也显示空列表 | 预置含一部影片的有效快照，模拟 300 秒冷却。首次预览读取快照 0 次，显示“未解析到条目”。同一榜单的刷新入口会先读快照。[首次打开](../../../tg_bot/features/hotlist/ui_pages.py#L165) · [刷新入口](../../../tg_bot/features/hotlist/ui_router_flow.py#L339) |
+| N32 | 新的基线、轮询和补抓写入路径绕过已见记录清理 | 保留期设定为 30 天，在独立进程的临时库中放入一条 365 天前的已见记录。建基线、轮询和补抓后仍存在，调用原写入函数后随即清除。长期使用这些新入口时，过期记录会继续占用存储并参与去重。[当前写入](../../../douban_hotlist/baseline_state.py#L21) · [原清理逻辑](../../../douban_hotlist/store_seen_auto_ops.py#L154) |
+
+### 本轮验证
+
+- 通过 `PYTHONDONTWRITEBYTECODE=1 PYTEST_ADDOPTS='-p no:cacheprovider' PYTHONPATH=. .venv/bin/python3.12 -B .superpowers/sdd/verify_affected.py` 重跑 240 个相关 Python 测试文件，1,394 项通过。脚本将数据库和业务数据目录指向临时目录，并屏蔽外部网络。
+- 用项目 Vitest 配置非交互运行 `tests/unit/features/hotlist`，13 个文件、199 项通过。N27、N29、N30 另用实际 TypeScript 计算函数及 Vue/Pinia store 复现。
+- 表中问题另以临时 SQLite、内存缓存、模拟网络与消息边界复验。N16 和 N17 运行真实轮询，N18、N20 和 N21 运行实际补抓流程，N26 调用恢复预览命令行入口。临时数据库、导出和前端测试缓存均已清理。
+- 本轮只更新核查报告。生产版本、历史补订数量及真实 MediaHelp 行为未做现场复验。
+
+## 复核问题的修复验证
+
+2026-11-22 在 `codex/hotlist-reliability` 验收了 N16 至 N32。原始漏订的年份规则继续生效。以下结果来自本地临时数据库和模拟远端。
+
+| 范围 | 已验证的行为 |
+| --- | --- |
+| N16、N17、N19、N32 | 一个用户的待办满额后，同榜其他用户继续处理。扩大“只追新”范围时，新纳入的旧名次先建基线。规则在拒绝提交前放宽时，待办按新规则重评。已见记录达到上限仍能清理并推进游标。 |
+| N18、N20、N22 | 两个 MediaHelp 实例分别核对缓存、回执和创建次数。请求中途切换实例时，旧响应不能给新实例记成功。确定被拒绝的创建可在配置修正后重试。加季已保存、立即执行失败时，后续先核对远端再补执行。 |
+| N21 | 第 12 次创建已保存、响应丢失时，重启后按发送时的类型、TMDB ID、实例和季数读远端列表。重新匹配到其他作品、目标季位于第二个订阅 UUID、列表暂无记录等情况均有回归。核对过程发出的 POST、PUT 和立即执行请求均为零。 |
+| N23 至 N26 | 榜单资料齐全时仍能使用已有 IMDb 映射。精确匹配支持变音字母及单字符片名。恢复预览直接读取原生快照的 `last_items`，并保留对已有 `items` 导出的支持。 |
+| N27 至 N31 | 网页确认补抓时显示实际游标对应的名次。旧模板可编辑、复制。乱序响应不能覆盖新状态，保存期间继续编辑可保留草稿。Telegram 首次预览遇冷却可显示上次有效快照。 |
+
+升级前的创建许可缺少实例和选季记录。旧许可保有明确作品类型与 TMDB ID 时，当前实例的有效 UUID 可以证明同一电影已经订阅。剧集还需要远端明确返回全季订阅。仅订部分季、旧加季执行结果不明或作品身份缺失时继续保留待办并退避。缺少历史实例信息时，当前的命中只记入实际核对的实例。MediaHelp 已执行但执行响应丢失时，后续重试仍可能重复触发立即执行。
+
+定向整链可用 `PYTHONDONTWRITEBYTECODE=1 PYTEST_ADDOPTS='-p no:cacheprovider' PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_hotlist_reliability_integration.py` 重跑，共 41 项通过。扩大到热榜、TMDB、MediaHelp、转发及其共享调用方后，242 个 Python 测试文件共 1,473 项通过。前端全量 Vitest 共 1,537 项通过，Vue 类型检查、ESLint、全仓 Ruff 检查及格式检查均通过。[整链用例](../../../tests/unit/test_hotlist_reliability_integration.py) · [实施记录](../plans/2026-11-22-hotlist-followups.md)
+
+本次验收止于本地分支。生产部署、历史补订以及真实轮询恢复时间仍待现场验证。

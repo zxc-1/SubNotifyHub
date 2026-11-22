@@ -98,6 +98,7 @@ def remote_workflow(monkeypatch, tmp_path):
     monkeypatch.setattr(subscription_coordination, "coordination_root", lambda: tmp_path)
     monkeypatch.setattr(subscription_receipts, "coordination_root", lambda: tmp_path)
     monkeypatch.setattr(sub_cache, "have_token", lambda: True)
+    monkeypatch.setattr(sub_cache, "SUB_CACHE_INSTANCE_KEY", "")
     monkeypatch.setattr(workflow, "get_enable_season_filter", lambda: True)
     sub_cache.SUB_CACHE.clear()
 
@@ -159,6 +160,183 @@ async def test_concurrent_workflows_create_once_then_union_seasons(remote_workfl
     assert all(ok for ok, _ in results)
     assert remote[("tv", 42)]["params"]["selected_seasons"] == [1, 2, 3]
     assert remote[("movie", 42)]["params"]["selected_seasons"] == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("code", [400, 401, 403, 404, 405, 410, 422])
+async def test_create_business_rejection_can_retry_after_configuration_fix(remote_workflow, monkeypatch, code) -> None:
+    from forward_bridge import mediahelp_subscription_gateway as gateway
+
+    build, payload, remote, calls, _ = remote_workflow
+
+    async def reject(method, url, **kwargs):
+        calls.append((method, kwargs.get("json")))
+        return 200, {"code": code, "message": "configuration rejected"}, "", "configuration rejected"
+
+    with monkeypatch.context() as rejected:
+        rejected.setattr(gateway, "mh_request_json", reject)
+        assert not (await build().ensure_subscription(payload()))[0]
+    assert (await build().ensure_subscription(payload()))[0]
+    assert [method for method, _ in calls] == ["POST", "POST"]
+    assert ("tv", 42) in remote
+
+
+@pytest.mark.asyncio
+async def test_business_duplicate_without_visible_subscription_keeps_post_barrier(remote_workflow, monkeypatch) -> None:
+    from forward_bridge import mediahelp_subscription_gateway as gateway
+
+    build, payload, _, calls, _ = remote_workflow
+
+    async def duplicate(method, url, **kwargs):
+        calls.append((method, kwargs.get("json")))
+        return 200, {"code": 400, "message": "已存在相同配置的订阅"}, "", "duplicate"
+
+    monkeypatch.setattr(gateway, "mh_request_json", duplicate)
+    assert not (await build().ensure_subscription(payload()))[0]
+    assert not (await build().ensure_subscription(payload()))[0]
+    assert [method for method, _ in calls] == ["POST"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("restart", [False, True])
+async def test_failed_execute_retries_without_put_after_restart(remote_workflow, monkeypatch, restart) -> None:
+    from forward_bridge import mediahelp_subscription_gateway as gateway
+    from forward_bridge import sub_cache, subscription_receipts
+
+    build, payload, remote, calls, events = remote_workflow
+    remote[("tv", 42)] = {"uuid": "tv-42", "params": {"tmdb_id": 42, "media_type": "tv", "selected_seasons": [1]}}
+    executed = []
+
+    async def execute(uuid):
+        executed.append(uuid)
+        return len(executed) > 1, "executed" if len(executed) > 1 else "temporary execute failure"
+
+    monkeypatch.setattr(gateway, "mh_execute_subscription", execute)
+    assert not (await build().ensure_subscription(payload(2)))[0]
+    if restart:
+        sub_cache.SUB_CACHE.clear()
+        monkeypatch.setattr(subscription_receipts.time, "time", lambda: 10**12)
+    results = await asyncio.gather(build().ensure_subscription(payload(2)), build().ensure_subscription(payload(2)))
+    assert all(ok for ok, _ in results)
+    assert executed == ["tv-42", "tv-42"]
+    assert [method for method, _ in calls] == ["PUT"]
+    assert remote[("tv", 42)]["params"]["selected_seasons"] == [1, 2]
+    assert events.count("updated_seasons") == 1
+
+
+@pytest.mark.asyncio
+async def test_cancelled_execute_remains_retryable_without_another_put(remote_workflow, monkeypatch) -> None:
+    from forward_bridge import mediahelp_subscription_gateway as gateway
+
+    build, payload, remote, calls, _ = remote_workflow
+    remote[("tv", 42)] = {"uuid": "tv-42", "params": {"tmdb_id": 42, "media_type": "tv", "selected_seasons": [1]}}
+    executed = []
+
+    async def execute(uuid):
+        executed.append(uuid)
+        if len(executed) == 1:
+            raise asyncio.CancelledError
+        return True, "executed"
+
+    monkeypatch.setattr(gateway, "mh_execute_subscription", execute)
+    with pytest.raises(asyncio.CancelledError):
+        await build().ensure_subscription(payload(2))
+    assert (await build().ensure_subscription(payload(2)))[0]
+    assert executed == ["tv-42", "tv-42"]
+    assert [method for method, _ in calls] == ["PUT"]
+
+
+@pytest.mark.asyncio
+async def test_other_put_cannot_overwrite_pending_season_execution(remote_workflow, monkeypatch) -> None:
+    from forward_bridge import mediahelp_subscription_gateway as gateway
+    from forward_bridge.sub_ops import mh_update_subscription_seasons
+
+    build, payload, remote, calls, _ = remote_workflow
+    remote[("tv", 42)] = {"uuid": "tv-42", "params": {"tmdb_id": 42, "media_type": "tv", "selected_seasons": [1]}}
+
+    async def fail_execute(uuid):
+        return False, "temporary execute failure"
+
+    with monkeypatch.context() as failed:
+        failed.setattr(gateway, "mh_execute_subscription", fail_execute)
+        assert not (await build().ensure_subscription(payload(2)))[0]
+    result = await mh_update_subscription_seasons(42, [1, 2, 3], media_type="tv")
+    assert not result[0] and "execution" in result[1]
+    assert [method for method, _ in calls] == ["PUT"]
+    assert (await build().ensure_subscription(payload(2)))[0]
+
+
+def _resume_execute_process(root: str, remote: dict, queue) -> None:
+    from forward_bridge import mediahelp_subscription_gateway as gateway
+    from forward_bridge import sub_cache, subscription_coordination, subscription_receipts, subscription_workflow
+    from forward_bridge.models import ForwardSubscribePayload
+    from forward_bridge.subscription_events import SubscriptionEvents
+
+    subscription_coordination.coordination_root = lambda: Path(root)
+    subscription_receipts.coordination_root = lambda: Path(root)
+    sub_cache.have_token = lambda: True
+    subscription_workflow.get_enable_season_filter = lambda: True
+    executed = []
+
+    async def listing(*, strict=False):
+        return list(remote.values())
+
+    async def execute(uuid):
+        executed.append(uuid)
+        return True, "executed"
+
+    async def unexpected_request(*args, **kwargs):
+        raise AssertionError("restart must resume execute without POST or PUT")
+
+    async def event(*args, **kwargs):
+        pass
+
+    sub_cache.mh_list_subscriptions = listing
+    gateway.mh_execute_subscription = execute
+    gateway.mh_request_json = unexpected_request
+    SubscriptionEvents.emit_success = event
+    SubscriptionEvents.emit_failure = event
+    result = asyncio.run(
+        subscription_workflow.build_default_subscription_workflow().ensure_subscription(
+            ForwardSubscribePayload(tmdbid="42", name="Demo", type="tv", season=2),
+        )
+    )
+    queue.put((result, executed))
+
+
+@pytest.mark.asyncio
+async def test_new_process_resumes_execution_after_put_confirmation_storage_failure(remote_workflow, monkeypatch, tmp_path) -> None:
+    from forward_bridge import subscription_receipts as receipts
+    from forward_bridge.subscription_identity import SubscriptionStateUnavailable
+
+    build, payload, remote, calls, _ = remote_workflow
+    remote[("tv", 42)] = {"uuid": "tv-42", "params": {"tmdb_id": 42, "media_type": "tv", "selected_seasons": [1]}}
+    write_state = receipts._write_state
+
+    def fail_confirmation(kind, number, state):
+        if state["state"] == "confirmed":
+            raise SubscriptionStateUnavailable("state_unavailable: simulated receipt write failure")
+        write_state(kind, number, state)
+
+    with monkeypatch.context() as failed:
+        failed.setattr(receipts, "_write_state", fail_confirmation)
+        assert not (await build().ensure_subscription(payload(2)))[0]
+    ctx = multiprocessing.get_context("spawn")
+    queue = ctx.Queue()
+    process = ctx.Process(target=_resume_execute_process, args=(str(tmp_path), remote, queue))
+    process.start()
+    try:
+        result, executed = await asyncio.to_thread(queue.get, True, 20)
+        assert result[0]
+        assert executed == ["tv-42"]
+    finally:
+        await asyncio.to_thread(process.join, 10)
+        if process.is_alive():
+            process.terminate()
+            process.join()
+    assert process.exitcode == 0
+    assert [method for method, _ in calls] == ["PUT"]
+    assert not receipts.load_state("tv", 42).get("execute_pending")
 
 
 @pytest.mark.asyncio
@@ -351,7 +529,7 @@ async def test_share_receipt_confirmation_failure_blocks_stale_next_write(remote
     execute.assert_not_awaited()
     state = receipts.load_state("tv", 42)
     assert state is not None and state["state"] == "updating"
-    assert "params" not in state and "new-link" not in (tmp_path / "tv-42.json").read_text()
+    assert "params" not in state and "new-link" not in next(tmp_path.rglob("tv-42.json")).read_text()
     ctx = multiprocessing.get_context("spawn")
     queue = ctx.Queue()
     process = ctx.Process(target=_read_update_barrier_process, args=(str(tmp_path), stale, queue))

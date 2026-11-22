@@ -97,6 +97,7 @@ export const useHotlistStore = defineStore('hotlist', () => {
   let _wsDegradedOff: (() => void) | null = null
   let _degradedRefreshTimer: ReturnType<typeof setInterval> | null = null
   let _degradedRefreshRunning = false
+  let listRequest = 0
 
   const filters = reactive<FilterState>({
     search: '',
@@ -137,11 +138,13 @@ export const useHotlistStore = defineStore('hotlist', () => {
   }
 
   async function loadList(): Promise<void> {
+    const request = ++listRequest
     loading.value = true
     error.value = null
     degradedDetail.value = null
     try {
       const data = await api.fetchList()
+      if (request !== listRequest) return
       subs.value = data.subscriptions ?? []
       builtins.value = data.builtins ?? []
       snapshots.value = data.snapshots ?? {}
@@ -161,9 +164,9 @@ export const useHotlistStore = defineStore('hotlist', () => {
       appStore.markSynced()
       startRealtimeSnapshotUpdates()
     } catch (err) {
-      if (!isAbort(err)) error.value = describeError(err)
+      if (request === listRequest && !isAbort(err)) error.value = describeError(err)
     } finally {
-      loading.value = false
+      if (request === listRequest) loading.value = false
     }
   }
 
@@ -354,7 +357,7 @@ export const useHotlistStore = defineStore('hotlist', () => {
       const saved = r.rules ?? cur
       defaultRules.value = saved
       dirty.original = deepClone(saved)
-      dirty.current = deepClone(saved)
+      if (countRulesDiff(dirty.current, cur) === 0) dirty.current = deepClone(saved)
       return { ok: true }
     } catch (err) {
       return { ok: false, detail: describeError(err) }
@@ -366,6 +369,8 @@ export const useHotlistStore = defineStore('hotlist', () => {
   })
 
   function dispose(): void {
+    listRequest++
+    loading.value = false
     stopRealtimeSnapshotUpdates()
     offRefresh()
   }

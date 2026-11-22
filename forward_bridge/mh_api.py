@@ -14,13 +14,15 @@ from settings.timeouts import TimeoutCategory, get_timeout
 
 from .config import get_mediahelp_base, log
 from .http_client import mh_request_json
+from .mediahelp_instance import assert_mediahelp_target_current, mediahelp_target_base
 
 biz = get_biz_logger(__name__)
 
 
 # URL 构造（运行时读取 MEDIAHELP_BASE，支持热更新）
 def _mh_url(path: str) -> str:
-    base = get_mediahelp_base()
+    assert_mediahelp_target_current()
+    base = mediahelp_target_base(get_mediahelp_base())
     return f"{base}{path}" if base else path
 
 

@@ -63,12 +63,13 @@ class MediaHelpSubscriptionGateway:
         ctx_notify: dict[str, Any],
         media_type: str = "",
         entry: dict[str, Any] | None = None,
+        execute_pending: bool = False,
     ) -> tuple[bool, str]:
         from .sub_ops import update_seasons_locked
 
         if entry is None:
             return await mh_update_subscription_seasons(tmdb_id, seasons, ctx_notify=ctx_notify, media_type=media_type)
-        return await update_seasons_locked(tmdb_id, seasons, media_type=media_type, entry=entry, ctx_notify=ctx_notify)
+        return await update_seasons_locked(tmdb_id, seasons, media_type=media_type, entry=entry, ctx_notify=ctx_notify, execute_pending=execute_pending)
 
     async def create_subscription(
         self,
@@ -259,7 +260,7 @@ class MediaHelpSubscriptionGateway:
         resp_text = text_snip or ""
         short_detail = self._build_short_detail(status_code, data, resp_text)
 
-        if status_code == 400 and isinstance(data, dict):
+        if isinstance(data, dict) and (status_code == 400 or (status_code == 200 and data.get("code") == 400)):
             message = str(data.get("message") or "").strip()
             if "已存在相同配置" in message or ("已存在" in message and "订阅" in message):
                 return "exists", resp_text, {"title": title, "selected_seasons": list(selected_seasons), "detail": short_detail}
@@ -292,7 +293,16 @@ class MediaHelpSubscriptionGateway:
         message = str(data.get("message") or "").strip()
         if code not in (None, 0, 200):
             detail = f"MediaHelp 创建订阅失败: code={code}, message={message}"
-            return "failed", resp_text or detail, {"title": title, "selected_seasons": list(selected_seasons), "detail": detail}
+            return (
+                "failed",
+                resp_text or detail,
+                {
+                    "title": title,
+                    "selected_seasons": list(selected_seasons),
+                    "detail": detail,
+                    "definitely_rejected": code in (400, 401, 403, 404, 405, 410, 422),
+                },
+            )
 
         metrics.inc("forwardbridge_sub_create")
         return (

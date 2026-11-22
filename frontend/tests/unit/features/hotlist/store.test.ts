@@ -6,6 +6,7 @@ import { setActivePinia, createPinia } from 'pinia'
 import { AbortError, ApiError, TimeoutError } from '@/api/errors'
 import type { HotlistApi, HotlistListPayload } from '@/features/hotlist/api'
 import { reactive } from 'vue'
+import { backfillRange } from '@/features/hotlist/hotlistView'
 
 // ============ Mock 工厂 ============
 
@@ -122,6 +123,54 @@ describe('useHotlistStore', () => {
   // ============ loadList (loadSubscriptions / loadBuiltins / loadDefaults 合一) ============
 
   describe('loadList', () => {
+    it('补抓确认读取服务端实际游标', () => {
+      expect(backfillRange({ chat_id: 1, list_key: 'movie', backfill_cursor: 40, filters: { page_size: 20 } })).toEqual({ from: 41, to: 60 })
+    })
+
+    it('晚到的列表不能恢复已删除的订阅', async () => {
+      let release!: (value: HotlistListPayload) => void
+      currentMockApi.mocks.fetchList.mockReturnValueOnce(new Promise(resolve => { release = resolve }))
+      currentMockApi.mocks.fetchList.mockResolvedValueOnce(makeListPayload({ subscriptions: [] }))
+      const store = useHotlistStore()
+      const old = store.loadList()
+      await store.loadList()
+      release(makeListPayload())
+      await old
+      expect(store.subs).toEqual([])
+    })
+
+    it('过期失败响应不能清除新请求的加载状态或显示旧错误', async () => {
+      let rejectOld!: (error: Error) => void
+      let resolveNew!: (value: HotlistListPayload) => void
+      currentMockApi.mocks.fetchList.mockReturnValueOnce(new Promise((_resolve, reject) => { rejectOld = reject }))
+      currentMockApi.mocks.fetchList.mockReturnValueOnce(new Promise(resolve => { resolveNew = resolve }))
+      const store = useHotlistStore()
+      const old = store.loadList()
+      const latest = store.loadList()
+      rejectOld(new Error('旧请求失败'))
+      await old
+      expect(store.loading).toBe(true)
+      expect(store.error).toBeNull()
+      resolveNew(makeListPayload())
+      await latest
+      expect(store.loading).toBe(false)
+    })
+
+    it('保存默认模板期间输入的评分继续保留为草稿', async () => {
+      const store = useHotlistStore()
+      currentMockApi.mocks.fetchList.mockResolvedValue(makeListPayload())
+      await store.loadList()
+      let finish!: (value: { rules: { min_rating: number } }) => void
+      currentMockApi.mocks.saveDefaultRules.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+      store.setDirtyField('min_rating', 9)
+      const saving = store.saveDirty()
+      store.setDirtyField('min_rating', 8)
+      finish({ rules: { min_rating: 9 } })
+      await saving
+      expect(store.dirty.original.min_rating).toBe(9)
+      expect(store.dirty.current.min_rating).toBe(8)
+      expect(store.dirtyActive).toBe(true)
+    })
     it('正常加载：填充 subs、builtins、snapshots、defaultRules', async () => {
       currentMockApi.mocks.fetchList.mockResolvedValue(makeListPayload())
 

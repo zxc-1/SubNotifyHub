@@ -91,6 +91,48 @@ def test_user_patch_rejects_system_fields(config_db, patch):
         store.patch_subscription_filters(chat_id=1, list_key="movie", patch=patch)
 
 
+@pytest.mark.asyncio
+async def test_public_subscription_returns_read_only_backfill_cursor(config_db):
+    from services.hotlist.usecases import HotlistUsecase
+
+    store.patch_subscription_system_filters(chat_id=1, list_key="movie", patch={"backfill_cursor": 40})
+    [item] = (await HotlistUsecase().list_subscriptions(1))["items"]
+    assert item.get("backfill_cursor") == 40
+    assert "backfill_cursor" not in item["filters"]
+
+
+def test_legacy_default_region_allows_edit_and_copy(config_db, tmp_path, monkeypatch):
+    path = tmp_path / "default.json"
+    path.write_text('{"min_rating":7,"region":"jp"}', encoding="utf-8")
+    monkeypatch.setattr(default_rules_store, "_default_path", lambda: path)
+    rules = default_rules_store.load_default_rules()
+    assert json.loads(path.read_text())["region"] == "jp"
+    assert store.create_subscription(chat_id=2, list_key="movie", filters={"auto_rules": rules})
+    assert default_rules_store.save_default_rules({**rules, "min_rating": 9}) == {"min_rating": 9}
+
+
+@pytest.mark.asyncio
+async def test_first_telegram_preview_shows_last_snapshot_during_cooldown(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from douban_hotlist.models import HotlistItem
+    from tg_bot.features.hotlist import ui_pages
+
+    snapshot = {"list_title": "旧榜单", "last_items": [HotlistItem("42", "Cached Film", "").to_dict()]}
+    monkeypatch.setattr(ui_pages, "get_snapshot", lambda _key: snapshot)
+    monkeypatch.setattr(ui_pages, "get_subscription", lambda **kw: None)
+    monkeypatch.setattr(ui_pages, "count_ignores", lambda **kw: 0)
+    monkeypatch.setattr(ui_pages, "fetch_text", AsyncMock(side_effect=RuntimeError("cooldown")))
+    monkeypatch.setattr(ui_pages, "_build_keyboard", lambda **kw: [])
+    sender = AsyncMock()
+    monkeypatch.setattr(ui_pages, "tg_edit_message_kb", sender)
+    await ui_pages._render_hotlist_panel_in_message(
+        chat_id=1, user_id=1, chat_type="private", list_key="movie", list_url="https://example.invalid/", message_id=1, token="fixture"
+    )
+    text = sender.await_args.args[2]
+    assert "Cached Film" in text and "快照" in text
+
+
 def test_upsert_preserves_internal_state_when_clearing_user_filters(config_db):
     store.patch_subscription_system_filters(chat_id=1, list_key="movie", patch={"baseline_ready": True})
     before = store.get_subscription(chat_id=1, list_key="movie")

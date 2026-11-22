@@ -120,7 +120,12 @@ class _FakeGateway:
         ctx_notify: dict[str, Any],
         media_type: str = "",
         entry: dict[str, Any] | None = None,
+        execute_pending: bool = False,
     ) -> tuple[bool, str]:
+        if self.update_result[0] and execute_pending:
+            from forward_bridge.subscription_receipts import confirm_subscription
+
+            confirm_subscription(media_type, tmdb_id, entry["uuid"], seasons, execute_pending=True)
         self.update_calls.append(
             {
                 "tmdb_id": tmdb_id,
@@ -479,6 +484,7 @@ async def test_subscription_workflow_defaults_season_filter_off_when_settings_un
 
     monkeypatch.setattr(module, "get_enable_season_filter", config_module.get_enable_season_filter)
     monkeypatch.setattr(config_module, "_cur_settings", cur_settings_raises)
+    monkeypatch.setattr(config_module, "get_mediahelp_base", lambda: "https://mediahelp.invalid")
 
     payload = _payload(tmdbid="505", season=2)
     normalizer = _FakePayloadNormalizer()
@@ -513,6 +519,7 @@ async def test_subscription_workflow_existing_entry_defaults_season_filter_off_w
 
     monkeypatch.setattr(module, "get_enable_season_filter", config_module.get_enable_season_filter)
     monkeypatch.setattr(config_module, "_cur_settings", cur_settings_raises)
+    monkeypatch.setattr(config_module, "get_mediahelp_base", lambda: "https://mediahelp.invalid")
 
     payload = _payload(tmdbid="606", season=2)
     normalizer = _FakePayloadNormalizer()

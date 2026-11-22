@@ -3,6 +3,7 @@ from __future__ import annotations
 import html as _html
 import json
 import re
+import unicodedata
 from typing import Any, Dict, List, Optional
 
 from core.logging import get_biz_logger_adapter
@@ -21,7 +22,7 @@ _RE_BRACKETS = re.compile(r"[\(\[\{（【『「].*?[\)\]\}）】』」]", re.UNI
 _RE_SEASON_CN = re.compile(r"第\s*(\d+)\s*季", re.UNICODE)
 _RE_SEASON_EN = re.compile(r"\bseason\s*(\d+)\b", re.IGNORECASE)
 _RE_SEASON_SX = re.compile(r"\bS(\d{1,2})\b", re.IGNORECASE)
-_RE_PUNCT = re.compile(r"[^0-9A-Za-z\u4e00-\u9fff\s]", re.UNICODE)
+_RE_PUNCT = re.compile(r"[\W_]+", re.UNICODE)
 _SEASON_ZH_RE = re.compile(r"(?i)(第\s*([0-9]{1,3}|[一二三四五六七八九十百两]{1,6})\s*季)")
 _SEASON_EN_RE = re.compile(r"(?i)\b(?:season\s*(\d{1,3})|s(\d{1,2})\b)")
 _YEAR_PAREN_RE = re.compile(r"[（(]\s*(\d{4})\s*[）)]")
@@ -192,7 +193,7 @@ def extract_imdb_id_from_html(html: str) -> str:
 def normalize_title_for_tmdb_search(title: str) -> str:
     if not title:
         return ""
-    t = str(title).strip()
+    t = unicodedata.normalize("NFC", str(title)).strip()
     t = _RE_BRACKETS.sub(" ", t)
     t = _RE_SEASON_CN.sub(" ", t)
     t = _RE_SEASON_EN.sub(" ", t)

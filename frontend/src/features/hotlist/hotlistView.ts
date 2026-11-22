@@ -168,7 +168,7 @@ function readPageSize(v: unknown): number {
 /** 下一次补抓的名次范围：从 backfill_cursor 起一页 */
 export function backfillRange(sub: Subscription): { from: number; to: number } {
   const f = sub.filters ?? {}
-  const start = Math.max(0, Math.floor(Number(f.backfill_cursor) || 0))
+  const start = Math.max(0, Math.floor(Number(sub.backfill_cursor ?? f.backfill_cursor) || 0))
   return { from: start + 1, to: start + readPageSize(f.page_size) }
 }
 

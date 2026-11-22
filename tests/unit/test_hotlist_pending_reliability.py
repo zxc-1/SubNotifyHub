@@ -1025,3 +1025,60 @@ def test_permit_preservation_rolls_back_with_failed_rule_save(env, monkeypatch):
     assert state["last_reason"] == "submitted"
     assert pending(1)["42"].get("permit_ledger_saved") is not True
     assert filters()["auto_rules"] == {}
+
+
+def test_real_permit_budget_is_isolated_by_mediahelp_instance(env, monkeypatch):
+    from douban_hotlist import pending_store
+    from forward_bridge import config
+
+    endpoint = ["https://mediahelp-a.invalid"]
+    monkeypatch.setattr(config, "get_mediahelp_base", lambda: endpoint[0])
+    _seed_legacy_real_pending(attempts=0)
+    for _ in range(12):
+        assert _second_user_permit() is None
+    assert _second_user_permit() == "create_budget_exhausted"
+    endpoint[0] = "https://mediahelp-b.invalid"
+    assert _second_user_permit() is None, "A 的真实许可不能占用 B 的预算"
+    endpoint[0] = "https://mediahelp-a.invalid"
+    pending_store.remove_pending(chat_id=2, list_key=KEY, subject_id="42")
+    pending_store.put_pending(chat_id=2, list_key=KEY, item=HotlistItem("42", "电影42", ""), source="poll")
+    assert _second_user_permit() == "create_budget_exhausted", "切回 A、移除并重建待办不能清零其真实许可"
+
+
+def test_unscoped_v1_real_permits_remain_reserved_after_instance_upgrade(env, monkeypatch):
+    from forward_bridge import config
+
+    _seed_legacy_real_pending(attempts=0)
+    evidence = {"hotlist_create_permits_version": 1, "create_attempts": 12, "legacy_attempt_count": 12, "legacy_reason": "submitted"}
+    with sqlite3.connect(db._db_path()) as conn:
+        conn.execute(
+            "INSERT INTO douban_hotlist_auto_state_v2(list_key,subject_id,prefer_media_type,attempt_count,last_ok,last_reason) VALUES(?,?,?,12,0,?)",
+            (KEY, "42", "movie", json.dumps(evidence)),
+        )
+    monkeypatch.setattr(config, "get_mediahelp_base", lambda: "https://mediahelp-a.invalid")
+    assert _second_user_permit() == "create_budget_exhausted", "无实例身份的旧真实许可只能保守保留，不能当作元数据失败清零"
+
+
+def test_compat_auto_state_writer_records_current_instance_without_losing_other_success(env, monkeypatch):
+    endpoint = ["https://mediahelp-a.invalid"]
+    from forward_bridge import config
+
+    monkeypatch.setattr(config, "get_mediahelp_base", lambda: endpoint[0])
+    store.upsert_auto_state(list_key=KEY, subject_id="42", prefer_media_type="movie", ok=True, reason="created")
+    assert store.get_auto_state_bulk(list_key=KEY, subject_ids=["42"])["42::movie"]["last_ok"] is True
+    endpoint[0] = "https://mediahelp-b.invalid"
+    assert store.get_auto_state_bulk(list_key=KEY, subject_ids=["42"])["42::movie"]["last_ok"] is False
+    store.upsert_auto_state(list_key=KEY, subject_id="42", prefer_media_type="movie", ok=False, reason="no_tmdb")
+    endpoint[0] = "https://mediahelp-a.invalid"
+    assert store.get_auto_state_bulk(list_key=KEY, subject_ids=["42"])["42::movie"]["last_ok"] is True
+
+
+def test_v1_permit_upgrade_retains_larger_proven_pending_history(env):
+    _seed_legacy_real_pending(attempts=12)
+    evidence = {"hotlist_create_permits_version": 1, "create_attempts": 5, "legacy_attempt_count": 12, "legacy_reason": "submitted"}
+    with sqlite3.connect(db._db_path()) as conn:
+        conn.execute(
+            "UPDATE douban_hotlist_auto_state_v2 SET last_reason=? WHERE list_key=? AND subject_id=? AND prefer_media_type=?",
+            (json.dumps(evidence), KEY, "42", "movie"),
+        )
+    assert _second_user_permit() == "create_budget_exhausted", "升级旧许可证据不能覆盖其它用户待办里更大的真实历史"

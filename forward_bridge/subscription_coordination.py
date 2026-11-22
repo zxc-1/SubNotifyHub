@@ -16,6 +16,7 @@ from pathlib import Path
 from core.data_paths import resolve_file_with_data_fallback
 from core.loop_local import loop_local
 
+from .mediahelp_instance import mediahelp_instance_key, mediahelp_target
 from .subscription_identity import SubscriptionStateUnavailable, subscription_identity
 
 
@@ -71,5 +72,6 @@ async def coordination_guard(namespace: str, key: str, *, root: Path | None = No
 @asynccontextmanager
 async def subscription_guard(media_type: str, tmdb_id: int):
     kind, number = subscription_identity(media_type, tmdb_id)
-    async with coordination_guard("subscription", f"{kind}-{number}"):
-        yield
+    with mediahelp_target():
+        async with coordination_guard("subscription", f"{mediahelp_instance_key()}:{kind}-{number}"):
+            yield

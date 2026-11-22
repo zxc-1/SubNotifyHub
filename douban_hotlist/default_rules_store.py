@@ -12,7 +12,10 @@ _LEGACY_PATH = Path(__file__).resolve().parents[1] / "data" / "hotlist" / "defau
 
 
 def _normalize(payload: Any) -> Dict[str, Any]:
-    return validate_auto_rules(payload, allow_legacy=True)
+    rules = validate_auto_rules(payload, allow_legacy=True)
+    # Older templates stored this display-only field. Copies contain active rules.
+    rules.pop("region", None)
+    return rules
 
 
 def _default_path() -> Path:

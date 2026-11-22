@@ -80,6 +80,7 @@ export interface SubscriptionFilters {
 export interface Subscription {
   chat_id: number
   list_key: string
+  backfill_cursor?: number
   filters?: SubscriptionFilters
   /** 后端按 read_paused 算好的暂停状态（list 接口返回） */
   paused?: boolean

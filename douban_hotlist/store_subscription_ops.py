@@ -114,6 +114,13 @@ def _apply_user_filters(filters: dict[str, Any], patch: dict[str, Any]) -> None:
         filters.pop("top_n", None)
 
 
+def _remember_legacy_window(filters):
+    from .rules import read_page_size, read_sub_policy
+
+    if "baseline_coverage" not in filters and filters.get("baseline_ready", True) and read_sub_policy(filters) == "new_only":
+        filters["baseline_coverage"] = read_page_size(filters)
+
+
 def _preserve_pending_permits(conn, filters, list_key):
     from .pending_store import preserve_pending_permits
 
@@ -185,6 +192,8 @@ def upsert_subscription(
         state = ensure_state(current, generation=_legacy_generation(chat_id, lk, row[1]) if row else None)
         _check_expected(current, expected_version, expected_generation)
         _preserve_pending_permits(c, current, lk)
+        if row and normalized is not None:
+            _remember_legacy_window(current)
         previous = json.dumps(current, sort_keys=True)
         if normalized is not None:
             _check_legacy_rule_fields(current, normalized)
@@ -218,6 +227,7 @@ def patch_subscription_filters(
         _check_expected(filters, expected_version, expected_generation)
         _check_legacy_rule_fields(filters, normalized)
         _preserve_pending_permits(c, filters, lk)
+        _remember_legacy_window(filters)
         previous = json.dumps(filters, sort_keys=True)
         _apply_user_filters(filters, normalized)
         state = ensure_state(filters)

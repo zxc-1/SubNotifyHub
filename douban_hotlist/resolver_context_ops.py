@@ -206,7 +206,7 @@ async def resolve_subject_aka(subject_id: str) -> List[str]:
     return (await _refresh_subject(sid))["aka"]
 
 
-async def resolve_imdb_id(subject_id: str) -> Optional[str]:
+async def resolve_imdb_id(subject_id: str, *, cache_only: bool = False) -> Optional[str]:
     sid = str(subject_id or "").strip()
     if not sid:
         return None
@@ -216,7 +216,7 @@ async def resolve_imdb_id(subject_id: str) -> Optional[str]:
     cached = await _cache_read(f"hotlist:imdb:{sid}")
     if isinstance(cached, str) and re.fullmatch(r"tt\d{7,9}", cached):
         return cached
-    if _recent_document(meta):
+    if cache_only or _recent_document(meta):
         return None
     return (await _refresh_subject(sid))["imdb_id"] or None
 

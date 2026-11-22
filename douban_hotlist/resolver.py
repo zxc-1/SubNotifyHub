@@ -227,6 +227,10 @@ def _log_resolve_start(ctx: HotlistResolveContext) -> None:
 async def _load_resolve_meta(ctx: HotlistResolveContext, *, detail: bool) -> Optional[int]:
     if ctx.year_hint is not None and ctx.media_type_hint and _expected_title(ctx):
         ctx.meta = {"year": ctx.year_hint, "media_type_hint": ctx.media_type_hint, "known_fields": ["year", "media_type_hint"]}
+        imdb_id = await resolver_context_ops.resolve_imdb_id(ctx.subject_id, cache_only=True)
+        if imdb_id:
+            ctx.meta["imdb_id"] = imdb_id
+            ctx.meta["known_fields"].append("imdb_id")
         return ctx.year_hint
     year = await resolver_context_ops.load_resolve_meta(ctx, detail=detail)
     if ctx.year_hint is not None:

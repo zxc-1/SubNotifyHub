@@ -15,6 +15,7 @@ def test_is_season_subscribed_defaults_filter_off_when_settings_unavailable(monk
         raise RuntimeError("settings unavailable")
 
     monkeypatch.setattr(config_module, "_cur_settings", cur_settings_raises)
+    monkeypatch.setattr(config_module, "get_mediahelp_base", lambda: "")
     monkeypatch.setattr(sub_cache, "get_enable_season_filter", config_module.get_enable_season_filter, raising=False)
     sub_cache.SUB_CACHE.clear()
     sub_cache.SUB_CACHE[101] = {"media_type": "tv", "uuid": "sub-tv", "selected_seasons": [1]}

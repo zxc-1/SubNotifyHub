@@ -60,6 +60,38 @@ def test_preview_is_pure_and_classifies_only_available_evidence():
     assert "never-output-this" not in json.dumps(rows)
 
 
+def test_preview_reads_native_store_snapshot(real_stack):
+    from douban_hotlist import store
+    from douban_hotlist.models import HotlistItem
+    from tools.hotlist_recovery_preview import build_recovery_preview
+
+    seed_stack_subscription()
+    items = [HotlistItem("101", "New", "", year=2026, media_type="movie"), HotlistItem("102", "Old", "", year=2012, media_type="movie")]
+    store.update_snapshot_success(list_key="movie_hot", list_title="Fixture", items=items, items_hash="example")
+    native = store.get_snapshot("movie_hot")
+    expected = [("101", "可重评"), ("102", "明确拒绝")]
+    for export in ({"movie_hot": native}, [native], {"movie_hot": {"items": native["last_items"]}}):
+        assert [(r["subject_id"], r["category"]) for r in build_recovery_preview(store.list_subscriptions(), export, [])] == expected
+
+
+def test_preview_only_accepts_success_for_the_exported_instance():
+    from tools.hotlist_recovery_preview import build_recovery_preview
+
+    sub = {"list_key": "movie_hot", "chat_id": 1, "filters": {}}
+    snapshot = {"movie_hot": {"last_items": [{"subject_id": "101", "title": "Film", "media_type": "movie"}]}}
+    state = {"list_key": "movie_hot", "subject_id": "101", "prefer_media_type": "movie", "last_ok": True}
+    state["last_reason"] = json.dumps({"hotlist_create_permits_version": 1, "instances": {"A": {"last_ok": True}}})
+
+    def classify():
+        return build_recovery_preview([sub], snapshot, [state])[0]["category"]
+
+    assert classify() == "未知"
+    state["instance_key"] = "B"
+    assert classify() == "可重评"
+    state["instance_key"] = "A"
+    assert classify() == "已成功"
+
+
 def test_preview_preserves_unknown_context_and_strong_preference():
     from tools.hotlist_recovery_preview import build_recovery_preview
 
@@ -399,3 +431,448 @@ def test_preview_preserves_rule_uncertainty_and_avoids_season_year_false_alarm()
     rows = build_recovery_preview(subscriptions, snapshots, states)
     assert next(row for row in rows if row["subject_id"] == "unknown")["category"] == "未知"
     assert next(row for row in rows if row["subject_id"] == "season")["category"] == "已成功"
+
+
+@pytest.mark.asyncio
+async def test_hotlist_success_is_scoped_to_mediahelp_instance(real_stack, monkeypatch):
+    import sqlite3
+
+    from douban_hotlist import store
+    from douban_hotlist.backfill_flow import run_backfill_next_page
+    from forward_bridge import config, sub_cache
+    from tg_bot.storage import db
+
+    state = stack_state()
+    state["items"] = state["items"][:1]
+    state["instance"] = "https://mediahelp-a.invalid"
+    monkeypatch.setattr(config, "get_mediahelp_base", lambda: state["instance"])
+    cl = await install_external_transports(monkeypatch, state)
+    seed_stack_subscription()
+    remotes = {}
+    reads = []
+
+    async def listing(*, strict=False):
+        assert strict
+        reads.append(state["instance"])
+        return copy.deepcopy(list(state["remote"].values()))
+
+    monkeypatch.setattr(sub_cache, "mh_list_subscriptions", listing)
+    try:
+        first = await run_backfill_next_page(chat_id=1, list_key="movie_hot")
+        assert first["created_ok"] == 1
+        # Model an item originally handled by ordinary polling; explicit backfill
+        # history deliberately keeps its existing no-catch-up semantics.
+        with sqlite3.connect(db._db_path()) as conn:
+            conn.execute("UPDATE douban_hotlist_seen SET source='poll' WHERE subject_id='101'")
+        remotes[state["instance"]] = state["remote"]
+        state.update(instance="https://mediahelp-b.invalid", remote={})
+        from douban_hotlist.poller_flow import run_process_one_list
+        from douban_hotlist.utils import canonical_list_url
+
+        await run_process_one_list(list_key="movie_hot", list_url=canonical_list_url("movie_hot"))
+        assert len(state["posts"]) == 2, "seen 条目的候选筛选也必须依据 B 的实例状态"
+        second = await run_backfill_next_page(chat_id=1, list_key="movie_hot", explicit_start=0)
+        assert second["already_subscribed"] == 1
+        assert state["posts"] == [("movie", 1101), ("movie", 1101)]
+        assert "https://mediahelp-b.invalid" in reads
+        assert len(state["remote"]) == 1
+        state.update(instance="https://mediahelp-a.invalid", remote=remotes["https://mediahelp-a.invalid"])
+        third = await run_backfill_next_page(chat_id=1, list_key="movie_hot", explicit_start=0)
+        assert third["already_subscribed"] == 1
+        assert len(state["posts"]) == 2
+        assert store.get_auto_state_bulk(list_key="movie_hot", subject_ids=["101"])["101::movie"]["last_ok"] is True
+    finally:
+        await cl.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("changed_resolution, original_present", [("unmatched", True), ("wrong_identity", True), ("wrong_identity", False)])
+async def test_twelfth_hotlist_post_reconciles_after_response_loss_and_restart(real_stack, monkeypatch, changed_resolution, original_present):
+    import httpx
+
+    from douban_hotlist import poll_auto_create, store
+    from douban_hotlist.backfill_flow import run_backfill_next_page
+    from douban_hotlist.poller_flow import run_process_one_list
+    from douban_hotlist.utils import canonical_list_url
+    from forward_bridge import mediahelp_subscription_gateway as gateway
+    from forward_bridge import sub_cache
+    from forward_bridge.subscription_state_repo import SubscriptionStateRepo
+    from tg_bot.storage import db, schema
+
+    state = stack_state()
+    state["items"] = state["items"][:1]
+    cl = await install_external_transports(monkeypatch, state)
+    seed_stack_subscription()
+    attempts, reads, resolved_again, looked_up = [], [], [], []
+    refresh = SubscriptionStateRepo.refresh_remote_entry
+
+    async def refresh_original(self, tmdb_id, media_type=""):
+        looked_up.append((media_type, tmdb_id))
+        return await refresh(self, tmdb_id, media_type)
+
+    monkeypatch.setattr(SubscriptionStateRepo, "refresh_remote_entry", refresh_original)
+
+    async def post(method, url, **kwargs):
+        attempts.append(method)
+        assert method == "POST" and "create" in url
+        if len(attempts) < 12:
+            return 200, {"code": 400, "message": "configuration rejected"}, "", "rejected"
+        body = kwargs["json"]
+        state["remote"][("movie", 1101)] = {"uuid": "movie-1101", "params": copy.deepcopy(body)}
+        raise httpx.ReadTimeout("response lost after remote commit")
+
+    async def listing(*, strict=False):
+        reads.append(strict)
+        return copy.deepcopy(list(state["remote"].values()))
+
+    async def execute(_uuid):
+        pytest.fail("只读核对不得 execute")
+
+    monkeypatch.setattr(gateway, "mh_request_json", post)
+    monkeypatch.setattr(gateway, "mh_execute_subscription", execute)
+    monkeypatch.setattr(sub_cache, "mh_list_subscriptions", listing)
+    try:
+        for _ in range(12):
+            result = await run_backfill_next_page(chat_id=1, list_key="movie_hot", explicit_start=0)
+            assert result["created_fail"] == 1
+        assert stack_pending()["101"]["create_attempts"] == 12
+        permit = stack_pending()["101"]["permit"]
+        assert permit["target_version"] == 1 and permit["tmdb_id"] == 1101 and permit["media_type"] == "movie"
+        assert permit["selected_seasons"] == [] and permit["season"] is None
+        from forward_bridge.mediahelp_instance import mediahelp_instance_key
+
+        assert permit["instance_key"] == mediahelp_instance_key()
+        reads.clear()
+        looked_up.clear()
+        if not original_present:
+            state["remote"] = {("movie", 9999): {"uuid": "wrong-movie", "params": {"tmdb_id": 9999, "media_type": "movie"}}}
+        db.close_db()
+        db._DB_INITIALIZED = False
+        db._DB_INITIALIZED_FOR = ""
+        schema.init_db()
+        sub_cache.SUB_CACHE.clear()
+        state.update(wall=100000.0, mono=100000.0, items=[])
+
+        async def changed_resolver(*_args, **_kwargs):
+            resolved_again.append(True)
+            if changed_resolution == "unmatched":
+                return False, "no_tmdb"
+            from forward_bridge.models import ForwardSubscribePayload
+            from forward_bridge.subscription_workflow import build_default_subscription_workflow
+
+            return await build_default_subscription_workflow().ensure_subscription(ForwardSubscribePayload(tmdbid="9999", name="Wrong target", type="movie"))
+
+        monkeypatch.setattr(poll_auto_create, "resolve_and_subscribe", changed_resolver)
+
+        async def no_metadata(*_args, **_kwargs):
+            pytest.fail("已有发送目标的只读对账不得重新查询豆瓣或 TMDB")
+
+        from douban_hotlist import pending_flow
+
+        monkeypatch.setattr(pending_flow, "evaluate_item", no_metadata)
+        await run_process_one_list(list_key="movie_hot", list_url=canonical_list_url("movie_hot"))
+        assert reads, "耗尽创建预算后仍必须从持久待办严格核对远端"
+        assert looked_up == [("movie", 1101)] and resolved_again == []
+        if original_present:
+            assert stack_pending() == {}
+        else:
+            assert stack_pending()["101"]["next_retry_ts"] > state["wall"]
+        assert attempts == ["POST"] * 12
+        assert store.get_auto_state_bulk(list_key="movie_hot", subject_ids=["101"])["101::movie"]["last_ok"] is original_present
+    finally:
+        await cl.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("second_case", ["valid", "missing_uuid", "malformed_seasons", "execute_pending", "params_mismatch", "params_match_second"])
+async def test_read_only_reconciliation_checks_each_uuid_original_seasons(real_stack, monkeypatch, second_case):
+    from forward_bridge import mediahelp_subscription_gateway as gateway
+    from forward_bridge import sub_cache, sub_ops, subscription_receipts
+    from forward_bridge.models import ForwardSubscribePayload
+    from forward_bridge.subscription_mutation import observe_subscription_mutations
+    from forward_bridge.subscription_workflow import build_default_subscription_workflow
+
+    first = {"uuid": "tv-42-s1", "params": {"tmdb_id": 42, "media_type": "tv", "selected_seasons": [1]}}
+    second = {"uuid": "tv-42-s2", "params": {"tmdb_id": 42, "media_type": "tv", "selected_seasons": [2]}}
+    if second_case == "missing_uuid":
+        second.pop("uuid")
+    elif second_case == "malformed_seasons":
+        second["params"]["selected_seasons"] = ["bad"]
+    elif second_case in {"execute_pending", "params_mismatch", "params_match_second"}:
+        params = copy.deepcopy(second["params"])
+        if second_case == "params_mismatch":
+            params["extra"] = "unreconciled"
+        subscription_receipts.confirm_subscription("tv", 42, "tv-42-s2", [2], params=params, execute_pending=second_case == "execute_pending")
+
+    async def listing(*, strict=False):
+        assert strict
+        return [copy.deepcopy(first), copy.deepcopy(second)]
+
+    async def write(*_args, **_kwargs):
+        pytest.fail("多 UUID 只读核对不得 POST、PUT 或 execute")
+
+    monkeypatch.setattr(sub_cache, "mh_list_subscriptions", listing)
+    monkeypatch.setattr(gateway, "mh_request_json", write)
+    monkeypatch.setattr(gateway, "mh_execute_subscription", write)
+    monkeypatch.setattr(sub_ops, "mh_request_json", write)
+    with observe_subscription_mutations(lambda *_args: pytest.fail("对账不得授权写入"), read_only=True):
+        ok, _reason = await build_default_subscription_workflow().ensure_subscription(
+            ForwardSubscribePayload(tmdbid="42", name="Demo Show", type="tv", season=2)
+        )
+    assert ok is (second_case in {"valid", "params_match_second"}), "必须逐个 UUID 核对原始选季，并保留执行与参数屏障"
+
+
+def _remote_season_record(remote_case):
+    record = {"uuid": "tv-42", "params": {"tmdb_id": 42, "media_type": "tv", "selected_seasons": [2]}}
+    if remote_case == "id_in_subscription_info":
+        record["subscription_info"] = {"tmdb_id": str(record["params"].pop("tmdb_id"))}
+    elif remote_case == "id_at_top_level":
+        record["tmdb_id"] = record["params"].pop("tmdb_id")
+    elif remote_case == "fractional_id":
+        record["params"]["tmdb_id"] = 42.5
+    elif remote_case == "missing_uuid":
+        record.pop("uuid")
+    elif remote_case == "wrong_type":
+        record["params"]["media_type"] = "movie"
+    elif remote_case == "missing_seasons":
+        record["params"].pop("selected_seasons")
+    elif remote_case == "wrong_season":
+        record["params"]["selected_seasons"] = [1]
+    elif remote_case == "malformed_seasons":
+        record["params"]["selected_seasons"] = ["garbage"]
+    return record
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "remote_case",
+    [
+        "valid",
+        "id_in_subscription_info",
+        "id_at_top_level",
+        "fractional_id",
+        "empty",
+        "error",
+        "missing_uuid",
+        "wrong_type",
+        "missing_seasons",
+        "wrong_season",
+        "malformed_seasons",
+        "receipt_only",
+        "execute_pending",
+    ],
+)
+async def test_exhausted_hotlist_reconciliation_requires_complete_remote_evidence(real_stack, monkeypatch, remote_case):
+    import httpx
+
+    from douban_hotlist import pending_store, store
+    from douban_hotlist.models import HotlistItem
+    from douban_hotlist.pending_flow import consume_due, consume_pending
+    from forward_bridge import mediahelp_subscription_gateway as gateway
+    from forward_bridge import sub_cache, sub_ops, subscription_receipts
+    from forward_bridge.mediahelp_instance import mediahelp_instance_key
+
+    clock, reads = [1000.0], []
+    monkeypatch.setattr(pending_store, "_now", lambda: clock[0])
+    seed_stack_subscription(rules={"media": "tv"})
+    item = HotlistItem("42", "Demo Show", "", year=2026, media_type="tv")
+    pending_store.put_pending(chat_id=1, list_key="movie_hot", item=item, source="poll")
+    pending_store.update_pending(
+        chat_id=1,
+        list_key="movie_hot",
+        subject_id="42",
+        patch={
+            "create_attempts": 12,
+            "reason": "create_budget_exhausted",
+            "next_retry_ts": None,
+            "permit": {
+                "target_version": 1,
+                "instance_key": mediahelp_instance_key(),
+                "media_type": "tv",
+                "tmdb_id": 42,
+                "selected_seasons": [2],
+                "season": 2,
+            },
+        },
+    )
+    sub = store.get_subscription(chat_id=1, list_key="movie_hot")
+    record = _remote_season_record(remote_case)
+    subscription_receipts.begin_create("tv", 42)
+    if remote_case in {"receipt_only", "execute_pending"}:
+        subscription_receipts.confirm_subscription("tv", 42, "tv-42", [2], execute_pending=remote_case == "execute_pending")
+
+    async def listing(*, strict=False):
+        assert strict
+        reads.append(clock[0])
+        if remote_case == "error":
+            raise httpx.ReadTimeout("remote unavailable")
+        return [] if remote_case in {"empty", "receipt_only"} else [copy.deepcopy(record)]
+
+    async def write(*_args, **_kwargs):
+        pytest.fail("预算耗尽后的对账禁止 POST、PUT 和 execute")
+
+    async def resolve(_sid, **_kwargs):
+        pytest.fail("已有许可目标的对账不得重新调用 resolver")
+
+    monkeypatch.setattr(sub_cache, "mh_list_subscriptions", listing)
+    monkeypatch.setattr(gateway, "mh_request_json", write)
+    monkeypatch.setattr(gateway, "mh_execute_subscription", write)
+    monkeypatch.setattr(sub_ops, "mh_request_json", write)
+    result = await consume_pending(chat_id=1, list_key="movie_hot", subject_id="42", generation=sub["generation"], resolver=resolve, respect_retry=True)
+    assert reads == [1000.0], "旧 next_retry_ts=None 的真实耗尽待办也必须获准只读核对"
+    if remote_case in {"valid", "id_in_subscription_info", "id_at_top_level"}:
+        assert result["category"] == "already_subscribed"
+        assert stack_pending() == {}
+    else:
+        assert result["category"] == "metadata_pending"
+        row = stack_pending()["42"]
+        assert row["create_attempts"] == 12
+        assert row["next_retry_ts"] > clock[0]
+        assert pending_store.list_due_pending(chat_id=1, list_key="movie_hot") == []
+        clock[0] = row["next_retry_ts"]
+        await consume_due(chat_id=1, list_key="movie_hot", resolver=resolve)
+        assert len(reads) == 2
+        assert stack_pending()["42"]["create_attempts"] == 12
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "media_type,remote_id,remote_seasons,confirmed",
+    [("movie", 42, [], True), ("movie", 43, [], False), ("tv", 42, [], True), ("tv", 42, [2], False)],
+)
+async def test_legacy_create_reconciles_current_subscription_coverage(real_stack, monkeypatch, media_type, remote_id, remote_seasons, confirmed):
+    from douban_hotlist import pending_store, store
+    from douban_hotlist.models import HotlistItem
+    from douban_hotlist.pending_flow import consume_due
+    from forward_bridge import config, sub_cache, sub_ops
+    from forward_bridge import mediahelp_subscription_gateway as gateway
+
+    monkeypatch.setattr(config, "get_mediahelp_base", lambda: "https://current.invalid")
+    seed_stack_subscription(rules={"media": media_type})
+    pending_store.put_pending(chat_id=1, list_key="movie_hot", item=HotlistItem("42", "Original", "", year=2026, media_type=media_type), source="poll")
+    permit = {"action": "create", "media_type": media_type, "tmdb_id": 42, "ts": 950.0, "rules_version": 0}
+    pending_store.update_pending(
+        chat_id=1,
+        list_key="movie_hot",
+        subject_id="42",
+        patch={"create_attempts": 12, "reason": "create_budget_exhausted", "next_retry_ts": None, "permit": permit},
+    )
+    reads = []
+
+    async def listing(*, strict=False):
+        reads.append(strict)
+        return [{"uuid": "remote-uuid", "params": {"tmdb_id": remote_id, "media_type": media_type, "selected_seasons": remote_seasons}}]
+
+    async def unexpected_call(*_args, **_kwargs):
+        pytest.fail("旧许可的核对只能读取列表，不得重新匹配、创建、更新或执行")
+
+    monkeypatch.setattr(sub_cache, "mh_list_subscriptions", listing)
+    monkeypatch.setattr(gateway, "mh_request_json", unexpected_call)
+    monkeypatch.setattr(gateway, "mh_execute_subscription", unexpected_call)
+    monkeypatch.setattr(sub_ops, "mh_request_json", unexpected_call)
+    result = await consume_due(chat_id=1, list_key="movie_hot", resolver=unexpected_call)
+    assert reads == [True]
+    assert result[0]["category"] == ("already_subscribed" if confirmed else "metadata_pending")
+    if confirmed:
+        assert stack_pending() == {}
+        assert store.get_auto_state_bulk(list_key="movie_hot", subject_ids=["42"])[f"42::{media_type}"]["last_ok"] is True
+        monkeypatch.setattr(config, "get_mediahelp_base", lambda: "https://other.invalid")
+        assert store.get_auto_state_bulk(list_key="movie_hot", subject_ids=["42"])[f"42::{media_type}"]["last_ok"] is False
+    else:
+        row = stack_pending()["42"]
+        assert row["permit"] == permit and row["create_attempts"] == 12
+        assert pending_store.list_due_pending(chat_id=1, list_key="movie_hot") == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("permit_fields", [{}, {"action": "update_seasons"}, {"action": "create", "instance_key": "other"}])
+async def test_exhausted_legacy_pending_without_complete_target_keeps_safe_backoff(real_stack, monkeypatch, permit_fields):
+    from douban_hotlist import pending_store, store
+    from douban_hotlist.models import HotlistItem
+    from douban_hotlist.pending_flow import consume_due
+    from forward_bridge import sub_cache
+
+    clock = [1000.0]
+    monkeypatch.setattr(pending_store, "_now", lambda: clock[0])
+    seed_stack_subscription()
+    pending_store.put_pending(chat_id=1, list_key="movie_hot", item=HotlistItem("42", "Original", "", media_type="movie"), source="poll")
+    pending_store.update_pending(
+        chat_id=1,
+        list_key="movie_hot",
+        subject_id="42",
+        patch={
+            "create_attempts": 12,
+            "reason": "create_budget_exhausted",
+            "next_retry_ts": None,
+            "permit": {"media_type": "movie", "tmdb_id": 42, **permit_fields},
+        },
+    )
+
+    async def changed_resolver(*_args, **_kwargs):
+        pytest.fail("不完整旧许可不能用重新匹配目标冒充历史目标")
+
+    monkeypatch.setattr(sub_cache, "mh_list_subscriptions", changed_resolver)
+    result = await consume_due(chat_id=1, list_key="movie_hot", resolver=changed_resolver)
+    assert result[0]["category"] == "metadata_pending" and result[0]["reason"] == "create_budget_exhausted"
+    row = stack_pending()["42"]
+    assert row["create_attempts"] == 12 and row["next_retry_ts"] > clock[0]
+    assert pending_store.list_due_pending(chat_id=1, list_key="movie_hot") == []
+    assert not store.get_auto_state_bulk(list_key="movie_hot", subject_ids=["42"])["42::movie"]["last_ok"]
+
+
+@pytest.mark.asyncio
+async def test_twelfth_tv_send_preserves_exact_season_and_reconciles_second_uuid(real_stack, monkeypatch):
+    import httpx
+
+    from douban_hotlist import pending_flow, pending_store, store
+    from douban_hotlist.models import HotlistItem
+    from forward_bridge import mediahelp_subscription_gateway as gateway
+    from forward_bridge import subscription_workflow
+    from forward_bridge.mediahelp_instance import mediahelp_instance_key
+    from forward_bridge.models import ForwardSubscribePayload
+
+    state = stack_state()
+    cl = await install_external_transports(monkeypatch, state)
+    monkeypatch.setattr(subscription_workflow, "get_enable_season_filter", lambda: True)
+    seed_stack_subscription(rules={"media": "tv"})
+    pending_store.put_pending(chat_id=1, list_key="movie_hot", item=HotlistItem("42", "Demo Show", "", year=2026, media_type="tv"), source="poll")
+    sub = store.get_subscription(chat_id=1, list_key="movie_hot")
+    bodies = []
+
+    async def send(method, _url, **kwargs):
+        assert method == "POST"
+        bodies.append(copy.deepcopy(kwargs["json"]))
+        if len(bodies) < 12:
+            return 200, {"code": 400, "message": "configuration rejected"}, "", "rejected"
+        state["remote"] = {
+            ("tv", 1): {"uuid": "tv-42-s1", "params": {"tmdb_id": 42, "media_type": "tv", "selected_seasons": [1]}},
+            ("tv", 2): {"uuid": "tv-42-s2", "params": copy.deepcopy(kwargs["json"])},
+        }
+        raise httpx.ReadTimeout("remote committed season two")
+
+    async def resolve(*_args, **_kwargs):
+        return await subscription_workflow.build_default_subscription_workflow().ensure_subscription(
+            ForwardSubscribePayload(tmdbid="42", name="Demo Show", type="tv", season=2)
+        )
+
+    async def no_resolve(*_args, **_kwargs):
+        pytest.fail("耗尽后不能重新读取元数据或解析目标")
+
+    monkeypatch.setattr(gateway, "mh_request_json", send)
+    try:
+        for _ in range(12):
+            result = await pending_flow.consume_pending(chat_id=1, list_key="movie_hot", subject_id="42", generation=sub["generation"], resolver=resolve)
+            assert result["category"] == "created_fail"
+        permit = stack_pending()["42"]["permit"]
+        assert all(body["selected_seasons"] == [2] for body in bodies)
+        assert permit["selected_seasons"] == [2] and permit["season"] == 2
+        assert permit["tmdb_id"] == 42 and permit["media_type"] == "tv" and permit["instance_key"] == mediahelp_instance_key()
+        shared = store.get_auto_state_bulk(list_key="movie_hot", subject_ids=["42"])["42::tv"]
+        assert json.loads(shared["last_reason"])["instances"][mediahelp_instance_key()]["permit"] == permit
+        state["wall"] = 100000.0
+        monkeypatch.setattr(pending_flow, "evaluate_item", no_resolve)
+        result = await pending_flow.consume_due(chat_id=1, list_key="movie_hot", resolver=no_resolve)
+        assert result[0]["category"] == "already_subscribed" and stack_pending() == {}
+        assert len(bodies) == 12
+    finally:
+        await cl.aclose()

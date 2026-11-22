@@ -1154,7 +1154,7 @@ def isolated_verified_remote(monkeypatch, tmp_path):
 
     async def strict_refresh():
         # These tests isolate mutation HTTP/notification behavior after a verified list.
-        pass
+        return dict(sub_ops.SUB_CACHE)
 
     monkeypatch.setattr(subscription_state_repo, "refresh_sub_cache_strict", strict_refresh)
     sub_ops.SUB_CACHE.clear()

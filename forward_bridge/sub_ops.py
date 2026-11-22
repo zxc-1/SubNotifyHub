@@ -9,6 +9,7 @@ from settings.timeouts import TimeoutCategory, get_timeout
 
 from .config import log
 from .http_client import mh_request_json
+from .mediahelp_instance import assert_mediahelp_target_current
 from .mh_api import _url_subscription_base
 from .notifications import notify_mediahelp
 from .seasons import parse_selected_seasons
@@ -150,6 +151,7 @@ async def update_seasons_locked(
     media_type: str,
     entry: dict | None,
     ctx_notify: dict | None = None,
+    execute_pending: bool = False,
 ) -> tuple[bool, str]:
     """Caller holds subscription_guard and supplies its fresh, complete entry."""
     ctx = _as_dict(ctx_notify)
@@ -164,13 +166,14 @@ async def update_seasons_locked(
         return await _failed("update", tmdb_id, "state_unavailable: complete remote params required before PUT", ctx, entry)
     _, seasons = parse_selected_seasons(new_seasons)
     params["selected_seasons"] = seasons
-    begin_update(media_type, tmdb_id, uuid, params)
+    begin_update(media_type, tmdb_id, uuid, params, execute_pending=execute_pending)
     try:
         before_subscription_mutation("update_seasons", media_type, tmdb_id)
     except Exception:
         clear_state(media_type, tmdb_id)
         raise
     ok, detail, message, definitely_rejected = await _mutate("PUT", uuid, {"name": name, "cron": cron, "params": params})
+    assert_mediahelp_target_current()
     if not ok:
         if definitely_rejected:
             clear_state(media_type, tmdb_id)
@@ -184,7 +187,7 @@ async def update_seasons_locked(
         if record.get("uuid") == uuid:
             record.update(selected_seasons=seasons, raw=raw)
     confirm_sub_entry(tmdb_id, media_type, entry)
-    confirm_subscription(media_type, tmdb_id, uuid, seasons, params=params)
+    confirm_subscription(media_type, tmdb_id, uuid, seasons, params=params, execute_pending=execute_pending)
     await _notify_mediahelp_best_effort(
         "mediahelp_sub_updated_seasons",
         {**ctx, "tmdb_id": tmdb_id, "title": name, "selected_seasons": seasons},
@@ -226,6 +229,7 @@ async def delete_subscription_locked(tmdb_id: int, *, media_type: str, entry: di
     if not uuid:
         return await _failed("delete", tmdb_id, f"subscription uuid missing for tmdb_id={tmdb_id}", ctx, entry)
     ok, detail, message, _ = await _mutate("DELETE", uuid)
+    assert_mediahelp_target_current()
     if not ok:
         await _failed("delete", tmdb_id, message, ctx, entry)
         return False, detail

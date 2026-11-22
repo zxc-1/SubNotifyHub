@@ -6,34 +6,26 @@ from . import store
 from .config_state import effective_scan_count
 from .pending_store import _now
 from .rules import read_backfill_cursor, read_baseline_pages, read_page_size, read_sub_policy
+from .store_seen_auto_ops import SeenWriteError as SeenWriteError
+from .store_seen_auto_ops import insert_seen_rows
 
 
-class SeenWriteError(RuntimeError):
-    pass
-
-
-def persist_seen(*, chat_id, list_key, subject_ids, source, generation, patch=None, expected_cursor=None):
+def persist_seen(*, chat_id, list_key, subject_ids, source, generation, patch=None, expected_cursor=None, expected_version=None):
     ids = {str(value) for value in subject_ids if str(value)}
 
     def mutate(conn, filters):
         if expected_cursor is not None and read_backfill_cursor(filters) != expected_cursor:
             raise store.SubscriptionConflictError("cursor_changed")
-        conn.executemany(
-            "INSERT OR IGNORE INTO douban_hotlist_seen(chat_id,list_key,subject_id,first_seen_ts,source) VALUES(?,?,?,?,?)",
-            [(chat_id, list_key, sid, _now(), source) for sid in ids],
-        )
-        for sid in ids:
-            if not conn.execute("SELECT 1 FROM douban_hotlist_seen WHERE chat_id=? AND list_key=? AND subject_id=?", (chat_id, list_key, sid)).fetchone():
-                raise SeenWriteError("seen_write_failed")
+        insert_seen_rows(conn, chat_id=chat_id, list_key=list_key, ids=ids, source=source, ts=_now(), verify=True)
         if patch:
             filters.update(patch)
 
-    store.mutate_subscription_filters(chat_id=chat_id, list_key=list_key, mutator=mutate, expected_generation=generation)
+    store.mutate_subscription_filters(chat_id=chat_id, list_key=list_key, mutator=mutate, expected_generation=generation, expected_version=expected_version)
 
 
-def advance_poll_baseline(*, sub, items):
+def advance_poll_baseline(*, sub, items, fetched_count):
     filters = sub["filters"]
-    count = effective_scan_count(filters)
+    count = min(effective_scan_count(filters), fetched_count)
     old_coverage = int(filters.get("baseline_coverage") or read_page_size(filters))
     initial = not filters.get("baseline_ready", True)
     expanding = read_sub_policy(filters) == "new_only" and count > old_coverage
@@ -47,6 +39,7 @@ def advance_poll_baseline(*, sub, items):
         subject_ids=ids,
         source="baseline_poll",
         generation=sub["generation"],
+        expected_version=sub["rules_version"],
         patch={"baseline_ready": True, "baseline_coverage": count, "baseline_sync_ts": _now()},
     )
     return ids
@@ -81,6 +74,7 @@ async def initialize_baseline(*, sub, fetch_page, first_items=None, first_count=
         subject_ids=ids,
         source=source,
         generation=sub["generation"],
+        expected_version=sub["rules_version"],
         patch={
             "baseline_ready": complete,
             "baseline_coverage": target if complete else int(filters.get("baseline_coverage") or 0),

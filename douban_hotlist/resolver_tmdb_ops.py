@@ -273,7 +273,17 @@ def _score_tmdb_title_candidate(
     try:
         scoring_title = resolver_context_ops.normalize_title_for_tmdb_search(query_title) or query_title
         score, coverage, matched = score_fn(scoring_title, (int(year) if isinstance(year, int) else None), candidate)
-        if not (float(score) >= TITLE_MATCH_MIN_SCORE and float(coverage) >= TITLE_MATCH_MIN_COVERAGE):
+        # Single ASCII letters and digits have no tokens in the shared scorer.
+        exact_short = (
+            len(scoring_title) == 1
+            and scoring_title.isascii()
+            and scoring_title.isalnum()
+            and str(matched).casefold() == query_title.strip().casefold()
+            and bool(pref)
+            and year is not None
+            and year == candidate_year
+        )
+        if float(score) < TITLE_MATCH_MIN_SCORE or (float(coverage) < TITLE_MATCH_MIN_COVERAGE and not exact_short):
             return None, ""
         if not matched or not resolver_context_ops.title_consistent(query_title, str(matched)):
             return None, ""

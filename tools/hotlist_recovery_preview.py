@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from douban_hotlist.evaluation import evaluate_rules
+from douban_hotlist.instance_state import decode_permits, shared_success
 from douban_hotlist.models import HotlistItem
 from douban_hotlist.rules import auto_state_pref, read_auto_rules, read_top_n
 
@@ -19,7 +20,14 @@ def _snapshots_by_key(snapshots):
 
 
 def _item_evidence(sub, snapshot):
-    raw_items = snapshot.get("items", []) if isinstance(snapshot, dict) else snapshot
+    if isinstance(snapshot, dict):
+        if "items" not in snapshot and "last_items" not in snapshot:
+            raise ValueError("快照缺少 items 或 last_items")
+        raw_items = snapshot.get("items", snapshot.get("last_items"))
+    else:
+        raw_items = snapshot
+    if not isinstance(raw_items, list):
+        raise ValueError("快照条目必须为数组")
     items = {str(item["subject_id"]): dict(item) for item in raw_items or [] if isinstance(item, dict) and item.get("subject_id")}
     filters = sub.get("filters") or {}
     pending = (filters.get("_hotlist_state") or {}).get("pending") or {}
@@ -58,6 +66,13 @@ def _classify(sub, item, states):
         return "未知", ["missing:rules_context"]
     pref = auto_state_pref(sub["list_key"], read_auto_rules(filters))
     exact = [row for row in states if str(row.get("prefer_media_type") or "").strip().lower() == pref]
+    for index, row in enumerate(exact):
+        evidence = decode_permits(row.get("last_reason"))
+        if evidence and "instances" in evidence:
+            instance = row.get("instance_key")
+            if not instance:
+                return "未知", ["missing:mediahelp_instance"]
+            exact[index] = {**row, "last_ok": shared_success(row, instance)}
     mismatches = sorted({reason for row in exact for reason in _identity_mismatches(item, row)})
     if mismatches:
         return "疑似错配", mismatches
@@ -80,7 +95,7 @@ def build_recovery_preview(subscriptions, snapshots, states) -> list[dict[str, A
     rows = []
     for sub in subscriptions:
         key = str(sub.get("list_key") or "")
-        items = _item_evidence(sub, snapshots_by_key.get(key, {}))
+        items = _item_evidence(sub, snapshots_by_key.get(key, []))
         list_states = [state for state in states if state.get("list_key") == key and state.get("subject_id")]
         identities = set(items) | {str(state["subject_id"]) for state in list_states}
         for sid in sorted(identities):

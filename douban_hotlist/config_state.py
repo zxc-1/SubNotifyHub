@@ -54,11 +54,12 @@ def subscription_metadata(filters: dict[str, Any], *, legacy_generation: str = "
 
 
 def public_subscription(sub: dict[str, Any]) -> dict[str, Any]:
-    from .rules import read_paused
+    from .rules import read_backfill_cursor, read_paused
 
     filters = dict(sub.get("filters") or {})
     metadata = subscription_metadata(filters, legacy_generation=str(sub.get("generation") or ""))
     state = filters.get("_hotlist_state") or {}
+    cursor = read_backfill_cursor(filters)
     for field in SYSTEM_FIELDS:
         filters.pop(field, None)
     raw_status = state.get("status") or {}
@@ -69,7 +70,7 @@ def public_subscription(sub: dict[str, Any]) -> dict[str, Any]:
         due = [item.get("next_retry_ts") for item in pending.values() if isinstance(item, dict) and isinstance(item.get("next_retry_ts"), (int, float))]
         if due:
             status.setdefault("next_retry_ts", min(due))
-    return {**sub, **metadata, "filters": filters, "paused": read_paused(filters), "status": status}
+    return {**sub, **metadata, "filters": filters, "backfill_cursor": cursor, "paused": read_paused(filters), "status": status}
 
 
 def _positive_int(value: Any, default: int | None = None) -> int | None:
