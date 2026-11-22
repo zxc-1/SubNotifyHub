@@ -225,6 +225,15 @@ def _plain_error(text: object, limit: int) -> str:
     return " ".join(_HTML_TAG.sub(" ", str(text or "")).split())[:limit]
 
 
+def _listed_error(rec: dict[str, Any]) -> object:
+    """给人看的失败原因：worker 记在 error；合并通知不抄异常正文，只留发送层拼的 Telegram 错误（payload.failure.message）。"""
+    if rec.get("error"):
+        return rec.get("error")
+    payload = rec.get("payload") if isinstance(rec.get("payload"), dict) else {}
+    failure = payload.get("failure") if _is_aggregate(rec) and isinstance(payload.get("failure"), dict) else {}
+    return failure.get("message") or ""
+
+
 def _attempts(rec: dict[str, Any]) -> int:
     return int(rec.get("attempts") or 0) if str(rec.get("attempts") or "0").isdigit() else 0
 
@@ -251,7 +260,7 @@ def _summary(record_id: str, rec: dict[str, Any], handled: Optional[dict[str, An
         "maybe_delivered": resend_unknown or maybe,
         "title": _title(rec),
         "attempts": attempts,
-        "error": _plain_error(rec.get("error"), 300),
+        "error": _plain_error(_listed_error(rec), 300),
         "replay": _replay_mode(rec),
         # 前面的部分已经发出去了（notifier 的 worker_deadletter 写的）：补发只发剩下的
         "partial_sent": rec.get("partial_sent") is True,
