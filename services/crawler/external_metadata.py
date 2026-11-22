@@ -23,6 +23,7 @@ from services.crawler.external_metadata_registry import (
     normalize_provider_name,
 )
 from services.crawler.external_metadata_safety import (
+    is_image_path_url,
     sanitize_external_meta_error,
     sanitize_external_metadata_object,
 )
@@ -105,6 +106,17 @@ def _json_dict(value: Any) -> dict[str, Any]:
     except (TypeError, ValueError):
         decoded = {}
     return dict(decoded) if isinstance(decoded, dict) else {}
+
+
+def _cached_preview_urls(row: Mapping[str, Any]) -> list[str]:
+    """缓存行里的第三方预览图；详情页展示和 /preview 白名单共用这一份。
+
+    旧版 javdb 解析把「相关影片」的 /v/xxx 和 /login 也当成了预览图，这些行没重抓前一直留在库里，读取时按现行规则再筛一遍。
+    """
+    urls = _json_list(row.get("preview_urls_json"))
+    if str(row.get("provider") or "").strip().lower() == "javdb":
+        return [url for url in urls if is_image_path_url(url)]
+    return urls
 
 
 def _message(exc: BaseException) -> str:
@@ -217,7 +229,7 @@ def _row_to_meta(row: dict[str, Any] | None, *, provider: str, now: datetime) ->
         "coverUrl": str(row.get("cover_url") or ""),
         "summary": str(row.get("summary") or ""),
         "rating": row.get("rating"),
-        "previewUrls": _json_list(row.get("preview_urls_json")),
+        "previewUrls": _cached_preview_urls(row),
         "providerUrl": str(row.get("provider_url") or ""),
         "fetchedAt": _iso(_parse_dt(row.get("fetched_at"))),
         "expiresAt": _iso(expires_at),

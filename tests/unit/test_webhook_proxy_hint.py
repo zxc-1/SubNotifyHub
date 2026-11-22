@@ -9,6 +9,7 @@ from datetime import datetime
 from types import SimpleNamespace
 
 import pytest
+from starlette.datastructures import Headers
 
 from core import webhook_security
 from core.runtime_env import get_env_path
@@ -49,7 +50,8 @@ def _capture(name: str):
 
 
 def _request(peer: object, headers: dict[str, str] | None = None) -> SimpleNamespace:
-    return SimpleNamespace(client=SimpleNamespace(host=peer), headers=headers or {})
+    # 真实请求头是 Starlette 的 Headers：大小写不敏感，重复的 X-Forwarded-For 要用 getlist 读全（#306）
+    return SimpleNamespace(client=SimpleNamespace(host=peer), headers=Headers(headers or {}))
 
 
 def _settings(**overrides: object) -> SimpleNamespace:

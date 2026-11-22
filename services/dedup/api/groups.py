@@ -3,6 +3,8 @@
 
 Endpoints:
 - GET /groups - Get duplicate groups list with pagination, sorting and filtering
+- POST /groups/media - Lazy-resolve TMDB title/year/rating/poster for groups by media_lookup_id
+- GET /groups/media/image - Lazy-load a TMDB poster/backdrop through poster_cache (302 redirect)
 - GET /groups/{group_id} - Get duplicate group detail with all files
 """
 
@@ -13,16 +15,20 @@ import re
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, Depends, Query, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 
 from ._schemas import (
     GetGroupDetailResponse,
+    GetGroupMediaResponse,
     GetGroupsListResponse,
 )
-from .base import _error_response, _success_response, get_admin_user, log_fetch, logger
+from .base import _error_response, _json_object_or_error, _success_response, get_admin_user, log_fetch, logger
 
 router = APIRouter(tags=["groups"])
+
+# 一页最多 50 组，前端按页批量反查；去重后超出直接拒绝，避免一次请求把 TMDB 打满。
+_MAX_GROUP_MEDIA_IDS = 50
 
 
 def _groups_load_failed_response() -> JSONResponse:
@@ -284,6 +290,73 @@ async def get_duplicate_groups(
     except Exception:
         return _groups_load_failed_response()
     return _success_response(data)
+
+
+async def _group_media_body_or_response(request: Request) -> dict[str, Any] | JSONResponse:
+    try:
+        return await _json_object_or_error(request)
+    except HTTPException as exc:
+        if exc.status_code == 400 and exc.detail in {"INVALID_JSON", "JSON_OBJECT_REQUIRED"}:
+            return JSONResponse(status_code=400, content=_error_response("dedup.groups.invalid_json", "请求体必须是 JSON object"))
+        raise
+
+
+def _group_media_ids_or_response(body: dict[str, Any]) -> list[str] | JSONResponse:
+    raw_ids = body.get("media_ids")
+    if not isinstance(raw_ids, list) or not all(isinstance(item, str) for item in raw_ids):
+        return JSONResponse(status_code=400, content=_error_response("dedup.groups.invalid_media_ids", "media_ids 必须是字符串数组"))
+    media_ids = list(dict.fromkeys(raw_ids))
+    if len(media_ids) > _MAX_GROUP_MEDIA_IDS:
+        return JSONResponse(
+            status_code=400,
+            content=_error_response("dedup.groups.too_many_media_ids", f"media_ids 去重后最多 {_MAX_GROUP_MEDIA_IDS} 个，当前 {len(media_ids)} 个"),
+        )
+    return media_ids
+
+
+@router.post("/groups/media", response_class=JSONResponse, response_model=GetGroupMediaResponse)
+async def resolve_group_media(request: Request, user: str = Depends(get_admin_user)) -> Dict[str, Any] | JSONResponse:
+    """按 media_id 批量反查重复组的片名 / 年份 / 评分 / 海报（懒加载，纯展示）。
+
+    GET /groups 不访问远端；前端拿到列表后按页调用本接口。每个请求的 media_id 都有一项结果，
+    单个 id 反查失败或 TMDB 未配置时该项 ``matched=false``，整体仍返回 200。
+    """
+    body = await _group_media_body_or_response(request)
+    if isinstance(body, JSONResponse):
+        return body
+    media_ids = _group_media_ids_or_response(body)
+    if isinstance(media_ids, JSONResponse):
+        return media_ids
+    log_fetch(logger, f"反查重复组媒体信息 - 数量={len(media_ids)}")
+
+    from services.dedup.services.group_media_enrichment import media_info_payload, resolve_group_media_infos
+
+    infos = await resolve_group_media_infos(media_ids)
+    return _success_response({"items": media_info_payload(infos, api_prefix=_api_prefix_from_request(request))})
+
+
+@router.get("/groups/media/image", response_class=RedirectResponse, response_model=None)
+async def get_group_media_image(
+    request: Request,
+    media_id: str = Query(..., description="反查键，与 POST /groups/media 的键一致"),
+    variant: str = Query(..., description="poster 或 backdrop"),
+    user: str = Depends(get_admin_user),
+) -> Any:
+    """重复组 TMDB 海报 / 背景图的懒加载入口：每次加载都暖进 poster_cache 并重定向到本地 URL。
+
+    已缓存时暖图只是一次 stat；缓存文件被淘汰后会重新下载，图片不会 404。暖图失败重定向到 TMDB 图床，
+    TMDB 没有该图时 404（前端退回类型占位图）。
+    """
+    del user
+    if variant not in {"poster", "backdrop"}:
+        return JSONResponse(status_code=400, content=_error_response("dedup.groups.invalid_media_image_variant", "variant 只能是 poster 或 backdrop"))
+
+    from services.dedup.services.group_media_enrichment import resolve_media_image
+
+    url = await resolve_media_image(media_id, variant, poster_cache=getattr(request.app.state, "poster_cache", None))
+    if not url:
+        return JSONResponse(status_code=404, content=_error_response("dedup.groups.media_image_not_found", "该作品在 TMDB 没有这张图"))
+    return RedirectResponse(url, status_code=302)
 
 
 @router.get("/groups/{group_id}", response_class=JSONResponse, response_model=GetGroupDetailResponse)

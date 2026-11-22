@@ -54,6 +54,131 @@
         "title": "Body_import_preview_admin_crawler_api_import_preview_post",
         "type": "object"
       },
+      "CleanExecutionData": {
+        "additionalProperties": false,
+        "description": "``POST /clean/execute`` 返回的可重试执行账本。",
+        "properties": {
+          "failed_count": {
+            "title": "Failed Count",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CleanExecutionItemData"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "plan_id": {
+            "title": "Plan Id",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "planned",
+              "running",
+              "completed",
+              "partial",
+              "remote_failed",
+              "local_failed",
+              "remote_unknown",
+              "expired"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "success_count": {
+            "title": "Success Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "plan_id",
+          "status",
+          "items",
+          "success_count",
+          "failed_count"
+        ],
+        "title": "CleanExecutionData",
+        "type": "object"
+      },
+      "CleanExecutionItemData": {
+        "additionalProperties": false,
+        "description": "执行账本中单个文件的 remote/local phase 状态。",
+        "properties": {
+          "file_id": {
+            "title": "File Id",
+            "type": "string"
+          },
+          "local_error_code": {
+            "title": "Local Error Code",
+            "type": "string"
+          },
+          "local_state": {
+            "enum": [
+              "none",
+              "blocked",
+              "pending",
+              "running",
+              "succeeded",
+              "failed",
+              "unknown"
+            ],
+            "title": "Local State",
+            "type": "string"
+          },
+          "original_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Path"
+          },
+          "quarantine_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quarantine Path"
+          },
+          "remote_error_code": {
+            "title": "Remote Error Code",
+            "type": "string"
+          },
+          "remote_state": {
+            "enum": [
+              "none",
+              "blocked",
+              "pending",
+              "running",
+              "succeeded",
+              "failed",
+              "unknown"
+            ],
+            "title": "Remote State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file_id",
+          "remote_state",
+          "local_state",
+          "remote_error_code",
+          "local_error_code",
+          "original_path",
+          "quarantine_path"
+        ],
+        "title": "CleanExecutionItemData",
+        "type": "object"
+      },
       "CleanFailedFileItem": {
         "additionalProperties": false,
         "description": "``failed_files[]`` 元素 (file_id + error)。",
@@ -72,6 +197,267 @@
           "error"
         ],
         "title": "CleanFailedFileItem",
+        "type": "object"
+      },
+      "CleanPlanData": {
+        "additionalProperties": false,
+        "description": "``POST /clean/preview`` 及单文件 clean 返回的冻结计划。",
+        "properties": {
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "expires_at": {
+            "title": "Expires At",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CleanPlanItemData"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "plan_id": {
+            "title": "Plan Id",
+            "type": "string"
+          },
+          "request": {
+            "$ref": "#/components/schemas/CleanRequestData"
+          },
+          "status": {
+            "enum": [
+              "planned",
+              "running",
+              "completed",
+              "partial",
+              "remote_failed",
+              "local_failed",
+              "remote_unknown",
+              "expired"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/CleanPlanSummaryData"
+          },
+          "task_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Id"
+          }
+        },
+        "required": [
+          "plan_id",
+          "task_id",
+          "request",
+          "items",
+          "summary",
+          "status",
+          "created_at",
+          "expires_at"
+        ],
+        "title": "CleanPlanData",
+        "type": "object"
+      },
+      "CleanPlanItemData": {
+        "additionalProperties": false,
+        "description": "单个计划项；严格匹配 ``CleanPlanItem.to_dict()``。",
+        "properties": {
+          "allowed": {
+            "title": "Allowed",
+            "type": "boolean"
+          },
+          "file_id": {
+            "title": "File Id",
+            "type": "string"
+          },
+          "local_action": {
+            "enum": [
+              "quarantine",
+              "blocked",
+              "none"
+            ],
+            "title": "Local Action",
+            "type": "string"
+          },
+          "original_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Path"
+          },
+          "provenance": {
+            "$ref": "#/components/schemas/MediaProvenanceData"
+          },
+          "quarantine_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quarantine Path"
+          },
+          "remote_action": {
+            "enum": [
+              "move",
+              "trash",
+              "blocked",
+              "none"
+            ],
+            "title": "Remote Action",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "source_fingerprint": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FileFingerprintData"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "enum": [
+              "planned",
+              "blocked"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "file_id",
+          "provenance",
+          "remote_action",
+          "local_action",
+          "allowed",
+          "warnings",
+          "original_path",
+          "quarantine_path",
+          "source_fingerprint",
+          "size_bytes",
+          "status"
+        ],
+        "title": "CleanPlanItemData",
+        "type": "object"
+      },
+      "CleanPlanSummaryData": {
+        "additionalProperties": false,
+        "properties": {
+          "blocked_items": {
+            "title": "Blocked Items",
+            "type": "integer"
+          },
+          "executable_items": {
+            "title": "Executable Items",
+            "type": "integer"
+          },
+          "local_items": {
+            "title": "Local Items",
+            "type": "integer"
+          },
+          "remote_items": {
+            "title": "Remote Items",
+            "type": "integer"
+          },
+          "total_bytes": {
+            "title": "Total Bytes",
+            "type": "integer"
+          },
+          "total_items": {
+            "title": "Total Items",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total_items",
+          "executable_items",
+          "blocked_items",
+          "remote_items",
+          "local_items",
+          "total_bytes"
+        ],
+        "title": "CleanPlanSummaryData",
+        "type": "object"
+      },
+      "CleanRequestData": {
+        "additionalProperties": false,
+        "description": "冻结在 clean plan 中的请求参数。",
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "file_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "File Ids",
+            "type": "array"
+          },
+          "local_action": {
+            "title": "Local Action",
+            "type": "string"
+          },
+          "target_dir": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Dir"
+          },
+          "task_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Id"
+          }
+        },
+        "required": [
+          "file_ids",
+          "action",
+          "target_dir",
+          "local_action",
+          "task_id"
+        ],
+        "title": "CleanRequestData",
         "type": "object"
       },
       "CleanResultData": {
@@ -286,6 +672,52 @@
           "message"
         ],
         "title": "DedupConfigUpdatedData",
+        "type": "object"
+      },
+      "DedupSuccessEnvelope_CleanExecutionData_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CleanExecutionData"
+          },
+          "success": {
+            "const": true,
+            "default": true,
+            "title": "Success",
+            "type": "boolean"
+          },
+          "timestamp": {
+            "title": "Timestamp",
+            "type": "string"
+          }
+        },
+        "required": [
+          "data",
+          "timestamp"
+        ],
+        "title": "DedupSuccessEnvelope[CleanExecutionData]",
+        "type": "object"
+      },
+      "DedupSuccessEnvelope_CleanPlanData_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CleanPlanData"
+          },
+          "success": {
+            "const": true,
+            "default": true,
+            "title": "Success",
+            "type": "boolean"
+          },
+          "timestamp": {
+            "title": "Timestamp",
+            "type": "string"
+          }
+        },
+        "required": [
+          "data",
+          "timestamp"
+        ],
+        "title": "DedupSuccessEnvelope[CleanPlanData]",
         "type": "object"
       },
       "DedupSuccessEnvelope_CleanResultData_": {
@@ -608,6 +1040,29 @@
           "timestamp"
         ],
         "title": "DedupSuccessEnvelope[GroupListData]",
+        "type": "object"
+      },
+      "DedupSuccessEnvelope_GroupMediaData_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/GroupMediaData"
+          },
+          "success": {
+            "const": true,
+            "default": true,
+            "title": "Success",
+            "type": "boolean"
+          },
+          "timestamp": {
+            "title": "Timestamp",
+            "type": "string"
+          }
+        },
+        "required": [
+          "data",
+          "timestamp"
+        ],
+        "title": "DedupSuccessEnvelope[GroupMediaData]",
         "type": "object"
       },
       "DedupSuccessEnvelope_MonitorConfigData_": {
@@ -1405,25 +1860,48 @@
       },
       "FileCleanData": {
         "additionalProperties": false,
-        "description": "``POST /files/{file_id}/clean`` 的 ``data`` 子结构。",
+        "description": "``POST /files/{file_id}/clean`` 返回 provenance-aware clean plan。\n\n保留 ``FileCleanData`` 这个公开名称用于兼容历史 import，但字段合同与\n``CleanPlanData`` 完全一致；旧的 ``file_id/action/released_size`` 形状\n已不再是这个 endpoint 的成功响应。",
         "properties": {
-          "action": {
-            "title": "Action",
+          "created_at": {
+            "title": "Created At",
             "type": "string"
           },
-          "file_id": {
-            "title": "File Id",
+          "expires_at": {
+            "title": "Expires At",
             "type": "string"
           },
-          "message": {
-            "title": "Message",
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CleanPlanItemData"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "plan_id": {
+            "title": "Plan Id",
             "type": "string"
           },
-          "released_size": {
-            "title": "Released Size",
-            "type": "integer"
+          "request": {
+            "$ref": "#/components/schemas/CleanRequestData"
           },
-          "target_path": {
+          "status": {
+            "enum": [
+              "planned",
+              "running",
+              "completed",
+              "partial",
+              "remote_failed",
+              "local_failed",
+              "remote_unknown",
+              "expired"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/CleanPlanSummaryData"
+          },
+          "task_id": {
             "anyOf": [
               {
                 "type": "string"
@@ -1432,14 +1910,18 @@
                 "type": "null"
               }
             ],
-            "title": "Target Path"
+            "title": "Task Id"
           }
         },
         "required": [
-          "file_id",
-          "action",
-          "released_size",
-          "message"
+          "plan_id",
+          "task_id",
+          "request",
+          "items",
+          "summary",
+          "status",
+          "created_at",
+          "expires_at"
         ],
         "title": "FileCleanData",
         "type": "object"
@@ -1670,6 +2152,48 @@
         "title": "FileDetailData",
         "type": "object"
       },
+      "FileFingerprintData": {
+        "additionalProperties": false,
+        "description": "preview 时冻结的本地文件指纹。\n\n``sha256`` 允许为 ``None``，但 ``FileFingerprint.to_dict()`` 总会带这个\nkey；因此这里是可空但必填，避免 response_model 静默补默认值。",
+        "properties": {
+          "device": {
+            "title": "Device",
+            "type": "integer"
+          },
+          "inode": {
+            "title": "Inode",
+            "type": "integer"
+          },
+          "mtime_ns": {
+            "title": "Mtime Ns",
+            "type": "integer"
+          },
+          "sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sha256"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "device",
+          "inode",
+          "size",
+          "mtime_ns",
+          "sha256"
+        ],
+        "title": "FileFingerprintData",
+        "type": "object"
+      },
       "FileRecommendData": {
         "additionalProperties": false,
         "description": "``POST /files/{file_id}/recommend`` 的 ``data`` 子结构。",
@@ -1785,7 +2309,7 @@
       },
       "GroupDetailData": {
         "additionalProperties": false,
-        "description": "``GET /groups/{id}`` 的 ``data`` 子结构 (12 + files[])。",
+        "description": "``GET /groups/{id}`` 的 ``data`` 子结构 (13 + 反查键 + files[])。",
         "properties": {
           "best_score": {
             "anyOf": [
@@ -1831,6 +2355,17 @@
               }
             ],
             "title": "Media Id"
+          },
+          "media_lookup_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Media Lookup Id"
           },
           "media_title": {
             "title": "Media Title",
@@ -1892,7 +2427,7 @@
       },
       "GroupFileItem": {
         "additionalProperties": false,
-        "description": "``GET /groups/{id}`` ``data.files[]`` 元素。\n\nbase 13 字段 + score_breakdown (Optional) + 6 个 normal/adult 二选三字段 (Optional)。\nhandler 在 normal 分支返回 hdr_type/audio_format/release_group, 在 adult\n分支返回 subtitle_type/mosaic_status/studio。Pydantic 用 Optional 接两种。",
+        "description": "``GET /groups/{id}`` ``data.files[]`` 元素（``GET /groups`` 列表项的 ``files[]`` 同形）。\n\nbase 13 字段 + score_breakdown (Optional) + 6 个 normal/adult 二选三字段 (Optional)。\nhandler 在 normal 分支返回 hdr_type/audio_format/release_group, 在 adult\n分支返回 subtitle_type/mosaic_status/studio。Pydantic 用 Optional 接两种。",
         "properties": {
           "audio_format": {
             "anyOf": [
@@ -2149,6 +2684,10 @@
             "title": "Groups",
             "type": "array"
           },
+          "index_status": {
+            "title": "Index Status",
+            "type": "string"
+          },
           "page": {
             "title": "Page",
             "type": "integer"
@@ -2157,6 +2696,9 @@
             "title": "Page Size",
             "type": "integer"
           },
+          "snapshot_summary": {
+            "$ref": "#/components/schemas/GroupSnapshotSummaryItem"
+          },
           "sort_by": {
             "title": "Sort By",
             "type": "string"
@@ -2164,6 +2706,17 @@
           "sort_order": {
             "title": "Sort Order",
             "type": "string"
+          },
+          "task_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Id"
           },
           "total_count": {
             "title": "Total Count",
@@ -2182,14 +2735,152 @@
           "total_pages",
           "sort_by",
           "sort_order",
-          "filters"
+          "filters",
+          "index_status",
+          "snapshot_summary"
         ],
         "title": "GroupListData",
         "type": "object"
       },
+      "GroupMediaData": {
+        "additionalProperties": false,
+        "description": "``POST /groups/media`` 的 ``data``：键为请求里的原始反查键（列表项 ``media_lookup_id``），每个键都有一项。",
+        "properties": {
+          "items": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/GroupMediaInfoItem"
+            },
+            "title": "Items",
+            "type": "object"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "GroupMediaData",
+        "type": "object"
+      },
+      "GroupMediaInfoItem": {
+        "additionalProperties": false,
+        "description": "``POST /groups/media`` 单个反查键的结果；未匹配时除 ``matched`` 外全为 null。\n\n``poster_url`` / ``backdrop_url`` 是懒加载端点 ``GET /groups/media/image`` 的 URL，加载时才暖进本地缓存。",
+        "properties": {
+          "backdrop_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backdrop Url"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "movie",
+                  "tv"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "matched": {
+            "title": "Matched",
+            "type": "boolean"
+          },
+          "poster_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Poster Url"
+          },
+          "rating": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rating"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "year": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Year"
+          }
+        },
+        "required": [
+          "matched"
+        ],
+        "title": "GroupMediaInfoItem",
+        "type": "object"
+      },
+      "GroupSnapshotSummaryItem": {
+        "additionalProperties": false,
+        "description": "``data.snapshot_summary``：当前快照全量统计，与本次请求的筛选 / 分页无关。\n\n快照未就绪（stale / building）时全为 0、``by_media_type`` 为空对象。",
+        "properties": {
+          "by_media_type": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Media Type",
+            "type": "object"
+          },
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "groups": {
+            "title": "Groups",
+            "type": "integer"
+          },
+          "reclaimable_size": {
+            "title": "Reclaimable Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "groups",
+          "files",
+          "reclaimable_size",
+          "by_media_type"
+        ],
+        "title": "GroupSnapshotSummaryItem",
+        "type": "object"
+      },
       "GroupSummaryItem": {
         "additionalProperties": false,
-        "description": "``GET /groups`` 列表元素 (12 字段, groups.py:108-124)。",
+        "description": "``GET /groups`` 列表元素：组汇总 13 字段 + 反查键 + 本组文件（卡片直接列出每个版本）。",
         "properties": {
           "best_score": {
             "anyOf": [
@@ -2205,6 +2896,13 @@
           "file_count": {
             "title": "File Count",
             "type": "integer"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/GroupFileItem"
+            },
+            "title": "Files",
+            "type": "array"
           },
           "group_id": {
             "title": "Group Id",
@@ -2228,6 +2926,17 @@
               }
             ],
             "title": "Media Id"
+          },
+          "media_lookup_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Media Lookup Id"
           },
           "media_title": {
             "title": "Media Title",
@@ -2281,7 +2990,8 @@
           "total_size",
           "reclaimable_size",
           "recommended_file_id",
-          "is_exact_duplicate"
+          "is_exact_duplicate",
+          "files"
         ],
         "title": "GroupSummaryItem",
         "type": "object"
@@ -2322,6 +3032,110 @@
           "message"
         ],
         "title": "IntegrationItem",
+        "type": "object"
+      },
+      "MediaProvenanceData": {
+        "additionalProperties": false,
+        "description": "STRM/115/Emby 来源与 ownership 事实。",
+        "properties": {
+          "cloud115_file_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cloud115 File Id"
+          },
+          "cloud115_parent_cid": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cloud115 Parent Cid"
+          },
+          "data_source": {
+            "enum": [
+              "115",
+              "emby",
+              "local",
+              "unknown"
+            ],
+            "title": "Data Source",
+            "type": "string"
+          },
+          "emby_item_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Emby Item Id"
+          },
+          "ownership": {
+            "enum": [
+              "owned",
+              "shared_reference",
+              "unresolved",
+              "not_applicable"
+            ],
+            "title": "Ownership",
+            "type": "string"
+          },
+          "playback_identity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Playback Identity"
+          },
+          "strm_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strm Path"
+          },
+          "verified_account_identity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verified Account Identity"
+          }
+        },
+        "required": [
+          "data_source",
+          "strm_path",
+          "playback_identity",
+          "cloud115_file_id",
+          "cloud115_parent_cid",
+          "emby_item_id",
+          "ownership",
+          "verified_account_identity"
+        ],
+        "title": "MediaProvenanceData",
         "type": "object"
       },
       "MonitorConfigData": {
@@ -2522,7 +3336,7 @@
       },
       "MonitorLogDetailData": {
         "additionalProperties": false,
-        "description": "``GET /monitor/logs/{log_id}`` 的 ``data`` 子结构 (10 字段, 含 ``log_id`` + ``action_taken``)。",
+        "description": "``GET /monitor/logs/{log_id}`` 的 ``data`` 子结构 (12 字段, 含 ``log_id`` + ``action_taken``)。",
         "properties": {
           "action_taken": {
             "anyOf": [
@@ -2534,6 +3348,21 @@
               }
             ],
             "title": "Action Taken"
+          },
+          "decided_by": {
+            "anyOf": [
+              {
+                "enum": [
+                  "auto",
+                  "manual"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By"
           },
           "duplicate_of": {
             "anyOf": [
@@ -2579,6 +3408,17 @@
               }
             ],
             "title": "Media Id"
+          },
+          "media_lookup_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Media Lookup Id"
           },
           "new_score": {
             "anyOf": [
@@ -2612,7 +3452,7 @@
       },
       "MonitorLogItem": {
         "additionalProperties": false,
-        "description": "``/monitor/logs`` ``data.logs[]`` 列表元素。",
+        "description": "``/monitor/logs`` ``data.logs[]`` 列表元素。\n\n``media_lookup_id``：POST /groups/media 的反查键（剧集取剧目录的 tmdbid 标签，补 ``|tv``），无法反查为 null。\n``decided_by``：auto = 策略自动处理，manual = 页面上手动处理，null = 还没处理（待确认 / 仅通知）。",
         "properties": {
           "action_taken": {
             "anyOf": [
@@ -2624,6 +3464,21 @@
               }
             ],
             "title": "Action Taken"
+          },
+          "decided_by": {
+            "anyOf": [
+              {
+                "enum": [
+                  "auto",
+                  "manual"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By"
           },
           "duplicate_of": {
             "anyOf": [
@@ -2669,6 +3524,17 @@
               }
             ],
             "title": "Media Id"
+          },
+          "media_lookup_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Media Lookup Id"
           },
           "new_score": {
             "anyOf": [
@@ -2702,8 +3568,23 @@
       },
       "MonitorLogPendingItem": {
         "additionalProperties": false,
-        "description": "``GET /monitor/logs/pending`` ``items[]`` 元素 (9 字段, 含 ``log_id``, 不含 ``action_taken``)。",
+        "description": "``GET /monitor/logs/pending`` ``items[]`` 元素 (11 字段, 含 ``log_id``, 不含 ``action_taken``)。",
         "properties": {
+          "decided_by": {
+            "anyOf": [
+              {
+                "enum": [
+                  "auto",
+                  "manual"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By"
+          },
           "duplicate_of": {
             "anyOf": [
               {
@@ -2748,6 +3629,17 @@
               }
             ],
             "title": "Media Id"
+          },
+          "media_lookup_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Media Lookup Id"
           },
           "new_score": {
             "anyOf": [
@@ -5065,7 +5957,7 @@
     },
     "/admin/api/dedup/clean": {
       "post": {
-        "description": "Execute clean operation on selected files.",
+        "description": "Reject the legacy one-step destructive endpoint.",
         "operationId": "clean_files_admin_api_dedup_clean_post",
         "responses": {
           "200": {
@@ -5115,7 +6007,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DedupSuccessEnvelope_CleanResultData_"
+                  "$ref": "#/components/schemas/DedupSuccessEnvelope_CleanExecutionData_"
                 }
               }
             },
@@ -5131,14 +6023,14 @@
     },
     "/admin/api/dedup/clean/preview": {
       "post": {
-        "description": "Compatibility alias for the UI: preview clean operation.",
+        "description": "Preview clean operation by freezing a provenance-aware clean plan.",
         "operationId": "clean_preview_admin_api_dedup_clean_preview_post",
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DedupSuccessEnvelope_CleanResultData_"
+                  "$ref": "#/components/schemas/DedupSuccessEnvelope_CleanPlanData_"
                 }
               }
             },
@@ -5435,7 +6327,7 @@
     },
     "/admin/api/dedup/files/{file_id}/clean": {
       "post": {
-        "description": "Clean a single file.\n\nRequirements: 23.2",
+        "description": "Clean a single file or create a provenance-aware single-file plan.",
         "operationId": "clean_single_file_admin_api_dedup_files__file_id__clean_post",
         "parameters": [
           {
@@ -5821,6 +6713,79 @@
         ]
       }
     },
+    "/admin/api/dedup/groups/media": {
+      "post": {
+        "description": "按 media_id 批量反查重复组的片名 / 年份 / 评分 / 海报（懒加载，纯展示）。\n\nGET /groups 不访问远端；前端拿到列表后按页调用本接口。每个请求的 media_id 都有一项结果，\n单个 id 反查失败或 TMDB 未配置时该项 ``matched=false``，整体仍返回 200。",
+        "operationId": "resolve_group_media_admin_api_dedup_groups_media_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DedupSuccessEnvelope_GroupMediaData_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Resolve Group Media",
+        "tags": [
+          "dedup",
+          "groups"
+        ]
+      }
+    },
+    "/admin/api/dedup/groups/media/image": {
+      "get": {
+        "description": "重复组 TMDB 海报 / 背景图的懒加载入口：每次加载都暖进 poster_cache 并重定向到本地 URL。\n\n已缓存时暖图只是一次 stat；缓存文件被淘汰后会重新下载，图片不会 404。暖图失败重定向到 TMDB 图床，\nTMDB 没有该图时 404（前端退回类型占位图）。",
+        "operationId": "get_group_media_image_admin_api_dedup_groups_media_image_get",
+        "parameters": [
+          {
+            "description": "反查键，与 POST /groups/media 的键一致",
+            "in": "query",
+            "name": "media_id",
+            "required": true,
+            "schema": {
+              "description": "反查键，与 POST /groups/media 的键一致",
+              "title": "Media Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "poster 或 backdrop",
+            "in": "query",
+            "name": "variant",
+            "required": true,
+            "schema": {
+              "description": "poster 或 backdrop",
+              "title": "Variant",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "307": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Group Media Image",
+        "tags": [
+          "dedup",
+          "groups"
+        ]
+      }
+    },
     "/admin/api/dedup/monitor/config": {
       "get": {
         "description": "Get ingest monitor configuration.",
@@ -5867,7 +6832,7 @@
     },
     "/admin/api/dedup/monitor/logs": {
       "get": {
-        "description": "Get ingest monitor logs.",
+        "description": "Get ingest monitor logs. 先按时间窗与结果过滤再截断，``total_count`` 是截断前的数量。",
         "operationId": "get_monitor_logs_admin_api_dedup_monitor_logs_get",
         "parameters": [
           {
@@ -5882,6 +6847,45 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "description": "Time window relative to now: 24h | 7d | 30d",
+            "in": "query",
+            "name": "range",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Time window relative to now: 24h | 7d | 30d",
+              "title": "Range"
+            }
+          },
+          {
+            "description": "只返回这些结果的日志（可重复），取值见 MonitorLog.result",
+            "in": "query",
+            "name": "result",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "只返回这些结果的日志（可重复），取值见 MonitorLog.result",
+              "title": "Result"
             }
           }
         ],
@@ -9019,7 +10023,7 @@
     },
     "/api/dedup/clean": {
       "post": {
-        "description": "Execute clean operation on selected files.",
+        "description": "Reject the legacy one-step destructive endpoint.",
         "operationId": "clean_files_api_dedup_clean_post",
         "responses": {
           "200": {
@@ -9069,7 +10073,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DedupSuccessEnvelope_CleanResultData_"
+                  "$ref": "#/components/schemas/DedupSuccessEnvelope_CleanExecutionData_"
                 }
               }
             },
@@ -9085,14 +10089,14 @@
     },
     "/api/dedup/clean/preview": {
       "post": {
-        "description": "Compatibility alias for the UI: preview clean operation.",
+        "description": "Preview clean operation by freezing a provenance-aware clean plan.",
         "operationId": "clean_preview_api_dedup_clean_preview_post",
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DedupSuccessEnvelope_CleanResultData_"
+                  "$ref": "#/components/schemas/DedupSuccessEnvelope_CleanPlanData_"
                 }
               }
             },
@@ -9389,7 +10393,7 @@
     },
     "/api/dedup/files/{file_id}/clean": {
       "post": {
-        "description": "Clean a single file.\n\nRequirements: 23.2",
+        "description": "Clean a single file or create a provenance-aware single-file plan.",
         "operationId": "clean_single_file_api_dedup_files__file_id__clean_post",
         "parameters": [
           {
@@ -9775,6 +10779,79 @@
         ]
       }
     },
+    "/api/dedup/groups/media": {
+      "post": {
+        "description": "按 media_id 批量反查重复组的片名 / 年份 / 评分 / 海报（懒加载，纯展示）。\n\nGET /groups 不访问远端；前端拿到列表后按页调用本接口。每个请求的 media_id 都有一项结果，\n单个 id 反查失败或 TMDB 未配置时该项 ``matched=false``，整体仍返回 200。",
+        "operationId": "resolve_group_media_api_dedup_groups_media_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DedupSuccessEnvelope_GroupMediaData_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Resolve Group Media",
+        "tags": [
+          "dedup",
+          "groups"
+        ]
+      }
+    },
+    "/api/dedup/groups/media/image": {
+      "get": {
+        "description": "重复组 TMDB 海报 / 背景图的懒加载入口：每次加载都暖进 poster_cache 并重定向到本地 URL。\n\n已缓存时暖图只是一次 stat；缓存文件被淘汰后会重新下载，图片不会 404。暖图失败重定向到 TMDB 图床，\nTMDB 没有该图时 404（前端退回类型占位图）。",
+        "operationId": "get_group_media_image_api_dedup_groups_media_image_get",
+        "parameters": [
+          {
+            "description": "反查键，与 POST /groups/media 的键一致",
+            "in": "query",
+            "name": "media_id",
+            "required": true,
+            "schema": {
+              "description": "反查键，与 POST /groups/media 的键一致",
+              "title": "Media Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "poster 或 backdrop",
+            "in": "query",
+            "name": "variant",
+            "required": true,
+            "schema": {
+              "description": "poster 或 backdrop",
+              "title": "Variant",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "307": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Group Media Image",
+        "tags": [
+          "dedup",
+          "groups"
+        ]
+      }
+    },
     "/api/dedup/monitor/config": {
       "get": {
         "description": "Get ingest monitor configuration.",
@@ -9821,7 +10898,7 @@
     },
     "/api/dedup/monitor/logs": {
       "get": {
-        "description": "Get ingest monitor logs.",
+        "description": "Get ingest monitor logs. 先按时间窗与结果过滤再截断，``total_count`` 是截断前的数量。",
         "operationId": "get_monitor_logs_api_dedup_monitor_logs_get",
         "parameters": [
           {
@@ -9836,6 +10913,45 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "description": "Time window relative to now: 24h | 7d | 30d",
+            "in": "query",
+            "name": "range",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Time window relative to now: 24h | 7d | 30d",
+              "title": "Range"
+            }
+          },
+          {
+            "description": "只返回这些结果的日志（可重复），取值见 MonitorLog.result",
+            "in": "query",
+            "name": "result",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "只返回这些结果的日志（可重复），取值见 MonitorLog.result",
+              "title": "Result"
             }
           }
         ],
@@ -11602,6 +12718,32 @@
                 }
               ],
               "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "order",
+            "required": false,
+            "schema": {
+              "default": "asc",
+              "title": "Order",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
             }
           }
         ],

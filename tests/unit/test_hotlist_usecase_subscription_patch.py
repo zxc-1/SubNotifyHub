@@ -23,7 +23,7 @@ def test_hotlist_usecase_patch_subscription_delegates_to_store_filter_patch(monk
         )
     )
 
-    assert result == {"ok": True}
+    assert result == {"ok": True, "backfill_reset": False}, "没有从暂停恢复，不回退补抓游标"
     assert calls == [
         {
             "chat_id": 1001,

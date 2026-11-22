@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import sqlite3
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,7 +14,7 @@ from starlette.datastructures import Headers
 from crawler.db.sqlite import create_sqlite_pool, run_ddl
 from services.crawler.import_models import ImportPreview, ImportValidationError, LegacyNsfwRow, LegacyReadResult
 from services.crawler.import_runtime import ImportRuntime
-from services.crawler.import_service import preview_legacy_rows, submit_preview_upload
+from services.crawler.import_service import preview_legacy_rows, submit_apply_job, submit_preview_upload
 
 pytestmark = pytest.mark.asyncio
 
@@ -233,6 +234,46 @@ async def test_preview_existing_legacy_raw_empty_is_skip_without_meta_backfill(t
     meta = await pool.fetchone("SELECT raw, updated_at FROM public.article_meta WHERE article_id=1")
     assert json.loads(str(meta["raw"])) == {}
     assert str(meta["updated_at"]) == "2026-01-03 03:04:05"
+
+
+async def test_reimporting_public_db_export_skips_unchanged_articles_without_meta_backfill(tmp_path: Path) -> None:
+    # 把当前库导出成 public.db 原样导回：status / first_seen_at / last_seen_at / cover_url 是 article 表自己的记账列，
+    # 不能当扩展字段并进 article_meta.raw，否则没变的文章全被算成「更新」，写入时还会逐条改写 meta。
+    pool = await _pool(tmp_path)
+    article_id = await _insert_article(
+        pool,
+        tid=3366044,
+        source="sehuatang",
+        detail_url="https://www.sehuatang.org/forum.php?mod=viewthread&tid=3366044&extra=page%3D1",
+        raw={},
+    )
+    await pool.execute("UPDATE public.article SET cover_url = $1 WHERE id = $2", "https://img/cover.jpg", article_id)
+    export = tmp_path / "export" / "public.db"
+    export.parent.mkdir()
+    src = sqlite3.connect(pool.public_db_path)
+    dst = sqlite3.connect(export)
+    try:
+        src.backup(dst)
+    finally:
+        dst.close()
+        src.close()
+    runtime = ImportRuntime(pool=pool, tmp_dir=tmp_path / "imports", max_bytes=8 * 1024 * 1024)
+    await runtime.start()
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(crawler_import=runtime)))
+
+    preview = await _preview_via_job(request, UploadFile(filename="public.db", file=BytesIO(export.read_bytes())))
+
+    assert (preview.source_rows, preview.insert_rows, preview.update_rows, preview.skip_rows) == (1, 0, 0, 1)
+    job = await submit_apply_job(runtime, preview.import_id, confirm=True)
+    await runtime.worker.join()
+    done = runtime.jobs.get(job.job_id)
+    assert done.status == "succeeded", done.error
+    assert done.result is not None
+    assert (done.result.update_rows, done.result.skip_rows) == (0, 1)
+    meta = await pool.fetchone("SELECT raw, updated_at FROM public.article_meta WHERE article_id=$1", article_id)
+    assert json.loads(str(meta["raw"])) == {}
+    assert str(meta["updated_at"]) == "2026-01-03 03:04:05"
+    await runtime.shutdown()
 
 
 async def test_preview_existing_article_missing_field_counts_as_update(tmp_path: Path) -> None:

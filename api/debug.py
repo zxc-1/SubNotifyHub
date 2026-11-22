@@ -192,8 +192,8 @@ async def debug_plugins(request: Request) -> JSONResponse:
 
 def _is_sensitive_key(key: str) -> bool:
     k = (key or "").upper()
-    # 加密保存的账号密码一律遮挡：HDHIVE_ACCOUNTS 是带密码的 JSON，键名里没有 PASSWORD
-    if k in SEALED_ENV_KEYS:
+    # 加密保存的账号密码一律遮挡：HDHIVE_ACCOUNTS 是带密码的 JSON，键名里没有 PASSWORD（#306 也单独点了它的名）
+    if k in SEALED_ENV_KEYS or k == "HDHIVE_ACCOUNTS":
         return True
     return any(
         x in k
@@ -215,19 +215,13 @@ def _is_sensitive_key(key: str) -> bool:
 def _mask_value(key: str, value: Any) -> Any:
     if value is None:
         return None
-    if not _is_sensitive_key(key):
-        return value
-    # Keep shape without leaking secrets
-    try:
-        s = str(value)
-    except (ValueError, TypeError) as e:
-        logger.detail(f"值转字符串失败（返回 redacted） - value类型={type(value).__name__}, 原因={type(e).__name__}")
-        return "<redacted>"
-    if not s:
-        return ""
-    if len(s) <= 8:
-        return "<redacted>"
-    return f"<redacted:{len(s)}:{s[:2]}…{s[-2:]}>"
+    if _is_sensitive_key(key):
+        return "" if isinstance(value, str) and not value else "<redacted>"
+    if isinstance(value, dict):
+        return {k: _mask_value(str(k), v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_mask_value("", item) for item in value]
+    return value
 
 
 def _load_dotenv_sources() -> Tuple[Dict[str, str], str]:

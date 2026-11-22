@@ -52,6 +52,23 @@ describe('ImportDock', () => {
     expect(active).toHaveBeenCalledTimes(1)
   })
 
+  // 导入弹窗本身就在显示同一份进度 / 结果，浮岛再叠在遮罩后面是重复信息；弹窗关掉后浮岛接着显示。
+  it('导入弹窗打开时不显示浮岛，关掉弹窗后浮岛接着显示', async () => {
+    const store = useCrawlerStore()
+    store.importState.status = 'polling'
+    store.importState.job = { job_id: 'j1', import_id: 'i1', status: 'running', phase: 'committing', progress_rows: 1, total_rows: 2 } as never
+    store.importModalOpen = true
+    const wrapper = mountDock()
+    await flushPromises()
+
+    expect(store.importActive).toBe(true)
+    expect(wrapper.find('[data-test="import-dock"]').exists()).toBe(false)
+
+    store.importModalOpen = false
+    await flushPromises()
+    expect(wrapper.find('[data-test="import-dock"]').exists()).toBe(true)
+  })
+
   it('committing 阶段展示已用时（跑动时可观测），不再只有一根光条', async () => {
     const store = useCrawlerStore()
     store.importState.status = 'polling'
@@ -73,6 +90,27 @@ describe('ImportDock', () => {
 
     // dock 展示已用时（12 秒 → 含「12」的耗时文案），committing 无逐行进度时也让用户看到「在跑」。
     expect(wrapper.get('[data-test="import-dock-elapsed"]').text()).toMatch(/\d/)
+  })
+
+  it('进行中的行数带千分位，与导入弹窗一致', async () => {
+    const store = useCrawlerStore()
+    store.importState.status = 'polling'
+    store.importState.job = {
+      job_id: 'j1',
+      import_id: 'i1',
+      status: 'running',
+      phase: 'reading',
+      progress_rows: 1234,
+      total_rows: 423570,
+      started_at: null,
+      finished_at: null,
+      result: null,
+      error: null,
+    } as never
+    const wrapper = mountDock()
+    await flushPromises()
+
+    expect(wrapper.get('[data-test="import-dock"]').text()).toContain('1,234 / 423,570 行')
   })
 
   it('apply done 终态常驻展示结果统计 + 完成图标，不瞬时消失', async () => {

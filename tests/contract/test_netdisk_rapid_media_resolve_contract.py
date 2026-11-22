@@ -1,7 +1,7 @@
 """POST /api/netdisk-rapid/media/resolve 契约测试。
 
 覆盖：envelope 结构、runtime 未就绪也可用（不依赖 facade）、
-key→结果映射、入参校验（空 items / 超 50 条 / 空 name）。
+key→结果映射、绝对图床 URL 不被脱敏、文本字段仍脱敏、入参校验（空 items / 超 50 条 / 空 name）。
 媒体解析编排细节在 tests/unit/test_netdisk_rapid_media_enrichment.py。
 """
 
@@ -68,6 +68,47 @@ def test_resolve_returns_envelope_with_key_mapped_items(monkeypatch: pytest.Monk
     assert items["t1"]["poster_url"] == "/poster_cache/p.jpg"
     assert items["t2"]["matched"] is False
     assert items["t2"]["kind"] == "file"
+
+
+def test_resolve_keeps_absolute_tmdb_image_urls(monkeypatch: pytest.MonkeyPatch):
+    # poster_cache 未配置或暖缓存失败时，服务层回退原始 TMDB 图床 URL；
+    # 这条 URL 不能被通用脱敏改成 [REDACTED_URL]，否则前端拿到的是坏图。
+    info = RapidMediaInfo(
+        matched=True,
+        kind="tv",
+        title="三体",
+        year=2023,
+        rating=7.9,
+        poster_url="https://image.tmdb.org/t/p/w500/poster.jpg",
+        backdrop_url="https://image.tmdb.org/t/p/w1280/backdrop.jpg",
+    )
+    with _client(monkeypatch, {"Three.Body.S01E01.mkv": info}) as client:
+        resp = client.post("/api/netdisk-rapid/media/resolve", json={"items": [{"key": "t1", "name": "Three.Body.S01E01.mkv"}]})
+
+    assert resp.status_code == 200
+    item = resp.json()["data"]["items"]["t1"]
+    assert item["poster_url"] == "https://image.tmdb.org/t/p/w500/poster.jpg"
+    assert item["backdrop_url"] == "https://image.tmdb.org/t/p/w1280/backdrop.jpg"
+
+
+def test_resolve_still_redacts_text_fields(monkeypatch: pytest.MonkeyPatch):
+    # 只放行图片字段；标题可能来自文件名解析，仍走通用脱敏。
+    info = RapidMediaInfo(
+        matched=False,
+        kind="movie",
+        title="分享 https://pan.example.com/s/abc token=secret123",
+        year=None,
+        rating=None,
+        poster_url=None,
+        backdrop_url=None,
+    )
+    with _client(monkeypatch, {"x.mkv": info}) as client:
+        resp = client.post("/api/netdisk-rapid/media/resolve", json={"items": [{"key": "t1", "name": "x.mkv"}]})
+
+    assert resp.status_code == 200
+    title = resp.json()["data"]["items"]["t1"]["title"]
+    assert "secret123" not in title
+    assert "pan.example.com" not in title
 
 
 def test_resolve_rejects_empty_items(monkeypatch: pytest.MonkeyPatch):

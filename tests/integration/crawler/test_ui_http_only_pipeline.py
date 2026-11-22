@@ -104,6 +104,21 @@ def test_tasks_upsert_creates_three_source_plan_via_api(client: TestClient, stub
     assert data["freq"] == "manual"
 
 
+def test_tasks_run_reports_busy_scheduled_run_as_error_code(client: TestClient, stub_uc: StubUsecase) -> None:
+    # 前端按 error.code == PLAN_RUN_BUSY 提示「定时抓取还在进行」，不报运行失败
+    details = {"run_id": "run-cron-1", "trigger": "cron"}
+    error = {"code": "PLAN_RUN_BUSY", "message": "定时抓取还在进行", "details": details}
+    stub_uc._set("run_plan_once", {"ok": False, "data": None, "meta": {}, "error": error})
+
+    resp = client.post("/admin/crawler/api/tasks/run?id=p-http-only-1")
+
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["success"] is False
+    assert body["error"]["code"] == "PLAN_RUN_BUSY"
+    assert body["error"]["details"] == details
+
+
 def test_tasks_run_routes_to_run_plan_once_via_api(client: TestClient, stub_uc: StubUsecase) -> None:
     plan = _three_source_plan()
     stub_uc._set("run_plan_once", {"ok": True, "data": {"run_id": "run-http-only-1", "plan_id": plan["id"]}, "meta": {}, "error": None})
@@ -142,6 +157,11 @@ async def test_run_plan_once_processes_three_source_jobs_through_http_queue(monk
         assert pool_arg is pool
         assert plan_id == "p-http-only-1"
         return {**_three_source_plan(), "discover_mode": "stop_tid"}
+
+    async def fake_find_live_scheduled_run(pool_arg, *, plan_id, workers_active, stale_after_s):  # type: ignore[no-untyped-def]
+        del plan_id, workers_active, stale_after_s
+        assert pool_arg is pool
+        return None
 
     async def fake_create_run(pool_arg, *, plan, trigger, scheduled_for, trace_id):  # type: ignore[no-untyped-def]
         del plan, trigger, scheduled_for, trace_id
@@ -185,6 +205,7 @@ async def test_run_plan_once_processes_three_source_jobs_through_http_queue(monk
     monkeypatch.setenv("CRAWLER_RUN_ONCE_MAX_JOBS", "10")
     monkeypatch.setattr(crawler_runtime, "ensure_pool", fake_ensure_pool)
     monkeypatch.setattr(crawler_runtime, "get_plan", fake_get_plan)
+    monkeypatch.setattr(crawler_runtime, "find_live_scheduled_run", fake_find_live_scheduled_run)
     monkeypatch.setattr(crawler_runtime, "create_run", fake_create_run)
     monkeypatch.setattr(crawler_runtime, "plan_tick", fake_plan_tick)
     monkeypatch.setattr(crawler_runtime, "pick_one_job_for_run", fake_pick_one_job_for_run)

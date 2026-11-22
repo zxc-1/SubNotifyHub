@@ -56,29 +56,45 @@ describe('GroupGrid rendering', () => {
     vi.clearAllMocks()
   })
 
-  it('uses a page size divisible by the rendered card columns', async () => {
-    const resizeCallbacks: Array<() => void> = []
-    vi.stubGlobal(
-      'ResizeObserver',
-      class {
-        constructor(callback: () => void) {
-          resizeCallbacks.push(callback)
-        }
-        observe() {}
-        disconnect() {}
-      },
-    )
-    vi.stubGlobal('getComputedStyle', () => ({
-      gridTemplateColumns: '220px 220px 220px 220px 220px 220px 220px',
-    }))
+  it('固定两列、每页 24 组：挂载后不再按列数调整页大小（首屏只请求一次）', async () => {
+    // 旧版按 7 列海报网格把页大小对齐成 49，首屏会先请求 50 条再请求 49 条
     const store = useDedupStore()
     const setPageSize = vi.spyOn(store, 'setGroupsPageSize')
 
     mount(GroupGrid)
-    resizeCallbacks.forEach((callback) => callback())
     await nextTick()
 
-    expect(setPageSize).toHaveBeenCalledWith(49)
+    expect(store.groups.page_size).toBe(24)
+    expect(setPageSize).not.toHaveBeenCalled()
+  })
+
+  it('卡片上逐个列出版本：保留项在最前，带质量徽标与存储位置', () => {
+    const store = useDedupStore()
+    store.groups.items = [
+      {
+        group_id: 'g',
+        file_count: 2,
+        total_size: 300,
+        reclaimable_size: 100,
+        recommended_file_id: 'keep',
+        representative_title: '流浪地球2 (2023) - 2160p',
+        files: [
+          { file_id: 'drop', path: '/volume1/a/流浪地球2 - 1080p.BluRay.x264.DTS.mkv', size: 100, data_source: 'emby' },
+          { file_id: 'keep', path: '/影视库/流浪地球2.2023.2160p.WEB-DL.DV.HEVC.mkv', size: 200, data_source: '115', is_recommended: true },
+        ],
+      },
+    ]
+    store.groups.total = 1
+
+    const rows = mount(GroupGrid).findAll('.gc-versions li')
+    const row = (i: number) => ({
+      mark: rows[i].get('.gc-mark').text(),
+      badges: rows[i].findAll('.m-q').map((b) => b.text()),
+      location: rows[i].get('.m-loc').text(),
+    })
+
+    expect(row(0)).toEqual({ mark: '保留', badges: ['4K', 'DV', 'HEVC', 'WEB-DL'], location: '115' })
+    expect(row(1)).toEqual({ mark: '可清理', badges: ['1080p', 'AVC', 'BluRay'], location: '本地' })
   })
 
   it('renders every group from the server-paginated page', () => {
