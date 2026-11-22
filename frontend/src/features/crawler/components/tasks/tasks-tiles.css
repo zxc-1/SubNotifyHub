@@ -1,0 +1,23 @@
+/* 任务页便当格共用原子：渐变大数字。各 tile 的私有样式在组件 scoped 里。
+   限定在 .legacy-page-crawler 下，不污染其它页面。 */
+.legacy-page-crawler .bt-num {
+  font-weight: 700;
+  letter-spacing: -0.035em;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  background: linear-gradient(180deg, #fff 20%, rgba(255, 255, 255, 0.62));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+:root[data-theme='light'] .legacy-page-crawler .bt-num {
+  background: linear-gradient(180deg, #0f172a 20%, #475569);
+  -webkit-background-clip: text;
+  background-clip: text;
+}
+@media (forced-colors: active), (prefers-contrast: more) {
+  .legacy-page-crawler .bt-num {
+    background: none;
+    color: var(--text);
+  }
+}

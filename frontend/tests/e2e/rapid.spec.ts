@@ -130,12 +130,15 @@ test.describe('admin_rapid 业务流程', () => {
         const status = url.searchParams.get('status')
         listStatuses.push(status)
         const liveTasks = TASKS.filter((task) => !deletedTaskIds.has(task.task_id))
-        const items =
-          status === 'failed' ? liveTasks.filter((task) => task.status === 'failed') : liveTasks
+        // 与后端合同一致：status 可为逗号分隔多值；status_counts 按全量统计，不受筛选影响
+        const wanted = status ? new Set(status.split(',')) : null
+        const items = wanted ? liveTasks.filter((task) => wanted.has(task.status)) : liveTasks
+        const status_counts: Record<string, number> = {}
+        for (const task of liveTasks) status_counts[task.status] = (status_counts[task.status] ?? 0) + 1
         return route.fulfill({
           status: 200,
           contentType: 'application/json',
-          body: JSON.stringify({ success: true, data: { items, next_cursor: null } }),
+          body: JSON.stringify({ success: true, data: { items, next_cursor: null, status_counts } }),
         })
       }
       if (matchTask) {
@@ -243,9 +246,11 @@ test.describe('admin_rapid 业务流程', () => {
     await page.goto('/admin/rapid', { waitUntil: 'domcontentloaded' })
     await expect(page.locator('.rapid-task-card')).toHaveCount(5, { timeout: 10_000 })
 
-    // 媒体命中的卡片：主标题换成「标题 (年份)」+ 海报出图；未命中的显示占位卡
-    const successCard = page.locator('.rapid-task-card', { hasText: 'Success.mkv' })
-    await expect(successCard).toContainText('成功电影 (2024)', { timeout: 5_000 })
+    // 媒体命中的格子：标题换成片名 + 年份、海报出图，原始文件名留在悬停提示里；未命中的显示占位
+    const successCard = page.locator('.rapid-task-card[data-task-id="task-success"]')
+    await expect(successCard).toContainText('成功电影', { timeout: 5_000 })
+    await expect(successCard).toContainText('2024')
+    await expect(successCard.getByTitle('Success.mkv')).toBeVisible()
     await expect(successCard.locator('.rapid-poster img')).toBeVisible()
     await expect(
       page
@@ -253,7 +258,8 @@ test.describe('admin_rapid 业务流程', () => {
         .locator('.rapid-poster-placeholder'),
     ).toBeVisible()
 
-    await page.getByRole('tab', { name: /失败/ }).click()
+    const filters = page.getByRole('group', { name: '按状态筛选' })
+    await filters.getByRole('button', { name: /失败/ }).click()
     await expect.poll(() => listStatuses.at(-1), { timeout: 5_000 }).toBe('failed')
     await expect(page.locator('.rapid-task-card')).toHaveCount(3)
 
@@ -304,7 +310,7 @@ test.describe('admin_rapid 业务流程', () => {
       .click()
     await expect(drawer).not.toBeVisible()
 
-    await page.getByRole('tab', { name: /全部/ }).click()
+    await filters.getByRole('button', { name: /全部/ }).click()
     await expect(page.locator('.rapid-task-card')).toHaveCount(3, { timeout: 5_000 })
     await page
       .locator('.rapid-task-card', { hasText: 'Running.mkv' })
@@ -312,6 +318,80 @@ test.describe('admin_rapid 业务流程', () => {
       .click()
     await expect.poll(() => cancelCalls, { timeout: 5_000 }).toContain('task-running')
     await expect(page.getByText('已请求取消')).toBeVisible({ timeout: 5_000 })
+  })
+
+  test('按名字搜索：请求带 q，只显示命中的任务；没有命中时可一键清空', async ({ page }) => {
+    await authAndMock(page)
+    const queries: Array<string | null> = []
+    await page.route('**/api/netdisk-rapid/tasks**', async (route) => {
+      const url = new URL(route.request().url())
+      const q = url.searchParams.get('q')
+      queries.push(q)
+      const wanted = url.searchParams.get('status')?.split(',') ?? null
+      const matched = TASKS.filter((t) => !q || t.source_path.toLowerCase().includes(q.toLowerCase()))
+      const items = wanted ? matched.filter((t) => wanted.includes(t.status)) : matched
+      const status_counts: Record<string, number> = {}
+      for (const t of matched) status_counts[t.status] = (status_counts[t.status] ?? 0) + 1
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: { items, next_cursor: null, status_counts } }) })
+    })
+
+    await page.goto('/admin/rapid', { waitUntil: 'domcontentloaded' })
+    await expect(page.locator('.rapid-task-card')).toHaveCount(5, { timeout: 10_000 })
+    const search = page.getByRole('searchbox', { name: '按名字搜索转存任务' })
+    await search.fill('running')
+    await expect.poll(() => queries.at(-1), { timeout: 5_000 }).toBe('running')
+    await expect(page.locator('.rapid-task-card')).toHaveCount(1)
+    await expect(page.locator('.rapid-task-card', { hasText: 'Running.mkv' })).toBeVisible()
+
+    await search.fill('不存在的片名')
+    await search.press('Enter')
+    await expect(page.getByText('没有名字含「不存在的片名」的任务')).toBeVisible()
+    await page.getByRole('button', { name: '清空搜索', exact: true }).first().click()
+    await expect.poll(() => queries.at(-1), { timeout: 5_000 }).toBeNull()
+    await expect(page.locator('.rapid-task-card')).toHaveCount(5)
+    await expect(search).toHaveValue('')
+  })
+
+  test('新建转存：读取分享、在 115 目录里选保存位置后提交', async ({ page }) => {
+    await authAndMock(page)
+    const ok = (data: unknown) => ({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data }) })
+    await page.route('**/api/netdisk-rapid/tasks**', (route) => route.fulfill(ok({ items: [], next_cursor: null, status_counts: {} })))
+    await page.route('**/api/netdisk-rapid/shares/list', (route) =>
+      route.fulfill(ok({ entries: [{ name: 'Dune.Part.Two.2160p.mkv', size: 1024, is_dir: false, ref: 'f1' }], total: 1 })),
+    )
+    const folderCids: string[] = []
+    await page.route('**/admin/api/dedup/sources/115/folders**', (route) => {
+      const cid = new URL(route.request().url()).searchParams.get('cid') ?? ''
+      folderCids.push(cid)
+      const folders = cid === '0' ? [{ cid: 11, name: '电影' }] : cid === '11' ? [{ cid: 21, name: '2024' }] : []
+      return route.fulfill(ok({ cid: Number(cid), offset: 0, limit: 200, total: folders.length, folders }))
+    })
+    const submitted: unknown[] = []
+    await page.route('**/api/netdisk-rapid/shares/selection', (route) => {
+      submitted.push(route.request().postDataJSON())
+      return route.fulfill(ok([{ task_id: 't-new', kind: 'task', status: 'pending', accepted_at: '' }]))
+    })
+
+    await page.goto('/admin/rapid', { waitUntil: 'domcontentloaded' })
+    await page.locator('[data-test="new-transfer"]').click()
+    const drawer = page.locator('.drawer')
+    await drawer.locator('[name="raw_url"]').fill('https://pan.quark.cn/s/5c1f0a7e9b2d')
+    await drawer.getByRole('button', { name: '读取', exact: true }).click()
+    await drawer.locator('[data-ref="f1"] input[type="checkbox"]').check()
+
+    await expect(drawer.locator('[data-test="target-path"]')).toHaveText('115 根目录')
+    await drawer.getByRole('button', { name: '选择目录', exact: true }).click()
+    await drawer.getByRole('button', { name: '打开目录 电影' }).click()
+    await drawer.getByRole('button', { name: '打开目录 2024' }).click()
+    await expect(drawer.getByText('这里没有子文件夹，可以直接存到这里')).toBeVisible()
+    await drawer.getByRole('button', { name: '存到这里', exact: true }).click()
+    await expect(drawer.locator('[data-test="target-path"]')).toHaveText('电影 / 2024')
+    expect(folderCids).toEqual(['0', '11', '21'])
+
+    await drawer.locator('[data-test="submit-files"]').click()
+    await expect.poll(() => submitted.length, { timeout: 5_000 }).toBe(1)
+    expect(submitted[0]).toMatchObject({ refs: ['f1'], target_cid: '21', target_type: '115_normal' })
+    await expect(drawer.getByText('已提交 1 个文件')).toBeVisible()
   })
 })
 

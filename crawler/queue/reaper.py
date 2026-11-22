@@ -5,6 +5,7 @@ import asyncio
 from core.logging import get_biz_logger
 from crawler.config import load_crawler_config
 from crawler.db.sqlite import SQLitePool
+from crawler.runs.store import try_finalize_run
 
 biz = get_biz_logger(__name__)
 
@@ -36,11 +37,45 @@ async def reap_stale_jobs(
       ORDER BY heartbeat_at ASC
       LIMIT 200
     )
-    RETURNING id, queue, source, kind, attempt, max_attempt;
+    RETURNING id, queue, source, kind, attempt, max_attempt, run_id;
     """
 
     rows = await pool.fetchall(sql, int(stale_after_s), int(reschedule_delay_s))
     return rows or []
+
+
+async def recover_runs(pool: SQLitePool, *, reaped_jobs: list[dict], orphan_after_s: int) -> int:
+    """收尾卡在 running 的 run，返回收尾个数。
+
+    - 刚被回收的作业所属的 run：作业被直接判 failed 后不会再有 worker 去收尾它。
+    - 超过 orphan_after_s 没更新、也没有未完成作业的 run：作业都结束了却漏了收尾，按作业结果收尾；
+      一个作业都没有的，是建了 run 还没规划就崩溃留下的，按中断失败收尾。
+    run 只要还有 pending / running 作业，try_finalize_run 不会动它。
+    """
+    run_ids = {str(job.get("run_id")) for job in reaped_jobs if job.get("run_id")}
+    stale = await pool.fetchall(
+        """
+        SELECT r.id AS id, COUNT(j.id) AS jobs_total
+        FROM crawler.crawler_runs r
+        LEFT JOIN crawler.crawler_jobs j ON j.run_id = r.id
+        WHERE r.status='running'
+          AND r.updated_at < now() - make_interval(secs => $1)
+          AND NOT EXISTS (
+            SELECT 1 FROM crawler.crawler_jobs p
+            WHERE p.run_id = r.id AND p.status IN ('pending', 'running')
+          )
+        GROUP BY r.id
+        LIMIT 200
+        """,
+        int(orphan_after_s),
+    )
+    no_jobs = {str(row["id"]) for row in stale or [] if int(row.get("jobs_total") or 0) == 0}
+    run_ids |= {str(row["id"]) for row in stale or []}
+    closed = 0
+    for run_id in sorted(run_ids):
+        if await try_finalize_run(pool, run_id=run_id, interrupted=run_id in no_jobs):
+            closed += 1
+    return closed
 
 
 async def reap_stale_delivery_tasks(
@@ -96,6 +131,17 @@ async def reaper_loop(pool: SQLitePool, *, stop_event: asyncio.Event) -> None:
                 stale_after_s=int(cfg.job_stale_timeout_s),
                 reschedule_delay_s=max(10, int(cfg.poll_interval_ms // 1000) + 3),
             )
+            closed_runs = await recover_runs(
+                pool,
+                reaped_jobs=stale_jobs,
+                orphan_after_s=max(600, 2 * int(cfg.job_stale_timeout_s)),
+            )
+            if closed_runs:
+                biz.warn(
+                    "⚠️ Reaper 收尾了卡在 running 的抓取 run：作业被回收或进程中断，已按作业结果或中断失败收尾。"
+                    "建议：频繁出现时检查抓取进程是否被重启、作业心跳是否超时。",
+                    数量=closed_runs,
+                )
             stale_delivery = await reap_stale_delivery_tasks(
                 pool,
                 stale_after_s=int(cfg.delivery_stale_timeout_s),

@@ -1,6 +1,6 @@
 import { mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ref } from 'vue'
+import { nextTick, reactive, ref } from 'vue'
 
 const isDirty = ref(false)
 const dirtyCount = ref(0)
@@ -35,6 +35,7 @@ const mockStore = {
   saveConfig: vi.fn(),
   discard: vi.fn(),
   dispose: vi.fn(),
+  setActiveService: vi.fn(),
   api: {
     migration: {
       export: vi.fn(),
@@ -46,6 +47,9 @@ const mockStore = {
 vi.mock('@/features/config/store', () => ({
   useConfigStore: () => mockStore,
 }))
+
+// 别的页面用 /admin/config?service=<id> 直达某个服务面板（秒传页的齿轮、失败卡片的「去配置」）
+const route = reactive({ path: '/admin/config', query: {} as Record<string, string> })
 
 vi.mock('pinia', async (importOriginal) => {
   const actual = await importOriginal<typeof import('pinia')>()
@@ -92,8 +96,10 @@ vi.mock('@/components/Icon.vue', () => ({
 // 记下 ConfigPage 用 onBeforeRouteLeave 注册的守卫，测试里直接调用它，模拟在应用内离开配置页
 type LeaveGuard = (to: unknown, from: unknown) => unknown
 let leaveGuard: LeaveGuard | null = null
+// 同一个模块只能 mock 一次：useRoute（?service= 直达面板）和 onBeforeRouteLeave（离开前确认）放在一起
 vi.mock('vue-router', async (importOriginal) => ({
   ...(await importOriginal<typeof import('vue-router')>()),
+  useRoute: () => route,
   onBeforeRouteLeave: (guard: LeaveGuard) => {
     leaveGuard = guard
   },
@@ -130,6 +136,7 @@ describe('ConfigPage', () => {
     leaveGuard = null
     confirmMock.mockResolvedValue(false)
     chooseMock.mockResolvedValue('dismiss')
+    route.query = {}
   })
 
   afterEach(() => {
@@ -402,6 +409,43 @@ describe('ConfigPage', () => {
     expect(promptMock).not.toHaveBeenCalled()
     expect(mockStore.api.migration.export).toHaveBeenCalledWith({ include_secrets: false })
     expect(createUrl).toHaveBeenCalled()
+
+    wrapper.unmount()
+  })
+
+  it('opens the service panel named in ?service= and ignores unknown ids', async () => {
+    route.query = { service: 'rapid' }
+    const ConfigPage = (await import('@/features/config/ConfigPage.vue')).default
+    const wrapper = mount(ConfigPage, {
+      attachTo: document.body,
+      global: {
+        stubs: {
+          ServiceRail: ServiceRailStub,
+          DirtyDock: true,
+          EmbyPanel: true,
+          TmdbPanel: true,
+          WebhookPanel: true,
+          NotifierPanel: true,
+          TelegramPanel: true,
+          ForwardPanel: true,
+          Cloud115Panel: true,
+          RapidPanel: true,
+          Cd2Panel: true,
+          HdhivePanel: true,
+        },
+      },
+    })
+    expect(mockStore.setActiveService).toHaveBeenCalledWith('rapid')
+
+    // 已在配置页时再次跳转（只换参数、不重新挂载）也要跟着切
+    route.query = { service: 'cloud115' }
+    await nextTick()
+    expect(mockStore.setActiveService).toHaveBeenLastCalledWith('cloud115')
+
+    mockStore.setActiveService.mockClear()
+    route.query = { service: 'not-a-service' }
+    await nextTick()
+    expect(mockStore.setActiveService).not.toHaveBeenCalled()
 
     wrapper.unmount()
   })

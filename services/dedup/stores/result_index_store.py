@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import sqlite3
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -15,7 +16,16 @@ from core.db.aiosqlite_lifecycle import close_aiosqlite_connection
 from core.exceptions.base import ConfigurationError
 from core.logging import get_biz_logger_adapter
 
-from ..models.index import GroupPage, GroupPageQuery, IndexedFile, IndexedGroup, IndexedGroupDetail, IndexState
+from ..models.index import (
+    GroupPage,
+    GroupPageQuery,
+    IndexedFile,
+    IndexedGroup,
+    IndexedGroupDetail,
+    IndexState,
+    RecommendedFileChange,
+    SnapshotSummary,
+)
 from ..models.media import DuplicateGroup
 from .scan_store import _default_db_path, ensure_dedup_index_schema
 
@@ -111,6 +121,7 @@ class ResultIndexStore:
                     total_pages=0,
                     index_status="stale",
                     task_id=None,
+                    summary=SnapshotSummary(),
                 )
 
             where_sql, params = _group_filter_sql(
@@ -136,15 +147,20 @@ class ResultIndexStore:
                 [*params, page_size, offset],
             )
             rows = await data_cursor.fetchall()
+            items = [IndexedGroup.from_row(row) for row in rows]
+            files_by_group = await _files_for_groups(conn, task_id, [item.group_id for item in items])
+            summary = await _snapshot_summary(conn, task_id)
             state = await self._state_on_connection(conn, task_id)
         return GroupPage(
-            items=[IndexedGroup.from_row(row) for row in rows],
+            items=items,
             total_count=total_count,
             page=page,
             page_size=page_size,
             total_pages=math.ceil(total_count / page_size) if total_count else 0,
             index_status=state.status,
             task_id=task_id,
+            summary=summary,
+            files_by_group=files_by_group,
         )
 
     async def get_group(self, task_id: str, group_id: str) -> IndexedGroupDetail | None:
@@ -189,6 +205,62 @@ class ResultIndexStore:
             )
             row = await cursor.fetchone()
         return IndexedFile.from_row(row) if row is not None else None
+
+    async def set_recommended_file(self, task_id: str | None, file_id: str) -> RecommendedFileChange | None:
+        """把文件设为所在组的保留版本，同步组的 recommended_file_id / 可释放空间与各文件的 is_recommended。
+
+        快照未就绪或文件不在快照里时返回 None，不改任何行。
+        """
+        normalized_file_id = str(file_id or "").strip()
+        if not normalized_file_id:
+            return None
+        async with self._connection() as conn:
+            resolved_task_id = await self._resolve_task_id(conn, task_id)
+            if resolved_task_id is None:
+                return None
+            await conn.execute("BEGIN")
+            try:
+                change = await self._apply_recommended_file(conn, resolved_task_id, normalized_file_id)
+            except sqlite3.Error:
+                await conn.rollback()
+                raise
+            if change is None or not change.changed:
+                await conn.rollback()
+            else:
+                await conn.commit()
+            return change
+
+    async def _apply_recommended_file(self, conn: Any, task_id: str, file_id: str) -> RecommendedFileChange | None:
+        state = await self._state_on_connection(conn, task_id)
+        if state.status != "ready":
+            return None
+        cursor = await conn.execute(
+            """
+            SELECT f.group_id, g.recommended_file_id, g.total_size, g.reclaimable_size, f.size_bytes
+            FROM dedup_result_files AS f
+            JOIN dedup_result_groups AS g ON g.task_id = f.task_id AND g.group_id = f.group_id
+            WHERE f.task_id = ? AND f.file_id = ?
+            LIMIT 1
+            """,
+            (task_id, file_id),
+        )
+        row = await cursor.fetchone()
+        if row is None:
+            return None
+        group_id = str(row["group_id"])
+        old_recommended_id = str(row["recommended_file_id"] or "")
+        if old_recommended_id == file_id:
+            return RecommendedFileChange(file_id, group_id, old_recommended_id, int(row["reclaimable_size"]), changed=False)
+        new_reclaimable_size = max(0, int(row["total_size"]) - int(row["size_bytes"]))
+        await conn.execute(
+            "UPDATE dedup_result_groups SET recommended_file_id = ?, reclaimable_size = ? WHERE task_id = ? AND group_id = ?",
+            (file_id, new_reclaimable_size, task_id, group_id),
+        )
+        await conn.execute(
+            "UPDATE dedup_result_files SET is_recommended = CASE WHEN file_id = ? THEN 1 ELSE 0 END WHERE task_id = ? AND group_id = ?",
+            (file_id, task_id, group_id),
+        )
+        return RecommendedFileChange(file_id, group_id, old_recommended_id, new_reclaimable_size, changed=True)
 
     async def mark_file_cleaned(self, task_id: str | None, file_id: str, *, plan_id: str) -> None:
         normalized_file_id = str(file_id or "").strip()
@@ -244,10 +316,7 @@ class ResultIndexStore:
                         )
                     else:
                         remaining_files = [IndexedFile.from_row(row) for row in remaining_rows]
-                        recommended_file = max(
-                            remaining_files,
-                            key=lambda item: (_indexed_file_quality_score(item), item.size),
-                        )
+                        recommended_file = _keep_after_clean(remaining_files, str(group_row["recommended_file_id"] or ""))
                         recommended_file_id = recommended_file.file_id
                         scores = [_indexed_file_quality_score(item) for item in remaining_files]
                         total_size = sum(item.size for item in remaining_files)
@@ -729,6 +798,60 @@ async def _write_stale_state(conn: Any, task_id: str) -> None:
         """,
         (task_id, now),
     )
+
+
+async def _snapshot_summary(conn: Any, task_id: str) -> SnapshotSummary:
+    """整份快照按 media_type 一次聚合（走 idx_dedup_groups_media），不读组明细进内存。
+
+    files 取组行 file_count 之和，与列表行展示的 file_count 同口径。
+    """
+    cursor = await conn.execute(
+        """
+        SELECT media_type, COUNT(*) AS group_count, COALESCE(SUM(file_count), 0) AS file_count,
+               COALESCE(SUM(reclaimable_size), 0) AS reclaimable_size
+        FROM dedup_result_groups
+        WHERE task_id = ?
+        GROUP BY media_type
+        """,
+        (task_id,),
+    )
+    rows = await cursor.fetchall()
+    by_media_type = {str(row["media_type"]): int(row["group_count"]) for row in rows}
+    return SnapshotSummary(
+        groups=sum(by_media_type.values()),
+        files=sum(int(row["file_count"]) for row in rows),
+        reclaimable_size=sum(int(row["reclaimable_size"]) for row in rows),
+        by_media_type=by_media_type,
+    )
+
+
+def _keep_after_clean(remaining: Sequence[IndexedFile], current_keep_id: str) -> IndexedFile:
+    """清理后的保留版本：当前保留版本还在就不动（可能是用户手选的），被清掉了才按评分 + 体积重选。"""
+    for item in remaining:
+        if item.file_id == current_keep_id:
+            return item
+    return max(remaining, key=lambda item: (_indexed_file_quality_score(item), item.size))
+
+
+async def _files_for_groups(conn: Any, task_id: str, group_ids: Sequence[str]) -> dict[str, tuple[IndexedFile, ...]]:
+    """一次取出本页各组的文件（≤100 组），排序与 get_group 一致。"""
+    if not group_ids:
+        return {}
+    placeholders = ", ".join("?" for _ in group_ids)
+    cursor = await conn.execute(
+        f"""
+        SELECT *
+        FROM dedup_result_files
+        WHERE task_id = ? AND group_id IN ({placeholders})
+        ORDER BY group_id ASC, file_id ASC
+        """,
+        (task_id, *group_ids),
+    )
+    grouped: dict[str, list[IndexedFile]] = {}
+    for row in await cursor.fetchall():
+        indexed = IndexedFile.from_row(row)
+        grouped.setdefault(indexed.group_id, []).append(indexed)
+    return {group_id: tuple(files) for group_id, files in grouped.items()}
 
 
 async def _count_snapshot_rows(conn: Any, task_id: str) -> tuple[int, int]:

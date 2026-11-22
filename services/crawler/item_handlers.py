@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from core.logging import get_biz_logger
+from services.crawler.created_at_sql import created_within_hours
 
 biz = get_biz_logger(__name__)
 
@@ -46,9 +47,9 @@ async def home_json(
     where_clauses: list[str] = []
     params: list[Any] = []
     if range == "24h":
-        where_clauses.append("created_at >= datetime('now', '-24 hours')")
+        where_clauses.append(created_within_hours("created_at", 24))
     elif range == "7d":
-        where_clauses.append("created_at >= datetime('now', '-7 days')")
+        where_clauses.append(created_within_hours("created_at", 24 * 7))
     if source:
         params.append(source)
         where_clauses.append(f"source = ${len(params)}")
@@ -143,3 +144,13 @@ async def cover(
     query_service: Any,
 ) -> Any:
     return await query_service.cover(request=request, item_id=item_id)
+
+
+async def preview(
+    *,
+    request: Any | None = None,
+    item_id: int | str,
+    url: str,
+    query_service: Any,
+) -> Any:
+    return await query_service.preview(request=request, item_id=item_id, url=url)

@@ -9,6 +9,8 @@ const props = defineProps<{
   label: string
   modelValue: string
   options: { value: string; label: string }[]
+  /** 默认值；只有偏离默认才显示「已设置」态（排序这类永远有值的筛选默认态不点亮） */
+  defaultValue?: string
 }>()
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
 
@@ -18,7 +20,7 @@ const buttonRef = ref<HTMLButtonElement | null>(null)
 const instanceId = ++filterChipIdSeq
 const buttonId = `filter-chip-${instanceId}-button`
 const listboxId = `filter-chip-${instanceId}-listbox`
-const hasValue = computed(() => props.modelValue !== '')
+const hasValue = computed(() => props.modelValue !== (props.defaultValue ?? ''))
 
 function onDocClick(e: MouseEvent): void {
   if (!rootRef.value) return
@@ -138,8 +140,8 @@ function onListKeydown(e: KeyboardEvent): void {
       @click="toggleMenu"
       @keydown="onButtonKeydown"
     >
-      <span>{{ label }}：{{ currentLabel() }}</span>
-      <Icon name="caret" :size="14" />
+      <span class="chip-label">{{ label }}</span> <span class="chip-value">{{ currentLabel() }}</span>
+      <Icon name="caret" :size="12" />
     </button>
     <!-- 显隐用 v-if + 纯 CSS 动画；不再用 <Transition>，避免与旧版页面 .popover{display:none}/.filter-chip.open 切换相互作用导致卡在 enter-from(opacity:0) -->
     <div
@@ -171,22 +173,57 @@ function onListKeydown(e: KeyboardEvent): void {
 .filter-chip {
   position: relative;
 }
-.chip-btn {
+/* 幽灵胶囊：默认态不抢眼；只有偏离默认值（has-value）才点亮（浅底 + accent 圆点）。
+   类名重复提特异度，避免被 legacy 页面根的 `button { background:none; border:none }` 重置盖掉。 */
+.chip-btn.chip-btn {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-2);
-  height: 32px;
-  padding: 0 var(--space-3);
-  background: var(--surface-1);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  font-size: var(--fs-sm);
-  color: var(--text);
+  gap: 6px;
+  height: 36px;
+  padding: 0 12px;
+  font: inherit;
+  font-size: var(--fs-base);
+  white-space: nowrap;
+  color: var(--m-text-2, var(--muted));
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  transition:
+    background var(--motion-fast) var(--easing),
+    color var(--motion-fast) var(--easing);
 }
-.chip-btn:hover,
-.is-open .chip-btn {
-  background: var(--surface-2);
-  border-color: var(--border-strong);
+.chip-btn.chip-btn:hover,
+.is-open .chip-btn.chip-btn {
+  color: var(--m-text, var(--text));
+  background: var(--m-fill-2, var(--surface-2));
+}
+.chip-btn .chip-value {
+  color: var(--m-text-3, var(--faint));
+}
+.has-value .chip-btn.chip-btn {
+  color: var(--m-text, var(--text));
+  background: var(--m-fill-2, var(--surface-2));
+  border-color: var(--m-line, var(--border));
+}
+.has-value .chip-btn .chip-value {
+  color: var(--m-text, var(--text));
+}
+.has-value .chip-btn::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 8px var(--accent);
+}
+.chip-btn :deep(svg) {
+  opacity: 0.6;
+  flex-shrink: 0;
+}
+.chip-btn.chip-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 .popover {
   position: absolute;

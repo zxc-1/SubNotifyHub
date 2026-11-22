@@ -74,6 +74,19 @@ export function isScanIndeterminate(status: ScanStatus | null | undefined): bool
   return !status.total || status.total <= 0
 }
 
+/** STRM 的「文件名」是 MediaHelp 播放 URL，可读文件名在它的 fileName 参数里；不是这种 URL 时返回 null */
+export function extractMediaHelpFileName(value: unknown): string | null {
+  const raw = String(value ?? '').trim()
+  if (!raw || !raw.includes('fileName=')) return null
+  const query = raw.includes('?') ? raw.slice(raw.indexOf('?') + 1) : raw
+  try {
+    const fileName = new URLSearchParams(query).get('fileName')?.trim()
+    return fileName || null
+  } catch {
+    return null
+  }
+}
+
 export function matchTypeLabel(matchType: string | null | undefined): string {
   if (matchType === 'exact') return '完全相同'
   if (matchType === 'media_id') return '同一作品'

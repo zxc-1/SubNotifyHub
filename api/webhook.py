@@ -15,6 +15,7 @@ from core.exceptions.base import ValidationError as AppValidationError
 from core.logging import get_biz_logger, get_trace_id
 from core.webhook_security import get_remote_ip, secret_matches, verify_emby_webhook
 from notifier.worker import NotificationWorker
+from services.dedup.services.ingest_monitor_hook import schedule_ingest_monitor
 
 biz = get_biz_logger(__name__)
 router = APIRouter()
@@ -205,6 +206,8 @@ async def emby_webhook(request: Request) -> JSONResponse:
             条目ID=str(result.item_id or ""),
             条目名称=str(result.item_name or "")[:120],
         )
+        # 新入库事件另交给入库监控在后台判重；不等待、不抛异常，不影响上面的通知入队。
+        schedule_ingest_monitor(payload)
         return success_response(data={"status": "ACCEPTED", "item_id": result.item_id})
 
 

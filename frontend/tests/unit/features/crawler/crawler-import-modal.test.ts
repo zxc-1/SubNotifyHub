@@ -46,6 +46,7 @@ vi.mock('@/features/crawler/api', () => ({
 const CrawlerImportModal = (
   await import('@/features/crawler/components/CrawlerImportModal.vue')
 ).default
+const { useCrawlerStore } = await import('@/features/crawler/store')
 
 function mountModal() {
   setActivePinia(createPinia())
@@ -145,6 +146,20 @@ describe('CrawlerImportModal 状态机', () => {
     vi.useRealTimers()
   })
 
+  it('弹窗开关同步到 store.importModalOpen，供全局浮岛避让', async () => {
+    const wrapper = mountModal()
+    const store = useCrawlerStore()
+    await flushPromises()
+    expect(store.importModalOpen).toBe(true)
+
+    await wrapper.setProps({ open: false })
+    expect(store.importModalOpen).toBe(false)
+
+    await wrapper.setProps({ open: true })
+    wrapper.unmount()
+    expect(store.importModalOpen).toBe(false)
+  })
+
   it('说明导入入口支持当前 public.db、旧 nsfw.db 和 CSV', () => {
     const wrapper = mountModal()
 
@@ -178,6 +193,49 @@ describe('CrawlerImportModal 状态机', () => {
     const text = wrapper.text()
     expect(text).toContain('3')
     expect(text).toContain('5')
+  })
+
+  // 旧后端不报 flags_missing_rows，新增 / 更新都是 0 时照样整库备份再补标记：按钮和提示照实说
+  it('后端没报缺标记数、也没有要新增或更新的行时，提示只补标记、仍会先备份整库', async () => {
+    const wrapper = mountModal()
+    await selectFileWithPreview(wrapper, previewFixture({ insert_rows: 0, update_rows: 0, skip_rows: 7, stale_rows: 0, conflict_rows: 0 }))
+
+    expect(wrapper.get('[data-test="import-state"]').text()).toContain('previewReady')
+    expect(wrapper.get('[data-test="import-confirm"]').text()).toBe('仍要导入')
+    expect(wrapper.get('[data-test="import-confirm"]').attributes('disabled')).toBeUndefined()
+    expect(wrapper.get('.im-foot-hint').text()).toBe('没有要新增或更新的行，导入只会补齐缺失的标记，但仍会先备份整个库')
+  })
+
+  // 重新导入同一份导出：41 万行全是跳过、也不缺标记，后端不会备份也不会写，确认没有意义
+  it('新增、更新、缺标记都是 0 时说明库已是最新，确认按钮禁用', async () => {
+    const wrapper = mountModal()
+    await selectFileWithPreview(wrapper, previewFixture({ insert_rows: 0, update_rows: 0, skip_rows: 7, flags_missing_rows: 0 }))
+
+    const confirm = wrapper.get('[data-test="import-confirm"]')
+    expect(confirm.text()).toBe('无需导入')
+    expect(confirm.attributes('disabled')).toBeDefined()
+    expect(wrapper.get('.im-foot-hint').text()).toBe('库里已经是最新：没有要新增、更新或补标记的行')
+    await confirm.trigger('click')
+    await flushPromises()
+    expect(imports.apply).not.toHaveBeenCalled()
+  })
+
+  it('只缺标记时，按钮和提示写明要补几篇、写入前会先备份', async () => {
+    const wrapper = mountModal()
+    await selectFileWithPreview(wrapper, previewFixture({ insert_rows: 0, update_rows: 0, skip_rows: 7, flags_missing_rows: 1200 }))
+
+    const confirm = wrapper.get('[data-test="import-confirm"]')
+    expect(confirm.text()).toBe('补齐 1,200 篇的标记')
+    expect(confirm.attributes('disabled')).toBeUndefined()
+    expect(wrapper.get('.im-foot-hint').text()).toBe('没有要新增或更新的行，1,200 篇缺标记，写入会补上；写入前会先备份现有库')
+  })
+
+  it('有要写入的行时按钮写行数，提示照旧', async () => {
+    const wrapper = mountModal()
+    await selectFileWithPreview(wrapper, previewFixture({ insert_rows: 1200, update_rows: 34, skip_rows: 7, stale_rows: 0, conflict_rows: 0 }))
+
+    expect(wrapper.get('[data-test="import-confirm"]').text()).toBe('确认导入 1,234 行')
+    expect(wrapper.get('.im-foot-hint').text()).toBe('写入前会先备份现有库')
   })
 
   it('preview 返回 errors 进入 previewBlocked，确认按钮禁用', async () => {
@@ -314,6 +372,27 @@ describe('CrawlerImportModal 状态机', () => {
     expect(wrapper.get('[data-test="import-elapsed"]').text()).toMatch(/\d/)
     // committing 文案带确定感提示
     expect(wrapper.text()).toContain('大库需数十秒')
+    vi.useRealTimers()
+  })
+
+  it('写入时后端报 analyzing，阶段线停在「分析」，不再挂在「读取」', async () => {
+    // 后端先在写事务里算出要写什么（42 万行库约 18 秒）再决定备份 / 写入，这段报 analyzing。
+    vi.useFakeTimers()
+    const wrapper = mountModal()
+    await selectFileWithPreview(wrapper, previewFixture())
+
+    imports.apply.mockResolvedValueOnce(jobFixture({ status: 'queued' }))
+    imports.jobStatus.mockResolvedValue(jobFixture({ status: 'running', phase: 'analyzing' }))
+
+    await wrapper.get('[data-test="import-confirm"]').trigger('click')
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(2000)
+    await flushPromises()
+
+    const steps = wrapper.findAll('.im-phases li')
+    expect(steps.map((li) => li.text())).toEqual(['提交', '读取', '分析', '备份', '写入'])
+    expect(steps.map((li) => li.classes().find((c) => c.startsWith('is-')))).toEqual(['is-done', 'is-done', 'is-current', 'is-todo', 'is-todo'])
+    expect(wrapper.text()).toContain('正在分析')
     vi.useRealTimers()
   })
 

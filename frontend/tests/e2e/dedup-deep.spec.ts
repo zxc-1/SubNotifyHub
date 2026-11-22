@@ -35,7 +35,7 @@ const GROUP_DETAIL = {
 }
 
 test.describe('admin_dedup 深度交互', () => {
-  test('重复组抽屉可加白/推荐/清理，规则弹窗可应用/删除模板', async ({ page }) => {
+  test('重复组抽屉可改保留版本 / 预览后清理，规则弹窗可应用/删除模板', async ({ page }) => {
     test.setTimeout(60_000)
     await authAndMock(page)
 
@@ -113,7 +113,15 @@ test.describe('admin_dedup 深度交互', () => {
           success: true,
           data: {
             plan_id: 'plan-e2e',
-            items: payload.file_ids.map((fileId: string) => ({ file_id: fileId, allowed: true, status: 'planned' })),
+            items: payload.file_ids.map((fileId: string) => ({
+              file_id: fileId,
+              allowed: true,
+              status: 'planned',
+              remote_action: 'trash',
+              local_action: 'none',
+              warnings: [],
+              size_bytes: 1000,
+            })),
             summary: { executable_items: payload.file_ids.length, blocked_items: 0 },
           },
         }),
@@ -187,24 +195,17 @@ test.describe('admin_dedup 深度交互', () => {
     await expect(drawer).toBeVisible()
     await expect(drawer).toContainText('Duplicate Movie 4K')
 
-    await drawer
-      .locator('.dedup-file-row[data-file-id="file-drop"]')
-      .getByRole('button', { name: '设为推荐' })
-      .click()
+    // 版本对比表：每列一个版本，列头「保留」单选（原「设为推荐」）
+    const dropColumn = drawer.locator('.vc-head[data-file-id="file-drop"]')
+    await dropColumn.getByRole('button', { name: /保留/ }).click()
     await expect.poll(() => recommended, { timeout: 5_000 }).toContainEqual({
       fileId: 'file-drop',
       method: 'POST',
       taskId: 'scan-1',
     })
-    await drawer.locator('.dedup-file-row[data-file-id="file-drop"] .file-check').click()
-    await expect(drawer.getByRole('button', { name: '清理选中' })).toBeEnabled()
-    await drawer.getByRole('button', { name: '清理选中' }).click()
-    await expect(page.getByRole('heading', { name: /清理选中/ })).toBeVisible()
-    await page
-      .locator('.modal')
-      .filter({ hasText: '清理选中' })
-      .getByRole('button', { name: '清理', exact: true })
-      .click()
+    // 非保留版本默认勾选清理；先预览计划，确认前不改动文件
+    await expect(dropColumn.locator('.file-check')).toBeChecked()
+    await drawer.getByRole('button', { name: '预览清理…' }).click()
     await expect
       .poll(() => cleanPayloads, { timeout: 5_000 })
       .toContainEqual({
@@ -213,7 +214,12 @@ test.describe('admin_dedup 深度交互', () => {
         local_action: 'quarantine',
         task_id: 'scan-1',
       })
+    await expect(drawer.getByRole('heading', { name: '清理预览' })).toBeVisible()
+    await expect(drawer.locator('.pv-row[data-file-id="file-drop"]')).toContainText('移入 115 回收站')
+    expect(cleanPayloads).not.toContainEqual({ plan_id: 'plan-e2e' })
+    await drawer.getByRole('button', { name: '清理 1 个文件' }).click()
     await expect.poll(() => cleanPayloads, { timeout: 5_000 }).toContainEqual({ plan_id: 'plan-e2e' })
+    await expect(page.getByText('已清理 1 个文件')).toBeVisible({ timeout: 5_000 })
     await drawer.getByRole('button', { name: '关闭' }).click()
     await expect(page.locator('.drawer')).toHaveCount(0)
 

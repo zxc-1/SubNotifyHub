@@ -367,13 +367,18 @@ async def _rebuild_notifier(app: Any, current_settings: Any, changed_keys: List[
 
             inject_telegram_caller(registry, current_settings)
         hooked = HookedNotifier(build_base_notifier(current_settings, registry=registry), on_sent)
-        retarget = getattr(getattr(app.state, "notifier", None), "retarget", None)
+        previous = getattr(app.state, "notifier", None)
+        retarget = getattr(previous, "retarget", None)
         if callable(retarget):
-            # 另起一个聚合器的话，旧的那个攒的几集会按自己的定时发到旧渠道，退出时也没人发它的缓冲。
-            # 窗口改成 0 也留着它：之后的通知直接透传。
+            # 另起一个聚合器的话，旧的攒的几集要么提前发掉（一组拆成两条），要么发到旧渠道（改了 TG_CHAT_ID 还发到旧群）。
+            # 留着它只换下游渠道；窗口改成 0 也留着：之后的通知直接透传，攒着的几集按原定时间发到新渠道，退出时照样排空。
             retarget(hooked)
         else:
-            app.state.notifier = build_notifier(current_settings, downstream=hooked, task_registry=getattr(app.state, "task_registry", None))
+            replacement = build_notifier(current_settings, downstream=hooked, task_registry=getattr(app.state, "task_registry", None))
+            close = getattr(previous, "aclose", None)
+            if callable(close):
+                await close()
+            app.state.notifier = replacement
         if ctx is not None:
             ctx.notifier = app.state.notifier
             _expose_ctx_best_effort(

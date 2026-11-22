@@ -295,8 +295,8 @@ async def _deadletter_one_merged_notification(dl_dir: Path, tg: _FakeTelegram) -
     try:
         await aggregator.send(_episode(1))
         await aggregator.send(_episode(2))
-        # 不等合并窗口：立即把攒着的这一组发出去
-        await aggregator.flush_pending()
+        # 不等合并窗口：关闭时立即把攒着的这一组发出去
+        await aggregator.aclose(timeout=2)
     finally:
         await registry.shutdown(timeout=2)
 
@@ -307,16 +307,20 @@ async def test_merged_notification_deadletter_keeps_only_the_unsent_part(dl_dir:
 
     await _deadletter_one_merged_notification(dl_dir, tg)
 
-    assert len(tg.calls) == 2
+    assert len(tg.calls) == 2, "前面那段已经发出去了，不能自动重发"
     [record] = _deadletters(dl_dir)
     assert record["reason"] == "aggregate_delivery_unknown"
-    assert record["kind"] == "aggregate"
+    assert record["kind"] == "aggregate_notification"
     assert record["partial_sent"] is True
-    assert "批量入库" in record["original_payload"]["text"]
-    assert "批量入库" not in record["payload"]["text"]
-    assert "👥 演员" in record["payload"]["text"]
-    assert record["payload"]["display_title"] == record["original_payload"]["display_title"]
-    assert record["payload"]["prefer_text_only"] is True
+    # 恢复格式不变：schema / delivery_id 照旧，只有 content 换成剩下的部分；整条成品在 original_payload
+    rest, whole = record["payload"], record["original_payload"]
+    assert rest["schema"] == whole["schema"] == "notification_content.v1"
+    assert rest["delivery_id"] == whole["delivery_id"]
+    assert "批量入库" in whole["content"]["text"]
+    assert "批量入库" not in rest["content"]["text"]
+    assert "👥 演员" in rest["content"]["text"]
+    assert rest["content"]["display_title"] == whole["content"]["display_title"]
+    assert rest["content"]["prefer_text_only"] is True
     assert any("没发出去的通知" in r.getMessage() and "剩下的部分" in r.getMessage() for r in caplog.records)
 
 
@@ -429,7 +433,7 @@ async def test_a_send_cancelled_after_the_first_part_keeps_the_rest_and_propagat
 
 @pytest.mark.asyncio
 async def test_merged_notification_cancelled_mid_send_keeps_only_the_rest(dl_dir: Path) -> None:
-    # 退出时 flush_pending 有时限（bootstrap 8 秒）：超时取消正在发的这一组，前面的分段已经在群里了
+    # 退出时 aclose 有时限（bootstrap 8 秒）：到点取消正在发的这一组，前面的分段已经在群里了
     from core.task_registry import TaskRegistry
     from notifier.notifiers.aggregator import AggregatingNotifier
 
@@ -439,9 +443,7 @@ async def test_merged_notification_cancelled_mid_send_keeps_only_the_rest(dl_dir
     try:
         await aggregator.send(_episode(1))
         await aggregator.send(_episode(2))
-        # wait_for 只有里面真的被取消（取消没被吞掉）才报超时
-        with pytest.raises(TimeoutError):
-            await asyncio.wait_for(aggregator.flush_pending(), timeout=0.2)
+        await asyncio.wait_for(aggregator.aclose(timeout=0.2), timeout=2)
     finally:
         await registry.shutdown(timeout=2)
 
@@ -450,9 +452,10 @@ async def test_merged_notification_cancelled_mid_send_keeps_only_the_rest(dl_dir
     # 正在发的那一段说不准到没到：按送达不明记，补发前要先去 TG 核对
     assert record["reason"] == "aggregate_delivery_unknown"
     assert record["partial_sent"] is True
-    assert "被取消" in record["error"]
-    assert "批量入库" in record["original_payload"]["text"]
-    assert "批量入库" not in record["payload"]["text"] and "👥 演员" in record["payload"]["text"]
+    # 合并通知的死信不抄异常正文，只记类型
+    assert record["payload"]["failure"]["error_type"] == "RetryableNotifyError"
+    assert "批量入库" in record["original_payload"]["content"]["text"]
+    assert "批量入库" not in record["payload"]["content"]["text"] and "👥 演员" in record["payload"]["content"]["text"]
 
 
 @pytest.mark.asyncio

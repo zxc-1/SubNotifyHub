@@ -181,7 +181,7 @@ class CompositeNotifier(Notifier):
     ) -> Tuple[str, float]:
         """并行时用：被取消时记下原来的 CancelledError。
 
-        gather 交回来（或往外抛）的是它自己新建的 CancelledError，渠道挂在原来那个上的「剩下的部分」会丢。
+        往外抛的是调用方自己的 CancelledError（或 gather 交回来的新异常），渠道挂在原来那个上的「剩下的部分」会丢。
         """
         try:
             return await self._send_one(n, content)
@@ -189,23 +189,36 @@ class CompositeNotifier(Notifier):
             cancels[index] = cancelled
             raise
 
-    def _parallel_tasks(self, content: NotificationContent, cancels: dict[int, asyncio.CancelledError]) -> tuple[list[asyncio.Task], dict[asyncio.Task, str]]:
+    async def _parallel_tasks(
+        self, content: NotificationContent, cancels: dict[int, asyncio.CancelledError]
+    ) -> tuple[list[asyncio.Task], dict[asyncio.Task, str]]:
         tasks: list[asyncio.Task] = []
         task_names: dict[asyncio.Task, str] = {}
-        for index, notifier in enumerate(self._notifiers):
-            name = self._channel_name(notifier)
-            task = create_task_logged(self._send_one_noting_cancel(notifier, content, index, cancels), name=f"notify:{name}")
-            tasks.append(task)
-            task_names[task] = name
+        try:
+            for index, notifier in enumerate(self._notifiers):
+                name = self._channel_name(notifier)
+                task = create_task_logged(self._send_one_noting_cancel(notifier, content, index, cancels), name=f"notify:{name}")
+                tasks.append(task)
+                task_names[task] = name
+        except BaseException:
+            # 只建好了一部分就失败：调用方会当这条没发出去，已经建好的渠道不能留在后台接着发
+            if await self._cancel_pending_parallel_tasks(set(tasks), task_names):
+                raise asyncio.CancelledError from None
+            raise
         return tasks, task_names
 
-    @staticmethod
-    async def _gather_parallel(tasks: list[asyncio.Task], cancels: dict[int, asyncio.CancelledError]) -> list[object]:
+    async def _gather_parallel(
+        self, tasks: list[asyncio.Task], task_names: dict[asyncio.Task, str], cancels: dict[int, asyncio.CancelledError]
+    ) -> list[object]:
+        gathered = asyncio.gather(*tasks, return_exceptions=True)
         try:
-            return list(await asyncio.gather(*tasks, return_exceptions=True))
+            # shield：调用方被取消时由下面统一取消渠道并等它们收完尾，再被取消也不打断收尾
+            return list(await asyncio.shield(gathered))
         except asyncio.CancelledError as cancelled:
-            # worker 被取消（强制停止）：往外抛的是 gather 新建的 CancelledError。只有一个真渠道时，它记下的「剩下的部分」
-            # 就是整条通知剩下的（有别的真渠道时 _send_with_limit 已经去掉了）：挂到往外抛的这个上，worker 据此只记剩下的部分
+            # 调用方被取消（worker 强制停止、合并通知到点退出）：渠道都收完尾才往外抛，调用方记死信后不会有渠道再发一次
+            await self._cancel_pending_parallel_tasks(set(tasks), task_names)
+            # 只有一个真渠道时，它记下的「剩下的部分」就是整条通知剩下的（有别的真渠道时 _send_with_limit 已经去掉了）：
+            # 挂到往外抛的这个上，worker 据此只记剩下的部分
             for original in cancels.values():
                 carry_unsent_remainder(original, cancelled)
             raise
@@ -250,6 +263,29 @@ class CompositeNotifier(Notifier):
         if failures and not self._real(sent):
             self._raise_failure(sent, failures)
 
+    async def _cancel_pending_parallel_tasks(self, pending: set[asyncio.Task], task_names: dict[asyncio.Task, str]) -> bool:
+        """取消还没结束的渠道任务，等它们都收完尾；返回等的时候调用方有没有又被取消。
+
+        收尾套了 shield：调用方再被取消也不打断渠道的收尾，免得收尾到一半的渠道在后台接着发。
+        """
+        for task in pending:
+            try:
+                if not task.done() and not task.cancelling():
+                    task.cancel()
+            except (RuntimeError, ValueError) as e:
+                biz.detail(f"取消通知任务失败 - task={task_names.get(task, '')}, 原因={type(e).__name__}")
+        if not pending:
+            return False
+        cleanup = asyncio.gather(*pending, return_exceptions=True)
+        interrupted = False
+        while not cleanup.done():
+            try:
+                await asyncio.shield(cleanup)
+            except asyncio.CancelledError:
+                interrupted = True
+        cleanup.result()
+        return interrupted
+
     def _finish_parallel_require_all(self, sent: list[str], failures: list[tuple[str, BaseException]]) -> None:
         if failures:
             biz.fail(
@@ -261,9 +297,9 @@ class CompositeNotifier(Notifier):
 
     async def _send_parallel(self, content: NotificationContent) -> None:
         cancels: dict[int, asyncio.CancelledError] = {}
-        tasks, task_names = self._parallel_tasks(content, cancels)
+        tasks, task_names = await self._parallel_tasks(content, cancels)
         # 一个渠道失败也不取消其它渠道：取消发到一半的请求就说不准它有没有发出去；每个渠道都有自己的时限
-        results = await self._gather_parallel(tasks, cancels)
+        results = await self._gather_parallel(tasks, task_names, cancels)
         if not self._require_all:
             self._warn_parallel_task_exceptions(results)
         sent, failures = self._collect_parallel_results(tasks, task_names, results, cancels)

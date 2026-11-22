@@ -136,7 +136,7 @@ def test_scheduler_notify_failure_marks_run_failed_instead_of_success() -> None:
         async def scan_callback(*, target: str, incremental: bool) -> str:  # noqa: ARG001
             return "scan-task-notify-fail"
 
-        async def notify_callback(*, task_id: str | None, result: str) -> None:  # noqa: ARG001
+        async def notify_callback(*, task_id: str | None, result: str, detail: str, clean_report: Any) -> None:  # noqa: ARG001
             raise RuntimeError("notify transport unavailable")
 
         scheduler = DedupScheduler(scan_callback=scan_callback, notify_callback=notify_callback)
@@ -168,8 +168,8 @@ def test_global_scheduler_uses_default_callbacks_when_created_without_arguments(
         async def clean_callback(*, task_id: str, mode: str) -> None:
             seen["clean"] = {"task_id": task_id, "mode": mode}
 
-        async def notify_callback(*, task_id: str | None, result: str) -> None:
-            seen["notify"] = {"task_id": task_id, "result": result}
+        async def notify_callback(*, task_id: str | None, result: str, detail: str, clean_report: Any) -> None:
+            seen["notify"] = {"task_id": task_id, "result": result, "detail": detail, "clean_report": clean_report}
 
         scheduler_module.reset_scheduler()
         monkeypatch.setattr(scheduler_module, "_default_scan_callback", scan_callback)
@@ -188,7 +188,7 @@ def test_global_scheduler_uses_default_callbacks_when_created_without_arguments(
             status = await scheduler.get_status()
             assert seen["scan"] == {"target": "emby", "incremental": False}
             assert seen["clean"] == {"task_id": "scan-task-1", "mode": "trash"}
-            assert seen["notify"] == {"task_id": "scan-task-1", "result": "success"}
+            assert seen["notify"] == {"task_id": "scan-task-1", "result": "success", "detail": "", "clean_report": None}
             assert status.successful_runs == 1
             assert status.last_run_task_id == "scan-task-1"
         finally:
@@ -308,9 +308,10 @@ def test_default_clean_callback_uses_provenance_plan_executor_not_legacy_batch_c
     _run(_go())
 
 
-def test_default_clean_callback_rejects_blocked_plan_before_execution(monkeypatch) -> None:
+def test_default_clean_callback_never_executes_a_plan_without_cleanable_files(monkeypatch) -> None:
     async def _go() -> None:
         from services.dedup.services import scheduler as scheduler_module
+        from services.dedup.services.scheduled_clean import ScheduledCleanEntry
 
         class _Scanner:
             async def get_duplicate_groups(self, task_id: str):
@@ -336,8 +337,10 @@ def test_default_clean_callback_rejects_blocked_plan_before_execution(monkeypatc
         monkeypatch.setattr("services.dedup.services.clean_plan_service.get_clean_plan_service", lambda: _PlanService())
         monkeypatch.setattr("services.dedup.services.clean_executor.get_clean_executor", lambda: _Executor())
 
-        with pytest.raises(RuntimeError, match="scheduled clean plan contains blocked files: source-1"):
-            await scheduler_module._default_clean_callback(task_id="task-blocked", mode="trash")
+        report = await scheduler_module._default_clean_callback(task_id="task-blocked", mode="trash")
+
+        assert (report.selected, report.cleaned, report.failed) == (1, 0, ())
+        assert report.skipped == (ScheduledCleanEntry(file_id="source-1", name="source-1", reason="NAS 本地文件不支持自动清理，需要手动删除"),)
 
     _run(_go())
 

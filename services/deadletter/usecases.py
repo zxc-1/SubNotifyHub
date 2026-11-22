@@ -5,7 +5,7 @@
 不会补发错的那一条。已处理（补发过或标记过）记在 KV 里，到期和死信文件的保留期一起过期。
 
 补发和 tools.replay_deadletter 的规则一致：
-- 合并通知（kind=aggregate）：记的是渲染好的成品，按当前配置建渠道直接发（不再合并、不去重）
+- 合并通知（kind=aggregate_notification）：payload.content 是渲染好的成品，按当前配置建渠道直接发（不再合并、不去重）
 - Emby 回调：原样放回通知队列重新处理；直接推送的通知内容（如 MediaHelp）按通知内容放回队列
 - 都不查入队去重：要补发说明人已经确认没收到
 - 补发时又超时 / 5xx：可能已经到了，记成「补发结果不明」，仍算待处理，再点补发要先去 TG 核对
@@ -25,8 +25,9 @@ from pydantic import ValidationError
 
 from core.exceptions.base import AppException
 from core.logging import get_biz_logger
+from notifier.aggregation_delivery import AGGREGATION_DEADLETTER_KIND, content_from_deadletter, recovery_content
 from notifier.errors import is_delivery_unknown, unsent_remainder
-from notifier.worker_deadletter import is_webhook_payload
+from notifier.worker_deadletter import _append_deadletter, is_webhook_payload
 from settings.runtime import get_settings
 
 biz = get_biz_logger(__name__)
@@ -43,13 +44,18 @@ REPLAY_NONE = "none"
 
 # 可能已经送到 TG 的：补发前要先去 TG 核对，免得发出第二条
 _MAYBE_DELIVERED = {"delivery_unknown", "aggregate_delivery_unknown", "worker_cancelled_in_flight"}
+# 服务停止时合并通知的死信：已经开始发（attempts>0）就说不准有没有送到，还没开始发（attempts=0）就是没发
+_STOPPED_AGGREGATE = {"aggregate_cancelled", "aggregate_shutdown"}
+_STOPPED_AGGREGATE_SENDING_TEXT = "服务停止时合并通知正在发或在等重试：可能已经送到，先去 TG 核对"
 _REASON_TEXT = {
     "delivery_unknown": "送达不明（5xx 或超时）：可能已经送到，先去 TG 核对",
     "worker_cancelled_in_flight": "服务停止时正在处理：可能已经送到，先去 TG 核对",
     "worker_stopped_queued": "服务停止时还在队列里，没发出去",
     "aggregate_delivery_unknown": "合并通知送达不明：可能已经送到，先去 TG 核对",
-    "aggregate_flush_failed": "合并通知没发出去",
-    "aggregate_flush_cancelled": "服务停止时合并通知还没发",
+    "aggregate_non_retryable": "合并通知没发出去（不会自动重试）",
+    "aggregate_max_retries_exceeded": "合并通知重试次数用完仍没发出去",
+    "aggregate_cancelled": "服务停止时合并通知还没发",
+    "aggregate_shutdown": "服务停止时合并通知还没发",
     "max_retries_exceeded": "重试次数用完仍没发出去",
     "handler_non_retryable": "处理失败（不会自动重试）",
     "queue_full_no_wait": "通知队列满了，没入队",
@@ -73,7 +79,6 @@ CODE_PARTIALLY_RESENT = "DEADLETTER_PARTIALLY_RESENT"
 _ACTION_RESEND_UNKNOWN = "resend_unknown"
 # 补发又只发出去一部分：剩下的另记一条新死信，原来那条就算处理完了
 _ACTION_PARTIALLY_RESENT = "partially_resent"
-_UNSENT_STR_LIMIT = 20000
 _RESEND_UNKNOWN_NOTE = "；上次补发结果不明（超时或 5xx），可能已经送到，先去 TG 核对"
 # 原因本来就写了「可能已经送到，先去 TG 核对」的，只补一句，不重复
 _RESEND_UNKNOWN_NOTE_SHORT = "；上次补发结果也不明（超时或 5xx）"
@@ -158,8 +163,15 @@ def _find(record_id: str) -> dict[str, Any]:
     return rec
 
 
+def _is_aggregate(rec: dict[str, Any]) -> bool:
+    return str(rec.get("kind") or "") == AGGREGATION_DEADLETTER_KIND
+
+
 def _title(rec: dict[str, Any]) -> str:
     payload = rec.get("payload") if isinstance(rec.get("payload"), dict) else {}
+    if _is_aggregate(rec) and isinstance(payload.get("content"), dict):
+        # 合并通知的成品在 payload.content 里
+        payload = payload["content"]
     item = payload.get("Item") or payload.get("item") or {}
     item_name = item.get("Name") or item.get("name") if isinstance(item, dict) else ""
     for value in (payload.get("display_title"), payload.get("series_name"), rec.get("item_name"), item_name):
@@ -173,7 +185,7 @@ def _replay_mode(rec: dict[str, Any]) -> str:
     payload = rec.get("payload")
     if not isinstance(payload, dict):
         return REPLAY_NONE
-    if str(rec.get("kind") or "") == REPLAY_AGGREGATE:
+    if _is_aggregate(rec):
         return REPLAY_AGGREGATE
     if is_webhook_payload(payload):
         return REPLAY_WEBHOOK
@@ -213,21 +225,32 @@ def _plain_error(text: object, limit: int) -> str:
     return " ".join(_HTML_TAG.sub(" ", str(text or "")).split())[:limit]
 
 
-def _resend_unknown_note(reason: str) -> str:
-    return _RESEND_UNKNOWN_NOTE_SHORT if reason in _MAYBE_DELIVERED else _RESEND_UNKNOWN_NOTE
+def _attempts(rec: dict[str, Any]) -> int:
+    return int(rec.get("attempts") or 0) if str(rec.get("attempts") or "0").isdigit() else 0
+
+
+def _reason_text(reason: str, attempts: int) -> tuple[str, bool]:
+    """(给人看的原因, 是否可能已经送到)。"""
+    if reason in _STOPPED_AGGREGATE and attempts > 0:
+        return _STOPPED_AGGREGATE_SENDING_TEXT, True
+    return _REASON_TEXT.get(reason, reason or "未知原因"), reason in _MAYBE_DELIVERED
 
 
 def _summary(record_id: str, rec: dict[str, Any], handled: Optional[dict[str, Any]], *, resend_unknown: bool = False) -> dict[str, Any]:
     reason = str(rec.get("reason") or "")
-    reason_text = _REASON_TEXT.get(reason, reason or "未知原因")
+    attempts = _attempts(rec)
+    reason_text, maybe = _reason_text(reason, attempts)
+    if resend_unknown:
+        # 原因本来就写了「可能已经送到，先去 TG 核对」的，只补一句，不重复
+        reason_text += _RESEND_UNKNOWN_NOTE_SHORT if maybe else _RESEND_UNKNOWN_NOTE
     return {
         "id": record_id,
         "ts": int(rec.get("ts") or 0) if str(rec.get("ts") or "0").isdigit() else 0,
         "reason": reason,
-        "reason_text": reason_text + _resend_unknown_note(reason) if resend_unknown else reason_text,
-        "maybe_delivered": resend_unknown or reason in _MAYBE_DELIVERED,
+        "reason_text": reason_text,
+        "maybe_delivered": resend_unknown or maybe,
         "title": _title(rec),
-        "attempts": int(rec.get("attempts") or 0) if str(rec.get("attempts") or "0").isdigit() else 0,
+        "attempts": attempts,
         "error": _plain_error(rec.get("error"), 300),
         "replay": _replay_mode(rec),
         # 前面的部分已经发出去了（notifier 的 worker_deadletter 写的）：补发只发剩下的
@@ -334,11 +357,9 @@ def _failure_text(exc: BaseException, limit: int, *, timed_out: bool) -> str:
 
 
 async def _resend(record_id: str, rec: dict[str, Any], channel: Any, *, user: str) -> None:
-    from domain.models import NotificationContent
-
     try:
-        content = NotificationContent.model_validate(rec["payload"])
-    except ValidationError as exc:
+        content = content_from_deadletter(rec)
+    except ValueError as exc:  # 含 pydantic 的 ValidationError：格式不对或成品不完整
         raise DeadletterReplayError("记下的合并通知不完整，没法补发") from exc
     deadline = asyncio.timeout(_RESEND_TIMEOUT_SEC)
     try:
@@ -374,23 +395,28 @@ async def _resend(record_id: str, rec: dict[str, Any], channel: Any, *, user: st
 def _append_record(record: dict[str, Any]) -> None:
     root = _dl_dir()
     root.mkdir(parents=True, exist_ok=True)
-    with (root / f"notify_deadletter_{time.strftime('%Y%m%d')}.jsonl").open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+    # 和 notifier 写死信用同一把锁：同时往当天的文件追加时不会把两行写串
+    _append_deadletter(root / f"notify_deadletter_{time.strftime('%Y%m%d')}.jsonl", json.dumps(record, ensure_ascii=False) + "\n")
 
 
 def _save_unsent_rest(record_id: str, rec: dict[str, Any], rest: dict[str, Any], *, maybe: bool, error: str, error_type: str, user: str) -> bool:
-    """剩下的部分另记一条新死信（带原标题、次数加一），原来那条标成「已补发一部分」；写不进去返回 False，原来那条不动。"""
-    from notifier.worker_deadletter import safe_payload_for_deadletter
+    """剩下的部分另记一条新死信（还是合并通知的恢复格式，带原标题、次数加一），原来那条标成「已补发一部分」；
+    写不进去返回 False，原来那条不动。"""
+    from domain.models import NotificationContent
 
     original = rec.get("payload") if isinstance(rec.get("payload"), dict) else {}
-    rest = {**{k: original[k] for k in ("display_title", "series_name") if original.get(k)}, **rest}
+    content = original.get("content") if isinstance(original.get("content"), dict) else {}
+    rest = {**{k: content[k] for k in ("display_title", "series_name") if content.get(k)}, **rest}
     record = {
         "ts": int(time.time()),
-        "reason": "aggregate_delivery_unknown" if maybe else "aggregate_flush_failed",
-        "kind": str(rec.get("kind") or "aggregate"),
+        "reason": "aggregate_delivery_unknown" if maybe else "aggregate_non_retryable",
+        "trace_id": str(rec.get("trace_id") or ""),
+        "kind": AGGREGATION_DEADLETTER_KIND,
+        "media_sig": str(rec.get("media_sig") or ""),
         "dedup_key": str(rec.get("dedup_key") or ""),
-        "attempts": (int(rec.get("attempts") or 0) if str(rec.get("attempts") or "0").isdigit() else 0) + 1,
-        "payload": safe_payload_for_deadletter(rest, max_str=_UNSENT_STR_LIMIT),
+        "attempts": _attempts(rec) + 1,
+        # 恢复格式不变（schema / delivery_id 照旧），只有 content 换成剩下的部分；成品不截断
+        "payload": {**original, "content": recovery_content(NotificationContent.model_validate(rest))},
         "partial_sent": True,
         "original_payload": rec.get("payload"),
         "error_type": error_type,
