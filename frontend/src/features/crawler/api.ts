@@ -449,7 +449,7 @@ export function useCrawlerApi() {
   const G = async <T>(
     path: string,
     params?: Record<string, unknown>,
-    opts?: { cacheMs?: number },
+    opts?: { cacheMs?: number; signal?: AbortSignal },
   ): Promise<T> =>
     unwrap<T>(await api.get<unknown>(`${PREFIX}${path}` + qs(params), undefined, opts))
   const GDedup = async <T>(
@@ -466,9 +466,12 @@ export function useCrawlerApi() {
       return G<CrawlerMeta>('/meta', undefined, { cacheMs: 300000 })
     },
     posters: {
-      list(query: PosterQuery = {}) {
+      list(query: PosterQuery = {}, opts: { signal?: AbortSignal } = {}) {
         const params = buildPosterParams(query)
-        return G<PosterPage>('/posters', params, { cacheMs: POSTER_WALL_CACHE_TTL_MS })
+        return G<PosterPage>('/posters', params, {
+          cacheMs: POSTER_WALL_CACHE_TTL_MS,
+          signal: opts.signal,
+        })
       },
       refresh(query: PosterQuery = {}) {
         const params = buildPosterParams(query)
