@@ -3,6 +3,8 @@ from __future__ import annotations
 from typing import Any, Dict, Iterable, Optional, Set
 
 from . import store_ignore_ops, store_seen_auto_ops, store_snapshot_ops, store_subscription_ops
+from .config_state import SubscriptionConflictError as SubscriptionConflictError
+from .config_state import SubscriptionNotFoundError as SubscriptionNotFoundError
 from .models import HotlistItem
 from .store_shared import _now
 
@@ -24,8 +26,17 @@ def upsert_subscription(
     )
 
 
-def patch_subscription_filters(*, chat_id: int, list_key: str, patch: Dict[str, Any]) -> None:
-    store_subscription_ops.patch_subscription_filters(chat_id=chat_id, list_key=list_key, patch=patch)
+def patch_subscription_filters(
+    *, chat_id: int, list_key: str, patch: Dict[str, Any], expected_version: int | None = None, expected_generation: str | None = None
+) -> int:
+    return store_subscription_ops.patch_subscription_filters(
+        chat_id=chat_id, list_key=list_key, patch=patch, expected_version=expected_version, expected_generation=expected_generation
+    )
+
+
+mutate_subscription_filters = store_subscription_ops.mutate_subscription_filters
+patch_subscription_system_filters = store_subscription_ops.patch_subscription_system_filters
+create_subscription = store_subscription_ops.create_subscription
 
 
 def add_ignore(*, chat_id: int, list_key: str, subject_id: str) -> None:

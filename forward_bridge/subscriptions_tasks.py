@@ -10,11 +10,19 @@ from .models import ForwardSubscribePayload
 from .notify_ctx import reset_notify_ctx, set_notify_ctx
 from .subscription_workflow import build_default_subscription_workflow
 from .subscriptions_core import (
-    SUB_CACHE,
-    mh_delete_subscription,
-    mh_update_subscription_seasons,
+    SUB_CACHE as SUB_CACHE,
+)
+from .subscriptions_core import (
+    mh_delete_subscription as mh_delete_subscription,
+)
+from .subscriptions_core import (
+    mh_update_subscription_seasons as mh_update_subscription_seasons,
+)
+from .subscriptions_core import (
     parse_selected_seasons,
-    refresh_sub_cache,
+)
+from .subscriptions_core import (
+    refresh_sub_cache as refresh_sub_cache,
 )
 
 biz = get_biz_logger(__name__)
@@ -83,28 +91,26 @@ async def _create_mediahelp_sub_task_impl(
         reset_notify_ctx(token)
 
 
-async def unsubscribe_with_season(tmdb_id: int, season: int) -> Dict[str, Any]:
-    await refresh_sub_cache()
-    entry = SUB_CACHE.get(tmdb_id)
-    if not entry:
-        return {"ok": False, "detail": "subscription cache entry missing; refresh required before season unsubscribe"}
-    selected = entry.get("selected_seasons") or []
-    is_all_seasons, selected_seasons = parse_selected_seasons(selected)
+async def unsubscribe_with_season(tmdb_id: int, season: int, media_type: str = "") -> Dict[str, Any]:
+    from .sub_ops import delete_subscription_locked, resolve_mutation_type, update_seasons_locked
+    from .subscription_coordination import subscription_guard
+    from .subscription_identity import SubscriptionStateUnavailable
+    from .subscription_state_repo import SubscriptionStateRepo
 
-    if not is_all_seasons and selected_seasons:
-        new_seasons = [s for s in selected_seasons if s != season]
-        if new_seasons:
-            ok, detail = await mh_update_subscription_seasons(tmdb_id, [int(s) for s in new_seasons])
-            if not ok:
-                return {"ok": False, "detail": detail}
-            return {"ok": True, "message": "updated_seasons"}
-
-        ok, detail = await mh_delete_subscription(tmdb_id, trigger_season=season)
-        if not ok:
-            return {"ok": False, "detail": detail}
-        return {"ok": True, "message": "deleted_all_seasons"}
-
-    ok, detail = await mh_delete_subscription(tmdb_id, trigger_season=season)
-    if not ok:
-        return {"ok": False, "detail": detail}
-    return {"ok": True, "message": "deleted_full_subscription"}
+    try:
+        kind = await resolve_mutation_type(tmdb_id, media_type)
+        async with subscription_guard(kind, tmdb_id):
+            entry = await SubscriptionStateRepo().refresh_entry(tmdb_id, kind)
+            if not entry:
+                return {"ok": False, "detail": "state_unavailable: subscription entry missing"}
+            is_all, selected = parse_selected_seasons(entry.get("selected_seasons"))
+            remaining = [value for value in selected if value != season]
+            if not is_all and remaining:
+                ok, detail = await update_seasons_locked(tmdb_id, remaining, media_type=kind, entry=entry)
+                message = "updated_seasons"
+            else:
+                ok, detail = await delete_subscription_locked(tmdb_id, media_type=kind, entry=entry, ctx_notify={"season": season})
+                message = "deleted_all_seasons" if not is_all and selected else "deleted_full_subscription"
+            return {"ok": ok, "message": message} if ok else {"ok": False, "detail": detail}
+    except (SubscriptionStateUnavailable, OSError, ValueError) as exc:
+        return {"ok": False, "detail": str(exc)}

@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional
 
 from core.logging import get_biz_logger
 from forward_bridge.http_client import have_token, mh_execute_subscription, mh_request_text
+from forward_bridge.subscription_identity import entry_media_type, lookup_entry
 from forward_bridge.subscriptions import (
     SUB_CACHE,
     build_subscribe_payload,
@@ -297,9 +298,10 @@ async def _handle_menu_go(ctx: _MenuCallbackContext) -> None:
 
 
 async def _handle_menu_sub_detail(ctx: _MenuCallbackContext) -> None:
-    tid = _int_arg(ctx.act, 0, detail="ℹ️ 解析 tid 失败：无法将回调参数转换为 TMDB ID。可能原因：参数格式不正确。影响：将使用默认值 0")
+    media_type, token_id = _parse_identity_token(ctx.act)
+    tid = _int_arg(str(token_id), 0, detail="ℹ️ 解析 tid 失败：无法将回调参数转换为 TMDB ID。可能原因：参数格式不正确。影响：将使用默认值 0")
     back_page = _int_arg(ctx.arg, 1, detail="ℹ️ 解析 back_page 失败：无法将回调参数转换为页码。可能原因：参数格式不正确。影响：将使用默认页码 1")
-    await send_sub_detail(ctx.chat_id, ctx.user_id, tid, back_page=back_page, edit_message_id=ctx.message_id)
+    await send_sub_detail(ctx.chat_id, ctx.user_id, tid, media_type=media_type, back_page=back_page, edit_message_id=ctx.message_id)
 
 
 async def _handle_menu_run(ctx: _MenuCallbackContext) -> None:
@@ -485,7 +487,7 @@ async def send_sub_menu(
             "ℹ️ 刷新订阅缓存失败：无法从 MediaHelp 获取最新订阅列表。可能原因：MediaHelp API 不可用或网络问题。影响：将使用可能过期的缓存数据显示订阅列表"
         )
 
-    items = list((SUB_CACHE or {}).items())
+    items = _subscription_menu_items()
     # sort by name then tmdb_id (stable)
     items.sort(key=lambda kv: (_sub_title(kv[1], int(kv[0])).lower(), int(kv[0])))
 
@@ -516,7 +518,7 @@ async def send_sub_menu(
             biz.detail("ℹ️ 确保订阅标题失败：无法为订阅条目填充 TMDB 标题。可能原因：TMDB API 不可用或网络问题。影响：该订阅将显示为 TMDB ID 而非标题")
             pass
         title = _sub_title(ent, tid_i)
-        btns.append({"text": _short_btn(title, max_len=18), "callback_data": f"{prefix}sub:{tid_i}:{page}"})
+        btns.append({"text": _short_btn(title, max_len=18), "callback_data": _checked_callback(f"{prefix}sub:{_identity_token(ent, tid_i)}:{page}")})
 
     kb_rows: List[List[Dict[str, str]]] = _kb_pack(btns, _SUB_MENU_COLS)
 
@@ -544,6 +546,7 @@ async def send_sub_detail(
     tmdb_id: int,
     *,
     back_page: int = 1,
+    media_type: str = "",
     edit_message_id: Optional[int] = None,
 ) -> None:
     """Show subscription detail view."""
@@ -559,7 +562,10 @@ async def send_sub_detail(
         )
 
     tid = int(tmdb_id or 0)
-    ent = (SUB_CACHE or {}).get(tid) or {}
+    ent = lookup_entry(SUB_CACHE, tid, media_type) or {}
+    if not ent:
+        await tg_send_message(chat_id, "❌ 订阅身份不明确，请从列表重新选择。")
+        return
     uuid = str(ent.get("uuid") or "").strip()
     title = _sub_title(ent, tid)
     meta = _sub_meta(ent)
@@ -578,7 +584,7 @@ async def send_sub_detail(
         "inline_keyboard": [
             [
                 {"text": "📁 修改默认目录", "callback_data": f"{prefix}act:dir"},
-                {"text": "▶️ 执行订阅", "callback_data": f"{prefix}run:{tid}"},
+                {"text": "▶️ 执行订阅", "callback_data": _checked_callback(f"{prefix}run:{_identity_token(ent, tid)}")},
             ],
             [
                 {"text": "⬅️ 返回列表", "callback_data": f"{prefix}act:sub:{int(back_page or 1)}"},
@@ -613,7 +619,7 @@ async def send_run_menu(
             "ℹ️ 刷新订阅缓存失败：无法从 MediaHelp 获取最新订阅列表。可能原因：MediaHelp API 不可用或网络问题。影响：将使用可能过期的缓存数据显示执行菜单"
         )
 
-    items = list((SUB_CACHE or {}).items())
+    items = _subscription_menu_items()
     items.sort(key=lambda kv: (_sub_title(kv[1], int(kv[0])).lower(), int(kv[0])))
 
     total = len(items)
@@ -641,7 +647,7 @@ async def send_run_menu(
             biz.detail("ℹ️ 确保订阅标题失败：无法为订阅条目填充 TMDB 标题。可能原因：TMDB API 不可用或网络问题。影响：该订阅将显示为 TMDB ID 而非标题")
             pass
         title = _sub_title(ent, tid_i)
-        btns.append({"text": _short_btn(title, max_len=18), "callback_data": f"{prefix}run:{tid_i}"})
+        btns.append({"text": _short_btn(title, max_len=18), "callback_data": _checked_callback(f"{prefix}run:{_identity_token(ent, tid_i)}")})
 
     kb_rows: List[List[Dict[str, str]]] = _kb_pack(btns, _SUB_MENU_COLS)
 
@@ -685,7 +691,7 @@ async def handle_cmd_run(chat_id: int, args: List[str], *, edit_message_id: Opti
         await _reply("用法：/run <tmdb_id>")
         return
     try:
-        tid = int(re.findall(r"\d+", args[0])[0])
+        media_type, tid = _parse_identity_token(args[0])
     except Exception:
         biz.detail("ℹ️ 解析 tmdb_id 失败：无法从命令参数中提取 TMDB ID。可能原因：参数格式不正确或不包含数字。影响：将返回参数错误提示")
         tid = 0
@@ -698,10 +704,10 @@ async def handle_cmd_run(chat_id: int, args: List[str], *, edit_message_id: Opti
         return
 
     await refresh_sub_cache(force=False)
-    ent = SUB_CACHE.get(tid)
+    ent = lookup_entry(SUB_CACHE, tid, media_type)
     uuid = str((ent or {}).get("uuid") or "").strip()
     if not uuid:
-        await _reply(f"❌ 找不到订阅：{tid}")
+        await _reply(f"❌ 找不到明确订阅：{tid}，请从列表重新选择。")
         return
 
     await _reply(f"▶️ 正在执行：{tid} …")
@@ -785,3 +791,29 @@ async def handle_cmd_search(chat_id: int, user_id: int, query: str, *, do_subscr
     header = "🧩 请选择要订阅的条目：\n\n" + "\n".join(lines)
     kb = build_pick_keyboard(token, cands_dict)
     await tg_send_message(chat_id, header, reply_markup=kb)
+
+
+def _parse_identity_token(token: str) -> tuple[str, int]:
+    text = str(token).strip()
+    match = re.fullmatch(r"([mt])?([0-9]+)", text)
+    if not match:
+        return "", 0
+    return {"m": "movie", "t": "tv"}.get(match[1], ""), int(match[2])
+
+
+def _identity_token(entry: dict, tmdb_id: int) -> str:
+    return {"movie": "m", "tv": "t"}.get(entry_media_type(entry), "") + str(tmdb_id)
+
+
+def _checked_callback(value: str) -> str:
+    if len(value.encode("utf-8")) > 64:
+        raise ValueError("Telegram callback_data exceeds 64 bytes")
+    return value
+
+
+def _subscription_menu_items() -> list[tuple[int, dict]]:
+    result = []
+    for key, entry in SUB_CACHE.items():
+        number = entry.get("tmdb_id") or (key[1] if isinstance(key, tuple) else key)
+        result.append((int(number), entry))
+    return result
