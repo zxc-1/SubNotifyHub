@@ -279,6 +279,16 @@ export function taskState(task: Task): TaskState {
   return 'ok'
 }
 
+/** 正在抓取的已运行时长：不到 1 分钟写「刚开始」（含时钟偏差造成的负数），1 小时内写分钟，再长写小时和分（整点省掉分）。 */
+export function formatElapsed(ms: number): string {
+  const min = Number.isFinite(ms) ? Math.floor(ms / 60_000) : 0
+  if (min < 1) return '刚开始'
+  if (min < 60) return `${min} 分钟`
+  const h = Math.floor(min / 60)
+  const m = min % 60
+  return m ? `${h} 小时 ${m} 分` : `${h} 小时`
+}
+
 /** live_run.progress_text 形如「2 / 3」：已完成作业 / 总作业（run_view_service.build_live_run_payload）。 */
 export function parseJobProgress(text: string | null | undefined): { done: number; total: number } | null {
   const m = /(\d+)\s*\/\s*(\d+)/.exec(String(text ?? ''))

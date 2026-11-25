@@ -54,14 +54,17 @@ describe('TaskCard 状态与结果行', () => {
     expect(pending.get('[data-test="task-result"]').text()).toContain('等待首次运行')
   })
 
-  it('来源用展示名；板块与关键词；没有关键词时说明按来源与板块抓取', () => {
+  it('来源用展示名；板块与关键词；没有关键词时用一枚虚线标签写「不限关键词」', () => {
     const w = mountCard(task({ keywords: ['4K', '原版'] }))
     expect(w.text()).toContain('SHT')
     expect(w.text()).toContain('X1080X')
     expect(w.text()).not.toContain('sehuatang')
     expect(w.text()).toContain('亚洲有码 · 中文字幕')
     expect(w.findAll('.tc-kw').map((k) => k.text())).toEqual(['#4K', '#原版'])
-    expect(mountCard().text()).toContain('按来源与板块抓取')
+    expect(w.find('[data-test="task-kw-any"]').exists()).toBe(false)
+    const plain = mountCard()
+    expect(plain.get('[data-test="task-kw-any"]').text()).toBe('不限关键词')
+    expect(plain.text()).not.toContain('按来源与板块抓取')
   })
 
   it('保留 e2e 锚点 .tasks-row，近 7 次走势标注清楚', () => {

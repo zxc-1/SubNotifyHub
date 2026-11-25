@@ -50,7 +50,8 @@ async def _query_live_run(pool: Any) -> dict[str, Any] | None:
             r.plan_name_snapshot AS plan_name,
             j.source AS source,
             CAST(COALESCE(json_extract(j.params, '$.section'), '') AS TEXT) AS section,
-            r.summary AS summary
+            r.summary AS summary,
+            r.started_at AS started_at
         FROM crawler.crawler_runs r
         LEFT JOIN crawler.crawler_jobs j
           ON j.run_id = r.id AND j.status='running'
