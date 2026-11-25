@@ -259,8 +259,9 @@ const ImportModalStub = defineComponent({
   </div>`,
 })
 
-function mountWall(extraStubs: Record<string, unknown> = {}) {
+function mountWall(extraStubs: Record<string, unknown> = {}, attachTo?: HTMLElement) {
   return mount(WallPage, {
+    attachTo,
     global: {
       plugins: [createPinia()],
       stubs: {
@@ -647,5 +648,135 @@ describe('WallPage 筛选和页码同步到 URL', () => {
     await flushPromises()
     expect(mockApi.posters.list.mock.calls[0][0]).toMatchObject({ section: 'Kept' })
     expect(routerReplace).toHaveBeenLastCalledWith({ query: { section: 'Kept' } })
+  })
+})
+
+describe('WallPage 头部摘要 / 清除筛选 / 快捷键 / 疏密', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+    routeState.query = {}
+    localStorage.clear()
+    mockApi.posters.list.mockResolvedValue({ items: [], total: 0, offset: 0, limit: 25 })
+    mockApi.posters.sections.mockResolvedValue([])
+    mockApi.settings.load.mockResolvedValue({})
+  })
+
+  it('摘要只列生效的筛选；没筛选时不显示「清除筛选」', async () => {
+    const wrapper = mountWall()
+    await flushPromises()
+    expect(wrapper.get('[data-test="wall-summary"]').text()).toBe('全部板块')
+    expect(wrapper.find('[data-test="wall-clear"]').exists()).toBe(false)
+  })
+
+  it('有筛选时摘要列出各项，「清除筛选」一次回到默认并重新加载', async () => {
+    routeState.query = { section: '板块 A', emby: 'in', q: 'ABC' }
+    const wrapper = mountWall()
+    await flushPromises()
+    expect(wrapper.get('[data-test="wall-summary"]').text()).toBe('板块 A · 已入库 · 搜索「ABC」')
+    mockApi.posters.list.mockClear()
+
+    await wrapper.get('[data-test="wall-clear"]').trigger('click')
+    await flushPromises()
+
+    const { useCrawlerStore } = await import('@/features/crawler/store')
+    const f = useCrawlerStore().wall.filters
+    expect([f.section, f.query, f.time, f.emby]).toEqual(['', '', 'all', 'all'])
+    expect(mockApi.posters.list).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('[data-test="wall-clear"]').exists()).toBe(false)
+  })
+
+  it('按 / 聚焦搜索框；正在输入或带修饰键时不抢', async () => {
+    const wrapper = mountWall({}, document.body)
+    await flushPromises()
+    const search = wrapper.get('#searchInput').element as HTMLInputElement
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: '/', metaKey: true, cancelable: true }))
+    expect(document.activeElement).not.toBe(search)
+
+    const ev = new KeyboardEvent('keydown', { key: '/', cancelable: true })
+    window.dispatchEvent(ev)
+    expect(document.activeElement).toBe(search)
+    expect(ev.defaultPrevented).toBe(true)
+
+    // 已经在输入框里打字时，/ 要能正常输入
+    const inSearch = new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true })
+    search.dispatchEvent(inSearch)
+    expect(inSearch.defaultPrevented).toBe(false)
+  })
+
+  it('疏密切换传给网格并记住', async () => {
+    mockApi.posters.list.mockResolvedValue({ items: [{ id: '1', title: 't', cover: '', source: 's', ts: 1 }], total: 1, offset: 0, limit: 25 })
+    const wrapper = mountWall({ PosterGrid: defineComponent({ props: ['density'], template: '<div data-test="grid" :data-density="density" />' }) })
+    await flushPromises()
+    expect(wrapper.get('[data-test="grid"]').attributes('data-density')).toBe('comfy')
+    await wrapper.get('[data-test="density-compact"]').trigger('click')
+    expect(wrapper.get('[data-test="grid"]').attributes('data-density')).toBe('compact')
+    expect(wrapper.get('[data-test="density-compact"]').attributes('aria-pressed')).toBe('true')
+    expect(localStorage.getItem('snh_crawler_wall_density')).toBe('compact')
+  })
+})
+
+describe('WallPage 工具区吸顶', () => {
+  let fire: ((entries: Array<Partial<IntersectionObserverEntry>>) => void) | null = null
+  let dockPosition = 'sticky'
+  const realGetComputedStyle = window.getComputedStyle
+
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+    routeState.query = {}
+    mockApi.posters.list.mockResolvedValue({ items: [], total: 0, offset: 0, limit: 25 })
+    mockApi.posters.sections.mockResolvedValue([])
+    mockApi.settings.load.mockResolvedValue({})
+    fire = null
+    dockPosition = 'sticky'
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        constructor(cb: (entries: Array<Partial<IntersectionObserverEntry>>) => void) {
+          fire = cb
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    )
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((el: Element, pseudo?: string | null) =>
+      el.matches('[data-test="wall-dock"]') ? ({ position: dockPosition } as CSSStyleDeclaration) : realGetComputedStyle(el, pseudo),
+    )
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.matches('[data-test="wall-dock"]') ? 92 : 0
+    })
+  })
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  it('哨兵滚出顶栏后收成一行，外层用 min-height 撑住原高度；滚回来时撤掉', async () => {
+    const wrapper = mountWall()
+    await flushPromises()
+    const dock = () => wrapper.get('[data-test="wall-dock"]')
+    expect(dock().classes()).not.toContain('is-stuck')
+
+    fire?.([{ isIntersecting: false }])
+    await flushPromises()
+    expect(dock().classes()).toContain('is-stuck')
+    expect((dock().element as HTMLElement).style.minHeight).toBe('92px')
+
+    fire?.([{ isIntersecting: true }])
+    await flushPromises()
+    expect(dock().classes()).not.toContain('is-stuck')
+    expect((dock().element as HTMLElement).style.minHeight).toBe('')
+  })
+
+  it('手机上工具区不是 sticky，哨兵滚出去也不进入吸顶态', async () => {
+    dockPosition = 'static'
+    const wrapper = mountWall()
+    await flushPromises()
+    fire?.([{ isIntersecting: false }])
+    await flushPromises()
+    expect(wrapper.get('[data-test="wall-dock"]').classes()).not.toContain('is-stuck')
   })
 })

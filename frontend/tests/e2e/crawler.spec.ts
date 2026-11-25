@@ -47,7 +47,7 @@ test.describe('admin_crawler 业务流程', () => {
       timeout: 10_000,
     })
 
-    // 区头总数（tab 右侧「共 N 条」取代旧 KPI chips）
+    // 头部大号总数
     await expect(page.locator('#wallCount')).toHaveText('2')
 
     // 初始无筛选时 PosterGrid 应有 2 张海报卡
@@ -197,6 +197,50 @@ test.describe('admin_crawler 业务流程', () => {
       .first()
       .evaluate((el) => getComputedStyle(el).transitionProperty)
     expect(props).toContain('transform')
+  })
+
+  test('减弱动效时海报不做依次浮入，一出现就在最终位置', async ({ page }) => {
+    // playwright.config 统一开了 reducedMotion: 'reduce'。全局减弱动效规则只把时长压到 0.01ms、不清延迟，
+    // 入场动画又是 fill-mode both：靠后的卡片会在最长 0.5 s 的延迟里停在缩小 + 透明的起始帧，
+    // 量到的位置偏几像素，点击时还会被 Playwright 判成「不稳定」、换个对齐方式滚动后重试。
+    await authAndMock(page)
+    const posters = Array.from({ length: 12 }, (_, i) => ({
+      id: `still-${i}`,
+      title: `Still Movie ${i}`,
+      cover: '',
+      source: 'sht',
+      status: 'new',
+      ts: Date.now(),
+      tags: [],
+    }))
+    await page.route(/\/crawler\/api\/posters(\?|$)/, async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback()
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          success: true,
+          data: { items: posters, total: posters.length, offset: 0, limit: 25 },
+        }),
+      })
+    })
+
+    await page.goto('/admin/crawler', { waitUntil: 'domcontentloaded' })
+    await expect(page.locator('.poster-card')).toHaveCount(posters.length, { timeout: 10_000 })
+    // 卡片本身和它在网格里的外层格子都不该挂动画；卡片内部的状态小圆点之类不影响卡片位置，不算
+    const animated = await page.evaluate(() => {
+      const grid = document.querySelector('#posterGrid')
+      const names: string[] = []
+      document.querySelectorAll('#posterGrid .poster-card').forEach((card) => {
+        for (let el: Element | null = card; el && el !== grid; el = el.parentElement) {
+          el.getAnimations().forEach((animation) =>
+            names.push((animation as CSSAnimation).animationName),
+          )
+        }
+      })
+      return names
+    })
+    expect(animated).toEqual([])
   })
 
   test('从中段打开并关闭详情时保持海报墙滚动位置', async ({ page }) => {
