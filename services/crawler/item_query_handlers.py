@@ -192,21 +192,41 @@ def _tasks_join_sql(where_sql: str = "") -> str:
     """
 
 
+_TRIGRAM_MIN_CHARS = 3
+
+
+def _fts_phrase(text: str) -> str:
+    return '"' + text.replace('"', '""') + '"'
+
+
+def _search_clause(q_text: str, params: list[Any]) -> str:
+    """搜索框：标题 / 番号 / TID 子串，或番号归一后相等。追加参数并返回 WHERE 条件。"""
+    number = extract_number(q_text)
+    fts_text = q_text.replace("\x00", "")
+    if len(fts_text) < _TRIGRAM_MIN_CHARS:
+        # trigram 对不足 3 个字的词没有索引项，只能逐行比
+        pattern = f"%{q_text}%"
+        params.extend([pattern, pattern])
+        title_idx, tid_idx = len(params) - 1, len(params)
+        return f"(a.title ILIKE ${title_idx} OR COALESCE(a.number,'') ILIKE ${title_idx} OR CAST(a.tid AS TEXT) LIKE ${tid_idx})"
+
+    params.append(_fts_phrase(fts_text))
+    substring_sql = f"SELECT rowid FROM public.article_trgm WHERE article_trgm MATCH ${len(params)}"
+    if not number:
+        return f"a.id IN ({substring_sql})"
+    # 「abc123」要找到 ABC-123，但不能带上 ABC-1234：用索引缩小范围后再比整个番号
+    params.append(_fts_phrase(number))
+    number_hits_sql = f"SELECT rowid FROM public.article_trgm WHERE article_trgm MATCH ${len(params)}"
+    params.append(number)
+    number_sql = f"SELECT n.id FROM public.article n WHERE n.id IN ({number_hits_sql}) AND n.number = ${len(params)}"
+    return f"a.id IN ({substring_sql} UNION {number_sql})"
+
+
 def _build_item_filters(query: dict[str, Any], *, has_tasks: bool, include_cursor: bool = True, for_count: bool = False) -> tuple[list[str], list[Any]]:
     where_clauses: list[str] = []
     params: list[Any] = []
     if query["q"]:
-        q_text = str(query["q"])
-        pattern = f"%{q_text}%"
-        params.extend([pattern, pattern])
-        title_idx = len(params) - 1
-        tid_idx = len(params)
-        number = extract_number(q_text)
-        number_clause = ""
-        if number:
-            params.append(number)
-            number_clause = f" OR COALESCE(a.number,'') = ${len(params)}"
-        where_clauses.append(f"(a.title ILIKE ${title_idx} OR COALESCE(a.number,'') ILIKE ${title_idx}{number_clause} OR CAST(a.tid AS TEXT) LIKE ${tid_idx})")
+        where_clauses.append(_search_clause(str(query["q"]), params))
     if query["source"]:
         params.append(query["source"])
         where_clauses.append(f"a.source = ${len(params)}")
