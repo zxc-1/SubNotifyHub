@@ -93,10 +93,10 @@ def test_forward_bridge_subscription_route_requires_token_and_schedules_backgrou
     assert seen["state_started"] == 1
     assert seen["state_shutdown"] == 1
     assert seen["mark_pending"] == []
-    assert seen["claim_pending"] == [((321, 2), "sub")]
+    assert seen["claim_pending"] == [((321, 2, "tv"), "sub")]
     assert seen["task_names"] == ["forward_bg_sub:321:2"]
     assert len(seen["register_calls"]) == 1
-    assert seen["register_calls"][0][0] == (321, 2)
+    assert seen["register_calls"][0][0] == (321, 2, "tv")
     assert seen["register_calls"][0][1] == "sub"
     assert seen["ensure_calls"] == [
         {
@@ -148,7 +148,7 @@ def test_forward_bridge_subscription_route_merges_duplicate_pending_request(monk
     assert accepted.status_code == 200
     assert accepted.json()["ok"] is True
     assert accepted.json()["message"] == "accepted"
-    assert ttl_refreshes == [((654, 1), "sub")]
+    assert ttl_refreshes == [((654, 1, "tv"), "sub")]
     assert register_calls == []
 
 
@@ -193,8 +193,8 @@ def test_forward_bridge_subscription_route_returns_runtime_policy_fields_when_ta
 
     assert response.status_code == 500
     body = response.json()
-    assert claim_calls == [((777, 1), "sub")]
-    assert cleared_keys == [(777, 1)]
+    assert claim_calls == [((777, 1, "tv"), "sub")]
+    assert cleared_keys == [(777, 1, "tv")]
     assert body["ok"] is False
     assert body["code"] == "forward.bridge.subscribe_task_failed"
     assert body["data"]["detail"] == "task scheduling exploded"
@@ -270,7 +270,7 @@ def test_forward_bridge_unsubscribe_route_returns_runtime_policy_fields_when_tas
         return None
 
     async def fake_mark_pending(key, kind: str) -> None:
-        assert key == (888, 2)
+        assert key == (888, 2, "tv")
         assert kind == "unsub"
 
     async def fake_claim_pending(key, kind: str) -> bool:
@@ -300,8 +300,8 @@ def test_forward_bridge_unsubscribe_route_returns_runtime_policy_fields_when_tas
         )
 
     assert response.status_code == 500
-    assert claim_calls == [((888, 2), "unsub")]
-    assert cleared_keys == [(888, 2)]
+    assert claim_calls == [((888, 2, "tv"), "unsub")]
+    assert cleared_keys == [(888, 2, "tv")]
     body = response.json()
     assert body["ok"] is False
     assert body["code"] == "forward.bridge.unsubscribe_task_failed"

@@ -11,6 +11,7 @@ from core.log_helper import log_helper
 from .config import verify_forward_token
 from .models import ForwardDataResponse, ForwardResponse, ForwardSubscribePayload
 from .route_dependencies import ensure_enabled
+from .subscription_identity import payload_media_type
 
 subscription_router = APIRouter()
 
@@ -359,9 +360,10 @@ async def handle_forward_user_subscribe_list(username: str, refresh: bool = Fals
             try:
                 if not _subscription_matches_username(entry, username):
                     continue
-                tmdb_id_int = int(tmdb_id)
+                tmdb_id_int = int(entry.get("tmdb_id") or (tmdb_id[1] if isinstance(tmdb_id, tuple) else tmdb_id))
                 item = {
                     "tmdb_id": tmdb_id_int,
+                    "media_type": entry.get("media_type") or "",
                     "name": entry.get("name"),
                     "uuid": entry.get("uuid"),
                     "cron": entry.get("cron"),
@@ -429,7 +431,7 @@ async def handle_forward_subscribe(payload: ForwardSubscribePayload):
     if invalid_season_response is not None:
         return invalid_season_response
 
-    key = routes_module._pending_key(tmdb_id, season)
+    key = routes_module._pending_key(tmdb_id, season, payload_media_type(payload))
     routes_module.biz.step("pending 去重/互斥：避免同一 tmdb/season 并发重复订阅。失败将继续处理但可能重复。", i=2, total=4)
 
     duplicate_response = await _duplicate_pending_response(
@@ -534,7 +536,7 @@ async def handle_forward_unsubscribe(payload: ForwardSubscribePayload):
     )
     routes_module.biz.step("pending 去重/互斥：避免同一 tmdb/season 并发重复取消订阅。失败将继续处理但可能重复。", i=2, total=4, action="unsubscribe")
 
-    key = routes_module._pending_key(tmdb_id, season)
+    key = routes_module._pending_key(tmdb_id, season, payload_media_type(payload, infer=False))
 
     duplicate_response = await _duplicate_pending_response(
         routes_module,
@@ -575,7 +577,7 @@ async def handle_forward_unsubscribe(payload: ForwardSubscribePayload):
         pending_claim = claimed_pending if hasattr(claimed_pending, "generation") else None
 
     routes_module.biz.step("调度后台任务：创建后台取消订阅任务并维护 pending 心跳。失败将返回 500。", i=3, total=4, action="unsubscribe")
-    task_coro = routes_module.ensure_unsub_job(tmdb_id, season)
+    task_coro = routes_module.ensure_unsub_job(tmdb_id, season, payload_media_type(payload, infer=False))
     try:
         task = routes_module.create_task_logged(
             task_coro,

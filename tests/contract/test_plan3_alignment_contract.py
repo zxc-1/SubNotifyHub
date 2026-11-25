@@ -254,7 +254,14 @@ OWNERSHIP_RULES = {
         "must_not_contain": ["_apply_dedup_impl"],
     },
     "douban_hotlist/poll_auto_create.py": {
-        "must_contain": ["resolve_and_subscribe", "upsert_auto_state"],
+        "must_contain": ["pending_store.put_pending(", "await consume_pending(", "resolver=resolve_and_subscribe"],
+        "must_not_contain": ["upsert_auto_state"],
+    },
+    "douban_hotlist/pending_flow.py": {
+        "must_contain": ["pending_store.authorize_pending(", "pending_store.finish_pending("],
+    },
+    "douban_hotlist/pending_store.py": {
+        "must_contain": ["def authorize_pending(", "def finish_pending(", "INSERT INTO douban_hotlist_auto_state_v2"],
     },
     "douban_hotlist/poller_flow.py": {
         "must_not_contain": ["def _execute_one_auto_subscription", "def _log_auto_results"],

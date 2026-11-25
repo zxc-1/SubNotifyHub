@@ -3,7 +3,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed, reactive } from 'vue'
 import { useAppStore } from '@/stores/app'
-import { AbortError, TimeoutError } from '@/api/errors'
+import { AbortError, ApiError, TimeoutError } from '@/api/errors'
 import { useWebSocket, type WSEvent } from '@/composables/useWebSocket'
 import {
   useHotlistApi,
@@ -16,7 +16,7 @@ import {
   type Subscription,
 } from './api'
 import { countRulesDiff, normalizeRules } from './utils'
-import { rulesPatch, type FetchState, type ListKind } from './hotlistView'
+import { rulesPatch, ruleValidationErrors, subscriptionPrecondition, type FetchState, type ListKind } from './hotlistView'
 
 const HOTLIST_SNAPSHOTS_CHANNEL = 'hotlist.snapshots'
 const HOTLIST_DEGRADED_REFRESH_MS = 15_000
@@ -97,6 +97,7 @@ export const useHotlistStore = defineStore('hotlist', () => {
   let _wsDegradedOff: (() => void) | null = null
   let _degradedRefreshTimer: ReturnType<typeof setInterval> | null = null
   let _degradedRefreshRunning = false
+  let listRequest = 0
 
   const filters = reactive<FilterState>({
     search: '',
@@ -137,11 +138,13 @@ export const useHotlistStore = defineStore('hotlist', () => {
   }
 
   async function loadList(): Promise<void> {
+    const request = ++listRequest
     loading.value = true
     error.value = null
     degradedDetail.value = null
     try {
       const data = await api.fetchList()
+      if (request !== listRequest) return
       subs.value = data.subscriptions ?? []
       builtins.value = data.builtins ?? []
       snapshots.value = data.snapshots ?? {}
@@ -161,9 +164,9 @@ export const useHotlistStore = defineStore('hotlist', () => {
       appStore.markSynced()
       startRealtimeSnapshotUpdates()
     } catch (err) {
-      if (!isAbort(err)) error.value = describeError(err)
+      if (request === listRequest && !isAbort(err)) error.value = describeError(err)
     } finally {
-      loading.value = false
+      if (request === listRequest) loading.value = false
     }
   }
 
@@ -284,12 +287,15 @@ export const useHotlistStore = defineStore('hotlist', () => {
     chatId: number,
     listKey: string,
     patch: Parameters<typeof api.patchSubscription>[2],
-  ): Promise<{ ok: boolean; detail?: string; result?: MutationResult }> {
+    expected?: Parameters<typeof api.patchSubscription>[3],
+  ): Promise<{ ok: boolean; detail?: string; status?: number; result?: MutationResult }> {
     try {
       // result 里有恢复时的补抓提示（backfill_reset / paused_pending），页面据此提示
-      const result = await api.patchSubscription(chatId, listKey, patch)
+      const result = expected ? await api.patchSubscription(chatId, listKey, patch, expected) : await api.patchSubscription(chatId, listKey, patch)
       return { ok: true, result: result ?? {} }
     } catch (err) {
+      if (err instanceof ApiError && err.status === 409) return { ok: false, status: 409, detail: '规则已变化或订阅已重建，草稿已保留。请重新加载规则，确认后再保存。' }
+      if (err instanceof ApiError && err.status === 404) return { ok: false, status: 404, detail: '这个订阅已被删除，草稿已保留。请关闭抽屉并刷新列表。' }
       return { ok: false, detail: describeError(err) }
     }
   }
@@ -314,9 +320,11 @@ export const useHotlistStore = defineStore('hotlist', () => {
     const failed: Array<{ sub: Subscription; detail: string }> = []
     let applied = 0
     for (const [i, sub] of targets.entries()) {
-      const r = await patchSubscription(Number(sub.chat_id), sub.list_key, rulesPatch(sub.filters?.auto_rules, managed))
+      const patch = rulesPatch(sub.filters?.auto_rules, managed)
+      const invalid = ruleValidationErrors(patch.auto_rules)
+      const r = invalid.length ? { ok: false, detail: invalid.join('；'), status: undefined } : await patchSubscription(Number(sub.chat_id), sub.list_key, patch, subscriptionPrecondition(sub))
       if (r.ok) applied += 1
-      else failed.push({ sub, detail: r.detail ?? '保存失败' })
+      else failed.push({ sub, detail: r.status === 409 ? '规则已变化或订阅已重建，本项没有写入。请关闭批量抽屉，刷新列表重新加载，再打开核对并确认应用。' : r.detail ?? '保存失败' })
       onProgress?.(i + 1, targets.length)
     }
     if (applied) await loadList()
@@ -341,13 +349,15 @@ export const useHotlistStore = defineStore('hotlist', () => {
   }
 
   async function saveDirty(): Promise<{ ok: boolean; detail?: string }> {
+    const invalid = ruleValidationErrors(dirty.current)
+    if (invalid.length) return { ok: false, detail: invalid.join('；') }
     const cur = normalizeRules(dirty.current)
     try {
       const r = await api.saveDefaultRules(cur)
       const saved = r.rules ?? cur
       defaultRules.value = saved
       dirty.original = deepClone(saved)
-      dirty.current = deepClone(saved)
+      if (countRulesDiff(dirty.current, cur) === 0) dirty.current = deepClone(saved)
       return { ok: true }
     } catch (err) {
       return { ok: false, detail: describeError(err) }
@@ -359,6 +369,8 @@ export const useHotlistStore = defineStore('hotlist', () => {
   })
 
   function dispose(): void {
+    listRequest++
+    loading.value = false
     stopRealtimeSnapshotUpdates()
     offRefresh()
   }

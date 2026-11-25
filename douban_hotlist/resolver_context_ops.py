@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import time
 from typing import Any, Dict, List, Optional
 
 from core.logging import get_biz_logger, get_biz_logger_adapter
@@ -9,16 +10,16 @@ from ports.stores import get_kv_store_async
 from .fetcher import fetch_subject_html
 from .flow_types import HotlistResolveContext
 from .parser import (
-    extract_imdb_id_from_html,
     extract_season_and_clean_title,
     infer_season_candidate_from_suffix,
     normalize_title_for_tmdb_search,
-    parse_subject_aka,
     parse_subject_meta,
 )
 from .parser import (
     title_consistent as _title_consistent,
 )
+from .parser_hotlist_ops import _trusted_media_type, _trusted_year
+from .request_control import get_request_control
 
 logger = get_biz_logger_adapter("douban_hotlist.resolver")
 biz = get_biz_logger("douban_hotlist.resolver")
@@ -83,114 +84,141 @@ def _aka_confirms_season(aka_list: List[str], season: int) -> bool:
     return False
 
 
-async def resolve_subject_meta(subject_id: str) -> Dict[str, Any]:
+_META_FIELDS = {"imdb_id", "year", "media_type_hint", "tags"}
+
+
+def _normalize_meta(value: Any) -> Dict[str, Any]:
+    cached = value if isinstance(value, dict) else {}
+    imdb = str(cached.get("imdb_id") or "")
+    tags = cached.get("tags")
+    aka = cached.get("aka")
+    out: Dict[str, Any] = {
+        "schema_version": 2,
+        "imdb_id": imdb if re.fullmatch(r"tt\d{7,9}", imdb) else "",
+        "year": _trusted_year(cached.get("year")),
+        "media_type_hint": _trusted_media_type(cached.get("media_type_hint")) or "",
+        "tags": _uniq(tags) if isinstance(tags, list) and all(isinstance(tag, str) for tag in tags) else [],
+        "aka": _uniq(aka) if isinstance(aka, list) and all(isinstance(alias, str) for alias in aka) else [],
+    }
+    known = {field for field in _META_FIELDS | {"aka"} if out[field]}
+    if cached.get("schema_version") == 2:
+        explicit = cached.get("known_fields")
+        if isinstance(explicit, list):
+            for field in ("tags", "aka"):
+                raw = cached.get(field)
+                if field in explicit and isinstance(raw, list) and all(isinstance(item, str) for item in raw):
+                    known.add(field)
+    aka_expiry = cached.get("aka_refresh_after")
+    if isinstance(aka_expiry, (int, float)) and not isinstance(aka_expiry, bool):
+        out["aka_refresh_after"] = aka_expiry
+        if time.time() >= aka_expiry:
+            out["aka"] = []
+            known.discard("aka")
+    sources = cached.get("field_sources")
+    out["known_fields"] = sorted(known)
+    out["field_sources"] = {field: str(sources.get(field) or "legacy_cache") if isinstance(sources, dict) else "legacy_cache" for field in known}
+    for field in ("fetched_at", "refresh_after"):
+        value = cached.get(field)
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            out[field] = value
+    return out
+
+
+async def _cache_read(key: str) -> Any:
+    try:
+        return await get_kv_store_async().get_json(key)
+    except Exception as exc:
+        logger.warn_once(f"豆瓣缓存读取失败：本次查询将继续按缓存未命中处理（{type(exc).__name__}）")
+        return None
+
+
+async def _cache_write(key: str, payload: Any, ttl: int) -> None:
+    try:
+        await get_kv_store_async().set_json(key, payload, ttl_sec=ttl)
+    except Exception as exc:
+        logger.warn_once(f"豆瓣缓存写入失败：不影响本次查询结果（{type(exc).__name__}）")
+
+
+async def _refresh_subject(sid: str) -> Dict[str, Any]:
+    async def refresh() -> Dict[str, Any]:
+        previous = _normalize_meta(await _cache_read(f"hotlist:meta:{sid}"))
+        parsed = parse_subject_meta(await fetch_subject_html(sid))
+        # A queued/fetching request may cross the independently recorded AKA expiry.
+        previous = _normalize_meta(previous)
+        known = set(previous["known_fields"])
+        sources = dict(previous["field_sources"])
+        for field in parsed["known_fields"]:
+            previous[field] = parsed[field]
+            known.add(field)
+            sources[field] = parsed["field_sources"][field]
+        if "aka" in parsed["known_fields"]:
+            previous["aka_refresh_after"] = time.time() + (30 * 24 * 3600 if parsed["aka"] else 300)
+        previous["known_fields"] = sorted(known)
+        previous["field_sources"] = sources
+        ttl = 90 * 24 * 3600 if _META_FIELDS <= known else 300
+        previous["fetched_at"] = time.time()
+        previous["refresh_after"] = time.time() + ttl
+        await _cache_write(f"hotlist:meta:{sid}", previous, ttl)
+        if "aka" in parsed["known_fields"]:
+            await _cache_write(
+                f"hotlist:aka:{sid}",
+                {"schema_version": 2, "known": True, "aka": previous["aka"], "refresh_after": previous["aka_refresh_after"]},
+                30 * 24 * 3600 if previous["aka"] else 300,
+            )
+        if previous["imdb_id"]:
+            await _cache_write(f"hotlist:imdb:{sid}", previous["imdb_id"], 90 * 24 * 3600)
+        return previous
+
+    return await get_request_control().singleflight(f"metadata:{sid}", refresh)
+
+
+async def resolve_subject_meta(subject_id: str, *, required_fields: set[str] | None = None) -> Dict[str, Any]:
     sid = str(subject_id or "").strip()
-    biz.detail_step("解析条目元信息", i=1, total=3, subject_id=sid)
-    if not sid:
-        return {"imdb_id": "", "year": None, "media_type_hint": "", "tags": []}
+    cached = _normalize_meta(await _cache_read(f"hotlist:meta:{sid}")) if sid else _normalize_meta(None)
+    required = set(required_fields or ())
+    known = set(cached["known_fields"])
+    if not sid or (known and (not required or required <= known)):
+        return cached
+    return await _refresh_subject(sid)
 
-    cache_key = f"hotlist:meta:{sid}"
-    try:
-        cached = await get_kv_store_async().get_json(cache_key)
-        if isinstance(cached, dict) and (cached.get("imdb_id") or cached.get("year") or cached.get("tags") is not None):
-            biz.detail("元信息缓存命中", subject_id=sid)
-            return cached
-    except (TypeError, ValueError, KeyError) as e:
-        logger.warn_once(
-            f"⚠️ 非关键异常已忽略：读取元信息缓存失败（已忽略） - subject_id={sid}, 原因={type(e).__name__}。"
-            "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-        )
 
-    try:
-        html = await fetch_subject_html(sid)
-    except Exception as e:
-        logger.warn_once("resolve_subject_meta fetch 失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
-        html = ""
-
-    meta = parse_subject_meta(html or "")
-    ttl = 90 * 24 * 3600 if (meta.get("imdb_id") or meta.get("year") or meta.get("tags")) else 24 * 3600
-    biz.detail_step("抓取并解析", i=2, total=3, subject_id=sid)
-    try:
-        await get_kv_store_async().set_json(cache_key, meta, ttl_sec=int(ttl))
-    except (TypeError, ValueError) as e:
-        logger.warn_once(
-            f"⚠️ 非关键异常已忽略：写入元信息缓存失败（已忽略） - subject_id={sid}, 原因={type(e).__name__}。"
-            "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-        )
-    biz.detail("元信息已解析", subject_id=sid, imdb_id=str(meta.get("imdb_id") or ""), year=meta.get("year"))
-    biz.detail_step("写入缓存", i=3, total=3, subject_id=sid)
-    return meta
+def _recent_document(meta: Dict[str, Any]) -> bool:
+    return bool(meta.get("fetched_at") and meta["fetched_at"] + 300 > time.time())
 
 
 async def resolve_subject_aka(subject_id: str) -> List[str]:
     sid = str(subject_id or "").strip()
     if not sid:
         return []
-
-    cache_key = f"hotlist:aka:{sid}"
-    try:
-        cached = await get_kv_store_async().get_json(cache_key)
-        if isinstance(cached, list):
-            return [str(x) for x in cached if str(x).strip()]
-    except (TypeError, ValueError, KeyError):
-        pass
-
-    try:
-        html = await fetch_subject_html(sid)
-    except Exception as e:
-        logger.warn_once("resolve_subject_aka fetch 失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
-        html = ""
-
-    aka_list = parse_subject_aka(html or "")
-    try:
-        await get_kv_store_async().set_json(cache_key, aka_list, ttl_sec=30 * 24 * 3600)
-    except (TypeError, ValueError):
-        pass
-    return aka_list
+    meta = _normalize_meta(await _cache_read(f"hotlist:meta:{sid}"))
+    if "aka" in meta["known_fields"]:
+        return meta["aka"]
+    cached = await _cache_read(f"hotlist:aka:{sid}")
+    if isinstance(cached, list) and cached and all(isinstance(value, str) for value in cached):
+        return _uniq(cached)
+    if isinstance(cached, dict) and cached.get("schema_version") == 2 and cached.get("known") is True and isinstance(cached.get("aka"), list):
+        expires = cached.get("refresh_after", meta.get("aka_refresh_after"))
+        if expires is None or (isinstance(expires, (int, float)) and time.time() < expires):
+            return _uniq(cached["aka"])
+    expired_aka = meta.get("aka_refresh_after", float("inf")) <= time.time()
+    if _recent_document(meta) and not expired_aka:
+        return []
+    return (await _refresh_subject(sid))["aka"]
 
 
-async def resolve_imdb_id(subject_id: str) -> Optional[str]:
+async def resolve_imdb_id(subject_id: str, *, cache_only: bool = False) -> Optional[str]:
     sid = str(subject_id or "").strip()
     if not sid:
         return None
-    try:
-        meta = await get_kv_store_async().get_json(f"hotlist:meta:{sid}")
-        if isinstance(meta, dict):
-            imdb_id = str(meta.get("imdb_id") or "").strip()
-            if imdb_id.startswith("tt"):
-                return imdb_id
-    except (TypeError, ValueError, KeyError) as e:
-        logger.warn_once(
-            f"⚠️ 非关键异常已忽略：读取元信息缓存失败（已忽略） - subject_id={sid}, 原因={type(e).__name__}。"
-            "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-        )
-
-    cache_key = f"hotlist:imdb:{sid}"
-    try:
-        cached = await get_kv_store_async().get_json(cache_key)
-        if isinstance(cached, str) and cached.startswith("tt"):
-            return cached
-    except (TypeError, ValueError, KeyError) as e:
-        logger.warn_once(
-            f"⚠️ 非关键异常已忽略：读取IMDb缓存失败（已忽略） - subject_id={sid}, 原因={type(e).__name__}。"
-            "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-        )
-
-    try:
-        html = await fetch_subject_html(sid)
-    except Exception as e:
-        logger.warn_once("resolve_imdb_id fetch 失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
-        html = ""
-
-    imdb = extract_imdb_id_from_html(html) or None if html else None
-    try:
-        await get_kv_store_async().set_json(cache_key, imdb or "", ttl_sec=24 * 3600)
-    except (TypeError, ValueError) as e:
-        logger.warn_once(
-            f"⚠️ 非关键异常已忽略：写入IMDb缓存失败（已忽略） - subject_id={sid}, 原因={type(e).__name__}。"
-            "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-        )
-    return imdb
+    meta = _normalize_meta(await _cache_read(f"hotlist:meta:{sid}"))
+    if meta["imdb_id"]:
+        return meta["imdb_id"] or None
+    cached = await _cache_read(f"hotlist:imdb:{sid}")
+    if isinstance(cached, str) and re.fullmatch(r"tt\d{7,9}", cached):
+        return cached
+    if cache_only or _recent_document(meta):
+        return None
+    return (await _refresh_subject(sid))["imdb_id"] or None
 
 
 def _build_title_query_variants(query_title: str) -> List[str]:
@@ -208,7 +236,7 @@ def build_resolve_context(
     source_value: Optional[str],
 ) -> HotlistResolveContext:
     clean_title, season_hint = extract_season_and_clean_title(str(title_hint or ""))
-    prefer = str(prefer_media_type or "").strip().lower()
+    prefer = _normalize_tmdb_prefer_media_type(prefer_media_type)
     if season_hint and not prefer:
         prefer = "tv"
     return HotlistResolveContext(
@@ -319,5 +347,25 @@ def log_imdb_title_mismatch(ctx: HotlistResolveContext, tmdb_payload: Dict[str, 
     )
 
 
+def title_numbers_consistent(expected_title: str, resolved_name: str) -> bool:
+    expected_clean, expected_season = extract_season_and_clean_title(expected_title)
+    actual_clean, actual_season = extract_season_and_clean_title(resolved_name)
+    if expected_season and actual_season and expected_season != actual_season:
+        return False
+    expected_clean, expected_suffix, _ = infer_season_candidate_from_suffix(expected_clean.upper())
+    actual_clean, actual_suffix, _ = infer_season_candidate_from_suffix(actual_clean.upper())
+    if expected_suffix != actual_suffix:
+        return False
+    expected_numbers = re.findall(r"\d+", normalize_title_for_tmdb_search(expected_clean))
+    actual_numbers = re.findall(r"\d+", normalize_title_for_tmdb_search(actual_clean))
+    return expected_numbers == actual_numbers
+
+
 def title_consistent(expected_title: str, resolved_name: str) -> bool:
-    return _title_consistent(expected_title, resolved_name)
+    if not title_numbers_consistent(expected_title, resolved_name):
+        return False
+    expected_clean, _ = extract_season_and_clean_title(expected_title)
+    actual_clean, _ = extract_season_and_clean_title(resolved_name)
+    expected_base, _, _ = infer_season_candidate_from_suffix(expected_clean.upper())
+    actual_base, _, _ = infer_season_candidate_from_suffix(actual_clean.upper())
+    return _title_consistent(expected_base, actual_base)

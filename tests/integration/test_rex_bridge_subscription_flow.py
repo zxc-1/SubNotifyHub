@@ -46,7 +46,7 @@ async def test_rex_and_forward_share_pending_jobs_and_final_truth(monkeypatch, k
         await release.wait()
         return outcome != "failure", "simulated upstream result"
 
-    async def unsubscribe_upstream(tmdb_id, season):
+    async def unsubscribe_upstream(tmdb_id, season, *, media_type=""):
         external_calls.append((tmdb_id, season))
         entered.set()
         await release.wait()

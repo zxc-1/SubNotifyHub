@@ -22,6 +22,8 @@ from .subscriptions_core import (
     SUB_CACHE_TIME,
     TMDB_BASE,
     fetch_tmdb_by_id,
+    get_sub_entry,
+    get_subscriptions_snapshot,
     guess_media_type,
     is_season_subscribed_from_cache,
     logger,
@@ -54,6 +56,8 @@ if debug_imports_enabled():
 __all__ = [
     "SUB_CACHE",
     "SUB_CACHE_TIME",
+    "get_sub_entry",
+    "get_subscriptions_snapshot",
     "TMDB_BASE",
     "create_mediahelp_sub_task",
     "fetch_tmdb_by_id",

@@ -586,10 +586,18 @@ class CoverResult:
     mime: str
 
 
+_PLACEHOLDER_NAME = "poster_placeholder.svg"
+
+
 def placeholder_path(static_dir: Path) -> Path:
     # Reuse existing placeholder in static assets
-    cand = static_dir / "img" / "poster_placeholder.svg"
+    cand = static_dir / "img" / _PLACEHOLDER_NAME
     return cand
+
+
+def cover_cache_control(path: Path) -> str:
+    """封面按内容不变缓存一天；占位图不缓存，否则下载恢复后浏览器还显示占位图。接口要登录，不进共享缓存。"""
+    return "no-store" if path.name == _PLACEHOLDER_NAME else "private, max-age=86400, immutable"
 
 
 def mime_for_path(p: Path) -> str:

@@ -1,22 +1,14 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
-
 import pytest
 
-
-@dataclass
-class Candidate:
-    tmdb_id: int
-    media_type: str
-    title: str
-    year: int | None = None
-    vote_count: int = 0
+from domain.tmdb_match.types import Candidate
 
 
 @pytest.mark.asyncio
 async def test_resolve_tmdb_by_title_hard_filters_preferred_tv(monkeypatch: pytest.MonkeyPatch) -> None:
     from douban_hotlist import resolver_tmdb_ops
+    from integrations.tmdb_match import tmdb_match_api
 
     cache_writes: dict[str, dict[str, object]] = {}
 
@@ -30,25 +22,18 @@ async def test_resolve_tmdb_by_title_hard_filters_preferred_tv(monkeypatch: pyte
     async def fake_search(query: str, *, year=None, limit: int = 12):
         assert query == "龙之家族"
         return [
-            Candidate(176023, "movie", "龙之家族", 1988, 8),
-            Candidate(94997, "tv", "权力的游戏前传：龙族", 2022, 2500),
+            Candidate(176023, "movie", "龙之家族", 1988, vote_count=8),
+            Candidate(94997, "tv", "权力的游戏前传：龙族", 2022, vote_count=2500, extra={"_aliases": ["龙之家族"]}),
         ]
 
-    def fake_score(query: str, year, candidate: Candidate):
-        if candidate.media_type == "movie":
-            return 1.0, 1.0, candidate.title
-        return 0.82, 0.8, candidate.title
-
-    async def fake_import_deps():
-        return fake_search, fake_score
-
     monkeypatch.setattr(resolver_tmdb_ops, "get_kv_store_async", lambda: Store())
-    monkeypatch.setattr(resolver_tmdb_ops, "_import_tmdb_title_search_deps", fake_import_deps)
+    monkeypatch.setattr(tmdb_match_api, "search_candidates_multi_via_tmdb", fake_search)
 
     resolved = await resolver_tmdb_ops.resolve_tmdb_by_title("龙之家族", prefer_media_type="tv")
 
-    assert resolved == {"tmdb_id": 94997, "media_type": "tv", "name": "权力的游戏前传：龙族", "year": 2022}
-    assert cache_writes["hotlist:tmdb:title:龙之家族:0:tv"]["media_type"] == "tv"
+    assert resolved == {"tmdb_id": 94997, "media_type": "tv", "name": "龙之家族", "year": 2022}
+    cache_key = resolver_tmdb_ops._build_title_tmdb_cache_key("龙之家族", year=None, prefer_media_type="tv")
+    assert cache_writes[cache_key]["media_type"] == "tv"
 
 
 @pytest.mark.asyncio
