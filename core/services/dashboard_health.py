@@ -122,6 +122,9 @@ async def _check_cloud115() -> Tuple[bool, str, int]:
         return False, _short_err(e), dt
 
 
+_MEDIAHELP_PROBE_PATH = "/api/v1/subscription/config/defaults"
+
+
 async def _check_mediahelp() -> Tuple[bool, str, int]:
     base = ""
     try:
@@ -132,7 +135,9 @@ async def _check_mediahelp() -> Tuple[bool, str, int]:
         base = ""
 
     try:
-        from forward_bridge.http_client import have_token, mh_request_json
+        from forward_bridge.auth import mediahelp_headers
+        from forward_bridge.auth_state import mh_abs_url
+        from forward_bridge.http_client import have_token
     except Exception as e:
         return False, f"import_failed:{type(e).__name__}", 0
 
@@ -141,22 +146,18 @@ async def _check_mediahelp() -> Tuple[bool, str, int]:
     if not have_token():
         return False, "token_missing", 0
 
+    # 探活只发一次，不走带重试的 mh_request_json：下一轮本来就会再查，目标不可达时重试只会每轮多刷几条
+    # 「HTTP 请求重试」告警。失败由 run_once 按状态变化记一条。
+    client = await get_http_client()
     t0 = time.monotonic()
     try:
-        status, _data, err, _snip = await mh_request_json(
-            "GET",
-            "/api/v1/subscription/config/defaults",
-            ctx="dashboard_health",
-            timeout=12.0,
-            with_auth=True,
-            retry_on_401=False,
-        )
+        resp = await client.get(mh_abs_url(_MEDIAHELP_PROBE_PATH), headers=mediahelp_headers(with_auth=True), timeout=12.0)
         dt = int((time.monotonic() - t0) * 1000)
-        if int(status) == 200:
+        if resp.status_code == 200:
             return True, "", dt
-        if int(status) == 401:
+        if resp.status_code == 401:
             return False, "unauthorized", dt
-        return False, err or f"http_{status}", dt
+        return False, (f"HTTP {resp.status_code}" if resp.status_code >= 400 else f"http_{resp.status_code}"), dt
     except Exception as e:
         dt = int((time.monotonic() - t0) * 1000)
         return False, _short_err(e), dt
@@ -216,6 +217,25 @@ def _update_service(state: Dict[str, Any], name: str, *, ok: bool, err: str, lat
     }
 
 
+def _log_mediahelp_probe_change(prev: Dict[str, Any], cur: Dict[str, Any]) -> None:
+    """MediaHelp 探活开始失败时记一条告警、恢复时记一条，持续失败期间不重复提示。
+
+    其余几项在这里只更新仪表盘状态；MediaHelp 以前每轮都靠重试告警留下失败日志，现在改成每次故障一条。
+    """
+    was_failing = prev.get("status") == "fail"
+    status = cur.get("status")
+    if status == "fail" and not was_failing:
+        error = str(cur.get("error") or "fail")
+        logger.warn(
+            f"MediaHelp 探活失败：{error}。仪表盘服务卡已标为异常，之后照常定时重查，持续失败不再重复提示，恢复时再记一条。"
+            "建议：确认 MediaHelp 在运行、MEDIAHELP_BASE 从本进程能访问（Docker 容器名只在容器网络里能解析）、令牌仍有效。",
+            原因=error,
+        )
+    elif status == "ok" and was_failing:
+        failures = int(prev.get("fail_count") or 0)
+        logger.ok(f"MediaHelp 探活恢复：此前连续失败 {failures} 次。", 连续失败=failures)
+
+
 async def run_once(app: Any, *, emit_ws: bool = True) -> Dict[str, Any]:
     _init_state(app)
     state = getattr(app.state, "dashboard_health", {"services": {}})
@@ -234,11 +254,13 @@ async def run_once(app: Any, *, emit_ws: bool = True) -> Dict[str, Any]:
     ok, err, dt = await _check_cloud115()
     _update_service(state, "cloud115", ok=ok, err=err, latency_ms=dt, configured=c115_cfg)
 
+    prev_mediahelp = dict((state.get("services") or {}).get("mediahelp") or {})
     ok, err, dt = await _check_mediahelp()
     if err == "not_configured":
         _update_service(state, "mediahelp", ok=False, err="", latency_ms=0, configured=False)
     else:
         _update_service(state, "mediahelp", ok=ok, err=err, latency_ms=dt, configured=True)
+    _log_mediahelp_probe_change(prev_mediahelp, state["services"]["mediahelp"])
 
     state["updated_at"] = _iso_now()
     try:
