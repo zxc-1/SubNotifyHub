@@ -14,8 +14,10 @@ from .auth_state import get_mediahelp_state, mh_abs_url
 from .client import get_client, mh_request
 from .config import log
 from .http_utils import safe_json, short_text
+from .mediahelp_instance import mediahelp_target
 from .notifications import notify_mediahelp
 from .notify_ctx import get_login_notify_ctx
+from .subscription_identity import SubscriptionStateUnavailable
 
 biz = get_biz_logger(__name__)
 
@@ -278,6 +280,14 @@ async def mh_request_text(
 
 async def mh_execute_subscription(uuid: str) -> tuple[bool, str]:
     """触发 MediaHelp 的订阅执行。"""
+    try:
+        with mediahelp_target():
+            return await _mh_execute_subscription(uuid)
+    except SubscriptionStateUnavailable as exc:
+        return False, str(exc)
+
+
+async def _mh_execute_subscription(uuid: str) -> tuple[bool, str]:
     url = build_subscription_execute_url(uuid)
     resp: httpx.Response | None = None
     try:

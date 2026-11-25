@@ -80,3 +80,5 @@ class HotlistResolveContext:
     meta: dict[str, Any] = field(default_factory=dict)
     imdb_id: str = ""
     tmdb: Optional[dict[str, Any]] = None
+    year_hint: Optional[int] = None
+    media_type_hint: str = ""

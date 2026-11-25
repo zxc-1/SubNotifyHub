@@ -285,6 +285,14 @@ export interface LiveRun {
   section?: string
   progress_text?: string
   progress_pct?: number
+  /** 以下来自 run 汇总（每个作业结束时刷新）；旧后端没有这些字段 */
+  jobs_total?: number
+  jobs_running?: number
+  jobs_failed?: number
+  /** 本次已入库条数 */
+  saved?: number
+  /** run 开始时间（毫秒，UTC） */
+  started_ms?: number | null
   [key: string]: unknown
 }
 

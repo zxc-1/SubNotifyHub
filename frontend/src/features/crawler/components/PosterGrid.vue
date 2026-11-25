@@ -165,7 +165,7 @@ const SKELETON_COUNT = computed(() => (props.density === 'compact' ? 18 : 14))
   color: var(--text-faint);
   font-variant-numeric: tabular-nums;
 }
-/* 依次浮入：每张晚 18 ms，最多 0.5 s；减弱动效时由全局规则压成瞬时。
+/* 依次浮入：每张晚 18 ms，最多 0.5 s。
    只用缩小 + 淡入，不用向下位移：transform 会计入可滚动区域，下移会让末尾几张在动画期间
    把文档撑高，动画结束文档变矮、已经滚到底的 scrollY 会被浏览器夹回去 */
 .wall-day-cell {
@@ -177,6 +177,13 @@ const SKELETON_COUNT = computed(() => (props.density === 'compact' ? 18 : 14))
   from {
     opacity: 0;
     transform: scale(0.96);
+  }
+}
+/* 减弱动效时整段不做：全局规则只把时长压到 0.01ms、不清延迟，fill-mode both 会让靠后的卡片
+   在延迟里停在缩小 + 透明的起始帧，墙先空一下，位置也偏 2% */
+@media (prefers-reduced-motion: reduce) {
+  .wall-day-cell {
+    animation: none;
   }
 }
 .poster-skel {
