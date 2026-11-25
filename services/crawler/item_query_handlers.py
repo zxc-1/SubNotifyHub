@@ -144,50 +144,37 @@ def map_item_row(row: dict[str, Any]) -> dict[str, Any]:
     return mapped
 
 
-def _build_tasks_sql(has_tasks: bool) -> tuple[str, str]:
-    if not has_tasks:
-        return (
-            """
-            FALSE AS delivered,
-            FALSE AS failed,
-            0 AS tasks_count,
-            '' AS last_task_status,
-            NULL AS last_task_at
-            """,
-            "",
-        )
-    return (
-        """
-        COALESCE(dt.delivered, 0) AS delivered,
-        COALESCE(dt.failed, 0) AS failed,
-        COALESCE(dt.tasks_count, 0) AS tasks_count,
-        COALESCE(dt.last_status, '') AS last_task_status,
-        dt.last_task_at AS last_task_at
-        """,
-        """
-        LEFT JOIN (
+_NO_TASK_COLUMNS = """
+    FALSE AS delivered,
+    FALSE AS failed,
+    0 AS tasks_count,
+    '' AS last_task_status,
+    NULL AS last_task_at
+"""
+
+_TASK_COLUMNS = """
+    COALESCE(dt.delivered, 0) AS delivered,
+    COALESCE(dt.failed, 0) AS failed,
+    COALESCE(dt.tasks_count, 0) AS tasks_count,
+    COALESCE(dt.last_status, '') AS last_task_status,
+    dt.last_task_at AS last_task_at
+"""
+
+
+def _tasks_join_sql(where_sql: str = "") -> str:
+    """每篇文章的投递汇总；where_sql 限定只汇总哪些文章（状态筛选要看全部，一页只看这页的）。"""
+    return f"""
+    LEFT JOIN (
+        SELECT
+            s.article_id AS article_id,
+            CASE WHEN LOWER(COALESCE(s.last_status, '')) = 'success' THEN 1 ELSE 0 END AS delivered,
+            CASE WHEN LOWER(COALESCE(s.last_status, '')) = 'failed' THEN 1 ELSE 0 END AS failed,
+            s.tasks_count AS tasks_count,
+            s.last_status AS last_status,
+            s.last_task_at AS last_task_at
+        FROM (
             SELECT
                 t.article_id AS article_id,
-                CASE
-                    WHEN LOWER(COALESCE((
-                        SELECT t2.status
-                        FROM crawler.crawler_delivery_tasks t2
-                        WHERE t2.article_id = t.article_id
-                        ORDER BY COALESCE(t2.updated_at, t2.created_at) DESC, t2.created_at DESC
-                        LIMIT 1
-                    ), '')) = 'success'
-                    THEN 1 ELSE 0
-                END AS delivered,
-                CASE
-                    WHEN LOWER(COALESCE((
-                        SELECT t2.status
-                        FROM crawler.crawler_delivery_tasks t2
-                        WHERE t2.article_id = t.article_id
-                        ORDER BY COALESCE(t2.updated_at, t2.created_at) DESC, t2.created_at DESC
-                        LIMIT 1
-                    ), '')) = 'failed'
-                    THEN 1 ELSE 0
-                END AS failed,
                 COUNT(*) AS tasks_count,
                 (
                     SELECT t2.status
@@ -198,10 +185,11 @@ def _build_tasks_sql(has_tasks: bool) -> tuple[str, str]:
                 ) AS last_status,
                 MAX(COALESCE(t.updated_at, t.created_at)) AS last_task_at
             FROM crawler.crawler_delivery_tasks t
+            {where_sql}
             GROUP BY t.article_id
-        ) dt ON dt.article_id = a.id
-        """,
-    )
+        ) s
+    ) dt ON dt.article_id = a.id
+    """
 
 
 def _build_item_filters(query: dict[str, Any], *, has_tasks: bool, include_cursor: bool = True, for_count: bool = False) -> tuple[list[str], list[Any]]:
@@ -246,7 +234,8 @@ def _build_item_filters(query: dict[str, Any], *, has_tasks: bool, include_curso
         where_clauses.append(status_filters[query["status"]])
 
     if include_cursor and query["cursor_time"] is not None and query["cursor_id"] is not None:
-        params.extend([query["cursor_time"], query["cursor_id"]])
+        # 库里是「YYYY-MM-DD HH:MM:SS」，按字符串比较；绑成带 T 的 ISO 格式时同一秒的行全算「更早」，翻页会重复
+        params.extend([query["cursor_time"].isoformat(sep=" "), query["cursor_id"]])
         operator = "<" if query["sort"] == "newest" else ">"
         where_clauses.append(f"(a.created_at, a.id) {operator} (${len(params) - 1}, ${len(params)})")
 
@@ -254,9 +243,32 @@ def _build_item_filters(query: dict[str, Any], *, has_tasks: bool, include_curso
 
 
 def _build_items_sql(*, has_tasks: bool, query: dict[str, Any]) -> tuple[str, list[Any]]:
-    tasks_cols, tasks_join = _build_tasks_sql(has_tasks)
+    """一页文章：先只按索引挑出这页的 id（跳过 OFFSET 时不回表），再取这几行的列和投递汇总。"""
     where_clauses, params = _build_item_filters(query, has_tasks=has_tasks)
-    base_sql = f"""
+    where_sql = ("WHERE " + " AND ".join(where_clauses)) if where_clauses else ""
+    order_dir = "DESC" if query["sort"] == "newest" else "ASC"
+    # created_at 是 NOT NULL；不要包 COALESCE，否则用不上 idx_article_created_id，41.5 万行要整表排序。
+    order_sql = f"ORDER BY a.created_at {order_dir}, a.id {order_dir}"
+    page_flags_join = "LEFT JOIN public.article_flags f ON f.article_id = a.id" if query.get("emby") else ""
+    page_tasks_join = _tasks_join_sql() if has_tasks and query["status"] else ""
+    if query["cursor_time"] is not None and query["cursor_id"] is not None:
+        params.append(query["limit"])
+        limit_sql = f"LIMIT ${len(params)}"
+    else:
+        params.extend([query["limit"], query["offset"]])
+        limit_sql = f"LIMIT ${len(params) - 1} OFFSET ${len(params)}"
+    tasks_cols = _TASK_COLUMNS if has_tasks else _NO_TASK_COLUMNS
+    tasks_join = _tasks_join_sql("WHERE t.article_id IN (SELECT id FROM page)") if has_tasks else ""
+    sql = f"""
+    WITH page AS (
+        SELECT a.id AS id
+        FROM public.article a
+        {page_flags_join}
+        {page_tasks_join}
+        {where_sql}
+        {order_sql}
+        {limit_sql}
+    )
     SELECT
         a.id::text               AS id,
         a.id                     AS article_id,
@@ -278,25 +290,18 @@ def _build_items_sql(*, has_tasks: bool, query: dict[str, Any]) -> tuple[str, li
         a.number                 AS number,
         COALESCE(f.emby, 0)      AS emby,
         {tasks_cols}
-    FROM public.article a
+    FROM page
+    JOIN public.article a ON a.id = page.id
     LEFT JOIN public.article_flags f ON f.article_id = a.id
     {tasks_join}
+    {order_sql}
     """
-    where_sql = ("WHERE " + " AND ".join(where_clauses)) if where_clauses else ""
-    order_dir = "DESC" if query["sort"] == "newest" else "ASC"
-    # created_at 是 NOT NULL；不要包 COALESCE，否则用不上 idx_article_created_id，41.5 万行要整表排序。
-    order_sql = f"ORDER BY a.created_at {order_dir}, a.id {order_dir}"
-    return f"{base_sql}{where_sql} {order_sql}", params
+    return sql, params
 
 
 async def _fetch_page_rows(pool: Any, *, query: dict[str, Any], has_tasks: bool) -> list[dict[str, Any]]:
     sql, params = _build_items_sql(has_tasks=has_tasks, query=query)
-    if query["cursor_time"] is not None and query["cursor_id"] is not None:
-        params.append(query["limit"])
-        return await pool.fetchall(f"{sql} LIMIT ${len(params)}", *params)
-
-    params.extend([query["limit"], query["offset"]])
-    return await pool.fetchall(f"{sql} LIMIT ${len(params) - 1} OFFSET ${len(params)}", *params)
+    return await pool.fetchall(sql, *params)
 
 
 async def _fetch_total_count(pool: Any, *, query: dict[str, Any], has_tasks: bool) -> int:
@@ -307,13 +312,18 @@ async def _fetch_total_count(pool: Any, *, query: dict[str, Any], has_tasks: boo
     （41 万行时 40 ms → 1.5 ms）。
 
     「在 Emby」用内连接 + f.emby = 1：左连接再按 COALESCE 过滤只能整表扫 article 逐行查 flags（42 万行 95 ms），
-    内连接从 flags 的 emby 索引出发只碰在 Emby 的那些行（5 ms）。「不在 Emby」要算上没有标记行的文章，仍是左连接。
+    内连接从 flags 的 emby 索引出发只碰在 Emby 的那些行（5 ms）。
     """
+    emby = query.get("emby")
+    if emby == "out":
+        # emby 只有 0 / 1，没有标记行算不在：总数 − 在 Emby 数，不用整表逐行查 flags（41.5 万行 99 ms → 6 ms）。两条查询之间写入可能差几条，不会为负。
+        everything = await _fetch_total_count(pool, query={**query, "emby": ""}, has_tasks=has_tasks)
+        in_emby = await _fetch_total_count(pool, query={**query, "emby": "in"}, has_tasks=has_tasks)
+        return max(0, everything - in_emby)
     where_clauses, params = _build_item_filters(query, has_tasks=has_tasks, include_cursor=False, for_count=True)
     where_sql = ("WHERE " + " AND ".join(where_clauses)) if where_clauses else ""
-    emby = query.get("emby")
-    flags_join = {"in": "JOIN public.article_flags f ON f.article_id = a.id", "out": "LEFT JOIN public.article_flags f ON f.article_id = a.id"}.get(emby, "")
-    tasks_join = _build_tasks_sql(has_tasks)[1] if has_tasks and query["status"] else ""
+    flags_join = "JOIN public.article_flags f ON f.article_id = a.id" if emby == "in" else ""
+    tasks_join = _tasks_join_sql() if has_tasks and query["status"] else ""
     sql = f"""
     SELECT COUNT(*) AS total
     FROM public.article a
@@ -326,12 +336,28 @@ async def _fetch_total_count(pool: Any, *, query: dict[str, Any], has_tasks: boo
     return int((first or {}).get("total") or 0)
 
 
+_BOARD_EXPR = "COALESCE(NULLIF(section,''), NULLIF(category,''))"
+
+
 async def fetch_poster_sections(pool: Any) -> list[str]:
-    """海报墙板块筛选项：全库 DISTINCT（section 为空时用 category）。全表扫描，只给 /posters/sections 用。"""
+    """海报墙板块筛选项（section 为空时用 category），升序去重。
+
+    每次打开海报墙都要跑。表达式索引上逐个跳到下一个不同的值，几十个板块只读几十次索引；
+    DISTINCT 要把索引从头读到尾（41.5 万行冷启动 2–4 s、热 210 ms → 1.4 ms）。
+    """
     rows = await pool.fetchall(
-        "SELECT DISTINCT COALESCE(NULLIF(section,''), NULLIF(category,'')) AS s FROM public.article WHERE (section<>'' OR category<>'') ORDER BY 1"
+        f"""
+        WITH RECURSIVE boards(s) AS (
+            SELECT MIN({_BOARD_EXPR}) FROM public.article WHERE {_BOARD_EXPR} IS NOT NULL
+            UNION ALL
+            SELECT (SELECT MIN({_BOARD_EXPR}) FROM public.article WHERE {_BOARD_EXPR} > boards.s)
+            FROM boards
+            WHERE boards.s IS NOT NULL
+        )
+        SELECT s FROM boards WHERE s IS NOT NULL
+        """
     )
-    return [str(row["s"]) for row in rows if row.get("s")]
+    return [str(row["s"]) for row in rows]
 
 
 async def fetch_poster_raw_meta(pool: Any, item_ids: list[str]) -> dict[str, Any]:
