@@ -18,12 +18,13 @@ describe('dedup match type label', () => {
       join(process.cwd(), 'src/features/dedup/components/GroupDrawer.vue'),
       'utf-8',
     )
-    const gridSource = readFileSync(
-      join(process.cwd(), 'src/features/dedup/components/GroupGrid.vue'),
+    // 卡片本体已拆到 GroupCard.vue
+    const cardSource = readFileSync(
+      join(process.cwd(), 'src/features/dedup/components/GroupCard.vue'),
       'utf-8',
     )
 
     expect(drawerSource).toContain('matchTypeLabel(detail.match_type)')
-    expect(gridSource).toContain('matchTypeLabel(g.match_type)')
+    expect(cardSource).toContain('matchTypeLabel(g.match_type)')
   })
 })

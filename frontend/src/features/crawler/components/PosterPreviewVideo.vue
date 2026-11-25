@@ -108,6 +108,8 @@ watch([videoEl, () => props.volume], applyVolume, { flush: 'post' })
   left: -24px;
   width: calc(100% + 48px);
   height: calc(100% + 48px);
+  /* 全局 img { max-width: 100% }（design/base.css）会把宽度截回 100%，右边露出 24px 没虚化的竖边 */
+  max-width: none;
   max-height: none;
   object-fit: cover;
   filter: blur(22px) brightness(0.45) saturate(1.2);

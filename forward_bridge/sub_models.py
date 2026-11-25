@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 class SubCacheEntryModel(BaseModel):
     """Normalized SUB_CACHE entry."""
 
+    tmdb_id: Optional[int] = None
     uuid: Optional[str] = None
     name: Optional[str] = None
     media_type: Optional[str] = None

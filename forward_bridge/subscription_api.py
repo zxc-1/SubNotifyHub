@@ -48,12 +48,10 @@ def _norm_year(year: Any) -> Optional[str]:
 
 def _norm_media_type(media_type: Any, season: Any) -> str:
     mt = str(media_type or "").strip().lower()
+    if mt == "movie" and season is not None:
+        raise ValueError("movie type conflicts with season")
     if mt not in ("movie", "tv"):
         mt = "tv" if season is not None else "movie"
-    # If season is present, it's definitely TV.
-    if season is not None and mt != "tv":
-        biz.detail("媒体类型已纠正为 TV（因有季号）", 原类型=mt)
-        mt = "tv"
     return mt
 
 
@@ -120,6 +118,9 @@ async def _resolve_title(tmdb_id: int, media_type: str, name: str, *, type_was_v
         biz.detail("已通过 TMDB 填充空标题", media_type=media_type, tmdb_id=tmdb_id, title=title[:60])
         return title, media_type
 
+    if type_was_valid:
+        raise ValueError(f"missing title for {media_type} TMDB:{tmdb_id}")
+
     other = "movie" if media_type == "tv" else "tv"
     meta2 = await fetch_tmdb_by_id(tmdb_id, other)
     title2 = _tmdb_title(meta2)
@@ -164,7 +165,7 @@ async def build_payload(
     - tmdbid: numeric string
     - name: non-empty
     - year: str|None
-    - type: movie|tv (season implies tv)
+    - type: movie|tv (season infers tv only when type is unspecified)
     """
     try:
         tmdb_int = int(str(tmdbid).strip())
@@ -179,7 +180,7 @@ async def build_payload(
     y = _norm_year(year)
 
     type_raw = str(type or "").strip().lower()
-    type_was_valid = type_raw in ("movie", "tv")
+    type_was_valid = type_raw in ("movie", "tv") or season_int is not None
 
     title, mt2 = await _resolve_title(tmdb_int, mt, str(name or ""), type_was_valid=type_was_valid)
 

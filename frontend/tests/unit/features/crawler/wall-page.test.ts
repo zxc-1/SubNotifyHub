@@ -1,8 +1,8 @@
 // tests/unit/features/crawler/wall-page.test.ts — 海报墙页面与详情弹层事件接线
 
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, reactive } from 'vue'
-import { flushPromises, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 
 const toast = {
@@ -77,7 +77,13 @@ vi.mock('@/features/crawler/api', () => ({
 
 // 捕获 onBeforeRouteLeave 注册的 guard，供活跃导入导航保护测试直接调用。
 let capturedRouteGuard: ((to: unknown, from: unknown) => unknown) | null = null
+const routeState = reactive<{ query: Record<string, string> }>({ query: {} })
+const routerReplace = vi.fn(async (to: { query: Record<string, string> }) => {
+  routeState.query = to.query
+})
 vi.mock('vue-router', () => ({
+  useRoute: () => routeState,
+  useRouter: () => ({ replace: routerReplace }),
   onBeforeRouteLeave: (guard: (to: unknown, from: unknown) => unknown) => {
     capturedRouteGuard = guard
   },
@@ -96,6 +102,9 @@ const PosterDetailModalStub = defineComponent({
   emits: ['refresh', 'close', 'deliver'],
   template: `<button type="button" data-test="emit-external-refresh" @click="$emit('refresh', '1')">补全</button>`,
 })
+
+// 每个用例挂的海报墙都在监听同一个 route.query，不卸载会串到后面的用例里
+enableAutoUnmount(afterEach)
 
 const WallPage = (await import('@/features/crawler/WallPage.vue')).default
 
@@ -437,6 +446,7 @@ describe('WallPage 重设计：筛选与状态', () => {
     await flushPromises()
     expect(mockApi.posters.list).toHaveBeenLastCalledWith(
       expect.objectContaining({ section: '亚洲有码', offset: 0 }),
+      { signal: expect.any(AbortSignal) },
     )
     expect(chip.attributes('aria-pressed')).toBe('true')
     expect(
@@ -450,11 +460,15 @@ describe('WallPage 重设计：筛选与状态', () => {
     mockApi.posters.list.mockClear()
     await wrapper.get('[data-test="wall-time"] button[data-value="7d"]').trigger('click')
     await flushPromises()
-    expect(mockApi.posters.list).toHaveBeenLastCalledWith(expect.objectContaining({ range: '7d' }))
+    expect(mockApi.posters.list).toHaveBeenLastCalledWith(
+      expect.objectContaining({ range: '7d' }),
+      { signal: expect.any(AbortSignal) },
+    )
     await wrapper.get('[data-test="wall-emby"] button[data-value="out"]').trigger('click')
     await flushPromises()
     expect(mockApi.posters.list).toHaveBeenLastCalledWith(
       expect.objectContaining({ emby: 'out', range: '7d' }),
+      { signal: expect.any(AbortSignal) },
     )
   })
 
@@ -562,5 +576,76 @@ describe('WallPage 重设计：筛选与状态', () => {
     })
     await rail.trigger('wheel', { deltaY: 120, deltaX: 0 })
     expect(left).toBe(120)
+  })
+})
+
+describe('WallPage 筛选和页码同步到 URL', () => {
+  const stubs = {
+    RouterLink: RouterLinkStub,
+    Icon: true,
+    CrawlerSettingsModal: true,
+    PosterGrid: true,
+    PosterDetailModal: true,
+    CrawlerImportModal: true,
+  }
+
+  beforeEach(() => {
+    routeState.query = {}
+    routerReplace.mockClear()
+    vi.clearAllMocks()
+    mockApi.posters.list.mockResolvedValue({ items: [], total: 100, offset: 0, limit: 28 })
+    mockApi.posters.sections.mockResolvedValue([])
+    mockApi.stats.sectionStock.mockResolvedValue([])
+    mockApi.settings.load.mockResolvedValue({})
+  })
+
+  function mountWall() {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    return mount(WallPage, { global: { plugins: [pinia], stubs } })
+  }
+
+  it('带筛选打开：第一次请求就用 URL 里的条件', async () => {
+    routeState.query = { q: 'abc', section: 'S', time: '7d', emby: 'in', page: '2' }
+    mountWall()
+    await flushPromises()
+    expect(mockApi.posters.list).toHaveBeenCalledTimes(1)
+    expect(mockApi.posters.list.mock.calls[0][0]).toMatchObject({
+      q: 'abc',
+      section: 'S',
+      range: '7d',
+      emby: 'in',
+      offset: 28,
+    })
+  })
+
+  it('改筛选后 URL 跟着变，用 replace 不堆历史', async () => {
+    const wrapper = mountWall()
+    await flushPromises()
+    await wrapper.get('[data-test="wall-emby"] button[data-value="in"]').trigger('click')
+    await flushPromises()
+    expect(routerReplace).toHaveBeenLastCalledWith({ query: { emby: 'in' } })
+    expect(routeState.query).toEqual({ emby: 'in' })
+  })
+
+  it('URL 被外部改了（站内链接）就按 URL 重新取', async () => {
+    mountWall()
+    await flushPromises()
+    mockApi.posters.list.mockClear()
+    routeState.query = { section: 'X' }
+    await flushPromises()
+    expect(mockApi.posters.list).toHaveBeenCalledTimes(1)
+    expect(mockApi.posters.list.mock.calls[0][0]).toMatchObject({ section: 'X', offset: 0 })
+  })
+
+  it('没带筛选回到海报墙时保留当前筛选，并写回 URL', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const { useCrawlerStore } = await import('@/features/crawler/store')
+    useCrawlerStore().wall.filters.section = 'Kept'
+    mount(WallPage, { global: { plugins: [pinia], stubs } })
+    await flushPromises()
+    expect(mockApi.posters.list.mock.calls[0][0]).toMatchObject({ section: 'Kept' })
+    expect(routerReplace).toHaveBeenLastCalledWith({ query: { section: 'Kept' } })
   })
 })

@@ -37,13 +37,23 @@ interface Props {
   deliverTarget?: string
   /** 主按钮下的保存位置说明 */
   deliverNote?: string
+  /** 墙上还有上一张 / 下一张（含跨页） */
+  canPrev?: boolean
+  canNext?: boolean
 }
-const props = withDefaults(defineProps<Props>(), { loading: false, deliverTarget: '', deliverNote: '' })
+const props = withDefaults(defineProps<Props>(), {
+  loading: false,
+  deliverTarget: '',
+  deliverNote: '',
+  canPrev: false,
+  canNext: false,
+})
 
 const emit = defineEmits<{
   close: []
   deliver: [requestedId: PosterDetail['id'], selectedArticleId: string]
   refresh: [id: PosterDetail['id']]
+  step: [delta: -1 | 1]
 }>()
 
 const toast = useToast()
@@ -61,6 +71,11 @@ const titleText = computed(() => {
   return displayTitle(raw, props.detail?.number) || raw
 })
 const coverSrc = computed(() => String(props.detail?.cover ?? ''))
+// 氛围底只是装饰：封面取不到就不画，免得模糊层下面露出破图图标
+const backdropFailed = ref(false)
+watch(coverSrc, () => {
+  backdropFailed.value = false
+})
 
 // facts 行：★ 评分 · 发行 · 时长。片商在资料栏、板块在页脚，不在这里重复。
 const ratingText = computed(() => {
@@ -111,7 +126,9 @@ const missingMagnet = computed(
 const deliverable = computed(
   () => Boolean(props.detail && canDeliver(props.detail) && candidateHasMagnet(selectedCandidate.value)),
 )
-const ctaText = computed(() => (props.detail ? deliverCtaLabel(props.detail, props.deliverTarget) : '投递'))
+const ctaText = computed(() =>
+  props.detail ? deliverCtaLabel(props.detail, props.deliverTarget) : '投递',
+)
 // 说明行：缺磁力时给原因；可投递时写保存位置；已投递 / 投递中按钮不可点，不再显示。
 const ctaNote = computed(() => {
   if (missingMagnet.value) return '当前条目及同番号候选没有可投递磁力'
@@ -208,8 +225,41 @@ watch([() => props.open, () => props.detail?.id], () => {
   failedPreviews.value = new Set()
 })
 onBeforeUnmount(() => {
-  if (typeof window !== 'undefined') window.removeEventListener('keydown', onViewerKeydown, true)
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('keydown', onViewerKeydown, true)
+    window.removeEventListener('keydown', onStepKeydown)
+  }
 })
+
+// ---- 前后切换：← → 看墙上的上一张 / 下一张。查看器里方向键归图库，输入控件里归光标 ----
+function step(delta: -1 | 1): void {
+  if (delta < 0 ? !props.canPrev : !props.canNext) return
+  emit('step', delta)
+  root.value?.closest('.modal')?.scrollTo?.({ top: 0 })
+}
+function onStepKeydown(e: KeyboardEvent): void {
+  if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+  if (viewerOpen.value || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey)
+    return
+  const target = e.target as HTMLElement | null
+  if (
+    target?.closest?.(
+      'input, textarea, select, [contenteditable="true"], [role="listbox"], [role="menu"]',
+    )
+  )
+    return
+  e.preventDefault()
+  step(e.key === 'ArrowLeft' ? -1 : 1)
+}
+watch(
+  () => props.open,
+  (open) => {
+    if (typeof window === 'undefined') return
+    if (open) window.addEventListener('keydown', onStepKeydown)
+    else window.removeEventListener('keydown', onStepKeydown)
+  },
+  { immediate: true },
+)
 
 function onClose(): void {
   emit('close')
@@ -220,12 +270,48 @@ function onClose(): void {
   <Modal :open="open" id="posterModal" feature="crawler" max-width="960px" hide-header flush fit-content @close="onClose">
     <div ref="root" class="pd" :class="{ 'is-viewer': viewerOpen }">
       <!-- 氛围底：封面模糊放大，只铺 hero 区并向下渐隐成实底，保证正文可读 -->
-      <div v-if="coverSrc && !viewerOpen" class="poster-detail-backdrop" aria-hidden="true">
-        <img :src="coverSrc" alt="" referrerpolicy="no-referrer" />
+      <div
+        v-if="coverSrc && !viewerOpen && !backdropFailed"
+        class="poster-detail-backdrop"
+        aria-hidden="true"
+      >
+        <img :src="coverSrc" alt="" referrerpolicy="no-referrer" @error="backdropFailed = true" />
       </div>
-      <button class="pd-close" type="button" aria-label="关闭" data-test="poster-close" @click="onClose">
-        <Icon name="x" :size="18" />
-      </button>
+      <div class="pd-actions">
+        <template v-if="!viewerOpen && (canPrev || canNext)">
+          <button
+            class="pd-action"
+            type="button"
+            aria-label="上一张（←）"
+            title="上一张（←）"
+            data-test="poster-prev"
+            :disabled="!canPrev"
+            @click="step(-1)"
+          >
+            <Icon name="chevronLeft" :size="18" />
+          </button>
+          <button
+            class="pd-action"
+            type="button"
+            aria-label="下一张（→）"
+            title="下一张（→）"
+            data-test="poster-next"
+            :disabled="!canNext"
+            @click="step(1)"
+          >
+            <Icon name="chevronRight" :size="18" />
+          </button>
+        </template>
+        <button
+          class="pd-action"
+          type="button"
+          aria-label="关闭"
+          data-test="poster-close"
+          @click="onClose"
+        >
+          <Icon name="x" :size="18" />
+        </button>
+      </div>
 
       <PosterGallery
         v-if="viewerOpen"
@@ -397,11 +483,15 @@ function onClose(): void {
 :root[data-theme='light'] .poster-detail-backdrop img {
   opacity: 0.32;
 }
-.pd-close {
+.pd-actions {
   position: absolute;
   top: 16px;
   right: 16px;
   z-index: 3;
+  display: flex;
+  gap: 6px;
+}
+.pd-action {
   width: 34px;
   height: 34px;
   display: flex;
@@ -412,10 +502,16 @@ function onClose(): void {
   background: rgba(128, 128, 128, 0.18);
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
-  transition: background var(--motion-fast) var(--easing);
+  transition:
+    background var(--motion-fast) var(--easing),
+    opacity var(--motion-fast) var(--easing);
 }
-.pd-close:hover {
+.pd-action:hover:not(:disabled) {
   background: rgba(128, 128, 128, 0.3);
+}
+.pd-action:disabled {
+  opacity: 0.35;
+  cursor: default;
 }
 /* hero：封面与身份底对齐，CTA 在首屏内 */
 .poster-detail-hero {
@@ -456,7 +552,7 @@ function onClose(): void {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding-right: 44px;
+  padding-right: 124px;
   font-size: var(--fs-md);
   font-weight: 600;
   letter-spacing: 0.03em;
@@ -673,7 +769,7 @@ function onClose(): void {
   background: rgba(10, 10, 12, 0.6);
 }
 @media (prefers-reduced-transparency: reduce) {
-  .pd-close,
+  .pd-action,
   .poster-preview-play > span {
     backdrop-filter: none;
     -webkit-backdrop-filter: none;

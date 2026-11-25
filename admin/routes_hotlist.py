@@ -10,6 +10,7 @@ from urllib.parse import unquote, urlsplit
 from fastapi import BackgroundTasks
 from fastapi.responses import HTMLResponse
 
+from douban_hotlist.config_state import public_subscription as _public_subscription
 from douban_hotlist.default_rules_store import load_default_rules, save_default_rules
 from services.hotlist.usecases import HotlistUsecase
 
@@ -274,6 +275,15 @@ def _body_chat_id(body: Dict[str, Any]) -> int:
         return 0
 
 
+def _hotlist_runtime_flags(settings: Any) -> Dict[str, Any]:
+    """热榜的运行配置，页面据此写文案；读法与 douban_hotlist/poller.py、poller_flow.py 一致。"""
+    return {
+        "hotlist_enabled": bool(getattr(settings, "HOTLIST_ENABLED", True)),
+        "auto_create_enabled": bool(getattr(settings, "HOTLIST_AUTO_CREATE_SUBS", True)),
+        "poll_interval_sec": int(getattr(settings, "HOTLIST_POLL_INTERVAL_SEC", 3600) or 3600),
+    }
+
+
 def admin_hotlist_page(request: Request, user: str = Depends(get_admin_user)):
     """订阅热榜入口 — Vue Router 接管渲染 MySubsPage / BuiltinsPage / DefaultsPage."""
     from ._spa_html import render_spa_html
@@ -346,11 +356,13 @@ async def admin_hotlist_json(
     log_ok(logger, "获取热榜订阅列表成功")
     payload: Dict[str, Any] = {
         "builtins": builtin_lists,
-        "subscriptions": subs,
+        # paused 由后端按 notify_new_items → notify_new → notify 回退链算好，页面直接用，不再自己判断
+        "subscriptions": [_public_subscription(s) for s in subs],
         "snapshots": snaps,
         "ignores": ignores,
         "pref_chat_id": pref_chat_id,
         "default_rules": load_default_rules(),
+        **_hotlist_runtime_flags(cur_settings),
     }
     if degraded:
         payload["degraded"] = True
@@ -367,7 +379,10 @@ async def admin_hotlist_add(request: Request, user: str = Depends(get_admin_user
     list_url = str(body.get("url") or body.get("list_url") or body.get("list_key") or "")
     mode = str(body.get("mode") or "incremental")
     filters = body.get("filters") if isinstance(body.get("filters"), dict) else None
-    return await _uc.add_subscription(chat_id=chat_id, list_url=list_url, mode=mode, filters=filters)
+    if body.get("filters") is not None and not isinstance(body.get("filters"), dict):
+        raise HTTPException(status_code=400, detail="filters 必须是对象")
+    # include_current：新订阅时同时按规则处理当前榜单前 N 名（0 = 只追之后上榜的）；已订阅时忽略
+    return await _uc.add_subscription(chat_id=chat_id, list_url=list_url, mode=mode, filters=filters, include_current=body.get("include_current") or 0)
 
 
 @router.post("/admin/api/hotlist/delete", response_class=JSONResponse)
@@ -386,9 +401,18 @@ async def admin_hotlist_patch(request: Request, user: str = Depends(get_admin_us
     chat_id = _body_chat_id(body)
     list_key = str(body.get("list_key") or "")
     patch = body.get("patch") if isinstance(body.get("patch"), dict) else {}
+    if not isinstance(body.get("patch"), dict):
+        raise HTTPException(status_code=400, detail="patch 必须是对象")
     if not chat_id or not list_key:
         raise HTTPException(status_code=400, detail="BAD_REQUEST")
-    return await _uc.patch_subscription(chat_id=chat_id, list_key=list_key, patch=patch)
+    if "expected_version" not in body:
+        raise HTTPException(status_code=409, detail="缺少规则版本，请刷新后重试")
+    expected_version = body.get("expected_version")
+    if isinstance(expected_version, bool) or not isinstance(expected_version, int) or expected_version < 0:
+        raise HTTPException(status_code=409, detail="规则版本无效，请刷新后重试")
+    return await _uc.patch_subscription(
+        chat_id=chat_id, list_key=list_key, patch=patch, expected_version=expected_version, expected_generation=body.get("expected_generation")
+    )
 
 
 @router.post("/admin/api/hotlist/backfill-next", response_class=JSONResponse)
@@ -412,6 +436,11 @@ async def admin_hotlist_default_rules(request: Request, user: str = Depends(get_
 async def admin_hotlist_default_rules_save(request: Request, user: str = Depends(get_admin_user)) -> Dict[str, Any]:
     body = await _read_json_object(request)
     rules = body.get("rules") if isinstance(body, dict) else {}
-    saved = save_default_rules(rules if isinstance(rules, dict) else {})
+    try:
+        saved = save_default_rules(rules)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail="热榜默认规则保存失败") from exc
     log_ok(logger, "保存热榜默认规则成功")
     return {"ok": True, "rules": saved}

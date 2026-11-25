@@ -3,7 +3,7 @@
 纯展示增强：不参与任务执行流程、不写任务表。前端拉到任务列表后
 把文件名批量丢进来，这里复用 tmdb_match 的完整匹配管线
 （guess_tmdb_from_filename：外部 ID 快路 → 文件名解析 → 搜索 → 评分 → 自动挑选），
-命中后经 fetch_tmdb_detail 取海报路径，并尽量把图暖进 poster_cache
+命中后按 (类型, TMDB id) 反查海报和背景图，并尽量把图暖进 poster_cache
 （本地 /poster_cache/ URL，浏览器不必直连 TMDB 图床）。
 
 TMDB 未配置 API key 时搜索层直接返回空候选，这里表现为「未匹配但带解析标题」，
@@ -18,8 +18,8 @@ from dataclasses import dataclass
 
 from core.cache import TTLCache
 from core.logging import get_biz_logger_adapter
+from domain.models import TmdbMeta
 from integrations.tmdb_match import (
-    fetch_tmdb_detail,
     guess_tmdb_from_filename,
     has_tv_hints,
     parse_title_year_from_filename,
@@ -29,10 +29,6 @@ biz = get_biz_logger_adapter(__name__)
 
 # 非视频扩展名不做 TMDB 匹配：秒传任务里也会出现字幕/压缩包等，配影视海报纯属误导。
 _VIDEO_EXTS = frozenset({"mkv", "mp4", "avi", "mov", "wmv", "flv", "rmvb", "webm", "ts", "m2ts", "iso", "mpg", "mpeg", "m4v", "strm"})
-
-_TMDB_IMAGE_BASE = "https://image.tmdb.org/t/p"
-_POSTER_SIZE = "w342"
-_BACKDROP_SIZE = "w780"
 
 # 命中 24h / 未命中 1h：词条和海报基本不变；未命中给短 TTL，
 # 用户补配 TMDB key 或上游数据修正后能较快重试。
@@ -93,12 +89,18 @@ def _as_optional_float(value: object) -> float | None:
     return None
 
 
-async def _warm_image(poster_cache: object, image_path: object, size: str) -> str | None:
-    """TMDB 相对图路径 → 完整 URL，尽量换成 poster_cache 本地 URL；失败回退原始 URL。"""
-    path = str(image_path or "").strip()
-    if not path:
+async def _fetch_tmdb_images(media_type: str, tmdb_id: int) -> TmdbMeta | None:
+    # tmdb_match.fetch_tmdb_detail 的返回（及其缓存）只有标题 / 年份 / 评分，没有图片路径；按 id 反查拿海报和背景图。
+    from notifier.metadata.tmdb_client import fetch_tmdb_meta_by_id
+
+    return await fetch_tmdb_meta_by_id(media_type, tmdb_id)
+
+
+async def _warm_image(poster_cache: object, image_url: str | None) -> str | None:
+    """TMDB 图床 URL 尽量换成 poster_cache 本地 URL；失败回退原始 URL。"""
+    url = str(image_url or "").strip()
+    if not url:
         return None
-    url = f"{_TMDB_IMAGE_BASE}/{size}{path}"
     cache_remote_url = getattr(poster_cache, "cache_remote_url", None)
     if cache_remote_url is None:
         return url
@@ -141,10 +143,10 @@ async def _resolve_one(basename: str, *, poster_cache: object) -> RapidMediaInfo
     picked_kind = "tv" if str(picked.get("media_type") or guessed_kind) == "tv" else "movie"
     poster_url: str | None = None
     backdrop_url: str | None = None
-    detail = await fetch_tmdb_detail(int(picked["tmdb_id"]), prefer_media_type=picked_kind)
-    if isinstance(detail, dict):
-        poster_url = await _warm_image(poster_cache, detail.get("poster_path"), _POSTER_SIZE)
-        backdrop_url = await _warm_image(poster_cache, detail.get("backdrop_path"), _BACKDROP_SIZE)
+    meta = await _fetch_tmdb_images(picked_kind, int(picked["tmdb_id"]))
+    if meta is not None:
+        poster_url = await _warm_image(poster_cache, meta.poster_url)
+        backdrop_url = await _warm_image(poster_cache, meta.backdrop_url)
 
     return RapidMediaInfo(
         matched=True,

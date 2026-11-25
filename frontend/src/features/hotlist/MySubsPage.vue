@@ -1,182 +1,205 @@
 <script setup lang="ts">
-// features/hotlist/MySubsPage.vue —— Tab1 我的订阅
-// 旧版蓝本：templates/pages/admin_hotlist.html section#page-mysubs + static/admin_hotlist/src/pages/mysubs.js
-// 区块：HotlistChrome > filter-bar(search + 3 chip + clear) + sub-grid(SubCard) + ItemsDrawer + EditRulesModal
-
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+// features/hotlist/MySubsPage.vue —— 热榜订阅 · 我的订阅
+// 骨架：模块 tab（兼标题）+ 链接订阅 / 订阅榜单 → 全局开关提示 → 工具条（抓取状态 + 计数 / 搜索 / 类型 / 海报与紧凑）→ 货架 → 分页。
+// 这个定制版没有热榜推送：轮询只给新上榜、符合规则的条目建 MediaHelp 订阅，状态只说抓取是否正常（方案 §7.3）；
+// 暂停的订阅照常抓取但不自动建订阅，卡片上标「已暂停」并给「恢复」。
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
-import { useRouter } from 'vue-router'
 import { useToast } from '@/composables/useToast'
 import { useConfirm } from '@/composables/useConfirm'
 import { useDebouncedSync } from '@/composables/useDebouncedSync'
-
-import HotlistChrome from './components/HotlistChrome.vue'
-import Icon from '@/components/Icon.vue'
 import EmptyState from '@/components/EmptyState.vue'
-import Button from '@/components/Button.vue'
-import SubCard from './components/SubCard.vue'
+import ErrorCard from '@/components/ErrorCard.vue'
+import FilterChip from '@/components/FilterChip.vue'
+import Icon from '@/components/Icon.vue'
+import LoadingCard from '@/components/LoadingCard.vue'
+import HotlistChrome from './components/HotlistChrome.vue'
+import SubShelf from './components/SubShelf.vue'
 import ItemsDrawer from './components/ItemsDrawer.vue'
-import EditRulesModal from './components/EditRulesModal.vue'
-
+import EditRulesDrawer from './components/EditRulesDrawer.vue'
 import { useHotlistStore } from './store'
+import type { AutoRules, Subscription, SubscriptionPrecondition } from './api'
 import { getListTitle, slicePage } from './utils'
-import type { Subscription } from './api'
-
-import '@/styles/shared-base.css'
-import './hotlist.css'
+import {
+  FETCH_STATE,
+  LONG_TOAST_MS,
+  backfillRange,
+  backfillToast,
+  chatLabel,
+  fetchState,
+  filterSubRows,
+  listKind,
+  pollIntervalText,
+  resumeToast,
+  subKindOptions,
+  subStatusCounts,
+  subscriptionPrecondition,
+  type FetchState,
+  type ListKind,
+  type SubRow,
+} from './hotlistView'
 
 const store = useHotlistStore()
 const toast = useToast()
 const { confirm } = useConfirm()
-const router = useRouter()
+const { subs, filters, drawer, editing, subsPage, subsPageSize } = storeToRefs(store)
 
-const { subs, builtins, snapshots, filters, drawer, editing } = storeToRefs(store)
+const keyOf = (s: Subscription) => `${s.chat_id}::${s.list_key}`
+const titleOf = (s: Subscription) => getListTitle(s.list_key, store.snapshotFor(s.list_key), store.builtins)
+const chatText = (s: Subscription) => chatLabel(s.chat_id, store.prefChatId).text
+// 榜单检查关闭时为空串：货架不再说「约每小时检查 / 自动重试」
+const pollText = computed(() => (store.hotlistEnabled ? pollIntervalText(store.pollIntervalSec) : ''))
 
-interface ChipOpt {
-  value: string
-  label: string
+// ----- 筛选：抓取状态（带计数）/ 搜索 / 类型 -----
+const rows = computed<SubRow[]>(() =>
+  subs.value.map((sub) => ({ sub, title: titleOf(sub), state: fetchState(store.snapshotFor(sub.list_key)), kind: listKind(sub.list_key).kind })),
+)
+const filtered = computed(() => filterSubRows(rows.value, filters.value))
+const counts = computed(() => subStatusCounts(rows.value, filters.value))
+
+const STATUS_FILTERS: Array<{ value: '' | FetchState; label: string }> = [
+  { value: '', label: '全部' },
+  { value: 'ok', label: FETCH_STATE.ok.text },
+  { value: 'error', label: FETCH_STATE.error.text },
+  { value: 'pending', label: FETCH_STATE.pending.text },
+]
+const countOf = (v: '' | FetchState) => counts.value[v || 'all']
+function setStatus(v: '' | FetchState): void {
+  filters.value.status = v
+  store.setSubsPage(1)
 }
 
-const STATUS_OPTS: ChipOpt[] = [
-  { value: 'active', label: '活跃' },
-  { value: 'paused', label: '已暂停' },
-  { value: 'error', label: '异常' },
-]
-const MEDIA_OPTS: ChipOpt[] = [
-  { value: 'movie', label: '电影' },
-  { value: 'tv', label: '剧集' },
-]
-const MODE_OPTS: ChipOpt[] = [
-  { value: 'incremental', label: '增量' },
-  { value: 'digest', label: '每日摘要' },
-]
-
-const openChip = ref<'' | 'status' | 'media' | 'mode'>('')
-
-// 搜索框防抖写回 store（经 setFilterSearch 重置到第一页），避免每次击键触发 filtered 重算
-const { model: searchModel, flush: flushSearch } = useDebouncedSync(
-  () => filters.value.search || '',
-  (v) => {
-    store.setFilterSearch(v)
+// 类型只列现有订阅里有的；只有一种时不显示。删掉某类最后一个订阅后，自动清掉指向它的筛选
+const kindOptions = computed(() => subKindOptions(rows.value))
+const kindChipOptions = computed(() => [{ value: '', label: '全部' }, ...kindOptions.value])
+const kindModel = computed({
+  get: () => filters.value.kind,
+  set: (v: string) => {
+    filters.value.kind = v as '' | ListKind
+    store.setSubsPage(1)
   },
+})
+watch(kindOptions, (opts) => {
+  if (filters.value.kind && !opts.some((o) => o.value === filters.value.kind)) kindModel.value = ''
+})
+
+const { model: searchModel, flush: flushSearch } = useDebouncedSync(
+  () => filters.value.search,
+  (v) => store.setFilterSearch(v),
   300,
 )
 
-function toggleChip(key: 'status' | 'media' | 'mode'): void {
-  openChip.value = openChip.value === key ? '' : key
-}
-function pickChip(key: 'status' | 'media' | 'mode', value: string): void {
-  const cur = filters.value[key]
-  if (cur === value) {
-    filters.value[key] = '' as never
-  } else {
-    filters.value[key] = value as never
-  }
-  openChip.value = ''
-  store.setSubsPage(1) // 筛选变化回到第一页
-}
-function chipLabel(key: 'status' | 'media' | 'mode', opts: ChipOpt[], head: string): string {
-  const v = filters.value[key]
-  if (!v) return `${head}: 不限`
-  const o = opts.find((x) => x.value === v)
-  return `${head}: ${o ? o.label : '不限'}`
-}
-function chipHasValue(key: 'status' | 'media' | 'mode'): boolean {
-  return Boolean(filters.value[key])
-}
-function clearFilters(): void {
-  store.resetFilters()
-  openChip.value = ''
-}
-
-function onDocClick(e: MouseEvent): void {
-  if (!openChip.value) return
-  const t = e.target as HTMLElement | null
-  if (!t || !t.closest('.filter-chip')) {
-    openChip.value = ''
+// ----- 海报 / 紧凑视图（记在本地） -----
+type ViewMode = 'poster' | 'compact'
+const VIEW_KEY = 'snh_hotlist_view'
+function readView(): ViewMode {
+  try {
+    return localStorage.getItem(VIEW_KEY) === 'compact' ? 'compact' : 'poster'
+  } catch {
+    return 'poster'
   }
 }
-onMounted(() => {
-  document.addEventListener('click', onDocClick)
-})
-onBeforeUnmount(() => {
-  document.removeEventListener('click', onDocClick)
-})
+const view = ref<ViewMode>(readView())
+function setView(v: ViewMode): void {
+  view.value = v
+  try {
+    localStorage.setItem(VIEW_KEY, v)
+  } catch {
+    // 隐私模式下写不进去，只影响下次打开时的默认视图
+  }
+}
+const VIEWS: Array<{ value: ViewMode; label: string; title: string }> = [
+  { value: 'poster', label: '海报', title: '每个订阅一排海报' },
+  { value: 'compact', label: '紧凑', title: '只看名称、状态和规则' },
+]
 
-const filtered = computed<Subscription[]>(() => {
-  const q = (filters.value.search || '').toLowerCase()
-  return subs.value.filter((sub) => {
-    const f = sub.filters ?? {}
-    const rules = f.auto_rules ?? {}
-    const snap = snapshots.value[sub.list_key]
-    if (q) {
-      const title = getListTitle(sub.list_key, snap, builtins.value).toLowerCase()
-      if (!title.includes(q) && !sub.list_key.toLowerCase().includes(q)) return false
-    }
-    if (filters.value.status === 'active' && f.notify_new_items === false) return false
-    if (filters.value.status === 'paused' && f.notify_new_items !== false) return false
-    if (
-      filters.value.status === 'error' &&
-      !(snap && Number(snap.last_error_ts ?? 0) > Number(snap.last_success_ts ?? 0))
-    )
-      return false
-    if (filters.value.media && rules.media !== filters.value.media) return false
-    if (filters.value.mode && (sub.mode || 'incremental') !== filters.value.mode) return false
-    return true
-  })
-})
-
-// 分页（卡片变高不能虚拟化，改分页；store 持页码，组件切片）
-const { subsPage, subsPageSize } = storeToRefs(store)
-const subsTotalPages = computed(() =>
-  Math.max(1, Math.ceil(filtered.value.length / Math.max(1, subsPageSize.value))),
-)
-const pagedSubs = computed<Subscription[]>(() =>
-  slicePage(filtered.value, subsPage.value, subsPageSize.value),
-)
-// 当前页超出范围（删订阅/筛选致总页数变小）时夹回
-watch(subsTotalPages, (tp) => {
+// ----- 分页：货架高度不一，不做虚拟列表；页码在 store，这里切片 -----
+const toolbarRef = ref<HTMLElement | null>(null)
+const totalPages = computed(() => Math.max(1, Math.ceil(filtered.value.length / Math.max(1, subsPageSize.value))))
+const paged = computed(() => slicePage(filtered.value, subsPage.value, subsPageSize.value))
+watch(totalPages, (tp) => {
   if (subsPage.value > tp) store.setSubsPage(tp)
 })
-// 省略号分页序列：首尾 + 当前页邻域
-const pageList = computed<Array<number | '…'>>(() => {
-  const total = subsTotalPages.value
-  const cur = subsPage.value
-  if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1)
-  const out: Array<number | '…'> = [1]
-  const lo = Math.max(2, cur - 1)
-  const hi = Math.min(total - 1, cur + 1)
-  if (lo > 2) out.push('…')
-  for (let p = lo; p <= hi; p++) out.push(p)
-  if (hi < total - 1) out.push('…')
-  out.push(total)
-  return out
-})
-function gotoSubsPage(p: number | '…'): void {
-  if (p === '…') return
-  store.setSubsPage(p)
+function gotoPage(p: number): void {
+  store.setSubsPage(Math.min(totalPages.value, Math.max(1, p)))
+  // 分页条在列表底部，翻页后回到工具条，从新一页的第一条看起
+  toolbarRef.value?.scrollIntoView?.({ block: 'start' })
 }
 
+// ----- 补抓：每点一次处理下一页，会建订阅并往会话发一条 Telegram 汇总，所以先确认；只锁正在补抓的那一条 -----
+const backfilling = reactive(new Set<string>())
 async function onBackfill(sub: Subscription): Promise<void> {
-  const r = await store.backfillNext(sub.chat_id, sub.list_key)
-  if (r?.ok === false) {
-    toast.error(`补抓失败：${r.detail ?? ''}`)
-    return
+  const key = keyOf(sub)
+  if (backfilling.has(key)) return
+  const title = titleOf(sub)
+  const { from, to } = backfillRange(sub)
+  const ok = await confirm({
+    title: `补抓第 ${from}–${to} 名？`,
+    message: `处理「${title}」第 ${from}–${to} 名：给符合规则的条目建订阅，并往「${chatText(sub)}」发一条 Telegram 汇总。可能要等一两分钟。`,
+    okText: '开始补抓',
+  })
+  if (!ok) return
+  backfilling.add(key)
+  try {
+    const r = await store.backfillNext(Number(sub.chat_id), sub.list_key)
+    if (r.ok) {
+      const t = backfillToast(r.result)
+      toast[t.tone](`${title} · ${t.text}`)
+      await store.loadList()
+    } else if (r.timeout) {
+      // 只是没等到结果：这一页可能已经建了订阅、游标也可能已推进
+      toast.warn(`${title}：没等到补抓结果，后端可能还在处理。稍后刷新看看，先别重复点。`)
+      await store.loadList()
+    } else {
+      toast.error(`补抓失败：${r.detail ?? ''}`)
+    }
+  } finally {
+    backfilling.delete(key)
   }
-  toast.success('补抓已触发')
-  await store.loadList()
+}
+
+// ----- 暂停 / 恢复：写回 notify_new_items（后端 read_paused 读它）。暂停只停自动建订阅，榜单照常抓取 -----
+const toggling = reactive(new Set<string>())
+async function setPaused(sub: Subscription, paused: boolean): Promise<void> {
+  const key = keyOf(sub)
+  if (toggling.has(key)) return
+  toggling.add(key)
+  try {
+    const r = await store.patchSubscription(Number(sub.chat_id), sub.list_key, { notify_new_items: !paused }, subscriptionPrecondition(sub))
+    if (r?.ok === false) {
+      toast.error(`${paused ? '暂停' : '恢复'}失败：${r.detail ?? ''}`)
+      return
+    }
+    if (paused) {
+      toast.success(`已暂停「${titleOf(sub)}」`)
+    } else {
+      const t = resumeToast(titleOf(sub), r.result)
+      if (t.long) toast.success(t.text, { duration: LONG_TOAST_MS })
+      else toast.success(t.text)
+    }
+    await store.loadList()
+  } finally {
+    toggling.delete(key)
+  }
+}
+async function onPause(sub: Subscription): Promise<void> {
+  const ok = await confirm({
+    title: '暂停订阅',
+    message: `暂停「${titleOf(sub)}」在「${chatText(sub)}」的订阅？暂停期间榜单照常抓取，但新上榜的条目不会自动建订阅；恢复后从当时的榜单接着追，暂停期间上榜的需要手动补抓。已经建好的 MediaHelp 订阅不受影响。`,
+    okText: '暂停',
+  })
+  if (ok) await setPaused(sub, true)
 }
 
 async function onDelete(sub: Subscription): Promise<void> {
-  const title = getListTitle(sub.list_key, snapshots.value[sub.list_key], builtins.value)
   const yes = await confirm({
     title: '删除订阅',
-    message: `确定删除「${title}」的订阅？此操作不可撤销。`,
+    message: `删除「${titleOf(sub)}」在「${chatText(sub)}」的订阅？它的忽略标记会一起清掉；已经建好的 MediaHelp 订阅不受影响。`,
     okText: '删除',
     danger: true,
   })
   if (!yes) return
-  const r = await store.removeSubscription(sub.chat_id, sub.list_key)
+  const r = await store.removeSubscription(Number(sub.chat_id), sub.list_key)
   if (r?.ok === false) {
     toast.error(`删除失败：${r.detail ?? ''}`)
     return
@@ -185,61 +208,80 @@ async function onDelete(sub: Subscription): Promise<void> {
   await store.loadList()
 }
 
-function onEditRules(sub: Subscription): void {
-  store.openEditing(sub.list_key, sub.chat_id)
+// ----- 编辑规则抽屉 / 条目抽屉 -----
+const editingSnapshot = ref<Subscription | null>(null)
+const rulesError = ref('')
+const rulesConflict = ref(false)
+const rulesDeleted = ref(false)
+const rulesReloadKey = ref(0)
+function clearRulesError(): void {
+  rulesError.value = ''
+  rulesConflict.value = false
+  rulesDeleted.value = false
 }
-function onViewItems(sub: Subscription): void {
-  store.openDrawer(sub.list_key, sub.chat_id)
+function openEditing(sub: Subscription): void {
+  editingSnapshot.value = JSON.parse(JSON.stringify(sub)) as Subscription
+  clearRulesError()
+  store.openEditing(sub.list_key, Number(sub.chat_id))
 }
-function onGotoDefaults(): void {
-  void router.push('/admin/hotlist/defaults')
-}
-function goToBuiltins(): void {
-  void router.push('/admin/hotlist/builtins')
-}
-
 const editingSub = computed<Subscription | null>(() => {
   if (!editing.value.open || !editing.value.listKey) return null
-  return (
-    subs.value.find(
-      (s) => s.list_key === editing.value.listKey && s.chat_id === editing.value.chatId,
-    ) ?? null
-  )
+  return subs.value.find((s) => s.list_key === editing.value.listKey && Number(s.chat_id) === editing.value.chatId) ?? editingSnapshot.value
 })
-
-const editingTitle = computed(() => {
-  if (!editingSub.value) return ''
-  return getListTitle(
-    editingSub.value.list_key,
-    snapshots.value[editingSub.value.list_key],
-    builtins.value,
-  )
-})
-
-const drawerSnapshot = computed(() => {
-  if (!drawer.value.open || !drawer.value.listKey) return null
-  return snapshots.value[drawer.value.listKey] ?? null
-})
-const drawerTitle = computed(() => {
-  if (!drawer.value.listKey) return ''
-  return getListTitle(drawer.value.listKey, drawerSnapshot.value, builtins.value)
-})
-
-async function onSaveRules(patch: Parameters<typeof store.patchSubscription>[2]): Promise<void> {
-  if (!editingSub.value) return
-  const r = await store.patchSubscription(
-    editingSub.value.chat_id,
-    editingSub.value.list_key,
-    patch,
-  )
-  if (r?.ok === false) {
-    toast.error(`保存失败：${r.detail ?? ''}`)
-    return
+const savingRules = ref(false)
+async function onSaveRules(patch: { auto_rules: AutoRules; top_n: number | null }, expected?: SubscriptionPrecondition): Promise<void> {
+  const sub = editingSub.value
+  if (!sub || savingRules.value) return
+  savingRules.value = true
+  try {
+    const r = await store.patchSubscription(Number(sub.chat_id), sub.list_key, patch, expected)
+    if (r?.ok === false) {
+      rulesError.value = r.detail ?? '保存失败，草稿已保留。请稍后重试。'
+      rulesConflict.value = r.status === 409
+      rulesDeleted.value = r.status === 404
+      toast.error(`保存失败：${r.detail ?? ''}`)
+      return
+    }
+    toast.success('规则已保存')
+    store.closeEditing()
+    await store.loadList()
+  } finally {
+    savingRules.value = false
   }
-  toast.success('规则已保存')
-  store.closeEditing()
-  await store.loadList()
 }
+
+async function onReloadRules(): Promise<void> {
+  if (savingRules.value) return
+  const ok = await confirm({
+    title: '重新加载规则？',
+    message: '这会放弃当前未保存的草稿，重新加载服务器上的最新规则。确认后请核对规则，再重新编辑保存。',
+    okText: '放弃草稿并重新加载',
+  })
+  if (!ok) return
+  savingRules.value = true
+  try {
+    await store.loadList()
+    if (store.error || store.degradedDetail) {
+      rulesError.value = `重新加载失败：${store.error ?? store.degradedDetail}。草稿已保留。`
+      return
+    }
+    const fresh = subs.value.find(s => s.list_key === editing.value.listKey && Number(s.chat_id) === editing.value.chatId)
+    if (!fresh) {
+      rulesError.value = '这个订阅已被删除，草稿已保留。请关闭抽屉并刷新列表。'
+      rulesDeleted.value = true
+      rulesConflict.value = false
+      return
+    }
+    editingSnapshot.value = JSON.parse(JSON.stringify(fresh)) as Subscription
+    clearRulesError()
+    rulesReloadKey.value += 1
+  } finally {
+    savingRules.value = false
+  }
+}
+
+const drawerSnapshot = computed(() => (drawer.value.listKey ? (store.snapshotFor(drawer.value.listKey) ?? null) : null))
+const drawerTitle = computed(() => (drawer.value.listKey ? getListTitle(drawer.value.listKey, drawerSnapshot.value, store.builtins) : ''))
 
 watch(
   () => store.degradedDetail,
@@ -247,7 +289,6 @@ watch(
     if (v) toast.warn(v)
   },
 )
-
 onMounted(() => {
   void store.loadList()
 })
@@ -258,390 +299,182 @@ onBeforeUnmount(() => {
 
 <template>
   <HotlistChrome>
-    <section class="hl-tab-panel" role="tabpanel" aria-labelledby="tab-mysubs">
-      <div class="filter-bar" id="mysubsFilterBar">
-        <input
-          v-model="searchModel"
-          type="search"
-          class="filter-bar-search"
-          placeholder="搜索订阅…"
-          aria-label="搜索订阅"
-          @change="flushSearch"
-          @keydown.enter.prevent="flushSearch"
-        />
+    <template #actions>
+      <button type="button" class="m-btn m-btn-glass" @click="store.openAddModal()"><Icon name="link" :size="15" />链接订阅</button>
+      <RouterLink to="/admin/hotlist/builtins" class="m-btn m-btn-primary"><Icon name="plus" :size="15" />订阅榜单</RouterLink>
+    </template>
 
-        <div
-          class="filter-chip"
-          :class="{ open: openChip === 'status', 'has-value': chipHasValue('status') }"
-          role="button"
-          aria-haspopup="listbox"
-          :aria-expanded="openChip === 'status' ? 'true' : 'false'"
-          @click.stop="toggleChip('status')"
-        >
-          <span class="fc-label">{{ chipLabel('status', STATUS_OPTS, '状态') }}</span>
-          <Icon name="caret" />
-          <div class="popover" role="listbox" @click.stop>
-            <button
-              v-for="o in STATUS_OPTS"
-              :key="o.value"
-              type="button"
-              class="popover-item"
-              :class="{ active: filters.status === o.value }"
-              role="option"
-              :aria-selected="filters.status === o.value ? 'true' : 'false'"
-              @click="pickChip('status', o.value)"
-            >
-              {{ o.label }}
-            </button>
-          </div>
-        </div>
-
-        <div
-          class="filter-chip"
-          :class="{ open: openChip === 'media', 'has-value': chipHasValue('media') }"
-          role="button"
-          aria-haspopup="listbox"
-          :aria-expanded="openChip === 'media' ? 'true' : 'false'"
-          @click.stop="toggleChip('media')"
-        >
-          <span class="fc-label">{{ chipLabel('media', MEDIA_OPTS, '媒体') }}</span>
-          <Icon name="caret" />
-          <div class="popover" role="listbox" @click.stop>
-            <button
-              v-for="o in MEDIA_OPTS"
-              :key="o.value"
-              type="button"
-              class="popover-item"
-              :class="{ active: filters.media === o.value }"
-              role="option"
-              :aria-selected="filters.media === o.value ? 'true' : 'false'"
-              @click="pickChip('media', o.value)"
-            >
-              {{ o.label }}
-            </button>
-          </div>
-        </div>
-
-        <div
-          class="filter-chip"
-          :class="{ open: openChip === 'mode', 'has-value': chipHasValue('mode') }"
-          role="button"
-          aria-haspopup="listbox"
-          :aria-expanded="openChip === 'mode' ? 'true' : 'false'"
-          @click.stop="toggleChip('mode')"
-        >
-          <span class="fc-label">{{ chipLabel('mode', MODE_OPTS, '模式') }}</span>
-          <Icon name="caret" />
-          <div class="popover" role="listbox" @click.stop>
-            <button
-              v-for="o in MODE_OPTS"
-              :key="o.value"
-              type="button"
-              class="popover-item"
-              :class="{ active: filters.mode === o.value }"
-              role="option"
-              :aria-selected="filters.mode === o.value ? 'true' : 'false'"
-              @click="pickChip('mode', o.value)"
-            >
-              {{ o.label }}
-            </button>
-          </div>
-        </div>
-
-        <button type="button" class="filter-bar-clear" @click="clearFilters">清空</button>
-      </div>
-
-      <div v-if="store.error" class="empty-state">
-        <h2>加载失败</h2>
-        <p>{{ store.error }}</p>
-        <button type="button" class="btn btn-secondary" @click="store.loadList()">重试</button>
-      </div>
-      <div v-else-if="store.loading && !store.ready" class="empty-state">
-        <h2>加载中…</h2>
-      </div>
+    <ErrorCard v-if="store.error" :message="store.error" :retry="() => store.loadList()" />
+    <LoadingCard v-if="store.loading && !store.ready" message="加载订阅…" />
+    <template v-else-if="store.ready">
       <EmptyState
-        v-else-if="!subs.length"
+        v-if="!subs.length"
         id="mysubsEmpty"
         icon="star"
-        title="暂无订阅"
-        description="从「发现榜单」中挑选感兴趣的榜单，一键订阅后即可自动追更推送"
+        title="还没有订阅"
+        description="从发现榜单挑一个订阅，或者用页头的「链接订阅」粘贴豆瓣片单链接。新上榜、符合规则的条目会自动建 MediaHelp 订阅。"
       >
-        <Button variant="primary" size="sm" @click="goToBuiltins">去发现榜单 →</Button>
+        <RouterLink to="/admin/hotlist/builtins" class="m-btn m-btn-primary m-btn-sm">去发现榜单</RouterLink>
       </EmptyState>
-      <EmptyState
-        v-else-if="!filtered.length"
-        icon="search"
-        title="没有匹配的订阅"
-        description="调整顶部筛选条件后再试"
-      >
-        <Button variant="secondary" size="sm" @click="clearFilters">清空筛选</Button>
-      </EmptyState>
-      <div v-else class="sub-grid" id="subsGrid">
-        <SubCard
-          v-for="sub in pagedSubs"
-          :key="`${sub.chat_id}:${sub.list_key}`"
-          :sub="sub"
-          :snapshot="store.snapshotFor(sub.list_key) ?? null"
-          :ignore-count="store.ignoreCountFor(sub.chat_id, sub.list_key)"
-          :builtins="builtins"
-          @backfill="onBackfill"
-          @edit-rules="onEditRules"
-          @view-items="onViewItems"
-          @delete="onDelete"
-          @goto-defaults="onGotoDefaults"
-        />
-      </div>
-      <div v-if="filtered.length > 0 && subsTotalPages > 1" class="hl-pager" id="subsPager">
-        <button
-          class="hl-pager-btn"
-          type="button"
-          :disabled="subsPage <= 1"
-          aria-label="上一页"
-          @click="gotoSubsPage(subsPage - 1)"
-        >
-          ‹
-        </button>
-        <template v-for="(p, i) in pageList" :key="i">
-          <button
-            v-if="p !== '…'"
-            class="hl-pager-btn"
-            type="button"
-            :class="{ active: p === subsPage }"
-            @click="gotoSubsPage(p)"
-          >
-            {{ p }}
-          </button>
-          <span v-else class="hl-pager-ellipsis">…</span>
-        </template>
-        <button
-          class="hl-pager-btn"
-          type="button"
-          :disabled="subsPage >= subsTotalPages"
-          aria-label="下一页"
-          @click="gotoSubsPage(subsPage + 1)"
-        >
-          ›
-        </button>
-        <span class="hl-pager-info">共 {{ filtered.length }} 条 · {{ subsTotalPages }} 页</span>
-      </div>
-    </section>
 
-    <ItemsDrawer
-      :open="drawer.open"
-      :title="drawerTitle"
-      :snapshot="drawerSnapshot"
-      @close="store.closeDrawer()"
-    />
-    <EditRulesModal
-      :open="editing.open"
+      <template v-else>
+        <p v-if="store.hotlistEnabled && store.autoCreateEnabled" class="hl-lede">
+          {{ pollText }}检查一次榜单，新上榜、符合规则的条目自动建 MediaHelp 订阅；排在更后面的，用「补抓」一页一页处理。
+        </p>
+
+        <div ref="toolbarRef" class="m-toolbar hl-toolbar">
+          <div class="hl-qf-group" role="group" aria-label="按抓取状态筛选">
+            <button
+              v-for="f in STATUS_FILTERS"
+              :key="f.value || 'all'"
+              type="button"
+              class="m-qf"
+              :class="{ 'is-active': filters.status === f.value, 'tone-err': f.value === 'error' && countOf('error') > 0 }"
+              :aria-pressed="filters.status === f.value"
+              @click="setStatus(f.value)"
+            >
+              {{ f.label }}<span class="m-qf-n m-num">{{ countOf(f.value) }}</span>
+            </button>
+          </div>
+          <span class="m-spacer" />
+          <label class="m-search hl-search">
+            <Icon name="search" :size="15" />
+            <input
+              v-model="searchModel"
+              type="search"
+              placeholder="搜索榜单名或 Key"
+              aria-label="搜索订阅"
+              autocomplete="off"
+              spellcheck="false"
+              @change="flushSearch"
+              @keydown.enter.prevent="flushSearch"
+            />
+          </label>
+          <FilterChip v-if="kindOptions.length > 1" v-model="kindModel" label="类型" :options="kindChipOptions" />
+          <div class="m-seg is-sm" role="group" aria-label="订阅视图">
+            <button
+              v-for="v in VIEWS"
+              :key="v.value"
+              type="button"
+              :class="{ 'is-active': view === v.value }"
+              :aria-pressed="view === v.value"
+              :title="v.title"
+              @click="setView(v.value)"
+            >
+              {{ v.label }}
+            </button>
+          </div>
+        </div>
+
+        <EmptyState v-if="!filtered.length" icon="search" title="没有匹配的订阅" description="换个筛选条件，或清空筛选看全部">
+          <button type="button" class="m-btn m-btn-glass m-btn-sm" @click="store.resetFilters()">清空筛选</button>
+        </EmptyState>
+        <div v-else class="hl-shelves">
+          <SubShelf
+            v-for="r in paged"
+            :key="keyOf(r.sub)"
+            :sub="r.sub"
+            :title="r.title"
+            :snapshot="store.snapshotFor(r.sub.list_key) ?? null"
+            :ignore-count="store.ignoreCountFor(Number(r.sub.chat_id), r.sub.list_key)"
+            :pref-chat-id="store.prefChatId"
+            :compact="view === 'compact'"
+            :busy="backfilling.has(keyOf(r.sub))"
+            :toggling="toggling.has(keyOf(r.sub))"
+            :auto-create="store.autoCreateEnabled"
+            :poll-text="pollText"
+            @backfill="onBackfill(r.sub)"
+            @edit="openEditing(r.sub)"
+            @view="store.openDrawer(r.sub.list_key, Number(r.sub.chat_id))"
+            @pause="onPause(r.sub)"
+            @resume="setPaused(r.sub, false)"
+            @delete="onDelete(r.sub)"
+          />
+        </div>
+
+        <nav v-if="totalPages > 1" class="hl-pager" aria-label="订阅分页">
+          <button type="button" class="m-btn m-btn-glass m-btn-sm" :disabled="subsPage <= 1" @click="gotoPage(subsPage - 1)">上一页</button>
+          <span class="hl-pager-info m-num">{{ subsPage }} / {{ totalPages }} · 共 {{ filtered.length }} 个</span>
+          <button type="button" class="m-btn m-btn-glass m-btn-sm" :disabled="subsPage >= totalPages" @click="gotoPage(subsPage + 1)">下一页</button>
+        </nav>
+      </template>
+    </template>
+
+    <ItemsDrawer :open="drawer.open" :title="drawerTitle" :list-key="drawer.listKey" :snapshot="drawerSnapshot" @close="store.closeDrawer()" />
+    <EditRulesDrawer
+      :open="editing.open && !!editingSub"
       :sub="editingSub"
-      :title="editingTitle"
+      :title="editingSub ? titleOf(editingSub) : ''"
+      :pref-chat-id="store.prefChatId"
+      :saving="savingRules"
+      :save-error="rulesError"
+      :conflict="rulesConflict"
+      :deleted="rulesDeleted"
+      :reload-key="rulesReloadKey"
       @close="store.closeEditing()"
       @save="onSaveRules"
+      @reload="onReloadRules"
     />
   </HotlistChrome>
 </template>
 
 <style scoped>
-/* 我的订阅网格容器私有样式（原 hotlist.css subCard 段 .sub-grid + responsive ≥768px 迁入，去 .legacy-page-hotlist 前缀）。
-   .sub-grid 在本页 HotlistChrome slot 内（无 Teleport）；卡片本体样式见 SubCard.vue scoped。
-   --hl-card-w-min 由 hotlist.css tokens 段全局提供，继承正常。 */
-.sub-grid {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 16px;
+.hl-lede {
+  margin: -4px 0 14px;
+  max-width: 760px;
+  font-size: var(--fs-sm);
+  color: var(--m-text-3);
 }
-@media (min-width: 768px) {
-  .sub-grid {
-    grid-template-columns: repeat(auto-fill, minmax(var(--hl-card-w-min), 1fr));
-  }
+/* 翻页后回到工具条，留出吸顶顶栏的高度 */
+.hl-toolbar {
+  scroll-margin-top: 80px;
 }
-
-/* Tab1 顶部筛选条（原 hotlist.css filterBar 段迁入，去 .legacy-page-hotlist 前缀）。
-   .filter-bar / .filter-bar-search / .filter-chip / .filter-bar-clear 及内联 .popover / .popover-item
-   均在本页 filter-bar 模板内（三个 filter-chip 各含一个 popover）。popover 与 dedup 同名但各自独立。
-   z-index token（--z-filter-bar / --z-filter-chip-open / --z-popover）与玻璃态 token 由全局提供。 */
-.filter-bar {
+.hl-qf-group {
   display: flex;
   align-items: center;
-  gap: 8px;
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
-  margin-bottom: 14px;
-  padding: 10px 12px 16px;
-  background: var(--surface-1);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-sm);
-  position: relative;
-  z-index: var(--z-filter-bar);
-}
-.filter-bar-search {
-  flex: 1;
-  min-width: 180px;
-  height: 32px;
-  padding: 0 12px 0 32px;
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  color: var(--text);
-  font-size: var(--fs-base);
-  font-family: inherit;
-  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23b3b3b3' stroke-width='2'><circle cx='11' cy='11' r='8'/><path d='M21 21l-4.35-4.35'/></svg>");
-  background-repeat: no-repeat;
-  background-position: 10px center;
-  transition: all var(--motion-fast) var(--easing);
-}
-.filter-bar-search:focus {
-  outline: none;
-  border-color: var(--accent);
-  background-color: rgba(255, 255, 255, 0.05);
-}
-:root[data-theme='light'] .filter-bar-search {
-  background-color: #fff;
-}
-.filter-chip {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 32px;
-  padding: 0 12px;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  color: var(--muted);
-  font-size: var(--fs-base);
-  cursor: pointer;
-  transition: all var(--motion-fast) var(--easing);
-  z-index: var(--z-filter-bar);
-}
-.filter-chip:hover {
-  background: rgba(255, 255, 255, 0.06);
-  border-color: var(--border-strong);
-  color: var(--text);
-}
-.filter-chip.has-value {
-  color: var(--accent-text);
-  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
-  background: color-mix(in srgb, var(--accent) 8%, transparent);
-}
-.filter-chip.open {
-  z-index: var(--z-filter-chip-open);
-}
-.filter-chip svg {
-  width: 12px;
-  height: 12px;
-}
-.filter-bar-clear {
-  background: transparent;
-  border: none;
-  color: var(--faint);
-  font-size: var(--fs-sm);
-  padding: 4px 8px;
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-  transition: all var(--motion-fast) var(--easing);
-}
-.filter-bar-clear:hover {
-  color: var(--state-error);
-  background: rgba(239, 68, 68, 0.08);
-}
-/* popover（与 dedup 同名，各自独立） */
-.popover {
-  position: absolute;
-  top: calc(100% + 6px);
-  left: 0;
-  min-width: 180px;
-  padding: 6px;
-  background: var(--glass-bg-strong);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-lg);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  z-index: var(--z-popover);
-  display: none;
-  flex-direction: column;
   gap: 2px;
 }
-.filter-chip.open .popover {
+.m-qf {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.m-search.hl-search {
+  flex: 0 1 280px;
+}
+.hl-shelves {
   display: flex;
+  flex-direction: column;
+  gap: 14px;
 }
-.popover-item {
-  height: 32px;
-  padding: 0 10px;
-  border-radius: 6px;
-  font-size: var(--fs-base);
-  color: var(--muted);
-  text-align: left;
-  border: none;
-  background: transparent;
-  cursor: pointer;
-  transition: all var(--motion-fast) var(--easing);
-}
-.popover-item:hover {
-  background: rgba(255, 255, 255, 0.06);
-  color: var(--text);
-}
-.popover-item.active {
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-  color: var(--accent-text);
-}
-:root[data-theme='light'] .popover-item:hover {
-  background: rgba(15, 23, 42, 0.05);
-}
-@media (min-width: 768px) {
-  .filter-bar {
-    flex-wrap: wrap;
-    overflow-x: visible;
-    padding: 10px 12px;
-  }
-}
-
-/* 订阅列表分页器（与海报墙视觉一致；hl- 前缀避免与全局 .pager 冲突） */
 .hl-pager {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  margin-top: 20px;
-}
-.hl-pager-btn {
-  position: relative;
-  min-width: 36px;
-  height: 36px;
-  padding: 0 10px;
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  color: var(--text);
-  font-size: var(--fs-base);
-  transition: all var(--motion-fast) var(--easing);
-}
-.hl-pager-btn:hover:not(:disabled):not(.active) {
-  background: var(--surface-3);
-  border-color: var(--border-strong);
-}
-.hl-pager-btn:disabled {
-  opacity: 0.35;
-  cursor: not-allowed;
-}
-.hl-pager-btn.active {
-  background: linear-gradient(135deg, var(--accent), var(--accent2));
-  border-color: transparent;
-  color: var(--text-on-accent);
-  font-weight: 600;
-}
-.hl-pager-ellipsis {
-  color: var(--muted);
-  padding: 0 4px;
+  gap: 10px;
+  margin-top: 22px;
 }
 .hl-pager-info {
-  margin-left: 8px;
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--m-text-3);
+}
+@media (max-width: 768px) {
+  /* 状态按钮单独一行、可横向滑动；搜索 / 类型 / 视图放下一行，类型下拉不被滚动容器裁掉 */
+  .hl-qf-group {
+    flex: 1 1 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .hl-qf-group::-webkit-scrollbar {
+    display: none;
+  }
+  .hl-toolbar .m-spacer {
+    display: none;
+  }
+  .m-search.hl-search {
+    flex: 1 1 160px;
+  }
+  .hl-shelves {
+    gap: 10px;
+  }
 }
 </style>

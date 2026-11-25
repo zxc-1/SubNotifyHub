@@ -3,9 +3,13 @@ from __future__ import annotations
 import html as _html
 import json
 import re
+import unicodedata
 from typing import Any, Dict, List, Optional
 
 from core.logging import get_biz_logger_adapter
+
+from .client import validate_page_response
+from .request_control import DoubanFetchError
 
 biz = get_biz_logger_adapter(__name__)
 logger = get_biz_logger_adapter(__name__)
@@ -13,18 +17,18 @@ logger = get_biz_logger_adapter(__name__)
 _IMDB_LINK_RE = re.compile(r"(?is)https?://(?:www\.)?imdb\.com/title/(tt\d{7,9})")
 _IMDB_LABEL_RE = re.compile(r"(?is)IMDb\s*[:：]?\s*(tt\d{7,9})")
 _IMDB_RE = re.compile(r"(?i)tt\d{7,9}")
-_INFO_DIV_RE = re.compile(r"(?is)<div[^>]{0,200}id=\"info\"[^>]*>(.*?)</div>")
+_INFO_DIV_RE = re.compile(r"(?is)<div[^>]{0,200}id=[\"']info[\"'][^>]*>(.*?)</div>")
 _RE_BRACKETS = re.compile(r"[\(\[\{（【『「].*?[\)\]\}）】』」]", re.UNICODE)
 _RE_SEASON_CN = re.compile(r"第\s*(\d+)\s*季", re.UNICODE)
 _RE_SEASON_EN = re.compile(r"\bseason\s*(\d+)\b", re.IGNORECASE)
 _RE_SEASON_SX = re.compile(r"\bS(\d{1,2})\b", re.IGNORECASE)
-_RE_PUNCT = re.compile(r"[^0-9A-Za-z\u4e00-\u9fff\s]", re.UNICODE)
+_RE_PUNCT = re.compile(r"[\W_]+", re.UNICODE)
 _SEASON_ZH_RE = re.compile(r"(?i)(第\s*([0-9]{1,3}|[一二三四五六七八九十百两]{1,6})\s*季)")
 _SEASON_EN_RE = re.compile(r"(?i)\b(?:season\s*(\d{1,3})|s(\d{1,2})\b)")
 _YEAR_PAREN_RE = re.compile(r"[（(]\s*(\d{4})\s*[）)]")
-_YEAR_SPAN_RE = re.compile(r"(?is)<span[^>]{0,200}class=\"year\"[^>]*>\((\d{4})\)</span>")
+_YEAR_SPAN_RE = re.compile(r"(?is)<span[^>]{0,200}class=[\"']year[\"'][^>]*>\s*[（(](\d{4})[）)]\s*</span>")
 _RELEASE_Y_RE = re.compile(r"(?is)property=\"v:initialReleaseDate\"[^>]{0,300}content=\"(\d{4})[-/]")
-_GENRE_RE = re.compile(r"(?is)property=\"v:genre\"[^>]{0,200}>([^<]{1,40})<")
+_GENRE_RE = re.compile(r"(?is)property=[\"']v:genre[\"'][^>]{0,200}>([^<]{1,40})<")
 _OG_TYPE_RE = re.compile(r"(?is)property=\"og:type\"[^>]{0,200}content=\"([^\"]{1,80})\"")
 
 _ROMAN_SUFFIX_MAP: Dict[str, int] = {
@@ -189,7 +193,7 @@ def extract_imdb_id_from_html(html: str) -> str:
 def normalize_title_for_tmdb_search(title: str) -> str:
     if not title:
         return ""
-    t = str(title).strip()
+    t = unicodedata.normalize("NFC", str(title)).strip()
     t = _RE_BRACKETS.sub(" ", t)
     t = _RE_SEASON_CN.sub(" ", t)
     t = _RE_SEASON_EN.sub(" ", t)
@@ -337,7 +341,8 @@ def _parse_subject_year(html: str) -> Optional[int]:
         if not m:
             continue
         try:
-            return int(m.group(1))
+            year = int(m.group(1))
+            return year if 1800 <= year <= 2199 else None
         except (ValueError, TypeError) as e:
             logger.warn_once(
                 f"⚠️ 非关键异常已忽略：年份提取失败（已忽略） - year_str={m.group(1)}, 原因={type(e).__name__}。"
@@ -361,34 +366,88 @@ def _parse_subject_tags(html: str) -> List[str]:
 
 
 def _infer_subject_media_type_hint(html: str) -> str:
-    try:
-        m = _OG_TYPE_RE.search(html)
-        if m:
-            og = str(m.group(1) or "").lower()
-            if "tv" in og or "show" in og:
-                return "tv"
-            if "movie" in og or "film" in og:
-                return "movie"
-    except (ValueError, TypeError, AttributeError) as e:
-        logger.warn_once(
-            f"⚠️ 非关键异常已忽略：媒体类型提示提取失败（已忽略） - 原因={type(e).__name__}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-        )
+    for match in re.finditer(r"(?is)<meta\b[^>]*>", html):
+        element = match.group()
+        if not re.search(r"\bproperty=[\"']og:type[\"']", element, re.I):
+            continue
+        content = re.search(r"\bcontent=[\"']([^\"']+)[\"']", element, re.I)
+        og = content.group(1).lower().strip() if content else ""
+        mapped = {"tv": "tv", "tvshow": "tv", "video.tv_show": "tv", "video.episode": "tv", "movie": "movie", "film": "movie", "video.movie": "movie"}.get(og)
+        if mapped:
+            return mapped
 
-    low = html.lower()
-    if "集数" in html or "episode" in low or "season" in low:
+    info = _INFO_DIV_RE.search(html)
+    if info and re.search(r"(?is)(?:集数|单集片长)\s*[:：]", _strip_tags(info.group(1))):
         return "tv"
     return ""
 
 
 def parse_subject_meta(html: str) -> Dict[str, Any]:
-    out: Dict[str, Any] = {"imdb_id": "", "year": None, "media_type_hint": "", "tags": []}
-    if not html:
-        return out
+    validate_page_response(html)
+    out: Dict[str, Any] = {"imdb_id": "", "year": None, "media_type_hint": "", "tags": [], "known_fields": [], "field_sources": {}}
+    info = re.search(r"(?is)<div\b[^>]*\bid\s*=\s*[\"']info[\"'][^>]*>", html)
+    structured = _subject_json(html)
+    if not info and not structured and not (_parse_subject_year(html) and _infer_subject_media_type_hint(html)):
+        raise DoubanFetchError("invalid_payload")
     out["imdb_id"] = extract_imdb_id_from_html(html)
     out["year"] = _parse_subject_year(html)
     out["tags"] = _parse_subject_tags(html)
     out["media_type_hint"] = _infer_subject_media_type_hint(html)
+    known: set[str] = {field for field in ("imdb_id", "year", "media_type_hint", "tags") if out[field]}
+    sources = {field: "subject_html" for field in known}
+    # An empty genre element is explicit evidence; a missing element is unknown.
+    if re.search(r"(?is)<(?P<tag>[a-z][a-z0-9]*)\b[^>]*\bproperty\s*=\s*[\"']v:genre[\"'][^>]*>\s*</(?P=tag)\s*>", html):
+        known.add("tags")
+        sources["tags"] = "subject_html"
+    if structured:
+        year = structured.get("year") or str(structured.get("datePublished") or "")[:4]
+        if isinstance(year, (int, str)) and not isinstance(year, bool) and re.fullmatch(r"\d{4}", str(year)) and 1800 <= int(year) <= 2199:
+            out["year"] = int(year)
+            known.add("year")
+            sources["year"] = "subject_json"
+        kind = str(structured.get("type") or structured.get("@type") or "").lower()
+        media_type = {"movie": "movie", "film": "movie", "tv": "tv", "tvseries": "tv", "tvshow": "tv", "tv_series": "tv"}.get(kind)
+        if media_type:
+            out["media_type_hint"] = media_type
+            known.add("media_type_hint")
+            sources["media_type_hint"] = "subject_json"
+        for key in ("tags", "genres", "genre"):
+            if key in structured and isinstance(structured[key], list) and all(isinstance(tag, str) for tag in structured[key]):
+                out["tags"] = _uniq(structured[key])
+                known.add("tags")
+                sources["tags"] = "subject_json"
+                break
+    out["aka"] = parse_subject_aka(html)
+    aliases = structured.get("aka") if structured else None
+    json_aka = isinstance(aliases, list) and all(isinstance(alias, str) for alias in aliases)
+    if json_aka:
+        out["aka"] = _uniq(aliases)
+    explicit_empty = re.search(r"(?is)又名\s*[:：]\s*(?:</span>\s*)?(?:<br\b[^>]*>|</div>)", html)
+    if out["aka"] or explicit_empty or json_aka:
+        known.add("aka")
+        sources["aka"] = "subject_json" if json_aka else "subject_html"
+    out["known_fields"] = sorted(known)
+    out["field_sources"] = sources
     return out
+
+
+def _subject_json(html: str) -> dict[str, Any]:
+    candidates: list[Any] = [_find_next_data_json(html)]
+    for match in re.finditer(r"(?is)<script[^>]+type=[\"']application/ld\+json[\"'][^>]*>(.*?)</script>", html):
+        try:
+            candidates.append(json.loads(match.group(1)))
+        except (TypeError, ValueError):
+            continue
+    for candidate in candidates:
+        if not isinstance(candidate, dict):
+            continue
+        root = candidate.get("props", {}).get("pageProps", candidate) if isinstance(candidate.get("props", {}), dict) else candidate
+        if not isinstance(root, dict):
+            continue
+        subject = root.get("subject") if isinstance(root.get("subject"), dict) else root
+        if (subject.get("id") and (subject.get("title") or subject.get("name"))) or str(subject.get("@type", "")).lower() in {"movie", "tvseries"}:
+            return subject
+    return {}
 
 
 def _strip_tags(s: str) -> str:
@@ -401,7 +460,7 @@ def _strip_tags(s: str) -> str:
 
 
 def _extend_aka_from_label(aka: List[str], html: str) -> None:
-    m = re.search(r"又名[:：]</span>\s*([^<]{1,2000})", html)
+    m = re.search(r"又名\s*[:：]\s*(?:</span>\s*)?([^<]{1,2000})", html)
     if not m:
         return
     raw = _strip_tags(m.group(1))
@@ -454,7 +513,7 @@ def _extend_aka_from_next_data(aka: List[str], html: str) -> None:
             f"⚠️ 非关键异常已忽略：AKA JSON 解析失败（已忽略） - 原因={type(e).__name__}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
         )
         return
-    if not isinstance(arr, list):
+    if not isinstance(arr, list) or not all(isinstance(value, str) for value in arr):
         return
     for x in arr:
         s = str(x).strip()

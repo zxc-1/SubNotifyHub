@@ -5,11 +5,16 @@ from __future__ import annotations
 from typing import Any, Dict, Optional, Tuple
 
 from . import rules as _rules
+from .evaluation import RuleDecision, evaluate_item, evaluate_rules
 from .models import HotlistItem
 
 
 def read_flags(filters: Dict[str, Any]) -> Tuple[bool, bool, bool]:
     return _rules.read_flags(filters)
+
+
+def read_paused(filters: Dict[str, Any]) -> bool:
+    return _rules.read_paused(filters)
 
 
 def read_top_n(filters: Dict[str, Any]) -> Optional[int]:
@@ -49,12 +54,16 @@ def should_auto_create_item(item: HotlistItem, rules: Dict[str, Any], fallback_t
 
 
 __all__ = [
+    "RuleDecision",
+    "evaluate_item",
+    "evaluate_rules",
     "needs_subject_meta",
     "read_auto_rules",
     "read_backfill_cursor",
     "read_baseline_pages",
     "read_flags",
     "read_page_size",
+    "read_paused",
     "read_sub_policy",
     "read_top_n",
     "should_auto_create_item",

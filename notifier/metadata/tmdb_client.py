@@ -193,6 +193,30 @@ async def fetch_tmdb_poster_by_id(media_type: str, tmdb_id: int | str) -> Option
     return meta.poster_url
 
 
+async def fetch_tmdb_meta_by_id(media_type: str, tmdb_id: int | str) -> Optional[TmdbMeta]:
+    """按 (类型, TMDB id) 取一条精简元数据（标题 / 年份 / 评分 / 海报 / 背景图），供展示层反查用。
+
+    - 只按给定类型查一次，不跨类型兜底：movie 与 tv 是两套 id 空间，兜底顺序由调用方决定。
+    - 不写共享 TMDB 元数据缓存：那份缓存由通知链路按 ("id", ...) 键写入带 credits / external_ids 的完整详情，
+      精简结果写进去会覆盖它，导致之后的通知缺字段；调用方自行缓存最终结果。
+    - TMDB 返回空标题视为未找到。
+    """
+    normalized_type = str(media_type or "").strip().lower()
+    if normalized_type not in {"movie", "tv"}:
+        raise ValueError(f"unsupported TMDB media_type: {media_type!r}")
+    normalized_id = str(tmdb_id if tmdb_id is not None else "").strip()
+    if not normalized_id.isdecimal() or int(normalized_id) <= 0:
+        return None
+
+    data = await _tmdb_fetch_detail(normalized_type, normalized_id)
+    if not data:
+        return None
+    meta = _to_tmdb_meta(data, normalized_type)
+    if not str(meta.title or "").strip():
+        return None
+    return meta
+
+
 def _media_type_from_item(item: EmbyItem) -> str:
     try:
         t = str(getattr(item, "Type", "") or "").lower()

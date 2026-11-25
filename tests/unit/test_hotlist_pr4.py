@@ -122,7 +122,7 @@ async def test_handle_cmd_hotlist_add_reports_disabled_when_hotlist_off(monkeypa
     monkeypatch.setattr(commands, "tg_send_message", fake_send)
     monkeypatch.setattr(
         commands,
-        "upsert_subscription",
+        "create_subscription",
         lambda **_kwargs: (_ for _ in ()).throw(AssertionError("subscription write should not run when hotlist is disabled")),
     )
 
@@ -224,7 +224,7 @@ async def test_handle_cmd_hotlist_rule_updates_rules(monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(
         commands,
         "patch_subscription_filters",
-        lambda chat_id, list_key, patch: patched.append({"chat_id": chat_id, "list_key": list_key, "patch": patch}),
+        lambda chat_id, list_key, patch, **cas: patched.append({"chat_id": chat_id, "list_key": list_key, "patch": patch, **cas}),
     )
     monkeypatch.setattr(commands, "tg_send_message", fake_send)
 
@@ -249,13 +249,13 @@ async def test_handle_cmd_hotlist_rule_clear_resets_rules(monkeypatch: pytest.Mo
     monkeypatch.setattr(
         commands,
         "patch_subscription_filters",
-        lambda chat_id, list_key, patch: patched.append({"chat_id": chat_id, "list_key": list_key, "patch": patch}),
+        lambda chat_id, list_key, patch, **cas: patched.append({"chat_id": chat_id, "list_key": list_key, "patch": patch, **cas}),
     )
     monkeypatch.setattr(commands, "tg_send_message", fake_send)
 
     await commands.handle_cmd_hotlist_rule(42, 7, "private", "/hotlist_rule hk clear")
 
-    assert patched == [{"chat_id": 42, "list_key": "hk", "patch": {"auto_rules": {}}}]
+    assert patched == [{"chat_id": 42, "list_key": "hk", "patch": {"auto_rules": {}}, "expected_version": 0, "expected_generation": None}]
     assert sent == ["🧹 已清空规则：hk"]
 
 

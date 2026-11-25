@@ -364,3 +364,61 @@ describe('PosterDetailModal 页脚与透传', () => {
     expect(wrapper.emitted('close')).toBeTruthy()
   })
 })
+
+describe('PosterDetailModal 前后切换与氛围底', () => {
+  function press(key: string, init: KeyboardEventInit = {}, target: EventTarget = window) {
+    target.dispatchEvent(
+      new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init }),
+    )
+  }
+
+  it('← → 发 step 事件，到头的方向不发', async () => {
+    const wrapper = mountModal(sampleDetail, { canPrev: false, canNext: true })
+    press('ArrowLeft')
+    press('ArrowRight')
+    expect(wrapper.emitted('step')).toEqual([[1]])
+  })
+
+  it('上下张按钮可用状态跟 prop 走', async () => {
+    const wrapper = mountModal(sampleDetail, { canPrev: false, canNext: true })
+    expect(wrapper.get('[data-test="poster-prev"]').attributes('disabled')).toBeDefined()
+    await wrapper.get('[data-test="poster-next"]').trigger('click')
+    expect(wrapper.emitted('step')).toEqual([[1]])
+  })
+
+  it('弹层没开、查看器打开、输入框聚焦、带修饰键时不切换', async () => {
+    const closed = mountModal(sampleDetail, { canPrev: true, canNext: true, open: false })
+    press('ArrowRight')
+    expect(closed.emitted('step')).toBeUndefined()
+
+    const wrapper = mountModal(sampleDetail, { canPrev: true, canNext: true })
+    press('ArrowRight', { metaKey: true })
+    const input = document.createElement('input')
+    document.body.appendChild(input)
+    press('ArrowRight', {}, input)
+    input.remove()
+    expect(wrapper.emitted('step')).toBeUndefined()
+
+    await wrapper.get('.poster-detail-poster').trigger('click')
+    press('ArrowRight')
+    expect(wrapper.emitted('step')).toBeUndefined()
+  })
+
+  it('关闭后卸掉键盘监听', () => {
+    const wrapper = mountModal(sampleDetail, { canPrev: true, canNext: true })
+    wrapper.unmount()
+    mounted.length = 0
+    press('ArrowRight')
+    expect(wrapper.emitted('step')).toBeUndefined()
+  })
+
+  it('封面加载失败时不留氛围底（否则露出破图图标），换片后重新尝试', async () => {
+    const wrapper = mountModal()
+    await wrapper.get('.poster-detail-backdrop img').trigger('error')
+    expect(wrapper.find('.poster-detail-backdrop').exists()).toBe(false)
+    await wrapper.setProps({
+      detail: { ...sampleDetail, id: '9', cover: '/admin/crawler/api/posters/9/cover' },
+    })
+    expect(wrapper.find('.poster-detail-backdrop').exists()).toBe(true)
+  })
+})
