@@ -72,6 +72,7 @@ async def async_request_with_retry_json(
     retry_statuses: Optional[set[int]] = None,
     log_ctx: str = "",
     text_snip_len: int = 0,
+    quiet: bool = False,
 ) -> tuple[int, Any, str]:
     """Retry request, parse JSON, and ALWAYS close the response.
 
@@ -79,6 +80,7 @@ async def async_request_with_retry_json(
 
     This is a "mechanical leak-proof" wrapper. Prefer this over using
     `async_request_with_retry()` directly unless you truly need the raw Response.
+    `quiet` is passed through, see `async_request_with_retry()`.
     """
     resp: httpx.Response | None = None
     try:
@@ -96,6 +98,7 @@ async def async_request_with_retry_json(
             backoff=backoff,
             retry_statuses=retry_statuses,
             log_ctx=log_ctx,
+            quiet=quiet,
         )
         resp = response
         snip = ""
@@ -269,6 +272,7 @@ async def async_request_with_retry(  # noqa: C901  # modularity: ignore
     backoff: Tuple[float, float] | None = None,
     retry_statuses: Optional[set[int]] = None,
     log_ctx: str = "",
+    quiet: bool = False,
 ) -> httpx.Response:
     """
     A small, shared httpx retry helper.
@@ -277,6 +281,10 @@ async def async_request_with_retry(  # noqa: C901  # modularity: ignore
     - Retries status codes in `_RETRYABLE_STATUS` (or `retry_statuses` if provided).
     - Backoff is exponential: sleep = backoff[1] * 2**attempt (+ optional Retry-After).
       `backoff[0]` is the initial delay for attempt=0 (normally 0.0).
+    - quiet=True logs each retry and the final failure at detail level only (silent unless
+      BIZ_DETAIL is on). For callers that report the outcome themselves, such as a periodic
+      health probe that logs state changes. Attempts, backoff, the returned response and
+      raised exceptions are the same either way.
 
     NOTE: This helper returns the final Response even for non-200; callers decide how to handle.
     """
@@ -291,6 +299,8 @@ async def async_request_with_retry(  # noqa: C901  # modularity: ignore
     http_client: httpx.AsyncClient = client
     last_exc: Optional[Exception] = None
     trace_id = get_trace_id() or "-"
+    log_retry = biz.detail if quiet else biz.warn
+    log_failure = biz.detail if quiet else biz.fail
 
     for attempt in range(max_attempts):
         try:
@@ -315,7 +325,7 @@ async def async_request_with_retry(  # noqa: C901  # modularity: ignore
                     f"HTTP 请求重试：{method} {log_ctx or url} 返回状态码 {resp.status_code}，耗时 {dt}ms，"
                     f"第 {attempt + 1}/{max_attempts} 次尝试，{delay:.2f} 秒后重试"
                 )
-                biz.warn(
+                log_retry(
                     msg,
                     trace_id=trace_id,
                     method=method,
@@ -347,7 +357,7 @@ async def async_request_with_retry(  # noqa: C901  # modularity: ignore
                     f"HTTP 请求重试：{method} {log_ctx or url} 遇到临时网络错误 {type(exc).__name__}，"
                     f"第 {attempt + 1}/{max_attempts} 次尝试，{delay:.2f} 秒后重试"
                 )
-                biz.warn(
+                log_retry(
                     msg,
                     trace_id=trace_id,
                     method=method,
@@ -363,7 +373,7 @@ async def async_request_with_retry(  # noqa: C901  # modularity: ignore
             # IMPORTANT: Do NOT spam full tracebacks for expected transient errors when
             # higher-level callers implement their own retry loops (e.g. Telegram client).
             # Keep logs readable while still surfacing the failure reason.
-            biz.warn(
+            log_retry(
                 f"HTTP 请求重试失败：{method} {log_ctx or url} 在 {max_attempts} 次尝试后仍失败，最后错误：{type(exc).__name__}。",
                 trace_id=trace_id,
                 method=method,
@@ -373,7 +383,7 @@ async def async_request_with_retry(  # noqa: C901  # modularity: ignore
             raise
         except httpx.HTTPError:
             # non-retryable httpx error
-            biz.fail(
+            log_failure(
                 f"HTTP 请求失败：{method} {log_ctx or url} 遇到不可重试的 httpx 错误。",
                 trace_id=trace_id,
                 method=method,
