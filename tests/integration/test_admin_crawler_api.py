@@ -369,7 +369,30 @@ def test_cover_endpoint_is_served_by_official_api(client: TestClient, stub_uc: S
     resp = client.get("/admin/crawler/api/posters/123/cover")
     assert resp.status_code == 200
     assert resp.content == b"fake-image"
-    assert "public, max-age=86400" in resp.headers.get("cache-control", "")
+    # 要登录才能取：只让浏览器缓存，不进共享缓存；<img> 里直接显示，不按下载处理
+    cache_control = resp.headers.get("cache-control", "")
+    assert "private" in cache_control and "max-age=86400" in cache_control
+    assert "public" not in cache_control
+    assert "attachment" not in resp.headers.get("content-disposition", "")
+
+
+def test_cover_placeholder_is_not_cached(client: TestClient, stub_uc: StubUsecase) -> None:
+    """下载失败时回的占位图不能带一天的强缓存，否则冷却期过了封面已经能取到，浏览器还显示占位图。"""
+    from pathlib import Path
+
+    from crawler.cover_cache import placeholder_path
+
+    static_dir = Path("static").resolve()
+    placeholder = placeholder_path(static_dir)
+
+    async def _cover(*, item_id: str) -> Any:
+        return placeholder
+
+    stub_uc.cover = _cover  # type: ignore[attr-defined]
+
+    resp = client.get("/admin/crawler/api/posters/123/cover")
+    assert resp.status_code == 200
+    assert resp.headers.get("cache-control") == "no-store"
 
 
 # ---------------------------------------------------------------------------

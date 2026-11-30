@@ -5,6 +5,10 @@ import { describe, expect, it } from 'vitest'
 import {
   bucketDateLabel,
   clockBars,
+  fitTreemapCount,
+  foldTail,
+  jobStrip,
+  LABEL_ASPECT,
   localRhythm,
   niceMax,
   ringDash,
@@ -207,24 +211,121 @@ describe('bucketDateLabel（daily 桶日期 → 轴标签）', () => {
 })
 
 describe('treemapLabelMode（treemap 块里放得下哪种标签）', () => {
+  // 板块名大多是 4 个汉字（11px 字号约 44px），加 7px 左右内边距和 4px 块间隙 → 至少 62px 宽才不被省略号截断
   it('够宽够高：横排名称 + 数量', () => {
     expect(treemapLabelMode(80, 60)).toBe('full')
-    expect(treemapLabelMode(52, 46)).toBe('full')
+    expect(treemapLabelMode(62, 46)).toBe('full')
   })
 
   it('够宽但只放得下一行：只写名称，不让数量被裁掉半截（真实库存里「中文字幕」块约 40px 高）', () => {
     expect(treemapLabelMode(120, 40)).toBe('name')
-    expect(treemapLabelMode(52, 34)).toBe('name')
+    expect(treemapLabelMode(62, 34)).toBe('name')
   })
 
-  it('窄而高：竖排名称（真实库存里第三大的板块就是这种块）', () => {
-    expect(treemapLabelMode(42, 86)).toBe('v')
-    expect(treemapLabelMode(51, 120)).toBe('v')
+  it('窄块不再竖排（汉字和字母竖着挤成一串难读），交给 fitTreemapCount 并进「其余」', () => {
+    expect(treemapLabelMode(42, 86)).toBe('none')
+    expect(treemapLabelMode(61, 120)).toBe('none')
   })
 
   it('又窄又矮：不放标签，靠悬停提示', () => {
     expect(treemapLabelMode(26, 46)).toBe('none')
     expect(treemapLabelMode(60, 20)).toBe('none')
     expect(treemapLabelMode(18, 200)).toBe('none')
+  })
+})
+
+describe('squarify 的目标宽高比', () => {
+  const items = [
+    { key: 'a', value: 147 },
+    { key: 'b', value: 82 },
+    { key: 'c', value: 58 },
+    { key: 'd', value: 49 },
+  ]
+
+  it('aspect=2 时面积仍与数值成正比、铺满格子且不重叠', () => {
+    const rects = squarify(items, 285, 92, 2)
+    const total = items.reduce((a, it) => a + it.value, 0)
+    for (const r of rects) {
+      expect(r.w * r.h).toBeCloseTo((285 * 92 * r.value) / total, 6)
+      expect(r.x + r.w).toBeLessThanOrEqual(285 + 1e-9)
+      expect(r.y + r.h).toBeLessThanOrEqual(92 + 1e-9)
+    }
+    for (let i = 0; i < rects.length; i++) for (let j = i + 1; j < rects.length; j++) expect(overlap(rects[i], rects[j])).toBeLessThan(1e-6)
+  })
+
+  it('排出来的块比 aspect=1 时更扁宽（最窄一块更宽）', () => {
+    const narrowest = (rs: Array<{ w: number }>) => Math.min(...rs.map((r) => r.w))
+    expect(narrowest(squarify(items, 285, 92, 2))).toBeGreaterThan(narrowest(squarify(items, 285, 92)))
+  })
+})
+
+describe('foldTail / fitTreemapCount（放不下就并进「其余」）', () => {
+  // 真实库存的量级：头部一个大板块，尾部一串小板块
+  const values = [147247, 82171, 57759, 49315, 19787, 17550, 14992, 13448]
+  const layout = (vals: number[], w: number, h: number) =>
+    squarify(
+      vals.map((v, i) => ({ key: String(i), value: v })),
+      w,
+      h,
+      LABEL_ASPECT,
+    )
+
+  it('foldTail：超过 k 块时前 k-1 块保留，其余相加成最后一块；不超过时原样返回', () => {
+    expect(foldTail([5, 4, 3, 2, 1], 3)).toEqual([5, 4, 6])
+    expect(foldTail([5, 4, 3], 3)).toEqual([5, 4, 3])
+    expect(foldTail([5, 4], 7)).toEqual([5, 4])
+  })
+
+  it('地方够大时用满上限：前 6 块 + 其余', () => {
+    expect(fitTreemapCount(values, 600, 300, 7)).toBe(7)
+  })
+
+  it('1400 宽桌面的库存格（约 285×92）：减少块数，直到每块都能横排写下名称', () => {
+    const k = fitTreemapCount(values, 285, 92, 7)
+    expect(k).toBeLessThan(7)
+    expect(k).toBeGreaterThanOrEqual(3)
+    for (const r of layout(foldTail(values, k), 285, 92)) {
+      expect(['full', 'name']).toContain(treemapLabelMode(r.w, r.h))
+    }
+    // 多放一块就会出现写不下名称的窄块
+    expect(layout(foldTail(values, k + 1), 285, 92).some((r) => treemapLabelMode(r.w, r.h) === 'none')).toBe(true)
+  })
+
+  it('板块数不超过上限且都放得下时不聚合', () => {
+    expect(fitTreemapCount([30, 20, 10], 600, 300, 7)).toBe(3)
+  })
+
+  it('小到两块都放不下时退到 2 块（名称靠悬停提示）；只有 1 个板块时就是 1', () => {
+    expect(fitTreemapCount(values, 60, 40, 7)).toBe(2)
+    expect(fitTreemapCount([10], 60, 40, 7)).toBe(1)
+    expect(fitTreemapCount([], 600, 300, 7)).toBe(0)
+  })
+})
+
+describe('jobStrip（正在抓取的作业条）', () => {
+  it('逐个作业画：完成在前，然后失败、进行中、等待', () => {
+    const s = jobStrip({ done: 7, total: 12, running: 1, failed: 1 })
+    expect(s.mode).toBe('each')
+    expect(s.segs.map((x) => x.state)).toEqual([...Array(6).fill('ok'), 'fail', 'cur', ...Array(4).fill('wait')])
+    expect(s.counts).toEqual({ ok: 6, fail: 1, cur: 1, wait: 4 })
+  })
+
+  it('没有运行中个数（旧载荷）时：还有没完成的就算 1 个在跑', () => {
+    expect(jobStrip({ done: 2, total: 3 }).counts).toEqual({ ok: 2, fail: 0, cur: 1, wait: 0 })
+    expect(jobStrip({ done: 3, total: 3 }).counts).toEqual({ ok: 3, fail: 0, cur: 0, wait: 0 })
+  })
+
+  it('失败数不超过已完成数，运行数不超过没完成的数', () => {
+    expect(jobStrip({ done: 2, total: 5, running: 9, failed: 7 }).counts).toEqual({ ok: 0, fail: 2, cur: 3, wait: 0 })
+  })
+
+  it('作业多于上限时按类别画比例块（跳过 0 个的类别）', () => {
+    const s = jobStrip({ done: 12, total: 60, running: 2, failed: 0 }, 40)
+    expect(s.mode).toBe('blocks')
+    expect(s.segs).toEqual([
+      { state: 'ok', n: 12 },
+      { state: 'cur', n: 2 },
+      { state: 'wait', n: 46 },
+    ])
   })
 })

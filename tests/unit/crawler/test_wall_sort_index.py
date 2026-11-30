@@ -30,13 +30,11 @@ async def _seeded_pool(tmp_path: Path) -> Any:
     return pool
 
 
-def _page_sql(query: dict[str, Any], *, has_tasks: bool) -> tuple[str, list[Any]]:
-    sql, params = _build_items_sql(has_tasks=has_tasks, query=query)
-    if query["cursor_time"] is not None and query["cursor_id"] is not None:
-        params.append(query["limit"])
-        return f"{sql} LIMIT ${len(params)}", params
-    params.extend([query["limit"], query["offset"]])
-    return f"{sql} LIMIT ${len(params) - 1} OFFSET ${len(params)}", params
+def _page_steps(plan: list[Any]) -> list[str]:
+    """挑这一页 id 的那段查询：决定要不要整表排序的是它，外层只是按序取这页的几行。"""
+    page_ids = [int(row["id"]) for row in plan if str(row["detail"]).startswith(("MATERIALIZE page", "CO-ROUTINE page"))]
+    assert page_ids, [str(row["detail"]) for row in plan]
+    return [str(row["detail"]) for row in plan if int(row["parent"]) in page_ids]
 
 
 @pytest.mark.parametrize("has_tasks", [False, True])
@@ -47,17 +45,16 @@ async def test_wall_page_reads_article_in_index_order(tmp_path: Path, has_tasks:
     pool = await _seeded_pool(tmp_path)
     cursor = ""
     if paging == "cursor":
-        first_sql, first_params = _page_sql(parse_items_query(limit=10, sort=sort), has_tasks=has_tasks)
+        first_sql, first_params = _build_items_sql(has_tasks=has_tasks, query=parse_items_query(limit=10, sort=sort))
         cursor = _build_next_cursor(await pool.fetchall(first_sql, *first_params))
         assert cursor
     query = parse_items_query(limit=10, offset=0 if paging == "cursor" else 10, cursor=cursor, sort=sort)
-    sql, params = _page_sql(query, has_tasks=has_tasks)
+    sql, params = _build_items_sql(has_tasks=has_tasks, query=query)
 
-    plan = await pool.fetchall("EXPLAIN QUERY PLAN " + sql, *params)
-    top_level = [str(row["detail"]) for row in plan if int(row["parent"]) == 0]
+    steps = _page_steps(await pool.fetchall("EXPLAIN QUERY PLAN " + sql, *params))
 
-    assert any("idx_article_created_id" in detail for detail in top_level), top_level
-    assert "USE TEMP B-TREE FOR ORDER BY" not in top_level, top_level
+    assert any("idx_article_created_id" in detail for detail in steps), steps
+    assert "USE TEMP B-TREE FOR ORDER BY" not in steps, steps
 
 
 async def test_wall_order_breaks_created_at_ties_by_id(tmp_path: Path) -> None:
@@ -100,7 +97,8 @@ async def test_board_filter_and_board_list_use_the_board_index(tmp_path: Path) -
     for sql, args in statements:
         # 只看外层：投递任务子查询（has_tasks）里自带的临时排序和这里无关
         plan = await pool.inner.fetchall("EXPLAIN QUERY PLAN " + sql, *args)
-        top_level = [str(row["detail"]) for row in plan if int(row["parent"]) == 0]
+        is_page = any(str(row["detail"]).startswith(("MATERIALIZE page", "CO-ROUTINE page")) for row in plan)
+        top_level = _page_steps(plan) if is_page else [str(row["detail"]) for row in plan if int(row["parent"]) == 0]
         assert any("idx_article_board_created" in detail for detail in top_level), (sql, top_level)
         assert not any("USE TEMP B-TREE" in detail for detail in top_level), (sql, top_level)
         assert not any(detail.startswith("SCAN") and "INDEX" not in detail for detail in top_level), (sql, top_level)

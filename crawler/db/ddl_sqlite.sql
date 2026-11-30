@@ -110,6 +110,51 @@ BEGIN
   VALUES (new.id, new.title, new.section, new.category, new.source);
 END;
 
+-- 海报墙搜索：trigram 索引支持任意子串（含中文），不再整表 LIKE。外部内容表不存原文，只多出索引本身。
+-- 建表、触发器、回填放进同一个事务：触发器生效时索引必须已经回填，否则更新老文章会删一条不存在的索引项。
+BEGIN IMMEDIATE;
+
+CREATE VIRTUAL TABLE IF NOT EXISTS public.article_trgm USING fts5(
+  title,
+  number,
+  tid,
+  content='article',
+  content_rowid='id',
+  tokenize='trigram'
+);
+
+CREATE TRIGGER IF NOT EXISTS public.article_trgm_ai
+AFTER INSERT ON article
+BEGIN
+  INSERT INTO article_trgm(rowid, title, number, tid)
+  VALUES (new.id, new.title, new.number, new.tid);
+END;
+
+CREATE TRIGGER IF NOT EXISTS public.article_trgm_ad
+AFTER DELETE ON article
+BEGIN
+  INSERT INTO article_trgm(article_trgm, rowid, title, number, tid)
+  VALUES ('delete', old.id, old.title, old.number, old.tid);
+END;
+
+-- 只有索引列变了才重写，导入 / 抓取更新别的列时不多花代价
+CREATE TRIGGER IF NOT EXISTS public.article_trgm_au
+AFTER UPDATE OF title, number, tid ON article
+BEGIN
+  INSERT INTO article_trgm(article_trgm, rowid, title, number, tid)
+  VALUES ('delete', old.id, old.title, old.number, old.tid);
+  INSERT INTO article_trgm(rowid, title, number, tid)
+  VALUES (new.id, new.title, new.number, new.tid);
+END;
+
+-- 老库升级后第一次启动：文章已经在了但索引是空的，回填一次（41.5 万篇约 6 秒）；之后 docsize 非空，这条什么都不做
+INSERT INTO public.article_trgm(article_trgm)
+SELECT 'rebuild'
+WHERE NOT EXISTS (SELECT 1 FROM public.article_trgm_docsize)
+  AND EXISTS (SELECT 1 FROM public.article);
+
+COMMIT;
+
 CREATE TABLE IF NOT EXISTS public.crawler_section (
   source TEXT NOT NULL,
   name TEXT NOT NULL,

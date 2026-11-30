@@ -86,12 +86,11 @@ class RexService:
         data = result.body.get("data")
         if not isinstance(data, dict) or not isinstance(data.get("items"), list):
             raise HTTPException(502, "invalid canonical subscription list")
-        snapshot = canonical.get_subscriptions_snapshot()
         items = []
         try:
             for row in data["items"]:
                 tid = row["tmdb_id"]
-                fields = dict(snapshot.get(int(tid)) or {})
+                fields = dict(canonical.get_sub_entry(int(tid), str(row.get("media_type") or "")) or {})
                 fields.update(row)
                 items.append(subscription_item(tid, fields))
         except (ValueError, TypeError, KeyError) as exc:

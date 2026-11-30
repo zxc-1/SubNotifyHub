@@ -20,12 +20,7 @@
   overflow: hidden;
   background: var(--paper);
   color: var(--ink);
-  font-family:
-    'Outfit',
-    system-ui,
-    -apple-system,
-    'Segoe UI',
-    sans-serif;
+  font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
 }
 

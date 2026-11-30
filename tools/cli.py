@@ -65,7 +65,7 @@ def _storage_targets(s: Any) -> dict[str, Path]:
 # 按需解析的存储（爬虫库、去重、秒传、Blob、死信……）各自的 /data 子目录。validate-config 进程不会去解析这些存储，
 # 子目录单独只读挂载时登记表里看不到，所以对已存在的子目录直接探测可写。新增 /data/<子目录> 默认路径时补进来（有测试守着）。
 MANAGED_DATA_ROOT = Path("/data")
-MANAGED_DATA_SUBDIRS = ("blob_store", "cover_cache", "crawler", "deadletter", "dedup", "netdisk_rapid", "poster_cache")
+MANAGED_DATA_SUBDIRS = ("blob_store", "cover_cache", "crawler", "deadletter", "dedup", "forward_bridge", "hotlist", "netdisk_rapid", "poster_cache")
 
 
 def _check_managed_data_subdirs() -> List[CheckResult]:
