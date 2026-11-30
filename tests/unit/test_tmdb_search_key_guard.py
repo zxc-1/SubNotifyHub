@@ -72,6 +72,7 @@ def _patch_search(monkeypatch: pytest.MonkeyPatch, state: dict[str, str], respon
 
 
 _MATRIX = {"id": 603, "media_type": "movie", "title": "The Matrix", "release_date": "1999-03-31"}
+_BAD_KEY_REPLY = "⚠️ TMDB 拒绝了 TMDB_API_KEY（无效或已失效），无法搜索。请到配置页「TMDB」重新填写，点「测试 Key」确认"
 
 
 @pytest.mark.asyncio
@@ -139,3 +140,34 @@ async def test_tg_search_without_api_key_says_key_missing(monkeypatch: pytest.Mo
     await handlers.handle_cmd_search(42, 7, "The Matrix", do_subscribe=False)
 
     assert sent == [(42, "⚠️ 未配置 TMDB_API_KEY（TMDB v3 API Key），无法搜索")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (TmdbSearchError("authentication_failed", status=401), _BAD_KEY_REPLY),
+        (TmdbSearchError("rate_limited", status=429), "⚠️ TMDB 请求太频繁被限流了，请过一会儿再搜"),
+        (TmdbSearchError("network_error"), "⚠️ TMDB 暂时搜不了（连不上 TMDB），请稍后再试"),
+        (TmdbSearchError("service_unavailable", status=503), "⚠️ TMDB 暂时搜不了（TMDB 服务异常），请稍后再试"),
+        (TmdbSearchError("invalid_response", status=200), "⚠️ TMDB 暂时搜不了（TMDB 返回的数据不对），请稍后再试"),
+        (TmdbSearchError("missing_api_key"), "⚠️ 未配置 TMDB_API_KEY（TMDB v3 API Key），无法搜索"),
+    ],
+)
+async def test_tg_search_reports_why_tmdb_search_failed(monkeypatch: pytest.MonkeyPatch, error: TmdbSearchError, expected: str) -> None:
+    # #332 起搜索失败会抛 TmdbSearchError；/search 要回一句原因，不能一声不吭，也不能说成「没找到」
+    sent: list[tuple[int, str]] = []
+
+    async def _send(chat_id: int, text: str, *_args: Any, **_kwargs: Any) -> None:
+        sent.append((chat_id, text))
+
+    async def _failing_search(*_args: Any, **_kwargs: Any) -> list[Any]:
+        raise error
+
+    monkeypatch.setattr(handlers, "get_settings", lambda: SimpleNamespace(TMDB_API_KEY="configured-v3-key"), raising=False)
+    monkeypatch.setattr(handlers, "tg_send_message", _send)
+    monkeypatch.setattr(handlers, "search_candidates_via_tmdb", _failing_search)
+
+    await handlers.handle_cmd_search(42, 7, "The Matrix", do_subscribe=True)
+
+    assert sent == [(42, expected)]

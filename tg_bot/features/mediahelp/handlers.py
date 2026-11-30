@@ -17,6 +17,7 @@ from forward_bridge.subscriptions import (
     refresh_sub_cache,
 )
 from integrations.tmdb_match import fetch_tmdb_detail, search_candidates_via_tmdb
+from integrations.tmdb_match.search_result import TmdbSearchError
 from ports.settings_provider import get_settings
 from ports.tg_bot_api import tg_answer_callback, tg_edit_message_kb, tg_send_message
 from settings.timeouts import TimeoutCategory, get_timeout
@@ -720,6 +721,28 @@ async def handle_cmd_run(chat_id: int, args: List[str], *, edit_message_id: Opti
         await _reply(user_error_text("执行", e))
 
 
+_TMDB_KEY_MISSING_TEXT = "⚠️ 未配置 TMDB_API_KEY（TMDB v3 API Key），无法搜索"
+_TMDB_SEARCH_FAILURE_TEXT = {
+    "missing_api_key": _TMDB_KEY_MISSING_TEXT,
+    "authentication_failed": "⚠️ TMDB 拒绝了 TMDB_API_KEY（无效或已失效），无法搜索。请到配置页「TMDB」重新填写，点「测试 Key」确认",
+    "rate_limited": "⚠️ TMDB 请求太频繁被限流了，请过一会儿再搜",
+}
+_TMDB_SEARCH_FAILURE_CAUSE = {
+    "network_error": "连不上 TMDB",
+    "service_unavailable": "TMDB 服务异常",
+    "http_error": "TMDB 返回错误",
+    "invalid_response": "TMDB 返回的数据不对",
+}
+
+
+def _tmdb_search_failure_text(exc: TmdbSearchError) -> str:
+    reason = str(getattr(exc, "reason", "") or "")
+    text = _TMDB_SEARCH_FAILURE_TEXT.get(reason)
+    if text:
+        return text
+    return f"⚠️ TMDB 暂时搜不了（{_TMDB_SEARCH_FAILURE_CAUSE.get(reason, '搜索没有完成')}），请稍后再试"
+
+
 async def handle_cmd_search(chat_id: int, user_id: int, query: str, *, do_subscribe: bool = True) -> None:
     q = (query or "").strip()
     if not q:
@@ -728,11 +751,16 @@ async def handle_cmd_search(chat_id: int, user_id: int, query: str, *, do_subscr
 
     # 缺 Key 时搜索恒为空，说明真实原因，别让用户以为只是没搜到
     if not str(getattr(get_settings(), "TMDB_API_KEY", "") or "").strip():
-        await tg_send_message(chat_id, "⚠️ 未配置 TMDB_API_KEY（TMDB v3 API Key），无法搜索")
+        await tg_send_message(chat_id, _TMDB_KEY_MISSING_TEXT)
         return
 
-    # Search TMDB candidates
-    cands = await search_candidates_via_tmdb(q, max_candidates=8)
+    # Search TMDB candidates；搜索失败（Key 无效、限流、连不上）会抛 TmdbSearchError，回一句原因，别说成「没找到」
+    try:
+        cands = await search_candidates_via_tmdb(q, max_candidates=8)
+    except TmdbSearchError as exc:
+        biz.warn("⚠️ TG /search 搜索 TMDB 失败：已把原因回给用户。建议：按原因检查 TMDB_API_KEY 或网络。", 原因=str(exc))
+        await tg_send_message(chat_id, _tmdb_search_failure_text(exc))
+        return
     if not cands:
         await tg_send_message(chat_id, "📭 未找到匹配的 TMDB 条目")
         return
