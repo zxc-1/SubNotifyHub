@@ -4,6 +4,8 @@ import asyncio
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
+import douban_hotlist.config_state  # noqa: F401
+
 ROOT = Path(__file__).resolve().parents[2]
 COMMANDS_PATH = ROOT / "tg_bot/features/hotlist/commands.py"
 
@@ -46,7 +48,7 @@ def _load_hotlist_commands_with_fake_ui_modules(monkeypatch) -> tuple[ModuleType
     store_module.list_subscriptions = lambda *args, **kwargs: []
     store_module.patch_subscription_filters = lambda *args, **kwargs: None
     store_module.remove_ignore = lambda *args, **kwargs: False
-    store_module.upsert_subscription = lambda *args, **kwargs: None
+    store_module.create_subscription = lambda *args, **kwargs: True
 
     utils_module = ModuleType("douban_hotlist.utils")
     utils_module.canonical_list_url = lambda url: url

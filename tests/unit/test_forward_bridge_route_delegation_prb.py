@@ -64,8 +64,8 @@ class _ConcurrentClaimState:
     def pending_active(self, *_args, **_kwargs) -> bool:
         return False
 
-    def key(self, tmdb_id: int, season: int | None):
-        return (int(tmdb_id), season)
+    def key(self, tmdb_id: int, season: int | None, media_type: str = ""):
+        return (int(tmdb_id), season, media_type) if media_type else (int(tmdb_id), season)
 
     def task_kind(self, *_args, **_kwargs):
         return None
@@ -235,6 +235,7 @@ def test_forward_user_subscribe_list_skips_malformed_snapshot_tmdb_key(monkeypat
     assert result["data"]["items"] == [
         {
             "tmdb_id": 42,
+            "media_type": "",
             "name": "valid",
             "uuid": "valid-uuid",
             "cron": "0 0 * * *",
@@ -263,6 +264,7 @@ def test_handle_forward_user_subscribe_list_falls_back_to_cached_snapshot_when_r
     assert result["data"]["items"] == [
         {
             "tmdb_id": 42,
+            "media_type": "",
             "name": "cached",
             "uuid": "cached-uuid",
             "cron": "0 0 * * *",
@@ -330,7 +332,7 @@ def test_handle_forward_subscribe_returns_accepted_when_pending_refresh_runtime_
 
     assert result["ok"] is True
     assert result["message"] == "accepted"
-    mark_pending.assert_awaited_once_with((123, 2), "sub")
+    mark_pending.assert_awaited_once_with((123, 2, "tv"), "sub")
 
 
 def test_handle_forward_subscribe_dispatches_when_initial_claim_pending_runtime_error(monkeypatch):
@@ -346,7 +348,7 @@ def test_handle_forward_subscribe_dispatches_when_initial_claim_pending_runtime_
 
     assert result["ok"] is True
     assert result["message"] == "accepted"
-    claim_pending.assert_awaited_once_with((123, 2), "sub")
+    claim_pending.assert_awaited_once_with((123, 2, "tv"), "sub")
     job.assert_called_once_with(payload, 123, 2)
     assert seen["task_name"] == "forward_bg_sub:123:2"
     routes._STATE.register_task.assert_awaited_once()
@@ -367,7 +369,7 @@ def test_handle_forward_subscribe_dispatches_when_reverse_cancel_runtime_error(m
 
     assert result["ok"] is True
     assert result["message"] == "accepted"
-    cancel_task.assert_awaited_once_with((123, 2))
+    cancel_task.assert_awaited_once_with((123, 2, "tv"))
     job.assert_called_once_with(payload, 123, 2)
     assert seen["task_name"] == "forward_bg_sub:123:2"
     routes._STATE.register_task.assert_awaited_once()
@@ -459,7 +461,7 @@ def test_later_reverse_unsubscribe_is_not_overwritten_by_earlier_subscribe_late_
         state = ForwardState()
         state._ttl = lambda: 60.0
         state._max_age = lambda: 120.0
-        key = state.key(2002, 2)
+        key = state.key(2002, 2, "tv")
         earlier_claim_reached_persist = asyncio.Event()
         release_earlier_claim_persist = asyncio.Event()
         blocked_once = {"done": False}
@@ -535,7 +537,7 @@ def test_handle_forward_unsubscribe_dispatches_via_routes_job_facade(monkeypatch
 
     assert result["ok"] is True
     assert result["message"] == "accepted"
-    job.assert_called_once_with(321, 1)
+    job.assert_called_once_with(321, 1, "")
     assert seen["task_name"] == "forward_bg_unsub:321:1"
     routes._STATE.register_task.assert_awaited_once()
     assert routes._STATE.register_task.await_args.args[2] is marker_task

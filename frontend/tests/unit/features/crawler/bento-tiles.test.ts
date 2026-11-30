@@ -57,18 +57,55 @@ describe('LiveTile 正在抓取', () => {
     expect(w.get('[data-test="live-gauge"]').text()).toContain('58')
   })
 
-  it('进度是作业数：显示「进度 2 / 3」与 3 个分段点（2 完成 1 进行）', () => {
+  it('进度是作业数：显示「进度 2 / 3」，作业条逐个画（旧载荷没有运行数时算 1 个在跑）', () => {
     const w = track(mount(LiveTile, { props: { live, lastTask: null } }))
     expect(w.text()).toContain('进度 2 / 3')
-    const pips = w.findAll('[data-test="live-pips"] i')
-    expect(pips).toHaveLength(3)
-    expect(pips.filter((p) => p.classes('done'))).toHaveLength(2)
+    const segs = w.findAll('[data-test="live-strip"] i')
+    expect(segs).toHaveLength(3)
+    expect(segs.filter((p) => p.classes('ok'))).toHaveLength(2)
+    expect(segs.filter((p) => p.classes('cur'))).toHaveLength(1)
   })
 
-  it('作业很多时不画分段点，只显示文字', () => {
-    const w = track(mount(LiveTile, { props: { live: { ...live, progress_text: '12 / 40' }, lastTask: null } }))
-    expect(w.find('[data-test="live-pips"]').exists()).toBe(false)
-    expect(w.text()).toContain('进度 12 / 40')
+  it('作业条区分完成 / 失败 / 进行中 / 等待，图例写出还剩几个', () => {
+    const w = track(
+      mount(LiveTile, {
+        props: { live: { ...live, progress_text: '7 / 12', jobs_total: 12, jobs_running: 1, jobs_failed: 1 }, lastTask: null },
+      }),
+    )
+    const segs = w.findAll('[data-test="live-strip"] i')
+    expect(segs).toHaveLength(12)
+    expect(segs.filter((p) => p.classes('fail'))).toHaveLength(1)
+    expect(segs.filter((p) => p.classes('wait'))).toHaveLength(4)
+    expect(w.get('[data-test="live-strip-legend"]').text()).toContain('等待 4')
+  })
+
+  it('作业很多时按类别画比例块，不逐个画', () => {
+    const w = track(mount(LiveTile, { props: { live: { ...live, progress_text: '12 / 60' }, lastTask: null } }))
+    expect(w.findAll('[data-test="live-strip"] i').length).toBeLessThanOrEqual(4)
+    expect(w.text()).toContain('进度 12 / 60')
+  })
+
+  it('显示本次已入库与已运行时长；有失败作业时单独标出', () => {
+    const now = Date.parse('2026-11-09T09:15:00Z')
+    const w = track(
+      mount(LiveTile, {
+        props: { live: { ...live, saved: 1234, jobs_failed: 2, started_ms: now - 75 * 60_000 }, lastTask: null, now },
+      }),
+    )
+    expect(w.get('[data-test="live-saved"]').text()).toContain('1,234')
+    expect(w.get('[data-test="live-elapsed"]').text()).toContain('1 小时 15 分')
+    expect(w.get('[data-test="live-failed"]').text()).toContain('2')
+  })
+
+  it('没有失败作业时不标失败；旧载荷没有这些字段时不显示对应数字', () => {
+    const now = Date.now()
+    const w = track(mount(LiveTile, { props: { live: { ...live, saved: 0, jobs_failed: 0, started_ms: now }, lastTask: null, now } }))
+    expect(w.find('[data-test="live-failed"]').exists()).toBe(false)
+    expect(w.get('[data-test="live-saved"]').text()).toContain('0')
+    expect(w.get('[data-test="live-elapsed"]').text()).toContain('刚开始')
+    const old = track(mount(LiveTile, { props: { live, lastTask: null } }))
+    expect(old.find('[data-test="live-saved"]').exists()).toBe(false)
+    expect(old.find('[data-test="live-elapsed"]').exists()).toBe(false)
   })
 
   it('空闲时不亮 LIVE，显示上次抓取，可一键再跑', async () => {
@@ -166,9 +203,18 @@ describe('RhythmTile 入库节律', () => {
     expect(w.get('[data-test="rhythm-peak"]').text()).toBe('21:00')
   })
 
-  it('没有数据时中心显示「—」', () => {
+  it('钟旁写峰值每小时条数与有入库的小时数', () => {
+    const rhythm = Array.from({ length: 24 }, (_, h) => (h === 21 ? 40 : h < 6 ? 0 : 5))
+    const w = track(mount(RhythmTile, { props: { rhythm, nowHour: 9 } }))
+    expect(w.get('[data-test="rhythm-max"]').text()).toContain('40')
+    expect(w.get('[data-test="rhythm-active"]').text()).toContain('18')
+  })
+
+  it('没有数据时中心显示「—」，旁边的数字也是「—」', () => {
     const w = track(mount(RhythmTile, { props: { rhythm: [], nowHour: 3 } }))
     expect(w.get('[data-test="rhythm-peak"]').text()).toBe('—')
     expect(w.text()).toContain('暂无数据')
+    expect(w.get('[data-test="rhythm-max"]').text()).toContain('—')
+    expect(w.get('[data-test="rhythm-active"]').text()).toContain('—')
   })
 })

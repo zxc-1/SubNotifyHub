@@ -143,6 +143,9 @@ async def _check_mediahelp() -> Tuple[bool, str, int]:
 
     t0 = time.monotonic()
     try:
+        # quiet：重试照旧（偶发一次 503 / 超时不会让服务卡变红），但每次重试和最终失败不再记告警，
+        # 否则目标一直不可达时（例如 MEDIAHELP_BASE 填的 Docker 容器名在本进程解析不了）每分钟刷几条。
+        # 失败和恢复改由 run_once 按状态变化各记一条。
         status, _data, err, _snip = await mh_request_json(
             "GET",
             "/api/v1/subscription/config/defaults",
@@ -150,6 +153,7 @@ async def _check_mediahelp() -> Tuple[bool, str, int]:
             timeout=12.0,
             with_auth=True,
             retry_on_401=False,
+            quiet=True,
         )
         dt = int((time.monotonic() - t0) * 1000)
         if int(status) == 200:
@@ -216,6 +220,25 @@ def _update_service(state: Dict[str, Any], name: str, *, ok: bool, err: str, lat
     }
 
 
+def _log_mediahelp_probe_change(prev: Dict[str, Any], cur: Dict[str, Any]) -> None:
+    """MediaHelp 探活开始失败时记一条告警、恢复时记一条，持续失败期间不重复提示。
+
+    探活的重试不再逐次告警（见 _check_mediahelp），MediaHelp 不可用时常规日志里只有这两条；其余几项在这里只更新仪表盘状态。
+    """
+    was_failing = prev.get("status") == "fail"
+    status = cur.get("status")
+    if status == "fail" and not was_failing:
+        error = str(cur.get("error") or "fail")
+        logger.warn(
+            f"MediaHelp 探活失败：{error}。仪表盘服务卡已标为异常，之后照常定时重查，持续失败不再重复提示，恢复时再记一条。"
+            "建议：确认 MediaHelp 在运行、MEDIAHELP_BASE 从本进程能访问（Docker 容器名只在容器网络里能解析）、令牌仍有效。",
+            原因=error,
+        )
+    elif status == "ok" and was_failing:
+        failures = int(prev.get("fail_count") or 0)
+        logger.ok(f"MediaHelp 探活恢复：此前连续失败 {failures} 次。", 连续失败=failures)
+
+
 async def run_once(app: Any, *, emit_ws: bool = True) -> Dict[str, Any]:
     _init_state(app)
     state = getattr(app.state, "dashboard_health", {"services": {}})
@@ -234,11 +257,13 @@ async def run_once(app: Any, *, emit_ws: bool = True) -> Dict[str, Any]:
     ok, err, dt = await _check_cloud115()
     _update_service(state, "cloud115", ok=ok, err=err, latency_ms=dt, configured=c115_cfg)
 
+    prev_mediahelp = dict((state.get("services") or {}).get("mediahelp") or {})
     ok, err, dt = await _check_mediahelp()
     if err == "not_configured":
         _update_service(state, "mediahelp", ok=False, err="", latency_ms=0, configured=False)
     else:
         _update_service(state, "mediahelp", ok=ok, err=err, latency_ms=dt, configured=True)
+    _log_mediahelp_probe_change(prev_mediahelp, state["services"]["mediahelp"])
 
     state["updated_at"] = _iso_now()
     try:

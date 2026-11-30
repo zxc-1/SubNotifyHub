@@ -134,3 +134,35 @@ async def test_full_dashboard_still_reports_the_same_live_run(tmp_path: Path) ->
 
     assert full == live["live_run"]
     assert live["queued"] == 0
+
+
+async def test_task_live_reports_start_time_and_saved_so_far(tmp_path: Path) -> None:
+    """正在抓取的 run 带上开始时间和汇总里的已入库 / 失败作业数（每个作业结束时刷新的那份汇总）。"""
+    pool = await create_sqlite_pool(str(tmp_path / "crawler.db"))
+    await run_ddl(pool, Path("crawler/db/ddl_sqlite.sql"))
+    await pool.execute("INSERT INTO crawler.crawler_plans (id, name) VALUES ('p1', '计划一')")
+    await pool.execute(
+        "INSERT INTO crawler.crawler_runs (id, plan_id, plan_name_snapshot, status, summary, started_at) "
+        "VALUES ($1, 'p1', '计划一', 'running', "
+        '\'{"jobs_total": 4, "jobs_pending": 1, "jobs_running": 1, "jobs_failed": 1, "saved": 9}\', '
+        "'2026-11-09 08:00:00')",
+        str(uuid.uuid4()),
+    )
+
+    async def _get_pool(_request: Any):
+        return pool
+
+    ctx = CrawlerHandlerContext(
+        request=SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace())),
+        get_pool=_get_pool,
+        resp_ok=lambda data=None, **kw: {"ok": True, "data": data},
+        resp_err=lambda *a, **kw: {"ok": False},
+    )
+
+    live = (await CrawlerDashboardService(ctx).task_live())["data"]["live_run"]
+
+    assert live["progress_text"] == "2 / 4"
+    assert live["started_ms"] == 1794211200000
+    assert live["saved"] == 9
+    assert live["jobs_failed"] == 1
+    assert live["jobs_running"] == 1

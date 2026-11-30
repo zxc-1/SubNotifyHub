@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { enableAutoUnmount, flushPromises, mount, RouterLinkStub, type VueWrapper } from '@vue/test-utils'
 import { reactive } from 'vue'
-import { TimeoutError } from '@/api/errors'
+import { ApiError, TimeoutError } from '@/api/errors'
 import FilterChip from '@/components/FilterChip.vue'
 import type { HotlistListPayload, Subscription } from '@/features/hotlist/api'
 
@@ -38,7 +38,7 @@ vi.mock('@/features/hotlist/components/ItemsDrawer.vue', () => ({
   default: { name: 'ItemsDrawer', props: ['open', 'title', 'listKey', 'snapshot'], template: '<div />' },
 }))
 vi.mock('@/features/hotlist/components/EditRulesDrawer.vue', () => ({
-  default: { name: 'EditRulesDrawer', props: ['open', 'sub', 'title', 'prefChatId', 'saving'], emits: ['close', 'save'], template: '<div />' },
+  default: { name: 'EditRulesDrawer', props: ['open', 'sub', 'title', 'prefChatId', 'saving', 'saveError', 'conflict', 'deleted'], emits: ['close', 'save', 'reload'], template: '<div />' },
 }))
 
 const MySubsPage = (await import('@/features/hotlist/MySubsPage.vue')).default
@@ -96,6 +96,115 @@ beforeEach(() => {
 })
 
 describe('我的订阅页', () => {
+  it('冲突后重新加载遇到降级空列表时保留草稿和重新加载入口，不误报已删除', async () => {
+    const w = await render()
+    await shelf(w, 'movie_weekly_best').get('button[aria-label="编辑规则"]').trigger('click')
+    const edit = w.getComponent({ name: 'EditRulesDrawer' })
+    api.patchSubscription.mockRejectedValueOnce(new ApiError('冲突', 409))
+    edit.vm.$emit('save', { auto_rules: { min_rating: 9 }, top_n: null })
+    await flushPromises()
+    api.fetchList.mockResolvedValueOnce(payload({ degraded: true, detail: '存储暂不可用', subscriptions: [] }))
+    confirm.mockResolvedValueOnce(true)
+    edit.vm.$emit('reload')
+    await flushPromises()
+    expect(edit.props('open')).toBe(true)
+    expect(edit.props('conflict')).toBe(true)
+    expect(edit.props('deleted')).toBe(false)
+    expect(edit.props('saveError')).toContain('存储暂不可用')
+    expect(edit.props('saveError')).toContain('草稿已保留')
+    expect(edit.props('saveError')).not.toContain('已被删除')
+  })
+
+  it('415等其他保存错误保留输入并显示原始原因，不冒充版本冲突', async () => {
+    const w = await render()
+    await shelf(w, 'movie_weekly_best').get('button[aria-label="编辑规则"]').trigger('click')
+    const edit = w.getComponent({ name: 'EditRulesDrawer' })
+    api.patchSubscription.mockRejectedValueOnce(new ApiError('不支持此请求类型', 415))
+    edit.vm.$emit('save', { auto_rules: { min_rating: 9 }, top_n: null })
+    await flushPromises()
+    expect(edit.props('open')).toBe(true)
+    expect(edit.props('conflict')).toBe(false)
+    expect(edit.props('deleted')).toBe(false)
+    expect(edit.props('saveError')).toBe('不支持此请求类型')
+  })
+
+  it('规则冲突保留抽屉，不自动重发；重新加载必须先确认放弃草稿，404明确说明已删除', async () => {
+    const sub = { ...S('movie_weekly_best'), rules_version: 0, generation: 'old' }
+    const w = await render(payload({ subscriptions: [sub] }))
+    await shelf(w, sub.list_key).get('button[aria-label="编辑规则"]').trigger('click')
+    const edit = w.getComponent({ name: 'EditRulesDrawer' })
+    api.patchSubscription.mockRejectedValueOnce(new ApiError('版本冲突', 409))
+    const patch = { auto_rules: { min_rating: 9 }, top_n: null }
+    const expected = { expected_version: 0, expected_generation: 'old' }
+    edit.vm.$emit('save', patch, expected)
+    await flushPromises()
+    expect(api.patchSubscription).toHaveBeenCalledWith(123, sub.list_key, patch, expected)
+    expect(edit.props('open')).toBe(true)
+    expect(edit.props('conflict')).toBe(true)
+    expect(edit.props('saveError')).toContain('草稿已保留')
+    expect(api.fetchList).toHaveBeenCalledTimes(1)
+    confirm.mockResolvedValueOnce(false)
+    edit.vm.$emit('reload')
+    await flushPromises()
+    expect(confirm.mock.calls.at(-1)![0].message).toContain('放弃')
+    expect(api.fetchList).toHaveBeenCalledTimes(1)
+    confirm.mockResolvedValueOnce(true)
+    edit.vm.$emit('reload')
+    await flushPromises()
+    expect(api.fetchList).toHaveBeenCalledTimes(2)
+    expect(edit.props('conflict')).toBe(false)
+    api.patchSubscription.mockRejectedValueOnce(new ApiError('not found', 404))
+    edit.vm.$emit('save', patch, expected)
+    await flushPromises()
+    expect(edit.props('open')).toBe(true)
+    expect(edit.props('deleted')).toBe(true)
+    expect(edit.props('saveError')).toContain('已被删除')
+  })
+
+  it('冲突后重新加载失败保留冲突和草稿入口，不自动关闭抽屉', async () => {
+    const w = await render()
+    await shelf(w, 'movie_weekly_best').get('button[aria-label="编辑规则"]').trigger('click')
+    const edit = w.getComponent({ name: 'EditRulesDrawer' })
+    api.patchSubscription.mockRejectedValueOnce(new ApiError('冲突', 409))
+    edit.vm.$emit('save', { auto_rules: { min_rating: 9 }, top_n: null })
+    await flushPromises()
+    api.fetchList.mockRejectedValueOnce(new Error('网络异常'))
+    confirm.mockResolvedValueOnce(true)
+    edit.vm.$emit('reload')
+    await flushPromises()
+    expect(edit.props('open')).toBe(true)
+    expect(edit.props('conflict')).toBe(true)
+    expect(edit.props('saveError')).toContain('草稿已保留')
+    expect(edit.props('saveError')).toContain('网络异常')
+    expect(api.patchSubscription).toHaveBeenCalledTimes(1)
+  })
+
+  it('确认暂停期间列表刷新仍使用点击时的版本和 generation', async () => {
+    const sub = { ...S('movie_weekly_best'), rules_version: 0, generation: 'clicked' }
+    const w = await render(payload({ subscriptions: [sub] }))
+    confirm.mockResolvedValueOnce(true)
+    api.patchSubscription.mockResolvedValue({})
+    const s = shelf(w, sub.list_key)
+    await s.get('button[aria-haspopup="menu"]').trigger('click')
+    await s.findAll('[role="menuitem"]').find(b => b.text() === '暂停订阅')!.trigger('click')
+    await flushPromises()
+    expect(api.patchSubscription).toHaveBeenCalledWith(123, sub.list_key, { notify_new_items: false }, { expected_version: 0, expected_generation: 'clicked' })
+  })
+
+  it('货架分别显示抓取与订阅成功时间，以及缺失资料和最早重试资格', async () => {
+    const sub = { ...S('movie_weekly_best'), status: { fetched: 3, rule_rejected: 1, metadata_pending: 1, pending_count: 1, created_ok: 1, created_fail: 0, already_subscribed: 0, reason: 'missing:year', last_subscription_success: now - 60, next_retry_ts: now + 600 } }
+    const w = await render(payload({ subscriptions: [sub] }))
+    const s = shelf(w, sub.list_key)
+    expect(s.text()).toContain('待补资料 1 个')
+    expect(s.text()).toContain('年份')
+    expect(s.text()).toContain('最早')
+    expect(s.text()).toContain('后续轮询')
+    expect(s.text()).toContain('订阅成功于')
+    expect(s.text()).toContain('榜单抓取于')
+    expect(s.text()).not.toContain('missing:year')
+    expect(s.text()).not.toContain('确认无资料')
+  })
+
   it('每个订阅一条货架；状态按钮带计数，有失败时失败数标红；页首按真实轮询间隔说明', async () => {
     const w = await render(payload({ poll_interval_sec: 1800 }))
     expect(keys(w)).toEqual(['movie_weekly_best', 'movie_top250', 'tv_hot'])

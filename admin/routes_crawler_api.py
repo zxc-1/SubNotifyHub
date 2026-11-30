@@ -894,19 +894,10 @@ async def poster_cover(
     item_id: str,
     _user: str = Depends(get_admin_user),
 ):
-    path = await _uc(request).cover(item_id=item_id)
-    try:
-        from crawler.cover_cache import mime_for_path
+    from crawler.cover_cache import cover_cache_control, mime_for_path
 
-        mime = mime_for_path(path)
-    except Exception:
-        mime = None
-    return FileResponse(
-        path,
-        media_type=mime,
-        filename=getattr(path, "name", None),
-        headers={"Cache-Control": "public, max-age=86400, immutable"},
-    )
+    path = await _uc(request).cover(item_id=item_id)
+    return FileResponse(path, media_type=mime_for_path(path), headers={"Cache-Control": cover_cache_control(path)})
 
 
 # ---------------------------------------------------------------------------
