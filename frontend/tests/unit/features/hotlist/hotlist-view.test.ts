@@ -24,15 +24,61 @@ import {
   subKindOptions,
   subStatusCounts,
   subscriptionTags,
+  hotlistTimestamp,
+  pendingReason,
+  ruleValidationErrors,
   type RuleTag,
   type SubRow,
 } from '@/features/hotlist/hotlistView'
-import type { Subscription } from '@/features/hotlist/api'
+import type { AutoRules, Subscription } from '@/features/hotlist/api'
+import { formatDateTime } from '@/utils/format'
 
 const text = (t: RuleTag) => [t.label, t.value, t.suffix].filter(Boolean).join(' ')
 const sub = (filters: Record<string, unknown>) => ({ chat_id: 1, list_key: 'movie_top250', filters }) as Subscription
 
 describe('ruleTags', () => {
+  it('明确不限不把旧 top_n 显示或比较成有效限制，缺少新字段才兼容旧 top_n', () => {
+    expect(ruleTags({ auto_top_n: null }, { topN: 50 }).some(tag => tag.label === '前')).toBe(false)
+    expect(ruleTags({}, { topN: 50 }).some(tag => tag.value === '50')).toBe(true)
+    expect(ruleDiff(sub({ top_n: 50, auto_rules: { auto_top_n: null } }), {})).toEqual([])
+  })
+
+  it('UTC秒、毫秒与ISO时间按项目本地时间格式显示；未知时间不伪造记录', () => {
+    const iso = '2026-11-21T10:00:00Z'
+    const ms = Date.parse(iso)
+    expect(hotlistTimestamp(ms / 1000)).toBe(formatDateTime(iso))
+    expect(hotlistTimestamp(ms)).toBe(formatDateTime(iso))
+    expect(hotlistTimestamp(iso)).toBe(formatDateTime(iso))
+    expect(hotlistTimestamp(null)).toBe('—')
+  })
+
+  it('未知待处理原因保持未确认语义，风控和订阅结果待核对用用户语言显示', () => {
+    expect(pendingReason()).toContain('暂时无法判断')
+    expect(pendingReason('metadata:captcha')).toContain('限制访问')
+    expect(pendingReason('create_uncertain')).toContain('尚未确认')
+    expect(pendingReason('create_budget_exhausted')).toContain('人工核对')
+    expect(pendingReason('unresolved')).not.toContain('unresolved')
+  })
+
+  it.each([
+    { min_rating: Number.NaN }, { min_rating: Infinity }, { min_rating: -1 },
+    { auto_top_n: 0 }, { auto_top_n: 1.5 }, { year_min: 10000 },
+    { min_rating: ' ' }, { kw_white: ['Straße'], kw_black: ['STRASSE'] },
+  ])('后端拒绝的规则在保存前可见校验错误：%j', rules => {
+    expect(ruleValidationErrors(rules as AutoRules).length).toBeGreaterThan(0)
+  })
+
+  it('保留后端合法边界：0和10评分、1和100名次、1至9999年且区间相等', () => {
+    expect(ruleValidationErrors({ min_rating: 0, auto_top_n: 1, year_min: 1, year_max: 1 })).toEqual([])
+    expect(ruleValidationErrors({ min_rating: 10, auto_top_n: 100, year_min: 9999, year_max: 9999 })).toEqual([])
+  })
+
+  it('补抓只有待补字段时不能显示为成功或无符合条目', () => {
+    expect(backfillToast({ fetched: 1, created_ok: 0, metadata_pending: 1 })).toEqual({ tone: 'warn', text: '第 1–1 名：待补资料 1 个，符合条件后由后续轮询尝试' })
+    expect(backfillToast({ fetched: 3, already_subscribed: 1, rule_rejected: 1, metadata_pending: 1 }).text).toContain('不符合规则 1 个')
+    expect(backfillToast({ fetched: 3, already_subscribed: 1, rule_rejected: 1, metadata_pending: 1 }).text).toContain('之前已建过 1 个')
+  })
+
   it('按后端真实规则逐项列出：评分 / 拦截无评分 / 前 N 名 / 类型 / 年份 / 标题关键词 / 类型标签', () => {
     const tags = ruleTags({
       min_rating: 7,

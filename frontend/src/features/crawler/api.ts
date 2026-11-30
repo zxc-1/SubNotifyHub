@@ -288,6 +288,14 @@ export interface LiveRun {
   section?: string
   progress_text?: string
   progress_pct?: number
+  /** 以下来自 run 汇总（每个作业结束时刷新）；旧后端没有这些字段 */
+  jobs_total?: number
+  jobs_running?: number
+  jobs_failed?: number
+  /** 本次已入库条数 */
+  saved?: number
+  /** run 开始时间（毫秒，UTC） */
+  started_ms?: number | null
   [key: string]: unknown
 }
 
@@ -452,7 +460,7 @@ export function useCrawlerApi() {
   const G = async <T>(
     path: string,
     params?: Record<string, unknown>,
-    opts?: { cacheMs?: number },
+    opts?: { cacheMs?: number; signal?: AbortSignal },
   ): Promise<T> =>
     unwrap<T>(await api.get<unknown>(`${PREFIX}${path}` + qs(params), undefined, opts))
   const GDedup = async <T>(
@@ -469,9 +477,12 @@ export function useCrawlerApi() {
       return G<CrawlerMeta>('/meta', undefined, { cacheMs: 300000 })
     },
     posters: {
-      list(query: PosterQuery = {}) {
+      list(query: PosterQuery = {}, opts: { signal?: AbortSignal } = {}) {
         const params = buildPosterParams(query)
-        return G<PosterPage>('/posters', params, { cacheMs: POSTER_WALL_CACHE_TTL_MS })
+        return G<PosterPage>('/posters', params, {
+          cacheMs: POSTER_WALL_CACHE_TTL_MS,
+          signal: opts.signal,
+        })
       },
       refresh(query: PosterQuery = {}) {
         const params = buildPosterParams(query)

@@ -12,6 +12,8 @@ class HotlistItem:
     rating: Optional[float] = None
     cover: Optional[str] = None
     rank: Optional[int] = None
+    year: Optional[int] = None
+    media_type: Optional[str] = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -21,6 +23,8 @@ class HotlistItem:
             "rating": self.rating,
             "cover": self.cover,
             "rank": self.rank,
+            "year": self.year,
+            "media_type": self.media_type,
         }
 
 

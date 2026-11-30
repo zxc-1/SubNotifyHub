@@ -7,7 +7,15 @@ from core.logging import get_biz_logger
 from forward_bridge.config import log
 from forward_bridge.http_client import mh_execute_subscription, mh_request_json
 from forward_bridge.notify_ctx import set_notify_ctx
-from forward_bridge.subscriptions import SUB_CACHE, parse_selected_seasons, refresh_sub_cache
+from forward_bridge.sub_cache import confirm_sub_entry, get_sub_entry, invalidate_sub_entry
+from forward_bridge.sub_ops import resolve_mutation_type
+from forward_bridge.subscription_coordination import subscription_guard
+from forward_bridge.subscription_identity import SubscriptionStateUnavailable
+from forward_bridge.subscription_receipts import begin_update, clear_state, confirm_subscription
+from forward_bridge.subscription_state_repo import SubscriptionStateRepo
+from forward_bridge.subscriptions import SUB_CACHE as SUB_CACHE
+from forward_bridge.subscriptions import parse_selected_seasons
+from forward_bridge.subscriptions import refresh_sub_cache as refresh_sub_cache
 from integrations.share115 import parse_share_url
 from ports.settings_provider import get_settings
 from settings.timeouts import TimeoutCategory, get_timeout
@@ -32,30 +40,9 @@ def _safe_parse_share_url(url: str) -> tuple[Optional[str], Optional[str]]:
         return None, None
 
 
-async def _load_subscription_entry(tmdb_id: int, entry: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
-    if entry is None:
-        try:
-            entry = SUB_CACHE.get(int(tmdb_id))
-        except Exception:
-            biz.detail(
-                "ℹ️ 获取订阅缓存失败：无法从本地缓存中查找订阅信息。可能原因：缓存未初始化或 TMDB ID 格式异常。影响：将尝试刷新缓存后重新获取",
-                exc_info=True,
-            )
-            entry = None
-    if entry:
-        return entry
-    try:
-        await refresh_sub_cache(force=False)
-    except Exception:
-        biz.detail(
-            "ℹ️ 刷新订阅缓存失败：无法从 MediaHelp 获取最新订阅列表。可能原因：MediaHelp API 不可用或网络问题。影响：将使用可能过期的缓存数据",
-            exc_info=True,
-        )
-    entry = SUB_CACHE.get(int(tmdb_id))
-    if entry:
-        return entry
-    await refresh_sub_cache(force=True)
-    return SUB_CACHE.get(int(tmdb_id))
+async def _load_subscription_entry(tmdb_id: int, entry: Optional[Dict[str, Any]], media_type: str = "") -> Optional[Dict[str, Any]]:
+    # Caller holds the identity guard; supplied entries may be stale.
+    return await SubscriptionStateRepo().refresh_entry(tmdb_id, media_type)
 
 
 def _canonicalize_existing_link(link: str) -> tuple[str, Optional[str], Optional[str]]:
@@ -149,35 +136,11 @@ async def _put_subscription_update(
         json=body,
         timeout=get_timeout(TimeoutCategory.MH_API, default=30.0),
     )
-    if status_code in (404, 410):
-        _safe_log(f"⚠️ Share PUT 可能 uuid 过期: status={status_code} tmdb_id={tmdb_id} uuid={uuid} -> 强制刷新后重试一次")
-        try:
-            await refresh_sub_cache(force=True)
-            retry_entry = SUB_CACHE.get(int(tmdb_id))
-            retry_raw = (retry_entry or {}).get("raw") or {}
-            retry_uuid = (retry_entry or {}).get("uuid") or retry_raw.get("uuid")
-            if retry_uuid and str(retry_uuid) != str(uuid):
-                url = f"{base}/api/v1/subscription/{retry_uuid}"
-                status_code, data, err, _snip = await mh_request_json(
-                    "PUT",
-                    url,
-                    ctx="tg_bot:subscription/update:retry",
-                    default={},
-                    json=body,
-                    timeout=get_timeout(TimeoutCategory.MH_API, default=30.0),
-                )
-                uuid = str(retry_uuid)
-        except Exception:
-            biz.detail(
-                "ℹ️ 重试更新订阅失败：在刷新缓存后重试 PUT 请求时发生异常。可能原因：网络问题或 MediaHelp API 不可用。影响：订阅更新可能失败",
-                exc_info=True,
-            )
-
     if status_code != 200:
         _safe_log(f"❌ Share PUT 失败: status={status_code} tmdb_id={tmdb_id} uuid={uuid}")
         if int(status_code or 0) in (404, 410):
             try:
-                SUB_CACHE.pop(int(tmdb_id), None)
+                invalidate_sub_entry(int(tmdb_id), str((body.get("params") or {}).get("media_type") or ""))
             except Exception:
                 biz.detail(
                     "ℹ️ 清除缓存失败：无法从本地缓存中移除已删除的订阅条目。可能原因：缓存操作异常。影响：可能导致后续请求继续使用过期的 uuid",
@@ -188,7 +151,9 @@ async def _put_subscription_update(
     if err:
         _safe_log(f"❌ Share PUT 返回非 JSON: tmdb_id={tmdb_id} uuid={uuid}")
         return False, "non_json", data, err, uuid
-    code = (data or {}).get("code") if isinstance(data, dict) else None
+    if not isinstance(data, dict) or not data:
+        return False, "state_unavailable: invalid PUT response", data, err, uuid
+    code = data.get("code")
     if code not in (None, 0, 200):
         _safe_log(f"❌ Share PUT code 异常: code={code} tmdb_id={tmdb_id} uuid={uuid}")
         return False, f"code_{code}", data, err, uuid
@@ -198,7 +163,7 @@ async def _put_subscription_update(
 
 def _patch_subscription_cache(tmdb_id: int, *, links: list[str], params: Dict[str, Any]) -> None:
     try:
-        cache_entry = SUB_CACHE.get(int(tmdb_id))
+        cache_entry = get_sub_entry(int(tmdb_id), str(params.get("media_type") or ""))
         if not isinstance(cache_entry, dict):
             return
         raw_cache = cache_entry.get("raw")
@@ -215,6 +180,8 @@ def _patch_subscription_cache(tmdb_id: int, *, links: list[str], params: Dict[st
         if "selected_seasons" in params:
             is_all, seasons = parse_selected_seasons(params.get("selected_seasons"))
             cache_entry["selected_seasons"] = [] if is_all else list(seasons or [])
+        kind = str(cache_entry.get("media_type") or params.get("media_type") or "")
+        confirm_sub_entry(tmdb_id, kind, cache_entry)
     except Exception:
         biz.detail(
             "ℹ️ 更新缓存失败：无法将最新的订阅参数同步到本地缓存。可能原因：缓存结构异常或并发访问冲突。影响：后续操作可能使用旧的参数值",
@@ -242,7 +209,7 @@ async def _execute_subscription(uuid: str, *, changed: bool, tmdb_id: int) -> tu
         return True, f"{prefix}_but_execute_exception:{str(exc)[:120]}"
 
 
-async def _mh_update_subscription_and_add_link(
+async def _update_subscription_and_add_link_locked(
     tmdb_id: int,
     link: str,
     *,
@@ -266,11 +233,13 @@ async def _mh_update_subscription_and_add_link(
             "ℹ️ 设置通知上下文失败：无法为当前请求设置来源标签。可能原因：上下文管理器异常。影响：系统通知可能无法正确归因到分享链接来源",
             exc_info=True,
         )
-    entry = await _load_subscription_entry(int(tmdb_id), entry)
+    entry = await _load_subscription_entry(int(tmdb_id), entry, str(media_type or ""))
     if not entry:
         return False, "subscription_not_found"
 
     raw = entry.get("raw") or {}
+    if entry.get("receipt_only") or not isinstance(raw.get("params"), dict):
+        return False, "state_unavailable: complete remote params required before PUT"
     params = (raw.get("params") or {}).copy()
     uuid = entry.get("uuid") or raw.get("uuid")
     if not uuid:
@@ -292,12 +261,42 @@ async def _mh_update_subscription_and_add_link(
     if changed:
         body = {"name": name, "cron": cron, "params": params}
         _safe_log(f"📩 Share PUT 更新订阅: tmdb_id={tmdb_id} uuid={uuid}")
+        kind = str(media_type or entry.get("media_type") or "")
+        begin_update(kind, int(tmdb_id), str(uuid), params)
         ok_put, detail, _data, _err, uuid = await _put_subscription_update(tmdb_id=int(tmdb_id), uuid=str(uuid), body=body)
         if not ok_put:
+            if detail == "subscription_not_found" or detail in {
+                f"{prefix}_{code}" for prefix in ("http", "code") for code in (400, 401, 403, 404, 405, 410, 422)
+            }:
+                clear_state(kind, int(tmdb_id))
             return False, detail
+        _, seasons = parse_selected_seasons(params.get("selected_seasons"))
+        confirm_subscription(kind, int(tmdb_id), str(uuid), seasons, params=params)
         _patch_subscription_cache(int(tmdb_id), links=links, params=params)
 
     if not changed:
         _safe_log(f"ℹ️ Share 无需 PUT（无变化）: tmdb_id={tmdb_id} uuid={uuid}")
 
     return await _execute_subscription(str(uuid), changed=changed, tmdb_id=int(tmdb_id))
+
+
+async def _mh_update_subscription_and_add_link(
+    tmdb_id: int,
+    link: str,
+    *,
+    season: Optional[int] = None,
+    media_type: Optional[str] = None,
+    entry: Optional[Dict[str, Any]] = None,
+) -> Tuple[bool, str]:
+    try:
+        kind = await resolve_mutation_type(tmdb_id, str(media_type or ""))
+        async with subscription_guard(kind, tmdb_id):
+            return await _update_subscription_and_add_link_locked(
+                tmdb_id,
+                link,
+                season=season,
+                media_type=kind,
+                entry=None,
+            )
+    except (SubscriptionStateUnavailable, OSError, ValueError) as exc:
+        return False, str(exc)

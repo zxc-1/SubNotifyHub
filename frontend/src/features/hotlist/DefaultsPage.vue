@@ -15,7 +15,7 @@ import ApplyDefaultsDrawer from './components/ApplyDefaultsDrawer.vue'
 import { useHotlistStore } from './store'
 import type { AutoRules, Subscription } from './api'
 import { getListTitle } from './utils'
-import { ruleDiff, ruleTags, scanWindow } from './hotlistView'
+import { ruleDiff, ruleTags, ruleValidationErrors, scanWindow } from './hotlistView'
 
 const store = useHotlistStore()
 const toast = useToast()
@@ -30,8 +30,9 @@ const previewTags = computed(() => ruleTags(dirty.value.current))
 const previewScan = computed(() => scanWindow(dirty.value.current))
 
 const saving = ref(false)
+const invalid = computed(() => ruleValidationErrors(dirty.value.current))
 async function onSave(): Promise<void> {
-  if (saving.value || !dirtyActive.value) return
+  if (saving.value || !dirtyActive.value || invalid.value.length) return
   saving.value = true
   try {
     const r = await store.saveDirty()
@@ -56,7 +57,14 @@ const applyHint = computed(() => {
   return `${differing.value} 个订阅与默认规则不同（共 ${subs.value.length} 个），逐个看过改动再勾选写回。`
 })
 const applyOpen = ref(false)
-const runApply = (targets: Subscription[], onProgress: (done: number, total: number) => void) => store.applyRulesTo(targets, store.defaultRules, onProgress)
+const applySubs = ref<Subscription[]>([])
+const applyDefaults = ref<AutoRules>({})
+function openApply(): void {
+  applySubs.value = JSON.parse(JSON.stringify(subs.value)) as Subscription[]
+  applyDefaults.value = JSON.parse(JSON.stringify(store.defaultRules)) as AutoRules
+  applyOpen.value = true
+}
+const runApply = (targets: Subscription[], onProgress: (done: number, total: number) => void) => store.applyRulesTo(targets, applyDefaults.value, onProgress)
 function onApplyDone(r: { applied: number; failed: number }): void {
   if (!r.failed) {
     toast.success(`已应用到 ${r.applied} 个订阅`)
@@ -105,7 +113,7 @@ onBeforeUnmount(() => {
             <div class="dp-apply">
               <h3>已有订阅</h3>
               <p class="dp-apply-hint">{{ applyHint }}</p>
-              <button type="button" class="m-btn m-btn-glass dp-apply-btn" data-action="apply-defaults" :disabled="dirtyActive || !subs.length" @click="applyOpen = true">
+              <button type="button" class="m-btn m-btn-glass dp-apply-btn" data-action="apply-defaults" :disabled="dirtyActive || !subs.length" @click="openApply">
                 <Icon name="sliders" :size="15" />应用到已有订阅…
               </button>
             </div>
@@ -129,7 +137,7 @@ onBeforeUnmount(() => {
           <p class="hl-dirty-dock-sub">保存后只影响之后新建的订阅</p>
         </div>
         <button type="button" class="m-btn m-btn-ghost m-btn-sm" data-action="discard-defaults" :disabled="saving" @click="onDiscard">放弃</button>
-        <button type="button" class="m-btn m-btn-primary m-btn-sm" data-action="save-defaults" :disabled="saving" :aria-busy="saving || undefined" @click="onSave">
+        <button type="button" class="m-btn m-btn-primary m-btn-sm" data-action="save-defaults" :disabled="saving || !!invalid.length" :aria-busy="saving || undefined" @click="onSave">
           <Icon name="check" :size="14" />{{ saving ? '保存中…' : '保存' }}
         </button>
       </div>
@@ -137,8 +145,8 @@ onBeforeUnmount(() => {
 
     <ApplyDefaultsDrawer
       :open="applyOpen"
-      :subs="subs"
-      :defaults="store.defaultRules"
+      :subs="applySubs"
+      :defaults="applyDefaults"
       :title-of="titleOf"
       :run="runApply"
       :pref-chat-id="store.prefChatId"

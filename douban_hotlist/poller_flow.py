@@ -9,20 +9,20 @@ from core.logging import get_biz_logger, get_biz_logger_adapter
 from core.metrics import metrics
 from settings.runtime import get_settings
 
-from . import poll_auto_create, poll_fetch, poll_prepare
+from . import pending_store, poll_auto_create, poll_fetch, poll_prepare, store
+from .baseline_state import advance_poll_baseline, initialize_baseline, persist_seen
+from .config_state import effective_scan_count
 from .flow_types import HotlistPollContext, HotlistPollState, HotlistSubscriberConfig
 from .models import HotlistItem, HotlistResult
 from .parser import compute_items_hash
+from .pending_flow import consume_due, consume_pending, new_status_round, publish_status_round, set_round_fetched, use_status_round
 from .resolver import resolve_subject_meta
 from .rules import auto_state_key as _auto_state_key
 from .rules import auto_state_pref as _infer_pref_from_rules
 from .rules_eval import (
     needs_subject_meta,
-    read_auto_rules,
     read_flags,
-    read_page_size,
     read_paused,
-    read_top_n,
     should_auto_create_item,
     should_auto_create_meta,
 )
@@ -34,11 +34,9 @@ from .store import (
     get_seen_without_catch_up_bulk,
     get_snapshot,
     patch_subscription_filters,
-    seen_any,
     update_snapshot_error,
     update_snapshot_success,
 )
-from .utils import normalize_mode
 
 logger = get_biz_logger_adapter(__name__)
 biz = get_biz_logger(__name__)
@@ -134,36 +132,7 @@ def _as_bool(value: Any, default: bool = True) -> bool:
 
 
 def _build_subscriber_config(list_key: str, sub: Dict[str, Any]) -> Optional[HotlistSubscriberConfig]:
-    chat_id = int(sub.get("chat_id") or 0)
-    if chat_id == 0:
-        return None
-    filters = sub.get("filters") if isinstance(sub, dict) else None
-    if not isinstance(filters, dict):
-        filters = {}
-    notify_new, notify_auto, auto_on = read_flags(filters)
-    top_n = read_top_n(filters)
-    page_size = read_page_size(filters)
-    auto_rules = read_auto_rules(filters)
-    baseline_ready = _as_bool(filters.get("baseline_ready", True), True)
-    if (not baseline_ready) and seen_any(chat_id=chat_id, list_key=list_key):
-        baseline_ready = True
-        try:
-            patch_subscription_filters(chat_id=chat_id, list_key=list_key, patch={"baseline_ready": True})
-        except Exception as e:
-            biz.warn("基线状态修复失败（将在下次轮询时自动重试）：详情见字段。", 聊天ID=chat_id, 榜单=list_key, 原因=type(e).__name__)
-    return HotlistSubscriberConfig(
-        chat_id=chat_id,
-        mode=normalize_mode(str(sub.get("mode") or "incremental")),
-        notify_new=bool(notify_new),
-        notify_auto=bool(notify_auto),
-        auto_on=bool(auto_on),
-        top_n=top_n,
-        page_size=page_size,
-        auto_rules=auto_rules,
-        filters=filters,
-        baseline_ready=baseline_ready,
-        paused=read_paused(filters),
-    )
+    return poll_prepare.build_subscriber_config(list_key, sub)
 
 
 def _build_poll_context(*, list_key: str, list_url: str, task_registry: Any = None) -> Optional[HotlistPollContext]:
@@ -500,77 +469,72 @@ def _advance_seen_and_baseline(ctx: HotlistPollContext, state: HotlistPollState,
         add_seen_many(chat_id=chat_id, list_key=ctx.list_key, subject_ids=window_ids, source="paused" if cfg.paused else "poll")
 
 
+async def _process_subscriber_items(*, sub, items, fetched_count, consumed_ids=frozenset()):
+    chat_id, list_key = sub["chat_id"], sub["list_key"]
+    generation = sub["generation"]
+    window = items[: effective_scan_count(sub["filters"])]
+    initial = not sub["filters"].get("baseline_ready", True)
+    if initial:
+        from .backfill_flow import _fetch_page
+
+        baseline = await initialize_baseline(sub=sub, fetch_page=_fetch_page, first_items=items, first_count=fetched_count, source="baseline_poll")
+        set_round_fetched(chat_id=chat_id, list_key=list_key, fetched=baseline["fetched"], expected_generation=generation)
+        return
+    baseline_ids = advance_poll_baseline(sub=sub, items=window, fetched_count=fetched_count)
+    set_round_fetched(chat_id=chat_id, list_key=list_key, fetched=len(window), expected_generation=generation)
+    current = store.get_subscription(chat_id=chat_id, list_key=list_key)
+    if not current or current["generation"] != generation:
+        return
+    filters = current["filters"]
+    ids = [item.subject_id for item in window]
+    seen = store.get_seen_in(chat_id=chat_id, list_key=list_key, subject_ids=ids)
+    no_catch = store.get_seen_without_catch_up_bulk(list_key=list_key, chat_ids=[chat_id], subject_ids=ids).get(chat_id, set())
+    ignores = store.get_ignore_sets_bulk(list_key=list_key, chat_ids=[chat_id]).get(chat_id, set())
+    active = bool(getattr(get_settings(), "HOTLIST_AUTO_CREATE_SUBS", True)) and read_flags(filters)[2] and not read_paused(filters)
+    if active:
+        pending = (filters.get("_hotlist_state") or {}).get("pending") or {}
+        for item in window:
+            sid = item.subject_id
+            if sid in ignores or sid in baseline_ids or sid in pending or sid in consumed_ids or (sid in seen and sid in no_catch):
+                continue
+            # Admission precedes every ordinary seen write, including shared-success dedup.
+            pending_store.put_pending(chat_id=chat_id, list_key=list_key, item=item, source="poll", expected_generation=generation)
+            await consume_pending(chat_id=chat_id, list_key=list_key, subject_id=sid, generation=generation, resolver=poll_auto_create.resolve_and_subscribe)
+    persist_seen(chat_id=chat_id, list_key=list_key, subject_ids=ids, source="paused" if read_paused(filters) else "poll", generation=generation)
+
+
 async def run_process_one_list(*, list_key: str, list_url: str, task_registry: Any = None) -> None:
     ctx = _build_poll_context(list_key=list_key, list_url=list_url, task_registry=task_registry)
     if not ctx:
         return
-    with biz.entry(
-        domain="热榜",
-        action="轮询",
-        group_title="热榜轮询",
-        list_key=ctx.list_key,
-        list_url=ctx.list_url,
-        subs=len(ctx.subscribers),
-    ):
-        biz.step("构建订阅配置", i=1, total=5)
-        biz.step("抓取榜单数据", i=2, total=5)
+    # Durable retries do not depend on the current list, snapshot hash, or rank.
+    consumed, rounds = {}, {}
+    try:
         state = await _fetch_poll_state(ctx)
-        if not state:
+        for cfg in ctx.subscribers:
+            sub = store.get_subscription(chat_id=cfg.chat_id, list_key=ctx.list_key)
+            if not sub:
+                continue
+            round_state = new_status_round(sub, "poll")
+            rounds[cfg.chat_id] = round_state
+            with use_status_round(round_state):
+                if state is not None:
+                    pending_store.refresh_pending_items(chat_id=cfg.chat_id, list_key=ctx.list_key, items=state.items, expected_generation=sub["generation"])
+                results = await consume_due(chat_id=cfg.chat_id, list_key=ctx.list_key, resolver=poll_auto_create.resolve_and_subscribe)
+            consumed[cfg.chat_id] = {result["subject_id"] for result in results}
+        if state is None:
             return
-        if not state.items:
-            metrics.inc("hotlist_empty")
-            return
-
-        settings = get_settings()
-        now_ts = time.time()
-        auto_enabled_global = bool(getattr(settings, "HOTLIST_AUTO_CREATE_SUBS", True))
-        biz.step("构建窗口与去重", i=3, total=5)
-        auto_state_map = _build_window_state(ctx, state)
-        meta_need_ids = _collect_auto_candidates(
-            ctx,
-            state,
-            auto_state_map=auto_state_map,
-            settings=settings,
-            now_ts=now_ts,
-            auto_enabled_global=auto_enabled_global,
-        )
-        if meta_need_ids:
-            state.meta_cache = await _load_meta_cache(meta_need_ids, settings=settings)
-            _apply_meta_rules(ctx, state, meta_need_ids=meta_need_ids, auto_state_map=auto_state_map, auto_enabled_global=auto_enabled_global)
-        if _can_short_circuit(ctx, state):
-            biz.ok("榜单未变化，无需处理", list_key=ctx.list_key, items=len(state.items))
-            return
-
-        auto_new, auto_backfill, auto_retry = _count_auto_reasons(state)
-        if auto_backfill:
-            biz.warn(
-                "检测到历史漏订：%s 条已见过但从未尝试订阅（缺 auto_state），将执行补漏自动订阅。"
-                "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-                auto_backfill,
-                list_key=ctx.list_key,
-                backfill=auto_backfill,
-            )
-        biz.step(
-            "执行 auto 订阅",
-            i=4,
-            total=5,
-            auto_candidates=len(state.auto_need_keys),
-            auto_new=auto_new,
-            auto_backfill=auto_backfill,
-            auto_retry=auto_retry,
-        )
-        await _execute_auto_subscriptions(ctx, state, settings=settings)
-        biz.step("推进 seen/基线", i=5, total=5)
-        _advance_seen_and_baseline(ctx, state, now_ts=now_ts)
-        biz.ok(
-            "轮询完成",
-            list_key=ctx.list_key,
-            list_title=(str(state.result.list_title or "") if state.result else None) or None,
-            items=len(state.items),
-            auto_total=state.auto_total,
-            auto_ok=state.auto_ok_count,
-            auto_fail=state.auto_fail_count,
-            auto_new=auto_new,
-            auto_backfill=auto_backfill,
-            auto_retry=auto_retry,
-        )
+        for chat_id, round_state in rounds.items():
+            sub = store.get_subscription(chat_id=chat_id, list_key=ctx.list_key)
+            if sub and sub["generation"] == round_state.generation:
+                with use_status_round(round_state):
+                    try:
+                        await _process_subscriber_items(sub=sub, items=state.items, fetched_count=ctx.wanted_count, consumed_ids=consumed[chat_id])
+                    except pending_store.PendingCapacityError:
+                        round_state.reason = "pending_capacity"
+                        biz.warn("热榜订阅待办已满：本轮将继续处理其他订阅", chat_id=chat_id, list_key=list_key)
+                    except (store.SubscriptionConflictError, store.SubscriptionNotFoundError):
+                        round_state.reason = "subscription_changed"
+    finally:
+        for round_state in rounds.values():
+            publish_status_round(round_state)
