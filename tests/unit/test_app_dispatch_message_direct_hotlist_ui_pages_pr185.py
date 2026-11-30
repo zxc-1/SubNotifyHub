@@ -174,5 +174,5 @@ def test_dispatch_message_pending_rule_update_keeps_success_even_if_panel_refres
     )
 
     assert handled is True
-    assert patched == [{"chat_id": 10, "list_key": "hk", "patch": {"auto_rules": {"kw_white": ["drama"]}}}]
+    assert patched == [{"chat_id": 10, "list_key": "hk", "patch": {"auto_rules": {"kw_white": ["drama"]}}, "expected_version": 0, "expected_generation": None}]
     assert sent == [(10, "✅ 已更新规则")]

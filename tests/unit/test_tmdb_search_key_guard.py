@@ -1,4 +1,4 @@
-"""TMDB 搜索与 Key：TG /search 缺 Key 直接提示；搜索缓存按 Key 指纹隔离，换 Key 后不再命中旧的空结果。"""
+"""TMDB 搜索与 Key：TG /search 缺 Key 直接提示；Key 无效时报错、不缓存；搜索缓存按 Key 指纹隔离，换 Key 后不再命中旧的空结果。"""
 
 from __future__ import annotations
 
@@ -9,9 +9,11 @@ import pytest
 
 import integrations.tmdb_match.search as tmdb_search
 import tg_bot.features.mediahelp.handlers as handlers
+from integrations.tmdb_match.search_result import TmdbSearchError
 
 GOOD_KEY = "good-v3-key"
 BAD_KEY = "bad-v3-key"
+OLD_KEY = "old-v3-key"
 
 
 class _RecordingCache:
@@ -42,10 +44,7 @@ def _settings(api_key: str) -> SimpleNamespace:
     )
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("search", [tmdb_search.search_candidates_movie_via_tmdb, tmdb_search.search_candidates_multi_via_tmdb])
-async def test_negative_cache_is_scoped_to_api_key(monkeypatch: pytest.MonkeyPatch, search: Any) -> None:
-    state = {"key": BAD_KEY}
+def _patch_search(monkeypatch: pytest.MonkeyPatch, state: dict[str, str], respond: Any) -> tuple[list[str], dict[str, Any], _RecordingCache]:
     db: dict[str, Any] = {}
     http_calls: list[str] = []
     memory = _RecordingCache()
@@ -61,10 +60,7 @@ async def test_negative_cache_is_scoped_to_api_key(monkeypatch: pytest.MonkeyPat
 
     async def _http(_client: Any, _url: str, *, params: dict[str, Any], **_kwargs: Any) -> tuple[int, Any, str]:
         http_calls.append(params["api_key"])
-        if params["api_key"] != GOOD_KEY:
-            return 401, {"success": False, "status_code": 7}, ""
-        item = {"id": 603, "media_type": "movie", "title": "The Matrix", "release_date": "1999-03-31"}
-        return 200, {"results": [item]}, ""
+        return respond(params["api_key"])
 
     monkeypatch.setattr(tmdb_search, "_SEARCH_CACHE", memory)
     monkeypatch.setattr(tmdb_search, "get_settings", lambda: _settings(state["key"]))
@@ -72,6 +68,47 @@ async def test_negative_cache_is_scoped_to_api_key(monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(tmdb_search, "db_set_json", _db_set)
     monkeypatch.setattr(tmdb_search, "get_http_client", _client)
     monkeypatch.setattr(tmdb_search, "http_get_json_with_retry", _http)
+    return http_calls, db, memory
+
+
+_MATRIX = {"id": 603, "media_type": "movie", "title": "The Matrix", "release_date": "1999-03-31"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("search", [tmdb_search.search_candidates_movie_via_tmdb, tmdb_search.search_candidates_multi_via_tmdb])
+async def test_bad_key_is_reported_and_not_cached(monkeypatch: pytest.MonkeyPatch, search: Any) -> None:
+    state = {"key": BAD_KEY}
+
+    def _respond(api_key: str) -> tuple[int, Any, str]:
+        if api_key != GOOD_KEY:
+            return 401, {"success": False, "status_code": 7}, ""
+        return 200, {"results": [_MATRIX]}, ""
+
+    http_calls, db, memory = _patch_search(monkeypatch, state, _respond)
+
+    # Key 无效是失败，不是「没搜到」：报出来，也不当成空结果缓存
+    with pytest.raises(TmdbSearchError) as failed:
+        await search("The Matrix")
+    assert failed.value.reason == "authentication_failed"
+    state["key"] = GOOD_KEY
+    found = await search("The Matrix")
+
+    assert [c.tmdb_id for c in found] == [603]
+    assert http_calls == [BAD_KEY, GOOD_KEY]
+    stored_keys = repr(list(memory.data)) + repr(list(db))
+    assert BAD_KEY not in stored_keys
+    assert GOOD_KEY not in stored_keys
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("search", [tmdb_search.search_candidates_movie_via_tmdb, tmdb_search.search_candidates_multi_via_tmdb])
+async def test_empty_result_cache_is_scoped_to_api_key(monkeypatch: pytest.MonkeyPatch, search: Any) -> None:
+    state = {"key": OLD_KEY}
+
+    def _respond(api_key: str) -> tuple[int, Any, str]:
+        return 200, {"results": [_MATRIX] if api_key == GOOD_KEY else []}, ""
+
+    http_calls, db, memory = _patch_search(monkeypatch, state, _respond)
 
     assert await search("The Matrix") == []
     state["key"] = GOOD_KEY
@@ -79,9 +116,9 @@ async def test_negative_cache_is_scoped_to_api_key(monkeypatch: pytest.MonkeyPat
 
     # 换 Key 后重新请求 TMDB，而不是读出旧 Key 下缓存的空结果。
     assert [c.tmdb_id for c in found] == [603]
-    assert http_calls == [BAD_KEY, GOOD_KEY]
+    assert http_calls == [OLD_KEY, GOOD_KEY]
     stored_keys = repr(list(memory.data)) + repr(list(db))
-    assert BAD_KEY not in stored_keys
+    assert OLD_KEY not in stored_keys
     assert GOOD_KEY not in stored_keys
 
 

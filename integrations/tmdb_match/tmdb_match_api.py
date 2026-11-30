@@ -26,8 +26,11 @@ from .search import (
     search_candidates_tv_via_tmdb,
     search_candidates_via_tmdb,
 )
+from .search_result import SearchCandidates, TmdbSearchError
 
 __all__ = [
+    "SearchCandidates",
+    "TmdbSearchError",
     "search_candidates_via_tmdb",
     "search_candidates_movie_via_tmdb",
     "search_candidates_tv_via_tmdb",

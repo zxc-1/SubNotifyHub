@@ -18,7 +18,7 @@ import SubShelf from './components/SubShelf.vue'
 import ItemsDrawer from './components/ItemsDrawer.vue'
 import EditRulesDrawer from './components/EditRulesDrawer.vue'
 import { useHotlistStore } from './store'
-import type { AutoRules, Subscription } from './api'
+import type { AutoRules, Subscription, SubscriptionPrecondition } from './api'
 import { getListTitle, slicePage } from './utils'
 import {
   FETCH_STATE,
@@ -33,6 +33,7 @@ import {
   resumeToast,
   subKindOptions,
   subStatusCounts,
+  subscriptionPrecondition,
   type FetchState,
   type ListKind,
   type SubRow,
@@ -164,7 +165,7 @@ async function setPaused(sub: Subscription, paused: boolean): Promise<void> {
   if (toggling.has(key)) return
   toggling.add(key)
   try {
-    const r = await store.patchSubscription(Number(sub.chat_id), sub.list_key, { notify_new_items: !paused })
+    const r = await store.patchSubscription(Number(sub.chat_id), sub.list_key, { notify_new_items: !paused }, subscriptionPrecondition(sub))
     if (r?.ok === false) {
       toast.error(`${paused ? '暂停' : '恢复'}失败：${r.detail ?? ''}`)
       return
@@ -208,24 +209,72 @@ async function onDelete(sub: Subscription): Promise<void> {
 }
 
 // ----- 编辑规则抽屉 / 条目抽屉 -----
+const editingSnapshot = ref<Subscription | null>(null)
+const rulesError = ref('')
+const rulesConflict = ref(false)
+const rulesDeleted = ref(false)
+const rulesReloadKey = ref(0)
+function clearRulesError(): void {
+  rulesError.value = ''
+  rulesConflict.value = false
+  rulesDeleted.value = false
+}
+function openEditing(sub: Subscription): void {
+  editingSnapshot.value = JSON.parse(JSON.stringify(sub)) as Subscription
+  clearRulesError()
+  store.openEditing(sub.list_key, Number(sub.chat_id))
+}
 const editingSub = computed<Subscription | null>(() => {
   if (!editing.value.open || !editing.value.listKey) return null
-  return subs.value.find((s) => s.list_key === editing.value.listKey && Number(s.chat_id) === editing.value.chatId) ?? null
+  return subs.value.find((s) => s.list_key === editing.value.listKey && Number(s.chat_id) === editing.value.chatId) ?? editingSnapshot.value
 })
 const savingRules = ref(false)
-async function onSaveRules(patch: { auto_rules: AutoRules; top_n: number | null }): Promise<void> {
+async function onSaveRules(patch: { auto_rules: AutoRules; top_n: number | null }, expected?: SubscriptionPrecondition): Promise<void> {
   const sub = editingSub.value
   if (!sub || savingRules.value) return
   savingRules.value = true
   try {
-    const r = await store.patchSubscription(Number(sub.chat_id), sub.list_key, patch)
+    const r = await store.patchSubscription(Number(sub.chat_id), sub.list_key, patch, expected)
     if (r?.ok === false) {
+      rulesError.value = r.detail ?? '保存失败，草稿已保留。请稍后重试。'
+      rulesConflict.value = r.status === 409
+      rulesDeleted.value = r.status === 404
       toast.error(`保存失败：${r.detail ?? ''}`)
       return
     }
     toast.success('规则已保存')
     store.closeEditing()
     await store.loadList()
+  } finally {
+    savingRules.value = false
+  }
+}
+
+async function onReloadRules(): Promise<void> {
+  if (savingRules.value) return
+  const ok = await confirm({
+    title: '重新加载规则？',
+    message: '这会放弃当前未保存的草稿，重新加载服务器上的最新规则。确认后请核对规则，再重新编辑保存。',
+    okText: '放弃草稿并重新加载',
+  })
+  if (!ok) return
+  savingRules.value = true
+  try {
+    await store.loadList()
+    if (store.error || store.degradedDetail) {
+      rulesError.value = `重新加载失败：${store.error ?? store.degradedDetail}。草稿已保留。`
+      return
+    }
+    const fresh = subs.value.find(s => s.list_key === editing.value.listKey && Number(s.chat_id) === editing.value.chatId)
+    if (!fresh) {
+      rulesError.value = '这个订阅已被删除，草稿已保留。请关闭抽屉并刷新列表。'
+      rulesDeleted.value = true
+      rulesConflict.value = false
+      return
+    }
+    editingSnapshot.value = JSON.parse(JSON.stringify(fresh)) as Subscription
+    clearRulesError()
+    rulesReloadKey.value += 1
   } finally {
     savingRules.value = false
   }
@@ -335,7 +384,7 @@ onBeforeUnmount(() => {
             :auto-create="store.autoCreateEnabled"
             :poll-text="pollText"
             @backfill="onBackfill(r.sub)"
-            @edit="store.openEditing(r.sub.list_key, Number(r.sub.chat_id))"
+            @edit="openEditing(r.sub)"
             @view="store.openDrawer(r.sub.list_key, Number(r.sub.chat_id))"
             @pause="onPause(r.sub)"
             @resume="setPaused(r.sub, false)"
@@ -358,8 +407,13 @@ onBeforeUnmount(() => {
       :title="editingSub ? titleOf(editingSub) : ''"
       :pref-chat-id="store.prefChatId"
       :saving="savingRules"
+      :save-error="rulesError"
+      :conflict="rulesConflict"
+      :deleted="rulesDeleted"
+      :reload-key="rulesReloadKey"
       @close="store.closeEditing()"
       @save="onSaveRules"
+      @reload="onReloadRules"
     />
   </HotlistChrome>
 </template>

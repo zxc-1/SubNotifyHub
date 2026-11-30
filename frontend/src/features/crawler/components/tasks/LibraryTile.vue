@@ -1,7 +1,9 @@
 <script setup lang="ts">
 // features/crawler/components/tasks/LibraryTile.vue —— 板块库存 treemap
-// 真实板块按量降序，超过 7 个时第 7 块起聚合成「其余 N 个」并固定排最后（它不是一个板块，不该抢前排）。
-// 布局按容器实测宽高做 squarify，再换算成百分比定位；来源切换从 meta.sources 派生（value 用 canonical）。
+// 真实板块按量降序，最多 7 块；放不下时从尾部起聚合成「其余 N 个」并固定排最后（它不是一个板块，不该抢前排）。
+// 块数按容器实测宽高决定：每块都要能横排写下名称（fitTreemapCount），宁可少放几块也不出现竖排细条；
+// 没量到尺寸（jsdom / SSR）时按上限 7 块。布局用偏扁宽的 squarify 再换算成百分比定位；
+// 来源切换从 meta.sources 派生（value 用 canonical）。
 
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import BentoTile from './BentoTile.vue'
@@ -9,7 +11,7 @@ import CrawlerSeg from '../CrawlerSeg.vue'
 import type { SectionStockItem, SourceMeta } from '../../api'
 import { canonicalizeSource, SOURCE_IDS, sourceLabel } from '../../sourceMap'
 import { SECTION_PALETTE, SECTION_REST_COLOR } from '../../tasksPalette'
-import { squarify, treemapLabelMode } from '../../tasksViz'
+import { fitTreemapCount, LABEL_ASPECT, squarify, treemapLabelMode } from '../../tasksViz'
 
 const props = defineProps<{
   stock: SectionStockItem[]
@@ -21,15 +23,19 @@ const emit = defineEmits<{ source: [value: string] }>()
 const MAX_CELLS = 7
 const REST_KEY = '__rest__'
 
-// 实测容器尺寸（jsdom / SSR 下没有布局，回退到设计稿的 1.94:1）
+// 实测容器尺寸（jsdom / SSR 下没有布局，回退到设计稿的 1.94:1，块数按上限）
 const mapEl = ref<HTMLElement | null>(null)
 const box = ref({ w: 194, h: 100 })
+const measured = ref(false)
 let ro: ResizeObserver | null = null
 function measure(): void {
   const el = mapEl.value
   if (!el) return
   const { width, height } = el.getBoundingClientRect()
-  if (width > 0 && height > 0) box.value = { w: width, h: height }
+  if (width > 0 && height > 0) {
+    box.value = { w: width, h: height }
+    measured.value = true
+  }
 }
 onMounted(() => {
   measure()
@@ -54,13 +60,19 @@ interface Cell {
   color: string
   members: string[]
 }
+const cellCount = computed(() => {
+  const values = sorted.value.map((s) => s.value)
+  if (!measured.value) return Math.min(MAX_CELLS, values.length)
+  return fitTreemapCount(values, box.value.w, box.value.h, MAX_CELLS)
+})
 const cells = computed<Cell[]>(() => {
   const list = sorted.value
-  if (list.length <= MAX_CELLS) {
+  const k = cellCount.value
+  if (list.length <= k) {
     return list.map((s, i) => ({ key: s.name, name: s.name, value: s.value, color: SECTION_PALETTE[i % SECTION_PALETTE.length], members: [] }))
   }
-  const head = list.slice(0, MAX_CELLS - 1)
-  const rest = list.slice(MAX_CELLS - 1)
+  const head = list.slice(0, k - 1)
+  const rest = list.slice(k - 1)
   return [
     ...head.map((s, i) => ({ key: s.name, name: s.name, value: s.value, color: SECTION_PALETTE[i], members: [] })),
     {
@@ -91,6 +103,7 @@ const rects = computed(() => {
     cells.value.map((c) => ({ key: c.key, value: c.value })),
     w,
     h,
+    LABEL_ASPECT,
   ).map((r) => {
     const c = byKey.get(r.key)!
     return {
@@ -131,7 +144,7 @@ const current = computed(() => canonicalizeSource(props.source) || 'all')
           v-for="c in rects"
           :key="c.key"
           class="lb-cell"
-          :class="{ 'is-rest': c.key === REST_KEY, 'is-v': c.label === 'v' }"
+          :class="{ 'is-rest': c.key === REST_KEY }"
           :style="c.style"
           :title="c.title"
           :aria-label="c.title"
@@ -139,11 +152,10 @@ const current = computed(() => canonicalizeSource(props.source) || 'all')
           role="listitem"
           data-test="library-cell"
         >
-          <template v-if="c.label === 'full' || c.label === 'name'">
+          <template v-if="c.label !== 'none'">
             <b>{{ c.name }}</b>
             <span v-if="c.label === 'full'">{{ compact(c.value) }}</span>
           </template>
-          <b v-else-if="c.label === 'v'" class="lb-v">{{ c.name }}</b>
         </div>
       </div>
       <div v-else class="lb-empty">暂无库存数据</div>
@@ -187,7 +199,7 @@ const current = computed(() => canonicalizeSource(props.source) || 'all')
 .lb-cell {
   position: absolute;
   overflow: hidden;
-  padding: 7px 8px;
+  padding: 7px;
   border-radius: 9px;
   color: #fff;
   background: linear-gradient(145deg, var(--c), color-mix(in srgb, var(--c) 55%, #0d0e12));
@@ -208,20 +220,6 @@ const current = computed(() => canonicalizeSource(props.source) || 'all')
   overflow: hidden;
   text-overflow: ellipsis;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
-}
-/* 窄而高的块竖排名称：单列、汉字与字母都直立，放不下时省略 */
-.lb-cell.is-v {
-  padding: 6px 0;
-  display: flex;
-  justify-content: center;
-}
-.lb-cell .lb-v {
-  max-height: 100%;
-  writing-mode: vertical-rl;
-  text-orientation: upright;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .lb-cell span {
   display: block;

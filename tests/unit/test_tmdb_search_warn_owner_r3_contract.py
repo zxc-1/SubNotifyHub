@@ -170,7 +170,8 @@ async def test_typed_search_warns_use_config_and_cache_owner_fields(monkeypatch:
     monkeypatch.setattr(tmdb_search, "get_http_client", _client)
     monkeypatch.setattr(tmdb_search, "http_get_json_with_retry", _http_result)
 
-    await tmdb_search.search_candidates_movie_via_tmdb("Demo", max_candidates="bad-limit")
+    with pytest.raises(tmdb_search.TmdbSearchError, match="service_unavailable"):
+        await tmdb_search.search_candidates_movie_via_tmdb("Demo", max_candidates="bad-limit")
 
     assert [event["key"] for event in recorder.events] == [
         _owner_key("tmdb_match.search._search_candidates_typed_via_tmdb.parse_max_candidates", "max_candidates_parse_failed"),
@@ -221,7 +222,8 @@ async def test_typed_build_params_warn_uses_params_owner_fields(monkeypatch: pyt
     monkeypatch.setattr(tmdb_search, "http_get_json_with_retry", _http_unexpected)
     monkeypatch.setattr(tmdb_search, "_build_typed_search_params", _build_params_boom)
 
-    await tmdb_search.search_candidates_movie_via_tmdb("Demo")
+    with pytest.raises(tmdb_search.TmdbSearchError, match="invalid_parameters"):
+        await tmdb_search.search_candidates_movie_via_tmdb("Demo")
 
     assert len(recorder.events) == 1
     _assert_warn_event(
@@ -388,7 +390,8 @@ async def test_multi_build_params_warn_uses_params_owner_fields(monkeypatch: pyt
     monkeypatch.setattr(tmdb_search, "http_get_json_with_retry", _http_unexpected)
     monkeypatch.setattr(tmdb_search, "_build_multi_search_params", _build_params_boom)
 
-    await tmdb_search.search_candidates_multi_via_tmdb("Demo")
+    with pytest.raises(tmdb_search.TmdbSearchError, match="invalid_parameters"):
+        await tmdb_search.search_candidates_multi_via_tmdb("Demo")
 
     assert len(recorder.events) == 1
     _assert_warn_event(
@@ -411,7 +414,7 @@ async def test_multi_detail_log_fallback_uses_search_owner_fields(monkeypatch: p
         return None
 
     async def _http_result(*_args: Any, **_kwargs: Any) -> tuple[int, Any, str]:
-        return 500, {}, ""
+        return 200, {"results": []}, ""
 
     async def _client() -> object:
         return object()

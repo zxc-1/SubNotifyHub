@@ -17,8 +17,13 @@ export interface TreemapRect extends TreemapItem {
  * Squarified treemap（Bruls 等）：按调用方给定顺序把块依次铺进剩余矩形的短边，
  * 加入下一块会让本行最差长宽比变差时收行。面积与数值严格成正比；
  * 顺序由调用方决定（例如「其余」聚合块固定放最后）。
+ * aspect 是块的目标宽高比：在高度放大 aspect 倍的虚拟格子里排，再压回原高度，
+ * 排出来的块约 aspect:1 偏扁宽（块里横排文字时用 2，比正方形更放得下名称）。
  */
-export function squarify(items: TreemapItem[], width: number, height: number): TreemapRect[] {
+export function squarify(items: TreemapItem[], width: number, height: number, aspect = 1): TreemapRect[] {
+  if (aspect !== 1 && aspect > 0) {
+    return squarify(items, width, height * aspect).map((r) => ({ ...r, y: r.y / aspect, h: r.h / aspect }))
+  }
   const valid = items.filter((it) => it.value > 0)
   const total = valid.reduce((a, it) => a + it.value, 0)
   if (!valid.length || total <= 0 || width <= 0 || height <= 0) return []
@@ -201,13 +206,75 @@ export function bucketDateLabel(iso: string | null | undefined): string {
 
 /**
  * treemap 块里放哪种标签（入参是块的像素宽高，含 4px 间隙前的尺寸）。阈值按 LibraryTile 的
- * 内边距 7px、名称 11px / 数量 10px（行高 14 / 13）推出：
- * 两行放得下 → 「名称 + 数量」；只放得下一行 → 只写名称（不让数量被裁半截）；
- * 窄而高 → 竖排名称（至少两个字）；其余不放，靠悬停提示。
+ * 内边距 7px、名称 11px / 数量 10px（行高 14 / 13）推出；板块名大多是 4 个汉字（约 44px），
+ * 所以至少 62px 宽才写得下：两行放得下 → 「名称 + 数量」；只放得下一行 → 只写名称（不让数量被裁半截）；
+ * 再窄就不放（竖排的汉字和字母挤成一串难读），由 fitTreemapCount 把这类块并进「其余」。
  */
-export function treemapLabelMode(w: number, h: number): 'full' | 'name' | 'v' | 'none' {
-  if (w >= 52 && h >= 46) return 'full'
-  if (w >= 52 && h >= 30) return 'name'
-  if (w >= 24 && h >= 64) return 'v'
+export function treemapLabelMode(w: number, h: number): 'full' | 'name' | 'none' {
+  if (w >= 62 && h >= 46) return 'full'
+  if (w >= 62 && h >= 30) return 'name'
   return 'none'
+}
+
+/** 超过 k 块时保留前 k-1 块，其余相加成最后一块（「其余」）；不超过时原样返回。values 由调用方按量降序排好。 */
+export function foldTail(values: number[], k: number): number[] {
+  if (values.length <= k) return values.slice()
+  const head = values.slice(0, Math.max(0, k - 1))
+  const rest = values.slice(Math.max(0, k - 1)).reduce((a, v) => a + v, 0)
+  return [...head, rest]
+}
+
+/** 板块库存 treemap 的目标宽高比：块偏扁宽，横排名称放得下（真实分布在 285×92 的格子里能多放 3 块） */
+export const LABEL_ASPECT = 2
+
+/**
+ * 在 width×height 的格子里最多放几块：从 max 往下试，取第一个让每块都能横排写下名称的块数
+ * （按 aspect 排 squarify 后每块的 treemapLabelMode 都是 full / name）。两块都放不下时退到 2 块
+ * （名称靠悬停提示）。values 按量降序；返回值 ≤ values.length。
+ */
+export function fitTreemapCount(values: number[], width: number, height: number, max: number, aspect = LABEL_ASPECT): number {
+  const n = values.filter((v) => v > 0).length
+  if (n <= 1) return n
+  for (let k = Math.min(max, n); k >= 2; k--) {
+    const rects = squarify(
+      foldTail(values, k).map((value, i) => ({ key: String(i), value })),
+      width,
+      height,
+      aspect,
+    )
+    if (rects.every((r) => treemapLabelMode(r.w, r.h) !== 'none')) return k
+  }
+  return 2
+}
+
+export type JobSegState = 'ok' | 'fail' | 'cur' | 'wait'
+
+export interface JobStrip {
+  /** each：一个作业一段；blocks：作业太多时按类别画比例块 */
+  mode: 'each' | 'blocks'
+  segs: Array<{ state: JobSegState; n: number }>
+  counts: Record<JobSegState, number>
+}
+
+/**
+ * 正在抓取的作业条：已完成里先画成功、再画失败，然后是进行中、等待。
+ * running 缺省（旧载荷只有「已完成 / 总数」）时，还有没完成的就算 1 个在跑；
+ * 失败数夹在已完成数以内，运行数夹在没完成的数以内。作业多于 maxEach 时按类别画比例块。
+ */
+export function jobStrip(
+  p: { done: number; total: number; running?: number; failed?: number },
+  maxEach = 40,
+): JobStrip {
+  const clamp = (v: unknown, hi: number): number => Math.min(hi, Math.max(0, Math.floor(Number(v) || 0)))
+  const total = clamp(p.total, Number.MAX_SAFE_INTEGER)
+  const done = clamp(p.done, total)
+  const left = total - done
+  const fail = clamp(p.failed, done)
+  const cur = p.running == null ? Math.min(1, left) : clamp(p.running, left)
+  const counts: Record<JobSegState, number> = { ok: done - fail, fail, cur, wait: left - cur }
+  const order: JobSegState[] = ['ok', 'fail', 'cur', 'wait']
+  if (total <= maxEach) {
+    return { mode: 'each', segs: order.flatMap((state) => Array.from({ length: counts[state] }, () => ({ state, n: 1 }))), counts }
+  }
+  return { mode: 'blocks', segs: order.filter((state) => counts[state] > 0).map((state) => ({ state, n: counts[state] })), counts }
 }

@@ -2,8 +2,9 @@
 // 来源切换从 meta.sources 派生（value 用 canonical，label 走 sourceLabel）；图例只列有数据的来源；
 // dashboard 的 by_source key 保持 UI 别名 sht（dashboard_service 的映射），只改 label。
 
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
+import { nextTick } from 'vue'
 
 import LibraryTile from '@/features/crawler/components/tasks/LibraryTile.vue'
 import VolumeTile from '@/features/crawler/components/tasks/VolumeTile.vue'
@@ -22,6 +23,18 @@ const SOURCES = [
   { id: 'sehuatang', label: 'SHT' },
   { id: 'x1080x', label: 'X1080X' },
 ]
+
+// jsdom 没有布局：只给指定类名的元素量出尺寸，其余仍是 0（组件按「没量到」处理）
+function sizeOf(className: string, width: number, height: number): void {
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    const w = this.classList.contains(className) ? width : 0
+    const h = this.classList.contains(className) ? height : 0
+    return { width: w, height: h, x: 0, y: 0, top: 0, left: 0, right: w, bottom: h, toJSON: () => ({}) } as DOMRect
+  })
+}
+afterEach(() => {
+  vi.restoreAllMocks()
+})
 
 describe('LibraryTile 板块库存', () => {
   it('总量带千分位；前 6 个板块按量降序，其余聚合成一块固定排最后', () => {
@@ -44,6 +57,25 @@ describe('LibraryTile 板块库存', () => {
     const w = mount(LibraryTile, { props: { stock: STOCK.slice(0, 3), source: 'sehuatang', sources: SOURCES } })
     expect(w.findAll('[data-test="library-cell"]').map((c) => c.attributes('data-name'))).not.toContain('其余 0 个')
     expect(w.findAll('[data-test="library-cell"]')).toHaveLength(3)
+  })
+
+  it('桌面 1400 宽的库存格（约 285×92）放不下 7 块：减少块数让每块都横排写下名称，多出的并进「其余」', async () => {
+    sizeOf('lb-map', 285, 92)
+    const w = mount(LibraryTile, { props: { stock: STOCK, source: 'sehuatang', sources: SOURCES } })
+    await nextTick()
+    const cells = w.findAll('[data-test="library-cell"]')
+    expect(cells.length).toBeLessThan(7)
+    expect(cells.length).toBeGreaterThanOrEqual(3)
+    for (const c of cells) expect(c.get('b').text()).toBe(c.attributes('data-name'))
+    expect(w.find('.lb-cell.is-v').exists()).toBe(false)
+    expect(cells[cells.length - 1].attributes('data-name')).toBe(`其余 ${STOCK.length - (cells.length - 1)} 个`)
+  })
+
+  it('库存格够大时仍放满 7 块', async () => {
+    sizeOf('lb-map', 600, 300)
+    const w = mount(LibraryTile, { props: { stock: STOCK, source: 'sehuatang', sources: SOURCES } })
+    await nextTick()
+    expect(w.findAll('[data-test="library-cell"]')).toHaveLength(7)
   })
 
   it('来源切换从 meta.sources 派生：value 用 canonical，label 用展示名，另有「全部」；当前项高亮', () => {
@@ -121,5 +153,26 @@ describe('VolumeTile 抓取量', () => {
 
   it('没有数据时给空态', () => {
     expect(mount(VolumeTile, { props: { daily: [], range: 'day' } }).text()).toContain('暂无抓取数据')
+  })
+
+  describe('横轴日期按实测宽度隔开标注，不让相邻日期粘在一起', () => {
+    const days = Array.from({ length: 14 }, (_, i) => ({ date: `2026-10-${String(i + 10).padStart(2, '0')}`, total: 10 + i, by_source: { sht: 10 + i } }))
+    const labeled = (w: ReturnType<typeof mount>) => w.findAll('[data-test="volume-col"]').filter((c) => c.find('.vt-x').exists())
+
+    it('320 宽手机：14 根柱每槽约 14px，每 3 根标一个，最新一桶必标', async () => {
+      sizeOf('vt-cols', 196, 120)
+      const w = mount(VolumeTile, { props: { daily: days, range: 'day' } })
+      await nextTick()
+      const marks = labeled(w)
+      expect(marks).toHaveLength(5)
+      expect(marks[marks.length - 1].text()).toContain('今天')
+    })
+
+    it('宽屏每根都标', async () => {
+      sizeOf('vt-cols', 900, 160)
+      const w = mount(VolumeTile, { props: { daily: days, range: 'day' } })
+      await nextTick()
+      expect(labeled(w)).toHaveLength(14)
+    })
   })
 })

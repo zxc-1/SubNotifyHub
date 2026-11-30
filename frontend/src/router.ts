@@ -110,7 +110,9 @@ const BASE = import.meta.env.BASE_URL ?? '/'
 export const router = createRouter({
   history: createWebHistory(BASE),
   routes,
-  scrollBehavior(_to, _from, saved) {
+  scrollBehavior(to, from, saved) {
+    // 只改查询串（海报墙筛选写进 URL）还在同一页，别把用户拉回顶部
+    if (to.path === from.path) return false
     return saved ?? { left: 0, top: 0 }
   },
 })
