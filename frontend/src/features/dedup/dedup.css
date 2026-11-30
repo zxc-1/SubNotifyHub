@@ -65,12 +65,6 @@
   background: rgba(255, 255, 255, 0.78);
 }
 /* 亮色 body 背景由 styles/shell.css 统一提供；本文件不写 body / 裸 .topbar 规则（全局加载、不卸载，会泄漏到全站） */
-:root[data-theme='light'] .legacy-page-dedup * {
-  transition:
-    background-color var(--motion) var(--easing),
-    color var(--motion) var(--easing),
-    border-color var(--motion) var(--easing);
-}
 
 /* ===== dedup/base.css ===== */
 /* base.css —— reset + topbar 浮岛 + page 布局 + page-fade + a11y + theme-toggle */
@@ -78,7 +72,7 @@
 .legacy-page-dedup:not(.modal) {
   height: 100%;
   color: var(--text);
-  font-family: 'Outfit', 'SF Pro Display', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  font-family: var(--font-sans);
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
 }

@@ -6,7 +6,7 @@ import { computed } from 'vue'
 import Icon from '@/components/Icon.vue'
 import KeywordInput from './KeywordInput.vue'
 import type { AutoRules } from '../api'
-import { scanWindow } from '../hotlistView'
+import { ruleValidationErrors, scanWindow } from '../hotlistView'
 
 const props = withDefaults(
   defineProps<{
@@ -46,7 +46,7 @@ const num = (v: unknown): number | null => (v == null || v === '' || !Number.isF
 const words = (v: unknown): string[] => (Array.isArray(v) ? v.map((x) => String(x ?? '').trim()).filter(Boolean) : [])
 
 const rating = computed(() => num(props.rules.min_rating))
-// auto_top_n 为 0 / 空即不限（rules.py _parse_auto_top_n）
+// auto_top_n 缺省或 null 表示不限；非法旧值仍由下方校验明确提示。
 const topN = computed(() => (Number(props.rules.auto_top_n) > 0 ? Number(props.rules.auto_top_n) : null))
 const yearMin = computed(() => num(props.rules.year_min))
 const yearMax = computed(() => num(props.rules.year_max))
@@ -61,6 +61,7 @@ const kwWhite = computed(() => words(props.rules.kw_white))
 const kwBlack = computed(() => words(props.rules.kw_black))
 
 const heading = computed(() => (props.variant === 'cards' ? 'h2' : 'h3'))
+const invalid = computed(() => ruleValidationErrors(props.rules))
 const hintId = (name: string) => `${props.idPrefix}${name}Hint`
 
 const ratingHint = computed(() => (rating.value == null ? '不按评分筛选' : `豆瓣评分低于 ${rating.value} 分的不建订阅`))
@@ -97,6 +98,7 @@ function onStrict(e: Event): void {
 
 <template>
   <div class="rf" :class="`is-${variant}`">
+    <p v-if="invalid.length" class="rf-hint is-warn" role="alert">{{ invalid.join('；') }}。请修正后再保存。</p>
     <section class="rf-group" :class="{ 'm-card': variant === 'cards' }">
       <header class="rf-head">
         <span class="rf-icon" aria-hidden="true"><Icon name="star" :size="16" /></span>

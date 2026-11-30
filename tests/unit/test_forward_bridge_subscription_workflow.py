@@ -80,16 +80,21 @@ class _FakeSubscriptionStateRepo:
         self.calls: list[int] = []
         self.refresh_calls: list[int] = []
 
-    async def get_entry(self, tmdb_id: int) -> dict[str, Any] | None:
+    async def get_entry(self, tmdb_id: int, media_type: str = "") -> dict[str, Any] | None:
         self.calls.append(tmdb_id)
         return self.entry
 
-    async def refresh_entry(self, tmdb_id: int) -> dict[str, Any] | None:
+    async def refresh_entry(self, tmdb_id: int, media_type: str = "") -> dict[str, Any] | None:
         self.refresh_calls.append(tmdb_id)
-        if self.refresh_error is not None:
-            raise self.refresh_error
-        self.entry = self.refreshed_entry
-        return self.entry
+        if len(self.refresh_calls) == 1:
+            entry = self.entry
+        else:
+            if self.refresh_error is not None:
+                raise self.refresh_error
+            entry = self.refreshed_entry
+        if entry:
+            return {**entry, "tmdb_id": tmdb_id, "media_type": media_type}
+        return None
 
 
 class _FakeGateway:
@@ -113,7 +118,14 @@ class _FakeGateway:
         seasons: list[int],
         *,
         ctx_notify: dict[str, Any],
+        media_type: str = "",
+        entry: dict[str, Any] | None = None,
+        execute_pending: bool = False,
     ) -> tuple[bool, str]:
+        if self.update_result[0] and execute_pending:
+            from forward_bridge.subscription_receipts import confirm_subscription
+
+            confirm_subscription(media_type, tmdb_id, entry["uuid"], seasons, execute_pending=True)
         self.update_calls.append(
             {
                 "tmdb_id": tmdb_id,
@@ -142,7 +154,8 @@ class _FakeGateway:
             }
         )
         assert self.create_result is not None
-        return self.create_result
+        state, detail, fields = self.create_result
+        return state, detail, ({**fields, "uuid": "created-uuid"} if state == "created" else fields)
 
     async def execute_subscription(self, uuid: str) -> tuple[bool, str]:
         self.execute_calls.append(uuid)
@@ -250,8 +263,8 @@ async def test_subscription_workflow_cases(case: _CaseSpec) -> None:
     assert (ok, detail) == case.expected_result
     assert normalizer.calls == [case.payload]
     assert resolver.calls == [case.payload]
-    assert repo.calls == [int(case.payload.tmdbid)]
-    assert repo.refresh_calls == case.expected_refresh_calls
+    assert repo.calls == []
+    assert repo.refresh_calls == [int(case.payload.tmdbid)] + case.expected_refresh_calls
     assert events.failures == []
     assert len(events.successes) == 1
     assert events.successes[0]["event"] == case.expected_success_event
@@ -327,8 +340,8 @@ async def test_subscription_workflow_reconciles_season_after_create_exists_with_
     assert (ok, detail) == case.expected_result
     assert normalizer.calls == [case.payload]
     assert resolver.calls == [case.payload]
-    assert repo.calls == [202]
-    assert repo.refresh_calls == [202]
+    assert repo.calls == []
+    assert repo.refresh_calls == [202, 202]
     assert events.failures == []
     assert len(events.successes) == 1
     assert events.successes[0]["event"] == "updated_seasons"
@@ -357,7 +370,7 @@ async def test_subscription_workflow_returns_failure_when_execute_subscription_f
     assert (ok, detail) == (False, "execute failed")
     assert normalizer.calls == [case.payload]
     assert resolver.calls == [case.payload]
-    assert repo.calls == [707]
+    assert repo.calls == []
     assert gateway.update_calls[0]["seasons"] == [1, 2]
     assert gateway.execute_calls == ["sub-execute-failed"]
     assert events.successes == []
@@ -416,8 +429,8 @@ async def test_subscription_workflow_create_exists_refresh_empty_returns_failure
     assert '{"code":400,"message":"已存在相同配置"}' in detail
     assert normalizer.calls == [case.payload]
     assert resolver.calls == [case.payload]
-    assert repo.calls == [303]
-    assert repo.refresh_calls == [303]
+    assert repo.calls == []
+    assert repo.refresh_calls == [303, 303]
     assert events.successes == []
     assert len(events.failures) == 1
     assert events.failures[0]["event"] == "create_failed"
@@ -449,8 +462,8 @@ async def test_subscription_workflow_create_exists_refresh_failure_returns_failu
     assert "refresh unavailable" in detail
     assert normalizer.calls == [case.payload]
     assert resolver.calls == [case.payload]
-    assert repo.calls == [404]
-    assert repo.refresh_calls == [404]
+    assert repo.calls == []
+    assert repo.refresh_calls == [404, 404]
     assert events.successes == []
     assert len(events.failures) == 1
     assert events.failures[0]["event"] == "create_failed"
@@ -471,6 +484,7 @@ async def test_subscription_workflow_defaults_season_filter_off_when_settings_un
 
     monkeypatch.setattr(module, "get_enable_season_filter", config_module.get_enable_season_filter)
     monkeypatch.setattr(config_module, "_cur_settings", cur_settings_raises)
+    monkeypatch.setattr(config_module, "get_mediahelp_base", lambda: "https://mediahelp.invalid")
 
     payload = _payload(tmdbid="505", season=2)
     normalizer = _FakePayloadNormalizer()
@@ -505,6 +519,7 @@ async def test_subscription_workflow_existing_entry_defaults_season_filter_off_w
 
     monkeypatch.setattr(module, "get_enable_season_filter", config_module.get_enable_season_filter)
     monkeypatch.setattr(config_module, "_cur_settings", cur_settings_raises)
+    monkeypatch.setattr(config_module, "get_mediahelp_base", lambda: "https://mediahelp.invalid")
 
     payload = _payload(tmdbid="606", season=2)
     normalizer = _FakePayloadNormalizer()
@@ -528,3 +543,14 @@ async def test_subscription_workflow_existing_entry_defaults_season_filter_off_w
     assert len(events.successes) == 1
     assert events.successes[0]["event"] == "already_subscribed"
     assert events.successes[0]["kwargs"]["reason"] == "not_season_mode_or_not_tv"
+
+
+@pytest.fixture(autouse=True)
+def isolated_coordination(monkeypatch, tmp_path):
+    from forward_bridge import sub_cache, subscription_coordination, subscription_receipts
+
+    monkeypatch.setattr(subscription_coordination, "coordination_root", lambda: tmp_path)
+    monkeypatch.setattr(subscription_receipts, "coordination_root", lambda: tmp_path)
+    sub_cache.SUB_CACHE.clear()
+    yield
+    sub_cache.SUB_CACHE.clear()

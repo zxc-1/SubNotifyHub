@@ -3,29 +3,34 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Dict
 
+from core.data_paths import resolve_file_with_data_fallback
 from core.storage.fs import load_json, save_json
-from douban_hotlist.rules import read_auto_rules
 
-_DEFAULT_PATH = Path(__file__).resolve().parents[1] / "data" / "hotlist" / "default_rules.json"
+from .config_validation import validate_auto_rules
+
+_LEGACY_PATH = Path(__file__).resolve().parents[1] / "data" / "hotlist" / "default_rules.json"
 
 
 def _normalize(payload: Any) -> Dict[str, Any]:
-    raw = payload if isinstance(payload, dict) else {}
-    rules = read_auto_rules({"auto_rules": raw})
-    if raw.get("auto_top_n") is not None:
-        try:
-            rules["auto_top_n"] = int(raw.get("auto_top_n"))
-        except (TypeError, ValueError):
-            pass
+    rules = validate_auto_rules(payload, allow_legacy=True)
+    # Older templates stored this display-only field. Copies contain active rules.
+    rules.pop("region", None)
     return rules
 
 
+def _default_path() -> Path:
+    return resolve_file_with_data_fallback("/data/hotlist/default_rules.json", fallback_name="hotlist/default_rules.json")[0]
+
+
 def load_default_rules() -> Dict[str, Any]:
-    data = load_json(_DEFAULT_PATH, {})
+    path = _default_path()
+    data = load_json(path if path.exists() else _LEGACY_PATH, {})
     return _normalize(data)
 
 
 def save_default_rules(payload: Dict[str, Any]) -> Dict[str, Any]:
-    normalized = _normalize(payload)
-    save_json(_DEFAULT_PATH, normalized)
+    normalized = validate_auto_rules(payload)
+    path = _default_path()
+    if not save_json(path, normalized):
+        raise OSError(f"无法保存热榜默认规则: {path}")
     return normalized

@@ -12,6 +12,18 @@ function mountFields(rules: AutoRules, extra: Record<string, unknown> = {}) {
 const lastSet = (w: ReturnType<typeof mountFields>) => w.emitted('set')!.at(-1)
 
 describe('RuleFields', () => {
+  it.each([
+    [{ min_rating: 11 }, '评分必须在 0–10 之间'],
+    [{ auto_top_n: 101 }, '前 N 名必须是 1–100 的整数'],
+    [{ year_min: 0 }, '年份必须是 1–9999 的整数'],
+    [{ year_max: 2020.5 }, '年份必须是 1–9999 的整数'],
+    [{ kw_white: ['科幻'], kw_black: ['科幻'] }, '标题黑白名单不能包含相同关键词'],
+  ])('无效旧规则显示后端同等范围的错误：%j', (rules, message) => {
+    const w = mountFields(rules as AutoRules)
+    expect(w.get('[role="alert"]').text()).toContain(message)
+    w.unmount()
+  })
+
   it('评分 / 前 N 名 / 年份以数字写入，选回「不限」删键', async () => {
     const w = mountFields({ min_rating: 7.5 })
     expect((w.find('#dfMinRating').element as HTMLSelectElement).value).toBe('7.5')

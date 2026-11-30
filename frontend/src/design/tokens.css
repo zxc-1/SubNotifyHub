@@ -82,6 +82,9 @@
   --space-8: 32px;
 
   /* —— 字号阶梯 —— */
+  /* 系统字体：苹果上是 SF Pro + 苹方，Windows 是 Segoe UI + 微软雅黑；项目不打包字体文件 */
+  --font-sans: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei',
+    'Noto Sans CJK SC', sans-serif;
   --fs-xs: 11px;
   --fs-sm: 12px;
   --fs-base: 13px;
