@@ -10,6 +10,7 @@ from typing import Any, Tuple
 
 from .client import fetch_collection_items as _fetch_collection_items
 from .client import fetch_text as _fetch_text
+from .request_control import get_request_control
 from .utils import canonical_subject_url
 
 
@@ -28,7 +29,7 @@ async def fetch_hotlist_api_page(*, list_key: str, start: int, count: int, list_
 async def fetch_subject_html(subject_id: str) -> str:
     """Fetch a Douban subject page HTML by subject_id."""
     url = canonical_subject_url(str(subject_id or "").strip())
-    return await _fetch_text(url)
+    return await get_request_control().singleflight(f"subject:{str(subject_id).strip()}", lambda: _fetch_text(url))
 
 
 __all__ = [

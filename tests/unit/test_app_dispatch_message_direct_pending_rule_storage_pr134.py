@@ -214,7 +214,7 @@ def test_dispatch_message_pending_rule_single_year_updates_exact_range(monkeypat
     monkeypatch.setattr(message_module, "_delete_pending_rule_input", lambda **_kwargs: 1)
     monkeypatch.setattr(rules_module, "normalize_keywords", lambda text: [text])
     monkeypatch.setattr(rules_module, "read_auto_rules", lambda filters: dict(filters.get("auto_rules") or {}))
-    monkeypatch.setattr(store_module, "get_subscription", lambda **kwargs: {"filters": {"auto_rules": {}}})
+    monkeypatch.setattr(store_module, "get_subscription", lambda **kwargs: {"filters": {"auto_rules": {}}, "rules_version": 7, "generation": "generation-hk"})
     monkeypatch.setattr(store_module, "patch_subscription_filters", lambda **kwargs: patched.append(kwargs))
     monkeypatch.setattr(utils_module, "canonical_list_url", lambda list_key: f"https://example.com/{list_key}")
     monkeypatch.setattr(message_module.hotlist_ui_pages, "_owner_chat_id", lambda chat_id: chat_id)
@@ -240,6 +240,8 @@ def test_dispatch_message_pending_rule_single_year_updates_exact_range(monkeypat
             "chat_id": 99,
             "list_key": "hk",
             "patch": {"auto_rules": {"year_min": 2023, "year_max": 2023}},
+            "expected_version": 7,
+            "expected_generation": "generation-hk",
         }
     ]
     assert sent == [(10, "✅ 已更新规则")]

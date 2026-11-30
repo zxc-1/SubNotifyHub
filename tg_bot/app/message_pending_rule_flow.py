@@ -5,6 +5,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
+from douban_hotlist.config_state import CONFIG_WRITE_ERRORS
 from tg_bot.features.hotlist.availability import HOTLIST_DISABLED_MESSAGE, is_hotlist_enabled
 
 
@@ -170,8 +171,8 @@ def load_pending_rule_rules(*, subscription: dict[str, Any], read_auto_rules: Ca
     filters = subscription.get("filters") or {}
     if not isinstance(filters, dict):
         filters = {}
-    rules = read_auto_rules(filters) or {}
-    return rules if isinstance(rules, dict) else {}
+    rules = filters.get("auto_rules") or {}
+    return dict(rules) if isinstance(rules, dict) else {}
 
 
 def append_pending_rule_list(rules: dict[str, Any], *, key: str, items: list[str]) -> None:
@@ -312,5 +313,15 @@ async def handle_pending_rule_input(*, text: str, chat_id: int, user_id: int, ch
     if not ok:
         await deps.tg_send_message(chat_id, str(failure_message or pending_rule_year_invalid_message()))
         return True
-    patch_subscription_filters(chat_id=context["owner_id"], list_key=context["list_key"], patch={"auto_rules": rules})
+    try:
+        patch_subscription_filters(
+            chat_id=context["owner_id"],
+            list_key=context["list_key"],
+            patch={"auto_rules": rules},
+            expected_version=int(subscription.get("rules_version") or 0),
+            expected_generation=subscription.get("generation"),
+        )
+    except CONFIG_WRITE_ERRORS as exc:
+        await deps.tg_send_message(chat_id, f"规则更新失败：{exc}")
+        return True
     return await complete_pending_rule_update(deps=deps, context=context, page=page)

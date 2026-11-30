@@ -15,9 +15,10 @@ def test_is_season_subscribed_defaults_filter_off_when_settings_unavailable(monk
         raise RuntimeError("settings unavailable")
 
     monkeypatch.setattr(config_module, "_cur_settings", cur_settings_raises)
+    monkeypatch.setattr(config_module, "get_mediahelp_base", lambda: "")
     monkeypatch.setattr(sub_cache, "get_enable_season_filter", config_module.get_enable_season_filter, raising=False)
     sub_cache.SUB_CACHE.clear()
-    sub_cache.SUB_CACHE[101] = {"selected_seasons": [1]}
+    sub_cache.SUB_CACHE[101] = {"media_type": "tv", "uuid": "sub-tv", "selected_seasons": [1]}
     try:
         assert sub_cache.is_season_subscribed_from_cache(101, 2) is True
     finally:
@@ -29,7 +30,7 @@ def test_is_season_subscribed_respects_enabled_season_filter(monkeypatch: pytest
     monkeypatch.setattr(config_module, "_cur_settings", lambda: SimpleNamespace(ENABLE_SEASON_FILTER=True))
     monkeypatch.setattr(sub_cache, "get_enable_season_filter", config_module.get_enable_season_filter, raising=False)
     sub_cache.SUB_CACHE.clear()
-    sub_cache.SUB_CACHE[101] = {"selected_seasons": [1]}
+    sub_cache.SUB_CACHE[101] = {"media_type": "tv", "uuid": "sub-tv", "selected_seasons": [1]}
     try:
         assert sub_cache.is_season_subscribed_from_cache(101, 2) is False
     finally:
@@ -103,7 +104,7 @@ async def test_refresh_sub_cache_ignores_non_dict_nested_fields(
     sub_cache.SUB_CACHE_LAST_REFRESH_ATTEMPT = -100.0
     try:
         await sub_cache._refresh_sub_cache_impl(force=True)
-        assert sub_cache.SUB_CACHE[202]["name"] == "From item"
+        assert sub_cache.SUB_CACHE[("", 202)]["name"] == "From item"
     finally:
         sub_cache.SUB_CACHE.clear()
         sub_cache.SUB_CACHE.update(old_cache)
@@ -170,7 +171,7 @@ async def test_refresh_sub_cache_force_preserves_existing_cache_when_list_respon
 def test_is_season_subscribed_returns_false_for_unparseable_season(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sub_cache, "get_enable_season_filter", lambda: True)
     sub_cache.SUB_CACHE.clear()
-    sub_cache.SUB_CACHE[101] = {"selected_seasons": [1]}
+    sub_cache.SUB_CACHE[101] = {"media_type": "tv", "uuid": "sub-tv", "selected_seasons": [1]}
     try:
         assert sub_cache.is_season_subscribed_from_cache(101, "not-a-season") is False  # type: ignore[arg-type]
     finally:
@@ -180,7 +181,7 @@ def test_is_season_subscribed_returns_false_for_unparseable_season(monkeypatch: 
 def test_is_season_subscribed_returns_false_for_unparseable_tmdb_id(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sub_cache, "get_enable_season_filter", lambda: True)
     sub_cache.SUB_CACHE.clear()
-    sub_cache.SUB_CACHE[101] = {"selected_seasons": [1]}
+    sub_cache.SUB_CACHE[101] = {"media_type": "tv", "uuid": "sub-tv", "selected_seasons": [1]}
     try:
         assert sub_cache.is_season_subscribed_from_cache("bad-tmdb", 1) is False  # type: ignore[arg-type]
     finally:
@@ -189,7 +190,7 @@ def test_is_season_subscribed_returns_false_for_unparseable_tmdb_id(monkeypatch:
 
 def test_get_subscriptions_snapshot_does_not_share_nested_entries() -> None:
     sub_cache.SUB_CACHE.clear()
-    sub_cache.SUB_CACHE[101] = {"name": "original", "raw": {"title": "raw-original"}}
+    sub_cache.SUB_CACHE[101] = {"media_type": "tv", "uuid": "sub-tv", "name": "original", "raw": {"title": "raw-original"}}
     try:
         snapshot = sub_cache.get_subscriptions_snapshot()
         snapshot[101]["name"] = "mutated"
@@ -203,7 +204,7 @@ def test_get_subscriptions_snapshot_does_not_share_nested_entries() -> None:
 
 def test_get_sub_entry_does_not_share_cached_entry() -> None:
     sub_cache.SUB_CACHE.clear()
-    sub_cache.SUB_CACHE[101] = {"name": "original", "raw": {"title": "raw-original"}}
+    sub_cache.SUB_CACHE[101] = {"media_type": "tv", "uuid": "sub-tv", "name": "original", "raw": {"title": "raw-original"}}
     try:
         entry = sub_cache.get_sub_entry(101)
         assert entry is not None

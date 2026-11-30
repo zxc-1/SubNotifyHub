@@ -149,9 +149,9 @@ async def run_unbind_command(chat_id: int, args: Any, *, logger: Any) -> None:
                 exc_info=True,
             )
         try:
-            from forward_bridge.subscriptions import SUB_CACHE
+            from forward_bridge.sub_cache import invalidate_sub_entry
 
-            SUB_CACHE.pop(int(tid), None)
+            invalidate_sub_entry(int(tid))
         except Exception as exc:
             logger.detail(
                 "ℹ️ [命令处理]清理订阅缓存失败：无法从运行时缓存中移除订阅信息。"
