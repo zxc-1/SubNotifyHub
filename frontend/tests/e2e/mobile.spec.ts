@@ -1,5 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { authAndMock } from './helpers'
+import { mockNativeMedia } from './media-helpers'
+import { makeJob } from '../fixtures/media/jobs'
 
 test.describe('mobile viewport smoke', () => {
   test('TopBar mobile drawer opens, navigates, and closes overlay', async ({ page }) => {
@@ -345,4 +347,46 @@ test.describe('media management header on phones', () => {
       }
     })
   }
+})
+
+test.describe('task center on phones', () => {
+  test('卡片一列排开，任务详情抽屉铺满屏幕，动作按钮能点', async ({ page }) => {
+    await authAndMock(page)
+    const mock = await mockNativeMedia(page, {
+      jobs: [
+        makeJob({
+          job_id: 'job_a',
+          task_name: '绝命毒师',
+          state: 'failed',
+          actions: { retry: true },
+        }),
+        makeJob({
+          job_id: 'job_b',
+          task_name: '黑镜',
+          state: 'waiting_review',
+          actions: { resume: true },
+        }),
+        makeJob({
+          job_id: 'job_c',
+          task_name: '三体',
+          state: 'running',
+          actions: { cancel: true },
+        }),
+      ],
+    })
+    await page.goto('/admin/tasks', { waitUntil: 'domcontentloaded' })
+    const cards = page.locator('[data-section="attention"] [data-job]')
+    await expect(cards).toHaveCount(2)
+    const [a, b] = await Promise.all([cards.nth(0).boundingBox(), cards.nth(1).boundingBox()])
+    expect(a && b && Math.abs(a.x - b.x)).toBeLessThanOrEqual(1)
+
+    await page.locator('[data-job="job_c"] .tc-job-main').click()
+    const drawer = page.getByRole('dialog')
+    await expect(drawer).toBeVisible()
+    const box = await drawer.boundingBox()
+    const width = page.viewportSize()?.width ?? 0
+    expect(box && Math.round(box.width)).toBeGreaterThanOrEqual(width - 1)
+    await drawer.locator('[data-job-action="cancel"]').click()
+    await expect.poll(() => mock.writes.map((w) => w.path)).toEqual(['/jobs/job_c/cancel'])
+  })
 })
