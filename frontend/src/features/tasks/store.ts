@@ -9,12 +9,14 @@ import { defineStore } from 'pinia'
 import { computed, reactive, ref } from 'vue'
 import { AbortError, ApiError } from '@/api/errors'
 import { useMediaEvents, type MediaEvent } from '@/api/media/events'
-import { reviseIntent, type WriteIntent } from '@/api/media/request'
+import { forgetPending, reviseIntent, type WriteIntent } from '@/api/media/request'
 import { RevisionGate } from '@/api/media/revision'
 import { useMediaSystemApi, type QueuePatch } from '@/api/media/system'
 import { useWebSocket } from '@/composables/useWebSocket'
 import { isTerminal, jobLane, jobState, jobTitle } from '@/features/media/jobPresentation'
 import type {
+  DeliveryReceipt,
+  DeliveryView,
   HealthView,
   JobPage,
   JobView,
@@ -47,6 +49,12 @@ export const ENGINE_LIMIT = 20
 /** 失败、部分完成超过 72 小时就只留在历史里，不再占「需要处理」 */
 export const ATTENTION_WINDOW_MS = 72 * 3600_000
 const JOB_EVENTS: ReadonlySet<string> = new Set(['job.created', 'job.updated', 'job.finished'])
+const JOB_ACTIONS: ReadonlySet<string> = new Set<JobAction>([
+  'cancel',
+  'retry',
+  'resume',
+  'priority',
+])
 const EVENT_TYPES = [...JOB_EVENTS, 'queue.updated']
 /** 补读详情攒 300 毫秒一起发；一批超过 20 个（例如批量任务一下建了几十个子任务）就改成重读整个调度台 */
 const REFETCH_FLUSH_MS = 300
@@ -57,6 +65,8 @@ const HEALTH_DEBOUNCE_MS = 2_000
 const DEGRADED_POLL_MS = 2_000
 /** 延后任务到点、失败满 72 小时都按这个时钟判断 */
 const CLOCK_TICK_MS = 30_000
+/** 暂停开关的意图键，按「动作:对象」的格式：intentFor('queue', 'board') */
+export const QUEUE_INTENT = 'queue:board'
 const RAPID_CHANNEL = 'rapid.tasks'
 const DEDUP_CHANNEL_PREFIX = 'dedup.scan.'
 
@@ -82,6 +92,8 @@ export const useTasksStore = defineStore('tasks', () => {
   const loaded = ref(false)
   const error = ref<unknown>(null)
   const clock = ref(Date.now())
+  /** 收到 job.finished 就加一；历史表据此刷新第一页 */
+  const finishedTick = ref(0)
   const rapidState = reactive<EngineState<TaskCenterRapidTask>>(emptyEngine())
   const dedupState = reactive<EngineState<TaskCenterDedupTask>>(emptyEngine())
   /** 结果还不确定的写请求，按「动作:对象」记；再点同一个动作沿用同一个幂等键 */
@@ -250,6 +262,7 @@ export const useTasksStore = defineStore('tasks', () => {
   function applyJobEvent(event: MediaEvent, id: string): boolean {
     const payload = event.payload ?? {}
     if (!gate.accept(id, payload.revision)) return false
+    if (event.event_type === 'job.finished') finishedTick.value += 1
     const state = typeof payload.state === 'string' ? payload.state : null
     const known = jobs.value[id]
     if (!known) {
@@ -319,6 +332,31 @@ export const useTasksStore = defineStore('tasks', () => {
     return intents.get(`${action}:${id}`)
   }
 
+  /** 用同一个请求（同一个键和请求体）再发一次结果未知的操作；后端会返回第一次的结果 */
+  async function resendIntent(action: string, id: string): Promise<unknown> {
+    const key = `${action}:${id}`
+    const intent = intents.get(key)
+    if (intent?.state !== 'unknown') throw new Error('这个操作没有结果未知的请求可以重发')
+    const result = await sendTracked(key, intent, action === 'queue' ? system.send : net.send)
+    const engine = action.split(':')[0]
+    if (action === 'queue') await loadHealth()
+    else if (engine === 'rapid' || engine === 'dedup') await loadEngine(engine)
+    else if (JOB_ACTIONS.has(action)) {
+      applyReceipt(id, result as ReceiptView)
+      if (jobs.value[id]) await refreshJob(id)
+    }
+    return result
+  }
+
+  /** 用户核对过结果未知的操作：页头的待核对列表也一起清掉，下次点就是新的意图 */
+  function dismissIntent(action: string, id: string): void {
+    const key = `${action}:${id}`
+    const intent = intents.get(key)
+    if (!intent) return
+    forgetPending(intent.key)
+    intents.delete(key)
+  }
+
   /** 上次结果未知时沿用原意图（请求体没变就是同一个键）；结果确定以后不再沿用 */
   async function sendTracked<T>(key: string, fresh: WriteIntent<T>, send: Sender): Promise<T> {
     const previous = intents.get(key) as WriteIntent<T> | undefined
@@ -385,10 +423,21 @@ export const useTasksStore = defineStore('tasks', () => {
     if (!current) throw new Error('调度信息还没读到，稍后再试')
     const fresh = system.queueIntent(current.queue_revision, patch, queueDescription(patch))
     try {
-      return await sendTracked('queue', fresh, system.send)
+      return await sendTracked(QUEUE_INTENT, fresh, system.send)
     } finally {
       await loadHealth()
     }
+  }
+
+  /** 重发一条刷新或通知投递，版本用回执自己的 revision；所属任务在调度台上就补读 */
+  async function retryDelivery(
+    delivery: Pick<DeliveryView, 'event_id' | 'revision'> & { job_id?: string | null },
+    title: string,
+  ): Promise<DeliveryReceipt> {
+    const fresh = net.deliveryRetryIntent(delivery, title)
+    const receipt = await sendTracked(`delivery:${delivery.event_id}`, fresh, net.send)
+    if (delivery.job_id && jobs.value[delivery.job_id]) await refreshJob(delivery.job_id)
+    return receipt
   }
 
   async function cleanupZombies(staleMinutes: number): Promise<ZombieCleanupResult> {
@@ -458,6 +507,7 @@ export const useTasksStore = defineStore('tasks', () => {
     loading: computed(() => loads.value > 0),
     loaded,
     error,
+    finishedTick,
     lanes,
     queued: computed(() => board.value.queued),
     delayed: computed(() => board.value.delayed),
@@ -471,12 +521,15 @@ export const useTasksStore = defineStore('tasks', () => {
     refreshJob,
     findJob: (id: string): JobView | undefined => jobs.value[id],
     intentFor,
+    resendIntent,
+    dismissIntent,
     cancel,
     retry,
     resume,
     setPriority,
     externalAction,
     setQueue,
+    retryDelivery,
     cleanupZombies,
   }
 })

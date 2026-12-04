@@ -1,0 +1,236 @@
+// features/tasks/taskView.ts —— 任务中心卡片、调度条和详情里的文案规则
+// 只按后端给的字段和 actions 决定显示什么，不猜后端没给的状态。
+import { jobState, type Tone } from '@/features/media/jobPresentation'
+import { progressPercent, providerLabel, statusMeta } from '@/features/rapid/utils'
+import { formatBytes } from '@/utils/format'
+import type { HealthView, JobView, TaskCenterDedupTask, TaskCenterRapidTask } from '@/types/media'
+
+export type CardAction = 'resume' | 'retry' | 'cancel' | 'inspect'
+
+export interface ActionView {
+  action: CardAction
+  label: string
+}
+
+type AttentionJob = Pick<JobView, 'state' | 'actions' | 'effects' | 'error'>
+
+/** 「需要处理」每张卡只给一个推荐动作（设计 6.1）；能不能做全看后端的 actions */
+export function attentionAction(job: Omit<AttentionJob, 'error'>): ActionView {
+  if (job.state === 'waiting_review' && job.actions.resume)
+    return { action: 'resume', label: '确认后继续' }
+  if ((job.state === 'failed' || job.state === 'partial_success') && job.actions.retry)
+    return { action: 'retry', label: '重试' }
+  if (job.effects.unknown_operations > 0) return { action: 'inspect', label: '查看待核实项' }
+  return { action: 'inspect', label: '查看详情' }
+}
+
+/** 一句话说明为什么出现在「需要处理」 */
+export function attentionReason(job: AttentionJob): string {
+  const unknown = job.effects.unknown_operations
+  if (unknown > 0) {
+    return job.state === 'waiting_review'
+      ? `有 ${unknown} 项结果待核实，核实前不能继续`
+      : `有 ${unknown} 项结果待核实`
+  }
+  if (job.state === 'waiting_review') return '等你确认后继续'
+  if (job.state === 'partial_success') {
+    return job.actions.retry ? '部分完成，可以重试没完成的部分' : '部分完成'
+  }
+  return errorText(job.error) ?? jobState(job.state).label
+}
+
+/** 任务的 error 是 {code, message}；后端没写说明时 message 就是错误码，只显示一次 */
+export function errorText(error: JobView['error']): string | null {
+  if (!error) return null
+  const code = typeof error.code === 'string' && error.code ? error.code : null
+  const message =
+    typeof error.message === 'string' && error.message && error.message !== code
+      ? error.message
+      : null
+  if (message && code) return `${message}（${code}）`
+  return message ?? code
+}
+
+export interface Fact {
+  key: string
+  label: string
+  value: string
+  tone: Tone
+}
+
+/**
+ * 调度条（/health）。worker.active 是后端的 worker 循环数，执行中写成「正在跑的任务 / worker 数」；
+ * 过期租约、待核实大于 0 时标警告色。
+ */
+export function schedulerFacts(health: HealthView, now: number = Date.now()): Fact[] {
+  const counts = health.job_counts
+  const running = counts.running ?? 0
+  const workers = typeof health.worker.active === 'number' ? health.worker.active : null
+  const queued = (counts.queued ?? 0) + (counts.waiting_retry ?? 0)
+  const oldest = Date.parse(health.oldest_queued_at ?? '')
+  const tick = Date.parse(health.scheduler_last_tick_at ?? '')
+  const warnIf = (n: number): Tone => (n > 0 ? 'warning' : 'neutral')
+  return [
+    {
+      key: 'running',
+      label: '执行中',
+      value: workers === null ? String(running) : `${running} / ${workers}`,
+      tone: running > 0 ? 'info' : 'neutral',
+    },
+    { key: 'queued', label: '排队', value: String(queued), tone: 'neutral' },
+    {
+      key: 'oldest',
+      label: '最早排队',
+      value: Number.isFinite(oldest) ? ago(oldest, now) : '无',
+      tone: 'neutral',
+    },
+    {
+      key: 'stale',
+      label: '过期租约',
+      value: String(health.stale_lease_count),
+      tone: warnIf(health.stale_lease_count),
+    },
+    {
+      key: 'unknown',
+      label: '待核实',
+      value: String(health.pending_unknown_count),
+      tone: warnIf(health.pending_unknown_count),
+    },
+    {
+      key: 'scheduler',
+      label: '定时',
+      value: health.scheduler_paused
+        ? '已暂停'
+        : Number.isFinite(tick)
+          ? `${ago(tick, now)}运行过`
+          : '还没运行',
+      tone: health.scheduler_paused ? 'warning' : 'neutral',
+    },
+  ]
+}
+
+/** 和 utils/format 的 formatRelativeTime 同一套说法，但「现在」由调用方给，便于测试和统一时钟 */
+export function ago(ts: number, now: number): string {
+  const min = Math.floor((now - ts) / 60_000)
+  if (min < 1) return '刚刚'
+  if (min < 60) return `${min} 分钟前`
+  const hr = Math.floor(min / 60)
+  if (hr < 24) return `${hr} 小时前`
+  const day = Math.floor(hr / 24)
+  if (day < 30) return `${day} 天前`
+  return new Date(ts).toLocaleDateString('zh-CN')
+}
+
+/** 延后任务离可以执行还有多久 */
+export function until(ts: number, now: number): string {
+  const min = Math.floor((ts - now) / 60_000)
+  if (min < 1) return '马上'
+  if (min < 60) return `${min} 分钟后`
+  const hr = Math.floor(min / 60)
+  if (hr < 24) return `${hr} 小时后`
+  return `${Math.floor(hr / 24)} 天后`
+}
+
+export function durationText(ms: number): string {
+  const sec = Math.max(0, Math.round(ms / 1000))
+  if (sec < 60) return `${sec} 秒`
+  const min = Math.floor(sec / 60)
+  if (min < 60) return sec % 60 ? `${min} 分 ${sec % 60} 秒` : `${min} 分`
+  const hr = Math.floor(min / 60)
+  return min % 60 ? `${hr} 小时 ${min % 60} 分` : `${hr} 小时`
+}
+
+/** 优先级 0～100（后端 Priority 模型）；当前值不在预设里时补一项「自定义」 */
+const PRIORITY_PRESETS = [
+  { value: 100, label: '最高' },
+  { value: 80, label: '高' },
+  { value: 50, label: '普通' },
+  { value: 20, label: '低' },
+  { value: 0, label: '最低' },
+]
+
+export function priorityOptions(current: number): Array<{ value: number; label: string }> {
+  return PRIORITY_PRESETS.some((p) => p.value === current)
+    ? PRIORITY_PRESETS
+    : [...PRIORITY_PRESETS, { value: current, label: `自定义 ${current}` }]
+}
+
+const ORIGINS: Record<string, string> = {
+  admin_api: '后台',
+  scheduler: '定时',
+  telegram: 'TG Bot',
+  forward: 'Forward',
+  import: '导入',
+  dlna: 'DLNA',
+  native: '原生后端',
+}
+
+export function originLabel(origin: string): string {
+  return ORIGINS[origin] ?? origin
+}
+
+const DELIVERY_STATES: Record<string, string> = {
+  pending: '等待发送',
+  dispatching: '发送中',
+  sent: '已发送',
+  partial_success: '部分送达',
+  unknown: '结果未知',
+  failed: '失败',
+  skipped: '未实际发送',
+}
+
+/** Emby 刷新的 sent 只表示刷新请求被确认，不代表已经入库（API 规格 §9） */
+export function deliveryStateLabel(state: string, kind: string): string {
+  if (state === 'sent' && kind === 'emby.refresh') return '已请求刷新'
+  return DELIVERY_STATES[state] ?? state
+}
+
+export function deliveryKindLabel(kind: string): string {
+  if (kind === 'emby.refresh') return 'Emby 刷新'
+  if (kind === 'notify') return '通知'
+  return kind
+}
+
+export interface ExternalCard {
+  title: string
+  stateLabel: string
+  /** 0～100；不知道总量时为 null */
+  percent: number | null
+  progressText: string | null
+}
+
+/** 任务中心的秒传项没有文件名（后端只给网盘、字节数），标题写来源网盘，详情去秒传页看 */
+export function rapidCard(task: TaskCenterRapidTask): ExternalCard {
+  const known = task.total_bytes > 0
+  return {
+    title: `${providerLabel(task.provider)}转存`,
+    stateLabel: statusMeta(task.native_state).label,
+    percent: known ? progressPercent(task.progress_bytes, task.total_bytes) : null,
+    progressText: known
+      ? `${formatBytes(task.progress_bytes)} / ${formatBytes(task.total_bytes)}`
+      : null,
+  }
+}
+
+const DEDUP_STATES: Record<string, string> = {
+  pending: '等待中',
+  running: '扫描中',
+  paused: '已暂停',
+  completed: '已完成',
+  failed: '失败',
+  cancelled: '已取消',
+}
+
+/** 去重扫描的 progress 是 0～100 */
+export function dedupCard(task: TaskCenterDedupTask): ExternalCard {
+  const total = task.total_count
+  return {
+    title: '重复检测扫描',
+    stateLabel: DEDUP_STATES[task.native_state] ?? task.native_state,
+    percent: Number.isFinite(task.progress)
+      ? Math.max(0, Math.min(100, Math.round(task.progress)))
+      : null,
+    progressText:
+      total > 0 ? `${task.scanned_count} / ${total} 个文件` : `已扫描 ${task.scanned_count} 个文件`,
+  }
+}

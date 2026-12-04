@@ -1,0 +1,113 @@
+import { describe, expect, it } from 'vitest'
+import { mount, RouterLinkStub } from '@vue/test-utils'
+import JobCard from '@/features/tasks/components/JobCard.vue'
+import ExternalTaskCard from '@/features/tasks/components/ExternalTaskCard.vue'
+import SchedulerBar from '@/features/tasks/components/SchedulerBar.vue'
+import QueueList from '@/features/tasks/components/QueueList.vue'
+import { makeDedupTask, makeHealth, makeJob, makeRapidTask } from '../../../fixtures/media/jobs'
+
+const NOW = Date.parse('2026-12-04T12:00:00Z')
+const global = { stubs: { RouterLink: RouterLinkStub } }
+
+describe('JobCard', () => {
+  it('需要处理：写原因，只给一个推荐动作；点标题打开详情', async () => {
+    const job = makeJob({
+      job_id: 'f',
+      state: 'failed',
+      error: { code: 'LEASE_LOST', message: '执行租约丢失' },
+      actions: { retry: true, cancel: false },
+    })
+    const wrapper = mount(JobCard, { props: { job, mode: 'attention', now: NOW } })
+    expect(wrapper.text()).toContain('执行租约丢失（LEASE_LOST）')
+    const buttons = wrapper.findAll('[data-action]')
+    expect(buttons.map((b) => b.attributes('data-action'))).toEqual(['retry'])
+    await buttons[0].trigger('click')
+    expect(wrapper.emitted('act')).toEqual([[job, 'retry']])
+    expect(wrapper.emitted('open')).toBeUndefined()
+    await wrapper.find('.tc-job-main').trigger('click')
+    expect(wrapper.emitted('open')).toEqual([[job]])
+  })
+
+  it('进行中：显示阶段和进度条；后端允许才给取消', () => {
+    const job = makeJob({
+      progress: { phase: 'scan', processed: 5, total: 20, unit: 'files' },
+      actions: { cancel: true },
+    })
+    const wrapper = mount(JobCard, { props: { job, mode: 'running', now: NOW } })
+    expect(wrapper.text()).toContain('5 / 20 个文件')
+    expect(wrapper.find('.tc-progress i').attributes('style')).toContain('width: 25%')
+    expect(wrapper.find('[data-action="cancel"]').exists()).toBe(true)
+
+    const locked = mount(JobCard, {
+      props: { job: makeJob({ actions: { cancel: false } }), mode: 'running', now: NOW },
+    })
+    expect(locked.find('[data-action]').exists()).toBe(false)
+  })
+})
+
+describe('ExternalTaskCard', () => {
+  it('秒传卡：状态、字节进度、去秒传页的链接；能取消才给按钮', async () => {
+    const task = makeRapidTask({ progress_bytes: 25, total_bytes: 100 })
+    const wrapper = mount(ExternalTaskCard, { props: { task }, global })
+    expect(wrapper.text()).toContain('夸克转存')
+    expect(wrapper.text()).toContain('上传中')
+    expect(wrapper.findComponent(RouterLinkStub).props('to')).toBe('/admin/rapid')
+    await wrapper.find('[data-action="cancel"]').trigger('click')
+    expect(wrapper.emitted('cancel')).toEqual([[task]])
+  })
+
+  it('去重卡：链到重复清理页；不能取消时没有按钮', () => {
+    const task = makeDedupTask({ actions: { cancel: false, retry: false } })
+    const wrapper = mount(ExternalTaskCard, { props: { task }, global })
+    expect(wrapper.text()).toContain('重复检测扫描')
+    expect(wrapper.findComponent(RouterLinkStub).props('to')).toBe('/admin/dedup')
+    expect(wrapper.find('[data-action="cancel"]').exists()).toBe(false)
+  })
+})
+
+describe('SchedulerBar', () => {
+  it('显示调度信息；点开关只发出请求，开关状态跟着服务端走', async () => {
+    const health = makeHealth({ stale_lease_count: 1 })
+    const wrapper = mount(SchedulerBar, { props: { health, now: NOW } })
+    expect(wrapper.find('[data-fact="stale"]').classes()).toContain('is-warning')
+    const queue = wrapper.find<HTMLInputElement>('[data-control="queue"]')
+    await queue.trigger('click')
+    expect(wrapper.emitted('set-queue')).toEqual([[{ paused: true }]])
+    expect(queue.element.checked).toBe(false)
+
+    await wrapper.find('[data-control="scheduler"]').trigger('click')
+    expect(wrapper.emitted('set-queue')?.[1]).toEqual([{ scheduler_paused: true }])
+    await wrapper.find('[data-action="cleanup"]').trigger('click')
+    expect(wrapper.emitted('cleanup')).toHaveLength(1)
+  })
+
+  it('健康信息没读到时显示错误', () => {
+    const wrapper = mount(SchedulerBar, {
+      props: { health: null, error: new Error('boom'), now: NOW },
+    })
+    expect(wrapper.find('[role="alert"]').exists()).toBe(true)
+    expect(wrapper.find('[data-control="queue"]').exists()).toBe(false)
+  })
+})
+
+describe('QueueList', () => {
+  it('排队按顺序标位置；能改优先级的才给选择；延后的折叠显示条数', async () => {
+    const a = makeJob({ job_id: 'a', state: 'queued', actions: { reprioritize: true } })
+    const b = makeJob({ job_id: 'b', state: 'queued', actions: { reprioritize: false } })
+    const later = makeJob({
+      job_id: 'later',
+      state: 'waiting_retry',
+      available_at: '2026-12-04T12:10:00Z',
+    })
+    const wrapper = mount(QueueList, { props: { queued: [a, b], delayed: [later], now: NOW } })
+    const rows = wrapper.findAll('[data-queue-row]')
+    expect(rows.map((r) => r.find('.tc-pos').text())).toEqual(['1', '2'])
+    expect(rows[0].find('select').exists()).toBe(true)
+    expect(rows[1].find('select').exists()).toBe(false)
+
+    await rows[0].find('select').setValue('80')
+    expect(wrapper.emitted('priority')).toEqual([[a, 80]])
+    expect(wrapper.find('details summary').text()).toContain('延后 1')
+    expect(wrapper.find('details').text()).toContain('10 分钟后')
+  })
+})

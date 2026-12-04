@@ -97,8 +97,9 @@ export function makeHealth(overrides: Partial<HealthView> = {}): HealthView {
     backend_ready: true,
     backend_reason: null,
     db: 'ok',
-    worker: { concurrency: 2, active: 1 },
-    scheduler: { state: 'running' },
+    // 后端 runtime.health()：worker.active 是 worker 循环数，不是正在跑的任务数
+    worker: { active: 2, last_tick_at: T0 },
+    scheduler: { active: true },
     emby_sync: {},
     queue_paused: false,
     scheduler_paused: false,
@@ -143,7 +144,8 @@ export function makeDedupTask(overrides: Partial<TaskCenterDedupTask> = {}): Tas
     created_at: T0,
     started_at: T0,
     completed_at: null,
-    progress: 0.5,
+    // 去重扫描的 progress 是 0～100
+    progress: 50,
     scanned_count: 10,
     total_count: 20,
     ...overrides,

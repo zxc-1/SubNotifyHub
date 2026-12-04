@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import type { MediaEvent } from '@/api/media/events'
+import { pendingWrites } from '@/api/media/request'
 import type { JobView } from '@/types/media'
 import {
   makeDedupTask,
@@ -270,6 +271,8 @@ describe('任务中心 store', () => {
     expect(net.job).toHaveBeenCalledWith('new')
     expect(store.lanes.running.map((j) => j.job_id)).toEqual(['new'])
     expect(store.findJob('j')).toBeUndefined()
+    // 历史表据此刷新第一页
+    expect(store.finishedTick).toBe(1)
   })
 
   it('迟到的旧列表不会冲掉事件带来的新版本，也不会把已结束的任务拉回来', async () => {
@@ -410,6 +413,66 @@ describe('任务中心 store', () => {
     expect(store.intentFor('cancel', 'j')).toBeUndefined()
   })
 
+  it('结果未知的操作可以原样重发（同一个键和请求体），成功后补读任务', async () => {
+    const job = makeJob({ job_id: 'j', revision: 3 })
+    serve({ running: [job] })
+    net.send.mockImplementationOnce(async (intent: { state: string }) => {
+      intent.state = 'unknown'
+      throw new Error('outcome unknown')
+    })
+    net.send.mockImplementation(async (intent: { state: string }) => {
+      intent.state = 'accepted'
+      return { job_id: 'j', state: 'cancel_requested', attempt_no: 1, revision: 4, created: false }
+    })
+    net.job.mockResolvedValue(makeJob({ job_id: 'j', revision: 4, state: 'cancel_requested' }))
+    const store = useTasksStore()
+    await store.loadBoard()
+    await expect(store.cancel(job)).rejects.toThrow()
+
+    await store.resendIntent('cancel', 'j')
+    const [first, second] = net.send.mock.calls.map(([intent]) => intent)
+    expect(second.key).toBe(first.key)
+    expect(second.body).toEqual(first.body)
+    expect(store.intentFor('cancel', 'j')).toBeUndefined()
+    expect(store.findJob('j')?.state).toBe('cancel_requested')
+  })
+
+  it('标记已核对后忘掉结果未知的意图（含待核对列表），再点就换新键', async () => {
+    const job = makeJob({ job_id: 'j', revision: 3 })
+    serve({ running: [job] })
+    net.send.mockImplementationOnce(async (intent: { state: string }) => {
+      intent.state = 'unknown'
+      throw new Error('outcome unknown')
+    })
+    net.job.mockResolvedValue(job)
+    const store = useTasksStore()
+    await store.loadBoard()
+    await expect(store.cancel(job)).rejects.toThrow()
+    const first = store.intentFor('cancel', 'j')
+    pendingWrites.push({
+      key: first!.key,
+      method: 'POST',
+      path: first!.path,
+      body: first!.body,
+      description: first!.description,
+      sensitive: false,
+      createdAt: Date.now(),
+    })
+
+    store.dismissIntent('cancel', 'j')
+    expect(store.intentFor('cancel', 'j')).toBeUndefined()
+    expect(pendingWrites.some((p) => p.key === first!.key)).toBe(false)
+    net.send.mockResolvedValue({
+      job_id: 'j',
+      state: 'cancelled',
+      attempt_no: 1,
+      revision: 4,
+      created: true,
+    })
+    await store.cancel(job)
+    expect(net.send.mock.calls[1][0].key).not.toBe(first!.key)
+  })
+
   it('重试、恢复、改优先级都带当前 revision；恢复带原因和可选的分析版本', async () => {
     const failed = makeJob({ job_id: 'f', state: 'failed', revision: 8 })
     const review = makeJob({ job_id: 'r', kind: 'library.analyze', state: 'waiting_review' })
@@ -443,6 +506,20 @@ describe('任务中心 store', () => {
       ],
       ['PATCH', '/api/media/jobs/q/priority', { expected_revision: 2, priority: 80 }],
     ])
+  })
+
+  it('重发投递：带回执自己的 revision，成功后补读调度台上的所属任务', async () => {
+    serve({ running: [makeJob({ job_id: 'j' })] })
+    net.send.mockResolvedValue({ event_id: 'dl_1', revision: 2, state: 'pending' })
+    net.job.mockImplementation(async (id: string) => store.findJob(id))
+    const store = useTasksStore()
+    await store.loadBoard()
+
+    await store.retryDelivery({ event_id: 'dl_1', revision: 1, job_id: 'j' }, '通知')
+    const intent = net.send.mock.calls[0][0]
+    expect(intent.path).toBe('/api/media/deliveries/dl_1/retry')
+    expect(intent.body).toEqual({ expected_revision: 1 })
+    expect(net.job).toHaveBeenCalledWith('j')
   })
 
   it('秒传任务的动作交给任务中心接口，带引擎给的版本串，做完重读秒传第一页', async () => {

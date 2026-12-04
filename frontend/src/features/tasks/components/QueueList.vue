@@ -1,0 +1,134 @@
+<script setup lang="ts">
+// features/tasks/components/QueueList.vue —— 排队（按执行顺序）和延后（折叠）的紧凑列表
+// 位置按后端 view=queue 的顺序（优先级高的先、同优先级先建的先）现算；
+// 改优先级只对后端允许的任务（actions.reprioritize，即排队中和等待重试）。
+import JobStatus from '@/features/media/components/JobStatus.vue'
+import { jobTitle, kindLabel } from '@/features/media/jobPresentation'
+import type { JobView } from '@/types/media'
+import { priorityOptions, until } from '../taskView'
+
+defineProps<{ queued: JobView[]; delayed: JobView[]; busy?: ReadonlySet<string>; now: number }>()
+const emit = defineEmits<{ open: [job: JobView]; priority: [job: JobView, priority: number] }>()
+
+function onPriority(job: JobView, event: Event): void {
+  const value = Number((event.target as HTMLSelectElement).value)
+  if (Number.isInteger(value) && value !== job.priority) emit('priority', job, value)
+}
+</script>
+
+<template>
+  <div class="tc-queue">
+    <ol v-if="queued.length > 0" class="tc-queue-list m-card">
+      <li v-for="(job, i) in queued" :key="job.job_id" class="tc-queue-row" data-queue-row>
+        <span class="tc-pos m-num">{{ i + 1 }}</span>
+        <button type="button" class="tc-queue-main" @click="emit('open', job)">
+          <strong>{{ jobTitle(job) }}</strong>
+          <small>{{ kindLabel(job.kind) }}</small>
+        </button>
+        <JobStatus :state="job.state" />
+        <select
+          v-if="job.actions.reprioritize"
+          class="m-select tc-priority"
+          :value="job.priority"
+          :disabled="busy?.has(job.job_id)"
+          :aria-label="`调整「${jobTitle(job)}」的优先级`"
+          @change="onPriority(job, $event)"
+        >
+          <option v-for="p in priorityOptions(job.priority)" :key="p.value" :value="p.value">
+            {{ p.label }}
+          </option>
+        </select>
+      </li>
+    </ol>
+    <p v-else class="tc-empty m-card">没有排队的任务</p>
+
+    <details v-if="delayed.length > 0" class="tc-delayed">
+      <summary>延后 {{ delayed.length }} 个（还没到可以执行的时间）</summary>
+      <ul class="tc-queue-list m-card">
+        <li v-for="job in delayed" :key="job.job_id" class="tc-queue-row">
+          <span class="tc-pos tc-when">{{ until(Date.parse(job.available_at), now) }}</span>
+          <button type="button" class="tc-queue-main" @click="emit('open', job)">
+            <strong>{{ jobTitle(job) }}</strong>
+            <small>{{ kindLabel(job.kind) }}</small>
+          </button>
+          <JobStatus :state="job.state" />
+        </li>
+      </ul>
+    </details>
+  </div>
+</template>
+
+<style scoped>
+.tc-queue-list {
+  list-style: none;
+  margin: 0;
+  padding: 4px 0;
+}
+.tc-queue-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 16px;
+}
+.tc-queue-row + .tc-queue-row {
+  border-top: 1px solid var(--m-line);
+}
+.tc-pos {
+  flex: 0 0 auto;
+  min-width: 24px;
+  color: var(--m-text-3);
+  font-size: var(--fs-sm);
+}
+.tc-when {
+  min-width: 72px;
+}
+.tc-queue-main {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  padding: 0;
+  text-align: left;
+  color: inherit;
+  font: inherit;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.tc-queue-main strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--m-text);
+  font-weight: 500;
+}
+.tc-queue-main small {
+  flex-shrink: 0;
+  color: var(--m-text-3);
+}
+.tc-queue-main:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.tc-priority {
+  flex: 0 0 auto;
+  width: auto;
+}
+.tc-empty {
+  margin: 0;
+  padding: 18px;
+  font-size: var(--fs-sm);
+  color: var(--m-text-3);
+  text-align: center;
+}
+.tc-delayed {
+  margin-top: 12px;
+}
+.tc-delayed > summary {
+  margin-bottom: 8px;
+  font-size: var(--fs-sm);
+  color: var(--m-text-2);
+  cursor: pointer;
+}
+</style>

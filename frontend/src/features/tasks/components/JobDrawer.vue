@@ -1,0 +1,597 @@
+<script setup lang="ts">
+// features/tasks/components/JobDrawer.vue —— 任务详情抽屉（设计 6.1）
+// 打开时 GET /jobs/{id} 拿完整详情（步骤、回执）；调度台上这个任务的 revision 变大就重读。
+// 动作按钮全看后端的 actions；「确认后继续」要填原因；结果未知的动作可以原样重发或标记已核对。
+import { computed, ref, watch } from 'vue'
+import Drawer from '@/components/Drawer.vue'
+import { AbortError } from '@/api/errors'
+import { describeMediaError } from '@/api/media/errors'
+import { useCursorList } from '@/api/media/pagination'
+import { WriteOutcomeUnknownError } from '@/api/media/request'
+import { usePrompt } from '@/composables/usePrompt'
+import { useToast } from '@/composables/useToast'
+import ErrorDetail from '@/features/media/components/ErrorDetail.vue'
+import JobStatus from '@/features/media/components/JobStatus.vue'
+import LoadMore from '@/features/media/components/LoadMore.vue'
+import ResultStrip from '@/features/media/components/ResultStrip.vue'
+import UnknownOutcome from '@/features/media/components/UnknownOutcome.vue'
+import { jobState, jobTitle, kindLabel } from '@/features/media/jobPresentation'
+import type { DeliverySummary, EventView, JobView } from '@/types/media'
+import { formatDateTime } from '@/utils/format'
+import { useTasksApi } from '../api'
+import { useTasksStore, type JobAction } from '../store'
+import {
+  deliveryKindLabel,
+  deliveryStateLabel,
+  durationText,
+  errorText,
+  originLabel,
+  priorityOptions,
+} from '../taskView'
+
+const props = defineProps<{ jobId: string | null; now: number }>()
+const emit = defineEmits<{ close: [] }>()
+
+const net = useTasksApi()
+const store = useTasksStore()
+const { prompt } = usePrompt()
+const toast = useToast()
+
+const job = ref<JobView | null>(null)
+const loadError = ref<unknown>(null)
+const busy = ref(false)
+let controller: AbortController | null = null
+
+async function load(id: string): Promise<void> {
+  controller?.abort('superseded')
+  const own = new AbortController()
+  controller = own
+  try {
+    const fresh = await net.job(id, own.signal)
+    if (controller !== own) return
+    job.value = fresh
+    loadError.value = null
+  } catch (err) {
+    if (controller !== own || err instanceof AbortError) return
+    loadError.value = err
+  }
+}
+
+type Level = '' | 'INFO' | 'WARNING' | 'ERROR'
+const level = ref<Level>('')
+const {
+  items: eventItems,
+  hasMore: eventsMore,
+  loading: eventsLoading,
+  total: eventsTotal,
+  error: eventsError,
+  reset: resetEvents,
+  loadMore: moreEvents,
+} = useCursorList<EventView, { jobId: string; level: Level }>(
+  (params, cursor, signal) =>
+    net.jobEvents(
+      params.jobId,
+      {
+        after_event_id: cursor === null ? undefined : Number(cursor),
+        limit: 50,
+        level: params.level || undefined,
+      },
+      signal,
+    ),
+  { jobId: '', level: '' },
+)
+
+watch(
+  () => props.jobId,
+  (id) => {
+    job.value = null
+    loadError.value = null
+    if (!id) {
+      controller?.abort('closed')
+      return
+    }
+    void load(id)
+    void resetEvents({ jobId: id, level: level.value })
+  },
+  { immediate: true },
+)
+watch(level, (value) => {
+  if (props.jobId) void resetEvents({ jobId: props.jobId, level: value })
+})
+// 事件流把调度台上的这个任务推到了更新的版本：详情跟着重读
+watch(
+  () => (props.jobId ? store.findJob(props.jobId)?.revision : undefined),
+  (revision) => {
+    if (props.jobId && job.value && revision !== undefined && revision > job.value.revision)
+      void load(props.jobId)
+  },
+)
+
+const title = computed(() => (job.value ? jobTitle(job.value) : '任务详情'))
+const errorMessage = computed(() => (job.value ? errorText(job.value.error) : null))
+const hasActions = computed(() => {
+  const a = job.value?.actions
+  return Boolean(a && (a.cancel || a.retry || a.resume || a.reprioritize))
+})
+
+/** 做完（不管成败）都重读详情，界面以服务端为准 */
+async function run(label: string, action: () => Promise<unknown>): Promise<void> {
+  if (!job.value || busy.value) return
+  busy.value = true
+  try {
+    await action()
+    toast.success(`${label}：已提交`)
+  } catch (err) {
+    if (err instanceof WriteOutcomeUnknownError) toast.warn(`${label}：没收到结果，请核对后再试`)
+    else if (!(err instanceof AbortError))
+      toast.error(`${label}失败：${describeMediaError(err).message}`)
+  } finally {
+    busy.value = false
+    if (props.jobId) await load(props.jobId)
+  }
+}
+
+const withJob = (fn: (current: JobView) => Promise<unknown>) => () => fn(job.value as JobView)
+const doCancel = () =>
+  run(
+    '取消任务',
+    withJob((j) => store.cancel(j)),
+  )
+const doRetry = () =>
+  run(
+    '重试任务',
+    withJob((j) => store.retry(j)),
+  )
+
+async function doResume(): Promise<void> {
+  const current = job.value
+  if (!current) return
+  const reason = await prompt({
+    title: '确认后继续',
+    message: '写一句为什么可以继续，会记进任务事件。',
+    placeholder: '例如：已人工核对文件',
+    okText: '继续',
+  })
+  const text = reason?.trim()
+  if (!text) return
+  await run('恢复任务', () => store.resume(current, text))
+}
+
+function onPriority(event: Event): void {
+  const current = job.value
+  const value = Number((event.target as HTMLSelectElement).value)
+  if (!current || !Number.isInteger(value) || value === current.priority) return
+  void run('调整优先级', () => store.setPriority(current, value))
+}
+
+type Delivery = DeliverySummary & { kind: 'emby.refresh' | 'notify' }
+const deliveries = computed<Delivery[]>(() => {
+  const post = job.value?.postprocess
+  if (!post) return []
+  return [
+    ...post.emby_refresh.map((d) => ({ ...d, kind: 'emby.refresh' as const })),
+    ...post.notify.map((d) => ({ ...d, kind: 'notify' as const })),
+  ]
+})
+
+function countsText(d: Delivery): string {
+  return Object.entries(d.counts)
+    .map(([state, n]) => `${deliveryStateLabel(state, d.kind)} ${n}`)
+    .join(' · ')
+}
+
+function retryDelivery(d: Delivery): Promise<void> {
+  const label = deliveryKindLabel(d.kind)
+  return run(`重发${label}`, () =>
+    store.retryDelivery({ event_id: d.event_id, revision: d.revision, job_id: props.jobId }, label),
+  )
+}
+
+const ACTIONS: readonly JobAction[] = ['cancel', 'retry', 'resume', 'priority']
+const pendingAction = computed(() => {
+  const id = props.jobId
+  if (!id) return null
+  for (const action of ACTIONS) {
+    const intent = store.intentFor(action, id)
+    if (intent?.state === 'unknown') return { action, description: intent.description }
+  }
+  return null
+})
+
+function resend(): void {
+  const pending = pendingAction.value
+  const id = props.jobId
+  if (pending && id) void run('重新发送', () => store.resendIntent(pending.action, id))
+}
+
+function dismiss(): void {
+  const pending = pendingAction.value
+  if (pending && props.jobId) store.dismissIntent(pending.action, props.jobId)
+}
+
+interface StepRow {
+  key: string
+  state: string
+  progress: string | null
+  error: string | null
+}
+const steps = computed<StepRow[]>(() =>
+  (job.value?.steps ?? []).map((step) => {
+    const processed = typeof step.processed === 'number' ? step.processed : null
+    const total = typeof step.total === 'number' ? step.total : null
+    const error = step.error as { code?: unknown } | null | undefined
+    return {
+      key: String(step.key ?? ''),
+      state: String(step.state ?? ''),
+      progress:
+        processed === null ? null : total === null ? `${processed}` : `${processed} / ${total}`,
+      error: typeof error?.code === 'string' ? error.code : null,
+    }
+  }),
+)
+
+const EVENT_LABELS: Record<string, string> = {
+  'job.created': '任务创建',
+  'job.updated': '任务更新',
+  'job.finished': '任务结束',
+  'delivery.updated': '投递更新',
+  'operation.updated': '操作更新',
+  'log.recorded': '日志',
+}
+
+function eventText(e: EventView): string {
+  const message = e.payload?.message
+  if (typeof message === 'string' && message) return message
+  const label = EVENT_LABELS[e.event_type] ?? e.event_type
+  const state = e.payload?.state
+  return typeof state === 'string' ? `${label}：${jobState(state).label}` : label
+}
+
+const copied = ref(false)
+async function copyTrace(text: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(text)
+    copied.value = true
+    window.setTimeout(() => (copied.value = false), 1500)
+  } catch (err) {
+    console.warn('[tasks] 复制 trace_id 失败：', err)
+    toast.error('复制失败，请手动选中复制')
+  }
+}
+</script>
+
+<template>
+  <Drawer :open="jobId !== null" :title="title" width="640px" @close="emit('close')">
+    <div v-if="job" class="jd">
+      <p class="jd-meta">
+        <JobStatus :state="job.state" />
+        <span>{{ kindLabel(job.kind) }}</span>
+        <span>第 {{ job.attempt_no }} 次执行</span>
+        <span>已运行 {{ durationText(job.active_duration_ms) }}</span>
+      </p>
+
+      <UnknownOutcome
+        v-if="pendingAction"
+        :description="pendingAction.description"
+        can-resend
+        :busy="busy"
+        @resend="resend"
+        @dismiss="dismiss"
+      />
+      <p v-if="errorMessage" class="jd-error" role="alert">{{ errorMessage }}</p>
+
+      <div v-if="hasActions" class="jd-actions">
+        <button
+          v-if="job.actions.cancel"
+          type="button"
+          class="m-btn m-btn-sm m-btn-glass"
+          data-job-action="cancel"
+          :disabled="busy"
+          @click="doCancel"
+        >
+          取消任务
+        </button>
+        <button
+          v-if="job.actions.retry"
+          type="button"
+          class="m-btn m-btn-sm m-btn-primary"
+          data-job-action="retry"
+          :disabled="busy"
+          @click="doRetry"
+        >
+          重试
+        </button>
+        <button
+          v-if="job.actions.resume"
+          type="button"
+          class="m-btn m-btn-sm m-btn-primary"
+          data-job-action="resume"
+          :disabled="busy"
+          @click="doResume"
+        >
+          确认后继续
+        </button>
+        <label v-if="job.actions.reprioritize" class="jd-priority">
+          优先级
+          <select
+            class="m-select"
+            data-job-action="priority"
+            :value="job.priority"
+            :disabled="busy"
+            @change="onPriority"
+          >
+            <option v-for="p in priorityOptions(job.priority)" :key="p.value" :value="p.value">
+              {{ p.label }}
+            </option>
+          </select>
+        </label>
+      </div>
+
+      <ResultStrip :job="job" />
+
+      <section v-if="steps.length > 0" class="jd-section">
+        <h4>步骤</h4>
+        <ol class="jd-steps">
+          <li v-for="step in steps" :key="step.key" :data-step="step.key">
+            <span class="jd-step-key">{{ step.key }}</span>
+            <JobStatus :state="step.state" :progress="step.progress" />
+            <code v-if="step.error" class="jd-code">{{ step.error }}</code>
+          </li>
+        </ol>
+      </section>
+
+      <section class="jd-section">
+        <h4>结果</h4>
+        <dl class="jd-facts">
+          <div>
+            <dt>已核验文件</dt>
+            <dd class="m-num">{{ job.effects.verified_files }}</dd>
+          </div>
+          <div>
+            <dt>STRM</dt>
+            <dd class="m-num">{{ job.effects.committed_artifacts }}</dd>
+          </div>
+          <div :class="{ 'is-warning': job.effects.unknown_operations > 0 }">
+            <dt>待核实</dt>
+            <dd class="m-num">{{ job.effects.unknown_operations }}</dd>
+          </div>
+        </dl>
+      </section>
+
+      <section v-if="deliveries.length > 0" class="jd-section">
+        <h4>刷新和通知</h4>
+        <ul class="jd-deliveries">
+          <li v-for="d in deliveries" :key="d.event_id" :data-delivery="d.event_id">
+            <span class="jd-delivery-kind">{{ deliveryKindLabel(d.kind) }}</span>
+            <span class="jd-delivery-state" :class="`is-${d.state}`">
+              {{ deliveryStateLabel(d.state, d.kind) }}
+            </span>
+            <span class="jd-delivery-counts m-num">{{ countsText(d) }}</span>
+            <button
+              v-if="d.actions.retry"
+              type="button"
+              class="m-btn m-btn-sm m-btn-glass"
+              data-delivery-retry
+              :disabled="busy"
+              @click="retryDelivery(d)"
+            >
+              重发
+            </button>
+          </li>
+        </ul>
+      </section>
+
+      <section class="jd-section">
+        <div class="jd-section-head">
+          <h4>事件</h4>
+          <select
+            v-model="level"
+            class="m-select jd-level"
+            data-events-level
+            aria-label="按级别筛选事件"
+          >
+            <option value="">全部级别</option>
+            <option value="INFO">信息</option>
+            <option value="WARNING">警告</option>
+            <option value="ERROR">错误</option>
+          </select>
+        </div>
+        <ErrorDetail v-if="eventsError" :error="eventsError" />
+        <ol class="jd-events">
+          <li v-for="e in eventItems" :key="e.event_id" :class="`is-${e.level.toLowerCase()}`">
+            <time class="m-num" :datetime="e.created_at">{{ formatDateTime(e.created_at) }}</time>
+            <span class="jd-event-text">{{ eventText(e) }}</span>
+            <code v-if="e.code" class="jd-code">{{ e.code }}</code>
+          </li>
+        </ol>
+        <LoadMore
+          :has-more="eventsMore"
+          :loading="eventsLoading"
+          :loaded="eventItems.length"
+          :total="eventsTotal"
+          @more="moreEvents"
+        />
+      </section>
+
+      <section class="jd-section">
+        <h4>上下文</h4>
+        <dl class="jd-facts jd-context">
+          <div>
+            <dt>来源</dt>
+            <dd>{{ originLabel(job.context.origin) }}</dd>
+          </div>
+          <div>
+            <dt>操作人</dt>
+            <dd>{{ job.context.actor_key }}</dd>
+          </div>
+          <div>
+            <dt>创建时间</dt>
+            <dd>{{ formatDateTime(job.created_at) }}</dd>
+          </div>
+          <div class="jd-trace">
+            <dt>trace_id</dt>
+            <dd>
+              <code class="jd-code">{{ job.context.trace_id }}</code>
+              <button
+                type="button"
+                class="m-btn m-btn-sm m-btn-ghost"
+                @click="copyTrace(job.context.trace_id)"
+              >
+                {{ copied ? '已复制' : '复制' }}
+              </button>
+            </dd>
+          </div>
+        </dl>
+      </section>
+    </div>
+    <ErrorDetail v-else-if="loadError" :error="loadError" />
+    <p v-else class="jd-loading">正在读取任务详情…</p>
+  </Drawer>
+</template>
+
+<style scoped>
+.jd {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.jd-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--m-text-3);
+}
+.jd-error {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  color: var(--state-error);
+  background: color-mix(in srgb, var(--state-error) 10%, transparent);
+  overflow-wrap: anywhere;
+}
+.jd-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.jd-priority {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-sm);
+  color: var(--m-text-2);
+}
+.jd-section h4 {
+  margin: 0 0 8px;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--m-text-2);
+}
+.jd-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.jd-section-head h4 {
+  margin: 0;
+}
+.jd-level {
+  width: auto;
+}
+.jd-steps,
+.jd-deliveries,
+.jd-events {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.jd-steps li,
+.jd-deliveries li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  font-size: var(--fs-sm);
+}
+.jd-step-key {
+  min-width: 96px;
+  color: var(--m-text-2);
+}
+.jd-delivery-kind {
+  min-width: 72px;
+  color: var(--m-text-2);
+}
+.jd-delivery-state.is-failed,
+.jd-delivery-state.is-unknown {
+  color: var(--state-error);
+}
+.jd-delivery-state.is-partial_success {
+  color: var(--state-warning);
+}
+.jd-delivery-counts {
+  color: var(--m-text-3);
+}
+.jd-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 10px 16px;
+  margin: 0;
+}
+.jd-facts dt {
+  font-size: 12px;
+  color: var(--m-text-3);
+}
+.jd-facts dd {
+  margin: 2px 0 0;
+  color: var(--m-text);
+  overflow-wrap: anywhere;
+}
+.jd-facts .is-warning dd {
+  color: var(--state-warning);
+}
+.jd-trace {
+  grid-column: 1 / -1;
+}
+.jd-trace dd {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.jd-events li {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 10px;
+  align-items: baseline;
+  font-size: var(--fs-sm);
+}
+.jd-events time {
+  color: var(--m-text-3);
+  white-space: nowrap;
+}
+.jd-events .is-warning .jd-event-text {
+  color: var(--state-warning);
+}
+.jd-events .is-error .jd-event-text {
+  color: var(--state-error);
+}
+.jd-event-text {
+  overflow-wrap: anywhere;
+}
+.jd-code {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12px;
+  color: var(--m-text-2);
+}
+.jd-loading {
+  color: var(--m-text-3);
+}
+</style>

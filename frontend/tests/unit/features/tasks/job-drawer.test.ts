@@ -1,0 +1,196 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { createPinia, defineStore, setActivePinia } from 'pinia'
+import type { EventView, JobView } from '@/types/media'
+import { makeDeliverySummary, makeJob } from '../../../fixtures/media/jobs'
+
+const net = { job: vi.fn(), jobEvents: vi.fn() }
+vi.mock('@/features/tasks/api', () => ({ useTasksApi: () => net }))
+
+const actions = {
+  cancel: vi.fn(),
+  retry: vi.fn(),
+  resume: vi.fn(),
+  setPriority: vi.fn(),
+  retryDelivery: vi.fn(),
+  resendIntent: vi.fn(),
+  dismissIntent: vi.fn(),
+  findJob: vi.fn(),
+  intentFor: vi.fn(),
+}
+const useFakeTasks = defineStore('tasks-drawer-test', () => ({ ...actions }))
+vi.mock('@/features/tasks/store', () => ({ useTasksStore: () => useFakeTasks() }))
+
+const prompt = vi.fn()
+vi.mock('@/composables/usePrompt', () => ({ usePrompt: () => ({ prompt }) }))
+const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn(), warn: vi.fn() }
+vi.mock('@/composables/useToast', () => ({ useToast: () => toast }))
+
+const { default: JobDrawer } = await import('@/features/tasks/components/JobDrawer.vue')
+
+const NOW = Date.parse('2026-12-04T12:00:00Z')
+
+function event(overrides: Partial<EventView> = {}): EventView {
+  return {
+    event_id: 1,
+    event_type: 'log.recorded',
+    level: 'INFO',
+    job_id: 'j',
+    subscription_id: null,
+    attempt_no: 1,
+    step_key: null,
+    code: null,
+    created_at: '2026-12-04T11:00:00Z',
+    payload: { message: '开始扫描' },
+    actor_key: 'admin:admin',
+    origin: 'admin_api',
+    owner_key: 'library:default',
+    request_id: 'r',
+    trace_id: 'trace_1',
+    backend_instance_id: 'b',
+    operation_key: null,
+    ...overrides,
+  }
+}
+
+function detail(overrides: Partial<JobView> = {}): JobView {
+  return makeJob({
+    job_id: 'j',
+    steps: [
+      { key: 'scan', state: 'succeeded', processed: 3, total: 3, error: null },
+      { key: 'transfer', state: 'running', processed: 1, total: 4, error: null },
+    ],
+    actions: { cancel: true, retry: false, resume: false, reprioritize: false },
+    ...overrides,
+  })
+}
+
+let wrapper: VueWrapper | null = null
+async function open(job: JobView) {
+  net.job.mockResolvedValue(job)
+  wrapper = mount(JobDrawer, {
+    props: { jobId: job.job_id, now: NOW },
+    attachTo: document.body,
+    global: { stubs: { teleport: true } },
+  })
+  await flushPromises()
+  return wrapper
+}
+
+describe('任务详情抽屉', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+    actions.intentFor.mockReturnValue(undefined)
+    actions.findJob.mockReturnValue(undefined)
+    net.jobEvents.mockResolvedValue({ items: [event()], next_cursor: null, total: null })
+  })
+  afterEach(() => {
+    wrapper?.unmount()
+    wrapper = null
+  })
+
+  it('打开时读详情：标题、步骤、上下文；动作按钮按后端的 actions', async () => {
+    const w = await open(detail())
+    expect(net.job).toHaveBeenCalledWith('j', expect.anything())
+    const text = w.text()
+    expect(text).toContain('绝命毒师')
+    expect(text).toContain('transfer')
+    expect(text).toContain('1 / 4')
+    expect(text).toContain('trace_1')
+    expect(text).toContain('开始扫描')
+    expect(w.findAll('[data-job-action]').map((b) => b.attributes('data-job-action'))).toEqual([
+      'cancel',
+    ])
+  })
+
+  it('取消以后重读详情', async () => {
+    const job = detail()
+    const w = await open(job)
+    actions.cancel.mockResolvedValue({ job_id: 'j', state: 'cancel_requested', revision: 2 })
+    await w.find('[data-job-action="cancel"]').trigger('click')
+    await flushPromises()
+    expect(actions.cancel).toHaveBeenCalledWith(job)
+    expect(net.job).toHaveBeenCalledTimes(2)
+  })
+
+  it('恢复要填原因；取消输入就不发请求', async () => {
+    const job = detail({
+      state: 'waiting_review',
+      actions: { cancel: true, retry: false, resume: true, reprioritize: false },
+    })
+    const w = await open(job)
+    prompt.mockResolvedValueOnce(null)
+    await w.find('[data-job-action="resume"]').trigger('click')
+    await flushPromises()
+    expect(actions.resume).not.toHaveBeenCalled()
+
+    prompt.mockResolvedValueOnce('  已经人工核对  ')
+    actions.resume.mockResolvedValue({ job_id: 'j', state: 'queued', revision: 3 })
+    await w.find('[data-job-action="resume"]').trigger('click')
+    await flushPromises()
+    expect(actions.resume).toHaveBeenCalledWith(job, '已经人工核对')
+  })
+
+  it('投递回执：只有可重试的给重发按钮，重发带回执自己的 revision', async () => {
+    const notify = makeDeliverySummary({
+      event_id: 'n1',
+      revision: 4,
+      state: 'failed',
+      actions: { retry: true },
+    })
+    const refresh = makeDeliverySummary({
+      event_id: 'e1',
+      state: 'sent',
+      actions: { retry: false },
+    })
+    const w = await open(detail({ postprocess: { emby_refresh: [refresh], notify: [notify] } }))
+    const buttons = w.findAll('[data-delivery-retry]')
+    expect(buttons).toHaveLength(1)
+    actions.retryDelivery.mockResolvedValue({ event_id: 'n1', revision: 5, state: 'pending' })
+    await buttons[0].trigger('click')
+    await flushPromises()
+    expect(actions.retryDelivery).toHaveBeenCalledWith(
+      { event_id: 'n1', revision: 4, job_id: 'j' },
+      '通知',
+    )
+    expect(net.job).toHaveBeenCalledTimes(2)
+  })
+
+  it('事件日志可以按级别筛选', async () => {
+    const w = await open(detail())
+    await w.find('select[data-events-level]').setValue('ERROR')
+    await flushPromises()
+    expect(net.jobEvents).toHaveBeenLastCalledWith(
+      'j',
+      { after_event_id: undefined, limit: 50, level: 'ERROR' },
+      expect.anything(),
+    )
+  })
+
+  it('上次动作结果未知时提示，可以用同一个请求再试，也可以标记已核对', async () => {
+    const job = detail()
+    actions.intentFor.mockImplementation((action: string) =>
+      action === 'cancel' ? { state: 'unknown', description: '取消任务：绝命毒师' } : undefined,
+    )
+    const w = await open(job)
+    expect(w.text()).toContain('取消任务：绝命毒师')
+    actions.resendIntent.mockResolvedValue({ job_id: 'j', state: 'cancel_requested', revision: 2 })
+    await w.find('button[data-action="resend"]').trigger('click')
+    await flushPromises()
+    expect(actions.resendIntent).toHaveBeenCalledWith('cancel', 'j')
+    expect(net.job).toHaveBeenCalledTimes(2)
+    await w.find('button[data-action="dismiss"]').trigger('click')
+    expect(actions.dismissIntent).toHaveBeenCalledWith('cancel', 'j')
+  })
+
+  it('没有选中任务时不显示', () => {
+    wrapper = mount(JobDrawer, {
+      props: { jobId: null, now: NOW },
+      attachTo: document.body,
+      global: { stubs: { teleport: true } },
+    })
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+    expect(net.job).not.toHaveBeenCalled()
+  })
+})
