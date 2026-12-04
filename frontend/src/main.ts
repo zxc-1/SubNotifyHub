@@ -7,6 +7,7 @@ import { ApiClient } from './api/client'
 import { API_KEY } from './composables/useApi'
 import { useAuthStore } from './stores/auth'
 import { useAuthApi } from './features/auth/api'
+import { restorePending } from './api/media/request'
 
 // 全局样式：tokens 必须最先，否则后续 base/utilities 引用变量未定义
 import './design/tokens.css'
@@ -15,6 +16,9 @@ import './design/utilities.css'
 
 // SPA Shell CSS：统一承载顶栏、导航、页面外壳和共享面板样式。
 import './styles/shell.css'
+
+// 上次页面发出、没收到结果的原生媒体写请求（sessionStorage）；页头据此提示核对
+restorePending()
 
 const app = createApp(App)
 

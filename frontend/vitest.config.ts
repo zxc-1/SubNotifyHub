@@ -56,6 +56,7 @@ export default mergeConfig(
           'src/features/media/components/ErrorDetail.vue',
           'src/features/media/components/JobStatus.vue',
           'src/features/media/components/LoadMore.vue',
+          'src/features/media/components/PendingWritesBar.vue',
           'src/features/media/components/ResultStrip.vue',
           'src/features/media/components/RevisionConflict.vue',
           'src/features/media/components/UnknownOutcome.vue',

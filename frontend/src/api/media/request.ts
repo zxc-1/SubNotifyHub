@@ -4,7 +4,7 @@
 // 代理自己回的 5xx）时记为「结果未知」：界面给「再试一次」，重发用同一个键，后端会返回第一次的结果；
 // 请求内容一变就换新键，否则后端回 409 IDEMPOTENCY_CONFLICT。结果未知的意图记进 sessionStorage，
 // 刷新页面后还能提示用户核对；带密码、验证码、分享链接的请求只记描述，不落盘请求体。
-import { reactive } from 'vue'
+import { computed, reactive } from 'vue'
 import type { ApiClient, RequestOptions } from '@/api/client'
 import { AbortError, ApiError, NetworkError, TimeoutError } from '@/api/errors'
 import { newIdempotencyKey } from './idempotency'
@@ -61,8 +61,15 @@ export class WriteOutcomeUnknownError extends Error {
   }
 }
 
-/** 结果未确认的写请求；页头据此提示「有 N 个操作结果未确认」 */
+/** 结果未确认的写请求（含本页新出的）；刷新后由 restorePending 从 sessionStorage 读回 */
 export const pendingWrites = reactive<PendingWrite[]>([])
+
+/**
+ * 上次页面留下、这次启动时恢复的那些。页头只提示这些：本页新出的结果未知由各自的位置
+ * （详情抽屉、调度条）就地提示和重发，两处都提示会让用户分不清该点哪个。
+ */
+const restoredKeys = reactive(new Set<string>())
+export const restoredPending = computed(() => pendingWrites.filter((p) => restoredKeys.has(p.key)))
 
 export function createIntent<T = unknown>(init: IntentInit): WriteIntent<T> {
   return reactive({
@@ -153,6 +160,7 @@ function rememberPending(intent: WriteIntent): void {
 export function forgetPending(key: string): void {
   const index = pendingWrites.findIndex((p) => p.key === key)
   if (index >= 0) pendingWrites.splice(index, 1)
+  restoredKeys.delete(key)
   persistPending()
 }
 
@@ -168,6 +176,8 @@ export function restorePending(now: number = Date.now()): void {
     (p): p is PendingWrite => isPendingWrite(p) && now - p.createdAt < PENDING_TTL_MS,
   )
   pendingWrites.splice(0, pendingWrites.length, ...entries)
+  restoredKeys.clear()
+  for (const entry of entries) restoredKeys.add(entry.key)
   persistPending()
 }
 

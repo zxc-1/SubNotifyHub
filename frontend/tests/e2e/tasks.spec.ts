@@ -129,6 +129,39 @@ test.describe('任务中心', () => {
     await expect(page.locator('[data-section="running"] [data-job="job_run"]')).toHaveCount(0)
   })
 
+  test('刷新前没收到结果的操作：刷新后页头提示，原样重发用同一个幂等键', async ({ page }) => {
+    await authAndMock(page)
+    const mock = await mockNativeMedia(page, { jobs: boardJobs() })
+    // 模拟上次页面留下的记录：在应用脚本跑之前写进 sessionStorage
+    await page.addInitScript(() => {
+      sessionStorage.setItem(
+        'snh.media.pendingWrites.v1',
+        JSON.stringify([
+          {
+            key: '7f1e0d2c-3b4a-4c5d-8e6f-a1b2c3d4e5f6',
+            method: 'POST',
+            path: '/api/media/jobs/job_fail/retry',
+            body: { expected_revision: 1 },
+            description: '重试任务：黑镜',
+            sensitive: false,
+            createdAt: Date.now() - 120_000,
+          },
+        ]),
+      )
+    })
+    await page.goto('/dashboard', { waitUntil: 'domcontentloaded' })
+    const bar = page.locator('[data-test="pending-writes"]')
+    await expect(bar).toContainText('有 1 个操作结果未确认')
+    await bar.locator('[data-action="resend"]').click()
+    await expect.poll(() => mock.writes.length).toBe(1)
+    expect(mock.writes[0]).toMatchObject({
+      path: '/jobs/job_fail/retry',
+      key: '7f1e0d2c-3b4a-4c5d-8e6f-a1b2c3d4e5f6',
+      body: { expected_revision: 1 },
+    })
+    await expect(bar).toHaveCount(0)
+  })
+
   test('设置只提交改过的字段，带当前 revision', async ({ page }) => {
     await authAndMock(page)
     const mock = await mockNativeMedia(page)
