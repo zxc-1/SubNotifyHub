@@ -1,0 +1,205 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { createPinia, defineStore, setActivePinia } from 'pinia'
+import { computed, reactive, ref, toRefs } from 'vue'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import type { JobView } from '@/types/media'
+import { makeHealth, makeJob, makeRapidTask } from '../../../fixtures/media/jobs'
+
+vi.mock('@/features/media/useMediaActivity', () => ({
+  useMediaActivity: () => ({ rapid: ref(false), refresh: vi.fn().mockResolvedValue(undefined) }),
+}))
+
+const caps = reactive({ status: 'available', available: true, reason: null as string | null })
+const capsLoad = vi.fn().mockResolvedValue(undefined)
+const useFakeCaps = defineStore('caps-page-test', () => ({
+  ...toRefs(caps),
+  load: capsLoad,
+  refresh: capsLoad,
+}))
+vi.mock('@/stores/mediaCapabilities', () => ({ useMediaCapabilities: () => useFakeCaps() }))
+
+const board = reactive({
+  attention: [] as JobView[],
+  running: [] as JobView[],
+  rapid: [] as ReturnType<typeof makeRapidTask>[],
+  dedup: [] as never[],
+})
+const tasks = {
+  start: vi.fn().mockResolvedValue(undefined),
+  stop: vi.fn(),
+  loadBoard: vi.fn().mockResolvedValue(null),
+  cancel: vi.fn(),
+  retry: vi.fn(),
+  resume: vi.fn(),
+  setPriority: vi.fn(),
+  externalAction: vi.fn(),
+  setQueue: vi.fn(),
+  cleanupZombies: vi.fn(),
+  retryDelivery: vi.fn(),
+  intentFor: vi.fn(),
+  resendIntent: vi.fn(),
+  dismissIntent: vi.fn(),
+  findJob: vi.fn(),
+}
+const tasksState = reactive({
+  health: makeHealth(),
+  healthError: null as unknown,
+  loading: false,
+  loaded: true,
+  error: null as unknown,
+  finishedTick: 0,
+  queued: [] as JobView[],
+  delayed: [] as JobView[],
+  streamState: { status: 'open', degraded: false },
+  engines: {
+    rapid: { available: true, items: [], error: null },
+    dedup: { available: true, items: [], error: null },
+  },
+  now: Date.parse('2026-12-04T12:00:00Z'),
+})
+const useFakeTasks = defineStore('tasks-page-test', () => ({
+  ...toRefs(tasksState),
+  lanes: computed(() => board),
+  ...tasks,
+}))
+vi.mock('@/features/tasks/store', () => ({
+  useTasksStore: () => useFakeTasks(),
+  QUEUE_INTENT: 'queue:board',
+}))
+
+const net = { jobs: vi.fn(), job: vi.fn(), jobEvents: vi.fn() }
+vi.mock('@/features/tasks/api', () => ({ useTasksApi: () => net }))
+
+const prompt = vi.fn()
+vi.mock('@/composables/usePrompt', () => ({ usePrompt: () => ({ prompt }) }))
+const confirm = vi.fn()
+vi.mock('@/composables/useConfirm', () => ({ useConfirm: () => ({ confirm }) }))
+const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn(), warn: vi.fn() }
+vi.mock('@/composables/useToast', () => ({ useToast: () => toast }))
+
+const { default: TaskCenterPage } = await import('@/features/tasks/TaskCenterPage.vue')
+
+let wrapper: VueWrapper | null = null
+async function mountPage() {
+  const Stub = { template: '<div />' }
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: ['/admin/tasks', '/admin/tasks/deliveries', '/admin/rapid', '/admin/dedup'].map(
+      (path) => ({ path, component: Stub }),
+    ),
+  })
+  await router.push('/admin/tasks')
+  await router.isReady()
+  wrapper = mount(TaskCenterPage, {
+    attachTo: document.body,
+    global: { plugins: [router], stubs: { teleport: true } },
+  })
+  await flushPromises()
+  return wrapper
+}
+
+describe('任务中心页面', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+    Object.assign(caps, { status: 'available', available: true, reason: null })
+    board.attention = []
+    board.running = []
+    board.rapid = []
+    tasksState.streamState.degraded = false
+    tasksState.health = makeHealth()
+    net.jobs.mockResolvedValue({ items: [], next_cursor: null, total: null })
+  })
+  afterEach(() => {
+    wrapper?.unmount()
+    wrapper = null
+  })
+
+  it('原生后端不可用时整页说明原因，不启动调度台', async () => {
+    Object.assign(caps, { status: 'unavailable', available: false, reason: 'NOT_DEPLOYED' })
+    const w = await mountPage()
+    expect(w.text()).toContain('任务中心暂时不可用')
+    expect(w.text()).toContain('没有原生媒体接口')
+    expect(tasks.start).not.toHaveBeenCalled()
+  })
+
+  it('可用时启动调度台，按区显示；离开页面时停掉', async () => {
+    board.attention = [makeJob({ job_id: 'f', state: 'failed', actions: { retry: true } })]
+    board.running = [makeJob({ job_id: 'r' })]
+    board.rapid = [makeRapidTask()]
+    const w = await mountPage()
+    expect(tasks.start).toHaveBeenCalledTimes(1)
+    expect(w.find('[data-section="attention"] [data-job="f"]').exists()).toBe(true)
+    expect(w.find('[data-section="running"] [data-job="r"]').exists()).toBe(true)
+    expect(w.find('[data-section="running"] [data-engine="rapid"]').exists()).toBe(true)
+    expect(w.find('[data-section="history"]').exists()).toBe(true)
+    w.unmount()
+    wrapper = null
+    expect(tasks.stop).toHaveBeenCalledTimes(1)
+  })
+
+  it('事件流降级时在页头提示', async () => {
+    tasksState.streamState.degraded = true
+    const w = await mountPage()
+    expect(w.find('[data-test="stream-degraded"]').exists()).toBe(true)
+  })
+
+  it('需要处理的「重试」直接提交，成功后提示', async () => {
+    const job = makeJob({ job_id: 'f', state: 'failed', actions: { retry: true } })
+    board.attention = [job]
+    tasks.retry.mockResolvedValue({ job_id: 'f', state: 'queued', revision: 2 })
+    const w = await mountPage()
+    await w.find('[data-job="f"] [data-action="retry"]').trigger('click')
+    await flushPromises()
+    expect(tasks.retry).toHaveBeenCalledWith(job)
+    expect(toast.success).toHaveBeenCalled()
+  })
+
+  it('「确认后继续」要填原因，取消输入不提交', async () => {
+    const job = makeJob({ job_id: 'w', state: 'waiting_review', actions: { resume: true } })
+    board.attention = [job]
+    const w = await mountPage()
+    prompt.mockResolvedValueOnce(null)
+    await w.find('[data-job="w"] [data-action="resume"]').trigger('click')
+    await flushPromises()
+    expect(tasks.resume).not.toHaveBeenCalled()
+    prompt.mockResolvedValueOnce('核对过了')
+    tasks.resume.mockResolvedValue({ job_id: 'w', state: 'queued', revision: 2 })
+    await w.find('[data-job="w"] [data-action="resume"]').trigger('click')
+    await flushPromises()
+    expect(tasks.resume).toHaveBeenCalledWith(job, '核对过了')
+  })
+
+  it('点卡片打开详情抽屉', async () => {
+    const job = makeJob({ job_id: 'r' })
+    board.running = [job]
+    net.job.mockResolvedValue(job)
+    net.jobEvents.mockResolvedValue({ items: [], next_cursor: null, total: null })
+    const w = await mountPage()
+    await w.find('[data-job="r"] .tc-job-main').trigger('click')
+    await flushPromises()
+    expect(net.job).toHaveBeenCalledWith('r', expect.anything())
+    expect(w.find('[role="dialog"]').exists()).toBe(true)
+  })
+
+  it('暂停领取走调度条；清理僵尸任务要先确认，结果写回收了几个', async () => {
+    tasks.setQueue.mockResolvedValue({ queue_paused: true, scheduler_paused: false, revision: 8 })
+    const w = await mountPage()
+    await w.find('[data-control="queue"]').trigger('click')
+    await flushPromises()
+    expect(tasks.setQueue).toHaveBeenCalledWith({ paused: true })
+
+    confirm.mockResolvedValueOnce(false)
+    await w.find('[data-action="cleanup"]').trigger('click')
+    await flushPromises()
+    expect(tasks.cleanupZombies).not.toHaveBeenCalled()
+
+    confirm.mockResolvedValueOnce(true)
+    tasks.cleanupZombies.mockResolvedValue({ cleaned_count: 3, items: [], has_more: false })
+    await w.find('[data-action="cleanup"]').trigger('click')
+    await flushPromises()
+    expect(tasks.cleanupZombies).toHaveBeenCalledWith(30)
+    expect(toast.success).toHaveBeenCalledWith(expect.stringContaining('3'))
+  })
+})

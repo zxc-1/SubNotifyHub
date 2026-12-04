@@ -1,0 +1,68 @@
+/* features/tasks/tasks.css —— 任务中心页面布局（卡片、列表各自的样式在组件 scoped 里） */
+
+.tc-page .tc-sched {
+  margin-top: 6px;
+}
+
+.tc-degraded {
+  margin: 6px 0 12px;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  font-size: var(--fs-sm);
+  color: var(--state-warning);
+  background: color-mix(in srgb, var(--state-warning) 10%, transparent);
+}
+
+.tc-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 14px;
+}
+
+.tc-lanes {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.tc-lane {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.tc-lane-title {
+  margin: 0;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--m-text-3);
+}
+
+.tc-lane-empty {
+  margin: 0;
+  padding: 14px 0;
+  font-size: var(--fs-sm);
+  color: var(--m-text-3);
+}
+
+.tc-page .tc-empty {
+  margin: 0;
+  padding: 22px 18px;
+  font-size: var(--fs-sm);
+  color: var(--m-text-3);
+  text-align: center;
+}
+
+@media (max-width: 1024px) {
+  .tc-lanes {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 768px) {
+  .tc-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

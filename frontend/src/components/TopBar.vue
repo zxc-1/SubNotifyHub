@@ -2,7 +2,7 @@
 // components/TopBar.vue —— SPA Shell 顶栏：brand + nav + cmd-bar + sync + theme + user-menu。
 // 样式由 src/styles/shell.css 统一承载，避免 feature 私有样式重复加载壳层 CSS。
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useAppStore } from '@/stores/app'
 import { useTheme } from '@/composables/useTheme'
@@ -14,6 +14,7 @@ import SkinIcon from '@/components/SkinIcon.vue'
 import Icon from '@/components/Icon.vue'
 
 const route = useRoute()
+const router = useRouter()
 const auth = useAuthStore()
 const appStore = useAppStore()
 const mediaCaps = useMediaCapabilities()
@@ -46,6 +47,34 @@ onBeforeUnmount(() => {
 })
 watch(navOpen, (open) => {
   document.body.classList.toggle('mobile-nav-open', open)
+})
+
+// 原生可用时命令面板多一条「打开任务中心」；变成不可用（例如后端关了原生接口）就撤掉
+let offTasksCommand: (() => void) | null = null
+watch(
+  () => mediaCaps.available,
+  (available) => {
+    if (available && !offTasksCommand) {
+      offTasksCommand = cmd.registerGlobal([
+        {
+          id: 'go-tasks',
+          title: '打开任务中心',
+          group: '导航',
+          icon: 'list',
+          scope: 'global',
+          action: () => void router.push('/admin/tasks'),
+        },
+      ])
+    } else if (!available && offTasksCommand) {
+      offTasksCommand()
+      offTasksCommand = null
+    }
+  },
+  { immediate: true },
+)
+onBeforeUnmount(() => {
+  offTasksCommand?.()
+  offTasksCommand = null
 })
 
 const greeting = computed(() => {

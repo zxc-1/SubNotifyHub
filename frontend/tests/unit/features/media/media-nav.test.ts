@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { hotlistPages, shellGroup, shellModules, topTabs } from '@/features/media/mediaNav'
+import {
+  hotlistPages,
+  shellGroup,
+  shellModules,
+  taskCenterPages,
+  topTabs,
+} from '@/features/media/mediaNav'
 
 const labels = (items: { label: string }[]) => items.map((i) => i.label)
 const active = (items: { label: string; match: (p: string) => boolean }[], path: string) =>
@@ -61,6 +67,15 @@ describe('shellGroup', () => {
     expect(shellGroup('/admin/rapid')).toBe('tasks')
     expect(shellGroup('/admin/hotlist/defaults')).toBe('media')
     expect(shellGroup('/admin/dedup')).toBe('media')
+  })
+})
+
+describe('taskCenterPages', () => {
+  it('任务中心分调度台和投递记录，各自只匹配自己', () => {
+    const pages = taskCenterPages()
+    expect(labels(pages)).toEqual(['调度台', '投递记录'])
+    expect(active(pages, '/admin/tasks')).toEqual(['调度台'])
+    expect(active(pages, '/admin/tasks/deliveries')).toEqual(['投递记录'])
   })
 })
 

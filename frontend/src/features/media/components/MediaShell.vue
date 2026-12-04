@@ -7,7 +7,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { useMediaCapabilities } from '@/stores/mediaCapabilities'
 import { useMediaActivity } from '../useMediaActivity'
-import { hotlistPages, shellGroup, shellModules, type NavItem } from '../mediaNav'
+import { hotlistPages, shellGroup, shellModules, taskCenterPages, type NavItem } from '../mediaNav'
 import '../media.css'
 
 interface Props {
@@ -52,13 +52,22 @@ function isLive(item: NavItem): boolean {
 const modules = computed(() =>
   shellModules(native.value, group.value).map((item) => ({ ...item, live: isLive(item) })),
 )
-const subPages = computed(() => hotlistPages(native.value))
 const tabsLabel = computed(() => {
   if (!native.value) return '媒体管理'
   return group.value === 'tasks' ? '任务' : '媒体'
 })
 
-const inHotlist = computed(() => route.path.startsWith('/admin/hotlist'))
+// 二级分段：热榜三个子页；任务中心（只在原生可用时存在）的调度台 / 投递记录
+const subnav = computed(() => {
+  if (route.path.startsWith('/admin/hotlist'))
+    return {
+      pages: hotlistPages(native.value),
+      label: native.value ? '榜单子页面' : '热榜订阅子页面',
+    }
+  if (native.value && route.path.startsWith('/admin/tasks'))
+    return { pages: taskCenterPages(), label: '任务中心子页面' }
+  return null
+})
 const isCurrent = (item: NavItem) => item.match(route.path)
 </script>
 
@@ -86,13 +95,9 @@ const isCurrent = (item: NavItem) => item.match(route.path)
       </div>
     </div>
 
-    <nav
-      v-if="inHotlist"
-      class="media-subnav m-seg"
-      :aria-label="native ? '榜单子页面' : '热榜订阅子页面'"
-    >
+    <nav v-if="subnav" class="media-subnav m-seg" :aria-label="subnav.label">
       <router-link
-        v-for="p in subPages"
+        v-for="p in subnav.pages"
         :key="p.to"
         :to="p.to"
         :class="{ 'is-active': isCurrent(p) }"

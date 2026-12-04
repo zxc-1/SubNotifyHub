@@ -4,8 +4,18 @@ import { createPinia, setActivePinia } from 'pinia'
 
 // 顶栏按原生媒体后端能力表切换导航：不可用时和原来一样，可用时拆成「媒体 / 任务」
 const route = { path: '/admin/rapid' }
-vi.mock('vue-router', () => ({ useRoute: () => route }))
-vi.mock('@/composables/useCmdPalette', () => ({ useCmdPalette: () => ({ open: vi.fn() }) }))
+const push = vi.fn()
+vi.mock('vue-router', () => ({ useRoute: () => route, useRouter: () => ({ push }) }))
+// 命令面板：记下顶栏注册的全局命令和撤销函数
+const registered: Array<{ id: string; action: () => unknown }> = []
+const unregister = vi.fn()
+const registerGlobal = vi.fn((cmds: Array<{ id: string; action: () => unknown }>) => {
+  registered.push(...cmds)
+  return unregister
+})
+vi.mock('@/composables/useCmdPalette', () => ({
+  useCmdPalette: () => ({ open: vi.fn(), registerGlobal }),
+}))
 vi.mock('@/features/auth/api', () => ({ useAuthApi: () => ({ logout: vi.fn() }) }))
 
 const capabilities = vi.fn()
@@ -34,6 +44,10 @@ describe('TopBar · 主导航', () => {
     localStorage.clear()
     setActivePinia(createPinia())
     capabilities.mockReset()
+    registered.length = 0
+    registerGlobal.mockClear()
+    unregister.mockClear()
+    push.mockClear()
   })
 
   it('后端没有原生接口（404）时导航和原来一样', async () => {
@@ -52,6 +66,24 @@ describe('TopBar · 主导航', () => {
     expect(links.map((a) => a.text())).toEqual(['首页', '媒体', '任务', 'NSFW', '配置'])
     expect(links.find((a) => a.text() === '任务')?.attributes('href')).toBe('/admin/tasks')
     expect(wrapper.find('#mainNav a.active').text()).toBe('任务')
+    wrapper.unmount()
+  })
+
+  it('原生可用时命令面板多一条「打开任务中心」，卸载顶栏时撤掉', async () => {
+    capabilities.mockResolvedValue({ enabled: true, subscription_backend: 'native', features: {} })
+    const wrapper = await mountTopBar()
+    const command = registered.find((c) => c.id === 'go-tasks')
+    expect(command).toBeDefined()
+    command?.action()
+    expect(push).toHaveBeenCalledWith('/admin/tasks')
+    wrapper.unmount()
+    expect(unregister).toHaveBeenCalledTimes(1)
+  })
+
+  it('原生不可用时不加这条命令', async () => {
+    capabilities.mockRejectedValue(new ApiError('Not Found', 404, 'NOT_FOUND'))
+    const wrapper = await mountTopBar()
+    expect(registered.some((c) => c.id === 'go-tasks')).toBe(false)
     wrapper.unmount()
   })
 })

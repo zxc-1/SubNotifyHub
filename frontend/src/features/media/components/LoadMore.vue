@@ -40,6 +40,7 @@ onBeforeUnmount(() => observer?.disconnect())
       ref="sentinel"
       type="button"
       class="m-btn m-btn-sm m-btn-glass"
+      data-test="load-more"
       :disabled="loading"
       @click="emit('more')"
     >

@@ -508,6 +508,8 @@ export const useTasksStore = defineStore('tasks', () => {
     loaded,
     error,
     finishedTick,
+    /** 调度台的时钟（每 30 秒走一次）；卡片上的「N 分钟前」都按它算，免得各算各的 */
+    now: computed(() => clock.value),
     lanes,
     queued: computed(() => board.value.queued),
     delayed: computed(() => board.value.delayed),

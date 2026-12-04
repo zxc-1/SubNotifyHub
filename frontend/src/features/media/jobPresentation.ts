@@ -86,6 +86,11 @@ export function kindLabel(kind: string): string {
   return KIND_LABELS[kind] ?? kind
 }
 
+/** 前端认识的任务类型，给历史表的类型筛选用 */
+export function kindOptions(): Array<{ value: string; label: string }> {
+  return Object.entries(KIND_LABELS).map(([value, label]) => ({ value, label }))
+}
+
 export function jobTitle(job: Pick<JobView, 'task_name' | 'kind'>): string {
   return job.task_name && job.task_name !== job.kind ? job.task_name : kindLabel(job.kind)
 }
