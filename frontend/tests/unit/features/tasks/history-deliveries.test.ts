@@ -53,6 +53,7 @@ describe('历史表', () => {
         state: undefined,
         kind: undefined,
         origin: undefined,
+        q: undefined,
       },
       expect.anything(),
     )
@@ -67,6 +68,38 @@ describe('历史表', () => {
       expect.objectContaining({ view: 'history', state: 'failed', cursor: null }),
       expect.anything(),
     )
+  })
+
+  it('关键词按任务名或任务 ID 搜：停手 350 毫秒后从头读，回车立刻搜；前后空白不算', async () => {
+    net.jobs.mockResolvedValue(page([]))
+    wrapper = mount(HistoryTable, { props: { refreshKey: 0, now: NOW } })
+    await flushPromises()
+    const input = wrapper.find('input[data-filter="q"]')
+    await input.setValue('  绝命  ')
+    await vi.advanceTimersByTimeAsync(300)
+    expect(net.jobs).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(50)
+    expect(net.jobs).toHaveBeenCalledTimes(2)
+    expect(net.jobs).toHaveBeenLastCalledWith(
+      expect.objectContaining({ view: 'history', q: '绝命', cursor: null }),
+      expect.anything(),
+    )
+    // 只多了空白，关键词没变，不重读
+    await input.setValue('绝命 ')
+    await vi.advanceTimersByTimeAsync(400)
+    expect(net.jobs).toHaveBeenCalledTimes(2)
+
+    await input.setValue('job_9')
+    await input.trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    expect(net.jobs).toHaveBeenCalledTimes(3)
+    expect(net.jobs.mock.lastCall?.[0].q).toBe('job_9')
+
+    // 清空以后不带关键词
+    await input.setValue('   ')
+    await vi.advanceTimersByTimeAsync(400)
+    expect(net.jobs).toHaveBeenCalledTimes(4)
+    expect(net.jobs.mock.lastCall?.[0].q).toBeUndefined()
   })
 
   it('结束时间悬停看绝对时间；耗时分执行和总计', async () => {

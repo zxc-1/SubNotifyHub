@@ -1,7 +1,7 @@
 <script setup lang="ts">
-// features/tasks/components/HistoryTable.vue —— 历史：已结束的任务（view=history），按状态、类型、来源筛选
+// features/tasks/components/HistoryTable.vue —— 历史：已结束的任务（view=history），按状态、类型、来源、
+// 关键词（任务名里的一段，或完整的任务 ID）筛选。
 // 有任务结束时（refreshKey 变了）过 3 秒重读第一页；用户已经翻到后面几页就不自动刷新，免得位置被冲掉。
-// /jobs 不支持按关键词搜索，这里先不提供。
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useCursorList } from '@/api/media/pagination'
 import ErrorDetail from '@/features/media/components/ErrorDetail.vue'
@@ -15,6 +15,7 @@ import { ago, durationsText, originLabel } from '../taskView'
 
 const PAGE = 50
 const REFRESH_DELAY_MS = 3000
+const KEYWORD_DEBOUNCE_MS = 350
 const KINDS = kindOptions()
 const ORIGINS = ['admin_api', 'scheduler', 'telegram', 'forward', 'import']
 
@@ -25,8 +26,9 @@ interface Filters {
   state: string
   kind: string
   origin: string
+  q: string
 }
-const filters = ref<Filters>({ state: '', kind: '', origin: '' })
+const filters = ref<Filters>({ state: '', kind: '', origin: '', q: '' })
 
 const net = useTasksApi()
 const { items, hasMore, loading, loaded, total, error, reset, loadMore, retry } = useCursorList<
@@ -42,11 +44,28 @@ const { items, hasMore, loading, loaded, total, error, reset, loadMore, retry } 
         state: f.state || undefined,
         kind: f.kind || undefined,
         origin: f.origin || undefined,
+        q: f.q || undefined,
       },
       signal,
     ),
   { ...filters.value },
 )
+
+// 关键词停手 350 毫秒再搜、回车立刻搜（和秒传页的搜索一样）；前后空白不算，没变就不重读
+const keyword = ref('')
+let keywordTimer: ReturnType<typeof setTimeout> | null = null
+function cancelKeywordTimer(): void {
+  if (keywordTimer !== null) clearTimeout(keywordTimer)
+  keywordTimer = null
+}
+function applyKeyword(): void {
+  cancelKeywordTimer()
+  filters.value.q = keyword.value.trim()
+}
+watch(keyword, (text) => {
+  cancelKeywordTimer()
+  if (text.trim() !== filters.value.q) keywordTimer = setTimeout(applyKeyword, KEYWORD_DEBOUNCE_MS)
+})
 
 /** 用户点过「加载更多」以后不再自动刷新，直到筛选变化重新从头读 */
 let extended = false
@@ -75,6 +94,7 @@ watch(
 )
 onBeforeUnmount(() => {
   if (refreshTimer !== null) clearTimeout(refreshTimer)
+  cancelKeywordTimer()
 })
 
 /** 结束时间写多久以前，悬停看绝对时间；没结束时间的写「—」 */
@@ -119,6 +139,18 @@ const rows = computed(() => items.value.map((job) => ({ job, end: finished(job) 
         <option value="">全部来源</option>
         <option v-for="o in ORIGINS" :key="o" :value="o">{{ originLabel(o) }}</option>
       </select>
+      <input
+        v-model="keyword"
+        type="search"
+        class="m-input tc-history-search"
+        data-filter="q"
+        maxlength="200"
+        placeholder="任务名或任务 ID"
+        aria-label="按任务名或任务 ID 搜索历史"
+        autocomplete="off"
+        spellcheck="false"
+        @keydown.enter.prevent="applyKeyword"
+      />
     </div>
 
     <div v-if="error" class="tc-history-error">
@@ -174,6 +206,10 @@ const rows = computed(() => items.value.map((job) => ({ job, end: finished(job) 
 }
 .tc-history-filters .m-select {
   width: auto;
+}
+.tc-history-search {
+  flex: 1 1 200px;
+  max-width: 280px;
 }
 .tc-history-error {
   display: flex;

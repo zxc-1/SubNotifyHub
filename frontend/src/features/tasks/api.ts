@@ -31,6 +31,8 @@ export interface JobsQuery {
   state?: string
   kind?: string
   origin?: string
+  /** 只配 view=history：任务名里的一段（不分大小写），或完整的任务 ID；翻页游标跟它绑定 */
+  q?: string
   limit?: number
   cursor?: string | null
 }
