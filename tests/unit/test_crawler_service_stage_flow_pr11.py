@@ -253,6 +253,9 @@ async def test_run_cd2_poll_loop_closes_batch_client_after_poll(monkeypatch: pyt
         return [{"id": "task-1"}]
 
     class _Client:
+        async def aconnect(self) -> None:
+            calls.append("connect")
+
         async def aclose(self) -> None:
             calls.append("close")
 
@@ -279,4 +282,72 @@ async def test_run_cd2_poll_loop_closes_batch_client_after_poll(monkeypatch: pyt
         logger=SimpleNamespace(detail=lambda *_args, **_kwargs: None),
     )
 
-    assert calls == ["build", "poll", "close"]
+    # 整批只连接（登录）一次，再逐个轮询，最后关闭。
+    assert calls == ["build", "connect", "poll", "close"]
+
+
+@pytest.mark.asyncio
+async def test_run_cd2_poll_loop_backs_off_whole_batch_when_connect_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    from crawler import loop_terminal_flow, service_loops
+
+    stop_event = asyncio.Event()
+    calls: list[str] = []
+    updates: list[dict[str, Any]] = []
+    due = [
+        {"id": "t1", "remote_task_id": "r1", "remote_status": "running", "poll_attempts": 0},
+        {"id": "t2", "remote_task_id": "r2", "remote_status": "pending", "poll_attempts": 3},
+    ]
+
+    async def _fake_load_optional(*_args: Any, **_kwargs: Any) -> tuple[SimpleNamespace, bool]:
+        return SimpleNamespace(deliver_cd2_enabled=True), True
+
+    async def _fake_pick_tasks(_pool: Any, *, limit: int) -> list[dict[str, Any]]:
+        return due
+
+    class _Client:
+        async def aconnect(self) -> None:
+            calls.append("connect")
+            stop_event.set()
+            raise RuntimeError("CD2 登录失败：用户名或密码错误")
+
+        async def get_download_task(self, *, task_id: str) -> dict[str, Any]:
+            calls.append(f"get:{task_id}")
+            stop_event.set()
+            raise RuntimeError("CD2 登录失败：用户名或密码错误")
+
+        async def aclose(self) -> None:
+            calls.append("close")
+
+    async def _fake_update(_pool: Any, **kwargs: Any) -> None:
+        updates.append(kwargs)
+
+    monkeypatch.setattr(service_loops, "_load_optional_cfg_for_context", _fake_load_optional)
+    monkeypatch.setattr(service_loops, "cd2_pick_tasks_to_poll", _fake_pick_tasks)
+    monkeypatch.setattr(service_loops, "_build_cd2_client", lambda _cfg: _Client())
+    monkeypatch.setattr(loop_terminal_flow, "cd2_update_poll_result", _fake_update)
+
+    await service_loops.run_cd2_poll_loop(
+        stop_event=stop_event,
+        pool=object(),  # type: ignore[arg-type]
+        poll_interval_ms=500,
+        logger=SimpleNamespace(warn=lambda *_args, **_kwargs: None, detail=lambda *_args, **_kwargs: None),
+    )
+
+    # 连接失败：只尝试登录一次，不再逐任务查询；整批写退避（保留原状态、记录原因）。
+    assert calls == ["connect", "close"]
+    assert updates == [
+        {
+            "task_id": "t1",
+            "remote_status": "running",
+            "remote_error_msg": "CD2 登录失败：用户名或密码错误",
+            "next_poll_after_sec": 10,
+            "terminal": False,
+        },
+        {
+            "task_id": "t2",
+            "remote_status": "pending",
+            "remote_error_msg": "CD2 登录失败：用户名或密码错误",
+            "next_poll_after_sec": 80,
+            "terminal": False,
+        },
+    ]

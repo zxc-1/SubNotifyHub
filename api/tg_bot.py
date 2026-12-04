@@ -10,6 +10,7 @@ from application.errors import AppError
 from core.bool_flags import parse_bool_flag
 from core.exceptions.base import ValidationError as AppValidationError
 from core.logging import get_biz_logger, get_trace_id
+from core.webhook_security import secret_matches
 from ports.settings_provider import get_settings
 from tg_bot.app.dispatcher import process_update
 
@@ -56,7 +57,7 @@ async def tg_webhook(secret: str, request: Request) -> JSONResponse:
             status_code=404,
         )
 
-    if not s.TG_BOT_WEBHOOK_SECRET or secret != s.TG_BOT_WEBHOOK_SECRET:
+    if not secret_matches(secret, s.TG_BOT_WEBHOOK_SECRET):
         # Do not log secret. Keep message generic.
         biz.warn(
             "⚠️ Telegram Webhook 已拒绝：secret 校验失败。建议检查 TG_BOT_WEBHOOK_SECRET 是否与路由参数一致。",

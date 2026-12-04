@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from urllib.parse import urlsplit
+
 from core.bool_flags import parse_bool_flag
 from core.logging import get_biz_logger
 from ports.settings_provider import get_settings
@@ -51,6 +53,29 @@ def _build_webhook_url() -> str:
 
     base = base.rstrip("/")
     return f"{base}/tg/webhook/{secret}"
+
+
+_MASK = "<hidden>"
+
+
+def _mask_webhook_url(url: str, secret: str) -> str:
+    """日志用的 Webhook 地址：只留协议、主机和路径前缀。
+
+    secret 在路由 /tg/webhook/{secret} 的最后一段，所以末段一律打码；
+    显式配置的完整 URL 可能把 secret 放在别处，与 TG_BOT_WEBHOOK_SECRET 相同的段也打码。
+    userinfo、查询串和 fragment 直接丢弃。
+    """
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return _MASK
+    host = parts.netloc.rpartition("@")[2]
+    segments = parts.path.split("/")
+    if segments[-1]:
+        segments[-1] = _MASK
+    segments = [_MASK if secret and seg == secret else seg for seg in segments]
+    prefix = f"{parts.scheme}://{host}" if parts.scheme else host
+    return prefix + "/".join(segments)
 
 
 async def delete_webhook() -> None:
@@ -144,12 +169,14 @@ async def ensure_webhook() -> None:
         log_ctx="tg:setWebhook",
     )
 
+    # 路径里带 TG_BOT_WEBHOOK_SECRET，日志只记打码后的地址
+    log_url = _mask_webhook_url(url, str(getattr(s, "TG_BOT_WEBHOOK_SECRET", "") or "").strip())
     if not isinstance(resp, dict):
-        biz.fail(_LOG_WEBHOOK_NO_RESPONSE, 地址=url)
+        biz.fail(_LOG_WEBHOOK_NO_RESPONSE, 地址=log_url)
         return
 
     if resp.get("ok") is True:
-        biz.ok(_LOG_WEBHOOK_SUCCESS, 地址=url)
+        biz.ok(_LOG_WEBHOOK_SUCCESS, 地址=log_url)
         return
 
     # Best-effort error description
@@ -164,6 +191,6 @@ async def ensure_webhook() -> None:
 
     biz.fail(
         _LOG_WEBHOOK_FAILED.format(desc=desc[:200] if desc else "未知错误"),
-        地址=url,
+        地址=log_url,
         ok=resp.get("ok"),
     )

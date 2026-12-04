@@ -142,7 +142,9 @@ def _get_credentials() -> Tuple[Optional[str], Optional[str]]:
             "⚠️ HDHive 账号配置解析失败：HDHIVE_ACCOUNTS 不是合法 JSON，将无法自动登录。建议：在管理后台『账号管理』重新保存账号列表。",
             key="hdhive:accounts_parse_failed",
             配置项="HDHIVE_ACCOUNTS",
-            样例=(raw[:160] + ("…" if len(raw) > 160 else "")),
+            # 原文含账号密码，只记长度/类型
+            长度=len(raw),
+            错误类型=type(e).__name__,
             exc=e,
         )
         return (None, None)

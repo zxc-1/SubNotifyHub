@@ -15,6 +15,7 @@ Design notes:
 from __future__ import annotations
 
 import asyncio
+import threading
 from datetime import datetime
 from typing import Any, Dict
 
@@ -30,6 +31,10 @@ get_admin_user = _routes_base.get_admin_user
 logger = _routes_base.logger
 get_trace_id = _routes_base.get_trace_id
 get_settings = _routes_base.get_settings
+
+# 手动签到要逐个账号登录，可能跑好几分钟；同一时间只跑一轮，避免重复点击或前端超时重试时
+# 同一个账号被并发登录、重复发通知。只用非阻塞 acquire，所以不绑定事件循环。
+_manual_checkin_lock = threading.Lock()
 
 
 def _get_tg_notify_chat_ids() -> list[int]:
@@ -290,9 +295,15 @@ async def admin_hdhive_checkin_run(request: Request, user: str = Depends(get_adm
     username, scope, error_response = await _manual_checkin_payload(request)
     if error_response is not None:
         return error_response
-    if username:
-        return await _run_single_hdhive_checkin(username, user=user)
-    return await _run_all_hdhive_checkin(user=user, scope=scope)
+    if not _manual_checkin_lock.acquire(blocking=False):
+        logger.info("ℹ️ 立即签到已拒绝：上一轮手动签到还没结束。", 用户=user or None, 目标账号=username or None, trace_id=get_trace_id())
+        return JSONResponse(status_code=409, content={"ok": False, "detail": "签到正在进行，请等这一轮结束后再试"})
+    try:
+        if username:
+            return await _run_single_hdhive_checkin(username, user=user)
+        return await _run_all_hdhive_checkin(user=user, scope=scope)
+    finally:
+        _manual_checkin_lock.release()
 
 
 __all__ = ["router"]

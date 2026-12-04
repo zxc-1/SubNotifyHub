@@ -3,7 +3,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from .config import verify_forward_token
+from .config import get_mediahelp_login_username, verify_forward_token
 from .notify_ctx import get_login_notify_ctx
 from .route_dependencies import ensure_enabled
 
@@ -14,6 +14,24 @@ def _routes_module():
     from . import routes as routes_module
 
     return routes_module
+
+
+def _reject_unbound_username(routes_module, *, client_name: str, username: str) -> JSONResponse | None:
+    """已配置 MEDIAHELP_LOGIN_USERNAME 时，只允许用该账号测试登录。
+
+    不一致就在请求上游之前拒绝：不改写共享 token、不写 .env、不发通知，只记日志。
+    响应体与上游登录失败相同，避免通过返回内容探出已配置的用户名。
+    """
+    bound = get_mediahelp_login_username()
+    if not bound or username == bound:
+        return None
+    routes_module.biz.warn(
+        f"⚠️ {client_name} 测试登录已拒绝：提交的用户名与已配置的 MEDIAHELP_LOGIN_USERNAME 不一致，未请求 MediaHelp，共享 token 保持不变。"
+        "如需换账号，请先在配置页修改 MediaHelp 用户名。",
+        code="USERNAME_NOT_BOUND",
+        username=username,
+    )
+    return JSONResponse(routes_module._resp(False, "login to MediaHelp failed", code="MEDIAHELP_LOGIN_FAILED"), status_code=401)
 
 
 async def handle_login_access_token(request: Request, *, notify_success: bool = True):
@@ -52,6 +70,10 @@ async def handle_login_access_token(request: Request, *, notify_success: bool = 
                 routes_module._resp(False, "username or password empty", code="USERNAME_OR_PASSWORD_EMPTY"),
                 status_code=422,
             )
+
+        rejected = _reject_unbound_username(routes_module, client_name=client_name, username=username)
+        if rejected is not None:
+            return rejected
 
         routes_module.biz.step("▶️ 调用 MediaHelp 登录：向 MediaHelp 发起登录请求并缓存 token。失败将返回 401。", i=2, total=4, username=username)
         ok = await routes_module.login_mediahelp(username, password)

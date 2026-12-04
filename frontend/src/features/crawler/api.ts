@@ -28,6 +28,9 @@ function buildPosterParams(query: PosterQuery): Record<string, unknown> {
 /** 大文件导入上传专用长超时：40 万行 + 一致性备份耗时以分钟计。 */
 export const IMPORT_TIMEOUT_MS = 15 * 60 * 1000
 
+/** CD2「测试连接」：CloudAPI 先登录再读目录，各最多 10 秒（integrations/cd2_transport.py），默认 15 秒不够。 */
+export const CD2_TEST_TIMEOUT_MS = 30_000
+
 /**
  * 立即运行：后端同步跑完 run-once 才返回，预算是 CRAWLER_RUN_ONCE_MAX_SECONDS（默认 120 秒），
  * 预算只在作业之间检查，最后一个作业会跑完。超过这里仍没返回时由 store 按「仍在后台运行」处理。
@@ -552,8 +555,12 @@ export function useCrawlerApi() {
       save(payload: CrawlerSettings) {
         return P<CrawlerSettings>('/settings', payload)
       },
-      testCd2(payload: Record<string, unknown> = {}) {
-        return P<{ ok?: boolean; message?: string }>('/settings/test-cd2', payload)
+      async testCd2(payload: Record<string, unknown> = {}) {
+        return unwrap<{ ok?: boolean; message?: string }>(
+          await api.post<unknown>(`${PREFIX}/settings/test-cd2`, payload, {
+            timeoutMs: CD2_TEST_TIMEOUT_MS,
+          }),
+        )
       },
     },
     sources: {

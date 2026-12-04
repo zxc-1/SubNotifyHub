@@ -279,7 +279,7 @@ async def get_task_via_proto(client: Any, task_id: str) -> dict[str, Any]:
 
 
 async def get_download_task(client: Any, task_id: str) -> dict[str, Any]:
-    client._ensure()
+    await client.aconnect()
     normalized_task_id = str(task_id or "").strip()
     if not normalized_task_id:
         raise core.Cd2Error("task_id_required")

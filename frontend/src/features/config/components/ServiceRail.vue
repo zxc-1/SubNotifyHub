@@ -53,15 +53,21 @@ const SERVICES: ServiceMeta[] = [
   {
     id: 'emby',
     name: 'Emby',
-    subtitle: '媒体库元数据 · 通知锚点',
+    subtitle: '媒体库 · 封面 · 首页',
     section: 'media',
     icon: ICONS.emby,
   },
-  { id: 'tmdb', name: 'TMDB', subtitle: '影视元数据补全', section: 'media', icon: ICONS.tmdb },
+  {
+    id: 'tmdb',
+    name: 'TMDB',
+    subtitle: '元数据 · 分享识别 · 热榜',
+    section: 'media',
+    icon: ICONS.tmdb,
+  },
   {
     id: 'webhook',
     name: 'Webhook',
-    subtitle: '接入安全 · IP 白名单',
+    subtitle: 'Emby 回调鉴权',
     section: 'media',
     icon: ICONS.webhook,
   },
@@ -82,7 +88,7 @@ const SERVICES: ServiceMeta[] = [
   {
     id: 'cloud115',
     name: '115 网盘',
-    subtitle: 'Cookie · 扫码 · 去重',
+    subtitle: 'Cookie · 扫码 · Bot 离线',
     section: 'storage',
     icon: ICONS.cloud,
   },
@@ -96,7 +102,7 @@ const SERVICES: ServiceMeta[] = [
   {
     id: 'cd2',
     name: 'CloudDrive2',
-    subtitle: 'cd2 投递 · 连接 · 鉴权',
+    subtitle: 'NSFW 离线投递',
     section: 'storage',
     icon: ICONS.cd2,
   },

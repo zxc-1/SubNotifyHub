@@ -231,11 +231,11 @@ async def test_reload_retains_old_notifier_if_recovery_storage_is_unwritable(set
     old = aggregator.AggregatingNotifier(Channel())
     await old.send(episode())
     await wait_for_flush(old)
-    monkeypatch.setattr(usecases, "build_base_notifier", lambda _settings: Channel())
+    monkeypatch.setattr(usecases, "build_base_notifier", lambda _settings, **_kwargs: Channel())
     app = SimpleNamespace(state=SimpleNamespace(notifier=old))
     log = SimpleNamespace(warn=lambda *_args, **_kwargs: None)
     with pytest.raises(OSError):
-        await usecases._rebuild_notifier(app, settings, log=log)
+        await usecases._rebuild_notifier(app, settings, ["NOTIFIER_TYPES"], log=log)
     assert app.state.notifier is old
     assert old._pending
     settings.NOTIFIER_DEADLETTER_DIR = str(tmp_path / "recovered")
@@ -415,11 +415,11 @@ async def test_hot_reload_flushes_old_notifier_before_retiring_it(settings, monk
     content = episode()
     await old.send(content)
     new_channel = Channel()
-    monkeypatch.setattr(usecases, "build_base_notifier", lambda _settings: new_channel)
+    monkeypatch.setattr(usecases, "build_base_notifier", lambda _settings, **_kwargs: new_channel)
     app = SimpleNamespace(state=SimpleNamespace(notifier=old))
     log = SimpleNamespace(warn=lambda *_args, **_kwargs: None)
     try:
-        await usecases._rebuild_notifier(app, settings, log=log)
+        await usecases._rebuild_notifier(app, settings, ["NOTIFIER_TYPES"], log=log)
         assert app.state.notifier is not old
         assert sent == [content]
         assert not old._groups

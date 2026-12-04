@@ -45,6 +45,7 @@ function createMockApi(): {
     },
     tests: {
       emby: vi.fn(),
+      tmdb: vi.fn(),
       cloud115: mocks.testsCloud115,
       mediahelp: mocks.testsMediahelp,
       telegram: vi.fn(),
@@ -200,6 +201,25 @@ describe('useConfigStore', () => {
       expect(store.isDirty).toBe(false)
     })
 
+    it('把后端返回的 restart_required_keys 交给调用方', async () => {
+      currentMockApi.mocks.configLoad.mockResolvedValue({
+        config: { hdhive: { checkin_enabled: false } },
+      })
+
+      const store = await getStore()
+      await store.loadConfig()
+      store.setField('hdhive_checkin_enabled', true)
+
+      currentMockApi.mocks.configSave.mockResolvedValue({
+        flash: { title: '已保存', body: '配置已保存（更新 1 项）' },
+        restart_required_keys: ['HDHIVE_CHECKIN_ENABLED'],
+      })
+      const result = await store.saveConfig()
+
+      expect(result.ok).toBe(true)
+      expect(result.restartKeys).toEqual(['HDHIVE_CHECKIN_ENABLED'])
+    })
+
     it('保存失败返回 ok=false 和 detail', async () => {
       const cfg = { settings: { emby_base_url: 'http://old.local' } }
       currentMockApi.mocks.configLoad.mockResolvedValue({ config: cfg })
@@ -268,6 +288,25 @@ describe('useConfigStore', () => {
 
       expect(reloadedStore.services.emby.status).toBe('idle')
       expect(reloadedStore.services.emby.message).toBeUndefined()
+    })
+
+    it('开了信任代理头但没有可信代理 IP 时，Webhook 侧栏状态为 warn', async () => {
+      currentMockApi.mocks.configLoad.mockResolvedValue({
+        config: {
+          settings: {
+            webhook_secret: '***',
+            webhook_allowed_ips: ['10.0.0.0/8'],
+            webhook_trust_proxy: true,
+            webhook_trusted_proxy_ips: [],
+          },
+        },
+      })
+
+      const store = await getStore()
+      await store.loadConfig()
+
+      expect(store.services.webhook.status).toBe('warn')
+      expect(store.services.webhook.message).toContain('可信代理')
     })
 
     it('保存 Webhook Secret 后立即按配置自检点亮，不停留未测试灰态', async () => {
@@ -446,7 +485,6 @@ describe('useConfigStore', () => {
         'subnotifyhub:config-service-status:v1',
         JSON.stringify({
           emby: { status: 'ok', latency_ms: 88, message: '连接成功', source: 'manual' },
-          tmdb: { status: 'ok', message: '旧缓存误亮', source: 'manual' },
           rapid: { status: 'ok', message: '旧缓存误亮', source: 'manual' },
           hdhive: { status: 'ok', message: '旧缓存误亮', source: 'manual' },
         }),
@@ -455,9 +493,24 @@ describe('useConfigStore', () => {
       const store = await getStore()
 
       expect(store.services.emby.status).toBe('ok')
-      expect(store.services.tmdb.status).toBe('idle')
       expect(store.services.rapid.status).toBe('idle')
       expect(store.services.hdhive.status).toBe('idle')
+    })
+
+    it('TMDB 有了测试接口：手动测试成功后刷新也保留', async () => {
+      const firstStore = await getStore()
+      firstStore.setServiceState('tmdb', {
+        status: 'ok',
+        latency_ms: 120,
+        message: 'TMDB 已接受这个 v3 API Key',
+      })
+
+      setActivePinia(createPinia())
+      currentMockApi = createMockApi()
+      const reloadedStore = await getStore()
+
+      expect(reloadedStore.services.tmdb.status).toBe('ok')
+      expect(reloadedStore.services.tmdb.message).toBe('TMDB 已接受这个 v3 API Key')
     })
 
     it('loading 中间态不覆盖本地已连接快照', async () => {

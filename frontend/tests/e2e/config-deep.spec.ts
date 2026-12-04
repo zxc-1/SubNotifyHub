@@ -117,6 +117,9 @@ test.describe('admin_config 深度交互', () => {
       .poll(() => checkinPayloads.at(-1), { timeout: 5_000 })
       .toMatchObject({ username: 'alice' })
     await expect(page.getByText(/账号 alice：签到成功/)).toBeVisible({ timeout: 5_000 })
+    // 签到结果由后端写进 KV，只更新卡片显示，不算未保存的改动。
+    await expect(page.locator('.hdhive-acc[data-username="alice"]')).toContainText('签到成功')
+    await expect(page.locator('#dirtyDock')).toContainText('1项未保存')
 
     await page.locator('[data-action="hdhive-open-add-account"]').click()
     await expect(page.getByRole('heading', { name: '新增账号' })).toBeVisible()
@@ -152,21 +155,10 @@ test.describe('admin_config 深度交互', () => {
     await page.locator('#dirtyDock [data-action="save-config"]').click()
     await expect(page.getByRole('heading', { name: '未保存的变更' })).toBeVisible()
     await page.locator('#btnDiffApply').click()
+    // 新增又删除 bob、只做了手动签到：账号列表回到原样，保存体里只有扫码得到的 Cookie。
     await expect
       .poll(() => savedConfig, { timeout: 5_000 })
-      .toMatchObject({
-        cloud115: { cookie: 'UID=from-qr' },
-        hdhive: {
-          hdhive_accounts: [
-            {
-              username: 'alice',
-              remark: '主号',
-              has_password: true,
-              last_checkin: { kind: 'success' },
-            },
-          ],
-        },
-      })
+      .toEqual({ cloud115: { cookie: 'UID=from-qr' } })
     await expect(page.getByText(/已保存/)).toBeVisible({ timeout: 5_000 })
   })
 })

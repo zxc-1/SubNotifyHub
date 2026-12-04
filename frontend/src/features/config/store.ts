@@ -2,10 +2,16 @@
 // 分区：configData（original/current）/ services（连接状态）/ active service。
 
 import { defineStore } from 'pinia'
-import { computed, reactive, ref } from 'vue'
+import { computed, reactive, ref, toRaw } from 'vue'
 import { useAppStore } from '@/stores/app'
 import { AbortError } from '@/api/errors'
-import { useConfigApi, type ServiceId, type ServiceState } from './api'
+import {
+  useConfigApi,
+  type HdhiveCheckinItem,
+  type ServiceFacts,
+  type ServiceId,
+  type ServiceState,
+} from './api'
 import { diffKeys, dirtyByService, serviceOf } from './utils'
 import { flattenConfig, normalizeListFields, unflattenPayload } from './fieldRegistry'
 
@@ -33,6 +39,7 @@ const SERVICE_IDS = [
 
 const RESTORABLE_SERVICE_IDS = new Set<ServiceId>([
   'emby',
+  'tmdb',
   'webhook',
   'notifier',
   'telegram',
@@ -60,6 +67,22 @@ function isBrowserStorageAvailable(): boolean {
   return typeof window !== 'undefined' && typeof window.localStorage !== 'undefined'
 }
 
+const MAX_FACT_KEYS = 12
+const MAX_FACT_TEXT = 200
+
+// localStorage 里的内容不可信：只保留标量，限制键数和字符串长度。
+function sanitizeFacts(value: unknown): ServiceFacts | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const out: ServiceFacts = {}
+  for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+    if (Object.keys(out).length >= MAX_FACT_KEYS) break
+    if (typeof item === 'string') out[key] = item.slice(0, MAX_FACT_TEXT)
+    else if (typeof item === 'number' && Number.isFinite(item)) out[key] = item
+    else if (typeof item === 'boolean' || item === null) out[key] = item
+  }
+  return Object.keys(out).length ? out : undefined
+}
+
 function normalizeStoredServiceState(value: unknown): ServiceState | null {
   if (!value || typeof value !== 'object') return null
   const raw = value as Partial<ServiceState>
@@ -77,6 +100,8 @@ function normalizeStoredServiceState(value: unknown): ServiceState | null {
   }
   if (typeof raw.message === 'string') state.message = raw.message
   if (typeof raw.ts === 'number' && Number.isFinite(raw.ts)) state.ts = raw.ts
+  const facts = sanitizeFacts(raw.facts)
+  if (facts) state.facts = facts
   if (raw.source === 'auto' || raw.source === 'edit' || raw.source === 'manual') {
     state.source = raw.source
   } else if (state.status === 'ok' || state.status === 'warn' || state.status === 'err') {
@@ -122,6 +147,7 @@ function saveStoredServiceStates(states: Record<ServiceId, ServiceState>): void 
         ...(state.message ? { message: state.message } : {}),
         ...(typeof state.ts === 'number' ? { ts: state.ts } : {}),
         ...(state.source ? { source: state.source } : {}),
+        ...(state.facts ? { facts: state.facts } : {}),
       }
     }
     window.localStorage.setItem(SERVICE_STATUS_STORAGE_KEY, JSON.stringify(serializable))
@@ -147,6 +173,10 @@ function hasConfiguredSecret(value: unknown): boolean {
   return typeof value === 'string' && value.trim().length > 0
 }
 
+function isOn(value: unknown): boolean {
+  return value === true || value === 'true' || value === 1 || value === '1'
+}
+
 function buildWebhookDerivedState(flat: Record<string, unknown>): ServiceState {
   const secretSet = hasConfiguredSecret(flat.settings_webhook_secret)
   const allowedIpsCount = countConfiguredList(flat.settings_webhook_allowed_ips)
@@ -158,7 +188,51 @@ function buildWebhookDerivedState(flat: Record<string, unknown>): ServiceState {
       source: 'auto',
     }
   }
+  // 后端只在直连地址属于可信代理时才采用代理头；列表为空时这个开关不起作用。
+  if (
+    isOn(flat.settings_webhook_trust_proxy) &&
+    countConfiguredList(flat.settings_webhook_trusted_proxy_ips) === 0
+  ) {
+    return {
+      status: 'warn',
+      message: '已信任代理头，但没有配置可信代理 IP：这个开关目前不起作用',
+      source: 'auto',
+    }
+  }
   return { status: 'ok', message: summary, source: 'auto' }
+}
+
+// 手动签到结果由后端写进 KV（不在 .env 里），只需同步到页面显示。
+// original 和 current 里同一个账号对象换成同一个新对象，按引用比较时不会被判为已修改；
+// 用户已经改过的账号两边本来就是不同对象，各自打补丁后仍然保持「已修改」。
+function patchCheckinResults(
+  list: unknown,
+  byUser: Map<string, HdhiveCheckinItem>,
+  patched: Map<object, object>,
+): unknown {
+  if (!Array.isArray(list)) return list
+  return list.map((account: unknown) => {
+    if (!account || typeof account !== 'object') return account
+    const raw = toRaw(account as object)
+    const username = String((raw as { username?: unknown }).username ?? '')
+    const result = byUser.get(username)
+    if (!result) return raw
+    const done = patched.get(raw)
+    if (done) return done
+    const next = {
+      ...(raw as Record<string, unknown>),
+      last_checkin: {
+        kind: String(result.kind ?? ''),
+        ok: result.ok === true,
+        message: String(result.message ?? ''),
+        description: String(result.description ?? ''),
+        points: typeof result.points === 'number' ? result.points : null,
+        ts: String(result.ts ?? '') || new Date().toISOString(),
+      },
+    }
+    patched.set(raw, next)
+    return next
+  })
 }
 
 function isProbeSuccess(result: unknown): boolean {
@@ -241,7 +315,8 @@ export const useConfigStore = defineStore('config', () => {
     }
   }
 
-  async function saveConfig(): Promise<{ ok: boolean; detail?: string }> {
+  // restartKeys：保存成功但不会马上生效的环境变量名（后端 restart_required_keys），文案见 restartNotice.ts
+  async function saveConfig(): Promise<{ ok: boolean; detail?: string; restartKeys?: string[] }> {
     if (!isDirty.value || saving.value) return { ok: true }
     saving.value = true
     try {
@@ -254,7 +329,10 @@ export const useConfigStore = defineStore('config', () => {
         if (serviceId) changedServices.add(serviceId)
       }
       const payload = unflattenPayload(flat)
-      await api.config.save(payload as Record<string, unknown>)
+      const saved = await api.config.save(payload as Record<string, unknown>)
+      const restartKeys = Array.isArray(saved?.restart_required_keys)
+        ? saved.restart_required_keys.map(String)
+        : []
       // 重新拉取以同步后端规范化后的真实值（如 phantom 占位符等）
       await loadConfig()
       for (const serviceId of changedServices) {
@@ -263,7 +341,7 @@ export const useConfigStore = defineStore('config', () => {
         }
       }
       lastSavedAt.value = Date.now()
-      return { ok: true }
+      return { ok: true, restartKeys }
     } catch (err) {
       return { ok: false, detail: describeError(err) }
     } finally {
@@ -290,6 +368,18 @@ export const useConfigStore = defineStore('config', () => {
 
   function setActiveService(id: ServiceId): void {
     activeService.value = id
+  }
+
+  function applyHdhiveCheckinResults(results: HdhiveCheckinItem[]): void {
+    const byUser = new Map<string, HdhiveCheckinItem>()
+    for (const r of results ?? []) {
+      const username = String(r?.username ?? '')
+      if (username) byUser.set(username, r)
+    }
+    if (!byUser.size) return
+    const patched = new Map<object, object>()
+    original.hdhive_accounts = patchCheckinResults(original.hdhive_accounts, byUser, patched)
+    current.hdhive_accounts = patchCheckinResults(current.hdhive_accounts, byUser, patched)
   }
 
   function setServiceState(id: ServiceId, s: ServiceState): void {
@@ -373,6 +463,7 @@ export const useConfigStore = defineStore('config', () => {
     discard,
     setField,
     setActiveService,
+    applyHdhiveCheckinResults,
     setServiceState,
     getConfigSnapshot,
     applyImportedConfig,

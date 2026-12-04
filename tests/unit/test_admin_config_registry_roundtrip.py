@@ -226,3 +226,52 @@ def test_crawler_cd2_public_config_round_trip_masks_secrets() -> None:
 def test_cloud115_rapid_frontend_registry_removed_with_legacy_static() -> None:
     """SPA 迁移完成后, 旧 static/admin_config/ 已删除; 前端契约由 Vue 组件保证。"""
     assert not Path("static/admin_config/src/utils/fieldRegistry.js").exists()
+
+
+# 登记的 default 只在 settings 里取不到值时用来显示；和 Settings 的默认值不一致时，页面会显示一个实际并不生效的值。
+# FORWARD_BRIDGE_ALLOW_NO_TOKEN 在 Settings 里是 None（未设置），forward_bridge 把未设置当作允许，登记成 True 才和实际一致。
+_DEFAULT_EXEMPT = {"FORWARD_BRIDGE_ALLOW_NO_TOKEN"}
+
+
+def _normalize_default(value: object) -> object:
+    if value is None or value == "" or value == () or value == []:
+        return None
+    if isinstance(value, (list, tuple)):
+        return tuple(value)
+    return value
+
+
+def test_registry_defaults_match_settings_defaults() -> None:
+    from pydantic_core import PydanticUndefined
+
+    from settings.all import Settings
+
+    mismatches = []
+    for section, fields in FIELD_REGISTRY.items():
+        for name, field in fields.items():
+            if field.env_key in _DEFAULT_EXEMPT:
+                continue
+            info = Settings.model_fields.get(field.env_key)
+            assert info is not None, f"{section}.{name} 登记的 {field.env_key} 不是 Settings 字段"
+            settings_default = info.default_factory() if info.default_factory is not None else info.default
+            if settings_default is PydanticUndefined:
+                settings_default = None
+            if _normalize_default(settings_default) != _normalize_default(field.default):
+                mismatches.append((section, name, field.env_key, field.default, settings_default))
+
+    assert mismatches == []
+
+
+def test_emby_wait_interval_is_registered_and_publicly_projected() -> None:
+    # 横图回查的间隔原来只能改 .env；配置页的时间线按它画刻度，必须能在页面上看到和修改。
+    from services.admin_config.env_codec import AdminConfigEnvCodec
+    from services.admin_config.schema import DEFAULT_PUBLIC_CONFIG_FIELDS
+
+    field = FIELD_REGISTRY["settings"]["emby_wait_image_interval"]
+    assert field.env_key == "EMBY_WAIT_FOR_IMAGE_INTERVAL"
+    assert field.default == 3
+    assert field.restart_required is False
+    assert "emby_wait_image_interval" in DEFAULT_PUBLIC_CONFIG_FIELDS["settings"]
+
+    config = AdminConfigEnvCodec().build_public_config(SimpleNamespace(EMBY_WAIT_FOR_IMAGE_INTERVAL=5))
+    assert config["settings"]["emby_wait_image_interval"] == 5

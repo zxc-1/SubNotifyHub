@@ -3,6 +3,7 @@
 // 配置全量 envelope + 兼容 ok-shape
 
 import { useApi } from '@/composables/useApi'
+import type { RequestOptions } from '@/api/client'
 import { ApiError } from '@/api/errors'
 
 const PREFIX = '/admin/api/config'
@@ -49,6 +50,11 @@ function unwrap<T>(raw: unknown): T {
   return raw as T
 }
 
+function withQrDetail(payload: Cloud115QrPoll, message: string | undefined): Cloud115QrPoll {
+  if (payload.detail || payload.message || !message) return payload
+  return { ...payload, detail: message }
+}
+
 function toQrPollPayload(result: Cloud115QrPoll | Cloud115QrPollEnvelope): Cloud115QrPoll {
   if (
     result &&
@@ -59,7 +65,8 @@ function toQrPollPayload(result: Cloud115QrPoll | Cloud115QrPollEnvelope): Cloud
     const env = result as Cloud115QrPollEnvelope
     if (env.success === false) {
       const payload = env.error?.details?.payload
-      return payload ?? { status: -1, detail: env.error?.message ?? '扫码状态异常' }
+      if (payload) return withQrDetail(payload, env.error?.message)
+      return { status: -1, detail: env.error?.message ?? '扫码状态异常' }
     }
     return env.data ?? {}
   }
@@ -83,12 +90,17 @@ export type ServiceId =
 export type ServiceStatus = 'idle' | 'loading' | 'ok' | 'warn' | 'err'
 export type ServiceStateSource = 'manual' | 'auto' | 'edit'
 
+// 测试成功时记下的结构化事实（服务器名、版本、Bot 身份等），和状态一起持久化，
+// 刷新页面后概览卡仍能显示上次测试的结果。只允许标量值。
+export type ServiceFacts = Record<string, string | number | boolean | null>
+
 export interface ServiceState {
   status: ServiceStatus
   latency_ms?: number
   message?: string
   ts?: number
   source?: ServiceStateSource
+  facts?: ServiceFacts
 }
 
 export interface ConfigSnapshot {
@@ -96,21 +108,47 @@ export interface ConfigSnapshot {
   [key: string]: unknown
 }
 
+// services/admin_config/usecases.py AdminConfigSaveResult.to_response()
 export interface SaveResult {
-  flash?: { type?: string; message?: string }
+  flash?: { title?: string; body?: string }
+  // 保存成功、但要重启服务才生效的环境变量名（按字段登记表的 restart_required）
+  restart_required_keys?: string[]
   ignored_fields?: string[]
   [key: string]: unknown
 }
 
-// Emby
+// Emby（admin/routes_config.py test_emby_connection）
 export interface EmbyTestResult {
-  server?: { server_name?: string; version?: string }
+  server?: { server_name?: string; version?: string; id?: string }
   [key: string]: unknown
 }
 
-// Telegram
+// Telegram（getMe 结果已被路由拍平到顶层）
 export interface TelegramGetMe {
-  bot?: { username?: string; first_name?: string }
+  username?: string
+  first_name?: string
+  id?: number | string
+  can_join_groups?: boolean
+  supports_inline_queries?: boolean
+  [key: string]: unknown
+}
+
+// 115 Cookie 检查（services/cloud115/usecases.py _test_cookie_probe）
+export interface Cloud115TestResult {
+  uid?: string
+  downpath_count?: number
+  selected?: { name?: string; file_id?: string | number } | null
+  [key: string]: unknown
+}
+
+// 通知器自检（admin/routes_config.py config_test_notifier）
+export interface NotifierTestResult {
+  configured_types?: string[]
+  available_types?: string[]
+  queue_capacity?: number
+  concurrency?: number
+  dry_run?: boolean
+  parallel?: boolean
   [key: string]: unknown
 }
 
@@ -147,10 +185,21 @@ export interface Cloud115QrPollEnvelope {
   [key: string]: unknown
 }
 
-// HDHive
+// HDHive（admin/routes_hdhive.py；kind 见 tg_bot/features/hdhive/checkin.py）
+export interface HdhiveCheckinItem {
+  username?: string
+  ok?: boolean
+  kind?: string
+  message?: string
+  description?: string
+  points?: number | null
+  ts?: string
+  [key: string]: unknown
+}
+
 export interface HdhiveCheckinResult {
   ok?: boolean
-  results?: Array<{ username?: string; ok?: boolean; message?: string }>
+  results?: HdhiveCheckinItem[]
   [key: string]: unknown
 }
 
@@ -190,6 +239,24 @@ export interface ImportInput {
 
 // ============ 主 API 工厂 ============
 
+// ApiClient 默认 15 秒放弃；下面这些接口在后端可能要等更久，按后端最坏耗时放宽，免得把成功判成失败。
+export const CONFIG_TIMEOUTS = {
+  // /test/emby 先后请求 /Users 和 /System/Info/Public，各 12 秒（admin/routes_config.py）
+  emby: 30_000,
+  // /test/cloud115 用 CLOUD115_API_TIMEOUT_SEC，默认 30 秒
+  cloud115: 35_000,
+  // /test/mediahelp 没有 Token 时先登录，再请求订阅列表（15 秒）
+  mediahelp: 35_000,
+  // HDHive 单个账号要登录、找动作 ID、签到，每步 20 秒左右，失败还会重试
+  hdhiveAccount: 120_000,
+} as const
+
+// 全部账号逐个签到，账号之间间隔约 1.2 秒（services/hdhive/checkin_runner.py）；最多等 30 分钟。
+export function hdhiveCheckinTimeoutMs(accounts: number): number {
+  const n = Math.max(1, Math.trunc(accounts) || 1)
+  return Math.min(n * CONFIG_TIMEOUTS.hdhiveAccount + (n - 1) * 3_000, 30 * 60_000)
+}
+
 export function useConfigApi() {
   const api = useApi()
 
@@ -204,10 +271,19 @@ export function useConfigApi() {
     return s ? `?${s}` : ''
   }
 
-  const G = async <T>(path: string, params?: Record<string, unknown>): Promise<T> =>
-    unwrap<T>(await api.get<unknown>(`${PREFIX}${path}` + qs(params)))
-  const P = async <T>(path: string, body?: unknown, params?: Record<string, unknown>): Promise<T> =>
-    unwrap<T>(await api.post<unknown>(`${PREFIX}${path}` + qs(params), body ?? {}))
+  const G = async <T>(
+    path: string,
+    params?: Record<string, unknown>,
+    opts?: RequestOptions,
+  ): Promise<T> =>
+    unwrap<T>(await api.get<unknown>(`${PREFIX}${path}` + qs(params), undefined, opts))
+  const P = async <T>(
+    path: string,
+    body?: unknown,
+    params?: Record<string, unknown>,
+    opts?: RequestOptions,
+  ): Promise<T> =>
+    unwrap<T>(await api.post<unknown>(`${PREFIX}${path}` + qs(params), body ?? {}, opts))
 
   return {
     config: {
@@ -220,20 +296,30 @@ export function useConfigApi() {
     },
     tests: {
       emby(input: { url: string; key: string }) {
-        return P<EmbyTestResult>('/test/emby', input)
+        return P<EmbyTestResult>('/test/emby', input, undefined, {
+          timeoutMs: CONFIG_TIMEOUTS.emby,
+        })
+      },
+      // key 传空串时后端用已保存的 Key（表单里是脱敏值时）
+      tmdb(input: { key: string }) {
+        return P<{ message?: string }>('/test/tmdb', input)
       },
       cloud115() {
-        return G<{ ok?: boolean; message?: string }>('/test/cloud115')
+        return G<Cloud115TestResult>('/test/cloud115', undefined, {
+          timeoutMs: CONFIG_TIMEOUTS.cloud115,
+        })
       },
       mediahelp(input?: MediaHelpTestInput) {
-        if (input) return P<{ ok?: boolean; message?: string }>('/test/mediahelp', input)
-        return G<{ ok?: boolean; message?: string }>('/test/mediahelp')
+        const opts = { timeoutMs: CONFIG_TIMEOUTS.mediahelp }
+        if (input)
+          return P<{ ok?: boolean; message?: string }>('/test/mediahelp', input, undefined, opts)
+        return G<{ ok?: boolean; message?: string }>('/test/mediahelp', undefined, opts)
       },
       telegram(input?: { token?: string }) {
         return P<TelegramGetMe>('/test/telegram', input ?? {})
       },
       notifier() {
-        return G<{ ok?: boolean; message?: string }>('/test/notifier')
+        return G<NotifierTestResult>('/test/notifier')
       },
       webhook() {
         return G<{ ok?: boolean; message?: string }>('/test/webhook')
@@ -247,6 +333,8 @@ export function useConfigApi() {
         return G<Cloud115QrPoll>('/cloud115/qrcode/poll', { qid, qtoken })
       },
       // 返回业务 payload；兼容 ApiClient 已解开的成功响应与 success=false 的 details.payload。
+      // 后端 {ok:false, status, detail} 经信封中间件后，detail 被挪到 error.message，
+      // payload 里只剩 status，所以这里把 message 补回 detail，弹窗才能显示真实原因。
       async pollQrRaw(qid: string | number, qtoken: string): Promise<Cloud115QrPoll> {
         try {
           const result = await api.get<Cloud115QrPoll | Cloud115QrPollEnvelope>(
@@ -256,7 +344,7 @@ export function useConfigApi() {
         } catch (err) {
           if (err instanceof ApiError) {
             const payload = (err.details as { payload?: Cloud115QrPoll } | undefined)?.payload
-            if (payload) return payload
+            if (payload) return withQrDetail(payload, err.message)
           }
           throw err
         }
@@ -272,8 +360,15 @@ export function useConfigApi() {
       },
     },
     hdhive: {
-      runCheckin(input: { scope?: 'all' } | { username: string }) {
-        return unwrap<HdhiveCheckinResult>(api.post('/admin/api/hdhive/checkin/run', input ?? {}))
+      // 全部签到时传已保存的账号数，超时按账号数放宽
+      runCheckin(input: { scope?: 'all' } | { username: string }, opts?: { accounts?: number }) {
+        const timeoutMs =
+          'username' in input
+            ? CONFIG_TIMEOUTS.hdhiveAccount
+            : hdhiveCheckinTimeoutMs(opts?.accounts ?? 1)
+        return unwrap<HdhiveCheckinResult>(
+          api.post('/admin/api/hdhive/checkin/run', input ?? {}, { timeoutMs }),
+        )
       },
     },
     migration: {

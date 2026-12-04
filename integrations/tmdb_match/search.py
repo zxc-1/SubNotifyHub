@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import re
 import time
 from dataclasses import asdict, dataclass, field
@@ -33,6 +34,12 @@ _SEARCH_CACHE_VERSION = "search:v2"
 class _SearchProgress:
     successful_pages: int = 0
     errors: list[TmdbSearchError] = field(default_factory=list)
+
+
+def _api_key_fingerprint(api_key: str) -> str:
+    """Short hash of the API key for cache keys: a new key never reuses results (esp. empty ones) cached under the old key."""
+
+    return hashlib.sha256(api_key.encode("utf-8")).hexdigest()[:16]
 
 
 @dataclass(frozen=True)
@@ -682,6 +689,7 @@ async def _search_candidates_typed_via_tmdb(
         options.primary_lang.lower(),
         bool(options.enable_dual),
         int(options.max_pages),
+        _api_key_fingerprint(api_key),
     )
     db_key = db_cache_key(*cache_key)
     cached = await _read_cached_candidates(cache_key=cache_key, db_key=db_key, ttl_s=options.ttl_s, neg_ttl_s=options.neg_ttl_s, site=site)
@@ -800,6 +808,7 @@ async def search_candidates_multi_via_tmdb(
         options.primary_lang.lower(),
         bool(options.enable_dual),
         int(options.max_pages),
+        _api_key_fingerprint(api_key),
     )
     db_key = db_cache_key(*cache_key)
     cached = await _read_cached_candidates(cache_key=cache_key, db_key=db_key, ttl_s=options.ttl_s, neg_ttl_s=options.neg_ttl_s, site=site)

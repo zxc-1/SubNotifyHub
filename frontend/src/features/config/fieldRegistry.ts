@@ -14,6 +14,9 @@ export interface FieldMeta {
   service: ServiceId
   type: FieldType
   sensitive?: boolean
+  // 后端 Settings 是 str、前端按列表编辑的字段：提交时拼成逗号分隔字符串。
+  // 直接提交数组会被 codec 写成 JSON 字面量（如 ["telegram"]），严格重载失败后整体回滚。
+  submitAs?: 'csv'
 }
 
 export const FIELD_REGISTRY: Record<string, FieldMeta> = {
@@ -43,6 +46,12 @@ export const FIELD_REGISTRY: Record<string, FieldMeta> = {
     service: 'emby',
     type: 'number',
   },
+  settings_emby_wait_image_interval: {
+    group: 'settings',
+    field: 'emby_wait_image_interval',
+    service: 'emby',
+    type: 'number',
+  },
 
   // ===== TMDB =====
   settings_tmdb_api_key: {
@@ -51,6 +60,31 @@ export const FIELD_REGISTRY: Record<string, FieldMeta> = {
     service: 'tmdb',
     type: 'string',
     sensitive: true,
+  },
+  settings_tmdb_safe_early_stop: {
+    group: 'settings',
+    field: 'tmdb_safe_early_stop',
+    service: 'tmdb',
+    type: 'checkbox',
+  },
+  settings_tmdb_enable_external_id_recall: {
+    group: 'settings',
+    field: 'tmdb_enable_external_id_recall',
+    service: 'tmdb',
+    type: 'checkbox',
+  },
+  settings_tmdb_external_id_recall_timeout_sec: {
+    group: 'settings',
+    field: 'tmdb_external_id_recall_timeout_sec',
+    service: 'tmdb',
+    type: 'number',
+  },
+  // 后端是逗号分隔的 str（imdb_suggest,douban_suggest），前端也按字符串存取。
+  settings_tmdb_external_id_recall_providers: {
+    group: 'settings',
+    field: 'tmdb_external_id_recall_providers',
+    service: 'tmdb',
+    type: 'string',
   },
 
   // ===== Webhook =====
@@ -73,6 +107,12 @@ export const FIELD_REGISTRY: Record<string, FieldMeta> = {
     service: 'webhook',
     type: 'checkbox',
   },
+  settings_webhook_trusted_proxy_ips: {
+    group: 'settings',
+    field: 'webhook_trusted_proxy_ips',
+    service: 'webhook',
+    type: 'list',
+  },
 
   // ===== Notifier =====
   notifier_notifier_types: {
@@ -80,6 +120,7 @@ export const FIELD_REGISTRY: Record<string, FieldMeta> = {
     field: 'notifier_types',
     service: 'notifier',
     type: 'list',
+    submitAs: 'csv',
   },
   notifier_notifier_queue_size: {
     group: 'notifier',
@@ -556,6 +597,14 @@ export function flattenConfig(config: Record<string, unknown>): Record<string, u
   return out
 }
 
+function toSubmitValue(id: string, v: unknown): unknown {
+  if (FIELD_REGISTRY[id]?.submitAs !== 'csv' || !Array.isArray(v)) return v
+  return v
+    .map((item) => String(item ?? '').trim())
+    .filter(Boolean)
+    .join(',')
+}
+
 /** 把扁平 dirty payload 重新嵌成 { group: { field: 值 } } */
 export function unflattenPayload(
   flat: Record<string, unknown>,
@@ -565,7 +614,7 @@ export function unflattenPayload(
     const entry = ID_TO_ENTRY[id]
     if (!entry) continue
     if (!out[entry.group]) out[entry.group] = {}
-    out[entry.group][entry.field] = v
+    out[entry.group][entry.field] = toSubmitValue(id, v)
   }
   return out
 }

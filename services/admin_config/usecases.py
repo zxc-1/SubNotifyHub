@@ -9,7 +9,8 @@ from core.admin_settings import ENV_PATH
 from core.logging.admin_ops import log_fetch, log_ok, log_run, logger
 from core.storage import load_env_file, update_env_file
 from ports.settings_provider import get_settings, reload_settings, reload_settings_strict
-from services.admin_config.env_codec import AdminConfigEnvCodec
+from services.admin_config.env_codec import AdminConfigEnvCodec, hhmm_minutes
+from services.admin_config.field_registry import FIELD_REGISTRY
 from services.admin_config.hdhive_accounts import hdhive_accounts_for_export, parse_hdhive_accounts_raw
 from services.admin_config.schema import DEFAULT_EXPORT_CONFIG_FIELDS, DEFAULT_PUBLIC_CONFIG_FIELDS
 
@@ -260,6 +261,23 @@ class AdminConfigUsecase:
             changed_keys.append(env_key)
         return changes, changed_keys, unknown_fields
 
+    def _check_hdhive_window(self, payload: dict[str, Any]) -> None:
+        """随机窗口要求开始早于结束（不支持跨午夜）；只改了一端时，和当前生效的另一端比。"""
+        window_fields = ("checkin_random_window_start", "checkin_random_window_end")
+        incoming = {name: value for group, name, value in self.iter_payload_fields(payload) if group == "hdhive" and name in window_fields}
+        if not incoming:
+            return
+        settings = self.settings_provider()
+        minutes: list[int | None] = []
+        for name in window_fields:
+            field = FIELD_REGISTRY["hdhive"][name]
+            raw = incoming[name] if name in incoming else getattr(settings, field.env_key, None)
+            minutes.append(hhmm_minutes(field.default if raw is None else raw))
+        start, end = minutes
+        # 没改的那一端如果本来就不是 HH:MM，这里不替它报错，交给单字段校验和运行时提示。
+        if start is not None and end is not None and start >= end:
+            raise ValueError("hdhive.checkin_random_window_start")
+
     async def _persist_env_changes(self, changes: Mapping[str, str | None]) -> dict[str, Any] | None:
         try:
             persisted = bool(await _maybe_await(self.env_updater(changes, verify=True)))
@@ -381,6 +399,7 @@ class AdminConfigUsecase:
 
         try:
             changes, changed_keys, unknown_fields = self._collect_env_changes(payload=payload, old_env=old_env, user=user)
+            self._check_hdhive_window(payload)
         except ValueError as exc:
             return {"ok": False, "detail": f"invalid config value: {exc}"}
         if unknown_fields:

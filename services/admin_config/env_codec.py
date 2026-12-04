@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import ipaddress
 import json
-from typing import Any, Iterable, Mapping
+import re
+from typing import Any, Callable, Iterable, Mapping
 
 from core.secret_mask import mask_sensitive
+from crawler.scheduler.cron import validate_cron_expr
 from services.admin_config.field_registry import FIELD_REGISTRY, AdminConfigField
 from services.admin_config.schema import DEFAULT_PUBLIC_CONFIG_FIELDS
 
@@ -22,6 +24,48 @@ def _is_list_default(value: Any) -> bool:
 def _split_legacy_list(raw: str) -> list[str]:
     normalized = raw.replace("\n", ",").replace("\r", ",").replace(";", ",")
     return [part.strip().strip("\"'") for part in normalized.split(",") if part.strip().strip("\"'")]
+
+
+# HDHive 自动签到排期。planner 拿到无效值不会报保存失败，只会在运行时报错重试或停掉，所以保存时就拦下。
+# None 表示删除这一项、回到默认值，总是允许。
+_HHMM_RE = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")
+_HDHIVE_SCHEDULE_MODES = frozenset({"random", "cron"})
+
+
+def hhmm_minutes(raw: Any) -> int | None:
+    """严格的 HH:MM 转成当天的分钟数；不是 HH:MM 返回 None。"""
+    if not isinstance(raw, str):
+        return None
+    m = _HHMM_RE.match(raw.strip())
+    return int(m.group(1)) * 60 + int(m.group(2)) if m else None
+
+
+def _is_valid_schedule_mode(raw: Any) -> bool:
+    if raw is None:
+        return True
+    # 留空时 planner 按 random 处理
+    return isinstance(raw, str) and (not raw.strip() or raw.strip().lower() in _HDHIVE_SCHEDULE_MODES)
+
+
+def _is_valid_window_time(raw: Any) -> bool:
+    return raw is None or hhmm_minutes(raw) is not None
+
+
+def _is_valid_cron(raw: Any) -> bool:
+    if raw is None:
+        return True
+    if not isinstance(raw, str):
+        return False
+    # 留空时 planner 用默认的 5 9 * * *
+    return not raw.strip() or validate_cron_expr(raw)[0]
+
+
+_ENV_VALUE_VALIDATORS: dict[str, Callable[[Any], bool]] = {
+    "HDHIVE_CHECKIN_SCHEDULE_MODE": _is_valid_schedule_mode,
+    "HDHIVE_CHECKIN_RANDOM_WINDOW_START": _is_valid_window_time,
+    "HDHIVE_CHECKIN_RANDOM_WINDOW_END": _is_valid_window_time,
+    "HDHIVE_CHECKIN_CRON": _is_valid_cron,
+}
 
 
 class AdminConfigEnvCodec:
@@ -109,6 +153,9 @@ class AdminConfigEnvCodec:
         if field.env_key == "TG_BOT_ALLOWED_CHAT_IDS" and not self._is_valid_allowed_chat_ids_value(value):
             return f"{section}.{field_name}"
         if field.env_key in _IP_NETWORK_LIST_ENV_KEYS and not self._is_valid_ip_network_list(value, env_key=field.env_key):
+            return f"{section}.{field_name}"
+        validator = _ENV_VALUE_VALIDATORS.get(field.env_key)
+        if validator is not None and not validator(value):
             return f"{section}.{field_name}"
         return None
 

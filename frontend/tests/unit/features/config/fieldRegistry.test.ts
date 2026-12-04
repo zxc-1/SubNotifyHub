@@ -74,6 +74,7 @@ describe('fieldsForService', () => {
     expect(ids).toContain('settings_emby_api_key')
     expect(ids).toContain('settings_emby_wait_image')
     expect(ids).toContain('settings_emby_wait_image_max')
+    expect(ids).toContain('settings_emby_wait_image_interval')
   })
 })
 
@@ -186,6 +187,42 @@ describe('normalizeListFields', () => {
     const flat: Record<string, unknown> = { settings_emby_base_url: 'http://x' }
     normalizeListFields(flat)
     expect(flat['settings_emby_base_url']).toBe('http://x')
+  })
+})
+
+describe('submit formats follow backend Settings types', () => {
+  it('submits notifier_types as a comma-separated string because NOTIFIER_TYPES is str', () => {
+    // 提交数组会被 codec 写成字面量 ["telegram"]，严格重载失败后整体回滚。
+    expect(unflattenPayload({ notifier_notifier_types: ['telegram', 'dummy'] })).toEqual({
+      notifier: { notifier_types: 'telegram,dummy' },
+    })
+    expect(unflattenPayload({ notifier_notifier_types: [] })).toEqual({
+      notifier: { notifier_types: '' },
+    })
+  })
+
+  it('registers the backend-projected TMDB matching fields; providers stay a string', () => {
+    expect(FIELD_REGISTRY['settings_tmdb_safe_early_stop']?.service).toBe('tmdb')
+    expect(FIELD_REGISTRY['settings_tmdb_enable_external_id_recall']?.type).toBe('checkbox')
+    expect(FIELD_REGISTRY['settings_tmdb_external_id_recall_timeout_sec']?.type).toBe('number')
+    const flat = flattenConfig({
+      settings: { tmdb_external_id_recall_providers: 'imdb_suggest,douban_suggest' },
+    })
+    normalizeListFields(flat)
+    expect(flat['settings_tmdb_external_id_recall_providers']).toBe('imdb_suggest,douban_suggest')
+    expect(
+      unflattenPayload({ settings_tmdb_external_id_recall_providers: 'douban_suggest' }),
+    ).toEqual({ settings: { tmdb_external_id_recall_providers: 'douban_suggest' } })
+  })
+
+  it('registers webhook trusted proxy IPs as a list field of the webhook service', () => {
+    const flat = flattenConfig({ settings: { webhook_trusted_proxy_ips: '172.17.0.1' } })
+    normalizeListFields(flat)
+    expect(flat['settings_webhook_trusted_proxy_ips']).toEqual(['172.17.0.1'])
+    expect(serviceForFieldId('settings_webhook_trusted_proxy_ips')).toBe('webhook')
+    expect(unflattenPayload({ settings_webhook_trusted_proxy_ips: ['10.0.0.0/8'] })).toEqual({
+      settings: { webhook_trusted_proxy_ips: ['10.0.0.0/8'] },
+    })
   })
 })
 

@@ -77,7 +77,9 @@ def _parse_accounts_from_settings() -> List[HDHiveAccount]:
         biz.fail(
             "❌ HDHive 多账号解析失败：HDHIVE_ACCOUNTS 不是合法 JSON，无法执行签到。建议：检查是否为 JSON 数组格式。",
             配置项="HDHIVE_ACCOUNTS",
-            样例=(raw[:160] + ("…" if len(raw) > 160 else "")),
+            # 原文含账号密码，只记长度/类型
+            长度=len(raw),
+            错误类型=type(e).__name__,
             exc=e,
         )
         return []

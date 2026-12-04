@@ -90,6 +90,15 @@ describe('Forward / Rex shared subscription panel', () => {
     expect(wrapper.text()).toContain('反向代理')
   })
 
+  it('draws both clients and the upstream with their official app icons', async () => {
+    const { wrapper } = await mountPanel()
+    const brands = wrapper
+      .findAll('.fwd-topo [data-brand]')
+      .map((el) => el.attributes('data-brand'))
+
+    expect(brands).toEqual(['forward', 'rex', 'mediahelp'])
+  })
+
   it('explains the bound Rex account and session separately from Forward and callbacks', async () => {
     const { wrapper } = await mountPanel()
     const sections = wrapper.findAll('details')
@@ -216,6 +225,27 @@ describe('Forward / Rex shared subscription panel', () => {
     expect(wrapper.get('.fwd-test-result').text()).toContain('MediaHelp 连接正常')
     expect(wrapper.text()).toContain('缺少上游 Token 时会先登录')
     expect(wrapper.text()).toContain('不验证 Rex 登录会话或 Telegram 消息送达')
+  })
+
+  it('renders the forward_enabled master switch in the header so it can be turned back on', async () => {
+    const { wrapper, store } = await mountPanel({ forward_enabled: true })
+    const master = wrapper.get('.svc-panel-head [role="switch"]')
+
+    expect(master.attributes('aria-checked')).toBe('true')
+    await master.trigger('click')
+    expect(store.current.forward_enabled).toBe(false)
+    expect(store.dirtyByServiceMap.get('forward')).toBe(1)
+    expect(wrapper.text()).toContain('/forward/ping')
+  })
+
+  it('describes debug mode as exposing the sub-cache endpoint, not as extra logging', async () => {
+    const { wrapper } = await mountPanel()
+    const toggle = wrapper
+      .findAll('[role="switch"]')
+      .find((button) => button.text().includes('调试模式'))!
+
+    expect(toggle.text()).toContain('/forward/debug/sub-cache')
+    expect(toggle.text()).not.toContain('记录共享订阅流程的详细日志')
   })
 
   it('updates rail and change-preview names while preserving the forward group and secret masking', async () => {

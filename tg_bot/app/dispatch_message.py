@@ -425,11 +425,10 @@ async def authorize_message_user(*, chat_id: int, user_id: int, chat_type: str, 
     allowed_ids = normalize_allowed_user_ids(getattr(settings, "TG_BOT_ALLOWED_USER_IDS", None))
     if allowed_ids and (user_id in allowed_ids):
         return True
-    allow_preview = "(空)" if not allowed_ids else ",".join(str(x) for x in sorted(allowed_ids))
+    # 任何人私聊都会收到这条提示，不回显白名单
     tip = (
         "🚫 未授权，无法使用机器人入站功能。\n"
         f"你的 TG user_id：{user_id}\n"
-        f"当前允许的用户：{allow_preview}\n"
         "请在 UI 管理页 -> Telegram Bot -> 填入 TG_BOT_ALLOWED_USER_IDS 并保存。\n"
         "如需启用/禁用入站，可在 UI 切换 TG_BOT_INBOUND_ENABLED。"
     )

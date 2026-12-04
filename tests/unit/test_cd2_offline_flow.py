@@ -7,6 +7,10 @@ import pytest
 from integrations import cd2_client, cd2_offline_flow
 
 
+async def _already_connected() -> None:
+    return None
+
+
 @pytest.mark.asyncio
 async def test_add_offline_cloudapi_accepts_sync_add_response() -> None:
     class CloudApi:
@@ -18,7 +22,7 @@ async def test_add_offline_cloudapi_accepts_sync_add_response() -> None:
     client = SimpleNamespace(
         cfg=SimpleNamespace(mode="cloudapi", default_dir="", auto_mkdir=False),
         _client=CloudApi(),
-        _ensure=lambda: None,
+        aconnect=_already_connected,
     )
 
     out = await cd2_offline_flow.add_offline(

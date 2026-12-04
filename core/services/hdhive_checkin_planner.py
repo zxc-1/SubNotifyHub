@@ -53,12 +53,14 @@ class HDHiveCheckinPlanner:
             cron_expr = str(getattr(settings, "HDHIVE_CHECKIN_CRON", "") or "").strip() or "5 9 * * *"
             ok, err = self._validate_cron_expr(cron_expr)
             if not ok:
+                # 不退出循环：配置页改对之后，下一次重试就按新的 Cron 排期，不用重启。
                 self._logger.warn(
-                    "⚠️ HDHive 自动签到 cron 无效：将禁用本轮服务。请修复 cron 或改用随机模式。",
+                    "⚠️ HDHive 自动签到 cron 无效：本轮不签到，10 分钟后按最新配置重试。建议：在配置页修正 cron 或改用随机模式。",
                     cron=cron_expr,
                     error=err,
                 )
-                return HDHiveCheckinPlan(mode=mode, should_continue_loop=False, should_execute=False)
+                stopped = await self._wait_backoff(seconds=600)
+                return HDHiveCheckinPlan(mode=mode, should_continue_loop=not stopped, should_execute=False)
 
             try:
                 next_run_at = self._next_run_after(cron_expr, after=now)

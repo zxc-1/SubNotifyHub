@@ -507,6 +507,10 @@ async def _stop_worker(app: FastAPI, bag: Any) -> None:
         bag.forward_bridge_enqueue = None
 
 
+# Docker 默认 10 秒后强杀；留出余量给后面的关闭步骤。到点还没发完的组记死信。
+_NOTIFIER_FLUSH_TIMEOUT_SEC = 8.0
+
+
 async def _shutdown_netdisk_rapid_runtime(app: FastAPI, bag: Any) -> None:
     from tg_bot.features.rapid.service import set_rapid_facade_provider
 
@@ -552,10 +556,11 @@ async def _shutdown_task_registry(app: FastAPI, bag: Any) -> None:
 
 
 async def _close_notifier(app: FastAPI, bag: Any) -> None:
+    """把聚合器里还在等窗口的组发出去；必须在 worker 停止之后、task_registry 关闭之前。"""
     notifier = getattr(app.state, "notifier", None) or getattr(bag, "notifier", None)
     close = getattr(notifier, "aclose", None)
     if callable(close):
-        await close()
+        await close(timeout=_NOTIFIER_FLUSH_TIMEOUT_SEC)
 
 
 async def _close_recent_store(app: FastAPI, bag: Any) -> None:
