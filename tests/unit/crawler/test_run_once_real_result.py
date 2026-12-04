@@ -99,6 +99,28 @@ async def test_run_once_reports_the_run_is_still_going_while_workers_hold_the_re
 
 
 @pytest.mark.asyncio
+async def test_run_once_hitting_its_time_budget_reports_the_run_unfinished(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """run bdaa3f01 那种：第一个作业就把时间上限用完，剩下的作业还在排队，这一轮没跑完。"""
+    pool = await _pool(tmp_path)
+    picked = _wire(monkeypatch, pool, jobs=["pending", "pending", "pending"], saved_per_job=270)
+    # 上限留够建 run、规划作业的时间（CI 慢机器上也到不了），第一个作业跑完时一定超过
+    monkeypatch.setenv("CRAWLER_RUN_ONCE_MAX_SECONDS", "0.5")
+    slow_run_job = crawler_runtime.run_job
+
+    async def _slow(pool_: Any, job: Any, ctx: Any) -> dict[str, Any]:
+        await asyncio.sleep(0.6)
+        return await slow_run_job(pool_, job, ctx)
+
+    monkeypatch.setattr(crawler_runtime, "run_job", _slow)
+
+    result = await crawler_runtime.run_plan_once(_WORKERS_ON, plan_id="p1")
+
+    assert (len(picked), result["stop_reason"], result["run_status"]) == (1, "budget_time", "running")
+    summary = result["run_summary"]
+    assert (summary["jobs_done"], summary["jobs_pending"], summary["saved"]) == (1, 2, 270)
+
+
+@pytest.mark.asyncio
 async def test_run_once_reports_the_finished_run_with_its_saved_items(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     pool = await _pool(tmp_path)
     _wire(monkeypatch, pool, jobs=["pending", "pending"], saved_per_job=3)
