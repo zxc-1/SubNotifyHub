@@ -8,12 +8,15 @@ import { useAppStore } from '@/stores/app'
 import { useTheme } from '@/composables/useTheme'
 import { useCmdPalette } from '@/composables/useCmdPalette'
 import { useAuthApi } from '@/features/auth/api'
+import { topTabs } from '@/features/media/mediaNav'
+import { useMediaCapabilities } from '@/stores/mediaCapabilities'
 import SkinIcon from '@/components/SkinIcon.vue'
 import Icon from '@/components/Icon.vue'
 
 const route = useRoute()
 const auth = useAuthStore()
 const appStore = useAppStore()
+const mediaCaps = useMediaCapabilities()
 const { theme, toggleTheme, skin, toggleSkin } = useTheme()
 const cmd = useCmdPalette()
 const authApi = useAuthApi()
@@ -33,6 +36,8 @@ let tid: ReturnType<typeof setInterval> | undefined
 onMounted(() => {
   tid = setInterval(() => (now.value = new Date()), 60_000)
   document.addEventListener('click', onDocClick)
+  // 原生媒体后端可用时顶栏换成「媒体 / 任务」；不可用（含后端没有这组接口）时保持原样
+  void mediaCaps.load()
 })
 onBeforeUnmount(() => {
   if (tid) clearInterval(tid)
@@ -70,23 +75,7 @@ const syncLabel = computed(() => {
   return `已同步 · ${Math.floor(min / 60)} 小时前`
 })
 
-const TABS = [
-  {
-    to: '/dashboard',
-    label: '首页',
-    match: (p: string) => p === '/' || p === '/dashboard' || p === '/admin',
-  },
-  {
-    to: '/admin/dedup',
-    label: '媒体管理',
-    match: (p: string) =>
-      p.startsWith('/admin/dedup') ||
-      p.startsWith('/admin/rapid') ||
-      p.startsWith('/admin/hotlist'),
-  },
-  { to: '/admin/crawler', label: 'NSFW', match: (p: string) => p.startsWith('/admin/crawler') },
-  { to: '/admin/config', label: '配置', match: (p: string) => p.startsWith('/admin/config') },
-] as const
+const tabs = computed(() => topTabs(mediaCaps.available))
 
 function isActive(match: (p: string) => boolean): boolean {
   return match(route.path)
@@ -165,7 +154,7 @@ async function logout(e: Event): Promise<void> {
 
       <nav id="mainNav" class="nav" :class="{ open: navOpen }" aria-label="主导航">
         <router-link
-          v-for="t in TABS"
+          v-for="t in tabs"
           :key="t.to"
           :to="t.to"
           :class="{ active: isActive(t.match) }"

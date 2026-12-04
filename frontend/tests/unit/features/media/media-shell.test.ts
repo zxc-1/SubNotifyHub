@@ -1,7 +1,8 @@
 // 媒体管理共享外壳：大号模块 tab 兼作页面标题，热榜追加二级分段，actions / stats 由各页注入。
 
-import { describe, expect, it, vi } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
 import { ref } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 
@@ -12,21 +13,82 @@ vi.mock('@/features/media/useMediaActivity', () => ({
   useMediaActivity: () => ({ rapid: activityRapid, refresh }),
 }))
 
+// 原生媒体后端能力表；默认没有原生后端（接口 404），导航保持原样
+const capabilities = vi.fn()
+vi.mock('@/api/media/system', () => ({
+  tryUseMediaSystemApi: () => ({ capabilities }),
+}))
+
 const { default: MediaShell } = await import('@/features/media/components/MediaShell.vue')
+const { ApiError } = await import('@/api/errors')
 
 const Stub = { template: '<div />' }
 
-async function mountAt(path: string, props: Record<string, unknown> = {}, slots: Record<string, string> = {}) {
+async function mountAt(
+  path: string,
+  props: Record<string, unknown> = {},
+  slots: Record<string, string> = {},
+) {
   const router = createRouter({
     history: createMemoryHistory(),
-    routes: ['/admin/dedup', '/admin/dedup/monitor', '/admin/hotlist', '/admin/hotlist/builtins', '/admin/hotlist/defaults', '/admin/rapid'].map(
-      (p) => ({ path: p, component: Stub }),
-    ),
+    routes: [
+      '/admin/dedup',
+      '/admin/dedup/monitor',
+      '/admin/hotlist',
+      '/admin/hotlist/builtins',
+      '/admin/hotlist/defaults',
+      '/admin/rapid',
+      '/admin/tasks',
+    ].map((p) => ({ path: p, component: Stub })),
   })
   await router.push(path)
   await router.isReady()
-  return mount(MediaShell, { props, slots, global: { plugins: [router] } })
+  const wrapper = mount(MediaShell, { props, slots, global: { plugins: [router] } })
+  await flushPromises()
+  return wrapper
 }
+
+beforeEach(() => {
+  setActivePinia(createPinia())
+  activityRapid.value = false
+  capabilities.mockReset()
+  capabilities.mockRejectedValue(new ApiError('Not Found', 404, 'NOT_FOUND'))
+})
+
+describe('MediaShell · 原生后端可用', () => {
+  beforeEach(() => {
+    capabilities.mockResolvedValue({ enabled: true, subscription_backend: 'native', features: {} })
+  })
+
+  it('媒体组：榜单 / 重复清理 / 入库监控，榜单二级分段改名', async () => {
+    const wrapper = await mountAt('/admin/hotlist/builtins')
+    expect(wrapper.findAll('.media-tabs-primary a').map((t) => t.text())).toEqual([
+      '榜单',
+      '重复清理',
+      '入库监控',
+    ])
+    expect(wrapper.find('.media-tabs-primary').attributes('aria-label')).toBe('媒体')
+    expect(wrapper.findAll('.media-subnav a').map((t) => t.text())).toEqual([
+      '已订榜单',
+      '发现榜单',
+      '默认规则',
+    ])
+  })
+
+  it('任务组：任务中心 / 秒传；秒传的进行中小圆点照旧', async () => {
+    activityRapid.value = true
+    const wrapper = await mountAt('/admin/rapid', { live: { tasks: true } })
+    const tabs = wrapper.findAll('.media-tabs-primary a')
+    expect(tabs.map((t) => t.text().replace('有进行中的任务', '').trim())).toEqual([
+      '任务中心',
+      '秒传',
+    ])
+    expect(wrapper.find('.media-tabs-primary').attributes('aria-label')).toBe('任务')
+    expect(tabs[0].find('.media-tab-live').exists()).toBe(true)
+    expect(tabs[1].find('.media-tab-live').exists()).toBe(true)
+    expect(wrapper.find('.media-tabs-primary a[aria-current="page"]').text()).toContain('秒传')
+  })
+})
 
 describe('MediaShell', () => {
   it('四个模块 tab 在 .media-tabs-primary 里，当前模块带 aria-current', async () => {
@@ -53,10 +115,14 @@ describe('MediaShell', () => {
   it('有进行中的任务时对应 tab 带呼吸点和读屏文字', async () => {
     const wrapper = await mountAt('/admin/dedup', { live: { rapid: true } })
 
-    const rapidTab = wrapper.findAll('.media-tabs-primary a').find((t) => t.text().startsWith('秒传任务'))!
+    const rapidTab = wrapper
+      .findAll('.media-tabs-primary a')
+      .find((t) => t.text().startsWith('秒传任务'))!
     expect(rapidTab.find('.media-tab-live').exists()).toBe(true)
     expect(rapidTab.find('.sr-only').text()).toBe('有进行中的任务')
-    const dedupTab = wrapper.findAll('.media-tabs-primary a').find((t) => t.text().startsWith('重复清理'))!
+    const dedupTab = wrapper
+      .findAll('.media-tabs-primary a')
+      .find((t) => t.text().startsWith('重复清理'))!
     expect(dedupTab.find('.media-tab-live').exists()).toBe(false)
     activityRapid.value = false
   })
@@ -67,7 +133,9 @@ describe('MediaShell', () => {
     const wrapper = await mountAt('/admin/hotlist')
 
     expect(refresh).toHaveBeenCalledTimes(1)
-    const rapidTab = wrapper.findAll('.media-tabs-primary a').find((t) => t.text().startsWith('秒传任务'))!
+    const rapidTab = wrapper
+      .findAll('.media-tabs-primary a')
+      .find((t) => t.text().startsWith('秒传任务'))!
     expect(rapidTab.find('.media-tab-live').exists()).toBe(true)
   })
 
@@ -83,7 +151,10 @@ describe('MediaShell', () => {
     const wrapper = await mountAt(
       '/admin/rapid',
       {},
-      { actions: '<button class="x-action">新建转存</button>', stats: '<div class="x-stats">17</div>' },
+      {
+        actions: '<button class="x-action">新建转存</button>',
+        stats: '<div class="x-stats">17</div>',
+      },
     )
 
     expect(wrapper.find('.media-head-actions .x-action').exists()).toBe(true)

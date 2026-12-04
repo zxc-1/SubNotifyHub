@@ -3,9 +3,10 @@ import { createPinia, setActivePinia } from 'pinia'
 import { ApiError, NetworkError } from '@/api/errors'
 
 const mockApi = { capabilities: vi.fn() }
+let injected: typeof mockApi | null = mockApi
 
 vi.mock('@/api/media/system', () => ({
-  useMediaSystemApi: () => mockApi,
+  tryUseMediaSystemApi: () => injected,
 }))
 
 const { useMediaCapabilities } = await import('@/stores/mediaCapabilities')
@@ -33,7 +34,16 @@ describe('mediaCapabilities', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     mockApi.capabilities.mockReset()
+    injected = mockApi
     vi.useRealTimers()
+  })
+
+  it('没有注入 ApiClient（只挂组件的单测）时记为不可用，不报错', async () => {
+    injected = null
+    const store = useMediaCapabilities()
+    await store.load()
+    expect(store.status).toBe('unavailable')
+    expect(store.reason).toBe('NO_API_CLIENT')
   })
 
   it('enabled=true 时可用，能按名字（含嵌套）查 feature', async () => {

@@ -1,6 +1,8 @@
 // api/media/system.ts —— 原生媒体后端的能力、健康、全局配置和队列接口
 // 后端：admin/routes_media_system.py，挂在 /api/media（不带 /admin 前缀）。
-import { useApi } from '@/composables/useApi'
+import { hasInjectionContext, inject } from 'vue'
+import type { ApiClient } from '@/api/client'
+import { API_KEY, useApi } from '@/composables/useApi'
 import type { CapabilitiesView, ConfigView, HealthView, QueueView } from '@/types/media'
 import { createIntent, sendIntent, type WriteIntent } from './request'
 
@@ -11,8 +13,9 @@ export interface QueuePatch {
   scheduler_paused?: boolean
 }
 
-export function useMediaSystemApi() {
-  const api = useApi()
+export type MediaSystemApi = ReturnType<typeof mediaSystemApi>
+
+export function mediaSystemApi(api: ApiClient) {
   return {
     capabilities(signal?: AbortSignal): Promise<CapabilitiesView> {
       return api.get<CapabilitiesView>(`${MEDIA_API}/capabilities`, undefined, {
@@ -52,4 +55,17 @@ export function useMediaSystemApi() {
       return sendIntent(api, intent)
     },
   }
+}
+
+export function useMediaSystemApi(): MediaSystemApi {
+  return mediaSystemApi(useApi())
+}
+
+/**
+ * 能力表这类「顶栏、页头都会用」的地方用它：没有注入 ApiClient 时（只挂了组件的单测）
+ * 返回 null，调用方把原生后端记为不可用，界面保持原样。
+ */
+export function tryUseMediaSystemApi(): MediaSystemApi | null {
+  const client = hasInjectionContext() ? inject(API_KEY, null) : null
+  return client ? mediaSystemApi(client) : null
 }

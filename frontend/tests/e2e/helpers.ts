@@ -58,7 +58,10 @@ export async function authAndMock(page: Page) {
     route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify({ success: true, data: { items: [], next_cursor: null, status_counts: {} } }),
+      body: JSON.stringify({
+        success: true,
+        data: { items: [], next_cursor: null, status_counts: {} },
+      }),
     }),
   )
 
@@ -258,4 +261,15 @@ export async function authAndMock(page: Page) {
 
   await page.route('**/admin/api/**', handleMockedApi)
   await page.route('**/admin/crawler/api/**', handleMockedApi)
+
+  // 原生媒体后端默认「没部署」：顶栏和媒体页头每页都会读 /api/media/capabilities，
+  // 未 mock 时会穿透到本机真后端（若在跑）→ 401 → 前端误登出。需要原生后端的 spec
+  // 在 authAndMock 之后用 mockNativeMedia() 或自己的 page.route 覆盖（后注册者优先）。
+  await page.route('**/api/media/**', async (route) =>
+    route.fulfill({
+      status: 404,
+      contentType: 'application/json',
+      body: JSON.stringify({ success: false, error: { code: 'NOT_FOUND', message: 'Not Found' } }),
+    }),
+  )
 }

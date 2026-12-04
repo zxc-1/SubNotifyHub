@@ -4,7 +4,7 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import { ApiError } from '@/api/errors'
-import { useMediaSystemApi } from '@/api/media/system'
+import { tryUseMediaSystemApi } from '@/api/media/system'
 import type { CapabilitiesView, FeatureView } from '@/types/media'
 
 export type NativeStatus = 'unknown' | 'loading' | 'available' | 'unavailable'
@@ -12,7 +12,7 @@ export type NativeStatus = 'unknown' | 'loading' | 'available' | 'unavailable'
 const CACHE_MS = 60_000
 
 export const useMediaCapabilities = defineStore('mediaCapabilities', () => {
-  const api = useMediaSystemApi()
+  const api = tryUseMediaSystemApi()
   const status = ref<NativeStatus>('unknown')
   const data = ref<CapabilitiesView | null>(null)
   /** 不可用的原因：NOT_DEPLOYED、MEDIA_WORKFLOWS_DISABLED、NETWORK、HTTP_<状态码> 或后端错误码 */
@@ -36,6 +36,11 @@ export const useMediaCapabilities = defineStore('mediaCapabilities', () => {
   }
 
   async function fetchCapabilities(): Promise<void> {
+    if (!api) {
+      status.value = 'unavailable'
+      reason.value = 'NO_API_CLIENT'
+      return
+    }
     try {
       const caps = await api.capabilities()
       data.value = caps
