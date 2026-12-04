@@ -249,9 +249,11 @@ async def tg_send_message(
     return await _tg_send_message(chat_id, text, reply_markup=reply_markup)
 
 
-async def tg_answer_callback(callback_query_id: str, text: TextLike) -> None:
+async def tg_answer_callback(callback_query_id: str, text: TextLike, show_alert: bool = False) -> None:
     from .telegram_send_ops import tg_answer_callback as _tg_answer_callback
 
+    if show_alert:
+        return await _tg_answer_callback(callback_query_id, text, show_alert=True)
     return await _tg_answer_callback(callback_query_id, text)
 
 

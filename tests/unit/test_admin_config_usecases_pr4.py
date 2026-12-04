@@ -704,6 +704,65 @@ async def test_save_unified_config_rejects_invalid_value_when_strict_reload_fail
     ]
 
 
+def _real_env_usecase() -> AdminConfigUsecase:
+    """读写测试自己的 .env、用真的 Settings 严格重载。"""
+    from core.runtime_env import get_env_path
+    from core.storage import load_env_file, update_env_file
+    from ports.settings_provider import get_settings, reload_settings, reload_settings_strict
+
+    return AdminConfigUsecase(
+        settings_provider=get_settings,
+        env_loader=lambda: load_env_file(get_env_path()),
+        env_updater=lambda changes, verify: update_env_file(changes, verify=verify),
+        reload_settings_fn=reload_settings,
+        strict_reload_settings_fn=reload_settings_strict,
+        config_key_mapping=build_env_key_mapping(),
+        codec=AdminConfigEnvCodec(),
+        restart_keys_resolver=lambda changed_keys: [],
+    )
+
+
+@pytest.mark.asyncio
+async def test_save_names_the_field_that_settings_rejected_on_reload() -> None:
+    # 单字段校验放过、Settings 严格重载才拒绝的值：报错要点名字段，前端才能切过去聚焦，而不是原样显示 pydantic 报错
+    from core.runtime_env import get_env_path
+    from core.storage import load_env_file
+
+    uc = _real_env_usecase()
+    # 队列容量 Settings 要求 >= 10，单字段校验不管
+    assert uc.codec.validate_field_value(section="notifier", field_name="notifier_queue_size", value=1) is None
+    result = await uc.save_unified_config({"notifier": {"notifier_queue_size": 1}}, app=None, user="admin")
+
+    assert result == {"ok": False, "detail": "invalid config value: notifier.notifier_queue_size"}
+    # 照旧回滚：没写进去
+    assert "NOTIFIER_MAX_QUEUE_SIZE" not in load_env_file(get_env_path())
+
+
+@pytest.mark.asyncio
+async def test_save_names_the_changed_field_before_an_old_bad_value() -> None:
+    # .env 里原本就有一个坏值（队列容量），这次又改坏了并发数：先点名这次改的
+    from core.storage import update_env_file
+
+    update_env_file({"NOTIFIER_MAX_QUEUE_SIZE": "1"}, verify=True)
+
+    result = await _real_env_usecase().save_unified_config({"notifier": {"notifier_concurrency": 0}}, app=None, user="admin")
+
+    assert result == {"ok": False, "detail": "invalid config value: notifier.notifier_concurrency"}
+
+
+@pytest.mark.asyncio
+async def test_save_keeps_the_raw_reason_when_the_rejected_key_is_not_on_the_config_page() -> None:
+    from core.storage import update_env_file
+
+    update_env_file({"HOTLIST_POLL_INTERVAL_SEC": "1"}, verify=True)
+
+    result = await _real_env_usecase().save_unified_config({"notifier": {"notifier_concurrency": 2}}, app=None, user="admin")
+
+    # 配置页上没有这一项，没法定位：原样给出原因
+    assert result["ok"] is False
+    assert "配置校验失败" in result["detail"] and "HOTLIST_POLL_INTERVAL_SEC" in result["detail"]
+
+
 @pytest.mark.asyncio
 async def test_save_unified_config_supports_legacy_runtime_applicator_signature() -> None:
     applied: list[tuple[object, object]] = []

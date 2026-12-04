@@ -26,6 +26,30 @@ biz = get_biz_logger(__name__)
 T = TypeVar("T")
 _DEPS = None
 
+# 提交 / 取消删掉待选记录后记 30 分钟「已处理」（进程内），和待选记录的清理时长一致（cleanup_pending 默认 1800 秒）。
+# 之后晚到的点击（连点，轮询模式排在后面的那下）只回一句，不再把进度消息或「❌ 已取消」改成「已过期」。
+_HANDLED_TTL_SECONDS = 1800.0
+_HANDLED: Dict[str, float] = {}
+_HANDLED_ANSWER = "已处理过，无需再点"
+_monotonic = time.monotonic
+
+
+def _mark_handled(token: str) -> None:
+    now = _monotonic()
+    for stale in [t for t, at in _HANDLED.items() if now - at > _HANDLED_TTL_SECONDS]:
+        _HANDLED.pop(stale, None)
+    _HANDLED[token] = now
+
+
+def _was_handled(token: str) -> bool:
+    at = _HANDLED.get(token)
+    return at is not None and _monotonic() - at <= _HANDLED_TTL_SECONDS
+
+
+def reset_handled_choices() -> None:
+    """清空「已处理」记录（测试隔离用）。"""
+    _HANDLED.clear()
+
 
 def _deps():
     global _DEPS
@@ -157,7 +181,7 @@ def _sig_eq(left: str, right: str) -> bool:
 
 
 async def parse_and_authorize_callback(cb: Dict[str, Any]) -> SharePickCallbackContext | None:
-    """Parse callback payload and ACK Telegram spinner as early as possible."""
+    """Parse callback payload; the tap is answered after the pending choice is checked (see _with_pending_choice)."""
 
     data = str(cb.get("data") or "").strip()
     callback_id = str(cb.get("id") or "").strip()
@@ -206,22 +230,26 @@ async def parse_and_authorize_callback(cb: Dict[str, Any]) -> SharePickCallbackC
         )
         return None
 
-    # M2: cancel(x)/correction(e) 是瞬时操作，随后消息即被编辑成结果，
-    # 早 ACK 只需停 spinner（空文案不弹 toast），不再误报“处理中…”；
+    # 应答放到查过待选记录以后（_with_pending_choice / 索引无效）：Telegram 每次点击只认第一次应答，
+    # 先回了「处理中」就没法再告诉别人「无权限」、告诉晚到的点击「已处理过」。
+    return ctx
+
+
+def _ack_text(ctx: SharePickCallbackContext) -> str:
+    # M2: cancel(x)/correction(e) 是瞬时操作，随后消息即被编辑成结果，应答只需停 spinner（空文案不弹 toast）；
     # commit 是长耗时后台任务，保留“已收到，处理中…”提示。
-    ack_text = "已收到，处理中…" if ctx.action not in ("x", "e") else ""
-    try:
-        await _deps().tg_answer_callback(ctx.callback_id, ack_text)
-    except Exception:
+    return "已收到，处理中…" if ctx.action not in ("x", "e") else ""
+
+
+async def _answer_tap(ctx: SharePickCallbackContext, text: str, *, show_alert: bool = False) -> None:
+    deps = _deps()
+    pending = deps.tg_answer_callback(ctx.callback_id, text, True) if show_alert else deps.tg_answer_callback(ctx.callback_id, text)
+    if not await _await_best_effort(pending, site="tg_bot/share_callbacks:answer"):
         biz.detail(
-            "ℹ️ [选择项]ACK 失败：无法及时响应 Telegram 回调（按钮可能转圈）。"
-            "可能原因：TG 出站网络异常/429/Token 无效。影响：不影响后台任务执行，但用户体验变差。",
+            "ℹ️ [选择项]ACK 失败：无法响应 Telegram 回调（按钮可能转圈）。可能原因：TG 出站网络异常/429/Token 无效。影响：不影响后台任务执行，但用户体验变差。",
             chat_id=ctx.chat_id,
             message_id=ctx.message_id,
-            exc_info=True,
         )
-
-    return ctx
 
 
 async def _with_pending_choice(
@@ -241,12 +269,17 @@ async def _with_pending_choice(
         await asyncio.to_thread(_deps().init_db)
         item = await asyncio.to_thread(_deps().get_pending_choice, ctx.token)
         if not item:
+            if _was_handled(ctx.token):
+                # 这条选择刚提交 / 取消过：只回一句，不动消息（上面是进度或「❌ 已取消」）
+                await _answer_tap(ctx, _HANDLED_ANSWER)
+                return None
             biz.info(
                 f"ℹ️ [选择项]{action_label}：pending 不存在（可能已过期/已处理）",
                 chat_id=ctx.chat_id,
                 message_id=ctx.message_id,
                 token_hash=_hash10(ctx.token),
             )
+            await _answer_tap(ctx, "该选择已过期或已处理")
             # H8: 过期/已处理时给用户可见反馈，而非静默清键盘（点了没反应的死路）。
             await _await_best_effort(
                 _deps().tg_edit_message_kb(
@@ -260,20 +293,21 @@ async def _with_pending_choice(
             return None
 
         if int(item.get("chat_id") or 0) != ctx.chat_id or int(item.get("user_id") or 0) != ctx.user_id:
-            await _await_best_effort(
-                _deps().tg_edit_message_kb(ctx.chat_id, ctx.message_id, "❌ 无权限", reply_markup={"inline_keyboard": []}),
-                site=f"tg_bot/share_callbacks:{action_name}_unauthorized:edit",
-            )
+            # 别人点的：只弹窗，不碰发起人的候选消息（以前改成「❌ 无权限」并清掉按钮，发起人就没法再选了）
+            await _answer_tap(ctx, "无权限：只有发起人能选择", show_alert=True)
             return None
 
+        await _answer_tap(ctx, _ack_text(ctx))
         return await worker(dict(item))
 
     if guard_ttl_sec is None:
         return await _load_and_run()
 
-    guard_key = f"sharepick_{action_name}:{ctx.chat_id}:{ctx.message_id}:{ctx.token}"
+    # 取消和提交共用一把锁：同一条候选消息只能先执行一个（以前各拿各的锁，webhook 并发时取消了照样订阅）
+    guard_key = f"sharepick:{ctx.chat_id}:{ctx.message_id}:{ctx.token}"
     async with CALLBACK_GUARD.guard(guard_key, ttl_sec=guard_ttl_sec) as ok:
         if not ok:
+            await _answer_tap(ctx, "处理中，请勿重复点击")
             return None
         return await _load_and_run()
 
@@ -298,6 +332,7 @@ def _build_correction_text(candidates: list[Any]) -> str:
 async def handle_cancel_action(ctx: SharePickCallbackContext) -> None:
     async def _delete_pending(token: str) -> None:
         await asyncio.to_thread(_deps().delete_pending_choice, token)
+        _mark_handled(token)
 
     async def _edit_message(chat_id: int, message_id: int, text: str, reply_markup: dict[str, Any] | None) -> None:
         await _await_best_effort(
@@ -362,6 +397,7 @@ async def prepare_commit_context(ctx: SharePickCallbackContext, index: int, item
         return None
 
     await asyncio.to_thread(_deps().delete_pending_choice, ctx.token)
+    _mark_handled(ctx.token)
     item_snapshot = dict(item)
     share_code = str(item_snapshot.get("share_code") or "").strip()
     job_id = _new_job_id()
@@ -412,6 +448,7 @@ async def handle_commit_action(ctx: SharePickCallbackContext) -> None:
             chat_id=route_ctx.chat_id,
             message_id=route_ctx.message_id,
         )
+        await _answer_tap(route_ctx, "参数错误")
         await _await_best_effort(
             _deps().tg_edit_message_kb(
                 route_ctx.chat_id,

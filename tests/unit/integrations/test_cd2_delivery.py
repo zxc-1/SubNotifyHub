@@ -16,7 +16,7 @@ from clouddrive.proto import CloudDrive_pb2 as pb2
 from clouddrive.proto import CloudDrive_pb2_grpc as pb2_grpc
 
 from integrations import cd2_transport
-from integrations.cd2_client import Cd2Client, Cd2Config, Cd2Error
+from integrations.cd2_client import Cd2Client, Cd2Config, Cd2Error, Cd2RpcError
 
 BTIH = "0123456789abcdef0123456789abcdef01234567"
 MAGNET = f"magnet:?xt=urn:btih:{BTIH}&dn=demo"
@@ -34,6 +34,14 @@ class _FakeCd2(pb2_grpc.CloudDriveFileSrvServicer):
         self.create_error: grpc.StatusCode | None = None
         self.add_ok = True
         self.add_error = ""
+        # 真实 CD2 把 115 那边的拒绝当 gRPC 错误回来（比如「任务已存在」是 INTERNAL），不是 success=false
+        self.add_status: grpc.StatusCode | None = None
+        self.add_details = ""
+        self.list_error: grpc.StatusCode | None = None
+        # None：看到的是 CD2 真根目录；(目录名, 所在网盘)：API Token 设了根目录，"/" 就是这个目录
+        self.token_root: tuple[str, str] | None = None
+        # 不认识的 CD2 版本：真根目录只给名字「/」不带 isRoot（name_only），或只带 isRoot 换了名字（flag_only），都按真根目录处理
+        self.root_variant = "real"
         self.delay = 0.0
         self.by_path: list[Any] = []
         self.all_pages: list[Any] = []
@@ -56,6 +64,16 @@ class _FakeCd2(pb2_grpc.CloudDriveFileSrvServicer):
         if self.find_error is not None:
             context.abort(self.find_error, "denied")
         full = request.path
+        if full == "/":
+            # 字段照 2026-11-10 对真实 CD2 的实测
+            if self.root_variant == "name_only":
+                return pb2.CloudDriveFile(name="/", fullPathName="/")
+            if self.root_variant == "flag_only":
+                return pb2.CloudDriveFile(name="CloudDrive", fullPathName="/", isRoot=True)
+            if self.token_root is None:
+                return pb2.CloudDriveFile(name="/", fullPathName="/", isRoot=True, isDirectory=True, CloudAPI=pb2.CloudAPI(name="BaseFsApi"))
+            name, drive = self.token_root
+            return pb2.CloudDriveFile(name=name, fullPathName="/", isDirectory=True, isCloudRoot=name == drive, CloudAPI=pb2.CloudAPI(name=drive))
         if full not in self.folders:
             if self.find_returns_empty:
                 return pb2.CloudDriveFile()
@@ -76,11 +94,20 @@ class _FakeCd2(pb2_grpc.CloudDriveFileSrvServicer):
             result=pb2.FileOperationResult(success=True),
         )
 
+    def GetSubFiles(self, request: Any, context: Any) -> Any:
+        self._auth(context)
+        self.calls.append(("GetSubFiles", request.path))
+        prefix = request.path.rstrip("/") + "/"
+        names = sorted(f[len(prefix) :] for f in self.folders if f.startswith(prefix) and f != prefix and "/" not in f[len(prefix) :])
+        yield pb2.SubFilesReply(subFiles=[pb2.CloudDriveFile(name=name, fullPathName=prefix + name, isDirectory=True) for name in names])
+
     def AddOfflineFiles(self, request: Any, context: Any) -> Any:
         self._auth(context)
         if self.delay:
             time.sleep(self.delay)
         self.calls.append(("AddOfflineFiles", (request.urls, request.toFolder)))
+        if self.add_status is not None:
+            context.abort(self.add_status, self.add_details)
         if not self.add_ok:
             return pb2.FileOperationResult(success=False, errorMessage=self.add_error)
         return pb2.FileOperationResult(success=True)
@@ -88,6 +115,8 @@ class _FakeCd2(pb2_grpc.CloudDriveFileSrvServicer):
     def ListOfflineFilesByPath(self, request: Any, context: Any) -> Any:
         self._auth(context)
         self.calls.append(("ListOfflineFilesByPath", (request.path, request.forceRefresh)))
+        if self.list_error is not None:
+            context.abort(self.list_error, "list exploded")
         return pb2.OfflineFileListResult(offlineFiles=self.by_path)
 
     def ListAllOfflineFiles(self, request: Any, context: Any) -> Any:
@@ -183,6 +212,115 @@ async def test_submit_treats_task_already_in_offline_list_as_submitted(fake_cd2,
     assert out["task_id"] == BTIH
 
 
+# 2026-11-09 对真实 CD2（115open）重复投递同一个磁力时 gRPC 回的原文，账号号换成了假的
+DUPLICATE_DETAILS = "api error Cloud 115open(1001) api error: code: 10008, message: 任务已存在，请勿输入重复的链接地址"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", MODES)
+async def test_submit_treats_duplicate_reported_as_grpc_error_as_submitted(fake_cd2, mode: str) -> None:
+    # 上次提交其实已受理、这次是重试：CD2 回 INTERNAL「任务已存在」，任务就在保存目录的离线列表里
+    servicer, addr = fake_cd2
+    servicer.add_status = grpc.StatusCode.INTERNAL
+    servicer.add_details = DUPLICATE_DETAILS
+    servicer.by_path = [_offline(BTIH.upper(), pb2.OfflineFileStatus_OFFLINE_DOWNLOADING)]
+    cli = Cd2Client(_cfg(mode, addr))
+    try:
+        out = await cli.add_offline(MAGNET, "/dl")
+    finally:
+        await cli.aclose()
+
+    assert out == {"ok": True, "task_id": BTIH}
+    assert [path for path, _force in _calls(servicer, "ListOfflineFilesByPath")] == ["/dl"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", MODES)
+async def test_submit_reports_grpc_error_when_task_is_not_in_offline_list(fake_cd2, mode: str) -> None:
+    # 同一个磁力的任务在 115 别的目录里：保存目录的离线列表里没有它，照实报 CD2 的原话
+    servicer, addr = fake_cd2
+    servicer.add_status = grpc.StatusCode.INTERNAL
+    servicer.add_details = DUPLICATE_DETAILS
+    servicer.by_path = [_offline(OTHER_BTIH, pb2.OfflineFileStatus_OFFLINE_DOWNLOADING)]
+    cli = Cd2Client(_cfg(mode, addr))
+    try:
+        with pytest.raises(Cd2RpcError, match="任务已存在，请勿输入重复的链接地址") as caught:
+            await cli.add_offline(MAGNET, "/dl")
+    finally:
+        await cli.aclose()
+
+    assert caught.value.code == "INTERNAL"
+    assert "核对离线列表也失败了" not in str(caught.value)
+
+
+@pytest.mark.asyncio
+async def test_submit_names_both_failures_when_offline_list_check_also_fails(fake_cd2) -> None:
+    servicer, addr = fake_cd2
+    servicer.add_status = grpc.StatusCode.INTERNAL
+    servicer.add_details = DUPLICATE_DETAILS
+    servicer.list_error = grpc.StatusCode.INTERNAL
+    cli = Cd2Client(_cfg("grpc", addr))
+    try:
+        with pytest.raises(Cd2RpcError, match="任务已存在.*核对离线列表也失败了.*list exploded") as caught:
+            await cli.add_offline(MAGNET, "/dl")
+    finally:
+        await cli.aclose()
+
+    assert caught.value.code == "INTERNAL"
+
+
+@pytest.mark.asyncio
+async def test_submit_rereads_offline_list_after_grpc_error(fake_cd2) -> None:
+    # 同一个客户端先查过保存目录（当时还没有这个任务），提交报错后核对要重新读列表，不能用旧的
+    servicer, addr = fake_cd2
+    cli = Cd2Client(_cfg("grpc", addr))
+    try:
+        assert (await cli.get_download_task(BTIH, save_path="/dl"))["status"] == "not_found"
+        servicer.add_status = grpc.StatusCode.INTERNAL
+        servicer.add_details = DUPLICATE_DETAILS
+        servicer.by_path = [_offline(BTIH.upper(), pb2.OfflineFileStatus_OFFLINE_DOWNLOADING)]
+        out = await cli.add_offline(MAGNET, "/dl")
+    finally:
+        await cli.aclose()
+
+    assert out == {"ok": True, "task_id": BTIH}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [grpc.StatusCode.UNAUTHENTICATED, grpc.StatusCode.PERMISSION_DENIED, grpc.StatusCode.UNAVAILABLE])
+async def test_submit_skips_offline_list_check_when_request_never_got_through(fake_cd2, status: grpc.StatusCode) -> None:
+    # Token 被拒、连不上：离线列表一样查不了，再查一次只会多等一轮、多报一句「核对也失败了」
+    servicer, addr = fake_cd2
+    servicer.add_status = status
+    servicer.add_details = "rejected"
+    servicer.by_path = [_offline(BTIH.upper(), pb2.OfflineFileStatus_OFFLINE_DOWNLOADING)]
+    cli = Cd2Client(_cfg("grpc", addr))
+    try:
+        with pytest.raises(Cd2RpcError) as caught:
+            await cli.add_offline(MAGNET, "/dl")
+    finally:
+        await cli.aclose()
+
+    assert caught.value.code == status.name
+    assert _calls(servicer, "ListOfflineFilesByPath") == []
+
+
+@pytest.mark.asyncio
+async def test_submit_treats_timed_out_request_as_submitted_when_task_is_listed(fake_cd2, monkeypatch: pytest.MonkeyPatch) -> None:
+    # 提交超时但 CD2 其实已经受理：离线列表里有这个任务就算已提交，不报失败让人重发
+    servicer, addr = fake_cd2
+    servicer.delay = 1.0
+    servicer.by_path = [_offline(BTIH.upper(), pb2.OfflineFileStatus_OFFLINE_DOWNLOADING)]
+    monkeypatch.setattr(cd2_transport, "RPC_TIMEOUT_SEC", 0.2, raising=False)
+    cli = Cd2Client(_cfg("grpc", addr))
+    try:
+        out = await cli.add_offline(MAGNET, "/dl")
+    finally:
+        await cli.aclose()
+
+    assert out == {"ok": True, "task_id": BTIH}
+
+
 @pytest.mark.asyncio
 async def test_submit_rejects_magnet_without_btih(fake_cd2) -> None:
     servicer, addr = fake_cd2
@@ -276,6 +414,36 @@ async def test_poll_reports_not_found_when_task_missing(fake_cd2, mode: str) -> 
         await cli.aclose()
 
     assert out["status"] == "not_found"
+
+
+@pytest.mark.asyncio
+async def test_poll_reports_the_task_name_cd2_shows(fake_cd2) -> None:
+    # 任务从离线列表里消失后，靠这个名字去保存目录里找下好的文件
+    servicer, addr = fake_cd2
+    servicer.by_path = [_offline(BTIH, pb2.OfflineFileStatus_OFFLINE_DOWNLOADING, done=10.0)]
+    cli = Cd2Client(_cfg("grpc", addr))
+    try:
+        out = await cli.get_download_task(BTIH, save_path="/dl")
+    finally:
+        await cli.aclose()
+
+    assert out["name"] == "demo"
+
+
+@pytest.mark.asyncio
+async def test_path_exists_only_treats_not_found_as_missing(fake_cd2) -> None:
+    servicer, addr = fake_cd2
+    servicer.folders.add("/dl/demo")
+    cli = Cd2Client(_cfg("grpc", addr))
+    try:
+        assert await cli.path_exists("/dl/demo") is True
+        assert await cli.path_exists("/dl/other") is False
+        # 权限、网络错误不能当成「没有」：否则下好的任务会被判失败
+        servicer.find_error = grpc.StatusCode.PERMISSION_DENIED
+        with pytest.raises(Cd2RpcError):
+            await cli.path_exists("/dl/demo")
+    finally:
+        await cli.aclose()
 
 
 @pytest.mark.asyncio
@@ -400,6 +568,121 @@ async def test_mkdirp_treats_empty_find_result_as_missing(fake_cd2) -> None:
         await cli.aclose()
 
     assert _calls(servicer, "CreateFolder") == [("/dl", "new")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", MODES)
+async def test_mkdirp_does_not_create_a_drive_at_cd2_root(fake_cd2, mode: str) -> None:
+    # CD2 真根目录下只有挂载的网盘：第一层不存在就是网盘名写错了，自动建目录建不出网盘，和「测试 CD2」一样照实报
+    servicer, addr = fake_cd2
+    servicer.folders = {"/", "/115open"}
+    cli = Cd2Client(_cfg(mode, addr))
+    try:
+        with pytest.raises(Cd2Error, match="CD2 根目录下没有「115opne」") as caught:
+            await cli.mkdirp("/115opne/电影")
+    finally:
+        await cli.aclose()
+
+    assert "现在挂着：115open" in str(caught.value)
+    assert _calls(servicer, "CreateFolder") == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("variant", ["name_only", "flag_only"])
+async def test_mkdirp_treats_either_root_signal_as_cd2_root(fake_cd2, variant: str) -> None:
+    servicer, addr = fake_cd2
+    servicer.root_variant = variant
+    servicer.folders = {"/", "/115open"}
+    cli = Cd2Client(_cfg("grpc", addr))
+    try:
+        with pytest.raises(Cd2Error, match="CD2 根目录下没有「115opne」"):
+            await cli.mkdirp("/115opne/电影")
+    finally:
+        await cli.aclose()
+
+    assert _calls(servicer, "CreateFolder") == []
+
+
+@pytest.mark.asyncio
+async def test_mkdirp_does_not_nest_the_token_root_name_inside_itself(fake_cd2) -> None:
+    # 令牌根目录是 /115open/emby，保存目录写成 /emby/电影：多写了根目录自己这一层
+    servicer, addr = fake_cd2
+    servicer.token_root = ("emby", "115open")
+    servicer.folders = {"/"}
+    cli = Cd2Client(_cfg("grpc", addr))
+    try:
+        with pytest.raises(Cd2Error, match="不要从「emby」写起：改成 /电影"):
+            await cli.mkdirp("/emby/电影")
+    finally:
+        await cli.aclose()
+
+    assert _calls(servicer, "CreateFolder") == []
+
+
+@pytest.mark.asyncio
+async def test_submit_does_not_nest_the_drive_name_under_a_rooted_token(fake_cd2) -> None:
+    # 2026-11-10 真实 CD2：API Token 的根目录设在 /115open 时路径都相对它。照 CD2 网页抄成 /115open/xxx，
+    # 以前开着自动建目录会在令牌根目录下再建一个「115open」，文件投到 /115open/115open/xxx
+    servicer, addr = fake_cd2
+    servicer.token_root = ("115open", "115open")
+    servicer.folders = {"/", "/SubNotifyHub-CD2测试"}
+    cli = Cd2Client(_cfg("grpc", addr, auto_mkdir=True))
+    try:
+        with pytest.raises(Cd2Error, match="这个 API Token 设了根目录「115open」") as caught:
+            await cli.add_offline(MAGNET, "/115open/SubNotifyHub-CD2测试")
+    finally:
+        await cli.aclose()
+
+    assert "改成 /SubNotifyHub-CD2测试" in str(caught.value)
+    assert _calls(servicer, "CreateFolder") == []
+    assert _calls(servicer, "AddOfflineFiles") == []
+
+
+@pytest.mark.asyncio
+async def test_mkdirp_suggests_path_relative_to_a_deeper_token_root(fake_cd2) -> None:
+    servicer, addr = fake_cd2
+    servicer.token_root = ("emby", "115open")
+    servicer.folders = {"/"}
+    cli = Cd2Client(_cfg("grpc", addr))
+    try:
+        with pytest.raises(Cd2Error, match="这个 API Token 设了根目录「emby」（在网盘「115open」里）") as caught:
+            await cli.mkdirp("/115open/emby/电影/新片")
+    finally:
+        await cli.aclose()
+
+    assert "改成 /电影/新片" in str(caught.value)
+    assert _calls(servicer, "CreateFolder") == []
+
+
+@pytest.mark.asyncio
+async def test_mkdirp_names_the_only_reachable_folder_when_path_is_outside_token_root(fake_cd2) -> None:
+    servicer, addr = fake_cd2
+    servicer.token_root = ("emby", "115open")
+    servicer.folders = {"/"}
+    cli = Cd2Client(_cfg("grpc", addr))
+    try:
+        with pytest.raises(Cd2Error, match="只能访问「emby」里面的目录") as caught:
+            await cli.mkdirp("/115open/电影")
+    finally:
+        await cli.aclose()
+
+    assert "改成" not in str(caught.value)
+    assert _calls(servicer, "CreateFolder") == []
+
+
+@pytest.mark.asyncio
+async def test_mkdirp_creates_new_first_folder_under_a_rooted_token(fake_cd2) -> None:
+    # 令牌根目录下的第一层是网盘里的普通文件夹，照常建
+    servicer, addr = fake_cd2
+    servicer.token_root = ("115open", "115open")
+    servicer.folders = {"/", "/emby"}
+    cli = Cd2Client(_cfg("grpc", addr))
+    try:
+        await cli.mkdirp("/SubNotifyHub/电影")
+    finally:
+        await cli.aclose()
+
+    assert _calls(servicer, "CreateFolder") == [("/", "SubNotifyHub"), ("/SubNotifyHub", "电影")]
 
 
 @pytest.mark.asyncio

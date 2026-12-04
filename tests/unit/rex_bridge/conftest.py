@@ -10,6 +10,7 @@ from forward_bridge import state as state_module
 from forward_bridge.state import ForwardState
 from rex_bridge.auth import RexBinding, RexSessions
 from rex_bridge.service import RexService
+from tests.helpers.mediahelp_login import patch_mediahelp_login
 
 
 @pytest_asyncio.fixture
@@ -31,11 +32,11 @@ async def rex_env(monkeypatch):
     }
     upstream = SimpleNamespace(token="previous-upstream-token")
 
-    async def login_upstream(username, password):
+    async def save_upstream(username, password):
+        # 只有保存这一步会改写共享的上游 token；光请求 MediaHelp 登录不会
         upstream.token = "updated-upstream-token"
-        return True
 
-    login = AsyncMock(side_effect=login_upstream)
+    login = AsyncMock(return_value=True)
 
     def persist(**kwargs):
         return True
@@ -48,13 +49,13 @@ async def rex_env(monkeypatch):
     monkeypatch.setattr(routes, "get_mediahelp_base", lambda: binding.base)
     monkeypatch.setattr(routes, "notify_mediahelp", AsyncMock())
     monkeypatch.setattr(routes, "persist_mediahelp_token_to_env", persist)
-    monkeypatch.setattr(routes, "login_mediahelp", login)
+    save = patch_mediahelp_login(monkeypatch, login, save=save_upstream)
     monkeypatch.setattr(route_dependencies, "get_forward_bridge_enabled", lambda: True)
     monkeypatch.setattr(service_module, "session_ttl", lambda: 60)
     monkeypatch.setattr(routes, "get_forward_bridge_debug", lambda: False)
     sessions = RexSessions(lambda: kv)
     service = RexService(sessions, binding=lambda: binding, runtime_username=lambda: binding.username)
     try:
-        yield SimpleNamespace(kv=kv, binding=binding, state=state, cache=cache, sessions=sessions, service=service, login=login, upstream=upstream)
+        yield SimpleNamespace(kv=kv, binding=binding, state=state, cache=cache, sessions=sessions, service=service, login=login, save=save, upstream=upstream)
     finally:
         await state.shutdown()

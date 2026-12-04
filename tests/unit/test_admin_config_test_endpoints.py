@@ -297,6 +297,23 @@ def test_config_test_mediahelp_post_passes_form_credentials_to_usecase(monkeypat
     }
 
 
+def test_config_test_mediahelp_failure_keeps_its_code_where_the_page_reads_it(monkeypatch):
+    # 配置页 mediahelpTest.ts 从 error.details.payload.code 读 code、把 error.message 原样显示：
+    # 走真实用例、真实路由和响应信封中间件，确认两边对得上。
+    from services.mediahelp import usecases as mediahelp_usecases
+
+    monkeypatch.setattr(mediahelp_usecases, "get_mediahelp_base", lambda: "")
+
+    with _make_client(monkeypatch) as c:
+        r = c.post("/admin/api/config/test/mediahelp", json={"base": "", "username": "", "password": ""})
+
+    assert r.status_code == 200, r.text
+    env = r.json()
+    assert env["success"] is False
+    assert env["error"]["details"]["payload"]["code"] == "MEDIAHELP_NOT_CONFIGURED"
+    assert "MediaHelp 地址" in env["error"]["message"] and "建议：" in env["error"]["message"]
+
+
 def test_config_test_telegram_rejects_json_null_body_instead_of_falling_back_to_settings_token(monkeypatch):
     import admin.routes_config as rc
 

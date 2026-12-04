@@ -45,6 +45,7 @@ class _FakeProgress:
         self.infos: list[str] = []
         self.done_fails: list[str] = []
         self.set_with_kb_calls: list[tuple[str, dict[str, Any] | None, int]] = []
+        self.finish_calls: list[tuple[str, dict[str, Any] | None, bool]] = []
         self.heartbeat_task = _FakeTask()
         self.heartbeat_stop = asyncio.Event()
         self.heartbeat_hint = ""
@@ -60,6 +61,10 @@ class _FakeProgress:
 
     async def set_with_kb(self, body: str, reply_markup: dict[str, Any] | None, *, throttle_ms: int = 900) -> None:
         self.set_with_kb_calls.append((body, reply_markup, throttle_ms))
+
+    async def finish_with_kb(self, body: str, reply_markup: dict[str, Any] | None, *, keep_title: bool = True) -> int:
+        self.finish_calls.append((body, reply_markup, keep_title))
+        return 11
 
     def start_heartbeat(self, *, interval_sec: float = 4.0, hint: str = "仍在处理中…") -> tuple[_FakeTask, asyncio.Event]:
         self.heartbeat_hint = hint
@@ -115,12 +120,19 @@ async def test_process_pick_callback_cancel_rejects_unauthorized_user(monkeypatc
     monkeypatch.setattr(callbacks._deps(), "init_db", lambda: None, raising=False)
     monkeypatch.setattr(callbacks._deps(), "get_pending_choice", lambda tok: {"chat_id": 42, "user_id": 99}, raising=False)
     monkeypatch.setattr(callbacks._deps(), "tg_edit_message_kb", fake_edit, raising=False)
-    monkeypatch.setattr(callbacks._deps(), "tg_answer_callback", lambda cbid, text: asyncio.sleep(0), raising=False)
+    answers: list[tuple[str, str, tuple[Any, ...]]] = []
+
+    async def fake_answer(cbid: str, text: str, *args: Any) -> None:
+        answers.append((cbid, text, args))
+
+    monkeypatch.setattr(callbacks._deps(), "tg_answer_callback", fake_answer, raising=False)
 
     await callbacks.process_pick_callback(_make_callback(f"{pick_ui.CB_PREFIX}tok:x"))
 
-    assert guard.calls == [("sharepick_cancel:42:11:tok", 30.0)]
-    assert edits == ["❌ 无权限"]
+    # 取消和提交共用一把锁；别人点的只弹窗，不改发起人的候选消息
+    assert guard.calls == [("sharepick:42:11:tok", 30.0)]
+    assert edits == []
+    assert answers == [("cb-1", "无权限：只有发起人能选择", (True,))]
 
 
 @pytest.mark.asyncio
@@ -211,7 +223,7 @@ async def test_process_pick_callback_commit_enqueues_background_job(monkeypatch:
     assert progress.steps == [(1, 5, "已收到选择，开始处理", True)]
     assert spawned["kwargs"]["name"] == "tg_share_pick_commit:job123"
     assert spawned["kwargs"]["tmdb_id"] == 1001
-    assert guard.calls == [("sharepick_commit:42:11:tok", 60.0)]
+    assert guard.calls == [("sharepick:42:11:tok", 60.0)]
 
 
 @pytest.mark.asyncio
@@ -364,7 +376,11 @@ async def test_share_pick_commit_job_quick_sub_success_cleans_up_runtime(monkeyp
         share_code_hash="hash123",
     )
 
-    assert progress.set_with_kb_calls[0][0].startswith("✅ 已创建订阅")
+    # 结果作为最终回执写一次（之后心跳不再改它），不挂「⏳ 处理中」标题
+    assert progress.set_with_kb_calls == []
+    assert len(progress.finish_calls) == 1
+    assert progress.finish_calls[0][0].startswith("✅ 已创建订阅")
+    assert progress.finish_calls[0][1:] == ({"inline_keyboard": []}, False)
     assert progress.heartbeat_stop.is_set()
     assert progress.heartbeat_task.cancelled is True
     assert budget_task.cancelled is True

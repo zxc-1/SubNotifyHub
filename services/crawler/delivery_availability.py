@@ -80,12 +80,19 @@ def _configured_value(key: str, dotenv: Mapping[str, str]) -> str:
     return str(dotenv.get(key, "") or "").strip()
 
 
+def _usable_secret(key: str, value: str) -> str:
+    """Cookie 可能是加密保存的：解不开（密钥丢了）就和 Settings 一样按没配置，不能显示能投递。"""
+    from core.env_secrets import open_env_values
+
+    return str(open_env_values({key: value}, keep_unreadable=False).get(key) or "").strip()
+
+
 def read_115_delivery_state() -> tuple[str | None, bool]:
     """Read explicit 115 enablement and cookie presence without exposing secrets."""
 
     dotenv = _dotenv_values()
     explicit = _configured_value(_DELIVER_115_FLAG, dotenv) or None
-    cookie = _configured_value(_COOKIE_KEY, dotenv)
+    cookie = _usable_secret(_COOKIE_KEY, _configured_value(_COOKIE_KEY, dotenv))
     if not cookie and not dotenv and not _dotenv_file_exists():
         # Tests and request-scoped settings may inject a Settings object rather
         # than writing a dotenv file; use it only as a final presence check.

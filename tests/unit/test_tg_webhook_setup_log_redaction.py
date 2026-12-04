@@ -8,10 +8,22 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+import pytest_asyncio
 
+from core.task_registry import TaskRegistry
+from ports import task_registry as task_registry_port
 from tg_bot.infra import webhook_setup
 
 _SECRET = "Zq9-webhook-secret-7f3a"
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def _task_registry(monkeypatch: pytest.MonkeyPatch):
+    # 没响应时 ensure_webhook 会排一个后台重试；用例结束时像服务退出一样关掉 task_registry，把它取消掉
+    registry = TaskRegistry()
+    monkeypatch.setattr(task_registry_port, "_REG", registry)
+    yield
+    await registry.shutdown(timeout=1)
 
 
 class _Capture(logging.Handler):

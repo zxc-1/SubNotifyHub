@@ -103,6 +103,15 @@ def _split_parts(path: str) -> list[str]:
     return [x for x in path.split("/") if x]
 
 
+def _token_root_hint(parts: list[str], root_name: str, drive: str) -> str:
+    where = f"「{root_name}」" if root_name == drive else f"「{root_name}」（在网盘「{drive}」里）"
+    text = f"这个 API Token 设了根目录{where}，保存目录要写成相对这个根目录的路径，不要从「{parts[0]}」写起"
+    if root_name not in parts:
+        return f"{text}；这个令牌只能访问「{root_name}」里面的目录"
+    rest = parts[parts.index(root_name) + 1 :]
+    return f"{text}：改成 /{'/'.join(rest)}"
+
+
 def _ensure_dep():
     try:
         import clouddrive  # type: ignore
@@ -197,11 +206,68 @@ class Cd2Client:
         return await cd2_transport.call_rpc(self, rpc_name, req)
 
     async def verify(self) -> dict[str, Any]:
-        """Really list the default dir (or "/") once; raises Cd2Error with a human-readable reason."""
+        """Really list the default dir (or "/") once; raises Cd2Error with a human-readable reason.
+
+        保存目录还没建、开着自动建目录时第一次投递会建好：改读最近一层已有的上级目录，结果里带 missing_dir。
+        自动建目录建不了挂载点，缺的是根目录下那一层（网盘名写错）时照样报错。
+        """
 
         from integrations import cd2_transport
 
-        return await cd2_transport.probe_root(self, self.cfg.default_dir or "/")
+        target = _norm_path(self.cfg.default_dir or "/")
+        try:
+            return await cd2_transport.probe_root(self, target)
+        except Cd2RpcError as exc:
+            if exc.code != "NOT_FOUND" or target == "/":
+                raise
+            missing = exc
+        if not self.cfg.auto_mkdir:
+            raise Cd2Error(f"保存目录 {target} 在 CD2 里不存在：先在 CloudDrive2 里建好，或打开「自动建目录」") from missing
+        return await self._verify_nearest_parent(target)
+
+    async def _verify_nearest_parent(self, target: str) -> dict[str, Any]:
+        from integrations import cd2_transport
+
+        parts = _split_parts(target)
+        for depth in range(len(parts) - 1, 0, -1):
+            parent = _norm_path("/" + "/".join(parts[:depth]))
+            try:
+                found = await cd2_transport.probe_root(self, parent)
+            except Cd2RpcError as exc:
+                if exc.code == "NOT_FOUND":
+                    continue
+                raise
+            return {**found, "missing_dir": target}
+        refusal = await self._top_level_refusal(parts)
+        if refusal:
+            raise Cd2Error(refusal)
+        return {"ok": True, "path": "/", "missing_dir": target}
+
+    async def _top_level_refusal(self, parts: list[str]) -> str | None:
+        """保存路径的第一层不存在时能不能自动建：能建返回 None，不能建返回给人看的原因。
+
+        2026-11-10 对真实 CD2 实测：账号密码登录、没设根目录的 API Token 查 "/" 得到 CD2 真根目录（isRoot），
+        下面只有挂载的网盘，建不了，第一层不存在就是网盘名写错了。API Token 设了根目录时，"/" 就是那个目录本身
+        （名字是目录名，CloudAPI 是所在网盘），下面是网盘里的普通文件夹，可以建；但第一层写成网盘名或这个目录名，
+        是照 CD2 网页抄了完整路径，建出来会多套一层。
+        """
+
+        from integrations import cd2_transport
+
+        pb2, _ = _get_pb2()
+        root = await self._call_rpc("FindFileByPath", pb2.FindFileByPathRequest(path="/"))
+        if root.isRoot or root.name in ("", "/"):
+            mounts = await cd2_transport.first_page_names(self, "/")
+            return f"CD2 根目录下没有「{parts[0]}」：保存目录要放在已挂载的网盘下面（现在挂着：{'、'.join(mounts) or '没有网盘'}）"
+        drive = root.CloudAPI.name or root.name
+        if parts[0] not in (drive, root.name):
+            return None
+        return _token_root_hint(parts, root.name, drive)
+
+    async def path_exists(self, path: str) -> bool:
+        """A file or folder exists at this full path (same rule as _folder_exists: only NOT_FOUND / empty mean missing)."""
+
+        return await self._folder_exists(path)
 
     async def _folder_exists(self, path: str) -> bool:
         """FindFileByPath takes the full path. Only NOT_FOUND or an empty reply mean "missing"; auth, network and timeout errors raise."""
@@ -238,13 +304,19 @@ class Cd2Client:
             raise Cd2Error(f"CD2 建目录失败：{full_path}：{reason}")
 
     async def mkdirp(self, path: str) -> None:
-        """Ensure directory exists (mkdir -p)."""
+        """Ensure directory exists (mkdir -p). 第一层不存在时先确认能建（见 _top_level_refusal），建不了就报原因。"""
 
+        parts = _split_parts(path)
         cur = "/"
-        for seg in _split_parts(path):
+        for depth, seg in enumerate(parts):
             cur = _norm_path(cur + "/" + seg)
-            if not await self._folder_exists(cur):
-                await self._mkdir_one(cur)
+            if await self._folder_exists(cur):
+                continue
+            if depth == 0:
+                refusal = await self._top_level_refusal(parts)
+                if refusal:
+                    raise Cd2Error(refusal)
+            await self._mkdir_one(cur)
 
     async def ensure_dir(self, path: str) -> None:
         if not self.cfg.auto_mkdir:

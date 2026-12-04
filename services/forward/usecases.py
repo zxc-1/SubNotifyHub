@@ -6,7 +6,6 @@ from typing import Any, Optional
 
 from core.logging import get_biz_logger_adapter
 from core.logging.best_effort import best_effort_log
-from core.secret_mask import mask_sensitive
 from ports.settings_provider import get_settings
 
 logger = get_biz_logger_adapter("emby_notifier.services.forward")
@@ -44,7 +43,6 @@ class ForwardConfig:
     allow_no_token: bool
     mediahelp_base: str
     mediahelp_username: str
-    mediahelp_password_masked: str
 
 
 @dataclass
@@ -80,7 +78,6 @@ class ForwardUsecase:
             except (AttributeError, TypeError):
                 return default
 
-        pwd = get_str("MEDIAHELP_LOGIN_PASSWORD")
         return ForwardConfig(
             enabled=get_bool("FORWARD_BRIDGE_ENABLED", True),
             sub_cache_ttl=get_int("FORWARD_BRIDGE_SUB_CACHE_TTL", 600),
@@ -91,7 +88,6 @@ class ForwardUsecase:
             allow_no_token=get_bool("FORWARD_BRIDGE_ALLOW_NO_TOKEN", False),
             mediahelp_base=get_str("MEDIAHELP_BASE"),
             mediahelp_username=get_str("MEDIAHELP_LOGIN_USERNAME"),
-            mediahelp_password_masked=mask_sensitive(pwd),
         )
 
     def get_status(self) -> ForwardStatus:  # noqa: C901  # modularity: ignore

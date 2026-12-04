@@ -113,6 +113,14 @@ export const FIELD_REGISTRY: Record<string, FieldMeta> = {
     service: 'webhook',
     type: 'list',
   },
+  // /metrics 的 Bearer Token（api/metrics.py）：没配时接口关闭（403），每次请求现读，保存后立即生效
+  settings_metrics_token: {
+    group: 'settings',
+    field: 'metrics_token',
+    service: 'webhook',
+    type: 'string',
+    sensitive: true,
+  },
 
   // ===== Notifier =====
   notifier_notifier_types: {
@@ -577,6 +585,11 @@ for (const [id, entry] of Object.entries(ID_TO_ENTRY)) {
 
 export function serviceForFieldId(id: string): ServiceId | null {
   return ID_TO_ENTRY[id]?.service ?? null
+}
+
+/** 后端报错里的 group.field → 前端字段 id */
+export function fieldIdFor(group: string, field: string): string | null {
+  return GROUP_FIELD_TO_ID[`${group}:${field}`] ?? null
 }
 
 export function fieldsForService(serviceId: ServiceId): Array<{ id: string } & FieldMeta> {

@@ -268,9 +268,11 @@ def test_handlers_cloud115_offline_submit_reports_handoff_after_terminal_receipt
     assert handoffs == [91]
 
 
-def test_handlers_cloud115_offline_submit_does_not_report_handoff_when_terminal_receipt_edit_is_unconfirmed(monkeypatch) -> None:
+def test_handlers_cloud115_offline_submit_does_not_report_handoff_when_receipt_edit_is_unconfirmed_and_resend_fails(monkeypatch) -> None:
+    # 编辑结果说不准（None）时会改发一条新回执；新回执也发不出去才按失败处理：不交接，由上层把锚点改成失败提示
     handlers_module, modules = _load_handlers_cloud115_with_fake_modules(monkeypatch)
     handoffs: list[int] = []
+    resent: list[str] = []
 
     async def _return_receipt(*_args, **_kwargs):
         return [modules["tg_bot.common.outmsg"].TgOutMessage.plain("✅ owner receipt")]
@@ -278,9 +280,20 @@ def test_handlers_cloud115_offline_submit_does_not_report_handoff_when_terminal_
     async def _unconfirmed_edit(_chat_id: int, _message_id: int, _text: str) -> None:
         return None
 
+    async def _resend_fails(_chat_id: int, text: str):
+        resent.append(text)
+        return None
+
+    deleted: list[int] = []
+
+    async def _record_delete(_chat_id: int, message_id: int) -> None:
+        deleted.append(message_id)
+
     modules["tg_bot.storage"].get_lixian_dir_pick_mode = lambda _user_id: "direct"
     modules["tg_bot.features.cloud115"].handle_cloud115_offline = _return_receipt
     handlers_module.tg_edit_message = _unconfirmed_edit
+    handlers_module.tg_send_message_ret = _resend_fails
+    handlers_module.tg_delete_message = _record_delete
 
     with pytest.raises(RuntimeError, match="未确认渲染成功"):
         asyncio.run(
@@ -296,6 +309,208 @@ def test_handlers_cloud115_offline_submit_does_not_report_handoff_when_terminal_
         )
 
     assert handoffs == []
+    assert resent == ["✅ owner receipt"]
+    # 新回执没发出去时原消息是用户唯一能看到的那条，不能删
+    assert deleted == []
+
+
+_KB = {"inline_keyboard": [[{"text": "查看", "callback_data": "x"}]]}
+
+
+@pytest.mark.parametrize("with_keyboard", [False, True], ids=["plain", "keyboard"])
+def test_handlers_cloud115_offline_submit_resends_receipt_when_edit_result_is_unclear(monkeypatch, with_keyboard: bool) -> None:
+    # 编辑 5xx/超时时说不准改没改成：任务其实已经提交了，不能抛错让上层把锚点改成「后台提交失败」（用户照提示重试会再提交一次），
+    # 改发一条内容相同的新回执，交接给新消息
+    handlers_module, modules = _load_handlers_cloud115_with_fake_modules(monkeypatch)
+    handoffs: list[int] = []
+    resent: list[tuple[str, object]] = []
+    receipt = SimpleNamespace(text="✅ owner receipt", reply_markup=_KB if with_keyboard else None)
+
+    async def _return_receipt(*_args, **_kwargs):
+        return [receipt]
+
+    async def _unconfirmed_edit(*_args, **_kwargs) -> None:
+        return None
+
+    async def _resend(_chat_id: int, text: str, reply_markup=None):
+        resent.append((text, reply_markup))
+        return 77
+
+    modules["tg_bot.storage"].get_lixian_dir_pick_mode = lambda _user_id: "direct"
+    modules["tg_bot.features.cloud115"].handle_cloud115_offline = _return_receipt
+    handlers_module.tg_edit_message = _unconfirmed_edit
+    handlers_module.tg_edit_message_kb = _unconfirmed_edit
+    handlers_module.tg_send_message_ret = _resend
+
+    result = asyncio.run(
+        handlers_module.run_cloud115_offline_submit(
+            chat_id=10,
+            user_id=20,
+            urls=["magnet:?xt=urn:btih:abc"],
+            wp_path_id_override=None,
+            edit_message_id=91,
+            job_id="job-handoff",
+            on_anchor_handoff=handoffs.append,
+        )
+    )
+
+    assert resent == [("✅ owner receipt", _KB if with_keyboard else None)]
+    assert handoffs == [77]
+    assert result["terminal"] is True and result["error_code"] is None
+
+
+def test_handlers_cloud115_offline_submit_resends_receipt_without_handoff_callback(monkeypatch) -> None:
+    # 没有上层锚点（直接调用）时同样改发：不然用户只看到「正在提交…」，以为没提交又发一次
+    handlers_module, modules = _load_handlers_cloud115_with_fake_modules(monkeypatch)
+    resent: list[str] = []
+
+    async def _return_receipt(*_args, **_kwargs):
+        return [modules["tg_bot.common.outmsg"].TgOutMessage.plain("✅ owner receipt")]
+
+    async def _unconfirmed_edit(*_args, **_kwargs) -> None:
+        return None
+
+    async def _resend(_chat_id: int, text: str):
+        resent.append(text)
+        return 77
+
+    modules["tg_bot.storage"].get_lixian_dir_pick_mode = lambda _user_id: "direct"
+    modules["tg_bot.features.cloud115"].handle_cloud115_offline = _return_receipt
+    handlers_module.tg_edit_message = _unconfirmed_edit
+    handlers_module.tg_send_message_ret = _resend
+
+    asyncio.run(
+        handlers_module.run_cloud115_offline_submit(
+            chat_id=10, user_id=20, urls=["magnet:?xt=urn:btih:abc"], wp_path_id_override=None, edit_message_id=91, job_id="job-1"
+        )
+    )
+
+    assert resent == ["✅ owner receipt"]
+
+
+def test_handlers_cloud115_offline_submit_does_not_resend_when_receipt_edit_succeeded(monkeypatch) -> None:
+    handlers_module, modules = _load_handlers_cloud115_with_fake_modules(monkeypatch)
+    resent: list[str] = []
+
+    async def _return_receipt(*_args, **_kwargs):
+        return [modules["tg_bot.common.outmsg"].TgOutMessage.plain("✅ owner receipt")]
+
+    async def _edit_ok(*_args, **_kwargs) -> bool:
+        return True
+
+    async def _resend(_chat_id: int, text: str):
+        resent.append(text)
+        return 77
+
+    deleted: list[int] = []
+
+    async def _record_delete(_chat_id: int, message_id: int) -> None:
+        deleted.append(message_id)
+
+    modules["tg_bot.storage"].get_lixian_dir_pick_mode = lambda _user_id: "direct"
+    modules["tg_bot.features.cloud115"].handle_cloud115_offline = _return_receipt
+    handlers_module.tg_edit_message = _edit_ok
+    handlers_module.tg_send_message_ret = _resend
+    handlers_module.tg_delete_message = _record_delete
+
+    asyncio.run(
+        handlers_module.run_cloud115_offline_submit(
+            chat_id=10, user_id=20, urls=["magnet:?xt=urn:btih:abc"], wp_path_id_override=None, edit_message_id=91, job_id="job-1"
+        )
+    )
+
+    assert resent == []
+    assert deleted == []
+
+
+def _wire_unclear_receipt_edit(handlers_module, modules, *, resent_mid: int, calls: list[tuple[str, int]], delete_error: Exception | None = None) -> None:
+    """首条回执编辑结果说不准（返回 None），改发的新回执拿到 resent_mid；按顺序记下改发和删除。"""
+
+    async def _return_receipt(*_args, **_kwargs):
+        return [modules["tg_bot.common.outmsg"].TgOutMessage.plain("✅ owner receipt")]
+
+    async def _unconfirmed_edit(*_args, **_kwargs) -> None:
+        return None
+
+    async def _resend(_chat_id: int, _text: str, reply_markup=None):
+        calls.append(("send", resent_mid))
+        return resent_mid
+
+    async def _delete(_chat_id: int, message_id: int) -> None:
+        calls.append(("delete", message_id))
+        if delete_error is not None:
+            raise delete_error
+
+    modules["tg_bot.storage"].get_lixian_dir_pick_mode = lambda _user_id: "direct"
+    modules["tg_bot.features.cloud115"].handle_cloud115_offline = _return_receipt
+    handlers_module.tg_edit_message = _unconfirmed_edit
+    handlers_module.tg_edit_message_kb = _unconfirmed_edit
+    handlers_module.tg_send_message_ret = _resend
+    handlers_module.tg_delete_message = _delete
+
+
+def _submit_with_anchor(handlers_module, handoffs: list[int]) -> dict:
+    return asyncio.run(
+        handlers_module.run_cloud115_offline_submit(
+            chat_id=10,
+            user_id=20,
+            urls=["magnet:?xt=urn:btih:abc"],
+            wp_path_id_override=None,
+            edit_message_id=91,
+            job_id="job-handoff",
+            on_anchor_handoff=handoffs.append,
+        )
+    )
+
+
+def test_handlers_cloud115_offline_submit_deletes_processing_message_after_receipt_resent(monkeypatch) -> None:
+    # 改发新回执后，原来那条（「正在提交…」或者其实已经改成回执的）删掉：聊天里只留一条回执，
+    # 不会一条停在「正在提交…」让人以为没提交又发一次。先发新的再删旧的，新的没发出去就不删（见上一条用例）
+    handlers_module, modules = _load_handlers_cloud115_with_fake_modules(monkeypatch)
+    calls: list[tuple[str, int]] = []
+    handoffs: list[int] = []
+    _wire_unclear_receipt_edit(handlers_module, modules, resent_mid=77, calls=calls)
+
+    result = _submit_with_anchor(handlers_module, handoffs)
+
+    assert calls == [("send", 77), ("delete", 91)]
+    assert handoffs == [77]
+    assert result["terminal"] is True and result["error_code"] is None
+
+
+def test_handlers_cloud115_offline_submit_only_warns_when_deleting_processing_message_fails(monkeypatch) -> None:
+    # 删旧消息失败不算提交失败：任务已经提交、新回执已经发出去了，抛错会让上层把锚点改成「后台提交失败」
+    handlers_module, modules = _load_handlers_cloud115_with_fake_modules(monkeypatch)
+    calls: list[tuple[str, int]] = []
+    handoffs: list[int] = []
+    warned: list[str] = []
+    _wire_unclear_receipt_edit(handlers_module, modules, resent_mid=77, calls=calls, delete_error=RuntimeError("delete failed"))
+    handlers_module.biz = SimpleNamespace(
+        detail=lambda *args, **kwargs: None,
+        fail=lambda *args, **kwargs: None,
+        ok=lambda *args, **kwargs: None,
+        warn_once=lambda *args, key="", **kwargs: warned.append(str(key)),
+    )
+
+    result = _submit_with_anchor(handlers_module, handoffs)
+
+    assert calls == [("send", 77), ("delete", 91)]
+    assert handoffs == [77]
+    assert result["terminal"] is True and result["error_code"] is None
+    assert "cloud115:receipt_resent_delete_failed:10:91" in warned
+
+
+def test_handlers_cloud115_offline_submit_keeps_resent_receipt_when_adapter_returns_original_id(monkeypatch) -> None:
+    # 改发拿回来的 ID 跟原消息相同时不删：删的就是刚发出去的回执，用户什么都看不到
+    handlers_module, modules = _load_handlers_cloud115_with_fake_modules(monkeypatch)
+    calls: list[tuple[str, int]] = []
+    handoffs: list[int] = []
+    _wire_unclear_receipt_edit(handlers_module, modules, resent_mid=91, calls=calls)
+
+    _submit_with_anchor(handlers_module, handoffs)
+
+    assert calls == [("send", 91)]
+    assert handoffs == [91]
 
 
 def test_handlers_cloud115_offline_submit_does_not_report_handoff_before_existing_picker_renders(monkeypatch) -> None:

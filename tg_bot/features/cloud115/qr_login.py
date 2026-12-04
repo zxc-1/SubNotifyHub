@@ -649,6 +649,21 @@ async def _process_115qrsel_callback_impl(cb: Dict[str, Any]) -> None:
     if not token:
         await tg_api.tg_answer_callback(qid, "无效操作")
         return
+
+    async def _show_expired() -> None:
+        # 只在会话真过期时改消息：选好登录方式后会话已删（已处理），别人点的也不碰这条消息
+        try:
+            await tg_api.tg_edit_message_clear_kb(chat_id, message_id, "⏱️ 会话已过期，请重新发送 /115login")
+        except (RuntimeError, ValueError) as e:
+            biz.detail(
+                "ℹ️ [Telegram 消息编辑]失败：无法更新消息为会话过期提示。"
+                "可能原因：消息已被删除、Bot 无编辑权限、或网络问题。"
+                "影响：用户可能看不到过期提示，需手动重新发起登录",
+                chat_id=chat_id,
+                message_id=message_id,
+                reason=type(e).__name__,
+            )
+
     meta = await SESSION_MANAGER.require_callback(
         QRSEL_META_SCOPE,
         token,
@@ -662,19 +677,9 @@ async def _process_115qrsel_callback_impl(cb: Dict[str, Any]) -> None:
         forbid_text="无权限",
         clear_on_expire=True,
         touch=True,
+        on_expired=_show_expired,
     )
     if not meta:
-        try:
-            await tg_api.tg_edit_message_clear_kb(chat_id, message_id, "⏱️ 会话已过期，请重新发送 /115login")
-        except (RuntimeError, ValueError) as e:
-            biz.detail(
-                "ℹ️ [Telegram 消息编辑]失败：无法更新消息为会话过期提示。"
-                "可能原因：消息已被删除、Bot 无编辑权限、或网络问题。"
-                "影响：用户可能看不到过期提示，需手动重新发起登录",
-                chat_id=chat_id,
-                message_id=message_id,
-                reason=type(e).__name__,
-            )
         return
     await _safe_answer_processing(qid)
     if action == "cancel":
@@ -709,9 +714,10 @@ async def _process_115qr_callback_impl(cb: Dict[str, Any]) -> None:
         forbid_text="无权限",
         clear_on_expire=True,
         touch=True,
+        # 只在会话真过期时改消息：登录成功 / 取消 / 刷新后会话已删（已处理），晚到的点击不再改发「会话已过期」
+        on_expired=lambda: _handle_qr_meta_missing(chat_id, message_id),
     )
     if not meta:
-        await _handle_qr_meta_missing(chat_id, message_id)
         return
     await _safe_answer_processing(qid)
     if action == "cancel":

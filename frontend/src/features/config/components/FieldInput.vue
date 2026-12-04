@@ -31,12 +31,13 @@ interface Props {
   integer?: boolean
   strict?: boolean
   disabled?: boolean
-  // 面板自己算出的校验结果（例如时间窗口、Cron），优先于内建的数值校验
-  error?: string
+  // 面板自己的校验（例如 Cron），优先于内建的数值校验。传函数、不传算好的结果：
+  // 面板关掉后登记的校验还在用，那时 props 不再更新，只能拿 store 里现在的值重新算。
+  validate?: (value: unknown) => string
   wide?: boolean
   mono?: boolean
 }
-const props = withDefaults(defineProps<Props>(), { type: 'text', icon: '', error: '' })
+const props = withDefaults(defineProps<Props>(), { type: 'text', icon: '' })
 
 const store = useConfigStore()
 
@@ -78,7 +79,11 @@ const numberError = computed<string>(() => {
   return ''
 })
 
-const errorText = computed(() => props.error || numberError.value)
+// props.validate 本身不会变，变的是 store 里的值：面板关掉之后这里照样按现在的值算
+const validate = props.validate
+const errorText = computed(() => validate?.(store.current[props.id]) || numberError.value)
+// 这里显示的错误保存时都会被后端拒绝，登记到 store：改过的值还有错时不让保存
+store.registerFieldCheck({ ids: [props.id], label: props.label, error: () => errorText.value })
 // 出错时只显示错误，不同时显示说明。
 const hintShown = computed(() => !!props.hint && !errorText.value)
 const describedBy = computed(() => {

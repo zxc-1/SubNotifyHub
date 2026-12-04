@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from forward_bridge import sub_cache
+from forward_bridge.errors import MediaHelpSubscriptionListUnavailable
 
 
 def test_is_season_subscribed_defaults_filter_off_when_settings_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -122,6 +123,8 @@ async def test_refresh_sub_cache_preserves_existing_cache_when_list_response_is_
     old_cache = dict(sub_cache.SUB_CACHE)
     old_time = sub_cache.SUB_CACHE_TIME
     old_last_attempt = sub_cache.SUB_CACHE_LAST_REFRESH_ATTEMPT
+    # 缓存要算当前 MediaHelp 实例的：别的用例留下的实例标记会让「没读全」按换了实例清空缓存
+    monkeypatch.setattr(sub_cache, "SUB_CACHE_INSTANCE_KEY", "")
     monkeypatch.setattr(sub_cache, "have_token", lambda: True)
     monkeypatch.setattr(sub_cache, "mh_list_subscriptions", non_iterable_response)
     monkeypatch.setattr(sub_cache, "get_sub_cache_min_interval_sec", lambda: 0.0)
@@ -150,6 +153,8 @@ async def test_refresh_sub_cache_force_preserves_existing_cache_when_list_respon
     old_cache = dict(sub_cache.SUB_CACHE)
     old_time = sub_cache.SUB_CACHE_TIME
     old_last_attempt = sub_cache.SUB_CACHE_LAST_REFRESH_ATTEMPT
+    # 缓存要算当前 MediaHelp 实例的：别的用例留下的实例标记会让「没读全」按换了实例清空缓存
+    monkeypatch.setattr(sub_cache, "SUB_CACHE_INSTANCE_KEY", "")
     monkeypatch.setattr(sub_cache, "have_token", lambda: True)
     monkeypatch.setattr(sub_cache, "mh_list_subscriptions", non_list_response)
     monkeypatch.setattr(sub_cache, "get_sub_cache_min_interval_sec", lambda: 0.0)
@@ -159,7 +164,9 @@ async def test_refresh_sub_cache_force_preserves_existing_cache_when_list_respon
     sub_cache.SUB_CACHE_TIME = 0.0
     sub_cache.SUB_CACHE_LAST_REFRESH_ATTEMPT = -100.0
     try:
-        await sub_cache._refresh_sub_cache_impl(force=True)
+        # 强制刷新的调用方要知道这次没刷新成（见 test_forward_bridge_sub_cache_incomplete_listing.py）
+        with pytest.raises(MediaHelpSubscriptionListUnavailable):
+            await sub_cache._refresh_sub_cache_impl(force=True)
         assert sub_cache.SUB_CACHE == {404: {"name": "existing"}}
     finally:
         sub_cache.SUB_CACHE.clear()

@@ -29,10 +29,10 @@ def test_ports_access_reads_tmdb_matcher_from_registry_without_context(monkeypat
 def test_hdhive_checkin_wrapper_delegates_to_service_runner(monkeypatch: pytest.MonkeyPatch) -> None:
     from tg_bot.features.hdhive import checkin as checkin_mod
 
-    captured: list[str] = []
+    captured: list[object] = []
 
-    def _fake_runner() -> list[dict[str, str]]:
-        captured.append("called")
+    def _fake_runner(*, on_result=None) -> list[dict[str, str]]:
+        captured.append(on_result)
         return [{"ok": True, "username": "dala"}]
 
     monkeypatch.setattr(
@@ -41,8 +41,13 @@ def test_hdhive_checkin_wrapper_delegates_to_service_runner(monkeypatch: pytest.
         raising=False,
     )
 
+    def _progress(_done, _total) -> None:
+        return None
+
     assert checkin_mod.checkin_all_accounts() == [{"ok": True, "username": "dala"}]
-    assert captured == ["called"]
+    # 后台签到任务的进度回调要原样转给 service runner
+    assert checkin_mod.checkin_all_accounts(on_result=_progress) == [{"ok": True, "username": "dala"}]
+    assert captured == [None, _progress]
 
 
 @pytest.mark.parametrize(

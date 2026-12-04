@@ -143,7 +143,7 @@ interface RailRow {
 }
 
 const store = useConfigStore()
-const { activeService, services, dirtyByServiceMap } = storeToRefs(store)
+const { activeService, services, dirtyByServiceMap, deadletterPending } = storeToRefs(store)
 
 const railRef = ref<HTMLElement | null>(null)
 
@@ -223,6 +223,13 @@ async function onKeydown(e: KeyboardEvent): Promise<void> {
             <span class="svc-meta">{{ row.service.subtitle }}</span>
           </span>
           <span class="svc-trail">
+            <span
+              v-if="row.service.id === 'notifier' && deadletterPending > 0"
+              class="svc-alert-count"
+              data-role="deadletter-badge"
+              :title="`${deadletterPending} 条通知没发出去，打开「通知器」处理`"
+              >{{ deadletterPending > 99 ? '99+' : deadletterPending }}</span
+            >
             <span class="svc-dirty-dot" aria-hidden="true"></span>
           </span>
         </button>
@@ -250,7 +257,9 @@ async function onKeydown(e: KeyboardEvent): Promise<void> {
   border: 1px solid var(--border-strong);
   border-radius: 16px;
   box-shadow: var(--shadow-sm);
-  max-height: calc(100dvh - 100px);
+  /* 扣掉上面的 top 和 .hub-shell 的底部留白（ConfigPage.vue padding-bottom 96px）：
+     放不下时滚到底 sticky 会把列表往上顶，工具条钻到顶栏下面 */
+  max-height: calc(100dvh - 84px - 96px);
   overflow-y: auto;
   overscroll-behavior-y: auto;
   /* 隐藏滚动条本体，保留滚动能力 */
@@ -399,8 +408,23 @@ async function onKeydown(e: KeyboardEvent): Promise<void> {
 .svc-trail {
   display: flex;
   align-items: center;
+  gap: 6px;
   color: var(--faint);
   font-size: 10px;
+}
+/* 「通知器」上没处理的死信条数 */
+.svc-alert-count {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+  color: #fff;
+  background: var(--state-warning);
+  font-variant-numeric: tabular-nums;
 }
 .svc-dirty-dot {
   width: 6px;

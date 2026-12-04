@@ -22,6 +22,7 @@ import forward_bridge.subscription_workflow as workflow
 import rex_bridge.service as service_module
 from core.storage.blob_store import AsyncMemoryKVStore
 from forward_bridge import routes, sub_cache, sub_ops, subscription_coordination, subscription_receipts, subscriptions_tasks
+from forward_bridge.auth import MediaHelpLoginOutcome
 from forward_bridge.models import ForwardSubscribePayload
 from forward_bridge.notify_ctx import get_notify_ctx, reset_notify_ctx, set_notify_ctx
 from forward_bridge.state import ForwardState
@@ -31,6 +32,7 @@ from ports.worker import EnqueueResult, EnqueueStatus
 from rex_bridge.auth import RexBinding, RexSessions
 from rex_bridge.models import RexSubscribePayload
 from rex_bridge.service import RexService
+from tests.helpers.mediahelp_login import patch_mediahelp_login
 
 
 def login_request() -> Request:
@@ -89,7 +91,7 @@ async def notification_env(monkeypatch, tmp_path):
     monkeypatch.setattr(routes, "get_forward_bridge_debug", lambda: False)
     monkeypatch.setattr(routes, "get_mediahelp_base", lambda: "http://audit.invalid")
     login = AsyncMock(return_value=True)
-    monkeypatch.setattr(routes, "login_mediahelp", login)
+    patch_mediahelp_login(monkeypatch, login)
     monkeypatch.setattr(routes, "persist_mediahelp_token_to_env", lambda **kwargs: True)
     monkeypatch.setattr(service_module, "session_ttl", lambda: 60)
     monkeypatch.setattr(sub_ops, "_url_subscription_base", lambda: "http://audit.invalid/api/v1/subscription")
@@ -197,7 +199,7 @@ async def test_rex_does_not_announce_success_before_session_is_stored(notificati
 async def test_login_refresh_reauthentication_does_not_announce_an_unissued_rex_session(notification_env, monkeypatch, session_available):
     env = notification_env
     monkeypatch.setattr(endpoints, "get_mediahelp_state", lambda: SimpleNamespace(login_username="audit-user", login_password="synthetic-password"))
-    monkeypatch.setattr(endpoints, "login_mediahelp", AsyncMock(return_value=True))
+    monkeypatch.setattr(endpoints, "relogin_mediahelp", AsyncMock(return_value=MediaHelpLoginOutcome(ok=True)))
 
     async def refresh_with_expired_upstream(**kwargs):
         await endpoints._retry_mediahelp_json_after_401(
@@ -392,7 +394,7 @@ async def test_upstream_401_relogin_preserves_rex_origin(notification_env, monke
     env = notification_env
     module = endpoints if transport == "json" else client_module
     monkeypatch.setattr(module, "get_mediahelp_state", lambda: SimpleNamespace(login_username="audit-user", login_password="synthetic-password"))
-    monkeypatch.setattr(module, "login_mediahelp", AsyncMock(return_value=login_ok))
+    monkeypatch.setattr(module, "relogin_mediahelp", AsyncMock(return_value=MediaHelpLoginOutcome(ok=login_ok)))
     if transport == "response":
         monkeypatch.setattr(module, "get_client", AsyncMock(return_value=object()))
         monkeypatch.setattr(module, "async_request_with_retry", AsyncMock(side_effect=[httpx.Response(401), httpx.Response(200)]))

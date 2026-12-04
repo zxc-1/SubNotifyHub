@@ -103,9 +103,55 @@ export interface ServiceState {
   facts?: ServiceFacts
 }
 
+// .env 里解不开的密文（services/admin_config/usecases.py _unreadable_secrets）：只有键名和原因，没有值。
+// 不在配置页上的键（如自动刷新的 Token）group / field 为 null。
+export interface UnreadableSecret {
+  env_key: string
+  group: string | null
+  field: string | null
+  reason: string
+}
+
 export interface ConfigSnapshot {
   config: Record<string, unknown>
+  unreadable_secrets?: UnreadableSecret[]
   [key: string]: unknown
+}
+
+// 通知死信（admin/routes_deadletter.py）。replay：webhook / content 放回通知队列重新发；aggregate 直接发；
+// none 没有可补发的内容，只能标记已处理。maybe_delivered：送达不明，可能已经到了，补发前先去 TG 核对。
+export interface DeadletterItem {
+  id: string
+  ts: number
+  reason: string
+  reason_text: string
+  maybe_delivered: boolean
+  title: string
+  attempts: number
+  error: string
+  replay: 'webhook' | 'content' | 'aggregate' | 'none'
+  // 前面的部分已经发出去了，记录里只剩没确认送达的部分；补发只发剩下的
+  partial_sent?: boolean
+  handled: {
+    action: 'resent' | 'requeued' | 'dismissed' | 'partially_resent'
+    user: string
+    at: number
+  } | null
+}
+
+export interface DeadletterList {
+  items: DeadletterItem[]
+  pending: number
+  truncated: boolean
+}
+
+// 反向代理没配可信时的观察（core/webhook_security.py get_proxy_header_hint）：只读，不能保存。
+// GET 配置时在 config.settings.webhook_proxy_hint 返回，按当前配置重算，配好后变成 null。
+export interface WebhookProxyHint {
+  peer: string
+  header: string
+  seen_at: string
+  reason: 'trust_disabled' | 'peer_not_trusted'
 }
 
 // services/admin_config/usecases.py AdminConfigSaveResult.to_response()
@@ -203,6 +249,19 @@ export interface HdhiveCheckinResult {
   [key: string]: unknown
 }
 
+// 「全部签到」后台任务（admin/routes_hdhive.py _CheckinJob.snapshot）。
+// waiting：排在刚开始的定时签到后面；interrupted：服务重启前没跑完（进度存在后端 KV 里）。
+export interface HdhiveCheckinJob {
+  id: string
+  status: 'running' | 'waiting' | 'done' | 'failed' | 'interrupted'
+  started_at: string
+  finished_at: string
+  total: number
+  done: number
+  results: HdhiveCheckinItem[]
+  detail: string
+}
+
 // ============ 迁移 export/import ============
 
 // AES-256-GCM 加密信封（口令加密时 payload 的形状）
@@ -249,13 +308,9 @@ export const CONFIG_TIMEOUTS = {
   mediahelp: 35_000,
   // HDHive 单个账号要登录、找动作 ID、签到，每步 20 秒左右，失败还会重试
   hdhiveAccount: 120_000,
+  // 补发合并通知要下载封面、传图、分段发，后端最多等 100 秒（services/deadletter/usecases.py _RESEND_TIMEOUT_SEC）
+  deadletterReplay: 120_000,
 } as const
-
-// 全部账号逐个签到，账号之间间隔约 1.2 秒（services/hdhive/checkin_runner.py）；最多等 30 分钟。
-export function hdhiveCheckinTimeoutMs(accounts: number): number {
-  const n = Math.max(1, Math.trunc(accounts) || 1)
-  return Math.min(n * CONFIG_TIMEOUTS.hdhiveAccount + (n - 1) * 3_000, 30 * 60_000)
-}
 
 export function useConfigApi() {
   const api = useApi()
@@ -290,8 +345,9 @@ export function useConfigApi() {
       load() {
         return G<ConfigSnapshot>('/get')
       },
+      // 写操作都带 keepOnLeave：离开配置页也等到后端的结果（见 RequestOptions.keepOnLeave）
       save(payload: Record<string, unknown>) {
-        return P<SaveResult>('/save', payload)
+        return P<SaveResult>('/save', payload, undefined, { keepOnLeave: true })
       },
     },
     tests: {
@@ -360,14 +416,54 @@ export function useConfigApi() {
       },
     },
     hdhive: {
-      // 全部签到时传已保存的账号数，超时按账号数放宽
-      runCheckin(input: { scope?: 'all' } | { username: string }, opts?: { accounts?: number }) {
-        const timeoutMs =
-          'username' in input
-            ? CONFIG_TIMEOUTS.hdhiveAccount
-            : hdhiveCheckinTimeoutMs(opts?.accounts ?? 1)
+      // 单账号签到同步返回结果；另一轮签到没结束时后端回 409
+      async runCheckin(input: { username: string }) {
         return unwrap<HdhiveCheckinResult>(
-          api.post('/admin/api/hdhive/checkin/run', input ?? {}, { timeoutMs }),
+          await api.post('/admin/api/hdhive/checkin/run', input, {
+            timeoutMs: CONFIG_TIMEOUTS.hdhiveAccount,
+            keepOnLeave: true,
+          }),
+        )
+      },
+      // 全部签到在后台跑：马上返回 202 和任务状态，进度用 checkinJob() 查
+      async startCheckinAll() {
+        const data = unwrap<{ job?: HdhiveCheckinJob | null }>(
+          await api.post('/admin/api/hdhive/checkin/run', { scope: 'all' }, { keepOnLeave: true }),
+        )
+        return data?.job ?? null
+      },
+      // 最近一轮全部签到；服务启动后还没跑过时是 null
+      async checkinJob() {
+        const data = unwrap<{ job?: HdhiveCheckinJob | null }>(
+          await api.get('/admin/api/hdhive/checkin/job'),
+        )
+        return data?.job ?? null
+      },
+    },
+    deadletters: {
+      async list(input: { includeHandled?: boolean } = {}) {
+        return unwrap<DeadletterList>(
+          await api.get(
+            '/admin/api/deadletters',
+            input.includeHandled ? { include_handled: 1 } : undefined,
+          ),
+        )
+      },
+      // 没补发成功时后端回 409，消息里写了原因；错误码见 admin/routes_deadletter.py（DeadletterInbox 按码提示）
+      async replay(id: string) {
+        return unwrap<{ ok?: boolean; action?: 'resent' | 'requeued' }>(
+          await api.post(
+            `/admin/api/deadletters/${encodeURIComponent(id)}/replay`,
+            {},
+            { timeoutMs: CONFIG_TIMEOUTS.deadletterReplay, keepOnLeave: true },
+          ),
+        )
+      },
+      async dismiss(id: string) {
+        await api.post(
+          `/admin/api/deadletters/${encodeURIComponent(id)}/dismiss`,
+          {},
+          { keepOnLeave: true },
         )
       },
     },
@@ -381,10 +477,15 @@ export function useConfigApi() {
       },
       // 导入：明文信封或加密信封都由后端识别处理，加密信封需 passphrase 解密。直接落库热重载。
       import(input: ImportInput) {
-        return P<SaveResult>('/import', {
-          file: input.file,
-          ...(input.passphrase ? { passphrase: input.passphrase } : {}),
-        })
+        return P<SaveResult>(
+          '/import',
+          {
+            file: input.file,
+            ...(input.passphrase ? { passphrase: input.passphrase } : {}),
+          },
+          undefined,
+          { keepOnLeave: true },
+        )
       },
     },
   }

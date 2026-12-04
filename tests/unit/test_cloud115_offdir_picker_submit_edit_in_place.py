@@ -18,11 +18,14 @@ def _patch_common(monkeypatch, *, receipts):
     async def _fake_clear(chat_id, message_id):
         calls["clear"].append((chat_id, message_id))
 
+    # Telegram 确认改成功返回 True；None 表示结果说不准，回执那次会改发新消息
     async def _fake_edit_kb(chat_id, message_id, text, *, reply_markup=None):
         calls["edit"].append((chat_id, message_id, text, reply_markup))
+        return True
 
     async def _fake_edit(chat_id, message_id, text):
         calls["edit"].append((chat_id, message_id, text, None))
+        return True
 
     async def _fake_send_ret(chat_id, text, *, reply_markup=None):
         calls["send"].append((chat_id, text, reply_markup))

@@ -165,6 +165,29 @@ def extract_md_text_links_external_only(text: str) -> tuple[str, list[dict]]:
     return "".join(out_parts), ents
 
 
+def restore_md_text_links(text: str, entities_char: list[dict] | None, *, start: int = 0) -> str:
+    """text[start:] 按 entities_char 把链接还原成 [文字](链接)，是 extract_md_text_links_external_only 的反向操作。
+
+    部分送达时死信只留剩下的文字：「📎 外链」那行的链接转成实体后文字里只剩 label，补发时按原文写法重新转成链接。
+    只还原整段落在 start 之后的链接。
+    """
+    s = str(text or "")
+    out: list[str] = []
+    cursor = max(0, int(start or 0))
+    ents = sorted((e for e in entities_char or [] if e.get("type") == "text_link"), key=lambda e: int(e.get("offset_char") or 0))
+    for e in ents:
+        off = int(e.get("offset_char") or 0)
+        end = off + int(e.get("length_char") or 0)
+        url = str(e.get("url") or "").strip()
+        if off < cursor or end <= off or end > len(s) or not url:
+            continue
+        out.append(s[cursor:off])
+        out.append(f"[{s[off:end]}]({url})")
+        cursor = end
+    out.append(s[cursor:])
+    return "".join(out)
+
+
 def to_tg_entities(text: str, entities_char: list[dict]) -> list[dict]:
     """Convert char-based entities to Telegram UTF-16 unit entities."""
     if not entities_char:

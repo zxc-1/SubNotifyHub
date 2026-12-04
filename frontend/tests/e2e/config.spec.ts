@@ -47,6 +47,22 @@ test.describe('admin_config 业务流程', () => {
     await expect(page.getByText(/已保存\s*2\s*处变更/)).toBeVisible()
   })
 
+  test('滚到底时左侧服务列表不会被顶到顶栏下面', async ({ page }) => {
+    // 列表 sticky 在顶栏下方；它的最大高度没扣掉页面底部留白时，滚到底会被往上顶，工具条钻到顶栏下
+    await page.setViewportSize({ width: 1280, height: 600 })
+    await authAndMock(page)
+    await page.goto('/admin/config', { waitUntil: 'domcontentloaded' })
+    const rail = page.locator('.service-rail')
+    await expect(rail).toBeVisible({ timeout: 10_000 })
+    await page.locator('button.service-card[data-service="notifier"]').click()
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0)
+    const topbar = await page.locator('.topbar').boundingBox()
+    const box = await rail.boundingBox()
+    expect(box!.y).toBeGreaterThanOrEqual(topbar!.y + topbar!.height)
+    expect(box!.y + box!.height).toBeLessThanOrEqual(600)
+  })
+
   test('左侧服务列表渲染 10 个服务，顶部工具条提供重载/导入/导出', async ({ page }) => {
     await authAndMock(page)
     await page.goto('/admin/config', { waitUntil: 'domcontentloaded' })
@@ -319,5 +335,92 @@ test.describe('admin_config 业务流程', () => {
         password: 'secret',
       })
     await expect(page.getByText('MediaHelp 连接成功')).toBeVisible({ timeout: 5_000 })
+  })
+
+  test('后端拒绝某个字段：提示换成页面上的叫法，切到那个面板并聚焦该字段', async ({ page }) => {
+    await authAndMock(page)
+    await page.route('**/admin/api/config/get', (route) =>
+      route.fulfill({
+        contentType: 'application/json',
+        body: JSON.stringify({
+          success: true,
+          data: {
+            config: { hdhive: { checkin_schedule_mode: 'cron', checkin_cron: '5 9 * * *' } },
+          },
+        }),
+      }),
+    )
+    // save_unified_config 回 {ok:false, detail}，信封中间件转成 HTTP 200 + success:false
+    await page.route('**/admin/api/config/save', (route) =>
+      route.fulfill({
+        contentType: 'application/json',
+        body: JSON.stringify({
+          success: false,
+          data: null,
+          error: { code: 'HTTP_ERROR', message: 'invalid config value: hdhive.checkin_cron' },
+        }),
+      }),
+    )
+    await page.goto('/admin/config', { waitUntil: 'domcontentloaded' })
+    await page.locator('.service-card[data-service="hdhive"]').click()
+    const cron = page.locator('#hdhive_checkin_cron')
+    await expect(cron).toHaveValue('5 9 * * *')
+    // 段数对、取值越界：前端只查段数，要靠后端拒绝
+    await cron.fill('99 9 * * *')
+    await page.locator('.service-card[data-service="emby"]').click()
+
+    await page.locator('#dirtyDock [data-action="save-config"]').click()
+    await page.locator('#btnDiffApply').click()
+
+    await expect(page.getByText('保存失败：「HDHive」里的「Cron 表达式」值无效')).toBeVisible()
+    await expect(page.locator('.service-card[data-service="hdhive"]')).toHaveAttribute(
+      'aria-selected',
+      'true',
+    )
+    await expect(page.locator('#hdhive_checkin_cron')).toBeFocused()
+  })
+
+  test('改过的字段还有错时不能保存；点提示切回去、展开折叠的分区并聚焦该字段', async ({ page }) => {
+    await authAndMock(page)
+    await page.route('**/admin/api/config/get', (route) =>
+      route.fulfill({
+        contentType: 'application/json',
+        body: JSON.stringify({
+          success: true,
+          data: { config: { forward: { rex_session_ttl_days: 30 } } },
+        }),
+      }),
+    )
+    let saveCalls = 0
+    await page.route('**/admin/api/config/save', (route) => {
+      saveCalls += 1
+      return route.fulfill({
+        contentType: 'application/json',
+        body: JSON.stringify({ success: true, data: {} }),
+      })
+    })
+    await page.goto('/admin/config', { waitUntil: 'domcontentloaded' })
+    await page.locator('.service-card[data-service="forward"]').click()
+    await page
+      .locator('article[data-panel="forward"] summary')
+      .filter({ hasText: /^Rex 会话$/ })
+      .click()
+    const lifetime = page.locator('#forward_rex_session_ttl_days')
+    await expect(lifetime).toHaveValue('30')
+    await lifetime.fill('400')
+    await page.locator('.service-card[data-service="emby"]').click()
+
+    await expect(
+      page.locator('#dirtyDock').getByRole('button', { name: '保存', exact: true }),
+    ).toBeDisabled()
+    const issue = page.locator('[data-action="reveal-field-issue"]')
+    await expect(issue).toContainText(
+      '「Forward / Rex 订阅桥」里的「Rex 会话有效期」：不能大于 365，保存会失败',
+    )
+
+    await issue.click()
+
+    await expect(page.locator('#forward_rex_session_ttl_days')).toBeFocused()
+    expect(saveCalls).toBe(0)
   })
 })

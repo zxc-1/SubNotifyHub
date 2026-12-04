@@ -21,6 +21,7 @@ from core.loop_local import loop_local
 from core.task_registry import create_task_logged
 
 from .config import get_enable_season_filter, get_sub_cache_min_interval_sec, get_sub_cache_ttl, log
+from .errors import MediaHelpSubscriptionListUnavailable
 from .http_client import have_token
 from .mediahelp_instance import assert_mediahelp_target_current, mediahelp_instance_key, mediahelp_target
 from .mh_api import mh_list_subscriptions
@@ -313,17 +314,28 @@ async def _refresh_sub_cache_impl(force: bool = False) -> None:
         items = await mh_list_subscriptions()
         assert_mediahelp_target_current()
         if not isinstance(items, list):
-            biz.detail(
-                "ℹ️ [订阅缓存刷新]忽略无效订阅列表：MediaHelp 返回的订阅列表不是数组。"
-                "可能原因：上游接口临时异常或响应结构变化。"
-                "影响：本次刷新保留旧缓存，避免畸形响应清空订阅状态",
-                items_type=type(items).__name__,
-            )
-            if SUB_CACHE and (not SUB_CACHE_INSTANCE_KEY or SUB_CACHE_INSTANCE_KEY == mediahelp_instance_key()):
-                log("⚠️ SUB_CACHE 刷新响应格式无效，保留旧缓存（可能是临时异常或返回结构变化）")
-                return
-            items = []
+            _keep_cache_after_incomplete_listing(items, force=force)
+            return
         _commit_subscription_cache(_build_subscription_cache(items), now=now, force=force)
+
+
+def _keep_cache_after_incomplete_listing(items: object, *, force: bool) -> None:
+    """订阅列表没读全：缓存原样保留，不清空、不截断，也不记成刚刷新过。
+
+    缓存还是换 MediaHelp 之前那个实例的就清掉：订阅菜单这类直接读缓存的地方不能显示旧实例的订阅。
+    强制刷新的调用方要在刷新后的缓存上做决定（Forward 订阅任务据此清 pending、分享链接据此判断要不要新建订阅），
+    所以抛错让它们知道这次没刷新成；后台刷新只记日志，继续用旧缓存。
+    """
+    global SUB_CACHE_INSTANCE_KEY
+    if SUB_CACHE_INSTANCE_KEY and SUB_CACHE_INSTANCE_KEY != mediahelp_instance_key():
+        SUB_CACHE.clear()
+        SUB_CACHE_INSTANCE_KEY = mediahelp_instance_key()
+    fields = {"旧缓存条数": len(SUB_CACHE), "强制刷新": force, "返回类型": type(items).__name__}
+    if not force:
+        biz.detail("ℹ️ 订阅缓存这次没刷新：MediaHelp 订阅列表没读全，继续用旧缓存。", **fields)
+        return
+    biz.warn("⚠️ 订阅缓存这次没刷新：MediaHelp 订阅列表没读全，旧缓存原样保留。建议检查 MediaHelp 是否可用。", **fields)
+    raise MediaHelpSubscriptionListUnavailable("读取 MediaHelp 订阅列表失败（有一页没拿到），请稍后重试")
 
 
 def is_season_subscribed_from_cache(tmdb_id: int, season: Optional[int], media_type: str = "") -> bool:

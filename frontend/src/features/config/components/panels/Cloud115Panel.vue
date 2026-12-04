@@ -141,6 +141,7 @@ const account = computed(() => {
 })
 
 async function onTest(): Promise<void> {
+  const before = { ...store.services.cloud115 }
   store.setServiceState('cloud115', { status: 'loading' })
   const t0 = performance.now()
   try {
@@ -159,6 +160,7 @@ async function onTest(): Promise<void> {
     })
     toast.success(`115 云盘可用 · ${uid}`)
   } catch (err) {
+    if (store.restoreIfTestCancelled('cloud115', before, err)) return
     const msg = err instanceof Error ? err.message : '测试失败'
     store.setServiceState('cloud115', { status: 'err', message: msg })
     toast.error(`115 云盘不可用：${msg}`)

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from core.webhook_security import get_proxy_header_hint
 from services.admin_config.field_registry import FIELD_REGISTRY
 from services.admin_config.hdhive_accounts import hdhive_accounts_for_ui, hdhive_accounts_for_ui_async
 
@@ -21,6 +22,7 @@ DEFAULT_PUBLIC_CONFIG_FIELDS: dict[str, tuple[str, ...]] = {
         "webhook_allowed_ips",
         "webhook_trust_proxy",
         "webhook_trusted_proxy_ips",
+        "metrics_token",
     ),
     "notifier": (
         "notifier_types",
@@ -134,7 +136,11 @@ def build_default_projection_overrides() -> dict[str, dict[str, Any]]:
 
 
 def build_default_async_projection_overrides() -> dict[str, dict[str, Any]]:
-    return {"hdhive": {"hdhive_accounts": hdhive_accounts_for_ui_async}}
+    # webhook_proxy_hint 是运行时观察（core.webhook_security），只读：不在 FIELD_REGISTRY 里，保存会被当成未知字段拒绝，也不进导出。
+    return {
+        "settings": {"webhook_proxy_hint": get_proxy_header_hint},
+        "hdhive": {"hdhive_accounts": hdhive_accounts_for_ui_async},
+    }
 
 
 __all__ = [

@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   FIELD_REGISTRY,
+  fieldIdFor,
   fieldsForService,
   flattenConfig,
   normalizeListFields,
@@ -64,6 +65,21 @@ describe('serviceForFieldId', () => {
   })
   it('returns null for unknown', () => {
     expect(serviceForFieldId('no_such_field')).toBeNull()
+  })
+})
+
+describe('fieldIdFor', () => {
+  it('maps a backend (group, field) pair to the flat id', () => {
+    // rapid 字段在 rail 上独立，但后端 group 仍是 cloud115
+    expect(fieldIdFor('cloud115', 'rapid_enabled')).toBe('cloud115_rapid_enabled')
+    expect(fieldIdFor('hdhive', 'checkin_random_window_start')).toBe(
+      'hdhive_checkin_random_window_start',
+    )
+    expect(fieldIdFor('hdhive', 'hdhive_accounts')).toBe('hdhive_accounts')
+  })
+  it('returns null for unknown pairs', () => {
+    expect(fieldIdFor('hdhive', 'no_such_field')).toBeNull()
+    expect(fieldIdFor('settings', 'checkin_cron')).toBeNull()
   })
 })
 

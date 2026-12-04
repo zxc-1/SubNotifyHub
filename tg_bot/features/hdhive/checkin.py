@@ -20,7 +20,7 @@ import base64
 import json
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, List
+from typing import Any, Callable, List
 
 import httpx
 
@@ -752,7 +752,7 @@ def _record_last_checkin(username: str, r: dict) -> str:
     return ts
 
 
-def checkin_all_accounts() -> list[dict[str, Any]]:
+def checkin_all_accounts(on_result: Callable[[list[dict[str, Any]], int], None] | None = None) -> list[dict[str, Any]]:
     from services.hdhive.checkin_runner import checkin_all_accounts as run_checkin_all_accounts
 
-    return run_checkin_all_accounts()
+    return run_checkin_all_accounts(on_result=on_result)

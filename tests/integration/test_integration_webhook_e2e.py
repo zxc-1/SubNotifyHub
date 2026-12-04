@@ -39,7 +39,7 @@ class _FlakyNotifier:
             self.last_text = str(getattr(content, "text", "") or "")
             n = self.calls
         if n == 1:
-            raise RetryableNotifyError("simulated 429")
+            raise RetryableNotifyError("simulated 429", not_delivered=True)
         self._event.set()
 
     def wait_done(self, timeout: float = 1.0) -> bool:

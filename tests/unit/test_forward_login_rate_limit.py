@@ -13,6 +13,7 @@ import pytest
 
 from forward_bridge import config as forward_config
 from forward_bridge import login_guard, routes
+from tests.helpers.mediahelp_login import patch_mediahelp_login
 
 
 class _Clock:
@@ -51,7 +52,8 @@ def _capture(name: str):
 @pytest.fixture
 def clock() -> _Clock:
     fake = _Clock()
-    login_guard.reset_login_guard(clock=fake)
+    # 汇总通知的定时器只记下来不触发（见 test_forward_login_failure_summary.py），不起真实定时器
+    login_guard.reset_login_guard(clock=fake, scheduler=lambda _delay, _callback: True)
     return fake
 
 
@@ -64,7 +66,7 @@ def deps(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         refresh=AsyncMock(return_value=None),
     )
     monkeypatch.setattr(routes, "get_mediahelp_base", lambda: "http://mediahelp.local")
-    monkeypatch.setattr(routes, "login_mediahelp", ns.login)
+    patch_mediahelp_login(monkeypatch, ns.login)
     monkeypatch.setattr(routes, "notify_mediahelp", ns.notify)
     monkeypatch.setattr(routes, "persist_mediahelp_token_to_env", ns.persist)
     monkeypatch.setattr(routes, "refresh_sub_cache", ns.refresh)
@@ -137,13 +139,16 @@ def test_success_clears_previous_failures(clock: _Clock, deps: SimpleNamespace) 
 
 
 def test_unbound_username_counts_and_lock_hides_which_username_was_tried(clock: _Clock, deps: SimpleNamespace) -> None:
+    # MediaHelp 接受了这个账号密码，但不是绑定的用户名：回 401，照样算一次失败
+    deps.login.return_value = True
     assert [_login("intruder").status_code for _ in range(5)] == [401] * 5
+    assert deps.login.await_count == 5
 
     for username in ("admin", "intruder"):
         locked = _login(username)
         assert locked.status_code == 429
         assert json.loads(locked.body)["code"] == "LOGIN_RATE_LIMITED"
-    deps.login.assert_not_awaited()
+    assert deps.login.await_count == 5
 
 
 def test_empty_fields_are_not_counted(clock: _Clock, deps: SimpleNamespace) -> None:

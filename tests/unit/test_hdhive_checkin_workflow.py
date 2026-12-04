@@ -326,3 +326,36 @@ async def test_hdhive_scheduled_group_stays_info_when_checkin_recovers_from_warn
     assert all(r.levelname != "WARNING" for r in finish_records)
     assert any("✅ 完成（含跳过） HDHive 自动签到(定时)" in r.getMessage() for r in finish_records)
     assert not any("⚠️ 完成（含跳过） HDHive 自动签到(定时)" in r.getMessage() for r in finish_records)
+
+
+@pytest.mark.asyncio
+async def test_scheduled_checkin_notice_only_mentions_tg_chat_id_when_a_bot_is_set_up(monkeypatch) -> None:
+    from core.services import hdhive_checkin as service_module
+    from settings.runtime import reload_settings
+
+    warned: list[str] = []
+    sent: list[dict[str, object]] = []
+
+    class _Telegram:
+        async def call_json(self, method: str, *, params: dict[str, object]) -> dict[str, object]:
+            sent.append({"method": method, **params})
+            return {"ok": True}
+
+    monkeypatch.setattr(service_module.biz, "warn_once", lambda msg, *args, **kw: warned.append(str(msg)))
+    monkeypatch.delenv("TG_BOT_TOKEN", raising=False)
+    monkeypatch.delenv("TG_CHAT_ID", raising=False)
+    reload_settings()
+
+    # 没配机器人：本来就不发，不提示 TG_CHAT_ID
+    await service_module._notify_scheduled_checkin(_Telegram(), "签到汇总")
+    assert warned == [] and sent == []
+
+    monkeypatch.setenv("TG_BOT_TOKEN", "123:abc")
+    reload_settings()
+    await service_module._notify_scheduled_checkin(_Telegram(), "签到汇总")
+    assert any("TG_CHAT_ID" in msg for msg in warned) and sent == []
+
+    monkeypatch.setenv("TG_CHAT_ID", "-1001,-1002")
+    reload_settings()
+    await service_module._notify_scheduled_checkin(_Telegram(), "签到汇总")
+    assert [(m["method"], m["chat_id"], m["text"]) for m in sent] == [("sendMessage", -1001, "签到汇总"), ("sendMessage", -1002, "签到汇总")]

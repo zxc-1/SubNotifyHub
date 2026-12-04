@@ -4,6 +4,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApp, defineComponent, h } from 'vue'
 import { ApiClient } from '@/api/client'
+import { AbortError } from '@/api/errors'
 import { API_KEY } from '@/composables/useApi'
 import { useConfigApi, type ConfigApi } from '@/features/config/api'
 
@@ -15,9 +16,14 @@ function jsonResponse(body: unknown, init: ResponseInit = {}): Response {
   })
 }
 
-function withConfigApi(fetchImpl: typeof fetch): { api: ConfigApi; unmount: () => void } {
+function withConfigApi(fetchImpl: typeof fetch): {
+  api: ConfigApi
+  client: ApiClient
+  unmount: () => void
+} {
   vi.stubGlobal('fetch', fetchImpl)
 
+  const client = new ApiClient()
   let api: ConfigApi | undefined
   const app = createApp(
     defineComponent({
@@ -29,11 +35,12 @@ function withConfigApi(fetchImpl: typeof fetch): { api: ConfigApi; unmount: () =
   )
   const host = document.createElement('div')
   document.body.appendChild(host)
-  app.provide(API_KEY, new ApiClient())
+  app.provide(API_KEY, client)
   app.mount(host)
 
   return {
     api: api as ConfigApi,
+    client,
     unmount: () => {
       app.unmount()
       host.remove()
@@ -221,18 +228,103 @@ describe('useConfigApi 按接口设超时', () => {
     unmount()
   })
 
-  it('HDHive 手动签到按账号数放宽超时', async () => {
+  it('HDHive 单账号签到放宽超时；全部签到只是发起后台任务，用默认超时', async () => {
     const post = vi.spyOn(ApiClient.prototype, 'post')
+    const job = {
+      id: 'job-1',
+      status: 'running',
+      started_at: '2026-10-30T09:00:00',
+      finished_at: '',
+      total: 3,
+      done: 0,
+      results: [],
+      detail: '',
+    }
     const fetchMock = vi
       .fn<typeof fetch>()
-      .mockImplementation(async () => jsonResponse({ success: true, data: { results: [] } }))
+      .mockResolvedValueOnce(jsonResponse({ success: true, data: { results: [] } }))
+      .mockResolvedValueOnce(jsonResponse({ success: true, data: { job } }, { status: 202 }))
     const { api, unmount } = withConfigApi(fetchMock)
 
     await api.hdhive.runCheckin({ username: 'alice' })
-    await api.hdhive.runCheckin({ scope: 'all' }, { accounts: 3 })
+    await expect(api.hdhive.startCheckinAll()).resolves.toEqual(job)
 
     expect(post.mock.calls[0]?.[2]).toEqual(expect.objectContaining({ timeoutMs: 120_000 }))
-    expect(post.mock.calls[1]?.[2]).toEqual(expect.objectContaining({ timeoutMs: 366_000 }))
+    expect(post.mock.calls[1]?.[0]).toBe('/admin/api/hdhive/checkin/run')
+    expect(post.mock.calls[1]?.[1]).toEqual({ scope: 'all' })
+    expect(post.mock.calls[1]?.[2]?.timeoutMs).toBeUndefined()
+    unmount()
+  })
+
+  it('HDHive 查后台签到任务：还没有任务时返回 null', async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(jsonResponse({ success: true, data: { job: null } }))
+    const { api, unmount } = withConfigApi(fetchMock)
+
+    await expect(api.hdhive.checkinJob()).resolves.toBeNull()
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/admin/api/hdhive/checkin/job')
+    expect(fetchMock.mock.calls[0]?.[1]?.method).toBe('GET')
+    unmount()
+  })
+})
+
+// 请求挂着，直到被取消或测试手动给出响应
+function stalledFetch() {
+  const pending: Array<(r: Response) => void> = []
+  const fetchMock = vi.fn<typeof fetch>(
+    (_input, init) =>
+      new Promise<Response>((resolve, reject) => {
+        pending.push(resolve)
+        init?.signal?.addEventListener('abort', () =>
+          reject(new DOMException('aborted', 'AbortError')),
+        )
+      }),
+  )
+  return { fetchMock, pending }
+}
+
+describe('useConfigApi 离开配置页时', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  // 保存、导入、补发、标记处理、签到在后端开始执行后就撤不回了。前端放弃等待只会丢掉结果，
+  // 还会把可能已经成功的操作报成失败（补发失败还会引人再点一次）。所以等到结果再说。
+  it.each([
+    ['保存配置', (api: ConfigApi) => api.config.save({ settings: { emby_base_url: 'http://e' } })],
+    ['导入配置', (api: ConfigApi) => api.migration.import({ file: { settings: {} } })],
+    ['补发死信', (api: ConfigApi) => api.deadletters.replay('dl-1')],
+    ['标记死信已处理', (api: ConfigApi) => api.deadletters.dismiss('dl-1')],
+    ['单账号签到', (api: ConfigApi) => api.hdhive.runCheckin({ username: 'alice' })],
+    ['全部签到', (api: ConfigApi) => api.hdhive.startCheckinAll()],
+  ])('%s：不取消，等到后端的结果', async (_name, call) => {
+    const { fetchMock, pending } = stalledFetch()
+    const { api, client, unmount } = withConfigApi(fetchMock)
+
+    const done = Promise.resolve(call(api)).then(() => 'settled')
+    client.abortInflight('route-change')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    pending[0]?.(jsonResponse({ success: true, data: {} }))
+
+    await expect(done).resolves.toBe('settled')
+    unmount()
+  })
+
+  // 读取和测试没有副作用：照旧取消，离开后不再写页面状态
+  it.each([
+    ['读取配置', (api: ConfigApi) => api.config.load()],
+    ['测试 Emby', (api: ConfigApi) => api.tests.emby({ url: 'http://e', key: 'k' })],
+    ['读取死信列表', (api: ConfigApi) => api.deadletters.list()],
+  ])('%s：照旧取消', async (_name, call) => {
+    const { fetchMock } = stalledFetch()
+    const { api, client, unmount } = withConfigApi(fetchMock)
+
+    const done = call(api)
+    client.abortInflight('route-change')
+
+    await expect(done).rejects.toBeInstanceOf(AbortError)
     unmount()
   })
 })

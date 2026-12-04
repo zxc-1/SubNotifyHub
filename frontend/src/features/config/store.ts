@@ -2,7 +2,7 @@
 // 分区：configData（original/current）/ services（连接状态）/ active service。
 
 import { defineStore } from 'pinia'
-import { computed, reactive, ref, toRaw } from 'vue'
+import { computed, reactive, ref, shallowReactive, toRaw } from 'vue'
 import { useAppStore } from '@/stores/app'
 import { AbortError } from '@/api/errors'
 import {
@@ -11,9 +11,38 @@ import {
   type ServiceFacts,
   type ServiceId,
   type ServiceState,
+  type UnreadableSecret,
+  type WebhookProxyHint,
 } from './api'
 import { diffKeys, dirtyByService, serviceOf } from './utils'
-import { flattenConfig, normalizeListFields, unflattenPayload } from './fieldRegistry'
+import {
+  FIELD_REGISTRY,
+  flattenConfig,
+  normalizeListFields,
+  serviceForFieldId,
+  unflattenPayload,
+} from './fieldRegistry'
+import { fieldText, invalidFieldOf } from './saveErrors'
+
+// 字段组件登记的「保存会被后端拒绝」的校验。ids 不止一个时（例如时间窗口的开始和结束）算一项。
+// error 返回空串表示没问题。面板切走、字段卸载后登记仍保留：改过的值还会被提交。
+// 所以 error 要按 store 里现在的值算：卸载后组件的 props 不再更新，不能从 props 取。
+export interface FieldCheck {
+  ids: string[]
+  label: string
+  error: () => string
+}
+
+export interface FieldIssue {
+  // 第一个改过的字段：点提示时聚焦它
+  id: string
+  // 这项校验涉及的全部字段（如时间窗口的两端）：「恢复原值」一起恢复
+  ids: string[]
+  service: ServiceId | null
+  label: string
+  message: string
+  text: string
+}
 
 function describeError(err: unknown): string {
   if (err instanceof Error) return err.message
@@ -267,6 +296,26 @@ export const useConfigStore = defineStore('config', () => {
 
   const activeService = ref<ServiceId>('emby')
 
+  // HDHive 面板正在跟的那一轮「全部签到」任务 ID：放在 store 里，切走再切回来的新面板才认得是同一轮。
+  const hdhiveCheckinJobId = ref('')
+
+  // .env 里解不开的密文（密钥文件丢了或对不上）：这些值在页面上是空的，横幅据此说明
+  const unreadableSecrets = ref<UnreadableSecret[]>([])
+
+  // 反向代理没配可信的观察：只读，不进 original/current，不参与「未保存」和提交
+  const webhookProxyHint = ref<WebhookProxyHint | null>(null)
+
+  // 没处理的通知死信条数：左侧「通知器」上显示，不用打开面板也看得到
+  const deadletterPending = ref(0)
+
+  async function refreshDeadletterPending(): Promise<void> {
+    try {
+      deadletterPending.value = Number((await api.deadletters.list())?.pending ?? 0)
+    } catch {
+      // 只是一个提醒数字：读不到就保持原样（初始 0 不显示），不影响配置页
+    }
+  }
+
   // 各服务连接状态
   const services = reactive<Record<ServiceId, ServiceState>>({
     ...createInitialServiceStates(),
@@ -279,6 +328,47 @@ export const useConfigStore = defineStore('config', () => {
   const dirtyCount = computed(() => dirtyKeys.value.length)
   const dirtyByServiceMap = computed(() => dirtyByService(original, current))
   const isDirty = computed(() => dirtyCount.value > 0)
+
+  // ----- 字段校验 -----
+
+  const fieldChecks = shallowReactive(new Map<string, FieldCheck>())
+
+  function registerFieldCheck(check: FieldCheck): void {
+    fieldChecks.set(check.ids.join(' '), check)
+  }
+
+  // 后端只校验提交的（改过的）字段，所以只有改过的字段里的错误才拦保存。
+  // 当前面板的排在前面，其余按左侧服务列表的顺序。
+  const fieldIssues = computed<FieldIssue[]>(() => {
+    const dirty = new Set(dirtyKeys.value)
+    const issues: FieldIssue[] = []
+    for (const check of fieldChecks.values()) {
+      const id = check.ids.find((x) => dirty.has(x))
+      if (!id) continue
+      const message = check.error()
+      if (!message) continue
+      const service = serviceForFieldId(id)
+      issues.push({
+        id,
+        ids: check.ids.slice(),
+        service,
+        label: check.label,
+        message,
+        text: `${fieldText(service, check.label)}：${message}`,
+      })
+    }
+    const rank = (s: ServiceId | null) =>
+      s === activeService.value ? -1 : s ? SERVICE_IDS.indexOf(s) : SERVICE_IDS.length
+    return issues.sort((a, b) => rank(a.service) - rank(b.service))
+  })
+
+  // 后端点名的字段在页面上叫什么：优先用字段组件登记的标签，没登记过就用后端的字段名
+  function fieldLabel(id: string): string {
+    for (const check of fieldChecks.values()) {
+      if (check.ids.includes(id)) return check.label
+    }
+    return FIELD_REGISTRY[id]?.field ?? id
+  }
 
   // ----- actions -----
 
@@ -304,6 +394,12 @@ export const useConfigStore = defineStore('config', () => {
       const snap = await api.config.load()
       const cfg = (snap.config ?? {}) as Record<string, unknown>
       applySnapshot(cfg)
+      unreadableSecrets.value = Array.isArray(snap.unreadable_secrets)
+        ? snap.unreadable_secrets
+        : []
+      const settings = cfg.settings as Record<string, unknown> | undefined
+      const hint = settings?.webhook_proxy_hint as WebhookProxyHint | null | undefined
+      webhookProxyHint.value = hint && typeof hint === 'object' && hint.peer ? hint : null
       setServiceState('webhook', buildWebhookDerivedState(current))
       lastSavedAt.value = Date.now()
       ready.value = true
@@ -316,8 +412,17 @@ export const useConfigStore = defineStore('config', () => {
   }
 
   // restartKeys：保存成功但不会马上生效的环境变量名（后端 restart_required_keys），文案见 restartNotice.ts
-  async function saveConfig(): Promise<{ ok: boolean; detail?: string; restartKeys?: string[] }> {
+  // fieldId：保存失败是因为这个字段（前端已知的错误，或后端拒绝了它），界面据此切过去聚焦
+  // 保存请求带 keepOnLeave，离开配置页不会被取消（见 api.ts config.save）
+  async function saveConfig(): Promise<{
+    ok: boolean
+    detail?: string
+    restartKeys?: string[]
+    fieldId?: string
+  }> {
     if (!isDirty.value || saving.value) return { ok: true }
+    const blocking = fieldIssues.value[0]
+    if (blocking) return { ok: false, detail: blocking.text, fieldId: blocking.id }
     saving.value = true
     try {
       // 收集 dirty 字段 → unflatten 为 { group: { field: v } } 嵌套结构
@@ -343,7 +448,14 @@ export const useConfigStore = defineStore('config', () => {
       lastSavedAt.value = Date.now()
       return { ok: true, restartKeys }
     } catch (err) {
-      return { ok: false, detail: describeError(err) }
+      const detail = describeError(err)
+      const fieldId = invalidFieldOf(detail)
+      if (!fieldId) return { ok: false, detail }
+      return {
+        ok: false,
+        detail: `${fieldText(serviceForFieldId(fieldId), fieldLabel(fieldId))}值无效`,
+        fieldId,
+      }
     } finally {
       saving.value = false
     }
@@ -364,6 +476,18 @@ export const useConfigStore = defineStore('config', () => {
     current[id] = value
     const serviceId = serviceOf(id) as ServiceId | null
     if (serviceId) setServiceState(serviceId, { status: 'idle', source: 'edit' })
+  }
+
+  // 「恢复原值」：只撤这几个字段的改动，其余未保存的改动不动
+  function revertFields(ids: string[]): void {
+    for (const id of ids) {
+      if (!(id in original)) {
+        delete current[id]
+        continue
+      }
+      const v = original[id]
+      current[id] = Array.isArray(v) ? v.slice() : v
+    }
   }
 
   function setActiveService(id: ServiceId): void {
@@ -389,6 +513,15 @@ export const useConfigStore = defineStore('config', () => {
       ts: s.ts ?? Date.now(),
     }
     if (s.status !== 'loading') saveStoredServiceStates(services)
+  }
+
+  // 离开配置页时路由守卫会取消没完成的请求（main.ts abortInflight）。没等到结果不是服务的结论：
+  // 原样放回测试前的状态，返回 true 让调用方别再记成失败。测试前的状态当初设置时已经存进
+  // localStorage（loading 不存），所以只放回内存。等待期间改过表单时状态已是「已修改，待测试」，保持不动。
+  function restoreIfTestCancelled(id: ServiceId, before: ServiceState, err: unknown): boolean {
+    if (!isAbort(err)) return false
+    if (services[id]?.status === 'loading') services[id] = { ...before }
+    return true
   }
 
   // ----- composite -----
@@ -424,6 +557,7 @@ export const useConfigStore = defineStore('config', () => {
     await Promise.allSettled(
       probes.map(async ({ id, fn }) => {
         if (services[id]?.status === 'ok' && services[id]?.source === 'manual') return
+        const before = { ...services[id] }
         setServiceState(id, { status: 'loading', source: 'auto' })
         try {
           const r = (await fn()) as { ok?: boolean; message?: string }
@@ -433,6 +567,7 @@ export const useConfigStore = defineStore('config', () => {
             source: 'auto',
           })
         } catch (err: unknown) {
+          if (restoreIfTestCancelled(id, before, err)) return
           setServiceState(id, {
             status: 'err',
             message: err instanceof Error ? err.message : String(err),
@@ -453,18 +588,27 @@ export const useConfigStore = defineStore('config', () => {
     current,
     services,
     activeService,
+    hdhiveCheckinJobId,
+    unreadableSecrets,
+    webhookProxyHint,
+    deadletterPending,
     dirtyKeys,
     dirtyCount,
     dirtyByServiceMap,
     isDirty,
+    fieldIssues,
     // actions
     loadConfig,
     saveConfig,
+    registerFieldCheck,
     discard,
     setField,
+    revertFields,
+    refreshDeadletterPending,
     setActiveService,
     applyHdhiveCheckinResults,
     setServiceState,
+    restoreIfTestCancelled,
     getConfigSnapshot,
     applyImportedConfig,
     probeAll,

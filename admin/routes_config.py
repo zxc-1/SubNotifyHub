@@ -18,6 +18,7 @@ from typing import Any, Dict
 
 import core.storage as storage
 from core.http import get_http_client
+from core.webhook_security import get_proxy_header_hint, proxy_header_hint_text
 from services.admin_config.env_codec import AdminConfigEnvCodec
 from services.admin_config.field_registry import (
     build_env_key_mapping,
@@ -96,7 +97,8 @@ def _build_admin_config_usecase() -> AdminConfigUsecase:
         settings_provider=get_settings,
         next_run_fetcher=_fetch_hdhive_next_run,
         env_loader=lambda: load_env_file(ENV_PATH) or {},
-        env_updater=lambda changes, verify: storage.update_env_file(changes, verify=verify),
+        # 密钥丢了时要拿到原因显示在配置页，所以让它抛出来，不只返回 False
+        env_updater=lambda changes, verify: storage.update_env_file(changes, verify=verify, raise_secret_errors=True),
         reload_settings_fn=reload_settings,
         runtime_applicator=_apply_runtime_settings,
         post_apply_hook=_post_apply_config_hook,
@@ -149,7 +151,7 @@ async def export_admin_config(request: Request, user: str = Depends(get_admin_us
     """导出配置。
 
     body: {"include_secrets": bool, "passphrase"?: str}
-    - include_secrets=true 时返回明文密钥（高危，前端需二次确认）。
+    - include_secrets=true 时必须带非空 passphrase，否则 400：明文密钥不能裸落地。
     - 提供 passphrase 时用 AES-256-GCM 口令加密整个信封后返回（encrypted=true）。
     """
     try:
@@ -161,6 +163,8 @@ async def export_admin_config(request: Request, user: str = Depends(get_admin_us
 
     include_secrets = bool(body.get("include_secrets"))
     passphrase = str(body.get("passphrase") or "")
+    if include_secrets and not passphrase.strip():
+        raise _routes_base.HTTPException(status_code=400, detail="含密钥导出必须设置口令")
 
     envelope = await _build_admin_config_usecase().export_config(include_secrets=include_secrets)
     # export_config 返回 {"ok": True, "meta": ..., "config": ...}；剥掉 ok 只留可迁移的信封。
@@ -462,6 +466,8 @@ async def config_test_webhook(user: str = Depends(get_admin_user)) -> Dict[str, 
     issues: list[str] = []
     if not secret_set and not allowed_ips:
         issues.append("既无 Secret 也无 IP 白名单：任何来源都可调用 webhook")
+    if proxy_hint := get_proxy_header_hint(settings):
+        issues.append(proxy_header_hint_text(proxy_hint))
     return {
         "ok": True,
         "secret_set": secret_set,

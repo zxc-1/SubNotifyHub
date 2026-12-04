@@ -37,3 +37,23 @@ def test_notifier_retry_policy_does_not_retry_http_4xx_except_rate_limit() -> No
 
     assert categorize_exc(exc) == "permanent_integration"
     assert should_retry(exc) is False
+
+
+@pytest.mark.parametrize(
+    ("exc", "expected"),
+    [
+        pytest.param(RetryableNotifyError("Telegram 网络异常：ReadTimeout"), True, id="sent-then-timed-out"),
+        pytest.param(RetryableNotifyError("Telegram transient failure status=502", not_delivered=False), True, id="telegram-5xx"),
+        pytest.param(RetryableNotifyError("Telegram transient failure status=429", retry_after=3, not_delivered=True), False, id="rate-limited"),
+        pytest.param(RetryableNotifyError("Telegram 网络异常：ConnectError", not_delivered=True), False, id="never-connected"),
+        # 下面这些出在发消息之前（生成内容、拉元数据），重试不会重复发
+        pytest.param(HttpTimeoutError("tmdb timeout"), False, id="pre-send-timeout"),
+        pytest.param(HttpRequestError("connect failed"), False, id="pre-send-network"),
+        pytest.param(OSError("disk"), False, id="local-io"),
+        pytest.param(PermanentNotifyError("bad token"), False, id="permanent"),
+    ],
+)
+def test_notifier_retry_policy_flags_telegram_failures_that_may_have_been_delivered(exc: BaseException, expected: bool) -> None:
+    from notifier.errors import is_delivery_unknown
+
+    assert is_delivery_unknown(exc) is expected

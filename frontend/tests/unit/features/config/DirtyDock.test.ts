@@ -85,3 +85,60 @@ describe('DirtyDock 保存结果提示', () => {
     store.dispose()
   })
 })
+
+// 离开配置页时 main.ts 的路由守卫会 abortInflight。保存已经发到后端就撤不回了：等它的结果照常提示，
+// 不能报成「保存失败」（其实多半已经保存了）。
+describe('DirtyDock 保存时离开配置页', () => {
+  const toast = useToast()
+
+  beforeEach(() => {
+    toast.items.splice(0)
+  })
+
+  afterEach(() => {
+    toast.items.splice(0)
+    vi.unstubAllGlobals()
+  })
+
+  it('保存不被取消：后端保存完照常提示「已保存」，表单同步成服务器上的值', async () => {
+    const pending: Array<(r: Response) => void> = []
+    const fetchMock = vi.fn<typeof fetch>(
+      (_input, init) =>
+        new Promise<Response>((resolve, reject) => {
+          pending.push(resolve)
+          init?.signal?.addEventListener('abort', () =>
+            reject(new DOMException('aborted', 'AbortError')),
+          )
+        }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    const json = (body: unknown) =>
+      new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } })
+    const pinia = createPinia()
+    const client = new ApiClient()
+    const wrapper = mount(DirtyDock, {
+      global: {
+        plugins: [pinia],
+        provide: { [API_KEY as symbol]: client },
+        stubs: { DiffModal: DiffModalStub },
+      },
+    })
+    const store = useConfigStore(pinia)
+    store.original.hdhive_checkin_enabled = false
+    store.current.hdhive_checkin_enabled = true
+    await nextTick()
+
+    await wrapper.get('[data-test="confirm"]').trigger('click')
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain('/admin/api/config/save')
+    client.abortInflight('route-change')
+    pending[0]?.(json({ success: true, data: { restart_required_keys: [] } }))
+    await flushPromises()
+    pending[1]?.(json({ success: true, data: { config: { hdhive: { checkin_enabled: true } } } }))
+    await flushPromises()
+
+    expect(toast.items.map((t) => [t.type, t.message])).toEqual([['success', '已保存 1 处变更']])
+    expect(store.isDirty).toBe(false)
+    wrapper.unmount()
+    store.dispose()
+  })
+})

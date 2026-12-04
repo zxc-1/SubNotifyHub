@@ -4,7 +4,7 @@ import { nextTick } from 'vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import { useConfirm } from '@/composables/useConfirm'
 
-const { state, confirm, answer } = useConfirm()
+const { state, confirm, answer, choose } = useConfirm()
 
 let wrapper: VueWrapper | null = null
 
@@ -33,6 +33,16 @@ describe('ConfirmDialog', () => {
       wrapper.unmount()
       wrapper = null
     }
+  })
+
+  it('点右上角 × 关掉时，choose() 得到 dismiss 而不是 cancel', async () => {
+    wrapper = mount(ConfirmDialog, { attachTo: document.body })
+    const result = choose({ message: '三选一', cancelText: '另一种做法' })
+    await nextTick()
+    ;(
+      document.querySelector('.modal-header button[aria-label="关闭"]') as HTMLButtonElement
+    ).click()
+    await expect(result).resolves.toBe('dismiss')
   })
 
   it('renders nothing while closed', () => {

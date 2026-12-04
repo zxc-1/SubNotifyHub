@@ -8,9 +8,31 @@ from __future__ import annotations
 
 from typing import Any, Mapping
 
+import httpx
+
 from core.logging import get_biz_logger_adapter
 
 logger = get_biz_logger_adapter(__name__)
+
+# 发消息类接口失败结果上的标记（由 integrations.telegram_client.tg_call_json 写入）：
+# - _delivery_unknown：请求可能已经到了 Telegram（5xx、读/写阶段超时、连接中途断开），消息也许已经发出去了，重发可能重复
+# - _not_sent：连接都没建起来或请求没写完（见 TG_NOT_SENT_EXC），消息肯定没发出去，可以放心重发
+TG_DELIVERY_UNKNOWN_KEY = "_delivery_unknown"
+TG_NOT_SENT_KEY = "_not_sent"
+
+# 请求还没发出去就失败的异常：建连失败/建连超时/等不到连接池空位/请求没写完。
+# - WriteError：httpcore 的 HTTP/1.1 写请求时遇到写失败会吞掉、接着读响应（httpcore/_async/http11.py 的 except WriteError），
+#   能抛到这里的只有请求写完之前的失败（如 SOCKS5 握手）。前提是不开 HTTP/2：HTTP/2 读响应时也要写控制帧，写失败可能在请求发完之后。
+# - WriteTimeout 不算：超时只是不等了，没写完的部分还在 asyncio 的发送缓冲里，关连接前可能照样发完。
+TG_NOT_SENT_EXC: tuple[type[Exception], ...] = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.WriteError)
+
+
+def tg_delivery_unknown(data: Any) -> bool:
+    return isinstance(data, Mapping) and data.get(TG_DELIVERY_UNKNOWN_KEY) is True
+
+
+def tg_not_sent(data: Any) -> bool:
+    return isinstance(data, Mapping) and data.get(TG_NOT_SENT_KEY) is True
 
 
 def tg_extract_error(data: Mapping[str, Any] | None, *, fallback: str = "") -> str:
