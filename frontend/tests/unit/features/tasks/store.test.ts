@@ -1,0 +1,533 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
+import type { MediaEvent } from '@/api/media/events'
+import type { JobView } from '@/types/media'
+import {
+  makeDedupTask,
+  makeHealth,
+  makeJob,
+  makeRapidTask,
+  makeSummary,
+} from '../../../fixtures/media/jobs'
+
+type Handler = (events: MediaEvent[]) => void
+
+const stream = {
+  state: { status: 'idle', degraded: false, lastEventId: null },
+  handlers: [] as Handler[],
+  resync: [] as Array<() => unknown>,
+  degraded: [] as Array<(degraded: boolean) => void>,
+  started: [] as Array<number | null>,
+  subscribe: vi.fn((_filter: unknown, handler: Handler) => {
+    stream.handlers.push(handler)
+    return () => void (stream.handlers = stream.handlers.filter((h) => h !== handler))
+  }),
+  onResync: vi.fn((handler: () => unknown) => {
+    stream.resync.push(handler)
+    return () => void (stream.resync = stream.resync.filter((h) => h !== handler))
+  }),
+  onDegraded: vi.fn((handler: (degraded: boolean) => void) => {
+    stream.degraded.push(handler)
+    return () => void (stream.degraded = stream.degraded.filter((h) => h !== handler))
+  }),
+  start: vi.fn((cursor: number | null) => void stream.started.push(cursor)),
+  stop: vi.fn(),
+  emit(events: Partial<MediaEvent>[]) {
+    for (const h of stream.handlers) h(events as MediaEvent[])
+  },
+  degrade(on: boolean) {
+    for (const h of stream.degraded) h(on)
+  },
+}
+vi.mock('@/api/media/events', () => ({ useMediaEvents: () => stream }))
+
+const ws = {
+  channels: new Map<string, () => void>(),
+  subscribe: vi.fn((channel: string, handler: () => void) => {
+    ws.channels.set(channel, handler)
+    return () => void ws.channels.delete(channel)
+  }),
+  push(channel: string) {
+    ws.channels.get(channel)?.()
+  },
+}
+vi.mock('@/composables/useWebSocket', () => ({ useWebSocket: () => ws }))
+
+const system = { health: vi.fn(), queueIntent: vi.fn(), configIntent: vi.fn(), send: vi.fn() }
+vi.mock('@/api/media/system', () => ({ useMediaSystemApi: () => system, MEDIA_API: '/api/media' }))
+
+const net = {
+  enginePage: vi.fn(),
+  jobs: vi.fn(),
+  job: vi.fn(),
+  jobEvents: vi.fn(),
+  deliveries: vi.fn(),
+  delivery: vi.fn(),
+  send: vi.fn(),
+}
+vi.mock('@/features/tasks/api', async () => {
+  const actual =
+    await vi.importActual<typeof import('@/features/tasks/api')>('@/features/tasks/api')
+  return { taskIntents: actual.taskIntents, useTasksApi: () => ({ ...net, ...actual.taskIntents }) }
+})
+
+const { useTasksStore, ENGINE_LIMIT } = await import('@/features/tasks/store')
+
+const BOARD_QUERIES = [
+  'cancel_requested',
+  'delayed',
+  'failed',
+  'partial_success',
+  'queue',
+  'reconciling',
+  'running',
+  'waiting_external',
+  'waiting_review',
+]
+
+function page(items: JobView[], extra: Record<string, unknown> = {}) {
+  return { items, next_cursor: null, total: null, ...extra }
+}
+
+/** 按状态（或 view）返回任务列表；cursors 给哪个列表带 event_cursor */
+function serve(byState: Record<string, JobView[]>, cursors: Record<string, number> = {}) {
+  net.jobs.mockImplementation(async (q: { view?: string; state?: string }) => {
+    const key = q.state ?? q.view ?? ''
+    const extra = cursors[key] !== undefined ? { event_cursor: cursors[key] } : {}
+    return page(byState[key] ?? [], extra)
+  })
+}
+
+const finishedScan = () =>
+  makeDedupTask({ native_state: 'completed', actions: { cancel: false, retry: false } })
+
+function serveEngines(rapid = [makeRapidTask()], dedup = [finishedScan()]) {
+  const summary = makeSummary(rapid, dedup)
+  net.enginePage.mockImplementation(async (engine: 'rapid' | 'dedup') => summary[engine])
+}
+
+describe('任务中心 store', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-04T12:00:00Z'))
+    stream.handlers = []
+    stream.resync = []
+    stream.degraded = []
+    stream.started = []
+    ws.channels.clear()
+    for (const fn of [...Object.values(net), ...Object.values(system)]) fn.mockReset()
+    const fakes = [stream.subscribe, stream.onResync, stream.onDegraded, stream.start, stream.stop]
+    for (const fn of [...fakes, ws.subscribe]) fn.mockClear()
+    serveEngines()
+    system.health.mockResolvedValue(makeHealth())
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('按状态读任务并分区；超过 72 小时的失败不进「需要处理」', async () => {
+    serve({
+      running: [makeJob({ job_id: 'run' })],
+      waiting_review: [makeJob({ job_id: 'review', state: 'waiting_review' })],
+      failed: [
+        makeJob({ job_id: 'fresh-fail', state: 'failed', finished_at: '2026-12-04T10:00:00Z' }),
+        makeJob({ job_id: 'old-fail', state: 'failed', finished_at: '2026-11-20T10:00:00Z' }),
+      ],
+      reconciling: [
+        makeJob({
+          job_id: 'unsure',
+          state: 'reconciling',
+          effects: { verified_files: 1, committed_artifacts: 0, unknown_operations: 1 },
+        }),
+      ],
+      queue: [makeJob({ job_id: 'q1', state: 'queued', queue_position: 1 })],
+      delayed: [
+        makeJob({ job_id: 'later', state: 'waiting_retry', available_at: '2026-12-04T13:00:00Z' }),
+      ],
+    })
+    const store = useTasksStore()
+    await store.loadBoard()
+
+    const queried = net.jobs.mock.calls.map(([q]) => q.state ?? q.view).sort()
+    expect(queried).toEqual(BOARD_QUERIES)
+    const attention = store.lanes.attention.map((j) => j.job_id).sort()
+    expect(attention).toEqual(['fresh-fail', 'review', 'unsure'])
+    expect(store.lanes.running.map((j) => j.job_id)).toEqual(['run'])
+    expect(store.queued.map((j) => j.job_id)).toEqual(['q1'])
+    expect(store.delayed.map((j) => j.job_id)).toEqual(['later'])
+    expect(store.rapid.map((t) => t.task_id)).toEqual(['rapid_1'])
+    expect(store.lanes.rapid.map((t) => t.task_id)).toEqual(['rapid_1'])
+    expect(store.lanes.dedup).toEqual([])
+    expect(store.health?.queue_revision).toBe(7)
+  })
+
+  it('排队按优先级、创建时间排；到点的延后任务挪进排队', async () => {
+    serve({
+      queue: [
+        makeJob({
+          job_id: 'low',
+          state: 'queued',
+          priority: 10,
+          created_at: '2026-12-04T07:00:00Z',
+        }),
+        makeJob({ job_id: 'high', state: 'queued', priority: 90 }),
+      ],
+      delayed: [makeJob({ job_id: 'soon', state: 'queued', available_at: '2026-12-04T12:00:20Z' })],
+    })
+    const store = useTasksStore()
+    await store.start()
+    expect(store.queued.map((j) => j.job_id)).toEqual(['high', 'low'])
+    expect(store.delayed.map((j) => j.job_id)).toEqual(['soon'])
+
+    await vi.advanceTimersByTimeAsync(30_000)
+    // soon 的优先级是默认的 50，排在 high（90）和 low（10）之间
+    expect(store.queued.map((j) => j.job_id)).toEqual(['high', 'soon', 'low'])
+    expect(store.delayed).toEqual([])
+  })
+
+  it('启动时先订阅事件，再用列表里最小的 event_cursor 开始事件流', async () => {
+    serve({ running: [makeJob()] }, { running: 42, failed: 40 })
+    const store = useTasksStore()
+    await store.start()
+    expect(stream.subscribe).toHaveBeenCalledTimes(1)
+    expect(stream.started).toEqual([40])
+    expect(stream.resync).toHaveLength(1)
+  })
+
+  it('列表读失败时记下错误、不开事件流；再调一次 start 会重试', async () => {
+    net.jobs.mockRejectedValue(new Error('boom'))
+    const store = useTasksStore()
+    await store.start()
+    expect(store.error).toBeInstanceOf(Error)
+    expect(stream.started).toEqual([])
+
+    serve({})
+    await store.start()
+    expect(store.error).toBeNull()
+    expect(stream.started).toEqual([null])
+    expect(stream.subscribe).toHaveBeenCalledTimes(1)
+  })
+
+  it('事件按 revision 合并：只是进度变了不补读，状态变了补读详情和调度信息', async () => {
+    serve({ running: [makeJob({ job_id: 'j', revision: 3 })] })
+    net.job.mockResolvedValue(makeJob({ job_id: 'j', revision: 5, state: 'waiting_review' }))
+    const store = useTasksStore()
+    await store.start()
+
+    const progress = { processed: 5, total: 10, unit: 'files' }
+    stream.emit([
+      {
+        event_type: 'job.updated',
+        job_id: 'j',
+        payload: { revision: 4, state: 'running', progress },
+      },
+    ])
+    expect(store.lanes.running[0].progress).toEqual(progress)
+    expect(store.lanes.running[0].revision).toBe(4)
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(net.job).not.toHaveBeenCalled()
+    expect(system.health).toHaveBeenCalledTimes(1)
+
+    stream.emit([
+      { event_type: 'job.updated', job_id: 'j', payload: { revision: 2, state: 'failed' } },
+    ])
+    expect(store.lanes.running[0].state).toBe('running')
+
+    stream.emit([
+      { event_type: 'job.updated', job_id: 'j', payload: { revision: 5, state: 'waiting_review' } },
+    ])
+    expect(store.lanes.attention.map((j) => j.job_id)).toEqual(['j'])
+    expect(store.lanes.running).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(net.job).toHaveBeenCalledWith('j')
+    expect(system.health).toHaveBeenCalledTimes(2)
+  })
+
+  it('job.finished 和没见过的任务都补读详情；完成的任务移出调度台', async () => {
+    serve({ running: [makeJob({ job_id: 'j', revision: 3 })] })
+    net.job.mockImplementation(async (id: string) =>
+      id === 'j'
+        ? makeJob({
+            job_id: 'j',
+            revision: 6,
+            state: 'succeeded',
+            finished_at: '2026-12-04T11:59:00Z',
+          })
+        : makeJob({ job_id: id, revision: 1, state: 'running' }),
+    )
+    const store = useTasksStore()
+    await store.start()
+
+    stream.emit([
+      { event_type: 'job.finished', job_id: 'j', payload: { revision: 6, state: 'succeeded' } },
+      { event_type: 'job.created', job_id: 'new', payload: { revision: 1, state: 'running' } },
+    ])
+    await vi.advanceTimersByTimeAsync(1000)
+
+    expect(net.job).toHaveBeenCalledWith('j')
+    expect(net.job).toHaveBeenCalledWith('new')
+    expect(store.lanes.running.map((j) => j.job_id)).toEqual(['new'])
+    expect(store.findJob('j')).toBeUndefined()
+  })
+
+  it('迟到的旧列表不会冲掉事件带来的新版本，也不会把已结束的任务拉回来', async () => {
+    serve({
+      running: [makeJob({ job_id: 'j', revision: 3 }), makeJob({ job_id: 'k', revision: 3 })],
+    })
+    net.job.mockResolvedValue(makeJob({ job_id: 'k', revision: 4, state: 'succeeded' }))
+    const store = useTasksStore()
+    await store.start()
+    stream.emit([
+      { event_type: 'job.updated', job_id: 'j', payload: { revision: 9, state: 'running' } },
+      { event_type: 'job.finished', job_id: 'k', payload: { revision: 4, state: 'succeeded' } },
+    ])
+
+    await store.loadBoard()
+    expect(store.findJob('j')?.revision).toBe(9)
+    expect(store.findJob('k')).toBeUndefined()
+  })
+
+  it('重读列表期间由事件补进来的任务，不会被整表替换冲掉', async () => {
+    serve({})
+    const store = useTasksStore()
+    await store.start()
+    let release!: () => void
+    const held = new Promise<void>((resolve) => (release = resolve))
+    net.jobs.mockImplementation(async () => {
+      await held
+      return page([])
+    })
+    net.job.mockResolvedValue(makeJob({ job_id: 'new', revision: 1 }))
+
+    const reload = store.loadBoard()
+    stream.emit([
+      { event_type: 'job.created', job_id: 'new', payload: { revision: 1, state: 'running' } },
+    ])
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(store.findJob('new')).toBeDefined()
+    release()
+    await reload
+    expect(store.findJob('new')).toBeDefined()
+  })
+
+  it('一批里没见过的任务太多时改成重读整个调度台，不逐个补读', async () => {
+    serve({})
+    const store = useTasksStore()
+    await store.start()
+    net.jobs.mockClear()
+    stream.emit(
+      Array.from({ length: 30 }, (_, i) => ({
+        event_type: 'job.created',
+        job_id: `child_${i}`,
+        payload: { revision: 1, state: 'queued' },
+      })),
+    )
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(net.job).not.toHaveBeenCalled()
+    expect(net.jobs).toHaveBeenCalledTimes(BOARD_QUERIES.length)
+  })
+
+  it('queue.updated 按 revision 更新暂停状态，旧的丢弃', async () => {
+    serve({})
+    const store = useTasksStore()
+    await store.start()
+    stream.emit([
+      {
+        event_type: 'queue.updated',
+        payload: { queue_paused: true, scheduler_paused: false, revision: 8 },
+      },
+    ])
+    expect(store.health?.queue_paused).toBe(true)
+    expect(store.health?.queue_revision).toBe(8)
+    stream.emit([
+      {
+        event_type: 'queue.updated',
+        payload: { queue_paused: false, scheduler_paused: false, revision: 6 },
+      },
+    ])
+    expect(store.health?.queue_paused).toBe(true)
+  })
+
+  it('事件游标过期时重读整个调度台并交回新游标', async () => {
+    serve({ running: [makeJob()] }, { running: 7 })
+    const store = useTasksStore()
+    await store.start()
+    net.jobs.mockClear()
+    serve({ running: [makeJob()] }, { running: 99 })
+    await expect(stream.resync[0]()).resolves.toBe(99)
+    expect(net.jobs).toHaveBeenCalledTimes(BOARD_QUERIES.length)
+  })
+
+  it('取消：请求带幂等键和 expected_revision，成功后补读这个任务', async () => {
+    const job = makeJob({ job_id: 'j', revision: 3 })
+    serve({ running: [job] })
+    const receipt = {
+      job_id: 'j',
+      state: 'cancel_requested',
+      attempt_no: 1,
+      revision: 4,
+      created: true,
+    }
+    net.send.mockResolvedValue(receipt)
+    net.job.mockResolvedValue(makeJob({ job_id: 'j', revision: 4, state: 'cancel_requested' }))
+    const store = useTasksStore()
+    await store.loadBoard()
+
+    await expect(store.cancel(job)).resolves.toEqual(receipt)
+    const intent = net.send.mock.calls[0][0]
+    expect(intent.method).toBe('POST')
+    expect(intent.path).toBe('/api/media/jobs/j/cancel')
+    expect(intent.body).toEqual({ expected_revision: 3 })
+    expect(intent.key).toMatch(/^[0-9a-f-]{36}$/)
+    expect(net.job).toHaveBeenCalledWith('j')
+    expect(store.findJob('j')?.state).toBe('cancel_requested')
+  })
+
+  it('上次结果未知时再点同一个动作沿用原意图（同一个键），成功后就不再沿用', async () => {
+    const job = makeJob({ job_id: 'j', revision: 3 })
+    serve({ running: [job] })
+    net.send.mockImplementationOnce(async (intent: { state: string }) => {
+      intent.state = 'unknown'
+      throw new Error('outcome unknown')
+    })
+    net.send.mockImplementation(async (intent: { state: string }) => {
+      intent.state = 'accepted'
+      return { job_id: 'j', state: 'running', attempt_no: 1, revision: 3, created: false }
+    })
+    net.job.mockResolvedValue(job)
+    const store = useTasksStore()
+    await store.loadBoard()
+
+    await expect(store.cancel(job)).rejects.toThrow()
+    expect(store.intentFor('cancel', 'j')?.state).toBe('unknown')
+    await store.cancel(job)
+    await store.cancel(job)
+    const keys = net.send.mock.calls.map(([intent]) => intent.key)
+    expect(keys[1]).toBe(keys[0])
+    expect(keys[2]).not.toBe(keys[0])
+    expect(store.intentFor('cancel', 'j')).toBeUndefined()
+  })
+
+  it('重试、恢复、改优先级都带当前 revision；恢复带原因和可选的分析版本', async () => {
+    const failed = makeJob({ job_id: 'f', state: 'failed', revision: 8 })
+    const review = makeJob({ job_id: 'r', kind: 'library.analyze', state: 'waiting_review' })
+    const queued = makeJob({ job_id: 'q', state: 'queued', revision: 2 })
+    serve({ failed: [failed], waiting_review: [review], queue: [queued] })
+    net.send.mockResolvedValue({
+      job_id: 'x',
+      state: 'queued',
+      attempt_no: 2,
+      revision: 9,
+      created: true,
+    })
+    net.job.mockImplementation(async (id: string) => store.findJob(id))
+    const store = useTasksStore()
+    await store.loadBoard()
+
+    await store.retry(failed)
+    await store.resume(review, '已经人工核对', { analysis_id: 'an_1', revision: 3 })
+    await store.setPriority(queued, 80)
+    const sent = net.send.mock.calls.map(([intent]) => [intent.method, intent.path, intent.body])
+    expect(sent).toEqual([
+      ['POST', '/api/media/jobs/f/retry', { expected_revision: 8 }],
+      [
+        'POST',
+        '/api/media/jobs/r/resume',
+        {
+          expected_revision: 1,
+          reason: '已经人工核对',
+          analysis_ref: { analysis_id: 'an_1', revision: 3 },
+        },
+      ],
+      ['PATCH', '/api/media/jobs/q/priority', { expected_revision: 2, priority: 80 }],
+    ])
+  })
+
+  it('秒传任务的动作交给任务中心接口，带引擎给的版本串，做完重读秒传第一页', async () => {
+    serve({})
+    net.send.mockResolvedValue({
+      engine: 'rapid',
+      task_id: 'rapid_1',
+      status: 'pending',
+      error_code: null,
+    })
+    const store = useTasksStore()
+    await store.loadBoard()
+    net.enginePage.mockClear()
+
+    await store.externalAction('rapid', makeRapidTask({ version: 'opaque-9' }), 'retry')
+    const intent = net.send.mock.calls[0][0]
+    expect(intent.path).toBe('/api/media/task-center/rapid/rapid_1/retry')
+    expect(intent.body).toEqual({ expected_version: 'opaque-9' })
+    expect(net.enginePage).toHaveBeenCalledWith('rapid', { limit: ENGINE_LIMIT })
+  })
+
+  it('秒传频道和进行中的去重扫描频道有推送时，防抖重读对应引擎第一页', async () => {
+    serve({})
+    serveEngines([makeRapidTask()], [makeDedupTask({ task_id: 'scan_1' })])
+    const store = useTasksStore()
+    await store.start()
+    expect([...ws.channels.keys()].sort()).toEqual(['dedup.scan.scan_1', 'rapid.tasks'])
+
+    net.enginePage.mockClear()
+    ws.push('rapid.tasks')
+    ws.push('rapid.tasks')
+    ws.push('dedup.scan.scan_1')
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(net.enginePage.mock.calls.map(([engine]) => engine).sort()).toEqual(['dedup', 'rapid'])
+
+    serveEngines([makeRapidTask()], [finishedScan()])
+    ws.push('dedup.scan.scan_1')
+    await vi.advanceTimersByTimeAsync(1500)
+    expect([...ws.channels.keys()]).toEqual(['rapid.tasks'])
+  })
+
+  it('事件流降级时每 2 秒补读进行中的任务，恢复后停', async () => {
+    serve({
+      running: [makeJob({ job_id: 'j' })],
+      waiting_review: [makeJob({ job_id: 'r', state: 'waiting_review' })],
+    })
+    net.job.mockImplementation(async (id: string) => store.findJob(id))
+    const store = useTasksStore()
+    await store.start()
+
+    stream.degrade(true)
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(net.job.mock.calls.map(([id]) => id)).toEqual(['j', 'j'])
+
+    stream.degrade(false)
+    net.job.mockClear()
+    await vi.advanceTimersByTimeAsync(6000)
+    expect(net.job).not.toHaveBeenCalled()
+  })
+
+  it('暂停领取用 /health 的 queue_revision，成功后重读健康信息', async () => {
+    serve({})
+    system.queueIntent.mockImplementation((revision: number, patch: object) => ({
+      revision,
+      patch,
+    }))
+    system.send.mockResolvedValue({ queue_paused: true, scheduler_paused: false, revision: 8 })
+    const store = useTasksStore()
+    await store.loadBoard()
+    await store.setQueue({ paused: true })
+    expect(system.queueIntent).toHaveBeenCalledWith(7, { paused: true }, '暂停领取新任务')
+    expect(system.health).toHaveBeenCalledTimes(2)
+  })
+
+  it('离开页面时退订事件流和推送频道，停掉事件流和定时器', async () => {
+    serve({})
+    serveEngines([makeRapidTask()], [makeDedupTask({ task_id: 'scan_1' })])
+    const store = useTasksStore()
+    await store.start()
+    store.stop()
+    expect(stream.handlers).toHaveLength(0)
+    expect(stream.resync).toHaveLength(0)
+    expect(stream.degraded).toHaveLength(0)
+    expect(ws.channels.size).toBe(0)
+    expect(stream.stop).toHaveBeenCalledTimes(1)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+})

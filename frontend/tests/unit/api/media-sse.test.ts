@@ -67,4 +67,12 @@ describe('RevisionGate', () => {
     gate.clear()
     expect(gate.accept('job:1', 1)).toBe(true)
   })
+
+  it('peek 读出已知的最大 revision，没见过返回 undefined', () => {
+    const gate = new RevisionGate()
+    expect(gate.peek('job:1')).toBeUndefined()
+    gate.accept('job:1', 4)
+    gate.accept('job:1', 2)
+    expect(gate.peek('job:1')).toBe(4)
+  })
 })

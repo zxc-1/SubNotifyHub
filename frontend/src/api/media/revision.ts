@@ -13,6 +13,11 @@ export class RevisionGate {
     return true
   }
 
+  /** 已知的最大 revision；对象已经从界面上移走（例如任务结束）时，靠它挡住迟到的旧列表。 */
+  peek(key: string): number | undefined {
+    return this.seen.get(key)
+  }
+
   /** 重新读列表或详情后，以服务端当前的版本为准（可能比之前记下的小，例如对象被重建）。 */
   set(key: string, revision: number): void {
     this.seen.set(key, revision)

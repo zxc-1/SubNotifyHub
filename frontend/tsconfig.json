@@ -12,6 +12,6 @@
     "noFallthroughCasesInSwitch": true,
     "types": ["node"]
   },
-  "include": ["src/**/*", "src/**/*.vue", "tests/unit/**/*"],
+  "include": ["src/**/*", "src/**/*.vue", "tests/unit/**/*", "tests/fixtures/**/*"],
   "references": [{ "path": "./tsconfig.node.json" }]
 }
