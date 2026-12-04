@@ -163,9 +163,29 @@ const LABELS: Record<string, string> = {
   'pan115.transfer_wait_max': '转存最长等待',
 }
 
+// 按类型超时的键是任务类型，或「类型.模式」：后端 JobsConfig.timeout_for 先查 `kind.mode`，
+// 模式来自任务输入的 mode（整理计划的执行方式、维护任务的定义类型），名字照后端 jobs/display.py
+const TIMEOUT_MODE_LABELS: Readonly<Record<string, string>> = {
+  organize: '整理',
+  auto_save: '自动转存',
+  library_poster_refresh: '刷新媒体库海报',
+  cloud_recycle_bin_clear: '清空网盘回收站',
+}
+
+/** 按类型超时那一行的名字：认识的任务类型写中文，「类型.模式」写成「类型 · 模式」 */
+export function timeoutKeyLabel(key: string): string {
+  const label = kindLabel(key)
+  if (label !== key) return label
+  const dot = key.lastIndexOf('.')
+  const kind = key.slice(0, dot)
+  if (dot <= 0 || kindLabel(kind) === kind) return key
+  const mode = key.slice(dot + 1)
+  return `${kindLabel(kind)} · ${TIMEOUT_MODE_LABELS[mode] ?? mode}`
+}
+
 export function fieldLabel(path: FieldPath): string {
   if (path[0] === 'jobs' && path[1] === 'timeout_seconds_by_kind' && path[2])
-    return `超时 · ${kindLabel(path[2])}`
+    return `超时 · ${timeoutKeyLabel(path[2])}`
   return LABELS[path.join('.')] ?? path.join('.')
 }
 

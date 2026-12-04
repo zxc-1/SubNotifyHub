@@ -6,6 +6,7 @@ import {
   draftFrom,
   fieldLabel,
   parseDelays,
+  timeoutKeyLabel,
   validateDraft,
   withChanges,
 } from '@/features/tasks/taskSettings'
@@ -89,6 +90,23 @@ describe('任务设置的草稿和补丁', () => {
     expect(fieldLabel(['worker_concurrency'])).toBe('同时执行的任务数')
     expect(fieldLabel(['jobs', 'timeout_seconds_by_kind', 'subscription.run'])).toBe('超时 · 订阅')
     expect(fieldLabel(['pan115', 'rename_seconds'])).toBe('115 改名间隔')
+  })
+
+  it('「类型.模式」的超时键（后端先按 kind.mode 查）也写中文', () => {
+    expect(timeoutKeyLabel('plan.execute.organize')).toBe('执行整理计划 · 整理')
+    expect(timeoutKeyLabel('maintenance.run.library_poster_refresh')).toBe(
+      '维护任务 · 刷新媒体库海报',
+    )
+    expect(timeoutKeyLabel('maintenance.run.cloud_recycle_bin_clear')).toBe(
+      '维护任务 · 清空网盘回收站',
+    )
+    expect(timeoutKeyLabel('subscription.run')).toBe('订阅')
+    // 不认识的模式照写原文；类型也不认识就整个照写
+    expect(timeoutKeyLabel('maintenance.run.new_mode')).toBe('维护任务 · new_mode')
+    expect(timeoutKeyLabel('unknown.kind')).toBe('unknown.kind')
+    expect(fieldLabel(['jobs', 'timeout_seconds_by_kind', 'plan.execute.organize'])).toBe(
+      '超时 · 执行整理计划 · 整理',
+    )
   })
 })
 

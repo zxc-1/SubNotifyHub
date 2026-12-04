@@ -17,7 +17,7 @@ import { useToast } from '@/composables/useToast'
 import ErrorDetail from '@/features/media/components/ErrorDetail.vue'
 import RevisionConflict from '@/features/media/components/RevisionConflict.vue'
 import UnknownOutcome from '@/features/media/components/UnknownOutcome.vue'
-import { kindLabel, kindOptions } from '@/features/media/jobPresentation'
+import { kindOptions } from '@/features/media/jobPresentation'
 import type { ConfigView } from '@/types/media'
 import {
   buildPatch,
@@ -28,6 +28,7 @@ import {
   KIND_TIMEOUT_DEFAULTS,
   PAN115_FIELDS,
   parseDelays,
+  timeoutKeyLabel,
   validateDraft,
   withChanges,
   type FieldPath,
@@ -308,7 +309,9 @@ const PAN115_UNITS: Record<Pan115Field, { step: number; unit: string }> = Object
           </span>
         </label>
         <div v-for="row in kindRows" :key="row.kind" class="ts-row" :data-kind="row.kind">
-          <label class="ts-label" :for="`ts-kind-${row.kind}`">{{ kindLabel(row.kind) }}</label>
+          <label class="ts-label" :for="`ts-kind-${row.kind}`">{{
+            timeoutKeyLabel(row.kind)
+          }}</label>
           <input
             :id="`ts-kind-${row.kind}`"
             v-model.number="draft.timeout_seconds_by_kind[row.kind]"

@@ -39,7 +39,7 @@ function view(revision: number, overrides: Partial<MediaConfig> = {}): ConfigVie
       retry_delays_seconds: [10, 30, 120],
       jobs: {
         default_timeout_seconds: 3600,
-        timeout_seconds_by_kind: { 'subscription.run': 3600 },
+        timeout_seconds_by_kind: { 'subscription.run': 3600, 'plan.execute.organize': 7200 },
       },
       pan115: {
         delay_multiplier: 1,
@@ -91,6 +91,14 @@ describe('任务设置表单', () => {
     expect(sentPatches()).toEqual([{ revision: 7, patch: { worker_concurrency: 3 } }])
     expect(toast.success).toHaveBeenCalled()
     expect(w.find<HTMLButtonElement>('[data-test="settings-save"]').element.disabled).toBe(true)
+  })
+
+  it('按类型超时的每一行写任务类型的中文名，「类型.模式」的键也一样', async () => {
+    const w = await mountForm()
+    expect(w.find('[data-kind="subscription.run"] .ts-label').text()).toBe('订阅')
+    expect(w.find('[data-kind="plan.execute.organize"] .ts-label').text()).toBe(
+      '执行整理计划 · 整理',
+    )
   })
 
   it('版本冲突但服务端没动这些字段：换新版本自动重提一次', async () => {
