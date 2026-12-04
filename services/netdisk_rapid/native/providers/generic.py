@@ -14,9 +14,9 @@ from httpx import HTTPError
 from domain.netdisk_connections.models import CredentialPayload
 from services.netdisk_connections.task_secrets import ShareAccessSecret
 from services.netdisk_rapid.errors import NetdiskRapidError
-from services.netdisk_rapid.models import DetectedShare, HashBundle, RapidShareEntry, RapidShareListing, TransferTaskRecord
+from services.netdisk_rapid.models import DetectedShare, HashBundle, RapidShareEntry, RapidShareListing, RapidSharePage, TransferTaskRecord
 from services.netdisk_rapid.native.content import ContentHandle, NativeTempResource, ResolvedNativeSource
-from services.netdisk_rapid.native.models import SelectionPreview, SourceLocator, SourceRoot, SourceTreeEntry, SourceTreePage
+from services.netdisk_rapid.native.models import SelectionPreview, SourceLocator, SourceRoot, SourceTreeEntry, SourceTreePage, scoped_source_identity
 from services.netdisk_rapid.range_reader import HttpRangeReader
 
 _SECRET_MARKERS = ("authorization", "cookie", "password", "secret", "token", "credential")
@@ -174,10 +174,13 @@ class GenericNativeSourceProvider:
     async def resolve_root(self, share: DetectedShare, *, access_secret: ShareAccessSecret | None) -> SourceRoot:
         self._validate_share(share)
         async with self._credential_lease("share_read", None) as credential:
-            raw = await self._call("resolve_root", share_id=share.share_id, password=_password(access_secret), credential=credential)
+            scope = {"root_entry_ref": share.root_entry_ref} if share.root_entry_ref else {}
+            raw = await self._call("resolve_root", share_id=share.share_id, password=_password(access_secret), credential=credential, **scope)
         if not isinstance(raw, Mapping):
             raw = {"entry_ref": "0", "entry_path": "/", "is_dir": True}
         entry_ref = _text(raw.get("entry_ref") or raw.get("id") or raw.get("ref")) or "0"
+        if share.root_entry_ref and (entry_ref != share.root_entry_ref or raw.get("is_dir") is not True):
+            raise NetdiskRapidError("NATIVE_SELECTION_LOCATOR_NOT_FOUND", "share scope is not a verified directory")
         entry_path = _safe_path(raw.get("entry_path") or raw.get("path") or "/")
         return SourceRoot(SourceLocator(self.provider_id, share.share_id, entry_ref, entry_path), bool(raw.get("is_dir", True)))
 
@@ -188,32 +191,43 @@ class GenericNativeSourceProvider:
         parent_ref: str | None,
         access_secret: ShareAccessSecret | None,
     ) -> RapidShareListing:
+        entries = []
+        total = None
+        first = True
+        async for page in self.iter_share_pages(share, parent_ref=parent_ref, access_secret=access_secret):
+            if first:
+                total = page.total
+                first = False
+            entries.extend(page.entries)
+        return RapidShareListing(tuple(entries), total if total is not None else len(entries))
+
+    async def iter_share_pages(
+        self,
+        share: DetectedShare,
+        *,
+        parent_ref: str | None,
+        access_secret: ShareAccessSecret | None,
+    ) -> AsyncIterator[RapidSharePage]:
         self._validate_share(share)
+        cursor = None
+        seen_cursors: set[str] = set()
         async with self._credential_lease("share_read", None) as credential:
-            items, next_cursor, total = await self._list_page(
-                share.share_id,
-                _parent_ref(parent_ref),
-                _password(access_secret),
-                credential,
-            )
-            seen_cursors: set[str] = set()
-            while next_cursor:
-                if next_cursor in seen_cursors:
-                    raise NetdiskRapidError("NATIVE_SOURCE_RESPONSE_INVALID", "native share listing cursor repeated")
-                seen_cursors.add(next_cursor)
-                more, following, _ = await self._list_page(
+            while True:
+                items, next_cursor, total = await self._list_page(
                     share.share_id,
-                    _parent_ref(parent_ref),
+                    _parent_ref(parent_ref or share.root_entry_ref),
                     _password(access_secret),
                     credential,
-                    cursor=next_cursor,
+                    cursor=cursor,
+                    scoped=share.root_entry_ref is not None,
                 )
-                if following == next_cursor:
+                if next_cursor in seen_cursors:
                     raise NetdiskRapidError("NATIVE_SOURCE_RESPONSE_INVALID", "native share listing cursor repeated")
-                items = (*items, *more)
-                next_cursor = following
-        entries = tuple(_rapid_entry(item) for item in items)
-        return RapidShareListing(entries, total if total is not None else len(entries))
+                yield RapidSharePage(tuple(_rapid_entry(item) for item in items), next_cursor, total)
+                if next_cursor is None:
+                    return
+                seen_cursors.add(next_cursor)
+                cursor = next_cursor
 
     async def preview_selection(
         self,
@@ -226,7 +240,7 @@ class GenericNativeSourceProvider:
         self._validate_share(share)
         selected = _selected_refs(entry_refs)
         async with self._credential_lease("share_read", None) as credential:
-            entries = await self._collect_selected(share.share_id, selected, recursive, _password(access_secret), credential)
+            entries = await self._collect_selected(share.share_id, selected, recursive, _password(access_secret), credential, scope_root=share.root_entry_ref)
         files = tuple(entry for entry in entries if not entry.is_dir)
         return SelectionPreview(len(files), sum(entry.size for entry in files))
 
@@ -242,7 +256,7 @@ class GenericNativeSourceProvider:
         limit = _page_size(page_size)
         start = _cursor_index(cursor)
         async with self._credential_lease("share_read", None) as credential:
-            entries = await self._expand(locator, _password(access_secret), credential)
+            entries = await self._expand(locator, _password(access_secret), credential, scope_root=access_secret.scope_root_ref if access_secret else None)
         page = entries[start : start + limit]
         return SourceTreePage(tuple(page), str(start + limit) if start + limit < len(entries) else None)
 
@@ -342,26 +356,33 @@ class GenericNativeSourceProvider:
         recursive: bool,
         password: str | None,
         credential: CredentialPayload | None,
+        *,
+        scope_root: str | None = None,
     ) -> tuple["_NormalizedEntry", ...]:
         output: list[_NormalizedEntry] = []
         seen: set[str] = set()
         visited_parents: set[str] = set()
         for ref in refs:
-            entry = await self._find_entry(share_id, ref, password, credential)
-            if entry is None:
-                raise NetdiskRapidError("NATIVE_SELECTION_LOCATOR_NOT_FOUND", "native selection entry is unavailable")
-            if entry.entry_id not in seen:
-                output.append(entry)
-                seen.add(entry.entry_id)
-            if not recursive or not entry.is_dir:
-                continue
-            queue = [entry.list_ref]
+            if ref == scope_root:
+                if not recursive:
+                    continue
+                queue = [ref]
+            else:
+                entry = await self._find_entry(share_id, ref, password, credential, scope_root=scope_root)
+                if entry is None:
+                    raise NetdiskRapidError("NATIVE_SELECTION_LOCATOR_NOT_FOUND", "native selection entry is unavailable")
+                if entry.entry_id not in seen:
+                    output.append(entry)
+                    seen.add(entry.entry_id)
+                if not recursive or not entry.is_dir:
+                    continue
+                queue = [entry.list_ref]
             while queue:
                 parent_ref = _parent_ref(queue.pop(0))
                 if parent_ref in visited_parents:
                     continue
                 visited_parents.add(parent_ref)
-                children = await self._list_selected_children(share_id, parent_ref, password, credential)
+                children = await self._list_selected_children(share_id, parent_ref, password, credential, scoped=scope_root is not None)
                 for raw in children:
                     child = _normalized_entry(raw)
                     if child.entry_id in seen:
@@ -378,28 +399,34 @@ class GenericNativeSourceProvider:
         parent_ref: str,
         password: str | None,
         credential: CredentialPayload | None,
+        *,
+        scoped: bool = False,
     ) -> tuple[object, ...]:
-        children, next_cursor, _ = await self._list_page(share_id, parent_ref, password, credential)
+        children, next_cursor, _ = await self._list_page(share_id, parent_ref, password, credential, scoped=scoped)
         seen_cursors: set[str] = set()
         while next_cursor:
             if next_cursor in seen_cursors:
                 raise NetdiskRapidError("NATIVE_SOURCE_RESPONSE_INVALID", "native share listing cursor repeated")
             seen_cursors.add(next_cursor)
-            more, following, _ = await self._list_page(share_id, parent_ref, password, credential, cursor=next_cursor)
+            more, following, _ = await self._list_page(share_id, parent_ref, password, credential, cursor=next_cursor, scoped=scoped)
             if following == next_cursor:
                 raise NetdiskRapidError("NATIVE_SOURCE_RESPONSE_INVALID", "native share listing cursor repeated")
             children = (*children, *more)
             next_cursor = following
         return children
 
-    async def _expand(self, locator: SourceLocator, password: str | None, credential: CredentialPayload | None) -> tuple[SourceTreeEntry, ...]:
+    async def _expand(
+        self, locator: SourceLocator, password: str | None, credential: CredentialPayload | None, *, scope_root: str | None = None
+    ) -> tuple[SourceTreeEntry, ...]:
         root_ref = _parent_ref(locator.entry_ref)
-        if root_ref != "0":
-            selected = await self._find_entry(locator.share_id, locator.entry_ref, password, credential)
+        if scope_root and root_ref == "0":
+            raise NetdiskRapidError("NATIVE_SELECTION_LOCATOR_NOT_FOUND", "share scope cannot read the whole share")
+        if root_ref not in {"0", scope_root}:
+            selected = await self._find_entry(locator.share_id, locator.entry_ref, password, credential, scope_root=scope_root)
             if selected is None:
                 raise NetdiskRapidError("NATIVE_SELECTION_LOCATOR_NOT_FOUND", "native selection entry is unavailable")
             if not selected.is_dir:
-                return (self._tree_entry(locator.share_id, selected, locator.entry_path),)
+                return (self._tree_entry(locator.share_id, selected, locator.entry_path, scope_root=scope_root),)
             root_ref = selected.list_ref
         output: list[SourceTreeEntry] = []
         queue: list[tuple[str, str]] = [(root_ref, locator.entry_path)]
@@ -409,37 +436,41 @@ class GenericNativeSourceProvider:
             if parent_ref in visited:
                 continue
             visited.add(parent_ref)
-            items, next_cursor, _ = await self._list_page(locator.share_id, parent_ref, password, credential)
+            items, next_cursor, _ = await self._list_page(locator.share_id, parent_ref, password, credential, scoped=scope_root is not None)
             seen_cursors: set[str] = set()
             while next_cursor:
                 if next_cursor in seen_cursors:
                     raise NetdiskRapidError("NATIVE_SOURCE_RESPONSE_INVALID", "native share listing cursor repeated")
                 seen_cursors.add(next_cursor)
-                more, next_cursor, _ = await self._list_page(locator.share_id, parent_ref, password, credential, cursor=next_cursor)
+                more, next_cursor, _ = await self._list_page(
+                    locator.share_id, parent_ref, password, credential, cursor=next_cursor, scoped=scope_root is not None
+                )
                 items = (*items, *more)
             for raw in sorted((_normalized_entry(item) for item in items), key=lambda item: (item.name.casefold(), item.entry_id)):
                 path = _child_path(parent_path, raw.name)
                 if raw.is_dir:
                     queue.append((raw.list_ref, path))
                 else:
-                    output.append(self._tree_entry(locator.share_id, raw, path))
+                    output.append(self._tree_entry(locator.share_id, raw, path, scope_root=scope_root))
         return tuple(output)
 
-    async def _find_entry(self, share_id: str, entry_ref: str, password: str | None, credential: CredentialPayload | None) -> "_NormalizedEntry | None":
-        queue = [_ROOT_REF]
+    async def _find_entry(
+        self, share_id: str, entry_ref: str, password: str | None, credential: CredentialPayload | None, *, scope_root: str | None = None
+    ) -> "_NormalizedEntry | None":
+        queue = [scope_root or _ROOT_REF]
         visited: set[str] = set()
         while queue:
             parent = queue.pop(0)
             if parent in visited:
                 continue
             visited.add(parent)
-            items, next_cursor, _ = await self._list_page(share_id, parent, password, credential)
+            items, next_cursor, _ = await self._list_page(share_id, parent, password, credential, scoped=scope_root is not None)
             seen_cursors: set[str] = set()
             while next_cursor:
                 if next_cursor in seen_cursors:
                     raise NetdiskRapidError("NATIVE_SOURCE_RESPONSE_INVALID", "native share listing cursor repeated")
                 seen_cursors.add(next_cursor)
-                more, next_cursor, _ = await self._list_page(share_id, parent, password, credential, cursor=next_cursor)
+                more, next_cursor, _ = await self._list_page(share_id, parent, password, credential, cursor=next_cursor, scoped=scope_root is not None)
                 items = (*items, *more)
             for raw in items:
                 entry = _normalized_entry(raw)
@@ -457,7 +488,11 @@ class GenericNativeSourceProvider:
         credential: CredentialPayload | None,
         *,
         cursor: str | None = None,
+        scoped: bool = False,
     ) -> tuple[tuple[object, ...], str | None, int | None]:
+        if scoped and _parent_ref(parent_ref) == _ROOT_REF:
+            raise NetdiskRapidError("NATIVE_SELECTION_LOCATOR_NOT_FOUND", "share scope cannot read the whole share")
+        scope = {"scoped": True} if scoped else {}
         raw = await self._call(
             "list_share",
             share_id=share_id,
@@ -465,6 +500,7 @@ class GenericNativeSourceProvider:
             password=password,
             credential=credential,
             cursor=cursor,
+            **scope,
         )
         if isinstance(raw, Mapping):
             items = raw.get("items") or raw.get("entries") or raw.get("list") or ()
@@ -851,10 +887,10 @@ class GenericNativeSourceProvider:
             headers["X-Client-Secret"] = _text(values.get("client_secret"))
         return headers
 
-    def _tree_entry(self, share_id: str, entry: "_NormalizedEntry", path: str) -> SourceTreeEntry:
+    def _tree_entry(self, share_id: str, entry: "_NormalizedEntry", path: str, *, scope_root: str | None = None) -> SourceTreeEntry:
         return SourceTreeEntry(
             provider_id=self.provider_id,
-            identity=f"{self.provider_id}:{share_id}:{entry.entry_id}",
+            identity=scoped_source_identity(f"{self.provider_id}:{share_id}:{entry.entry_id}", scope_root),
             entry_ref=entry.entry_id,
             entry_path=path,
             name=entry.name,

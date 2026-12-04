@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
+from application.usecases.subscription_entrypoints import native_selected
+
 from .models import ForwardSubscribePayload
 from .notify_ctx import accepted_failure_count
 from .subscription_identity import payload_media_type
@@ -37,6 +39,8 @@ async def _clear_pending_best_effort(routes_module: Any, key: object) -> None:
 
 async def ensure_sub_job(payload: ForwardSubscribePayload, tmdb_id: int, season: Optional[int]) -> None:
     """Run real subscribe work in background."""
+    if native_selected():
+        return
     routes_module = _routes_module()
 
     key = routes_module._pending_key(tmdb_id, season, payload_media_type(payload))
@@ -80,6 +84,8 @@ async def ensure_sub_job(payload: ForwardSubscribePayload, tmdb_id: int, season:
 
 async def ensure_unsub_job(tmdb_id: int, season: Optional[int], media_type: str = "") -> None:
     """Background unsubscribe for Forward."""
+    if native_selected():
+        return
     routes_module = _routes_module()
 
     key = routes_module._pending_key(tmdb_id, season, media_type)

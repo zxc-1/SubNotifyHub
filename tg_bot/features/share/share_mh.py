@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 from typing import Any, Dict, Optional, Tuple
+from uuid import uuid4
 
+from application.usecases.subscription_entrypoints import get_native_subscription_backend, iter_subscriptions, library_actor, native_selected
 from core.bool_flags import parse_bool_flag
 from core.logging import get_biz_logger
+from domain.media_workflows.errors import MediaWorkflowError
 from forward_bridge.config import log
 from forward_bridge.http_client import mh_execute_subscription, mh_request_json
 from forward_bridge.notify_ctx import set_notify_ctx
@@ -216,6 +219,7 @@ async def _update_subscription_and_add_link_locked(
     season: Optional[int] = None,
     media_type: Optional[str] = None,
     entry: Optional[Dict[str, Any]] = None,
+    verified_entry: Optional[Dict[str, Any]] = None,
 ) -> Tuple[bool, str]:
     """Update (PUT) an existing subscription, merge in custom link (+ season), then execute.
 
@@ -233,7 +237,7 @@ async def _update_subscription_and_add_link_locked(
             "ℹ️ 设置通知上下文失败：无法为当前请求设置来源标签。可能原因：上下文管理器异常。影响：系统通知可能无法正确归因到分享链接来源",
             exc_info=True,
         )
-    entry = await _load_subscription_entry(int(tmdb_id), entry, str(media_type or ""))
+    entry = verified_entry if verified_entry is not None else await _load_subscription_entry(int(tmdb_id), entry, str(media_type or ""))
     if not entry:
         return False, "subscription_not_found"
 
@@ -256,7 +260,7 @@ async def _update_subscription_and_add_link_locked(
     _safe_log(f"ℹ️ Share 合并参数: links={old_links_count}->{len(links)} changed={changed}")
 
     name = raw.get("name") or params.get("custom_name") or entry.get("name") or ""
-    cron = raw.get("cron") or params.get("cron") or "0 */6 * * *"
+    cron = raw.get("cron") or params.get("cron") or entry.get("cron") or "0 */6 * * *"
 
     if changed:
         body = {"name": name, "cron": cron, "params": params}
@@ -272,7 +276,10 @@ async def _update_subscription_and_add_link_locked(
             return False, detail
         _, seasons = parse_selected_seasons(params.get("selected_seasons"))
         confirm_subscription(kind, int(tmdb_id), str(uuid), seasons, params=params)
-        _patch_subscription_cache(int(tmdb_id), links=links, params=params)
+        if verified_entry is None:
+            _patch_subscription_cache(int(tmdb_id), links=links, params=params)
+        else:
+            confirm_sub_entry(int(tmdb_id), kind, {**entry, "raw": {**raw, "params": params}, "selected_seasons": seasons})
 
     if not changed:
         _safe_log(f"ℹ️ Share 无需 PUT（无变化）: tmdb_id={tmdb_id} uuid={uuid}")
@@ -288,6 +295,19 @@ async def _mh_update_subscription_and_add_link(
     media_type: Optional[str] = None,
     entry: Optional[Dict[str, Any]] = None,
 ) -> Tuple[bool, str]:
+    if native_selected():
+        try:
+            backend = get_native_subscription_backend()
+            actor = library_actor("tg", "subscription-source")
+            filters = {"media_type": media_type} if media_type in {"movie", "tv"} else {}
+            matches = [row async for row in iter_subscriptions(actor, backend=backend, **filters) if row["tmdb_id"] == tmdb_id]
+            if len(matches) != 1:
+                return False, "NOT_FOUND" if not matches else "SUBSCRIPTION_AMBIGUOUS"
+            item = matches[0]
+            await backend.add_source(actor, item["subscription_id"], item["revision"], link, None, uuid4().hex)
+            return True, "source_saved"
+        except MediaWorkflowError as exc:
+            return False, exc.code
     try:
         kind = await resolve_mutation_type(tmdb_id, str(media_type or ""))
         async with subscription_guard(kind, tmdb_id):

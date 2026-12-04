@@ -21,6 +21,7 @@ DEFAULT_PUBLIC_CONFIG_FIELDS: dict[str, tuple[str, ...]] = {
         "webhook_trust_proxy",
         "webhook_trusted_proxy_ips",
     ),
+    "media_workflows": ("enabled", "subscription_backend", "db_path", "strm_allowed_roots"),
     "notifier": (
         "notifier_types",
         "notifier_queue_size",

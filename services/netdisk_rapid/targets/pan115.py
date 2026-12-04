@@ -462,7 +462,7 @@ class Pan115UploadWriter:
         expected_sha1 = _normalize_sha1(expected.hashes.sha1)
         if (file_id, name, size) != (result.target_file_id, expected.name, expected.size):
             return False
-        if result.target_cid is not None and _optional_text(metadata.get("parent_id") or metadata.get("cid") or metadata.get("pid")) != result.target_cid:
+        if result.target_cid is not None and target_parent_id(metadata) != result.target_cid:
             return False
         return expected_sha1 is None or sha1 == expected_sha1
 
@@ -619,6 +619,21 @@ def _normalize_sha1(value: object) -> str | None:
     if len(normalized) != 40 or any(character not in "0123456789ABCDEF" for character in normalized):
         return None
     return normalized
+
+
+def target_parent_id(metadata: dict) -> str | None:
+    parents = set()
+    for key in ("parent_id", "cid", "pid"):
+        raw = metadata.get(key)
+        if raw is None or isinstance(raw, str) and not raw.strip():
+            continue
+        if type(raw) is not int and not isinstance(raw, str):
+            return None
+        parent = str(raw).strip()
+        if not parent.isascii() or not parent.isdecimal():
+            return None
+        parents.add(parent)
+    return next(iter(parents)) if len(parents) == 1 else None
 
 
 def _optional_text(value: object) -> str | None:

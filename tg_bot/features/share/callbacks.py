@@ -25,6 +25,7 @@ from .callback_response import render_correction_choices, respond_invalid_callba
 biz = get_biz_logger(__name__)
 T = TypeVar("T")
 _DEPS = None
+_PENDING_CHOICE_TTL_SEC = 30 * 60
 
 
 def _deps():
@@ -240,7 +241,7 @@ async def _with_pending_choice(
     async def _load_and_run() -> T | None:
         await asyncio.to_thread(_deps().init_db)
         item = await asyncio.to_thread(_deps().get_pending_choice, ctx.token)
-        if not item:
+        if not item or ("created_at" in item and item["created_at"] < int(time.time()) - _PENDING_CHOICE_TTL_SEC):
             biz.info(
                 f"ℹ️ [选择项]{action_label}：pending 不存在（可能已过期/已处理）",
                 chat_id=ctx.chat_id,
@@ -363,6 +364,9 @@ async def prepare_commit_context(ctx: SharePickCallbackContext, index: int, item
 
     await asyncio.to_thread(_deps().delete_pending_choice, ctx.token)
     item_snapshot = dict(item)
+    if "season" in candidate:
+        item_snapshot["season"] = candidate["season"]
+        item_snapshot["evidence_media_type"] = candidate.get("media_type")
     share_code = str(item_snapshot.get("share_code") or "").strip()
     job_id = _new_job_id()
     return SharePickCommitContext(

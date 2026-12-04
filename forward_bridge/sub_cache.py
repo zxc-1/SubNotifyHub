@@ -16,9 +16,18 @@ from typing import Any, Dict, Optional
 
 import httpx
 
+from application.usecases.subscription_entrypoints import (
+    LIBRARY_SCOPE,
+    compatibility_view,
+    get_native_subscription_backend,
+    iter_subscriptions,
+    library_actor,
+    native_selected,
+)
 from core.logging import get_biz_logger
 from core.loop_local import loop_local
 from core.task_registry import create_task_logged
+from domain.media_workflows.errors import MediaWorkflowError
 
 from .config import get_enable_season_filter, get_sub_cache_min_interval_sec, get_sub_cache_ttl, log
 from .http_client import have_token
@@ -26,7 +35,7 @@ from .mediahelp_instance import assert_mediahelp_target_current, mediahelp_insta
 from .mh_api import mh_list_subscriptions
 from .seasons import _parse_selected_seasons
 from .sub_models import SubCacheEntryModel
-from .subscription_identity import SubscriptionStateUnavailable, lookup_entry, normalize_media_type
+from .subscription_identity import SubscriptionStateUnavailable, lookup_entry, normalize_media_type, remote_subscription_uuid
 
 biz = get_biz_logger(__name__)
 
@@ -36,10 +45,40 @@ SUB_CACHE: Dict[tuple[str, int], Dict[str, Any]] = {}
 SUB_CACHE_TIME: float = 0.0
 SUB_CACHE_LAST_REFRESH_ATTEMPT: float = 0.0
 SUB_CACHE_INSTANCE_KEY: str = ""
+_NATIVE_CACHE: dict[tuple[str, str], dict] = {}
+
+
+def _native_cache_key() -> tuple[str, str]:
+    return get_native_subscription_backend().backend_instance_id, LIBRARY_SCOPE
+
+
+def _native_snapshot() -> dict:
+    try:
+        return copy.deepcopy(_NATIVE_CACHE.get(_native_cache_key(), {}))
+    except MediaWorkflowError:
+        return {}
+
+
+async def _refresh_native_cache() -> None:
+    backend = get_native_subscription_backend()
+    key = backend.backend_instance_id, LIBRARY_SCOPE
+    result, ambiguous = {}, set()
+    async for row in iter_subscriptions(library_actor("system", "subscription-cache"), backend=backend):
+        media_key = (row["media_type"], row["tmdb_id"])
+        if media_key in result or media_key in ambiguous:
+            result.pop(media_key, None)
+            ambiguous.add(media_key)
+        else:
+            result[media_key] = compatibility_view(row)
+    if native_selected() and _native_cache_key() == key:
+        _NATIVE_CACHE.clear()
+        _NATIVE_CACHE[key] = result
 
 
 def get_subscriptions_snapshot() -> dict:
     """Return a read-only snapshot of the current subscription cache."""
+    if native_selected():
+        return _native_snapshot()
     try:
         if SUB_CACHE_INSTANCE_KEY and SUB_CACHE_INSTANCE_KEY != mediahelp_instance_key():
             return {}
@@ -56,6 +95,8 @@ def get_subscriptions_snapshot() -> dict:
 
 def get_sub_entry(tmdb_id: int, media_type: str = "") -> dict | None:
     """Read a single entry from the subscription cache (no mutation)."""
+    if native_selected():
+        return lookup_entry(_native_snapshot(), tmdb_id, media_type)
     try:
         if SUB_CACHE_INSTANCE_KEY and SUB_CACHE_INSTANCE_KEY != mediahelp_instance_key():
             return None
@@ -83,7 +124,10 @@ def _get_sub_cache_inflight_box() -> Dict[str, Optional[asyncio.Task]]:
 
 
 async def refresh_sub_cache(force: bool = False) -> None:
-    """Refresh SUB_CACHE with singleflight semantics."""
+    """Refresh the backend-scoped subscription cache."""
+    if native_selected():
+        await _refresh_native_cache()
+        return
     with mediahelp_target():
         await _refresh_sub_cache(force)
 
@@ -212,9 +256,9 @@ def _sub_record(
 ) -> Dict[str, Any]:
     return {
         "tmdb_id": _parse_tmdb_id(item, params, sub_info),
-        "uuid": sub_info.get("uuid") or item.get("uuid"),
+        "uuid": remote_subscription_uuid(item),
         "name": _extract_sub_name(item, params, sub_info),
-        "cron": params.get("cron") or sub_info.get("cron"),
+        "cron": params.get("cron") or sub_info.get("cron") or item.get("cron"),
         "selected_seasons": list(selected or []),
         "media_type": _extract_media_type(item, params, sub_info),
         "year": _extract_year(item, params, sub_info),
@@ -381,6 +425,8 @@ __all__ = [
 
 def get_cached_count() -> int:
     """Return number of cached subscriptions in memory."""
+    if native_selected():
+        return len(_native_snapshot())
     try:
         return int(len(SUB_CACHE or {}))
     except Exception:
@@ -395,7 +441,10 @@ def get_cached_count() -> int:
 
 
 async def refresh_sub_cache_strict() -> dict:
-    """Only a complete validated remote list can prove subscription absence."""
+    """Return a complete list after a validated refresh."""
+    if native_selected():
+        await _refresh_native_cache()
+        return _native_snapshot()
     with mediahelp_target():
         return await _refresh_sub_cache_strict()
 
@@ -431,11 +480,21 @@ def confirm_sub_entry(tmdb_id: int, media_type: str, entry: dict) -> None:
     SUB_CACHE_INSTANCE_KEY = mediahelp_instance_key()
     verified = copy.deepcopy(entry)
     verified.update(tmdb_id=int(tmdb_id), media_type=media_type)
+    previous = SUB_CACHE.get((media_type, int(tmdb_id)), {})
+    records = previous.get("subscriptions") or []
+    if len(records) > 1 and verified.get("raw") and not verified.get("subscriptions"):
+        rows = [verified["raw"] if record.get("uuid") == verified["uuid"] else record["raw"] for record in records]
+        if any(record.get("uuid") == verified["uuid"] for record in records):
+            SUB_CACHE.update(_build_subscription_cache(rows))
+            return
     SUB_CACHE[(media_type, int(tmdb_id))] = verified
 
 
 def invalidate_sub_entry(tmdb_id: int, media_type: str = "") -> None:
-    """Invalidate only local cache; durable creation state remains intact."""
+    """Invalidate the active backend's cache."""
+    if native_selected():
+        _NATIVE_CACHE.clear()
+        return
     for key, entry in list(SUB_CACHE.items()):
         number = key[1] if isinstance(key, tuple) else key
         if number == int(tmdb_id) and (not media_type or entry.get("media_type") == media_type):
@@ -443,6 +502,9 @@ def invalidate_sub_entry(tmdb_id: int, media_type: str = "") -> None:
 
 
 def remove_sub_uuid(tmdb_id: int, media_type: str, uuid: str) -> None:
+    if native_selected():
+        _NATIVE_CACHE.clear()
+        return
     entry = get_sub_entry(tmdb_id, media_type) or {}
     records = entry.get("subscriptions") or [entry]
     remaining = [record for record in records if record.get("uuid") != uuid]

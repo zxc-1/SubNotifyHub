@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 from collections.abc import Mapping
 from typing import Any
@@ -17,6 +18,7 @@ class AliyunWireClient(AliyunSavedFileWire, RefreshCredentialTracker):
     auth_url = "https://auth.alipan.com/v2/account/token"
     share_token_url = "https://api.alipan.com/v2/share_link/get_share_token"
     list_url = "https://api.alipan.com/adrive/v3/file/list"
+    file_url = "https://api.alipan.com/v2/file/get"
     download_url = "https://api.alipan.com/v2/file/get_share_link_download_url"
 
     def __init__(self, transport: Any, provider: Any | None = None) -> None:
@@ -51,6 +53,7 @@ class AliyunWireClient(AliyunSavedFileWire, RefreshCredentialTracker):
                         headers={"Accept": "application/json", "Content-Type": "application/json", "User-Agent": "SubNotifyHub/2"},
                         json={"grant_type": "refresh_token", "refresh_token": refresh},
                         provider=self.provider_name,
+                        invalid_refresh_code="InvalidParameter.RefreshToken",
                         credential=credential,
                     )
                     payload = require_mapping(raw, self.provider_name)
@@ -93,8 +96,24 @@ class AliyunWireClient(AliyunSavedFileWire, RefreshCredentialTracker):
         self._share_tokens[cache_key] = token
         return token
 
-    async def resolve_root(self, *, share_id: str, password: str | None, credential: CredentialPayload | None) -> Mapping[str, object]:
-        await self._share_token(share_id, password, credential)
+    async def resolve_root(
+        self, *, share_id: str, password: str | None, credential: CredentialPayload | None, root_entry_ref: str | None = None
+    ) -> Mapping[str, object]:
+        token = await self._share_token(share_id, password, credential)
+        if root_entry_ref is not None:
+            access = await self._access_token(credential)
+            raw = await self._share_request(
+                self.file_url,
+                share_id,
+                password,
+                credential,
+                {"share_id": share_id, "file_id": root_entry_ref},
+                headers={"Authorization": f"Bearer {access}", "x-share-token": token, "X-Canary": "client=web,app=share,version=v2.3.1"},
+            )
+            data = nested_data(require_mapping(raw, self.provider_name), self.provider_name)
+            if data.get("file_id") != root_entry_ref or data.get("type") != "folder" or data.get("share_id") not in (None, share_id):
+                raise NetdiskRapidError("NATIVE_SELECTION_LOCATOR_NOT_FOUND", "aliyun share scope is not a verified directory")
+            return {"entry_ref": root_entry_ref, "entry_path": "/", "is_dir": True}
         return {"entry_ref": "root", "entry_path": "/", "is_dir": True}
 
     async def list_share(
@@ -105,7 +124,10 @@ class AliyunWireClient(AliyunSavedFileWire, RefreshCredentialTracker):
         password: str | None,
         credential: CredentialPayload | None,
         cursor: str | None = None,
+        scoped: bool = False,
     ) -> Mapping[str, object]:
+        if scoped and parent_ref.casefold() in {"", "0", "/", "root"}:
+            raise NetdiskRapidError("NATIVE_SELECTION_LOCATOR_NOT_FOUND", "aliyun share scope cannot read the whole share")
         share_token = await self._share_token(share_id, password, credential)
         access = await self._access_token(credential)
         body = {
@@ -147,6 +169,13 @@ class AliyunWireClient(AliyunSavedFileWire, RefreshCredentialTracker):
             name = str(item.get("name") or "").strip()
             if not file_id or not name:
                 raise NetdiskRapidError("NATIVE_PROVIDER_RESPONSE_INVALID", "aliyun file entry is incomplete")
+            if scoped and (
+                item.get("parent_file_id") != parent_ref
+                or item.get("share_id") not in (None, share_id)
+                or not re.fullmatch(r"[A-Za-z0-9_-]+", file_id)
+                or file_id.casefold() in {"root", "0"}
+            ):
+                raise NetdiskRapidError("NATIVE_SELECTION_LOCATOR_NOT_FOUND", "aliyun file entry is outside the verified share directory")
             drive_id = str(item.get("drive_id") or "").strip()
             if drive_id:
                 self._drive_ids[(credential_cache_key(credential), share_id, file_id)] = drive_id
@@ -209,6 +238,7 @@ class AliyunWireClient(AliyunSavedFileWire, RefreshCredentialTracker):
         entry_ref: str,
         password: str | None,
         credential: CredentialPayload | None,
+        scope_root_ref: str | None = None,
     ) -> Mapping[str, object]:
         raw = await find_entry(
             lambda parent, cursor: self.list_share(
@@ -217,9 +247,11 @@ class AliyunWireClient(AliyunSavedFileWire, RefreshCredentialTracker):
                 password=password,
                 credential=credential,
                 cursor=cursor,
+                scoped=scope_root_ref is not None,
             ),
             entry_ref,
             self.provider_name,
+            root_ref=scope_root_ref or "0",
         )
         if raw is not None:
             return dict(raw)

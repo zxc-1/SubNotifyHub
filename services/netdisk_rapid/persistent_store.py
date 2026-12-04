@@ -3,11 +3,11 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
+import sqlite3
 from contextlib import asynccontextmanager
 from copy import deepcopy
-from dataclasses import asdict, replace
+from dataclasses import replace
 from datetime import UTC, datetime
-from enum import Enum
 from pathlib import Path
 from typing import Any, AsyncIterator
 
@@ -37,6 +37,22 @@ from services.netdisk_rapid.models import (
     TransferMode,
     TransferTaskPatch,
     TransferTaskRecord,
+)
+from services.netdisk_rapid.persistent_codec import (
+    _batch_item_key_text,  # noqa: F401 - persistent_batch_state imports it from this module
+    _bool_value,
+    _decode_link,
+    _decode_material,
+    _decode_temporary_mark,
+    _dt,
+    _encode,
+    _material_key_text,
+    _non_negative_int,
+    _owner_key_text,
+    _proof_key_text,
+    _strict_lifecycle_version,
+    _task_without_plain_secret,
+    _temporary_mark_key_text,
 )
 from services.netdisk_rapid.sanitization import redact_sensitive_text
 from services.netdisk_rapid.store_queries import count_task_statuses, find_batch_task, initialize_query_indexes, query_page
@@ -89,6 +105,27 @@ class PersistentNetdiskRapidStore(AsyncInMemoryNetdiskRapidStore):
             lock = asyncio.Lock()
             self._entity_locks[key] = lock
         return lock
+
+    async def _read_submission(self, request_key: str) -> dict | None:
+        return await self._get("native_submission", request_key)
+
+    async def _write_submission(
+        self,
+        request_key: str,
+        expected: dict | None,
+        value: dict,
+        *,
+        task: TransferTaskRecord | None = None,
+        secret_records: dict | None = None,
+    ) -> bool:
+        key = ("native_submission", request_key)
+        checks = {key: expected, **dict.fromkeys(secret_records or {})}
+        updates = {key: value, **(secret_records or {})}
+        if task is not None:
+            task_key = ("task", task.task_id)
+            checks[task_key] = None
+            updates[task_key] = _task_without_plain_secret(task)
+        return await self._compare_and_update_kv(checks, updates)
 
     async def create_task(self, record: TransferTaskRecord) -> TransferTaskRecord:
         stored = await super().create_task(record)
@@ -904,7 +941,7 @@ class PersistentNetdiskRapidStore(AsyncInMemoryNetdiskRapidStore):
                 # 先设置 busy_timeout，确保并发首次连接在切换 WAL/建表期间等待而非立即抛 database is locked。
                 await conn.execute("PRAGMA busy_timeout=5000")
                 # WAL 允许读写并发、减少写锁争用；只在初始化阶段切换，避免后续并发连接重复抢独占锁。
-                await conn.execute("PRAGMA journal_mode=WAL")
+                await self._initialize_wal(conn)
                 await conn.execute(
                     """
                     CREATE TABLE IF NOT EXISTS netdisk_rapid_kv (
@@ -922,19 +959,22 @@ class PersistentNetdiskRapidStore(AsyncInMemoryNetdiskRapidStore):
             finally:
                 await self._close_connection(conn)
 
-
-def _encode(value: Any) -> Any:
-    if hasattr(value, "__dataclass_fields__"):
-        return _encode(asdict(value))
-    if isinstance(value, Enum):
-        return value.value
-    if isinstance(value, datetime):
-        return value.isoformat()
-    if isinstance(value, dict):
-        return {str(key): _encode(item) for key, item in value.items() if not (key == "source_temp_resource_version" and item is None)}
-    if isinstance(value, list | tuple):
-        return [_encode(item) for item in value]
-    return value
+    @staticmethod
+    async def _initialize_wal(conn) -> None:
+        clock = asyncio.get_running_loop().time
+        deadline = clock() + 5
+        while True:
+            try:
+                cursor = await conn.execute("PRAGMA journal_mode=WAL")
+            except sqlite3.OperationalError as exc:
+                # SQLite can skip busy_timeout for concurrent journal-mode upgrades.
+                if exc.sqlite_errorcode not in {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED} or clock() >= deadline:
+                    raise
+                await asyncio.sleep(0.025)
+            else:
+                # Finalize the mode change before either connection starts schema writes.
+                await cursor.close()
+                return
 
 
 def _known_fields(data: dict[str, Any], record_cls: type, *, kind: str) -> dict[str, Any]:
@@ -954,16 +994,6 @@ def _known_fields(data: dict[str, Any], record_cls: type, *, kind: str) -> dict[
             unknown_fields=",".join(sorted(unknown)),
         )
     return {key: value for key, value in data.items() if key in allowed}
-
-
-def _dt(value: str) -> datetime:
-    try:
-        parsed = datetime.fromisoformat(value)
-    except (TypeError, ValueError) as exc:
-        raise NetdiskRapidError("PERSISTENT_STATE_INVALID", "persistent datetime field is invalid") from exc
-    if parsed.tzinfo is None:
-        return parsed.replace(tzinfo=UTC)
-    return parsed
 
 
 def _decode_task(payload: dict[str, Any]) -> TransferTaskRecord:
@@ -1059,28 +1089,6 @@ def _decode_batch_item(payload: dict[str, Any]) -> BatchItemRecord:
     return BatchItemRecord(**_known_fields(data, BatchItemRecord, kind="batch_item"))
 
 
-def _decode_material(payload: dict[str, Any]) -> MaterialCacheRecord:
-    key_payload = payload["key"]
-    key = MaterialCacheKey(key_payload["source_identity"], _non_negative_int(key_payload["size"]), key_payload["marker"])
-    return MaterialCacheRecord(key, payload["full_sha1"], payload["preid"], SourceStage(payload["source_stage"]), _dt(payload["created_at"]))
-
-
-def _decode_link(payload: dict[str, Any]) -> LinkCacheRecord:
-    expires_at = payload.get("expires_at")
-    headers = payload.get("headers")
-    record = LinkCacheRecord(
-        payload["source_identity"],
-        str(payload.get("url") or ""),
-        dict(headers) if isinstance(headers, dict) else {},
-        _dt(expires_at) if expires_at else None,
-        _dt(payload["created_at"]),
-        payload.get("url_hash"),
-        payload.get("headers_hash"),
-        payload.get("host"),
-    )
-    return __import__("services.netdisk_rapid.task_store", fromlist=["_sanitize_link_record"])._sanitize_link_record(record)
-
-
 def _decode_temp(payload: dict[str, Any]) -> TemporaryResourceRecord:
     data = dict(payload)
     for key in ("expires_at", "created_at", "updated_at"):
@@ -1107,63 +1115,3 @@ def _decode_owner(payload: dict[str, Any]) -> TempResourceOwnerRecord:
     if "lifecycle_version" in data:
         data["lifecycle_version"] = _strict_lifecycle_version(data["lifecycle_version"])
     return TempResourceOwnerRecord(**_known_fields(data, TempResourceOwnerRecord, kind="temp_owner"))
-
-
-def _bool_value(value: Any) -> bool:
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, str):
-        return value.strip().lower() not in {"0", "false", "no", "off"}
-    return bool(value)
-
-
-def _non_negative_int(value: Any) -> int:
-    if not isinstance(value, int) or isinstance(value, bool):
-        return 0
-    return max(0, value)
-
-
-def _strict_lifecycle_version(value: Any) -> int:
-    if not isinstance(value, int) or isinstance(value, bool) or value < 0:
-        raise NetdiskRapidError("PERSISTENT_STATE_INVALID", "persistent lifecycle version is invalid")
-    return value
-
-
-def _task_without_plain_secret(record: TransferTaskRecord) -> dict[str, Any]:
-    sanitized = record
-    if record.source_password is not None:
-        sanitized = replace(
-            record,
-            source_password=None,
-            source_password_required=record.source_password_required or bool(str(record.source_password).strip()),
-        )
-    return asdict(sanitized)
-
-
-def _material_key_text(key: MaterialCacheKey) -> str:
-    return json.dumps([key.source_identity, key.size, key.marker], ensure_ascii=False)
-
-
-def _proof_key_text(key: ProofCacheKey) -> str:
-    return json.dumps([key.full_sha1.upper(), key.size, key.sign_check], ensure_ascii=False)
-
-
-def _batch_item_key_text(batch_id: str, source_identity: str, target_type: str, target_cid: str) -> str:
-    return json.dumps([batch_id, source_identity, target_type, target_cid], ensure_ascii=False)
-
-
-def _owner_key_text(resource_id: str, owner_id: str) -> str:
-    return json.dumps([resource_id, owner_id], ensure_ascii=False)
-
-
-def _temporary_mark_key_text(kind: str, provider: str, file_id: str) -> str:
-    return json.dumps([kind, provider, file_id], ensure_ascii=False)
-
-
-def _decode_temporary_mark(payload: dict[str, Any]) -> TemporaryMark:
-    return TemporaryMark(
-        str(payload["kind"]),
-        str(payload["provider"]),
-        str(payload["file_id"]),
-        _dt(payload["expires_at"]),
-    )

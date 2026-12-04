@@ -3,8 +3,11 @@ from __future__ import annotations
 import asyncio
 from importlib import import_module
 from typing import Any, Dict, Optional
+from uuid import uuid4
 
+from application.usecases.subscription_entrypoints import get_native_subscription_backend, library_actor, native_selected, subscription_payload
 from core.logging import get_biz_logger
+from domain.media_workflows.errors import MediaWorkflowError
 from forward_bridge.http_client import have_token
 from forward_bridge.sub_cache import get_sub_entry, invalidate_sub_entry
 from forward_bridge.subscriptions import (
@@ -494,11 +497,46 @@ async def _handle_new_subscription(
     return TgOutMessage.plain(receipt)
 
 
+async def _save_native_share(actor_id, tmdb_id, url, season, media_type, picked, title_hint):
+    share_code, password = parse_share_link(url)
+    if not share_code:
+        return TgOutMessage.plain("❌ 无效 115 分享链接")
+    backend = get_native_subscription_backend()
+    actor = library_actor("tg", str(actor_id))
+    details = picked if isinstance(picked, dict) else {}
+    media_hint = media_type or details.get("media_type") or ("tv" if season is not None else None)
+    explicit_type, inferred_type = await _infer_media_type(int(tmdb_id), media_hint)
+    selected_type = explicit_type or inferred_type
+    if not selected_type:
+        return TgOutMessage.plain("⚠️ 无法确认 TMDB 媒体类型，请选择匹配的电影或剧集后重新保存。")
+    title = str(details.get("title") or title_hint or f"TMDB:{tmdb_id}")
+    intent = subscription_payload(int(tmdb_id), title, selected_type, season, run_immediately=False)
+    intent["lifecycle"] = "paused"
+    receipt = await backend.ensure(actor, intent, uuid4().hex)
+    item = receipt["subscription"]
+    saved = await backend.add_source(actor, item["subscription_id"], item["revision"], canonicalize_share_link(url), password, uuid4().hex)
+    command = f"/run {'t' if selected_type == 'tv' else 'm'}{tmdb_id}"
+    next_step = f"可用 {command} 执行。"
+    if exclusion := saved.get("run_exclusion"):
+        reason = {
+            "MANUAL_SOURCE_DISABLED": "该自选来源已停用",
+            "SOURCE_REMOVED": "全局搜索来源未配置自选来源",
+            "SOURCE_DISABLED": "全局搜索来源已停用自选来源",
+            "SOURCE_EXCLUDED_BY_POLICY": "当前订阅的搜索来源不包含自选来源",
+            "SOURCE_PROVIDER_UNAVAILABLE": "当前订阅策略禁用了该网盘来源",
+        }.get(exclusion, f"自选来源暂不可用（{exclusion}）")
+        next_step = f"{reason}，此链接当前不会参与订阅搜索。"
+    elif item["lifecycle"] == "paused":
+        next_step = f"订阅已暂停，请先在订阅管理中恢复，再用 {command} 执行。"
+    return TgOutMessage.plain(f"✅ 已保存 115 分享来源\n- 订阅：{title}\n- 本次未提交运行。{next_step}")
+
+
 async def handle_share_link(
     chat_id: int,
     tmdb_id: int,
     share_url: str,
     *,
+    user_id: int | None = None,
     season: Optional[int] = None,
     media_type: Optional[str] = None,
     file_sig: Optional[str] = None,
@@ -509,6 +547,11 @@ async def handle_share_link(
 ) -> TgOutMessage:
     """Create/update MediaHelp subscription for a 115 share link (v1.7.19 behavior)."""
     s = get_settings()
+    if native_selected(s):
+        try:
+            return await _save_native_share(user_id or chat_id, tmdb_id, str(share_url or "").strip(), season, media_type, picked, share_title_hint)
+        except MediaWorkflowError as exc:
+            return TgOutMessage.plain(f"⚠️ 分享来源保存未完成：{exc.code}")
     if not s.MEDIAHELP_BASE:
         return TgOutMessage.plain("❌ 未配置 MEDIAHELP_BASE，无法访问 MediaHelp。")
 

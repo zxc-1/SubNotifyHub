@@ -113,6 +113,7 @@ def test_handlers_share_handle_share_with_tmdb_prefers_direct_feature_submodule(
             "with_tmdb",
             (9, 12345, "https://115.com/s/tmdb?password=xyz"),
             {
+                "user_id": 10,
                 "season": 2,
                 "media_type": "tv",
             },

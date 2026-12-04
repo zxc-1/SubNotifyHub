@@ -31,6 +31,7 @@ from .store import (
     patch_subscription_system_filters,
     update_snapshot_success,
 )
+from .tmdb_lists import fetch_tmdb_list, is_tmdb_list
 
 biz = get_biz_logger(__name__)
 
@@ -38,6 +39,9 @@ biz = get_biz_logger(__name__)
 async def _fetch_page(*, list_key: str, list_url: str, start: int, count: int) -> Tuple[str, str, List[Any]]:
     st = max(0, int(start or 0))
     ct = max(1, int(count or 20))
+    if is_tmdb_list(list_key):
+        chart = await fetch_tmdb_list(list_key=list_key, count=st + ct)
+        return chart.list_title, chart.list_url, list(chart.items[st : st + ct])
     status, data, snip = await fetch_hotlist_api_page(list_key=list_key, start=st, count=ct, list_url=list_url)
     biz.detail("热榜 API 拉取完成", list_key=list_key, start=st, count=ct, status=status, has_json=bool(data is not None))
     if 200 <= int(status) < 300 and data is not None:

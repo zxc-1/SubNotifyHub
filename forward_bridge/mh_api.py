@@ -15,6 +15,7 @@ from settings.timeouts import TimeoutCategory, get_timeout
 from .config import get_mediahelp_base, log
 from .http_client import mh_request_json
 from .mediahelp_instance import assert_mediahelp_target_current, mediahelp_target_base
+from .subscription_identity import remote_subscription_uuid
 
 biz = get_biz_logger(__name__)
 
@@ -413,7 +414,7 @@ def _extract_subscription_items(root: dict[str, Any], page_size: int, *, strict:
 
 def _append_unique_subscriptions(out: List[dict], seen: set[str], items: List[dict]) -> None:
     for item in items:
-        uid = str(item.get("uuid") or item.get("id") or "")
+        uid = remote_subscription_uuid(item) or str(item.get("id") or "")
         if uid and uid in seen:
             continue
         if uid:

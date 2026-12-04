@@ -10,6 +10,7 @@ from services.netdisk_rapid.errors import NetdiskRapidError
 from services.netdisk_rapid.models import HashBundle, RapidUploadResult
 from services.netdisk_rapid.native.content import ResolvedNativeSource, TargetWriteResult, UploadCheckpoint
 from services.netdisk_rapid.native.spool import SpoolReady
+from services.netdisk_rapid.runtime_factory import _load_pan115_metadata
 from services.netdisk_rapid.targets.pan115 import Pan115UploadWriter
 
 pytestmark = pytest.mark.asyncio
@@ -55,6 +56,33 @@ async def test_writer_verifies_target_parent_directory(tmp_path):
     assert await writer.verify(result, expected) is False
     metadata["parent_id"] = "100"
     assert await writer.verify(result, expected) is True
+
+
+@pytest.mark.parametrize("via_sdk", [False, True], ids=["writer", "sdk"])
+@pytest.mark.parametrize(
+    ("parent_fields", "verified"),
+    [
+        ({"parent_id": 0}, True),
+        ({"cid": 0}, True),
+        ({"pid": 0}, True),
+        ({"parent_id": "0", "cid": 0, "pid": "0"}, True),
+        ({}, False),
+        ({"parent_id": False}, False),
+        ({"cid": "100"}, False),
+        ({"parent_id": "0", "cid": "100"}, False),
+        ({"parent_id": 0, "cid": "100"}, False),
+    ],
+)
+async def test_root_directory_zero_requires_consistent_target_metadata(tmp_path, via_sdk, parent_fields, verified):
+    expected = source(tmp_path)
+    metadata = {"file_id": "123", "name": expected.name, "size": expected.size, "sha1": expected.hashes.sha1, **parent_fields}
+    result = TargetWriteResult(True, "123", expected.name, expected.size, expected.hashes.sha1, target_cid="0")
+    if via_sdk:
+        sdk = SimpleNamespace(fs_file=lambda fid, **kw: {"state": True, "data": [metadata]})
+        writer = Pan115UploadWriter(rapid_strategy=None, sdk_client=sdk, metadata_loader=lambda fid: _load_pan115_metadata(sdk, fid))
+    else:
+        writer = Pan115UploadWriter(rapid_strategy=None, sdk_client=None, metadata_loader=lambda fid: metadata)
+    assert (await writer.verify(result, expected)) is verified
 
 
 async def test_preid_is_sha1_of_first_128_kib(tmp_path):

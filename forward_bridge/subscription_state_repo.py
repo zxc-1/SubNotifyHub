@@ -92,21 +92,29 @@ class SubscriptionStateRepo:
         if not media_type:
             return entry
         state = load_state(media_type, tmdb_int)
-        if state and state.get("execute_pending") and not params_match_entry(state, entry):
+        if state and state.get("state") == "uncertain" and entry and len(entry.get("subscriptions") or []) > 1:
+            raise SubscriptionStateUnavailable("state_unavailable: multiple remote UUIDs cannot confirm the uncertain creation")
+        # A TMDB cache entry can aggregate several UUIDs. Only the receipt's own record proves a write.
+        receipt_record = entry
+        if state and entry and entry.get("subscriptions") and state.get("uuid"):
+            receipt_record = next((record for record in entry["subscriptions"] if record.get("uuid") == state["uuid"]), None)
+        if state and state.get("execute_pending") and not params_match_entry(state, receipt_record):
             raise SubscriptionStateUnavailable("state_unavailable: pending execution requires remote subscription reconciliation")
         if state and state.get("state") == "updating":
-            if not params_match_entry(state, entry):
+            if not params_match_entry(state, receipt_record):
                 raise SubscriptionStateUnavailable("state_unavailable: subscription update requires remote params reconciliation")
             if state.get("execute_pending"):
-                confirm_subscription(media_type, tmdb_int, state["uuid"], state["selected_seasons"], params=entry["raw"]["params"], execute_pending=True)
+                confirm_subscription(
+                    media_type, tmdb_int, state["uuid"], state["selected_seasons"], params=receipt_record["raw"]["params"], execute_pending=True
+                )
                 state = load_state(media_type, tmdb_int)
             else:
                 clear_state(media_type, tmdb_int)
                 return entry
         receipt = receipt_entry(state)
-        if receipt and (not entry or not _entry_covers_receipt(entry, receipt)):
+        if receipt and (not receipt_record or not _entry_covers_receipt(receipt_record, receipt)):
             return receipt
-        if state and state.get("params_digest") and not params_match_entry(state, entry):
+        if state and state.get("params_digest") and not params_match_entry(state, receipt_record):
             raise SubscriptionStateUnavailable("state_unavailable: subscription params reconciliation required")
         if entry and state and not state.get("execute_pending") and isinstance(entry.get("uuid"), str) and entry["uuid"].strip():
             clear_state(media_type, tmdb_int)

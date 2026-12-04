@@ -3,9 +3,12 @@ from __future__ import annotations
 import asyncio
 import time
 from typing import Any, Dict
+from uuid import uuid4
 
+from application.usecases.subscription_entrypoints import library_actor, native_selected
 from core.logging import get_biz_logger
 from core.suppress import suppress
+from domain.media_workflows.errors import MediaWorkflowError
 
 from .callback_runtime import stage_policy_log_fields
 
@@ -126,10 +129,24 @@ def compute_file_signature(ctx: Any, best: Dict[str, Any] | None, *, deps: Any) 
 
 async def scan_share_and_compute_signature(ctx: Any, state: Any, *, deps: Any, sig_eq: Any) -> bool:
     started_at = time.perf_counter()
-    await ctx.pm.step(2, 5, "正在获取分享目录（115 快扫）")
+    if str(ctx.share_url or "").startswith("quick_sub:"):
+        state.file_sig = None
+        return True
+    native = native_selected(state.settings)
+    await ctx.pm.step(2, 5, "正在核验完整分享目录" if native else "正在获取分享目录（115 快扫）")
     expected_sig = str(ctx.item_snapshot.get("file_sig") or "").strip()
-    best = await scan_share_best_candidate(ctx, state, deps=deps)
-    state.file_sig = compute_file_signature(ctx, best, deps=deps)
+    if native:
+        from application.usecases.subscription_entrypoints import get_native_subscription_backend
+
+        result = await get_native_subscription_backend().recognize_share(library_actor("tg", str(ctx.user_id)), ctx.share_url)
+        state.file_sig = result.get("file_sig")
+        if not state.file_sig:
+            mark_stage(state, "share115_scan", started_at)
+            await ctx.pm.done_fail("无法完整核验分享目录：请稍后重新发送分享链接再识别后选择。")
+            return False
+    else:
+        best = await scan_share_best_candidate(ctx, state, deps=deps)
+        state.file_sig = compute_file_signature(ctx, best, deps=deps)
 
     if expected_sig and state.file_sig and not sig_eq(expected_sig, state.file_sig):
         mark_stage(state, "share115_sig_check", started_at)
@@ -369,7 +386,8 @@ async def persist_mapping_stage(ctx: Any, state: Any, *, deps: Any, normalize_ye
 async def finalize_quick_subscribe(ctx: Any, state: Any, *, deps: Any) -> bool | None:
     if not str(ctx.share_url or "").startswith("quick_sub:"):
         return None
-    if not deps.have_token() and not str(getattr(state.settings, "MEDIAHELP_TOKEN", "") or "").strip():
+    native = native_selected(state.settings)
+    if not native and not deps.have_token() and not str(getattr(state.settings, "MEDIAHELP_TOKEN", "") or "").strip():
         await ctx.pm.done_fail("未配置 MediaHelp TOKEN：无法创建订阅。建议：先在 TG Bot 登录 MediaHelp 或配置 MEDIAHELP_TOKEN 后重试。")
         return False
 
@@ -384,6 +402,24 @@ async def finalize_quick_subscribe(ctx: Any, state: Any, *, deps: Any) -> bool |
         source_label="关键词",
         source_value=keyword,
     )
+    if native:
+        from forward_bridge.subscription_api import ensure_native_from_payload
+
+        try:
+            await ensure_native_from_payload(
+                payload,
+                actor=library_actor("tg", str(getattr(ctx, "user_id", None) or ctx.chat_id)),
+                key=getattr(ctx, "token", None) or uuid4().hex,
+            )
+        except MediaWorkflowError as exc:
+            await ctx.pm.done_fail(f"原生订阅未受理：{exc.code}")
+            return False
+        await ctx.pm.set_with_kb(
+            f"✅ 订阅已受理\n- TMDB：{ctx.tmdb_id}\n- 标题：{payload.name or ''}",
+            reply_markup={"inline_keyboard": []},
+            throttle_ms=0,
+        )
+        return True
     ok, detail = await deps.create_mediahelp_sub_task(payload)
     if not ok:
         await ctx.pm.done_fail(f"创建订阅失败：{str(detail or '')[:160]}。建议：检查 MediaHelp 服务状态/网络/鉴权后重试。")
@@ -403,6 +439,7 @@ async def finalize_regular_subscription(ctx: Any, state: Any, *, deps: Any) -> N
         int(ctx.chat_id),
         int(ctx.tmdb_id),
         str(ctx.share_url or ""),
+        user_id=ctx.user_id,
         season=state.season_i,
         media_type=str(ctx.candidate.get("media_type") or ""),
         file_sig=state.file_sig,

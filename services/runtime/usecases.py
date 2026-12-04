@@ -568,6 +568,10 @@ async def _start_new_worker(app: Any, handler: Any, *, log: Any) -> bool:
 
 
 async def _sync_mediahelp_token(current_settings: Any, changed_keys: List[str], *, log: Any) -> None:
+    from application.usecases.subscription_entrypoints import native_selected
+
+    if native_selected(current_settings):
+        return
     try:
         token = str(getattr(current_settings, "MEDIAHELP_TOKEN", "") or "").strip()
         if not any(key in changed_keys for key in ("MEDIAHELP_TOKEN", "MEDIAHELP_BASE")):

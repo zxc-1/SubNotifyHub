@@ -14,6 +14,7 @@ from typing import Any, List
 
 from fastapi import FastAPI
 
+from application.usecases.subscription_entrypoints import native_selected
 from core.logging import get_biz_logger_adapter
 from core.roles import is_api_role, is_worker_role
 
@@ -251,6 +252,43 @@ async def _init_netdisk_rapid_runtime(app: FastAPI, bag: Any) -> None:
         await resume_rapid_terminal_notifications()
 
 
+async def _init_media_workflows(app: FastAPI, bag: Any) -> None:
+    from ports.settings_provider import get_settings
+    from services.media_workflows.runtime import MediaWorkflowsRuntime
+
+    async def crawler_pool():
+        return getattr(app.state, "crawler_db_pool", None)
+
+    runtime = MediaWorkflowsRuntime(
+        bag.settings,
+        tasks=getattr(bag, "task_registry", None),
+        rapid=getattr(app.state, "netdisk_rapid", None),
+        crawler_pool=crawler_pool,
+        notification_settings=get_settings,
+    )
+    app.state.media_workflows = runtime
+    await runtime.start()
+    app.state.media_telegram = runtime.telegram
+    from services.dedup.bootstrap import set_artifact_catalog
+
+    set_artifact_catalog(runtime.strm_store if runtime.ready else None)
+    if runtime.ready and getattr(app.state, "dedup_clean_runtime", None) is not None:
+        from services.dedup.services.scanner import get_media_scanner
+        from services.dedup.stores.task_store import get_task_store
+        from services.media_workflows.jobs.task_center import DedupTaskCenter
+
+        runtime.task_center.engines["dedup"] = DedupTaskCenter(get_media_scanner(), get_task_store())
+
+
+async def _stop_media_workflows(app: FastAPI, _bag: Any) -> None:
+    from services.dedup.bootstrap import set_artifact_catalog
+
+    set_artifact_catalog(None)
+    runtime = getattr(app.state, "media_workflows", None)
+    if runtime is not None:
+        await runtime.stop()
+
+
 async def _init_crawler_import_runtime(app: FastAPI, bag: Any) -> None:
     from services.crawler.import_runtime import build_crawler_import_runtime
 
@@ -273,6 +311,10 @@ async def _init_rex_shared_state(app: FastAPI, bag: Any) -> None:
         return
     bag.rex_shared_state = state
     await state.start()
+
+
+async def _init_rex_session_backend(app: FastAPI, _bag: Any) -> None:
+    await app.state.rex_service.start()
 
 
 def _register_websocket_dispatch(svc_mgr: Any, bag: Any) -> None:
@@ -419,7 +461,13 @@ async def _resume_dedup_ingest_monitor(app: FastAPI, bag: Any) -> None:
 def startup_hooks() -> List[Hook]:
     return [
         Hook("http_client: init", _init_http_client, critical=True, title="初始化 HTTP 客户端"),
-        Hook("mediahelp runtime: init", _init_mediahelp_runtime, critical=False, title="初始化 MediaHelp 运行时"),
+        Hook(
+            "mediahelp runtime: init",
+            _init_mediahelp_runtime,
+            critical=False,
+            when=lambda _app, bag: not native_selected(bag.settings),
+            title="初始化 MediaHelp 运行时",
+        ),
         Hook("telegram_api: inject", _inject_telegram_port, critical=True, title="注入 Telegram 客户端"),
         Hook("metrics: build_info", _init_build_info_metric, critical=False, title="初始化构建信息指标"),
         Hook("selfcheck", _selfcheck, critical=True, title="启动自检"),
@@ -430,6 +478,7 @@ def startup_hooks() -> List[Hook]:
         Hook("dedup_clean: init", _init_dedup_clean_runtime, critical=True, title="初始化 Dedup 清理运行时"),
         Hook("core_context: wire", _wire_core_context, critical=True, title="装配核心上下文"),
         Hook("netdisk_rapid: startup", _init_netdisk_rapid_runtime, critical=True, title="初始化网盘秒传运行时"),
+        Hook("media_workflows: startup", _init_media_workflows, critical=False, title="初始化原生媒体工作流"),
         Hook("crawler_import: startup", _init_crawler_import_runtime, critical=True, title="初始化爬虫导入运行时"),
         Hook("plugins: startup", _plugin_startup_hooks, critical=True, title="启动插件"),
         Hook("forward_bridge: enqueue", _set_forward_bridge_enqueue, critical=False, title="启用转发桥"),
@@ -439,6 +488,13 @@ def startup_hooks() -> List[Hook]:
             critical=True,
             when=lambda app, _bag: getattr(app.state, "rex_shared_state", None) is not None,
             title="启动共享订阅状态",
+        ),
+        Hook(
+            "rex_bridge: session backend",
+            _init_rex_session_backend,
+            critical=False,
+            when=lambda app, _bag: getattr(app.state, "rex_service", None) is not None,
+            title="同步 Rex 会话后端",
         ),
         Hook("services: register", _register_services, critical=True, title="注册服务"),
         Hook("tg_webhook: ensure", _ensure_tg_webhook_if_needed, critical=False, when=lambda _a, _b: is_api_role(), title="确保 TG Webhook"),
@@ -637,6 +693,7 @@ def shutdown_hooks() -> List[Hook]:
             when=lambda _app, bag: getattr(bag, "rex_shared_state", None) is not None,
             title="停止共享订阅状态",
         ),
+        Hook("media_workflows: shutdown", _stop_media_workflows, critical=False, title="停止原生媒体工作流"),
         Hook("worker: stop", _stop_worker, critical=False),
         Hook("dedup_ingest_monitor: stop", _shutdown_dedup_ingest_monitor, critical=False, title="停止入库监控重查"),
         Hook("netdisk_rapid: shutdown", _shutdown_netdisk_rapid_runtime, critical=False, title="停止网盘秒传运行时"),

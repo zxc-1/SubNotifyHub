@@ -2,13 +2,19 @@ from __future__ import annotations
 
 import asyncio
 import re
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from importlib import import_module
 from types import ModuleType
 from typing import Any, Dict, List, Optional
+from uuid import uuid4
 
+from application.usecases.subscription_entrypoints import get_native_subscription_backend, library_actor, native_selected
 from core.logging import get_biz_logger
+from domain.media_workflows.errors import MediaWorkflowError
 from forward_bridge.http_client import have_token, mh_execute_subscription, mh_request_text
+from forward_bridge.sub_cache import get_subscriptions_snapshot
+from forward_bridge.subscription_api import ensure_native_from_payload
 from forward_bridge.subscription_identity import entry_media_type, lookup_entry
 from forward_bridge.subscriptions import (
     SUB_CACHE,
@@ -139,6 +145,15 @@ async def update_subscription_and_add_link(uuid: str, link: str) -> bool:
     """Update subscription with a link then run it."""
     if not uuid or not link:
         return False
+    if native_selected():
+        try:
+            backend = get_native_subscription_backend()
+            actor = library_actor("tg", "subscription-source")
+            item = await backend.get(actor, uuid)
+            await backend.add_source(actor, uuid, item["revision"], link, None, uuid4().hex)
+            return True
+        except MediaWorkflowError:
+            return False
     method = "POST"
     path = f"/api/v1/subscription/update/{uuid}"
     link_snip = (link[:120] + "…") if len(link) > 120 else link
@@ -306,7 +321,7 @@ async def _handle_menu_sub_detail(ctx: _MenuCallbackContext) -> None:
 
 async def _handle_menu_run(ctx: _MenuCallbackContext) -> None:
     await tg_answer_callback(ctx.cbid, "执行中…")
-    await handle_cmd_run(ctx.chat_id, [ctx.act], edit_message_id=ctx.message_id)
+    await handle_cmd_run(ctx.chat_id, [ctx.act], user_id=ctx.user_id, edit_message_id=ctx.message_id)
 
 
 async def _handle_dirreset_action(ctx: _MenuCallbackContext) -> None:
@@ -382,6 +397,10 @@ async def process_menu_callback(cb: Dict[str, Any]) -> None:
         await tg_answer_callback(ctx.cbid, "")
     elif ctx.kind == "sub":
         await _handle_menu_sub_detail(ctx)
+    elif ctx.kind == "subdir":
+        from .native_directory import handle_directory_callback
+
+        await handle_directory_callback(ctx)
     elif ctx.kind == "run":
         await _handle_menu_run(ctx)
     elif ctx.kind == "act":
@@ -390,9 +409,9 @@ async def process_menu_callback(cb: Dict[str, Any]) -> None:
         await tg_answer_callback(ctx.cbid, "未知操作")
 
 
-async def handle_cmd_sub(chat_id: int) -> None:
+async def handle_cmd_sub(chat_id: int, user_id: int = 0) -> None:
     """Show subscription list (interactive)."""
-    await send_sub_menu(chat_id, 0, page=1, edit_message_id=None)
+    await send_sub_menu(chat_id, user_id, page=1, edit_message_id=None)
 
 
 # -----------------------------
@@ -476,12 +495,15 @@ async def send_sub_menu(
     edit_message_id: Optional[int] = None,
 ) -> None:
     """Render subscription list menu."""
-    if not have_token():
+    if not native_selected() and not have_token():
         await tg_send_message(chat_id, mediahelp_need_config_or_relogin_msg())
         return
 
     try:
         await refresh_sub_cache(force=False)
+    except MediaWorkflowError as exc:
+        await tg_send_message(chat_id, f"⚠️ 原生订阅暂不可用：{exc.code}")
+        return
     except Exception:
         biz.detail(
             "ℹ️ 刷新订阅缓存失败：无法从 MediaHelp 获取最新订阅列表。可能原因：MediaHelp API 不可用或网络问题。影响：将使用可能过期的缓存数据显示订阅列表"
@@ -550,19 +572,22 @@ async def send_sub_detail(
     edit_message_id: Optional[int] = None,
 ) -> None:
     """Show subscription detail view."""
-    if not have_token():
+    if not native_selected() and not have_token():
         await tg_send_message(chat_id, mediahelp_need_config_or_relogin_msg())
         return
 
     try:
         await refresh_sub_cache(force=False)
+    except MediaWorkflowError as exc:
+        await tg_send_message(chat_id, f"⚠️ 原生订阅暂不可用：{exc.code}")
+        return
     except Exception:
         biz.detail(
             "ℹ️ 刷新订阅缓存失败：无法从 MediaHelp 获取最新订阅列表。可能原因：MediaHelp API 不可用或网络问题。影响：将使用可能过期的缓存数据显示订阅详情"
         )
 
     tid = int(tmdb_id or 0)
-    ent = lookup_entry(SUB_CACHE, tid, media_type) or {}
+    ent = lookup_entry(get_subscriptions_snapshot() if native_selected() else SUB_CACHE, tid, media_type) or {}
     if not ent:
         await tg_send_message(chat_id, "❌ 订阅身份不明确，请从列表重新选择。")
         return
@@ -580,10 +605,13 @@ async def send_sub_detail(
     else:
         lines.append("⚠️ UUID 缺失（可能需要刷新订阅缓存）")
 
+    directory_callback = f"{prefix}act:dir"
+    if native_selected():
+        directory_callback = _checked_callback(f"{prefix}subdir:start:{_identity_token(ent, tid)}:{int(back_page or 1)}")
     kb = {
         "inline_keyboard": [
             [
-                {"text": "📁 修改默认目录", "callback_data": f"{prefix}act:dir"},
+                {"text": "📁 修改默认目录", "callback_data": directory_callback},
                 {"text": "▶️ 执行订阅", "callback_data": _checked_callback(f"{prefix}run:{_identity_token(ent, tid)}")},
             ],
             [
@@ -608,12 +636,15 @@ async def send_run_menu(
     edit_message_id: Optional[int] = None,
 ) -> None:
     """Render 'execute subscription' menu."""
-    if not have_token():
+    if not native_selected() and not have_token():
         await tg_send_message(chat_id, mediahelp_need_config_or_relogin_msg())
         return
 
     try:
         await refresh_sub_cache(force=False)
+    except MediaWorkflowError as exc:
+        await tg_send_message(chat_id, f"⚠️ 原生订阅暂不可用：{exc.code}")
+        return
     except Exception:
         biz.detail(
             "ℹ️ 刷新订阅缓存失败：无法从 MediaHelp 获取最新订阅列表。可能原因：MediaHelp API 不可用或网络问题。影响：将使用可能过期的缓存数据显示执行菜单"
@@ -678,7 +709,7 @@ async def _send_run_menu(chat_id: int, user_id: int, *, page: int = 1, edit_mess
     await send_run_menu(chat_id, user_id, page=page, edit_message_id=edit_message_id)
 
 
-async def handle_cmd_run(chat_id: int, args: List[str], *, edit_message_id: Optional[int] = None) -> None:
+async def handle_cmd_run(chat_id: int, args: List[str], *, user_id: Optional[int] = None, edit_message_id: Optional[int] = None) -> None:
     # edit_message_id 存在时（按钮路径）原地编辑同一条消息，避免"正在执行"+"已触发"发成两条独立聊天消息。
     # 命令路径（/run）无原消息可编辑，edit_message_id=None 时保持发送新消息。
     async def _reply(text: str) -> None:
@@ -690,33 +721,64 @@ async def handle_cmd_run(chat_id: int, args: List[str], *, edit_message_id: Opti
     if not args:
         await _reply("用法：/run <tmdb_id>")
         return
+    actor_id = str(user_id or chat_id)
+    if native_selected() and args[0] == "sub:all":
+        await _run_all_native(_reply, actor_id)
+        return
+    target = await _run_target(args[0], _reply)
+    if target is None:
+        return
+    tid, ent, uuid = target
+    await _reply(f"▶️ 正在执行：{tid} …")
+    await _trigger_run(_reply, actor_id, ent, uuid)
+
+
+async def _run_all_native(reply: Callable[[str], Awaitable[None]], actor_id: str) -> None:
     try:
-        media_type, tid = _parse_identity_token(args[0])
+        receipt = await get_native_subscription_backend().batch_run(library_actor("tg", actor_id), uuid4().hex)
+    except MediaWorkflowError as exc:
+        await reply(f"⚠️ 原生订阅执行未受理：{exc.code}")
+    else:
+        await reply(f"✅ 批量执行已受理（作业 {receipt['job_id']}）")
+
+
+async def _run_target(token: str, reply: Callable[[str], Awaitable[None]]) -> Optional[tuple[int, dict, str]]:
+    """把 /run 的参数解析成缓存里唯一的一条订阅；解析不了时回复原因并返回 None。"""
+    try:
+        media_type, tid = _parse_identity_token(token)
     except Exception:
         biz.detail("ℹ️ 解析 tmdb_id 失败：无法从命令参数中提取 TMDB ID。可能原因：参数格式不正确或不包含数字。影响：将返回参数错误提示")
-        tid = 0
+        media_type, tid = None, 0
     if tid <= 0:
-        await _reply("❌ 参数错误：tmdb_id")
-        return
-
-    if not have_token():
-        await _reply(mediahelp_need_config_or_relogin_msg())
-        return
-
-    await refresh_sub_cache(force=False)
-    ent = lookup_entry(SUB_CACHE, tid, media_type)
+        await reply("❌ 参数错误：tmdb_id")
+        return None
+    if not native_selected() and not have_token():
+        await reply(mediahelp_need_config_or_relogin_msg())
+        return None
+    try:
+        await refresh_sub_cache(force=False)
+    except MediaWorkflowError as exc:
+        await reply(f"⚠️ 原生订阅暂不可用：{exc.code}")
+        return None
+    ent = lookup_entry(get_subscriptions_snapshot() if native_selected() else SUB_CACHE, tid, media_type)
     uuid = str((ent or {}).get("uuid") or "").strip()
     if not uuid:
-        await _reply(f"❌ 找不到明确订阅：{tid}，请从列表重新选择。")
-        return
+        await reply(f"❌ 找不到明确订阅：{tid}，请从列表重新选择。")
+        return None
+    return tid, ent, uuid
 
-    await _reply(f"▶️ 正在执行：{tid} …")
+
+async def _trigger_run(reply: Callable[[str], Awaitable[None]], actor_id: str, ent: dict, uuid: str) -> None:
     try:
-        await mh_execute_subscription(uuid)
-        await _reply("✅ 已触发执行")
+        if native_selected():
+            receipt = await get_native_subscription_backend().run(library_actor("tg", actor_id), uuid, ent["revision"], uuid4().hex)
+            await reply(f"✅ 执行已受理（作业 {receipt['job_id']}）")
+        else:
+            await mh_execute_subscription(uuid)
+            await reply("✅ 已触发执行")
     except Exception as e:
         biz.warn("⚠️ 媒体订阅执行失败：触发订阅执行时发生异常。建议检查订阅状态与后端服务连通性。", 错误=str(e), exc_info=True)
-        await _reply(user_error_text("执行", e))
+        await reply(user_error_text("执行", e))
 
 
 async def handle_cmd_search(chat_id: int, user_id: int, query: str, *, do_subscribe: bool = True) -> None:
@@ -750,7 +812,7 @@ async def handle_cmd_search(chat_id: int, user_id: int, query: str, *, do_subscr
         await tg_send_message(chat_id, "\n".join(lines))
         return
 
-    if not have_token():
+    if not native_selected() and not have_token():
         await tg_send_message(chat_id, mediahelp_need_config_or_relogin_msg())
         return
 
@@ -767,6 +829,14 @@ async def handle_cmd_search(chat_id: int, user_id: int, query: str, *, do_subscr
             source_label="关键词",
             source_value=str(q or ""),
         )
+        if native_selected():
+            try:
+                await ensure_native_from_payload(p, actor=library_actor("tg", str(user_id)))
+            except MediaWorkflowError as exc:
+                await tg_send_message(chat_id, f"⚠️ 原生订阅未受理：{exc.code}")
+            else:
+                await tg_send_message(chat_id, f"✅ 订阅已受理\n- TMDB：{p.tmdbid}\n- 标题：{p.name or ''}")
+            return
         ok, detail = await create_mediahelp_sub_task(p)
         if ok:
             await tg_send_message(chat_id, f"✅ 已创建订阅\n- TMDB：{p.tmdbid}\n- 标题：{p.name or ''}")
@@ -813,7 +883,8 @@ def _checked_callback(value: str) -> str:
 
 def _subscription_menu_items() -> list[tuple[int, dict]]:
     result = []
-    for key, entry in SUB_CACHE.items():
+    cache = get_subscriptions_snapshot() if native_selected() else SUB_CACHE
+    for key, entry in cache.items():
         number = entry.get("tmdb_id") or (key[1] if isinstance(key, tuple) else key)
         result.append((int(number), entry))
     return result

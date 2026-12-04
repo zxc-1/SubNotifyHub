@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 from services.netdisk_rapid.errors import NetdiskRapidError
 from services.netdisk_rapid.models import HashBundle, TemporaryResourceRecord
 from services.netdisk_rapid.native.content import NativeTempResource, ResolvedNativeSource, validate_source_name
+from services.netdisk_rapid.native.models import scoped_source_identity
 
 from .aliyun_saved_wire import identifier, recovery_required, validate_principal
 from .generic import _GenericRefreshHint, _integer, _normalize_hash
@@ -25,6 +26,11 @@ class AliyunSavedShareProvider(ManagedTemporaryShareProvider):
 
     async def resolve(self, task, credential, access_secret):
         locator = self._task_locator(task)
+        scope_root_ref = access_secret.scope_root_ref if access_secret else None
+        identity = getattr(task, "source_identity", "")
+        base_identity, marker, _ = identity.rpartition(":scope:")
+        if marker and identity != scoped_source_identity(base_identity, scope_root_ref):
+            raise NetdiskRapidError("NATIVE_LOCATOR_INVALID", "aliyun task has lost its verified directory scope")
         if await self._client() is None:
             raise NetdiskRapidError("NATIVE_PROVIDER_UNAVAILABLE", "aliyun native client is unavailable")
         self._require_temp_store()
@@ -45,69 +51,71 @@ class AliyunSavedShareProvider(ManagedTemporaryShareProvider):
             if record is not None and record.cleanup_status == "pending":
                 await self._renew_saved_owner(record, task, locator, active)
             else:
-                if record is not None and record.cleanup_status == "done":
-                    # Reusing the resource ID must not erase a completed copy's audit.
-                    await self.store.upsert_temp_resource(
-                        replace(record, resource_id=f"{resource_id}:history:{record.lifecycle_version}", cleanup_status="skipped")
-                    )
-                raw = await self._call(
-                    "resolve",
-                    task=task,
-                    share_id=locator.share_id,
-                    entry_ref=locator.entry_ref,
-                    password=access_secret.password if access_secret else None,
-                    credential=active,
-                )
-                if not isinstance(raw, dict) or raw.get("is_dir") is True:
-                    raise NetdiskRapidError("NATIVE_SOURCE_RESPONSE_INVALID", "aliyun source must be a single file")
-                name = validate_source_name(str(raw.get("name") or ""))
-                size = _integer(raw.get("size"), "NATIVE_SOURCE_RESPONSE_INVALID")
-                if not task.source_account_id or not isinstance(task.source_credential_revision, int):
-                    raise not_owned()
-                drive_id, principal = await client.own_drive(active)
-                now = datetime.now(UTC)
-                initial = TemporaryResourceRecord(
-                    resource_id=resource_id,
-                    resource_type="provider_saved_share",
-                    provider=self.provider_id,
-                    mount_path=None,
-                    file_id=None,
-                    source_identity=f"aliyun:{locator.share_id}:{locator.entry_ref}:{size}",
-                    expires_at=now + timedelta(seconds=self.temp_resource_ttl_seconds),
-                    cleanup_status="creating",
-                    initialization_pending=True,
-                    account_id=task.source_account_id,
-                    credential_revision=task.source_credential_revision,
-                )
-                claim = uuid.uuid4().hex
-                reserved = await self.store.reserve_temp_resource_creation(initial, now, now + timedelta(minutes=5), claim)
-                if reserved is None:
-                    raise recovery_required()
-                state = {
-                    "version": 1,
-                    "phase": "prepared",
-                    "owner_id": task.task_id,
-                    "principal": principal,
-                    "drive_id": drive_id,
-                    "share_id": locator.share_id,
-                    "source_file_id": locator.entry_ref,
-                    "name": name,
-                    "size": size,
-                    "sha1": _normalize_hash(raw.get("sha1"), 40),
-                    "folder_name": f"SubNotifyHub-{key}-{reserved.lifecycle_version}-{uuid.uuid4().hex[:12]}",
-                }
-                committed = await self.store.commit_temp_resource_creation(
-                    replace(reserved, provider_state=state), task.task_id, now + timedelta(minutes=5), claim
-                )
-                if committed is None:
-                    raise not_owned()
-                record = committed[0]
+                record = await self._prepare_saved_copy(task, locator, access_secret, active, client, record, resource_id, key, scope_root_ref)
             try:
                 record = await self._advance_saved_copy(record, task.task_id, active, access_secret, client)
                 return self._saved_source(record)
             except BaseException:
                 await self.store.release_temp_resource_owner(record.resource_id, task.task_id, record.lifecycle_version)
                 raise
+
+    async def _prepare_saved_copy(self, task, locator, access_secret, active, client, record, resource_id, key, scope_root_ref):
+        """Resolve the shared file and durably reserve a new staging copy before any provider mutation."""
+        if record is not None and record.cleanup_status == "done":
+            # Reusing the resource ID must not erase a completed copy's audit.
+            await self.store.upsert_temp_resource(replace(record, resource_id=f"{resource_id}:history:{record.lifecycle_version}", cleanup_status="skipped"))
+        scope = {"scope_root_ref": scope_root_ref} if scope_root_ref else {}
+        raw = await self._call(
+            "resolve",
+            task=task,
+            share_id=locator.share_id,
+            entry_ref=locator.entry_ref,
+            password=access_secret.password if access_secret else None,
+            credential=active,
+            **scope,
+        )
+        if not isinstance(raw, dict) or raw.get("is_dir") is True:
+            raise NetdiskRapidError("NATIVE_SOURCE_RESPONSE_INVALID", "aliyun source must be a single file")
+        name = validate_source_name(str(raw.get("name") or ""))
+        size = _integer(raw.get("size"), "NATIVE_SOURCE_RESPONSE_INVALID")
+        if not task.source_account_id or not isinstance(task.source_credential_revision, int):
+            raise not_owned()
+        drive_id, principal = await client.own_drive(active)
+        now = datetime.now(UTC)
+        initial = TemporaryResourceRecord(
+            resource_id=resource_id,
+            resource_type="provider_saved_share",
+            provider=self.provider_id,
+            mount_path=None,
+            file_id=None,
+            source_identity=f"aliyun:{locator.share_id}:{locator.entry_ref}:{size}",
+            expires_at=now + timedelta(seconds=self.temp_resource_ttl_seconds),
+            cleanup_status="creating",
+            initialization_pending=True,
+            account_id=task.source_account_id,
+            credential_revision=task.source_credential_revision,
+        )
+        claim = uuid.uuid4().hex
+        reserved = await self.store.reserve_temp_resource_creation(initial, now, now + timedelta(minutes=5), claim)
+        if reserved is None:
+            raise recovery_required()
+        state = {
+            "version": 1,
+            "phase": "prepared",
+            "owner_id": task.task_id,
+            "principal": principal,
+            "drive_id": drive_id,
+            "share_id": locator.share_id,
+            "source_file_id": locator.entry_ref,
+            "name": name,
+            "size": size,
+            "sha1": _normalize_hash(raw.get("sha1"), 40),
+            "folder_name": f"SubNotifyHub-{key}-{reserved.lifecycle_version}-{uuid.uuid4().hex[:12]}",
+        }
+        committed = await self.store.commit_temp_resource_creation(replace(reserved, provider_state=state), task.task_id, now + timedelta(minutes=5), claim)
+        if committed is None:
+            raise not_owned()
+        return committed[0]
 
     async def _renew_saved_owner(self, record, task, locator, active):
         validate_record(record, active)

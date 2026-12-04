@@ -9,6 +9,13 @@ class SubscriptionStateUnavailable(RuntimeError):
     """Remote state or media identity cannot safely authorize a mutation."""
 
 
+def remote_subscription_uuid(row: dict) -> str | None:
+    info, params = row.get("subscription_info"), row.get("params")
+    values = (info.get("uuid") if isinstance(info, dict) else None, row.get("uuid"), params.get("uuid") if isinstance(params, dict) else None)
+    uuids = {value.strip() for value in values if isinstance(value, str) and value.strip()}
+    return uuids.pop() if len(uuids) == 1 else None
+
+
 def normalize_media_type(value: Any) -> str:
     text = str(value or "").strip().lower()
     return text if text in {"movie", "tv"} else ""

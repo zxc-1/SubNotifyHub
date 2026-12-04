@@ -54,6 +54,8 @@ def _resolve_tmdb_module() -> ModuleType:
 
 
 _STATIC_REASON_MESSAGES = {
+    "share_scan_incomplete": "⚠️ 分享目录尚未完整读取，暂不自动绑定影视。请稍后重试或在目录分析中继续检查。",
+    "share_no_video": "⚠️ 分享中没有识别到视频文件。",
     "share115_temp_unavailable": (
         "⚠️ 识别到 115 分享链接，但当前无法读取分享内容（可能触发 115 风控/限流，或需要有效 CLOUD115_COOKIE）。\n\n"
         "建议：\n- 稍后再试（通常几分钟到几十分钟会恢复）\n- 配置/更新 CLOUD115_COOKIE 后重试\n"
@@ -228,6 +230,62 @@ async def _run_share_resolution(
     hint_text_raw: Optional[str],
     season_hint: Optional[int],
 ) -> Dict[str, Any]:
+    from application.usecases.subscription_entrypoints import get_native_subscription_backend, library_actor, native_selected
+
+    if native_selected():
+        from application.usecases.share_resolver.repo import get_mapping, init_db
+        from domain.share115.url import parse_share_url
+
+        await asyncio.to_thread(init_db)
+        share_code, password = parse_share_url(share_url)
+        cached = await asyncio.to_thread(get_mapping, share_code) if share_code else None
+        if not password and cached and cached.get("receive_code"):
+            share_url = build_share_url(share_code, cached["receive_code"], pick_share_host_from_url(share_url)) or share_url
+        result = await get_native_subscription_backend().recognize_share(
+            library_actor("tg", str(user_id)),
+            share_url,
+            hint_text=hint_text or hint_text_raw,
+            season=season_hint,
+            cached_mapping=cached,
+        )
+        if result.get("ok") and result.get("share_code") and result.get("tmdb_id"):
+            from application.usecases.share_resolver.repo import upsert_mapping
+
+            picked = result.get("picked") or {}
+            await asyncio.to_thread(
+                upsert_mapping,
+                share_code=result["share_code"],
+                receive_code=result.get("receive_code"),
+                tmdb_id=result["tmdb_id"],
+                media_type=result["media_type"],
+                title=result.get("title"),
+                year=result.get("year"),
+                season=result.get("season"),
+                strength="strong",
+                confidence=picked.get("confidence", picked.get("score", 0)),
+                evidence_title=result.get("title"),
+                evidence_year=result.get("year"),
+                file_sig=result.get("file_sig"),
+            )
+        if result.get("reason") == "need_pick":
+            from application.usecases.share_resolver.repo import cleanup_pending, create_pending_choice
+
+            await asyncio.to_thread(cleanup_pending)
+            result["token"] = await asyncio.to_thread(
+                create_pending_choice,
+                chat_id=chat_id,
+                user_id=user_id,
+                share_url=share_url,
+                share_code=result.get("share_code"),
+                receive_code=result.get("receive_code"),
+                season=result.get("season"),
+                evidence_title=result.get("title"),
+                evidence_year=result.get("year"),
+                evidence_media_type=result.get("media_type"),
+                candidates=result.get("candidates", []),
+                file_sig=result.get("file_sig"),
+            )
+        return result
     return await _resolve_tmdb_module()._resolve_tmdb_for_share(
         chat_id=chat_id,
         user_id=user_id,
@@ -467,6 +525,7 @@ def build_share_no_tmdb_fallback_payload(reason: str, res: Dict[str, Any]) -> di
 async def _try_auto_subscribe_need_pick_single(
     *,
     chat_id: int,
+    user_id: int | None = None,
     processing_id: Optional[int],
     share_url: str,
     res: Dict[str, Any],
@@ -486,6 +545,7 @@ async def _try_auto_subscribe_need_pick_single(
         chat_id,
         tmdb0,
         _build_resolved_share_url(share_url, res),
+        user_id=user_id,
         season=int(season0) if season0 is not None else None,
         media_type=media_type0,
         file_sig=None,
@@ -562,6 +622,7 @@ def _build_need_pick_prompt(token: str, candidates: list[Any], res: Dict[str, An
 async def _handle_need_pick_result(
     *,
     chat_id: int,
+    user_id: int | None = None,
     processing_id: Optional[int],
     share_url: str,
     res: Dict[str, Any],
@@ -579,6 +640,7 @@ async def _handle_need_pick_result(
         ):
             if await _try_auto_subscribe_need_pick_single(
                 chat_id=chat_id,
+                user_id=user_id,
                 processing_id=processing_id,
                 share_url=share_url,
                 res=res,

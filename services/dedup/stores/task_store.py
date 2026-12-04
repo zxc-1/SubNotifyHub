@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from datetime import datetime, timezone
 from threading import RLock
 from typing import Any, Dict, List, Literal, Optional
@@ -248,13 +248,13 @@ class TaskStore:
 
     async def list_tasks(
         self,
-        status: Optional[str] = None,
+        status: str | Collection[str] | None = None,
         limit: int = 100,
     ) -> List[ScanTaskStatus]:
         """列出任务
 
         Args:
-            status: 按状态筛选
+            status: 按状态筛选；传多个状态时命中任一即可
             limit: 返回数量限制
 
         Returns:
@@ -263,7 +263,8 @@ class TaskStore:
         with self._lock:
             tasks = list(self._tasks.values())
             if status:
-                tasks = [t for t in tasks if t.status == status]
+                wanted = {status} if isinstance(status, str) else set(status)
+                tasks = [t for t in tasks if t.status in wanted]
 
             # 按可用时间倒序；未启动任务使用 created_at，坏时间戳稳定落到最后。
             tasks.sort(key=lambda t: (_normalized_task_time(t.started_at or t.created_at), t.task_id), reverse=True)

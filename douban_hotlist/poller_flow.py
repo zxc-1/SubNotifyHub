@@ -9,7 +9,7 @@ from core.logging import get_biz_logger, get_biz_logger_adapter
 from core.metrics import metrics
 from settings.runtime import get_settings
 
-from . import pending_store, poll_auto_create, poll_fetch, poll_prepare, store
+from . import automation, pending_store, poll_auto_create, poll_fetch, poll_prepare, store
 from .baseline_state import advance_poll_baseline, initialize_baseline, persist_seen
 from .config_state import effective_scan_count
 from .flow_types import HotlistPollContext, HotlistPollState, HotlistSubscriberConfig
@@ -52,6 +52,8 @@ def _is_retryable_reason(reason: str) -> bool:
         return True
     if value.startswith("exception"):
         return True
+    if value.startswith("native_failed:"):
+        return True
     if value.startswith("mediahelp_failed:exception"):
         return True
     if value.startswith("mediahelp_failed:timeout"):
@@ -86,7 +88,7 @@ def _should_retry_auto(*, state: dict, now_ts: float, settings: Any) -> bool:
         if last_try_f is None:
             return True
         reason_lower = str(reason or "").lower()
-        if reason_lower.startswith("exception") or reason_lower.startswith("mediahelp_failed:exception") or reason_lower.startswith("mediahelp_failed:timeout"):
+        if reason_lower.startswith(("exception", "native_failed:", "mediahelp_failed:exception", "mediahelp_failed:timeout")):
             base = float(getattr(settings, "HOTLIST_AUTO_RETRY_BASE_SEC", 1800) or 1800)
         elif reason_lower in ("no_tmdb", "no_imdb_no_title_match"):
             base = float(getattr(settings, "HOTLIST_AUTO_RETRY_BASE_NO_MATCH_SEC", 21600) or 21600)
@@ -504,6 +506,11 @@ async def _process_subscriber_items(*, sub, items, fetched_count, consumed_ids=f
 
 
 async def run_process_one_list(*, list_key: str, list_url: str, task_registry: Any = None) -> None:
+    with automation.poll_round():
+        await _process_one_list(list_key=list_key, list_url=list_url, task_registry=task_registry)
+
+
+async def _process_one_list(*, list_key: str, list_url: str, task_registry: Any = None) -> None:
     ctx = _build_poll_context(list_key=list_key, list_url=list_url, task_registry=task_registry)
     if not ctx:
         return
