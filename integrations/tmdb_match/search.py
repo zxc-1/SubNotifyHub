@@ -3,8 +3,10 @@ from __future__ import annotations
 import hashlib
 import re
 import time
-from dataclasses import asdict, dataclass
-from typing import Any, Callable, Dict, List, Optional
+from dataclasses import asdict, dataclass, field
+from typing import Any, Callable, Dict, Optional
+
+import httpx
 
 from core.cache import TTLCache
 from core.exceptions import build_degraded_context
@@ -13,6 +15,7 @@ from core.logging import get_biz_logger
 
 from .client import candidate_from_mapping, db_cache_key, db_get_json, db_set_json, http_get_json_with_retry
 from .runtime_config import get_tmdb_match_runtime
+from .search_result import SearchCandidates, TmdbSearchError, is_valid_search_response
 from .tmdb_match_core import Candidate, get_http_client, get_settings
 
 # 年份兜底：从标题里提取 (2026) / （2026） / [2026] 等
@@ -24,6 +27,13 @@ biz = get_biz_logger(__name__)
 SearchCacheKey = tuple[Any, ...]
 
 _SEARCH_CACHE: TTLCache[SearchCacheKey, object] = TTLCache(maxsize=2048, default_ttl=900)
+_SEARCH_CACHE_VERSION = "search:v2"
+
+
+@dataclass
+class _SearchProgress:
+    successful_pages: int = 0
+    errors: list[TmdbSearchError] = field(default_factory=list)
 
 
 def _api_key_fingerprint(api_key: str) -> str:
@@ -293,10 +303,10 @@ async def _read_cached_candidates(
     ttl_s: int,
     neg_ttl_s: int,
     site: str,
-) -> list[Candidate] | None:
+) -> SearchCandidates | None:
     cached = _SEARCH_CACHE.get(cache_key)
     if isinstance(cached, list):
-        return list(cached)
+        return SearchCandidates(cached)
     try:
         cached_db = await db_get_json(db_key)
     except (ValueError, TypeError, KeyError, AttributeError) as e:
@@ -312,7 +322,7 @@ async def _read_cached_candidates(
     out_db = [candidate for item in cached_db if (candidate := candidate_from_mapping(item)) is not None]
     if out_db or cached_db == []:
         _SEARCH_CACHE.set(cache_key, list(out_db), ttl=(ttl_s if out_db else neg_ttl_s))
-        return out_db
+        return SearchCandidates(out_db)
     return None
 
 
@@ -411,19 +421,24 @@ async def _fetch_search_page(
     runtime: Any,
     request: _SearchPageRequest,
 ) -> list[dict[str, Any]]:
-    status, data, _ = await http_get_json_with_retry(
-        client,
-        url,
-        params=request.params,
-        timeout=runtime.timeout_s,
-        max_attempts=runtime.retry_max_attempts,
-        backoff=runtime.retry_backoff,
-        log_ctx="tmdb_search",
-    )
-    if status != 200 or not isinstance(data, dict):
-        return []
-    items = data.get("results") or []
-    return [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
+    try:
+        status, data, _ = await http_get_json_with_retry(
+            client,
+            url,
+            params=request.params,
+            timeout=runtime.timeout_s,
+            max_attempts=runtime.retry_max_attempts,
+            backoff=runtime.retry_backoff,
+            log_ctx="tmdb_search",
+        )
+    except (httpx.HTTPError, OSError) as exc:
+        raise TmdbSearchError("network_error") from exc
+    if status != 200:
+        reason = {0: "network_error", 401: "authentication_failed", 403: "authentication_failed", 429: "rate_limited"}.get(status)
+        raise TmdbSearchError(reason or ("service_unavailable" if status >= 500 else "http_error"), status=status or None)
+    if not is_valid_search_response(status, data):
+        raise TmdbSearchError("invalid_response", status=status)
+    return [item for item in data["results"] if isinstance(item, dict)]
 
 
 def _append_candidate(
@@ -452,8 +467,9 @@ async def _collect_search_candidates(
     runtime: Any,
     options: _SearchRuntimeOptions,
     detail_type: str,
-) -> tuple[list[Candidate], int, float]:
+) -> tuple[SearchCandidates, int, float]:
     out: list[Candidate] = []
+    progress = _SearchProgress()
     seen_keys: set[tuple[int, str]] = set()
     t0 = time.perf_counter()
     req_i = 0
@@ -469,11 +485,14 @@ async def _collect_search_candidates(
             detail_type=detail_type,
             out=out,
             seen_keys=seen_keys,
+            progress=progress,
         )
         req_i += stop
         if len(out) >= options.fetch_n:
             break
-    return out, req_i, t0
+    if not progress.successful_pages:
+        raise progress.errors[0] if progress.errors else TmdbSearchError("no_requests")
+    return SearchCandidates(out, complete=not progress.errors, errors=tuple(str(error) for error in progress.errors)), req_i, t0
 
 
 async def _collect_language_candidates(
@@ -488,15 +507,22 @@ async def _collect_language_candidates(
     detail_type: str,
     out: list[Candidate],
     seen_keys: set[tuple[int, str]],
+    progress: _SearchProgress,
 ) -> int:
     req_delta = 0
     for page in range(1, options.max_pages + 1):
         request = requests(language, page)
         if request is None:
+            progress.errors.append(TmdbSearchError("invalid_parameters"))
             continue
         req_delta += 1
         biz.detail("· 详细：发送搜索请求", 类型=detail_type, 语言=language, 页=page)
-        items = await _fetch_search_page(client=client, url=url, runtime=runtime, request=request)
+        try:
+            items = await _fetch_search_page(client=client, url=url, runtime=runtime, request=request)
+        except TmdbSearchError as exc:
+            progress.errors.append(exc)
+            continue
+        progress.successful_pages += 1
         if not items:
             break
         if _append_search_page_candidates(out, items, convert_item, seen_keys, options.fetch_n):
@@ -568,11 +594,13 @@ async def _write_search_caches(
     *,
     cache_key: SearchCacheKey,
     db_key: str,
-    candidates: list[Candidate],
+    candidates: SearchCandidates,
     ttl_write: int,
     fallback_media_type: str,
     site: str,
 ) -> None:
+    if not candidates.complete:
+        return
     try:
         _SEARCH_CACHE.set(cache_key, list(candidates), ttl=ttl_write)
     except (ValueError, TypeError) as e:
@@ -595,6 +623,13 @@ async def _write_search_caches(
         )
 
 
+def _normalize_search_year(year: Optional[int]) -> int | None:
+    try:
+        return int(year) if year is not None else None
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise TmdbSearchError("invalid_parameters") from exc
+
+
 async def search_candidates_via_tmdb(
     title: str,
     media_type: Optional[str] = None,
@@ -604,7 +639,7 @@ async def search_candidates_via_tmdb(
     max_candidates: Optional[int] = None,
     max_pages_override: Optional[int] = None,
     tv_hint: Optional[bool] = None,
-) -> List[Candidate]:
+) -> SearchCandidates:
     mt: Optional[str] = None
     if media_type is not None:
         mt = str(media_type).strip().lower() or None
@@ -629,12 +664,12 @@ async def _search_candidates_typed_via_tmdb(
     limit: int = 8,
     max_candidates: Optional[int] = None,
     max_pages_override: Optional[int] = None,
-) -> List[Candidate]:
+) -> SearchCandidates:
     site = "tmdb_match.search._search_candidates_typed_via_tmdb"
     settings = get_settings()
     api_key = str(getattr(settings, "TMDB_API_KEY", "") or "").strip()
     if not api_key:
-        return []
+        raise TmdbSearchError("missing_api_key")
 
     options = _build_search_runtime_options(
         settings,
@@ -644,8 +679,9 @@ async def _search_candidates_typed_via_tmdb(
         site=site,
     )
     norm_title = (title or "").strip().lower()
-    year_norm = int(year) if year is not None else None
+    year_norm = _normalize_search_year(year)
     cache_key = (
+        _SEARCH_CACHE_VERSION,
         kind,
         norm_title,
         year_norm,
@@ -710,7 +746,7 @@ async def search_candidates_movie_via_tmdb(
     limit: int = 8,
     max_candidates: Optional[int] = None,
     max_pages_override: Optional[int] = None,
-) -> List[Candidate]:
+) -> SearchCandidates:
     return await _search_candidates_typed_via_tmdb(
         title,
         endpoint="movie",
@@ -729,7 +765,7 @@ async def search_candidates_tv_via_tmdb(
     limit: int = 8,
     max_candidates: Optional[int] = None,
     max_pages_override: Optional[int] = None,
-) -> List[Candidate]:
+) -> SearchCandidates:
     return await _search_candidates_typed_via_tmdb(
         title,
         endpoint="tv",
@@ -748,12 +784,12 @@ async def search_candidates_multi_via_tmdb(
     limit: int = 8,
     max_candidates: Optional[int] = None,
     max_pages_override: Optional[int] = None,
-) -> List[Candidate]:
+) -> SearchCandidates:
     site = "tmdb_match.search.search_candidates_multi_via_tmdb"
     settings = get_settings()
     api_key = str(getattr(settings, "TMDB_API_KEY", "") or "").strip()
     if not api_key:
-        return []
+        raise TmdbSearchError("missing_api_key")
 
     runtime = get_tmdb_match_runtime()
     options = _build_search_runtime_options(
@@ -764,9 +800,10 @@ async def search_candidates_multi_via_tmdb(
         site=site,
     )
     cache_key = (
+        _SEARCH_CACHE_VERSION,
         "search_multi",
         (title or "").strip().lower(),
-        int(year) if year else None,
+        _normalize_search_year(year),
         int(options.limit),
         options.primary_lang.lower(),
         bool(options.enable_dual),

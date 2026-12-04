@@ -28,7 +28,7 @@ FAILED_LISTINGS = [
 ]
 CACHES = [
     pytest.param({}, id="empty-cache"),
-    pytest.param({1001: {"name": "Show 1", "uuid": "uuid-1"}, 7777: {"name": "Show on page 2", "uuid": "uuid-7777"}}, id="warm-cache"),
+    pytest.param({("tv", 1001): {"name": "Show 1", "uuid": "uuid-1"}, ("tv", 7777): {"name": "Show on page 2", "uuid": "uuid-7777"}}, id="warm-cache"),
 ]
 
 
@@ -87,6 +87,7 @@ def cache_state(monkeypatch: pytest.MonkeyPatch):
     old_cache = dict(sub_cache.SUB_CACHE)
     old_time = sub_cache.SUB_CACHE_TIME
     old_attempt = sub_cache.SUB_CACHE_LAST_REFRESH_ATTEMPT
+    monkeypatch.setattr(sub_cache, "SUB_CACHE_INSTANCE_KEY", "")
     monkeypatch.setattr(sub_cache, "have_token", lambda: True)
     monkeypatch.setattr(sub_cache, "get_sub_cache_min_interval_sec", lambda: 0.0)
     monkeypatch.setattr(sub_cache, "get_sub_cache_ttl", lambda: 0)
@@ -104,7 +105,7 @@ def cache_state(monkeypatch: pytest.MonkeyPatch):
 @pytest.mark.parametrize("cached", CACHES)
 @pytest.mark.parametrize("answers", FAILED_LISTINGS)
 async def test_forced_refresh_raises_and_keeps_the_cache_when_the_listing_is_incomplete(
-    monkeypatch: pytest.MonkeyPatch, cache_state: None, cached: dict[int, dict[str, Any]], answers: dict[int, tuple[int, Any]]
+    monkeypatch: pytest.MonkeyPatch, cache_state: None, cached: dict[tuple[str, int], dict[str, Any]], answers: dict[int, tuple[int, Any]]
 ) -> None:
     sub_cache.SUB_CACHE.update(cached)
     _fake_pages(monkeypatch, answers)
@@ -126,7 +127,7 @@ def test_incomplete_listing_error_is_a_runtime_error_for_existing_handlers() -> 
 @pytest.mark.parametrize("cached", CACHES)
 @pytest.mark.parametrize("answers", FAILED_LISTINGS)
 async def test_background_refresh_keeps_the_cache_without_raising_when_the_listing_is_incomplete(
-    monkeypatch: pytest.MonkeyPatch, cache_state: None, cached: dict[int, dict[str, Any]], answers: dict[int, tuple[int, Any]]
+    monkeypatch: pytest.MonkeyPatch, cache_state: None, cached: dict[tuple[str, int], dict[str, Any]], answers: dict[int, tuple[int, Any]]
 ) -> None:
     sub_cache.SUB_CACHE.update(cached)
     _fake_pages(monkeypatch, answers)
@@ -139,12 +140,13 @@ async def test_background_refresh_keeps_the_cache_without_raising_when_the_listi
 
 @pytest.mark.asyncio
 async def test_complete_listing_still_replaces_the_cache(monkeypatch: pytest.MonkeyPatch, cache_state: None) -> None:
-    sub_cache.SUB_CACHE.update({9999: {"name": "deleted upstream", "uuid": "uuid-gone"}})
+    sub_cache.SUB_CACHE.update({("tv", 9999): {"name": "deleted upstream", "uuid": "uuid-gone"}})
     _fake_pages(monkeypatch, {1: (200, _page(0, 3, total=3))})
 
     await sub_cache.refresh_sub_cache(force=True)
 
-    assert sorted(sub_cache.SUB_CACHE) == [1000, 1001, 1002]
+    # 键是 (media_type, tmdb_id)；这几页的订阅没写类型
+    assert sorted(sub_cache.SUB_CACHE) == [("", 1000), ("", 1001), ("", 1002)]
     assert sub_cache.SUB_CACHE_TIME != 123.0
 
 
@@ -165,7 +167,7 @@ async def test_forward_subscribe_job_keeps_pending_when_the_listing_after_subscr
         return True, "ok"
 
     routes_module = SimpleNamespace(
-        _pending_key=lambda tmdb_id, season: (int(tmdb_id), season),
+        _pending_key=lambda tmdb_id, season, media_type="": (int(tmdb_id), season, media_type),
         ensure_mediahelp_subscription_from_payload=ensure_mediahelp_subscription_from_payload,
         refresh_sub_cache=sub_cache.refresh_sub_cache,
         _STATE=_State(),
@@ -180,3 +182,24 @@ async def test_forward_subscribe_job_keeps_pending_when_the_listing_after_subscr
     await jobs.ensure_sub_job(ForwardSubscribePayload(tmdbid="1396", name="Breaking Bad", type="tv", season=2), 1396, 2)
 
     assert events == ["warn_refresh"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("force", [False, True])
+async def test_incomplete_listing_drops_a_cache_left_from_the_previous_mediahelp_instance(
+    monkeypatch: pytest.MonkeyPatch, cache_state: None, force: bool
+) -> None:
+    # 换了 MediaHelp 实例后第一次读列表就没读全：旧实例的订阅不能留着给订阅菜单这类直接读缓存的地方显示
+    monkeypatch.setattr(sub_cache, "SUB_CACHE_INSTANCE_KEY", "previous-mediahelp-instance")
+    sub_cache.SUB_CACHE.update({("tv", 1001): {"name": "Show on the old instance", "uuid": "uuid-old-instance"}})
+    _fake_pages(monkeypatch, FIRST_PAGE_5XX)
+
+    if force:
+        with pytest.raises(errors.MediaHelpSubscriptionListUnavailable):
+            await sub_cache.refresh_sub_cache(force=True)
+    else:
+        await sub_cache.refresh_sub_cache(force=False)
+
+    assert sub_cache.SUB_CACHE == {}
+    assert sub_cache.get_subscriptions_snapshot() == {}
+    assert sub_cache.SUB_CACHE_TIME == 123.0

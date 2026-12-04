@@ -54,7 +54,7 @@ def _setup(monkeypatch: pytest.MonkeyPatch, tg: _Tg, *, result: Any = (True, "ok
     monkeypatch.setattr(handlers, "refresh_sub_cache", _refresh)
     monkeypatch.setattr(handlers, "mh_execute_subscription", _execute)
     monkeypatch.setattr(handlers, "have_token", lambda: True)
-    monkeypatch.setattr(handlers, "SUB_CACHE", {123: {"uuid": "u-123", "name": "Foo"}})
+    monkeypatch.setattr(handlers, "SUB_CACHE", {("tv", 123): {"uuid": "u-123", "name": "Foo", "media_type": "tv"}})
 
 
 @pytest.mark.parametrize(

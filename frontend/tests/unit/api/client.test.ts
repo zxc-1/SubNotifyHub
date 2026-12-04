@@ -108,6 +108,35 @@ describe('ApiClient', () => {
     await expect(api.get('/slow')).rejects.toBeInstanceOf(TimeoutError)
   })
 
+  it('带 signal 的请求不并到别人的在途请求上：刚取消的那条不能连累新请求', async () => {
+    const ok = () =>
+      new Response(JSON.stringify({ success: true, data: { n: 1 } }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    let calls = 0
+    fetchMock.mockImplementation((_url: string, init?: RequestInit) => {
+      calls += 1
+      if (calls > 1) return Promise.resolve(ok())
+      return new Promise<Response>((_resolve, reject) => {
+        ;(init?.signal as AbortSignal).addEventListener('abort', () =>
+          reject(new DOMException('aborted', 'AbortError')),
+        )
+      })
+    })
+    const api = new ApiClient()
+    const first = new AbortController()
+    const p1 = api.getEnvelope('/same', undefined, { cacheMs: 1000, signal: first.signal })
+    first.abort()
+    const p2 = api.getEnvelope('/same', undefined, {
+      cacheMs: 1000,
+      signal: new AbortController().signal,
+    })
+    await expect(p1).rejects.toBeInstanceOf(AbortError)
+    await expect(p2).resolves.toMatchObject({ data: { n: 1 } })
+    expect(calls).toBe(2)
+  })
+
   it('abortInflight 取消所有未完成请求', async () => {
     const captured: AbortSignal[] = []
     fetchMock.mockImplementation(

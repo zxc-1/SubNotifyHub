@@ -222,7 +222,7 @@ async def test_tg_run_reports_failure_when_relogin_cannot_connect(env: SimpleNam
     monkeypatch.setattr(handlers, "tg_send_message", send)
     monkeypatch.setattr(handlers, "refresh_sub_cache", no_refresh)
     monkeypatch.setattr(handlers, "have_token", lambda: True)
-    monkeypatch.setattr(handlers, "SUB_CACHE", {123: {"uuid": "u-123", "name": "Foo"}})
+    monkeypatch.setattr(handlers, "SUB_CACHE", {("tv", 123): {"uuid": "u-123", "name": "Foo", "media_type": "tv"}})
     env.login_behavior = httpx.ConnectError("connection refused")
 
     await handlers.handle_cmd_run(1001, ["123"])
@@ -251,7 +251,7 @@ async def test_admin_mediahelp_test_reports_unreachable_when_relogin_cannot_conn
 async def test_forced_subscription_refresh_keeps_the_cache_when_relogin_cannot_connect(env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
     from forward_bridge import sub_cache
 
-    cached = {101: {"uuid": "u-101", "name": "existing"}}
+    cached = {("tv", 101): {"uuid": "u-101", "name": "existing", "media_type": "tv"}}
     monkeypatch.setattr(sub_cache, "SUB_CACHE", dict(cached))
     monkeypatch.setattr(sub_cache, "SUB_CACHE_TIME", 0.0)
     monkeypatch.setattr(sub_cache, "SUB_CACHE_LAST_REFRESH_ATTEMPT", -100.0)

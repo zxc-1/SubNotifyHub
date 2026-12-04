@@ -131,4 +131,10 @@ def build_live_run_payload(row: dict[str, Any] | None) -> dict[str, Any] | None:
         "healthStatus": "running",
         "progress_text": progress_text,
         "progress_pct": progress_pct,
+        # 汇总在每个作业结束时刷新（crawler/runs/store.py），运行中就能看到本次已入库与失败作业数
+        "jobs_total": jobs_total,
+        "jobs_running": jobs_running,
+        "jobs_failed": max(0, _safe_int(summary.get("jobs_failed"), 0)),
+        "saved": summary_saved(summary),
+        "started_ms": iso_to_ms(row.get("started_at")),
     }

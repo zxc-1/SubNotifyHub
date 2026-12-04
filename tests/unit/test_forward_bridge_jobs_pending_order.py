@@ -31,7 +31,7 @@ async def test_ensure_sub_job_refreshes_cache_before_clearing_pending(monkeypatc
         coro.close()
 
     routes_module = SimpleNamespace(
-        _pending_key=lambda tmdb_id, season: (int(tmdb_id), season),
+        _pending_key=lambda tmdb_id, season, media_type="": (int(tmdb_id), season, media_type) if media_type else (int(tmdb_id), season),
         ensure_mediahelp_subscription_from_payload=ensure_mediahelp_subscription_from_payload,
         refresh_sub_cache=refresh_sub_cache,
         create_task_logged=create_task_logged,
@@ -50,7 +50,7 @@ async def test_ensure_sub_job_refreshes_cache_before_clearing_pending(monkeypatc
         2,
     )
 
-    assert events == ["ensure:1396", "refresh:True", "clear:(1396, 2)"]
+    assert events == ["ensure:1396", "refresh:True", "clear:(1396, 2, 'tv')"]
 
 
 @pytest.mark.asyncio
@@ -63,7 +63,7 @@ async def test_ensure_unsub_job_refreshes_cache_before_clearing_pending(monkeypa
         async def clear_pending(self, key):  # type: ignore[no-untyped-def]
             events.append(f"clear:{key}")
 
-    async def unsubscribe_with_season(tmdb_id: int, season: int) -> dict[str, object]:
+    async def unsubscribe_with_season(tmdb_id: int, season: int, *, media_type: str = "") -> dict[str, object]:
         events.append(f"unsubscribe:{tmdb_id}:{season}")
         return {"ok": True, "detail": "ok"}
 
@@ -76,7 +76,7 @@ async def test_ensure_unsub_job_refreshes_cache_before_clearing_pending(monkeypa
         coro.close()
 
     routes_module = SimpleNamespace(
-        _pending_key=lambda tmdb_id, season: (int(tmdb_id), season),
+        _pending_key=lambda tmdb_id, season, media_type="": (int(tmdb_id), season, media_type) if media_type else (int(tmdb_id), season),
         unsubscribe_with_season=unsubscribe_with_season,
         mh_delete_subscription=lambda tmdb_id: (True, "ok"),
         refresh_sub_cache=refresh_sub_cache,
@@ -117,7 +117,7 @@ async def test_ensure_sub_job_keeps_pending_when_cache_refresh_http_error(monkey
         events.append(f"notify:{event}:{payload}")
 
     routes_module = SimpleNamespace(
-        _pending_key=lambda tmdb_id, season: (int(tmdb_id), season),
+        _pending_key=lambda tmdb_id, season, media_type="": (int(tmdb_id), season, media_type) if media_type else (int(tmdb_id), season),
         ensure_mediahelp_subscription_from_payload=ensure_mediahelp_subscription_from_payload,
         refresh_sub_cache=refresh_sub_cache,
         _STATE=_State(),
@@ -157,7 +157,7 @@ async def test_ensure_sub_job_ignores_failed_failure_notification(monkeypatch) -
         raise RuntimeError("notify backend unavailable")
 
     routes_module = SimpleNamespace(
-        _pending_key=lambda tmdb_id, season: (int(tmdb_id), season),
+        _pending_key=lambda tmdb_id, season, media_type="": (int(tmdb_id), season, media_type) if media_type else (int(tmdb_id), season),
         ensure_mediahelp_subscription_from_payload=ensure_mediahelp_subscription_from_payload,
         refresh_sub_cache=lambda *args, **kwargs: events.append("refresh_unexpected"),
         _STATE=_State(),
@@ -177,7 +177,7 @@ async def test_ensure_sub_job_ignores_failed_failure_notification(monkeypatch) -
 
     assert events == [
         "ensure:1396",
-        "clear:(1396, 2)",
+        "clear:(1396, 2, 'tv')",
         "notify:forward_subscribe_failed:mediahelp down",
         "warn_notify",
     ]
@@ -202,7 +202,7 @@ async def test_ensure_sub_job_ignores_clear_pending_runtime_error_after_success(
         events.append(f"refresh:{force}")
 
     routes_module = SimpleNamespace(
-        _pending_key=lambda tmdb_id, season: (int(tmdb_id), season),
+        _pending_key=lambda tmdb_id, season, media_type="": (int(tmdb_id), season, media_type) if media_type else (int(tmdb_id), season),
         ensure_mediahelp_subscription_from_payload=ensure_mediahelp_subscription_from_payload,
         refresh_sub_cache=refresh_sub_cache,
         _STATE=_State(),
@@ -220,7 +220,7 @@ async def test_ensure_sub_job_ignores_clear_pending_runtime_error_after_success(
         2,
     )
 
-    assert events == ["ensure:1396", "refresh:True", "clear:(1396, 2)", "warn_clear"]
+    assert events == ["ensure:1396", "refresh:True", "clear:(1396, 2, 'tv')", "warn_clear"]
 
 
 @pytest.mark.asyncio
@@ -233,7 +233,7 @@ async def test_ensure_unsub_job_keeps_pending_when_cache_refresh_http_error(monk
         async def clear_pending(self, key):  # type: ignore[no-untyped-def]
             events.append(f"clear:{key}")
 
-    async def unsubscribe_with_season(tmdb_id: int, season: int) -> dict[str, object]:
+    async def unsubscribe_with_season(tmdb_id: int, season: int, *, media_type: str = "") -> dict[str, object]:
         events.append(f"unsubscribe:{tmdb_id}:{season}")
         return {"ok": True, "detail": "ok"}
 
@@ -245,7 +245,7 @@ async def test_ensure_unsub_job_keeps_pending_when_cache_refresh_http_error(monk
         events.append(f"notify:{event}:{payload}")
 
     routes_module = SimpleNamespace(
-        _pending_key=lambda tmdb_id, season: (int(tmdb_id), season),
+        _pending_key=lambda tmdb_id, season, media_type="": (int(tmdb_id), season, media_type) if media_type else (int(tmdb_id), season),
         unsubscribe_with_season=unsubscribe_with_season,
         mh_delete_subscription=lambda tmdb_id: (True, "ok"),
         refresh_sub_cache=refresh_sub_cache,

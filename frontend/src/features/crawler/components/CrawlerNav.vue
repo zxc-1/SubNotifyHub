@@ -88,18 +88,7 @@ defineProps<{
   gap: 6px;
   min-width: 0;
 }
-/* 页面传入的动作：计数文字 + 无边框图标按钮 */
-.cn-actions :slotted(.nav-count) {
-  margin-right: 8px;
-  font-size: var(--fs-base);
-  color: var(--muted);
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-.cn-actions :slotted(.nav-count b) {
-  color: var(--text);
-  font-weight: 600;
-}
+/* 页面传入的动作：无边框图标按钮 */
 .cn-actions :slotted(.nav-icon) {
   width: 36px;
   height: 36px;
@@ -132,9 +121,6 @@ defineProps<{
   .cn-tab {
     margin: 0 6px;
     font-size: 14px;
-  }
-  .cn-actions :slotted(.nav-count) {
-    display: none;
   }
   .cn-actions :slotted(.nav-btn-label) {
     display: none;

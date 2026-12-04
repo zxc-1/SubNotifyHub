@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -20,7 +21,7 @@ import forward_bridge.subscription_state_repo as state_repo
 import forward_bridge.subscription_workflow as workflow
 import rex_bridge.service as service_module
 from core.storage.blob_store import AsyncMemoryKVStore
-from forward_bridge import routes, sub_cache, sub_ops, subscriptions_tasks
+from forward_bridge import routes, sub_cache, sub_ops, subscription_coordination, subscription_receipts, subscriptions_tasks
 from forward_bridge.auth import MediaHelpLoginOutcome
 from forward_bridge.models import ForwardSubscribePayload
 from forward_bridge.notify_ctx import get_notify_ctx, reset_notify_ctx, set_notify_ctx
@@ -47,26 +48,44 @@ def text(content) -> str:
     return content.text.replace("\u200b", "")
 
 
-def entry(seasons=None) -> dict:
+def entry(seasons=None, *, tmdb_id=1399, media_type="tv") -> dict:
     return {
         "name": "Audit Show",
-        "uuid": "audit-uuid",
-        "media_type": "tv",
-        "selected_seasons": seasons or [1],
-        "raw": {"name": "Audit Show", "params": {"media_type": "tv", "selected_seasons": seasons or [1]}},
+        "uuid": f"00000000-0000-4000-8000-{tmdb_id:012d}",
+        "cron": "0 */6 * * *",
+        "params": {
+            "tmdb_id": tmdb_id,
+            "media_type": media_type,
+            "selected_seasons": list([1] if seasons is None else seasons),
+            "target_directory": "audit-directory",
+            "account_identifier": "audit-account",
+            "quality_preference": "auto",
+            "user_custom_links": ["https://audit.invalid/share"],
+        },
     }
 
 
 @pytest_asyncio.fixture
-async def notification_env(monkeypatch):
-    monkeypatch.setattr(httpx.AsyncClient, "send", AsyncMock(side_effect=AssertionError("unexpected external HTTP")))
+async def notification_env(monkeypatch, tmp_path):
+    external_http = AsyncMock(side_effect=AssertionError("unexpected external HTTP"))
+    monkeypatch.setattr(httpx.AsyncClient, "send", external_http)
     kv, state, cache = AsyncMemoryKVStore(), ForwardState(), {}
+    remote = {}
+    monkeypatch.setattr(subscription_coordination, "coordination_root", lambda: tmp_path / "coordination")
+    monkeypatch.setattr(subscription_receipts, "coordination_root", lambda: tmp_path / "coordination")
     monkeypatch.setattr(state_module, "get_kv_store_async", lambda: kv)
     monkeypatch.setattr(routes, "_STATE", state)
     for module in (sub_cache, sub_ops, subscriptions_tasks, state_repo):
         monkeypatch.setattr(module, "SUB_CACHE", cache)
-    for module in (routes, sub_ops, subscriptions_tasks, state_repo, gateway):
-        monkeypatch.setattr(module, "refresh_sub_cache", AsyncMock())
+    monkeypatch.setattr(sub_cache, "have_token", lambda: True)
+    monkeypatch.setattr(sub_cache, "SUB_CACHE_TIME", 0)
+    monkeypatch.setattr(sub_cache, "SUB_CACHE_LAST_REFRESH_ATTEMPT", 0)
+
+    async def list_remote(*, strict=False):
+        return copy.deepcopy(list(remote.values()))
+
+    listing = AsyncMock(side_effect=list_remote)
+    monkeypatch.setattr(sub_cache, "mh_list_subscriptions", listing)
     monkeypatch.setattr(workflow, "get_enable_season_filter", lambda: True)
     monkeypatch.setattr(sub_cache, "get_enable_season_filter", lambda: True)
     monkeypatch.setattr(routes, "get_forward_bridge_debug", lambda: False)
@@ -76,7 +95,27 @@ async def notification_env(monkeypatch):
     monkeypatch.setattr(routes, "persist_mediahelp_token_to_env", lambda **kwargs: True)
     monkeypatch.setattr(service_module, "session_ttl", lambda: 60)
     monkeypatch.setattr(sub_ops, "_url_subscription_base", lambda: "http://audit.invalid/api/v1/subscription")
-    wire = AsyncMock(return_value=(200, {"code": 0, "message": "ok"}, None, "ok"))
+    monkeypatch.setattr(gateway, "_url_create_sub", lambda: "http://audit.invalid/api/v1/subscription/create")
+
+    async def request(method, url, **kwargs):
+        if method == "POST":
+            assert url == "http://audit.invalid/api/v1/subscription/create"
+            params = copy.deepcopy(kwargs["json"])
+            number = params["tmdb_id"]
+            record = entry(params["selected_seasons"], tmdb_id=number, media_type=params["media_type"])
+            record["params"] = params
+            remote[number] = record
+            return 200, {"code": 0, "message": "ok", "data": {"uuid": record["uuid"]}}, None, "ok"
+        assert method in {"PUT", "DELETE"}
+        record = next((item for item in remote.values() if url == f"http://audit.invalid/api/v1/subscription/{item['uuid']}"), None)
+        assert record is not None, f"unknown remote subscription: {url}"
+        if method == "PUT":
+            record.update(copy.deepcopy(kwargs["json"]))
+        else:
+            remote.pop(record["params"]["tmdb_id"])
+        return 200, {"code": 0, "message": "ok"}, None, "ok"
+
+    wire = AsyncMock(side_effect=request)
     monkeypatch.setattr(sub_ops, "mh_request_json", wire)
     monkeypatch.setattr(gateway, "mh_request_json", wire)
     monkeypatch.setattr(gateway, "mh_get_defaults", AsyncMock(return_value={}))
@@ -110,10 +149,21 @@ async def notification_env(monkeypatch):
 
     try:
         yield SimpleNamespace(
-            service=service, sessions=sessions, binding=binding, cache=cache, wire=wire, login=login, contents=contents, payloads=payloads, drain=drain
+            service=service,
+            sessions=sessions,
+            binding=binding,
+            cache=cache,
+            remote=remote,
+            wire=wire,
+            listing=listing,
+            login=login,
+            contents=contents,
+            payloads=payloads,
+            drain=drain,
         )
     finally:
         await state.shutdown()
+        external_http.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -194,7 +244,7 @@ async def test_login_refresh_reauthentication_does_not_announce_an_unissued_rex_
 async def test_rex_subscription_notifications_keep_origin_through_jobs(notification_env, operation, event):
     env = notification_env
     if operation != "create":
-        env.cache[1399] = entry([1, 2] if operation == "remove_season" else [1])
+        env.remote[1399] = entry([1, 2] if operation == "remove_season" else [1])
     if operation.startswith("remove"):
         response = await env.service.unsubscribe("tmdb:1399", season=None if operation == "remove_all" else 1)
     else:
@@ -205,6 +255,56 @@ async def test_rex_subscription_notifications_keep_origin_through_jobs(notificat
     assert {c.event for c in env.contents} == {event}
     assert all(text(c).startswith("🛰️ 来源：Rex 客户端\n") for c in env.contents)
     assert all("Forward" not in text(c) for c in env.contents)
+    assert any(call.kwargs == {"strict": True} for call in env.listing.await_args_list)
+    assert [call.args[0] for call in env.wire.await_args_list] == {
+        "create": ["POST"],
+        "already": [],
+        "add_season": ["PUT"],
+        "remove_season": ["PUT"],
+        "remove_last": ["DELETE"],
+        "remove_all": ["DELETE"],
+    }[operation]
+    if operation in {"remove_last", "remove_all"}:
+        assert env.remote == {}
+    else:
+        assert (
+            env.remote[1399]["params"]["selected_seasons"]
+            == {
+                "create": [1],
+                "already": [1],
+                "add_season": [1, 2],
+                "remove_season": [2],
+            }[operation]
+        )
+        if operation in {"add_season", "remove_season"}:
+            params = env.remote[1399]["params"]
+            assert {key: params[key] for key in ("target_directory", "account_identifier", "quality_preference", "user_custom_links")} == {
+                key: entry()["params"][key] for key in ("target_directory", "account_identifier", "quality_preference", "user_custom_links")
+            }
+    assert get_notify_ctx() == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("unavailable", ["token", "media_type", "uuid"])
+async def test_rex_unverified_upstream_state_never_writes_or_announces_success(notification_env, monkeypatch, unavailable):
+    env = notification_env
+    if unavailable == "token":
+        monkeypatch.setattr(sub_cache, "have_token", lambda: False)
+    else:
+        record = entry()
+        if unavailable == "media_type":
+            record["params"].pop("media_type")
+        else:
+            record.pop("uuid")
+        env.remote[1399] = record
+
+    response = await env.service.subscribe(RexSubscribePayload(tmdbid="1399", name="Audit Show", type="tv", season=2))
+    assert response.status_code == 200
+    await env.drain()
+    env.wire.assert_not_awaited()
+    assert [content.event for content in env.contents] == ["mediahelp_sub_create_failed"]
+    assert text(env.contents[0]).startswith("🛰️ 来源：Rex 客户端\n")
+    assert "unavailable" in text(env.contents[0])
     assert get_notify_ctx() == {}
 
 
@@ -212,9 +312,10 @@ async def test_rex_subscription_notifications_keep_origin_through_jobs(notificat
 @pytest.mark.parametrize("kind", ["sub", "unsub"])
 async def test_business_failure_has_one_readable_rex_notification(notification_env, kind):
     env = notification_env
+    env.wire.side_effect = None
     env.wire.return_value = (503, {"message": "synthetic failure"}, None, "synthetic failure")
     if kind == "unsub":
-        env.cache[1399] = entry()
+        env.remote[1399] = entry()
         await env.service.unsubscribe("tmdb:1399")
     else:
         await env.service.subscribe(RexSubscribePayload(tmdbid="1399", name="Audit Show", type="tv", season=1))
@@ -223,6 +324,7 @@ async def test_business_failure_has_one_readable_rex_notification(notification_e
     assert text(env.contents[0]).startswith("🛰️ 来源：Rex 客户端\n")
     assert "未知 MediaHelp 事件" not in text(env.contents[0])
     assert "失败" in text(env.contents[0])
+    env.wire.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -247,7 +349,8 @@ async def test_job_crash_keeps_rex_origin_and_uses_failure_template(notification
 @pytest.mark.parametrize("async_enqueue", [False, True])
 async def test_failed_business_enqueue_still_allows_job_fallback(notification_env, monkeypatch, async_enqueue):
     env, delivered = notification_env, []
-    env.cache[1399] = entry()
+    env.remote[1399] = entry()
+    env.wire.side_effect = None
     env.wire.return_value = (503, {}, None, "synthetic failure")
 
     def enqueue(content):
@@ -271,7 +374,7 @@ async def test_failed_business_enqueue_still_allows_job_fallback(notification_en
 @pytest.mark.asyncio
 async def test_forward_and_rex_parallel_jobs_do_not_mix_sources(notification_env):
     env = notification_env
-    env.cache.update({1399: entry(), 1400: entry()})
+    env.remote.update({1399: entry(), 1400: entry(tmdb_id=1400)})
     await asyncio.gather(
         env.service.subscribe(RexSubscribePayload(tmdbid="1399", name="Audit Show", type="tv", season=1)),
         routes.handle_forward_subscribe(ForwardSubscribePayload(tmdbid="1400", name="Audit Show", type="tv", season=1)),
@@ -280,6 +383,7 @@ async def test_forward_and_rex_parallel_jobs_do_not_mix_sources(notification_env
     sources = {c.media_key: text(c).splitlines()[0] for c in env.contents}
     assert sources["tmdb:1399:s1"] == "🛰️ 来源：Rex 客户端"
     assert sources["tmdb:1400:s1"] == "🛰️ 来源：Forward 客户端"
+    env.wire.assert_not_awaited()
     assert get_notify_ctx() == {}
 
 
@@ -321,7 +425,7 @@ async def test_upstream_401_relogin_preserves_rex_origin(notification_env, monke
 @pytest.mark.asyncio
 async def test_rex_notifications_reach_real_worker_with_dedup(notification_env, monkeypatch):
     env, delivered, enqueues = notification_env, [], []
-    env.cache[1399] = entry()
+    env.remote[1399] = entry()
     monkeypatch.setenv("ENQUEUE_DEDUP_PERSISTENT", "false")
     from settings.runtime import reload_settings
 
@@ -349,5 +453,8 @@ async def test_rex_notifications_reach_real_worker_with_dedup(notification_env, 
         assert len(delivered) == 1
         assert text(delivered[0]).startswith("🛰️ 来源：Rex 客户端\n")
         assert "📺 已更新订阅季：第 1、2 季" in text(delivered[0])
+        assert delivered[0].event == "mediahelp_sub_updated_seasons"
+        assert [payload.event for payload in env.payloads] == ["mediahelp_sub_updated_seasons", "mediahelp_sub_updated_seasons"]
+        assert env.remote[1399]["params"]["selected_seasons"] == [1, 2]
     finally:
         await worker.stop()

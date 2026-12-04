@@ -37,7 +37,7 @@ const lastTask = computed<Task | null>(() => {
   return best ?? list.find((t) => t.enabled) ?? list[0] ?? null
 })
 
-// 节律钟按本地小时点亮当前格；每分钟校一次
+// 节律钟按本地小时点亮当前格、正在抓取的已运行时长；每分钟校一次
 const now = ref(new Date())
 let clock: ReturnType<typeof setInterval> | null = null
 onMounted(() => {
@@ -126,7 +126,15 @@ function onRun(id: string): void {
 <template>
   <section class="bt-grid" data-test="tasks-bento" aria-labelledby="tasksBentoTitle">
     <h2 id="tasksBentoTitle" class="sr-only">抓取概览</h2>
-    <LiveTile class="bt-live" :live="liveRun" :last-task="lastTask" :queued="dash.queued" @run="onRun" @create="emit('create')" />
+    <LiveTile
+      class="bt-live"
+      :live="liveRun"
+      :last-task="lastTask"
+      :queued="dash.queued"
+      :now="now.getTime()"
+      @run="onRun"
+      @create="emit('create')"
+    />
     <IngestTile class="bt-ingest" :daily="dash.day?.daily ?? []" />
     <AttentionTile class="bt-alert" :tasks="tasks.items" @filter-failed="onFilterFailed" />
     <RhythmTile class="bt-rhythm" :rhythm="rhythm" :now-hour="now.getHours()" />

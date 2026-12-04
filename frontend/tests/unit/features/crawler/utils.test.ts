@@ -14,6 +14,7 @@ import {
   deliverCtaLabel,
   taskState,
   parseJobProgress,
+  formatElapsed,
 } from '@/features/crawler/utils'
 import type { Poster, Task } from '@/features/crawler/api'
 
@@ -235,6 +236,22 @@ describe('taskState（任务卡状态，对齐 run_view_service 语义）', () =
     expect(
       taskState(makeTask({ healthStatus: 'ready', runStatus: 'ready', lastRun: 1, lastOk: true })),
     ).toBe('ok')
+  })
+})
+
+describe('formatElapsed（正在抓取的已运行时长）', () => {
+  it('不到 1 分钟写「刚开始」，1 小时内写分钟，再长写小时和分（整点省掉分）', () => {
+    expect(formatElapsed(0)).toBe('刚开始')
+    expect(formatElapsed(59_000)).toBe('刚开始')
+    expect(formatElapsed(60_000)).toBe('1 分钟')
+    expect(formatElapsed(12 * 60_000 + 30_000)).toBe('12 分钟')
+    expect(formatElapsed(75 * 60_000)).toBe('1 小时 15 分')
+    expect(formatElapsed(120 * 60_000)).toBe('2 小时')
+  })
+
+  it('负数（服务器与浏览器时钟有偏差）和非数字都按「刚开始」', () => {
+    expect(formatElapsed(-5_000)).toBe('刚开始')
+    expect(formatElapsed(Number.NaN)).toBe('刚开始')
   })
 })
 

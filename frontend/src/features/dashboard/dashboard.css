@@ -77,7 +77,7 @@
 body {
   min-height: 100vh;
   min-height: 100dvh;
-  font-family: 'Outfit', 'SF Pro Display', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  font-family: var(--font-sans);
   color: var(--text);
   background:
     radial-gradient(1200px 600px at 80% -10%, rgba(232, 93, 4, 0.1), transparent 60%),
