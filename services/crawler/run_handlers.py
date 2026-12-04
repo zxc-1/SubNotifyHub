@@ -113,6 +113,7 @@ async def _notify_when_run_ends(app_state: Any, result: dict[str, Any]) -> None:
     if str(result.get("run_status") or "") != "running":
         await _notify_crawl_run_finished_best_effort(app_state, result)
         return
+    from core.exceptions.base import ConfigurationError
     from core.task_registry import create_task_logged
     from ports.task_registry import get_task_registry_optional
 
@@ -122,8 +123,12 @@ async def _notify_when_run_ends(app_state: Any, result: dict[str, Any]) -> None:
         try:
             await reg.create_task(_notify_after_run_ends(app_state, result), name=name)
             return
-        except Exception as exc:
-            biz.warn("⚠️ 登记后台任务失败（可能正在停服）：改为直接起任务，等这一轮跑完再发采集完成通知。", run_id=result.get("run_id"), exc=exc)
+        except (ConfigurationError, RuntimeError) as exc:
+            biz.warn(
+                "⚠️ 登记后台任务失败（可能正在停服）：已改为直接起任务，等这一轮跑完再发采集完成通知。建议：服务正常运行时频繁出现请查看错误字段。",
+                run_id=result.get("run_id"),
+                exc=exc,
+            )
     create_task_logged(_notify_after_run_ends(app_state, result), name=name, log=biz)
 
 
