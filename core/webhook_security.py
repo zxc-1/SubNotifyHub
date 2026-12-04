@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import hmac
 import ipaddress
 from typing import Optional
@@ -63,6 +64,19 @@ def _ip_in_cidrs(ip: str, cidrs: list[str]) -> bool:
         if ip_obj in net:
             return True
     return False
+
+
+def tg_webhook_secret_token(bot_token: object, path_secret: object) -> str:
+    """setWebhook 登记、入站校验共用的 X-Telegram-Bot-Api-Secret-Token。
+
+    HMAC-SHA256(key=TG_BOT_TOKEN, msg=TG_BOT_WEBHOOK_SECRET) 的 hex：64 位、只含 0-9a-f，符合 Telegram
+    对 secret_token 的限制；不用新增配置，只拿到 webhook URL 推不出它。任一侧为空返回空串。
+    """
+    key = str(bot_token or "").strip()
+    msg = str(path_secret or "").strip()
+    if not key or not msg:
+        return ""
+    return hmac.new(key.encode("utf-8", "surrogatepass"), msg.encode("utf-8", "surrogatepass"), hashlib.sha256).hexdigest()
 
 
 def get_remote_ip(request: Request) -> str:
@@ -130,11 +144,23 @@ def get_remote_ip(request: Request) -> str:
     return "unknown"
 
 
+def _emby_token_candidates(request: Request) -> list[str]:
+    """Emby 回调可能带 token 的位置：X-Webhook-Token、Authorization: Bearer、?token=。
+
+    Authorization 只认 Bearer；Basic 和不带 scheme 的值都不当 token。
+    """
+    scheme, _, credentials = str(request.headers.get("Authorization") or "").strip().partition(" ")
+    bearer = credentials.strip() if scheme.lower() == "bearer" else ""
+    raw = (request.headers.get("X-Webhook-Token"), bearer, request.query_params.get("token"))
+    return [value for value in (str(item or "").strip() for item in raw) if value]
+
+
 def verify_emby_webhook(request: Request) -> None:
     """Verify /emby/webhook request.
 
     1) Optional source IP allowlist (WEBHOOK_ALLOWED_IPS)
-    2) Optional query token match (?token=xxx) when WEBHOOK_SECRET is set
+    2) When WEBHOOK_SECRET is set, require it in X-Webhook-Token, Authorization: Bearer or ?token=
+       (Emby's own webhook settings can only carry it in the URL; a reverse proxy can add the header)
     """
     cur_settings = get_settings()
     remote_ip = get_remote_ip(request)
@@ -166,14 +192,19 @@ def verify_emby_webhook(request: Request) -> None:
     if not cur_settings.WEBHOOK_SECRET:
         return
 
-    q_token = request.query_params.get("token")
-    if not q_token:
-        biz.warn("⚠️ Webhook 请求被拒绝：缺少 token 查询参数。", 来源IP=remote_ip)
+    candidates = _emby_token_candidates(request)
+    if not candidates:
+        biz.warn(
+            "⚠️ Webhook 请求已拒绝：没带 token（X-Webhook-Token 请求头、Authorization: Bearer 或 ?token= 都没有）。"
+            "建议：在 Emby 的回调地址末尾加 ?token=<Secret>，或由反向代理加 X-Webhook-Token 请求头。",
+            来源IP=remote_ip,
+        )
         raise HTTPException(status_code=403, detail="MISSING_TOKEN")
 
-    if not secret_matches(q_token, cur_settings.WEBHOOK_SECRET):
+    # 任一位置对上就放行：代理可能给所有上游注入无关的 Authorization，不能因此挡掉 Emby 自带的 ?token=。
+    if not any(secret_matches(candidate, cur_settings.WEBHOOK_SECRET) for candidate in candidates):
         # Do not log secrets/tokens.
-        biz.warn("⚠️ Webhook 请求被拒绝：token 不匹配。", 来源IP=remote_ip)
+        biz.warn("⚠️ Webhook 请求已拒绝：token 不匹配。建议：核对 Emby 回调地址或代理请求头里的 Secret 与 WEBHOOK_SECRET 是否一致。", 来源IP=remote_ip)
         raise HTTPException(status_code=403, detail="INVALID_TOKEN")
 
 

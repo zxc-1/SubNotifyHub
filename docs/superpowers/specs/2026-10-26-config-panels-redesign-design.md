@@ -395,11 +395,11 @@ Forward 的说明句已被单测逐句锁定，所以本面板只改外观，不
 | `restart_required` 和 default 与实际不符；前端不用 `restart_required_keys` | 注册表逐字段对照读取方改正，测试锁住 default 必须等于 Settings 默认值；删掉 runtime 里没人用的 `_HOT_APPLY_KEYS`。仍要重启的只剩 8 个键。保存后的提示分两种：启动时才读的写「重启服务后生效」；HDHive 调度方式、时间窗口、Cron 写「从下一轮排期开始生效（重启服务可立即生效）」。 |
 | HDHive 账号列表标成「需重启」 | 签到本来每次都现读；TG 解锁缓存了第一个账号的登录令牌。保存账号列表时清掉这份缓存（`services/runtime/usecases.py` `_reset_hdhive_login_cache`），不用再重启。 |
 | 通知聚合 flush 失败只打日志；保存任意服务都重建通知器 | 合并后的消息按 `NOTIFIER_MAX_RETRY` 和退避参数重试，重试完仍失败或被取消就写死信；退出前先把缓冲里的组发出去（8 秒上限）。只有通知链相关的键变化才重建，重建时复用启动时注入了 TG caller 的注册表。 |
-| 未授权私聊 Bot 时提示里带出白名单 | 不再回显白名单。 |
+| 未授权私聊 Bot 时提示里带出白名单 | 不再回显白名单。（`fix/security-defaults` 起同一个 user_id 一小时只提示一次。） |
 | 前端全局超时 15 秒，比同步操作短 | 按接口单独设超时：Emby 30 秒，115 和 MediaHelp 35 秒，HDHive 单账号签到 120 秒，「全部签到」按账号数放大（上限 30 分钟），CD2 测试 30 秒。 |
 | 无效的签到窗口、Cron 不拦截保存 | 后端保存时校验调度方式、HH:MM、开始早于结束（只填一端时和已保存的另一端比）、Cron 表达式，无效就整体回滚并报错。planner 运行时遇到无效 Cron 不再退出，每 10 分钟按最新配置重试。数值越界本来就由后端拒绝；前端仍只标红，不在提交前拦截。 |
 | Emby 横图回查解析失败不等待；间隔不在配置页 | 解析失败是确定性的，再问也一样，改为记一条警告后停止等待、直接用海报；`EMBY_WAIT_FOR_IMAGE_INTERVAL` 登记并投影到配置页，时间线按它画刻度。 |
-| Webhook Secret 用 `!=` 比较 | Emby、MediaHelp、TG、Forward、CD2 回调统一用 `core/webhook_security.py` `secret_matches`（常量时间）。Secret 仍在 URL 查询参数里：本服务的请求日志只记路径、uvicorn 关了访问日志，但 Emby 和反向代理的日志不受这里控制。 |
+| Webhook Secret 用 `!=` 比较 | Emby、MediaHelp、TG、Forward、CD2 回调统一用 `core/webhook_security.py` `secret_matches`（常量时间）。Secret 仍在 URL 查询参数里：本服务的请求日志只记路径、uvicorn 关了访问日志，但 Emby 和反向代理的日志不受这里控制。（`fix/security-defaults` 起也认 `X-Webhook-Token` 和 `Authorization: Bearer`，由反向代理加请求头时地址里就不用带 Secret；Emby 自己仍只能放进地址。） |
 | CD2 gRPC 测试不发 RPC | 两种模式都真正调一次 `GetSubFiles`，读已保存的保存路径（没设置时读根目录）。 |
 | CD2 CloudAPI 在事件循环上同步登录 | 登录挪到线程里，带 10 秒超时，CD2 回 `success=false` 视为失败；轮询先连接，连不上整批退避。客户端仍是每批新建，没有做缓存。 |
 | `/cd2/task` 可以伪造终态并触发通知 | 已是终态的任务不再被改写，也不再发通知（返回 `IGNORED`）。没配 Secret 时仍不鉴权，见「待用户决定」。 |
@@ -410,9 +410,9 @@ Forward 的说明句已被单测逐句锁定，所以本面板只改外观，不
 
 ### 待用户决定（会改变已部署用户的行为，本轮没改）
 
-1. Forward 没配 Token 时默认拒绝（现在没配 Token 的客户端会立刻 401）；登录限流。
+1. Forward 没配 Token 时默认拒绝（现在没配 Token 的客户端会立刻 401）；登录限流。（已在 `fix/security-defaults` 实现，见 `docs/superpowers/plans/2026-10-30-security-defaults.md`）
 2. HDHive 账号等明文凭据迁进加密存储（`integrations/netdisk_connections/crypto.py` 已有 AES-GCM，Rapid 在用）；要迁移存量数据，旧镜像无法降级。
-3. `/metrics` 加鉴权；TG webhook 改用 `secret_token` 请求头校验。
+3. `/metrics` 加鉴权；TG webhook 改用 `secret_token` 请求头校验。（已在 `fix/security-defaults` 实现，见同一份计划）
 4. `/cd2/task` 没配 Secret 时直接 403。（已在 `fix/cd2-delivery` 实现，见 `docs/superpowers/plans/2026-10-29-cd2-delivery-fix.md`）
 
 ### 新发现：CD2 投递链路（已在 `fix/cd2-delivery` 修复，方案和未核实项见 `docs/superpowers/plans/2026-10-29-cd2-delivery-fix.md`）

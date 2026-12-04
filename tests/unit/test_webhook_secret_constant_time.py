@@ -124,8 +124,13 @@ def test_mediahelp_notify_missing_token_still_401(monkeypatch: pytest.MonkeyPatc
     assert exc_info.value.status_code == 401
 
 
+_TG_BOT_TOKEN = "42:tg-bot-token"
+_TG_HEADER_VALUE = webhook_security.tg_webhook_secret_token(_TG_BOT_TOKEN, "tg-secret")
+
+
 class _TgRequest:
     client = SimpleNamespace(host="127.0.0.1")
+    headers = {"X-Telegram-Bot-Api-Secret-Token": _TG_HEADER_VALUE}
 
     async def json(self):
         return {"update_id": 7}
@@ -135,6 +140,7 @@ def _tg_settings(secret: object = "tg-secret") -> SimpleNamespace:
     return SimpleNamespace(
         TG_BOT_INBOUND_ENABLED=True,
         TG_BOT_MODE="webhook",
+        TG_BOT_TOKEN=_TG_BOT_TOKEN,
         TG_BOT_WEBHOOK_SECRET=secret,
         TG_BOT_WEBHOOK_RETURN_OK_ON_ERROR=True,
     )
@@ -154,6 +160,7 @@ async def test_tg_webhook_secret_compared_in_constant_time(monkeypatch: pytest.M
     assert response.status_code == 200
     assert processed == [{"update_id": 7}]
     assert _compared(digest_calls, "tg-secret", "tg-secret")
+    assert _compared(digest_calls, _TG_HEADER_VALUE, _TG_HEADER_VALUE)
 
     with pytest.raises(AppError) as exc_info:
         await tg_bot_api.tg_webhook("tg-secreX", _TgRequest())  # type: ignore[arg-type]

@@ -229,7 +229,7 @@ def test_cloud115_rapid_frontend_registry_removed_with_legacy_static() -> None:
 
 
 # 登记的 default 只在 settings 里取不到值时用来显示；和 Settings 的默认值不一致时，页面会显示一个实际并不生效的值。
-# FORWARD_BRIDGE_ALLOW_NO_TOKEN 在 Settings 里是 None（未设置），forward_bridge 把未设置当作允许，登记成 True 才和实际一致。
+# FORWARD_BRIDGE_ALLOW_NO_TOKEN 在 Settings 里是 None（未设置），forward_bridge 把未设置当作不允许，登记成 False 才和实际一致。
 _DEFAULT_EXEMPT = {"FORWARD_BRIDGE_ALLOW_NO_TOKEN"}
 
 

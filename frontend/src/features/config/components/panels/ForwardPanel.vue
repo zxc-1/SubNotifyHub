@@ -66,6 +66,15 @@ const forwardTokenConfigured = computed(() =>
 const forwardAllowsAnonymous = computed(
   () => !forwardTokenConfigured.value && truthy(store.current.forward_allow_no_token),
 )
+// 后端默认拒绝：没配 Token、也没打开「允许无 Token」时，/forward 一律 401。
+const forwardRejectsAll = computed(
+  () => !forwardTokenConfigured.value && !truthy(store.current.forward_allow_no_token),
+)
+const forwardClientAuth = computed(() => {
+  if (forwardAllowsAnonymous.value) return '匿名可访问'
+  if (forwardRejectsAll.value) return '未设置 Token，拒绝访问'
+  return '需 X-Forward-Token'
+})
 
 // 非 https 的 MediaHelp 地址：用户名/密码会以明文走网络，给一条轻提示。
 const insecureBase = computed<boolean>(() => {
@@ -197,7 +206,7 @@ async function onTest(): Promise<void> {
               <BrandLogo name="forward" :size="36" :muted="!bridgeEnabled" />
               <div class="fwd-client-name">
                 <b>Forward</b>
-                <small>{{ forwardAllowsAnonymous ? '匿名可访问' : '需 X-Forward-Token' }}</small>
+                <small>{{ forwardClientAuth }}</small>
               </div>
               <div class="fwd-url">
                 <code id="forward-endpoint">{{ `${clientOrigin}/forward` }}</code>
@@ -340,8 +349,12 @@ async function onTest(): Promise<void> {
           id="forward_allow_no_token"
           tone="warn"
           label="允许 Forward 无 Token 访问"
-          desc="仅在未配置 Forward Token 时生效；已配置时仍须提供 X-Forward-Token。"
+          desc="默认关闭。仅在未配置 Forward Token 时生效；已配置时仍须提供 X-Forward-Token。"
         />
+        <CfgNote v-if="forwardRejectsAll">
+          还没有设置 Forward Token：/forward 的请求都会返回 401。设置 Token 后在 Forward App
+          里填同一个值；确实要匿名访问时，再打开上面的开关。
+        </CfgNote>
         <CfgNote v-if="forwardAllowsAnonymous" tone="warn">
           未配置 Forward Token 时，此开关允许 /forward 接收未鉴权请求。Rex 仍须使用登录会话。
         </CfgNote>

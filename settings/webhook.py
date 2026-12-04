@@ -11,6 +11,8 @@ class WebhookSettings:
     """Webhook security and adult-detail settings."""
 
     WEBHOOK_SECRET: Optional[str] = None
+    # /metrics* 的 Bearer token；不设置时这些接口一律 403。
+    METRICS_TOKEN: Optional[str] = None
     WEBHOOK_ALLOWED_IPS: List[str] = Field(default_factory=list)
     WEBHOOK_TRUST_PROXY_HEADERS: bool = False
     WEBHOOK_TRUSTED_PROXY_IPS: List[str] = Field(default_factory=list)

@@ -177,6 +177,26 @@ describe('Forward / Rex shared subscription panel', () => {
     expect(wrapper.find('.fwd-warn-pill').exists()).toBe(false)
   })
 
+  it('says Forward rejects every request when neither a token nor anonymous access is set', async () => {
+    // 后端默认拒绝：没配 Token、也没打开「允许无 Token」时，/forward 一律 401。
+    const { wrapper } = await mountPanel()
+    const auth = wrapper
+      .findAll('details')
+      .find((section) => section.find('summary').text() === 'Forward 鉴权')!
+
+    expect(wrapper.get('.fwd-client small').text()).toBe('未设置 Token，拒绝访问')
+    expect(auth.text()).toContain('还没有设置 Forward Token：/forward 的请求都会返回 401')
+    expect(auth.text()).toContain('默认关闭')
+    expect(wrapper.find('.fwd-warn-pill').exists()).toBe(false)
+  })
+
+  it('drops the rejection note once a Forward token is saved', async () => {
+    const { wrapper } = await mountPanel({ forward_token: 'saved****token' })
+
+    expect(wrapper.get('.fwd-client small').text()).toBe('需 X-Forward-Token')
+    expect(wrapper.text()).not.toContain('/forward 的请求都会返回 401')
+  })
+
   it('limits the no-token warning to Forward when the token is absent', async () => {
     const { wrapper } = await mountPanel({ forward_allow_no_token: true })
 

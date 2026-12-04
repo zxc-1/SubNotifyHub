@@ -4,6 +4,7 @@ from urllib.parse import urlsplit
 
 from core.bool_flags import parse_bool_flag
 from core.logging import get_biz_logger
+from core.webhook_security import tg_webhook_secret_token
 from ports.settings_provider import get_settings
 from settings.retries import RetryCategory, get_retry_config
 from settings.timeouts import TimeoutCategory, get_timeout
@@ -156,6 +157,10 @@ async def ensure_webhook() -> None:
         return
 
     payload: dict = {"url": url}
+    # 入站会校验这个请求头；路径 secret 只在 URL 里，光拿到 URL 伪造不了 update。
+    secret_token = tg_webhook_secret_token(getattr(s, "TG_BOT_TOKEN", None), getattr(s, "TG_BOT_WEBHOOK_SECRET", None))
+    if secret_token:
+        payload["secret_token"] = secret_token
     if parse_bool_flag(getattr(s, "TG_BOT_WEBHOOK_DROP_PENDING_UPDATES", False), default=False):
         payload["drop_pending_updates"] = True
 

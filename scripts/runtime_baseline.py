@@ -431,6 +431,11 @@ def collect_probe_snapshot(
     return snapshot
 
 
+def _metrics_reachable(snapshot: dict[str, Any]) -> bool:
+    # baseline 不带 METRICS_TOKEN，401/403 说明路由已挂出、只是被鉴权挡住。
+    return (snapshot.get("/metrics") or {}).get("status_code") in {200, 401, 403}
+
+
 def evaluate_snapshot(snapshot: dict[str, Any]) -> tuple[bool, list[str]]:
     failures: list[str] = []
 
@@ -567,7 +572,7 @@ def _execute_runtime_baseline(
         )
     )
     initial_ok, initial_failures = evaluate_snapshot(initial_snapshot)
-    report["metrics_reachable"] = bool(initial_snapshot.get("/metrics", {}).get("status_code") == 200)
+    report["metrics_reachable"] = _metrics_reachable(initial_snapshot)
     if not initial_ok:
         raise BaselineFailure(
             "initial_probes",

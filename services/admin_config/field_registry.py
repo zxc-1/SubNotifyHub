@@ -134,7 +134,7 @@ FIELD_REGISTRY: dict[str, dict[str, AdminConfigField]] = {
         "mediahelp_username": _field("MEDIAHELP_LOGIN_USERNAME", default="", restart_required=True),
         "mediahelp_password": _field("MEDIAHELP_LOGIN_PASSWORD", sensitive=True, default="", restart_required=True),
         "token": _field("FORWARD_BRIDGE_TOKEN", sensitive=True, default="", restart_required=False),
-        "allow_no_token": _field("FORWARD_BRIDGE_ALLOW_NO_TOKEN", default=True, restart_required=False),
+        "allow_no_token": _field("FORWARD_BRIDGE_ALLOW_NO_TOKEN", default=False, restart_required=False),
         "allow_public_notify": _field("FORWARD_BRIDGE_ALLOW_PUBLIC_NOTIFY", default=False, restart_required=False),
     },
     "hdhive": {
