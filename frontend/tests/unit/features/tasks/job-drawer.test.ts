@@ -107,6 +107,20 @@ describe('任务详情抽屉', () => {
     ])
   })
 
+  it('动作的提示按回执说：受理进了队列；已经在详情里，不再带「查看任务」', async () => {
+    const w = await open(detail({ state: 'failed', actions: { retry: true } }))
+    actions.retry.mockResolvedValue({
+      job_id: 'j',
+      state: 'queued',
+      revision: 2,
+      attempt_no: 2,
+      created: true,
+    })
+    await w.find('[data-job-action="retry"]').trigger('click')
+    await flushPromises()
+    expect(toast.success).toHaveBeenCalledWith('重试任务：已受理，进了队列', undefined)
+  })
+
   it('取消以后重读详情', async () => {
     const job = detail()
     const w = await open(job)

@@ -3,6 +3,7 @@
 // 从上到下按「要不要我管」排：调度条、需要处理、进行中（媒体 / 秒传 / 去重）、排队、历史。
 // 原生媒体后端不可用时整页说明原因；能力表确认可用后开始订阅事件流，离开页面时停掉。
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import ErrorCard from '@/components/ErrorCard.vue'
 import Icon from '@/components/Icon.vue'
 import LoadingCard from '@/components/LoadingCard.vue'
@@ -14,8 +15,9 @@ import { usePrompt } from '@/composables/usePrompt'
 import { useToast } from '@/composables/useToast'
 import MediaShell from '@/features/media/components/MediaShell.vue'
 import UnknownOutcome from '@/features/media/components/UnknownOutcome.vue'
+import { toastReceipt, type ReceiptAction } from '@/features/media/receipt'
 import { useMediaCapabilities } from '@/stores/mediaCapabilities'
-import type { JobView } from '@/types/media'
+import type { JobView, ReceiptView } from '@/types/media'
 import ExternalTaskCard from './components/ExternalTaskCard.vue'
 import HistoryTable from './components/HistoryTable.vue'
 import JobCard from './components/JobCard.vue'
@@ -36,7 +38,21 @@ const toast = useToast()
 const { confirm } = useConfirm()
 const { prompt } = usePrompt()
 
-const selectedJob = ref<string | null>(null)
+const route = useRoute()
+const router = useRouter()
+// 打开的详情记在地址的 ?job= 上：回执提示的「查看任务」、别的页面跳过来、刷新页面都能直接打开
+const selectedJob = computed(() => {
+  const id = route.query.job
+  return typeof id === 'string' && id ? id : null
+})
+function openJob(jobId: string): void {
+  void router.replace({ query: { ...route.query, job: jobId } })
+}
+function closeJob(): void {
+  const query = { ...route.query }
+  delete query.job
+  void router.replace({ query })
+}
 const busy = ref(new Set<string>())
 const queueBusy = ref(false)
 
@@ -77,8 +93,25 @@ async function perform(label: string, id: string, action: () => Promise<unknown>
   }
 }
 
+/** 媒体任务的动作返回 202 回执：按回执说受理了什么，带「查看任务」 */
+async function performJob(
+  label: string,
+  kind: ReceiptAction,
+  job: JobView,
+  action: () => Promise<ReceiptView>,
+): Promise<void> {
+  busy.value.add(job.job_id)
+  try {
+    toastReceipt(toast, label, kind, await action(), openJob)
+  } catch (err) {
+    reportError(label, err)
+  } finally {
+    busy.value.delete(job.job_id)
+  }
+}
+
 function open(job: JobView): void {
-  selectedJob.value = job.job_id
+  openJob(job.job_id)
 }
 
 async function askReason(): Promise<string | null> {
@@ -92,15 +125,15 @@ async function askReason(): Promise<string | null> {
 }
 
 async function onAct(job: JobView, action: CardAction): Promise<void> {
-  if (action === 'retry') return perform('重试任务', job.job_id, () => store.retry(job))
+  if (action === 'retry') return performJob('重试任务', 'retry', job, () => store.retry(job))
   if (action === 'cancel') {
     if (await confirm(cancelConfirm(job)))
-      await perform('取消任务', job.job_id, () => store.cancel(job))
+      await performJob('取消任务', 'cancel', job, () => store.cancel(job))
     return
   }
   if (action === 'resume') {
     const reason = await askReason()
-    if (reason) await perform('恢复任务', job.job_id, () => store.resume(job, reason))
+    if (reason) await performJob('恢复任务', 'resume', job, () => store.resume(job, reason))
     return
   }
   open(job)
@@ -113,7 +146,7 @@ async function onExternalCancel(task: ExternalTask): Promise<void> {
 }
 
 function onPriority(job: JobView, priority: number): Promise<void> {
-  return perform('调整优先级', job.job_id, () => store.setPriority(job, priority))
+  return performJob('调整优先级', 'priority', job, () => store.setPriority(job, priority))
 }
 
 function queueDone(patch: QueuePatch): string {
@@ -312,15 +345,11 @@ async function onCleanup(): Promise<void> {
 
           <section class="tc-section" data-section="history">
             <h2 class="m-section-title">历史</h2>
-            <HistoryTable
-              :refresh-key="store.finishedTick"
-              :now="store.now"
-              @open="(id) => (selectedJob = id)"
-            />
+            <HistoryTable :refresh-key="store.finishedTick" :now="store.now" @open="openJob" />
           </section>
         </template>
       </template>
     </div>
-    <JobDrawer :job-id="selectedJob" :now="store.now" @close="selectedJob = null" />
+    <JobDrawer :job-id="selectedJob" :now="store.now" @close="closeJob" />
   </main>
 </template>

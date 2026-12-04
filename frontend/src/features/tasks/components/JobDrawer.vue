@@ -16,8 +16,9 @@ import JobStatus from '@/features/media/components/JobStatus.vue'
 import LoadMore from '@/features/media/components/LoadMore.vue'
 import ResultStrip from '@/features/media/components/ResultStrip.vue'
 import UnknownOutcome from '@/features/media/components/UnknownOutcome.vue'
+import { toastReceipt, type ReceiptAction } from '@/features/media/receipt'
 import { jobProgressText, jobState, jobTitle, kindLabel } from '@/features/media/jobPresentation'
-import type { DeliverySummary, EventView, JobView } from '@/types/media'
+import type { DeliverySummary, EventView, JobView, ReceiptView } from '@/types/media'
 import { formatDateTime } from '@/utils/format'
 import { useTasksApi } from '../api'
 import { useTasksStore, type JobAction } from '../store'
@@ -136,13 +137,21 @@ const hasActions = computed(() => {
   return Boolean(a && (a.cancel || a.retry || a.resume || a.reprioritize))
 })
 
-/** 做完（不管成败）都重读详情，界面以服务端为准 */
-async function run(label: string, action: () => Promise<unknown>): Promise<void> {
+/**
+ * 做完（不管成败）都重读详情，界面以服务端为准。
+ * 任务动作（kind）按 202 回执说受理了什么；已经在这个任务的详情里，提示不带「查看任务」。
+ */
+async function run(
+  label: string,
+  action: () => Promise<unknown>,
+  kind?: ReceiptAction,
+): Promise<void> {
   if (!job.value || busy.value) return
   busy.value = true
   try {
-    await action()
-    toast.success(`${label}：已提交`)
+    const result = await action()
+    if (kind && isReceipt(result)) toastReceipt(toast, label, kind, result)
+    else toast.success(`${label}：已提交`)
   } catch (err) {
     if (err instanceof WriteOutcomeUnknownError) toast.warn(`${label}：没收到结果，请核对后再试`)
     else if (!(err instanceof AbortError))
@@ -155,15 +164,25 @@ async function run(label: string, action: () => Promise<unknown>): Promise<void>
 
 const withJob = (fn: (current: JobView) => Promise<unknown>) => () => fn(job.value as JobView)
 
+function isReceipt(value: unknown): value is ReceiptView {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    typeof (value as ReceiptView).job_id === 'string' &&
+    typeof (value as ReceiptView).state === 'string'
+  )
+}
+
 async function doCancel(): Promise<void> {
   const current = job.value
   if (!current || !(await confirm(cancelConfirm(current)))) return
-  await run('取消任务', () => store.cancel(current))
+  await run('取消任务', () => store.cancel(current), 'cancel')
 }
 const doRetry = () =>
   run(
     '重试任务',
     withJob((j) => store.retry(j)),
+    'retry',
   )
 
 async function doResume(): Promise<void> {
@@ -177,14 +196,14 @@ async function doResume(): Promise<void> {
   })
   const text = reason?.trim()
   if (!text) return
-  await run('恢复任务', () => store.resume(current, text))
+  await run('恢复任务', () => store.resume(current, text), 'resume')
 }
 
 function onPriority(event: Event): void {
   const current = job.value
   const value = Number((event.target as HTMLSelectElement).value)
   if (!current || !Number.isInteger(value) || value === current.priority) return
-  void run('调整优先级', () => store.setPriority(current, value))
+  void run('调整优先级', () => store.setPriority(current, value), 'priority')
 }
 
 type Delivery = DeliverySummary & { kind: 'emby.refresh' | 'notify' }
@@ -224,7 +243,8 @@ const pendingAction = computed(() => {
 function resend(): void {
   const pending = pendingAction.value
   const id = props.jobId
-  if (pending && id) void run('重新发送', () => store.resendIntent(pending.action, id))
+  if (pending && id)
+    void run('重新发送', () => store.resendIntent(pending.action, id), pending.action)
 }
 
 function dismiss(): void {

@@ -61,6 +61,7 @@ export default mergeConfig(
           'src/features/media/components/UnknownOutcome.vue',
           'src/features/media/jobPresentation.ts',
           'src/features/media/mediaNav.ts',
+          'src/features/media/receipt.ts',
           'src/features/rapid/store.ts',
           'src/features/tasks/api.ts',
           'src/features/tasks/components/DeliveryList.vue',

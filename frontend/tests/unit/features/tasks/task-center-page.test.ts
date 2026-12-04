@@ -81,15 +81,16 @@ vi.mock('@/composables/useToast', () => ({ useToast: () => toast }))
 const { default: TaskCenterPage } = await import('@/features/tasks/TaskCenterPage.vue')
 
 let wrapper: VueWrapper | null = null
-async function mountPage() {
+let router: ReturnType<typeof createRouter>
+async function mountPage(url = '/admin/tasks') {
   const Stub = { template: '<div />' }
-  const router = createRouter({
+  router = createRouter({
     history: createMemoryHistory(),
     routes: ['/admin/tasks', '/admin/tasks/deliveries', '/admin/rapid', '/admin/dedup'].map(
       (path) => ({ path, component: Stub }),
     ),
   })
-  await router.push('/admin/tasks')
+  await router.push(url)
   await router.isReady()
   wrapper = mount(TaskCenterPage, {
     attachTo: document.body,
@@ -145,15 +146,41 @@ describe('任务中心页面', () => {
     expect(w.find('[data-test="stream-degraded"]').exists()).toBe(true)
   })
 
-  it('需要处理的「重试」直接提交，成功后提示', async () => {
+  it('需要处理的「重试」直接提交；提示说受理进了队列，带「查看任务」打开详情', async () => {
     const job = makeJob({ job_id: 'f', state: 'failed', actions: { retry: true } })
     board.attention = [job]
-    tasks.retry.mockResolvedValue({ job_id: 'f', state: 'queued', revision: 2 })
+    tasks.retry.mockResolvedValue({
+      job_id: 'f',
+      state: 'queued',
+      revision: 2,
+      attempt_no: 2,
+      created: true,
+    })
+    net.job.mockResolvedValue(job)
+    net.jobEvents.mockResolvedValue({ items: [], next_cursor: null, total: null })
     const w = await mountPage()
     await w.find('[data-job="f"] [data-action="retry"]').trigger('click')
     await flushPromises()
     expect(tasks.retry).toHaveBeenCalledWith(job)
-    expect(toast.success).toHaveBeenCalled()
+    const [message, opts] = toast.success.mock.calls[0]
+    expect(message).toBe('重试任务：已受理，进了队列')
+    opts.action.onClick()
+    await flushPromises()
+    expect(router.currentRoute.value.query.job).toBe('f')
+    expect(net.job).toHaveBeenCalledWith('f', expect.anything())
+  })
+
+  it('地址带 ?job= 时直接打开那个任务的详情；关掉详情时去掉这个参数', async () => {
+    const job = makeJob({ job_id: 'j1' })
+    net.job.mockResolvedValue(job)
+    net.jobEvents.mockResolvedValue({ items: [], next_cursor: null, total: null })
+    const w = await mountPage('/admin/tasks?job=j1')
+    expect(net.job).toHaveBeenCalledWith('j1', expect.anything())
+    expect(w.find('.drawer').exists()).toBe(true)
+    await w.find('.drawer [aria-label="关闭"]').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.query.job).toBeUndefined()
+    expect(w.find('.drawer').exists()).toBe(false)
   })
 
   it('取消任务要先确认，不确认就不提交；秒传的取消也一样', async () => {
