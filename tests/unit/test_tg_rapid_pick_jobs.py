@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 from tg_bot.features.rapid import pick_jobs
@@ -75,3 +77,62 @@ async def test_selection_survives_directory_navigation() -> None:
     pick_jobs.toggle_selection(token, "sub-file")
 
     assert pick_jobs.get_pick_job(token).selected == {"root-file", "sub-file"}
+
+
+async def test_claim_succeeds_once_until_released() -> None:
+    token = pick_jobs.create_pick_job(chat_id=1, user_id=2, url="u", password=None)
+
+    assert pick_jobs.claim_pick_job(token) is True
+    assert pick_jobs.get_pick_job(token).claimed is True
+    assert pick_jobs.claim_pick_job(token) is False
+
+    pick_jobs.release_pick_job(token)
+    assert pick_jobs.get_pick_job(token).claimed is False
+    assert pick_jobs.claim_pick_job(token) is True
+
+
+async def test_claim_and_release_of_missing_job() -> None:
+    assert pick_jobs.claim_pick_job("missing") is False
+    pick_jobs.release_pick_job("missing")  # 会话已经没了：放开是空操作，不抛异常
+    assert pick_jobs.get_pick_job("missing") is None
+
+
+async def test_finished_job_is_gone_but_remembered() -> None:
+    token = pick_jobs.create_pick_job(chat_id=1, user_id=2, url="u", password=None)
+
+    pick_jobs.finish_pick_job(token)
+
+    assert pick_jobs.get_pick_job(token) is None
+    assert pick_jobs.pick_job_finished(token) is True
+
+
+async def test_deleted_or_unknown_job_is_not_finished() -> None:
+    token = pick_jobs.create_pick_job(chat_id=1, user_id=2, url="u", password=None)
+    pick_jobs.delete_pick_job(token)
+
+    assert pick_jobs.pick_job_finished(token) is False
+    assert pick_jobs.pick_job_finished("missing") is False
+
+
+async def test_reset_forgets_finished_jobs() -> None:
+    token = pick_jobs.create_pick_job(chat_id=1, user_id=2, url="u", password=None)
+    pick_jobs.finish_pick_job(token)
+
+    pick_jobs.reset_pick_jobs()
+
+    assert pick_jobs.pick_job_finished(token) is False
+
+
+async def test_finished_marker_expires_with_session_ttl(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = SimpleNamespace(now=1000.0)
+    monkeypatch.setattr(pick_jobs, "time", SimpleNamespace(monotonic=lambda: clock.now))
+    token = pick_jobs.create_pick_job(chat_id=1, user_id=2, url="u", password=None, ttl=60)
+    pick_jobs.finish_pick_job(token)
+
+    clock.now += 60  # 正好到 TTL：还记得
+    pick_jobs.create_pick_job(chat_id=1, user_id=2, url="u", password=None, ttl=60)
+    assert pick_jobs.pick_job_finished(token) is True
+
+    clock.now += 1
+    pick_jobs.create_pick_job(chat_id=1, user_id=2, url="u", password=None, ttl=60)
+    assert pick_jobs.pick_job_finished(token) is False

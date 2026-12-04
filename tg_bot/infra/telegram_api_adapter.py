@@ -110,7 +110,10 @@ class TelegramBotApiAdapter(TgBotApiPort):
     ) -> Optional[int]:
         return await tg_send_photo_ret(int(chat_id), png_bytes, caption=str(caption or ""), reply_markup=reply_markup)
 
-    async def answer_callback(self, callback_query_id: str, text: Any) -> None:
+    async def answer_callback(self, callback_query_id: str, text: Any, show_alert: bool = False) -> None:
+        if show_alert:
+            await tg_answer_callback(str(callback_query_id), text, show_alert=True)
+            return
         await tg_answer_callback(str(callback_query_id), text)
 
     async def edit_message(self, chat_id: int, message_id: int, text: Any) -> Optional[bool]:

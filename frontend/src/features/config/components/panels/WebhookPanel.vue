@@ -18,6 +18,7 @@ import CfgHero from '../CfgHero.vue'
 import { useConfigStore } from '../../store'
 import { ICON } from '../../icons'
 import { isPhantom } from '../../utils'
+import { isIpOrCidr } from '../../validators'
 
 const store = useConfigStore()
 const { current, original } = storeToRefs(store)
@@ -42,7 +43,16 @@ const secretTyped = computed(
   () => secretOn.value && secretNow.value !== secretSaved.value && !isPhantom(secretNow.value),
 )
 
-const allowedCount = computed(() => listCount(current.value.settings_webhook_allowed_ips))
+// 防护等级只算格式对的：有一条格式不对整次保存都会被拒，它不会生效
+const allowedIps = computed(() =>
+  Array.isArray(current.value.settings_webhook_allowed_ips)
+    ? (current.value.settings_webhook_allowed_ips as unknown[])
+        .map((x) => String(x ?? '').trim())
+        .filter(Boolean)
+    : [],
+)
+const allowedCount = computed(() => allowedIps.value.filter((ip) => isIpOrCidr(ip)).length)
+const allowedInvalid = computed(() => allowedIps.value.length - allowedCount.value)
 const trustProxy = computed(() => truthy(current.value.settings_webhook_trust_proxy))
 const trustedCount = computed(() => listCount(current.value.settings_webhook_trusted_proxy_ips))
 
@@ -74,6 +84,9 @@ const trustedIps = computed(() =>
     ? (current.value.settings_webhook_trusted_proxy_ips as unknown[]).map(String)
     : [],
 )
+const proxyHintWhy = computed(() =>
+  proxyHint.value?.reason === 'trust_disabled' ? '但没打开上面的开关' : '但它不在可信代理 IP 里',
+)
 const proxyHintFixed = computed(() => {
   const hint = proxyHint.value
   return !!hint && trustProxy.value && trustedIps.value.includes(hint.peer)
@@ -104,6 +117,11 @@ const proxyIneffective = computed(() => trustProxy.value && trustedCount.value =
 const risky = computed(() => wideOpen.value || proxyIneffective.value)
 
 const ipOn = computed(() => allowedCount.value > 0)
+const ipGateText = computed(() => {
+  const bad = allowedInvalid.value
+  if (!ipOn.value) return bad ? `不限（${bad} 条格式不对）` : '不限'
+  return bad ? `${allowedCount.value} 条（另有 ${bad} 条格式不对）` : `${allowedCount.value} 条`
+})
 const level = computed(() => {
   if (ipOn.value && secretOn.value) {
     return {
@@ -171,7 +189,7 @@ const level = computed(() => {
               <div class="wh-gates">
                 <span class="wh-gate" :data-on="ipOn">
                   <span v-html="ipOn ? ICON.lock : ICON.unlock" />
-                  第一道 · 来源 IP {{ ipOn ? `${allowedCount} 条` : '不限' }}
+                  第一道 · 来源 IP {{ ipGateText }}
                 </span>
                 <span class="wh-gate" :data-on="secretOn">
                   <span v-html="secretOn ? ICON.lock : ICON.unlock" />
@@ -228,7 +246,7 @@ const level = computed(() => {
                 id="settings_webhook_trust_proxy"
                 plain
                 label="部署在反向代理后面"
-                desc="直连地址属于下面的可信代理时，改用 X-Forwarded-For 最左边的地址（没有时用 X-Real-IP）。"
+                desc="直连地址属于下面的可信代理时，从 X-Forwarded-For 最右边往左跳过可信代理，取第一个地址（没有这个头时用 X-Real-IP）。"
               />
               <FieldTags
                 v-if="trustProxy"
@@ -246,14 +264,14 @@ const level = computed(() => {
               </CfgNote>
               <div v-if="proxyHint" class="wh-proxy-hint" data-role="proxy-hint" role="status">
                 <p>
-                  <b>看起来服务在反向代理后面</b>：{{ proxyHintSeen }} 收到来自
+                  <b>可能在反向代理后面</b>：{{ proxyHintSeen }} 收到来自
                   <code>{{ proxyHint.peer }}</code> 的请求，带着 <code>{{ proxyHint.header }}</code
-                  >，{{
-                    proxyHint.reason === 'trust_disabled'
-                      ? '但没打开上面的开关'
-                      : '但它不在可信代理 IP 里'
-                  }}。现在所有请求都按 <code>{{ proxyHint.peer }}</code> 算来源 IP：IP
-                  白名单、登录限流都按它算，一个人输错密码会把所有人锁住。
+                  >，{{ proxyHintWhy }}。
+                </p>
+                <p class="wh-proxy-hint-why">
+                  这是按「私网地址带了代理头」推测的。如果它真是你的反向代理，经它转进来的请求都会按
+                  <code>{{ proxyHint.peer }}</code>
+                  算来源 IP：IP 白名单、登录限流都按它算，一个人连续输错密码，其他人也会被一起限流。
                 </p>
                 <p v-if="proxyHintFixed" class="wh-proxy-hint-done">已在表单里填好，保存后生效。</p>
                 <button
@@ -564,6 +582,9 @@ const level = computed(() => {
   font-family: 'SFMono-Regular', 'Menlo', monospace;
   font-size: 0.92em;
   color: var(--text-strong);
+}
+.wh-proxy-hint-why {
+  font-size: var(--fs-xs);
 }
 .wh-proxy-hint-done {
   color: var(--state-success);

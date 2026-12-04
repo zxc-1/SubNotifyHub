@@ -22,6 +22,10 @@ async def _ensure_directory(client: Any, save_path: str) -> None:
         await client.mkdirp(save_path)
 
 
+# 这几种错误说明请求没过 CD2 的鉴权或根本没送到：离线列表一样查不了，直接报
+_NOT_PROCESSED_CODES = frozenset({"UNAUTHENTICATED", "PERMISSION_DENIED", "UNAVAILABLE"})
+
+
 async def _rejection_reason(client: Any, btih: str, save_path: str, error_message: str) -> str | None:
     """None when the task is already in CD2's offline list (an earlier submit went through, or a duplicate); otherwise the reason."""
 
@@ -48,7 +52,18 @@ async def add_offline(client: Any, magnet: str, save_path: str, title: str = "")
 
     pb2, _pb2_grpc = core.get_pb2()
     req = pb2.AddOfflineFileRequest(urls=normalized_magnet, toFolder=normalized_save_path)
-    resp = await client._call_rpc("AddOfflineFiles", req)
+    try:
+        resp = await client._call_rpc("AddOfflineFiles", req)
+    except core.Cd2RpcError as exc:
+        # CD2 把 115 的拒绝（比如「任务已存在」code 10008）当 gRPC 错误 INTERNAL 回来，超时时任务也可能已经建上：
+        # 和 success=false 一样，先看离线列表里有没有这个任务
+        cd2_task_flow.forget_offline_lists(client)
+        if exc.code in _NOT_PROCESSED_CODES:
+            raise
+        rpc_reason = await _rejection_reason(client, btih, normalized_save_path, str(exc))
+        if rpc_reason is not None:
+            raise core.Cd2RpcError(rpc_reason, code=exc.code) from exc
+        return {"ok": True, "task_id": btih}
     cd2_task_flow.forget_offline_lists(client)
     if resp.success:
         return {"ok": True, "task_id": btih}

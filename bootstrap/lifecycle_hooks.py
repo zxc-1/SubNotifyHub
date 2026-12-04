@@ -511,7 +511,7 @@ async def _stop_worker(app: FastAPI, bag: Any) -> None:
         bag.forward_bridge_enqueue = None
 
 
-# Docker 默认 10 秒后强杀；留出余量给后面的关闭步骤。到点还没发完的组记死信。
+# docker-compose 的 stop_grace_period 是 60 秒：worker 排空 25 秒 + 这里 8 秒 + 后台任务 25 秒，留出余量。到点还没发完的组记死信。
 _NOTIFIER_FLUSH_TIMEOUT_SEC = 8.0
 
 

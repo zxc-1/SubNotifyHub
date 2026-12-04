@@ -1,7 +1,7 @@
 """发消息类 Telegram 接口：说不准有没有送达时不自动重发，免得群里收到两条一样的通知。
 
 请求可能已经到了 Telegram（5xx、读/写阶段超时或连接中途断开）时只发一次，结果带 ``_delivery_unknown``；
-连接都没建起来（ConnectError/ConnectTimeout/PoolTimeout）或 429 时消息肯定没发出去，照常重试，
+连接都没建起来（ConnectError/ConnectTimeout/PoolTimeout）、请求没写完（WriteError）或 429 时消息肯定没发出去，照常重试，
 重试用完返回带 ``_not_sent`` 的失败结果。getMe/editMessage* 这类重复调用无害的接口保持原来的重试。
 """
 
@@ -17,8 +17,9 @@ import pytest
 import integrations.telegram_client as telegram
 
 _OK_BODY = {"ok": True, "result": {"message_id": 7}}
-_MAYBE_DELIVERED_EXC = [httpx.ReadTimeout, httpx.WriteTimeout, httpx.ReadError, httpx.WriteError, httpx.RemoteProtocolError]
-_NOT_SENT_EXC = [httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout]
+# WriteTimeout 不算没发：超时只是不等了，没写完的部分还在 asyncio 的发送缓冲里，关连接前可能照样发完
+_MAYBE_DELIVERED_EXC = [httpx.ReadTimeout, httpx.WriteTimeout, httpx.ReadError, httpx.RemoteProtocolError]
+_NOT_SENT_EXC = [httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.WriteError]
 _IDEMPOTENT_METHODS = ["getMe", "editMessageText", "setWebhook"]
 
 
@@ -256,3 +257,19 @@ def test_send_methods_are_classified_as_non_idempotent(method: str) -> None:
 )
 def test_other_methods_keep_retrying(method: str) -> None:
     assert telegram.is_tg_send_method(method) is False
+
+
+@pytest.mark.asyncio
+async def test_shared_http_client_stays_on_http1_so_write_error_means_not_sent() -> None:
+    # WriteError 记成「没发出去」的前提：HTTP/1.1 下它只会在请求写完之前抛；
+    # 开了 HTTP/2，读响应时也会写控制帧（WINDOW_UPDATE 之类），写失败可能发生在请求已经发完之后
+    from core.http.clients import _make_client
+
+    client = _make_client()
+    try:
+        pools = [client._transport] + list(client._mounts.values())
+        assert all(getattr(getattr(t, "_pool", None), "_http2", False) is False for t in pools if t is not None), (
+            "共享 HTTP 客户端开了 HTTP/2：先重新确认 core/telegram_errors.py 里 TG_NOT_SENT_EXC 的 WriteError 还能不能算没发出去"
+        )
+    finally:
+        await client.aclose()

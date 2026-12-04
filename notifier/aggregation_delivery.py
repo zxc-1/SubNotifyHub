@@ -4,8 +4,9 @@ import asyncio
 import uuid
 
 from core.logging import get_biz_logger, get_trace_id
+from core.secret_mask import redact_secrets_in_text
 from domain.models import NotificationContent
-from notifier.errors import categorize_exc, should_retry
+from notifier.errors import cancelled_mid_send_error, categorize_exc, should_retry, unsent_remainder
 from notifier.metrics import metrics
 from notifier.notifiers.base import Notifier
 from notifier.worker_deadletter import write_deadletter_async
@@ -32,6 +33,23 @@ _DEADLETTER_MESSAGES = {
     "aggregate_cancelled": _EXIT_MESSAGE,
     "aggregate_shutdown": _EXIT_MESSAGE,
 }
+# 前面的分段已经发出去了：死信只留没确认送达的部分（整条成品在 original_payload），replay_deadletter 不补这种
+_PARTLY_SENT_MESSAGE = (
+    "❌ 合并通知只发出去了一部分（前面的分段已经发出去了，后面的没确认送达）：为避免重复，没有自动重发，"
+    "已保存为死信（只留没发出去的部分）。建议：先到 TG 群里核对，到配置页「通知器」→「没发出去的通知」补发剩下的部分。"
+)
+
+# 死信不抄异常正文（可能带凭据），只留发送层自己拼的 Telegram 错误：原因来自 Telegram 的错误描述
+# （如「Telegram sendMessage failed: Bad Request: chat not found」），配置页靠它看出为什么没发出去。
+_TELEGRAM_FAILURE_PREFIX = "Telegram "
+_FAILURE_MESSAGE_LIMIT = 300
+
+
+def _failure_message(exc: BaseException) -> str | None:
+    text = " ".join(str(exc or "").split())
+    if not text.startswith(_TELEGRAM_FAILURE_PREFIX):
+        return None
+    return redact_secrets_in_text(text)[:_FAILURE_MESSAGE_LIMIT]
 
 
 def recovery_content(content: NotificationContent) -> dict:
@@ -82,19 +100,24 @@ class AggregationDelivery:
                     await asyncio.sleep(delay)
                     continue
                 self.resolved = True
-        except asyncio.CancelledError:
-            await self.preserve(reason="aggregate_cancelled")
+        except asyncio.CancelledError as cancelled:
+            # 前面的分段已经发出去了：只记剩下的部分；正在发的那段说不准到没到，按送达不明记
+            note = cancelled_mid_send_error(cancelled)
+            if note is not None:
+                await self.preserve(reason="aggregate_delivery_unknown", exc=note)
+            else:
+                await self.preserve(reason="aggregate_cancelled")
             raise
 
     def _deadletter_reason(self, exc: Exception) -> str | None:
         """要写死信时返回原因，还能重试返回 None。
 
         只有确定没送达（429、建连失败）才重发；5xx、读超时、渠道超时可能已经发出去了，
-        重发会在群里出现两条，所以直接记死信，交给人核对后补发。
+        重发会在群里出现两条，所以直接记死信，交给人核对后补发。前面的分段已经发出去时同理。
         """
         if not should_retry(exc):
             return "aggregate_non_retryable"
-        if not getattr(exc, "not_delivered", False):
+        if not getattr(exc, "not_delivered", False) or unsent_remainder(exc) is not None:
             return "aggregate_delivery_unknown"
         if self.envelope.attempts > max(0, int(getattr(runtime.get_settings(), "NOTIFIER_MAX_RETRY", 3))):
             return "aggregate_max_retries_exceeded"
@@ -121,9 +144,12 @@ class AggregationDelivery:
         task = self._deadletter_task
         if task is None or (task.done() and (task.cancelled() or task.exception() is not None)):
             if exc is not None:
-                self.envelope.payload["failure"] = {"error_type": type(exc).__name__, "error_category": categorize_exc(exc)}
+                failure = {"error_type": type(exc).__name__, "error_category": categorize_exc(exc)}
+                if (reason_text := _failure_message(exc)) is not None:
+                    failure["message"] = reason_text
+                self.envelope.payload["failure"] = failure
             task = asyncio.create_task(
-                write_deadletter_async(reason=reason, env=self.envelope, strict=True, preserve_payload=True),
+                write_deadletter_async(reason=reason, env=self.envelope, strict=True, preserve_payload=True, unsent_payload=self._unsent_payload(exc)),
                 name="aggregate_deadletter",
             )
             self._deadletter_task = task
@@ -138,6 +164,18 @@ class AggregationDelivery:
         task.result()
         self.resolved = True
         # fail 不按 reason 节流：每组死信都要让人看见；warn 带 reason 时 30 秒内同一原因只出一条。
-        biz.fail(_DEADLETTER_MESSAGES.get(reason, _FAILED_MESSAGE), key=self.envelope.dedup_key, reason=reason, attempts=self.envelope.attempts)
+        message = _PARTLY_SENT_MESSAGE if unsent_remainder(exc) is not None else _DEADLETTER_MESSAGES.get(reason, _FAILED_MESSAGE)
+        failure = self.envelope.payload.get("failure") or {}
+        biz.fail(message, key=self.envelope.dedup_key, reason=reason, attempts=self.envelope.attempts, 错误=failure.get("message") or failure.get("error_type"))
         if interrupted:
             raise asyncio.CancelledError
+
+    def _unsent_payload(self, exc: BaseException | None) -> dict | None:
+        """前面的分段已经发出去了：死信只留没确认送达的部分。
+
+        格式不变（补发和配置页照常读 content），content 换成剩下的那段文字；整条成品由写死信时挪到 original_payload。
+        """
+        remainder = unsent_remainder(exc)
+        if remainder is None:
+            return None
+        return {**self.envelope.payload, "content": recovery_content(NotificationContent.model_validate(remainder))}

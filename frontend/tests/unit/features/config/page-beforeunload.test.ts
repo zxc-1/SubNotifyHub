@@ -5,6 +5,7 @@ import { nextTick, reactive, ref } from 'vue'
 const isDirty = ref(false)
 const dirtyCount = ref(0)
 const confirmMock = vi.fn()
+const chooseMock = vi.fn()
 
 const mockStore = {
   activeService: ref('emby'),
@@ -29,6 +30,7 @@ const mockStore = {
   lastSavedAt: ref(Date.now()),
   unreadableSecrets: ref([]),
   loadConfig: vi.fn(),
+  refreshDeadletterPending: vi.fn(),
   probeAll: vi.fn(),
   saveConfig: vi.fn(),
   discard: vi.fn(),
@@ -48,7 +50,6 @@ vi.mock('@/features/config/store', () => ({
 
 // 别的页面用 /admin/config?service=<id> 直达某个服务面板（秒传页的齿轮、失败卡片的「去配置」）
 const route = reactive({ path: '/admin/config', query: {} as Record<string, string> })
-vi.mock('vue-router', () => ({ useRoute: () => route }))
 
 vi.mock('pinia', async (importOriginal) => {
   const actual = await importOriginal<typeof import('pinia')>()
@@ -80,7 +81,7 @@ vi.mock('@/composables/useToast', () => ({
 }))
 
 vi.mock('@/composables/useConfirm', () => ({
-  useConfirm: () => ({ confirm: confirmMock }),
+  useConfirm: () => ({ confirm: confirmMock, choose: chooseMock }),
 }))
 
 const promptMock = vi.fn()
@@ -92,6 +93,18 @@ vi.mock('@/components/Icon.vue', () => ({
   default: { props: ['name'], template: '<span :data-icon="name" />' },
 }))
 
+// 记下 ConfigPage 用 onBeforeRouteLeave 注册的守卫，测试里直接调用它，模拟在应用内离开配置页
+type LeaveGuard = (to: unknown, from: unknown) => unknown
+let leaveGuard: LeaveGuard | null = null
+// 同一个模块只能 mock 一次：useRoute（?service= 直达面板）和 onBeforeRouteLeave（离开前确认）放在一起
+vi.mock('vue-router', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('vue-router')>()),
+  useRoute: () => route,
+  onBeforeRouteLeave: (guard: LeaveGuard) => {
+    leaveGuard = guard
+  },
+}))
+
 // ServiceRail 重构后把「重载/导入/导出」按钮放进了它的具名 #toolbar slot。
 // 默认 stub（ServiceRail: true）不渲染任何 slot，会让这些按钮在测试 DOM 里消失，
 // 故用一个会渲染 toolbar slot 的轻量 stub 替代，保证按钮可被查询到。
@@ -99,17 +112,103 @@ const ServiceRailStub = {
   template: '<div class="service-rail-stub"><slot name="toolbar" /></div>',
 }
 
+const PANEL_STUBS = {
+  ServiceRail: ServiceRailStub,
+  DirtyDock: true,
+  EmbyPanel: true,
+  TmdbPanel: true,
+  WebhookPanel: true,
+  NotifierPanel: true,
+  TelegramPanel: true,
+  ForwardPanel: true,
+  Cloud115Panel: true,
+  RapidPanel: true,
+  Cd2Panel: true,
+  HdhivePanel: true,
+}
+
 describe('ConfigPage', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     isDirty.value = false
     dirtyCount.value = 0
+    mockStore.saving.value = false
+    leaveGuard = null
     confirmMock.mockResolvedValue(false)
+    chooseMock.mockResolvedValue('dismiss')
     route.query = {}
   })
 
   afterEach(() => {
     document.body.innerHTML = ''
+  })
+
+  // 关标签页有 beforeunload 拦着；在应用内切到别的页面以前什么都不问，回来时 loadConfig 会用服务器上的
+  // 配置覆盖表单，没保存的改动就悄悄没了。
+  describe('在应用内离开配置页', () => {
+    async function mountPage() {
+      const ConfigPage = (await import('@/features/config/ConfigPage.vue')).default
+      const wrapper = mount(ConfigPage, { attachTo: document.body, global: { stubs: PANEL_STUBS } })
+      if (!leaveGuard) throw new Error('ConfigPage 没有注册 onBeforeRouteLeave')
+      return { wrapper, guard: leaveGuard }
+    }
+    const toDashboard = { path: '/dashboard', meta: {} }
+
+    it('没有未保存的改动：直接离开，不问', async () => {
+      const { wrapper, guard } = await mountPage()
+
+      expect(await guard(toDashboard, {})).toBe(true)
+      expect(confirmMock).not.toHaveBeenCalled()
+      wrapper.unmount()
+    })
+
+    it('有未保存的改动：先问，选「继续编辑」就留在配置页', async () => {
+      const { wrapper, guard } = await mountPage()
+      isDirty.value = true
+      dirtyCount.value = 2
+      confirmMock.mockResolvedValue(false)
+
+      expect(await guard(toDashboard, {})).toBe(false)
+      expect(confirmMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: '离开配置页？',
+          message: expect.stringContaining('2 处改动还没保存'),
+          danger: true,
+        }),
+      )
+      wrapper.unmount()
+    })
+
+    it('有未保存的改动：选「放弃改动并离开」就放行', async () => {
+      const { wrapper, guard } = await mountPage()
+      isDirty.value = true
+      dirtyCount.value = 1
+      confirmMock.mockResolvedValue(true)
+
+      expect(await guard(toDashboard, {})).toBe(true)
+      wrapper.unmount()
+    })
+
+    it('正在保存：不问，保存会等到结果再提示', async () => {
+      const { wrapper, guard } = await mountPage()
+      isDirty.value = true
+      dirtyCount.value = 1
+      mockStore.saving.value = true
+
+      expect(await guard(toDashboard, {})).toBe(true)
+      expect(confirmMock).not.toHaveBeenCalled()
+      wrapper.unmount()
+    })
+
+    it('去登录页（登录过期、退出登录）：不问，免得和强制跳转卡住', async () => {
+      const { wrapper, guard } = await mountPage()
+      isDirty.value = true
+      dirtyCount.value = 1
+
+      expect(await guard({ path: '/login', meta: { public: true } }, {})).toBe(true)
+      expect(confirmMock).not.toHaveBeenCalled()
+      wrapper.unmount()
+    })
   })
 
   it('sets returnValue when there are unsaved changes', async () => {
@@ -210,6 +309,8 @@ describe('ConfigPage', () => {
       await vi.advanceTimersByTimeAsync(500)
 
       expect(mockStore.probeAll).not.toHaveBeenCalled()
+      // 左侧「通知器」上的死信条数：进页面就读一次，不用先打开通知器面板
+      expect(mockStore.refreshDeadletterPending).toHaveBeenCalledTimes(1)
 
       wrapper.unmount()
     } finally {
@@ -255,7 +356,7 @@ describe('ConfigPage', () => {
       attachTo: document.body,
       global: { stubs: { ServiceRail: ServiceRailStub, DirtyDock: true, EmbyPanel: true } },
     })
-    confirmMock.mockResolvedValue(true)
+    chooseMock.mockResolvedValue('ok')
     promptMock.mockResolvedValue('   ')
 
     await wrapper.get('button[aria-label="导出配置"]').trigger('click')
@@ -266,6 +367,48 @@ describe('ConfigPage', () => {
     expect(toastMock.error).toHaveBeenCalledWith('导出失败：含密钥导出必须设置口令')
     const promptText = JSON.stringify(promptMock.mock.calls[0]?.[0] ?? {})
     expect(promptText).not.toContain('留空则不加密')
+
+    wrapper.unmount()
+  })
+
+  it('导出弹窗点 × 或按 Esc 关掉：什么都不导出', async () => {
+    const ConfigPage = (await import('@/features/config/ConfigPage.vue')).default
+    const wrapper = mount(ConfigPage, {
+      attachTo: document.body,
+      global: { stubs: { ServiceRail: ServiceRailStub, DirtyDock: true, EmbyPanel: true } },
+    })
+    chooseMock.mockResolvedValue('dismiss')
+
+    await wrapper.get('button[aria-label="导出配置"]').trigger('click')
+    await new Promise((r) => setTimeout(r, 0))
+
+    expect(mockStore.api.migration.export).not.toHaveBeenCalled()
+    expect(promptMock).not.toHaveBeenCalled()
+    // 文案说的按钮要和弹窗里真有的按钮对得上
+    const message = String(chooseMock.mock.calls[0]?.[0]?.message ?? '')
+    expect(message).toContain('仅脱敏导出')
+    expect(message).not.toContain('「取消」')
+
+    wrapper.unmount()
+  })
+
+  it('点「仅脱敏导出」：不要口令，导出不含密钥的版本', async () => {
+    const ConfigPage = (await import('@/features/config/ConfigPage.vue')).default
+    const wrapper = mount(ConfigPage, {
+      attachTo: document.body,
+      global: { stubs: { ServiceRail: ServiceRailStub, DirtyDock: true, EmbyPanel: true } },
+    })
+    chooseMock.mockResolvedValue('cancel')
+    mockStore.api.migration.export.mockResolvedValue({ payload: {}, encrypted: false })
+    const createUrl = vi.fn(() => 'blob:x')
+    Object.assign(URL, { createObjectURL: createUrl, revokeObjectURL: vi.fn() })
+
+    await wrapper.get('button[aria-label="导出配置"]').trigger('click')
+    await new Promise((r) => setTimeout(r, 0))
+
+    expect(promptMock).not.toHaveBeenCalled()
+    expect(mockStore.api.migration.export).toHaveBeenCalledWith({ include_secrets: false })
+    expect(createUrl).toHaveBeenCalled()
 
     wrapper.unmount()
   })

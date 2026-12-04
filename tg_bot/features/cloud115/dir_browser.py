@@ -275,6 +275,18 @@ async def _process_115dir_callback(cb: Dict[str, Any]) -> None:
     if not token:
         await tg_api.tg_answer_callback(ctx.qid, "无效操作")
         return
+
+    async def _show_expired() -> None:
+        # 只在会话真过期时改消息：别人点的、已处理的由 require_callback 回提示，不碰发起人的目录浏览
+        try:
+            await tg_api.tg_edit_message_clear_kb(ctx.chat_id, ctx.message_id, "⏱️ 目录会话已过期，请重新打开目录选择")
+        except (OSError, RuntimeError) as e:
+            biz.warn_once(
+                "⚠️ 非关键异常已忽略：编辑消息失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+                message_id=ctx.message_id,
+                原因=type(e).__name__,
+            )
+
     meta = await SESSION_MANAGER.require_callback(
         DIR_SCOPE,
         token,
@@ -288,16 +300,9 @@ async def _process_115dir_callback(cb: Dict[str, Any]) -> None:
         forbid_text="无权限",
         clear_on_expire=True,
         touch=True,
+        on_expired=_show_expired,
     )
     if not meta:
-        try:
-            await tg_api.tg_edit_message_clear_kb(ctx.chat_id, ctx.message_id, "⏱️ 目录会话已过期，请重新打开目录选择")
-        except (OSError, RuntimeError) as e:
-            biz.warn_once(
-                "⚠️ 非关键异常已忽略：编辑消息失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-                message_id=ctx.message_id,
-                原因=type(e).__name__,
-            )
         return
     if action == "back":
         await _menu_module()._send_lixian_menu(ctx.chat_id, ctx.user_id, edit_message_id=ctx.message_id)

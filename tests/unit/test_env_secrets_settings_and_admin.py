@@ -172,3 +172,46 @@ async def test_debug_config_masks_account_passwords(monkeypatch) -> None:
     assert response.status_code == 200
     assert "hd-secret-1" not in body
     assert debug_api._is_sensitive_key("HDHIVE_ACCOUNTS")
+
+
+@pytest.mark.asyncio
+async def test_debug_config_masks_secrets_whole_without_length_or_edge_characters(monkeypatch) -> None:
+    from api import debug as debug_api
+
+    update_env_file(
+        {"MEDIAHELP_LOGIN_PASSWORD": "mh-secret-value", "TG_BOT_TOKEN": "123456789:AAEexampleTokenTail", "DEBUG_ENABLE_DEBUG_API": "1"},
+        verify=True,
+    )
+    reload_settings()
+    monkeypatch.setattr(debug_api, "get_settings", get_settings)
+
+    response = await debug_api.debug_config()
+
+    body = response.body.decode("utf-8")
+    settings = json.loads(body)["data"]["settings"]
+    # 和配置页的账号密码一样整串遮挡：不透露长度和首尾字符
+    assert settings["MEDIAHELP_LOGIN_PASSWORD"] == "****"
+    assert settings["TG_BOT_TOKEN"] == "****"
+    assert settings["DEBUG_ENABLE_DEBUG_API"] is True
+    assert "<redacted" not in body
+    for leaked in ("mh-secret-value", "mh", "ue", "12", "il"):
+        assert f"…{leaked}" not in body and f":{leaked}…" not in body
+
+
+@pytest.mark.parametrize(
+    "key,value,masked",
+    [
+        ("MEDIAHELP_LOGIN_PASSWORD", "short", "****"),
+        ("MEDIAHELP_LOGIN_PASSWORD", "a-much-longer-secret-value", "****"),
+        ("MEDIAHELP_LOGIN_PASSWORD", "", ""),
+        ("MEDIAHELP_LOGIN_PASSWORD", "   ", ""),
+        ("MEDIAHELP_LOGIN_PASSWORD", None, None),
+        ("HDHIVE_ACCOUNTS", [{"username": "alice", "password": "hd-secret-1"}], "****"),
+        ("HDHIVE_ACCOUNTS", [], []),
+        ("MEDIAHELP_BASE", "http://mediahelp.local", "http://mediahelp.local"),
+    ],
+)
+def test_debug_mask_value_hides_whole_secret(key: str, value, masked) -> None:
+    from api import debug as debug_api
+
+    assert debug_api._mask_value(key, value) == masked

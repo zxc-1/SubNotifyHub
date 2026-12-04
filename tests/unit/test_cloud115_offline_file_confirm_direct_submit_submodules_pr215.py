@@ -24,6 +24,48 @@ class _TgOutMessage:
         return _TgOutMessage(text=text)
 
 
+def _build_tg_bot_api(events: list[tuple[str, object]]) -> ModuleType:
+    tg_bot_api = ModuleType("ports.tg_bot_api")
+
+    async def _answer_callback(*args, **kwargs):  # type: ignore[no-untyped-def]
+        events.append(("answer", args))
+        return None
+
+    async def _edit_message(chat_id: int, message_id: int, text: str):  # type: ignore[no-untyped-def]
+        events.append(("edit", {"chat_id": chat_id, "message_id": message_id, "text": text}))
+        # Telegram 确认改成功返回 True；None 表示结果说不准，回执那次会改发新消息
+        return True
+
+    async def _edit_message_clear_kb(*args, **kwargs):  # type: ignore[no-untyped-def]
+        events.append(("edit-clear", args))
+        return None
+
+    async def _edit_message_kb(*args, **kwargs):  # type: ignore[no-untyped-def]
+        events.append(("edit-kb", args))
+        return None
+
+    async def _send_message_ret(chat_id: int, text: str, *, reply_markup=None):  # type: ignore[no-untyped-def]
+        events.append(("send", (chat_id, text, reply_markup)))
+        return None
+
+    async def _clear_keyboard(*args, **kwargs):  # type: ignore[no-untyped-def]
+        events.append(("clear", args))
+        return None
+
+    async def _delete_message(*args, **kwargs):  # type: ignore[no-untyped-def]
+        events.append(("delete", args))
+        return None
+
+    tg_bot_api.tg_answer_callback = _answer_callback
+    tg_bot_api.tg_clear_keyboard = _clear_keyboard
+    tg_bot_api.tg_edit_message = _edit_message
+    tg_bot_api.tg_edit_message_clear_kb = _edit_message_clear_kb
+    tg_bot_api.tg_edit_message_kb = _edit_message_kb
+    tg_bot_api.tg_send_message_ret = _send_message_ret
+    tg_bot_api.tg_delete_message = _delete_message
+    return tg_bot_api
+
+
 def test_offline_file_confirm_default_submit_uses_live_offline_submit_submodule(monkeypatch) -> None:
     sys_modules = __import__("sys").modules
     events: list[tuple[str, object]] = []
@@ -52,38 +94,7 @@ def test_offline_file_confirm_default_submit_uses_live_offline_submit_submodule(
     settings_provider = ModuleType("ports.settings_provider")
     settings_provider.get_settings = lambda: SimpleNamespace(CLOUD115_OFFLINE_FLOW_TIMEOUT=30.0)
 
-    tg_bot_api = ModuleType("ports.tg_bot_api")
-
-    async def _answer_callback(*args, **kwargs):  # type: ignore[no-untyped-def]
-        events.append(("answer", args))
-        return None
-
-    async def _edit_message(chat_id: int, message_id: int, text: str):  # type: ignore[no-untyped-def]
-        events.append(("edit", {"chat_id": chat_id, "message_id": message_id, "text": text}))
-        return None
-
-    async def _edit_message_clear_kb(*args, **kwargs):  # type: ignore[no-untyped-def]
-        events.append(("edit-clear", args))
-        return None
-
-    async def _edit_message_kb(*args, **kwargs):  # type: ignore[no-untyped-def]
-        events.append(("edit-kb", args))
-        return None
-
-    async def _send_message_ret(chat_id: int, text: str, *, reply_markup=None):  # type: ignore[no-untyped-def]
-        events.append(("send", (chat_id, text, reply_markup)))
-        return None
-
-    async def _clear_keyboard(*args, **kwargs):  # type: ignore[no-untyped-def]
-        events.append(("clear", args))
-        return None
-
-    tg_bot_api.tg_answer_callback = _answer_callback
-    tg_bot_api.tg_clear_keyboard = _clear_keyboard
-    tg_bot_api.tg_edit_message = _edit_message
-    tg_bot_api.tg_edit_message_clear_kb = _edit_message_clear_kb
-    tg_bot_api.tg_edit_message_kb = _edit_message_kb
-    tg_bot_api.tg_send_message_ret = _send_message_ret
+    tg_bot_api = _build_tg_bot_api(events)
 
     outmsg = ModuleType("tg_bot.common.outmsg")
     outmsg.TgOutMessage = _TgOutMessage

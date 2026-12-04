@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 import tools.scan_swallowed_exceptions as scan_swallowed_exceptions
 
 
@@ -99,3 +101,38 @@ def run() -> None:
     assert rc == 0
     assert "扫描范围: explicit paths" in out
     assert "总计发现: 0 处静默异常" in out
+
+
+@pytest.mark.parametrize("parent", [(".worktrees", "feature"), ("venv", "repo")])
+def test_directory_scan_finds_files_whatever_directory_the_repo_sits_in(tmp_path, monkeypatch, capsys, parent) -> None:
+    # 仓库放在 .worktrees/ 下时以前目录扫描一个文件都扫不到，报「0 个问题」看着像通过
+    repo = tmp_path.joinpath(*parent)
+    _write(
+        repo / "core" / "broken.py",
+        """
+def run() -> None:
+    try:
+        risky()
+    except Exception:
+        pass
+""".lstrip(),
+    )
+    monkeypatch.setattr(scan_swallowed_exceptions, "REPO_ROOT", repo)
+
+    rc = scan_swallowed_exceptions.main(["--paths", "core", "--summary"])
+    out = capsys.readouterr().out
+
+    assert rc == 1
+    assert "阻塞问题: 1" in out
+
+
+def test_directory_scan_still_skips_hidden_and_excluded_directories_inside_it(tmp_path) -> None:
+    scan_dir = tmp_path / "core"
+    kept = scan_dir / "kept.py"
+    _write(kept, "VALUE = 1\n")
+    _write(scan_dir / ".cache" / "hidden.py", "VALUE = 1\n")
+    _write(scan_dir / "node_modules" / "vendored.py", "VALUE = 1\n")
+
+    found = list(scan_swallowed_exceptions.iter_py_files(tmp_path, [scan_dir], {"node_modules"}))
+
+    assert found == [kept]

@@ -89,6 +89,28 @@ describe('Webhook 面板：/metrics 的 Token', () => {
   })
 })
 
+describe('Webhook 面板：防护等级只算格式对的 IP', () => {
+  it('白名单里只有一条格式不对的：仍是完全开放，并说明有一条格式不对', async () => {
+    const wrapper = await mountPanel({ settings_webhook_allowed_ips: ['300.1.1.1'] })
+    const gate = wrapper.get('.wh-gate')
+
+    expect(gate.attributes('data-on')).toBe('false')
+    expect(gate.text()).toContain('不限')
+    expect(gate.text()).toContain('1 条格式不对')
+    expect(wrapper.text()).toContain('完全开放')
+  })
+
+  it('格式对的照常计数，格式不对的单独说明', async () => {
+    const wrapper = await mountPanel({ settings_webhook_allowed_ips: ['10.0.0.0/8', 'bogus'] })
+    const gate = wrapper.get('.wh-gate')
+
+    expect(gate.attributes('data-on')).toBe('true')
+    expect(gate.text()).toContain('1 条')
+    expect(gate.text()).toContain('1 条格式不对')
+    expect(wrapper.text()).toContain('只限制来源 IP')
+  })
+})
+
 // 后端 core/webhook_security.py：私网来源带了代理头、但没配可信代理时记下来，GET 配置时在 settings.webhook_proxy_hint 返回
 describe('Webhook 面板：反向代理没配可信的提示', () => {
   const HINT: WebhookProxyHint = {
@@ -112,6 +134,9 @@ describe('Webhook 面板：反向代理没配可信的提示', () => {
     expect(hint.text()).toContain('172.18.0.1')
     expect(hint.text()).toContain('X-Forwarded-For')
     expect(hint.text()).toContain('登录限流')
+    // 只是按「私网地址带代理头」推测的，不能说成确定在代理后面
+    expect(hint.text()).toContain('推测')
+    expect(hint.text()).not.toContain('看起来服务在反向代理后面')
 
     await hint.get('[data-action="trust-proxy-peer"]').trigger('click')
     expect(store.current.settings_webhook_trust_proxy).toBe(true)

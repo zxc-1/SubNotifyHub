@@ -180,6 +180,59 @@ def test_server_side_errors_are_not_counted(monkeypatch: pytest.MonkeyPatch, tmp
         assert _login(client, password=PASSWORD).status_code == 200
 
 
+BROKEN_CREDENTIAL_FILES = {
+    "invalid_json": "{not json",
+    "not_an_object": '["admin"]',
+    "missing_hash": '{"username": "admin"}',
+    "unrecognized_hash": '{"username": "admin", "password_hash": "plaintext-password"}',
+}
+
+
+@pytest.mark.parametrize("content", BROKEN_CREDENTIAL_FILES.values(), ids=BROKEN_CREDENTIAL_FILES.keys())
+def test_broken_credentials_file_is_a_server_error_and_not_counted(content: str) -> None:
+    path = get_settings().ADMIN_PASSWORD_FILE
+    with open(path, encoding="utf-8") as f:
+        good = f.read()
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(content)
+
+    with _client() as client:
+        responses = [_login(client, password=PASSWORD) for _ in range(6)]
+
+    assert [r.status_code for r in responses] == [500] * 6
+    error = responses[0].json()["error"]
+    assert error["code"] == "ADMIN_CREDENTIALS_INVALID"
+    assert "不算登录失败" in error["message"] and "ADMIN_PASSWORD_FILE" in error["message"]
+    # 不对外暴露凭据文件路径（日志里有）
+    assert str(path) not in responses[0].text
+
+    # 文件修好后立刻能登录：之前那几次没被当成登录失败
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(good)
+    with _client() as client:
+        assert _login(client, password=PASSWORD).status_code == 200
+
+
+@pytest.mark.parametrize(
+    "hashed,supported",
+    [
+        ("pbkdf2_sha256$100000$" + "ab" * 16 + "$" + "cd" * 32, True),
+        ("ab" * 32, True),
+        ("pbkdf2_sha256$100000$zz$cd", False),
+        ("pbkdf2_sha256$100000$abcd", False),
+        ("pbkdf2_sha256$0$abcd$abcd", False),
+        ("pbkdf2_sha256$１００$abcd$abcd", False),
+        ("pbkdf2_sha256$100000$$abcd", False),
+        ("plaintext-password", False),
+        ("", False),
+    ],
+)
+def test_supported_hash_formats(hashed: str, supported: bool) -> None:
+    from core.admin_auth import is_supported_hash
+
+    assert is_supported_hash(hashed) is supported
+
+
 def test_concurrent_guesses_reach_the_password_check_at_most_five_times(monkeypatch: pytest.MonkeyPatch) -> None:
     usecase = routes_auth.get_admin_auth_usecase()
     real_login = usecase.login

@@ -359,11 +359,12 @@ def _page_int(value: Any, fallback: Optional[int] = None) -> Optional[int]:
 
 
 async def _request_subscription_page(page: int, page_size: int) -> tuple[dict[str, Any] | None, bool]:
+    # default=None：200 但响应不是 JSON（如反代错误页）要算这一页失败，不能当成「没有订阅」
     status_code, root, err, text_snip = await mh_request_json(
         "GET",
         _url_list_sub(),
         ctx="subscriptions/list",
-        default={},
+        default=None,
         params={"page": page, "page_size": page_size},
         timeout=int(get_timeout(TimeoutCategory.HTTP_LONG)),
     )
@@ -373,7 +374,14 @@ async def _request_subscription_page(page: int, page_size: int) -> tuple[dict[st
     if err:
         log(f"⚠️ {err}")
         return None, False
-    return (root, True) if isinstance(root, dict) else (None, False)
+    if not isinstance(root, dict):
+        log(f"⚠️ subscriptions/list 第 {page} 页响应不是 JSON 对象，按读取失败处理：{text_snip[:200]}")
+        return None, False
+    code = root.get("code")
+    if code not in (None, 0, 200):
+        log(f"⚠️ subscriptions/list 第 {page} 页返回失败：code={code}，message={str(root.get('message') or '')[:200]}")
+        return None, False
+    return root, True
 
 
 def _subscription_page_int(data: dict, key: str, fallback: Optional[int], *, minimum: int, strict: bool) -> Optional[int]:
@@ -427,8 +435,12 @@ def _is_last_subscription_page(items: List[dict], out: List[dict], *, page_size:
     return bool(total is not None and len(out) >= total)
 
 
-async def mh_list_subscriptions(*, strict: bool = False) -> List[dict]:
-    """List subscriptions; strict callers require complete validated pagination."""
+async def mh_list_subscriptions(*, strict: bool = False) -> Optional[List[dict]]:
+    """List subscriptions; strict callers require complete validated pagination.
+
+    不 strict 时（后台刷新订阅缓存）任一页失败返回 None，不返回已读到的部分：调用方会拿结果整体替换订阅缓存，
+    少了的订阅会显示成「未订阅」。strict 时同样的情况抛 SubscriptionStateUnavailable。
+    """
     from .subscription_identity import SubscriptionStateUnavailable
 
     page, page_size = 1, 20
@@ -439,7 +451,7 @@ async def mh_list_subscriptions(*, strict: bool = False) -> List[dict]:
         if not ok or root is None:
             if strict:
                 raise SubscriptionStateUnavailable("state_unavailable: subscription page request failed")
-            return out
+            return None
         items, total, page_size = _extract_subscription_items(root, page_size, strict=strict)
         before = len(out)
         _append_unique_subscriptions(out, seen, items)

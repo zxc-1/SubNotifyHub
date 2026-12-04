@@ -18,6 +18,8 @@ from .telegram_format import should_use_parse_mode
 
 biz = get_biz_logger(__name__)
 
+_PARTLY_SENT_NOTE = "（这条通知前面的部分已经发出去了）"
+
 
 class TelegramTransport:
     """Telegram API transport (HTTP calls, retryable error classification).
@@ -34,12 +36,20 @@ class TelegramTransport:
         self._parse_mode = (parse_mode or "").strip() or None
         self._delivered_any = False
 
+    @property
+    def delivered_any(self) -> bool:
+        """这条通知是不是已经有部分（图片或某一段文字）发出去了。"""
+        return self._delivered_any
+
+    def note_partly_sent(self, message: str) -> str:
+        """前面已经有部分发出去了就在错误消息后面注明：死信和日志里看得出不是整条没发。"""
+        return f"{message}{_PARTLY_SENT_NOTE}" if self._delivered_any else message
+
     def _retryable(self, message: str, *, not_delivered: bool, retry_after: float | None = None) -> RetryableNotifyError:
         if self._delivered_any:
             # 这条通知前面的图片/分段已经发出去了，整条重发会重复，按送达不明处理。
-            message = f"{message}（这条通知前面的部分已经发出去了）"
             not_delivered = False
-        return RetryableNotifyError(message, retry_after=retry_after, not_delivered=not_delivered)
+        return RetryableNotifyError(self.note_partly_sent(message), retry_after=retry_after, not_delivered=not_delivered)
 
     @staticmethod
     def _retry_after_of(r: Any) -> float | None:

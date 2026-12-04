@@ -29,7 +29,7 @@ export function useGlobalKeyboard(): void {
         return
       }
       if (confirmCtx.state.open) {
-        confirmCtx.answer(false)
+        confirmCtx.dismiss()
         return
       }
       if (cmd.state.open) {

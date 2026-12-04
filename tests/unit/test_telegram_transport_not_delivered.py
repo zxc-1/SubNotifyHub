@@ -59,6 +59,7 @@ _REQUEST = httpx.Request("POST", "https://api.telegram.org/bot/sendMessage")
         httpx.ConnectError("refused", request=_REQUEST),
         httpx.ConnectTimeout("connect timed out", request=_REQUEST),
         httpx.PoolTimeout("pool exhausted", request=_REQUEST),
+        httpx.WriteError("broken pipe while writing the request", request=_REQUEST),
     ],
 )
 async def test_failure_before_the_request_left_was_not_delivered(error: BaseException) -> None:

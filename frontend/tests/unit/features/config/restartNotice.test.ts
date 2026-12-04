@@ -32,6 +32,19 @@ describe('describeRestartKeys', () => {
     })
   })
 
+  it('MediaHelp 账号和密码：合成一项「登录账号」，要重启', () => {
+    // 401 后自动重新登录用的是启动时读进来的账号密码，保存配置不会同步过去（services/runtime 只同步 token 和地址）
+    for (const keys of [
+      ['MEDIAHELP_LOGIN_USERNAME', 'MEDIAHELP_LOGIN_PASSWORD'],
+      ['MEDIAHELP_LOGIN_PASSWORD'],
+    ]) {
+      expect(describeRestartKeys(keys)).toEqual({
+        text: '重启服务后生效：MediaHelp 登录账号',
+        needsRestart: true,
+      })
+    }
+  })
+
   it('不认识的键原样列出，按要重启处理', () => {
     expect(describeRestartKeys(['SOME_NEW_KEY'])).toEqual({
       text: '重启服务后生效：SOME_NEW_KEY',

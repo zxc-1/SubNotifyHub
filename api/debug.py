@@ -16,6 +16,7 @@ from core.env_secrets import SEALED_ENV_KEYS
 from core.exceptions.base import ValidationError as AppValidationError
 from core.logging import get_biz_logger_adapter
 from core.runtime_env import get_env_path
+from core.secret_mask import mask_fully
 from notifier.service.process import process_emby_item
 from ports.settings_provider import get_settings
 
@@ -216,7 +217,15 @@ def _mask_value(key: str, value: Any) -> Any:
     if value is None:
         return None
     if _is_sensitive_key(key):
-        return "" if isinstance(value, str) and not value else "<redacted>"
+        # 和配置页的账号密码一样整串遮挡：已设置回 "****"，没设置回空，不透露长度和首尾字符
+        if isinstance(value, (list, tuple, set, dict)):
+            return "****" if value else value
+        try:
+            return mask_fully(value)
+        except (ValueError, TypeError) as e:
+            logger.detail(f"值转字符串失败（按已设置遮挡） - value类型={type(value).__name__}, 原因={type(e).__name__}")
+            return "****"
+    # 不敏感的 dict / list 逐层看：里面的键可能是密钥（#306）
     if isinstance(value, dict):
         return {k: _mask_value(str(k), v) for k, v in value.items()}
     if isinstance(value, list):

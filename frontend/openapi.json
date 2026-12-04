@@ -5525,7 +5525,7 @@
     },
     "/admin/api/config/export": {
       "post": {
-        "description": "导出配置。\n\nbody: {\"include_secrets\": bool, \"passphrase\"?: str}\n- include_secrets=true 时返回明文密钥（高危，前端需二次确认）。\n- 提供 passphrase 时用 AES-256-GCM 口令加密整个信封后返回（encrypted=true）。",
+        "description": "导出配置。\n\nbody: {\"include_secrets\": bool, \"passphrase\"?: str}\n- include_secrets=true 时必须带非空 passphrase，否则 400：明文密钥不能裸落地。\n- 提供 passphrase 时用 AES-256-GCM 口令加密整个信封后返回（encrypted=true）。",
         "operationId": "export_admin_config_admin_api_config_export_post",
         "responses": {
           "200": {
@@ -5725,6 +5725,27 @@
           }
         },
         "summary": "Config Test Telegram"
+      }
+    },
+    "/admin/api/config/test/tmdb": {
+      "post": {
+        "description": "用 GET /3/authentication 校验 v3 API Key；直接发请求，不走带缓存的 TMDB 网关，结果反映这一刻的 Key。",
+        "operationId": "test_tmdb_connection_admin_api_config_test_tmdb_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Test Tmdb Connection Admin Api Config Test Tmdb Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Test Tmdb Connection"
       }
     },
     "/admin/api/config/test/webhook": {
@@ -5953,6 +5974,122 @@
         "tags": [
           "dashboard"
         ]
+      }
+    },
+    "/admin/api/deadletters": {
+      "get": {
+        "operationId": "admin_deadletters_admin_api_deadletters_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "include_handled",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Handled",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Admin Deadletters Admin Api Deadletters Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Admin Deadletters"
+      }
+    },
+    "/admin/api/deadletters/{record_id}/dismiss": {
+      "post": {
+        "operationId": "admin_deadletter_dismiss_admin_api_deadletters__record_id__dismiss_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "record_id",
+            "required": true,
+            "schema": {
+              "title": "Record Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Admin Deadletter Dismiss"
+      }
+    },
+    "/admin/api/deadletters/{record_id}/replay": {
+      "post": {
+        "operationId": "admin_deadletter_replay_admin_api_deadletters__record_id__replay_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "record_id",
+            "required": true,
+            "schema": {
+              "title": "Record Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Admin Deadletter Replay"
       }
     },
     "/admin/api/dedup/clean": {
@@ -8165,7 +8302,7 @@
     },
     "/admin/api/hdhive/checkin/job": {
       "get": {
-        "description": "最近一次「全部签到」后台任务的进度。",
+        "description": "最近一次「全部签到」后台任务的进度。这个进程里没跑过时读 KV 里上一轮的，重启前没跑完的报「被中断」。",
         "operationId": "admin_hdhive_checkin_job_admin_api_hdhive_checkin_job_get",
         "responses": {
           "200": {
@@ -13073,7 +13210,7 @@
     },
     "/cd2/task": {
       "post": {
-        "description": "CD2 task status webhook (optional).\n\nThis endpoint is safe to leave enabled even if CD2 doesn't support callbacks.\nIf you configure a secret, you can require it via header `X-CD2-Token` or query `token`.\nPayload best-effort supports:\n  {task_id|id, status|state, progress, error|message, result_paths}",
+        "description": "Task status callback for user scripts (optional).\n\nCloudDrive2 never calls this itself; task status comes from the background poller. A callback must carry the\nconfigured secret via header `X-CD2-Token` or query `token`; with no secret configured every call gets 403.\nPayload best-effort supports:\n  {task_id|id, status|state, progress, error|message, result_paths}",
         "operationId": "cd2_task_webhook_cd2_task_post",
         "responses": {
           "200": {

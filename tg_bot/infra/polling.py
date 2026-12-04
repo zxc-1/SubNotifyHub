@@ -405,7 +405,7 @@ def _should_retry_update(runtime: _PollingRuntime, uid: int, error: httpx.HTTPEr
     return count < 3
 
 
-async def _record_failed_update_and_notify(
+async def record_failed_update_and_notify(
     *,
     token: str,
     uid: int,
@@ -413,6 +413,7 @@ async def _record_failed_update_and_notify(
     error: str,
     trace: str,
 ) -> None:
+    """update 处理失败、不再重试时调用：写进失败表，并回发消息的人一句「处理失败」。轮询和 webhook 共用。"""
     try:
         await asyncio.to_thread(_tgdb_init)
         chat_id = _extract_chat_id_from_update(upd)
@@ -455,7 +456,7 @@ async def _process_single_update(runtime: _PollingRuntime, token: str, upd: Dict
         trace = traceback.format_exc()
         error = f"{type(e).__name__}: {e}"
 
-    await _record_failed_update_and_notify(token=token, uid=uid, upd=upd, error=error, trace=trace)
+    await record_failed_update_and_notify(token=token, uid=uid, upd=upd, error=error, trace=trace)
     _advance_offset(runtime, uid)
     return True
 

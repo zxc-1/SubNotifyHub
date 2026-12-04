@@ -41,6 +41,11 @@ _LOG_WEBHOOK_RETRY = (
     "建议：检查本机到 api.telegram.org 的网络/代理和 TG_BOT_TOKEN"
 )
 
+# 没配 token 时 setWebhook 必然失败，重试也没用：只记一条说明，不排后台重试（以前每 5 分钟一条告警）
+_LOG_WEBHOOK_NO_TOKEN = (
+    "ℹ️ Telegram Webhook 没登记上：没配 TG_BOT_TOKEN，不自动重试 webhook 登记。建议：配好 TG_BOT_TOKEN 后重新保存 TG 配置（保存时会重新登记）"
+)
+
 _LOG_WEBHOOK_RETRY_UNAVAILABLE = (
     "⚠️ Telegram Webhook 暂时没登记上：{reason}。没能安排后台重试（服务可能正在退出），不再自动重试。建议：服务正常运行后重新保存 TG 配置或重启服务"
 )
@@ -281,12 +286,27 @@ def _warn_retry(failure: _RetryableFailure, *, failures: int, delay: float) -> N
     )
 
 
+def _has_token() -> bool:
+    try:
+        return bool(str(getattr(get_settings(), "TG_BOT_TOKEN", "") or "").strip())
+    except (AttributeError, RuntimeError) as e:
+        biz.detail("ℹ️ 读取 TG_BOT_TOKEN 失败：按没配 token 处理，不安排 webhook 登记重试。", exc=e)
+        return False
+
+
+def _note_no_token(failure: _RetryableFailure) -> None:
+    biz.info(_LOG_WEBHOOK_NO_TOKEN, stage="tg_webhook", 地址=failure.log_url, 原因="webhook_register_no_token")
+
+
 async def _retry_loop(failures: int, delay: float) -> None:
-    """后台重试，直到登记成功、Telegram 明确拒绝，或者配置已经不需要 webhook 了。每次都按当时的配置重新拼参数。"""
+    """后台重试，直到登记成功、Telegram 明确拒绝、token 被删掉，或者配置已经不需要 webhook 了。每次都按当时的配置重新拼参数。"""
     while True:
         await _sleep(delay)
         failure = await _register_webhook_once()
         if failure is None:
+            return
+        if not _has_token():
+            _note_no_token(failure)
             return
         failures += 1
         delay = _retry_delay(failures)
@@ -295,6 +315,9 @@ async def _retry_loop(failures: int, delay: float) -> None:
 
 async def _start_retry_loop(failure: _RetryableFailure) -> None:
     global _retry_task
+    if not _has_token():
+        _note_no_token(failure)
+        return
     delay = _retry_delay(1)
     coro = _retry_loop(1, delay)
     name = "tg_webhook_register_retry"
@@ -329,6 +352,7 @@ async def ensure_webhook() -> None:
     - If Telegram is temporarily unavailable (no response, 429, 5xx), keeps retrying in the
       background (10s, doubling, capped at 5 min) until it succeeds. The next ensure/delete call
       supersedes the pending retry; app shutdown cancels it via the task registry.
+    - Without TG_BOT_TOKEN the one attempt cannot succeed: logs a single note, no background retry.
     """
     _cancel_pending_retry()
     failure = await _register_webhook_once()

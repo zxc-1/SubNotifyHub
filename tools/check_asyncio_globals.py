@@ -163,11 +163,12 @@ def scan_file(path: Path) -> list[Finding]:
 def iter_py_files(root: Path, *, exclude_dirs: set[str]) -> list[Path]:
     out: list[Path] = []
     for p in root.rglob("*.py"):
-        # Skip hidden and excluded directories
-        parts = set(p.parts)
-        if any(part.startswith(".") for part in p.parts):
+        # Skip hidden and excluded directories. Only look below the scan root:
+        # a repo checked out under .worktrees/ must not lose every file to its parent directory.
+        rel_parts = p.relative_to(root).parts
+        if any(part.startswith(".") for part in rel_parts):
             continue
-        if parts & exclude_dirs:
+        if set(rel_parts) & exclude_dirs:
             continue
         out.append(p)
     return out

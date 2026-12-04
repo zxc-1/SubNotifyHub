@@ -210,11 +210,11 @@ async def tg_call_json(  # noqa: C901  # modularity: ignore
       - None: hard failure (httpx error, unexpected exception)
 
     Methods that post a new message (:func:`is_tg_send_method`) never resend once the
-    request may have reached Telegram. They retry only on 429 and on connect-phase
-    failures (``core.telegram_errors.TG_NOT_SENT_EXC``). Their failures always come
+    request may have reached Telegram. They retry only on 429 and on failures before the
+    request was fully written (``core.telegram_errors.TG_NOT_SENT_EXC``). Their failures always come
     back as a dict with ``ok`` False and ``_status`` (0 for network errors):
-      - 5xx / read, write or protocol failure: ``_delivery_unknown`` True, no retry
-      - connect-phase retries exhausted: ``_not_sent`` True
+      - 5xx / read failure, write timeout or protocol failure: ``_delivery_unknown`` True, no retry
+      - not-sent retries exhausted: ``_not_sent`` True
 
     When ``parse_mode_fallback`` is enabled and Telegram returns an entity parse error,
     we retry once with ``parse_mode`` removed.
@@ -375,7 +375,7 @@ async def tg_call_json(  # noqa: C901  # modularity: ignore
             return {"ok": False, "description": desc, "_status": status_code}
 
         except _RETRYABLE_EXC as exc:
-            # 发消息类接口只有「连接都没建起来」才重试；读/写阶段失败时请求可能已经到了 Telegram。
+            # 发消息类接口只有请求肯定没发出去（TG_NOT_SENT_EXC：没建起连接、请求没写完）才重试；其余读/写阶段失败时请求可能已经到了 Telegram。
             if send_once and not isinstance(exc, TG_NOT_SENT_EXC):
                 return _delivery_unknown_result(method, log_ctx, status_code=0, data_json={}, desc=_exc_desc(exc), error=type(exc).__name__)
             if attempt < (attempts - 1):

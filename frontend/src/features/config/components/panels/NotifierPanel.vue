@@ -15,6 +15,7 @@ import CfgNote from '../CfgNote.vue'
 import CfgHero from '../CfgHero.vue'
 import BrandLogo from '@/components/BrandLogo.vue'
 import SwitchTrack from '../SwitchTrack.vue'
+import DeadletterInbox from '../DeadletterInbox.vue'
 import { useConfigStore } from '../../store'
 import { formatSeconds } from '../../probe'
 import { ICON } from '../../icons'
@@ -173,6 +174,7 @@ const worstWait = computed(() => {
 // 自检结果只用状态胶囊表达：链路已经按表单值列出渠道和队列，再列一遍「保存时」的值是重复信息；
 // 表单改过之后胶囊会变成「配置已修改，需重新测试」。
 async function onTest(): Promise<void> {
+  const before = { ...store.services.notifier }
   store.setServiceState('notifier', { status: 'loading' })
   const t0 = performance.now()
   try {
@@ -183,6 +185,7 @@ async function onTest(): Promise<void> {
     store.setServiceState('notifier', { status: 'ok', latency_ms: ms, message: summary })
     toast.success(`通知器组装通过 · ${summary}${data?.dry_run ? '（演练模式）' : ''}`)
   } catch (err) {
+    if (store.restoreIfTestCancelled('notifier', before, err)) return
     const msg = err instanceof Error ? err.message : '自检失败'
     store.setServiceState('notifier', { status: 'err', message: msg })
     toast.error(`通知器自检失败：${msg}`)
@@ -472,6 +475,8 @@ async function onTest(): Promise<void> {
             />
           </div>
         </div>
+
+        <DeadletterInbox />
       </section>
     </div>
   </article>
