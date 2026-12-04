@@ -4,11 +4,13 @@ import time
 import uuid
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
+from urllib.parse import urlsplit
 
 from core.logging import get_biz_logger
 from core.stage_timer import StageTimer
 from ports.tg_bot_api import tg_send_message
 from tg_bot.app.handlers_cloud115 import run_cloud115_offline_submit
+from tg_bot.app.handlers_misc import handle_http_other_summary
 from tg_bot.app.handlers_share import handle_plain_text_pending_password, prepare_pending_password_assist, run_share_urls
 from tg_bot.app.parse_urls import resolve_telegra_and_normalize_url_sets as _resolve_telegra_and_normalize_url_sets_owner
 from tg_bot.app.type_decision import summarize_action_types as _summarize_action_types_owner
@@ -225,6 +227,34 @@ async def _handle_empty_route(*, chat_id: int, user_id: int, chat_type: str, rou
         )
 
     if had_http_other and not route_ctx.http_other_urls:
+        return
+
+    torrent_urls = []
+    for url in route_ctx.http_other_urls:
+        try:
+            is_torrent = urlsplit(url).path.lower().endswith(".torrent")
+        except ValueError:
+            biz.warn_once(
+                "⚠️ 网页链接格式无效：已跳过该链接，其余链接继续处理。建议：检查链接格式后重新发送。",
+                key="url_route:invalid_torrent_url",
+                stage="url_route",
+                reason="ValueError",
+            )
+            continue
+        if is_torrent:
+            torrent_urls.append(url)
+    if torrent_urls:
+        await handle_http_other_summary(
+            chat_id=chat_id,
+            user_id=user_id,
+            share_urls=[],
+            http_other_urls=torrent_urls,
+            http_other_ctx=route_ctx.ctx_map,
+            tmdb_id=route_ctx.tmdb_id,
+            season=route_ctx.season,
+            hint_text=route_ctx.hint_text,
+            wp_path_id=_resolve_wp_override(route_ctx),
+        )
         return
 
     message = "⚠️ 仅检测到网页链接，未发现 115/离线/HDhive；请粘贴真实 115 分享或 magnet/ed2k。"

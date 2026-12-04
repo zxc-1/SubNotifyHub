@@ -601,6 +601,21 @@ async def process_http_other_callback(cb: Dict[str, Any]) -> None:  # noqa: C901
                 await tg_answer_callback(cbid, "未选择任何链接")
                 return
 
+            wp_override = meta.get("wp_path_id")
+            try:
+                ask_each = await asyncio.to_thread(get_lixian_dir_pick_mode, int(user_id)) == "ask"
+            except Exception as e:
+                _warn_http_other(
+                    "⚠️ 获取离线目录选择模式失败：本次未提交，保留选择清单。建议：检查数据库状态后重试。",
+                    site="http_other.usecase.process_http_other_callback.commit.directory_mode",
+                    reason="directory_mode_unavailable",
+                    exc=e,
+                    chat_id=chat_id,
+                    user_id=user_id,
+                )
+                await tg_answer_callback(cbid, "无法读取目录设置，本次未提交，请稍后重试")
+                return
+
             await tg_answer_callback(cbid, "已提交")
 
             # Turn the current message into the "processing" message.
@@ -616,16 +631,6 @@ async def process_http_other_callback(cb: Dict[str, Any]) -> None:  # noqa: C901
                     message_id=message_id,
                 )
                 pass
-
-            # Respect dir= override when present.
-            wp_override = meta.get("wp_path_id")
-
-            # Mode: ask directory each time (TG only; no UI)
-            try:
-                ask_each = await asyncio.to_thread(get_lixian_dir_pick_mode, int(user_id)) == "ask"
-            except (RuntimeError, ValueError) as e:
-                biz.detail("获取离线目录选择模式失败，使用默认值", user_id=user_id, 原因=type(e).__name__)
-                ask_each = False
 
             # Delete session now (avoid double-submit)
             SESSION_MANAGER.pop(_H_SCOPE, tok)

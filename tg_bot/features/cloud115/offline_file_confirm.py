@@ -138,15 +138,15 @@ def _kb_disabled() -> dict:
     return {"inline_keyboard": []}
 
 
-async def _should_ask_each_dir(user_id: int) -> bool:
+async def _should_ask_each_dir(user_id: int) -> bool | None:
     try:
         return await asyncio.to_thread(get_lixian_dir_pick_mode, int(user_id)) == "ask"
-    except (ValueError, TypeError, KeyError, OSError):
-        biz.detail(
-            "ℹ️ 获取离线目录选择模式失败：将按默认目录直接提交。可能原因：数据库不可用或数据格式异常。影响：本次不会弹出目录选择",
+    except Exception:
+        biz.warn_once(
+            "⚠️ 获取离线目录选择模式失败：本次未提交到 115。建议：检查数据库状态后重试。",
             exc_info=True,
         )
-        return False
+        return None
 
 
 def _load_offline_flow_timeout() -> float:
@@ -195,6 +195,13 @@ async def _submit_offline_with_placeholder(*, chat_id: int, user_id: int, urls: 
 
     # Mode: ask directory every time
     ask_each = await _should_ask_each_dir(user_id)
+    if ask_each is None:
+        await _render_submit_receipt(
+            chat_id=chat_id,
+            message_id=message_id,
+            first=TgOutMessage.plain("❌ 无法读取离线目录设置，本次未提交到 115。请稍后重新发送文件；如持续失败，请联系管理员检查数据库。"),
+        )
+        return
 
     if ask_each:
         from tg_bot.features.cloud115.offdir_picker import start_offdir_picker
