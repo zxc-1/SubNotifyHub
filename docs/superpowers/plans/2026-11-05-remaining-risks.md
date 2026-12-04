@@ -123,7 +123,7 @@ main 后来又合了 #320～#333（NSFW 页面、#332 热榜可靠性、#333 Med
 12-04 合完 #333 以后补验：配置页「错误」一栏显示 Telegram 的拒绝原因 `Telegram sendMessage failed: Bad Request: chat not found`，补发成功。
 部分送达只用假 Telegram 测过，没在真实机器人上复现。）
 
-- CD2 两种投递模式、任务被清出离线列表时先核对目录（80d66a58）：只有单测和协议层测试，没连真实 CD2。
+- CD2：11-08～10 在本机 CloudDrive2 1.1.3（挂 115open）上实测过两种模式的投递、「测试 CD2」的四种目录情况、重复投递、API Token 带根目录（修复见 54fa7419、aa56190b、fa156bd3）。任务被清出离线列表后去保存目录按任务名找回文件（80d66a58）只验到「列表里查不到时报 not_found」：测试磁力 4 分钟没下完，按名字找到文件那一步没在真实 CD2 上走通，只有单测。
 - TG webhook 的 `secret_token`、登记失败后台重试：没对真实机器人调过 `setWebhook`。
 - HDHive 签到排队、进度落盘：没用真实账号跑。
 - MediaHelp 登录的几种失败（429、5xx、连不上、token 没写进 `.env`）：只对假服务测过。
