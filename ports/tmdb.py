@@ -53,3 +53,7 @@ class TmdbGateway(Protocol):
     # Backward-compatible escape hatch.
     # Prefer the semantic methods above in new code.
     async def get_json(self, path: str, *, params: Mapping[str, Any] | None = None) -> dict[str, Any] | None: ...
+
+    async def configuration_list(self, name: str) -> list[dict[str, Any]] | None:
+        """Read the fixed languages or countries configuration list."""
+        ...
