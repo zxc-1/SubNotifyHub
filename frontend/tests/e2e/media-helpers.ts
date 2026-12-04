@@ -132,14 +132,16 @@ export async function mockNativeMedia(
 
   function listJobs(url: URL) {
     const view = url.searchParams.get('view') ?? 'created'
-    const state = url.searchParams.get('state')
+    // 和后端一样，state 可以是逗号分隔的多个状态（B6）
+    const states = url.searchParams.get('state')?.split(',') ?? null
+    const inStates = (job: JobView) => !states || states.includes(job.state)
     const now = Date.now()
     const items = [...mock.jobs.values()].filter((job) => {
-      if (view === 'history') return TERMINAL.has(job.state) && (!state || job.state === state)
+      if (view === 'history') return TERMINAL.has(job.state) && inStates(job)
       const waiting = job.state === 'queued' || job.state === 'waiting_retry'
       if (view === 'queue') return waiting && Date.parse(job.available_at) <= now
       if (view === 'delayed') return waiting && Date.parse(job.available_at) > now
-      return !state || job.state === state
+      return inStates(job)
     })
     return { items, next_cursor: null, total: null }
   }

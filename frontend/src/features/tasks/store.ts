@@ -33,7 +33,7 @@ export type ExternalEngine = 'rapid' | 'dedup'
 export type ExternalTask = TaskCenterRapidTask | TaskCenterDedupTask
 export type JobAction = 'cancel' | 'retry' | 'resume' | 'priority'
 
-/** 「进行中」和「需要处理」各自要查的状态；B6 支持逗号分隔后各合成一次请求 */
+/** 「进行中」和「需要处理」各自要查的状态；各用逗号分隔的多个状态合成一次请求（B6） */
 const ACTIVE_STATES: readonly string[] = [
   'running',
   'waiting_external',
@@ -42,10 +42,16 @@ const ACTIVE_STATES: readonly string[] = [
 ]
 const ATTENTION_STATES: readonly string[] = ['waiting_review', 'failed', 'partial_success']
 const LANE_LIMIT = 50
+/**
+ * 「需要处理」三种状态共用一页、按创建时间倒序，72 小时窗口又只能在前端筛；失败会越积越多，
+ * 用后端允许的最大页，免得待人工确认的任务被一堆更新的失败挤出这一页。
+ */
+const ATTENTION_LIMIT = 200
 const BOARD_QUERIES: readonly JobsQuery[] = [
-  ...[...ACTIVE_STATES, ...ATTENTION_STATES].map((state) => ({ view: 'created' as const, state })),
-  { view: 'queue' },
-  { view: 'delayed' },
+  { view: 'created', state: ACTIVE_STATES.join(','), limit: LANE_LIMIT },
+  { view: 'created', state: ATTENTION_STATES.join(','), limit: ATTENTION_LIMIT },
+  { view: 'queue', limit: LANE_LIMIT },
+  { view: 'delayed', limit: LANE_LIMIT },
 ]
 export const ENGINE_LIMIT = 20
 /** 失败、部分完成超过 72 小时就只留在历史里，不再占「需要处理」 */
@@ -189,9 +195,7 @@ export const useTasksStore = defineStore('tasks', () => {
     clock.value = Date.now()
     const side = Promise.all([loadHealth(), loadEngine('rapid'), loadEngine('dedup')])
     try {
-      const pages = await Promise.all(
-        BOARD_QUERIES.map((query) => net.jobs({ limit: LANE_LIMIT, ...query })),
-      )
+      const pages = await Promise.all(BOARD_QUERIES.map((query) => net.jobs(query)))
       replaceBoard(
         pages.flatMap((p) => p.items),
         since,

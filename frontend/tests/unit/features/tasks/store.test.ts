@@ -77,28 +77,31 @@ const { writeKey } = await import('@/features/tasks/writeKeys')
 const { ApiError } = await import('@/api/errors')
 const { cooldownLeft, _resetCooldownsForTest } = await import('@/api/media/cooldown')
 
+// 看板一共四个请求：「进行中」「需要处理」各用逗号分隔的多个状态合成一次（B6），排队、延后各一次
 const BOARD_QUERIES = [
-  'cancel_requested',
+  'cancel_requested,reconciling,running,waiting_external',
   'delayed',
-  'failed',
-  'partial_success',
+  'failed,partial_success,waiting_review',
   'queue',
-  'reconciling',
-  'running',
-  'waiting_external',
-  'waiting_review',
 ]
 
 function page(items: JobView[], extra: Record<string, unknown> = {}) {
   return { items, next_cursor: null, total: null, ...extra }
 }
 
-/** 按状态（或 view）返回任务列表；cursors 给哪个列表带 event_cursor */
+/**
+ * 按状态（或 view）返回任务列表；state 可以是逗号分隔的多个状态，返回各状态任务的并集。
+ * cursors 给哪个状态带 event_cursor：合成的请求里有这个状态，这一页就带它。
+ */
 function serve(byState: Record<string, JobView[]>, cursors: Record<string, number> = {}) {
   net.jobs.mockImplementation(async (q: { view?: string; state?: string }) => {
-    const key = q.state ?? q.view ?? ''
-    const extra = cursors[key] !== undefined ? { event_cursor: cursors[key] } : {}
-    return page(byState[key] ?? [], extra)
+    const keys = q.state ? q.state.split(',') : [q.view ?? '']
+    const cursor = keys.map((key) => cursors[key]).find((c) => c !== undefined)
+    const extra = cursor !== undefined ? { event_cursor: cursor } : {}
+    return page(
+      keys.flatMap((key) => byState[key] ?? []),
+      extra,
+    )
   })
 }
 
@@ -155,8 +158,13 @@ describe('任务中心 store', () => {
     const store = useTasksStore()
     await store.loadBoard()
 
-    const queried = net.jobs.mock.calls.map(([q]) => q.state ?? q.view).sort()
+    const queried = net.jobs.mock.calls
+      .map(([q]) => q.state?.split(',').sort().join(',') ?? q.view)
+      .sort()
     expect(queried).toEqual(BOARD_QUERIES)
+    // 「需要处理」三种状态共用一页：用后端允许的最大页，免得待确认的被更新的失败挤出去
+    const attentionQuery = net.jobs.mock.calls.find(([q]) => q.state?.includes('waiting_review'))
+    expect(attentionQuery?.[0].limit).toBe(200)
     const attention = store.lanes.attention.map((j) => j.job_id).sort()
     expect(attention).toEqual(['fresh-fail', 'review', 'unsure'])
     expect(store.lanes.running.map((j) => j.job_id)).toEqual(['run'])
