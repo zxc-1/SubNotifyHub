@@ -185,6 +185,10 @@ _PROCESS_GUARD_RESETS = (
     ("admin.routes_auth", "reset_admin_login_limiter"),
     ("core.webhook_security", "reset_proxy_header_hint"),
     ("tg_bot.app.unauthorized_notice", "reset_unauthorized_notice"),
+    # 按钮「已处理」记录：前一个测试提交 / 取消过的 token（常用同一个 "tok"）会让后一个测试的过期分支变成「已处理」
+    ("tg_bot.common.session_manager", "reset_handled_sessions"),
+    ("tg_bot.features.share.callbacks", "reset_handled_choices"),
+    ("tg_bot.features.cloud115.dedup", "reset_handled_prompts"),
 )
 
 

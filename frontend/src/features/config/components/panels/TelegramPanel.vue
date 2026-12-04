@@ -180,6 +180,7 @@ async function onTest(): Promise<void> {
     store.setServiceState('telegram', { status: 'warn', message: '未配置 TG_BOT_TOKEN' })
     return
   }
+  const before = { ...store.services.telegram }
   store.setServiceState('telegram', { status: 'loading' })
   const t0 = performance.now()
   const usable = !isPhantom(formToken) ? formToken : ''
@@ -201,6 +202,7 @@ async function onTest(): Promise<void> {
     })
     toast.success(`Telegram 连接成功 · ${uname}`)
   } catch (err) {
+    if (store.restoreIfTestCancelled('telegram', before, err)) return
     const msg = err instanceof Error ? err.message : '测试失败'
     store.setServiceState('telegram', { status: 'err', message: msg })
     toast.error(`Telegram 测试失败：${msg}`)

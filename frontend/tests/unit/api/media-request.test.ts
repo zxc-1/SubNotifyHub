@@ -65,7 +65,17 @@ describe('写请求意图', () => {
   })
 
   it('请求头带幂等键，切路由不取消，成功后状态为 accepted', async () => {
-    fetchMock.mockResolvedValueOnce(ok({ job_id: 'job_1', state: 'queued' }, 202))
+    // 假 fetch 要听 abort：不听的话请求被取消也照样返回成功，测不出切路由取消了写请求
+    fetchMock.mockImplementationOnce(
+      (_url: string, init?: RequestInit) =>
+        new Promise<Response>((resolve, reject) => {
+          const signal = init?.signal as AbortSignal
+          signal.addEventListener('abort', () =>
+            reject(new DOMException(String(signal.reason), 'AbortError')),
+          )
+          setTimeout(() => resolve(ok({ job_id: 'job_1', state: 'queued' }, 202)), 0)
+        }),
+    )
     const intent = createIntent({
       method: 'POST',
       path: '/api/media/jobs/job_1/cancel',

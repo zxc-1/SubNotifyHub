@@ -47,6 +47,22 @@ test.describe('admin_config 业务流程', () => {
     await expect(page.getByText(/已保存\s*2\s*处变更/)).toBeVisible()
   })
 
+  test('滚到底时左侧服务列表不会被顶到顶栏下面', async ({ page }) => {
+    // 列表 sticky 在顶栏下方；它的最大高度没扣掉页面底部留白时，滚到底会被往上顶，工具条钻到顶栏下
+    await page.setViewportSize({ width: 1280, height: 600 })
+    await authAndMock(page)
+    await page.goto('/admin/config', { waitUntil: 'domcontentloaded' })
+    const rail = page.locator('.service-rail')
+    await expect(rail).toBeVisible({ timeout: 10_000 })
+    await page.locator('button.service-card[data-service="notifier"]').click()
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0)
+    const topbar = await page.locator('.topbar').boundingBox()
+    const box = await rail.boundingBox()
+    expect(box!.y).toBeGreaterThanOrEqual(topbar!.y + topbar!.height)
+    expect(box!.y + box!.height).toBeLessThanOrEqual(600)
+  })
+
   test('左侧服务列表渲染 10 个服务，顶部工具条提供重载/导入/导出', async ({ page }) => {
     await authAndMock(page)
     await page.goto('/admin/config', { waitUntil: 'domcontentloaded' })

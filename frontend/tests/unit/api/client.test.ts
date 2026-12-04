@@ -164,32 +164,47 @@ describe('ApiClient', () => {
     await expect(p2).rejects.toBeInstanceOf(AbortError)
   })
 
-  it('abortInflight 不取消带 detached 的请求（写请求切路由后结果不能变成未知）', async () => {
-    const captured: AbortSignal[] = []
-    const resolvers: Array<(r: Response) => void> = []
+  // 写操作在后端开始执行后就撤不回了：前端放弃只会丢掉结果，所以离开页面时不取消它
+  it('keepOnLeave 的请求不受 abortInflight 影响，照常拿到结果', async () => {
+    const pending: Array<{ signal: AbortSignal; resolve: (r: Response) => void }> = []
     fetchMock.mockImplementation(
       (_url: string, init?: RequestInit) =>
         new Promise<Response>((resolve, reject) => {
           const signal = init?.signal as AbortSignal
-          captured.push(signal)
-          resolvers.push(resolve)
+          pending.push({ signal, resolve })
           signal.addEventListener('abort', () =>
             reject(new DOMException(String(signal.reason), 'AbortError')),
           )
         }),
     )
-
     const api = new ApiClient()
-    const normal = api.get('/a')
-    const write = api.post('/b', { x: 1 }, { detached: true })
+    const read = api.get('/read')
+    const write = api.post('/write', { a: 1 }, { keepOnLeave: true })
 
     api.abortInflight('route-change')
 
-    expect(captured[0].aborted).toBe(true)
-    expect(captured[1].aborted).toBe(false)
-    await expect(normal).rejects.toBeInstanceOf(AbortError)
-    resolvers[1](jsonResponse({ success: true, data: { ok: 1 } }))
-    await expect(write).resolves.toEqual({ ok: 1 })
+    await expect(read).rejects.toBeInstanceOf(AbortError)
+    expect(pending[1]?.signal.aborted).toBe(false)
+    pending[1]?.resolve(jsonResponse({ success: true, data: { saved: 1 } }))
+    await expect(write).resolves.toEqual({ saved: 1 })
+  })
+
+  it('keepOnLeave 的请求仍然会超时，也仍然听调用方传入的 signal', async () => {
+    fetchMock.mockImplementation(
+      (_url: string, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          ;(init?.signal as AbortSignal).addEventListener('abort', () =>
+            reject(new DOMException('aborted', 'AbortError')),
+          )
+        }),
+    )
+    const api = new ApiClient({ timeoutMs: 5 })
+    await expect(api.post('/slow', {}, { keepOnLeave: true })).rejects.toBeInstanceOf(TimeoutError)
+
+    const external = new AbortController()
+    const p = new ApiClient().post('/stop', {}, { keepOnLeave: true, signal: external.signal })
+    external.abort()
+    await expect(p).rejects.toBeInstanceOf(AbortError)
   })
 
   it('GET 缓存命中时不再发起 fetch', async () => {

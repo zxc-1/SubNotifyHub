@@ -16,16 +16,21 @@ import pytest
 import pytest_asyncio
 
 from core.task_registry import TaskRegistry
+from core.webhook_security import tg_webhook_secret_token
 from ports import task_registry as task_registry_port
 from tg_bot.infra import webhook_setup
 
 _SECRET = "Zq9-webhook-secret-7f3a"
+_TOKEN = "123456:synthetic-bot-token"
 _URL = f"https://bot.example.test/tg/webhook/{_SECRET}"
+# 配了 TG_BOT_TOKEN 时 setWebhook 带上 secret_token（入站按它校验）
+_PAYLOAD = {"url": _URL, "secret_token": tg_webhook_secret_token(_TOKEN, _SECRET)}
 _START = 1_800_000_000.0
 
 
 def _settings(**overrides: Any) -> SimpleNamespace:
     values: dict[str, Any] = {
+        "TG_BOT_TOKEN": _TOKEN,
         "TG_BOT_MODE": "webhook",
         "TG_BOT_INBOUND_ENABLED": True,
         "TG_BOT_WEBHOOK_URL": "",
@@ -138,7 +143,7 @@ async def test_startup_failure_keeps_retrying_with_capped_backoff_until_register
         await _wait_retry_done()
 
     assert fake.methods == ["setWebhook"] * 8
-    assert all(payload == {"url": _URL} for _method, payload in fake.calls)
+    assert all(payload == _PAYLOAD for _method, payload in fake.calls)
     delays = [10, 20, 40, 80, 160, 300, 300]
     assert env.clock.sleeps == delays
     warnings = [r for r in records if r.levelno == logging.WARNING]
@@ -263,7 +268,7 @@ async def test_saving_tg_config_again_supersedes_pending_retry(env, monkeypatch:
     await asyncio.wait([stale], timeout=2)
 
     assert stale.cancelled()
-    assert fake.calls == [("setWebhook", {"url": _URL}), ("setWebhook", {"url": "https://new.example.test/hook"})]
+    assert fake.calls == [("setWebhook", _PAYLOAD), ("setWebhook", {"url": "https://new.example.test/hook"})]
     assert webhook_setup._retry_task is None
 
 
@@ -294,7 +299,7 @@ async def test_each_retry_uses_current_settings(env, monkeypatch: pytest.MonkeyP
     env.holder.settings = _settings(TG_BOT_WEBHOOK_URL="https://moved.example.test/hook", TG_BOT_WEBHOOK_SECRET="")
     await _wait_retry_done()
 
-    assert fake.calls == [("setWebhook", {"url": _URL}), ("setWebhook", {"url": "https://moved.example.test/hook"})]
+    assert fake.calls == [("setWebhook", _PAYLOAD), ("setWebhook", {"url": "https://moved.example.test/hook"})]
 
 
 @pytest.mark.asyncio
@@ -311,3 +316,42 @@ async def test_retry_stops_quietly_once_webhook_mode_is_off(env, monkeypatch: py
     assert env.clock.sleeps == [10]
     warnings = [r.getMessage() for r in records if r.levelno == logging.WARNING]
     assert len(warnings) == 1, warnings
+
+
+def _no_token_notes(records: list[logging.LogRecord]) -> list[str]:
+    return [r.getMessage() for r in records if "没配 TG_BOT_TOKEN" in r.getMessage()]
+
+
+@pytest.mark.asyncio
+async def test_without_a_token_registration_is_tried_once_and_not_retried(env, monkeypatch: pytest.MonkeyPatch) -> None:
+    # 没配 token 时 setWebhook 必然失败：以前每 5 分钟重试一次、每次一条告警；现在只记一条说明，不排后台重试
+    env.holder.settings = _settings(TG_BOT_TOKEN="")
+    fake = _FakeTelegram(None)
+    monkeypatch.setattr(webhook_setup, "tg_call_json", fake)
+
+    with _capture() as records:
+        await webhook_setup.ensure_webhook()
+
+    assert fake.methods == ["setWebhook"]
+    assert webhook_setup._retry_task is None
+    assert env.clock.sleeps == []
+    assert [r for r in records if r.levelno >= logging.WARNING] == []
+    notes = _no_token_notes(records)
+    assert len(notes) == 1, [r.getMessage() for r in records]
+    assert "不自动重试" in notes[0]
+    assert all(_SECRET not in _text(r) for r in records)
+
+
+@pytest.mark.asyncio
+async def test_retry_stops_once_the_token_is_removed(env, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = _FakeTelegram(None, None, None)
+    monkeypatch.setattr(webhook_setup, "tg_call_json", fake)
+
+    with _capture() as records:
+        await webhook_setup.ensure_webhook()
+        env.holder.settings = _settings(TG_BOT_TOKEN="")
+        await _wait_retry_done()
+
+    assert fake.methods == ["setWebhook", "setWebhook"]
+    assert env.clock.sleeps == [10]
+    assert len(_no_token_notes(records)) == 1

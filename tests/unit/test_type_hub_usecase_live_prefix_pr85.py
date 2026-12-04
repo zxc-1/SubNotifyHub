@@ -122,16 +122,24 @@ def _build_session_manager_module(
         del touch
         return session_items.get(token)
 
+    handled: set[str] = set()
+
     def _pop(_scope, token):
         popped_tokens.append(token)
-        return session_items.pop(token, None)
+        item = session_items.pop(token, None)
+        if item is not None:
+            handled.add(token)
+        return item
 
+    # 和真实 SessionManager 一样：pop 真删掉了会话才算已处理
     return _make_module(
         "tg_bot.common.session_manager",
+        HANDLED_TEXT="已处理过，无需再点",
         SESSION_MANAGER=SimpleNamespace(
             create=_create,
             get_item=_get_item,
             pop=_pop,
+            was_handled=lambda _scope, token: token in handled,
             cleanup=lambda: None,
         ),
     )

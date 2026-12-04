@@ -100,11 +100,15 @@ def proxy_header_hint_text(hint: dict[str, str]) -> str:
     peer, header = hint["peer"], hint["header"]
     if hint["reason"] == "trust_disabled":
         why = "但没打开「部署在反向代理后面」（WEBHOOK_TRUST_PROXY_HEADERS）"
-        fix = f"打开它，并把 {peer} 填进「可信代理 IP」"
+        fix = f"确认 {peer} 是你的反向代理后打开它，并把 {peer} 填进「可信代理 IP」"
     else:
         why = "但它不在「可信代理 IP」（WEBHOOK_TRUSTED_PROXY_IPS）里"
         fix = f"确认 {peer} 是你的反向代理后，把它填进「可信代理 IP」"
-    return f"来自 {peer} 的请求带了 {header}，看起来服务在反向代理后面，{why}：所有请求都按 {peer} 计来源 IP，IP 白名单和登录限流都按它算。请{fix}"
+    # 只是推测：私网/本机地址带了代理头，多半是反向代理，但也可能是别的客户端自己加的头
+    return (
+        f"来自 {peer} 的请求带了 {header}，可能是从反向代理转进来的（按「私网地址带代理头」推测），{why}："
+        f"如果是，经它转进来的请求都按 {peer} 计来源 IP，IP 白名单和登录限流都按它算。请{fix}"
+    )
 
 
 def _note_untrusted_proxy_headers(request: Request, client_ip: str, settings: Any) -> None:
@@ -173,6 +177,8 @@ def get_remote_ip(request: Request) -> str:
     Security model:
       - If WEBHOOK_TRUST_PROXY_HEADERS is enabled, we ONLY honor X-Forwarded-For / X-Real-IP
         when the immediate peer (request.client.host) is within WEBHOOK_TRUSTED_PROXY_IPS.
+      - X-Forwarded-For is read right to left, skipping trusted proxies; the first untrusted
+        hop is the client. Its leftmost entries come from the client and are never trusted.
       - If the trusted proxy allowlist is empty, we fall back to the socket peer IP and
         log a warning once.
       - X-Forwarded-For is validated in full, then traversed from right to left until
@@ -181,6 +187,8 @@ def get_remote_ip(request: Request) -> str:
         a chain without a client address return "unknown", which fails IP allowlists.
 
     This prevents attackers from spoofing XFF when the service is reachable directly.
+    The docker entrypoint starts uvicorn with --no-proxy-headers, so request.client is the
+    real socket peer and this function is the only place proxy headers are interpreted.
     """
     client_ip = request.client.host if request.client else "unknown"
 

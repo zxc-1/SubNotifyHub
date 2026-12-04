@@ -87,7 +87,7 @@ export async function sendIntent<T>(api: ApiClient, intent: WriteIntent<T>): Pro
   intent.state = 'sending'
   const opts: RequestOptions = {
     headers: { 'Idempotency-Key': intent.key },
-    detached: true,
+    keepOnLeave: true,
     timeoutMs: WRITE_TIMEOUT_MS,
   }
   try {

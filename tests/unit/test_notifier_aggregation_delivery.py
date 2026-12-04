@@ -6,12 +6,17 @@ from types import SimpleNamespace
 
 import pytest
 
+import bootstrap.lifecycle_hooks  # noqa: F401  见下
+import services.runtime.usecases  # noqa: F401  见下
 from core.task_registry import TaskRegistry
 from domain.events import NotificationJob, SourceEvent
 from domain.models import NotificationContent
 from notifier import worker_deadletter
 from notifier.errors import PermanentNotifyError, RetryableNotifyError
 from notifier.notifiers import aggregator
+
+# 上面两个模块（连同它们导入的 notifier.worker 等）在导入时就把 get_settings 绑定到自己的命名空间：
+# 收集阶段先导入，免得第一次导入发生在把 runtime.get_settings 换成假配置的用例里，假配置留给后面的测试文件
 
 
 @pytest.fixture
@@ -628,3 +633,101 @@ async def test_repeated_parent_cancellation_does_not_interrupt_channel_cleanup()
         await asyncio.gather(parent, *children, return_exceptions=True)
     assert parent.cancelled()
     assert set(cleaned) == set(children)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        # 后面一段确定没送达（429、建连失败），但前面的分段已经在群里了：整条重发会重复前面的部分
+        (RetryableNotifyError("synthetic later part unavailable", not_delivered=True), "aggregate_delivery_unknown"),
+        (PermanentNotifyError("synthetic later part rejected"), "aggregate_non_retryable"),
+    ],
+    ids=["later_part_not_delivered", "later_part_rejected"],
+)
+async def test_partly_sent_group_is_not_resent_and_keeps_only_the_rest(settings, caplog, error, reason):
+    from notifier.errors import mark_unsent_remainder
+
+    class Channel:
+        calls = 0
+
+        async def send(self, _content):
+            self.calls += 1
+            raise mark_unsent_remainder(error, text="synthetic second part")
+
+    channel = Channel()
+    notifier = aggregator.AggregatingNotifier(channel)
+    await notifier.send(episode(text="synthetic first part\nsynthetic second part"))
+    await wait_for_flush(notifier)
+
+    assert channel.calls == 1, "前面的分段已经发出去了，不能整条重发"
+    [record] = deadletters(settings)
+    assert record["reason"] == reason
+    assert record["partial_sent"] is True
+    # 恢复格式不变，只有 content 换成剩下的部分；整条成品挪到 original_payload
+    assert record["payload"]["schema"] == record["original_payload"]["schema"] == "notification_content.v1"
+    assert record["payload"]["delivery_id"] == record["original_payload"]["delivery_id"]
+    assert NotificationContent.model_validate(record["payload"]["content"]).text == "synthetic second part"
+    assert record["original_payload"]["content"]["text"] == "synthetic first part\nsynthetic second part"
+    assert any("只发出去了一部分" in r.getMessage() for r in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_group_cancelled_mid_send_after_its_first_part_keeps_only_the_rest(settings):
+    from notifier.errors import mark_unsent_remainder
+
+    started = asyncio.Event()
+
+    class Channel:
+        async def send(self, _content):
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError as cancelled:
+                # 和发送管线一样：被取消时记下剩下的部分，原样往外抛
+                mark_unsent_remainder(cancelled, text="synthetic second part")
+                raise
+
+    notifier = aggregator.AggregatingNotifier(Channel())
+    await notifier.send(episode(text="synthetic first part\nsynthetic second part"))
+    await asyncio.wait_for(started.wait(), timeout=1)
+    await notifier.aclose(timeout=0.01)
+
+    [record] = deadletters(settings)
+    # 正在发的那一段说不准到没到：按送达不明记，补发前先去 TG 核对
+    assert record["reason"] == "aggregate_delivery_unknown"
+    assert record["partial_sent"] is True
+    assert record["payload"]["content"]["text"] == "synthetic second part"
+    assert record["payload"]["failure"]["error_type"] == "RetryableNotifyError"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        # 发送层拼的 Telegram 拒绝原因：配置页靠它看出为什么没发出去（机器人不在群里、格式不对……）
+        ("Telegram sendMessage failed: Bad Request: chat not found", "Telegram sendMessage failed: Bad Request: chat not found"),
+        # 地址里的 bot token 照样遮掉
+        (
+            "Telegram 网络异常：ConnectError: https://api.telegram.org/bot123456:synthetic-bot-secret/sendMessage",
+            "Telegram 网络异常：ConnectError: https://api.telegram.org/bot***/sendMessage",
+        ),
+    ],
+    ids=["rejected", "bot_token_in_url"],
+)
+async def test_telegram_failure_reason_is_kept_for_the_config_page(settings, caplog, message, expected):
+    from core.exceptions.base import ExternalServiceError
+
+    class Channel:
+        async def send(self, _content):
+            raise ExternalServiceError(message)
+
+    notifier = aggregator.AggregatingNotifier(Channel())
+    await notifier.send(episode())
+    await wait_for_flush(notifier)
+
+    [record] = deadletters(settings)
+    assert record["payload"]["failure"]["message"] == expected
+    assert "synthetic-bot-secret" not in json.dumps(record)
+    # 告警里也带上原因，不用再去复现
+    assert any((getattr(r, "kv", None) or {}).get("错误") == expected for r in caplog.records)

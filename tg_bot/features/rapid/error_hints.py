@@ -124,6 +124,8 @@ def build_error_hint(error_code: str | None, *, task_id: str | None = None) -> t
             if category == _CONFIG
             else "请在管理台 115 网盘配置中检查 Cookie，确认目标账号可以使用。"
         )
+        if code == "NATIVE_ACCOUNT_UNAVAILABLE":
+            message = "Rapid 来源账号不可用。请在管理台 Rapid 来源配置中配置该网盘的账号凭据，确认可用后重新发送分享链接。"
         return (f"🔧 {message}\n错误码：{code}", {"inline_keyboard": [_config_button()]})
     if category == _RETIRED:
         return (f"♻️ 历史执行入口已退役。\n请重新发送分享链接，从新入口选择文件或目录。\n错误码：{code}", None)

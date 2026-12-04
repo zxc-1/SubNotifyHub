@@ -7,6 +7,7 @@ import httpx
 import pytest
 
 from forward_bridge import client
+from forward_bridge.auth import MediaHelpLoginOutcome
 
 
 @pytest.mark.asyncio
@@ -38,14 +39,14 @@ async def test_mh_request_retries_when_401_response_close_raises_http_error(monk
     monkeypatch.setattr(client, "mh_abs_url", lambda path: f"http://mediahelp.local{path}")
     monkeypatch.setattr(client, "mediahelp_headers", lambda with_auth=True: {"Authorization": "Bearer fresh" if with_auth else ""})
 
-    async def fake_login_mediahelp(*_args: Any, **_kwargs: Any) -> bool:
-        return True
+    async def fake_login_mediahelp(*_args: Any, **_kwargs: Any) -> MediaHelpLoginOutcome:
+        return MediaHelpLoginOutcome(ok=True)
 
     async def fake_notify_mediahelp(*_args: Any, **_kwargs: Any) -> None:
         return None
 
     monkeypatch.setattr(client, "get_mediahelp_state", lambda: SimpleNamespace(login_username="demo", login_password="secret"))
-    monkeypatch.setattr(client, "login_mediahelp", fake_login_mediahelp)
+    monkeypatch.setattr(client, "relogin_mediahelp", fake_login_mediahelp)
     monkeypatch.setattr(client, "notify_mediahelp", fake_notify_mediahelp)
     monkeypatch.setattr(client, "async_request_with_retry", fake_request_with_retry)
 
@@ -111,10 +112,10 @@ async def test_mh_request_retries_when_401_notify_raises_http_error(monkeypatch:
     async def fake_request_with_retry(*_args: Any, **_kwargs: Any) -> FakeResponse:
         return responses.pop(0)
 
-    async def fake_login_mediahelp(*_args: Any, **_kwargs: Any) -> bool:
+    async def fake_login_mediahelp(*_args: Any, **_kwargs: Any) -> MediaHelpLoginOutcome:
         nonlocal login_calls
         login_calls += 1
-        return True
+        return MediaHelpLoginOutcome(ok=True)
 
     async def fake_notify_mediahelp(event: str, *_args: Any, **_kwargs: Any) -> None:
         notify_events.append(event)
@@ -125,7 +126,7 @@ async def test_mh_request_retries_when_401_notify_raises_http_error(monkeypatch:
     monkeypatch.setattr(client, "mh_abs_url", lambda path: f"http://mediahelp.local{path}")
     monkeypatch.setattr(client, "mediahelp_headers", lambda with_auth=True: {"Authorization": "Bearer fresh"})
     monkeypatch.setattr(client, "get_mediahelp_state", lambda: SimpleNamespace(login_username="demo", login_password="secret"))
-    monkeypatch.setattr(client, "login_mediahelp", fake_login_mediahelp)
+    monkeypatch.setattr(client, "relogin_mediahelp", fake_login_mediahelp)
     monkeypatch.setattr(client, "notify_mediahelp", fake_notify_mediahelp)
     monkeypatch.setattr(client, "async_request_with_retry", fake_request_with_retry)
 
@@ -157,10 +158,10 @@ async def test_mh_request_retries_when_login_success_notify_raises_http_error(mo
     async def fake_request_with_retry(*_args: Any, **_kwargs: Any) -> FakeResponse:
         return responses.pop(0)
 
-    async def fake_login_mediahelp(*_args: Any, **_kwargs: Any) -> bool:
+    async def fake_login_mediahelp(*_args: Any, **_kwargs: Any) -> MediaHelpLoginOutcome:
         nonlocal login_calls
         login_calls += 1
-        return True
+        return MediaHelpLoginOutcome(ok=True)
 
     async def fake_notify_mediahelp(event: str, *_args: Any, **_kwargs: Any) -> None:
         notify_events.append(event)
@@ -171,7 +172,7 @@ async def test_mh_request_retries_when_login_success_notify_raises_http_error(mo
     monkeypatch.setattr(client, "mh_abs_url", lambda path: f"http://mediahelp.local{path}")
     monkeypatch.setattr(client, "mediahelp_headers", lambda with_auth=True: {"Authorization": "Bearer fresh"})
     monkeypatch.setattr(client, "get_mediahelp_state", lambda: SimpleNamespace(login_username="demo", login_password="secret"))
-    monkeypatch.setattr(client, "login_mediahelp", fake_login_mediahelp)
+    monkeypatch.setattr(client, "relogin_mediahelp", fake_login_mediahelp)
     monkeypatch.setattr(client, "notify_mediahelp", fake_notify_mediahelp)
     monkeypatch.setattr(client, "async_request_with_retry", fake_request_with_retry)
 
@@ -205,10 +206,10 @@ async def test_mh_request_returns_original_401_when_login_failed_notify_raises_h
         calls += 1
         return first
 
-    async def fake_login_mediahelp(*_args: Any, **_kwargs: Any) -> bool:
+    async def fake_login_mediahelp(*_args: Any, **_kwargs: Any) -> MediaHelpLoginOutcome:
         nonlocal login_calls
         login_calls += 1
-        return False
+        return MediaHelpLoginOutcome(ok=False)
 
     async def fake_notify_mediahelp(event: str, *_args: Any, **_kwargs: Any) -> None:
         notify_events.append(event)
@@ -219,7 +220,7 @@ async def test_mh_request_returns_original_401_when_login_failed_notify_raises_h
     monkeypatch.setattr(client, "mh_abs_url", lambda path: f"http://mediahelp.local{path}")
     monkeypatch.setattr(client, "mediahelp_headers", lambda with_auth=True: {"Authorization": "Bearer stale"})
     monkeypatch.setattr(client, "get_mediahelp_state", lambda: SimpleNamespace(login_username="demo", login_password="secret"))
-    monkeypatch.setattr(client, "login_mediahelp", fake_login_mediahelp)
+    monkeypatch.setattr(client, "relogin_mediahelp", fake_login_mediahelp)
     monkeypatch.setattr(client, "notify_mediahelp", fake_notify_mediahelp)
     monkeypatch.setattr(client, "async_request_with_retry", fake_request_with_retry)
 

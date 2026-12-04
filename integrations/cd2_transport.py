@@ -153,8 +153,19 @@ async def probe_root(client: Any, path: str = "/") -> dict[str, Any]:
         await asyncio.to_thread(lambda: _first_reply(stub.GetSubFiles(req, metadata=metadata, timeout=timeout)))
     except grpc.RpcError as exc:
         reason = _describe_rpc_error(exc, mode=_resolve_mode(client.cfg), addr=addr, timeout=timeout, path=target)
-        raise core.Cd2Error(reason) from exc
+        raise core.Cd2RpcError(reason, code=_rpc_error_code_name(exc)) from exc
     return {"ok": True, "path": target}
+
+
+async def first_page_names(client: Any, path: str = "/") -> list[str]:
+    """列一次目录，只取首包里的名字（给提示用，不翻页）。"""
+
+    await client.aconnect()
+    stub, metadata, _addr = _rpc_target(client)
+    pb2, _pb2_grpc = core._get_pb2()
+    req = pb2.ListSubFileRequest(path=core.normalize_path(path))
+    reply = await asyncio.to_thread(lambda: _first_reply(stub.GetSubFiles(req, metadata=metadata, timeout=PROBE_TIMEOUT_SEC)))
+    return [str(f.name) for f in getattr(reply, "subFiles", []) or [] if f.name]
 
 
 async def call_rpc(client: Any, rpc_name: str, req: Any) -> Any:

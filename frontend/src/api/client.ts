@@ -27,10 +27,10 @@ export interface RequestOptions {
   headers?: HeadersInit
   timeoutMs?: number
   /**
-   * 不随 abortInflight（切路由）取消。写请求一旦发出，中途取消会让结果变成「不知道成没成」，
-   * 原生媒体后端的写请求一律带上；仍受 signal 和超时控制。
+   * 离开页面时不取消（abortInflight 跳过它）。用于保存、补发这类写操作：请求发出去后后端多半已在执行，
+   * 前端放弃等待撤不回操作，只会丢掉结果、把可能成功的操作报成失败。超时和传入的 signal 照常生效。
    */
-  detached?: boolean
+  keepOnLeave?: boolean
 }
 
 /** 受控上传选项：在标准超时/取消之外额外暴露上传进度回调。 */
@@ -208,7 +208,7 @@ export class ApiClient {
     const timeoutMs = opts.timeoutMs ?? this.opts.timeoutMs ?? 15000
     const controller = new AbortController()
     let timedOut = false
-    if (!opts.detached) this.inflight.add(controller)
+    if (!opts.keepOnLeave) this.inflight.add(controller)
     if (opts.signal) opts.signal.addEventListener('abort', () => controller.abort('external'))
     const timer = window.setTimeout(() => {
       timedOut = true

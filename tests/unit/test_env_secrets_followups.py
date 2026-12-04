@@ -396,3 +396,68 @@ def test_tool_points_out_ciphertext_left_in_the_container_env(capsys, monkeypatc
     assert tool.main(["decrypt", "--apply"]) == 0
     decrypt_out = capsys.readouterr().out
     assert "TG_BOT_TOKEN" in decrypt_out and "compose" in decrypt_out
+
+
+def test_failed_startup_encryption_names_the_values_left_in_plaintext(monkeypatch) -> None:
+    # 密钥丢了、.env 里还有靠它解开的密文：不能换新密钥，明文只能先留着
+    import core.legacy_migrations as migrations
+
+    dump_env_file(
+        get_env_path(),
+        {"TMDB_API_KEY": "enc:v1:broken", "HDHIVE_PASSWORD": "hd-plain", "METRICS_TOKEN": "metrics-plain"},
+    )
+    recorder = _LogRecorder()
+    monkeypatch.setattr(migrations, "biz", recorder)
+
+    assert migrations.seal_plaintext_env_secrets() == []
+
+    warn_text = recorder.text("warn")
+    # 这条在日志初始化之前记，字段显示不出来：留成明文的是哪几项要写在正文里，免得看成 TMDB_API_KEY 是明文
+    assert "HDHIVE_PASSWORD、METRICS_TOKEN 仍是明文" in warn_text
+    assert "TMDB_API_KEY" in warn_text and "。。" not in warn_text
+    assert "hd-plain" not in warn_text and "metrics-plain" not in warn_text
+    assert load_env_file(get_env_path())["HDHIVE_PASSWORD"] == "hd-plain"
+
+    # 按提示删掉解不开的值之后再启动：剩下的明文照提示说的自动加密
+    from tools import env_secrets as tool
+
+    assert tool.main(["drop-unreadable", "--apply"]) == 0
+    assert migrations.seal_plaintext_env_secrets() == ["HDHIVE_PASSWORD", "METRICS_TOKEN"]
+    reload_settings()
+    assert get_settings().HDHIVE_PASSWORD == "hd-plain"
+
+
+def test_startup_encryption_names_the_plaintext_left_when_writing_fails(monkeypatch) -> None:
+    import core.legacy_migrations as migrations
+
+    dump_env_file(get_env_path(), {"HDHIVE_PASSWORD": "hd-plain", "METRICS_TOKEN": "metrics-plain"})
+    recorder = _LogRecorder()
+    monkeypatch.setattr(migrations, "biz", recorder)
+
+    def _write_fails(compute, **kw):
+        compute(load_env_file(get_env_path()))
+        return False
+
+    monkeypatch.setattr(migrations, "transform_env_file", _write_fails)
+    assert migrations.seal_plaintext_env_secrets() == []
+    assert "HDHIVE_PASSWORD、METRICS_TOKEN 仍是明文" in recorder.text("warn")
+
+    # 还没进锁就出错（比如锁文件建不了）：用进锁前看到的明文
+    recorder.lines.clear()
+
+    def _lock_fails(compute, **kw):
+        raise PermissionError("lock")
+
+    monkeypatch.setattr(migrations, "transform_env_file", _lock_fails)
+    assert migrations.seal_plaintext_env_secrets() == []
+    assert "HDHIVE_PASSWORD、METRICS_TOKEN 仍是明文" in recorder.text("warn")
+
+
+def test_unreadable_value_in_env_warning_reads_naturally(monkeypatch) -> None:
+    dump_env_file(get_env_path(), {"TMDB_API_KEY": "enc:v1:broken"})
+    recorder = _LogRecorder()
+    monkeypatch.setattr(env_secrets, "biz", recorder)
+
+    reload_settings()
+
+    assert ".env 里的 TMDB_API_KEY 解不开" in recorder.text("warn")

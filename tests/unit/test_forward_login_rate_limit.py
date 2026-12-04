@@ -139,13 +139,16 @@ def test_success_clears_previous_failures(clock: _Clock, deps: SimpleNamespace) 
 
 
 def test_unbound_username_counts_and_lock_hides_which_username_was_tried(clock: _Clock, deps: SimpleNamespace) -> None:
+    # MediaHelp 接受了这个账号密码，但不是绑定的用户名：回 401，照样算一次失败
+    deps.login.return_value = True
     assert [_login("intruder").status_code for _ in range(5)] == [401] * 5
+    assert deps.login.await_count == 5
 
     for username in ("admin", "intruder"):
         locked = _login(username)
         assert locked.status_code == 429
         assert json.loads(locked.body)["code"] == "LOGIN_RATE_LIMITED"
-    deps.login.assert_not_awaited()
+    assert deps.login.await_count == 5
 
 
 def test_empty_fields_are_not_counted(clock: _Clock, deps: SimpleNamespace) -> None:

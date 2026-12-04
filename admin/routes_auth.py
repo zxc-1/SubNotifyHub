@@ -12,6 +12,7 @@ from collections.abc import Callable
 
 from api.responses import error_response
 from core.admin_auth import ADMIN_SESSION_VERSION_SESSION_KEY
+from core.exceptions.base import ConfigurationError
 from core.logging import get_trace_id
 from core.login_rate_limit import MAX_FAILURES, WINDOW_SEC, LoginRateLimiter, retry_after_minutes
 from core.webhook_security import get_remote_ip
@@ -67,6 +68,23 @@ def _rate_limited_response(retry_after: int):
     return response
 
 
+def _credentials_file_broken_response(exc: ConfigurationError):
+    # 凭据文件路径只写日志，不回给未登录的请求方
+    logger.fail(
+        "❌ 管理后台登录没完成：管理员凭据文件（ADMIN_PASSWORD_FILE）读不了或已损坏，这次不算登录失败、不计入限流。"
+        "建议：检查文件是否存在、进程有没有读权限、JSON 是否完整、password_hash 是否被改过；"
+        "确认没法修复时可以删掉这个文件后重启，会按 ADMIN_INITIAL_PASSWORD 重新生成管理员账号。",
+        错误=str(exc),
+        trace_id=get_trace_id(),
+    )
+    return error_response(
+        code="ADMIN_CREDENTIALS_INVALID",
+        message="管理员凭据文件（ADMIN_PASSWORD_FILE）读不了或已损坏，这次不算登录失败。请管理员按服务端日志修复这个文件后再登录。",
+        trace_id=get_trace_id() or None,
+        status_code=500,
+    )
+
+
 def _warn_if_locked(key: str) -> None:
     retry = get_admin_login_limiter().retry_after(key)
     if not retry:
@@ -105,6 +123,10 @@ async def admin_login(request: Request):
     except ValueError as e:
         limiter.release(key, stamp)
         raise HTTPException(status_code=400, detail=str(e)) from e
+    except ConfigurationError as e:
+        # 凭据文件读不了 / 损坏是服务端的问题，不算用户输错
+        limiter.release(key, stamp)
+        return _credentials_file_broken_response(e)
     except RuntimeError:
         # 凭据没初始化或写不进去是服务端的问题，不算用户输错。
         limiter.release(key, stamp)

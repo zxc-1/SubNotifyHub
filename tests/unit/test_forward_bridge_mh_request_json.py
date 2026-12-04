@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from forward_bridge import endpoints
+from forward_bridge.auth import MediaHelpLoginOutcome
 
 
 @pytest.mark.asyncio
@@ -21,7 +22,7 @@ async def test_mh_request_json_ignores_notify_runtime_error_during_401_relogin(m
         "get_mediahelp_state",
         lambda: SimpleNamespace(login_username="demo", login_password="secret"),
     )
-    monkeypatch.setattr(endpoints, "login_mediahelp", AsyncMock(return_value=False))
+    monkeypatch.setattr(endpoints, "relogin_mediahelp", AsyncMock(return_value=MediaHelpLoginOutcome(ok=False)))
     monkeypatch.setattr(endpoints, "notify_mediahelp", _notify_raises)
     monkeypatch.setattr(
         endpoints,

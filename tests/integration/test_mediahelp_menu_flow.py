@@ -55,7 +55,7 @@ async def test_mediahelp_menu_flow_matches_workflow_trace(monkeypatch: pytest.Mo
         message_id: int,
         text: str,
         reply_markup: dict[str, Any] | None = None,
-    ) -> None:
+    ) -> bool:
         edited_messages.append(
             {
                 "chat_id": chat_id,
@@ -64,6 +64,8 @@ async def test_mediahelp_menu_flow_matches_workflow_trace(monkeypatch: pytest.Mo
                 "reply_markup": reply_markup,
             }
         )
+        # 和真实接口一样：确认编辑成功返回 True（返回 None 表示说不准，最终回执会改发一条）
+        return True
 
     async def _fake_answer_callback(cb_id: str, text: str) -> None:
         callback_answers.append((cb_id, text))
@@ -74,8 +76,9 @@ async def test_mediahelp_menu_flow_matches_workflow_trace(monkeypatch: pytest.Mo
     async def _fake_start_dir_browser(chat_id: int, user_id: int, *, edit_message_id: int | None = None) -> None:
         dir_browser_calls.append((chat_id, user_id, edit_message_id))
 
-    async def _fake_execute_subscription(uuid: str) -> None:
+    async def _fake_execute_subscription(uuid: str) -> tuple[bool, str]:
         execute_calls.append(uuid)
+        return True, "ok"
 
     async def _fake_ensure_sub_title(_ent: dict[str, Any]) -> None:
         return None

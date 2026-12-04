@@ -11,22 +11,18 @@
 - [x] 实现 Settings 解密、配置页快照解密、启动迁移、`/debug/config` 遮挡
 - [x] 实现 `tools/env_secrets.py`
 - [x] 调整读 `.env` 原文断言明文的旧测试（改成解密后比较）
-- [ ] `npm run pr:gate`、推送、开 PR（base `fix/reliability-followups`）
+- [x] `npm run pr:gate`、推送、开 PR（base `fix/reliability-followups`，#300）
 
 实现中补的一处：启动迁移跑在 `init_logging` 之前，那时记的 INFO 会被丢掉。改成迁移返回加密了的键，`create_app` 在日志初始化之后再记「已把 N 项账号密码改为加密保存」。
 
 ## 剩余风险
 
 - 防护范围：密钥就在 `.env` 旁边，拿到整个 `/data` 卷、能在容器里执行代码、能登录管理后台（可导出含密钥的配置）的，照样拿得到明文。
-- 降级前必须先 `decrypt --apply`。忘了的话旧镜像把密文当密码用，HDHive、MediaHelp、CD2 登录失败；不丢数据，换回新镜像即恢复。
-- 只单独挂载 `.env` 文件、没挂整个目录的部署，重建容器会丢 `.env.key`，这些值就解不开了。默认的 `docker-compose.yaml` 挂的是整个 `/data` 卷。
-- 密钥丢了时，配置页的 HDHive 账号列表是空的，MediaHelp、CD2 密码也是空的，只有后端日志里有警告，页面上没有提示。
-- v1.5 的 `.env.local` 不动：里面要是有明文密码，会一直留着（Settings 不读它）。
-- 容器 `environment:` 传进来的值不经过 `.env`，不加密。
-- Token、Cookie、API Key 仍是明文（不在这次范围）。
-- 配置导出「含密钥」时口令可以留空，留空就是明文文件（原有行为）。
-- 配置页给密码打码仍是首尾各露 4 位（超过 8 位时；原有行为，只有管理员看得到）。
-- `/debug/*` 仍只靠 `DEBUG_ENABLE_DEBUG_API` 开关、不鉴权（原有）；这次只是让它把这些键遮住。
-- `decrypt --apply` 先读、解密，再加锁写回：这中间如果配置页正好改了同一个键，会被工具覆盖。运维手动执行，概率很低。
-- 同样在 `init_logging` 之前记的 `.env.local` 迁移成功日志也会被丢掉（原有问题，没改）。
+- 降级前必须先 `decrypt --apply`。忘了的话旧镜像把密文当真值用，TG、Emby、HDHive、MediaHelp、CD2、115 都会失败；不丢数据，换回新镜像即恢复。
+- 只单独挂载 `.env` 文件、没挂整个目录、也没设 `ENV_SECRETS_KEY_FILE` 的部署：不加密、按明文保存（启动时警告）。默认的 `docker-compose.yaml` 挂的是整个 `/data` 卷。
+- 容器 `environment:` 传进来的明文不经过 `.env`，不加密（启动时提示可以用 `seal-value` 换成密文）。
+- v1.5 的 `.env.local` 里，密钥类以外的键仍原样留着（Settings 不读它）。
+- 配置页给 Token、API Key 打码仍是首尾各露 4 位（超过 8 位时；原有行为，只有管理员看得到）。账号密码（MediaHelp、CD2）#297 起整串遮挡。
 - 没在真实容器里、对真实 HDHive、MediaHelp、CD2 登录验证过。验证手段是单测和进程内 `create_app()` 冒烟：存量明文被加密、Settings 读到明文、配置页 GET 不泄露明文和密文。
+
+后续 commit 已处理、从上面删掉的：密钥丢了时配置页没有提示（ee452c75 加了「解不开的密钥」横幅）；`.env.local` 里重复的明文密钥（f8e14814 迁移后删掉）；Token、Cookie、API Key 仍是明文（f8e14814 加进范围）；`/debug/*` 不鉴权（396ec2a4 要求管理后台会话）；`decrypt --apply` 读写之间被覆盖（f8e14814 改成在锁里读写）；`.env.local` 迁移日志被丢（f8e14814 日志就绪后再记）；导出「含密钥」口令可以留空（#297 起必须设口令）；启动时加密失败的提示没写明哪些值仍是明文（cd728da2）。

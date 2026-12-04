@@ -80,6 +80,7 @@ def _load_offline_file_confirm_with_live_prefixes(monkeypatch) -> tuple[ModuleTy
         "tg_edit_message_clear_kb",
         "tg_edit_message_kb",
         "tg_send_message_ret",
+        "tg_delete_message",
     ]:
         setattr(tg_bot_api, name, _noop_async)
 

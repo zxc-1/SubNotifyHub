@@ -78,6 +78,18 @@ describe('UnreadableSecretsBanner', () => {
     expect(banner.find('[data-action="reveal-unreadable"]').exists()).toBe(false)
   })
 
+  it('只有一项解不开：重新填这一项保存就行，不说「一起」', async () => {
+    const { wrapper } = await mountBanner([
+      { env_key: 'TMDB_API_KEY', group: 'settings', field: 'tmdb_api_key', reason: KEY_MISSING },
+    ])
+    const text = wrapper.get('[data-role="unreadable-secrets"]').text()
+
+    expect(text).toContain('重新填写这一项')
+    expect(text).not.toContain('一起重新填写')
+    expect(text).not.toContain('只改其中一项会被拒绝')
+    expect(text).toContain('drop-unreadable')
+  })
+
   it('点「去填写」切到对应的面板', async () => {
     const { wrapper, store } = await mountBanner([
       {

@@ -20,10 +20,11 @@ from .auth import (
     MediaHelpLoginOutcome,
     have_token,
     init_mediahelp_runtime,
-    login_mediahelp,
     login_mediahelp_outcome,
     mediahelp_headers,
     persist_mediahelp_token_to_env,
+    request_mediahelp_login,
+    save_mediahelp_login,
     set_mediahelp_token,
 )
 from .auth_state import get_mediahelp_state
@@ -75,8 +76,9 @@ __all__ = [
     "persist_mediahelp_token_to_env",
     "have_token",
     "mediahelp_headers",
-    "login_mediahelp",
     "login_mediahelp_outcome",
+    "request_mediahelp_login",
+    "save_mediahelp_login",
     "MediaHelpLoginOutcome",
     # Client
     "get_client",

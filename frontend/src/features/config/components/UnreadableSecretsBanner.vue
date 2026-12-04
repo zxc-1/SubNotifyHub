@@ -107,7 +107,10 @@ async function copyCommand(): Promise<void> {
 
     <ol class="unreadable-steps">
       <li>有备份：从备份恢复密钥文件（默认是 .env 旁边的 .env.key），再重启服务。</li>
-      <li v-if="!offPage.length">
+      <li v-if="!offPage.length && items.length === 1">
+        没有备份：重新填写这一项再保存，会换一把新密钥；或者先运行下面的命令删掉它，再重新填写。
+      </li>
+      <li v-else-if="!offPage.length">
         没有备份：把上面这几项一起重新填写，一次保存（只改其中一项会被拒绝，因为别的值还要靠旧密钥）；或者先运行下面的命令删掉它们，再逐项填写。
       </li>
       <li v-else>

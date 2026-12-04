@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
@@ -216,7 +217,7 @@ class _PoolFacade:
         try:
             yield conn
         finally:
-            await close_aiosqlite_connection(raw)
+            await _close_connection(raw)
 
     async def close(self) -> None:
         return
@@ -226,8 +227,89 @@ async def _open_connection(db_path: str, public_db_path: str):
     if aiosqlite is None:  # pragma: no cover
         raise SQLiteUnavailable("未安装 aiosqlite：无法连接 SQLite")
 
+    # 打开过程放进单独的任务、挡住调用方的取消：停服取消 worker / reaper 循环时，aiosqlite 线程里的 SQL 还在跑，
+    # 直接丢下连接的话线程永远不退出（不是守护线程），SQL 跑完还会回调已经关闭的事件循环（RuntimeError: Event loop is closed）。
+    opening = asyncio.ensure_future(_open_configured_connection(db_path, public_db_path))
+    try:
+        return await asyncio.shield(opening)
+    except asyncio.CancelledError:
+        await _close_abandoned_open(opening)
+        raise
+
+
+async def _wait_despite_cancellation(fut: "asyncio.Future[Any]") -> Optional[asyncio.CancelledError]:
+    """等 fut 做完，期间被取消也接着等（同 netdisk_rapid 持久化存储）；返回等待中收到的取消，由调用方抛出。"""
+    received: Optional[asyncio.CancelledError] = None
+    while not fut.done():
+        try:
+            await asyncio.wait({fut})
+        except asyncio.CancelledError as exc:
+            received = exc
+    return received
+
+
+async def _close_connection(raw: Any) -> None:
+    """关闭连接并等线程退出。期间被取消也先关完再抛取消：半路丢下的话，线程跑完关闭会回调已经关掉的事件循环。"""
+    closing = asyncio.ensure_future(close_aiosqlite_connection(raw))
+    cancelled = await _wait_despite_cancellation(closing)
+    if cancelled is None:
+        closing.result()
+        return
+    if not closing.cancelled() and closing.exception() is not None:
+        biz.warn_once(
+            "⚠️ 任务取消时关闭 SQLite 连接失败：已忽略，取消照常进行。建议：检查 SQLite 连接关闭链路，连接线程可能残留。",
+            exc=closing.exception(),
+        )
+    raise cancelled
+
+
+async def _close_abandoned_open(opening: "asyncio.Future[Any]") -> None:
+    """调用方已被取消：等打开过程结束（期间再被取消也等），把打开好的连接关掉；取消由调用方接着抛。"""
+    await _wait_despite_cancellation(opening)
+    if opening.cancelled() or opening.exception() is not None:
+        # 打开失败或打开任务本身被取消时，_open_configured_connection 已经关掉了连接
+        return
+    await _close_after_failed_open(opening.result(), stage="cancelled")
+
+
+async def _close_after_failed_open(raw: Any, *, stage: str) -> None:
+    """关掉没能交给调用方的连接；关闭失败只记告警，不盖掉原来的错误或取消。"""
+    try:
+        await _close_connection(raw)
+    except Exception as exc:
+        if stage == "capability_probe":
+            biz.warn_once(
+                "⚠️ SQLite 能力探针失败后的连接清理失败：已忽略并保留原始能力错误。建议：检查 SQLite 连接关闭链路。",
+                exc=exc,
+            )
+        elif stage == "cancelled":
+            biz.warn_once(
+                "⚠️ SQLite 连接打开途中被取消，关闭刚打开的连接失败：已忽略，取消照常进行。建议：检查 SQLite 连接关闭链路，连接线程可能残留。",
+                exc=exc,
+            )
+        else:
+            biz.warn_once(
+                "⚠️ SQLite 连接初始化失败后关闭连接也失败：已忽略并保留原始错误。建议：检查 SQLite 连接关闭链路，连接线程可能残留。",
+                exc=exc,
+            )
+
+
+async def _open_configured_connection(db_path: str, public_db_path: str):
     # Use an in-memory main DB; persistent data is in attached crawler/public DBs.
     raw = await aiosqlite.connect(":memory:")
+    stage = "setup"
+    try:
+        await _prepare_connection(raw, db_path, public_db_path)
+        stage = "capability_probe"
+        await _probe_sqlite_capabilities(raw)
+    except BaseException:
+        # 中途失败（含被取消）都要关掉连接：关闭会等线程里正在跑的 SQL 结束，线程随后退出
+        await _close_after_failed_open(raw, stage=stage)
+        raise
+    return raw
+
+
+async def _prepare_connection(raw: Any, db_path: str, public_db_path: str) -> None:
     raw.row_factory = aiosqlite.Row
 
     await raw.execute("PRAGMA busy_timeout=5000")
@@ -263,7 +345,9 @@ async def _open_connection(db_path: str, public_db_path: str):
 
     await raw.create_function("regexp", 2, _regexp)
 
-    # Fail fast when runtime SQLite lacks required capabilities.
+
+async def _probe_sqlite_capabilities(raw: Any) -> None:
+    """运行时 SQLite 不满足要求就中止打开；连接由 _open_configured_connection 关掉。"""
     try:
         await _ensure_sqlite_capabilities(raw)
     except Exception as exc:
@@ -274,16 +358,7 @@ async def _open_connection(db_path: str, public_db_path: str):
             失败原因=_exc_reason(exc),
             exc=exc,
         )
-        try:
-            await close_aiosqlite_connection(raw)
-        except Exception as exc:
-            biz.warn_once(
-                "⚠️ SQLite 能力探针失败后的连接清理失败：已忽略并保留原始能力错误。建议：检查 SQLite 连接关闭链路。",
-                exc=exc,
-            )
         raise
-
-    return raw
 
 
 def _resolve_public_db_path(db_path: str) -> str:

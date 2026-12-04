@@ -7,7 +7,7 @@ from typing import Any, List, Optional
 from core.bool_flags import parse_bool_flag
 from core.logging import get_biz_logger, set_kind, set_trace_id
 from core.task_registry import create_task_logged
-from notifier.worker_deadletter import write_deadletter_async
+from notifier.worker_deadletter import write_deadletter, write_deadletter_async
 from notifier.worker_failure_policy import attach_worker_runtime_policy, worker_failure_exception, worker_runtime_policy
 from notifier.worker_retry import compute_backoff_seconds, get_retry_after_seconds
 from notifier.worker_types import Handler, NotifierWorkerState, TaskEnvelope
@@ -16,27 +16,39 @@ from settings.runtime import get_settings
 
 from . import worker_context, worker_enqueue_flow, worker_lifecycle, worker_runtime_flow
 from .dedup import Deduper
-from .errors import categorize_exc, is_delivery_unknown, should_retry
+from .errors import RetryableNotifyError, cancelled_mid_send_error, categorize_exc, is_delivery_unknown, should_retry, unsent_remainder
 from .metrics import metrics
 
 biz = get_biz_logger(__name__)
 
-# 死信里是原始 Emby 回调，重放就是再 POST 一次：同一条补两次会发两次，所以先预览。
-_DELIVERY_UNKNOWN_REPLAY_HINT = (
-    "python -m tools.replay_deadletter --reason delivery_unknown --file <死信文件> 预览，"
-    "确认后加 --apply，并用 --endpoint/--token 指向本服务的 Emby 回调地址（--since <ts> --limit 1 只补一条）"
+# Emby 回调和直接推送的通知内容（如 MediaHelp）都到配置页补发：那里按记录补发、不查入队去重，
+# 不用再拼 replay_deadletter 命令（去重窗口内重放会被当成重复丢掉）
+_DELIVERY_UNKNOWN_MESSAGE = (
+    "⚠️ 通知可能没送达（发送超时或 Telegram 返回 5xx，消息也可能已经发出去了）：为避免重复，没有自动重发，已写入死信文件。"
+    "建议：先到 TG 里核对，确实没收到请到配置页「通知器」→「没发出去的通知」补发。"
 )
 
 
-def _delivery_unknown_message(payload: Any) -> str:
-    head = "⚠️ 通知可能没送达（发送超时或 Telegram 返回 5xx，消息也可能已经发出去了）：为避免重复，没有自动重发，已写入死信文件。"
-    if isinstance(payload, dict):
-        # 入队去重会记住这条回调：去重窗口内重放会被当成重复丢掉，工具却照样算成功
-        return (
-            f"{head}建议：先到 TG 里核对，确实没收到再补发：{_DELIVERY_UNKNOWN_REPLAY_HINT}；距原通知不到去重窗口（DEDUP_TTL_SECONDS）时重放会被当成重复丢掉。"
-        )
-    # MediaHelp 等直接推送的通知内容：死信里不是 Emby 回调，--kind webhook 发过去生成不了通知，--kind aggregate 又选不中它
-    return f"{head}建议：先到 TG 里核对；这条是直接推送的通知内容（如 MediaHelp），replay_deadletter 补不了，确实没收到请手动补发。"
+# 前面的部分已经发出去了：死信 payload 只剩没确认送达的部分（原回调在 original_payload），replay_deadletter 不补这种
+_PARTLY_SENT_MESSAGE = (
+    "⚠️ 通知只发出去了一部分（前面的图片/分段已经发出去了，后面的没确认送达）：为避免重复，没有自动重发，"
+    "已写入死信文件（只留没发出去的部分）。建议：先到 TG 里核对，到配置页「通知器」→「没发出去的通知」补发剩下的部分。"
+)
+
+
+# 强制停止（stop() 放不进停止信号、进程退出）时 worker 被直接取消：正在处理的这条说不准发没发出去
+_CANCELLED_IN_FLIGHT_MESSAGE = (
+    "⚠️ 通知处理到一半被取消（强制停止）：说不准发没发出去，已写入死信文件，没有自动重发。"
+    "建议：先到 TG 里核对，确实没收到请到配置页「通知器」→「没发出去的通知」补发。"
+)
+_CANCELLED_IN_FLIGHT_ERROR = "通知处理到一半被取消（服务退出或强制停止）：说不准发没发出去"
+# 强制停止时还在队列里、没开始处理的：确定没发
+_STOPPED_QUEUED_MESSAGE = "⚠️ 服务停止时还有通知在队列里没处理：确定没发出去，已写入死信文件。建议：到配置页「通知器」→「没发出去的通知」补发。"
+_STOPPED_QUEUED_ERROR = "服务停止时还在队列里，没开始处理：确定没发出去"
+
+
+def _deadletter_message(exc: BaseException, default: str) -> str:
+    return _PARTLY_SENT_MESSAGE if unsent_remainder(exc) is not None else default
 
 
 def _safe_float(value: Any, default: float = 0.0) -> float:
@@ -239,6 +251,26 @@ class NotificationWorker:
     async def enqueue(self, payload: Any) -> EnqueueResult:
         return await worker_enqueue_flow.enqueue(self, payload)
 
+    def requeue_for_replay(self, payload: Any) -> bool:
+        """把死信里的通知放回队列补发（配置页「补发」）；队列满或已停止返回 False。
+
+        不查入队去重：原来那次入队已经记了，照常入队会被当成重复丢掉。调用方负责让人先确认没收到。
+        不沿用死信里旧的 trace_id：这是新的一次处理。
+        """
+        if self._stopped:
+            return False
+        if isinstance(payload, dict):
+            payload = {key: value for key, value in payload.items() if key != "_trace_id"}
+        state = self.build_worker_state(payload)
+        if state.envelope is None:
+            return False
+        try:
+            self._queue.put_nowait(state.envelope)
+        except asyncio.QueueFull:
+            return False
+        self._record_enqueue_success(state.envelope)
+        return True
+
     async def _delayed_requeue(self, env: TaskEnvelope, delay: float) -> None:
         """Sleep for delay seconds and then re-enqueue the task.
 
@@ -385,7 +417,7 @@ class NotificationWorker:
             envelope = self._ensure_task_envelope(env, payload, trace_id=trace_id, kind=kind, attempts=attempts)
             await write_deadletter_async(reason="handler_non_retryable", env=envelope, exc=exc)
             biz.warn(
-                "⚠️ 不重试并写入死信：错误类型不可重试，任务已写入死信文件。建议修复问题后重放死信。",
+                _deadletter_message(exc, "⚠️ 不重试并写入死信：错误类型不可重试，任务已写入死信文件。建议修复问题后重放死信。"),
                 原因="handler_non_retryable",
                 category=category,
                 **worker_runtime_policy(trace_id=trace_id),
@@ -520,7 +552,7 @@ class NotificationWorker:
             await write_deadletter_async(reason="delivery_unknown", env=envelope, exc=exc)
             # 用 原因= 而不是 reason=：biz.warn 会把同一 reason 30 秒内的告警节流掉，每条死信都得单独提醒去核对
             biz.warn(
-                _delivery_unknown_message(payload),
+                _deadletter_message(exc, _DELIVERY_UNKNOWN_MESSAGE),
                 stage="handler_retry",
                 原因="delivery_unknown",
                 attempts=attempts,
@@ -534,6 +566,90 @@ class NotificationWorker:
                 attempts=attempts,
                 **worker_runtime_policy(trace_id=trace_id),
             )
+
+    def _deadletter_cancelled_in_flight(
+        self,
+        cancelled: asyncio.CancelledError,
+        *,
+        payload: Any,
+        env: Optional[TaskEnvelope],
+        trace_id: str,
+        kind: str,
+    ) -> None:
+        """处理到一半被取消（强制停止）：说不准发没发出去，按送达不明记死信，补发前先去 TG 核对。
+
+        前面的部分已经发出去了：只记剩下的部分；什么都没确认发出去：记整条，不然这条通知就悄悄丢了。
+        同步写：已经在取消里了，再 await 可能又被打断，死信就丢了。这里不抛异常，取消由调用方原样往外抛。
+        """
+        note = cancelled_mid_send_error(cancelled)
+        partly_sent = note is not None
+        reason = "delivery_unknown" if partly_sent else "worker_cancelled_in_flight"
+        metrics.inc("notify_delivery_unknown")
+        exc = note or RetryableNotifyError(_CANCELLED_IN_FLIGHT_ERROR, not_delivered=False)
+        attempts = self._next_attempt(env, payload)
+        if self._write_deadletter_now(reason, env=env, payload=payload, trace_id=trace_id, kind=kind, attempts=attempts, exc=exc):
+            message = _PARTLY_SENT_MESSAGE if partly_sent else _CANCELLED_IN_FLIGHT_MESSAGE
+            log_reason = "delivery_unknown_cancelled" if partly_sent else "worker_cancelled_in_flight"
+            biz.warn(message, stage="handler_cancelled", 原因=log_reason, **worker_runtime_policy(trace_id=trace_id))
+            return
+        biz.warn(
+            "⚠️ 通知处理到一半被取消且写死信失败：说不准发没发出去，也没记下来。建议：先到 TG 里核对，没收到的请手动补发，并检查死信目录权限/磁盘空间。",
+            stage="handler_cancelled",
+            原因="cancelled_in_flight_deadletter_write_failed",
+            **worker_runtime_policy(trace_id=trace_id),
+        )
+
+    def _write_deadletter_now(self, reason: str, *, env: Optional[TaskEnvelope], payload: Any, trace_id: str, kind: str, attempts: int, exc: Exception) -> bool:
+        """同步写一条死信，返回写没写进去（写失败 write_deadletter 已经记了日志和指标）。"""
+        try:
+            envelope = self._ensure_task_envelope(env, payload, trace_id=trace_id, kind=kind, attempts=attempts)
+            return write_deadletter(reason=reason, env=envelope, exc=attach_worker_runtime_policy(exc, trace_id=trace_id))
+        except (RuntimeError, ValueError, TypeError, AttributeError):
+            biz.warn(
+                "⚠️ 死信记录组装失败：这条通知没记下来。建议：查看 traceback 定位出错的字段，并到 TG 里核对这条通知。",
+                stage="deadletter",
+                原因=f"{reason}_envelope_failed",
+                exc_info=True,
+            )
+            return False
+
+    def _take_queued_items(self) -> list[Any]:
+        """把队列里剩下的都取出来（去掉停止信号）。只在 worker 都退出后调用，不会和它们抢。"""
+        items: list[Any] = []
+        while True:
+            try:
+                item = self._queue.get_nowait()
+            except asyncio.QueueEmpty:
+                return items
+            self._queue.task_done()
+            if item is not self._sentinel:
+                items.append(item)
+
+    def deadletter_queued_after_forced_stop(self) -> int:
+        """worker 都退出后队列里还剩的（强制停止时没开始处理的）：确定没发，记死信，配置页可以直接补发。返回记下了几条。
+
+        正常停止时停止信号排在所有通知后面，这里是空的。同步写：在 stop() 收尾，worker 已经不在了。
+        """
+        written = failed = 0
+        for item in self._take_queued_items():
+            env, payload = self._unwrap_queue_item(item)
+            trace_id, kind = self._resolve_worker_context(env, payload)
+            attempts = env.attempts if env is not None else 0
+            exc = RuntimeError(_STOPPED_QUEUED_ERROR)
+            if self._write_deadletter_now("worker_stopped_queued", env=env, payload=payload, trace_id=trace_id, kind=kind, attempts=attempts, exc=exc):
+                written += 1
+            else:
+                failed += 1
+        if written:
+            biz.warn(_STOPPED_QUEUED_MESSAGE, stage="worker_stop", 原因="worker_stopped_queued", 条数=written)
+        if failed:
+            biz.warn(
+                "⚠️ 服务停止时队列里有通知写死信失败：这些没发出去，也没记下来。建议：检查死信目录权限/磁盘空间。",
+                stage="worker_stop",
+                原因="worker_stopped_queued_deadletter_write_failed",
+                条数=failed,
+            )
+        return written
 
     async def _handle_handler_failure(
         self,
@@ -631,7 +747,8 @@ class NotificationWorker:
                 started_at = time.monotonic()
                 try:
                     await self._handler(payload)
-                except asyncio.CancelledError:
+                except asyncio.CancelledError as cancelled:
+                    self._deadletter_cancelled_in_flight(cancelled, payload=payload, env=env, trace_id=trace_id, kind=kind)
                     raise
                 except Exception as exc:
                     await self._handle_handler_failure(exc, payload=payload, env=env, trace_id=trace_id, kind=kind)

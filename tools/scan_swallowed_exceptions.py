@@ -308,11 +308,11 @@ def iter_py_files(root: Path, paths: list[Path], exclude_dirs: set[str]) -> Iter
             yield p
         elif p.is_dir():
             for f in p.rglob("*.py"):
-                # 跳过隐藏目录和排除目录
-                parts = set(f.parts)
-                if any(part.startswith(".") for part in f.parts):
+                # 跳过隐藏目录和排除目录。只看扫描目录下面的路径段：仓库放在 .worktrees/ 下时，上层目录不能让全部文件都被跳过
+                rel_parts = f.relative_to(p).parts
+                if any(part.startswith(".") for part in rel_parts):
                     continue
-                if parts & exclude_dirs:
+                if set(rel_parts) & exclude_dirs:
                     continue
                 yield f
 

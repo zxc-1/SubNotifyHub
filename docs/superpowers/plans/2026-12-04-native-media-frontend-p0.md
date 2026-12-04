@@ -39,7 +39,7 @@
 - RED：`tests/unit/scripts/media-contract.test.ts` 测裁剪结果和文件头格式。
 - 完成标准：生成文件小于 500 KB，`pnpm typecheck` 通过。
 
-### T2 ApiClient 加 `detached`
+### T2 ApiClient 加 `detached`（12-05 合并 main 后改用 #323 加的同功能选项 `keepOnLeave`）
 
 - RED：`tests/unit/api/client.test.ts` 加用例，`abortInflight()` 取消普通请求、不取消带 `detached: true` 的请求。
 - 实现：`RequestOptions.detached`，带它的请求不登记到 `inflight`。
@@ -47,7 +47,7 @@
 ### T3 写请求层
 
 - 文件：`src/api/media/idempotency.ts`、`src/api/media/request.ts`。
-- 意图对象：创建时生成幂等键；发送失败于网络错误、超时、取消时记为「结果未知」，重发用同一个键；请求体一变就换新键。写请求统一带 `detached: true`、30 秒超时。
+- 意图对象：创建时生成幂等键；发送失败于网络错误、超时、取消时记为「结果未知」，重发用同一个键；请求体一变就换新键。写请求统一带 `keepOnLeave: true`、30 秒超时。
 - 不含密钥的结果未知意图记进 `sessionStorage`，刷新后能列出并原样重发；标了 `sensitive` 的只记描述。
 - 键：`crypto.randomUUID`，不可用时用 `crypto.getRandomValues` 拼 UUID v4。
 - RED：重试同键、改内容换键、超时记为未知且不自动重发、敏感请求不落盘、刷新后能恢复列表、请求头带 `Idempotency-Key`。
@@ -151,6 +151,8 @@
 | T15 | 770babcc、3a97ca50 | 截图自查后补的用例：`job-drawer` 2 失败；`board-components` / `shared-components` / `task-view` 3 失败；`history-deliveries` 去掉类名绑定后 1 失败（变异检查） | 10、28、6 通过 |
 
 T15 收尾（12-05）：`pnpm lint`、`pnpm typecheck` rc=0；`vitest run --coverage` 180 个文件 1985 通过，覆盖率语句 84.29%、分支 75.16%、函数 85.51%、行 86.2%（阈值 60）；`pnpm build` 通过；e2e 用 4183 端口临时配置、`VITE_BACKEND_URL=http://127.0.0.1:9`，chromium + mobile-chrome 92 通过（另 2 个是截图临时用例，已删）。
+
+12-05 普通合并 main（#323、#331、#324、#328、#329、#335、#336）：开头说的「文件不重叠」不对，`src/api/client.ts`、`tests/unit/api/client.test.ts`、`tests/e2e/mobile.spec.ts` 冲突。#323 加了和 T2 同功能的 `keepOnLeave`，两边统一用它，`detached` 去掉。T3「切路由不取消」那条用例的假 fetch 不听 abort，选项被合并丢掉也照样通过；改成听 abort 后跑出 RED（1 失败，请求被 `route-change` 取消），换成 `keepOnLeave` 后 GREEN（26 通过，含 client 测试）。
 
 截图自查（桌面 1440×1000、手机 390×844，各页加拼图）改了五处，在 3a97ca50：抽屉显示阶段和进度；没有事件时写「还没有事件」；设置页吸底保存条加玻璃底；投递「结果未知」改琥珀色；秒传、去重卡改用和媒体卡同一种状态标签。左上角 logo 破图是假后端没有图片接口，不是问题。
 

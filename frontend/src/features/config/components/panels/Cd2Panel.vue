@@ -154,6 +154,7 @@ function changedSecret(id: string): string | null {
 }
 
 async function onTest(): Promise<void> {
+  const before = { ...store.services.cd2 }
   store.setServiceState('cd2', { status: 'loading' })
   const t0 = performance.now()
   const testedMode = mode.value
@@ -178,6 +179,7 @@ async function onTest(): Promise<void> {
     })
     toast.success(`CloudDrive2 ${done}`)
   } catch (err) {
+    if (store.restoreIfTestCancelled('cd2', before, err)) return
     const msg = err instanceof Error ? err.message : '测试失败'
     store.setServiceState('cd2', { status: 'err', message: msg, facts: { mode: testedMode } })
     toast.error(`CloudDrive2 不可用：${msg}`)

@@ -305,6 +305,17 @@ export const useConfigStore = defineStore('config', () => {
   // 反向代理没配可信的观察：只读，不进 original/current，不参与「未保存」和提交
   const webhookProxyHint = ref<WebhookProxyHint | null>(null)
 
+  // 没处理的通知死信条数：左侧「通知器」上显示，不用打开面板也看得到
+  const deadletterPending = ref(0)
+
+  async function refreshDeadletterPending(): Promise<void> {
+    try {
+      deadletterPending.value = Number((await api.deadletters.list())?.pending ?? 0)
+    } catch {
+      // 只是一个提醒数字：读不到就保持原样（初始 0 不显示），不影响配置页
+    }
+  }
+
   // 各服务连接状态
   const services = reactive<Record<ServiceId, ServiceState>>({
     ...createInitialServiceStates(),
@@ -402,6 +413,7 @@ export const useConfigStore = defineStore('config', () => {
 
   // restartKeys：保存成功但不会马上生效的环境变量名（后端 restart_required_keys），文案见 restartNotice.ts
   // fieldId：保存失败是因为这个字段（前端已知的错误，或后端拒绝了它），界面据此切过去聚焦
+  // 保存请求带 keepOnLeave，离开配置页不会被取消（见 api.ts config.save）
   async function saveConfig(): Promise<{
     ok: boolean
     detail?: string
@@ -503,6 +515,15 @@ export const useConfigStore = defineStore('config', () => {
     if (s.status !== 'loading') saveStoredServiceStates(services)
   }
 
+  // 离开配置页时路由守卫会取消没完成的请求（main.ts abortInflight）。没等到结果不是服务的结论：
+  // 原样放回测试前的状态，返回 true 让调用方别再记成失败。测试前的状态当初设置时已经存进
+  // localStorage（loading 不存），所以只放回内存。等待期间改过表单时状态已是「已修改，待测试」，保持不动。
+  function restoreIfTestCancelled(id: ServiceId, before: ServiceState, err: unknown): boolean {
+    if (!isAbort(err)) return false
+    if (services[id]?.status === 'loading') services[id] = { ...before }
+    return true
+  }
+
   // ----- composite -----
 
   const offRefresh = appStore.onRefresh(() => {
@@ -536,6 +557,7 @@ export const useConfigStore = defineStore('config', () => {
     await Promise.allSettled(
       probes.map(async ({ id, fn }) => {
         if (services[id]?.status === 'ok' && services[id]?.source === 'manual') return
+        const before = { ...services[id] }
         setServiceState(id, { status: 'loading', source: 'auto' })
         try {
           const r = (await fn()) as { ok?: boolean; message?: string }
@@ -545,6 +567,7 @@ export const useConfigStore = defineStore('config', () => {
             source: 'auto',
           })
         } catch (err: unknown) {
+          if (restoreIfTestCancelled(id, before, err)) return
           setServiceState(id, {
             status: 'err',
             message: err instanceof Error ? err.message : String(err),
@@ -568,6 +591,7 @@ export const useConfigStore = defineStore('config', () => {
     hdhiveCheckinJobId,
     unreadableSecrets,
     webhookProxyHint,
+    deadletterPending,
     dirtyKeys,
     dirtyCount,
     dirtyByServiceMap,
@@ -580,9 +604,11 @@ export const useConfigStore = defineStore('config', () => {
     discard,
     setField,
     revertFields,
+    refreshDeadletterPending,
     setActiveService,
     applyHdhiveCheckinResults,
     setServiceState,
+    restoreIfTestCancelled,
     getConfigSnapshot,
     applyImportedConfig,
     probeAll,

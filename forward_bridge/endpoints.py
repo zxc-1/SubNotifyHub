@@ -9,7 +9,7 @@ from core.http import async_request_with_retry_json
 from core.logging import get_biz_logger
 from core.metrics import metrics
 
-from .auth import login_mediahelp, mediahelp_headers
+from .auth import mediahelp_headers, relogin_mediahelp, warn_relogin_not_done
 from .auth_state import get_mediahelp_state, mh_abs_url
 from .client import get_client, mh_request
 from .config import log
@@ -134,8 +134,12 @@ async def _retry_mediahelp_json_after_401(
         log_event="not_authenticated",
     )
     state = get_mediahelp_state()
-    ok = await login_mediahelp(state.login_username, state.login_password)  # type: ignore[arg-type]
-    if not ok:
+    # 连不上 MediaHelp 时 relogin_mediahelp 抛出，和原请求连不上一样交给调用方
+    outcome = await relogin_mediahelp(state.login_username, state.login_password)  # type: ignore[arg-type]
+    if not outcome.ok and not outcome.counts_as_login_failure:
+        warn_relogin_not_done(outcome)
+        return status, data_obj, text_snip
+    if not outcome.ok:
         log("❌ 重新登录 MediaHelp 失败，放弃重试")
         await _notify_mediahelp_best_effort(
             "mediahelp_login_failed",

@@ -120,7 +120,7 @@ export interface paths {
          * @description 导出配置。
          *
          *     body: {"include_secrets": bool, "passphrase"?: str}
-         *     - include_secrets=true 时返回明文密钥（高危，前端需二次确认）。
+         *     - include_secrets=true 时必须带非空 passphrase，否则 400：明文密钥不能裸落地。
          *     - 提供 passphrase 时用 AES-256-GCM 口令加密整个信封后返回（encrypted=true）。
          */
         post: operations["export_admin_config_admin_api_config_export_post"];
@@ -292,6 +292,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/api/config/test/tmdb": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test Tmdb Connection
+         * @description 用 GET /3/authentication 校验 v3 API Key；直接发请求，不走带缓存的 TMDB 网关，结果反映这一刻的 Key。
+         */
+        post: operations["test_tmdb_connection_admin_api_config_test_tmdb_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/api/config/test/webhook": {
         parameters: {
             query?: never;
@@ -417,6 +437,57 @@ export interface paths {
         get: operations["dashboard_stats_admin_api_dashboard_stats_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/api/deadletters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Admin Deadletters */
+        get: operations["admin_deadletters_admin_api_deadletters_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/api/deadletters/{record_id}/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Admin Deadletter Dismiss */
+        post: operations["admin_deadletter_dismiss_admin_api_deadletters__record_id__dismiss_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/api/deadletters/{record_id}/replay": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Admin Deadletter Replay */
+        post: operations["admin_deadletter_replay_admin_api_deadletters__record_id__replay_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1394,7 +1465,7 @@ export interface paths {
         };
         /**
          * Admin Hdhive Checkin Job
-         * @description 最近一次「全部签到」后台任务的进度。
+         * @description 最近一次「全部签到」后台任务的进度。这个进程里没跑过时读 KV 里上一轮的，重启前没跑完的报「被中断」。
          */
         get: operations["admin_hdhive_checkin_job_admin_api_hdhive_checkin_job_get"];
         put?: never;
@@ -3791,10 +3862,10 @@ export interface paths {
         put?: never;
         /**
          * Cd2 Task Webhook
-         * @description CD2 task status webhook (optional).
+         * @description Task status callback for user scripts (optional).
          *
-         *     This endpoint is safe to leave enabled even if CD2 doesn't support callbacks.
-         *     If you configure a secret, you can require it via header `X-CD2-Token` or query `token`.
+         *     CloudDrive2 never calls this itself; task status comes from the background poller. A callback must carry the
+         *     configured secret via header `X-CD2-Token` or query `token`; with no secret configured every call gets 403.
          *     Payload best-effort supports:
          *       {task_id|id, status|state, progress, error|message, result_paths}
          */
@@ -6670,6 +6741,28 @@ export interface operations {
             };
         };
     };
+    test_tmdb_connection_admin_api_config_test_tmdb_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
     config_test_webhook_admin_api_config_test_webhook_get: {
         parameters: {
             query?: never;
@@ -6853,6 +6946,101 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+        };
+    };
+    admin_deadletters_admin_api_deadletters_get: {
+        parameters: {
+            query?: {
+                include_handled?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    admin_deadletter_dismiss_admin_api_deadletters__record_id__dismiss_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                record_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    admin_deadletter_replay_admin_api_deadletters__record_id__replay_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                record_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

@@ -171,7 +171,7 @@ def test_polling_failed_update_recording_uses_direct_storage_submodules(monkeypa
     polling_module.tg_send_message_with_token = _fake_send_message_with_token
 
     asyncio.run(
-        polling_module._record_failed_update_and_notify(
+        polling_module.record_failed_update_and_notify(
             token="bot-token",
             uid=123,
             upd={"message": {"chat": {"id": 456}}},

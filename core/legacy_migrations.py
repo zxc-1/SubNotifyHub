@@ -116,29 +116,36 @@ def seal_plaintext_env_secrets() -> list[str]:
     .env 是单独挂载的文件时不加密（见 env_seal_blocked_reason），由 unsealed_env_secrets 报出来。
     """
     env_path = Path(get_env_path())
-    if env_seal_blocked_reason(env_path) or not plaintext_sealed_keys(load_env_file(env_path)):
+    pending = plaintext_sealed_keys(load_env_file(env_path))
+    if env_seal_blocked_reason(env_path) or not pending:
         return []
     sealed: list[str] = []
 
     def _compute(current: Dict[str, str]) -> Optional[Dict[str, Optional[str]]]:
         # 锁里重新算：读和写之间别人写入的值不会被这次的旧数据覆盖
-        pending = plaintext_sealed_keys(current)
-        sealed[:] = pending
-        return {key: current[key] for key in pending} or None
+        sealed[:] = plaintext_sealed_keys(current)
+        return {key: current[key] for key in sealed} or None
 
+    # 这时日志还没初始化，字段显示不出来：留成明文的键要写进正文
     try:
         if transform_env_file(_compute, verify=True):
             return sealed
         if sealed:
             biz.warn(
-                "⚠️ 密钥加密迁移失败：写入 .env 未成功，这些值仍是明文，下次启动再试。建议：检查 .env 所在目录的写权限和磁盘空间。",
+                f"⚠️ 密钥加密迁移失败：写入 .env 未成功，{'、'.join(sealed)} 仍是明文，下次启动再试。建议：检查 .env 所在目录的写权限和磁盘空间。",
                 配置项="、".join(sealed),
             )
     except EnvSecretError as exc:
-        biz.warn(f"⚠️ 密钥加密迁移失败：{exc}。这些值仍是明文，照样能用。", 配置项="、".join(sealed))
+        biz.warn(
+            f"⚠️ 密钥加密迁移失败：{str(exc).rstrip('。')}。在这之前 {'、'.join(sealed)} 仍是明文、照样能用，处理好后重启会自动加密。",
+            配置项="、".join(sealed),
+        )
     except Exception:
         # Never block startup on migration
-        biz.warn_once("⚠️ 密钥加密迁移出错（已跳过，不影响启动）：这些值仍是明文。建议：查看 traceback 后重启重试。", exc_info=True)
+        biz.warn_once(
+            f"⚠️ 密钥加密迁移出错（已跳过，不影响启动）：{'、'.join(sealed or pending)} 仍是明文。建议：查看 traceback 后重启重试。",
+            exc_info=True,
+        )
     return []
 
 
