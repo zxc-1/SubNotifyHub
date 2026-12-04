@@ -222,6 +222,27 @@ def _make_job(env: _Env, **payload: Any) -> str:
     return env.jobs.create_job(chat_id=CHAT, user_id=USER, job_type="h_offline", payload=body)
 
 
+async def test_directory_read_failure_keeps_selection_and_does_not_submit(monkeypatch: pytest.MonkeyPatch) -> None:
+    tg = _Tg()
+    offline = _Offline([TgOutMessage("不应提交")])
+    env = _setup(monkeypatch, tg, offline, job_enabled=True)
+
+    def unavailable(_user_id):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(usecase, "get_lixian_dir_pick_mode", unavailable)
+
+    await usecase.process_http_other_callback(_commit_cb("mode-failure"))
+
+    assert offline.calls == []
+    assert env.jobs.rows == {}
+    assert env.spawned == []
+    assert usecase.SESSION_MANAGER.popped == []
+    assert tg.calls == []
+    assert len(tg.answers) == 1
+    assert "未提交" in tg.answers[0]
+
+
 async def test_inline_commit_resends_first_receipt_when_edit_result_unclear(monkeypatch: pytest.MonkeyPatch) -> None:
     tg = _Tg(_unclear_when("卡片A"))
     offline = _Offline([TgOutMessage("卡片A", CARD_KB), TgOutMessage("卡片B", CARD_KB)])
