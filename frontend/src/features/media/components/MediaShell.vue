@@ -3,10 +3,11 @@
 // 大号模块 tab 兼作页面标题（不再另起标题行，避免与 tab 重复）；热榜追加二级分段。
 // 主操作（actions）与统计行（stats）由各页通过插槽注入；统计与筛选计数二选一，每个数字只出现一次。
 // 原生媒体后端可用时按路由分「媒体」「任务」两组标签（mediaNav.ts），不可用时和原来一样。
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useMediaCapabilities } from '@/stores/mediaCapabilities'
 import { useMediaActivity } from '../useMediaActivity'
+import { useMediaJobActivity } from '../useMediaJobActivity'
 import { hotlistPages, shellGroup, shellModules, taskCenterPages, type NavItem } from '../mediaNav'
 import '../media.css'
 
@@ -17,6 +18,7 @@ interface Props {
 const props = withDefaults(defineProps<Props>(), { live: () => ({}) })
 
 const activity = useMediaActivity()
+const jobActivity = useMediaJobActivity()
 const mediaCaps = useMediaCapabilities()
 const tabsRef = ref<HTMLElement | null>(null)
 
@@ -42,10 +44,18 @@ const rapidLive = computed(() => props.live.rapid ?? activity.rapid.value)
 const route = useRoute()
 const native = computed(() => mediaCaps.available)
 const group = computed(() => shellGroup(route.path))
+// 「任务中心」的进行中小圆点：任务中心页自己传 live.tasks；别的页（如秒传页）按 /health 的任务计数
+watch(
+  native,
+  (on) => {
+    if (on) void jobActivity.refresh()
+  },
+  { immediate: true },
+)
 
 function isLive(item: NavItem): boolean {
   if (item.to === '/admin/rapid') return rapidLive.value
-  if (item.to === '/admin/tasks') return props.live.tasks === true
+  if (item.to === '/admin/tasks') return props.live.tasks ?? jobActivity.active.value
   return false
 }
 

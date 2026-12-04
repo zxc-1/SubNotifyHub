@@ -9,6 +9,8 @@ import { useTheme } from '@/composables/useTheme'
 import { useCmdPalette } from '@/composables/useCmdPalette'
 import { useAuthApi } from '@/features/auth/api'
 import { topTabs } from '@/features/media/mediaNav'
+import { useMediaActivity } from '@/features/media/useMediaActivity'
+import { useMediaJobActivity } from '@/features/media/useMediaJobActivity'
 import { useMediaCapabilities } from '@/stores/mediaCapabilities'
 import SkinIcon from '@/components/SkinIcon.vue'
 import Icon from '@/components/Icon.vue'
@@ -76,6 +78,40 @@ onBeforeUnmount(() => {
   offTasksCommand?.()
   offTasksCommand = null
 })
+
+// 「任务」上的进行中小圆点：原生任务按 /health 的 job_counts，秒传沿用媒体页头的计数（设计第 5 节）。
+// 原生可用时每分钟、以及每次换页时刷新；两边都有 5 秒内不重复请求的保护
+const ACTIVITY_REFRESH_MS = 60_000
+const jobActivity = useMediaJobActivity()
+const rapidActivity = useMediaActivity()
+let activityTimer: ReturnType<typeof setInterval> | null = null
+function refreshActivity(): void {
+  void jobActivity.refresh()
+  void rapidActivity.refresh()
+}
+watch(
+  () => mediaCaps.available,
+  (available) => {
+    if (activityTimer) clearInterval(activityTimer)
+    activityTimer = null
+    if (!available) return
+    refreshActivity()
+    activityTimer = setInterval(refreshActivity, ACTIVITY_REFRESH_MS)
+  },
+  { immediate: true },
+)
+watch(
+  () => route.path,
+  () => {
+    if (mediaCaps.available) refreshActivity()
+  },
+)
+onBeforeUnmount(() => {
+  if (activityTimer) clearInterval(activityTimer)
+})
+const tasksLive = computed(
+  () => mediaCaps.available && (jobActivity.active.value || rapidActivity.rapid.value),
+)
 
 const greeting = computed(() => {
   const h = now.value.getHours()
@@ -190,6 +226,10 @@ async function logout(e: Event): Promise<void> {
           @click="closeMobileNav"
         >
           {{ t.label }}
+          <template v-if="t.to === '/admin/tasks' && tasksLive">
+            <i class="nav-live" aria-hidden="true" />
+            <span class="sr-only">有进行中的任务</span>
+          </template>
         </router-link>
       </nav>
 

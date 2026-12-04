@@ -15,11 +15,13 @@ vi.mock('@/features/media/useMediaActivity', () => ({
 
 // 原生媒体后端能力表；默认没有原生后端（接口 404），导航保持原样
 const capabilities = vi.fn()
+const health = vi.fn()
 vi.mock('@/api/media/system', () => ({
-  tryUseMediaSystemApi: () => ({ capabilities }),
+  tryUseMediaSystemApi: () => ({ capabilities, health }),
 }))
 
 const { default: MediaShell } = await import('@/features/media/components/MediaShell.vue')
+const { _resetMediaJobActivityForTest } = await import('@/features/media/useMediaJobActivity')
 const { ApiError } = await import('@/api/errors')
 
 const Stub = { template: '<div />' }
@@ -55,6 +57,9 @@ beforeEach(() => {
   activityRapid.value = false
   capabilities.mockReset()
   capabilities.mockRejectedValue(new ApiError('Not Found', 404, 'NOT_FOUND'))
+  health.mockReset()
+  health.mockResolvedValue({ job_counts: {} })
+  _resetMediaJobActivityForTest()
 })
 
 describe('MediaShell · 原生后端可用', () => {
@@ -89,6 +94,13 @@ describe('MediaShell · 原生后端可用', () => {
     expect(tabs[0].find('.media-tab-live').exists()).toBe(true)
     expect(tabs[1].find('.media-tab-live').exists()).toBe(true)
     expect(wrapper.find('.media-tabs-primary a[aria-current="page"]').text()).toContain('秒传')
+  })
+
+  it('没传 live.tasks 的页面（例如秒传页）按 /health 的任务计数点亮「任务中心」', async () => {
+    health.mockResolvedValue({ job_counts: { running: 2 } })
+    const wrapper = await mountAt('/admin/rapid')
+    const tabs = wrapper.findAll('.media-tabs-primary a')
+    expect(tabs[0].find('.media-tab-live').exists()).toBe(true)
   })
 
   it('任务中心下显示「调度台 / 投递记录 / 设置」二级分段，秒传页不显示', async () => {

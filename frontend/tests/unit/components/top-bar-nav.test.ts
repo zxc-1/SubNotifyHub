@@ -19,11 +19,13 @@ vi.mock('@/composables/useCmdPalette', () => ({
 vi.mock('@/features/auth/api', () => ({ useAuthApi: () => ({ logout: vi.fn() }) }))
 
 const capabilities = vi.fn()
+const health = vi.fn()
 vi.mock('@/api/media/system', () => ({
-  tryUseMediaSystemApi: () => ({ capabilities }),
+  tryUseMediaSystemApi: () => ({ capabilities, health }),
 }))
 
 const { default: TopBar } = await import('@/components/TopBar.vue')
+const { _resetMediaJobActivityForTest } = await import('@/features/media/useMediaJobActivity')
 const { ApiError } = await import('@/api/errors')
 
 const RouterLinkStub = {
@@ -44,6 +46,9 @@ describe('TopBar · 主导航', () => {
     localStorage.clear()
     setActivePinia(createPinia())
     capabilities.mockReset()
+    health.mockReset()
+    health.mockResolvedValue({ job_counts: {} })
+    _resetMediaJobActivityForTest()
     registered.length = 0
     registerGlobal.mockClear()
     unregister.mockClear()
@@ -78,6 +83,22 @@ describe('TopBar · 主导航', () => {
     expect(push).toHaveBeenCalledWith('/admin/tasks')
     wrapper.unmount()
     expect(unregister).toHaveBeenCalledTimes(1)
+  })
+
+  it('原生可用且有任务在跑时，「任务」上亮进行中小圆点；「媒体」不亮', async () => {
+    capabilities.mockResolvedValue({ enabled: true, subscription_backend: 'native', features: {} })
+    health.mockResolvedValue({ job_counts: { running: 1 } })
+    const wrapper = await mountTopBar()
+    const links = wrapper.findAll('#mainNav a')
+    const tasks = links.find((a) => a.text().startsWith('任务'))
+    expect(tasks?.find('.nav-live').exists()).toBe(true)
+    expect(
+      links
+        .find((a) => a.text() === '媒体')
+        ?.find('.nav-live')
+        .exists(),
+    ).toBe(false)
+    wrapper.unmount()
   })
 
   it('原生不可用时不加这条命令', async () => {
