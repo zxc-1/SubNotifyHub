@@ -129,4 +129,40 @@
 
 ## 进度
 
-（每完成一个任务在这里记一行：任务、提交、RED 和 GREEN 的命令与结果。）
+单测命令都是 `cd $WT/frontend && PATH=/tmp/snh-pnpm-shim:$PATH pnpm exec vitest run <文件>`，下面只写文件和结果。「导入失败」指 RED 时被测模块还不存在。
+
+| 任务 | 提交 | RED | GREEN |
+| --- | --- | --- | --- |
+| T0 | e91a2050 | 基线全量 159 个文件 1804 通过 | — |
+| T1 | 61f9e575 | `scripts/media-contract.test.ts` 导入失败 | 6 通过 |
+| T2 | d135151e | `api/client.test.ts` 1 失败 14 通过 | 15 通过 |
+| T3 | db0ba9fa | `api/media-request.test.ts` 导入失败 | 10 通过 |
+| T4 | 06aa8364 | `api/media-errors.test.ts` 导入失败 | 连同 client、request 36 通过 |
+| T5 | 5827107a | `api/media-events.test.ts` 导入失败；`media-sse.test.ts` 没跑出 RED（见下） | events 10、sse 8；`tests/unit/api` 66 通过 |
+| T6 | 215ef4fb | `api/media-pagination.test.ts` 导入失败 | 6 通过 |
+| T7 | 6ea298ea | `stores/mediaCapabilities.test.ts` 导入失败 | 6 通过 |
+| T8 | b325e471 | `media/media-nav.test.ts` 导入失败；`components/top-bar.test.ts` 2 失败 | media + components 93 通过；全量 168 个文件 1873 通过 |
+| T9 | a3d51102 | `job-presentation.test.ts`、`shared-components.test.ts` 导入失败 | 10、9 通过 |
+| T10 | 16f3883e | `tasks/store.test.ts` 导入失败；`media-sse.test.ts`（`peek`）1 失败 | store 19、sse 9 通过 |
+| T11 | dc962c2c、2ed1fa3e | `task-view`、`board-components`、`history-deliveries`、`task-center-page` 导入失败；store 新用例 1 失败；`media-nav` / `media-shell` 2 失败；`top-bar-nav` 1 失败 | tasks 目录 46、history 6、page 7、media 56、components 60；全量 176 个文件 1956 通过 |
+| T12 | 5b4af741 | `task-settings` 导入失败、新用例 1 失败；`task-settings-form` 导入失败，之后 6 个全失败（reactive 代理不能 `structuredClone`） | 7、6 通过；media + tasks 128 通过 |
+| T13 | 51faad3a | `dashboard/media-backend-card` 导入失败，之后 1 失败；`page-ready` 1 失败 | 6 通过；dashboard 20 通过 |
+| T14 | b9449de8 | — | e2e：tasks + nav-native 9 通过，全量 92 通过 |
+| T15 | 770babcc、3a97ca50 | 截图自查后补的用例：`job-drawer` 2 失败；`board-components` / `shared-components` / `task-view` 3 失败；`history-deliveries` 去掉类名绑定后 1 失败（变异检查） | 10、28、6 通过 |
+
+T15 收尾（12-05）：`pnpm lint`、`pnpm typecheck` rc=0；`vitest run --coverage` 180 个文件 1985 通过，覆盖率语句 84.29%、分支 75.16%、函数 85.51%、行 86.2%（阈值 60）；`pnpm build` 通过；e2e 用 4183 端口临时配置、`VITE_BACKEND_URL=http://127.0.0.1:9`，chromium + mobile-chrome 92 通过（另 2 个是截图临时用例，已删）。
+
+截图自查（桌面 1440×1000、手机 390×844，各页加拼图）改了五处，在 3a97ca50：抽屉显示阶段和进度；没有事件时写「还没有事件」；设置页吸底保存条加玻璃底；投递「结果未知」改琥珀色；秒传、去重卡改用和媒体卡同一种状态标签。左上角 logo 破图是假后端没有图片接口，不是问题。
+
+没按 TDD 走的地方：
+- `sse.ts` 解析器、`revision.ts`、TopBar / MediaShell 的接线先写了实现再跑测试，没有 RED。
+- `until()` 的测试和实现同一步写；`kindOptions` 没有直接测试。
+- `media-system.test.ts` 是给已有代码补的刻画测试。
+- 3a97ca50 里的纯样式改动（保存条底色、琥珀色）没有单测，靠截图核对。
+- 覆盖率白名单加了新文件，CI 门禁覆盖的范围变大（计划里写了，阈值没降）。
+
+后端缺口（联调前要后端确认或补）：
+- 列表视图（`view=created/queue/delayed`）不带 `progress`，调度台卡片的进度只能等事件推送或补读详情。
+- `/task-center` 的秒传项没有文件名，卡片标题只能写「夸克转存」这类来源网盘。
+- `/jobs` 没有关键词参数，历史表的关键词筛选没做（设计 6.1 写了要有）。
+- 12-05 只读核对 Codex 工作树（仍未提交）：`tests/integration/media_workflows/test_frontend_p0_contract.py` 已覆盖 B1（不带游标的首连从当前末尾开始）、B2（`jobs`、`subscriptions`、`deliveries`、`task-center`、`health` 的 `data.event_cursor` 在读列表之前取）、B5、B6（`state=queued,failed` 逗号分隔，未知状态和空值回 422）、B7、B10。后端提交并重导合同后：重生成类型，「需要处理」和「进行中」各合成一次请求；无游标时按 `created_at` 丢弃旧事件的退路比的是服务端时间和本机时钟（留了 5 秒余量），时钟差超过 5 秒会误丢新事件；B2 之后列表都带游标，这条路不会再走到，可以删掉。
