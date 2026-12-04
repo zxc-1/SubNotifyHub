@@ -61,6 +61,8 @@ const REFETCH_FLUSH_MS = 300
 const MAX_DETAIL_FETCH = 20
 
 const ENGINE_DEBOUNCE_MS = 1_000
+/** 有任务进出排队、或排队中的改了优先级：攒 1 秒重读一次排队视图，queue_position 只是读列表那一刻的值 */
+const QUEUE_REFRESH_MS = 1_000
 const HEALTH_DEBOUNCE_MS = 2_000
 const DEGRADED_POLL_MS = 2_000
 /** 延后任务到点、失败满 72 小时都按这个时钟判断 */
@@ -175,6 +177,8 @@ export const useTasksStore = defineStore('tasks', () => {
   /** 读整个调度台，返回列表里最小的 event_cursor（拿不到为 null）；失败记进 error，页面给「重试」 */
   async function loadBoard(): Promise<number | null> {
     const since = touchSeq
+    // 整表重读里已经有排队视图，排着的「只重读排队」就不用再发了
+    cancelLater('queue')
     loads.value += 1
     clock.value = Date.now()
     const side = Promise.all([loadHealth(), loadEngine('rapid'), loadEngine('dedup')])
@@ -248,6 +252,13 @@ export const useTasksStore = defineStore('tasks', () => {
     pending.set(name, timer)
   }
 
+  function cancelLater(name: string): void {
+    const timer = pending.get(name)
+    if (timer === undefined) return
+    clearTimeout(timer)
+    pending.delete(name)
+  }
+
   function onEvents(events: MediaEvent[]): void {
     let changed = false
     for (const event of events) {
@@ -268,6 +279,7 @@ export const useTasksStore = defineStore('tasks', () => {
     if (!known) {
       // 没在调度台上、又已经完成的任务不用补读
       if (state === null || jobState(state).lane !== 'done') queueRefetch(id)
+      if (state !== null && jobState(state).lane === 'queued') refreshQueueSoon()
       return true
     }
     const next: JobView = { ...known, state: state ?? known.state }
@@ -278,7 +290,23 @@ export const useTasksStore = defineStore('tasks', () => {
     place(next)
     const stateChanged = next.state !== known.state || event.event_type === 'job.finished'
     if (stateChanged) queueRefetch(id)
+    if (movesQueue(known, next)) refreshQueueSoon()
     return stateChanged
+  }
+
+  function refreshQueueSoon(): void {
+    later('queue', QUEUE_REFRESH_MS, () => void loadQueue())
+  }
+
+  /** 只重读排队视图，更新各任务的 queue_position；读不到就先按上次的位置显示 */
+  async function loadQueue(): Promise<void> {
+    try {
+      const page = await net.jobs({ limit: LANE_LIMIT, view: 'queue' })
+      for (const job of page.items) upsert(job)
+    } catch (err) {
+      if (!(err instanceof AbortError))
+        console.warn('[tasks] 排队列表没读到，排队位置先按上次读到的显示：', err)
+    }
   }
 
   function applyQueue(payload: Record<string, unknown> | undefined): void {
@@ -558,6 +586,13 @@ function minCursor(pages: JobPage[]): number | null {
     .map((p): unknown => p.event_cursor)
     .filter((c): c is number => typeof c === 'number' && Number.isFinite(c))
   return cursors.length > 0 ? Math.min(...cursors) : null
+}
+
+/** 进出排队，或排队中的任务改了优先级，别的任务的排队位置都会变 */
+function movesQueue(before: JobView, after: JobView): boolean {
+  const was = jobLane(before) === 'queued'
+  const is = jobLane(after) === 'queued'
+  return was !== is || (is && before.priority !== after.priority)
 }
 
 function queueDescription(patch: QueuePatch): string {

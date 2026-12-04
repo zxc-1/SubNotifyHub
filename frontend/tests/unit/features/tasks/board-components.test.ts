@@ -114,4 +114,11 @@ describe('QueueList', () => {
     expect(wrapper.find('details summary').text()).toContain('延后 1')
     expect(wrapper.find('details').text()).toContain('10 分钟后')
   })
+
+  it('位置用后端给的 queue_position，没给时按列表顺序', () => {
+    const a = makeJob({ job_id: 'a', state: 'queued', queue_position: 3 })
+    const b = makeJob({ job_id: 'b', state: 'queued', queue_position: null })
+    const wrapper = mount(QueueList, { props: { queued: [a, b], delayed: [], now: NOW } })
+    expect(wrapper.findAll('[data-queue-row] .tc-pos').map((p) => p.text())).toEqual(['3', '2'])
+  })
 })

@@ -164,6 +164,38 @@ describe('任务中心 store', () => {
     expect(store.health?.queue_revision).toBe(7)
   })
 
+  it('有任务离开或进入排队后重读排队视图，位置换成新的 queue_position', async () => {
+    const queued = (id: string, position: number, created: string) =>
+      makeJob({
+        job_id: id,
+        state: 'queued',
+        revision: 1,
+        priority: 50,
+        queue_position: position,
+        created_at: created,
+      })
+    serve({
+      queue: [queued('a', 1, '2026-12-04T10:00:00Z'), queued('b', 2, '2026-12-04T11:00:00Z')],
+    })
+    const store = useTasksStore()
+    await store.start()
+    expect(store.queued.map((j) => [j.job_id, j.queue_position])).toEqual([
+      ['a', 1],
+      ['b', 2],
+    ])
+
+    net.job.mockResolvedValue(makeJob({ job_id: 'a', state: 'running', revision: 2 }))
+    serve({ queue: [queued('b', 1, '2026-12-04T11:00:00Z')] })
+    stream.emit([
+      { event_type: 'job.updated', job_id: 'a', payload: { revision: 2, state: 'running' } },
+    ])
+    await vi.advanceTimersByTimeAsync(2000)
+
+    expect(store.queued.map((j) => [j.job_id, j.queue_position])).toEqual([['b', 1]])
+    expect(net.jobs.mock.calls.filter(([q]) => q.view === 'queue')).toHaveLength(2)
+    store.stop()
+  })
+
   it('排队按优先级、创建时间排；到点的延后任务挪进排队', async () => {
     serve({
       queue: [
