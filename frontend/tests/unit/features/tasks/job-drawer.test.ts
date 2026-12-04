@@ -185,6 +185,41 @@ describe('任务详情抽屉', () => {
     expect(net.job).toHaveBeenCalledTimes(2)
   })
 
+  it('部分完成时分别列出已完成、没完成和跳过的步骤', async () => {
+    const w = await open(
+      detail({
+        state: 'partial_success',
+        steps: [
+          { key: 'scan', state: 'succeeded', processed: 3, total: 3, error: null },
+          {
+            key: 'transfer',
+            state: 'failed',
+            processed: 7,
+            total: 16,
+            error: { code: 'QUOTA_EXCEEDED' },
+          },
+          { key: 'notify', state: 'skipped', processed: null, total: null, error: null },
+        ],
+      }),
+    )
+    const box = w.find('[data-test="partial-summary"]')
+    expect(box.find('[data-group="done"]').text()).toContain('scan')
+    const failed = box.find('[data-group="failed"]').text()
+    expect(failed).toContain('transfer')
+    expect(failed).toContain('7 / 16')
+    expect(failed).toContain('QUOTA_EXCEEDED')
+    expect(box.find('[data-group="skipped"]').text()).toContain('notify')
+  })
+
+  it('部分完成但后端没给步骤时写明没有逐项明细；不是部分完成不显示这块', async () => {
+    const partial = await open(detail({ state: 'partial_success', steps: [] }))
+    expect(partial.find('[data-test="partial-summary"]').text()).toContain('没有逐项明细')
+    partial.unmount()
+    wrapper = null
+    const done = await open(detail({ state: 'succeeded' }))
+    expect(done.find('[data-test="partial-summary"]').exists()).toBe(false)
+  })
+
   it('耗时分执行和总计（总计含排队等待）', async () => {
     const w = await open(detail({ active_duration_ms: 240_000, wall_duration_ms: 360_000 }))
     expect(w.find('[data-test="job-duration"]').text()).toBe('执行 4 分 · 总计 6 分')

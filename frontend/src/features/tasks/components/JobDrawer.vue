@@ -273,6 +273,26 @@ const steps = computed<StepRow[]>(() =>
   }),
 )
 
+// 部分完成要同时列出完成和没完成的（API 规格 §5）；后端只给到步骤粒度，就按步骤分组
+type StepGroup = 'done' | 'failed' | 'skipped'
+const STEP_GROUP_LABELS: Record<StepGroup, string> = {
+  done: '已完成',
+  failed: '没完成',
+  skipped: '已跳过',
+}
+const partialGroups = computed(() => {
+  if (job.value?.state !== 'partial_success') return null
+  const groups: Record<StepGroup, StepRow[]> = { done: [], failed: [], skipped: [] }
+  for (const step of steps.value) {
+    const group: StepGroup =
+      step.state === 'succeeded' ? 'done' : step.state === 'skipped' ? 'skipped' : 'failed'
+    groups[group].push(step)
+  }
+  return (Object.keys(groups) as StepGroup[])
+    .filter((key) => groups[key].length > 0)
+    .map((key) => ({ key, label: STEP_GROUP_LABELS[key], steps: groups[key] }))
+})
+
 const EVENT_LABELS: Record<string, string> = {
   'job.created': '任务创建',
   'job.updated': '任务更新',
@@ -376,6 +396,25 @@ async function copyTrace(text: string): Promise<void> {
       </div>
 
       <ResultStrip :job="job" />
+
+      <section v-if="partialGroups" class="jd-section jd-partial" data-test="partial-summary">
+        <h4>完成情况</h4>
+        <dl v-if="partialGroups.length > 0" class="jd-partial-groups">
+          <div v-for="g in partialGroups" :key="g.key" :class="`is-${g.key}`" :data-group="g.key">
+            <dt>{{ g.label }}</dt>
+            <dd>
+              <span v-for="step in g.steps" :key="step.key" class="jd-partial-step">
+                {{ step.key }}
+                <span v-if="step.progress" class="m-num">{{ step.progress }}</span>
+                <code v-if="step.error" class="jd-code">{{ step.error }}</code>
+              </span>
+            </dd>
+          </div>
+        </dl>
+        <p v-else class="jd-empty">
+          这个任务没有逐项明细（后端只给了计数），按上面的结果条和计数核对。
+        </p>
+      </section>
 
       <section v-if="steps.length > 0" class="jd-section">
         <h4>步骤</h4>
@@ -645,6 +684,39 @@ async function copyTrace(text: string): Promise<void> {
 }
 .jd-loading {
   color: var(--m-text-3);
+}
+.jd-partial-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+}
+.jd-partial-groups > div {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+}
+.jd-partial-groups dt {
+  min-width: 48px;
+  font-size: 12px;
+  color: var(--m-text-3);
+}
+.jd-partial-groups dd {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+}
+.jd-partial-groups .is-done dt {
+  color: var(--state-success);
+}
+.jd-partial-groups .is-failed dt {
+  color: var(--state-error);
+}
+.jd-partial-step {
+  display: inline-flex;
+  gap: 6px;
+  align-items: baseline;
 }
 .jd-empty {
   margin: 0;
