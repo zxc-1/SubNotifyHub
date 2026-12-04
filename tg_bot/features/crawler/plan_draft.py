@@ -1,17 +1,29 @@
 from __future__ import annotations
 
+import asyncio
 from importlib import import_module
 from typing import Any, Dict
 
 from core.bool_flags import parse_bool_flag
+from core.logging import get_biz_logger
 from crawler.config import load_crawler_config
 from crawler.plugins.source_metadata import build_sources_meta_from_config, clamp_page_limit_for_sources
+from tg_bot.common.bg_tasks import spawn_bg_task
 from tg_bot.common.callback_codec import pack
 from tg_bot.common.session_manager import SESSION_MANAGER
+
+biz = get_biz_logger(__name__)
 
 _DRAFT_SCOPE = "crawler_plan_draft"
 _DRAFT_TTL_SEC = 30 * 60
 _FREQ_OPTIONS = ("manual", "hourly", "daily", "weekly")
+# 正在后台跑的计划和发起它的消息：plan_id -> (chat_id, message_id)。部署是单进程，进程内记录就够
+_PLAN_RUNS_IN_FLIGHT: dict[str, tuple[int, int]] = {}
+# 刚保存掉的草稿是在哪条消息上点的保存：草稿 token -> message_id。保存会清掉草稿，连点的第二下只认这条消息
+_SAVED_DRAFT_MESSAGES: dict[str, int] = {}
+# 正在保存的草稿 token（写库期间草稿还在，并发的第二下要靠它挡住）
+_SAVING_DRAFTS: set[str] = set()
+_PLAN_RUN_INTERRUPTED_TEXT = "⚠️ 执行途中服务停止：这一轮可能只跑了一部分。到计划详情看结果，需要的话再执行一次。"
 
 
 def _handlers():
@@ -121,6 +133,9 @@ def _plan_to_draft(plan: dict[str, Any]) -> dict[str, Any]:
 
 
 def _create_or_replace_plan_draft(*, chat_id: int, user_id: int, message_id: int, draft: dict[str, Any]) -> str:
+    token = _draft_token(chat_id, user_id)
+    # 开了新草稿，上一份的保存记录就不算数了（SESSION_MANAGER.create 同样会清掉「已处理」标记）
+    _SAVED_DRAFT_MESSAGES.pop(token, None)
     return SESSION_MANAGER.create(
         _DRAFT_SCOPE,
         chat_id=chat_id,
@@ -128,7 +143,7 @@ def _create_or_replace_plan_draft(*, chat_id: int, user_id: int, message_id: int
         message_id=message_id,
         data=_copy_draft(draft),
         ttl_sec=_DRAFT_TTL_SEC,
-        token=_draft_token(chat_id, user_id),
+        token=token,
         sliding=True,
     )
 
@@ -150,6 +165,12 @@ def _set_plan_draft_data(token: str, draft: dict[str, Any]) -> None:
 
 def _clear_plan_draft(chat_id: int, user_id: int) -> None:
     SESSION_MANAGER.pop(_DRAFT_SCOPE, _draft_token(chat_id, user_id))
+
+
+def _is_repeat_save_tap(ctx: dict[str, Any]) -> bool:
+    """草稿刚在这条消息上保存掉（30 分钟内），这一下是连点或晚到的重复点击。"""
+    token = _draft_token(ctx["chat_id"], ctx["user_id"])
+    return SESSION_MANAGER.was_handled(_DRAFT_SCOPE, token) and _SAVED_DRAFT_MESSAGES.get(token) == int(ctx["message_id"])
 
 
 def _format_draft_mode(mode: Any) -> str:
@@ -562,9 +583,17 @@ def _draft_save_payload(draft: dict[str, Any]) -> dict[str, Any]:
 
 
 async def _save_active_plan_draft(ctx: dict[str, Any]) -> str | None:
+    """保存当前草稿并清掉它，返回计划 ID；连点的第二下（并发或晚到）返回 None，不动消息。"""
     h = _handlers()
+    token = _draft_token(ctx["chat_id"], ctx["user_id"])
+    if token in _SAVING_DRAFTS:
+        # webhook 模式下连点的两下可能并发：第一下还在写库、草稿还没清，这一下不能再存一份
+        return None
     item = _get_active_plan_draft_item(ctx["chat_id"], ctx["user_id"])
     if not item:
+        if _is_repeat_save_tap(ctx):
+            # 晚到的第二下：第一下已经保存并清了草稿，再报「没有正在编辑的计划」会盖掉保存 / 执行的结果，用户以为没保存上
+            return None
         await h.tg_edit_message_kb(
             ctx["chat_id"],
             ctx["message_id"],
@@ -574,11 +603,16 @@ async def _save_active_plan_draft(ctx: dict[str, Any]) -> str | None:
         return None
     draft = _copy_draft(item.data)
     payload = _draft_save_payload(draft)
-    if str(draft.get("mode") or "") == "edit" and str(draft.get("plan_id") or "").strip():
-        plan_id = await h._update_plan_for_tg(str(draft.get("plan_id") or ""), payload)
-    else:
-        plan_id = await h._create_plan_for_tg(payload)
-    _clear_plan_draft(ctx["chat_id"], ctx["user_id"])
+    _SAVING_DRAFTS.add(token)
+    try:
+        if str(draft.get("mode") or "") == "edit" and str(draft.get("plan_id") or "").strip():
+            plan_id = await h._update_plan_for_tg(str(draft.get("plan_id") or ""), payload)
+        else:
+            plan_id = await h._create_plan_for_tg(payload)
+        _SAVED_DRAFT_MESSAGES[token] = int(ctx["message_id"])
+        _clear_plan_draft(ctx["chat_id"], ctx["user_id"])
+    finally:
+        _SAVING_DRAFTS.discard(token)
     return str(plan_id or "")
 
 
@@ -602,17 +636,35 @@ def _plan_run_summary_kb(plan_id: str) -> Dict[str, Any]:
     )
 
 
+async def _deliver_plan_run_receipt(ctx: dict[str, Any], text: str, *, plan_id: str) -> None:
+    """一轮的最终结果写进「正在执行」那条消息。
+
+    编辑结果说不准时改发一条、删掉原消息（deliver_receipt）：原消息可能还停在「正在执行」，用户以为没跑又点一次。
+    """
+    h = _handlers()
+    chat_id, message_id = int(ctx["chat_id"]), int(ctx["message_id"])
+    reply_markup = _plan_run_summary_kb(plan_id)
+
+    async def _edit() -> Any:
+        return await h.tg_edit_message_kb(chat_id, message_id, text, reply_markup=reply_markup)
+
+    await import_module("tg_bot.common.receipt").deliver_receipt(
+        chat_id=chat_id,
+        message_id=message_id,
+        text=text,
+        edit=_edit,
+        scope="crawler.plan_run",
+        reply_markup=reply_markup,
+        send=h.tg_send_message_ret,
+    )
+
+
 async def _edit_plan_run_summary(ctx: dict[str, Any], *, summary: dict[str, Any], plan: dict[str, Any] | None, plan_id: str) -> None:
     from crawler.notify import format_crawl_message
 
     h = _handlers()
     normalized = h._format_run_summary_for_tg(summary, plan)
-    await h.tg_edit_message_kb(
-        ctx["chat_id"],
-        ctx["message_id"],
-        format_crawl_message(normalized),
-        reply_markup=_plan_run_summary_kb(plan_id),
-    )
+    await _deliver_plan_run_receipt(ctx, format_crawl_message(normalized), plan_id=plan_id)
 
 
 async def _run_plan_and_report(ctx: dict[str, Any], *, plan: dict[str, Any] | None, plan_id: str) -> None:
@@ -623,23 +675,79 @@ async def _run_plan_and_report(ctx: dict[str, Any], *, plan: dict[str, Any] | No
         summary = await h._run_plan_once_for_tg(plan_id)
     except PlanRunBusyError as busy:
         name = str((plan or {}).get("name") or "未命名计划")
-        await h.tg_edit_message_kb(
-            ctx["chat_id"],
-            ctx["message_id"],
-            f"⏳ 计划「{name}」：{busy.user_message().removeprefix('该计划的')}。\n\n稍后在计划详情里看这一轮的结果。",
-            reply_markup=_plan_run_summary_kb(plan_id),
-        )
+        text = f"⏳ 计划「{name}」：{busy.user_message().removeprefix('该计划的')}。\n\n稍后在计划详情里看这一轮的结果。"
+        await _deliver_plan_run_receipt(ctx, text, plan_id=plan_id)
         return
     await _edit_plan_run_summary(ctx, summary=summary, plan=plan, plan_id=plan_id)
 
 
+async def _report_plan_run_interrupted(ctx: dict[str, Any], *, plan_id: str) -> None:
+    """停服打断这一轮时改一次消息（不改发，不拖慢停机）。"""
+    h = _handlers()
+    try:
+        await h.tg_edit_message_kb(ctx["chat_id"], ctx["message_id"], _PLAN_RUN_INTERRUPTED_TEXT, reply_markup=_plan_run_summary_kb(plan_id))
+    except Exception as exc:
+        biz.warn_once("⚠️ 采集计划执行途中停服，改写消息失败：消息还停在「正在执行」。建议：到计划详情看这一轮的结果。", exc=exc)
+
+
+async def _plan_run_job(ctx: dict[str, Any], *, plan: dict[str, Any] | None, plan_id: str) -> None:
+    """后台跑一轮。回调入口的异常兜底管不到这里：出错和停服都要把「正在执行」改掉，不然消息一直停在那。"""
+    h = _handlers()
+    try:
+        await _run_plan_and_report(ctx, plan=plan, plan_id=plan_id)
+    except asyncio.CancelledError:
+        await _report_plan_run_interrupted(ctx, plan_id=plan_id)
+        raise
+    except Exception as exc:
+        biz.warn("⚠️ 采集计划后台执行失败：这一轮中止了。建议：查看错误字段和服务端日志，处理后再执行一次。", 计划=plan_id, 错误=str(exc), exc_info=True)
+        await _deliver_plan_run_receipt(ctx, h.user_error_text("执行", exc), plan_id=plan_id)
+    finally:
+        _PLAN_RUNS_IN_FLIGHT.pop(plan_id, None)
+
+
+async def _start_plan_run(ctx: dict[str, Any], *, plan: dict[str, Any] | None, plan_id: str) -> None:
+    """把这一轮交给后台，回调马上返回。
+
+    一轮最多跑 120 秒：等它跑完的话，轮询模式逐条处理 update，这段时间机器人对谁都不回，连点也排在后面、跑完再跑一轮；
+    webhook 请求挂这么久 Telegram 可能重投同一个 update。回调不等以后，连点都在这一轮跑着的时候到，这里挡掉就够。
+    """
+    h = _handlers()
+    name = str((plan or {}).get("name") or "未命名计划")
+    origin = (int(ctx["chat_id"]), int(ctx["message_id"]))
+    running_at = _PLAN_RUNS_IN_FLIGHT.get(plan_id)
+    if running_at == origin:
+        return
+    if running_at is not None:
+        await h.tg_edit_message_kb(
+            ctx["chat_id"], ctx["message_id"], f"⏳ 计划「{name}」已经在执行：结果会更新在发起的那条消息里。", reply_markup=_plan_run_summary_kb(plan_id)
+        )
+        return
+    _PLAN_RUNS_IN_FLIGHT[plan_id] = origin
+    try:
+        await h.tg_edit_message_kb(
+            ctx["chat_id"], ctx["message_id"], f"⏳ 正在执行计划「{name}」…\n\n完成后这条消息会更新。", reply_markup={"inline_keyboard": []}
+        )
+        await spawn_bg_task(
+            _plan_run_job(ctx, plan=plan, plan_id=plan_id),
+            name=f"tg_crawler_plan_run:{plan_id}",
+            domain="TG采集",
+            action="立即运行",
+            plan_id=plan_id,
+            chat_id=ctx["chat_id"],
+        )
+    except BaseException:
+        _PLAN_RUNS_IN_FLIGHT.pop(plan_id, None)
+        raise
+
+
 async def _crawler_plan_save_run(ctx: dict[str, Any]) -> None:
     h = _handlers()
+    # 连点的第二下（这一轮还在跑或已经跑完）由 _save_active_plan_draft 认出来，返回空、不动「正在执行」或结果
     plan_id = await _save_active_plan_draft(ctx)
     if not plan_id:
         return
     plan = await h._get_plan_for_tg(plan_id)
-    await _run_plan_and_report(ctx, plan=plan, plan_id=plan_id)
+    await _start_plan_run(ctx, plan=plan, plan_id=plan_id)
 
 
 async def _crawler_plan_run_confirm(ctx: dict[str, Any], plan_id: str) -> None:
@@ -667,7 +775,7 @@ async def _crawler_plan_run(ctx: dict[str, Any], plan_id: str) -> None:
     if not plan:
         await h._crawler_plan_detail(ctx, plan_id)
         return
-    await _run_plan_and_report(ctx, plan=plan, plan_id=plan_id)
+    await _start_plan_run(ctx, plan=plan, plan_id=plan_id)
 
 
 async def _dispatch_plan_new(ctx: dict[str, Any], params: Dict[str, Any]) -> None:
