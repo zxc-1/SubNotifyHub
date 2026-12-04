@@ -5,9 +5,11 @@
 
 import { computed } from 'vue'
 import BrandLogo from '@/components/BrandLogo.vue'
+import Icon from '@/components/Icon.vue'
 import type { ServiceState } from '../api'
 
-type ServiceKey = 'emby' | 'telegram' | 'cloud115' | 'mediahelp' | 'forward'
+// media 是本项目自己的原生媒体后端，没有品牌图标，用通用图标
+type ServiceKey = 'emby' | 'telegram' | 'cloud115' | 'mediahelp' | 'forward' | 'media'
 
 interface Props {
   serviceKey: ServiceKey
@@ -73,7 +75,8 @@ const iconClass = computed(() => `service-poster-icon ${props.serviceKey}-icon`)
 <template>
   <div class="service-poster" :class="statusClass" :title="tooltip">
     <div :class="iconClass">
-      <BrandLogo :name="serviceKey" :size="34" />
+      <Icon v-if="serviceKey === 'media'" name="film" :size="28" />
+      <BrandLogo v-else :name="serviceKey" :size="34" />
     </div>
     <div class="service-poster-name">{{ label }}</div>
     <div class="service-poster-status">{{ statusLabel }}</div>
@@ -104,6 +107,9 @@ const iconClass = computed(() => `service-poster-icon ${props.serviceKey}-icon`)
   align-items: center;
   justify-content: center;
   margin-bottom: 4px;
+}
+.media-icon {
+  color: var(--accent);
 }
 .service-poster-name {
   font-size: 15px;
