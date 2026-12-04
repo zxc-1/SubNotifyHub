@@ -15,7 +15,7 @@ import JobStatus from '@/features/media/components/JobStatus.vue'
 import LoadMore from '@/features/media/components/LoadMore.vue'
 import ResultStrip from '@/features/media/components/ResultStrip.vue'
 import UnknownOutcome from '@/features/media/components/UnknownOutcome.vue'
-import { jobState, jobTitle, kindLabel } from '@/features/media/jobPresentation'
+import { jobProgressText, jobState, jobTitle, kindLabel } from '@/features/media/jobPresentation'
 import type { DeliverySummary, EventView, JobView } from '@/types/media'
 import { formatDateTime } from '@/utils/format'
 import { useTasksApi } from '../api'
@@ -63,6 +63,7 @@ const {
   items: eventItems,
   hasMore: eventsMore,
   loading: eventsLoading,
+  loaded: eventsLoaded,
   total: eventsTotal,
   error: eventsError,
   reset: resetEvents,
@@ -109,6 +110,24 @@ watch(
 
 const title = computed(() => (job.value ? jobTitle(job.value) : '任务详情'))
 const errorMessage = computed(() => (job.value ? errorText(job.value.error) : null))
+// 列表视图不带 progress，调度台卡片要等事件推送；详情是唯一一定带进度的地方
+const progressLine = computed(() => {
+  const current = job.value
+  if (!current) return null
+  const phase = current.progress?.phase
+  const parts = [
+    typeof phase === 'string' && phase ? `阶段 ${phase}` : null,
+    jobProgressText(current),
+  ].filter((part): part is string => part !== null)
+  return parts.length > 0 ? parts.join(' · ') : null
+})
+const eventsEmpty = computed(
+  () =>
+    eventsLoaded.value &&
+    !eventsLoading.value &&
+    !eventsError.value &&
+    eventItems.value.length === 0,
+)
 const hasActions = computed(() => {
   const a = job.value?.actions
   return Boolean(a && (a.cancel || a.retry || a.resume || a.reprioritize))
@@ -268,6 +287,7 @@ async function copyTrace(text: string): Promise<void> {
         <span>{{ kindLabel(job.kind) }}</span>
         <span>第 {{ job.attempt_no }} 次执行</span>
         <span>已运行 {{ durationText(job.active_duration_ms) }}</span>
+        <span v-if="progressLine" class="m-num" data-test="job-progress">{{ progressLine }}</span>
       </p>
 
       <UnknownOutcome
@@ -397,14 +417,18 @@ async function copyTrace(text: string): Promise<void> {
           </select>
         </div>
         <ErrorDetail v-if="eventsError" :error="eventsError" />
-        <ol class="jd-events">
+        <ol v-if="eventItems.length > 0" class="jd-events">
           <li v-for="e in eventItems" :key="e.event_id" :class="`is-${e.level.toLowerCase()}`">
             <time class="m-num" :datetime="e.created_at">{{ formatDateTime(e.created_at) }}</time>
             <span class="jd-event-text">{{ eventText(e) }}</span>
             <code v-if="e.code" class="jd-code">{{ e.code }}</code>
           </li>
         </ol>
+        <p v-if="eventsEmpty" class="jd-empty" data-test="events-empty">
+          {{ level ? '没有这个级别的事件' : '还没有事件' }}
+        </p>
         <LoadMore
+          v-if="eventItems.length > 0"
           :has-more="eventsMore"
           :loading="eventsLoading"
           :loaded="eventItems.length"
@@ -530,10 +554,10 @@ async function copyTrace(text: string): Promise<void> {
   min-width: 72px;
   color: var(--m-text-2);
 }
-.jd-delivery-state.is-failed,
-.jd-delivery-state.is-unknown {
+.jd-delivery-state.is-failed {
   color: var(--state-error);
 }
+.jd-delivery-state.is-unknown,
 .jd-delivery-state.is-partial_success {
   color: var(--state-warning);
 }
@@ -592,6 +616,13 @@ async function copyTrace(text: string): Promise<void> {
   color: var(--m-text-2);
 }
 .jd-loading {
+  color: var(--m-text-3);
+}
+.jd-empty {
+  margin: 0;
+  padding: 12px 0 4px;
+  text-align: center;
+  font-size: 12px;
   color: var(--m-text-3);
 }
 </style>

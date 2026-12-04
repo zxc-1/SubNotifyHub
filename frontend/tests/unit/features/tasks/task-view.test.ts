@@ -113,6 +113,19 @@ describe('格式', () => {
     expect(card.progressText).toBe('512.00 MB / 1.00 GB')
   })
 
+  it('外部任务卡的色调跟着各自的状态走，不是一律当成在跑', () => {
+    const rapid = (native_state: string) => rapidCard(makeRapidTask({ native_state })).tone
+    expect(rapid('uploading')).toBe('info')
+    expect(rapid('pending')).toBe('neutral')
+    expect(rapid('awaiting_confirmation')).toBe('warning')
+    expect(rapid('failed')).toBe('danger')
+    const dedup = (native_state: string) => dedupCard(makeDedupTask({ native_state })).tone
+    expect(dedup('running')).toBe('info')
+    expect(dedup('pending')).toBe('neutral')
+    expect(dedup('paused')).toBe('warning')
+    expect(dedup('brand_new')).toBe('neutral')
+  })
+
   it('去重卡片：扫描数和百分比', () => {
     const card = dedupCard(makeDedupTask({ scanned_count: 10, total_count: 40, progress: 25 }))
     expect(card.stateLabel).toBe('扫描中')

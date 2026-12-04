@@ -449,14 +449,22 @@ const PAN115_UNITS: Record<Pan115Field, { step: number; unit: string }> = Object
   font-size: 12px;
   color: var(--state-error);
 }
+/* 吸底保存条会浮在表单上面：和热榜默认设置的未保存浮条一样用玻璃底，免得文字和后面的行叠在一起 */
 .ts-footer {
   position: sticky;
   bottom: 12px;
+  z-index: 2;
   display: flex;
   align-items: center;
   justify-content: flex-end;
   gap: 10px;
-  padding: 10px 0;
+  padding: 10px 12px 10px 16px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--m-line-2);
+  background: var(--m-glass-bar);
+  backdrop-filter: blur(18px) saturate(1.4);
+  -webkit-backdrop-filter: blur(18px) saturate(1.4);
+  box-shadow: var(--m-card-shadow-hover);
 }
 .ts-dirty {
   margin-right: auto;

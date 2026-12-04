@@ -157,6 +157,8 @@ describe('投递记录', () => {
     expect(row.text()).toContain('DELIVERY_OUTCOME_UNKNOWN')
     expect(row.text()).toContain('TIMEOUT')
     expect(row.find('[data-delivery-retry]').exists()).toBe(false)
+    // 结果未知不是失败：证据行和状态一样标成「未知」（琥珀色），不按失败标红
+    expect(row.find('.tc-delivery-error').classes()).toContain('is-unknown')
   })
 
   it('按状态和类型筛选', async () => {

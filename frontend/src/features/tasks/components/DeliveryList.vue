@@ -127,7 +127,13 @@ async function refreshOne(id: string): Promise<void> {
           </button>
           <span v-else-if="d.subscription_id">订阅 {{ d.subscription_id }}</span>
         </p>
-        <p v-if="errorText(d.error)" class="tc-delivery-error">{{ errorText(d.error) }}</p>
+        <p
+          v-if="errorText(d.error)"
+          class="tc-delivery-error"
+          :class="{ 'is-unknown': d.state === 'unknown' }"
+        >
+          {{ errorText(d.error) }}
+        </p>
         <ul v-if="d.parts.length > 0" class="tc-delivery-parts">
           <li v-for="p in d.parts" :key="p.part_id">
             {{ p.channel }} · {{ deliveryStateLabel(p.state, d.kind) }}
@@ -202,10 +208,11 @@ async function refreshOne(id: string): Promise<void> {
 .tc-delivery-head strong {
   color: var(--m-text);
 }
-.tc-delivery-state.is-failed,
-.tc-delivery-state.is-unknown {
+.tc-delivery-state.is-failed {
   color: var(--state-error);
 }
+/* 结果未知不是失败：和结果条的「待核实」一样用琥珀色 */
+.tc-delivery-state.is-unknown,
 .tc-delivery-state.is-partial_success {
   color: var(--state-warning);
 }
@@ -239,6 +246,9 @@ async function refreshOne(id: string): Promise<void> {
   margin: 0;
   color: var(--state-error);
   overflow-wrap: anywhere;
+}
+.tc-delivery-error.is-unknown {
+  color: var(--state-warning);
 }
 .tc-delivery-parts {
   list-style: none;

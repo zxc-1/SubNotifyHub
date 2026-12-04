@@ -1,7 +1,7 @@
 // features/tasks/taskView.ts —— 任务中心卡片、调度条和详情里的文案规则
 // 只按后端给的字段和 actions 决定显示什么，不猜后端没给的状态。
 import { jobState, type Tone } from '@/features/media/jobPresentation'
-import { progressPercent, providerLabel, statusMeta } from '@/features/rapid/utils'
+import { progressPercent, providerLabel, statusMeta, type StatusMeta } from '@/features/rapid/utils'
 import { formatBytes } from '@/utils/format'
 import type { HealthView, JobView, TaskCenterDedupTask, TaskCenterRapidTask } from '@/types/media'
 
@@ -194,17 +194,31 @@ export function deliveryKindLabel(kind: string): string {
 export interface ExternalCard {
   title: string
   stateLabel: string
+  /** 状态标签的色调，和媒体任务卡同一套 */
+  tone: Tone
   /** 0～100；不知道总量时为 null */
   percent: number | null
   progressText: string | null
 }
 
+const RAPID_TONES: Record<StatusMeta['tone'], Tone> = {
+  running: 'info',
+  pending: 'neutral',
+  waiting: 'warning',
+  success: 'success',
+  failed: 'danger',
+  cancelled: 'neutral',
+  skipped: 'neutral',
+}
+
 /** 任务中心的秒传项没有文件名（后端只给网盘、字节数），标题写来源网盘，详情去秒传页看 */
 export function rapidCard(task: TaskCenterRapidTask): ExternalCard {
   const known = task.total_bytes > 0
+  const meta = statusMeta(task.native_state)
   return {
     title: `${providerLabel(task.provider)}转存`,
-    stateLabel: statusMeta(task.native_state).label,
+    stateLabel: meta.label,
+    tone: RAPID_TONES[meta.tone],
     percent: known ? progressPercent(task.progress_bytes, task.total_bytes) : null,
     progressText: known
       ? `${formatBytes(task.progress_bytes)} / ${formatBytes(task.total_bytes)}`
@@ -212,21 +226,23 @@ export function rapidCard(task: TaskCenterRapidTask): ExternalCard {
   }
 }
 
-const DEDUP_STATES: Record<string, string> = {
-  pending: '等待中',
-  running: '扫描中',
-  paused: '已暂停',
-  completed: '已完成',
-  failed: '失败',
-  cancelled: '已取消',
+const DEDUP_STATES: Record<string, { label: string; tone: Tone }> = {
+  pending: { label: '等待中', tone: 'neutral' },
+  running: { label: '扫描中', tone: 'info' },
+  paused: { label: '已暂停', tone: 'warning' },
+  completed: { label: '已完成', tone: 'success' },
+  failed: { label: '失败', tone: 'danger' },
+  cancelled: { label: '已取消', tone: 'neutral' },
 }
 
 /** 去重扫描的 progress 是 0～100 */
 export function dedupCard(task: TaskCenterDedupTask): ExternalCard {
   const total = task.total_count
+  const state = DEDUP_STATES[task.native_state] ?? { label: task.native_state, tone: 'neutral' }
   return {
     title: '重复检测扫描',
-    stateLabel: DEDUP_STATES[task.native_state] ?? task.native_state,
+    stateLabel: state.label,
+    tone: state.tone,
     percent: Number.isFinite(task.progress)
       ? Math.max(0, Math.min(100, Math.round(task.progress)))
       : null,

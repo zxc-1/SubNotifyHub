@@ -157,6 +157,32 @@ describe('任务详情抽屉', () => {
     expect(net.job).toHaveBeenCalledTimes(2)
   })
 
+  it('显示当前阶段和进度（列表视图不带 progress，只有详情有）', async () => {
+    const w = await open(
+      detail({
+        state: 'running',
+        progress: { phase: 'transfer', processed: 7, total: 16, unit: 'files' },
+      }),
+    )
+    expect(w.find('[data-test="job-progress"]').text()).toBe('阶段 transfer · 7 / 16 个文件')
+  })
+
+  it('没有进度时不留空行', async () => {
+    const w = await open(detail({ progress: null }))
+    expect(w.find('[data-test="job-progress"]').exists()).toBe(false)
+  })
+
+  it('还没有事件时直接说明，不显示「已加载 0 条」', async () => {
+    net.jobEvents.mockResolvedValue({ items: [], next_cursor: null, total: null })
+    const w = await open(detail())
+    expect(w.find('[data-test="events-empty"]').text()).toBe('还没有事件')
+    expect(w.text()).not.toContain('已加载 0 条')
+
+    await w.find('select[data-events-level]').setValue('ERROR')
+    await flushPromises()
+    expect(w.find('[data-test="events-empty"]').text()).toBe('没有这个级别的事件')
+  })
+
   it('事件日志可以按级别筛选', async () => {
     const w = await open(detail())
     await w.find('select[data-events-level]').setValue('ERROR')

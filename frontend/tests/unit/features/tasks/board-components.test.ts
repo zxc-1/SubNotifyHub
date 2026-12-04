@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { mount, RouterLinkStub } from '@vue/test-utils'
+import JobStatus from '@/features/media/components/JobStatus.vue'
 import JobCard from '@/features/tasks/components/JobCard.vue'
 import ExternalTaskCard from '@/features/tasks/components/ExternalTaskCard.vue'
 import SchedulerBar from '@/features/tasks/components/SchedulerBar.vue'
@@ -50,7 +51,10 @@ describe('ExternalTaskCard', () => {
     const task = makeRapidTask({ progress_bytes: 25, total_bytes: 100 })
     const wrapper = mount(ExternalTaskCard, { props: { task }, global })
     expect(wrapper.text()).toContain('夸克转存')
-    expect(wrapper.text()).toContain('上传中')
+    // 和同一道里的媒体任务卡用同一种状态标签
+    const status = wrapper.findComponent(JobStatus)
+    expect(status.text()).toBe('上传中')
+    expect(status.classes()).toContain('is-info')
     expect(wrapper.findComponent(RouterLinkStub).props('to')).toBe('/admin/rapid')
     await wrapper.find('[data-action="cancel"]').trigger('click')
     expect(wrapper.emitted('cancel')).toEqual([[task]])

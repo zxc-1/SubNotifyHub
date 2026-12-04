@@ -1,10 +1,20 @@
 <script setup lang="ts">
 // features/media/components/JobStatus.vue —— 原生媒体任务的状态标签（文案和色调见 jobPresentation.ts）
 import { computed } from 'vue'
-import { jobState } from '../jobPresentation'
+import { jobState, type JobStateView, type Tone } from '../jobPresentation'
 
-const props = defineProps<{ state: string; progress?: string | null }>()
-const view = computed(() => jobState(props.state))
+const props = defineProps<{
+  state: string
+  progress?: string | null
+  /** 秒传、去重这类非媒体任务：给自己的文案和色调，不按媒体任务的状态表翻译 */
+  label?: string
+  tone?: Tone
+}>()
+const view = computed<Pick<JobStateView, 'label' | 'tone' | 'unknown'>>(() =>
+  props.label !== undefined
+    ? { label: props.label, tone: props.tone ?? 'neutral' }
+    : jobState(props.state),
+)
 </script>
 
 <template>

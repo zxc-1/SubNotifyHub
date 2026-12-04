@@ -2,6 +2,7 @@
 // features/tasks/components/ExternalTaskCard.vue —— 「进行中」里秒传、去重扫描的摘要卡
 // 任务中心只显示摘要和取消；详情链到秒传页、重复清理页，不在这里重做（设计 6.1）。
 import { computed } from 'vue'
+import JobStatus from '@/features/media/components/JobStatus.vue'
 import type { TaskCenterDedupTask, TaskCenterRapidTask } from '@/types/media'
 import { dedupCard, rapidCard } from '../taskView'
 
@@ -25,7 +26,7 @@ const link = computed(() =>
   <article class="tc-ext m-card" :data-engine="task.engine" :data-task="task.task_id">
     <div class="tc-ext-head">
       <strong class="tc-ext-title">{{ view.title }}</strong>
-      <span class="m-status tone-run">{{ view.stateLabel }}</span>
+      <JobStatus :state="task.native_state" :label="view.stateLabel" :tone="view.tone" />
     </div>
     <span v-if="view.percent !== null" class="tc-progress" aria-hidden="true">
       <i :style="{ width: `${view.percent}%` }" />

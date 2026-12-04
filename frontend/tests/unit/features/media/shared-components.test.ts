@@ -63,6 +63,15 @@ describe('JobStatus', () => {
     expect(wrapper.text()).toContain('brand_new')
     expect(wrapper.classes()).toContain('is-neutral')
   })
+
+  it('秒传、去重这类非媒体任务可以给自己的文案和色调，不当成未知状态', () => {
+    const wrapper = mount(JobStatus, {
+      props: { state: 'uploading', label: '上传中', tone: 'info' },
+    })
+    expect(wrapper.text()).toBe('上传中')
+    expect(wrapper.classes()).toContain('is-info')
+    expect(wrapper.attributes('title')).toBeUndefined()
+  })
 })
 
 describe('ResultStrip', () => {
