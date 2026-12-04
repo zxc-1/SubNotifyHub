@@ -84,6 +84,12 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/features/tasks/DeliveriesPage.vue'),
     meta: { title: '投递记录', group: 'tasks' },
   },
+  {
+    path: '/admin/tasks/settings',
+    name: 'tasks-settings',
+    component: () => import('@/features/tasks/TaskSettingsPage.vue'),
+    meta: { title: '任务设置', group: 'tasks' },
+  },
 
   {
     path: '/admin/rapid',

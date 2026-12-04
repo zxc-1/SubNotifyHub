@@ -40,6 +40,7 @@ async function mountAt(
       '/admin/rapid',
       '/admin/tasks',
       '/admin/tasks/deliveries',
+      '/admin/tasks/settings',
     ].map((p) => ({ path: p, component: Stub })),
   })
   await router.push(path)
@@ -90,10 +91,14 @@ describe('MediaShell · 原生后端可用', () => {
     expect(wrapper.find('.media-tabs-primary a[aria-current="page"]').text()).toContain('秒传')
   })
 
-  it('任务中心下显示「调度台 / 投递记录」二级分段，秒传页不显示', async () => {
+  it('任务中心下显示「调度台 / 投递记录 / 设置」二级分段，秒传页不显示', async () => {
     const wrapper = await mountAt('/admin/tasks/deliveries')
     expect(wrapper.find('.media-subnav').attributes('aria-label')).toBe('任务中心子页面')
-    expect(wrapper.findAll('.media-subnav a').map((t) => t.text())).toEqual(['调度台', '投递记录'])
+    expect(wrapper.findAll('.media-subnav a').map((t) => t.text())).toEqual([
+      '调度台',
+      '投递记录',
+      '设置',
+    ])
     expect(wrapper.find('.media-subnav a[aria-current="page"]').text()).toBe('投递记录')
     expect(wrapper.find('.media-tabs-primary a[aria-current="page"]').text()).toContain('任务中心')
 

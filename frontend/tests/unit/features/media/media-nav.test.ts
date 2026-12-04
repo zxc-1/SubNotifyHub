@@ -71,11 +71,12 @@ describe('shellGroup', () => {
 })
 
 describe('taskCenterPages', () => {
-  it('任务中心分调度台和投递记录，各自只匹配自己', () => {
+  it('任务中心分调度台、投递记录和设置，各自只匹配自己', () => {
     const pages = taskCenterPages()
-    expect(labels(pages)).toEqual(['调度台', '投递记录'])
+    expect(labels(pages)).toEqual(['调度台', '投递记录', '设置'])
     expect(active(pages, '/admin/tasks')).toEqual(['调度台'])
     expect(active(pages, '/admin/tasks/deliveries')).toEqual(['投递记录'])
+    expect(active(pages, '/admin/tasks/settings')).toEqual(['设置'])
   })
 })
 

@@ -79,7 +79,7 @@ export function shellModules(native: boolean, group: ShellGroup): NavItem[] {
   ]
 }
 
-/** 任务中心的二级分段；「设置」在 T12 加进来 */
+/** 任务中心的二级分段 */
 export function taskCenterPages(): NavItem[] {
   return [
     { to: '/admin/tasks', label: '调度台', match: (p) => p === '/admin/tasks' },
@@ -88,6 +88,7 @@ export function taskCenterPages(): NavItem[] {
       label: '投递记录',
       match: startsWith('/admin/tasks/deliveries'),
     },
+    { to: '/admin/tasks/settings', label: '设置', match: startsWith('/admin/tasks/settings') },
   ]
 }
 
