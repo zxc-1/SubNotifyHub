@@ -164,6 +164,34 @@ describe('ApiClient', () => {
     await expect(p2).rejects.toBeInstanceOf(AbortError)
   })
 
+  it('abortInflight 不取消带 detached 的请求（写请求切路由后结果不能变成未知）', async () => {
+    const captured: AbortSignal[] = []
+    const resolvers: Array<(r: Response) => void> = []
+    fetchMock.mockImplementation(
+      (_url: string, init?: RequestInit) =>
+        new Promise<Response>((resolve, reject) => {
+          const signal = init?.signal as AbortSignal
+          captured.push(signal)
+          resolvers.push(resolve)
+          signal.addEventListener('abort', () =>
+            reject(new DOMException(String(signal.reason), 'AbortError')),
+          )
+        }),
+    )
+
+    const api = new ApiClient()
+    const normal = api.get('/a')
+    const write = api.post('/b', { x: 1 }, { detached: true })
+
+    api.abortInflight('route-change')
+
+    expect(captured[0].aborted).toBe(true)
+    expect(captured[1].aborted).toBe(false)
+    await expect(normal).rejects.toBeInstanceOf(AbortError)
+    resolvers[1](jsonResponse({ success: true, data: { ok: 1 } }))
+    await expect(write).resolves.toEqual({ ok: 1 })
+  })
+
   it('GET 缓存命中时不再发起 fetch', async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse({ v: 1 }))
     const api = new ApiClient()
