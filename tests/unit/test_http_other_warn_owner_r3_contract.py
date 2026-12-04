@@ -328,6 +328,8 @@ async def test_offline_job_delegate_warn_uses_cloud115_owner_fields(monkeypatch:
     recorder = _WarnRecorder()
     monkeypatch.setattr(http_other_usecase, "biz", recorder)
     monkeypatch.setattr(http_other_usecase, "tg_edit_message_clear_kb", _noop_async)
+    # 失败回执的编辑结果说不准（None）时会改发：这里只验证委托告警，改发用假函数接住，不碰真实 Telegram 接口
+    monkeypatch.setattr(http_other_usecase, "tg_send_message_ret", _noop_async)
 
     job = {
         "chat_id": 10,

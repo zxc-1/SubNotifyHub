@@ -55,7 +55,7 @@ async def test_mediahelp_menu_flow_matches_workflow_trace(monkeypatch: pytest.Mo
         message_id: int,
         text: str,
         reply_markup: dict[str, Any] | None = None,
-    ) -> None:
+    ) -> bool:
         edited_messages.append(
             {
                 "chat_id": chat_id,
@@ -64,6 +64,8 @@ async def test_mediahelp_menu_flow_matches_workflow_trace(monkeypatch: pytest.Mo
                 "reply_markup": reply_markup,
             }
         )
+        # 和真实接口一样：确认编辑成功返回 True（返回 None 表示说不准，最终回执会改发一条）
+        return True
 
     async def _fake_answer_callback(cb_id: str, text: str) -> None:
         callback_answers.append((cb_id, text))
@@ -74,8 +76,9 @@ async def test_mediahelp_menu_flow_matches_workflow_trace(monkeypatch: pytest.Mo
     async def _fake_start_dir_browser(chat_id: int, user_id: int, *, edit_message_id: int | None = None) -> None:
         dir_browser_calls.append((chat_id, user_id, edit_message_id))
 
-    async def _fake_execute_subscription(uuid: str) -> None:
+    async def _fake_execute_subscription(uuid: str) -> tuple[bool, str]:
         execute_calls.append(uuid)
+        return True, "ok"
 
     async def _fake_ensure_sub_title(_ent: dict[str, Any]) -> None:
         return None
@@ -89,29 +92,32 @@ async def test_mediahelp_menu_flow_matches_workflow_trace(monkeypatch: pytest.Mo
     monkeypatch.setattr(handlers, "mh_execute_subscription", _fake_execute_subscription)
     monkeypatch.setattr(handlers, "_ensure_sub_title", _fake_ensure_sub_title)
 
-    handlers.SUB_CACHE.clear()
-    handlers.SUB_CACHE[101] = {
-        "tmdb_id": 101,
-        "uuid": "uuid-101",
-        "name": "剧 A",
-        "media_type": "tv",
-        "year": 2024,
-    }
+    monkeypatch.setattr(
+        handlers,
+        "SUB_CACHE",
+        {
+            ("tv", 101): {"tmdb_id": 101, "uuid": "uuid-101", "name": "剧 A", "media_type": "tv", "year": 2024},
+            ("movie", 101): {"tmdb_id": 101, "uuid": "uuid-movie-101", "name": "电影 A", "media_type": "movie", "year": 2024},
+        },
+    )
 
     await handlers.process_menu_callback(_build_callback(f"{prefix}act:sub:1", cb_id="cb-menu"))
     observed_steps.append("menu")
 
     menu_view = edited_messages[-1]
     assert "订阅列表" in menu_view["text"]
-    detail_button = _find_button(menu_view["reply_markup"], f"{prefix}sub:101:1")
+    detail_button = _find_button(menu_view["reply_markup"], f"{prefix}sub:t101:1")
+    _find_button(menu_view["reply_markup"], f"{prefix}sub:m101:1")
+    assert all(len(button["callback_data"].encode("utf-8")) <= 64 for button in _iter_buttons(menu_view["reply_markup"]))
 
     await handlers.process_menu_callback(_build_callback(detail_button["callback_data"], cb_id="cb-detail"))
     observed_steps.append("detail")
 
     detail_view = edited_messages[-1]
     assert "订阅详情" in detail_view["text"]
+    assert "🔑 UUID：uuid-101" in detail_view["text"]
     select_dir_button = _find_button(detail_view["reply_markup"], f"{prefix}act:dir")
-    run_button = _find_button(detail_view["reply_markup"], f"{prefix}run:101")
+    run_button = _find_button(detail_view["reply_markup"], f"{prefix}run:t101")
     assert select_dir_button["text"] == "📁 修改默认目录"
 
     await handlers.process_menu_callback(_build_callback(run_button["callback_data"], cb_id="cb-run"))

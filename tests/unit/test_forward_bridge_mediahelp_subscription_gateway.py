@@ -17,7 +17,8 @@ async def test_submit_create_request_returns_created_when_refresh_task_schedule_
         coro.close()
         raise RuntimeError("task registry closed")
 
-    monkeypatch.setattr(gateway_module, "mh_request_json", AsyncMock(return_value=(200, {"code": 0, "message": "created"}, None, "created")))
+    response = (200, {"code": 0, "message": "created", "data": {"uuid": "created-uuid"}}, None, "created")
+    monkeypatch.setattr(gateway_module, "mh_request_json", AsyncMock(return_value=response))
     monkeypatch.setattr(gateway_module, "create_task_logged", _create_task_logged_raises)
 
     state, detail, fields = await gateway_module.MediaHelpSubscriptionGateway()._submit_create_request(
@@ -26,8 +27,8 @@ async def test_submit_create_request_returns_created_when_refresh_task_schedule_
         selected_seasons=[2],
     )
 
-    assert (state, detail, fields) == ("created", "created", {"title": "Breaking Bad", "selected_seasons": [2]})
-    assert events == ["schedule:refresh_sub_cache"]
+    assert (state, detail, fields) == ("created", "created", {"title": "Breaking Bad", "selected_seasons": [2], "uuid": "created-uuid"})
+    assert events == []
 
 
 @pytest.mark.asyncio

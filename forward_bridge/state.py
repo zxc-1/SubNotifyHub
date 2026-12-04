@@ -34,7 +34,7 @@ from .config import (
 biz = get_biz_logger(__name__)
 
 
-Key = Tuple[int, Optional[int]]  # (tmdb_id, season)
+Key = Tuple[int, Optional[int]] | Tuple[int, Optional[int], str]  # (tmdb_id, season)
 
 
 @dataclass
@@ -105,12 +105,15 @@ class ForwardState:
         ttl = int(max(30.0, max_age + 60.0))
         items = []
         now = self._now()
-        for (tmdb_id, season), it in list(self._pending.items()):
+        for pending_key, it in list(self._pending.items()):
+            tmdb_id, season = pending_key[:2]
+            media_type = pending_key[2] if len(pending_key) == 3 else ""
             if float(it.exp_ts) <= now:
                 continue
             items.append(
                 {
                     "tmdb_id": int(tmdb_id),
+                    "media_type": media_type,
                     "season": int(season) if season is not None else None,
                     "kind": str(it.kind or ""),
                     "start_ts": float(it.start_ts),
@@ -178,8 +181,14 @@ class ForwardState:
                     if (now - start_ts) > max_age:
                         continue
                     generation = self._next_generation_locked()
-                    self._pending[self.key(tmdb_id, season_v)] = PendingItem(kind=kind, start_ts=start_ts, exp_ts=exp_ts, generation=generation)
-                    self._task_kind[self.key(tmdb_id, season_v)] = kind
+                    restored_key = self.key(tmdb_id, season_v, str(it.get("media_type") or ""))
+                    self._pending[restored_key] = PendingItem(
+                        kind=kind,
+                        start_ts=start_ts,
+                        exp_ts=exp_ts,
+                        generation=generation,
+                    )
+                    self._task_kind[restored_key] = kind
                 except (ValueError, TypeError, KeyError) as e:
                     _warn_state_once(
                         "⚠️ pending 条目恢复失败：该条记录已跳过（可能已损坏/字段缺失）。建议检查 KV 缓存内容与版本兼容性。",
@@ -204,8 +213,9 @@ class ForwardState:
             return
 
     @staticmethod
-    def key(tmdb_id: int, season: Optional[int]) -> Key:
-        return (int(tmdb_id), (int(season) if season is not None else None))
+    def key(tmdb_id: int, season: Optional[int], media_type: str = "") -> Key:
+        base = (int(tmdb_id), (int(season) if season is not None else None))
+        return (*base, media_type) if media_type in {"movie", "tv"} else base
 
     def _now(self) -> float:
         return time.time()
@@ -338,7 +348,7 @@ class ForwardState:
         When a claim is supplied, registration is compare-and-set guarded so a
         stale handler cannot overwrite a newer reverse claim.
         """
-        k = (int(key[0]), (int(key[1]) if key[1] is not None else None))
+        k = self.key(key[0], key[1], key[2] if len(key) == 3 else "")
         normalized_kind = str(kind or "").strip() or "sub"
         now = self._now()
         ttl = self._ttl()
@@ -446,7 +456,7 @@ class ForwardState:
         payload: dict | None = None
         ttl_sec: int = int(max(30.0, float(self._max_age()) + 60.0))
         async with self._lock:
-            k = (int(key[0]), (int(key[1]) if key[1] is not None else None))
+            k = self.key(key[0], key[1], key[2] if len(key) == 3 else "")
             normalized_kind = str(kind or "sub").strip() or "sub"
             current = self._pending.get(k)
             generation = int(current.generation) if current and str(current.kind) == normalized_kind else self._next_generation_locked()
@@ -476,7 +486,7 @@ class ForwardState:
         refreshed and callers should merge the request without scheduling a
         duplicate task.
         """
-        k = (int(key[0]), (int(key[1]) if key[1] is not None else None))
+        k = self.key(key[0], key[1], key[2] if len(key) == 3 else "")
         normalized_kind = str(kind or "sub").strip() or "sub"
         now = self._now()
         ttl = self._ttl()
@@ -559,6 +569,7 @@ class ForwardState:
         This is intentionally lock-free: it is used in FastAPI handlers and we
         prefer a slightly stale read over awaiting a lock.
         """
+        key = self._unique_pending_key(key)
         it = self._pending.get(key)
         if not it:
             return False
@@ -598,8 +609,14 @@ class ForwardState:
             return False
         return True
 
+    def _unique_pending_key(self, key: Key) -> Key | None:
+        if len(key) == 3:
+            return key
+        candidates = [item for item in self._pending if item[:2] == key]
+        return candidates[0] if len(candidates) == 1 else None
+
     def task_kind(self, key: Key) -> str:
-        return str(self._task_kind.get(key) or "")
+        return str(self._task_kind.get(self._unique_pending_key(key)) or "")
 
     async def _tick_loop(self) -> None:
         hb = max(0.5, self._hb())

@@ -31,9 +31,10 @@ async def test_hotlist_usecase_normalizes_subject_collection_url_before_store(
 
     def _upsert_subscription(**kwargs):
         calls.append(kwargs)
+        return True
 
     monkeypatch.setattr(hotlist_store, "get_subscription", lambda **_kwargs: None)
-    monkeypatch.setattr(hotlist_store, "upsert_subscription", _upsert_subscription)
+    monkeypatch.setattr(hotlist_store, "create_subscription", _upsert_subscription)
     # 基线是后台任务（外部副作用），这里只确认排上了
     monkeypatch.setattr(usecases_module, "_schedule_baseline", lambda **kwargs: baselines.append(kwargs))
 
@@ -51,7 +52,8 @@ async def test_hotlist_usecase_normalizes_subject_collection_url_before_store(
             "list_url": "https://m.douban.com/subject_collection/movie_real_time_hotest/",
             "mode": "incremental",
             # 新订阅写入首轮状态（只追新、先做基线），与 TG 新订阅一致
-            "filters": {
+            "filters": {},
+            "system_filters": {
                 "sub_policy": "new_only",
                 "page_size": 20,
                 "baseline_pages": 1,

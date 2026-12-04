@@ -18,10 +18,12 @@ async def test_hotlist_add_accepts_arg_text_without_command_name(monkeypatch: py
     monkeypatch.setattr(commands, "get_subscription", lambda chat_id, list_key: None)
     monkeypatch.setattr(
         commands,
-        "upsert_subscription",
-        lambda chat_id, list_key, list_url, mode: upserts.append({"chat_id": chat_id, "list_key": list_key, "list_url": list_url, "mode": mode}),
+        "create_subscription",
+        lambda chat_id, list_key, list_url, mode, **kwargs: upserts.append(
+            {"chat_id": chat_id, "list_key": list_key, "list_url": list_url, "mode": mode, **kwargs}
+        )
+        or True,
     )
-    monkeypatch.setattr(commands, "patch_subscription_filters", lambda **_kwargs: None)
     monkeypatch.setattr(commands, "tg_send_message", fake_send)
 
     await commands.handle_cmd_hotlist_add(42, 7, "private", "https://movie.douban.com/subject_collection/movie_hot_gaia")
@@ -32,6 +34,14 @@ async def test_hotlist_add_accepts_arg_text_without_command_name(monkeypatch: py
             "list_key": "movie_hot_gaia",
             "list_url": "https://m.douban.com/subject_collection/movie_hot_gaia/",
             "mode": "incremental",
+            "system_filters": {
+                "sub_policy": "new_only",
+                "page_size": 20,
+                "baseline_pages": 1,
+                "backfill_cursor": 0,
+                "baseline_ready": False,
+                "baseline_attempts": 0,
+            },
         }
     ]
     assert sent == ["✅ 已订阅：movie_hot_gaia"]
@@ -51,7 +61,7 @@ async def test_hotlist_rule_accepts_arg_text_without_command_name(monkeypatch: p
     monkeypatch.setattr(
         commands,
         "patch_subscription_filters",
-        lambda chat_id, list_key, patch: patched.append({"chat_id": chat_id, "list_key": list_key, "patch": patch}),
+        lambda chat_id, list_key, patch, **cas: patched.append({"chat_id": chat_id, "list_key": list_key, "patch": patch, **cas}),
     )
     monkeypatch.setattr(commands, "tg_send_message", fake_send)
 

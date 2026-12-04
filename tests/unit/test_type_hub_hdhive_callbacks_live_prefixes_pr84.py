@@ -60,6 +60,8 @@ def _load_type_hub_callbacks_module(monkeypatch):
         return None
 
     tg_bot_api_module.tg_answer_callback = _noop_async
+    # hdhive.callbacks 会话过期时只清按钮，模块顶层导入了 tg_clear_keyboard
+    tg_bot_api_module.tg_clear_keyboard = _noop_async
 
     prefixes_module = ModuleType("tg_bot.callbacks.prefixes")
     prefixes_module.CBPrefix = SimpleNamespace(TYPE_HUB="type_hub:")
@@ -133,6 +135,7 @@ def _load_hdhive_callbacks_module(monkeypatch):
 
     tg_bot_api_module.tg_answer_callback = _answer_callback
     tg_bot_api_module.tg_edit_message_kb = _edit_message_kb
+    tg_bot_api_module.tg_clear_keyboard = _answer_callback
 
     prefixes_module = ModuleType("tg_bot.callbacks.prefixes")
     prefixes_module.CBPrefix = SimpleNamespace(HDHIVE="hdhive:")

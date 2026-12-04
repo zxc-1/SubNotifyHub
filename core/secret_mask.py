@@ -37,6 +37,13 @@ def mask_sensitive(value: Any, show_chars: int = 4) -> str:
     return f"{s[:n]}****{s[-n:]}"
 
 
+def mask_fully(value: Any) -> str:
+    """整串遮挡（账号密码用）：已设置返回 "****"，未设置或只有空白返回 ""，不透露任何字符和长度。"""
+    if value is None or not str(value).strip():
+        return ""
+    return "****"
+
+
 def redact_secrets_in_text(text: str) -> str:
     """把文字里 URL 查询串中的密钥值换成 ``***``（参数名保留），Telegram bot 地址里的 token 同样处理。"""
     if not text:

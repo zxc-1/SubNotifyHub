@@ -213,7 +213,7 @@ body {
     radial-gradient(1200px 600px at 80% -10%, color-mix(in srgb, var(--accent) 8%, transparent), transparent 60%),
     radial-gradient(900px 500px at -10% 110%, color-mix(in srgb, var(--accent-2) 6%, transparent), transparent 55%), var(--bg);
   color: var(--text);
-  font-family: 'Outfit', 'SF Pro Display', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
   line-height: 1.5;
   text-rendering: optimizeLegibility;

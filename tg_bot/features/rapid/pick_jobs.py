@@ -36,15 +36,21 @@ class RapidPickJob:
     # bridge 整目录「整传」预览确认态：待确认的目录 ref/名称（None = 无待确认整传）。
     pending_dir_ref: str | None = None
     pending_dir_label: str | None = None
+    # 正在提交（提交 / 确认整传 / 整传）：这时清单上别的按钮一律不处理，免得重复提交、或把回执改回清单
+    claimed: bool = False
     created_at: float = field(default_factory=time.monotonic)
     updated_at: float = field(default_factory=time.monotonic)
 
 
 _JOBS: dict[str, RapidPickJob] = {}
+# 自己结束（已提交 / 已取消）的会话：token → 结束时间。polling 一条一条处理更新，连点两下时第二下
+# 要等第一下处理完、会话删掉以后才轮到；靠这里认出「刚结束」，不把回执改成「会话已过期」。
+_FINISHED: dict[str, float] = {}
 
 
 def reset_pick_jobs() -> None:
     _JOBS.clear()
+    _FINISHED.clear()
 
 
 def create_pick_job(
@@ -73,6 +79,38 @@ def get_pick_job(token: str) -> RapidPickJob | None:
 
 def delete_pick_job(token: str) -> None:
     _JOBS.pop(str(token or ""), None)
+
+
+def finish_pick_job(token: str) -> None:
+    """会话自己结束了（已提交 / 已取消）：删掉，并记下「刚结束」，晚到的点击据此不再改消息。"""
+    key = str(token or "")
+    _JOBS.pop(key, None)
+    _FINISHED[key] = time.monotonic()
+
+
+def pick_job_finished(token: str) -> bool:
+    return str(token or "") in _FINISHED
+
+
+def claim_pick_job(token: str) -> bool:
+    """开始提交前占住选择会话；已经有人在提交（或会话不在了）返回 False。
+
+    检查和置位之间没有 await，同一事件循环里的两次点击不会同时拿到。
+    """
+    job = _JOBS.get(str(token or ""))
+    if job is None or job.claimed:
+        return False
+    job.claimed = True
+    _touch(job)
+    return True
+
+
+def release_pick_job(token: str) -> None:
+    """没有真正提交（只出了确认提示，或提交前就出错）时放开选择会话，让用户接着操作。"""
+    job = _JOBS.get(str(token or ""))
+    if job is not None:
+        job.claimed = False
+        _touch(job)
 
 
 def toggle_selection(token: str, ref: str) -> None:
@@ -156,3 +194,5 @@ def _expire_due(ttl: float) -> None:
     stale = [token for token, job in _JOBS.items() if now - job.created_at > ttl]
     for token in stale:
         _JOBS.pop(token, None)
+    for token in [token for token, finished_at in _FINISHED.items() if now - finished_at > ttl]:
+        _FINISHED.pop(token, None)

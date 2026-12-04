@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Optional
+from typing import Any, Optional
 
-from pydantic import AnyHttpUrl, Field, field_validator
+from pydantic import AnyHttpUrl, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from core.data_paths import resolve_file_with_data_fallback
+from core.env_secrets import open_env_values
 from core.exceptions.base import ValidationError
 from core.logging import get_biz_logger
 from core.version import get_version
@@ -109,6 +110,14 @@ class BaseSettingsCore(BaseSettings):
         extra="ignore",
         validate_assignment=True,
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _open_sealed_env_values(cls, data: Any) -> Any:
+        """.env 里加密的账号密码解成明文；解不开的去掉，回到默认值（按没配置处理）。"""
+        if not isinstance(data, dict):
+            return data
+        return open_env_values(data, keep_unreadable=False)
 
     @field_validator("REX_SESSION_TTL_DAYS", mode="before")
     @classmethod

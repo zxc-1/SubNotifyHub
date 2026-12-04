@@ -1,6 +1,7 @@
 <script setup lang="ts">
-// features/crawler/components/PosterDetailFooter.vue —— 详情页脚：一行弱化的出处与状态
+// features/crawler/components/PosterDetailFooter.vue —— 详情出处与状态
 // 入库状态（唯一展示处）· 来源 · 板块 · 采集时间 · TID · 第三方资料来源 / 补全状态 + 刷新。
+// 默认一行弱化页脚；stacked 时竖排（详情右侧操作面板用）：入库状态做成徽标，其余一行一条。
 // 补全状态矩阵（fresh/stale/missing/failed/refreshing 五态 + 错误码友好文案）沿用旧 PosterMetaList，只是挪到页脚。
 
 import { computed } from 'vue'
@@ -8,7 +9,7 @@ import type { ExternalMeta, PosterDetail } from '../api'
 import { formatTime, primaryNumber, providerDisplayLabel } from '../utils'
 import { sourceLabel } from '../sourceMap'
 
-const props = defineProps<{ detail: PosterDetail | null }>()
+const props = defineProps<{ detail: PosterDetail | null; stacked?: boolean }>()
 const emit = defineEmits<{ refresh: [id: PosterDetail['id']] }>()
 
 const ext = computed<ExternalMeta | null>(() => props.detail?.externalMeta ?? null)
@@ -90,7 +91,7 @@ function onRefresh(): void {
 </script>
 
 <template>
-  <footer class="poster-foot">
+  <footer class="poster-foot" :class="{ 'is-stacked': stacked }">
     <span class="poster-foot-status" data-test="poster-local-status">
       <span class="poster-foot-lib" :class="{ 'is-in': embyIn }"><i aria-hidden="true"></i>{{ embyIn ? '已入 Emby' : '未入库' }}</span>
       <span v-for="p in localParts" :key="p" class="poster-foot-part">{{ p }}</span>
@@ -172,5 +173,39 @@ function onRefresh(): void {
 .poster-foot-act:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+/* 竖排：入库状态是带光点的徽标，出处一行一条，刷新跟在最后 */
+.poster-foot.is-stacked {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 0;
+  border-top: 0;
+}
+.is-stacked .poster-foot-part::before {
+  content: none;
+}
+.is-stacked .poster-foot-lib {
+  height: 26px;
+  margin-bottom: 4px;
+  padding: 0 11px 0 9px;
+  border-radius: var(--radius-pill);
+  font-weight: 600;
+  color: var(--text);
+  background: var(--surface-2);
+}
+.is-stacked .poster-foot-lib.is-in {
+  background: color-mix(in srgb, var(--state-success) 14%, transparent);
+}
+.is-stacked .poster-foot-lib.is-in i {
+  box-shadow: 0 0 10px 1px color-mix(in srgb, var(--state-success) 70%, transparent);
+}
+.is-stacked .poster-foot-act {
+  margin: 4px 0 0;
+  padding: 5px 12px;
+  background: var(--surface-2);
+}
+.is-stacked .poster-foot-act:hover:not(:disabled) {
+  background: var(--surface-3);
 }
 </style>

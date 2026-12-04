@@ -20,6 +20,7 @@ from ports.settings_provider import get_settings
 from ports.tg_bot_api import (
     tg_answer_callback,
     tg_clear_keyboard,
+    tg_delete_message,
     tg_edit_message,
     tg_edit_message_clear_kb,
     tg_edit_message_kb,
@@ -137,15 +138,15 @@ def _kb_disabled() -> dict:
     return {"inline_keyboard": []}
 
 
-async def _should_ask_each_dir(user_id: int) -> bool:
+async def _should_ask_each_dir(user_id: int) -> bool | None:
     try:
         return await asyncio.to_thread(get_lixian_dir_pick_mode, int(user_id)) == "ask"
-    except (ValueError, TypeError, KeyError, OSError):
-        biz.detail(
-            "ℹ️ 获取离线目录选择模式失败：将按默认目录直接提交。可能原因：数据库不可用或数据格式异常。影响：本次不会弹出目录选择",
+    except Exception:
+        biz.warn_once(
+            "⚠️ 获取离线目录选择模式失败：本次未提交到 115。建议：检查数据库状态后重试。",
             exc_info=True,
         )
-        return False
+        return None
 
 
 def _load_offline_flow_timeout() -> float:
@@ -194,6 +195,13 @@ async def _submit_offline_with_placeholder(*, chat_id: int, user_id: int, urls: 
 
     # Mode: ask directory every time
     ask_each = await _should_ask_each_dir(user_id)
+    if ask_each is None:
+        await _render_submit_receipt(
+            chat_id=chat_id,
+            message_id=message_id,
+            first=TgOutMessage.plain("❌ 无法读取离线目录设置，本次未提交到 115。请稍后重新发送文件；如持续失败，请联系管理员检查数据库。"),
+        )
+        return
 
     if ask_each:
         from tg_bot.features.cloud115.offdir_picker import start_offdir_picker
@@ -247,12 +255,54 @@ async def _submit_offline_with_placeholder(*, chat_id: int, user_id: int, urls: 
 
     # Edit placeholder with the first message, then send the rest (preserve legacy behavior)
     first, rest = msgs[0], msgs[1:]
-    if first.reply_markup:
-        await tg_edit_message_kb(chat_id, message_id, first.text, reply_markup=first.reply_markup)
-    else:
-        await tg_edit_message(chat_id, message_id, first.text)
+    await _render_submit_receipt(chat_id=chat_id, message_id=message_id, first=first)
     for m in rest or []:
         await tg_send_message_ret(chat_id, m.text, reply_markup=m.reply_markup)
+
+
+# 和 offdir_picker._render_submit_receipt 是同一件事；两边各写一份是因为两个模块取 Telegram 接口的方式不同（这里直接导入，
+# 那边每次现取模块），测试各自按自己的方式替换，合到一处会让其中一边的替换落空
+async def _render_submit_receipt(*, chat_id: int, message_id: int, first: TgOutMessage) -> None:
+    """首条回执写回占位消息。编辑结果说不准（返回 None）时任务已经提交了：改发一条新回执、删掉占位消息，
+    不然占位消息可能一直停在「正在提交…」，用户以为没提交又发一次文件。"""
+    if first.reply_markup:
+        edit_ok = await tg_edit_message_kb(chat_id, message_id, first.text, reply_markup=first.reply_markup)
+    else:
+        edit_ok = await tg_edit_message(chat_id, message_id, first.text)
+    if edit_ok is not None:
+        return
+    sent_mid = await tg_send_message_ret(chat_id, first.text, reply_markup=first.reply_markup)
+    if not sent_mid:
+        biz.warn_once(
+            "⚠️ 离线回执编辑结果不明，改发新回执也没发出去：任务已经提交，占位消息可能还停在「正在提交…」。建议：用 /queue 看离线队列，不要重复提交。",
+            key=f"cloud115:file_receipt_resend_failed:{chat_id}:{message_id}",
+            chat_id=int(chat_id),
+            message_id=int(message_id),
+        )
+        return
+    biz.warn_once(
+        "⚠️ 离线回执编辑结果不明：已改发一条新回执，接着删掉占位消息（它可能已经改成回执，也可能还停在「正在提交…」）。无需操作。",
+        key=f"cloud115:file_receipt_resent:{chat_id}:{message_id}",
+        chat_id=int(chat_id),
+        message_id=int(message_id),
+        new_message_id=int(sent_mid),
+    )
+    if int(sent_mid) != int(message_id):
+        await _delete_replaced_placeholder(chat_id=chat_id, message_id=message_id, new_message_id=int(sent_mid))
+
+
+async def _delete_replaced_placeholder(*, chat_id: int, message_id: int, new_message_id: int) -> None:
+    try:
+        await tg_delete_message(chat_id, message_id)
+    except Exception:
+        biz.warn_once(
+            "⚠️ 改发离线回执后删除占位消息失败：聊天里会多一条旧消息，以新发的那条回执为准；不影响已经提交的任务，不要重复提交。",
+            key=f"cloud115:file_receipt_resent_delete_failed:{chat_id}:{message_id}",
+            chat_id=int(chat_id),
+            message_id=int(message_id),
+            new_message_id=int(new_message_id),
+            exc_info=True,
+        )
 
 
 async def _handle_file_cancel(*, chat_id: int, message_id: int, qid: str, user_id: int, total: int) -> None:

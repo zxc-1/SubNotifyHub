@@ -56,8 +56,9 @@ def _patch_common(monkeypatch: pytest.MonkeyPatch, edits: list, sends: list) -> 
     async def _fake_answer(*_args: Any, **_kwargs: Any) -> None:
         return None
 
-    async def _fake_edit(chat_id: int, message_id: int, text: str, **kwargs: Any) -> None:
+    async def _fake_edit(chat_id: int, message_id: int, text: str, **kwargs: Any) -> bool:
         edits.append((text, kwargs.get("reply_markup")))
+        return True
 
     async def _fake_send(chat_id: int, text: str, **_kwargs: Any) -> None:
         sends.append(text)
@@ -265,7 +266,9 @@ async def test_dcfm_confirms_bridge_directory_and_submits(
 
     assert selected_refs == ["ds"]
     assert pick_jobs.get_pick_job(token) is None
-    assert any("已提交所选" in s for s in sends)
+    # 结果写进确认提示那条消息（成功失败都是真实结果），不再先写「✅ 已确认整传」再另发一条
+    assert any("已提交所选" in text for text, _kb in edits)
+    assert sends == []
 
 
 async def test_guangya_probe_preserves_password_and_directory_ref() -> None:
@@ -302,8 +305,9 @@ async def test_guangya_picker_drills_into_dynamic_directory(monkeypatch: pytest.
     async def _fake_answer(*_args: Any, **_kwargs: Any) -> None:
         return None
 
-    async def _fake_edit(_chat_id: int, _message_id: int, text: str, **kwargs: Any) -> None:
+    async def _fake_edit(_chat_id: int, _message_id: int, text: str, **kwargs: Any) -> bool:
         edits.append((text, kwargs.get("reply_markup")))
+        return True
 
     async def _fake_probe(_raw_url: str, *, cid: str = "0", **_kwargs: Any) -> service.RapidProbeOutcome:
         probe_cids.append(cid)
@@ -346,8 +350,9 @@ async def test_guangya_picker_submits_one_selected_file(monkeypatch: pytest.Monk
     async def _fake_answer(*_args: Any, **_kwargs: Any) -> None:
         return None
 
-    async def _fake_edit(_chat_id: int, _message_id: int, text: str, **kwargs: Any) -> None:
+    async def _fake_edit(_chat_id: int, _message_id: int, text: str, **kwargs: Any) -> bool:
         edits.append((text, kwargs.get("reply_markup")))
+        return True
 
     async def _fake_schedule(chat_id: int, task_id: str, **kwargs: Any) -> None:
         scheduled.append((chat_id, task_id, kwargs.get("provider")))
@@ -411,7 +416,8 @@ async def test_dcxl_cancels_pending_directory(monkeypatch: pytest.MonkeyPatch) -
     job = pick_jobs.get_pick_job(token)
     assert job is not None
     assert job.pending_dir_ref is None
-    assert any("取消整传" in text for text, _kb in edits)
+    # 回到选择清单：清单文字和按钮都在，不再只剩「❌ 已取消整传。」
+    assert edits == [(callbacks.build_picker_text(job, _mixed_listing()), callbacks.build_picker_keyboard(job, _mixed_listing()))]
 
 
 async def test_go_quark_files_route_through_bridge_selection(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -485,8 +491,9 @@ async def test_dall_submits_directory_for_path_ref_provider(monkeypatch: pytest.
     async def _fake_answer(*_args: Any, **_kwargs: Any) -> None:
         return None
 
-    async def _fake_edit(chat_id: int, message_id: int, text: str, **kwargs: Any) -> None:
+    async def _fake_edit(chat_id: int, message_id: int, text: str, **kwargs: Any) -> bool:
         edits.append((text, kwargs.get("reply_markup")))
+        return True
 
     async def _fake_send(chat_id: int, text: str, **_kwargs: Any) -> None:
         sends.append(text)
@@ -519,7 +526,8 @@ async def test_dall_submits_directory_for_path_ref_provider(monkeypatch: pytest.
 
     assert called["path"] == "/mount/season1"
     assert pick_jobs.get_pick_job(token) is None
-    assert any("批量秒传" in s for s in sends)
+    assert any("批量秒传" in text for text, _kb in edits)
+    assert sends == []
 
 
 def _dynamic_dir_facade(
@@ -561,8 +569,9 @@ async def test_dall_dynamic_directory_previews_before_submit(monkeypatch: pytest
     async def _fake_answer(*_a: Any, **_k: Any) -> None:
         return None
 
-    async def _fake_edit(_c: int, _m: int, text: str, **kwargs: Any) -> None:
+    async def _fake_edit(_c: int, _m: int, text: str, **kwargs: Any) -> bool:
         edits.append((text, kwargs.get("reply_markup")))
+        return True
 
     async def _fake_send(_c: int, text: str, **_k: Any) -> None:
         sends.append(text)
@@ -621,8 +630,9 @@ async def test_dcfm_routes_dynamic_providers_through_managed_directory_submit(
     async def _fake_answer(*_a: Any, **_k: Any) -> None:
         return None
 
-    async def _fake_edit(_c: int, _m: int, text: str, **kwargs: Any) -> None:
+    async def _fake_edit(_c: int, _m: int, text: str, **kwargs: Any) -> bool:
         edits.append((text, kwargs.get("reply_markup")))
+        return True
 
     async def _fake_send(_c: int, text: str, **_k: Any) -> None:
         sends.append(text)
@@ -649,7 +659,8 @@ async def test_dcfm_routes_dynamic_providers_through_managed_directory_submit(
         "options": service.RapidBatchOptions(recursive=True),
     }
     assert pick_jobs.get_pick_job(token) is None
-    assert any("批量秒传" in s for s in sends)
+    assert any("批量秒传" in text for text, _kb in edits)
+    assert sends == []
 
 
 def _dynamic_listing() -> RapidShareListing:
@@ -670,8 +681,9 @@ async def test_go_submits_selected_dynamic_files_per_path(monkeypatch: pytest.Mo
     async def _fake_answer(*_a: Any, **_k: Any) -> None:
         return None
 
-    async def _fake_edit(_c: int, _m: int, text: str, **kwargs: Any) -> None:
+    async def _fake_edit(_c: int, _m: int, text: str, **kwargs: Any) -> bool:
         edits.append((text, kwargs.get("reply_markup")))
+        return True
 
     async def _fake_send(_c: int, text: str, **_k: Any) -> None:
         sends.append(text)

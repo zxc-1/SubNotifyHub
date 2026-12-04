@@ -88,3 +88,16 @@ def test_forward_usecase_parses_false_string_bool_fields(monkeypatch):
     assert config.debug is False
     assert config.season_filter is False
     assert config.allow_public_notify is False
+
+
+def test_forward_config_does_not_carry_the_mediahelp_password(monkeypatch):
+    # 没有调用方用这个配置里的密码；连部分遮挡（首尾各 4 位）都不该带
+    import dataclasses
+
+    settings = SimpleNamespace(MEDIAHELP_BASE="http://mediahelp.local", MEDIAHELP_LOGIN_USERNAME="admin", MEDIAHELP_LOGIN_PASSWORD="Zq7x-not-shown-Kp9w")
+    monkeypatch.setattr("services.forward.usecases.get_settings", lambda: settings)
+
+    config = ForwardUsecase().get_config()
+
+    assert not [f.name for f in dataclasses.fields(config) if "password" in f.name]
+    assert "Zq7x" not in repr(config) and "Kp9w" not in repr(config)

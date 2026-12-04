@@ -164,11 +164,11 @@ async def tg_send_message(
     await tg_send_message_ret(chat_id, text, reply_markup=reply_markup)
 
 
-async def tg_answer_callback(callback_query_id: str, text: TelegramTextLike) -> None:
+async def tg_answer_callback(callback_query_id: str, text: TelegramTextLike, show_alert: bool = False) -> None:
     payload = {
         "callback_query_id": callback_query_id,
         "text": core_api._coerce_text_and_markup(text, None)[0],
-        "show_alert": False,
+        "show_alert": bool(show_alert),
     }
     core_api._tg_audit_max_len()
     try:

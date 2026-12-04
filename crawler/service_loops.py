@@ -492,6 +492,19 @@ async def _poll_one_cd2_task(*, pool: SQLitePool, cfg: Any, cli: Cd2Client, task
     return await loop_terminal_flow.poll_one_cd2_task(pool=pool, cfg=cfg, cli=cli, task=task, logger=logger)
 
 
+async def _connect_cd2_for_batch(cli: Any, *, pool: SQLitePool, due: list[dict[str, Any]], logger: Any) -> bool:
+    """Connect (log in) once per poll round; on failure back off the whole batch and report False."""
+
+    from crawler import loop_terminal_flow
+
+    try:
+        await cli.aconnect()
+    except Exception as exc:
+        await loop_terminal_flow.backoff_cd2_batch(pool=pool, tasks=due, exc=exc, logger=logger)
+        return False
+    return True
+
+
 async def _close_client_best_effort(client: Any) -> None:
     if client is None:
         return
@@ -541,6 +554,8 @@ async def run_cd2_poll_loop(
                 continue
             cli = _build_cd2_client(cfg)
             try:
+                if not await _connect_cd2_for_batch(cli, pool=loop_ctx.pool, due=due, logger=loop_ctx.logger):
+                    continue
                 for task in due:
                     await _poll_one_cd2_task(pool=loop_ctx.pool, cfg=cfg, cli=cli, task=task, logger=loop_ctx.logger)
             finally:

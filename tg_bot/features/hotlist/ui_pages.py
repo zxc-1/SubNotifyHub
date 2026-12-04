@@ -25,6 +25,7 @@ from ports.tg_bot_api import tg_edit_message_kb, tg_send_message_ret
 from tg_bot.storage.tables.callback_tokens import put_payload
 
 from .availability import HOTLIST_DISABLED_MESSAGE, is_hotlist_enabled
+from .snapshot import items_from_snapshot
 from .ui_format import _read_flags
 from .ui_keyboard import _build_keyboard
 
@@ -116,7 +117,7 @@ async def _render_hotlist_panel_in_message(
     notify_new, notify_auto, auto_on, top_n, rules_text, sub_policy, page_size, backfill_cursor = _read_flags(sub=sub, chat_type=chat_type)
     ignore_n = count_ignores(chat_id=owner_id, list_key=list_key)
 
-    async def _render(items: list, title: str, resolved_url: str) -> None:
+    async def _render(items: list, title: str, resolved_url: str, note: str = "") -> None:
         txt = build_preview_message(
             list_title=title,
             list_url=resolved_url,
@@ -133,6 +134,8 @@ async def _render_hotlist_panel_in_message(
             backfill_cursor=backfill_cursor,
         )
         preview_sids = [getattr(it, "subject_id", "") for it in (items or []) if getattr(it, "subject_id", "")]
+        if note:
+            txt += f"\n\n{note}"
         kb = _build_keyboard(
             token=token,
             subscribed=subscribed,
@@ -153,16 +156,15 @@ async def _render_hotlist_panel_in_message(
     try:
         html_txt = await fetch_text(list_url)
         res = parse_hotlist_page(list_url, html_txt)
-        await _render(list(res.items or []), str(res.list_title or list_key), str(res.list_url or list_url))
-    except Exception:
-        biz.detail(
-            "ℹ️ [热榜UI]热榜面板渲染失败：无法获取或解析热榜页面。"
-            "可能原因：网络连接失败、页面格式变更、解析错误、或 Telegram API 调用失败。"
-            "影响：将显示空的热榜预览面板",
-            exc_info=True,
-        )
-        # Fallback: still show the panel with an empty preview and hint text.
-        await _render([], str(list_key), str(list_url))
+    except Exception as exc:
+        res = None
+        biz.warn("热榜预览未能获取最新榜单：将回退到本地快照（如有）", list_key=list_key, exc=exc)
+    if res and res.items:
+        await _render(list(res.items), str(res.list_title or list_key), str(res.list_url or list_url))
+        return
+    snapshot = get_snapshot(list_key) or {}
+    items = items_from_snapshot(snapshot.get("last_items") or [])
+    await _render(items, str(snapshot.get("list_title") or list_key), list_url, "当前榜单暂不可用，显示上次快照。" if items else "")
 
 
 async def _render_rules_panel_in_message(

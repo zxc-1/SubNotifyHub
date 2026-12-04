@@ -135,7 +135,7 @@ def test_cloud115_client_supports_legacy_p115client_constructor(monkeypatch: pyt
     ("module_name", "func_name", "method_name", "args", "kwargs"),
     [
         ("cd2_offline_flow", "add_offline", "add_offline", ("magnet:?xt=urn:btih:abc", "/downloads", "demo"), {}),
-        ("cd2_task_flow", "get_download_task", "get_download_task", ("task-1",), {}),
+        ("cd2_task_flow", "get_download_task", "get_download_task", ("task-1",), {"save_path": "/dl"}),
     ],
 )
 async def test_cd2_client_public_wrappers_delegate(

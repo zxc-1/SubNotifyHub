@@ -1,24 +1,22 @@
 """CloudDrive2 (CD2) integration.
 
-This repo integrates with CloudDrive2 via python-clouddrive2 (import name:
-`clouddrive`). Different deployments may expose slightly different proto / RPC
-surfaces, so this client is written to be tolerant to:
+两种连接方式是同一个 gRPC 服务 CloudDriveFileSrv，区别只在鉴权：cloudapi 用账号密码调 GetToken 换 JWT，
+grpc 用 CloudDrive2 里签发的 API Token。请求和应答用 python-clouddrive2（import 名 `clouddrive`）自带的
+proto；接口与字段以官方 https://www.clouddrive2.com/api/clouddrive.proto 为准。
 
-- field name differences (savePath vs save_path, taskId vs id, ...)
-- RPC name differences (AddOfflineFiles vs AddOfflineFile vs AddOffline)
-
-⚠️ Important: In the user's runtime environment, CreateFolderRequest fields are
-['parentPath', 'folderName'] (NOT parentId). This client therefore never sends
-parentId.
+- 传输、登录、超时：integrations/cd2_transport.py
+- 提交离线下载：integrations/cd2_offline_flow.py
+- 查询离线任务：integrations/cd2_task_flow.py
 """
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import inspect
 import re
 from dataclasses import dataclass
-from typing import Any, Optional
+from typing import Any
 
 from core.logging import get_biz_logger_adapter
 
@@ -59,43 +57,16 @@ def _extract_btih(magnet: str) -> str:
     return v
 
 
-def _resp_is_success(resp: Any) -> bool:
-    """Best-effort success detector for different proto response types."""
-
-    if resp is None:
-        return False
-
-    succ = _extract_attr(resp, ("success", "ok", "succeed", "succeeded", "result"))
-    if isinstance(succ, bool):
-        return succ
-    if isinstance(succ, (int, float)):
-        return int(succ) == 1
-    if isinstance(succ, str):
-        normalized = succ.strip().lower()
-        if normalized in {"1", "true", "yes", "y", "on", "ok", "success", "succeeded"}:
-            return True
-        if normalized in {"0", "false", "no", "n", "off", "fail", "failed", "error"}:
-            return False
-
-    code = _extract_attr(resp, ("code", "status", "statusCode", "status_code"))
-    if isinstance(code, (int, float)):
-        # Some APIs use 0 for OK
-        if int(code) == 0:
-            return True
-        # Some might use HTTP-like codes
-        if int(code) == 200:
-            return True
-
-    err = _extract_attr(resp, ("errorMessage", "error", "err", "message", "msg"))
-    if err:
-        return False
-
-    # As a last resort: assume "no error field" means success.
-    return True
-
-
 class Cd2Error(RuntimeError):
     """CD2 integration error (human-meaningful message in .args[0])."""
+
+
+class Cd2RpcError(Cd2Error):
+    """A gRPC call failed; `.code` is the status name (NOT_FOUND, UNAUTHENTICATED, ...) for callers that branch on it."""
+
+    def __init__(self, message: str, *, code: str = "UNKNOWN"):
+        super().__init__(message)
+        self.code = code
 
 
 @dataclass(frozen=True)
@@ -109,18 +80,17 @@ class Cd2Config:
     default_dir: str = ""
     auto_mkdir: bool = True
 
-    # Optional: some gRPC builds require cloud identity to list offline files.
+    # Optional: 保存目录的离线列表里找不到任务时，用这两项翻整个网盘账号的离线列表（ListAllOfflineFiles）。
     cloud_name: str = ""
     cloud_account_id: str = ""
 
 
 def _norm_path(p: str) -> str:
-    p = (p or "").strip()
-    if not p:
-        return "/"
+    """Absolute CD2 path: leading "/", repeated "/" collapsed, no trailing "/" (except root)."""
+
+    p = re.sub(r"/+", "/", (p or "").strip())
     if not p.startswith("/"):
         p = "/" + p
-    # remove trailing slash except root
     if len(p) > 1 and p.endswith("/"):
         p = p[:-1]
     return p
@@ -131,6 +101,15 @@ def _split_parts(path: str) -> list[str]:
     if path == "/":
         return []
     return [x for x in path.split("/") if x]
+
+
+def _token_root_hint(parts: list[str], root_name: str, drive: str) -> str:
+    where = f"「{root_name}」" if root_name == drive else f"「{root_name}」（在网盘「{drive}」里）"
+    text = f"这个 API Token 设了根目录{where}，保存目录要写成相对这个根目录的路径，不要从「{parts[0]}」写起"
+    if root_name not in parts:
+        return f"{text}；这个令牌只能访问「{root_name}」里面的目录"
+    rest = parts[parts.index(root_name) + 1 :]
+    return f"{text}：改成 /{'/'.join(rest)}"
 
 
 def _ensure_dep():
@@ -156,39 +135,6 @@ def _get_pb2():
         raise Cd2Error("无法导入 CloudDrive2 gRPC proto（clouddrive.proto.CloudDrive_pb2*）") from e
 
 
-def _set_best_effort(msg: Any, field: str, value: Any) -> bool:
-    """Set a protobuf field if it exists and is compatible."""
-
-    try:
-        desc = msg.DESCRIPTOR  # type: ignore[attr-defined]
-    except Exception:
-        return False
-
-    fd = None
-    for f in getattr(desc, "fields", []):
-        if f.name == field:
-            fd = f
-            break
-    if fd is None:
-        return False
-
-    try:
-        cur = getattr(msg, field)
-        if getattr(fd, "label", None) == fd.LABEL_REPEATED:
-            if value is None:
-                return True
-            if isinstance(value, (list, tuple, set)):
-                cur.extend(list(value))
-            else:
-                cur.append(value)
-            return True
-
-        setattr(msg, field, value)
-        return True
-    except Exception:
-        return False
-
-
 def _grpc_metadata(cfg: Cd2Config) -> list[tuple[str, str]]:
     token = (cfg.token or "").strip()
     if not token:
@@ -198,89 +144,16 @@ def _grpc_metadata(cfg: Cd2Config) -> list[tuple[str, str]]:
     return [("authorization", f"Bearer {token}")]
 
 
-def _iter_public_callables(obj: Any) -> list[str]:
-    """Return a stable list of callable public attribute names."""
-
-    out: list[str] = []
-    try:
-        for n in dir(obj):
-            if n.startswith("_"):
-                continue
-            try:
-                v = getattr(obj, n)
-            except Exception:
-                continue
-            if callable(v):
-                out.append(n)
-    except Exception:
-        return []
-    return sorted(set(out))
-
-
-def _extract_attr(obj: Any, names: tuple[str, ...]) -> Any:
-    """Best-effort attribute/key extraction.
-
-    Supports both protobuf message objects (attr access) and dict responses
-    returned by some CloudAPI helpers.
-    """
-
-    if obj is None:
-        return None
-
-    # dict payloads (cloudapi)
-    if isinstance(obj, dict):
-        for n in names:
-            if n in obj and obj.get(n) is not None:
-                return obj.get(n)
-        return None
-
-    # protobuf / plain objects (grpc)
-    for n in names:
-        if hasattr(obj, n):
-            v = getattr(obj, n)
-            if v is not None:
-                return v
-    return None
-
-
-def _find_in_list(resp: Any, task_id: str) -> Any | None:
-    from integrations import cd2_task_flow
-
-    return cd2_task_flow.find_in_list(resp, task_id)
-
-
-def _norm_task_info(resp: Any) -> dict[str, Any]:
-    from integrations import cd2_task_flow
-
-    return cd2_task_flow.normalize_task_info(resp)
-
-
 def extract_btih(magnet: str) -> str:
     return _extract_btih(magnet)
-
-
-def response_is_success(resp: Any) -> bool:
-    return _resp_is_success(resp)
 
 
 def normalize_path(path: str) -> str:
     return _norm_path(path)
 
 
-def set_best_effort(msg: Any, field: str, value: Any) -> bool:
-    return _set_best_effort(msg, field, value)
-
-
 def get_pb2() -> tuple[Any, Any]:
     return _get_pb2()
-
-
-def iter_public_callables(obj: Any) -> list[str]:
-    return _iter_public_callables(obj)
-
-
-def extract_attr(obj: Any, names: tuple[str, ...]) -> Any:
-    return _extract_attr(obj, names)
 
 
 class Cd2Client:
@@ -288,6 +161,8 @@ class Cd2Client:
         self.cfg = cfg
         self._client: Any = None
         self._grpc_channel: Any = None
+        # 离线列表按目录（或 ":all"）缓存在客户端上：轮询每轮新建客户端，同一轮里同一目录只查一次。
+        self._offline_lists: dict[str, list[Any]] = {}
 
     def _connect(self) -> None:
         from integrations import cd2_transport
@@ -319,9 +194,11 @@ class Cd2Client:
                 return
             return
 
-    def _ensure(self) -> None:
+    async def aconnect(self) -> None:
+        """Connect (and log in for CloudAPI) once; the blocking gRPC work runs in a worker thread."""
+
         if self._client is None:
-            self._connect()
+            await asyncio.to_thread(self._connect)
 
     async def _call_rpc(self, rpc_name: str, req: Any | None) -> Any:
         from integrations import cd2_transport
@@ -329,133 +206,116 @@ class Cd2Client:
         return await cd2_transport.call_rpc(self, rpc_name, req)
 
     async def verify(self) -> dict[str, Any]:
-        await self.stat("/")
-        return {"ok": True}
+        """Really list the default dir (or "/") once; raises Cd2Error with a human-readable reason.
 
-    async def _find_file_by_path(self, parent_path: str, name: str) -> Any:
-        CloudDrive_pb2, _ = _get_pb2()
-        Req = getattr(CloudDrive_pb2, "FindFileByPathRequest", None)
-        if Req is None:
-            raise Cd2Error("CD2 proto 缺少 FindFileByPathRequest")
+        保存目录还没建、开着自动建目录时第一次投递会建好：改读最近一层已有的上级目录，结果里带 missing_dir。
+        自动建目录建不了挂载点，缺的是根目录下那一层（网盘名写错）时照样报错。
+        """
 
-        req = Req()
-        _set_best_effort(req, "parentPath", _norm_path(parent_path))
-        _set_best_effort(req, "path", str(name))
+        from integrations import cd2_transport
 
-        last_err: Exception | None = None
-        for rpc in ("FindFileByPath", "FindFileByPath2", "FindFile", "GetFileByPath"):
-            try:
-                return await self._call_rpc(rpc, req)
-            except Exception as e:
-                last_err = e
-                continue
-        raise Cd2Error(f"CD2.FindFileByPath 失败：{last_err}")
-
-    def _file_to_dict(self, obj: Any, full_path: str) -> dict[str, Any]:
-        fid = _extract_attr(obj, ("id", "fileId", "file_id", "fid"))
-        name = _extract_attr(obj, ("name", "fileName", "filename"))
-        is_dir = _extract_attr(obj, ("isDir", "is_dir", "dir"))
-        file_type = _extract_attr(obj, ("fileType", "type"))
-
-        # Best-effort determine directory
-        is_dir_bool: bool
-        if isinstance(is_dir, bool):
-            is_dir_bool = is_dir
-        elif isinstance(is_dir, str):
-            is_dir_bool = is_dir.strip().lower() in {"1", "true", "yes", "y", "on"}
-        elif isinstance(file_type, (int, float, str)):
-            # many protos use 1=folder
-            try:
-                is_dir_bool = int(str(file_type).strip()) == 1
-            except (TypeError, ValueError):
-                is_dir_bool = False
-        else:
-            is_dir_bool = True if full_path == "/" else False
-
-        return {
-            "ok": True,
-            "id": str(fid) if fid is not None else "",
-            "name": str(name) if name is not None else full_path.rsplit("/", 1)[-1],
-            "path": full_path,
-            "is_dir": is_dir_bool,
-            "raw": obj,
-        }
-
-    async def stat(self, path: str) -> dict[str, Any]:
-        self._ensure()
-        path = _norm_path(path)
-        if path == "/":
-            # Root always exists.
-            return {"ok": True, "id": "", "name": "/", "path": "/", "is_dir": True}
-
-        parts = _split_parts(path)
-        parent = "/"
-        cur_obj: Any | None = None
-
-        for seg in parts:
-            cur_obj = await self._find_file_by_path(parent, seg)
-            parent = _norm_path(parent + "/" + seg)
-
-        return self._file_to_dict(cur_obj, path)
-
-    async def _stat_soft(self, path: str) -> Optional[dict[str, Any]]:
+        target = _norm_path(self.cfg.default_dir or "/")
         try:
-            return await self.stat(path)
-        except Exception:
+            return await cd2_transport.probe_root(self, target)
+        except Cd2RpcError as exc:
+            if exc.code != "NOT_FOUND" or target == "/":
+                raise
+            missing = exc
+        if not self.cfg.auto_mkdir:
+            raise Cd2Error(f"保存目录 {target} 在 CD2 里不存在：先在 CloudDrive2 里建好，或打开「自动建目录」") from missing
+        return await self._verify_nearest_parent(target)
+
+    async def _verify_nearest_parent(self, target: str) -> dict[str, Any]:
+        from integrations import cd2_transport
+
+        parts = _split_parts(target)
+        for depth in range(len(parts) - 1, 0, -1):
+            parent = _norm_path("/" + "/".join(parts[:depth]))
+            try:
+                found = await cd2_transport.probe_root(self, parent)
+            except Cd2RpcError as exc:
+                if exc.code == "NOT_FOUND":
+                    continue
+                raise
+            return {**found, "missing_dir": target}
+        refusal = await self._top_level_refusal(parts)
+        if refusal:
+            raise Cd2Error(refusal)
+        return {"ok": True, "path": "/", "missing_dir": target}
+
+    async def _top_level_refusal(self, parts: list[str]) -> str | None:
+        """保存路径的第一层不存在时能不能自动建：能建返回 None，不能建返回给人看的原因。
+
+        2026-11-10 对真实 CD2 实测：账号密码登录、没设根目录的 API Token 查 "/" 得到 CD2 真根目录（isRoot），
+        下面只有挂载的网盘，建不了，第一层不存在就是网盘名写错了。API Token 设了根目录时，"/" 就是那个目录本身
+        （名字是目录名，CloudAPI 是所在网盘），下面是网盘里的普通文件夹，可以建；但第一层写成网盘名或这个目录名，
+        是照 CD2 网页抄了完整路径，建出来会多套一层。
+        """
+
+        from integrations import cd2_transport
+
+        pb2, _ = _get_pb2()
+        root = await self._call_rpc("FindFileByPath", pb2.FindFileByPathRequest(path="/"))
+        if root.isRoot or root.name in ("", "/"):
+            mounts = await cd2_transport.first_page_names(self, "/")
+            return f"CD2 根目录下没有「{parts[0]}」：保存目录要放在已挂载的网盘下面（现在挂着：{'、'.join(mounts) or '没有网盘'}）"
+        drive = root.CloudAPI.name or root.name
+        if parts[0] not in (drive, root.name):
             return None
+        return _token_root_hint(parts, root.name, drive)
+
+    async def path_exists(self, path: str) -> bool:
+        """A file or folder exists at this full path (same rule as _folder_exists: only NOT_FOUND / empty mean missing)."""
+
+        return await self._folder_exists(path)
+
+    async def _folder_exists(self, path: str) -> bool:
+        """FindFileByPath takes the full path. Only NOT_FOUND or an empty reply mean "missing"; auth, network and timeout errors raise."""
+
+        pb2, _ = _get_pb2()
+        full = _norm_path(path)
+        try:
+            found = await self._call_rpc("FindFileByPath", pb2.FindFileByPathRequest(path=full))
+        except Cd2RpcError as exc:
+            if exc.code == "NOT_FOUND":
+                return False
+            raise
+        return bool(found.name or found.fullPathName or found.id)
 
     async def _mkdir_one(self, full_path: str) -> None:
         """Create one directory (its parent must already exist)."""
 
-        CloudDrive_pb2, _ = _get_pb2()
-        Req = getattr(CloudDrive_pb2, "CreateFolderRequest", None)
-        if Req is None:
-            raise Cd2Error("CD2 proto 缺少 CreateFolderRequest")
-
+        pb2, _ = _get_pb2()
         full_path = _norm_path(full_path)
-        if full_path in ("", "/"):
-            return
-
         parent, name = full_path.rsplit("/", 1)
-        parent = _norm_path(parent or "/")
-        name = name.strip()
         if not name:
             return
-
-        req = Req()
-
-        # Runtime-verified fields: parentPath + folderName
-        if not _set_best_effort(req, "parentPath", parent):
-            _set_best_effort(req, "parent_path", parent)
-        if not _set_best_effort(req, "folderName", name):
-            _set_best_effort(req, "folder_name", name)
-
-        last_err: Exception | None = None
-        for rpc in ("CreateFolder", "CreateFolderByPath", "Mkdir", "MakeDir"):
-            try:
-                await self._call_rpc(rpc, req)
+        req = pb2.CreateFolderRequest(parentPath=parent or "/", folderName=name)
+        try:
+            resp = await self._call_rpc("CreateFolder", req)
+        except Cd2RpcError as exc:
+            # 另一个任务刚好先建好了同一个目录
+            if exc.code == "ALREADY_EXISTS":
                 return
-            except Exception as e:
-                last_err = e
-                continue
-
-        raise Cd2Error(f"CD2.MKDIR 失败：path={full_path} err={last_err}")
+            raise
+        # 不带 result 的老版本应答当作成功；带了就以 result.success 为准。
+        if resp.HasField("result") and not resp.result.success:
+            reason = resp.result.errorMessage.strip() or "CD2 没有说明原因"
+            raise Cd2Error(f"CD2 建目录失败：{full_path}：{reason}")
 
     async def mkdirp(self, path: str) -> None:
-        """Ensure directory exists (mkdir -p)."""
-
-        path = _norm_path(path)
-        if path in ("", "/"):
-            return
+        """Ensure directory exists (mkdir -p). 第一层不存在时先确认能建（见 _top_level_refusal），建不了就报原因。"""
 
         parts = _split_parts(path)
         cur = "/"
-        for seg in parts:
+        for depth, seg in enumerate(parts):
             cur = _norm_path(cur + "/" + seg)
-            info = await self._stat_soft(cur)
-            if info is not None:
+            if await self._folder_exists(cur):
                 continue
-            # create
+            if depth == 0:
+                refusal = await self._top_level_refusal(parts)
+                if refusal:
+                    raise Cd2Error(refusal)
             await self._mkdir_one(cur)
 
     async def ensure_dir(self, path: str) -> None:
@@ -464,26 +324,15 @@ class Cd2Client:
         await self.mkdirp(path)
 
     async def add_offline(self, magnet: str, save_path: str, title: str = "") -> dict[str, Any]:
+        """Submit a magnet; the returned task_id is its btih (CD2 does not return a task id)."""
+
         from integrations import cd2_offline_flow
 
         return await cd2_offline_flow.add_offline(self, magnet, save_path, title)
 
-    def _build_add_offline_out(self, resp: Any) -> dict[str, Any]:
-        from integrations import cd2_offline_flow
+    async def get_download_task(self, task_id: str, *, save_path: str = "") -> dict[str, Any]:
+        """Look up a submitted task by btih in CD2's offline lists; status "not_found" when CD2 does not list it."""
 
-        return cd2_offline_flow.build_add_offline_out(resp)
-
-    async def _add_offline_cloudapi(self, magnet: str, save_path: str, title: str) -> Any:
-        from integrations import cd2_offline_flow
-
-        return await cd2_offline_flow.add_offline_cloudapi(self, magnet, save_path, title)
-
-    async def get_download_task(self, task_id: str) -> dict[str, Any]:
         from integrations import cd2_task_flow
 
-        return await cd2_task_flow.get_download_task(self, task_id)
-
-    async def _get_task_via_proto(self, task_id: str) -> dict[str, Any]:
-        from integrations import cd2_task_flow
-
-        return await cd2_task_flow.get_task_via_proto(self, task_id)
+        return await cd2_task_flow.get_download_task(self, task_id, save_path=save_path)

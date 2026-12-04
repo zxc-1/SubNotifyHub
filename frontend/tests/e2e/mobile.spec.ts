@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { authAndMock } from './helpers'
+import { authAndMock, buttonsCoveredByToastClose, waitForEnterTransition } from './helpers'
 
 test.describe('mobile viewport smoke', () => {
   test('TopBar mobile drawer opens, navigates, and closes overlay', async ({ page }) => {
@@ -318,6 +318,55 @@ test.describe('mobile ultra-narrow & landscape', () => {
     await expect.poll(() => horizontalOverflow(page), { timeout: 5_000 }).toBeLessThanOrEqual(1)
     await expect(dock).toBeInViewport()
   })
+})
+
+test.describe('mobile toast', () => {
+  // 727：手机浏览器（Pixel 5 去掉地址栏）；851：装到桌面的全屏网页 / 更高的手机
+  for (const height of [727, 851]) {
+    test(`保存失败的提示还在时重新保存，浮动面板和弹窗底部的按钮照样点得到（高 ${height}）`, async ({
+      page,
+    }) => {
+      // 保存失败会弹 5 秒的提示；马上再点「保存」→「应用全部」重试很常见。
+      // 提示原来在右下角，× 能用鼠标点之后会压在这些按钮上，所以提示放在顶部居中
+      await page.setViewportSize({ width: 393, height })
+      await authAndMock(page)
+      await page.route('**/admin/api/config/save', (route) =>
+        route.fulfill({
+          contentType: 'application/json',
+          body: JSON.stringify({
+            success: false,
+            data: null,
+            error: { code: 'HTTP_ERROR', message: 'emby unreachable' },
+          }),
+        }),
+      )
+      await page.goto('/admin/config', { waitUntil: 'domcontentloaded' })
+      const baseUrl = page.locator('#settings_emby_base_url')
+      await expect(baseUrl).toBeVisible({ timeout: 10_000 })
+      await baseUrl.fill('http://test-emby:8096')
+      await baseUrl.blur()
+      const save = page.locator('#dirtyDock [data-action="save-config"]')
+      await save.click()
+      await page.locator('#btnDiffApply').click()
+
+      const toast = page.locator('.toast', { hasText: '保存失败' })
+      await waitForEnterTransition(toast)
+      await expect(save).toBeEnabled()
+      expect(
+        await buttonsCoveredByToastClose(page, '#dirtyDock'),
+        '× 不能压在浮动面板的按钮上',
+      ).toEqual([])
+
+      await save.click()
+      // 进场类挂在遮罩上，弹窗本身跟着平移、缩放：等遮罩的类去掉
+      await waitForEnterTransition(page.locator('.modal-overlay', { hasText: '未保存的变更' }))
+      await expect(toast).toBeVisible()
+      expect(
+        await buttonsCoveredByToastClose(page, '.modal-footer'),
+        '× 不能压在弹窗底部的按钮上',
+      ).toEqual([])
+    })
+  }
 })
 
 // 媒体管理页头的当前模块 tab 被 tab 栏裁掉的像素（tab 栏窄屏下横向滚动，裁掉 = 看不到自己在哪页）。

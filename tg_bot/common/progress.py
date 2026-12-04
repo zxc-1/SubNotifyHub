@@ -9,6 +9,9 @@ Rules
 -----
 - No silent swallow: any edit/send failure should be logged.
 - Keep traffic reasonable: throttle edits to avoid 429.
+- Final receipt (done_ok / done_fail / finish_with_kb) is written once: an unclear
+  edit result is resent as a new message (see tg_bot/common/receipt.py), and later
+  progress updates (heartbeat, budget notices) no longer touch the message.
 """
 
 from __future__ import annotations
@@ -21,6 +24,7 @@ from typing import Optional
 
 from core.logging import get_biz_logger
 from ports.tg_bot_api import tg_edit_message_clear_kb, tg_edit_message_kb, tg_send_message_ret
+from tg_bot.common.receipt import deliver_receipt
 
 biz = get_biz_logger(__name__)
 
@@ -41,6 +45,8 @@ class TgProgressMessage:
     _last_text: str
     _lock: asyncio.Lock
     _last_reply_markup_key: str = ""
+    # 最终回执写过（或尝试写过）以后为 True：进度更新不再改这条消息。
+    _finished: bool = False
 
     @classmethod
     async def ensure(
@@ -130,6 +136,8 @@ class TgProgressMessage:
             return
 
         async with self._lock:
+            if self._finished:
+                return
             now = _now_ms()
             if throttle_ms and self._last_edit_ms and (now - int(self._last_edit_ms)) < int(throttle_ms):
                 return
@@ -161,6 +169,8 @@ class TgProgressMessage:
         if text0 == (self._last_text or "") and reply_markup_key == (self._last_reply_markup_key or ""):
             return
         async with self._lock:
+            if self._finished:
+                return
             now = _now_ms()
             if throttle_ms and self._last_edit_ms and (now - int(self._last_edit_ms)) < int(throttle_ms):
                 return
@@ -190,13 +200,58 @@ class TgProgressMessage:
         body = f"{str(desc).strip()}\n已耗时：{self._elapsed_s()}s"
         await self.set(body)
 
-    async def done_ok(self, desc: str) -> None:
+    # done_ok / done_fail 的回执不挂进度标题：标题都是「⏳ …中」这种进行时，挂在「✅ / ❌」结果上面像是还没完。
+    async def done_ok(self, desc: str) -> Optional[int]:
         body = f"✅ {str(desc).strip()}\n总耗时：{self._elapsed_s()}s"
-        await self.set(body, throttle_ms=0)
+        return await self._finish(body, None, with_keyboard=False, keep_title=False)
 
-    async def done_fail(self, desc: str) -> None:
+    async def done_fail(self, desc: str, *, reply_markup: dict | None = None) -> Optional[int]:
+        """失败回执。给了 reply_markup 就保留这些按钮（比如「返回列表」好重试），不给就清掉键盘。"""
         body = f"❌ {str(desc).strip()}\n总耗时：{self._elapsed_s()}s"
-        await self.set(body, throttle_ms=0)
+        return await self._finish(body, reply_markup, with_keyboard=reply_markup is not None, keep_title=False)
+
+    async def finish_with_kb(self, body: str, reply_markup: dict | None, *, keep_title: bool = True) -> Optional[int]:
+        """把 body 和键盘作为最终回执写进进度消息（结果里带链接或按钮时用它，别用 set_with_kb 再 done_ok）。
+
+        keep_title=False：body 本身就是一页完整结果，不再在上面挂「⏳ …中」标题；body 为空时仍写标题。
+        """
+        return await self._finish(body, reply_markup, with_keyboard=True, keep_title=keep_title)
+
+    async def _finish(self, body: str, reply_markup: dict | None, *, with_keyboard: bool, keep_title: bool = True) -> Optional[int]:
+        """写最终回执，返回承载回执的消息 ID（None 表示聊天里没有可靠的回执，原因已由 deliver_receipt 记告警）。
+
+        只写一次：第二次调用直接返回 None。标记在拿锁之前打上，正在排队的进度更新拿到锁后看到标记就放弃。
+        """
+        if self._finished:
+            biz.detail(
+                "ℹ️ 进度消息已经写过最终回执，这次的回执不再写入。影响：无，聊天里保留第一次写的结果。",
+                chat_id=int(self.chat_id),
+                message_id=int(self.message_id or 0),
+            )
+            return None
+        self._finished = True
+        bare = "" if keep_title else str(body or "").strip()
+        text0 = bare or self._fmt(title=self.title, job_id=self.job_id, body=body)
+        chat_id, message_id = int(self.chat_id), int(self.message_id or 0)
+
+        async def _edit() -> Optional[bool]:
+            if with_keyboard:
+                return await tg_edit_message_kb(chat_id, message_id, text0, reply_markup=reply_markup)
+            return await tg_edit_message_clear_kb(chat_id, message_id, text0)
+
+        async with self._lock:
+            delivered = await deliver_receipt(
+                chat_id=chat_id,
+                message_id=message_id,
+                text=text0,
+                edit=_edit,
+                scope="tg_progress",
+                reply_markup=reply_markup,
+                send=tg_send_message_ret,
+            )
+            if delivered:
+                self.message_id = int(delivered)
+            return delivered
 
     def start_heartbeat(self, *, interval_sec: float = 4.0, hint: str = "仍在处理中…") -> tuple[asyncio.Task, asyncio.Event]:
         """Start a heartbeat task that periodically refreshes the message."""
@@ -207,7 +262,7 @@ class TgProgressMessage:
             try:
                 while not stop.is_set():
                     await asyncio.sleep(float(interval_sec))
-                    if stop.is_set():
+                    if stop.is_set() or self._finished:
                         break
                     await self.info(hint)
             except asyncio.CancelledError:
