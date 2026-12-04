@@ -37,7 +37,7 @@ async def test_hot_reload_revalidates_and_never_reassigns_existing_binding(tmp_p
     db = await Db.open(path)
     store = LibraryStore(db, JobStore(db))
     clients = []
-    current = "123:first"
+    current = "581302467:first"
 
     def factory(cookie):
         client = Client(cookie)
@@ -51,7 +51,7 @@ async def test_hot_reload_revalidates_and_never_reassigns_existing_binding(tmp_p
         assert await drive.verify_binding(binding_id) == first.principal_digest
         assert clients[0].checks == 1
 
-        current = "123:updated"
+        current = "581302467:updated"
         assert (await drive.stat(binding_id, "0")).is_dir
         fresh = await store.binding(binding_id)
         assert fresh.credential_revision == 2
@@ -64,9 +64,10 @@ async def test_hot_reload_revalidates_and_never_reassigns_existing_binding(tmp_p
         assert (await store.binding(binding_id)).state == "identity_changed"
         assert (await store.default_binding()).principal_digest == first.principal_digest
         assert clients[1].closed and clients[2].closed
-        assert "123" not in repr(fresh) and "updated" not in repr(fresh)
+        # binding_id 是随机十六进制，账号 ID 取 9 位数字，不会被随机 ID 偶然包含
+        assert "581302467" not in repr(fresh) and "updated" not in repr(fresh)
 
-        current = "123:updated"
+        current = "581302467:updated"
         assert (await drive.verify_default_binding()).binding_id == binding_id
         assert (await store.binding(binding_id)).credential_revision == 2
     finally:

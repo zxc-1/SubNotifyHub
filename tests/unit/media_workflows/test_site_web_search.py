@@ -83,7 +83,7 @@ async def test_visible_resources_keep_observed_titles_and_local_passwords(tmp_pa
         <main>
           <h1>Search for Requested</h1>
           <article><h2>Visible Movie (2023)</h2>
-            <p><a href="https://115.com/s/first">网盘</a> 提取码：a1b2</p>
+            <p><a href="https://115.com/s/first">网盘</a> 提取码：k7mq</p>
             <p><a href="https://pan.quark.cn/s/second">链接</a> 密码：xy2</p>
             <template><a href="https://115.com/s/notshown">Resource</a></template>
             <p hidden>提取码：hidden</p>
@@ -132,7 +132,7 @@ async def test_visible_resources_keep_observed_titles_and_local_passwords(tmp_pa
             resource = await secrets.get(hit.secret_ref, purpose=RESOURCE_SECRET_PURPOSE, owner_ref="library:default", now_ms=0)
             records[resource["url"]] = (hit.evidence.title, resource["password"])
         assert records == {
-            "https://115.com/s/first": ("Visible Movie", "a1b2"),
+            "https://115.com/s/first": ("Visible Movie", "k7mq"),
             "https://pan.quark.cn/s/second": ("Visible Movie", "xy2"),
             _MAGNET: ("Magnet Film", None),
             "https://115.com/s/untitled": ("", None),
@@ -140,7 +140,8 @@ async def test_visible_resources_keep_observed_titles_and_local_passwords(tmp_pa
             "https://115.com/s/unrelated": ("Plain Text", None),
             "https://115.com/s/english": ("International Film", "english42"),
         }
-        assert "a1b2" not in repr(result)
+        # 结果里的 secret_ref 是随机十六进制，提取码要带 a-f 以外的字母，否则会被随机 ID 偶然包含
+        assert "k7mq" not in repr(result)
         assert "english42" not in repr(result)
     finally:
         await db.close()
