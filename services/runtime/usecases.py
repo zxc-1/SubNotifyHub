@@ -332,7 +332,7 @@ def _expose_ctx_best_effort(app: Any, ctx: Any, *, log: Any, key: str, site: str
 
 # 构建通知链时读取的配置：渠道（build_base_notifier）、聚合外壳（build_notifier）、Telegram 渠道
 # 构造时缓存的值。其余 NOTIFIER_*（队列、并发、重试、死信目录）由 worker 或发送时现读，
-# 改了不用重建。重建会换掉聚合缓冲，所以只在这些键变化时重建。新增渠道要把它读的键补进来。
+# 改了不用重建。只在这些键变化时重建；已有的聚合器留着，只换下游渠道。新增渠道要把它读的键补进来。
 _NOTIFIER_CHAIN_KEYS = frozenset(
     {
         "NOTIFIER_DRY_RUN",
@@ -368,11 +368,17 @@ async def _rebuild_notifier(app: Any, current_settings: Any, changed_keys: List[
             inject_telegram_caller(registry, current_settings)
         hooked = HookedNotifier(build_base_notifier(current_settings, registry=registry), on_sent)
         previous = getattr(app.state, "notifier", None)
-        replacement = build_notifier(current_settings, downstream=hooked, task_registry=getattr(app.state, "task_registry", None))
-        close = getattr(previous, "aclose", None)
-        if callable(close):
-            await close()
-        app.state.notifier = replacement
+        retarget = getattr(previous, "retarget", None)
+        if callable(retarget):
+            # 另起一个聚合器的话，旧的攒的几集要么提前发掉（一组拆成两条），要么发到旧渠道（改了 TG_CHAT_ID 还发到旧群）。
+            # 留着它只换下游渠道；窗口改成 0 也留着：之后的通知直接透传，攒着的几集按原定时间发到新渠道，退出时照样排空。
+            retarget(hooked)
+        else:
+            replacement = build_notifier(current_settings, downstream=hooked, task_registry=getattr(app.state, "task_registry", None))
+            close = getattr(previous, "aclose", None)
+            if callable(close):
+                await close()
+            app.state.notifier = replacement
         if ctx is not None:
             ctx.notifier = app.state.notifier
             _expose_ctx_best_effort(

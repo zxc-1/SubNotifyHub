@@ -69,7 +69,8 @@ async def test_timer_retries_transient_send_and_delivers_once(settings):
         async def send(self, content):
             self.calls.append(content)
             if len(self.calls) == 1:
-                raise RetryableNotifyError("synthetic upstream unavailable")
+                # 确定没送达（429、建连失败）才重试
+                raise RetryableNotifyError("synthetic upstream unavailable", not_delivered=True)
             self.delivered.append(content)
 
     channel = Channel()
@@ -84,7 +85,15 @@ async def test_timer_retries_transient_send_and_delivers_once(settings):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("error,attempts", [(RetryableNotifyError("synthetic outage"), 3), (PermanentNotifyError("synthetic invalid request"), 1)])
+@pytest.mark.parametrize(
+    "error,attempts",
+    [
+        (RetryableNotifyError("synthetic outage", not_delivered=True), 3),
+        # 送达说不准（5xx、读超时）：不重试，第一次失败就存完整内容
+        (RetryableNotifyError("synthetic upstream timeout"), 1),
+        (PermanentNotifyError("synthetic invalid request"), 1),
+    ],
+)
 async def test_terminal_send_failure_saves_complete_replayable_content(settings, error, attempts):
     class Channel:
         calls = 0
@@ -218,6 +227,8 @@ async def test_old_group_timer_does_not_flush_new_group(settings):
 
 @pytest.mark.asyncio
 async def test_reload_retains_old_notifier_if_recovery_storage_is_unwritable(settings, tmp_path, monkeypatch):
+    # 热重载不关旧聚合器、只换下游渠道（叠栈 #298 的 retarget）：重载本身不用写恢复存储，
+    # 没存下来的组照样留在原聚合器里，存储恢复后退出时再存
     from services.runtime import usecases
 
     blocked = tmp_path / "blocked"
@@ -231,12 +242,13 @@ async def test_reload_retains_old_notifier_if_recovery_storage_is_unwritable(set
     old = aggregator.AggregatingNotifier(Channel())
     await old.send(episode())
     await wait_for_flush(old)
-    monkeypatch.setattr(usecases, "build_base_notifier", lambda _settings, **_kwargs: Channel())
+    new_channel = Channel()
+    monkeypatch.setattr(usecases, "build_base_notifier", lambda _settings, **_kwargs: new_channel)
     app = SimpleNamespace(state=SimpleNamespace(notifier=old))
     log = SimpleNamespace(warn=lambda *_args, **_kwargs: None)
-    with pytest.raises(OSError):
-        await usecases._rebuild_notifier(app, settings, ["NOTIFIER_TYPES"], log=log)
+    await usecases._rebuild_notifier(app, settings, ["NOTIFIER_TYPES"], log=log)
     assert app.state.notifier is old
+    assert old._base._base is new_channel
     assert old._pending
     settings.NOTIFIER_DEADLETTER_DIR = str(tmp_path / "recovered")
     await old.aclose()
@@ -401,34 +413,79 @@ async def test_close_timeout_saves_pending_send_and_repeated_close_does_not_dupl
 
 
 @pytest.mark.asyncio
-async def test_hot_reload_flushes_old_notifier_before_retiring_it(settings, monkeypatch):
+async def test_hot_reload_keeps_window_and_sends_buffer_to_new_channel(settings, monkeypatch):
+    # 11-10 定的取舍（叠栈 #298 的 retarget）：重载不提前发、不另起聚合器。
+    # 提前发会把一组拆成两条，发到旧渠道则改了 TG_CHAT_ID 还发到旧群；攒着的这组留在原聚合器里，发的时候走新渠道
     from services.runtime import usecases
 
     settings.NOTIFIER_AGGREGATE_WINDOW = 60
-    sent = []
 
     class Channel:
-        async def send(self, content):
-            sent.append(content)
+        def __init__(self):
+            self.sent = []
 
-    old = aggregator.AggregatingNotifier(Channel())
+        async def send(self, content):
+            self.sent.append(content)
+
+    old_channel, new_channel = Channel(), Channel()
+    old = aggregator.AggregatingNotifier(old_channel)
     content = episode()
     await old.send(content)
-    new_channel = Channel()
     monkeypatch.setattr(usecases, "build_base_notifier", lambda _settings, **_kwargs: new_channel)
     app = SimpleNamespace(state=SimpleNamespace(notifier=old))
     log = SimpleNamespace(warn=lambda *_args, **_kwargs: None)
     try:
         await usecases._rebuild_notifier(app, settings, ["NOTIFIER_TYPES"], log=log)
-        assert app.state.notifier is not old
-        assert sent == [content]
-        assert not old._groups
-        assert not old._local_tasks
+        assert app.state.notifier is old
+        assert old_channel.sent == [] and new_channel.sent == []
+        assert old._groups and old._local_tasks
+        await old.aclose()
+        assert old_channel.sent == []
+        assert new_channel.sent == [content]
+        assert not old._groups and not old._pending
+        assert deadletters(settings) == []
     finally:
         tasks = tuple(old._local_tasks)
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_retarget_during_send_routes_the_retry_to_new_channel(settings):
+    # 正在发的那一次还走旧渠道；它确定没送达、要重试时，重试走换上来的新渠道
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    class OldChannel:
+        def __init__(self):
+            self.calls = []
+
+        async def send(self, content):
+            self.calls.append(content)
+            started.set()
+            await release.wait()
+            raise RetryableNotifyError("synthetic 429", not_delivered=True)
+
+    class NewChannel:
+        def __init__(self):
+            self.sent = []
+
+        async def send(self, content):
+            self.sent.append(content)
+
+    old_channel, new_channel = OldChannel(), NewChannel()
+    notifier = aggregator.AggregatingNotifier(old_channel)
+    content = episode()
+    await notifier.send(content)
+    await asyncio.wait_for(started.wait(), timeout=2)
+    notifier.retarget(new_channel)
+    release.set()
+    await wait_for_flush(notifier)
+
+    assert old_channel.calls == [content]
+    assert new_channel.sent == [content]
+    assert deadletters(settings) == []
 
 
 @pytest.mark.asyncio

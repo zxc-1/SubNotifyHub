@@ -382,6 +382,7 @@ async function onTest(): Promise<void> {
               unit="个"
               empty-readout="不限"
               placeholder="-1001234567890，回车添加"
+              rejects="all"
               invalid-hint="不是整数的项会被丢弃；全部无效时整次保存被拒绝"
               hint="只限制群组和频道里通知按钮的点击；群里的文字命令始终不处理。"
             />

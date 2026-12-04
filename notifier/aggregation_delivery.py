@@ -17,6 +17,22 @@ biz = get_biz_logger(__name__)
 AGGREGATION_DEADLETTER_KIND = "aggregate_notification"
 AGGREGATION_PAYLOAD_SCHEMA = "notification_content.v1"
 
+# 给的是预览命令：同一个文件补发两次就会发两次，先看清要补哪几条再加 --apply。
+_REPLAY_HINT = "python -m tools.replay_deadletter --aggregated --file <死信文件> 预览，确认后加 --apply（--since <ts> --limit 1 只补一条）"
+_FAILED_MESSAGE = f"❌ 合并通知未送达：完整内容已保存为死信，不会再自动重试。建议：检查通知渠道配置与网络后补发：{_REPLAY_HINT}。"
+_EXIT_MESSAGE = (
+    "❌ 合并通知可能没送达（服务退出时还在等窗口或正在发送）：完整内容已保存为死信。"
+    f"建议：attempts=0 表示还没发，可以直接补发；否则先到 TG 群里核对再补发：{_REPLAY_HINT}。"
+)
+_DEADLETTER_MESSAGES = {
+    "aggregate_delivery_unknown": (
+        "❌ 合并通知可能没送达（发送超时或 Telegram 返回 5xx，消息也可能已经发出去了）：为避免重复，没有自动重发，完整内容已保存为死信。"
+        f"建议：先到 TG 群里核对，确实没收到再补发：{_REPLAY_HINT}。"
+    ),
+    "aggregate_cancelled": _EXIT_MESSAGE,
+    "aggregate_shutdown": _EXIT_MESSAGE,
+}
+
 
 def recovery_content(content: NotificationContent) -> dict:
     # Only final notification fields belong in recovery storage. Provenance may
@@ -56,30 +72,48 @@ class AggregationDelivery:
                 try:
                     await self.base.send(self.content)
                 except Exception as exc:
-                    settings = runtime.get_settings()
-                    if should_retry(exc) and self.envelope.attempts <= max(0, int(getattr(settings, "NOTIFIER_MAX_RETRY", 3))):
-                        cap = float(getattr(settings, "NOTIFIER_RETRY_BACKOFF_MAX_SEC", 60) or 0) or None
-                        retry_after = get_retry_after_seconds(exc)
-                        if cap is not None and retry_after is not None:
-                            retry_after = min(retry_after, cap)
-                        delay = compute_backoff_seconds(
-                            attempts=self.envelope.attempts,
-                            base_backoff=float(getattr(settings, "NOTIFIER_RETRY_BACKOFF_BASE", 2)),
-                            cap=cap,
-                            jitter_ratio=float(getattr(settings, "NOTIFIER_RETRY_JITTER_RATIO", 0.1)),
-                            retry_after=retry_after,
-                        )
-                        metrics.inc("notify_retry_scheduled")
-                        biz.warn("聚合通知发送失败，已安排重试。", attempts=self.envelope.attempts, backoff_sec=delay, error_type=type(exc).__name__)
-                        await asyncio.sleep(delay)
-                        continue
-                    reason = "aggregate_max_retries_exceeded" if should_retry(exc) else "aggregate_non_retryable"
-                    await self.preserve(reason=reason, exc=exc)
-                    return
+                    reason = self._deadletter_reason(exc)
+                    if reason is not None:
+                        await self.preserve(reason=reason, exc=exc)
+                        return
+                    delay = self._retry_delay(exc)
+                    metrics.inc("notify_retry_scheduled")
+                    biz.warn("聚合通知发送失败，已安排重试。", attempts=self.envelope.attempts, backoff_sec=delay, error_type=type(exc).__name__)
+                    await asyncio.sleep(delay)
+                    continue
                 self.resolved = True
         except asyncio.CancelledError:
             await self.preserve(reason="aggregate_cancelled")
             raise
+
+    def _deadletter_reason(self, exc: Exception) -> str | None:
+        """要写死信时返回原因，还能重试返回 None。
+
+        只有确定没送达（429、建连失败）才重发；5xx、读超时、渠道超时可能已经发出去了，
+        重发会在群里出现两条，所以直接记死信，交给人核对后补发。
+        """
+        if not should_retry(exc):
+            return "aggregate_non_retryable"
+        if not getattr(exc, "not_delivered", False):
+            return "aggregate_delivery_unknown"
+        if self.envelope.attempts > max(0, int(getattr(runtime.get_settings(), "NOTIFIER_MAX_RETRY", 3))):
+            return "aggregate_max_retries_exceeded"
+        return None
+
+    def _retry_delay(self, exc: Exception) -> float:
+        """和 worker 用同一组重试配置；每次现读，配置页改了立即生效。"""
+        settings = runtime.get_settings()
+        cap = float(getattr(settings, "NOTIFIER_RETRY_BACKOFF_MAX_SEC", 60) or 0) or None
+        retry_after = get_retry_after_seconds(exc)
+        if cap is not None and retry_after is not None:
+            retry_after = min(retry_after, cap)
+        return compute_backoff_seconds(
+            attempts=self.envelope.attempts,
+            base_backoff=float(getattr(settings, "NOTIFIER_RETRY_BACKOFF_BASE", 2)),
+            cap=cap,
+            jitter_ratio=float(getattr(settings, "NOTIFIER_RETRY_JITTER_RATIO", 0.1)),
+            retry_after=retry_after,
+        )
 
     async def preserve(self, *, reason: str, exc: BaseException | None = None) -> None:
         if self.resolved:
@@ -103,6 +137,7 @@ class AggregationDelivery:
                 interrupted = True
         task.result()
         self.resolved = True
-        biz.warn("聚合通知未送达，完整内容已保存为死信，可显式重放。", reason=reason, attempts=self.envelope.attempts)
+        # fail 不按 reason 节流：每组死信都要让人看见；warn 带 reason 时 30 秒内同一原因只出一条。
+        biz.fail(_DEADLETTER_MESSAGES.get(reason, _FAILED_MESSAGE), key=self.envelope.dedup_key, reason=reason, attempts=self.envelope.attempts)
         if interrupted:
             raise asyncio.CancelledError

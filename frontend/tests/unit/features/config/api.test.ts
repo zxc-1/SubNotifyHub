@@ -221,18 +221,43 @@ describe('useConfigApi 按接口设超时', () => {
     unmount()
   })
 
-  it('HDHive 手动签到按账号数放宽超时', async () => {
+  it('HDHive 单账号签到放宽超时；全部签到只是发起后台任务，用默认超时', async () => {
     const post = vi.spyOn(ApiClient.prototype, 'post')
+    const job = {
+      id: 'job-1',
+      status: 'running',
+      started_at: '2026-10-30T09:00:00',
+      finished_at: '',
+      total: 3,
+      done: 0,
+      results: [],
+      detail: '',
+    }
     const fetchMock = vi
       .fn<typeof fetch>()
-      .mockImplementation(async () => jsonResponse({ success: true, data: { results: [] } }))
+      .mockResolvedValueOnce(jsonResponse({ success: true, data: { results: [] } }))
+      .mockResolvedValueOnce(jsonResponse({ success: true, data: { job } }, { status: 202 }))
     const { api, unmount } = withConfigApi(fetchMock)
 
     await api.hdhive.runCheckin({ username: 'alice' })
-    await api.hdhive.runCheckin({ scope: 'all' }, { accounts: 3 })
+    await expect(api.hdhive.startCheckinAll()).resolves.toEqual(job)
 
     expect(post.mock.calls[0]?.[2]).toEqual(expect.objectContaining({ timeoutMs: 120_000 }))
-    expect(post.mock.calls[1]?.[2]).toEqual(expect.objectContaining({ timeoutMs: 366_000 }))
+    expect(post.mock.calls[1]?.[0]).toBe('/admin/api/hdhive/checkin/run')
+    expect(post.mock.calls[1]?.[1]).toEqual({ scope: 'all' })
+    expect(post.mock.calls[1]?.[2]?.timeoutMs).toBeUndefined()
+    unmount()
+  })
+
+  it('HDHive 查后台签到任务：还没有任务时返回 null', async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(jsonResponse({ success: true, data: { job: null } }))
+    const { api, unmount } = withConfigApi(fetchMock)
+
+    await expect(api.hdhive.checkinJob()).resolves.toBeNull()
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/admin/api/hdhive/checkin/job')
+    expect(fetchMock.mock.calls[0]?.[1]?.method).toBe('GET')
     unmount()
   })
 })

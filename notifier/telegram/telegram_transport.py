@@ -18,6 +18,9 @@ from .telegram_format import should_use_parse_mode
 
 biz = get_biz_logger(__name__)
 
+# 连接还没建立就失败：请求肯定没到 Telegram，重发不会重复。读写超时、连接被重置都可能是已经发出去了。
+_NOT_SENT_EXC = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
+
 
 class TelegramTransport:
     """Telegram API transport (HTTP calls, retryable error classification)."""
@@ -46,7 +49,10 @@ class TelegramTransport:
         except Exception as exc:
             # Network/timeout errors should be retried by the worker.
             if isinstance(exc, (httpx.TimeoutException, httpx.NetworkError, TimeoutError, ConnectionError)):
-                raise RetryableNotifyError(f"Telegram 网络异常：{type(exc).__name__}: {str(exc)[:160]}") from exc
+                raise RetryableNotifyError(
+                    f"Telegram 网络异常：{type(exc).__name__}: {str(exc)[:160]}",
+                    not_delivered=isinstance(exc, _NOT_SENT_EXC),
+                ) from exc
             # Unexpected errors: propagate so they are visible and dead-lettered.
             biz.fail(
                 "❌ Telegram 调用发生未预期异常：该错误通常表示代码缺陷或第三方库行为变化。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。"
@@ -92,9 +98,11 @@ class TelegramTransport:
                     )
                     ra = None
             # Attach retry_after so worker backoff can honor Telegram's hint.
+            # 429 是 Telegram 处理前就拒绝的；5xx 可能已经发出去了。
             raise RetryableNotifyError(
                 f"Telegram transient failure status={status}: {err[:160]}",
                 retry_after=ra,
+                not_delivered=status == 429,
             )
 
         return False, err, status

@@ -276,6 +276,16 @@ class AggregatingNotifier(Notifier):
         self._closed = False
         self._close_lock = asyncio.Lock()
 
+    def retarget(self, base: Notifier) -> None:
+        """换下游渠道，缓冲和等窗口的定时都不动：之后发出的每一组（含重试）都走新渠道。
+
+        正在发的那一次还走旧渠道，发完就不再用。
+        """
+        self._base = base
+        for group in self._pending:
+            if group.delivery is not None and not group.delivery.resolved:
+                group.delivery.base = base
+
     def _refresh_config(self) -> None:
         """Refresh window/max_items from the (reloadable) Settings singleton.
 

@@ -5,17 +5,20 @@
 // 旧版蓝本：static/admin_config/src/pages/hdhive.js render() + renderAccountModal()
 // 手动签到的结果由后端写进 KV（hdhive:checkin:last:<用户名>），不在 .env 里：
 //   这里只更新显示（store.applyHdhiveCheckinResults），不制造「未保存」。
+// 「全部签到」在后端是后台任务（POST 回 202），这里每 2 秒查一次进度（GET /admin/api/hdhive/checkin/job）；
+//   单账号签到仍然同步返回。另一轮签到（手动或定时）没结束时后端回 409。
 // 自动签到服务只在启动时读取开关（core/services/hdhive_checkin.py HDHiveCheckinService.start），
 // 开启和关闭都要重启服务。调度方式、时间窗口和 Cron 保存时由后端校验（services/admin_config/env_codec.py），
 // 无效就保存失败；运行时才发现无效（例如手改了 .env）时，每 10 分钟报错重试，改对后不用重启。
 // TG Bot 解锁资源用账号列表里第一个有用户名和密码的账号（tg_bot/features/hdhive/auth.py）。
 
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
+import { ApiError } from '@/api/errors'
 import { useToast } from '@/composables/useToast'
 import { useConfirm } from '@/composables/useConfirm'
 import Modal from '@/components/Modal.vue'
-import type { HdhiveCheckinItem } from '../../api'
+import type { HdhiveCheckinItem, HdhiveCheckinJob } from '../../api'
 import FieldInput from '../FieldInput.vue'
 import FieldSecret from '../FieldSecret.vue'
 import FieldSwitch from '../FieldSwitch.vue'
@@ -224,6 +227,18 @@ const windowRange = computed(() => {
   return { a, b, ok: a != null && b != null && a < b }
 })
 
+// 和后端一样：每一端都要是 HH:MM（清空也算无效），开始要早于结束；不管调度方式是什么都校验。
+const windowError = computed(() => {
+  const { a, b } = windowRange.value
+  if (a == null || b == null) return '开始和结束时间都要填'
+  return a < b ? '' : '开始时间必须早于结束时间，不支持跨午夜'
+})
+store.registerFieldCheck({
+  ids: ['hdhive_checkin_random_window_start', 'hdhive_checkin_random_window_end'],
+  label: '时间窗口',
+  error: () => windowError.value,
+})
+
 const cronErr = computed(() => cronError(String(store.current.hdhive_checkin_cron ?? '')))
 
 const scheduleMeta = computed(() => {
@@ -403,39 +418,139 @@ async function deleteAccount(username: string): Promise<void> {
 }
 
 // ============ Checkin ============
-const checkinAllBusy = ref(false)
-const checkinBusy = ref<Set<string>>(new Set())
+const JOB_POLL_MS = 2000
+// 查进度连续失败这么多次才提示一次；之后照常每 2 秒重试
+const JOB_POLL_WARN_AFTER = 3
 
-function resultsOf(data: { results?: unknown } | undefined): HdhiveCheckinItem[] {
+const checkinBusy = ref<Set<string>>(new Set())
+const checkinAllStarting = ref(false)
+// 正在跑的那一轮「全部签到」；跑完就清空
+const checkinJob = ref<HdhiveCheckinJob | null>(null)
+const checkinAllBusy = computed(
+  () => checkinAllStarting.value || checkinJob.value?.status === 'running',
+)
+const checkinAllLabel = computed(() => {
+  const job = checkinJob.value
+  if (job?.status === 'running' && job.total > 0) return `签到中 ${job.done}/${job.total}…`
+  return checkinAllBusy.value ? '签到中…' : '全部立即签到'
+})
+
+let jobPollTimer: ReturnType<typeof setTimeout> | null = null
+// 每次查进度加一；回来时不是最新一次就丢掉，免得旧结果盖掉新状态
+let jobPollSeq = 0
+let jobPollFailures = 0
+let disposed = false
+
+function resultsOf(data: { results?: unknown } | null | undefined): HdhiveCheckinItem[] {
   return Array.isArray(data?.results) ? (data.results as HdhiveCheckinItem[]) : []
 }
 
+function isBusyError(err: unknown): err is ApiError {
+  return err instanceof ApiError && err.status === 409
+}
+
+function stopJobPolling(): void {
+  if (jobPollTimer != null) {
+    clearTimeout(jobPollTimer)
+    jobPollTimer = null
+  }
+}
+
+function scheduleJobPoll(): void {
+  stopJobPolling()
+  if (disposed) return
+  jobPollTimer = setTimeout(() => {
+    jobPollTimer = null
+    void pollJob()
+  }, JOB_POLL_MS)
+}
+
+function announceJob(job: HdhiveCheckinJob): void {
+  const results = resultsOf(job)
+  const okN = results.filter((r) => r?.ok === true).length
+  const failN = results.length - okN
+  if (job.status === 'failed') toast.error(`全部签到失败：${job.detail || '原因未知，请查看日志'}`)
+  else if (failN) toast.warn(`签到完成：成功 ${okN}，失败 ${failN}`)
+  else toast.success(`签到完成：成功 ${okN}`)
+}
+
+// 把服务端的任务状态套到面板上。打开面板时已经结束、又不是这里发起的那一轮不用管：
+// 结果早已写进各账号的「上次签到」，加载配置时就带回来了。
+function applyJob(job: HdhiveCheckinJob | null): void {
+  const tracked = store.hdhiveCheckinJobId
+  if (tracked && job?.id !== tracked) {
+    store.hdhiveCheckinJobId = ''
+    checkinJob.value = null
+    toast.warn('没拿到这一轮全部签到的结果（服务可能重启过），以每个账号卡片上的「上次签到」为准')
+  }
+  if (job?.status === 'running') {
+    store.hdhiveCheckinJobId = job.id
+    checkinJob.value = job
+    store.applyHdhiveCheckinResults(resultsOf(job))
+    scheduleJobPoll()
+    return
+  }
+  checkinJob.value = null
+  if (!job || job.id !== store.hdhiveCheckinJobId) return
+  store.hdhiveCheckinJobId = ''
+  store.applyHdhiveCheckinResults(resultsOf(job))
+  announceJob(job)
+}
+
+async function pollJob(): Promise<void> {
+  stopJobPolling()
+  const seq = ++jobPollSeq
+  let job: HdhiveCheckinJob | null
+  try {
+    job = await store.api.hdhive.checkinJob()
+  } catch (err) {
+    if (disposed || seq !== jobPollSeq) return
+    // 没有在跟的任务时不用重试：打开面板时查一下只是为了接上可能正在跑的那一轮
+    if (!store.hdhiveCheckinJobId) return
+    jobPollFailures += 1
+    if (jobPollFailures === JOB_POLL_WARN_AFTER) {
+      const msg = err instanceof Error ? err.message : '网络或服务异常'
+      toast.warn(`查签到进度失败：${msg}，会继续重试`)
+    }
+    scheduleJobPoll()
+    return
+  }
+  if (disposed || seq !== jobPollSeq) return
+  jobPollFailures = 0
+  applyJob(job)
+}
+
 async function runCheckinAll(): Promise<void> {
-  if (checkinAllBusy.value) return
-  checkinAllBusy.value = true
+  if (checkinAllBusy.value || checkinBusy.value.size) return
+  checkinAllStarting.value = true
+  jobPollFailures = 0
   try {
     // 后端按 .env 里已保存的账号逐个签到
-    const results = resultsOf(
-      await store.api.hdhive.runCheckin(
-        { scope: 'all' },
-        { accounts: originalAccounts.value.length },
-      ),
-    )
-    store.applyHdhiveCheckinResults(results)
-    const okN = results.filter((r) => r?.ok === true).length
-    const failN = results.length - okN
-    if (failN) toast.warn(`已触发签到：成功 ${okN}，失败 ${failN}`)
-    else toast.success(`已触发签到：成功 ${okN}`)
+    const job = await store.api.hdhive.startCheckinAll()
+    if (!job) {
+      toast.warn('签到已触发，但没拿到任务状态（请查看日志）')
+      return
+    }
+    // 先记下任务 ID：这时面板已经关了，下次打开也能接上这一轮
+    store.hdhiveCheckinJobId = job.id
+    if (disposed) return
+    jobPollSeq += 1
+    applyJob(job)
   } catch (err) {
+    if (isBusyError(err)) {
+      toast.warn(err.message)
+      if (!disposed) void pollJob()
+      return
+    }
     const msg = err instanceof Error ? err.message : '网络或服务异常'
     toast.error(`立即签到失败：${msg}`)
   } finally {
-    checkinAllBusy.value = false
+    checkinAllStarting.value = false
   }
 }
 
 async function runCheckinOne(username: string): Promise<void> {
-  if (!username || checkinBusy.value.has(username)) return
+  if (!username || checkinAllBusy.value || checkinBusy.value.has(username)) return
   checkinBusy.value.add(username)
   try {
     const results = resultsOf(await store.api.hdhive.runCheckin({ username }))
@@ -456,12 +571,28 @@ async function runCheckinOne(username: string): Promise<void> {
       toast.warn('签到已触发，但未拿到结果（请查看日志）')
     }
   } catch (err) {
+    if (isBusyError(err)) {
+      toast.warn(err.message)
+      // 占着的可能是别处发起的「全部签到」，查一下好显示它的进度
+      if (!disposed) void pollJob()
+      return
+    }
     const msg = err instanceof Error ? err.message : '网络或服务异常'
     toast.error(`立即签到失败：${msg}`)
   } finally {
     checkinBusy.value.delete(username)
   }
 }
+
+// 打开面板先查一次：可能有一轮正在跑（别的标签页发起的，或者切走前发起的）
+onMounted(() => {
+  void pollJob()
+})
+
+onBeforeUnmount(() => {
+  disposed = true
+  stopJobPolling()
+})
 </script>
 
 <template>
@@ -483,12 +614,12 @@ async function runCheckinOne(username: string): Promise<void> {
           <button
             type="button"
             class="cfg-hero-btn"
-            :disabled="checkinAllBusy || !accounts.length"
+            :disabled="checkinAllBusy || checkinBusy.size > 0 || !accounts.length"
             data-action="hdhive-run-checkin-all"
             @click="runCheckinAll"
           >
             <span class="hd-btn-icon" v-html="PLAY_ICON" />
-            {{ checkinAllBusy ? '签到中…' : '全部立即签到' }}
+            {{ checkinAllLabel }}
           </button>
           <button
             type="button"
@@ -553,7 +684,7 @@ async function runCheckinOne(username: string): Promise<void> {
                 v-if="isPersisted(String(acc.username))"
                 type="button"
                 class="btn btn-sm btn-secondary"
-                :disabled="checkinBusy.has(String(acc.username))"
+                :disabled="checkinAllBusy || checkinBusy.has(String(acc.username))"
                 data-action="hdhive-run-checkin-one"
                 :data-username="acc.username"
                 @click="runCheckinOne(String(acc.username))"
@@ -690,8 +821,8 @@ async function runCheckinOne(username: string): Promise<void> {
                   aria-label="随机窗口结束时间"
                 />
               </div>
-              <p v-if="!windowRange.ok" class="form-error" role="alert">
-                开始时间必须早于结束时间，不支持跨午夜，否则保存会失败。
+              <p v-if="windowError" class="form-error" role="alert">
+                {{ windowError }}，否则保存会失败。
               </p>
               <span v-else class="form-hint">按容器本地时区计算。</span>
             </div>

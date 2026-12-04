@@ -8163,6 +8163,27 @@
         ]
       }
     },
+    "/admin/api/hdhive/checkin/job": {
+      "get": {
+        "description": "最近一次「全部签到」后台任务的进度。",
+        "operationId": "admin_hdhive_checkin_job_admin_api_hdhive_checkin_job_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Admin Hdhive Checkin Job Admin Api Hdhive Checkin Job Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Admin Hdhive Checkin Job"
+      }
+    },
     "/admin/api/hdhive/checkin/run": {
       "post": {
         "description": "Run HDHive check-in now.",
