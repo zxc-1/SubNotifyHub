@@ -4,7 +4,7 @@
 // - 握手失败按状态码分开处理：409 EVENT_CURSOR_EXPIRED 让各订阅方重读列表后从新游标接上；
 //   401 交给全局登出；503 通知能力表刷新并停下；其他失败按 1、2、4…30 秒退避重连，连续 3 次进入降级。
 // - 连上后 45 秒没收到任何字节（后端每 15 秒发一次心跳）就主动重连。
-// - 没有游标时（后端 B1 之前首连会重放 7 天历史），丢弃连接前 5 秒以前发生的事件。
+// - 没有游标时不带 after_event_id 连接：后端（B1）从当前末尾开始推，不重放历史。
 import { reactive } from 'vue'
 import { SseParser, type SseMessage } from './sse'
 
@@ -43,7 +43,6 @@ export const IDLE_TIMEOUT_MS = 45_000
 const BACKOFF_START_MS = 1_000
 const BACKOFF_MAX_MS = 30_000
 const DEGRADED_AFTER_FAILURES = 3
-const NO_CURSOR_GRACE_MS = 5_000
 const SHORT_LIVED_MS = 5_000
 
 interface Subscriber {
@@ -69,8 +68,6 @@ export class MediaEventStream {
   private failures = 0
   private retryBaseMs = BACKOFF_START_MS
   private cursor: number | null = null
-  private dropBeforeMs: number | null = null
-  private warnedNoCursor = false
   private queue: MediaEvent[] = []
   private flushScheduled = false
 
@@ -120,11 +117,6 @@ export class MediaEventStream {
     this.clearTimers()
     this.state.status = 'connecting'
     const cursor = this.state.lastEventId ?? this.cursor
-    this.dropBeforeMs = cursor === null ? Date.now() - NO_CURSOR_GRACE_MS : null
-    if (cursor === null && !this.warnedNoCursor) {
-      this.warnedNoCursor = true
-      console.warn('[media] 事件流没有起始游标，连接前发生的事件会被丢弃')
-    }
     const base = this.opts.url ?? '/api/media/events'
     const url = cursor === null ? base : `${base}?after_event_id=${cursor}`
     const controller = new AbortController()
@@ -213,8 +205,6 @@ export class MediaEventStream {
       if (!message.data) continue
       const event = parseEvent(message)
       if (!event) continue
-      if (this.dropBeforeMs !== null && Date.parse(event.created_at ?? '') < this.dropBeforeMs)
-        continue
       this.queue.push(event)
     }
     if (this.queue.length > 0 && !this.flushScheduled) {

@@ -188,18 +188,25 @@ describe('MediaEventStream', () => {
     expect(connections).toHaveLength(2)
   })
 
-  it('没有游标时丢弃连接之前就发生的旧事件（后端 B1 之前首连会重放历史）', async () => {
-    const stream = makeStream()
-    const handler = vi.fn()
-    stream.subscribe(null, handler)
-    stream.start(null)
-    await vi.advanceTimersByTimeAsync(0)
-    expect(connections[0].url).toBe('/api/media/events')
-    const old = new Date(Date.now() - 3 * 86_400_000).toISOString()
-    connections[0].push(frame(1, 'job.updated', { created_at: old }) + frame(2, 'job.updated'))
-    await vi.advanceTimersByTimeAsync(0)
-    expect(handler.mock.calls[0][0].map((e: MediaEvent) => e.event_id)).toEqual([2])
-    expect(stream.state.lastEventId).toBe(2)
+  it('没有游标时不带 after_event_id 连接，事件照收，不按本机时钟丢（B1：首连从当前末尾开始）', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const stream = makeStream()
+      const handler = vi.fn()
+      stream.subscribe(null, handler)
+      stream.start(null)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(connections[0].url).toBe('/api/media/events')
+      // 本机时钟比服务端快 10 秒：按 created_at 比本机时间会把刚发生的事件当成旧的
+      const skewed = new Date(Date.now() - 10_000).toISOString()
+      connections[0].push(frame(1, 'job.updated', { created_at: skewed }) + frame(2, 'job.updated'))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(handler.mock.calls[0][0].map((e: MediaEvent) => e.event_id)).toEqual([1, 2])
+      expect(stream.state.lastEventId).toBe(2)
+      expect(warn).not.toHaveBeenCalled()
+    } finally {
+      warn.mockRestore()
+    }
   })
 
   it('stop 之后不再重连', async () => {
