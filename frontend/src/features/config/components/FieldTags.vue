@@ -5,7 +5,7 @@
 
 import { computed, ref } from 'vue'
 import { useConfigStore } from '../store'
-import { isIntToken, isIpOrCidr } from '../validators'
+import { isIntToken, isIpOrCidr, parseIntToken } from '../validators'
 import CfgField from './CfgField.vue'
 
 interface Props {
@@ -83,9 +83,10 @@ const describedBy = computed(() => {
   return ids.filter(Boolean).join(' ') || undefined
 })
 
+// int 类按后端 int() 的规则换成数字：+123、1_000、全角数字都存成 123 / 1000
 function normalize(token: string): string | number {
-  if (props.kind === 'int' && isIntToken(token)) return Number(token)
-  return token
+  if (props.kind !== 'int') return token
+  return parseIntToken(token) ?? token
 }
 
 function commit(raw: string): void {
@@ -95,11 +96,13 @@ function commit(raw: string): void {
     .filter(Boolean)
   if (!tokens.length) return
   const next = items.value.slice()
+  // 按换算后的值去重：+123 和 123 是同一个 ID
   const seen = new Set(next.map((t) => String(t)))
   for (const t of tokens) {
-    if (seen.has(t)) continue
-    seen.add(t)
-    next.push(normalize(t))
+    const value = normalize(t)
+    if (seen.has(String(value))) continue
+    seen.add(String(value))
+    next.push(value)
   }
   store.setField(props.id, next)
 }

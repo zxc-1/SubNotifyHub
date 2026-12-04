@@ -17,9 +17,11 @@ from core.http import async_request_with_retry
 from core.logging import get_biz_logger_adapter
 
 from .auth import (
+    MediaHelpLoginOutcome,
     have_token,
     init_mediahelp_runtime,
     login_mediahelp,
+    login_mediahelp_outcome,
     mediahelp_headers,
     persist_mediahelp_token_to_env,
     set_mediahelp_token,
@@ -74,6 +76,8 @@ __all__ = [
     "have_token",
     "mediahelp_headers",
     "login_mediahelp",
+    "login_mediahelp_outcome",
+    "MediaHelpLoginOutcome",
     # Client
     "get_client",
     "close_client",

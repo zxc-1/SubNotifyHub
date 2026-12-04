@@ -4,6 +4,8 @@ import { createPinia } from 'pinia'
 import { nextTick } from 'vue'
 import { ApiClient } from '@/api/client'
 import { API_KEY } from '@/composables/useApi'
+import type { WebhookProxyHint } from '@/features/config/api'
+import { FIELD_REGISTRY } from '@/features/config/fieldRegistry'
 import { useConfigStore } from '@/features/config/store'
 import WebhookPanel from '@/features/config/components/panels/WebhookPanel.vue'
 
@@ -13,9 +15,10 @@ const defaults = {
   settings_webhook_allowed_ips: [],
   settings_webhook_trust_proxy: false,
   settings_webhook_trusted_proxy_ips: [],
+  settings_metrics_token: '',
 }
 
-async function mountPanel(values: Record<string, unknown> = {}) {
+async function mountPanelWithStore(values: Record<string, unknown> = {}) {
   const pinia = createPinia()
   const wrapper: VueWrapper = mount(WebhookPanel, {
     global: {
@@ -25,14 +28,20 @@ async function mountPanel(values: Record<string, unknown> = {}) {
     },
   })
   const store = useConfigStore(pinia)
-  Object.assign(store.original, defaults, values)
-  Object.assign(store.current, defaults, values)
+  for (const [key, value] of Object.entries({ ...defaults, ...values })) {
+    store.original[key] = value
+    store.current[key] = Array.isArray(value) ? value.slice() : value
+  }
   cleanup.push(() => {
     wrapper.unmount()
     store.dispose()
   })
   await nextTick()
-  return wrapper
+  return { wrapper, store }
+}
+
+async function mountPanel(values: Record<string, unknown> = {}) {
+  return (await mountPanelWithStore(values)).wrapper
 }
 
 afterEach(() => {
@@ -54,5 +63,85 @@ describe('Webhook security panel', () => {
     const wrapper = await mountPanel({ settings_webhook_secret: 'saved****secret' })
 
     expect(wrapper.get('#webhook-callback').text()).toContain('/emby/webhook?token=')
+  })
+})
+
+// 后端 api/metrics.py：没配 METRICS_TOKEN 时 /metrics 返回 403；配了只认 Authorization: Bearer
+describe('Webhook 面板：/metrics 的 Token', () => {
+  it('能在配置页填 METRICS_TOKEN，没填时说明接口是关着的', async () => {
+    const wrapper = await mountPanel({ settings_metrics_token: '' })
+
+    expect(wrapper.find('#settings_metrics_token').exists()).toBe(true)
+    const card = wrapper.get('[data-card="metrics"]').text()
+    expect(card).toContain('403')
+    expect(card).toContain('Authorization: Bearer')
+  })
+
+  it('填了之后显示为开启，Token 字段按密钥处理（提交时不回显明文）', async () => {
+    const wrapper = await mountPanel({ settings_metrics_token: 'prom****0001' })
+
+    expect(wrapper.get('[data-card="metrics"]').attributes('data-on')).toBe('true')
+    expect(FIELD_REGISTRY.settings_metrics_token).toMatchObject({
+      group: 'settings',
+      field: 'metrics_token',
+      sensitive: true,
+    })
+  })
+})
+
+// 后端 core/webhook_security.py：私网来源带了代理头、但没配可信代理时记下来，GET 配置时在 settings.webhook_proxy_hint 返回
+describe('Webhook 面板：反向代理没配可信的提示', () => {
+  const HINT: WebhookProxyHint = {
+    peer: '172.18.0.1',
+    header: 'X-Forwarded-For',
+    seen_at: '2026-10-30T12:36:12+08:00',
+    reason: 'trust_disabled',
+  }
+
+  it('没有观察到时不显示', async () => {
+    const wrapper = await mountPanel()
+    expect(wrapper.find('[data-role="proxy-hint"]').exists()).toBe(false)
+  })
+
+  it('没打开「部署在反向代理后面」：点名来源和请求头，说明限流和白名单都按它算，并能一键填进可信代理', async () => {
+    const { wrapper, store } = await mountPanelWithStore()
+    store.webhookProxyHint = HINT
+    await nextTick()
+
+    const hint = wrapper.get('[data-role="proxy-hint"]')
+    expect(hint.text()).toContain('172.18.0.1')
+    expect(hint.text()).toContain('X-Forwarded-For')
+    expect(hint.text()).toContain('登录限流')
+
+    await hint.get('[data-action="trust-proxy-peer"]').trigger('click')
+    expect(store.current.settings_webhook_trust_proxy).toBe(true)
+    expect(store.current.settings_webhook_trusted_proxy_ips).toEqual(['172.18.0.1'])
+  })
+
+  it('开着但它不在可信列表里：一键加进去，不重复', async () => {
+    const { wrapper, store } = await mountPanelWithStore({
+      settings_webhook_trust_proxy: true,
+      settings_webhook_trusted_proxy_ips: ['10.0.0.1'],
+    })
+    store.webhookProxyHint = { ...HINT, reason: 'peer_not_trusted' }
+    await nextTick()
+
+    await wrapper.get('[data-action="trust-proxy-peer"]').trigger('click')
+
+    expect(store.current.settings_webhook_trusted_proxy_ips).toEqual(['10.0.0.1', '172.18.0.1'])
+    // 表单里已经改好了：不再给按钮（免得重复加），提示保存后生效
+    const hint = wrapper.get('[data-role="proxy-hint"]')
+    expect(hint.find('[data-action="trust-proxy-peer"]').exists()).toBe(false)
+    expect(hint.text()).toContain('保存后生效')
+  })
+
+  it('loadConfig 从 settings.webhook_proxy_hint 取出来', async () => {
+    const { store } = await mountPanelWithStore()
+    store.api.config.load = async () =>
+      ({ config: { settings: { webhook_proxy_hint: HINT } } }) as never
+
+    await store.loadConfig()
+
+    expect(store.webhookProxyHint).toEqual(HINT)
   })
 })

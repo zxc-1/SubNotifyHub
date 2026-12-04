@@ -34,12 +34,26 @@ def _opened() -> dict[str, str]:
     return open_env_values(load_env_file(get_env_path()), keep_unreadable=False)
 
 
-def test_only_account_passwords_are_encrypted() -> None:
+def test_encrypted_keys_are_credentials_tokens_and_api_keys() -> None:
+    # 拿到就能登录或调用对应服务的值；地址、开关、用户名这类不加密
     assert set(SEALED_ENV_KEYS) == {
         "HDHIVE_ACCOUNTS",
         "HDHIVE_PASSWORD",
         "MEDIAHELP_LOGIN_PASSWORD",
+        "MEDIAHELP_TOKEN",
         "CRAWLER_DELIVER_CD2_PASSWORD",
+        "CRAWLER_DELIVER_CD2_TOKEN",
+        "CRAWLER_DELIVER_CD2_WEBHOOK_SECRET",
+        "EMBY_API_KEY",
+        "TMDB_API_KEY",
+        "WEBHOOK_SECRET",
+        "METRICS_TOKEN",
+        "TG_BOT_TOKEN",
+        "TG_BOT_WEBHOOK_SECRET",
+        "CLOUD115_COOKIE",
+        "CLOUD115_OPEN_ACCESS_TOKEN",
+        "CLOUD115_OPEN_REFRESH_TOKEN",
+        "FORWARD_BRIDGE_TOKEN",
     }
 
 
@@ -86,7 +100,7 @@ def test_lost_key_refuses_write_while_other_ciphertext_depends_on_it() -> None:
     default_key_path().unlink()
 
     with pytest.raises(EnvSecretKeyMissingError) as excinfo:
-        update_env_file({"MEDIAHELP_LOGIN_PASSWORD": "mh-new"}, verify=True)
+        update_env_file({"MEDIAHELP_LOGIN_PASSWORD": "mh-new"}, verify=True, raise_secret_errors=True)
 
     # 报错点名还依赖旧密钥的键；不换新密钥，.env 不动
     assert "HDHIVE_ACCOUNTS" in str(excinfo.value)
@@ -116,7 +130,8 @@ def test_corrupt_key_file_is_kept_while_ciphertext_depends_on_it(content: str) -
     default_key_path().write_text(content, encoding="utf-8")
 
     with pytest.raises(EnvSecretKeyInvalidError):
-        update_env_file({"MEDIAHELP_LOGIN_PASSWORD": "mh-new"}, verify=True)
+        update_env_file({"MEDIAHELP_LOGIN_PASSWORD": "mh-new"}, verify=True, raise_secret_errors=True)
+    assert update_env_file({"MEDIAHELP_LOGIN_PASSWORD": "mh-new"}, verify=True) is False
     assert default_key_path().read_text(encoding="utf-8") == content
 
 
@@ -187,7 +202,7 @@ def test_startup_encrypts_plaintext_brought_in_by_earlier_migrations(tmp_path, m
     monkeypatch.setenv("CRAWLER_OVERRIDES_FILE", str(tmp_path / "crawler_overrides.json"))
     dump_env_file(get_env_path().parent / ".env.local", {"MEDIAHELP_LOGIN_PASSWORD": "mh-legacy"})
 
-    assert _run_startup_env_migrations() == ["MEDIAHELP_LOGIN_PASSWORD"]
+    assert _run_startup_env_migrations().sealed_keys == ["MEDIAHELP_LOGIN_PASSWORD"]
 
     assert "mh-legacy" not in _raw_text()
     assert get_settings().MEDIAHELP_LOGIN_PASSWORD == "mh-legacy"

@@ -31,6 +31,7 @@ from ports.worker import EnqueueResult, EnqueueStatus
 from rex_bridge.auth import RexBinding, RexSessions
 from rex_bridge.models import RexSubscribePayload
 from rex_bridge.service import RexService
+from tests.helpers.mediahelp_login import patch_mediahelp_login
 
 
 def login_request() -> Request:
@@ -89,7 +90,7 @@ async def notification_env(monkeypatch, tmp_path):
     monkeypatch.setattr(routes, "get_forward_bridge_debug", lambda: False)
     monkeypatch.setattr(routes, "get_mediahelp_base", lambda: "http://audit.invalid")
     login = AsyncMock(return_value=True)
-    monkeypatch.setattr(routes, "login_mediahelp", login)
+    patch_mediahelp_login(monkeypatch, login)
     monkeypatch.setattr(routes, "persist_mediahelp_token_to_env", lambda **kwargs: True)
     monkeypatch.setattr(service_module, "session_ttl", lambda: 60)
     monkeypatch.setattr(sub_ops, "_url_subscription_base", lambda: "http://audit.invalid/api/v1/subscription")

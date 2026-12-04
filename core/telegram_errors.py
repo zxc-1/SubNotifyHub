@@ -8,9 +8,28 @@ from __future__ import annotations
 
 from typing import Any, Mapping
 
+import httpx
+
 from core.logging import get_biz_logger_adapter
 
 logger = get_biz_logger_adapter(__name__)
+
+# 发消息类接口失败结果上的标记（由 integrations.telegram_client.tg_call_json 写入）：
+# - _delivery_unknown：请求可能已经到了 Telegram（5xx、读/写阶段超时、连接中途断开），消息也许已经发出去了，重发可能重复
+# - _not_sent：连接都没建起来，消息肯定没发出去，可以放心重发
+TG_DELIVERY_UNKNOWN_KEY = "_delivery_unknown"
+TG_NOT_SENT_KEY = "_not_sent"
+
+# 请求还没发出去就失败的异常：建连失败/建连超时/等不到连接池空位。
+TG_NOT_SENT_EXC: tuple[type[Exception], ...] = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
+
+
+def tg_delivery_unknown(data: Any) -> bool:
+    return isinstance(data, Mapping) and data.get(TG_DELIVERY_UNKNOWN_KEY) is True
+
+
+def tg_not_sent(data: Any) -> bool:
+    return isinstance(data, Mapping) and data.get(TG_NOT_SENT_KEY) is True
 
 
 def tg_extract_error(data: Mapping[str, Any] | None, *, fallback: str = "") -> str:

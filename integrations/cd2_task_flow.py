@@ -108,7 +108,8 @@ def _percent(item: Any) -> int | None:
     done = float(item.percendDone)
     if not math.isfinite(done):
         return None
-    # percendDone 是 0..100 的百分数；小数直接舍去，免得没下完就显示 100
+    # percendDone 是 0..100 的百分数：官方文档没写单位，几个独立的客户端（peach 除以 100 当比例、
+    # my-stash-toolbox 的说明写 0-100、galaxy3 直接加 % 显示）都这么用；小数直接舍去，免得没下完就显示 100
     return max(0, min(int(done), 100))
 
 
@@ -121,6 +122,9 @@ async def get_download_task(client: Any, task_id: str, *, save_path: str = "") -
         return {"ok": True, "status": "not_found"}
     status = _STATUS_MAP.get(int(item.status), "pending")
     out: dict[str, Any] = {"ok": True, "status": status}
+    # 任务名就是下到保存目录里的文件/文件夹名：任务被清出离线列表后，靠它去保存目录里确认
+    if item.name:
+        out["name"] = str(item.name)
     progress = _percent(item)
     if progress is not None:
         out["progress"] = progress

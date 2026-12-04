@@ -8,7 +8,8 @@ This module is intentionally dependency-light so it can be used by:
 Common capabilities:
 
 - rate limiting (``core.rate_limiter``)
-- retry on transient network errors, 5xx and 429
+- retry on transient network errors, 5xx and 429; methods that post a new message
+  (see :func:`is_tg_send_method`) only retry when nothing could have been sent
 - text splitting helpers
 - parse_mode fallback (drop parse_mode when Telegram can't parse entities)
 - consistent error extraction for logging / metrics
@@ -25,6 +26,7 @@ import httpx
 from core.http import async_request_with_retry_json, get_http_client
 from core.logging import get_biz_logger
 from core.rate_limiter import get_telegram_limiter
+from core.telegram_errors import TG_DELIVERY_UNKNOWN_KEY, TG_NOT_SENT_EXC, TG_NOT_SENT_KEY
 from core.text_split import split_text
 from ports.telegram import TelegramCaller
 
@@ -149,6 +151,45 @@ def _compute_backoff(attempt: int, backoff: Tuple[float, float]) -> float:
     return min(base + jitter, 60.0)
 
 
+# 会在聊天里新增一条消息的接口：重发一次群里就多一条。sendChatAction 只是「正在输入」提示，重复无害，不算。
+_TG_SEND_METHOD_EXTRA = frozenset({"copymessage", "copymessages", "forwardmessage", "forwardmessages"})
+
+
+def is_tg_send_method(method: str) -> bool:
+    """Whether ``method`` posts a new message, so a blind retry may duplicate it."""
+    name = str(method or "").strip().lstrip("/").lower()
+    if name == "sendchataction":
+        return False
+    return name.startswith("send") or name in _TG_SEND_METHOD_EXTRA
+
+
+def _exc_desc(exc: BaseException) -> str:
+    return f"{type(exc).__name__}: {str(exc)[:160]}"
+
+
+def _delivery_unknown_result(method: str, log_ctx: str, *, status_code: int, data_json: Dict[str, Any], desc: str, error: str = "") -> Dict[str, Any]:
+    biz.warn(
+        "⚠️ Telegram 发送结果不明：请求可能已经到了 Telegram，消息也许已经发出去了，为避免重复不再自动重发。建议：先到对应聊天里核对，没收到再手动补发。",
+        方法=str(method or ""),
+        上下文=str(log_ctx or ""),
+        状态码=int(status_code or 0),
+        错误=error or None,
+        描述=(desc or "")[:160],
+        原因="发送结果不明",
+        reason="tg_send_delivery_unknown",
+    )
+    result = dict(data_json or {})
+    result["ok"] = False
+    result["description"] = result.get("description") or desc
+    result["_status"] = int(status_code or 0)
+    result[TG_DELIVERY_UNKNOWN_KEY] = True
+    return result
+
+
+def _not_sent_result(exc: BaseException) -> Dict[str, Any]:
+    return {"ok": False, "description": _exc_desc(exc), "_status": 0, TG_NOT_SENT_KEY: True}
+
+
 async def tg_call_json(  # noqa: C901  # modularity: ignore
     method: str,
     *,
@@ -167,6 +208,13 @@ async def tg_call_json(  # noqa: C901  # modularity: ignore
     Returns:
       - dict: Telegram response JSON (including on non-200 when parsable)
       - None: hard failure (httpx error, unexpected exception)
+
+    Methods that post a new message (:func:`is_tg_send_method`) never resend once the
+    request may have reached Telegram. They retry only on 429 and on connect-phase
+    failures (``core.telegram_errors.TG_NOT_SENT_EXC``). Their failures always come
+    back as a dict with ``ok`` False and ``_status`` (0 for network errors):
+      - 5xx / read, write or protocol failure: ``_delivery_unknown`` True, no retry
+      - connect-phase retries exhausted: ``_not_sent`` True
 
     When ``parse_mode_fallback`` is enabled and Telegram returns an entity parse error,
     we retry once with ``parse_mode`` removed.
@@ -196,6 +244,7 @@ async def tg_call_json(  # noqa: C901  # modularity: ignore
 
     last_text = ""
     attempts = max(1, int(max_attempts or 1))
+    send_once = is_tg_send_method(method)
 
     for attempt in range(attempts):
         await limiter.wait()
@@ -298,6 +347,10 @@ async def tg_call_json(  # noqa: C901  # modularity: ignore
                     await asyncio.sleep(delay)
                 continue
 
+            # 发消息类接口遇到 5xx：Telegram 可能已经处理了这条消息，重发可能重复，直接按「送达不明」返回。
+            if send_once and status_code >= 500:
+                return _delivery_unknown_result(method, log_ctx, status_code=status_code, data_json=data_json, desc=desc)
+
             # Retry on 5xx.
             if status_code in {500, 502, 503, 504} and attempt < (attempts - 1):
                 delay = _compute_backoff(attempt, backoff)
@@ -322,6 +375,9 @@ async def tg_call_json(  # noqa: C901  # modularity: ignore
             return {"ok": False, "description": desc, "_status": status_code}
 
         except _RETRYABLE_EXC as exc:
+            # 发消息类接口只有「连接都没建起来」才重试；读/写阶段失败时请求可能已经到了 Telegram。
+            if send_once and not isinstance(exc, TG_NOT_SENT_EXC):
+                return _delivery_unknown_result(method, log_ctx, status_code=0, data_json={}, desc=_exc_desc(exc), error=type(exc).__name__)
             if attempt < (attempts - 1):
                 delay = _compute_backoff(attempt, backoff)
                 biz.warn(
@@ -370,7 +426,7 @@ async def tg_call_json(  # noqa: C901  # modularity: ignore
                 reason="tg_retry_exhausted",
                 exc=exc,
             )
-            return None
+            return _not_sent_result(exc) if send_once else None
         except httpx.HTTPError:
             biz.fail(
                 "❌ Telegram 请求失败：httpx 抛出不可恢复错误。建议检查请求参数、网络环境以及依赖库版本。",

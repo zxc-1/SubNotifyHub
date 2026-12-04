@@ -44,14 +44,14 @@ class HDHiveCheckinWorkflowResult:
 
 
 async def _run_hdhive_checkin_in_thread(mode: str) -> list[dict[str, Any]]:
-    from services.hdhive.checkin_runner import _success_result_message, checkin_all_accounts, run_checkin_exclusive
+    from services.hdhive.checkin_runner import HOLDER_SCHEDULED, _success_result_message, checkin_all_accounts, run_checkin_exclusive
 
     def _log_wait() -> None:
         biz.info("⏳ HDHive 定时签到：手动签到还没结束，等这一轮结束后再签（已签的账号会返回「已签到」）。")
 
     with biz.entry(domain="HDHive", action="自动签到(定时)", mode=mode):
         # 和手动签到共用一把锁；在线程里等，不跳过今天这一轮
-        results = await asyncio.to_thread(run_checkin_exclusive, checkin_all_accounts, wait=True, on_wait=_log_wait)
+        results = await asyncio.to_thread(run_checkin_exclusive, checkin_all_accounts, wait=True, on_wait=_log_wait, holder=HOLDER_SCHEDULED)
         result_msg = _success_result_message(results)
         if result_msg:
             biz.set_result("ok", result_msg)
@@ -515,6 +515,47 @@ async def run_hdhive_checkin_loop(
             break
 
 
+async def _notify_scheduled_checkin(tg: Any | None, text: str) -> None:
+    """把定时签到汇总发到 TG_CHAT_ID 里的群/频道。没配机器人 Token 时本来就不发，也不提示 TG_CHAT_ID。"""
+    if tg is None:
+        return
+
+    try:
+        s2 = get_settings()
+    except Exception:
+        s2 = None
+
+    if s2 is None or not str(getattr(s2, "TG_BOT_TOKEN", "") or "").strip():
+        return
+
+    ids: list[int] = []
+    raw_chat = str(getattr(s2, "TG_CHAT_ID", "") or "").strip()
+    if raw_chat:
+        try:
+            ids = parse_env_int_list(raw_chat, field="TG_CHAT_ID")
+        except Exception:
+            ids = []
+
+    # Check-in notifications should go to groups/channels.
+    # Do NOT silently fall back to TG_BOT_ALLOWED_USER_IDS (private chats).
+    if not ids:
+        biz.warn_once(
+            "⚠️ HDHive 自动签到通知已跳过：未配置有效的 TG_CHAT_ID（群/频道 chat_id 列表）。建议：在 .env 或后台配置 TG_CHAT_ID=-100xxxx（支持多个）。",
+            key="hdhive:checkin:notify:no_tg_chat_id",
+            raw=(raw_chat[:120] if raw_chat else None),
+        )
+        return
+
+    payload_base = {"text": str(text or ""), "disable_web_page_preview": True}
+    for uid in ids:
+        try:
+            payload = dict(payload_base)
+            payload["chat_id"] = int(uid)
+            await tg.call_json("sendMessage", params=payload)
+        except Exception:
+            biz.warn_once("⚠️ HDHive 自动签到：notify 失败 uid=%s，已忽略（不影响主流程）。建议：检查 chat_id 是否有效/机器人是否被禁言。", uid, exc_info=True)
+
+
 class HDHiveCheckinService:
     name = "hdhive_checkin"
 
@@ -533,45 +574,7 @@ class HDHiveCheckinService:
         self._stop_evt = stop_evt
 
         async def _notify(text: str) -> None:
-            tg = self._tg
-            if tg is None:
-                return
-
-            try:
-                s2 = get_settings()
-            except Exception:
-                s2 = None
-
-            ids: list[int] = []
-            raw_chat = ""
-            if s2 is not None:
-                raw_chat = str(getattr(s2, "TG_CHAT_ID", "") or "").strip()
-                if raw_chat:
-                    try:
-                        ids = parse_env_int_list(raw_chat, field="TG_CHAT_ID")
-                    except Exception:
-                        ids = []
-
-            # Check-in notifications should go to groups/channels.
-            # Do NOT silently fall back to TG_BOT_ALLOWED_USER_IDS (private chats).
-            if not ids:
-                biz.warn_once(
-                    "⚠️ HDHive 自动签到通知已跳过：未配置有效的 TG_CHAT_ID（群/频道 chat_id 列表）。建议：在 .env 或后台配置 TG_CHAT_ID=-100xxxx（支持多个）。",
-                    key="hdhive:checkin:notify:no_tg_chat_id",
-                    raw=(raw_chat[:120] if raw_chat else None),
-                )
-                return
-
-            payload_base = {"text": str(text or ""), "disable_web_page_preview": True}
-            for uid in ids:
-                try:
-                    payload = dict(payload_base)
-                    payload["chat_id"] = int(uid)
-                    await tg.call_json("sendMessage", params=payload)
-                except Exception:
-                    biz.warn_once(
-                        "⚠️ HDHive 自动签到：notify 失败 uid=%s，已忽略（不影响主流程）。建议：检查 chat_id 是否有效/机器人是否被禁言。", uid, exc_info=True
-                    )
+            await _notify_scheduled_checkin(self._tg, text)
 
         self._task = await self._reg.create_task(
             run_hdhive_checkin_loop(stop_evt=stop_evt, notify=_notify),

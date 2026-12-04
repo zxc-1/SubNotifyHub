@@ -19,7 +19,7 @@ class RetryDecision(StrEnum):
 
 
 class RetryableNotifyError(RuntimeError):
-    """A transient error that should be retried by the worker.
+    """A transient delivery error.
 
     Integrations can attach a `retry_after` (seconds) hint when the upstream
     explicitly tells us when to retry (e.g. Telegram 429 parameters.retry_after).
@@ -29,7 +29,9 @@ class RetryableNotifyError(RuntimeError):
     `not_delivered=True` means the request certainly did not reach Telegram (429,
     or a failure before the connection was made), so a resend cannot duplicate
     the message. Timeouts after sending and 5xx leave it False: the message may
-    already be in the chat.
+    already be in the chat. The worker and the aggregator only resend when it is
+    True; otherwise they write a dead letter for an operator to check first
+    (see :func:`is_delivery_unknown`).
     """
 
     def __init__(self, message: str, *, retry_after: float | None = None, not_delivered: bool = False) -> None:
@@ -97,3 +99,11 @@ def retry_decision_for_category(category: str) -> RetryDecision:
 
 def should_retry(exc: BaseException) -> bool:
     return retry_decision_for_category(categorize_exc(exc)) is RetryDecision.RETRY
+
+
+def is_delivery_unknown(exc: BaseException) -> bool:
+    """发送失败但消息可能已经到了 Telegram（发出后超时、5xx）：自动重发可能在群里出现两条。
+
+    只认发送层明确抛出的 RetryableNotifyError；生成内容、拉元数据时的超时还没开始发，照常重试。
+    """
+    return isinstance(exc, RetryableNotifyError) and not exc.not_delivered

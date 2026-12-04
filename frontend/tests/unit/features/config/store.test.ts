@@ -442,6 +442,7 @@ describe('useConfigStore', () => {
       expect(store.fieldIssues).toEqual([
         {
           id: 'forward_rex_session_ttl_days',
+          ids: ['forward_rex_session_ttl_days'],
           service: 'forward',
           label: 'Rex 会话有效期',
           message: '不能大于 365，保存会失败',

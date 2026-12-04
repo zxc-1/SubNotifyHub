@@ -67,6 +67,37 @@ const callback = computed(() => {
   }
 })
 
+// 后端看到私网来源带了代理头、却没被采信：多半是反向代理没配可信。表单里改好之后就不再给按钮。
+const proxyHint = computed(() => store.webhookProxyHint)
+const trustedIps = computed(() =>
+  Array.isArray(current.value.settings_webhook_trusted_proxy_ips)
+    ? (current.value.settings_webhook_trusted_proxy_ips as unknown[]).map(String)
+    : [],
+)
+const proxyHintFixed = computed(() => {
+  const hint = proxyHint.value
+  return !!hint && trustProxy.value && trustedIps.value.includes(hint.peer)
+})
+const proxyHintSeen = computed(() =>
+  String(proxyHint.value?.seen_at ?? '')
+    .slice(0, 16)
+    .replace('T', ' '),
+)
+
+function trustProxyPeer(): void {
+  const hint = proxyHint.value
+  if (!hint) return
+  store.setField('settings_webhook_trust_proxy', true)
+  if (!trustedIps.value.includes(hint.peer)) {
+    store.setField('settings_webhook_trusted_proxy_ips', [...trustedIps.value, hint.peer])
+  }
+}
+
+// /metrics 只认 Authorization: Bearer <METRICS_TOKEN>；没配时接口关闭（403）
+const metricsOn = computed(
+  () => String(current.value.settings_metrics_token ?? '').trim().length > 0,
+)
+
 // 既没有 Secret 也没有 IP 白名单：任何能访问本服务的来源都可以调用。
 const wideOpen = computed(() => !secretOn.value && allowedCount.value === 0)
 const proxyIneffective = computed(() => trustProxy.value && trustedCount.value === 0)
@@ -112,7 +143,7 @@ const level = computed(() => {
     <CfgHero
       :icon="WEBHOOK_ICON"
       title="Webhook 安全"
-      subtitle="Emby 回调鉴权"
+      subtitle="Emby 回调鉴权 · /metrics"
       :tone="risky ? 'warn' : 'ok'"
       :label="risky ? '有风险' : '已防护'"
     />
@@ -213,6 +244,28 @@ const level = computed(() => {
               <CfgNote v-if="proxyIneffective" tone="warn">
                 可信代理为空：后端会忽略代理头，按直连地址比对，这个开关目前不起作用。
               </CfgNote>
+              <div v-if="proxyHint" class="wh-proxy-hint" data-role="proxy-hint" role="status">
+                <p>
+                  <b>看起来服务在反向代理后面</b>：{{ proxyHintSeen }} 收到来自
+                  <code>{{ proxyHint.peer }}</code> 的请求，带着 <code>{{ proxyHint.header }}</code
+                  >，{{
+                    proxyHint.reason === 'trust_disabled'
+                      ? '但没打开上面的开关'
+                      : '但它不在可信代理 IP 里'
+                  }}。现在所有请求都按 <code>{{ proxyHint.peer }}</code> 算来源 IP：IP
+                  白名单、登录限流都按它算，一个人输错密码会把所有人锁住。
+                </p>
+                <p v-if="proxyHintFixed" class="wh-proxy-hint-done">已在表单里填好，保存后生效。</p>
+                <button
+                  v-else
+                  class="wh-proxy-hint-fix"
+                  type="button"
+                  data-action="trust-proxy-peer"
+                  @click="trustProxyPeer"
+                >
+                  确认是我的反向代理：把 {{ proxyHint.peer }} 设为可信
+                </button>
+              </div>
             </div>
             <p class="wh-layer-foot">
               不在名单里：返回 <code>403 IP_NOT_ALLOWED</code>，不再比对 Token。
@@ -246,6 +299,44 @@ const level = computed(() => {
             >
             <p class="wh-layer-foot">
               缺少：<code>403 MISSING_TOKEN</code>；不对：<code>403 INVALID_TOKEN</code>。
+            </p>
+          </div>
+        </div>
+
+        <div class="cfg-card wh-layer wh-metrics" data-card="metrics" :data-on="metricsOn">
+          <header>
+            <span class="wh-layer-no wh-metrics-icon" aria-hidden="true">
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M3 3v18h18" />
+                <path d="M7 15l4-4 3 3 5-6" />
+              </svg>
+            </span>
+            <div>
+              <h3>监控指标 /metrics</h3>
+              <p>给 Prometheus 采集用，和 Emby 回调无关</p>
+            </div>
+            <span class="wh-layer-lock" v-html="metricsOn ? ICON.lock : ICON.unlock" />
+          </header>
+          <div class="wh-metrics-body">
+            <FieldSecret
+              id="settings_metrics_token"
+              label="METRICS_TOKEN"
+              placeholder="留空表示关闭 /metrics"
+              hint="采集端在请求头带 Authorization: Bearer <Token>（Prometheus 的 authorization.credentials 填同一个值）。保存后立即生效，不用重启。"
+            />
+            <p v-if="metricsOn" class="wh-layer-foot">
+              已开启：只认 <code>Authorization: Bearer</code>，缺少或不对返回 <code>401</code>。
+            </p>
+            <p v-else class="wh-layer-foot">
+              没填：<code>/metrics</code> 关闭，一律返回 <code>403</code>；填了之后只认
+              <code>Authorization: Bearer</code>。
             </p>
           </div>
         </div>
@@ -452,6 +543,67 @@ const level = computed(() => {
   padding: 14px 16px;
   border-radius: 12px;
   background: color-mix(in srgb, var(--text) 4%, transparent);
+}
+/* 后端观察到的「反向代理没配可信」：琥珀色，带一键设为可信 */
+.wh-proxy-hint {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--state-warning) 40%, var(--border));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--state-warning) 9%, var(--surface-1));
+  font-size: var(--fs-sm);
+  line-height: 1.65;
+  color: var(--muted);
+}
+.wh-proxy-hint b {
+  color: color-mix(in srgb, var(--state-warning) 70%, var(--text-strong));
+}
+.wh-proxy-hint code {
+  font-family: 'SFMono-Regular', 'Menlo', monospace;
+  font-size: 0.92em;
+  color: var(--text-strong);
+}
+.wh-proxy-hint-done {
+  color: var(--state-success);
+  font-weight: 600;
+}
+.wh-proxy-hint-fix {
+  align-self: flex-start;
+  padding: 6px 12px;
+  border: 1px solid color-mix(in srgb, var(--state-warning) 55%, var(--border));
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--text-strong);
+  font: inherit;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  cursor: pointer;
+}
+.wh-proxy-hint-fix:hover {
+  border-color: var(--state-warning);
+  background: color-mix(in srgb, var(--state-warning) 10%, var(--bg));
+}
+.wh-proxy-hint-fix:focus-visible {
+  outline: 2px solid var(--state-warning);
+  outline-offset: 2px;
+}
+/* /metrics：和两道关并列的第三张卡，占满一行；左边 Token，右边说明 */
+.wh-metrics-icon svg {
+  width: 15px;
+  height: 15px;
+}
+.wh-metrics-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  gap: 16px 24px;
+  align-items: end;
+}
+@media (max-width: 860px) {
+  .wh-metrics-body {
+    grid-template-columns: 1fr;
+  }
 }
 /* 第二道关比对的是哪一段：地址里 ?token= 之后高亮 */
 .wh-anatomy {

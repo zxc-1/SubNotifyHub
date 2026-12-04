@@ -9,7 +9,7 @@ import httpx
 
 from core.exceptions.base import ConfigurationError
 from core.logging import get_biz_logger
-from core.telegram_errors import tg_extract_error, tg_extract_retry_after
+from core.telegram_errors import TG_NOT_SENT_EXC, tg_delivery_unknown, tg_extract_error, tg_extract_retry_after, tg_not_sent
 from notifier.errors import RetryableNotifyError
 from ports.telegram import TelegramCaller
 
@@ -18,18 +18,53 @@ from .telegram_format import should_use_parse_mode
 
 biz = get_biz_logger(__name__)
 
-# 连接还没建立就失败：请求肯定没到 Telegram，重发不会重复。读写超时、连接被重置都可能是已经发出去了。
-_NOT_SENT_EXC = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
-
 
 class TelegramTransport:
-    """Telegram API transport (HTTP calls, retryable error classification)."""
+    """Telegram API transport (HTTP calls, retryable error classification).
+
+    One instance serves one notification: once any part of it (photo, chunk) is
+    sent, later failures are never marked ``not_delivered`` so the worker does
+    not resend the parts already in the chat.
+    """
 
     def __init__(self, tg: TelegramCaller, *, parse_mode: Optional[str] = None) -> None:
         if tg is None:
             raise ConfigurationError("TelegramCaller not injected")
         self._tg = tg
         self._parse_mode = (parse_mode or "").strip() or None
+        self._delivered_any = False
+
+    def _retryable(self, message: str, *, not_delivered: bool, retry_after: float | None = None) -> RetryableNotifyError:
+        if self._delivered_any:
+            # 这条通知前面的图片/分段已经发出去了，整条重发会重复，按送达不明处理。
+            message = f"{message}（这条通知前面的部分已经发出去了）"
+            not_delivered = False
+        return RetryableNotifyError(message, retry_after=retry_after, not_delivered=not_delivered)
+
+    @staticmethod
+    def _retry_after_of(r: Any) -> float | None:
+        try:
+            return tg_extract_retry_after(r)
+        except Exception:
+            biz.warn_once(
+                "⚠️ 非关键异常已忽略：ℹ️ 提取 Telegram 的 retry_after 失败（已忽略，将按默认退避重试）。"
+                "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+                exc_info=True,
+            )
+            return None
+
+    def _failure_error(self, r: Any, *, status: int, err: str) -> RetryableNotifyError | None:
+        """Classify a failed Telegram result; None means a permanent failure (no retry)."""
+        if status == 429:
+            # 429 是 Telegram 处理前就拒绝的，肯定没发出去；带上 retry_after 让 worker 按提示等。
+            return self._retryable(f"Telegram transient failure status={status}: {err[:160]}", retry_after=self._retry_after_of(r), not_delivered=True)
+        if status >= 500:
+            # 5xx：Telegram 可能已经处理了这条消息。
+            return self._retryable(f"Telegram transient failure status={status}: {err[:160]}", not_delivered=False)
+        if tg_delivery_unknown(r) or tg_not_sent(r):
+            # tg_call_json 标过的网络失败：_not_sent 是连接都没建起来，其余是读/写阶段失败，可能已经发出去了。
+            return self._retryable(f"Telegram 网络异常：{err[:160]}", not_delivered=tg_not_sent(r))
+        return None
 
     async def call(
         self,
@@ -49,9 +84,9 @@ class TelegramTransport:
         except Exception as exc:
             # Network/timeout errors should be retried by the worker.
             if isinstance(exc, (httpx.TimeoutException, httpx.NetworkError, TimeoutError, ConnectionError)):
-                raise RetryableNotifyError(
+                raise self._retryable(
                     f"Telegram 网络异常：{type(exc).__name__}: {str(exc)[:160]}",
-                    not_delivered=isinstance(exc, _NOT_SENT_EXC),
+                    not_delivered=isinstance(exc, TG_NOT_SENT_EXC),
                 ) from exc
             # Unexpected errors: propagate so they are visible and dead-lettered.
             biz.fail(
@@ -71,6 +106,7 @@ class TelegramTransport:
             pass
 
         if isinstance(r, dict) and r.get("ok") is True and (status == 0 or status < 400):
+            self._delivered_any = True
             try:
                 metrics.inc("external_success_total", labels={"service": "telegram"})
             except Exception:
@@ -85,26 +121,9 @@ class TelegramTransport:
             biz.warn_once("⚠️ 非关键异常已忽略：ℹ️ 记录外部错误指标失败（已忽略，不影响通知发送）。", exc_info=True)
             pass
 
-        if status in {429, 500, 502, 503, 504}:
-            ra: float | None = None
-            if status == 429 and isinstance(r, dict):
-                try:
-                    ra = tg_extract_retry_after(r)
-                except Exception:
-                    biz.warn_once(
-                        "⚠️ 非关键异常已忽略：ℹ️ 提取 Telegram 的 retry_after 失败（已忽略，将按默认退避重试）。"
-                        "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-                        exc_info=True,
-                    )
-                    ra = None
-            # Attach retry_after so worker backoff can honor Telegram's hint.
-            # 429 是 Telegram 处理前就拒绝的；5xx 可能已经发出去了。
-            raise RetryableNotifyError(
-                f"Telegram transient failure status={status}: {err[:160]}",
-                retry_after=ra,
-                not_delivered=status == 429,
-            )
-
+        retryable = self._failure_error(r, status=status, err=err)
+        if retryable is not None:
+            raise retryable
         return False, err, status
 
     def _payload_with_parse_mode(self, base: dict, *, text_for_check: str | None = None) -> dict:

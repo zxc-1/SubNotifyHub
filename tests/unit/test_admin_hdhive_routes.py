@@ -9,10 +9,12 @@ from __future__ import annotations
 import threading
 import time
 
+import pytest
 from fastapi import Request
 from fastapi.testclient import TestClient
 
 from core.bootstrap import create_app
+from core.runtime_env import get_env_path
 
 RUN_URL = "/admin/api/hdhive/checkin/run"
 JOB_URL = "/admin/api/hdhive/checkin/job"
@@ -22,6 +24,8 @@ def _checkin_app(monkeypatch, *, run_all=None, notify=None):
     import admin.routes_hdhive as routes_hdhive
     import tg_bot.features.hdhive.checkin as checkin_module
 
+    # 任务状态落在 KV（SQLite）里：每个测试用自己的库；同一个测试里再建的 app（模拟重启）读同一个库
+    monkeypatch.setenv("TG_BOT_DB_PATH", str(get_env_path().parent / "tg_bot.db"))
     app = create_app()
 
     def _admin_user(_request: Request) -> str:
@@ -38,16 +42,20 @@ def _checkin_app(monkeypatch, *, run_all=None, notify=None):
     return app
 
 
-def _wait_job_finished(client: TestClient) -> dict:
+def _wait_job_status(client: TestClient, wanted) -> dict:
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
         response = client.get(JOB_URL)
         assert response.status_code == 200, response.text
         job = response.json()["data"]["job"]
-        if job and job["status"] != "running":
+        if job and wanted(job["status"]):
             return job
         time.sleep(0.02)
-    raise AssertionError("后台签到任务 10 秒内没有结束")
+    raise AssertionError("后台签到任务 10 秒内没有到预期状态")
+
+
+def _wait_job_finished(client: TestClient) -> dict:
+    return _wait_job_status(client, lambda status: status not in ("running", "waiting"))
 
 
 def _hold_shared_lock(started: threading.Event, release: threading.Event) -> threading.Thread:
@@ -59,7 +67,9 @@ def _hold_shared_lock(started: threading.Event, release: threading.Event) -> thr
         assert release.wait(timeout=10), "测试没有放行定时签到"
         return []
 
-    worker = threading.Thread(target=checkin_runner.run_checkin_exclusive, args=(_scheduled_checkin,), kwargs={"wait": True})
+    worker = threading.Thread(
+        target=checkin_runner.run_checkin_exclusive, args=(_scheduled_checkin,), kwargs={"wait": True, "holder": checkin_runner.HOLDER_SCHEDULED}
+    )
     worker.start()
     assert started.wait(timeout=10), "定时签到没有开始"
     return worker
@@ -249,15 +259,16 @@ def test_admin_hdhive_manual_checkin_rejected_while_scheduled_checkin_runs(monke
             worker.join(timeout=10)
 
     assert busy_all.status_code == 409, busy_all.text
-    assert "签到正在进行" in busy_all.text
+    # 说清楚占着的是定时签到，用户知道等它跑完就行
+    assert "定时签到正在进行" in busy_all.text
     assert busy_one.status_code == 409, busy_one.text
     # 被拒绝时不建任务，也不签到
     assert job.json()["data"] == {"job": None}
     assert runs == []
 
 
-def test_admin_hdhive_checkin_fails_when_scheduled_checkin_wins_the_lock(monkeypatch) -> None:
-    # 接口先查锁再起线程；定时签到恰好在这中间拿到锁时，手动这一轮记为失败，不排队也不并发。
+def test_admin_hdhive_checkin_waits_when_scheduled_checkin_wins_the_lock(monkeypatch) -> None:
+    # 接口先查锁再起线程；定时签到恰好在这中间拿到锁时，手动这一轮等它跑完再签，不记成失败，也不并发。
     import services.hdhive.checkin_runner as checkin_runner
     import tg_bot.features.hdhive.checkin as checkin_module
 
@@ -281,17 +292,113 @@ def test_admin_hdhive_checkin_fails_when_scheduled_checkin_wins_the_lock(monkeyp
         worker = _hold_shared_lock(started, release)
         try:
             response = client.post(RUN_URL, json={"scope": "all"})
-            job = _wait_job_finished(client)
+            waiting = _wait_job_status(client, lambda status: status != "running")
             single = client.post(RUN_URL, json={"username": "alice"})
+            again = client.post(RUN_URL, json={"scope": "all"})
+            runs_while_waiting = list(runs)
         finally:
             release.set()
             worker.join(timeout=10)
+        job = _wait_job_finished(client)
 
     assert response.status_code == 202, response.text
-    assert job["status"] == "failed"
-    assert "签到正在进行" in job["detail"]
+    assert waiting["status"] == "waiting"
+    # 等着的时候不签；单账号签到、再点一次全部签到都照样拒绝，不会排上第二轮
+    assert runs_while_waiting == []
     assert single.status_code == 409, single.text
-    assert runs == []
+    assert again.status_code == 409, again.text
+    assert job["status"] == "done"
+    assert runs == ["all"]
+
+
+def test_admin_hdhive_checkin_job_survives_a_restart_as_interrupted(monkeypatch) -> None:
+    # 签到跑到一半服务重启：重启后查任务要能看出这一轮被中断了、签到了哪一步，不能直接查不到
+    first_done, release = threading.Event(), threading.Event()
+    alice = {"ok": True, "kind": "success", "username": "alice", "remark": "主号"}
+
+    def _two_accounts(*, on_result=None) -> list[dict[str, object]]:
+        on_result([], 2)
+        on_result([alice], 2)
+        first_done.set()
+        assert release.wait(timeout=10), "测试没有放行第二个账号"
+        return [alice]
+
+    app = _checkin_app(monkeypatch, run_all=_two_accounts)
+
+    with TestClient(app, raise_server_exceptions=False) as client:
+        try:
+            started = client.post(RUN_URL, json={"scope": "all"})
+            assert first_done.wait(timeout=10), "第一个账号没有签完"
+            # 重启后的新进程：内存里没有这一轮，只剩落盘的状态
+            restarted = TestClient(_checkin_app(monkeypatch), raise_server_exceptions=False)
+            after_restart = restarted.get(JOB_URL).json()["data"]["job"]
+        finally:
+            release.set()
+        _wait_job_finished(client)
+
+    assert after_restart["id"] == started.json()["data"]["job"]["id"]
+    assert after_restart["status"] == "interrupted"
+    assert (after_restart["done"], after_restart["total"]) == (1, 2)
+    assert [r["username"] for r in after_restart["results"]] == ["alice"]
+    assert "重启" in after_restart["detail"] and "1/2" in after_restart["detail"]
+
+
+def test_admin_hdhive_finished_checkin_job_is_still_reported_after_a_restart(monkeypatch) -> None:
+    def _one_account(*, on_result=None) -> list[dict[str, object]]:
+        alice = {"ok": True, "kind": "success", "username": "alice", "remark": ""}
+        on_result([alice], 1)
+        return [alice]
+
+    app = _checkin_app(monkeypatch, run_all=_one_account)
+    with TestClient(app, raise_server_exceptions=False) as client:
+        client.post(RUN_URL, json={"scope": "all"})
+        finished = _wait_job_finished(client)
+
+    after_restart = TestClient(_checkin_app(monkeypatch), raise_server_exceptions=False).get(JOB_URL).json()["data"]["job"]
+
+    assert finished["status"] == "done"
+    # 已经结束的那一轮原样返回，不当成中断
+    assert after_restart == finished
+
+
+def test_a_finished_checkin_job_ignores_late_progress_from_the_worker_thread(monkeypatch) -> None:
+    # 服务停止时按「被中断」收尾后，签到线程还会跑完剩下的账号：这时的进度不能把状态改回进行中
+    import admin.routes_hdhive as routes_hdhive
+
+    saved: list[dict] = []
+    monkeypatch.setattr(routes_hdhive, "_save_job_record", saved.append)
+    job = routes_hdhive._CheckinJob()
+
+    job.finish(None, detail="签到被中断（服务正在停止）", persist=False)
+    job.progress([{"username": "alice", "ok": True}], 2)
+    job.mark_running()
+    job.finish([{"username": "alice", "ok": True}], detail="")
+
+    snap = job.snapshot()
+    assert (snap["status"], snap["detail"], snap["results"]) == ("failed", "签到被中断（服务正在停止）", [])
+    # KV 里留着停止前的「进行中」，重启后按被中断报
+    assert saved == []
+
+
+@pytest.mark.asyncio
+async def test_manual_checkin_notice_is_silent_when_telegram_is_not_set_up(monkeypatch) -> None:
+    import admin.routes_hdhive as routes_hdhive
+    from settings.runtime import reload_settings
+
+    warned: list[str] = []
+    monkeypatch.setattr(routes_hdhive.logger, "warn_once", lambda msg, **kw: warned.append(msg))
+    monkeypatch.delenv("TG_BOT_TOKEN", raising=False)
+    monkeypatch.delenv("TG_CHAT_ID", raising=False)
+    reload_settings()
+
+    # 没配机器人：本来就不发 TG 通知，不该提示 TG_CHAT_ID 没配
+    await routes_hdhive._notify_manual_checkin("签到汇总")
+    assert warned == []
+
+    monkeypatch.setenv("TG_BOT_TOKEN", "123:abc")
+    reload_settings()
+    await routes_hdhive._notify_manual_checkin("签到汇总")
+    assert any("TG_CHAT_ID" in msg for msg in warned)
 
 
 def test_admin_hdhive_single_checkin_holds_the_shared_lock(monkeypatch) -> None:

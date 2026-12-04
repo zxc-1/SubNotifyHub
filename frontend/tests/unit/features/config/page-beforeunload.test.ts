@@ -27,6 +27,7 @@ const mockStore = {
   isDirty,
   saving: ref(false),
   lastSavedAt: ref(Date.now()),
+  unreadableSecrets: ref([]),
   loadConfig: vi.fn(),
   probeAll: vi.fn(),
   saveConfig: vi.fn(),
@@ -63,25 +64,28 @@ vi.mock('pinia', async (importOriginal) => {
       isDirty: store.isDirty,
       saving: store.saving,
       lastSavedAt: store.lastSavedAt,
+      unreadableSecrets: store.unreadableSecrets,
     }),
   }
 })
 
+const toastMock = {
+  success: vi.fn(),
+  error: vi.fn(),
+  info: vi.fn(),
+  warn: vi.fn(),
+}
 vi.mock('@/composables/useToast', () => ({
-  useToast: () => ({
-    success: vi.fn(),
-    error: vi.fn(),
-    info: vi.fn(),
-    warn: vi.fn(),
-  }),
+  useToast: () => toastMock,
 }))
 
 vi.mock('@/composables/useConfirm', () => ({
   useConfirm: () => ({ confirm: confirmMock }),
 }))
 
+const promptMock = vi.fn()
 vi.mock('@/composables/usePrompt', () => ({
-  usePrompt: () => ({ prompt: vi.fn() }),
+  usePrompt: () => ({ prompt: promptMock }),
 }))
 
 vi.mock('@/components/Icon.vue', () => ({
@@ -241,6 +245,27 @@ describe('ConfigPage', () => {
     expect(wrapper.get('button[aria-label="导出配置"] [data-icon]').attributes('data-icon')).toBe(
       'export',
     )
+
+    wrapper.unmount()
+  })
+
+  it('含密钥导出必须设口令：留空不发请求，说清原因', async () => {
+    const ConfigPage = (await import('@/features/config/ConfigPage.vue')).default
+    const wrapper = mount(ConfigPage, {
+      attachTo: document.body,
+      global: { stubs: { ServiceRail: ServiceRailStub, DirtyDock: true, EmbyPanel: true } },
+    })
+    confirmMock.mockResolvedValue(true)
+    promptMock.mockResolvedValue('   ')
+
+    await wrapper.get('button[aria-label="导出配置"]').trigger('click')
+    await new Promise((r) => setTimeout(r, 0))
+
+    // 后端对含密钥、无口令回 400；前端先拦下，提示里不再说「留空则明文导出」
+    expect(mockStore.api.migration.export).not.toHaveBeenCalled()
+    expect(toastMock.error).toHaveBeenCalledWith('导出失败：含密钥导出必须设置口令')
+    const promptText = JSON.stringify(promptMock.mock.calls[0]?.[0] ?? {})
+    expect(promptText).not.toContain('留空则不加密')
 
     wrapper.unmount()
   })

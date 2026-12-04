@@ -32,12 +32,8 @@ def _ensure_debug_enabled() -> None:
         )
 
 
-def _require_debug_admin(request: Request) -> str:
-    _ensure_debug_enabled()
-    return get_admin_user(request)
-
-
-router = APIRouter(prefix="/debug", dependencies=[Depends(_require_debug_admin)])
+# 依赖按顺序执行：开关没开一律 404（不暴露是否需要登录），开了还要管理后台会话，和 /admin/api/* 同一个校验。
+router = APIRouter(prefix="/debug", dependencies=[Depends(_ensure_debug_enabled), Depends(get_admin_user)])
 
 
 @router.post("/render", response_class=JSONResponse)

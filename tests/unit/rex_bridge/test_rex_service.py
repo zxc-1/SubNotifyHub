@@ -143,9 +143,11 @@ async def test_login_issues_real_bound_session_after_canonical_login(rex_env):
 
 @pytest.mark.asyncio
 async def test_wrong_login_username_rejected_before_touching_upstream_account(rex_env):
-    with pytest.raises(HTTPException) as exc:
-        await rex_env.service.login(login_request("another-user"))
-    assert exc.value.status_code == 401
+    # 和 MediaHelp 拒绝登录时同一个响应（不再抛 HTTPException 走 rex.http.401），探不出绑定的用户名。
+    response = await rex_env.service.login(login_request("another-user"))
+    assert response.status_code == 401
+    assert body(response)["success"] is False
+    assert body(response)["code"] == "MEDIAHELP_LOGIN_FAILED"
     rex_env.login.assert_not_awaited()
     assert rex_env.upstream.token == "previous-upstream-token"
 
@@ -170,6 +172,29 @@ async def test_canonical_login_failure_never_issues_session(rex_env, monkeypatch
     assert body(response)["success"] is False
     assert body(response)["code"] == "MEDIAHELP_LOGIN_FAILED"
     issue.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_unreachable_mediahelp_is_reported_as_unreachable_and_not_counted(rex_env, monkeypatch):
+    from forward_bridge import login_guard
+    from forward_bridge.auth import MediaHelpLoginOutcome
+
+    async def unreachable(_username, _password):
+        return MediaHelpLoginOutcome(ok=False, unreachable=True, reason="ConnectError")
+
+    monkeypatch.setattr(routes, "login_mediahelp_outcome", unreachable)
+    issue = AsyncMock(wraps=rex_env.sessions.issue)
+    monkeypatch.setattr(rex_env.sessions, "issue", issue)
+
+    responses = [await rex_env.service.login(login_request()) for _ in range(6)]
+
+    assert [r.status_code for r in responses] == [502] * 6
+    payload = body(responses[0])
+    assert payload["success"] is False
+    assert payload["code"] == "MEDIAHELP_UNREACHABLE"
+    assert payload["message"].startswith("MediaHelp 连不上")
+    issue.assert_not_awaited()
+    assert login_guard.get_login_guard().retry_after("unknown") == 0
 
 
 @pytest.mark.asyncio

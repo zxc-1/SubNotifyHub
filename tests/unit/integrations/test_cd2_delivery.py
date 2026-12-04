@@ -16,7 +16,7 @@ from clouddrive.proto import CloudDrive_pb2 as pb2
 from clouddrive.proto import CloudDrive_pb2_grpc as pb2_grpc
 
 from integrations import cd2_transport
-from integrations.cd2_client import Cd2Client, Cd2Config, Cd2Error
+from integrations.cd2_client import Cd2Client, Cd2Config, Cd2Error, Cd2RpcError
 
 BTIH = "0123456789abcdef0123456789abcdef01234567"
 MAGNET = f"magnet:?xt=urn:btih:{BTIH}&dn=demo"
@@ -276,6 +276,36 @@ async def test_poll_reports_not_found_when_task_missing(fake_cd2, mode: str) -> 
         await cli.aclose()
 
     assert out["status"] == "not_found"
+
+
+@pytest.mark.asyncio
+async def test_poll_reports_the_task_name_cd2_shows(fake_cd2) -> None:
+    # 任务从离线列表里消失后，靠这个名字去保存目录里找下好的文件
+    servicer, addr = fake_cd2
+    servicer.by_path = [_offline(BTIH, pb2.OfflineFileStatus_OFFLINE_DOWNLOADING, done=10.0)]
+    cli = Cd2Client(_cfg("grpc", addr))
+    try:
+        out = await cli.get_download_task(BTIH, save_path="/dl")
+    finally:
+        await cli.aclose()
+
+    assert out["name"] == "demo"
+
+
+@pytest.mark.asyncio
+async def test_path_exists_only_treats_not_found_as_missing(fake_cd2) -> None:
+    servicer, addr = fake_cd2
+    servicer.folders.add("/dl/demo")
+    cli = Cd2Client(_cfg("grpc", addr))
+    try:
+        assert await cli.path_exists("/dl/demo") is True
+        assert await cli.path_exists("/dl/other") is False
+        # 权限、网络错误不能当成「没有」：否则下好的任务会被判失败
+        servicer.find_error = grpc.StatusCode.PERMISSION_DENIED
+        with pytest.raises(Cd2RpcError):
+            await cli.path_exists("/dl/demo")
+    finally:
+        await cli.aclose()
 
 
 @pytest.mark.asyncio

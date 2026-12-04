@@ -11,6 +11,8 @@ import {
   type ServiceFacts,
   type ServiceId,
   type ServiceState,
+  type UnreadableSecret,
+  type WebhookProxyHint,
 } from './api'
 import { diffKeys, dirtyByService, serviceOf } from './utils'
 import {
@@ -24,6 +26,7 @@ import { fieldText, invalidFieldOf } from './saveErrors'
 
 // 字段组件登记的「保存会被后端拒绝」的校验。ids 不止一个时（例如时间窗口的开始和结束）算一项。
 // error 返回空串表示没问题。面板切走、字段卸载后登记仍保留：改过的值还会被提交。
+// 所以 error 要按 store 里现在的值算：卸载后组件的 props 不再更新，不能从 props 取。
 export interface FieldCheck {
   ids: string[]
   label: string
@@ -31,7 +34,10 @@ export interface FieldCheck {
 }
 
 export interface FieldIssue {
+  // 第一个改过的字段：点提示时聚焦它
   id: string
+  // 这项校验涉及的全部字段（如时间窗口的两端）：「恢复原值」一起恢复
+  ids: string[]
   service: ServiceId | null
   label: string
   message: string
@@ -293,6 +299,12 @@ export const useConfigStore = defineStore('config', () => {
   // HDHive 面板正在跟的那一轮「全部签到」任务 ID：放在 store 里，切走再切回来的新面板才认得是同一轮。
   const hdhiveCheckinJobId = ref('')
 
+  // .env 里解不开的密文（密钥文件丢了或对不上）：这些值在页面上是空的，横幅据此说明
+  const unreadableSecrets = ref<UnreadableSecret[]>([])
+
+  // 反向代理没配可信的观察：只读，不进 original/current，不参与「未保存」和提交
+  const webhookProxyHint = ref<WebhookProxyHint | null>(null)
+
   // 各服务连接状态
   const services = reactive<Record<ServiceId, ServiceState>>({
     ...createInitialServiceStates(),
@@ -327,6 +339,7 @@ export const useConfigStore = defineStore('config', () => {
       const service = serviceForFieldId(id)
       issues.push({
         id,
+        ids: check.ids.slice(),
         service,
         label: check.label,
         message,
@@ -370,6 +383,12 @@ export const useConfigStore = defineStore('config', () => {
       const snap = await api.config.load()
       const cfg = (snap.config ?? {}) as Record<string, unknown>
       applySnapshot(cfg)
+      unreadableSecrets.value = Array.isArray(snap.unreadable_secrets)
+        ? snap.unreadable_secrets
+        : []
+      const settings = cfg.settings as Record<string, unknown> | undefined
+      const hint = settings?.webhook_proxy_hint as WebhookProxyHint | null | undefined
+      webhookProxyHint.value = hint && typeof hint === 'object' && hint.peer ? hint : null
       setServiceState('webhook', buildWebhookDerivedState(current))
       lastSavedAt.value = Date.now()
       ready.value = true
@@ -445,6 +464,18 @@ export const useConfigStore = defineStore('config', () => {
     current[id] = value
     const serviceId = serviceOf(id) as ServiceId | null
     if (serviceId) setServiceState(serviceId, { status: 'idle', source: 'edit' })
+  }
+
+  // 「恢复原值」：只撤这几个字段的改动，其余未保存的改动不动
+  function revertFields(ids: string[]): void {
+    for (const id of ids) {
+      if (!(id in original)) {
+        delete current[id]
+        continue
+      }
+      const v = original[id]
+      current[id] = Array.isArray(v) ? v.slice() : v
+    }
   }
 
   function setActiveService(id: ServiceId): void {
@@ -535,6 +566,8 @@ export const useConfigStore = defineStore('config', () => {
     services,
     activeService,
     hdhiveCheckinJobId,
+    unreadableSecrets,
+    webhookProxyHint,
     dirtyKeys,
     dirtyCount,
     dirtyByServiceMap,
@@ -546,6 +579,7 @@ export const useConfigStore = defineStore('config', () => {
     registerFieldCheck,
     discard,
     setField,
+    revertFields,
     setActiveService,
     applyHdhiveCheckinResults,
     setServiceState,

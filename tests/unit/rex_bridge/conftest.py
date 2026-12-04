@@ -10,6 +10,7 @@ from forward_bridge import state as state_module
 from forward_bridge.state import ForwardState
 from rex_bridge.auth import RexBinding, RexSessions
 from rex_bridge.service import RexService
+from tests.helpers.mediahelp_login import patch_mediahelp_login
 
 
 @pytest_asyncio.fixture
@@ -48,7 +49,7 @@ async def rex_env(monkeypatch):
     monkeypatch.setattr(routes, "get_mediahelp_base", lambda: binding.base)
     monkeypatch.setattr(routes, "notify_mediahelp", AsyncMock())
     monkeypatch.setattr(routes, "persist_mediahelp_token_to_env", persist)
-    monkeypatch.setattr(routes, "login_mediahelp", login)
+    patch_mediahelp_login(monkeypatch, login)
     monkeypatch.setattr(route_dependencies, "get_forward_bridge_enabled", lambda: True)
     monkeypatch.setattr(service_module, "session_ttl", lambda: 60)
     monkeypatch.setattr(routes, "get_forward_bridge_debug", lambda: False)

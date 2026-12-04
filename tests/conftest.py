@@ -163,6 +163,9 @@ def _isolate_state(request):
     # xdist 隔离：清除可能被同 worker 前序测试泄漏的服务配置 env
     monkeypatch.delenv("EMBY_BASE_URL", raising=False)
     monkeypatch.delenv("EMBY_API_KEY", raising=False)
+    # 开发机 shell 里设了这两个，测试会删改真实的密钥文件和旧 .env.local
+    monkeypatch.delenv("ENV_SECRETS_KEY_FILE", raising=False)
+    monkeypatch.delenv("ENV_LOCAL_PATH", raising=False)
 
     # Ensure settings singleton picks up the patched env.
     from settings.runtime import reload_settings
@@ -179,6 +182,8 @@ def _isolate_state(request):
 # 只清已导入的模块，没用到的测试不额外导入。
 _PROCESS_GUARD_RESETS = (
     ("forward_bridge.login_guard", "reset_login_guard"),
+    ("admin.routes_auth", "reset_admin_login_limiter"),
+    ("core.webhook_security", "reset_proxy_header_hint"),
     ("tg_bot.app.unauthorized_notice", "reset_unauthorized_notice"),
 )
 

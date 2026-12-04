@@ -103,9 +103,28 @@ export interface ServiceState {
   facts?: ServiceFacts
 }
 
+// .env 里解不开的密文（services/admin_config/usecases.py _unreadable_secrets）：只有键名和原因，没有值。
+// 不在配置页上的键（如自动刷新的 Token）group / field 为 null。
+export interface UnreadableSecret {
+  env_key: string
+  group: string | null
+  field: string | null
+  reason: string
+}
+
 export interface ConfigSnapshot {
   config: Record<string, unknown>
+  unreadable_secrets?: UnreadableSecret[]
   [key: string]: unknown
+}
+
+// 反向代理没配可信时的观察（core/webhook_security.py get_proxy_header_hint）：只读，不能保存。
+// GET 配置时在 config.settings.webhook_proxy_hint 返回，按当前配置重算，配好后变成 null。
+export interface WebhookProxyHint {
+  peer: string
+  header: string
+  seen_at: string
+  reason: 'trust_disabled' | 'peer_not_trusted'
 }
 
 // services/admin_config/usecases.py AdminConfigSaveResult.to_response()
@@ -203,10 +222,11 @@ export interface HdhiveCheckinResult {
   [key: string]: unknown
 }
 
-// 「全部签到」后台任务（admin/routes_hdhive.py _CheckinJob.snapshot）；只存在进程内存里，服务重启就没了。
+// 「全部签到」后台任务（admin/routes_hdhive.py _CheckinJob.snapshot）。
+// waiting：排在刚开始的定时签到后面；interrupted：服务重启前没跑完（进度存在后端 KV 里）。
 export interface HdhiveCheckinJob {
   id: string
-  status: 'running' | 'done' | 'failed'
+  status: 'running' | 'waiting' | 'done' | 'failed' | 'interrupted'
   started_at: string
   finished_at: string
   total: number
