@@ -44,3 +44,7 @@ Pillow==12.2.0
 
 # CloudDrive2 (CD2) gRPC/CloudAPI client
 python-clouddrive2==2.0.8.1.2
+
+# Dedicated Telegram user account and MTProto proxy
+telethon==1.46.0
+python-socks[asyncio]==2.8.2

@@ -53,8 +53,9 @@ class QuarkDownloadLink:
 
 
 class QuarkShareClient:
-    def __init__(self, http_client: Any, *, provider: str = "quark") -> None:
+    def __init__(self, http_client: Any, *, provider: str = "quark", request_scope=None) -> None:
         self.http_client = http_client
+        self.request_scope = request_scope
         try:
             self.origin, self.product, self.referer, self.display_name = _PROVIDER_CONFIG[provider]
         except KeyError as exc:
@@ -85,31 +86,35 @@ class QuarkShareClient:
         result: list[QuarkShareEntry] = []
         page = 1
         while True:
-            body = await self._request(
-                "get",
-                "/share/sharepage/detail",
-                cookie,
-                params={
-                    "pr": self.product,
-                    "fr": "pc",
-                    "pwd_id": session.share_id,
-                    "stoken": session.stoken,
-                    "pdir_fid": parent_fid,
-                    "force": "0",
-                    "_page": str(page),
-                    "_size": "50",
-                    "_fetch_total": "1",
-                    "_sort": "file_type:asc,file_name:asc",
-                },
-            )
-            data = body.get("data")
-            items = data.get("list") if isinstance(data, dict) else None
-            if not isinstance(items, list):
-                raise NetdiskRapidError("QUARK_SHARE_RESPONSE_INVALID", f"{self.display_name}分享文件列表响应无效")
-            result.extend(self._parse_entry(item) for item in items)
-            if len(items) < 50:
+            entries, next_page = await self.list_entries_page(session, parent_fid, cookie, page=page)
+            result.extend(entries)
+            if next_page is None:
                 return tuple(result)
-            page += 1
+            page = next_page
+
+    async def list_entries_page(self, session: QuarkShareSession, parent_fid: str, cookie: str, *, page: int) -> tuple[tuple[QuarkShareEntry, ...], int | None]:
+        body = await self._request(
+            "get",
+            "/share/sharepage/detail",
+            cookie,
+            params={
+                "pr": self.product,
+                "fr": "pc",
+                "pwd_id": session.share_id,
+                "stoken": session.stoken,
+                "pdir_fid": parent_fid,
+                "force": "0",
+                "_page": str(page),
+                "_size": "50",
+                "_fetch_total": "1",
+                "_sort": "file_type:asc,file_name:asc",
+            },
+        )
+        data = body.get("data")
+        items = data.get("list") if isinstance(data, dict) else None
+        if not isinstance(items, list):
+            raise NetdiskRapidError("QUARK_SHARE_RESPONSE_INVALID", f"{self.display_name}分享文件列表响应无效")
+        return tuple(self._parse_entry(item) for item in items), None if len(items) < 50 else page + 1
 
     async def create_folder(self, parent_fid: str, name: str, cookie: str) -> str:
         body = await self._request(
@@ -147,12 +152,39 @@ class QuarkShareClient:
             raise NetdiskRapidError("QUARK_SAVE_OUTCOME_UNKNOWN", f"{self.display_name}转存任务凭据缺失")
         return task_id
 
-    async def wait_save_task(self, task_id: str, target_folder_fid: str, cookie: str, *, attempts: int = 16) -> str:
+    async def wait_save_task(
+        self, task_id: str, target_folder_fid: str, cookie: str, *, attempts: int = 16, wait_seconds: float | None = None, poll_seconds: float = 0.25
+    ) -> str:
         if not task_id or not target_folder_fid or attempts < 1:
             raise NetdiskRapidError("QUARK_SAVE_TASK_INVALID", f"{self.display_name}转存任务参数无效")
-        for retry in range(attempts):
-            await asyncio.sleep(min(0.2 * (2 ** min(retry, 3)), 1.0))
-            body = await self._request("get", "/task", cookie, params={"pr": self.product, "fr": "pc", "task_id": task_id, "retry_index": str(retry + 1)})
+        import math
+
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + wait_seconds if wait_seconds else None
+        waited = 0.0
+        poll_seconds = max(0.25, poll_seconds)
+        rounds = attempts if wait_seconds is None else math.ceil(wait_seconds / poll_seconds) + 1
+        for retry in range(rounds):
+            if wait_seconds is None:
+                await asyncio.sleep(min(0.2 * (2 ** min(retry, 3)), 1.0))
+            elif retry:
+                assert deadline is not None
+                remaining = min(wait_seconds - waited, deadline - loop.time())
+                if remaining <= 0:
+                    break
+                delay = min(poll_seconds, remaining)
+                await asyncio.sleep(delay)
+                waited += delay
+            try:
+                # Zero keeps the immediate first check. Legacy callers without a limit retain their retry schedule.
+                async with asyncio.timeout_at(deadline):
+                    body = await self._request(
+                        "get", "/task", cookie, params={"pr": self.product, "fr": "pc", "task_id": task_id, "retry_index": str(retry + 1)}
+                    )
+            except TimeoutError:
+                if deadline is None:
+                    raise
+                break
             data = body.get("data")
             if not isinstance(data, dict):
                 raise NetdiskRapidError("QUARK_SAVE_TASK_INVALID", f"{self.display_name}转存任务响应无效")
@@ -257,7 +289,10 @@ class QuarkShareClient:
             "Referer": self.referer,
         }
         try:
-            response = await maybe_await(getattr(self.http_client, method)(self.origin + path, headers=headers, **kwargs))
+            from contextlib import nullcontext
+
+            async with self.request_scope(method, path, kwargs) if self.request_scope else nullcontext():
+                response = await maybe_await(getattr(self.http_client, method)(self.origin + path, headers=headers, **kwargs))
         except httpx.RequestError as exc:
             raise NetdiskRapidError("QUARK_SHARE_NETWORK_FAILED", f"{self.display_name}分享请求失败") from exc
         response_cookies = getattr(response, "cookies", None)
