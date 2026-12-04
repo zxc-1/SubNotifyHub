@@ -5,6 +5,7 @@
 import { computed, ref, watch } from 'vue'
 import Drawer from '@/components/Drawer.vue'
 import { AbortError } from '@/api/errors'
+import { cooldownHint, cooldownLeft, cooldownText } from '@/api/media/cooldown'
 import { describeMediaError } from '@/api/media/errors'
 import { useCursorList } from '@/api/media/pagination'
 import { WriteOutcomeUnknownError } from '@/api/media/request'
@@ -31,6 +32,7 @@ import {
   originLabel,
   priorityOptions,
 } from '../taskView'
+import { writeKey } from '../writeKeys'
 
 const props = defineProps<{ jobId: string | null; now: number }>()
 const emit = defineEmits<{ close: [] }>()
@@ -132,6 +134,12 @@ const eventsEmpty = computed(
     !eventsError.value &&
     eventItems.value.length === 0,
 )
+// 被限流（429）的动作按 Retry-After 倒计时，到点才能再点；键和 store 发请求用的是同一套
+function cooldown(action: JobAction): number {
+  return job.value ? cooldownLeft(writeKey.job(action, job.value.job_id)) : 0
+}
+const deliveryCooldown = (d: { event_id: string }) => cooldownLeft(writeKey.delivery(d.event_id))
+
 const hasActions = computed(() => {
   const a = job.value?.actions
   return Boolean(a && (a.cancel || a.retry || a.resume || a.reprioritize))
@@ -354,30 +362,30 @@ async function copyTrace(text: string): Promise<void> {
           type="button"
           class="m-btn m-btn-sm m-btn-glass"
           data-job-action="cancel"
-          :disabled="busy"
+          :disabled="busy || cooldown('cancel') > 0"
           @click="doCancel"
         >
-          取消任务
+          {{ cooldownText('取消任务', cooldown('cancel')) }}
         </button>
         <button
           v-if="job.actions.retry"
           type="button"
           class="m-btn m-btn-sm m-btn-primary"
           data-job-action="retry"
-          :disabled="busy"
+          :disabled="busy || cooldown('retry') > 0"
           @click="doRetry"
         >
-          重试
+          {{ cooldownText('重试', cooldown('retry')) }}
         </button>
         <button
           v-if="job.actions.resume"
           type="button"
           class="m-btn m-btn-sm m-btn-primary"
           data-job-action="resume"
-          :disabled="busy"
+          :disabled="busy || cooldown('resume') > 0"
           @click="doResume"
         >
-          确认后继续
+          {{ cooldownText('确认后继续', cooldown('resume')) }}
         </button>
         <label v-if="job.actions.reprioritize" class="jd-priority">
           优先级
@@ -385,13 +393,19 @@ async function copyTrace(text: string): Promise<void> {
             class="m-select"
             data-job-action="priority"
             :value="job.priority"
-            :disabled="busy"
+            :disabled="busy || cooldown('priority') > 0"
             @change="onPriority"
           >
             <option v-for="p in priorityOptions(job.priority)" :key="p.value" :value="p.value">
               {{ p.label }}
             </option>
           </select>
+          <span
+            v-if="cooldown('priority') > 0"
+            class="jd-cooldown m-num"
+            data-test="priority-cooldown"
+            >{{ cooldownHint(cooldown('priority')) }}</span
+          >
         </label>
       </div>
 
@@ -459,10 +473,10 @@ async function copyTrace(text: string): Promise<void> {
               type="button"
               class="m-btn m-btn-sm m-btn-glass"
               data-delivery-retry
-              :disabled="busy"
+              :disabled="busy || deliveryCooldown(d) > 0"
               @click="retryDelivery(d)"
             >
-              重发
+              {{ cooldownText('重发', deliveryCooldown(d)) }}
             </button>
           </li>
         </ul>
@@ -575,6 +589,9 @@ async function copyTrace(text: string): Promise<void> {
   gap: 8px;
   font-size: var(--fs-sm);
   color: var(--m-text-2);
+}
+.jd-cooldown {
+  color: var(--state-warning);
 }
 .jd-section h4 {
   margin: 0 0 8px;

@@ -149,6 +149,27 @@ describe('任务设置表单', () => {
     expect(w.find('.m-conflict').exists()).toBe(false)
   })
 
+  it('被限流（429）时保存按钮倒计时，到点才能再点', async () => {
+    vi.useFakeTimers()
+    try {
+      system.send.mockRejectedValueOnce(
+        new ApiError('请求太频繁', 429, 'PROVIDER_RATE_LIMITED', {}, undefined, 3),
+      )
+      const w = await mountForm()
+      await w.find('input[data-field="worker_concurrency"]').setValue('3')
+      await w.find('[data-test="settings-save"]').trigger('click')
+      await flushPromises()
+      const button = () => w.find<HTMLButtonElement>('[data-test="settings-save"]')
+      expect(button().text()).toBe('3 秒后可再试')
+      expect(button().element.disabled).toBe(true)
+      await vi.advanceTimersByTimeAsync(3_000)
+      expect(button().text()).toBe('保存')
+      expect(button().element.disabled).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('超出范围时显示原因，不能保存', async () => {
     const w = await mountForm()
     await w.find('input[data-field="worker_concurrency"]').setValue('9')

@@ -5,6 +5,7 @@
 // 没收到结果时可以用同一个请求再试。
 import { computed, onMounted, ref, shallowRef, toRaw, watch } from 'vue'
 import { ApiError } from '@/api/errors'
+import { cooldownFromError, cooldownLeft, cooldownText } from '@/api/media/cooldown'
 import {
   forgetPending,
   reviseIntent,
@@ -77,12 +78,16 @@ const dirty = computed(() =>
 )
 const errors = computed(() => (draft.value ? validateDraft(draft.value) : {}))
 const errorFor = (path: FieldPath) => errors.value[JSON.stringify(path)]
+/** 被限流（429）时按 Retry-After 倒计时，到点才能再点 */
+const SAVE_KEY = 'settings:config'
+const cooldown = computed(() => cooldownLeft(SAVE_KEY))
 const canSave = computed(
   () =>
     dirty.value.length > 0 &&
     Object.keys(errors.value).length === 0 &&
     delays.value !== null &&
-    !saving.value,
+    !saving.value &&
+    cooldown.value === 0,
 )
 
 /** rebase：409 后自动重提只做一次，免得两边来回改时无限重试 */
@@ -112,6 +117,7 @@ async function submit(rebase: boolean): Promise<void> {
     } else if (!(err instanceof WriteOutcomeUnknownError)) {
       intent.value = null
       saveError.value = err
+      cooldownFromError(SAVE_KEY, err)
     }
   } finally {
     saving.value = false
@@ -392,7 +398,7 @@ const PAN115_UNITS: Record<Pan115Field, { step: number; unit: string }> = Object
           data-test="settings-save"
           :disabled="!canSave"
         >
-          {{ saving ? '保存中…' : '保存' }}
+          {{ saving ? '保存中…' : cooldownText('保存', cooldown) }}
         </button>
       </footer>
     </form>

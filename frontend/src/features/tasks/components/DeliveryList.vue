@@ -3,6 +3,7 @@
 // 只有后端标了 actions.retry 的（发送前就被拒、可以重试）才给重发；结果未知只显示证据，
 // 不提供重发，免得重复发送。订阅的管理通知没有 job_id，带 subscription_id。
 import { ref, watch } from 'vue'
+import { cooldownLeft, cooldownText } from '@/api/media/cooldown'
 import { describeMediaError } from '@/api/media/errors'
 import { useCursorList } from '@/api/media/pagination'
 import { WriteOutcomeUnknownError } from '@/api/media/request'
@@ -14,6 +15,7 @@ import { formatDateTime } from '@/utils/format'
 import { useTasksApi, type DeliveriesQuery } from '../api'
 import { useTasksStore } from '../store'
 import { deliveryKindLabel, deliveryStateLabel, errorText } from '../taskView'
+import { writeKey } from '../writeKeys'
 
 defineProps<{ now: number }>()
 const emit = defineEmits<{ 'open-job': [jobId: string] }>()
@@ -40,6 +42,8 @@ void reset()
 watch(filters, (f) => void reset({ ...f }), { deep: true })
 
 const busy = ref(new Set<string>())
+// 重发被限流（429）时按 Retry-After 倒计时
+const resendCooldown = (d: DeliveryView) => cooldownLeft(writeKey.delivery(d.event_id))
 
 async function resend(d: DeliveryView): Promise<void> {
   const label = deliveryKindLabel(d.kind)
@@ -148,10 +152,10 @@ async function refreshOne(id: string): Promise<void> {
             type="button"
             class="m-btn m-btn-sm m-btn-primary"
             data-delivery-retry
-            :disabled="busy.has(d.event_id)"
+            :disabled="busy.has(d.event_id) || resendCooldown(d) > 0"
             @click="resend(d)"
           >
-            重发
+            {{ cooldownText('重发', resendCooldown(d)) }}
           </button>
         </div>
       </li>

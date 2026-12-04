@@ -131,7 +131,10 @@ function describeApiError(err: ApiError): MediaErrorView {
     traceId: err.traceId ?? null,
     fields: code === 'VALIDATION_ERROR' ? fieldErrors(details.fields) : [],
     existingId: action === 'open_existing' ? existingIdOf(details) : null,
-    retryAfterSeconds: action === 'wait' && err.status === 429 ? retryAfterOf(details) : null,
+    retryAfterSeconds:
+      action === 'wait' && err.status === 429
+        ? (err.retryAfterSeconds ?? retryAfterOf(details))
+        : null,
   })
 }
 

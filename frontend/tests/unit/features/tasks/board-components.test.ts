@@ -1,15 +1,20 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { mount, RouterLinkStub } from '@vue/test-utils'
 import { formatDateTime } from '@/utils/format'
+import { _resetCooldownsForTest, startCooldown } from '@/api/media/cooldown'
 import JobStatus from '@/features/media/components/JobStatus.vue'
 import JobCard from '@/features/tasks/components/JobCard.vue'
 import ExternalTaskCard from '@/features/tasks/components/ExternalTaskCard.vue'
 import SchedulerBar from '@/features/tasks/components/SchedulerBar.vue'
 import QueueList from '@/features/tasks/components/QueueList.vue'
+import { ZOMBIE_STALE_MINUTES, writeKey } from '@/features/tasks/writeKeys'
 import { makeDedupTask, makeHealth, makeJob, makeRapidTask } from '../../../fixtures/media/jobs'
 
 const NOW = Date.parse('2026-12-04T12:00:00Z')
 const global = { stubs: { RouterLink: RouterLinkStub } }
+
+// 倒计时是模块级状态，每个用例结束都清掉，免得漏到下一个
+afterEach(() => _resetCooldownsForTest())
 
 describe('JobCard', () => {
   it('需要处理：写原因，只给一个推荐动作；点标题打开详情', async () => {
@@ -28,6 +33,15 @@ describe('JobCard', () => {
     expect(wrapper.emitted('open')).toBeUndefined()
     await wrapper.find('.tc-job-main').trigger('click')
     expect(wrapper.emitted('open')).toEqual([[job]])
+  })
+
+  it('动作被限流时按钮倒计时并禁用', () => {
+    startCooldown('retry:f', 9)
+    const job = makeJob({ job_id: 'f', state: 'failed', actions: { retry: true } })
+    const card = mount(JobCard, { props: { job, mode: 'attention', now: NOW } })
+    const button = card.find<HTMLButtonElement>('[data-action="retry"]')
+    expect(button.text()).toBe('9 秒后可再试')
+    expect(button.element.disabled).toBe(true)
   })
 
   it('相对时间悬停看绝对时间；进行中的卡悬停看执行和总计', () => {
@@ -82,6 +96,29 @@ describe('ExternalTaskCard', () => {
     expect(wrapper.emitted('retry')).toEqual([[task]])
   })
 
+  it('取消、重试被限流时按钮倒计时并禁用', () => {
+    const failed = makeRapidTask({
+      native_state: 'failed',
+      actions: { cancel: false, retry: true },
+    })
+    startCooldown(writeKey.external('rapid', 'retry', failed.task_id), 6)
+    const retry = mount(ExternalTaskCard, {
+      props: { task: failed },
+      global,
+    }).find<HTMLButtonElement>('[data-action="retry"]')
+    expect(retry.text()).toBe('6 秒后可再试')
+    expect(retry.element.disabled).toBe(true)
+
+    const scanning = makeDedupTask()
+    startCooldown(writeKey.external('dedup', 'cancel', scanning.task_id), 5)
+    const cancel = mount(ExternalTaskCard, {
+      props: { task: scanning },
+      global,
+    }).find<HTMLButtonElement>('[data-action="cancel"]')
+    expect(cancel.text()).toBe('5 秒后可再试')
+    expect(cancel.element.disabled).toBe(true)
+  })
+
   it('去重卡：链到重复清理页；不能取消时没有按钮', () => {
     const task = makeDedupTask({ actions: { cancel: false, retry: false } })
     const wrapper = mount(ExternalTaskCard, { props: { task }, global })
@@ -105,6 +142,18 @@ describe('SchedulerBar', () => {
     expect(wrapper.emitted('set-queue')?.[1]).toEqual([{ scheduler_paused: true }])
     await wrapper.find('[data-action="cleanup"]').trigger('click')
     expect(wrapper.emitted('cleanup')).toHaveLength(1)
+  })
+
+  it('暂停开关、清理被限流时倒计时，到点前点不了', () => {
+    startCooldown(writeKey.queue, 4)
+    startCooldown(writeKey.cleanup(ZOMBIE_STALE_MINUTES), 9)
+    const wrapper = mount(SchedulerBar, { props: { health: makeHealth(), now: NOW } })
+    expect(wrapper.find<HTMLInputElement>('[data-control="queue"]').element.disabled).toBe(true)
+    expect(wrapper.find<HTMLInputElement>('[data-control="scheduler"]').element.disabled).toBe(true)
+    expect(wrapper.find('[data-test="queue-cooldown"]').text()).toBe('4 秒后可再试')
+    const cleanup = wrapper.find<HTMLButtonElement>('[data-action="cleanup"]')
+    expect(cleanup.text()).toBe('9 秒后可再试')
+    expect(cleanup.element.disabled).toBe(true)
   })
 
   it('健康信息没读到时显示错误', () => {
@@ -138,6 +187,18 @@ describe('QueueList', () => {
     expect(wrapper.find('details .tc-when').attributes('title')).toBe(
       formatDateTime('2026-12-04T12:10:00Z'),
     )
+  })
+
+  it('改优先级被限流时选择框锁住，写还要等几秒', () => {
+    const a = makeJob({ job_id: 'a', state: 'queued', actions: { reprioritize: true } })
+    const b = makeJob({ job_id: 'b', state: 'queued', actions: { reprioritize: true } })
+    startCooldown(writeKey.job('priority', 'a'), 6)
+    const wrapper = mount(QueueList, { props: { queued: [a, b], delayed: [], now: NOW } })
+    const [rowA, rowB] = wrapper.findAll('[data-queue-row]')
+    expect(rowA.find<HTMLSelectElement>('select').element.disabled).toBe(true)
+    expect(rowA.find('[data-test="priority-cooldown"]').text()).toBe('6 秒后可再试')
+    expect(rowB.find<HTMLSelectElement>('select').element.disabled).toBe(false)
+    expect(rowB.find('[data-test="priority-cooldown"]').exists()).toBe(false)
   })
 
   it('位置用后端给的 queue_position，没给时按列表顺序', () => {

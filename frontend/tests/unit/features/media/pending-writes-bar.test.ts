@@ -104,6 +104,26 @@ describe('刷新后的待核对写请求', () => {
     expect(router.currentRoute.value.fullPath).toBe('/admin/tasks?job=job_a')
   })
 
+  it('重发被限流（429）：这次没有执行，提示写要等几秒再操作', async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          success: false,
+          error: { code: 'PROVIDER_RATE_LIMITED', message: '115 暂时限制了请求频率' },
+        }),
+        { status: 429, headers: { 'content-type': 'application/json', 'retry-after': '12' } },
+      ),
+    )
+    const { wrapper } = await mountBar()
+    await wrapper.find('[data-pending="job_a"] [data-action="resend"]').trigger('click')
+    await flushPromises()
+    // 后端明确回了限流：这次重发没有执行，不再算结果未知
+    expect(pendingWrites.map((p) => p.key)).toEqual(['job_b'])
+    expect(toast.error).toHaveBeenCalledWith(
+      '重试任务：job_a：115 暂时限制了请求频率，这次没有执行，12 秒后再操作',
+    )
+  })
+
   it('标记已核对后不再提示', async () => {
     const { wrapper } = await mountBar()
     await wrapper.find('[data-pending="job_b"] [data-action="dismiss"]').trigger('click')

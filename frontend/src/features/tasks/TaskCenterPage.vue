@@ -27,10 +27,8 @@ import QueueList from './components/QueueList.vue'
 import SchedulerBar from './components/SchedulerBar.vue'
 import { useTasksStore, type ExternalTask } from './store'
 import { cancelConfirm, type CardAction } from './taskView'
+import { ZOMBIE_STALE_MINUTES } from './writeKeys'
 import './tasks.css'
-
-/** 清理僵尸任务：回收超过这么久没续租的任务（后端允许 1～10080） */
-const ZOMBIE_STALE_MINUTES = 30
 
 const caps = useMediaCapabilities()
 const store = useTasksStore()

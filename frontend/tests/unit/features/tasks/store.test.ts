@@ -73,6 +73,9 @@ vi.mock('@/features/tasks/api', async () => {
 })
 
 const { useTasksStore, ENGINE_LIMIT } = await import('@/features/tasks/store')
+const { writeKey } = await import('@/features/tasks/writeKeys')
+const { ApiError } = await import('@/api/errors')
+const { cooldownLeft, _resetCooldownsForTest } = await import('@/api/media/cooldown')
 
 const BOARD_QUERIES = [
   'cancel_requested',
@@ -122,6 +125,7 @@ describe('任务中心 store', () => {
     for (const fn of [...fakes, ws.subscribe]) fn.mockClear()
     serveEngines()
     system.health.mockResolvedValue(makeHealth())
+    _resetCooldownsForTest()
   })
 
   afterEach(() => {
@@ -189,6 +193,19 @@ describe('任务中心 store', () => {
     await store.loadBoard()
     expect(store.lanes.attentionExternal.map((t) => t.task_id)).toEqual(['d-fail', 'r-fail'])
     expect(store.lanes.rapid.map((t) => t.task_id)).toEqual(['rapid_1'])
+  })
+
+  it('被限流（429）的动作按 Retry-After 倒计时，键和结果未知意图同一套', async () => {
+    serve({ failed: [makeJob({ job_id: 'f', state: 'failed', actions: { retry: true } })] })
+    const store = useTasksStore()
+    await store.loadBoard()
+    net.send.mockRejectedValueOnce(
+      new ApiError('请求太频繁', 429, 'PROVIDER_RATE_LIMITED', {}, undefined, 15),
+    )
+    net.job.mockResolvedValue(makeJob({ job_id: 'f', state: 'failed' }))
+    await expect(store.retry(store.findJob('f')!)).rejects.toBeInstanceOf(ApiError)
+    expect(cooldownLeft(writeKey.job('retry', 'f'))).toBe(15)
+    expect(cooldownLeft(writeKey.job('cancel', 'f'))).toBe(0)
   })
 
   it('有任务离开或进入排队后重读排队视图，位置换成新的 queue_position', async () => {

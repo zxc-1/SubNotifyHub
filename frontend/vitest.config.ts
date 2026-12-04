@@ -22,6 +22,7 @@ export default mergeConfig(
         reporter: ['text', 'html', 'lcov'],
         include: [
           'src/api/client.ts',
+          'src/api/media/cooldown.ts',
           'src/api/media/errors.ts',
           'src/api/media/events.ts',
           'src/api/media/idempotency.ts',
@@ -79,6 +80,7 @@ export default mergeConfig(
           'src/features/tasks/TaskCenterPage.vue',
           'src/features/tasks/taskSettings.ts',
           'src/features/tasks/taskView.ts',
+          'src/features/tasks/writeKeys.ts',
           'src/stores/mediaCapabilities.ts',
           'src/utils/debounce.ts',
           'src/utils/format.ts',

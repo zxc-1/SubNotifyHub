@@ -5,7 +5,9 @@ import { computed } from 'vue'
 import JobStatus from '@/features/media/components/JobStatus.vue'
 import { jobProgressText, jobTitle, kindLabel } from '@/features/media/jobPresentation'
 import type { JobView } from '@/types/media'
+import { cooldownLeft, cooldownText } from '@/api/media/cooldown'
 import { formatDateTime } from '@/utils/format'
+import { writeKey } from '../writeKeys'
 import {
   ago,
   attentionAction,
@@ -35,6 +37,11 @@ const percent = computed(() => {
 const action = computed<ActionView | null>(() => {
   if (props.mode === 'attention') return attentionAction(props.job)
   return props.job.actions.cancel ? { action: 'cancel', label: '取消' } : null
+})
+// 被限流（429）时按 Retry-After 倒计时；「查看」类动作不发请求，不用倒数
+const cooldown = computed(() => {
+  const a = action.value?.action
+  return a && a !== 'inspect' ? cooldownLeft(writeKey.job(a, props.job.job_id)) : 0
 })
 const detail = computed(() => {
   if (props.mode === 'attention') return attentionReason(props.job)
@@ -85,10 +92,10 @@ const when = computed(() => {
         class="m-btn m-btn-sm"
         :class="action.action === 'inspect' ? 'm-btn-glass' : 'm-btn-primary'"
         :data-action="action.action"
-        :disabled="busy"
+        :disabled="busy || cooldown > 0"
         @click="action.action === 'inspect' ? emit('open', job) : emit('act', job, action.action)"
       >
-        {{ action.label }}
+        {{ cooldownText(action.label, cooldown) }}
       </button>
     </div>
   </article>

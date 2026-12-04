@@ -21,6 +21,30 @@ describe('parseErrorResponse', () => {
     expect(err.traceId).toBe('trace_abc')
     expect(err.code).toBe('NOT_FOUND')
   })
+
+  it('429 带出 Retry-After：秒数或 HTTP 日期；没有这个头时为 undefined', async () => {
+    const limited = (retryAfter?: string) =>
+      new Response(
+        JSON.stringify({
+          success: false,
+          error: { code: 'PROVIDER_RATE_LIMITED', message: '限流' },
+        }),
+        {
+          status: 429,
+          headers: {
+            'content-type': 'application/json',
+            ...(retryAfter ? { 'retry-after': retryAfter } : {}),
+          },
+        },
+      )
+    expect((await parseErrorResponse(limited('17'))).retryAfterSeconds).toBe(17)
+    const date = new Date(Date.now() + 9_000).toUTCString()
+    const fromDate = (await parseErrorResponse(limited(date))).retryAfterSeconds ?? 0
+    expect(fromDate).toBeGreaterThanOrEqual(8)
+    expect(fromDate).toBeLessThanOrEqual(10)
+    expect((await parseErrorResponse(limited())).retryAfterSeconds).toBeUndefined()
+    expect((await parseErrorResponse(limited('soon'))).retryAfterSeconds).toBeUndefined()
+  })
 })
 
 describe('describeMediaError', () => {
@@ -91,6 +115,18 @@ describe('describeMediaError', () => {
     expect(view.retryAfterSeconds).toBeGreaterThanOrEqual(4)
     expect(view.retryAfterSeconds).toBeLessThanOrEqual(5)
     expect(describeMediaError(apiError(429, 'PLAYBACK_LIMIT_REACHED')).retryAfterSeconds).toBe(30)
+  })
+
+  it('429 优先按响应头 Retry-After 等（API 规格 §8），其次才看 details', () => {
+    const err = new ApiError(
+      '限流',
+      429,
+      'PROVIDER_RATE_LIMITED',
+      { retry_after_seconds: 12 },
+      't',
+      45,
+    )
+    expect(describeMediaError(err).retryAfterSeconds).toBe(45)
   })
 
   it('写请求结果未知、网络错误、超时各有说法', () => {

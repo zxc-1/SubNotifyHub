@@ -8,6 +8,7 @@
 import { defineStore } from 'pinia'
 import { computed, reactive, ref } from 'vue'
 import { AbortError, ApiError } from '@/api/errors'
+import { cooldownFromError } from '@/api/media/cooldown'
 import { useMediaEvents, type MediaEvent } from '@/api/media/events'
 import { forgetPending, reviseIntent, type WriteIntent } from '@/api/media/request'
 import { RevisionGate } from '@/api/media/revision'
@@ -26,6 +27,7 @@ import type {
   TaskCenterRapidTask,
 } from '@/types/media'
 import { useTasksApi, type JobsQuery, type ZombieCleanupResult } from './api'
+import { QUEUE_INTENT, writeKey } from './writeKeys'
 
 export type ExternalEngine = 'rapid' | 'dedup'
 export type ExternalTask = TaskCenterRapidTask | TaskCenterDedupTask
@@ -67,8 +69,7 @@ const HEALTH_DEBOUNCE_MS = 2_000
 const DEGRADED_POLL_MS = 2_000
 /** 延后任务到点、失败满 72 小时都按这个时钟判断 */
 const CLOCK_TICK_MS = 30_000
-/** 暂停开关的意图键，按「动作:对象」的格式：intentFor('queue', 'board') */
-export const QUEUE_INTENT = 'queue:board'
+export { QUEUE_INTENT, writeKey } from './writeKeys'
 const RAPID_CHANNEL = 'rapid.tasks'
 const DEDUP_CHANNEL_PREFIX = 'dedup.scan.'
 
@@ -397,6 +398,9 @@ export const useTasksStore = defineStore('tasks', () => {
     intents.set(key, intent)
     try {
       return await send(intent)
+    } catch (err) {
+      cooldownFromError(key, err)
+      throw err
     } finally {
       if (intent.state !== 'unknown') intents.delete(key)
     }
@@ -409,7 +413,7 @@ export const useTasksStore = defineStore('tasks', () => {
     fresh: WriteIntent<ReceiptView>,
   ): Promise<ReceiptView> {
     try {
-      const receipt = await sendTracked(`${action}:${job.job_id}`, fresh, net.send)
+      const receipt = await sendTracked(writeKey.job(action, job.job_id), fresh, net.send)
       applyReceipt(job.job_id, receipt)
       await refreshJob(job.job_id)
       return receipt
@@ -444,7 +448,7 @@ export const useTasksStore = defineStore('tasks', () => {
     const title = `${engine === 'rapid' ? '秒传' : '去重扫描'} ${task.task_id}`
     const fresh = net.externalIntent(engine, task.task_id, action, task.version, title)
     try {
-      return await sendTracked(`${engine}:${action}:${task.task_id}`, fresh, net.send)
+      return await sendTracked(writeKey.external(engine, action, task.task_id), fresh, net.send)
     } finally {
       await loadEngine(engine)
     }
@@ -468,14 +472,14 @@ export const useTasksStore = defineStore('tasks', () => {
     title: string,
   ): Promise<DeliveryReceipt> {
     const fresh = net.deliveryRetryIntent(delivery, title)
-    const receipt = await sendTracked(`delivery:${delivery.event_id}`, fresh, net.send)
+    const receipt = await sendTracked(writeKey.delivery(delivery.event_id), fresh, net.send)
     if (delivery.job_id && jobs.value[delivery.job_id]) await refreshJob(delivery.job_id)
     return receipt
   }
 
   async function cleanupZombies(staleMinutes: number): Promise<ZombieCleanupResult> {
     const fresh = net.cleanupZombiesIntent(staleMinutes)
-    const result = await sendTracked(`cleanup:${staleMinutes}`, fresh, net.send)
+    const result = await sendTracked(writeKey.cleanup(staleMinutes), fresh, net.send)
     await loadBoard()
     return result
   }

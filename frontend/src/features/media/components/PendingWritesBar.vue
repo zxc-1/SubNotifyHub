@@ -64,10 +64,19 @@ async function resend(entry: PendingWrite): Promise<void> {
   } catch (err) {
     if (err instanceof WriteOutcomeUnknownError)
       toast.warn(`${entry.description}：还是没收到结果，稍后再试（仍用同一个请求）`)
-    else toast.error(`${entry.description}：${describeMediaError(err).message}`)
+    else toast.error(failureText(entry, err))
   } finally {
     busy.delete(entry.key)
   }
+}
+
+/** 被限流（429）是后端明确的答复：这次重发没有执行，条目随之去掉，提示里写清楚要等多久 */
+function failureText(entry: PendingWrite, err: unknown): string {
+  const view = describeMediaError(err)
+  const base = `${entry.description}：${view.message}`
+  return view.retryAfterSeconds
+    ? `${base}，这次没有执行，${view.retryAfterSeconds} 秒后再操作`
+    : base
 }
 </script>
 

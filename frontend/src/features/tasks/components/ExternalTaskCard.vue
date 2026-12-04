@@ -2,9 +2,11 @@
 // features/tasks/components/ExternalTaskCard.vue —— 「进行中」里秒传、去重扫描的摘要卡
 // 任务中心只显示摘要和取消；详情链到秒传页、重复清理页，不在这里重做（设计 6.1）。
 import { computed } from 'vue'
+import { cooldownLeft, cooldownText } from '@/api/media/cooldown'
 import JobStatus from '@/features/media/components/JobStatus.vue'
 import type { TaskCenterDedupTask, TaskCenterRapidTask } from '@/types/media'
 import { dedupCard, rapidCard } from '../taskView'
+import { writeKey } from '../writeKeys'
 
 type ExternalTask = TaskCenterRapidTask | TaskCenterDedupTask
 
@@ -15,6 +17,12 @@ const emit = defineEmits<{ cancel: [task: ExternalTask]; retry: [task: ExternalT
 const view = computed(() =>
   props.task.engine === 'rapid' ? rapidCard(props.task) : dedupCard(props.task),
 )
+// 卡上只有一个动作（能取消给取消，否则能重试给重试）；被限流（429）时按 Retry-After 倒计时
+const cooldown = computed(() => {
+  const { actions, engine, task_id } = props.task
+  const action = actions.cancel ? 'cancel' : actions.retry ? 'retry' : null
+  return action ? cooldownLeft(writeKey.external(engine, action, task_id)) : 0
+})
 const link = computed(() =>
   props.task.engine === 'rapid'
     ? { to: '/admin/rapid', label: '去秒传页' }
@@ -39,20 +47,20 @@ const link = computed(() =>
         type="button"
         class="m-btn m-btn-sm m-btn-glass"
         data-action="cancel"
-        :disabled="busy"
+        :disabled="busy || cooldown > 0"
         @click="emit('cancel', task)"
       >
-        取消
+        {{ cooldownText('取消', cooldown) }}
       </button>
       <button
         v-else-if="task.actions.retry"
         type="button"
         class="m-btn m-btn-sm m-btn-primary"
         data-action="retry"
-        :disabled="busy"
+        :disabled="busy || cooldown > 0"
         @click="emit('retry', task)"
       >
-        重试
+        {{ cooldownText('重试', cooldown) }}
       </button>
     </div>
   </article>

@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia, defineStore, setActivePinia } from 'pinia'
 import type { EventView, JobView } from '@/types/media'
+import { _resetCooldownsForTest, startCooldown } from '@/api/media/cooldown'
+import { writeKey } from '@/features/tasks/writeKeys'
 import { makeDeliverySummary, makeJob } from '../../../fixtures/media/jobs'
 
 const net = { job: vi.fn(), jobEvents: vi.fn() }
@@ -91,6 +93,7 @@ describe('任务详情抽屉', () => {
   afterEach(() => {
     wrapper?.unmount()
     wrapper = null
+    _resetCooldownsForTest()
   })
 
   it('打开时读详情：标题、步骤、上下文；动作按钮按后端的 actions', async () => {
@@ -183,6 +186,35 @@ describe('任务详情抽屉', () => {
       '通知',
     )
     expect(net.job).toHaveBeenCalledTimes(2)
+  })
+
+  it('被限流的动作倒计时：按钮写还要等几秒，到点前点不了', async () => {
+    startCooldown(writeKey.job('cancel', 'j'), 7)
+    startCooldown(writeKey.job('priority', 'j'), 4)
+    startCooldown(writeKey.delivery('n1'), 3)
+    const notify = makeDeliverySummary({
+      event_id: 'n1',
+      state: 'failed',
+      actions: { retry: true },
+    })
+    const w = await open(
+      detail({
+        actions: { cancel: true, retry: true, reprioritize: true },
+        postprocess: { emby_refresh: [], notify: [notify] },
+      }),
+    )
+    const cancel = w.find<HTMLButtonElement>('[data-job-action="cancel"]')
+    expect(cancel.text()).toBe('7 秒后可再试')
+    expect(cancel.element.disabled).toBe(true)
+    // 没被限流的动作照常能点
+    const retry = w.find<HTMLButtonElement>('[data-job-action="retry"]')
+    expect(retry.text()).toBe('重试')
+    expect(retry.element.disabled).toBe(false)
+    expect(w.find<HTMLSelectElement>('[data-job-action="priority"]').element.disabled).toBe(true)
+    expect(w.find('[data-test="priority-cooldown"]').text()).toBe('4 秒后可再试')
+    const resend = w.find<HTMLButtonElement>('[data-delivery-retry]')
+    expect(resend.text()).toBe('3 秒后可再试')
+    expect(resend.element.disabled).toBe(true)
   })
 
   it('部分完成时分别列出已完成、没完成和跳过的步骤', async () => {

@@ -3,14 +3,19 @@
 // 位置用后端给的 queue_position（读列表那一刻的观察值）；没给时按 view=queue 的顺序现算
 // （优先级高的先、同优先级先建的先）；
 // 改优先级只对后端允许的任务（actions.reprioritize，即排队中和等待重试）。
+import { cooldownHint, cooldownLeft } from '@/api/media/cooldown'
 import JobStatus from '@/features/media/components/JobStatus.vue'
 import { jobTitle, kindLabel } from '@/features/media/jobPresentation'
 import type { JobView } from '@/types/media'
 import { formatDateTime } from '@/utils/format'
 import { priorityOptions, until } from '../taskView'
+import { writeKey } from '../writeKeys'
 
 defineProps<{ queued: JobView[]; delayed: JobView[]; busy?: ReadonlySet<string>; now: number }>()
 const emit = defineEmits<{ open: [job: JobView]; priority: [job: JobView, priority: number] }>()
+
+// 改优先级被限流（429）时按 Retry-After 倒计时，到点前选择框锁住
+const priorityCooldown = (job: JobView) => cooldownLeft(writeKey.job('priority', job.job_id))
 
 function onPriority(job: JobView, event: Event): void {
   const value = Number((event.target as HTMLSelectElement).value)
@@ -28,11 +33,17 @@ function onPriority(job: JobView, event: Event): void {
           <small>{{ kindLabel(job.kind) }}</small>
         </button>
         <JobStatus :state="job.state" />
+        <span
+          v-if="job.actions.reprioritize && priorityCooldown(job) > 0"
+          class="tc-cooldown m-num"
+          data-test="priority-cooldown"
+          >{{ cooldownHint(priorityCooldown(job)) }}</span
+        >
         <select
           v-if="job.actions.reprioritize"
           class="m-select tc-priority"
           :value="job.priority"
-          :disabled="busy?.has(job.job_id)"
+          :disabled="busy?.has(job.job_id) || priorityCooldown(job) > 0"
           :aria-label="`调整「${jobTitle(job)}」的优先级`"
           @change="onPriority(job, $event)"
         >
@@ -114,6 +125,11 @@ function onPriority(job: JobView, event: Event): void {
 .tc-queue-main:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+.tc-cooldown {
+  flex: 0 0 auto;
+  font-size: var(--fs-sm);
+  color: var(--state-warning);
 }
 .tc-priority {
   flex: 0 0 auto;

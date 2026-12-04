@@ -8,6 +8,8 @@ export class ApiError extends Error {
     public readonly details?: unknown,
     /** 错误响应 envelope 的 trace_id，排查问题时给用户复制 */
     public readonly traceId?: string,
+    /** 429 等响应头 Retry-After 给的等待秒数；没有这个头时为 undefined */
+    public readonly retryAfterSeconds?: number,
   ) {
     super(message)
     this.name = 'ApiError'
@@ -82,5 +84,21 @@ export async function parseErrorResponse(res: Response): Promise<ApiError> {
   const details = envelopeError && 'details' in envelopeError ? envelopeError.details : body
 
   if (res.status === 401) return new UnauthorizedError(msg)
-  return new ApiError(msg, res.status, code, details, text(obj?.trace_id))
+  return new ApiError(
+    msg,
+    res.status,
+    code,
+    details,
+    text(obj?.trace_id),
+    retryAfterSeconds(res.headers.get('retry-after')),
+  )
+}
+
+/** Retry-After 可以是秒数，也可以是 HTTP 日期（RFC 9110 §10.2.3）；看不懂的当作没有 */
+function retryAfterSeconds(raw: string | null): number | undefined {
+  if (!raw) return undefined
+  const value = raw.trim()
+  if (/^\d+$/.test(value)) return Number(value)
+  const at = Date.parse(value)
+  return Number.isFinite(at) ? Math.max(1, Math.ceil((at - Date.now()) / 1000)) : undefined
 }

@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia, defineStore, setActivePinia } from 'pinia'
 import { formatDateTime } from '@/utils/format'
+import { _resetCooldownsForTest, startCooldown } from '@/api/media/cooldown'
+import { writeKey } from '@/features/tasks/writeKeys'
 import { makeDelivery, makeJob } from '../../../fixtures/media/jobs'
 
 const net = { jobs: vi.fn(), deliveries: vi.fn(), delivery: vi.fn() }
@@ -149,6 +151,18 @@ describe('投递记录', () => {
     )
     expect(net.delivery).toHaveBeenCalledWith('d1')
     expect(wrapper.find('[data-delivery="d1"]').text()).toContain('等待发送')
+  })
+
+  it('重发被限流时按钮倒计时，到点前点不了', async () => {
+    const failed = makeDelivery({ event_id: 'd1', state: 'failed', actions: { retry: true } })
+    net.deliveries.mockResolvedValue(page([failed]))
+    startCooldown(writeKey.delivery('d1'), 8)
+    wrapper = mount(DeliveryList, { props: { now: NOW } })
+    await flushPromises()
+    const button = wrapper.find<HTMLButtonElement>('[data-delivery-retry]')
+    expect(button.text()).toBe('8 秒后可再试')
+    expect(button.element.disabled).toBe(true)
+    _resetCooldownsForTest()
   })
 
   it('结果未知的投递只显示证据，不给重发', async () => {
