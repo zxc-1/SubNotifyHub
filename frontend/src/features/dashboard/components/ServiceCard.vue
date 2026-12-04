@@ -80,6 +80,7 @@ const iconClass = computed(() => `service-poster-icon ${props.serviceKey}-icon`)
     </div>
     <div class="service-poster-name">{{ label }}</div>
     <div class="service-poster-status">{{ statusLabel }}</div>
+    <div v-if="state?.note" class="service-poster-note">{{ state.note }}</div>
   </div>
 </template>
 
@@ -114,6 +115,11 @@ const iconClass = computed(() => `service-poster-icon ${props.serviceKey}-icon`)
 .service-poster-name {
   font-size: 15px;
   font-weight: 600;
+}
+.service-poster-note {
+  font-size: var(--fs-sm, 12px);
+  color: var(--muted);
+  text-align: center;
 }
 .service-poster-status {
   position: relative;

@@ -5,14 +5,31 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { AbortError, ApiError } from '@/api/errors'
 import { describeMediaError } from '@/api/media/errors'
 import { tryUseMediaSystemApi } from '@/api/media/system'
+import { ago } from '@/features/tasks/taskView'
 import { useMediaCapabilities } from '@/stores/mediaCapabilities'
 import type { HealthView } from '@/types/media'
 import type { ServiceState } from './api'
 
-export function mediaBackendState(health: HealthView): ServiceState {
-  const base = { configured: true, mode: health.subscription_backend }
+/** 卡片显示期间多久重读一次 /health：第二行的「定时几分钟前运行过」要跟着变 */
+const REFRESH_MS = 60_000
+
+/** 第二行：调度器上次运行时间。第一行已经写「定时已暂停」时不重复 */
+function schedulerNote(health: HealthView, now: number): string | undefined {
+  if (health.scheduler_paused) return health.queue_paused ? '定时也已暂停' : undefined
+  const tick = Date.parse(health.scheduler_last_tick_at ?? '')
+  return Number.isFinite(tick) ? `定时 ${ago(tick, now)}运行过` : '定时还没运行过'
+}
+
+export function mediaBackendState(health: HealthView, now: number = Date.now()): ServiceState {
   if (!health.backend_ready)
-    return { ...base, status: 'offline', detail: health.backend_reason ?? '还没就绪' }
+    return {
+      configured: true,
+      mode: health.subscription_backend,
+      status: 'offline',
+      detail: health.backend_reason ?? '还没就绪',
+    }
+  const note = schedulerNote(health, now)
+  const base = { configured: true, mode: health.subscription_backend, ...(note ? { note } : {}) }
   if (health.queue_paused) return { ...base, status: 'warning', detail: '已暂停领取' }
   if (health.scheduler_paused) return { ...base, status: 'warning', detail: '定时已暂停' }
   if (health.pending_unknown_count > 0)
@@ -49,15 +66,27 @@ export function useMediaBackendCard() {
     }
   }
 
+  let timer: ReturnType<typeof setInterval> | null = null
+  function stopTimer(): void {
+    if (timer !== null) clearInterval(timer)
+    timer = null
+  }
+
   watch(
     visible,
     (shown) => {
-      if (shown) void refresh()
-      else state.value = null
+      stopTimer()
+      if (shown) {
+        void refresh()
+        timer = setInterval(() => void refresh(), REFRESH_MS)
+      } else state.value = null
     },
     { immediate: true },
   )
-  onBeforeUnmount(() => controller?.abort('unmounted'))
+  onBeforeUnmount(() => {
+    controller?.abort('unmounted')
+    stopTimer()
+  })
 
   return { visible, state, refresh }
 }

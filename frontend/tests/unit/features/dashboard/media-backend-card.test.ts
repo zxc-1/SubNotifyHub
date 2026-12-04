@@ -36,6 +36,16 @@ describe('首页「媒体后端」卡片的状态', () => {
     expect(mediaBackendState(makeHealth({ stale_lease_count: 1 })).status).toBe('warning')
   })
 
+  it('第二行写调度器上次运行时间；没运行过、定时暂停时也写明', () => {
+    const now = Date.parse('2026-12-04T12:00:00Z')
+    const ran = makeHealth({ scheduler_last_tick_at: '2026-12-04T11:57:00Z' })
+    expect(mediaBackendState(ran, now).note).toBe('定时 3 分钟前运行过')
+    const never = makeHealth({ scheduler_last_tick_at: null })
+    expect(mediaBackendState(never, now).note).toBe('定时还没运行过')
+    const paused = makeHealth({ scheduler_paused: true })
+    expect(mediaBackendState(paused, now).note).toBeUndefined()
+  })
+
   it('没就绪：离线，写后端给的原因', () => {
     const state = mediaBackendState(
       makeHealth({ backend_ready: false, backend_reason: 'DB_LOCKED' }),
@@ -97,5 +107,42 @@ describe('useMediaBackendCard', () => {
     health.mockRejectedValueOnce(new ApiError('不可用', 503, 'MEDIA_RUNTIME_UNAVAILABLE'))
     await card.refresh()
     expect(card.state.value?.status).toBe('offline')
+  })
+
+  it('显示期间每 60 秒重读一次 /health，卸载后停', async () => {
+    vi.useFakeTimers()
+    try {
+      health.mockResolvedValue(makeHealth())
+      mountCard()
+      caps.available = true
+      await flushPromises()
+      expect(health).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(health).toHaveBeenCalledTimes(2)
+      wrapper?.unmount()
+      wrapper = null
+      await vi.advanceTimersByTimeAsync(120_000)
+      expect(health).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
+describe('ServiceCard 的第二行', () => {
+  it('state 带 note 时在状态下面多一行', async () => {
+    const { default: ServiceCard } = await import('@/features/dashboard/components/ServiceCard.vue')
+    const card = mount(ServiceCard, {
+      props: {
+        serviceKey: 'media',
+        label: '媒体后端',
+        state: { status: 'online', detail: '运行中', note: '定时 3 分钟前运行过' },
+      },
+    })
+    expect(card.find('.service-poster-note').text()).toBe('定时 3 分钟前运行过')
+    const plain = mount(ServiceCard, {
+      props: { serviceKey: 'emby', label: 'Emby', state: { status: 'online' } },
+    })
+    expect(plain.find('.service-poster-note').exists()).toBe(false)
   })
 })
