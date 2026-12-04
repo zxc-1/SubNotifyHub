@@ -34,7 +34,7 @@ def _patch_common(monkeypatch, *, execute_ok: bool = True, execute_result: tuple
     monkeypatch.setattr(handlers, "refresh_sub_cache", _fake_refresh)
     monkeypatch.setattr(handlers, "mh_execute_subscription", _fake_execute)
     monkeypatch.setattr(handlers, "have_token", lambda: True)
-    monkeypatch.setattr(handlers, "SUB_CACHE", {123: {"uuid": "u-123", "name": "Foo"}})
+    monkeypatch.setattr(handlers, "SUB_CACHE", {123: {"uuid": "u-123", "name": "Foo", "media_type": "movie"}})
     return calls
 
 

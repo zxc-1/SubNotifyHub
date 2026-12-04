@@ -126,10 +126,14 @@ export class ApiClient {
   ): Promise<ApiEnvelope<T>> {
     const url = appendQuery(joinUrl(this.base, path), params)
     const key = cacheKey('GET_ENVELOPE', url)
-    const coalesce = !!opts.cacheMs && !opts.noCache
-    if (coalesce) {
+    const useCache = !!opts.cacheMs && !opts.noCache
+    // 带 signal 的请求不互相并：别人取消自己的请求时，不能把正在等同一个 Promise 的这条一起带走
+    const coalesce = useCache && !opts.signal
+    if (useCache) {
       const hit = cacheGet<ApiEnvelope<T>>(key)
       if (hit !== undefined) return hit
+    }
+    if (coalesce) {
       const pending = this.inflightEnvelope.get(key)
       if (pending) return pending as Promise<ApiEnvelope<T>>
     }

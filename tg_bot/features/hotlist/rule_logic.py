@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from douban_hotlist.config_validation import RULE_ALIASES, RULE_FIELDS, number, validate_auto_rules
 from douban_hotlist.rules import normalize_keywords
 
 KEYWORD_RULE_ALIASES = {
@@ -87,18 +88,22 @@ def apply_rule_assignment(rules: dict[str, Any], key: str, value: str) -> None:
     if key0 in YEAR_MAX_RULE_ALIASES:
         _set_year_bound(rules, bound="max", value=value0)
         return
+    if key0 in {"block_unrated", "strict_meta"}:
+        rules.update(validate_auto_rules({key0: value0}))
+        return
+    raise ValueError(f"未知规则字段: {key}")
 
 
 def apply_rule_tokens(rules: dict[str, Any], tokens: list[str]) -> dict[str, Any]:
     updated = dict(rules or {})
     for token in tokens:
         if "=" not in token:
-            continue
+            raise ValueError(f"规则参数无效: {token}")
         key, value = token.split("=", 1)
         if key.strip().lower() in {"del", "delete"}:
             continue
         apply_rule_assignment(updated, key, value)
-    return updated
+    return validate_auto_rules(updated, allow_legacy=True)
 
 
 def collect_deleted_rule_keys(tokens: list[str]) -> list[str]:
@@ -113,7 +118,10 @@ def collect_deleted_rule_keys(tokens: list[str]) -> list[str]:
 def remove_rule_keys(rules: dict[str, Any], keys: list[str]) -> dict[str, Any]:
     updated = dict(rules or {})
     for key in keys:
-        updated.pop(str(key or "").strip(), None)
+        normalized = RULE_ALIASES.get(str(key).strip(), str(key).strip())
+        if normalized not in RULE_FIELDS and normalized != "region":
+            raise ValueError(f"未知规则字段: {key}")
+        updated.pop(normalized, None)
     return updated
 
 
@@ -134,35 +142,24 @@ def _set_keyword_rule(rules: dict[str, Any], field: str, value: str) -> None:
 
 
 def _set_float_rule(rules: dict[str, Any], field: str, value: str) -> None:
-    if not value:
+    if not value or value.lower() in {"null", "none"}:
         rules.pop(field, None)
         return
-    try:
-        rules[field] = float(value)
-    except (TypeError, ValueError):
-        return
+    rules[field] = number(value, field, maximum=10)
 
 
 def _set_positive_int_rule(rules: dict[str, Any], field: str, value: str) -> None:
-    if not value:
-        rules.pop(field, None)
+    if not value or value.lower() in {"null", "none", "unlimited", "all", "不限"}:
+        rules[field] = None
         return
-    try:
-        parsed = int(value)
-    except (TypeError, ValueError):
-        return
-    if parsed > 0:
-        rules[field] = parsed
+    rules[field] = number(value, field, integer=True, minimum=1, maximum=100)
 
 
 def _set_media_rule(rules: dict[str, Any], value: str) -> None:
-    if not value or value in {"any", "all", "*", "不限"}:
+    if not value or value.lower() in {"any", "all", "*", "不限", "null", "none"}:
         rules.pop("media", None)
         return
-    if value in {"movie", "m", "film", "电影"}:
-        rules["media"] = "movie"
-    elif value in {"tv", "series", "show", "剧", "剧集", "电视剧"}:
-        rules["media"] = "tv"
+    rules.update(validate_auto_rules({"media": value}))
 
 
 def _set_year_rule(rules: dict[str, Any], value: str) -> None:
@@ -175,10 +172,7 @@ def _set_year_rule(rules: dict[str, Any], value: str) -> None:
         _set_year_bound(rules, bound="min", value=left)
         _set_year_bound(rules, bound="max", value=right)
         return
-    try:
-        year = int(value)
-    except (TypeError, ValueError):
-        return
+    year = number(value, "year", integer=True, minimum=1, maximum=9999)
     rules["year_min"] = year
     rules["year_max"] = year
 
@@ -188,7 +182,4 @@ def _set_year_bound(rules: dict[str, Any], *, bound: str, value: str) -> None:
     if not value:
         rules.pop(field, None)
         return
-    try:
-        rules[field] = int(value)
-    except (TypeError, ValueError):
-        return
+    rules[field] = number(value, field, integer=True, minimum=1, maximum=9999)

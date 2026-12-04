@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 from contextlib import asynccontextmanager
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Optional
 from urllib.parse import unquote
 
 from fastapi import Depends, FastAPI, HTTPException
@@ -105,8 +105,8 @@ _ROUTE_SHARED_EXPORTS = (
 )
 
 
-def _pending_key(tmdb_id: int, season: Optional[int]) -> Tuple[int, Optional[int]]:
-    return _STATE.key(int(tmdb_id), season)
+def _pending_key(tmdb_id: int, season: Optional[int], media_type: str = ""):
+    return _STATE.key(int(tmdb_id), season, media_type)
 
 
 def _pending_active(tmdb_id: int, season: Optional[int]) -> bool:
@@ -194,7 +194,8 @@ async def debug_sub_cache():
     for tmdb_id, entry in get_subscriptions_snapshot().items():
         items.append(
             {
-                "tmdb_id": tmdb_id,
+                "tmdb_id": entry.get("tmdb_id") or (tmdb_id[1] if isinstance(tmdb_id, tuple) else tmdb_id),
+                "media_type": entry.get("media_type") or "",
                 "name": entry.get("name"),
                 "uuid": entry.get("uuid"),
                 "cron": entry.get("cron"),

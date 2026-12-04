@@ -7,6 +7,7 @@ the stored snapshot schema evolves.
 from __future__ import annotations
 
 from douban_hotlist.models import HotlistItem
+from douban_hotlist.parser_hotlist_ops import _trusted_media_type, _trusted_year
 
 
 def _snapshot_float(value: object) -> float | None:
@@ -64,6 +65,8 @@ def items_from_snapshot(raw_items: list) -> list[HotlistItem]:
                 rating=rating_v,
                 cover=str(it.get("cover") or "") or None,
                 rank=rank_v,
+                year=_trusted_year(it.get("year")),
+                media_type=_trusted_media_type(it.get("media_type")),
             )
         )
     return items

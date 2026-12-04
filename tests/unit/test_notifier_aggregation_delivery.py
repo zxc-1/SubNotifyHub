@@ -699,3 +699,35 @@ async def test_group_cancelled_mid_send_after_its_first_part_keeps_only_the_rest
     assert record["partial_sent"] is True
     assert record["payload"]["content"]["text"] == "synthetic second part"
     assert record["payload"]["failure"]["error_type"] == "RetryableNotifyError"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        # 发送层拼的 Telegram 拒绝原因：配置页靠它看出为什么没发出去（机器人不在群里、格式不对……）
+        ("Telegram sendMessage failed: Bad Request: chat not found", "Telegram sendMessage failed: Bad Request: chat not found"),
+        # 地址里的 bot token 照样遮掉
+        (
+            "Telegram 网络异常：ConnectError: https://api.telegram.org/bot123456:synthetic-bot-secret/sendMessage",
+            "Telegram 网络异常：ConnectError: https://api.telegram.org/bot***/sendMessage",
+        ),
+    ],
+    ids=["rejected", "bot_token_in_url"],
+)
+async def test_telegram_failure_reason_is_kept_for_the_config_page(settings, caplog, message, expected):
+    from core.exceptions.base import ExternalServiceError
+
+    class Channel:
+        async def send(self, _content):
+            raise ExternalServiceError(message)
+
+    notifier = aggregator.AggregatingNotifier(Channel())
+    await notifier.send(episode())
+    await wait_for_flush(notifier)
+
+    [record] = deadletters(settings)
+    assert record["payload"]["failure"]["message"] == expected
+    assert "synthetic-bot-secret" not in json.dumps(record)
+    # 告警里也带上原因，不用再去复现
+    assert any((getattr(r, "kv", None) or {}).get("错误") == expected for r in caplog.records)

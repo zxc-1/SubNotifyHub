@@ -14,8 +14,10 @@ from .auth_state import get_mediahelp_state, mh_abs_url
 from .client import get_client, mh_request
 from .config import log
 from .http_utils import safe_json, short_text
+from .mediahelp_instance import mediahelp_target
 from .notifications import notify_mediahelp
 from .notify_ctx import get_login_notify_ctx
+from .subscription_identity import SubscriptionStateUnavailable
 
 biz = get_biz_logger(__name__)
 
@@ -72,6 +74,7 @@ async def _do_mediahelp_json_request(
     backoff: tuple[float, float],
     ctx: str,
     text_snip_len: int,
+    quiet: bool = False,
 ) -> tuple[int, Any, str, int]:
     t0 = time.perf_counter()
     status, data_obj, text_snip = await async_request_with_retry_json(
@@ -88,6 +91,7 @@ async def _do_mediahelp_json_request(
         backoff=backoff,
         log_ctx=f"mediahelp:{ctx or url}",
         text_snip_len=text_snip_len,
+        quiet=quiet,
     )
     dur_ms = int((time.perf_counter() - t0) * 1000)
     _observe_mediahelp_request(int(status), dur_ms)
@@ -170,6 +174,7 @@ async def mh_request_json(
     retry_on_401: bool = True,
     timeout: float = 15.0,
     text_snip_len: int = 600,
+    quiet: bool = False,
     **kwargs: Any,
 ) -> tuple[int, Any, Optional[str], str]:
     """Leak-proof MediaHelp JSON request with unified retry/timeout/metrics.
@@ -179,6 +184,8 @@ async def mh_request_json(
     - Uses core.http_retry.async_request_with_retry_json() for retries.
     - Always closes the response (handled by the retry wrapper).
     - Optional single 401 re-login retry when with_auth=True.
+    - quiet=True keeps the same retries and metrics but logs retries/failures at detail
+      level only; for callers that report the outcome themselves (dashboard health probe).
     """
     headers = kwargs.pop("headers", {}) or {}
     base_headers = mediahelp_headers(with_auth=with_auth)
@@ -212,6 +219,7 @@ async def mh_request_json(
             backoff=(bo_first, bo_base),
             ctx=ctx,
             text_snip_len=text_snip_len,
+            quiet=quiet,
         )
 
     status, data_obj, text_snip, _ = await _do_request(base_headers)
@@ -282,6 +290,14 @@ async def mh_request_text(
 
 async def mh_execute_subscription(uuid: str) -> tuple[bool, str]:
     """触发 MediaHelp 的订阅执行。"""
+    try:
+        with mediahelp_target():
+            return await _mh_execute_subscription(uuid)
+    except SubscriptionStateUnavailable as exc:
+        return False, str(exc)
+
+
+async def _mh_execute_subscription(uuid: str) -> tuple[bool, str]:
     url = build_subscription_execute_url(uuid)
     resp: httpx.Response | None = None
     try:

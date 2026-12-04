@@ -1580,6 +1580,7 @@ describe('useCrawlerStore', () => {
       expect(store.wall.page).toBe(1)
       expect(mockApi.posters.list).toHaveBeenLastCalledWith(
         expect.objectContaining({ emby: 'in', offset: 0, limit: 28 }),
+        { signal: expect.any(AbortSignal) },
       )
     })
 
@@ -1595,6 +1596,7 @@ describe('useCrawlerStore', () => {
       await flushPromises()
       expect(mockApi.posters.list).toHaveBeenLastCalledWith(
         expect.objectContaining({ section: '亚洲有码', offset: 0 }),
+        { signal: expect.any(AbortSignal) },
       )
     })
 
@@ -1605,6 +1607,7 @@ describe('useCrawlerStore', () => {
       await flushPromises()
       expect(mockApi.posters.list).toHaveBeenLastCalledWith(
         expect.objectContaining({ q: 'ssis-001', offset: 0 }),
+        { signal: expect.any(AbortSignal) },
       )
     })
 
@@ -1618,6 +1621,7 @@ describe('useCrawlerStore', () => {
       // 第 3 页 → offset=(3-1)*28=56
       expect(mockApi.posters.list).toHaveBeenLastCalledWith(
         expect.objectContaining({ offset: 56, limit: 28 }),
+        { signal: expect.any(AbortSignal) },
       )
     })
 
@@ -2110,5 +2114,135 @@ describe('useCrawlerStore', () => {
       expect(store.importState.status).toBe('polling')
       store.dismissImportDock()
     })
+  })
+})
+
+describe('海报墙：筛选还原、过期请求、详情切换', () => {
+  const poster = (id: string) => ({
+    id,
+    title: id,
+    cover: '',
+    source: 's',
+    status: 'new',
+    ts: 1,
+    tags: [],
+  })
+
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+    resetWsMock()
+    mockApi.posters.detail.mockImplementation(async (id: string) => poster(id))
+    mockApi.posters.list.mockImplementation(async (query: { offset: number; limit: number }) => {
+      const start = query.offset
+      const items = Array.from({ length: 2 }, (_, i) => poster(`p${start + i}`))
+      return { items, total: 4, offset: start, limit: query.limit }
+    })
+  })
+
+  async function loadedStore() {
+    const store = useCrawlerStore()
+    store.wall.pageSize = 2
+    await store.loadPosters()
+    return store
+  }
+
+  it('hydrateWall 还原筛选和页码，不发请求', () => {
+    const store = useCrawlerStore()
+    store.hydrateWall({ query: 'abc', section: 'S', time: '7d', emby: 'in', page: 3 })
+    expect(store.wall.filters).toEqual({ query: 'abc', section: 'S', time: '7d', emby: 'in' })
+    expect(store.wall.page).toBe(3)
+    expect(mockApi.posters.list).not.toHaveBeenCalled()
+  })
+
+  it('页码超过总页数时退到最后一页重新取', async () => {
+    const store = useCrawlerStore()
+    store.wall.pageSize = 2
+    store.hydrateWall({ query: '', section: '', time: 'all', emby: 'all', page: 99 })
+    mockApi.posters.list.mockImplementation(async (query: { offset: number; limit: number }) => ({
+      items: query.offset >= 4 ? [] : [poster(`p${query.offset}`)],
+      total: 4,
+      offset: query.offset,
+      limit: query.limit,
+    }))
+    await store.loadPosters()
+    await flushPromises()
+    expect(store.wall.page).toBe(2)
+    expect(store.wall.posters.map((p) => p.id)).toEqual(['p2'])
+  })
+
+  it('新请求取消上一条还在路上的列表请求', async () => {
+    const store = useCrawlerStore()
+    const signals: AbortSignal[] = []
+    mockApi.posters.list.mockImplementation(
+      async (query: { limit: number }, opts?: { signal?: AbortSignal }) => {
+        if (opts?.signal) signals.push(opts.signal)
+        return { items: [], total: 0, offset: 0, limit: query.limit }
+      },
+    )
+    void store.loadPosters()
+    void store.loadPosters()
+    await flushPromises()
+    expect(signals).toHaveLength(2)
+    expect(signals[0].aborted).toBe(true)
+    expect(signals[1].aborted).toBe(false)
+  })
+
+  it('刚被取消的请求不把页面留在错误或加载状态', async () => {
+    const store = useCrawlerStore()
+    mockApi.posters.list.mockImplementationOnce(
+      (_q: unknown, opts: { signal: AbortSignal }) =>
+        new Promise((_resolve, reject) => {
+          opts.signal.addEventListener('abort', () => reject(new MockAbortError('aborted')))
+        }),
+    )
+    const first = store.loadPosters()
+    const second = store.loadPosters()
+    await Promise.all([first, second])
+    expect(store.wall.error).toBeNull()
+    expect(store.wall.loading).toBe(false)
+    expect(store.wall.posters).toHaveLength(2)
+  })
+
+  it('stepPosterDetail 在同一页内前后切换', async () => {
+    const store = await loadedStore()
+    await store.openPosterDetail('p0')
+    expect(store.canStepDetail(-1)).toBe(false)
+    expect(store.canStepDetail(1)).toBe(true)
+    await store.stepPosterDetail(1)
+    expect(store.wall.detail?.id).toBe('p1')
+    expect(store.wall.page).toBe(1)
+  })
+
+  it('stepPosterDetail 到页尾翻到下一页第一张，到页首翻回上一页最后一张', async () => {
+    const store = await loadedStore()
+    await store.openPosterDetail('p1')
+    await store.stepPosterDetail(1)
+    expect(store.wall.page).toBe(2)
+    expect(store.wall.detail?.id).toBe('p2')
+    await store.stepPosterDetail(-1)
+    expect(store.wall.page).toBe(1)
+    expect(store.wall.detail?.id).toBe('p1')
+  })
+
+  it('最后一页最后一张不能再往后', async () => {
+    const store = await loadedStore()
+    store.setWallPage(2)
+    await flushPromises()
+    await store.openPosterDetail('p3')
+    expect(store.canStepDetail(1)).toBe(false)
+    await store.stepPosterDetail(1)
+    expect(store.wall.detail?.id).toBe('p3')
+    expect(store.wall.page).toBe(2)
+  })
+
+  it('详情换了最优版本（detail.id 变了）也按打开时的海报定位', async () => {
+    const store = await loadedStore()
+    mockApi.posters.detail.mockImplementationOnce(async () => poster('best-version'))
+    await store.openPosterDetail('p0')
+    expect(store.wall.detail?.id).toBe('best-version')
+    expect(store.canStepDetail(1)).toBe(true)
+    await store.stepPosterDetail(1)
+    expect(store.wall.detail?.id).toBe('p1')
   })
 })

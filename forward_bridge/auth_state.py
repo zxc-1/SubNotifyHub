@@ -9,7 +9,8 @@ from typing import Dict, Optional
 from core.logging import get_biz_logger
 from notifier.errors import categorize_exc
 
-from .config import get_mediahelp_base, get_mediahelp_token_ttl, log
+from .config import get_mediahelp_token_ttl, log
+from .mediahelp_instance import assert_mediahelp_target_current, mediahelp_target_base
 
 biz = get_biz_logger(__name__)
 
@@ -33,12 +34,13 @@ def mh_abs_url(url: str) -> str:
     provide MEDIAHELP_BASE, returns the original url (best-effort).
     """
     u = (url or "").strip()
+    assert_mediahelp_target_current()
     if not u:
         return u
     if u.startswith("http://") or u.startswith("https://"):
         return u
     try:
-        base = get_mediahelp_base()
+        base = mediahelp_target_base()
     except (ValueError, TypeError, AttributeError) as e:
         biz.detail("MediaHelp 基础 URL 获取失败（返回原始 URL）", 原因=type(e).__name__)
         base = ""

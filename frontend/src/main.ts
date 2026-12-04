@@ -51,9 +51,10 @@ export const api = new ApiClient({
 })
 app.provide(API_KEY, api)
 
-// 路由切换时取消当前页面残留的请求，避免离开后还在写状态
-router.beforeEach(() => {
-  api.abortInflight('route-change')
+// 路由切换时取消当前页面残留的请求，避免离开后还在写状态。
+// 只改查询串（海报墙把筛选写进 URL）还在同一页，不能把刚发出的请求一起取消。
+router.beforeEach((to, from) => {
+  if (to.path !== from.path) api.abortInflight('route-change')
 })
 
 // 启动探活：登录态唯一来源是后端注入的 window.__APP_CONFIG__.user（见 _spa_html.py）。

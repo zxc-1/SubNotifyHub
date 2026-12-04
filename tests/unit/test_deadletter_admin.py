@@ -1049,3 +1049,25 @@ async def test_the_rest_is_kept_even_if_todays_file_ends_with_a_torn_line(dl_dir
 
     [item] = usecases.list_deadletters()["items"]
     assert item["id"] != old_id and item["partial_sent"] is True and item["title"] == "三体"
+
+
+def test_the_reason_a_merged_notification_was_rejected_is_listed(dl_dir: Path) -> None:
+    # 合并通知的死信不抄异常正文，只留发送层拼的 Telegram 拒绝原因：列表「错误」一栏要显示它，不然只看得到「没发出去」
+    from services.deadletter import usecases
+
+    rejected = {
+        **AGGREGATE,
+        "reason": "aggregate_non_retryable",
+        "payload": {
+            **AGGREGATE["payload"],
+            "failure": {
+                "error_type": "ExternalServiceError",
+                "error_category": "unknown",
+                "message": "Telegram sendMessage failed: Bad Request: chat not found",
+            },
+        },
+    }
+    _write(dl_dir, "20261030", rejected)
+
+    [item] = usecases.list_deadletters()["items"]
+    assert item["error"] == "Telegram sendMessage failed: Bad Request: chat not found"

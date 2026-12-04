@@ -12,6 +12,8 @@ from settings.timeouts import TimeoutCategory, get_timeout
 from settings.urls import get_tmdb_image_url
 
 from .models import ForwardSubscribePayload
+from .subscription_mutation import before_subscription_mutation
+from .subscription_receipts import begin_create, clear_state
 from .subscriptions_core import (
     _tmdb_title,
     _url_create_sub,
@@ -20,8 +22,10 @@ from .subscriptions_core import (
     mh_get_defaults,
     mh_request_json,
     mh_search_media_by_name,
-    mh_update_subscription_seasons,
     refresh_sub_cache,
+)
+from .subscriptions_core import (
+    mh_update_subscription_seasons as mh_update_subscription_seasons,
 )
 
 biz = get_biz_logger(__name__)
@@ -57,8 +61,15 @@ class MediaHelpSubscriptionGateway:
         seasons: list[int],
         *,
         ctx_notify: dict[str, Any],
+        media_type: str = "",
+        entry: dict[str, Any] | None = None,
+        execute_pending: bool = False,
     ) -> tuple[bool, str]:
-        return await mh_update_subscription_seasons(tmdb_id, seasons, ctx_notify=ctx_notify)
+        from .sub_ops import update_seasons_locked
+
+        if entry is None:
+            return await mh_update_subscription_seasons(tmdb_id, seasons, ctx_notify=ctx_notify, media_type=media_type)
+        return await update_seasons_locked(tmdb_id, seasons, media_type=media_type, entry=entry, ctx_notify=ctx_notify, execute_pending=execute_pending)
 
     async def create_subscription(
         self,
@@ -83,6 +94,13 @@ class MediaHelpSubscriptionGateway:
             quality_pref=quality_pref,
             selected_seasons=selected_seasons,
         )
+        begin_create(media_type, tmdb_id)
+        try:
+            before_subscription_mutation("create", media_type, tmdb_id)
+        except Exception:
+            # No request has been sent while checking the caller's current rules.
+            clear_state(media_type, tmdb_id)
+            raise
         return await self._submit_create_request(body=body, title=title, selected_seasons=selected_seasons)
 
     async def execute_subscription(self, uuid: str) -> tuple[bool, str]:
@@ -136,12 +154,6 @@ class MediaHelpSubscriptionGateway:
                 meta = meta_same
             elif meta is None:
                 meta = meta_same
-
-        if meta is None or not _tmdb_title(meta):
-            other_type = "movie" if media_type == "tv" else "tv"
-            meta_other = await fetch_tmdb_by_id(tmdb_id, other_type)
-            if meta_other is not None and _tmdb_title(meta_other):
-                return meta_other, other_type
 
         return meta, media_type
 
@@ -248,13 +260,22 @@ class MediaHelpSubscriptionGateway:
         resp_text = text_snip or ""
         short_detail = self._build_short_detail(status_code, data, resp_text)
 
-        if status_code == 400 and isinstance(data, dict):
+        if isinstance(data, dict) and (status_code == 400 or (status_code == 200 and data.get("code") == 400)):
             message = str(data.get("message") or "").strip()
             if "已存在相同配置" in message or ("已存在" in message and "订阅" in message):
                 return "exists", resp_text, {"title": title, "selected_seasons": list(selected_seasons), "detail": short_detail}
 
         if status_code != 200:
-            return "failed", resp_text or short_detail, {"title": title, "selected_seasons": list(selected_seasons), "detail": short_detail}
+            return (
+                "failed",
+                resp_text or short_detail,
+                {
+                    "title": title,
+                    "selected_seasons": list(selected_seasons),
+                    "detail": short_detail,
+                    "definitely_rejected": status_code in (400, 401, 403, 404, 405, 422),
+                },
+            )
 
         if err:
             detail = f"MediaHelp 创建返回非 JSON: {err}"
@@ -272,11 +293,27 @@ class MediaHelpSubscriptionGateway:
         message = str(data.get("message") or "").strip()
         if code not in (None, 0, 200):
             detail = f"MediaHelp 创建订阅失败: code={code}, message={message}"
-            return "failed", resp_text or detail, {"title": title, "selected_seasons": list(selected_seasons), "detail": detail}
+            return (
+                "failed",
+                resp_text or detail,
+                {
+                    "title": title,
+                    "selected_seasons": list(selected_seasons),
+                    "detail": detail,
+                    "definitely_rejected": code in (400, 401, 403, 404, 405, 410, 422),
+                },
+            )
 
-        _schedule_refresh_sub_cache_best_effort()
         metrics.inc("forwardbridge_sub_create")
-        return "created", resp_text or message or "created", {"title": title, "selected_seasons": list(selected_seasons)}
+        return (
+            "created",
+            resp_text or message or "created",
+            {
+                "title": title,
+                "selected_seasons": list(selected_seasons),
+                "uuid": _response_uuid(data),
+            },
+        )
 
     def _build_short_detail(self, status_code: int, data: Any, resp_text: str) -> str:
         short_detail = resp_text or f"HTTP {status_code}"
@@ -290,3 +327,11 @@ class MediaHelpSubscriptionGateway:
         if err_msg:
             return f"HTTP {status_code}: {err_msg}"
         return short_detail
+
+
+def _response_uuid(data: dict[str, Any]) -> str | None:
+    """Accept explicit UUID fields only; numeric IDs are not UUID evidence."""
+    for source in (data, data.get("data"), data.get("subscription"), data.get("subscription_info")):
+        if isinstance(source, dict) and isinstance(source.get("uuid"), str) and source["uuid"].strip():
+            return source["uuid"].strip()
+    return None
