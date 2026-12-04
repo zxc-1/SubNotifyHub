@@ -113,6 +113,14 @@ describe('格式', () => {
     expect(card.progressText).toBe('512.00 MB / 1.00 GB')
   })
 
+  it('秒传卡片标题优先用后端给的显示名，没有时写来源网盘', () => {
+    expect(rapidCard(makeRapidTask({ display_name: '沙丘2.2024.mkv' })).title).toBe(
+      '沙丘2.2024.mkv',
+    )
+    expect(rapidCard(makeRapidTask({ display_name: null })).title).toBe('夸克转存')
+    expect(rapidCard(makeRapidTask({ display_name: '  ' })).title).toBe('夸克转存')
+  })
+
   it('外部任务卡的色调跟着各自的状态走，不是一律当成在跑', () => {
     const rapid = (native_state: string) => rapidCard(makeRapidTask({ native_state })).tone
     expect(rapid('uploading')).toBe('info')

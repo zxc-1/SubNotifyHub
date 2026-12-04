@@ -1,39 +1,17 @@
 // 由 scripts/gen-media-types.mjs 从原生媒体后端合同生成，不要手改；合同变了就重新运行 pnpm gen:media-types。
-// media-contract-sha256: eff40197f1fd9d66f024a3bd3586db4cf499089b6d206720f3754d3f59880064
-// media-contract-paths: 185
+// media-contract-sha256: 2b6a655efb93ef687119df417981f34a5315ce9d56d22ce5b6eb668c92ae595a
+// media-contract-paths: 184
 // media-contract-operations: 219
 export type paths = Record<string, never>;
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
-        /** AccountCreate */
-        AccountCreate: {
-            /** Credentials */
-            credentials: {
-                [key: string]: string;
-            };
-            /** Name */
-            name: string;
-            /**
-             * Provider Id
-             * @enum {string}
-             */
-            provider_id: "pan115" | "quark" | "uc" | "cloud189";
-        };
-        /** AccountPatch */
-        AccountPatch: {
-            /** Credentials */
-            credentials?: {
-                [key: string]: string;
-            } | null;
-            /** Default Root Id */
-            default_root_id?: string | null;
-            /** Enabled */
-            enabled?: boolean | null;
-            /** Expected Revision */
-            expected_revision: number;
-            /** Name */
-            name?: string | null;
+        /** AcquisitionFeatures */
+        AcquisitionFeatures: {
+            native_receive: components["schemas"]["FeatureView"];
+            pan115_offline: components["schemas"]["FeatureView"];
+            pan115_receive: components["schemas"]["FeatureView"];
+            rapid: components["schemas"]["FeatureView"];
         };
         /** AnalysisRef */
         AnalysisRef: {
@@ -41,28 +19,6 @@ export interface components {
             analysis_id: string;
             /** Revision */
             revision: number;
-        };
-        /** ApiResponse[AccountView] */
-        ApiResponse_AccountView_: {
-            /** @description 响应数据 */
-            data?: components["schemas"]["admin__routes_media_cloud_accounts__AccountView"] | null;
-            /** @description 错误信息 */
-            error?: components["schemas"]["ErrorDetail"] | null;
-            /**
-             * Success
-             * @description 请求是否成功
-             */
-            success: boolean;
-            /**
-             * Timestamp
-             * @description 响应时间戳 (ISO 8601)
-             */
-            timestamp?: string;
-            /**
-             * Trace Id
-             * @description 请求追踪 ID
-             */
-            trace_id?: string | null;
         };
         /** ApiResponse[ArtifactView] */
         ApiResponse_ArtifactView_: {
@@ -200,6 +156,50 @@ export interface components {
         ApiResponse_Cloud189Manifest_: {
             /** @description 响应数据 */
             data?: components["schemas"]["Cloud189Manifest"] | null;
+            /** @description 错误信息 */
+            error?: components["schemas"]["ErrorDetail"] | null;
+            /**
+             * Success
+             * @description 请求是否成功
+             */
+            success: boolean;
+            /**
+             * Timestamp
+             * @description 响应时间戳 (ISO 8601)
+             */
+            timestamp?: string;
+            /**
+             * Trace Id
+             * @description 请求追踪 ID
+             */
+            trace_id?: string | null;
+        };
+        /** ApiResponse[CloudAccountUsageView] */
+        ApiResponse_CloudAccountUsageView_: {
+            /** @description 响应数据 */
+            data?: components["schemas"]["CloudAccountUsageView"] | null;
+            /** @description 错误信息 */
+            error?: components["schemas"]["ErrorDetail"] | null;
+            /**
+             * Success
+             * @description 请求是否成功
+             */
+            success: boolean;
+            /**
+             * Timestamp
+             * @description 响应时间戳 (ISO 8601)
+             */
+            timestamp?: string;
+            /**
+             * Trace Id
+             * @description 请求追踪 ID
+             */
+            trace_id?: string | null;
+        };
+        /** ApiResponse[CloudAccountView] */
+        ApiResponse_CloudAccountView_: {
+            /** @description 响应数据 */
+            data?: components["schemas"]["CloudAccountView"] | null;
             /** @description 错误信息 */
             error?: components["schemas"]["ErrorDetail"] | null;
             /**
@@ -812,6 +812,72 @@ export interface components {
              */
             trace_id?: string | null;
         };
+        /** ApiResponse[LivePage[DeliveryView]] */
+        ApiResponse_LivePage_DeliveryView__: {
+            /** @description 响应数据 */
+            data?: components["schemas"]["LivePage_DeliveryView_"] | null;
+            /** @description 错误信息 */
+            error?: components["schemas"]["ErrorDetail"] | null;
+            /**
+             * Success
+             * @description 请求是否成功
+             */
+            success: boolean;
+            /**
+             * Timestamp
+             * @description 响应时间戳 (ISO 8601)
+             */
+            timestamp?: string;
+            /**
+             * Trace Id
+             * @description 请求追踪 ID
+             */
+            trace_id?: string | null;
+        };
+        /** ApiResponse[LivePage[JobView]] */
+        ApiResponse_LivePage_JobView__: {
+            /** @description 响应数据 */
+            data?: components["schemas"]["LivePage_JobView_"] | null;
+            /** @description 错误信息 */
+            error?: components["schemas"]["ErrorDetail"] | null;
+            /**
+             * Success
+             * @description 请求是否成功
+             */
+            success: boolean;
+            /**
+             * Timestamp
+             * @description 响应时间戳 (ISO 8601)
+             */
+            timestamp?: string;
+            /**
+             * Trace Id
+             * @description 请求追踪 ID
+             */
+            trace_id?: string | null;
+        };
+        /** ApiResponse[LivePage[SubscriptionView]] */
+        ApiResponse_LivePage_SubscriptionView__: {
+            /** @description 响应数据 */
+            data?: components["schemas"]["LivePage_SubscriptionView_"] | null;
+            /** @description 错误信息 */
+            error?: components["schemas"]["ErrorDetail"] | null;
+            /**
+             * Success
+             * @description 请求是否成功
+             */
+            success: boolean;
+            /**
+             * Timestamp
+             * @description 响应时间戳 (ISO 8601)
+             */
+            timestamp?: string;
+            /**
+             * Trace Id
+             * @description 请求追踪 ID
+             */
+            trace_id?: string | null;
+        };
         /** ApiResponse[MaintenancePage] */
         ApiResponse_MaintenancePage_: {
             /** @description 响应数据 */
@@ -1013,6 +1079,28 @@ export interface components {
              */
             trace_id?: string | null;
         };
+        /** ApiResponse[OrganizationTemplateList] */
+        ApiResponse_OrganizationTemplateList_: {
+            /** @description 响应数据 */
+            data?: components["schemas"]["OrganizationTemplateList"] | null;
+            /** @description 错误信息 */
+            error?: components["schemas"]["ErrorDetail"] | null;
+            /**
+             * Success
+             * @description 请求是否成功
+             */
+            success: boolean;
+            /**
+             * Timestamp
+             * @description 响应时间戳 (ISO 8601)
+             */
+            timestamp?: string;
+            /**
+             * Trace Id
+             * @description 请求追踪 ID
+             */
+            trace_id?: string | null;
+        };
         /** ApiResponse[Page[ArtifactView]] */
         ApiResponse_Page_ArtifactView__: {
             /** @description 响应数据 */
@@ -1061,28 +1149,6 @@ export interface components {
         ApiResponse_Page_ConvertTaskResponse__: {
             /** @description 响应数据 */
             data?: components["schemas"]["Page_ConvertTaskResponse_"] | null;
-            /** @description 错误信息 */
-            error?: components["schemas"]["ErrorDetail"] | null;
-            /**
-             * Success
-             * @description 请求是否成功
-             */
-            success: boolean;
-            /**
-             * Timestamp
-             * @description 响应时间戳 (ISO 8601)
-             */
-            timestamp?: string;
-            /**
-             * Trace Id
-             * @description 请求追踪 ID
-             */
-            trace_id?: string | null;
-        };
-        /** ApiResponse[Page[DeliveryView]] */
-        ApiResponse_Page_DeliveryView__: {
-            /** @description 响应数据 */
-            data?: components["schemas"]["Page_DeliveryView_"] | null;
             /** @description 错误信息 */
             error?: components["schemas"]["ErrorDetail"] | null;
             /**
@@ -1215,28 +1281,6 @@ export interface components {
         ApiResponse_Page_SubscriptionItemView__: {
             /** @description 响应数据 */
             data?: components["schemas"]["Page_SubscriptionItemView_"] | null;
-            /** @description 错误信息 */
-            error?: components["schemas"]["ErrorDetail"] | null;
-            /**
-             * Success
-             * @description 请求是否成功
-             */
-            success: boolean;
-            /**
-             * Timestamp
-             * @description 响应时间戳 (ISO 8601)
-             */
-            timestamp?: string;
-            /**
-             * Trace Id
-             * @description 请求追踪 ID
-             */
-            trace_id?: string | null;
-        };
-        /** ApiResponse[Page[SubscriptionView]] */
-        ApiResponse_Page_SubscriptionView__: {
-            /** @description 响应数据 */
-            data?: components["schemas"]["Page_SubscriptionView_"] | null;
             /** @description 错误信息 */
             error?: components["schemas"]["ErrorDetail"] | null;
             /**
@@ -1501,6 +1545,28 @@ export interface components {
         ApiResponse_ReferenceView_: {
             /** @description 响应数据 */
             data?: components["schemas"]["ReferenceView"] | null;
+            /** @description 错误信息 */
+            error?: components["schemas"]["ErrorDetail"] | null;
+            /**
+             * Success
+             * @description 请求是否成功
+             */
+            success: boolean;
+            /**
+             * Timestamp
+             * @description 响应时间戳 (ISO 8601)
+             */
+            timestamp?: string;
+            /**
+             * Trace Id
+             * @description 请求追踪 ID
+             */
+            trace_id?: string | null;
+        };
+        /** ApiResponse[RenameTemplateList] */
+        ApiResponse_RenameTemplateList_: {
+            /** @description 响应数据 */
+            data?: components["schemas"]["RenameTemplateList"] | null;
             /** @description 错误信息 */
             error?: components["schemas"]["ErrorDetail"] | null;
             /**
@@ -2041,28 +2107,6 @@ export interface components {
              * @description 响应数据
              */
             data?: components["schemas"]["TaskCenterMediaJob"] | components["schemas"]["TaskCenterRapidTask"] | components["schemas"]["TaskCenterDedupTask"] | null;
-            /** @description 错误信息 */
-            error?: components["schemas"]["ErrorDetail"] | null;
-            /**
-             * Success
-             * @description 请求是否成功
-             */
-            success: boolean;
-            /**
-             * Timestamp
-             * @description 响应时间戳 (ISO 8601)
-             */
-            timestamp?: string;
-            /**
-             * Trace Id
-             * @description 请求追踪 ID
-             */
-            trace_id?: string | null;
-        };
-        /** ApiResponse[UsageView] */
-        ApiResponse_UsageView_: {
-            /** @description 响应数据 */
-            data?: components["schemas"]["UsageView"] | null;
             /** @description 错误信息 */
             error?: components["schemas"]["ErrorDetail"] | null;
             /**
@@ -2636,13 +2680,13 @@ export interface components {
              */
             trace_id?: string | null;
         };
-        /** ApiResponse[list[AccountView]] */
-        ApiResponse_list_AccountView__: {
+        /** ApiResponse[list[CloudAccountView]] */
+        ApiResponse_list_CloudAccountView__: {
             /**
              * Data
              * @description 响应数据
              */
-            data?: components["schemas"]["admin__routes_media_cloud_accounts__AccountView"][] | null;
+            data?: components["schemas"]["CloudAccountView"][] | null;
             /** @description 错误信息 */
             error?: components["schemas"]["ErrorDetail"] | null;
             /**
@@ -3088,12 +3132,7 @@ export interface components {
             contract_version: string;
             /** Enabled */
             enabled: boolean;
-            /** Features */
-            features: {
-                [key: string]: components["schemas"]["FeatureView"] | {
-                    [key: string]: components["schemas"]["FeatureView"];
-                };
-            };
+            features: components["schemas"]["CapabilityFeatures"];
             /** Limits */
             limits: {
                 [key: string]: number;
@@ -3113,6 +3152,24 @@ export interface components {
             subscription_backend: "mediahelp" | "native";
             /** Target Bindings */
             target_bindings: components["schemas"]["BindingView"][];
+        };
+        /** CapabilityFeatures */
+        CapabilityFeatures: {
+            acquisition: components["schemas"]["AcquisitionFeatures"];
+            automations: components["schemas"]["FeatureView"];
+            directory_scan: components["schemas"]["FeatureView"];
+            life_events: components["schemas"]["FeatureView"];
+            maintenance: components["schemas"]["FeatureView"];
+            notifications: components["schemas"]["NotificationFeatureView"];
+            organization: components["schemas"]["FeatureView"];
+            playback: components["schemas"]["FeatureView"];
+            share_playback: components["schemas"]["FeatureView"];
+            strm: components["schemas"]["FeatureView"];
+            strm_conversion: components["schemas"]["FeatureView"];
+            strm_modes: components["schemas"]["StrmModeFeatures"];
+            subscriptions: components["schemas"]["FeatureView"];
+            tasks: components["schemas"]["FeatureView"];
+            telegram_commands: components["schemas"]["FeatureView"];
         };
         /** CatalogCountry */
         CatalogCountry: {
@@ -3390,6 +3447,73 @@ export interface components {
             /** Share Id */
             share_id: string;
         };
+        /**
+         * CloudAccountCreate
+         * @description No credential fields: the identity is probed with the provider's single credential source.
+         */
+        CloudAccountCreate: {
+            /** Name */
+            name: string;
+            /**
+             * Provider Id
+             * @enum {string}
+             */
+            provider_id: "pan115" | "quark" | "uc" | "cloud189";
+        };
+        /** CloudAccountPatch */
+        CloudAccountPatch: {
+            /** Default Root Id */
+            default_root_id?: string | null;
+            /** Enabled */
+            enabled?: boolean | null;
+            /** Expected Revision */
+            expected_revision: number;
+            /** Name */
+            name?: string | null;
+        };
+        /** CloudAccountUsageItem */
+        CloudAccountUsageItem: {
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Name */
+            name: string;
+        };
+        /** CloudAccountUsageView */
+        CloudAccountUsageView: {
+            /** Items */
+            items: components["schemas"]["CloudAccountUsageItem"][];
+        };
+        /** CloudAccountView */
+        CloudAccountView: {
+            /** Binding Id */
+            binding_id: string;
+            /** Credential Revision */
+            credential_revision: number;
+            /**
+             * Credential Source
+             * @description settings:CLOUD115_COOKIE for 115, netdisk:<provider> for the Rapid credential store
+             */
+            credential_source: string;
+            /** Default Root Id */
+            default_root_id: string;
+            /** Enabled */
+            enabled: boolean;
+            /** Is Default */
+            is_default: boolean;
+            /** Name */
+            name: string;
+            /**
+             * Provider Id
+             * @enum {string}
+             */
+            provider_id: "pan115" | "quark" | "uc" | "cloud189";
+            /** Revision */
+            revision: number;
+            /** State */
+            state: string;
+        };
         /** CommandHistoryItem */
         CommandHistoryItem: {
             /** Command */
@@ -3398,8 +3522,8 @@ export interface components {
             duration_ms: number | null;
             /** Error Code */
             error_code: string | null;
-            /** Finished At Ms */
-            finished_at_ms: number | null;
+            /** Finished At */
+            finished_at: string | null;
             /** Job Id */
             job_id: string;
             /** Resolution */
@@ -3408,8 +3532,8 @@ export interface components {
             response_received: string | null;
             /** Sent Message Id */
             sent_message_id: number | null;
-            /** Started At Ms */
-            started_at_ms: number | null;
+            /** Started At */
+            started_at: string | null;
             /** State */
             state: string;
         };
@@ -3417,8 +3541,8 @@ export interface components {
         CommandPage_CommandHistoryItem_: {
             /** Items */
             items: components["schemas"]["CommandHistoryItem"][];
-            /** Next Offset */
-            next_offset: number | null;
+            /** Next Cursor */
+            next_cursor: string | null;
             /** Total */
             total: number;
         };
@@ -3426,8 +3550,8 @@ export interface components {
         CommandPage_TelegramCommandView_: {
             /** Items */
             items: components["schemas"]["TelegramCommandView"][];
-            /** Next Offset */
-            next_offset: number | null;
+            /** Next Cursor */
+            next_cursor: string | null;
             /** Total */
             total: number;
         };
@@ -3484,6 +3608,15 @@ export interface components {
             request_id: string;
             /** Trace Id */
             trace_id: string;
+        };
+        /** ConversionCleanupRequest */
+        ConversionCleanupRequest: {
+            /**
+             * Max Age Hours
+             * @description Remove finished conversion records older than this many hours
+             * @default 24
+             */
+            max_age_hours: number;
         };
         /** ConversionPreview */
         ConversionPreview: {
@@ -3642,16 +3775,6 @@ export interface components {
                 [key: string]: unknown;
             };
             source?: components["schemas"]["ShareSource"] | null;
-        };
-        /** DeleteAccount */
-        DeleteAccount: {
-            /** Expected Revision */
-            expected_revision: number;
-            /**
-             * Force
-             * @default false
-             */
-            force: boolean;
         };
         /** DeliveryPartView */
         DeliveryPartView: {
@@ -4188,6 +4311,11 @@ export interface components {
             emby_sync?: {
                 [key: string]: unknown;
             };
+            /**
+             * Event Cursor
+             * @description Largest event_id committed before this response was read; pass it as after_event_id to /api/media/events.
+             */
+            event_cursor: number;
             /** Job Counts */
             job_counts: {
                 [key: string]: number;
@@ -4688,6 +4816,20 @@ export interface components {
             /** Relative Paths */
             relative_paths: string[];
         };
+        /** LifeMonitorAccountView */
+        LifeMonitorAccountView: {
+            /** Binding Id */
+            binding_id: string;
+            /** Blocked Jobs */
+            blocked_jobs: components["schemas"]["BlockedJob"][];
+            cursor: components["schemas"]["CursorView"] | null;
+            /** Error Code */
+            error_code: string | null;
+            /** Last Poll At Ms */
+            last_poll_at_ms: number | null;
+            /** Pending Count */
+            pending_count: number;
+        };
         /** LifeMonitorConfig */
         LifeMonitorConfig: {
             /** Binding Ids */
@@ -4711,6 +4853,48 @@ export interface components {
             watch_dirs?: {
                 [key: string]: string[];
             };
+        };
+        /** LivePage[DeliveryView] */
+        LivePage_DeliveryView_: {
+            /**
+             * Event Cursor
+             * @description Largest event_id committed before this response was read; pass it as after_event_id to /api/media/events.
+             */
+            event_cursor: number;
+            /** Items */
+            items: components["schemas"]["DeliveryView"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+            /** Total */
+            total?: number | null;
+        };
+        /** LivePage[JobView] */
+        LivePage_JobView_: {
+            /**
+             * Event Cursor
+             * @description Largest event_id committed before this response was read; pass it as after_event_id to /api/media/events.
+             */
+            event_cursor: number;
+            /** Items */
+            items: components["schemas"]["JobView"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+            /** Total */
+            total?: number | null;
+        };
+        /** LivePage[SubscriptionView] */
+        LivePage_SubscriptionView_: {
+            /**
+             * Event Cursor
+             * @description Largest event_id committed before this response was read; pass it as after_event_id to /api/media/events.
+             */
+            event_cursor: number;
+            /** Items */
+            items: components["schemas"]["SubscriptionView"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+            /** Total */
+            total?: number | null;
         };
         /** MaintenanceDefinition */
         MaintenanceDefinition: {
@@ -5010,7 +5194,7 @@ export interface components {
         /** MonitorView */
         MonitorView: {
             /** Accounts */
-            accounts: components["schemas"]["admin__routes_media_life_monitor__AccountView"][];
+            accounts: components["schemas"]["LifeMonitorAccountView"][];
             config: components["schemas"]["LifeMonitorConfig"];
             /** Revision */
             revision: number;
@@ -5114,6 +5298,27 @@ export interface components {
              * @constant
              */
             version: 1;
+        };
+        /** NotificationFeatureView */
+        NotificationFeatureView: {
+            /** Actions */
+            actions?: string[];
+            /** Available */
+            available: boolean;
+            /** Reason */
+            reason?: string | null;
+            /** Supports Images */
+            supports_images: boolean;
+            /**
+             * Tracked Channels
+             * @description Channels whose delivery receipts are tracked
+             */
+            tracked_channels: string[];
+            /**
+             * Unsupported Channels
+             * @description Configured channels without delivery receipts; they are reported, never sent
+             */
+            unsupported_channels: string[];
         };
         /** NotificationStatus */
         NotificationStatus: {
@@ -5401,6 +5606,13 @@ export interface components {
             /** Organization Revision */
             organization_revision?: number | null;
         };
+        /** OrganizationTemplateList */
+        OrganizationTemplateList: {
+            /** Items */
+            items: components["schemas"]["NamingTemplate"][];
+            /** Revision */
+            revision: number;
+        };
         /** OrganizationYears */
         OrganizationYears: {
             /** Max Year */
@@ -5494,15 +5706,6 @@ export interface components {
             /** Total */
             total?: number | null;
         };
-        /** Page[DeliveryView] */
-        Page_DeliveryView_: {
-            /** Items */
-            items: components["schemas"]["DeliveryView"][];
-            /** Next Cursor */
-            next_cursor?: string | null;
-            /** Total */
-            total?: number | null;
-        };
         /** Page[EventView] */
         Page_EventView_: {
             /** Items */
@@ -5552,15 +5755,6 @@ export interface components {
         Page_SubscriptionItemView_: {
             /** Items */
             items: components["schemas"]["SubscriptionItemView"][];
-            /** Next Cursor */
-            next_cursor?: string | null;
-            /** Total */
-            total?: number | null;
-        };
-        /** Page[SubscriptionView] */
-        Page_SubscriptionView_: {
-            /** Items */
-            items: components["schemas"]["SubscriptionView"][];
             /** Next Cursor */
             next_cursor?: string | null;
             /** Total */
@@ -6279,6 +6473,13 @@ export interface components {
             /** Year */
             year?: number | null;
         };
+        /** RenameTemplateList */
+        RenameTemplateList: {
+            /** Items */
+            items: components["schemas"]["Template"][];
+            /** Variables */
+            variables: string[];
+        };
         /** Resume */
         Resume: {
             analysis_ref?: components["schemas"]["AnalysisRef"] | null;
@@ -6515,10 +6716,10 @@ export interface components {
             decision: "manual" | "review" | "ignored";
             /** Episode Map */
             episode_map?: {
-                [key: string]: components["schemas"]["_Episode-Input"][];
+                [key: string]: components["schemas"]["_AnalysisEpisode"][];
             };
             /** Episodes */
-            episodes?: components["schemas"]["_Episode-Input"][];
+            episodes?: components["schemas"]["_AnalysisEpisode"][];
             /** Expected Revision */
             expected_revision: number;
             /** Media Type */
@@ -6879,6 +7080,11 @@ export interface components {
             url_parameters?: {
                 [key: string]: string;
             };
+        };
+        /** StrmModeFeatures */
+        StrmModeFeatures: {
+            organized: components["schemas"]["FeatureView"];
+            raw: components["schemas"]["FeatureView"];
         };
         /** StrmProfileCreate */
         StrmProfileCreate: {
@@ -7554,6 +7760,11 @@ export interface components {
              */
             created_at: string;
             /**
+             * Display Name
+             * @description File name the rapid task recorded; null when it only recorded a share link
+             */
+            display_name: string | null;
+            /**
              * Engine
              * @constant
              */
@@ -7582,6 +7793,11 @@ export interface components {
         TaskCenterSummary: {
             /** Dedup */
             dedup: components["schemas"]["DedupTasks"] | components["schemas"]["UnavailableTasks"];
+            /**
+             * Event Cursor
+             * @description Largest event_id committed before this response was read; pass it as after_event_id to /api/media/events.
+             */
+            event_cursor: number;
             /** Media */
             media: components["schemas"]["CursorTasks_TaskCenterMediaJob_"] | components["schemas"]["UnavailableTasks"];
             /** Rapid */
@@ -7620,8 +7836,8 @@ export interface components {
         TaskPage: {
             /** Items */
             items: components["schemas"]["TaskView"][];
-            /** Next Offset */
-            next_offset: number | null;
+            /** Next Cursor */
+            next_cursor: string | null;
             /** Total */
             total: number;
         };
@@ -7655,8 +7871,8 @@ export interface components {
             archived: boolean;
             /** Definition */
             definition: components["schemas"]["AutoSaveDefinition"] | components["schemas"]["OrganizeDefinition"];
-            /** Next Run At Ms */
-            next_run_at_ms: number | null;
+            /** Next Run At */
+            next_run_at: string | null;
             /** Revision */
             revision: number;
             /** Source Configured */
@@ -7776,8 +7992,8 @@ export interface components {
             enabled: boolean;
             /** Name */
             name: string;
-            /** Next Run At Ms */
-            next_run_at_ms: number | null;
+            /** Next Run At */
+            next_run_at: string | null;
             /**
              * Notify Enabled
              * @default true
@@ -8008,20 +8224,6 @@ export interface components {
              */
             protocol: string | null;
         };
-        /** UsageItem */
-        UsageItem: {
-            /** Id */
-            id: string;
-            /** Kind */
-            kind: string;
-            /** Name */
-            name: string;
-        };
-        /** UsageView */
-        UsageView: {
-            /** Items */
-            items: components["schemas"]["UsageItem"][];
-        };
         /** ValidationBudget */
         ValidationBudget: {
             /**
@@ -8136,6 +8338,13 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /** _AnalysisEpisode */
+        _AnalysisEpisode: {
+            /** Episode */
+            episode: number;
+            /** Season */
+            season: number;
+        };
         /** _Authorization */
         _Authorization: {
             /** Authorization Url */
@@ -8156,10 +8365,10 @@ export interface components {
             decision: "manual" | "review" | "ignored";
             /** Episode Map */
             episode_map?: {
-                [key: string]: components["schemas"]["_Episode-Input"][];
+                [key: string]: components["schemas"]["_AnalysisEpisode"][];
             };
             /** Episodes */
-            episodes?: components["schemas"]["_Episode-Input"][];
+            episodes?: components["schemas"]["_AnalysisEpisode"][];
             /** Expected Revision */
             expected_revision: number;
             /** Media Type */
@@ -8299,7 +8508,7 @@ export interface components {
              */
             decision: "auto" | "manual" | "review" | "ignored";
             /** Episodes */
-            episodes: components["schemas"]["admin__routes_media_analysis___Episode"][];
+            episodes: components["schemas"]["_AnalysisEpisode"][];
             /** Evidence */
             evidence: {
                 [key: string]: unknown;
@@ -8346,7 +8555,7 @@ export interface components {
              */
             decision: "manual" | "review" | "ignored";
             /** Episodes */
-            episodes?: components["schemas"]["_Episode-Input"][];
+            episodes?: components["schemas"]["_AnalysisEpisode"][];
             /** Expected Revision */
             expected_revision: number;
             /** Media Type */
@@ -8440,13 +8649,6 @@ export interface components {
             /** Size */
             size: number;
         };
-        /** _Episode */
-        "_Episode-Input": {
-            /** Episode */
-            episode: number;
-            /** Season */
-            season: number;
-        };
         /** _File */
         _File: {
             /** Analysis Id */
@@ -8461,7 +8663,7 @@ export interface components {
              */
             decision: "auto" | "manual" | "review" | "ignored";
             /** Episodes */
-            episodes: components["schemas"]["admin__routes_media_analysis___Episode"][];
+            episodes: components["schemas"]["_AnalysisEpisode"][];
             /** Evidence */
             evidence: {
                 [key: string]: unknown;
@@ -8681,7 +8883,7 @@ export interface components {
         /** _Media */
         _Media: {
             /** Episodes */
-            episodes: components["schemas"]["admin__routes_media_search___Episode"][];
+            episodes: components["schemas"]["_SearchEpisode"][];
             /** Quality */
             quality: {
                 [key: string]: string;
@@ -8838,6 +9040,17 @@ export interface components {
             /** Reason Codes */
             reason_codes: string[];
         };
+        /** _Re0Confirm */
+        _Re0Confirm: {
+            /** Challenge Id */
+            challenge_id: string;
+            /** Code */
+            code: string;
+            /** Expected Revision */
+            expected_revision: number;
+            /** State */
+            state: string;
+        };
         /** _Request */
         _Request: {
             /** Expected Revision */
@@ -8888,6 +9101,17 @@ export interface components {
             root_id: string;
             /** Rules Version */
             rules_version: number;
+        };
+        /** _SearchEpisode */
+        _SearchEpisode: {
+            /** Episode */
+            episode: number;
+            /** Media Type */
+            media_type: string;
+            /** Season */
+            season: number;
+            /** Tmdb Id */
+            tmdb_id: number;
         };
         /** _Selection */
         _Selection: {
@@ -9048,91 +9272,8 @@ export interface components {
             /** Truncated */
             truncated: boolean;
         };
-        /** _Verify */
-        _Verify: Record<string, never>;
-        /** _Episode */
-        admin__routes_media_analysis___Episode: {
-            /** Episode */
-            episode: number;
-            /** Season */
-            season: number;
-        };
-        /** AccountView */
-        admin__routes_media_cloud_accounts__AccountView: {
-            /** Binding Id */
-            binding_id: string;
-            /** Credential Revision */
-            credential_revision: number;
-            /** Default Root Id */
-            default_root_id: string;
-            /** Enabled */
-            enabled: boolean;
-            /** Is Default */
-            is_default: boolean;
-            /** Name */
-            name: string;
-            /**
-             * Provider Id
-             * @enum {string}
-             */
-            provider_id: "pan115" | "quark" | "uc" | "cloud189";
-            /** Revision */
-            revision: number;
-            /** State */
-            state: string;
-        };
-        /** AccountView */
-        admin__routes_media_life_monitor__AccountView: {
-            /** Binding Id */
-            binding_id: string;
-            /** Blocked Jobs */
-            blocked_jobs: components["schemas"]["BlockedJob"][];
-            cursor: components["schemas"]["CursorView"] | null;
-            /** Error Code */
-            error_code: string | null;
-            /** Last Poll At Ms */
-            last_poll_at_ms: number | null;
-            /** Pending Count */
-            pending_count: number;
-        };
-        /** TemplateList */
-        admin__routes_media_organization_settings__TemplateList: {
-            /** Items */
-            items: components["schemas"]["NamingTemplate"][];
-            /** Revision */
-            revision: number;
-        };
-        /** _Confirm */
-        admin__routes_media_re0___Confirm: {
-            /** Challenge Id */
-            challenge_id: string;
-            /** Code */
-            code: string;
-            /** Expected Revision */
-            expected_revision: number;
-            /** State */
-            state: string;
-        };
-        /** TemplateList */
-        admin__routes_media_rename_tools__TemplateList: {
-            /** Items */
-            items: components["schemas"]["Template"][];
-            /** Variables */
-            variables: string[];
-        };
-        /** _Episode */
-        admin__routes_media_search___Episode: {
-            /** Episode */
-            episode: number;
-            /** Media Type */
-            media_type: string;
-            /** Season */
-            season: number;
-            /** Tmdb Id */
-            tmdb_id: number;
-        };
-        /** _Confirm */
-        admin__routes_media_telegram___Confirm: {
+        /** _TelegramConfirm */
+        _TelegramConfirm: {
             /** Challenge Id */
             challenge_id: string;
             /**
@@ -9143,50 +9284,8 @@ export interface components {
             /** Expected Revision */
             expected_revision: number;
         };
-        /** ApiResponse[TemplateList] */
-        api__responses__ApiResponse_TemplateList___1: {
-            /** @description 响应数据 */
-            data?: components["schemas"]["admin__routes_media_rename_tools__TemplateList"] | null;
-            /** @description 错误信息 */
-            error?: components["schemas"]["ErrorDetail"] | null;
-            /**
-             * Success
-             * @description 请求是否成功
-             */
-            success: boolean;
-            /**
-             * Timestamp
-             * @description 响应时间戳 (ISO 8601)
-             */
-            timestamp?: string;
-            /**
-             * Trace Id
-             * @description 请求追踪 ID
-             */
-            trace_id?: string | null;
-        };
-        /** ApiResponse[TemplateList] */
-        api__responses__ApiResponse_TemplateList___2: {
-            /** @description 响应数据 */
-            data?: components["schemas"]["admin__routes_media_organization_settings__TemplateList"] | null;
-            /** @description 错误信息 */
-            error?: components["schemas"]["ErrorDetail"] | null;
-            /**
-             * Success
-             * @description 请求是否成功
-             */
-            success: boolean;
-            /**
-             * Timestamp
-             * @description 响应时间戳 (ISO 8601)
-             */
-            timestamp?: string;
-            /**
-             * Trace Id
-             * @description 请求追踪 ID
-             */
-            trace_id?: string | null;
-        };
+        /** _Verify */
+        _Verify: Record<string, never>;
     };
     responses: never;
     parameters: never;

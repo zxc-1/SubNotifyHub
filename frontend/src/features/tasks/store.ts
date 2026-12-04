@@ -549,10 +549,13 @@ function applyEngine<T>(
   state.error = null
 }
 
-/** B2：列表响应带 event_cursor（读列表前的最大 event_id）；取最小的，保证每个列表之后的事件都收得到 */
+/**
+ * B2：列表响应带 event_cursor（读列表前的最大 event_id）；取最小的，保证每个列表之后的事件都收得到。
+ * 合同里是必填，但 B2 之前的后端不给，运行时仍按可能缺失处理。
+ */
 function minCursor(pages: JobPage[]): number | null {
   const cursors = pages
-    .map((p) => (p as JobPage & { event_cursor?: unknown }).event_cursor)
+    .map((p): unknown => p.event_cursor)
     .filter((c): c is number => typeof c === 'number' && Number.isFinite(c))
   return cursors.length > 0 ? Math.min(...cursors) : null
 }

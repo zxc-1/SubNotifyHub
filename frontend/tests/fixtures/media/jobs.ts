@@ -113,6 +113,7 @@ export function makeHealth(overrides: Partial<HealthView> = {}): HealthView {
     scheduler_last_tick_at: T0,
     scheduler_idle_seconds: 3,
     outbox: {},
+    event_cursor: 100,
     ...overrides,
   }
 }
@@ -130,6 +131,7 @@ export function makeRapidTask(overrides: Partial<TaskCenterRapidTask> = {}): Tas
     progress_bytes: 50,
     total_bytes: 100,
     error_code: null,
+    display_name: null,
     ...overrides,
   }
 }
@@ -167,6 +169,43 @@ export function makeSummary(
       items: dedup,
     },
     warnings: [],
+    event_cursor: 100,
+  }
+}
+
+const feature = (available = true) => ({ available, reason: null, actions: [] as string[] })
+
+/** 能力表的全部功能；后端 B7 之后每一项都是必填 */
+export function makeFeatures(
+  overrides: Partial<CapabilitiesView['features']> = {},
+): CapabilitiesView['features'] {
+  return {
+    tasks: { available: true, reason: null, actions: ['manage'] },
+    acquisition: {
+      native_receive: feature(),
+      pan115_offline: feature(),
+      pan115_receive: feature(),
+      rapid: feature(),
+    },
+    automations: feature(),
+    directory_scan: feature(),
+    life_events: feature(),
+    maintenance: feature(),
+    notifications: {
+      ...feature(),
+      supports_images: true,
+      tracked_channels: ['telegram'],
+      unsupported_channels: [],
+    },
+    organization: feature(),
+    playback: feature(),
+    share_playback: feature(),
+    strm: feature(),
+    strm_conversion: feature(),
+    strm_modes: { organized: feature(), raw: feature() },
+    subscriptions: feature(),
+    telegram_commands: feature(),
+    ...overrides,
   }
 }
 
@@ -177,7 +216,7 @@ export function makeCapabilities(overrides: Partial<CapabilitiesView> = {}): Cap
     subscription_backend: 'native',
     backend_instance_id: 'native:test',
     owner_key: 'library:default',
-    features: { tasks: { available: true, reason: null, actions: ['manage'] } },
+    features: makeFeatures(),
     search_sources: {},
     source_providers: ['pan115'],
     target_bindings: [],

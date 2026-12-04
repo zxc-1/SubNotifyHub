@@ -211,12 +211,13 @@ const RAPID_TONES: Record<StatusMeta['tone'], Tone> = {
   skipped: 'neutral',
 }
 
-/** 任务中心的秒传项没有文件名（后端只给网盘、字节数），标题写来源网盘，详情去秒传页看 */
+/** 标题优先用后端给的显示名（文件名或分享标题）；没有时写来源网盘，详情去秒传页看 */
 export function rapidCard(task: TaskCenterRapidTask): ExternalCard {
   const known = task.total_bytes > 0
   const meta = statusMeta(task.native_state)
+  const name = task.display_name?.trim()
   return {
-    title: `${providerLabel(task.provider)}转存`,
+    title: name || `${providerLabel(task.provider)}转存`,
     stateLabel: meta.label,
     tone: RAPID_TONES[meta.tone],
     percent: known ? progressPercent(task.progress_bytes, task.total_bytes) : null,
