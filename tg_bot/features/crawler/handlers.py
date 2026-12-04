@@ -21,6 +21,7 @@ _get_active_plan_draft_for_tg = _plan_draft._get_active_plan_draft_for_tg
 _create_plan_for_tg = _plan_draft._create_plan_for_tg
 _update_plan_for_tg = _plan_draft._update_plan_for_tg
 _run_plan_once_for_tg = _plan_draft._run_plan_once_for_tg
+_wait_run_end_for_tg = _plan_draft._wait_run_end_for_tg
 _format_run_summary_for_tg = _plan_draft._format_run_summary_for_tg
 handle_plan_draft_text = _plan_draft.handle_plan_draft_text
 

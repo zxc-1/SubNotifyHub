@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import socket
+import time
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 from typing import Any
 
@@ -19,7 +22,7 @@ from crawler.db.sqlite import SQLitePool, SQLiteUnavailable, create_sqlite_pool,
 from crawler.pipeline.run_job import next_backoff_sec, run_job
 from crawler.plans.store import get_plan
 from crawler.queue.jobs import mark_done, mark_failed, mark_heartbeat, pick_one_job, pick_one_job_for_run
-from crawler.runs.store import create_run, expedite_retry_waits, find_live_scheduled_run, run_creation_lock, try_finalize_run
+from crawler.runs.store import create_run, expedite_retry_waits, find_live_scheduled_run, get_run, run_creation_lock, try_finalize_run
 from crawler.scheduler.planner import plan_tick
 from web_access.asset_service import get_or_create_asset_service
 from web_access.service import get_or_create_page_service
@@ -181,6 +184,109 @@ async def _try_finalize_run_snapshot(pool: SQLitePool, *, run_id: str, final: bo
                 reason=str(e),
                 exc_info=True,
             )
+
+
+# 立即运行返回时这一轮不一定跑完了：时间上限先到、或剩下的作业被后台 worker 领走。等它跑完时多久查一次，
+# 作业表连续多久没变化就不等了（退避单次最长 640 秒、一个作业抓一页几分钟，30 分钟没动静说明没人在推进）
+_RUN_END_POLL_S = 5.0
+_RUN_END_STALL_S = 1800.0
+_RUN_PROGRESS_KEYS = ("jobs_done", "jobs_failed", "jobs_running", "jobs_pending", "saved")
+
+
+def _summary_dict(value: Any) -> dict[str, Any]:
+    """run 记录里的 summary：SQLite 里是 JSON 文本。"""
+    if isinstance(value, dict):
+        return value
+    try:
+        loaded = json.loads(value) if isinstance(value, str) and value.strip() else {}
+    except ValueError:
+        return {}
+    return loaded if isinstance(loaded, dict) else {}
+
+
+def _run_elapsed_s(started_at: Any, finished_at: Any) -> float | None:
+    """这一轮从开始到结束（没结束就到现在）的秒数；库里不带时区的时间是 UTC。"""
+    start = _parse_run_after(started_at)
+    if start is None:
+        return None
+    end = _parse_run_after(finished_at) or datetime.now(timezone.utc)
+    return round(max(0.0, (end - start).total_seconds()), 3)
+
+
+async def _run_progress(pool: SQLitePool, *, run_id: str, refresh: bool = True) -> dict[str, Any] | None:
+    """这一轮现在的状态和汇总。refresh 时先按作业表刷新汇总（作业全部结束就收尾），再读 run 记录。"""
+    if refresh:
+        await _try_finalize_run_snapshot(pool, run_id=run_id)
+    run = await get_run(pool, run_id)
+    if run is None:
+        return None
+    return {
+        "run_status": str(run.get("status") or ""),
+        "run_summary": _summary_dict(run.get("summary")),
+        "run_duration_s": _run_elapsed_s(run.get("started_at"), run.get("finished_at")),
+    }
+
+
+async def _final_run_progress(pool: SQLitePool, *, run_id: str) -> dict[str, Any]:
+    """立即运行收尾后这一轮的真实状态（run_status 为 running 表示还有作业没跑完）；读失败时不带这几个字段。"""
+    await _try_finalize_run_snapshot(pool, run_id=run_id, final=True)
+    try:
+        return await _run_progress(pool, run_id=run_id, refresh=False) or {}
+    except Exception as exc:
+        biz.warn(
+            "⚠️ 立即运行结束后读取这一轮的汇总失败：结果里只有立即执行这部分的数字。建议：检查 SQLite 连接，到任务页看这一轮的结果。",
+            run_id=run_id,
+            exc=exc,
+        )
+        return {}
+
+
+async def _report_run_progress(on_progress: Callable[[dict[str, Any]], Awaitable[None]] | None, progress: dict[str, Any], *, run_id: str) -> None:
+    if on_progress is None:
+        return
+    try:
+        await on_progress(progress)
+    except Exception as exc:
+        biz.warn_once(
+            "⚠️ 等立即运行跑完时更新进度失败：已忽略，继续等这一轮跑完。建议：查看错误字段。",
+            key=f"run_end_progress:{type(exc).__name__}",
+            run_id=run_id,
+            exc=exc,
+        )
+
+
+async def wait_for_run_end(
+    app_state: Any | None,
+    *,
+    run_id: str,
+    on_progress: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
+    poll_s: float = _RUN_END_POLL_S,
+    stall_s: float = _RUN_END_STALL_S,
+) -> dict[str, Any]:
+    """等立即运行没跑完的那一轮被后台 worker 跑完。
+
+    返回最新的 run_status / run_summary / run_duration_s，外加 wait_result：finished（跑完了）、
+    no_workers（本进程没有在跑的采集 worker，剩下的作业没人领，不等）、stalled（连续 stall_s 秒作业表没变化）、
+    missing（run 记录没了）。还在等的每一轮都把最新状态交给 on_progress；它出错只记告警。
+    """
+    pool = await ensure_pool(app_state)
+    last_key: tuple[int, ...] | None = None
+    last_change = time.monotonic()
+    while True:
+        progress = await _run_progress(pool, run_id=run_id)
+        if progress is None:
+            return {"wait_result": "missing"}
+        if progress["run_status"] != "running":
+            return {**progress, "wait_result": "finished"}
+        if not _queue_workers_active(app_state, load_crawler_config()):
+            return {**progress, "wait_result": "no_workers"}
+        key = tuple(int(progress["run_summary"].get(k) or 0) for k in _RUN_PROGRESS_KEYS)
+        if key != last_key:
+            last_key, last_change = key, time.monotonic()
+        elif time.monotonic() - last_change >= stall_s:
+            return {**progress, "wait_result": "stalled"}
+        await _report_run_progress(on_progress, progress, run_id=run_id)
+        await asyncio.sleep(poll_s)
 
 
 async def _ensure_crawler_plan_keywords_column(pool: SQLitePool) -> None:
@@ -693,7 +799,8 @@ async def _run_plan_once_unlocked(app_state: Any | None = None, *, plan_id: str)
             stop_reason=stop_reason,
         )
 
-        await _try_finalize_run_snapshot(pool, run_id=run_id, final=True)
+        # processed 只是这里亲手跑完的作业数：其余作业可能被后台 worker 领走、还在跑，结果要看 run 本身
+        progress = await _final_run_progress(pool, run_id=run_id)
 
         return {
             "ok": True,
@@ -706,4 +813,5 @@ async def _run_plan_once_unlocked(app_state: Any | None = None, *, plan_id: str)
             "max_seconds": max_seconds,
             "stop_reason": stop_reason,
             "duration_s": round(asyncio.get_event_loop().time() - start_ts, 3),
+            **progress,
         }

@@ -76,18 +76,6 @@ async def _close_client_best_effort(client: Any) -> None:
         return
 
 
-def _join_values(values: Any, *, empty: str = "") -> str:
-    out = [str(x).strip() for x in (values or []) if str(x).strip()]
-    return ", ".join(out) if out else empty
-
-
-def _int_value(value: Any, *, default: int = 0) -> int:
-    try:
-        return int(value or 0)
-    except (TypeError, ValueError, OverflowError):
-        return int(default)
-
-
 async def _get_plan_for_run_notification(app_state: Any, plan_id: str) -> dict[str, Any] | None:
     from crawler import runtime as crawler_runtime
     from crawler.plans.store import get_plan
@@ -97,33 +85,46 @@ async def _get_plan_for_run_notification(app_state: Any, plan_id: str) -> dict[s
 
 
 def _format_crawl_notification_summary(result: dict[str, Any], plan: dict[str, Any] | None) -> dict[str, Any]:
-    plan = plan or {}
-    sources = [str(x).strip() for x in (plan.get("sources") or []) if str(x).strip()]
-    sections = plan.get("sections") if isinstance(plan.get("sections"), dict) else {}
-    section_lines: list[str] = []
-    for source in sources:
-        values = sections.get(source) if isinstance(sections, dict) else []
-        section_lines.append(f"- {source}：{_join_values(values, empty='默认')}")
+    from crawler.notify import build_crawl_report
 
-    run_id = str(result.get("run_id") or "").strip()
-    stop_reason = str(result.get("stop_reason") or "").strip()
-    plan_name = str(plan.get("name") or "").strip()
-    tail_parts = [
-        f"plan={plan_name}" if plan_name else "",
-        f"run_id={run_id}" if run_id else "",
-        f"stop={stop_reason}" if stop_reason else "",
-    ]
+    return build_crawl_report(result, plan, plan_name_in_tail=True)
 
-    return {
-        "sources": _join_values(sources),
-        "duration": result.get("duration_s", result.get("duration", 0)),
-        "new": _int_value(result.get("new", result.get("processed", 0))),
-        "updated": _int_value(result.get("updated", 0)),
-        "skipped": _int_value(result.get("skipped", 0)),
-        "failed": _int_value(result.get("failed", 0)),
-        "section_rows": "\n".join(section_lines) if section_lines else "暂无板块统计",
-        "tail_hint": " / ".join(x for x in tail_parts if x),
-    }
+
+async def _notify_after_run_ends(app_state: Any, result: dict[str, Any]) -> None:
+    """立即运行返回时这一轮还没跑完：等后台 worker 跑完剩下的作业再发「采集完成」，数字取整轮的汇总。"""
+    from crawler import runtime as crawler_runtime
+
+    run_id = str(result.get("run_id") or "")
+    try:
+        final = await crawler_runtime.wait_for_run_end(app_state, run_id=run_id)
+    except Exception as exc:
+        biz.warn(
+            "⚠️ 等立即运行的这一轮跑完时出错：采集完成通知按当前进度发出。建议：查看错误字段，到任务页看这一轮的结果。",
+            run_id=run_id,
+            exc=exc,
+            exc_info=True,
+        )
+        final = {}
+    await _notify_crawl_run_finished_best_effort(app_state, {**result, **final})
+
+
+async def _notify_when_run_ends(app_state: Any, result: dict[str, Any]) -> None:
+    """跑完了马上发通知；还没跑完就放到后台等，接口照常立刻返回（等多久取决于剩下的作业）。"""
+    if str(result.get("run_status") or "") != "running":
+        await _notify_crawl_run_finished_best_effort(app_state, result)
+        return
+    from core.task_registry import create_task_logged
+    from ports.task_registry import get_task_registry_optional
+
+    name = f"crawler_run_notify:{result.get('run_id') or ''}"
+    reg = get_task_registry_optional()
+    if reg is not None:
+        try:
+            await reg.create_task(_notify_after_run_ends(app_state, result), name=name)
+            return
+        except Exception as exc:
+            biz.warn("⚠️ 登记后台任务失败（可能正在停服）：改为直接起任务，等这一轮跑完再发采集完成通知。", run_id=result.get("run_id"), exc=exc)
+    create_task_logged(_notify_after_run_ends(app_state, result), name=name, log=biz)
 
 
 async def _notify_crawl_run_finished_best_effort(app_state: Any, result: dict[str, Any]) -> None:
@@ -160,7 +161,7 @@ class CrawlerRunService:
                 biz.step("收到请求：对单个计划立即执行一次(PR2)")
                 result = await crawler_runtime.run_plan_once(request.app.state, plan_id=str(plan_id))
                 biz.ok("✅ 已完成：计划已执行一次(PR2)", plan_id=str(plan_id), run_id=str(result.get("run_id") or ""))
-                await _notify_crawl_run_finished_best_effort(request.app.state, result)
+                await _notify_when_run_ends(request.app.state, result)
                 return self.context.resp_ok(result)
             except HTTPException:
                 raise
