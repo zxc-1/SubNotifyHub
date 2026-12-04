@@ -6,6 +6,8 @@ export class ApiError extends Error {
     public readonly status: number,
     public readonly code?: string,
     public readonly details?: unknown,
+    /** 错误响应 envelope 的 trace_id，排查问题时给用户复制 */
+    public readonly traceId?: string,
   ) {
     super(message)
     this.name = 'ApiError'
@@ -80,5 +82,5 @@ export async function parseErrorResponse(res: Response): Promise<ApiError> {
   const details = envelopeError && 'details' in envelopeError ? envelopeError.details : body
 
   if (res.status === 401) return new UnauthorizedError(msg)
-  return new ApiError(msg, res.status, code, details)
+  return new ApiError(msg, res.status, code, details, text(obj?.trace_id))
 }
