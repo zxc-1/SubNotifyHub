@@ -378,11 +378,15 @@ MediaHelp 网页功能的新位置：
 - 对真后端联调（手动，不进 CI）：Codex 工作树的后端起在 18051、用临时库，前端 Vite 起在 5183，不占日常开发用的 18001 和 5173。临时数据目录里没有真实凭据，只要当前 shell 没导出相关环境变量，就不会碰网盘、Emby 和 Telegram；能力表会显示「未配置」，正好用来看空状态和错误处理，已配置状态看夹具（或等 B12）。初始管理员密码写在数据目录的 `.admin_init_password`。
 
   ```bash
-  D=$(mktemp -d) && mkdir -p $D/strm && cd /Users/dala/.codex/worktrees/fdcc/SubNotifyHub && PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. .venv/bin/python3.12 -m tools.media_workflows_migrate apply --db $D/runtime.db && PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. .venv/bin/python3.12 -m tools.media_workflows_secrets init --db $D/runtime.db && DATA_FALLBACK_ROOT=$D MEDIA_WORKFLOWS_ENABLED=true MEDIA_SUBSCRIPTION_BACKEND=native MEDIA_WORKFLOWS_DB_PATH=$D/runtime.db MEDIA_STRM_ALLOWED_ROOTS=$D/strm TG_BOT_INBOUND_ENABLED=false PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. .venv/bin/python3.12 -m uvicorn app:app --host 127.0.0.1 --port 18051
+  D=$(mktemp -d) && mkdir -p $D/strm && cd /Users/dala/.codex/worktrees/fdcc/SubNotifyHub && PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. .venv/bin/python3.12 -m tools.media_workflows_migrate apply --db $D/runtime.db && PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. .venv/bin/python3.12 -m tools.media_workflows_secrets init --db $D/runtime.db && DATA_FALLBACK_ROOT=$D MEDIA_WORKFLOWS_ENABLED=true MEDIA_SUBSCRIPTION_BACKEND=native MEDIA_WORKFLOWS_DB_PATH=$D/runtime.db MEDIA_STRM_ALLOWED_ROOTS="[\"$D/strm\"]" TG_BOT_INBOUND_ENABLED=false PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. .venv/bin/python3.12 -m uvicorn app:app --host 127.0.0.1 --port 18051
   ```
 
+  列表类的环境变量（如 `MEDIA_STRM_ALLOWED_ROOTS`）要写成 JSON 数组。写成普通路径时配置加载失败，后端进入救援模式（`APP_ROLE=api`），启动预检随即拒绝启动。首次登录会要求改密码。
+
+  前端还没合进 main 时，在前端工作树（`.worktrees/native-media-frontend/frontend`）里起：
+
   ```bash
-  cd /Users/dala/Desktop/项目/SubNotifyHub/frontend && VITE_BACKEND_URL=http://127.0.0.1:18051 pnpm dev --port 5183 --strictPort
+  cd /Users/dala/Desktop/项目/SubNotifyHub/.worktrees/native-media-frontend/frontend && VITE_BACKEND_URL=http://127.0.0.1:18051 pnpm dev --port 5183 --strictPort
   ```
 
 - 控件核对：P1～P4 每期对照文首列出的控件矩阵逐项打勾，矩阵里有、界面上没有的要写明原因。
