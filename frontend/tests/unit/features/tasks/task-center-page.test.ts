@@ -21,6 +21,7 @@ vi.mock('@/stores/mediaCapabilities', () => ({ useMediaCapabilities: () => useFa
 
 const board = reactive({
   attention: [] as JobView[],
+  attentionExternal: [] as ReturnType<typeof makeRapidTask>[],
   running: [] as JobView[],
   rapid: [] as ReturnType<typeof makeRapidTask>[],
   dedup: [] as never[],
@@ -106,6 +107,7 @@ describe('任务中心页面', () => {
     vi.clearAllMocks()
     Object.assign(caps, { status: 'available', available: true, reason: null })
     board.attention = []
+    board.attentionExternal = []
     board.running = []
     board.rapid = []
     tasksState.streamState.degraded = false
@@ -206,6 +208,24 @@ describe('任务中心页面', () => {
     await w.find('[data-engine="rapid"] [data-action="cancel"]').trigger('click')
     await flushPromises()
     expect(tasks.externalAction).not.toHaveBeenCalled()
+  })
+
+  it('需要处理里列出失败的秒传任务，点「重试」走任务中心的跨引擎重试', async () => {
+    const failed = makeRapidTask({
+      task_id: 'r-fail',
+      native_state: 'failed',
+      actions: { cancel: false, retry: true },
+    })
+    board.attentionExternal = [failed]
+    tasks.externalAction.mockResolvedValue({ task_id: 'r-fail' })
+    const w = await mountPage()
+    const card = w.find('[data-section="attention"] [data-task="r-fail"]')
+    expect(card.exists()).toBe(true)
+    expect(w.find('[data-section="attention"] .m-count').text()).toBe('1')
+    await card.find('[data-action="retry"]').trigger('click')
+    await flushPromises()
+    expect(tasks.externalAction).toHaveBeenCalledWith('rapid', failed, 'retry')
+    expect(toast.success).toHaveBeenCalled()
   })
 
   it('「确认后继续」要填原因，取消输入不提交', async () => {

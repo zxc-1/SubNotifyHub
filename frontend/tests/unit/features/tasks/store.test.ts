@@ -164,6 +164,33 @@ describe('任务中心 store', () => {
     expect(store.health?.queue_revision).toBe(7)
   })
 
+  it('秒传、去重失败且能重试的任务进「需要处理」；超过 72 小时的和还在跑的不进', async () => {
+    serve({})
+    const failedRapid = makeRapidTask({
+      task_id: 'r-fail',
+      native_state: 'failed',
+      actions: { cancel: false, retry: true },
+      updated_at: '2026-12-04T10:00:00Z',
+    })
+    const oldRapid = makeRapidTask({
+      task_id: 'r-old',
+      native_state: 'failed',
+      actions: { cancel: false, retry: true },
+      updated_at: '2026-11-20T10:00:00Z',
+    })
+    const failedScan = makeDedupTask({
+      task_id: 'd-fail',
+      native_state: 'failed',
+      actions: { cancel: false, retry: true },
+      completed_at: '2026-12-04T11:00:00Z',
+    })
+    serveEngines([makeRapidTask(), failedRapid, oldRapid], [failedScan])
+    const store = useTasksStore()
+    await store.loadBoard()
+    expect(store.lanes.attentionExternal.map((t) => t.task_id)).toEqual(['d-fail', 'r-fail'])
+    expect(store.lanes.rapid.map((t) => t.task_id)).toEqual(['rapid_1'])
+  })
+
   it('有任务离开或进入排队后重读排队视图，位置换成新的 queue_position', async () => {
     const queued = (id: string, position: number, created: string) =>
       makeJob({

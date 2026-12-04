@@ -74,6 +74,14 @@ describe('ExternalTaskCard', () => {
     expect(wrapper.emitted('cancel')).toEqual([[task]])
   })
 
+  it('失败了能重试的给「重试」，不给取消', async () => {
+    const task = makeRapidTask({ native_state: 'failed', actions: { cancel: false, retry: true } })
+    const wrapper = mount(ExternalTaskCard, { props: { task }, global })
+    expect(wrapper.find('[data-action="cancel"]').exists()).toBe(false)
+    await wrapper.find('[data-action="retry"]').trigger('click')
+    expect(wrapper.emitted('retry')).toEqual([[task]])
+  })
+
   it('去重卡：链到重复清理页；不能取消时没有按钮', () => {
     const task = makeDedupTask({ actions: { cancel: false, retry: false } })
     const wrapper = mount(ExternalTaskCard, { props: { task }, global })

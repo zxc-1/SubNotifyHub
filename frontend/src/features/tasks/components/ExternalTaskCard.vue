@@ -9,7 +9,7 @@ import { dedupCard, rapidCard } from '../taskView'
 type ExternalTask = TaskCenterRapidTask | TaskCenterDedupTask
 
 const props = defineProps<{ task: ExternalTask; busy?: boolean }>()
-const emit = defineEmits<{ cancel: [task: ExternalTask] }>()
+const emit = defineEmits<{ cancel: [task: ExternalTask]; retry: [task: ExternalTask] }>()
 
 // task.engine 是后端给的判别字段
 const view = computed(() =>
@@ -43,6 +43,16 @@ const link = computed(() =>
         @click="emit('cancel', task)"
       >
         取消
+      </button>
+      <button
+        v-else-if="task.actions.retry"
+        type="button"
+        class="m-btn m-btn-sm m-btn-primary"
+        data-action="retry"
+        :disabled="busy"
+        @click="emit('retry', task)"
+      >
+        重试
       </button>
     </div>
   </article>

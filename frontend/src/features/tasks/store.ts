@@ -138,6 +138,11 @@ export const useTasksStore = defineStore('tasks', () => {
 
   const lanes = computed(() => ({
     attention: board.value.attention,
+    // 秒传、去重失败了能重试的，和媒体任务一样 72 小时内留在「需要处理」；新近的排前面
+    attentionExternal: [...dedupState.items, ...rapidState.items]
+      .filter((task) => task.actions.retry && !task.actions.cancel)
+      .filter((task) => clock.value - externalTime(task) <= ATTENTION_WINDOW_MS)
+      .sort((a, b) => externalTime(b) - externalTime(a)) as ExternalTask[],
     running: board.value.running,
     rapid: rapidState.items.filter((task) => task.actions.cancel),
     dedup: dedupState.items.filter((task) => task.actions.cancel),
@@ -606,6 +611,12 @@ function ts(value: string | null | undefined): number {
 }
 
 /** 已结束的失败、部分完成超过 72 小时就只留在历史里；时间读不出来时宁可留着 */
+/** 秒传按最后更新时间；去重扫描没有更新时间，按结束、开始、创建时间里有的那个 */
+function externalTime(task: TaskCenterRapidTask | TaskCenterDedupTask): number {
+  if (task.engine === 'rapid') return ts(task.updated_at)
+  return ts(task.completed_at ?? task.started_at ?? task.created_at)
+}
+
 function expired(job: JobView, now: number): boolean {
   if (!isTerminal(job.state)) return false
   const at = Date.parse(job.finished_at ?? job.updated_at)

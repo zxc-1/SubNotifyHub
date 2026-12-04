@@ -67,6 +67,9 @@ watch(
 )
 onBeforeUnmount(() => store.stop())
 
+const attentionCount = computed(
+  () => store.lanes.attention.length + store.lanes.attentionExternal.length,
+)
 const runningCount = computed(
   () => store.lanes.running.length + store.lanes.rapid.length + store.lanes.dedup.length,
 )
@@ -137,6 +140,11 @@ async function onAct(job: JobView, action: CardAction): Promise<void> {
     return
   }
   open(job)
+}
+
+function onExternalRetry(task: ExternalTask): Promise<void> {
+  const label = task.engine === 'rapid' ? '重试秒传' : '重新扫描'
+  return perform(label, task.task_id, () => store.externalAction(task.engine, task, 'retry'))
 }
 
 async function onExternalCancel(task: ExternalTask): Promise<void> {
@@ -256,9 +264,9 @@ async function onCleanup(): Promise<void> {
         <template v-if="store.loaded">
           <section class="tc-section" data-section="attention">
             <h2 class="m-section-title">
-              需要处理<span class="m-count m-num">{{ store.lanes.attention.length }}</span>
+              需要处理<span class="m-count m-num">{{ attentionCount }}</span>
             </h2>
-            <div v-if="store.lanes.attention.length > 0" class="tc-grid">
+            <div v-if="attentionCount > 0" class="tc-grid">
               <JobCard
                 v-for="job in store.lanes.attention"
                 :key="job.job_id"
@@ -268,6 +276,13 @@ async function onCleanup(): Promise<void> {
                 :now="store.now"
                 @open="open"
                 @act="onAct"
+              />
+              <ExternalTaskCard
+                v-for="task in store.lanes.attentionExternal"
+                :key="`${task.engine}:${task.task_id}`"
+                :task="task"
+                :busy="busy.has(task.task_id)"
+                @retry="onExternalRetry"
               />
             </div>
             <p v-else class="tc-empty m-card">没有需要处理的任务</p>
