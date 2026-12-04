@@ -213,10 +213,10 @@ async def emby_webhook(request: Request) -> JSONResponse:
 
 @router.post("/cd2/task")
 async def cd2_task_webhook(request: Request) -> JSONResponse:
-    """CD2 task status webhook (optional).
+    """Task status callback for user scripts (optional).
 
-    This endpoint is safe to leave enabled even if CD2 doesn't support callbacks.
-    If you configure a secret, you can require it via header `X-CD2-Token` or query `token`.
+    CloudDrive2 never calls this itself; task status comes from the background poller. A callback must carry the
+    configured secret via header `X-CD2-Token` or query `token`; with no secret configured every call gets 403.
     Payload best-effort supports:
       {task_id|id, status|state, progress, error|message, result_paths}
     """
@@ -264,14 +264,19 @@ async def parse_webhook_request(request: Request) -> Cd2WebhookContext | JSONRes
         )
         return error_response(ErrorCodes.CONTEXT_NOT_READY, "crawler_config_not_ready", status_code=503)
 
-    if secret:
-        token = (request.headers.get("X-CD2-Token") or request.query_params.get("token") or "").strip()
-        if not secret_matches(token, secret):
-            biz.warn(
-                "⚠️ CD2 Webhook 已拒绝：token 校验失败，当前请求不会更新本地任务。建议检查 X-CD2-Token 或 token 参数是否与配置一致。",
-                reason="cd2_token_mismatch",
-            )
-            return error_response(ErrorCodes.FORBIDDEN, "forbidden", status_code=403)
+    if not secret:
+        biz.warn(
+            "⚠️ CD2 Webhook 已拒绝：未配置回调 Secret，不接受未鉴权的回调；任务状态仍由后台轮询更新。建议：需要回调时在配置页 CD2 面板设置回调 Secret。",
+            reason="cd2_secret_not_configured",
+        )
+        return error_response(ErrorCodes.FORBIDDEN, "webhook_secret_not_configured", status_code=403)
+    token = (request.headers.get("X-CD2-Token") or request.query_params.get("token") or "").strip()
+    if not secret_matches(token, secret):
+        biz.warn(
+            "⚠️ CD2 Webhook 已拒绝：token 校验失败，当前请求不会更新本地任务。建议检查 X-CD2-Token 或 token 参数是否与配置一致。",
+            reason="cd2_token_mismatch",
+        )
+        return error_response(ErrorCodes.FORBIDDEN, "forbidden", status_code=403)
 
     try:
         payload = await request.json()

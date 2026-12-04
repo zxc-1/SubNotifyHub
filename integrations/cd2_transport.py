@@ -1,14 +1,14 @@
 from __future__ import annotations
 
 import asyncio
-import inspect
 from typing import Any
 
 from integrations import cd2_client as core
 
-# 两个超时都只约束单次 RPC：连通性测试读首包、CloudAPI 登录取 Token。
+# 都只约束单次 RPC：连通性测试读首包、CloudAPI 登录取 Token、提交/查询/建目录这类普通调用。
 PROBE_TIMEOUT_SEC = 10.0
 LOGIN_TIMEOUT_SEC = 10.0
+RPC_TIMEOUT_SEC = 30.0
 
 
 def _resolve_mode(cfg: core.Cd2Config) -> str:
@@ -96,28 +96,10 @@ def _normalize_grpc_addr(cfg: core.Cd2Config) -> str:
     return addr
 
 
-def _build_grpc_stubs(pb2_grpc: Any, channel: Any) -> dict[str, Any]:
-    stubs: dict[str, Any] = {}
-    for attr in dir(pb2_grpc):
-        if not attr.endswith("Stub"):
-            continue
-        cls = getattr(pb2_grpc, attr, None)
-        if cls is None:
-            continue
-        try:
-            stubs[attr] = cls(channel)
-        except Exception:
-            continue
-    if stubs:
-        return stubs
-    return {"CloudDriveFileSrvStub": pb2_grpc.CloudDriveFileSrvStub(channel)}
-
-
 def connect_client(client: Any) -> Any:
     clouddrive = core._ensure_dep()
     cfg = client.cfg
-    mode = _resolve_mode(cfg)
-    if mode == "cloudapi":
+    if _resolve_mode(cfg) == "cloudapi":
         # 登录成功后才挂到 client 上，避免半连接（无 Token）的客户端被后续调用复用。
         client._client = _open_cloudapi_client(cfg, clouddrive)
         return client._client
@@ -133,55 +115,18 @@ def connect_client(client: Any) -> Any:
 
     channel = grpc.insecure_channel(_normalize_grpc_addr(cfg))
     client._grpc_channel = channel
-    client._client = (_build_grpc_stubs(pb2_grpc, channel), _pb2, core._grpc_metadata(cfg))
+    client._client = (pb2_grpc.CloudDriveFileSrvStub(channel), core._grpc_metadata(cfg))
     return client._client
 
 
-async def _call_cloudapi_rpc(client: Any, rpc_name: str, req: Any | None) -> Any:
-    fn = getattr(client._client, rpc_name, None)
-    if fn is None:
-        raise AttributeError(rpc_name)
-    try:
-        sig = inspect.signature(fn)
-        supports_async = "async_" in sig.parameters or any(param.kind == inspect.Parameter.VAR_KEYWORD for param in sig.parameters.values())
-    except (TypeError, ValueError):
-        supports_async = True
-    if supports_async:
-        result = fn(async_=True) if req is None else fn(req, async_=True)  # type: ignore[misc]
-    else:
-        result = fn() if req is None else fn(req)  # type: ignore[misc]
-    if inspect.isawaitable(result):
-        return await result
-    return result
-
-
-def _find_grpc_callable(stubs: dict[str, Any], rpc_name: str) -> Any:
-    for _stub_name, stub in (stubs or {}).items():
-        fn = getattr(stub, rpc_name, None)
-        if fn is not None:
-            return fn
-    raise AttributeError(rpc_name)
-
-
-async def _call_grpc_rpc(client: Any, rpc_name: str, req: Any | None) -> Any:
-    stubs, _pb2, metadata = client._client  # type: ignore[misc]
-    fn = _find_grpc_callable(stubs, rpc_name)
-    loop = asyncio.get_running_loop()
-    return await loop.run_in_executor(
-        None,
-        lambda: fn(req, metadata=metadata) if req is not None else fn(metadata=metadata),
-    )
-
-
-def _probe_target(client: Any) -> tuple[Any, Any, list[tuple[str, str]], str]:
-    """Return (GetSubFiles, pb2, metadata, addr) for the connected client."""
+def _rpc_target(client: Any) -> tuple[Any, list[tuple[str, str]], str]:
+    """Return (stub, metadata, addr): both modes call the same CloudDriveFileSrv stub, only the auth differs."""
 
     if _resolve_mode(client.cfg) == "cloudapi":
         cli = client._client
-        pb2, _pb2_grpc = core._get_pb2()
-        return cli.stub.GetSubFiles, pb2, list(cli.metadata), str(client.cfg.base_url or "")
-    stubs, pb2, metadata = client._client  # type: ignore[misc]
-    return _find_grpc_callable(stubs, "GetSubFiles"), pb2, metadata, _normalize_grpc_addr(client.cfg)
+        return cli.stub, list(cli.metadata), str(client.cfg.base_url or "")
+    stub, metadata = client._client  # type: ignore[misc]
+    return stub, list(metadata), _normalize_grpc_addr(client.cfg)
 
 
 def _first_reply(call: Any) -> Any:
@@ -200,20 +145,29 @@ async def probe_root(client: Any, path: str = "/") -> dict[str, Any]:
 
     await client.aconnect()
     target = core.normalize_path(path)
-    get_sub_files, pb2, metadata, addr = _probe_target(client)
+    stub, metadata, addr = _rpc_target(client)
+    pb2, _pb2_grpc = core._get_pb2()
     timeout = PROBE_TIMEOUT_SEC
     req = pb2.ListSubFileRequest(path=target)
     try:
-        await asyncio.to_thread(lambda: _first_reply(get_sub_files(req, metadata=metadata, timeout=timeout)))
+        await asyncio.to_thread(lambda: _first_reply(stub.GetSubFiles(req, metadata=metadata, timeout=timeout)))
     except grpc.RpcError as exc:
         reason = _describe_rpc_error(exc, mode=_resolve_mode(client.cfg), addr=addr, timeout=timeout, path=target)
         raise core.Cd2Error(reason) from exc
     return {"ok": True, "path": target}
 
 
-async def call_rpc(client: Any, rpc_name: str, req: Any | None) -> Any:
+async def call_rpc(client: Any, rpc_name: str, req: Any) -> Any:
+    """Call one unary RPC in a worker thread with a timeout; gRPC failures become Cd2RpcError with a readable reason."""
+
+    import grpc  # type: ignore
+
     await client.aconnect()
-    mode = _resolve_mode(client.cfg)
-    if mode == "cloudapi":
-        return await _call_cloudapi_rpc(client, rpc_name, req)
-    return await _call_grpc_rpc(client, rpc_name, req)
+    stub, metadata, addr = _rpc_target(client)
+    fn = getattr(stub, rpc_name)
+    timeout = RPC_TIMEOUT_SEC
+    try:
+        return await asyncio.to_thread(fn, req, metadata=metadata, timeout=timeout)
+    except grpc.RpcError as exc:
+        reason = _describe_rpc_error(exc, mode=_resolve_mode(client.cfg), addr=addr, timeout=timeout)
+        raise core.Cd2RpcError(f"{rpc_name} 失败：{reason}", code=_rpc_error_code_name(exc)) from exc
