@@ -16,8 +16,8 @@
 
 ## 对后端接口的假设（后端落地后核对）
 
-- B2：列表响应带 `data.event_cursor`（整数，读列表之前的最大 event_id）。拿不到时退回：不带游标连接，丢弃 `created_at` 早于连接时刻的事件，控制台警告一次。B1 落地后这条退路自然无害。
-- B6：先按单值实现，「需要处理」发三次请求；后端支持逗号分隔后改成一次。
+- B2：列表响应带 `data.event_cursor`（整数，读列表之前的最大 event_id）。拿不到时退回：不带游标连接，丢弃 `created_at` 早于连接时刻的事件，控制台警告一次。B1 落地后这条退路自然无害。（12-05 联调确认 B1、B2 都有了，退路在 c435cbf0 去掉。）
+- B6：先按单值实现，「需要处理」发三次请求；后端支持逗号分隔后改成一次。（12-05 联调确认已支持，0f09c996 合成一次。）
 - B5：`task_name` 是 kind 原文时，前端用自己的中文名表兜底。
 - B7：P0 只用 `features.tasks`。
 - `PATCH /config` 是深合并（`services/media_workflows/stores/config.py` 的 `_merge`），字典里的键删不掉。任务超时的按类型覆盖只能改值，「恢复默认」是写回默认值。
@@ -166,6 +166,22 @@
 | T13 | 51faad3a | `dashboard/media-backend-card` 导入失败，之后 1 失败；`page-ready` 1 失败 | 6 通过；dashboard 20 通过 |
 | T14 | b9449de8 | — | e2e：tasks + nav-native 9 通过，全量 92 通过 |
 | T15 | 770babcc、3a97ca50 | 截图自查后补的用例：`job-drawer` 2 失败；`board-components` / `shared-components` / `task-view` 3 失败；`history-deliveries` 去掉类名绑定后 1 失败（变异检查） | 10、28、6 通过 |
+| T16 | cdab23df | `task-view` 1 失败（秒传卡标题用 `display_name`） | features、api、stores、components 163 个文件 1965 通过 |
+| T17 | d8e6c38b | `board-components` 1、`store` 1 失败 | tasks 目录 79 通过 |
+| T18 | c1f6a1b7 | tasks 目录 4 个文件 6 失败 | 84 通过 |
+| T19 | e839a660 | tasks 目录 3 个文件 4 失败 | 87 通过 |
+| T20 | 80642346 | `receipt` 导入失败；`task-center-page` 2、`job-drawer` 1 失败 | receipt 3、page 9；tasks + media 15 个文件 149 通过 |
+| T21 | 13ebb773 | `pending-writes-bar` 导入失败 | 连同 media-request 14 通过；挂进外壳后 auth、crawler 三个外壳测试 128 通过；media + api + tasks 24 个文件 230 通过 |
+| T22 | d1717ea9 | `job-drawer` 2 失败 | 15 通过 |
+| T23 | 36b175e3 | tasks 目录 3 个文件 3 失败 | 94 通过 |
+| T24 | 1e040adf | `media-backend-card` 3 失败 | dashboard 23 通过 |
+| T25 | 20b58ae9 | 没先跑 RED（见下）；变异检查：拿掉 TopBar、MediaShell 的接线后 `top-bar-nav`、`media-shell` 2 失败 | 还原后 15 通过；media + components 130 通过 |
+| T26 | b53b0d98 | 分三轮：`media-errors` 2 失败、`media-cooldown` 导入失败；store、任务卡、设置表单 3 失败；其余 6 个组件 6 失败 | api 81；tasks + media + api 26 个文件 252 通过 |
+| T27 · 合并请求 | 0f09c996 | `store` 3 失败 | tasks 102 通过 |
+| T27 · 历史搜索 | 8555139d | `history-deliveries` 1 失败 | tasks 103 通过 |
+| T27 · 超时键 | c80ec9e7 | `task-settings`、`task-settings-form` 2 失败 | tasks 105 通过 |
+| 推送前 · e2e 断言 | 8352d8b4 | 全量 e2e 1 失败（夹具有执行中任务，「任务」多了读屏文字） | nav-native 3、全量 98 通过 |
+| T27 · 去掉退路 | c435cbf0 | `media-events` 1 失败（本机时钟快 10 秒时丢了刚发生的事件） | api + tasks + media 26 个文件 255 通过 |
 
 T15 收尾（12-05）：`pnpm lint`、`pnpm typecheck` rc=0；`vitest run --coverage` 180 个文件 1985 通过，覆盖率语句 84.29%、分支 75.16%、函数 85.51%、行 86.2%（阈值 60）；`pnpm build` 通过；e2e 用 4183 端口临时配置、`VITE_BACKEND_URL=http://127.0.0.1:9`，chromium + mobile-chrome 92 通过（另 2 个是截图临时用例，已删）。
 
@@ -173,15 +189,26 @@ T15 收尾（12-05）：`pnpm lint`、`pnpm typecheck` rc=0；`vitest run --cove
 
 截图自查（桌面 1440×1000、手机 390×844，各页加拼图）改了五处，在 3a97ca50：抽屉显示阶段和进度；没有事件时写「还没有事件」；设置页吸底保存条加玻璃底；投递「结果未知」改琥珀色；秒传、去重卡改用和媒体卡同一种状态标签。左上角 logo 破图是假后端没有图片接口，不是问题。
 
+T27 联调（12-05）：后端是 Codex 工作树的未提交代码，起在 18051、用临时库；前端从本工作树起 Vite 在 5183。没往 Codex 工作树写东西（按文件修改时间核对过，期间改动的文件都是 Codex 线程自己在改）。
+- 接口：登录和首次强制改密、能力表、`/health`、`/config`、`/task-center/{rapid,dedup}`、`/jobs` 四个视图、多状态和未知状态 422、`q`、`/deliveries`、`PATCH /queue`（暂停、同键重放、旧 revision 回 409、恢复）、`cleanup-zombies`、事件流。列表都带 `event_cursor`（B2）；库里有 15 条事件时 `after_event_id=0` 能全部读到，不带游标一条也不重放（B1）。
+- 界面（Playwright 脚本，不进 CI）：首页卡片、调度台、暂停和恢复领取、清理确认、历史搜索、投递记录、设置都正常，没有 4xx、5xx 和页面报错；只剩离开首页、整页跳转时浏览器自己取消的请求。
+- 造不出真实任务：维护任务不选目标时运行回 422，临时库里也没有网盘账号。任务卡、详情、取消、重试的流程仍只有夹具验证。
+- 联调发现并修了：B6 已可用，调度台列表请求从 9 个减到 4 个（0f09c996）；`/jobs` 有了 `q`，历史表加搜索（8555139d）；设置里 `kind.mode` 形式的超时键显示成英文（c80ec9e7）；设计第 8 节的命令里列表变量要写 JSON（334e93d5）；无游标退路去掉（c435cbf0）。
+
+12-05 推送前全量验证（c435cbf0）：`pnpm lint`、`pnpm typecheck` rc=0；`vitest run --coverage` 187 个文件 2117 通过，覆盖率语句 85.32%、分支 76.68%、函数 87.23%、行 87.17%；`pnpm build` 通过；e2e 用 4183 端口临时配置、`VITE_BACKEND_URL=http://127.0.0.1:9`，98 通过。
+
 没按 TDD 走的地方：
 - `sse.ts` 解析器、`revision.ts`、TopBar / MediaShell 的接线先写了实现再跑测试，没有 RED。
 - `until()` 的测试和实现同一步写；`kindOptions` 没有直接测试。
 - `media-system.test.ts` 是给已有代码补的刻画测试。
 - 3a97ca50 里的纯样式改动（保存条底色、琥珀色）没有单测，靠截图核对。
 - 覆盖率白名单加了新文件，CI 门禁覆盖的范围变大（计划里写了，阈值没降）。
+- T25：`media-job-activity` 等测试先写了，但没先跑 RED 就写了实现；事后用变异检查补证（表里那行）。
+- T25（20b58ae9）之后没跑全量 e2e，到推送前全量验证才发现 `nav-native` 的断言没跟上（8352d8b4 修）。
 
-后端缺口（联调前要后端确认或补）：
-- 列表视图（`view=created/queue/delayed`）不带 `progress`，调度台卡片的进度只能等事件推送或补读详情。
-- `/task-center` 的秒传项没有文件名，卡片标题只能写「夸克转存」这类来源网盘。
-- `/jobs` 没有关键词参数，历史表的关键词筛选没做（设计 6.1 写了要有）。
-- 12-05 只读核对 Codex 工作树（仍未提交）：`tests/integration/media_workflows/test_frontend_p0_contract.py` 已覆盖 B1（不带游标的首连从当前末尾开始）、B2（`jobs`、`subscriptions`、`deliveries`、`task-center`、`health` 的 `data.event_cursor` 在读列表之前取）、B5、B6（`state=queued,failed` 逗号分隔，未知状态和空值回 422）、B7、B10。后端提交并重导合同后：重生成类型，「需要处理」和「进行中」各合成一次请求；无游标时按 `created_at` 丢弃旧事件的退路比的是服务端时间和本机时钟（留了 5 秒余量），时钟差超过 5 秒会误丢新事件；B2 之后列表都带游标，这条路不会再走到，可以删掉。
+后端缺口（12-05 联调后的状态）：
+- 列表视图不带 `progress`：已补。Codex 工作树的 `stores/jobs.py` 给每个列表项填了 `progress`，调度台卡片本来就按它显示，前端不用改；临时库没有任务，还没见过真实数据。
+- `/task-center` 的秒传项没有文件名：已补。后端加了 `display_name`（G2），T16 用上了。
+- `/jobs` 没有关键词参数：已补。后端加了 `q`，8555139d 用上了。
+- B1、B2、B6 都已在联调里确认（见上）。合同按 Codex 工作树的未提交代码重导过两次（SHA-256 2b6a655e → 735c7399，第二次只多了 `q`）。后端提交后再导一次，比对文件头的 SHA-256，不一样就重生成类型。
+- 不在 P0：等待人工确认的任务里，`analysis_ref` 和「去整理页确认」要等 P3 的整理页。
