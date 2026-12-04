@@ -5,17 +5,26 @@ from datetime import datetime, timezone
 from inspect import Parameter, isawaitable, signature
 from typing import Any, Callable, Iterable, Mapping
 
+from pydantic import ValidationError as PydanticValidationError
+
 from core.admin_settings import ENV_PATH
+from core.env_secrets import EnvSecretError, default_key_path, describe_env_values, open_env_values
 from core.logging.admin_ops import log_fetch, log_ok, log_run, logger
 from core.storage import load_env_file, update_env_file
 from ports.settings_provider import get_settings, reload_settings, reload_settings_strict
-from services.admin_config.env_codec import AdminConfigEnvCodec
+from services.admin_config.env_codec import AdminConfigEnvCodec, hhmm_minutes
+from services.admin_config.field_registry import FIELD_REGISTRY
 from services.admin_config.hdhive_accounts import hdhive_accounts_for_export, parse_hdhive_accounts_raw
 from services.admin_config.schema import DEFAULT_EXPORT_CONFIG_FIELDS, DEFAULT_PUBLIC_CONFIG_FIELDS
 
 
 async def _maybe_await(value: Any) -> Any:
     return await value if isawaitable(value) else value
+
+
+def _update_env_for_config_page(changes: Mapping[str, str | None], *, verify: bool) -> bool:
+    # 密钥丢了时让它抛出来，配置页才能告诉用户是哪些值解不开
+    return update_env_file(changes, verify=verify, raise_secret_errors=True)
 
 
 def _runtime_apply_failures(result: Any) -> list[str]:
@@ -75,7 +84,7 @@ class AdminConfigUsecase:
         config_builder: Callable[[Any], dict[str, Any]] | None = None,
         next_run_fetcher: Callable[[], Any] | None = None,
         env_loader: Callable[[], Mapping[str, str]] | None = None,
-        env_updater: Callable[..., Any] = update_env_file,
+        env_updater: Callable[..., Any] = _update_env_for_config_page,
         reload_settings_fn: Callable[[], Any] = reload_settings,
         strict_reload_settings_fn: Callable[[], Any] = reload_settings_strict,
         runtime_applicator: Callable[..., Any] | None = None,
@@ -183,12 +192,36 @@ class AdminConfigUsecase:
                         exc_info=True,
                     )
 
+        unreadable = await self._unreadable_secrets()
         log_ok("✅ 统一配置：读取完成")
-        return {"config": config}
+        return {"config": config, "unreadable_secrets": unreadable}
+
+    async def _unreadable_secrets(self) -> list[dict[str, Any]]:
+        """.env 里解不开的密文（密钥丢了或对不上）。配置页据此提示用户重新填写；只给键名和原因，不给值。"""
+        try:
+            raw = dict(await _maybe_await(self.env_loader()) or {})
+            states = describe_env_values(raw, key_file=default_key_path())
+        except (OSError, ValueError, TypeError, EnvSecretError) as exc:
+            if hasattr(self.logger, "warn_once"):
+                self.logger.warn_once(
+                    "⚠️ 检查 .env 里的密文能否解开失败：配置页不会提示解不开的值。建议：检查 .env 和密钥文件是否可读。",
+                    key="admin:config_unreadable_secrets_check_failed",
+                    错误=type(exc).__name__,
+                )
+            return []
+        locations = self._env_key_locations()
+        entries: list[dict[str, Any]] = []
+        for env_key, state in states.items():
+            if not state.startswith("unreadable:"):
+                continue
+            group, field_name = locations.get(env_key, (None, None))
+            entries.append({"env_key": env_key, "group": group, "field": field_name, "reason": state.removeprefix("unreadable:")})
+        return entries
 
     async def _load_old_env_snapshot(self) -> dict[str, str] | None:
+        # 先解密：「密码留空沿用旧密码」、变更判断、脱敏值跳过都按明文比较；解不开的保留密文，回滚时原样写回。
         try:
-            return dict(await _maybe_await(self.env_loader()) or {})
+            return open_env_values(dict(await _maybe_await(self.env_loader()) or {}), keep_unreadable=True)
         except Exception as exc:
             if hasattr(self.logger, "warn"):
                 self.logger.warn(
@@ -260,9 +293,35 @@ class AdminConfigUsecase:
             changed_keys.append(env_key)
         return changes, changed_keys, unknown_fields
 
+    def _check_hdhive_window(self, payload: dict[str, Any]) -> None:
+        """随机窗口要求开始早于结束（不支持跨午夜）；只改了一端时，和当前生效的另一端比。"""
+        window_fields = ("checkin_random_window_start", "checkin_random_window_end")
+        incoming = {name: value for group, name, value in self.iter_payload_fields(payload) if group == "hdhive" and name in window_fields}
+        if not incoming:
+            return
+        settings = self.settings_provider()
+        minutes: list[int | None] = []
+        for name in window_fields:
+            field = FIELD_REGISTRY["hdhive"][name]
+            raw = incoming[name] if name in incoming else getattr(settings, field.env_key, None)
+            minutes.append(hhmm_minutes(field.default if raw is None else raw))
+        start, end = minutes
+        # 没改的那一端如果本来就不是 HH:MM，这里不替它报错，交给单字段校验和运行时提示。
+        if start is not None and end is not None and start >= end:
+            raise ValueError("hdhive.checkin_random_window_start")
+
     async def _persist_env_changes(self, changes: Mapping[str, str | None]) -> dict[str, Any] | None:
         try:
             persisted = bool(await _maybe_await(self.env_updater(changes, verify=True)))
+        except EnvSecretError as exc:
+            # 不是写盘失败：密钥丢了或对不上，原因里有键名和处理办法，不用堆栈
+            if hasattr(self.logger, "warn"):
+                self.logger.warn(
+                    "⚠️ 保存配置已取消：.env 里的密文用不了，没有写入任何改动。建议：按提示恢复密钥文件，或把列出的值一起重新填写后保存。",
+                    文件=str(self.env_path),
+                    原因=str(exc),
+                )
+            return {"ok": False, "detail": f"保存已取消：{exc}"}
         except Exception as exc:
             if hasattr(self.logger, "fail"):
                 self.logger.fail(
@@ -275,6 +334,30 @@ class AdminConfigUsecase:
         if not persisted:
             return {"ok": False, "detail": "写入配置失败: update_env_file returned false"}
         return None
+
+    def _env_key_locations(self) -> dict[str, tuple[str, str]]:
+        """环境变量名 → 配置页上的 (group, field)。"""
+        return {env_key: (group, field_name) for group, fields in self.config_key_mapping.items() for field_name, env_key in fields.items()}
+
+    def _rejected_field(self, exc: PydanticValidationError, changed_keys: list[str]) -> str | None:
+        """Settings 拒绝的值对应到配置页字段 group.field：先找这次改过的键，找不到再找别的；都不在配置页上返回 None。"""
+        locations = self._env_key_locations()
+        rejected = [str(err["loc"][0]) for err in exc.errors() if err.get("loc")]
+        for env_key in sorted(rejected, key=lambda key: key not in changed_keys):
+            if env_key in locations:
+                group, field_name = locations[env_key]
+                return f"{group}.{field_name}"
+        return None
+
+    def _log_reload_failed(self, exc: Exception) -> None:
+        if hasattr(self.logger, "fail"):
+            self.logger.fail(
+                "❌ 保存配置后校验失败：新配置无法生效，正在回滚到旧配置。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。"
+                "可能原因：配置格式错误（列表/数字/URL 等）或缺少必需项。"
+                "建议：检查刚修改的字段并重新保存。",
+                错误类型=type(exc).__name__,
+                exc_info=True,
+            )
 
     async def _apply_runtime_changes(self, *, app: Any | None, changed_keys: list[str]) -> dict[str, Any] | None:
         try:
@@ -297,15 +380,15 @@ class AdminConfigUsecase:
                         failures=detail,
                     )
                 return {"ok": False, "detail": f"配置热应用失败: {detail}"}
+        except PydanticValidationError as exc:
+            self._log_reload_failed(exc)
+            # 点名字段：前端换成「「通知器」里的「队列容量」值无效」并切过去聚焦（完整原因在日志里）
+            rejected = self._rejected_field(exc, changed_keys)
+            if rejected:
+                return {"ok": False, "detail": f"invalid config value: {rejected}"}
+            return {"ok": False, "detail": f"配置校验失败: {type(exc).__name__}: {exc}"}
         except Exception as exc:
-            if hasattr(self.logger, "fail"):
-                self.logger.fail(
-                    "❌ 保存配置后校验失败：新配置无法生效，正在回滚到旧配置。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。"
-                    "可能原因：配置格式错误（列表/数字/URL 等）或缺少必需项。"
-                    "建议：检查刚修改的字段并重新保存。",
-                    错误类型=type(exc).__name__,
-                    exc_info=True,
-                )
+            self._log_reload_failed(exc)
             return {"ok": False, "detail": f"配置校验失败: {type(exc).__name__}: {exc}"}
         return None
 
@@ -381,6 +464,7 @@ class AdminConfigUsecase:
 
         try:
             changes, changed_keys, unknown_fields = self._collect_env_changes(payload=payload, old_env=old_env, user=user)
+            self._check_hdhive_window(payload)
         except ValueError as exc:
             return {"ok": False, "detail": f"invalid config value: {exc}"}
         if unknown_fields:

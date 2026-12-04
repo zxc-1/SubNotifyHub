@@ -33,6 +33,7 @@ from core.storage.blob_store import (
 from core.storage.env_store import (
     env_local_path,
     env_path,
+    transform_env_file,
     update_env_file,
     update_env_local,
 )
@@ -71,6 +72,7 @@ __all__ = [
     # env_store
     "env_path",
     "env_local_path",
+    "transform_env_file",
     "update_env_file",
     "update_env_local",
 ]

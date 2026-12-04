@@ -163,6 +163,9 @@ def _isolate_state(request):
     # xdist 隔离：清除可能被同 worker 前序测试泄漏的服务配置 env
     monkeypatch.delenv("EMBY_BASE_URL", raising=False)
     monkeypatch.delenv("EMBY_API_KEY", raising=False)
+    # 开发机 shell 里设了这两个，测试会删改真实的密钥文件和旧 .env.local
+    monkeypatch.delenv("ENV_SECRETS_KEY_FILE", raising=False)
+    monkeypatch.delenv("ENV_LOCAL_PATH", raising=False)
 
     # Ensure settings singleton picks up the patched env.
     from settings.runtime import reload_settings
@@ -173,6 +176,34 @@ def _isolate_state(request):
         yield
     finally:
         clear_settings_provider()
+
+
+# 进程内的限流/冷却状态：TestClient 的来源 IP 都是 "testclient"，不清掉会让前一个测试的失败次数锁住后一个测试。
+# 只清已导入的模块，没用到的测试不额外导入。
+_PROCESS_GUARD_RESETS = (
+    ("forward_bridge.login_guard", "reset_login_guard"),
+    ("admin.routes_auth", "reset_admin_login_limiter"),
+    ("core.webhook_security", "reset_proxy_header_hint"),
+    ("tg_bot.app.unauthorized_notice", "reset_unauthorized_notice"),
+    # 按钮「已处理」记录：前一个测试提交 / 取消过的 token（常用同一个 "tok"）会让后一个测试的过期分支变成「已处理」
+    ("tg_bot.common.session_manager", "reset_handled_sessions"),
+    ("tg_bot.features.share.callbacks", "reset_handled_choices"),
+    ("tg_bot.features.cloud115.dedup", "reset_handled_prompts"),
+)
+
+
+def _reset_process_guards() -> None:
+    for module_name, reset_name in _PROCESS_GUARD_RESETS:
+        reset = getattr(sys.modules.get(module_name), reset_name, None)
+        if callable(reset):
+            reset()
+
+
+@pytest.fixture(autouse=True)
+def _reset_process_guard_state():
+    _reset_process_guards()
+    yield
+    _reset_process_guards()
 
 
 _CI_LOG_WATCH_PREFIXES = (

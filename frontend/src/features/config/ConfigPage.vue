@@ -5,11 +5,12 @@
 
 import { computed, onBeforeUnmount, onMounted, watch } from 'vue'
 import { storeToRefs } from 'pinia'
-import { useRoute } from 'vue-router'
+import { onBeforeRouteLeave, useRoute, type RouteLocationNormalized } from 'vue-router'
 
 import ServiceRail from './components/ServiceRail.vue'
 import Icon from '@/components/Icon.vue'
 import DirtyDock from './components/DirtyDock.vue'
+import UnreadableSecretsBanner from './components/UnreadableSecretsBanner.vue'
 import EmbyPanel from './components/panels/EmbyPanel.vue'
 import TmdbPanel from './components/panels/TmdbPanel.vue'
 import WebhookPanel from './components/panels/WebhookPanel.vue'
@@ -29,12 +30,13 @@ import type { ServiceId } from './api'
 import '@/styles/shared-base.css'
 import './config.css'
 import './config-local-topbar.css'
+import './config-panels.css'
 
 const store = useConfigStore()
 const toast = useToast()
-const { confirm } = useConfirm()
+const { confirm, choose } = useConfirm()
 const { prompt } = usePrompt()
-const { activeService, loading, error, ready, isDirty, services } = storeToRefs(store)
+const { activeService, loading, error, ready, isDirty, saving, dirtyCount, services } = storeToRefs(store)
 const route = useRoute()
 
 // 别的页面用 /admin/config?service=<id> 直达某个服务面板（如秒传页的齿轮、失败任务的「去配置」）；
@@ -81,6 +83,21 @@ function onBeforeUnload(e: BeforeUnloadEvent): void {
   e.returnValue = ''
 }
 
+// 关标签页由 beforeunload 拦；在应用内切到别的页面要在这里问：回来时 loadConfig 会用服务器上的配置
+// 覆盖表单，没保存的改动就没了。正在保存时不问（保存会等到结果再提示）；去公开页（登录页：登录过期、
+// 退出登录）也不问，免得和强制跳转卡住。
+onBeforeRouteLeave(async (to: RouteLocationNormalized) => {
+  if (!isDirty.value || saving.value) return true
+  if (to.meta?.public === true) return true
+  return await confirm({
+    title: '离开配置页？',
+    message: `有 ${dirtyCount.value} 处改动还没保存。离开后这些改动会丢掉，回来时显示的是服务器上的配置。`,
+    okText: '放弃改动并离开',
+    cancelText: '继续编辑',
+    danger: true,
+  })
+})
+
 async function reloadConfigWithDirtyGuard(): Promise<void> {
   if (isDirty.value) {
     const ok = await confirm({
@@ -120,30 +137,35 @@ function downloadJson(obj: unknown, includesSecrets: boolean): void {
 }
 
 async function exportConfig(): Promise<void> {
-  // 是否含明文密钥：真实迁移需要明文，但属高危，二次确认。
-  const includeSecrets = await confirm({
+  // 是否含明文密钥：真实迁移需要明文，但属高危，二次确认。两个按钮是两种导出；点 × 或按 Esc 什么都不导。
+  const choice = await choose({
     title: '导出含明文密钥？',
     message:
-      '选择「含密钥」可在另一实例完整迁移（含 Emby/115/Telegram 等密钥明文）。该文件含敏感信息，请妥善保管。\n\n选择「取消」则仅导出脱敏配置（密钥显示为掩码，无法直接迁移）。',
+      '「含密钥导出」可以在另一个实例上完整迁移（含 Emby/115/Telegram 等密钥明文），文件里有敏感信息，请妥善保管；「仅脱敏导出」的密钥只有掩码，不能直接拿去迁移。',
     okText: '含密钥导出',
     cancelText: '仅脱敏导出',
     danger: true,
   })
+  if (choice === 'dismiss') return
+  const includeSecrets = choice === 'ok'
 
-  // 含密钥时强制口令加密，避免明文密钥裸落地。
+  // 含密钥时必须设口令（后端没口令会回 400）：明文密钥不能裸落地。
   let passphrase = ''
   if (includeSecrets) {
     const pw = await prompt({
       title: '设置导出口令',
-      message:
-        '用于 AES-256-GCM 加密导出文件，导入时需输入相同口令。\n留空则不加密、直接明文导出（高危）。',
-      placeholder: '输入口令，留空=不加密',
+      message: '用于 AES-256-GCM 加密导出文件，导入时需输入相同口令。含密钥导出必须设置口令。',
+      placeholder: '输入口令',
       password: true,
       okText: '导出',
       danger: true,
     })
     if (pw === null) return // 用户取消
     passphrase = pw.trim()
+    if (!passphrase) {
+      toast.error('导出失败：含密钥导出必须设置口令')
+      return
+    }
   }
 
   try {
@@ -228,6 +250,7 @@ function importConfig(): void {
 onMounted(() => {
   window.addEventListener('beforeunload', onBeforeUnload)
   void store.loadConfig()
+  void store.refreshDeadletterPending()
 })
 onBeforeUnmount(() => {
   window.removeEventListener('beforeunload', onBeforeUnload)
@@ -287,6 +310,7 @@ onBeforeUnmount(() => {
         </template>
       </ServiceRail>
       <section class="workspace" id="workspace" aria-live="polite">
+        <UnreadableSecretsBanner />
         <component :is="activePanel" v-if="activePanel" />
       </section>
     </main>

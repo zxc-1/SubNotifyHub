@@ -354,7 +354,14 @@ async def wait_for_emby_fanart(
             library_name=library_name,
         )
         if fresh_meta is None:
-            continue
+            # 解析失败是确定性的：再问一次拿到的还是同样的数据，不等待就重试只会在超时前连续请求 Emby。
+            biz.warn(
+                "⚠️ 回查 Emby 中止：回查到的条目数据解析失败，再等也拿不到 fanart，将不再等待。后续将使用 poster 兜底或回退纯文本。",
+                条目ID=item_id,
+                原因="条目数据解析失败",
+                reason="emby_refetch_unparseable",
+            )
+            break
         _fresh_item, fresh_local = fresh_meta
         p_path, p_url, f_path, f_url = recompute_cover_candidates(
             local_meta=fresh_local,

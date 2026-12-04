@@ -5,9 +5,13 @@ from importlib import import_module
 from typing import Any, Dict, Optional
 
 from core.logging import get_biz_logger
+from forward_bridge.errors import MediaHelpSubscriptionListUnavailable
 from forward_bridge.http_client import have_token
+from forward_bridge.sub_cache import get_sub_entry, invalidate_sub_entry
 from forward_bridge.subscriptions import (
-    SUB_CACHE,
+    SUB_CACHE as SUB_CACHE,
+)
+from forward_bridge.subscriptions import (
     build_subscribe_payload,
     create_mediahelp_sub_task,
     refresh_sub_cache,
@@ -115,6 +119,23 @@ async def _persist_share_mapping_safe(
             "ℹ️ 更新映射失败：无法将分享码与 TMDB ID 的映射关系写入数据库。可能原因：数据库锁定或磁盘 I/O 错误。影响：下次使用相同分享链接时可能需要重新绑定",
             exc_info=True,
         )
+
+
+# 订阅状态没确认下来的几类原因（订阅列表没读全、上次的改动还在核对、别的操作正占着这个订阅）：
+# 原因是给日志看的英文，回给用户的是一句能照着做的话；重发分享链接时会重新核对，链接不会重复加
+_STATE_UNCONFIRMED_PREFIXES = ("state_unavailable", "lock_unavailable")
+_STATE_UNCONFIRMED_TEXT = "MediaHelp 订阅状态这次没确认下来（订阅列表没读全，或上次的改动还在核对），稍后重发这个分享链接即可补上"
+
+
+def _readable_detail(detail: object) -> str:
+    text = str(detail or "")
+    if not text.startswith(_STATE_UNCONFIRMED_PREFIXES):
+        return text
+    biz.warn(
+        "⚠️ 分享链接这次没改成订阅：MediaHelp 订阅状态没确认下来，已提示用户稍后重发。建议：频繁出现时检查 MediaHelp 是否可用。",
+        原因=text[:300],
+    )
+    return _STATE_UNCONFIRMED_TEXT
 
 
 def _build_subscription_action_line(detail: str) -> str:
@@ -282,7 +303,7 @@ async def _recreate_deleted_subscription(
     auto_matched: bool,
 ) -> Optional[TgOutMessage]:
     try:
-        SUB_CACHE.pop(int(tmdb_id), None)
+        invalidate_sub_entry(int(tmdb_id), mt)
     except Exception:
         biz.detail(
             "ℹ️ 清除缓存失败：无法从本地缓存中移除过期的订阅条目。可能原因：缓存操作异常。影响：可能导致重复的 404 错误，但不影响重建流程",
@@ -308,14 +329,15 @@ async def _recreate_deleted_subscription(
     ok_create, _detail_create = await create_mediahelp_sub_task(payload)
     if not ok_create:
         return None
-    ok_update, _detail_update = await _mh_update_subscription_and_add_link(
+    ok_update, detail_update = await _mh_update_subscription_and_add_link(
         int(tmdb_id),
         share_url,
         season=season,
         media_type=effective_type,
     )
     if not ok_update:
-        return None
+        # 订阅已经重新提交了，不能再落回「已存在订阅但更新失败」，用户会以为什么都没发生
+        return TgOutMessage.plain(f"⚠️ 订阅在 MediaHelp 端已被删除，已重新提交订阅，但加入自选链接失败：{_readable_detail(detail_update)}")
     receipt = await _build_receipt_text(
         note="♻️ 订阅在 MediaHelp 端已被删除，已自动重建并加入自选链接",
         share_url=share_url,
@@ -417,7 +439,7 @@ async def _handle_existing_subscription(
         )
         if recreated is not None:
             return recreated
-    return TgOutMessage.plain(f"❌ 已存在订阅但更新订阅加入链接失败：{detail}")
+    return TgOutMessage.plain(f"❌ 已存在订阅但更新订阅加入链接失败：{_readable_detail(detail)}")
 
 
 async def _handle_new_subscription(
@@ -445,7 +467,7 @@ async def _handle_new_subscription(
     )
     ok_create, detail_create = await create_mediahelp_sub_task(payload)
     if not ok_create:
-        return TgOutMessage.plain(f"❌ 创建订阅失败：{str(detail_create)[:160]}")
+        return TgOutMessage.plain(f"❌ 创建订阅失败：{_readable_detail(detail_create)[:160]}")
 
     ok_update, detail_update = await _mh_update_subscription_and_add_link(
         int(tmdb_id),
@@ -454,7 +476,7 @@ async def _handle_new_subscription(
         media_type=effective_type,
     )
     if not ok_update:
-        return TgOutMessage.plain(f"⚠️ 订阅已创建，但更新订阅加入链接失败：{detail_update}")
+        return TgOutMessage.plain(f"⚠️ 订阅已创建，但更新订阅加入链接失败：{_readable_detail(detail_update)}")
 
     year_int = None
     try:
@@ -534,10 +556,15 @@ async def handle_share_link(
     share_title = await _best_effort_fetch_share_title(share_code, receive_code, share_url, share_title_hint)
     mt, inferred_mt = await _infer_media_type(int(tmdb_id), media_type)
 
-    exists = SUB_CACHE.get(int(tmdb_id))
+    exists = get_sub_entry(int(tmdb_id), mt)
     if not exists:
-        await refresh_sub_cache(force=True)
-        exists = SUB_CACHE.get(int(tmdb_id))
+        try:
+            await refresh_sub_cache(force=True)
+        except MediaHelpSubscriptionListUnavailable:
+            # 确认不了订阅过没有就不往下走：按「没订阅」去建，已有订阅的会多出一个重复订阅
+            biz.detail("ℹ️ 分享链接暂不处理：MediaHelp 订阅列表没读全，判断不了这个条目订阅过没有。", tmdb_id=int(tmdb_id))
+            return TgOutMessage.plain("❌ MediaHelp 订阅列表这次没读全，判断不了订阅过没有；为免重复，没有新建订阅。请稍后重发这个分享链接。")
+        exists = get_sub_entry(int(tmdb_id), mt)
     if exists:
         return await _handle_existing_subscription(
             tmdb_id=int(tmdb_id),

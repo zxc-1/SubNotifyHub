@@ -8,7 +8,7 @@ import { computed } from 'vue'
 import Icon from '@/components/Icon.vue'
 import type { Snapshot, Subscription } from '../api'
 import { relativeTime } from '../utils'
-import { FETCH_STATE, backfillLabel, backfillRange, chatLabel, fetchError, fetchState, isPaused, listKind, posterKind, subscriptionTags } from '../hotlistView'
+import { FETCH_STATE, backfillLabel, backfillRange, chatLabel, fetchError, fetchState, hotlistTimestamp, isPaused, listKind, pendingReason, posterKind, subscriptionTags } from '../hotlistView'
 import RuleTags from './RuleTags.vue'
 import PosterRail from './PosterRail.vue'
 import MoreMenu, { type MoreMenuItem } from './MoreMenu.vue'
@@ -43,6 +43,9 @@ const chat = computed(() => chatLabel(props.sub.chat_id, props.prefChatId))
 const items = computed(() => props.snapshot?.last_items ?? [])
 const tags = computed(() => subscriptionTags(props.sub))
 const updated = computed(() => (props.snapshot?.last_success_ts ? `更新于 ${relativeTime(props.snapshot.last_success_ts)}` : '尚未抓取'))
+const status = computed(() => props.sub.status)
+const pending = computed(() => Number(status.value?.pending_count ?? status.value?.metadata_pending) || 0)
+const hasStats = computed(() => ['fetched', 'already_subscribed', 'rule_rejected', 'metadata_pending', 'created_ok', 'created_fail'].some(key => Object.prototype.hasOwnProperty.call(status.value ?? {}, key)))
 
 const backfillTitle = computed(() => {
   if (!props.autoCreate) return '全局已关闭自动建订阅（HOTLIST_AUTO_CREATE_SUBS），补抓不会建订阅'
@@ -109,6 +112,16 @@ function onMenu(key: string): void {
     <div class="hl-shelf-body">
       <RuleTags class="hl-shelf-rules" :tags="tags" />
 
+      <div v-if="status" class="hl-subscription-status" role="status">
+        <p v-if="hasStats">最近处理：抓到 {{ status.fetched ?? 0 }} 个，之前已订阅 {{ status.already_subscribed ?? 0 }} 个，不符合规则 {{ status.rule_rejected ?? 0 }} 个，待补资料 {{ status.metadata_pending ?? 0 }} 个，订阅成功 {{ status.created_ok ?? 0 }} 个，失败 {{ status.created_fail ?? 0 }} 个。</p>
+        <p>榜单抓取于 {{ hotlistTimestamp(snapshot?.last_success_ts) }} · {{ status.last_subscription_success ? `订阅成功于 ${hotlistTimestamp(status.last_subscription_success)}` : '暂无订阅成功记录' }}</p>
+        <p v-if="pending">
+          还有 {{ pending }} 个条目待处理：{{ pendingReason(status.reason) }}。
+          <template v-if="status.next_retry_ts">最早在 {{ hotlistTimestamp(status.next_retry_ts) }} 后具备重试条件；</template>
+          {{ !autoCreate ? '自动建订阅已关闭，开启后才能重试。' : !pollText ? '榜单检查已关闭，开启后才会重试。' : paused ? '订阅已暂停，恢复后由后续轮询重试，也可手动补抓。' : status.next_retry_ts ? '由后续轮询尝试，实际时间可能更晚。' : '需要人工核对后再处理。' }}
+        </p>
+      </div>
+
       <div v-if="paused" class="hl-shelf-paused" role="status">
         <Icon name="pause" :size="15" />
         <p>
@@ -139,6 +152,13 @@ function onMenu(key: string): void {
 </template>
 
 <style scoped>
+.hl-subscription-status {
+  margin-top: 10px;
+  color: var(--m-text-2);
+  font-size: var(--fs-sm);
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
 .hl-shelf {
   padding: 18px 20px 16px;
 }

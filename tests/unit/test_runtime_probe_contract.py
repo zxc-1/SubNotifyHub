@@ -34,20 +34,29 @@ COMPAT_PROBE_ALLOWED_STATUSES = {
 COMPAT_PROBE_PATHS = list(COMPAT_PROBE_ALLOWED_STATUSES)
 
 
-def _make_single_container_all_client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
-    monkeypatch.setenv("APP_ROLE", "all")
+# /metrics 需要 METRICS_TOKEN；探针合同按「运维已配置 token」的姿势访问，未配置时的 403 单独断言。
+_METRICS_TOKEN = "probe-contract-metrics-token"
+
+
+def _make_client(monkeypatch: pytest.MonkeyPatch, role: str, *, metrics_token: str | None = _METRICS_TOKEN) -> TestClient:
+    monkeypatch.setenv("APP_ROLE", role)
+    if metrics_token is None:
+        monkeypatch.delenv("METRICS_TOKEN", raising=False)
+    else:
+        monkeypatch.setenv("METRICS_TOKEN", metrics_token)
     set_settings(None)
     reload_settings()
     app = create_app()
-    return TestClient(app, raise_server_exceptions=False)
+    headers = {"Authorization": f"Bearer {metrics_token}"} if metrics_token else None
+    return TestClient(app, raise_server_exceptions=False, headers=headers)
+
+
+def _make_single_container_all_client(monkeypatch: pytest.MonkeyPatch, **kwargs) -> TestClient:
+    return _make_client(monkeypatch, "all", **kwargs)
 
 
 def _make_api_only_client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
-    monkeypatch.setenv("APP_ROLE", "api")
-    set_settings(None)
-    reload_settings()
-    app = create_app()
-    return TestClient(app, raise_server_exceptions=False)
+    return _make_client(monkeypatch, "api")
 
 
 def _collect_compat_probe_failures(statuses: dict[str, int]) -> dict[str, int]:
@@ -126,6 +135,15 @@ def _stamp_all_role_ready_state(app) -> None:
 def test_single_container_all_client_keeps_probe_errors_in_response(monkeypatch: pytest.MonkeyPatch) -> None:
     with _make_single_container_all_client(monkeypatch) as client:
         assert client._transport.raise_server_exceptions is False
+
+
+def test_metrics_is_closed_by_default_without_metrics_token(monkeypatch: pytest.MonkeyPatch) -> None:
+    with _make_single_container_all_client(monkeypatch, metrics_token=None) as client:
+        statuses = {path: client.get(path).status_code for path in [*FORMAL_PROBE_PATHS, *COMPAT_PROBE_PATHS]}
+
+    assert statuses.pop("/metrics") == 403
+    # 健康探针不受 METRICS_TOKEN 影响，照常不带 token 访问。
+    assert all(status in {200, 503} for status in statuses.values()), statuses
 
 
 def test_metrics_probe_contract_does_not_allow_503() -> None:

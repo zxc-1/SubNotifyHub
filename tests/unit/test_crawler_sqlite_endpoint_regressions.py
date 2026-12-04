@@ -552,9 +552,15 @@ def test_cd2_webhook_updates_sqlite_delivery_task(monkeypatch, tmp_path) -> None
     async def _noop_notify(*_args, **_kwargs) -> None:
         return None
 
+    import dataclasses
+
+    import crawler.config as crawler_config
     import crawler.delivery_notify as notify_mod
 
     monkeypatch.setattr(notify_mod, "try_notify_delivery", _noop_notify)
+    # 没配 Secret 的回调一律 403，这里配上再带同一个 token 回调。
+    real_load = crawler_config.load_crawler_config
+    monkeypatch.setattr(crawler_config, "load_crawler_config", lambda: dataclasses.replace(real_load(), deliver_cd2_webhook_secret="hook-secret"))
 
     pool = _run(_setup())
     app = create_app()
@@ -564,6 +570,7 @@ def test_cd2_webhook_updates_sqlite_delivery_task(monkeypatch, tmp_path) -> None
 
             r = client.post(
                 "/cd2/task",
+                headers={"X-CD2-Token": "hook-secret"},
                 json={
                     "task_id": "remote-301",
                     "status": "success",

@@ -5,6 +5,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { enableAutoUnmount, flushPromises, mount, RouterLinkStub, type VueWrapper } from '@vue/test-utils'
 import { reactive } from 'vue'
 import type { HotlistListPayload, Subscription } from '@/features/hotlist/api'
+import { useHotlistStore } from '@/features/hotlist/store'
 
 const api = {
   fetchList: vi.fn(),
@@ -76,6 +77,31 @@ beforeEach(() => {
 })
 
 describe('新订阅默认规则页', () => {
+  it('批量抽屉按打开时的规则与订阅版本预览，列表刷新后仍用原快照写回', async () => {
+    const sub = { ...S('movie_weekly_best', { min_rating: 7 }), rules_version: 0, generation: 'opened' }
+    const w = await render(payload({ subscriptions: [sub] }))
+    await applyBtn(w).trigger('click')
+    const drawer = w.getComponent({ name: 'ApplyDefaultsDrawer' })
+    api.fetchList.mockResolvedValue(payload({ subscriptions: [{ ...sub, rules_version: 4, generation: 'recreated' }], default_rules: { min_rating: 9 } }))
+    await useHotlistStore().loadList()
+    await flushPromises()
+    expect(drawer.props('subs')[0]).toEqual(sub)
+    expect(drawer.props('defaults')).toEqual({ min_rating: 7.5 })
+    api.patchSubscription.mockRejectedValueOnce(new Error('冲突'))
+    await drawer.props('run')(drawer.props('subs'), vi.fn())
+    expect(api.patchSubscription).toHaveBeenCalledWith(123, 'movie_weekly_best', { auto_rules: { min_rating: 7.5 }, top_n: null }, { expected_version: 0, expected_generation: 'opened' })
+  })
+
+  it('无效年份草稿禁止保存，保留输入并显示原因', async () => {
+    const w = await render()
+    await pick(w, 'dfYearMin', '2024')
+    await pick(w, 'dfYearMax', '2020')
+    expect(w.get('[data-action="save-defaults"]').attributes('disabled')).toBeDefined()
+    expect(w.text()).toContain('起始年份不能晚于结束年份')
+    expect(api.saveDefaultRules).not.toHaveBeenCalled()
+    expect((w.get('#dfYearMin').element as HTMLSelectElement).value).toBe('2024')
+  })
+
   it('页首写明作用范围；三组规则全部展开；规则预览汇总已保存的规则；没有改动时浮条收起', async () => {
     const w = await render()
     const lede = w.get('.dp-lede').text()

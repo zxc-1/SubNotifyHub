@@ -145,6 +145,8 @@ def _load_hdhive_callbacks_with_stale_package_aliases(monkeypatch) -> tuple[Modu
 
     tg_bot_api_module.tg_answer_callback = _answer_callback
     tg_bot_api_module.tg_edit_message_kb = _edit_message
+    # hdhive.callbacks 会话过期时只清按钮，模块顶层导入了 tg_clear_keyboard
+    tg_bot_api_module.tg_clear_keyboard = _edit_message
 
     bg_tasks_module = ModuleType("tg_bot.common.bg_tasks")
     bg_tasks_module.spawn_bg_task = lambda coro, *, label=None: (seen.append(f"spawn:{label}"), coro.close())

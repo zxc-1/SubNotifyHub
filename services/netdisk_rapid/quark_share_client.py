@@ -291,10 +291,11 @@ class QuarkShareClient:
     def _raise_failure(self, status: object, code: object, message: object, *, cookie: str) -> None:
         if status == 429 or code == 429:
             raise NetdiskRapidError("QUARK_SHARE_RATE_LIMITED", f"{self.display_name}分享请求频繁，请稍后重试")
-        if code in {41011, 41013}:
-            raise NetdiskRapidError("QUARK_SHARE_PASSWORD_INVALID", f"{self.display_name}分享提取码错误")
+        # 41011 也用于已失效分享；明确的 404 应优先于复用的提取码错误码。
         if status == 404 or code in {14001, 32003, 41010}:
             raise NetdiskRapidError("QUARK_SHARE_EXPIRED", f"{self.display_name}分享不存在或已失效")
+        if code in {41011, 41013}:
+            raise NetdiskRapidError("QUARK_SHARE_PASSWORD_INVALID", f"{self.display_name}分享提取码错误")
         details = f"status={_diagnostic_scalar(status)}, code={_diagnostic_scalar(code)}"
         upstream_message = _diagnostic_message(message, cookie=cookie)
         suffix = f"：{upstream_message}" if upstream_message else ""

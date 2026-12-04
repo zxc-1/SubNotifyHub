@@ -31,6 +31,9 @@ def _copy_cb_prefix() -> str:
 COPY_MAP: Dict[str, Dict[str, Any]] = {}
 
 
+COPY_LINK_TTL_SEC = 24 * 60 * 60
+
+
 def _register_copy_link(url: str, chat_id: int, user_id: int) -> str:
     u = (url or "").strip()
     base = f"{chat_id}:{user_id}:{u}".encode("utf-8", errors="ignore")
@@ -43,7 +46,8 @@ def _register_copy_link(url: str, chat_id: int, user_id: int) -> str:
         user_id=int(user_id or 0),
         message_id=0,
         data={"url": u},
-        ttl_sec=15 * 60,
+        # 回执过很久还会有人回来复制：一天内都能用（每条只存一个链接，过期的由会话清理收走）
+        ttl_sec=COPY_LINK_TTL_SEC,
         sliding=False,
     )
     return key

@@ -3,6 +3,7 @@
 // 结构：.poster-card > .poster-frame[封面 / 唯一角标 / 快投] + .poster-meta[番号·时间 / 标题]
 // 交互：整卡点击区是一层铺满的 .poster-hit 按钮（不再嵌套交互元素）；快投按钮压在其上。
 // 角标只标需要注意的状态（已入库 > 投递中 > 投递失败 > 已投递），「新」不打标。
+// 悬停时卡片下方晕开一层同一张封面的虚化光（.poster-glow），封面上扫过一道高光。
 
 import { computed } from 'vue'
 import Icon from '@/components/Icon.vue'
@@ -39,6 +40,12 @@ const age = computed(() => ageShort(props.poster.ts))
 const pill = computed(() => posterPill(props.poster))
 const canQuickDeliver = computed(() => canDeliver(props.poster))
 const isRetry = computed(() => props.poster.status === 'failed')
+// 氛围光直接复用本地封面代理（浏览器已缓存，不多发请求）；站外地址有防盗链，不铺
+const glowStyle = computed(() => {
+  const cover = String(props.poster.cover ?? '')
+  if (!cover.startsWith('/')) return null
+  return { '--cover': `url("${cover.replace(/"/g, '%22')}")` }
+})
 const quickLabel = computed(() => (isRetry.value ? '重新投递' : '投递'))
 // 用户可见来源统一走 sourceLabel，可访问名称里也不裸露 canonical id。
 const ariaLabel = computed(() => {
@@ -55,6 +62,7 @@ function onKey(e: KeyboardEvent): void {
 
 <template>
   <article class="poster-card" :data-id="poster.id">
+    <span v-if="glowStyle" class="poster-glow" :style="glowStyle" aria-hidden="true"></span>
     <div class="poster-frame">
       <PosterImage class="poster-cover" :src="poster.cover" alt="" />
       <button
@@ -109,6 +117,7 @@ function onKey(e: KeyboardEvent): void {
 }
 .poster-frame {
   position: relative;
+  z-index: 1;
   aspect-ratio: 2 / 3;
   border-radius: 10px;
   overflow: hidden;
@@ -119,6 +128,45 @@ function onKey(e: KeyboardEvent): void {
   transition:
     transform 320ms var(--easing),
     box-shadow 320ms var(--easing);
+}
+/* 氛围光：同一张封面放大虚化垫在卡片下面，悬停时晕出来，颜色跟着封面走 */
+.poster-glow {
+  position: absolute;
+  inset: 6% 4% auto;
+  aspect-ratio: 2 / 3;
+  z-index: 0;
+  border-radius: 18px;
+  background: var(--cover) center / cover no-repeat;
+  filter: blur(26px) saturate(1.6);
+  opacity: 0;
+  transform: translateY(14px) scale(0.92);
+  transition:
+    opacity 420ms var(--easing),
+    transform 420ms var(--easing);
+  pointer-events: none;
+}
+.poster-card:hover .poster-glow,
+.poster-card:focus-within .poster-glow {
+  opacity: 0.85;
+  transform: translateY(20px) scale(1.1);
+}
+:root[data-theme='light'] .poster-card:hover .poster-glow,
+:root[data-theme='light'] .poster-card:focus-within .poster-glow {
+  opacity: 0.5;
+}
+/* 扫光：悬停时一道斜向高光从左上划过 */
+.poster-frame::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: linear-gradient(115deg, transparent 32%, rgba(255, 255, 255, 0.22) 46%, transparent 60%);
+  transform: translateX(-120%);
+  pointer-events: none;
+}
+.poster-card:hover .poster-frame::before {
+  transform: translateX(120%);
+  transition: transform 900ms var(--easing);
 }
 /* 内描边：压在封面上的一圈细光，代替硬边框 */
 .poster-frame::after {
@@ -262,6 +310,12 @@ function onKey(e: KeyboardEvent): void {
     transform: none;
   }
 }
+@media (hover: none), (prefers-reduced-motion: reduce) {
+  .poster-glow,
+  .poster-frame::before {
+    display: none;
+  }
+}
 @media (prefers-reduced-transparency: reduce) {
   .poster-pill,
   .poster-quick {
@@ -271,6 +325,8 @@ function onKey(e: KeyboardEvent): void {
   }
 }
 .poster-meta {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex-direction: column;
   gap: 3px;
@@ -286,8 +342,9 @@ function onKey(e: KeyboardEvent): void {
 .poster-num {
   min-width: 0;
   font-size: var(--fs-base);
-  font-weight: 600;
-  letter-spacing: 0.01em;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
   color: var(--text);
   white-space: nowrap;
   overflow: hidden;

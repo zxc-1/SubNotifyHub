@@ -4,6 +4,8 @@ import asyncio
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
+import douban_hotlist.config_state  # noqa: F401
+
 ROOT = Path(__file__).resolve().parents[2]
 MODULE_PATH = ROOT / "tg_bot/features/hotlist/ui_router_flow.py"
 
@@ -56,7 +58,7 @@ def _load_hotlist_ui_router_flow_with_fake_modules(monkeypatch) -> ModuleType:
         "get_snapshot",
         "get_subscription",
         "patch_subscription_filters",
-        "upsert_subscription",
+        "create_subscription",
     ]:
         setattr(store_module, name, lambda *_args, **_kwargs: None)
 

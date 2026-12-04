@@ -131,6 +131,22 @@ async def test_open_share_maps_failures(body: object, code: str) -> None:
     assert "cookie-secret" not in exc.value.message
 
 
+@pytest.mark.parametrize("provider", ["quark", "uc"])
+@pytest.mark.parametrize("http_status", [200, 404])
+async def test_missing_share_status_takes_precedence_over_reused_password_code(provider: str, http_status: int) -> None:
+    response = Response({"status": 404, "code": 41011, "message": "分享地址已失效"}, status_code=http_status)
+    http = RouteHttp([response])
+
+    with pytest.raises(NetdiskRapidError) as exc:
+        await QuarkShareClient(http, provider=provider).open_share("expired-share", None, "cookie-secret")
+
+    assert exc.value.code == "QUARK_SHARE_EXPIRED"
+    assert "失效" in exc.value.message
+    assert "提取码" not in exc.value.message
+    assert "cookie-secret" not in exc.value.message
+    assert len(http.requests) == 1
+
+
 async def test_unknown_share_failure_preserves_sanitized_upstream_diagnostics() -> None:
     client = QuarkShareClient(
         RouteHttp(

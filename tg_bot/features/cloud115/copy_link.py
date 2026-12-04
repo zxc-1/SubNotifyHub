@@ -55,9 +55,11 @@ async def _process_115copy_callback(cb: Dict[str, Any]) -> None:
         qid=qid,
         answer_cb=tg_api.tg_answer_callback,
         clear_keyboard=tg_api.tg_clear_keyboard,
-        expire_text="已过期",
+        # 过期只弹窗、不清键盘：这个键盘有时还带着没过期的按钮（重复确认的「跳过 / 仍然提交」），链接本身就在正文里
+        expire_text="复制按钮已过期：链接就在这条消息里，长按正文复制",
         forbid_text="无权限",
-        clear_on_expire=True,
+        clear_on_expire=False,
+        show_alert=True,
         touch=False,  # fixed TTL
     )
     if not row:

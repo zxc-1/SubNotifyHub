@@ -33,7 +33,9 @@ def main() -> int:
         offenders.append(f"humanize module must be removed: {humanize_path}")
 
     for p in root.rglob("*.py"):
-        if _should_skip_python_path(p):
+        # 只看仓库里面的路径段：仓库本身放在 .worktrees/ 下时，上层目录不能让全部文件都被跳过
+        rel = p.relative_to(root)
+        if _should_skip_python_path(rel):
             continue
 
         try:
@@ -44,12 +46,12 @@ def main() -> int:
 
         # Allow the word "humanize_message" inside tooling/tests (docs/checkers),
         # but forbid it in application code.
-        if RE_HUMANIZE.search(text) and ("tools" not in p.parts) and ("tests" not in p.parts):
+        if RE_HUMANIZE.search(text) and ("tools" not in rel.parts) and ("tests" not in rel.parts):
             offenders.append(f"humanize converter reference: {p}")
 
         # We only forbid detail+exc_info at call-sites in application code.
         # Ignore core/logging + tools + tests.
-        if ("core" in p.parts and "logging" in p.parts) or ("tools" in p.parts) or ("tests" in p.parts):
+        if ("core" in rel.parts and "logging" in rel.parts) or ("tools" in rel.parts) or ("tests" in rel.parts):
             continue
         for line in text.splitlines():
             if RE_DETAIL_EXCINFO_LINE.search(line):

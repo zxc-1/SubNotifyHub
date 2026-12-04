@@ -79,10 +79,13 @@ def ext(real_db: Path, monkeypatch: pytest.MonkeyPatch) -> Externals:
     monkeypatch.setattr(hotlist_fetcher, "_fetch_collection_items", out.douban.fetch)
 
     async def _resolve_and_subscribe(subject_id: str, **_kwargs: Any) -> tuple[bool, str]:
+        from forward_bridge.subscription_mutation import before_subscription_mutation
+
+        before_subscription_mutation("create", "movie", int(subject_id))
         out.created.append(str(subject_id))
         return True, "ok"
 
-    async def _resolve_subject_meta(_subject_id: str) -> dict[str, Any]:
+    async def _resolve_subject_meta(_subject_id: str, **_kwargs: Any) -> dict[str, Any]:
         return {"imdb_id": "", "year": None, "media_type_hint": "", "tags": []}
 
     async def _send(chat_id: int, text: str, **_kwargs: Any) -> None:
@@ -91,12 +94,21 @@ def ext(real_db: Path, monkeypatch: pytest.MonkeyPatch) -> Externals:
     monkeypatch.setattr(poll_auto_create, "resolve_and_subscribe", _resolve_and_subscribe)
     monkeypatch.setattr(backfill_flow, "resolve_and_subscribe", _resolve_and_subscribe)
     monkeypatch.setattr(backfill_flow, "resolve_subject_meta", _resolve_subject_meta)
+    from douban_hotlist import resolver
+
+    monkeypatch.setattr(resolver, "resolve_subject_meta", _resolve_subject_meta)
     monkeypatch.setattr(backfill_flow, "tg_send_message", _send)
     return out
 
 
 def _subscribe(filters: dict[str, Any], *, chat_id: int = CHAT_ID) -> None:
-    hotlist_store.upsert_subscription(chat_id=chat_id, list_key=LIST_KEY, list_url=canonical_list_url(LIST_KEY), filters=filters)
+    from douban_hotlist.config_validation import SYSTEM_FIELDS
+
+    user = {key: value for key, value in filters.items() if key not in SYSTEM_FIELDS}
+    system = {key: value for key, value in filters.items() if key in SYSTEM_FIELDS}
+    hotlist_store.upsert_subscription(chat_id=chat_id, list_key=LIST_KEY, list_url=canonical_list_url(LIST_KEY), filters=user)
+    if system:
+        hotlist_store.patch_subscription_system_filters(chat_id=chat_id, list_key=LIST_KEY, patch=system)
 
 
 async def _poll() -> None:
@@ -303,6 +315,9 @@ def _failing_resolver(monkeypatch: pytest.MonkeyPatch, ext: Externals, fail: set
         attempts.append(str(subject_id))
         if str(subject_id) in fail:
             return False, "exception:MediaHelp timeout"
+        from forward_bridge.subscription_mutation import before_subscription_mutation
+
+        before_subscription_mutation("create", "movie", int(subject_id))
         ext.created.append(str(subject_id))
         return True, "ok"
 
@@ -312,12 +327,9 @@ def _failing_resolver(monkeypatch: pytest.MonkeyPatch, ext: Externals, fail: set
 
 
 def _make_retry_due(subject_id: str) -> None:
-    storage_db._with_retry(
-        lambda c: c.execute(
-            "UPDATE douban_hotlist_auto_state_v2 SET next_retry_ts=1 WHERE list_key=? AND subject_id=?",
-            (LIST_KEY, subject_id),
-        )
-    )
+    from douban_hotlist.pending_store import update_pending
+
+    update_pending(chat_id=CHAT_ID, list_key=LIST_KEY, subject_id=subject_id, patch={"next_retry_ts": 1})
 
 
 @pytest.mark.asyncio
@@ -396,12 +408,13 @@ async def test_re_adding_existing_subscription_keeps_progress_and_rules(ext: Ext
 
     kept = {"auto_rules": {"media": "movie"}, "backfill_cursor": 40, "page_size": 20, "baseline_ready": True, "notify_new_items": False}
     _subscribe(dict(kept))
+    before = _filters()
 
     result = await HotlistUsecase().add_subscription(chat_id=CHAT_ID, list_url=LIST_KEY, filters={"auto_rules": {}}, include_current=5)
     await _drain_background_tasks()
 
     assert result["already_subscribed"] is True
-    assert _filters() == kept, "进度、规则和暂停状态都不变"
+    assert _filters() == before, "进度、规则和暂停状态都不变"
     assert ext.created == [], "已订阅时不处理当前榜单"
 
 
@@ -426,7 +439,7 @@ async def test_include_current_processes_top_n_through_rules_and_keeps_page_size
 async def test_include_current_follows_subscription_rules(ext: Externals) -> None:
     from services.hotlist.usecases import HotlistUsecase
 
-    await HotlistUsecase().add_subscription(chat_id=CHAT_ID, list_url=LIST_KEY, filters={"auto_rules": {}, "top_n": 1}, include_current=3)
+    await HotlistUsecase().add_subscription(chat_id=CHAT_ID, list_url=LIST_KEY, filters={"auto_rules": {"auto_top_n": 1}}, include_current=3)
 
     assert ext.created == ["101"], "订阅规则只要第 1 名"
 
@@ -471,7 +484,7 @@ async def test_backfill_rewalk_skips_items_already_created(ext: Externals) -> No
 
     _subscribe({})
     await HotlistUsecase().backfill_next(chat_id=CHAT_ID, list_key=LIST_KEY)
-    hotlist_store.patch_subscription_filters(chat_id=CHAT_ID, list_key=LIST_KEY, patch={"backfill_cursor": 0})
+    hotlist_store.patch_subscription_system_filters(chat_id=CHAT_ID, list_key=LIST_KEY, patch={"backfill_cursor": 0})
     ext.douban.items.insert(0, ("100", "新上榜"))
 
     result = await HotlistUsecase().backfill_next(chat_id=CHAT_ID, list_key=LIST_KEY)
@@ -491,7 +504,7 @@ async def test_backfill_rewalk_retries_items_that_failed_before(ext: Externals, 
     _subscribe({})
     await HotlistUsecase().backfill_next(chat_id=CHAT_ID, list_key=LIST_KEY)
     fail.clear()
-    hotlist_store.patch_subscription_filters(chat_id=CHAT_ID, list_key=LIST_KEY, patch={"backfill_cursor": 0})
+    hotlist_store.patch_subscription_system_filters(chat_id=CHAT_ID, list_key=LIST_KEY, patch={"backfill_cursor": 0})
 
     result = await HotlistUsecase().backfill_next(chat_id=CHAT_ID, list_key=LIST_KEY)
 
@@ -543,7 +556,7 @@ async def test_resume_rewinds_backfill_so_items_listed_while_paused_are_reachabl
     ext.douban.items.insert(0, ("105", "暂停期间上榜"))
     await _poll()
     assert ext.created == []
-    hotlist_store.patch_subscription_filters(chat_id=CHAT_ID, list_key=LIST_KEY, patch={"backfill_cursor": 20})
+    hotlist_store.patch_subscription_system_filters(chat_id=CHAT_ID, list_key=LIST_KEY, patch={"backfill_cursor": 20})
 
     result = await HotlistUsecase().patch_subscription(chat_id=CHAT_ID, list_key=LIST_KEY, patch={"notify_new_items": True})
 
@@ -587,7 +600,7 @@ async def test_non_resume_patch_does_not_touch_cursor(ext: Externals) -> None:
 
     _subscribe({"notify_new_items": False})
     await _poll()
-    hotlist_store.patch_subscription_filters(chat_id=CHAT_ID, list_key=LIST_KEY, patch={"backfill_cursor": 20})
+    hotlist_store.patch_subscription_system_filters(chat_id=CHAT_ID, list_key=LIST_KEY, patch={"backfill_cursor": 20})
 
     result = await HotlistUsecase().patch_subscription(chat_id=CHAT_ID, list_key=LIST_KEY, patch={"auto_rules": {"min_rating": 7}})
 
@@ -670,6 +683,7 @@ async def test_tg_command_re_add_keeps_progress_and_rules(ext: Externals, monkey
     from tg_bot.features.hotlist import commands
 
     _subscribe(dict(TG_PROGRESS))
+    before = _filters()
     texts: list[str] = []
 
     async def _send(_chat_id: int, text: str, **_kwargs: Any) -> None:
@@ -681,7 +695,7 @@ async def test_tg_command_re_add_keeps_progress_and_rules(ext: Externals, monkey
 
     await commands.handle_cmd_hotlist_add(CHAT_ID, 7, "private", f"/hotlist_add {canonical_list_url(LIST_KEY)}")
 
-    assert _filters() == TG_PROGRESS, "重新订阅不重置补抓游标、基线和规则"
+    assert _filters() == before, "重新订阅不重置补抓游标、基线和规则"
     assert scheduled == []
     assert len(texts) == 1 and "已经订阅过" in texts[0] and "进度和规则都保留" in texts[0]
 
@@ -690,12 +704,13 @@ async def test_tg_command_re_add_keeps_progress_and_rules(ext: Externals, monkey
 @pytest.mark.parametrize("action", ["sub", "sub_include"])
 async def test_tg_panel_re_subscribe_keeps_progress_and_rules(ext: Externals, monkeypatch: pytest.MonkeyPatch, action: str) -> None:
     _subscribe(dict(TG_PROGRESS))
+    before = _filters()
     flow, answers = _panel_harness(monkeypatch)
     scheduled = _capture_tasks(monkeypatch)
 
     await _press(flow, action)
 
-    assert _filters() == TG_PROGRESS, "面板上的旧「订阅」按钮再点一次，也不重置进度"
+    assert _filters() == before, "面板上的旧「订阅」按钮再点一次，也不重置进度"
     assert scheduled == [], "已订阅时不重做基线、不再处理当前榜单"
     assert answers and "已经订阅过" in answers[0]
 

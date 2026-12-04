@@ -85,12 +85,14 @@ def test_offdir_picker_run_submit_result_uses_live_offline_submit_submodule(monk
         events.append(("clear", (chat_id, message_id)))
         return None
 
+    # Telegram 确认改成功返回 True；None 表示结果说不准，回执那次会改发新消息
     async def _tg_edit_message_kb(chat_id: int, message_id: int, text: str, *, reply_markup):  # type: ignore[no-untyped-def]
         events.append(("edit-kb", (chat_id, message_id, text, reply_markup)))
+        return True
 
     async def _tg_edit_message(chat_id: int, message_id: int, text: str):  # type: ignore[no-untyped-def]
         events.append(("edit", (chat_id, message_id, text)))
-        return None
+        return True
 
     async def _tg_send_message_ret(chat_id: int, text: str, *, reply_markup=None):  # type: ignore[no-untyped-def]
         events.append(("send", (chat_id, text, reply_markup)))

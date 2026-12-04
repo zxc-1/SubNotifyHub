@@ -47,6 +47,17 @@ _RUNTIME_UNAVAILABLE_MESSAGE = "秒传运行时未就绪，请检查 Rapid 配�
 _TERMINAL_STATUSES = frozenset({"success", "failed", "cancelled", "skipped", "cleaned"})
 _LOGGER = logging.getLogger(__name__)
 
+
+class RapidNotice(str):
+    """提交前就拦下的提示（会话没了、没勾文件、来源不支持、目录失效、预览失败、运行时没就绪）：
+    还没把任何东西交给网盘，选择清单可以留着接着选。交给网盘以后的结果（成功或失败）都用普通 str。
+
+    做成 str 的子类：调用方照旧当文案用，选择清单用 isinstance 分辨要不要结束会话。
+    """
+
+    __slots__ = ()
+
+
 RapidFacadeProvider = Callable[[], Any | None]
 _rapid_facade_provider: RapidFacadeProvider | None = None
 
@@ -316,10 +327,10 @@ async def submit_rapid_selection(token: str, *, dir_index: int | None = None, fa
 
     job = pick_jobs.get_pick_job(token)
     if job is None:
-        return "⚠️ 选择会话已过期，请重新发送分享链接。"
+        return RapidNotice("⚠️ 选择会话已过期，请重新发送分享链接。")
     resolved_facade = _coerce_facade(facade) or get_rapid_facade()
     if resolved_facade is None:
-        return _RUNTIME_UNAVAILABLE_MESSAGE
+        return RapidNotice(_RUNTIME_UNAVAILABLE_MESSAGE)
     target = resolve_target_dir(job.target_cid_override)
     if dir_index is not None:
         return await _submit_rapid_directory(resolved_facade, job, dir_index, target)
@@ -337,15 +348,15 @@ async def preview_or_submit_rapid_directory(token: str, dir_index: int, *, facad
 
     job = pick_jobs.get_pick_job(token)
     if job is None:
-        return "⚠️ 选择会话已过期，请重新发送分享链接。", None
+        return RapidNotice("⚠️ 选择会话已过期，请重新发送分享链接。"), None
     resolved_facade = _coerce_facade(facade) or get_rapid_facade()
     if resolved_facade is None:
-        return _RUNTIME_UNAVAILABLE_MESSAGE, None
+        return RapidNotice(_RUNTIME_UNAVAILABLE_MESSAGE), None
     target = resolve_target_dir(job.target_cid_override)
     probe = await probe_rapid_share(job.url, password=job.password, cid=job.cwd_ref)
     entries = tuple(getattr(probe.listing, "entries", ()) or ()) if probe.ok else ()
     if dir_index < 0 or dir_index >= len(entries) or not entries[dir_index].is_dir:
-        return "⚠️ 目录已失效，请重新浏览。", None
+        return RapidNotice("⚠️ 目录已失效，请重新浏览。"), None
     dir_entry = entries[dir_index]
     dir_ref = str(dir_entry.ref)
     kind = _selection_source_kind(resolved_facade, job)
@@ -353,9 +364,9 @@ async def preview_or_submit_rapid_directory(token: str, dir_index: int, *, facad
         try:
             preview = await resolved_facade.preview_selection(raw_url=job.url, password=job.password, refs=[dir_ref], recursive=True)
         except NetdiskRapidError as exc:
-            return f"❌ 整传预览失败\n原因：{redact_rapid_text(exc.message)}", None
+            return RapidNotice(f"❌ 整传预览失败\n原因：{redact_rapid_text(exc.message)}"), None
         if preview.file_count <= 0:
-            return "⚠️ 该目录展开后没有可传输的文件。", None
+            return RapidNotice("⚠️ 该目录展开后没有可传输的文件。"), None
         pick_jobs.set_pending_dir(token, dir_ref, label=str(dir_entry.name or ""))
         return _format_directory_confirm_prompt(
             token, dir_label=str(dir_entry.name), file_count=preview.file_count, total_bytes=preview.total_bytes, target=target, truncated=preview.truncated
@@ -366,7 +377,7 @@ async def preview_or_submit_rapid_directory(token: str, dir_index: int, *, facad
         return await _preview_dynamic_directory(resolved_facade, job, dir_ref, dir_entry, target, token)
     # 未知来源：非绝对路径 ref 无法整传，诚实拦下（保持既有语义，不建必然失败的批任务）。
     if not dir_ref.startswith("/"):
-        return "⚠️ 该来源暂不支持整目录秒传，请进入目录逐个选择文件。", None
+        return RapidNotice("⚠️ 该来源暂不支持整目录秒传，请进入目录逐个选择文件。"), None
     return await _submit_rapid_directory(resolved_facade, job, dir_index, target), None
 
 
@@ -379,11 +390,11 @@ async def _preview_bridge_directory(
     try:
         file_count, total_bytes = await facade.preview_bridge_selection(raw_url=job.url, password=job.password, refs=[dir_ref])
     except NetdiskRapidError as exc:
-        return f"❌ 整传预览失败\n错误码：{exc.code}\n原因：{redact_rapid_text(exc.message)}", None
+        return RapidNotice(f"❌ 整传预览失败\n错误码：{exc.code}\n原因：{redact_rapid_text(exc.message)}"), None
     except Exception as exc:
-        return f"❌ 整传预览失败\n原因：{redact_rapid_text(exc)}", None
+        return RapidNotice(f"❌ 整传预览失败\n原因：{redact_rapid_text(exc)}"), None
     if file_count <= 0:
-        return "⚠️ 该目录展开后没有可秒传的文件。", None
+        return RapidNotice("⚠️ 该目录展开后没有可秒传的文件。"), None
     pick_jobs.set_pending_dir(token, dir_ref, label=str(dir_entry.name or ""))
     return _format_directory_confirm_prompt(token, dir_label=str(dir_entry.name or "-"), file_count=file_count, total_bytes=total_bytes, target=target)
 
@@ -397,11 +408,11 @@ async def _preview_dynamic_directory(
     try:
         file_count, total_bytes, truncated = await facade.preview_dynamic_directory(raw_url=job.url, password=job.password, path=dir_ref)
     except NetdiskRapidError as exc:
-        return f"❌ 整传预览失败\n错误码：{exc.code}\n原因：{redact_rapid_text(exc.message)}", None
+        return RapidNotice(f"❌ 整传预览失败\n错误码：{exc.code}\n原因：{redact_rapid_text(exc.message)}"), None
     except Exception as exc:
-        return f"❌ 整传预览失败\n原因：{redact_rapid_text(exc)}", None
+        return RapidNotice(f"❌ 整传预览失败\n原因：{redact_rapid_text(exc)}"), None
     if file_count <= 0:
-        return "⚠️ 该目录展开后没有可秒传的文件。", None
+        return RapidNotice("⚠️ 该目录展开后没有可秒传的文件。"), None
     pick_jobs.set_pending_dir(token, dir_ref, label=str(dir_entry.name or ""))
     return _format_directory_confirm_prompt(
         token,
@@ -419,13 +430,13 @@ async def submit_confirmed_rapid_directory(token: str, *, facade: Any | None = N
 
     job = pick_jobs.get_pick_job(token)
     if job is None:
-        return "⚠️ 选择会话已过期，请重新发送分享链接。"
+        return RapidNotice("⚠️ 选择会话已过期，请重新发送分享链接。")
     dir_ref = str(getattr(job, "pending_dir_ref", "") or "").strip()
     if not dir_ref:
-        return "⚠️ 没有待确认的整传目录，请重新选择。"
+        return RapidNotice("⚠️ 没有待确认的整传目录，请重新选择。")
     resolved_facade = _coerce_facade(facade) or get_rapid_facade()
     if resolved_facade is None:
-        return _RUNTIME_UNAVAILABLE_MESSAGE
+        return RapidNotice(_RUNTIME_UNAVAILABLE_MESSAGE)
     target = resolve_target_dir(job.target_cid_override)
     kind = _selection_source_kind(resolved_facade, job)
     if kind == "native":
@@ -470,7 +481,7 @@ async def _submit_rapid_directory(facade: Any, job: Any, dir_index: int, target:
     probe = await probe_rapid_share(job.url, password=job.password, cid=job.cwd_ref)
     entries = tuple(getattr(probe.listing, "entries", ()) or ()) if probe.ok else ()
     if dir_index < 0 or dir_index >= len(entries) or not entries[dir_index].is_dir:
-        return "⚠️ 目录已失效，请重新浏览。"
+        return RapidNotice("⚠️ 目录已失效，请重新浏览。")
     dir_ref = str(entries[dir_index].ref)
     kind = _selection_source_kind(facade, job)
     if kind == "native":
@@ -479,7 +490,7 @@ async def _submit_rapid_directory(facade: Any, job: Any, dir_index: int, target:
         # 夸克/UC：目录 ref 是 fid，save_selection 会递归展开成文件后逐个建任务。
         return await _submit_selection_and_watch(facade, job, [dir_ref], target)
     if not dir_ref.startswith("/"):
-        return "⚠️ 该来源暂不支持整目录秒传，请进入目录逐个选择文件。"
+        return RapidNotice("⚠️ 该来源暂不支持整目录秒传，请进入目录逐个选择文件。")
     # dynamic：整目录批量走受管挂载批任务，递归展开时持续持有临时资源。
     return await _submit_dynamic_directory_and_watch(facade, job, dir_ref, target)
 
@@ -535,18 +546,20 @@ async def _submit_native_directory_and_watch(facade: Any, job: Any, dir_ref: str
 async def _submit_rapid_files(facade: Any, job: Any, target: RapidTargetDir) -> str:
     selected = sorted(job.selected)
     if not selected:
-        return "⚠️ 尚未选择任何文件。"
+        return RapidNotice("⚠️ 尚未选择任何文件。")
     kind = _selection_source_kind(facade, job)
     refs = selected
     if kind not in {"native", "bridge", "dynamic"}:
         # 未知来源：保守地只放行挂载路径（dynamic 语义），绝不把 fid 当路径提交。
         refs = [ref for ref in selected if str(ref).startswith("/")]
         if not refs:
-            return "\n".join(
-                [
-                    f"⚠️ 该来源暂不支持只传勾选的部分文件（你勾选了 {len(selected)} 个）。",
-                    "请改用「进入目录」逐层浏览，或直接发送单个文件的分享链接。",
-                ]
+            return RapidNotice(
+                "\n".join(
+                    [
+                        f"⚠️ 该来源暂不支持只传勾选的部分文件（你勾选了 {len(selected)} 个）。",
+                        "请改用「进入目录」逐层浏览，或直接发送单个文件的分享链接。",
+                    ]
+                )
             )
     return await _submit_selection_and_watch(facade, job, refs, target)
 
