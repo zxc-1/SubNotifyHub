@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Dict, Iterable, Optional
 
+from core.env_secrets import key_path_for, seal_env_changes
 from core.exceptions.base import ConfigurationError
 from core.logging import get_biz_logger
 from core.runtime_env import get_env_path
@@ -117,8 +118,13 @@ def update_env_file(
     *,
     remove: Iterable[str] | None = None,
     verify: bool = True,
+    seal_secrets: bool = True,
 ) -> bool:
-    """Update /data/.env atomically-ish."""
+    """Update /data/.env atomically-ish.
+
+    seal_secrets=True（默认）时，账号密码（core.env_secrets.SEALED_ENV_KEYS）的明文写成密文；
+    只有解密工具传 False。密钥丢了而 .env 里还有密文依赖它时抛 EnvSecretError，不写文件。
+    """
     from core.storage.fs import dump_env_file, load_env_file
 
     path = env_path()
@@ -130,6 +136,8 @@ def update_env_file(
         try:
             cur = load_env_file(path)
             old = dict(cur)
+            if seal_secrets:
+                changes = seal_env_changes(changes, current=cur, remove=remove_items, key_file=key_path_for(path))
             _apply_env_removals(cur, remove_items)
             _apply_env_changes(cur, changes)
             dump_env_file(path, cur)

@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse
 from admin.routes_base import get_admin_user
 from api.responses import ErrorCodes, error_response, success_response
 from application.errors import AppError
+from core.env_secrets import SEALED_ENV_KEYS
 from core.exceptions.base import ValidationError as AppValidationError
 from core.logging import get_biz_logger_adapter
 from core.runtime_env import get_env_path
@@ -195,8 +196,10 @@ async def debug_plugins(request: Request) -> JSONResponse:
 
 def _is_sensitive_key(key: str) -> bool:
     k = (key or "").upper()
-    # This JSON string contains account passwords under a non-secret top-level name.
-    return k == "HDHIVE_ACCOUNTS" or any(
+    # 加密保存的账号密码一律遮挡：HDHIVE_ACCOUNTS 是带密码的 JSON，键名里没有 PASSWORD（#306 也单独点了它的名）
+    if k in SEALED_ENV_KEYS or k == "HDHIVE_ACCOUNTS":
+        return True
+    return any(
         x in k
         for x in (
             "TOKEN",
