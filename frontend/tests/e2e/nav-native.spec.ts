@@ -23,9 +23,18 @@ test.describe('原生媒体后端的导航开关', () => {
     await mockNativeMedia(page)
     await page.goto('/dashboard', { waitUntil: 'domcontentloaded' })
     const nav = page.locator('#mainNav')
-    await expect(nav.locator('a')).toHaveText(['首页', '媒体', '任务', 'NSFW', '配置'])
+    // 夹具的 /health 有 1 个执行中的任务：「任务」亮进行中小圆点，读屏多念一句
+    await expect(nav.locator('a')).toHaveText([
+      '首页',
+      '媒体',
+      /^任务\s*有进行中的任务$/,
+      'NSFW',
+      '配置',
+    ])
+    await expect(nav.locator('a .nav-live')).toHaveCount(1)
+    await expect(nav.getByRole('link', { name: /^任务/ }).locator('.nav-live')).toBeVisible()
 
-    await nav.getByRole('link', { name: '任务' }).click()
+    await nav.getByRole('link', { name: /^任务/ }).click()
     await expect(page).toHaveURL(/\/admin\/tasks$/)
     await expect(page.locator('.media-tabs-primary a')).toHaveText([/任务中心/, /秒传/])
     await expect(page.locator('.media-subnav a')).toHaveText(['调度台', '投递记录', '设置'])
