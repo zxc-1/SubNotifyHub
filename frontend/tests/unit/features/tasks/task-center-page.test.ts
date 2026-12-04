@@ -156,6 +156,31 @@ describe('任务中心页面', () => {
     expect(toast.success).toHaveBeenCalled()
   })
 
+  it('取消任务要先确认，不确认就不提交；秒传的取消也一样', async () => {
+    const job = makeJob({ job_id: 'r', actions: { cancel: true } })
+    const rapid = makeRapidTask()
+    board.running = [job]
+    board.rapid = [rapid]
+    const w = await mountPage()
+
+    confirm.mockResolvedValueOnce(false)
+    await w.find('[data-job="r"] [data-action="cancel"]').trigger('click')
+    await flushPromises()
+    expect(confirm).toHaveBeenLastCalledWith(expect.objectContaining({ okText: '取消任务' }))
+    expect(tasks.cancel).not.toHaveBeenCalled()
+
+    confirm.mockResolvedValueOnce(true)
+    tasks.cancel.mockResolvedValue({ job_id: 'r', state: 'cancel_requested', revision: 2 })
+    await w.find('[data-job="r"] [data-action="cancel"]').trigger('click')
+    await flushPromises()
+    expect(tasks.cancel).toHaveBeenCalledWith(job)
+
+    confirm.mockResolvedValueOnce(false)
+    await w.find('[data-engine="rapid"] [data-action="cancel"]').trigger('click')
+    await flushPromises()
+    expect(tasks.externalAction).not.toHaveBeenCalled()
+  })
+
   it('「确认后继续」要填原因，取消输入不提交', async () => {
     const job = makeJob({ job_id: 'w', state: 'waiting_review', actions: { resume: true } })
     board.attention = [job]

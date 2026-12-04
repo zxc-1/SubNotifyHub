@@ -65,6 +65,11 @@ test.describe('任务中心', () => {
     await page.goto('/admin/tasks', { waitUntil: 'domcontentloaded' })
 
     await page.locator('[data-job="job_run"] [data-action="cancel"]').click()
+    // 取消前先确认，确认框写明已保存的文件不会删
+    const ask = page.locator('.modal')
+    await expect(ask).toContainText('已经保存到网盘的文件不会删掉')
+    expect(mock.writes).toHaveLength(0)
+    await ask.getByRole('button', { name: '取消任务' }).click()
     await expect.poll(() => mock.writes.length).toBe(1)
     const [write] = mock.writes
     expect(write.path).toBe('/jobs/job_run/cancel')
@@ -84,8 +89,9 @@ test.describe('任务中心', () => {
     await page.goto('/admin/tasks', { waitUntil: 'domcontentloaded' })
 
     await page.locator('[data-job="job_run"] .tc-job-main').click()
-    const drawer = page.getByRole('dialog')
+    const drawer = page.locator('.drawer')
     await drawer.locator('[data-job-action="cancel"]').click()
+    await page.locator('.modal').getByRole('button', { name: '取消任务' }).click()
     await expect(drawer.getByText('已经发出，但没收到结果')).toBeVisible()
     await drawer.getByRole('button', { name: '用同一个请求再试' }).click()
     await expect.poll(() => mock.writes.length).toBe(2)

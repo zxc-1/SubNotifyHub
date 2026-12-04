@@ -24,7 +24,7 @@ import NativeUnavailable from './components/NativeUnavailable.vue'
 import QueueList from './components/QueueList.vue'
 import SchedulerBar from './components/SchedulerBar.vue'
 import { useTasksStore, type ExternalTask } from './store'
-import type { CardAction } from './taskView'
+import { cancelConfirm, type CardAction } from './taskView'
 import './tasks.css'
 
 /** 清理僵尸任务：回收超过这么久没续租的任务（后端允许 1～10080） */
@@ -93,7 +93,11 @@ async function askReason(): Promise<string | null> {
 
 async function onAct(job: JobView, action: CardAction): Promise<void> {
   if (action === 'retry') return perform('重试任务', job.job_id, () => store.retry(job))
-  if (action === 'cancel') return perform('取消任务', job.job_id, () => store.cancel(job))
+  if (action === 'cancel') {
+    if (await confirm(cancelConfirm(job)))
+      await perform('取消任务', job.job_id, () => store.cancel(job))
+    return
+  }
   if (action === 'resume') {
     const reason = await askReason()
     if (reason) await perform('恢复任务', job.job_id, () => store.resume(job, reason))
@@ -102,9 +106,10 @@ async function onAct(job: JobView, action: CardAction): Promise<void> {
   open(job)
 }
 
-function onExternalCancel(task: ExternalTask): Promise<void> {
+async function onExternalCancel(task: ExternalTask): Promise<void> {
+  if (!(await confirm(cancelConfirm(task)))) return
   const label = task.engine === 'rapid' ? '取消秒传' : '取消扫描'
-  return perform(label, task.task_id, () => store.externalAction(task.engine, task, 'cancel'))
+  await perform(label, task.task_id, () => store.externalAction(task.engine, task, 'cancel'))
 }
 
 function onPriority(job: JobView, priority: number): Promise<void> {

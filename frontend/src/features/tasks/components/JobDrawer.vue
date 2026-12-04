@@ -8,6 +8,7 @@ import { AbortError } from '@/api/errors'
 import { describeMediaError } from '@/api/media/errors'
 import { useCursorList } from '@/api/media/pagination'
 import { WriteOutcomeUnknownError } from '@/api/media/request'
+import { useConfirm } from '@/composables/useConfirm'
 import { usePrompt } from '@/composables/usePrompt'
 import { useToast } from '@/composables/useToast'
 import ErrorDetail from '@/features/media/components/ErrorDetail.vue'
@@ -21,6 +22,7 @@ import { formatDateTime } from '@/utils/format'
 import { useTasksApi } from '../api'
 import { useTasksStore, type JobAction } from '../store'
 import {
+  cancelConfirm,
   deliveryKindLabel,
   deliveryStateLabel,
   durationsText,
@@ -35,6 +37,7 @@ const emit = defineEmits<{ close: [] }>()
 const net = useTasksApi()
 const store = useTasksStore()
 const { prompt } = usePrompt()
+const { confirm } = useConfirm()
 const toast = useToast()
 
 const job = ref<JobView | null>(null)
@@ -151,11 +154,12 @@ async function run(label: string, action: () => Promise<unknown>): Promise<void>
 }
 
 const withJob = (fn: (current: JobView) => Promise<unknown>) => () => fn(job.value as JobView)
-const doCancel = () =>
-  run(
-    '取消任务',
-    withJob((j) => store.cancel(j)),
-  )
+
+async function doCancel(): Promise<void> {
+  const current = job.value
+  if (!current || !(await confirm(cancelConfirm(current)))) return
+  await run('取消任务', () => store.cancel(current))
+}
 const doRetry = () =>
   run(
     '重试任务',

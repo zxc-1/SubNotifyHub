@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   attentionAction,
   attentionReason,
+  cancelConfirm,
   dedupCard,
   deliveryKindLabel,
   deliveryStateLabel,
@@ -82,6 +83,22 @@ describe('格式', () => {
     expect(durationText(4_000)).toBe('4 秒')
     expect(durationText(90_000)).toBe('1 分 30 秒')
     expect(durationText(2 * 3600_000 + 5 * 60_000)).toBe('2 小时 5 分')
+  })
+
+  it('取消前的确认：媒体任务写明已保存的文件不会删掉，秒传和去重各写各的', () => {
+    expect(cancelConfirm(makeJob({ task_name: '绝命毒师' }))).toEqual({
+      title: '取消「绝命毒师」？',
+      message: '已经保存到网盘的文件不会删掉。在跑的任务会先核实已经发出的操作，再停下来。',
+      okText: '取消任务',
+      cancelText: '不取消',
+      danger: true,
+    })
+    const rapid = cancelConfirm(makeRapidTask({ display_name: '沙丘2.mkv' }))
+    expect(rapid.title).toBe('取消「沙丘2.mkv」？')
+    expect(rapid.message).toBe('已在传输中的任务会尽力中止。')
+    const dedup = cancelConfirm(makeDedupTask())
+    expect(dedup.title).toBe('停止重复检测扫描？')
+    expect(dedup.okText).toBe('停止扫描')
   })
 
   it('耗时分执行和总计；两者一样时只写执行', () => {

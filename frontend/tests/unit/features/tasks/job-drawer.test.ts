@@ -23,6 +23,8 @@ vi.mock('@/features/tasks/store', () => ({ useTasksStore: () => useFakeTasks() }
 
 const prompt = vi.fn()
 vi.mock('@/composables/usePrompt', () => ({ usePrompt: () => ({ prompt }) }))
+const confirm = vi.fn()
+vi.mock('@/composables/useConfirm', () => ({ useConfirm: () => ({ confirm }) }))
 const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn(), warn: vi.fn() }
 vi.mock('@/composables/useToast', () => ({ useToast: () => toast }))
 
@@ -83,6 +85,7 @@ describe('任务详情抽屉', () => {
     vi.clearAllMocks()
     actions.intentFor.mockReturnValue(undefined)
     actions.findJob.mockReturnValue(undefined)
+    confirm.mockResolvedValue(true)
     net.jobEvents.mockResolvedValue({ items: [event()], next_cursor: null, total: null })
   })
   afterEach(() => {
@@ -112,6 +115,17 @@ describe('任务详情抽屉', () => {
     await flushPromises()
     expect(actions.cancel).toHaveBeenCalledWith(job)
     expect(net.job).toHaveBeenCalledTimes(2)
+  })
+
+  it('取消要先确认，写明已保存的文件不会删；不确认就不发请求', async () => {
+    const w = await open(detail())
+    confirm.mockResolvedValueOnce(false)
+    await w.find('[data-job-action="cancel"]').trigger('click')
+    await flushPromises()
+    expect(confirm).toHaveBeenCalledWith(
+      expect.objectContaining({ message: expect.stringContaining('不会删掉') }),
+    )
+    expect(actions.cancel).not.toHaveBeenCalled()
   })
 
   it('恢复要填原因；取消输入就不发请求', async () => {

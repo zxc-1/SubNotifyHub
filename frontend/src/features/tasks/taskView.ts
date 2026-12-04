@@ -1,6 +1,6 @@
 // features/tasks/taskView.ts —— 任务中心卡片、调度条和详情里的文案规则
 // 只按后端给的字段和 actions 决定显示什么，不猜后端没给的状态。
-import { jobState, type Tone } from '@/features/media/jobPresentation'
+import { jobState, jobTitle, type Tone } from '@/features/media/jobPresentation'
 import { progressPercent, providerLabel, statusMeta, type StatusMeta } from '@/features/rapid/utils'
 import { formatBytes, formatDateTime } from '@/utils/format'
 import type { HealthView, JobView, TaskCenterDedupTask, TaskCenterRapidTask } from '@/types/media'
@@ -142,6 +142,45 @@ export function durationText(ms: number): string {
   if (min < 60) return sec % 60 ? `${min} 分 ${sec % 60} 秒` : `${min} 分`
   const hr = Math.floor(min / 60)
   return min % 60 ? `${hr} 小时 ${min % 60} 分` : `${hr} 小时`
+}
+
+/**
+ * 取消前的确认框。媒体任务写明已保存的文件不会删（API 规格：取消不会自动删掉已保存的文件；
+ * 在跑的任务发取消请求后先核实再停）；秒传沿用秒传页详情里的确认文案；去重扫描停下后可以再扫。
+ * 确认框的取消按钮写「不取消」，免得和「取消任务」两个「取消」分不清。
+ */
+export function cancelConfirm(target: JobView | TaskCenterRapidTask | TaskCenterDedupTask): {
+  title: string
+  message: string
+  okText: string
+  cancelText: string
+  danger: boolean
+} {
+  if (!('engine' in target)) {
+    return {
+      title: `取消「${jobTitle(target)}」？`,
+      message: '已经保存到网盘的文件不会删掉。在跑的任务会先核实已经发出的操作，再停下来。',
+      okText: '取消任务',
+      cancelText: '不取消',
+      danger: true,
+    }
+  }
+  if (target.engine === 'rapid') {
+    return {
+      title: `取消「${rapidCard(target).title}」？`,
+      message: '已在传输中的任务会尽力中止。',
+      okText: '取消任务',
+      cancelText: '不取消',
+      danger: true,
+    }
+  }
+  return {
+    title: '停止重复检测扫描？',
+    message: '扫描会停下来，之后可以在重复清理页重新扫描。',
+    okText: '停止扫描',
+    cancelText: '继续扫描',
+    danger: true,
+  }
 }
 
 /** 耗时分两种：执行（实际占用执行槽，算超时用）和总计（从创建算起，含排队等待） */

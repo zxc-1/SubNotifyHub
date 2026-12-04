@@ -430,12 +430,13 @@ test.describe('task center on phones', () => {
     expect(a && b && Math.abs(a.x - b.x)).toBeLessThanOrEqual(1)
 
     await page.locator('[data-job="job_c"] .tc-job-main').click()
-    const drawer = page.getByRole('dialog')
+    const drawer = page.locator('.drawer')
     await expect(drawer).toBeVisible()
     const box = await drawer.boundingBox()
     const width = page.viewportSize()?.width ?? 0
     expect(box && Math.round(box.width)).toBeGreaterThanOrEqual(width - 1)
     await drawer.locator('[data-job-action="cancel"]').click()
+    await page.locator('.modal').getByRole('button', { name: '取消任务' }).click()
     await expect.poll(() => mock.writes.map((w) => w.path)).toEqual(['/jobs/job_c/cancel'])
   })
 })
