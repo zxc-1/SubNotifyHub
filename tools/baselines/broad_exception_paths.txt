@@ -91,10 +91,12 @@ core/services/dashboard_health.py::run_once
 core/services/dashboard_health.py::start
 core/services/dashboard_health.py::stop
 crawler/db/sqlite.py::<module>
+crawler/db/sqlite.py::_close_after_failed_open
 crawler/db/sqlite.py::_coerce_value
 crawler/db/sqlite.py::_ensure_sqlite_capabilities
-crawler/db/sqlite.py::_open_connection
 crawler/db/sqlite.py::_parse_sqlite_version
+crawler/db/sqlite.py::_prepare_connection
+crawler/db/sqlite.py::_probe_sqlite_capabilities
 crawler/db/sqlite.py::_regexp
 crawler/db/sqlite.py::_row_to_dict
 crawler/db/sqlite.py::transaction
