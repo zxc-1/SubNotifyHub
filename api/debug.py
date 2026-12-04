@@ -12,9 +12,11 @@ from fastapi.responses import JSONResponse
 from admin.routes_base import get_admin_user
 from api.responses import ErrorCodes, error_response, success_response
 from application.errors import AppError
+from core.env_secrets import SEALED_ENV_KEYS
 from core.exceptions.base import ValidationError as AppValidationError
 from core.logging import get_biz_logger_adapter
 from core.runtime_env import get_env_path
+from core.secret_mask import mask_fully
 from notifier.service.process import process_emby_item
 from ports.settings_provider import get_settings
 
@@ -31,12 +33,8 @@ def _ensure_debug_enabled() -> None:
         )
 
 
-def _require_debug_admin(request: Request) -> str:
-    _ensure_debug_enabled()
-    return get_admin_user(request)
-
-
-router = APIRouter(prefix="/debug", dependencies=[Depends(_require_debug_admin)])
+# 依赖按顺序执行：开关没开一律 404（不暴露是否需要登录），开了还要管理后台会话，和 /admin/api/* 同一个校验。
+router = APIRouter(prefix="/debug", dependencies=[Depends(_ensure_debug_enabled), Depends(get_admin_user)])
 
 
 @router.post("/render", response_class=JSONResponse)
@@ -195,8 +193,10 @@ async def debug_plugins(request: Request) -> JSONResponse:
 
 def _is_sensitive_key(key: str) -> bool:
     k = (key or "").upper()
-    # This JSON string contains account passwords under a non-secret top-level name.
-    return k == "HDHIVE_ACCOUNTS" or any(
+    # 加密保存的账号密码一律遮挡：HDHIVE_ACCOUNTS 是带密码的 JSON，键名里没有 PASSWORD（#306 也单独点了它的名）
+    if k in SEALED_ENV_KEYS or k == "HDHIVE_ACCOUNTS":
+        return True
+    return any(
         x in k
         for x in (
             "TOKEN",
@@ -217,7 +217,15 @@ def _mask_value(key: str, value: Any) -> Any:
     if value is None:
         return None
     if _is_sensitive_key(key):
-        return "" if isinstance(value, str) and not value else "<redacted>"
+        # 和配置页的账号密码一样整串遮挡：已设置回 "****"，没设置回空，不透露长度和首尾字符
+        if isinstance(value, (list, tuple, set, dict)):
+            return "****" if value else value
+        try:
+            return mask_fully(value)
+        except (ValueError, TypeError) as e:
+            logger.detail(f"值转字符串失败（按已设置遮挡） - value类型={type(value).__name__}, 原因={type(e).__name__}")
+            return "****"
+    # 不敏感的 dict / list 逐层看：里面的键可能是密钥（#306）
     if isinstance(value, dict):
         return {k: _mask_value(str(k), v) for k, v in value.items()}
     if isinstance(value, list):

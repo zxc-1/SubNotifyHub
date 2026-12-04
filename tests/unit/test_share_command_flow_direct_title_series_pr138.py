@@ -21,6 +21,8 @@ def test_run_unbind_command_uses_direct_title_series_storage_submodule(monkeypat
     forward_bridge_pkg.__path__ = []  # type: ignore[attr-defined]
     subscriptions_module = ModuleType("forward_bridge.subscriptions")
     subscriptions_module.SUB_CACHE = {321: "cached"}
+    sub_cache_module = ModuleType("forward_bridge.sub_cache")
+    sub_cache_module.invalidate_sub_entry = lambda tid: subscriptions_module.SUB_CACHE.pop(tid, None)
 
     def _stale_delete_title_mappings_by_tmdb_id(_tmdb_id: int) -> int:
         seen.append("stale-title")
@@ -59,6 +61,7 @@ def test_run_unbind_command_uses_direct_title_series_storage_submodule(monkeypat
         "tg_bot.storage.tables.title_series": title_series_module,
         "forward_bridge": forward_bridge_pkg,
         "forward_bridge.subscriptions": subscriptions_module,
+        "forward_bridge.sub_cache": sub_cache_module,
     }.items():
         monkeypatch.setitem(sys_modules, name, module)
 

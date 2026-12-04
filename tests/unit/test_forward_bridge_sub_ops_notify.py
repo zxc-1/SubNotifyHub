@@ -11,9 +11,11 @@ from forward_bridge import sub_ops
 async def test_update_subscription_returns_success_when_success_notify_fails(monkeypatch) -> None:
     events: list[str] = []
     sub_ops.SUB_CACHE.clear()
-    sub_ops.SUB_CACHE[1396] = {
+    sub_ops.SUB_CACHE[("tv", 1396)] = {
         "uuid": "sub-uuid",
         "name": "Breaking Bad",
+        "media_type": "tv",
+        "tmdb_id": 1396,
         "selected_seasons": [1],
         "raw": {
             "uuid": "sub-uuid",
@@ -36,8 +38,8 @@ async def test_update_subscription_returns_success_when_success_notify_fails(mon
     ok, detail = await sub_ops.mh_update_subscription_seasons(1396, [2, 3])
 
     assert (ok, detail) == (True, "ok")
-    assert sub_ops.SUB_CACHE[1396]["selected_seasons"] == [2, 3]
-    assert sub_ops.SUB_CACHE[1396]["raw"]["params"]["selected_seasons"] == [2, 3]
+    assert sub_ops.SUB_CACHE[("tv", 1396)]["selected_seasons"] == [2, 3]
+    assert sub_ops.SUB_CACHE[("tv", 1396)]["raw"]["params"]["selected_seasons"] == [2, 3]
     assert events == ["notify:mediahelp_sub_updated_seasons", "metric:forwardbridge_sub_update"]
 
 
@@ -45,9 +47,11 @@ async def test_update_subscription_returns_success_when_success_notify_fails(mon
 async def test_update_subscription_returns_success_when_success_notify_os_error(monkeypatch) -> None:
     events: list[str] = []
     sub_ops.SUB_CACHE.clear()
-    sub_ops.SUB_CACHE[1396] = {
+    sub_ops.SUB_CACHE[("tv", 1396)] = {
         "uuid": "sub-uuid",
         "name": "Breaking Bad",
+        "media_type": "tv",
+        "tmdb_id": 1396,
         "selected_seasons": [1],
         "raw": {
             "uuid": "sub-uuid",
@@ -69,7 +73,7 @@ async def test_update_subscription_returns_success_when_success_notify_os_error(
     ok, detail = await sub_ops.mh_update_subscription_seasons(1396, [2])
 
     assert (ok, detail) == (True, "ok")
-    assert sub_ops.SUB_CACHE[1396]["selected_seasons"] == [2]
+    assert sub_ops.SUB_CACHE[("tv", 1396)]["selected_seasons"] == [2]
     assert events == ["notify:mediahelp_sub_updated_seasons", "metric:forwardbridge_sub_update"]
 
 
@@ -77,9 +81,11 @@ async def test_update_subscription_returns_success_when_success_notify_os_error(
 async def test_update_subscription_ignores_non_dict_notify_context(monkeypatch) -> None:
     events: list[str] = []
     sub_ops.SUB_CACHE.clear()
-    sub_ops.SUB_CACHE[1396] = {
+    sub_ops.SUB_CACHE[("tv", 1396)] = {
         "uuid": "sub-uuid",
         "name": "Breaking Bad",
+        "media_type": "tv",
+        "tmdb_id": 1396,
         "selected_seasons": [1],
         "raw": {
             "uuid": "sub-uuid",
@@ -135,9 +141,11 @@ async def test_update_subscription_rejects_non_integer_float_tmdb_id(monkeypatch
     events: list[str] = []
     request = AsyncMock(return_value=(200, {"code": 0, "message": "ok"}, None, "ok"))
     sub_ops.SUB_CACHE.clear()
-    sub_ops.SUB_CACHE[1396] = {
+    sub_ops.SUB_CACHE[("tv", 1396)] = {
         "uuid": "sub-uuid",
         "name": "Breaking Bad",
+        "media_type": "tv",
+        "tmdb_id": 1396,
         "selected_seasons": [1],
         "raw": {
             "uuid": "sub-uuid",
@@ -162,7 +170,7 @@ async def test_update_subscription_rejects_non_integer_float_tmdb_id(monkeypatch
     assert ok is False
     assert "invalid tmdb_id" in detail
     request.assert_not_called()
-    assert sub_ops.SUB_CACHE[1396]["selected_seasons"] == [1]
+    assert sub_ops.SUB_CACHE[("tv", 1396)]["selected_seasons"] == [1]
     assert events == [
         "metric:forwardbridge_sub_update_failed",
         "notify:mediahelp_sub_update_failed:1396.5:invalid tmdb_id: 1396.5",
@@ -236,9 +244,11 @@ async def test_delete_subscription_returns_failure_for_unparseable_tmdb_id(monke
 async def test_delete_subscription_ignores_non_dict_notify_context(monkeypatch) -> None:
     events: list[str] = []
     sub_ops.SUB_CACHE.clear()
-    sub_ops.SUB_CACHE[1396] = {
+    sub_ops.SUB_CACHE[("tv", 1396)] = {
         "uuid": "sub-uuid",
         "name": "Breaking Bad",
+        "media_type": "tv",
+        "tmdb_id": 1396,
         "selected_seasons": [1],
         "raw": {
             "uuid": "sub-uuid",
@@ -270,9 +280,11 @@ async def test_update_subscription_ignores_non_dict_raw_cache_entry(monkeypatch)
     events: list[str] = []
     captured: dict[str, object] = {}
     sub_ops.SUB_CACHE.clear()
-    sub_ops.SUB_CACHE[1396] = {
+    sub_ops.SUB_CACHE[("tv", 1396)] = {
         "uuid": "sub-uuid",
         "name": "Breaking Bad",
+        "media_type": "tv",
+        "tmdb_id": 1396,
         "selected_seasons": [1],
         "raw": ["malformed"],
     }
@@ -289,15 +301,11 @@ async def test_update_subscription_ignores_non_dict_raw_cache_entry(monkeypatch)
 
     ok, detail = await sub_ops.mh_update_subscription_seasons(1396, [2])
 
-    assert (ok, detail) == (True, "ok")
-    assert captured["json"] == {
-        "name": "Breaking Bad",
-        "cron": "0 */6 * * *",
-        "params": {"selected_seasons": [2]},
-    }
-    assert sub_ops.SUB_CACHE[1396]["selected_seasons"] == [2]
-    assert sub_ops.SUB_CACHE[1396]["raw"] == {"params": {"selected_seasons": [2]}}
-    assert events == ["metric:forwardbridge_sub_update"]
+    assert ok is False
+    assert "complete remote params required" in detail
+    assert captured == {}
+    assert sub_ops.SUB_CACHE[("tv", 1396)]["raw"] == ["malformed"]
+    assert events == ["metric:forwardbridge_sub_update_failed"]
 
 
 @pytest.mark.asyncio
@@ -305,7 +313,7 @@ async def test_update_subscription_rejects_non_dict_cache_entry(monkeypatch) -> 
     events: list[str] = []
     request = AsyncMock(return_value=(200, {"code": 0, "message": "ok"}, None, "ok"))
     sub_ops.SUB_CACHE.clear()
-    sub_ops.SUB_CACHE[1396] = ["malformed"]  # type: ignore[assignment]
+    sub_ops.SUB_CACHE[("tv", 1396)] = ["malformed"]  # type: ignore[assignment]
 
     async def _notify(event: str, payload: dict[str, object]) -> None:
         events.append(f"notify:{event}:{payload.get('title')}:{payload.get('detail')}")
@@ -322,7 +330,7 @@ async def test_update_subscription_rejects_non_dict_cache_entry(monkeypatch) -> 
     request.assert_not_called()
     assert events == [
         "metric:forwardbridge_sub_update_failed",
-        "notify:mediahelp_sub_update_failed::subscription for tmdb_id=1396 not found",
+        "notify:mediahelp_sub_update_failed::subscription for tmdb_id=1396 not found; identity_unavailable",
     ]
 
 
@@ -331,9 +339,11 @@ async def test_delete_subscription_ignores_non_dict_raw_cache_entry(monkeypatch)
     events: list[str] = []
     captured: dict[str, object] = {}
     sub_ops.SUB_CACHE.clear()
-    sub_ops.SUB_CACHE[1396] = {
+    sub_ops.SUB_CACHE[("tv", 1396)] = {
         "uuid": "sub-uuid",
         "name": "Breaking Bad",
+        "media_type": "tv",
+        "tmdb_id": 1396,
         "selected_seasons": [1, 2],
         "raw": ["malformed"],
     }
@@ -361,9 +371,9 @@ async def test_delete_subscription_ignores_non_dict_raw_cache_entry(monkeypatch)
         "url": "http://mediahelp.local/api/v1/subscription/sub-uuid",
         "ctx": "subscription/delete",
     }
-    assert 1396 not in sub_ops.SUB_CACHE
+    assert ("tv", 1396) not in sub_ops.SUB_CACHE
     assert events == [
-        "notify:mediahelp_sub_deleted:Breaking Bad::[1, 2]",
+        "notify:mediahelp_sub_deleted:Breaking Bad:tv:[1, 2]",
         "metric:forwardbridge_sub_delete",
     ]
 
@@ -373,7 +383,7 @@ async def test_delete_subscription_rejects_non_dict_cache_entry(monkeypatch) -> 
     events: list[str] = []
     request = AsyncMock(return_value=(200, {"code": 0, "message": "ok"}, None, "deleted"))
     sub_ops.SUB_CACHE.clear()
-    sub_ops.SUB_CACHE[1396] = ["malformed"]  # type: ignore[assignment]
+    sub_ops.SUB_CACHE[("tv", 1396)] = ["malformed"]  # type: ignore[assignment]
 
     async def _notify(event: str, payload: dict[str, object]) -> None:
         events.append(f"notify:{event}:{payload.get('title')}:{payload.get('detail')}")
@@ -390,7 +400,7 @@ async def test_delete_subscription_rejects_non_dict_cache_entry(monkeypatch) -> 
     request.assert_not_called()
     assert events == [
         "metric:forwardbridge_sub_delete_failed",
-        "notify:mediahelp_sub_delete_failed::subscription for tmdb_id=1396 not found",
+        "notify:mediahelp_sub_delete_failed::subscription for tmdb_id=1396 not found; identity_unavailable",
     ]
 
 
@@ -398,9 +408,11 @@ async def test_delete_subscription_rejects_non_dict_cache_entry(monkeypatch) -> 
 async def test_delete_subscription_ignores_non_string_media_type(monkeypatch) -> None:
     events: list[str] = []
     sub_ops.SUB_CACHE.clear()
-    sub_ops.SUB_CACHE[1396] = {
+    sub_ops.SUB_CACHE[("tv", 1396)] = {
         "uuid": "sub-uuid",
         "name": "Breaking Bad",
+        "media_type": "tv",
+        "tmdb_id": 1396,
         "selected_seasons": [1],
         "raw": {
             "uuid": "sub-uuid",
@@ -422,7 +434,7 @@ async def test_delete_subscription_ignores_non_string_media_type(monkeypatch) ->
 
     assert (ok, detail) == (True, "deleted")
     assert events == [
-        "notify:mediahelp_sub_deleted::[1]",
+        "notify:mediahelp_sub_deleted:tv:[1]",
         "metric:forwardbridge_sub_delete",
     ]
 
@@ -431,9 +443,11 @@ async def test_delete_subscription_ignores_non_string_media_type(monkeypatch) ->
 async def test_delete_subscription_normalizes_selected_seasons_for_notify(monkeypatch) -> None:
     events: list[str] = []
     sub_ops.SUB_CACHE.clear()
-    sub_ops.SUB_CACHE[1396] = {
+    sub_ops.SUB_CACHE[("tv", 1396)] = {
         "uuid": "sub-uuid",
         "name": "Breaking Bad",
+        "media_type": "tv",
+        "tmdb_id": 1396,
         "selected_seasons": ["S02", 1, "bad"],
         "raw": {
             "uuid": "sub-uuid",
@@ -464,9 +478,11 @@ async def test_delete_subscription_normalizes_selected_seasons_for_notify(monkey
 async def test_delete_subscription_prefers_entry_empty_selected_seasons(monkeypatch) -> None:
     events: list[str] = []
     sub_ops.SUB_CACHE.clear()
-    sub_ops.SUB_CACHE[1396] = {
+    sub_ops.SUB_CACHE[("tv", 1396)] = {
         "uuid": "sub-uuid",
         "name": "Breaking Bad",
+        "media_type": "tv",
+        "tmdb_id": 1396,
         "selected_seasons": [],
         "raw": {
             "uuid": "sub-uuid",
@@ -497,9 +513,11 @@ async def test_delete_subscription_prefers_entry_empty_selected_seasons(monkeypa
 async def test_update_subscription_normalizes_non_string_request_fields(monkeypatch) -> None:
     captured: dict[str, object] = {}
     sub_ops.SUB_CACHE.clear()
-    sub_ops.SUB_CACHE[1396] = {
+    sub_ops.SUB_CACHE[("tv", 1396)] = {
         "uuid": "sub-uuid",
         "name": "Entry Title",
+        "media_type": "tv",
+        "tmdb_id": 1396,
         "selected_seasons": [1],
         "raw": {
             "uuid": "sub-uuid",
@@ -534,9 +552,11 @@ async def test_update_subscription_normalizes_new_seasons(monkeypatch) -> None:
     events: list[str] = []
     captured: dict[str, object] = {}
     sub_ops.SUB_CACHE.clear()
-    sub_ops.SUB_CACHE[1396] = {
+    sub_ops.SUB_CACHE[("tv", 1396)] = {
         "uuid": "sub-uuid",
         "name": "Breaking Bad",
+        "media_type": "tv",
+        "tmdb_id": 1396,
         "selected_seasons": [1],
         "raw": {
             "uuid": "sub-uuid",
@@ -566,8 +586,8 @@ async def test_update_subscription_normalizes_new_seasons(monkeypatch) -> None:
         "cron": "0 */6 * * *",
         "params": {"selected_seasons": [1, 2]},
     }
-    assert sub_ops.SUB_CACHE[1396]["selected_seasons"] == [1, 2]
-    assert sub_ops.SUB_CACHE[1396]["raw"]["params"]["selected_seasons"] == [1, 2]
+    assert sub_ops.SUB_CACHE[("tv", 1396)]["selected_seasons"] == [1, 2]
+    assert sub_ops.SUB_CACHE[("tv", 1396)]["raw"]["params"]["selected_seasons"] == [1, 2]
     assert events == [
         "notify:mediahelp_sub_updated_seasons:[1, 2]",
         "metric:forwardbridge_sub_update",
@@ -578,9 +598,10 @@ async def test_update_subscription_normalizes_new_seasons(monkeypatch) -> None:
 async def test_update_subscription_normalizes_success_notify_title(monkeypatch) -> None:
     events: list[str] = []
     sub_ops.SUB_CACHE.clear()
-    sub_ops.SUB_CACHE[1396] = {
+    sub_ops.SUB_CACHE[("tv", 1396)] = {
         "uuid": "sub-uuid",
         "name": 123,
+        "media_type": "tv",
         "selected_seasons": [1],
         "raw": {
             "uuid": "sub-uuid",
@@ -611,9 +632,11 @@ async def test_update_subscription_normalizes_success_notify_title(monkeypatch) 
 async def test_update_subscription_rejects_non_dict_json_response(monkeypatch) -> None:
     events: list[str] = []
     sub_ops.SUB_CACHE.clear()
-    sub_ops.SUB_CACHE[1396] = {
+    sub_ops.SUB_CACHE[("tv", 1396)] = {
         "uuid": "sub-uuid",
         "name": "Breaking Bad",
+        "media_type": "tv",
+        "tmdb_id": 1396,
         "selected_seasons": [1],
         "raw": {
             "uuid": "sub-uuid",
@@ -634,7 +657,7 @@ async def test_update_subscription_rejects_non_dict_json_response(monkeypatch) -
     ok, detail = await sub_ops.mh_update_subscription_seasons(1396, [2])
 
     assert (ok, detail) == (False, '["ok"]')
-    assert sub_ops.SUB_CACHE[1396]["selected_seasons"] == [1]
+    assert sub_ops.SUB_CACHE[("tv", 1396)]["selected_seasons"] == [1]
     assert events == [
         "metric:forwardbridge_sub_update_failed",
         "notify:mediahelp_sub_update_failed:Breaking Bad:MediaHelp 更新返回格式异常",
@@ -645,9 +668,11 @@ async def test_update_subscription_rejects_non_dict_json_response(monkeypatch) -
 async def test_update_subscription_non_dict_json_failure_returns_message_when_text_empty(monkeypatch) -> None:
     events: list[str] = []
     sub_ops.SUB_CACHE.clear()
-    sub_ops.SUB_CACHE[1396] = {
+    sub_ops.SUB_CACHE[("tv", 1396)] = {
         "uuid": "sub-uuid",
         "name": "Breaking Bad",
+        "media_type": "tv",
+        "tmdb_id": 1396,
         "selected_seasons": [1],
         "raw": {
             "uuid": "sub-uuid",
@@ -669,7 +694,7 @@ async def test_update_subscription_non_dict_json_failure_returns_message_when_te
 
     assert ok is False
     assert detail == "MediaHelp 更新返回格式异常"
-    assert sub_ops.SUB_CACHE[1396]["selected_seasons"] == [1]
+    assert sub_ops.SUB_CACHE[("tv", 1396)]["selected_seasons"] == [1]
     assert events == [
         "metric:forwardbridge_sub_update_failed",
         "notify:mediahelp_sub_update_failed:MediaHelp 更新返回格式异常",
@@ -680,9 +705,11 @@ async def test_update_subscription_non_dict_json_failure_returns_message_when_te
 async def test_update_subscription_http_failure_returns_message_when_text_empty(monkeypatch) -> None:
     events: list[str] = []
     sub_ops.SUB_CACHE.clear()
-    sub_ops.SUB_CACHE[1396] = {
+    sub_ops.SUB_CACHE[("tv", 1396)] = {
         "uuid": "sub-uuid",
         "name": "Breaking Bad",
+        "media_type": "tv",
+        "tmdb_id": 1396,
         "selected_seasons": [1],
         "raw": {
             "uuid": "sub-uuid",
@@ -704,7 +731,7 @@ async def test_update_subscription_http_failure_returns_message_when_text_empty(
 
     assert ok is False
     assert detail == "MediaHelp 更新订阅 HTTP 非 200: 500"
-    assert sub_ops.SUB_CACHE[1396]["selected_seasons"] == [1]
+    assert sub_ops.SUB_CACHE[("tv", 1396)]["selected_seasons"] == [1]
     assert events == [
         "metric:forwardbridge_sub_update_failed",
         "notify:mediahelp_sub_update_failed:MediaHelp 更新订阅 HTTP 非 200: 500",
@@ -715,9 +742,11 @@ async def test_update_subscription_http_failure_returns_message_when_text_empty(
 async def test_update_subscription_non_json_failure_returns_message_when_text_empty(monkeypatch) -> None:
     events: list[str] = []
     sub_ops.SUB_CACHE.clear()
-    sub_ops.SUB_CACHE[1396] = {
+    sub_ops.SUB_CACHE[("tv", 1396)] = {
         "uuid": "sub-uuid",
         "name": "Breaking Bad",
+        "media_type": "tv",
+        "tmdb_id": 1396,
         "selected_seasons": [1],
         "raw": {
             "uuid": "sub-uuid",
@@ -739,7 +768,7 @@ async def test_update_subscription_non_json_failure_returns_message_when_text_em
 
     assert ok is False
     assert detail == "MediaHelp 更新返回非 JSON"
-    assert sub_ops.SUB_CACHE[1396]["selected_seasons"] == [1]
+    assert sub_ops.SUB_CACHE[("tv", 1396)]["selected_seasons"] == [1]
     assert events == [
         "metric:forwardbridge_sub_update_failed",
         "notify:mediahelp_sub_update_failed:MediaHelp 更新返回非 JSON",
@@ -750,9 +779,11 @@ async def test_update_subscription_non_json_failure_returns_message_when_text_em
 async def test_update_subscription_treats_200_empty_dict_with_text_as_non_json_failure(monkeypatch) -> None:
     events: list[str] = []
     sub_ops.SUB_CACHE.clear()
-    sub_ops.SUB_CACHE[1396] = {
+    sub_ops.SUB_CACHE[("tv", 1396)] = {
         "uuid": "sub-uuid",
         "name": "Breaking Bad",
+        "media_type": "tv",
+        "tmdb_id": 1396,
         "selected_seasons": [1],
         "raw": {
             "uuid": "sub-uuid",
@@ -774,7 +805,7 @@ async def test_update_subscription_treats_200_empty_dict_with_text_as_non_json_f
 
     assert ok is False
     assert detail == "<html>oops</html>"
-    assert sub_ops.SUB_CACHE[1396]["selected_seasons"] == [1]
+    assert sub_ops.SUB_CACHE[("tv", 1396)]["selected_seasons"] == [1]
     assert events == [
         "metric:forwardbridge_sub_update_failed",
         "notify:mediahelp_sub_update_failed:MediaHelp 更新返回非 JSON",
@@ -785,9 +816,11 @@ async def test_update_subscription_treats_200_empty_dict_with_text_as_non_json_f
 async def test_update_subscription_code_failure_returns_message_when_text_empty(monkeypatch) -> None:
     events: list[str] = []
     sub_ops.SUB_CACHE.clear()
-    sub_ops.SUB_CACHE[1396] = {
+    sub_ops.SUB_CACHE[("tv", 1396)] = {
         "uuid": "sub-uuid",
         "name": "Breaking Bad",
+        "media_type": "tv",
+        "tmdb_id": 1396,
         "selected_seasons": [1],
         "raw": {
             "uuid": "sub-uuid",
@@ -809,7 +842,7 @@ async def test_update_subscription_code_failure_returns_message_when_text_empty(
 
     assert ok is False
     assert detail == "MediaHelp 更新订阅失败: code=5001, message=bad"
-    assert sub_ops.SUB_CACHE[1396]["selected_seasons"] == [1]
+    assert sub_ops.SUB_CACHE[("tv", 1396)]["selected_seasons"] == [1]
     assert events == [
         "metric:forwardbridge_sub_update_failed",
         "notify:mediahelp_sub_update_failed:MediaHelp 更新订阅失败: code=5001, message=bad",
@@ -821,9 +854,11 @@ async def test_update_subscription_treats_non_string_uuid_as_missing(monkeypatch
     events: list[str] = []
     request = AsyncMock(return_value=(200, {"code": 0, "message": "ok"}, None, "ok"))
     sub_ops.SUB_CACHE.clear()
-    sub_ops.SUB_CACHE[1396] = {
+    sub_ops.SUB_CACHE[("tv", 1396)] = {
         "uuid": 123,
         "name": "Breaking Bad",
+        "media_type": "tv",
+        "tmdb_id": 1396,
         "selected_seasons": [1],
         "raw": {
             "uuid": 456,
@@ -856,9 +891,11 @@ async def test_update_subscription_treats_non_string_uuid_as_missing(monkeypatch
 async def test_delete_subscription_normalizes_non_string_title_fields(monkeypatch) -> None:
     events: list[str] = []
     sub_ops.SUB_CACHE.clear()
-    sub_ops.SUB_CACHE[1396] = {
+    sub_ops.SUB_CACHE[("tv", 1396)] = {
         "uuid": "sub-uuid",
         "name": "Entry Title",
+        "media_type": "tv",
+        "tmdb_id": 1396,
         "selected_seasons": [1],
         "raw": {
             "uuid": "sub-uuid",
@@ -890,9 +927,11 @@ async def test_delete_subscription_treats_non_string_uuid_as_missing(monkeypatch
     events: list[str] = []
     request = AsyncMock(return_value=(200, {"code": 0, "message": "ok"}, None, "deleted"))
     sub_ops.SUB_CACHE.clear()
-    sub_ops.SUB_CACHE[1396] = {
+    sub_ops.SUB_CACHE[("tv", 1396)] = {
         "uuid": 123,
         "name": "Breaking Bad",
+        "media_type": "tv",
+        "tmdb_id": 1396,
         "selected_seasons": [1],
         "raw": {
             "uuid": 456,
@@ -915,7 +954,7 @@ async def test_delete_subscription_treats_non_string_uuid_as_missing(monkeypatch
     assert ok is False
     assert "subscription uuid missing" in detail
     request.assert_not_called()
-    assert 1396 in sub_ops.SUB_CACHE
+    assert ("tv", 1396) in sub_ops.SUB_CACHE
     assert events == [
         "metric:forwardbridge_sub_delete_failed",
         "notify:mediahelp_sub_delete_failed:Breaking Bad:subscription uuid missing for tmdb_id=1396",
@@ -926,9 +965,11 @@ async def test_delete_subscription_treats_non_string_uuid_as_missing(monkeypatch
 async def test_delete_subscription_rejects_non_dict_json_response(monkeypatch) -> None:
     events: list[str] = []
     sub_ops.SUB_CACHE.clear()
-    sub_ops.SUB_CACHE[1396] = {
+    sub_ops.SUB_CACHE[("tv", 1396)] = {
         "uuid": "sub-uuid",
         "name": "Breaking Bad",
+        "media_type": "tv",
+        "tmdb_id": 1396,
         "selected_seasons": [1],
         "raw": {
             "uuid": "sub-uuid",
@@ -949,7 +990,7 @@ async def test_delete_subscription_rejects_non_dict_json_response(monkeypatch) -
     ok, detail = await sub_ops.mh_delete_subscription(1396)
 
     assert (ok, detail) == (False, '["deleted"]')
-    assert 1396 in sub_ops.SUB_CACHE
+    assert ("tv", 1396) in sub_ops.SUB_CACHE
     assert events == [
         "metric:forwardbridge_sub_delete_failed",
         "notify:mediahelp_sub_delete_failed:Breaking Bad:MediaHelp 删除返回格式异常",
@@ -960,9 +1001,11 @@ async def test_delete_subscription_rejects_non_dict_json_response(monkeypatch) -
 async def test_delete_subscription_non_dict_json_failure_returns_message_when_text_empty(monkeypatch) -> None:
     events: list[str] = []
     sub_ops.SUB_CACHE.clear()
-    sub_ops.SUB_CACHE[1396] = {
+    sub_ops.SUB_CACHE[("tv", 1396)] = {
         "uuid": "sub-uuid",
         "name": "Breaking Bad",
+        "media_type": "tv",
+        "tmdb_id": 1396,
         "selected_seasons": [1],
         "raw": {
             "uuid": "sub-uuid",
@@ -984,7 +1027,7 @@ async def test_delete_subscription_non_dict_json_failure_returns_message_when_te
 
     assert ok is False
     assert detail == "MediaHelp 删除返回格式异常"
-    assert 1396 in sub_ops.SUB_CACHE
+    assert ("tv", 1396) in sub_ops.SUB_CACHE
     assert events == [
         "metric:forwardbridge_sub_delete_failed",
         "notify:mediahelp_sub_delete_failed:MediaHelp 删除返回格式异常",
@@ -995,9 +1038,11 @@ async def test_delete_subscription_non_dict_json_failure_returns_message_when_te
 async def test_delete_subscription_http_failure_returns_message_when_text_empty(monkeypatch) -> None:
     events: list[str] = []
     sub_ops.SUB_CACHE.clear()
-    sub_ops.SUB_CACHE[1396] = {
+    sub_ops.SUB_CACHE[("tv", 1396)] = {
         "uuid": "sub-uuid",
         "name": "Breaking Bad",
+        "media_type": "tv",
+        "tmdb_id": 1396,
         "selected_seasons": [1],
         "raw": {
             "uuid": "sub-uuid",
@@ -1019,7 +1064,7 @@ async def test_delete_subscription_http_failure_returns_message_when_text_empty(
 
     assert ok is False
     assert detail == "MediaHelp 删除订阅 HTTP 非 200: 500"
-    assert 1396 in sub_ops.SUB_CACHE
+    assert ("tv", 1396) in sub_ops.SUB_CACHE
     assert events == [
         "metric:forwardbridge_sub_delete_failed",
         "notify:mediahelp_sub_delete_failed:MediaHelp 删除订阅 HTTP 非 200: 500",
@@ -1030,9 +1075,11 @@ async def test_delete_subscription_http_failure_returns_message_when_text_empty(
 async def test_delete_subscription_non_json_failure_returns_message_when_text_empty(monkeypatch) -> None:
     events: list[str] = []
     sub_ops.SUB_CACHE.clear()
-    sub_ops.SUB_CACHE[1396] = {
+    sub_ops.SUB_CACHE[("tv", 1396)] = {
         "uuid": "sub-uuid",
         "name": "Breaking Bad",
+        "media_type": "tv",
+        "tmdb_id": 1396,
         "selected_seasons": [1],
         "raw": {
             "uuid": "sub-uuid",
@@ -1054,7 +1101,7 @@ async def test_delete_subscription_non_json_failure_returns_message_when_text_em
 
     assert ok is False
     assert detail == "MediaHelp 删除返回非 JSON"
-    assert 1396 in sub_ops.SUB_CACHE
+    assert ("tv", 1396) in sub_ops.SUB_CACHE
     assert events == [
         "metric:forwardbridge_sub_delete_failed",
         "notify:mediahelp_sub_delete_failed:MediaHelp 删除返回非 JSON",
@@ -1065,9 +1112,11 @@ async def test_delete_subscription_non_json_failure_returns_message_when_text_em
 async def test_delete_subscription_treats_200_empty_dict_with_text_as_non_json_failure(monkeypatch) -> None:
     events: list[str] = []
     sub_ops.SUB_CACHE.clear()
-    sub_ops.SUB_CACHE[1396] = {
+    sub_ops.SUB_CACHE[("tv", 1396)] = {
         "uuid": "sub-uuid",
         "name": "Breaking Bad",
+        "media_type": "tv",
+        "tmdb_id": 1396,
         "selected_seasons": [1],
         "raw": {
             "uuid": "sub-uuid",
@@ -1089,8 +1138,25 @@ async def test_delete_subscription_treats_200_empty_dict_with_text_as_non_json_f
 
     assert ok is False
     assert detail == "<html>oops</html>"
-    assert 1396 in sub_ops.SUB_CACHE
+    assert ("tv", 1396) in sub_ops.SUB_CACHE
     assert events == [
         "metric:forwardbridge_sub_delete_failed",
         "notify:mediahelp_sub_delete_failed:MediaHelp 删除返回非 JSON",
     ]
+
+
+@pytest.fixture(autouse=True)
+def isolated_verified_remote(monkeypatch, tmp_path):
+    from forward_bridge import subscription_coordination, subscription_receipts, subscription_state_repo
+
+    monkeypatch.setattr(subscription_coordination, "coordination_root", lambda: tmp_path)
+    monkeypatch.setattr(subscription_receipts, "coordination_root", lambda: tmp_path)
+
+    async def strict_refresh():
+        # These tests isolate mutation HTTP/notification behavior after a verified list.
+        return dict(sub_ops.SUB_CACHE)
+
+    monkeypatch.setattr(subscription_state_repo, "refresh_sub_cache_strict", strict_refresh)
+    sub_ops.SUB_CACHE.clear()
+    yield
+    sub_ops.SUB_CACHE.clear()

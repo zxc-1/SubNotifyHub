@@ -67,4 +67,24 @@ describe('useConfirm', () => {
     answer(false)
     await second
   })
+
+  it('choose() 分得清点了确认、点了取消和直接关掉', async () => {
+    const { choose, answer, dismiss } = useConfirm()
+    const ok = choose({ message: 'a' })
+    answer(true)
+    await expect(ok).resolves.toBe('ok')
+    const cancel = choose({ message: 'b' })
+    answer(false)
+    await expect(cancel).resolves.toBe('cancel')
+    const closed = choose({ message: 'c' })
+    dismiss()
+    await expect(closed).resolves.toBe('dismiss')
+  })
+
+  it('confirm() 被直接关掉时按取消算', async () => {
+    const { confirm, dismiss } = useConfirm()
+    const promise = confirm({ message: 'd' })
+    dismiss()
+    await expect(promise).resolves.toBe(false)
+  })
 })

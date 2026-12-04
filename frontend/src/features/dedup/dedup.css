@@ -61,34 +61,20 @@
   --hero-grad-start: #0f172a;
   --hero-grad-end: #1e293b;
 }
-:root[data-theme='light'] body {
-  background:
-    radial-gradient(1200px 600px at 80% -10%, color-mix(in srgb, var(--accent) 5%, transparent), transparent 60%),
-    radial-gradient(900px 500px at -10% 110%, color-mix(in srgb, var(--accent-2) 4%, transparent), transparent 55%), var(--bg);
-}
 :root[data-theme='light'] .legacy-page-dedup .topbar {
   background: rgba(255, 255, 255, 0.78);
 }
-:root[data-theme='light'] body,
-:root[data-theme='light'] .legacy-page-dedup * {
-  transition:
-    background-color var(--motion) var(--easing),
-    color var(--motion) var(--easing),
-    border-color var(--motion) var(--easing);
-}
+/* 亮色 body 背景由 styles/shell.css 统一提供；本文件不写 body / 裸 .topbar 规则（全局加载、不卸载，会泄漏到全站） */
 
 /* ===== dedup/base.css ===== */
 /* base.css —— reset + topbar 浮岛 + page 布局 + page-fade + a11y + theme-toggle */
-.legacy-page-dedup,
-body {
+/* Modal.vue 会给弹窗根节点加上本页根类；排除 .modal，否则弹窗被撑满到 max-height */
+.legacy-page-dedup:not(.modal) {
   height: 100%;
   color: var(--text);
-  font-family: 'Outfit', 'SF Pro Display', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  font-family: var(--font-sans);
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
-}
-body {
-  font-variant-numeric: tabular-nums;
 }
 @media (max-width: 768px), (prefers-reduced-transparency: reduce) {
   .legacy-page-dedup .topbar,
@@ -115,9 +101,6 @@ body {
   .legacy-page-dedup .modal-overlay {
     background: rgba(0, 0, 0, 0.78);
   }
-}
-body.modal-open {
-  overflow: hidden;
 }
 .legacy-page-dedup ::selection {
   background: var(--accent);
@@ -157,11 +140,6 @@ body.modal-open {
   transition:
     box-shadow var(--motion-base) var(--easing),
     background var(--motion-base) var(--easing);
-}
-body.scrolled .topbar {
-  box-shadow:
-    0 14px 40px rgba(0, 0, 0, 0.55),
-    0 0 0 1px var(--border-strong);
 }
 .legacy-page-dedup .topbar-inner {
   max-width: 1400px;
@@ -357,20 +335,8 @@ body.scrolled .topbar {
   50% {
     opacity: 0.35;
   }
-} /* ============ Segmented control ============ */
-.legacy-page-dedup .seg {
-  display: inline-flex;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  padding: 3px;
-  gap: 2px;
 }
-/* .seg-item(+hover/active) 私有样式已迁入 ConfigForm.vue scoped；.seg 容器留全局（DedupTabSeg 共享）。 */
-:root[data-theme='light'] .legacy-page-dedup .seg {
-  background: rgba(15, 23, 42, 0.04);
-}
-/* :root[light] .seg-item.active 已随 .seg-item 迁入 ConfigForm.vue scoped */
+/* 分段控件 .seg / .seg-item 随旧监控配置卡一起删除；媒体页统一用 media.css 的 .m-seg。 */
 .legacy-page-dedup .form-hint {
   font-size: var(--fs-sm);
   color: var(--faint);
@@ -419,82 +385,7 @@ body.scrolled .topbar {
   background-repeat: no-repeat;
   background-position: right 12px center;
   padding-right: 36px;
-} /* Range slider */
-/* .form-range(滑块+webkit/moz track/thumb)私有样式已迁入 ConfigForm.vue scoped */ /* Input with suffix */ /* ============ Chip ============ */
-/* ============ Filter chip (popover) ============ */
-.legacy-page-dedup .filter-chip {
-  position: relative;
-  display: inline-flex;
-  z-index: var(--z-filter-bar);
 }
-.legacy-page-dedup .filter-chip .chip-btn {
-  height: 32px;
-  padding: 0 12px;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  color: var(--muted);
-  font-size: var(--fs-base);
-  transition: all var(--motion-fast) var(--easing);
-}
-.legacy-page-dedup .filter-chip:hover .chip-btn {
-  background: rgba(255, 255, 255, 0.06);
-  border-color: var(--border-strong);
-  color: var(--text);
-}
-.legacy-page-dedup .filter-chip.has-value .chip-btn {
-  color: var(--accent-text);
-  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
-  background: color-mix(in srgb, var(--accent) 8%, transparent);
-}
-.legacy-page-dedup .filter-chip.open {
-  z-index: var(--z-popover);
-}
-.legacy-page-dedup .filter-chip svg {
-  width: 12px;
-  height: 12px;
-}
-.legacy-page-dedup .popover {
-  position: absolute;
-  top: calc(100% + 6px);
-  left: 0;
-  min-width: 180px;
-  padding: 6px;
-  background: var(--glass-bg-strong);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-lg);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  z-index: var(--z-popover);
-  display: none;
-  flex-direction: column;
-  gap: 2px;
-}
-.legacy-page-dedup .filter-chip.open .popover {
-  display: flex;
-}
-.legacy-page-dedup .popover-item {
-  height: 32px;
-  padding: 0 10px;
-  border-radius: 6px;
-  font-size: var(--fs-base);
-  color: var(--muted);
-  text-align: left;
-  transition: all var(--motion-fast) var(--easing);
-}
-.legacy-page-dedup .popover-item:hover {
-  background: rgba(255, 255, 255, 0.06);
-  color: var(--text);
-}
-.legacy-page-dedup .popover-item.active {
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-  color: var(--accent-text);
-}
-:root[data-theme='light'] .legacy-page-dedup .popover-item:hover {
-  background: rgba(15, 23, 42, 0.05);
-}
-
 /* ===== dedup/modals.css ===== */
 /* modals.css —— modal-overlay / modal / cmd-palette / toast */ /* ============ Modal overlay ============ */
 .legacy-page-dedup .modal-overlay {
@@ -591,9 +482,10 @@ body.scrolled .topbar {
 }
 
 /* ===== dedup/hero.css ===== */
-/* hero.css —— 旧「去重 ▾」模块下拉 MediaHero 已删，模块切换并入统一 MediaNav.vue。
+/* hero.css —— 旧「去重 ▾」模块下拉 MediaHero 已删，模块切换并入媒体管理共享页头 features/media/components/MediaShell.vue。
    扫描 CTA（.hero-cta 全家 / popover 覆盖 / target-row）已迁入 FilterBar.vue scoped。
-   此处仅保留 @keyframes livePulse —— monitor 段 .msh-live .live-dot（约 1030 行）亦引用。 */
+   此处的 @keyframes livePulse 原先给秒传页状态点用；秒传页重设计后不再引入本文件、也不再用它。
+   它只变透明度，加载后会盖掉 shell.css 带绿色光环的同名 keyframe（shell 的 .live-dot），删之前先确认那边的效果。 */
 @keyframes livePulse {
   0%,
   100% {
@@ -605,7 +497,7 @@ body.scrolled .topbar {
 }
 
 /* ===== dedup/tabs.css ===== */
-/* tabs.css —— 子页导航已并入统一的 MediaNav.vue（一级 tab + 热榜二级 seg，自带 scoped 样式）。
+/* tabs.css —— 子页导航已并入媒体管理共享页头 MediaShell.vue（一级模块 tab + 热榜二级分段，自带 scoped 样式）。
    RapidStatusTabs 仍复用 shared-base.css 的 .tab-seg/.tab-seg-btn（rapid 挂 .legacy-page-dedup 壳）。 */
 
 /* ===== dedup/duplicates.css ===== */
@@ -631,42 +523,8 @@ body.scrolled .topbar {
 } /* ============ Tree picker (115 / Emby) ============ */ /* ============ Group drawer body ============ */
 
 /* ===== dedup/monitor.css ===== */
-/* monitor.css —— Tab2 入库监控私有样式已迁入各 scoped SFC：
-   StatusHero.vue（.monitor-status-hero / .msh-*）、MonitorPage.vue（.monitor-grid 双栏）、
-   ConfigForm.vue（.monitor-config-form / .mc-* / .seg 覆盖）、EventTimeline.vue（.monitor-timeline / .evt-* / .score-*）。
-   .monitor-events 原为空规则已删；@keyframes livePulse 仍由本文件全局层提供（StatusHero .msh-live .live-dot 引用）。 */
-
-/* ===== dedup/evt-shared.css ===== */
-/* evt-shared —— .evt-title / .evt-path / .evt-meta / .evt-meta .pip 由 EventTimeline 使用，
-   保留在 dedup.css 全局层；EventTimeline 私有的 .monitor-timeline / .evt-row / .evt-meta code / .score-* 等已迁其 scoped。 */
-.legacy-page-dedup .evt-title {
-  font-weight: 600;
-  color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  margin-bottom: 2px;
-}
-.legacy-page-dedup .evt-path {
-  font-size: var(--fs-sm);
-  color: var(--faint);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.legacy-page-dedup .evt-meta {
-  margin-top: 6px;
-  font-size: var(--fs-sm);
-  color: var(--muted);
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  align-items: baseline;
-}
-.legacy-page-dedup .evt-meta .pip {
-  color: var(--faint);
-}
+/* monitor.css —— 入库监控已重做为 MonitorPage.vue + components/Monitor*.vue（各自 scoped，共享原子在 media.css），
+   旧的监控状态条 / 配置卡 / 事件时间轴及其全局 .evt-* 规则已删。 */
 
 /* ===== dedup/settings.css ===== */
 /* settings.css —— 原 Tab3 设置已整体删除（规则模板迁入重复清理工具栏的「规则」弹窗，

@@ -120,7 +120,7 @@ export interface paths {
          * @description 导出配置。
          *
          *     body: {"include_secrets": bool, "passphrase"?: str}
-         *     - include_secrets=true 时返回明文密钥（高危，前端需二次确认）。
+         *     - include_secrets=true 时必须带非空 passphrase，否则 400：明文密钥不能裸落地。
          *     - 提供 passphrase 时用 AES-256-GCM 口令加密整个信封后返回（encrypted=true）。
          */
         post: operations["export_admin_config_admin_api_config_export_post"];
@@ -292,6 +292,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/api/config/test/tmdb": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test Tmdb Connection
+         * @description 用 GET /3/authentication 校验 v3 API Key；直接发请求，不走带缓存的 TMDB 网关，结果反映这一刻的 Key。
+         */
+        post: operations["test_tmdb_connection_admin_api_config_test_tmdb_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/api/config/test/webhook": {
         parameters: {
             query?: never;
@@ -423,6 +443,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/api/deadletters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Admin Deadletters */
+        get: operations["admin_deadletters_admin_api_deadletters_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/api/deadletters/{record_id}/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Admin Deadletter Dismiss */
+        post: operations["admin_deadletter_dismiss_admin_api_deadletters__record_id__dismiss_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/api/deadletters/{record_id}/replay": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Admin Deadletter Replay */
+        post: operations["admin_deadletter_replay_admin_api_deadletters__record_id__replay_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/api/dedup/clean": {
         parameters: {
             query?: never;
@@ -434,7 +505,7 @@ export interface paths {
         put?: never;
         /**
          * Clean Files
-         * @description Execute clean operation on selected files.
+         * @description Reject the legacy one-step destructive endpoint.
          */
         post: operations["clean_files_admin_api_dedup_clean_post"];
         delete?: never;
@@ -491,7 +562,7 @@ export interface paths {
         put?: never;
         /**
          * Clean Preview
-         * @description Compatibility alias for the UI: preview clean operation.
+         * @description Preview clean operation by freezing a provenance-aware clean plan.
          */
         post: operations["clean_preview_admin_api_dedup_clean_preview_post"];
         delete?: never;
@@ -621,9 +692,7 @@ export interface paths {
         put?: never;
         /**
          * Clean Single File
-         * @description Clean a single file.
-         *
-         *     Requirements: 23.2
+         * @description Clean a single file or create a provenance-aware single-file plan.
          */
         post: operations["clean_single_file_admin_api_dedup_files__file_id__clean_post"];
         delete?: never;
@@ -723,6 +792,52 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/api/dedup/groups/media": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resolve Group Media
+         * @description 按 media_id 批量反查重复组的片名 / 年份 / 评分 / 海报（懒加载，纯展示）。
+         *
+         *     GET /groups 不访问远端；前端拿到列表后按页调用本接口。每个请求的 media_id 都有一项结果，
+         *     单个 id 反查失败或 TMDB 未配置时该项 ``matched=false``，整体仍返回 200。
+         */
+        post: operations["resolve_group_media_admin_api_dedup_groups_media_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/api/dedup/groups/media/image": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Group Media Image
+         * @description 重复组 TMDB 海报 / 背景图的懒加载入口：每次加载都暖进 poster_cache 并重定向到本地 URL。
+         *
+         *     已缓存时暖图只是一次 stat；缓存文件被淘汰后会重新下载，图片不会 404。暖图失败重定向到 TMDB 图床，
+         *     TMDB 没有该图时 404（前端退回类型占位图）。
+         */
+        get: operations["get_group_media_image_admin_api_dedup_groups_media_image_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/api/dedup/monitor/config": {
         parameters: {
             query?: never;
@@ -756,7 +871,7 @@ export interface paths {
         };
         /**
          * Get Monitor Logs
-         * @description Get ingest monitor logs.
+         * @description Get ingest monitor logs. 先按时间窗与结果过滤再截断，``total_count`` 是截断前的数量。
          */
         get: operations["get_monitor_logs_admin_api_dedup_monitor_logs_get"];
         put?: never;
@@ -1334,6 +1449,26 @@ export interface paths {
          * @description Set active template.
          */
         put: operations["set_active_template_admin_api_dedup_templates_active_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/api/hdhive/checkin/job": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Admin Hdhive Checkin Job
+         * @description 最近一次「全部签到」后台任务的进度。这个进程里没跑过时读 KV 里上一轮的，重启前没跑完的报「被中断」。
+         */
+        get: operations["admin_hdhive_checkin_job_admin_api_hdhive_checkin_job_get"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -2412,7 +2547,7 @@ export interface paths {
         put?: never;
         /**
          * Clean Files
-         * @description Execute clean operation on selected files.
+         * @description Reject the legacy one-step destructive endpoint.
          */
         post: operations["clean_files_api_dedup_clean_post"];
         delete?: never;
@@ -2469,7 +2604,7 @@ export interface paths {
         put?: never;
         /**
          * Clean Preview
-         * @description Compatibility alias for the UI: preview clean operation.
+         * @description Preview clean operation by freezing a provenance-aware clean plan.
          */
         post: operations["clean_preview_api_dedup_clean_preview_post"];
         delete?: never;
@@ -2599,9 +2734,7 @@ export interface paths {
         put?: never;
         /**
          * Clean Single File
-         * @description Clean a single file.
-         *
-         *     Requirements: 23.2
+         * @description Clean a single file or create a provenance-aware single-file plan.
          */
         post: operations["clean_single_file_api_dedup_files__file_id__clean_post"];
         delete?: never;
@@ -2701,6 +2834,52 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/dedup/groups/media": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resolve Group Media
+         * @description 按 media_id 批量反查重复组的片名 / 年份 / 评分 / 海报（懒加载，纯展示）。
+         *
+         *     GET /groups 不访问远端；前端拿到列表后按页调用本接口。每个请求的 media_id 都有一项结果，
+         *     单个 id 反查失败或 TMDB 未配置时该项 ``matched=false``，整体仍返回 200。
+         */
+        post: operations["resolve_group_media_api_dedup_groups_media_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/dedup/groups/media/image": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Group Media Image
+         * @description 重复组 TMDB 海报 / 背景图的懒加载入口：每次加载都暖进 poster_cache 并重定向到本地 URL。
+         *
+         *     已缓存时暖图只是一次 stat；缓存文件被淘汰后会重新下载，图片不会 404。暖图失败重定向到 TMDB 图床，
+         *     TMDB 没有该图时 404（前端退回类型占位图）。
+         */
+        get: operations["get_group_media_image_api_dedup_groups_media_image_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/dedup/monitor/config": {
         parameters: {
             query?: never;
@@ -2734,7 +2913,7 @@ export interface paths {
         };
         /**
          * Get Monitor Logs
-         * @description Get ingest monitor logs.
+         * @description Get ingest monitor logs. 先按时间窗与结果过滤再截断，``total_count`` 是截断前的数量。
          */
         get: operations["get_monitor_logs_api_dedup_monitor_logs_get"];
         put?: never;
@@ -3683,10 +3862,10 @@ export interface paths {
         put?: never;
         /**
          * Cd2 Task Webhook
-         * @description CD2 task status webhook (optional).
+         * @description Task status callback for user scripts (optional).
          *
-         *     This endpoint is safe to leave enabled even if CD2 doesn't support callbacks.
-         *     If you configure a secret, you can require it via header `X-CD2-Token` or query `token`.
+         *     CloudDrive2 never calls this itself; task status comes from the background poller. A callback must carry the
+         *     configured secret via header `X-CD2-Token` or query `token`; with no secret configured every call gets 403.
          *     Payload best-effort supports:
          *       {task_id|id, status|state, progress, error|message, result_paths}
          */
@@ -4119,6 +4298,51 @@ export interface components {
             file: string;
         };
         /**
+         * CleanExecutionData
+         * @description ``POST /clean/execute`` 返回的可重试执行账本。
+         */
+        CleanExecutionData: {
+            /** Failed Count */
+            failed_count: number;
+            /** Items */
+            items: components["schemas"]["CleanExecutionItemData"][];
+            /** Plan Id */
+            plan_id: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "planned" | "running" | "completed" | "partial" | "remote_failed" | "local_failed" | "remote_unknown" | "expired";
+            /** Success Count */
+            success_count: number;
+        };
+        /**
+         * CleanExecutionItemData
+         * @description 执行账本中单个文件的 remote/local phase 状态。
+         */
+        CleanExecutionItemData: {
+            /** File Id */
+            file_id: string;
+            /** Local Error Code */
+            local_error_code: string;
+            /**
+             * Local State
+             * @enum {string}
+             */
+            local_state: "none" | "blocked" | "pending" | "running" | "succeeded" | "failed" | "unknown";
+            /** Original Path */
+            original_path: string | null;
+            /** Quarantine Path */
+            quarantine_path: string | null;
+            /** Remote Error Code */
+            remote_error_code: string;
+            /**
+             * Remote State
+             * @enum {string}
+             */
+            remote_state: "none" | "blocked" | "pending" | "running" | "succeeded" | "failed" | "unknown";
+        };
+        /**
          * CleanFailedFileItem
          * @description ``failed_files[]`` 元素 (file_id + error)。
          */
@@ -4127,6 +4351,95 @@ export interface components {
             error: string;
             /** File Id */
             file_id: string;
+        };
+        /**
+         * CleanPlanData
+         * @description ``POST /clean/preview`` 及单文件 clean 返回的冻结计划。
+         */
+        CleanPlanData: {
+            /** Created At */
+            created_at: string;
+            /** Expires At */
+            expires_at: string;
+            /** Items */
+            items: components["schemas"]["CleanPlanItemData"][];
+            /** Plan Id */
+            plan_id: string;
+            request: components["schemas"]["CleanRequestData"];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "planned" | "running" | "completed" | "partial" | "remote_failed" | "local_failed" | "remote_unknown" | "expired";
+            summary: components["schemas"]["CleanPlanSummaryData"];
+            /** Task Id */
+            task_id: string | null;
+        };
+        /**
+         * CleanPlanItemData
+         * @description 单个计划项；严格匹配 ``CleanPlanItem.to_dict()``。
+         */
+        CleanPlanItemData: {
+            /** Allowed */
+            allowed: boolean;
+            /** File Id */
+            file_id: string;
+            /**
+             * Local Action
+             * @enum {string}
+             */
+            local_action: "quarantine" | "blocked" | "none";
+            /** Original Path */
+            original_path: string | null;
+            provenance: components["schemas"]["MediaProvenanceData"];
+            /** Quarantine Path */
+            quarantine_path: string | null;
+            /**
+             * Remote Action
+             * @enum {string}
+             */
+            remote_action: "move" | "trash" | "blocked" | "none";
+            /** Size Bytes */
+            size_bytes: number;
+            source_fingerprint: components["schemas"]["FileFingerprintData"] | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "planned" | "blocked";
+            /** Warnings */
+            warnings: string[];
+        };
+        /** CleanPlanSummaryData */
+        CleanPlanSummaryData: {
+            /** Blocked Items */
+            blocked_items: number;
+            /** Executable Items */
+            executable_items: number;
+            /** Local Items */
+            local_items: number;
+            /** Remote Items */
+            remote_items: number;
+            /** Total Bytes */
+            total_bytes: number;
+            /** Total Items */
+            total_items: number;
+        };
+        /**
+         * CleanRequestData
+         * @description 冻结在 clean plan 中的请求参数。
+         */
+        CleanRequestData: {
+            /** Action */
+            action: string;
+            /** File Ids */
+            file_ids: string[];
+            /** Local Action */
+            local_action: string;
+            /** Target Dir */
+            target_dir: string | null;
+            /** Task Id */
+            task_id: string | null;
         };
         /**
          * CleanResultData
@@ -4221,6 +4534,30 @@ export interface components {
         DedupConfigUpdatedData: {
             /** Message */
             message: string;
+        };
+        /** DedupSuccessEnvelope[CleanExecutionData] */
+        DedupSuccessEnvelope_CleanExecutionData_: {
+            data: components["schemas"]["CleanExecutionData"];
+            /**
+             * Success
+             * @default true
+             * @constant
+             */
+            success: true;
+            /** Timestamp */
+            timestamp: string;
+        };
+        /** DedupSuccessEnvelope[CleanPlanData] */
+        DedupSuccessEnvelope_CleanPlanData_: {
+            data: components["schemas"]["CleanPlanData"];
+            /**
+             * Success
+             * @default true
+             * @constant
+             */
+            success: true;
+            /** Timestamp */
+            timestamp: string;
         };
         /** DedupSuccessEnvelope[CleanResultData] */
         DedupSuccessEnvelope_CleanResultData_: {
@@ -4381,6 +4718,18 @@ export interface components {
         /** DedupSuccessEnvelope[GroupListData] */
         DedupSuccessEnvelope_GroupListData_: {
             data: components["schemas"]["GroupListData"];
+            /**
+             * Success
+             * @default true
+             * @constant
+             */
+            success: true;
+            /** Timestamp */
+            timestamp: string;
+        };
+        /** DedupSuccessEnvelope[GroupMediaData] */
+        DedupSuccessEnvelope_GroupMediaData_: {
+            data: components["schemas"]["GroupMediaData"];
             /**
              * Success
              * @default true
@@ -4765,19 +5114,30 @@ export interface components {
         };
         /**
          * FileCleanData
-         * @description ``POST /files/{file_id}/clean`` 的 ``data`` 子结构。
+         * @description ``POST /files/{file_id}/clean`` 返回 provenance-aware clean plan。
+         *
+         *     保留 ``FileCleanData`` 这个公开名称用于兼容历史 import，但字段合同与
+         *     ``CleanPlanData`` 完全一致；旧的 ``file_id/action/released_size`` 形状
+         *     已不再是这个 endpoint 的成功响应。
          */
         FileCleanData: {
-            /** Action */
-            action: string;
-            /** File Id */
-            file_id: string;
-            /** Message */
-            message: string;
-            /** Released Size */
-            released_size: number;
-            /** Target Path */
-            target_path?: string | null;
+            /** Created At */
+            created_at: string;
+            /** Expires At */
+            expires_at: string;
+            /** Items */
+            items: components["schemas"]["CleanPlanItemData"][];
+            /** Plan Id */
+            plan_id: string;
+            request: components["schemas"]["CleanRequestData"];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "planned" | "running" | "completed" | "partial" | "remote_failed" | "local_failed" | "remote_unknown" | "expired";
+            summary: components["schemas"]["CleanPlanSummaryData"];
+            /** Task Id */
+            task_id: string | null;
         };
         /**
          * FileDetailData
@@ -4833,6 +5193,25 @@ export interface components {
             thumbnail_url?: string | null;
         };
         /**
+         * FileFingerprintData
+         * @description preview 时冻结的本地文件指纹。
+         *
+         *     ``sha256`` 允许为 ``None``，但 ``FileFingerprint.to_dict()`` 总会带这个
+         *     key；因此这里是可空但必填，避免 response_model 静默补默认值。
+         */
+        FileFingerprintData: {
+            /** Device */
+            device: number;
+            /** Inode */
+            inode: number;
+            /** Mtime Ns */
+            mtime_ns: number;
+            /** Sha256 */
+            sha256: string | null;
+            /** Size */
+            size: number;
+        };
+        /**
          * FileRecommendData
          * @description ``POST /files/{file_id}/recommend`` 的 ``data`` 子结构。
          */
@@ -4879,7 +5258,7 @@ export interface components {
         };
         /**
          * GroupDetailData
-         * @description ``GET /groups/{id}`` 的 ``data`` 子结构 (12 + files[])。
+         * @description ``GET /groups/{id}`` 的 ``data`` 子结构 (13 + 反查键 + files[])。
          */
         GroupDetailData: {
             /** Best Score */
@@ -4896,6 +5275,8 @@ export interface components {
             match_type: string;
             /** Media Id */
             media_id?: string | null;
+            /** Media Lookup Id */
+            media_lookup_id?: string | null;
             /** Media Title */
             media_title: string;
             /** Media Type */
@@ -4913,7 +5294,7 @@ export interface components {
         };
         /**
          * GroupFileItem
-         * @description ``GET /groups/{id}`` ``data.files[]`` 元素。
+         * @description ``GET /groups/{id}`` ``data.files[]`` 元素（``GET /groups`` 列表项的 ``files[]`` 同形）。
          *
          *     base 13 字段 + score_breakdown (Optional) + 6 个 normal/adult 二选三字段 (Optional)。
          *     handler 在 normal 分支返回 hdr_type/audio_format/release_group, 在 adult
@@ -4995,28 +5376,85 @@ export interface components {
             filters: components["schemas"]["GroupFiltersItem"];
             /** Groups */
             groups: components["schemas"]["GroupSummaryItem"][];
+            /** Index Status */
+            index_status: string;
             /** Page */
             page: number;
             /** Page Size */
             page_size: number;
+            snapshot_summary: components["schemas"]["GroupSnapshotSummaryItem"];
             /** Sort By */
             sort_by: string;
             /** Sort Order */
             sort_order: string;
+            /** Task Id */
+            task_id?: string | null;
             /** Total Count */
             total_count: number;
             /** Total Pages */
             total_pages: number;
         };
         /**
+         * GroupMediaData
+         * @description ``POST /groups/media`` 的 ``data``：键为请求里的原始反查键（列表项 ``media_lookup_id``），每个键都有一项。
+         */
+        GroupMediaData: {
+            /** Items */
+            items: {
+                [key: string]: components["schemas"]["GroupMediaInfoItem"];
+            };
+        };
+        /**
+         * GroupMediaInfoItem
+         * @description ``POST /groups/media`` 单个反查键的结果；未匹配时除 ``matched`` 外全为 null。
+         *
+         *     ``poster_url`` / ``backdrop_url`` 是懒加载端点 ``GET /groups/media/image`` 的 URL，加载时才暖进本地缓存。
+         */
+        GroupMediaInfoItem: {
+            /** Backdrop Url */
+            backdrop_url?: string | null;
+            /** Kind */
+            kind?: ("movie" | "tv") | null;
+            /** Matched */
+            matched: boolean;
+            /** Poster Url */
+            poster_url?: string | null;
+            /** Rating */
+            rating?: number | null;
+            /** Title */
+            title?: string | null;
+            /** Year */
+            year?: number | null;
+        };
+        /**
+         * GroupSnapshotSummaryItem
+         * @description ``data.snapshot_summary``：当前快照全量统计，与本次请求的筛选 / 分页无关。
+         *
+         *     快照未就绪（stale / building）时全为 0、``by_media_type`` 为空对象。
+         */
+        GroupSnapshotSummaryItem: {
+            /** By Media Type */
+            by_media_type: {
+                [key: string]: number;
+            };
+            /** Files */
+            files: number;
+            /** Groups */
+            groups: number;
+            /** Reclaimable Size */
+            reclaimable_size: number;
+        };
+        /**
          * GroupSummaryItem
-         * @description ``GET /groups`` 列表元素 (12 字段, groups.py:108-124)。
+         * @description ``GET /groups`` 列表元素：组汇总 13 字段 + 反查键 + 本组文件（卡片直接列出每个版本）。
          */
         GroupSummaryItem: {
             /** Best Score */
             best_score?: number | null;
             /** File Count */
             file_count: number;
+            /** Files */
+            files: components["schemas"]["GroupFileItem"][];
             /** Group Id */
             group_id: string;
             /** Is Exact Duplicate */
@@ -5025,6 +5463,8 @@ export interface components {
             match_type: string;
             /** Media Id */
             media_id?: string | null;
+            /** Media Lookup Id */
+            media_lookup_id?: string | null;
             /** Media Title */
             media_title: string;
             /** Media Type */
@@ -5056,6 +5496,34 @@ export interface components {
             connected: boolean;
             /** Message */
             message: string;
+        };
+        /**
+         * MediaProvenanceData
+         * @description STRM/115/Emby 来源与 ownership 事实。
+         */
+        MediaProvenanceData: {
+            /** Cloud115 File Id */
+            cloud115_file_id: string | null;
+            /** Cloud115 Parent Cid */
+            cloud115_parent_cid: number | null;
+            /**
+             * Data Source
+             * @enum {string}
+             */
+            data_source: "115" | "emby" | "local" | "unknown";
+            /** Emby Item Id */
+            emby_item_id: string | null;
+            /**
+             * Ownership
+             * @enum {string}
+             */
+            ownership: "owned" | "shared_reference" | "unresolved" | "not_applicable";
+            /** Playback Identity */
+            playback_identity: string | null;
+            /** Strm Path */
+            strm_path: string | null;
+            /** Verified Account Identity */
+            verified_account_identity: string | null;
         };
         /**
          * MonitorConfigData
@@ -5137,11 +5605,13 @@ export interface components {
         };
         /**
          * MonitorLogDetailData
-         * @description ``GET /monitor/logs/{log_id}`` 的 ``data`` 子结构 (10 字段, 含 ``log_id`` + ``action_taken``)。
+         * @description ``GET /monitor/logs/{log_id}`` 的 ``data`` 子结构 (12 字段, 含 ``log_id`` + ``action_taken``)。
          */
         MonitorLogDetailData: {
             /** Action Taken */
             action_taken?: string | null;
+            /** Decided By */
+            decided_by?: ("auto" | "manual") | null;
             /** Duplicate Of */
             duplicate_of?: string | null;
             /** Existing Score */
@@ -5154,6 +5624,8 @@ export interface components {
             log_id: string;
             /** Media Id */
             media_id?: string | null;
+            /** Media Lookup Id */
+            media_lookup_id?: string | null;
             /** New Score */
             new_score?: number | null;
             /** Result */
@@ -5164,10 +5636,15 @@ export interface components {
         /**
          * MonitorLogItem
          * @description ``/monitor/logs`` ``data.logs[]`` 列表元素。
+         *
+         *     ``media_lookup_id``：POST /groups/media 的反查键（剧集取剧目录的 tmdbid 标签，补 ``|tv``），无法反查为 null。
+         *     ``decided_by``：auto = 策略自动处理，manual = 页面上手动处理，null = 还没处理（待确认 / 仅通知）。
          */
         MonitorLogItem: {
             /** Action Taken */
             action_taken?: string | null;
+            /** Decided By */
+            decided_by?: ("auto" | "manual") | null;
             /** Duplicate Of */
             duplicate_of?: string | null;
             /** Existing Score */
@@ -5180,6 +5657,8 @@ export interface components {
             log_id: string;
             /** Media Id */
             media_id?: string | null;
+            /** Media Lookup Id */
+            media_lookup_id?: string | null;
             /** New Score */
             new_score?: number | null;
             /** Result */
@@ -5189,9 +5668,11 @@ export interface components {
         };
         /**
          * MonitorLogPendingItem
-         * @description ``GET /monitor/logs/pending`` ``items[]`` 元素 (9 字段, 含 ``log_id``, 不含 ``action_taken``)。
+         * @description ``GET /monitor/logs/pending`` ``items[]`` 元素 (11 字段, 含 ``log_id``, 不含 ``action_taken``)。
          */
         MonitorLogPendingItem: {
+            /** Decided By */
+            decided_by?: ("auto" | "manual") | null;
             /** Duplicate Of */
             duplicate_of?: string | null;
             /** Existing Score */
@@ -5204,6 +5685,8 @@ export interface components {
             log_id: string;
             /** Media Id */
             media_id?: string | null;
+            /** Media Lookup Id */
+            media_lookup_id?: string | null;
             /** New Score */
             new_score?: number | null;
             /** Result */
@@ -6258,6 +6741,28 @@ export interface operations {
             };
         };
     };
+    test_tmdb_connection_admin_api_config_test_tmdb_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
     config_test_webhook_admin_api_config_test_webhook_get: {
         parameters: {
             query?: never;
@@ -6445,6 +6950,101 @@ export interface operations {
             };
         };
     };
+    admin_deadletters_admin_api_deadletters_get: {
+        parameters: {
+            query?: {
+                include_handled?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    admin_deadletter_dismiss_admin_api_deadletters__record_id__dismiss_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                record_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    admin_deadletter_replay_admin_api_deadletters__record_id__replay_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                record_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     clean_files_admin_api_dedup_clean_post: {
         parameters: {
             query?: never;
@@ -6500,7 +7100,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DedupSuccessEnvelope_CleanResultData_"];
+                    "application/json": components["schemas"]["DedupSuccessEnvelope_CleanExecutionData_"];
                 };
             };
         };
@@ -6520,7 +7120,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DedupSuccessEnvelope_CleanResultData_"];
+                    "application/json": components["schemas"]["DedupSuccessEnvelope_CleanPlanData_"];
                 };
             };
         };
@@ -6870,6 +7470,58 @@ export interface operations {
             };
         };
     };
+    resolve_group_media_admin_api_dedup_groups_media_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DedupSuccessEnvelope_GroupMediaData_"];
+                };
+            };
+        };
+    };
+    get_group_media_image_admin_api_dedup_groups_media_image_get: {
+        parameters: {
+            query: {
+                /** @description 反查键，与 POST /groups/media 的键一致 */
+                media_id: string;
+                /** @description poster 或 backdrop */
+                variant: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            307: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_monitor_config_admin_api_dedup_monitor_config_get: {
         parameters: {
             query?: never;
@@ -6915,6 +7567,10 @@ export interface operations {
             query?: {
                 /** @description Number of logs to return */
                 limit?: number;
+                /** @description Time window relative to now: 24h | 7d | 30d */
+                range?: string | null;
+                /** @description 只返回这些结果的日志（可重复），取值见 MonitorLog.result */
+                result?: string[] | null;
             };
             header?: never;
             path?: never;
@@ -7797,6 +8453,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DedupSuccessEnvelope_TemplateActivatedData_"];
+                };
+            };
+        };
+    };
+    admin_hdhive_checkin_job_admin_api_hdhive_checkin_job_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
         };
@@ -9415,7 +10093,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DedupSuccessEnvelope_CleanResultData_"];
+                    "application/json": components["schemas"]["DedupSuccessEnvelope_CleanExecutionData_"];
                 };
             };
         };
@@ -9435,7 +10113,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DedupSuccessEnvelope_CleanResultData_"];
+                    "application/json": components["schemas"]["DedupSuccessEnvelope_CleanPlanData_"];
                 };
             };
         };
@@ -9785,6 +10463,58 @@ export interface operations {
             };
         };
     };
+    resolve_group_media_api_dedup_groups_media_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DedupSuccessEnvelope_GroupMediaData_"];
+                };
+            };
+        };
+    };
+    get_group_media_image_api_dedup_groups_media_image_get: {
+        parameters: {
+            query: {
+                /** @description 反查键，与 POST /groups/media 的键一致 */
+                media_id: string;
+                /** @description poster 或 backdrop */
+                variant: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            307: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_monitor_config_api_dedup_monitor_config_get: {
         parameters: {
             query?: never;
@@ -9830,6 +10560,10 @@ export interface operations {
             query?: {
                 /** @description Number of logs to return */
                 limit?: number;
+                /** @description Time window relative to now: 24h | 7d | 30d */
+                range?: string | null;
+                /** @description 只返回这些结果的日志（可重复），取值见 MonitorLog.result */
+                result?: string[] | null;
             };
             header?: never;
             path?: never;
@@ -11115,6 +11849,8 @@ export interface operations {
                 limit?: number;
                 cursor?: string | null;
                 status?: string | null;
+                order?: string;
+                q?: string | null;
             };
             header?: never;
             path?: never;

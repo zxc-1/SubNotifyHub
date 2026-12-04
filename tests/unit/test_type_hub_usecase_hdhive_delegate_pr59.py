@@ -79,6 +79,7 @@ def _load_type_hub_usecase_with_fake_hdhive_handlers(monkeypatch) -> tuple[Modul
 
     session_manager_module = ModuleType("tg_bot.common.session_manager")
     session_manager_module.SESSION_MANAGER = SimpleNamespace()
+    session_manager_module.HANDLED_TEXT = "已处理过，无需再点"
 
     prefixes_module = ModuleType("tg_bot.callbacks.prefixes")
     prefixes_module.CBPrefix = SimpleNamespace(TYPE_HUB="type_hub:")

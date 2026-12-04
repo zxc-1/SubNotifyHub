@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // components/CardShell.vue —— dedup 卡片外壳（.dedup-card 壳 + header[title+actions] + body）
-// 收敛重复结构：MonitorPage / ConfigForm 等卡片共用。
+// 收敛重复结构：legacy 卡片共用（媒体管理页重设计后改用 media.css 的 .m-card，不再经过这里）。
 //
 // 设计边界：
 // - 纯结构外壳，渲染于调用方 .legacy-page-dedup 内，命名空间 CSS（.dedup-card*）正常命中。

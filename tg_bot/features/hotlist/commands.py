@@ -4,6 +4,7 @@ from importlib import import_module
 from typing import List
 
 from core.logging import get_biz_logger
+from douban_hotlist.config_state import CONFIG_WRITE_ERRORS
 from douban_hotlist.rules import (
     format_auto_rules,
     read_auto_rules,
@@ -12,13 +13,13 @@ from douban_hotlist.rules import (
 from douban_hotlist.store import (
     add_ignore,
     count_ignores,
+    create_subscription,
     delete_subscription,
     get_subscription,
     list_ignores,
     list_subscriptions,
     patch_subscription_filters,
     remove_ignore,
-    upsert_subscription,
 )
 from douban_hotlist.utils import (
     canonical_list_url,
@@ -67,6 +68,10 @@ def _command_args(text: str, command_name: str) -> list[str]:
     if parts and parts[0].lstrip("/").split("@", 1)[0] == command_name:
         return parts[1:]
     return parts
+
+
+def already_subscribed_text(list_key: str) -> str:
+    return f"ℹ️ 已经订阅过：{list_key}\n原有的补抓进度和规则都保留，没有改动。想从头开始，先 /hotlist_del 再重新订阅。"
 
 
 async def _send_disabled_if_needed(chat_id: int) -> bool:
@@ -147,7 +152,7 @@ async def handle_cmd_hotlist_rules(chat_id: int, user_id: int, chat_type: str, t
     if not isinstance(f, dict):
         f = {}
     top_n = read_top_n(f)
-    rules = read_auto_rules(f)
+    rules = dict(f.get("auto_rules") or {})
     rules_s = format_auto_rules(rules)
     lines: List[str] = []
     lines.append(f"🧹 {lk} 规则（影响订阅建任务筛选）")
@@ -191,14 +196,22 @@ async def handle_cmd_hotlist_rule(chat_id: int, user_id: int, chat_type: str, te
     # clear
     rule_tokens = parts[1:]
 
-    if len(rule_tokens) == 1 and rule_tokens[0].lower() in ("clear", "reset"):
-        patch_subscription_filters(chat_id=owner_id, list_key=lk, patch={"auto_rules": {}})
+    clear = len(rule_tokens) == 1 and rule_tokens[0].lower() in ("clear", "reset")
+    try:
+        updated_rules = {} if clear else apply_rule_tokens(remove_rule_keys(rules, collect_deleted_rule_keys(rule_tokens)), rule_tokens)
+        patch_subscription_filters(
+            chat_id=owner_id,
+            list_key=lk,
+            patch={"auto_rules": updated_rules},
+            expected_version=int(sub.get("rules_version") or 0),
+            expected_generation=sub.get("generation"),
+        )
+    except CONFIG_WRITE_ERRORS as exc:
+        await tg_send_message(chat_id, f"规则更新失败：{exc}")
+        return
+    if clear:
         await tg_send_message(chat_id, f"🧹 已清空规则：{lk}")
         return
-
-    updated_rules = remove_rule_keys(rules, collect_deleted_rule_keys(rule_tokens))
-    updated_rules = apply_rule_tokens(updated_rules, rule_tokens)
-    patch_subscription_filters(chat_id=owner_id, list_key=lk, patch={"auto_rules": updated_rules})
     await tg_send_message(chat_id, f"✅ 已更新规则：{lk}\n当前：{format_auto_rules(updated_rules)}")
 
 
@@ -218,13 +231,17 @@ async def handle_cmd_hotlist_add(chat_id: int, user_id: int, chat_type: str, tex
         return
     mode = _default_mode(chat_type)
     was = get_subscription(chat_id=owner_id, list_key=lk)
-    upsert_subscription(chat_id=owner_id, list_key=lk, list_url=canonical_list_url(lk), mode=mode)
-    # Defaults: only act on items added after subscription time.
+    if was:
+        # 和网页 /add 一样：已订阅时什么都不改，不重置补抓游标、基线和规则
+        await tg_send_message(chat_id, already_subscribed_text(lk))
+        return
     try:
-        patch_subscription_filters(
+        created = create_subscription(
             chat_id=owner_id,
             list_key=lk,
-            patch={
+            list_url=canonical_list_url(lk),
+            mode=mode,
+            system_filters={
                 "sub_policy": "new_only",
                 "page_size": 20,
                 "baseline_pages": 1,
@@ -233,12 +250,12 @@ async def handle_cmd_hotlist_add(chat_id: int, user_id: int, chat_type: str, tex
                 "baseline_attempts": 0,
             },
         )
-    except (ValueError, KeyError, TypeError) as e:
-        biz.warn(
-            "订阅过滤器初始化失败：已跳过默认过滤器初始化。建议：检查榜单 key/配置字段类型是否正确，必要时稍后重试。",
-            list_key=lk,
-            原因=type(e).__name__,
-        )
+    except CONFIG_WRITE_ERRORS as exc:
+        await tg_send_message(chat_id, f"订阅失败：{exc}")
+        return
+    if not created:
+        await tg_send_message(chat_id, already_subscribed_text(lk))
+        return
     await tg_send_message(chat_id, f"✅ 已订阅：{lk}")
 
     # Baseline init for new subscriptions: init snapshot + seen-set (NO auto-create).

@@ -1,14 +1,31 @@
 from __future__ import annotations
 
+import json
 from typing import Any, Dict, Iterable, Optional, Set
 
+from forward_bridge.mediahelp_instance import mediahelp_instance_key
+
+from .instance_state import LEGACY_INSTANCE, decode_permits, project_auto_state
 from .store_shared import _db, _now, biz, init_db
 
 _LAST_SEEN_GC_TS: float = 0.0
 
+# 这些来源写入的「已见」是有意不自动建订阅的：订阅时的基线、手动补抓已处理过、暂停期间看到的。
+# 轮询的「补漏」只针对其余来源里已见却从没尝试过的条目（例如上次轮询中途中断）。
+NO_CATCH_UP_SEEN_SOURCES = ("baseline", "baseline_poll", "backfill", "paused")
+
 
 def get_seen_in_bulk(*, list_key: str, chat_ids: Iterable[int], subject_ids: Iterable[str]) -> Dict[int, Set[str]]:
     """Return seen subsets for multiple subscribers."""
+    return _seen_in_bulk(list_key=list_key, chat_ids=chat_ids, subject_ids=subject_ids, sources=())
+
+
+def get_seen_without_catch_up_bulk(*, list_key: str, chat_ids: Iterable[int], subject_ids: Iterable[str]) -> Dict[int, Set[str]]:
+    """已见、但来源属于 NO_CATCH_UP_SEEN_SOURCES 的条目（按订阅者分组）：轮询不为它们补建订阅。"""
+    return _seen_in_bulk(list_key=list_key, chat_ids=chat_ids, subject_ids=subject_ids, sources=NO_CATCH_UP_SEEN_SOURCES)
+
+
+def _seen_in_bulk(*, list_key: str, chat_ids: Iterable[int], subject_ids: Iterable[str], sources: tuple[str, ...]) -> Dict[int, Set[str]]:
     init_db()
     lk = str(list_key or "").strip()
     cids = [int(x) for x in (chat_ids or []) if int(x or 0)]
@@ -19,6 +36,7 @@ def get_seen_in_bulk(*, list_key: str, chat_ids: Iterable[int], subject_ids: Ite
     out: Dict[int, Set[str]] = {cid: set() for cid in cids}
     cid_chunk = 100
     sid_chunk = 300
+    source_clause = f" AND source IN ({','.join(['?'] * len(sources))})" if sources else ""
 
     def _chunked(seq, size):
         for i in range(0, len(seq), size):
@@ -34,9 +52,9 @@ def get_seen_in_bulk(*, list_key: str, chat_ids: Iterable[int], subject_ids: Ite
                     f"""
                     SELECT chat_id, subject_id
                     FROM douban_hotlist_seen
-                    WHERE list_key=? AND chat_id IN ({_cqs}) AND subject_id IN ({_sqs})
+                    WHERE list_key=? AND chat_id IN ({_cqs}) AND subject_id IN ({_sqs}){source_clause}
                     """,
-                    [lk, *_cpart, *_spart],
+                    [lk, *_cpart, *_spart, *sources],
                 ).fetchall()
 
             rows = _db._with_retry(_r, retries=2) or []
@@ -50,6 +68,24 @@ def get_seen_in_bulk(*, list_key: str, chat_ids: Iterable[int], subject_ids: Ite
                     biz.detail("批量已见集合解析失败，已跳过", row=str(row), 错误=type(e).__name__)
 
     return out
+
+
+def list_seen_by_source(*, chat_id: int, list_key: str, source: str) -> list[str]:
+    """这个订阅里来源为 source 的已见条目，例如暂停期间看到的（source="paused"）。"""
+    init_db()
+    lk = str(list_key or "").strip()
+    src = str(source or "")[:32]
+    if not lk or not src:
+        return []
+
+    def _r(c):
+        return c.execute(
+            "SELECT subject_id FROM douban_hotlist_seen WHERE chat_id=? AND list_key=? AND source=?",
+            (int(chat_id), lk, src),
+        ).fetchall()
+
+    rows = _db._with_retry(_r, retries=2) or []
+    return [str(row[0]).strip() for row in rows if row and str(row[0] or "").strip()]
 
 
 def get_seen_in(*, chat_id: int, list_key: str, subject_ids: Iterable[str]) -> Set[str]:
@@ -86,77 +122,56 @@ def get_seen_in(*, chat_id: int, list_key: str, subject_ids: Iterable[str]) -> S
     return out
 
 
+class SeenWriteError(RuntimeError):
+    pass
+
+
+def insert_seen_rows(conn, *, chat_id, list_key, ids, source, ts, verify=False):
+    from settings.runtime import get_settings
+
+    global _LAST_SEEN_GC_TS
+    settings = get_settings()
+    interval = max(30.0, float(getattr(settings, "HOTLIST_SEEN_GC_INTERVAL_SEC", 3600) or 3600))
+    ttl = int(getattr(settings, "HOTLIST_SEEN_TTL_DAYS", getattr(settings, "HOTLIST_DEDUP_TTL_DAYS", 60)))
+    if ttl > 0 and ts - _LAST_SEEN_GC_TS >= interval:
+        conn.execute("DELETE FROM douban_hotlist_seen WHERE first_seen_ts < ?", (ts - ttl * 86400,))
+        _LAST_SEEN_GC_TS = ts
+    before = conn.total_changes
+    conn.executemany(
+        "INSERT OR IGNORE INTO douban_hotlist_seen(chat_id,list_key,subject_id,first_seen_ts,source) VALUES(?,?,?,?,?)",
+        [(chat_id, list_key, sid, ts, source) for sid in ids],
+    )
+    inserted = conn.total_changes - before
+    if verify:
+        for sid in ids:
+            if not conn.execute("SELECT 1 FROM douban_hotlist_seen WHERE chat_id=? AND list_key=? AND subject_id=?", (chat_id, list_key, sid)).fetchone():
+                raise SeenWriteError("seen_write_failed")
+    limit = int(getattr(settings, "HOTLIST_SEEN_MAX_PER_SUB", 20000))
+    if limit > 0:
+        conn.execute(
+            """DELETE FROM douban_hotlist_seen WHERE rowid IN (
+                   SELECT rowid FROM douban_hotlist_seen WHERE chat_id=? AND list_key=?
+                   ORDER BY subject_id IN (SELECT value FROM json_each(?)) DESC,
+                            COALESCE(first_seen_ts, 0) DESC, rowid DESC LIMIT -1 OFFSET ?
+               )""",
+            (chat_id, list_key, json.dumps(list(ids)), limit),
+        )
+    return inserted
+
+
 def add_seen_many(*, chat_id: int, list_key: str, subject_ids: Iterable[str], source: str = "") -> int:
-    """Insert subject_ids into seen set (idempotent). Returns inserted count (best-effort)."""
+    """Insert subject_ids into seen set (idempotent). Returns inserted count."""
     init_db()
     lk = str(list_key or "").strip()
-    if not lk:
-        return 0
     ids = [str(x).strip() for x in (subject_ids or []) if str(x).strip()]
-    if not ids:
+    if not lk or not ids:
         return 0
-    ts = _now()
-    src = str(source or "")[:32]
 
-    def _w(c):
-        try:
-            before_insert = int(c.total_changes or 0)
-        except (ValueError, TypeError, AttributeError) as e:
-            biz.detail("插入前变更计数获取失败，返回 0", 错误=type(e).__name__)
-            before_insert = 0
-        c.executemany(
-            "INSERT OR IGNORE INTO douban_hotlist_seen(chat_id, list_key, subject_id, first_seen_ts, source) VALUES(?,?,?,?,?)",
-            [(int(chat_id), lk, sid, ts, src) for sid in ids],
-        )
-        try:
-            inserted_delta = max(0, int(c.total_changes or 0) - before_insert)
-        except (ValueError, TypeError, AttributeError) as e:
-            biz.detail("插入后变更计数获取失败，返回 0", 错误=type(e).__name__)
-            inserted_delta = 0
-
-        try:
-            from settings.runtime import get_settings
-
-            s = get_settings()
-
-            global _LAST_SEEN_GC_TS
-            gc_interval = float(getattr(s, "HOTLIST_SEEN_GC_INTERVAL_SEC", 3600) or 3600)
-            ttl_days = int(getattr(s, "HOTLIST_SEEN_TTL_DAYS", getattr(s, "HOTLIST_DEDUP_TTL_DAYS", 60)) or 60)
-            if ttl_days > 0 and (ts - _LAST_SEEN_GC_TS) >= max(30.0, gc_interval):
-                cutoff = ts - float(ttl_days * 24 * 3600)
-                c.execute(
-                    "DELETE FROM douban_hotlist_seen WHERE first_seen_ts IS NOT NULL AND first_seen_ts < ?",
-                    (cutoff,),
-                )
-                _LAST_SEEN_GC_TS = ts
-
-            max_per = int(getattr(s, "HOTLIST_SEEN_MAX_PER_SUB", 20000) or 20000)
-            if max_per > 0:
-                c.execute(
-                    """
-                    DELETE FROM douban_hotlist_seen
-                    WHERE rowid IN (
-                        SELECT rowid
-                        FROM douban_hotlist_seen
-                        WHERE chat_id=? AND list_key=?
-                        ORDER BY COALESCE(first_seen_ts, 0) DESC
-                        LIMIT -1 OFFSET ?
-                    )
-                    """,
-                    (int(chat_id), lk, max_per),
-                )
-        except (ValueError, TypeError, AttributeError) as e:
-            biz.warn_once(
-                "⚠️ 非关键异常已忽略：已见记录清理失败，已忽略。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-                聊天ID=chat_id,
-                list_key=lk,
-                错误=type(e).__name__,
-            )
-
-        return inserted_delta
+    def write(conn):
+        return insert_seen_rows(conn, chat_id=int(chat_id), list_key=lk, ids=ids, source=str(source or "")[:32], ts=_now())
 
     try:
-        return int(_db._with_retry(_w, retries=2) or 0)
+        return int(_db._with_retry(write, retries=2) or 0)
     except (ValueError, TypeError) as e:
         biz.detail("已见记录添加失败，返回 0", 聊天ID=chat_id, list_key=lk, 错误=type(e).__name__)
         return 0
@@ -196,13 +211,15 @@ def get_auto_state_bulk(*, list_key: str, subject_ids: Iterable[str]) -> Dict[st
                     if not sid:
                         continue
                     pref = str(row[1] or "").strip().lower()
-                    out[f"{sid}::{pref}"] = {
-                        "last_try_ts": float(row[2]) if row[2] is not None else None,
-                        "attempt_count": int(row[3] or 0),
-                        "last_ok": bool(int(row[4] or 0)),
-                        "last_reason": str(row[5] or "").strip(),
-                        "next_retry_ts": float(row[6]) if row[6] is not None else None,
-                    }
+                    out[f"{sid}::{pref}"] = project_auto_state(
+                        {
+                            "last_try_ts": float(row[2]) if row[2] is not None else None,
+                            "attempt_count": int(row[3] or 0),
+                            "last_ok": bool(int(row[4] or 0)),
+                            "last_reason": str(row[5] or "").strip(),
+                            "next_retry_ts": float(row[6]) if row[6] is not None else None,
+                        }
+                    )
                 except Exception as e:
                     biz.detail("auto_state 解析失败，已跳过", row=str(row), 错误=type(e).__name__)
                     continue
@@ -262,13 +279,28 @@ def upsert_auto_state(
             return None
 
     def _w(c):
+        c.execute("BEGIN IMMEDIATE")
         row = c.execute(
-            "SELECT attempt_count FROM douban_hotlist_auto_state_v2 WHERE list_key=? AND subject_id=? AND prefer_media_type=? LIMIT 1",
+            "SELECT attempt_count,last_ok,last_reason FROM douban_hotlist_auto_state_v2 WHERE list_key=? AND subject_id=? AND prefer_media_type=? LIMIT 1",
             (lk, sid, pref),
         ).fetchone()
-        cur_n = int(row[0] or 0) if row else 0
-        n2 = cur_n + 1
-        next_retry_ts = _compute_next_retry_ts(attempt_count=n2)
+        n2 = (int(row[0] or 0) if row else 0) + 1
+        already_ok = bool(row and row[1])
+        next_retry_ts = None if ok or already_ok else _compute_next_retry_ts(attempt_count=n2)
+        saved_reason = str(row[2] or "") if already_ok and not ok else rs
+        instance = mediahelp_instance_key()
+        old_evidence = decode_permits(row[2]) if row else None
+        if instance != LEGACY_INSTANCE or (old_evidence and "instances" in old_evidence):
+            from .pending_store import _permit_evidence
+
+            shared = (row[1], row[0], row[2]) if row else None
+            evidence = _permit_evidence(c, list_key=lk, subject_id=sid, pref=pref, shared=shared)
+            scoped = evidence["instances"].setdefault(instance, {"create_attempts": 0})
+            scoped["attempt_count"] = int(scoped.get("attempt_count", scoped["create_attempts"])) + 1
+            already_ok = bool(scoped.get("last_ok"))
+            next_retry_ts = None if ok or already_ok else _compute_next_retry_ts(attempt_count=scoped["attempt_count"])
+            scoped.update(last_ok=ok or already_ok, last_try_ts=ts, next_retry_ts=next_retry_ts)
+            saved_reason = json.dumps(evidence, ensure_ascii=False)
         c.execute(
             """
             INSERT INTO douban_hotlist_auto_state_v2(
@@ -278,22 +310,14 @@ def upsert_auto_state(
             ON CONFLICT(list_key, subject_id, prefer_media_type) DO UPDATE SET
                 last_try_ts=excluded.last_try_ts,
                 attempt_count=excluded.attempt_count,
-                last_ok=excluded.last_ok,
+                last_ok=MAX(douban_hotlist_auto_state_v2.last_ok,excluded.last_ok),
                 last_reason=excluded.last_reason,
                 next_retry_ts=excluded.next_retry_ts
             """,
-            (lk, sid, pref, ts, n2, ok_i, rs, next_retry_ts),
+            (lk, sid, pref, ts, n2, ok_i, saved_reason, next_retry_ts),
         )
 
-    try:
-        _db._with_retry(_w, retries=2)
-    except Exception as e:
-        biz.warn_once(
-            "⚠️ 非关键异常已忽略：auto_state 写入失败，已忽略。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-            list_key=lk,
-            subject_id=sid,
-            错误=type(e).__name__,
-        )
+    _db._with_retry(_w, retries=2)
 
 
 def seen_any(*, chat_id: int, list_key: str) -> bool:

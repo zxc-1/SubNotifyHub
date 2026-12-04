@@ -5,7 +5,7 @@ Rules are stored under subscription.filters_json.
 We intentionally keep schema flexible (JSON) to avoid SQLite migrations.
 
 Key conventions (filters_json):
-  - notify_new_items: bool  (whether to notify new items)
+  - notify_new_items: bool  (False = paused: polling won't auto-create for this subscription; see read_paused)
   - notify_auto_result: bool (whether to notify auto-create result summary)
   - top_n: int (filter for notifications, optional)
   - auto_rules: dict
@@ -29,6 +29,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from core.logging import get_biz_logger_adapter
 from settings.runtime import get_settings
 
+from .config_state import effective_top_n
 from .models import HotlistItem
 
 logger = get_biz_logger_adapter(__name__)
@@ -98,11 +99,7 @@ def read_flags(filters: Dict[str, Any]) -> Tuple[bool, bool, bool]:
     s = get_settings()
     default_auto = bool(getattr(s, "HOTLIST_AUTO_CREATE_SUBS", True))
 
-    # Backward compatibility:
-    # - step3 used 'notify' for all notifications.
-    # - early Web Admin used 'notify_new' / 'notify_result'.
-    old_notify = _bool(filters.get("notify"), True)
-    old_notify_new = _bool(filters.get("notify_new"), old_notify)
+    old_notify_new = _read_old_notify_new(filters)
     old_notify_result = _bool(filters.get("notify_result"), old_notify_new)
 
     notify_new = _bool(filters.get("notify_new_items"), old_notify_new)
@@ -113,11 +110,50 @@ def read_flags(filters: Dict[str, Any]) -> Tuple[bool, bool, bool]:
     return notify_new, notify_auto, auto_on
 
 
+def _read_old_notify_new(filters: Dict[str, Any]) -> bool:
+    # Backward compatibility:
+    # - step3 used 'notify' for all notifications.
+    # - early Web Admin used 'notify_new' / 'notify_result'.
+    return _bool(filters.get("notify_new"), _bool(filters.get("notify"), True))
+
+
+def read_paused(filters: Dict[str, Any]) -> bool:
+    """订阅是否暂停：notify_new_items → notify_new → notify 依次回退，值为 False 即暂停。
+
+    暂停时轮询不为这个订阅自动建订阅（seen 照常推进，恢复后从当时的榜单继续跟）；手动补抓不受影响。
+    """
+    if not isinstance(filters, dict):
+        return False
+    return not _bool(filters.get("notify_new_items"), _read_old_notify_new(filters))
+
+
+def auto_state_pref_from_list_key(list_key: str) -> str:
+    """按榜单前缀推断自动订阅的媒体类型：movie_ → movie，tv_ / show_ → tv，其余为空。"""
+    normalized = str(list_key or "").strip().lower()
+    if normalized.startswith("movie_"):
+        return "movie"
+    if normalized.startswith("tv_") or normalized.startswith("show_"):
+        return "tv"
+    return ""
+
+
+def auto_state_pref(list_key: str, rules: Dict[str, Any]) -> str:
+    """自动订阅尝试记录（douban_hotlist_auto_state_v2）的 prefer_media_type：规则里的 media 优先，否则按榜单前缀。
+
+    轮询、手动补抓、TG「包含当前」写尝试记录时都用它，轮询查记录才对得上同一个键。
+    """
+    pref = str((rules or {}).get("media") or "").strip().lower()
+    if pref not in ("movie", "tv"):
+        pref = auto_state_pref_from_list_key(list_key)
+    return pref if pref in ("movie", "tv") else ""
+
+
+def auto_state_key(subject_id: str, prefer_media_type: str) -> str:
+    return f"{str(subject_id or '').strip()}::{str(prefer_media_type or '').strip().lower()}"
+
+
 def read_top_n(filters: Dict[str, Any]) -> Optional[int]:
-    tn = _int(filters.get("top_n"))
-    if tn and tn > 0:
-        return tn
-    return None
+    return effective_top_n(filters)
 
 
 def read_auto_rules(filters: Dict[str, Any]) -> Dict[str, Any]:
@@ -139,6 +175,8 @@ def read_auto_rules(filters: Dict[str, Any]) -> Dict[str, Any]:
     atn = _int(r.get("auto_top_n"))
     if atn is not None and int(atn) > 0:
         out["auto_top_n"] = int(atn)
+    elif "auto_top_n" in r and r["auto_top_n"] is None:
+        out["auto_top_n"] = None
 
     out["kw_black"] = normalize_keywords(r.get("kw_black"))
     out["kw_white"] = normalize_keywords(r.get("kw_white"))
@@ -266,37 +304,12 @@ def _meta_rule_is_strict(rules: Dict[str, Any]) -> bool:
     return True if strict_meta is None else _bool(strict_meta, True)
 
 
-def _match_media_rule(meta: Dict[str, Any], *, rules: Dict[str, Any], strict: bool) -> bool:
-    want_media = str(rules.get("media") or "").strip().lower()
-    if want_media not in ("movie", "tv"):
-        return True
-    got = str((meta or {}).get("media_type_hint") or "").strip().lower()
-    if got not in ("movie", "tv"):
-        return not strict
-    return got == want_media
-
-
 def _parse_year_value(value: Any, *, label: str) -> Optional[int]:
     try:
         return int(value) if value is not None else None
     except (ValueError, TypeError) as e:
         logger.detail(f"{label}解析失败（视为无限制） - value={value}, 原因={type(e).__name__}")
         return None
-
-
-def _match_year_rule(meta: Dict[str, Any], *, rules: Dict[str, Any], strict: bool) -> bool:
-    year = _parse_year_value((meta or {}).get("year"), label="年份")
-    year_min = _parse_year_value(rules.get("year_min"), label="最小年份")
-    year_max = _parse_year_value(rules.get("year_max"), label="最大年份")
-    if (year_min is not None or year_max is not None) and year is None:
-        return not strict
-    if year is None:
-        return True
-    if year_min is not None and year < year_min:
-        return False
-    if year_max is not None and year > year_max:
-        return False
-    return True
 
 
 def _normalize_meta_tags(meta: Dict[str, Any]) -> List[str]:
@@ -313,48 +326,16 @@ def _matches_any_keyword(keywords: List[str], values: List[str]) -> bool:
     return False
 
 
-def _match_tag_rule(meta: Dict[str, Any], *, rules: Dict[str, Any], strict: bool) -> bool:
-    tags = _normalize_meta_tags(meta)
-    has_tag_rule = bool(rules.get("tag_black") or rules.get("tag_white"))
-    if has_tag_rule and not tags:
-        return not strict
-    tag_white = [str(x).strip().lower() for x in (rules.get("tag_white") or []) if str(x).strip()]
-    if tag_white and not _matches_any_keyword(tag_white, tags):
-        return False
-    tag_black = [str(x).strip().lower() for x in (rules.get("tag_black") or []) if str(x).strip()]
-    if tag_black and _matches_any_keyword(tag_black, tags):
-        return False
-    return True
-
-
 def should_auto_create_meta(meta: Dict[str, Any], *, rules: Dict[str, Any]) -> bool:
-    """Apply metadata-based gates for auto-create.
+    """保留旧的元数据阶段入口，统一映射三态规则结果。"""
+    from .evaluation import evaluate_rules
 
-    meta keys expected:
-      - year: int|None
-      - media_type_hint: str
-      - tags: list[str]
-    """
-    if not rules:
-        return True
-    strict = _meta_rule_is_strict(rules)
-    return (
-        _match_media_rule(meta, rules=rules, strict=strict)
-        and _match_year_rule(meta, rules=rules, strict=strict)
-        and _match_tag_rule(meta, rules=rules, strict=strict)
-    )
+    meta_rules = {key: value for key, value in rules.items() if key in {"media", "year_min", "year_max", "tag_white", "tag_black", "strict_meta"}}
+    return evaluate_rules(HotlistItem("__metadata__", "", ""), rules=meta_rules, meta=meta).status == "match"
 
 
 def _parse_auto_top_n(rules: Dict[str, Any], *, fallback_top_n: Optional[int]) -> Optional[int]:
-    auto_top_n = rules.get("auto_top_n")
-    try:
-        auto_top_n_i = int(auto_top_n) if auto_top_n is not None else None
-    except (ValueError, TypeError) as e:
-        logger.detail(f"自动 TopN 解析失败（视为无限制） - value={auto_top_n}, 原因={type(e).__name__}")
-        auto_top_n_i = None
-    if auto_top_n_i:
-        return auto_top_n_i
-    return int(fallback_top_n) if fallback_top_n else None
+    return effective_top_n({"auto_rules": rules, "top_n": fallback_top_n})
 
 
 def _match_item_rank(it: HotlistItem, *, rules: Dict[str, Any], fallback_top_n: Optional[int]) -> bool:
@@ -406,24 +387,11 @@ def _match_min_rating(it: HotlistItem, *, rules: Dict[str, Any]) -> bool:
 
 
 def should_auto_create_item(it: HotlistItem, *, rules: Dict[str, Any], fallback_top_n: Optional[int] = None) -> bool:
-    """Decide whether an item should trigger auto-create.
+    """保留旧的榜单字段阶段入口，统一映射三态规则结果。"""
+    from .evaluation import evaluate_rules
 
-    Rules are deliberately conservative:
-      - kw_white (if provided) is a hard gate
-      - kw_black blocks
-      - min_rating blocks only when rating is present
-      - auto_top_n gates by rank
-    """
-    if not it or not it.subject_id:
-        return False
-
-    title_lower = str(it.title or "").strip().lower()
-    return (
-        _match_item_rank(it, rules=rules, fallback_top_n=fallback_top_n)
-        and _match_keyword_whitelist(title_lower, rules=rules)
-        and _match_keyword_blacklist(title_lower, rules=rules)
-        and _match_min_rating(it, rules=rules)
-    )
+    item_rules = {key: value for key, value in rules.items() if key in {"kw_white", "kw_black", "auto_top_n", "min_rating", "block_unrated"}}
+    return evaluate_rules(it, rules=item_rules, fallback_top_n=fallback_top_n).status == "match"
 
 
 def _format_rating_rule(rules: Dict[str, Any]) -> List[str]:

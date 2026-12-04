@@ -10,17 +10,18 @@ from typing import Any, Dict, List, Optional
 
 from core.logging import get_biz_logger
 from douban_hotlist.client import fetch_text
+from douban_hotlist.config_state import CONFIG_WRITE_ERRORS, SubscriptionNotFoundError
 from douban_hotlist.models import HotlistItem
 from douban_hotlist.notify import build_preview_message
 from douban_hotlist.parser import parse_hotlist_page
 from douban_hotlist.store import (
     add_ignore,
     count_ignores,
+    create_subscription,
     delete_subscription,
     get_snapshot,
     get_subscription,
     patch_subscription_filters,
-    upsert_subscription,
 )
 from douban_hotlist.utils import canonical_list_url, extract_subject_id
 from ports.tg_bot_api import tg_answer_callback, tg_edit_message_kb, tg_send_message
@@ -86,6 +87,8 @@ class HotlistViewState:
     panel_back_token: str | None
     token: str
     view: str
+    rules_version: int | None = None
+    generation: str | None = None
 
 
 def _default_mode(chat_type: str) -> str:
@@ -457,16 +460,17 @@ async def route_subscription_action(ctx: HotlistCallbackContext, payload: dict[s
 
 async def _handle_subscribe_action(ctx: HotlistCallbackContext, view_state: HotlistViewState) -> None:
     was = get_subscription(chat_id=view_state.owner_id, list_key=view_state.list_key)
-    upsert_subscription(
+    if was:
+        # 旧面板上的「订阅」按钮再点一次：和网页 /add 一样什么都不改，不重置补抓游标、基线和规则
+        await tg_answer_callback(ctx.cb_id, "ℹ️ 已经订阅过，原有补抓进度和规则都保留")
+        await _render_panel(ctx, view_state, use_network=False)
+        return
+    created = create_subscription(
         chat_id=view_state.owner_id,
         list_key=view_state.list_key,
         list_url=view_state.list_url,
         mode=_default_mode(view_state.chat_type),
-    )
-    patch_subscription_filters(
-        chat_id=view_state.owner_id,
-        list_key=view_state.list_key,
-        patch={
+        system_filters={
             "sub_policy": "new_only",
             "page_size": 20,
             "baseline_pages": 1,
@@ -475,34 +479,37 @@ async def _handle_subscribe_action(ctx: HotlistCallbackContext, view_state: Hotl
             "baseline_attempts": 0,
         },
     )
+    if not created:
+        await tg_answer_callback(ctx.cb_id, "ℹ️ 已经订阅过，原有补抓进度和规则都保留")
+        return
     await tg_answer_callback(ctx.cb_id, "✅ 已订阅")
     await _render_panel(ctx, view_state, use_network=False)
-    if was:
-        return
     try:
         from core.task_registry import create_task_logged
-        from douban_hotlist.backfill import init_baseline_after_subscribe
+        from douban_hotlist.backfill import first_round_with_current, init_baseline_after_subscribe
 
-        create_task_logged(init_baseline_after_subscribe(chat_id=view_state.owner_id, list_key=view_state.list_key), name="hotlist_baseline")
         if ctx.action.name == "sub_include":
-            from douban_hotlist.backfill import include_current_once_after_subscribe
-
+            # 先做基线、再按订阅规则处理当前前 10 名，串在同一个任务里；和网页链接订阅「带上当前」同一条路径
             create_task_logged(
-                include_current_once_after_subscribe(chat_id=view_state.owner_id, list_key=view_state.list_key, limit=10),
-                name="hotlist_include_current",
+                first_round_with_current(chat_id=view_state.owner_id, list_key=view_state.list_key, count=10),
+                name="hotlist_first_round",
             )
+        else:
+            create_task_logged(init_baseline_after_subscribe(chat_id=view_state.owner_id, list_key=view_state.list_key), name="hotlist_baseline")
     except Exception as exc:
         biz.warn_once("热榜任务调度失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=exc)
 
 
 def _load_rules(view_state: HotlistViewState) -> dict[str, Any]:
-    from douban_hotlist.rules import read_auto_rules
-
     sub = get_subscription(chat_id=view_state.owner_id, list_key=view_state.list_key)
+    if not sub:
+        raise SubscriptionNotFoundError("订阅不存在，请刷新")
+    view_state.rules_version = int(sub.get("rules_version") or 0)
+    view_state.generation = sub.get("generation")
     filters = (sub or {}).get("filters") if isinstance(sub, dict) else {}
     if not isinstance(filters, dict):
         filters = {}
-    return read_auto_rules(filters) or {}
+    return dict(filters.get("auto_rules") or {})
 
 
 async def _render_rules_editor(ctx: HotlistCallbackContext, view_state: HotlistViewState, *, page: str = "main") -> None:
@@ -521,11 +528,17 @@ async def _render_rules_editor(ctx: HotlistCallbackContext, view_state: HotlistV
 
 
 async def _persist_rules_update(ctx: HotlistCallbackContext, view_state: HotlistViewState, *, rules: dict[str, Any], notice: str) -> None:
-    patch_subscription_filters(
-        chat_id=view_state.owner_id,
-        list_key=view_state.list_key,
-        patch={"auto_rules": rules},
-    )
+    try:
+        patch_subscription_filters(
+            chat_id=view_state.owner_id,
+            list_key=view_state.list_key,
+            patch={"auto_rules": rules},
+            expected_version=view_state.rules_version,
+            expected_generation=view_state.generation,
+        )
+    except CONFIG_WRITE_ERRORS as exc:
+        await tg_answer_callback(ctx.cb_id, f"规则更新失败：{exc}")
+        return
     await tg_answer_callback(ctx.cb_id, notice)
     await _render_rules_editor(ctx, view_state)
 
@@ -561,7 +574,18 @@ async def _handle_rule_clear_field(ctx: HotlistCallbackContext, view_state: Hotl
 
 
 async def _clear_all_rules(ctx: HotlistCallbackContext, view_state: HotlistViewState, *, render_rules_panel: bool, notice: str) -> None:
-    patch_subscription_filters(chat_id=view_state.owner_id, list_key=view_state.list_key, patch={"auto_rules": {}})
+    try:
+        _load_rules(view_state)
+        patch_subscription_filters(
+            chat_id=view_state.owner_id,
+            list_key=view_state.list_key,
+            patch={"auto_rules": {}},
+            expected_version=view_state.rules_version,
+            expected_generation=view_state.generation,
+        )
+    except CONFIG_WRITE_ERRORS as exc:
+        await tg_answer_callback(ctx.cb_id, f"规则更新失败：{exc}")
+        return
     await tg_answer_callback(ctx.cb_id, notice)
     if render_rules_panel:
         await _render_rules_panel_in_message(
@@ -663,6 +687,10 @@ async def handle_hotlist_callback(cb: Dict[str, Any]) -> None:
         return
     if await route_menu_action(ctx, payload):
         return
-    if await route_subscription_action(ctx, payload):
+    try:
+        if await route_subscription_action(ctx, payload):
+            return
+    except CONFIG_WRITE_ERRORS as exc:
+        await tg_answer_callback(ctx.cb_id, f"操作失败：{exc}")
         return
     await tg_answer_callback(ctx.cb_id, "未知操作")

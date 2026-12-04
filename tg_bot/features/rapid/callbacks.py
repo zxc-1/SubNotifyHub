@@ -1,11 +1,16 @@
 from __future__ import annotations
 
+import asyncio
+from collections.abc import Awaitable, Callable
+from importlib import import_module
 from typing import Any
 
+from core.logging import get_biz_logger
 from ports.tg_bot_api import tg_answer_callback, tg_edit_message_kb, tg_send_message
 
 from . import pick_jobs
 from .service import (
+    RapidNotice,
     RapidOperationOutcome,
     RapidTaskPage,
     build_config_check_text,
@@ -18,14 +23,14 @@ from .service import (
 )
 from .views import build_picker_keyboard, build_picker_text
 
+biz = get_biz_logger(__name__)
+
 # 选择清单（picker）回调动作：token 存于 pick_jobs，callback_data 只带短 token[:idx]。
 # dcfm/dcxl：bridge（夸克/UC）整目录「整传」的确认/取消——整传前先只读展开预览再确认，避免盲提交。
 _PICKER_ACTIONS = frozenset({"pick", "dall", "din", "pup", "ppage", "pall", "pclr", "go", "pcancel", "dcfm", "dcxl"})
 
 
 def _rapid_cb_prefix() -> str:
-    from importlib import import_module
-
     return str(import_module("tg_bot.callbacks.prefixes").CBPrefix.RAPID)
 
 
@@ -173,6 +178,12 @@ def _parse_picker_arg(arg: str | None) -> tuple[str, int | None]:
     return token, None
 
 
+def _picker_open(token: str) -> bool:
+    """会话还在、也没人在提交：await 之后改选择态或重画清单前都要再看一眼。"""
+    job = pick_jobs.get_pick_job(token)
+    return job is not None and not job.claimed
+
+
 async def _rerender_picker(chat_id: int, message_id: int, token: str) -> None:
     """重新探测当前浏览层并刷新选择清单键盘（勾选态/分页/面包屑变化后调用）。"""
 
@@ -181,6 +192,9 @@ async def _rerender_picker(chat_id: int, message_id: int, token: str) -> None:
         await tg_edit_message_kb(chat_id, message_id, "⚠️ 选择会话已过期，请重新发送分享链接。", reply_markup=None)
         return
     probe = await probe_rapid_share(job.url, password=job.password, cid=job.cwd_ref)
+    if not _picker_open(token):
+        # 探测期间有人点了提交 / 取消：这条消息已经归回执或取消提示，不能再画回清单
+        return
     if not probe.ok or probe.listing is None:
         await tg_edit_message_kb(
             chat_id,
@@ -208,65 +222,158 @@ async def _resolve_entry_ref(token: str, index: int | None) -> tuple[str | None,
 
 # 纯导航动作（改 job 状态后重渲染当前层，不提交任务）。
 _PICKER_NAV_ACTIONS = frozenset({"pick", "din", "pup", "ppage", "pall", "pclr"})
+# 整传确认提示上的两个按钮：等待确认期间只处理它们。
+_DIR_CONFIRM_ACTIONS = frozenset({"dcfm", "dcxl"})
 
 
 async def _handle_picker_action(action: str, arg: str | None, *, chat_id: int, message_id: int) -> None:
     token, index = _parse_picker_arg(arg)
-    if pick_jobs.get_pick_job(token) is None:
-        await tg_edit_message_kb(chat_id, message_id, "⚠️ 选择会话已过期，请重新发送分享链接。", reply_markup=None)
+    job = pick_jobs.get_pick_job(token)
+    if job is None:
+        await _reply_session_gone(chat_id, message_id, token)
+        return
+    if job.claimed:
+        # 正在提交：这一下不处理（取消也不行，提交已经发出去了），消息马上会换成提交结果
+        return
+    if action == "dcfm" and not job.pending_dir_ref:
+        # 整传已经取消（消息已经回到选择清单）以后才到的「确认整传」：不提交，也不改消息
+        return
+    if job.pending_dir_ref and action not in _DIR_CONFIRM_ACTIONS:
+        # 整传确认提示在等用户点：旧清单上排队的点击不处理。勾选 / 翻页会把清单画回来盖掉确认提示，
+        # 「提交」会把勾选的文件交出去，用户以为在确认整传
+        return
+    submitter = _SUBMITTERS.get(action)
+    if submitter is not None:
+        if pick_jobs.claim_pick_job(token):
+            await submitter(token, index, chat_id, message_id)
         return
     if action in _PICKER_NAV_ACTIONS:
         await _apply_picker_navigation(action, token, index)
-        await _rerender_picker(chat_id, message_id, token)
+        if _picker_open(token):
+            await _rerender_picker(chat_id, message_id, token)
         return
     if action == "pcancel":
-        pick_jobs.delete_pick_job(token)
+        pick_jobs.finish_pick_job(token)
         await tg_edit_message_kb(chat_id, message_id, "❌ 已取消选择。", reply_markup=None)
         return
-    if action == "dall":
-        # 目录「整传」：bridge 先只读展开预览 + 确认键盘（不立即提交）；dynamic/native 直提。
-        from .service import preview_or_submit_rapid_directory
-
-        text, keyboard = await preview_or_submit_rapid_directory(token, index if index is not None else -1)
-        if keyboard is not None:
-            # 待确认：编辑原清单消息为确认提示，保留 pick job 等用户确认。
-            await tg_edit_message_kb(chat_id, message_id, text, reply_markup=keyboard)
-            return
-        await tg_send_message(chat_id, text)
-        pick_jobs.delete_pick_job(token)
-        return
-    if action == "dcfm":
-        from .service import submit_confirmed_rapid_directory
-
-        outcome = await submit_confirmed_rapid_directory(token)
-        await tg_edit_message_kb(chat_id, message_id, "✅ 已确认整传。", reply_markup=None)
-        await tg_send_message(chat_id, outcome)
-        pick_jobs.delete_pick_job(token)
-        return
     if action == "dcxl":
+        # 取消整传回到选择清单（会话还在），可以改成逐个勾选；以前只剩一句「❌ 已取消整传。」，想换个选法只能重发链接
         pick_jobs.clear_pending_dir(token)
-        await tg_edit_message_kb(chat_id, message_id, "❌ 已取消整传。", reply_markup=None)
+        await _rerender_picker(chat_id, message_id, token)
         return
-    if action == "go":
-        from .service import submit_rapid_selection
 
-        outcome = await submit_rapid_selection(token, dir_index=None)
-        # 用真实结果替换选择清单，同时移除键盘，避免失败时仍显示“已提交”。
-        await tg_edit_message_kb(chat_id, message_id, outcome, reply_markup=None)
-        pick_jobs.delete_pick_job(token)
+
+async def _reply_session_gone(chat_id: int, message_id: int, token: str) -> None:
+    """会话不在了。自己结束的（已提交 / 已取消）：这一下是晚到的重复点击，消息已经是结果，不再改；
+    过期清掉 / 重启丢了的：提示重新发链接。"""
+    if pick_jobs.pick_job_finished(token):
         return
+    await tg_edit_message_kb(chat_id, message_id, "⚠️ 选择会话已过期，请重新发送分享链接。", reply_markup=None)
+
+
+_INTERRUPTED_SUBMIT_TEXT = "⚠️ 提交途中服务停止：不确定有没有交给网盘。先到网盘里看看，没有再重新发送分享链接。"
+
+
+async def _claimed_call(token: str, call: Awaitable[Any], *, chat_id: int, message_id: int) -> Any:
+    """跑占住会话后的那次服务调用；抛异常说明没提交成功，放开会话让用户能再点一次。
+
+    被取消（只有服务停止时才会）不一样：提交可能已经交给网盘了，放开会话的话排队的点击会再提交一次。
+    这时按已结束处理，把清单改成「不确定」（只编辑一次、不改发，不拖慢停机），取消照常往上抛。
+    整传那一步也这样处理：多数来源只是只读预览，但挂载路径的来源会直接提交，事先分不出来；
+    预览被打断的代价只是重发一次链接（会话本来就只在内存里，重启后也没了）。
+    """
+    try:
+        return await call
+    except asyncio.CancelledError:
+        pick_jobs.finish_pick_job(token)
+        try:
+            await tg_edit_message_kb(chat_id, message_id, _INTERRUPTED_SUBMIT_TEXT, reply_markup=None)
+        except Exception as exc:
+            biz.warn_once("⚠️ 秒传提交途中停服，改写选择清单失败：会话已结束。建议：到网盘确认有没有提交，没有再重发分享链接。", exc=exc)
+        raise
+    except BaseException:
+        pick_jobs.release_pick_job(token)
+        raise
+
+
+def _receipt_module() -> Any:
+    return import_module("tg_bot.common.receipt")
+
+
+async def _deliver_picker_receipt(chat_id: int, message_id: int, text: str) -> None:
+    """提交结果写进选择清单那条消息并去掉按钮；编辑结果说不准时改发一条并删掉清单，免得用户以为没提交。"""
+
+    async def _edit() -> Any:
+        return await tg_edit_message_kb(chat_id, message_id, text, reply_markup=None)
+
+    await _receipt_module().deliver_receipt(chat_id=chat_id, message_id=message_id, text=text, edit=_edit, scope="rapid.picker")
+
+
+async def _finish_submission(token: str, chat_id: int, message_id: int, outcome: str) -> None:
+    if isinstance(outcome, RapidNotice):
+        # 还没交给网盘（没勾文件 / 预览不出东西 / 运行时没就绪）：清单留着能接着选，提示另发一条
+        pick_jobs.release_pick_job(token)
+        await tg_send_message(chat_id, outcome)
+        return
+    # 交给网盘了，成功失败都结束会话（失败时可能已经建了一部分任务，不能让人原样再交一次）；
+    # 先记下结束，晚到的点击就不会改消息；再用真实结果替换清单并去掉按钮，免得失败时还显示「已提交」
+    pick_jobs.finish_pick_job(token)
+    await _deliver_picker_receipt(chat_id, message_id, outcome)
+
+
+async def _submit_go(token: str, _index: int | None, chat_id: int, message_id: int) -> None:
+    from . import service
+
+    outcome = await _claimed_call(token, service.submit_rapid_selection(token, dir_index=None), chat_id=chat_id, message_id=message_id)
+    await _finish_submission(token, chat_id, message_id, outcome)
+
+
+async def _submit_confirmed_directory(token: str, _index: int | None, chat_id: int, message_id: int) -> None:
+    from . import service
+
+    outcome = await _claimed_call(token, service.submit_confirmed_rapid_directory(token), chat_id=chat_id, message_id=message_id)
+    await _finish_submission(token, chat_id, message_id, outcome)
+
+
+async def _submit_whole_directory(token: str, index: int | None, chat_id: int, message_id: int) -> None:
+    # 目录「整传」：bridge 先只读展开预览 + 确认键盘（不立即提交）；dynamic/native 直提。
+    from . import service
+
+    text, keyboard = await _claimed_call(
+        token, service.preview_or_submit_rapid_directory(token, index if index is not None else -1), chat_id=chat_id, message_id=message_id
+    )
+    if keyboard is not None:
+        # 只出了确认提示，还没提交：提示写进原消息以后再放开会话，等用户确认（写之前放开，旧清单还能被点）
+        shown: Any = None
+        try:
+            shown = await tg_edit_message_kb(chat_id, message_id, text, reply_markup=keyboard)
+        finally:
+            if shown is not True:
+                # 确认提示没确认写进消息：用户看到的可能还是清单，不能因为「在等确认」让清单点不动（等确认期间清单按钮不处理）
+                pick_jobs.clear_pending_dir(token)
+            pick_jobs.release_pick_job(token)
+        return
+    await _finish_submission(token, chat_id, message_id, text)
+
+
+_SUBMITTERS: dict[str, Callable[[str, int | None, int, int], Awaitable[None]]] = {
+    "go": _submit_go,
+    "dcfm": _submit_confirmed_directory,
+    "dall": _submit_whole_directory,
+}
 
 
 async def _apply_picker_navigation(action: str, token: str, index: int | None) -> None:
     """执行一个纯导航动作对 pick job 的状态变更（调用方负责随后重渲染）。"""
+    # pick / din / pall 要先探测：探测期间可能有人点了提交或取消，改选择态之前再看一眼会话
     if action == "pick":
         ref, is_dir, _name = await _resolve_entry_ref(token, index)
-        if ref and not is_dir:
+        if ref and not is_dir and _picker_open(token):
             pick_jobs.toggle_selection(token, ref)
         return
     if action == "din":
         ref, is_dir, name = await _resolve_entry_ref(token, index)
-        if ref and is_dir:
+        if ref and is_dir and _picker_open(token):
             pick_jobs.enter_directory(token, ref, label=name)
         return
     if action == "pup":
@@ -291,6 +398,8 @@ async def _select_all_current_page(token: str) -> None:
     if job is None:
         return
     probe = await probe_rapid_share(job.url, password=job.password, cid=job.cwd_ref)
+    if not _picker_open(token):
+        return
     entries = tuple(getattr(probe.listing, "entries", ()) or ()) if probe.ok else ()
     start = max(0, int(job.page)) * _PICK_PAGE_SIZE
     for entry in entries[start : start + _PICK_PAGE_SIZE]:

@@ -6,6 +6,7 @@ from types import ModuleType, SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[2]
 DEDUP_PATH = ROOT / "tg_bot/features/cloud115/dedup.py"
+RECEIPT_PATH = ROOT / "tg_bot/common/receipt.py"
 
 
 def _make_package(name: str) -> ModuleType:
@@ -76,7 +77,7 @@ def _make_tg_bot_api_module(events: list[tuple[str, object]]) -> ModuleType:
                 },
             )
         )
-        return None
+        return True
 
     tg_bot_api.tg_answer_callback = _answer_callback
     tg_bot_api.tg_edit_message_kb = _edit_message_kb
@@ -139,6 +140,14 @@ def _make_dedup_module() -> ModuleType:
     return dedup
 
 
+def _make_receipt_module() -> ModuleType:
+    # 最终回执走真实的 deliver_receipt；源码在替身模块装好之后再执行，见 _load_dedup_with_live_persistence_and_client
+    receipt = ModuleType("tg_bot.common.receipt")
+    receipt.__file__ = str(RECEIPT_PATH)
+    receipt.__package__ = "tg_bot.common"
+    return receipt
+
+
 def _build_dedup_test_modules(events: list[tuple[str, object]]) -> dict[str, ModuleType]:
     cloud115_pkg = _make_package("tg_bot.features.cloud115")
     cloud115_pkg.service = _make_module("stale_service", _DUP_CB_PREFIX="package-stale-dup:")
@@ -156,6 +165,7 @@ def _build_dedup_test_modules(events: list[tuple[str, object]]) -> dict[str, Mod
         "tg_bot.storage.tables.offline": _make_offline_table_module(events),
         "tg_bot.common": _make_package("tg_bot.common"),
         "tg_bot.common.callback_guard": _make_callback_guard_module(),
+        "tg_bot.common.receipt": _make_receipt_module(),
         "tg_bot.callbacks": _make_package("tg_bot.callbacks"),
         "tg_bot.callbacks.prefixes": _make_module(
             "tg_bot.callbacks.prefixes",
@@ -184,6 +194,13 @@ def _build_dedup_test_modules(events: list[tuple[str, object]]) -> dict[str, Mod
             "tg_bot.features.cloud115.offline_submit_resp",
             extract_title_from_resp=lambda _response: "响应标题",
         ),
+        # 提交前的链接规范化和「结果不确定」判断由真实的 offline_submit_flow 负责（有自己的测试）；这里只验证 persistence / client 现取
+        "tg_bot.features.cloud115.offline_submit_flow": _make_module(
+            "tg_bot.features.cloud115.offline_submit_flow",
+            canonical_submit_url=lambda url: (url, url, ""),
+            is_uncertain_submit_error=lambda _exc: False,
+            UNCERTAIN_SUBMIT_REASON="不确定",
+        ),
         "tg_bot.features.cloud115.persistence": _make_live_persistence_module(events),
         "tg_bot.features.cloud115.dedup": _make_dedup_module(),
         "ports": _make_package("ports"),
@@ -201,7 +218,9 @@ def _load_dedup_with_live_persistence_and_client(monkeypatch) -> tuple[ModuleTyp
     events: list[tuple[str, object]] = []
     modules = _build_dedup_test_modules(events)
     dedup = modules["tg_bot.features.cloud115.dedup"]
+    receipt = modules["tg_bot.common.receipt"]
     _install_modules(monkeypatch, modules)
+    exec(compile(RECEIPT_PATH.read_text(encoding="utf-8"), str(RECEIPT_PATH), "exec"), receipt.__dict__)
     exec(compile(DEDUP_PATH.read_text(encoding="utf-8"), str(DEDUP_PATH), "exec"), dedup.__dict__)
     return dedup, events
 

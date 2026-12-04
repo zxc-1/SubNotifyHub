@@ -1,4 +1,4 @@
-import type { Page, Route } from '@playwright/test'
+import { expect, type Locator, type Page, type Route } from '@playwright/test'
 
 // 注入登录态 + mock 所有 /admin/api/* 与 /admin/crawler/api/* 的最小可用响应。
 //
@@ -48,6 +48,17 @@ export async function authAndMock(page: Page) {
         success: true,
         data: { mode: 'native', checked_at: '2026-01-01T00:00:00Z', providers: [] },
       }),
+    }),
+  )
+
+  // 媒体管理页头在每个媒体子页都会取一次秒传计数快照（GET /api/netdisk-rapid/tasks?limit=1），
+  // 用来点亮「秒传任务」tab 的进行中呼吸点。同上，未 mock 会穿透到真后端触发 401 登出；
+  // 秒传相关 spec 会在 authAndMock 之后注册自己的 tasks 路由覆盖它（后注册者优先）。
+  await page.route('**/api/netdisk-rapid/tasks?**', async (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ success: true, data: { items: [], next_cursor: null, status_counts: {} } }),
     }),
   )
 
@@ -247,4 +258,37 @@ export async function authAndMock(page: Page) {
 
   await page.route('**/admin/api/**', handleMockedApi)
   await page.route('**/admin/crawler/api/**', handleMockedApi)
+}
+
+/**
+ * 等 Vue <Transition> / <TransitionGroup> 的进场动画走完：Vue 在动画结束时才去掉 *-enter-* 类。
+ * 只等 getAnimations() 为空不够：刚插入的第一帧 CSS 过渡还没开始，那时也是空的，
+ * 元素还停在进场起点（透明、偏移），量到的位置和截图都不对。toBeVisible 也不管透明度。
+ */
+export async function waitForEnterTransition(el: Locator): Promise<void> {
+  await expect(el).toBeVisible({ timeout: 5_000 })
+  await expect(el).not.toHaveClass(/(^|\s)[\w-]+-enter-(from|active|to)(\s|$)/)
+}
+
+/**
+ * 当前每个能用鼠标点的 toast × 和 containerSelector 里每个按钮有没有重叠（返回重叠的按钮文字）。
+ * × 用鼠标点得到；它要是盖住抽屉 / 弹窗底部、浮动面板上的按钮，那块按钮就点不到了。
+ * 只看中心点不够：× 压住按钮边上也会挡掉落在那里的点击。
+ */
+export async function buttonsCoveredByToastClose(
+  page: Page,
+  containerSelector: string,
+): Promise<string[]> {
+  return page.evaluate((selector) => {
+    // 只算接鼠标的 ×：pointer-events:none 时点击会穿过去，压在按钮上也挡不住
+    const closes = Array.from(document.querySelectorAll('.toast .toast-close'))
+      .filter((el) => getComputedStyle(el).pointerEvents !== 'none')
+      .map((el) => el.getBoundingClientRect())
+    const buttons = Array.from(document.querySelectorAll(`${selector} button`))
+    const overlaps = (a: DOMRect, b: DOMRect) =>
+      a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+    return buttons
+      .filter((button) => closes.some((close) => overlaps(close, button.getBoundingClientRect())))
+      .map((button) => (button.textContent || button.getAttribute('aria-label') || '').trim())
+  }, containerSelector)
 }

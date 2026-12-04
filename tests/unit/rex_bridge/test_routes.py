@@ -70,10 +70,12 @@ def test_refresh_query_reaches_canonical_workflow(rex_client, rex_env):
 
 
 def test_wrong_account_does_not_change_global_upstream_session(rex_client, rex_env):
+    # MediaHelp 接受了另一个账号也不保存它的 token
     response = rex_client.post("/api/v1/login/access-token", data={"username": "another-user", "password": "test-only-password"})
     assert response.status_code == 401
     assert response.json()["success"] is False
-    rex_env.login.assert_not_awaited()
+    rex_env.login.assert_awaited_once_with("another-user", "test-only-password")
+    rex_env.save.assert_not_awaited()
     assert rex_env.upstream.token == "previous-upstream-token"
 
 
@@ -233,6 +235,54 @@ def test_upstream_login_rejection_is_failure(rex_client, rex_env):
     assert body["success"] is False
     assert body["code"] == "MEDIAHELP_LOGIN_FAILED"
     assert "access_token" not in body
+
+
+def _comparable(response):
+    body = response.json()
+    body.pop("trace_id", None)
+    headers = {key: value for key, value in response.headers.items() if key.lower() not in {"x-trace-id", "content-length"}}
+    return response.status_code, headers, list(body), body
+
+
+def test_wrong_username_and_wrong_password_get_identical_responses(rex_client, rex_env):
+    rex_env.login.side_effect = None
+    rex_env.login.return_value = False
+
+    wrong_password = rex_client.post("/api/v1/login/access-token", data={"username": "sample-user", "password": "wrong-password"})
+    wrong_username = rex_client.post("/api/v1/login/access-token", data={"username": "another-user", "password": "wrong-password"})
+
+    assert _comparable(wrong_username) == _comparable(wrong_password)
+    assert wrong_username.status_code == 401
+    assert wrong_username.json()["success"] is False
+    assert wrong_username.json()["code"] == "MEDIAHELP_LOGIN_FAILED"
+    # 两次都请求了 MediaHelp：用户名错不再少一次上游请求（耗时上也区分不出来）
+    assert rex_env.login.await_count == 2
+
+
+def test_locked_source_gets_429_whatever_username_it_sends(rex_client, rex_env):
+    rex_env.login.side_effect = None
+    rex_env.login.return_value = False
+    form = {"username": "sample-user", "password": "test-only-password"}
+    assert [rex_client.post("/api/v1/login/access-token", data=form).status_code for _ in range(5)] == [401] * 5
+
+    for username in ("sample-user", "another-user"):
+        response = rex_client.post("/api/v1/login/access-token", data={"username": username, "password": "test-only-password"})
+        assert response.status_code == 429
+        assert int(response.headers["Retry-After"]) > 0
+        assert response.json()["success"] is False
+        assert response.json()["code"] == "LOGIN_RATE_LIMITED"
+    assert rex_env.login.await_count == 5
+
+
+def test_wrong_rex_username_attempts_count_toward_the_lock(rex_client, rex_env):
+    # MediaHelp 接受了这个账号密码，但不是绑定的用户名：照样算一次失败
+    form = {"username": "another-user", "password": "test-only-password"}
+    assert [rex_client.post("/api/v1/login/access-token", data=form).status_code for _ in range(5)] == [401] * 5
+
+    response = rex_client.post("/api/v1/login/access-token", data={"username": "sample-user", "password": "test-only-password"})
+    assert response.status_code == 429
+    assert rex_env.login.await_count == 5
+    rex_env.save.assert_not_awaited()
 
 
 @pytest.mark.parametrize(

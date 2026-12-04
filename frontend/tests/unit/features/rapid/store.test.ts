@@ -13,6 +13,10 @@ import type {
   RapidSubmitReceipt,
 } from '@/features/rapid/types'
 import { reactive } from 'vue'
+import { sectionQueries } from '@/features/rapid/utils'
+
+// 「全部」按三区各发一次列表请求
+const ALL_SECTIONS = sectionQueries('all').length
 
 // ============ Mock useWebSocket ============
 
@@ -125,6 +129,7 @@ function createMockApi(): {
     media: {
       resolve: mocks.mediaResolve,
     },
+    targets: { cloud115Folders: vi.fn() },
   }
   return { api, mocks }
 }
@@ -243,7 +248,8 @@ describe('useRapidStore', () => {
       await store.loadTasks()
 
       expect(store.list.items).toHaveLength(2)
-      expect(store.list.nextCursor).toBe('cursor-2')
+      // 每区各自的游标
+      expect(store.list.nextCursor).toEqual({ active: 'cursor-2', attention: 'cursor-2', done: 'cursor-2' })
       expect(store.list.loaded).toBe(true)
       expect(store.list.loading).toBe(false)
       expect(store.list.error).toBeNull()
@@ -290,6 +296,189 @@ describe('useRapidStore', () => {
       await store.loadTasks()
 
       expect(_wsSubscriptions.has('rapid.tasks')).toBe(false)
+      store.dispose()
+    })
+  })
+
+  // ============ 列表顺序与计数 ============
+
+  describe('列表顺序与 tab 计数', () => {
+    function pageWithCounts(items: RapidTaskView[], status_counts: Record<string, number>) {
+      return { items, next_cursor: null, status_counts }
+    }
+
+    it('按最新在前请求（order=desc），任务多于一页时新任务不会被挤出', async () => {
+      currentMockApi.mocks.tasksList.mockResolvedValue(pageWithCounts([], {}))
+      const store = await getStore()
+
+      await store.loadTasks()
+
+      expect(currentMockApi.mocks.tasksList).toHaveBeenCalledWith(
+        expect.objectContaining({ order: 'desc' }),
+        expect.anything(),
+      )
+    })
+
+    it('「成功」筛选同时请求 success 与 cleaned', async () => {
+      currentMockApi.mocks.tasksList.mockResolvedValue(pageWithCounts([], {}))
+      const store = await getStore()
+
+      store.setFilter('success')
+      await vi.waitFor(() => expect(currentMockApi.mocks.tasksList).toHaveBeenCalled())
+
+      expect(currentMockApi.mocks.tasksList).toHaveBeenLastCalledWith(
+        expect.objectContaining({ status: 'success,cleaned' }),
+        expect.anything(),
+      )
+    })
+
+    it('tab 计数取后端全量 status_counts，切到「失败」后其他计数不塌陷', async () => {
+      const counts = { success: 4, cleaned: 1, failed: 3, uploading: 1, hashing: 1, pending: 2, awaiting_confirmation: 1, cancelled: 2 }
+      currentMockApi.mocks.tasksList.mockResolvedValue(
+        pageWithCounts([makeTask({ task_id: 'f1', status: 'failed' })], counts),
+      )
+      const store = await getStore()
+
+      store.setFilter('failed')
+      await vi.waitFor(() => expect(store.list.loaded).toBe(true))
+
+      // 进行中与待确认互斥：uploading + hashing + pending = 4，待确认 1 单列
+      expect(store.tabCounts).toEqual({ all: 15, running: 4, waiting: 1, failed: 3, success: 5 })
+    })
+  })
+
+  // ============ 分区取数 / 加载更多 ============
+
+  describe('分区', () => {
+    function pageFor(status: string | null | undefined, rows: RapidTaskView[], cursor: string | null = null) {
+      const wanted = new Set(String(status ?? '').split(','))
+      return { items: rows.filter((t) => wanted.has(String(t.status))), next_cursor: cursor, status_counts: {} }
+    }
+
+    it('「全部」三区各按自己的状态取数，结果按状态落区；任务换状态后自动换区', async () => {
+      const rows = [
+        makeTask({ task_id: 'run', status: 'uploading', created_at: '2026-01-03T00:00:00Z' }),
+        makeTask({ task_id: 'fail', status: 'failed', created_at: '2026-01-02T00:00:00Z' }),
+        makeTask({ task_id: 'ok', status: 'success', created_at: '2026-01-01T00:00:00Z' }),
+      ]
+      currentMockApi.mocks.tasksList.mockImplementation(async (params: { status?: string }) => pageFor(params.status, rows))
+      const store = await getStore()
+
+      await store.loadTasks()
+
+      const statuses = currentMockApi.mocks.tasksList.mock.calls.map(([p]) => p.status)
+      expect(statuses).toHaveLength(ALL_SECTIONS)
+      expect(statuses[1]).toBe('awaiting_confirmation,failed')
+      expect(statuses[2]).toBe('success,skipped,cancelled,cleaned')
+      expect(store.sections.map((s) => [s.key, s.items.map((t) => t.task_id)])).toEqual([
+        ['active', ['run']],
+        ['attention', ['fail']],
+        ['done', ['ok']],
+      ])
+
+      const handler = _wsSubscriptions.get('rapid.tasks')!
+      handler({ channel: 'rapid.tasks', type: 'task.updated', data: { task: { ...rows[0], status: 'success', updated_at: '2026-01-03T00:05:00Z' } }, ts: 1 })
+      expect(store.sections.map((s) => s.items.map((t) => t.task_id))).toEqual([[], ['fail'], ['run', 'ok']])
+      store.dispose()
+    })
+
+    it('加载更多：带上该区的游标和状态，追加并去重，游标用完就不再有更多', async () => {
+      const first = [makeTask({ task_id: 'd1', status: 'success', created_at: '2026-01-02T00:00:00Z' })]
+      currentMockApi.mocks.tasksList.mockImplementation(async (params: { status?: string }) =>
+        String(params.status).startsWith('success') ? pageFor(params.status, first, 'd1') : pageFor(params.status, []),
+      )
+      const store = await getStore()
+      await store.loadTasks()
+      expect(store.sections[2].hasMore).toBe(true)
+
+      currentMockApi.mocks.tasksList.mockResolvedValueOnce(
+        pageFor('success', [first[0], makeTask({ task_id: 'd2', status: 'success', created_at: '2026-01-01T00:00:00Z' })]),
+      )
+      await store.loadMore('done')
+
+      expect(currentMockApi.mocks.tasksList).toHaveBeenLastCalledWith(
+        expect.objectContaining({ cursor: 'd1', status: 'success,skipped,cancelled,cleaned', order: 'desc' }),
+        undefined,
+      )
+      expect(store.sections[2].items.map((t) => t.task_id)).toEqual(['d1', 'd2'])
+      expect(store.sections[2].hasMore).toBe(false)
+    })
+
+    it('加载更多在途时切了筛选，回来的旧结果丢弃', async () => {
+      currentMockApi.mocks.tasksList.mockResolvedValue(makePage([makeTask({ task_id: 'd1', status: 'success' })], 'd1'))
+      const store = await getStore()
+      await store.loadTasks()
+
+      let release!: (page: RapidTaskPage) => void
+      currentMockApi.mocks.tasksList.mockImplementationOnce(() => new Promise<RapidTaskPage>((resolve) => (release = resolve)))
+      const pending = store.loadMore('done')
+      currentMockApi.mocks.tasksList.mockResolvedValue(makePage([]))
+      store.setFilter('failed')
+      release(makePage([makeTask({ task_id: 'stale', status: 'success' })]))
+      await pending
+      await vi.waitFor(() => expect(store.list.loading).toBe(false))
+
+      expect(store.list.items.map((t) => t.task_id)).not.toContain('stale')
+    })
+
+    it('别处新建的任务（task.created）插进列表并计数；列表里没有的 task.updated 不插', async () => {
+      currentMockApi.mocks.tasksList.mockResolvedValue({
+        items: [makeTask({ task_id: 'run', status: 'uploading' })],
+        next_cursor: null,
+        status_counts: { uploading: 1 },
+      })
+      const store = await getStore()
+      await store.loadTasks()
+      const handler = _wsSubscriptions.get('rapid.tasks')!
+
+      handler({ channel: 'rapid.tasks', type: 'task.updated', data: { task: makeTask({ task_id: 'elsewhere', status: 'hashing' }) }, ts: 1 })
+      expect(store.list.items.map((t) => t.task_id)).toEqual(['run'])
+
+      handler({ channel: 'rapid.tasks', type: 'task.created', data: { task: makeTask({ task_id: 'new', status: 'pending' }) }, ts: 2 })
+      expect(store.list.items.map((t) => t.task_id).sort()).toEqual(['new', 'run'])
+      expect(store.tabCounts.running).toBe(2)
+      store.dispose()
+    })
+
+    it('按名字搜索：各区请求都带 q；搜索时别处新建的不匹配任务不插进列表；清空后不再带 q', async () => {
+      currentMockApi.mocks.tasksList.mockResolvedValue({
+        items: [makeTask({ task_id: 'dune', status: 'uploading', source_path: '/电影/Dune.2024.mkv' })],
+        next_cursor: null,
+        status_counts: { uploading: 1 },
+      })
+      const store = await getStore()
+      await store.setQuery('  Dune ')
+      expect(store.list.query).toBe('Dune')
+      const calls = currentMockApi.mocks.tasksList.mock.calls
+      expect(calls.length).toBeGreaterThan(0)
+      expect(calls.every((c) => c[0]?.q === 'Dune')).toBe(true)
+
+      const handler = _wsSubscriptions.get('rapid.tasks')!
+      handler({ channel: 'rapid.tasks', type: 'task.created', data: { task: makeTask({ task_id: 'other', status: 'pending', source_path: '/下载/Oppenheimer.mkv' }) }, ts: 1 })
+      handler({ channel: 'rapid.tasks', type: 'task.created', data: { task: makeTask({ task_id: 'dune2', status: 'pending', source_path: '/电影/DUNE.Part.Two.mkv' }) }, ts: 2 })
+      expect(store.list.items.map((t) => t.task_id).sort()).toEqual(['dune', 'dune2'])
+
+      const before = calls.length
+      await store.setQuery('Dune')
+      expect(calls.length).toBe(before)
+      await store.setQuery('')
+      expect(calls.length).toBeGreaterThan(before)
+      expect(calls.slice(before).every((c) => !('q' in (c[0] ?? {})))).toBe(true)
+      store.dispose()
+    })
+
+    it('进行中有批量子任务时取批量视图；子任务换状态后重取', async () => {
+      const child = makeTask({ task_id: 'e4', batch_id: 'b1', status: 'uploading' })
+      currentMockApi.mocks.tasksList.mockResolvedValue(makePage([child]))
+      currentMockApi.mocks.batchesGet.mockResolvedValue(makeBatch({ batch_id: 'b1', success_count: 2 }))
+      const store = await getStore()
+
+      await store.loadTasks()
+      await vi.waitFor(() => expect(store.batchViews.b1?.success_count).toBe(2))
+      expect(currentMockApi.mocks.batchesGet).toHaveBeenCalledTimes(1)
+
+      _wsSubscriptions.get('rapid.tasks')!({ channel: 'rapid.tasks', type: 'task.updated', data: { task: { ...child, status: 'success' } }, ts: 1 })
+      await vi.waitFor(() => expect(currentMockApi.mocks.batchesGet).toHaveBeenCalledTimes(2))
       store.dispose()
     })
   })
@@ -380,13 +569,17 @@ describe('useRapidStore', () => {
 
       const store = await getStore()
       await store.loadTasks()
-      expect(currentMockApi.mocks.tasksList).toHaveBeenCalledTimes(1)
+      expect(currentMockApi.mocks.tasksList).toHaveBeenCalledTimes(ALL_SECTIONS)
 
       store.setFilter('failed')
-      // setFilter 内部调用 loadTasks（异步）
+      // setFilter 内部调用 loadTasks（异步）；单个筛选只取一个区
       await vi.waitFor(() => {
-        expect(currentMockApi.mocks.tasksList).toHaveBeenCalledTimes(2)
+        expect(currentMockApi.mocks.tasksList).toHaveBeenCalledTimes(ALL_SECTIONS + 1)
       })
+      expect(currentMockApi.mocks.tasksList).toHaveBeenLastCalledWith(
+        expect.objectContaining({ status: 'failed' }),
+        expect.anything(),
+      )
       expect(store.list.filter).toBe('failed')
     })
 
@@ -398,7 +591,7 @@ describe('useRapidStore', () => {
 
       store.setFilter('all') // 默认就是 all
       // 不应触发额外调用
-      expect(currentMockApi.mocks.tasksList).toHaveBeenCalledTimes(1)
+      expect(currentMockApi.mocks.tasksList).toHaveBeenCalledTimes(ALL_SECTIONS)
     })
 
     it('visibleItems 按筛选过滤', async () => {
@@ -1103,8 +1296,8 @@ describe('useRapidStore', () => {
 
       expect(currentMockApi.mocks.batchesRetry).toHaveBeenCalledWith('b1')
       expect(store.drawer.batch?.status).toBe('running')
-      // loadTasks 被调用（初始 1 次 + retryBatch 内部 1 次）
-      expect(currentMockApi.mocks.tasksList).toHaveBeenCalledTimes(2)
+      // loadTasks 被调用（初始 1 次 + retryBatch 内部 1 次），每次「全部」三区各一个请求
+      expect(currentMockApi.mocks.tasksList).toHaveBeenCalledTimes(ALL_SECTIONS * 2)
       store.dispose()
     })
 

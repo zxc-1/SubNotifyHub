@@ -198,8 +198,13 @@ class CrawlerRunService:
             cd2_config = _build_test_cd2_config(cfg=cfg, current_cfg=current_cfg, cd2_config_cls=Cd2Config)
             cli = Cd2Client(cd2_config)
 
-            await cli.verify()
-            return self.context.resp_ok({"status": "OK", "message": "✅ CD2 可用：已成功连接并读取根目录"})
+            verified = await cli.verify()
+            probed_path = str((verified or {}).get("path") or "/")
+            message = f"✅ CD2 可用：已连接并读取目录 {probed_path}"
+            missing_dir = str((verified or {}).get("missing_dir") or "")
+            if missing_dir:
+                message += f"；保存目录 {missing_dir} 还不存在，第一次投递时会自动创建"
+            return self.context.resp_ok({"status": "OK", "message": message})
         except Cd2Error as exc:
             return self.context.resp_err("CD2_INVALID", str(exc))
         except Exception as exc:

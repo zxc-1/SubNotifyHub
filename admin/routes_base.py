@@ -58,15 +58,17 @@ from core.storage import (
 from ports.settings_provider import get_settings
 from ports.settings_provider import reload_settings_strict as reload_settings
 
+# 「保存后建议重启」以字段登记表为准（services/admin_config/field_registry.py）；这里保留旧名字给外部引用。
+from services.admin_config.field_registry import (
+    resolve_restart_required_keys as restart_required_keys,
+)
+
 # Backward-compat wrappers (some modules may still import these names).
 from services.runtime.usecases import (  # noqa: F401
     apply_runtime_settings as _apply_runtime_settings,
 )
 from services.runtime.usecases import (
     apply_tg_polling as _apply_tg_polling,
-)
-from services.runtime.usecases import (
-    restart_required_keys as restart_required_keys,
 )
 from services.runtime.usecases import (
     stop_task as _stop_task,

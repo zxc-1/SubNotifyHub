@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import ipaddress
 import json
-from typing import Any, Iterable, Mapping
+import re
+from typing import Any, Callable, Iterable, Mapping
 
-from core.secret_mask import mask_sensitive
+from core.secret_mask import mask_fully, mask_sensitive
+from crawler.scheduler.cron import validate_cron_expr
 from services.admin_config.field_registry import FIELD_REGISTRY, AdminConfigField
 from services.admin_config.schema import DEFAULT_PUBLIC_CONFIG_FIELDS
 
@@ -19,9 +21,59 @@ def _is_list_default(value: Any) -> bool:
     return isinstance(value, (list, tuple, set))
 
 
+def _is_partial_mask_placeholder(raw: Any) -> bool:
+    """mask_sensitive 的输出（例如 "abcd****wxyz"、"****"）：再遮一次还是它自己。"""
+    if not isinstance(raw, str):
+        return False
+    s = raw.strip()
+    return "****" in s and mask_sensitive(s) == s
+
+
 def _split_legacy_list(raw: str) -> list[str]:
     normalized = raw.replace("\n", ",").replace("\r", ",").replace(";", ",")
     return [part.strip().strip("\"'") for part in normalized.split(",") if part.strip().strip("\"'")]
+
+
+# HDHive 自动签到排期。planner 拿到无效值不会报保存失败，只会在运行时报错重试或停掉，所以保存时就拦下。
+# None 表示删除这一项、回到默认值，总是允许。
+_HHMM_RE = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")
+_HDHIVE_SCHEDULE_MODES = frozenset({"random", "cron"})
+
+
+def hhmm_minutes(raw: Any) -> int | None:
+    """严格的 HH:MM 转成当天的分钟数；不是 HH:MM 返回 None。"""
+    if not isinstance(raw, str):
+        return None
+    m = _HHMM_RE.match(raw.strip())
+    return int(m.group(1)) * 60 + int(m.group(2)) if m else None
+
+
+def _is_valid_schedule_mode(raw: Any) -> bool:
+    if raw is None:
+        return True
+    # 留空时 planner 按 random 处理
+    return isinstance(raw, str) and (not raw.strip() or raw.strip().lower() in _HDHIVE_SCHEDULE_MODES)
+
+
+def _is_valid_window_time(raw: Any) -> bool:
+    return raw is None or hhmm_minutes(raw) is not None
+
+
+def _is_valid_cron(raw: Any) -> bool:
+    if raw is None:
+        return True
+    if not isinstance(raw, str):
+        return False
+    # 留空时 planner 用默认的 5 9 * * *
+    return not raw.strip() or validate_cron_expr(raw)[0]
+
+
+_ENV_VALUE_VALIDATORS: dict[str, Callable[[Any], bool]] = {
+    "HDHIVE_CHECKIN_SCHEDULE_MODE": _is_valid_schedule_mode,
+    "HDHIVE_CHECKIN_RANDOM_WINDOW_START": _is_valid_window_time,
+    "HDHIVE_CHECKIN_RANDOM_WINDOW_END": _is_valid_window_time,
+    "HDHIVE_CHECKIN_CRON": _is_valid_cron,
+}
 
 
 class AdminConfigEnvCodec:
@@ -33,6 +85,10 @@ class AdminConfigEnvCodec:
         self._field_registry = registry
         self._sensitive_fields = {(section, field_name) for section, fields in registry.items() for field_name, field in fields.items() if field.sensitive}
         self._sensitive_env_keys = {field.env_key for fields in registry.values() for field in fields.values() if field.sensitive}
+        self._full_mask_fields = {
+            (section, field_name) for section, fields in registry.items() for field_name, field in fields.items() if field.sensitive and field.mask == "full"
+        }
+        self._full_mask_env_keys = {field.env_key for fields in registry.values() for field in fields.values() if field.sensitive and field.mask == "full"}
         self._list_env_keys = {field.env_key for fields in registry.values() for field in fields.values() if _is_list_default(field.default)}
 
     def build_public_config(
@@ -86,7 +142,7 @@ class AdminConfigEnvCodec:
 
         value = self._coerce_scalar(raw, default=field.default)
         if field.sensitive and not reveal_secrets:
-            return self.mask_if_needed(section, field_name, value)
+            return mask_fully(value) if field.mask == "full" else mask_sensitive(value)
         return value
 
     def is_sensitive_field(self, section: str, field_name: str) -> bool:
@@ -110,18 +166,35 @@ class AdminConfigEnvCodec:
             return f"{section}.{field_name}"
         if field.env_key in _IP_NETWORK_LIST_ENV_KEYS and not self._is_valid_ip_network_list(value, env_key=field.env_key):
             return f"{section}.{field_name}"
+        validator = _ENV_VALUE_VALIDATORS.get(field.env_key)
+        if validator is not None and not validator(value):
+            return f"{section}.{field_name}"
         return None
 
     def mask_if_needed(self, section: str, field_name: str, raw: Any) -> Any:
-        if self.is_sensitive_field(section, field_name):
+        """保存/导入时判断提交值是不是遮挡占位串（usecases._should_skip_masked_value 用）。
+
+        整串遮挡的字段遇到首尾各 4 位的旧占位串（改成整串遮挡之前导出的脱敏文件里就是这种）原样返回，
+        让它被识别成「没改」，不会把占位串当成新密码写进去。给页面看的值走 read_field_value，一律 "****"。
+        """
+        if not self.is_sensitive_field(section, field_name):
+            return raw
+        if (str(section or ""), str(field_name or "")) not in self._full_mask_fields:
             return mask_sensitive(raw)
-        return raw
+        if _is_partial_mask_placeholder(raw):
+            return str(raw).strip()
+        return mask_fully(raw)
 
     def mask_env_mapping(self, values: Mapping[str, Any]) -> dict[str, Any]:
         masked: dict[str, Any] = {}
         for key, value in (values or {}).items():
             key0 = str(key or "").strip().upper()
-            masked[str(key)] = mask_sensitive(value) if key0 in self._sensitive_env_keys else value
+            if key0 in self._full_mask_env_keys:
+                masked[str(key)] = mask_fully(value)
+            elif key0 in self._sensitive_env_keys:
+                masked[str(key)] = mask_sensitive(value)
+            else:
+                masked[str(key)] = value
         return masked
 
     def decode_list_value(self, raw: Any, *, env_key: str) -> list[str] | list[int]:

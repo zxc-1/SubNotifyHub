@@ -7,7 +7,12 @@ import { useAppStore } from '@/stores/app'
 import { AbortError, ApiError, TimeoutError } from '@/api/errors'
 import { useWebSocket, type WSEvent } from '@/composables/useWebSocket'
 import { useToast } from '@/composables/useToast'
-import { DEFAULT_SEARCH_PROVIDERS, normalizeSearchProviders, type SearchProvider } from './searchProviders'
+import {
+  DEFAULT_SEARCH_PROVIDERS,
+  normalizeSearchProviders,
+  type SearchProvider,
+} from './searchProviders'
+import type { WallRouteState } from './wallQuery'
 import {
   useCrawlerApi,
   type CrawlerMeta,
@@ -58,6 +63,8 @@ interface WallState {
   loading: boolean
   error: string | null
   detail: PosterDetail | null
+  // 详情是从墙上哪张海报打开的：detail.id 可能换成同番号的最优版本，前后切换按这个定位
+  detailAnchorId: Poster['id'] | null
   detailOpen: boolean
   detailLoading: boolean
 }
@@ -199,7 +206,11 @@ export interface RunTaskResult {
 }
 
 function busyRetryOf(err: ApiError): BusyRetry | undefined {
-  const d = (err.details ?? {}) as { retry_jobs?: unknown; expedited_jobs?: unknown; retry_in_s?: unknown }
+  const d = (err.details ?? {}) as {
+    retry_jobs?: unknown
+    expedited_jobs?: unknown
+    retry_in_s?: unknown
+  }
   const jobs = Number(d.retry_jobs ?? 0)
   if (!Number.isFinite(jobs) || jobs <= 0) return undefined
   return { jobs, expedited: Number(d.expedited_jobs ?? 0) || 0, inS: Math.max(0, Number(d.retry_in_s ?? 0) || 0) }
@@ -282,6 +293,7 @@ export const useCrawlerStore = defineStore('crawler', () => {
     loading: false,
     error: null,
     detail: null,
+    detailAnchorId: null,
     detailOpen: false,
     detailLoading: false,
   })
@@ -343,6 +355,7 @@ export const useCrawlerStore = defineStore('crawler', () => {
   // 请求序号：快速切筛选/防抖搜索会连发多次 loadPosters，只接受最新一次的结果，
   // 避免旧响应后到覆盖新页（竞态）。
   let wallLoadSeq = 0
+  let wallListController: AbortController | null = null
 
   async function loadSections(): Promise<void> {
     try {
@@ -381,22 +394,42 @@ export const useCrawlerStore = defineStore('crawler', () => {
 
   async function loadPosters(refresh = false): Promise<void> {
     const seq = ++wallLoadSeq
+    // 换筛选 / 连续输入时取消上一条，结果也靠 seq 丢弃；这里只是不让后端白查、不占连接
+    wallListController?.abort()
+    const controller = new AbortController()
+    wallListController = controller
     wall.loading = true
     wall.error = null
     try {
       const query = currentPosterQuery()
-      const page = refresh ? await api.posters.refresh(query) : await api.posters.list(query)
+      const page = refresh
+        ? await api.posters.refresh(query)
+        : await api.posters.list(query, { signal: controller.signal })
       // 丢弃过期响应：只有最新一次请求才允许写回状态。
       if (seq !== wallLoadSeq) return
       wall.posters = page.items
       wall.total = page.total
       ready.value = true
       appStore.markSynced()
+      // 分享链接里的页码可能已经超出总页数（数据变少了）：退到最后一页，别显示空墙
+      if (!page.items.length && page.total > 0 && wall.page > totalPages.value) {
+        wall.page = totalPages.value
+        await loadPosters(refresh)
+      }
     } catch (err) {
       if (seq === wallLoadSeq && !isAbort(err)) wall.error = describeError(err)
     } finally {
       if (seq === wallLoadSeq) wall.loading = false
     }
+  }
+
+  // 从 URL 还原筛选和页码。只改状态不发请求：首屏由页面统一 load 一次，避免一次打开跑两遍。
+  function hydrateWall(state: WallRouteState): void {
+    wall.filters.query = state.query
+    wall.filters.section = state.section
+    wall.filters.time = state.time
+    wall.filters.emby = state.emby
+    wall.page = state.page
   }
 
   function setWallFilter<K extends keyof WallState['filters']>(
@@ -419,8 +452,35 @@ export const useCrawlerStore = defineStore('crawler', () => {
     void loadPosters()
   }
 
+  function detailIndex(): number {
+    return wall.posters.findIndex((x) => String(x.id) === String(wall.detailAnchorId))
+  }
+
+  function canStepDetail(delta: -1 | 1): boolean {
+    const idx = detailIndex()
+    if (idx < 0) return false
+    const target = idx + delta
+    if (target >= 0 && target < wall.posters.length) return true
+    return delta < 0 ? wall.page > 1 : wall.page < totalPages.value
+  }
+
+  // 详情里前后切换：到当前页头尾时翻页接着看。翻页失败留在原地，错误由 loadPosters 写进 wall.error
+  async function stepPosterDetail(delta: -1 | 1): Promise<void> {
+    if (!canStepDetail(delta)) return
+    const target = detailIndex() + delta
+    if (target >= 0 && target < wall.posters.length) {
+      await openPosterDetail(wall.posters[target].id)
+      return
+    }
+    wall.page += delta
+    await loadPosters()
+    if (wall.error || !wall.posters.length) return
+    await openPosterDetail(wall.posters[delta > 0 ? 0 : wall.posters.length - 1].id)
+  }
+
   async function openPosterDetail(id: number | string): Promise<void> {
     const requestSeq = ++detailOpenRequestSeq
+    wall.detailAnchorId = id
     const local = wall.posters.find((x) => String(x.id) === String(id))
     wall.detail = (local as PosterDetail) ?? null
     wall.detailOpen = true
@@ -430,7 +490,8 @@ export const useCrawlerStore = defineStore('crawler', () => {
       if (requestSeq !== detailOpenRequestSeq || !wall.detailOpen) return
       wall.detail = d
       const idx = wall.posters.findIndex((x) => String(x.id) === String(id))
-      if (idx >= 0) wall.posters[idx] = { ...wall.posters[idx], ...d }
+      // 卡片还是墙上那篇：详情可能换成同番号的最优版本，id 不跟着改，否则这张卡再点开、前后切换都对不上
+      if (idx >= 0) wall.posters[idx] = { ...wall.posters[idx], ...d, id: wall.posters[idx].id }
       void autoRefreshExternalMetaIfNeeded(id, d)
     } catch (err) {
       if (requestSeq === detailOpenRequestSeq && !isAbort(err)) console.warn('openPosterDetail failed:', err)
@@ -1325,6 +1386,9 @@ export const useCrawlerStore = defineStore('crawler', () => {
     loadSectionStock,
     setWallFilter,
     setWallPage,
+    hydrateWall,
+    canStepDetail,
+    stepPosterDetail,
     openPosterDetail,
     closePosterDetail,
     deliverPoster,

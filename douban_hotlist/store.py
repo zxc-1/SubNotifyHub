@@ -3,6 +3,8 @@ from __future__ import annotations
 from typing import Any, Dict, Iterable, Optional, Set
 
 from . import store_ignore_ops, store_seen_auto_ops, store_snapshot_ops, store_subscription_ops
+from .config_state import SubscriptionConflictError as SubscriptionConflictError
+from .config_state import SubscriptionNotFoundError as SubscriptionNotFoundError
 from .models import HotlistItem
 from .store_shared import _now
 
@@ -24,8 +26,17 @@ def upsert_subscription(
     )
 
 
-def patch_subscription_filters(*, chat_id: int, list_key: str, patch: Dict[str, Any]) -> None:
-    store_subscription_ops.patch_subscription_filters(chat_id=chat_id, list_key=list_key, patch=patch)
+def patch_subscription_filters(
+    *, chat_id: int, list_key: str, patch: Dict[str, Any], expected_version: int | None = None, expected_generation: str | None = None
+) -> int:
+    return store_subscription_ops.patch_subscription_filters(
+        chat_id=chat_id, list_key=list_key, patch=patch, expected_version=expected_version, expected_generation=expected_generation
+    )
+
+
+mutate_subscription_filters = store_subscription_ops.mutate_subscription_filters
+patch_subscription_system_filters = store_subscription_ops.patch_subscription_system_filters
+create_subscription = store_subscription_ops.create_subscription
 
 
 def add_ignore(*, chat_id: int, list_key: str, subject_id: str) -> None:
@@ -64,8 +75,16 @@ def get_seen_in_bulk(*, list_key: str, chat_ids: Iterable[int], subject_ids: Ite
     return store_seen_auto_ops.get_seen_in_bulk(list_key=list_key, chat_ids=chat_ids, subject_ids=subject_ids)
 
 
+def get_seen_without_catch_up_bulk(*, list_key: str, chat_ids: Iterable[int], subject_ids: Iterable[str]) -> Dict[int, Set[str]]:
+    return store_seen_auto_ops.get_seen_without_catch_up_bulk(list_key=list_key, chat_ids=chat_ids, subject_ids=subject_ids)
+
+
 def get_seen_in(*, chat_id: int, list_key: str, subject_ids: Iterable[str]) -> Set[str]:
     return store_seen_auto_ops.get_seen_in(chat_id=chat_id, list_key=list_key, subject_ids=subject_ids)
+
+
+def list_seen_by_source(*, chat_id: int, list_key: str, source: str) -> list[str]:
+    return store_seen_auto_ops.list_seen_by_source(chat_id=chat_id, list_key=list_key, source=source)
 
 
 def add_seen_many(*, chat_id: int, list_key: str, subject_ids: Iterable[str], source: str = "") -> int:
@@ -142,10 +161,12 @@ __all__ = [
     "get_ignore_sets_bulk",
     "get_seen_in",
     "get_seen_in_bulk",
+    "get_seen_without_catch_up_bulk",
     "get_snapshot",
     "get_subscription",
     "list_distinct_list_keys",
     "list_ignores",
+    "list_seen_by_source",
     "list_subscribers",
     "list_subscriptions",
     "patch_subscription_filters",
