@@ -6,6 +6,7 @@
 import JobStatus from '@/features/media/components/JobStatus.vue'
 import { jobTitle, kindLabel } from '@/features/media/jobPresentation'
 import type { JobView } from '@/types/media'
+import { formatDateTime } from '@/utils/format'
 import { priorityOptions, until } from '../taskView'
 
 defineProps<{ queued: JobView[]; delayed: JobView[]; busy?: ReadonlySet<string>; now: number }>()
@@ -47,7 +48,9 @@ function onPriority(job: JobView, event: Event): void {
       <summary>延后 {{ delayed.length }} 个（还没到可以执行的时间）</summary>
       <ul class="tc-queue-list m-card">
         <li v-for="job in delayed" :key="job.job_id" class="tc-queue-row">
-          <span class="tc-pos tc-when">{{ until(Date.parse(job.available_at), now) }}</span>
+          <span class="tc-pos tc-when" :title="formatDateTime(job.available_at)">{{
+            until(Date.parse(job.available_at), now)
+          }}</span>
           <button type="button" class="tc-queue-main" @click="emit('open', job)">
             <strong>{{ jobTitle(job) }}</strong>
             <small>{{ kindLabel(job.kind) }}</small>

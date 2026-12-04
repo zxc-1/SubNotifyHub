@@ -2,7 +2,7 @@
 // features/tasks/components/HistoryTable.vue —— 历史：已结束的任务（view=history），按状态、类型、来源筛选
 // 有任务结束时（refreshKey 变了）过 3 秒重读第一页；用户已经翻到后面几页就不自动刷新，免得位置被冲掉。
 // /jobs 不支持按关键词搜索，这里先不提供。
-import { onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useCursorList } from '@/api/media/pagination'
 import ErrorDetail from '@/features/media/components/ErrorDetail.vue'
 import JobStatus from '@/features/media/components/JobStatus.vue'
@@ -10,7 +10,8 @@ import LoadMore from '@/features/media/components/LoadMore.vue'
 import { jobTitle, kindLabel, kindOptions } from '@/features/media/jobPresentation'
 import type { JobView } from '@/types/media'
 import { useTasksApi } from '../api'
-import { ago, durationText, originLabel } from '../taskView'
+import { formatDateTime } from '@/utils/format'
+import { ago, durationsText, originLabel } from '../taskView'
 
 const PAGE = 50
 const REFRESH_DELAY_MS = 3000
@@ -76,10 +77,13 @@ onBeforeUnmount(() => {
   if (refreshTimer !== null) clearTimeout(refreshTimer)
 })
 
-function finishedText(job: JobView): string {
+/** 结束时间写多久以前，悬停看绝对时间；没结束时间的写「—」 */
+function finished(job: JobView): { iso: string; text: string; title: string } | null {
   const at = Date.parse(job.finished_at ?? '')
-  return Number.isFinite(at) ? ago(at, props.now) : '—'
+  if (!job.finished_at || !Number.isFinite(at)) return null
+  return { iso: job.finished_at, text: ago(at, props.now), title: formatDateTime(at) }
 }
+const rows = computed(() => items.value.map((job) => ({ job, end: finished(job) })))
 </script>
 
 <template>
@@ -132,7 +136,7 @@ function finishedText(job: JobView): string {
         </tr>
       </thead>
       <tbody>
-        <tr v-for="job in items" :key="job.job_id" :data-history-row="job.job_id">
+        <tr v-for="{ job, end } in rows" :key="job.job_id" :data-history-row="job.job_id">
           <td>
             <button type="button" class="tc-history-open" @click="emit('open', job.job_id)">
               <strong>{{ jobTitle(job) }}</strong>
@@ -141,8 +145,11 @@ function finishedText(job: JobView): string {
           </td>
           <td><JobStatus :state="job.state" /></td>
           <td>{{ originLabel(job.context.origin) }}</td>
-          <td>{{ finishedText(job) }}</td>
-          <td class="m-num">{{ durationText(job.wall_duration_ms) }}</td>
+          <td>
+            <time v-if="end" :datetime="end.iso" :title="end.title">{{ end.text }}</time>
+            <template v-else>—</template>
+          </td>
+          <td class="m-num">{{ durationsText(job.active_duration_ms, job.wall_duration_ms) }}</td>
         </tr>
       </tbody>
     </table>

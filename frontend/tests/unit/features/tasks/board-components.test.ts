@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { mount, RouterLinkStub } from '@vue/test-utils'
+import { formatDateTime } from '@/utils/format'
 import JobStatus from '@/features/media/components/JobStatus.vue'
 import JobCard from '@/features/tasks/components/JobCard.vue'
 import ExternalTaskCard from '@/features/tasks/components/ExternalTaskCard.vue'
@@ -27,6 +28,19 @@ describe('JobCard', () => {
     expect(wrapper.emitted('open')).toBeUndefined()
     await wrapper.find('.tc-job-main').trigger('click')
     expect(wrapper.emitted('open')).toEqual([[job]])
+  })
+
+  it('相对时间悬停看绝对时间；进行中的卡悬停看执行和总计', () => {
+    const failed = makeJob({ state: 'failed', finished_at: '2026-12-04T11:30:00Z' })
+    const card = mount(JobCard, { props: { job: failed, mode: 'attention', now: NOW } })
+    const time = card.find('time')
+    expect(time.text()).toBe('30 分钟前')
+    expect(time.attributes('datetime')).toBe('2026-12-04T11:30:00Z')
+    expect(time.attributes('title')).toBe(formatDateTime('2026-12-04T11:30:00Z'))
+
+    const running = makeJob({ active_duration_ms: 240_000, wall_duration_ms: 360_000 })
+    const live = mount(JobCard, { props: { job: running, mode: 'running', now: NOW } })
+    expect(live.find('.tc-job-meta').attributes('title')).toBe('执行 4 分 · 总计 6 分')
   })
 
   it('进行中：显示阶段和进度条；后端允许才给取消', () => {
@@ -113,6 +127,9 @@ describe('QueueList', () => {
     expect(wrapper.emitted('priority')).toEqual([[a, 80]])
     expect(wrapper.find('details summary').text()).toContain('延后 1')
     expect(wrapper.find('details').text()).toContain('10 分钟后')
+    expect(wrapper.find('details .tc-when').attributes('title')).toBe(
+      formatDateTime('2026-12-04T12:10:00Z'),
+    )
   })
 
   it('位置用后端给的 queue_position，没给时按列表顺序', () => {

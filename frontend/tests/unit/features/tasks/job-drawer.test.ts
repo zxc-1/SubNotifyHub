@@ -157,6 +157,11 @@ describe('任务详情抽屉', () => {
     expect(net.job).toHaveBeenCalledTimes(2)
   })
 
+  it('耗时分执行和总计（总计含排队等待）', async () => {
+    const w = await open(detail({ active_duration_ms: 240_000, wall_duration_ms: 360_000 }))
+    expect(w.find('[data-test="job-duration"]').text()).toBe('执行 4 分 · 总计 6 分')
+  })
+
   it('显示当前阶段和进度（列表视图不带 progress，只有详情有）', async () => {
     const w = await open(
       detail({

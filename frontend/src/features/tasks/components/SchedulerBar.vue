@@ -31,7 +31,7 @@ const facts = computed(() => (props.health ? schedulerFacts(props.health, props.
           :data-fact="f.key"
         >
           <dt>{{ f.label }}</dt>
-          <dd class="m-num">{{ f.value }}</dd>
+          <dd class="m-num" :title="f.title">{{ f.value }}</dd>
         </div>
       </dl>
       <div class="tc-sched-controls">

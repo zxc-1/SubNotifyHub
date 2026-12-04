@@ -2,7 +2,7 @@
 // 只按后端给的字段和 actions 决定显示什么，不猜后端没给的状态。
 import { jobState, type Tone } from '@/features/media/jobPresentation'
 import { progressPercent, providerLabel, statusMeta, type StatusMeta } from '@/features/rapid/utils'
-import { formatBytes } from '@/utils/format'
+import { formatBytes, formatDateTime } from '@/utils/format'
 import type { HealthView, JobView, TaskCenterDedupTask, TaskCenterRapidTask } from '@/types/media'
 
 export type CardAction = 'resume' | 'retry' | 'cancel' | 'inspect'
@@ -56,6 +56,8 @@ export interface Fact {
   label: string
   value: string
   tone: Tone
+  /** 值是相对时间时，悬停显示的绝对时间 */
+  title?: string
 }
 
 /**
@@ -83,6 +85,7 @@ export function schedulerFacts(health: HealthView, now: number = Date.now()): Fa
       label: '最早排队',
       value: Number.isFinite(oldest) ? ago(oldest, now) : '无',
       tone: 'neutral',
+      ...(Number.isFinite(oldest) ? { title: formatDateTime(oldest) } : {}),
     },
     {
       key: 'stale',
@@ -105,6 +108,7 @@ export function schedulerFacts(health: HealthView, now: number = Date.now()): Fa
           ? `${ago(tick, now)}运行过`
           : '还没运行',
       tone: health.scheduler_paused ? 'warning' : 'neutral',
+      ...(Number.isFinite(tick) ? { title: formatDateTime(tick) } : {}),
     },
   ]
 }
@@ -138,6 +142,13 @@ export function durationText(ms: number): string {
   if (min < 60) return sec % 60 ? `${min} 分 ${sec % 60} 秒` : `${min} 分`
   const hr = Math.floor(min / 60)
   return min % 60 ? `${hr} 小时 ${min % 60} 分` : `${hr} 小时`
+}
+
+/** 耗时分两种：执行（实际占用执行槽，算超时用）和总计（从创建算起，含排队等待） */
+export function durationsText(activeMs: number, wallMs: number): string {
+  const active = durationText(activeMs)
+  const wall = durationText(wallMs)
+  return active === wall ? `执行 ${active}` : `执行 ${active} · 总计 ${wall}`
 }
 
 /** 优先级 0～100（后端 Priority 模型）；当前值不在预设里时补一项「自定义」 */

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia, defineStore, setActivePinia } from 'pinia'
+import { formatDateTime } from '@/utils/format'
 import { makeDelivery, makeJob } from '../../../fixtures/media/jobs'
 
 const net = { jobs: vi.fn(), deliveries: vi.fn(), delivery: vi.fn() }
@@ -64,6 +65,24 @@ describe('历史表', () => {
       expect.objectContaining({ view: 'history', state: 'failed', cursor: null }),
       expect.anything(),
     )
+  })
+
+  it('结束时间悬停看绝对时间；耗时分执行和总计', async () => {
+    const done = makeJob({
+      job_id: 'h1',
+      state: 'succeeded',
+      finished_at: '2026-12-04T11:00:00Z',
+      active_duration_ms: 70_000,
+      wall_duration_ms: 90_000,
+    })
+    net.jobs.mockResolvedValue(page([done]))
+    wrapper = mount(HistoryTable, { props: { refreshKey: 0, now: NOW } })
+    await flushPromises()
+    const row = wrapper.find('[data-history-row="h1"]')
+    const time = row.find('time')
+    expect(time.text()).toBe('1 小时前')
+    expect(time.attributes('title')).toBe(formatDateTime('2026-12-04T11:00:00Z'))
+    expect(row.text()).toContain('执行 1 分 10 秒 · 总计 1 分 30 秒')
   })
 
   it('有任务结束时（refreshKey 变了）过一会儿重读第一页', async () => {

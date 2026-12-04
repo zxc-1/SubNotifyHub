@@ -6,11 +6,13 @@ import {
   deliveryKindLabel,
   deliveryStateLabel,
   durationText,
+  durationsText,
   originLabel,
   rapidCard,
   schedulerFacts,
   until,
 } from '@/features/tasks/taskView'
+import { formatDateTime } from '@/utils/format'
 import { makeDedupTask, makeHealth, makeJob, makeRapidTask } from '../../../fixtures/media/jobs'
 
 const NOW = Date.parse('2026-12-04T12:00:00Z')
@@ -80,6 +82,22 @@ describe('格式', () => {
     expect(durationText(4_000)).toBe('4 秒')
     expect(durationText(90_000)).toBe('1 分 30 秒')
     expect(durationText(2 * 3600_000 + 5 * 60_000)).toBe('2 小时 5 分')
+  })
+
+  it('耗时分执行和总计；两者一样时只写执行', () => {
+    expect(durationsText(240_000, 360_000)).toBe('执行 4 分 · 总计 6 分')
+    expect(durationsText(90_000, 90_000)).toBe('执行 1 分 30 秒')
+  })
+
+  it('调度条里的相对时间带上绝对时间，悬停能看', () => {
+    const health = makeHealth({
+      oldest_queued_at: '2026-12-04T11:30:00Z',
+      scheduler_last_tick_at: '2026-12-04T11:58:00Z',
+    })
+    const facts = Object.fromEntries(schedulerFacts(health, NOW).map((f) => [f.key, f]))
+    expect(facts.oldest.title).toBe(formatDateTime('2026-12-04T11:30:00Z'))
+    expect(facts.scheduler.title).toBe(formatDateTime('2026-12-04T11:58:00Z'))
+    expect(facts.queued.title).toBeUndefined()
   })
 
   it('投递状态：Emby 的 sent 只写「已请求刷新」，通知写「已发送」', () => {

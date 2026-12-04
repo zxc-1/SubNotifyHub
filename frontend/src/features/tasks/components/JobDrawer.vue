@@ -23,7 +23,7 @@ import { useTasksStore, type JobAction } from '../store'
 import {
   deliveryKindLabel,
   deliveryStateLabel,
-  durationText,
+  durationsText,
   errorText,
   originLabel,
   priorityOptions,
@@ -286,7 +286,11 @@ async function copyTrace(text: string): Promise<void> {
         <JobStatus :state="job.state" />
         <span>{{ kindLabel(job.kind) }}</span>
         <span>第 {{ job.attempt_no }} 次执行</span>
-        <span>已运行 {{ durationText(job.active_duration_ms) }}</span>
+        <span
+          data-test="job-duration"
+          title="执行：实际占用执行槽的时间，超时按它算；总计：从创建算起，含排队等待"
+          >{{ durationsText(job.active_duration_ms, job.wall_duration_ms) }}</span
+        >
         <span v-if="progressLine" class="m-num" data-test="job-progress">{{ progressLine }}</span>
       </p>
 

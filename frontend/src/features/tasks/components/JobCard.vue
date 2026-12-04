@@ -5,11 +5,13 @@ import { computed } from 'vue'
 import JobStatus from '@/features/media/components/JobStatus.vue'
 import { jobProgressText, jobTitle, kindLabel } from '@/features/media/jobPresentation'
 import type { JobView } from '@/types/media'
+import { formatDateTime } from '@/utils/format'
 import {
   ago,
   attentionAction,
   attentionReason,
   durationText,
+  durationsText,
   type ActionView,
   type CardAction,
 } from '../taskView'
@@ -39,12 +41,21 @@ const detail = computed(() => {
   const phase = props.job.progress?.phase
   return typeof phase === 'string' && phase ? `阶段：${phase}` : null
 })
-const meta = computed(() => {
-  const kind = kindLabel(props.job.kind)
-  if (props.mode === 'running')
-    return `${kind} · 已运行 ${durationText(props.job.active_duration_ms)}`
-  const at = Date.parse(props.job.finished_at ?? props.job.updated_at)
-  return Number.isFinite(at) ? `${kind} · ${ago(at, props.now)}` : kind
+const kind = computed(() => kindLabel(props.job.kind))
+const runningFor = computed(() =>
+  props.mode === 'running' ? `已运行 ${durationText(props.job.active_duration_ms)}` : null,
+)
+// 进行中的卡写执行时长，悬停看执行和总计；需要处理的卡写多久以前，悬停看绝对时间
+const durations = computed(() =>
+  props.mode === 'running'
+    ? durationsText(props.job.active_duration_ms, props.job.wall_duration_ms)
+    : undefined,
+)
+const when = computed(() => {
+  if (props.mode === 'running') return null
+  const iso = props.job.finished_at ?? props.job.updated_at
+  const at = Date.parse(iso)
+  return Number.isFinite(at) ? { iso, text: ago(at, props.now), title: formatDateTime(at) } : null
 })
 </script>
 
@@ -55,7 +66,13 @@ const meta = computed(() => {
         <strong class="tc-job-title">{{ title }}</strong>
         <JobStatus :state="job.state" />
       </span>
-      <span class="tc-job-meta">{{ meta }}</span>
+      <span class="tc-job-meta" :title="durations">
+        {{ kind }}
+        <template v-if="runningFor">· {{ runningFor }}</template>
+        <template v-else-if="when">
+          · <time :datetime="when.iso" :title="when.title">{{ when.text }}</time>
+        </template>
+      </span>
       <span v-if="detail" class="tc-job-detail">{{ detail }}</span>
       <span v-if="mode === 'running' && percent !== null" class="tc-progress" aria-hidden="true">
         <i :style="{ width: `${percent}%` }" />
