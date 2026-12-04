@@ -22,7 +22,7 @@ from crawler.db.sqlite import SQLitePool, SQLiteUnavailable, create_sqlite_pool,
 from crawler.pipeline.run_job import next_backoff_sec, run_job
 from crawler.plans.store import get_plan
 from crawler.queue.jobs import mark_done, mark_failed, mark_heartbeat, pick_one_job, pick_one_job_for_run
-from crawler.runs.store import create_run, expedite_retry_waits, find_live_scheduled_run, get_run, run_creation_lock, try_finalize_run
+from crawler.runs.store import create_run, expedite_retry_waits, find_live_run, get_run, run_creation_lock, try_finalize_run
 from crawler.scheduler.planner import plan_tick
 from web_access.asset_service import get_or_create_asset_service
 from web_access.service import get_or_create_page_service
@@ -42,10 +42,15 @@ class PlanNotFoundError(RuntimeError):
     """`run_plan_once` 在采集计划不存在时抛出的显式异常。"""
 
 
-class PlanRunBusyError(RuntimeError):
-    """该计划的定时 run 还在抓，「立即运行」没有启动（不会再建一个 run 一起抓同一批版块）。
+def busy_run_owner(trigger: str) -> str:
+    """挡住「立即运行」的那一轮怎么称呼：上一次立即运行（trigger=manual，剩下的作业还在后台跑）或定时抓取。"""
+    return "上一轮立即运行" if trigger == "manual" else "定时抓取"
 
-    定时 run 只在等重试时，retry_jobs 是等重试的作业数，expedited_jobs 是这次提前了重试的个数，
+
+class PlanRunBusyError(RuntimeError):
+    """该计划还有一轮在抓（定时的，或上一次立即运行留在后台的作业），「立即运行」没有启动（不会再建一个 run 一起抓同一批版块）。
+
+    那一轮只在等重试时，retry_jobs 是等重试的作业数，expedited_jobs 是这次提前了重试的个数，
     retry_in_s 是最早的重试还要等几秒；它确实在抓时 retry_jobs=0、retry_in_s=None。"""
 
     def __init__(
@@ -58,7 +63,7 @@ class PlanRunBusyError(RuntimeError):
         expedited_jobs: int = 0,
         retry_in_s: int | None = None,
     ) -> None:
-        super().__init__(f"plan {plan_id} 的定时抓取还在进行（run {run_id}，trigger={trigger}），本次立即运行未启动")
+        super().__init__(f"plan {plan_id} 的{busy_run_owner(trigger)}还在进行（run {run_id}，trigger={trigger}），本次立即运行未启动")
         self.plan_id = plan_id
         self.run_id = run_id
         self.trigger = trigger
@@ -73,13 +78,15 @@ class PlanRunBusyError(RuntimeError):
         return out
 
     def user_message(self) -> str:
+        owner = busy_run_owner(self.trigger)
         if not self.retry_jobs:
-            return "该计划的定时抓取还在进行，本次立即运行没有启动（不会重复抓取）"
+            doing = "还在后台抓取" if self.trigger == "manual" else "还在进行"
+            return f"该计划的{owner}{doing}，本次立即运行没有启动（不会重复抓取）"
         wait = int(self.retry_in_s or 0)
         when = "马上重试" if wait <= 5 else f"约 {_wait_text(wait)}后重试"
         if self.expedited_jobs:
             when = "已改为马上重试" if wait <= 5 else f"已提前到{when}"
-        return f"该计划的定时抓取有 {self.retry_jobs} 个页面抓失败在等重试，{when}；本次立即运行没有另起一轮（不会重复抓取）"
+        return f"该计划的{owner}有 {self.retry_jobs} 个页面抓失败在等重试，{when}；本次立即运行没有另起一轮（不会重复抓取）"
 
 
 def _wait_text(seconds: int) -> str:
@@ -588,7 +595,7 @@ def manual_runs_waiting(_app_state: Any | None = None) -> int:
 async def run_plan_once(app_state: Any | None = None, *, plan_id: str) -> dict[str, Any]:
     """对单个计划立即执行一次；同一进程里的手动运行排队逐个跑，预算从轮到它时才开始算。
 
-    该计划的定时 run 还在抓时不启动，抛 PlanRunBusyError。
+    该计划还有一轮在抓（定时的，或上一次立即运行留在后台 worker 手里的作业）时不启动，抛 PlanRunBusyError。
     """
     gate = _manual_run_gate()
     gate.waiting += 1
@@ -621,21 +628,22 @@ def _queue_workers_active(app_state: Any | None, cfg: Any) -> bool:
 
 
 async def _create_manual_run(pool: SQLitePool, *, app_state: Any | None, plan: dict[str, Any], cfg: Any) -> tuple[str | None, dict[str, Any] | None]:
-    """建手动 run，返回 (run_id, None)；该计划的定时 run 还在跑时不建，返回 (None, 那个定时 run)。
+    """建手动 run，返回 (run_id, None)；该计划还有一轮在跑时不建，返回 (None, 那一轮)。
 
+    那一轮可能是定时的，也可能是上一次立即运行：它跑完自己那段就放开排队锁，剩下的作业还在后台 worker 手里。
     和定时 run 共用建 run 的锁：查和建之间定时那边插不进来，定时那边也会看到这里刚建的 run 而跳过。
     """
     plan_id = str(plan.get("id") or "")
     workers_active = _queue_workers_active(app_state, cfg)
     async with run_creation_lock():
-        busy = await find_live_scheduled_run(
+        busy = await find_live_run(
             pool,
             plan_id=plan_id,
             workers_active=workers_active,
             stale_after_s=int(getattr(cfg, "job_stale_timeout_s", 180) or 180),
         )
         if busy is not None:
-            # 定时 run 只在等重试时并没有在抓：不另起 run，把它的重试提前，worker 马上领走
+            # 那一轮只在等重试时并没有在抓：不另起 run，把它的重试提前，worker 马上领走
             retry = await expedite_retry_waits(pool, run_id=busy["id"]) if workers_active else None
             return None, {**busy, "retry": retry}
         run_id = await create_run(pool, plan=plan, trigger="manual", scheduled_for=None, trace_id=get_trace_id() or "")
@@ -643,19 +651,21 @@ async def _create_manual_run(pool: SQLitePool, *, app_state: Any | None, plan: d
 
 
 def _record_busy_run_result(busy_run: dict[str, Any]) -> None:
-    """立即运行没有另起一轮时的日志分组结论：定时 run 在等重试（已提前）和确实在抓分开说。"""
+    """立即运行没有另起一轮时的日志分组结论：那一轮在等重试（已提前）和确实在抓分开说，定时的和上一次立即运行也分开说。"""
     retry = busy_run.get("retry") or {}
+    owner = busy_run_owner(str(busy_run.get("trigger") or ""))
     if retry.get("retry_jobs"):
         biz.set_result(
             "warn",
-            "⚠️ 立即运行没有另起一轮：定时抓取在等重试，已把重试提前",
-            定时run=busy_run["id"],
+            f"⚠️ 立即运行没有另起一轮：{owner}在等重试，已把重试提前",
+            在跑run=busy_run["id"],
+            触发=busy_run["trigger"],
             等重试=retry.get("retry_jobs"),
             提前=retry.get("expedited_jobs"),
             几秒后重试=retry.get("retry_in_s"),
         )
     else:
-        biz.set_result("warn", "⚠️ 立即运行未启动：该计划的定时抓取还在进行", 定时run=busy_run["id"], 触发=busy_run["trigger"])
+        biz.set_result("warn", f"⚠️ 立即运行未启动：该计划的{owner}还在进行", 在跑run=busy_run["id"], 触发=busy_run["trigger"])
 
 
 async def _run_plan_once_unlocked(app_state: Any | None = None, *, plan_id: str) -> dict[str, Any]:
@@ -813,5 +823,7 @@ async def _run_plan_once_unlocked(app_state: Any | None = None, *, plan_id: str)
             "max_seconds": max_seconds,
             "stop_reason": stop_reason,
             "duration_s": round(asyncio.get_event_loop().time() - start_ts, 3),
+            # run_status 还是 running 时，剩下的作业有没有后台 worker 接着跑（没有的话要等采集服务运行）
+            "workers_active": _queue_workers_active(app_state, cfg),
             **progress,
         }

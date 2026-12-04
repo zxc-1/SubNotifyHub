@@ -172,8 +172,9 @@ class CrawlerRunService:
                 raise
             except Exception as exc:
                 if crawler_runtime is not None and isinstance(exc, crawler_runtime.PlanRunBusyError):
-                    # 正常结果：定时 run 还在抓（或在等重试、重试已提前），本次没另起一轮；不发「采集完成」通知
-                    biz.set_result("warn", "⚠️ 立即运行没有另起一轮：该计划的定时抓取还没结束", 定时run=exc.run_id, 触发=exc.trigger, 等重试=exc.retry_jobs)
+                    # 正常结果：定时 run 或上一次立即运行还在抓（或在等重试、重试已提前），本次没另起一轮；不发「采集完成」通知
+                    owner = crawler_runtime.busy_run_owner(exc.trigger)
+                    biz.set_result("warn", f"⚠️ 立即运行没有另起一轮：该计划的{owner}还没结束", 在跑run=exc.run_id, 触发=exc.trigger, 等重试=exc.retry_jobs)
                     return self.context.resp_err("PLAN_RUN_BUSY", exc.user_message(), details=exc.details())
                 if crawler_runtime is not None and isinstance(exc, crawler_runtime.PlanNotFoundError):
                     biz.fail(

@@ -47,21 +47,23 @@ async def has_running_run(pool, *, plan_id: str) -> bool:
     return bool(row)
 
 
-async def find_live_scheduled_run(pool, *, plan_id: str, workers_active: bool, stale_after_s: int) -> dict[str, Any] | None:
-    """该计划还在跑的定时 run（cron / startup），没有返回 None。「立即运行」建 run 前用它避免两个 run 同时抓同一批版块。
+async def find_live_run(pool, *, plan_id: str, workers_active: bool, stale_after_s: int) -> dict[str, Any] | None:
+    """该计划还在跑的 run，没有返回 None。「立即运行」建 run 前用它避免两个 run 同时抓同一批版块。
 
-    手动 run 不算：同一进程里的手动运行本来就逐个跑，库里残留的 running 手动 run 只会是崩溃留下的。
-    worker 在跑时，有排队或进行中的作业、或刚建好还没规划出作业，都算还在跑；心跳过期的作业会被 reaper 放回重跑，也算。
+    定时 run（cron / startup）和上一次立即运行都算：采集服务开着时，立即运行跑完自己那段就返回，
+    剩下的作业还在后台 worker 手里，这一轮可能还要跑十几分钟。
+    worker 在跑时，有排队或进行中的作业都算还在跑；心跳过期的作业会被 reaper 放回重跑，也算。
+    定时 run 刚建好、还没规划出作业也算；手动 run 不算这种：立即运行在排队锁里建 run、规划完作业才放锁，
+    下一个立即运行看到的没有作业的手动 run 只会是规划出错、或进程崩溃留下的。
     worker 没在跑（采集关着、或本进程没起 worker）时只认心跳新鲜的进行中作业：排队作业没人会去跑，
-    算进去的话关掉采集后定时 run 剩下的作业会把「立即运行」永远挡住。
+    算进去的话关掉采集后剩下的作业会把「立即运行」永远挡住。
     """
     row = await pool.fetchone_optional(
         """
-        SELECT r.id AS id, r.trigger AS trigger, r.started_at AS started_at
+        SELECT r.id AS id, COALESCE(r.trigger, 'manual') AS trigger, r.started_at AS started_at
         FROM crawler.crawler_runs r
         WHERE r.plan_id=$1::uuid
           AND r.status='running'
-          AND COALESCE(r.trigger, 'manual') <> 'manual'
           AND (
             EXISTS (
               SELECT 1 FROM crawler.crawler_jobs j
@@ -72,7 +74,8 @@ async def find_live_scheduled_run(pool, *, plan_id: str, workers_active: bool, s
               SELECT 1 FROM crawler.crawler_jobs j
               WHERE j.run_id = r.id AND j.status IN ('pending', 'running')
             ))
-            OR ($3 = 1 AND r.updated_at >= now() - make_interval(secs => $2)
+            OR ($3 = 1 AND COALESCE(r.trigger, 'manual') <> 'manual'
+                AND r.updated_at >= now() - make_interval(secs => $2)
                 AND NOT EXISTS (SELECT 1 FROM crawler.crawler_jobs j WHERE j.run_id = r.id))
           )
         ORDER BY r.started_at DESC
