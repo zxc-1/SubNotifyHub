@@ -25,6 +25,12 @@ overrides:
   # 修复 GHSA-2v37-7h3g-55p8：Vue/Vite 传递依赖的 nanoid 3.x 在
   # 自定义 generator size=0 时可无限循环。
   'nanoid@>=3.0.0 <3.3.17': '~3.3.17'
+  # 修复 GHSA-ghv9-86vm-4v8m / GHSA-m6qr-m48x-3xhh：eslint 传递依赖的 cross-spawn 7.0.x
+  # 在 Windows 上起批处理文件时可被注入命令 / 参数，提升到已修复的 7.1 线（API 不变）。
+  'cross-spawn@>=7.0.0 <7.1.0': '~7.1.2'
+  # 修复 GHSA-37g9-w4hg-h9qr：jsdom（vitest 测试环境）传递依赖的 ws 8.x 自动回 pong 不设上限，
+  # 可被耗尽内存，提升到已修复的 8.23 线。
+  'ws@>=8.0.0 <8.23.0': '~8.23.1'
 minimumReleaseAgeExclude:
   - '@vitest/coverage-v8@4.1.8'
   - '@vitest/expect@4.1.8'
