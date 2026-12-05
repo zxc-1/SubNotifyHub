@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from core.bootstrap import create_app
 from settings.runtime import reload_settings, set_settings
+from tests.helpers.testclient_sessions import StartupCtxTestClient
 
 FORMAL_PROBE_PATHS = ["/livez", "/readyz", "/startupz"]
 FORMAL_PROBE_ALLOWED_STATUSES = {
@@ -48,7 +49,7 @@ def _make_client(monkeypatch: pytest.MonkeyPatch, role: str, *, metrics_token: s
     reload_settings()
     app = create_app()
     headers = {"Authorization": f"Bearer {metrics_token}"} if metrics_token else None
-    return TestClient(app, raise_server_exceptions=False, headers=headers)
+    return StartupCtxTestClient(app, raise_server_exceptions=False, headers=headers)
 
 
 def _make_single_container_all_client(monkeypatch: pytest.MonkeyPatch, **kwargs) -> TestClient:

@@ -102,6 +102,26 @@ main 后来又合了 #320～#333（NSFW 页面、#332 热榜可靠性、#333 Med
 - 取消按钮那边，读完任务状态到收起按钮之间还有一个很小的窗口：任务恰好这时写完回执，回执上的按钮会被收起（正文不受影响）。
 - 秒传整传那一步在停服时一律按「可能已提交」处理：多数来源只是只读预览，被打断时用户要重发一次链接（会话本来就只在内存里）。
 
+### HDHive
+
+- **hdhive.com 现在是停放页，HDHive 整个功能用不了**（12-05 发现，用户当天确认换到 re0.me，见下面）：`/login`、`/go-api/…`、资源页都回同一段 114 字节、跳到 `/lander` 的脚本，
+  `/lander` 再跳 GoDaddy 的域名出售页（`forsale.godaddy.com/forsale/hdhive.com`）；NS 是 `ns3` / `ns4.afternic.com`，RDAP 记录的最后变更是 2026-09-24。
+  开发环境登录 HDHive 失败。#349 之前的代码在 `tg_bot/features/hdhive/constants.py` 把 `HDHIVE_BASE_URL` 写死成 `https://hdhive.com`，
+  生产现在跑的镜像也是这份代码，按理也一样（没去生产看）：发 HDHive 链接解析不出资源，解锁、签到都会失败。
+- **账号密码会发给现在的域名持有方**（main 上 #349 已改，生产要等部署带它的镜像）：登录页认不出动作 ID 时回退到内置常量，照样把用户名和 base64 的密码 POST 到 `https://hdhive.com/login`。
+  停放页不给 token，代码会换指纹重试：12-05 用本机假停放页（回同一段脚本）跑 `_do_login_with_bind_token`，一次登录带账号密码 POST 12～16 次
+  （`redirect=/` 12 次，签到走这条；`redirect=/user/dashboard` 16 次）。开了自动签到（`HDHIVE_CHECKIN_ENABLED`，默认关）的，每次签到每个账号都这样发一遍；
+  往机器人发 HDHive 链接也会触发登录。
+  建议在生产配置页先关掉 HDHive 自动签到、清掉 HDHive 账号，再到 HDHive 官方站改密码（用户自己轮换）；部署带 #349 的镜像之前别把账号填回去。
+- 12-05 用户确认 HDHive 改名 RE0、换到 `https://re0.me`，换域名和登录保护见 `2026-12-05-hdhive-domain-re0.md`（#349，12-05 已合并，d4afa3d0，没出镜像）：
+  - 旧 hdhive.com 链接照样认，但一律换成 re0.me 再请求；不是 HDHive 的地址不带登录 Cookie 去请求。
+  - 预热拿到的不是 HDHive 登录页（Cloudflare 人机验证、停放页、非 2xx、打不开）就不发账号密码，整次登录直接结束。
+  - 地址做成可配置没做，站方再换域名时要改代码出镜像。
+- **re0.me 对机器人开着 Cloudflare 人机验证，HDHive 还是用不了**（12-05 实测）：所有路径对 curl / httpx 都回 403 `cf-mitigated: challenge`。
+  浏览器过了验证以后，同一出口 IP、同一 UA，Node 的请求带 `cf_clearance` 能拿到 200，Python httpx 带同样的 Cookie 仍然 403。
+  三种做法（等 RE0 放宽或问站方、换能模仿浏览器 TLS 的 HTTP 客户端再拷 `cf_clearance`、服务器上跑无头浏览器过验证）见上面那份文档；
+  12-05 用户选了等站方，代码不为过验证改。站方放宽后部署带 #349 的镜像即可，不用再改代码；怎么查放宽了没有也写在那份文档里。
+
 ### MediaHelp / Forward
 
 - 订阅列表有一页没读全时，发分享链接统一请用户稍后重发（87e44681；合完 #332 以后加链接前还会严格读一遍完整列表，见 bc462753）。以前条目恰好在前几页时会照常加链接，现在也要重发。
@@ -120,7 +140,7 @@ main 后来又合了 #320～#333（NSFW 页面、#332 热榜可靠性、#333 Med
 （11-23 合完 #306 以后在 18041 验证环境、开发测试机器人上验过：同一部剧连发 3 集只发出 1 条合并通知；Telegram 拒收时合并通知按 #306 格式进死信，
 配置页「没发出去的通知」列得出标题和原因，点补发后真实发送成功，Telegram 桌面版里看得到这几条合并通知。
 12-04 合完 #333 以后补验：配置页「错误」一栏显示 Telegram 的拒绝原因 `Telegram sendMessage failed: Bad Request: chat not found`，补发成功。
-部分送达只用假 Telegram 测过，没在真实机器人上复现。）
+部分送达 12-05 在真实测试机器人上验过，见下面「通知分段发、后面一段没发出去」。）
 
 - CD2：11-08～10 在本机 CloudDrive2 1.1.3（挂 115open）上实测过两种模式的投递、「测试 CD2」的四种目录情况、重复投递、API Token 带根目录（修复见 54fa7419、aa56190b、fa156bd3）。
   12-04 用同一个 CD2 只读查了 115open 账号的离线列表（`ListAllOfflineFiles` 第一页 30 条）：FINISHED（status 2）的 `percendDone` 是 100.0，有 2 条是 99.0，刻度是 0–100，`cd2_task_flow._percent` 不用改（FINISHED 直接给 100 也对）；ERROR（status 3）是 0～0.5 的小数。
@@ -134,10 +154,14 @@ main 后来又合了 #320～#333（NSFW 页面、#332 热榜可靠性、#333 Med
   - Telegram 的投递（来源 91.108.5.18）带对了 `secret_token`，全部 200，机器人正常回复。
   - 从公网伪造：路径 secret 错回 404，不带 / 带错 `X-Telegram-Bot-Api-Secret-Token` 回 403，带对的回 200。
   - 测完重启回轮询，启动时 `deleteWebhook`，`getWebhookInfo` 的地址为空，临时地址已关。
-- HDHive 签到排队、进度落盘：没用真实账号跑。
+- HDHive 签到排队、进度落盘：没用真实账号跑（re0.me 现在对机器人开着 Cloudflare 人机验证，跑不了，见「没解决的 · HDHive」）。
 - MediaHelp 登录的几种失败（429、5xx、连不上、token 没写进 `.env`）：只对假服务测过。
   12-04 对本机真实 MediaHelp（127.0.0.1:3300）用不存在的账号登录一次：HTTP 401、JSON `{"code":401,"message":"用户名或密码错误"}`，按 `rejected`（账号或密码不对）处理，对得上。429 / 5xx / token 写不进去真实服务造不出来，仍只有假服务测。
-- Emby 自带的 Webhook 能不能加自定义请求头：官方文档没写，没在真实 Emby 上试，`?token=` 继续保留。
+- 通知分段发、后面一段没发出去（部分送达）：12-05 用本机转发层在真实测试机器人上验过。
+  - 一条 5688 字的纯文本通知分两条发：第一条送到（3898 字），第二条被转发层丢掉、回 502。
+  - worker 没有自动重发，记了一条「送达不明」死信：`partial_sent=true`，payload 只剩第二条起的文字，「📎 外链」的三个链接还原成 `[文字](链接)`。
+  - 在配置页的接口补发这条死信：Telegram 只收到剩下的部分（1661 字）。Telegram 回来的实体按 UTF-16 偏移切出来正好是 TMDB / IMDB / 豆瓣，链接前面放了表情也没错位；第一条没有再发。
+- Emby 自带的 Webhook 加不了自定义请求头：12-05 看了开发用 Emby 4.9.3 的 Webhooks 通知编辑页（`webhookeditorjs` / `webhookeditortemplate`），只有名称、URL、请求类型（multipart/form-data 或 application/json）三项，所以 `?token=` 只能留着。应用日志里的 `?token=` 已经打码；反向代理的访问日志会记下完整地址，见「部署后要做的」。
 - Telegram 按钮和回执：12-04～05 用本机转发层（`URL_TELEGRAM_API` 指过去，请求照常转给 Telegram）在真实测试机器人上复现过。
   - 编辑回 502、Telegram 其实已经改好：重试拿到 `message is not modified`，按完成处理，不改发。
   - 编辑连续 3 次超时：改发一条新消息并删掉原消息。
@@ -149,10 +173,14 @@ main 后来又合了 #320～#333（NSFW 页面、#332 热榜可靠性、#333 Med
   - #341（8f245910）：网页「立即运行」也是没跑完就提示「完成，抓到 N 条」；上一次立即运行剩下的作业还在后台抓时再点一次，
     会另起一轮一起抓同一批版块（原来只挡定时 run）。现在网页按这一轮的状态提示，上一轮立即运行没跑完时网页和 TG 的立即运行都被挡住；
     采集服务关着时排队作业没人跑，不挡。12-05 在 18041 上用浏览器点任务卡验过。
-- HDHive 同一个资源再解锁一次会不会再扣积分：没用真实账号试。这边已经挡住同一个资源同时解锁两次，解锁后把链接写回会话。
-  但一次「确认解锁」本身可能发出不止一个解锁请求：签名接口出错（超时、返回的不是 JSON、5xx 或业务失败）后，
-  `tg_bot/features/hdhive/service.py::unlock_resource` 会换资源页接口、再换旧接口重发解锁请求（一次点击最多走 3 个接口）。
-  请求其实已经到了 HDHive、只是回应丢了时，会不会重复扣分取决于 HDHive 对已解锁资源是否幂等。
+- HDHive 同一个资源再解锁一次会不会再扣积分：没用真实账号试（re0.me 现在对机器人开着 Cloudflare 人机验证，试不了，见「没解决的 · HDHive」）。
+  这边已经挡住同一个资源同时解锁两次，解锁后把链接写回会话。原来一次「确认解锁」可能发出不止一个解锁请求：签名接口出错后，
+  `tg_bot/features/hdhive/service.py::unlock_resource` 会换资源页接口、再换旧接口重发（一次点击最多走 3 个接口）。
+  #346（12-05 已合并，4948a884，没出镜像）改成：
+  - 每次解锁前先用不扣分的取链接接口查一次，已经解锁过就直接给链接，不发解锁请求。
+  - 只有确定这次没解锁（请求没发出去，或 HDHive 明确拒绝：4xx、`success: false`）才换下一个接口。
+  - 请求发出去以后结果说不准（读写超时、5xx、返回的不是 JSON 或没有 `success`、资源页接口回空结果）不再换接口重发，改用不扣分的接口查链接：
+    查到就给链接；查不到回「⚠️ 解锁结果不确定」，说明可能已经扣了积分。能查链接时告诉用户再点一次会先查、已经解锁的不会再扣分，查不了时请用户先到网页上看。
 - 115 提交超时按「结果不确定」：外层 `wait_for` 到时抛 `TimeoutError` 这条路径在代码里对得上（默认 30 秒），但没对真实 115 试过；
   SDK 内部超时抛的类型按名字认（`ReadTimeout` / `WriteTimeout`），换 SDK 版本时要再核对。
 
@@ -160,6 +188,7 @@ main 后来又合了 #320～#333（NSFW 页面、#332 热榜可靠性、#333 Med
 
 - 降级到不支持加密的旧镜像前，先在新镜像里执行 `docker exec -u appuser subnotifyhub python -m tools.env_secrets decrypt --apply`。
 - 有 Prometheus 抓 `/metrics` 的：在配置页 Webhook 面板设置 `METRICS_TOKEN`，抓取配置加 Bearer。
+- Emby Webhook 的地址带着 `?token=`，反向代理的访问日志会记下完整地址：在代理上不记 `/emby/webhook` 的访问日志，或者把查询串打码。
 - 没配 Forward Token 的：升级后 `/forward` 全部 401，在配置页设置 Forward Token（Forward App 里填同一个值），或显式允许无 Token 访问。
 - TG webhook 模式：升级后第一次启动会带 `secret_token` 重新 `setWebhook`；失败会在后台重试，期间入站消息被 403。
 - 用 `network_mode: host`、反向代理和服务在同一台机器上的：uvicorn 改成 `--no-proxy-headers`（068bfd23）后不再按默认的
@@ -167,3 +196,5 @@ main 后来又合了 #320～#333（NSFW 页面、#332 热榜可靠性、#333 Med
   否则所有请求都按 127.0.0.1 算：一个人输错密码大家一起被限流，Emby 的 IP 白名单也对不上。仓库自带的 `docker-compose.yaml`
   是 bridge 网络加端口映射，直连地址不是 127.0.0.1，不受影响。
 - 反向代理前面还有 CDN 的：来源 IP 从右往左跳过可信代理取第一个，要把 CDN 回源的地址段也填进「可信代理 IP」，不然取到的是 CDN 节点的地址。
+- HDHive（#349）：链接、签到、解锁都改走 `https://re0.me`，旧 hdhive.com 链接照样认。re0.me 放宽 Cloudflare 人机验证之前，登录时打开登录页认不出就停下、不发账号密码，
+  会话报错是「被 Cloudflare 人机验证挡住（HTTP 403），没有发登录请求」。站方放宽、改过密码以后，再在配置页填回 HDHive 账号，需要的话再打开自动签到。

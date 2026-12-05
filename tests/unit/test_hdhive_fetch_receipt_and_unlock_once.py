@@ -13,6 +13,7 @@ import pytest
 
 from tg_bot.features.hdhive import callbacks
 from tg_bot.features.hdhive import service as real_service
+from tg_bot.features.hdhive.errors import HDHiveUnlockUncertain
 
 pytestmark = pytest.mark.asyncio
 
@@ -32,6 +33,7 @@ class _Service:
         self.get_url_calls = 0
         self.unlock_gate: threading.Event | None = None
         self.fail_next_unlock = False
+        self.uncertain_next_unlock: BaseException | None = None
 
     def unlock_resource(self, _slug: str, _pan_type: str) -> dict:
         self.unlock_calls += 1
@@ -40,6 +42,9 @@ class _Service:
         if self.fail_next_unlock:
             self.fail_next_unlock = False
             raise RuntimeError("HDHive 暂时不可用")
+        if self.uncertain_next_unlock is not None:
+            exc, self.uncertain_next_unlock = self.uncertain_next_unlock, None
+            raise exc
         return {"full_url": self.url}
 
     def get_resource_url(self, _slug: str, _pan_type: str) -> dict:
@@ -409,6 +414,37 @@ async def test_failure_receipt_keeps_back_to_list_button(monkeypatch: pytest.Mon
     assert kind == "kb"
     assert text.startswith("❌ 处理失败：HDHive 暂时不可用")
     assert markup == {"inline_keyboard": [[{"text": "⬅️ 返回资源列表", "callback_data": "hdhive:pan:tok-1:quark"}]]}
+
+
+@pytest.mark.parametrize(
+    ("retry_checks_first", "hint"),
+    [(True, "已经解锁的直接给链接，不会再扣分"), (False, "先到 HDHive 网页上看看这个资源是不是已经解锁")],
+    ids=["能先查", "查不了"],
+)
+async def test_uncertain_unlock_receipt_explains_and_allows_retry(monkeypatch: pytest.MonkeyPatch, retry_checks_first: bool, hint: str) -> None:
+    # 解锁请求可能已经到了 HDHive：回执说清楚可能扣了分、没有自动重试，留着「返回资源列表」好重试
+    fake = _Service(QUARK_URL)
+    fake.uncertain_next_unlock = HDHiveUnlockUncertain(retry_checks_first=retry_checks_first)
+    env = _install(monkeypatch, fake, pan_type="quark", resources=[_paid()])
+
+    await callbacks.process_hdhive_callback(_cb("unlock:tok-1:quark:s1", "cb-1"))
+    await _drain(env)
+
+    kind, text, markup = env.edits[-1]
+    assert kind == "kb"
+    assert text.startswith("⚠️ 解锁结果不确定")
+    assert "可能已经扣了积分" in text and hint in text
+    assert "处理失败" not in text
+    assert markup == {"inline_keyboard": [[{"text": "⬅️ 返回资源列表", "callback_data": "hdhive:pan:tok-1:quark"}]]}
+    # 回调层不再自己补查或重发：service 已经用不扣分的接口查过
+    assert fake.get_url_calls == 0
+    assert env.session.saved == []
+
+    await callbacks.process_hdhive_callback(_cb("unlock:tok-1:quark:s1", "cb-2"))
+    await _drain(env)
+
+    assert fake.unlock_calls == 2
+    assert QUARK_URL in env.edits[-1][1]
 
 
 async def test_same_resource_unlocking_in_another_chat_is_not_unlocked_again(monkeypatch: pytest.MonkeyPatch) -> None:

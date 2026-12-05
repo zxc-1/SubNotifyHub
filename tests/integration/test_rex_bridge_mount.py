@@ -24,6 +24,8 @@ def mount_env(monkeypatch):
     monkeypatch.setattr(route_dependencies, "get_forward_bridge_enabled", lambda: True)
     monkeypatch.setattr(forward_config, "get_forward_bridge_token", lambda: "legacy-test-token")
     monkeypatch.setattr(sub_cache, "SUB_CACHE", {1399: {"name": "Sample", "selected_seasons": [1]}})
+    # 同一个 worker 前面的用例刷新过缓存时会留下别的 MediaHelp 实例标识，对不上的话快照直接返回空，这里和其他缓存用例一样清掉
+    monkeypatch.setattr(sub_cache, "SUB_CACHE_INSTANCE_KEY", "")
     monkeypatch.setattr(routes, "refresh_sub_cache", AsyncMock())
     kv = AsyncMemoryKVStore()
     binding = RexBinding("sample-user", "http://mediahelp.test")

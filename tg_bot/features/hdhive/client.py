@@ -16,18 +16,21 @@ import json
 import time
 from contextlib import contextmanager
 from typing import Any, Callable, Optional
+from urllib.parse import urlsplit
 
 import httpx
 
 from core.logging import get_biz_logger
+from tg_bot.common.url_patterns import canonical_hdhive_url
 
-from .auth import build_token_cookies, clear_token, get_token
+from .auth import build_token_cookies, clear_token, get_token, login_block_reason
 from .cipher_action import (
     get_decrypt_action_id,
     get_encrypt_action_id,
     invalidate_cipher_action_id_cache,
 )
 from .constants import HDHIVE_BASE_URL
+from .errors import HDHiveActionResultUnclear, request_maybe_sent
 from .resource_url_action import (
     get_resource_url_action_id,
     invalidate_resource_url_action_id_cache,
@@ -62,6 +65,9 @@ def _get_session_or_raise():
 
     c = _get_session()
     if not c:
+        blocked = login_block_reason()
+        if blocked:
+            raise RuntimeError(f"HDHive 无法建立会话：{blocked}。")
         raise RuntimeError(
             "HDHive 无法建立会话：未获取到 token（登录失败或站点动作ID已更新）。"
             "建议：确认 HDHIVE_ACCOUNTS 账号密码有效；如仍失败请在后台配置 HDHIVE_LOGIN_ACTION_ID_OVERRIDE，"
@@ -130,10 +136,13 @@ def _parse_flight_line1(resp_text: str) -> Any:
     return ""
 
 
-def _call_server_action(*, action_id: str, payload_arg: Any, referer_path: str) -> Any:
+def _call_server_action(*, action_id: str, payload_arg: Any, referer_path: str, unclear_is_error: bool = False) -> Any:
     """Call a Next.js Server Action bound to referer_path.
 
     payload_arg is a single argument (will be wrapped as JSON array).
+
+    unclear_is_error：会扣积分的动作（解锁）用。请求发出后读超时、对方断开、5xx、返回空结果时，
+    动作可能已经执行，抛 HDHiveActionResultUnclear，调用方不能再重发。
     """
 
     url = f"{HDHIVE_BASE_URL}{referer_path}"
@@ -165,10 +174,20 @@ def _call_server_action(*, action_id: str, payload_arg: Any, referer_path: str) 
                 exc_info=(type(e), e, e.__traceback__),
             )
 
-        resp = c.post(url, headers=headers, content=json.dumps([payload_arg], separators=(",", ":"), ensure_ascii=False))
+        try:
+            resp = c.post(url, headers=headers, content=json.dumps([payload_arg], separators=(",", ":"), ensure_ascii=False))
+        except httpx.HTTPError as exc:
+            if unclear_is_error and request_maybe_sent(exc):
+                raise HDHiveActionResultUnclear(f"请求发出后出错：{type(exc).__name__}") from exc
+            raise
 
+    if unclear_is_error and resp.status_code >= 500:
+        raise HDHiveActionResultUnclear(f"服务端返回 HTTP {resp.status_code}")
     resp.raise_for_status()
-    return _parse_flight_line1(resp.text)
+    result = _parse_flight_line1(resp.text)
+    if unclear_is_error and result in (None, ""):
+        raise HDHiveActionResultUnclear("返回空结果")
+    return result
 
 
 def _call_with_retry(
@@ -178,6 +197,7 @@ def _call_with_retry(
     payload_arg: Any,
     get_action_id: Callable[[bool], str],
     invalidate_action_id_cache: Callable[[], None],
+    unclear_is_error: bool = False,
 ) -> Any:
     """Call a server action with self-healing retry.
 
@@ -185,12 +205,18 @@ def _call_with_retry(
       - 401/403: clear token -> relogin -> retry once
       - 404 (Server action not found / route exists): refresh actionId -> retry once
       - empty Flight result: refresh actionId, then relogin as last resort
+
+    unclear_is_error=True 时（解锁）只保留 401/403/404 这两种重发：请求被拒、动作没执行。
+    空结果、读超时、5xx 直接抛 HDHiveActionResultUnclear，不再重发。
     """
 
     action_id = get_action_id(False)
 
+    def _call(aid: str) -> Any:
+        return _call_server_action(action_id=aid, payload_arg=payload_arg, referer_path=referer_path, unclear_is_error=unclear_is_error)
+
     try:
-        result = _call_server_action(action_id=action_id, payload_arg=payload_arg, referer_path=referer_path)
+        result = _call(action_id)
         if result not in (None, ""):
             return result
     except httpx.HTTPStatusError as e:
@@ -205,7 +231,7 @@ def _call_with_retry(
             clear_token()
             get_token(force_refresh=True)
             action_id2 = get_action_id(False)
-            return _call_server_action(action_id=action_id2, payload_arg=payload_arg, referer_path=referer_path)
+            return _call(action_id2)
 
         if status == 404:
             # Distinguish: route missing vs actionId changed.
@@ -242,7 +268,7 @@ def _call_with_retry(
                         exc_info=True,
                     )
                 action_id2 = get_action_id(True)
-                return _call_server_action(action_id=action_id2, payload_arg=payload_arg, referer_path=referer_path)
+                return _call(action_id2)
 
         # Other status codes: do not swallow.
         biz.fail(
@@ -363,12 +389,14 @@ def unlock_resource_v2(*, slug: str, referer_path: str) -> dict:
             "未获得资源解锁动作ID：自动识别失败或被禁用。建议：启用 HDHIVE_RESOURCE_UNLOCK_DISCOVERY_ENABLED 或设置 HDHIVE_RESOURCE_UNLOCK_ACTION_ID_OVERRIDE。"
         )
 
+    # 解锁会扣积分：发出去以后结果说不准就不再重发，交给上层用不扣分的接口查链接
     result = _call_with_retry(
         action_name="unlock",
         referer_path=referer_path,
         payload_arg=slug,
         get_action_id=_get,
         invalidate_action_id_cache=_inv,
+        unclear_is_error=True,
     )
 
     if isinstance(result, dict):
@@ -421,8 +449,16 @@ def get_resource_url_v2(*, slug: str, referer_path: str) -> dict:
 
 
 def fetch_page(url: str) -> httpx.Response:
-    """GET a HDHive page with auth, retry on 401/403."""
+    """GET a HDHive page with auth, retry on 401/403.
 
+    登录 Cookie 没有限定域名，带去哪个网站就发给哪个网站：只请求 HDHive 自己的地址，旧域名换成现在的。
+    """
+
+    target = canonical_hdhive_url(url)
+    if target is None:
+        # 只报域名：消息里的链接可能带着账号密码
+        raise ValueError(f"不是 HDHive 的地址（{urlsplit(str(url or '')).hostname or '无法解析'}），不带登录信息去请求")
+    url = target
     with _get_session_or_raise() as c:
         resp = c.get(url)
 

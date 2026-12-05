@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from bootstrap import bootstrap_preflight as preflight_mod
 from bootstrap.bootstrap_preflight import run_preflight_checks
 from core import data_paths as data_paths_mod
 from core.data_paths import clear_data_path_cache, resolve_file_with_data_fallback
@@ -41,6 +42,15 @@ def fake_local_repo_runtime(monkeypatch: pytest.MonkeyPatch, repo_root: Path) ->
     monkeypatch.setattr(data_paths_mod, "path_writable", lambda _p, is_dir=False: True)
     monkeypatch.setattr(data_paths_mod, "project_repo_root", lambda: repo_root)
     monkeypatch.setattr(data_paths_mod, "running_from_project_repo", lambda: True)
+
+
+@pytest.fixture
+def fake_repo_checkout_for_preflight(monkeypatch: pytest.MonkeyPatch, repo_root: Path) -> None:
+    # bootstrap_preflight 按名字导入了这两个函数，只替换 core.data_paths 上的够不着它；
+    # 那样结果取决于当前目录有没有 .git，git archive 导出的副本里没有，拒绝的用例就会失败
+    for module in (data_paths_mod, preflight_mod):
+        monkeypatch.setattr(module, "project_repo_root", lambda: repo_root)
+        monkeypatch.setattr(module, "running_from_project_repo", lambda: True)
 
 
 def test_relative_data_path_falls_back_to_debug_root_in_local_repo_runtime(
@@ -102,10 +112,9 @@ def test_config_store_default_path_resolves_under_debug_root(
 def test_preflight_rejects_repo_data_paths_when_local_runtime(
     monkeypatch: pytest.MonkeyPatch,
     repo_root: Path,
+    fake_repo_checkout_for_preflight: None,
 ) -> None:
     monkeypatch.delenv("SUBNOTIFY_ALLOW_FORMAL_DATA_WRITE", raising=False)
-    monkeypatch.setattr(data_paths_mod, "project_repo_root", lambda: repo_root)
-    monkeypatch.setattr(data_paths_mod, "running_from_project_repo", lambda: True)
 
     app = SimpleNamespace(state=SimpleNamespace())
     settings = SimpleNamespace(
@@ -136,10 +145,9 @@ def test_preflight_rejects_repo_data_paths_when_local_runtime(
 def test_preflight_allows_repo_data_paths_when_explicitly_opted_in(
     monkeypatch: pytest.MonkeyPatch,
     repo_root: Path,
+    fake_repo_checkout_for_preflight: None,
 ) -> None:
     monkeypatch.setenv("SUBNOTIFY_ALLOW_FORMAL_DATA_WRITE", "1")
-    monkeypatch.setattr(data_paths_mod, "project_repo_root", lambda: repo_root)
-    monkeypatch.setattr(data_paths_mod, "running_from_project_repo", lambda: True)
     monkeypatch.setattr(data_paths_mod, "path_writable", lambda _p, is_dir=False: True)
 
     app = SimpleNamespace(state=SimpleNamespace())

@@ -22,6 +22,7 @@ from tg_bot.common.progress import TgProgressMessage
 from tg_bot.common.session_manager import SESSION_MANAGER
 
 from .constants import HDHIVE_SCOPE
+from .errors import HDHiveUnlockUncertain
 
 biz = get_biz_logger(__name__)
 
@@ -330,6 +331,25 @@ async def _hdhive_fetch_job(  # noqa: C901  # modularity: ignore
             top_slow_stages=st.top_slow(),
         )
 
+    except HDHiveUnlockUncertain as e:
+        # 解锁请求可能已经到了 HDHive：不算「处理失败」，回执说清楚可能扣了分、没有自动重试，留着「返回资源列表」好重试
+        biz.warn(
+            "⚠️ [Hdhive]解锁结果不确定：请求可能已经到了 HDHive，没有自动重发，已提示用户稍后重试。",
+            stage="hdhive",
+            job_id=job_id,
+            pan_type=pan_type,
+            slug=slug,
+            elapsed_ms=st.total_ms(),
+            exc=e,
+        )
+        try:
+            text = views.build_unlock_uncertain_message(retry_checks_first=e.retry_checks_first)
+            await pm.finish_with_kb(text, _back_to_list_kb(tok, pan_type), keep_title=False)
+        except Exception as exc:
+            biz.warn_once(
+                "⚠️ HDHive 解锁结果不确定的回执写入失败：已忽略（不影响回调结束）。建议：检查 Telegram 出站/消息是否已失效。",
+                exc=exc,
+            )
     except Exception as e:
         biz.fail(
             "❌ [Hdhive]资源处理失败：后台获取/解锁资源时发生异常。建议：检查 HDHive 登录状态/网络，并使用 job_id/slug/pan_type 定位日志与 traceback。",

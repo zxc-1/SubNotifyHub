@@ -10,9 +10,12 @@ from __future__ import annotations
 
 from typing import Any, Dict, List
 
-from hypothesis import HealthCheck, assume, given, settings
+import pytest
+from hypothesis import HealthCheck, assume, find, given, settings
 from hypothesis import strategies as st
+from hypothesis.errors import NoSuchExample
 
+from application.usecases.share_resolver.hints.hints_validation import _is_garbage_hint
 from application.usecases.share_resolver.ui_filter import (
     DEFAULT_MAX_SHOW,
     compute_ui_stats,
@@ -32,11 +35,12 @@ score_strategy = st.floats(min_value=0.0, max_value=1.0, allow_nan=False, allow_
 coverage_strategy = st.floats(min_value=0.0, max_value=1.0, allow_nan=False, allow_infinity=False)
 
 # Title strategy (non-garbage titles - simple ASCII letters)
+# hypothesis 会把被测模块源码里的字符串常量（REMUX、BLURAY、TRUEHD 这类片源标记）混进生成值，按生产代码的判定滤掉垃圾标题
 valid_title_strategy = st.text(
     alphabet="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz",
     min_size=5,
     max_size=20,
-)
+).filter(lambda title: not _is_garbage_hint(title))
 
 # TMDB ID strategy
 tmdb_id_strategy = st.integers(min_value=1, max_value=999999)
@@ -445,3 +449,13 @@ class TestComputeUIStats:
 
         assert stats["total"] == 0
         assert stats["above_threshold"] == 0
+
+
+def test_valid_title_strategy_never_draws_garbage_titles():
+    """「有效标题」生成器的前提：造出来的标题都不是垃圾提示词。
+
+    hypothesis 会把被测模块源码里的字符串常量混进生成值，REMUX、BLURAY、TRUEHD 这类片源标记在
+    _is_garbage_hint 眼里是垃圾标题，is_ui_keepable 不管分数多高都不留，阈值和数量上限几条属性就会偶发失败。
+    """
+    with pytest.raises(NoSuchExample):
+        find(valid_title_strategy, _is_garbage_hint, settings=settings(max_examples=2000, database=None))
