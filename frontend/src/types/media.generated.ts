@@ -1,5 +1,5 @@
 // 由 scripts/gen-media-types.mjs 从原生媒体后端合同生成，不要手改；合同变了就重新运行 pnpm gen:media-types。
-// media-contract-sha256: 4a7d98d328d2cdaae10c247740b896d54ceb1cab2af569afbf8113483cbb1a0e
+// media-contract-sha256: ac4008e8e63718e10e7c345fd03de518c5ec2c71d3a86aad820c5136a9a9bd74
 // media-contract-paths: 184
 // media-contract-operations: 219
 export type paths = Record<string, never>;
@@ -3242,6 +3242,11 @@ export interface components {
             } | null;
             /** Backdrop Path */
             backdrop_path?: string | null;
+            /**
+             * Backdrop Url
+             * @description backdrop_path, served the same way as poster_url
+             */
+            backdrop_url?: string | null;
             /** First Air Date */
             first_air_date?: string | null;
             /** Genre Ids */
@@ -3277,6 +3282,11 @@ export interface components {
             overview?: string | null;
             /** Poster Path */
             poster_path?: string | null;
+            /**
+             * Poster Url
+             * @description poster_path served as a local /poster_cache/ URL, or the TMDB image URL when the cache is unavailable
+             */
+            poster_url?: string | null;
             /** Production Countries */
             production_countries?: components["schemas"]["CatalogCountry"][] | null;
             /** Release Date */
@@ -7482,6 +7492,11 @@ export interface components {
         SubscriptionRecommendation: {
             /** Backdrop Path */
             backdrop_path?: string | null;
+            /**
+             * Backdrop Url
+             * @description backdrop_path, served the same way as poster_url
+             */
+            backdrop_url?: string | null;
             /** First Air Date */
             first_air_date?: string | null;
             /** Id */
@@ -7501,6 +7516,11 @@ export interface components {
             overview?: string | null;
             /** Poster Path */
             poster_path?: string | null;
+            /**
+             * Poster Url
+             * @description poster_path served as a local /poster_cache/ URL, or the TMDB image URL when the cache is unavailable
+             */
+            poster_url?: string | null;
             /** Release Date */
             release_date?: string | null;
             /** Title */
@@ -7550,6 +7570,11 @@ export interface components {
         /** SubscriptionView */
         SubscriptionView: {
             /**
+             * Backdrop Url
+             * @description Backdrop, served the same way as poster_url
+             */
+            backdrop_url?: string | null;
+            /**
              * Completion
              * @enum {string}
              */
@@ -7596,6 +7621,11 @@ export interface components {
             policy: {
                 [key: string]: unknown;
             };
+            /**
+             * Poster Url
+             * @description Poster: a local /poster_cache/ URL, or the TMDB image URL when the cache is unavailable; null until a run has read TMDB
+             */
+            poster_url?: string | null;
             /** Progress */
             progress: {
                 [key: string]: number | null;
@@ -7628,6 +7658,11 @@ export interface components {
             variant: string;
             /** Warnings */
             warnings?: string[];
+            /**
+             * Year
+             * @description First air or release year reported by TMDB; null until a run has read TMDB
+             */
+            year?: number | null;
         };
         /** TaskCenterActions */
         TaskCenterActions: {

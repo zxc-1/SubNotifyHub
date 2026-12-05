@@ -4,7 +4,7 @@
 
 ## 初始化与备份
 
-截至 2026-12-05，显式迁移序列到 **018**：017 是 115 生活事件监控，018 把 Emby 地址和 Key、网盘凭据收回各自的单一来源（见[单一真相源方案](../specs/2026-12-04-native-media-single-source-design.md)）。006 至 012 依次增加多云绑定、自动任务、订阅交付归属和清理预览、分享播放、Emby 服务器、账号默认目录以及重命名操作历史。升级后最初为 `NULL` 的订阅最近保存时间保留未知状态，直到实际交付回执确定时间。013 至 016 增加 STRM 任务组、可信 Emby Item 观察、海报/回收站维护任务及 Emby 代理实例。临时库验证 12→16 保留历史和凭据、外键完整，重复迁移无变化。归档清理默认保留文件。[迁移序列](../../../services/media_workflows/migrations.py) · [生命周期回归](../../../tests/integration/media_workflows/test_subscription_lifecycle.py)
+截至 2026-12-06，显式迁移序列到 **019**：017 是 115 生活事件监控，018 把 Emby 地址和 Key、网盘凭据收回各自的单一来源（见[单一真相源方案](../specs/2026-12-04-native-media-single-source-design.md)），019 给订阅加海报、背景图（TMDB 相对路径）和年份，每轮运行读到 TMDB 详情时写入，019 之前存的订阅用下面的回填命令补。006 至 012 依次增加多云绑定、自动任务、订阅交付归属和清理预览、分享播放、Emby 服务器、账号默认目录以及重命名操作历史。升级后最初为 `NULL` 的订阅最近保存时间保留未知状态，直到实际交付回执确定时间。013 至 016 增加 STRM 任务组、可信 Emby Item 观察、海报/回收站维护任务及 Emby 代理实例。临时库验证 12→16 保留历史和凭据、外键完整，重复迁移无变化。归档清理默认保留文件。[迁移序列](../../../services/media_workflows/migrations.py) · [生命周期回归](../../../tests/integration/media_workflows/test_subscription_lifecycle.py)
 
 本轮开发只操作临时库、模拟网盘和测试通知。可在仓库根目录运行下面的迁移及合同验收，pytest 为每个用例分配临时目录：
 
@@ -31,6 +31,12 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. .venv/bin/python3.12 -m tools.media_workf
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. .venv/bin/python3.12 -m tools.media_workflows_migrate check --db /data/media_workflows/runtime.db
 # 回滚镜像前（服务已停）：换回 apply 写的那一批
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. .venv/bin/python3.12 -m tools.media_workflows_migrate restore --db /data/media_workflows/runtime.db --backup /data/media_workflows/backups/<apply 输出的批次目录>
+```
+
+迁移到 019 以后，给还没有海报的订阅补 TMDB 的海报、背景图和年份。服务开着也能跑（只拿共享维护锁，`apply` / `restore` 期间会被拦下），和服务一样从环境变量或 `.env` 读 `TMDB_API_KEY`；默认只读一张图都没有的订阅，`--refresh` 全部重读。输出 JSON 汇总，TMDB 答不上来的订阅列在 `failed` 里、退出码 1，它们保持原样。订阅、TMDB 目录和推荐接口返回的 `poster_url` / `backdrop_url` 先暖进 poster_cache 给 `/poster_cache/` 地址，缓存不可用时给 TMDB 原图地址。[回填命令](../../../tools/media_workflows_artwork.py)
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. .venv/bin/python3.12 -m tools.media_workflows_artwork backfill --db /data/media_workflows/runtime.db
 ```
 
 新库创建密钥环后执行检查。已有库使用原件，数据库加密记录所引用的密钥必须存在。备份数据库时另备份 DB 同目录的 `keyring.json`，保留 0400 或 0600 文件权限，按备份批次关联两份文件。恢复演练把密钥环放到隔离备份 DB 的同目录，在启动服务前检查 schema 与 keyring。保密存储密钥副本和旧 STRM 原件，报告仅记录校验结果及版本。[迁移 CLI](../../../tools/media_workflows_migrate.py) · [密钥环实现](../../../integrations/media_workflows/secret_vault.py)
@@ -181,6 +187,14 @@ re0 的普通网页搜索可复用专用 Chrome 会话。在隔离工作树根�
 ```bash
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. .venv/bin/python3.12 -m tools.export_media_workflows_contract --output-dir docs/contracts
 ```
+
+- 对着真后端调「已配置」的页面时，用造数据命令在新的空目录里建临时库。它在进程里走真实的 `/api/media` 路由和任务处理（tests/ 的内存网盘 + 虚构的 TMDB 条目），造出 115 账号、扫描和分析过的目录、8 个 STRM 文件、4 个订阅（已齐；暂停且没来源；补集被拒、部分成功；离线下载停在 37.5%，其中 3 个带海报），以及成功、部分成功、失败、等待重试、等待外部、排队的任务，最后暂停领取和调度。造数据期间断网，有一次联网尝试就算失败；账号的凭据引用不是 `CLOUD115_COOKIE`，起后端以后网盘操作直接回 `CREDENTIAL_UNAVAILABLE`，不读 Cookie；来源是磁力链接；海报在 poster_cache 里本地生成，订阅页不去 TMDB 下载。只能在仓库里跑（用到 tests/）。[造数据命令](../../../tools/media_workflows_seed.py) · [造数据回归](../../../tests/integration/media_workflows/test_seed_dataset.py)
+
+```bash
+D=$(mktemp -d /tmp/media-seed.XXXXXX) && PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. .venv/bin/python3.12 -m tools.media_workflows_seed --data-dir "$D/data"
+```
+
+- 照输出里的 `start_backend` 起后端（端口取 `--base-url`，默认 18051，STRM 文件里写的也是这个地址），初始管理员密码在数据目录的 `.admin_init_password`；前端用 `VITE_BACKEND_URL=http://127.0.0.1:18051 pnpm dev --port 5183 --strictPort`。暂停领取不挡在途的外部任务：后端会继续跟进那条离线下载，网盘被拒，任务原样等着。恢复领取或调度后，任务用真实的网盘和 TMDB 适配器跑，网盘操作都会被拒；当前 shell 导出了 TMDB、Telegram 等凭据时，目录搜索、推荐这类功能会照常请求这些服务。
 
 
 截至 2026-11-30，本次工作树最新候选是 `subnotifyhub-native-candidate:20261130-search-inventory`，1,447个运行源码与工作树一致，Linux T17与Rapid合并回归为2,557 passed / 1 skipped。部署状态和完整回执见验收记录。现有 Cloudflare Tunnel 只指向 Emby 和 MediaHelp，正式切换前需在获准范围配置原生播放入口，并验证实际 GET/HEAD/Range 与日志查询参数策略。[候选验收](../../evidence/native-media-backend-acceptance.md#最新候选与普通网页进展2026-11-30) · [部署反代预检](../../evidence/2026-11-29-production-proxy-preflight.json)

@@ -5,6 +5,7 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, Header, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt, PositiveInt, StringConstraints
 
+from admin.media_artwork import with_artwork
 from admin.media_workflows_http import MediaAPIRoute, get_ready_runtime, media_response, request_context
 from admin.media_workflows_models import Body, Page, ReceiptView, Revision
 from admin.routes_base import get_admin_user
@@ -229,6 +230,8 @@ class CatalogTitle(BaseModel):
     overview: str | None = None
     poster_path: str | None = None
     backdrop_path: str | None = None
+    poster_url: str | None = Field(None, description="poster_path served as a local /poster_cache/ URL, or the TMDB image URL when the cache is unavailable")
+    backdrop_url: str | None = Field(None, description="backdrop_path, served the same way as poster_url")
     vote_average: float | None = None
     status: str | None = None
     in_production: bool | None = None
@@ -319,6 +322,7 @@ async def confirm_analysis(request: Request, analysis_id: Identifier, body: Revi
 
 @router.get("/catalog/search", response_model=ApiResponse[Page[CatalogTitle]])
 async def search_catalog(
+    request: Request,
     user: Admin,
     commands: Commands,
     query: Annotated[str, Query(min_length=1, max_length=200)],
@@ -328,11 +332,12 @@ async def search_catalog(
     if not query.strip():
         raise MediaWorkflowError("VALIDATION_ERROR", "TMDB 查询标题不能为空")
     items = await commands.catalog.search(media_type, query.strip(), year)
-    return media_response({"items": items, "next_cursor": None, "total": None})
+    return media_response({"items": await with_artwork(request, items, keep_paths=True), "next_cursor": None, "total": None})
 
 
 @router.get("/catalog/{media_type}/{tmdb_id}", response_model=ApiResponse[CatalogTitle | CatalogSeason])
 async def catalog_detail(
+    request: Request,
     user: Admin,
     commands: Commands,
     media_type: MediaType,
@@ -343,4 +348,5 @@ async def catalog_detail(
         if media_type != "tv":
             raise MediaWorkflowError("VALIDATION_ERROR", "仅剧集可以查询季集详情")
         return media_response(await commands.catalog.season(tmdb_id, season))
-    return media_response(await commands.catalog.details(media_type, tmdb_id))
+    detail = await commands.catalog.details(media_type, tmdb_id)
+    return media_response((await with_artwork(request, [detail], keep_paths=True))[0])

@@ -10,9 +10,9 @@ import pytest
 from services.media_workflows.migrations import SCRIPTS
 
 pytestmark = pytest.mark.asyncio
-# Every registered script is applied in order; the newest one is the single-source cleanup.
+# Every registered script is applied in order; the newest one adds subscription artwork.
 LATEST = len(SCRIPTS)
-assert SCRIPTS[-1] == "018_single_source.sql"
+assert SCRIPTS[-1] == "019_subscription_artwork.sql"
 
 
 async def test_v10_accounts_choose_first_verified_account_within_each_provider(tmp_path, monkeypatch):
@@ -377,3 +377,31 @@ async def test_backup_retains_a_committed_snapshot_during_wal_append(tmp_path, m
 
     with closing(sqlite3.connect(backup)) as snapshot:
         assert snapshot.execute("SELECT queue_paused FROM mw_runtime_control").fetchone() == (1,)
+
+
+async def test_v19_existing_subscriptions_start_without_artwork_and_reject_foreign_values(tmp_path, monkeypatch):
+    from services.media_workflows import migrations
+
+    path = tmp_path / "artwork.db"
+    with monkeypatch.context() as old:
+        old.setattr(migrations, "SCRIPTS", migrations.SCRIPTS[:18])
+        await migrations.apply_migrations(path)
+        with closing(sqlite3.connect(path)) as conn:
+            conn.execute(
+                "INSERT INTO mw_bindings(binding_id,provider_id,principal_digest,credential_ref,state,created_at_ms) "
+                "VALUES ('binding','pan115','principal','env','verified',0)"
+            )
+            conn.execute(
+                """INSERT INTO mw_subscriptions(subscription_id,owner_key,created_by,created_origin,media_type,tmdb_id,title,
+                       binding_id,target_root_id,selection_json,policy_json,lifecycle,completion,created_at_ms,updated_at_ms)
+                   VALUES ('sub','library:default','admin:test','admin_api','tv',99,'Show','binding','root','{}','{}','active','unknown',0,0)"""
+            )
+            conn.commit()
+    assert (await migrations.apply_migrations(path)).applied == (19,)
+    with closing(sqlite3.connect(path)) as conn:
+        assert conn.execute("SELECT poster_path,backdrop_path,year FROM mw_subscriptions").fetchall() == [(None, None, None)]
+        conn.execute("UPDATE mw_subscriptions SET poster_path='/poster.jpg',backdrop_path='/backdrop.jpg',year=2024")
+        for column, value in (("poster_path", "https://image.example/poster.jpg"), ("backdrop_path", "backdrop.jpg"), ("year", 99999)):
+            with pytest.raises(sqlite3.IntegrityError):
+                conn.execute(f"UPDATE mw_subscriptions SET {column}=?", (value,))
+        assert conn.execute("SELECT poster_path,backdrop_path,year FROM mw_subscriptions").fetchall() == [("/poster.jpg", "/backdrop.jpg", 2024)]

@@ -40,6 +40,7 @@ from services.media_workflows.season_mappings import release_mappings
 from services.media_workflows.stores.analysis import AnalysisStore
 from services.media_workflows.stores.jobs import JobStore
 from services.media_workflows.stores.subscriptions import SubscriptionStore, json_value
+from services.media_workflows.subscriptions.artwork import artwork, artwork_year
 from services.media_workflows.subscriptions.inventory import InventoryStore, plan_inventory
 
 if TYPE_CHECKING:
@@ -307,6 +308,7 @@ class SubscriptionPipeline(SubscriptionFinalize):
         run.inventory = await self.inventory.inspect(run.inventory_item, drive=self.drive, required=run.wanted)
         if "metadata" not in run.steps:
             await self._save(execution, "metadata", run.metadata)
+            await self._record_artwork(execution, item["subscription_id"], run.metadata)
         run.query, _ = self._query(item, run.args, run.metadata, run.config)
         library = await self.library.prepare(execution, item, run.metadata, run.query, phase="inventory_library", files=run.inventory.satisfying)
         if isinstance(library, JobOutcome):
@@ -406,6 +408,14 @@ class SubscriptionPipeline(SubscriptionFinalize):
         key = attempt_phase(execution, phase) if phase not in {"metadata", "upgrade_inventory"} else phase
         await self.jobs.checkpoint(execution.claim, key, {"state": state, "attempt_no": execution.claim.attempt_no, **value})
 
+    async def _record_artwork(self, execution: JobExecution, subscription_id: str, metadata: dict) -> None:
+        art = metadata.get("artwork") or {}
+        async with self.db.transaction() as tx:
+            await self.jobs.assert_fence(tx, execution.claim)
+            await self.store.record_artwork_in(
+                tx, subscription_id, poster_path=art.get("poster_path"), backdrop_path=art.get("backdrop_path"), year=artwork_year(metadata.get("year"))
+            )
+
     async def _metadata(self, item: dict) -> dict:
         from services.media_workflows.library.matcher import canonical_media, catalog_season_years, catalog_titles
 
@@ -430,6 +440,7 @@ class SubscriptionPipeline(SubscriptionFinalize):
                 "season_names": [],
                 "aliases": catalog_titles(details),
                 "canonical": canonical,
+                "artwork": artwork(details),
             }
         selection = item["selection"]
         season_rows = details.get("seasons")
@@ -466,6 +477,7 @@ class SubscriptionPipeline(SubscriptionFinalize):
             "season_years": season_years,
             "aliases": catalog_titles(details),
             "canonical": {**canonical, "season_years": season_years},
+            "artwork": artwork(details),
         }
 
     def _query(self, item: dict, args: dict, metadata: dict, config: MediaConfig) -> tuple[SearchQuery, CandidatePolicy]:
