@@ -83,6 +83,7 @@ export default mergeConfig(
           'src/features/subscriptions/qualityPolicy.ts',
           'src/features/subscriptions/selection.ts',
           'src/features/subscriptions/store.ts',
+          'src/features/subscriptions/subscriptionForm.ts',
           'src/features/subscriptions/SubscriptionsPage.vue',
           'src/features/subscriptions/subscriptionView.ts',
           'src/features/tasks/api.ts',
