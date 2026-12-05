@@ -25,7 +25,7 @@ const tasks = { job: vi.fn() }
 vi.mock('@/features/tasks/api', () => ({ useTasksApi: () => tasks }))
 
 const cached: Record<string, SubscriptionView> = {}
-const store = { find: vi.fn((id: string) => cached[id]), prefetch: vi.fn() }
+const store = { find: vi.fn((id: string) => cached[id]), preload: vi.fn() }
 vi.mock('@/features/subscriptions/store', () => ({ useSubscriptionsStore: () => store }))
 
 const { default: BatchRunDrawer } =
@@ -83,7 +83,7 @@ describe('运行全部的结果抽屉', () => {
     ])
     expect(rows[1].text()).toContain('sub_zz')
     expect(rows[1].text()).toContain('订阅已不在启用状态')
-    expect(store.prefetch).toHaveBeenCalledWith(['sub_zz'])
+    expect(store.preload).toHaveBeenCalledWith(['sub_zz'])
     expect(w.find('[data-test="batch-counts"]').text()).toBe(
       '新建 1 · 复用 0 · 跳过 1 · 失败 0 · 处理中 0',
     )

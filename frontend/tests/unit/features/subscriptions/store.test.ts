@@ -418,7 +418,7 @@ describe('写操作', () => {
   it('预读：批量结果里没缓存的订阅补读名称，已有的不读；列表已读完时符合筛选的插进列表', async () => {
     const store = await withList()
     serveGets({ sub_z: makeSubscription({ subscription_id: 'sub_z', title: '黑袍纠察队' }) })
-    store.prefetch(['sub_a', 'sub_z'])
+    store.preload(['sub_a', 'sub_z'])
     await vi.advanceTimersByTimeAsync(300)
     expect(net.get.mock.calls.map(([id]) => id)).toEqual(['sub_z'])
     expect(store.find('sub_z')?.title).toBe('黑袍纠察队')

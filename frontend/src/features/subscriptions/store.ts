@@ -262,27 +262,27 @@ export const useSubscriptionsStore = defineStore('subscriptions', () => {
   }
 
   /** 只补读列表上的、打开着详情的，和落在已加载范围里、还没见过的 */
-  function queueRefetch(id: string): void {
+  function queueReload(id: string): void {
     const shown = order.value.includes(id) || watched.has(id)
     if (!shown && !(listLoaded.value && !(id in byId.value) && withinLoaded(id))) return
     refetchIds.add(id)
-    flushTimer ??= setTimeout(flushRefetch, REFETCH_FLUSH_MS)
+    flushTimer ??= setTimeout(flushReloads, REFETCH_FLUSH_MS)
   }
 
   /** 预读名称（批量运行结果里列表没加载到的订阅）：没缓存的才读，走补读队列 */
-  function prefetch(ids: readonly string[]): void {
+  function preload(ids: readonly string[]): void {
     for (const id of ids) if (!(id in byId.value)) refetchIds.add(id)
-    if (refetchIds.size > 0) flushTimer ??= setTimeout(flushRefetch, REFETCH_FLUSH_MS)
+    if (refetchIds.size > 0) flushTimer ??= setTimeout(flushReloads, REFETCH_FLUSH_MS)
   }
 
-  function flushRefetch(): void {
+  function flushReloads(): void {
     flushTimer = null
     const ids = [...refetchIds].slice(0, MAX_DETAIL_FETCH)
     for (const id of ids) {
       refetchIds.delete(id)
       void refresh(id).catch(warnRefresh(id))
     }
-    if (refetchIds.size > 0) flushTimer = setTimeout(flushRefetch, REFETCH_FLUSH_MS)
+    if (refetchIds.size > 0) flushTimer = setTimeout(flushReloads, REFETCH_FLUSH_MS)
   }
 
   function bump(id: string): void {
@@ -305,7 +305,7 @@ export const useSubscriptionsStore = defineStore('subscriptions', () => {
     if (typeof payload.revision !== 'number') {
       // 一轮运行结束：进度、上次结果、下次运行都变了
       bump(id)
-      queueRefetch(id)
+      queueReload(id)
       return
     }
     if (!gate.accept(id, payload.revision)) return
@@ -316,7 +316,7 @@ export const useSubscriptionsStore = defineStore('subscriptions', () => {
         typeof state === 'string' && LIFECYCLES.has(state) ? (state as Lifecycle) : known.lifecycle
       place({ ...known, lifecycle, revision: payload.revision })
     }
-    queueRefetch(id)
+    queueReload(id)
   }
 
   function applyJobEvent(event: MediaEvent, id: string): void {
@@ -332,7 +332,7 @@ export const useSubscriptionsStore = defineStore('subscriptions', () => {
         byId.value[id] = { ...known, latest_job_id: jobId, latest_job_state: state }
       }
       // 新的一轮、结束了，或者不是已知的最新一轮：补读，拿上次运行、进度和真正的最新一轮
-      if (event.event_type === 'job.created' || finished || !latest) queueRefetch(id)
+      if (event.event_type === 'job.created' || finished || !latest) queueReload(id)
     }
     if (finished) bump(id)
   }
@@ -362,7 +362,7 @@ export const useSubscriptionsStore = defineStore('subscriptions', () => {
     const active = Object.values(byId.value).filter(
       (sub) => sub.latest_job_state && !isTerminal(sub.latest_job_state),
     )
-    for (const sub of active.slice(0, MAX_DETAIL_FETCH)) queueRefetch(sub.subscription_id)
+    for (const sub of active.slice(0, MAX_DETAIL_FETCH)) queueReload(sub.subscription_id)
   }
 
   /** 没有列表时拿事件游标：读一页列表（列表响应带 event_cursor） */
@@ -471,7 +471,7 @@ export const useSubscriptionsStore = defineStore('subscriptions', () => {
   function applyRevision(id: string, revision: number): void {
     const known = byId.value[id]
     if (known && gate.accept(id, revision)) place({ ...known, revision })
-    queueRefetch(id)
+    queueReload(id)
   }
 
   /** 回执里的任务就是这个订阅的最新一轮（立即运行、重找都是 subscription.run） */
@@ -480,7 +480,7 @@ export const useSubscriptionsStore = defineStore('subscriptions', () => {
     if (known && jobGate.accept(receipt.job_id, receipt.revision)) {
       byId.value[id] = { ...known, latest_job_id: receipt.job_id, latest_job_state: receipt.state }
     }
-    queueRefetch(id)
+    queueReload(id)
   }
 
   const title = (sub: SubscriptionView) => subscriptionTitle(sub)
@@ -540,7 +540,7 @@ export const useSubscriptionsStore = defineStore('subscriptions', () => {
       if (known && gate.accept(item.subscription_id, item.revision)) {
         place({ ...known, lifecycle: BATCH_LIFECYCLE[action], revision: item.revision })
       }
-      queueRefetch(item.subscription_id)
+      queueReload(item.subscription_id)
     }
     return result.items
   }
@@ -631,7 +631,7 @@ export const useSubscriptionsStore = defineStore('subscriptions', () => {
     openDetail,
     closeDetail,
     refresh,
-    prefetch,
+    preload,
     create,
     run,
     pause: lifecycleAction('pause'),

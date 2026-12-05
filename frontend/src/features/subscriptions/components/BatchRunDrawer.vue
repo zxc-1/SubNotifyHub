@@ -90,7 +90,7 @@ async function load(append: boolean): Promise<void> {
       nextCursor.value = cursor
     }
     const missing = items.value.map((i) => i.subscription_id).filter((sid) => !store.find(sid))
-    if (missing.length > 0) store.prefetch([...new Set(missing)])
+    if (missing.length > 0) store.preload([...new Set(missing)])
   } catch (err) {
     if (controller === request && !(err instanceof AbortError)) error.value = err
   } finally {

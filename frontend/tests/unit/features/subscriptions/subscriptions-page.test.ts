@@ -75,7 +75,7 @@ const subs = {
   batch: vi.fn(),
   runAll: vi.fn(),
   find: vi.fn(),
-  prefetch: vi.fn(),
+  preload: vi.fn(),
   intentFor: vi.fn(),
   dismissIntent: vi.fn(),
 }

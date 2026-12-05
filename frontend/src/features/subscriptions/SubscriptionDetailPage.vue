@@ -189,7 +189,7 @@ function onRefetched(receipt: ReceiptView): void {
   refetchOpen.value = false
   toastReceipt(toast, '重找', 'run', receipt, openJob)
 }
-function openJobFromRefetch(jobId: string): void {
+function openRefetchJob(jobId: string): void {
   refetchOpen.value = false
   openJob(jobId)
 }
@@ -614,7 +614,7 @@ onBeforeUnmount(() => {
       :seasons="refetchSeasons"
       @close="refetchOpen = false"
       @done="onRefetched"
-      @open-job="openJobFromRefetch"
+      @open-job="openRefetchJob"
     />
     <JobDrawer :job-id="selectedJob" :now="now" @close="closeJob" />
   </main>
