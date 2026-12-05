@@ -8,10 +8,12 @@
 // 新建时跟随默认的不发、自定义的发整组；编辑时只发改了的分组，切回默认发 null，自定义发整组。
 // 不可继承的（生成 STRM、继续追更、追齐后暂停、整理）直接发值。
 import { codeTitle } from '@/api/media/errors'
+import { bytesLabel } from '@/features/media/byteSize'
 import type { ToggleItem } from '@/features/media/components/OrderedToggleList.vue'
 import type { TriValue } from '@/features/media/components/TriState.vue'
 import type {
   PolicyChanges,
+  FeatureView,
   StrmProfileView,
   SubscriptionCreateBody,
   SubscriptionDefaultsView,
@@ -104,6 +106,9 @@ const GROUP_PATHS = {
   postprocess: ['postprocess.emby_refresh', 'postprocess.notify'],
 } as const
 
+type GroupKey = keyof typeof GROUP_PATHS
+const GROUP_KEYS = Object.keys(GROUP_PATHS) as GroupKey[]
+
 const EMPTY_QUALITY: SubscriptionQuality = {
   min_resolution: null,
   excluded_keywords: [],
@@ -160,6 +165,77 @@ export function sourceItems(
     .map((id) => byId.get(id) ?? { id, available: false, reason: null })
   const rest = sources.filter((s) => !order.includes(s.id))
   return [...listed.map((s) => item(s, true)), ...rest.map((s) => item(s, false))]
+}
+
+/** 能力表的搜索来源（search_sources），去掉自选链接：它不参与排序，有自选链接时后端总把它放第一 */
+export function sourceOptions(raw: Record<string, FeatureView> | undefined): SourceOption[] {
+  return Object.entries(raw ?? {})
+    .filter(([id]) => id !== 'manual')
+    .map(([id, f]) => ({ id, available: f.available, reason: f.reason ?? null }))
+}
+
+/** 「常用」后缀：高码率片源常见的几种 */
+export const COMMON_EXTENSIONS: readonly string[] = ['.mkv', '.mp4', '.ts', '.m2ts', '.iso']
+
+export type PolicyGroup = GroupKey
+
+/** 跟随默认时写一句默认是什么；policy 是 /subscription-defaults 给的生效默认值 */
+export function defaultSummary(
+  group: PolicyGroup,
+  policy: SubscriptionPolicy,
+  sources: SourceOption[],
+): string {
+  switch (group) {
+    case 'quality': {
+      const q = policy.quality ?? EMPTY_QUALITY
+      return `最低 ${q.min_resolution ?? '不限'}，排除 ${(q.excluded_keywords ?? []).length} 项`
+    }
+    case 'files': {
+      const f = policy.file_filter
+      const parts = [
+        f?.extensions ? `${f.extensions.length} 种格式` : null,
+        typeof f?.min_bytes === 'number' ? `至少 ${bytesLabel(f.min_bytes)}` : null,
+        typeof f?.max_bytes === 'number' ? `至多 ${bytesLabel(f.max_bytes)}` : null,
+      ].filter(Boolean)
+      return parts.length > 0 ? parts.join('，') : '格式和大小都不限'
+    }
+    case 'sources': {
+      const order = policy.search_sources ?? null
+      if (order !== null && order.length === 0) return '不搜索'
+      const names = sourceItems(order, sources)
+        .filter((i) => i.enabled)
+        .map((i) => i.label)
+        .join('、')
+      return order === null ? `按全局：${names || '没有可用的来源'}` : names
+    }
+    case 'keywords': {
+      const words = policy.search_keywords ?? []
+      return words.length > 0 ? words.join('、') : '没有额外搜索词'
+    }
+    case 'rapid':
+      return policy.enable_rapid ? '开' : '关'
+    case 'validation': {
+      const v = policy.validation_budget
+      if (!v || Object.values(v).every((x) => x === null || x === undefined)) return '按全局'
+      const part = (value: number | null | undefined, text: (n: number) => string, name: string) =>
+        typeof value === 'number' ? text(value) : `${name}按全局`
+      return [
+        part(v.max_attempted, (n) => `最多试 ${n} 个`, '尝试数'),
+        part(v.max_valid_discovered, (n) => `找到 ${n} 个有效就停`, '有效数'),
+        part(v.interval_seconds, (n) => `间隔 ${n} 秒`, '间隔'),
+      ].join('，')
+    }
+    case 'space': {
+      const s = policy.space_guard
+      return s?.enabled
+        ? `剩余不到 ${bytesLabel(s.min_free_bytes ?? 0)} 时不转存`
+        : '不检查剩余空间'
+    }
+    case 'postprocess': {
+      const p = policy.postprocess
+      return `${p?.emby_refresh ? '刷新 Emby' : '不刷新 Emby'}，${p?.notify ? '发通知' : '不发通知'}`
+    }
+  }
 }
 
 export function draftFromDefaults(ctx: FormContext): FormDraft {
@@ -234,9 +310,6 @@ export function draftFromSubscription(sub: SubscriptionView, ctx: FormContext): 
     postprocess: { mode: mode(GROUP_PATHS.postprocess), ...values.postprocess },
   }
 }
-
-type GroupKey = keyof typeof GROUP_PATHS
-const GROUP_KEYS = Object.keys(GROUP_PATHS) as GroupKey[]
 
 /** 一个分组要发的 policy 字段：跟随默认是 null，其余是整组的值 */
 function groupPolicy(draft: FormDraft, group: GroupKey): PolicyChanges {

@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import {
+  COMMON_EXTENSIONS,
   createBody,
+  defaultSummary,
   draftFromDefaults,
   draftFromSubscription,
   errorSections,
   patchBody,
+  sourceOptions,
   validateDraft,
   type FormContext,
 } from '@/features/subscriptions/subscriptionForm'
@@ -285,5 +288,44 @@ describe('后端报的字段错误对到表单分区', () => {
         { path: 'whatever', message: '' },
       ]),
     ).toEqual(['files', 'schedule', 'target', 'quality', 'selection', 'other'])
+  })
+})
+
+describe('跟随默认时写一句默认是什么', () => {
+  it('质量、文件、来源、关键词、秒传、验链、空间、完成后', () => {
+    const policy = makePolicy({
+      file_filter: { extensions: ['.mkv', '.mp4'], min_bytes: 2 ** 30, max_bytes: null },
+      validation_budget: { max_attempted: 20, max_valid_discovered: null, interval_seconds: 0.5 },
+      space_guard: { enabled: true, min_free_bytes: 10 * 2 ** 30 },
+    })
+    const s = (group: Parameters<typeof defaultSummary>[0]) =>
+      defaultSummary(group, policy, ctx.sources)
+    expect(s('quality')).toBe('最低 1080p，排除 0 项')
+    expect(s('files')).toBe('2 种格式，至少 1 GiB')
+    expect(s('sources')).toBe('按全局：TG 公开频道、盘搜')
+    expect(s('keywords')).toBe('没有额外搜索词')
+    expect(s('rapid')).toBe('关')
+    expect(s('validation')).toBe('最多试 20 个，有效数按全局，间隔 0.5 秒')
+    expect(s('space')).toBe('剩余不到 10 GiB 时不转存')
+    expect(s('postprocess')).toBe('刷新 Emby，不发通知')
+    expect(defaultSummary('sources', makePolicy({ search_sources: [] }), ctx.sources)).toBe(
+      '不搜索',
+    )
+    expect(defaultSummary('files', makePolicy(), ctx.sources)).toBe('格式和大小都不限')
+    expect(defaultSummary('validation', makePolicy(), ctx.sources)).toBe('按全局')
+  })
+
+  it('能力表的搜索来源去掉自选链接；常用后缀只取后端列表里有的', () => {
+    expect(
+      sourceOptions({
+        tg_public: { available: true, reason: null, actions: ['search'] },
+        manual: { available: true, reason: null, actions: [] },
+        re0: { available: false, reason: 'SEARCH_AUTH_REQUIRED', actions: [] },
+      }),
+    ).toEqual([
+      { id: 'tg_public', available: true, reason: null },
+      { id: 're0', available: false, reason: 'SEARCH_AUTH_REQUIRED' },
+    ])
+    expect(COMMON_EXTENSIONS).toContain('.mkv')
   })
 })

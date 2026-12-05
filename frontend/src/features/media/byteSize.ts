@@ -23,3 +23,9 @@ export function joinBytes(value: string, unit: ByteUnit): number | null | 'inval
   if (!Number.isFinite(n) || n < 0) return 'invalid'
   return Math.round(n * UNIT_BYTES[unit])
 }
+
+/** 给人看的字节数：10 GiB、512 MiB */
+export function bytesLabel(bytes: number): string {
+  const parts = splitBytes(bytes)
+  return `${parts.value} ${parts.unit}`
+}
