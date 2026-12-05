@@ -77,6 +77,7 @@ export default mergeConfig(
           'src/features/subscriptions/catalogView.ts',
           'src/features/subscriptions/components/BatchBar.vue',
           'src/features/subscriptions/components/BatchRunDrawer.vue',
+          'src/features/subscriptions/components/EditSubscription.vue',
           'src/features/subscriptions/components/EpisodeMatrix.vue',
           'src/features/subscriptions/components/ManualSources.vue',
           'src/features/subscriptions/components/NewSubscriptionDrawer.vue',

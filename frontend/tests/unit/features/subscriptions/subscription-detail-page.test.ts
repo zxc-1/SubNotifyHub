@@ -78,6 +78,9 @@ vi.mock('@/features/subscriptions/api', () => ({ useSubscriptionsApi: () => api 
 
 const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn(), warn: vi.fn() }
 vi.mock('@/composables/useToast', () => ({ useToast: () => toast }))
+const confirm = vi.fn()
+vi.mock('@/composables/useConfirm', () => ({ useConfirm: () => ({ confirm }) }))
+let editMounts = 0
 
 const { default: DetailPage } = await import('@/features/subscriptions/SubscriptionDetailPage.vue')
 const { ApiError } = await import('@/api/errors')
@@ -122,6 +125,15 @@ async function mountPage(url = '/admin/subscriptions/sub_1') {
           template:
             '<div data-test="sources">{{ sub.subscription_id }}:{{ reloadKey }}:{{ readOnly }}<button data-test="fake-source-job" @click="$emit(\'openJob\', \'job_v\')" /></div>',
         },
+        EditSubscription: {
+          props: ['sub', 'readOnly'],
+          emits: ['dirty'],
+          mounted() {
+            editMounts += 1
+          },
+          template:
+            '<div data-test="edit">{{ sub.subscription_id }}:{{ readOnly }}<button data-test="make-dirty" @click="$emit(\'dirty\', true)" /><button data-test="make-clean" @click="$emit(\'dirty\', false)" /></div>',
+        },
         SearchPreview: {
           props: ['sub', 'jobId', 'reloadKey', 'readOnly', 'starting', 'now'],
           emits: ['start', 'openJob'],
@@ -139,6 +151,8 @@ describe('订阅详情页', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
+    editMounts = 0
+    confirm.mockResolvedValue(true)
     for (const key of Object.keys(cache)) delete cache[key]
     for (const key of Object.keys(ticks)) delete ticks[key]
     intents.clear()
@@ -310,6 +324,63 @@ describe('订阅详情页', () => {
     await flushPromises()
     expect(toast.warn).toHaveBeenLastCalledWith('搜索预览：订阅刚被别处改过，已经刷新，请再点一次')
     expect(router.currentRoute.value.query.search).toBe('job_t')
+  })
+
+  it('编辑标签：地址带 ?tab=edit；切到别的标签再回来编辑不重来；归档的没有编辑', async () => {
+    const w = await mountPage()
+    await w.find('[data-tab="edit"]').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.query.tab).toBe('edit')
+    expect(w.find('[data-test="edit"]').text()).toBe('sub_1:false')
+    await w.find('[data-tab="runs"]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-test="edit"]').isVisible()).toBe(false)
+    await w.find('[data-tab="edit"]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-test="edit"]').isVisible()).toBe(true)
+    expect(editMounts).toBe(1)
+    w.unmount()
+    wrapper = null
+    cache.sub_1 = makeSubscription({ lifecycle: 'archived' })
+    const v = await mountPage('/admin/subscriptions/sub_1?tab=edit')
+    expect(v.find('[data-tab="edit"]').exists()).toBe(false)
+    expect(v.find('[data-test="edit"]').exists()).toBe(false)
+    expect(v.find('[data-tab="items"]').classes()).toContain('is-active')
+  })
+
+  it('编辑里有没保存的修改：离开页面、换订阅都先确认，选留下就不走', async () => {
+    cache.sub_2 = makeSubscription({ subscription_id: 'sub_2' })
+    const w = await mountPage('/admin/subscriptions/sub_1?tab=edit')
+    await w.find('[data-test="make-dirty"]').trigger('click')
+    confirm.mockResolvedValueOnce(false)
+    await router.push('/admin/tasks')
+    await flushPromises()
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ danger: true }))
+    expect(router.currentRoute.value.path).toBe('/admin/subscriptions/sub_1')
+    confirm.mockResolvedValueOnce(false)
+    await router.push('/admin/subscriptions/sub_2')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/admin/subscriptions/sub_1')
+    // 只切标签不问
+    await router.push('/admin/subscriptions/sub_1?tab=runs')
+    await flushPromises()
+    expect(confirm).toHaveBeenCalledTimes(2)
+    await w.find('[data-test="make-clean"]').trigger('click')
+    await router.push('/admin/tasks')
+    await flushPromises()
+    expect(confirm).toHaveBeenCalledTimes(2)
+    expect(router.currentRoute.value.path).toBe('/admin/tasks')
+
+    // 页面卸载后不再拦
+    await router.push('/admin/subscriptions/sub_1?tab=edit')
+    await flushPromises()
+    await w.find('[data-test="make-dirty"]').trigger('click')
+    w.unmount()
+    wrapper = null
+    await router.push('/admin/tasks')
+    await flushPromises()
+    expect(confirm).toHaveBeenCalledTimes(2)
+    expect(router.currentRoute.value.path).toBe('/admin/tasks')
   })
 
   it('同一页换到另一个订阅：退订旧的、读新的季集', async () => {

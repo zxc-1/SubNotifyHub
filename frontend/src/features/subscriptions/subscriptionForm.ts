@@ -490,6 +490,39 @@ export function sectionOf(path: string): SectionKey {
   return TOP_SECTIONS[top] ?? 'other'
 }
 
+/** 分区的名字（版本冲突时列出别处改了哪些），顺序同编辑页从上到下 */
+export const SECTION_LABELS: Record<SectionKey, string> = {
+  name: '显示名称',
+  selection: '选集',
+  target: '存到哪',
+  strm: 'STRM',
+  schedule: '定时运行',
+  follow: '追新、暂停和整理',
+  quality: '质量',
+  files: '文件',
+  sources: '搜索来源',
+  keywords: '搜索关键词',
+  rapid: '秒传',
+  validation: '验链',
+  space: '剩余空间',
+  postprocess: '完成后',
+  other: '其他',
+}
+const SECTION_ORDER = Object.keys(SECTION_LABELS) as SectionKey[]
+
+/** patchBody 的结果落在哪些分区的名字，按编辑页的顺序 */
+export function changedSections(
+  patch: Omit<SubscriptionPatch, 'expected_revision'> | null,
+): string[] {
+  if (!patch) return []
+  const found = new Set<SectionKey>()
+  for (const key of Object.keys(patch)) {
+    if (key !== 'policy') found.add(sectionOf(key))
+    else for (const name of Object.keys(patch.policy ?? {})) found.add(sectionOf(`policy.${name}`))
+  }
+  return SECTION_ORDER.filter((s) => found.has(s)).map((s) => SECTION_LABELS[s])
+}
+
 /** 按出现顺序去重的分区 */
 export function errorSections(
   fields: ReadonlyArray<{ path: string; message?: string }>,

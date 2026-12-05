@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  changedSections,
   COMMON_EXTENSIONS,
   createBody,
   defaultSummary,
@@ -228,6 +229,35 @@ describe('编辑：只发改动', () => {
       selection: ALL_SEASONS,
       policy: { pause_when_complete: false, generate_strm: false },
     })
+  })
+})
+
+describe('版本冲突：别处改了哪些分区', () => {
+  it('按表单分区的名字列出来，顺序同表单；没改是空的', () => {
+    const base = draftFromSubscription(makeSubscription(), ctx)
+    const server = {
+      ...base,
+      display_name: '老白',
+      schedule: { ...base.schedule, cron: '0 3 * * *' },
+      strm_profile_id: 'profile_2',
+      pause_when_complete: false,
+      quality: { ...base.quality, mode: 'custom' as const },
+      rapid: 'off' as const,
+    }
+    const patch = patchBody(server, base, {
+      selection: { mode: 'explicit', seasons: [1], include_specials: false },
+      baseSelection: ALL_SEASONS,
+    })
+    expect(changedSections(patch)).toEqual([
+      '显示名称',
+      '选集',
+      'STRM',
+      '定时运行',
+      '追新、暂停和整理',
+      '质量',
+      '秒传',
+    ])
+    expect(changedSections(null)).toEqual([])
   })
 })
 

@@ -1,11 +1,13 @@
 <script setup lang="ts">
 // features/subscriptions/SubscriptionDetailPage.vue —— 订阅详情 /admin/subscriptions/:id（设计 6.2）
 // 顶部（SubscriptionHero）和动作；标签页：季集（电影是保存情况）、运行记录（点开用任务中心的详情抽屉，地址带 ?job=）、
-// 自选来源、搜索预览（发起的搜索任务 ID 放在地址里 ?search=，刷新后还能看到这次的结果）。
+// 自选来源、搜索预览（发起的搜索任务 ID 放在地址里 ?search=，刷新后还能看到这次的结果）、编辑（归档的没有）。
+// 编辑打开过就一直挂着（只是藏起来），切标签草稿不丢；有没保存的修改时离开页面或换订阅先确认，只切标签不问。
 // 进页面时订阅事件；订阅类任务结束（store.changeTick 变了）就重读季集和运行记录。
 // 写操作：版本冲突时 store 已经重读，提示再点一次；结果未知时显示「用同一个请求再试」；429 按 Retry-After 倒计时。
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useConfirm } from '@/composables/useConfirm'
 import ErrorCard from '@/components/ErrorCard.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import Icon from '@/components/Icon.vue'
@@ -25,6 +27,7 @@ import { useMediaCapabilities } from '@/stores/mediaCapabilities'
 import type { CatalogSeasonSummary, ReceiptView, SubscriptionItemView } from '@/types/media'
 import { formatDateTime } from '@/utils/format'
 import { useSubscriptionsApi } from './api'
+import EditSubscription from './components/EditSubscription.vue'
 import EpisodeMatrix from './components/EpisodeMatrix.vue'
 import ManualSources from './components/ManualSources.vue'
 import RunHistory from './components/RunHistory.vue'
@@ -34,7 +37,7 @@ import { subKey, useSubscriptionsStore } from './store'
 import { cellState } from './subscriptionView'
 import './subscriptions.css'
 
-type Tab = 'items' | 'runs' | 'sources' | 'search'
+type Tab = 'items' | 'runs' | 'sources' | 'search' | 'edit'
 type Action = 'run' | 'pause' | 'resume' | 'search'
 
 const ITEMS_PAGE = 200
@@ -47,7 +50,7 @@ const ACTION_LABEL: Record<Action, string> = {
   resume: '恢复',
   search: '搜索预览',
 }
-const TABS: readonly Tab[] = ['runs', 'sources', 'search']
+const TABS: readonly Tab[] = ['runs', 'sources', 'search', 'edit']
 
 const caps = useMediaCapabilities()
 const store = useSubscriptionsStore()
@@ -55,6 +58,7 @@ const api = useSubscriptionsApi()
 const route = useRoute()
 const router = useRouter()
 const toast = useToast()
+const { confirm } = useConfirm()
 
 const ready = computed(() => caps.available && caps.feature('subscriptions').available)
 const readOnly = computed(() => caps.subscriptionBackend === 'mediahelp')
@@ -67,7 +71,8 @@ const archived = computed(() => sub.value?.lifecycle === 'archived')
 
 const tab = computed<Tab>(() => {
   const value = route.query.tab
-  return TABS.find((t) => t === value) ?? 'items'
+  const found = TABS.find((t) => t === value) ?? 'items'
+  return found === 'edit' && archived.value ? 'items' : found
 })
 function setTab(next: Tab): void {
   const query = { ...route.query }
@@ -199,6 +204,38 @@ watch(
   { immediate: true },
 )
 
+// ---- 编辑 ----
+const editOpened = ref(false)
+const editDirty = ref(false)
+watch(
+  [tab, id] as const,
+  ([current, nextId], previous) => {
+    if (previous && previous[1] !== nextId) {
+      editOpened.value = false
+      editDirty.value = false
+    }
+    if (current === 'edit') editOpened.value = true
+  },
+  { immediate: true },
+)
+const removeLeaveGuard = router.beforeEach(async (to, from) => {
+  // 只改查询参数（切标签、开任务详情）不算离开
+  if (!editDirty.value || to.path === from.path) return true
+  return confirm({
+    title: '有没保存的修改',
+    message: '编辑里改的内容还没保存，离开就丢掉了。',
+    okText: '丢掉修改，离开',
+    cancelText: '留下',
+    danger: true,
+  })
+})
+function onBeforeUnload(event: BeforeUnloadEvent): void {
+  if (!editDirty.value) return
+  event.preventDefault()
+  event.returnValue = ''
+}
+window.addEventListener('beforeunload', onBeforeUnload)
+
 const reloadKey = computed(() => store.changeTick(id.value))
 watch(reloadKey, () => {
   if (state.value === 'ready') void loadItems(id.value)
@@ -257,6 +294,8 @@ onMounted(() => {
   clock = setInterval(() => (now.value = Date.now()), CLOCK_TICK_MS)
 })
 onBeforeUnmount(() => {
+  removeLeaveGuard()
+  window.removeEventListener('beforeunload', onBeforeUnload)
   itemsController?.abort('closed')
   if (clock !== null) clearInterval(clock)
   release()
@@ -398,6 +437,17 @@ onBeforeUnmount(() => {
           >
             搜索预览
           </button>
+          <button
+            v-if="!archived"
+            type="button"
+            role="tab"
+            data-tab="edit"
+            :class="{ 'is-active': tab === 'edit' }"
+            :aria-selected="tab === 'edit'"
+            @click="setTab('edit')"
+          >
+            编辑<span v-if="editDirty" class="subs-tab-dot" aria-label="有没保存的修改" />
+          </button>
         </nav>
 
         <section v-if="tab === 'items'" class="subs-panel" role="tabpanel">
@@ -442,7 +492,7 @@ onBeforeUnmount(() => {
             @open-job="openJob"
           />
         </section>
-        <section v-else class="subs-panel" role="tabpanel">
+        <section v-else-if="tab === 'search'" class="subs-panel" role="tabpanel">
           <SearchPreview
             :sub="sub"
             :job-id="searchJob"
@@ -452,6 +502,19 @@ onBeforeUnmount(() => {
             :now="now"
             @start="act('search')"
             @open-job="openJob"
+          />
+        </section>
+        <section
+          v-if="editOpened && !archived"
+          v-show="tab === 'edit'"
+          class="subs-panel"
+          role="tabpanel"
+        >
+          <EditSubscription
+            :key="id"
+            :sub="sub"
+            :read-only="readOnly"
+            @dirty="editDirty = $event"
           />
         </section>
       </template>
