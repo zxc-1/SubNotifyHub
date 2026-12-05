@@ -25,6 +25,9 @@ def test_no_scattered_fetch_in_active_spa_sources() -> None:
     allowed = {
         Path("frontend/src/api/client.ts"),
         Path("frontend/src/features/auth/api.ts"),
+        # The native media event stream reads a text/event-stream body and the handshake status
+        # (409 EVENT_CURSOR_EXPIRED / 401 / 503), which neither the JSON client nor EventSource exposes.
+        Path("frontend/src/api/media/events.ts"),
     }
 
     source_files = _active_spa_source_files()

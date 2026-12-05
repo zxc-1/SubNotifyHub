@@ -329,7 +329,7 @@ export const useTasksStore = defineStore('tasks', () => {
       // 调度台上的任务结束由 place 通知历史表；不在调度台上的看事件类型
       if (event.event_type === 'job.finished') finishedTick.value += 1
       // 没在调度台上、又已经完成的任务不用补读
-      if (state === null || jobState(state).lane !== 'done') queueRefetch(id)
+      if (state === null || jobState(state).lane !== 'done') queueReload(id)
       if (state !== null && jobState(state).lane === 'queued') refreshQueueSoon()
       return true
     }
@@ -340,7 +340,7 @@ export const useTasksStore = defineStore('tasks', () => {
     if (typeof event.created_at === 'string') next.updated_at = event.created_at
     place(next)
     const stateChanged = next.state !== known.state || event.event_type === 'job.finished'
-    if (stateChanged) queueRefetch(id)
+    if (stateChanged) queueReload(id)
     return stateChanged
   }
 
@@ -371,12 +371,12 @@ export const useTasksStore = defineStore('tasks', () => {
     }
   }
 
-  function queueRefetch(id: string): void {
+  function queueReload(id: string): void {
     refetchIds.add(id)
-    later('refetch', REFETCH_FLUSH_MS, flushRefetch)
+    later('refetch', REFETCH_FLUSH_MS, flushReloads)
   }
 
-  function flushRefetch(): void {
+  function flushReloads(): void {
     const ids = [...refetchIds]
     refetchIds.clear()
     if (ids.length > MAX_DETAIL_FETCH) void loadBoard()
