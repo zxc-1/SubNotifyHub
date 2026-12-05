@@ -2,9 +2,9 @@
 
 - 日期：2026-12-04
 - 状态：第 11 节的 6 项已于 2026-12-04 确认。P0 实施计划见 `docs/superpowers/plans/2026-12-04-native-media-frontend-p0.md`。
-- 后端依据都在 Codex 工作树 `/Users/dala/.codex/worktrees/fdcc/SubNotifyHub`（分支 `codex/native-media-backend`，未提交）：
+- 后端依据都在 Codex 工作树 `/Users/dala/.codex/worktrees/fdcc/SubNotifyHub`（分支 `codex/native-media-backend`，12-05 已提交，草稿 PR #344）：
   - API 规格 `docs/superpowers/specs/2026-11-28-native-media-backend-api.md`，前端交接看 §1、§8、§9。主仓同名文件是 11-28 原稿，已过时。
-  - 运行手册 `docs/runbooks/native-media-backend.md` 的「Claude 前端交接」。
+  - 运行手册 `docs/superpowers/runbooks/native-media-backend.md` 的「Claude 前端交接」（12-05 从 `docs/runbooks/` 挪过来）。
   - 控件矩阵 `docs/evidence/2026-12-03-{subscription,config-center,directory}-full-surface.md`、`2026-12-03-subscription-tmdb-audit.md`、`2026-12-03-media-maintenance.md`。
   - 合同快照 `docs/contracts/native-media-backend-v1.openapi.json`：12-03 导出，176 条路径、211 个操作。代码里又多了约 11 个接口（life-monitor、strm-conversion 等），需要重导。
 - 后端还在改（`docs/superpowers/plans/2026-12-04-backend-complete-reaudit.md`）。本文按已定决定改完之后的接口来写，和现状不同的地方都标了出来。
