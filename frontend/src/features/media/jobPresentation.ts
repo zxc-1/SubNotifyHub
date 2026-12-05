@@ -136,7 +136,12 @@ export function resultStages(job: JobView): ResultStage[] {
     unknown_operations: unknown,
   } = job.effects
   return [
-    { key: 'accepted', label: '受理', state: 'done', detail: jobState(job.state).label },
+    {
+      key: 'accepted',
+      label: '受理',
+      state: acceptedStage(job.state),
+      detail: jobState(job.state).label,
+    },
     {
       key: 'saved',
       label: '保存',
@@ -148,6 +153,16 @@ export function resultStages(job: JobView): ResultStage[] {
     { key: 'refresh', label: '刷新', ...deliveryStage(job.postprocess.emby_refresh, '已请求刷新') },
     { key: 'notify', label: '通知', ...deliveryStage(job.postprocess.notify, '已发送') },
   ]
+}
+
+/** 「受理」格写的是任务状态，颜色也跟着任务状态：失败标红、待核实和部分完成标黄，不一律标成完成 */
+function acceptedStage(state: string): StageState {
+  const view = jobState(state)
+  if (view.tone === 'success') return 'done'
+  if (view.tone === 'danger') return 'failed'
+  if (view.tone === 'warning') return state === 'partial_success' ? 'partial' : 'unknown'
+  if (view.tone === 'info') return 'active'
+  return view.lane === 'queued' ? 'pending' : 'none'
 }
 
 function countStage(

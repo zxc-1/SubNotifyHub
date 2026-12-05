@@ -155,6 +155,18 @@ describe('resultStages', () => {
     expect(stages.find((s) => s.key === 'refresh')).toMatchObject({ state: 'none' })
   })
 
+  it('「受理」格写任务状态，颜色跟着状态走：失败不标成完成的绿色', () => {
+    const accepted = (state: string) =>
+      resultStages(job({ state })).find((s) => s.key === 'accepted')
+    expect(accepted('failed')).toMatchObject({ state: 'failed', detail: '失败' })
+    expect(accepted('succeeded')).toMatchObject({ state: 'done', detail: '完成' })
+    expect(accepted('running')).toMatchObject({ state: 'active', detail: '进行中' })
+    expect(accepted('queued')).toMatchObject({ state: 'pending', detail: '排队中' })
+    expect(accepted('waiting_review')).toMatchObject({ state: 'unknown', detail: '待人工确认' })
+    expect(accepted('partial_success')).toMatchObject({ state: 'partial', detail: '部分完成' })
+    expect(accepted('cancelled')).toMatchObject({ state: 'none', detail: '已取消' })
+  })
+
   it('进行中时还没结果的环节显示进行中，结束后没有产出的显示无', () => {
     const running = resultStages(job({ state: 'running' }))
     expect(running.find((s) => s.key === 'saved')?.state).toBe('active')
