@@ -61,13 +61,18 @@ export interface Fact {
 }
 
 /**
- * 调度条（/health）。worker.active 是后端的 worker 循环数，执行中写成「正在跑的任务 / worker 数」；
+ * 调度条（/health）。执行中写成「正在跑的任务 / 同时执行数」，同时执行数取任务设置里的
+ * worker_concurrency（由调用方读好传进来）；没读到就只写正在跑的个数。不用 health.worker.active：
+ * 那是 worker 循环数，比同时执行数多一个（专门留给取消、核实），设成 1 时会写成「1 / 2」。
  * 过期租约、待核实大于 0 时标警告色。
  */
-export function schedulerFacts(health: HealthView, now: number = Date.now()): Fact[] {
+export function schedulerFacts(
+  health: HealthView,
+  now: number = Date.now(),
+  capacity: number | null = null,
+): Fact[] {
   const counts = health.job_counts
   const running = counts.running ?? 0
-  const workers = typeof health.worker.active === 'number' ? health.worker.active : null
   const queued = (counts.queued ?? 0) + (counts.waiting_retry ?? 0)
   const oldest = Date.parse(health.oldest_queued_at ?? '')
   const tick = Date.parse(health.scheduler_last_tick_at ?? '')
@@ -76,7 +81,7 @@ export function schedulerFacts(health: HealthView, now: number = Date.now()): Fa
     {
       key: 'running',
       label: '执行中',
-      value: workers === null ? String(running) : `${running} / ${workers}`,
+      value: capacity === null ? String(running) : `${running} / ${capacity}`,
       tone: running > 0 ? 'info' : 'neutral',
     },
     { key: 'queued', label: '排队', value: String(queued), tone: 'neutral' },

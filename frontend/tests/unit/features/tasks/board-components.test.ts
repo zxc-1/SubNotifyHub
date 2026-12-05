@@ -144,6 +144,12 @@ describe('SchedulerBar', () => {
     expect(wrapper.emitted('cleanup')).toHaveLength(1)
   })
 
+  it('执行中写「正在跑的 / 任务设置里的同时执行数」', () => {
+    const health = makeHealth({ job_counts: { running: 1 }, worker: { active: 2 } })
+    const wrapper = mount(SchedulerBar, { props: { health, now: NOW, capacity: 1 } })
+    expect(wrapper.find('[data-fact="running"] dd').text()).toBe('1 / 1')
+  })
+
   it('暂停开关、清理被限流时倒计时，到点前点不了', () => {
     startCooldown(writeKey.queue, 4)
     startCooldown(writeKey.cleanup(ZOMBIE_STALE_MINUTES), 9)

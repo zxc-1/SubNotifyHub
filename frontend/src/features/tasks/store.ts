@@ -5,6 +5,7 @@
 //   之后靠事件流按 revision 合并；状态变了或任务结束再补读详情，拿到新的 actions、result、effects。
 // - 秒传、去重：/task-center/{engine} 第一页；/ws 有推送时防抖重读。
 // - 调度条：/health；queue.updated 直接更新暂停状态，任务状态变化后防抖重读。
+//   执行中的上限是 /config 里的同时执行数，整表重读时一起读。
 // - 事件流降级（连续三次连不上）时，每 2 秒补读一次进行中的任务，恢复后停。
 import { defineStore } from 'pinia'
 import { computed, reactive, ref } from 'vue'
@@ -104,6 +105,8 @@ export const useTasksStore = defineStore('tasks', () => {
   const jobs = ref<Record<string, JobView>>({})
   const health = ref<HealthView | null>(null)
   const healthError = ref<unknown>(null)
+  /** 任务设置里的同时执行数（worker_concurrency）；调度条执行中的上限，没读到为 null */
+  const capacity = ref<number | null>(null)
   const loads = ref(0)
   const loaded = ref(false)
   const error = ref<unknown>(null)
@@ -214,7 +217,12 @@ export const useTasksStore = defineStore('tasks', () => {
     cancelLater('queue')
     loads.value += 1
     clock.value = Date.now()
-    const side = Promise.all([loadHealth(), loadEngine('rapid'), loadEngine('dedup')])
+    const side = Promise.all([
+      loadHealth(),
+      loadCapacity(),
+      loadEngine('rapid'),
+      loadEngine('dedup'),
+    ])
     try {
       const pages = await Promise.all(BOARD_QUERIES.map((query) => net.jobs(query)))
       replaceBoard(
@@ -239,6 +247,17 @@ export const useTasksStore = defineStore('tasks', () => {
       healthError.value = null
     } catch (err) {
       if (!(err instanceof AbortError)) healthError.value = err
+    }
+  }
+
+  /** 设置页改了同时执行数，回到调度台时整表重读会带上新值；读不到就沿用上次读到的 */
+  async function loadCapacity(): Promise<void> {
+    try {
+      const value = (await system.config()).values.worker_concurrency
+      capacity.value = Number.isInteger(value) && value > 0 ? value : null
+    } catch (err) {
+      if (!(err instanceof AbortError))
+        console.warn('[tasks] 任务设置没读到，调度条的执行中先按上次读到的上限写：', err)
     }
   }
 
@@ -568,6 +587,7 @@ export const useTasksStore = defineStore('tasks', () => {
   return {
     health,
     healthError,
+    capacity,
     loading: computed(() => loads.value > 0),
     loaded,
     error,

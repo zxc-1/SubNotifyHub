@@ -15,10 +15,14 @@ const props = defineProps<{
   error?: unknown
   busy?: boolean
   now: number
+  /** 任务设置里的同时执行数；没读到时执行中只写正在跑的个数 */
+  capacity?: number | null
 }>()
 const emit = defineEmits<{ 'set-queue': [patch: QueuePatch]; cleanup: [] }>()
 
-const facts = computed(() => (props.health ? schedulerFacts(props.health, props.now) : []))
+const facts = computed(() =>
+  props.health ? schedulerFacts(props.health, props.now, props.capacity ?? null) : [],
+)
 // 被限流（429）时按 Retry-After 倒计时：两个开关共用一个意图键，一起锁住，旁边写还要等几秒
 const queueCooldown = computed(() => cooldownLeft(writeKey.queue))
 const cleanupCooldown = computed(() => cooldownLeft(writeKey.cleanup(ZOMBIE_STALE_MINUTES)))
