@@ -1,0 +1,129 @@
+import { describe, expect, it } from 'vitest'
+import { mount } from '@vue/test-utils'
+import EpisodeMatrix from '@/features/subscriptions/components/EpisodeMatrix.vue'
+import { buildMatrix, matrixCounts } from '@/features/subscriptions/episodeMatrix'
+import { makeItem } from '../../../fixtures/media/subscriptions'
+
+const items = [
+  makeItem({ season: 1, episode: 1 }),
+  makeItem({ season: 1, episode: 2, artifact_state: 'pending' }),
+  makeItem({
+    season: 1,
+    episode: 3,
+    acquisition_state: 'unknown',
+    file_id: null,
+    artifact_id: null,
+  }),
+  makeItem({
+    season: 2,
+    episode: 1,
+    acquisition_state: 'wanted',
+    file_id: null,
+    artifact_id: null,
+  }),
+  makeItem({
+    season: 2,
+    episode: 2,
+    acquisition_state: 'waiting',
+    file_id: null,
+    artifact_id: null,
+    expected_air_at: '2026-12-20T00:00:00Z',
+  }),
+]
+const selection = {
+  mode: 'explicit',
+  seasons: [1, 2],
+  include_specials: false,
+  episode_ranges: { '1': { min_episode: null, max_episode: null, exclude_episodes: [4] } },
+}
+const catalog = [
+  { season_number: 0, name: '特别篇', episode_count: 3 },
+  { season_number: 1, name: '第 1 季', episode_count: 5 },
+  { season_number: 2, name: '第 2 季', episode_count: 2 },
+  { season_number: 3, name: '第 3 季', episode_count: 10 },
+]
+
+describe('季集矩阵的数据', () => {
+  it('有记录或选了的季各一行；集数取记录和 TMDB 里大的那个；没记录的按选集范围算缺失或不在范围', () => {
+    const rows = buildMatrix(items, selection, catalog)
+    expect(rows.map((r) => [r.season, r.name])).toEqual([
+      [1, '第 1 季'],
+      [2, '第 2 季'],
+    ])
+    expect(rows[0].cells.map((c) => c.state)).toEqual([
+      'strm',
+      'saved',
+      'unknown',
+      'excluded',
+      'missing',
+    ])
+    expect(rows[1].cells.map((c) => c.state)).toEqual(['missing', 'waiting'])
+    expect(rows[0].cells[0].item?.file_id).toBe('file_1')
+    expect(rows[0].cells[4].item).toBeNull()
+  })
+
+  it('没读到 TMDB 季列表时只按记录画；没选的季写成一句', () => {
+    const rows = buildMatrix(items, selection, [])
+    expect(rows[0].cells).toHaveLength(3)
+    expect(rows[0].name).toBe('第 1 季')
+    expect(
+      buildMatrix(
+        [makeItem({ season: 0, episode: 1 })],
+        { mode: 'all', seasons: [], include_specials: true },
+        [],
+      )[0].name,
+    ).toBe('特别篇')
+  })
+
+  it('选了但还没有记录的季（刚建、还没跑过）按 TMDB 集数画成缺失；季名用 TMDB 的', () => {
+    const rows = buildMatrix([], { mode: 'explicit', seasons: [3], include_specials: false }, [
+      { season_number: 3, name: '第三季：终章', episode_count: 4 },
+    ])
+    expect(rows.map((r) => r.name)).toEqual(['第三季：终章'])
+    expect(rows[0].cells.map((c) => c.state)).toEqual(['missing', 'missing', 'missing', 'missing'])
+  })
+
+  it('图例按状态数格子', () => {
+    const counts = matrixCounts(buildMatrix(items, selection, catalog))
+    expect(counts).toEqual([
+      { state: 'strm', label: '已有 STRM', count: 1 },
+      { state: 'saved', label: '已保存', count: 1 },
+      { state: 'unknown', label: '待核实', count: 1 },
+      { state: 'waiting', label: '还没播出', count: 1 },
+      { state: 'missing', label: '缺失', count: 2 },
+      { state: 'excluded', label: '不在选集范围', count: 1 },
+    ])
+  })
+})
+
+describe('EpisodeMatrix', () => {
+  it('一格一集，颜色按状态；点一格看这一集的记录；没选的季写在下面', async () => {
+    const w = mount(EpisodeMatrix, { props: { items, selection, seasons: catalog } })
+    const cells = w.findAll('[data-cell]')
+    expect(cells.map((c) => c.attributes('data-cell'))).toEqual([
+      '1-1',
+      '1-2',
+      '1-3',
+      '1-4',
+      '1-5',
+      '2-1',
+      '2-2',
+    ])
+    expect(cells[0].classes()).toContain('is-strm')
+    expect(cells[0].attributes('aria-label')).toBe('第 1 季第 1 集：已有 STRM')
+    await cells[0].trigger('click')
+    const detail = w.find('[data-test="cell-detail"]')
+    expect(detail.text()).toContain('S01E01')
+    expect(detail.text()).toContain('file_1')
+    expect(detail.text()).toContain('artifact_1')
+    await cells[6].trigger('click')
+    expect(w.find('[data-test="cell-detail"]').text()).toContain('预计')
+    expect(w.find('[data-test="other-seasons"]').text()).toContain('特别篇、第 3 季')
+    expect(w.find('[data-test="legend"]').text()).toContain('缺失 2')
+  })
+
+  it('还没有任何记录时说明原因', () => {
+    const w = mount(EpisodeMatrix, { props: { items: [], selection, seasons: [] } })
+    expect(w.find('[data-test="matrix-empty"]').text()).toContain('还没有季集记录')
+  })
+})

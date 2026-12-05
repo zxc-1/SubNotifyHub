@@ -73,3 +73,51 @@
   right: 8px;
   top: 6px;
 }
+
+/* 详情页 */
+.subs-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 12px;
+  font-size: var(--fs-sm);
+  color: var(--m-text-2);
+  text-decoration: none;
+}
+.subs-back:hover {
+  color: var(--m-text);
+}
+.subs-tabs {
+  margin: 4px 0 14px;
+}
+.subs-panel {
+  padding: 16px 18px;
+  border-radius: var(--radius-lg);
+  background:
+    var(--m-card-bg) padding-box,
+    var(--m-card-edge) border-box;
+  border: 1px solid transparent;
+  box-shadow: var(--m-card-shadow);
+}
+.subs-panel-error {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--state-error);
+}
+.subs-movie {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 18px;
+  font-size: var(--fs-sm);
+  color: var(--m-text-2);
+}
+.subs-movie b {
+  font-size: var(--fs-base);
+  color: var(--m-text);
+}
+@media (max-width: 768px) {
+  .subs-panel {
+    padding: 12px;
+  }
+}

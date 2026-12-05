@@ -216,6 +216,21 @@ const CELL_LABELS: Record<CellState, string> = {
   excluded: '不在选集范围',
 }
 
+/** 图例里的顺序 */
+export const CELL_STATES: readonly CellState[] = [
+  'strm',
+  'saved',
+  'strm_failed',
+  'unknown',
+  'waiting',
+  'missing',
+  'excluded',
+]
+
+export function cellLabel(state: CellState): string {
+  return CELL_LABELS[state]
+}
+
 /** 季集矩阵的一格。后端只返回有记录的集，没有记录又在范围内的算缺失 */
 export function cellState(
   item: SubscriptionItemView | undefined,
