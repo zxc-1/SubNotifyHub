@@ -239,6 +239,8 @@ const DELIVERY_STATES: Record<string, string> = {
   unknown: '结果未知',
   failed: '失败',
   skipped: '未实际发送',
+  // 只出现在分项（各通知渠道）和计数里，整条投递按它算成失败或部分送达
+  rejected_before_send: '发送前被拒',
 }
 
 /** Emby 刷新的 sent 只表示刷新请求被确认，不代表已经入库（API 规格 §9） */

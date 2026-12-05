@@ -117,6 +117,10 @@ describe('jobTitle / kindLabel', () => {
     expect(jobTitle(job({ kind: 'plan.execute', task_name: 'plan.execute' }))).toBe('执行整理计划')
     expect(kindLabel('totally.new')).toBe('totally.new')
   })
+
+  it('后端 jobs/display.py 里有的任务类型前端都认得（历史表的类型筛选从这里出）', () => {
+    expect(kindLabel('playback.rotate')).toBe('播放授权轮换')
+  })
 })
 
 describe('jobProgressText', () => {
@@ -132,6 +136,13 @@ describe('jobProgressText', () => {
       ),
     ).toBe('已处理 320 个文件')
     expect(jobProgressText(job({ progress: null }))).toBeNull()
+  })
+
+  it('搜索步骤的单位（后端 search/checkpoints.py 用 requests、pages）也写中文', () => {
+    const text = (unit: string) =>
+      jobProgressText(job({ progress: { phase: 'search', processed: 3, total: 5, unit } }))
+    expect(text('requests')).toBe('3 / 5 个请求')
+    expect(text('pages')).toBe('3 / 5 页')
   })
 })
 

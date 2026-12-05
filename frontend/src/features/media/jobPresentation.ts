@@ -46,6 +46,7 @@ const KIND_LABELS: Record<string, string> = {
   'share.strm': '分享 STRM 生成',
   'playback.cleanup': '分享目录清理',
   'playback.materialize': '分享播放副本',
+  'playback.rotate': '播放授权轮换',
   'emby.delete': 'Emby 媒体删除',
   'plan.build': '生成整理计划',
   'plan.execute': '执行整理计划',
@@ -67,6 +68,9 @@ const UNITS: Record<string, string> = {
   directories: '个目录',
   subscriptions: '个订阅',
   episodes: '集',
+  // 搜索步骤：向来源发的请求数、读到的结果页数（后端 search/checkpoints.py）
+  requests: '个请求',
+  pages: '页',
 }
 
 export function jobState(state: string): JobStateView {

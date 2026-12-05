@@ -130,6 +130,8 @@ describe('格式', () => {
     expect(deliveryStateLabel('sent', 'notify')).toBe('已发送')
     expect(deliveryStateLabel('unknown', 'notify')).toBe('结果未知')
     expect(deliveryStateLabel('weird', 'notify')).toBe('weird')
+    // 分项（各通知渠道）和计数里会出现这个状态（后端 ports/notification_delivery.py）
+    expect(deliveryStateLabel('rejected_before_send', 'notify')).toBe('发送前被拒')
     expect(deliveryKindLabel('emby.refresh')).toBe('Emby 刷新')
     expect(deliveryKindLabel('notify')).toBe('通知')
   })
