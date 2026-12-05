@@ -126,7 +126,8 @@ async def test_bot_admitted_share_flows(tmp_path, monkeypatch, action, silent, m
     try:
         async with app.router.lifespan_context(app):
             now = [runtime.jobs.clock()]
-            runtime.jobs.clock = runtime.runner._clock = lambda: now[0]
+            # 投递队列也走同一个假时钟：它默认按真实时间记 available_at，机器一卡真实时间跑到假时钟前面，下面按假时钟就领不到投递。
+            runtime.jobs.clock = runtime.runner._clock = runtime.outbox.clock = lambda: now[0]
             binding = (await runtime.library.confirm_binding(None, "principal", "fixture:account")).binding_id
             drive.add(CloudEntry(binding, "23", "0", "Library", True, 0, None, None, None))
             patch = {
