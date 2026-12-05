@@ -543,6 +543,30 @@ test.describe('subscriptions on phones', () => {
     await expect(long).toHaveClass(/fade-start/)
     await expect(long).not.toHaveClass(/fade-end/)
   })
+
+  // 编辑页吸底的保存条曾经没有底（background 写成渐变套渐变，整条声明作废），「有没保存的修改」
+  // 和按钮跟后面的表单叠在一起：要有玻璃底，贴在屏幕底部
+  test('编辑页吸底的保存条有玻璃底，贴在屏幕底部', async ({ page }) => {
+    await authAndMock(page)
+    await mockNativeMedia(page)
+    await mockSubscriptions(page, { subs: [makeSubscription()], items: { sub_1: [makeItem()] } })
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto('/admin/subscriptions/sub_1?tab=edit', { waitUntil: 'domcontentloaded' })
+    await page.locator('[data-field="display_name"]').fill('绝命毒师（测试）')
+    const bar = page.locator('.es-actions')
+    await expect(bar).toContainText('有没保存的修改')
+    const style = await bar.evaluate((el) => {
+      const s = getComputedStyle(el)
+      return {
+        background: s.backgroundColor !== 'rgba(0, 0, 0, 0)' || s.backgroundImage !== 'none',
+        blur: (s.backdropFilter || s.getPropertyValue('-webkit-backdrop-filter')).includes('blur'),
+      }
+    })
+    expect(style).toEqual({ background: true, blur: true })
+    const box = await bar.boundingBox()
+    expect(box && box.y + box.height).toBeLessThanOrEqual(844)
+    expect(box && box.y + box.height).toBeGreaterThan(844 - 40)
+  })
 })
 
 /** 哪些按钮的文字折成了不止一行（按第一段文字的行框数） */

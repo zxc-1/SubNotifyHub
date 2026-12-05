@@ -371,15 +371,23 @@ onBeforeUnmount(() => {
 .es-error a {
   color: var(--accent);
 }
+/* 吸底保存条浮在表单上面：用玻璃底（同任务设置、热榜默认设置的保存条），免得文字和后面的行叠在一起。
+   --m-card-bg 本身是渐变，不能再当渐变的色标用（整条 background 会作废） */
 .es-actions {
   position: sticky;
-  bottom: 0;
+  bottom: 12px;
+  z-index: 2;
   display: flex;
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
-  padding: 10px 0 2px;
-  background: linear-gradient(to top, var(--m-card-bg, transparent) 70%, transparent);
+  padding: 10px 12px 10px 16px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--m-line-2);
+  background: var(--m-glass-bar);
+  backdrop-filter: blur(18px) saturate(1.4);
+  -webkit-backdrop-filter: blur(18px) saturate(1.4);
+  box-shadow: var(--m-card-shadow-hover);
 }
 .es-dirty {
   margin-right: auto;
