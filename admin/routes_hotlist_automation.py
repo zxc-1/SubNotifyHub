@@ -19,7 +19,9 @@ def _require_switch_on() -> None:
         raise HTTPException(status_code=404, detail="热榜自动化没有打开（HOTLIST_AUTOMATION_ENABLED）")
 
 
-router = APIRouter(prefix="/admin/api/hotlist/automation", dependencies=[Depends(get_admin_user), Depends(_require_switch_on)])
+router = APIRouter(prefix="/admin/api/hotlist/automation", dependencies=[Depends(get_admin_user)])
+# 先认管理员再看开关：没登录的照样是 401，不会从 404 看出开关开没开
+router.dependencies.append(Depends(_require_switch_on))
 
 
 class HotlistAutomationSettings(BaseModel):
