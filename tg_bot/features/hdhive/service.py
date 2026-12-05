@@ -8,15 +8,26 @@ from urllib.parse import unquote, urlparse
 
 import httpx
 
+from core.log_helper import log_helper
 from core.logging import get_biz_logger
 
 from .auth import HDHiveSignedAuthContext, get_signed_auth_context
 from .client import decrypt_data, encrypt_params, fetch_page, get_resource_url_v2, unlock_resource_v2
 from .constants import HDHIVE_BASE_URL, HDHIVE_GO_API_URL, SHARE_115_DOMAINS
+from .errors import HDHiveActionResultUnclear, HDHiveUnlockUncertain, request_maybe_sent
 from .parser import extract_media_info, extract_resource_page_payload, extract_security_challenge_path, extract_ssr_data
 from .signed_api import handshake_secure_session, signed_request_headers
 
 biz = get_biz_logger(__name__)
+
+
+class _UnlockMaybeApplied(Exception):
+    """解锁请求已经发出去，但没拿到确定的结果：可能已经解锁（扣了积分），不能再换接口重发。"""
+
+    def __init__(self, route: str, detail: str) -> None:
+        self.route = route
+        self.detail = detail
+        super().__init__(f"{route}：{detail}")
 
 
 class HDHiveSecurityChallengeRequired(RuntimeError):
@@ -151,6 +162,13 @@ def _encrypt_with_fallback(params: dict, slug: str, pan_type: str) -> tuple[str,
     raise RuntimeError("HDHive encrypt_params failed: no valid referer_path")
 
 
+def _action_refused(payload: Any) -> bool:
+    """资源页接口明确回了失败（response.success 为 False）：HDHive 处理了请求并拒绝，没有解锁。"""
+
+    resp = payload.get("response") if isinstance(payload, dict) else None
+    return isinstance(resp, dict) and resp.get("success") is False
+
+
 def _try_resource_action_v2(
     *,
     slug: str,
@@ -158,28 +176,17 @@ def _try_resource_action_v2(
     action_call,
     action_label: str,
     success_hint: str,
+    stop_when_unclear: bool = False,
 ) -> dict | None:
-    """Try the newer resource-page Server Action flow and return data on success."""
+    """Try the newer resource-page Server Action flow and return data on success.
+
+    stop_when_unclear=True（解锁用）：请求发出后结果说不准（超时、5xx、空结果、返回格式不认识）时抛 _UnlockMaybeApplied，
+    不再回退旧 Go API 重发；只有请求没发出去、或 HDHive 明确拒绝时才回退。
+    """
     for referer_path in _iter_referer_paths(slug, pan_type):
+        biz.info(f"ℹ️ {action_label}：优先尝试资源页直连（Server Action）。", 资源=slug, 网盘=pan_type, 路由=referer_path)
         try:
-            biz.info(f"ℹ️ {action_label}：优先尝试资源页直连（Server Action）。", 资源=slug, 网盘=pan_type, 路由=referer_path)
             payload = action_call(slug=slug, referer_path=referer_path)
-
-            if isinstance(payload, dict):
-                resp = payload.get("response") if isinstance(payload.get("response"), dict) else None
-                if resp and resp.get("success") is True and isinstance(resp.get("data"), dict):
-                    biz.ok(f"✅ {action_label}成功：资源页直连已返回资源数据。无需操作。", 资源=slug, 网盘=pan_type, 路由=referer_path)
-                    return resp["data"]
-
-            biz.warn(
-                f"⚠️ {action_label}返回格式异常：未找到 response.success/{success_hint}，"
-                "将自动回退尝试旧 Go API 流程。建议：如持续发生请更新程序或配置 override。",
-                资源=slug,
-                网盘=pan_type,
-                路由=referer_path,
-                响应片段=str(payload)[:200],
-            )
-            break
         except httpx.HTTPStatusError as e:
             status = e.response.status_code if e.response is not None else None
             if status == 404:
@@ -202,6 +209,8 @@ def _try_resource_action_v2(
             )
             break
         except Exception as e:
+            if stop_when_unclear and isinstance(e, HDHiveActionResultUnclear):
+                raise _UnlockMaybeApplied("资源页接口", str(e)) from e
             biz.warn(
                 f"⚠️ {action_label}失败：发生异常，将自动回退尝试旧 Go API 流程。建议：查看 traceback 定位异常原因。",
                 资源=slug,
@@ -210,16 +219,49 @@ def _try_resource_action_v2(
                 exc=e,
             )
             break
+
+        if isinstance(payload, dict):
+            resp = payload.get("response") if isinstance(payload.get("response"), dict) else None
+            if resp and resp.get("success") is True and isinstance(resp.get("data"), dict):
+                biz.ok(f"✅ {action_label}成功：资源页直连已返回资源数据。无需操作。", 资源=slug, 网盘=pan_type, 路由=referer_path)
+                return resp["data"]
+
+        if _action_refused(payload):
+            biz.warn(
+                f"⚠️ {action_label}失败：资源页直连返回失败（HDHive 处理了请求并拒绝），将自动回退尝试旧 Go API 流程。",
+                资源=slug,
+                网盘=pan_type,
+                路由=referer_path,
+                提示=str(payload["response"].get("message") or "")[:120],
+            )
+            break
+        if stop_when_unclear:
+            raise _UnlockMaybeApplied("资源页接口", f"返回格式不认识：{str(payload)[:120]}")
+
+        biz.warn(
+            f"⚠️ {action_label}返回格式异常：未找到 response.success/{success_hint}，将自动回退尝试旧 Go API 流程。建议：如持续发生请更新程序或配置 override。",
+            资源=slug,
+            网盘=pan_type,
+            路由=referer_path,
+            响应片段=str(payload)[:200],
+        )
+        break
     return None
 
 
-def _call_signed_resource_api(
+class _SignedRequestNotSent(RuntimeError):
+    """签名会话握手或请求签名出错：资源请求还没发出去。"""
+
+
+def _signed_resource_request(
     *,
     context: HDHiveSignedAuthContext,
     operation: Literal["url", "unlock"],
     slug: str,
     encrypted_value: str,
-) -> dict[str, Any]:
+) -> httpx.Response:
+    """握手、签名、发资源请求，返回原始响应。握手或签名出错时请求还没发出，抛 _SignedRequestNotSent。"""
+
     user_agent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
     accept_language = "zh-CN,zh-Hans;q=0.9"
     path = f"/api/customer/resources/{slug}/{operation}"
@@ -235,25 +277,36 @@ def _call_signed_resource_api(
     }
 
     with httpx.Client(headers=headers, cookies=context.cookies, timeout=20.0, follow_redirects=False) as client:
-        session = handshake_secure_session(
-            client=client,
-            user_agent=user_agent,
-            accept_language=accept_language,
-            bind_token=context.bind_token,
-        )
-        request_headers = signed_request_headers(
-            session=session,
-            method=method,
-            path=path,
-            body=body,
-            user_id=context.user_id,
-        )
+        try:
+            session = handshake_secure_session(
+                client=client,
+                user_agent=user_agent,
+                accept_language=accept_language,
+                bind_token=context.bind_token,
+            )
+            request_headers = signed_request_headers(
+                session=session,
+                method=method,
+                path=path,
+                body=body,
+                user_id=context.user_id,
+            )
+        except Exception as exc:
+            raise _SignedRequestNotSent(f"签名会话握手失败，{operation} 请求没有发出：{type(exc).__name__}: {exc}") from exc
         url = f"{HDHIVE_BASE_URL}{path}"
         if operation == "url":
-            response = client.get(url, headers=request_headers)
-        else:
-            response = client.post(url, content=body, headers=request_headers)
+            return client.get(url, headers=request_headers)
+        return client.post(url, content=body, headers=request_headers)
 
+
+def _call_signed_resource_api(
+    *,
+    context: HDHiveSignedAuthContext,
+    operation: Literal["url", "unlock"],
+    slug: str,
+    encrypted_value: str,
+) -> dict[str, Any]:
+    response = _signed_resource_request(context=context, operation=operation, slug=slug, encrypted_value=encrypted_value)
     payload = response.json()
     if not isinstance(payload, dict):
         raise RuntimeError(f"HDHive signed resource API returned {type(payload).__name__}")
@@ -264,21 +317,22 @@ def _try_signed_resource_api(
     *,
     slug: str,
     pan_type: str,
-    operation: Literal["url", "unlock"],
+    operation: Literal["url"],
 ) -> dict | None:
+    """签名接口取资源链接（不扣分），失败就交给兼容链路。
+
+    解锁走 _try_signed_unlock：解锁请求发出去以后结果说不准时，不能像这里一样换兼容链路重发。
+    """
     context = get_signed_auth_context()
     if context is None:
         return None
 
     referer_path = ""
     try:
-        if operation == "url":
-            # Current signed API resolves the resource by its path slug. Requiring
-            # the removed legacy encrypt Server Action here defeats the signed
-            # path and sends the request into the obsolete 404 fallback chain.
-            encrypted_value = ""
-        else:
-            encrypted_value, referer_path = _encrypt_with_fallback({}, slug, pan_type)
+        # Current signed API resolves the resource by its path slug. Requiring
+        # the removed legacy encrypt Server Action here defeats the signed
+        # path and sends the request into the obsolete 404 fallback chain.
+        encrypted_value = ""
         payload = _call_signed_resource_api(
             context=context,
             operation=operation,
@@ -321,9 +375,142 @@ def _try_signed_resource_api(
                 exc_info=(type(exc), exc, exc.__traceback__),
             )
             return None
-    if operation == "unlock":
-        return {"success": True, "message": payload.get("message"), "code": payload.get("code")}
     return None
+
+
+def _has_link(data: Any) -> bool:
+    return isinstance(data, dict) and bool(data.get("url") or data.get("full_url"))
+
+
+def _check_unlocked_before_unlock(*, slug: str, pan_type: str) -> tuple[dict | None, bool]:
+    """解锁前先用不扣分的签名接口查一次链接，返回 (查到的资源数据, 查得了吗)。
+
+    查到链接说明已经解锁过（上次结果说不准、或者在网页上解锁过），直接用，不再发解锁请求。没有签名会话时查不了。
+    """
+    context = get_signed_auth_context()
+    if context is None:
+        return None, False
+    try:
+        payload = _call_signed_resource_api(context=context, operation="url", slug=slug, encrypted_value="")
+    except Exception as exc:
+        biz.warn(
+            "⚠️ 解锁前查询资源是否已解锁失败：继续发解锁请求。建议：如持续出现，检查 HDHive 登录安全验证或网络。",
+            资源=slug,
+            网盘=pan_type,
+            exc_info=(type(exc), exc, exc.__traceback__),
+        )
+        return None, True
+    data = payload.get("data")
+    if payload.get("success") is True and _has_link(data):
+        biz.ok("✅ 资源已经解锁过：直接用查到的链接，不再发解锁请求。无需操作。", 资源=slug, 网盘=pan_type)
+        return data, True
+    return None, True
+
+
+@log_helper
+def _warn_unlock_not_applied(route: str, *, slug: str, pan_type: str, reason: str, exc: BaseException | None = None, **fields: Any) -> None:
+    biz.warn(
+        f"⚠️ HDHive {route}这次没有解锁（{reason}）：将自动换下一条链路解锁，无需操作。",
+        资源=slug,
+        网盘=pan_type,
+        exc=exc,
+        **{key: value for key, value in fields.items() if value is not None},
+    )
+
+
+def _signed_unlock_data(payload: dict, *, referer_path: str, slug: str, pan_type: str) -> dict:
+    """签名接口已经回了解锁成功：取出资源数据；解不开旧版加密数据时只报成功，链接交给不扣分的接口去取。"""
+
+    data = payload.get("data")
+    if isinstance(data, dict):
+        return data
+    if isinstance(data, str):
+        try:
+            return decrypt_data(data, referer_path)
+        except Exception as exc:
+            biz.warn(
+                "⚠️ HDHive 已经解锁，但解不开返回的旧版加密数据：不再重发解锁，将自动改用不扣分的接口取链接。建议：如持续出现请更新程序。",
+                资源=slug,
+                网盘=pan_type,
+                exc_info=(type(exc), exc, exc.__traceback__),
+            )
+    return {"success": True, "message": payload.get("message"), "code": payload.get("code")}
+
+
+def _read_signed_unlock_response(response: Any, *, referer_path: str, slug: str, pan_type: str) -> dict | None:
+    status = int(response.status_code)
+    try:
+        payload = response.json()
+    except ValueError:
+        payload = None
+    message = payload.get("message") if isinstance(payload, dict) else None
+    if 400 <= status < 500:
+        # 4xx：请求被拒（未授权、限流、接口不存在等），没有执行
+        _warn_unlock_not_applied("签名接口", slug=slug, pan_type=pan_type, reason=f"HTTP {status}", 提示=message)
+        return None
+    if status >= 500:
+        raise _UnlockMaybeApplied("签名接口", f"服务端返回 HTTP {status}")
+    if not isinstance(payload, dict) or not isinstance(payload.get("success"), bool):
+        shape = "不是 JSON 对象" if not isinstance(payload, dict) else "里没有 success"
+        raise _UnlockMaybeApplied("签名接口", f"HTTP {status}，返回{shape}")
+    if payload["success"] is False:
+        _warn_unlock_not_applied("签名接口", slug=slug, pan_type=pan_type, reason="HDHive 回了失败", 状态码=payload.get("code"), 提示=message)
+        return None
+    return _signed_unlock_data(payload, referer_path=referer_path, slug=slug, pan_type=pan_type)
+
+
+def _try_signed_unlock(*, slug: str, pan_type: str) -> dict | None:
+    """签名接口解锁。
+
+    返回解锁结果；返回 None 表示这次肯定没解锁（请求没发出去，或 HDHive 明确拒绝），可以换兼容链路；
+    请求发出去以后结果说不准时抛 _UnlockMaybeApplied，调用方不能再换接口重发。
+    """
+    context = get_signed_auth_context()
+    if context is None:
+        return None
+    try:
+        encrypted_value, referer_path = _encrypt_with_fallback({}, slug, pan_type)
+    except Exception as exc:
+        _warn_unlock_not_applied("签名接口", slug=slug, pan_type=pan_type, reason="加密解锁参数失败，解锁请求没有发出", exc=exc)
+        return None
+    try:
+        response = _signed_resource_request(context=context, operation="unlock", slug=slug, encrypted_value=encrypted_value)
+    except _SignedRequestNotSent as exc:
+        _warn_unlock_not_applied("签名接口", slug=slug, pan_type=pan_type, reason="签名会话握手失败，解锁请求没有发出", exc=exc)
+        return None
+    except Exception as exc:
+        if request_maybe_sent(exc):
+            raise _UnlockMaybeApplied("签名接口", f"请求发出后出错：{type(exc).__name__}") from exc
+        _warn_unlock_not_applied("签名接口", slug=slug, pan_type=pan_type, reason="连接没建好，解锁请求没有发出", exc=exc)
+        return None
+    return _read_signed_unlock_response(response, referer_path=referer_path, slug=slug, pan_type=pan_type)
+
+
+def _settle_uncertain_unlock(*, slug: str, pan_type: str, uncertain: _UnlockMaybeApplied, retry_checks_first: bool) -> dict:
+    """解锁请求发出去以后结果说不准：不换接口重发，改用不扣分的接口查链接，查不到就抛 HDHiveUnlockUncertain。"""
+
+    biz.warn(
+        "⚠️ HDHive 解锁结果说不准：请求可能已经到了 HDHive，为了不重复扣积分不再换接口重发，改用不扣分的接口查链接。",
+        资源=slug,
+        网盘=pan_type,
+        接口=uncertain.route,
+        原因=uncertain.detail,
+    )
+    try:
+        result = get_resource_url(slug, pan_type)
+    except Exception as exc:
+        biz.warn(
+            "⚠️ 查询解锁结果也失败了：不知道这次有没有解锁成功，已提示用户稍后重试。",
+            资源=slug,
+            网盘=pan_type,
+            exc_info=(type(exc), exc, exc.__traceback__),
+        )
+        raise HDHiveUnlockUncertain(retry_checks_first=retry_checks_first) from uncertain
+    if _has_link(result):
+        biz.ok("✅ 解锁其实已经成功：不扣分的接口查到了链接。无需操作。", 资源=slug, 网盘=pan_type)
+        return result
+    biz.warn("⚠️ 查询解锁结果：还没查到链接，不知道这次有没有解锁成功，已提示用户稍后重试。", 资源=slug, 网盘=pan_type)
+    raise HDHiveUnlockUncertain(retry_checks_first=retry_checks_first) from uncertain
 
 
 def fetch_main_page(url: str) -> Tuple[Optional[dict], dict]:
@@ -457,31 +644,51 @@ def get_resource_url(slug: str, pan_type: str) -> dict:
     return data
 
 
-def unlock_resource(slug: str, pan_type: str) -> dict:
-    """Unlock a paid resource.
+def _read_go_unlock_response(resp: Any, *, referer_path: str, slug: str, pan_type: str) -> dict:
+    if int(resp.status_code) >= 500:
+        raise _UnlockMaybeApplied("旧接口", f"服务端返回 HTTP {resp.status_code}")
+    try:
+        resp.raise_for_status()
+    except httpx.HTTPStatusError as e:
+        biz.fail(
+            "❌ 解锁 HDHive 付费资源失败：Go API 返回 HTTP 错误。建议：检查账号权限/余额/积分或稍后重试。",
+            资源=slug,
+            网盘=pan_type,
+            路由=referer_path,
+            状态码=resp.status_code,
+            exc=e,
+        )
+        raise
+    try:
+        data = resp.json()
+    except ValueError as e:
+        raise _UnlockMaybeApplied("旧接口", "返回不是 JSON") from e
+    if not isinstance(data, dict) or not isinstance(data.get("success"), bool):
+        raise _UnlockMaybeApplied("旧接口", f"返回格式不认识：{str(data)[:120]}")
 
-    Priority:
-      1) 当前签名 customer API
-      2) 资源页 Server Action 兼容链路
-      3) 旧 Go API 解锁（encrypt -> go-api -> decrypt）
-    """
-
-    result = _try_signed_resource_api(slug=slug, pan_type=pan_type, operation="unlock")
-    if result is not None:
-        biz.ok("✅ 资源解锁成功：签名 API 已处理完成。无需操作。", 资源=slug, 网盘=pan_type)
+    if data["success"] and isinstance(data.get("data"), str):
+        try:
+            result = decrypt_data(data["data"], referer_path)
+        except Exception as e:
+            biz.warn(
+                "⚠️ HDHive 已经解锁，但解不开 Go API 返回的加密数据：不再重发解锁，将自动改用不扣分的接口取链接。建议：如持续出现请更新程序。",
+                资源=slug,
+                网盘=pan_type,
+                路由=referer_path,
+                exc=e,
+            )
+            return {"success": True, "message": data.get("message"), "code": data.get("code")}
+        biz.ok("✅ 解锁成功：已完成解锁并解析出资源链接。无需操作。", 资源=slug)
         return result
 
-    result = _try_resource_action_v2(
-        slug=slug,
-        pan_type=pan_type,
-        action_call=unlock_resource_v2,
-        action_label="解锁付费资源",
-        success_hint="data",
-    )
-    if result is not None:
-        return result
+    if not data["success"]:
+        biz.warn("⚠️ 解锁失败：Go API 返回业务错误码，未能解锁资源。建议检查账号权限/余额或稍后重试。", 资源=slug, 状态码=data.get("code"))
+    return data
 
-    # 2) Fallback to legacy Go API flow.
+
+def _unlock_via_go_api(slug: str, pan_type: str) -> dict:
+    """旧 Go API 解锁（encrypt -> go-api -> decrypt），最后一条链路。请求发出后结果说不准时抛 _UnlockMaybeApplied。"""
+
     biz.info("ℹ️ 解锁付费资源：开始回退到旧 Go API 解锁并获取资源链接。", 资源=slug, 网盘=pan_type)
     encrypted_data, referer_path = _encrypt_with_fallback({}, slug, pan_type)
 
@@ -493,20 +700,9 @@ def unlock_resource(slug: str, pan_type: str) -> dict:
                 f"{HDHIVE_GO_API_URL}/customer/resources/{slug}/unlock",
                 json={"data": encrypted_data},
             )
-            resp.raise_for_status()
-            data = resp.json()
-    except httpx.HTTPStatusError as e:
-        status = e.response.status_code if e.response is not None else None
-        biz.fail(
-            "❌ 解锁 HDHive 付费资源失败：Go API 返回 HTTP 错误。建议：检查账号权限/余额/积分或稍后重试。",
-            资源=slug,
-            网盘=pan_type,
-            路由=referer_path,
-            状态码=status,
-            exc=e,
-        )
-        raise
     except Exception as e:
+        if isinstance(e, httpx.HTTPError) and request_maybe_sent(e):
+            raise _UnlockMaybeApplied("旧接口", f"请求发出后出错：{type(e).__name__}") from e
         biz.fail(
             "❌ 解锁 HDHive 付费资源失败：请求 Go API 时发生异常。",
             资源=slug,
@@ -515,24 +711,47 @@ def unlock_resource(slug: str, pan_type: str) -> dict:
             exc=e,
         )
         raise
+    return _read_go_unlock_response(resp, referer_path=referer_path, slug=slug, pan_type=pan_type)
 
-    if data.get("success") and isinstance(data.get("data"), str):
-        try:
-            result = decrypt_data(data["data"], referer_path)
-        except Exception as e:
-            biz.fail(
-                "❌ 解锁 HDHive 付费资源失败：解密返回数据时发生异常。建议：可能是页面路由或 server-action 已更新，请更新程序或配置 override。",
-                资源=slug,
-                网盘=pan_type,
-                路由=referer_path,
-                exc=e,
-            )
-            raise
-        biz.ok("✅ 解锁成功：已完成解锁并解析出资源链接。无需操作。", 资源=slug)
-        return result
 
-    biz.warn("⚠️ 解锁失败：Go API 返回业务错误码，未能解锁资源。建议检查账号权限/余额或稍后重试。", 资源=slug, 状态码=data.get("code"))
-    return data
+def unlock_resource(slug: str, pan_type: str) -> dict:
+    """Unlock a paid resource.
+
+    Priority:
+      0) 先用不扣分的签名接口查一次链接：已经解锁过就直接用
+      1) 当前签名 customer API
+      2) 资源页 Server Action 兼容链路
+      3) 旧 Go API 解锁（encrypt -> go-api -> decrypt）
+
+    只有确定这次没解锁（请求没发出去，或 HDHive 明确拒绝）才换下一条链路。请求发出去以后结果说不准
+    （超时、5xx、空结果、返回格式不认识）时不再换接口重发，免得重复扣积分：改用不扣分的接口查链接，
+    查不到就抛 HDHiveUnlockUncertain。
+    """
+
+    unlocked, retry_checks_first = _check_unlocked_before_unlock(slug=slug, pan_type=pan_type)
+    if unlocked is not None:
+        return unlocked
+
+    try:
+        result = _try_signed_unlock(slug=slug, pan_type=pan_type)
+        if result is not None:
+            biz.ok("✅ 资源解锁成功：签名 API 已处理完成。无需操作。", 资源=slug, 网盘=pan_type)
+            return result
+
+        result = _try_resource_action_v2(
+            slug=slug,
+            pan_type=pan_type,
+            action_call=unlock_resource_v2,
+            action_label="解锁付费资源",
+            success_hint="data",
+            stop_when_unclear=True,
+        )
+        if result is not None:
+            return result
+
+        return _unlock_via_go_api(slug, pan_type)
+    except _UnlockMaybeApplied as uncertain:
+        return _settle_uncertain_unlock(slug=slug, pan_type=pan_type, uncertain=uncertain, retry_checks_first=retry_checks_first)
 
 
 def is_115_url(url: str) -> bool:
