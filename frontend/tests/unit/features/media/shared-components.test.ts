@@ -31,6 +31,7 @@ const baseJob = {
   created_at: '2026-12-04T08:00:00Z',
   updated_at: '2026-12-04T08:00:00Z',
   available_at: '2026-12-04T08:00:00Z',
+  cancel_requested_at: null,
   started_at: null,
   finished_at: '2026-12-04T08:05:00Z',
   active_duration_ms: 1,

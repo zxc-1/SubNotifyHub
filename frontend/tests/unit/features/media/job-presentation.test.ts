@@ -33,6 +33,7 @@ function job(overrides: Partial<JobView> = {}): JobView {
     created_at: '2026-12-04T08:00:00Z',
     updated_at: '2026-12-04T08:01:00Z',
     available_at: '2026-12-04T08:00:00Z',
+    cancel_requested_at: null,
     started_at: '2026-12-04T08:00:10Z',
     finished_at: null,
     active_duration_ms: 1000,

@@ -36,6 +36,7 @@ export function makeJob(overrides: Partial<JobView> = {}): JobView {
     created_at: T0,
     updated_at: T0,
     available_at: T0,
+    cancel_requested_at: null,
     started_at: T0,
     finished_at: null,
     active_duration_ms: 60_000,
@@ -98,7 +99,7 @@ export function makeHealth(overrides: Partial<HealthView> = {}): HealthView {
     backend_reason: null,
     db: 'ok',
     // 后端 runtime.health()：worker.active 是 worker 循环数，不是正在跑的任务数
-    worker: { active: 2, last_tick_at: T0 },
+    worker: { active: 2, capacity: 1, last_tick_at: T0 },
     scheduler: { active: true },
     emby_sync: {},
     queue_paused: false,

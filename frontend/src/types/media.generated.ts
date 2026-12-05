@@ -1,5 +1,5 @@
 // 由 scripts/gen-media-types.mjs 从原生媒体后端合同生成，不要手改；合同变了就重新运行 pnpm gen:media-types。
-// media-contract-sha256: 735c7399d303772e2e1f25bc0249d01e06f2c5d057dafb7c8213b3a3fdb44c9c
+// media-contract-sha256: 4a7d98d328d2cdaae10c247740b896d54ceb1cab2af569afbf8113483cbb1a0e
 // media-contract-paths: 184
 // media-contract-operations: 219
 export type paths = Record<string, never>;
@@ -4350,10 +4350,7 @@ export interface components {
             stale_lease_count: number;
             /** Subscription Backend */
             subscription_backend: string;
-            /** Worker */
-            worker: {
-                [key: string]: unknown;
-            };
+            worker: components["schemas"]["WorkerHealth"];
         };
         /** HistoryPage */
         HistoryPage: {
@@ -4587,6 +4584,11 @@ export interface components {
             }[];
             /** Available At */
             available_at: string;
+            /**
+             * Cancel Requested At
+             * @description When cancellation was requested; a job waiting for review keeps it while it waits, and cancels once the review settles
+             */
+            cancel_requested_at: string | null;
             context: components["schemas"]["ContextView"];
             /** Created At */
             created_at: string;
@@ -7676,6 +7678,11 @@ export interface components {
             available_at: string;
             /** Available At Ms */
             available_at_ms: number;
+            /**
+             * Cancel Requested At
+             * @description When cancellation was requested; a job waiting for review keeps it while it waits, and cancels once the review settles
+             */
+            cancel_requested_at: string | null;
             /** Config Revision */
             config_revision: number;
             context: components["schemas"]["ContextView"];
@@ -8259,6 +8266,21 @@ export interface components {
             msg: string;
             /** Error Type */
             type: string;
+        };
+        /** WorkerHealth */
+        WorkerHealth: {
+            /**
+             * Active
+             * @description Live worker loops: one per execution slot plus one control loop, so capacity + 1 when all run
+             */
+            active: number;
+            /**
+             * Capacity
+             * @description Jobs that may execute at the same time (worker_concurrency)
+             */
+            capacity: number;
+            /** Last Tick At */
+            last_tick_at: string | null;
         };
         /** ZombieCleanupInput */
         ZombieCleanupInput: {

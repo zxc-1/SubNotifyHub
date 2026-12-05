@@ -56,7 +56,7 @@ describe('调度条', () => {
   it('列出执行中、排队、最早排队、过期租约、待核实；有问题的标警告色', () => {
     const health = makeHealth({
       job_counts: { running: 1, queued: 3, waiting_retry: 1 },
-      worker: { active: 2 },
+      worker: { active: 2, capacity: 1, last_tick_at: null },
       oldest_queued_at: '2026-12-04T11:30:00Z',
       stale_lease_count: 2,
       pending_unknown_count: 0,
@@ -72,7 +72,7 @@ describe('调度条', () => {
   })
 
   it('还没读到同时执行数时只写正在跑的个数，不拿 worker 循环数当上限', () => {
-    const health = makeHealth({ job_counts: { running: 1 }, worker: { active: 2 } })
+    const health = makeHealth({ job_counts: { running: 1 }, worker: { active: 2, capacity: 1, last_tick_at: null } })
     const facts = Object.fromEntries(schedulerFacts(health, NOW, null).map((f) => [f.key, f]))
     expect(facts.running.value).toBe('1')
   })

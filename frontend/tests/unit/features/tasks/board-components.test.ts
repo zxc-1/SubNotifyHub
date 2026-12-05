@@ -145,7 +145,7 @@ describe('SchedulerBar', () => {
   })
 
   it('执行中写「正在跑的 / 任务设置里的同时执行数」', () => {
-    const health = makeHealth({ job_counts: { running: 1 }, worker: { active: 2 } })
+    const health = makeHealth({ job_counts: { running: 1 }, worker: { active: 2, capacity: 1, last_tick_at: null } })
     const wrapper = mount(SchedulerBar, { props: { health, now: NOW, capacity: 1 } })
     expect(wrapper.find('[data-fact="running"] dd').text()).toBe('1 / 1')
   })

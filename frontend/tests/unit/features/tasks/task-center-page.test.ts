@@ -150,7 +150,7 @@ describe('任务中心页面', () => {
   })
 
   it('调度条的执行中拿任务设置里的同时执行数当上限', async () => {
-    tasksState.health = makeHealth({ job_counts: { running: 1 }, worker: { active: 2 } })
+    tasksState.health = makeHealth({ job_counts: { running: 1 }, worker: { active: 2, capacity: 1, last_tick_at: null } })
     tasksState.capacity = 1
     try {
       const w = await mountPage()
