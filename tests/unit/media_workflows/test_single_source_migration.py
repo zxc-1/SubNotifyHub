@@ -56,7 +56,8 @@ async def test_single_source_migration_keeps_settings_and_drops_native_credentia
         connection.execute("PRAGMA foreign_keys=ON")
         _seed(connection)
 
-    assert (await migrations.apply_migrations(path)).applied == (18,)
+    # 018 和之后登记的迁移依次执行
+    assert (await migrations.apply_migrations(path)).applied == tuple(range(18, len(migrations.SCRIPTS) + 1))
     with closing(sqlite3.connect(path)) as connection:
         connection.row_factory = sqlite3.Row
         assert [row[0] for row in connection.execute("SELECT purpose FROM mw_secrets")] == ["search_credential"]

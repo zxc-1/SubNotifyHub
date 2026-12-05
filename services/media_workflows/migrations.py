@@ -35,6 +35,7 @@ SCRIPTS = (
     "016_emby_proxy_instances.sql",
     "017_life_monitor.sql",
     "018_single_source.sql",
+    "019_subscription_artwork.sql",
 )
 
 
