@@ -104,7 +104,7 @@ main 后来又合了 #320～#333（NSFW 页面、#332 热榜可靠性、#333 Med
 
 ### HDHive
 
-- **hdhive.com 现在是停放页，HDHive 整个功能用不了**（12-05 发现，要用户定）：`/login`、`/go-api/…`、资源页都回同一段 114 字节、跳到 `/lander` 的脚本，
+- **hdhive.com 现在是停放页，HDHive 整个功能用不了**（12-05 发现，用户当天确认换到 re0.me，见下面）：`/login`、`/go-api/…`、资源页都回同一段 114 字节、跳到 `/lander` 的脚本，
   `/lander` 再跳 GoDaddy 的域名出售页（`forsale.godaddy.com/forsale/hdhive.com`）；NS 是 `ns3` / `ns4.afternic.com`，RDAP 记录的最后变更是 2026-09-24。
   开发环境登录 HDHive 失败。`tg_bot/features/hdhive/constants.py` 把 `HDHIVE_BASE_URL` 写死成 `https://hdhive.com`，生产跑的是同一份代码，
   按理也一样（没去生产看）：发 HDHive 链接解析不出资源，解锁、签到都会失败。
@@ -116,10 +116,11 @@ main 后来又合了 #320～#333（NSFW 页面、#332 热榜可靠性、#333 Med
 - 12-05 用户确认 HDHive 改名 RE0、换到 `https://re0.me`，换域名和登录保护见 `2026-12-05-hdhive-domain-re0.md`（PR 等用户点名合并，没出镜像）：
   - 旧 hdhive.com 链接照样认，但一律换成 re0.me 再请求；不是 HDHive 的地址不带登录 Cookie 去请求。
   - 预热拿到的不是 HDHive 登录页（Cloudflare 人机验证、停放页、非 2xx、打不开）就不发账号密码，整次登录直接结束。
-  - 地址做成可配置没做，和下一条一起定。
-- **re0.me 对机器人开着 Cloudflare 人机验证，HDHive 还是用不了**（12-05 实测，要用户定）：所有路径对 curl / httpx 都回 403 `cf-mitigated: challenge`。
+  - 地址做成可配置没做，站方再换域名时要改代码出镜像。
+- **re0.me 对机器人开着 Cloudflare 人机验证，HDHive 还是用不了**（12-05 实测）：所有路径对 curl / httpx 都回 403 `cf-mitigated: challenge`。
   浏览器过了验证以后，同一出口 IP、同一 UA，Node 的请求带 `cf_clearance` 能拿到 200，Python httpx 带同样的 Cookie 仍然 403。
-  可选做法（等 RE0 放宽或问站方、换能模仿浏览器 TLS 的 HTTP 客户端再拷 `cf_clearance`、服务器上跑无头浏览器过验证）和取舍见上面那份文档。
+  三种做法（等 RE0 放宽或问站方、换能模仿浏览器 TLS 的 HTTP 客户端再拷 `cf_clearance`、服务器上跑无头浏览器过验证）见上面那份文档；
+  12-05 用户选了等站方，代码不为过验证改。站方放宽后部署带这次改动的镜像即可，怎么查放宽了没有也写在那份文档里。
 
 ### MediaHelp / Forward
 

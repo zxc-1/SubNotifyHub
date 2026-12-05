@@ -25,9 +25,9 @@
 
 ## 没做
 
-- 地址做成可配置：配置页 HDHive 面板要加输入框（前端 `HdhivePanel.vue` + 字段表），和下面 Cloudflare 的处理一起做更合适。
+- 地址做成可配置：配置页 HDHive 面板要加输入框（前端 `HdhivePanel.vue` + 字段表）。没做，站方再换域名时要改代码出镜像；要做的话单独开 PR。
 
-## Cloudflare 人机验证（要用户定）
+## Cloudflare 人机验证（12-05 用户选了第 1 条：等站方）
 
 12-05 在本机实测（出口经 Surge 香港节点，浏览器、Node、Python 三者出口 IP 相同）：
 
@@ -41,6 +41,10 @@
   1. 等 RE0 放宽，或问站方有没有给机器人用的接口。不用改代码。
   2. 换一个能模仿浏览器 TLS 的 HTTP 客户端（新的生产依赖），再让用户从浏览器拷 `cf_clearance` 和 UA 填进配置。服务器出口 IP 和浏览器不一样就用不了，IP 变了要重新拷。
   3. 在服务器上跑无头浏览器（FlareSolverr 之类）自动过质询再转交 Cookie。依赖重，要改部署形态。
+- 12-05 用户选了 1：等站方放宽，或问站方有没有给机器人用的接口；2、3 不做，代码不再为过验证改。
+  站方放宽以后，部署带这个 PR 的镜像就能用，不用再改代码。查站方放宽了没有（在仓库根目录用和机器人同一套 httpx）：
+  `.venv/bin/python3.12 -c "import httpx; print(httpx.get('https://re0.me/login?redirect=/', timeout=20).status_code)"`，
+  打印 200 就是放开了（12-05 是 403）。
 
 ## 验证
 
