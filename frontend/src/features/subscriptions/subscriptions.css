@@ -41,3 +41,35 @@
     flex-basis: 100%;
   }
 }
+
+/* 批量结果：成功只写一句，失败逐条列原因 */
+.subs-result {
+  position: relative;
+  margin: 0 0 16px;
+  padding: 12px 16px;
+  border-radius: var(--radius-md);
+  font-size: var(--fs-sm);
+  color: var(--m-text-2);
+  background: color-mix(in srgb, var(--state-success) 8%, var(--m-fill-1));
+  border: 1px solid color-mix(in srgb, var(--state-success) 30%, var(--m-line));
+}
+.subs-result.has-failed {
+  background: color-mix(in srgb, var(--state-warning) 8%, var(--m-fill-1));
+  border-color: color-mix(in srgb, var(--state-warning) 32%, var(--m-line));
+}
+.subs-result-head {
+  margin: 0;
+  padding-right: 72px;
+}
+.subs-result-head b {
+  color: var(--m-text);
+}
+.subs-result-list {
+  margin: 8px 0 0;
+  padding-left: 18px;
+}
+.subs-result-close {
+  position: absolute;
+  right: 8px;
+  top: 6px;
+}

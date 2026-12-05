@@ -415,6 +415,16 @@ describe('写操作', () => {
     await expect(store.batch('pause', many)).rejects.toThrow('200')
   })
 
+  it('预读：批量结果里没缓存的订阅补读名称，已有的不读；列表已读完时符合筛选的插进列表', async () => {
+    const store = await withList()
+    serveGets({ sub_z: makeSubscription({ subscription_id: 'sub_z', title: '黑袍纠察队' }) })
+    store.prefetch(['sub_a', 'sub_z'])
+    await vi.advanceTimersByTimeAsync(300)
+    expect(net.get.mock.calls.map(([id]) => id)).toEqual(['sub_z'])
+    expect(store.find('sub_z')?.title).toBe('黑袍纠察队')
+    expect(store.list.map((s) => s.subscription_id)).toEqual(['sub_a', 'sub_c', 'sub_z'])
+  })
+
   it('改自选来源后用返回的版本号更新订阅，再补读一次', async () => {
     const store = await withList()
     serveWrites({ '/sub_a/sources': { revision: 4, source: null } })

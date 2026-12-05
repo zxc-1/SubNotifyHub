@@ -74,6 +74,8 @@ export default mergeConfig(
           'src/features/media/useMediaJobActivity.ts',
           'src/features/rapid/store.ts',
           'src/features/subscriptions/api.ts',
+          'src/features/subscriptions/components/BatchBar.vue',
+          'src/features/subscriptions/components/BatchRunDrawer.vue',
           'src/features/subscriptions/components/ProgressRing.vue',
           'src/features/subscriptions/components/QualityPolicy.vue',
           'src/features/subscriptions/components/SeasonEpisodePicker.vue',

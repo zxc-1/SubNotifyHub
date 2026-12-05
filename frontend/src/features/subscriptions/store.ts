@@ -267,6 +267,12 @@ export const useSubscriptionsStore = defineStore('subscriptions', () => {
     flushTimer ??= setTimeout(flushRefetch, REFETCH_FLUSH_MS)
   }
 
+  /** 预读名称（批量运行结果里列表没加载到的订阅）：没缓存的才读，走补读队列 */
+  function prefetch(ids: readonly string[]): void {
+    for (const id of ids) if (!(id in byId.value)) refetchIds.add(id)
+    if (refetchIds.size > 0) flushTimer ??= setTimeout(flushRefetch, REFETCH_FLUSH_MS)
+  }
+
   function flushRefetch(): void {
     flushTimer = null
     const ids = [...refetchIds].slice(0, MAX_DETAIL_FETCH)
@@ -612,6 +618,7 @@ export const useSubscriptionsStore = defineStore('subscriptions', () => {
     openDetail,
     closeDetail,
     refresh,
+    prefetch,
     run,
     pause: lifecycleAction('pause'),
     resume: lifecycleAction('resume'),

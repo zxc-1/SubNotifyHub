@@ -110,10 +110,11 @@ export function subscriptionsApi(api: ApiClient) {
       get<SearchSummary>(`/search-results/${enc(jobId)}`, undefined, signal),
     candidates: (jobId: string, query: CandidatesQuery = {}, signal?: AbortSignal) =>
       get<SearchCandidatePage>(`/search-results/${enc(jobId)}/candidates`, { ...query }, signal),
-    batchRunItems: (batchId: string, cursor: string | null, signal?: AbortSignal) =>
+    /** 批次的游标是整数序号（后端 Query(ge=-1)）；第一页不带 */
+    batchRunItems: (batchId: string, cursor: number | null, signal?: AbortSignal) =>
       get<BatchRunPage>(
         `/subscriptions/batch-runs/${enc(batchId)}/items`,
-        { cursor, limit: BATCH_RUN_PAGE },
+        cursor === null ? { limit: BATCH_RUN_PAGE } : { cursor, limit: BATCH_RUN_PAGE },
         signal,
       ),
     defaults: (signal?: AbortSignal) =>

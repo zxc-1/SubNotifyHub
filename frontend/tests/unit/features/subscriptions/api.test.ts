@@ -65,7 +65,9 @@ describe('订阅接口：读', () => {
     await api.defaults()
     await api.strmProfiles({ limit: 200 })
     await api.videoExtensions()
-    await api.batchRunItems('job_batch', 'c2')
+    // 批次的游标是整数（后端 Query(ge=-1)），第一页不带
+    await api.batchRunItems('job_batch', 49)
+    await api.batchRunItems('job_batch', null)
     expect(client.get.mock.calls.map(([p, q]) => [p, q])).toEqual([
       ['/api/media/search-results/job_1', undefined],
       ['/api/media/search-results/job_1/candidates', { decision: 'rejected', cursor: 'x' }],
@@ -76,7 +78,8 @@ describe('订阅接口：读', () => {
       ['/api/media/subscription-defaults', undefined],
       ['/api/media/strm-profiles', { limit: 200 }],
       ['/api/media/subscriptions/video-extensions', undefined],
-      ['/api/media/subscriptions/batch-runs/job_batch/items', { cursor: 'c2', limit: 50 }],
+      ['/api/media/subscriptions/batch-runs/job_batch/items', { cursor: 49, limit: 50 }],
+      ['/api/media/subscriptions/batch-runs/job_batch/items', { limit: 50 }],
     ])
   })
 })

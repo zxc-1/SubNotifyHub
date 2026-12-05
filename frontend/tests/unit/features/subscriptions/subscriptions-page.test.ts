@@ -112,7 +112,16 @@ async function mountPage(url = '/admin/subscriptions') {
   await router.isReady()
   wrapper = mount(SubscriptionsPage, {
     attachTo: document.body,
-    global: { plugins: [router], stubs: { teleport: true } },
+    global: {
+      plugins: [router],
+      stubs: {
+        teleport: true,
+        BatchRunDrawer: {
+          props: ['batchId'],
+          template: '<div data-test="batch-drawer">{{ batchId }}</div>',
+        },
+      },
+    },
   })
   await flushPromises()
   return wrapper
@@ -226,6 +235,74 @@ describe('订阅列表页', () => {
     expect(w.text()).toContain('订阅列表没读到')
     await w.find('.error-card button').trigger('click')
     expect(subs.startList).toHaveBeenCalledTimes(2)
+  })
+
+  it('批量：勾选后暂停，逐项结果写成功几个、失败的名称和原因；失败的留着勾选', async () => {
+    const a = makeSubscription({ subscription_id: 'sub_a' })
+    const c = makeMovieSubscription({ subscription_id: 'sub_c' })
+    subsState.list = [a, c]
+    subs.find.mockImplementation((id: string) =>
+      subsState.list.find((s) => s.subscription_id === id),
+    )
+    subs.batch.mockResolvedValue([
+      { subscription_id: 'sub_a', status: 'updated', revision: 4 },
+      { subscription_id: 'sub_c', status: 'failed', reason: 'JOB_ALREADY_ACTIVE' },
+    ])
+    const w = await mountPage()
+    await w.find('[data-test="batch-toggle"]').trigger('click')
+    const cards = w.findAll('.sc')
+    expect(cards[0].element.tagName).toBe('BUTTON')
+    await cards[0].trigger('click')
+    await cards[1].trigger('click')
+    expect(w.find('[data-test="batch-count"]').text()).toContain('已选 2 个')
+    await w.find('[data-batch="pause"]').trigger('click')
+    await flushPromises()
+    expect(subs.batch).toHaveBeenCalledWith('pause', [a, c])
+    const result = w.find('[data-test="batch-result"]')
+    expect(result.text()).toContain('已暂停 1 个')
+    expect(result.text()).toContain('沙丘：已经有任务在跑')
+    expect(w.find('[data-test="batch-count"]').text()).toContain('已选 1 个')
+    expect(w.findAll('.sc')[1].attributes('aria-pressed')).toBe('true')
+  })
+
+  it('批量归档先确认，取消就不发；一次最多选 200 个', async () => {
+    subsState.list = Array.from({ length: 201 }, (_, i) =>
+      makeSubscription({ subscription_id: `s${String(i).padStart(3, '0')}` }),
+    )
+    confirm.mockResolvedValue(false)
+    const w = await mountPage()
+    await w.find('[data-test="batch-toggle"]').trigger('click')
+    await w.find('[data-test="select-all"]').trigger('click')
+    expect(w.find('[data-test="batch-count"]').text()).toContain('已选 200 个')
+    await w.findAll('.sc')[200].trigger('click')
+    expect(toast.warn).toHaveBeenCalledWith('一次最多选 200 个')
+    await w.find('[data-batch="archive"]').trigger('click')
+    await flushPromises()
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ danger: true }))
+    expect(subs.batch).not.toHaveBeenCalled()
+  })
+
+  it('运行全部：先确认，受理后打开结果抽屉（地址带 ?batch=）', async () => {
+    subsState.list = [makeSubscription()]
+    confirm.mockResolvedValue(true)
+    subs.runAll.mockResolvedValue({
+      job_id: 'job_batch',
+      state: 'queued',
+      attempt_no: 1,
+      revision: 1,
+      created: true,
+    })
+    const w = await mountPage()
+    confirm.mockResolvedValueOnce(false)
+    await w.find('[data-test="run-all"]').trigger('click')
+    await flushPromises()
+    expect(subs.runAll).not.toHaveBeenCalled()
+    await w.find('[data-test="run-all"]').trigger('click')
+    await flushPromises()
+    expect(subs.runAll).toHaveBeenCalledTimes(1)
+    expect(router.currentRoute.value.query.batch).toBe('job_batch')
+    expect(w.find('[data-test="batch-drawer"]').text()).toBe('job_batch')
+    expect(toast.success).toHaveBeenCalled()
   })
 
   it('订阅仍由 MediaHelp 管理时只读：写明原因，新建、运行全部、批量都点不了', async () => {
