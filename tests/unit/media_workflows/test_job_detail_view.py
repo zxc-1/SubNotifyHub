@@ -121,3 +121,27 @@ async def test_steps_progress_and_progress_events_carry_a_chinese_label_and_keep
         ]
     finally:
         await store.close()
+
+
+async def test_reasons_the_job_engine_records_and_the_retry_event_read_in_chinese(tmp_path):
+    """任务引擎自己记的原因（超时、处理程序出错等）和重试事件是给人看的，写中文；错误码不变。"""
+    expected = {
+        "TASK_TIMEOUT": "任务执行超过了时间上限",
+        "OPERATION_OUTCOME_UNKNOWN": "已发出的操作结果不明，需要核对",
+        "JOB_HANDLER_UNAVAILABLE": "这类任务没有可用的处理程序",
+        "JOB_HANDLER_FAILED": "任务处理程序出错",
+    }
+    store = await _store(tmp_path)
+    try:
+        ids = {(await store.create(command(code))).job_id: code for code in expected}
+        for _ in expected:
+            claim = await store.claim("worker", 100, 1000)
+            await store.transition(claim, "failed", {}, expected_state="running", code=ids[claim.job_id])
+        for job_id, code in ids.items():
+            assert (await store.get(job_id))["error"] == {"code": code, "message": expected[code]}
+        job_id = next(iter(ids))
+        await store.retry(job_id, (await store.get(job_id))["revision"])
+        retried = [event for event in await store.events.list(job_id=job_id) if event["event_type"] == "job.updated"][-1]
+        assert retried["payload"]["message"] == "已安排重新执行"
+    finally:
+        await store.close()

@@ -833,7 +833,7 @@ class JobStore:
         assert updated is not None
         trigger = context or _job_context(row)
         await self._new_attempt(tx, updated, trigger)
-        await self._event(tx, updated, "job.updated", now, context=trigger, fields={"message": "New execution attempt queued"})
+        await self._event(tx, updated, "job.updated", now, context=trigger, fields={"message": "已安排重新执行"})
         return _receipt(updated)
 
     @staticmethod

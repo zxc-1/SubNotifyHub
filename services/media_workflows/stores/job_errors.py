@@ -2,12 +2,12 @@
 
 from services.media_workflows.stores.events import clean_event_text
 
-# Messages for codes the job engine sets itself; handlers can pass their own message instead.
+# 任务引擎自己记的错误码给人看的说明；处理程序可以自己传说明
 ERROR_DEFAULTS = {
-    "TASK_TIMEOUT": "Job execution exceeded its time budget",
-    "OPERATION_OUTCOME_UNKNOWN": "A dispatched operation must be reconciled",
-    "JOB_HANDLER_UNAVAILABLE": "Job handler is unavailable",
-    "JOB_HANDLER_FAILED": "Job handler failed",
+    "TASK_TIMEOUT": "任务执行超过了时间上限",
+    "OPERATION_OUTCOME_UNKNOWN": "已发出的操作结果不明，需要核对",
+    "JOB_HANDLER_UNAVAILABLE": "这类任务没有可用的处理程序",
+    "JOB_HANDLER_FAILED": "任务处理程序出错",
 }
 # 失败、部分完成却没记下错误码的任务（处理程序只回了状态），任务中心照样要能写出原因
 _UNRECORDED_ERRORS = {
