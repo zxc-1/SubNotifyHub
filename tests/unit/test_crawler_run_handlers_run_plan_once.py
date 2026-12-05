@@ -229,6 +229,10 @@ async def test_run_plan_once_sends_formatted_crawl_notification_after_success(mo
         "failed": 1,
         "duration_s": 1.25,
         "stop_reason": "queue_empty",
+        # 这一轮已经跑完：立即执行亲手跑了 2 个，另 1 个是后台 worker 跑的；入库数取整轮汇总
+        "run_status": "success",
+        "run_summary": {"jobs_total": 3, "jobs_pending": 0, "jobs_running": 0, "jobs_done": 3, "jobs_failed": 0, "saved": 5, "errors": 0},
+        "run_duration_s": 1.5,
     }
     formatted_inputs: list[dict[str, Any]] = []
     sent: list[str] = []
@@ -266,17 +270,83 @@ async def test_run_plan_once_sends_formatted_crawl_notification_after_success(mo
     assert resp == _resp_ok(payload)
     assert formatted_inputs == [
         {
+            "title": "🔞【NSFW 采集完成】",
+            "note": "",
             "sources": "sehuatang, t66y",
-            "duration": 1.25,
-            "new": 2,
-            "updated": 0,
-            "skipped": 0,
-            "failed": 1,
+            "duration": "1.5 秒",
+            "saved": 5,
+            "jobs": "3/3 完成",
+            "errors": 0,
             "section_rows": "- sehuatang：亚洲无码\n- t66y：默认",
-            "tail_hint": "plan=通知计划 / run_id=run-notify-1 / stop=queue_empty",
+            "tail_hint": "plan=通知计划 / run_id=run-notify-1",
         }
     ]
-    assert sent == ["formatted:plan=通知计划 / run_id=run-notify-1 / stop=queue_empty"]
+    assert sent == ["formatted:plan=通知计划 / run_id=run-notify-1"]
+
+
+@pytest.mark.asyncio
+async def test_run_plan_once_notifies_only_after_the_run_really_ends(monkeypatch: pytest.MonkeyPatch) -> None:
+    """立即运行返回时这一轮还没跑完（剩下的作业在后台 worker 手里）：接口照常马上返回，通知等跑完再发、数字取整轮汇总。
+
+    原来马上发「采集完成 · 新增 1」：1 是立即执行亲手跑完的作业数，剩下 7 个作业还在跑。
+    """
+    import asyncio
+
+    import crawler.notify as crawler_notify
+    import crawler.runtime as crawler_runtime
+
+    running = {"jobs_total": 8, "jobs_pending": 0, "jobs_running": 7, "jobs_done": 1, "jobs_failed": 0, "saved": 0, "errors": 0}
+    payload = {
+        "run_id": "run-bg",
+        "plan_id": "plan-bg",
+        "planned": 8,
+        "processed": 1,
+        "failed": 0,
+        "duration_s": 3.2,
+        "stop_reason": "queue_empty",
+        "run_status": "running",
+        "run_summary": running,
+        "run_duration_s": 3.2,
+    }
+    release = asyncio.Event()
+    waited: list[str] = []
+    sent: list[str] = []
+
+    async def _fake_run_plan_once(app_state: Any, *, plan_id: str) -> dict[str, Any]:
+        return payload
+
+    async def _fake_wait(app_state: Any, *, run_id: str, **_kwargs: Any) -> dict[str, Any]:
+        waited.append(run_id)
+        await release.wait()
+        done = {"jobs_total": 8, "jobs_pending": 0, "jobs_running": 0, "jobs_done": 8, "jobs_failed": 0, "saved": 120, "errors": 0}
+        return {"run_status": "success", "run_summary": done, "run_duration_s": 16.4, "wait_result": "finished"}
+
+    async def _fake_plan_for_notification(app_state: Any, plan_id: str) -> dict[str, Any]:
+        return {"id": plan_id, "name": "后台计划", "sources": ["sehuatang"], "sections": {}}
+
+    async def _fake_send_tg(text: str) -> None:
+        sent.append(text)
+
+    monkeypatch.setattr(crawler_runtime, "run_plan_once", _fake_run_plan_once)
+    monkeypatch.setattr(crawler_runtime, "wait_for_run_end", _fake_wait, raising=False)
+    monkeypatch.setattr(run_handlers, "_get_plan_for_run_notification", _fake_plan_for_notification, raising=False)
+    monkeypatch.setattr(crawler_notify, "send_tg", _fake_send_tg)
+
+    resp = await run_handlers.run_plan_once(
+        run_service=_build_run_service(request=_make_request(), resp_ok=_resp_ok),
+        plan_id="plan-bg",
+    )
+    await asyncio.sleep(0)
+
+    assert resp == _resp_ok(payload)
+    assert (waited, sent) == (["run-bg"], [])
+    release.set()
+    tasks = [task for task in asyncio.all_tasks() if task.get_name() == "crawler_run_notify:run-bg"]
+    assert len(tasks) == 1
+    await asyncio.wait_for(tasks[0], timeout=2)
+    assert len(sent) == 1
+    assert sent[0].startswith("🔞【NSFW 采集完成】")
+    assert "📥 入库 120 条" in sent[0] and "📋 任务 8/8 完成" in sent[0] and "plan=后台计划 / run_id=run-bg" in sent[0]
 
 
 @pytest.mark.asyncio
