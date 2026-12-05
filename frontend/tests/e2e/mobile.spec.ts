@@ -518,6 +518,31 @@ test.describe('subscriptions on phones', () => {
       expect(await horizontalOverflow(page)).toBeLessThanOrEqual(1)
     })
   }
+
+  // 手机上季集每季一行横向滑：一行放不下时，还能滑的那边淡出一截，滑到头那边收掉
+  test('390 宽下季集一行放不下时还能滑的那边淡出，滑到头收掉', async ({ page }) => {
+    await authAndMock(page)
+    await mockNativeMedia(page)
+    const season2 = Array.from({ length: 13 }, (_, i) => makeItem({ season: 2, episode: i + 1 }))
+    await mockSubscriptions(page, {
+      subs: [makeSubscription()],
+      items: { sub_1: [makeItem(), ...season2] },
+    })
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto('/admin/subscriptions/sub_1', { waitUntil: 'domcontentloaded' })
+    const long = page.locator('[data-season-row="2"]')
+    await expect(page.locator('[data-cell="2-13"]')).toBeAttached()
+    await expect(long).toHaveClass(/fade-end/)
+    await expect(long).not.toHaveClass(/fade-start/)
+    await expect(page.locator('[data-season-row="1"]')).not.toHaveClass(/fade-(start|end)/)
+    expect(
+      await long.evaluate((el) => getComputedStyle(el).getPropertyValue('--em-fade-end').trim()),
+    ).toBe('40px')
+
+    await long.evaluate((el) => el.scrollTo({ left: el.scrollWidth }))
+    await expect(long).toHaveClass(/fade-start/)
+    await expect(long).not.toHaveClass(/fade-end/)
+  })
 })
 
 /** 哪些按钮的文字折成了不止一行（按第一段文字的行框数） */

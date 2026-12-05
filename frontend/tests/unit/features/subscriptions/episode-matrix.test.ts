@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import EpisodeMatrix from '@/features/subscriptions/components/EpisodeMatrix.vue'
 import { buildMatrix, matrixCounts } from '@/features/subscriptions/episodeMatrix'
@@ -163,5 +163,88 @@ describe('EpisodeMatrix', () => {
   it('还没有任何记录时说明原因', () => {
     const w = mount(EpisodeMatrix, { props: { items: [], selection, seasons: [] } })
     expect(w.find('[data-test="matrix-empty"]').text()).toContain('还没有季集记录')
+  })
+})
+
+describe('EpisodeMatrix 手机上横向滑的提示', () => {
+  // jsdom 不排版：按格子个数假装每格 34px、一行能露出 clientWidth 那么宽
+  const CELL = 34
+  let visible = 340
+  const scrollLeft = new WeakMap<Element, number>()
+  const observers: ResizeObserverCallback[] = []
+  beforeAll(() => {
+    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return this.classList.contains('em-cells') ? this.children.length * CELL : 0
+    })
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return this.classList.contains('em-cells') ? visible : 0
+    })
+    vi.spyOn(Element.prototype, 'scrollLeft', 'get').mockImplementation(function (this: Element) {
+      return scrollLeft.get(this) ?? 0
+    })
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(cb: ResizeObserverCallback) {
+          observers.push(cb)
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    )
+  })
+  afterEach(() => {
+    visible = 340
+    observers.length = 0
+  })
+  afterAll(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
+
+  const longSeason = (count: number) =>
+    Array.from({ length: count }, (_, i) => makeItem({ season: 2, episode: i + 1 }))
+  const shortAndLong = [makeItem({ season: 1, episode: 1 }), ...longSeason(13)]
+  const both = { mode: 'explicit', seasons: [1, 2], include_specials: false }
+  const row = (w: ReturnType<typeof mount>, season: number) =>
+    w.find(`[data-season-row="${season}"]`)
+
+  it('一行放不下时，还能往哪边滑就在那边淡出；滑到头那边就收掉；放得下的行不淡出', async () => {
+    const w = mount(EpisodeMatrix, { props: { items: shortAndLong, selection: both } })
+    await w.vm.$nextTick()
+    expect(row(w, 1).classes()).not.toContain('fade-end')
+    expect(row(w, 2).classes()).toContain('fade-end')
+    expect(row(w, 2).classes()).not.toContain('fade-start')
+
+    scrollLeft.set(row(w, 2).element, 13 * CELL - visible)
+    await row(w, 2).trigger('scroll')
+    expect(row(w, 2).classes()).toContain('fade-start')
+    expect(row(w, 2).classes()).not.toContain('fade-end')
+
+    scrollLeft.set(row(w, 2).element, 40)
+    await row(w, 2).trigger('scroll')
+    expect(row(w, 2).classes()).toEqual(expect.arrayContaining(['fade-start', 'fade-end']))
+  })
+
+  it('集数变了、行变宽（转屏）都重新算', async () => {
+    const w = mount(EpisodeMatrix, { props: { items: shortAndLong, selection: both } })
+    await w.vm.$nextTick()
+    expect(row(w, 2).classes()).toContain('fade-end')
+
+    await w.setProps({ items: [makeItem({ season: 1, episode: 1 }), ...longSeason(6)] })
+    expect(row(w, 2).classes()).not.toContain('fade-end')
+
+    await w.setProps({ items: shortAndLong })
+    expect(row(w, 2).classes()).toContain('fade-end')
+    visible = 13 * CELL
+    expect(observers.length).toBeGreaterThan(0)
+    for (const cb of observers) cb([], {} as ResizeObserver)
+    await w.vm.$nextTick()
+    expect(row(w, 2).classes()).not.toContain('fade-end')
   })
 })

@@ -2,7 +2,7 @@
 // features/subscriptions/components/EpisodeMatrix.vue —— 剧集订阅的季 × 集矩阵（设计 6.2）
 // 一格一集，颜色按状态；点一格在下面看这一集的记录（网盘文件 ID、STRM 产物、核验时间或预计播出）。
 // 后端的季集记录里没有文件名、大小和质量（只有 file_id），这里就只写这些。手机上每季一行横向滚动。
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { CatalogSeasonSummary, SubscriptionItemView } from '@/types/media'
 import { formatDateTime } from '@/utils/format'
 import { buildMatrix, matrixCounts, otherSeasons, type MatrixCell } from '../episodeMatrix'
@@ -37,6 +37,37 @@ const isPicked = (cell: MatrixCell) =>
 function pick(cell: MatrixCell): void {
   picked.value = isPicked(cell) ? null : { season: cell.season, episode: cell.episode }
 }
+
+// 手机上一行放不下时，还能往哪边滑就在那边淡出一截，滑到头就收掉，不然看不出后面还有集
+// （同海报墙的板块 rail）。桌面上一行会折行，放得下，不淡出。
+const fades = ref<Record<number, { start: boolean; end: boolean }>>({})
+const rowEls = new Map<number, HTMLElement>()
+function measure(season: number, el: HTMLElement): void {
+  const max = el.scrollWidth - el.clientWidth
+  const next = { start: el.scrollLeft > 1, end: max - el.scrollLeft > 1 }
+  const prev = fades.value[season]
+  if (prev?.start === next.start && prev?.end === next.end) return
+  fades.value = { ...fades.value, [season]: next }
+}
+function measureAll(): void {
+  for (const [season, el] of rowEls) measure(season, el)
+}
+// 转屏、窗口变宽窄时重新算
+const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measureAll)
+function bindRow(season: number, el: unknown): void {
+  const prev = rowEls.get(season)
+  if (prev === el) return
+  if (prev) observer?.unobserve(prev)
+  if (el instanceof HTMLElement) {
+    rowEls.set(season, el)
+    observer?.observe(el)
+  } else {
+    rowEls.delete(season)
+  }
+}
+watch(rows, measureAll, { flush: 'post' })
+onMounted(measureAll)
+onBeforeUnmount(() => observer?.disconnect())
 </script>
 
 <template>
@@ -61,7 +92,15 @@ function pick(cell: MatrixCell): void {
               >已保存 {{ row.saved }} / {{ row.wanted }}</span
             >
           </div>
-          <div class="em-cells" role="group" :aria-label="row.name">
+          <div
+            :ref="(el) => bindRow(row.season, el)"
+            class="em-cells"
+            :class="{ 'fade-start': fades[row.season]?.start, 'fade-end': fades[row.season]?.end }"
+            role="group"
+            :aria-label="row.name"
+            :data-season-row="row.season"
+            @scroll.passive="measure(row.season, $event.currentTarget as HTMLElement)"
+          >
             <button
               v-for="cell in row.cells"
               :key="cell.episode"
@@ -280,6 +319,28 @@ function pick(cell: MatrixCell): void {
     flex-wrap: nowrap;
     overflow-x: auto;
     padding-bottom: 4px;
+    --em-fade-start: 0px;
+    --em-fade-end: 0px;
+    -webkit-mask-image: linear-gradient(
+      90deg,
+      transparent,
+      #000 var(--em-fade-start),
+      #000 calc(100% - var(--em-fade-end)),
+      transparent
+    );
+    mask-image: linear-gradient(
+      90deg,
+      transparent,
+      #000 var(--em-fade-start),
+      #000 calc(100% - var(--em-fade-end)),
+      transparent
+    );
+  }
+  .em-cells.fade-start {
+    --em-fade-start: 28px;
+  }
+  .em-cells.fade-end {
+    --em-fade-end: 40px;
   }
   .em-cell {
     flex-shrink: 0;
