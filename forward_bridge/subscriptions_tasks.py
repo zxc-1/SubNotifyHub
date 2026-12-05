@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from typing import Any, Dict
 
+from application.usecases.subscription_entrypoints import native_selected
 from core.logging import get_biz_logger
 
 from .models import ForwardSubscribePayload
 from .notify_ctx import reset_notify_ctx, set_notify_ctx
-from .subscription_workflow import build_default_subscription_workflow
+from .subscription_workflow import LegacyEnsureReceipt, build_default_subscription_workflow
 from .subscriptions_core import (
     SUB_CACHE as SUB_CACHE,
 )
@@ -44,6 +46,16 @@ def _build_notify_context(payload: ForwardSubscribePayload) -> dict[str, Any]:
 async def create_mediahelp_sub_task(
     p: ForwardSubscribePayload,
 ) -> tuple[bool, str]:
+    if native_selected():
+        from domain.media_workflows.errors import MediaWorkflowError
+
+        from .subscription_api import ensure_native_from_payload
+
+        try:
+            receipt = await ensure_native_from_payload(p)
+        except MediaWorkflowError as exc:
+            return False, exc.code
+        return True, receipt["subscription_id"]
     with biz.entry(
         domain="转发桥",
         action="订阅任务",
@@ -72,9 +84,8 @@ async def create_mediahelp_sub_task(
         return ok, detail
 
 
-async def _create_mediahelp_sub_task_impl(
-    p: ForwardSubscribePayload,
-) -> tuple[bool, str]:
+@contextmanager
+def _subscription_task_context(p: ForwardSubscribePayload):
     biz.detail(
         "ℹ️ 创建订阅任务：开始创建/更新 MediaHelp 订阅任务。无需操作。",
         stage="mediahelp_sub_create",
@@ -85,10 +96,19 @@ async def _create_mediahelp_sub_task_impl(
     )
     token = set_notify_ctx({k: v for k, v in _build_notify_context(p).items() if v is not None and str(v).strip()})
     try:
-        workflow = build_default_subscription_workflow()
-        return await workflow.ensure_subscription(p)
+        yield
     finally:
         reset_notify_ctx(token)
+
+
+async def _create_mediahelp_sub_task_impl(p: ForwardSubscribePayload) -> tuple[bool, str]:
+    with _subscription_task_context(p):
+        return await build_default_subscription_workflow().ensure_subscription(p)
+
+
+async def ensure_legacy_with_receipt(p: ForwardSubscribePayload, *, expected_uuid: str | None = None) -> LegacyEnsureReceipt:
+    with _subscription_task_context(p):
+        return await build_default_subscription_workflow().ensure_with_receipt(p, expected_uuid=expected_uuid)
 
 
 async def unsubscribe_with_season(tmdb_id: int, season: int, media_type: str = "") -> Dict[str, Any]:

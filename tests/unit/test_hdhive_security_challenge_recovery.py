@@ -24,7 +24,7 @@ def test_extract_security_challenge_path_ignores_login_redirect() -> None:
 
 
 def test_fetch_main_page_raises_typed_error_for_security_challenge(monkeypatch: pytest.MonkeyPatch) -> None:
-    page_url = "https://hdhive.com/tv/example"
+    page_url = "https://re0.me/tv/example"
     monkeypatch.setattr(service, "fetch_page", lambda _url: SimpleNamespace(text=SECURITY_CHALLENGE_HTML))
 
     with pytest.raises(service.HDHiveSecurityChallengeRequired) as caught:
@@ -37,7 +37,7 @@ def test_fetch_main_page_raises_typed_error_for_security_challenge(monkeypatch: 
 def test_fetch_main_page_keeps_valid_ssr_group_data(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(service, "fetch_page", lambda _url: SimpleNamespace(text=SSR_HTML))
 
-    group_data, media_info = service.fetch_main_page("https://hdhive.com/tv/example")
+    group_data, media_info = service.fetch_main_page("https://re0.me/tv/example")
 
     assert group_data == {"115": [{"title": "Demo (2026)"}]}
     assert media_info == {"name": "Demo", "year": "2026", "type": ""}
@@ -47,7 +47,7 @@ def test_fetch_main_page_keeps_valid_ssr_group_data(monkeypatch: pytest.MonkeyPa
 async def test_handler_preserves_original_request_and_renders_security_recovery(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    page_url = "https://hdhive.com/tv/example"
+    page_url = "https://re0.me/tv/example"
     challenge = service.HDHiveSecurityChallengeRequired(
         page_url=page_url,
         challenge_path="/security-check?challenge=test-id&return=%2F",
@@ -117,7 +117,7 @@ async def test_legacy_bool_handler_maps_action_required_to_false(monkeypatch: py
         chat_id=11,
         user_id=22,
         chat_type="private",
-        url="https://hdhive.com/tv/example",
+        url="https://re0.me/tv/example",
     )
 
     assert handled is False
@@ -127,7 +127,7 @@ async def test_legacy_bool_handler_maps_action_required_to_false(monkeypatch: py
 async def test_retry_callback_replays_original_url_and_message_for_owner(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    page_url = "https://hdhive.com/tv/example"
+    page_url = "https://re0.me/tv/example"
     calls: list[dict[str, object]] = []
     answers: list[str] = []
 
@@ -191,7 +191,7 @@ async def test_retry_callback_coalesces_concurrent_double_click(
                 user_id=22,
                 message_id=77,
                 data={
-                    "retry_url": "https://hdhive.com/tv/example",
+                    "retry_url": "https://re0.me/tv/example",
                     "chat_type": "private",
                 },
             )

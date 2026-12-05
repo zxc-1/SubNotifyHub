@@ -30,7 +30,9 @@ async def handle_cmd_sub(chat_id: int, user_id: int = 0) -> None:
     return await _handlers_module().handle_cmd_sub(chat_id)
 
 
-async def handle_cmd_run(chat_id: int, args: list[str]) -> None:
+async def handle_cmd_run(chat_id: int, args: list[str], *, user_id: int | None = None) -> None:
+    if user_id is not None:
+        return await _handlers_module().handle_cmd_run(chat_id, args, user_id=user_id)
     return await _handlers_module().handle_cmd_run(chat_id, args)
 
 
@@ -55,7 +57,7 @@ def register_commands(reg, *, chat_id: int, user_id: int, chat_type: str, args, 
         await handle_cmd_sub(chat_id, user_id)
 
     async def _cmd_run() -> None:
-        await handle_cmd_run(chat_id, [arg_text] if arg_text else [])
+        await handle_cmd_run(chat_id, [arg_text] if arg_text else [], user_id=user_id)
 
     async def _cmd_search(do_subscribe: bool) -> None:
         await handle_cmd_search(chat_id, user_id, arg_text, do_subscribe=do_subscribe)

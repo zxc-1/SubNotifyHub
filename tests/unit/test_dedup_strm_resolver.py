@@ -21,6 +21,16 @@ def test_strm_resolver_maps_playback_url_to_strm_path_and_poster(tmp_path) -> No
     assert match.poster_path == str(poster_path)
 
 
+def test_native_resolver_matches_only_the_exact_artifact_without_caching_token(tmp_path):
+    file = tmp_path / "Film.strm"
+    file.write_text("https://player.test/media/play/artifact_one?grant=private-A&token=private-B")
+    resolver = StrmResolver(roots=[tmp_path])
+    got = resolver.resolve("https://player.test/media/play/artifact_one?token=private-C")
+    assert got and got.strm_path == str(file)
+    assert resolver.resolve("https://player.test/media/play/artifact_unknown?fileName=Film.mkv&fileId=1") is None
+    assert "private-" not in repr(resolver._resolve_cache)
+
+
 def test_strm_resolver_matches_query_parameters_without_requiring_same_order(tmp_path) -> None:
     strm_url = "https://mh.dalax.de/shareVideoPlayUrl?shareCode=abc&fileId=1&fileName=Movie.mp4"
     lookup_url = "https://mh.dalax.de/shareVideoPlayUrl?fileName=Movie.mp4&fileId=1&shareCode=abc"

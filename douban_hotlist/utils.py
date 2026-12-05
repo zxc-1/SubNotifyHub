@@ -23,9 +23,13 @@ def extract_list_key(url: str) -> str:
 
 
 def canonical_list_url(list_key: str) -> str:
+    from .tmdb_lists import is_tmdb_list, list_url
+
     k = str(list_key or "").strip()
     if not k:
         return ""
+    if is_tmdb_list(k):
+        return list_url(k)
     return f"https://m.douban.com/subject_collection/{k}/"
 
 

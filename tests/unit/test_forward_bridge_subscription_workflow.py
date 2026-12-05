@@ -551,6 +551,7 @@ def isolated_coordination(monkeypatch, tmp_path):
 
     monkeypatch.setattr(subscription_coordination, "coordination_root", lambda: tmp_path)
     monkeypatch.setattr(subscription_receipts, "coordination_root", lambda: tmp_path)
+    monkeypatch.setattr(sub_cache, "SUB_CACHE_INSTANCE_KEY", "")
     sub_cache.SUB_CACHE.clear()
     yield
     sub_cache.SUB_CACHE.clear()

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from application.usecases.subscription_entrypoints import native_selected, native_status
 from core.logging import best_effort_log
 from services.pages.dashboard.assemblers import build_service_label, build_weekly_from_recent_items
 from services.pages.dashboard.providers_emby import load_emby_recent_added
@@ -105,6 +106,15 @@ async def load_dashboard_service_context(  # noqa: C901  # modularity: ignore
     else:
         services_patch["mediahelp_label"] = label
         services_patch["mediahelp_detail"] = detail
+
+    if native_selected(cur_settings):
+        observed = native_status()
+        services_patch.update(
+            mediahelp=False,
+            mediahelp_label="原生订阅",
+            mediahelp_detail=observed["reason"] or "可用",
+            media_runtime=observed["ready"],
+        )
 
     weekly = WeeklyVM()
     emby_recent = await load_emby_recent_added(app=app, cur_settings=cur_settings, days=7)

@@ -79,6 +79,7 @@ class ShareSubmitWorkflow:
                     ctx.chat_id,
                     tmdb_id,
                     share_url_eff,
+                    user_id=ctx.user_id,
                     season=int(season) if season is not None else None,
                     media_type=str(mt or ""),
                     file_sig=file_sig_hint,
@@ -107,6 +108,7 @@ class ShareSubmitWorkflow:
             if reason == "need_pick":
                 await self.gateway.handle_need_pick_result(
                     chat_id=ctx.chat_id,
+                    user_id=ctx.user_id,
                     processing_id=processing_id,
                     share_url=ctx.share_url,
                     res=res,

@@ -2,8 +2,10 @@ from __future__ import annotations
 
 from typing import Optional, Tuple
 
+from application.usecases.subscription_entrypoints import native_selected
 from core.logging import get_biz_logger
 
+from . import automation
 from .flow_types import HotlistResolveContext
 
 biz = get_biz_logger("douban_hotlist.resolver")
@@ -27,7 +29,16 @@ async def ensure_auto_subscription(
         media = str(media_type or "").lower().strip()
         if media not in ("movie", "tv"):
             media = ""
-        season_no = int(season) if isinstance(season, int) and season > 0 else None
+        season_no = season if type(season) is int and season >= 0 else None
+        decision = await automation.admission(tmdb_id=int(tmdb_id), media_type=media) if media else None
+        if decision is not None:
+            return decision
+        if native_selected():
+            from .subscription_executor import ensure_native
+
+            if not media:
+                return False, "media_type_unresolved"
+            return await ensure_native(tmdb_id=int(tmdb_id), media_type=media, title=name, season=season_no)
 
         biz.detail(
             "▶️ 发起 MediaHelp 订阅请求",

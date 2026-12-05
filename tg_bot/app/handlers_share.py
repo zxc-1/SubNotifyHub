@@ -229,6 +229,7 @@ async def _edit_or_send_share_reply(*, chat_id: int, one_mid: Optional[int], rep
 async def _run_share_url_with_tmdb(
     *,
     chat_id: int,
+    user_id: int,
     share_url: str,
     tmdb_id: int,
     season: Optional[int],
@@ -239,6 +240,7 @@ async def _run_share_url_with_tmdb(
         chat_id,
         int(tmdb_id),
         share_url,
+        user_id=user_id,
         season=season_i,
         media_type=("tv" if season_i is not None else None),
     )
@@ -308,7 +310,7 @@ async def _run_one_share_url(
 ) -> None:
     try:
         if tmdb_id:
-            await _run_share_url_with_tmdb(chat_id=chat_id, share_url=share_url, tmdb_id=int(tmdb_id), season=season, one_mid=one_mid)
+            await _run_share_url_with_tmdb(chat_id=chat_id, user_id=user_id, share_url=share_url, tmdb_id=int(tmdb_id), season=season, one_mid=one_mid)
             return
         await _run_share_url_without_tmdb(
             chat_id=chat_id,
@@ -392,6 +394,7 @@ async def handle_share(*, chat_id: int, user_id: int, chat_type: str, parsed: Di
             chat_id,
             tmdb_id_i,
             share_url,
+            user_id=user_id,
             season=season_i,
             media_type=("tv" if season_i is not None else None),
         )

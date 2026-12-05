@@ -12,9 +12,13 @@ Callers should prefer :func:`ensure_mediahelp_subscription` rather than calling
 from __future__ import annotations
 
 from typing import Any, Optional
+from uuid import uuid4
 
+from application.usecases.subscription_entrypoints import get_native_subscription_backend, library_actor, native_selected, subscription_payload
 from core.logging import get_biz_logger
+from domain.media_workflows.errors import MediaWorkflowError
 
+from .config import get_enable_season_filter
 from .models import ForwardSubscribePayload
 from .subscriptions_core import _tmdb_title, fetch_tmdb_by_id, guess_media_type
 from .subscriptions_tasks import create_mediahelp_sub_task
@@ -235,6 +239,8 @@ async def ensure_mediahelp_subscription(
     source_tag: Any = None,
     source_label: Any = None,
     source_value: Any = None,
+    search_keywords: str | list[str] | None = None,
+    search_sources: str | list[str] | None = None,
 ) -> tuple[bool, str]:
     """Ensure MediaHelp subscription exists (create or update seasons)."""
     p = await build_payload(
@@ -252,6 +258,12 @@ async def ensure_mediahelp_subscription(
         source_label=source_label,
         source_value=source_value,
     )
+    if native_selected():
+        try:
+            receipt = await ensure_native_from_payload(p, search_keywords=search_keywords, search_sources=search_sources)
+        except MediaWorkflowError as exc:
+            return False, exc.code
+        return True, receipt["subscription_id"]
     ok, detail = await create_mediahelp_sub_task(p)
     return ok, detail
 
@@ -267,4 +279,41 @@ async def ensure_mediahelp_subscription_from_payload(p: ForwardSubscribePayload)
         source_tag=getattr(p, "source_tag", None),
         source_label=getattr(p, "source_label", None),
         source_value=getattr(p, "source_value", None),
+        **{name: value for name in ("search_keywords", "search_sources") if (value := getattr(p, name, None)) is not None},
     )
+
+
+def native_forward_actor():
+    from .notify_ctx import get_notify_ctx
+
+    context = get_notify_ctx()
+    if context.get("login_via") == "rex" and isinstance(context.get("native_actor"), str):
+        return library_actor("rex", context["native_actor"])
+    return library_actor("forward", "bridge")
+
+
+async def ensure_native_from_payload(
+    p: ForwardSubscribePayload,
+    *,
+    actor=None,
+    key: str | None = None,
+    run_immediately: bool = True,
+    search_keywords: str | list[str] | None = None,
+    search_sources: str | list[str] | None = None,
+) -> dict:
+    normalized = await build_payload(tmdbid=p.tmdbid, name=p.name, type=p.type, year=p.year, season=p.season)
+    body = subscription_payload(
+        int(normalized.tmdbid),
+        normalized.name,
+        normalized.type,
+        normalized.season,
+        run_immediately=run_immediately,
+    )
+    keywords = p.search_keywords if search_keywords is None else search_keywords
+    sources = p.search_sources if search_sources is None else search_sources
+    preferences = {name: value for name, value in (("search_keywords", keywords), ("search_sources", sources)) if value is not None}
+    if preferences:
+        body["policy"] = preferences
+    actor = actor or native_forward_actor()
+    select_seasons = actor.key.partition(":")[0] not in {"forward", "rex"} or get_enable_season_filter()
+    return await get_native_subscription_backend().ensure(actor, body, key or uuid4().hex, select_seasons=select_seasons)

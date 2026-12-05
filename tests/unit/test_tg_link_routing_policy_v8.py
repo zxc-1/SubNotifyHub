@@ -10,7 +10,8 @@ def test_parser_extracts_hdhive_and_excludes_from_http_other() -> None:
     out = parse_incoming_text(txt)
     assert out["kind"] == "url_sets"
     assert "hdhive_urls" in out
-    assert out["hdhive_urls"] == ["https://hdhive.com/movie/abc-123"]
+    # 旧域名 hdhive.com 已停放：认成 HDHive 链接，换成现在的域名
+    assert out["hdhive_urls"] == ["https://re0.me/movie/abc-123"]
     assert "https://hdhive.com/movie/abc-123" not in (out.get("http_other_urls") or [])
     assert "https://example.com/a" in (out.get("http_other_urls") or [])
 
@@ -66,6 +67,6 @@ async def test_telegra_resolve_extracts_hdhive_urls(monkeypatch: pytest.MonkeyPa
     share, offline, hdhive, tip = await m.resolve_telegra_and_normalize_url_sets(share_urls=[], telegra_urls=["https://telegra.ph/x"], offline_urls=[])
     assert share == []
     assert offline == []
-    assert hdhive == ["https://hdhive.com/tv/abc-123"]
+    assert hdhive == ["https://re0.me/tv/abc-123"]
     assert tip is not None
     assert response.closed is True

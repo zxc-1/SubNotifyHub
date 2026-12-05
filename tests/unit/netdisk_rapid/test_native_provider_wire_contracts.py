@@ -138,6 +138,32 @@ async def test_aliyun_uses_refresh_exchange_share_token_and_share_list_contract(
     assert list_call["headers"]["X-Canary"] == "client=web,app=share,version=v2.3.1"
 
 
+@pytest.mark.parametrize(
+    ("status", "payload", "error_code"),
+    [
+        (400, {"code": "InvalidParameter.RefreshToken", "message": "private-response-detail"}, "NATIVE_AUTH_REQUIRED"),
+        (400, {"code": "InvalidParameter.Other"}, "NATIVE_PROVIDER_UNAVAILABLE"),
+        (400, {"access_token": "untrusted-on-error"}, "NATIVE_PROVIDER_UNAVAILABLE"),
+        (400, [], "NATIVE_PROVIDER_UNAVAILABLE"),
+        (429, {"code": "InvalidParameter.RefreshToken"}, "NATIVE_PROVIDER_RATE_LIMITED"),
+        (503, {"code": "InvalidParameter.RefreshToken"}, "NATIVE_PROVIDER_UPSTREAM_FAILED"),
+    ],
+)
+async def test_aliyun_rejected_refresh_stops_before_share_access(status, payload, error_code) -> None:
+    transport = RecordingTransport([Response(payload, status)])
+    credential = CredentialPayload({"refresh_token": "synthetic-old-refresh", "access_token": "synthetic-old-access"})
+    resolver = _credential_resolver(credential)
+    provider = AliyunNativeSourceProvider(http_client=transport, credential_resolver=resolver)
+
+    with pytest.raises(NetdiskRapidError) as error:
+        await provider.list_share(_share("aliyun_share"), parent_ref=None, access_secret=None)
+
+    assert error.value.code == error_code
+    assert [(method, url) for method, url, _ in transport.calls] == [("POST", AliyunWireClient.auth_url)]
+    assert resolver.credential_revision == 1 and resolver.credential == credential
+    assert "private-response-detail" not in str(error.value)
+
+
 async def test_123_share_uses_signed_list_public_download_and_decodes_download_params() -> None:
     encoded = base64.b64encode(b"https://download.123pan.com/object/file").decode()
     transport = RecordingTransport(

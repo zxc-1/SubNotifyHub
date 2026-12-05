@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import socket
+import time
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 from typing import Any
 
@@ -10,6 +13,7 @@ from core.bool_flags import parse_bool_flag
 from core.data_paths import resolve_file_with_data_fallback
 from core.env_utils import env_bool, env_float, env_int
 from core.exceptions.policy import build_runtime_policy_details
+from core.log_helper import log_helper
 from core.logging import get_biz_logger, get_trace_id
 from core.loop_local import loop_local
 from core.suppress import suppress
@@ -19,7 +23,7 @@ from crawler.db.sqlite import SQLitePool, SQLiteUnavailable, create_sqlite_pool,
 from crawler.pipeline.run_job import next_backoff_sec, run_job
 from crawler.plans.store import get_plan
 from crawler.queue.jobs import mark_done, mark_failed, mark_heartbeat, pick_one_job, pick_one_job_for_run
-from crawler.runs.store import create_run, expedite_retry_waits, find_live_scheduled_run, run_creation_lock, try_finalize_run
+from crawler.runs.store import create_run, expedite_retry_waits, find_live_run, get_run, run_creation_lock, try_finalize_run
 from crawler.scheduler.planner import plan_tick
 from web_access.asset_service import get_or_create_asset_service
 from web_access.service import get_or_create_page_service
@@ -39,10 +43,15 @@ class PlanNotFoundError(RuntimeError):
     """`run_plan_once` 在采集计划不存在时抛出的显式异常。"""
 
 
-class PlanRunBusyError(RuntimeError):
-    """该计划的定时 run 还在抓，「立即运行」没有启动（不会再建一个 run 一起抓同一批版块）。
+def busy_run_owner(trigger: str) -> str:
+    """挡住「立即运行」的那一轮怎么称呼：上一次立即运行（trigger=manual，剩下的作业还在后台跑）或定时抓取。"""
+    return "上一轮立即运行" if trigger == "manual" else "定时抓取"
 
-    定时 run 只在等重试时，retry_jobs 是等重试的作业数，expedited_jobs 是这次提前了重试的个数，
+
+class PlanRunBusyError(RuntimeError):
+    """该计划还有一轮在抓（定时的，或上一次立即运行留在后台的作业），「立即运行」没有启动（不会再建一个 run 一起抓同一批版块）。
+
+    那一轮只在等重试时，retry_jobs 是等重试的作业数，expedited_jobs 是这次提前了重试的个数，
     retry_in_s 是最早的重试还要等几秒；它确实在抓时 retry_jobs=0、retry_in_s=None。"""
 
     def __init__(
@@ -55,7 +64,7 @@ class PlanRunBusyError(RuntimeError):
         expedited_jobs: int = 0,
         retry_in_s: int | None = None,
     ) -> None:
-        super().__init__(f"plan {plan_id} 的定时抓取还在进行（run {run_id}，trigger={trigger}），本次立即运行未启动")
+        super().__init__(f"plan {plan_id} 的{busy_run_owner(trigger)}还在进行（run {run_id}，trigger={trigger}），本次立即运行未启动")
         self.plan_id = plan_id
         self.run_id = run_id
         self.trigger = trigger
@@ -70,13 +79,15 @@ class PlanRunBusyError(RuntimeError):
         return out
 
     def user_message(self) -> str:
+        owner = busy_run_owner(self.trigger)
         if not self.retry_jobs:
-            return "该计划的定时抓取还在进行，本次立即运行没有启动（不会重复抓取）"
+            doing = "还在后台抓取" if self.trigger == "manual" else "还在进行"
+            return f"该计划的{owner}{doing}，本次立即运行没有启动（不会重复抓取）"
         wait = int(self.retry_in_s or 0)
         when = "马上重试" if wait <= 5 else f"约 {_wait_text(wait)}后重试"
         if self.expedited_jobs:
             when = "已改为马上重试" if wait <= 5 else f"已提前到{when}"
-        return f"该计划的定时抓取有 {self.retry_jobs} 个页面抓失败在等重试，{when}；本次立即运行没有另起一轮（不会重复抓取）"
+        return f"该计划的{owner}有 {self.retry_jobs} 个页面抓失败在等重试，{when}；本次立即运行没有另起一轮（不会重复抓取）"
 
 
 def _wait_text(seconds: int) -> str:
@@ -181,6 +192,109 @@ async def _try_finalize_run_snapshot(pool: SQLitePool, *, run_id: str, final: bo
                 reason=str(e),
                 exc_info=True,
             )
+
+
+# 立即运行返回时这一轮不一定跑完了：时间上限先到、或剩下的作业被后台 worker 领走。等它跑完时多久查一次，
+# 作业表连续多久没变化就不等了（退避单次最长 640 秒、一个作业抓一页几分钟，30 分钟没动静说明没人在推进）
+_RUN_END_POLL_S = 5.0
+_RUN_END_STALL_S = 1800.0
+_RUN_PROGRESS_KEYS = ("jobs_done", "jobs_failed", "jobs_running", "jobs_pending", "saved")
+
+
+def _summary_dict(value: Any) -> dict[str, Any]:
+    """run 记录里的 summary：SQLite 里是 JSON 文本。"""
+    if isinstance(value, dict):
+        return value
+    try:
+        loaded = json.loads(value) if isinstance(value, str) and value.strip() else {}
+    except ValueError:
+        return {}
+    return loaded if isinstance(loaded, dict) else {}
+
+
+def _run_elapsed_s(started_at: Any, finished_at: Any) -> float | None:
+    """这一轮从开始到结束（没结束就到现在）的秒数；库里不带时区的时间是 UTC。"""
+    start = _parse_run_after(started_at)
+    if start is None:
+        return None
+    end = _parse_run_after(finished_at) or datetime.now(timezone.utc)
+    return round(max(0.0, (end - start).total_seconds()), 3)
+
+
+async def _run_progress(pool: SQLitePool, *, run_id: str, refresh: bool = True) -> dict[str, Any] | None:
+    """这一轮现在的状态和汇总。refresh 时先按作业表刷新汇总（作业全部结束就收尾），再读 run 记录。"""
+    if refresh:
+        await _try_finalize_run_snapshot(pool, run_id=run_id)
+    run = await get_run(pool, run_id)
+    if run is None:
+        return None
+    return {
+        "run_status": str(run.get("status") or ""),
+        "run_summary": _summary_dict(run.get("summary")),
+        "run_duration_s": _run_elapsed_s(run.get("started_at"), run.get("finished_at")),
+    }
+
+
+async def _final_run_progress(pool: SQLitePool, *, run_id: str) -> dict[str, Any]:
+    """立即运行收尾后这一轮的真实状态（run_status 为 running 表示还有作业没跑完）；读失败时不带这几个字段。"""
+    await _try_finalize_run_snapshot(pool, run_id=run_id, final=True)
+    try:
+        return await _run_progress(pool, run_id=run_id, refresh=False) or {}
+    except Exception as exc:
+        biz.warn(
+            "⚠️ 立即运行结束后读取这一轮的汇总失败：结果里只有立即执行这部分的数字。建议：检查 SQLite 连接，到任务页看这一轮的结果。",
+            run_id=run_id,
+            exc=exc,
+        )
+        return {}
+
+
+async def _report_run_progress(on_progress: Callable[[dict[str, Any]], Awaitable[None]] | None, progress: dict[str, Any], *, run_id: str) -> None:
+    if on_progress is None:
+        return
+    try:
+        await on_progress(progress)
+    except Exception as exc:
+        biz.warn_once(
+            "⚠️ 等立即运行跑完时更新进度失败：已忽略，继续等这一轮跑完。建议：查看错误字段。",
+            key=f"run_end_progress:{type(exc).__name__}",
+            run_id=run_id,
+            exc=exc,
+        )
+
+
+async def wait_for_run_end(
+    app_state: Any | None,
+    *,
+    run_id: str,
+    on_progress: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
+    poll_s: float = _RUN_END_POLL_S,
+    stall_s: float = _RUN_END_STALL_S,
+) -> dict[str, Any]:
+    """等立即运行没跑完的那一轮被后台 worker 跑完。
+
+    返回最新的 run_status / run_summary / run_duration_s，外加 wait_result：finished（跑完了）、
+    no_workers（本进程没有在跑的采集 worker，剩下的作业没人领，不等）、stalled（连续 stall_s 秒作业表没变化）、
+    missing（run 记录没了）。还在等的每一轮都把最新状态交给 on_progress；它出错只记告警。
+    """
+    pool = await ensure_pool(app_state)
+    last_key: tuple[int, ...] | None = None
+    last_change = time.monotonic()
+    while True:
+        progress = await _run_progress(pool, run_id=run_id)
+        if progress is None:
+            return {"wait_result": "missing"}
+        if progress["run_status"] != "running":
+            return {**progress, "wait_result": "finished"}
+        if not _queue_workers_active(app_state, load_crawler_config()):
+            return {**progress, "wait_result": "no_workers"}
+        key = tuple(int(progress["run_summary"].get(k) or 0) for k in _RUN_PROGRESS_KEYS)
+        if key != last_key:
+            last_key, last_change = key, time.monotonic()
+        elif time.monotonic() - last_change >= stall_s:
+            return {**progress, "wait_result": "stalled"}
+        await _report_run_progress(on_progress, progress, run_id=run_id)
+        await asyncio.sleep(poll_s)
 
 
 async def _ensure_crawler_plan_keywords_column(pool: SQLitePool) -> None:
@@ -312,6 +426,25 @@ def _build_ctx(cfg) -> dict[str, Any]:
     return ctx
 
 
+@log_helper
+def _job_backoff_delay(job: Any, next_backoff: Callable[[int], Any] | None = None) -> Any:
+    """失败作业下次重试前等几秒；算不出来时回退到 30 秒并告警。没传 next_backoff 时用调用那一刻的模块级 next_backoff_sec。"""
+    try:
+        return (next_backoff or next_backoff_sec)(int(job.attempt or 0))
+    except Exception as backoff_error:
+        delay = 30
+        biz.warn(
+            "⚠️ 任务退避时间计算失败：已回退到 30 秒默认重试间隔，请检查 attempt 数据或 next_backoff_sec 入参。",
+            job_id=str(job.id),
+            尝试次数=int(job.attempt or 0),
+            默认秒数=delay,
+            影响="任务仍会继续重试，但本次不会使用预期的退避曲线。",
+            建议="请检查 attempt 数据是否异常，或排查 next_backoff_sec 的入参范围。",
+            exc=backoff_error,
+        )
+        return delay
+
+
 async def run_once(
     app_state: Any | None = None,
     *,
@@ -396,19 +529,7 @@ async def run_once(
                 biz.ok("任务完成", job_id=str(job.id), kind=str(job.kind), source=str(job.source))
             except Exception as e:
                 failed += 1
-                try:
-                    delay = next_backoff_sec_fn(int(job.attempt or 0))
-                except Exception as backoff_error:
-                    delay = 30
-                    biz.warn(
-                        "⚠️ 任务退避时间计算失败：已回退到 30 秒默认重试间隔，请检查 attempt 数据或 next_backoff_sec 入参。",
-                        job_id=str(job.id),
-                        尝试次数=int(job.attempt or 0),
-                        默认秒数=delay,
-                        影响="任务仍会继续重试，但本次不会使用预期的退避曲线。",
-                        建议="请检查 attempt 数据是否异常，或排查 next_backoff_sec 的入参范围。",
-                        exc=backoff_error,
-                    )
+                delay = _job_backoff_delay(job, next_backoff_sec_fn)
                 runtime_policy = build_runtime_policy_details("crawler.job.runtime_failed")
                 storage_runtime_policy = {key: value for key, value in runtime_policy.items() if key != "trace_id"}
                 failure_payload = {
@@ -482,7 +603,7 @@ def manual_runs_waiting(_app_state: Any | None = None) -> int:
 async def run_plan_once(app_state: Any | None = None, *, plan_id: str) -> dict[str, Any]:
     """对单个计划立即执行一次；同一进程里的手动运行排队逐个跑，预算从轮到它时才开始算。
 
-    该计划的定时 run 还在抓时不启动，抛 PlanRunBusyError。
+    该计划还有一轮在抓（定时的，或上一次立即运行留在后台 worker 手里的作业）时不启动，抛 PlanRunBusyError。
     """
     gate = _manual_run_gate()
     gate.waiting += 1
@@ -515,21 +636,22 @@ def _queue_workers_active(app_state: Any | None, cfg: Any) -> bool:
 
 
 async def _create_manual_run(pool: SQLitePool, *, app_state: Any | None, plan: dict[str, Any], cfg: Any) -> tuple[str | None, dict[str, Any] | None]:
-    """建手动 run，返回 (run_id, None)；该计划的定时 run 还在跑时不建，返回 (None, 那个定时 run)。
+    """建手动 run，返回 (run_id, None)；该计划还有一轮在跑时不建，返回 (None, 那一轮)。
 
+    那一轮可能是定时的，也可能是上一次立即运行：它跑完自己那段就放开排队锁，剩下的作业还在后台 worker 手里。
     和定时 run 共用建 run 的锁：查和建之间定时那边插不进来，定时那边也会看到这里刚建的 run 而跳过。
     """
     plan_id = str(plan.get("id") or "")
     workers_active = _queue_workers_active(app_state, cfg)
     async with run_creation_lock():
-        busy = await find_live_scheduled_run(
+        busy = await find_live_run(
             pool,
             plan_id=plan_id,
             workers_active=workers_active,
             stale_after_s=int(getattr(cfg, "job_stale_timeout_s", 180) or 180),
         )
         if busy is not None:
-            # 定时 run 只在等重试时并没有在抓：不另起 run，把它的重试提前，worker 马上领走
+            # 那一轮只在等重试时并没有在抓：不另起 run，把它的重试提前，worker 马上领走
             retry = await expedite_retry_waits(pool, run_id=busy["id"]) if workers_active else None
             return None, {**busy, "retry": retry}
         run_id = await create_run(pool, plan=plan, trigger="manual", scheduled_for=None, trace_id=get_trace_id() or "")
@@ -537,19 +659,60 @@ async def _create_manual_run(pool: SQLitePool, *, app_state: Any | None, plan: d
 
 
 def _record_busy_run_result(busy_run: dict[str, Any]) -> None:
-    """立即运行没有另起一轮时的日志分组结论：定时 run 在等重试（已提前）和确实在抓分开说。"""
+    """立即运行没有另起一轮时的日志分组结论：那一轮在等重试（已提前）和确实在抓分开说，定时的和上一次立即运行也分开说。"""
     retry = busy_run.get("retry") or {}
+    owner = busy_run_owner(str(busy_run.get("trigger") or ""))
     if retry.get("retry_jobs"):
         biz.set_result(
             "warn",
-            "⚠️ 立即运行没有另起一轮：定时抓取在等重试，已把重试提前",
-            定时run=busy_run["id"],
+            f"⚠️ 立即运行没有另起一轮：{owner}在等重试，已把重试提前",
+            在跑run=busy_run["id"],
+            触发=busy_run["trigger"],
             等重试=retry.get("retry_jobs"),
             提前=retry.get("expedited_jobs"),
             几秒后重试=retry.get("retry_in_s"),
         )
     else:
-        biz.set_result("warn", "⚠️ 立即运行未启动：该计划的定时抓取还在进行", 定时run=busy_run["id"], 触发=busy_run["trigger"])
+        biz.set_result("warn", f"⚠️ 立即运行未启动：该计划的{owner}还在进行", 在跑run=busy_run["id"], 触发=busy_run["trigger"])
+
+
+@log_helper
+async def _execute_plan_job(pool: SQLitePool, job: Any, ctx: dict[str, Any], *, run_id: str) -> bool:
+    """立即运行亲手跑一个作业：跑完标记完成、返回 True；失败按退避时间放回队列重试、返回 False。"""
+    biz.step(
+        "领取并执行任务",
+        job_id=str(job.id),
+        kind=str(job.kind),
+        source=str(job.source),
+        attempt=int(job.attempt or 0),
+        run_id=run_id,
+    )
+    try:
+        await mark_heartbeat(pool, job.id, progress_done=0, progress_total=0)
+        result = await run_job(pool, job, ctx)
+        await mark_done(pool, job.id, result)
+        biz.ok("任务完成", job_id=str(job.id), kind=str(job.kind), source=str(job.source))
+        return True
+    except Exception as e:
+        delay = _job_backoff_delay(job)
+        await mark_failed(
+            pool,
+            job.id,
+            attempt=int(job.attempt or 0),
+            next_delay_sec=int(delay),
+            error=f"{type(e).__name__}: {e}",
+        )
+        biz.warn(
+            "任务失败（已回退重试）：详情见字段。建议：查看异常堆栈定位具体错误点。",
+            job_id=str(job.id),
+            kind=str(job.kind),
+            source=str(job.source),
+            error=str(e),
+            next_delay_sec=int(delay),
+            run_id=run_id,
+            exc_info=True,
+        )
+        return False
 
 
 async def _run_plan_once_unlocked(app_state: Any | None = None, *, plan_id: str) -> dict[str, Any]:
@@ -625,52 +788,10 @@ async def _run_plan_once_unlocked(app_state: Any | None = None, *, plan_id: str)
                 stop_reason = delayed_stop
                 break
 
-            biz.step(
-                "领取并执行任务",
-                job_id=str(job.id),
-                kind=str(job.kind),
-                source=str(job.source),
-                attempt=int(job.attempt or 0),
-                run_id=run_id,
-            )
-            try:
-                await mark_heartbeat(pool, job.id, progress_done=0, progress_total=0)
-                result = await run_job(pool, job, ctx)
-                await mark_done(pool, job.id, result)
+            if await _execute_plan_job(pool, job, ctx, run_id=run_id):
                 processed += 1
-                biz.ok("任务完成", job_id=str(job.id), kind=str(job.kind), source=str(job.source))
-            except Exception as e:
+            else:
                 failed += 1
-                try:
-                    delay = next_backoff_sec(int(job.attempt or 0))
-                except Exception as backoff_error:
-                    delay = 30
-                    biz.warn(
-                        "⚠️ 任务退避时间计算失败：已回退到 30 秒默认重试间隔，请检查 attempt 数据或 next_backoff_sec 入参。",
-                        job_id=str(job.id),
-                        尝试次数=int(job.attempt or 0),
-                        默认秒数=delay,
-                        影响="任务仍会继续重试，但本次不会使用预期的退避曲线。",
-                        建议="请检查 attempt 数据是否异常，或排查 next_backoff_sec 的入参范围。",
-                        exc=backoff_error,
-                    )
-                await mark_failed(
-                    pool,
-                    job.id,
-                    attempt=int(job.attempt or 0),
-                    next_delay_sec=int(delay),
-                    error=f"{type(e).__name__}: {e}",
-                )
-                biz.warn(
-                    "任务失败（已回退重试）：详情见字段。建议：查看异常堆栈定位具体错误点。",
-                    job_id=str(job.id),
-                    kind=str(job.kind),
-                    source=str(job.source),
-                    error=str(e),
-                    next_delay_sec=int(delay),
-                    run_id=run_id,
-                    exc_info=True,
-                )
 
             await _try_finalize_run_snapshot(pool, run_id=run_id)
 
@@ -693,7 +814,8 @@ async def _run_plan_once_unlocked(app_state: Any | None = None, *, plan_id: str)
             stop_reason=stop_reason,
         )
 
-        await _try_finalize_run_snapshot(pool, run_id=run_id, final=True)
+        # processed 只是这里亲手跑完的作业数：其余作业可能被后台 worker 领走、还在跑，结果要看 run 本身
+        progress = await _final_run_progress(pool, run_id=run_id)
 
         return {
             "ok": True,
@@ -706,4 +828,7 @@ async def _run_plan_once_unlocked(app_state: Any | None = None, *, plan_id: str)
             "max_seconds": max_seconds,
             "stop_reason": stop_reason,
             "duration_s": round(asyncio.get_event_loop().time() - start_ts, 3),
+            # run_status 还是 running 时，剩下的作业有没有后台 worker 接着跑（没有的话要等采集服务运行）
+            "workers_active": _queue_workers_active(app_state, cfg),
+            **progress,
         }

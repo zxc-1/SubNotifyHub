@@ -18,7 +18,7 @@ from core.logging import get_biz_logger_adapter
 from core.media_identity import extract_code, is_av_style  # noqa: F401
 from core.task_registry import create_task_logged  # noqa: F401
 
-from ..bootstrap import get_clean_runtime
+from ..bootstrap import get_artifact_catalog, get_clean_runtime
 from ..core.quality_scorer import QualityScorer
 from ..models import (
     DuplicateGroup,
@@ -227,6 +227,7 @@ class MediaScanner:
                 roots=getattr(runtime, "strm_roots", None) if runtime is not None else None,
                 account_identity=self._account_identity,
                 ownership_facts=self._ownership_facts_for_target,
+                artifact_catalog=get_artifact_catalog,
             )
             self._provenance_resolver = provenance_resolver or ProvenanceResolver(
                 catalog=catalog,

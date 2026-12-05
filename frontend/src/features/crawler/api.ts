@@ -245,6 +245,10 @@ export interface TaskUpsertInput extends Partial<Task> {
 export interface TaskRunResult {
   got: number
   task?: Task
+  /** 这一轮 run 的状态；running 表示立即运行返回时还没跑完（剩下的作业在后台 worker 手里，或没人接着跑） */
+  run_status?: string
+  /** 有后台采集 worker 接着跑剩下的作业；false 时要等采集服务运行 */
+  workers_active?: boolean
   [key: string]: unknown
 }
 

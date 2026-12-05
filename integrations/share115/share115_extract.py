@@ -157,21 +157,18 @@ def extract_share_files(payload: Dict[str, Any]) -> List[ShareFile]:
         if not name:
             continue
 
-        is_dir = _infer_is_dir(it, name)
-        fileish = _is_fileish_name(name)
         size = _as_int(it.get("s") or it.get("file_size") or it.get("size") or 0)
         cid, fid = _normalized_item_ids(it)
-        if (not is_dir) and _should_force_directory(it, fileish=fileish, fid=fid, cid=cid, size=size):
-            is_dir = True
+        file_class = str(it.get("fc", "")).strip()
+        if file_class in ("0", "1"):
+            is_dir = file_class == "0"
+        else:
+            is_dir = _infer_is_dir(it, name) or _should_force_directory(it, fileish=_is_fileish_name(name), fid=fid, cid=cid, size=size)
 
-        # NOTE:
-        # - `cid` is often the *parent/current directory id* in share/snap.
-        # - Folder items typically carry their own id in fid/file_id/id.
-        # - Some payload variants only provide cid for folder items; keep it as a last-resort fallback.
-        dir_id = fid or (cid if cid not in ("0", "None") else "")
-        file_id = fid or (cid if cid not in ("0", "None") else "")
-
-        chosen = dir_id if is_dir else file_id
+        # On a classified file row, cid identifies its parent. Only fid identifies the selectable file.
+        chosen = fid
+        if not chosen and file_class != "1" and cid not in ("0", "None"):
+            chosen = cid
         if not chosen:
             if skipped_no_id < 5:
                 logger.detail("share115 skip item missing id：操作异常：%s", _brief_raw_item(it))

@@ -128,6 +128,7 @@ services/crawler/item_query_handlers.py::_parse_preview_images
 services/crawler/item_query_handlers.py::parse_items_query
 services/crawler/query_service.py::item_detail
 services/crawler/run_handlers.py::_close_client_best_effort
+services/crawler/run_handlers.py::_notify_after_run_ends
 services/crawler/run_handlers.py::_notify_crawl_run_finished_best_effort
 services/crawler/run_handlers.py::run_plan_once
 services/crawler/run_handlers.py::test_cd2
@@ -275,6 +276,18 @@ services/hotlist/usecases.py::backfill_next
 services/hotlist/usecases.py::delete_subscription
 services/hotlist/usecases.py::list_subscriptions
 services/hotlist/usecases.py::patch_subscription
+services/media_workflows/db.py::publish
+services/media_workflows/jobs/delivery.py::run_once
+services/media_workflows/jobs/runner.py::_invoke
+services/media_workflows/jobs/task_center.py::_external_action
+services/media_workflows/runtime.py::sync_emby_once
+services/media_workflows/search/coordinator.py::search
+services/media_workflows/search/resource_access.py::resolve
+services/media_workflows/search/telegram_sessions.py::_confirm
+services/media_workflows/search/telegram_sessions.py::_run_read
+services/media_workflows/search/telegram_sessions.py::_start
+services/media_workflows/search/telegram_sessions.py::_wait_qr
+services/media_workflows/search/telegram_sessions.py::logout
 services/mediahelp/usecases.py::login
 services/mediahelp/usecases.py::test
 services/netdisk_rapid/batch_coordinator.py::_run

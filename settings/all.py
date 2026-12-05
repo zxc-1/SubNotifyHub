@@ -17,6 +17,7 @@ from .cloud115 import Cloud115Settings
 from .crawler_deliver import CrawlerDeliverSettings
 from .douban import DoubanSettings
 from .hardcoded import CacheSettings, DatabaseSettings, RetrySettings, TimeoutSettings, UrlSettings
+from .media_workflows import MediaWorkflowsSettings
 from .notifier import NotifierSettings
 from .tg import TelegramSettingsView, TgSettings
 from .tmdb import TmdbSettings
@@ -30,6 +31,7 @@ class Settings(
     TgSettings,
     TmdbSettings,
     Cloud115Settings,
+    MediaWorkflowsSettings,
     CrawlerDeliverSettings,
     DoubanSettings,
     NotifierSettings,

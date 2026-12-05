@@ -30,8 +30,14 @@ async def _plan_run_finished() -> None:
         await asyncio.wait(tasks, timeout=2)
 
 
+def _run_done(jobs: int = 1, saved: int = 0) -> dict[str, Any]:
+    """run_plan_once 带回的这一轮 run 的状态：这一轮已经跑完。"""
+    summary = {"jobs_total": jobs, "jobs_pending": 0, "jobs_running": 0, "jobs_done": jobs, "jobs_failed": 0, "saved": saved, "errors": 0}
+    return {"run_status": "success", "run_summary": summary, "run_duration_s": 0.5}
+
+
 def _summary(plan_id: str, run_id: str = "run-1") -> dict[str, Any]:
-    return {"plan_id": plan_id, "run_id": run_id, "planned": 1, "processed": 1, "failed": 0, "duration_s": 0.5, "stop_reason": "queue_empty"}
+    return {"plan_id": plan_id, "run_id": run_id, "planned": 1, "processed": 1, "failed": 0, "duration_s": 0.5, "stop_reason": "queue_empty", **_run_done()}
 
 
 async def _named_plan(plan_id: str) -> dict[str, Any]:
@@ -193,7 +199,16 @@ async def test_plan_save_run_saves_first_then_runs_saved_plan_id(
 
     async def _run(plan_id: str) -> dict[str, Any]:
         calls.append(("run", plan_id))
-        return {"plan_id": plan_id, "run_id": "run-1", "planned": 2, "processed": 2, "failed": 0, "duration_s": 1.25, "stop_reason": "queue_empty"}
+        return {
+            "plan_id": plan_id,
+            "run_id": "run-1",
+            "planned": 2,
+            "processed": 2,
+            "failed": 0,
+            "duration_s": 1.25,
+            "stop_reason": "queue_empty",
+            **_run_done(2),
+        }
 
     async def _get_plan(plan_id: str) -> dict[str, Any]:
         return {"id": plan_id, "name": "保存后执行", "sources": ["sehuatang"], "sections": {}, "keywords": [], "page_limit": 9, "freq": "manual"}
@@ -233,7 +248,16 @@ async def test_plan_run_requires_confirmation_and_runs_bound_plan_id(
 
     async def _run(plan_id: str) -> dict[str, Any]:
         runs.append(plan_id)
-        return {"plan_id": plan_id, "run_id": "run-confirm", "planned": 1, "processed": 1, "failed": 0, "duration_s": 0.5, "stop_reason": "queue_empty"}
+        return {
+            "plan_id": plan_id,
+            "run_id": "run-confirm",
+            "planned": 1,
+            "processed": 1,
+            "failed": 0,
+            "duration_s": 0.5,
+            "stop_reason": "queue_empty",
+            **_run_done(),
+        }
 
     monkeypatch.setattr(handlers, "_get_plan_for_tg", _get_plan, raising=False)
     monkeypatch.setattr(handlers, "_run_plan_once_for_tg", _run, raising=False)
@@ -255,6 +279,62 @@ async def test_plan_run_requires_confirmation_and_runs_bound_plan_id(
     assert "🆕 查看最近入库" in kb_text
     assert "📄 返回计划详情" in kb_text
     assert "📋 返回计划列表" in kb_text
+
+
+@pytest.mark.asyncio
+async def test_plan_run_waits_for_background_jobs_before_reporting(
+    monkeypatch: pytest.MonkeyPatch,
+    capture_tg: tuple[list[dict[str, Any]], list[dict[str, Any]], list[tuple[str, str]]],
+) -> None:
+    """立即执行先返回、剩下的作业还在后台 worker 手里：等这一轮跑完再出结果，数字取整轮的汇总。
+
+    验证环境实测：原来立即执行跑完自己那 1 个作业就报「采集完成 · 新增 1」，这一轮其实还在跑。
+    """
+    edits, sends, _answers = capture_tg
+    waited: list[str] = []
+
+    async def _run(plan_id: str) -> dict[str, Any]:
+        running = {"jobs_total": 8, "jobs_pending": 0, "jobs_running": 7, "jobs_done": 1, "jobs_failed": 0, "saved": 0, "errors": 0}
+        return {
+            "plan_id": plan_id,
+            "run_id": "run-bg",
+            "planned": 8,
+            "processed": 1,
+            "failed": 0,
+            "duration_s": 3.2,
+            "stop_reason": "queue_empty",
+            "run_status": "running",
+            "run_summary": running,
+            "run_duration_s": 3.2,
+        }
+
+    async def _wait(run_id: str, *, on_progress: Any) -> dict[str, Any]:
+        waited.append(run_id)
+        half = {"jobs_total": 8, "jobs_pending": 0, "jobs_running": 4, "jobs_done": 4, "jobs_failed": 0, "saved": 60, "errors": 0}
+        await on_progress({"run_status": "running", "run_summary": half})
+        # 一分钟内又有进展：不再改消息（最多一分钟改一次）
+        await on_progress({"run_status": "running", "run_summary": {**half, "jobs_running": 3, "jobs_done": 5, "saved": 75}})
+        done = {"jobs_total": 8, "jobs_pending": 0, "jobs_running": 0, "jobs_done": 8, "jobs_failed": 0, "saved": 120, "errors": 0}
+        return {"run_status": "success", "run_summary": done, "run_duration_s": 16.4, "wait_result": "finished"}
+
+    monkeypatch.setattr(handlers, "_get_plan_for_tg", _named_plan, raising=False)
+    monkeypatch.setattr(handlers, "_run_plan_once_for_tg", _run, raising=False)
+    monkeypatch.setattr(handlers, "_wait_run_end_for_tg", _wait, raising=False)
+
+    await handlers.process_crawler_callback(_callback(pack("tgc:", "plan_run", {"id": "plan-bg"})))
+    await _plan_run_finished()
+
+    assert waited == ["run-bg"]
+    assert sends == []
+    assert edits[0]["text"].startswith("⏳ 正在执行计划「默认计划」")
+    progress = [e for e in edits if "还在后台抓取" in e["text"]]
+    assert [e["text"] for e in progress] == ["⏳ 计划「默认计划」还在后台抓取：已入库 60 条，任务 4/8 结束，还剩 4 个。\n\n全部跑完后这条消息会更新。"]
+    # 跑完之前不给按钮：结果会写进这条消息
+    assert [e["reply_markup"] for e in progress] == [{"inline_keyboard": []}]
+    final = edits[-1]["text"]
+    assert final.startswith("🔞【NSFW 采集完成】")
+    assert "📥 入库 120 条" in final and "📋 任务 8/8 完成" in final and "⏱ 用时：16.4 秒" in final
+    assert "🆕 查看最近入库" in str(edits[-1]["reply_markup"])
 
 
 @pytest.mark.asyncio
@@ -313,6 +393,35 @@ async def test_plan_run_tells_when_scheduled_retries_will_run(
 
 
 @pytest.mark.asyncio
+async def test_plan_run_says_the_previous_run_now_is_still_crawling(
+    monkeypatch: pytest.MonkeyPatch,
+    capture_tg: tuple[list[dict[str, Any]], list[dict[str, Any]], list[tuple[str, str]]],
+) -> None:
+    # 网页上点的那一轮还在后台抓：挡住的是上一次立即运行，不能说成定时抓取
+    import crawler.runtime as crawler_runtime
+
+    edits, sends, _answers = capture_tg
+
+    async def _get_plan(plan_id: str) -> dict[str, Any]:
+        return {"id": plan_id, "name": "手动计划", "sources": ["sehuatang"], "sections": {}, "keywords": [], "page_limit": 9, "freq": "manual"}
+
+    async def _busy(plan_id: str) -> dict[str, Any]:
+        raise crawler_runtime.PlanRunBusyError(plan_id=plan_id, run_id="run-manual-1", trigger="manual")
+
+    monkeypatch.setattr(handlers, "_get_plan_for_tg", _get_plan, raising=False)
+    monkeypatch.setattr(handlers, "_run_plan_once_for_tg", _busy, raising=False)
+
+    await handlers.process_crawler_callback(_callback(pack("tgc:", "plan_run", {"id": "plan-1"})))
+    await _plan_run_finished()
+
+    assert sends == []
+    text = edits[-1]["text"]
+    assert text.startswith("⏳ 计划「手动计划」：上一轮立即运行还在后台抓取，本次立即运行没有启动（不会重复抓取）。")
+    assert "定时" not in text
+    assert "📄 返回计划详情" in str(edits[-1]["reply_markup"])
+
+
+@pytest.mark.asyncio
 async def test_plan_run_paths_never_call_legacy_run_once_none(
     monkeypatch: pytest.MonkeyPatch,
     capture_tg: tuple[list[dict[str, Any]], list[dict[str, Any]], list[tuple[str, str]]],
@@ -323,7 +432,16 @@ async def test_plan_run_paths_never_call_legacy_run_once_none(
         raise AssertionError("legacy run_once(None) must not be called")
 
     async def _run_plan_once(plan_id: str) -> dict[str, Any]:
-        return {"plan_id": plan_id, "run_id": "run-safe", "planned": 0, "processed": 0, "failed": 0, "duration_s": 0, "stop_reason": "queue_empty"}
+        return {
+            "plan_id": plan_id,
+            "run_id": "run-safe",
+            "planned": 0,
+            "processed": 0,
+            "failed": 0,
+            "duration_s": 0,
+            "stop_reason": "queue_empty",
+            **_run_done(0),
+        }
 
     async def _get_plan(plan_id: str) -> dict[str, Any]:
         return {"id": plan_id, "name": "安全计划", "sources": ["sehuatang"], "sections": {}, "keywords": [], "page_limit": 9, "freq": "manual"}

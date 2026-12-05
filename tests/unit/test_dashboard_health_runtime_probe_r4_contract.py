@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from core.bootstrap import create_app
 from settings.runtime import reload_settings, set_settings
+from tests.helpers.testclient_sessions import StartupCtxTestClient
 
 
 def _iso_now() -> str:
@@ -19,7 +20,7 @@ def _make_single_container_all_client(monkeypatch: pytest.MonkeyPatch) -> TestCl
     set_settings(None)
     reload_settings()
     app = create_app()
-    return TestClient(app, raise_server_exceptions=False)
+    return StartupCtxTestClient(app, raise_server_exceptions=False)
 
 
 def _stamp_ready_state(app) -> None:

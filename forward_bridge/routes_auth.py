@@ -3,9 +3,19 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 
+from application.usecases.subscription_entrypoints import native_selected
+
 from .auth import MediaHelpLoginOutcome, not_a_login_failure_hint
 from .config import get_mediahelp_login_username, verify_forward_token
-from .login_guard import NOTIFY_INTERVAL_SEC, LoginAttempt, admit_login_attempt, get_login_guard, warn_if_locked
+from .login_guard import (
+    NOTIFY_INTERVAL_SEC,
+    LoginAttempt,
+    admit_login_attempt,
+    client_key,
+    get_login_guard,
+    rate_limited_response,
+    warn_if_locked,
+)
 from .notify_ctx import get_login_notify_ctx
 from .route_dependencies import ensure_enabled
 
@@ -16,6 +26,40 @@ def _routes_module():
     from . import routes as routes_module
 
     return routes_module
+
+
+async def _native_login(request: Request, form, routes_module) -> JSONResponse:
+    from .native_auth import native_bridge_auth
+
+    username, password = form.get("username"), form.get("password")
+    if not isinstance(username, str) or not isinstance(password, str):
+        return JSONResponse(routes_module._resp(False, "username or password empty", code="USERNAME_OR_PASSWORD_EMPTY"), status_code=422)
+    try:
+        await native_bridge_auth.login(username, password, source_ip=client_key(request), client_name="Forward")
+    except HTTPException as exc:
+        if exc.status_code == 429:
+            # 和走 MediaHelp 时同一个限流回复：code LOGIN_RATE_LIMITED，带 Retry-After
+            return rate_limited_response(int((exc.headers or {}).get("Retry-After", "1")))
+        return JSONResponse(
+            routes_module._resp(False, exc.detail, code="NATIVE_BRIDGE_LOGIN_REJECTED"),
+            status_code=exc.status_code,
+            headers=exc.headers,
+        )
+    return JSONResponse({"access_token": "forward-native-bridge", "token_type": "bearer", "ok": True, "msg": "ok", "data": {}})
+
+
+async def _refresh_sub_cache_after_login(routes_module) -> None:
+    routes_module.biz.step("▶️ 刷新订阅缓存：强制刷新订阅快照供客户端查询接口使用。失败将退化为旧缓存。", i=4, total=4, force=True)
+    try:
+        await routes_module.refresh_sub_cache(force=True)
+    except (RuntimeError, ValueError, OSError) as e:
+        routes_module.biz.warn_once(
+            "⚠️ 非关键异常已忽略：登录成功后的订阅缓存刷新失败（已退化为旧缓存）。建议：请检查 MediaHelp 连接与缓存刷新链路。",
+            原因=type(e).__name__,
+            错误=str(e),
+        )
+    else:
+        routes_module.biz.ok("✅ 订阅缓存已刷新：已刷新订阅快照，后续查询将使用最新数据。无需操作。")
 
 
 def login_failed_response() -> JSONResponse:
@@ -158,6 +202,8 @@ async def handle_login_access_token(request: Request, *, notify_success: bool = 
     client_name = origin["source_tag"]
 
     form = await request.form()
+    if native_selected():
+        return await _native_login(request, form, routes_module)
     username = (form.get("username") or "").strip()
     password = (form.get("password") or "").strip()
     with routes_module.biz.entry(domain="转发桥", action="测试登录", group_title="转发桥 测试登录", username=username):
@@ -238,17 +284,7 @@ async def handle_login_access_token(request: Request, *, notify_success: bool = 
                 exc=e,
             )
 
-        routes_module.biz.step("▶️ 刷新订阅缓存：强制刷新订阅快照供客户端查询接口使用。失败将退化为旧缓存。", i=4, total=4, force=True)
-        try:
-            await routes_module.refresh_sub_cache(force=True)
-        except (RuntimeError, ValueError, OSError) as e:
-            routes_module.biz.warn_once(
-                "⚠️ 非关键异常已忽略：登录成功后的订阅缓存刷新失败（已退化为旧缓存）。建议：请检查 MediaHelp 连接与缓存刷新链路。",
-                原因=type(e).__name__,
-                错误=str(e),
-            )
-        else:
-            routes_module.biz.ok("✅ 订阅缓存已刷新：已刷新订阅快照，后续查询将使用最新数据。无需操作。")
+        await _refresh_sub_cache_after_login(routes_module)
 
         return JSONResponse(
             {

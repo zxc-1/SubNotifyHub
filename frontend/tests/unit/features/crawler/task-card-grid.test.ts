@@ -259,6 +259,46 @@ describe('TaskCardGrid', () => {
     expect(toast.info).toHaveBeenLastCalledWith(text)
   })
 
+  // 挡住这次的是上一次立即运行（剩下的作业还在后台抓），不是定时抓取
+  it.each([
+    [{}, '「任务a」的上一轮立即运行还在后台抓取，这次不会重复抓，跑完后任务卡会自动更新'],
+    [{ retry_jobs: 1, expedited_jobs: 1, retry_in_s: 0 }, '「任务a」的上一轮立即运行有 1 个页面抓失败在等重试，已改为马上重试，这次不会重复抓'],
+  ])('上一轮立即运行还在后台时说清是哪一轮挡住了 %#', async (retry, text) => {
+    mockApi.tasks.run.mockRejectedValue(new ApiError('上一轮立即运行还在后台抓取', 400, 'PLAN_RUN_BUSY', { run_id: 'r1', trigger: 'manual', ...retry }))
+    const { w } = setup([mk('a')])
+    await w.get('[data-act="run"]').trigger('click')
+    await flushPromises()
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(toast.info).toHaveBeenLastCalledWith(text)
+  })
+
+  // 立即运行跑完自己那段就返回了，这一轮还没结束：不报「完成，抓到 N 条」
+  it.each([
+    [true, '「任务a」还在后台抓取，跑完后任务卡会自动更新'],
+    [false, '「任务a」这一轮没跑完：剩下的任务要等采集服务运行时才会继续'],
+  ])('这一轮没跑完时不报完成（后台 worker 在跑：%s）', async (workersActive, text) => {
+    mockApi.tasks.run.mockResolvedValue({ got: 1, run_status: 'running', workers_active: workersActive })
+    const { w } = setup([mk('a')])
+    await w.get('[data-act="run"]').trigger('click')
+    await flushPromises()
+    expect(toast.success).not.toHaveBeenCalled()
+    expect(toast.info).toHaveBeenLastCalledWith(text)
+  })
+
+  it('批量运行把没人接着跑的一轮单独报出来', async () => {
+    mockApi.tasks.run
+      .mockResolvedValueOnce({ got: 1, run_status: 'success', workers_active: false })
+      .mockResolvedValueOnce({ got: 1, run_status: 'running', workers_active: false })
+    mockApi.tasks.list.mockResolvedValue([mk('a'), mk('b')])
+    const { w } = setup([mk('a'), mk('b')])
+    await w.get('[data-test="tasks-select-mode"]').trigger('click')
+    await w.get('#bulkBar [data-bulk="all"]').trigger('click')
+    await w.get('#bulkBar [data-bulk="run"]').trigger('click')
+    await flushPromises()
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(toast.info).toHaveBeenLastCalledWith('批量运行：1 个完成，1 个没跑完，剩下的要等采集服务运行')
+  })
+
   it('批量运行里遇到定时抓取还在进行的任务，算作还在后台，不算失败', async () => {
     mockApi.tasks.run.mockResolvedValueOnce({ got: 1 }).mockRejectedValueOnce(new ApiError('该计划的定时抓取还在进行', 400, 'PLAN_RUN_BUSY'))
     mockApi.tasks.list.mockResolvedValue([mk('a'), mk('b')])

@@ -14,7 +14,7 @@ import asyncio
 import socket
 import socketserver
 import threading
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 
 import httpx
 import pytest
@@ -25,6 +25,10 @@ POOL_SIZE = 2
 # 每个用例都比连接池多发几次：槽位泄漏时，第 POOL_SIZE + 1 次起就会变成 PoolTimeout
 ATTEMPTS = POOL_SIZE + 3
 FAST = httpx.Timeout(5.0, connect=0.3, pool=0.3)
+# 假代理断开隧道时握手立刻失败，用不着短的 connect 超时。CI 上事件循环（同步用例里是假代理线程）偶尔被 GC 或抢 CPU
+# 卡住几百毫秒，connect=0.3 会把本该是 ConnectError 的那次变成 ConnectTimeout（12-05 全量 CI 的 105 次里出过一次）。
+# pool 仍是 0.3：槽位漏了的话，第 POOL_SIZE + 1 次很快就报 PoolTimeout。
+CLOSE_MODE_TIMEOUT = httpx.Timeout(5.0, pool=0.3)
 
 
 class _AsyncFakeProxy:
@@ -91,17 +95,24 @@ async def proxy_hang() -> AsyncIterator[_AsyncFakeProxy]:
         await proxy.stop()
 
 
-def _async_client(proxy_url: str) -> httpx.AsyncClient:
+def _async_client(proxy_url: str, timeout: httpx.Timeout = FAST) -> httpx.AsyncClient:
     import core.http.clients  # noqa: F401  导入时装上修复
 
-    return httpx.AsyncClient(proxy=proxy_url, trust_env=False, limits=httpx.Limits(max_connections=POOL_SIZE), timeout=FAST)
+    return httpx.AsyncClient(proxy=proxy_url, trust_env=False, limits=httpx.Limits(max_connections=POOL_SIZE), timeout=timeout)
 
 
-async def _outcomes(client: httpx.AsyncClient, attempts: int = ATTEMPTS, timeout: httpx.Timeout | None = None) -> list[str]:
+async def _outcomes(
+    client: httpx.AsyncClient, attempts: int = ATTEMPTS, timeout: httpx.Timeout | None = None, trace: Callable[[str, dict], Awaitable[None]] | None = None
+) -> list[str]:
+    kwargs: dict = {}
+    if timeout is not None:
+        kwargs["timeout"] = timeout
+    if trace is not None:
+        kwargs["extensions"] = {"trace": trace}
     outcomes: list[str] = []
     for _ in range(attempts):
         try:
-            await client.get(TARGET, **({"timeout": timeout} if timeout is not None else {}))
+            await client.get(TARGET, **kwargs)
             outcomes.append("ok")
         except httpx.HTTPError as exc:
             outcomes.append(type(exc).__name__)
@@ -110,7 +121,7 @@ async def _outcomes(client: httpx.AsyncClient, attempts: int = ATTEMPTS, timeout
 
 @pytest.mark.asyncio
 async def test_tls_failure_after_connect_does_not_use_up_the_pool(proxy_close: _AsyncFakeProxy) -> None:
-    async with _async_client(proxy_close.url) as client:  # type: ignore[attr-defined]
+    async with _async_client(proxy_close.url, timeout=CLOSE_MODE_TIMEOUT) as client:  # type: ignore[attr-defined]
         outcomes = await _outcomes(client)
 
     assert outcomes == ["ConnectError"] * ATTEMPTS
@@ -120,11 +131,21 @@ async def test_tls_failure_after_connect_does_not_use_up_the_pool(proxy_close: _
 
 @pytest.mark.asyncio
 async def test_tls_handshake_timeout_after_connect_does_not_use_up_the_pool(proxy_hang: _AsyncFakeProxy) -> None:
+    reached_proxy: list[str] = []
+
+    async def trace(event: str, info: dict) -> None:
+        if event == "connection.connect_tcp.complete":
+            reached_proxy.append(event)
+
     async with _async_client(proxy_hang.url) as client:  # type: ignore[attr-defined]
-        outcomes = await _outcomes(client)
+        outcomes = await _outcomes(client, trace=trace)
 
     assert outcomes == ["ConnectTimeout"] * ATTEMPTS
-    assert proxy_hang.connects == ATTEMPTS
+    # connect=0.3 也管连上代理这一步：事件循环恰好在这里卡住 0.3 秒以上时，这次还没发 CONNECT 就超时，结果同样是 ConnectTimeout。
+    # 所以按 httpcore 的 trace 数连上代理的次数：连上的每一次都发了 CONNECT
+    assert proxy_hang.connects == len(reached_proxy)
+    # 至少 POOL_SIZE + 1 次走到了握手：握手超时漏掉槽位的话，后面那次一定报 PoolTimeout
+    assert len(reached_proxy) >= POOL_SIZE + 1
 
 
 @pytest.mark.asyncio
@@ -178,7 +199,7 @@ async def test_shared_client_keeps_working_after_more_tunnel_failures_than_its_p
     client = clients._make_client()
     try:
         pool_size = client._transport_for_url(httpx.URL(TARGET))._pool._max_connections  # type: ignore[attr-defined]
-        outcomes = await _outcomes(client, attempts=pool_size + 5, timeout=FAST)
+        outcomes = await _outcomes(client, attempts=pool_size + 5, timeout=CLOSE_MODE_TIMEOUT)
     finally:
         await client.aclose()
 
@@ -220,7 +241,7 @@ def test_sync_client_tls_failure_after_connect_does_not_use_up_the_pool(sync_pro
     import core.http.clients  # noqa: F401  导入时装上修复
 
     outcomes: list[str] = []
-    with httpx.Client(proxy=sync_proxy_close, trust_env=False, limits=httpx.Limits(max_connections=POOL_SIZE), timeout=FAST) as client:
+    with httpx.Client(proxy=sync_proxy_close, trust_env=False, limits=httpx.Limits(max_connections=POOL_SIZE), timeout=CLOSE_MODE_TIMEOUT) as client:
         for _ in range(ATTEMPTS):
             try:
                 client.get(TARGET)

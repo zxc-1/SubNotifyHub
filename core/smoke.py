@@ -34,17 +34,18 @@ def main() -> int:
         print(f"SETTINGS FAILED: {e}")
         return 3
 
-    # Optional: init MediaHelp runtime lazily (should not crash)
-    try:
-        from forward_bridge.http_client import init_mediahelp_runtime
+    if getattr(s, "MEDIA_SUBSCRIPTION_BACKEND", "mediahelp") == "mediahelp":
+        # Optional: init MediaHelp runtime lazily (should not crash)
+        try:
+            from forward_bridge.http_client import init_mediahelp_runtime
 
-        init_mediahelp_runtime(load_disk=False, load_settings=True)
-    except (ImportError, RuntimeError) as e:
-        # Non-fatal: forward bridge might be disabled in some deployments.
-        logger.warn_once(
-            f"⚠️ 非关键异常已忽略：MediaHelp运行时初始化失败（已忽略） - 原因={type(e).__name__}。"
-            "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-        )
+            init_mediahelp_runtime(load_disk=False, load_settings=True)
+        except (ImportError, RuntimeError) as e:
+            # Non-fatal: forward bridge might be disabled in some deployments.
+            logger.warn_once(
+                f"⚠️ 非关键异常已忽略：MediaHelp运行时初始化失败（已忽略） - 原因={type(e).__name__}。"
+                "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+            )
 
     print(f"OK emby-notifier {s.APP_VERSION}")
     return 0

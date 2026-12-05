@@ -152,7 +152,7 @@ def test_extract_direct_resource_payload_skips_same_slug_child_object() -> None:
 def test_fetch_main_page_adapts_direct_resource_to_group_data(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(service, "fetch_page", lambda _url: SimpleNamespace(text=_direct_resource_html()))
 
-    group_data, media_info = service.fetch_main_page(f"https://hdhive.com/resource/115/{SLUG}")
+    group_data, media_info = service.fetch_main_page(f"https://re0.me/resource/115/{SLUG}")
 
     assert group_data == {
         "115": [
@@ -169,7 +169,7 @@ def test_fetch_main_page_adapts_direct_resource_to_group_data(monkeypatch: pytes
 def test_fetch_main_page_raises_typed_error_for_direct_resource_proof_challenge(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    page_url = f"https://hdhive.com/resource/115/{SLUG}"
+    page_url = f"https://re0.me/resource/115/{SLUG}"
     monkeypatch.setattr(
         service,
         "fetch_page",

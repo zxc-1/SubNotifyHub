@@ -193,6 +193,11 @@ class DetectedShare:
     password: str | None = field(repr=False)
     raw_url: str
     confidence: Literal["high", "medium", "low"]
+    root_entry_ref: str | None = None
+
+    @property
+    def resource_identity(self) -> str:
+        return f"{self.share_id}/folder/{self.root_entry_ref}" if self.root_entry_ref is not None else self.share_id
 
 
 @dataclass(frozen=True)
@@ -279,6 +284,13 @@ class RapidShareListing:
 
     entries: tuple[RapidShareEntry, ...]
     total: int
+
+
+@dataclass(frozen=True, slots=True)
+class RapidSharePage:
+    entries: tuple[RapidShareEntry, ...]
+    next_cursor: str | None
+    total: int | None = None
 
 
 class RangeReader(Protocol):
@@ -380,6 +392,8 @@ class TransferTaskRecord:
     upload_checkpoint_json: str | None = None
     spool_path: str | None = None
     spool_sha1: str | None = None
+    allow_ordinary_upload: bool | None = None
+    target_credential_fingerprint: str | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         if self.source_type not in {
@@ -391,6 +405,8 @@ class TransferTaskRecord:
         }:
             raise ValueError("unsupported task source_type")
         _validate_snapshot_fields(self)
+        if self.allow_ordinary_upload is not None and type(self.allow_ordinary_upload) is not bool:
+            raise ValueError("invalid task upload policy")
 
 
 @dataclass(frozen=True)
@@ -432,6 +448,7 @@ class TransferTaskPatch:
     upload_checkpoint_json: str | None | _UnsetPatchValue = UNSET_PATCH_VALUE
     spool_path: str | None | _UnsetPatchValue = UNSET_PATCH_VALUE
     spool_sha1: str | None | _UnsetPatchValue = UNSET_PATCH_VALUE
+    allow_ordinary_upload: bool | None | _UnsetPatchValue = UNSET_PATCH_VALUE
 
 
 @dataclass(frozen=True)

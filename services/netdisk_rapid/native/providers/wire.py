@@ -153,6 +153,7 @@ async def request_json(
     json: Mapping[str, object] | None = None,
     provider: str,
     allow_status: set[int] | None = None,
+    invalid_refresh_code: str | None = None,
     credential: CredentialPayload | None = None,
     cleanup: bool = False,
 ) -> object:
@@ -179,6 +180,13 @@ async def request_json(
         raise
     except (HTTPError, OSError, RuntimeError, KeyError, TypeError, ValueError) as exc:
         raise NetdiskRapidError("NATIVE_PROVIDER_UNAVAILABLE", f"{provider} request failed") from exc
+    if invalid_refresh_code is not None and getattr(response, "status_code", None) == 400:
+        try:
+            error = await _parse_response_json(response, provider)
+        except NetdiskRapidError:
+            error = None
+        if isinstance(error, Mapping) and error.get("code") == invalid_refresh_code:
+            raise NetdiskRapidError("NATIVE_AUTH_REQUIRED", f"{provider} refresh token was rejected. Reconnect the source account.")
     _validate_response_status(response, provider, allow_status)
     return await _parse_response_json(response, provider)
 
@@ -262,6 +270,8 @@ async def find_entry(
     list_page: Callable[[str, str | None], Awaitable[Mapping[str, object]]],
     entry_ref: str,
     provider: str,
+    *,
+    root_ref: str = "0",
 ) -> Mapping[str, object] | None:
     """Walk provider pages until a source entry is found.
 
@@ -270,7 +280,7 @@ async def find_entry(
     nested file from silently becoming synthetic ``size=0`` metadata.
     """
 
-    queue = ["0"]
+    queue = [root_ref]
     visited: set[str] = set()
     while queue:
         parent = queue.pop(0)

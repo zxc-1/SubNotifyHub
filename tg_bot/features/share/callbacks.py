@@ -25,6 +25,7 @@ from .callback_response import render_correction_choices, respond_invalid_callba
 biz = get_biz_logger(__name__)
 T = TypeVar("T")
 _DEPS = None
+_PENDING_CHOICE_TTL_SEC = 30 * 60
 
 # 提交 / 取消删掉待选记录后记 30 分钟「已处理」（进程内），和待选记录的清理时长一致（cleanup_pending 默认 1800 秒）。
 # 之后晚到的点击（连点，轮询模式排在后面的那下）只回一句，不再把进度消息或「❌ 已取消」改成「已过期」。
@@ -268,8 +269,8 @@ async def _with_pending_choice(
     async def _load_and_run() -> T | None:
         await asyncio.to_thread(_deps().init_db)
         item = await asyncio.to_thread(_deps().get_pending_choice, ctx.token)
-        if not item:
-            if _was_handled(ctx.token):
+        if not item or ("created_at" in item and item["created_at"] < int(time.time()) - _PENDING_CHOICE_TTL_SEC):
+            if not item and _was_handled(ctx.token):
                 # 这条选择刚提交 / 取消过：只回一句，不动消息（上面是进度或「❌ 已取消」）
                 await _answer_tap(ctx, _HANDLED_ANSWER)
                 return None
@@ -399,6 +400,9 @@ async def prepare_commit_context(ctx: SharePickCallbackContext, index: int, item
     await asyncio.to_thread(_deps().delete_pending_choice, ctx.token)
     _mark_handled(ctx.token)
     item_snapshot = dict(item)
+    if "season" in candidate:
+        item_snapshot["season"] = candidate["season"]
+        item_snapshot["evidence_media_type"] = candidate.get("media_type")
     share_code = str(item_snapshot.get("share_code") or "").strip()
     job_id = _new_job_id()
     return SharePickCommitContext(

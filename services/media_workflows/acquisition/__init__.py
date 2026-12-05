@@ -1,0 +1,1 @@
+"""Durable native acquisition operations."""

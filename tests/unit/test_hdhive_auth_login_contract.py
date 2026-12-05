@@ -34,10 +34,11 @@ class _FakeLoginClient:
         return None
 
     def get(self, *args: Any, **kwargs: Any) -> _FakeResponse:
+        # 真登录页是 Next.js 页面，引用 /_next/ 的脚本；认不出时不发账号密码（见 test_hdhive_domain_re0.py）
         return _FakeResponse(
             status_code=200,
             headers={"set-cookie": "hdh_sa_token=preheat; Path=/; HttpOnly"},
-            text="login page",
+            text='<html><head><script src="/_next/static/chunks/main-app.js"></script></head><body>login page</body></html>',
             cookies={"hdh_sa_token": "preheat"},
         )
 
@@ -240,39 +241,36 @@ def test_do_login_with_bind_token_preserves_successful_attempt_metadata(monkeypa
     assert bind_token == "bind-secret-value"
 
 
-def test_do_login_once_logs_preheat_failure_without_traceback(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_do_login_once_sends_no_credentials_when_preheat_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    """打不开登录页时认不出是不是 HDHive：不发账号密码（原来照样发）。日志写法见 test_hdhive_domain_re0.py。"""
+
     from tg_bot.features.hdhive import auth
 
-    warnings: list[tuple[str, dict[str, Any]]] = []
+    posted: list[Any] = []
 
-    class _Biz:
-        def warn(self, message: str, **kwargs: Any) -> None:
-            warnings.append((message, kwargs))
+    class _RecordingPreheatFailClient(_FakePreheatFailLoginClient):
+        def post(self, *args: Any, **kwargs: Any) -> _FakeResponse:
+            posted.append(kwargs.get("content"))
+            return super().post(*args, **kwargs)
 
     monkeypatch.setattr(auth, "get_settings", lambda: SimpleNamespace(HDHIVE_TOKEN_COOKIE_NAME="token"))
-    monkeypatch.setattr(auth.httpx, "Client", _FakePreheatFailLoginClient)
-    monkeypatch.setattr(auth, "biz", _Biz())
+    monkeypatch.setattr(auth.httpx, "Client", _RecordingPreheatFailClient)
 
-    token, cookies, diag = auth._do_login_once(
-        username="user@example.com",
-        password="secret123",
-        action_id="601b3d756d92fd06665db124f6a4781e6b8ebb4b91",
-        action_id_source="test",
-        router_tree_kind="auth_safe",
-        ua_kind="desktop",
-        redirect_path="/",
-        timeout_sec=8.0,
-    )
+    with pytest.raises(auth._LoginPageNotRecognized) as caught:
+        auth._do_login_once(
+            username="user@example.com",
+            password="secret123",
+            action_id="601b3d756d92fd06665db124f6a4781e6b8ebb4b91",
+            action_id_source="test",
+            router_tree_kind="auth_safe",
+            ua_kind="desktop",
+            redirect_path="/",
+            timeout_sec=8.0,
+        )
 
-    assert token == "session-token"
-    assert cookies == {"token": "session-token"}
-    assert diag.ok is True
-    assert warnings
-    message, kwargs = warnings[0]
-    assert "登录预热失败" in message
-    assert kwargs["错误类型"] == "ConnectError"
-    assert "UNEXPECTED_EOF_WHILE_READING" in kwargs["错误"]
-    assert "exc_info" not in kwargs
+    assert posted == []
+    assert "ConnectError" in caught.value.reason
+    assert isinstance(caught.value.error, httpx.ConnectError)
 
 
 def test_login_discovery_loads_route_chunks_from_next_flight_html() -> None:

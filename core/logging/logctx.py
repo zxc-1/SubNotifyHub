@@ -154,4 +154,6 @@ def is_user_path(path: str) -> bool:
     # - UI prefs (theme/background)
     # - forward bridge client calls
     # - debug endpoints
+    if path == "/api/media" or path.startswith("/api/media/"):
+        return True
     return path.startswith("/admin") or path.startswith("/api/ui_prefs") or path.startswith("/forward") or path.startswith("/debug")

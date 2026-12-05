@@ -31,7 +31,7 @@ from services.netdisk_rapid.persistent_store import PersistentNetdiskRapidStore
 from services.netdisk_rapid.proof import ProofBuilder, ProofRangeResolver
 from services.netdisk_rapid.provider_detector import ShareProviderDetector
 from services.netdisk_rapid.share_lister import RapidShareLister
-from services.netdisk_rapid.targets.pan115 import Pan115NormalRapidStrategy, Pan115UploadWriter
+from services.netdisk_rapid.targets.pan115 import Pan115NormalRapidStrategy, Pan115UploadWriter, target_parent_id
 from services.netdisk_rapid.task_runner import NetdiskRapidTaskRunner
 from services.netdisk_rapid.task_service import NetdiskRapidTaskService
 from services.netdisk_rapid.worker import NetdiskRapidWorker
@@ -339,7 +339,7 @@ async def _load_pan115_metadata(sdk_client, file_id):
         "name": row.get("file_name") or row.get("n") or row.get("name"),
         "size": row.get("file_size") if "file_size" in row else row.get("s", row.get("size")),
         "sha1": row.get("sha1") or row.get("sha"),
-        "parent_id": row.get("parent_id") or row.get("cid") or row.get("pid"),
+        "parent_id": target_parent_id(row),
     }
 
 

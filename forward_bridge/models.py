@@ -13,6 +13,8 @@ class ForwardSubscribePayload(BaseModel):
     tmdbid: str
     type: Optional[str] = None
     year: Optional[str] = None
+    search_keywords: str | list[str] | None = None
+    search_sources: str | list[str] | None = None
     # Forward 侧可能会用不同字段名传季信息（历史兼容）：
     # - season
     # - season_number / seasonNumber

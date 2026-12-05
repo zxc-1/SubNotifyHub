@@ -6,14 +6,15 @@ import copy
 import hashlib
 import json
 import sqlite3
+from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
-from forward_bridge.mediahelp_instance import mediahelp_instance_key
 from settings.runtime import get_settings
 
 from . import store
 from .config_state import ensure_state, subscription_metadata
-from .instance_state import decode_permits, legacy_pending_attempts, pending_attempts, permit_attempts
+from .instance_state import decode_permits, legacy_pending_attempts, pending_attempts, permit_attempts, subscription_instance_key
 from .instance_state import shared_success as instance_shared_success
 from .models import HotlistItem
 from .parser_hotlist_ops import _trusted_media_type, _trusted_year
@@ -176,7 +177,7 @@ def list_due_pending(*, chat_id: int, list_key: str, now: float | None = None) -
         for row in entries.values()
         if row.get("evidence_pending")
         or (row.get("reason") == "create_budget_exhausted" and row.get("next_retry_ts") is None)
-        or (row.get("instance_key") is not None and row["instance_key"] != mediahelp_instance_key())
+        or (row.get("instance_key") is not None and row["instance_key"] != subscription_instance_key())
         or row.get("rules_version") != version
         or (row.get("next_retry_ts") is not None and float(row["next_retry_ts"]) <= ts)
         or row.get("reason") in ("paused", "global_auto_off", "auto_off")
@@ -274,7 +275,7 @@ def reconciliation_permit(*, chat_id, list_key, subject_id, generation):
             (list_key, subject_id, pref),
         ).fetchone()
         evidence = _permit_evidence(conn, list_key=list_key, subject_id=subject_id, pref=pref, shared=shared)
-        instance = mediahelp_instance_key()
+        instance = subscription_instance_key()
         scoped = evidence["instances"].get(instance) or {}
         permit = scoped.get("permit") or row.get("permit") or {}
         if not isinstance(permit, dict):
@@ -282,7 +283,7 @@ def reconciliation_permit(*, chat_id, list_key, subject_id, generation):
         media_type, tmdb_id = permit.get("media_type"), permit.get("tmdb_id")
         if media_type not in {"movie", "tv"} or type(tmdb_id) is not int or tmdb_id <= 0:
             return None
-        if "target_version" not in permit and "instance_key" not in permit and permit.get("action") == "create":
+        if not instance.startswith("native:") and "target_version" not in permit and "instance_key" not in permit and permit.get("action") == "create":
             # Legacy creates kept no season or endpoint. Only a film or all-season
             # subscription on the current remote proves coverage for every possible request.
             return {"instance_key": instance, "media_type": media_type, "tmdb_id": tmdb_id, "selected_seasons": []}
@@ -296,7 +297,27 @@ def reconciliation_permit(*, chat_id, list_key, subject_id, generation):
     return store.mutate_subscription_filters(chat_id=chat_id, list_key=list_key, mutator=read, expected_generation=generation)
 
 
-def authorize_pending(
+def authorize_pending(**kwargs: Any) -> str | None:
+    reason, _ = reserve_pending(**kwargs)
+    return reason
+
+
+@dataclass(frozen=True)
+class _Reservation:
+    chat_id: int
+    list_key: str
+    subject_id: str
+    expected_version: int
+    manual: bool
+    action: str
+    media_type: str
+    tmdb_id: int
+    expected_item: dict[str, Any] | None
+    target: dict[str, Any] | None
+    replay_matches: Callable[[dict], bool] | None
+
+
+def reserve_pending(
     *,
     chat_id: int,
     list_key: str,
@@ -309,71 +330,104 @@ def authorize_pending(
     tmdb_id: int,
     expected_item: dict[str, Any] | None = None,
     target: dict[str, Any] | None = None,
-) -> str | None:
+    replay_matches: Callable[[dict], bool] | None = None,
+) -> tuple[str | None, dict | None]:
+    request = _Reservation(chat_id, list_key, subject_id, expected_version, manual, action, media_type, tmdb_id, expected_item, target, replay_matches)
+
     def mutate(conn, filters):
-        metadata = subscription_metadata(filters)
-        if metadata["rules_version"] != expected_version:
-            return "reevaluate"
-        pending = _pending(filters).get(subject_id)
-        if pending is None:
-            return "pending_missing"
-        if expected_item is not None and pending["item"] != expected_item:
-            return "reevaluate"
-        reason = blocked_reason(conn, filters, chat_id=chat_id, list_key=list_key, subject_id=subject_id, manual=manual)
-        if reason:
-            return reason
-        pref = auto_state_pref(list_key, read_auto_rules(filters))
-        shared = conn.execute(
-            "SELECT last_ok,attempt_count,last_reason FROM douban_hotlist_auto_state_v2 WHERE list_key=? AND subject_id=? AND prefer_media_type=?",
-            (list_key, subject_id, pref),
-        ).fetchone()
-        if shared and instance_shared_success({"last_ok": shared[0], "last_reason": shared[2]}):
-            return "already_subscribed"
-        evidence = _permit_evidence(conn, list_key=list_key, subject_id=subject_id, pref=pref, shared=shared)
-        instance = mediahelp_instance_key()
-        scoped = evidence["instances"].setdefault(instance, {"create_attempts": 0})
-        attempts = max(pending_attempts(pending, instance), permit_attempts(evidence, instance))
-        if attempts >= 12:
-            scoped["create_attempts"] = max(int(scoped["create_attempts"]), attempts - int(evidence["legacy_create_attempts"]))
-            _save_permit_evidence(conn, list_key=list_key, subject_id=subject_id, pref=pref, evidence=evidence)
-            return "create_budget_exhausted"
-        if "attempt_count" in scoped:
-            scoped["attempt_count"] += 1
-        scoped["create_attempts"] = attempts - int(evidence["legacy_create_attempts"]) + 1
-        scoped["last_try_ts"] = _now()
-        evidence["create_attempts"] = int(evidence["legacy_create_attempts"]) + sum(int(row["create_attempts"]) for row in evidence["instances"].values())
-        pending["legacy_create_attempts"] = legacy_pending_attempts(pending)
-        counts = pending.setdefault("instance_attempts", {})
-        counts[instance] = int(counts.get(instance) or 0) + 1
-        pending["instance_key"] = instance
-        pending["create_attempts"] = int(pending.get("create_attempts") or 0) + 1
-        pending["permit_ledger_saved"] = True
-        pending["permit"] = {
-            **(target or {}),
-            "action": action,
-            "media_type": media_type,
-            "tmdb_id": tmdb_id,
-            "instance_key": instance,
-            "ts": _now(),
-            "rules_version": expected_version,
-        }
-        scoped["permit"] = copy.deepcopy(pending["permit"])
-        conn.execute(
-            """INSERT INTO douban_hotlist_auto_state_v2(list_key,subject_id,prefer_media_type,last_try_ts,attempt_count,last_ok,last_reason)
-            VALUES(?,?,?,?,1,0,?) ON CONFLICT(list_key,subject_id,prefer_media_type) DO UPDATE SET
-            attempt_count=attempt_count+1,last_try_ts=excluded.last_try_ts,last_reason=excluded.last_reason""",
-            (list_key, subject_id, pref, _now(), json.dumps(evidence, ensure_ascii=False)),
-        )
-        return None
+        return _reserve_in(conn, filters, request)
 
     try:
         return store.mutate_subscription_filters(chat_id=chat_id, list_key=list_key, mutator=mutate, expected_generation=expected_generation)
     except store.SubscriptionNotFoundError:
-        return "subscription_deleted"
+        return "subscription_deleted", None
     except store.SubscriptionConflictError:
-        return "generation_changed"
+        return "generation_changed", None
     except (sqlite3.Error, OSError):
-        return "state_write_failed"
+        return "state_write_failed", None
+
+
+def _reserve_in(conn, filters, request: _Reservation) -> tuple[str | None, dict | None]:
+    reason, pending = _reservation_precheck(conn, filters, request)
+    if reason:
+        return reason, None
+    pref = auto_state_pref(request.list_key, read_auto_rules(filters))
+    shared = conn.execute(
+        "SELECT last_ok,attempt_count,last_reason FROM douban_hotlist_auto_state_v2 WHERE list_key=? AND subject_id=? AND prefer_media_type=?",
+        (request.list_key, request.subject_id, pref),
+    ).fetchone()
+    if shared and instance_shared_success({"last_ok": shared[0], "last_reason": shared[2]}):
+        return "already_subscribed", None
+    evidence = _permit_evidence(conn, list_key=request.list_key, subject_id=request.subject_id, pref=pref, shared=shared)
+    instance = subscription_instance_key()
+    scoped = evidence["instances"].setdefault(instance, {"create_attempts": 0})
+    if request.replay_matches is not None:
+        reason, permit = _native_replay(pending, scoped, instance, request)
+        if reason:
+            return reason, permit
+    return _record_attempt(conn, pending, evidence, scoped, instance=instance, pref=pref, request=request)
+
+
+def _reservation_precheck(conn, filters, request: _Reservation) -> tuple[str | None, dict | None]:
+    if subscription_metadata(filters)["rules_version"] != request.expected_version:
+        return "reevaluate", None
+    pending = _pending(filters).get(request.subject_id)
+    if pending is None:
+        return "pending_missing", None
+    if request.expected_item is not None and pending["item"] != request.expected_item:
+        return "reevaluate", None
+    reason = blocked_reason(conn, filters, chat_id=request.chat_id, list_key=request.list_key, subject_id=request.subject_id, manual=request.manual)
+    return (reason, None) if reason else (None, pending)
+
+
+def _native_replay(pending: dict, scoped: dict, instance: str, request: _Reservation) -> tuple[str | None, dict | None]:
+    """A native retry reuses its recorded permit; anything else needs a fresh, bound target."""
+    target = request.target
+    if not instance.startswith("native:") or target is None or target.get("instance_key") != instance:
+        return "instance_changed", None
+    for previous in (pending.get("permit"), scoped.get("permit")):
+        if isinstance(previous, dict) and request.replay_matches(previous):
+            return "native_replay", copy.deepcopy(previous)
+    if not target.get("command_key"):
+        return "native_target_required", None
+    return None, None
+
+
+def _record_attempt(conn, pending: dict, evidence: dict, scoped: dict, *, instance: str, pref: str, request: _Reservation) -> tuple[str | None, dict | None]:
+    attempts = max(pending_attempts(pending, instance), permit_attempts(evidence, instance))
+    legacy_attempts = 0 if instance.startswith("native:") else int(evidence["legacy_create_attempts"])
+    if attempts >= 12:
+        scoped["create_attempts"] = max(int(scoped["create_attempts"]), attempts - legacy_attempts)
+        _save_permit_evidence(conn, list_key=request.list_key, subject_id=request.subject_id, pref=pref, evidence=evidence)
+        return "create_budget_exhausted", None
+    if "attempt_count" in scoped:
+        scoped["attempt_count"] += 1
+    scoped["create_attempts"] = attempts - legacy_attempts + 1
+    scoped["last_try_ts"] = _now()
+    evidence["create_attempts"] = int(evidence["legacy_create_attempts"]) + sum(int(row["create_attempts"]) for row in evidence["instances"].values())
+    pending["legacy_create_attempts"] = legacy_pending_attempts(pending)
+    counts = pending.setdefault("instance_attempts", {})
+    counts[instance] = int(counts.get(instance) or 0) + 1
+    pending["instance_key"] = instance
+    pending["create_attempts"] = int(pending.get("create_attempts") or 0) + 1
+    pending["permit_ledger_saved"] = True
+    pending["permit"] = {
+        **(request.target or {}),
+        "action": request.action,
+        "media_type": request.media_type,
+        "tmdb_id": request.tmdb_id,
+        "instance_key": instance,
+        "ts": _now(),
+        "rules_version": request.expected_version,
+    }
+    scoped["permit"] = copy.deepcopy(pending["permit"])
+    conn.execute(
+        """INSERT INTO douban_hotlist_auto_state_v2(list_key,subject_id,prefer_media_type,last_try_ts,attempt_count,last_ok,last_reason)
+        VALUES(?,?,?,?,1,0,?) ON CONFLICT(list_key,subject_id,prefer_media_type) DO UPDATE SET
+        attempt_count=attempt_count+1,last_try_ts=excluded.last_try_ts,last_reason=excluded.last_reason""",
+        (request.list_key, request.subject_id, pref, _now(), json.dumps(evidence, ensure_ascii=False)),
+    )
+    return None, copy.deepcopy(pending["permit"])
 
 
 def blocked_reason(conn, filters, *, chat_id, list_key, subject_id, manual):
@@ -423,7 +477,7 @@ def finish_pending(
             ).fetchone()
             evidence = _permit_evidence(conn, list_key=list_key, subject_id=subject_id, pref=pref, shared=shared)
             evidence["reason"] = reason
-            evidence["instances"].setdefault(mediahelp_instance_key(), {"create_attempts": 0}).update(last_ok=True, next_retry_ts=None)
+            evidence["instances"].setdefault(subscription_instance_key(), {"create_attempts": 0}).update(last_ok=True, next_retry_ts=None)
             conn.execute(
                 """INSERT INTO douban_hotlist_auto_state_v2(list_key,subject_id,prefer_media_type,last_try_ts,attempt_count,last_ok,last_reason)
                 VALUES(?,?,?,?,0,1,?) ON CONFLICT(list_key,subject_id,prefer_media_type) DO UPDATE SET
@@ -443,7 +497,7 @@ def finish_pending(
                 rule_fingerprint=rule_fingerprint(filters),
             )
             row["next_retry_ts"] = _now() + min(3600, 60 * 2 ** min(attempts, 6))
-            row["instance_key"] = mediahelp_instance_key()
+            row["instance_key"] = subscription_instance_key()
         _status(filters)
 
     store.mutate_subscription_filters(

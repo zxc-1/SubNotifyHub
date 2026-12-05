@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from importlib import import_module
 from typing import Any, Dict
 
@@ -24,6 +25,8 @@ _SAVED_DRAFT_MESSAGES: dict[str, int] = {}
 # 正在保存的草稿 token（写库期间草稿还在，并发的第二下要靠它挡住）
 _SAVING_DRAFTS: set[str] = set()
 _PLAN_RUN_INTERRUPTED_TEXT = "⚠️ 执行途中服务停止：这一轮可能只跑了一部分。到计划详情看结果，需要的话再执行一次。"
+# 等后台跑完时进度消息最多多久改一次
+_PLAN_RUN_PROGRESS_EVERY_S = 60.0
 
 
 def _handlers():
@@ -383,41 +386,31 @@ async def _update_plan_for_tg(plan_id: str, payload: dict[str, Any]) -> str:
     return str(plan_id)
 
 
-async def _run_plan_once_for_tg(plan_id: str) -> dict[str, Any]:
-    from crawler.runtime import run_plan_once
-
-    app_state = None
+def _app_state_for_tg() -> Any:
     try:
         from app import app as fastapi_app  # type: ignore
 
-        app_state = getattr(fastapi_app, "state", None)
+        return getattr(fastapi_app, "state", None)
     except (ImportError, AttributeError, RuntimeError):
-        app_state = None
-    return await run_plan_once(app_state, plan_id=str(plan_id))
+        return None
+
+
+async def _run_plan_once_for_tg(plan_id: str) -> dict[str, Any]:
+    from crawler.runtime import run_plan_once
+
+    return await run_plan_once(_app_state_for_tg(), plan_id=str(plan_id))
+
+
+async def _wait_run_end_for_tg(run_id: str, *, on_progress: Any) -> dict[str, Any]:
+    from crawler.runtime import wait_for_run_end
+
+    return await wait_for_run_end(_app_state_for_tg(), run_id=str(run_id), on_progress=on_progress)
 
 
 def _format_run_summary_for_tg(summary: dict[str, Any], plan: dict[str, Any] | None) -> dict[str, Any]:
-    h = _handlers()
-    plan = plan or {}
-    sources = [str(x).strip() for x in (plan.get("sources") or []) if str(x).strip()]
-    sections = plan.get("sections") if isinstance(plan.get("sections"), dict) else {}
-    section_lines: list[str] = []
-    for source in sources:
-        values = sections.get(source) if isinstance(sections, dict) else []
-        section_lines.append(f"- {source}：{h._join_values(values, empty='默认')}")
-    run_id = str(summary.get("run_id") or "").strip()
-    stop_reason = str(summary.get("stop_reason") or "").strip()
-    tail = " / ".join(x for x in (f"run_id={run_id}" if run_id else "", f"stop={stop_reason}" if stop_reason else "") if x)
-    return {
-        "sources": h._join_values(sources),
-        "duration": summary.get("duration_s", summary.get("duration", 0)),
-        "new": int(summary.get("new") or summary.get("processed") or summary.get("planned") or 0),
-        "updated": int(summary.get("updated") or 0),
-        "skipped": int(summary.get("skipped") or 0),
-        "failed": int(summary.get("failed") or 0),
-        "section_rows": "\n".join(section_lines) if section_lines else "暂无板块统计",
-        "tail_hint": tail,
-    }
+    from crawler.notify import build_crawl_report
+
+    return build_crawl_report(summary, plan)
 
 
 async def _crawler_plan_new(ctx: dict[str, Any]) -> None:
@@ -667,6 +660,42 @@ async def _edit_plan_run_summary(ctx: dict[str, Any], *, summary: dict[str, Any]
     await _deliver_plan_run_receipt(ctx, format_crawl_message(normalized), plan_id=plan_id)
 
 
+def _plan_run_progress_text(name: str, progress: dict[str, Any]) -> str:
+    raw = progress.get("run_summary")
+    summary: dict[str, Any] = raw if isinstance(raw, dict) else {}
+
+    def _n(key: str) -> int:
+        try:
+            return int(summary.get(key) or 0)
+        except (TypeError, ValueError):
+            return 0
+
+    ended = _n("jobs_done") + _n("jobs_failed")
+    left = _n("jobs_pending") + _n("jobs_running")
+    return f"⏳ 计划「{name}」还在后台抓取：已入库 {_n('saved')} 条，任务 {ended}/{_n('jobs_total')} 结束，还剩 {left} 个。\n\n全部跑完后这条消息会更新。"
+
+
+async def _wait_plan_run_end(ctx: dict[str, Any], *, summary: dict[str, Any], plan: dict[str, Any] | None) -> dict[str, Any]:
+    """立即执行返回时这一轮还没跑完（时间上限先到，或剩下的作业被后台 worker 领走）：等它跑完再出结果。
+
+    原来直接拿立即执行这一段的数字报「采集完成」，剩下的作业还在跑，「新增」其实是作业数。等待期间把进度写进
+    「正在执行」那条消息：第一次马上写，之后内容变了才写、最多一分钟一次；进度写失败不影响最终结果。
+    """
+    h = _handlers()
+    name = str((plan or {}).get("name") or "未命名计划")
+    shown: dict[str, Any] = {"text": None, "at": None}
+
+    async def _show(progress: dict[str, Any]) -> None:
+        text = _plan_run_progress_text(name, progress)
+        now = time.monotonic()
+        if text == shown["text"] or (shown["at"] is not None and now - shown["at"] < _PLAN_RUN_PROGRESS_EVERY_S):
+            return
+        shown.update(text=text, at=now)
+        await h.tg_edit_message_kb(ctx["chat_id"], ctx["message_id"], text, reply_markup={"inline_keyboard": []})
+
+    return await h._wait_run_end_for_tg(str(summary.get("run_id") or ""), on_progress=_show)
+
+
 async def _run_plan_and_report(ctx: dict[str, Any], *, plan: dict[str, Any] | None, plan_id: str) -> None:
     from crawler.runtime import PlanRunBusyError
 
@@ -678,6 +707,8 @@ async def _run_plan_and_report(ctx: dict[str, Any], *, plan: dict[str, Any] | No
         text = f"⏳ 计划「{name}」：{busy.user_message().removeprefix('该计划的')}。\n\n稍后在计划详情里看这一轮的结果。"
         await _deliver_plan_run_receipt(ctx, text, plan_id=plan_id)
         return
+    if str(summary.get("run_status") or "") == "running" and str(summary.get("run_id") or ""):
+        summary = {**summary, **await _wait_plan_run_end(ctx, summary=summary, plan=plan)}
     await _edit_plan_run_summary(ctx, summary=summary, plan=plan, plan_id=plan_id)
 
 

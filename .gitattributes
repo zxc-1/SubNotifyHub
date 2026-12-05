@@ -1,3 +1,4 @@
+core/logging/logctx.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
 static/prototype/dashboard-unique.html whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
 services/dedup/core/quality_scorer.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
 tests/property/test_file_ops.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol

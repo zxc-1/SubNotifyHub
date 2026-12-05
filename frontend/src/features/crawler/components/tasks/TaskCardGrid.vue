@@ -81,22 +81,30 @@ async function countFailures(ids: string[], fn: (id: string) => Promise<{ ok: bo
   return failed
 }
 // 后端逐个跑；store.runTasks 按顺序提交（同时最多 2 个请求在路上），离开页面也会提交完。
-// 等不到结果的抓取仍在后台（返回 running），单独计数，不算失败也不算完成。
-async function runAll(ids: string[]): Promise<{ failed: number; running: number }> {
+// 等不到结果的抓取仍在后台（返回 running），单独计数，不算失败也不算完成；
+// 没跑完又没有后台 worker 接着跑的（stranded）也单独计数，剩下的要等采集服务运行。
+interface RunCounts {
+  failed: number
+  running: number
+  stranded: number
+}
+async function runAll(ids: string[]): Promise<RunCounts> {
   const results = await store.runTasks(ids)
   return {
     failed: results.filter((r) => !r.running && !r.ok).length,
-    running: results.filter((r) => r.running).length,
+    running: results.filter((r) => r.running && !r.stranded).length,
+    stranded: results.filter((r) => r.stranded).length,
   }
 }
-function reportRuns(total: number, { failed, running }: { failed: number; running: number }): void {
-  if (!failed && !running) {
+function reportRuns(total: number, { failed, running, stranded }: RunCounts): void {
+  if (!failed && !running && !stranded) {
     toast.success('批量运行完成')
     return
   }
-  const parts = [`${total - failed - running} 个完成`]
+  const parts = [`${total - failed - running - stranded} 个完成`]
   if (failed) parts.push(`${failed} 个失败`)
   if (running) parts.push(`${running} 个还在后台抓取`)
+  if (stranded) parts.push(`${stranded} 个没跑完，剩下的要等采集服务运行`)
   const msg = `批量运行：${parts.join('，')}`
   if (failed) toast.error(msg)
   else toast.info(msg)
