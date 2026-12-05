@@ -597,3 +597,33 @@ async def test_unavailable_maintenance_target_is_recorded_and_next_due_task_is_s
     assert await client.runtime.run_once(client.runtime.jobs.clock())
     assert (await client.runtime.jobs.get(new_job))["state"] == "succeeded"
     assert adapter.dispatched == [(good, None), (disabled, None)]
+
+
+async def test_failed_and_partial_maintenance_runs_report_the_reason_in_error(media_client):
+    """维护任务失败或部分完成时，原因要写进 error（中文说明 + 错误码），历史里的 error_code 跟着一致，不能只留在 result.failed 里。"""
+    client = media_client
+    await _binding(client, "first")
+    await _binding(client, "second")
+    adapter = FakeMaintenance()
+    adapter.fail.add("first")
+    client.runtime.maintenance.adapter = adapter
+    task = await _create(client)
+    partial_id = await _run(client, task, key="partial")
+    assert await client.runtime.run_once(client.runtime.jobs.clock())
+    partial = (await client.get("/api/media/jobs/" + partial_id)).json()["data"]
+    assert partial["state"] == "partial_success", partial
+    names = [item["name"] for item in partial["result"]["failed"]]
+    assert partial["error"] == {"code": "ACCOUNT_IDENTITY_CHANGED", "message": "完成 1 项，失败 1 项：" + names[0]}, partial["error"]
+
+    adapter.fail.add("second")
+    failed_id = await _run(client, task, key="failed")
+    assert await client.runtime.run_once(client.runtime.jobs.clock())
+    failed = (await client.get("/api/media/jobs/" + failed_id)).json()["data"]
+    assert failed["state"] == "failed", failed
+    names = [item["name"] for item in failed["result"]["failed"]]
+    assert len(names) == 2
+    assert failed["error"] == {"code": "ACCOUNT_IDENTITY_CHANGED", "message": "失败 2 项：" + "、".join(names)}, failed["error"]
+
+    history = (await client.get("/api/media/health")).json()["data"]["recent_history"]
+    codes = {entry["job_id"]: entry["error_code"] for entry in history}
+    assert codes[partial_id] == codes[failed_id] == "ACCOUNT_IDENTITY_CHANGED", history

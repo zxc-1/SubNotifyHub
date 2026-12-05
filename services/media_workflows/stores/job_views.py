@@ -11,6 +11,7 @@ from services.media_workflows.db import SqlTransaction
 from services.media_workflows.jobs.display import job_display
 from services.media_workflows.search.site_links import validated_site_entry
 from services.media_workflows.stores.events import clean_event_text, timestamp
+from services.media_workflows.stores.job_errors import public_error
 
 
 def _history_view(row: Row) -> dict:
@@ -24,7 +25,7 @@ def _history_view(row: Row) -> dict:
         "finished_at": timestamp(row["finished_at_ms"]),
         "active_duration_ms": row["active_elapsed_ms"],
         "wall_duration_ms": max(0, row["finished_at_ms"] - row["created_at_ms"]),
-        "error_code": row["error_code"],
+        "error_code": (public_error(row["state"], row["error_code"], None) or {}).get("code"),
     }
 
 

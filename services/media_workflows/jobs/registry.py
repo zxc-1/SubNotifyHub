@@ -48,6 +48,8 @@ class JobOutcome:
     available_at_ms: int | None = None
     code: str | None = None
     new_attempt: bool = False
+    # 给人看的中文原因；不给时按错误码取默认说明
+    message: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

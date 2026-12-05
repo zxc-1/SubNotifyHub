@@ -17,6 +17,7 @@ from services.media_workflows.db import Db, SqlTransaction
 from services.media_workflows.jobs.display import job_display
 from services.media_workflows.stores.events import EventStore, clean_event_text, timestamp, wall_time_ms
 from services.media_workflows.stores.job_effects import apply_file_counts, job_effects_in, retain_attempt_counts_in
+from services.media_workflows.stores.job_errors import ERROR_DEFAULTS, public_error
 from services.media_workflows.stores.job_views import (
     _column_filters,
     _decode_cursor,
@@ -42,12 +43,6 @@ _SCAN_CAPACITY = """(j.kind<>'library.scan' OR
      FROM mw_config_versions c JOIN mw_runtime_control r ON r.active_config_revision=c.revision WHERE r.singleton=1))"""
 _ACTIVE_RUN = ("queued", "running", "waiting_retry", "waiting_external", "waiting_review", "reconciling", "cancel_requested")
 _STEPS = frozenset({"pending", "running", "waiting", "confirmed", "failed", "skipped", "unknown"})
-_ERROR_DEFAULTS = {
-    "TASK_TIMEOUT": "Job execution exceeded its time budget",
-    "OPERATION_OUTCOME_UNKNOWN": "A dispatched operation must be reconciled",
-    "JOB_HANDLER_UNAVAILABLE": "Job handler is unavailable",
-    "JOB_HANDLER_FAILED": "Job handler failed",
-}
 _SORT = {
     "created": ("created_at_ms", "job_id"),
     "queue": ("neg_priority", "created_at_ms", "job_id"),
@@ -98,7 +93,7 @@ def _lease_key(claim: JobClaim) -> tuple[str, int, int, str]:
 
 
 def _media_error(code: str, message: str | None = None) -> MediaWorkflowError:
-    return MediaWorkflowError(code, message or _ERROR_DEFAULTS.get(code, code))
+    return MediaWorkflowError(code, message or ERROR_DEFAULTS.get(code, code))
 
 
 def _maintenance_input(row: Row) -> dict:
@@ -534,6 +529,7 @@ class JobStore:
         expected_state: str | None = None,
         code: str | None = None,
         new_attempt: bool = False,
+        message: str | None = None,
     ) -> None:
         async with self._db.transaction() as tx:
             now = self.clock()
@@ -555,7 +551,9 @@ class JobStore:
                     raise _media_error("TASK_TIMEOUT")
             if new_attempt and (current, next_state) != ("running", "waiting_retry"):
                 raise _media_error("INVALID_STATE", "A fresh attempt requires a retryable execution failure")
-            updated = await self._change_state(tx, row, next_state, now, result=result, available_at_ms=available_at_ms, code=code, claim=claim)
+            updated = await self._change_state(
+                tx, row, next_state, now, result=result, available_at_ms=available_at_ms, code=code, message=message, claim=claim
+            )
             if new_attempt:
                 attempt = await self._attempt(tx, row)
                 await tx.execute(
@@ -580,6 +578,7 @@ class JobStore:
         result: dict | None = None,
         available_at_ms: int | None = None,
         code: str | None = None,
+        message: str | None = None,
         context: CommandContext | None = None,
         fields: dict | None = None,
         claim: JobClaim | None = None,
@@ -590,8 +589,10 @@ class JobStore:
         if code is not None:
             code = clean_event_text(code)
         error_code = code
+        error_message = clean_event_text(message) if message and code is not None else None
         if state not in {"queued", "succeeded"} and (code is None or row["error_code"] == "TASK_TIMEOUT"):
-            error_code = row["error_code"]
+            # 沿用原来的错误码时，说明也一起沿用
+            error_code, error_message = row["error_code"], row["error_message"]
         sql = """
             UPDATE mw_jobs SET state=?, revision=revision+1, updated_at_ms=?,available_at_ms=?,
               lease_owner=CASE WHEN ? THEN lease_owner END,lease_until_ms=CASE WHEN ? THEN lease_until_ms END,
@@ -609,7 +610,7 @@ class JobStore:
             now,
             _dump(result) if result is not None else None,
             error_code,
-            _ERROR_DEFAULTS.get(error_code, error_code),
+            error_message or ERROR_DEFAULTS.get(error_code, error_code),
             now if terminal else None,
             row["job_id"],
             row["revision"],
@@ -1184,7 +1185,7 @@ class JobStore:
             "resume": state == "waiting_review" and not cancelled and effects["unknown_operations"] == 0,
             "reprioritize": state in {"queued", "waiting_retry"},
         }
-        result["error"] = {"code": row["error_code"], "message": clean_event_text(row["error_message"] or row["error_code"])} if row["error_code"] else None
+        result["error"] = public_error(state, row["error_code"], row["error_message"])
         outcome = json.loads(row["result_json"]) if row["result_json"] is not None else None
         if isinstance(outcome, dict) and state in TERMINAL_JOB_STATES | {"waiting_review"}:
             apply_file_counts(effects, outcome)

@@ -212,7 +212,14 @@ class JobRunner:
                 outcome = task.result()
                 try:
                     await self._jobs.transition(
-                        claim, outcome.state, outcome.result, outcome.available_at_ms, expected_state=state, code=outcome.code, new_attempt=outcome.new_attempt
+                        claim,
+                        outcome.state,
+                        outcome.result,
+                        outcome.available_at_ms,
+                        expected_state=state,
+                        code=outcome.code,
+                        new_attempt=outcome.new_attempt,
+                        message=outcome.message,
                     )
                 except MediaWorkflowError as exc:
                     if exc.code == "TASK_TIMEOUT" and state != "running":

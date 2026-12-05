@@ -41,6 +41,14 @@ def _operation_id(operation):
     return sha256(json.dumps([operation["operation"], _target_id(operation), operation.get("library_id")]).encode()).hexdigest()[:32]
 
 
+def _failure_summary(completed: list, failed: list) -> str:
+    """任务中心「需要处理」卡片上的原因：失败几项、是哪几项。"""
+    names = "、".join(str(item["name"]) for item in failed[:3]) + ("等" if len(failed) > 3 else "")
+    if completed:
+        return f"完成 {len(completed)} 项，失败 {len(failed)} 项：{names}"
+    return f"失败 {len(failed)} 项：{names}"
+
+
 class MaintenanceTasks:
     def __init__(self, db, jobs, requests, schedules, receipts, secrets, adapter):
         self.db, self.jobs, self.requests, self.schedules = db, jobs, requests, schedules
@@ -216,6 +224,8 @@ class MaintenanceTasks:
         return JobOutcome(
             "partial_success" if failed and completed else "failed" if failed else "succeeded",
             {"completed": completed, "failed": failed, "counts": {"completed": len(completed), "failed": len(failed)}},
+            code=failed[0]["code"] if failed else None,
+            message=_failure_summary(completed, failed) if failed else None,
         )
 
     async def _targets_checkpoint(self, execution, definition, args) -> dict:
