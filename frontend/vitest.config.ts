@@ -78,6 +78,7 @@ export default mergeConfig(
           'src/features/subscriptions/components/SeasonEpisodePicker.vue',
           'src/features/subscriptions/qualityPolicy.ts',
           'src/features/subscriptions/selection.ts',
+          'src/features/subscriptions/store.ts',
           'src/features/subscriptions/subscriptionView.ts',
           'src/features/tasks/api.ts',
           'src/features/tasks/components/DeliveryList.vue',
