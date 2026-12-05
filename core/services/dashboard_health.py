@@ -257,13 +257,22 @@ async def run_once(app: Any, *, emit_ws: bool = True) -> Dict[str, Any]:
     ok, err, dt = await _check_cloud115()
     _update_service(state, "cloud115", ok=ok, err=err, latency_ms=dt, configured=c115_cfg)
 
-    prev_mediahelp = dict((state.get("services") or {}).get("mediahelp") or {})
-    ok, err, dt = await _check_mediahelp()
-    if err == "not_configured":
+    from application.usecases.subscription_entrypoints import native_selected, native_status
+
+    if native_selected(s):
+        observed = native_status()
         _update_service(state, "mediahelp", ok=False, err="", latency_ms=0, configured=False)
+        _update_service(state, "media_runtime", ok=observed["ready"], err=observed["reason"] or "", latency_ms=0, configured=True)
+        state["services"]["media_runtime"]["backend_instance_id"] = observed["backend_instance_id"]
     else:
-        _update_service(state, "mediahelp", ok=ok, err=err, latency_ms=dt, configured=True)
-    _log_mediahelp_probe_change(prev_mediahelp, state["services"]["mediahelp"])
+        state["services"].pop("media_runtime", None)
+        prev_mediahelp = dict((state.get("services") or {}).get("mediahelp") or {})
+        ok, err, dt = await _check_mediahelp()
+        if err == "not_configured":
+            _update_service(state, "mediahelp", ok=False, err="", latency_ms=0, configured=False)
+        else:
+            _update_service(state, "mediahelp", ok=ok, err=err, latency_ms=dt, configured=True)
+        _log_mediahelp_probe_change(prev_mediahelp, state["services"]["mediahelp"])
 
     state["updated_at"] = _iso_now()
     try:

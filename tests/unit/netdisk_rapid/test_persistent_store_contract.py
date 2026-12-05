@@ -1082,14 +1082,20 @@ async def test_persistent_store_enables_wal_and_busy_timeout(tmp_path):
     assert int(busy_row[0]) >= 5000
 
 
-async def test_persistent_store_sets_busy_timeout_before_wal(tmp_path, monkeypatch):
+async def test_persistent_store_sets_busy_timeout_and_closes_wal_cursor_before_schema(tmp_path, monkeypatch):
     statements: list[str] = []
+
+    class JournalCursor:
+        async def close(self):
+            statements.append("close WAL cursor")
 
     class FakeConnection:
         row_factory = None
 
         async def execute(self, sql: str, *_args, **_kwargs):
             statements.append(sql.strip())
+            if sql == "PRAGMA journal_mode=WAL":
+                return JournalCursor()
 
         async def commit(self):
             return None
@@ -1111,7 +1117,7 @@ async def test_persistent_store_sets_busy_timeout_before_wal(tmp_path, monkeypat
     async with store._connection():
         pass
 
-    assert statements[:2] == ["PRAGMA busy_timeout=5000", "PRAGMA journal_mode=WAL"]
+    assert statements[:3] == ["PRAGMA busy_timeout=5000", "PRAGMA journal_mode=WAL", "close WAL cursor"]
     assert statements.count("PRAGMA journal_mode=WAL") == 1
 
 

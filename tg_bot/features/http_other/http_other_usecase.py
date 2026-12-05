@@ -444,6 +444,7 @@ async def process_http_other_callback(cb: Dict[str, Any]) -> None:  # noqa: C901
                             chat_id,
                             tmdb_id_i,
                             su,
+                            user_id=user_id,
                             season=season_i,
                             media_type=("tv" if season_i is not None else None),
                         )

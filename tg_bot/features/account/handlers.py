@@ -9,6 +9,9 @@ from importlib import import_module
 from types import ModuleType
 from typing import Any, Optional
 
+from application.usecases.subscription_entrypoints import get_native_subscription_backend, library_actor, native_selected, native_status
+from domain.media_workflows.errors import MediaWorkflowError
+
 __all__ = ["send_account_panel", "send_mediahelp_detail", "send_cloud115_detail"]
 
 _SIZE_UNITS = {
@@ -67,13 +70,13 @@ def _menu_cb_prefix() -> str:
     return str(_prefixes_module().CBPrefix.MENU)
 
 
-def _kb_account() -> dict[str, Any]:
+def _kb_account(*, native: bool = False) -> dict[str, Any]:
     acc_prefix = _acc_cb_prefix()
     menu_prefix = _menu_cb_prefix()
-    return {
+    keyboard = {
         "inline_keyboard": [
             [
-                {"text": "🧩 MediaHelp 详情", "callback_data": f"{acc_prefix}mh"},
+                {"text": "🧩 原生订阅状态" if native else "🧩 MediaHelp 详情", "callback_data": f"{acc_prefix}mh"},
                 {"text": "📥 115 详情", "callback_data": f"{acc_prefix}115"},
             ],
             [
@@ -82,6 +85,9 @@ def _kb_account() -> dict[str, Any]:
             ],
         ]
     }
+    if native:
+        keyboard["inline_keyboard"].insert(1, [{"text": "📁 订阅默认目录", "callback_data": f"{menu_prefix}subdir:start:account"}])
+    return keyboard
 
 
 def _kb_back() -> dict[str, Any]:
@@ -306,10 +312,42 @@ async def _check_cloud115_login(cookie: str) -> tuple[bool, str, Optional[int]]:
                 )
 
 
-async def send_account_panel(chat_id: int, user_id: int, *, edit_message_id: Optional[int] = None) -> None:
-    del user_id
+async def _native_account_text(user_id: int) -> str:
+    status = native_status()
+    if not status["ready"]:
+        return f"🧩 原生订阅\n- 状态：{status['reason']}"
+    try:
+        backend = get_native_subscription_backend()
+        capabilities = await backend.capabilities()
+    except MediaWorkflowError as exc:
+        return f"🧩 原生订阅\n- 状态：{exc.code}"
+    binding = next((entry for entry in capabilities.get("target_bindings", []) if entry["state"] == "verified"), None)
+    if not binding:
+        return "🧩 原生订阅\n- 状态：可用\n- 115：请在本地配置 115 Cookie 并验证账号绑定（CREDENTIAL_UNAVAILABLE）"
+    try:
+        target = await backend.directory_defaults(library_actor("tg", str(user_id)))
+    except MediaWorkflowError as exc:
+        directory = f"暂不可用（{exc.code}）"
+    else:
+        directory = "根目录" if target["root_id"] == "0" else str(target["root_id"])
+    return f"🧩 原生订阅\n- 状态：可用\n- 115：已绑定 {binding.get('account_hint') or binding['binding_id']}\n- 订阅默认目录：{directory}"
 
+
+async def _send_native_account(chat_id: int, user_id: int, edit_message_id: int | None, *, detail: bool = False) -> None:
+    api = _tg_bot_api_module()
+    text = await _native_account_text(user_id)
+    keyboard = _kb_back() if detail else _kb_account(native=True)
+    if edit_message_id:
+        await api.tg_edit_message_kb(chat_id, edit_message_id, text, reply_markup=keyboard)
+    else:
+        await api.tg_send_message(chat_id, text, reply_markup=keyboard)
+
+
+async def send_account_panel(chat_id: int, user_id: int, *, edit_message_id: Optional[int] = None) -> None:
     s = _settings_provider_module().get_settings()
+    if native_selected(s):
+        await _send_native_account(chat_id, user_id, edit_message_id)
+        return
     http_client_module = _http_client_module()
     tg_bot_api_module = _tg_bot_api_module()
 
@@ -355,9 +393,10 @@ async def send_account_panel(chat_id: int, user_id: int, *, edit_message_id: Opt
 
 
 async def send_mediahelp_detail(chat_id: int, user_id: int, *, edit_message_id: Optional[int] = None) -> None:
-    del user_id
-
     s = _settings_provider_module().get_settings()
+    if native_selected(s):
+        await _send_native_account(chat_id, user_id, edit_message_id, detail=True)
+        return
     http_client_module = _http_client_module()
     tg_bot_api_module = _tg_bot_api_module()
 

@@ -6,12 +6,15 @@ import asyncio
 import inspect
 import time
 import weakref
+from html import escape
 from importlib import import_module
 from types import ModuleType
 from typing import Any, Dict
 
+from application.usecases.subscription_entrypoints import library_actor, native_selected
 from core.logging import get_biz_logger
 from core.stage_timer import StageTimer
+from domain.media_workflows.errors import MediaWorkflowError
 from ports.tg_bot_api import tg_answer_callback, tg_clear_keyboard, tg_edit_message_kb
 from tg_bot.common.bg_tasks import spawn_bg_task
 from tg_bot.common.callback_guard import CALLBACK_GUARD
@@ -438,6 +441,43 @@ async def _answer_expired(cbid: str, chat_id: int, message_id: int) -> None:
         )
 
 
+async def _native_resource_callback(action: str, reference: str, cbid: str, chat_id: int, user_id: int, message_id: int) -> None:
+    if not native_selected() or not reference or not user_id:
+        await tg_answer_callback(cbid, "当前会话的原生 HDHive 操作不可用", True)
+        return
+    actor = library_actor("tg", str(user_id))
+    try:
+        commands = _handlers_module().native_manual_resource()
+        if action == "native-confirm":
+            receipt = await commands.confirm(actor, chat_id=chat_id, quote_ref=reference)
+            await tg_answer_callback(cbid, "已受理")
+            markup = {
+                "inline_keyboard": [
+                    [
+                        {
+                            "text": "查看受理结果",
+                            "callback_data": f"{_hdhive_cb_prefix()}native-result:{receipt['job_id']}",
+                        }
+                    ]
+                ]
+            }
+            await tg_edit_message_kb(chat_id, message_id, "HDHive 资源请求已进入原生任务队列。", reply_markup=markup)
+            return
+        current = await commands.result(actor, chat_id=chat_id, job_id=reference)
+    except MediaWorkflowError as exc:
+        text = "确认已过期或不属于当前会话" if exc.code in {"HDHIVE_QUOTE_UNAVAILABLE", "NOT_FOUND"} else f"当前无法处理（{exc.code}）"
+        await tg_answer_callback(cbid, text, True)
+        return
+    if current["state"] != "succeeded" or not current.get("url"):
+        await tg_answer_callback(cbid, f"当前任务状态：{current.get('code') or current['state']}", True)
+        return
+    url = escape(current["url"], quote=False)
+    password = current.get("password")
+    text = f"{url}\n提取码：{escape(password, quote=False)}" if password else url
+    await _handlers_module().tg_send_message(user_id, text)
+    await tg_answer_callback(cbid, "请在与机器人的私聊中查看资源链接")
+
+
 async def process_hdhive_callback(cb: Dict[str, Any]) -> None:  # noqa: C901  # modularity: ignore
     data = str(cb.get("data") or "").strip()
     cbid = str(cb.get("id") or "").strip()
@@ -458,6 +498,10 @@ async def process_hdhive_callback(cb: Dict[str, Any]) -> None:  # noqa: C901  # 
     parts = rest.split(":")
     action = parts[0] if parts else ""
     tok = parts[1] if len(parts) >= 2 else ""
+
+    if action in {"native-confirm", "native-result"}:
+        await _native_resource_callback(action, tok if len(parts) == 2 else "", cbid, chat_id, user_id, message_id)
+        return
 
     # Validate session BEFORE ACK so a single answerCallbackQuery carries the
     # real result (owner mismatch / expired). Telegram only honors the first
@@ -488,6 +532,10 @@ async def process_hdhive_callback(cb: Dict[str, Any]) -> None:  # noqa: C901  # 
                 key=f"hdhive:answer_forbid:{chat_id}:{user_id}:{message_id}",
                 exc_info=True,
             )
+        return
+
+    if native_selected():
+        await tg_answer_callback(cbid, "原生模式的 HDHive 手工资源操作暂不可用", True)
         return
 
     if action == "retry":

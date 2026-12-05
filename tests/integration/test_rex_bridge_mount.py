@@ -1,5 +1,6 @@
 import asyncio
 import sys
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -40,6 +41,36 @@ def mount_env(monkeypatch):
 def set_role(monkeypatch, role):
     monkeypatch.setattr(factory, "is_api_role", lambda: role in {"api", "all"})
     monkeypatch.setattr(factory, "is_worker_role", lambda: role in {"worker", "all"})
+
+
+def test_real_parent_records_backend_cutovers_without_rex_requests(monkeypatch, mount_env):
+    import bootstrap.lifecycle_hooks as lifecycle
+    import rex_bridge.service as rex_service
+    from bootstrap.hooks import run_hooks
+
+    @asynccontextmanager
+    async def session_lifespan(app):
+        rex_hooks = [hook for hook in lifecycle.startup_hooks() if hook.name.startswith("rex_bridge:")]
+        await run_hooks(app, SimpleNamespace(), rex_hooks, phase="startup")
+        yield
+
+    kv = mount_env.service.sessions.store_provider()
+    binding = RexBinding("sample-user", "http://mediahelp.test")
+    monkeypatch.setattr(routes._STATE, "start", AsyncMock())
+    monkeypatch.setattr(factory, "build_lifespan", lambda **_: session_lifespan)
+    set_role(monkeypatch, "api")
+
+    def start_parent(native):
+        monkeypatch.setattr(rex_service, "native_selected", lambda: native)
+        mount_env.child.state.rex_service = RexService(RexSessions(lambda: kv), binding=lambda: binding, runtime_username=lambda: binding.username)
+        return TestClient(factory.create_app())
+
+    with start_parent(False):
+        pass
+    with start_parent(True):
+        pass
+    with start_parent(False) as client:
+        assert client.get("/rex/api/v1/subscribe/user/sample-user", headers=mount_env.headers).status_code == 401
 
 
 @pytest.mark.parametrize("role", ["api", "all", "worker"])

@@ -54,6 +54,8 @@ class OpenListSourceResolver:
         if record.source_type == "share_url":
             provider_hint = record.provider if record.provider != "unknown" else None
             detected = await maybe_await(self._detector.detect(ShareInput(record.source_path, record.source_password, provider_hint)))
+            if detected.root_entry_ref is not None:
+                raise NetdiskRapidError("SHARE_READONLY_LISTING_UNAVAILABLE", "scoped share directories require a native source provider")
             fallback = await maybe_await(self._fallback_resolver.resolve_dynamic_share(detected, owner_id=record.task_id))
             try:
                 resolved, resource = await self._from_managed_fallback(record, fallback)

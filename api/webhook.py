@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass
-from typing import Any, Optional
+from typing import Any, NoReturn, Optional
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
@@ -14,6 +14,7 @@ from application.usecases.ingest_emby_webhook import ingest_emby_webhook
 from core.exceptions.base import ValidationError as AppValidationError
 from core.logging import get_biz_logger, get_trace_id
 from core.webhook_security import get_remote_ip, secret_matches, verify_emby_webhook
+from domain.media_workflows.errors import MediaWorkflowError
 from notifier.worker import NotificationWorker
 from services.dedup.services.ingest_monitor_hook import schedule_ingest_monitor
 
@@ -50,6 +51,126 @@ def _first_non_none_payload_value(payload: dict[str, Any], *keys: str) -> Any:
     return None
 
 
+def _verify_emby_request(request: Request) -> None:
+    # Validate webhook signature/header (may raise ValidationError/HTTPException)
+    try:
+        verify_emby_webhook(request)
+    except Exception as e:
+        biz.warn(
+            "⚠️ Emby Webhook 已拒绝：鉴权/签名校验失败，当前请求不会入队。建议检查 Emby Webhook secret 与服务端配置是否一致。",
+            错误=type(e).__name__,
+            reason="emby_webhook_verify_failed",
+        )
+        raise
+
+
+def _require_ctx(request: Request) -> Any:
+    # Prefer centralized ctx wiring.
+    try:
+        return get_ctx(request)
+    except Exception as e:
+        biz.fail(
+            "❌ Emby Webhook 处理失败：应用上下文尚未就绪，无法入队。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。"
+            "建议确认服务已启动完成（依赖已连接）后重试。",
+            exc=e,
+            reason="context_not_ready",
+        )
+        raise TemporaryError(
+            "Application context not ready",
+            error_code=ErrorCodes.CONTEXT_NOT_READY,
+            status_code=503,
+        ) from e
+
+
+async def _read_emby_payload(request: Request) -> dict[str, Any]:
+    try:
+        payload_raw: Any = await request.json()
+    except Exception as e:
+        biz.warn(
+            "⚠️ Emby Webhook 已拒绝：请求体不是合法 JSON，无法解析事件内容。建议检查 Emby Webhook 的 Content-Type 与请求体内容。",
+            错误=type(e).__name__,
+            reason="invalid_json",
+        )
+        raise AppValidationError(
+            "Invalid JSON body",
+            error_code=ErrorCodes.INVALID_JSON,
+            status_code=400,
+        ) from e
+    if not isinstance(payload_raw, dict):
+        biz.warn(
+            "⚠️ Emby Webhook 已拒绝：请求体 JSON 不是对象，无法读取事件字段。建议检查 Emby Webhook payload 是否为 object。",
+            payload_type=type(payload_raw).__name__,
+            reason="emby_payload_not_object",
+        )
+        raise AppValidationError(
+            "JSON body must be an object",
+            error_code=ErrorCodes.VALIDATION_ERROR,
+            status_code=400,
+        )
+    return payload_raw
+
+
+async def _route_native_emby(request: Request, payload: dict[str, Any]) -> tuple[JSONResponse | None, Any]:
+    """Offer the event to an enabled native media runtime; return (response to send now, notification to enqueue)."""
+    runtime = getattr(request.app.state, "media_workflows", None)
+    notification = payload
+    if runtime is not None and runtime.enabled:
+        if not runtime.ready:
+            return error_response("MEDIA_RUNTIME_UNAVAILABLE", "媒体工作流尚未就绪", status_code=503), notification
+        try:
+            decision = await runtime.emby_servers.webhook(payload, deletions=runtime.emby_deletions, on_known_server=schedule_ingest_monitor)
+        except MediaWorkflowError as exc:
+            return error_response(exc.code, exc.message, status_code=503 if exc.retryable else 409), notification
+        if decision.status != "LEGACY":
+            if decision.content is None:
+                return success_response(data={"status": decision.status, "job_id": decision.job_id}), notification
+            notification = decision.content
+    return None, notification
+
+
+def _raise_enqueue_failure(result: Any) -> NoReturn:
+    if result.status == "STOPPED":
+        biz.warn(
+            "⚠️ Emby Webhook 入队失败：通知队列已停止，当前事件无法处理。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+            "建议检查 Worker 是否仍在运行并重启服务。",
+            条目ID=str(result.item_id or ""),
+            条目名称=str(result.item_name or "")[:120],
+            reason="worker_stopped",
+        )
+        raise TemporaryError(
+            "Notification worker stopped",
+            error_code=ErrorCodes.WORKER_NOT_STARTED,
+            status_code=503,
+        )
+    if result.status == "QUEUE_FULL":
+        biz.warn(
+            "⚠️ Emby Webhook 入队失败：通知队列已满，暂时无法入队。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+            "建议提高队列容量/并发或排查是否出现消息风暴。",
+            条目ID=str(result.item_id or ""),
+            条目名称=str(result.item_name or "")[:120],
+            reason="queue_full",
+        )
+        raise TemporaryError(
+            "Notification queue is full",
+            error_code=ErrorCodes.QUEUE_FULL,
+            status_code=503,
+        )
+
+    biz.fail(
+        "❌ Emby Webhook 入队失败：内部处理返回异常状态，任务未入队。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。"
+        "建议查看上游 payload/内部错误栈并复现。",
+        条目ID=str(result.item_id or ""),
+        条目名称=str(result.item_name or "")[:120],
+        状态=str(result.status or ""),
+        reason="enqueue_failed",
+    )
+    raise AppError(
+        "Enqueue failed",
+        error_code=ErrorCodes.INTERNAL_ERROR,
+        status_code=500,
+    )
+
+
 @router.post("/emby/webhook")
 async def emby_webhook(request: Request) -> JSONResponse:
     """Emby webhook endpoint: validate + enqueue into worker."""
@@ -69,81 +190,26 @@ async def emby_webhook(request: Request) -> JSONResponse:
             "ℹ️ 收到 Emby 回调：已接收请求，准备校验签名并解析 payload。",
         )
 
-        # Validate webhook signature/header (may raise ValidationError/HTTPException)
-        try:
-            verify_emby_webhook(request)
-        except Exception as e:
-            biz.warn(
-                "⚠️ Emby Webhook 已拒绝：鉴权/签名校验失败，当前请求不会入队。建议检查 Emby Webhook secret 与服务端配置是否一致。",
-                错误=type(e).__name__,
-                reason="emby_webhook_verify_failed",
-            )
-            raise
-
-        # Prefer centralized ctx wiring.
-        try:
-            ctx = get_ctx(request)
-        except Exception as e:
-            biz.fail(
-                "❌ Emby Webhook 处理失败：应用上下文尚未就绪，无法入队。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。"
-                "建议确认服务已启动完成（依赖已连接）后重试。",
-                exc=e,
-                reason="context_not_ready",
-            )
-            raise TemporaryError(
-                "Application context not ready",
-                error_code=ErrorCodes.CONTEXT_NOT_READY,
-                status_code=503,
-            ) from e
+        _verify_emby_request(request)
+        ctx = _require_ctx(request)
 
         # Prefer ctx (centralized state). Allow app.state overrides for tests/runtime hacks.
         worker: Optional[NotificationWorker] = getattr(request.app.state, "notifier_worker", None) or getattr(ctx, "notifier_worker", None)
         deduper = getattr(request.app.state, "deduper", None) or getattr(ctx, "deduper", None)
 
+        payload = await _read_emby_payload(request)
+        early, notification = await _route_native_emby(request, payload)
+        if early is not None:
+            return early
         if not worker:
-            biz.fail(
-                "❌ Emby Webhook 入队失败：通知队列未启动，无法处理该事件。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。"
-                "建议启动 Notifier Worker 或检查启动日志。",
-                reason="worker_not_started",
-            )
-            raise TemporaryError(
-                "Notification worker not started",
-                error_code=ErrorCodes.WORKER_NOT_STARTED,
-                status_code=503,
-            )
-
-        try:
-            payload_raw: Any = await request.json()
-        except Exception as e:
-            biz.warn(
-                "⚠️ Emby Webhook 已拒绝：请求体不是合法 JSON，无法解析事件内容。建议检查 Emby Webhook 的 Content-Type 与请求体内容。",
-                错误=type(e).__name__,
-                reason="invalid_json",
-            )
-            raise AppValidationError(
-                "Invalid JSON body",
-                error_code=ErrorCodes.INVALID_JSON,
-                status_code=400,
-            ) from e
-        if not isinstance(payload_raw, dict):
-            biz.warn(
-                "⚠️ Emby Webhook 已拒绝：请求体 JSON 不是对象，无法读取事件字段。建议检查 Emby Webhook payload 是否为 object。",
-                payload_type=type(payload_raw).__name__,
-                reason="emby_payload_not_object",
-            )
-            raise AppValidationError(
-                "JSON body must be an object",
-                error_code=ErrorCodes.VALIDATION_ERROR,
-                status_code=400,
-            )
-        payload = payload_raw
+            raise TemporaryError("Notification worker not started", error_code=ErrorCodes.WORKER_NOT_STARTED, status_code=503)
 
         biz.info(
             "ℹ️ Emby Webhook 已解析：准备计算去重并写入通知队列。如后续未收到推送请查看入队结果日志。",
         )
 
         result = await ingest_emby_webhook(
-            payload,
+            notification,
             ctx=ctx,
             worker=worker,
             deduper=deduper,
@@ -160,46 +226,7 @@ async def emby_webhook(request: Request) -> JSONResponse:
             return success_response(data={"status": "DUPLICATE", "item_id": result.item_id})
 
         if result.status != "ACCEPTED":
-            if result.status == "STOPPED":
-                biz.warn(
-                    "⚠️ Emby Webhook 入队失败：通知队列已停止，当前事件无法处理。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-                    "建议检查 Worker 是否仍在运行并重启服务。",
-                    条目ID=str(result.item_id or ""),
-                    条目名称=str(result.item_name or "")[:120],
-                    reason="worker_stopped",
-                )
-                raise TemporaryError(
-                    "Notification worker stopped",
-                    error_code=ErrorCodes.WORKER_NOT_STARTED,
-                    status_code=503,
-                )
-            if result.status == "QUEUE_FULL":
-                biz.warn(
-                    "⚠️ Emby Webhook 入队失败：通知队列已满，暂时无法入队。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-                    "建议提高队列容量/并发或排查是否出现消息风暴。",
-                    条目ID=str(result.item_id or ""),
-                    条目名称=str(result.item_name or "")[:120],
-                    reason="queue_full",
-                )
-                raise TemporaryError(
-                    "Notification queue is full",
-                    error_code=ErrorCodes.QUEUE_FULL,
-                    status_code=503,
-                )
-
-            biz.fail(
-                "❌ Emby Webhook 入队失败：内部处理返回异常状态，任务未入队。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。"
-                "建议查看上游 payload/内部错误栈并复现。",
-                条目ID=str(result.item_id or ""),
-                条目名称=str(result.item_name or "")[:120],
-                状态=str(result.status or ""),
-                reason="enqueue_failed",
-            )
-            raise AppError(
-                "Enqueue failed",
-                error_code=ErrorCodes.INTERNAL_ERROR,
-                status_code=500,
-            )
+            _raise_enqueue_failure(result)
 
         biz.ok(
             "✅ Emby Webhook 入队成功：任务已写入通知队列，后续将异步处理并推送 Telegram。无需操作。",
@@ -207,8 +234,9 @@ async def emby_webhook(request: Request) -> JSONResponse:
             条目名称=str(result.item_name or "")[:120],
         )
         # 新入库事件另交给入库监控在后台判重；不等待、不抛异常，不影响上面的通知入队。
-        schedule_ingest_monitor(payload)
-        return success_response(data={"status": "ACCEPTED", "item_id": result.item_id})
+        if notification is payload:
+            schedule_ingest_monitor(payload)
+        return success_response(data={"status": "ACCEPTED", "item_id": result.item_id or getattr(notification, "item_id", None)})
 
 
 @router.post("/cd2/task")

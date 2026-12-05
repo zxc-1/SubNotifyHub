@@ -12,10 +12,14 @@ from __future__ import annotations
 
 from typing import Dict, List
 
+from .tmdb_lists import TMDB_LISTS
 from .utils import canonical_list_url
 
 
 def get_builtin_lists() -> List[Dict[str, str]]:
+    # 函数内导入：tg_bot.storage 的热榜迁移在建库时就导入本模块，automation 又要用到 tg_bot.storage
+    from . import automation
+
     # Keep it small and stable.
     # Titles are user-facing and can be adjusted without breaking anything.
     items = [
@@ -30,6 +34,9 @@ def get_builtin_lists() -> List[Dict[str, str]]:
         {"key": "movie_top250", "title": "豆瓣电影 Top250"},
         {"key": "book_top250", "title": "豆瓣读书 Top250"},
     ]
+    if automation.enabled():
+        # TMDB charts follow the same subscription rules; their items already carry a TMDB identity.
+        items.extend({"key": key, "title": title} for key, (_path, _media, title, _page) in TMDB_LISTS.items())
 
     out: List[Dict[str, str]] = []
     for it in items:

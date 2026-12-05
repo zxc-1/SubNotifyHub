@@ -615,11 +615,16 @@ async def dispatch_message_payload(*, msg: dict[str, Any], text: str, chat_id: i
             site="text_audit_log",
             exc_info=True,
         )
+    from tg_bot.features.share.bot_organization import admit_message
+
+    text_input = _parsed_to_legacy_dict(parsed)
+    if await admit_message(text_input, chat_id=chat_id, user_id=user_id, message_id=msg.get("message_id"), update_id=update_id):
+        return
     await handle_text(
         chat_id=chat_id,
         user_id=user_id,
         chat_type=chat_type,
-        parsed=_parsed_to_legacy_dict(parsed),
+        parsed=text_input,
     )
 
 

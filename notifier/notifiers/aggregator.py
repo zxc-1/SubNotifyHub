@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
+from core.dedup_key import emby_server_scope
 from core.exceptions.base import ConfigurationError
 from core.logging import get_biz_logger
 from core.task_registry import TaskRegistry, create_task_logged
@@ -201,7 +202,7 @@ def _build_merged_media_key(
 
         if sid and signature:
             sid_safe = sid.replace("|", "_").replace(":", "_")
-            return f"agg:{lib}:{sid_safe}:{signature}" if lib else f"agg::{sid_safe}:{signature}"
+            return f"{emby_server_scope(first)}agg:{lib}:{sid_safe}:{signature}"
     except (ValueError, TypeError, AttributeError) as exc:
         biz.detail("构建聚合去重键失败", 原因=type(exc).__name__)
     return None
@@ -247,7 +248,7 @@ def _build_merged_notification(
 class _PendingGroup:
     key: str
     items: List[NotificationContent]
-    window: float
+    deadline: float
     wake: asyncio.Event = field(default_factory=asyncio.Event)
     delivery: AggregationDelivery | None = None
     task: asyncio.Task | None = None
@@ -307,19 +308,20 @@ class AggregatingNotifier(Notifier):
             biz.detail("刷新聚合配置失败", 原因=type(e).__name__)
 
     def _compute_group_key(self, content: NotificationContent) -> Optional[str]:
-        if self._window <= 0:
-            return None
         media_type = (content.media_type or "").lower()
         if media_type != "episode":
             return None
 
-        # Use series_id when available; fall back to series_name.
-        # Also include library_name to avoid cross-library aggregation collisions.
-        series_key = (content.series_id or "").strip() or (content.series_name or "").strip()
+        event = str(content.event or "").strip().lower()
+        if event and event != "library.new":
+            return None
+        series_key = (content.series_id or "").strip()
+        if not event and not series_key:
+            series_key = (content.series_name or "").strip()
         if not series_key:
             return None
         lib = (getattr(content, "library_id", None) or "").strip()
-        return f"episode:{lib}:{series_key}" if lib else f"episode::{series_key}"
+        return f"{emby_server_scope(content)}episode:{lib}:{series_key}"
 
     async def send(self, content: NotificationContent) -> None:
         if self._closed:
@@ -328,7 +330,8 @@ class AggregatingNotifier(Notifier):
             await self._base.send(content)
             return
         self._refresh_config()
-        key = self._compute_group_key(content)
+        window = getattr(content, "emby_aggregate_seconds", self._window)
+        key = self._compute_group_key(content) if window > 0 else None
         if not key:
             await self._base.send(content)
             return
@@ -338,7 +341,7 @@ class AggregatingNotifier(Notifier):
         async with self._lock:
             group = self._groups.get(key)
             if group is None:
-                group = _PendingGroup(key, [content], self._window)
+                group = _PendingGroup(key, [content], asyncio.get_running_loop().time() + window)
                 self._groups[key] = group
                 self._pending.add(group)
                 metrics.inc("notify_aggregate_started")
@@ -346,6 +349,7 @@ class AggregatingNotifier(Notifier):
                 inline = await self._schedule_group(group)
             else:
                 group.items.append(content)
+                group.deadline = asyncio.get_running_loop().time() + window
                 metrics.inc("notify_aggregate_appended")
                 biz.detail("聚合剧集追加一集", series=content.series_name, count=len(group.items))
                 if len(group.items) >= self._max_items:
@@ -415,10 +419,12 @@ class AggregatingNotifier(Notifier):
 
     async def _flush_later(self, group: _PendingGroup) -> None:
         try:
-            try:
-                await asyncio.wait_for(group.wake.wait(), timeout=group.window)
-            except TimeoutError:
-                pass
+            loop = asyncio.get_running_loop()
+            while not group.wake.is_set() and (remaining := group.deadline - loop.time()) > 0:
+                try:
+                    await asyncio.wait_for(group.wake.wait(), timeout=remaining)
+                except TimeoutError:
+                    continue
             await self._detach_group(group)
             assert group.delivery is not None
             await group.delivery.send()

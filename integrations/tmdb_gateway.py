@@ -38,7 +38,7 @@ def _inc_tmdb_metric(metrics_obj: Any, metric_name: str, path: str, **fields: An
         biz.detail("metrics 计数失败", 路径=path, **fields)
 
 
-def _tmdb_json_from_response(resp: Any, path: str, metrics_obj: Any) -> dict[str, Any] | None:
+def _tmdb_json_from_response(resp: Any, path: str, metrics_obj: Any, *, expect_list: bool = False) -> dict | list | None:
     if int(resp.status_code) != 200:
         body_snip = (resp.text or "")[:800]
         biz.warn("TMDB 请求失败，状态码非 200：详情见字段。", 路径=path, status=resp.status_code, body_snip=body_snip)
@@ -49,7 +49,7 @@ def _tmdb_json_from_response(resp: Any, path: str, metrics_obj: Any) -> dict[str
     except (HttpDecodeError, ValueError, TypeError):
         biz.detail("JSON 解析失败", 路径=path, status=resp.status_code)
         return None
-    if isinstance(data, dict):
+    if isinstance(data, list if expect_list else dict):
         _inc_tmdb_metric(metrics_obj, "external_success_total", path)
         return data
     return None
@@ -89,6 +89,16 @@ class DefaultTmdbGateway(TmdbGateway):
         return out
 
     async def get_json(self, path: str, *, params: Mapping[str, Any] | None = None) -> dict[str, Any] | None:
+        result = await self._read_json(path, params=params)
+        return result if isinstance(result, dict) else None
+
+    async def configuration_list(self, name: str) -> list[dict[str, Any]] | None:
+        if name not in {"languages", "countries"}:
+            raise ValueError("unknown TMDB configuration list")
+        result = await self._read_json(f"/configuration/{name}", expect_list=True)
+        return result if isinstance(result, list) else None
+
+    async def _read_json(self, path: str, *, params: Mapping[str, Any] | None = None, expect_list: bool = False) -> dict | list | None:
         base_params = self._base_params()
         if base_params is None:
             biz.detail("TMDB API 密钥未配置，跳过请求", 路径=path)
@@ -102,7 +112,7 @@ class DefaultTmdbGateway(TmdbGateway):
         for attempt in range(3):
             try:
                 resp = await _tmdb_http_get(self._http, url, params=merged, timeout_s=self._timeout_s, path=path, attempt=attempt, metrics_obj=metrics_obj)
-                return _tmdb_json_from_response(resp, path, metrics_obj)
+                return _tmdb_json_from_response(resp, path, metrics_obj, expect_list=expect_list)
             except (HttpTimeoutError, HttpRequestError) as exc:
                 last_exc = exc
                 await self._handle_retryable_tmdb_error(path, attempt, exc, metrics_obj)

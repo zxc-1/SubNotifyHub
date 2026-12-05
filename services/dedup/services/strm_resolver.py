@@ -13,6 +13,15 @@ from typing import Iterable
 from urllib.parse import parse_qs, quote, urlsplit
 
 _IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".webp")
+_NATIVE_PLAYBACK = re.compile(r"(?:^|/)media/play/([A-Za-z0-9_-]{1,256})/?$")
+
+
+def native_artifact_id(value: str) -> str | None:
+    try:
+        match = _NATIVE_PLAYBACK.search(urlsplit(str(value or "")).path)
+    except ValueError:
+        return None
+    return match[1] if match else None
 
 
 @dataclass(frozen=True)
@@ -46,7 +55,8 @@ class StrmResolver:
     def resolve(self, playback_url: str) -> StrmMatch | None:
         # 索引可能因 TTL 过期而重建，重建时清空本缓存（见 _ensure_index），故先确保索引再查缓存。
         self._ensure_index()
-        cache_key = str(playback_url or "")
+        identity = native_artifact_id(playback_url)
+        cache_key = f"native:{identity}" if identity else str(playback_url or "")
         if cache_key in self._resolve_cache:
             return self._resolve_cache[cache_key]
         match = self._resolve_uncached(playback_url)
@@ -54,6 +64,9 @@ class StrmResolver:
         return match
 
     def _resolve_uncached(self, playback_url: str) -> StrmMatch | None:
+        if native_id := native_artifact_id(playback_url):
+            matches = self._identity_index.get(f"native:{native_id}", ())
+            return _with_poster(matches[0]) if len(matches) == 1 else None
         key = _lookup_key_from_playback_url(playback_url)
         if not key:
             return None
@@ -175,7 +188,9 @@ def _lookup_key_from_playback_url(value: str) -> str:
 
 
 def _playback_identity(value: str) -> str:
-    """Return a stable MediaHelp identity without retaining account/password query fields."""
+    """Return a stable playback identity without retaining authorization fields."""
+    if artifact := native_artifact_id(value):
+        return f"native:{artifact}"
     raw = str(value or "").strip()
     if not raw:
         return ""

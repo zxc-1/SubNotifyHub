@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import inspect
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+from hmac import compare_digest
 from threading import Lock
 from typing import Any, Callable
 
@@ -38,6 +40,13 @@ class TargetCredentialContext:
 
     account_id: str | None
     credential_revision: int | None
+
+
+def _target_cookie_fingerprint(credential) -> str:
+    cookie = getattr(credential, "values", {}).get("cookie")
+    if not isinstance(cookie, str) or not cookie.strip():
+        raise NetdiskRapidError("TARGET_AUTH_MISSING", "115 target credential identity cannot be verified")
+    return hashlib.sha256(cookie.strip().encode()).hexdigest()
 
 
 class _CancellableContent:
@@ -230,6 +239,10 @@ class NativeRapidExecutor:
             provider_id = self._validate_task(task)
             provider = self.source_registry.require(provider_id)
             completed = UploadCheckpoint.from_json(task.upload_checkpoint_json)
+            if completed is not None and not self._allows_upload(task) and not (completed.target_file_id and completed.receipt_reused):
+                result = self._failure("RAPID_UPLOAD_POLICY_CONFLICT", "ordinary upload checkpoint conflicts with the task upload policy")
+                _record_native_result(provider_id, task, result)
+                return result
             if completed is not None and completed.target_file_id:
                 result = await self._resume_delivered(task, completed, provider, provider_id, progress_sink)
                 _record_native_result(provider_id, task, result, source_size=completed.receipt_size)
@@ -368,9 +381,10 @@ class NativeRapidExecutor:
                         provider_id,
                         source,
                     )
-                if not self.ordinary_upload_enabled:
+                if not self._allows_upload(task):
+                    code = "RAPID_MISS" if task.allow_ordinary_upload is False else "TARGET_RAPID_MISS"
                     return await self._finish_failed_source(
-                        self._failure("TARGET_RAPID_MISS", "target rapid miss and ordinary upload is disabled"),
+                        self._failure(code, "target rapid miss and ordinary upload is disabled"),
                         task,
                         provider,
                         provider_id,
@@ -415,6 +429,9 @@ class NativeRapidExecutor:
                 )
             mode = TransferMode.TARGET_HASH_RAPID if upload_result.reused else TransferMode.TARGET_NATIVE_UPLOAD
             return await self._verified_result(writer, upload_result, source, task, mode, provider, provider_id)
+
+    def _allows_upload(self, task: TransferTaskRecord) -> bool:
+        return self.ordinary_upload_enabled and task.allow_ordinary_upload is not False
 
     async def _attempt_rapid(self, task, source, writer, progress_sink, cancel_requested):
         rapid_result = await maybe_await(writer.rapid(source, task.target_cid))
@@ -768,6 +785,10 @@ class NativeRapidExecutor:
                 raise NetdiskRapidError("NATIVE_CREDENTIAL_REFRESH_CONFLICT", "account credential refresh is in progress or requires recovery") from None
             raise
 
+    async def target_credential_fingerprint(self, account_id: str) -> str:
+        async with self._credential_lease(account_id, refresh_allowed=False) as credential:
+            return _target_cookie_fingerprint(credential)
+
     @asynccontextmanager
     async def _target_writer(self, task: TransferTaskRecord):
         # Capture before reading credentials so concurrent reauthorization causes
@@ -781,6 +802,10 @@ class NativeRapidExecutor:
             refresh_allowed=task.target_type == "115_open",
             expected_revision=context.credential_revision,
         ) as target_credential:
+            if task.target_credential_fingerprint is not None and not compare_digest(
+                task.target_credential_fingerprint, _target_cookie_fingerprint(target_credential)
+            ):
+                raise NetdiskRapidError("ACCOUNT_IDENTITY_CHANGED", "Rapid target credentials changed after verification")
             writer = await maybe_await(_invoke_target_writer_factory(self.target_writer_factory, task.target_type, target_credential, context))
             try:
                 yield writer

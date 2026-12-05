@@ -38,20 +38,35 @@ async def subscriptions(
     return await service.list_subscriptions(principal, username, refresh=refresh)
 
 
-@router.get("/api/v1/subscribe/media/{mediaid}", dependencies=[Depends(require_session)])
-async def status(mediaid: str, service: Annotated[RexService, Depends(get_service)], season: Annotated[int | None, Query(ge=0)] = None, refresh: bool = False):
-    return await service.status(mediaid, season=season, refresh=refresh)
+@router.get("/api/v1/subscribe/media/{mediaid}")
+async def status(
+    mediaid: str,
+    service: Annotated[RexService, Depends(get_service)],
+    principal: Annotated[RexBinding, Depends(require_session)],
+    season: Annotated[int | None, Query(ge=0)] = None,
+    refresh: bool = False,
+):
+    return await service.status(mediaid, season=season, refresh=refresh, principal=principal)
 
 
-@router.post("/api/v1/subscribe", dependencies=[Depends(require_session)])
-@router.post("/api/v1/subscribe/", dependencies=[Depends(require_session)], include_in_schema=False)
-async def subscribe(payload: RexSubscribePayload, service: Annotated[RexService, Depends(get_service)]):
-    return await service.subscribe(payload)
+@router.post("/api/v1/subscribe")
+@router.post("/api/v1/subscribe/", include_in_schema=False)
+async def subscribe(
+    payload: RexSubscribePayload,
+    service: Annotated[RexService, Depends(get_service)],
+    principal: Annotated[RexBinding, Depends(require_session)],
+):
+    return await service.subscribe(payload, principal=principal)
 
 
-@router.delete("/api/v1/subscribe/media/{mediaid}", dependencies=[Depends(require_session)])
-async def unsubscribe(mediaid: str, service: Annotated[RexService, Depends(get_service)], season: Annotated[int | None, Query(ge=0)] = None):
-    return await service.unsubscribe(mediaid, season=season)
+@router.delete("/api/v1/subscribe/media/{mediaid}")
+async def unsubscribe(
+    mediaid: str,
+    service: Annotated[RexService, Depends(get_service)],
+    principal: Annotated[RexBinding, Depends(require_session)],
+    season: Annotated[int | None, Query(ge=0)] = None,
+):
+    return await service.unsubscribe(mediaid, season=season, principal=principal)
 
 
 def register_error_handlers(app: FastAPI) -> None:

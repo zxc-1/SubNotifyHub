@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import posixpath
+from contextlib import aclosing
 from dataclasses import replace
 from typing import Any
 
@@ -36,6 +37,9 @@ class RapidShareLister:
         self.native_registry = native_registry or NativeProviderRegistry()
         self._native_entry_paths: dict[tuple[str, str, str], str] = {}
 
+    def _entry_key(self, detected: DetectedShare, entry_ref: str) -> tuple[str, str, str]:
+        return connection_provider_id(detected.provider), detected.resource_identity, entry_ref
+
     def detect(self, raw_url: str, password: str | None) -> DetectedShare:
         return self.detector.detect(ShareInput(raw_url=str(raw_url or "").strip(), password=password))
 
@@ -44,7 +48,7 @@ class RapidShareLister:
 
         bridge（夸克/UC）的 ref 是 provider fid，不能直接作 openlist_path，返回 False。
         """
-        return not self.is_native(detected) and detected.provider not in self.provider_bridges
+        return not detected.root_entry_ref and not self.is_native(detected) and detected.provider not in self.provider_bridges
 
     def is_bridge(self, detected: DetectedShare) -> bool:
         """bridge 来源（夸克/UC）：选中 fid 先 save 到临时挂载再收敛为 openlist_path 逐文件传。"""
@@ -108,22 +112,33 @@ class RapidShareLister:
     async def list_detected(self, detected: DetectedShare, *, cid: str = "0") -> RapidShareListing:
         native = self.native_registry.get(connection_provider_id(detected.provider))
         if native is not None and hasattr(native, "list_share"):
+            parent_ref = str(cid or "").strip()
+            root = not parent_ref or parent_ref == "0" or parent_ref == detected.root_entry_ref
+            parent_path = "/" if root else self._native_entry_paths.get(self._entry_key(detected, parent_ref))
+            if detected.root_entry_ref and parent_path is None:
+                raise NetdiskRapidError("NATIVE_SELECTION_LOCATOR_NOT_FOUND", "native selection parent locator is unavailable")
             secret = ShareAccessSecret(password=detected.password)
             safe_share = replace(detected, password=None)
+            access = secret if secret.password is not None else None
+            if detected.root_entry_ref and not root:
+                preview = await native.preview_selection(safe_share, entry_refs=(parent_ref,), recursive=False, access_secret=access)
+                if preview.file_count:
+                    raise NetdiskRapidError("NATIVE_SELECTION_LOCATOR_NOT_FOUND", "native selection parent is not a directory")
             listing = await native.list_share(
                 safe_share,
-                parent_ref=None if not str(cid or "").strip() or str(cid) == "0" else str(cid),
-                access_secret=secret if secret.password is not None else None,
+                parent_ref=None if root else parent_ref,
+                access_secret=access,
             )
-            provider_id = connection_provider_id(detected.provider)
-            parent_ref = str(cid or "").strip()
-            parent_path = "/" if not parent_ref or parent_ref == "0" else self._native_entry_paths.get((provider_id, detected.share_id, parent_ref))
             if parent_path is None:
                 raise NetdiskRapidError("NATIVE_SELECTION_LOCATOR_NOT_FOUND", "native selection parent locator is unavailable")
+            if root and detected.root_entry_ref:
+                self._native_entry_paths[self._entry_key(detected, detected.root_entry_ref)] = parent_path
             for entry in listing.entries:
                 path = _native_child_path(parent_path, entry.name)
-                self._native_entry_paths[(provider_id, detected.share_id, str(entry.ref))] = path
+                self._native_entry_paths[self._entry_key(detected, str(entry.ref))] = path
             return listing
+        if detected.root_entry_ref:
+            raise NetdiskRapidError("SHARE_READONLY_LISTING_UNAVAILABLE", "native scoped share listing is unavailable")
         bridge = self.provider_bridges.get(detected.provider)
         if bridge is not None:
             return await bridge.list_share_entries(detected, parent_fid=str(cid or "0"))
@@ -135,6 +150,30 @@ class RapidShareLister:
             path=level_path if level_path and level_path != "0" else None,
         )
         return level.listing
+
+    async def iter_native_pages(self, detected: DetectedShare, *, cid: str, parent_path: str):
+        provider_id = connection_provider_id(detected.provider)
+        provider = self.native_registry.get(provider_id)
+        iterator = getattr(provider, "iter_share_pages", None)
+        if not callable(iterator):
+            raise NetdiskRapidError("SHARE_READONLY_LISTING_UNAVAILABLE", "native share paging is unavailable")
+        secret = ShareAccessSecret(password=detected.password) if detected.password is not None else None
+        count = 0
+        total = None
+        async with aclosing(iterator(replace(detected, password=None), parent_ref=None if cid == "0" else cid, access_secret=secret)) as pages:
+            async for page in pages:
+                if total is None:
+                    total = page.total
+                count += len(page.entries)
+                if total is not None and count > total:
+                    raise NetdiskRapidError("SHARE_PAGINATION_INCOMPLETE", "native share listing exceeds the advertised count")
+                rows = []
+                for entry in page.entries:
+                    path = _native_child_path(parent_path, entry.name)
+                    locator = SourceLocator(provider_id, detected.share_id, entry.ref, path)
+                    rows.append((entry, locator))
+                complete = page.next_cursor is None and (total is None or count == total)
+                yield rows, page.next_cursor, complete
 
     async def preview_selection(
         self,
@@ -179,7 +218,7 @@ class RapidShareLister:
     def native_locator_for(self, detected: DetectedShare, entry_ref: str) -> SourceLocator:
         provider_id = connection_provider_id(detected.provider)
         ref = str(entry_ref or "").strip()
-        path = self._native_entry_paths.get((provider_id, detected.share_id, ref))
+        path = self._native_entry_paths.get(self._entry_key(detected, ref))
         if not ref or path is None:
             raise NetdiskRapidError("NATIVE_SELECTION_LOCATOR_NOT_FOUND", "native selection locator is unavailable")
         return SourceLocator(provider_id, detected.share_id, ref, path)

@@ -12,6 +12,7 @@ Why under :mod:`core`?
 from __future__ import annotations
 
 import zlib
+from hashlib import sha256
 from typing import Any, Tuple
 
 from core.media_identity import build_media_sig, normalize_event
@@ -25,6 +26,13 @@ except Exception:  # pragma: no cover
         """Sentinel type used when NotificationContent import is unavailable."""
 
     NotificationContent = _NotificationContentSentinel  # type: ignore
+
+
+def emby_server_scope(payload: Any) -> str:
+    raw = payload if isinstance(payload, dict) else getattr(getattr(payload, "source_event", None), "raw", {})
+    server = raw.get("Server") or raw.get("server")
+    server_id = (server.get("Id") or server.get("id")) if isinstance(server, dict) else None
+    return f"emby:{sha256(str(server_id).encode()).hexdigest()}:" if server_id else ""
 
 
 def _is_library_like_event(ev: str) -> bool:
@@ -41,7 +49,7 @@ def _is_library_like_event(ev: str) -> bool:
     # normalize_event() only strips spaces; keep this tolerant.
     if s in {"itemadded", "itemupdated", "librarynew", "libraryupdated"}:
         return True
-    if s.startswith("library") or "library." in s or "library_" in s:
+    if s in {"library.new", "library.updated", "library_new", "library_updated"}:
         return True
     return False
 
@@ -115,7 +123,7 @@ def compute_enqueue_dedup(
             )
             if media_sig:
                 key = f"lib:{media_sig}" if _is_library_like_event(event) else (f"ev:{event}|{media_sig}" if event else media_sig)
-        return key, event, media_sig
+        return emby_server_scope(payload) + key if key else "", event, media_sig
 
     # NotificationContent payloads
     if isinstance(payload, NotificationContent):
@@ -124,7 +132,7 @@ def compute_enqueue_dedup(
         if media_key:
             key = f"lib:{media_key}" if _is_library_like_event(event) else (f"ev:{event}|{media_key}" if event else media_key)
             media_sig = media_key
-            return key, event, media_sig
+            return emby_server_scope(payload) + key, event, media_sig
 
         # System/subscription notifications: hash stable content lines.
         txt = str(getattr(payload, "text", "") or "").strip()
@@ -142,6 +150,6 @@ def compute_enqueue_dedup(
         if sig:
             h = zlib.crc32(sig.encode("utf-8")) & 0xFFFFFFFF
             key = f"sys:{h:08x}"
-        return key, event, media_sig
+        return emby_server_scope(payload) + key if key else "", event, media_sig
 
     return "", "", ""

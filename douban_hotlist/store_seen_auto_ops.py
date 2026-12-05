@@ -3,9 +3,7 @@ from __future__ import annotations
 import json
 from typing import Any, Dict, Iterable, Optional, Set
 
-from forward_bridge.mediahelp_instance import mediahelp_instance_key
-
-from .instance_state import LEGACY_INSTANCE, decode_permits, project_auto_state
+from .instance_state import LEGACY_INSTANCE, decode_permits, project_auto_state, subscription_instance_key
 from .store_shared import _db, _now, biz, init_db
 
 _LAST_SEEN_GC_TS: float = 0.0
@@ -288,7 +286,7 @@ def upsert_auto_state(
         already_ok = bool(row and row[1])
         next_retry_ts = None if ok or already_ok else _compute_next_retry_ts(attempt_count=n2)
         saved_reason = str(row[2] or "") if already_ok and not ok else rs
-        instance = mediahelp_instance_key()
+        instance = subscription_instance_key()
         old_evidence = decode_permits(row[2]) if row else None
         if instance != LEGACY_INSTANCE or (old_evidence and "instances" in old_evidence):
             from .pending_store import _permit_evidence

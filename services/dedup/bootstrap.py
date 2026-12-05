@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Optional, Sequence
 
 from core.logging import get_biz_logger_adapter
+from ports.media_workflows.catalog import ArtifactCatalogPort
 
 from .client_registry import ClientRegistry
 from .config_provider import DedupConfigProvider
@@ -75,6 +76,16 @@ def get_emby_gateway(force_new: bool = False):
 
 
 _CLEAN_RUNTIME: CleanRuntime | None = None
+_ARTIFACT_CATALOG: ArtifactCatalogPort | None = None
+
+
+def set_artifact_catalog(catalog: ArtifactCatalogPort | None) -> None:
+    global _ARTIFACT_CATALOG
+    _ARTIFACT_CATALOG = catalog
+
+
+def get_artifact_catalog() -> ArtifactCatalogPort | None:
+    return _ARTIFACT_CATALOG
 
 
 def init_clean_runtime(

@@ -13,8 +13,10 @@ from typing import Any, Dict, List, Optional, Tuple
 from core.logging import get_biz_logger, get_biz_logger_adapter, is_detail_enabled
 
 from . import resolver_context_ops, resolver_subscription_ops, resolver_tmdb_ops
+from .automation import ADMISSION_REASONS
 from .flow_types import HotlistResolveContext
 from .parser_hotlist_ops import _trusted_media_type, _trusted_year
+from .tmdb_lists import parse_tmdb_subject
 
 logger = get_biz_logger_adapter(__name__)
 biz = get_biz_logger(__name__)
@@ -289,6 +291,16 @@ async def resolve_and_subscribe(
     media_type_hint: Optional[str] = None,
 ) -> Tuple[bool, str]:
     """Resolve a Douban subject to TMDB and create MediaHelp subscription."""
+    tmdb_subject = parse_tmdb_subject(subject_id)
+    if tmdb_subject is not None:
+        return await _subscribe_tmdb_subject(
+            subject_id,
+            tmdb_subject,
+            title_hint=title_hint,
+            year_hint=year_hint,
+            prefer_media_type=prefer_media_type,
+            source=(source_tag, source_label, source_value),
+        )
     ctx = _build_resolve_context(
         subject_id,
         title_hint=title_hint,
@@ -345,18 +357,39 @@ async def resolve_and_subscribe(
         source_label=ctx.source_label,
         source_value=ctx.source_value,
     )
+    return _subscription_outcome(ctx.subject_id, tmdb_id, media_type, str(ctx.tmdb.get("name") or ""), sub_ok, sub_detail)
+
+
+async def _subscribe_tmdb_subject(subject_id, tmdb_subject, *, title_hint, year_hint, prefer_media_type, source) -> Tuple[bool, str]:
+    media_type, tmdb_id = tmdb_subject
+    preferred = _normalize_tmdb_prefer_media_type(prefer_media_type or "")
+    if preferred and preferred != media_type:
+        return False, "media_type_hint_conflict"
+    source_tag, source_label, source_value = source
+    sub_ok, sub_detail = await ensure_auto_subscription(
+        tmdb_id=tmdb_id,
+        media_type=media_type,
+        name=str(title_hint or ""),
+        year=year_hint if isinstance(year_hint, int) else None,
+        season=None,
+        source_tag=source_tag,
+        source_label=source_label,
+        source_value=source_value,
+    )
+    return _subscription_outcome(subject_id, tmdb_id, media_type, str(title_hint or ""), sub_ok, sub_detail)
+
+
+def _subscription_outcome(subject_id, tmdb_id, media_type, name, sub_ok, sub_detail) -> Tuple[bool, str]:
+    # Automation decisions (blacklist, Emby presence) keep their own reason for the round history.
+    if sub_detail in ADMISSION_REASONS:
+        biz.detail("热榜自动订阅未提交：命中自动订阅策略", subject_id=subject_id, tmdb_id=tmdb_id, 原因=sub_detail)
+        return bool(sub_ok), str(sub_detail)
     if sub_ok:
-        biz.ok(
-            "✅ 热榜订阅创建成功",
-            subject_id=ctx.subject_id,
-            tmdb_id=tmdb_id,
-            media_type=str(ctx.tmdb.get("media_type") or "") or ctx.prefer_media_type,
-            name=str(ctx.tmdb.get("name") or "")[:60] or None,
-        )
+        biz.ok("✅ 热榜订阅创建成功", subject_id=subject_id, tmdb_id=tmdb_id, media_type=media_type, name=name[:60] or None)
         return True, "ok"
     biz.warn(
         "⚠️ 热榜订阅创建失败：详情见字段。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-        subject_id=ctx.subject_id,
+        subject_id=subject_id,
         tmdb_id=tmdb_id,
         detail=str(sub_detail or "")[:120] or None,
     )

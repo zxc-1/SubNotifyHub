@@ -1,4 +1,4 @@
-"""分享选择提交后的最终回执（「✅ 已创建订阅」「✅ 已选择」）。
+"""分享选择提交后的最终回执（「✅ 已创建订阅」「✅ 已选择」，原生后端快速订阅是「✅ 订阅已受理」）。
 
 - 写完以后，排在后面的心跳 / 超预算提示不再把它改回「仍在处理中」；
 - 编辑结果说不准时改发一条新回执，再删掉原消息；
@@ -21,11 +21,13 @@ from tg_bot.features.share import callback_commit_stages as stages
 
 pytestmark = pytest.mark.asyncio
 
-CHAT, MID = 42, 11
+CHAT, MID, USER = 42, 11, 7
 HINT = "仍在处理中（后台执行中）…"
 RESULT_KB = {"inline_keyboard": [[{"text": "📋 订阅列表", "callback_data": "subs:list"}]]}
 QUICK_RECEIPT = "✅ 已创建订阅\n- TMDB：1001\n- 标题：Foo"
+NATIVE_QUICK_RECEIPT = "✅ 订阅已受理\n- TMDB：1001\n- 标题：Foo"
 REGULAR_RECEIPT = "✅ 已选择：Foo\n\n已加入订阅：Foo (2024)"
+FINAL_MARKERS = ("✅ 已创建订阅", "✅ 已选择", "✅ 订阅已受理")
 
 
 class _Tg:
@@ -45,7 +47,7 @@ class _Tg:
         self.deletes: list[tuple[int, int]] = []
 
     async def _edit(self, text: str, reply_markup: Any) -> Optional[bool]:
-        is_final = "✅ 已创建订阅" in text or "✅ 已选择" in text
+        is_final = any(marker in text for marker in FINAL_MARKERS)
         if is_final:
             self.final_entered.set()
             if self.gate is not None:
@@ -78,6 +80,11 @@ def _setup(monkeypatch: pytest.MonkeyPatch, *, final: Optional[bool] = True, slo
     monkeypatch.setattr(progress_mod, "tg_edit_message_clear_kb", tg.edit_clear)
     monkeypatch.setattr(progress_mod, "tg_send_message_ret", tg.send_ret)
     monkeypatch.setattr("ports.tg_bot_api.tg_delete_message", tg.delete)
+
+    async def _accept_native(payload: Any, **kwargs: Any) -> dict[str, str]:
+        return {"uuid": "fixture-subscription"}
+
+    monkeypatch.setattr("forward_bridge.subscription_api.ensure_native_from_payload", _accept_native)
     # 刚写过「第 5/5 步」：上一次成功编辑就在 1 秒前
     pm = TgProgressMessage(CHAT, MID, "job123", "⏳ 处理中", clock["now"] - 60_000, clock["now"] - 1_000, "", asyncio.Lock())
     return tg, pm, clock
@@ -90,9 +97,27 @@ def _quick(pm: TgProgressMessage) -> tuple[Any, Any, Any]:
     async def _create(payload: Any) -> tuple[bool, None]:
         return True, None
 
-    ctx = SimpleNamespace(pm=pm, share_url="quick_sub:foo", tmdb_id=1001, chat_id=CHAT, candidate={"title": "Foo", "media_type": "movie", "year": 2024})
+    # 和真实的 SharePickCommitContext 一样带上点选的人：原生后端按它记操作人，普通流程把它传给 handle_share_link
+    ctx = SimpleNamespace(
+        pm=pm, share_url="quick_sub:foo", tmdb_id=1001, chat_id=CHAT, user_id=USER, candidate={"title": "Foo", "media_type": "movie", "year": 2024}
+    )
     state = SimpleNamespace(settings=SimpleNamespace(MEDIAHELP_TOKEN="token"), season_i=None)
     deps = SimpleNamespace(have_token=lambda: True, build_subscribe_payload=_payload, create_mediahelp_sub_task=_create)
+    return ctx, state, deps
+
+
+def _quick_native(pm: TgProgressMessage) -> tuple[Any, Any, Any]:
+    async def _payload(**kwargs: Any) -> Any:
+        return SimpleNamespace(name="Foo")
+
+    def _no_mediahelp(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("原生后端的快速订阅不该走 MediaHelp")
+
+    ctx = SimpleNamespace(
+        pm=pm, share_url="quick_sub:foo", tmdb_id=1001, chat_id=CHAT, user_id=USER, candidate={"title": "Foo", "media_type": "movie", "year": 2024}
+    )
+    state = SimpleNamespace(settings=SimpleNamespace(MEDIA_SUBSCRIPTION_BACKEND="native"), season_i=None)
+    deps = SimpleNamespace(have_token=_no_mediahelp, build_subscribe_payload=_payload, create_mediahelp_sub_task=_no_mediahelp)
     return ctx, state, deps
 
 
@@ -101,7 +126,12 @@ def _regular(pm: TgProgressMessage) -> tuple[Any, Any, Any]:
         return SimpleNamespace(text="已加入订阅：Foo (2024)", reply_markup=RESULT_KB)
 
     ctx = SimpleNamespace(
-        pm=pm, share_url="https://115.com/s/demo", tmdb_id=1001, chat_id=CHAT, candidate={"title": "Foo", "media_type": "movie", "year": 2024}
+        pm=pm,
+        share_url="https://115.com/s/demo",
+        tmdb_id=1001,
+        chat_id=CHAT,
+        user_id=USER,
+        candidate={"title": "Foo", "media_type": "movie", "year": 2024},
     )
     state = SimpleNamespace(season_i=None, file_sig="sig")
     deps = SimpleNamespace(handle_share_link=_handle_share_link)
@@ -109,16 +139,20 @@ def _regular(pm: TgProgressMessage) -> tuple[Any, Any, Any]:
 
 
 async def _finalize(kind: str, pm: TgProgressMessage) -> None:
-    if kind == "quick":
-        ctx, state, deps = _quick(pm)
+    if kind in ("quick", "quick-native"):
+        ctx, state, deps = _quick(pm) if kind == "quick" else _quick_native(pm)
         assert await stages.finalize_quick_subscribe(ctx, state, deps=deps) is True
         return
     ctx, state, deps = _regular(pm)
     await stages.finalize_regular_subscription(ctx, state, deps=deps)
 
 
-CASES = [("quick", QUICK_RECEIPT, {"inline_keyboard": []}), ("regular", REGULAR_RECEIPT, RESULT_KB)]
-IDS = ["quick-sub", "regular"]
+CASES = [
+    ("quick", QUICK_RECEIPT, {"inline_keyboard": []}),
+    ("regular", REGULAR_RECEIPT, RESULT_KB),
+    ("quick-native", NATIVE_QUICK_RECEIPT, {"inline_keyboard": []}),
+]
+IDS = ["quick-sub", "regular", "quick-sub-native"]
 
 
 @pytest.mark.parametrize(("kind", "receipt", "markup"), CASES, ids=IDS)
@@ -167,7 +201,7 @@ async def test_progress_updates_after_receipt_leave_it_alone(monkeypatch: pytest
     assert tg.edits == [(receipt, markup)]
 
 
-@pytest.mark.parametrize(("kind", "receipt", "markup", "resent_markup"), [(*CASES[0], None), (*CASES[1], RESULT_KB)], ids=IDS)
+@pytest.mark.parametrize(("kind", "receipt", "markup", "resent_markup"), [(*CASES[0], None), (*CASES[1], RESULT_KB), (*CASES[2], None)], ids=IDS)
 async def test_unclear_receipt_edit_is_resent(monkeypatch: pytest.MonkeyPatch, kind: str, receipt: str, markup: Any, resent_markup: Any) -> None:
     tg, pm, clock = _setup(monkeypatch, final=None)
 

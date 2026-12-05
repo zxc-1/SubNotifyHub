@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Optional
 
+from application.usecases.subscription_entrypoints import native_selected, native_status
 from core.logging import get_biz_logger_adapter
 from core.logging.best_effort import best_effort_log
 from ports.settings_provider import get_settings
@@ -51,6 +52,10 @@ class ForwardStatus:
     mh_connected: bool
     token_expires: Optional[Any]
     cached_subs: int
+    backend: str = "mediahelp"
+    backend_ready: bool | None = None
+    backend_instance_id: str | None = None
+    backend_reason: str | None = None
 
 
 class ForwardUsecase:
@@ -92,6 +97,18 @@ class ForwardUsecase:
 
     def get_status(self) -> ForwardStatus:  # noqa: C901  # modularity: ignore
         s = get_settings()
+        if native_selected(s):
+            state = native_status()
+            return ForwardStatus(
+                bridge_ok=_coerce_bool(getattr(s, "FORWARD_BRIDGE_ENABLED", True), default=True) and state["ready"],
+                mh_connected=False,
+                token_expires=None,
+                cached_subs=0,
+                backend="native",
+                backend_ready=state["ready"],
+                backend_instance_id=state["backend_instance_id"],
+                backend_reason=state["reason"],
+            )
         # Basic wiring status from settings
         enabled = True
         mediahelp_base = ""

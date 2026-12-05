@@ -99,6 +99,33 @@ def test_detects_aliyun_share_url_with_password_query():
     assert detected.password == "9527"
 
 
+@pytest.mark.parametrize("host", ["alipan.com", "www.alipan.com", "aliyundrive.com", "www.aliyundrive.com"])
+def test_aliyun_folder_link_separates_share_identity_from_directory(host):
+    detected = ShareProviderDetector().detect(ShareInput(f"https://{host}/s/StableShare/folder/folder-01?pwd=only-test"))
+
+    assert (detected.provider, detected.share_id, detected.root_entry_ref, detected.password) == ("aliyun_share", "StableShare", "folder-01", "only-test")
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://www.alipan.com/s/StableShare/folder",
+        "https://www.alipan.com/s/StableShare/folder/root",
+        "https://www.alipan.com/s/StableShare/folder/0",
+        "https://www.alipan.com/s/StableShare/folder/%2e%2e",
+        "https://www.alipan.com/s/StableShare/folder/known/file/extra",
+        "https://www.alipan.com/s/StableShare/file/file-01",
+        "https://www.alipan.com/s/StableShare//folder/folder-01",
+        "https://www.alipan.com/s/StableShare;unsafe",
+        "https://www.alipan.com.evil.test/s/StableShare/folder/folder-01",
+        "https://user@www.alipan.com/s/StableShare/folder/folder-01",
+    ],
+)
+def test_aliyun_folder_rejects_ambiguous_or_off_origin_urls_even_with_hint(url):
+    with pytest.raises(NetdiskRapidError, match="share"):
+        ShareProviderDetector().detect(ShareInput(url, provider_hint="aliyun_share"))
+
+
 def test_rejects_malformed_url():
     with pytest.raises(NetdiskRapidError) as exc:
         ShareProviderDetector().detect(ShareInput("not a url", None))

@@ -307,6 +307,15 @@ def debug_imports_enabled() -> bool:
     return env_str("EMBY_NOTIFIER_DEBUG_IMPORTS", "").strip() == "1"
 
 
+def get_web_access_session_root() -> Path | None:
+    """Dedicated browser-session directory shared by the web login tool and search workers.
+
+    Controlled by WEB_ACCESS_SESSION_ROOT; unset means browser-backed sources have no profile.
+    """
+    value = env_str("WEB_ACCESS_SESSION_ROOT", "").strip()
+    return Path(value) if value else None
+
+
 def get_web_concurrency_raw() -> str:
     """Raw worker count from environment variables.
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Optional
 
 from core.exceptions.base import ValidationError
+from core.notifier_types import parse_notifier_types as _parse_notifier_types
 from core.task_registry import TaskRegistry
 
 from .notifiers.aggregator import AggregatingNotifier
@@ -38,27 +39,6 @@ def _settings_float(value: object, *, default: float = 0.0) -> float:
         return float(value)
     except (TypeError, ValueError):
         return float(default)
-
-
-def _parse_notifier_types(settings) -> list[str]:
-    raw = getattr(settings, "NOTIFIER_TYPES", "") or ""
-    s = str(raw).strip()
-    if not s:
-        return []
-    out: list[str] = []
-    for part in s.split(","):
-        k = str(part or "").strip().lower()
-        if k:
-            out.append(k)
-    # De-dup while preserving order
-    seen = set()
-    uniq: list[str] = []
-    for k in out:
-        if k in seen:
-            continue
-        seen.add(k)
-        uniq.append(k)
-    return uniq
 
 
 def build_base_notifier(settings, *, registry: NotifierRegistry | None = None) -> Notifier:
@@ -115,6 +95,6 @@ def build_notifier(
     """
     base = downstream or build_base_notifier(settings, registry=registry)
     window = _settings_float(getattr(settings, "NOTIFIER_AGGREGATE_WINDOW", 0.0) or 0.0, default=0.0)
-    if window > 0:
+    if window > 0 or _settings_bool(getattr(settings, "MEDIA_WORKFLOWS_ENABLED", False)):
         return AggregatingNotifier(base, task_registry=task_registry)
     return base

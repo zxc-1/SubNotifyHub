@@ -1,0 +1,36 @@
+"""Account-scoped cloud file operations."""
+
+from typing import Protocol
+
+from domain.media_workflows.library import CloudEntry, DirectoryPage
+from domain.media_workflows.strm import PlaybackTarget
+
+
+class MediaDrivePort(Protocol):
+    async def verify_binding(self, binding_id: str) -> str:
+        """Return the canonical account identity for the binding."""
+        ...
+
+    async def list_page(self, binding_id: str, parent_id: str, cursor: str | None, page_size: int) -> DirectoryPage: ...
+
+    async def stat(self, binding_id: str, file_id: str) -> CloudEntry: ...
+
+    async def free_space_bytes(self, binding_id: str) -> int: ...
+
+    async def mkdir(self, binding_id: str, parent_id: str, name: str, operation_key: str) -> CloudEntry: ...
+
+    async def rename(self, binding_id: str, file_id: str, name: str, operation_key: str) -> CloudEntry: ...
+
+    async def move(self, binding_id: str, file_id: str, parent_id: str, operation_key: str) -> CloudEntry: ...
+
+    async def copy(self, binding_id: str, file_id: str, parent_id: str, operation_key: str) -> None: ...
+
+    async def delete(self, binding_id: str, file_id: str, operation_key: str) -> None:
+        """Soft-delete one verified entry, rejecting roots and non-empty directories."""
+        ...
+
+    async def remove_empty_dir(self, binding_id: str, file_id: str, operation_key: str) -> None:
+        """Clean up a proven workflow-owned staging directory after checking it is empty."""
+        ...
+
+    async def resolve_playback(self, binding_id: str, file_id: str, user_agent: str) -> PlaybackTarget: ...

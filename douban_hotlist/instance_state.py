@@ -4,9 +4,14 @@ from __future__ import annotations
 
 import json
 
+from application.usecases.subscription_entrypoints import native_selected, native_status
 from forward_bridge.mediahelp_instance import mediahelp_instance_key
 
 LEGACY_INSTANCE = mediahelp_instance_key("")
+
+
+def subscription_instance_key() -> str:
+    return (native_status()["backend_instance_id"] or "native:unavailable") if native_selected() else mediahelp_instance_key()
 
 
 def decode_permits(reason):
@@ -25,18 +30,22 @@ def legacy_pending_attempts(row):
 
 def pending_attempts(row, instance=None):
     counts = row.get("instance_attempts") or {}
-    return legacy_pending_attempts(row) + int(counts.get(instance or mediahelp_instance_key()) or 0)
+    instance = instance or subscription_instance_key()
+    legacy = 0 if instance.startswith("native:") else legacy_pending_attempts(row)
+    return legacy + int(counts.get(instance) or 0)
 
 
 def permit_attempts(evidence, instance=None):
+    instance = instance or subscription_instance_key()
+    native = instance.startswith("native:")
     if "instances" not in evidence:
-        return int(evidence.get("create_attempts") or 0)
-    state = evidence["instances"].get(instance or mediahelp_instance_key()) or {}
-    return int(evidence.get("legacy_create_attempts") or 0) + int(state.get("create_attempts") or 0)
+        return 0 if native else int(evidence.get("create_attempts") or 0)
+    state = evidence["instances"].get(instance) or {}
+    return (0 if native else int(evidence.get("legacy_create_attempts") or 0)) + int(state.get("create_attempts") or 0)
 
 
 def shared_success(state, instance=None):
-    instance = instance or mediahelp_instance_key()
+    instance = instance or subscription_instance_key()
     evidence = decode_permits(state.get("last_reason"))
     if evidence and "instances" in evidence:
         scoped = evidence["instances"].get(instance) or {}
@@ -46,7 +55,7 @@ def shared_success(state, instance=None):
 
 def project_auto_state(state):
     """Keep public lookup keys stable while excluding another endpoint's history."""
-    instance = mediahelp_instance_key()
+    instance = subscription_instance_key()
     state = {**state, "instance_key": instance}
     evidence = decode_permits(state.get("last_reason"))
     scoped = (evidence.get("instances") or {}).get(instance) if evidence else None

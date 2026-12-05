@@ -24,6 +24,8 @@ class DoubanSettings:
     HOTLIST_AUTO_CREATE_CONCURRENCY: int = Field(default=4, ge=1, le=20)
     HOTLIST_SUBSCRIBE_BACKFILL: bool = True
     HOTLIST_BACKFILL_LIMIT: int = Field(default=50, ge=0, le=500)
+    # 热榜自动化：每轮新建上限、Emby 已有就跳过、TMDB 黑名单、TMDB 榜单和运行记录。默认关，关着时热榜和 main 一样；重启生效
+    HOTLIST_AUTOMATION_ENABLED: bool = False
 
 
 __all__ = ["DoubanSettings"]

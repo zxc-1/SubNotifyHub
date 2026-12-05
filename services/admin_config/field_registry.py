@@ -68,6 +68,12 @@ FIELD_REGISTRY: dict[str, dict[str, AdminConfigField]] = {
         # api/metrics.py 每次请求都调 get_settings() 取 token，保存热重载后立即生效
         "metrics_token": _field("METRICS_TOKEN", sensitive=True, default="", restart_required=False),
     },
+    "media_workflows": {
+        "enabled": _field("MEDIA_WORKFLOWS_ENABLED", default=False, restart_required=True),
+        "subscription_backend": _field("MEDIA_SUBSCRIPTION_BACKEND", default="mediahelp", restart_required=True),
+        "db_path": _field("MEDIA_WORKFLOWS_DB_PATH", default="/data/media_workflows/runtime.db", restart_required=True),
+        "strm_allowed_roots": _field("MEDIA_STRM_ALLOWED_ROOTS", default=(), restart_required=True),
+    },
     "notifier": {
         "notifier_types": _field("NOTIFIER_TYPES", default="", restart_required=False),
         "notifier_queue_size": _field("NOTIFIER_MAX_QUEUE_SIZE", default=800, restart_required=False),
