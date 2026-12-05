@@ -175,6 +175,34 @@ async def test_run_plan_once_reports_scheduled_retries_pulled_forward(monkeypatc
 
 
 @pytest.mark.asyncio
+async def test_run_plan_once_reports_the_previous_run_now_still_crawling(monkeypatch: pytest.MonkeyPatch) -> None:
+    # 上一次立即运行剩下的作业还在后台 worker 手里：没有另起一轮，提示说的是上一轮立即运行，不是定时抓取
+    import crawler.notify as crawler_notify
+    import crawler.runtime as crawler_runtime
+
+    sent: list[str] = []
+
+    async def _busy(_app_state: Any, *, plan_id: str) -> dict[str, Any]:
+        raise crawler_runtime.PlanRunBusyError(plan_id=plan_id, run_id="run-manual-1", trigger="manual")
+
+    async def _fake_send_tg(text: str) -> None:
+        sent.append(text)
+
+    monkeypatch.setattr(crawler_runtime, "run_plan_once", _busy)
+    monkeypatch.setattr(crawler_notify, "send_tg", _fake_send_tg)
+
+    resp = await run_handlers.run_plan_once(
+        run_service=_build_run_service(request=_make_request(), resp_ok=_resp_ok),
+        plan_id="plan-busy",
+    )
+
+    assert resp["error"]["code"] == "PLAN_RUN_BUSY"
+    assert resp["error"]["message"] == "该计划的上一轮立即运行还在后台抓取，本次立即运行没有启动（不会重复抓取）"
+    assert resp["error"]["details"] == {"run_id": "run-manual-1", "trigger": "manual"}
+    assert sent == []
+
+
+@pytest.mark.asyncio
 async def test_run_plan_once_maps_runtime_import_failure_to_500(monkeypatch: pytest.MonkeyPatch) -> None:
     original_import = builtins.__import__
 

@@ -393,6 +393,35 @@ async def test_plan_run_tells_when_scheduled_retries_will_run(
 
 
 @pytest.mark.asyncio
+async def test_plan_run_says_the_previous_run_now_is_still_crawling(
+    monkeypatch: pytest.MonkeyPatch,
+    capture_tg: tuple[list[dict[str, Any]], list[dict[str, Any]], list[tuple[str, str]]],
+) -> None:
+    # 网页上点的那一轮还在后台抓：挡住的是上一次立即运行，不能说成定时抓取
+    import crawler.runtime as crawler_runtime
+
+    edits, sends, _answers = capture_tg
+
+    async def _get_plan(plan_id: str) -> dict[str, Any]:
+        return {"id": plan_id, "name": "手动计划", "sources": ["sehuatang"], "sections": {}, "keywords": [], "page_limit": 9, "freq": "manual"}
+
+    async def _busy(plan_id: str) -> dict[str, Any]:
+        raise crawler_runtime.PlanRunBusyError(plan_id=plan_id, run_id="run-manual-1", trigger="manual")
+
+    monkeypatch.setattr(handlers, "_get_plan_for_tg", _get_plan, raising=False)
+    monkeypatch.setattr(handlers, "_run_plan_once_for_tg", _busy, raising=False)
+
+    await handlers.process_crawler_callback(_callback(pack("tgc:", "plan_run", {"id": "plan-1"})))
+    await _plan_run_finished()
+
+    assert sends == []
+    text = edits[-1]["text"]
+    assert text.startswith("⏳ 计划「手动计划」：上一轮立即运行还在后台抓取，本次立即运行没有启动（不会重复抓取）。")
+    assert "定时" not in text
+    assert "📄 返回计划详情" in str(edits[-1]["reply_markup"])
+
+
+@pytest.mark.asyncio
 async def test_plan_run_paths_never_call_legacy_run_once_none(
     monkeypatch: pytest.MonkeyPatch,
     capture_tg: tuple[list[dict[str, Any]], list[dict[str, Any]], list[tuple[str, str]]],

@@ -94,8 +94,26 @@ async def test_run_once_reports_the_run_is_still_going_while_workers_hold_the_re
     # 立即执行只跑到了 1 个作业：另外 2 个在后台 worker 手里，这一轮还没结束
     assert (len(picked), result["processed"], result["stop_reason"]) == (1, 1, "queue_empty")
     assert result["run_status"] == "running"
+    # 剩下的作业有后台 worker 接着跑（网页据此提示「还在后台抓取」）
+    assert result["workers_active"] is True
     summary = result["run_summary"]
     assert (summary["jobs_total"], summary["jobs_done"], summary["jobs_running"], summary["saved"]) == (3, 1, 2, 4)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("state", "crawler_enabled"), [(_WORKERS_OFF, True), (_WORKERS_ON, False)], ids=["workers-not-started", "crawler-disabled"])
+async def test_run_once_cut_short_without_workers_says_nobody_runs_the_rest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, state: Any, crawler_enabled: bool
+) -> None:
+    pool = await _pool(tmp_path)
+    _wire(monkeypatch, pool, jobs=["pending", "pending"], saved_per_job=2, crawler_enabled=crawler_enabled)
+    monkeypatch.setenv("CRAWLER_RUN_ONCE_MAX_JOBS", "1")
+
+    result = await crawler_runtime.run_plan_once(state, plan_id="p1")
+
+    # 立即执行的作业数上限先到，剩下那个作业排着队、没有 worker 会去领
+    assert (result["stop_reason"], result["run_status"], result["workers_active"]) == ("budget_jobs", "running", False)
+    assert result["run_summary"]["jobs_pending"] == 1
 
 
 @pytest.mark.asyncio

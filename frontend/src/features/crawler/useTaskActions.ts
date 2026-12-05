@@ -1,18 +1,29 @@
 // features/crawler/useTaskActions.ts —— 任务卡片墙与「正在抓取」共用的运行 / 启停动作（含结果提示）
 
 import { useToast } from '@/composables/useToast'
-import { useCrawlerStore, type BusyRetry } from './store'
+import { useCrawlerStore, type BusyRetry, type RunTaskResult } from './store'
 import type { Task } from './api'
 
 function waitText(seconds: number): string {
   return seconds < 60 ? `${seconds} 秒` : `${Math.ceil(seconds / 60)} 分钟`
 }
 
-/** 定时抓取只在等重试：说几个页面、多久后重试（后端已提前的说「已提前」），和后端 PlanRunBusyError.user_message 一致 */
-function retryNotice(name: string, retry: BusyRetry): string {
+/** 挡住这次立即运行的那一轮怎么称呼，和后端 busy_run_owner 一致 */
+function busyOwner(r: RunTaskResult): string {
+  return r.busyManual ? '上一轮立即运行' : '定时抓取'
+}
+
+/** 那一轮只在等重试：说几个页面、多久后重试（后端已提前的说「已提前」），和后端 PlanRunBusyError.user_message 一致 */
+function retryNotice(name: string, owner: string, retry: BusyRetry): string {
   let when = retry.inS <= 5 ? '马上重试' : `约 ${waitText(retry.inS)}后重试`
   if (retry.expedited) when = retry.inS <= 5 ? '已改为马上重试' : `已提前到${when}`
-  return `「${name}」的定时抓取有 ${retry.jobs} 个页面抓失败在等重试，${when}，这次不会重复抓`
+  return `「${name}」的${owner}有 ${retry.jobs} 个页面抓失败在等重试，${when}，这次不会重复抓`
+}
+
+function busyNotice(name: string, r: RunTaskResult): string {
+  if (r.retry) return retryNotice(name, busyOwner(r), r.retry)
+  if (r.busyManual) return `「${name}」的上一轮立即运行还在后台抓取，这次不会重复抓，跑完后任务卡会自动更新`
+  return `「${name}」的定时抓取还在进行，这次不会重复抓，跑完后任务卡会自动更新`
 }
 
 export function useTaskActions() {
@@ -27,8 +38,8 @@ export function useTaskActions() {
     }
     toast.info(`▶ 任务「${task.name}」已开始`)
     const r = await store.runTask(task.id)
-    if (r.busy && r.retry) toast.info(retryNotice(task.name, r.retry))
-    else if (r.busy) toast.info(`「${task.name}」的定时抓取还在进行，这次不会重复抓，跑完后任务卡会自动更新`)
+    if (r.busy) toast.info(busyNotice(task.name, r))
+    else if (r.stranded) toast.info(`「${task.name}」这一轮没跑完：剩下的任务要等采集服务运行时才会继续`)
     else if (r.running) toast.info(`「${task.name}」还在后台抓取，跑完后任务卡会自动更新`)
     else if (r.ok) toast.success(`完成，抓到 ${r.got ?? 0} 条`)
     else toast.error(`运行失败：${r.detail ?? '未知错误'}`)

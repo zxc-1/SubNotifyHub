@@ -852,6 +852,57 @@ describe('useCrawlerStore', () => {
       expect(result).toEqual({ ok: true, running: true, busy: true, retry: { jobs: 2, expedited: 2, inS: 150 } })
     })
 
+    // 挡住这次的是上一次立即运行（剩下的作业还在后台 worker 手里），不是定时抓取：提示要说对
+    it('runTask 遇到上一轮立即运行还在后台抓时标记 busyManual', async () => {
+      const details = { run_id: 'r1', trigger: 'manual' }
+      mockApi.tasks.run.mockRejectedValue(new MockApiError('该计划的上一轮立即运行还在后台抓取', 400, 'PLAN_RUN_BUSY', details))
+      const store = useCrawlerStore()
+      expect(await store.runTask('t1')).toEqual({ ok: true, running: true, busy: true, busyManual: true })
+    })
+
+    // 采集服务开着时立即运行跑完自己那段就返回，剩下的作业还在后台 worker 手里：不能报「完成，抓到 N 条」
+    it('runTask 返回时这一轮还没跑完，按仍在后台处理', async () => {
+      mockApi.tasks.run.mockResolvedValue({ got: 1, run_status: 'running', workers_active: true })
+      const store = useCrawlerStore()
+      expect(await store.runTask('t1')).toEqual({ ok: true, running: true })
+    })
+
+    // 采集服务没在跑：剩下的作业没人领，不能说成「还在后台抓取」
+    it('runTask 返回时这一轮没跑完、也没有 worker 接着跑，标记 stranded', async () => {
+      mockApi.tasks.run.mockResolvedValue({ got: 1, run_status: 'running', workers_active: false })
+      const store = useCrawlerStore()
+      expect(await store.runTask('t1')).toEqual({ ok: true, running: true, stranded: true })
+    })
+
+    it('runTask 返回时这一轮已经跑完，照常带回入库数', async () => {
+      mockApi.tasks.run.mockResolvedValue({ got: 7, run_status: 'success', workers_active: true })
+      const store = useCrawlerStore()
+      expect(await store.runTask('t1')).toEqual({ ok: true, got: 7 })
+    })
+
+    // 没跑完时先刷新任务卡和「正在抓取」，整份仪表盘等这一轮跑完的结束推送再拉
+    it('runTask 返回时这一轮还没跑完，只刷新任务卡和正在抓取', async () => {
+      vi.useFakeTimers()
+      try {
+        mockApi.tasks.run.mockResolvedValue({ got: 1, run_status: 'running', workers_active: true })
+        mockApi.tasks.list.mockResolvedValue([])
+        mockApi.dash.get.mockResolvedValue({ sections: [], daily: [] })
+        const store = useCrawlerStore()
+        await store.loadTasks()
+        await store.loadDashboard()
+        mockApi.tasks.list.mockClear()
+        mockApi.dash.get.mockClear()
+        mockApi.dash.live.mockClear()
+        await store.runTask('t1')
+        await vi.advanceTimersByTimeAsync(1_000)
+        expect(mockApi.tasks.list).toHaveBeenCalled()
+        expect(mockApi.dash.live).toHaveBeenCalled()
+        expect(mockApi.dash.get).not.toHaveBeenCalled()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
     it('runTask 后端明确报错时仍返回失败', async () => {
       mockApi.tasks.run.mockRejectedValue(new Error('plan_not_found'))
       const store = useCrawlerStore()

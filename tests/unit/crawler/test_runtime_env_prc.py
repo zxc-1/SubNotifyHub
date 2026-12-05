@@ -68,7 +68,7 @@ async def test_run_plan_once_defaults_corrupt_budget_env(monkeypatch: pytest.Mon
     monkeypatch.setattr(crawler_runtime, "load_crawler_config", _cfg)
     monkeypatch.setattr(crawler_runtime, "ensure_pool", lambda app_state=None: _async_value(object()))
     monkeypatch.setattr(crawler_runtime, "get_plan", lambda pool, *, plan_id: _async_value({"id": plan_id, "name": "P", "sources": ["x1080x"]}))
-    monkeypatch.setattr(crawler_runtime, "find_live_scheduled_run", lambda pool, *, plan_id, workers_active, stale_after_s: _async_value(None))
+    monkeypatch.setattr(crawler_runtime, "find_live_run", lambda pool, *, plan_id, workers_active, stale_after_s: _async_value(None))
     monkeypatch.setattr(crawler_runtime, "create_run", lambda pool, *, plan, trigger, scheduled_for, trace_id: _async_value("run-1"))
     monkeypatch.setattr(crawler_runtime, "plan_tick", lambda pool, *, plan, run_id: _async_value(0))
     monkeypatch.setattr(crawler_runtime, "pick_one_job_for_run", lambda pool, *, queue, worker_id, run_id: _async_value(None))
