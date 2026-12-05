@@ -7,6 +7,7 @@ from core.logging import get_biz_logger, get_biz_logger_adapter
 from core.metrics import metrics
 from settings.runtime import get_settings
 
+from . import automation
 from .client import fetch_collection_items, fetch_text
 from .models import HotlistResult
 from .parser import parse_hotlist_api_items, parse_hotlist_page
@@ -36,6 +37,14 @@ async def _fetch_tmdb(list_key: str, count: int) -> Optional[HotlistResult]:
     return result
 
 
+def _tmdb_switched_off(list_key: str) -> None:
+    logger.warn_once(
+        f"hotlist: TMDB 榜单没有抓取：榜单={list_key}，热榜自动化（HOTLIST_AUTOMATION_ENABLED）没打开。"
+        "建议：要用 TMDB 榜单就打开它并重启；不用就退订这个榜单。本轮保留上次快照。",
+        key=f"hotlist_tmdb_switched_off:{list_key}",
+    )
+
+
 async def fetch_and_parse_page(*, list_key: str, list_url: str, count: int = 20) -> Optional[HotlistResult]:
     lk = str(list_key or "").strip()
     lu = str(list_url or "").strip()
@@ -43,7 +52,7 @@ async def fetch_and_parse_page(*, list_key: str, list_url: str, count: int = 20)
         return None
     target_count = max(1, min(100, int(count or 20)))
     if is_tmdb_list(lk):
-        return await _fetch_tmdb(lk, target_count)
+        return await _fetch_tmdb(lk, target_count) if automation.enabled() else _tmdb_switched_off(lk)
     settings = get_settings()
     timeout = float(getattr(settings, "HOTLIST_HTTP_TIMEOUT_SEC", getattr(settings, "DOUBAN_HTTP_TIMEOUT_SEC", 15)) or 15)
     try:

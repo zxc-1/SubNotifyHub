@@ -7,7 +7,7 @@ from core.logging import get_biz_logger
 from settings.runtime import get_settings
 from tg_bot.infra.telegram_api import tg_send_message
 
-from . import pending_store, store
+from . import automation, pending_store, store
 from .baseline_state import initialize_baseline, persist_seen
 from .fetcher import fetch_hotlist_api_page, fetch_hotlist_html
 from .flow_types import HotlistBackfillContext
@@ -40,6 +40,9 @@ async def _fetch_page(*, list_key: str, list_url: str, start: int, count: int) -
     st = max(0, int(start or 0))
     ct = max(1, int(count or 20))
     if is_tmdb_list(list_key):
+        if not automation.enabled():
+            # 热榜自动化关着：TMDB 榜单不抓，这一页当作没有条目
+            return "", list_url, []
         chart = await fetch_tmdb_list(list_key=list_key, count=st + ct)
         return chart.list_title, chart.list_url, list(chart.items[st : st + ct])
     status, data, snip = await fetch_hotlist_api_page(list_key=list_key, start=st, count=ct, list_url=list_url)

@@ -17,6 +17,9 @@ from .utils import canonical_list_url
 
 
 def get_builtin_lists() -> List[Dict[str, str]]:
+    # 函数内导入：tg_bot.storage 的热榜迁移在建库时就导入本模块，automation 又要用到 tg_bot.storage
+    from . import automation
+
     # Keep it small and stable.
     # Titles are user-facing and can be adjusted without breaking anything.
     items = [
@@ -30,9 +33,10 @@ def get_builtin_lists() -> List[Dict[str, str]]:
         {"key": "show_global_best_weekly", "title": "一周国外口碑综艺榜"},
         {"key": "movie_top250", "title": "豆瓣电影 Top250"},
         {"key": "book_top250", "title": "豆瓣读书 Top250"},
-        # TMDB charts follow the same subscription rules; their items already carry a TMDB identity.
-        *({"key": key, "title": title} for key, (_path, _media, title, _page) in TMDB_LISTS.items()),
     ]
+    if automation.enabled():
+        # TMDB charts follow the same subscription rules; their items already carry a TMDB identity.
+        items.extend({"key": key, "title": title} for key, (_path, _media, title, _page) in TMDB_LISTS.items())
 
     out: List[Dict[str, str]] = []
     for it in items:

@@ -80,6 +80,8 @@ def publish_status_round(round_state):
 
 
 def _record_history(round_state):
+    if not automation.enabled():
+        return
     run = {**round_state.counts, "run_id": round_state.run_id, "chat_id": round_state.chat_id, "list_key": round_state.list_key}
     run.update(source=round_state.source, reason=round_state.reason, started_ts=round_state.started_ts, completed_ts=pending_store._now())
     try:

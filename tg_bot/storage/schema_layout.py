@@ -190,32 +190,6 @@ CORE_TABLE_STATEMENTS = (
     )
     """,
     """
-    CREATE TABLE IF NOT EXISTS douban_hotlist_blacklist (
-        media_type TEXT NOT NULL CHECK(media_type IN ('movie','tv')),
-        tmdb_id INTEGER NOT NULL CHECK(tmdb_id > 0),
-        title TEXT NOT NULL DEFAULT '',
-        created_ts REAL,
-        PRIMARY KEY(media_type, tmdb_id)
-    )
-    """,
-    """
-    CREATE TABLE IF NOT EXISTS douban_hotlist_runs (
-        run_id TEXT PRIMARY KEY,
-        chat_id INTEGER NOT NULL,
-        list_key TEXT NOT NULL,
-        source TEXT NOT NULL,
-        started_ts REAL,
-        completed_ts REAL NOT NULL,
-        fetched INTEGER NOT NULL DEFAULT 0,
-        created_ok INTEGER NOT NULL DEFAULT 0,
-        created_fail INTEGER NOT NULL DEFAULT 0,
-        already_subscribed INTEGER NOT NULL DEFAULT 0,
-        rule_rejected INTEGER NOT NULL DEFAULT 0,
-        metadata_pending INTEGER NOT NULL DEFAULT 0,
-        reason TEXT NOT NULL DEFAULT ''
-    )
-    """,
-    """
     CREATE TABLE IF NOT EXISTS douban_hotlist_seen (
         chat_id INTEGER NOT NULL,
         list_key TEXT NOT NULL,
@@ -288,7 +262,6 @@ CORE_INDEX_STATEMENTS = (
     "CREATE INDEX IF NOT EXISTS idx_douban_hotlist_ignore_list ON douban_hotlist_ignore(chat_id, list_key);",
     "CREATE INDEX IF NOT EXISTS idx_douban_hotlist_ignore_ts ON douban_hotlist_ignore(created_ts);",
     "CREATE INDEX IF NOT EXISTS idx_douban_hotlist_ignore_list_ts ON douban_hotlist_ignore(chat_id, list_key, created_ts);",
-    "CREATE INDEX IF NOT EXISTS idx_douban_hotlist_runs_completed ON douban_hotlist_runs(completed_ts);",
     "CREATE INDEX IF NOT EXISTS idx_douban_hotlist_seen_list ON douban_hotlist_seen(chat_id, list_key);",
     "CREATE INDEX IF NOT EXISTS idx_douban_hotlist_seen_ts ON douban_hotlist_seen(first_seen_ts);",
     "CREATE INDEX IF NOT EXISTS idx_douban_hotlist_seen_list_ts ON douban_hotlist_seen(chat_id, list_key, first_seen_ts);",

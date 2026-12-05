@@ -12,7 +12,14 @@ from douban_hotlist import automation, store_automation_ops
 
 from .routes_base import get_admin_user
 
-router = APIRouter(prefix="/admin/api/hotlist/automation", dependencies=[Depends(get_admin_user)])
+
+def _require_switch_on() -> None:
+    """热榜自动化（HOTLIST_AUTOMATION_ENABLED）没打开时，这组接口不存在。"""
+    if not automation.enabled():
+        raise HTTPException(status_code=404, detail="热榜自动化没有打开（HOTLIST_AUTOMATION_ENABLED）")
+
+
+router = APIRouter(prefix="/admin/api/hotlist/automation", dependencies=[Depends(get_admin_user), Depends(_require_switch_on)])
 
 
 class HotlistAutomationSettings(BaseModel):

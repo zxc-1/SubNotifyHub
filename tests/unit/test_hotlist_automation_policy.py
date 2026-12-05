@@ -20,6 +20,8 @@ TMDB_KEY = "tmdb_movie_popular"
 @pytest.fixture(autouse=True)
 def isolated_settings(tmp_path, monkeypatch):
     monkeypatch.setattr(automation, "_settings_path", lambda: tmp_path / "hotlist" / "automation.json")
+    # 这些用例测的是打开热榜自动化（HOTLIST_AUTOMATION_ENABLED）以后的行为；关着时见 test_hotlist_automation_switch.py
+    monkeypatch.setattr(automation, "enabled", lambda: True)
 
 
 class Charts:

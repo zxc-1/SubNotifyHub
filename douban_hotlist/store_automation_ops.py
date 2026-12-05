@@ -1,4 +1,8 @@
-"""Persisted TMDB blacklist and automatic-round history for hotlist subscriptions."""
+"""Persisted TMDB blacklist and automatic-round history for hotlist subscriptions.
+
+The two tables are created on first use rather than with the core schema: a deployment that never turns on
+HOTLIST_AUTOMATION_ENABLED keeps the same tg_bot database as before.
+"""
 
 from __future__ import annotations
 
@@ -23,6 +27,51 @@ _RUN_FIELDS = (
     "metadata_pending",
     "reason",
 )
+_TABLE_STATEMENTS = (
+    """
+    CREATE TABLE IF NOT EXISTS douban_hotlist_blacklist (
+        media_type TEXT NOT NULL CHECK(media_type IN ('movie','tv')),
+        tmdb_id INTEGER NOT NULL CHECK(tmdb_id > 0),
+        title TEXT NOT NULL DEFAULT '',
+        created_ts REAL,
+        PRIMARY KEY(media_type, tmdb_id)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS douban_hotlist_runs (
+        run_id TEXT PRIMARY KEY,
+        chat_id INTEGER NOT NULL,
+        list_key TEXT NOT NULL,
+        source TEXT NOT NULL,
+        started_ts REAL,
+        completed_ts REAL NOT NULL,
+        fetched INTEGER NOT NULL DEFAULT 0,
+        created_ok INTEGER NOT NULL DEFAULT 0,
+        created_fail INTEGER NOT NULL DEFAULT 0,
+        already_subscribed INTEGER NOT NULL DEFAULT 0,
+        rule_rejected INTEGER NOT NULL DEFAULT 0,
+        metadata_pending INTEGER NOT NULL DEFAULT 0,
+        reason TEXT NOT NULL DEFAULT ''
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_douban_hotlist_runs_completed ON douban_hotlist_runs(completed_ts);",
+)
+_tables_ready_for: str | None = None
+
+
+def _ensure_tables() -> None:
+    global _tables_ready_for
+    init_db()
+    path = _db._db_path()
+    if _tables_ready_for == path:
+        return
+
+    def _w(c):
+        for statement in _TABLE_STATEMENTS:
+            c.execute(statement)
+
+    _db._with_retry(_w, retries=2)
+    _tables_ready_for = path
 
 
 def _check_identity(media_type: str, tmdb_id: int) -> tuple[str, int]:
@@ -32,7 +81,7 @@ def _check_identity(media_type: str, tmdb_id: int) -> tuple[str, int]:
 
 
 def add_blacklist(*, media_type: str, tmdb_id: int, title: str = "") -> dict[str, Any]:
-    init_db()
+    _ensure_tables()
     media_type, tmdb_id = _check_identity(media_type, tmdb_id)
     entry = {"media_type": media_type, "tmdb_id": tmdb_id, "title": str(title or "").strip()[:512], "created_ts": _now()}
 
@@ -48,7 +97,7 @@ def add_blacklist(*, media_type: str, tmdb_id: int, title: str = "") -> dict[str
 
 
 def remove_blacklist(*, media_type: str, tmdb_id: int) -> bool:
-    init_db()
+    _ensure_tables()
     media_type, tmdb_id = _check_identity(media_type, tmdb_id)
 
     def _w(c):
@@ -58,7 +107,7 @@ def remove_blacklist(*, media_type: str, tmdb_id: int) -> bool:
 
 
 def list_blacklist() -> list[dict[str, Any]]:
-    init_db()
+    _ensure_tables()
 
     def _r(c):
         return c.execute("SELECT media_type,tmdb_id,title,created_ts FROM douban_hotlist_blacklist ORDER BY created_ts DESC,media_type,tmdb_id").fetchall()
@@ -68,7 +117,7 @@ def list_blacklist() -> list[dict[str, Any]]:
 
 
 def is_blacklisted(*, media_type: str, tmdb_id: int) -> bool:
-    init_db()
+    _ensure_tables()
 
     def _r(c):
         return c.execute("SELECT 1 FROM douban_hotlist_blacklist WHERE media_type=? AND tmdb_id=?", (str(media_type), int(tmdb_id))).fetchone()
@@ -78,7 +127,7 @@ def is_blacklisted(*, media_type: str, tmdb_id: int) -> bool:
 
 def record_run(run: dict[str, Any]) -> None:
     """Append one finished round and keep only the newest rounds."""
-    init_db()
+    _ensure_tables()
     values = tuple(run.get(field) for field in _RUN_FIELDS)
 
     def _w(c):
@@ -92,7 +141,7 @@ def record_run(run: dict[str, Any]) -> None:
 
 
 def list_runs(*, limit: int = 50, offset: int = 0, list_key: str | None = None) -> dict[str, Any]:
-    init_db()
+    _ensure_tables()
     where, params = ("WHERE list_key=?", (list_key,)) if list_key else ("", ())
 
     def _r(c):

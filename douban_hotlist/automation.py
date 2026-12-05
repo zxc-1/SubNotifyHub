@@ -2,6 +2,9 @@
 
 The blacklist and the Emby check apply to every hotlist creation; the cap only limits automatic polling rounds.
 Defaults keep the previous behaviour: no cap and no Emby lookup.
+
+Everything here, the TMDB charts and the round history, sits behind HOTLIST_AUTOMATION_ENABLED (off by default):
+while it is off the hotlist behaves as before, without reading the settings file or the automation tables.
 """
 
 from __future__ import annotations
@@ -14,6 +17,7 @@ from typing import Any, Iterator
 
 from core.data_paths import resolve_file_with_data_fallback
 from core.storage.fs import load_json, save_json
+from settings.runtime import get_settings
 
 from . import emby_presence, store_automation_ops
 
@@ -29,6 +33,11 @@ _MAX_CREATE_PER_ROUND = 1000
 
 class AutomationSettingsError(ValueError):
     """The submitted hotlist automation settings are invalid."""
+
+
+def enabled() -> bool:
+    """HOTLIST_AUTOMATION_ENABLED; callers go through automation.enabled() so tests can switch it per case."""
+    return bool(getattr(get_settings(), "HOTLIST_AUTOMATION_ENABLED", False))
 
 
 def _settings_path() -> Path:
@@ -48,6 +57,8 @@ def validate_settings(payload: Any) -> dict[str, Any]:
 
 
 def load_settings() -> dict[str, Any]:
+    if not enabled():
+        return dict(DEFAULT_SETTINGS)
     path = _settings_path()
     stored = load_json(path, {}) if path.exists() else {}
     try:
@@ -116,6 +127,8 @@ def creation_slot(*, manual: bool) -> Iterator[Any]:
 
 async def admission(*, tmdb_id: int, media_type: str) -> tuple[bool, str] | None:
     """Decide before contacting the subscription backend; None lets creation proceed."""
+    if not enabled():
+        return None
     if store_automation_ops.is_blacklisted(media_type=media_type, tmdb_id=tmdb_id):
         return False, BLACKLISTED
     if load_settings()["skip_existing_emby"]:
@@ -136,6 +149,7 @@ __all__ = [
     "AutomationSettingsError",
     "admission",
     "creation_slot",
+    "enabled",
     "load_settings",
     "poll_round",
     "save_settings",
