@@ -11,13 +11,13 @@ import { jobTitle, kindLabel, kindOptions } from '@/features/media/jobPresentati
 import type { JobView } from '@/types/media'
 import { useTasksApi } from '../api'
 import { formatDateTime } from '@/utils/format'
-import { ago, durationsText, originLabel } from '../taskView'
+import { ago, durationsText, originLabel, originOptions } from '../taskView'
 
 const PAGE = 50
 const REFRESH_DELAY_MS = 3000
 const KEYWORD_DEBOUNCE_MS = 350
 const KINDS = kindOptions()
-const ORIGINS = ['admin_api', 'scheduler', 'telegram', 'forward', 'import']
+const ORIGINS = originOptions()
 
 const props = defineProps<{ refreshKey: number; now: number }>()
 const emit = defineEmits<{ open: [jobId: string] }>()

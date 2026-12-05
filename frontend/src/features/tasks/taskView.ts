@@ -210,18 +210,25 @@ export function priorityOptions(current: number): Array<{ value: number; label: 
     : [...PRIORITY_PRESETS, { value: current, label: `自定义 ${current}` }]
 }
 
+/** 任务来源只有这几个（后端 sql/001_core.sql 里 mw_jobs.origin 的 CHECK）；TG 是 tg，不是 telegram */
 const ORIGINS: Record<string, string> = {
   admin_api: '后台',
-  scheduler: '定时',
-  telegram: 'TG Bot',
+  tg: 'TG Bot',
   forward: 'Forward',
+  rex: 'Rex',
+  hotlist: '热榜',
+  scheduler: '定时',
   import: '导入',
-  dlna: 'DLNA',
-  native: '原生后端',
+  system: '系统',
 }
 
 export function originLabel(origin: string): string {
   return ORIGINS[origin] ?? origin
+}
+
+/** 历史表来源筛选的选项，和后端的取值一一对应 */
+export function originOptions(): string[] {
+  return Object.keys(ORIGINS)
 }
 
 const DELIVERY_STATES: Record<string, string> = {

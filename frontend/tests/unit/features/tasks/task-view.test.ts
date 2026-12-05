@@ -9,6 +9,7 @@ import {
   durationText,
   durationsText,
   originLabel,
+  originOptions,
   rapidCard,
   schedulerFacts,
   until,
@@ -144,6 +145,25 @@ describe('格式', () => {
     expect(originLabel('admin_api')).toBe('后台')
     expect(originLabel('scheduler')).toBe('定时')
     expect(originLabel('brand_new')).toBe('brand_new')
+  })
+
+  it('来源按后端的取值（001_core.sql 的 CHECK）：TG 是 tg，不是 telegram；每个都有中文名', () => {
+    // 后端 mw_jobs.origin 只能是这 8 个
+    const backend = [
+      'admin_api',
+      'tg',
+      'forward',
+      'rex',
+      'hotlist',
+      'scheduler',
+      'import',
+      'system',
+    ]
+    expect(originOptions()).toEqual(backend)
+    for (const origin of backend) expect(originLabel(origin)).not.toBe(origin)
+    expect(originLabel('tg')).toBe('TG Bot')
+    expect(originLabel('hotlist')).toBe('热榜')
+    expect(originLabel('system')).toBe('系统')
   })
 
   it('秒传卡片：状态中文名、来源网盘、字节进度', () => {

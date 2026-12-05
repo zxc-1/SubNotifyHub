@@ -70,6 +70,31 @@ describe('历史表', () => {
     )
   })
 
+  it('来源筛选的选项是后端的取值：选 TG Bot 发 origin=tg', async () => {
+    net.jobs.mockResolvedValue(page([]))
+    wrapper = mount(HistoryTable, { props: { refreshKey: 0, now: NOW } })
+    await flushPromises()
+    const select = wrapper.find('select[data-filter="origin"]')
+    const values = select.findAll('option').map((o) => o.attributes('value'))
+    expect(values).toEqual([
+      '',
+      'admin_api',
+      'tg',
+      'forward',
+      'rex',
+      'hotlist',
+      'scheduler',
+      'import',
+      'system',
+    ])
+    await select.setValue('tg')
+    await flushPromises()
+    expect(net.jobs).toHaveBeenLastCalledWith(
+      expect.objectContaining({ view: 'history', origin: 'tg', cursor: null }),
+      expect.anything(),
+    )
+  })
+
   it('关键词按任务名或任务 ID 搜：停手 350 毫秒后从头读，回车立刻搜；前后空白不算', async () => {
     net.jobs.mockResolvedValue(page([]))
     wrapper = mount(HistoryTable, { props: { refreshKey: 0, now: NOW } })
