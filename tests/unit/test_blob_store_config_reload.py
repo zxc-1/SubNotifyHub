@@ -33,6 +33,7 @@ def test_get_blob_store_rebuilds_when_blob_store_dir_changes(tmp_path, monkeypat
 
 def test_get_kv_store_rebuilds_when_backend_changes(monkeypatch) -> None:
     from core.storage import blob_store
+    from ports import app_context
     from settings.all import Settings
     from settings.runtime import set_settings
 
@@ -49,6 +50,8 @@ def test_get_kv_store_rebuilds_when_backend_changes(monkeypatch) -> None:
         def purge_expired(self, *, max_delete: int = 200) -> None:
             return None
 
+    # 和上面的 blob 用例一样：别的用例留下的进程级 ctx 带着 kv_store 时，get_kv_store() 会直接返回它，后端切换就测不到
+    monkeypatch.setattr(app_context, "_CTX_SINGLETON", None)
     monkeypatch.setattr(blob_store, "_KV_SINGLETON", None)
     monkeypatch.setattr(blob_store, "_KV_SINGLETON_BACKEND", None)
     monkeypatch.setattr(blob_store, "SQLiteKVStore", _FakeSQLiteKVStore)
@@ -71,6 +74,7 @@ def test_get_kv_store_rebuilds_when_backend_changes(monkeypatch) -> None:
 
 def test_get_kv_store_retries_sqlite_after_memory_fallback(monkeypatch) -> None:
     from core.storage import blob_store
+    from ports import app_context
     from settings.all import Settings
     from settings.runtime import set_settings
 
@@ -91,6 +95,8 @@ def test_get_kv_store_retries_sqlite_after_memory_fallback(monkeypatch) -> None:
         def purge_expired(self, *, max_delete: int = 200) -> None:
             return None
 
+    # 和上面的 blob 用例一样：别的用例留下的进程级 ctx 带着 kv_store 时，get_kv_store() 会直接返回它，后端切换就测不到
+    monkeypatch.setattr(app_context, "_CTX_SINGLETON", None)
     monkeypatch.setattr(blob_store, "_KV_SINGLETON", None)
     monkeypatch.setattr(blob_store, "_KV_SINGLETON_BACKEND", None)
     monkeypatch.setattr(blob_store, "SQLiteKVStore", _FlakySQLiteKVStore)
@@ -113,6 +119,7 @@ def test_get_kv_store_retries_sqlite_after_memory_fallback(monkeypatch) -> None:
 
 def test_get_kv_store_async_rebuilds_when_backend_changes(monkeypatch) -> None:
     from core.storage import blob_store
+    from ports import app_context
     from settings.all import Settings
     from settings.runtime import set_settings
 
@@ -129,6 +136,8 @@ def test_get_kv_store_async_rebuilds_when_backend_changes(monkeypatch) -> None:
         async def purge_expired(self, *, max_delete: int = 200) -> None:
             return None
 
+    # 和上面的 blob 用例一样：别的用例留下的进程级 ctx 带着 async_kv_store 时，get_kv_store_async() 会直接返回它
+    monkeypatch.setattr(app_context, "_CTX_SINGLETON", None)
     monkeypatch.setattr(blob_store, "_ASYNC_KV_SINGLETON", None)
     monkeypatch.setattr(blob_store, "_ASYNC_KV_SINGLETON_BACKEND", None)
     monkeypatch.setattr(blob_store, "AsyncSQLiteKVStore", _FakeAsyncSQLiteKVStore)
