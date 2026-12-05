@@ -125,6 +125,12 @@ async function mountPage(url = '/admin/subscriptions/sub_1') {
           template:
             '<div data-test="sources">{{ sub.subscription_id }}:{{ reloadKey }}:{{ readOnly }}<button data-test="fake-source-job" @click="$emit(\'openJob\', \'job_v\')" /></div>',
         },
+        RefetchDialog: {
+          props: ['open', 'sub', 'seasons'],
+          emits: ['close', 'done', 'openJob'],
+          template:
+            '<div v-if="open" data-test="refetch">{{ seasons.join(",") }}<button data-test="refetch-done" @click="$emit(\'done\', { job_id: \'job_r\', state: \'queued\', attempt_no: 1, revision: 1, created: true })" /></div>',
+        },
         EditSubscription: {
           props: ['sub', 'readOnly'],
           emits: ['dirty'],
@@ -381,6 +387,33 @@ describe('订阅详情页', () => {
     await flushPromises()
     expect(confirm).toHaveBeenCalledTimes(2)
     expect(router.currentRoute.value.path).toBe('/admin/tasks')
+  })
+
+  it('重找：选了哪几季就给哪几季；全部季时用季集记录和 TMDB 里有的；完成后按回执提示、能打开任务', async () => {
+    cache.sub_1 = makeSubscription({
+      selection: { mode: 'explicit', seasons: [2], include_specials: false },
+    })
+    const w = await mountPage()
+    await w.find('[data-action="refetch"]').trigger('click')
+    expect(w.find('[data-test="refetch"]').text()).toBe('2')
+    await w.find('[data-test="refetch-done"]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-test="refetch"]').exists()).toBe(false)
+    const [message, opts] = toast.success.mock.calls.at(-1) ?? []
+    expect(message).toBe('重找：已受理，进了队列')
+    opts.action.onClick()
+    await flushPromises()
+    expect(router.currentRoute.value.query.job).toBe('job_r')
+    w.unmount()
+    wrapper = null
+
+    cache.sub_1 = makeSubscription({
+      selection: { mode: 'all', seasons: [], include_specials: false },
+    })
+    const v = await mountPage()
+    await v.find('[data-action="refetch"]').trigger('click')
+    // TMDB 里有特别篇也不算（订阅没选特别篇）
+    expect(v.find('[data-test="refetch"]').text()).toBe('1,2')
   })
 
   it('同一页换到另一个订阅：退订旧的、读新的季集', async () => {

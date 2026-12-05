@@ -30,10 +30,12 @@ import { useSubscriptionsApi } from './api'
 import EditSubscription from './components/EditSubscription.vue'
 import EpisodeMatrix from './components/EpisodeMatrix.vue'
 import ManualSources from './components/ManualSources.vue'
+import RefetchDialog from './components/RefetchDialog.vue'
 import RunHistory from './components/RunHistory.vue'
 import SearchPreview from './components/SearchPreview.vue'
 import SubscriptionHero from './components/SubscriptionHero.vue'
 import { subKey, useSubscriptionsStore } from './store'
+import { readSelection } from './selection'
 import { cellState } from './subscriptionView'
 import './subscriptions.css'
 
@@ -156,6 +158,29 @@ const movieCell = computed(() => {
   const item = items.value[0]
   return item ? { ...cellState(item, true), item } : null
 })
+
+// ---- 重找 ----
+const refetchOpen = ref(false)
+/** 可以重找的季：选了哪几季就是哪几季；全部季时取季集记录和 TMDB 季列表里有的（没选特别篇就不带 S00） */
+const refetchSeasons = computed(() => {
+  const current = sub.value
+  if (!current || current.media_type !== 'tv') return []
+  const selection = readSelection(current.selection)
+  if (selection.mode === 'explicit') return selection.seasons
+  const known = new Set<number>(items.value.map((i) => i.season))
+  for (const season of catalogSeasons.value) {
+    if (Number.isInteger(season.season_number)) known.add(season.season_number as number)
+  }
+  return [...known].filter((s) => s !== 0 || selection.include_specials).sort((a, b) => a - b)
+})
+function onRefetched(receipt: ReceiptView): void {
+  refetchOpen.value = false
+  toastReceipt(toast, '重找', 'run', receipt, openJob)
+}
+function openJobFromRefetch(jobId: string): void {
+  refetchOpen.value = false
+  openJob(jobId)
+}
 
 // ---- 打开 ----
 async function open(subId: string): Promise<void> {
@@ -364,6 +389,16 @@ onBeforeUnmount(() => {
               }}
             </button>
             <button
+              type="button"
+              class="m-btn m-btn-sm m-btn-glass"
+              data-action="refetch"
+              title="新文件核验成功后才清理旧版本"
+              :disabled="readOnly || busy !== null"
+              @click="refetchOpen = true"
+            >
+              <Icon name="refresh" :size="14" />重找
+            </button>
+            <button
               v-if="sub.lifecycle === 'active'"
               type="button"
               class="m-btn m-btn-sm m-btn-glass"
@@ -519,6 +554,15 @@ onBeforeUnmount(() => {
         </section>
       </template>
     </div>
+    <RefetchDialog
+      v-if="sub && !archived"
+      :open="refetchOpen"
+      :sub="sub"
+      :seasons="refetchSeasons"
+      @close="refetchOpen = false"
+      @done="onRefetched"
+      @open-job="openJobFromRefetch"
+    />
     <JobDrawer :job-id="selectedJob" :now="now" @close="closeJob" />
   </main>
 </template>

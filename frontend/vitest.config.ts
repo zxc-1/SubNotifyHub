@@ -85,6 +85,7 @@ export default mergeConfig(
           'src/features/subscriptions/components/PolicyGroups.vue',
           'src/features/subscriptions/components/ProgressRing.vue',
           'src/features/subscriptions/components/QualityPolicy.vue',
+          'src/features/subscriptions/components/RefetchDialog.vue',
           'src/features/subscriptions/components/RunHistory.vue',
           'src/features/subscriptions/components/SearchPreview.vue',
           'src/features/subscriptions/components/SeasonEpisodePicker.vue',
