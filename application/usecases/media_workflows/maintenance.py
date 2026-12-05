@@ -41,6 +41,20 @@ def _operation_id(operation):
     return sha256(json.dumps([operation["operation"], _target_id(operation), operation.get("library_id")]).encode()).hexdigest()[:32]
 
 
+def _targets_step(operations: list, attempt_no: int) -> dict:
+    """maintenance_targets 准备完就收口：都准备好记完成；有目标没准备好记失败，重试只重新准备这些目标。
+
+    记完成以后 checkpoint_in 不再改写这一步，所以只在没有准备失败时记完成；
+    这时重试也不需要重新准备任何目标。
+    """
+    errors = [operation["prepare_error"] for operation in operations if operation.get("prepare_error")]
+    step = {"operations": operations, "attempt_no": attempt_no, "state": "failed" if errors else "confirmed"}
+    step.update(processed=len(operations) - len(errors), total=len(operations))
+    if errors:
+        step["error_code"] = errors[0]
+    return step
+
+
 def _failure_summary(completed: list, failed: list) -> str:
     """任务中心「需要处理」卡片上的原因：失败几项、是哪几项。"""
     names = "、".join(str(item["name"]) for item in failed[:3]) + ("等" if len(failed) > 3 else "")
@@ -233,7 +247,7 @@ class MaintenanceTasks:
         checkpoint = next((step["checkpoint"] for step in execution.job["steps"] if step["key"] == "maintenance_targets"), None)
         if checkpoint is None:
             operations = await self.adapter.prepare(definition.kind, args["targets"], job_id=execution.claim.job_id)
-            checkpoint = {"operations": operations, "attempt_no": execution.claim.attempt_no}
+            checkpoint = _targets_step(operations, execution.claim.attempt_no)
             await self.jobs.checkpoint(execution.claim, "maintenance_targets", checkpoint)
         elif checkpoint.get("attempt_no", 1) != execution.claim.attempt_no:
             failed_targets = {_target_id(operation) for operation in checkpoint["operations"] if operation.get("prepare_error")}
@@ -241,10 +255,8 @@ class MaintenanceTasks:
             existing = {_operation_id(operation) for operation in retained}
             targets = [target for target in args["targets"] if _target_id(target) in failed_targets]
             retried = await self.adapter.prepare(definition.kind, targets, job_id=execution.claim.job_id) if targets else []
-            checkpoint = {
-                "operations": retained + [operation for operation in retried if _operation_id(operation) not in existing],
-                "attempt_no": execution.claim.attempt_no,
-            }
+            operations = retained + [operation for operation in retried if _operation_id(operation) not in existing]
+            checkpoint = _targets_step(operations, execution.claim.attempt_no)
             await self.jobs.checkpoint(execution.claim, "maintenance_targets", checkpoint)
         return checkpoint
 

@@ -37,3 +37,44 @@ async def test_failed_and_partial_jobs_without_a_code_still_report_a_reason(tmp_
         assert history == {ids["failed"]: "JOB_FAILED", ids["partial_success"]: "JOB_PARTIAL_SUCCESS", ids["succeeded"]: None}
     finally:
         await store.close()
+
+
+async def test_finished_jobs_show_their_open_steps_closed_but_keep_stored_states(tmp_path):
+    store = await _store(tmp_path)
+    try:
+        outcomes = {"succeeded": "succeeded", "failed": "failed", "partial": "partial_success"}
+        ids = {}
+        for key in outcomes:
+            ids[(await store.create(command(key))).job_id] = key
+        for _ in outcomes:
+            claim = await store.claim("worker", 100, 1000)
+            await store.checkpoint(claim, "work", {"state": "running"})
+            await store.checkpoint(claim, "later", {"state": "pending"})
+            await store.checkpoint(claim, "done", {"state": "confirmed"})
+            await store.finish(claim, outcomes[ids[claim.job_id]], {})
+        shown = {"succeeded": "confirmed", "failed": "failed", "partial": "failed"}
+        for job_id, key in ids.items():
+            steps = {step["key"]: step["state"] for step in (await store.get(job_id))["steps"]}
+            assert steps == {"work": shown[key], "later": "skipped", "done": "confirmed"}, (key, steps)
+            # 存库的状态不动：重试时 checkpoint_in 和各处理程序按存库的状态决定要不要重做
+            stored = await store._db.fetchall("SELECT step_key,state FROM mw_job_steps WHERE job_id=?", (job_id,))
+            assert {row[0]: row[1] for row in stored} == {"work": "running", "later": "pending", "done": "confirmed"}
+    finally:
+        await store.close()
+
+
+def test_open_step_states_close_by_receipt_first_then_by_the_job_outcome():
+    from services.media_workflows.stores.job_views import closed_step_state
+
+    assert closed_step_state("running", "running", []) == "running"
+    assert closed_step_state("waiting", "waiting_review", ["rejected"]) == "waiting"
+    assert closed_step_state("unknown", "failed", []) == "unknown"
+    assert closed_step_state("running", "partial_success", ["confirmed"]) == "confirmed"
+    assert closed_step_state("running", "succeeded", ["confirmed", "rejected"]) == "failed"
+    assert closed_step_state("running", "succeeded", ["prepared"]) == "confirmed"
+    assert closed_step_state("waiting", "failed", []) == "failed"
+    assert closed_step_state("running", "cancelled", []) == "skipped"
+    assert closed_step_state("running", "cancelled", ["prepared"]) == "skipped"
+    assert closed_step_state("running", "cancelled", ["confirmed", "dispatched"]) == "unknown"
+    assert closed_step_state("waiting", "cancelled", ["unknown"]) == "unknown"
+    assert closed_step_state("pending", "succeeded", []) == "skipped"

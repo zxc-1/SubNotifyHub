@@ -7,11 +7,15 @@ from collections.abc import Collection
 from sqlite3 import Row
 
 from domain.media_workflows.errors import MediaWorkflowError
+from domain.media_workflows.states import TERMINAL_JOB_STATES
 from services.media_workflows.db import SqlTransaction
 from services.media_workflows.jobs.display import job_display
 from services.media_workflows.search.site_links import validated_site_entry
 from services.media_workflows.stores.events import clean_event_text, timestamp
 from services.media_workflows.stores.job_errors import public_error
+
+_OPEN_STEPS = frozenset({"pending", "running", "waiting"})
+_UNRESOLVED_RECEIPTS = frozenset({"dispatched", "unknown"})
 
 
 def _history_view(row: Row) -> dict:
@@ -62,14 +66,38 @@ async def job_progress_in(tx: SqlTransaction, job_ids: list[str]) -> dict[str, d
     return progress
 
 
-async def job_detail_in(tx: SqlTransaction, job_id: str) -> dict:
+def closed_step_state(step_state: str, job_state: str, receipt_states: list[str]) -> str:
+    """The state a step shows: once its job has finished, an open step closes by its operation receipts, else by the job outcome.
+
+    Only the view closes it. The stored state stays open: checkpoint_in never rewrites a confirmed step,
+    and handlers decide from stored states what a retry has to redo.
+    """
+    if step_state not in _OPEN_STEPS or job_state not in TERMINAL_JOB_STATES:
+        return step_state
+    if "rejected" in receipt_states:
+        return "failed"
+    if any(state in _UNRESOLVED_RECEIPTS for state in receipt_states):
+        # 取消的任务可以带着没核实的操作结束，这一步做没做成说不准
+        return "unknown"
+    if receipt_states and all(state == "confirmed" for state in receipt_states):
+        return "confirmed"
+    if step_state == "pending" or job_state == "cancelled":
+        return "skipped"
+    return "confirmed" if job_state == "succeeded" else "failed"
+
+
+async def job_detail_in(tx: SqlTransaction, job_id: str, job_state: str) -> dict:
     """Steps, current progress and attempts shown on a job's detail view."""
     steps = await tx.fetchall("SELECT * FROM mw_job_steps WHERE job_id=? ORDER BY ordinal", (job_id,))
+    receipts: dict[str, list[str]] = {}
+    if job_state in TERMINAL_JOB_STATES:
+        for row in await tx.fetchall("SELECT step_key,state FROM mw_operation_receipts WHERE job_id=?", (job_id,)):
+            receipts.setdefault(row["step_key"], []).append(row["state"])
     detail: dict = {
         "steps": [
             {
                 "key": step["step_key"],
-                "state": step["state"],
+                "state": closed_step_state(step["state"], job_state, receipts.get(step["step_key"], [])),
                 "processed": step["processed"],
                 "total": step["total"],
                 "error": {"code": step["error_code"]} if step["error_code"] else None,

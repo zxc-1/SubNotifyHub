@@ -627,3 +627,26 @@ async def test_failed_and_partial_maintenance_runs_report_the_reason_in_error(me
     history = (await client.get("/api/media/health")).json()["data"]["recent_history"]
     codes = {entry["job_id"]: entry["error_code"] for entry in history}
     assert codes[partial_id] == codes[failed_id] == "ACCOUNT_IDENTITY_CHANGED", history
+
+
+async def test_finished_maintenance_run_leaves_no_step_running(media_client):
+    """维护任务结束后 maintenance_targets 和每个 maintenance:<job>:<hash> 步骤都要收口，按操作回执分成完成 / 失败。"""
+    client = media_client
+    await _binding(client, "first")
+    await _binding(client, "second")
+    adapter = FakeMaintenance()
+    adapter.fail.add("first")
+    client.runtime.maintenance.adapter = adapter
+    task = await _create(client)
+    job_id = await _run(client, task)
+    assert await client.runtime.run_once(client.runtime.jobs.clock())
+    job = (await client.get("/api/media/jobs/" + job_id)).json()["data"]
+    assert job["state"] == "partial_success", job
+    steps = {step["key"]: step for step in job["steps"]}
+    assert steps["maintenance_targets"]["state"] == "confirmed", steps
+    assert (steps["maintenance_targets"]["processed"], steps["maintenance_targets"]["total"]) == (2, 2)
+    receipts = await client.runtime.db.fetchall("SELECT step_key,state FROM mw_operation_receipts WHERE job_id=?", (job_id,))
+    assert sorted(row[1] for row in receipts) == ["confirmed", "rejected"]
+    for key, receipt_state in receipts:
+        assert steps[key]["state"] == {"confirmed": "confirmed", "rejected": "failed"}[receipt_state], steps
+    assert all(step["state"] != "running" for step in job["steps"]), job["steps"]

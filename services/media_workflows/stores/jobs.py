@@ -1192,5 +1192,5 @@ class JobStore:
         result["effects"] = effects
         result["result"] = _public_result(outcome)
         if detail:
-            result.update(await job_detail_in(tx, job_id))
+            result.update(await job_detail_in(tx, job_id, state))
         return result
