@@ -103,7 +103,9 @@ async def _components(path, drive):
     registry = JobRegistry()
     registry.register("plan.build", builder.handle)
     registry.register("plan.execute", dispatcher.execute, control=dispatcher.control)
-    runner = JobRunner(jobs, registry, worker_id="test", lease_ms=1000, heartbeat_ms=100)
+    # 用的是真时钟：租约只给 1 秒的话，机器满载时进程停顿超过 1 秒、心跳来不及续，租约就过期，
+    # 已派出的网盘操作结果算不确定，任务停在 reconciling。这些用例不测租约过期，租约放长，心跳照旧 100 ms
+    runner = JobRunner(jobs, registry, worker_id="test", lease_ms=60_000, heartbeat_ms=100)
     return db, jobs, analyses, plans, runner, OrganizationCommands(analyses, jobs, requests), PlanCommands(plans, jobs, requests, dispatcher)
 
 
