@@ -7,7 +7,15 @@ from application.usecases.subscription_entrypoints import native_selected
 
 from .auth import MediaHelpLoginOutcome, not_a_login_failure_hint
 from .config import get_mediahelp_login_username, verify_forward_token
-from .login_guard import NOTIFY_INTERVAL_SEC, LoginAttempt, admit_login_attempt, get_login_guard, warn_if_locked
+from .login_guard import (
+    NOTIFY_INTERVAL_SEC,
+    LoginAttempt,
+    admit_login_attempt,
+    client_key,
+    get_login_guard,
+    rate_limited_response,
+    warn_if_locked,
+)
 from .notify_ctx import get_login_notify_ctx
 from .route_dependencies import ensure_enabled
 
@@ -27,8 +35,11 @@ async def _native_login(request: Request, form, routes_module) -> JSONResponse:
     if not isinstance(username, str) or not isinstance(password, str):
         return JSONResponse(routes_module._resp(False, "username or password empty", code="USERNAME_OR_PASSWORD_EMPTY"), status_code=422)
     try:
-        await native_bridge_auth.login(username, password, source_ip=request.client.host if request.client else "unknown")
+        await native_bridge_auth.login(username, password, source_ip=client_key(request), client_name="Forward")
     except HTTPException as exc:
+        if exc.status_code == 429:
+            # 和走 MediaHelp 时同一个限流回复：code LOGIN_RATE_LIMITED，带 Retry-After
+            return rate_limited_response(int((exc.headers or {}).get("Retry-After", "1")))
         return JSONResponse(
             routes_module._resp(False, exc.detail, code="NATIVE_BRIDGE_LOGIN_REJECTED"),
             status_code=exc.status_code,

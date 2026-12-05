@@ -68,7 +68,13 @@ class RexService:
             raise HTTPException(422, "username and password are required")
         if native_selected():
             await self.start()
-            record = await native_bridge_auth.login(username, password, source_ip=request.client.host if request.client else "unknown")
+            try:
+                record = await native_bridge_auth.login(username, password, source_ip=client_key(request), client_name="Rex")
+            except HTTPException as exc:
+                if exc.status_code != 429:
+                    raise
+                # 和走 MediaHelp 时同一个限流回复
+                return rex_reply(read_forward(rate_limited_response(int((exc.headers or {}).get("Retry-After", "1")))))
             binding = self.binding()
             if binding.backend != "native" or (binding.username, binding.base, binding.session_version) != (
                 record["username"],

@@ -366,6 +366,7 @@ async def test_forward_all_regular_seasons_does_not_imply_specials_and_can_remov
 
 @pytest.mark.asyncio
 async def test_forward_and_rex_login_share_native_failure_window_and_initial_password_guard(native_env, monkeypatch):
+    from forward_bridge.login_guard import reset_login_guard
     from forward_bridge.native_auth import NativeBridgeAuth
     from forward_bridge.routes_auth import auth_router
     from rex_bridge.auth import RexSessions
@@ -375,7 +376,9 @@ async def test_forward_and_rex_login_share_native_failure_window_and_initial_pas
 
     _, _, settings = native_env
     now = 10
-    auth = NativeBridgeAuth(clock=lambda: now)
+    # 原生登录和走 MediaHelp 的测试登录共用 forward_bridge.login_guard：同一来源 IP 10 分钟内失败 5 次就锁
+    reset_login_guard(clock=lambda: now, scheduler=lambda _delay, _callback: True)
+    auth = NativeBridgeAuth()
     monkeypatch.setattr("forward_bridge.native_auth.native_bridge_auth", auth)
     monkeypatch.setattr("rex_bridge.service.native_bridge_auth", auth)
     forward, rex = FastAPI(), FastAPI()
@@ -396,13 +399,44 @@ async def test_forward_and_rex_login_share_native_failure_window_and_initial_pas
         httpx.AsyncClient(transport=httpx.ASGITransport(app=forward), base_url="http://forward.test", headers={"X-Forward-Token": "fixture-forward"}) as f,
         httpx.AsyncClient(transport=httpx.ASGITransport(app=rex), base_url="http://rex.test") as r,
     ):
-        for client in (f, r) * 5:
+        for client in (f, r, f, r, f):
             assert (await client.post(path, data={**valid, "password": "wrong"})).status_code == 401
         for client in (f, r):
             limited = await client.post(path, data=valid)
-            assert limited.status_code == 429 and limited.headers["retry-after"] == "300"
-        now += 301
+            assert limited.status_code == 429 and limited.headers["retry-after"] == "600", limited.text
+        assert (limited.json()["success"], limited.json()["code"]) == (False, "LOGIN_RATE_LIMITED")
+        forward_limited = await f.post(path, data=valid)
+        assert (forward_limited.status_code, forward_limited.json()["code"]) == (429, "LOGIN_RATE_LIMITED")
+        now += 601
         save_admin_credentials("local", hash_password("fixture-password"), settings=settings, must_change_password=True)
         for client in (f, r):
             denied = await client.post(path, data=valid)
             assert denied.status_code == 403 and "access_token" not in denied.json()
+
+
+@pytest.mark.asyncio
+async def test_native_forward_login_behind_a_trusted_proxy_counts_failures_per_forwarded_client(native_env, monkeypatch):
+    """部署在可信反向代理后面时，原生登录按 X-Forwarded-For 里的客户端 IP 计数：一个人输错锁不住别人。"""
+    from forward_bridge.login_guard import reset_login_guard
+    from forward_bridge.native_auth import NativeBridgeAuth
+    from forward_bridge.routes_auth import auth_router
+
+    _, _, settings = native_env
+    monkeypatch.setattr(settings, "WEBHOOK_TRUST_PROXY_HEADERS", True, raising=False)
+    monkeypatch.setattr(settings, "WEBHOOK_TRUSTED_PROXY_IPS", ["127.0.0.1"], raising=False)
+    # 来源 IP 由 core.webhook_security.get_remote_ip 解析，它读 settings.runtime 的设置
+    monkeypatch.setattr("core.webhook_security.get_settings", lambda: settings)
+    reset_login_guard(clock=lambda: 10.0, scheduler=lambda _delay, _callback: True)
+    monkeypatch.setattr("forward_bridge.native_auth.native_bridge_auth", NativeBridgeAuth())
+    forward = FastAPI()
+    forward.include_router(auth_router)
+    path = "/api/v1/login/access-token"
+    valid = {"username": "local", "password": "fixture-password"}
+    transport = httpx.ASGITransport(app=forward, client=("127.0.0.1", 40000))
+    async with httpx.AsyncClient(transport=transport, base_url="http://forward.test", headers={"X-Forward-Token": "fixture-forward"}) as client:
+        guessing = {"X-Forwarded-For": "203.0.113.5"}
+        for _ in range(5):
+            assert (await client.post(path, data={**valid, "password": "wrong"}, headers=guessing)).status_code == 401
+        assert (await client.post(path, data=valid, headers=guessing)).status_code == 429
+        other = await client.post(path, data=valid, headers={"X-Forwarded-For": "203.0.113.6"})
+        assert other.status_code == 200 and other.json()["ok"] is True
