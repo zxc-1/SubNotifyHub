@@ -385,7 +385,7 @@ onBeforeUnmount(reset)
       </div>
 
       <p v-if="tab === 'search' && searchError" class="nsd-error" role="alert">
-        没搜到：{{ describeMediaError(searchError).message }}
+        搜索失败：{{ describeMediaError(searchError).message }}
       </p>
       <p v-if="tab === 'discover' && discoverError" class="nsd-error" role="alert">
         热门没读到：{{ describeMediaError(discoverError).message }}

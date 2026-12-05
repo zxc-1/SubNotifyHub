@@ -247,6 +247,21 @@ describe('新建订阅抽屉', () => {
     expect(v.find('[data-test="submit-error"]').text()).toContain('填写的内容不符合要求')
   })
 
+  it('搜索出错（如 TMDB 没配置）写「搜索失败」和原因，不和「没搜到」混在一起；再搜一次成功就收掉', async () => {
+    // 对临时库真后端：没配 TMDB 时 /catalog/search 回 502 UPSTREAM_ERROR（integrations/media_workflows/tmdb.py）
+    api.catalogSearch.mockRejectedValueOnce(
+      new ApiError('TMDB 未返回可核验的结果', 502, 'UPSTREAM_ERROR'),
+    )
+    const w = await open()
+    await search(w, '绝命毒师')
+    const alert = w.find('[role="alert"]')
+    expect(alert.text()).toBe('搜索失败：TMDB 未返回可核验的结果')
+    expect(w.text()).not.toContain('没搜到')
+    await search(w, '绝命毒师')
+    expect(w.find('[role="alert"]').exists()).toBe(false)
+    expect(w.find('[data-work="tv:1396"]').exists()).toBe(true)
+  })
+
   it('结果未知：提示没收到结果，可以再点一次', async () => {
     const intent = createIntent({ method: 'POST', path: '/x', description: '新建订阅：绝命毒师' })
     store.create.mockRejectedValueOnce(new WriteOutcomeUnknownError(intent, new Error('断网')))
