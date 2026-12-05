@@ -6,6 +6,7 @@ import {
   jobTitle,
   kindLabel,
   resultStages,
+  stepState,
 } from '@/features/media/jobPresentation'
 import type { JobView } from '@/types/media'
 
@@ -87,6 +88,26 @@ describe('jobState / jobLane', () => {
   it('有待核实项的核实中任务归到需要处理', () => {
     const effects = { verified_files: 1, committed_artifacts: 0, unknown_operations: 2 }
     expect(jobLane(job({ state: 'reconciling', effects }))).toBe('attention')
+  })
+})
+
+describe('stepState', () => {
+  it('步骤用后端自己的一套状态（完成是 confirmed，不是 succeeded），每个都写中文', () => {
+    const view = (state: string) => {
+      const { label, tone } = stepState(state)
+      return `${label}/${tone}`
+    }
+    expect(view('pending')).toBe('未开始/neutral')
+    expect(view('running')).toBe('进行中/info')
+    expect(view('waiting')).toBe('等待中/info')
+    expect(view('confirmed')).toBe('完成/success')
+    expect(view('failed')).toBe('失败/danger')
+    expect(view('skipped')).toBe('已跳过/neutral')
+    expect(view('unknown')).toBe('结果待核实/warning')
+  })
+
+  it('没见过的步骤状态原样显示，标成未知', () => {
+    expect(stepState('paused')).toEqual({ label: 'paused', tone: 'neutral', unknown: true })
   })
 })
 

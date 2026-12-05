@@ -61,8 +61,9 @@ function event(overrides: Partial<EventView> = {}): EventView {
 function detail(overrides: Partial<JobView> = {}): JobView {
   return makeJob({
     job_id: 'j',
+    // 步骤状态是后端 stores/jobs.py 的 _STEPS：完成是 confirmed
     steps: [
-      { key: 'scan', state: 'succeeded', processed: 3, total: 3, error: null },
+      { key: 'scan', state: 'confirmed', processed: 3, total: 3, error: null },
       { key: 'transfer', state: 'running', processed: 1, total: 4, error: null },
     ],
     actions: { cancel: true, retry: false, resume: false, reprioritize: false },
@@ -124,6 +125,28 @@ describe('任务详情抽屉', () => {
     await w.find('[data-job-action="retry"]').trigger('click')
     await flushPromises()
     expect(toast.success).toHaveBeenCalledWith('重试任务：已重新排队', undefined)
+  })
+
+  it('步骤状态写中文：完成、未开始、已跳过、结果待核实，不露出 confirmed 这类原文', async () => {
+    const w = await open(
+      detail({
+        steps: [
+          { key: 'scan', state: 'confirmed', processed: 3, total: 3, error: null },
+          { key: 'transfer', state: 'pending', processed: null, total: null, error: null },
+          { key: 'notify', state: 'skipped', processed: null, total: null, error: null },
+          { key: 'refresh', state: 'unknown', processed: null, total: null, error: null },
+        ],
+      }),
+    )
+    const row = (key: string) => w.find(`[data-step="${key}"]`).text()
+    expect(row('scan')).toContain('完成')
+    expect(row('transfer')).toContain('未开始')
+    expect(row('notify')).toContain('已跳过')
+    expect(row('refresh')).toContain('结果待核实')
+    const steps = w.find('.jd-steps').text()
+    for (const raw of ['confirmed', 'pending', 'skipped', 'unknown'])
+      expect(steps).not.toContain(raw)
+    expect(w.find('[data-step="scan"] .m-job-status').classes()).toContain('is-success')
   })
 
   it('取消以后重读详情', async () => {
@@ -287,7 +310,7 @@ describe('任务详情抽屉', () => {
       detail({
         state: 'partial_success',
         steps: [
-          { key: 'scan', state: 'succeeded', processed: 3, total: 3, error: null },
+          { key: 'scan', state: 'confirmed', processed: 3, total: 3, error: null },
           {
             key: 'transfer',
             state: 'failed',
@@ -296,16 +319,22 @@ describe('任务详情抽屉', () => {
             error: { code: 'QUOTA_EXCEEDED' },
           },
           { key: 'notify', state: 'skipped', processed: null, total: null, error: null },
+          { key: 'refresh', state: 'unknown', processed: null, total: null, error: null },
         ],
       }),
     )
     const box = w.find('[data-test="partial-summary"]')
-    expect(box.find('[data-group="done"]').text()).toContain('scan')
+    const done = box.find('[data-group="done"]').text()
+    expect(done).toContain('scan')
     const failed = box.find('[data-group="failed"]').text()
     expect(failed).toContain('transfer')
     expect(failed).toContain('7 / 16')
     expect(failed).toContain('QUOTA_EXCEEDED')
+    expect(failed).not.toContain('scan')
     expect(box.find('[data-group="skipped"]').text()).toContain('notify')
+    // 结果待核实的步骤可能已经做完，不归到「没完成」
+    expect(box.find('[data-group="unknown"]').text()).toContain('refresh')
+    expect(failed).not.toContain('refresh')
   })
 
   it('部分完成但后端没给步骤时写明没有逐项明细；不是部分完成不显示这块', async () => {

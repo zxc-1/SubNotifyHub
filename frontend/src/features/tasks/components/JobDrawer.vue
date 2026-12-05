@@ -19,7 +19,14 @@ import LoadMore from '@/features/media/components/LoadMore.vue'
 import ResultStrip from '@/features/media/components/ResultStrip.vue'
 import UnknownOutcome from '@/features/media/components/UnknownOutcome.vue'
 import { toastReceipt, type ReceiptAction } from '@/features/media/receipt'
-import { jobProgressText, jobState, jobTitle, kindLabel } from '@/features/media/jobPresentation'
+import {
+  jobProgressText,
+  jobState,
+  jobTitle,
+  kindLabel,
+  stepState,
+  type StepStateView,
+} from '@/features/media/jobPresentation'
 import type { DeliverySummary, EventView, JobView, ReceiptView } from '@/types/media'
 import { formatDateTime } from '@/utils/format'
 import { useTasksApi } from '../api'
@@ -272,6 +279,7 @@ function dismiss(): void {
 interface StepRow {
   key: string
   state: string
+  view: StepStateView
   progress: string | null
   error: string | null
 }
@@ -280,9 +288,11 @@ const steps = computed<StepRow[]>(() =>
     const processed = typeof step.processed === 'number' ? step.processed : null
     const total = typeof step.total === 'number' ? step.total : null
     const error = step.error as { code?: unknown } | null | undefined
+    const state = String(step.state ?? '')
     return {
       key: String(step.key ?? ''),
-      state: String(step.state ?? ''),
+      state,
+      view: stepState(state),
       progress:
         processed === null ? null : total === null ? `${processed}` : `${processed} / ${total}`,
       error: typeof error?.code === 'string' ? error.code : null,
@@ -290,21 +300,24 @@ const steps = computed<StepRow[]>(() =>
   }),
 )
 
-// 部分完成要同时列出完成和没完成的（API 规格 §5）；后端只给到步骤粒度，就按步骤分组
-type StepGroup = 'done' | 'failed' | 'skipped'
+// 部分完成要同时列出完成和没完成的（API 规格 §5）；后端只给到步骤粒度，就按步骤分组。
+// 结果待核实的步骤可能已经做完，单独一组，不算进「没完成」。
+type StepGroup = 'done' | 'failed' | 'unknown' | 'skipped'
 const STEP_GROUP_LABELS: Record<StepGroup, string> = {
   done: '已完成',
   failed: '没完成',
+  unknown: '待核实',
   skipped: '已跳过',
+}
+const STEP_GROUPS: Record<string, StepGroup> = {
+  confirmed: 'done',
+  unknown: 'unknown',
+  skipped: 'skipped',
 }
 const partialGroups = computed(() => {
   if (job.value?.state !== 'partial_success') return null
-  const groups: Record<StepGroup, StepRow[]> = { done: [], failed: [], skipped: [] }
-  for (const step of steps.value) {
-    const group: StepGroup =
-      step.state === 'succeeded' ? 'done' : step.state === 'skipped' ? 'skipped' : 'failed'
-    groups[group].push(step)
-  }
+  const groups: Record<StepGroup, StepRow[]> = { done: [], failed: [], unknown: [], skipped: [] }
+  for (const step of steps.value) groups[STEP_GROUPS[step.state] ?? 'failed'].push(step)
   return (Object.keys(groups) as StepGroup[])
     .filter((key) => groups[key].length > 0)
     .map((key) => ({ key, label: STEP_GROUP_LABELS[key], steps: groups[key] }))
@@ -451,7 +464,12 @@ async function copyTrace(text: string): Promise<void> {
         <ol class="jd-steps">
           <li v-for="step in steps" :key="step.key" :data-step="step.key">
             <span class="jd-step-key">{{ step.key }}</span>
-            <JobStatus :state="step.state" :progress="step.progress" />
+            <JobStatus
+              :state="step.state"
+              :label="step.view.label"
+              :tone="step.view.tone"
+              :progress="step.progress"
+            />
             <code v-if="step.error" class="jd-code">{{ step.error }}</code>
           </li>
         </ol>
@@ -745,6 +763,9 @@ async function copyTrace(text: string): Promise<void> {
 }
 .jd-partial-groups .is-failed dt {
   color: var(--state-error);
+}
+.jd-partial-groups .is-unknown dt {
+  color: var(--state-warning);
 }
 .jd-partial-step {
   display: inline-flex;

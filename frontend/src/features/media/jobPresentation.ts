@@ -73,6 +73,23 @@ export function jobState(state: string): JobStateView {
   return STATES[state] ?? { label: state, lane: 'attention', tone: 'neutral', unknown: true }
 }
 
+export type StepStateView = Pick<JobStateView, 'label' | 'tone' | 'unknown'>
+
+/** 步骤（`steps[].state`）用后端 stores/jobs.py `_STEPS` 那一套，和任务状态不同：做完是 confirmed */
+const STEP_STATES: Record<string, StepStateView> = {
+  pending: { label: '未开始', tone: 'neutral' },
+  running: { label: '进行中', tone: 'info' },
+  waiting: { label: '等待中', tone: 'info' },
+  confirmed: { label: '完成', tone: 'success' },
+  failed: { label: '失败', tone: 'danger' },
+  skipped: { label: '已跳过', tone: 'neutral' },
+  unknown: { label: '结果待核实', tone: 'warning' },
+}
+
+export function stepState(state: string): StepStateView {
+  return STEP_STATES[state] ?? { label: state, tone: 'neutral', unknown: true }
+}
+
 export function isTerminal(state: string): boolean {
   return TERMINAL.has(state)
 }
