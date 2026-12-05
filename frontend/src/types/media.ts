@@ -52,6 +52,29 @@ export type TaskEngine = 'media' | 'rapid' | 'dedup'
 export type SubscriptionView = Schemas['SubscriptionView']
 export type SubscriptionPage = Schemas['LivePage_SubscriptionView_']
 export type SubscriptionCreate = Schemas['SubscriptionCreate']
+/**
+ * 新建订阅的请求体。生成器把带默认值的字段都标成了必填（响应里确实总有），请求体不能照搬：
+ * 策略里显式给出的字段就不再跟随全局默认，所以除了作品本身，字段一律可以不传；策略分组给 null
+ * 表示切回跟随默认（后端 _definition_policy）。
+ */
+export type SubscriptionCreateBody = Pick<SubscriptionCreate, 'media_type' | 'tmdb_id' | 'title'> &
+  Partial<
+    Pick<
+      SubscriptionCreate,
+      | 'display_name'
+      | 'target'
+      | 'variant'
+      | 'selection'
+      | 'schedule'
+      | 'lifecycle'
+      | 'strm_profile_id'
+      | 'run_immediately'
+    >
+  > & { policy?: PolicyChanges }
+/** 订阅策略的改动：只放用户改过的分组；null 表示这一组切回跟随默认 */
+export type PolicyChanges = {
+  [K in keyof SubscriptionPolicyInput]?: SubscriptionPolicyInput[K] | null
+}
 export type SubscriptionPatch = Schemas['Patch']
 export type SubscriptionCreateResult = Schemas['CreateResult']
 export type SubscriptionPolicyInput = Schemas['SubscriptionPolicy-Input']
@@ -67,6 +90,8 @@ export type SubscriptionTargetInput = Schemas['SubscriptionTargetInput']
 export type SubscriptionDefaultsView = Schemas['SubscriptionDefaultsView']
 export type SubscriptionItemView = Schemas['SubscriptionItemView']
 export type SubscriptionItemPage = Schemas['Page_SubscriptionItemView_']
+/** /subscriptions/{id}/runs：订阅的运行记录（任务），不带 event_cursor */
+export type SubscriptionRunPage = Schemas['Page_JobView_']
 export type ManualSourcesView = Schemas['ManualSourcesView']
 export type ManualSourceView = Schemas['ManualSourceView']
 export type ManualSourceChange = Schemas['ManualSourceChange']
