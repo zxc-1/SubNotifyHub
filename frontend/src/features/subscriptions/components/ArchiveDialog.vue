@@ -9,11 +9,9 @@
 import { computed, reactive, ref, watch } from 'vue'
 import Modal from '@/components/Modal.vue'
 import { AbortError, ApiError } from '@/api/errors'
-import { providerLabel } from '@/api/media/directories'
 import { describeMediaError } from '@/api/media/errors'
 import { WriteOutcomeUnknownError } from '@/api/media/request'
 import UnknownOutcome from '@/features/media/components/UnknownOutcome.vue'
-import { useMediaCapabilities } from '@/stores/mediaCapabilities'
 import type {
   CleanupPreview,
   ReceiptView,
@@ -28,7 +26,12 @@ import { liveRun, subscriptionTitle } from '../subscriptionView'
 
 type Flags = { cloud: boolean; strm: boolean }
 
-const props = defineProps<{ open: boolean; sub: SubscriptionView }>()
+const props = defineProps<{
+  open: boolean
+  sub: SubscriptionView
+  /** 账号显示名（页面读了 cloud-accounts，和「存到」一致） */
+  accountLabel: (bindingId: string) => string
+}>()
 const emit = defineEmits<{
   close: []
   archived: [sub: SubscriptionView]
@@ -38,7 +41,6 @@ const emit = defineEmits<{
 
 const api = useSubscriptionsApi()
 const store = useSubscriptionsStore()
-const caps = useMediaCapabilities()
 
 /** 打开时就已归档：只做清理。打开时定下来，归档成功后 sub 变成已归档也不换界面 */
 const isArchived = ref(props.sub.lifecycle === 'archived')
@@ -108,10 +110,6 @@ const archiveLabel = computed(() => {
   return auto.value.cloud || auto.value.strm ? '归档并按默认设置删除' : '归档'
 })
 
-function bindingLabel(id: string): string {
-  const binding = caps.data?.target_bindings.find((b) => b.binding_id === id)
-  return binding ? `${providerLabel(binding.provider_id)} · ${binding.account_hint || id}` : id
-}
 const groups = computed(() => groupCleanup(preview.value?.actions ?? []))
 const autoGroups = computed(() => groupCleanup(autoPreview.value?.actions ?? []))
 
@@ -248,7 +246,7 @@ function openLatest(): void {
             <div v-if="autoPreview" class="ad-list" data-test="auto-list">
               <p v-if="autoGroups.length === 0" class="ad-muted">现在没有要删的。</p>
               <section v-for="g in autoGroups" :key="g.bindingId" class="ad-group">
-                <h4 class="ad-account">{{ bindingLabel(g.bindingId) }}</h4>
+                <h4 class="ad-account">{{ accountLabel(g.bindingId) }}</h4>
                 <ul class="ad-items">
                   <li v-for="f in g.cloud" :key="`c-${f.name}-${f.path}`">
                     {{ f.name }} · {{ formatBytes(f.size) }}
@@ -307,7 +305,7 @@ function openLatest(): void {
               class="ad-group"
               :data-binding="g.bindingId"
             >
-              <h4 class="ad-account">{{ bindingLabel(g.bindingId) }}</h4>
+              <h4 class="ad-account">{{ accountLabel(g.bindingId) }}</h4>
               <p v-if="g.cloud.length > 0" class="ad-muted">
                 网盘文件 {{ g.cloud.length }} 个，共 {{ formatBytes(g.cloudBytes) }}
               </p>

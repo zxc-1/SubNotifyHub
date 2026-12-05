@@ -1,31 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, defineStore, setActivePinia } from 'pinia'
-import { reactive, toRefs } from 'vue'
+import { reactive } from 'vue'
 import type { WriteIntent } from '@/api/media/request'
 import type { SubscriptionView } from '@/types/media'
-import { makeCapabilities } from '../../../fixtures/media/jobs'
 import {
   makeCleanupPreview,
   makeDefaults,
   makeSubscription,
 } from '../../../fixtures/media/subscriptions'
-
-const caps = reactive({
-  data: makeCapabilities({
-    target_bindings: [
-      {
-        binding_id: 'binding_115',
-        provider_id: 'pan115',
-        account_hint: '主号',
-        state: 'verified',
-        credential_revision: 1,
-      },
-    ],
-  }),
-})
-const useFakeCaps = defineStore('caps-archive-test', () => ({ ...toRefs(caps) }))
-vi.mock('@/stores/mediaCapabilities', () => ({ useMediaCapabilities: () => useFakeCaps() }))
 
 const intents = reactive(new Map<string, WriteIntent>())
 const subs = {
@@ -74,7 +57,8 @@ const actions = [
 function mountDialog(sub: SubscriptionView = makeSubscription()) {
   return mount(ArchiveDialog, {
     attachTo: document.body,
-    props: { open: true, sub },
+    // 账号名由页面读 cloud-accounts 后传进来（useAccountLabels），这里只管照着写
+    props: { open: true, sub, accountLabel: (id: string) => `账号名:${id}` },
     global: { stubs: { teleport: true } },
   })
 }
@@ -117,7 +101,7 @@ describe('归档', () => {
     expect(subs.previewCleanup).toHaveBeenCalledWith(archived, { cloud: true, strm: true })
     expect(w.emitted('close')).toBeUndefined()
     const group = w.find('[data-binding="binding_115"]')
-    expect(group.text()).toContain('115 · 主号')
+    expect(group.find('.ad-account').text()).toBe('账号名:binding_115')
     expect(group.text()).toContain('S01E01.mkv')
     expect(group.text()).toContain('/剧集/绝命毒师/S01E01.mkv')
     expect(group.text()).toContain('1.40 GB')

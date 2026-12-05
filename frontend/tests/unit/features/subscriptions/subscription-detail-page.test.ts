@@ -8,6 +8,7 @@ import type { SubscriptionView } from '@/types/media'
 import { makeCapabilities } from '../../../fixtures/media/jobs'
 import {
   makeCatalogTitle,
+  makeCloudAccount,
   makeItem,
   makeMovieSubscription,
   makeSubscription,
@@ -27,7 +28,8 @@ const caps = reactive({
       {
         binding_id: 'binding_115',
         provider_id: 'pan115',
-        account_hint: '主号',
+        // 后端的 account_hint 是「provider_id · 绑定 ID 后 6 位」，账号名在 cloud-accounts 里
+        account_hint: 'pan115 · 9f3c2a',
         state: 'verified',
         credential_revision: 1,
       },
@@ -75,6 +77,13 @@ vi.mock('@/features/subscriptions/store', async () => {
 
 const api = { items: vi.fn(), catalogTitle: vi.fn() }
 vi.mock('@/features/subscriptions/api', () => ({ useSubscriptionsApi: () => api }))
+
+const dirs = { cloudAccounts: vi.fn() }
+vi.mock('@/api/media/directories', async () => {
+  const actual =
+    await vi.importActual<typeof import('@/api/media/directories')>('@/api/media/directories')
+  return { ...actual, useMediaDirectoriesApi: () => dirs }
+})
 
 const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn(), warn: vi.fn() }
 vi.mock('@/composables/useToast', () => ({ useToast: () => toast }))
@@ -132,10 +141,10 @@ async function mountPage(url = '/admin/subscriptions/sub_1') {
             '<div v-if="open" data-test="refetch">{{ seasons.join(",") }}<button data-test="refetch-done" @click="$emit(\'done\', { job_id: \'job_r\', state: \'queued\', attempt_no: 1, revision: 1, created: true })" /></div>',
         },
         ArchiveDialog: {
-          props: ['open', 'sub'],
+          props: ['open', 'sub', 'accountLabel'],
           emits: ['close', 'archived', 'cleaned', 'openJob'],
           template:
-            "<div v-if=\"open\" data-test=\"archive\">{{ sub.lifecycle }}<button data-test=\"archive-done\" @click=\"$emit('archived', { ...sub, lifecycle: 'archived' }); $emit('close')\" /><button data-test=\"cleanup-done\" @click=\"$emit('cleaned', { job_id: 'job_c', state: 'queued', attempt_no: 1, revision: 1, created: true }); $emit('close')\" /><button data-test=\"archive-job\" @click=\"$emit('openJob', 'job_7')\" /></div>",
+            "<div v-if=\"open\" data-test=\"archive\" :data-account=\"accountLabel('binding_115')\">{{ sub.lifecycle }}<button data-test=\"archive-done\" @click=\"$emit('archived', { ...sub, lifecycle: 'archived' }); $emit('close')\" /><button data-test=\"cleanup-done\" @click=\"$emit('cleaned', { job_id: 'job_c', state: 'queued', attempt_no: 1, revision: 1, created: true }); $emit('close')\" /><button data-test=\"archive-job\" @click=\"$emit('openJob', 'job_7')\" /></div>",
         },
         EditSubscription: {
           props: ['sub', 'readOnly'],
@@ -174,6 +183,7 @@ describe('订阅详情页', () => {
       .mockResolvedValueOnce({ items: [makeItem({ episode: 1 })], next_cursor: 'c2', total: null })
       .mockResolvedValue({ items: [makeItem({ episode: 2 })], next_cursor: null, total: null })
     api.catalogTitle.mockResolvedValue(makeCatalogTitle())
+    dirs.cloudAccounts.mockResolvedValue([makeCloudAccount({ name: '主账号' })])
   })
   afterEach(() => {
     wrapper?.unmount()
@@ -192,7 +202,18 @@ describe('订阅详情页', () => {
     expect(api.catalogTitle).toHaveBeenCalledWith('tv', 1396, expect.any(AbortSignal))
     // 第 1 季 TMDB 有 7 集
     expect(w.findAll('[data-cell^="1-"]')).toHaveLength(7)
-    expect(w.find('[data-fact="target"]').text()).toContain('115 · 主号')
+    // 账号写名字，同目录选择器
+    expect(w.find('[data-fact="target"]').text()).toContain('115 · 主账号')
+    expect(w.find('[data-fact="target"]').text()).not.toContain('pan115')
+  })
+
+  it('账号名没读到时写网盘和绑定尾号，不写成「115 · pan115 · …」', async () => {
+    dirs.cloudAccounts.mockReset()
+    dirs.cloudAccounts.mockRejectedValue(new Error('断网'))
+    const w = await mountPage()
+    const target = w.find('[data-fact="target"]').text()
+    expect(target).toContain('115 · 9f3c2a')
+    expect(target).not.toContain('pan115')
   })
 
   it('订阅不存在时写明并给回列表的链接；读失败给重试', async () => {
@@ -426,6 +447,8 @@ describe('订阅详情页', () => {
     const w = await mountPage()
     await w.find('[data-action="archive"]').trigger('click')
     expect(w.find('[data-test="archive"]').text()).toBe('active')
+    // 清理分组的账号名和「存到」同一个来源
+    expect(w.find('[data-test="archive"]').attributes('data-account')).toBe('115 · 主账号')
     await w.find('[data-test="archive-done"]').trigger('click')
     await flushPromises()
     expect(toast.success).toHaveBeenLastCalledWith('已归档：不再运行，以后新建同一部作品会恢复它')

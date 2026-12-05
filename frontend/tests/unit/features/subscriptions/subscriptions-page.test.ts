@@ -5,7 +5,11 @@ import { reactive, ref, toRefs } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import type { SubscriptionView } from '@/types/media'
 import { makeCapabilities } from '../../../fixtures/media/jobs'
-import { makeMovieSubscription, makeSubscription } from '../../../fixtures/media/subscriptions'
+import {
+  makeCloudAccount,
+  makeMovieSubscription,
+  makeSubscription,
+} from '../../../fixtures/media/subscriptions'
 
 vi.mock('@/features/media/useMediaActivity', () => ({
   useMediaActivity: () => ({ rapid: ref(false), refresh: vi.fn().mockResolvedValue(undefined) }),
@@ -21,14 +25,15 @@ const caps = reactive({
       {
         binding_id: 'binding_115',
         provider_id: 'pan115',
-        account_hint: '主号',
+        // 后端的 account_hint 是「provider_id · 绑定 ID 后 6 位」，账号名在 cloud-accounts 里
+        account_hint: 'pan115 · 9f3c2a',
         state: 'verified',
         credential_revision: 1,
       },
       {
         binding_id: 'binding_q',
         provider_id: 'quark',
-        account_hint: null,
+        account_hint: 'quark · 7d1e0b',
         state: 'verified',
         credential_revision: 1,
       },
@@ -89,6 +94,13 @@ const confirm = vi.fn()
 vi.mock('@/composables/useConfirm', () => ({ useConfirm: () => ({ confirm }) }))
 const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn(), warn: vi.fn() }
 vi.mock('@/composables/useToast', () => ({ useToast: () => toast }))
+
+const dirs = { cloudAccounts: vi.fn() }
+vi.mock('@/api/media/directories', async () => {
+  const actual =
+    await vi.importActual<typeof import('@/api/media/directories')>('@/api/media/directories')
+  return { ...actual, useMediaDirectoriesApi: () => dirs }
+})
 
 const { default: SubscriptionsPage } =
   await import('@/features/subscriptions/SubscriptionsPage.vue')
@@ -158,6 +170,8 @@ describe('订阅列表页', () => {
       listError: null,
     })
     subsState.streamState.degraded = false
+    // 夸克那个账号已经删了：cloud-accounts 里没有，绑定还在
+    dirs.cloudAccounts.mockResolvedValue([makeCloudAccount({ name: '主账号' })])
   })
   afterEach(() => {
     wrapper?.unmount()
@@ -207,8 +221,8 @@ describe('订阅列表页', () => {
     const account = w.find<HTMLSelectElement>('select[data-filter="binding"]')
     expect(account.findAll('option').map((o) => o.text())).toEqual([
       '全部账号',
-      '115 · 主号',
-      '夸克 · binding_q',
+      '115 · 主账号',
+      '夸克 · 7d1e0b',
     ])
     await account.setValue('binding_q')
     expect(subs.setFilters).toHaveBeenLastCalledWith({ binding_id: 'binding_q' })

@@ -13,7 +13,6 @@ import Icon from '@/components/Icon.vue'
 import LoadingCard from '@/components/LoadingCard.vue'
 import { AbortError } from '@/api/errors'
 import { codeTitle, describeMediaError } from '@/api/media/errors'
-import { providerLabel } from '@/api/media/directories'
 import { WriteOutcomeUnknownError } from '@/api/media/request'
 import { useConfirm } from '@/composables/useConfirm'
 import { useToast } from '@/composables/useToast'
@@ -29,6 +28,7 @@ import NewSubscriptionDrawer from './components/NewSubscriptionDrawer.vue'
 import SubscriptionCard from './components/SubscriptionCard.vue'
 import { BATCH_LIMIT, EMPTY_FILTERS, useSubscriptionsStore, type ListFilters } from './store'
 import { batchEditSummary, subscriptionTitle, type BatchFailure } from './subscriptionView'
+import { useAccountLabels } from './useAccountLabels'
 import './subscriptions.css'
 
 const TITLE_DEBOUNCE_MS = 300
@@ -75,10 +75,11 @@ const PROGRESS: Array<{ value: ListFilters['progress']; label: string }> = [
   { value: 'complete', label: '已追齐' },
 ]
 
+const accountLabel = useAccountLabels()
 const bindings = computed(() =>
   (caps.data?.target_bindings ?? []).map((b) => ({
     value: b.binding_id,
-    label: `${providerLabel(b.provider_id)} · ${b.account_hint || b.binding_id}`,
+    label: accountLabel(b.binding_id),
   })),
 )
 const filtered = computed(() =>

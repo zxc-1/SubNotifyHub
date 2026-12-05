@@ -2,7 +2,7 @@
 // 后端：admin/routes_media_cloud_accounts.py、routes_media_directories.py，挂在 /api/media。
 import type { ApiClient } from '@/api/client'
 import { useApi } from '@/composables/useApi'
-import type { CloudAccountView, DirPage } from '@/types/media'
+import type { BindingView, CloudAccountView, DirPage } from '@/types/media'
 import { MEDIA_API } from './system'
 
 export interface DirectoriesQuery {
@@ -30,6 +30,27 @@ const PROVIDERS: Record<string, string> = {
 /** 网盘的中文名；没见过的原样显示 */
 export function providerLabel(provider: string): string {
   return PROVIDERS[provider] ?? provider
+}
+
+/**
+ * 网盘账号怎么显示：和目录选择器一样写「网盘 · 账号名」，账号名来自 cloud-accounts。
+ * 没有账号名（账号列表没读到、账号已经删了）时用 capabilities 里的绑定：后端的 account_hint 是
+ * 「provider_id · 绑定 ID 后 6 位」（services/media_workflows/stores/library.py），去掉重复的网盘；
+ * 都没有就原样写绑定 ID。
+ */
+export function bindingLabel(
+  bindingId: string,
+  accounts: readonly CloudAccountView[],
+  bindings: readonly BindingView[] = [],
+): string {
+  const account = accounts.find((a) => a.binding_id === bindingId)
+  if (account) return `${providerLabel(account.provider_id)} · ${account.name}`
+  const binding = bindings.find((b) => b.binding_id === bindingId)
+  if (!binding) return bindingId
+  const prefix = `${binding.provider_id} · `
+  const hint = binding.account_hint ?? ''
+  const short = hint.startsWith(prefix) ? hint.slice(prefix.length) : hint
+  return `${providerLabel(binding.provider_id)} · ${short || bindingId}`
 }
 
 /** 网盘根目录的 ID：天翼是 -11，其他网盘是 0（integrations/media_workflows/cloud_drive.py） */

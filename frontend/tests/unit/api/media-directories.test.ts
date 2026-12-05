@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { ApiClient } from '@/api/client'
-import { mediaDirectoriesApi, providerLabel, rootIdOf } from '@/api/media/directories'
+import { bindingLabel, mediaDirectoriesApi, providerLabel, rootIdOf } from '@/api/media/directories'
+import type { BindingView } from '@/types/media'
+import { makeCloudAccount } from '../../fixtures/media/subscriptions'
 
 function fakeClient() {
   return {
@@ -34,6 +36,39 @@ describe('网盘账号和目录接口', () => {
     expect(rootIdOf('cloud189')).toBe('-11')
     expect(rootIdOf('pan115')).toBe('0')
     expect(rootIdOf('quark')).toBe('0')
+  })
+
+  it('账号写「网盘 · 账号名」；没有账号名时用绑定，去掉提示里重复的网盘；都没有原样写 ID', () => {
+    const accounts = [makeCloudAccount({ binding_id: 'b115', name: '主账号' })]
+    // 后端的 account_hint 是「provider_id · 绑定 ID 后 6 位」（services/media_workflows/stores/library.py）
+    const bindings: BindingView[] = [
+      {
+        binding_id: 'b115',
+        provider_id: 'pan115',
+        account_hint: 'pan115 · 9f3c2a',
+        state: 'verified',
+        credential_revision: 1,
+      },
+      {
+        binding_id: 'gone_9f3c2a',
+        provider_id: 'quark',
+        account_hint: 'quark · 9f3c2a',
+        state: 'verified',
+        credential_revision: 1,
+      },
+      {
+        binding_id: 'nohint',
+        provider_id: 'uc',
+        account_hint: null,
+        state: 'verified',
+        credential_revision: 1,
+      },
+    ]
+    expect(bindingLabel('b115', accounts, bindings)).toBe('115 · 主账号')
+    expect(bindingLabel('gone_9f3c2a', accounts, bindings)).toBe('夸克 · 9f3c2a')
+    expect(bindingLabel('nohint', accounts, bindings)).toBe('UC · nohint')
+    expect(bindingLabel('unknown', accounts, bindings)).toBe('unknown')
+    expect(bindingLabel('b115', [], [])).toBe('b115')
   })
 
   it('网盘写中文名，没见过的原样显示', () => {

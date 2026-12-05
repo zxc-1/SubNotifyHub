@@ -15,7 +15,6 @@ import LoadingCard from '@/components/LoadingCard.vue'
 import { AbortError, ApiError } from '@/api/errors'
 import { cooldownLeft } from '@/api/media/cooldown'
 import { describeMediaError } from '@/api/media/errors'
-import { providerLabel } from '@/api/media/directories'
 import { WriteOutcomeUnknownError } from '@/api/media/request'
 import { useToast } from '@/composables/useToast'
 import MediaShell from '@/features/media/components/MediaShell.vue'
@@ -38,6 +37,7 @@ import SubscriptionHero from './components/SubscriptionHero.vue'
 import { subKey, useSubscriptionsStore } from './store'
 import { readSelection } from './selection'
 import { cellState } from './subscriptionView'
+import { useAccountLabels } from './useAccountLabels'
 import './subscriptions.css'
 
 type Tab = 'items' | 'runs' | 'sources' | 'search' | 'edit'
@@ -102,12 +102,10 @@ function closeJob(): void {
   void router.replace({ query })
 }
 
+const accountLabel = useAccountLabels()
 const bindingLabel = computed(() => {
   const bindingId = sub.value?.target.binding_id
-  const binding = caps.data?.target_bindings.find((b) => b.binding_id === bindingId)
-  return binding
-    ? `${providerLabel(binding.provider_id)} · ${binding.account_hint || binding.binding_id}`
-    : null
+  return typeof bindingId === 'string' && bindingId ? accountLabel(bindingId) : null
 })
 
 // ---- 季集记录 ----
@@ -590,6 +588,7 @@ onBeforeUnmount(() => {
       v-if="sub"
       :open="archiveOpen"
       :sub="sub"
+      :account-label="accountLabel"
       @close="archiveOpen = false"
       @archived="onArchived"
       @cleaned="onCleaned"
