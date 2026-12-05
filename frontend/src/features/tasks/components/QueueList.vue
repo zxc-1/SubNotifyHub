@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // features/tasks/components/QueueList.vue —— 排队（按执行顺序）和延后（折叠）的紧凑列表
-// 位置用后端给的 queue_position（读列表那一刻的观察值）；没给时按 view=queue 的顺序现算
-// （优先级高的先、同优先级先建的先）；
+// 位置按显示顺序标：列表已经按 view=queue 的顺序排好（优先级高的先、同优先级先建的先）。
+// 不用后端的 queue_position：它只是读列表那一刻的值，改完优先级、有任务进出排队后会和别的任务重号。
 // 改优先级只对后端允许的任务（actions.reprioritize，即排队中和等待重试）。
 import { cooldownHint, cooldownLeft } from '@/api/media/cooldown'
 import JobStatus from '@/features/media/components/JobStatus.vue'
@@ -27,7 +27,7 @@ function onPriority(job: JobView, event: Event): void {
   <div class="tc-queue">
     <ol v-if="queued.length > 0" class="tc-queue-list m-card">
       <li v-for="(job, i) in queued" :key="job.job_id" class="tc-queue-row" data-queue-row>
-        <span class="tc-pos m-num">{{ job.queue_position ?? i + 1 }}</span>
+        <span class="tc-pos m-num">{{ i + 1 }}</span>
         <button type="button" class="tc-queue-main" @click="emit('open', job)">
           <strong>{{ jobTitle(job) }}</strong>
           <small>{{ kindLabel(job.kind) }}</small>

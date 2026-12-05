@@ -201,10 +201,15 @@ describe('QueueList', () => {
     expect(rowB.find('[data-test="priority-cooldown"]').exists()).toBe(false)
   })
 
-  it('位置用后端给的 queue_position，没给时按列表顺序', () => {
-    const a = makeJob({ job_id: 'a', state: 'queued', queue_position: 3 })
-    const b = makeJob({ job_id: 'b', state: 'queued', queue_position: null })
-    const wrapper = mount(QueueList, { props: { queued: [a, b], delayed: [], now: NOW } })
-    expect(wrapper.findAll('[data-queue-row] .tc-pos').map((p) => p.text())).toEqual(['3', '2'])
+  it('位置按显示顺序标；queue_position 只是读列表那一刻的值，改完优先级会和别的任务重号', () => {
+    // 真实后端上把第 2 个调成最高：它的详情已经是 1，另一个还停在上次读到的 1
+    const raised = makeJob({ job_id: 'raised', state: 'queued', priority: 100, queue_position: 1 })
+    const other = makeJob({ job_id: 'other', state: 'queued', priority: 50, queue_position: 1 })
+    const unread = makeJob({ job_id: 'unread', state: 'queued', queue_position: null })
+    const wrapper = mount(QueueList, {
+      props: { queued: [raised, other, unread], delayed: [], now: NOW },
+    })
+    const positions = wrapper.findAll('[data-queue-row] .tc-pos').map((p) => p.text())
+    expect(positions).toEqual(['1', '2', '3'])
   })
 })
