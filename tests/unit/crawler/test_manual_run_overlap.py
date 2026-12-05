@@ -1,8 +1,11 @@
-"""「立即运行」不能和同一计划正在跑的定时 run 叠在一起抓站。
+"""「立即运行」不能和同一计划正在跑的 run 叠在一起抓站。
 
 定时 run 建立前会看该计划有没有 running 的 run，手动这条路原来不看：定时 run 还在抓时点「立即运行」，
-两个 run 同时抓同一批版块、读写同一个 stop_tid 游标。现在手动建 run 前先查有没有还在跑的定时 run，
+两个 run 同时抓同一批版块、读写同一个 stop_tid 游标。现在手动建 run 前先查有没有还在跑的 run，
 并且两条路共用一把建 run 的锁，查和建之间不会被另一边插进来。
+
+上一次立即运行也算：采集服务开着时，立即运行跑完自己那段就返回，剩下的作业还在后台 worker 手里
+（12-05 验证环境实测，一轮又在后台跑了 16 分钟）。这时再点一次，原来会另起一轮一起抓同一批版块。
 """
 
 from __future__ import annotations
@@ -79,31 +82,40 @@ _LIVENESS = [
     ("crawler-stopped-leftover-without-jobs", "cron", 5, [], False, False),
     ("crawler-stopped-job-still-heartbeating", "cron", 3600, [("running", 10)], False, True),
     ("crawler-stopped-job-heartbeat-stale", "cron", 3600, [("running", 3600)], False, False),
-    ("manual-leftover-never-blocks", "manual", 5, [("pending", None), ("running", 10)], True, False),
+    # 上一次立即运行跑完自己那段就返回了，剩下的作业在后台 worker 手里：这一轮还在抓
+    ("manual-tail-in-workers", "manual", 5, [("pending", None), ("running", 10)], True, True),
+    ("manual-tail-requeued-by-reaper", "manual", 3600, [("running", 3600)], True, True),
+    ("manual-tail-job-heartbeating-crawler-stopped", "manual", 3600, [("running", 10)], False, True),
+    ("manual-tail-pending-crawler-stopped", "manual", 3600, [("pending", None)], False, False),
+    # 立即运行在排队锁里建 run、规划完作业才放锁，别人看到的没有作业的手动 run 只会是规划出错留下的
+    ("manual-failed-before-planning", "manual", 5, [], True, False),
+    ("manual-jobs-finished-not-closed", "manual", 3600, [("done", None), ("failed", None)], True, False),
 ]
 
 
 @pytest.mark.parametrize(("case", "trigger", "age_s", "jobs", "workers_active", "live"), _LIVENESS, ids=[c[0] for c in _LIVENESS])
-async def test_live_scheduled_run_matrix(tmp_path: Path, case: str, trigger: str, age_s: int, jobs: list, workers_active: bool, live: bool) -> None:
+async def test_live_run_matrix(tmp_path: Path, case: str, trigger: str, age_s: int, jobs: list, workers_active: bool, live: bool) -> None:
     del case
     pool = await _pool(tmp_path)
     run_id = await _run(pool, trigger=trigger, age_s=age_s)
     for status, hb_age_s in jobs:
         await _job(pool, run_id, status=status, hb_age_s=hb_age_s)
 
-    found = await run_store.find_live_scheduled_run(pool, plan_id="p1", workers_active=workers_active, stale_after_s=180)
+    found = await run_store.find_live_run(pool, plan_id="p1", workers_active=workers_active, stale_after_s=180)
 
     assert (found is not None) is live
     if live:
         assert found == {"id": run_id, "trigger": trigger, "started_at": found["started_at"]}
 
 
-async def test_live_scheduled_run_of_another_plan_does_not_count(tmp_path: Path) -> None:
+async def test_live_run_of_another_plan_does_not_count(tmp_path: Path) -> None:
     pool = await _pool(tmp_path)
     other = await _run(pool, trigger="cron", plan_id="p2")
     await _job(pool, other, status="pending", plan_id="p2")
+    other_manual = await _run(pool, trigger="manual", plan_id="p2")
+    await _job(pool, other_manual, status="running", plan_id="p2", hb_age_s=1)
 
-    assert await run_store.find_live_scheduled_run(pool, plan_id="p1", workers_active=True, stale_after_s=180) is None
+    assert await run_store.find_live_run(pool, plan_id="p1", workers_active=True, stale_after_s=180) is None
 
 
 def _wire_runtime(monkeypatch: pytest.MonkeyPatch, pool, *, crawler_enabled: bool = True) -> None:
@@ -162,6 +174,77 @@ async def test_run_now_proceeds_past_scheduled_leftover_nobody_will_pick(
     assert result["run_id"] and result["run_id"] != cron_run
     assert result["stop_reason"] == "queue_empty"
     assert await _runs(pool) == [("cron", "running"), ("manual", "success")]
+
+
+def _wire_tail_left_in_workers(monkeypatch: pytest.MonkeyPatch, pool) -> None:
+    """每一轮规划出 2 个作业：一个立即执行自己跑，另一个当作后台 worker 已经领走（心跳新鲜）。"""
+    _wire_runtime(monkeypatch, pool)
+
+    async def _plan_tick(_pool, *, plan, run_id):  # noqa: ANN001
+        await _job(pool, run_id, status="pending")
+        await _job(pool, run_id, status="running", hb_age_s=1)
+        return 2
+
+    async def _run_job(_pool, _job, _ctx):  # noqa: ANN001
+        return {"saved": 3}
+
+    monkeypatch.setattr(crawler_runtime, "plan_tick", _plan_tick)
+    monkeypatch.setattr(crawler_runtime, "run_job", _run_job)
+
+
+async def test_run_now_is_refused_while_the_previous_run_now_is_still_crawling_in_background(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    pool = await _pool(tmp_path)
+    _wire_tail_left_in_workers(monkeypatch, pool)
+    state = SimpleNamespace(crawler_workers_running=True)
+    first = await crawler_runtime.run_plan_once(state, plan_id="p1")
+    assert first["run_status"] == "running"
+
+    with pytest.raises(crawler_runtime.PlanRunBusyError) as exc_info:
+        await crawler_runtime.run_plan_once(state, plan_id="p1")
+
+    busy = exc_info.value
+    assert (busy.run_id, busy.trigger, busy.retry_jobs) == (first["run_id"], "manual", 0)
+    assert busy.user_message() == "该计划的上一轮立即运行还在后台抓取，本次立即运行没有启动（不会重复抓取）"
+    assert "定时" not in str(busy)
+    assert await _runs(pool) == [("manual", "running")]
+    assert not crawler_runtime._manual_run_gate().lock.locked()
+
+
+async def test_run_now_starts_again_once_the_previous_run_nows_tail_is_done(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    pool = await _pool(tmp_path)
+    _wire_tail_left_in_workers(monkeypatch, pool)
+    state = SimpleNamespace(crawler_workers_running=True)
+    first = await crawler_runtime.run_plan_once(state, plan_id="p1")
+    # 后台 worker 把剩下的那个作业跑完
+    await pool.execute("UPDATE crawler.crawler_jobs SET status='done' WHERE run_id=$1 AND status='running'", first["run_id"])
+
+    second = await crawler_runtime.run_plan_once(state, plan_id="p1")
+
+    assert second["run_id"] and second["run_id"] != first["run_id"]
+    assert [trigger for trigger, _status in await _runs(pool)] == ["manual", "manual"]
+
+
+async def test_run_now_pulls_the_previous_run_nows_retries_forward(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    pool = await _pool(tmp_path)
+    manual_run = await _run(pool, trigger="manual")
+    await _retry_job(pool, manual_run, attempt=6, failed_s_ago=600, retry_in_s=40)
+
+    busy = await _run_now_busy(pool, monkeypatch)
+
+    assert (busy.run_id, busy.trigger, busy.retry_jobs, busy.expedited_jobs, busy.retry_in_s) == (manual_run, "manual", 1, 1, 0)
+    assert busy.user_message() == "该计划的上一轮立即运行有 1 个页面抓失败在等重试，已改为马上重试；本次立即运行没有另起一轮（不会重复抓取）"
+    assert await _runs(pool) == [("manual", "running")]
+
+
+async def test_run_now_proceeds_past_a_run_now_that_failed_before_planning(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    pool = await _pool(tmp_path)
+    leftover = await _run(pool, trigger="manual")  # 刚建好、一个作业都没有：上一次规划时出错留下的
+    _wire_runtime(monkeypatch, pool)
+
+    result = await crawler_runtime.run_plan_once(SimpleNamespace(crawler_workers_running=True), plan_id="p1")
+
+    assert result["run_id"] and result["run_id"] != leftover
+    assert sorted(await _runs(pool)) == [("manual", "running"), ("manual", "success")]
 
 
 # ---------------------------------------------------------------------------
