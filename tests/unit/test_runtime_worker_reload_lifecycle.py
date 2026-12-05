@@ -28,7 +28,11 @@ class _OldWorker:
 @pytest.mark.asyncio
 async def test_apply_runtime_settings_clears_forward_bridge_enqueue_when_new_worker_start_fails(monkeypatch: pytest.MonkeyPatch) -> None:
     from notifier import mediahelp_notify
+    from ports import app_context
     from services.runtime import usecases
+
+    # apply_runtime_settings 重新暴露上下文时会把这里的替身 ctx 设成进程级上下文（expose_ctx → set_ctx），用例结束时还原
+    monkeypatch.setattr(app_context, "_CTX_SINGLETON", None)
 
     old_worker = _OldWorker()
     mediahelp_notify.set_enqueue_func(old_worker.enqueue)
