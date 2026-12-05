@@ -188,6 +188,14 @@ re0 的普通网页搜索可复用专用 Chrome 会话。在隔离工作树根�
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. .venv/bin/python3.12 -m tools.export_media_workflows_contract --output-dir docs/contracts
 ```
 
+- 对着真后端调「已配置」的页面时，用造数据命令在新的空目录里建临时库。它在进程里走真实的 `/api/media` 路由和任务处理（tests/ 的内存网盘 + 虚构的 TMDB 条目），造出 115 账号、扫描和分析过的目录、8 个 STRM 文件、4 个订阅（已齐；暂停且没来源；补集被拒、部分成功；离线下载停在 37.5%，其中 3 个带海报），以及成功、部分成功、失败、等待重试、等待外部、排队的任务，最后暂停领取和调度。造数据期间断网，有一次联网尝试就算失败；账号的凭据引用不是 `CLOUD115_COOKIE`，起后端以后网盘操作直接回 `CREDENTIAL_UNAVAILABLE`，不读 Cookie；来源是磁力链接；海报在 poster_cache 里本地生成，订阅页不去 TMDB 下载。只能在仓库里跑（用到 tests/）。[造数据命令](../../../tools/media_workflows_seed.py) · [造数据回归](../../../tests/integration/media_workflows/test_seed_dataset.py)
+
+```bash
+D=$(mktemp -d /tmp/media-seed.XXXXXX) && PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. .venv/bin/python3.12 -m tools.media_workflows_seed --data-dir "$D/data"
+```
+
+- 照输出里的 `start_backend` 起后端（端口取 `--base-url`，默认 18051，STRM 文件里写的也是这个地址），初始管理员密码在数据目录的 `.admin_init_password`；前端用 `VITE_BACKEND_URL=http://127.0.0.1:18051 pnpm dev --port 5183 --strictPort`。暂停领取不挡在途的外部任务：后端会继续跟进那条离线下载，网盘被拒，任务原样等着。恢复领取或调度后，任务用真实的网盘和 TMDB 适配器跑，网盘操作都会被拒；当前 shell 导出了 TMDB、Telegram 等凭据时，目录搜索、推荐这类功能会照常请求这些服务。
+
 
 截至 2026-11-30，本次工作树最新候选是 `subnotifyhub-native-candidate:20261130-search-inventory`，1,447个运行源码与工作树一致，Linux T17与Rapid合并回归为2,557 passed / 1 skipped。部署状态和完整回执见验收记录。现有 Cloudflare Tunnel 只指向 Emby 和 MediaHelp，正式切换前需在获准范围配置原生播放入口，并验证实际 GET/HEAD/Range 与日志查询参数策略。[候选验收](../../evidence/native-media-backend-acceptance.md#最新候选与普通网页进展2026-11-30) · [部署反代预检](../../evidence/2026-11-29-production-proxy-preflight.json)
 

@@ -375,7 +375,7 @@ MediaHelp 网页功能的新位置：
   - 每页冒烟：用「已配置」状态的夹具渲染。
   - 关键流程：新建订阅成功、重复订阅（409 带链接）；保存时版本冲突；写请求中途断开后显示「结果未确认」，重试请求的 `Idempotency-Key` 和第一次相同（断言请求头）；事件流用一次返回多帧的 `text/event-stream` 响应模拟，连接结束后客户端带 `after_event_id` 重连。
   - 回归：`/api/media/capabilities` 返回 404 时导航和现在一样。这条保证前端先合进 main 不影响现有界面。
-- 对真后端联调（手动，不进 CI）：Codex 工作树的后端起在 18051、用临时库，前端 Vite 起在 5183，不占日常开发用的 18001 和 5173。临时数据目录里没有真实凭据，只要当前 shell 没导出相关环境变量，就不会碰网盘、Emby 和 Telegram；能力表会显示「未配置」，正好用来看空状态和错误处理，已配置状态看夹具（或等 B12）。初始管理员密码写在数据目录的 `.admin_init_password`。
+- 对真后端联调（手动，不进 CI）：Codex 工作树的后端起在 18051、用临时库，前端 Vite 起在 5183，不占日常开发用的 18001 和 5173。临时数据目录里没有真实凭据，只要当前 shell 没导出相关环境变量，就不会碰网盘、Emby 和 Telegram；能力表会显示「未配置」，正好用来看空状态和错误处理，已配置状态看夹具，或者用 B12 的造数据命令（`tools.media_workflows_seed`，见运行手册「Claude 前端交接」）建一份带数据的临时库。初始管理员密码写在数据目录的 `.admin_init_password`。
 
   ```bash
   D=$(mktemp -d) && mkdir -p $D/strm && cd /Users/dala/.codex/worktrees/fdcc/SubNotifyHub && PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. .venv/bin/python3.12 -m tools.media_workflows_migrate apply --db $D/runtime.db && PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. .venv/bin/python3.12 -m tools.media_workflows_secrets init --db $D/runtime.db && DATA_FALLBACK_ROOT=$D MEDIA_WORKFLOWS_ENABLED=true MEDIA_SUBSCRIPTION_BACKEND=native MEDIA_WORKFLOWS_DB_PATH=$D/runtime.db MEDIA_STRM_ALLOWED_ROOTS="[\"$D/strm\"]" TG_BOT_INBOUND_ENABLED=false PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. .venv/bin/python3.12 -m uvicorn app:app --host 127.0.0.1 --port 18051
