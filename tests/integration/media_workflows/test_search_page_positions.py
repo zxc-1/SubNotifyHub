@@ -287,17 +287,15 @@ async def test_api_sources_advertise_only_verified_page_parameters(media_client)
         return httpx.Response(200, json={"success": True, "data": [], "meta": {"total": 2}})
 
     class Account:
-        api = HDHiveOpenAPI(verified_base_urls=("https://hdhive.com",), request=get)
+        api = HDHiveOpenAPI(verified_base_urls=("https://re0.me",), request=get)
 
         async def generation(self):
             return 1
 
         async def credentials(self, **kwargs):
-            return SimpleNamespace(
-                app=HDHiveApplication("https://hdhive.com", "fixture", "fixture-app", "https://fixture.invalid/return"), access_token="fixture"
-            )
+            return SimpleNamespace(app=HDHiveApplication("https://re0.me", "fixture", "fixture-app", "https://fixture.invalid/return"), access_token="fixture")
 
     query = SearchQuery("movie", 42, "Fixture", None, None, (), (), (), (), (), ("magnet",), False)
     result = await Re0Source(SearchConfig(), Account(), None, generation=1).discover(query, (), rt.jobs.clock() + 5000)
     assert result.status == "partial" and result.error_code == "SEARCH_PAGINATION_UNVERIFIED" and result.truncated
-    assert calls == [("GET", "https://hdhive.com/api/open/resources/movie/42")]
+    assert calls == [("GET", "https://re0.me/api/open/resources/movie/42")]

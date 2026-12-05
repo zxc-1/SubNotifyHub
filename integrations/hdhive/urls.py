@@ -9,7 +9,8 @@ from dataclasses import dataclass
 from urllib.parse import urlsplit, urlunsplit
 
 HDHIVE_BASE_URL = "https://re0.me"
-HOSTS = frozenset({"re0.me", "hdhive.com"})
+# 能收应用密钥和 OAuth 令牌的 OpenAPI 地址只有现在的域名；旧域名只在认链接时出现（_LEGACY_LINK_HOSTS）。
+API_HOSTS = frozenset({"re0.me"})
 _CURRENT_LINK_HOSTS = frozenset({"re0.me", "www.re0.me"})
 _LEGACY_LINK_HOSTS = frozenset({"hdhive.com", "www.hdhive.com"})
 _LINK_HOSTS = _CURRENT_LINK_HOSTS | _LEGACY_LINK_HOSTS

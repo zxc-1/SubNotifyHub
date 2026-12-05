@@ -146,7 +146,7 @@ class _SearchUpstreams:
 
     async def re0_http(self, method, url, *, headers, json):
         parsed = urlsplit(url)
-        assert parsed.netloc == "hdhive.com" and headers["X-API-Key"] == "fixture-re0-key"
+        assert parsed.netloc == "re0.me" and headers["X-API-Key"] == "fixture-re0-key"
         if parsed.path == "/api/public/openapi/oauth/token":
             assert method == "POST" and json["code"] == "fixture-oauth-code"
             data = {"access_token": "fixture-bearer", "refresh_token": "fixture-refresh", "expires_in": 3600, "token_type": "Bearer", "scope": "query unlock"}
@@ -248,7 +248,7 @@ async def test_preview_searches_later_sources_after_wrong_media_fills_hit_budget
 
     async with app.router.lifespan_context(app), httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
         runtime.search_sites.dian115_bindings["fixture"] = _DianSdk(calls)
-        runtime.re0_account.api = HDHiveOpenAPI(verified_base_urls=("https://hdhive.com",), request=upstreams.re0_http)
+        runtime.re0_account.api = HDHiveOpenAPI(verified_base_urls=("https://re0.me",), request=upstreams.re0_http)
         runtime.telegram._adapter = _PrivateTelegram(calls)
         runtime.search.catalog._gateway = _FixtureShowGateway()
 
@@ -270,7 +270,7 @@ async def test_preview_searches_later_sources_after_wrong_media_fills_hit_budget
             "tg_private": {"api_id": 123, "credential_ref": refs["tg_private"]},
             "dian115": {"sdk_binding_ref": "fixture", "credential_ref": refs["dian115"], "unlock": unlock},
             "re0": {
-                "base_url": "https://hdhive.com",
+                "base_url": "https://re0.me",
                 "client_id": "fixture-client",
                 "redirect_uri": "https://app.invalid/oauth",
                 "credential_ref": refs["re0"],
@@ -523,8 +523,8 @@ async def test_source_unlock_readiness_requires_verified_identity_scope_and_budg
         assert not missing["dian115"]["unlock_ready"] and not missing["re0"]["unlock_ready"] and not external
 
         runtime.search_sites.dian115_bindings["fixture"] = PointSdk()
-        runtime.re0_account.api = HDHiveOpenAPI(verified_base_urls=("https://hdhive.com",), request=hdhive_call)
-        await update({"re0": {"base_url": "https://hdhive.com"}})
+        runtime.re0_account.api = HDHiveOpenAPI(verified_base_urls=("https://re0.me",), request=hdhive_call)
+        await update({"re0": {"base_url": "https://re0.me"}})
         await authorize("query-only")
         external.clear()
         assert (await client.get("/api/media/capabilities")).status_code == 200

@@ -32,7 +32,7 @@ async def test_re0_routes_with_controlled_public_client_contract(tmp_path):
 
     async def config():
         return Re0Config(
-            base_url="https://hdhive.com",
+            base_url="https://re0.me",
             client_id="fixture-client",
             credential_ref=ref,
             redirect_uri="https://app.invalid/oauth",
@@ -43,7 +43,7 @@ async def test_re0_routes_with_controlled_public_client_contract(tmp_path):
     async def transport(method, url, *, headers, json):
         assert headers["X-API-Key"] == "fixture-application-key"
         parsed = urlsplit(url)
-        assert parsed.netloc == "hdhive.com"
+        assert parsed.netloc == "re0.me"
         if parsed.path == "/api/public/openapi/oauth/token":
             assert method == "POST"
             assert json == {"grant_type": "authorization_code", "code": "synthetic-code", "redirect_uri": "https://app.invalid/oauth"}
@@ -64,7 +64,7 @@ async def test_re0_routes_with_controlled_public_client_contract(tmp_path):
         assert parsed.path == "/api/open/me" and headers["Authorization"] == "Bearer fixture-bearer"
         return httpx.Response(200, json={"success": True, "data": {"id": 142, "nickname": "private-user"}})
 
-    service = Re0AccountService(db, vault, config, HDHiveOpenAPI(verified_base_urls=("https://hdhive.com",), request=transport))
+    service = Re0AccountService(db, vault, config, HDHiveOpenAPI(verified_base_urls=("https://re0.me",), request=transport))
     app = FastAPI()
     app.include_router(router)
     app.state.media_workflows = SimpleNamespace(require_ready=lambda: None, re0_account=service)

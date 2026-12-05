@@ -9,7 +9,7 @@ from urllib.parse import urlencode, urlsplit
 import httpx
 
 from domain.media_workflows.errors import MediaWorkflowError
-from integrations.hdhive.urls import HOSTS
+from integrations.hdhive.urls import API_HOSTS
 
 _MAX_RESPONSE_BYTES = 1_048_576
 _SLUG = re.compile(r"[A-Za-z0-9_-]{1,160}\Z")
@@ -53,7 +53,7 @@ def _origin(base_url: str) -> str | None:
     except ValueError:
         return None
     host = parsed.netloc.lower()
-    if parsed.scheme != "https" or host not in HOSTS or parsed.path not in {"", "/"} or parsed.query or parsed.fragment:
+    if parsed.scheme != "https" or host not in API_HOSTS or parsed.path not in {"", "/"} or parsed.query or parsed.fragment:
         return None
     return f"https://{host}"
 

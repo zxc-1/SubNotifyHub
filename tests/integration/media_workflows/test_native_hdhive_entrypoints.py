@@ -35,7 +35,7 @@ async def test_native_hdhive_quote_expires_and_deduplicates_old_and_new_host_aft
 
     async def provider(method, url, *, headers, json=None):
         nonlocal post_calls, released
-        assert url.startswith("https://hdhive.com/api/open/")
+        assert url.startswith("https://re0.me/api/open/")
         assert headers["Authorization"] == "Bearer fixture-access"
         if method == "POST":
             assert json == {"slug": "resource1"}
@@ -61,7 +61,7 @@ async def test_native_hdhive_quote_expires_and_deduplicates_old_and_new_host_aft
         )
 
     class Account:
-        api = HDHiveOpenAPI(verified_base_urls=("https://hdhive.com",), request=provider)
+        api = HDHiveOpenAPI(verified_base_urls=("https://re0.me",), request=provider)
 
         async def generation(self):
             return 1
@@ -69,7 +69,7 @@ async def test_native_hdhive_quote_expires_and_deduplicates_old_and_new_host_aft
         async def credentials(self, *, config, generation):
             assert generation == 1
             return SimpleNamespace(
-                app=HDHiveApplication("https://hdhive.com", "client", "fixture-secret", "https://example.test/reply"),
+                app=HDHiveApplication("https://re0.me", "client", "fixture-secret", "https://example.test/reply"),
                 access_token="fixture-access",
                 account_key="same-authorized-account",
                 scopes=("read", "unlock"),

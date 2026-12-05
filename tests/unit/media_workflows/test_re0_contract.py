@@ -33,6 +33,27 @@ async def test_unverified_re0_host_cannot_receive_access_tokens():
 
 
 @pytest.mark.asyncio
+async def test_parked_hdhive_domain_never_receives_app_secret_or_tokens():
+    """hdhive.com 已是在售的停放页：旧链接照样认，但即使被列进已核实的地址，也不能把应用密钥和令牌发过去。"""
+    from integrations.hdhive.openapi import HDHiveApplication, HDHiveOpenAPI
+
+    async def request(*args, **kwargs):
+        pytest.fail("the parked legacy domain must not receive a request")
+
+    api = HDHiveOpenAPI(verified_base_urls=("https://hdhive.com", "https://www.hdhive.com", "https://re0.me"), request=request)
+    assert api.verified("https://re0.me")
+    for base_url in ("https://hdhive.com", "https://www.hdhive.com", "https://hdhive.com/"):
+        assert not api.verified(base_url)
+        app = HDHiveApplication(base_url, "client", "test-app-secret", "https://app.invalid/redirect")
+        with pytest.raises(MediaWorkflowError) as exc:
+            await api.resources(app, "test-access-token", "tv", 99)
+        assert exc.value.code == "SEARCH_PROTOCOL_UNVERIFIED"
+        with pytest.raises(MediaWorkflowError) as exc:
+            api.authorization_url(app, "state")
+        assert exc.value.code == "SEARCH_PROTOCOL_UNVERIFIED"
+
+
+@pytest.mark.asyncio
 async def test_re0_refuses_to_unlock_an_already_owned_resource_without_readable_link():
     from types import SimpleNamespace
 
